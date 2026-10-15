@@ -930,14 +930,14 @@ stop, needs no `Div`, and can even compute inside a type; see
 [Computing in types](#computing-in-types) and [Div](#div).
 
 A recursion doesn't have to end to be run. The REPL gives up on one that
-hasn't ended after a million steps — which is also what happens to one
+hasn't ended after ten million steps — which is also what happens to one
 that *would* end, but not soon; for those,
 [compile the program](#compiling-to-native-code).
 
 ```
 > let loop : Int -> Int ! Div = \n -> loop n in loop 0
 : Int
-(still running after 1000000 steps; stopped)
+(still running after 10000000 steps; stopped)
 ```
 
 Mutually recursive bindings work too, as long as each one has a

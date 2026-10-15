@@ -121,6 +121,9 @@ pub struct World {
     seed: u64,
     /// the program's command-line arguments
     args: Vec<String>,
+    /// whether the program has read the clock, which a second run would
+    /// read differently
+    read_clock: bool,
 }
 
 /// The seed a captured world's randomness starts from.
@@ -133,7 +136,15 @@ impl World {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos() as u64);
-        World { live: true, output: String::new(), errors: String::new(), input: VecDeque::new(), seed: nanos ^ TEST_SEED, args }
+        World {
+            live: true,
+            output: String::new(),
+            errors: String::new(),
+            input: VecDeque::new(),
+            seed: nanos ^ TEST_SEED,
+            args,
+            read_clock: false,
+        }
     }
 
     /// Output kept, no input, no arguments, and the same random numbers
@@ -146,7 +157,35 @@ impl World {
             input: VecDeque::new(),
             seed: TEST_SEED,
             args: Vec::new(),
+            read_clock: false,
         }
+    }
+
+    /// Whether the program talks to the real standard streams.
+    pub fn is_live(&self) -> bool {
+        self.live
+    }
+
+    /// A captured world just like this one is now -- the same input to
+    /// come, arguments and random numbers -- with nothing printed yet: for
+    /// running a program a second time, on another machine, and comparing.
+    /// `None` for a live world, whose input and effects happen once.
+    pub fn twin(&self) -> Option<World> {
+        (!self.live).then(|| World {
+            live: false,
+            output: String::new(),
+            errors: String::new(),
+            input: self.input.clone(),
+            seed: self.seed,
+            args: self.args.clone(),
+            read_clock: false,
+        })
+    }
+
+    /// Whether the program read the clock, so that a second run need not
+    /// agree with the first.
+    pub fn read_clock(&self) -> bool {
+        self.read_clock
     }
 
     /// A captured world with these lines to read.
@@ -234,10 +273,14 @@ impl World {
             ("readLine", [_]) => self.read_line().map_or_else(Answer::nothing, |l| Answer::just(Answer::str(l))),
             // Time
             ("now", [_]) => {
+                self.read_clock = true;
                 let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
                 Answer::Int(since.map_or(0, |d| d.as_millis() as i64))
             }
-            ("monotonic", [_]) => Answer::Int(monotonic_nanos() as i64),
+            ("monotonic", [_]) => {
+                self.read_clock = true;
+                Answer::Int(monotonic_nanos() as i64)
+            }
             ("sleep", [Int(ms)]) => {
                 if let Ok(ms) = u64::try_from(*ms) {
                     std::thread::sleep(std::time::Duration::from_millis(ms));

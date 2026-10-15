@@ -392,10 +392,11 @@ fn read(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagn
     }
 }
 
-/// How many steps the AxCut machine gives a program before giving up
-/// on it.  Nothing checks that a recursion ends; and one that does, but not
-/// soon, is what the native compiler is for.
-pub const FUEL: u64 = 1_000_000;
+/// How many steps a machine gives a program before giving up on it: the
+/// reference interpreter, whose steps these are, and the AxCut machine
+/// beside it (whose steps are fewer).  Nothing checks that a recursion ends;
+/// and one that does, but not soon, is what the native compiler is for.
+pub const FUEL: u64 = 10_000_000;
 
 /// What running a program came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -455,26 +456,85 @@ fn evaluate(checked: &typecheck::TypeCheckResult, world: Option<World>) -> Optio
         let evaluation = Evaluation::Opaque;
         return Some(Ran { program, native, evaluation, memory: None, printed: String::new(), errors: String::new() });
     };
+    // What the program means is what the reference interpreter makes of it.
+    // On a captured world (a test's), the AxCut machine runs it too, on a
+    // twin of the world, and has to come to the same thing, and to leave no
+    // memory behind: every program every test runs holds the two to each
+    // other. A live world's effects happen once, so there only the
+    // reference runs.
+    let twin = world.twin();
+    let mut evaluation = reference(checked, &mut world);
+    let read_clock = world.read_clock();
+    let (printed, errors) = world.into_streams();
+    let mut memory = None;
+    if let Some(mut twin) = twin {
+        let on_machine = run_on_machine(&program, &mut twin);
+        memory = on_machine.memory.clone();
+        // (fuel is counted in each machine's own steps, and a clock is read
+        // differently twice)
+        let comparable = !read_clock
+            && !twin.read_clock()
+            && !matches!(evaluation, Evaluation::OutOfFuel)
+            && !matches!(on_machine.evaluation, Evaluation::OutOfFuel);
+        let (machine_printed, twin_errors) = twin.into_streams();
+        if let Some(why) = on_machine.leak {
+            evaluation = Evaluation::Failed(why);
+        } else if comparable && (on_machine.evaluation != evaluation || machine_printed != printed || twin_errors != errors) {
+            evaluation = Evaluation::Failed(format!(
+                "the AxCut machine disagrees with the reference interpreter: the reference gives {evaluation:?}, printing {printed:?} \
+                 and {errors:?} as errors; the machine gives {:?}, printing {machine_printed:?} and {twin_errors:?}",
+                on_machine.evaluation
+            ));
+        }
+    }
+    Some(Ran { program, native, evaluation, memory, printed, errors })
+}
+
+/// What a checked program comes to on the reference interpreter
+/// (`idyll-eval`'s CEK machine), in `world`.
+fn reference(checked: &typecheck::TypeCheckResult, world: &mut World) -> Evaluation {
+    use idyll_eval::EvalError;
+    match idyll_eval::evaluate_in(checked, FUEL, world) {
+        None => Evaluation::Opaque,
+        Some(Ok(outcome)) => outcome.answer.map_or(Evaluation::Opaque, Evaluation::Value),
+        Some(Err(EvalError::OutOfFuel)) => Evaluation::OutOfFuel,
+        Some(Err(EvalError::Exited(code))) => Evaluation::Exited(code),
+        Some(Err(EvalError::Stopped(why))) => Evaluation::Stopped(why),
+        Some(Err(e @ EvalError::TestFailed(_))) => Evaluation::Stopped(e.to_string()),
+        Some(Err(EvalError::Stuck(why))) => Evaluation::Failed(format!("the reference interpreter is stuck: {why}")),
+    }
+}
+
+/// What running a program on the AxCut machine came to.
+pub struct OnMachine {
+    pub evaluation: Evaluation,
+    pub memory: Option<seq::machine::Memory>,
+    /// what was wrong with memory, if anything: blocks leaked, or counted
+    /// wrong
+    pub leak: Option<String>,
+}
+
+/// Run a lowered program on the AxCut machine, in `world`.
+pub fn run_on_machine(program: &seq::Program, world: &mut World) -> OnMachine {
     use seq::machine::MachineError;
-    let (evaluation, memory) = match seq::machine::run_in(&program, FUEL, &mut world) {
+    let (evaluation, memory, leak) = match seq::machine::run_in(program, FUEL, world) {
         Ok(outcome) if outcome.memory.leaked + outcome.memory.miscounted > 0 => {
             let m = outcome.memory;
             let why = format!("{} blocks leaked and {} miscounted", m.leaked, m.miscounted);
-            (Evaluation::Failed(why), Some(m))
+            (outcome.answer.map_or(Evaluation::Opaque, Evaluation::Value), Some(m), Some(why))
         }
-        Ok(outcome) => (outcome.answer.map_or(Evaluation::Opaque, Evaluation::Value), Some(outcome.memory)),
-        Err(MachineError::OutOfFuel) => (Evaluation::OutOfFuel, None),
-        Err(MachineError::Exited(code)) => (Evaluation::Exited(code), None),
+        Ok(outcome) => (outcome.answer.map_or(Evaluation::Opaque, Evaluation::Value), Some(outcome.memory), None),
+        Err(MachineError::OutOfFuel) => (Evaluation::OutOfFuel, None, None),
+        Err(MachineError::Exited(code)) => (Evaluation::Exited(code), None, None),
         Err(
             e @ (MachineError::DivisionByZero
             | MachineError::TestFailed(_)
             | MachineError::OutOfBounds { .. }
             | MachineError::EmptyArray),
-        ) => (Evaluation::Stopped(e.to_string()), None),
-        Err(e) => (Evaluation::Failed(e.to_string()), None),
+        ) => (Evaluation::Stopped(e.to_string()), None, None),
+        Err(e) => (Evaluation::Failed(e.to_string()), None, None),
     };
-    let (printed, errors) = world.into_streams();
-    Some(Ran { program, native, evaluation, memory, printed, errors })
+    OnMachine { evaluation, memory, leak }
 }
 
 impl Output {

@@ -45,7 +45,7 @@ const COMMANDS: &[(&str, &str)] = &[
     (":find <query>", "search by name, or by a type like  Int -> String"),
     (":prove <type>", "look for a term of a type: proof search"),
     (":ir [stages] <code>", "what a block is at each stage of the compiler; :ir alone, the last entry"),
-    (":machine / :eval / :native", "run on the AxCut machine (the default), the reference interpreter, or LLVM"),
+    (":eval / :machine / :native", "run on the reference interpreter (the default), the AxCut machine, or LLVM"),
     (":time [<expr>]", "time every entry from now on, or stop; or time just this one"),
     (":reset", "forget every definition made so far"),
     (":tour", "a guided tour of the language, one step at a time"),
@@ -308,10 +308,11 @@ pub enum Flow {
 /// Which machine runs an entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
+    /// the reference interpreter, `idyll-eval`'s CEK machine: what a
+    /// program means
+    Eval,
     /// the AxCut machine, which checks memory as it goes
     Machine,
-    /// the reference interpreter, `idyll-eval`: the specification
-    Eval,
     /// compiled by LLVM and run as an executable (needs clang)
     Native,
 }
@@ -385,7 +386,7 @@ impl Repl {
             axcut,
             paint: Paint { on: opts.style.color },
             session: Session::default(),
-            engine: Engine::Machine,
+            engine: Engine::Eval,
             timing: false,
             last: None,
             catalog: Arc::new(RwLock::new(Catalog::default())),
@@ -523,16 +524,19 @@ impl Repl {
             self.session.enter_in(entry, &self.opts, Mode::Check)
         } else {
             match self.engine {
-                Engine::Machine => self.session.enter(entry, &self.opts),
-                Engine::Eval => {
+                Engine::Eval => self.session.enter(entry, &self.opts),
+                Engine::Machine => {
                     let mut entered = self.session.enter_in(entry, &self.opts, Mode::Lower);
-                    self.evaluate(&mut entered.output);
+                    self.on_machine(&mut entered.output);
                     entered
                 }
                 Engine::Native => {
                     let mut entered = self.session.enter_in(entry, &self.opts, Mode::Lower);
                     if let Err(why) = self.native(&mut entered.output) {
-                        println!("{}", self.paint.dim(&format!("(not run natively: {why}; it runs on the machine)")));
+                        println!(
+                            "{}",
+                            self.paint.dim(&format!("(not run natively: {why}; it runs on the reference interpreter)"))
+                        );
                         entered = self.session.enter(entry, &self.opts);
                     }
                     entered
@@ -552,22 +556,18 @@ impl Repl {
         }
     }
 
-    /// Run a lowered entry on the reference interpreter.
-    fn evaluate(&self, output: &mut pipeline::Output) {
-        let Some(checked) = output.checked.as_ref().filter(|c| c.program.is_some()) else { return };
-        if output.has_errors() {
+    /// Run a lowered entry on the AxCut machine.
+    fn on_machine(&self, output: &mut pipeline::Output) {
+        let Some(program) = output.axcut.as_ref().filter(|_| output.body_type.is_some() && !output.has_errors()) else {
             return;
-        }
+        };
         let mut world = pipeline::world(&self.opts, Vec::new());
-        let result = idyll_eval::evaluate_in(checked, pipeline::FUEL, &mut world);
-        output.evaluation = result.map(|r| match r {
-            Ok(outcome) => outcome.answer.map_or(Evaluation::Opaque, Evaluation::Value),
-            Err(idyll_eval::EvalError::OutOfFuel) => Evaluation::OutOfFuel,
-            Err(idyll_eval::EvalError::Exited(code)) => Evaluation::Exited(code),
-            Err(idyll_eval::EvalError::TestFailed(why)) => Evaluation::Stopped(format!("test failed: {why}")),
-            Err(idyll_eval::EvalError::Stopped(why)) => Evaluation::Stopped(why),
-            Err(idyll_eval::EvalError::Stuck(why)) => Evaluation::Failed(format!("the reference interpreter is stuck: {why}")),
+        let ran = pipeline::run_on_machine(program, &mut world);
+        output.evaluation = Some(match ran.leak {
+            Some(why) => Evaluation::Failed(why),
+            None => ran.evaluation,
         });
+        output.memory = ran.memory;
         if !self.opts.live {
             let (printed, errors) = world.into_streams();
             output.printed = printed;

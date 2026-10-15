@@ -23,8 +23,9 @@ use std::path::Path;
 /// How a built program is run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Backend {
-    /// The AxCut abstract machine, in this process: starts at once, and
-    /// runs everything the language has.
+    /// The reference interpreter, `idyll-eval`'s CEK machine, in this
+    /// process: starts at once, runs everything the language has, and is
+    /// what a program means.
     #[default]
     Machine,
     /// Compiled by LLVM into an executable, ahead of time (needs clang).
