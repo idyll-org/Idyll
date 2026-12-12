@@ -241,6 +241,9 @@ record L s = {
   inTypes : StRef s (HashMap Int (Maybe (Sym, [Param]))),
   -- the variables that are functions made ones of `any` (`converted`)
   wrapped : StRef s [String],
+  -- the data types being shown, each inside the one before it, with how long
+  -- their types are, written out (`dataShow`)
+  showing : StRef s [(Int, Int)],
   -- the type a descriptor is being worked out for, written out
   telling : StRef s (Maybe String),
   -- the program's own tables, and what is read off them: `a` is those of a
@@ -879,6 +882,7 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
           families = newRef Hm.empty,
           inTypes = newRef Hm.empty,
           wrapped = newRef [],
+          showing = newRef [],
           telling = newRef None,
           home = a,
           homeCores,
@@ -3442,11 +3446,26 @@ fun showAll (l : L s) (s : Scope s) (items : [(Value, CutProd, Bool)]) (got : [C
 
 fun isPrelude (l : L s) (u : Int) : Bool = match Hm.lookup u l.symbols with | Just ("Prelude", _) -> True | _ -> False
 
+-- How many times over a data type may hold itself at a larger type and be
+-- shown, and how long (in bytes) that type may be, written out: one that
+-- does so past these, `data Nest a = Nl | Cs a (Nest (a, a))`, is taken never
+-- to stop, and has nothing to show.
+def nested : Int = 64
+
+def nestedSize : Int = 65536
+
 -- What shows a data type's values, made the first time it is asked for.
 fun dataShow (l : L s) (s : Scope s) (key : String) (ctors : [(Int, String, [Value], [TRep])]) : Maybe ShowDefs ! { St s | e } =
   match Hm.lookup key (getRef l.shows) with
   | Just known -> known
   | None ->
+      let data0 = M.andThen (\c -> match c with | (u, _, _, _) -> M.map (\i -> match i with | CtorInfo.CtorInfo _ dt _ _ _ -> dt) (ctorInfo l u)) (V.head ctors) in
+      let size = S.byteLength key in
+      -- one that is inside itself at a smaller type
+      let outer = getRef l.showing in
+      let inside = V.len (V.filter (\x -> Just (fst x) == data0 and snd x < size) outer) in
+      if inside > nested or (inside > 0 and size > nestedSize) then None
+      else
       let tuple =
         V.len ctors == 1
           and (match V.get ctors 0 with | Just (u, n, fs, _) -> n == "Pair" and V.len fs == 2 and isPrelude l u | None -> False)
@@ -3460,7 +3479,9 @@ fun dataShow (l : L s) (s : Scope s) (key : String) (ctors : [(Int, String, [Val
       in
       -- known before its body is made: a type may contain itself
       let w = setRef l.shows (Hm.insert key (Just defs) (getRef l.shows)) in
+      let wS = setRef l.showing (V.append outer (V.map (\d -> (d, size)) (vecOf data0))) in
       let made = if tuple then tupleDefs l s defs (V.getOr (0, "", [], []) ctors 0) else dataDefs l s defs ctors in
+      let wS2 = setRef l.showing outer in
       (match made with
        | Just _ -> Just defs
        | None ->

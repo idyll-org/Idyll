@@ -258,6 +258,9 @@ struct Lower<'t> {
     /// the variables that are functions made ones of `any` (see
     /// [`Lower::converted`])
     converted: std::collections::HashSet<String>,
+    /// the data types being shown, each inside the one before it, with how
+    /// long their types are, written out (see `show.rs`)
+    showing: Vec<(usize, usize)>,
     /// the type a descriptor is being worked out for, written out
     telling: Option<String>,
 }
@@ -333,6 +336,7 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
         families: HashMap::new(),
         in_types: HashMap::new(),
         converted: std::collections::HashSet::new(),
+        showing: Vec::new(),
         telling: None,
         boxed_resumes: std::collections::HashSet::new(),
         handled_by_entry: None,

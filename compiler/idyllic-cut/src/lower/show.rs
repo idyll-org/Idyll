@@ -18,7 +18,9 @@
 //! character (`"#escape"`).
 //!
 //! A value with a function or a type in it has nothing to show, as at the
-//! REPL: its program answers `none`.
+//! REPL: its program answers `none`. So does one of a type that nests ever
+//! larger ones, `data Nest a = Nl | Cs a (Nest (a, a))`, which would need a
+//! `def` for each of them.
 
 use super::*;
 use idyllic_typecheck::typer::{Scope, Shown, ShownCtor};
@@ -33,6 +35,12 @@ pub(super) struct ShowDefs {
     /// the prelude's pair, written as a tuple: and what writes its items
     items: Option<Symbol>,
 }
+
+/// How many times over a data type may hold itself at a larger type and be
+/// shown, and how long (in bytes) that type may be, written out: one that
+/// does so past these is taken never to stop.
+const NESTED: usize = 64;
+const NESTED_SIZE: usize = 1 << 16;
 
 /// The name of the prelude's pair, shown as a tuple.
 const PAIR: &str = "Pair";
@@ -153,6 +161,12 @@ impl Lower<'_> {
         if let Some(known) = self.shows.get(key) {
             return known.clone();
         }
+        // one that is inside itself at a smaller type
+        let data = ctors.first().and_then(|c| self.ctors.get(&c.unique)).map(|i| i.data);
+        let within = self.showing.iter().filter(|(d, size)| Some(*d) == data && *size < key.len()).count();
+        if within > NESTED || (within > 0 && key.len() > NESTED_SIZE) {
+            return None;
+        }
         let tuple = ctors.len() == 1 && ctors[0].name == PAIR && ctors[0].fields.len() == 2 && self.is_prelude(ctors[0].unique);
         let compound = !tuple && ctors.iter().any(|c| !c.fields.is_empty());
         let named = |what: &str| named(&self.package, what, key);
@@ -163,7 +177,11 @@ impl Lower<'_> {
         };
         // known before its body is made: a type may contain itself
         self.shows.insert(key.to_string(), Some(defs.clone()));
+        self.showing.extend(data.map(|d| (d, key.len())));
         let made = if tuple { self.tuple_defs(s, &defs, &ctors[0]) } else { self.data_defs(s, &defs, &ctors) };
+        if data.is_some() {
+            self.showing.pop();
+        }
         if made.is_none() {
             self.shows.insert(key.to_string(), None);
         }
