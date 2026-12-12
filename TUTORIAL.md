@@ -864,7 +864,7 @@ up to the value. Some values must never be shared whatever binder holds
 them: a mutable array, written in place, would be seen changing through
 any other name for it. So a type can be linear itself. `MArray` is, and so
 is a data type with a field of a linear type, or applied to one (`Pair
-(Int []) (MArray Int)`). In every module, linear or not:
+(Int []) (MArray Int)`), and an `Array` of them. In every module, linear or not:
 
 - a variable of a linear type is used at most once, whatever its grade;
 - a binder of one that says no grade is `[1]`, so a constructor's field
@@ -2534,6 +2534,43 @@ double : Int
 4 : Int
 ```
 
+A function is held to the same: one that says it is pure can't use a
+definition with effects, so it declares them, or the definition is one of
+no effects after all.
+
+```
+> limit : Int ! Abort
+limit = 10
+
+limit : Int ! Abort
+> within : Int -> Bool
+within n = n < limit
+
+Error: effects not allowed
+   │ ╰── this has the effects Abort, but its type allows none
+within : Int -> Bool
+> within : Int -> Bool ! Abort
+within n = n < limit
+
+within : Int -> Bool ! Abort
+```
+
+Because the definition is worked out when the program starts, a handler
+around a use of it comes too late to catch what it does: by then it has
+been done. `handle config with ...` below would never run, the program
+having stopped at `config`. Where the effect is to be handled, make the
+definition a function of `()`, which does nothing until it is called:
+
+```
+> config : () -> String ! Abort
+config () = abort "no file"
+
+config : () -> String ! Abort
+> handle config () with
+  abort why k -> why
+"no file" : String
+```
+
 When a definition does end, for a reason the checker can't see, the
 attribute `@terminating` says so, on the line before its signature:
 
@@ -2991,8 +3028,11 @@ Unhandled, it writes its message to standard error and exits with status
 A program with a `main` and no expression of its own runs `main ()`.
 `main` takes `()` and gives `()`, and may have at most the effects in
 `Eff`: `main : () -> () ! Eff`. Leave its signature off, and its effects
-are inferred, and then held to that. Anything else is an error, found
-before the program runs:
+are inferred, and then held to that. `main` is a function, and has its
+effects when it is called: one whose own value has effects to be worked
+out (`main : (() -> () ! Eff) ! Abort`, an `if` that gives a function or
+aborts) is an error, so do that work inside it. Anything else is an error
+too, found before the program runs:
 
 ```
 > effect Ask where
@@ -3052,7 +3092,8 @@ every other file is a module named by its path: `src/Syntax.idl` is
 `Syntax`, and `src/Geometry/Shapes.idl` is `Geometry.Shapes`. Each is a
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
-`Idyll.toml`, the package is named after its directory. `idyll run App`
+`Idyll.toml`, the package is named after its directory. The one name it
+can't have is `Std`, the standard library's, which every package has. `idyll run App`
 builds and runs a package (its root's `main`), as `idyll run hello.idl`
 does a single file, which is a package of one module (see
 [Building and running](#building-and-running-idyll)).
@@ -4082,6 +4123,19 @@ given its proof, and not before.
 ```
 > (\(n : [0] Int) -> 5) (6 * 7)
 5 : Int
+```
+
+A constructor may have an erased field too. There is nothing of it to
+show, so it is shown as `_`:
+
+```
+> data Checked : Type where
+  Checked : (n : Int) -> (ok : [0] So (intLt 0 n)) -> Checked
+
+Checked : Type
+Checked.Checked : (n : [1] Int) -> (ok : [0] So (0 < n)) -> Checked
+> Checked.Checked 3 So.Oh
+Checked 3 _ : Checked
 ```
 
 ### Compiling to native code

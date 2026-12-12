@@ -220,7 +220,12 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   top-level definition with effects has them in its type, so that a pure
   one cannot be made of it; a function with only erased arguments to come
   waits for them (its body ran at once); and only the prelude and Std may
-  declare a native. TUTORIAL.md, *Arrays* and *Types are total*;
+  declare a native, and no other package be called Std. A second audit:
+  what is passed for an erased parameter goes by the function called, not
+  by the type it is given at (a constructor generic in the erased
+  parameter's type was passed one argument too few); an erased field is
+  shown as `_`, where its type's every value went unshown; and an array of
+  linear values is linear. TUTORIAL.md, *Arrays* and *Types are total*;
   `docs/LOW.md` for how `Std.Low` takes the same proofs.
 - [x] **`@terminating`**, on a signature, vouches that a recursion ends that
   the checker cannot see ending (an index counting up to a length): it

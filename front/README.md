@@ -759,7 +759,13 @@ handles (`UnhandledEffects` if not).
   `op : a -> b ! E`.
 - `@native` declares a type or an operation that every back end implements.
   Only the prelude and Std may (`foreignNatives`): its type is taken at
-  its word, so one of a false type would prove anything.
+  its word, so one of a false type would prove anything. For that reason
+  nothing else may be called Std: a build refuses a package of that name,
+  wherever it is read from, and a dependency given it (`misnamedStd`,
+  `dependenciesOf` in `Driver.mw`; `stdlib::named` in Rust), but for the
+  repository's own `lib/Std`, built or tested from its own directory. Its
+  symbols have no version (`Std`, not `Std@0.1.0`), so that its modules
+  can name each other as every package names them.
   Its type is checked to take as many arguments at run time as the native
   does (`native` in `Decl.mw`), after any implicit ones, then as many
   proofs at grade 0 as it takes (`proofsOf`): `arrayAt`'s one, an
@@ -788,8 +794,9 @@ The prelude's definitions come first and are checked like the program's.
 **Linear types** (the end of `Elab.mw`, `linear.rs`). A grade is a
 binder's, and a value may end up in any binder; so some types are linear
 themselves, their values never shared, and changing one in place never
-seen: `MArray`, and a data type with a field of a linear type or applied
-to one (`isLinear`, each data type worked out once, `tc.linearDatas`). A
+seen: `MArray`, an `Array` of linear values (an element read from it twice
+would be one value under two names), and a data type with a field of a
+linear type or applied to one (`isLinear`, each data type worked out once, `tc.linearDatas`). A
 variable of one is used at most once whatever its grade (`linearUsage`,
 from `leaveKey`, and for a `let`'s variables, which have no grade of their
 own, `linearLets`); a function type's binder of one that says no grade is
