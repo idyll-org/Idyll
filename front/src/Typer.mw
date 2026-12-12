@@ -69,6 +69,11 @@ use Std.Maybe.Maybe.*
 -- Whether how a value is represented is not known.
 @pub fun isUnknown (r : TRep) : Bool = match r with | TRep.Computed -> True | TRep.Stuck _ -> True | _ -> False
 
+-- A constructor's field, to be written out: a value of a type; a type,
+-- held as its descriptor, with nothing to write; or one that is erased, and
+-- not there.
+@pub data ShownField = Value Value | Type | Erased
+
 -- What a value of a type looks like written out, as the REPL shows one.
 @pub data Shown
   = Int
@@ -81,9 +86,9 @@ use Std.Maybe.Maybe.*
   | Box Value
   | Array Value
   -- data: the type written out, and each constructor that can make a
-  -- value of it, with its unique, name and fields' types, and how each
-  -- field is held (`altReps`)
-  | Data String [(Int, String, [Value], [TRep])]
+  -- value of it, with its unique, name and fields, and how each field is
+  -- held (`altReps`)
+  | Data String [(Int, String, [ShownField], [TRep])]
   | Nothing
 
 -- The variables in scope at a point of the program; those a `case` has
@@ -524,9 +529,11 @@ fun typeFieldsFrom (tc : Checker s) (params : Int) (lvl : Int) (i : Int) (ty : V
   match T.ctorInfo tc ctor with
   | None -> TRep.Computed
   | Just (CtorInfo.CtorInfo nm _ _ params fields) ->
-      let vars = V.map (\i -> "#f" ++ show i) (V.range 0 (params + fields)) in
+      -- (the field by its own name, which a message may say)
+      let own = match V.find (\x -> fst x == field) (typeFields tc ctor) with | Just (_, x) -> x | None -> "#f" ++ show field in
+      let vars = V.map (\i -> if i == field then own else "#f" ++ show i) (V.range 0 (params + fields)) in
       let k = V.len vars - 1 - field in
-      let alt = CaseAlt.CaseAlt (Head.Con ctor) nm vars (Core.Var k ("#f" ++ show field)) in
+      let alt = CaseAlt.CaseAlt (Head.Con ctor) nm vars (Core.Var k own) in
       rep tc s (ofAnything tc (eval tc s.ctx.env (Core.Case r [alt])) 0)
 
 -- What a family makes of anything.
@@ -573,27 +580,29 @@ fun outside (s : Scope s) (r : TRep) : TRep ! { St s | e } = if V.any (\l -> l >
 -- representation (a type variable of the function's own is `Computed`),
 -- whether it is a type parameter and of how many types, whether it is
 -- erased, and whether it is a record with fields that are types (which a
--- descriptor for each comes with).
-@pub fun functionParams (tc : Checker s) (s : Scope s) (c : Core) : [(TRep, Maybe Int, Bool, Bool)] ! { St s | e } =
+-- descriptor for each comes with). At most `n` of them; and how what it then
+-- gives is represented.
+@pub fun functionParams (tc : Checker s) (s : Scope s) (c : Core) (n : Int) : ([(TRep, Maybe Int, Bool, Bool)], TRep) ! { St s | e } =
   match tyOf tc s.ctx c with
-  | None -> []
-  | Just t -> paramsFrom tc s s t []
+  | None -> ([], TRep.Computed)
+  | Just t -> paramsFrom tc s s t n []
 
 fun isZero (tc : Checker s) (grade : Value) : Bool ! { St s | e } =
   match Va.asConstant (toPoly tc (force tc grade)) with
   | Just g -> G.isZero g
   | None -> False
 
-fun paramsFrom (tc : Checker s) (s : Scope s) (inner : Scope s) (t : Value) (acc : [(TRep, Maybe Int, Bool, Bool)]) : [(TRep, Maybe Int, Bool, Bool)] ! { St s | e } =
+fun paramsFrom (tc : Checker s) (s : Scope s) (inner : Scope s) (t0 : Value) (n : Int) (acc : [(TRep, Maybe Int, Bool, Bool)]) : ([(TRep, Maybe Int, Bool, Bool)], TRep) ! { St s | e } =
+  let (t, _) = splitComp tc t0 in
   match force tc t with
-  | Value.Pi name _ grade _ dom cod ->
+  | Value.Pi name _ grade _ dom cod if V.len acc < n ->
       let isTy = former tc dom in
       let erased = isZero tc grade in
       let r = outside s (rep tc inner dom) in
       let dict = not erased and M.isSome (recordTypeFields tc dom) in
       let lvl = inner.ctx.lvl in
-      paramsFrom tc s (within inner (X.bind inner.ctx None name dom)) (apply tc cod (Va.vvar lvl name)) (V.pushBack acc (r, isTy, erased, dict))
-  | _ -> acc
+      paramsFrom tc s (within inner (X.bind inner.ctx None name dom)) (apply tc cod (Va.vvar lvl name)) n (V.pushBack acc (r, isTy, erased, dict))
+  | _ -> (acc, outside s (rep tc inner t))
 
 -- `head` given only some of its arguments, `args`, as a function that takes
 -- the rest and calls it: what is computed for those given, once, and a
@@ -657,17 +666,6 @@ fun stillToCome (tc : Checker s) (t : Value) (lvl : Int) (acc : [(String, Maybe 
       let g = Va.asConstant (toPoly tc (force tc grade)) in
       stillToCome tc (apply tc cod (Va.vvar lvl nm)) (lvl + 1) (V.pushBack acc (nm, g, quote tc lvl dom))
   | _ -> acc
-
--- How what a function gives back once it has all it takes is represented.
-@pub fun resultRep (tc : Checker s) (s : Scope s) (c : Core) : TRep ! { St s | e } =
-  match tyOf tc s.ctx c with
-  | None -> TRep.Computed
-  | Just t -> resultFrom tc s s t
-
-fun resultFrom (tc : Checker s) (s : Scope s) (inner : Scope s) (t : Value) : TRep ! { St s | e } =
-  match force tc (fst (splitComp tc t)) with
-  | Value.Pi name _ _ _ dom cod -> resultFrom tc s (within inner (X.bind inner.ctx None name dom)) (apply tc cod (Va.vvar inner.ctx.lvl name))
-  | _ -> outside s (rep tc inner t)
 
 -- What a head is given and gives back: how each argument is to be
 -- represented, and how what comes back is; whether what it still takes, or
@@ -743,7 +741,7 @@ fun resultFrom (tc : Checker s) (s : Scope s) (inner : Scope s) (t : Value) : TR
             let waits = (match force tc bare with | Value.Pi _ _ _ _ _ _ -> True | _ -> False) and toldAny tc s.ctx.lvl t in
             -- (what an operation takes and gives is `any` at its handler too,
             -- whatever its effect is told)
-            let bad = V.any (\d -> fst (spoils tc s.ctx.lvl d same [])) doms or fst (restSpoils tc s.ctx.lvl (if operation then bare else t) same []) in
+            let bad = V.any (\d -> fst (spoils tc s.ctx.lvl d same [])) doms or fst (restSpoils tc s.ctx.lvl t operation same []) in
             Just (Walk { args = reps, result, waits, spoiled = if bad then marked else None, wraps })
 
 -- Whether a type given, a family over values, is the same whatever is
@@ -868,13 +866,14 @@ fun fits (tc : Checker s) (ty : Value) : Bool ! { St s | e } =
   V.foldl (\f ia -> Core.App f (if fst ia == at then Core.Var 0 "given" else shifted (snd ia) 1)) (shifted head 1) (V.zip (V.range 0 (V.len args)) args)
 
 -- The same of what a function still takes, and gives in the end.
-fun restSpoils (tc : Checker s) (lvl : Int) (ty : Value) (same : Bool) (seen : [(Int, Int)]) : (Bool, [(Int, Int)]) ! { St s | e } =
+-- (`operation`: whatever its effect is told, its handler has it as `any`.)
+fun restSpoils (tc : Checker s) (lvl : Int) (ty : Value) (operation : Bool) (same : Bool) (seen : [(Int, Int)]) : (Bool, [(Int, Int)]) ! { St s | e } =
   let (f, row) = splitComp tc ty in
   match force tc f with
   | Value.Pi nm _ grade _ dom cod ->
       let (bad, sn) = if isZero tc grade then (False, seen) else spoils tc lvl dom same seen in
-      if bad or toldAny tc lvl row then (True, sn) else restSpoils tc (lvl + 1) (apply tc cod (Va.vvar lvl nm)) same sn
-  | _ -> spoils tc lvl ty same seen
+      if bad or (not operation and toldAny tc lvl row) then (True, sn) else restSpoils tc (lvl + 1) (apply tc cod (Va.vvar lvl nm)) operation same sn
+  | _ -> spoils tc lvl (if operation then f else ty) same seen
 
 -- Whether a value of the data type `u` may have in it, other than as a
 -- field of its own, something its parameter at `place`, a family, makes: a
@@ -1129,6 +1128,23 @@ fun shapeFrom (tc : Checker s) (params : Int) (base : Int) (s : Scope s) (i : In
       shapeFrom tc params base (within s (X.bind s.ctx None name dom)) (i + 1) (apply tc cod (Va.vvar lvl name)) kinds2 fields2
   | _ -> (kinds, fields)
 
+-- Which of a constructor's fields are erased, taken at grade 0 (`ok : [0]
+-- So b`): a value of its holds nothing for them, as a function is given
+-- nothing for such an argument. (A type is held as its descriptor all the
+-- same.)
+@pub fun erasedFields (tc : Checker s) (c : Int) : [Bool] ! { St s | e } =
+  match Hm.lookup c (getRef tc.constants) with
+  | None -> []
+  | Just ty -> erasedFrom tc (ctorParams tc c) (initial tc).lvl 0 ty []
+
+fun erasedFrom (tc : Checker s) (params : Int) (lvl : Int) (i : Int) (ty : Value) (acc : [Bool]) : [Bool] ! { St s | e } =
+  match force tc ty with
+  | Value.Pi name _ grade _ dom cod ->
+      let zero = match Va.asConstant (toPoly tc (force tc grade)) with | Just g -> G.isZero g | None -> False in
+      let acc2 = if i < params then acc else V.pushBack acc (zero and M.isNone (former tc dom)) in
+      erasedFrom tc params (lvl + 1) (i + 1) (apply tc cod (Va.vvar lvl name)) acc2
+  | _ -> acc
+
 -- An operation's shape: its arguments' representations, after the erased
 -- ones, and its result's; a type variable of its own is `Any`.
 @pub fun opShape (tc : Checker s) (op : Int) : Maybe ([TRep], TRep) ! { St s | e } =
@@ -1289,7 +1305,16 @@ fun matchedOn (s : Scope s) (scrutinee : Core) : Maybe Int =
                       match ctorFields tc s.ctx c (freshened tc s.ctx ty) with
                       | Just fields ->
                           let held = M.unwrapOr [] (ctorFields tc s.ctx c (freshened tc s.ctx (marked tc s ty))) in
-                          [(c, name, fields, V.map (\t -> rep tc s t) held)]
+                          let erased = erasedFields tc c in
+                          let field =
+                            \ix ->
+                              match ix with
+                              | (i, t) ->
+                                  if V.getOr False erased i then ShownField.Erased
+                                  else if M.isSome (former tc t) then ShownField.Type
+                                  else ShownField.Value t
+                          in
+                          [(c, name, V.map field (V.zip (V.range 0 (V.len fields)) fields), V.map (\t -> rep tc s t) held)]
                       | None -> [])
                     sorted
                 in
@@ -1588,8 +1613,10 @@ fun rowUnion (row : Row) (more : Row) : Row =
 -- The type of a term in a scope, if it can be worked out.
 @pub fun tyOf (tc : Checker s) (ctx : Ctx) (c : Core) : Maybe Value ! { St s | e } =
   match c with
-  | Core.Var i _ -> if i < ctx.lvl then Just (X.typeAt ctx (ctx.lvl - i - 1)) else None
-  | Core.Opaque u _ -> Hm.lookup u (getRef tc.constants)
+  -- (a definition with effects has them in its type, which what it gives
+  -- has not: `c : Int ! Abort` is an `Int`)
+  | Core.Var i _ -> if i < ctx.lvl then Just (fst (splitComp tc (X.typeAt ctx (ctx.lvl - i - 1)))) else None
+  | Core.Opaque u _ -> M.map (\t -> fst (splitComp tc t)) (Hm.lookup u (getRef tc.constants))
   | Core.Lit l -> Just (Value.LitTy (C.literalBuiltin l))
   | Core.Prim p ->
       (match Hm.lookup (primUnique p) ctx.names with

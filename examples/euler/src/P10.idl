@@ -1,7 +1,7 @@
 -- Problem 10: the sum of all the primes below two million, by the sieve of
 -- Eratosthenes, in a mutable array changed in place.
 
-use Std.Collections.MArray (MArray, new, read, write, freeze)
+use Std.Collections.MArray (MArray, new, readOr, write, freeze)
 
 limit : Int
 limit = 2000000
@@ -15,14 +15,14 @@ sieve : (m : MArray Bool) -> (p : Int) -> MArray Bool ! Div
 sieve m p =
   if limit < p * p + 1 then m
   else
-    case read m p of
+    case readOr False m p of
       (b, m2) -> let [prime] = b in if prime then sieve (crossOff m2 p (p * p)) (p + 1) else sieve m2 (p + 1)
 
 -- The sum of the numbers from `i` on that the sieve left.
 sumFrom : (primes : Array Bool) -> (i : Int) -> (acc : Int) -> Int ! Div
 sumFrom primes i acc =
   if i == limit then acc
-  else sumFrom primes (i + 1) (if arrayGet primes i then acc + i else acc)
+  else sumFrom primes (i + 1) (if arrayGetOr False primes i then acc + i else acc)
 
 answer : Int ! Div
 answer = sumFrom (freeze (sieve (new limit True) 2)) 2 0

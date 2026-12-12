@@ -322,7 +322,9 @@ charLength s = arrayLen (stringToChars s)
 -- The character at `i`, counting characters, if there is one.
 @pub
 charAt : String -> Int -> Maybe Char
-charAt s i = let cs = stringToChars s in if i < 0 then Nothing else if i < arrayLen cs then Just (arrayGet cs i) else Nothing
+charAt s i = let cs = stringToChars s in case arrayIndex cs i of
+  Just ok -> Just (arrayAt cs i ok)
+  Nothing -> Nothing
 
 -- ---------------------------------------------------------------------------
 -- Showing a list

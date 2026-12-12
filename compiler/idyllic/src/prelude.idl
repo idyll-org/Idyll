@@ -192,8 +192,64 @@ Array : Type -> Type
 @native
 arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
 
+-- `So b`: that the test `b` came out `True`, as a type. Its one value,
+-- `So.Oh`, has the type `So True` and no other, so a function that takes a
+-- `So t` can only be given one where `t` is `True`; `holds` gives one where
+-- it is. A proof like this is wanted by the types alone, so it is taken at
+-- grade `0`, and is never there at run time.
+data So : Bool -> Type where
+  Oh : So True
+
+-- `So b`, if `b` is `True`.
+holds : (b : [1] Bool) -> Maybe (So b)
+holds True = Just So.Oh
+holds False = Nothing
+
+-- That `i` is an index of something `n` long: `0 <= i` (which the
+-- primitive says as `-1 < i`) and `i < n`. `checkBounds` gives one, where
+-- it is so. Both are erased, so one holds nothing when the program runs.
+data InBounds (i : Int) (n : Int) : Type where
+  InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
+
+-- That `i` is an index of something `n` long, if it is.
+checkBounds : (i : [] Int) -> (n : [0..1] Int) -> Maybe (InBounds i n)
+checkBounds i n = boundsOf (intLt (intSub 0 1) i) (intLt i n) (\p -> p) (\p -> p)
+
+-- `checkBounds`, given its two tests, `lo` and `hi`, as variables, so that
+-- matching on them teaches the types: where both are `True`, `So.Oh` is a
+-- `So lo`, and what the test was of is what `isLo` (erased) says it was.
+boundsOf : {i n : Int} -> (lo : Bool) -> (hi : [0..1] Bool) -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i)) -> (isHi : [0] So hi -> So (intLt i n)) -> Maybe (InBounds i n)
+boundsOf True True isLo isHi = Just (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
+boundsOf lo hi isLo isHi = Nothing
+
+-- The element at `i`, which `ok` proves is an index of `xs`: nothing to
+-- fail. The proof is erased, and the element read as `arrayGet` reads it,
+-- in constant time, with no check.
 @native
-arrayGet : {a : Type} -> (xs : [0..1] Array a) -> Int -> a
+arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
+
+-- The proof that `i` is an index of `xs`, if it is one: what `arrayAt`
+-- takes. The test a program makes anyway, `i < arrayLen xs`, made this way
+-- gives the proof in the branch where it holds:
+--
+--   case arrayIndex xs i of
+--     Just ok -> arrayAt xs i ok
+--     Nothing -> 0
+arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : [] Int) -> Maybe (InBounds i (arrayLen xs))
+arrayIndex xs i = checkBounds i (arrayLen xs)
+
+-- The element at `i`, checked: an index outside `xs` aborts, saying the
+-- index and the length. A pure function could not stop like that (a proof
+-- of anything could be made of one that does: `arrayGet #[;] 0 : Void`),
+-- so this one has the effect `Abort`, and `arrayAt` is the pure one.
+arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+arrayGet xs i = arrayGetIf xs i (intLt (intSub 0 1) i) (intLt i (arrayLen xs)) (\p -> p) (\p -> p)
+
+-- `arrayGet`, given `arrayIndex`'s two tests, as `boundsOf` is: nothing is
+-- made for them.
+arrayGetIf : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> (lo : Bool) -> (hi : [0..1] Bool) -> (isLo : [0] So lo -> So (intLt (intSub 0 1) i)) -> (isHi : [0] So hi -> So (intLt i (arrayLen xs))) -> a ! Abort
+arrayGetIf xs i True True isLo isHi = arrayAt xs i (InBounds.InBounds (isLo So.Oh) (isHi So.Oh))
+arrayGetIf xs i lo hi isLo isHi = abort ("arrayGet: index " ++ showInt i ++ " out of bounds (len " ++ showInt (arrayLen xs) ++ ")")
 
 @native
 arrayGetOr : {a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> Int -> a

@@ -22,7 +22,9 @@
 -- a probe steps over, and tombstones count towards the three quarters, so a
 -- table filled and emptied over and over is rebuilt rather than probed to
 -- its end. Every slot keeps its key's hash, so a probe compares hashes
--- before keys, and growing hashes nothing again.
+-- before keys, and growing hashes nothing again. A probe's index is masked
+-- into the slots, so every read is of one; it is read with `readOr`, as if
+-- empty were it not, which keeps the table pure.
 --
 -- Keys may be anything with a `Hash`, as for `HashMap`.
 
@@ -88,7 +90,7 @@ maskOf slots = case M.length slots of
 find : {k v : Type} -> {auto hk : Hash k} -> MArray (Slot k v) -> (mask : [] Int) -> (h : [] Int) -> (key : [] k) -> (i : [] Int) -> (Int [], MArray (Slot k v))
 find slots mask h key i =
   let idx = bitAnd (h + i) mask in
-  case M.read slots idx of
+  case M.readOr Slot.Empty slots idx of
     (b, s2) -> let [slot] = b in case slot of
       Slot.Empty -> ([0 - 1], s2)
       Slot.Tomb -> find s2 mask h key (i + 1)
@@ -100,7 +102,7 @@ find slots mask h key i =
 place : {k v : Type} -> {auto hk : Hash k} -> MArray (Slot k v) -> (mask : [] Int) -> (h : [] Int) -> (key : [] k) -> (i : [] Int) -> (free : [] Int) -> ((Int, Bool) [], MArray (Slot k v))
 place slots mask h key i free =
   let idx = bitAnd (h + i) mask in
-  case M.read slots idx of
+  case M.readOr Slot.Empty slots idx of
     (b, s2) -> let [slot] = b in case slot of
       Slot.Empty -> ([(if free >= 0 then free else idx, False)], s2)
       Slot.Tomb -> place s2 mask h key (i + 1) (if free >= 0 then free else idx)
@@ -121,7 +123,7 @@ lookup : {k v : Type} -> {auto hk : Hash k} -> (key : [] k) -> HashTable k v -> 
 lookup key (HashTable.Table slots n tombs) = case located slots key of
   (bi, s2) -> let [idx] = bi in
     if idx < 0 then ([Nothing], HashTable.Table s2 n tombs)
-    else case M.read s2 idx of
+    else case M.readOr Slot.Empty s2 idx of
       (b, s3) -> let [slot] = b in case slot of
         Slot.Full h2 k2 v -> ([Just v], HashTable.Table s3 n tombs)
         Slot.Empty -> ([Nothing], HashTable.Table s3 n tombs)
@@ -160,12 +162,12 @@ insertWith f key value (HashTable.Table slots n tombs) =
   case maskOf slots of
     (bm, s1) -> let [mask] = bm in case place s1 mask h key 0 (0 - 1) of
       (bp, s2) -> let [p] = bp in case p of
-        (idx, True) -> case M.read s2 idx of
+        (idx, True) -> case M.readOr Slot.Empty s2 idx of
           (b, s3) -> let [slot] = b in case slot of
             Slot.Full h2 k2 old -> HashTable.Table (M.write s3 idx (Slot.Full h key (f value old))) n tombs
             Slot.Empty -> HashTable.Table s3 n tombs
             Slot.Tomb -> HashTable.Table s3 n tombs
-        (idx, False) -> case M.read s2 idx of
+        (idx, False) -> case M.readOr Slot.Empty s2 idx of
           (b, s3) -> let [slot] = b in
             let wasTomb = (case slot of
               Slot.Tomb -> True
@@ -179,7 +181,7 @@ adjust : {k v : Type} -> {auto hk : Hash k} -> (key : [] k) -> (f : [] ((old : [
 adjust key f (HashTable.Table slots n tombs) = case located slots key of
   (bi, s2) -> let [idx] = bi in
     if idx < 0 then HashTable.Table s2 n tombs
-    else case M.read s2 idx of
+    else case M.readOr Slot.Empty s2 idx of
       (b, s3) -> let [slot] = b in case slot of
         Slot.Full h k2 old -> HashTable.Table (M.write s3 idx (Slot.Full h k2 (f old))) n tombs
         Slot.Empty -> HashTable.Table s3 n tombs
@@ -219,7 +221,7 @@ grow (HashTable.Table slots n tombs) = case M.length slots of
 moved : {k v : Type} -> MArray (Slot k v) -> MArray (Slot k v) -> (mask : [] Int) -> (i : [] Int) -> (cap : [] Int) -> MArray (Slot k v)
 moved old fresh mask i cap =
   if i >= cap then (let ignored = M.freeze old in fresh)
-  else case M.read old i of
+  else case M.readOr Slot.Empty old i of
     (b, o2) -> let [slot] = b in case slot of
       Slot.Full h key value -> moved o2 (reinsert fresh mask h key value 0) mask (i + 1) cap
       Slot.Empty -> moved o2 fresh mask (i + 1) cap
@@ -231,7 +233,7 @@ moved old fresh mask i cap =
 reinsert : {k v : Type} -> MArray (Slot k v) -> (mask : [] Int) -> (h : [] Int) -> (key : [] k) -> (value : [] v) -> (i : [] Int) -> MArray (Slot k v)
 reinsert slots mask h key value i =
   let idx = bitAnd (h + i) mask in
-  case M.read slots idx of
+  case M.readOr Slot.Empty slots idx of
     (b, s2) -> let [slot] = b in case slot of
       Slot.Empty -> M.write s2 idx (Slot.Full h key value)
       Slot.Tomb -> reinsert s2 mask h key value (i + 1)
@@ -252,7 +254,7 @@ foldl f acc (HashTable.Table slots n tombs) = case M.length slots of
 foldSlots : {k v a : Type} -> (f : [] ((acc : [] a) -> (key : [] k) -> (value : [] v) -> a)) -> (acc : [] a) -> MArray (Slot k v) -> (i : [] Int) -> (cap : [] Int) -> a []
 foldSlots f acc slots i cap =
   if i >= cap then (let ignored = M.freeze slots in [acc])
-  else case M.read slots i of
+  else case M.readOr Slot.Empty slots i of
     (b, s2) -> let [slot] = b in case slot of
       Slot.Full h key value -> foldSlots f (f acc key value) s2 (i + 1) cap
       Slot.Empty -> foldSlots f acc s2 (i + 1) cap

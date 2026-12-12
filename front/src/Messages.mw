@@ -161,6 +161,9 @@ fun worded (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diag
       else if kind == "MissingOperations" then withLabel at "missing: ${S.join ", " words}" (errorAt at "the handler does not handle every operation")
       else if kind == "IndexedNeedsSignatures" then withLabel at "declare them with where, as in  C : .. -> T i" (errorAt at "${word 0} has indices, so its constructors need types")
       else if kind == "OpSignature" then withLabel at "an operation takes arguments and gives a result, as in a -> b; use () for none" (errorAt at "${word 0} is not an operation's type")
+      else if kind == "NativeOutsideStd" then
+        withNote "the prelude and Std declare every native there is; use theirs"
+          (withLabel at "a native is whatever its declaration says it is, so a program declares none of its own: ${word 0} as another type could prove anything" (errorAt at "@native is for the prelude and Std"))
       else if kind == "UnknownNative" then
         withLabel at "@native declares something every back end implements, and this is not one of them" (errorAt at "there is no native called ${word 0}")
       else if kind == "NoMeaning" then

@@ -696,7 +696,9 @@ fn apply(fun: &Value, arg: Rc<Value>) -> Result<Control, EvalError> {
         Value::Native { info, seen, args } => {
             let mut args = args.clone();
             args.push(arg);
-            if args.len() < info.native.arity() {
+            // (a proof, `arrayAt`'s, comes after what it takes, and is
+            // waited for, but not looked at)
+            if args.len() < info.native.arity() + info.native.proofs() {
                 return value(Value::Native { info: *info, seen: seen + 1, args });
             }
             native(info.native, &args).map(|v| Control::Return(Rc::new(v)))
@@ -770,7 +772,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             _ => return stuck("setRef is given something that is not a cell"),
         },
         Native::ArrayLen => Value::Int(array(&args[0])?.len() as i64),
-        Native::ArrayGet => {
+        Native::ArrayAt => {
             let items = array(&args[0])?;
             items[at(&items, int(&args[1])?)?].as_ref().clone()
         }
@@ -949,7 +951,12 @@ pub fn show(v: &Value) -> Option<String> {
             let mut out = name.to_string();
             for f in fields {
                 out.push(' ');
-                out.push_str(&atom(show(f)?));
+                // (what is not there at run time, as a pattern leaves it
+                // out: a field at grade `0`, or a type)
+                match &**f {
+                    Value::Erased => out.push('_'),
+                    f => out.push_str(&atom(show(f)?)),
+                }
             }
             Some(out)
         }

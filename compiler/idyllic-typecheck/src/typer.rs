@@ -111,7 +111,7 @@ pub enum Shown {
 pub struct ShownCtor {
     pub unique: usize,
     pub name: String,
-    pub fields: Vec<Rc<Value>>,
+    pub fields: Vec<ShownField>,
     /// how each is held: see [`Typer::alt_reps`]
     pub held: Vec<Rep>,
 }
@@ -150,6 +150,17 @@ pub struct Walk {
     /// type here, and as the head is told it: what is given is a function
     /// that does with `any` what that one does (see `Lower::converted`)
     pub wraps: Vec<(usize, Rc<Value>, Rc<Value>)>,
+}
+
+/// A constructor's field, to be written out.
+#[derive(Clone, Debug)]
+pub enum ShownField {
+    /// a value of this type
+    Value(Rc<Value>),
+    /// a type, or a family, held as its descriptor, with nothing to write
+    Type,
+    /// one that is erased, and not there
+    Erased,
 }
 
 /// A program's types after checking: see the module docs.
@@ -662,9 +673,11 @@ impl Typer {
     /// what a descriptor passed with the record says.
     pub fn field_rep(&mut self, s: &Scope, record: &Rc<Core>, ctor: usize, field: usize) -> Rep {
         let Some(info) = self.chk.ctors.get(&ctor).cloned() else { return Rep::Computed };
-        let vars: Vec<String> = (0..info.params + info.fields).map(|i| format!("#f{i}")).collect();
+        // (the field by its own name, which a message may say)
+        let name = self.type_fields(ctor).into_iter().find(|f| f.0 == field).map_or_else(|| format!("#f{field}"), |f| f.1);
+        let vars: Vec<String> = (0..info.params + info.fields).map(|i| if i == field { name.clone() } else { format!("#f{i}") }).collect();
         let k = vars.len() - 1 - field;
-        let alt = CaseAlt { head: Head::Con(ctor), name: info.name.clone(), vars, body: Rc::new(Core::Var(k, format!("#f{field}"))) };
+        let alt = CaseAlt { head: Head::Con(ctor), name: info.name.clone(), vars, body: Rc::new(Core::Var(k, name)) };
         let c = Rc::new(Core::Case(record.clone(), Rc::new(vec![alt])));
         let v = self.chk.eval(&s.ctx.env, &c);
         // (a family: what it makes of anything)
@@ -727,22 +740,25 @@ impl Typer {
     /// the function's own is [`Rep::Computed`]), whether it is a type parameter
     /// and of how many types, whether it is erased, and whether it is a record with fields that are
     /// types (which a descriptor for each comes with).  What a partial
-    /// application waits for.
-    pub fn function_params(&mut self, s: &Scope, c: &Rc<Core>) -> Vec<(Rep, Option<usize>, bool, bool)> {
-        let Some(mut t) = self.ty(&s.ctx, c) else { return Vec::new() };
+    /// application waits for, at most `n` of them; and how what it then
+    /// gives is represented.
+    pub fn function_params(&mut self, s: &Scope, c: &Rc<Core>, n: usize) -> (Vec<(Rep, Option<usize>, bool, bool)>, Rep) {
+        let Some(mut t) = self.ty(&s.ctx, c) else { return (Vec::new(), Rep::Computed) };
+        // (a variable of the function's own is not in `s`)
+        let outer = |this: &Self, r: Rep| if this.told_by(r).iter().any(|l| *l >= s.ctx.lvl) { Rep::Computed } else { r };
         let mut inner = s.clone();
         let mut out = Vec::new();
-        while let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(t.clone()) {
+        while let (true, Value::Pi { name, grade, dom, cod, .. }) = (out.len() < n, &*self.chk.force(t.clone())) {
             let is_type = self.former(dom);
             let erased = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
-            let rep = self.rep(&inner, dom);
-            let rep = if self.told_by(rep).iter().any(|l| *l >= s.ctx.lvl) { Rep::Computed } else { rep };
+            let rep = outer(self, self.rep(&inner, dom));
             out.push((rep, is_type, erased, !erased && self.record_type_fields(dom).is_some()));
             let lvl = inner.ctx.lvl;
             inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
-            t = self.chk.apply(cod, vvar(lvl, name.clone()));
+            t = self.chk.split_comp(self.chk.apply(cod, vvar(lvl, name.clone()))).0;
         }
-        out
+        let result = outer(self, self.rep(&inner, &t));
+        (out, result)
     }
 
     /// `head` given only some of its arguments, `args` (in `s`), as a
@@ -804,22 +820,6 @@ impl Typer {
             body = Rc::new(Core::Let("given".into(), shifted(&c, before), body));
         }
         Some(body)
-    }
-
-    /// How what a function (in `s`) gives back once it has all it takes is
-    /// represented.
-    pub fn result_rep(&mut self, s: &Scope, c: &Rc<Core>) -> Rep {
-        let Some(mut t) = self.ty(&s.ctx, c) else { return Rep::Computed };
-        let mut inner = s.clone();
-        loop {
-            let (f, _) = self.chk.split_comp(t.clone());
-            let Value::Pi { name, dom, cod, .. } = &*self.chk.force(f) else { break };
-            let lvl = inner.ctx.lvl;
-            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
-            t = self.chk.apply(cod, vvar(lvl, name.clone()));
-        }
-        let rep = self.rep(&inner, &t);
-        if self.told_by(rep).iter().any(|l| *l >= s.ctx.lvl) { Rep::Computed } else { rep }
     }
 
     /// What `head` (in `s`) is given and gives back, applied to `args`.
@@ -886,9 +886,8 @@ impl Typer {
             out.waits = matches!(*self.chk.force(rest), Value::Pi { .. }) && self.told_any(s.ctx.lvl, &t);
             // (what an operation takes and gives is `any` at its handler too,
             // whatever its effect is told)
-            let rest = if operation { self.chk.split_comp(t).0 } else { t };
             let seen = &mut Vec::new();
-            if doms.iter().any(|d| self.spoils(s.ctx.lvl, d, steady, seen)) || self.rest_spoils(s.ctx.lvl, &rest, steady, seen) {
+            if doms.iter().any(|d| self.spoils(s.ctx.lvl, d, steady, seen)) || self.rest_spoils(s.ctx.lvl, &t, operation, steady, seen) {
                 out.spoiled = marked;
             }
         }
@@ -937,8 +936,7 @@ impl Typer {
 
     /// Whether `ty`, as [`Typer::walk`] marks it, is of a function that takes
     /// or gives what is `any` there, and nothing that has that inside it but
-    /// other such functions. (One of nothing but what is erased is no
-    /// function when the program runs.)
+    /// other such functions.
     fn converts(&self, lvl: Lvl, ty: &Rc<Value>) -> bool {
         if !self.told_any(lvl, ty) {
             return false;
@@ -954,9 +952,8 @@ impl Typer {
             };
             !self.told_any(FRESH, &e) && (!self.told_any(FRESH, &t) || plain)
         };
-        let (mut at, mut lvl, mut takes) = (f, lvl, false);
-        while let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(self.chk.split_comp(at.clone()).0) {
-            takes |= !self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+        let (mut at, mut lvl) = (f, lvl);
+        while let Value::Pi { name, dom, cod, .. } = &*self.chk.force(self.chk.split_comp(at.clone()).0) {
             let inner = matches!(*self.chk.force(dom.clone()), Value::Pi { .. });
             if self.former(dom).is_some() || !fits(dom) || (inner && self.told_any(lvl, dom) && !self.converts(lvl, dom)) {
                 return false;
@@ -967,7 +964,7 @@ impl Typer {
                 return false;
             }
         }
-        takes
+        true
     }
 
     /// A function type's argument, and what it gives of the variable that
@@ -1033,13 +1030,15 @@ impl Typer {
     }
 
     /// The same of what a function still takes, and gives in the end.
-    fn rest_spoils(&self, lvl: Lvl, ty: &Rc<Value>, steady: bool, seen: &mut Vec<(usize, usize)>) -> bool {
+    fn rest_spoils(&self, lvl: Lvl, ty: &Rc<Value>, operation: bool, steady: bool, seen: &mut Vec<(usize, usize)>) -> bool {
         let (f, e) = self.chk.split_comp(ty.clone());
-        let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(f) else { return self.spoils(lvl, ty, steady, seen) };
+        let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(f.clone()) else {
+            return self.spoils(lvl, if operation { &f } else { ty }, steady, seen);
+        };
         let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
-        self.told_any(lvl, &e)
+        (!operation && self.told_any(lvl, &e))
             || (!zero && self.spoils(lvl, dom, steady, seen))
-            || self.rest_spoils(lvl + 1, &self.chk.apply(cod, vvar(lvl, name.clone())), steady, seen)
+            || self.rest_spoils(lvl + 1, &self.chk.apply(cod, vvar(lvl, name.clone())), operation, steady, seen)
     }
 
     /// Whether [`ANY`] is anywhere in `v`.
@@ -1219,6 +1218,28 @@ impl Typer {
             i += 1;
         }
         Some((kinds, fields))
+    }
+
+    /// Which of a constructor's fields are erased, taken at grade `0`
+    /// (`ok : [0] So b`): a value of its holds nothing for them, as a
+    /// function is given nothing for such an argument. (A type, or a family,
+    /// is held as its descriptor all the same.)
+    pub fn erased_fields(&self, ctor: usize) -> Vec<bool> {
+        let Some(mut ty) = self.chk.constants.get(&ctor).cloned() else { return Vec::new() };
+        let params = self.ctor_params(ctor);
+        let mut lvl = self.scope().ctx.lvl;
+        let mut out = Vec::new();
+        let mut i = 0;
+        while let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(ty.clone()) {
+            if i >= params {
+                let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+                out.push(zero && self.former(dom).is_none());
+            }
+            ty = self.chk.apply(cod, vvar(lvl, name.clone()));
+            lvl += 1;
+            i += 1;
+        }
+        out
     }
 
     /// An operation's shape, from its type: its arguments' representations
@@ -1471,6 +1492,13 @@ impl Typer {
                         let marked = self.freshened(s, &marked);
                         let held = self.ctor_fields(s, c, &marked).unwrap_or_default();
                         let held = held.iter().map(|t| self.rep(s, t)).collect();
+                        let erased = self.erased_fields(c);
+                        let field = |(i, ty): (usize, Rc<Value>)| match self.former(&ty) {
+                            _ if erased.get(i) == Some(&true) => ShownField::Erased,
+                            Some(_) => ShownField::Type,
+                            None => ShownField::Value(ty),
+                        };
+                        let fields = fields.into_iter().enumerate().map(field).collect();
                         out.push(ShownCtor { unique: c, name, fields, held });
                     }
                 }
@@ -1797,8 +1825,10 @@ impl Typer {
     fn ty(&mut self, ctx: &Ctx, c: &Rc<Core>) -> Option<Rc<Value>> {
         let erased = |t: Rc<Value>| Some(t);
         Some(match &**c {
-            Core::Var(i, _) => ctx.binders.get(ctx.lvl.checked_sub(i + 1)?)?.ty.clone(),
-            Core::Opaque(u, _) => self.chk.constants.get(u)?.clone(),
+            // (a definition with effects has them in its type, which what it
+            // gives has not: `c : Int ! Abort` is an `Int`)
+            Core::Var(i, _) => self.chk.split_comp(ctx.binders.get(ctx.lvl.checked_sub(i + 1)?)?.ty.clone()).0,
+            Core::Opaque(u, _) => self.chk.split_comp(self.chk.constants.get(u)?.clone()).0,
             Core::Lit(l) => Rc::new(Value::LitTy(lit_builtin(l))),
             Core::Prim(p) => match ctx.names.get(&p.unique())? {
                 super::Entry::Local(l) => ctx.binders[*l].ty.clone(),

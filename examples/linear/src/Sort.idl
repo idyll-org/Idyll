@@ -6,16 +6,18 @@
 
 @linear
 
-use Std.Collections.MArray (MArray, length, read, swap, freeze, thaw)
+use Std.Collections.MArray (MArray, length, readOr, swap, freeze, thaw)
 
 -- The element at `j` moved left past every greater one before it, the
--- elements before `j` being in order already. `read` gives the array back
--- with the element, which is boxed, `[x]`, to be used as often as wanted.
+-- elements before `j` being in order already. `readOr` gives the array
+-- back with the element, which is boxed, `[x]`, to be used as often as
+-- wanted; or with `0` in the box, were `j` not an index of the array (it
+-- always is: `sortFrom` counts below the length).
 sink : (m : MArray Int) -> (j : [] Int) -> MArray Int ! Div
 sink m j =
   if j < 1 then m
-  else case read m (j - 1) of
-    (before, m2) -> case read m2 j of
+  else case readOr 0 m (j - 1) of
+    (before, m2) -> case readOr 0 m2 j of
       (here, m3) -> let [x] = before in let [y] = here in
         if y < x then sink (swap m3 (j - 1) j) (j - 1) else m3
 

@@ -28,14 +28,24 @@ use std::rc::Rc;
 pub struct NativeInfo {
     pub native: Native,
     /// how many erased (implicit) arguments come before the ones it takes
-    /// at run time, of which there are `native.arity()`
+    /// at run time, of which there are `native.arity()`; erased proofs,
+    /// `native.proofs()` of them, follow those
     pub params: usize,
 }
 
 impl Checker {
+    /// The natives a program declares itself, which only the prelude and
+    /// Std may: each is an error, and a name of no type that is known.
+    pub(super) fn foreign_natives(&mut self, ctx: &Ctx, natives: &[&hir::NativeDecl]) -> Ctx {
+        natives.iter().fold(ctx.clone(), |ctx, n| {
+            self.error(n.id, TypeErrorKind::NativeOutsideStd(n.name.text.clone()));
+            self.declare_constant(&ctx, &n.name, Rc::new(Value::Error))
+        })
+    }
+
     /// Declare the natives of one kind: the types, or the operations.  A
     /// name that is no native is reported with the operations.
-    pub(super) fn declare_natives(&mut self, ctx: &Ctx, natives: &[hir::NativeDecl], types: bool) -> Ctx {
+    pub(super) fn declare_natives(&mut self, ctx: &Ctx, natives: &[&hir::NativeDecl], types: bool) -> Ctx {
         let mut ctx = ctx.clone();
         for n in natives {
             let Some(native) = Native::from_name(&n.name.text) else {
@@ -54,7 +64,12 @@ impl Checker {
                 // a type constructor: its kind ends in a universe
                 true => ends_in_universe(&sig),
                 // (a cell's operations end in `Mut`, and only they)
-                false => arity == native.arity() && ends_in_effects(&sig) == native.is_mutation(),
+                // (and a proof, `arrayAt`'s, is an argument at grade 0)
+                false => {
+                    arity == native.arity() + native.proofs()
+                        && erased_last(&sig, native.proofs())
+                        && ends_in_effects(&sig) == native.is_mutation()
+                }
             };
             if !fits && !matches!(*sig, Core::Error) {
                 let why = if native.is_type() {
@@ -62,8 +77,13 @@ impl Checker {
                 } else {
                     let n = native.arity();
                     let s = if n == 1 { "" } else { "s" };
+                    let proofs = match native.proofs() {
+                        0 => String::new(),
+                        1 => " then a proof at grade 0,".to_string(),
+                        p => format!(" then {p} proofs at grade 0,"),
+                    };
                     let effects = if native.is_mutation() { "ends in the effect Mut" } else { "has no effects" };
-                    format!("it takes {n} argument{s} at run time, after any implicit ones, and {effects}")
+                    format!("it takes {n} argument{s} at run time, after any implicit ones,{proofs} and {effects}")
                 };
                 self.error(n.id, TypeErrorKind::NativeSignature(n.name.text.clone(), why));
             }
@@ -157,6 +177,21 @@ fn shape(c: &Rc<Core>) -> (usize, usize) {
         at = cod;
     }
     (params, arity)
+}
+
+/// Whether a native's type's last `n` binders are explicit and at grade
+/// `0`: proofs, which it is given only for the types, and which are erased.
+fn erased_last(c: &Rc<Core>, n: usize) -> bool {
+    let mut binders = Vec::new();
+    let mut at = c;
+    while let Core::Pi { icit, grade, cod, .. } = &**at {
+        binders.push((*icit, grade.clone()));
+        at = cod;
+    }
+    binders.len() >= n
+        && binders[binders.len() - n..]
+            .iter()
+            .all(|(icit, grade)| *icit == Icit::Explicit && matches!(&**grade, Core::GradeLit(g) if g.is_zero()))
 }
 
 fn result_of(c: &Rc<Core>) -> &Rc<Core> {

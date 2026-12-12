@@ -1,6 +1,6 @@
 -- Arrays: elements side by side in memory, read at any index in constant
 -- time. The prelude declares `Array` itself, its literals (`#[1; 2; 3]`,
--- `#[x;]`, `#[;]`), and its natives (`arrayLen`, `arrayGet`, `arraySet`,
+-- `#[x;]`, `#[;]`), and its natives (`arrayLen`, `arrayAt`, `arraySet`,
 -- `arrayPush`, ...); this is the rest.
 --
 -- An array is persistent: `set` gives a new array and the old one is still
@@ -11,13 +11,15 @@
 -- An array, and what is read out of it, may be used as often as wanted, as
 -- anything in Std may: these say nothing about grades.
 --
--- Indexing with an `Int` checks it: `get` gives a `Maybe`. An index can
--- also be checked once and then used as often as wanted: `checkIndex` gives
--- a `Fin (size xs)`, an index the type says is in range of `xs`, which
--- `at` takes and cannot fail with. `indices` gives every one of them.
+-- Nothing here fails, or has an effect it was not given: every element is
+-- read with the prelude's `arrayAt`, given the proof (`arrayIndex`) that its
+-- index is in range. Indexing with an `Int` checks it: `get` gives a
+-- `Maybe`. An index can also be checked once and then used as often as
+-- wanted: `checkIndex` gives an `Index (arrayLen xs)`, an index with the
+-- proof that it is one of `xs`, which `at` takes and cannot fail with.
+-- `indices` gives every one of them.
 
 use Std.Num.Nat (Nat)
-use Std.Num.Fin (Fin)
 
 @pub
 empty : {a : Type} -> Array a
@@ -43,7 +45,9 @@ inRange xs i = if i < 0 then False else i < arrayLen xs
 -- The element at `i`, counting from zero, if there is one.
 @pub
 get : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe a
-get xs i = if inRange xs i then Just (arrayGet xs i) else Nothing
+get xs i = case arrayIndex xs i of
+  Just ok -> Just (arrayAt xs i ok)
+  Nothing -> Nothing
 
 -- The element at `i`, or `fallback` if there is none.
 @pub
@@ -66,7 +70,9 @@ set xs i x = if inRange xs i then arraySet xs i x else xs
 -- `xs` with what is at `i` replaced by `f` of it.
 @pub
 update : {a : Type} -> (xs : Array a) -> (i : Int) -> (f : ((x : a) -> a ! e)) -> Array a ! e
-update xs i f = if inRange xs i then arraySet xs i (f (arrayGet xs i)) else xs
+update xs i f = case arrayIndex xs i of
+  Just ok -> arraySet xs i (f (arrayAt xs i ok))
+  Nothing -> xs
 
 -- One more, at the end.
 @pub
@@ -115,7 +121,9 @@ map f xs = mapFrom f xs 0 #[;]
 
 @terminating
 mapFrom : {a b : Type} -> (f : ((x : a) -> b ! e)) -> (xs : Array a) -> (i : Int) -> Array b -> Array b ! e
-mapFrom f xs i acc = if i < arrayLen xs then mapFrom f xs (i + 1) (arrayPush acc (f (arrayGet xs i))) else acc
+mapFrom f xs i acc = case arrayIndex xs i of
+  Just ok -> mapFrom f xs (i + 1) (arrayPush acc (f (arrayAt xs i ok)))
+  Nothing -> acc
 
 -- `f (.. (f (f z x0) x1) ..) xn`, from the left.
 @pub
@@ -124,7 +132,9 @@ foldl f z xs = foldlFrom f z xs 0
 
 @terminating
 foldlFrom : {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (xs : Array a) -> (i : Int) -> b ! e
-foldlFrom f z xs i = if i < arrayLen xs then foldlFrom f (f z (arrayGet xs i)) xs (i + 1) else z
+foldlFrom f z xs i = case arrayIndex xs i of
+  Just ok -> foldlFrom f (f z (arrayAt xs i ok)) xs (i + 1)
+  Nothing -> z
 
 -- `f x0 (f x1 (.. (f xn z)))`, from the right.
 @pub
@@ -133,7 +143,9 @@ foldr f z xs = foldrFrom f z xs (arrayLen xs - 1)
 
 @terminating
 foldrFrom : {a b : Type} -> (f : ((x : a) -> (acc : b) -> b ! e)) -> (z : b) -> (xs : Array a) -> (i : Int) -> b ! e
-foldrFrom f z xs i = if i < 0 then z else foldrFrom f (f (arrayGet xs i) z) xs (i - 1)
+foldrFrom f z xs i = case arrayIndex xs i of
+  Just ok -> foldrFrom f (f (arrayAt xs i ok) z) xs (i - 1)
+  Nothing -> z
 
 -- `f` of each element, for what it does.
 @pub
@@ -147,10 +159,9 @@ filter keep xs = filterFrom keep xs 0 #[;]
 
 @terminating
 filterFrom : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> (i : Int) -> Array a -> Array a ! e
-filterFrom keep xs i acc =
-  if i < arrayLen xs
-    then filterFrom keep xs (i + 1) (if keep (arrayGet xs i) then arrayPush acc (arrayGet xs i) else acc)
-    else acc
+filterFrom keep xs i acc = case arrayIndex xs i of
+  Just ok -> filterFrom keep xs (i + 1) (if keep (arrayAt xs i ok) then arrayPush acc (arrayAt xs i ok) else acc)
+  Nothing -> acc
 
 -- Where the first element that passes the test is, if any does; it stops
 -- there.
@@ -160,14 +171,16 @@ findIndex keep xs = findFrom keep xs 0
 
 @terminating
 findFrom : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> (i : Int) -> Maybe Int ! e
-findFrom keep xs i = if i < arrayLen xs then (if keep (arrayGet xs i) then Just i else findFrom keep xs (i + 1)) else Nothing
+findFrom keep xs i = case arrayIndex xs i of
+  Just ok -> if keep (arrayAt xs i ok) then Just i else findFrom keep xs (i + 1)
+  Nothing -> Nothing
 
 -- The first element that passes the test.
 @pub
 find : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Maybe a ! e
 find keep xs = case findIndex keep xs of
   Nothing -> Nothing
-  Just i -> Just (arrayGet xs i)
+  Just i -> get xs i
 
 @pub
 any : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Bool ! e
@@ -212,10 +225,11 @@ zipWith f xs ys = zipFrom f xs ys 0 #[;]
 
 @terminating
 zipFrom : {a b c : Type} -> (f : ((x : a) -> (y : b) -> c ! e)) -> (xs : Array a) -> (ys : Array b) -> (i : Int) -> Array c -> Array c ! e
-zipFrom f xs ys i acc =
-  if i < arrayLen xs
-    then (if i < arrayLen ys then zipFrom f xs ys (i + 1) (arrayPush acc (f (arrayGet xs i) (arrayGet ys i))) else acc)
-    else acc
+zipFrom f xs ys i acc = case arrayIndex xs i of
+  Just okx -> (case arrayIndex ys i of
+    Just oky -> zipFrom f xs ys (i + 1) (arrayPush acc (f (arrayAt xs i okx) (arrayAt ys i oky)))
+    Nothing -> acc)
+  Nothing -> acc
 
 @pub
 zip : {a b : Type} -> (xs : Array a) -> (ys : Array b) -> Array (a, b)
@@ -236,23 +250,43 @@ concat xss = foldl (\(acc : Array a) (xs : Array a) -> arrayConcat acc xs) #[;] 
 
 -- Indices the types check.
 
--- How many elements, as a `Nat`, which a type can mention: `Fin (size xs)`
--- is an index of `xs`.
+-- How many elements, as a `Nat`.
 @pub
 size : {a : Type} -> (xs : Array a) -> Nat
 size xs = Std.Num.Nat.fromInt (arrayLen xs)
 
+-- An index of something `n` long: an `Int`, with the proof that it is one,
+-- which is erased. An index of `xs` is an `Index (arrayLen xs)`:
+-- `checkIndex` and `indices` give them, and `at` takes one.
+@pub
+data Index (n : Int) : Type where
+  Index : (i : Int) -> (ok : [0] InBounds i n) -> Index n
+
+-- The `Int` an index is.
+@pub
+indexInt : {n : Int} -> (ix : Index n) -> Int
+indexInt (Index.Index i ok) = i
+
 -- `i`, as an index of `xs`, if it is one.
 @pub
-checkIndex : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe (Fin (size xs))
-checkIndex xs i = if i < 0 then Nothing else Std.Num.Fin.fromNat (Std.Num.Nat.fromInt i) (size xs)
+checkIndex : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe (Index (arrayLen xs))
+checkIndex xs i = case arrayIndex xs i of
+  Just ok -> Just (Index.Index i ok)
+  Nothing -> Nothing
 
--- The element at an index the type says is in range: nothing to fail.
+-- The element at an index of `xs`: nothing to fail.
 @pub
-at : {a : Type} -> (xs : Array a) -> Fin (size xs) -> a
-at xs i = arrayGet xs (Std.Num.Fin.toInt i)
+at : {a : Type} -> (xs : Array a) -> Index (arrayLen xs) -> a
+at xs (Index.Index i ok) = arrayAt xs i ok
 
--- Every index of `xs`, in order, each one in range by its type.
+-- Every index of `xs`, in order.
 @pub
-indices : {a : Type} -> (xs : Array a) -> List (Fin (size xs))
-indices xs = Std.Num.Fin.enumerate (size xs)
+indices : {a : Type} -> (xs : Array a) -> List (Index (arrayLen xs))
+indices xs = indicesBelow xs (arrayLen xs - 1) Nil
+
+-- The indices of `xs` up to `i`, then `acc`.
+@terminating
+indicesBelow : {a : Type} -> (xs : Array a) -> (i : Int) -> (acc : List (Index (arrayLen xs))) -> List (Index (arrayLen xs))
+indicesBelow xs i acc = case checkIndex xs i of
+  Just ix -> indicesBelow xs (i - 1) (ix :: acc)
+  Nothing -> acc

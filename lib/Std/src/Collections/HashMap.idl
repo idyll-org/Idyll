@@ -93,10 +93,9 @@ pairIndex key pairs = pairFrom key pairs 0
 
 @terminating
 pairFrom : {k v : Type} -> {auto e : PartialEq k} -> (key : k) -> (pairs : Array (k, v)) -> (i : Int) -> Maybe Int
-pairFrom key pairs i =
-  if i >= arrayLen pairs then Nothing
-  else if fst (arrayGet pairs i) == key then Just i
-  else pairFrom key pairs (i + 1)
+pairFrom key pairs i = case arrayIndex pairs i of
+  Nothing -> Nothing
+  Just ok -> if fst (arrayAt pairs i ok) == key then Just i else pairFrom key pairs (i + 1)
 
 -- --- slots -------------------------------------------------------------------
 
@@ -127,13 +126,14 @@ lookupIn : {k v : Type} -> {auto e : PartialEq k} -> (hk : Int) -> (shift : Int)
 lookupIn hk shift key (Bitmap bitmap slots) =
   let bit = bitAt hk shift in
   if bitAnd bitmap bit == 0 then Nothing
-  else case arrayGet slots (slotIndex bitmap bit) of
-    Child sub -> lookupIn hk (shift + bitsPerLevel) key sub
-    Entry eh ek ev -> if sameKey eh ek hk key then Just ev else Nothing
+  else case A.get slots (slotIndex bitmap bit) of
+    Just (Child sub) -> lookupIn hk (shift + bitsPerLevel) key sub
+    Just (Entry eh ek ev) -> if sameKey eh ek hk key then Just ev else Nothing
+    Nothing -> Nothing
 lookupIn hk shift key (Collision ch pairs) =
   if ch != hk then Nothing
   else case pairIndex key pairs of
-    Just i -> Just (snd (arrayGet pairs i))
+    Just i -> Std.Maybe.map snd (A.get pairs i)
     Nothing -> Nothing
 
 @pub
@@ -171,12 +171,14 @@ insertIn hk shift key val (Bitmap bitmap slots) =
   let bit = bitAt hk shift in
   let i = slotIndex bitmap bit in
   if bitAnd bitmap bit == 0 then (Bitmap (bitOr bitmap bit) (arrayInsert slots i (Entry hk key val)), True)
-  else case arrayGet slots i of
-    Child sub -> case insertIn hk (shift + bitsPerLevel) key val sub of
+  else case A.get slots i of
+    Just (Child sub) -> case insertIn hk (shift + bitsPerLevel) key val sub of
       (sub2, added) -> (Bitmap bitmap (arraySet slots i (Child sub2)), added)
-    Entry eh ek ev ->
+    Just (Entry eh ek ev) ->
       if sameKey eh ek hk key then (Bitmap bitmap (arraySet slots i (Entry hk key val)), False)
       else (Bitmap bitmap (arraySet slots i (Child (split (shift + bitsPerLevel) eh ek ev hk key val))), True)
+    -- (never: the bitmap says the slot is there)
+    Nothing -> (Bitmap bitmap slots, False)
 
 -- A node holding two entries with different keys whose hashes agree up to
 -- `shift`: a level for each five bits they share, then a collision node once
@@ -212,14 +214,16 @@ deleteIn hk shift key (Bitmap bitmap slots) =
   if bitAnd bitmap bit == 0 then (Bitmap bitmap slots, False)
   else
     let i = slotIndex bitmap bit in
-    case arrayGet slots i of
-      Entry eh ek ev ->
+    case A.get slots i of
+      Just (Entry eh ek ev) ->
         if sameKey eh ek hk key then (Bitmap (bitXor bitmap bit) (arrayRemove slots i), True)
         else (Bitmap bitmap slots, False)
-      Child sub -> case deleteIn hk (shift + bitsPerLevel) key sub of
+      Just (Child sub) -> case deleteIn hk (shift + bitsPerLevel) key sub of
         (sub2, removed) ->
           if removed then (Bitmap bitmap (arraySet slots i (collapse sub2)), True)
           else (Bitmap bitmap slots, False)
+      -- (never: the bitmap says the slot is there)
+      Nothing -> (Bitmap bitmap slots, False)
 
 -- What a child that just lost an entry becomes in its parent's slot. A node
 -- down to one entry is that entry, the shape the same contents would have
@@ -227,12 +231,17 @@ deleteIn hk shift key (Bitmap bitmap slots) =
 -- function of what is in it.
 collapse : {k v : Type} -> (node : HNode k v) -> HSlot k v
 collapse (Collision ch pairs) =
-  if arrayLen pairs == 1 then Entry ch (fst (arrayGet pairs 0)) (snd (arrayGet pairs 0)) else Child (Collision ch pairs)
+  if arrayLen pairs == 1 then
+    case A.get pairs 0 of
+      Just (ek, ev) -> Entry ch ek ev
+      Nothing -> Child (Collision ch pairs)
+  else Child (Collision ch pairs)
 collapse (Bitmap bitmap slots) =
   if arrayLen slots == 1 then
-    case arrayGet slots 0 of
-      Entry eh ek ev -> Entry eh ek ev
-      Child sub -> Child (Bitmap bitmap slots)
+    case A.get slots 0 of
+      Just (Entry eh ek ev) -> Entry eh ek ev
+      Just (Child sub) -> Child (Bitmap bitmap slots)
+      Nothing -> Child (Bitmap bitmap slots)
   else Child (Bitmap bitmap slots)
 
 -- What `key` holds, given to `f`, if it holds anything.

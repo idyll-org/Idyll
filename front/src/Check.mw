@@ -31,7 +31,7 @@ use Strata.Tc (Meta)
 use Idyll.Auto as A
 use Idyll.Overloads as O
 use Std.St (runSt)
-use Idyll.Decl (initial, declareNatives, declareEffects, declareDatas, declareOps)
+use Idyll.Decl (initial, declareNatives, foreignNatives, declareEffects, declareDatas, declareOps)
 use Strata.Hir (Ident)
 use Idyll.Interface
 use Idyll.Elab (declareConstant, groupBinds)
@@ -139,7 +139,15 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let root = hirRoot m.hir in
   let datas = hirModuleDatas h root in
   let effects = hirModuleEffects h root in
-  let natives = hirModuleNatives h root in
+  -- (only the prelude and Std declare any: what a native is, its type
+  -- included, is taken at its word. What reads packages lets nothing but
+  -- Std be called Std: `Driver.misnamedStd`)
+  let trusted = \n ->
+    let u = uniqueOf h (hirNativeName h n) in
+    u < m.first or V.any (\r -> match r with | (lo, hi, name) -> name == "Std" and lo <= u and u < hi) m.ranges
+  in
+  let natives = V.filter trusted (hirModuleNatives h root) in
+  let foreign = V.filter (\n -> not (trusted n)) (hirModuleNatives h root) in
   -- (each data type after the definitions it mentions, and what mentions
   -- it after it: `Scc.interleave`)
   let (datasInOrder, dataAfter, groups) = interleave h datas (hirModuleGroups h root) in
@@ -189,7 +197,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let wh = setRef tc.homeOf (homeOf m deps) in
   -- native types first, which the data types and effects may mention; and
   -- native operations last, as their types may mention those
-  let ctx1 = declareNatives tc ctx0 natives True in
+  let ctx1 = foreignNatives tc (declareNatives tc ctx0 natives True) foreign in
   let ctx2 = declareEffects tc ctx1 effects in
   -- the data types that mention no definition; the rest once what they
   -- mention is

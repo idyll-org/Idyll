@@ -261,17 +261,28 @@ pub const FIRST_USER_UNIQUE: usize = Builtin::COUNT + Prim::ALL.len();
 /// in a box, `a []`, for the reader to use as often as it likes.
 ///
 /// An index outside an array is an error at run time, as dividing by zero
-/// is: `Std.Collections.Array` gives the checked and the proof-carrying
-/// ways to index.  Where a native gives back two things it is as a pair:
-/// a data type whose first constructor has the two fields.
+/// is.  A pure function must not fail where its result could be of any
+/// type, or a proof could be made of it (`arrayGet #[;] 0 : Void`), so the
+/// native that reads an element, [`Native::ArrayAt`], takes a proof that
+/// the index is in range, at grade `0`: the prelude's `So (inBounds i
+/// (arrayLen xs))`.  The proof comes after what the native takes at run
+/// time ([`Native::proofs`]) and is erased, so the runtime's primitive is
+/// given the array and the index as before.  The prelude's `arrayGet`, an
+/// index with no proof, is Idyll: it checks, and aborts.  A mutable
+/// array's read, [`Native::MArrayGet`], has no length in its type to prove
+/// an index against, so `Std.Collections.MArray` keeps it to itself and
+/// checks every index it is given.  Where a native gives back two things it
+/// is as a pair: a data type whose first constructor has the two fields.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum Native {
     /// `Array : Type -> Type`
     Array,
     /// `{a : Type} -> (xs : [0..1] Array a) -> Int`
     ArrayLen,
-    /// `{a : Type} -> (xs : [0..1] Array a) -> Int -> a`
-    ArrayGet,
+    /// `{a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] So
+    /// (inBounds i (arrayLen xs))) -> a`: the runtime's `arrayGet`, with a
+    /// proof that there is an element to get
+    ArrayAt,
     /// `{a : Type} -> (d : [0..1] a) -> (xs : [0..1] Array a) -> Int -> a`: `d` outside it
     ArrayGetOr,
     /// `{a : Type} -> (xs : [0..1] Array a) -> Int -> a -> Array a`
@@ -295,7 +306,8 @@ pub enum Native {
     MArrayNew,
     /// `{a : Type} -> MArray a -> Pair (Int []) (MArray a)`
     MArrayLen,
-    /// `{a : Type} -> MArray a -> Int -> Pair (a []) (MArray a)`
+    /// `{a : Type} -> MArray a -> Int -> Pair (a []) (MArray a)`: partial,
+    /// and so private to `Std.Collections.MArray`, whose reads check first
     MArrayGet,
     /// `{a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a`
     MArraySet,
@@ -360,7 +372,7 @@ impl Native {
     pub const NAMED: [Native; 38] = [
         Native::Array,
         Native::ArrayLen,
-        Native::ArrayGet,
+        Native::ArrayAt,
         Native::ArrayGetOr,
         Native::ArraySet,
         Native::ArrayPush,
@@ -410,7 +422,7 @@ impl Native {
             Native::Num(op, ty) => num_name(op, ty),
             Native::Array => "Array",
             Native::ArrayLen => "arrayLen",
-            Native::ArrayGet => "arrayGet",
+            Native::ArrayAt => "arrayAt",
             Native::ArrayGetOr => "arrayGetOr",
             Native::ArraySet => "arraySet",
             Native::ArrayPush => "arrayPush",
@@ -470,7 +482,27 @@ impl Native {
         matches!(self, Native::NewRef | Native::GetRef | Native::SetRef)
     }
 
-    /// How many arguments it takes at run time (after its erased ones).
+    /// How many proofs it takes after its arguments: explicit, at grade
+    /// `0`, and so erased, as its implicit arguments are. `arrayAt`'s, that
+    /// its index is in range.
+    pub fn proofs(self) -> usize {
+        match self {
+            Native::ArrayAt => 1,
+            _ => 0,
+        }
+    }
+
+    /// The runtime's primitive it is, where that has another name than its
+    /// own: `arrayAt` is the runtime's `arrayGet`, which takes no proof.
+    pub fn prim_name(self) -> &'static str {
+        match self {
+            Native::ArrayAt => "arrayGet",
+            n => n.name(),
+        }
+    }
+
+    /// How many arguments it takes at run time (after its erased ones, and
+    /// before its proofs).
     pub fn arity(self) -> usize {
         match self {
             Native::Num(op, _) => op.arity(),
@@ -496,7 +528,7 @@ impl Native {
             | Native::BytesToString
             | Native::BytesToHex
             | Native::BytesFromHex => 1,
-            Native::ArrayGet
+            Native::ArrayAt
             | Native::ArrayPush
             | Native::ArrayConcat
             | Native::MArrayNew

@@ -101,7 +101,8 @@ impl Checker {
         };
         let x = hir::Ident { unique: self.prelude.get(method).copied(), text: method.into() };
         let Some((f, f_ty, _)) = ctx.lookup(&x) else { return mismatch(self, ty) };
-        let (f, f_ty) = self.insert(ctx, node, f, f_ty);
+        // (a method of a trait, and so pure)
+        let (f, f_ty) = self.insert(ctx, node, f, f_ty, &mut Usage::none());
         let Value::Pi { cod, .. } = &*self.force(f_ty) else { return mismatch(self, ty) };
         let arg = Rc::new(Core::Lit(lit.clone()));
         let result = self.split_comp(self.apply(cod, self.eval(&ctx.env, &arg))).0;

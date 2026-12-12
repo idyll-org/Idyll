@@ -28,6 +28,7 @@ use super::{Checker, Ctx, Lvl, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use crate::Poly;
 use idyllic_ast::Icit;
+use idyllic_builtins::Native;
 use idyllic_hir::NodeId;
 use std::rc::Rc;
 
@@ -54,7 +55,10 @@ impl Checker {
                 if self.natives.get(u).is_some_and(|n| n.native.is_linear_type()) {
                     return true;
                 }
-                if !self.datas.contains_key(u) {
+                // (an array is as linear as what it holds, which each read
+                // of it would give again)
+                let array = self.natives.get(u).is_some_and(|n| n.native == Native::Array);
+                if !array && !self.datas.contains_key(u) {
                     return false;
                 }
                 let spine = spine.clone();

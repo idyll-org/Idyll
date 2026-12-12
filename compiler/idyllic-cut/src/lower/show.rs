@@ -23,7 +23,7 @@
 //! `def` for each of them.
 
 use super::*;
-use idyllic_typecheck::typer::{Scope, Shown, ShownCtor};
+use idyllic_typecheck::typer::{Scope, Shown, ShownCtor, ShownField};
 use idyllic_typecheck::value::Value;
 
 /// What shows the values of a data type: its `def`, and the one for when
@@ -44,6 +44,11 @@ const NESTED_SIZE: usize = 1 << 16;
 
 /// The name of the prelude's pair, shown as a tuple.
 const PAIR: &str = "Pair";
+
+/// Whether a constructor is of the prelude's `Pair`'s shape.
+fn is_pair(c: &ShownCtor) -> bool {
+    c.name == PAIR && c.fields.len() == 2
+}
 
 impl Lower<'_> {
     /// The entry's statement, given what computes its value: the value
@@ -144,11 +149,16 @@ impl Lower<'_> {
     fn show_all(
         &mut self,
         s: &Scope,
-        mut items: VecDeque<(Rc<Value>, Producer, bool)>,
+        mut items: VecDeque<(ShownField, Producer, bool)>,
         mut got: Vec<Producer>,
         done: &mut dyn FnMut(&mut Self, Vec<Producer>) -> Statement,
     ) -> Option<Statement> {
-        let Some((ty, x, atom)) = items.pop_front() else { return Some(done(self, got)) };
+        let Some((field, x, atom)) = items.pop_front() else { return Some(done(self, got)) };
+        // what is not there at run time is written as a pattern leaves it out
+        let ShownField::Value(ty) = field else {
+            got.push(Producer::Str("_".into()));
+            return self.show_all(s, items, got, done);
+        };
         let t = self.name("s");
         got.push(Producer::Var(t.clone()));
         let rest = self.show_all(s, items, got, done)?;
@@ -167,7 +177,7 @@ impl Lower<'_> {
         if within > NESTED || (within > 0 && key.len() > NESTED_SIZE) {
             return None;
         }
-        let tuple = ctors.len() == 1 && ctors[0].name == PAIR && ctors[0].fields.len() == 2 && self.is_prelude(ctors[0].unique);
+        let tuple = ctors.len() == 1 && is_pair(&ctors[0]) && self.is_prelude(ctors[0].unique);
         let compound = !tuple && ctors.iter().any(|c| !c.fields.is_empty());
         let named = |what: &str| named(&self.package, what, key);
         let defs = ShowDefs {
@@ -201,9 +211,7 @@ impl Lower<'_> {
                 self.datas.insert(info.data);
             }
             let symbol = self.symbol(c.unique)?;
-            let fields: Vec<Binder> =
-                c.fields.iter().map(|ty| Binder { name: self.name("f"), rep: self.flat_rep(s, ty) }).collect();
-            let vars: Vec<Producer> = fields.iter().map(|b| Producer::Var(b.name.clone())).collect();
+            let (fields, vars) = self.shown_fields(s, c);
             let kv = Consumer::Var(k.clone());
             let body = match (c.name.as_str(), c.fields.as_slice()) {
                 (name, []) => Statement::Cut(Producer::Str(name.to_string()), kv),
@@ -230,11 +238,9 @@ impl Lower<'_> {
             };
             // (a word of a type that depends on another field comes in a box)
             let nowhere = Env { slots: Vec::new(), scope: s.clone(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new() };
-            let declared = self.unknown_fields(c.unique);
             let (mut body, mut held) = (body, Vec::new());
-            for (i, f) in fields.into_iter().enumerate() {
-                let any = declared.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
-                if any && !matches!(f.rep, Rep::Any | Rep::Ptr | Rep::Str) {
+            for (f, any) in fields {
+                if any && !same_as_any(&f.rep) {
                     let b = self.name("b");
                     body = self.taken_out(&nowhere, b.clone(), f, body);
                     held.push(Binder { name: b, rep: Rep::Any });
@@ -250,6 +256,29 @@ impl Lower<'_> {
         Some(())
     }
 
+    /// A binder for each field a constructor's value holds, with whether it
+    /// is held as `any`, and what stands for each it was declared with: the
+    /// binder's variable, or nothing for one that is erased.
+    fn shown_fields(&mut self, s: &Scope, c: &ShownCtor) -> (Vec<(Binder, bool)>, Vec<Producer>) {
+        let (mut binders, mut vars) = (Vec::new(), Vec::new());
+        let declared = self.unknown_fields(c.unique);
+        for (i, f) in c.fields.iter().enumerate() {
+            let rep = match f {
+                ShownField::Value(ty) => self.flat_rep(s, ty),
+                ShownField::Type => Rep::Desc,
+                ShownField::Erased => {
+                    vars.push(Producer::Unit);
+                    continue;
+                }
+            };
+            let name = self.name("f");
+            vars.push(Producer::Var(name.clone()));
+            let any = declared.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
+            binders.push((Binder { name, rep }, any));
+        }
+        (binders, vars)
+    }
+
     /// A data type's values as a field: in parentheses, if its constructor
     /// has fields of its own.
     fn atom_def(&mut self, s: &Scope, defs: &ShowDefs, atom: &Symbol, ctors: &[ShownCtor]) -> Option<()> {
@@ -258,17 +287,8 @@ impl Lower<'_> {
         for c in ctors {
             let symbol = self.symbol(c.unique)?;
             // (not looked at: one that may be in a box is bound as that)
-            let boxed = self.unknown_fields(c.unique);
-            let fields: Vec<Binder> = c
-                .fields
-                .iter()
-                .enumerate()
-                .map(|(i, ty)| {
-                    let any = boxed.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
-                    let rep = if any { Rep::Any } else { self.flat_rep(s, ty) };
-                    Binder { name: self.name("f"), rep }
-                })
-                .collect();
+            let (fields, _) = self.shown_fields(s, c);
+            let fields = fields.into_iter().map(|(b, any)| if any { Binder { rep: Rep::Any, ..b } } else { b }).collect();
             let whole = vec![Producer::Var(x.clone())];
             let body = if c.fields.is_empty() {
                 Statement::Call(defs.show.clone(), whole, vec![Consumer::Var(k.clone())])
@@ -292,7 +312,8 @@ impl Lower<'_> {
             self.datas.insert(info.data);
         }
         let symbol = self.symbol(pair.unique)?;
-        let (first, second) = (pair.fields[0].clone(), pair.fields[1].clone());
+        let [ShownField::Value(first), ShownField::Value(second)] = pair.fields.as_slice() else { return None };
+        let (first, second) = (first.clone(), second.clone());
         // the items: the first, then the rest's items if it is a pair too
         let (x, k) = (self.name("x"), self.name("k"));
         let fields = vec![
@@ -301,7 +322,7 @@ impl Lower<'_> {
         ];
         let (a, b) = (Producer::Var(fields[0].name.clone()), Producer::Var(fields[1].name.clone()));
         let rest_items = match self.typer.shown(s, &second) {
-            Shown::Data { key, ctors } if ctors.len() == 1 && ctors[0].name == PAIR && self.is_prelude(ctors[0].unique) => {
+            Shown::Data { key, ctors } if ctors.len() == 1 && is_pair(&ctors[0]) && self.is_prelude(ctors[0].unique) => {
                 self.data_show(s, &key, ctors)?.items
             }
             _ => None,

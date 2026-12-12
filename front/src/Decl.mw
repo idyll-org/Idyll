@@ -544,11 +544,11 @@ fun arguments (c : Core) (depth : Int) label : Maybe (Core, Int) =
 -- --- natives -------------------------------------------------------------------------
 
 -- What each native is: whether a type, and how many arguments it takes at
--- run time.
+-- run time (before its proofs: see `proofsOf`).
 fun native (name : String) : Maybe (Bool, Int) =
   let table =
     [
-      ("Array", True, 0), ("arrayLen", False, 1), ("arrayGet", False, 2), ("arrayGetOr", False, 3),
+      ("Array", True, 0), ("arrayLen", False, 1), ("arrayAt", False, 2), ("arrayGetOr", False, 3),
       ("arraySet", False, 3), ("arrayPush", False, 2), ("arrayPop", False, 1), ("arraySlice", False, 3),
       ("arrayConcat", False, 2), ("arrayFromList", False, 1), ("arrayToList", False, 1), ("MArray", True, 0),
       ("marrayNew", False, 2), ("marrayLen", False, 1), ("marrayGet", False, 2), ("marraySet", False, 3),
@@ -564,6 +564,18 @@ fun native (name : String) : Maybe (Bool, Int) =
   | Just (_, ty, n) -> Just (ty, n)
   -- an operation on numbers of one type (see `Num`)
   | None -> M.map (\p -> (False, N.arity (fst p))) (N.ofName name)
+
+-- The natives a program declares itself, which only the prelude and Std
+-- may: each is an error, and a name of no type that is known.
+@pub fun foreignNatives (tc : Checker s) (ctx : Ctx) (rows : [HirNative]) : Ctx ! { St s | e } =
+  V.foldl
+    (\c row ->
+      match nativeOf (hirOf tc) row with
+      | NativeDecl.NativeDecl at x _ ->
+          let w = T.errorAt tc at "NativeOutsideStd" [] [H.textOf x] in
+          declareConstant tc c x Value.Error)
+    ctx
+    rows
 
 -- The natives of one kind: the types, or the operations. A name that is
 -- no native is reported with the operations.
@@ -586,10 +598,13 @@ fun native (name : String) : Maybe (Bool, Int) =
                  let (params, ar) = shape sig 0 0 in
                  -- (a cell's operations end in `Mut`, and only they)
                  let mutation = V.elem (H.textOf x) ["newRef", "getRef", "setRef"] in
-                 let fits = if isType then endsInUniverse sig else ar == arity and endsInEffects sig == mutation in
+                 -- (and a proof, `arrayAt`'s, is an argument at grade 0)
+                 let proofs = proofsOf (H.textOf x) in
+                 let fits = if isType then endsInUniverse sig else ar == arity + proofs and erasedLast sig proofs and endsInEffects sig == mutation in
+                 let provided = if proofs == 0 then "" else if proofs == 1 then " then a proof at grade 0," else " then ${show proofs} proofs at grade 0," in
                  let why =
                    if isType then "a native type's kind ends in Type, as in Type -> Type"
-                   else "it takes ${show arity} argument${if arity == 1 then "" else "s"} at run time, after any implicit ones, and ${if mutation then "ends in the effect Mut" else "has no effects"}"
+                   else "it takes ${show arity} argument${if arity == 1 then "" else "s"} at run time, after any implicit ones,${provided} and ${if mutation then "ends in the effect Mut" else "has no effects"}"
                  in
                  let w = match sig with | Core.Error -> () | _ -> if fits then () else T.errorAt tc at "NativeSignature" [] [H.textOf x, why] in
                  let u = H.uniqueOf x in
@@ -602,6 +617,26 @@ fun native (name : String) : Maybe (Bool, Int) =
                  declareConstant tc c x (eval tc c.env sig)))
     ctx
     natives
+
+-- How many proofs a native takes after its arguments: explicit, at grade
+-- 0, and so erased, as its implicit arguments are. `arrayAt`'s, that its
+-- index is in range.
+@pub fun proofsOf (name : String) : Int = if name == "arrayAt" then 1 else 0
+
+-- Whether a type's last `n` binders are explicit and at grade 0.
+fun erasedLast (c : Core) (n : Int) : Bool =
+  let binders = pis c [] in
+  V.len binders >= n and V.all (\b -> match b with | (icit, g) -> icit == Icit.Explicit and isZeroGrade g) (V.drop binders (V.len binders - n))
+
+fun pis (c : Core) (acc : [(Icit, Core)]) : [(Icit, Core)] =
+  match c with
+  | Core.Pi _ icit g _ _ cod -> pis cod (V.pushBack acc (icit, g))
+  | _ -> acc
+
+fun isZeroGrade (g : Core) : Bool =
+  match g with
+  | Core.GradeLit gr -> G.isZero gr
+  | _ -> False
 
 -- How many implicit binders a type starts with, and how many follow.
 fun shape (c : Core) (params : Int) (arity : Int) : (Int, Int) =

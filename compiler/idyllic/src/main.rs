@@ -85,6 +85,9 @@ fn load(path: &Path, linear: bool) -> Result<pipeline::PackageSource, String> {
     } else {
         let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
         let name = path.file_stem().map_or("Main".into(), |s| s.to_string_lossy().into_owned());
+        // (a file is no standard library, whatever it is called: only Std
+        // may declare natives)
+        let name = if name == idyllic::stdlib::NAME { "Main".to_string() } else { name };
         pipeline::PackageSource::single(&name, &path.display().to_string(), &text)
     };
     package.linear = linear;

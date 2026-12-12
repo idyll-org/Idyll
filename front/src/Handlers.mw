@@ -140,8 +140,8 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
         failed ()
       else
         -- what is handled: the effect, at the arguments the body has it at
-        let (bodyC0, bodyTy0, bodyU0) = infer tc ctx body in
-        let (bodyC, bodyTy) = insert tc ctx bodyC0 bodyTy0 in
+        let (bodyC0, bodyTy0, bodyU1) = infer tc ctx body in
+        let (bodyC, bodyTy, bodyU0) = insert tc ctx bodyC0 bodyTy0 bodyU1 in
         let theRow = row tc (U.effectsOf bodyU0) in
         let bodyU = U.withoutEffects bodyU0 in
         (match rowParts tc theRow with

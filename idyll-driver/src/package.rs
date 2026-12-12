@@ -632,6 +632,13 @@ impl Builder<'_> {
             .as_ref()
             .map(|m| m.name.clone())
             .unwrap_or_else(|| package_name(&canon));
+        if let Err(msg) = idyllic::stdlib::named(&name.to_string(), &canon, self.stack.is_empty()) {
+            return Err(Diagnostic {
+                msg,
+                filename: crate::workspace::shown(&canon.join("Idyll.toml")),
+                label: "here".to_string(),
+            });
+        }
 
         self.stack.push((canon.clone(), name.clone()));
 
@@ -640,6 +647,19 @@ impl Builder<'_> {
         let mut dep_names: Vec<String> = Vec::new();
         if let Some(m) = &manifest {
             for dep in &m.deps {
+                // (nor is a dependency given its name)
+                if dep.name == idyllic::stdlib::NAME {
+                    self.stack.pop();
+                    return Err(Diagnostic {
+                        msg: format!(
+                            "`{}` is the standard library, which every package has: \
+                             call this dependency of `{name}` something else",
+                            dep.name
+                        ),
+                        filename: crate::workspace::shown(&canon.join("Idyll.toml")),
+                        label: "declared here".to_string(),
+                    });
+                }
                 let dep_path = match self.resolver.resolve(dep, &canon) {
                     Ok(p) => p,
                     Err(msg) => {
