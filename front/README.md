@@ -1158,10 +1158,12 @@ inside the body, the part of the body that needs it is made a `def`
 operation's clause that is told one, and a closure that takes one
 (`genericClosure`).
 
-A type that computes from something erased is told by nothing. A value of
-one is as it is where it was made, and can be given back, or straight to a
-function; keeping it is refused, with a message that says so (`refuse`). A
-parameter of such a type, though, and whatever Cut declares `any` (an
+A type that computes from something erased is told by nothing. What a call
+gives of one can be given back at once; anything else done with it is
+refused, with a message that names the type and the function, and says to
+take what is erased as an argument that is not (`refuse`). So is asking for
+a descriptor that nothing tells (`untold`): nothing is ever lowered on a
+guess. A parameter of such a type, though, and whatever Cut declares `any` (an
 operation's slot of a type its effect is generic in, a field whose type a
 field before it is), holds one form: a pointer or a string as it is, and a
 word in `#Box`, a data type of one field of any representation, declared
@@ -1172,7 +1174,15 @@ it is given so (`gathered`), and a variable that holds its value so is marked
 the alternative where `b` is `True` (`Scope.matched`). A function generic in
 a family that computes is told that what is of it is `any`, which is right
 where it takes or gives one as it is, and is refused where it is inside
-something else (`Ty.walk`).
+something else (`Ty.walk`). A function it is given that takes or gives what
+is of it is made one of `any`: an object that takes one in that form, takes
+it out, calls the function given, and does the same the other way with what
+comes back (`converted`).
+
+A function only types use is left out of a program (`Prune`), and what a type
+says may still need it: the typer is given every top-level definition as it
+was (`toplevels`), and one that working a type out calls as the program runs
+is made a `def` then, `isE."#told"` (`onlyInTypes`).
 
 `idyll-eval/tests/front.rs` also runs front/'s Cut of every program with
 `meadow cut`, on Glade and on Silo, and holds it to the reference

@@ -704,16 +704,29 @@ from what `idyll.lock` pinned.
   - `any` is one form everywhere, a pointer or a string as it is and a word
     in a box: a field whose type a field before it is, an operation's slot,
     and an argument whose type computes.
-  What nothing tells is refused, and the message says which value, of which
-  type, in which function. Left, then:
-  - a value kept whose type computes from an erased argument (`eval : {t :
-    Ty} -> Expr t -> Val t`, then `let v = eval e in ..`; giving `v` back,
-    or straight to a function, is fine): take `t` as `(t : Ty)`.
-  - a family that computes (`Of` itself) given to a function that takes
-    what it makes inside something else, a `List (b x)` or a function from
-    `b x`: how one is held there depends on each `x`.
-  - an answer with a value in it whose type is computed from another
-    (`Sigma True 3 : Sigma Bool Of`), which is run but not shown.
+  - a function given where what it takes or gives is `any`, as any is to one
+    told of a family that computes (`apply {Of} b x (get b)`), is made one of
+    `any` by an object round it.
+  What nothing tells is refused, never guessed, and the message says the type,
+  the function, and what to write where there is something. Left, then:
+  - a value whose type computes from an erased argument (`eval : {t : Ty} ->
+    Expr t -> Val t`) kept, given to a function or an operation, or taken as
+    a parameter: only giving back at once what a call gives is fine. Take `t`
+    as `(t : Ty)`. It is the same where the erased argument is a given
+    function's own (`run {Of} make`, with `make : {b : Bool} -> Is b -> Of
+    b`), and where an erased proof says what the type is (`cast : (p : [0] So
+    b) -> Of b -> Of True`).
+  - a function value that takes a `b` and then an `Of b`: it has one form for
+    its second argument whatever the first is, and nothing to say which.
+  - a family that computes (`Of` itself) given to a function that takes or
+    gives what it makes inside something else, a `List (b x)` or a pair, or
+    kept in a constructor's field.
+  - what a constructor's field that is a family that takes types, `f : Type
+    -> Type`, makes: the field has no one descriptor to hold.
+  - an answer with a value in it whose type is computed from another (`Sigma
+    True 3 : Sigma Bool Of`) is run, and only its type is printed. So is one
+    of a type that holds itself at ever larger types (`data Nest a = Nl | Cs
+    a (Nest (a, a))`).
 - [x] **A data type may mention a definition**: done 2026-10-28, both
   compilers. A data type was declared before every definition, so a
   field could not name a type alias or a type family (`data T = T Span`

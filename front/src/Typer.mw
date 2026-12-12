@@ -735,10 +735,10 @@ fun stillToCome (tc : Checker s) (t : Value) (lvl : Int) (acc : [(String, Maybe 
       | Just (t, _, reps, marked, doms, same, wraps) ->
           let bare = fst (splitComp tc t) in
           let result = rep tc s bare in
-          if M.isNone marked or constructor then Just (Walk { args = reps, result, waits = False, spoiled = None, wraps })
+          -- what it still takes, and gives in the end
+          let waits = M.isSome marked and (match force tc bare with | Value.Pi _ _ _ _ _ _ -> True | _ -> False) and toldAny tc s.ctx.lvl t in
+          if M.isNone marked or constructor then Just (Walk { args = reps, result, waits, spoiled = None, wraps })
           else
-            -- what it still takes, and gives in the end
-            let waits = (match force tc bare with | Value.Pi _ _ _ _ _ _ -> True | _ -> False) and toldAny tc s.ctx.lvl t in
             -- (what an operation takes and gives is `any` at its handler too,
             -- whatever its effect is told)
             let bad = V.any (\d -> fst (spoils tc s.ctx.lvl d same [])) doms or fst (restSpoils tc s.ctx.lvl t operation same []) in

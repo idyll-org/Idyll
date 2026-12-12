@@ -1743,7 +1743,7 @@ fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
         else
           let is = Ty.varType (scopeOf inner) (lenOf inner - 1) in
           let v = name l x in
-          [Binder.Binder v (repTold l inner (Ty.rep l.tc (scopeOf inner) is) is)]
+          [Binder.Binder v (erasedAs (repTold l inner (Ty.rep l.tc (scopeOf inner) is) is))]
       in
       let row = rowOf l inner body in
       let k = name l "k" in
@@ -1922,7 +1922,6 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
   match by2 with
   | Just told -> opened l env c told k
   | None ->
-  let w2 = match walk with | Just wk -> (match wk.spoiled with | Just ty -> notLowered l (IC.shown l.linear (dataOf l head) ++ " is given the type " ++ ty ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told") | None -> ()) | None -> () in
   -- given only some of its arguments, where what comes after a type still to
   -- come is of it, or what it gives is of one it was told is `any`: a
   -- function of the program's own that is given the rest
@@ -1941,6 +1940,7 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
       let (l2, t) = about l made in
       term l2 env t k
   | None ->
+  let w2 = match walk with | Just wk -> (match wk.spoiled with | Just ty -> notLowered l (IC.shown l.linear (dataOf l head) ++ " is given the type " ++ ty ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told") | None -> ()) | None -> () in
   let w3 = if waits then notLowered l "a function that is given a type that computes is given only some of its arguments" else () in
   let k2 =
     match (givesAny l env head args walk, takesAny l k) with
@@ -2129,7 +2129,7 @@ fun taking (l : L s) (t : Taking s) (from : Value) (to : Value) : Maybe (Taking 
            let w = refuse l t.out text other in
            None
        | Just g ->
-           let outer = V.pushBack t.outer (Binder.Binder x g) in
+           let outer = V.pushBack t.outer (Binder.Binder x (if erased then erasedAs g else g)) in
            -- (`()`, or one given by what takes this for a function that uses
            -- it: `()` is passed on)
            if erased then taking l (bound1 (takenMore t t.at [] [] [] [] [] outer None) nm dom Slot.SErased) cod cod2
@@ -2627,6 +2627,11 @@ fun partial (l : L s) (env : LEnv s) (whole : Tm) (head : Head2) (params : [Para
   let (remaining, result) = Ty.functionParams l.tc (scopeOf env) (dataOf l whole) (V.len rest) in
   arguments l env given args wants (\g -> sCut l (waiting l env head g rest remaining result) k)
 
+-- How an erased argument whose type is held as `r` is bound by a function
+-- that is a value: so too, for what gives it one, but as a pointer where that
+-- is `any`, which Cut does not let `()` be.
+fun erasedAs (r : Rep) : Rep = if r == Rep.Any then Rep.Ptr else r
+
 -- How what is given only some of its arguments gives back is represented,
 -- which has to be known.
 fun givenBack (l : L s) (env : LEnv s) (r : TRep) : Rep ! { St s | e } =
@@ -2651,9 +2656,9 @@ fun waiting (l : L s) (env : LEnv s) (head : Head2) (given : [CutProd]) (params 
         | (_, Just n, _, _) ->
             let d = (Rep.Desc, name l "a") in
             if n > 0 then [d, (Rep.I64, name l "a")] else [d]
-        | (r, None, _, _) ->
+        | (r, None, erased, _) ->
             (match settled l env r with
-             | Just rr -> [(rr, name l "a")]
+             | Just rr -> [(if erased then erasedAs rr else rr, name l "a")]
              | None ->
                  let w2 = notLowered l "what is given only some of its arguments waits for one of a type that computes" in
                  [(Rep.Any, name l "a")]))

@@ -206,12 +206,46 @@ fn a_program_of_type_families_is_lowered_or_refused() {
     for src in include_str!("corpus/families.txt").replace("\r\n", "\n").split("\n%%%\n") {
         match (src.starts_with("-- refused"), cut(src)) {
             (false, Ok(_)) => lowers += 1,
-            (true, Err(why)) if why.iter().all(|w| w.contains("that type computes to")) => refused += 1,
+            (true, Err(why)) if why.iter().all(|w| w.ends_with("this is not lowered yet") && w.contains("type ")) => refused += 1,
             (_, other) => wrong.push(format!("{}: {:?}", src.lines().next().unwrap_or(""), other.err())),
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(lowers > 150 && refused > 3, "{lowers} lowered, {refused} refused");
+    assert!(lowers > 220 && refused > 25, "{lowers} lowered, {refused} refused");
+}
+
+/// Where how a value is held is not told, the program is refused, and never
+/// lowered on a guess: what says so names the type and the function, and
+/// what to write instead where there is something.
+#[test]
+fn what_is_refused_says_the_type_the_function_and_what_to_write() {
+    let of = "Of : (b : Bool) -> Type\nOf True = Int\nOf False = String\n\
+              data Is : Bool -> Type where\n  Y : Is True\n  N : Is False\nuse Is.*\n\
+              make : {b : Bool} -> Is b -> Of b\nmake Y = 41\nmake N = \"no\"\n";
+    let refused = |body: &str| cut(&format!("{of}{body}")).err().unwrap_or_default().join("\n");
+    let erased = "a value of type Of b is used where what that type computes to, and so how the value is represented, is not known, \
+                  `b` being erased (take it as an argument that is there when the program runs, `(b : Bool) ->`)";
+    // given straight to a function; performed; a function of one, given
+    let why = refused("l : {b : Bool} -> Is b -> (f : Of b -> Int) -> Int\nl i f = f (make i)\nl Y (\\n -> n + 1)");
+    assert!(why.contains("/l, ") && why.contains(erased), "{why}");
+    let why = refused("effect C (s : Type) where\n  pt : s -> Int\nw : {b : Bool} -> Is b -> Int ! C (Of b)\nw i = pt (make i)\n\
+                       handle w Y with\n  return r -> r\n  pt x k -> k x");
+    assert!(why.contains("/w, ") && why.contains(erased), "{why}");
+    let why = refused("g : {f : Bool -> Type} -> (h : {b : Bool} -> Is b -> f b) -> f True\ng h = h Y\ng {Of} make");
+    assert!(why.contains(erased), "{why}");
+    // and with it as they say, they lower
+    for body in [
+        "l : (b : Bool) -> Is b -> (f : Of b -> Int) -> Int\nl b i f = f (make i)\nl True Y (\\n -> n + 1)",
+        "effect C (s : Type) where\n  pt : s -> Int\nw : (b : Bool) -> Is b -> Int ! C (Of b)\nw b i = pt (make i)\n\
+         handle w True Y with\n  return r -> r\n  pt x k -> k x",
+        "make' : (b : Bool) -> Is b -> Of b\nmake' b i = make i\n\
+         g : {f : Bool -> Type} -> (h : (b : Bool) -> Is b -> f b) -> f True\ng h = h True Y\ng {Of} make'",
+    ] {
+        assert_eq!(refused(body), "");
+    }
+    // inside another value
+    let why = refused("m : {f : Bool -> Type} -> (b : Bool) -> f b -> Maybe (f b)\nm b x = Just x\nm {Of} True 3");
+    assert!(why.contains("m is given the type Of, which computes"), "{why}");
 }
 
 #[test]

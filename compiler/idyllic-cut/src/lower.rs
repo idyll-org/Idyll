@@ -1541,7 +1541,7 @@ impl Lower<'_> {
             // function that uses one, and give it one)
             let ty = self.typer.var_type(&inner.scope, inner.scope.len() - 1);
             let r = self.typer.rep(&inner.scope, &ty);
-            params.push(Binder { name: self.name(&x), rep: self.rep_told(&inner, r, &ty) });
+            params.push(Binder { name: self.name(&x), rep: erased_as(self.rep_told(&inner, r, &ty)) });
         }
         let row = self.row(&inner, &body);
         let k = self.name("k");
@@ -1785,9 +1785,6 @@ impl Lower<'_> {
                 return self.opened(env, c, &told, k);
             }
         }
-        if let Some(ty) = walk.as_ref().and_then(|w| w.spoiled.as_ref()) {
-            self.not_lowered(&format!("{head} is given the type {ty}, which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told"));
-        }
         // given only some of its arguments, where what comes after a type
         // still to come is of it, or what it gives is of one it was told is
         // `any`: a function of the program's own that is given the rest
@@ -1800,6 +1797,9 @@ impl Lower<'_> {
                     return self.term(env, &whole, k);
                 }
             }
+        }
+        if let Some(ty) = walk.as_ref().and_then(|w| w.spoiled.as_ref()) {
+            self.not_lowered(&format!("{head} is given the type {ty}, which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told"));
         }
         if walk.as_ref().is_some_and(|w| w.waits) {
             self.not_lowered("a function that is given a type that computes is given only some of its arguments");
@@ -1886,7 +1886,7 @@ impl Lower<'_> {
                 self.refuse(&out, &text, there);
                 return None;
             };
-            binders.push(Binder { name: x.clone(), rep: given });
+            binders.push(Binder { name: x.clone(), rep: if erased { erased_as(given) } else { given } });
             if erased {
                 // (`()`, or one given by what takes this for a function
                 // that uses it: `()` is passed on)
@@ -2516,7 +2516,7 @@ impl Lower<'_> {
         }
         // each `apply` still to come: what it binds
         let mut steps: Vec<Vec<(Rep, String)>> = Vec::new();
-        for (r, former, _, _) in remaining {
+        for (r, former, erased, _) in remaining {
             match former {
                 Some(0) => steps.push(vec![(Rep::Desc, self.name("a"))]),
                 Some(_) => steps.push(vec![(Rep::Desc, self.name("a")), (Rep::I64, self.name("a"))]),
@@ -2525,7 +2525,7 @@ impl Lower<'_> {
                         self.not_lowered("what is given only some of its arguments waits for one of a type that computes");
                         Rep::Any
                     });
-                    steps.push(vec![(rep, self.name("a"))]);
+                    steps.push(vec![(if *erased { erased_as(rep) } else { rep }, self.name("a"))]);
                 }
             }
         }
@@ -3259,6 +3259,16 @@ fn shifted(c: &Rc<Core>, by: usize) -> Rc<Core> {
         Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + by, x.clone()))),
         _ => None,
     })
+}
+
+/// How an erased argument whose type is held as `rep` is bound by a function
+/// that is a value: so too, for what gives it one, but as a pointer where
+/// that is `any`, which Cut does not let `()` be.
+fn erased_as(rep: Rep) -> Rep {
+    match rep {
+        Rep::Any => Rep::Ptr,
+        rep => rep,
+    }
 }
 
 /// Which of `env`'s variables are there when the program runs.

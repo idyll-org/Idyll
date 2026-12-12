@@ -880,10 +880,12 @@ impl Typer {
             t = self.chk.apply(cod, v);
         }
         out.result = self.rep(s, &self.chk.split_comp(t.clone()).0);
-        if marked.is_some() && !constructor {
+        if marked.is_some() {
             // what it still takes, and gives in the end
             let rest = self.chk.split_comp(t.clone()).0;
             out.waits = matches!(*self.chk.force(rest), Value::Pi { .. }) && self.told_any(s.ctx.lvl, &t);
+        }
+        if marked.is_some() && !constructor {
             // (what an operation takes and gives is `any` at its handler too,
             // whatever its effect is told)
             let seen = &mut Vec::new();
