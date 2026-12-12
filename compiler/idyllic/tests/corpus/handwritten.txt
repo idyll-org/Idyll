@@ -2382,7 +2382,7 @@ h p = PL.MkPL {Int} {Nil}
 
 1
 %%%
--- a grade and a row left open are one for every use, so they mention no variable whose type is another at each
+-- a grade a signature hides is to be said, as a value is, and a row it hides is none: neither is found at one use and believed at another
 data P : {a : Type} -> a -> Type where
   MkP : {a : Type} -> {x : a} -> P x
 data WG : {a : Type} -> {r : Grade} -> a -> Type where
@@ -2408,8 +2408,8 @@ e1 p = me p
 e2 : P 3 -> WE {Int} {Div} 3
 e2 p = me p
 
--- one whose type is known may be mentioned
-mk : P x -> Int [r] -> WG x
+-- said, it is what it is said to be
+mk : P x -> Int [r] -> WG {_} {(r)} x
 mk p b = WG.MkWG
 
 k1 : {x : Int} -> {r : Grade} -> P x -> Int [r] -> WG {Int} {r} x
@@ -2520,5 +2520,346 @@ h p = g 3
   where
     g : {a : Type} -> a -> a
     g y = 3
+
+1
+%%%
+-- a row hidden in a field is closed with the constructor: a later use does not make it the type the field is of
+data Void
+effect Ask (a : Type) where
+  ask : () -> a
+data H : {e : Effect} -> Type where
+  MkH : {e : Effect} -> (() -> Void ! e) -> H {(e)}
+data D : {a : Type} -> a -> Type where
+  MkD : H -> D x
+
+un : H {Ask (D 3)} -> D 3 -> Void
+un (H.MkH f) d = handle f () with
+  ask _ k -> k d
+
+app : D 3 -> Void
+app (D.MkD h) = un h (D.MkD h)
+
+bad : Void
+bad = app (D.MkD (H.MkH (\u -> app (ask ()))))
+
+1
+%%%
+-- nor is a `_` in one found out by what comes after it
+data Void
+data D = MkD (_ -> Void)
+
+app : D -> Void
+app (D.MkD f) = f (D.MkD f)
+
+bad : Void
+bad = app (D.MkD app)
+
+1
+%%%
+-- nor an implicit argument left out
+data Void
+data G : {a : Type} -> Type where
+  MkG : {a : Type} -> a -> G {(a)}
+data D = MkD (G -> Void)
+
+app : D -> Void
+app (D.MkD f) = f (G.MkG (D.MkD f))
+
+self : G {D} -> Void
+self (G.MkG d) = app d
+
+bad : Void
+bad = app (D.MkD self)
+
+1
+%%%
+-- a value left out of a body is said to be, not found to be a call of it by a proof after it
+data Nat = Z | S Nat
+data Void
+data Eq : Void -> Void -> Type where
+  Refl : {x : Void} -> Eq x x
+
+getv : {v : [] Void} -> Void
+getv {v} = v
+
+f : Nat -> Void
+f n = getv
+
+g : Nat -> Void
+g Nat.Z = f Nat.Z
+g (Nat.S n) = g n
+
+tie : (n : Nat) -> Eq (f n) (g n)
+tie n = Eq.Refl
+
+bad : Void
+bad = f Nat.Z
+
+1
+%%%
+-- and inside one definition, where the proof may say what it is, whether it ends is asked once it has
+data Nat = Z | S Nat
+data Void
+data Eq : Void -> Void -> Type where
+  Refl : {x : Void} -> Eq x x
+
+getv : {v : [] Void} -> Void
+getv {v} = v
+
+bad : Void
+bad =
+  let f : Nat -> Void
+      f n = getv
+      g : Nat -> Void
+      g Nat.Z = f Nat.Z
+      g (Nat.S n) = g n
+      tie : (n : Nat) -> Eq (f n) (g n)
+      tie n = Eq.Refl
+   in f Nat.Z
+
+1
+%%%
+-- a recursion that goes through a local definition is one, its calls in neither alone
+data Nat = Z | S Nat
+data Void
+
+f : Nat -> Void
+f n = h n
+  where
+    h : Nat -> Void
+    h Nat.Z = f n
+    h (Nat.S m) = h m
+
+-- through what is around it, too
+f2 : Nat -> Void
+f2 n =
+  let g = \m -> f2 m
+      h : Nat -> Void
+      h Nat.Z = g n
+      h (Nat.S m) = h m
+   in h n
+
+-- and one local definition inside another
+bad : Void
+bad = h Nat.Z
+  where
+    h : Nat -> Void
+    h n = k n
+      where
+        k : Nat -> Void
+        k Nat.Z = h n
+        k (Nat.S m) = k m
+
+1
+%%%
+-- which is fine where each round makes something smaller
+data Nat = Z | S Nat
+data Rose (a : Type) = Node a (List (Rose a))
+
+size : {a : Type} -> Rose a -> Int
+size (Rose.Node x kids) = 1 + go kids
+  where
+    go : List (Rose a) -> Int
+    go Nil = 0
+    go (k :: ks) = size k + go ks
+
+ack : Nat -> Nat -> Nat
+ack Nat.Z n = Nat.S n
+ack (Nat.S m) n = go n
+  where
+    go : Nat -> Nat
+    go Nat.Z = ack m (Nat.S Nat.Z)
+    go (Nat.S k) = ack m (go k)
+
+(size (Rose.Node 1 (Rose.Node 2 Nil :: Rose.Node 3 Nil :: Nil)), ack (Nat.S Nat.Z) (Nat.S Nat.Z))
+%%%
+-- a data type in the effects of a function in its own field is no better off than in an argument
+data Void
+effect Ask (a : Type) where
+  ask : () -> a
+data D = MkD (() -> Void ! Ask D)
+
+app : D -> D -> Void
+app (D.MkD f) d = handle f () with
+  ask _ k -> k d
+
+om : D
+om = D.MkD (\u -> let d = ask () in app d d)
+
+bad : Void
+bad = app om om
+
+1
+%%%
+-- nor by way of what an effect's operations mention, or of a parameter that is used so
+data Void
+effect E where
+  get : () -> Box
+data Box = B D
+data D = MkD (() -> Void ! E)
+
+effect Ask (a : Type) where
+  ask : () -> a
+data F (a : Type) = MkF (() -> Void ! Ask a)
+data D2 = MkD2 (F D2)
+
+1
+%%%
+-- and an operation does not give back a computation that performs it
+data Void
+data Thunk (e : Effect) = T (() -> Void ! e)
+effect E where
+  get : () -> Thunk E
+
+t : () -> Void ! E
+t u = case get () of
+  Thunk.T f -> f ()
+
+bad : Void
+bad = handle t () with
+  get _ k -> k (Thunk.T t)
+
+effect E1 where
+  one : () -> Thunk E2
+effect E2 where
+  two : () -> Thunk E1
+
+1
+%%%
+-- types with functions that have effects, none of them its own
+effect Log where
+  log : String -> ()
+record Runner = { run : () -> Int ! Log, next : Int -> Int ! Div }
+data Stream = Cons Int (() -> Stream ! Div)
+data Prog (a : Type) = Ret a | Act (() -> Prog a ! Log)
+data Tree = Leaf | Grow (Int -> Tree ! {Log, Div})
+
+from : Int -> Stream
+from n = if n >= 3 then Stream.Cons n (\u -> loop ()) else Stream.Cons n (\u -> from (n + 1))
+  where
+    loop : () -> Stream ! Div
+    loop u = loop u
+
+take : Int -> Stream -> List Int ! Div
+take n (Stream.Cons x more) = if n <= 0 then Nil else x :: take (n - 1) (more ())
+
+take 2 (from 0)
+%%%
+-- a number in a local signature, a constructor's or an operation's is read there, and the rest of it is as it would be without
+data Nat = Z | S Nat
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data C : {a : Type} -> a -> Type where
+  MkC : P x -> P 3 -> C x
+effect E where
+  op : P x -> P 3 -> Int
+
+u : Int
+u = f (P.MkP {Nat} {Nat.Z}) P.MkP + f (P.MkP {Int} {2}) P.MkP
+  where
+    f : P x -> P 3 -> Int
+    f p q = 1
+
+u
+%%%
+-- a signature that names no variable is generalised over what it leaves open as one that does is
+data Perm : {a : Type} -> List a -> List a -> Type where
+  PNil : Perm Nil Nil
+  PSkip : Perm xs ys -> Perm (x :: xs) (x :: ys)
+  PSwap : Perm (x :: y :: xs) (y :: x :: xs)
+  PTrans : Perm xs ys -> Perm ys zs -> Perm xs zs
+
+none : Perm Nil Nil
+none = Perm.PNil
+
+a : Perm {Int} Nil Nil
+a = none
+
+swapped : Perm (1 :: 2 :: Nil) (2 :: 1 :: Nil)
+swapped = Perm.PTrans Perm.PSwap (Perm.PSkip (Perm.PSkip none))
+
+1
+%%%
+-- a grade and a row in the type of a variable are any grade and any row
+data PG : {r : Grade} -> {a : Type} -> a [r] -> Type where
+  MkPG : {r : Grade} -> {a : Type} -> {x : a [r]} -> PG {(r)} x
+data PE : {a : Type} -> {e : Effect} -> (a -> Int ! e) -> Type where
+  MkPE : {a : Type} -> {e : Effect} -> {f : a -> Int ! e} -> PE {(a)} {(e)} f
+
+f : PG x -> Int
+f p = 1
+
+g : PE h -> Int
+g p = 1
+
+pure : Int -> Int
+pure n = n
+
+loop : Int -> Int ! Div
+loop n = loop n
+
+one : {x : Int [1]} -> PG x -> Int
+one p = f p
+
+two : {x : Int [2]} -> PG x -> Int
+two p = f p
+
+(g (PE.MkPE : PE pure), g (PE.MkPE : PE loop))
+%%%
+-- what is wrong is said of where two types differ, not of everything in them
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+sym : Eq x y -> Eq y x
+sym p = p
+
+1
+%%%
+-- advice is what can be written: the type of what is left out here cannot
+data H2 : {a : Type} -> a -> Type where
+  MkH2 : {a : Type} -> {x : a} -> H2 x
+data K : {a : Type} -> {x : a} -> H2 x -> Type where
+  MkK : {a : Type} -> {x : a} -> {h : H2 x} -> K h
+data Q : {a : Type} -> (x : a) -> {h : H2 x} -> {k : K h} -> Type where
+  MkQ : {a : Type} -> {x : a} -> {h : H2 x} -> {k : K h} -> Q x {(h)} {(k)}
+
+f : Q x -> Int
+f q = 1
+
+1
+%%%
+-- a value used twice is linear if its type turns out to be, however late
+use Std.Collections.MArray (MArray, new, write, freeze)
+
+f : Int -> (Array Int, Array Int)
+f n =
+  let dup = \x -> (x, x)
+   in case dup (new 2 0) of
+        (a, b) -> (freeze a, freeze b)
+
+1
+%%%
+-- and a type is as large as what it turns out to be
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data P1 : {a : Type 1} -> a -> Type where
+  MkP1 : {a : Type 1} -> {x : a} -> P1 x
+
+lift : {a : Type} -> {x : a} -> P x -> P1 x
+lift p = P1.MkP1
+
+both : {b : Type 1} -> {y : b} -> P1 y -> P1 y -> Int
+both p q = 1
+
+bad : Int
+bad = both (lift P.MkP) (P1.MkP1 {Type} {Int})
+
+1
+%%%
+-- what a definition is, what comes after it does not say
+same = \x -> x
+
+a : Int
+a = same 3
 
 1

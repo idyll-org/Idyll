@@ -2,7 +2,7 @@
 //! equation `f p1 p2 = e` with patterns; the variables of a signature's
 //! implicit binders, `{a : Type} -> ..`, scope over the equation.
 
-use idyllic_diagnostics::OutputStyle;
+use idyllic_diagnostics::{OutputStyle, Severity};
 use idyllic::pipeline::{self, Options};
 
 struct Checked {
@@ -615,19 +615,24 @@ fn what_a_generalised_signature_hides_is_to_be_said() {
     assert_eq!(body(&format!("{w}{nil}")), "Int");
 }
 
-/// A grade or a row a signature leaves open is settled by its first use, for
-/// every use; so it is no variable whose own type is another at each.
+/// A grade a signature hides is for it to say, as a value is, and a row it
+/// hides is none: neither is settled by a use. One in the type of a variable
+/// is bound with the rest of that.
 #[test]
-fn what_grade_a_signature_leaves_open_is_of_no_generalised_variable() {
+fn what_grade_a_signature_hides_is_to_be_said() {
     let w = "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\n\
              data W : {a : Type} -> {r : Grade} -> a -> Type where\n  MkW : {a : Type} -> {r : Grade} -> {x : a} -> W {(a)} {(r)} x\n\n\
-             mk : P x -> W x\nmk p = W.MkW\n\n";
-    // `x` itself, which at `Int` would be a grade that is an `Int`
+";
     rejects(
-        &format!("{w}u : {{x : Grade}} -> P x -> W {{Grade}} {{x}} x\nu p = mk p\n"),
-        &["type mismatch: expected W Grade x x, but this has type W Grade ?0 x", "unsolved metavariable: could not infer the implicit argument r"],
+        &format!("{w}mk : P x -> W x\nmk p = W.MkW\n"),
+        &["the signature leaves something out: nothing in it says the implicit argument r, of type `Grade`"],
     );
-    assert_eq!(body(&format!("{w}u : {{x : Int}} -> P x -> W {{Int}} {{2}} x\nu p = mk p\n\nv : P \"\" -> W {{String}} {{2}} \"\"\nv p = mk p\n\n1\n")), "Int");
+    let said = "mk : {r : Grade} -> P x -> W {_} {(r)} x\nmk p = W.MkW\n\n\
+                u : {x : Int} -> P x -> W {Int} {2} x\nu p = mk p\n\nv : P \"\" -> W {String} {3} \"\"\nv p = mk p\n\n1\n";
+    assert_eq!(checked(&format!("{w}{said}")).diagnostics.iter().filter(|d| d.severity == Severity::Error).count(), 0);
+    let held = "data B : {r : Grade} -> {a : Type} -> a [r] -> Type where\n  MkB : {r : Grade} -> {a : Type} -> {x : a [r]} -> B {(r)} x\n\n\
+                f : B x -> Int\nf b = 1\n\nu : {x : Int [1]} -> {y : String [2]} -> B x -> B y -> Int\nu b c = f b + f c\n\n1\n";
+    assert_eq!(body(held), "Int");
 }
 
 /// What is hidden in the type of a variable may be of what is hidden beside
