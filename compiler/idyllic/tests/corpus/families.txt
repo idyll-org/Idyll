@@ -5196,3 +5196,29 @@ two : (b : Bool) -> Eq b True -> (x : [] Of b) -> (Int, Int)
 two b Eq.Refl x = (x, x)
 
 two True Eq.Refl 140698833649664
+%%%
+-- given-a-function-of-a-family
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+us : (h : (b : Bool) -> Of b -> Int) -> Int
+us h = h True 3 + h False "a"
+via : (b : [] Bool) -> (h : (b : Bool) -> Of b -> Of b) -> Of b
+via b h = h b (h b (pick b))
+inc : (b : Bool) -> Of b -> Of b
+inc True n = n + 1
+inc False s = s ++ "!"
+data Box = Bx ((b : Bool) -> Of b -> Int)
+use Box.*
+open : Box -> (b : [] Bool) -> Int
+open (Bx h) b = h b (pick b)
+idd : {a : Type} -> a -> a
+idd x = x
+(us (\b x -> get b x), us get, via True inc, via False inc, via True (\b x -> inc b (inc b x)), open (Bx get) True, open (Bx (\b x -> get b x)) False, us (idd get), via False (idd (\b x -> x)))

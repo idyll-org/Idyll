@@ -218,6 +218,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "local-told-by-outer", "worked-out-where-needed", "worked-out-slow", "applied-in-branch",
             "sigma-projections", "trait-family-from-unknown", "family-of-lists", "family-of-arrays",
             "array-written-of-a-family", "known-by-a-literal", "branch-of-one-type", "known-by-a-proof",
+            "given-a-function-of-a-family",
         ],
     ),
     (

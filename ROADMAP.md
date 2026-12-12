@@ -722,8 +722,6 @@ from what `idyll.lock` pinned.
     function's own (`run {Of} make`, with `make : {b : Bool} -> Is b -> Of
     b`), and where an erased proof says what the type is (`cast : (p : [0] So
     b) -> Of b -> Of True`).
-  - a function value that takes a `b` and then an `Of b`: it has one form for
-    its second argument whatever the first is, and nothing to say which.
   - what a *type* given says is worked out where it is given, value or no
     value of it: `len {Of (10 / n == 5)} Nil` stops where `n` is `0`.
   - a family that computes (`Of` itself) given to a function that takes or

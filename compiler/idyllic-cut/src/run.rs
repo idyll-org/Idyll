@@ -35,7 +35,17 @@ pub enum Outcome {
 }
 
 /// `p` run, for `fuel` steps at most: what it printed, and how it ended.
+///
+/// On a stack of its own: a list, or what is still to do, is as deep as it is
+/// long, and is let go of one inside the other.
 pub fn run(p: &Program, fuel: usize) -> (String, Outcome) {
+    std::thread::scope(|s| {
+        let run = std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, || run_here(p, fuel)).expect("a thread starts");
+        run.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
+    })
+}
+
+fn run_here(p: &Program, fuel: usize) -> (String, Outcome) {
     let mut m = Machine {
         defs: p.defs.iter().map(|d| (&d.symbol, d)).collect(),
         fields: p.datas.iter().flat_map(|d| d.ctors.iter().map(|(k, f)| (d.symbol.child(k), f.as_slice()))).collect(),
