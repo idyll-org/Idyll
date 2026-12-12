@@ -251,10 +251,18 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
          let what = word 0 in
          let x = S.drop what (S.byteLength implicitMark) in
          let said = \l -> withLabel at "nothing in it says ${l}${of}" (errorAt at "the signature leaves something out") in
-         if V.isEmpty words then withNote "write what it is in place of `_`" (said "what `_` is")
-         else if S.startsWith implicitMark what and not (V.isEmpty types) then
+         if what == "" then withNote "write what it is in place of `_`" (said "what `_` is")
+         else if S.startsWith implicitMark what and (V.isEmpty types or word 1 != "binds") then
+           withNote "give it here by hand, in braces, with any implicit arguments before it" (said what)
+         else if S.startsWith implicitMark what then
            withNote ("bind it, `{" ++ x ++ " : " ++ ty 0 ++ "} ->`, and give it here by hand, as `{(" ++ x ++ ")}`, with any implicit arguments before it") (said what)
          else withNote "write what it is" (said what))
+      else if kind == "GivesItself" then
+        withNote
+          "a handler could resume with the computation it is handling, which would loop without recursion"
+          (withLabel at "what this gives may perform ${word 0}, which ${word 1} is an operation of" (errorAt at "${word 1} gives back a computation with its own effect"))
+      else if kind == "Outlived" then
+        withLabel at "${word 0} was neither found nor reported; please report this as a bug in Idyll" (errorAt at "internal error: something was left unknown")
       else if kind == "UnsolvedMeta" then withNote "add a type annotation to pin it down" (withLabel at "could not infer ${word 0}" (errorAt at "unsolved metavariable"))
       else if kind == "MissingCases" then withLabel at "missing: ${S.join ", " words}" (errorAt at "the patterns do not cover every case")
       else if kind == "UnreachableClause" then withLabel at "the cases before this one cover everything it matches" (warningAt at "unreachable")
@@ -310,9 +318,12 @@ fun times (linear : Bool) (used : Core) : String =
   V.map
     (\entry ->
       match entry with
-      | T.Meta.Solved v _ -> (let answer = quote tc 0 v in if open answer then None else Just answer)
+      -- (one that came to nothing is as unknown as it was)
+      | T.Meta.Solved v _ -> (let answer = quote tc 0 v in if open answer or isError answer then None else Just answer)
       | _ -> None)
     (getRef tc.metas)
+
+fun isError (c : Core) : Bool = match c with | Core.Error -> True | _ -> False
 
 -- `c` with each metavariable `sols` has a solution for replaced by it,
 -- and the solution's own in turn: a mismatch's types as the Rust checker
@@ -343,6 +354,8 @@ def errorWords : [(String, String)] =
     ("UsageMismatch", "this is used other than as its grade allows"),
     ("UnsolvedMeta", "what this is could not be worked out"),
     ("SignatureLeavesOut", "the signature does not say what this is"),
+    ("GivesItself", "this operation gives back a computation with its own effect"),
+    ("Outlived", "internal error: something was left unknown"),
     ("MissingCases", "these patterns do not cover every case"),
     ("UnreachableClause", "this clause can never be reached"),
     ("AmbiguousName", "this name has more than one meaning here"),

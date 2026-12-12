@@ -36,7 +36,8 @@ use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
 use Lingua.Lang (Meta)
-use Strata.Positivity (Shape, checkPositivity)
+use Idyll.Positivity (Shape, EffectShape, checkPositivity, checkEffects)
+use Idyll.Closing (closeType, knownCore)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -115,7 +116,8 @@ fun paramKinds (tc : Checker s) (ctx : Ctx) (params : [(Ident, Maybe HirExpr)]) 
             | Just k -> checkType tc under k
             | None -> (Core.Type 0, Value.Type 0)
           in
-          (V.pushBack ks kC, X.bind under (Just x) (H.textOf x) kV))
+          let w = closeType tc False in
+          (V.pushBack ks (knownCore tc under.lvl kC kV), X.bind under (Just x) (H.textOf x) kV))
     ([], ctx)
     params
 
@@ -134,7 +136,9 @@ fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (g
 
 -- The module's data types: all their kinds first, then all the
 -- constructors, so that a constructor may mention any of them.
-@pub fun declareDatas (tc : Checker s) (ctx : Ctx) (rows : [HirData]) : Ctx ! { St s | e } =
+-- And their shapes, for positivity, which is checked once every effect's
+-- operations are declared.
+@pub fun declareDatas (tc : Checker s) (ctx : Ctx) (rows : [HirData]) : (Ctx, [Shape]) ! { St s | e } =
   let datas = V.map (\d -> dataOf (hirOf tc) d) rows in
   let inherited = inheritedLevels tc (hirOf tc) datas in
   let (ctx1, kinds) =
@@ -153,7 +157,9 @@ fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (g
                        (Core.Type n, 0)
                    | None -> (Core.Type 0, 0))
               | Just k ->
-                  let (kC, kV) = checkType tc under k in
+                  let (kC0, kV) = checkType tc under k in
+                  let wk = closeType tc False in
+                  let kC = knownCore tc under.lvl kC0 kV in
                   let (indices, last) = telescopeEnd tc under.lvl kV in
                   (match last with
                    | Value.Type 0 -> (kC, indices)
@@ -187,8 +193,7 @@ fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (g
       (ctx1, [])
       (V.zip datas kinds)
   in
-  let w = checkPositivity tc shapes in
-  ctx2
+  (ctx2, shapes)
 
 -- The data types among `datas` whose kind is not written and that have a
 -- field of a large data type (a trait whose superclass has an associated
@@ -364,7 +369,8 @@ fun ctorFields (tc : Checker s) (d : DataDecl) (params : Ctx) (fields : [HirExpr
         | (es, u, fs) ->
             let (fC, fV, level, _) = inferType tc u f in
             let w = if level > dataLevel tc d then T.errorAt tc (metaHirExpr (hirOf tc) f) "LargeField" [] [H.textOf d.name, show level] else () in
-            (V.pushBack es fC, X.bind u None "_" fV, V.pushBack fs (u.lvl, fV)))
+            let wc = closeType tc False in
+            (V.pushBack es (knownCore tc u.lvl fC fV), X.bind u None "_" fV, V.pushBack fs (u.lvl, fV)))
       ([], params, [])
       fields
   in
@@ -404,9 +410,10 @@ fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (cto
   let whole = metaHirExpr (hirOf tc) sig in
   -- the fields it gives no grade are linear, as a list of fields is
   let sigC1 = linearFields (hirOf tc) sig sigC0 in
-  let (sigC, sigV) = generalise tc params sig sigC1 before in
+  let (sigC, sigV, bound) = generalise tc params sig sigC1 before in
+  let wc = closeType tc True in
   -- (a type it was generalised over is written nowhere but the signature)
-  let extra = V.replicate (piCount sigC - piCount sigC1) whole in
+  let extra = V.replicate bound whole in
   let (binders, last) = walk tc (X.types params) [] sigV in
   let n = V.len d.params in
   let rigidAt = \e l -> match e with | Elim.App (Value.Rigid k _ []) -> k == l | _ -> False in
@@ -443,7 +450,7 @@ fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (cto
                    -- (one the signature was generalised over says so)
                    let notes =
                      match (if i < V.len extra then afterBinders sigC i else Core.Error) with
-                     | Core.Pi x _ _ _ d cod -> [anyTypeMark ++ generalisedNote tc x d sig cod]
+                     | Core.Pi x _ _ _ d cod -> [anyTypeMark ++ generalisedNote tc x d sig cod (bound - i - 1)]
                      | _ -> []
                    in
                    T.errorAt tc (V.getOr whole places i) "LargeField" [] (V.append [H.textOf d.name, show level] notes)
@@ -532,7 +539,8 @@ fun piCount (c : Core) : Int =
               | (index, OpDecl.OpDecl at x opTy many) ->
                   let before = beforeSig tc in
                   let (sigC0, _) = checkType tc params opTy in
-                  let (sigC, _) = generalise tc params opTy sigC0 before in
+                  let (sigC, _, _) = generalise tc params opTy sigC0 before in
+                  let wc = closeType tc True in
                   (match withRow sigC 0 label with
                    | None ->
                        let w = match sigC with | Core.Error -> () | _ -> T.errorAt tc at "OpSignature" [] [H.textOf x] in
@@ -619,7 +627,9 @@ fun native (name : String) : Maybe (Bool, Int) =
            | Just (isType, arity) ->
                if isType != types then c
                else
-                 let (sig, _) = checkType tc c ty in
+                 let (sig0, sigV) = checkType tc c ty in
+                 let wc = closeType tc True in
+                 let sig = knownCore tc c.lvl sig0 sigV in
                  let (params, ar) = shape sig 0 0 in
                  -- (a cell's operations end in `Mut`, and only they)
                  let mutation = V.elem (H.textOf x) ["newRef", "getRef", "setRef"] in
@@ -713,3 +723,12 @@ fun endsInEffects (c : Core) : Bool =
       X.extend c (Just (V.len builtins + i)) (C.primName p) (eval tc (Va.emptyEnv ()) ty) Info.Defined (Value.Prim p []))
     withTypes
     (V.range 0 8)
+
+-- The module's effects, for `checkEffects`: each its operations, and where
+-- they are.
+@pub fun effectShapes (tc : Checker s) (rows : [HirEffect]) : [EffectShape] ! { St s | e } =
+  V.map
+    (\row ->
+      let e = effectOf (hirOf tc) row in
+      EffectShape.EffectShape (H.uniqueOf e.name) (H.textOf e.name) (V.map (\o -> match o with | OpDecl.OpDecl at x _ _ -> (at, H.uniqueOf x, H.textOf x)) e.ops))
+    rows

@@ -58,7 +58,9 @@ impl Checker {
             if native.is_type() != types {
                 continue;
             }
-            let (sig, _) = self.check_type(&ctx, &n.ty);
+            let (sig, value) = self.check_type(&ctx, &n.ty);
+            self.close_type(true);
+            let sig = self.known_core(ctx.lvl, sig, &value);
             let (params, arity) = shape(&sig);
             let fits = match native.is_type() {
                 // a type constructor: its kind ends in a universe

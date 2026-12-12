@@ -1,0 +1,333 @@
+-- Closing a declaration: an unknown does not outlive the declaration it
+-- arose in (`compiler/idyllic-typecheck/src/closing.rs`).
+--
+-- What checking a declaration leaves open (a metavariable, a search, a
+-- number, a question unification could not answer) is settled or reported at
+-- its end, before anything after it is checked: for a definition, once its
+-- body is (with the others of its recursive group, and everything local to
+-- them); for what has nothing but a type, a constructor, an operation, a
+-- native or a data type's kind, once the type is. So what a later
+-- declaration says never changes what an earlier one means, and everything
+-- in scope is known (`closeDefinition`, `closeType`).
+--
+-- Why: much of what is checked about a declaration is a judgement on it as it
+-- is, made once. A data type with an unknown in a field is strictly positive
+-- whatever the unknown is, until something after it finds it to be the type
+-- itself to the left of an arrow; a function that does not call itself but
+-- for what an unknown in it is found to be ends, until then. Either is a
+-- proof of anything. So what judges a declaration does it once it is closed:
+-- strict positivity and the size of fields, whether a recursion ends, and
+-- what looked at a type that was not known yet, the universe and the row a
+-- solution is in (`checkSolutions`) and whether a value used twice is linear
+-- (`checkUndecided`). Whether equations cover every case is as it was found:
+-- a case is dismissed only where two constructors differ, and nothing found
+-- of what is in them makes them the same.
+
+use Std.St (StRef, newRef, getRef, setRef)
+use Strata.Core (Core, Builtin)
+use Strata.Core as C
+use Strata.Value (Value, Elim, Row)
+use Strata.Value as Va
+use Strata.Tc (Tc, Meta, MetaInfo, MetaTy, Origin)
+use Strata.Tc as T
+use Strata.Eval (force, apply, vapp, eval, quote)
+use Strata.Unify (rowKind, sortOf, shownRow)
+use Strata.Ctx (Ctx)
+use Strata.Termination (checkTermination, arity)
+use Strata.Graph (components)
+use Lingua.Lang as Lang
+use Idyll.Elab (Checker, Nested, Undecided, settleRest, retryPostponed, closeOpened, closeRows, reportHoles, reportGoals, reportUnsolved, reportUnsaid, checkLinearWants, linearUsage, linearBox, declaresDiv, opaquesIn, partsOf, headOf)
+use Idyll.Overloads as O
+use Std.Collections.Vector as V
+use Std.Collections.HashMap as Hm
+use Std.Maybe as M
+use Std.Maybe.Maybe.*
+
+-- The end of a top-level definition: what it left open settled, as far as
+-- anything says what it is. What was put off is found; a number nothing said
+-- the type of, read at its default; a grade being worked out, `[]`; and a
+-- row, none.
+@pub(pkg) fun settleDefinition (tc : Checker s) : () ! { St s | e } =
+  let w1 = O.settle tc in
+  let w2 = settleRest tc [] in
+  let w3 = retryPostponed tc False in
+  let w4 = reportHoles tc in
+  let w5 = reportGoals tc in
+  let w6 = retryPostponed tc True in
+  let w7 = closeOpened tc in
+  closeRows tc
+
+-- The same, and the rest reported; and then the definition is judged, before
+-- anything after it has it in scope.
+@pub(pkg) fun closeDefinition (tc : Checker s) : () ! { St s | e } =
+  let w1 = settleDefinition tc in
+  let w2 = reportUnsolved tc in
+  judgeClosed tc
+
+-- The end of a type that nothing follows, a signature's (which may bind what
+-- it leaves out, if `binds`) or a field's or a kind: the same, what is left
+-- out being said of the type.
+@pub(pkg) fun closeType (tc : Checker s) (binds : Bool) : () ! { St s | e } =
+  let w1 = O.settle tc in
+  let w2 = settleRest tc [] in
+  let w3 = retryPostponed tc False in
+  let w4 = reportGoals tc in
+  let w5 = retryPostponed tc True in
+  let w6 = closeOpened tc in
+  let w7 = closeRows tc in
+  let open = V.filter (\m -> match T.meta tc m with | Just (Meta.Unsolved _) -> True | _ -> False) (V.range (getRef tc.front.closed) (V.len (getRef tc.metas))) in
+  let w8 = reportUnsaid tc open binds in
+  -- (a `_` something in it filled in)
+  let w9 = reportHoles tc in
+  judgeClosed tc
+
+-- A type just closed, `core`, with what was found of it in its place: `value`
+-- read back, if there was anything to find.
+@pub(pkg) fun knownCore (tc : Checker s) (lvl : Int) (core : Core) (value : Value) : Core ! { St s | e } =
+  if C.anyNode core (\c -> match c with | Core.Meta _ -> True | _ -> False) then quote tc lvl value else core
+
+-- What was decided of something not known then, decided again; and then
+-- nothing is unknown.
+fun judgeClosed (tc : Checker s) : () ! { St s | e } =
+  let w1 = checkSolutions tc in
+  let w2 = checkLinearWants tc in
+  let w3 = checkUndecided tc in
+  let w4 = setRef tc.front.closed (V.len (getRef tc.metas)) in
+  match stillOpen tc with
+  | Just what -> T.errorOf tc "Outlived" [] [what]
+  | None -> ()
+
+-- Something left open in what has been closed, if anything is: nothing ever
+-- should be.
+@pub(pkg) fun stillOpen (tc : Checker s) : Maybe String ! { St s | e } =
+  let unsolved =
+    V.foldl
+      (\acc entry ->
+        match (acc, entry) with
+        | (None, Meta.Unsolved (MetaInfo.MetaInfo _ origin _)) -> Just (match origin with | Origin.Inferred desc -> desc | Origin.Hole -> "a `_`")
+        | _ -> acc)
+      None
+      (V.take (getRef tc.metas) (getRef tc.front.closed))
+  in
+  match unsolved with
+  | Just what -> Just what
+  | None ->
+      let waiting =
+        [
+          ("a question", V.len (getRef tc.postponed)),
+          ("an overloaded name", V.len (getRef tc.front.deferred)),
+          ("a search", V.len (getRef tc.deferredAutos)),
+          ("a number", V.len (getRef tc.deferredLiterals)),
+          ("a grade", V.len (Hm.keys (getRef tc.inferred)))
+        ]
+      in
+      M.map fst (V.find (\w -> snd w > 0) waiting)
+
+-- What each metavariable since the last declaration was solved with, held to
+-- the universe and the kind of row it was to be in: one solved with another
+-- still to be found was as large as that turned out.
+fun checkSolutions (tc : Checker s) : () ! { St s | e } =
+  V.foldl
+    (\acc entry ->
+      match entry with
+      | Meta.Solved value (MetaInfo.MetaInfo at origin (Just mty)) ->
+          (match violation tc origin mty value with
+           | Just (kind, types, words) -> T.errorAt tc at kind types words
+           | None -> ())
+      | _ -> ())
+    ()
+    (V.drop (getRef tc.metas) (getRef tc.front.closed))
+
+-- What is wrong with a solution, if anything, as `Strata.Unify.violation` has
+-- it: the error's kind, and what its words are made of.
+fun violation (tc : Checker s) (origin : Origin) (mty : MetaTy) (solution : Value) : Maybe (String, [Core], [String]) ! { St s | e } =
+  match mty with
+  | MetaTy.MetaTy types spine ty ->
+      let at = V.len types in
+      let inst = V.foldl (\f k -> vapp tc f (Va.vvar k (fst (V.getOr ("_", Value.Error) types k)))) solution spine in
+      let what = match origin with | Origin.Hole -> "this hole" | Origin.Inferred desc -> desc in
+      (match force tc ty with
+       | Value.Type allowed ->
+           (match sortOf tc types inst with
+            | Just actual -> if actual > allowed then Just ("UniverseTooLarge", [quote tc at inst, Core.Type allowed, Core.Type actual], [what]) else None
+            | None -> None)
+       | _ ->
+           if rowKind tc ty == Just False and rowIsMany tc types inst then Just ("ManyEffectsInRow", [quote tc at (shownRow tc inst)], [what])
+           else None)
+
+-- Whether a row holds an operation that may be resumed more than once.
+fun rowIsMany (tc : Checker s) (types : [(String, Value)]) (r : Value) : Bool ! { St s | e } =
+  let many =
+    \ty sp ->
+      let final =
+        V.foldl
+          (\acc el ->
+            match (acc, el) with
+            | (Just t, Elim.App a) -> (match force tc t with | Value.Pi _ _ _ _ _ cod -> Just (apply tc cod a) | _ -> None)
+            | _ -> None)
+          (Just ty)
+          sp
+      in
+      (match final with | Just t -> rowKind tc t == Just True | None -> False)
+  in
+  match force tc r with
+  | Value.Row (Row.Row ls ts) -> V.any (\kv -> rowIsMany tc types (snd kv)) (V.append ls ts)
+  | Value.Opaque u _ sp -> (match Hm.lookup u (getRef tc.constants) with | Just ty -> many ty sp | None -> False)
+  | Value.Rigid k _ sp -> (match V.get types k with | Just (_, ty) -> many ty sp | None -> False)
+  | _ -> False
+
+-- The uses whose types were not known, now that they are: those of a linear
+-- type held to one.
+fun checkUndecided (tc : Checker s) : () ! { St s | e } =
+  let waiting = getRef tc.front.undecided in
+  let w = setRef tc.front.undecided [] in
+  V.foldl
+    (\acc u ->
+      match u with
+      | Undecided.Undecided ctx at name ty used ->
+          T.placing tc at (\() ->
+            match used with
+            | Just n -> (let b = linearUsage tc ctx name ty n in ())
+            | None -> linearBox tc ctx ty))
+    ()
+    waiting
+
+-- Whether every loop of calls among `members`, defined in `ctx`, makes
+-- something smaller, and if not, whether one counts down with nothing to stop
+-- it: `checkTermination`, without making them unfold.
+@pub(pkg) fun ends (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Bool) ! { St s | e } =
+  let before = getRef tc.transparent in
+  let ended = checkTermination tc ctx members in
+  let w = setRef tc.transparent before in
+  ended
+
+-- Whether there is something in `members` still to be found, which may yet be
+-- a call.
+@pub(pkg) fun unknownIn (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : Bool ! { St s | e } =
+  V.any (\mc -> C.anyNode (quote tc ctx.lvl (eval tc ctx.env (snd mc))) (\c -> match c with | Core.Meta _ -> True | _ -> False)) members
+
+-- A definition not seen to end reported, unless its type says so or it is
+-- vouched for.
+@pub(pkg) fun mayNotEnd (tc : Checker s) (lvl : Int) (who : (Int, String, Lang.Meta, Value)) (core : Core) (countedDown : Bool) : () ! { St s | e } =
+  match who with
+  | (unique, name, at, ty) ->
+      if V.elem unique (getRef tc.terminating) then ()
+      else if declaresDiv tc lvl ty (arity core) then ()
+      else T.errorAt tc at "MayNotTerminate" [] [name, if countedDown then "counted down" else ""]
+
+-- A recursive group nested in a definition that is now closed: judged, if
+-- something in it was unknown when it was checked; and then every recursion
+-- that goes through more than one group, as `f` does calling a local `h` that
+-- calls `f`, which neither's own calls show. `top` is the definition's own
+-- group, if it is recursive, in `ctx`, and `mark` where its recursive
+-- definitions start. Whether every one of the second ends.
+@pub(pkg) fun judgeNested (tc : Checker s) (ctx : Ctx) (mark : Int) (top : [(Int, String, Lang.Meta, Value)]) : Bool ! { St s | e } =
+  let nested = getRef tc.front.nested in
+  let w0 = setRef tc.front.nested [] in
+  if V.isEmpty nested then True
+  else
+    let failed =
+      V.foldl
+        (\bad (n : Nested) ->
+          let (unique, _, _, _) = n.who in
+          if n.judged or V.elem unique bad or V.elem unique (getRef tc.terminating) then bad
+          else
+            let (ended, countedDown) = ends tc n.ctx n.group in
+            if ended then bad
+            else
+              let w = mayNotEnd tc n.ctx.lvl n.who (coreOf unique n.group) countedDown in
+              V.append bad (V.map fst n.group))
+        []
+        nested
+    in
+    -- each definition as a function of everything around it, closed but for
+    -- what is at the top level, and so every call of it given that
+    let base = ctx.lvl in
+    let uniqueOf = \(n : Nested) -> match n.who with | (u, _, _, _) -> u in
+    let at = V.foldl (\acc (n : Nested) -> Hm.insert (uniqueOf n) n.ctx.lvl acc) Hm.empty nested in
+    let defs = V.drop (getRef tc.recDefs) mark in
+    let lifted =
+      V.map
+        (\one ->
+          match one with
+          | (u, lvl, core) ->
+              let given =
+                C.transform (zonk tc core) 0 (\c d ->
+                  match c with
+                  | Core.Opaque v _ -> M.map (\around -> V.foldl (\f l -> Core.App f (Core.Var (lvl + d - l - 1) "_")) c (V.range base around)) (Hm.lookup v at)
+                  | _ -> None)
+              in
+              (u, V.foldl (\body i -> Core.Lam "_" body) given (V.range base lvl)))
+        defs
+    in
+    -- the groups calls go round, of definitions in more than one
+    let home = \u -> match V.find (\(n : Nested) -> uniqueOf n == u) nested with | Just n -> fst (V.getOr (0 - 1, Core.Error) n.group 0) | None -> 0 - 1 in
+    let place = V.foldl (\acc iu -> match iu with | (i, (u, _)) -> Hm.insert u i acc) Hm.empty (V.zip (V.range 0 (V.len lifted)) lifted) in
+    let named = \c -> V.concatMap (\o -> match Hm.lookup (fst o) place with | Just i -> [i] | None -> []) (opaquesIn c []) in
+    -- (none of them unfolding, which would hide a call)
+    let unfolding = getRef tc.transparent in
+    let wt = setRef tc.transparent (V.foldl (\acc d -> Hm.delete (fst d) acc) unfolding lifted) in
+    let bodies = V.map (\d -> quote tc base (eval tc ctx.env (snd d))) lifted in
+    -- (what one is given it may call: a function around it, say, which is
+    -- given it as everything around it is)
+    let handed = V.concatMap (\b -> V.concatMap (\g -> match Hm.lookup (fst g) place with | Just i -> [(i, named (snd g))] | None -> []) (givenIn b [])) bodies in
+    let calls =
+      V.map
+        (\i -> V.append (named (V.getOr Core.Error bodies i)) (V.concatMap (\h -> if fst h == i then snd h else []) handed))
+        (V.range 0 (V.len lifted))
+    in
+    let allEnd =
+      V.foldl
+        (\sound round ->
+          let members = V.map (\i -> V.getOr (0 - 1, Core.Error) lifted i) round in
+          let homes = V.map (\m -> home (fst m)) members in
+          let across = V.any (\h -> Just h != V.head homes) homes in
+          let vouched = V.any (\m -> V.elem (fst m) (getRef tc.terminating) or V.elem (fst m) failed) members in
+          if not across or vouched then sound
+          else
+            let (ended, countedDown) = ends tc ctx members in
+            if ended then sound
+            else
+              let w =
+                V.foldl
+                  (\acc m ->
+                    let u = fst m in
+                    let core = M.unwrapOr Core.Error (M.map (\d -> match d with | (_, _, c) -> c) (V.find (\d -> match d with | (v, _, _) -> v == u) defs)) in
+                    match V.find (\(n : Nested) -> uniqueOf n == u) nested with
+                    | Just n -> mayNotEnd tc n.ctx.lvl n.who core countedDown
+                    | None ->
+                        (match V.find (\t -> match t with | (v, _, _, _) -> v == u) top with
+                         | Just who -> mayNotEnd tc base who core countedDown
+                         | None -> ()))
+                  ()
+                  members
+              in
+              False)
+        True
+        (components (V.len lifted) calls)
+    in
+    let wb = if allEnd then setRef tc.transparent unfolding else () in
+    allEnd
+
+-- Each argument given to a constant in `c`, with that constant's unique.
+fun givenIn (c : Core) (acc : [(Int, Core)]) : [(Int, Core)] =
+  let here =
+    match c with
+    | Core.App _ a -> (match headOf c with | Core.Opaque u _ -> V.pushBack acc (u, a) | _ -> acc)
+    | _ -> acc
+  in
+  V.foldl (\a2 x -> givenIn (snd x) a2) here (partsOf c)
+
+fun coreOf (u : Int) (members : [(Int, Core)]) : Core = M.unwrapOr Core.Error (M.map snd (V.find (\m -> fst m == u) members))
+
+-- `core` with what each metavariable in it was solved with in its place.
+fun zonk (tc : Checker s) (core : Core) : Core ! { St s | e } =
+  let ms = opened core [] in
+  let sols = V.foldl (\acc m -> match T.meta tc m with | Just (Meta.Solved v _) -> Hm.insert m (zonk tc (quote tc 0 v)) acc | _ -> acc) Hm.empty ms in
+  C.transform core 0 (\c d -> match c with | Core.Meta m -> Hm.lookup m sols | _ -> None)
+
+-- The metavariables `c` has in it.
+fun opened (c : Core) (acc : [Int]) : [Int] =
+  match c with
+  | Core.Meta m -> if V.elem m acc then acc else V.pushBack acc m
+  | _ -> V.foldl (\a x -> opened (snd x) a) acc (partsOf c)

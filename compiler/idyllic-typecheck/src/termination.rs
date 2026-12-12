@@ -155,6 +155,9 @@ struct Fact {
 pub(super) struct Ends {
     pub(super) ends: bool,
     pub(super) counted_down: bool,
+    /// whether there is something in it still to be found, which may yet
+    /// be a call
+    pub(super) unknown: bool,
 }
 
 fn compose(a: &Matrix, b: &Matrix, callee_params: usize) -> Matrix {
@@ -172,11 +175,29 @@ impl Checker {
     /// in it makes something smaller.  If so, and it is not inside a
     /// function, its members unfold from now on.
     pub(super) fn check_termination(&mut self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
+        let ended = self.ends(ctx, members);
+        // only a group with no enclosing variables (see the module docs); a
+        // definition with effects is not one, since it is not a parameter.
+        // And only what is all there: what is still to be found in it might
+        // be a call of it
+        if ended.ends && !ended.unknown && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
+            for (u, core) in members {
+                let (arity, body) = lambdas_of(core);
+                self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
+            }
+        }
+        ended
+    }
+
+    /// Whether every loop of calls among `members`, defined in `ctx`, makes
+    /// something smaller.
+    pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
         let index: HashMap<usize, usize> = members.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
         // with metavariables solved and definitions inlined, so that calls
         // made through them are seen
         let bodies: Vec<Rc<Core>> =
             members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect();
+        let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let arities: Vec<usize> = members.iter().map(|(_, core)| lambdas_of(core).0).collect();
         // the parameters alone, and then, if a call counts, with measures
         let walked = |measured: bool| {
@@ -210,19 +231,7 @@ impl Checker {
         if !ends && counts {
             (ends, _, counted_down) = walked(true);
         }
-        if !ends {
-            return Ends { ends: false, counted_down };
-        }
-        // only a group with no enclosing variables (see the module docs); a
-        // definition with effects is not one, since it is not a parameter
-        if ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
-            return Ends { ends: true, counted_down: false };
-        }
-        for (u, core) in members {
-            let (arity, body) = lambdas_of(core);
-            self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
-        }
-        Ends { ends: true, counted_down: false }
+        Ends { ends, counted_down: counted_down && !ends, unknown }
     }
 
     /// The instances of a recursive group checked at the top level that do

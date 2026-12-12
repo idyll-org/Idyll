@@ -140,7 +140,8 @@ impl Checker {
                     Some(kind) => self.check_type(&under, kind),
                     None => (Rc::new(Core::Type(0)), Rc::new(Value::Type(0))),
                 };
-                kinds.push(k_c);
+                self.close_type(false);
+                kinds.push(self.known_core(under.lvl, k_c, &k_v));
                 under = under.bind(Some(x), &x.text, k_v);
             }
             let kind = if e.ops.iter().any(|op| op.many) { many_effect_kind() } else { Rc::new(Core::LitTy(Builtin::Effect)) };
@@ -173,7 +174,8 @@ impl Checker {
             for (index, op) in e.ops.iter().enumerate() {
                 let before = self.before_sig();
                 let (sig_c, _) = self.check_type(&params, &op.ty);
-                let (sig_c, _) = self.generalise(&params, &op.ty, sig_c, before);
+                let sig_c = self.generalise(&params, &op.ty, sig_c, before).core;
+                self.close_type(true);
                 // the effect, applied to its parameters, under `depth`
                 // binders of the operation's own
                 let label = |depth: usize| {

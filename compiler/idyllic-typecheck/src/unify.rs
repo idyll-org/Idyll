@@ -475,7 +475,7 @@ impl Checker {
 
     /// Whether a solution for a meta that must be a type in `Type n` is a
     /// type in a larger universe.
-    fn universe_violation(&self, info: &MetaInfo, solution: &Rc<Value>) -> Option<TypeErrorKind> {
+    pub(super) fn universe_violation(&self, info: &MetaInfo, solution: &Rc<Value>) -> Option<TypeErrorKind> {
         let mt = info.ty.as_ref()?;
         let Value::Type(allowed) = *self.force(mt.ty.clone()) else { return None };
         // the solution, back in the context the meta was made in
@@ -492,7 +492,7 @@ impl Checker {
     /// Whether a solution for a row variable of kind `Effect` holds an
     /// operation that may be resumed more than once, which such a row may
     /// not: code polymorphic in it keeps its continuations on a stack.
-    fn row_kind_violation(&self, info: &MetaInfo, solution: &Rc<Value>) -> Option<TypeErrorKind> {
+    pub(super) fn row_kind_violation(&self, info: &MetaInfo, solution: &Rc<Value>) -> Option<TypeErrorKind> {
         let mt = info.ty.as_ref()?;
         if self.row_kind(&mt.ty) != Some(false) {
             return None;

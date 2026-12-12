@@ -255,6 +255,8 @@ const PORTED: &[&str] = &[
     "this is not a function",
     "unsolved metavariable",
     "the signature leaves something out",
+    "* gives back a computation with its own effect",
+    "internal error: something was left unknown",
     "the patterns do not cover every case",
     "unreachable",
     "impossible case",

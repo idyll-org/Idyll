@@ -20,8 +20,18 @@
 //! * inside another data type `D`, they may appear only in arguments for
 //!   parameters that `D` itself uses strictly positively, so a rose tree
 //!   `Node a (List (Rose a))` is fine, and positivity is compositional;
+//! * in the effects of a function, `() -> b ! Ask (T a)`, they may not
+//!   appear: performing the effect is asking its handler for one, so it is
+//!   as good as an argument. Nor may an effect whose operations mention
+//!   them, `effect E where get : () -> T a`;
 //! * anywhere else — under a type variable, `f (T a)`, where `f` could be
 //!   anything — they are rejected.
+//!
+//! An effect loops the same way with no data type at all if an operation of
+//! its own gives back a computation that performs it, `get : () -> Thunk E`:
+//! a handler may resume with the very computation it handles. So what an
+//! operation gives may not mention its effect, nor one that comes round to
+//! it ([`Checker::check_effects`]).
 //!
 //! A parameter's polarity is decided by the same test, treating the
 //! parameter as what is being looked for.  Within a group the answer is the
@@ -31,8 +41,8 @@
 use super::core::Lvl;
 use super::value::{vvar, Elim, Spine, Value};
 use super::{Checker, Positivity, TypeErrorKind};
-use idyllic_hir::NodeId;
-use std::collections::HashSet;
+use idyllic_hir::{self as hir, NodeId};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// A constructor field, as positivity sees it: its type, and the size of the
@@ -74,7 +84,94 @@ impl Target<'_> {
 /// The offending name, and what is wrong with where it appears.
 type Violation = (String, Positivity);
 
+/// Every constant a type has in it, by its unique, and its name.
+type Heads = std::collections::BTreeMap<usize, String>;
+
 impl Checker {
+    /// Once the operations of the module's effects are declared: what each
+    /// effect's mention, themselves and by the effects they mention, for
+    /// [`Self::check_positivity`]; and that none gives back a computation
+    /// that performs it.
+    pub(super) fn check_effects(&mut self, effects: &[hir::EffectDecl]) {
+        let mut all: HashMap<usize, Heads> = HashMap::new();
+        let mut given: HashMap<usize, Vec<(NodeId, String, Heads)>> = HashMap::new();
+        for e in effects {
+            let Some(unique) = e.name.unique else { continue };
+            let mut mentioned = Heads::new();
+            for op in &e.ops {
+                let Some(mut ty) = op.name.unique.and_then(|u| self.constants.get(&u).cloned()) else { continue };
+                let mut l = 0;
+                loop {
+                    let forced = self.force(ty);
+                    let Value::Pi { dom, cod, .. } = &*forced else {
+                        ty = forced;
+                        break;
+                    };
+                    self.heads(l, dom, &mut mentioned);
+                    ty = self.apply(cod, vvar(l, "_"));
+                    l += 1;
+                }
+                // (its own row aside, which is the effect)
+                let result = self.split_comp(ty).0;
+                let mut gives = Heads::new();
+                self.heads(l, &result, &mut gives);
+                mentioned.extend(gives.clone());
+                given.entry(unique).or_default().push((op.id, op.name.text.clone(), gives));
+            }
+            all.insert(unique, mentioned);
+        }
+        // an effect mentions what the effects it mentions do
+        loop {
+            let mut changed = false;
+            for e in effects.iter().filter_map(|e| e.name.unique) {
+                let more: Heads = all[&e].keys().filter(|u| **u != e).filter_map(|u| all.get(u)).flatten().map(|(u, n)| (*u, n.clone())).collect();
+                let mine = all.get_mut(&e).expect("each effect has its own");
+                let before = mine.len();
+                mine.extend(more);
+                changed |= mine.len() > before;
+            }
+            if !changed {
+                break;
+            }
+        }
+        // and gives back what those it gives back do
+        let gives: HashMap<usize, HashSet<usize>> =
+            given.iter().map(|(u, ops)| (*u, ops.iter().flat_map(|(_, _, h)| h.keys().copied()).collect())).collect();
+        let comes_to = |from: usize, to: usize| {
+            let (mut seen, mut left) = (HashSet::new(), vec![from]);
+            while let Some(u) = left.pop() {
+                if u == to {
+                    return true;
+                }
+                if seen.insert(u) {
+                    left.extend(gives.get(&u).into_iter().flatten().copied());
+                }
+            }
+            false
+        };
+        for e in effects {
+            let Some(unique) = e.name.unique else { continue };
+            for (node, op, heads) in given.remove(&unique).unwrap_or_default() {
+                if heads.keys().any(|u| comes_to(*u, unique)) {
+                    self.error(node, TypeErrorKind::GivesItself { effect: e.name.text.clone(), op });
+                }
+            }
+        }
+        self.effect_mentions = all;
+    }
+
+    /// Every constant in `v`, a type in a context of `l`.
+    fn heads(&self, l: Lvl, v: &Rc<Value>, out: &mut Heads) {
+        let found = std::cell::RefCell::new(Heads::new());
+        self.quote(l, v.clone()).transform(0, &|c, _| {
+            if let super::core::Core::Opaque(u, name) = &**c {
+                found.borrow_mut().insert(*u, name.clone());
+            }
+            None
+        });
+        out.extend(found.into_inner());
+    }
+
     /// Check every data type in the module for strict positivity, reporting
     /// each field that fails, and record each type's parameter polarities
     /// for the types that mention it.
@@ -146,7 +243,13 @@ impl Checker {
                 }
                 self.positive(l + 1, &self.apply(cod, vvar(l, "_")), target)
             }
-            Value::BoxTy(_, a) | Value::Comp(a, _) => self.positive(l, a, target),
+            Value::Comp(a, e) => {
+                if let Some(name) = self.mentions(l, e, target) {
+                    return Err((name, Positivity::InEffect));
+                }
+                self.positive(l, a, target)
+            }
+            Value::BoxTy(_, a) => self.positive(l, a, target),
             Value::Opaque(u, _, sp) if target.is_data(*u) => self.not_in_arguments(l, sp, target),
             Value::Rigid(k, _, sp) if target.is_param(*k) => self.not_in_arguments(l, sp, target),
             Value::Opaque(u, outer, sp) if self.datas.contains_key(u) || self.natives.contains_key(u) => {
@@ -203,6 +306,11 @@ impl Checker {
             Value::Row(r) => r.labels.iter().chain(&r.tails).find_map(|(_, a)| self.mentions(l, a, target)),
             Value::Rigid(k, name, _) if target.is_param(*k) => Some(name.clone()),
             Value::Opaque(u, name, _) if target.is_data(*u) => Some(name.clone()),
+            // (an effect, by what its operations mention)
+            Value::Opaque(u, _, sp) if self.effect_mentions.contains_key(u) => self.effect_mentions[u]
+                .iter()
+                .find_map(|(d, name)| target.is_data(*d).then(|| name.clone()))
+                .or_else(|| self.spine_mentions(l, sp, target)),
             Value::Flex(_, sp) | Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) => {
                 self.spine_mentions(l, sp, target)
             }
@@ -234,7 +342,7 @@ impl Checker {
 
 /// Tarjan's algorithm.  Components come out dependencies first: a component
 /// is emitted only after every component reachable from it.
-fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     struct State<'a> {
         edges: &'a [Vec<usize>],
         next: usize,
