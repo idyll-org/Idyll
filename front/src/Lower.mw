@@ -32,6 +32,7 @@ use Idyll.Elaborated (Elaborated!, newElaboratedBuilder, freezeElaborated, termR
 use Lingua (pass!)
 use Strata.Core as IC
 use Strata.Value (Value)
+use Strata.Eval (quote)
 use Strata.Grade (Grade)
 use Strata.Grade as G
 use Strata.Tc (Tc, Meta, CtorInfo, OpInfo, EffectInfo)
@@ -251,6 +252,9 @@ record L s = {
   showing : StRef s [(Int, Int)],
   -- the type a descriptor is being worked out for, written out
   telling : StRef s (Maybe String),
+  -- what each metavariable was solved with, once a definition left out has
+  -- one in it (`solved`)
+  solutions : StRef s (Maybe [Maybe Core]),
   -- the program's own tables, and what is read off them: `a` is those of a
   -- type being worked out, while it is
   home : ElaboratedArena,
@@ -900,6 +904,7 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
           wrapped = newRef [],
           showing = newRef [],
           telling = newRef None,
+          solutions = newRef None,
           home = a,
           homeCores,
           homeNoted
@@ -988,11 +993,30 @@ fun toplevels (l : L s) (env : LEnv s) (c : Tm) (whole : Maybe Core) (i : Int) :
       else
         let sym = M.unwrapOr (A.idyll l.package x) (M.andThen (\u -> symbol l u) (V.get l.toplevel i)) in
         let slot = toplevel l env sym rhs in
-        let (said, more) = match whole with | Just (Core.Let _ v b) -> (v, Just b) | _ -> (dataOf l rhs, None) in
+        let leftOut = match (l.a, rhs) with | ElaboratedTermType _ -> True | _ -> False in
+        let (said, more) =
+          match whole with
+          | Just (Core.Let _ v b) -> (if leftOut then solved l v else dataOf l rhs, Just b)
+          | _ -> (dataOf l rhs, None)
+        in
         let env2 = pushSlot (withScope env (Ty.define l.tc (scopeOf env) x said)) slot in
         let w = setRef l.levels (V.pushBack (getRef l.levels) env2) in
         toplevels l env2 body more (i + 1)
   | _ -> (env, c)
+
+-- A term as it was checked, with each metavariable what it was solved with.
+fun solved (l : L s) (c : Core) : Core ! { St s | e } =
+  if not (IC.anyNode c (\x -> match x with | Core.Meta _ -> True | _ -> False)) then c
+  else
+    let all =
+      match getRef l.solutions with
+      | Just known -> known
+      | None ->
+          let made = V.map (\m -> match m with | Meta.Solved v _ -> Just (quote l.tc 0 v) | _ -> None) (getRef l.tc.metas) in
+          let w = setRef l.solutions (Just made) in
+          made
+    in
+    IC.zonked c all
 
 -- A world operation of the prelude's, by name: its unique and its effect.
 fun preludeOp (l : L s) (opName : String) : Maybe (Int, Int) ! { St s | e } =

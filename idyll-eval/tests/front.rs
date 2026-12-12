@@ -76,7 +76,13 @@ fn cut_runs_on(runtime: &str) {
         if cut.starts_with('(') || ["perform idyll:Prelude/Random.", "perform idyll:Prelude/Time."].iter().any(|op| cut.contains(op)) {
             continue;
         }
-        let Some((printed, answer, exit)) = expected(&prelude, src) else { continue };
+        let Some((printed, mut answer, exit)) = expected(&prelude, src) else { continue };
+        // an answer the program cannot write out, which the corpus says: only
+        // its type is printed, by whoever runs it
+        if src.starts_with("-- type only: ") {
+            assert!(cut.contains("\nanswer none\n"), "{name} writes its answer out:\n{src}");
+            answer = None;
+        }
         let file = dir.join(format!("{name}.cut"));
         std::fs::write(&file, cut).expect("the Cut can be written");
         jobs.push((name.clone(), file, format!("{printed}{}", answer.unwrap_or_default()), exit));

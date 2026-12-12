@@ -250,7 +250,7 @@ f b = (1, pick b)
 
 snd2 (f True)
 %%%
--- c10
+-- type only: c10
 data Sigma : (a : Type) -> (a -> Type) -> Type where
   Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
 use Sigma.*
@@ -268,7 +268,7 @@ p b = Sigma b (pick b)
 
 (p True)
 %%%
--- c11
+-- type only: c11
 data Sigma : (a : Type) -> (a -> Type) -> Type where
   Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
 use Sigma.*
@@ -3785,13 +3785,13 @@ go b = case mb {Of} b (pick b) of (x, y) -> get b x
 
 (go True)
 %%%
--- nest-array
+-- type only: nest-array
 data Nest a = Nl | Cs a (Array (Nest (List a)))
 use Nest.*
 
 (Cs 1 #[Nl;], 3)
 %%%
--- nest-maybe
+-- type only: nest-maybe
 data Nest a = Nl | Cs a (Nest (Maybe a))
 use Nest.*
 
@@ -3808,7 +3808,7 @@ use P.*
 
 Succ (Succ (Succ (Zero (((1, 2), (3, 4)), ((5, 6), (7, 8))))))
 %%%
--- nest-show
+-- type only: nest-show
 data Nest : Type -> Type where
   Nl : {a : Type} -> Nest a
   Cn : {a : Type} -> a -> Nest (a, a) -> Nest a
@@ -4627,3 +4627,24 @@ lit : (h : (x : String) -> Int) -> Int
 lit h = h "lit"
 
 (un True (konst True) "a", un False (konst False) (1 :: Nil), un True (\x -> 5) "b", gen {Fm} True (konst True) "c", gen {Fm} False (\x -> 6) Nil, lit (konst True), lit (\x -> 7))
+%%%
+-- left-out-definitions
+Pr : Type -> Type
+Pr = \a -> (a, Int)
+
+both : (a : Type) -> Type
+both a = Pair a a
+
+yes : Bool
+yes = not' False
+
+not' : Bool -> Bool
+not' b = if b then False else True
+
+F : (b : Bool) -> Type
+F b = if b then both Int else Pr Float
+
+f : {b : Bool} -> {c : Type} -> (x : c) -> c
+f x = x
+
+(f {yes} {F yes} (1, 2), f {yes} {F (not' yes)} (2.5, 3), f {False} {both (Pr Int)} ((1, 2), (3, 4)))
