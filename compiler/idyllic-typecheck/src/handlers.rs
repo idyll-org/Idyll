@@ -174,6 +174,7 @@ impl Checker {
                 let before = self.before_sig();
                 let (sig_c, _) = self.check_type(&params, &op.ty);
                 let (sig_c, _) = self.generalise(&params, &op.ty, sig_c, before);
+                self.generalised.clear();
                 // the effect, applied to its parameters, under `depth`
                 // binders of the operation's own
                 let label = |depth: usize| {

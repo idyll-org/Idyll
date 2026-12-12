@@ -454,7 +454,10 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
             if d.message.starts_with("no `") || d.message.starts_with("ambiguous `") {
                 format!("{line} | {}", d.help.join("\n").replace('\n', " | "))
             } else {
-                line
+                // (and where a type that is any type came from is what that
+                // is for)
+                let said: Vec<&str> = d.help.iter().map(String::as_str).filter(|h| h.starts_with("nothing in the signature says")).collect();
+                if said.is_empty() { line } else { format!("{line} | {}", said.join(" | ")) }
             }
         })
         .collect::<Vec<_>>()

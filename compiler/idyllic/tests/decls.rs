@@ -501,3 +501,53 @@ fn a_where_clause_defines_what_its_equation_uses() {
     ok(src, &["area : (w : [1] Int) -> (h : [1] Int) -> Int", "sign : (n : Int) -> Int", "hyp : (a : Int) -> (b : Int) -> Int"], Some("Int"));
 }
 
+fn checked(src: &str) -> pipeline::Output {
+    pipeline::run(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false })
+}
+
+/// The type of a program with nothing wrong in it.
+fn body(src: &str) -> String {
+    let got = run(src);
+    assert!(got.diags.is_empty(), "{src}\nunexpected diagnostics: {:#?}", got.diags);
+    got.body.expect("an expression")
+}
+
+/// A signature means what it says, whatever its body does: a type it leaves
+/// open is any type, and a body that would only do for one is wrong, and is
+/// told why.
+#[test]
+fn a_body_does_not_say_what_a_signature_leaves_open() {
+    let p = "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\nuse P.*\n\n";
+    let helps = |src: &str| -> Vec<String> { checked(src).diagnostics.iter().flat_map(|d| d.help.clone()).collect() };
+    let said = "nothing in the signature says the type of `x`, so it is any type; write `{x : Int} ->` to say";
+    let on_int = "onInt : {n : Int} -> P n -> Int\nonInt p = 1\n\n";
+    assert!(helps(&format!("{p}{on_int}f : P x -> Int\nf p = onInt p\n\n1\n")).contains(&said.to_string()));
+    // and written so, it is right
+    assert!(helps(&format!("{p}{on_int}f : {{x : Int}} -> P x -> Int\nf p = onInt p\n\n1\n")).is_empty());
+    // a constructor's field of any type is too large to keep
+    assert!(helps(&format!("{p}data Some : Type where\n  MkSome : P x -> Some\n\n1\n")).contains(&said.to_string()));
+    // the type is the first implicit argument
+    assert_eq!(body(&format!("{p}f : P x -> Int\nf p = 1\n\nf {{Int}} {{3}} (MkP {{Int}} {{3}})\n")), "Int");
+    rejects(&format!("{p}f : P x -> Int\nf p = 1\n\nf {{3}} (MkP {{Int}} {{3}})\n"), &["type mismatch: expected Type, but this has type Int"]);
+}
+
+/// A type left open is bound in the universe what it is given for takes one
+/// in, and one inside a larger type is too.
+#[test]
+fn a_type_left_open_is_bound_where_it_is_wanted() {
+    let p1 = "data P1 : {a : Type 1} -> a -> Type where\n  MkP1 : P1 x\n\n";
+    assert_eq!(body(&format!("{p1}a : P1 Int\na = P1.MkP1\n\n1\n")), "Int");
+    // the least of several: an `x` of both is of a `Type`
+    let both = "data P : {a : Type} -> a -> Type where\n  MkP : P x\n\nf : P x -> P1 x -> Int\nf p q = 1\n\n";
+    assert_eq!(body(&format!("{p1}{both}f (P.MkP {{Int}} {{3}}) P1.MkP1\n")), "Int");
+    let wrong = run(&format!("{p1}{both}f {{Type}} {{Int}} P.MkP P1.MkP1\n")).diags;
+    assert_eq!(wrong[0], "type mismatch: expected Type, but this has type Type 1");
+    let pl = "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata PL : {a : Type} -> List a -> Type where\n  MkPL : {a : Type} -> {xs : List a} -> PL xs\n\nuse PL.*\n\n\
+              f : PL xs -> Int\nf p = 1\n\ng : PL (x :: xs) -> PL xs\ng p = MkPL\n\n";
+    assert_eq!(body(&format!("{pl}f (g (MkPL {{Nat}} {{Z :: Nil}}))\n")), "Int");
+    // and what is no type, a length, after the types: at each use its own
+    let q = "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\n\n\
+             data Q : {n : Nat} -> {a : Type} -> Vec n a -> Type where\n  MkQ : {n : Nat} -> {a : Type} -> {v : Vec n a} -> Q v\n\nuse Q.*\n\n\
+             f : Q v -> Int\nf q = 1\n\n";
+    assert_eq!(body(&format!("{q}f (MkQ {{Z}} {{Int}} {{Vec.Nil}}) + f (MkQ {{S Z}} {{Nat}} {{Vec.Cons Z Vec.Nil}}) + f {{Int}} {{Z}} {{Vec.Nil}} MkQ\n")), "Int");
+}

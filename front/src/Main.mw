@@ -398,6 +398,9 @@ fun messageLine (d : Diagnostic) : String =
       -- (a name's candidates are what its message is for)
       if S.startsWith "no `" said or S.startsWith "ambiguous `" said then
         line ++ " | " ++ S.join " | " (S.split "\n" (S.join "\n" notes))
+      -- (and where a type that is any type came from is what that is for)
+      else if V.any (\n -> S.startsWith "nothing in the signature says" n) notes then
+        line ++ " | " ++ S.join " | " (V.filter (\n -> S.startsWith "nothing in the signature says" n) notes)
       else line
 
 -- A program's Cut: checked against Std compiled, if it names Std, and

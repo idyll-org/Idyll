@@ -2262,10 +2262,16 @@ as usual, `data Vec (a : Type) : Nat -> Type where`, and are then the same
 in every constructor. A variable that a signature mentions but doesn't
 bind, like `n` and `a` here, is bound for you, as an implicit argument in
 front; this works in every signature, not just a constructor's. Its type is
-worked out from how the signature uses it. If nothing says what that is, the
-type is bound too, in front, as `{a : Type}`: given an equality of any type,
-`Eq : {a : Type} -> a -> a -> Type`, the signature `sym : Eq x y -> Eq y x`
-is `{a : Type} -> {x : a} -> {y : a} -> Eq x y -> Eq y x`.
+worked out from how the signature uses it, and from nothing else: what the
+definition does with it doesn't count. If the signature doesn't say what the
+type is, it is any type, and is bound too, as `{a : Type}`: given an equality
+of any type, `Eq : {a : Type} -> a -> a -> Type`, the signature `sym : Eq x y
+-> Eq y x` is `{a : Type} -> {x : a} -> {y : a} -> Eq x y -> Eq y x`. So is
+what a larger type leaves open: given `PL : {a : Type} -> List a -> Type`, `f
+: PL xs -> Int` is `{a : Type} -> {xs : List a} -> PL xs -> Int`. If you mean
+a particular type, write the variable yourself: `f : {x : Int} -> Eq x x -> Int`.
+A type bound this way comes first among the implicit arguments, so given by
+position, `sym {Int} {1} {2}` gives the type and then `x` and `y`.
 
 A constructor's implicit arguments come first, and are erased. One of
 them may be a type — too large for a data type in `Type` to hold — only if

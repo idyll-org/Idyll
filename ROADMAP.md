@@ -1702,7 +1702,11 @@ Not in Meadow, but they will come up along the way:
   - a case no equation covers was missing even where the type of a later
     argument has no constructor for it.
   - an auto-bound variable whose type nothing says left a metavariable
-    unsolved: its type is now bound in front of it, as `{a : Type}`.
+    unsolved: its type is now bound in front of it, as `{a : Type}` (in the
+    universe the signature wants it in), and so is what is left open inside
+    a larger one, the `n` and the `a` of a `Vec n a`. Only the signature says
+    what it is, never the body, which is told so where it would only do for
+    one type.
   - an equation that matches nothing was "unreachable", covered by the cases
     before it, though there were none.
   - `rewrite` took only a proof with a variable on one side (front/ only).

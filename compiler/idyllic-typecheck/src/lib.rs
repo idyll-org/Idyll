@@ -1285,6 +1285,11 @@ pub struct Checker {
     /// a signature's implicit binders that equations naming one before
     /// them left to their matching, by name (see `check_against_sig`)
     quantified: Vec<hir::Ident>,
+    /// the types signatures of the group being checked were generalised
+    /// over, each with what an error that shows it is to say
+    generalised: Vec<(String, String)>,
+    /// the questions put off in such a group, each by its node, with those
+    asked_generalised: Vec<(NodeId, Vec<(String, String)>)>,
     /// the instances being unfolded (see `Checker::opened`): one whose
     /// default reads another of its fields reads it once it is there
     opening: std::cell::RefCell<Vec<usize>>,
@@ -1521,6 +1526,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         methods: m.methods.clone(),
         instance_fields: HashMap::new(),
         quantified: Vec::new(),
+        generalised: Vec::new(),
+        asked_generalised: Vec::new(),
         opening: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),

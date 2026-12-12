@@ -31,7 +31,7 @@ use Strata.Eval (force, apply, eval, quote, toPoly)
 use Strata.Unify (sortOf)
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
-use Idyll.Elab (checkType, generalise, beforeSig, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
+use Idyll.Elab (checkType, generalise, beforeSig, anyTypeMark, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -405,6 +405,8 @@ fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (cto
   -- the fields it gives no grade are linear, as a list of fields is
   let sigC1 = linearFields (hirOf tc) sig sigC0 in
   let (sigC, sigV) = generalise tc params sig sigC1 before in
+  let generalised = getRef tc.front.generalised in
+  let wg = setRef tc.front.generalised [] in
   -- (a type it was generalised over is written nowhere but the signature)
   let extra = V.replicate (piCount sigC - piCount sigC1) whole in
   let (binders, last) = walk tc (X.types params) [] sigV in
@@ -439,7 +441,12 @@ fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (cto
         match bi with
         | ((lvl, icit, _, dom, types), i) ->
             (match sortOf tc types dom with
-             | Just level -> if level > dataLevel tc d and (icit == Icit.Explicit or not (V.elem lvl forced)) then T.errorAt tc (V.getOr whole places i) "LargeField" [] [H.textOf d.name, show level] else ()
+             | Just level -> if level > dataLevel tc d and (icit == Icit.Explicit or not (V.elem lvl forced)) then
+                   -- (one the signature was generalised over says so)
+                   let own = binderName sigC lvl (V.len (X.types params)) in
+                   let notes = if i < V.len extra then V.map (\an -> anyTypeMark ++ snd an) (V.take (V.filter (\an -> fst an == own) generalised) 1) else [] in
+                   T.errorAt tc (V.getOr whole places i) "LargeField" [] (V.append [H.textOf d.name, show level] notes)
+                 else ()
              | None -> ()))
       ()
       (V.zip binders (V.range 0 (V.len binders)))
@@ -463,6 +470,12 @@ fun linearFields (h : HirArena) (sig : HirExpr) (core : Core) : Core =
       let g = if M.isNone ann and icit == Icit.Explicit then C.grade G.one else grade in
       Core.Pi name i g inType dom (linearFields h cod c)
   | _ -> core
+
+-- The name of a type's binder at level `lvl`, the first being at `base`.
+fun binderName (c : Core) (lvl : Int) (base : Int) : String =
+  match c with
+  | Core.Pi x _ _ _ _ cod -> if lvl <= base then x else binderName cod (lvl - 1) base
+  | _ -> ""
 
 -- How many binders a type starts with.
 fun piCount (c : Core) : Int =
@@ -519,6 +532,7 @@ fun piCount (c : Core) : Int =
                   let before = beforeSig tc in
                   let (sigC0, _) = checkType tc params opTy in
                   let (sigC, _) = generalise tc params opTy sigC0 before in
+                  let wg = setRef tc.front.generalised [] in
                   (match withRow sigC 0 label with
                    | None ->
                        let w = match sigC with | Core.Error -> () | _ -> T.errorAt tc at "OpSignature" [] [H.textOf x] in

@@ -13,7 +13,7 @@
 -- by its kind (`said`).
 
 use Strata.Tc (Tc, Report)
-use Idyll.Elab (Checker)
+use Idyll.Elab (Checker, anyTypeMark)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -104,6 +104,14 @@ fun plain (at : Meta) (kind : String) : Diagnostic =
 -- An error reported with its words' makings, said as the Rust checker says
 -- it.
 fun worded (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diagnostic =
+  match r with
+  | Report.Report _ _ words ->
+      -- (a note of its own among its words: what was said of a type the
+      -- signature was generalised over)
+      let notes = V.filter (\w -> S.startsWith anyTypeMark w) words in
+      V.foldl (\d w -> withNote (S.drop w (S.byteLength anyTypeMark)) d) (wordedBy sols linear at r) notes
+
+fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diagnostic =
   match r with
   | Report.Report kind types words ->
       -- (a mismatch's types with what was solved since put in, as the Rust
