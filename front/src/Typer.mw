@@ -46,6 +46,11 @@ use Std.Maybe.Maybe.*
 @derive(PartialEq)
 @pub data TRep = I64 | Bool | Unit | Str | Char | Number String | Ptr | Var Int | Field Int Int | Desc | Any | Erased
 
+-- A constructor's field, to be written out: a value of a type; a type,
+-- held as its descriptor, with nothing to write; or one that is erased, and
+-- not there.
+@pub data ShownField = Value Value | Type | Erased
+
 -- What a value of a type looks like written out, as the REPL shows one.
 @pub data Shown
   = Int
@@ -58,8 +63,8 @@ use Std.Maybe.Maybe.*
   | Box Value
   | Array Value
   -- data: the type written out, and each constructor that can make a
-  -- value of it, with its unique, name and fields' types
-  | Data String [(Int, String, [Value])]
+  -- value of it, with its unique, name and fields
+  | Data String [(Int, String, [ShownField])]
   | Nothing
 
 -- Where an elaborated program starts: the builtins, then the primitives.
@@ -429,14 +434,21 @@ fun opFrom (tc : Checker s) (erased : Int) (arity : Int) (s : Ctx) (i : Int) (ty
                       (\c ->
                         let name = match T.ctorInfo tc c with | Just (CtorInfo.CtorInfo n _ _ _ _) -> n | None -> "" in
                         match ctorFields tc s c ty with
-                        | Just fields -> [(c, name, fields)]
+                        | Just fields ->
+                            let erased = erasedFields tc c in
+                            let field =
+                              \ix ->
+                                match ix with
+                                | (i, t) ->
+                                    if V.getOr False erased i then ShownField.Erased
+                                    else if isUniverse tc t then ShownField.Type
+                                    else ShownField.Value t
+                            in
+                            [(c, name, V.map field (V.zip (V.range 0 (V.len fields)) fields))]
                         | None -> [])
                       sorted
                   in
-                  -- (and one holding what is erased has nothing to show for
-                  -- it)
-                  if V.any (\c -> match c with | (u2, _, _) -> V.any (\x -> x) (erasedFields tc u2)) out then Shown.Nothing
-                  else Shown.Data key out))
+                  Shown.Data key out))
   | _ -> Shown.Nothing
 
 -- The types of the fields of constructor `c` making a value of `ty`, if it

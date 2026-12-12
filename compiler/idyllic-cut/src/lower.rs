@@ -986,7 +986,9 @@ impl Lower<'_> {
         let (mut params, mut rep_vars) = (Vec::new(), Vec::new());
         self.bind_method_param(&mut inner, &x, grade, ty.as_ref(), &mut params, &mut rep_vars);
         if params.is_empty() {
-            params.push(Binder { name: self.name(&x), rep: Rep::Unit });
+            let ty = self.typer.var_type(&inner.scope, inner.scope.len() - 1);
+            let r = self.typer.rep(&inner.scope, &ty);
+            params.push(Binder { name: self.name(&x), rep: self.rep(&inner, r) });
         }
         let row = self.row(&inner, &body);
         let k = self.name("k");
@@ -1184,7 +1186,7 @@ impl Lower<'_> {
     /// object waiting for the rest.
     fn call(&mut self, env: &Env, whole: &Rc<Core>, s: Symbol, params: &Rc<Vec<Param>>, args: &[Rc<Core>], k: Consumer) -> Statement {
         if args.len() < params.len() {
-            return self.partial(env, whole, Head2::Call(s), &params[..args.len()], params.len(), args, k);
+            return self.partial(env, whole, Head2::Call(s), params, args, k);
         }
         let (now, later) = args.split_at(params.len());
         let later = later.to_vec();
@@ -1202,15 +1204,15 @@ impl Lower<'_> {
     }
 
     /// A partial application: its arguments computed, then an object that
-    /// takes the rest one `apply` at a time, and then does it.  What the rest
-    /// are, of the `takes` there are in all, and how each is represented, the
-    /// partial application's type says.
-    #[allow(clippy::too_many_arguments)]
-    fn partial(&mut self, env: &Env, whole: &Rc<Core>, head: Head2, given: &[Param], takes: usize, args: &[Rc<Core>], k: Consumer) -> Statement {
-        let (remaining, result) = self.typer.function_params(&env.scope, whole, takes - args.len());
+    /// takes the rest one `apply` at a time, and then does it.  How each of
+    /// those is represented, the partial application's type says; which of
+    /// them `head` takes, its own `params` do.
+    fn partial(&mut self, env: &Env, whole: &Rc<Core>, head: Head2, params: &[Param], args: &[Rc<Core>], k: Consumer) -> Statement {
+        let (given, rest) = params.split_at(args.len());
+        let (remaining, result) = self.typer.function_params(&env.scope, whole, rest.len());
         let env2 = env.clone();
         self.arguments(env, given, args, &mut |this, given| {
-            let obj = this.waiting(&env2, &head, given, &remaining, result);
+            let obj = this.waiting(&env2, &head, given, rest, &remaining, result);
             Statement::Cut(obj, k.clone())
         })
     }
@@ -1220,7 +1222,7 @@ impl Lower<'_> {
     /// last doing what `head` does with all of them.  It waits for an erased
     /// one too: `arrayAt xs i` is a function of a proof, and reads nothing
     /// until it is given one.
-    fn waiting(&mut self, env: &Env, head: &Head2, given: Vec<Producer>, remaining: &[(typer::Rep, bool, bool, bool)], result: typer::Rep) -> Producer {
+    fn waiting(&mut self, env: &Env, head: &Head2, given: Vec<Producer>, params: &[Param], remaining: &[(typer::Rep, bool, bool, bool)], result: typer::Rep) -> Producer {
         if remaining.iter().any(|p| p.3) {
             self.errors.push("a partial application that waits for a record with fields that are types is not lowered yet".into());
         }
@@ -1228,22 +1230,17 @@ impl Lower<'_> {
             .iter()
             .map(|(r, is_type, erased, _)| match (is_type, erased) {
                 (true, _) => (Rep::Desc, self.name("a")),
-                (_, true) => (Rep::Unit, self.name("a")),
                 _ => (self.rep(env, *r), self.name("a")),
             })
             .collect();
         let k = self.name("k");
-        // (what `head` takes has no place for an erased argument; but an
-        // operation has one for each it was declared with, and none for what
-        // its types are)
-        let arity = match head {
-            Head2::Perform(_, slots, _) => Some(slots.len()),
-            _ => None,
-        };
-        let rest = remaining.iter().zip(&names).enumerate().filter_map(|(i, ((_, is_type, erased, _), (_, n)))| match arity {
-            Some(arity) if remaining.len() - i > arity => None,
-            Some(_) if *erased => Some(Producer::Unit),
-            None if *erased && !*is_type => None,
+        // What `head` takes is what it was declared to, not what this use of
+        // it is at: an erased `x : k` is not passed to it, though at `k =
+        // Type` what is applied to is a descriptor. An operation has a place
+        // for an erased argument all the same.
+        let rest = params.iter().zip(remaining).zip(&names).filter_map(|((param, (_, _, erased, _)), (_, n))| match param {
+            Param::Skip => None,
+            Param::Value(_) if *erased => Some(Producer::Unit),
             _ => Some(Producer::Var(n.clone())),
         });
         let all: Vec<Producer> = given.into_iter().chain(rest).collect();
@@ -1297,7 +1294,7 @@ impl Lower<'_> {
         let rep = if p == Prim::StrAppend { Rep::Str } else { Rep::I64 };
         let params = [Param::Value(rep.clone()), Param::Value(rep)];
         if args.len() < 2 {
-            return self.partial(env, whole, Head2::Prim(op.into(), false), &params[..args.len()], 2, args, k);
+            return self.partial(env, whole, Head2::Prim(op.into(), false), &params, args, k);
         }
         self.atoms(env, &args[..2], &mut |_, ps| Statement::Prim(op.into(), prim_args(op, ps), vec![k.clone()]))
     }
@@ -1378,7 +1375,7 @@ impl Lower<'_> {
         let n = info.native;
         let all = info.params + n.arity() + n.proofs();
         if args.len() < all {
-            return self.partial(env, whole, Head2::Prim(op, reads_stored(n)), &params[..args.len()], all, args, k);
+            return self.partial(env, whole, Head2::Prim(op, reads_stored(n)), &params, args, k);
         }
         let values = args[info.params..info.params + n.arity()].to_vec();
         let later = args[all..].to_vec();
@@ -1471,7 +1468,7 @@ impl Lower<'_> {
             }))
             .collect();
         if args.len() < params.len() {
-            return self.partial(env, whole, Head2::Con(s), &params[..args.len()], params.len(), args, k);
+            return self.partial(env, whole, Head2::Con(s), &params, args, k);
         }
         self.arguments(env, &params, &args[..params.len()], &mut |_, ps| Statement::Cut(Producer::Con(s.clone(), ps), k.clone()))
     }
@@ -1488,7 +1485,7 @@ impl Lower<'_> {
                 .chain(reps.into_iter().map(|r| Param::Value(self.rep(env, r))))
                 .collect();
             let (slots, result) = self.op_boxes(u);
-            return self.partial(env, whole, Head2::Perform(s, slots, result), &params[..args.len()], n, args, k);
+            return self.partial(env, whole, Head2::Perform(s, slots, result), &params, args, k);
         }
         let values = args[info.erased..n].to_vec();
         let later = args[n..].to_vec();

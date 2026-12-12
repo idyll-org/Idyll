@@ -90,7 +90,18 @@ pub enum Shown {
 pub struct ShownCtor {
     pub unique: usize,
     pub name: String,
-    pub fields: Vec<Rc<Value>>,
+    pub fields: Vec<ShownField>,
+}
+
+/// A constructor's field, to be written out.
+#[derive(Clone, Debug)]
+pub enum ShownField {
+    /// a value of this type
+    Value(Rc<Value>),
+    /// a type, held as its descriptor, with nothing to write
+    Type,
+    /// one that is erased, and not there
+    Erased,
 }
 
 /// A program's types after checking: see the module docs.
@@ -556,12 +567,14 @@ impl Typer {
                     let name = self.chk.ctors.get(&c).map_or_else(String::new, |i| i.name.clone());
                     // one that cannot make a value of this type, as `Nil`
                     // cannot a `Vec (S n) a`, has no value to show
-                    // (and one holding what is erased has nothing to show
-                    // for it)
                     if let Some(fields) = self.ctor_fields(s, c, &ty) {
-                        if self.erased_fields(c).contains(&true) {
-                            return Shown::Nothing;
-                        }
+                        let erased = self.erased_fields(c);
+                        let field = |(i, ty): (usize, Rc<Value>)| match &*self.chk.force(ty.clone()) {
+                            _ if erased.get(i) == Some(&true) => ShownField::Erased,
+                            Value::Type(_) => ShownField::Type,
+                            _ => ShownField::Value(ty),
+                        };
+                        let fields = fields.into_iter().enumerate().map(field).collect();
                         out.push(ShownCtor { unique: c, name, fields });
                     }
                 }

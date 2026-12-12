@@ -951,7 +951,12 @@ pub fn show(v: &Value) -> Option<String> {
             let mut out = name.to_string();
             for f in fields {
                 out.push(' ');
-                out.push_str(&atom(show(f)?));
+                // (what is not there at run time, as a pattern leaves it
+                // out: a field at grade `0`, or a type)
+                match &**f {
+                    Value::Erased => out.push('_'),
+                    f => out.push_str(&atom(show(f)?)),
+                }
             }
             Some(out)
         }

@@ -675,7 +675,13 @@ fun atom (s : String) : String =
 
 fun conShown (name : String) (fields : [Value]) : Maybe String =
   V.foldl
-    (\acc f -> match (acc, shown f) with | (Just s, Just x) -> Just (s ++ " " ++ atom x) | _ -> None)
+    -- (what is not there at run time, as a pattern leaves it out: a field
+    -- at grade 0, or a type)
+    (\acc f ->
+      match (acc, f) with
+      | (Just s, Value.Erased) -> Just (s ++ " _")
+      | (Just s, _) -> M.map (\x -> s ++ " " ++ atom x) (shown f)
+      | _ -> None)
     (Just name)
     fields
 
