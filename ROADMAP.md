@@ -1728,7 +1728,12 @@ Not in Meadow, but they will come up along the way:
     universe the signature wants it in), and so is what is left open inside
     a larger one, the `n` and the `a` of a `Vec n a`. Only the signature says
     what it is, never the body, which is told so where it would only do for
-    one type.
+    one type. And nothing in such a signature is found out later: any other
+    type it leaves open is bound too, and a value it hides is an error there,
+    `the signature leaves something out`, since one metavariable for a `G a`
+    at every `a` would prove anything. (A metavariable's solution is checked
+    for its universe and its row's kind, not its type. Checking that as well
+    would be a second line of defence, in `Strata.Unify` and `unify.rs`.)
   - an equation that matches nothing was "unreachable", covered by the cases
     before it, though there were none.
   - `rewrite` took only a proof with a variable on one side (front/ only).

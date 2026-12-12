@@ -2310,8 +2310,23 @@ of any type, `Eq : {a : Type} -> a -> a -> Type`, the signature `sym : Eq x y
 what a larger type leaves open: given `PL : {a : Type} -> List a -> Type`, `f
 : PL xs -> Int` is `{a : Type} -> {xs : List a} -> PL xs -> Int`. If you mean
 a particular type, write the variable yourself: `f : {x : Int} -> Eq x x -> Int`.
-A type bound this way comes first among the implicit arguments, so given by
-position, `sym {Int} {1} {2}` gives the type and then `x` and `y`.
+
+What is bound this way needn't be a type. Given `Q : {n : Nat} -> {a : Type}
+-> Vec n a -> Type`, the signature `f : Q v -> Int` leaves both the `a` and
+the `n` of `v`'s type open, and is `{a : Type} -> {n : Nat} -> {v : Vec n a}
+-> Q v -> Int`. The types come first, then the values, each after whatever its
+own type mentions, and then the variables you named, in the order you first
+mention them. That is the order to give them in by position: `sym {Int} {1}
+{2}` gives the type and then `x` and `y`, and `f {Int} {Z} {Nil}` the type,
+the length and then `v`.
+
+Nothing in such a signature is left for a later use to settle. If it hides a
+value that isn't in the type of one of your variables, it has to say what that
+is. Given `W : {a : Type} -> {y : G a} -> a -> Type`, the signature
+`mk : Eq x x -> W x` says nothing of `y`, and is an error, `the signature
+leaves something out`. Bind it and give it by hand:
+`mk : {y : G a} -> Eq x x -> W {(a)} {(y)} x`. So is a `_` in one: write what
+it is.
 
 A constructor's implicit arguments come first, and are erased. One of
 them may be a type — too large for a data type in `Type` to hold — only if

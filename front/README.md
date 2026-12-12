@@ -679,6 +679,23 @@ question that cannot be answered yet, because one side is stuck on a
 metavariable applied to something, is kept and asked again after each
 definition.
 
+**What a signature leaves open** (`generalise`). A variable a signature
+mentions and does not bind is bound in front of it by `Rename`, with no type;
+unification finds it from how the signature uses it. What is still open once
+the whole signature is checked is bound in front of that: first the types, as
+`{a : Type}` (each in the least universe it is wanted in), then the values in
+the variables' types, such as the `n` of a `Vec n a`, each after what its own
+type mentions. A value hidden anywhere else is an error where it is left out,
+`SignatureLeavesOut`. So nothing in a generalised signature is settled later,
+by its body or a use: one metavariable standing for a `G a`, for every `a` at
+once, would be found at `Int` and believed at `Void`. Only a grade or a row may
+still be open, one for every use, kept from mentioning a variable whose type
+was bound (`keepToKnown`). What something older than the signature depends on
+is left to that. An error that shows a variable bound this way says where it
+came from and what to write (`generalised`, by the binder's key). The type of
+such a variable may not mention a later one, so a metavariable in it that was
+made where both are in scope has to let go of the later (`narrow`).
+
 **Auto arguments** (`Auto.mw`, `compiler/idyllic-typecheck/src/auto.rs`).
 Where an auto binder's argument is to be inserted (`{auto d : t}`, `t =>
 ..`; a trait's method wants its record so), a term of its type is
