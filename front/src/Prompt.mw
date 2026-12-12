@@ -1713,6 +1713,10 @@ def cheats : [(String, [String], String)] =
 -- Right answers, whatever else is in the session, and however they are put.
 def rightAnswers : [(String, [String], String)] =
   [
+    ("variables whose type nothing says", [":learn symmetry", "sym : Eq x y -> Eq y x\nsym Refl = Refl"], "That's it"),
+    ( "a type that is empty, said to be",
+      [":learn erased-proofs", "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)\nminus Z (S m) p impossible"],
+      "That's it" ),
     ("a comment about @terminating", [":learn symmetry", "-- no @terminating here, nor arrayGet\n${symType}sym Refl = Refl"], "That's it"),
     ("a goal somewhere else", ["xs : Int\nxs = ?later", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"], "That's it"),
     ( "something vouched for somewhere else",
