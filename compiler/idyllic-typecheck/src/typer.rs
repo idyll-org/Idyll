@@ -45,7 +45,15 @@ pub enum Rep {
     Ptr,
     /// whatever the type variable bound at this level of the context is,
     /// which a descriptor says at run time
+    ///
+    /// The variable may also be a type family, `b : a -> Type`, and then it
+    /// is what `b x` is: for every `x` alike, as a family that answered one
+    /// way for some and another for others would have to look at `x`.
     Var(Lvl),
+    /// what a family that takes types is at some of them, `f a` for an `f :
+    /// Type -> Type`: which the descriptors of `f` and of `a` say together
+    /// (see [`Typer::applied`], which this is an index into)
+    Of(u32),
     /// whatever the type is that a field of the record bound at this level
     /// holds (the field by its place among a `case` alternative's
     /// variables): an associated type, `Elem c` at a dictionary `d`, which
@@ -54,8 +62,21 @@ pub enum Rep {
     /// a type held at run time, as a record's field that is a type holds
     /// one: its descriptor
     Desc,
-    /// not known when compiled: boxed, and self-describing
+    /// in the one form every value has (`docs/CUT.md`'s `any`): a pointer
+    /// or a string as it is, and a word in a box. What is of a type that
+    /// computes, as far as a function generic in it is told
+    /// ([`Typer::walk`]); and what is a pointer or a string whichever type
+    /// its type computes to
     Any,
+    /// not known when compiled, and not told by anything at run time: `Of
+    /// b`, where `Of True = Int` and `Of False = String`. A value of such a
+    /// type is as a value of the type it computes to is, an `i64` or a
+    /// `str`, so nothing can be done with one but to give it back
+    Computed,
+    /// the same, of a type worth working out when the program runs: `Of b`
+    /// is told by what `b` is, as the family's own definition says (see
+    /// [`Typer::stuck_type`], which this is an index into)
+    Stuck(u32),
     /// a type, a grade or an effect: nothing at run time
     Erased,
 }
@@ -79,8 +100,8 @@ pub enum Shown {
     /// data: the type, written out (which names what shows it), and each
     /// constructor that can make a value of it, with its fields' types
     Data { key: String, ctors: Vec<ShownCtor> },
-    /// a function, a type, or data whose fields' types depend on what is
-    /// in them: nothing the REPL would show
+    /// a function, a type, or a value of a type not known even by its
+    /// head: nothing the REPL would show
     Nothing,
 }
 
@@ -91,11 +112,51 @@ pub struct ShownCtor {
     pub unique: usize,
     pub name: String,
     pub fields: Vec<Rc<Value>>,
+    /// how each is held: see [`Typer::alt_reps`]
+    pub held: Vec<Rep>,
+}
+
+/// The constant that stands for a type that computes, given to a function
+/// that is told only that what is of it is `any`: see [`Typer::walk`].
+const ANY: usize = usize::MAX - 1;
+
+/// Where the levels of variables bound nowhere start.
+const FRESH: usize = 1 << 32;
+
+/// More variables than are ever in scope, with those.
+const TOP: usize = FRESH << 1;
+
+impl Rep {
+    /// Whether how a value is represented is not known.
+    pub fn is_unknown(self) -> bool {
+        matches!(self, Rep::Computed | Rep::Stuck(_))
+    }
+}
+
+/// What a head is given and gives back: see [`Typer::walk`].
+#[derive(Clone, Debug)]
+pub struct Walk {
+    /// how each argument is to be represented
+    pub args: Vec<Rep>,
+    /// how what comes back is
+    pub result: Rep,
+    /// whether what it still takes, or gives once it has it, is of a type
+    /// given that it is told is `any`
+    pub waits: bool,
+    /// the type given that the head cannot be told how values of are
+    /// represented, written out
+    pub spoiled: Option<String>,
 }
 
 /// A program's types after checking: see the module docs.
 pub struct Typer {
     chk: Checker,
+    /// what each [`Rep::Of`] is of: the family, by its variable's level,
+    /// and how each type it is applied to is represented
+    applied: std::cell::RefCell<Vec<(Lvl, Vec<Rep>)>>,
+    /// what each [`Rep::Stuck`] is of: the type, read back where [`TOP`]
+    /// variables are in scope, so that it is the same one wherever it is met
+    stuck: std::cell::RefCell<Vec<Rc<Core>>>,
 }
 
 /// The variables in scope at a point of the program, with their types (and
@@ -103,6 +164,9 @@ pub struct Typer {
 #[derive(Clone)]
 pub struct Scope {
     ctx: Ctx,
+    /// the variables a `case` has matched on, each with what it turned out
+    /// to be: what types computed from it are known by
+    matched: Vec<(Lvl, Rc<Value>)>,
 }
 
 impl Scope {
@@ -118,13 +182,18 @@ impl Scope {
     /// The scope as it was when it had `lvl` variables: where something
     /// defined with that many in scope was defined.
     pub fn prefix(&self, lvl: usize) -> Scope {
-        Scope { ctx: self.ctx.prefix(lvl) }
+        self.with(self.ctx.prefix(lvl))
+    }
+
+    /// `ctx`, what this one is or a part of it, with what is known here.
+    fn with(&self, ctx: Ctx) -> Scope {
+        Scope { matched: self.matched.iter().filter(|(l, _)| *l < ctx.lvl).cloned().collect(), ctx }
     }
 }
 
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
-        Typer { chk }
+        Typer { chk, applied: Default::default(), stuck: Default::default() }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -142,26 +211,31 @@ impl Typer {
     /// Where an elaborated program starts: the builtins, then the
     /// primitives.
     pub fn scope(&self) -> Scope {
-        Scope { ctx: Ctx::initial(&self.chk) }
+        Scope { ctx: Ctx::initial(&self.chk), matched: Vec::new() }
     }
 
     /// `s` with a variable of type `ty` (a term in `s`) bound.
     pub fn bind(&mut self, s: &Scope, name: &str, ty: &Rc<Core>) -> Scope {
         let ty = self.chk.eval(&s.ctx.env, ty);
-        Scope { ctx: s.ctx.bind(None, name, ty) }
+        s.with(s.ctx.bind(None, name, ty))
     }
 
     /// `s` with a variable bound whose type is not known: what a binder the
     /// elaborator noted nothing on gets.
     pub fn bind_unknown(&mut self, s: &Scope, name: &str) -> Scope {
-        Scope { ctx: s.ctx.bind(None, name, Rc::new(Value::Error)) }
+        s.with(s.ctx.bind(None, name, Rc::new(Value::Error)))
     }
 
     /// `s` with `name` defined as `rhs`, a `let`.
     pub fn define(&mut self, s: &Scope, name: &str, rhs: &Rc<Core>) -> Scope {
         let ty = self.ty(&s.ctx, rhs).unwrap_or_else(|| Rc::new(Value::Error));
+        // what performs something is worked out where it is, and is only the
+        // variable from there: a type told by it is not to do it again
+        if self.effects(&s.ctx, rhs, &[]).is_some_and(|row| !row.is_empty()) {
+            return s.with(s.ctx.bind(None, name, ty));
+        }
         let value = self.chk.eval(&s.ctx.env, rhs);
-        Scope { ctx: s.ctx.extend(None, name, ty, BinderInfo::Defined, value) }
+        s.with(s.ctx.extend(None, name, ty, BinderInfo::Defined, value))
     }
 
     /// The type of the variable at `lvl`.
@@ -179,13 +253,110 @@ impl Typer {
     pub fn rep_of(&mut self, s: &Scope, c: &Rc<Core>) -> Rep {
         match self.ty(&s.ctx, c) {
             Some(ty) => self.rep(s, &ty),
-            None => Rep::Any,
+            None => Rep::Computed,
         }
     }
 
     /// How a value of type `ty` (in `s`) is represented.
     pub fn rep(&self, s: &Scope, ty: &Rc<Value>) -> Rep {
+        match self.rep_as(s, ty) {
+            Rep::Computed => {
+                let known = match s.matched.is_empty() {
+                    true => Rep::Computed,
+                    false => self.rep_as(s, &self.matched_in(s, ty)),
+                };
+                if known == Rep::Computed && self.stuck(ty) { self.stuck_at(ty) } else { known }
+            }
+            rep => rep,
+        }
+    }
+
+    /// The [`Rep::Stuck`] of `ty`, if all it is told by is variables.
+    fn stuck_at(&self, ty: &Rc<Value>) -> Rep {
+        let c = self.chk.quote(TOP, ty.clone());
+        let unknown = std::cell::Cell::new(false);
+        c.transform(0, &|c, _| {
+            if matches!(&**c, Core::Meta(_) | Core::Error) {
+                unknown.set(true);
+            }
+            None
+        });
+        if unknown.get() {
+            return Rep::Computed;
+        }
+        let mut all = self.stuck.borrow_mut();
+        let at = all.iter().position(|k| *k == c).unwrap_or_else(|| {
+            all.push(c);
+            all.len() - 1
+        });
+        Rep::Stuck(at as u32)
+    }
+
+    /// The type a [`Rep::Stuck`] is of, where `lvl` variables are in scope.
+    pub fn stuck_type(&self, at: u32, lvl: usize) -> Rc<Core> {
+        let c = self.stuck.borrow()[at as usize].clone();
+        c.transform(0, &|c, d| match &**c {
+            Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var((lvl + *i).wrapping_sub(TOP), x.clone()))),
+            _ => None,
+        })
+    }
+
+    /// How values of the type `ty` (a term in `s`) are represented.
+    pub fn rep_of_type(&self, s: &Scope, ty: &Rc<Core>) -> Rep {
+        self.rep(s, &self.chk.eval(&s.ctx.env, ty))
+    }
+
+    /// The type family `u`, as a function that gives a type by looking at
+    /// what it is given: closed, where a program starts. `None` if it is
+    /// no family that computes.
+    pub fn family(&self, u: usize) -> Option<Rc<Core>> {
+        let mut kind = self.chk.constants.get(&u)?.clone();
+        let base = self.scope().ctx.lvl;
+        let (mut args, mut binds) = (Vec::new(), Vec::new());
+        while let Value::Pi { name, dom, cod, .. } = &*self.chk.force(kind.clone()) {
+            let x = vvar(base + args.len(), name.clone());
+            binds.push((name.clone(), self.chk.quote(base + args.len(), dom.clone())));
+            args.push(Elim::App(x.clone()));
+            kind = self.chk.apply(cod, x);
+        }
+        let body = self.chk.quote(base + args.len(), self.chk.unfold_stuck(u, &args)?);
+        Some(binds.into_iter().rev().fold(body, |body, (x, dom)| {
+            Rc::new(Core::Runtime(Note::Binds { grade: None, ty: Some(dom) }, Rc::new(Core::Lam(x, body))))
+        }))
+    }
+
+    /// `ty` (in `s`), with each variable matched on what it turned out to
+    /// be.
+    fn matched_in(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
+        let mut ty = ty.clone();
+        // (a variable one turned out to have in it may be matched on too)
+        for (l, is) in &s.matched {
+            let c = self.chk.quote(s.ctx.lvl, ty);
+            let env = (0..s.ctx.lvl).fold(super::value::Env::empty(), |env, k| env.push(if k == *l { is.clone() } else { vvar(k, "x") }));
+            ty = self.chk.eval(&env, &c);
+        }
+        ty
+    }
+
+    /// The type of a scrutinee, which is data: as what is matched on says,
+    /// if it does not say so itself.
+    fn data_in(&self, s: &Scope, ty: Rc<Value>) -> Rc<Value> {
         match &*self.chk.force(ty.clone()) {
+            Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => ty,
+            _ if s.matched.is_empty() => ty,
+            _ => self.matched_in(s, &ty),
+        }
+    }
+
+    /// The same, by what `ty` says alone.
+    fn rep_as(&self, s: &Scope, ty: &Rc<Value>) -> Rep {
+        self.rep_by_head(s, ty).or_else(|| self.computed(s, ty, &mut Vec::new())).unwrap_or(Rep::Computed)
+    }
+
+    /// The same, of a type that its head says how values of are represented:
+    /// `None` for one that computes.
+    fn rep_by_head(&self, s: &Scope, ty: &Rc<Value>) -> Option<Rep> {
+        Some(match &*self.chk.force(ty.clone()) {
             Value::LitTy(Builtin::Int) => Rep::I64,
             Value::LitTy(Builtin::Bool) => Rep::Bool,
             Value::LitTy(Builtin::Unit) => Rep::Unit,
@@ -196,18 +367,207 @@ impl Typer {
             Value::LitTy(b) if b.width().is_some() => Rep::Word(b.width().expect("guarded")),
             Value::LitTy(_) | Value::Type(_) | Value::Row(_) => Rep::Erased,
             Value::Pi { .. } | Value::BoxTy(..) => Rep::Ptr,
-            Value::Comp(a, _) => self.rep(s, a),
+            Value::Comp(a, _) => self.rep_as(s, a),
+            Value::Opaque(ANY, _, _) => Rep::Any,
             // a data type is on the heap; an effect is no value at all
             Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => Rep::Ptr,
             // an array: a heap object
             Value::Opaque(u, _, _) if self.chk.natives.get(u).is_some_and(|n| n.native.is_type()) => Rep::Ptr,
             Value::Opaque(u, _, _) if self.chk.effects.contains_key(u) => Rep::Erased,
             // a type variable, which a descriptor stands for
-            Value::Rigid(l, _, sp) if sp.is_empty() => match s.ctx.binders.get(*l).map(|b| self.chk.force(b.ty.clone())) {
-                Some(t) if matches!(*t, Value::Type(_)) => Rep::Var(*l),
-                _ => Rep::Any,
+            // or a type family, applied to something
+            Value::Rigid(l, _, sp) if sp.iter().all(|e| matches!(e, Elim::App(_))) => match s.ctx.binders.get(*l) {
+                Some(b) => self.family_at(s, *l, &b.ty, sp),
+                None => Rep::Computed,
             },
-            v => self.field_of(v, 4).map_or(Rep::Any, |(l, i)| Rep::Field(l, i)),
+            v => {
+                let (l, i) = self.field_of(v, 4)?;
+                Rep::Field(l, i)
+            }
+        })
+    }
+
+    /// How values of a type that computes, and is stuck, are represented, if
+    /// whatever it computes to they are alike: an `i64` if every alternative
+    /// is `Int`, and `any`, which takes a pointer or a string as it is, if
+    /// every one is one or the other. `None` if it only goes round again, as
+    /// `Printf` does where a format has no more to it than its tail:
+    /// `seen` is the recursive families being looked into.
+    fn computed(&self, s: &Scope, ty: &Rc<Value>, seen: &mut Vec<(usize, Vec<Option<Rc<Core>>>)>) -> Option<Rep> {
+        let ty = self.chk.force(ty.clone());
+        if let Value::Opaque(u, _, sp) = &*ty {
+            if !self.chk.transparent.contains_key(u) {
+                return Some(Rep::Computed);
+            }
+            // a recursive family: at any values at all, so that it is the
+            // same one wherever it comes round, if at the same types
+            let Some(mut kind) = self.chk.constants.get(u).cloned() else { return Some(Rep::Computed) };
+            let (mut at, mut types) = (Vec::new(), Vec::new());
+            for (i, e) in sp.iter().enumerate() {
+                let (Value::Pi { dom, cod, .. }, Elim::App(a)) = (&*self.chk.force(kind), e) else { return Some(Rep::Computed) };
+                let former = self.former(dom).is_some();
+                types.push(former.then(|| self.chk.quote(TOP, a.clone())));
+                let a = if former { a.clone() } else { vvar(FRESH + seen.len() * 64 + i, "x") };
+                kind = self.chk.apply(cod, a.clone());
+                at.push(Elim::App(a));
+            }
+            let entry = (*u, types);
+            if seen.iter().any(|(v, types)| *v == entry.0 && *types == entry.1) {
+                return None;
+            }
+            if seen.len() > 8 {
+                return Some(Rep::Computed);
+            }
+            let Some(v) = self.chk.unfold_stuck(*u, &at) else { return Some(Rep::Computed) };
+            seen.push(entry);
+            let rep = self.alternatives(s, &v, seen);
+            seen.pop();
+            return rep;
+        }
+        self.alternatives(s, &ty, seen)
+    }
+
+    /// The rest of [`Self::computed`]: what each alternative of the `case`
+    /// `v` is stuck on is, if they are alike.
+    fn alternatives(&self, s: &Scope, v: &Rc<Value>, seen: &mut Vec<(usize, Vec<Option<Rc<Core>>>)>) -> Option<Rep> {
+        let sp = match &**v {
+            Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) | Value::Stuck(_, sp) => sp,
+            _ => return Some(self.rep_by_head(s, v).unwrap_or(Rep::Computed)),
+        };
+        let Some(at) = sp.iter().position(|e| matches!(e, Elim::Case(..))) else { return Some(self.rep_by_head(s, v).unwrap_or(Rep::Computed)) };
+        let Elim::Case(env, alts) = &sp[at] else { unreachable!("found above") };
+        let mut all: Option<Rep> = None;
+        for alt in alts.iter() {
+            let env = alt.vars.iter().enumerate().fold(env.clone(), |env, (i, x)| env.push(vvar(FRESH + (seen.len() * 64) + 32 + i, x.clone())));
+            let body = self.chk.apply_spine(self.chk.eval(&env, &alt.body), &sp[at + 1..].to_vec());
+            let body = self.chk.force(body);
+            let rep = match &*body {
+                Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) | Value::Stuck(_, sp) if sp.iter().any(|e| matches!(e, Elim::Case(..))) => {
+                    self.alternatives(s, &body, seen)
+                }
+                Value::Opaque(u, _, _) if self.chk.transparent.contains_key(u) => self.computed(s, &body, seen),
+                _ => Some(self.rep_by_head(s, &body).unwrap_or(Rep::Computed)),
+            };
+            all = match (all, rep) {
+                (None, rep) | (rep, None) => rep,
+                (Some(a), Some(b)) if a == b => Some(a),
+                // (and the unit value, which nothing looks at)
+                (Some(Rep::Ptr | Rep::Str | Rep::Any | Rep::Unit), Some(Rep::Ptr | Rep::Str | Rep::Any | Rep::Unit)) => Some(Rep::Any),
+                _ => return Some(Rep::Computed),
+            };
+        }
+        all
+    }
+
+    /// What the type former at `l`, of kind `kind`, is at the arguments
+    /// `sp`.
+    fn family_at(&self, s: &Scope, l: Lvl, kind: &Rc<Value>, sp: &[Elim]) -> Rep {
+        let (mut kind, mut lvl) = (self.chk.force(kind.clone()), s.ctx.lvl);
+        let mut types = Vec::new();
+        for e in sp {
+            let (Value::Pi { name, dom, cod, .. }, Elim::App(a)) = (&*kind, e) else { return Rep::Computed };
+            if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
+                types.push(self.rep(s, a));
+            }
+            let next = self.chk.force(self.chk.apply(cod, vvar(lvl, name.clone())));
+            lvl += 1;
+            kind = next;
+        }
+        if !matches!(*kind, Value::Type(_)) {
+            return Rep::Computed;
+        }
+        if types.is_empty() {
+            return Rep::Var(l);
+        }
+        let mut applied = self.applied.borrow_mut();
+        let known = (l, types);
+        let at = applied.iter().position(|k| *k == known).unwrap_or_else(|| {
+            applied.push(known);
+            applied.len() - 1
+        });
+        Rep::Of(at as u32)
+    }
+
+    /// The family a [`Rep::Of`] is of, and the types it is at.
+    pub fn applied(&self, of: u32) -> (Lvl, Vec<Rep>) {
+        self.applied.borrow()[of as usize].clone()
+    }
+
+    /// Every variable a representation is told by.
+    pub fn told_by(&self, r: Rep) -> Vec<Lvl> {
+        match r {
+            Rep::Var(l) | Rep::Field(l, _) => vec![l],
+            Rep::Of(of) => {
+                let (l, args) = self.applied(of);
+                std::iter::once(l).chain(args.into_iter().flat_map(|a| self.told_by(a))).collect()
+            }
+            Rep::Stuck(at) => {
+                let told = std::cell::RefCell::new(Vec::new());
+                self.stuck.borrow()[at as usize].transform(0, &|c, d| {
+                    if let Core::Var(i, _) = &**c {
+                        if *i >= d && !told.borrow().contains(&(TOP + d - i - 1)) {
+                            told.borrow_mut().push(TOP + d - i - 1);
+                        }
+                    }
+                    None
+                });
+                told.into_inner()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Whether `ty` is the kind of a type former, `Type` or a function that
+    /// ends in it, and how many types such a one takes: none for a type, or
+    /// for a family over values.
+    fn former(&self, ty: &Rc<Value>) -> Option<usize> {
+        let (mut kind, mut lvl, mut types) = (self.chk.force(ty.clone()), 1 << 32, 0);
+        loop {
+            match &*kind.clone() {
+                Value::Type(_) => return Some(types),
+                Value::Pi { name, dom, cod, .. } => {
+                    if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
+                        types += 1;
+                    }
+                    kind = self.chk.force(self.chk.apply(cod, vvar(lvl, name.clone())));
+                    lvl += 1;
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// How the values of the type former `ty` (a term in `s`) are
+    /// represented, whatever it is applied to: with the level each type it
+    /// takes was given, as if bound after everything in `s`.
+    pub fn rep_of_former(&mut self, s: &Scope, ty: &Rc<Core>) -> (Rep, Vec<Lvl>) {
+        let v = self.chk.eval(&s.ctx.env, ty);
+        let Some(kind) = self.ty(&s.ctx, ty) else { return (Rep::Computed, Vec::new()) };
+        self.rep_of_kind(s, v, kind)
+    }
+
+    /// The same, of the type former `v`, of kind `kind`.
+    fn rep_of_kind(&self, s: &Scope, mut v: Rc<Value>, kind: Rc<Value>) -> (Rep, Vec<Lvl>) {
+        let mut kind = self.chk.force(kind);
+        let (mut inner, mut types) = (s.clone(), Vec::new());
+        while let Value::Pi { name, dom, cod, .. } = &*kind.clone() {
+            let lvl = inner.ctx.lvl;
+            if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
+                types.push(lvl);
+            }
+            let x = vvar(lvl, name.clone());
+            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
+            v = self.chk.vapp(v, x.clone());
+            kind = self.chk.force(self.chk.apply(cod, x));
+        }
+        (self.rep(&inner, &v), types)
+    }
+
+    /// The variable a type former is, if it is one and nothing more.
+    pub fn bare_variable(&self, s: &Scope, ty: &Rc<Core>) -> Option<Lvl> {
+        match &*self.chk.force(self.chk.eval(&s.ctx.env, ty)) {
+            Value::Rigid(l, _, sp) if sp.is_empty() => Some(*l),
+            _ => None,
         }
     }
 
@@ -272,7 +632,7 @@ impl Typer {
     /// `s`, of a record whose constructor is `ctor`) holds is represented:
     /// what a descriptor passed with the record says.
     pub fn field_rep(&mut self, s: &Scope, record: &Rc<Core>, ctor: usize, field: usize) -> Rep {
-        let Some(info) = self.chk.ctors.get(&ctor).cloned() else { return Rep::Any };
+        let Some(info) = self.chk.ctors.get(&ctor).cloned() else { return Rep::Computed };
         let vars: Vec<String> = (0..info.params + info.fields).map(|i| format!("#f{i}")).collect();
         let k = vars.len() - 1 - field;
         let alt = CaseAlt { head: Head::Con(ctor), name: info.name.clone(), vars, body: Rc::new(Core::Var(k, format!("#f{field}"))) };
@@ -281,19 +641,12 @@ impl Typer {
         self.rep(s, &v)
     }
 
-    /// How a value of the type `ty` (a term in `s`) is represented: what a
-    /// descriptor passed for a type argument says.
-    pub fn rep_of_type(&mut self, s: &Scope, ty: &Rc<Core>) -> Rep {
+    /// Whether a binder of type `ty` (a term in `s`) is a type parameter,
+    /// or a type family: what a descriptor stands for at run time. And how
+    /// many types it takes, which what it is may depend on.
+    pub fn type_binder(&mut self, s: &Scope, ty: &Rc<Core>) -> Option<usize> {
         let v = self.chk.eval(&s.ctx.env, ty);
-        self.rep(s, &v)
-    }
-
-    /// Whether a binder of type `ty` (a term in `s`) is a type parameter:
-    /// one whose type is a universe, which a descriptor stands for at run
-    /// time.
-    pub fn is_type_binder(&mut self, s: &Scope, ty: &Rc<Core>) -> bool {
-        let v = self.chk.eval(&s.ctx.env, ty);
-        matches!(*self.chk.force(v), Value::Type(_))
+        self.former(&v)
     }
 
     /// The kind of the effect variable a binder of type `ty` binds:
@@ -326,38 +679,294 @@ impl Typer {
         self.chk.row_kind(&b.ty).map(|many| (b.name.clone(), many))
     }
 
-    /// Whether the term `c` (in `s`) is a type: what an erased argument for a
-    /// type parameter is.
-    pub fn is_type(&mut self, s: &Scope, c: &Rc<Core>) -> bool {
-        match self.ty(&s.ctx, c) {
-            Some(t) => matches!(*self.chk.force(t), Value::Type(_)),
-            None => false,
-        }
+    /// Whether the term `c` (in `s`) is a type or a type family, what an
+    /// argument for a type parameter is, and how many types it takes.
+    pub fn type_args(&mut self, s: &Scope, c: &Rc<Core>) -> Option<usize> {
+        let t = self.ty(&s.ctx, c)?;
+        self.former(&t)
     }
 
     /// The parameters a term (in `s`) of function type still takes, as its
     /// type says: each one's representation (in `s`, so a type variable of
-    /// the function's own is [`Rep::Any`]), whether it is a type parameter,
-    /// whether it is erased, and whether it is a record with fields that are
+    /// the function's own is [`Rep::Computed`]), whether it is a type parameter
+    /// and of how many types, whether it is erased, and whether it is a record with fields that are
     /// types (which a descriptor for each comes with).  What a partial
     /// application waits for.
-    pub fn function_params(&mut self, s: &Scope, c: &Rc<Core>) -> Vec<(Rep, bool, bool, bool)> {
+    pub fn function_params(&mut self, s: &Scope, c: &Rc<Core>) -> Vec<(Rep, Option<usize>, bool, bool)> {
         let Some(mut t) = self.ty(&s.ctx, c) else { return Vec::new() };
         let mut inner = s.clone();
         let mut out = Vec::new();
         while let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(t.clone()) {
-            let is_type = matches!(*self.chk.force(dom.clone()), Value::Type(_));
+            let is_type = self.former(dom);
             let erased = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
-            let rep = match self.rep(&inner, dom) {
-                Rep::Var(l) | Rep::Field(l, _) if l >= s.ctx.lvl => Rep::Any,
-                r => r,
-            };
+            let rep = self.rep(&inner, dom);
+            let rep = if self.told_by(rep).iter().any(|l| *l >= s.ctx.lvl) { Rep::Computed } else { rep };
             out.push((rep, is_type, erased, !erased && self.record_type_fields(dom).is_some()));
             let lvl = inner.ctx.lvl;
-            inner = Scope { ctx: inner.ctx.bind(None, name, dom.clone()) };
+            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
             t = self.chk.apply(cod, vvar(lvl, name.clone()));
         }
         out
+    }
+
+    /// `head` given only some of its arguments, `args` (in `s`), as a
+    /// function that takes the rest and calls it: what is computed for
+    /// those given, once, and a lambda for each still to come, which says
+    /// what its type is. `None` if it is of no function type.
+    pub fn expanded(&mut self, s: &Scope, whole: &Rc<Core>, head: &Rc<Core>, args: &[Rc<Core>]) -> Option<Rc<Core>> {
+        let shifted = |c: &Rc<Core>, by: usize| {
+            c.transform(0, &|c, d| match &**c {
+                Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + by, x.clone()))),
+                _ => None,
+            })
+        };
+        let there = |c: &Rc<Core>| match &**c {
+            Core::Runtime(Note::Erased, _) | Core::Var(..) | Core::Lit(_) | Core::Opaque(..) | Core::Prim(_) | Core::Lam(..) => true,
+            Core::Runtime(Note::Binds { .. }, c) => matches!(**c, Core::Lam(..)),
+            _ => false,
+        };
+        let mut t = self.ty(&s.ctx, whole)?;
+        // each argument to compute, with how many are before it
+        let mut lets: Vec<(usize, Rc<Core>)> = Vec::new();
+        for a in args {
+            if !there(a) && self.type_args(s, a).is_none() {
+                lets.push((lets.len(), a.clone()));
+            }
+        }
+        let base = s.ctx.lvl + lets.len();
+        let mut binds = Vec::new();
+        while let Value::Pi { name, grade, dom, cod, .. } = &*{
+            let (f, _) = self.chk.split_comp(t.clone());
+            self.chk.force(f)
+        } {
+            let lvl = base + binds.len();
+            let grade = self.chk.to_poly(self.chk.force(grade.clone())).as_constant();
+            binds.push((name.clone(), grade, self.chk.quote(lvl, dom.clone())));
+            t = self.chk.apply(cod, vvar(lvl, name.clone()));
+        }
+        if binds.is_empty() {
+            return None;
+        }
+        let all = lets.len() + binds.len();
+        let mut body = shifted(head, all);
+        let mut computed = 0;
+        for a in args {
+            let a = match lets.get(computed) {
+                Some((_, c)) if Rc::ptr_eq(c, a) => {
+                    computed += 1;
+                    Rc::new(Core::Var(all - computed, "given".into()))
+                }
+                _ => shifted(a, all),
+            };
+            body = Rc::new(Core::App(body, a));
+        }
+        for (i, (x, grade, _)) in binds.iter().enumerate() {
+            let x = Rc::new(Core::Var(binds.len() - 1 - i, x.clone()));
+            let erased = grade.is_some_and(|g| g.is_zero());
+            body = Rc::new(Core::App(body, if erased { Rc::new(Core::Runtime(Note::Erased, x)) } else { x }));
+        }
+        for (x, grade, ty) in binds.into_iter().rev() {
+            body = Rc::new(Core::Runtime(Note::Binds { grade, ty: Some(ty) }, Rc::new(Core::Lam(x, body))));
+        }
+        for (before, c) in lets.into_iter().rev() {
+            body = Rc::new(Core::Let("given".into(), shifted(&c, before), body));
+        }
+        Some(body)
+    }
+
+    /// How what a function (in `s`) gives back once it has all it takes is
+    /// represented.
+    pub fn result_rep(&mut self, s: &Scope, c: &Rc<Core>) -> Rep {
+        let Some(mut t) = self.ty(&s.ctx, c) else { return Rep::Computed };
+        let mut inner = s.clone();
+        loop {
+            let (f, _) = self.chk.split_comp(t.clone());
+            let Value::Pi { name, dom, cod, .. } = &*self.chk.force(f) else { break };
+            let lvl = inner.ctx.lvl;
+            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
+            t = self.chk.apply(cod, vvar(lvl, name.clone()));
+        }
+        let rep = self.rep(&inner, &t);
+        if self.told_by(rep).iter().any(|l| *l >= s.ctx.lvl) { Rep::Computed } else { rep }
+    }
+
+    /// What `head` (in `s`) is given and gives back, applied to `args`.
+    ///
+    /// A type that computes, `Of b`, or a family that does, `Of`, given for
+    /// a type parameter has no descriptor that says how a value of it is
+    /// represented. So the head is told that it is `any`, and a value of it
+    /// goes in that form, and comes back in it ([`Rep::Any`]): a word in a
+    /// box. That is only so of a value that the head takes or gives as it
+    /// is. Inside another, a `List (Of b)` or a function that gives an `Of
+    /// b`, it is as it is where the other was made, which the head would
+    /// take for a box: then the application is `spoiled`. `told` is which
+    /// variables there are when the program runs, which may tell what the
+    /// type is (see [`Rep::Stuck`]).
+    pub fn walk(&mut self, s: &Scope, told: &[bool], head: &Rc<Core>, args: &[Rc<Core>]) -> Option<Walk> {
+        let mut t = self.ty(&s.ctx, head)?;
+        let constructor = matches!(&**head, Core::Opaque(u, _) if self.chk.ctors.contains_key(u));
+        let operation = matches!(&**head, Core::Opaque(u, _) if self.chk.ops.contains_key(u));
+        let mut out = Walk { args: Vec::new(), result: Rep::Computed, waits: false, spoiled: None };
+        let (mut marked, mut doms, mut steady) = (None, Vec::new(), true);
+        for a in args {
+            let (f, _) = self.chk.split_comp(t);
+            let Value::Pi { grade, dom, cod, .. } = &*self.chk.force(f) else { return None };
+            let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+            let mut v = self.chk.eval(&s.ctx.env, a);
+            let n = self.former(dom);
+            out.args.push(if n.is_some() { Rep::Desc } else { self.rep(s, dom) });
+            if n.is_none() && !zero {
+                doms.push(dom.clone());
+            }
+            let given = if n.is_some() { self.rep_of_kind(s, v.clone(), dom.clone()).0 } else { Rep::Desc };
+            // (one that can be told when the program runs is: see `Stuck`)
+            if given.is_unknown() && !self.can_tell(given, told) {
+                // (what a constructor holds of a type is as it is, and so
+                // is never made `any`; of a family, as it is told)
+                let same = self.steady(s, &v);
+                if !constructor || same {
+                    steady &= same;
+                    marked = marked.or(Some(self.value_text(s, &v)));
+                    v = Rc::new(Value::Opaque(ANY, "any".into(), Vec::new()));
+                }
+            }
+            t = self.chk.apply(cod, v);
+        }
+        out.result = self.rep(s, &self.chk.split_comp(t.clone()).0);
+        if marked.is_some() && !constructor {
+            // what it still takes, and gives in the end
+            let rest = self.chk.split_comp(t.clone()).0;
+            out.waits = matches!(*self.chk.force(rest), Value::Pi { .. }) && self.told_any(s.ctx.lvl, &t);
+            // (what an operation takes and gives is `any` at its handler too,
+            // whatever its effect is told)
+            let rest = if operation { self.chk.split_comp(t).0 } else { t };
+            let seen = &mut Vec::new();
+            if doms.iter().any(|d| self.spoils(s.ctx.lvl, d, steady, seen)) || self.rest_spoils(s.ctx.lvl, &rest, steady, seen) {
+                out.spoiled = marked;
+            }
+        }
+        Some(out)
+    }
+
+    /// Whether a type given, a family over values, is the same whatever is
+    /// matched on here: one that computes from what it is given alone.
+    fn steady(&self, s: &Scope, v: &Rc<Value>) -> bool {
+        let c = self.chk.quote(TOP, v.clone());
+        // a variable bound here in it
+        let (free, base) = (std::cell::Cell::new(false), self.scope().ctx.lvl);
+        c.transform(0, &|c, d| {
+            if let Core::Var(i, _) = &**c {
+                let lvl = TOP + d - i - 1;
+                if lvl >= base && lvl < s.ctx.lvl {
+                    free.set(true);
+                }
+            }
+            None
+        });
+        !free.get()
+    }
+
+    /// Whether something of type `ty` (in a context of `lvl`) that mentions
+    /// [`ANY`] has in it what is of it: not if it is so itself, or is
+    /// data of a family whose constructors hold what it makes as it is. What
+    /// that is must be the same wherever the data goes (`steady`): an `Of
+    /// b` is an `Int` where `b` is `True`.
+    fn spoils(&self, lvl: Lvl, ty: &Rc<Value>, steady: bool, seen: &mut Vec<(usize, usize)>) -> bool {
+        let mentioned = |v: &Rc<Value>| self.told_any(lvl, v);
+        if !mentioned(ty) {
+            return false;
+        }
+        match &*self.chk.force(ty.clone()) {
+            Value::Opaque(ANY, _, sp) => sp.iter().any(|e| matches!(e, Elim::App(a) if mentioned(a))),
+            Value::Comp(a, e) => mentioned(e) || self.spoils(lvl, a, steady, seen),
+            Value::Opaque(u, _, sp) if self.chk.datas.contains_key(u) => sp.iter().enumerate().any(|(i, e)| match e {
+                Elim::App(a) if matches!(&*self.chk.force(a.clone()), Value::Opaque(ANY, _, sp) if sp.is_empty()) => !steady || self.holds(*u, i, seen),
+                Elim::App(a) => mentioned(a),
+                _ => true,
+            }),
+            _ => true,
+        }
+    }
+
+    /// The same of what a function still takes, and gives in the end.
+    fn rest_spoils(&self, lvl: Lvl, ty: &Rc<Value>, steady: bool, seen: &mut Vec<(usize, usize)>) -> bool {
+        let (f, e) = self.chk.split_comp(ty.clone());
+        let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(f) else { return self.spoils(lvl, ty, steady, seen) };
+        let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+        self.told_any(lvl, &e)
+            || (!zero && self.spoils(lvl, dom, steady, seen))
+            || self.rest_spoils(lvl + 1, &self.chk.apply(cod, vvar(lvl, name.clone())), steady, seen)
+    }
+
+    /// Whether [`ANY`] is anywhere in `v`.
+    fn told_any(&self, lvl: Lvl, v: &Rc<Value>) -> bool {
+        let found = std::cell::Cell::new(false);
+        self.chk.quote(lvl, v.clone()).transform(0, &|c, _| {
+            if matches!(&**c, Core::Opaque(ANY, _)) {
+                found.set(true);
+            }
+            None
+        });
+        found.get()
+    }
+
+    /// Whether a value of the data type `data` may have in it, other than
+    /// as a field of its own, something its parameter at `place`, a family,
+    /// makes: a `List (b x)`, or a function that gives a `b x`.
+    fn holds(&self, data: usize, place: usize, seen: &mut Vec<(usize, usize)>) -> bool {
+        // (a type, and not a family: its fields hold what is of it as it is)
+        let Some(mut kind) = self.chk.constants.get(&data).cloned() else { return true };
+        let base = self.scope().ctx.lvl;
+        for i in 0..=place {
+            let Value::Pi { name, dom, cod, .. } = &*self.chk.force(kind.clone()) else { return true };
+            if i == place && !matches!(*self.chk.force(dom.clone()), Value::Pi { .. }) {
+                return true;
+            }
+            kind = self.chk.apply(cod, vvar(base + i, name.clone()));
+        }
+        if seen.contains(&(data, place)) {
+            return false;
+        }
+        seen.push((data, place));
+        self.chk.datas[&data].clone().into_iter().any(|c| {
+            let Some(mut ty) = self.chk.constants.get(&c).cloned() else { return true };
+            // the constructor's own parameter for it: what its result has at
+            // the place, made `any` from the start
+            let params = self.ctor_params(c);
+            let arity = params + self.chk.ctors.get(&c).map_or(0, |i| i.fields);
+            let mut lvl = base;
+            let mut t = ty.clone();
+            while let Value::Pi { name, cod, .. } = &*self.chk.force(t.clone()) {
+                t = self.chk.apply(cod, vvar(lvl, name.clone()));
+                lvl += 1;
+                if lvl == base + arity {
+                    break;
+                }
+            }
+            let (result, _) = self.chk.split_comp(t);
+            let own = match &*self.chk.force(result) {
+                Value::Opaque(_, _, sp) => match sp.get(place) {
+                    Some(Elim::App(a)) => match &*self.chk.force(a.clone()) {
+                        Value::Rigid(l, _, sp) if sp.is_empty() && *l < base + params => *l - base,
+                        _ => return true,
+                    },
+                    _ => return true,
+                },
+                _ => return true,
+            };
+            let mut lvl = base;
+            for i in 0..arity {
+                let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(ty.clone()) else { return true };
+                let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+                if i >= params && !zero && self.spoils(lvl, dom, true, seen) {
+                    return true;
+                }
+                let v = if i == own { Rc::new(Value::Opaque(ANY, "any".into(), Vec::new())) } else { vvar(lvl, name.clone()) };
+                ty = self.chk.apply(cod, v);
+                lvl += 1;
+            }
+            false
+        })
     }
 
     /// `head`'s arguments `args` (in `s`), each lambda among them whose
@@ -366,7 +975,21 @@ impl Typer {
     /// parameter it is passed for: what lowering it as a function of those
     /// representations needs.
     pub fn annotate_args(&mut self, s: &Scope, head: &Rc<Core>, args: &[Rc<Core>]) -> Vec<Rc<Core>> {
-        if !args.iter().any(|a| matches!(**a, Core::Lam(..))) {
+        // (a type family given, `{\k -> Int}`, is one too, though erased;
+        // and one that is still a solved hole is what that was solved with)
+        let solved = |a: &Rc<Core>| match &**a {
+            Core::Runtime(Note::Erased, inner) if meta_head(inner).is_some() => {
+                Rc::new(Core::Runtime(Note::Erased, self.chk.quote(s.ctx.lvl, self.chk.eval(&s.ctx.env, inner))))
+            }
+            _ => a.clone(),
+        };
+        let args: Vec<Rc<Core>> = args.iter().map(solved).collect();
+        let args = &args[..];
+        let bare = |a: &Rc<Core>| match &**a {
+            Core::Runtime(Note::Erased, inner) => matches!(**inner, Core::Lam(..)),
+            a => matches!(a, Core::Lam(..)),
+        };
+        if !args.iter().any(bare) {
             return args.to_vec();
         }
         let Some(mut t) = self.ty(&s.ctx, head) else { return args.to_vec() };
@@ -374,7 +997,11 @@ impl Typer {
         for a in args {
             let (f, _) = self.chk.split_comp(t.clone());
             let Value::Pi { dom, cod, .. } = &*self.chk.force(f) else { break };
-            out.push(if matches!(**a, Core::Lam(..)) { self.annotated(s, a, dom) } else { a.clone() });
+            out.push(match &**a {
+                Core::Lam(..) => self.annotated(s, a, dom),
+                Core::Runtime(Note::Erased, inner) if bare(a) => Rc::new(Core::Runtime(Note::Erased, self.annotated(s, inner, dom))),
+                _ => a.clone(),
+            });
             let v = self.chk.eval(&s.ctx.env, a);
             t = self.chk.apply(cod, v);
         }
@@ -390,7 +1017,7 @@ impl Typer {
         let Value::Pi { grade, dom, cod, .. } = &*self.chk.force(f) else { return c.clone() };
         let noted = self.chk.quote(s.ctx.lvl, dom.clone());
         let grade = self.chk.to_poly(self.chk.force(grade.clone())).as_constant();
-        let inner = Scope { ctx: s.ctx.bind(None, x, dom.clone()) };
+        let inner = s.with(s.ctx.bind(None, x, dom.clone()));
         let under = self.chk.apply(cod, vvar(s.ctx.lvl, x.clone()));
         let body = self.annotated(&inner, body, &under);
         Rc::new(Core::Runtime(Note::Binds { grade, ty: Some(noted) }, Rc::new(Core::Lam(x.clone(), body))))
@@ -428,19 +1055,22 @@ impl Typer {
         while let Value::Pi { name, dom, cod, .. } = &*self.chk.force(ty.clone()) {
             let lvl = s.ctx.lvl;
             if i < params {
-                kinds.push(matches!(*self.chk.force(dom.clone()), Value::Type(_)));
+                kinds.push(self.former(dom).is_some());
             } else if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
                 // a type, held as its descriptor
                 fields.push(Rep::Desc);
             } else {
                 let rep = match self.rep(&s, dom) {
                     Rep::Var(l) if l >= base => Rep::Var(l - base),
-                    Rep::Var(_) | Rep::Field(..) => Rep::Any,
+                    // what a family of the type's own is at some types: as
+                    // long as it is told by the type's parameters alone
+                    r @ Rep::Of(_) if self.told_by(r).iter().all(|l| (base..base + params).contains(l)) => r,
+                    Rep::Var(_) | Rep::Field(..) | Rep::Of(_) | Rep::Computed | Rep::Stuck(_) => Rep::Any,
                     other => other,
                 };
                 fields.push(rep);
             }
-            s = Scope { ctx: s.ctx.bind(None, name, dom.clone()) };
+            s = s.with(s.ctx.bind(None, name, dom.clone()));
             ty = self.chk.apply(cod, vvar(lvl, name.clone()));
             i += 1;
         }
@@ -465,17 +1095,17 @@ impl Typer {
             let lvl = s.ctx.lvl;
             if i >= info.erased {
                 params.push(match self.rep(&s, dom) {
-                    Rep::Var(_) | Rep::Field(..) => Rep::Any,
+                    Rep::Var(_) | Rep::Field(..) | Rep::Of(_) | Rep::Computed | Rep::Stuck(_) => Rep::Any,
                     other => other,
                 });
             }
-            s = Scope { ctx: s.ctx.bind(None, name, dom.clone()) };
+            s = s.with(s.ctx.bind(None, name, dom.clone()));
             ty = self.chk.apply(cod, vvar(lvl, name.clone()));
             i += 1;
         }
         let (result, _) = self.chk.split_comp(ty);
         let result = match self.rep(&s, &result) {
-            Rep::Var(_) | Rep::Field(..) => Rep::Any,
+            Rep::Var(_) | Rep::Field(..) | Rep::Of(_) | Rep::Computed | Rep::Stuck(_) => Rep::Any,
             other => other,
         };
         Some((params, result))
@@ -485,8 +1115,132 @@ impl Typer {
     /// `s`): its variables, the constructor's erased arguments and then its
     /// fields, with their types instantiated as the scrutinee's type says.
     pub fn alt_scope(&mut self, s: &Scope, scrutinee: &Rc<Core>, alt: &CaseAlt) -> Scope {
-        let ctx = self.alt_ctx(&s.ctx, scrutinee, alt);
-        Scope { ctx }
+        let ty = self.ty(&s.ctx, scrutinee).map(|ty| self.data_in(s, ty));
+        let mut inner = s.with(self.alt_ctx_of(&s.ctx, ty.clone(), alt));
+        if let Some(ty) = ty {
+            self.indices(s, &mut inner, &ty, alt);
+        }
+        if let Some(l) = self.matched_on(s, scrutinee) {
+            let Head::Con(u) = alt.head else { return inner };
+            let args = alt.vars.iter().enumerate().map(|(i, x)| Elim::App(vvar(s.ctx.lvl + i, x.clone()))).collect();
+            inner.matched.push((l, Rc::new(Value::Opaque(u, alt.name.clone().into(), args))));
+        }
+        inner
+    }
+
+    /// What an alternative's constructor says the variables in the type
+    /// `ty` of what it makes are: `Y : IsT True` that the `b` of an `IsT b`
+    /// is `True`.
+    fn indices(&mut self, s: &Scope, inner: &mut Scope, ty: &Rc<Value>, alt: &CaseAlt) {
+        let Head::Con(u) = alt.head else { return };
+        let Some(mut made) = self.chk.constants.get(&u).cloned() else { return };
+        for i in 0..alt.vars.len() {
+            let Value::Pi { cod, .. } = &*self.chk.force(made.clone()) else { return };
+            let Some(v) = inner.ctx.env.get(alt.vars.len() - 1 - i) else { return };
+            made = self.chk.apply(cod, v);
+        }
+        let mut pairs = vec![(self.chk.split_comp(made).0, ty.clone())];
+        while let Some((made, is)) = pairs.pop() {
+            let (made, is) = (self.chk.force(made), self.chk.force(is));
+            match (&*made, &*is) {
+                (Value::Rigid(a, _, xs), Value::Rigid(b, _, ys)) if a == b && xs.is_empty() && ys.is_empty() => {}
+                (Value::Flex(..) | Value::Error, _) => {}
+                (_, Value::Rigid(l, _, sp)) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, made.clone())),
+                (Value::Opaque(a, _, xs), Value::Opaque(b, _, ys)) if a == b && xs.len() == ys.len() => {
+                    for (x, y) in xs.iter().zip(ys) {
+                        if let (Elim::App(x), Elim::App(y)) = (x, y) {
+                            pairs.push((x.clone(), y.clone()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The scope inside an alternative of a `case` on the `Bool`
+    /// `scrutinee` (in `s`).
+    pub fn bool_scope(&self, s: &Scope, scrutinee: &Rc<Core>, b: bool) -> Scope {
+        let mut inner = s.clone();
+        if let Some(l) = self.matched_on(s, scrutinee) {
+            inner.matched.push((l, Rc::new(Value::Lit(idyllic_ast::Lit::Bool(b)))));
+        }
+        inner
+    }
+
+    /// The variable a scrutinee is, if it is one.
+    fn matched_on(&self, s: &Scope, scrutinee: &Rc<Core>) -> Option<Lvl> {
+        let mut c = scrutinee;
+        while let Core::Runtime(_, inner) = &**c {
+            c = inner;
+        }
+        let Core::Var(i, _) = &**c else { return None };
+        let v = s.ctx.env.get(*i)?;
+        matches!(&*v, Value::Rigid(l, _, sp) if sp.is_empty() && *l + i + 1 == s.ctx.lvl).then(|| s.ctx.lvl - i - 1)
+    }
+
+    /// How each of an alternative's variables is represented where it is
+    /// held: [`Rep::Any`] for one of what a family that computes makes,
+    /// which a constructor is told is (see [`Typer::walk`]).
+    pub fn alt_reps(&mut self, s: &Scope, scrutinee: &Rc<Core>, alt: &CaseAlt) -> Vec<Rep> {
+        let Some(ty) = self.ty(&s.ctx, scrutinee) else { return Vec::new() };
+        let ty = self.data_in(s, ty);
+        let ty = self.marked(s, &ty);
+        let inner = s.with(self.alt_ctx_of(&s.ctx, Some(ty), alt));
+        (s.ctx.lvl..inner.ctx.lvl).map(|l| self.rep(&inner, &inner.ctx.binders[l].ty.clone())).collect()
+    }
+
+    /// A data type `ty`, with [`ANY`] for each family it is given that
+    /// computes, as its constructors were told.
+    fn marked(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
+        let ty = self.chk.force(ty.clone());
+        let Value::Opaque(u, name, sp) = &*ty else { return ty };
+        let Some(mut kind) = self.chk.constants.get(u).cloned() else { return ty };
+        let mut at = Vec::new();
+        for e in sp {
+            let (Value::Pi { dom, cod, .. }, Elim::App(a)) = (&*self.chk.force(kind), e) else { return ty };
+            let computes = self.former(dom).is_some() && self.rep_of_kind(s, a.clone(), dom.clone()).0.is_unknown() && self.steady(s, a);
+            let a = if computes { Rc::new(Value::Opaque(ANY, "any".into(), Vec::new())) } else { a.clone() };
+            kind = self.chk.apply(cod, a.clone());
+            at.push(Elim::App(a));
+        }
+        Rc::new(Value::Opaque(*u, name.clone(), at))
+    }
+
+    /// Which of an operation's erased arguments are types of its own that
+    /// what it is given is of, `collect : {a : Type} -> a -> List a`: what
+    /// handles one is told how that is represented, as a function is. (A
+    /// type only what it gives back is of, `abort`'s, tells it nothing: it
+    /// has no value of it to give.)
+    pub fn op_types(&self, op: usize) -> Vec<usize> {
+        let Some((info, mut ty)) = self.chk.ops.get(&op).zip(self.chk.constants.get(&op).cloned()) else { return Vec::new() };
+        let mut effect = self.chk.constants.get(&info.effect).cloned().unwrap_or_else(|| Rc::new(Value::Error));
+        let base = self.scope().ctx.lvl;
+        let mut theirs = 0;
+        while let Value::Pi { name, cod, .. } = &*self.chk.force(effect.clone()) {
+            effect = self.chk.apply(cod, vvar(base + theirs, name.clone()));
+            theirs += 1;
+        }
+        let mut types: Vec<usize> = Vec::new();
+        let told = std::cell::RefCell::new(Vec::new());
+        for i in 0..info.erased + info.arity {
+            let Value::Pi { name, dom, cod, .. } = &*self.chk.force(ty.clone()) else { break };
+            if i >= info.erased {
+                self.chk.quote(base + i, dom.clone()).transform(0, &|c, d| {
+                    if let Core::Var(k, _) = &**c {
+                        if *k >= d && *k < i + d {
+                            told.borrow_mut().push(i + d - k - 1);
+                        }
+                    }
+                    None
+                });
+            } else if i >= theirs && self.former(dom).is_some() {
+                types.push(i);
+            }
+            ty = self.chk.apply(cod, vvar(base + i, name.clone()));
+        }
+        types.retain(|t| told.borrow().contains(t));
+        types
     }
 
     /// The types of an alternative's variables, in the scope it makes.
@@ -498,6 +1252,16 @@ impl Typer {
     /// A type, as a value, in `s`.
     pub fn eval_type(&self, s: &Scope, ty: &Rc<Core>) -> Rc<Value> {
         self.chk.eval(&s.ctx.env, ty)
+    }
+
+    /// Whether `ty` is a type that computes, and is stuck: `Of x`, with `x`
+    /// what a field before this one holds.
+    pub fn stuck(&self, ty: &Rc<Value>) -> bool {
+        match &*self.chk.force(ty.clone()) {
+            Value::Opaque(u, _, _) if self.chk.transparent.contains_key(u) => true,
+            Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) | Value::Stuck(_, sp) => sp.iter().any(|e| matches!(e, Elim::Case(..))),
+            _ => false,
+        }
     }
 
     /// What a value of `ty` looks like written out: see [`Shown`].
@@ -518,20 +1282,51 @@ impl Typer {
                 }
             }
             Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => {
-                let key = self.chk.quote(s.ctx.lvl, ty.clone()).to_string();
-                // (a metavariable left in it: something it was not told)
-                if key.contains('?') {
-                    return Shown::Nothing;
-                }
+                // a metavariable in it is what a field before this one
+                // holds, which only the value says: `Vec ?n Int`, the second
+                // field of a `Sigma Nat (\k -> Vec k Int)`, is written
+                // `Vec _ Int`, and may be any of them. One of several is
+                // numbered: `D _1 _1` is not all that a `D _1 _2` may be
+                let met = std::cell::RefCell::new(Vec::new());
+                let quoted = self.chk.quote(s.ctx.lvl, ty.clone());
+                let name = |c: &Rc<Core>| {
+                    let m = meta_head(c)?;
+                    let mut met = met.borrow_mut();
+                    Some(met.iter().position(|n| *n == m).unwrap_or_else(|| {
+                        met.push(m);
+                        met.len() - 1
+                    }))
+                };
+                let times = std::cell::Cell::new(0);
+                quoted.transform(0, &|c, _| {
+                    name(c).map(|_| {
+                        times.set(times.get() + 1);
+                        c.clone()
+                    })
+                });
+                let alone = times.get() == 1;
+                let key = quoted
+                    .transform(0, &|c, _| {
+                        let i = name(c)?;
+                        Some(Rc::new(Core::Opaque(usize::MAX, if alone { "_".into() } else { format!("_{}", i + 1) })))
+                    })
+                    .to_string();
                 let mut ctors: Vec<usize> = self.chk.datas[u].clone();
                 ctors.sort_by_key(|c| self.chk.ctors.get(c).map_or(0, |i| i.tag));
                 let mut out = Vec::new();
                 for c in ctors {
                     let name = self.chk.ctors.get(&c).map_or_else(String::new, |i| i.name.clone());
                     // one that cannot make a value of this type, as `Nil`
-                    // cannot a `Vec (S n) a`, has no value to show
+                    // cannot a `Vec (S n) a`, has no value to show (each
+                    // asked of the type anew: `Nil` making a `Vec _ Int`
+                    // says nothing of whether `Cons` can)
+                    let ty = self.freshened(s, &ty);
                     if let Some(fields) = self.ctor_fields(s, c, &ty) {
-                        out.push(ShownCtor { unique: c, name, fields });
+                        let marked = self.marked(s, &ty);
+                        let marked = self.freshened(s, &marked);
+                        let held = self.ctor_fields(s, c, &marked).unwrap_or_default();
+                        let held = held.iter().map(|t| self.rep(s, t)).collect();
+                        out.push(ShownCtor { unique: c, name, fields, held });
                     }
                 }
                 Shown::Data { key, ctors: out }
@@ -540,11 +1335,85 @@ impl Typer {
         }
     }
 
+    /// The type of a term in `s`, written out: what a message says it is.
+    pub fn type_text(&mut self, s: &Scope, c: &Rc<Core>) -> String {
+        match self.ty(&s.ctx, c) {
+            Some(ty) => self.value_text(s, &ty),
+            None => "?".into(),
+        }
+    }
+
+    /// A type in `s`, written out, what it does not say as `_`.
+    pub fn value_text(&self, s: &Scope, ty: &Rc<Value>) -> String {
+        let c = self.chk.quote(s.ctx.lvl, ty.clone());
+        c.transform(0, &|c, _| meta_head(c).map(|_| Rc::new(Core::Opaque(usize::MAX, "_".into())))).to_string()
+    }
+
+    /// A term in `s` that is a type, worked out and written out.
+    pub fn text(&self, s: &Scope, c: &Rc<Core>) -> String {
+        self.value_text(s, &self.chk.eval(&s.ctx.env, c))
+    }
+
+    /// The name of the variable at `lvl`.
+    pub fn name_of(&self, s: &Scope, lvl: Lvl) -> String {
+        s.ctx.binders[lvl].name.clone()
+    }
+
+    /// Whether the variable at `lvl` is a type.
+    pub fn is_type(&self, s: &Scope, lvl: Lvl) -> bool {
+        matches!(*self.chk.force(s.ctx.binders[lvl].ty.clone()), Value::Type(_))
+    }
+
+    /// Whether the type `c` (in `s`) is one that computes, as far as is
+    /// known here, and cannot be told by the variables that are (`told`).
+    pub fn computes(&mut self, s: &Scope, c: &Rc<Core>, told: &[bool]) -> bool {
+        let rep = self.rep_of_former(s, c).0;
+        rep.is_unknown() && !self.can_tell(rep, told)
+    }
+
+    /// Whether what a [`Rep::Stuck`] is of can be worked out when the
+    /// program runs: whether all it is told by is there, `told` saying
+    /// which variables are.
+    pub fn can_tell(&self, rep: Rep, told: &[bool]) -> bool {
+        matches!(rep, Rep::Stuck(_)) && self.told_by(rep).iter().all(|l| told.get(*l) == Some(&true))
+    }
+
     /// The written form of a type, as `Shown::Data`'s key is: `None` if
     /// it has an unsolved metavariable in it.
     pub fn type_key(&mut self, s: &Scope, ty: &Rc<Value>) -> Option<String> {
         let key = self.chk.quote(s.ctx.lvl, ty.clone()).to_string();
         (!key.contains('?')).then_some(key)
+    }
+
+    /// `ty` with each metavariable in it a new one, which matching a
+    /// constructor against it may solve without that telling the next
+    /// constructor anything. One met twice is one new one.
+    fn freshened(&mut self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
+        let c = self.chk.quote(s.ctx.lvl, ty.clone());
+        let found = std::cell::RefCell::new(Vec::new());
+        c.transform(0, &|c, _| {
+            let m = meta_head(c)?;
+            if !found.borrow().contains(&m) {
+                found.borrow_mut().push(m);
+            }
+            Some(c.clone())
+        });
+        let found = found.into_inner();
+        if found.is_empty() {
+            return ty.clone();
+        }
+        let fresh: Vec<(usize, Rc<Core>)> =
+            found.into_iter().map(|m| (m, self.chk.fresh_meta(&s.ctx, NodeId(0), "what a field before this one holds"))).collect();
+        let c = c.transform(0, &|c, d| {
+            let m = meta_head(c)?;
+            let (_, new) = fresh.iter().find(|(x, _)| *x == m)?;
+            // (made where the type is, and here under `d` binders of its own)
+            Some(new.transform(0, &|v, e| match &**v {
+                Core::Var(i, x) if *i >= e => Some(Rc::new(Core::Var(i + d, x.clone()))),
+                _ => None,
+            }))
+        });
+        self.chk.eval(&s.ctx.env, &c)
     }
 
     /// The types of the fields of constructor `c` making a value of `ty`,
@@ -576,9 +1445,15 @@ impl Typer {
     }
 
     fn alt_ctx(&mut self, ctx: &Ctx, scrutinee: &Rc<Core>, alt: &CaseAlt) -> Ctx {
+        let ty = self.ty(ctx, scrutinee);
+        self.alt_ctx_of(ctx, ty, alt)
+    }
+
+    /// The same, for a scrutinee of type `scrut_ty`.
+    fn alt_ctx_of(&mut self, ctx: &Ctx, scrut_ty: Option<Rc<Value>>, alt: &CaseAlt) -> Ctx {
         let Head::Con(u) = alt.head else { return ctx.clone() };
         let unknown = |ctx: &Ctx| alt.vars.iter().fold(ctx.clone(), |c, x| c.bind(None, x, Rc::new(Value::Error)));
-        let (Some(mut ty), Some(scrut_ty)) = (self.chk.constants.get(&u).cloned(), self.ty(ctx, scrutinee)) else {
+        let (Some(mut ty), Some(scrut_ty)) = (self.chk.constants.get(&u).cloned(), scrut_ty) else {
             return unknown(ctx);
         };
         let params = self.ctor_params(u);
@@ -782,6 +1657,7 @@ impl Typer {
                 _ => return self.ty(ctx, inner),
             },
             Core::Runtime(Note::Erased, _) => return None,
+            Core::Runtime(Note::Has(ty), _) => self.chk.eval(&ctx.env, ty),
             Core::Runtime(_, inner) => return self.ty(ctx, inner),
             Core::Lam(..) => return None,
             Core::App(f, a) => {
@@ -807,14 +1683,21 @@ impl Typer {
                 let under = ctx.extend(None, x, ty, BinderInfo::Defined, value);
                 return self.ty(&under, body);
             }
+            // the alternatives are all of one type, or it would be noted: so
+            // whichever says what it is
             Core::Case(scrutinee, alts) => {
+                let mut first = None;
                 for alt in alts.iter() {
                     let inner = self.alt_ctx(ctx, scrutinee, alt);
                     if let Some(t) = self.ty(&inner, &alt.body) {
-                        return Some(t);
+                        let s = Scope { ctx: inner, matched: Vec::new() };
+                        if !self.rep(&s, &t).is_unknown() {
+                            return Some(t);
+                        }
+                        first = first.or(Some(t));
                     }
                 }
-                return None;
+                return first;
             }
             Core::Handle(_, ret, _) => {
                 let ret_ty = self.ty(ctx, ret)?;
@@ -823,6 +1706,18 @@ impl Typer {
             }
             Core::Error => return None,
         })
+    }
+}
+
+/// The metavariable an application is of, if it is of one.
+fn meta_head(c: &Rc<Core>) -> Option<usize> {
+    let mut head = c;
+    while let Core::App(f, _) = &**head {
+        head = f;
+    }
+    match &**head {
+        Core::Meta(m) => Some(*m),
+        _ => None,
     }
 }
 

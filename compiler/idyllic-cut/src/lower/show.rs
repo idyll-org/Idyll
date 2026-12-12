@@ -62,7 +62,7 @@ impl Lower<'_> {
             typer::Rep::Char => Rep::Char,
             typer::Rep::Ptr => Rep::Ptr,
             typer::Rep::Desc => Rep::Desc,
-            typer::Rep::Var(_) | typer::Rep::Field(..) | typer::Rep::Any => Rep::Any,
+            typer::Rep::Var(_) | typer::Rep::Of(_) | typer::Rep::Field(..) | typer::Rep::Any | typer::Rep::Computed | typer::Rep::Stuck(_) => Rep::Any,
         }
     }
 
@@ -128,7 +128,14 @@ impl Lower<'_> {
                 };
                 Statement::Call(which, vec![x], vec![k])
             }
-            Shown::Nothing => return None,
+            // (the REPL shows one, which the value before it says the type of)
+            Shown::Nothing => {
+                if self.typer.stuck(ty) {
+                    let ty = self.typer.value_text(s, ty);
+                    self.refuse(&ty);
+                }
+                return None;
+            }
         })
     }
 
@@ -210,6 +217,21 @@ impl Lower<'_> {
                     })?
                 }
             };
+            // (a word of a type that depends on another field comes in a box)
+            let nowhere = Env { slots: Vec::new(), scope: s.clone(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new() };
+            let declared = self.unknown_fields(c.unique);
+            let (mut body, mut held) = (body, Vec::new());
+            for (i, f) in fields.into_iter().enumerate() {
+                let any = declared.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
+                if any && !matches!(f.rep, Rep::Any | Rep::Ptr | Rep::Str) {
+                    let b = self.name("b");
+                    body = self.taken_out(&nowhere, b.clone(), f, body);
+                    held.push(Binder { name: b, rep: Rep::Any });
+                } else {
+                    held.push(f);
+                }
+            }
+            let fields = held;
             arms.push(Arm { ctor: Some(symbol), fields, body });
         }
         let body = Statement::Cut(Producer::Var(x.clone()), Consumer::Case(arms));
@@ -224,8 +246,18 @@ impl Lower<'_> {
         let mut arms = Vec::new();
         for c in ctors {
             let symbol = self.symbol(c.unique)?;
-            let fields: Vec<Binder> =
-                c.fields.iter().map(|ty| Binder { name: self.name("f"), rep: self.flat_rep(s, ty) }).collect();
+            // (not looked at: one that may be in a box is bound as that)
+            let boxed = self.unknown_fields(c.unique);
+            let fields: Vec<Binder> = c
+                .fields
+                .iter()
+                .enumerate()
+                .map(|(i, ty)| {
+                    let any = boxed.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
+                    let rep = if any { Rep::Any } else { self.flat_rep(s, ty) };
+                    Binder { name: self.name("f"), rep }
+                })
+                .collect();
             let whole = vec![Producer::Var(x.clone())];
             let body = if c.fields.is_empty() {
                 Statement::Call(defs.show.clone(), whole, vec![Consumer::Var(k.clone())])

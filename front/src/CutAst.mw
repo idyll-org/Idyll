@@ -51,7 +51,8 @@ fun splitPath (rest : String) (acc : [String]) : [String] =
   | Just i ->
       let head = S.slice rest 0 i in
       let tail = S.drop rest (i + 1) in
-      if isIdent head and not (S.isEmpty tail) then splitPath tail (V.pushBack acc head) else V.pushBack acc rest
+      -- (a type may have a `'` in its name, `Pi'.MkPi`)
+      if isIdent (S.join "_" (S.split "'" head)) and not (S.isEmpty tail) then splitPath tail (V.pushBack acc head) else V.pushBack acc rest
   | None -> V.pushBack acc rest
 
 fun isAlpha (c : Int) : Bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)

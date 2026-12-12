@@ -81,13 +81,14 @@ impl Symbol {
 }
 
 /// `Math.double` as its segments, and `List.::` as `List` and `::`: the
-/// leading segments are identifiers (modules, a type), and whatever is left
+/// leading segments are identifiers (modules, a type), which may have a `'`
+/// in them (`Pi'.MkPi`), and whatever is left
 /// is the name, which may be an operator with dots of its own.
 fn split_path(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = path;
     while let Some((head, tail)) = rest.split_once('.') {
-        if !is_ident(head) || tail.is_empty() {
+        if !is_ident(&head.replace('\'', "_")) || tail.is_empty() {
             break;
         }
         out.push(head.to_string());

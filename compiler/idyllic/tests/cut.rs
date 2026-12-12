@@ -190,6 +190,25 @@ main () = putStrLn (first (listDir \".\"))
     has(&text, "Fs.readDir");
 }
 
+/// The programs of type families, and of types a program has at run time
+/// and not: each lowers, or is refused for what `-- refused` says it does.
+/// What those that lower do on Glade and Silo is held to the reference
+/// interpreter by `idyll-eval`'s tests, and the Cut itself to front/'s.
+#[test]
+fn a_program_of_type_families_is_lowered_or_refused() {
+    let mut wrong = Vec::new();
+    let (mut lowers, mut refused) = (0, 0);
+    for src in include_str!("corpus/families.txt").replace("\r\n", "\n").split("\n%%%\n") {
+        match (src.starts_with("-- refused"), cut(src)) {
+            (false, Ok(_)) => lowers += 1,
+            (true, Err(why)) if why.iter().all(|w| w.contains("that type computes to")) => refused += 1,
+            (_, other) => wrong.push(format!("{}: {:?}", src.lines().next().unwrap_or(""), other.err())),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(lowers > 150 && refused > 3, "{lowers} lowered, {refused} refused");
+}
+
 #[test]
 fn every_program_in_the_corpora_lowers() {
     // or says why not, which is only ever something not lowered yet
@@ -429,7 +448,7 @@ fn a_cell_is_the_runtimes_own() {
 #[test]
 fn a_value_at_an_operations_any_is_boxed() {
     // an operation generic in its effect's parameter takes and gives `any`,
-    // which holds a box: what is performed with goes in one, what a clause
+    // which holds a word in a box: what is performed with goes in one, what a clause
     // is given comes out of one, and so do what it resumes with and what
     // the perform is given back (`docs/CUT.md`, open question 2)
     let src = "effect Cell (s : Type) where\n  get : () -> s\n  put : (x : [] s) -> ()\n\n\
@@ -440,6 +459,119 @@ fn a_value_at_an_operations_any_is_boxed() {
     has(&text, "data idyll:Prelude/\"#Box\" <'a0> { Box('a0) }");
     has(&text, "effect idyll:Main/Cell { get(unit) -> any; put(any) -> unit }");
     has(&text, "perform idyll:Main/Cell.put(idyll:Prelude/\"#Box\".Box(");
-    has(&text, "idyll:Prelude/\"#Box\".Box(s2_N: i64) =>");
+    has(&text, "idyll:Prelude/\"#Box\".Box(v_N: i64) =>");
     has(&text, "apply(idyll:Prelude/\"#Box\".Box(s_N)");
+}
+
+const SIGMA: &str = "data Nat = Z | S Nat\n\nuse Nat.*\n\n\
+                     data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\n\nuse Sigma.*\n\n";
+
+#[test]
+fn a_type_family_is_a_descriptor() {
+    // a dependent pair's second field has the type its first says: what `b
+    // x` is for every `x`, which a variable of the data type's stands for,
+    // as one does for `a`; and a function generic in `b` is told it
+    let src = format!("{SIGMA}second : Sigma Nat (\\k -> Int) -> Int\nsecond (Sigma k n) = n\n\nsecond (Sigma Z 5)\n");
+    let text = lowered(&src);
+    has(&text, "data idyll:Main/Sigma <'a0, 'a1> { Sigma('a0, 'a1) }");
+    has(&text, "idyll:Main/Sigma.Sigma(v_N, 5)");
+    assert!(!text.contains("#Box"), "{text}");
+    let pack = "pack : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\npack x y = Sigma x y\n\n";
+    let text = lowered(&format!("{SIGMA}{pack}(pack Z 7 : Sigma Nat (\\k -> Int))\n"));
+    has(&text, "def idyll:Main/pack <'a_N = d_a_N, 'b_N = d_b_N> (d_a_N: desc, d_b_N: desc, x_N: 'a_N, y_N: 'b_N; k_N: ptr)");
+    has(&text, "idyll:Main/pack(desc(ptr), desc(i64), v_N, 7;");
+}
+
+#[test]
+fn a_family_of_types_is_told_by_which_it_is_as() {
+    // `f a`, with `f : Type -> Type`, is represented as what `f` makes is
+    // whatever it is given (`List`), or as what it is given (`\a -> a`)
+    let src = "twice : {f : Type -> Type} -> {a : Type} -> (x : [] f a) -> (f a, f a)\ntwice x = (x, x)\n\n";
+    let text = lowered(&format!("{src}(twice {{\\a -> a}} {{Int}} 3, twice {{List}} {{Int}} Nil)\n"));
+    has(&text, "def idyll:Main/twice <'a_N = d_a_N, 'of_N = d_of_N> (d_f_N: desc, which_N: i64, d_a_N: desc, d_of_N: desc, x_N: 'of_N; k_N: ptr)");
+    has(&text, "idyll:Main/twice(desc(ptr), 0, desc(i64), desc(i64), 3;");
+    has(&text, "idyll:Main/twice(desc(ptr), -1, desc(i64), desc(ptr),");
+}
+
+#[test]
+fn what_is_under_a_type_a_constructor_holds_is_a_def_of_its_own() {
+    // the type is matched as its descriptor, and only a `def` binds a
+    // representation variable: there the `x`, held as `any`, is taken out
+    let src = "data Some : Type 1 where\n  MkSome : (a : Type) -> (x : a) -> (f : a -> Int) -> Some\n\nuse Some.*\n\n\
+               ask : Some -> Int\nask (MkSome a x f) = f x\n\nask (MkSome Int 3 (\\n -> n + 1))\n";
+    let text = lowered(src);
+    has(&text, "data idyll:Main/Some { MkSome(desc, any, ptr) }");
+    has(&text, "idyll:Main/Some.MkSome(desc(i64), idyll:Prelude/\"#Box\".Box(3),");
+    has(&text, "def idyll:Main/ask.\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, b_N: any, f_N: ptr; k_N: ptr)");
+    has(&text, "prim eq(d_a_N, desc(ptr);");
+}
+
+#[test]
+fn a_partial_application_takes_what_comes_after_a_type_at_that_type() {
+    // what is still to come after `b` is a closure generic in it
+    let src = "two : (a : Type) -> (x : a) -> (b : Type) -> (y : b) -> a\ntwo a x b y = x\n\n\
+               app : (k : (b : Type) -> b -> Int) -> Int\napp k = k Int 1\n\napp (two Int 20)\n";
+    let text = lowered(src);
+    has(&text, "def idyll:Main/\"#generic1\" <'b_N = d_b_N> (d_b_N: desc; k_N: ptr)");
+    has(&text, "idyll:Main/two(desc(i64), 20, d_b_N, y_N; k_N)");
+}
+
+#[test]
+fn an_operation_is_told_the_types_of_its_own() {
+    // `a` is the operation's own, so whoever performs it says how what it
+    // is given is represented, and its clause is a `def` generic in it
+    let src = "effect Emit where\n  collect : {a : Type} -> a -> List a\n\n\
+               go : Unit -> List Int ! Emit\ngo u = collect 3\n\n\
+               handle go () with\n  return r -> r\n  collect x k -> k (x :: x :: Nil)\n";
+    let text = lowered(src);
+    has(&text, "effect idyll:Main/Emit { collect(desc, any) -> ptr }");
+    has(&text, "perform idyll:Main/Emit.collect(desc(i64), idyll:Prelude/\"#Box\".Box(3);");
+    has(&text, "def idyll:Main/\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, b_N: any, r_N: ptr; k_N: ptr)");
+}
+
+#[test]
+fn a_value_of_a_type_that_computes_is_any_where_it_is_kept() {
+    let of = "Of : (b : Bool) -> Type\nOf True = Int\nOf False = String\n\n";
+    let get = "get : (b : Bool) -> Of b -> Int\nget True n = n + 1\nget False s = 0\n\n";
+    // a parameter takes it in a box, and it comes out where `b` is `True`
+    let text = lowered(&format!("{of}{get}get True 41\n"));
+    has(&text, "def idyll:Main/get (b_N: bool, n_N: any; k_N: ptr)");
+    has(&text, "idyll:Main/get(true, idyll:Prelude/\"#Box\".Box(41);");
+    // what a function gives back is as it is: `pick True` is an `i64`
+    let pick = "pick : (b : Bool) -> Of b\npick True = 3\npick False = \"no\"\n\n";
+    let text = lowered(&format!("{of}{pick}(pick True + 1, pick False)\n"));
+    assert!(!text.contains("#Box"), "{text}");
+    // and one of a type not known where it is kept is told by what `b` is:
+    // the family is a `def` of its own, from a `Bool` to a descriptor
+    let text = lowered(&format!("{of}{get}{pick}f : (b : Bool) -> Int\nf b = let x = pick b in get b x\n\nf True\n"));
+    has(&text, "def idyll:Main/Of.\"#rep\" (b_N: bool; k_N: ptr) ! {} =\n  prim if(b_N; μ̃ u_N: unit.\n    <desc(str) | k_N>, μ̃ u_N: unit.\n    <desc(i64) | k_N>)");
+    has(&text, "idyll:Main/Of.\"#rep\"(b_N; j_N)");
+    has(&text, "def idyll:Main/f.\"#of\" <'of_N = d_of_N> (b_N: bool, d_of_N: desc; k_N: ptr)");
+    // where `b` is nothing at run time, nothing tells it, and the program
+    // says so; and so where a function generic in the family would take what
+    // it makes inside something else
+    let is = "data Is : Bool -> Type where\n  T : Is True\n  F : Is False\n\nuse Is.*\n\nmake : {b : Bool} -> Is b -> Of b\nmake T = 3\nmake F = \"no\"\n\n";
+    let why = cut(&format!("{of}{is}f : {{b : Bool}} -> Is b -> Int\nf i = let x = make i in 4\n\nf T\n")).expect_err("not lowered");
+    assert_eq!(
+        why,
+        ["in idyll:Main/f, a value of type Of b is used where what that type computes to, and so how the value is represented, is not known: this is not lowered yet"],
+    );
+    // a type whose every case is a pointer is one
+    let text = lowered("F : Bool -> Type\nF True = List Int\nF False = String\n\nf : (b : Bool) -> (F b) -> F b\nf b x = let y = x in y\n\nf False \"s\"\n");
+    assert!(!text.contains("#Box"), "{text}");
+}
+
+#[test]
+fn a_closure_generic_in_a_type_is_a_def_of_its_own() {
+    // a method binds no representation variable, so what comes after the
+    // type is a `def` that binds one: `x` is at `'a`, as its caller's `Int`
+    // makes `i64`, and not at `any`, which no word may be given to
+    let text = lowered("((\\a x -> x) : (a : [0] Type) -> a -> a) Int 3\n");
+    has(&text, "def idyll:Main/\"#generic1\" <'a_N = d_a_N> (d_a_N: desc; k_N: ptr) ! {} =");
+    has(&text, "apply(x_N: 'a_N; k_N: ptr) ! {} =>");
+    has(&text, "idyll:Main/\"#generic1\"(d_a_N; k_N)");
+    has(&text, "apply(desc(i64);");
+    // and it is told what a type of any grade is, not given `unit` for it
+    let text = lowered("((\\a x -> x) : (a : Type) -> a -> a) Int 3\n");
+    has(&text, "apply(desc(i64);");
 }

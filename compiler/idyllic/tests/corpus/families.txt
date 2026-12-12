@@ -1,0 +1,2878 @@
+-- a1
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+f : Sigma Bool Of -> Int
+f (Sigma True n) = n + 1
+f (Sigma False s) = 0
+
+f (Sigma True 41)
+%%%
+-- a2
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+g : Sigma Bool Of -> Int
+g (Sigma b y) = get b y
+
+g (Sigma True 41)
+%%%
+-- a3
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+get True 41
+%%%
+-- a4
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+h : (Int, Int) -> Int
+h (u, v) = u + v
+
+h (g 3)
+%%%
+-- a5
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- function fields
+data Fn : (a : Type) -> (a -> Type) -> Type where
+  Fn : {a : Type} -> {b : a -> Type} -> (x : a) -> (b x -> b x) -> b x -> Fn a b
+use Fn.*
+
+app : {a : Type} -> {b : a -> Type} -> (s : Fn a b) -> Sigma a b
+app (Fn x f y) = Sigma x (f y)
+
+second (app (Fn Z (\n -> n + 1) 41 : Fn Nat (\k -> Int)))
+%%%
+-- a6
+data Nat = Z | S Nat
+use Nat.*
+
+pick : {a : Type} -> {b c : a -> Type} -> (x : a) -> b x -> c x -> c x
+pick x y z = z
+
+pick {Nat} {\k -> Int} {\k -> Int -> Int} Z 5 (\n -> n + 1) 41
+%%%
+-- b1
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+data Fn : (a : Type) -> (a -> Type) -> Type where
+  Fn : {a : Type} -> {b : a -> Type} -> (x : a) -> (b x -> b x) -> Fn a b
+use Fn.*
+
+use1 : {a : Type} -> {b : a -> Type} -> (s : Fn a b) -> ((x : a) -> b x) -> Sigma a b
+use1 (Fn x f) y = Sigma x (f (y x))
+
+second (use1 (Fn Z (\n -> n + 1) : Fn Nat (\k -> Int)) (\k -> 41))
+%%%
+-- b2
+data Nat = Z | S Nat
+use Nat.*
+
+-- generic: list of family with var c
+heads : {b : Nat -> Type} -> (xs : List (b Z)) -> (d : b Z) -> b Z
+heads Nil d = d
+heads (x :: xs) d = x
+
+g : {c : Type} -> (x : c) -> (y : c) -> c
+g {c} x y = heads {\k -> c} (x :: Nil) y
+
+(g "a" "b", g 1 2)
+%%%
+-- b3
+data Nat = Z | S Nat
+use Nat.*
+
+-- Maybe of family returned, with var
+wrap : {b : Nat -> Type} -> (x : b Z) -> Maybe (b Z)
+wrap x = Just x
+
+g : {c : Type} -> (x : c) -> Maybe c
+g {c} x = wrap {\k -> c} x
+
+unw : Maybe Int -> Int
+unw (Just n) = n + 1
+unw Nothing = 0
+
+unw (g 1)
+%%%
+-- b4
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+-- computed type word in a generic pair, read back through second
+snd2 : {a b : Type} -> (a, b) -> b
+snd2 (x, y) = y
+
+f : (b : Bool) -> (Int, Of b)
+f b = (1, pick b)
+
+snd2 (f True) + 1
+%%%
+-- b5
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+p : (b : Bool) -> Sigma Bool Of
+p b = Sigma b (pick b)
+
+second (p True) + 1
+%%%
+-- b6
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+second (Sigma True 3 : Sigma Bool Of) + 1
+%%%
+-- b7
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- \k -> Int: first-class generic second
+app : {a b : Type} -> (f : a -> b) -> a -> b
+app f x = f x
+
+app (second {Nat} {\k -> Int}) (Sigma Z 5) + 1
+%%%
+-- c1
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+snd2 : {a b : Type} -> (a, b) -> b
+snd2 (x, y) = y
+
+f : (b : Bool) -> (Int, Of b)
+f b = (1, pick b)
+
+snd2 (f True)
+%%%
+-- refused: c10
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+p : (b : Bool) -> Sigma Bool Of
+p b = Sigma b (pick b)
+
+(p True)
+%%%
+-- refused: c11
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+(Sigma True 3 : Sigma Bool Of)
+%%%
+-- c12
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+case g True of (a, b) -> if a then 1 else 2
+%%%
+-- c13
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+case g 3 of (a, b) -> a == 3
+%%%
+-- c14
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+case g 3 of (a, b) -> a :: b :: Nil
+%%%
+-- c15
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+case g 2.5 of (a, b) -> a + b
+%%%
+-- c16
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+pick True
+%%%
+-- c2
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+f : (b : Bool) -> (Int, Of b)
+f b = (1, pick b)
+
+f True
+%%%
+-- c3
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+g 3
+%%%
+-- c4
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+g True
+%%%
+-- c5
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+g 2.5
+%%%
+-- c6
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+g 'c'
+%%%
+-- c7
+data Nat = Z | S Nat
+use Nat.*
+
+dup : {a : Type} -> {b : a -> Type} -> {x : a} -> (y : [] b x) -> (b x, b x)
+dup y = (y, y)
+
+g : {c : Type} -> (y : [] c) -> (c, c)
+g {c} y = dup {Nat} {\k -> c} {Z} y
+
+g "s"
+%%%
+-- c8
+data Nat = Z | S Nat
+use Nat.*
+
+wrap : {b : Nat -> Type} -> (x : b Z) -> Maybe (b Z)
+wrap x = Just x
+
+w : {c : Type} -> (x : c) -> Maybe c
+w {c} x = wrap {\k -> c} x
+
+w 3
+%%%
+-- c9
+data Nat = Z | S Nat
+use Nat.*
+
+wrap : {b : Nat -> Type} -> (x : b Z) -> Maybe (b Z)
+wrap x = Just x
+
+w : {c : Type} -> (x : c) -> Maybe c
+w {c} x = wrap {\k -> c} x
+
+w True
+%%%
+-- d1
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+(second (Sigma Z 2.5 : Sigma Nat (\k -> Float)), second (Sigma Z True : Sigma Nat (\k -> Bool)), second (Sigma Z False : Sigma Nat (\k -> Bool)), second (Sigma Z 'c' : Sigma Nat (\k -> Char)), second (Sigma Z () : Sigma Nat (\k -> ())))
+%%%
+-- d11
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- map over a list with generic second
+map2 : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map2 f Nil = Nil
+map2 f (x :: xs) = f x :: map2 f xs
+map2 (\(s : Sigma Nat (\k -> Int)) -> second s) (Sigma Z 1 :: Sigma Z 2 :: Nil)
+%%%
+-- d12
+data Nat = Z | S Nat
+use Nat.*
+
+-- family passing functions: b x -> b x
+ap : {b : Nat -> Type} -> (f : [] (b Z -> b Z)) -> (x : b Z) -> b Z
+ap f x = f (f x)
+q : {c : Type} -> (f : [] (c -> c)) -> (x : c) -> c
+q {c} f x = ap {\k -> c} f x
+(q (\n -> n + 1) 3, q (\x -> x * 2.0) 1.5, q (\s -> s ++ "!") "a", ap {\k -> Int} (\n -> n * 2) 3, q (\b -> if b then False else True) True)
+%%%
+-- d13
+data Nat = Z | S Nat
+use Nat.*
+
+-- higher order: gives a function back
+cmp : {b : Nat -> Type} -> (f : [] ((x : b Z) -> b Z)) -> (b Z -> b Z)
+cmp f = \x -> f (f x)
+cmp {\k -> Int} (\n -> n + 1) 5
+%%%
+-- d14
+data Nat = Z | S Nat
+use Nat.*
+
+-- function taking a function taking function
+cps : {b : Nat -> Type} -> (x : b Z) -> ((b Z -> Int) -> Int)
+cps x = \k -> k x
+cps {\k -> Int} 5 (\n -> n + 1)
+%%%
+-- d2
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+(Sigma Z (3, 2.5) : Sigma Nat (\k -> (Int, Float)))
+%%%
+-- d3
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+(second (Sigma Z (\n -> n + 1) : Sigma Nat (\k -> Int -> Int))) 4
+%%%
+-- d6
+data Nat = Z | S Nat
+use Nat.*
+
+-- Std
+use Std.Eq (Eq, subst)
+(subst {Nat} {Z} {Z} (\k -> Int) Eq.Refl 3 + 1, subst {Nat} {Z} {Z} (\k -> Float) Eq.Refl 2.5, subst {Nat} {Z} {Z} (\k -> String) Eq.Refl "s")
+%%%
+-- d7
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+(Sigma Z () : Sigma Nat (\k -> ()))
+%%%
+-- d8
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+(Sigma Z 'c' : Sigma Nat (\k -> Char)) :: Nil
+%%%
+-- d9
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- partial application
+let s : Nat -> Int -> Sigma Nat (\k -> Int)
+    s = Sigma
+ in second (s Z 5)
+%%%
+-- e1
+-- old worked? length of a list of a family
+len : {f : Type -> Type} -> {a : Type} -> (xs : List (f a)) -> Int
+len Nil = 0
+len {f} {a} (x :: xs) = 1 + len {f} {a} xs
+(len {\a -> a} {Int} (1 :: 2 :: Nil), len {\a -> Maybe a} {Int} (Just 1 :: Nothing :: Nil))
+%%%
+-- e10
+data Nat = Z | S Nat
+use Nat.*
+
+-- effect operation with family
+effect E where
+  ask : () -> Int
+go : {b : Nat -> Type} -> (f : [] (Int -> b Z)) -> b Z ! E
+go f = f (ask ())
+handle go {\k -> Int} (\n -> n * 2) with
+  return x -> x + 1
+  ask _ k -> k 20
+%%%
+-- e11
+data Nat = Z | S Nat
+use Nat.*
+
+-- local recursion
+rep : {b : Nat -> Type} -> (n : Int) -> (f : [] (b Z -> b Z)) -> b Z -> b Z
+rep {b} n f x =
+  let go : (m : Int) -> b Z -> b Z
+      go m y = if m <= 0 then y else go (m - 1) (f y)
+   in go n x
+(rep {\k -> Int} 5 (\x -> x + 1) 1, rep {\k -> Float} 3 (\x -> x * 2.0) 1.0)
+%%%
+-- e12
+data Nat = Z | S Nat
+use Nat.*
+
+-- polymorphic self recursion at another family
+pr : {b : Nat -> Type} -> (n : Int) -> (x : b Z) -> Int
+pr {b} n x = if n <= 0 then 7 else pr {\k -> Int} (n - 1) 3
+pr {\k -> Float} 3 2.5
+%%%
+-- e2
+data Wr (f : Type -> Type) (a : Type) = MkWr (f a)
+unWr : {f : Type -> Type} -> {a : Type} -> Wr f a -> f a
+unWr (Wr.MkWr x) = x
+(unWr (Wr.MkWr 3 : Wr (\a -> a) Int) + 1, unWr (Wr.MkWr (Just 3) : Wr Maybe Int), (Wr.MkWr 3 : Wr (\a -> Int) Bool))
+%%%
+-- e3
+data Nat = Z | S Nat
+use Nat.*
+
+-- field: function into family
+data Pi' : (b : Nat -> Type) -> Type where
+  MkPi : {b : Nat -> Type} -> (f : [] ((n : Nat) -> b n)) -> Pi' b
+run : {b : Nat -> Type} -> Pi' b -> (n : Nat) -> b n
+run (Pi'.MkPi f) n = f n
+run (Pi'.MkPi (\n -> 5) : Pi' (\k -> Int)) Z + 1
+%%%
+-- e4
+data Nat = Z | S Nat
+use Nat.*
+
+-- field: list of family
+data Ls : (b : Nat -> Type) -> Type where
+  MkLs : {b : Nat -> Type} -> (xs : List (b Z)) -> (d : b Z) -> Ls b
+hd : {b : Nat -> Type} -> Ls b -> b Z
+hd (Ls.MkLs Nil d) = d
+hd (Ls.MkLs (x :: xs) d) = x
+hd (Ls.MkLs (4 :: Nil) 5 : Ls (\k -> Int)) + 1
+%%%
+-- e5
+data Nat = Z | S Nat
+use Nat.*
+
+-- field: pair of family
+data Pr : (b : Nat -> Type) -> Type where
+  MkPr : {b : Nat -> Type} -> (b Z, b Z) -> Pr b
+fs : {b : Nat -> Type} -> Pr b -> b Z
+fs (Pr.MkPr (x, y)) = x
+fs (Pr.MkPr (4, 5) : Pr (\k -> Int)) + 1
+%%%
+-- e6
+data Nat = Z | S Nat
+use Nat.*
+
+-- field: box of family
+data Bx : (b : Nat -> Type) -> Type where
+  MkBx : {b : Nat -> Type} -> (x : [] b Z) -> Bx b
+gb : {b : Nat -> Type} -> Bx b -> (b Z, b Z)
+gb (Bx.MkBx x) = (x, x)
+gb (Bx.MkBx 4 : Bx (\k -> Int))
+%%%
+-- e8
+data Nat = Z | S Nat
+use Nat.*
+
+-- existing in the caller with a box
+bb : {b : Nat -> Type} -> (b Z) [] -> b Z
+bb [x] = x
+bb {\k -> Int} [4] + 1
+%%%
+-- e9
+data Nat = Z | S Nat
+use Nat.*
+
+bb : {b : Nat -> Type} -> (b Z) [] -> b Z
+bb [x] = x
+q : {c : Type} -> (x : [] c) -> c
+q {c} x = bb {\k -> c} [x]
+q 4 + 1
+%%%
+-- h1
+data Nat = Z | S Nat
+use Nat.*
+
+-- arity: result applied to more than head declares
+pick : {b c : Nat -> Type} -> (x : Nat) -> b x -> c x -> c x
+pick x y z = z
+q : {t : Type} -> (y : t) -> Int
+q {t} y = pick {\k -> t} {\k -> Int -> Int} Z y (\n -> n + 1) 41
+q 5
+%%%
+-- h2
+data Nat = Z | S Nat
+use Nat.*
+
+-- same, argument kept and used
+pick : {b c : Nat -> Type} -> (x : Nat) -> b x -> (b x -> c x) -> c x
+pick x y z = z y
+q : {t : Type} -> (y : t) -> (f : t -> Int) -> Int
+q {t} y f = pick {\k -> t} {\k -> Int -> Int} Z y (\(u : t) -> \n -> n + f u) 41
+q 5 (\n -> n)
+%%%
+-- h4
+data Fun : (Type -> Type) -> Type 1 where
+  Fun : {f : Type -> Type} -> (fmap : {a b : Type} -> (g : [] (a -> b)) -> f a -> f b) -> Fun f
+idF : Fun (\a -> a)
+idF = Fun.Fun (\g x -> g x)
+twice : {f : Type -> Type} -> Fun f -> {a b : Type} -> (g : [] (a -> b)) -> f a -> f b
+twice (Fun.Fun m) g x = m g x
+twice idF (\(n : Int) -> n + 1) 40
+%%%
+-- h7
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- case-bound and let-bound function
+sec : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+sec s = let r = second s in r
+sec (Sigma Z 4 : Sigma Nat (\k -> Int)) + 1
+%%%
+-- h8
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- head a conditional
+sec1 : Sigma Nat (\k -> Int) -> Int
+sec1 s = (if True then second {Nat} {\k -> Int} else second) s + 1
+sec1 (Sigma Z 4)
+%%%
+-- h9
+data Nat = Z | S Nat
+use Nat.*
+
+-- two levels
+data T3 : (a : Type) -> (b : a -> Type) -> ((x : a) -> b x -> Type) -> Type where
+  MkT : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (x : a) -> (y : b x) -> c x y -> T3 a b c
+third : T3 Nat (\k -> Int) (\k n -> Float) -> (Int, Float)
+third (T3.MkT x y z) = (y, z)
+gthird : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (f : [0..1] ((x : a) -> (y : b x) -> c x y -> Int)) -> T3 a b c -> Int
+gthird f (T3.MkT x y z) = f x y z
+(third (T3.MkT Z 3 2.5), gthird {Nat} {\k -> Int} {\k n -> Int} (\x y z -> y + z) (T3.MkT Z 3 4), (T3.MkT Z 3 2.5 : T3 Nat (\k -> Int) (\k n -> Float)))
+%%%
+-- i4
+data Nat = Z | S Nat
+use Nat.*
+
+-- rank 2 closure
+r2 : (f : {b : Nat -> Type} -> (x : b Z) -> b Z) -> Int
+r2 f = f {\k -> Int} 4 + 1
+r2 (\x -> x)
+%%%
+-- i6
+data Nat = Z | S Nat
+use Nat.*
+
+-- partial app with computed arg
+mk : {b : Nat -> Type} -> (x : b Z) -> (y : Int) -> Int
+mk x y = y
+ap2 : (Int -> Int) -> Int
+ap2 f = f 3
+(ap2 (mk {\k -> Int} (1 + 1)), ap2 (mk {\k -> Float} 2.5))
+%%%
+-- i7
+-- dep on made argument
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+w : {b : Bool -> Type} -> (k : Bool) -> (x : b k) -> (d : Of k) -> Of k
+w k x d = d
+w {\k -> Int} True 5 6
+%%%
+-- j1
+data Nat = Z | S Nat
+use Nat.*
+
+trait Sh (b : Nat -> Type) where
+  sh : (n : Nat) -> b n -> Int
+instance shI : Sh (\k -> Int) where
+  sh n x = x + 1
+use2 : {b : Nat -> Type} -> Sh b => (x : b Z) -> Int
+use2 {b} x = sh {b} Z x
+use2 {\k -> Int} @{shI} 4
+%%%
+-- j10
+data Nat = Z | S Nat
+use Nat.*
+
+-- pass b x to generic function a -> a inside family fn
+idd : {a : Type} -> a -> a
+idd x = x
+pairr : {a c : Type} -> a -> c -> (a, c)
+pairr x y = (x, y)
+fam : {b : Nat -> Type} -> (x : b Z) -> (f : [] (b Z -> Int)) -> Int
+fam x f = case pairr (idd x) 3 of (u, v) -> f u + v
+(fam {\k -> Int} 4 (\n -> n + 1), fam {\k -> Bool} False (\b -> if b then 1 else 2), fam {\k -> String} "s" (\b -> 5))
+%%%
+-- j2
+data Nat = Z | S Nat
+use Nat.*
+
+trait Sh (b : Nat -> Type) where
+  sh : (n : Nat) -> b n -> Int
+instance shI : Sh (\k -> Int) where
+  sh n x = x + 1
+sh {\k -> Int} @{shI} Z 4
+%%%
+-- j3
+data Nat = Z | S Nat
+use Nat.*
+
+trait Def (b : Nat -> Type) where
+  def : b Z
+instance dI : Def (\k -> Int) where
+  def = 3
+use2 : {b : Nat -> Type} -> Def b => (f : b Z -> Int) -> Int
+use2 {b} f = f (def {b})
+use2 {\k -> Int} @{dI} (\n -> n + 1)
+%%%
+-- j6
+data Nat = Z | S Nat
+use Nat.*
+
+-- generic function performing a family op given var
+effect Cell (c : Type) where
+  cput : c -> ()
+g2 : {b : Nat -> Type} -> (x : b Z) -> () ! Cell (b Z)
+g2 x = cput x
+handle (case g2 {\k -> Int} 4 of () -> 0) with
+  return x -> x
+  cput v k -> v + 1
+%%%
+-- j8
+data Nat = Z | S Nat
+use Nat.*
+
+-- resume at family
+effect E where
+  ask : () -> Int
+hh : {b : Nat -> Type} -> (f : [0..1] (Int -> b Z)) -> b Z
+hh f = handle f (ask ()) with
+  return x -> x
+  ask _ k -> k 20
+hh {\k -> Int} (\n -> n + 1)
+%%%
+-- j9
+data Nat = Z | S Nat
+use Nat.*
+
+-- record function result family stored in generic list inside
+col : {b : Nat -> Type} -> (n : Int) -> (f : [] ((n : Int) -> b Z)) -> (u : [] (b Z -> Int)) -> Int
+col {b} n f u =
+  let go : (m : Int) -> List (b Z)
+      go m = if m <= 0 then Nil else f m :: go (m - 1)
+      sum : List (b Z) -> Int
+      sum Nil = 0
+      sum (x :: xs) = u x + sum xs
+   in sum (go n)
+(col {\k -> Int} 3 (\n -> n) (\n -> n), col {\k -> Float} 3 (\n -> 1.5) (\x -> if x > 1.0 then 1 else 0))
+%%%
+-- k1
+data Nat = Z | S Nat
+use Nat.*
+
+effect Cell (c : Type) where
+  cget : () -> c
+g2 : {b : Nat -> Type} -> (f : [] (b Z -> Int)) -> Int ! Cell (b Z)
+g2 f = f (cget ())
+handle g2 {\k -> Int} (\n -> n + 1) with
+  return x -> x
+  cget _ k -> k 4
+%%%
+-- k2
+effect Cell (b : Bool -> Type) where
+  cget : () -> b True
+g2 : {b : Bool -> Type} -> (f : [] (b True -> Int)) -> Int ! Cell b
+g2 f = f (cget ())
+handle g2 {\k -> Int} (\n -> n + 1) with
+  return x -> x
+  cget _ k -> k 4
+%%%
+-- k4
+effect Cell (b : Bool -> Type) where
+  cput : b True -> ()
+g2 : {b : Bool -> Type} -> (x : b True) -> () ! Cell b
+g2 x = cput x
+handle (case g2 {\k -> Int} 4 of () -> 0) with
+  return x -> x
+  cput v k -> v + 1
+%%%
+-- k6
+data Nat = Z | S Nat
+use Nat.*
+
+-- existential type record, then family
+data Some : Type 1 where
+  MkSome : (a : Type) -> (x : [] a) -> Some
+k1 : {b : Nat -> Type} -> (x : b Z) -> b Z
+k1 x = x
+o1 : Some -> (f : {a : Type} -> a -> Int) -> Int
+o1 (Some.MkSome a x) f = f (k1 {\k -> a} x)
+o1 (Some.MkSome Int 3) (\x -> 1)
+%%%
+-- k7
+data Nat = Z | S Nat
+use Nat.*
+
+data Some : Type 1 where
+  MkSome : (a : Type) -> (x : [] a) -> (f : a -> Int) -> Some
+k1 : {b : Nat -> Type} -> (x : b Z) -> b Z
+k1 x = x
+o1 : Some -> Int
+o1 (Some.MkSome a x f) = f (k1 {\k -> a} x)
+(o1 (Some.MkSome Int 3 (\x -> x + 1)), o1 (Some.MkSome Float 3.5 (\x -> if x > 3.0 then 1 else 0)), o1 (Some.MkSome String "a" (\x -> 2)))
+%%%
+-- k8
+data Nat = Z | S Nat
+use Nat.*
+
+-- type erased arg at 0 in closure, family inside
+k1 : {b : Nat -> Type} -> (x : b Z) -> b Z
+k1 x = x
+((\a x -> k1 {\k -> a} x) : (a : [0] Type) -> a -> a) Int 3 + 1
+%%%
+-- k9
+data Nat = Z | S Nat
+use Nat.*
+
+-- in a handler's clause with resumption generic
+k1 : {b : Nat -> Type} -> (x : b Z) -> b Z
+k1 x = x
+eff : {a : Type} -> (x : [] a) -> (f : [] (a -> Int)) -> Int
+eff {a} x f =
+  let go : (n : Int) -> a -> a
+      go n y = if n <= 0 then y else k1 {\k -> a} (go (n - 1) y)
+   in f (go 3 x)
+(eff 3 (\n -> n + 1), eff 2.5 (\n -> 3))
+%%%
+-- m_a
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+second (Sigma Z 5 : Sigma Nat (\k -> Int)) + 1
+%%%
+-- m_b
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+again : {a : Type} -> {b : a -> Type} -> Sigma a b -> Sigma a b
+again (Sigma x y) = Sigma x y
+
+pack : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+pack x y = Sigma x y
+
+(again (Sigma Z 5 : Sigma Nat (\k -> Int)), (pack Z 7 : Sigma Nat (\k -> Int)))
+%%%
+-- m_c
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+onSecond : {a : Type} -> {b : a -> Type} -> {c : Type} -> (f : [0..1] ((x : a) -> b x -> c)) -> Sigma a b -> c
+onSecond f (Sigma x y) = f x y
+
+onSecond (\x n -> n + 1) (Sigma Z 5 : Sigma Nat (\k -> Int))
+%%%
+-- m_d
+use Std.Collections.Vec (Vec, fromListSome, toList)
+use Std.Sigma (Sigma, first, second)
+
+toList (second (fromListSome #[1, 2, 3]))
+%%%
+-- m_e
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+data Vec : Nat -> Type -> Type where
+  Nil : Vec Z a
+  Cons : a -> Vec n a -> Vec (S n) a
+use Vec.*
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- generic in what the second field is, whatever the first says
+dup : {a : Type} -> (x : [] a) -> Sigma Nat (\k -> a)
+dup x = Sigma Z x
+
+undup : {a : Type} -> Sigma Nat (\k -> a) -> a
+undup (Sigma k x) = x
+
+onSecond : {a : Type} -> {b : a -> Type} -> {c : Type} -> (f : [0..1] ((x : a) -> b x -> c)) -> Sigma a b -> c
+onSecond f (Sigma x y) = f x y
+
+sumVec : Vec n Int -> Int
+sumVec Nil = 0
+sumVec (Cons x xs) = x + sumVec xs
+
+one : Sigma Nat (\k -> Vec k Int)
+one = Sigma (S Z) (Cons 4 Nil)
+
+five : Sigma Nat (\k -> Int)
+five = dup 5
+
+half : Sigma Nat (\k -> Float)
+half = dup 2.5
+
+list : Sigma Nat (\k -> List Int)
+list = dup (1 :: List.Nil)
+
+(second five + 1, second (dup "s"), second half, undup five, undup (dup "t"), undup list, onSecond {Nat} {\k -> Int} {Int} (\k n -> n + 1) five, onSecond {Nat} {\k -> Vec k Int} {Int} (\k v -> sumVec v) one, sumVec (second one), dup True)
+%%%
+-- m_f
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- a type that says what it is of only when it is known which
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+map : {a : Type} -> {b c : a -> Type} -> (f : [0..1] ((x : [0] a) -> b x -> c x)) -> Sigma a b -> Sigma a c
+map f (Sigma x y) = Sigma x (f x y)
+
+-- what a function gives back, at a type that depends on what it is given
+at : {b : Nat -> Type} -> (f : [0..1] ((n : Nat) -> b n)) -> (n : Nat) -> b n
+at f n = f n
+
+(pick True + 1, pick False, map {Nat} {\k -> Int} {\k -> Float} (\k n -> 0.5) (Sigma Z 1), at {\k -> Int} (\n -> 8) Z * 2)
+%%%
+-- m_g
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+-- functions not given all they take, and a list of them
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+apply : {a b : Type} -> (a -> b) -> a -> b
+apply f x = f x
+
+apply (\(s : Sigma Nat (\k -> Int)) -> second s) (Sigma Z 5)
+%%%
+-- m_g1
+((\a x -> x) : (a : [0] Type) -> a -> a) Int 3
+%%%
+-- m_g2
+keep : (n : [] Int) -> (a : Type) -> a -> (a, Int)
+keep n = \a x -> (x, n)
+
+both : {b : Type} -> (y : [] b) -> (a : Type) -> a -> (a, b)
+both y = \a x -> (x, y)
+
+pairUp : (a b : Type) -> a -> b -> (b, a)
+pairUp = \a b x y -> (y, x)
+
+use2 : ((a : Type) -> a -> a) [] -> (Int, Bool)
+use2 [f] = (f Int 1, f Bool True)
+
+(keep 4 Bool True, both 2.5 Int 7, pairUp Int String 1 "s", use2 [\a x -> x], (pairUp Float) Int 0.5 2)
+%%%
+-- m_g3
+-- one inside another, one calling a recursive definition beside it, and one
+-- that uses what it is inside of
+outer : (k : [] Int) -> (a : Type) -> a -> (b : Type) -> b -> (a, (b, Int))
+outer k = \a x -> \b y -> (x, (y, k))
+
+times : (k : [] Int) -> (a : Type) -> (x : [] a) -> List a
+times k =
+  let go : {b : Type} -> (n : Int) -> (x : [] b) -> List b
+      go n x = if n <= 0 then Nil else if k == 0 then Nil else x :: go (n - 1) x
+   in \a x -> go 3 x
+
+(outer 9 Float 1.5 Bool False, times 1 Int 8, times 2 String "z")
+%%%
+-- m_g4
+effect Ask where
+  ask : () -> Int
+
+-- a closure that resumes
+run : (u : ()) -> (a : Type) -> a -> (a, Int)
+run u = handle ask () with
+  return n -> \(a : Type) (x : a) -> (x, n)
+  ask _ k -> \(a : Type) (x : a) -> k 5 a x
+
+effect Cell (s : Type) where
+  get : () -> s
+
+bump : (u : ()) -> Int ! Cell Int
+bump u = get () + 1
+
+held : (u : ()) -> (a : Type) -> a -> (a, Int)
+held u = handle bump () with
+  return n -> \(a : Type) (x : a) -> (x, n)
+  get _ k -> \(a : Type) (x : a) -> k 5 a x
+
+(run () Bool True, held () Float 0.5)
+%%%
+-- m_h
+data Nat = Z | S Nat
+use Nat.*
+
+heads : {b : Nat -> Type} -> (xs : List (b Z)) -> (d : b Z) -> b Z
+heads Nil d = d
+heads (x :: xs) d = x
+
+(heads {\k -> List Int} Nil (1 :: Nil), heads {\k -> Int} (1 :: Nil) 2)
+%%%
+-- m_i
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- a function of a family given one, generic in what the family is of
+onSecond : {a : Type} -> {b : a -> Type} -> {c : Type} -> (f : [0..1] ((x : a) -> b x -> c)) -> Sigma a b -> c
+onSecond f (Sigma x y) = f x y
+
+both : {c : Type} -> (x : [] c) -> (f : [] (c -> c -> c)) -> c
+both {c} x f = onSecond {Nat} {\k -> c} {c} (\k y -> f y x) (Sigma Z x)
+
+-- made in a function, and given all its arguments later
+make : {b : Nat -> Type} -> (f : [] ((n : Nat) -> b n)) -> (n : Nat) -> b n -> b n
+make f = \n y -> f n
+
+twice : {b : Nat -> Type} -> (f : [] ((n : [0] Nat) -> b n -> b n)) -> (y : b Z) -> b Z
+twice f y = f Z (f Z y)
+
+(both 3 (\x y -> x + y), both "a" (\x y -> x ++ y), both 0.5 (\x y -> x * y), make {\k -> Int} (\n -> 4) Z 5, make {\k -> String} (\n -> "m") Z "n", twice {\k -> Int} (\n x -> x * 3) 2, twice {\k -> Float} (\n x -> x + 0.5) 1.0)
+%%%
+-- m_p1
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+(pick True + 1, pick False)
+%%%
+-- m_p2
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+put : (b : Bool) -> Of b -> Int
+put True n = n + 1
+put False s = 0
+
+put True 5
+%%%
+-- m_p3
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+data T where
+  C : (b : Bool) -> Of b -> T
+use T.*
+
+get : T -> Int
+get (C True n) = n + 1
+get (C False s) = 0
+
+(get (C True 5), get (C False "s"))
+%%%
+-- m_s3
+effect Cell (s : Type) where
+  get : () -> s
+
+bump : (u : ()) -> Int ! Cell Int
+bump u = get () + 1
+
+held : (u : ()) -> (a : Type) -> a -> (a, Int)
+held u = handle bump () with
+  return n -> \(a : Type) (x : a) -> (x, n)
+  get _ k -> \(a : Type) (x : a) -> k 5 a x
+
+held () Float 0.5
+%%%
+-- m_u4
+effect Ask where
+  ask : () -> Int
+
+run : (u : ()) -> (a : Type) -> a -> (a, Int)
+run u = handle ask () with
+  return n -> \(a : Type) (x : a) -> (x, n)
+  ask _ k -> \(a : Type) (x : a) -> k 5 a x
+
+run () Float 0.5
+%%%
+-- s1
+data Nat = Z | S Nat
+use Nat.*
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+data T3 : (a : Type) -> (b : a -> Type) -> ((x : a) -> b x -> Type) -> Type where
+  MkT : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (x : a) -> (y : b x) -> c x y -> T3 a b c
+use T3.*
+data D : Nat -> Nat -> Type where
+  D1 : D n n
+  D3 : D n (S n)
+use D.*
+x1 : Sigma Nat (\k -> D k k)
+x1 = Sigma Z D1
+x2 : T3 Nat (\k -> Nat) (\k j -> D k j)
+x2 = MkT Z (S Z) D3
+
+(x1, x2)
+%%%
+-- s2
+data Nat = Z | S Nat
+use Nat.*
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+data T3 : (a : Type) -> (b : a -> Type) -> ((x : a) -> b x -> Type) -> Type where
+  MkT : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (x : a) -> (y : b x) -> c x y -> T3 a b c
+use T3.*
+data D : Nat -> Nat -> Type where
+  D1 : D n n
+  D3 : D n (S n)
+use D.*
+x1 : Sigma Nat (\k -> D k k)
+x1 = Sigma Z D1
+x2 : T3 Nat (\k -> Nat) (\k j -> D k j)
+x2 = MkT Z (S Z) D3
+
+(x2, x1)
+%%%
+-- s3
+data Nat = Z | S Nat
+use Nat.*
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+data T3 : (a : Type) -> (b : a -> Type) -> ((x : a) -> b x -> Type) -> Type where
+  MkT : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (x : a) -> (y : b x) -> c x y -> T3 a b c
+use T3.*
+data D : Nat -> Nat -> Type where
+  D1 : D n n
+  D3 : D n (S n)
+use D.*
+x1 : Sigma Nat (\k -> D k k)
+x1 = Sigma Z D1
+x2 : T3 Nat (\k -> Nat) (\k j -> D k j)
+x2 = MkT Z (S Z) D3
+
+x2
+%%%
+-- u1
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+mk : {c : Type} -> (y : c) -> Sigma Nat (\k -> c)
+mk y = Sigma Z y
+outer : {b : Nat -> Type} -> (x : b Z) -> b Z
+outer x = case mk x of Sigma k v -> v
+(outer {\k -> Int} 4 + 1, outer {\k -> Float} 2.5, outer {\k -> String} "a", outer {\k -> Bool} False)
+%%%
+-- u2
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+mk : {c : Type} -> (y : c) -> Sigma Nat (\k -> c)
+mk y = Sigma Z y
+outer : {b : Nat -> Type} -> (x : b Z) -> Sigma Nat (\k -> b Z)
+outer x = mk x
+(second (outer {\k -> Int} 4) + 1, second (outer {\k -> String} "a"))
+%%%
+-- u3
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+(second (Sigma Z (3 : Int8) : Sigma Nat (\k -> Int8)), second (Sigma Z (3 : UInt64) : Sigma Nat (\k -> UInt64)), second (Sigma Z (2.5 : Float32) : Sigma Nat (\k -> Float32)))
+%%%
+-- u4
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+(Sigma Z (3 : Int8) : Sigma Nat (\k -> Int8), Sigma Z (2.5 : Float32) : Sigma Nat (\k -> Float32))
+%%%
+-- u6
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- method-closure generic with desc any
+((\a x -> case (Sigma Z x : Sigma Nat (\k -> a)) of Sigma k v -> v) : (a : [0] Type) -> a -> a) Int 3 + 1
+%%%
+-- u7
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- recursion over list of Sigmas, generic
+seconds : {c : Type} -> List (Sigma Nat (\k -> c)) -> List c
+seconds Nil = Nil
+seconds (Sigma k v :: xs) = v :: seconds xs
+(seconds (Sigma Z 1 :: Sigma (S Z) 2 :: Nil), seconds (Sigma Z "a" :: Nil), seconds (Sigma Z 1.5 :: Nil))
+%%%
+-- u8
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+-- let-bound sigma projections, local def
+test : (n : Int) -> Int
+test n = let s : Sigma Nat (\k -> Int)
+             s = Sigma Z n
+             t = second s
+          in t + second s
+test 4
+%%%
+-- u9
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- mutual through Maybe
+fnd : {a : Type} -> {b : a -> Type} -> (s : Maybe (Sigma a b)) -> Maybe (Sigma a b)
+fnd (Just (Sigma x y)) = Just (Sigma x y)
+fnd Nothing = Nothing
+fnd (Just (Sigma Z 5) : Maybe (Sigma Nat (\k -> Int)))
+%%%
+-- x1
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+trait Cont (c : Type) where
+  Elem : Type
+  hd : c -> Elem
+instance Cont Int where
+  Elem = Float
+  hd n = 1.5
+instance Cont Bool where
+  Elem = Int
+  hd n = 7
+mk : {c : Type} -> {auto d : Cont c} -> (x : c) -> (y : Elem c) -> Sigma Nat (\k -> Elem c)
+mk x y = Sigma Z y
+(second (mk 3 2.5), second (mk True 4) + 1, second (Sigma Z (hd 3) : Sigma Nat (\k -> Float)))
+%%%
+-- x2
+trait Cont (c : Type) where
+  Elem : Type
+  hd : c -> Elem
+instance Cont Int where
+  Elem = Float
+  hd n = 1.5
+instance Cont Bool where
+  Elem = Int
+  hd n = 7
+h : {c : Type} -> {auto d : Cont c} -> (x : c) -> (y : [] Elem c) -> (a : Type) -> a -> (a, Elem c)
+h x y = \a z -> (z, y)
+(h 3 2.5 Int 3, h True 4 Float 2.5)
+%%%
+-- x3
+trait Cont (c : Type) where
+  Elem : Type
+  hd : c -> Elem
+instance Cont Int where
+  Elem = Float
+  hd n = 1.5
+instance Cont Bool where
+  Elem = Int
+  hd n = 7
+h : {c : Type} -> {auto d : Cont c} -> (x : [] c) -> (a : Type) -> a -> (a, Elem c)
+h x = \a z -> (z, hd x)
+(h 3 Int 3, h True Float 2.5)
+%%%
+-- x4
+trait Cont (c : Type) where
+  Elem : Type
+  hd : c -> Elem
+instance Cont Int where
+  Elem = Float
+  hd n = 1.5
+instance Cont Bool where
+  Elem = Int
+  hd n = 7
+h : {c : Type} -> {auto d : Cont c} -> (x : c) -> (y : [] Elem c) -> (a : Type) -> (u : [] a) -> (n : Int) -> List (a, Elem c)
+h x y = \a -> let go : (v : [] a) -> (n : Int) -> List (a, Elem c)
+                  go v n = if n <= 0 then Nil else (v, y) :: go v (n - 1)
+               in go
+(h 3 2.5 Int 3 2, h True 4 Float 2.5 1)
+%%%
+-- y1
+data Nat = Z | S Nat
+use Nat.*
+
+trait Sh (b : Nat -> Type) where
+  sh : (n : Nat) -> b n -> Int
+instance Sh (\k -> Int) where
+  sh n x = x + 1
+sh {\k -> Int} Z 4
+%%%
+-- y2
+trait Mon (f : Type -> Type) where
+  pure : Int -> f Int
+  run : f Int -> Int
+instance Mon (\a -> a) where
+  pure x = x
+  run x = x
+instance Mon Maybe where
+  pure x = Just x
+  run m = case m of
+    Just x -> x
+    Nothing -> 0
+(run {\a -> a} (pure {\a -> a} 4) + 1, run {Maybe} (pure {Maybe} 4) + 1)
+%%%
+-- z1
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- Of, more: reading a Sigma Bool Of with a case after, float and string branch fine
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+f : Sigma Bool Of -> String
+f (Sigma True n) = "n"
+f (Sigma False s) = s ++ "!"
+(f (Sigma False "a"), f (Sigma True 3))
+%%%
+-- z2
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+use2 : Sigma Bool Of -> Bool
+use2 (Sigma True n) = n == 3
+use2 (Sigma False s) = False
+use2 (Sigma True 3)
+%%%
+-- z3
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+use2 : Sigma Bool Of -> List Int
+use2 (Sigma True n) = n :: Nil
+use2 (Sigma False s) = Nil
+use2 (Sigma True 3)
+%%%
+-- z4
+data Nat = Z | S Nat
+use Nat.*
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+-- family ignoring arg fully generic show
+(Sigma Z 3 : Sigma Nat (\k -> Int)) :: Nil
+%%%
+-- g1
+data E : Type -> Type where
+  IntE : E Int
+  FloatE : E Float
+  StrE : E String
+use E.*
+
+zero : {a : Type} -> E a -> a
+zero IntE = 7
+zero FloatE = 2.5
+zero StrE = "s"
+
+dup : {a : Type} -> (x : [] a) -> (a, a)
+dup x = (x, x)
+
+(zero IntE, zero FloatE, zero StrE, dup (zero FloatE), dup (zero IntE))
+%%%
+-- g2
+data Nat = Z | S Nat
+use Nat.*
+
+NFun : Nat -> Type
+NFun Z = Int
+NFun (S n) = Int -> NFun n
+
+sum : (n : Nat) -> Int -> NFun n
+sum Z acc = acc
+sum (S n) acc = \x -> sum n (acc + x)
+
+(sum Z 5, sum (S Z) 5 6, sum (S (S Z)) 1 2 3)
+%%%
+-- g3
+data Ty = TInt | TStr
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val TStr = String
+
+column : (t : Ty) -> List (Val t)
+column TInt = 1 :: 2 :: 3 :: Nil
+column TStr = "a" :: "b" :: Nil
+
+total : List Int -> Int
+total Nil = 0
+total (x :: xs) = x + total xs
+
+(total (column TInt), column TStr, column TInt)
+%%%
+-- g4
+data Ty = TInt | TStr | TFun Ty Ty
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val TStr = String
+Val (TFun a b) = Val a -> Val b
+
+data Expr : Ty -> Type where
+  Num : Int -> Expr TInt
+  Text : String -> Expr TStr
+  Add : Expr TInt -> Expr TInt -> Expr TInt
+  Fun : {a b : Ty} -> (Val a -> Val b) -> Expr (TFun a b)
+  Ap : {a b : Ty} -> Expr (TFun a b) -> Expr a -> Expr b
+use Expr.*
+
+eval : {t : Ty} -> Expr t -> Val t
+eval (Num n) = n
+eval (Text s) = s
+eval (Add a b) = eval a + eval b
+eval (Fun f) = f
+eval (Ap f x) = (eval f) (eval x)
+
+(eval (Add (Num 1) (Num 2)), eval (Text "t"), eval (Ap (Fun {TInt} {TInt} (\n -> n + 1)) (Num 41)), eval (Ap (Fun {TStr} {TInt} (\n -> 1)) (Text "x")))
+%%%
+-- g5
+data Fmt = End | D Fmt | T String Fmt
+use Fmt.*
+Printf : Fmt -> Type
+Printf End = String
+Printf (D f) = Int -> Printf f
+Printf (T s f) = Printf f
+
+printf : (f : Fmt) -> String -> Printf f
+printf End acc = acc
+printf (D f) acc = \n -> printf f (acc ++ showInt n)
+printf (T s f) acc = printf f (acc ++ s)
+
+printf (T "x = " (D (T ", y = " (D End)))) "" 3 4
+%%%
+-- g6
+effect Emit where
+  collect : {a : Type} -> a -> List a
+
+go : Unit -> List Int ! Emit
+go u = collect 3
+
+handle go () with
+  return r -> r
+  collect x k -> k (x :: x :: Nil)
+%%%
+-- g6b
+effect Emit where
+  collect : {a : Type} -> a -> List a
+
+go : Unit -> List Int ! Emit
+go u = collect 140698833649664
+
+handle go () with
+  return r -> r
+  collect x k -> k (x :: x :: Nil)
+%%%
+-- g7
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick b = if b then 3 else "no"
+
+h : (b : Bool) -> Int
+h b = let x : Of b = pick b in 4
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+(h True, h False, get False "s")
+%%%
+-- g8
+effect Pick where
+  choose : {a : Type} -> List a -> a
+
+go : Unit -> Int ! Pick
+go u = choose (3 :: 4 :: Nil) + 1
+
+handle go () with
+  return r -> r
+  choose xs k -> case xs of
+    x :: ys -> k x
+    Nil -> 0
+%%%
+-- g8b
+effect Pick where
+  choose : {a : Type} -> List a -> a
+
+go : Unit -> Int ! Pick
+go u = choose (140698833649664 :: 140698833649680 :: Nil) + 1
+
+handle go () with
+  return r -> r
+  choose xs k -> case xs of
+    x :: ys -> k x
+    Nil -> 0
+%%%
+-- g9
+effect Both where
+  both : {a : Type} -> a -> a -> (a -> Int) -> a
+
+go : Unit -> Int ! Both
+go u = both 3 4 (\n -> n + 1) + 1
+
+handle go () with
+  return r -> r
+  both x y f k -> if f x < 5 then k y else k x
+%%%
+-- g9b
+effect Both where
+  both : {a : Type} -> a -> a -> (a -> Int) -> a
+
+go : Unit -> Int ! Both
+go u = both 140698833649664 140698833649680 (\n -> n + 1) + 1
+
+handle go () with
+  return r -> r
+  both x y f k -> if f x < 140698833649670 then k y else k x
+%%%
+-- ga
+effect Both where
+  both : {a : Type} -> a -> a -> (a -> Int) -> a
+
+go : Unit -> Int ! Both
+go u = both 3 4 (\n -> n + 1) + 1
+
+handle go () with
+  return r -> r
+  both x y f k -> k y
+%%%
+-- gab
+effect Both where
+  both : {a : Type} -> a -> a -> (a -> Int) -> a
+
+go : Unit -> Int ! Both
+go u = both 140698833649664 140698833649680 (\n -> n + 1) + 1
+
+handle go () with
+  return r -> r
+  both x y f k -> k y
+%%%
+-- h1
+data E : Type -> Type where
+  IntE : E Int
+  FloatE : E Float
+  StrE : E String
+use E.*
+
+zero : {a : Type} -> E a -> a
+zero e = case e of
+  IntE -> 7
+  FloatE -> 2.5
+  StrE -> "s"
+
+inl : {a : Type} -> (x : E a) -> (a, a)
+inl x =
+  let z : a
+      z = case x of
+            IntE -> 7
+            FloatE -> 2.5
+            StrE -> "s"
+  in (z, z)
+
+(zero IntE, zero FloatE, inl FloatE, inl StrE)
+%%%
+-- q1
+data Ty = TInt | TFloat | TStr
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val TFloat = Float
+Val TStr = String
+data Env : List Ty -> Type where
+  ENil : Env Nil
+  ECons : {t : Ty} -> {ts : List Ty} -> Val t -> Env ts -> Env (t :: ts)
+use Env.*
+head1 : {ts : List Ty} -> Env (TInt :: ts) -> Int
+head1 (ECons v e) = v
+headF : {ts : List Ty} -> Env (TFloat :: ts) -> Float
+headF (ECons v e) = v
+tail1 : {t : Ty} -> {ts : List Ty} -> Env (t :: ts) -> Env ts
+tail1 (ECons v e) = e
+e1 : Env (TInt :: TStr :: TFloat :: Nil)
+e1 = ECons {TInt} 3 (ECons {TStr} "s" (ECons {TFloat} 2.5 ENil))
+(head1 e1, headF (tail1 (tail1 e1)))
+%%%
+-- q10
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+data V : (Bool -> Type) -> Bool -> Type where
+  MkV : {f : Bool -> Type} -> {b : Bool} -> f b -> V f b
+use V.*
+un : V Of True -> Int
+un (MkV x) = x + 1
+gen : {f : Bool -> Type} -> {b : Bool} -> V f b -> f b
+gen (MkV x) = x
+(un (MkV {Of} 41), gen {Of} {True} (MkV {Of} 5) + 1, gen {\k -> Float} {True} (MkV 2.5))
+%%%
+-- q11
+data Nat = Z | S Nat
+use Nat.*
+
+F : Nat -> Type
+F Z = Int
+F (S n) = Int
+mk : (n : Nat) -> F n
+mk Z = 1
+mk (S n) = 2
+add : (n : Nat) -> F n -> F n -> F n
+add Z x y = x + y
+add (S n) x y = x * y
+let3 : (n : Nat) -> F n
+let3 n = let x = mk n in add n x x
+(let3 Z, let3 (S Z))
+%%%
+-- q12
+F : Bool -> Type
+F True = List Int
+F False = String
+mk : (b : Bool) -> F b
+mk True = 1 :: 2 :: Nil
+mk False = "s"
+size : (b : Bool) -> F b -> Int
+size True (x :: xs) = x
+size True Nil = 0
+size False s = 9
+both : (b : Bool) -> (F b, Int)
+both b = let x = mk b in (x, 4)
+snd2 : {a b : Type} -> (a, b) -> a
+snd2 (x, y) = x
+(size True (mk True), size False (mk False), snd2 (both True), snd2 (both False))
+%%%
+-- q13
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+k : (b : Bool) -> Of b -> Sigma Bool (\c -> Of b)
+k b x = Sigma False x
+u : Sigma Bool (\c -> Int) -> Int
+u (Sigma c n) = n
+u (k True 41)
+%%%
+-- refused: q14
+data Ty = TInt | TBool | TFun Ty Ty
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val TBool = Bool
+Val (TFun a b) = Val a -> Val b
+data Env : List Ty -> Type where
+  ENil : Env Nil
+  ECons : {t : Ty} -> {ts : List Ty} -> Val t -> Env ts -> Env (t :: ts)
+use Env.*
+data Elem : Ty -> List Ty -> Type where
+  Here : {t : Ty} -> {ts : List Ty} -> Elem t (t :: ts)
+  There : {t u : Ty} -> {ts : List Ty} -> Elem t ts -> Elem t (u :: ts)
+use Elem.*
+lookup : {t : Ty} -> {ts : List Ty} -> Elem t ts -> Env ts -> Val t
+lookup Here (ECons v e) = v
+lookup (There i) (ECons v e) = lookup i e
+(lookup {TInt} Here (ECons {TInt} 3 ENil))
+%%%
+-- q15
+trait Show (a : Type) where
+  show : a -> String
+instance Show Int where
+  show n = showInt n
+instance Show Bool where
+  show b = if b then "True" else "False"
+instance Show String where
+  show s = s
+instance Show Float where
+  show x = if x > 2.0 then "big" else "small"
+instance Show Char where
+  show c = showInt (charCode c)
+
+data Ty = TF | TB | TC | TI
+use Ty.*
+Val : Ty -> Type
+Val TF = Float
+Val TB = Bool
+Val TC = Char
+Val TI = Int
+data D where
+  MkD : (t : Ty) -> Val t -> D
+use D.*
+str : (t : Ty) -> Val t -> String
+str TF x = show x
+str TB x = show x
+str TC x = show x
+str TI x = show x
+d : D -> String
+d (MkD t x) = str t x
+(d (MkD TF 2.5), d (MkD TB True), d (MkD TC 'c'), d (MkD TI 140698833649664))
+%%%
+-- q16
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+f : (b : Bool) -> (Of b -> Int)
+f b = \(x : Of b) -> 4
+f True 3
+%%%
+-- q17
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+effect Cell (s : Type) where
+  cget : () -> s
+  cput : s -> ()
+work : (b : Bool) -> Int ! Cell (Of b)
+work b = get b (cget ())
+run : (b : Bool) -> (x : [] Of b) -> Int
+run b x = handle work b with
+  return r -> r
+  cget _ k -> k x
+  cput s k -> k ()
+(run True 41, run False "s")
+%%%
+-- q20
+Opt : Bool -> Type -> Type
+Opt True a = a
+Opt False a = Unit
+mk : (b : Bool) -> {a : Type} -> a -> Opt b a
+mk True x = x
+mk False x = ()
+un : (b : Bool) -> {a : Type} -> Opt b a -> (d : a) -> a
+un True x d = x
+un False x d = d
+(mk True 3 + 1, un True 2.5 1.5, un False () 1.5)
+%%%
+-- q21
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+(get True (pick True), get False (pick False))
+%%%
+-- q22
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+f : (b : Bool) -> Int
+f b = get b (pick b)
+(f True, f False)
+%%%
+-- q23
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+column : (b : Bool) -> List (Of b)
+column True = 1 :: 2 :: Nil
+column False = "a" :: Nil
+hd : (b : Bool) -> List (Of b) -> Of b -> Of b
+hd b Nil d = d
+hd b (x :: xs) d = x
+hd True (column True) 4
+%%%
+-- q24
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+column : (b : Bool) -> List (Of b)
+column True = 1 :: 2 :: Nil
+column False = "a" :: Nil
+f : (b : Bool) -> Int
+f b = len (column b)
+(f True, len (column True))
+%%%
+-- q25
+trait Cont (c : Type) where
+  Elem : Type
+  hd : c -> Elem
+  def1 : Elem
+instance Cont Int where
+  Elem = Float
+  hd n = 1.5
+  def1 = 0.5
+instance Cont String where
+  Elem = Int
+  hd n = 7
+  def1 = 8
+two : {c : Type} -> {auto d : Cont c} -> (x : c) -> (Elem c, Elem c)
+two x = (hd x, def1 {c})
+data AnyC : Type 1 where
+  MkA : (c : Type) -> {auto d : Cont c} -> c -> AnyC
+(two 3, two "s")
+%%%
+-- q26
+G : Type -> Bool -> Type
+G a True = a
+G a False = List a
+g : {a : Type} -> (b : Bool) -> (x : [] a) -> G a b
+g True x = x
+g False x = x :: x :: Nil
+h : {a : Type} -> (b : Bool) -> G a b -> (d : a) -> a
+h True x d = x
+h False (x :: xs) d = x
+h False Nil d = d
+(h True 3 4, h False (2.5 :: Nil) 1.5, g True 2.5, g False 3)
+%%%
+-- q2b
+data Obj : Type 1 where
+  MkObj : (s : Type) -> (x : [] s) -> (step : [] (s -> s)) -> (out : [] (s -> Int)) -> Obj
+use Obj.*
+run : (n : Int) -> Obj -> Int
+run n (MkObj s x step out) =
+  let go : (k : Int) -> (y : s) -> s
+      go k y = if k <= 0 then y else go (k - 1) (step y)
+  in out (go n x)
+adv : Obj -> Obj
+adv (MkObj s x step out) = MkObj s (step x) step out
+(run 3 (MkObj Int 10 (\n -> n * 2) (\n -> n)), run 2 (adv (MkObj Float 1.5 (\x -> x * 2.0) (\x -> if x > 11.0 then 1 else 0))))
+%%%
+-- q3b
+effect Tw where
+  twice : {a : Type} -> (x : a) -> (f : [] (a -> a)) -> a
+work : Unit -> (Int, Float) ! Tw
+work u = (twice 3 (\n -> n * 2), twice 1.5 (\x -> x + 1.0))
+handle work () with
+  return r -> r
+  twice x f k -> k (f (f x))
+%%%
+-- q4
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+same : {a : Type} -> a -> a
+same x = x
+through : (b : Bool) -> Of b -> Int
+through b x = get b (same {Of b} x)
+(through True 41, through False "s")
+%%%
+-- q4b
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+konst : {a c : Type} -> a -> (y : [0..1] c) -> a
+konst x y = x
+through : (b : Bool) -> Of b -> Int
+through b x = get b (konst x 2.5)
+(through True 41, through False "s")
+%%%
+-- q5
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+f : (b : Bool) -> Int
+f b = let x : Of b
+          x = if b then 3 else "s"
+      in get b x
+(f True, f False)
+%%%
+-- q5b
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+f : (b : Bool) -> Int
+f b = get b (if b then 3 else "s")
+(f True, f False)
+%%%
+-- q6
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+data T where
+  C : (b : Bool) -> Of b -> T
+use T.*
+un : T -> Int
+un (C b x) = get b x
+map1 : (f : [] (Int -> T)) -> List Int -> List T
+map1 f Nil = Nil
+map1 f (x :: xs) = f x :: map1 f xs
+sum1 : List T -> Int
+sum1 Nil = 0
+sum1 (t :: ts) = un t + sum1 ts
+ap : (f : Int -> Int) -> Int
+ap f = f 41
+(sum1 (map1 (C True) (1 :: 2 :: 3 :: Nil)), ap (get True), un (C False "s"))
+%%%
+-- q7
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+
+s1 : Sigma Bool Of
+s1 = Sigma True 41
+(second {Bool} {Of} (Sigma True 41) + 1, second {Bool} {Of} (Sigma False "s"), first {Bool} {Of} s1)
+%%%
+-- refused: q7b
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+onSecond : {a : Type} -> {b : a -> Type} -> {c : Type} -> (f : [0..1] ((x : a) -> b x -> c)) -> Sigma a b -> c
+onSecond f (Sigma x y) = f x y
+onSecond {Bool} {Of} (\b x -> 1) (Sigma True 41)
+%%%
+-- q8
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+f : (b : Bool) -> (x : [] Of b) -> (n : Int) -> Int
+f b x n =
+  let go : (k : Int) -> Int
+      go k = if k <= 0 then 0 else get b x + go (k - 1)
+  in go n
+g : (b : Bool) -> (x : [] Of b) -> Int -> Int
+g b x = \n -> get b x + n
+(f True 41 3, f False "s" 2, g True 1 10)
+%%%
+-- q9
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+
+un : Sigma Bool Of -> Int
+un (Sigma b x) = get b x
+total : List (Sigma Bool Of) -> Int
+total Nil = 0
+total (s :: ss) = un s + total ss
+total (Sigma True 3 :: Sigma False "x" :: Sigma True 5 :: Nil)
+%%%
+-- r4
+F : Bool -> Type
+F True = List Int
+F False = String
+data IsT : Bool -> Type where
+  Y : IsT True
+  N : IsT False
+use IsT.*
+size : {b : Bool} -> IsT b -> F b -> Int
+size Y (x :: xs) = x
+size Y Nil = 0
+size N s = 9
+(size Y (4 :: Nil), size N "s")
+%%%
+-- r5
+F : Bool -> Type
+F True = Int
+F False = String
+data IsT : Bool -> Type where
+  Y : IsT True
+  N : IsT False
+use IsT.*
+size : {b : Bool} -> IsT b -> F b -> Int
+size Y x = x + 1
+size N s = 9
+(size Y 4, size N "s")
+%%%
+-- v1
+Opt : Bool -> Type -> Type
+Opt True a = a
+Opt False a = Unit
+
+mk : (b : Bool) -> {a : Type} -> a -> Opt b a
+mk True x = x
+mk False x = ()
+twice : (b : Bool) -> {a : Type} -> (x : [] a) -> (Opt b a, Opt b a)
+twice b x = let y = mk b x in (y, y)
+(twice True 2.5, twice True "s", twice False 1)
+%%%
+-- v2
+data Nat = Z | S Nat
+use Nat.*
+
+F : Nat -> Type -> Type
+F Z a = a
+F (S Z) a = Float
+F (S (S n)) a = F n a
+mk : (n : Nat) -> {a : Type} -> a -> F n a
+mk Z x = x
+mk (S Z) x = 2.5
+mk (S (S n)) x = mk n x
+two : (n : Nat) -> {a : Type} -> (x : [] a) -> List (F n a)
+two n x = let y = mk n x in let z = mk n x in y :: z :: Nil
+(two (S (S Z)) True, two (S (S (S Z))) 1, two Z 7)
+%%%
+-- v3
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+f : (b : Bool) -> Int -> Int
+f b = \n -> let x = pick b in get b x + n
+g : Int -> (b : Bool) -> Int
+g = \n -> \b -> let x = pick b in get b x + n
+(f True 1, f False 1, g 10 True, g 10 False)
+%%%
+-- v4
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+fs : {a b : Type} -> (a, b) -> b
+fs (x, y) = y
+f : (b : Bool) -> (Int, Of b)
+f b = (1, pick b)
+h : (b : Bool) -> Of b
+h b = fs (f b)
+(fs (f True) + 1, h False, h True, f True)
+%%%
+-- v5
+F : Int -> Type
+F n = if n < 2 then Int else String
+mk : (n : Int) -> List (F n)
+mk n = Nil
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+len (mk 1)
+%%%
+-- v6
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+data Box2 : Type -> Type where
+  B2 : a -> Int -> Box2 a
+use Box2.*
+bx : (b : Bool) -> Box2 (Of b)
+bx b = B2 (pick b) 5
+ub : (b : Bool) -> Box2 (Of b) -> Int
+ub b (B2 x n) = get b x + n
+many : List Bool -> Int
+many Nil = 0
+many (b :: bs) = (let y = bx b in ub b y + ub b (bx b)) + many bs
+many (True :: False :: True :: Nil)
+%%%
+-- v7
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+effect Ask where
+  ask : () -> Bool
+go : () -> Int ! Ask
+go u = let b = ask () in let x = pick b in get b x + get b x
+handle go () with
+  return r -> r
+  ask _ k -> k True
+%%%
+-- v8
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+run : (b : Bool) -> Int
+run b = let z : (Int, Of b)
+            z = (if b then 10 else 20, pick b)
+        in case z of (n, x) -> n + get b x
+map1 : {a c : Type} -> (f : [] (a -> c)) -> List a -> List c
+map1 f Nil = Nil
+map1 f (x :: xs) = f x :: map1 f xs
+(run True, run False, map1 run (True :: False :: Nil))
+%%%
+-- v9
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+sum1 : (b : Bool) -> List (Of b) -> Int
+sum1 b Nil = 0
+sum1 b (x :: xs) = get b x + sum1 b xs
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+dbl : (b : Bool) -> (xs : [] List (Of b)) -> List (Of b)
+dbl b xs = app xs xs
+(sum1 True (dbl True (1 :: 2 :: Nil)), sum1 False (dbl False ("a" :: Nil)), dbl True (140698833649664 :: Nil))
+%%%
+-- va
+data Ty = TInt | TStr | TPair Ty Ty | TList Ty
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val TStr = String
+Val (TPair a b) = (Val a, Val b)
+Val (TList a) = List (Val a)
+eq : (t : Ty) -> (x : [] Val t) -> (y : [] Val t) -> Bool
+eq TInt x y = x == y
+eq TStr x y = x == y
+eq (TPair a b) (x, y) (z, w) = if eq a x z then eq b y w else False
+eq (TList a) Nil Nil = True
+eq (TList a) (x :: xs) (y :: ys) = if eq a x y then eq (TList a) xs ys else False
+eq (TList a) xs ys = False
+def1 : (t : Ty) -> Val t
+def1 TInt = 140698833649664
+def1 TStr = "d"
+def1 (TPair a b) = (def1 a, def1 b)
+def1 (TList a) = def1 a :: def1 a :: Nil
+t1 : Ty
+t1 = TList (TPair TInt (TPair TStr TInt))
+(eq t1 (def1 t1) (def1 t1), eq TInt (def1 TInt) 3, def1 (TList TInt))
+%%%
+-- vb
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+f : {b : Bool} -> (u : Unit) -> (x : Of b) -> Of b
+f u x = x
+1
+%%%
+-- vc
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+data Ex where
+  Ex1 : (b : Bool) -> List (Of b) -> Ex
+use Ex.*
+h1 : (b : Bool) -> List (Of b) -> Of b -> Of b
+h1 b Nil d = d
+h1 b (x :: xs) d = x
+f : Ex -> Int
+f (Ex1 True xs) = h1 True xs 0
+f (Ex1 False xs) = 9
+g : Ex -> Ex
+g (Ex1 b xs) = Ex1 b (h1 b xs (pick b) :: pick b :: xs)
+(f (g (Ex1 True (4 :: Nil))), f (g (Ex1 False Nil)), f (g (Ex1 True Nil)))
+%%%
+-- vd
+data Nat = Z | S Nat
+use Nat.*
+
+Vect : Nat -> Type -> Type
+Vect Z a = Unit
+Vect (S n) a = (a, Vect n a)
+Mat : Nat -> Nat -> Type
+Mat n m = Vect n (Vect m Int)
+sumV : (n : Nat) -> Vect n Int -> Int
+sumV Z u = 0
+sumV (S n) (x, xs) = x + sumV n xs
+sumM : (n : Nat) -> (m : Nat) -> Mat n m -> Int
+sumM Z m u = 0
+sumM (S n) m (r, rs) = sumV m r + sumM n m rs
+sumM (S (S Z)) (S (S Z)) ((1, (2, ())), ((3, (4, ())), ()))
+%%%
+-- ve
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+effect Ask where
+  ask : Int -> Bool
+go : Int -> Int ! Ask
+go n = let b = ask n in let x = pick b in get b x + get b x
+handle go 2 with
+  return r -> r
+  ask m k -> 100 + k True
+%%%
+-- refused: vf
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+inst : {f : Bool -> Type} -> (b : Bool) -> (x : [] f b) -> (g : [] (f b -> Int)) -> Int
+inst b x g = let y = x in g y + g x
+go : (b : Bool) -> Int
+go b = inst {Of} b (pick b) (\x -> get b x)
+(go True, go False)
+%%%
+-- w2
+data Nat = Z | S Nat
+use Nat.*
+
+cell : {b : Nat -> Type} -> (x : [] b Z) -> (y : [] b Z) -> (b Z, b Z) ! Mut
+cell {b} x y = let r = newRef x in let a = getRef r in let u = setRef r y in (a, getRef r)
+(cell {\k -> Float} 1.5 2.5, cell {\k -> String} "a" "b", cell {\k -> Int} 7 140698833649664)
+%%%
+-- w3
+arr : {f : Type -> Type} -> {a : Type} -> (x : [] f a) -> (d : [] f a) -> (Int, f a)
+arr x d = let xs = #[x; d; x] in (arrayLen xs, arrayGetOr d xs 1)
+(arr {\a -> a} {Int} 3 140698833649664, arr {Maybe} {Int} (Just 1) Nothing, arr {\a -> Float} {Int} 1.5 2.5)
+%%%
+-- w5
+data Fix2 : (Type -> Type) -> Type -> Type where
+  MkF : {f : Type -> Type} -> {a : Type} -> (n : Int) -> f a -> f (f a) -> Fix2 f a
+use Fix2.*
+lft : {f : Type -> Type} -> {a : Type} -> Fix2 f a -> f a
+lft (MkF n x y) = x
+rgt : {f : Type -> Type} -> {a : Type} -> Fix2 f a -> f (f a)
+rgt (MkF n x y) = y
+(lft (MkF {\a -> a} {Int} 1 2 3), rgt (MkF {Maybe} {Int} 1 (Just 2) (Just (Just 3))), rgt (MkF {\a -> a} {Float} 1 2.5 3.5))
+%%%
+-- w8
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+r : (b : Bool) -> (x : [] Of b) -> Int ! Mut
+r b x = let c = newRef x in get b (getRef c)
+r True 41
+%%%
+-- w9
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pr : (b : Bool) -> (x : [] Of b) -> Int
+pr b x = case b of
+  True -> x + 1
+  False -> 7
+(pr True 41, pr False "s")
+%%%
+-- wa
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+conv : (b : Bool) -> (x : [] Of b) -> (Int, Int)
+conv True x = (x, let y = x in y * 2)
+conv False s = (0, 1)
+idd : (b : Bool) -> Of b -> Of b
+idd True x = x
+idd False x = x
+(conv True 21, idd True 4 + 1, idd False "s")
+%%%
+-- wb
+data Nat = Z | S Nat
+use Nat.*
+
+Vect : Nat -> Type -> Type
+Vect Z a = Unit
+Vect (S n) a = (a, Vect n a)
+sumV : (n : Nat) -> Vect n Int -> Int
+sumV Z u = 0
+sumV (S n) (x, xs) = x + sumV n xs
+rep : {a : Type} -> (n : Nat) -> (x : [] a) -> Vect n a
+rep Z x = ()
+rep (S n) x = (x, rep n x)
+(sumV (S (S Z)) (3, (4, ())), sumV (S (S (S Z))) (rep (S (S (S Z))) 5))
+%%%
+-- wc
+data Nat = Z | S Nat
+use Nat.*
+
+Vect : Nat -> Type -> Type
+Vect Z a = Unit
+Vect (S n) a = (a, Vect n a)
+hd : {n : Nat} -> {a : Type} -> Vect (S n) a -> a
+hd (x, xs) = x
+(hd {S Z} {Float} (2.5, (1.5, ())), hd {Z} {Int} (140698833649664, ()))
+%%%
+-- wd
+data Ty = TInt | TPair Ty Ty | TList Ty
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val (TPair a b) = (Val a, Val b)
+Val (TList a) = List (Val a)
+size : (t : Ty) -> Val t -> Int
+size TInt n = n
+size (TPair a b) (x, y) = size a x + size b y
+size (TList a) Nil = 0
+size (TList a) (x :: xs) = size a x + size (TList a) xs
+(size (TPair TInt (TList TInt)) (3, 4 :: 5 :: Nil))
+%%%
+-- wf
+effect Gen where
+  pick2 : {a : Type} -> a -> a -> a
+amb : {a : Type} -> (x : [] a) -> (y : [] a) -> (a, a) ! Gen
+amb x y = (pick2 x y, pick2 y x)
+handle (amb 3 4, amb 1.5 2.5) with
+  return r -> r
+  pick2 x y k -> k y
+%%%
+-- wg
+effect Gen where
+  pick2 : {a : Type} -> a -> a -> a
+f : (Int -> Int -> Int) -> Int
+f g = g 3 4
+go : () -> Int ! Gen
+go u = let h : Int -> Int ! Gen
+           h = pick2 3
+       in h 4
+handle go () with
+  return r -> r
+  pick2 x y k -> k y
+%%%
+-- wh
+data Nat = Z | S Nat
+use Nat.*
+
+Vect : Nat -> Type -> Type
+Vect Z a = Unit
+Vect (S n) a = (a, Vect n a)
+dup : (n : Nat) -> {a : Type} -> (v : [] Vect n a) -> (Vect n a, Vect n a)
+dup n v = let w = v in (w, v)
+drop : (n : Nat) -> {a : Type} -> (v : [] Vect n a) -> Int
+drop n v = 3
+fs : {a b : Type} -> (a, b) -> a
+fs (x, y) = x
+tl : {n : Nat} -> {a : Type} -> Vect (S n) a -> Vect n a
+tl (x, xs) = xs
+(drop Z {Int} (), drop (S Z) {Int} (140698833649664, ()), fs (dup (S Z) {Int} (5, ())), dup Z {Int} (), tl {Z} {Int} (7, ()), tl {S Z} {Int} (7, (8, ())))
+%%%
+-- x1
+f : {a : Type} -> (n : Int) -> (x : a) -> a
+f n x = x
+
+g : (h : Int -> Int) -> Int
+g h = h 41
+
+(g (f 1), (f 2) "s")
+%%%
+-- x2
+two : (a : Type) -> (x : a) -> (b : Type) -> (y : b) -> a
+two a x b y = x
+
+app : (k : (b : Type) -> b -> Int) -> Int
+app k = k String "s" + k Int 1
+
+app (two Int 20)
+%%%
+-- x3
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pair : {a b : Type} -> (x : a) -> (y : b) -> (a, b)
+pair x y = (x, y)
+
+mk : {f : Bool -> Type} -> (b : Bool) -> (x : f b) -> (n : Int) -> f b
+mk b x n = x
+
+ap : {a : Type} -> (f : Int -> a) -> a
+ap f = f (140698833649664 + 1)
+
+sel : (n : Int) -> (a : Type) -> (x : a) -> (y : [0..1] a) -> a
+sel n a x y = x
+
+use2 : (k : [] ((a : Type) -> a -> a -> a)) -> (Int, (Float, String))
+use2 k = (k Int 140698833649664 2, (k Float 2.5 1.5, k String "a" "b"))
+
+(ap (pair 2.5), ap (mk {Of} True 41) + 1, ap (mk {Of} False "s"), use2 (sel (1 + 2)))
+%%%
+-- y1
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+effect Ask where
+  ask : Bool -> Int
+go : () -> Int ! Ask
+go u = ask True + ask False
+handle go () with
+  return r -> r
+  ask b k -> let x = pick b in k (get b x + 10) + get b x
+%%%
+-- y2
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+arrs : (b : Bool) -> Int
+arrs b = let xs = #[pick b; pick b] in get b (arrayGetOr (pick b) xs 1) + arrayLen xs
+refs : (b : Bool) -> Int ! Mut
+refs b = let r = newRef (pick b) in let u = setRef r (pick b) in get b (getRef r)
+(arrs True, arrs False, refs True, refs False)
+%%%
+-- y3
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+go : List Bool -> Int -> Int
+go Nil acc = acc
+go (b :: bs) acc =
+  let x = pick b
+      f : Int -> Int
+      f n = get b x + n
+      loop : (n : Int) -> Int
+      loop n = if n <= 0 then get b x else loop (n - 1)
+  in go bs (f (loop 2) + acc)
+go (True :: False :: True :: Nil) 0
+%%%
+-- y4
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+st : (b : Bool) -> (x : [] Of b) -> (f : [] (Of b -> Of b)) -> Of b
+st b x f = f (f x)
+inc : (b : Bool) -> Of b -> Of b
+inc True n = n + 1
+inc False s = s ++ "!"
+(st True 3 (inc True), st False "a" (inc False), st True 3 (\n -> n * 2))
+%%%
+-- y5
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+tr : (b : Bool) -> Maybe (Of b) -> Of b
+tr b (Just x) = x
+tr b Nothing = pick b
+ch : (b : Bool) -> (Of b, Maybe (Of b))
+ch b = let m = Just (pick b) in (tr b m, m)
+(ch True, ch False, tr True Nothing)
+%%%
+-- y6
+data Nat = Z | S Nat
+use Nat.*
+
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Z a
+  Cons : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (S n) a
+Row : Bool -> Type
+Row True = Float
+Row False = Int
+rows : (b : Bool) -> Vec (S (S Z)) (Row b)
+rows True = Vec.Cons 1.5 (Vec.Cons 2.5 Vec.Nil)
+rows False = Vec.Cons 1 (Vec.Cons 140698833649664 Vec.Nil)
+second : {n : Nat} -> {a : Type} -> Vec (S (S n)) a -> a
+second (Vec.Cons x (Vec.Cons y r)) = y
+pk : (b : Bool) -> (Row b, Row b)
+pk b = let v = rows b in let y = second v in (y, second (rows b))
+(pk True, pk False)
+%%%
+-- y7
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+type1 : (b : Bool) -> (c : Bool) -> (Of b, Of c)
+type1 b c = let x = pick b in let y = pick c in (x, y)
+use3 : (b : Bool) -> Int
+use3 b = case type1 b True of
+  (x, y) -> get b x + y
+(use3 True, use3 False, type1 False True)
+%%%
+-- y8
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+w1 : (b : Bool) -> Int
+w1 b = case b of
+  True -> let x : Of b
+              x = 41
+          in get b x
+  False -> 3
+(w1 True, w1 False)

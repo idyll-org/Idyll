@@ -24,7 +24,7 @@ does, how it is checked, and why it is built the way it is.
 | Dependency order | `Scc.mw` (a `pass!` from `Hir` to `Hir`) | done |
 | Types | `Elab.mw` (a `pass!` from `Hir` to `Elaborated`, a `lang!`), `Check.mw`, `Auto.mw`, `Matching.mw`, `Termination.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`, `Positivity.mw`, `Ctx.mw`, `Usage.mw`, and the machinery under them | done: agrees on every program that gets this far (431, Std's users among them), and on the whole Std package (475 declarations) |
 | The CEK machine | `Cek.mw`, `World.mw` | done: the same answer, in the same number of steps, as `idyll-eval` on every program that runs (211) |
-| Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers (212) |
+| Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers, and the same reason on one that does not |
 | The formatter | `Syntax.mw` (a `format!`), `Format.mw` | done: `Idyll fmt`; every program comes out as the same program, and formatting it again changes nothing |
 | The language server | `Session.mw` (a `database!`), `Server.mw` (an `lsp!`) | begun: `Idyll lsp` publishes what is wrong with each open file where it is, says a term's type on hover, goes to definitions across files, colours a file and sets it out; one check an edit answers its requests, and Std is kept between runs |
 | The REPL | `Prompt.mw` (a `repl!`), over the same session | begun: `Idyll repl` keeps the declarations entered, runs expressions on Glade (the CEK machine where Meadow cannot be run), and says each answer and type as the Rust REPL does; it finds by type, searches for proofs, and fills goals in tactic mode |
@@ -1109,18 +1109,39 @@ package has no type of its own for: the representations (`Rep`: `i64`,
 `u8`, `bool`, `char`, `unit`, `str`, `ptr`, ...) and symbols. Each
 declaration is a row of Cut's language from when it is made.
 
-An operation's slot of a type its effect or itself is generic in is
-declared `any`, and Cut's `any` holds a box (`docs/CUT.md`, open question
-2): what goes there travels in `#Box`, a data type of one field of any
-representation, declared when used. It is put in at the `perform` and
-taken out where a clause binds it; and what the operation gives back is
-put in where a clause resumes (`resume`, or `apply` for a resumption
-applied to more) and taken out at the `perform`'s continuation
-(`opBoxes`, `boxing`, `unboxing`).
+What tells a representation is a descriptor, whatever the type is told by.
+A type family, `b : a -> Type`, is a parameter as a type is: `b x` is held
+as its descriptor says, for every `x` (`TRep.Var`). One that takes types,
+`f : Type -> Type`, is passed as two things (`PFamily`): the descriptor of
+what it makes, or the place of the type it is given that what it makes is
+as; and `f a` (`TRep.Of`) has a descriptor worked out from those. A type
+that computes and is stuck, `Of b` (`TRep.Stuck`), has one too: the family
+is also a `def` from what it looks at to a descriptor, `Of."#rep"`
+(`familyDef`, `described`: its definition lowered as a term is, each type at
+the end of it written as its descriptor). Where a body needs such a
+descriptor the `def` works it out first and calls another, `f."#of"`, which
+has it as a parameter (`keyed`, `finished`), since only a `def`'s signature
+binds a representation variable. And where what tells it is bound only
+inside the body, the part of the body that needs it is made a `def`
+(`far`, `opened`), as what is under a constructor that holds a type is, an
+operation's clause that is told one, and a closure that takes one
+(`genericClosure`).
 
-A method (a closure's `apply`, a handler clause) binds no representation
-variable of its own, as `docs/CUT.md` has it, so a closure taking a type
-parameter boxes that type's values (`any`) and passes `desc(any)` on.
+A type that computes from something erased is told by nothing. A value of
+one is as it is where it was made, and can be given back, or straight to a
+function; keeping it is refused, with a message that says so (`refuse`). A
+parameter of such a type, though, and whatever Cut declares `any` (an
+operation's slot of a type its effect is generic in, a field whose type a
+field before it is), holds one form: a pointer or a string as it is, and a
+word in `#Box`, a data type of one field of any representation, declared
+when used (`toAny`, `fromAny`; for what is at a representation variable its
+descriptor is looked at as the program runs). Where an argument is wanted so
+it is given so (`gathered`), and a variable that holds its value so is marked
+(`SVar x True`) and taken out where what the type computes to is known: in
+the alternative where `b` is `True` (`Scope.matched`). A function generic in
+a family that computes is told that what is of it is `any`, which is right
+where it takes or gives one as it is, and is refused where it is inside
+something else (`Ty.walk`).
 
 `idyll-eval/tests/front.rs` also runs front/'s Cut of every program with
 `meadow cut`, on Glade and on Silo, and holds it to the reference
@@ -1528,8 +1549,11 @@ the elaborator and this checker share the kernel but not their rules, so
 a declaration the elaborator lets through wrongly is one the other is
 unlikely to accept for the same wrong reason.
 
-Strata also has an ascription, `Runtime (Note.Has t) e`. Idyll writes
-none, and `Lower` runs one as the term it ascribes.
+Strata also has an ascription, `Runtime (Note.Has t) e`. Matching writes one
+on a `case` whose alternatives are not all of one type (`Matching.caseAt`):
+`case b of { True => 3; False => "no" }` is an `Of b`, which neither
+alternative says and the lowering asks. `Lower` runs one as the term it
+ascribes.
 
 A change to the kernel is made in Strata, and keeps these differential
 tests passing (or comes with the change here that does), so that the Rust
