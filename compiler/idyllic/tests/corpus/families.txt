@@ -5151,3 +5151,48 @@ mk p =
   in y
 
 (mk Y 3, mk N)
+%%%
+-- evaluator-told-what-it-applies
+data Ty = TInt | TFloat | TFun Ty Ty
+use Ty.*
+Val : Ty -> Type
+Val TInt = Int
+Val TFloat = Float
+Val (TFun a b) = Val a -> Val b
+data Expr : Ty -> Type where
+  Ki : Int -> Expr TInt
+  Kf : Float -> Expr TFloat
+  Fun : {a b : Ty} -> (Val a -> Val b) -> Expr (TFun a b)
+  Ap : {b : Ty} -> (a : Ty) -> Expr (TFun a b) -> Expr a -> Expr b
+use Expr.*
+eval : {t : Ty} -> Expr t -> Val t
+eval (Ki n) = n
+eval (Kf n) = n
+eval (Fun f) = f
+eval (Ap a f x) = (eval f) (eval x)
+chain : Int -> Expr TFloat
+chain n = if n <= 0 then Kf 0.5 else Ap TFloat (Fun {TFloat} {TFloat} (\x -> x + 1.0)) (chain (n - 1))
+chaini : Int -> Expr TInt
+chaini n = if n <= 0 then Ki 41 else Ap TInt (Fun {TInt} {TInt} (\x -> x + 8)) (chaini (n - 1))
+
+(eval (chain 1000), eval (chaini 1000), eval (Ap TInt (Ap TFloat (Fun {TFloat} {TFun TInt TFloat} (\x n -> if n > 3 then x else 0.0)) (chain 10)) (chaini 10)))
+%%%
+-- known-by-a-proof
+data Nat = Z | S Nat
+use Nat.*
+Of : (b : Bool) -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+two : (b : Bool) -> Eq b True -> (x : [] Of b) -> (Int, Int)
+two b Eq.Refl x = (x, x)
+
+two True Eq.Refl 140698833649664

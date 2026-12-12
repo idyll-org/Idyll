@@ -1806,7 +1806,22 @@ impl Typer {
     }
 
     /// The same, for a scrutinee of type `scrut_ty`.
+    ///
+    /// An erased argument that this does not tell, as `Ap : {a b : Ty} ->
+    /// Expr (TFun a b) -> Expr a -> Expr b`'s `a` is not told by an `Expr b`,
+    /// is a variable like the fields.
     fn alt_ctx_of(&mut self, ctx: &Ctx, scrut_ty: Option<Rc<Value>>, alt: &CaseAlt) -> Ctx {
+        let inner = self.alt_ctx_with(ctx, scrut_ty.clone(), alt, &[]);
+        let Head::Con(u) = alt.head else { return inner };
+        let given = ctx.lvl..inner.lvl.min(ctx.lvl + self.ctor_params(u));
+        let untold = |l: &Lvl| inner.env.get(inner.lvl - l - 1).is_some_and(|v| matches!(&*self.chk.force(v), Value::Flex(..)));
+        let own: Vec<usize> = given.filter(untold).map(|l| l - ctx.lvl).collect();
+        if own.is_empty() { inner } else { self.alt_ctx_with(ctx, scrut_ty, alt, &own) }
+    }
+
+    /// The same, where each of the constructor's arguments at the places `own`
+    /// is a variable.
+    fn alt_ctx_with(&mut self, ctx: &Ctx, scrut_ty: Option<Rc<Value>>, alt: &CaseAlt, own: &[usize]) -> Ctx {
         let Head::Con(u) = alt.head else { return ctx.clone() };
         let unknown = |ctx: &Ctx| alt.vars.iter().fold(ctx.clone(), |c, x| c.bind(None, x, Rc::new(Value::Error)));
         let (Some(mut ty), Some(scrut_ty)) = (self.chk.constants.get(&u).cloned(), scrut_ty) else {
@@ -1816,7 +1831,7 @@ impl Typer {
         let mut inner = ctx.clone();
         for (i, x) in alt.vars.iter().enumerate() {
             let Value::Pi { dom, cod, .. } = &*self.chk.force(ty.clone()) else { return unknown(ctx) };
-            if i < params {
+            if i < params && !own.contains(&i) {
                 // an erased argument: whatever makes the constructor's type
                 // the scrutinee's, which unification works out below
                 let m = self.chk.fresh_meta(&inner, NodeId(0), "a constructor's argument");

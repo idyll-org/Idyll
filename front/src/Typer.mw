@@ -1546,15 +1546,30 @@ fun fieldsFrom (tc : Checker s) (s : Ctx) (params : Int) (all : Int) (i : Int) (
         fieldsFrom tc s params all (i + 1) (apply tc cod v) (if i >= params then V.pushBack fields dom else fields)
     | _ -> None
 
--- The context inside an alternative, for a scrutinee of type `scrutTy0`.
-fun altCtxOf (tc : Checker s) (ctx : Ctx) (scrutTy0 : Maybe Value) (alt : CaseAlt) : Ctx ! { St s | e } =
+-- The context inside an alternative, for a scrutinee of type `scrutTy0`. An
+-- erased argument that this does not tell, as `Ap : {a b : Ty} -> Expr (TFun a
+-- b) -> Expr a -> Expr b`'s `a` is not told by an `Expr b`, is a variable like
+-- the fields.
+fun altCtxOf (tc : Checker s) (ctx : Ctx) (scrutTy : Maybe Value) (alt : CaseAlt) : Ctx ! { St s | e } =
+  let inner = altCtxWith tc ctx scrutTy alt [] in
+  match alt with
+  | CaseAlt.CaseAlt (Head.Con u) _ _ _ ->
+      let given = V.filter (\i -> ctx.lvl + i < inner.lvl) (V.range 0 (ctorParams tc u)) in
+      let untold = \i -> match M.map (\v -> force tc v) (Va.envGet inner.env (inner.lvl - ctx.lvl - i - 1)) with | Just (Value.Flex _ _) -> True | _ -> False in
+      let own = V.filter untold given in
+      if V.isEmpty own then inner else altCtxWith tc ctx scrutTy alt own
+  | _ -> inner
+
+-- The same, where each of the constructor's arguments at the places `own` is a
+-- variable.
+fun altCtxWith (tc : Checker s) (ctx : Ctx) (scrutTy0 : Maybe Value) (alt : CaseAlt) (own : [Int]) : Ctx ! { St s | e } =
   match alt with
   | CaseAlt.CaseAlt (Head.Con u) _ vars _ ->
       let unknown = \c -> V.foldl (\acc x -> X.bind acc None x Value.Error) c vars in
       (match (Hm.lookup u (getRef tc.constants), scrutTy0) with
        | (Just ty0, Just scrutTy) ->
            let params = ctorParams tc u in
-           (match altVars tc params 0 vars ctx ty0 with
+           (match altVars tc params own 0 vars ctx ty0 with
             | None -> unknown ctx
             | Just (inner, ty) ->
                 let result = force tc (fst (splitComp tc ty)) in
@@ -1576,20 +1591,20 @@ fun altCtxOf (tc : Checker s) (ctx : Ctx) (scrutTy0 : Maybe Value) (alt : CaseAl
        | _ -> unknown ctx)
   | _ -> ctx
 
-fun altVars (tc : Checker s) (params : Int) (i : Int) (vars : [String]) (inner : Ctx) (ty : Value) : Maybe (Ctx, Value) ! { St s | e } =
+fun altVars (tc : Checker s) (params : Int) (own : [Int]) (i : Int) (vars : [String]) (inner : Ctx) (ty : Value) : Maybe (Ctx, Value) ! { St s | e } =
   match V.get vars i with
   | None -> Just (inner, ty)
   | Just x ->
       (match force tc ty with
        | Value.Pi _ _ _ _ dom cod ->
-           if i < params then
+           if i < params and not (V.elem i own) then
              -- an erased argument: whatever makes the constructor's type the
              -- scrutinee's, which unification works out
              let v = eval tc inner.env (freshMeta tc inner "a constructor's argument") in
-             altVars tc params (i + 1) vars (X.extend inner None x dom Info.Defined v) (apply tc cod v)
+             altVars tc params own (i + 1) vars (X.extend inner None x dom Info.Defined v) (apply tc cod v)
            else
              let lvl = inner.lvl in
-             altVars tc params (i + 1) vars (X.bind inner None x dom) (apply tc cod (Va.vvar lvl x))
+             altVars tc params own (i + 1) vars (X.bind inner None x dom) (apply tc cod (Va.vvar lvl x))
        | _ -> None)
 
 -- The unique the renamer reserves for a primitive: its place after the
