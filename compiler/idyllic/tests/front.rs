@@ -254,6 +254,7 @@ const PORTED: &[&str] = &[
     "type mismatch",
     "this is not a function",
     "unsolved metavariable",
+    "the signature leaves something out",
     "the patterns do not cover every case",
     "unreachable",
     "impossible case",
@@ -453,6 +454,9 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
             // (a name's candidates are what its message is for)
             if d.message.starts_with("no `") || d.message.starts_with("ambiguous `") {
                 format!("{line} | {}", d.help.join("\n").replace('\n', " | "))
+            } else if d.message == "the signature leaves something out" {
+                // (and what a signature leaves out, how to say it)
+                format!("{line} | {}", d.help.join(" | "))
             } else {
                 // (and where a type that is any type came from is what that
                 // is for)

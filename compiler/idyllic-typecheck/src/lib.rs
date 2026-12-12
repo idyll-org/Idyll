@@ -330,6 +330,9 @@ pub enum TypeErrorKind {
     UnknownVariable(String),
     /// a metavariable that unification never pinned down
     UnsolvedMeta(String),
+    /// something a signature generalised over what it leaves open does not
+    /// say (`None` for a `_`), and its type if that is known
+    SignatureLeavesOut { what: Option<String>, ty: Option<Rc<Core>> },
     /// an implicit argument given by hand, `f {a}`, to something whose type
     /// has no implicit binder next
     NoImplicitArgument(Rc<Core>),
@@ -663,6 +666,19 @@ impl TypeError {
             TypeErrorKind::UnsolvedMeta(desc) => Diagnostic::error("unsolved metavariable")
                 .label(here, format!("could not infer {desc}"))
                 .help("add a type annotation to pin it down"),
+            TypeErrorKind::SignatureLeavesOut { what, ty } => {
+                let of = ty.as_ref().map(|t| format!(", of type `{t}`")).unwrap_or_default();
+                let d = Diagnostic::error("the signature leaves something out");
+                match (what, ty) {
+                    (None, _) => d.label(here, format!("nothing in it says what `_` is{of}")).help("write what it is in place of `_`"),
+                    (Some(what), Some(ty)) if what.starts_with(elab::IMPLICIT) => {
+                        let x = &what[elab::IMPLICIT.len()..];
+                        d.label(here, format!("nothing in it says {what}{of}"))
+                            .help(format!("bind it, `{{{x} : {ty}}} ->`, and give it here by hand, as `{{({x})}}`, with any implicit arguments before it"))
+                    }
+                    (Some(what), _) => d.label(here, format!("nothing in it says {what}{of}")).help("write what it is"),
+                }
+            }
             TypeErrorKind::HoleSolved { ty, solution } => {
                 Diagnostic::warning("found hole").label(here, format!("_ : {ty}  =  {solution}"))
             }
@@ -1297,11 +1313,9 @@ pub struct Checker {
     /// a signature's implicit binders that equations naming one before
     /// them left to their matching, by name (see `check_against_sig`)
     quantified: Vec<hir::Ident>,
-    /// the types signatures of the group being checked were generalised
-    /// over, each with what an error that shows it is to say
-    generalised: Vec<(String, String)>,
-    /// the questions put off in such a group, each by its node, with those
-    asked_generalised: Vec<(NodeId, Vec<(String, String)>)>,
+    /// what signatures were generalised over, each by its binder's key (see
+    /// [`Binder::key`]), with what an error that shows it is to say
+    generalised: HashMap<usize, String>,
     /// the instances being unfolded (see `Checker::opened`): one whose
     /// default reads another of its fields reads it once it is there
     opening: std::cell::RefCell<Vec<usize>>,
@@ -1384,6 +1398,9 @@ struct Postponed {
     actual: Rc<Value>,
     expected: Rc<Value>,
     node: NodeId,
+    /// the variables in scope a signature was generalised over, each with
+    /// what an error that shows it is to say
+    told: Vec<(Lvl, String)>,
 }
 
 /// One name a program can use, for whoever lists or searches them.
@@ -1538,8 +1555,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         methods: m.methods.clone(),
         instance_fields: HashMap::new(),
         quantified: Vec::new(),
-        generalised: Vec::new(),
-        asked_generalised: Vec::new(),
+        generalised: HashMap::new(),
         opening: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
@@ -2044,13 +2060,23 @@ impl Checker {
 
     /// Anything unification never pinned down is a genuine gap in the
     /// program.  Run once, at the very end, so a meta solved late still
-    /// counts as solved.  Holes report themselves, so they are skipped here.
+    /// counts as solved.  Holes report themselves, so they are skipped here;
+    /// and so is what a signature was found not to say, which a use of what
+    /// it is the signature of then says nothing of either.
     fn report_unsolved_metas(&mut self) {
+        let unsaid: HashSet<String> = self
+            .errors
+            .iter()
+            .filter_map(|e| match &e.kind {
+                TypeErrorKind::SignatureLeavesOut { what, .. } => what.clone(),
+                _ => None,
+            })
+            .collect();
         let unsolved: Vec<(NodeId, String)> = self
             .metas
             .iter()
             .filter_map(|e| match e {
-                MetaEntry::Unsolved(MetaInfo { node, origin: MetaOrigin::Inferred(desc), .. }) => {
+                MetaEntry::Unsolved(MetaInfo { node, origin: MetaOrigin::Inferred(desc), .. }) if !unsaid.contains(desc) => {
                     Some((*node, desc.clone()))
                 }
                 _ => None,

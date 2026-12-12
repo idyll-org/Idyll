@@ -13,7 +13,7 @@
 -- by its kind (`said`).
 
 use Strata.Tc (Tc, Report)
-use Idyll.Elab (Checker, anyTypeMark)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -246,6 +246,15 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
       else if kind == "NotStrictlyPositive" then
         withNote "a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion"
           (withLabel at "${word 2} in this field of ${word 1}" (errorAt at "${word 0} is not strictly positive"))
+      else if kind == "SignatureLeavesOut" then
+        (let of = if V.isEmpty types then "" else ", of type `${ty 0}`" in
+         let what = word 0 in
+         let x = S.drop what (S.byteLength implicitMark) in
+         let said = \l -> withLabel at "nothing in it says ${l}${of}" (errorAt at "the signature leaves something out") in
+         if V.isEmpty words then withNote "write what it is in place of `_`" (said "what `_` is")
+         else if S.startsWith implicitMark what and not (V.isEmpty types) then
+           withNote ("bind it, `{" ++ x ++ " : " ++ ty 0 ++ "} ->`, and give it here by hand, as `{(" ++ x ++ ")}`, with any implicit arguments before it") (said what)
+         else withNote "write what it is" (said what))
       else if kind == "UnsolvedMeta" then withNote "add a type annotation to pin it down" (withLabel at "could not infer ${word 0}" (errorAt at "unsolved metavariable"))
       else if kind == "MissingCases" then withLabel at "missing: ${S.join ", " words}" (errorAt at "the patterns do not cover every case")
       else if kind == "UnreachableClause" then withLabel at "the cases before this one cover everything it matches" (warningAt at "unreachable")
@@ -333,6 +342,7 @@ def errorWords : [(String, String)] =
     ("NotAFunction", "this is applied, but it is not a function"),
     ("UsageMismatch", "this is used other than as its grade allows"),
     ("UnsolvedMeta", "what this is could not be worked out"),
+    ("SignatureLeavesOut", "the signature does not say what this is"),
     ("MissingCases", "these patterns do not cover every case"),
     ("UnreachableClause", "this clause can never be reached"),
     ("AmbiguousName", "this name has more than one meaning here"),

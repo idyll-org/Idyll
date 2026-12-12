@@ -222,12 +222,28 @@ fun elabHole (tc : Checker s) (ctx : Ctx) (ty : Value) : Core ! { St s | e } =
 -- type should have been. And as the types are bound in front, `f {Int} {3}`
 -- gives the type first.
 --
--- Each is bound in the universe what it is given for wants, the least of
--- them if there are several: `a : Type 1` for a `P1 : {a : Type 1} -> a ->
--- Type`, and `Type` if nothing says.
+-- Nor does anything in one that is generalised wait to be found out later.
+-- A metavariable left in it would be one thing for every use, where its type
+-- need not be: the `y` of `W : {a : Type} -> {y : G a} -> a -> Type`, in `P
+-- x -> W x`, is a `G a` for the `a` just bound, and one use at `Int` would
+-- say what it is at `Void`. So whatever else checking the signature left
+-- open is bound too, if it is a type (of `Nil`'s elements in `P x -> PL
+-- Nil`, say), and reported here if it is a value, which the signature is to
+-- say: `{y : G a} -> P x -> W {(a)} {(y)} x`.
 --
--- A type is the signature's to bind only if nothing else can have a say in
--- it. So it is left alone if it was there `before` the signature was
+-- (A grade or a row of effects still open is neither: its type has no
+-- variable in it, so one for every use is of the right type at each, and the
+-- first use settles it, as it does where nothing is generalised. It is only
+-- kept from mentioning a variable whose own type has been bound, see
+-- `keepToKnown`.) With nothing generalised, what is left open is sound as it
+-- is, a function of every variable its type mentions.
+--
+-- Each type is bound in the universe what it is given for wants, the least
+-- of them if there are several: `a : Type 1` for a `P1 : {a : Type 1} -> a
+-- -> Type`, and `Type` if nothing says.
+--
+-- What is open is the signature's to bind only if nothing else can have a
+-- say in it. So it is left alone if it was there `before` the signature was
 -- checked, or something that was has come to depend on it: inside `\x -> let
 -- g : Eq x y -> Int ..`, the type of `x` is the lambda's, and `y`'s is the
 -- same. And so is every one if checking the signature put something off
@@ -236,244 +252,520 @@ fun elabHole (tc : Checker s) (ctx : Ctx) (ty : Value) : Core ! { St s | e } =
 @pub(pkg) fun generalise (tc : Checker s) (ctx : Ctx) (sig : HirExpr) (core : Core) (before : (Int, Int)) : (Core, Value) ! { St s | e } =
   let value = eval tc ctx.env core in
   let since = snd before in
-  let (opened, omitted) = openTypes tc (hirOf tc) sig value ctx.lvl [] [] in
-  let met = V.filter (\m -> m >= since) opened in
-  let open0 = if V.isEmpty met or putOff tc > fst before then [] else V.filter (\m -> not (mentionedBefore tc m since)) met in
-  -- the types first, then what is of them
-  let types = V.filter (\m -> isTypeMeta tc m) open0 in
-  let (open, doms) =
+  -- what the types left out still are, or have in them, in the order it is
+  -- met
+  let inTypes = openInOmitted tc (hirOf tc) ctx.lvl sig value [] in
+  if not (V.any (\m -> m >= since) inTypes) or waitingSince tc before then (core, value)
+  else
+    let outer = outside tc since in
+    -- and then what is anywhere else in it
+    let met = V.filter (\m -> m >= since and not (V.elem m outer)) (openMetas tc ctx.lvl value inTypes) in
+    -- the types first, then what is of them (a `_` is not a type left out,
+    -- but one to be told)
+    let types = V.filter (\m -> openKind tc m == Open.Type and (V.elem m inTypes or not (isHole tc m))) met in
+    let typeDoms = V.map (\m -> Core.Type (M.unwrapOr 0 (universeWanted tc m since))) types in
+    -- (only a value in the type of a variable: any other is the signature's
+    -- to say)
+    let values = V.filter (\m -> openKind tc m == Open.Value and V.elem m inTypes) met in
+    let (open, doms) = bindValues tc ctx.lvl since outer values types typeDoms in
+    if not (V.any (\m -> V.elem m inTypes) open) then (core, value)
+    else
+      -- what it does not say, wherever that is
+      let unsaid =
+        V.filter
+          (\m ->
+            let kind = openKind tc m in
+            (kind == Open.Type or kind == Open.Value) and not (V.elem m outer) and not (V.elem m open))
+          (V.range since (V.len (getRef tc.metas)))
+      in
+      let wk = keepToKnown tc ctx.lvl open outer (V.range since (V.len (getRef tc.metas))) in
+      -- the signature with every solution in it (read back, which is what
+      -- expands them), each open one's uses made its new binder, and
+      -- everything else bound outside it moved out past them
+      let zonked = quote tc ctx.lvl value in
+      let k = V.len open in
+      let letters = freshNames zonked (V.len types) in
+      let names = V.foldl (\given m -> V.pushBack given (nextName tc m zonked given)) letters (V.drop open (V.len types)) in
+      let body =
+        C.transform zonked 0 (\c d ->
+          match metaHead c with
+          | Just m ->
+              (match indexIn m open 0 with
+               | Just i -> Just (Core.Var (d + k - 1 - i) (V.getOr "a" names i))
+               | None -> if V.elem m unsaid then Just Core.Error else None)
+          | None ->
+              (match c with
+               | Core.Var i x -> if i >= d then Just (Core.Var (i + k) x) else None
+               | _ -> None))
+      in
+      let generalised = V.foldr (\al cod -> Core.Pi (fst al) Icit.Implicit (C.grade G.zero) (C.grade G.defaultInType) (snd al) cod) body (V.zip names doms) in
+      -- what they stood for is bound now, and so nothing to report; nothing
+      -- else should have one in it, and to anything that does it is a type of
+      -- its own, the same as no other
+      let w =
+        V.foldl
+          (\acc mx ->
+            match mx with
+            | (m, x) ->
+                let own = V.foldl (\c i -> Core.Lam "_" c) (Core.Opaque (T.freshKey tc) x) (V.range 0 (appliedTo tc m zonked)) in
+                T.solve tc m (eval tc (Va.emptyEnv ()) own))
+          ()
+          (V.zip open names)
+      in
+      let wr = reportUnsaid tc unsaid in
+      (generalised, eval tc ctx.env generalised)
+
+-- How many variables the metavariable `m` is applied to: those of the context
+-- it was made in, or as it is in `sig` if that is not known.
+fun appliedTo (tc : Checker s) (m : Int) (sig : Core) : Int ! { St s | e } =
+  match T.meta tc m with
+  | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy _ spine _)))) -> V.len spine
+  | _ -> (match V.find (\a -> fst a == m) (applications sig 0 0 []) with | Just (_, args) -> V.len args | None -> 0)
+
+-- Where checking is before a signature is checked, for `generalise`: how
+-- many questions are put off, and how many metavariables there are.
+@pub(pkg) fun beforeSig (tc : Checker s) : (Int, Int) ! { St s | e } = (V.len (getRef tc.postponed), V.len (getRef tc.metas))
+
+-- Whether checking a signature put something off which is still waiting for
+-- the rest of what it is in: a name with several meanings, a search, a
+-- number, or a question unification could not answer.
+fun waitingSince (tc : Checker s) (before : (Int, Int)) : Bool ! { St s | e } =
+  let since = snd before in
+  V.len (getRef tc.postponed) > fst before
+    or V.any (\d -> match d with | (m, _, _, _, _) -> m >= since) (getRef tc.front.deferred)
+    or V.any (\d -> match d with | (m, _, _, _) -> m >= since) (getRef tc.deferredAutos)
+    or V.any (\d -> match d with | (m, _, _, _) -> m >= since) (getRef tc.deferredLiterals)
+
+-- `values` bound after `open`, each once everything its type mentions is:
+-- what was bound, and the type of each.
+fun bindValues (tc : Checker s) (lvl : Int) (since : Int) (outer : [Int]) (values : [Int]) (open : [Int]) (doms : [Core]) : ([Int], [Core]) ! { St s | e } =
+  let (left, open2, doms2) =
     V.foldl
       (\acc m ->
         match acc with
-        | (ms, ds) -> (match openType tc m ctx.lvl ms with | Just d -> (V.pushBack ms m, V.pushBack ds d) | None -> acc))
-      (types, V.map (\m -> Core.Type (universeWanted tc m since omitted)) types)
-      (V.filter (\m -> not (isTypeMeta tc m)) open0)
+        | (ls, ms, ds) ->
+            (match openType tc m lvl ms since outer with
+             | Just d -> (ls, V.pushBack ms m, V.pushBack ds d)
+             | None -> (V.pushBack ls m, ms, ds)))
+      ([], open, doms)
+      values
   in
-  if V.isEmpty open then (core, value)
-  else
-    -- the signature with every solution in it (read back, which is what
-    -- expands them), each open one's uses made its new binder, and
-    -- everything else bound outside it moved out past them
-    let zonked = quote tc ctx.lvl value in
-    let k = V.len open in
-    let letters = freshNames zonked (V.len types) in
-    let names = V.foldl (\given m -> V.pushBack given (nextName tc m zonked given)) letters (V.drop open (V.len types)) in
-    let body =
-      C.transform zonked 0 (\c d ->
-        match M.andThen (\m -> indexIn m open 0) (metaHead c) with
-        | Just i -> Just (Core.Var (d + k - 1 - i) (V.getOr "a" names i))
-        | None ->
-            (match c with
-             | Core.Var i x -> if i >= d then Just (Core.Var (i + k) x) else None
-             | _ -> None))
-    in
-    let w0 =
-      V.foldl
-        (\acc a -> match anyTypeNote tc a body with | Just said -> setRef tc.front.generalised (V.pushBack (getRef tc.front.generalised) (a, said)) | None -> ())
-        ()
-        letters
-    in
-    let generalised = V.foldr (\al cod -> Core.Pi (fst al) Icit.Implicit (C.grade G.zero) (C.grade G.defaultInType) (snd al) cod) body (V.zip names doms) in
-    -- what they stood for is bound now, and so nothing to report; nothing
-    -- else should have one in it, and to anything that does it is a type of
-    -- its own, the same as no other
-    let w = V.foldl (\acc mx -> match mx with | (m, x) -> T.solve tc m (Value.Opaque (T.freshKey tc) x [])) () (V.zip open names) in
-    (generalised, eval tc ctx.env generalised)
+  if V.len left == V.len values then (open2, doms2) else bindValues tc lvl since outer left open2 doms2
 
--- Where checking is before a signature is checked, for `generalise`: how
--- much is waiting, and how many metavariables there are.
-@pub(pkg) fun beforeSig (tc : Checker s) : (Int, Int) ! { St s | e } = (putOff tc, V.len (getRef tc.metas))
+-- Each of `unsaid` reported where it was left out, as something the
+-- signature does not say; and then it is an error, which nothing else is
+-- said of.
+fun reportUnsaid (tc : Checker s) (unsaid : [Int]) : () ! { St s | e } =
+  let errors =
+    V.concatMap
+      (\m ->
+        match T.meta tc m with
+        | Just (Meta.Unsolved (MetaInfo.MetaInfo at origin mty)) ->
+            let what = match origin with | Origin.Inferred desc -> [desc] | Origin.Hole -> [] in
+            let ty = match mty with | Just (MetaTy.MetaTy types _ t) -> [quote tc (V.len types) t] | None -> [] in
+            [(at, ty, what)]
+        | _ -> [])
+      unsaid
+  in
+  let w = V.foldl (\acc e -> match e with | (at, ty, what) -> T.errorAt tc at "SignatureLeavesOut" ty what) () errors in
+  let kept =
+    V.filter
+      (\h ->
+        match h with
+        | HoleAt.HoleAt _ _ v _ -> (match force tc v with | Value.Flex m _ -> not (V.elem m unsaid) | _ -> True))
+      (getRef tc.holes)
+  in
+  let w2 = setRef tc.holes kept in
+  V.foldl (\acc m -> T.solve tc m Value.Error) () unsaid
 
--- How much waits for the rest of what it is in to be checked: names with
--- several meanings, searches, numbers, and questions unification put off.
-fun putOff (tc : Checker s) : Int ! { St s | e } = V.len (getRef tc.front.deferred) + V.len (getRef tc.deferredAutos) + V.len (getRef tc.deferredLiterals) + V.len (getRef tc.postponed)
-
--- Whether the solution of a metavariable older than `since` has the unsolved
--- `m` in it.
-fun mentionedBefore (tc : Checker s) (m : Int) (since : Int) : Bool ! { St s | e } =
-  V.any
-    (\entry ->
-      match entry with
-      -- (read back far from every level there is: a solution may mention a
-      -- variable, and only its metavariables matter)
-      | Meta.Solved v _ -> C.anyNode (quote tc 4294967296 v) (\c -> match c with | Core.Meta n -> n == m | _ -> False)
-      | _ -> False)
-    (V.take (getRef tc.metas) since)
-
--- The metavariables the types of the renamer's binders at the front of a
--- signature still are, or have in them, in the order they are met; and where
--- the types left out are.
-fun openTypes (tc : Checker s) (h : HirArena) (sig : HirExpr) (v : Value) (lvl : Int) (acc : [Int]) (omitted : [Lang.Meta]) : ([Int], [Lang.Meta]) ! { St s | e } =
+-- What is still open of the types of the renamer's binders at the front of
+-- a signature, whose type is `v`.
+fun openInOmitted (tc : Checker s) (h : HirArena) (lvl : Int) (sig : HirExpr) (v : Value) (met : [Int]) : [Int] ! { St s | e } =
   match (h, sig) with
   | HirExprPi (Just _) icit ann dom cod ->
       if icit == Icit.Implicit and M.isNone ann and kindHirExpr h dom == HirExprKind.Omitted then
-        let places = V.pushBack omitted (metaHirExpr h dom) in
         (match force tc v with
-         | Value.Pi name _ _ _ d rest ->
-             let more = V.foldl (\ms m -> if V.elem m ms then ms else V.pushBack ms m) acc (leftOpenIn tc lvl d) in
-             openTypes tc h cod (apply tc rest (Va.vvar lvl name)) (lvl + 1) more places
-         | _ -> (acc, places))
-      else (acc, omitted)
-  | _ -> (acc, omitted)
+         | Value.Pi name _ _ _ d rest -> openInOmitted tc h (lvl + 1) cod (apply tc rest (Va.vvar lvl name)) (openMetas tc lvl d met)
+         | _ -> met)
+      else met
+  | _ -> met
 
--- The metavariables the type `ty` still is, or has in it and are of a type
--- that is known, in the order they are met.
-fun leftOpenIn (tc : Checker s) (lvl : Int) (ty : Value) : [Int] ! { St s | e } =
-  match force tc ty with
-  | Value.Flex m _ -> [m]
-  | _ -> V.filter (\m -> match T.meta tc m with | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just _))) -> True | _ -> False) (metasIn (quote tc lvl ty) [])
+-- `met`, and the metavariables `v` (in a context of `lvl`) is or has in it,
+-- and those in their types, in the order they are met.
+fun openMetas (tc : Checker s) (lvl : Int) (v : Value) (met : [Int]) : [Int] ! { St s | e } =
+  V.foldl
+    (\acc m ->
+      if V.elem m acc then acc
+      else
+        let acc2 = V.pushBack acc m in
+        match T.meta tc m with
+        | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy types _ t)))) -> openMetas tc (V.len types) t acc2
+        | _ -> acc2)
+    met
+    (metasIn (quote tc lvl v))
 
--- Whether what is still to be found, `m`, is a type: one whose own type is
--- not known is the type of a variable.
-fun isTypeMeta (tc : Checker s) (m : Int) : Bool ! { St s | e } =
+-- The metavariables that something older than `since` depends on: the ones
+-- its solutions have in them (read back far from every level there is: a
+-- solution may mention a variable, and only its metavariables matter), and
+-- theirs.
+fun outside (tc : Checker s) (since : Int) : [Int] ! { St s | e } =
+  V.foldl
+    (\met entry ->
+      match entry with
+      | Meta.Solved v _ -> openMetas tc far v met
+      | _ -> met)
+    []
+    (V.take (getRef tc.metas) since)
+
+-- Further than every level there is.
+def far : Int = 4294967296
+
+-- What is still to be found: a type; a grade or a row of effects, whose own
+-- types have nothing in them; anything else, a value; or nothing, it having
+-- been found.
+@derive(PartialEq)
+data Open = Type | Grade | Value | Found
+
+-- What is still to be found, `m`.
+fun openKind (tc : Checker s) (m : Int) : Open ! { St s | e } =
   match T.meta tc m with
-  | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy _ _ t)))) ->
-      (match force tc t with | Value.Type _ -> True | _ -> False)
-  | Just (Meta.Unsolved _) -> True
+  | Just (Meta.Unsolved (MetaInfo.MetaInfo _ origin mty)) ->
+      if Hm.member m (getRef tc.inferred) or V.any (\j -> match j with | (n, _, _) -> n == m) (getRef tc.joins) then Open.Grade
+      else
+        (match (mty, origin) with
+         | (Just (MetaTy.MetaTy _ _ t), _) ->
+             (match force tc t with
+              | Value.Type _ -> Open.Type
+              | Value.LitTy Builtin.Grade -> Open.Grade
+              | _ -> if M.isSome (rowKind tc t) then Open.Grade else Open.Value)
+         -- what is made with no type to say is a type, nearly always
+         | (None, Origin.Inferred desc) -> if V.any (\t -> S.startsWith t desc) typesSaid then Open.Type else Open.Value
+         | _ -> Open.Value)
+  | _ -> Open.Found
+
+-- How a metavariable made with no type to say is described, if it is a type.
+def typesSaid : [String] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"]
+
+-- Whether `m` is a `_` the program wrote.
+fun isHole (tc : Checker s) (m : Int) : Bool ! { St s | e } =
+  match M.map T.infoOf (T.meta tc m) with
+  | Just (MetaInfo.MetaInfo _ Origin.Hole _) -> True
   | _ -> False
 
 -- The type of `m`, which is no type, where it is to be bound: after `bound`,
--- in a context of `lvl`. None if it mentions something that is not there, or
--- is a grade's or an effect's, which are not bound so.
-fun openType (tc : Checker s) (m : Int) (lvl : Int) (bound : [Int]) : Maybe Core ! { St s | e } =
+-- in a context of `lvl`. None if it mentions something that is not there.
+fun openType (tc : Checker s) (m : Int) (lvl : Int) (bound : [Int]) (since : Int) (outer : [Int]) : Maybe Core ! { St s | e } =
   match T.meta tc m with
   | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy _ _ t)))) ->
-      let ty = force tc t in
-      let other = (match ty with | Value.LitTy Builtin.Grade -> True | Value.LitTy Builtin.Effect -> True | _ -> False) or M.isSome (rowKind tc ty) in
-      let far = 4294967296 in
       let k = V.len bound in
-      let c = quote tc far ty in
-      -- (one that is not there is made an error, which nothing else has here)
       let here =
-        C.transform c 0 (\x d ->
+        C.transform (quote tc far t) 0 (\x d ->
           match metaHead x with
-          | Just n -> Just (match indexIn n bound 0 with | Just i -> Core.Var (d + k - 1 - i) "a" | None -> Core.Error)
+          | Just n ->
+              (match indexIn n bound 0 with
+               | Just i -> Just (Core.Var (d + k - 1 - i) "a")
+               -- (what is not the signature's is as it is)
+               | None -> if n < since or V.elem n outer then None else Just marked)
           | None ->
               (match x with
                | Core.Var i nm ->
                    if i < d then None
                    else
                      let at = far + d - i - 1 in
-                     Just (if at >= lvl then Core.Error else Core.Var (d + lvl + k - 1 - at) nm)
+                     Just (if at >= lvl then marked else Core.Var (d + lvl + k - 1 - at) nm)
                | _ -> None))
       in
-      if other or C.anyNode here (\x -> match x with | Core.Error -> True | _ -> False) then None else Just here
+      if C.anyNode here isMarked then None
+      else
+        -- (a family of types in the universe it is wanted in, as a type is)
+        Just (match universeWanted tc m since with | Just level -> endingIn here level | None -> here)
   | _ -> None
+
+-- What stands, in a term gone through, for something that was looked for.
+def marked : Core = Core.Opaque (0 - 2) "#marked"
+
+fun isMarked (c : Core) : Bool = match c with | Core.Opaque u _ -> u == 0 - 2 | _ -> False
 
 -- A name for a value `m` a signature is generalised over: its own, if neither
 -- `c` nor those `given` already have it, or else the next letter.
 fun nextName (tc : Checker s) (m : Int) (c : Core) (given : [String]) : String ! { St s | e } =
   let own =
-    match T.meta tc m with
-    | Just entry ->
-        (match T.infoOf entry with
-         | MetaInfo.MetaInfo _ (Origin.Inferred desc) _ ->
-             let mark = "the implicit argument " in
-             if S.startsWith mark desc then Just (S.drop desc (S.byteLength mark)) else None
-         | _ -> None)
-    | None -> None
+    match M.map T.infoOf (T.meta tc m) with
+    | Just (MetaInfo.MetaInfo _ (Origin.Inferred desc) _) -> if S.startsWith implicitMark desc then Just (S.drop desc (S.byteLength implicitMark)) else None
+    | _ -> None
   in
   let letter = M.unwrapOr "a" (V.find (\x -> not (V.elem x given)) (freshNames c (V.len given + 1))) in
   match own with
   | Just x -> if hasName c x or V.elem x given then letter else x
   | None -> letter
 
--- The metavariables `c` has applications of, as they are met.
-fun metasIn (c : Core) (acc : [Int]) : [Int] =
+-- How what stands for an implicit argument is described, before its name.
+@pub(pkg) def implicitMark : String = "the implicit argument "
+
+-- The metavariables `c` has in it, as they are met.
+fun metasIn (c : Core) : [Int] = V.map fst (applications c 0 0 [])
+
+-- The metavariables in `c`, read at `lvl` under `d` binders of its own, after
+-- `acc`, in the order they are met, each with what it is applied to: the
+-- level of each argument that is a variable.
+fun applications (c : Core) (lvl : Int) (d : Int) (acc : [(Int, [Maybe Int])]) : [(Int, [Maybe Int])] =
+  let each = \xs a -> V.foldl (\a2 x -> applications x lvl d a2) a xs in
+  let under = \n x a -> applications x lvl (d + n) a in
   match metaHead c with
-  | Just m -> V.pushBack acc m
+  | Just m ->
+      let args = argsOf c [] in
+      let level = \a -> match a with | Core.Var i _ -> (if i < lvl + d then Just (lvl + d - i - 1) else None) | _ -> None in
+      each args (V.pushBack acc (m, V.map level args))
   | None ->
-      let each = \xs a -> V.foldl (\a2 x -> metasIn x a2) a xs in
-      match c with
-      | Core.App f a -> metasIn a (metasIn f acc)
-      | Core.Pi _ _ g t dom cod -> each [g, t, dom, cod] acc
-      | Core.Lam _ b -> metasIn b acc
-      | Core.Let _ e b -> each [e, b] acc
-      | Core.BoxTy g a -> each [g, a] acc
-      | Core.BoxIntro a -> metasIn a acc
-      | Core.Unbox a -> metasIn a acc
-      | Core.GradeAdd a b -> each [a, b] acc
-      | Core.GradeMul a b -> each [a, b] acc
-      | Core.GradeRange a b -> each [a, b] acc
-      | Core.Comp a e -> each [a, e] acc
-      | Core.Row ls ts -> each ts (each ls acc)
-      | Core.Runtime _ a -> metasIn a acc
-      | Core.Case sc alts -> V.foldl (\a2 alt -> match alt with | CaseAlt.CaseAlt _ _ _ body -> metasIn body a2) (metasIn sc acc) alts
-      | _ -> acc
+      (match c with
+       | Core.App f a -> each [f, a] acc
+       | Core.Pi _ _ g t dom cod -> under 1 cod (each [g, t, dom] acc)
+       | Core.Lam _ b -> under 1 b acc
+       | Core.Let _ e b -> under 1 b (each [e] acc)
+       | Core.BoxTy g a -> each [g, a] acc
+       | Core.BoxIntro a -> each [a] acc
+       | Core.Unbox a -> each [a] acc
+       | Core.GradeAdd a b -> each [a, b] acc
+       | Core.GradeMul a b -> each [a, b] acc
+       | Core.GradeRange a b -> each [a, b] acc
+       | Core.Comp a e -> each [a, e] acc
+       | Core.Row ls ts -> each ts (each ls acc)
+       | Core.Runtime _ a -> each [a] acc
+       | Core.Case sc alts -> V.foldl (\a2 alt -> match alt with | CaseAlt.CaseAlt _ _ vs body -> under (V.len vs) body a2) (each [sc] acc) alts
+       | Core.Handle b r ops -> V.foldl (\a2 o -> match o with | OpClause.OpClause _ _ _ body -> each [body] a2) (each [b, r] acc) ops
+       | _ -> acc)
 
--- The universe a type still to be found, `m`, is wanted in: the least of
--- those what it was given for since `since` takes one in, `Type` if nothing
--- was. (A type left out, at one of `omitted`, wants nothing of its own.)
-fun universeWanted (tc : Checker s) (m : Int) (since : Int) (omitted : [Lang.Meta]) : Int ! { St s | e } =
-  let least =
-    V.foldl
-      (\acc ie ->
-        let info =
-          match ie with
-          | (i, Meta.Unsolved inf) -> if i == m then Just inf else None
-          | (i, Meta.Solved v inf) -> if i >= since and solvedWith (quote tc 4294967296 v) m then Just inf else None
-        in
-        match info with
-        | Just (MetaInfo.MetaInfo at _ (Just (MetaTy.MetaTy _ _ t))) ->
-            if V.elem at omitted then acc
-            else
-              (match (force tc t, acc) with
-               | (Value.Type n, Just k) -> Just (if n < k then n else k)
-               | (Value.Type n, None) -> Just n
-               | _ -> acc)
-        | _ -> acc)
-      None
-      (V.zip (V.range 0 (V.len (getRef tc.metas))) (getRef tc.metas))
-  in
-  M.unwrapOr 0 least
-
--- Whether a solution is the metavariable `m`, applied or not.
-fun solvedWith (c : Core) (m : Int) : Bool =
+-- What an application is given, before `args`.
+fun argsOf (c : Core) (args : [Core]) : [Core] =
   match c with
-  | Core.Lam _ body -> solvedWith body m
-  | Core.App f _ -> solvedWith f m
-  | Core.Meta n -> n == m
+  | Core.App f a -> argsOf f (V.append [a] args)
+  | _ -> args
+
+-- The universe a type still to be found, `m`, or the types a family of them
+-- gives, is wanted in: the least of those that what was found since `since`
+-- with it in takes one in. So `a` is in `Type` if `Int -> a` is to be. None
+-- if nothing says.
+fun universeWanted (tc : Checker s) (m : Int) (since : Int) : Maybe Int ! { St s | e } =
+  V.foldl
+    (\acc ie ->
+      let info =
+        match ie with
+        | (i, Meta.Unsolved inf) -> if i == m then Just inf else None
+        | (i, Meta.Solved v inf) -> if i >= since and raises (quote tc far v) m then Just inf else None
+      in
+      match info with
+      | Just (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy types _ t))) ->
+          (match (endOf tc (V.len types) t, acc) with
+           | (Value.Type n, Just k) -> Just (if n < k then n else k)
+           | (Value.Type n, None) -> Just n
+           | _ -> acc)
+      | _ -> acc)
+    None
+    (V.zip (V.range 0 (V.len (getRef tc.metas))) (getRef tc.metas))
+
+-- What a type ends in, after its arguments.
+fun endOf (tc : Checker s) (lvl : Int) (ty : Value) : Value ! { St s | e } =
+  match force tc ty with
+  | Value.Pi name _ _ _ _ cod -> endOf tc (lvl + 1) (apply tc cod (Va.vvar lvl name))
+  | t -> t
+
+-- Whether the universe of the type (or family of types) `c` is at least the
+-- type `m`'s: `m` is it, is in it under a box, or is either end of a function
+-- type in it. (`List m` is in `Type` whatever `m` is in.)
+fun raises (c : Core) (m : Int) : Bool =
+  match c with
+  | Core.Lam _ b -> raises b m
+  | Core.BoxTy _ b -> raises b m
+  | Core.Comp b _ -> raises b m
+  | Core.Pi _ _ _ _ dom cod -> raises dom m or raises cod m
+  | _ -> metaHead c == Just m
+
+-- The type of a family, `a -> Type 1`, with what it gives in `Type level`.
+fun endingIn (c : Core) (level : Int) : Core =
+  match c with
+  | Core.Pi x i g t dom cod -> Core.Pi x i g t dom (endingIn cod level)
+  | Core.Type _ -> Core.Type level
+  | _ -> c
+
+-- Whether `c`, read at `lvl`, mentions a variable bound outside it whose
+-- level is one `p` picks.
+fun mentionsLevel (c : Core) (lvl : Int) (p : Int -> Bool) : Bool =
+  C.anyNode (C.transform c 0 (\x d -> match x with | Core.Var i _ -> (if i >= d and p (lvl + d - i - 1) then Just marked else None) | _ -> None)) isMarked
+
+-- The grades and rows a signature leaves open, about to be generalised over
+-- `open`, kept from mentioning what came of them: a variable of a type that
+-- is one, or has one in it, or any after it whose type mentions such a one.
+-- What each is found to be is then the same for every use, as its type is,
+-- and says nothing of a variable whose type is another at each (`x`, a grade
+-- at one and a row at the next).
+fun keepToKnown (tc : Checker s) (lvl : Int) (open : [Int]) (outer : [Int]) (ms : [Int]) : () ! { St s | e } =
+  V.foldl
+    (\acc m ->
+      match T.meta tc m with
+      | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy types spine _)))) ->
+          if V.elem m outer or openKind tc m != Open.Grade then ()
+          else
+            let lost =
+              V.foldl
+                (\ls l ->
+                  let c = quote tc l (snd (V.getOr ("", Value.Error) types l)) in
+                  if V.any (\n -> V.elem n open) (metasIn c) or mentionsLevel c l (\i -> V.elem i ls) then V.pushBack ls l else ls)
+                []
+                (V.range lvl (V.len types))
+            in
+            let keep = V.map (\l -> not (V.elem l lost)) spine in
+            if V.all (\k -> k) keep then () else pruneTo tc m keep
+      | _ -> ())
+    ()
+    ms
+
+-- Solve `?m` as `\x1 .. xk. ?m' (the xi `keep` says)`, with a new `?m'`: the
+-- pruning of `Strata.Unify.prune`, for a metavariable whose type, and those
+-- of the variables it keeps, mention none of those it loses.
+fun pruneTo (tc : Checker s) (m : Int) (keep : [Bool]) : () ! { St s | e } =
+  match T.meta tc m with
+  | Just (Meta.Unsolved (MetaInfo.MetaInfo at origin mty)) ->
+      let kept = \spine -> V.concatMap (\p -> match p with | (l, k) -> if k then [l] else []) (V.zip spine keep) in
+      let ty = M.map (\t -> match t with | MetaTy.MetaTy types spine of -> MetaTy.MetaTy types (kept spine) of) mty in
+      let fresh = T.newMeta tc (MetaInfo.MetaInfo at origin ty) in
+      let count = V.len (V.filter (\k -> k) keep) in
+      let w = setRef tc.opened (V.map (\o -> match o with | (o2, c) -> if o2 == m then (fresh, count) else (o2, c)) (getRef tc.opened)) in
+      let len = V.len keep in
+      let body =
+        V.foldl
+          (\acc p -> match p with | (i, k) -> if k then Core.App acc (Core.Var (len - 1 - i) "x${show i}") else acc)
+          (Core.Meta fresh)
+          (V.zip (V.range 0 len) keep)
+      in
+      T.solve tc m (eval tc (Va.emptyEnv ()) (V.foldr (\i acc -> Core.Lam "x${show i}" acc) body (V.range 0 len)))
+  | _ -> ()
+
+-- Two types that did not unify, `a` and `b`: where one has a metavariable
+-- still to be found, what the other has there is kept to the variables it may
+-- mention, if its own type allows. In `QQ x -> QQ y`, with `QQ : {n : Nat} ->
+-- {i : Fin n} -> T i -> Type`, the type of `y` is a `T i` for an `n : Nat`
+-- and an `i : Fin n` still to be found, made where `y` is there to be
+-- mentioned, which its type may not. Unification lets go of such a variable
+-- itself only where the metavariable's type mentions none at all, as `Nat`
+-- does and `Fin n` does not; here it is enough that what the type mentions is
+-- kept. Whether anything changed, and they are worth asking about again.
+fun narrow (tc : Checker s) (lvl : Int) (a : Value) (b : Value) : Bool ! { St s | e } =
+  match (force tc a, force tc b) with
+  | (Value.Opaque u _ sa, Value.Opaque v _ sb) if u == v and V.len sa == V.len sb ->
+      V.foldl
+        (\changed xy ->
+          match xy with
+          | (Elim.App x, Elim.App y) -> (let now = narrow tc lvl x y in now or changed)
+          | _ -> changed)
+        False
+        (V.zip sa sb)
+  | (Value.Pi name _ _ _ d1 c1, Value.Pi _ _ _ _ d2 c2) ->
+      let changed = narrow tc lvl d1 d2 in
+      let x = Va.vvar lvl name in
+      let now = narrow tc (lvl + 1) (apply tc c1 x) (apply tc c2 x) in
+      now or changed
+  | (fa, fb) ->
+      let first = match fa with | Value.Flex _ spine -> narrowFor tc lvl spine b | _ -> False in
+      if first then True
+      else
+        match fb with
+        | Value.Flex _ spine -> narrowFor tc lvl spine a
+        | _ -> False
+
+-- The metavariables of `v` kept to the variables of `spine`, what one it is
+-- to be the same as is applied to.
+fun narrowFor (tc : Checker s) (lvl : Int) (spine : [Elim]) (v : Value) : Bool ! { St s | e } =
+  let kept = V.concatMap (\el -> match el with | Elim.App x -> (match force tc x with | Value.Rigid l _ [] -> [l] | _ -> []) | _ -> []) spine in
+  if V.len kept != V.len spine then False else narrowIn tc lvl v kept
+
+-- Each metavariable in `v` made not to be applied to any variable but those of
+-- the levels `kept`, and those bound in `v` itself.
+fun narrowIn (tc : Checker s) (lvl : Int) (v : Value) (kept : [Int]) : Bool ! { St s | e } =
+  V.foldl
+    (\changed ma ->
+      match ma with
+      | (m, args) ->
+          if V.any M.isNone args then changed
+          else
+            let now = narrowTo tc m (V.map (\a -> match a with | Just l -> l >= lvl or V.elem l kept | None -> False) args) in
+            now or changed)
+    False
+    (applications (quote tc lvl v) lvl 0 [])
+
+-- `m` made not to depend on those of its arguments that `keep` does not, if
+-- its type, and those of the variables it keeps, mention none of them.
+fun narrowTo (tc : Checker s) (m : Int) (keeping : [Bool]) : Bool ! { St s | e } =
+  match T.meta tc m with
+  | Just (Meta.Unsolved (MetaInfo.MetaInfo _ _ (Just (MetaTy.MetaTy types spine t)))) ->
+      let keep = V.take keeping (V.len spine) in
+      if V.len keep < V.len spine or V.all (\k -> k) keep then False
+      else
+        let kept = V.concatMap (\lk -> match lk with | (l, k) -> if k then [l] else []) (V.zip spine keep) in
+        -- (what its type is of first, the `n` of `Fin n`)
+        let w = narrowIn tc (V.len types) t kept in
+        let within = \l ty -> not (mentionsLevel (quote tc l ty) l (\i -> not (V.elem i kept))) in
+        if not (within (V.len types) t) then False
+        else if not (V.all (\l -> match V.get types l with | Just (_, ty) -> within l ty | None -> False) kept) then False
+        else
+          let w2 = pruneTo tc m keep in
+          True
   | _ -> False
 
--- What an error is told of the type `a` that a signature was generalised
--- over, `sig` being what comes after it: which variable it is of, and how to
--- say it. None if the signature has none it is of.
-fun anyTypeNote (tc : Checker s) (a : String) (sig : Core) : Maybe String ! { St s | e } =
-  match sig with
-  | Core.Pi name _ _ _ dom cod ->
-      let isIt = \c -> match c with | Core.Var _ x -> x == a | _ -> False in
-      if C.anyNode dom isIt then
-        let linear = getRef tc.linear in
-        let said = C.shown linear (C.transform dom 0 (\c d -> if isIt c then Just (Core.LitTy Builtin.Int) else None)) in
-        let of = match dom with | Core.Var _ _ -> "the type of `${name}`" | _ -> "what `${a}` is in the type of `${name}`, `${C.shown linear dom}`" in
-        Just ("nothing in the signature says " ++ of ++ ", so it is any type; write `{" ++ name ++ " : " ++ said ++ "} ->` to say")
-      else anyTypeNote tc a cod
-  | _ -> None
+-- What an error is told of `a`, of type `ty`, which the signature `sig` was
+-- generalised over, `rest` being what comes after it: which variable of the
+-- user's it is of, and how to say it.
+@pub(pkg) fun generalisedNote (tc : Checker s) (a : String) (ty : Core) (sig : HirExpr) (rest : Core) : String ! { St s | e } =
+  let isType = match ty with | Core.Type _ -> True | _ -> False in
+  let any = if isType then "type" else "`${C.shown (getRef tc.linear) ty}`" in
+  noteOf tc (hirOf tc) a isType any sig rest 0
 
--- Each error reported since the `from`th that shows a type a signature was
--- generalised over, of those `said` of, told where that came from.
-fun explainGeneralised (tc : Checker s) (said : [(String, String)]) (from : Int) : () ! { St s | e } =
-  if V.isEmpty said then ()
+fun noteOf (tc : Checker s) (h : HirArena) (a : String) (isType : Bool) (any : String) (sig : HirExpr) (rest : Core) (depth : Int) : String ! { St s | e } =
+  let otherwise = "nothing in the signature says what `" ++ a ++ "` is, a type it leaves out, so it is any " ++ any ++ "; give it by hand where it is wanted, as `{Int}`, to say" in
+  match (h, sig) with
+  | HirExprPi (Just x) icit ann written sigCod ->
+      (match rest with
+       | Core.Pi name _ _ _ dom cod if icit == Icit.Implicit and M.isNone ann and kindHirExpr h written == HirExprKind.Omitted ->
+           -- (another it was generalised over is none of the user's)
+           if H.textOf (identOf h x) != name then noteOf tc h a isType any sig cod (depth + 1)
+           else if not (mentions dom depth) then noteOf tc h a isType any sigCod cod (depth + 1)
+           else
+             let linear = getRef tc.linear in
+             let example = if isType then Core.LitTy Builtin.Int else Core.Opaque (0 - 1) ".." in
+             let said = C.shown linear (C.transform dom depth (\c d -> match c with | Core.Var i _ -> (if i == d then Just example else None) | _ -> None)) in
+             let of = match dom with | Core.Var _ _ -> "the type of `" ++ name ++ "`" | _ -> "what `" ++ a ++ "` is in the type of `" ++ name ++ "`, `" ++ C.shown linear dom ++ "`" in
+             "nothing in the signature says " ++ of ++ ", so it is any " ++ any ++ "; write `{" ++ name ++ " : " ++ said ++ "} ->` to say"
+       | _ -> otherwise)
+  | _ -> otherwise
+
+-- What an error that shows `types`, read at `lvl`, is told of each variable
+-- a signature was generalised over that is in them, of those `said` of:
+-- where it came from, and what to write if it was to be something in
+-- particular.
+fun toldOf (said : [(Int, String)]) (lvl : Int) (types : [Core]) : [String] =
+  V.concatMap (\an -> if V.any (\t -> mentionsLevel t lvl (\i -> i == fst an)) types then [anyTypeMark ++ snd an] else []) said
+
+-- The variables of `ctx` a signature was generalised over, each with what an
+-- error that shows it is to say.
+fun generalisedIn (tc : Checker s) (ctx : Ctx) : [(Int, String)] ! { St s | e } =
+  let said = getRef tc.front.generalised in
+  if V.isEmpty (Hm.keys said) then []
   else
-    let all = getRef tc.reported in
-    let shows = \kind -> kind == "Mismatch" or kind == "NotAFunction" or kind == "NoInstance" in
-    let told =
-      \r ->
-        match r with
-        | (at, Report.Report kind types words) ->
-            if not (shows kind) then r
-            else
-              let mine = V.filter (\an -> V.any (\t -> C.anyNode t (\c -> match c with | Core.Var _ x -> x == fst an | _ -> False)) types) said in
-              let notes = V.filter (\w -> not (V.elem w words)) (V.map (\an -> anyTypeMark ++ snd an) mine) in
-              (at, Report.Report kind types (V.append words notes))
-    in
-    setRef tc.reported (V.append (V.take all from) (V.map told (V.drop all from)))
+    V.concatMap
+      (\lb ->
+        match lb with
+        | (l, Binder.Binder _ _ _ (Just key) _) -> (match Hm.lookup key said with | Just note -> [(l, note)] | None -> [])
+        | _ -> [])
+      (V.zip (V.range 0 (V.len ctx.binders)) ctx.binders)
+
+-- An error whose types are read in `ctx`, with what there is to say of those
+-- in it that a signature left open.
+@pub(pkg) fun errorIn (tc : Checker s) (ctx : Ctx) (kind : String) (types : [Core]) : () ! { St s | e } =
+  T.errorOf tc kind types (toldOf (generalisedIn tc ctx) ctx.lvl types)
 
 -- What starts a word of a `Report` that is a note of its own, and not one of
 -- those its message is made of.
 @pub(pkg) def anyTypeMark : String = "note: "
 
--- The metavariable an application is of, if it is of one.
 -- The metavariable an application is of, if it is of one.
 fun metaHead (c : Core) : Maybe Int =
   match c with
@@ -555,7 +847,7 @@ fun rowPart (tc : Checker s) (ctx : Ctx) (t : HirExpr) : (Core, Bool) ! { St s |
            (match fty with
             | Value.Error -> (c, False)
             | _ ->
-                let w = T.errorOf tc "Mismatch" [Core.LitTy Builtin.Effect, quote tc ctx.lvl ty] [] in
+                let w = errorIn tc ctx "Mismatch" [Core.LitTy Builtin.Effect, quote tc ctx.lvl ty] in
                 (Core.Error, False)))
 
 -- Whether a function type's codomain mentions its argument.
@@ -582,7 +874,7 @@ fun rowPart (tc : Checker s) (ctx : Ctx) (t : HirExpr) : (Core, Bool) ! { St s |
       (match level with
        | Just lv -> (core, eval tc ctx.env core, lv, usage)
        | None ->
-           let w = T.errorOf tc "Mismatch" [Core.Type 0, quote tc ctx.lvl ty] [] in
+           let w = errorIn tc ctx "Mismatch" [Core.Type 0, quote tc ctx.lvl ty] in
            (Core.Error, Value.Error, 0, U.unknown ()))
 
 fun checkGrade (tc : Checker s) (ctx : Ctx) (t : HirExpr) : (Core, Value) ! { St s | e } =
@@ -1175,7 +1467,10 @@ fun checkAgainstSig (tc : Checker s) (ctx : Ctx) (rhs : HirExpr) (sig : HirExpr)
   | Value.Pi name _ grade _ dom cod if generalised ->
       let key = T.freshKey tc in
       let ctx2 = X.bindKeyed ctx key name dom (Just grade) in
-      let (codV, allowed) = splitComp tc (apply tc cod (Va.vvar ctx.lvl name)) in
+      let applied = apply tc cod (Va.vvar ctx.lvl name) in
+      let note = generalisedNote tc name (quote tc ctx.lvl dom) sig (quote tc ctx2.lvl applied) in
+      let wn = setRef tc.front.generalised (Hm.insert key note (getRef tc.front.generalised)) in
+      let (codV, allowed) = splitComp tc applied in
       let (body, usage) = checkAgainstSig tc ctx2 rhs sig codV in
       let u1 = closeEffects tc ctx2 usage allowed in
       let u2 = leaveKey tc ctx2 (Just key) name grade u1 False in
@@ -1230,26 +1525,23 @@ fun quantifiedIn (h : HirArena) (sig : HirExpr) : [Ident] =
   let linear = V.any (\b -> hirBindLinear h b) (groupBinds h group) in
   let outer = getRef tc.linear in
   let w = setRef tc.linear linear in
-  let reported = V.len (getRef tc.reported) in
   let result = checkGroupIn tc ctx group in
-  let wg = explainGeneralised tc (getRef tc.front.generalised) reported in
-  -- (what an inner one put off is found with the whole)
-  let wc = if getRef tc.lets == 0 then setRef tc.front.generalised [] else () in
   let w2 = setRef tc.linear outer in
   result
 
 -- A signature's type, as written and checked, and the effects it allows:
--- `x : b ! e`.
-fun signature (tc : Checker s) (ctx : Ctx) (sig : HirExpr) (params : Int) : (HirExpr, Core, Core) ! { St s | e } =
+-- `x : b ! e`; and where checking was before the type was checked.
+fun signature (tc : Checker s) (ctx : Ctx) (sig : HirExpr) (params : Int) : (HirExpr, Core, Core, (Int, Int)) ! { St s | e } =
   let (ty, allowed) =
     match (hirOf tc, sig) with
     | HirExprEff ty r -> (ty, checkRow tc ctx r)
     | _ -> (sig, Core.Row [] [])
   in
   let w = setRef tc.inferSpine params in
+  let before = beforeSig tc in
   let (sigC, _) = checkType tc ctx ty in
   let w2 = setRef tc.inferSpine 0 in
-  (ty, allowed, sigC)
+  (ty, allowed, sigC, before)
 
 -- What the program declares, for the dump: at the top level only.
 fun declare (tc : Checker s) (x : Ident) (name : String) (ty : Core) =
@@ -1282,8 +1574,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
             let (c, t, u) = infer tc ctx b.rhs in
             (c, t, u, None)
         | Just sig ->
-            let before = beforeSig tc in
-            let (sigTy, allowedC, sigC) = signature tc ctx sig (parameters h b.rhs) in
+            let (sigTy, allowedC, sigC, before) = signature tc ctx sig (parameters h b.rhs) in
             -- what a type searches for is found before the type is computed with
             let ws = if top then O.settle tc else () in
             let (_, vsig) = generalise tc ctx sigTy sigC before in
@@ -1538,10 +1829,11 @@ fun coreHead (c : Core) : Core =
 -- A term of type `actual` was to have type `expected` and they do not
 -- unify yet: kept for later if either is stuck on a metavariable applied to
 -- something, which what is checked after it may solve.
-fun postpone (tc : Checker s) (lvl : Int) (actual : Value) (expected : Value) : Bool ! { St s | e } =
+fun postpone (tc : Checker s) (ctx : Ctx) (actual : Value) (expected : Value) : Bool ! { St s | e } =
+  let lvl = ctx.lvl in
   if not (stuckWithin tc lvl expected 3 or stuckWithin tc lvl actual 3) then False
   else
-    let said = getRef tc.front.generalised in
+    let said = generalisedIn tc ctx in
     let wg = if V.isEmpty said then () else setRef tc.front.askedGeneralised (V.pushBack (getRef tc.front.askedGeneralised) (getRef tc.at, said)) in
     let w = setRef tc.postponed (V.pushBack (getRef tc.postponed) (Postponed.Postponed (getRef tc.at) lvl actual expected)) in
     True
@@ -1557,12 +1849,10 @@ fun postpone (tc : Checker s) (lvl : Int) (actual : Value) (expected : Value) : 
       (\acc p ->
         match p with
         | Postponed.Postponed at l a x ->
-            let from = V.len (getRef tc.reported) in
-            let w3 = T.errorAt tc at "Mismatch" [quote tc l x, quote tc l a] [] in
-            -- (with what was said of the group it was asked in)
-            (match V.find (\g -> fst g == at) (getRef tc.front.askedGeneralised) with
-             | Just (_, said) -> explainGeneralised tc said from
-             | None -> ()))
+            let types = [quote tc l x, quote tc l a] in
+            -- (with what there was to say of the variables it was asked of)
+            let told = match V.find (\g -> fst g == at) (getRef tc.front.askedGeneralised) with | Just (_, said) -> toldOf said l types | None -> [] in
+            T.errorAt tc at "Mismatch" types told)
       ()
       left
   else ()
@@ -1644,11 +1934,12 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   typing : StRef s Int,
   recording : StRef s Bool,
   types : StRef s [(Lang.Meta, Core)],
-  -- the types signatures of the group being checked were generalised over,
-  -- each with what an error that shows it is to say; and the questions put
-  -- off in such a group, each by its place, with those
-  generalised : StRef s [(String, String)],
-  askedGeneralised : StRef s [(Lang.Meta, [(String, String)])]
+  -- what signatures were generalised over, each by the unique its binder's
+  -- uses are charged to, with what an error that shows it is to say; and the
+  -- questions put off where such a one is in scope, each by its place, with
+  -- those, by their levels
+  generalised : StRef s (HashMap Int String),
+  askedGeneralised : StRef s [(Lang.Meta, [(Int, String)])]
 }
 
 -- Idyll's checker: the kernel's state with Idyll's own beside it, its
@@ -1664,7 +1955,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       typing = newRef (0 - 1),
       recording = newRef False,
       types = newRef [],
-      generalised = newRef [],
+      generalised = newRef Hm.empty,
       askedGeneralised = newRef []
     })
     (Lang.spanMeta 0 0)
@@ -1760,7 +2051,7 @@ fun elaborateAt (tc : Checker s) (cx : Cx s) (t : HirExpr) : (Core, Value, Usage
 fun literalThrough (tc : Checker s) (ctx : Ctx) (lit : Literal) (ty : Value) : Core ! { St s | e } =
   let method = match lit with | Literal.Float _ -> "fromFloat" | _ -> "fromInt" in
   let read = match lit with | Literal.Float _ -> Builtin.Number "Float" | _ -> Builtin.Int in
-  let mismatch = \u -> let w = T.errorOf tc "Mismatch" [quote tc ctx.lvl ty, Core.LitTy read] [] in Core.Error in
+  let mismatch = \u -> let w = errorIn tc ctx "Mismatch" [quote tc ctx.lvl ty, Core.LitTy read] in Core.Error in
   match M.andThen (\u -> X.lookup ctx (H.Ident [u] method)) (Hm.lookup method (getRef tc.numberLits)) with
   | None -> mismatch ()
   | Just (f0, fty0, _) ->
@@ -1835,10 +2126,11 @@ fun fallback (cx : Cx s) (again : Cx s -> (Core, Value, Usage) ! { St s | e }) (
     | _ -> insert tc ctx core0 actual0 usage0
   in
   if subtype tc ctx.lvl actual expected then (core, expected, usage)
-  else if postpone tc ctx.lvl actual expected then (core, expected, usage)
+  else if narrow tc ctx.lvl actual expected and subtype tc ctx.lvl actual expected then (core, expected, usage)
+  else if postpone tc ctx actual expected then (core, expected, usage)
   else
     -- an ill-typed term is never evaluated
-    let w = T.errorOf tc "Mismatch" [quote tc ctx.lvl expected, quote tc ctx.lvl actual] [] in
+    let w = errorIn tc ctx "Mismatch" [quote tc ctx.lvl expected, quote tc ctx.lvl actual] in
     (Core.Error, expected, usage)
 
 -- A check's answer, the type its goal.
@@ -1945,7 +2237,7 @@ pass! {
            cx
            again
            (\(c : Cx s) ->
-             let grade = freshValue c.tc c.ctx "the grade of this box" in
+             let grade = eval c.tc c.ctx.env (freshMetaWith c.tc c.ctx (Origin.Inferred "the grade of this box") (Just (gradeTy ()))) in
              let (eC0, eTy0, usage0) = infer c.tc c.ctx expr in
              -- what goes in a box is a value: `[Nothing]` boxes a `Maybe
              -- ?a`, its implicit argument given, not a function of a type
@@ -2224,7 +2516,7 @@ fun checkLam (tc : Checker s) (ctx : Ctx) (x : Ident) (ann : Maybe HirGrade) (ty
         let (_, annV) = checkType tc ctx ta in
         -- (one the expected type is stuck on a meta for is asked again once
         -- more is known)
-        T.placing tc (metaHirExpr h ta) (\() -> if unify tc ctx.lvl annV dom then () else if postpone tc ctx.lvl annV dom then () else T.errorOf tc "BinderMismatch" [quote tc ctx.lvl dom, quote tc ctx.lvl annV] [])
+        T.placing tc (metaHirExpr h ta) (\() -> if unify tc ctx.lvl annV dom then () else if postpone tc ctx annV dom then () else T.errorOf tc "BinderMismatch" [quote tc ctx.lvl dom, quote tc ctx.lvl annV] [])
     | None -> ()
   in
   let allowed =
@@ -2394,7 +2686,7 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
            let usage = U.add (U.add fU (U.scale aU charged)) (U.performs effects) in
            (Core.App fC (argument tc grade aC), result, usage)
        | None ->
-           let w = T.errorOf tc "NotAFunction" [quote tc ctx.lvl fTy] [] in
+           let w = errorIn tc ctx "NotAFunction" [quote tc ctx.lvl fTy] in
            failed ())
 
 -- `let [x] = boxed in ..`: the box elaborated, and `x` defined as its
@@ -2486,12 +2778,14 @@ fun closeMeta (tc : Checker s) (m : Int) (n : Int) =
     ()
     holes
 
--- What unification never pinned down.
+-- What unification never pinned down; but not what a signature was found not
+-- to say, which a use of what it is the signature of says nothing of either.
 @pub fun reportUnsolved (tc : Checker s) =
+  let unsaid = V.concatMap (\r -> match r with | (_, Report.Report kind _ words) -> if kind == "SignatureLeavesOut" then words else []) (getRef tc.reported) in
   V.foldl
     (\acc entry ->
       match entry with
-      | Meta.Unsolved (MetaInfo.MetaInfo at (Origin.Inferred desc) _) -> T.errorAt tc at "UnsolvedMeta" [] [desc]
+      | Meta.Unsolved (MetaInfo.MetaInfo at (Origin.Inferred desc) _) -> if V.elem desc unsaid then () else T.errorAt tc at "UnsolvedMeta" [] [desc]
       | _ -> ())
     ()
     (getRef tc.metas)

@@ -57,7 +57,7 @@ use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
-use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade)
+use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -221,7 +221,7 @@ fun uniqueIn (hir : HirArena) (x : HirIdent) : Int = V.getOr (0 - 1) (hirIdentUn
       in
       let notBool = boolPattern and not (unify tc ctx.lvl sTy (Value.LitTy Builtin.Bool)) in
       if notBool then
-        let w = T.errorOf tc "Mismatch" [Core.LitTy Builtin.Bool, quote tc ctx.lvl sTy] [] in
+        let w = errorIn tc ctx "Mismatch" [Core.LitTy Builtin.Bool, quote tc ctx.lvl sTy] in
         let w2 = abandon tc goal in
         (Core.Error, Value.Error, U.unknown ())
       else
@@ -491,7 +491,7 @@ fun settleFirst (tc : Checker s) (ctx : Ctx) (p : Problem) : (Step, Problem) ! {
                 let lit = match force tc ty with | Value.LitTy b if L.readsAs written b -> L.readNumber tc written b | _ -> written in
                 let want = Value.LitTy (C.literalBuiltin lit) in
                 if not (unify tc ctx.lvl ty want) then
-                  let w = T.errorOf tc "Mismatch" [quote tc ctx.lvl ty, Core.LitTy (C.literalBuiltin lit)] [] in
+                  let w = errorIn tc ctx "Mismatch" [quote tc ctx.lvl ty, Core.LitTy (C.literalBuiltin lit)] in
                   (Step.Failed, p)
                 else
                   (match lit with

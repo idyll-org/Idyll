@@ -24,7 +24,7 @@ use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx)
 use Strata.Ctx as X
-use Idyll.Elab (check, insert, applyTo, freshMeta, depends, hirOf)
+use Idyll.Elab (check, insert, applyTo, freshMeta, depends, hirOf, errorIn)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -54,7 +54,7 @@ fun defaultSeq (tc : Checker s) : Maybe (Int, Int) ! { St s | e } = Hm.lookup (g
       let (core, actual, usage) = insert tc ctx core0 actual0 usage0 in
       if subtype tc ctx.lvl actual expected then (core, usage)
       else
-        let w = T.errorOf tc "Mismatch" [quote tc ctx.lvl expected, quote tc ctx.lvl actual] [] in
+        let w = errorIn tc ctx "Mismatch" [quote tc ctx.lvl expected, quote tc ctx.lvl actual] in
         (Core.Error, usage)
 
 -- A literal with nothing to say what it is: a `List`.

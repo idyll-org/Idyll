@@ -431,24 +431,32 @@ impl Checker {
     /// meta might then lack.
     fn prune(&mut self, n: MetaVar, keep: &[bool]) -> bool {
         let info = match &self.metas[n] {
-            MetaEntry::Unsolved(info) => info.clone(),
+            MetaEntry::Unsolved(info) => info,
             // pruned already, by an earlier occurrence
             MetaEntry::Solved(..) => return true,
         };
-        let ty = match &info.ty {
-            None => None,
-            Some(mt) => {
-                let closed = PartialRenaming { dom: 0, cod: mt.types.len(), map: HashMap::new(), names: Vec::new() };
-                let is_closed = self.rename(n, &closed, mt.ty.clone()).is_some();
-                // (what that would have pruned is not to be)
-                self.prunes.borrow_mut().clear();
-                if !is_closed || mt.spine.len() != keep.len() {
-                    return false;
-                }
-                let spine = mt.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
-                Some(super::MetaTy { types: mt.types.clone(), spine, ty: mt.ty.clone() })
+        if let Some(mt) = &info.ty {
+            let closed = PartialRenaming { dom: 0, cod: mt.types.len(), map: HashMap::new(), names: Vec::new() };
+            let is_closed = self.rename(n, &closed, mt.ty.clone()).is_some();
+            // (what that would have pruned is not to be)
+            self.prunes.borrow_mut().clear();
+            if !is_closed || mt.spine.len() != keep.len() {
+                return false;
             }
-        };
+        }
+        self.prune_to(n, keep);
+        true
+    }
+
+    /// The pruning itself, for an unsolved `n` whose type (and those of the
+    /// variables it keeps) mentions none of those it loses.
+    pub(super) fn prune_to(&mut self, n: MetaVar, keep: &[bool]) {
+        let MetaEntry::Unsolved(info) = &self.metas[n] else { return };
+        let info = info.clone();
+        let ty = info.ty.as_ref().map(|mt| {
+            let spine = mt.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
+            super::MetaTy { types: mt.types.clone(), spine, ty: mt.ty.clone() }
+        });
         let fresh = self.new_meta(info.node, info.origin.clone(), ty);
         if let Some(at) = self.opened.iter().position(|(o, _)| *o == n) {
             let kept = keep.iter().filter(|k| **k).count();
@@ -463,7 +471,6 @@ impl Checker {
         let solution = (0..len).rev().fold(body, |acc, i| Rc::new(Core::Lam(format!("x{i}"), acc)));
         let value = self.eval(&Default::default(), &solution);
         self.metas[n] = MetaEntry::Solved(value, info);
-        true
     }
 
     /// Whether a solution for a meta that must be a type in `Type n` is a

@@ -401,6 +401,8 @@ fun messageLine (d : Diagnostic) : String =
       -- (and where a type that is any type came from is what that is for)
       else if V.any (\n -> S.startsWith "nothing in the signature says" n) notes then
         line ++ " | " ++ S.join " | " (V.filter (\n -> S.startsWith "nothing in the signature says" n) notes)
+      -- (and what a signature leaves out, how to say it)
+      else if said == "the signature leaves something out" then line ++ " | " ++ S.join " | " notes
       else line
 
 -- A program's Cut: checked against Std compiled, if it names Std, and

@@ -57,7 +57,7 @@ impl Checker {
         match self.search(ctx, node, &wanted, 0) {
             Ok(found) => found,
             Err(why) => {
-                self.error(node, why);
+                self.error_in(ctx, node, why);
                 Rc::new(Core::Error)
             }
         }
@@ -121,7 +121,7 @@ impl Checker {
                 match self.search(&d.ctx, d.node, &d.wanted, 0) {
                     Ok(found) => found,
                     Err(why) => {
-                        self.error(d.node, why);
+                        self.error_in(&d.ctx, d.node, why);
                         Rc::new(Core::Error)
                     }
                 }

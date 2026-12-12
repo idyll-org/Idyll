@@ -245,7 +245,7 @@ impl Checker {
             let want = Rc::new(Value::LitTy(Builtin::Bool));
             if !self.unify(ctx.lvl, s_ty.clone(), want.clone()) {
                 let (expected, actual) = (self.quote(ctx.lvl, want), self.quote(ctx.lvl, s_ty));
-                self.error(scrutinee.id, TypeErrorKind::Mismatch { expected, actual });
+                self.error_in(ctx, scrutinee.id, TypeErrorKind::Mismatch { expected, actual });
                 self.abandon(&goal);
                 return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
             }
@@ -524,7 +524,7 @@ impl Checker {
                     let want = Rc::new(Value::LitTy(super::core::lit_builtin(lit)));
                     if !self.unify(ctx.lvl, ty.clone(), want.clone()) {
                         let (expected, actual) = (self.quote(ctx.lvl, ty), self.quote(ctx.lvl, want));
-                        self.error(pat.id, TypeErrorKind::Mismatch { expected, actual });
+                        self.error_in(ctx, pat.id, TypeErrorKind::Mismatch { expected, actual });
                         return Step::Failed;
                     }
                     if let Lit::Unit = lit {

@@ -138,32 +138,17 @@ impl Checker {
     /// Where checking is before a signature is checked: see
     /// [`Self::generalise`].
     pub(super) fn before_sig(&self) -> BeforeSig {
-        BeforeSig { waiting: self.put_off(), metas: self.metas.len() }
+        BeforeSig { postponed: self.postponed.len(), metas: self.metas.len() }
     }
 
-    /// How much waits for the rest of what it is in to be checked: names
-    /// with several meanings, searches, numbers, and questions unification
-    /// put off.
-    fn put_off(&self) -> usize {
-        self.deferred.len() + self.deferred_autos.len() + self.deferred_literals.len() + self.postponed.len()
-    }
-
-    /// Whether the solution of a metavariable older than `since` has the
-    /// unsolved `m` in it.
-    fn mentioned_before(&self, m: MetaVar, since: usize) -> bool {
-        self.metas[..since].iter().any(|e| {
-            let MetaEntry::Solved(v, _) = e else { return false };
-            // (read back far from every level there is: a solution may
-            // mention a variable, and only its metavariables matter)
-            let found = std::cell::Cell::new(false);
-            self.quote(1 << 32, v.clone()).transform(0, &|c, _| {
-                if matches!(**c, Core::Meta(n) if n == m) {
-                    found.set(true);
-                }
-                found.get().then(|| c.clone())
-            });
-            found.get()
-        })
+    /// Whether checking a signature put something off which is still
+    /// waiting for the rest of what it is in: a name with several meanings,
+    /// a search, a number, or a question unification could not answer.
+    fn waiting_since(&self, before: BeforeSig) -> bool {
+        self.postponed.len() > before.postponed
+            || self.deferred.iter().any(|d| d.meta >= before.metas)
+            || self.deferred_autos.iter().any(|d| d.meta >= before.metas)
+            || self.deferred_literals.iter().any(|d| d.meta >= before.metas)
     }
 
     /// A signature, `sig` checked as `core`, whose variables the renamer
@@ -173,8 +158,8 @@ impl Checker {
     /// Eq y x`, with `Eq : {a : Type} -> a -> a -> Type`, is `{a : Type} ->
     /// {x : a} -> {y : a} -> Eq x y -> Eq y x`. What is left open inside one
     /// is too, the `a` and the `n` of `{v : Vec n a}` in `Q v -> Int`, after
-    /// the types, which its own may mention. Nothing else changes: a
-    /// signature with no such type is as it was.
+    /// the types, which its own may mention. A signature with no such type
+    /// is as it was.
     ///
     /// A signature means what it says, whatever its body does. `f : P x ->
     /// Int` is `{a : Type} -> {x : a} -> P x -> Int` even if the body would
@@ -182,62 +167,82 @@ impl Checker {
     /// asked what the type should have been. And as the types are bound in
     /// front, `f {Int} {3}` gives the type first.
     ///
-    /// Each is bound in the universe what it is given for wants, the least of
-    /// them if there are several: `a : Type 1` for a `P1 : {a : Type 1} -> a
-    /// -> Type`, and `Type` if nothing says.
+    /// Nor does anything in one that is generalised wait to be found out
+    /// later. A metavariable left in it would be one thing for every use,
+    /// where its type need not be: the `y` of `W : {a : Type} -> {y : G a}
+    /// -> a -> Type`, in `P x -> W x`, is a `G a` for the `a` just bound,
+    /// and one use at `Int` would say what it is at `Void`. So whatever else
+    /// checking the signature left open is bound too, if it is a type (of
+    /// `Nil`'s elements in `P x -> PL Nil`, say), and reported here if it is
+    /// a value, which the signature is to say: `{y : G a} -> P x -> W
+    /// {(a)} {(y)} x`.
     ///
-    /// A type is the signature's to bind only if nothing else can have a say
-    /// in it. So it is left alone if it was there `before` the signature
-    /// was checked, or something that was has come to depend on it: inside
-    /// `\x -> let g : Eq x y -> Int ..`, the type of `x` is the lambda's,
-    /// and `y`'s is the same. And so is every one if checking the signature
-    /// put something off which is still waiting: what `n` is in `n < 3`,
-    /// inside another definition, the number says once all of it is checked.
+    /// (A grade or a row of effects still open is neither: its type has no
+    /// variable in it, so one for every use is of the right type at each,
+    /// and the first use settles it, as it does where nothing is
+    /// generalised. It is only kept from mentioning a variable whose own
+    /// type has been bound, see [`Self::keep_to_known`].) With nothing
+    /// generalised, what is left open is sound as it is, a function of every
+    /// variable its type mentions.
+    ///
+    /// Each type is bound in the universe what it is given for wants, the
+    /// least of them if there are several: `a : Type 1` for a `P1 : {a :
+    /// Type 1} -> a -> Type`, and `Type` if nothing says.
+    ///
+    /// What is open is the signature's to bind only if nothing else can have
+    /// a say in it. So it is left alone if it was there `before` the
+    /// signature was checked, or something that was has come to depend on
+    /// it: inside `\x -> let g : Eq x y -> Int ..`, the type of `x` is the
+    /// lambda's, and `y`'s is the same. And so is every one if checking the
+    /// signature put something off which is still waiting: what `n` is in
+    /// `n < 3`, inside another definition, the number says once all of it is
+    /// checked.
     pub(super) fn generalise(&mut self, ctx: &Ctx, sig: &hir::Term, core: Rc<Core>, before: BeforeSig) -> (Rc<Core>, VTy) {
         let value = self.eval(&ctx.env, &core);
-        // the metavariables those types still are, or have in them, in the
-        // order they are met; and where the types left out are
-        let mut open: Vec<MetaVar> = Vec::new();
-        let mut omitted = Vec::new();
-        let (mut t, mut v, mut lvl) = (sig, value.clone(), ctx.lvl);
-        while let TermKind::Pi(Some(_), Icit::Implicit, None, dom, cod) = &t.kind {
-            if !matches!(dom.kind, TermKind::Omitted) {
+        // what the types left out still are, or have in them, in the order
+        // it is met
+        let in_types = self.open_in_omitted(ctx.lvl, sig, value.clone());
+        if !in_types.iter().any(|&m| m >= before.metas) || self.waiting_since(before) {
+            return (core, value);
+        }
+        let outside = self.outside(before.metas);
+        let mine = |m: &MetaVar| *m >= before.metas && !outside.contains(m);
+        // and then what is anywhere else in it
+        let mut met = in_types.clone();
+        self.open_metas(ctx.lvl, value.clone(), &mut met);
+        met.retain(mine);
+        let of = |c: &Self, what: Open| -> Vec<MetaVar> { met.iter().copied().filter(|&m| c.open_kind(m) == what).collect() };
+        // the types first, then what is of them (a `_` is not a type left
+        // out, but one to be told)
+        let mut open = of(self, Open::Type);
+        open.retain(|&m| in_types.contains(&m) || !self.is_hole(m));
+        let types = open.len();
+        let mut doms: Vec<Rc<Core>> = open.iter().map(|&m| Rc::new(Core::Type(self.universe_wanted(m, before.metas).unwrap_or(0)))).collect();
+        // (only a value in the type of a variable: any other is the
+        // signature's to say)
+        let mut values: Vec<MetaVar> = of(self, Open::Value).into_iter().filter(|m| in_types.contains(m)).collect();
+        loop {
+            let left = values.len();
+            values.retain(|&m| match self.open_type(m, ctx.lvl, &open, before.metas, &outside) {
+                Some(dom) => {
+                    open.push(m);
+                    doms.push(dom);
+                    false
+                }
+                None => true,
+            });
+            if values.len() == left {
                 break;
             }
-            omitted.push(dom.id);
-            let forced = self.force(v);
-            let Value::Pi { name, dom, cod: rest, .. } = &*forced else { break };
-            for m in self.left_open_in(lvl, dom) {
-                if !open.contains(&m) {
-                    open.push(m);
-                }
-            }
-            v = self.apply(rest, vvar(lvl, name.clone()));
-            lvl += 1;
-            t = cod;
         }
-        open.retain(|&m| m >= before.metas);
-        if open.is_empty() || self.put_off() > before.waiting {
+        if !open.iter().any(|m| in_types.contains(m)) {
             return (core, value);
         }
-        open.retain(|&m| !self.mentioned_before(m, before.metas));
-        if open.is_empty() {
-            return (core, value);
-        }
-        // the types first, then what is of them
-        let (mut open, values): (Vec<MetaVar>, Vec<MetaVar>) = open.into_iter().partition(|&m| self.is_type_meta(m));
-        let mut doms: Vec<Rc<Core>> =
-            open.iter().map(|&m| Rc::new(Core::Type(self.universe_wanted(m, before.metas, &omitted)))).collect();
-        let types = open.len();
-        for m in values {
-            if let Some(dom) = self.open_type(m, ctx.lvl, &open) {
-                open.push(m);
-                doms.push(dom);
-            }
-        }
-        if open.is_empty() {
-            return (core, value);
-        }
+        // what it does not say, wherever that is
+        let unsaid: Vec<MetaVar> = (before.metas..self.metas.len())
+            .filter(|m| !outside.contains(m) && !open.contains(m) && matches!(self.open_kind(*m), Open::Type | Open::Value))
+            .collect();
+        self.keep_to_known(ctx.lvl, &open, before.metas, &outside);
         // the signature with every solution in it (read back, which is
         // what expands them), each open one's uses made its new binder, and
         // everything else bound outside it moved out past them
@@ -246,33 +251,21 @@ impl Checker {
         for m in &open[types..] {
             let own = match &self.metas[*m] {
                 MetaEntry::Unsolved(info) | MetaEntry::Solved(_, info) => match &info.origin {
-                    MetaOrigin::Inferred(desc) => desc.strip_prefix("the implicit argument ").map(str::to_string),
+                    MetaOrigin::Inferred(desc) => desc.strip_prefix(IMPLICIT).map(str::to_string),
                     MetaOrigin::Hole => None,
                 },
             };
             names.push(next_name(&zonked, own, &names));
         }
         let k = open.len();
-        let body = zonked.transform(0, &|c, d| {
-            let mut head = c;
-            while let Core::App(f, _) = &**head {
-                head = f;
-            }
-            if let Core::Meta(m) = &**head {
-                if let Some(i) = open.iter().position(|o| o == m) {
-                    return Some(Rc::new(Core::Var(d + k - 1 - i, names[i].clone())));
-                }
-            }
-            match &**c {
-                Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + k, x.clone()))),
-                _ => None,
-            }
+        let body = zonked.transform(0, &|c, d| match (meta_head(c), &**c) {
+            (Some(m), _) => match open.iter().position(|o| *o == m) {
+                Some(i) => Some(Rc::new(Core::Var(d + k - 1 - i, names[i].clone()))),
+                None => unsaid.contains(&m).then(|| Rc::new(Core::Error)),
+            },
+            (None, Core::Var(i, x)) if *i >= d => Some(Rc::new(Core::Var(i + k, x.clone()))),
+            _ => None,
         });
-        for a in &names[..types] {
-            if let Some(note) = any_type_note(a, &body) {
-                self.generalised.push((a.clone(), note));
-            }
-        }
         let generalised = names.iter().zip(&doms).rev().fold(body, |cod, (a, dom)| {
             Rc::new(Core::Pi {
                 name: a.clone(),
@@ -287,142 +280,328 @@ impl Checker {
         // else should have one in it, and to anything that does it is a type
         // of its own, the same as no other
         for (m, name) in open.into_iter().zip(names) {
-            let own = Rc::new(Value::Opaque(self.fresh_key(), name, Default::default()));
-            if let MetaEntry::Unsolved(info) = &self.metas[m] {
-                self.metas[m] = MetaEntry::Solved(own, info.clone());
-            }
+            let own = Rc::new(Core::Opaque(self.fresh_key(), name));
+            let own = (0..self.applied_to(m, &zonked)).fold(own, |body, _| Rc::new(Core::Lam("_".into(), body)));
+            let own = self.eval(&Default::default(), &own);
+            self.fill(m, own);
         }
+        self.report_unsaid(unsaid);
         let value = self.eval(&ctx.env, &generalised);
         (generalised, value)
     }
 
-    /// The metavariables the type `ty` (in a context of `lvl`) still is, or
-    /// has in it and are of a type that is known, in the order they are met.
-    fn left_open_in(&self, lvl: Lvl, ty: &VTy) -> Vec<MetaVar> {
-        if let Value::Flex(m, _) = &*self.force(ty.clone()) {
-            return vec![*m];
+    /// How many variables the metavariable `m` is applied to: those of the
+    /// context it was made in, or as it is in `sig` if that is not known.
+    fn applied_to(&self, m: MetaVar, sig: &Rc<Core>) -> usize {
+        if let MetaEntry::Unsolved(super::MetaInfo { ty: Some(mt), .. }) = &self.metas[m] {
+            return mt.spine.len();
         }
-        let found = std::cell::RefCell::new(Vec::new());
-        self.quote(lvl, ty.clone()).transform(0, &|c, _| {
-            let mut head = c;
-            while let Core::App(f, _) = &**head {
-                head = f;
-            }
-            let Core::Meta(m) = &**head else { return None };
-            if let MetaEntry::Unsolved(info) = &self.metas[*m] {
-                if info.ty.is_some() {
-                    found.borrow_mut().push(*m);
-                }
-            }
-            Some(c.clone())
-        });
-        found.into_inner()
+        applications(sig, 0).into_iter().find(|(n, _)| *n == m).map_or(0, |(_, args)| args.len())
     }
 
-    /// Whether what is still to be found, `m`, is a type: one whose own type
-    /// is not known is the type of a variable.
-    fn is_type_meta(&self, m: MetaVar) -> bool {
+    /// Solve `m` with `value`, if nothing has yet.
+    fn fill(&mut self, m: MetaVar, value: Rc<Value>) {
+        if let MetaEntry::Unsolved(info) = &self.metas[m] {
+            self.metas[m] = MetaEntry::Solved(value, info.clone());
+        }
+    }
+
+    /// Each of `unsaid` reported where it was left out, as something the
+    /// signature does not say; and then it is an error, which nothing else
+    /// is said of.
+    fn report_unsaid(&mut self, unsaid: Vec<MetaVar>) {
+        let errors: Vec<(NodeId, TypeErrorKind)> = unsaid
+            .iter()
+            .filter_map(|&m| {
+                let MetaEntry::Unsolved(info) = &self.metas[m] else { return None };
+                let what = match &info.origin {
+                    MetaOrigin::Hole => None,
+                    MetaOrigin::Inferred(desc) => Some(desc.clone()),
+                };
+                let ty = info.ty.as_ref().map(|mt| self.quote(mt.types.len(), mt.ty.clone()));
+                Some((info.node, TypeErrorKind::SignatureLeavesOut { what, ty }))
+            })
+            .collect();
+        for (node, kind) in errors {
+            self.error(node, kind);
+        }
+        let holes = std::mem::take(&mut self.holes);
+        self.holes = holes.into_iter().filter(|h| !matches!(&*self.force(h.value.clone()), Value::Flex(m, _) if unsaid.contains(m))).collect();
+        for m in unsaid {
+            self.fill(m, Rc::new(Value::Error));
+        }
+    }
+
+    /// What is still open of the types of the renamer's binders at the front
+    /// of the signature `sig`, whose type is `v`.
+    fn open_in_omitted(&self, mut lvl: Lvl, sig: &hir::Term, mut v: VTy) -> Vec<MetaVar> {
+        let (mut t, mut found) = (sig, Vec::new());
+        while let TermKind::Pi(Some(_), Icit::Implicit, None, dom, cod) = &t.kind {
+            if !matches!(dom.kind, TermKind::Omitted) {
+                break;
+            }
+            let forced = self.force(v);
+            let Value::Pi { name, dom, cod: rest, .. } = &*forced else { break };
+            self.open_metas(lvl, dom.clone(), &mut found);
+            v = self.apply(rest, vvar(lvl, name.clone()));
+            lvl += 1;
+            t = cod;
+        }
+        found
+    }
+
+    /// Add to `met` the metavariables `v` (in a context of `lvl`) is or has
+    /// in it, and those in their types, in the order they are met.
+    fn open_metas(&self, lvl: Lvl, v: Rc<Value>, met: &mut Vec<MetaVar>) {
+        for (m, _) in applications(&self.quote(lvl, v), lvl) {
+            if met.contains(&m) {
+                continue;
+            }
+            met.push(m);
+            if let MetaEntry::Unsolved(super::MetaInfo { ty: Some(mt), .. }) = &self.metas[m] {
+                self.open_metas(mt.types.len(), mt.ty.clone(), met);
+            }
+        }
+    }
+
+    /// The metavariables that something older than `since` depends on: the
+    /// ones its solutions have in them (read back far from every level there
+    /// is: a solution may mention a variable, and only its metavariables
+    /// matter), and theirs.
+    fn outside(&self, since: usize) -> Vec<MetaVar> {
+        let mut met = Vec::new();
+        for e in &self.metas[..since] {
+            if let MetaEntry::Solved(v, _) = e {
+                self.open_metas(FAR, v.clone(), &mut met);
+            }
+        }
+        met
+    }
+
+    /// Whether `m` is a `_` the program wrote.
+    fn is_hole(&self, m: MetaVar) -> bool {
         match &self.metas[m] {
-            MetaEntry::Unsolved(info) => info.ty.as_ref().is_none_or(|mt| matches!(*self.force(mt.ty.clone()), Value::Type(_))),
-            MetaEntry::Solved(..) => false,
+            MetaEntry::Unsolved(info) | MetaEntry::Solved(_, info) => matches!(info.origin, MetaOrigin::Hole),
+        }
+    }
+
+    /// What is still to be found, `m`: see [`Open`].
+    fn open_kind(&self, m: MetaVar) -> Open {
+        let MetaEntry::Unsolved(info) = &self.metas[m] else { return Open::Found };
+        if self.inferred.contains_key(&m) || self.joins.iter().any(|(j, _, _)| *j == m) {
+            return Open::Grade;
+        }
+        match &info.ty {
+            Some(mt) => match &*self.force(mt.ty.clone()) {
+                Value::Type(_) => Open::Type,
+                Value::LitTy(Builtin::Grade) => Open::Grade,
+                _ if self.row_kind(&mt.ty).is_some() => Open::Grade,
+                _ => Open::Value,
+            },
+            // what is made with no type to say is a type, nearly always
+            None => match &info.origin {
+                MetaOrigin::Inferred(desc) if TYPES.iter().any(|t| desc.starts_with(t)) => Open::Type,
+                _ => Open::Value,
+            },
         }
     }
 
     /// The type of `m`, which is no type, where it is to be bound: after
     /// `bound`, in a context of `lvl`. `None` if it mentions something that
-    /// is not there, or is a grade's or an effect's, which are not bound so.
-    fn open_type(&self, m: MetaVar, lvl: Lvl, bound: &[MetaVar]) -> Option<Rc<Core>> {
+    /// is not there.
+    fn open_type(&self, m: MetaVar, lvl: Lvl, bound: &[MetaVar], since: usize, outside: &[MetaVar]) -> Option<Rc<Core>> {
         let MetaEntry::Unsolved(info) = &self.metas[m] else { return None };
-        let ty = self.force(info.ty.as_ref()?.ty.clone());
-        if matches!(*ty, Value::LitTy(Builtin::Grade | Builtin::Effect)) || self.row_kind(&ty).is_some() {
-            return None;
-        }
-        const FAR: usize = 1 << 32;
+        let ty = info.ty.as_ref()?.ty.clone();
         let missing = std::cell::Cell::new(false);
         let k = bound.len();
-        let here = self.quote(FAR, ty).transform(0, &|c, d| {
-            let mut head = c;
-            while let Core::App(f, _) = &**head {
-                head = f;
-            }
-            match (&**head, &**c) {
-                (Core::Meta(n), _) => match bound.iter().position(|b| b == n) {
-                    Some(i) => Some(Rc::new(Core::Var(d + k - 1 - i, "a".into()))),
-                    None => {
-                        missing.set(true);
-                        Some(c.clone())
-                    }
-                },
-                (_, Core::Var(i, x)) if *i >= d => {
-                    let at = FAR + d - i - 1;
-                    if at >= lvl {
-                        missing.set(true);
-                        return Some(c.clone());
-                    }
-                    Some(Rc::new(Core::Var(d + lvl + k - 1 - at, x.clone())))
+        let here = self.quote(FAR, ty).transform(0, &|c, d| match (meta_head(c), &**c) {
+            (Some(n), _) => match bound.iter().position(|b| *b == n) {
+                Some(i) => Some(Rc::new(Core::Var(d + k - 1 - i, "a".into()))),
+                // (what is not the signature's is as it is)
+                None if n < since || outside.contains(&n) => None,
+                None => {
+                    missing.set(true);
+                    Some(c.clone())
                 }
-                _ => None,
+            },
+            (None, Core::Var(i, x)) if *i >= d => {
+                let at = FAR + d - i - 1;
+                if at >= lvl {
+                    missing.set(true);
+                    return Some(c.clone());
+                }
+                Some(Rc::new(Core::Var(d + lvl + k - 1 - at, x.clone())))
             }
+            _ => None,
         });
-        (!missing.get()).then_some(here)
+        if missing.get() {
+            return None;
+        }
+        // (a family of types in the universe it is wanted in, as a type is)
+        Some(match self.universe_wanted(m, since) {
+            Some(level) => ending_in(&here, level),
+            None => here,
+        })
     }
 
-    /// The universe a type still to be found, `m`, is wanted in: the least
-    /// of those what it was given for since `since` takes one in, `Type` if
-    /// nothing was. (A type left out, at one of `omitted`, wants nothing of
-    /// its own.)
-    fn universe_wanted(&self, m: MetaVar, since: usize, omitted: &[NodeId]) -> Level {
-        let is_it = |v: &Rc<Value>| {
-            let mut c = self.quote(1 << 32, v.clone());
-            while let Core::Lam(_, body) | Core::App(body, _) = &*c.clone() {
-                c = body.clone();
-            }
-            matches!(*c, Core::Meta(n) if n == m)
-        };
+    /// The universe a type still to be found, `m`, or the types a family of
+    /// them gives, is wanted in: the least of those that what was found
+    /// since `since` with it in takes one in. So `a` is in `Type` if `Int ->
+    /// a` is to be. `None` if nothing says.
+    fn universe_wanted(&self, m: MetaVar, since: usize) -> Option<Level> {
         let wants = |(i, e): (usize, &MetaEntry)| {
             let info = match e {
                 MetaEntry::Unsolved(info) if i == m => info,
-                MetaEntry::Solved(v, info) if i >= since && is_it(v) => info,
+                MetaEntry::Solved(v, info) if i >= since && raises(&self.quote(FAR, v.clone()), m) => info,
                 _ => return None,
             };
-            if omitted.contains(&info.node) {
-                return None;
-            }
-            match &*self.force(info.ty.as_ref()?.ty.clone()) {
-                Value::Type(level) => Some(*level),
+            let mt = info.ty.as_ref()?;
+            match *self.telescope_end(mt.types.len(), mt.ty.clone()).1 {
+                Value::Type(level) => Some(level),
                 _ => None,
             }
         };
-        self.metas.iter().enumerate().filter_map(wants).min().unwrap_or(0)
+        self.metas.iter().enumerate().filter_map(wants).min()
     }
 
-    /// Say of each error since the `from`th that shows a type a signature
-    /// was generalised over where that came from.
-    fn explain_generalised(&mut self, from: usize) {
-        let generalised = &self.generalised;
-        for e in &mut self.errors[from..] {
-            let types = match &e.kind {
-                TypeErrorKind::Mismatch { expected, actual } => vec![expected, actual],
-                TypeErrorKind::NotAFunction(ty) => vec![ty],
-                TypeErrorKind::NoInstance { wanted, .. } => vec![wanted],
-                _ => continue,
-            };
-            for (a, note) in generalised {
-                let shown = types.iter().any(|t| {
-                    let found = std::cell::Cell::new(false);
-                    t.transform(0, &|c, _| {
-                        if matches!(&**c, Core::Var(_, x) if x == a) {
-                            found.set(true);
-                        }
-                        None
-                    });
-                    found.get()
-                });
-                if shown && !e.notes.contains(note) {
-                    e.notes.push(note.clone());
+    /// The grades and rows a signature leaves open, about to be generalised
+    /// over `open`, kept from mentioning what came of them: a variable of a
+    /// type that is one, or has one in it, or any after it whose type
+    /// mentions such a one. What each is found to be is then the same for
+    /// every use, as its type is, and says nothing of a variable whose type
+    /// is another at each (`x`, a grade at one and a row at the next).
+    fn keep_to_known(&mut self, lvl: Lvl, open: &[MetaVar], since: usize, outside: &[MetaVar]) {
+        for m in since..self.metas.len() {
+            if outside.contains(&m) || self.open_kind(m) != Open::Grade {
+                continue;
+            }
+            let MetaEntry::Unsolved(super::MetaInfo { ty: Some(mt), .. }) = &self.metas[m] else { continue };
+            let mut lost: Vec<Lvl> = Vec::new();
+            for (l, (_, ty)) in mt.types.iter().enumerate().skip(lvl) {
+                let ty = self.quote(l, ty.clone());
+                if applications(&ty, l).iter().any(|(n, _)| open.contains(n)) || mentions_level(&ty, l, &|i| lost.contains(&i)) {
+                    lost.push(l);
                 }
             }
+            let keep: Vec<bool> = mt.spine.iter().map(|l| !lost.contains(l)).collect();
+            if keep.iter().any(|k| !k) {
+                self.prune_to(m, &keep);
+            }
         }
+    }
+
+    /// Two types that did not unify, `a` and `b`: where one has a
+    /// metavariable still to be found, what the other has there is kept to
+    /// the variables it may mention, if its own type allows. In `QQ x -> QQ
+    /// y`, with `QQ : {n : Nat} -> {i : Fin n} -> T i -> Type`, the type of
+    /// `y` is a `T i` for an `n : Nat` and an `i : Fin n` still to be found,
+    /// made where `y` is there to be mentioned, which its type may not.
+    /// Unification lets go of such a variable itself only where the
+    /// metavariable's type mentions none at all, as `Nat` does and `Fin n`
+    /// does not; here it is enough that what the type mentions is kept.
+    /// Whether anything changed, and they are worth asking about again.
+    fn narrow(&mut self, lvl: Lvl, a: &VTy, b: &VTy) -> bool {
+        match (&*self.force(a.clone()), &*self.force(b.clone())) {
+            (Value::Opaque(u, _, sa), Value::Opaque(v, _, sb)) if u == v && sa.len() == sb.len() => {
+                let mut changed = false;
+                for pair in sa.iter().zip(sb) {
+                    if let (Elim::App(x), Elim::App(y)) = pair {
+                        changed |= self.narrow(lvl, x, y);
+                    }
+                }
+                changed
+            }
+            (Value::Pi { name, dom: d1, cod: c1, .. }, Value::Pi { dom: d2, cod: c2, .. }) => {
+                let changed = self.narrow(lvl, d1, d2);
+                let (c1, c2) = (self.apply(c1, vvar(lvl, name.clone())), self.apply(c2, vvar(lvl, name.clone())));
+                self.narrow(lvl + 1, &c1, &c2) || changed
+            }
+            (Value::Flex(_, spine), _) if self.narrow_for(lvl, spine, b) => true,
+            (_, Value::Flex(_, spine)) => self.narrow_for(lvl, spine, a),
+            _ => false,
+        }
+    }
+
+    /// The metavariables of `v` kept to the variables of `spine`, what one
+    /// it is to be the same as is applied to.
+    fn narrow_for(&mut self, lvl: Lvl, spine: &[Elim], v: &VTy) -> bool {
+        let mut kept = Vec::new();
+        for e in spine {
+            let Elim::App(v) = e else { return false };
+            let Value::Rigid(l, _, args) = &*self.force(v.clone()) else { return false };
+            if !args.is_empty() {
+                return false;
+            }
+            kept.push(*l);
+        }
+        self.narrow_in(lvl, v, &kept)
+    }
+
+    /// Each metavariable in `v` made not to be applied to any variable but
+    /// those of the levels `kept`, and those bound in `v` itself.
+    fn narrow_in(&mut self, lvl: Lvl, v: &VTy, kept: &[Lvl]) -> bool {
+        let found = applications(&self.quote(lvl, v.clone()), lvl);
+        found.into_iter().fold(false, |changed, (m, args)| {
+            let keep: Option<Vec<bool>> = args.iter().map(|a| a.map(|l| l >= lvl || kept.contains(&l))).collect();
+            keep.is_some_and(|keep| self.narrow_to(m, &keep)) || changed
+        })
+    }
+
+    /// `m` made not to depend on those of its arguments that `keep` does
+    /// not, if its type, and those of the variables it keeps, mention none
+    /// of them.
+    fn narrow_to(&mut self, m: MetaVar, keep: &[bool]) -> bool {
+        let MetaEntry::Unsolved(super::MetaInfo { ty: Some(mt), .. }) = &self.metas[m] else { return false };
+        let mt = mt.clone();
+        let Some(keep) = keep.get(..mt.spine.len()) else { return false };
+        if keep.iter().all(|k| *k) {
+            return false;
+        }
+        let kept: Vec<Lvl> = mt.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
+        // (what its type is of first, the `n` of `Fin n`)
+        self.narrow_in(mt.types.len(), &mt.ty, &kept);
+        let within = |l: Lvl, ty: &VTy| !mentions_level(&self.quote(l, ty.clone()), l, &|i| !kept.contains(&i));
+        if !within(mt.types.len(), &mt.ty) || !kept.iter().all(|l| within(*l, &mt.types[*l].1)) {
+            return false;
+        }
+        self.prune_to(m, keep);
+        true
+    }
+
+    /// What an error that shows `types`, read in `ctx`, is told of a variable
+    /// a signature was generalised over that is in them: where it came from,
+    /// and what to write if it was to be something in particular.
+    fn told(told: &[(Lvl, String)], lvl: Lvl, types: &[&Rc<Core>]) -> Vec<String> {
+        let shown = |at: Lvl| types.iter().any(|t| mentions_level(t, lvl, &|i| i == at));
+        told.iter().filter(|(at, _)| shown(*at)).map(|(_, note)| note.clone()).collect()
+    }
+
+    /// The variables of `ctx` a signature was generalised over, each with
+    /// what an error that shows it is to say.
+    fn generalised_in(&self, ctx: &Ctx) -> Vec<(Lvl, String)> {
+        if self.generalised.is_empty() {
+            return Vec::new();
+        }
+        let of = |(l, b): (Lvl, &super::Binder)| Some((l, self.generalised.get(&b.key?)?.clone()));
+        ctx.binders.iter().enumerate().filter_map(of).collect()
+    }
+
+    /// Report an error whose types are read in `ctx`, with what there is to
+    /// say of those in it that a signature left open.
+    pub(super) fn error_in(&mut self, ctx: &Ctx, node: NodeId, kind: TypeErrorKind) {
+        let told = self.generalised_in(ctx);
+        self.error_told(&told, ctx.lvl, node, kind);
+    }
+
+    fn error_told(&mut self, told: &[(Lvl, String)], lvl: Lvl, node: NodeId, kind: TypeErrorKind) {
+        let notes = match &kind {
+            TypeErrorKind::Mismatch { expected, actual } => Self::told(told, lvl, &[expected, actual]),
+            TypeErrorKind::NotAFunction(ty) => Self::told(told, lvl, &[ty]),
+            TypeErrorKind::NoInstance { wanted, .. } => Self::told(told, lvl, &[wanted]),
+            _ => Vec::new(),
+        };
+        self.error(node, kind);
+        self.errors.last_mut().expect("just made").notes.extend(notes);
     }
 
     // -----------------------------------------------------------------------
@@ -574,7 +753,7 @@ impl Checker {
             None if matches!(*self.force(ty.clone()), Value::Error) => (c, false),
             None => {
                 let actual = self.quote(ctx.lvl, ty);
-                self.error(t.id, TypeErrorKind::Mismatch { expected: Rc::new(Core::LitTy(Builtin::Effect)), actual });
+                self.error_in(ctx, t.id, TypeErrorKind::Mismatch { expected: Rc::new(Core::LitTy(Builtin::Effect)), actual });
                 (Rc::new(Core::Error), false)
             }
         }
@@ -611,7 +790,7 @@ impl Checker {
         let Some(level) = level else {
             let expected = Rc::new(Core::Type(0));
             let actual = self.quote(ctx.lvl, ty);
-            self.error(t.id, TypeErrorKind::Mismatch { expected, actual });
+            self.error_in(ctx, t.id, TypeErrorKind::Mismatch { expected, actual });
             return (Rc::new(Core::Error), Rc::new(Value::Error), 0, Usage::unknown());
         };
         let value = self.eval(&ctx.env, &core);
@@ -1091,7 +1270,10 @@ impl Checker {
             if matches!(sig_dom.kind, TermKind::Omitted) && x.text != *name && !names_implicit(rhs, Icit::Implicit) {
                 let key = self.fresh_key();
                 let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone()));
-                let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
+                let applied = self.apply(cod, vvar(ctx.lvl, name.clone()));
+                let (ty, rest) = (self.quote(ctx.lvl, dom.clone()), self.quote(ctx2.lvl, applied.clone()));
+                self.generalised.insert(key, generalised_note(name, &ty, sig, &rest));
+                let (cod_v, allowed) = self.split_comp(applied);
                 let (body, mut usage) = self.check_against_sig(&ctx2, rhs, sig, cod_v);
                 self.close_effects(&ctx2, rhs.id, &mut usage, allowed);
                 self.leave_key(&ctx2, rhs.id, (Some(key), name), grade.clone(), &mut usage, false);
@@ -1150,13 +1332,7 @@ impl Checker {
         };
         let outer = std::mem::replace(&mut self.linear, linear);
         let printing = crate::core::print_linear(linear);
-        let errors = self.errors.len();
         let result = self.check_group_in(ctx, group);
-        self.explain_generalised(errors);
-        // (what an inner one put off is found with the whole)
-        if self.lets == 0 {
-            self.generalised.clear();
-        }
         crate::core::print_linear(printing);
         self.linear = outer;
         result
@@ -1420,14 +1596,13 @@ impl Checker {
     /// against `Sigma Nat (\n -> Vec n a)`, it is the result that solves
     /// `?b := \n -> Vec n a`, after `Nil` has been checked against `?b Z`.
     /// Whether the question was kept.
-    pub(super) fn postpone(&mut self, lvl: Lvl, actual: &Rc<Value>, expected: &Rc<Value>, node: NodeId) -> bool {
+    pub(super) fn postpone(&mut self, ctx: &Ctx, actual: &Rc<Value>, expected: &Rc<Value>, node: NodeId) -> bool {
+        let lvl = ctx.lvl;
         if !(self.stuck_within(lvl, expected, 3) || self.stuck_within(lvl, actual, 3)) {
             return false;
         }
-        if !self.generalised.is_empty() {
-            self.asked_generalised.push((node, self.generalised.clone()));
-        }
-        self.postponed.push(super::Postponed { lvl, actual: actual.clone(), expected: expected.clone(), node });
+        let told = self.generalised_in(ctx);
+        self.postponed.push(super::Postponed { lvl, actual: actual.clone(), expected: expected.clone(), node, told });
         true
     }
 
@@ -1474,15 +1649,7 @@ impl Checker {
             for p in std::mem::take(&mut self.postponed) {
                 let expected = self.quote(p.lvl, p.expected);
                 let actual = self.quote(p.lvl, p.actual);
-                self.error(p.node, TypeErrorKind::Mismatch { expected, actual });
-                // (with what was said of the group it was asked in)
-                if let Some((_, notes)) = self.asked_generalised.iter().find(|(n, _)| *n == p.node) {
-                    let from = self.errors.len() - 1;
-                    let (now, then) = (std::mem::take(&mut self.generalised), notes.clone());
-                    self.generalised = then;
-                    self.explain_generalised(from);
-                    self.generalised = now;
-                }
+                self.error_told(&p.told, p.lvl, p.node, TypeErrorKind::Mismatch { expected, actual });
             }
         }
     }
@@ -1798,7 +1965,7 @@ impl Checker {
             // Promotion with nothing to say how many uses it must provide:
             // leave the grade to be found out.
             TermKind::BoxIntro(e) => {
-                let grade_c = self.fresh_meta(ctx, nid, "the grade of this box");
+                let grade_c = self.fresh_meta_with(ctx, nid, MetaOrigin::Inferred("the grade of this box".into()), Some(grade_ty()));
                 let grade = self.eval(&ctx.env, &grade_c);
                 let (e_c, e_ty, mut usage) = self.infer(ctx, e);
                 // what goes in a box is a value: `[Nothing]` boxes a
@@ -1951,7 +2118,7 @@ impl Checker {
             }
             None => {
                 let q = self.quote(ctx.lvl, f_ty.clone());
-                self.error(node, TypeErrorKind::NotAFunction(q));
+                self.error_in(ctx, node, TypeErrorKind::NotAFunction(q));
                 err()
             }
         }
@@ -2049,7 +2216,7 @@ impl Checker {
                     let (_, ann_v) = self.check_type(ctx, ty_ann);
                     // (one the expected type is stuck on a meta for, `Token ?s ?d`,
                     // is asked again once more is known)
-                    if !self.unify(ctx.lvl, ann_v.clone(), dom.clone()) && !self.postpone(ctx.lvl, &ann_v, dom, ty_ann.id) {
+                    if !self.unify(ctx.lvl, ann_v.clone(), dom.clone()) && !self.postpone(ctx, &ann_v, dom, ty_ann.id) {
                         let expected = self.quote(ctx.lvl, dom.clone());
                         let given = self.quote(ctx.lvl, ann_v);
                         self.error(ty_ann.id, TypeErrorKind::BinderMismatch { expected, given });
@@ -2215,14 +2382,16 @@ impl Checker {
                     Value::Flex(m, spine) if spine.is_empty() && self.fits_meta(ctx, *m, &actual) => (core, actual),
                     _ => self.insert(ctx, nid, core, actual, &mut usage),
                 };
-                if self.subtype(ctx.lvl, actual.clone(), expected.clone()) {
+                if self.subtype(ctx.lvl, actual.clone(), expected.clone())
+                    || (self.narrow(ctx.lvl, &actual, &expected) && self.subtype(ctx.lvl, actual.clone(), expected.clone()))
+                {
                     (core, usage)
-                } else if self.postpone(ctx.lvl, &actual, &expected, nid) {
+                } else if self.postpone(ctx, &actual, &expected, nid) {
                     (core, usage)
                 } else {
                     let e = self.quote(ctx.lvl, expected.clone());
                     let a = self.quote(ctx.lvl, actual);
-                    self.error(nid, TypeErrorKind::Mismatch { expected: e, actual: a });
+                    self.error_in(ctx, nid, TypeErrorKind::Mismatch { expected: e, actual: a });
                     // An ill-typed term is never evaluated.  A definition's
                     // value is computed eagerly, and one that fails to check
                     // may not terminate: a universe mismatch is exactly how
@@ -2571,10 +2740,10 @@ impl Checker {
         };
         let written = binders(&sig_c);
         let (sig_c, sig_v) = self.generalise(params, sig, sig_c, before);
-        let generalised = std::mem::take(&mut self.generalised);
         // the written domains, for errors about one argument (and for a
         // type it was generalised over, the signature)
-        let mut nodes = vec![sig.id; binders(&sig_c) - written];
+        let extra = binders(&sig_c) - written;
+        let mut nodes = vec![sig.id; extra];
         let mut t = sig;
         while let TermKind::Pi(_, _, _, dom, cod) = &t.kind {
             nodes.push(dom.id);
@@ -2632,9 +2801,17 @@ impl Checker {
             if let Some(level) = level.filter(|l| *l > self.data_level(d)) {
                 if icit == Icit::Explicit || !forced.contains(&lvl) {
                     self.error(node, TypeErrorKind::LargeField { data: d.name.text.clone(), level });
-                    // (one the signature was generalised over)
-                    if let Some((_, note)) = generalised.iter().find(|(a, _)| *a == names[i] && i < names.len() - written) {
-                        self.errors.last_mut().expect("just made").notes.push(note.clone());
+                    // (one the signature was generalised over says so)
+                    if i < extra {
+                        let mut at = &sig_c;
+                        for _ in 0..i {
+                            let Core::Pi { cod, .. } = &**at else { break };
+                            at = cod;
+                        }
+                        if let Core::Pi { name, dom, cod, .. } = &**at {
+                            let note = generalised_note(name, dom, sig, cod);
+                            self.errors.last_mut().expect("just made").notes.push(note);
+                        }
                     }
                 }
             }
@@ -2675,33 +2852,141 @@ fn linear_fields(sig: &hir::Term, core: &Rc<Core>) -> Rc<Core> {
 /// and how many metavariables there were.
 #[derive(Clone, Copy)]
 pub(super) struct BeforeSig {
-    waiting: usize,
+    postponed: usize,
     metas: usize,
 }
 
-/// What an error is told of the type `a` that a signature was generalised
-/// over, `sig` being what comes after it: which variable it is of, and how
-/// to say it. `None` if the signature has none it is of.
-fn any_type_note(a: &str, sig: &Rc<Core>) -> Option<String> {
-    let mut at = sig;
-    while let Core::Pi { name, dom, cod, .. } = &**at {
-        let found = std::cell::Cell::new(false);
-        let said = dom.transform(0, &|c, _| {
-            matches!(&**c, Core::Var(_, x) if x == a).then(|| {
-                found.set(true);
-                Rc::new(Core::LitTy(Builtin::Int))
-            })
-        });
-        if found.get() {
-            let of = match &**dom {
-                Core::Var(..) => format!("the type of `{name}`"),
-                _ => format!("what `{a}` is in the type of `{name}`, `{dom}`"),
-            };
-            return Some(format!("nothing in the signature says {of}, so it is any type; write `{{{name} : {said}}} ->` to say"));
+/// What is still to be found: a type; a grade or a row of effects, whose
+/// own types have nothing in them; anything else, a value; or nothing, it
+/// having been found.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Open {
+    Type,
+    Grade,
+    Value,
+    Found,
+}
+
+/// How what stands for an implicit argument is described, before its name.
+pub(super) const IMPLICIT: &str = "the implicit argument ";
+
+/// How a metavariable made with no type to say is described, if it is a type.
+const TYPES: [&str; 4] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"];
+
+/// Further than every level there is.
+const FAR: Lvl = 1 << 32;
+
+/// The metavariable an application is of, if it is of one.
+fn meta_head(c: &Rc<Core>) -> Option<MetaVar> {
+    let mut head = c;
+    while let Core::App(f, _) = &**head {
+        head = f;
+    }
+    match &**head {
+        Core::Meta(m) => Some(*m),
+        _ => None,
+    }
+}
+
+/// The metavariables in `c`, read at `lvl`, in the order they are met, each
+/// with what it is applied to: the level of each argument that is a variable.
+fn applications(c: &Rc<Core>, lvl: Lvl) -> Vec<(MetaVar, Vec<Option<Lvl>>)> {
+    let found = std::cell::RefCell::new(Vec::new());
+    c.transform(0, &|c, d| {
+        let m = meta_head(c)?;
+        let (mut args, mut head) = (Vec::new(), c);
+        while let Core::App(f, a) = &**head {
+            args.push(a);
+            head = f;
+        }
+        args.reverse();
+        let level = |a: &&Rc<Core>| match &***a {
+            Core::Var(i, _) if *i < lvl + d => Some(lvl + d - i - 1),
+            _ => None,
+        };
+        found.borrow_mut().push((m, args.iter().map(level).collect()));
+        for a in args {
+            let inner = applications(a, lvl + d);
+            found.borrow_mut().extend(inner);
+        }
+        Some(c.clone())
+    });
+    found.into_inner()
+}
+
+/// Whether `c`, read at `lvl`, mentions a variable bound outside it whose
+/// level is one `p` picks.
+fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
+    let found = std::cell::Cell::new(false);
+    c.transform(0, &|c, d| {
+        if matches!(&**c, Core::Var(i, _) if *i >= d && p(lvl + d - i - 1)) {
+            found.set(true);
+        }
+        None
+    });
+    found.get()
+}
+
+/// Whether the universe of the type (or family of types) `c` is at least the
+/// type `m`'s: `m` is it, is in it under a box, or is either end of a
+/// function type in it. (`List m` is in `Type` whatever `m` is in.)
+fn raises(c: &Rc<Core>, m: MetaVar) -> bool {
+    match &**c {
+        Core::Lam(_, b) | Core::BoxTy(_, b) | Core::Comp(b, _) => raises(b, m),
+        Core::Pi { dom, cod, .. } => raises(dom, m) || raises(cod, m),
+        _ => meta_head(c) == Some(m),
+    }
+}
+
+/// The type of a family, `a -> Type 1`, with what it gives in `Type level`.
+fn ending_in(c: &Rc<Core>, level: Level) -> Rc<Core> {
+    match &**c {
+        Core::Pi { name, icit, grade, in_type, dom, cod } => Rc::new(Core::Pi {
+            name: name.clone(),
+            icit: *icit,
+            grade: grade.clone(),
+            in_type: in_type.clone(),
+            dom: dom.clone(),
+            cod: ending_in(cod, level),
+        }),
+        Core::Type(_) => Rc::new(Core::Type(level)),
+        _ => c.clone(),
+    }
+}
+
+/// What an error is told of `a`, of type `ty`, which the signature `sig` was
+/// generalised over, `rest` being what comes after it: which variable of the
+/// user's it is of, and how to say it.
+pub(super) fn generalised_note(a: &str, ty: &Rc<Core>, sig: &hir::Term, rest: &Rc<Core>) -> String {
+    let is_type = matches!(&**ty, Core::Type(_));
+    let any = if is_type { "type".to_string() } else { format!("`{ty}`") };
+    let (mut t, mut at, mut depth) = (sig, rest, 0);
+    while let (TermKind::Pi(Some(x), Icit::Implicit, None, written, sig_cod), Core::Pi { name, dom, cod, .. }) = (&t.kind, &**at) {
+        if !matches!(written.kind, TermKind::Omitted) {
+            break;
+        }
+        // (another it was generalised over is none of the user's)
+        if x.text == *name {
+            let found = std::cell::Cell::new(false);
+            let said = dom.transform(depth, &|c, d| {
+                matches!(&**c, Core::Var(i, _) if *i == d).then(|| {
+                    found.set(true);
+                    if is_type { Rc::new(Core::LitTy(Builtin::Int)) } else { Rc::new(Core::Opaque(usize::MAX, "..".into())) }
+                })
+            });
+            if found.get() {
+                let of = match &**dom {
+                    Core::Var(..) => format!("the type of `{name}`"),
+                    _ => format!("what `{a}` is in the type of `{name}`, `{dom}`"),
+                };
+                return format!("nothing in the signature says {of}, so it is any {any}; write `{{{name} : {said}}} ->` to say");
+            }
+            t = sig_cod;
         }
         at = cod;
+        depth += 1;
     }
-    None
+    format!("nothing in the signature says what `{a}` is, a type it leaves out, so it is any {any}; give it by hand where it is wanted, as `{{Int}}`, to say")
 }
 
 /// `n` names for types a signature is generalised over: `a`, `b`, .. `z`,
