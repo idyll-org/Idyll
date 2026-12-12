@@ -1071,7 +1071,9 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
                        let d = defOf l (M.unwrapOr (A.idyll package nm) (symbol l u)) at core [] [] in
                        setRef l.defs (V.pushBack (getRef l.defs) d)))
           ()
-          (Hm.toVec recs)
+          -- (in the order they were named, as two that have a local `go` each
+          -- may both be the entry's, and the second is `go#2`)
+          (sortOn fst (Hm.toVec recs))
       in
       -- the entry: the program's expression, written out as the REPL
       -- writes it, given to `halt`
