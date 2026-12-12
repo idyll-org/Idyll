@@ -19,7 +19,7 @@
 //! said to be held, and only from or to a representation variable.
 
 use super::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// What is wrong with `p`: nothing, for what the lowering makes.
 pub fn check(p: &Program) -> Vec<String> {
@@ -281,7 +281,7 @@ impl<'p> Checker<'p> {
                 // is known to be in the alternative it comes from)
                 Some(Dest::Known(want)) if matches!((want, &held), (Rep::Var(_), Some(h)) if *h != Rep::Any && !matches!(h, Rep::Var(_))) => {}
                 Some(Dest::Known(want)) => check(self, want, &format!("what `{k}` takes")),
-                Some(Dest::Result) => flows.extend(held.clone().filter(|_| !unit).map(Flow::Rep)),
+                Some(Dest::Result) => flows.extend(if unit { Some(Rep::Unit) } else { held.clone() }.map(Flow::Rep)),
                 Some(Dest::Elsewhere) => {}
                 // (a resumption is held, and so is a continuation never)
                 None => self.wrong(format!("the continuation `{k}` is not bound")),
@@ -344,10 +344,12 @@ impl<'p> Checker<'p> {
 
     /// What `f` gives its continuation, its variables being `is`: each way
     /// seen, through what it ends by calling (`None` for one not seen).
-    fn results(&self, f: &Symbol, is: &HashMap<String, Rep>, seen: &mut HashSet<Symbol>) -> Vec<Held> {
-        if !seen.insert(f.clone()) {
+    fn results(&self, f: &Symbol, is: &HashMap<String, Rep>, seen: &mut Vec<(Symbol, HashMap<String, Rep>)>) -> Vec<Held> {
+        let this = (f.clone(), is.clone());
+        if seen.contains(&this) {
             return Vec::new();
         }
+        seen.push(this);
         let mut out = Vec::new();
         for flow in self.gives.get(f).into_iter().flatten() {
             match flow {
@@ -395,7 +397,7 @@ impl<'p> Checker<'p> {
                         flows.push(Flow::Of(f.clone(), is.clone()));
                         continue;
                     }
-                    let gives = self.results(f, &is, &mut HashSet::new());
+                    let gives = self.results(f, &is, &mut Vec::new());
                     // (what it gives may differ from one alternative of it to
                     // another, as `pick : (b : Bool) -> Of b`'s does: one of
                     // them is what is wanted, or what that is is worked out
@@ -408,13 +410,14 @@ impl<'p> Checker<'p> {
                         },
                         _ => None,
                     };
-                    let fits = |r: &Rep, w: &Rep| r == w || *r == Rep::Unit || alike(r, w) || matches!(r, Rep::Var(_));
+                    let fits = |r: &Rep, w: &Rep| r == w || alike(r, w) || matches!(r, Rep::Var(_));
                     let held = match &wants {
                         Some(Rep::Var(_)) | None => None,
                         Some(_) if gives.contains(&None) => None,
                         Some(w) => {
+                            // (`()` is what is erased, too: no sign of another)
                             let mut seen = gives.iter().flatten();
-                            let first = seen.clone().next();
+                            let first = seen.clone().find(|r| **r != Rep::Unit).or(seen.clone().next());
                             seen.find(|r| fits(r, w)).or(first).filter(|r| !matches!(r, Rep::Var(_))).cloned()
                         }
                     };
@@ -559,10 +562,10 @@ fn put(r: &Rep, is: &HashMap<String, Rep>) -> Rep {
 }
 
 /// Whether two fields of one representation variable may be these: the same,
-/// or both `any`, whose words are in boxes.
+/// or both `any`, whose words are in boxes, or `()`, which nothing looks at.
 fn same_kind(a: &Rep, b: &Rep) -> bool {
     let pointer = |r: &Rep| matches!(r, Rep::Any | Rep::Ptr | Rep::Str);
-    a == b || pointer(a) && pointer(b)
+    a == b || pointer(a) && pointer(b) || *a == Rep::Unit && pointer(b) || pointer(a) && *b == Rep::Unit
 }
 
 /// Whether a value held as `held` may go where `want` is. What is erased is

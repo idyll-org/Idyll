@@ -886,8 +886,11 @@ impl Typer {
         }
         let base = s.ctx.lvl + lets.len();
         let mut binds = Vec::new();
-        while let Value::Pi { name, grade, dom, cod, .. } = &*self.known(s, &t) {
+        // (what it still takes is bound after what is computed first)
+        let mut inner = lets.iter().fold(s.clone(), |s, _| self.bind_unknown(&s, "given"));
+        while let Value::Pi { name, grade, dom, cod, .. } = &*self.known(&inner, &t) {
             let lvl = base + binds.len();
+            inner = self.bind_value(&inner, name, dom);
             let grade = self.chk.to_poly(self.chk.force(grade.clone())).as_constant();
             binds.push((name.clone(), grade, self.chk.quote(lvl, dom.clone())));
             t = self.chk.apply(cod, vvar(lvl, name.clone()));
@@ -1426,8 +1429,10 @@ impl Typer {
             let (made, is) = (self.chk.force(made), self.chk.force(is));
             match (&*made, &*is) {
                 (Value::Rigid(a, _, xs), Value::Rigid(b, _, ys)) if a == b && xs.is_empty() && ys.is_empty() => {}
-                (Value::Flex(..) | Value::Error, _) => {}
+                (Value::Flex(..) | Value::Error, _) | (_, Value::Flex(..) | Value::Error) => {}
                 (_, Value::Rigid(l, _, sp)) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, made.clone())),
+                // (`Refl : Eq x x` making an `Eq b True`, the `x` being `b`)
+                (Value::Rigid(l, _, sp), _) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, is.clone())),
                 (Value::Opaque(a, _, xs), Value::Opaque(b, _, ys)) if a == b && xs.len() == ys.len() => {
                     for (x, y) in xs.iter().zip(ys) {
                         if let (Elim::App(x), Elim::App(y)) = (x, y) {
