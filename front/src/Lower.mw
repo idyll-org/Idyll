@@ -1226,7 +1226,10 @@ fun lift (l0 : L s) (u : Int) (env : LEnv s) : Maybe (Sym, [Param], [Int]) ! { S
                       at
                       (V.range top lvl)
                   in
-                  let w2 = setRef l.defs (V.pushBack (getRef l.defs) (defOf l sym atE core repVars binders)) in
+                  -- (made before what there is so far is read: it may lift
+                  -- others, as one of two that call each other does)
+                  let d = defOf l sym atE core repVars binders in
+                  let w2 = setRef l.defs (V.pushBack (getRef l.defs) d) in
                   Just (sym, allParams, captured))
        | _ -> None)
 
