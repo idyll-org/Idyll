@@ -384,6 +384,18 @@ fun stdDir () : String ! { Process | e } =
 -- which an editor opens by going to a definition Std gives.
 @pub fun isStdDir (dir : String) : Bool ! { Process | e } = sameDir dir (stdDir ())
 
+-- Why a package read from `dir` may not be called `name`, if it may not:
+-- only Std is called Std, whose word the checker takes for what a native
+-- is. The Std every package has is where this compiler writes it
+-- (`stdDir`). One read from anywhere else is not it, whatever it says, but
+-- for the one a compiler is made from, in its own repository, built there
+-- as the root of a build (never what something depends on, which nobody
+-- asked for by name).
+@pub fun misnamedStd (root : String) (dir : String) (name : String) : Maybe String ! { Fs, Process | e } =
+  if name != "Std" or isStdDir dir then None
+  else if sameDir root dir and exists (Path.join dir "../../compiler/idyllic/src/prelude.idl") then None
+  else Just "${dir}/Idyll.toml: only the standard library is called `Std`, and every package has it: call this package something else"
+
 -- Two spellings of a directory, alike but for slashes, `.`, `..` and a slash
 -- at the end (`Path.normalize`), and, of a path with a drive (Windows's),
 -- case, as an editor and `stdDir` each write them.
@@ -480,10 +492,15 @@ def compilerManifest : String = includeStr "../Meadow.toml"
 -- package but Std has. Lingua's resolver fetches what is by git, takes the
 -- newest release a version allows, and keeps what it chose in `idyll.lock`.
 fun dependenciesOf (root : String) (dir : String) (manifest : String) : Result String [Dep] ! { Fs, Process | e } =
-  match (Ws.inheritedVersion dir manifest, declaredIn dir manifest) with
-  | (Err why, _) -> Err why
-  | (_, Err why) -> Err why
-  | (_, Ok ds) -> Ok (if manifestField "name" manifest == Just "Std" then ds else V.pushBack ds (Dep.Path (stdDir ())))
+  let name = plainName (nameOfManifest dir manifest) in
+  match (misnamedStd root dir name, Ws.inheritedVersion dir manifest, declaredIn dir manifest) with
+  | (Just why, _, _) -> Err why
+  | (_, Err why, _) -> Err why
+  | (_, _, Err why) -> Err why
+  -- (nor is a dependency given its name)
+  | (_, _, Ok ds) if V.any (\line -> S.trim (V.getOr "" (S.split "=" line) 0) == "Std") (sectionOf "[dependencies]" manifest) ->
+      Err "`Std` is the standard library, which every package has: call this dependency of `${name}` something else"
+  | (_, _, Ok ds) -> Ok (if name == "Std" then ds else V.pushBack ds (Dep.Path (stdDir ())))
 
 -- What the `[dependencies]` of the manifest at `dir` say, those it takes
 -- from its workspace by what the workspace says of them there.
@@ -893,19 +910,20 @@ fun executableGone (name : String) (out : String) : () ! { Fs | e } =
 -- --- compiling a package ---------------------------------------------------------
 
 -- A package's name, from its manifest: `Name@version`, as the Rust compiler
--- names a package's symbols.
+-- names a package's symbols; but Std just `Std`, as its own modules name
+-- it.
 fun nameOf (dir : String) (sources : [(String, String)]) : String =
   nameOfManifest dir (M.unwrapOr "" (M.map snd (V.find (\s -> S.endsWith "Idyll.toml" (fst s)) sources)))
 
 @pub fun nameOfManifest (dir : String) (manifest : String) : String =
   let name = M.unwrapOr (M.unwrapOr dir (V.last (S.split "/" dir))) (manifestField "name" manifest) in
   match manifestField "version" manifest with
-  | Just v -> "${name}@${v}"
-  | None -> name
+  | Just v if name != "Std" -> "${name}@${v}"
+  | _ -> name
 
 -- A name, with the version its workspace gave it.
 fun versioned (o : UnitsOptions) (name : String) : String =
-  if S.isEmpty o.version then name else "${plainName name}@${o.version}"
+  if S.isEmpty o.version or name == "Std" then name else "${plainName name}@${o.version}"
 
 -- A source's module path, from where it is under `src/`: `src/Collections/
 -- List.idl` is `Collections.List`; `Main.idl` or `Lib.idl` the root.

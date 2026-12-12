@@ -115,7 +115,9 @@ fun contextOf (root : String) (path : String) : Maybe PackageContext ! { Fs, Pro
   if D.isStdDir root then Just (PackageContext { name = "Std#", own, others = [], uses = [], needs = [] })
   else
     let manifest = readToStringOr "" (Path.join root "Idyll.toml") in
-    let name = M.unwrapOr "Main" (Ws.manifestField "name" manifest) in
+    let called = M.unwrapOr "Main" (Ws.manifestField "name" manifest) in
+    -- (one that may not be called Std is not taken for it: a build says so)
+    let name = if M.isSome (D.misnamedStd root root called) then "Std#" else called in
     let others = V.filter (\m -> fst m != own) (modulesAt root) in
     let dirs = D.dependencyDirs root root manifest in
     let found = V.foldl (\acc d -> packagesFrom root [root] acc d) [] dirs in

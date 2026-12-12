@@ -140,7 +140,8 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let datas = hirModuleDatas h root in
   let effects = hirModuleEffects h root in
   -- (only the prelude and Std declare any: what a native is, its type
-  -- included, is taken at its word)
+  -- included, is taken at its word. What reads packages lets nothing but
+  -- Std be called Std: `Driver.misnamedStd`)
   let trusted = \n ->
     let u = uniqueOf h (hirNativeName h n) in
     u < m.first or V.any (\r -> match r with | (lo, hi, name) -> name == "Std" and lo <= u and u < hi) m.ranges

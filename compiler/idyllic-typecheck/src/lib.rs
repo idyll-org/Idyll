@@ -1576,7 +1576,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     // native types first, which the data types and effects may mention; and
     // native operations once those are known, as their types may mention them
     // (only the prelude and Std declare any: what a native is, its type
-    // included, is taken at its word)
+    // included, is taken at its word. What reads packages lets nothing but
+    // Std be called Std: `idyllic::stdlib::named`)
     let trusted = |n: &&hir::NativeDecl| m.package == "Std" || n.name.unique.is_some_and(|u| in_prelude.contains(&u));
     let (natives, foreign): (Vec<&hir::NativeDecl>, Vec<_>) = m.natives.iter().partition(trusted);
     let ctx = tc.declare_natives(&ctx, &natives, true);
