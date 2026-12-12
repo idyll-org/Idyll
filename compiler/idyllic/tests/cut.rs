@@ -541,7 +541,7 @@ fn what_is_under_a_type_a_constructor_holds_is_a_def_of_its_own() {
     let text = lowered(src);
     has(&text, "data idyll:Main/Some { MkSome(desc, any, ptr) }");
     has(&text, "idyll:Main/Some.MkSome(desc(i64), idyll:Prelude/\"#Box\".Box(3),");
-    has(&text, "def idyll:Main/ask.\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, b_N: any, f_N: ptr; k_N: ptr)");
+    has(&text, "def idyll:Main/ask.\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, x_N: any, f_N: ptr; k_N: ptr)");
     has(&text, "prim eq(d_a_N, desc(ptr);");
 }
 
@@ -565,7 +565,7 @@ fn an_operation_is_told_the_types_of_its_own() {
     let text = lowered(src);
     has(&text, "effect idyll:Main/Emit { collect(desc, any) -> ptr }");
     has(&text, "perform idyll:Main/Emit.collect(desc(i64), idyll:Prelude/\"#Box\".Box(3);");
-    has(&text, "def idyll:Main/\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, b_N: any, r_N: ptr; k_N: ptr)");
+    has(&text, "def idyll:Main/\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, x_N: any, r_N: ptr; k_N: ptr)");
 }
 
 #[test]
@@ -585,7 +585,8 @@ fn a_value_of_a_type_that_computes_is_any_where_it_is_kept() {
     let text = lowered(&format!("{of}{get}{pick}f : (b : Bool) -> Int\nf b = let x = pick b in get b x\n\nf True\n"));
     has(&text, "def idyll:Main/Of.\"#rep\" (b_N: bool; k_N: ptr) ! {} =\n  prim if(b_N; μ̃ u_N: unit.\n    <desc(str) | k_N>, μ̃ u_N: unit.\n    <desc(i64) | k_N>)");
     has(&text, "idyll:Main/Of.\"#rep\"(b_N; j_N)");
-    has(&text, "def idyll:Main/f.\"#of\" <'of_N = d_of_N> (b_N: bool, d_of_N: desc; k_N: ptr)");
+    has(&text, "idyll:Main/f.\"#generic1\"(b_N, d_N; k_N)");
+    has(&text, "def idyll:Main/f.\"#generic1\" <'of_N = d_of_N> (b_N: bool, d_of_N: desc; k_N: ptr)");
     // where `b` is nothing at run time, nothing tells it, and the program
     // says so; and so where a function generic in the family would take what
     // it makes inside something else

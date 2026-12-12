@@ -25,6 +25,7 @@ use Strata.Core as C
 use Strata.Tc (Meta)
 use Strata.Ctx (Ctx, Binder)
 use Strata.Ctx as X
+use Idyll.Elab (solutionOf)
 use Strata.Eval (quote, splitComp)
 use Strata.Check as Ch
 use Strata.Check (Verdict)
@@ -55,7 +56,7 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
   -- Strata.Check is handed Core with every solved metavariable its
   -- solution, as a compiled package keeps it (`Core.zonked`)
   let metas = getRef tc.metas in
-  let solutions = V.map (\i -> match V.get metas i with | Just (Meta.Solved v _) -> Just (quote tc 0 v) | _ -> None) (V.range 0 (V.len metas)) in
+  let solutions = V.map (\i -> match V.get metas i with | Just (Meta.Solved v _) -> Just (solutionOf tc i v) | _ -> None) (V.range 0 (V.len metas)) in
   -- a recursive definition is a function, performing nothing as it is
   -- defined (`decl`); a top-level `let` and the program's expression run
   -- as the program starts, so may perform what the runtime handles

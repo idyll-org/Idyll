@@ -57,14 +57,15 @@ impl Lower<'_> {
     pub(super) fn show_answer(&mut self, s: &Scope, ty: &Rc<Value>, k: Consumer) -> Option<(Rep, Consumer)> {
         let v = self.name("answer");
         let body = self.show(s, ty, Producer::Var(v.clone()), k, false)?;
-        let rep = self.flat_rep(s, ty);
+        let rep = self.flat_rep(s, ty)?;
         Some((rep.clone(), Consumer::MuTilde(Binder { name: v, rep }, Box::new(body))))
     }
 
     /// A representation for a closed type: there are no type variables
-    /// where the answer is shown.
-    fn flat_rep(&mut self, s: &Scope, ty: &Rc<Value>) -> Rep {
-        match self.typer.rep(s, ty) {
+    /// where the answer is shown. `None` for one that another field's value
+    /// says, which has nothing to show.
+    fn flat_rep(&mut self, s: &Scope, ty: &Rc<Value>) -> Option<Rep> {
+        Some(match self.typer.rep(s, ty) {
             typer::Rep::I64 => Rep::I64,
             typer::Rep::Word(w) => Rep::Word(w),
             typer::Rep::F64 => Rep::F64,
@@ -75,8 +76,9 @@ impl Lower<'_> {
             typer::Rep::Char => Rep::Char,
             typer::Rep::Ptr => Rep::Ptr,
             typer::Rep::Desc => Rep::Desc,
-            typer::Rep::Var(_) | typer::Rep::Of(_) | typer::Rep::Field(..) | typer::Rep::Any | typer::Rep::Computed | typer::Rep::Stuck(_) => Rep::Any,
-        }
+            typer::Rep::Any => Rep::Any,
+            typer::Rep::Var(_) | typer::Rep::Of(_) | typer::Rep::Field(..) | typer::Rep::Computed | typer::Rep::Stuck(_) => return None,
+        })
     }
 
     /// `x`, of type `ty`, as a string handed to `k`; parenthesised if
@@ -120,7 +122,7 @@ impl Lower<'_> {
             // a box is the IR's one-element tuple
             Shown::Box(inner) => {
                 let v = self.name("x");
-                let rep = self.flat_rep(s, &inner);
+                let rep = self.flat_rep(s, &inner)?;
                 let t = self.name("s");
                 let wrap = concat(vec![text("["), Producer::Var(t.clone()), text("]")], k);
                 let body = self.show(s, &inner, Producer::Var(v.clone()), str_binder(t, wrap), false)?;
@@ -128,6 +130,7 @@ impl Lower<'_> {
             }
             Shown::Array(elem) => Statement::Call(self.array_show(s, ty, &elem)?, vec![x], vec![k]),
             Shown::Data { key, ctors } => {
+                let key = self.shown_as(s, key, ty);
                 let defs = self.data_show(s, &key, ctors.clone())?;
                 let which = match (atom, &defs.atom) {
                     (true, Some(a)) => {
@@ -163,6 +166,19 @@ impl Lower<'_> {
         got.push(Producer::Var(t.clone()));
         let rest = self.show_all(s, items, got, done)?;
         self.show(s, &ty, x, str_binder(t, rest), atom)
+    }
+
+    /// What the type `ty`, written out as `key`, is called by what shows its
+    /// values: another that is written alike, as a `T` of two modules' is, is
+    /// numbered.
+    fn shown_as(&mut self, s: &Scope, key: String, ty: &Rc<Value>) -> String {
+        let is = self.typer.constants_in(s, ty);
+        let known = self.written.entry(key.clone()).or_default();
+        let n = known.iter().position(|k| *k == is).unwrap_or_else(|| {
+            known.push(is);
+            known.len() - 1
+        });
+        if n == 0 { key } else { format!("{key}#{}", n + 1) }
     }
 
     /// What shows a data type's values, made the first time it is asked
@@ -211,7 +227,7 @@ impl Lower<'_> {
                 self.datas.insert(info.data);
             }
             let symbol = self.symbol(c.unique)?;
-            let (fields, vars) = self.shown_fields(s, c);
+            let (fields, vars) = self.shown_fields(s, c)?;
             let kv = Consumer::Var(k.clone());
             let body = match (c.name.as_str(), c.fields.as_slice()) {
                 (name, []) => Statement::Cut(Producer::Str(name.to_string()), kv),
@@ -258,13 +274,14 @@ impl Lower<'_> {
 
     /// A binder for each field a constructor's value holds, with whether it
     /// is held as `any`, and what stands for each it was declared with: the
-    /// binder's variable, or nothing for one that is erased.
-    fn shown_fields(&mut self, s: &Scope, c: &ShownCtor) -> (Vec<(Binder, bool)>, Vec<Producer>) {
+    /// binder's variable, or nothing for one that is erased. `None` if how
+    /// one is held only another's value says.
+    fn shown_fields(&mut self, s: &Scope, c: &ShownCtor) -> Option<(Vec<(Binder, bool)>, Vec<Producer>)> {
         let (mut binders, mut vars) = (Vec::new(), Vec::new());
         let declared = self.unknown_fields(c.unique);
         for (i, f) in c.fields.iter().enumerate() {
             let rep = match f {
-                ShownField::Value(ty) => self.flat_rep(s, ty),
+                ShownField::Value(ty) => self.flat_rep(s, ty)?,
                 ShownField::Type => Rep::Desc,
                 ShownField::Erased => {
                     vars.push(Producer::Unit);
@@ -276,7 +293,7 @@ impl Lower<'_> {
             let any = declared.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
             binders.push((Binder { name, rep }, any));
         }
-        (binders, vars)
+        Some((binders, vars))
     }
 
     /// A data type's values as a field: in parentheses, if its constructor
@@ -287,7 +304,7 @@ impl Lower<'_> {
         for c in ctors {
             let symbol = self.symbol(c.unique)?;
             // (not looked at: one that may be in a box is bound as that)
-            let (fields, _) = self.shown_fields(s, c);
+            let (fields, _) = self.shown_fields(s, c)?;
             let fields = fields.into_iter().map(|(b, any)| if any { Binder { rep: Rep::Any, ..b } } else { b }).collect();
             let whole = vec![Producer::Var(x.clone())];
             let body = if c.fields.is_empty() {
@@ -317,12 +334,13 @@ impl Lower<'_> {
         // the items: the first, then the rest's items if it is a pair too
         let (x, k) = (self.name("x"), self.name("k"));
         let fields = vec![
-            Binder { name: self.name("f"), rep: self.flat_rep(s, &first) },
-            Binder { name: self.name("f"), rep: self.flat_rep(s, &second) },
+            Binder { name: self.name("f"), rep: self.flat_rep(s, &first)? },
+            Binder { name: self.name("f"), rep: self.flat_rep(s, &second)? },
         ];
         let (a, b) = (Producer::Var(fields[0].name.clone()), Producer::Var(fields[1].name.clone()));
         let rest_items = match self.typer.shown(s, &second) {
             Shown::Data { key, ctors } if ctors.len() == 1 && is_pair(&ctors[0]) && self.is_prelude(ctors[0].unique) => {
+                let key = self.shown_as(s, key, &second);
                 self.data_show(s, &key, ctors)?.items
             }
             _ => None,
@@ -350,6 +368,7 @@ impl Lower<'_> {
     /// `#[1; 2]`, `#[1;]`, `#[;]`: the elements in turn, then the brackets.
     fn array_show(&mut self, s: &Scope, array: &Rc<Value>, elem: &Rc<Value>) -> Option<Symbol> {
         let key = self.typer.type_key(s, array)?;
+        let key = self.shown_as(s, key, array);
         if let Some(known) = self.shows.get(&key) {
             return known.clone().map(|d| d.show);
         }
@@ -358,7 +377,7 @@ impl Lower<'_> {
         // the items from `i` up to `n`, separated by "; "
         let (xs, i, n, k) = (self.name("xs"), self.name("i"), self.name("n"), self.name("k"));
         let (e, se, j, rest) = (self.name("e"), self.name("s"), self.name("j"), self.name("s"));
-        let rep = self.flat_rep(s, elem);
+        let rep = self.flat_rep(s, elem)?;
         let kv = || Consumer::Var(k.clone());
         let more = Statement::Call(
             items.clone(),
@@ -467,8 +486,11 @@ impl Lower<'_> {
                 Statement::Call(go.clone(), vec![var(&st), var(&j), var(&j), var(&n), var(&acc2)], vec![kv()]))));
         let which = prim_then("stringByteLength", vec![var(&e)], &len, Rep::I64, test_eq(self, var(&len), int(0), escaped, plain));
         let after = prim_then("add", vec![var(&i), int(1)], &j, Rep::I64, which);
-        let step = prim_then("stringByteAt", vec![var(&st), var(&i)], &b, Rep::I64,
-            Statement::Call(byte.clone(), vec![var(&b)], vec![str_binder(e, after)]));
+        // (a byte as the runtime has one, made an `Int`)
+        let u = self.name("u");
+        let given = Statement::Call(byte.clone(), vec![var(&b)], vec![str_binder(e, after)]);
+        let step = prim_then("stringByteAt", vec![var(&st), var(&i)], &u, Rep::Word(idyllic_builtins::Width::U8),
+            prim_then("toInt", vec![var(&u)], &b, Rep::I64, given));
         let end = prim_then("stringSlice", vec![var(&st), var(&start), var(&n)], &last, Rep::Str, concat(vec![var(&acc), var(&last)], kv()));
         let body = test_eq(self, var(&i), var(&n), step, end);
         let params = vec![(st, Rep::Str), (start, Rep::I64), (i, Rep::I64), (n, Rep::I64), (acc, Rep::Str)];

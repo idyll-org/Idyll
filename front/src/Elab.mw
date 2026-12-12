@@ -161,7 +161,47 @@ fun spineOfCore (c : Core) (args : [Core]) : (Core, [Core]) =
 @pub fun freshMetaWith (tc : Checker s) (ctx : Ctx) (origin : Origin) (ty : Maybe Value) : Core ! { St s | e } =
   let mt = M.map (\t -> MetaTy.MetaTy (X.types ctx) (X.boundLevels ctx) t) ty in
   let m = T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) origin mt) in
+  let w = setRef tc.front.spines (Hm.insert m (X.boundLevels ctx) (getRef tc.front.spines)) in
   V.foldl (\acc v -> Core.App acc v) (Core.Meta m) (X.boundVarCores ctx)
+
+-- Deeper than any context: a variable below it is one of a context.
+def deep : Int = 1073741824
+
+-- The metavariable `m`'s solution `v` as a closed term: a function of the
+-- variables it was applied to where it was made.
+--
+-- It may hold a placeholder that had no answer yet when it was solved: `K a
+-- ?d`, an associated type, of an instance still to be searched for. A
+-- placeholder's answer is said in the context it was made in (`d`, the
+-- parameter), so the solution is applied to those variables again, read
+-- there, and made a function of them once more.
+@pub fun solutionOf (tc : Checker s) (m : Int) (v : Value) : Core ! { St s | e } =
+  let spine = Hm.getOr [] m (getRef tc.front.spines) in
+  let (names, body) =
+    V.foldl
+      (\acc k ->
+        match acc with
+        | (xs, at) ->
+            (match force tc at with
+             | Value.Lam x cl -> (V.pushBack xs (x, k), apply tc cl (Va.vvar k x))
+             | _ -> acc))
+      ([], v)
+      spine
+  in
+  let n = V.len names in
+  let placeOf = \level -> V.foldl (\acc i -> if M.map snd (V.get names i) == Just level then Just i else acc) None (V.range 0 n) in
+  let read =
+    C.transform (quote tc deep body) 0 (\c d ->
+      match c with
+      | Core.Var i x ->
+          if i < d then None
+          else
+            (match placeOf (deep - 1 - (i - d)) with
+             | Just p -> Just (Core.Var (d + n - 1 - p) x)
+             | None -> Just Core.Error)
+      | _ -> None)
+  in
+  V.foldr (\x acc -> Core.Lam (fst x) acc) read names
 
 @pub fun freshMeta (tc : Checker s) (ctx : Ctx) (desc : String) : Core ! { St s | e } = freshMetaWith tc ctx (Origin.Inferred desc) None
 
@@ -1294,7 +1334,10 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   -- each with its place, in the order they were checked
   typing : StRef s Int,
   recording : StRef s Bool,
-  types : StRef s [(Lang.Meta, Core)]
+  types : StRef s [(Lang.Meta, Core)],
+  -- the variables each metavariable was applied to where it was made, by
+  -- their levels (`solutionOf`)
+  spines : StRef s (HashMap Int [Int])
 }
 
 -- Idyll's checker: the kernel's state with Idyll's own beside it, its
@@ -1309,14 +1352,15 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       deferred = newRef [],
       typing = newRef (0 - 1),
       recording = newRef False,
-      types = newRef []
+      types = newRef [],
+      spines = newRef Hm.empty
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), spines = newRef (getRef fr.spines) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -1324,6 +1368,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
     let w2 = setRef fr.elab (getRef old.elab) in
     -- (the types an attempt given up on kept are given up with it)
     let w3 = setRef fr.types (getRef old.types) in
+    let w4 = setRef fr.spines (getRef old.spines) in
     setRef fr.deferred (getRef old.deferred))
 
 -- A node's type, kept if the node holds the place asked about and lies
@@ -2054,8 +2099,14 @@ fun unbox (tc : Checker s) (ctx : Ctx) (x : Ident) (boxed : HirExpr) : Maybe (Ct
         | Value.BoxTy g a -> Just (g, a)
         -- not known to be a box yet: made one, of metavariables with the
         -- old one's spine
-        | Value.Flex _ sp ->
-            let part = \desc -> Value.Flex (T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) (Origin.Inferred desc) None)) sp in
+        | Value.Flex old sp ->
+            let part =
+              \desc ->
+                let m = T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) (Origin.Inferred desc) None) in
+                let spines = getRef tc.front.spines in
+                let w = setRef tc.front.spines (Hm.insert m (Hm.getOr [] old spines) spines) in
+                Value.Flex m sp
+            in
             let g = part "the grade of this box" in
             let a = part "the type inside this box" in
             if unify tc ctx.lvl bTy (Value.BoxTy g a) then Just (g, a) else None

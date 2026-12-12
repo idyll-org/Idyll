@@ -10,7 +10,7 @@ use Strata.Core (Core)
 use Strata.Core as C
 use Strata.Value as Va
 use Strata.Tc (Tc, Meta)
-use Idyll.Elab (Checker)
+use Idyll.Elab (Checker, solutionOf)
 use Strata.Eval (eval, quote)
 use Strata.Ctx (Ctx, Binder, Entry, Info)
 use Strata.Ctx as X
@@ -102,7 +102,7 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let metas = getRef tc.metas in
   let solutions =
     V.map
-      (\i -> match V.get metas i with | Just (Meta.Solved v _) -> if V.elem i placeholders then None else Just (quote tc 0 v) | _ -> None)
+      (\i -> match V.get metas i with | Just (Meta.Solved v _) -> if V.elem i placeholders then None else Just (solutionOf tc i v) | _ -> None)
       (V.range 0 (V.len metas))
   in
   -- (in the order they were checked: `Scc.interleave`)

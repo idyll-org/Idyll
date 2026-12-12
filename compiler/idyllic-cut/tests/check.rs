@@ -1,0 +1,113 @@
+//! The checker of the Cut the lowering makes, and the machine that runs it
+//! looking at how each value is held: what they find, shown on Cut that was
+//! once made of real programs, and answered wrongly or crashed.
+//!
+//! That they find nothing in what is made now is held to over every program
+//! of the corpora, in `idyll-eval`'s tests, for this compiler's and front/'s.
+
+use idyllic_cut::run::Outcome;
+
+fn checked(text: &str) -> Vec<String> {
+    idyllic_cut::check::check(&idyllic_cut::parse::program(text).expect("Cut"))
+}
+
+fn run(text: &str) -> Outcome {
+    idyllic_cut::run::run(&idyllic_cut::parse::program(text).expect("Cut"), 10_000).1
+}
+
+const BOX: &str = "data idyll:Prelude/\"#Box\" <'a0> { Box('a0) }\n\n";
+
+/// A local function lowered with what the first place that uses it knows,
+/// where `x : Of b` is a `str`, and called from another, where it is an
+/// `i64`: "no arm of the case matches" on Glade, and a crash on Silo.
+#[test]
+fn a_local_function_given_what_another_use_of_it_knows() {
+    let text = format!(
+        "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n{BOX}\
+def idyll:Main/f.go (b_1: bool, x_2: str; k_3: ptr) ! {{}} =
+  <x_2 | k_3>
+
+def idyll:Main/f (b_4: bool, x_5: any; k_6: ptr) ! {{}} =
+  prim if(b_4; μ̃ u_7: unit.
+    idyll:Main/f.go(b_4, x_5; k_6), μ̃ u_8: unit.
+    <x_5 | μ̃ b_9: ptr.
+      <b_9 | case {{
+        idyll:Prelude/\"#Box\".Box(v_10: i64) =>
+          idyll:Main/f.go(b_4, v_10; k_6)
+      }}>>)
+
+def idyll:Main/\"#entry\" (; k_11: ptr) =
+  idyll:Main/f(true, idyll:Prelude/\"#Box\".Box(5); k_11)
+"
+    );
+    assert_eq!(checked(&text), ["in idyll:Main/f: `x_2` of idyll:Main/f.go is `str`, and is given `i64`"]);
+    assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
+}
+
+/// A clause's parameter said to be what a family of the operation's own makes
+/// of an `Int`, and given the box it comes in: an address was the answer.
+#[test]
+fn a_clause_given_a_box_for_what_is_in_it() {
+    let text = format!(
+        "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n{BOX}\
+effect idyll:Main/E {{ e1(desc, any) -> any }}
+
+def idyll:Main/\"#generic1\" <'f_2 = d_1> (d_1: desc, x_3: 'f_2, r_4: ptr; k_5: ptr) ! {{}} =
+  <r_4 | resume(x_3; k_5)>
+
+def idyll:Main/\"#entry\" (; k_11: ptr) =
+  <μ b_16.
+    handle {{
+      idyll:Main/E.e1(d_6: desc, x_7: any; r_8: ptr, k_9: ptr) =>
+        idyll:Main/\"#generic1\"(d_6, x_7, r_8; k_9);
+      return(x_10: i64; k_12: ptr) =>
+        <x_10 | k_12>
+    }} in μ b_13.
+      perform idyll:Main/E.e1(desc(i64), idyll:Prelude/\"#Box\".Box(3); μ̃ b_14: ptr.
+        <b_14 | case {{
+          idyll:Prelude/\"#Box\".Box(v_15: i64) =>
+            <v_15 | b_13>
+        }}>)
+    ; b_16 | μ̃ v_17: i64.
+    <v_17 | k_11>>
+"
+    );
+    assert!(checked(&text).iter().any(|why| why.contains("`x_3`") && why.contains("is given `any`")), "{:?}", checked(&text));
+    assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
+}
+
+/// A descriptor is put for the representation variable it is for: what
+/// is given at `'a` is as the descriptor says, and no other.
+#[test]
+fn a_value_is_held_as_the_descriptor_beside_it_says() {
+    let given = |d: &str, v: &str| {
+        format!(
+            "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n\
+def idyll:Main/id <'a_2 = d_1> (d_1: desc, x_3: 'a_2; k_4: ptr) ! {{}} =
+  <x_3 | k_4>
+
+def idyll:Main/\"#entry\" (; k_5: ptr) =
+  idyll:Main/id(desc({d}), {v}; k_5)
+"
+        )
+    };
+    assert_eq!(checked(&given("i64", "3")), [""; 0]);
+    assert_eq!(run(&given("i64", "3")), Outcome::Done(None));
+    assert_eq!(checked(&given("str", "\"s\"")), [""; 0]);
+    assert_eq!(checked(&given("str", "3")), ["in idyll:Main/\"#entry\": `x_3` of idyll:Main/id is `str`, and is given `i64`"]);
+    assert!(matches!(run(&given("str", "3")), Outcome::Wrong(_)));
+    assert_eq!(checked(&given("any", "3")), ["in idyll:Main/\"#entry\": `x_3` of idyll:Main/id is `any`, and is given `i64`"]);
+}
+
+/// What the printer writes is read back as the same program.
+#[test]
+fn what_is_written_is_read_back() {
+    let text = format!(
+        "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n{BOX}\
+def idyll:Main/\"#entry\" (; k_1: ptr) =
+  <idyll:Prelude/\"#Box\".Box(3) | k_1>
+"
+    );
+    let program = idyllic_cut::parse::program(&text).expect("Cut");
+    assert_eq!(idyllic_cut::parse::program(&program.to_string()).as_ref(), Ok(&program));
+}

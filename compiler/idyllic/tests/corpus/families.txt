@@ -1781,7 +1781,7 @@ handle go () with
   return r -> r
   both x y f k -> k y
 %%%
--- h1
+-- h1-2
 data E : Type -> Type where
   IntE : E Int
   FloatE : E Float
@@ -2199,7 +2199,7 @@ s1 : Sigma Bool Of
 s1 = Sigma True 41
 (second {Bool} {Of} (Sigma True 41) + 1, second {Bool} {Of} (Sigma False "s"), first {Bool} {Of} s1)
 %%%
--- refused: q7b
+-- q7b
 Of : (b : Bool) -> Type
 Of True = Int
 Of False = String
@@ -2689,7 +2689,7 @@ tl : {n : Nat} -> {a : Type} -> Vect (S n) a -> Vect n a
 tl (x, xs) = xs
 (drop Z {Int} (), drop (S Z) {Int} (140698833649664, ()), fs (dup (S Z) {Int} (5, ())), dup Z {Int} (), tl {Z} {Int} (7, ()), tl {S Z} {Int} (7, (8, ())))
 %%%
--- x1
+-- x1-2
 f : {a : Type} -> (n : Int) -> (x : a) -> a
 f n x = x
 
@@ -2698,7 +2698,7 @@ g h = h 41
 
 (g (f 1), (f 2) "s")
 %%%
--- x2
+-- x2-2
 two : (a : Type) -> (x : a) -> (b : Type) -> (y : b) -> a
 two a x b y = x
 
@@ -2707,7 +2707,7 @@ app k = k String "s" + k Int 1
 
 app (two Int 20)
 %%%
--- x3
+-- x3-2
 Of : (b : Bool) -> Type
 Of True = Int
 Of False = String
@@ -2729,7 +2729,7 @@ use2 k = (k Int 140698833649664 2, (k Float 2.5 1.5, k String "a" "b"))
 
 (ap (pair 2.5), ap (mk {Of} True 41) + 1, ap (mk {Of} False "s"), use2 (sel (1 + 2)))
 %%%
--- y1
+-- y1-2
 Of : (b : Bool) -> Type
 Of True = Int
 Of False = String
@@ -2750,7 +2750,7 @@ handle go () with
   return r -> r
   ask b k -> let x = pick b in k (get b x + 10) + get b x
 %%%
--- y2
+-- y2-2
 Of : (b : Bool) -> Type
 Of True = Int
 Of False = String
@@ -3639,7 +3639,7 @@ go3 b = two {Of} (nt b) (get (nt b)) (pick (nt b)) (\x -> add (nt b) x)
 
 (go True, go False, go2 True, go2 False, go3 False, go3 True)
 %%%
--- refused: given-onSecond-lambda
+-- given-onSecond-lambda
 data Sigma : (a : Type) -> (a -> Type) -> Type where
   Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
 use Sigma.*
@@ -3657,7 +3657,7 @@ onSecond f (Sigma x y) = f x y
 
 onSecond {Bool} {Of} (\b x -> get b x) (Sigma True 41)
 %%%
--- refused: given-onSecond-unused
+-- given-onSecond-unused
 data Sigma : (a : Type) -> (a -> Type) -> Type where
   Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
 use Sigma.*
@@ -3671,7 +3671,7 @@ onSecond f (Sigma x y) = f x y
 
 onSecond {Bool} {Of} (\b x -> 1) (Sigma True 41)
 %%%
--- refused: given-onSecond
+-- given-onSecond
 data Sigma : (a : Type) -> (a -> Type) -> Type where
   Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
 use Sigma.*
@@ -3689,7 +3689,7 @@ onSecond f (Sigma x y) = f x y
 
 onSecond {Bool} {Of} get (Sigma True 41)
 %%%
--- refused: given-twice-lambda
+-- given-twice-lambda
 Of : (b : Bool) -> Type
 Of True = Int
 Of False = String
@@ -3703,7 +3703,7 @@ twice f = f True 3 + f False "a"
 
 twice (\b x -> get b x)
 %%%
--- refused: given-twice
+-- given-twice
 Of : (b : Bool) -> Type
 Of True = Int
 Of False = String
@@ -4313,7 +4313,7 @@ pc b = take' b (gen {Of} {Int} b (pick b)) 3
 
 (pa True 2.5, pa False "s", pb True 'c', pb False 4, pc True, pc False)
 %%%
--- refused: erased-record-given
+-- erased-record-given
 data Ek : Type 1 where
   Ek : (f : [0] Bool -> Type) -> (b : Bool) -> (p : [0] f b) -> (n : Int) -> Ek
 use Ek.*
@@ -4591,7 +4591,7 @@ give b h x = inc (h x)
 
 (give True (Sigma {Bool} {Of} True) 140698833649664, give False (Sigma {Bool} {Of} False) "a")
 %%%
--- refused: constructor-given
+-- constructor-given
 data Sigma : (a : Type) -> (a -> Type) -> Type where
   Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
 use Sigma.*
@@ -4648,3 +4648,506 @@ f : {b : Bool} -> {c : Type} -> (x : c) -> c
 f x = x
 
 (f {yes} {F yes} (1, 2), f {yes} {F (not' yes)} (2.5, 3), f {False} {both (Pr Int)} ((1, 2), (3, 4)))
+%%%
+-- op-own-family
+effect E where
+  e1 : {f : Type -> Type} -> f Int -> f Int
+
+handle e1 {\a -> a} 3 with
+  return r -> r
+  e1 x k -> k x
+%%%
+-- op-family-of-values
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+effect E where
+  e2 : {f : Bool -> Type} -> (b : Bool) -> f b -> f b
+g : (b : [] Bool) -> Of b
+g b = handle e2 {Of} b (pick b) with
+  return r -> r
+  e2 b x k -> k x
+(g True, g False)
+%%%
+-- op-family-of-values-taken
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+idd : {a : Type} -> a -> a
+idd x = x
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+effect E where
+  e2 : {f : Bool -> Type} -> (b : Bool) -> f b -> f b
+  e5 : {f : Bool -> Type} -> (b : [] Bool) -> (f b -> Int) -> (x : [] f b) -> Int
+h : (b : [] Bool) -> Of b ! E
+h b = let g = e2 {Of} b in g (pick b)
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+j : (b : [] Bool) -> Int ! E
+j b = e5 {Of} b (\x -> get b x) (pick b)
+g : (b : [] Bool) -> (Of b, Int)
+g b = handle (h b, j b) with
+  return r -> r
+  e2 b x k -> k (idd x)
+  e5 b q x k -> k (q x + len (x :: x :: Nil))
+(g True, g False)
+%%%
+-- local-by-its-uses
+Of : Bool -> Type
+Of True = Int
+Of False = String
+get : (b : Bool) -> Of b -> Int
+get True n = n
+get False s = 0
+f : (b : [] Bool) -> (x : [] Of b) -> Int
+f b x =
+  let go : Int -> Int
+      go m = if m <= 0 then get b x else go (m - 1)
+  in if b then go 1 else go 2
+
+(f True 5, f False "a")
+%%%
+-- local-by-its-uses-generic
+Of : Bool -> Type
+Of True = Int
+Of False = String
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+f : (b : [] Bool) -> Int
+f b =
+  let x = pick b
+      go : Int -> Int
+      go m = if m <= 0 then 0 else len (x :: x :: Nil) + go (m - 1)
+  in if b then go 1000 else go 2
+
+(f True, f False)
+%%%
+-- local-param-outer
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+f : (b : [] Bool) -> Int -> Of b
+f b n = go n (pick b)
+  where go : Int -> Of b -> Of b
+        go m x = if m <= 0 then x else go (m - 1) x
+
+(f True 3, f False 4)
+%%%
+-- local-param-assoc
+map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+trait Sz (a : Type) where
+  K : Type
+  key : a -> K
+  kk : K -> Int
+instance Sz Int where
+  K = Float
+  key n = 2.5
+  kk k = if k > 2.0 then 1 else 0
+instance Sz Bool where
+  K = Int
+  key n = 140698833649664
+  kk k = k
+
+f : {a : Type} -> {auto d : [] Sz a} -> (x : a) -> Int -> Int
+f {a} x n = go n (key x :: Nil)
+  where go : Int -> List (K a) -> Int
+        go m Nil = 0
+        go m (k :: ks) = m
+
+(f 3 4, f True 3)
+%%%
+-- local-told-by-outer
+use Maybe.*
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+idd : {a : Type} -> a -> a
+idd x = x
+fs : {a b : Type} -> (a, b) -> a
+fs (x, y) = x
+sn : {a b : Type} -> (a, b) -> b
+sn (x, y) = y
+hd : {a : Type} -> (d : a) -> List a -> a
+hd d Nil = d
+hd d (x :: xs) = x
+twice : {a : Type} -> (x : [] a) -> (a, a)
+twice x = (x, x)
+mi : Maybe Int -> Int
+mi Nothing = 0
+mi (Just n) = n
+slow : Int -> Bool
+slow n = if n <= 0 then True else slow (n - 1)
+Id : Type -> Type
+Id a = a
+Of : Bool -> Type
+Of True = List Int
+Of False = Int
+pick : (b : Bool) -> Of b
+pick True = (1 :: 2 :: Nil)
+pick False = 4
+get : (b : Bool) -> Of b -> Int
+get True v = len v
+get False v = v + 1
+add : (b : Bool) -> Of b -> Of b
+add True v = 9 :: v
+add False v = v * 2
+effect E where
+  e1 : {f : Type -> Type} -> f Int -> f Int
+  e2 : {f : Bool -> Type} -> (b : Bool) -> f b -> f b
+  e3 : {a : Type} -> a -> a
+  e4 : {a : Type} -> a -> (a -> Int) -> Int
+g0 : (b : [] Bool) -> (x : [] Of b) -> (n : [] Int) -> Int
+g0 b x n =
+  let go : (u0 : [] Int) -> (u1 : [] List (Of b)) -> Int -> Int
+      go p0 p1 m = if m <= 0 then (len p1) else (go n p1 (m - 1))
+      hh : (u0 : [] Of b) -> Int -> Of b
+      hh p0 m = if m <= 0 then p0 else (fs (p0, (hh (pick b) (m - 1))))
+  in (go (if b then (get b (pick b)) else (n + 18)) (x :: (idd Nil)) 0)
+((g0 True (pick True) 0), (g0 True (pick True) 2), (g0 False (pick False) 0), (g0 False (pick False) 2))
+%%%
+-- worked-out-where-needed
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+f : (n : [] Int) -> Int
+f n = if n == 0 then 0 else len (pick (10 / n == 5) :: Nil)
+
+(f 2, f 0)
+%%%
+-- worked-out-slow
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+slow : Int -> Bool
+slow n = if n <= 0 then True else slow (n - 1)
+f : (n : [] Int) -> Int
+f n = if n > 99 then 0 else get (slow n) (pick (slow n)) + len (pick (slow n) :: Nil)
+
+(f 3, f 1000000000000000)
+%%%
+-- applied-in-branch
+F : Bool -> Type
+F True = Int -> Int
+F False = Int
+
+us : (b : Bool) -> F b -> Int
+us True f = f 3 + 1
+us False n = n
+
+(us True (\x -> x + 1), us False 4)
+%%%
+-- applied-n-ary
+data Nat = Z | S Nat
+use Nat.*
+Fn : Nat -> Type
+Fn Z = Int
+Fn (S n) = Int -> Fn n
+app : (n : Nat) -> Fn n -> Int
+app Z x = x
+app (S n) f = app n (f 3)
+
+app (S (S Z)) (\x y -> x + y)
+%%%
+-- assoc-solved
+map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+twice : {a : Type} -> (x : [] a) -> (a, a)
+twice x = (x, x)
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+trait Sz (a : Type) where
+  K : Type
+  key : a -> K
+  kk : K -> Int
+instance Sz Int where
+  K = Float
+  key n = 2.5
+  kk k = if k > 2.0 then 1 else 0
+instance Sz Bool where
+  K = Int
+  key n = 140698833649664
+  kk k = k
+
+f : {a : Type} -> {auto d : [] Sz a} -> a -> K a
+f {a} x = ap key x
+
+(f 3, f True)
+%%%
+-- assoc-solved-map
+map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+twice : {a : Type} -> (x : [] a) -> (a, a)
+twice x = (x, x)
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+trait Sz (a : Type) where
+  K : Type
+  key : a -> K
+  kk : K -> Int
+instance Sz Int where
+  K = Float
+  key n = 2.5
+  kk k = if k > 2.0 then 1 else 0
+instance Sz Bool where
+  K = Int
+  key n = 140698833649664
+  kk k = k
+
+f : {a : Type} -> Sz a => List a -> List (K a)
+f xs = map (\x -> key x) xs
+
+(f (3 :: 4 :: Nil), f (True :: Nil))
+%%%
+-- sigma-projections
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+Of : Bool -> Type
+Of True = Int
+Of False = String
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+
+g : (s : [] Sigma Bool Of) -> Int
+g s = get (first s) (second s)
+
+(g (Sigma True 3), g (Sigma False "a"))
+%%%
+-- trait-family-from-unknown
+trait Sh where
+  F : Bool -> Type
+  mk : (b : Bool) -> F b
+  un : (b : Bool) -> F b -> Int
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+sh : Sh
+sh = Sh (\b -> Int) (\b -> 140698833649664) (\b n -> n + 1)
+use' : (d : [] Sh) -> Int
+use' d = d.un True (d.mk True)
+via : (h : Int -> Sh) -> Int
+via h = use' (h 3)
+
+(via (\n -> sh), use' sh)
+%%%
+-- family-of-lists
+-- explicit type argument that is a family with data in it
+V : Bool -> Type
+V True = Int
+V False = List Int
+mk : (b : Bool) -> V b
+mk True = 3
+mk False = 4 :: Nil
+idt : (a : Type) -> a -> a
+idt a x = x
+f : (b : [] Bool) -> V b
+f b = idt (V b) (mk b)
+
+(f True, f False)
+%%%
+-- family-of-arrays
+V : Bool -> Type
+V True = Int
+V False = Array Int
+mk : (b : Bool) -> V b
+mk True = 3
+mk False = #[4; 5]
+idt : (a : Type) -> a -> a
+idt a x = x
+f : (b : [] Bool) -> V b
+f b = idt (V b) (mk b)
+
+(f True, f False)
+%%%
+-- constructor-of-wide
+data Wrap : (Type -> Type) -> Type where
+  MkW : {f : Type -> Type} -> f Int -> Wrap f
+use Wrap.*
+sw : {f : Type -> Type} -> Wrap f -> Wrap f
+sw (MkW x) = MkW x
+un : {f : Type -> Type} -> Wrap f -> f Int
+un (MkW x) = x
+
+un (sw (MkW {\a -> a} 140698833649664))
+%%%
+-- same-name-types-shown
+module M1 where
+  data T = A Int | B
+
+  a : T
+  a = T.A 3
+
+module M2 where
+  data T = C Float | D
+
+  c : T
+  c = T.C 2.5
+
+use M1 (a)
+use M2 (c)
+
+(a, c)
+%%%
+-- array-written-of-a-family
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 0
+f : (b : [] Bool) -> Int
+f b = if b then get b (arrayGetOr (pick b) #[pick b; pick b] 1) else arrayLen #[pick b; pick b; pick b]
+
+(f True, f False)
+%%%
+-- known-by-a-literal
+F : (n : Int) -> Type
+F 0 = Int
+F n = String
+g : (n : Int) -> (x : F n) -> Int
+g n x = case n of
+  0 -> x + 1
+  _ -> 1
+(g 0 3)
+%%%
+-- branch-of-one-type
+use Maybe.*
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+map : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+idd : {a : Type} -> a -> a
+idd x = x
+fs : {a b : Type} -> (a, b) -> a
+fs (x, y) = x
+sn : {a b : Type} -> (a, b) -> b
+sn (x, y) = y
+hd : {a : Type} -> (d : a) -> List a -> a
+hd d Nil = d
+hd d (x :: xs) = x
+twice : {a : Type} -> (x : [] a) -> (a, a)
+twice x = (x, x)
+mi : Maybe Int -> Int
+mi Nothing = 0
+mi (Just n) = n
+slow : Int -> Bool
+slow n = if n <= 0 then True else slow (n - 1)
+Id : Type -> Type
+Id a = a
+Of : Bool -> Type
+Of True = Int
+Of False = List Int
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = (1 :: 2 :: Nil)
+get : (b : Bool) -> Of b -> Int
+get True v = v + 1
+get False v = len v
+add : (b : Bool) -> Of b -> Of b
+add True v = v * 2
+add False v = 9 :: v
+Fn : Bool -> Type
+Fn True = Int -> Int -> Int
+Fn False = Of False -> Int
+mkf : (b : Bool) -> Fn b
+mkf True = (\x y -> x * y)
+mkf False = (\x -> get False x)
+us : (b : Bool) -> Fn b -> Int
+us True f = f 3 4
+us False f = f (pick False)
+g0 : (b : [] Bool) -> (x : [] Of b) -> (n : [] Int) -> Int
+g0 b x n = (hd (hh (case b of { True -> x; False -> 13 }) 0 (pick b)) ((ap (\q -> q) (n + n)) :: Nil))
+  where go : (u0 : [] Int) -> (u1 : [] List (Of b)) -> Int -> Of b
+        go p0 p1 m = if m <= 0 then (idd (pick b)) else (go (get b x) p1 (m - 1))
+        hh : (u0 : [] Int) -> Int -> (u2 : [] Of b) -> Int
+        hh p0 m p2 = if m <= 0 then n else (get b (go n Nil 3))
+((g0 True (pick True) 2), (g0 False (pick False) 2))
+%%%
+-- no-alternative
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+use Eq.*
+no : {n : Nat} -> Eq Z (S n) -> Int
+no r impossible
+f : (n : Nat) -> (h : [] (Eq Z n -> Int)) -> Int
+f n h = 3
+
+(f (S Z) no, 1)
+%%%
+-- refused: given-as-any
+Of : Bool -> Type
+Of True = Int -> Int
+Of False = Int8
+data Is : Bool -> Type where
+  Y : Is True
+  N : Is False
+use Is.*
+mk : {b : Bool} -> Is b -> Of b
+mk p =
+  let y : Of b
+      y = case p of
+        Y -> \n -> n + 1
+        N -> (7 : Int8)
+  in y
+
+(mk Y 3, mk N)

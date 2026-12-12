@@ -1149,14 +1149,27 @@ as; and `f a` (`TRep.Of`) has a descriptor worked out from those. A type
 that computes and is stuck, `Of b` (`TRep.Stuck`), has one too: the family
 is also a `def` from what it looks at to a descriptor, `Of."#rep"`
 (`familyDef`, `described`: its definition lowered as a term is, each type at
-the end of it written as its descriptor). Where a body needs such a
-descriptor the `def` works it out first and calls another, `f."#of"`, which
-has it as a parameter (`keyed`, `finished`), since only a `def`'s signature
-binds a representation variable. And where what tells it is bound only
-inside the body, the part of the body that needs it is made a `def`
-(`far`, `opened`), as what is under a constructor that holds a type is, an
-operation's clause that is told one, and a closure that takes one
-(`genericClosure`).
+the end of it written as its descriptor). Only a `def`'s signature binds a
+representation variable, so a term that needs to know how such a value is
+held (`needs`) is made a `def` of its own, `f."#generic1"`, that is given the
+descriptor (`opened`). It is worked out there, as the term is reached, and no
+sooner: what tells a type may stop, or take for ever, where the term is not
+reached, `Of (10 / n == 5)` where `n` is `0`. What is under a constructor that
+holds a type is made a `def` the same way, and an operation's clause that is
+told one, and a closure that takes one (`genericClosure`).
+
+A variable's slot says how its binder holds it, `SVar x rep`, and the two are
+made together (`holding`), the one place where a type that nothing here tells
+how to hold (`settled` gives `None`) is held as `any`. Anything else that needs
+to be told refuses the program. Where an alternative says more of a variable
+than its binder could, it is bound again as that (`knownAs`).
+
+A `def` made of part of another is given what that part is seen to use, and a
+recursive definition inside another is lowered by what is known at every use
+of it, and not by what its first is in: `go`, used where `b` is `True` and
+where it is `False`, knows neither. Both are found out only as the rest is
+lowered, so what was missed is noted and the program lowered again, until
+nothing is (`Learned`, `lowerAgain`).
 
 A type that computes from something erased is told by nothing. What a call
 gives of one can be given back at once; anything else done with it is
@@ -1169,9 +1182,9 @@ field before it is), holds one form: a pointer or a string as it is, and a
 word in `#Box`, a data type of one field of any representation, declared
 when used (`toAny`, `fromAny`; for what is at a representation variable its
 descriptor is looked at as the program runs). Where an argument is wanted so
-it is given so (`gathered`), and a variable that holds its value so is marked
-(`SVar x True`) and taken out where what the type computes to is known: in
-the alternative where `b` is `True` (`Scope.matched`). A function generic in
+it is given so (`gathered`), and a variable that holds its value so (`SVar x
+Rep.Any`) is taken out where what the type computes to is known: in the
+alternative where `b` is `True` (`Scope.matched`). A function generic in
 a family that computes is told that what is of it is `any`, which is right
 where it takes or gives one as it is, and is refused where it is inside
 something else (`Ty.walk`). A function it is given that takes or gives what
@@ -1184,10 +1197,21 @@ says may still need it: the typer is given every top-level definition as it
 was (`toplevels`), and one that working a type out calls as the program runs
 is made a `def` then, `isE."#told"` (`onlyInTypes`).
 
+The runtimes take a value at its word: an `i64` given to a `str` answers
+wrongly or crashes, and may do neither for small numbers. So the Cut is
+checked (`compiler/idyllic-cut/src/check.rs`, on front/'s text too): every
+call, jump, constructor, primitive, operation and alternative is given values
+held as what takes them says, with a call's descriptors put for its
+representation variables. What cannot be seen so, what a closure is given,
+`run.rs` sees as it runs the Cut on a machine whose values say how they are
+held. `idyll-eval/tests/front.rs` does both for front/'s Cut of every program,
+`spec.rs` for the Rust compiler's, whose debug builds check every program they
+lower.
+
 `idyll-eval/tests/front.rs` also runs front/'s Cut of every program with
 `meadow cut`, on Glade and on Silo, and holds it to the reference
-interpreter: the same printed, the same answer, the same exit status. All
-200 it runs do, on both. (A
+interpreter: the same printed, the same answer, the same exit status. All it
+runs do, on both. (A
 panic in Meadow's back end, should there be one, is counted apart as
 Meadow's.)
 

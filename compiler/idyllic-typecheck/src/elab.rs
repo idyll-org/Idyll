@@ -82,7 +82,7 @@ impl Checker {
     /// The meta's type is `ty` where that is known: see [`MetaTy`].
     pub(super) fn fresh_meta_with(&mut self, ctx: &Ctx, node: NodeId, origin: MetaOrigin, ty: Option<VTy>) -> Rc<Core> {
         let ty = ty.map(|ty| MetaTy { types: Rc::new(ctx.types()), spine: ctx.bound_levels().collect(), ty });
-        let m = self.new_meta(node, origin, ty);
+        let m = self.new_meta(node, origin, ty, ctx.bound_levels().collect());
         ctx.bound_var_cores().fold(Rc::new(Core::Meta(m)), |acc, v| Rc::new(Core::App(acc, v)))
     }
 
@@ -512,7 +512,7 @@ impl Checker {
     /// arrows' grades are being worked out does not depend on the
     /// parameters before them for that.
     pub(super) fn inferred_grade(&mut self, ctx: &Ctx, node: NodeId, name: &str) -> (Rc<Core>, Rc<Value>) {
-        let m = self.new_meta(node, MetaOrigin::Inferred(format!("the grade of {name}")), None);
+        let m = self.new_meta(node, MetaOrigin::Inferred(format!("the grade of {name}")), None, Rc::new([]));
         self.inferred.insert(m, super::Inferred { args: 0, waiting: Vec::new() });
         let c = Rc::new(Core::Meta(m));
         let v = self.eval(&ctx.env, &c);
@@ -533,7 +533,7 @@ impl Checker {
             let p = a.counts.remove(&k).unwrap_or_default();
             let q = theirs.remove(&k).unwrap_or_default();
             let joined = if self.waits_on(&p).is_some() || self.waits_on(&q).is_some() {
-                let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None);
+                let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None, Rc::new([]));
                 self.joins.push((j, p, q));
                 Poly::atom(Rc::new(Value::Flex(j, Default::default())))
             } else {
@@ -1658,9 +1658,10 @@ impl Checker {
             // they depend on exactly what it could: metas made in *this*
             // context could mention the box itself, and then the old one —
             // made outside its binder — could not be solved with them.
-            Value::Flex(_, sp) => {
+            Value::Flex(m, sp) => {
+                let spine = self.spine_of(*m);
                 let mut part = |desc: &str| {
-                    let m = self.new_meta(boxed.id, MetaOrigin::Inferred(desc.into()), None);
+                    let m = self.new_meta(boxed.id, MetaOrigin::Inferred(desc.into()), None, spine.clone());
                     Rc::new(Value::Flex(m, sp.clone()))
                 };
                 let (grade, a) = (part("the grade of this box"), part("the type inside this box"));

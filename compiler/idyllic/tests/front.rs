@@ -194,21 +194,68 @@ fn the_types_agree() {
     );
 }
 
+/// The programs of `families.txt` with a declaration that `Strata.Check`
+/// rejects, by why it does.
+const BEYOND_STRATA: &[(&str, &[&str])] = &[
+    (
+        // `pick True = 3` where `pick : (b : Bool) -> Of b`: an `Int` is an
+        // `Of b` only as `b` is `True` there
+        "it does not know what a value matched on is in each alternative",
+        &[
+            "a1", "a2", "a3", "b4", "b5", "c1", "c10", "c16", "c2", "m_f", "m_p1", "m_p2", "m_p3",
+            "z1", "z2", "z3", "g7", "q12", "q17", "q20", "q21", "q22", "q23", "q24", "q26", "q4",
+            "q4b", "q5", "q5b", "q6", "q8", "q9", "v1", "v3", "v4", "v6", "v7", "v8", "v9", "vc",
+            "ve", "vf", "w8", "w9", "wa", "y1-2", "y2-2", "y3", "y4", "y5", "y6", "y7", "y8", "ap-
+            pick-lambda", "ap-pick", "applied-family", "computes-to-fn", "dependent-apply",
+            "dependent-given", "erased-index-fn", "given-fn-back", "given-fn-curried", "given-fn-
+            generic", "given-fn-list", "given-fn-of-fn", "given-fn-opened", "given-fn-pair", "given-
+            fn-partial", "given-fn-recursive", "given-fn-small", "given-fn", "given-onSecond-
+            lambda", "given-onSecond", "given-twice-lambda", "given-twice", "inside-list", "inside-
+            maybe", "inside-pair", "only-in-types", "erased-taken", "erased-arg-family", "erased-
+            field-family", "erased-index-only", "erased-op", "erased-partial", "erased-wrap",
+            "erased-any", "constructor-of-fn", "given-fn-partial-call", "given-fn-iterated",
+            "erased-beside", "erased-in-closure", "constructor-partial", "constructor-given", "op-
+            family-of-values", "op-family-of-values-taken", "local-by-its-uses", "local-by-its-uses-
+            generic", "local-param-outer", "local-told-by-outer", "worked-out-where-needed",
+            "worked-out-slow", "applied-in-branch", "sigma-projections", "trait-family-from-
+            unknown", "family-of-lists", "family-of-arrays", "array-written-of-a-family", "known-by-
+            a-literal", "branch-of-one-type",
+        ],
+    ),
+    (
+        // front/ hands it one in the scope of the top level, and not of the
+        // definition it is in, so what it uses of that is another variable
+        "a recursive definition that uses an argument of the one it is inside of",
+        &["e11", "j9", "k9", "m_g3", "x4", "q2b", "q8", "y3", "front-local-mutual", "local-by-its-uses", "local-by-its-uses-generic", "local-param-outer", "local-param-assoc", "local-told-by-outer", "branch-of-one-type"],
+    ),
+    (
+        "a family given as a bare lambda, `{\\_ -> Int}`, whose binder the elaborator says no type of",
+        &["a5", "b1"],
+    ),
+];
+
+/// What an entry of `families.txt` is called: `-- name`, after what it says
+/// of itself.
+fn family_named(src: &str) -> &str {
+    let name = src.lines().next().unwrap_or("").trim_start_matches("-- ");
+    let name = name.trim_start_matches("refused: ").trim_start_matches("type only: ");
+    name.split(':').next().unwrap_or("").trim()
+}
+
 /// Strata's own checker of Core (`Strata.Check`, run by front/'s
 /// `Recheck`) accepts every declaration front/ elaborates from a program
 /// that checks. That checker shares the kernel with front/'s elaborator but
 /// not its rules, so this is a check on what the elaborator writes that
 /// neither compiler's differential gives. A form it does not check yet is
 /// counted, by form, not failed; a rejection fails.
+///
+/// Some programs of type families ([`BEYOND_STRATA`]) have a declaration that
+/// it rejects, for what it does not know or front/ does not tell it.
 #[test]
 fn strata_accepts_what_front_elaborates() {
     let std_dir = repo().join("lib/Std/src");
     let std_dir = std_dir.to_string_lossy();
-    // (not those of type families: `Strata.Check` does not know what a `Bool`
-    // matched on is in each alternative, so `Of b` is no `Int` to it where
-    // `b` is `True`; and front/ places a recursive definition that uses an
-    // argument of the one it is inside of, among them, where it is not)
-    let programs: Vec<(String, String)> = corpus().into_iter().filter(|(name, _)| !name.starts_with("families")).collect();
+    let programs = corpus();
     let args = ["recheck", "--prelude", "_prelude.txt", "--std", &std_dir];
     let theirs = match dumps(&args, &[("_prelude.txt", idyllic::pipeline::PRELUDE)], &programs) {
         Ok(d) => d,
@@ -221,7 +268,11 @@ fn strata_accepts_what_front_elaborates() {
     let mut accepted = 0;
     let mut unsupported = std::collections::BTreeMap::<String, (usize, String)>::new();
     let mut rejected = Vec::new();
-    for ((name, _), dump) in programs.iter().zip(&theirs) {
+    let mut beyond = 0;
+    for ((name, src), dump) in programs.iter().zip(&theirs) {
+        let entry = if name.starts_with("families") { family_named(src) } else { "" };
+        let known = BEYOND_STRATA.iter().any(|(_, entries)| entries.contains(&entry));
+        let before = rejected.len();
         for line in dump.lines() {
             let Some((decl, verdict)) = line.split_once(": ") else { continue };
             if verdict == "accepted" {
@@ -232,10 +283,19 @@ fn strata_accepts_what_front_elaborates() {
                 rejected.push(format!("{name}: {decl}: {verdict}"));
             }
         }
+        // one known to have one it rejects still does, or is off the list
+        if known {
+            if rejected.len() == before {
+                rejected.push(format!("{name}: {entry} is accepted whole, and is listed as one that is not"));
+            } else {
+                beyond += rejected.len() - before;
+                rejected.truncate(before);
+            }
+        }
     }
     let refused: usize = unsupported.values().map(|v| v.0).sum();
     eprintln!(
-        "recheck: {} programs, {accepted} declarations accepted, {} rejected, {refused} not checked yet",
+        "recheck: {} programs, {accepted} declarations accepted, {} rejected, {beyond} more known to be, {refused} not checked yet",
         programs.len(),
         rejected.len()
     );

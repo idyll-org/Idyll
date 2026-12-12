@@ -262,6 +262,9 @@ pub struct MetaInfo {
     /// what the metavariable's solution must be a member of, where that is
     /// known
     pub ty: Option<MetaTy>,
+    /// the levels of the bound variables it was applied to where it was
+    /// made (see [`Checker::solution`])
+    pub spine: Rc<[Lvl]>,
 }
 
 /// The type of a metavariable, in the context it was made in.  A meta is
@@ -1770,11 +1773,11 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .iter()
         .enumerate()
         .map(|(i, e)| match e {
-            // metas are closed, so their solutions make sense in any context;
-            // but for an overloaded name's placeholders, which were written
+            // metas are closed, so their solutions make sense in any context
+            // (see [`Checker::solution`]); but for an overloaded name's placeholders, which were written
             // over (see [`overloads`])
             MetaEntry::Solved(_, _) if tc.placeholders.contains(&i) => None,
-            MetaEntry::Solved(v, _) => Some(tc.quote(0, v.clone())),
+            MetaEntry::Solved(v, info) => Some(tc.solution(v, info)),
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
@@ -1839,8 +1842,8 @@ impl Checker {
     fn solved_in(&self, ty: &Rc<Core>) -> Rc<Core> {
         ty.rewrite(0, &|c, _| match c {
             Core::Meta(m) => match &self.metas[*m] {
-                MetaEntry::Solved(v, _) => {
-                    let answer = self.quote(0, v.clone());
+                MetaEntry::Solved(v, info) => {
+                    let answer = self.solution(v, info);
                     let open = std::cell::Cell::new(false);
                     answer.rewrite(0, &|c, d| {
                         if matches!(c, Core::Var(i, _) if *i >= d) {
@@ -1960,9 +1963,46 @@ impl Checker {
         self.next_key
     }
 
-    fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>) -> MetaVar {
-        self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty }));
+    fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>, spine: Rc<[Lvl]>) -> MetaVar {
+        self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
         self.metas.len() - 1
+    }
+
+    /// The variables a metavariable was applied to where it was made.
+    fn spine_of(&self, m: MetaVar) -> Rc<[Lvl]> {
+        let (MetaEntry::Unsolved(info) | MetaEntry::Solved(_, info)) = &self.metas[m];
+        info.spine.clone()
+    }
+
+    /// A metavariable's solution as a closed term: a function of the
+    /// variables it was applied to where it was made.
+    ///
+    /// It may hold a placeholder that had no answer yet when it was solved:
+    /// `K a ?d`, an associated type, of an instance still to be searched
+    /// for. A placeholder's answer is said in the context it was made in
+    /// (`d`, the parameter), so the solution is applied to those variables
+    /// again, read there, and made a function of them once more.
+    fn solution(&self, v: &Rc<Value>, info: &MetaInfo) -> Rc<Core> {
+        // (deeper than any context: a variable below it is one of a context)
+        const DEEP: Lvl = 1 << 30;
+        let (mut names, mut body) = (Vec::new(), v.clone());
+        for k in info.spine.iter() {
+            let Value::Lam(x, b) = &*self.force(body.clone()) else { break };
+            body = self.apply(b, Rc::new(Value::Rigid(*k, x.clone(), Vec::new())));
+            names.push(x.clone());
+        }
+        let params = &info.spine[..names.len()];
+        let read = self.quote(DEEP, body).rewrite(0, &|c, d| match c {
+            Core::Var(i, x) if *i >= d => {
+                let level = DEEP - 1 - (i - d);
+                Some(match params.iter().rposition(|k| *k == level) {
+                    Some(p) => Rc::new(Core::Var(d + params.len() - 1 - p, x.clone())),
+                    None => Rc::new(Core::Error),
+                })
+            }
+            _ => None,
+        });
+        names.into_iter().rev().fold(read, |acc, x| Rc::new(Core::Lam(x, acc)))
     }
 
     /// Report every goal, `?name`, with its type and context: a warning, so

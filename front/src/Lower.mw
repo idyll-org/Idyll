@@ -36,9 +36,9 @@ use Strata.Eval (quote)
 use Strata.Grade (Grade)
 use Strata.Grade as G
 use Strata.Tc (Tc, Meta, CtorInfo, OpInfo, EffectInfo)
-use Idyll.Elab (Checker)
+use Idyll.Elab (Checker, solutionOf)
 use Strata.Tc as T
-use Idyll.Typer (TRep, Shown, ShownField, Scope, Walk)
+use Idyll.Typer (TRep, Shown, ShownField, Scope, Walk, Known)
 use Idyll.Typer as Ty
 use Idyll.Prune as Pr
 use Idyll.Check (Checked)
@@ -106,10 +106,11 @@ data Param = PValue Rep | PDesc | PSkip | PDict Rep Int [Int] | PFamily | PKeyed
 
 -- What a variable of Core's context is, in Cut.
 data Slot
-  -- a value, and whether its variable holds it as `any` (`toAny`): one of a
-  -- type that computes, `Of b`, which is taken out of that wherever what `b`
-  -- is says what it is
-  = SVar String Bool
+  -- a value, and how its variable holds it, which is how it was bound
+  -- (`holding`): as its type says, or as `any` (`toAny`) where nothing told
+  -- how one of it is, `Of b`. It is taken out of that wherever what `b` is
+  -- says what it is, and a type that is only a descriptor is held as one
+  = SVar String Rep
   -- a type parameter: the descriptor variable carrying it, if there is
   -- one, and the representation variable it is
   | STypeVar (Maybe String) String
@@ -117,11 +118,23 @@ data Slot
   -- descriptor and of which it is of those it takes (`PFamily`)
   | SFamily String String
   | SErased
+  -- something there where what is being made a `def` of its own was, and not
+  -- passed to it, as nothing was seen to need it: if something does, whose it
+  -- is (`Owner`) wants it, and the program is lowered again (`Learned`)
+  | SMissing Owner
   | SVal Sym
   | SDef Sym [Param]
   | SPrim Prim
   -- a handler clause's resumption
   | SResume String
+
+-- What a `def` made of part of another is of: a recursive definition inside
+-- another, by its unique, or anything else, by its symbol; written out.
+type Owner = String
+
+fun localOwner (u : Int) : Owner = "local " ++ show u
+
+fun partOwner (sym : Sym) : Owner = A.symText sym
 
 -- The slots of Core's context, the typer's scope, and the fields that are
 -- types of the records bound at levels of it: the level, the field's
@@ -140,9 +153,34 @@ record LEnv s = {
   keys : [(TRep, String, String)]
 }
 
--- A `def` being lowered: its symbol, how many variables were in scope as
--- its body began, and what its body was found to need (`keyed`).
-data Frame = Frame Sym Int [(TRep, String, String)]
+-- What a `def` made of part of another is given of it (`enclosed`): the
+-- scope it has that in, its parameters and representation variables; what it
+-- is given for them, where it is made, with what has to be worked out first;
+-- and the representation variable each of the ones where it was made is.
+record Enclosed s = {
+  at : LEnv s,
+  params : [Binder],
+  repVars : [(String, String)],
+  given : [CutProd],
+  bound : [(String, Rep, CutProd)],
+  names : [(String, String)]
+}
+
+-- What lowering a program once tells of how to lower it again: as little as
+-- was seen to be needed is done the first time, and what that leaves out is
+-- found where it is missed.
+--
+-- `wants`: the variables, by their levels, that a `def` made of part of
+-- another is to be given too. `known`: what is known wherever each recursive
+-- definition inside another is used, which alone it may be lowered by: one
+-- used in two alternatives of a `case` is not to take what the first says
+-- for true in the other. `again`: whether something was found that lowering
+-- this time did not know.
+record Learned s = {
+  wants : StRef s (HashMap String [Int]),
+  known : StRef s (HashMap Int Known),
+  again : StRef s Bool
+}
 
 fun slotsOf (e : LEnv s) : [Slot] = e.slots
 
@@ -231,9 +269,16 @@ record L s = {
   -- how many closures generic in a type have been made `def`s of their own
   -- (`genericClosure`), in each `def`
   generics : StRef s (HashMap String Int),
-  -- for each `def` being lowered, innermost last, what it was found to need
-  -- the representation of (`keyed`)
-  frames : StRef s [Frame],
+  -- the `def`s being lowered, innermost last
+  frames : StRef s [Sym],
+  -- what lowering the program before told, and what this time does
+  learned : Learned s,
+  -- what is known wherever each definition lifted has been used so far, and
+  -- what it was lowered by
+  seen : StRef s (HashMap Int (Known, Known)),
+  -- each type shown, as it is written, with the constants each that is
+  -- written so mentions (`shownAs`)
+  written : StRef s (HashMap String [[Int]]),
   -- the continuations that take what they are given as `any`
   asAny : StRef s [String],
   -- the continuations that take the descriptor of a type, given the type
@@ -489,13 +534,18 @@ fun symbol (l : L s) (u : Int) : Maybe Sym =
 
 fun symbolOr (l : L s) (u : Int) (fallback : String) : Sym = M.unwrapOr (A.idyll "" fallback) (symbol l u)
 
--- A representation the typer gave, in terms of the context's variables, or
--- `any` for what is not known here.
-fun rep (l : L s) (env : LEnv s) (r : TRep) : Rep ! { St s | e } = M.unwrapOr Rep.Any (settled l env r)
+-- A variable for a value that is held as `told` says, or, where nothing told
+-- how one of its type is, as `any`: what binds it, and its slot, which says
+-- the same. The one place that takes what is not told for `any`.
+fun holding (l : L s) (hint : String) (told : Maybe Rep) : (Binder, Slot) ! { St s | e } =
+  let x = name l hint in
+  let r = M.unwrapOr Rep.Any told in
+  (Binder.Binder x r, Slot.SVar x r)
 
 -- A representation the typer gave, in terms of the context's variables: how
 -- a value is wherever nothing says it is `any`. None if nothing here says
--- what it is.
+-- what it is: whoever asks refuses the program, or holds the value as `any`
+-- and says so (`holding`).
 fun settled (l : L s) (env : LEnv s) (r : TRep) : Maybe Rep ! { St s | e } =
   match r with
   | TRep.I64 -> Just Rep.I64
@@ -515,64 +565,98 @@ fun settled (l : L s) (env : LEnv s) (r : TRep) : Maybe Rep ! { St s | e } =
   | TRep.Field lvl i ->
       (match fieldAt env lvl i with
        | Just (_, _, Just _, a) -> Just (Rep.Var a)
-       | _ -> None)
-  | TRep.Of _ -> M.map (\da -> Rep.Var (snd da)) (keyed l env r)
-  | TRep.Stuck _ -> M.map (\da -> Rep.Var (snd da)) (keyed l env r)
+       | _ -> M.map (\da -> Rep.Var (snd da)) (keyOf env r))
+  | TRep.Of _ -> M.map (\da -> Rep.Var (snd da)) (keyOf env r)
+  | TRep.Stuck _ -> M.map (\da -> Rep.Var (snd da)) (keyOf env r)
   | TRep.Computed -> None
 
--- The same as `settled`, for a variable of a `def` to be made, `env` its
--- scope: by what that has, and not what the one being lowered does.
-fun boundAs (l : L s) (env : LEnv s) (r : TRep) : Maybe Rep ! { St s | e } =
-  let mine = \u -> M.map (\k -> match k with | (_, _, a) -> Rep.Var a) (V.find (\k -> match k with | (m, _, _) -> m == r) env.keys) in
-  match r with
-  | TRep.Of _ -> mine ()
-  | TRep.Stuck _ -> mine ()
-  | _ -> settled l env r
+-- The descriptor and representation variables of what a family makes of some
+-- types, `f a`, of a type that computes, `Of b`, or of one a record holds,
+-- where they have been worked out: given with a parameter, or to a `def` made
+-- for what needs them (`opened`).
+fun keyOf (env : LEnv s) (r : TRep) : Maybe (String, String) =
+  M.map (\k -> match k with | (_, d, a) -> (d, a)) (V.find (\k -> match k with | (m, _, _) -> m == r) env.keys)
 
--- The descriptor and representation variables of what a family makes of
--- some types, `f a`, or of a type that computes, `Of b`: given with a
--- parameter, or else asked of the `def` being lowered, which will work it
--- out before its body runs (`finished`). None if it cannot: if some of what
--- it is told by is bound inside the body, or is nothing at run time.
-fun keyed (l : L s) (env : LEnv s) (r : TRep) : Maybe (String, String) ! { St s | e } =
-  match keyOf l env r with
-  | Just found -> Just found
-  | None ->
-      let frames = getRef l.frames in
-      (match V.last frames with
-       | None -> None
-       | Just (Frame.Frame sym level keys) ->
-           let told = Ty.toldBy env.scope r in
-           let isStuck = match r with | TRep.Stuck _ -> True | _ -> False in
-           if V.isEmpty told or V.any (\lv -> lv >= level) told then None
-           else if isStuck and not (Ty.canTell env.scope r (there env)) then None
-           else
-             let d = name l "d_of" in
-             let a = name l "of" in
-             let w = setRef l.frames (V.set frames (V.len frames - 1) (Frame.Frame sym level (V.pushBack keys (r, d, a)))) in
-             Just (d, a))
-
--- The same, if it is known already.
-fun keyOf (l : L s) (env : LEnv s) (r : TRep) : Maybe (String, String) ! { St s | e } =
-  let asked = match V.last (getRef l.frames) with | Just (Frame.Frame _ _ keys) -> keys | None -> [] in
-  M.map (\k -> match k with | (_, d, a) -> (d, a)) (V.find (\k -> match k with | (m, _, _) -> m == r) (V.append env.keys asked))
-
--- Which of `env`'s variables are there when the program runs.
+-- Which of `env`'s variables are there when the program runs: one not passed
+-- to what is being lowered is, once that asks for it.
 fun there (env : LEnv s) : [Bool] =
   V.map (\x -> match x with | Slot.SErased -> False | Slot.STypeVar None _ -> False | Slot.SResume _ -> False | _ -> True) env.slots
 
--- The variables that tell what `r` is, if the `def` being lowered could not
--- work that out before its body runs, as it binds some of them there, but
--- one made of part of the body could (`opened`).
-fun far (l : L s) (env : LEnv s) (r : TRep) : Maybe [Int] ! { St s | e } =
-  match r with
-  | TRep.Stuck _ ->
-      if M.isSome (keyOf l env r) or not (Ty.canTell env.scope r (there env)) then None
-      else
-        let told = Ty.toldBy env.scope r in
-        let level = match V.last (getRef l.frames) with | Just (Frame.Frame _ lv _) -> lv | None -> 0 in
-        if V.any (\lv -> lv >= level) told then Just told else None
-  | _ -> None
+-- Whether a descriptor of `r` can be had here: whether what tells it is there
+-- as the program runs.
+fun tellable (l : L s) (env : LEnv s) (r : TRep) : Bool ! { St s | e } =
+  let told = Ty.toldBy env.scope r in
+  let tells =
+    \lv ->
+      match (r, V.get env.slots lv) with
+      | (_, Just (Slot.SMissing _)) -> True
+      | (TRep.Var _, Just (Slot.STypeVar (Just _) _)) -> True
+      | (TRep.Var _, Just (Slot.SVar _ held)) -> held == Rep.Desc
+      | (TRep.Of _, Just (Slot.STypeVar (Just _) _)) -> True
+      | (TRep.Of _, Just (Slot.SFamily _ _)) -> True
+      | (TRep.Of _, Just (Slot.SVar _ _)) -> True
+      | (TRep.Field _ _, Just (Slot.SVar _ _)) -> True
+      | (TRep.Stuck _, Just Slot.SErased) -> False
+      | (TRep.Stuck _, Just (Slot.STypeVar None _)) -> False
+      | (TRep.Stuck _, Just (Slot.SResume _)) -> False
+      | (TRep.Stuck _, Just _) -> True
+      | _ -> False
+  in
+  if V.isEmpty told or not (V.all tells told) then False
+  else
+    -- (there where this was made a `def` of its own, and wanted after all)
+    let missing = V.concatMap (\lv -> match V.get env.slots lv with | Just (Slot.SMissing owner) -> [(owner, lv)] | _ -> []) told in
+    let w = V.foldl (\u m -> want l (fst m) (snd m)) () missing in
+    V.isEmpty missing
+
+-- Something that a `def` made of part of another was not given is needed in
+-- it.
+fun want (l : L s) (owner : Owner) (lvl : Int) : () ! { St s | e } =
+  let all = getRef l.learned.wants in
+  let mine = Hm.getOr [] owner all in
+  if V.elem lvl mine then ()
+  else
+    let w = setRef l.learned.wants (Hm.insert owner (insertSorted mine lvl) all) in
+    setRef l.learned.again True
+
+-- Whether how a value of `r` is held has to be worked out, here, and can be:
+-- then what needs it is made a `def` that is given it (`opened`). It is
+-- worked out there and no sooner, as what tells it may be anything: `Of (10 /
+-- n == 5)`, where `n` is not `0` only here.
+fun opens (l : L s) (env : LEnv s) (r : TRep) : Bool ! { St s | e } =
+  let told = match r with | TRep.Of _ -> True | TRep.Stuck _ -> True | TRep.Field _ _ -> True | TRep.Var _ -> True | _ -> False in
+  told and M.isNone (settled l env r) and tellable l env r
+
+-- The first of `rs` that has to be worked out here.
+fun firstOpens (l : L s) (env : LEnv s) (rs : [TRep]) : Maybe TRep ! { St s | e } =
+  V.foldl (\acc r -> match acc with | Just _ -> acc | None -> if opens l env r then Just r else None) None rs
+
+-- What lowering `c` itself, and not what is in it, needs to have worked out
+-- first.
+fun needs (l : L s) (env : LEnv s) (c : Tm) (isAny : Bool) : Maybe TRep ! { St s | e } =
+  let a = l.a in
+  let of = \t -> Ty.repOf l.tc env.scope (dataOf l t) in
+  let only = \r -> if opens l env r then Just r else None in
+  let byLambda =
+    \u ->
+      match lambda l c with
+      | Just (_, _, Just ty, _) -> if M.isSome (Ty.typeBinder l.tc env.scope ty) then None else only (Ty.repOfType l.tc env.scope ty)
+      | _ -> None
+  in
+  match (a, c) with
+  | ElaboratedTermLet _ rhs _ -> only (of rhs)
+  | ElaboratedTermUnbox _ -> only (of c)
+  | ElaboratedTermBoxIntro e -> only (of e)
+  | ElaboratedTermHandle _ ret _ ->
+      let r = match lambda l ret with | Just (_, _, Just ty, _) -> Ty.repOfType l.tc env.scope ty | _ -> TRep.Computed in
+      if isAny and not (opens l env r) then only (of c) else only r
+  | ElaboratedTermRuntime n inner ->
+      let kind = kindElaboratedNote a n in
+      if M.isSome (lambda l c) then byLambda ()
+      else if kind == ElaboratedNoteKind.Binds and kindElaboratedTerm a inner == ElaboratedTermKind.Unbox then only (of c)
+      else if kind == ElaboratedNoteKind.Binds or kind == ElaboratedNoteKind.Has then needs l env inner isAny
+      else None
+  | _ -> byLambda ()
 
 -- `l`, for the term `c`, which is not of the program's own but worked out:
 -- with tables of it alone, and what it is there.
@@ -605,8 +689,9 @@ fun described (l : L s) (env : LEnv s) (c0 : Tm) (k : CutCons) : CutStmt ! { St 
   match (l.a, c) with
   | ElaboratedTermCase sc alts -> caseOf l env c sc alts k
   | _ ->
-      let r = Ty.repOfType l.tc env.scope (dataOf l c) in
-      let known = M.isSome (keyOf l env r) in
+      -- (a family over values, as a record holds one: what it makes of any)
+      let r = match Ty.repOfType l.tc env.scope (dataOf l c) with | TRep.Computed -> fst (Ty.repOfFormer l.tc env.scope (dataOf l c)) | is -> is in
+      let known = M.isSome (keyOf env r) in
       let plain =
         \u ->
           let outer = getRef l.telling in
@@ -677,7 +762,7 @@ fun familyDef (l : L s) (u : Int) : Maybe (Sym, [Param]) ! { St s | e } =
            let outer = getRef l.frames in
            let w2 = setRef l.frames [] in
            let (env2, body0, binders, repVars) = defParams l2 env t [] [] in
-           let w3 = setRef l.frames [Frame.Frame sym 0 []] in
+           let w3 = setRef l.frames [sym] in
            let k = name l "k" in
            let w4 = setRef l.asDesc (V.pushBack (getRef l.asDesc) k) in
            let body = described l2 env2 body0 (kVar l k) in
@@ -740,9 +825,25 @@ fun refuse (l : L s) (env : LEnv s) (ty : String) (r : TRep) : () ! { St s | e }
 
 -- Refuse the program for `what`, said once, with the `def` it is in.
 fun notLowered (l : L s) (what : String) : () ! { St s | e } =
-  let at = match V.last (getRef l.frames) with | Just (Frame.Frame sym _ _) -> "in " ++ A.symText sym ++ ", " | None -> "" in
+  -- (the function as the program has it, and not a part made a `def`)
+  let at =
+    match V.last (getRef l.frames) with
+    | Just sym -> (match ofProgram sym with | Just own -> "in " ++ A.symText own ++ ", " | None -> "")
+    | None -> ""
+  in
   let said = at ++ what ++ ": this is not lowered yet" in
   if V.elem said (getRef l.errors) then () else err l said
+
+-- The definition of the program's that `sym` is, or is part of: None for
+-- what is made for its expression.
+fun ofProgram (sym : Sym) : Maybe Sym =
+  let isPart = \s -> S.startsWith "#" s in
+  match sym with
+  | Sym.Sym lang p path ->
+      let drops = V.len path > 1 and (match V.last path with | Just s -> isPart s and s != "#entry" | None -> False) in
+      if drops then ofProgram (Sym.Sym lang p (V.take path (V.len path - 1)))
+      else if V.all isPart path then None
+      else Just sym
 
 -- Whether a value represented as `r` is so as `any` too.
 fun sameAsAny (r : Rep) : Bool = r == Rep.Any or r == Rep.Ptr or r == Rep.Str
@@ -862,6 +963,26 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
           Hm.empty
           (elaboratedModuleDefs a root)
       in
+      lowerAgain checked package showIntU ready live recs program (Learned { wants = newRef Hm.empty, known = newRef Hm.empty, again = newRef False }) rounds
+
+-- How many times a program is lowered to learn what its parts use.
+def rounds : Int = 64
+
+-- The program lowered, and lowered again as long as that tells more of what
+-- its parts use: each time knows more than the one before, a variable a `def`
+-- wants, or less that is known where one is used, and only so many are there.
+fun lowerAgain (checked : Checked s) (package : String) (showIntU : Maybe (Int, (String, String))) ready (live : [Int]) recs (program : Tm) (learned : Learned s) (left : Int) : Result [String] String ! { St s | e } =
+  if left <= 0 then Err ["what the program's local functions use could not be worked out: this is not lowered yet"]
+  else
+    let out = lowerOnce checked package showIntU ready recs program learned in
+    if getRef learned.again then
+      let w = setRef learned.again False in
+      lowerAgain checked package showIntU ready live recs program learned (left - 1)
+    else out
+
+fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (String, String))) ready recs (program : Tm) (learned : Learned s) : Result [String] String ! { St s | e } =
+      let tc = checked.tc in
+      let a = elaboratedArena ready in
       let homeCores = newRef Hm.empty in
       let homeNoted = newRef [] in
       let l =
@@ -897,6 +1018,9 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
           boxedResumes = newRef [],
           generics = newRef Hm.empty,
           frames = newRef [],
+          learned,
+          seen = newRef Hm.empty,
+          written = newRef Hm.empty,
           asAny = newRef [],
           asDesc = newRef [],
           families = newRef Hm.empty,
@@ -916,7 +1040,16 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
       let prims = [Prim.IntAdd, Prim.IntMul, Prim.IntSub, Prim.IntLt, Prim.IntEq, Prim.IntDiv, Prim.IntMod, Prim.StrAppend] in
       let env0 = envOf (V.append (V.replicate (V.len IC.builtins) Slot.SErased) (V.map (\p -> Slot.SPrim p) prims)) (Ty.scope tc) in
       let base = V.len IC.builtins + V.len prims in
-      let w1 = setRef l.local (localFreeLevels l recs (owners l program (V.len checked.toplevel) base recs)) in
+      let wants = getRef learned.wants in
+      let used =
+        V.foldl
+          (\m kv ->
+            match kv with
+            | (u, (top, uses)) -> Hm.insert u (top, usesToo uses (Hm.getOr [] (localOwner u) wants)) m)
+          Hm.empty
+          (Hm.toVec (localFreeLevels l recs (owners l program (V.len checked.toplevel) base recs)))
+      in
+      let w1 = setRef l.local used in
       let w2 = setRef l.levels [env0] in
       -- the top-level definitions, and the scope at each level they reach
       let (env, c) = toplevels l env0 program checked.program 0 in
@@ -930,7 +1063,11 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
                 else
                   (match V.find (\e -> lenOf e == lvl) (getRef l.levels) with
                    | None -> err l (nm ++ " is a recursive definition the lowering cannot place")
+                   -- (a type family is nothing at run time, but for what it
+                   -- makes of what is told then: `familyDef`)
                    | Just at ->
+                       if Ty.isTypeFormer tc at.scope (dataOf l core) then ()
+                       else
                        let d = defOf l (M.unwrapOr (A.idyll package nm) (symbol l u)) at core [] [] in
                        setRef l.defs (V.pushBack (getRef l.defs) d)))
           ()
@@ -1012,7 +1149,8 @@ fun solved (l : L s) (c : Core) : Core ! { St s | e } =
       match getRef l.solutions with
       | Just known -> known
       | None ->
-          let made = V.map (\m -> match m with | Meta.Solved v _ -> Just (quote l.tc 0 v) | _ -> None) (getRef l.tc.metas) in
+          let metas = getRef l.tc.metas in
+          let made = V.map (\im -> match im with | (i, Meta.Solved v _) -> Just (solutionOf l.tc i v) | _ -> None) (V.zip (V.range 0 (V.len metas)) metas) in
           let w = setRef l.solutions (Just made) in
           made
     in
@@ -1141,10 +1279,10 @@ fun paramsOf (l : L s) (env : LEnv s) (c : Tm) : [Param] ! { St s | e } =
       let p =
         match (V.last env2.slots, V.head params) with
         | (Just (Slot.SFamily _ _), _) -> Param.PFamily
-        | (Just (Slot.SVar _ held), Just (Binder.Binder _ r)) ->
+        | (Just (Slot.SVar _ _), Just (Binder.Binder _ r)) ->
             if V.len env2.keys > V.len env.keys then Param.PKeyed
             -- (so is one that is `any` whatever it is of: see `Ty.rep`)
-            else if held or r == Rep.Any then Param.PHeld
+            else if r == Rep.Any then Param.PHeld
             else if not (V.isEmpty fields) then
               let ctor = match Ty.recordTypeFields l.tc (Ty.varType env2.scope lvl) with | Just (k, _) -> k | None -> 0 in
               Param.PDict r ctor (V.map (\f -> match f with | (_, i, _, _) -> i) fields)
@@ -1178,119 +1316,155 @@ fun hintOf (x : String) : String =
 -- A recursive definition inside another, as a `def` of its own, lifted the
 -- first time it is used: the variables of the enclosing definition it uses
 -- become its first parameters, a value as a value, a type as its
--- descriptor. Named under the top-level definition it was in.
+-- descriptor. Named under the top-level definition it was in. It is lowered
+-- by what is known at every use of it, and no more.
 fun lift (l0 : L s) (u : Int) (env : LEnv s) : Maybe (Sym, [Param], [Int]) ! { St s | e } =
   let l = atHome l0 in
-  match Hm.lookup u (getRef l.lifted) with
-  | Just done -> Just done
+  match Hm.lookup u l.recs with
+  | None -> None
+  | Just (nm, lvl, core, _) ->
+      -- what is known at every use: here too
+      let here = Ty.knownBefore l.tc env.scope lvl in
+      let w =
+        match Hm.lookup u (getRef l.seen) with
+        | None -> ()
+        | Just (all, by) ->
+            let both = Ty.bothKnown all here in
+            let w1 = setRef l.seen (Hm.insert u (both, by) (getRef l.seen)) in
+            if V.len both == V.len by then ()
+            else
+              let w2 = setRef l.learned.known (Hm.insert u both (getRef l.learned.known)) in
+              setRef l.learned.again True
+      in
+      (match (Hm.lookup u (getRef l.lifted), Hm.lookup u (getRef l.local)) with
+       | (Just done, _) -> Just done
+       | (None, None) -> None
+       | (None, Just (top, uses)) ->
+           let known = match Hm.lookup u (getRef l.learned.known) with | Just k -> Ty.bothKnown k here | None -> here in
+           let w3 = setRef l.seen (Hm.insert u (known, known) (getRef l.seen)) in
+           liftedFrom l env u nm lvl core top uses known)
+
+-- The rest of `lift`, the first time: by what is `known`.
+fun liftedFrom (l : L s) (env : LEnv s) (u : Int) (nm : String) (lvl : Int) (core : Tm) (top : Int) (uses0 : Uses) (known : Known) : Maybe (Sym, [Param], [Int]) ! { St s | e } =
+  match V.find (\e -> lenOf e == top) (getRef l.levels) with
   | None ->
-      (match (Hm.lookup u l.recs, Hm.lookup u (getRef l.local)) with
-       | (Just (nm, lvl, core, _), Just (top, uses0)) ->
-           let (values, all) = match told l env.scope uses0 (if lvl < lenOf env then lvl else lenOf env) with | Uses.Uses vs xs -> (vs, xs) in
-           (match V.find (\e -> lenOf e == top) (getRef l.levels) with
-            | None ->
-                let w = err l (nm ++ " is defined where the lowering cannot place it") in
-                None
-            | Just baseEnv ->
-                if lenOf env < lvl then
-                  let w = err l (nm ++ " is used outside where it is defined") in
-                  None
-                else
-                  let at0 = { baseEnv | scope = Ty.prefix env.scope lvl, effectVars = [] } in
-                  let (at, binders, repVars, params, captured) =
-                    V.foldl
-                      (\acc lv ->
-                        match acc with
-                        | (a, bs, rvs, ps, cs) ->
-                            let slot = V.getOr Slot.SErased (slotsOf env) lv in
-                            if not (V.elem lv all) then (pushSlot a Slot.SErased, bs, rvs, ps, cs)
-                            else
-                              (match slot with
-                               | Slot.SVar x asAny ->
-                                   if not (V.elem lv values) then (pushSlot a Slot.SErased, bs, rvs, ps, cs)
-                                   else
-                                     let v = name l (hintOf x) in
-                                     let ty = Ty.varType (scopeOf env) lv in
-                                     let r = Ty.rep l.tc (scopeOf env) ty in
-                                     -- (one that is `any` is passed as that)
-                                     let kept = asAny and Ty.isUnknown r in
-                                     let (aK, key) = if asAny then (a, None) else bindKey l a r in
-                                     let known = if kept then None else boundAs l aK r in
-                                     let held = M.isNone known in
-                                     let rr = M.unwrapOr Rep.Any known in
-                                     let one = if M.isSome key then Param.PKeyed else if rr == Rep.Any then Param.PHeld else Param.PValue rr in
-                                     let rvsK = V.append rvs (vecOf key) in
-                                     let bs1 = V.pushBack (V.append bs (keyBinder key)) (Binder.Binder v rr) in
-                                     -- a record with fields that are types: their descriptors too
-                                     let fields = fieldsAt env lv in
-                                     let passed = V.all (\f -> match f with | (_, _, d, _) -> M.isSome d) fields in
-                                     (match Ty.recordTypeFields l.tc ty with
-                                      | Just (ctor, _) ->
-                                          if V.isEmpty fields or not passed then
-                                            (pushSlot aK (Slot.SVar v held), bs1, rvsK, V.pushBack ps one, V.pushBack cs lv)
-                                          else
-                                            let (a2, bs2, rvs2) =
-                                              V.foldl
-                                                (\acc2 f ->
-                                                  match (acc2, f) with
-                                                  | ((ea, eb, er), (_, i, _, av0)) ->
-                                                      let hint = hintOf av0 in
-                                                      let dv = name l ("d_" ++ hint) in
-                                                      let av = name l hint in
-                                                      (pushField ea (lv, i, Just dv, av), V.pushBack eb (Binder.Binder dv Rep.Desc), V.pushBack er (av, dv)))
-                                                (aK, bs1, rvsK)
-                                                fields
-                                            in
-                                            let positions = V.map (\f -> match f with | (_, i, _, _) -> i) fields in
-                                            (pushSlot a2 (Slot.SVar v held), bs2, rvs2, V.pushBack ps (Param.PDict rr ctor positions), V.pushBack cs lv)
-                                      | None -> (pushSlot aK (Slot.SVar v held), bs1, rvsK, V.pushBack ps one, V.pushBack cs lv))
-                               | Slot.STypeVar (Just _) av ->
-                                   let hint = hintOf av in
-                                   let dv = name l ("d_" ++ hint) in
-                                   let aa = name l hint in
-                                   (pushSlot a (Slot.STypeVar (Just dv) aa), V.pushBack bs (Binder.Binder dv Rep.Desc), V.pushBack rvs (aa, dv), V.pushBack ps Param.PDesc, V.pushBack cs lv)
-                               | Slot.SFamily d _ ->
-                                   let dv = name l (hintOf d) in
-                                   let wv = name l "which" in
-                                   (pushSlot a (Slot.SFamily dv wv), V.append bs [Binder.Binder dv Rep.Desc, Binder.Binder wv Rep.I64], rvs, V.pushBack ps Param.PFamily, V.pushBack cs lv)
-                               | Slot.SResume _ ->
-                                   let w = err l (nm ++ " uses a handler's resumption, which is not lowered yet") in
-                                   (pushSlot a Slot.SErased, bs, rvs, ps, cs)
-                               | _ -> (pushSlot a Slot.SErased, bs, rvs, ps, cs)))
-                      (at0, [], [], [], [])
-                      (V.range top lvl)
-                  in
-                  let levels = getRef l.levels in
-                  let enclosing =
-                    match V.find (\i -> match V.get levels i with | Just e -> lenOf e == top | None -> False) (V.range 0 (V.len levels)) with
-                    | Just i ->
-                        (match V.get l.toplevel i with
-                         | Just t -> M.unwrapOr (A.idyll l.package "#entry") (symbol l t)
-                         | None -> A.idyll l.package "#entry")
-                    | None -> A.idyll l.package "#entry"
-                  in
-                  let taken = \s -> V.any (\x -> match x with | (s2, _, _) -> s2 == s) (Hm.values (getRef l.lifted)) or V.any (\d -> fst d == s) (getRef l.defs) in
-                  let sym = uniqueSym taken enclosing nm (A.child enclosing nm) 1 in
-                  let allParams = V.append params (paramsOf l at core) in
-                  -- known before its body is lowered, which may call it
-                  let w = setRef l.lifted (Hm.insert u (sym, allParams, captured) (getRef l.lifted)) in
-                  -- the enclosing definition's effect variables, which its body may
-                  -- perform through as the enclosing one does
-                  let atE =
-                    V.foldl
-                      (\a lv ->
-                        match Ty.effectVar l.tc (scopeOf env) lv with
-                        | Just (x, many) -> pushEffectVar a (lv, name l x, if many then "ManyEffect" else "Effect")
-                        | None -> a)
-                      at
-                      (V.range top lvl)
-                  in
-                  -- (made before what there is so far is read: it may lift
-                  -- others, as one of two that call each other does)
-                  let d = defOf l sym atE core repVars binders in
-                  let w2 = setRef l.defs (V.pushBack (getRef l.defs) d) in
-                  Just (sym, allParams, captured))
-       | _ -> None)
+      let w = err l (nm ++ " is defined where the lowering cannot place it") in
+      None
+  | Just baseEnv ->
+      if lenOf env < lvl then
+        let w = err l (nm ++ " is used outside where it is defined") in
+        None
+      else
+        let scope = Ty.prefixKnowing l.tc env.scope lvl known in
+        let (values, all) = match told l scope uses0 lvl with | Uses.Uses vs xs -> (vs, xs) in
+        -- where it was defined, with only what it uses of it
+        let at0 = { baseEnv | scope = scope, effectVars = [], keys = [] } in
+        let (at, binders, repVars, params, captured) =
+          V.foldl (\acc lv -> captures l nm u values all acc lv (V.getOr Slot.SErased env.slots lv)) (at0, [], [], [], []) (V.range top lvl)
+        in
+        let levels = getRef l.levels in
+        let enclosing =
+          match V.find (\i -> match V.get levels i with | Just e -> lenOf e == top | None -> False) (V.range 0 (V.len levels)) with
+          | Just i ->
+              (match V.get l.toplevel i with
+               | Just t -> M.unwrapOr (A.idyll l.package "#entry") (symbol l t)
+               | None -> A.idyll l.package "#entry")
+          | None -> A.idyll l.package "#entry"
+        in
+        let taken = \s -> V.any (\x -> match x with | (s2, _, _) -> s2 == s) (Hm.values (getRef l.lifted)) or V.any (\d -> fst d == s) (getRef l.defs) in
+        let sym = uniqueSym taken enclosing nm (A.child enclosing nm) 1 in
+        let allParams = V.append params (paramsOf l at core) in
+        -- known before its body is lowered, which may call it
+        let w = setRef l.lifted (Hm.insert u (sym, allParams, captured) (getRef l.lifted)) in
+        -- the enclosing definition's effect variables, which its body may
+        -- perform through as the enclosing one does
+        let atE =
+          V.foldl
+            (\a lv ->
+              match Ty.effectVar l.tc (scopeOf env) lv with
+              | Just (x, many) -> pushEffectVar a (lv, name l x, if many then "ManyEffect" else "Effect")
+              | None -> a)
+            at
+            (V.range top lvl)
+        in
+        -- (made before what there is so far is read: it may lift others, as
+        -- one of two that call each other does)
+        let d = defOf l sym atE core repVars binders in
+        let w2 = setRef l.defs (V.pushBack (getRef l.defs) d) in
+        Just (sym, allParams, captured)
+
+-- What `liftedFrom` gives a definition of the variable at `lv`, which is
+-- `slot` where it is used, after what it gives it of those before: its scope,
+-- parameters, representation variables, what each parameter is, and the
+-- levels they are from.
+fun captures (l : L s) (nm : String) (u : Int) (values : [Int]) (all : [Int]) (acc : (LEnv s, [Binder], [(String, String)], [Param], [Int])) (lv : Int) (slot : Slot) : (LEnv s, [Binder], [(String, String)], [Param], [Int]) ! { St s | e } =
+  let (at, bs, rvs, ps, cs) = acc in
+  let isValue = V.elem lv values in
+  let used =
+    match slot with
+    | Slot.SVar _ held if held != Rep.Desc -> isValue
+    | Slot.SMissing owner if isValue ->
+        let w = want l owner lv in
+        False
+    | _ -> V.elem lv all
+  in
+  let with1 = \x -> (pushSlot at x, bs, rvs, ps, cs) in
+  let typed =
+    \x ->
+      -- a type, only its descriptor there
+      let hint = hintOf x in
+      let dv = name l ("d_" ++ hint) in
+      let av = name l hint in
+      (pushSlot at (Slot.STypeVar (Just dv) av), V.pushBack bs (Binder.Binder dv Rep.Desc), V.pushBack rvs (av, dv), V.pushBack ps Param.PDesc, V.pushBack cs lv)
+  in
+  if not used then
+    (match slot with
+     | Slot.SVar _ _ -> with1 (Slot.SMissing (localOwner u))
+     | Slot.STypeVar (Just _) _ -> with1 (Slot.SMissing (localOwner u))
+     | Slot.SFamily _ _ -> with1 (Slot.SMissing (localOwner u))
+     | Slot.SMissing _ -> with1 (Slot.SMissing (localOwner u))
+     | _ -> with1 Slot.SErased)
+  else
+    match slot with
+    | Slot.STypeVar (Just _) x -> typed x
+    | Slot.SVar x Rep.Desc -> typed x
+    -- (how it is passed is by its type where this was defined: a use may
+    -- know more, or hold it otherwise)
+    | Slot.SVar x _ ->
+        let ty = Ty.varType at.scope lv in
+        let r = Ty.rep l.tc at.scope ty in
+        let (atK, key) = (match r with | TRep.Of _ -> bindKey l at r | _ -> (at, None)) in
+        let (binder, held) = holding l (hintOf x) (settled l atK r) in
+        let rr = match binder with | Binder.Binder _ is -> is in
+        let bs1 = V.pushBack (V.append bs (keyBinder key)) binder in
+        let rvs1 = V.append rvs (vecOf key) in
+        -- a record with fields that are types: their descriptors too
+        (match Ty.recordTypeFields l.tc ty with
+         | Just (ctor, fields) if not (V.isEmpty fields) ->
+             let (at2, bs2, rvs2) =
+               V.foldl
+                 (\acc2 f ->
+                   match (acc2, f) with
+                   | ((ea, eb, er), (i, fname)) ->
+                       let of = hintOf x ++ "_" ++ fname in
+                       let dv = name l ("d_" ++ of) in
+                       let av = name l of in
+                       (pushField ea (lv, i, Just dv, av), V.pushBack eb (Binder.Binder dv Rep.Desc), V.pushBack er (av, dv)))
+                 (atK, bs1, rvs1)
+                 fields
+             in
+             (pushSlot at2 held, bs2, rvs2, V.pushBack ps (Param.PDict rr ctor (V.map fst fields)), V.pushBack cs lv)
+         | _ ->
+             let one = if M.isSome key then Param.PKeyed else if rr == Rep.Any then Param.PHeld else Param.PValue rr in
+             (pushSlot atK held, bs1, rvs1, V.pushBack ps one, V.pushBack cs lv))
+    | Slot.SFamily d _ ->
+        let dv = name l (hintOf d) in
+        let wv = name l "which" in
+        (pushSlot at (Slot.SFamily dv wv), V.append bs [Binder.Binder dv Rep.Desc, Binder.Binder wv Rep.I64], rvs, V.pushBack ps Param.PFamily, V.pushBack cs lv)
+    | Slot.SResume _ ->
+        let w = if isValue then err l (nm ++ " uses a handler's resumption, which is not lowered yet") else () in
+        with1 Slot.SErased
+    | _ -> with1 Slot.SErased
 
 fun uniqueSym taken (enclosing : Sym) (nm : String) (sym : Sym) (n : Int) : Sym ! { St s | e } =
   if taken sym then uniqueSym taken enclosing nm (A.child enclosing (nm ++ "#" ++ show (n + 1))) (n + 1) else sym
@@ -1320,25 +1494,17 @@ fun told (l : L s) (s : Scope s) (uses : Uses) (lvl : Int) : Uses ! { St s | e }
 -- its own.
 fun defOf (l : L s) (sym : Sym) (env : LEnv s) (c : Tm) (outerReps : [(String, String)]) (outerParams : [Binder]) : (Sym, CutDecl) ! { St s | e } =
   let (env2, body0, params, repVars) = defParams l env c [] [] in
-  let (_, d) = finished l sym env2 body0 (V.append outerParams params) (V.append outerReps repVars) [] in
-  d
+  snd (finished l sym env2 body0 (V.append outerParams params) (V.append outerReps repVars))
 
 -- The `def` of `body`, in `env`, whose parameters are `params`, and its row.
--- If its body turns out to need how what some family makes of some types is
--- represented (`f (List a)`, which no parameter told it), the `def` works
--- that out from what it was given, and calls another, which has it as one
--- more parameter and is the body. Each of `held`, a parameter that is `any`,
--- is taken out of that into its variable first.
-fun finished (l : L s) (sym : Sym) (env : LEnv s) (body0 : Tm) (params : [Binder]) (repVars : [(String, String)]) (held : [(String, Binder)]) : (CutRow, (Sym, CutDecl)) ! { St s | e } =
-  finishedFor l sym env body0 params repVars held False False
+fun finished (l : L s) (sym : Sym) (env : LEnv s) (body0 : Tm) (params : [Binder]) (repVars : [(String, String)]) : (CutRow, (Sym, CutDecl)) ! { St s | e } =
+  finishedFor l sym env body0 params repVars False False
 
 -- The same, whose value is to be given as `any` (`asAny`), or which is a
 -- type and whose descriptor is (`asDesc`).
-fun finishedFor (l : L s) (sym : Sym) (env : LEnv s) (body0 : Tm) (params : [Binder]) (repVars : [(String, String)]) (held : [(String, Binder)]) (asAny : Bool) (asDesc : Bool) : (CutRow, (Sym, CutDecl)) ! { St s | e } =
+fun finishedFor (l : L s) (sym : Sym) (env : LEnv s) (body0 : Tm) (params : [Binder]) (repVars : [(String, String)]) (asAny : Bool) (asDesc : Bool) : (CutRow, (Sym, CutDecl)) ! { St s | e } =
   let row = if asDesc then pureRow () else rowOf l env body0 in
-  finishedWith l sym env params repVars row asAny asDesc (\k ->
-    let body1 = term l env body0 k in
-    V.foldr (\px b -> takenOut l env (fst px) (snd px) b) body1 held)
+  finishedWith l sym env params repVars row asAny asDesc (\k -> term l env body0 k)
 
 -- The same, of what `making` makes, given the continuation it is for.
 fun finishedWith (l : L s) (sym : Sym) (env : LEnv s) (params : [Binder]) (repVars : [(String, String)]) (row : CutRow) (asAny : Bool) (asDesc : Bool) making : (CutRow, (Sym, CutDecl)) ! { St s | e } =
@@ -1346,36 +1512,11 @@ fun finishedWith (l : L s) (sym : Sym) (env : LEnv s) (params : [Binder]) (repVa
   let wA = if asAny then setRef l.asAny (V.pushBack (getRef l.asAny) k) else () in
   let wD = if asDesc then setRef l.asDesc (V.pushBack (getRef l.asDesc) k) else () in
   let outer = getRef l.frames in
-  let w = setRef l.frames (V.pushBack outer (Frame.Frame sym (lenOf env) [])) in
+  let w = setRef l.frames (V.pushBack outer sym) in
   let body = making (kVar l k) in
-  let needed = match V.last (getRef l.frames) with | Just (Frame.Frame _ _ keys) -> keys | None -> [] in
+  let w2 = setRef l.frames outer in
   let effectVars = V.map (\v -> match v with | (_, x, kind) -> (x, kind)) (effectVarsOf env) in
-  if V.isEmpty needed then
-    let w2 = setRef l.frames outer in
-    (row, defDecl l sym repVars effectVars params [k] row body)
-  else
-    let inner = A.child sym "#of" in
-    let given = V.map (\b -> match b with | Binder.Binder x _ -> pVar l x) params in
-    -- (asked in the order their own arguments were: one that another is told
-    -- by is worked out again for it)
-    let w2 = setRef l.frames (V.pushBack outer (Frame.Frame sym 0 [])) in
-    let (made, bound) =
-      V.foldl
-        (\acc n ->
-          match (acc, n) with
-          | ((ps, bs), (of, _, _)) ->
-              let (p, more) = (match of with | TRep.Stuck n -> describe l env n | _ -> madeOf l env of) in
-              (V.pushBack ps p, V.append bs more))
-        ([], [])
-        needed
-    in
-    let w3 = setRef l.frames outer in
-    let params2 = V.append params (V.map (\n -> match n with | (_, d, _) -> Binder.Binder d Rep.Desc) needed) in
-    let repVars2 = V.append repVars (V.map (\n -> match n with | (_, d, a) -> (a, d)) needed) in
-    let w4 = setRef l.defs (V.pushBack (getRef l.defs) (defDecl l inner repVars2 effectVars params2 [k] row body)) in
-    let k2 = name l "k" in
-    let call = binding l bound (sInvoke l inner (V.append given made) [kVar l k2]) in
-    (row, defDecl l sym repVars effectVars params [k2] row call)
+  (row, defDecl l sym repVars effectVars params [k] row body)
 
 fun defParams (l : L s) (env : LEnv s) (c : Tm) (params : [Binder]) (rvs : [(String, String)]) : (LEnv s, Tm, [Binder], [(String, String)]) ! { St s | e } =
   match lambda l c with
@@ -1450,21 +1591,20 @@ fun bindParam (l : L s) (env : LEnv s) (x : String) (grade : Maybe Grade) (ty : 
   | None ->
       if (match grade with | Just g -> G.isZero g | None -> False) then (pushSlot env1 Slot.SErased, [], [])
       else
-        let v = name l x in
         let r = Ty.rep l.tc scope2 (Ty.varType scope2 (Ty.size scope2 - 1)) in
         let (envK, key) = (match r with | TRep.Of _ -> bindKey l env1 r | _ -> (env1, None)) in
-        let known = boundAs l envK r in
-        let env2 = pushSlot envK (Slot.SVar v (M.isNone known)) in
-        let (env3, descs, drvs) = dictDescs l env2 x in
-        (env3, V.concat [keyBinder key, [Binder.Binder v (M.unwrapOr Rep.Any known)], descs], V.append (vecOf key) drvs)
+        -- (one of a type that computes comes as `any`, whatever else the
+        -- function is given)
+        let (binder, slot) = holding l x (settled l envK r) in
+        let (env3, descs, drvs) = dictDescs l (pushSlot envK slot) x in
+        (env3, V.concat [keyBinder key, [binder], descs], V.append (vecOf key) drvs)
 
 -- For a value about to be bound as a `def`'s parameter, represented as `r`:
 -- if that is what a family makes of some types, `f a`, which nothing before
 -- it told, its descriptor is bound first; with the representation variable
 -- and the descriptor's, if so.
 fun bindKey (l : L s) (env : LEnv s) (r : TRep) : (LEnv s, Maybe (String, String)) ! { St s | e } =
-  let isKey = match r with | TRep.Of _ -> True | TRep.Stuck _ -> True | _ -> False in
-  if not isKey or V.any (\k -> match k with | (m, _, _) -> m == r) env.keys then (env, None)
+  if V.any (\k -> match k with | (m, _, _) -> m == r) env.keys then (env, None)
   else
     let d = name l "d_of" in
     let a = name l "of" in
@@ -1494,39 +1634,25 @@ fun dictDescs (l : L s) (env : LEnv s) (x : String) : (LEnv s, [Binder], [(Strin
        | None -> (env, [], []))
   | _ -> (env, [], [])
 
--- A method's parameter (a closure's, or a handler clause's): as
--- `bindParam`, but a method binds no representation variable of its own
--- (`docs/CUT.md`: only a `def`'s signature does), so a type parameter's
--- values are boxed, `any`, and what it is a descriptor of is passed on as
--- `desc(any)`. One of a type that computes is refused, unless it comes as
--- `any` (`asAny`, to a clause from its operation): whoever calls a closure
--- gives it what it has.
-fun bindMethodParam (l : L s) (env : LEnv s) (x : String) (grade : Maybe Grade) (ty : Maybe Core) (asAny : Bool) : (LEnv s, [Binder]) ! { St s | e } =
-  let lvl = lenOf env in
-  let (envB, bsB, repVars) = bindParam l env x grade ty in
-  let (env2, bs) =
-    match V.last envB.slots with
-    | Just (Slot.SVar v True) ->
-        if asAny then (envB, bsB)
-        else
-          -- (known, if what tells it is there as the `def` this is in begins)
-          let r = repOfCore l envB (Core.Var 0 x) in
-          ({ envB | slots = V.set envB.slots (V.len envB.slots - 1) (Slot.SVar v False) }, V.pushBack (V.take bsB (V.len bsB - 1)) (Binder.Binder v r))
-    | _ -> (envB, bsB)
-  in
-  if V.len env2.keys > V.len env.keys then
-    -- what a family makes: whoever calls a method says nothing of how that
-    -- is represented, so the `def` it is in is asked
-    let env3 = { env2 | keys = env.keys } in
-    let r = rep l env3 (Ty.rep l.tc env3.scope (Ty.varType env3.scope lvl)) in
-    (env3, V.map (\b -> match b with | Binder.Binder v _ -> Binder.Binder v r) (V.take (V.drop bs 1) 1))
-  else if V.isEmpty repVars then (env2, bs)
+-- A method's parameter (a closure's, or a handler clause's), and the same for
+-- one that is erased, as whoever calls it has a place for one: a method binds
+-- no representation variable of its own (`docs/CUT.md`: only a `def`'s
+-- signature does), so how the value is held is what is told of its type
+-- outside it, which has to be, as whoever calls a closure gives it what it
+-- has. One an operation's clause is given as `any` (`asAny`) may be held so
+-- where it is not.
+fun bindMethodParam (l : L s) (env : LEnv s) (x : String) (grade : Maybe Grade) (ty : Maybe Core) (asAny : Bool) : (LEnv s, Binder) ! { St s | e } =
+  let scope = match ty with | Just t -> Ty.bind l.tc env.scope x t | None -> Ty.bindUnknown env.scope x in
+  let env1 = withScope env scope in
+  let is = Ty.varType scope (Ty.size scope - 1) in
+  let r = Ty.rep l.tc scope is in
+  if (match grade with | Just g -> G.isZero g | None -> False) then
+    let rr = if asAny then Rep.Unit else erasedAs (repTold l env1 r is) in
+    (pushSlot env1 Slot.SErased, Binder.Binder (name l x) rr)
   else
-    match V.last env2.slots with
-    | Just (Slot.STypeVar _ a) -> ({ env2 | slots = V.set env2.slots (V.len env2.slots - 1) (Slot.STypeVar None a) }, bs)
-    -- a record's descriptors are not passed to a method: what its fields
-    -- that are types hold is `any` there
-    | _ -> ({ env2 | fields = V.map (\f -> match f with | (fl, i, d, a) -> (fl, i, if fl == lvl then None else d, a)) env2.fields }, V.take bs 1)
+    let known = settled l env1 r in
+    let (binder, slot) = holding l x (if M.isNone known and not asAny then Just (repTold l env1 r is) else known) in
+    (pushSlot env1 slot, binder)
 
 -- --- terms -----------------------------------------------------------------------------
 
@@ -1534,9 +1660,13 @@ fun bindMethodParam (l : L s) (env : LEnv s) (x : String) (grade : Maybe Grade) 
 fun term (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St s | e } =
   if takesDesc l k then described l env c k
   else
-    -- (what only chooses among others hands `k` on to them)
-    let k2 = if takesAny l k and makes l c then givenAny l env c k else k in
-    termAs l env c k2
+    let isAny = takesAny l k in
+    match needs l env c isAny with
+    | Just r -> opened l env c (Just r) k
+    | None ->
+        -- (what only chooses among others hands `k` on to them)
+        let k2 = if isAny and makes l c then givenAny l env c k else k in
+        termAs l env c k2
 
 -- Whether a term makes its value, and is not one of others'.
 fun makes (l : L s) (c : Tm) : Bool =
@@ -1580,17 +1710,11 @@ fun termAs (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St s | 
        | ElaboratedNoteKind.Has -> term l env inner k)
   | ElaboratedTermLam _ _ -> sCut l (closure l env c) k
   | ElaboratedTermLet x rhs body ->
-      let r0 = Ty.repOf l.tc env.scope (dataOf l rhs) in
-      (match far l env r0 with
-       | Just told -> opened l env c told k
-       | None ->
-      let v = name l x in
-      let known = settled l env r0 in
-      let inner = pushSlot (withScope env (Ty.define l.tc (scopeOf env) x (dataOf l rhs))) (Slot.SVar v (M.isNone known)) in
+      let told = settled l env (Ty.repOf l.tc env.scope (dataOf l rhs)) in
+      let (binder, slot) = holding l x told in
+      let inner = pushSlot (withScope env (Ty.define l.tc (scopeOf env) x (dataOf l rhs))) slot in
       let rest = term l inner body k in
-      (match known with
-       | Just r -> term l env rhs (kMuT l (Binder.Binder v r) rest)
-       | None -> termAsAny l env rhs v rest))
+      boundTo l env rhs binder (M.isNone told) rest
   | ElaboratedTermCase sc alts -> caseOf l env c sc alts k
   | ElaboratedTermBoxIntro e -> atom l env e (\p -> sCut l (pTuple l [p]) k)
   | ElaboratedTermUnbox e -> unbox l env c e k
@@ -1640,12 +1764,49 @@ fun givenAny (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutCons ! { St s 
     let (p, bound) = toAny l env (pVar l v) r in
     kMuT l (Binder.Binder v r) (binding l bound (sCut l p k))
 
+-- `c`'s value in the variable `x` for `rest`, as `any` where that is how `x`
+-- holds it as nothing told more (`asAny`).
+fun boundTo (l : L s) (env : LEnv s) (c : Tm) (x : Binder) (asAny : Bool) (rest : CutStmt) : CutStmt ! { St s | e } =
+  match x with
+  | Binder.Binder v _ -> if asAny then termAsAny l env c v rest else term l env c (kMuT l x rest)
+
 -- `c`'s value, as `any`, in the variable `v` for `rest`.
 fun termAsAny (l : L s) (env : LEnv s) (c : Tm) (v : String) (rest : CutStmt) : CutStmt ! { St s | e } =
   let j = name l "j" in
   let w = setRef l.asAny (V.pushBack (getRef l.asAny) j) in
   let s = term l env c (kVar l j) in
   sCut l (pMu l j s) (kMuT l (Binder.Binder v Rep.Any) rest)
+
+-- What gives `k` a variable, held as `held`, as the value `c` it is of is
+-- known to be here: one at a representation variable, bound again as what that
+-- is where a `case` says so.
+fun knownAs (l : L s) (env : LEnv s) (c : Tm) (held : Rep) (k : CutCons) : CutCons ! { St s | e } =
+  match settled l env (Ty.repOf l.tc env.scope (dataOf l c)) with
+  | None -> k
+  | Just r ->
+      if r == held then k
+      else if sameAsAny r and sameAsAny held then plainly l r k
+      else if held == Rep.Any then k
+      else
+        let bound = match viewCutCons l.out k with | CutConsView.MuT x -> x.rep == A.repText r | _ -> False in
+        if bound then k else rebound l r k
+
+-- `k`, given something held as `any` that is known to be a pointer or a
+-- string, as `r` says: bound as that first, where `k` takes what is as a
+-- representation variable is, which this is here.
+fun plainly (l : L s) (r : Rep) (k : CutCons) : CutCons ! { St s | e } =
+  let varies =
+    match viewCutCons l.out k with
+    | CutConsView.KVar x -> not (V.elem x.name (getRef l.asAny))
+    | CutConsView.MuT x -> S.startsWith "'" x.rep
+    | _ -> False
+  in
+  if varies and r != Rep.Any then rebound l r k else k
+
+-- `k`, given something that is bound again as `r`.
+fun rebound (l : L s) (r : Rep) (k : CutCons) : CutCons ! { St s | e } =
+  let y = name l "v" in
+  kMuT l (Binder.Binder y r) (sCut l (pVar l y) k)
 
 -- `s`, with `x` bound to what `held`, which is `any`, is.
 fun takenOut (l : L s) (env : LEnv s) (held : String) (x : Binder) (s : CutStmt) : CutStmt ! { St s | e } =
@@ -1663,7 +1824,7 @@ fun heldArg (l : L s) (env : LEnv s) (x : Arg) : Maybe String =
     | Arg.Level lv -> lv
     | Arg.Of c -> (match (l.a, c) with | ElaboratedTermVar i _ -> lenOf env - (i + 1) | _ -> 0 - 1)
   in
-  if at < 0 then None else match V.get env.slots at with | Just (Slot.SVar v True) -> Just v | _ -> None
+  if at < 0 then None else match V.get env.slots at with | Just (Slot.SVar v Rep.Any) -> Just v | _ -> None
 
 -- An argument as the typer's data.
 fun argData (l : L s) (env : LEnv s) (x : Arg) : Core ! { St s | e } =
@@ -1679,12 +1840,8 @@ fun argAtom (l : L s) (env : LEnv s) (x : Arg) rest : CutStmt ! { St s | e } =
       (match slotValue l env lv with
        | Just p -> rest p
        | None ->
-           (match heldArg l env x with
-            | Just held ->
-                let v = name l "v" in
-                let r = repOfCore l env (argData l env x) in
-                takenOut l env held (Binder.Binder v r) (rest (pVar l v))
-            | None -> rest (pUnit l)))
+           let (l2, t) = about l (argData l env x) in
+           atom l2 env t rest)
 
 -- An argument's value as a producer that is `any`, for `rest` to use.
 fun argAsAny (l : L s) (env : LEnv s) (x : Arg) rest : CutStmt ! { St s | e } =
@@ -1703,7 +1860,11 @@ fun argAsAny (l : L s) (env : LEnv s) (x : Arg) rest : CutStmt ! { St s | e } =
                 let v = name l "v" in
                 let body = rest (pVar l v) in
                 termAsAny l env c v body
-            | Arg.Level _ -> rest (pUnit l)))
+            | Arg.Level _ ->
+                let (l2, t) = about l (argData l env x) in
+                let v = name l "v" in
+                let body = rest (pVar l v) in
+                termAsAny l2 env t v body))
 
 -- Several terms' values, in order.
 fun atoms (l : L s) (env : LEnv s) (cs : [Tm]) rest : CutStmt ! { St s | e } = gathered l env (V.map (\c -> (Arg.Of c, False)) cs) [] rest
@@ -1721,12 +1882,15 @@ fun slotValue (l : L s) (env : LEnv s) (at : Int) : Maybe CutProd ! { St s | e }
   if at < 0 then None
   else
     match V.get (slotsOf env) at with
-    | Just (Slot.SVar v False) -> Just (pVar l v)
-    -- (a pointer or a string is the same either way)
-    | Just (Slot.SVar v True) ->
+    -- one held as a value of its type is known to be here, or, as a pointer
+    -- or a string is, the same either way
+    | Just (Slot.SVar v held) ->
         (match settled l env (Ty.repOf l.tc env.scope (Core.Var (lenOf env - 1 - at) v)) with
-         | Just r -> if sameAsAny r then Just (pVar l v) else None
-         | None -> None)
+         | Just r -> if r == held or (sameAsAny r and sameAsAny held) then Just (pVar l v) else None
+         | None -> if held != Rep.Any then Just (pVar l v) else None)
+    | Just (Slot.SMissing owner) ->
+        let w = want l owner at in
+        Just (pUnit l)
     | Just (Slot.SResume v) -> Just (pVar l v)
     | Just (Slot.SVal s) -> Just (pVal l s)
     | Just Slot.SErased -> Just (pUnit l)
@@ -1737,6 +1901,8 @@ fun slotValue (l : L s) (env : LEnv s) (at : Int) : Maybe CutProd ! { St s | e }
 -- A term that is a value without computing anything, as a producer.
 fun value (l : L s) (env : LEnv s) (c : Tm) : Maybe CutProd ! { St s | e } =
   let a = l.a in
+  -- (one whose argument is of a type to be worked out is made where that is)
+  let made = \u -> if M.isSome (lambda l c) and M.isNone (needs l env c False) then Just (closure l env c) else None in
   match (a, c) with
   | ElaboratedTermVar i _ -> slotValue l env (lenOf env - (i + 1))
   | ElaboratedTermLit (Literal.Int n) -> Just (pInt l n)
@@ -1746,33 +1912,26 @@ fun value (l : L s) (env : LEnv s) (c : Tm) : Maybe CutProd ! { St s | e } =
   | ElaboratedTermLit (Literal.Bool b) -> Just (pBool l b)
   | ElaboratedTermLit Literal.Unit -> Just (pUnit l)
   | ElaboratedTermRuntime n _ ->
-      if isErased l n then Just (pUnit l) else if M.isSome (lambda l c) then Just (closure l env c) else None
-  | _ -> if M.isSome (lambda l c) then Just (closure l env c) else None
+      if isErased l n then Just (pUnit l) else made ()
+  | _ -> made ()
 
 -- A lambda as codata: an object whose `apply` takes its argument. A type
 -- parameter's is a descriptor, and one erased otherwise is `()`: there is
 -- nothing to pass, but the body is not to run before it is applied. It may
 -- do something, or fail where what is erased is a proof that it will not
--- (`\(ok : [0] So (y != 0)) -> x / y`). Its variable is represented as any
--- of its type is, for what is given it where an `a -> b` is wanted, which
--- takes it to be let go of.
+-- (`\(ok : [0] So (y != 0)) -> x / y`). Its variable is held as a value of it
+-- is, as whoever calls it may take it for a function that uses one, and give
+-- it one.
 fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
   match lambda l c with
   | None -> pUnit l
   | Just (x, grade, Just t, body) if M.isSome (Ty.typeBinder l.tc (scopeOf env) t) -> genericClosure l env c x grade t body
   | Just (x, grade, ty, body) ->
-      let (inner, bound) = bindMethodParam l env x grade ty False in
-      let bs =
-        if not (V.isEmpty bound) then bound
-        else
-          let is = Ty.varType (scopeOf inner) (lenOf inner - 1) in
-          let v = name l x in
-          [Binder.Binder v (erasedAs (repTold l inner (Ty.rep l.tc (scopeOf inner) is) is))]
-      in
+      let (inner, b) = bindMethodParam l env x grade ty False in
       let row = rowOf l inner body in
       let k = name l "k" in
       let s = term l inner body (kVar l k) in
-      pCocase l [method l "apply" bs [k] row s]
+      pCocase l [method l "apply" [b] [k] row s]
 
 -- A closure generic in a type, `\a -> body` with `a : Type`: a method binds
 -- no representation variable (`docs/CUT.md`: only a `def`'s signature does),
@@ -1783,10 +1942,10 @@ fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
 -- and not at `any` (`generic_closure`).
 fun genericClosure (l : L s) (env : LEnv s) (c : Tm) (x : String) (grade : Maybe Grade) (ty : Core) (body : Tm) : CutProd ! { St s | e } =
   let sym = genericSymbol l in
-  let (at, params, repVars, given, bound, held) = enclosed l env (usedHere l env c) in
+  let (at, params, repVars, given, bound) = partsOf (enclosed l env (usedHere l env c sym) sym None) in
   -- its type parameter, last
   let (inner, bs, rvs) = bindParam l at x grade (Just ty) in
-  let (row, d) = finished l sym inner body (V.append params bs) (V.append repVars rvs) held in
+  let (row, d) = finished l sym inner body (V.append params bs) (V.append repVars rvs) in
   let w = setRef l.defs (V.pushBack (getRef l.defs) d) in
   -- the closure: its one method passes on what it is given
   let binders = V.map (\b -> match b with | Binder.Binder _ r -> Binder.Binder (name l ("d_" ++ x)) r) bs in
@@ -1795,115 +1954,160 @@ fun genericClosure (l : L s) (env : LEnv s) (c : Tm) (x : String) (grade : Maybe
   let call = binding l bound (sInvoke l sym (V.append given passed) [kVar l k]) in
   pCocase l [method l "apply" binders [k] row call]
 
--- What a term uses of `env`, and what a recursive definition it calls does,
--- which a call passes on.
-fun usedHere (l : L s) (env : LEnv s) (c : Tm) : Uses ! { St s | e } =
+-- What a term uses of `env`; and what a recursive definition it calls does,
+-- which a call passes on, and what the `def` `sym` made of it was found to
+-- want.
+fun usedHere (l : L s) (env : LEnv s) (c : Tm) (sym : Sym) : Uses ! { St s | e } =
   match usedTerm l.a (Ux { at = lenOf env, depth = 0, erased = False }) c with
   | (uses, opaques) ->
-      V.foldl
-        (\acc u -> match (acc, Hm.lookup u (getRef l.local)) with | (Uses.Uses vs xs, Just (_, Uses.Uses more _)) -> Uses.Uses (V.foldl insertSorted vs more) xs | _ -> acc)
-        uses
-        opaques
+      let end =
+        V.foldl
+          (\acc u -> match (acc, Hm.lookup u (getRef l.local)) with | (Uses.Uses vs xs, Just (_, Uses.Uses more _)) -> Uses.Uses (V.foldl insertSorted vs more) xs | _ -> acc)
+          uses
+          opaques
+      in
+      usesToo end (wantsOf l sym)
+
+fun wantsOf (l : L s) (sym : Sym) : [Int] ! { St s | e } = Hm.getOr [] (partOwner sym) (getRef l.learned.wants)
+
+fun usesToo (uses : Uses) (more : [Int]) : Uses = match uses with | Uses.Uses vs xs -> Uses.Uses (V.foldl insertSorted vs more) (V.foldl insertSorted xs more)
 
 -- The name of a `def` made of part of the one being lowered, or of the
 -- program's expression.
 fun genericSymbol (l : L s) : Sym ! { St s | e } =
   let at = V.last (getRef l.frames) in
-  let key = match at with | Just (Frame.Frame sym _ _) -> A.symText sym | None -> "" in
+  let key = match at with | Just sym -> A.symText sym | None -> "" in
   let n = M.unwrapOr 0 (Hm.lookup key (getRef l.generics)) + 1 in
   let w = setRef l.generics (Hm.insert key n (getRef l.generics)) in
   let nm = "#generic" ++ show n in
   match at with
-  | Just (Frame.Frame sym _ _) -> A.child sym nm
+  | Just sym -> A.child sym nm
   | None -> A.idyll l.package nm
 
 -- `body`, in `env`, given to `k`, as a `def` of its own: what is under a
 -- constructor that holds a type, `MkSome a x`, or is an operation's clause
 -- that is told one. The `def` has a representation variable for the type,
 -- where what matches has only its descriptor, so an `x` of that type can be
--- bound as it is. Or it is something that a type that computes from what is
--- bound here is of, and `by` what tells it: the `def` works out what it is
--- first.
-fun opened (l : L s) (env : LEnv s) (body : Tm) (by : [Int]) (k : CutCons) : CutStmt ! { St s | e } =
+-- bound as it is. Or it is something that needs how a value of `of` is held, a
+-- type that computes or what a family makes of some: the `def` is given that,
+-- worked out here, as it is reached.
+fun opened (l : L s) (env : LEnv s) (body : Tm) (of : Maybe TRep) (k : CutCons) : CutStmt ! { St s | e } =
   let sym = genericSymbol l in
-  let uses = match usedHere l env body with | Uses.Uses vs xs -> Uses.Uses (V.foldl insertSorted vs by) xs in
-  let (at, params, repVars, given, bound, held) = enclosed l env uses in
+  let uses = usesToo (usedHere l env body sym) (match of with | Just r -> Ty.toldBy env.scope r | None -> []) in
+  let (at, params, repVars, given, bound) = partsOf (enclosed l env uses sym of) in
   -- (a `k` that takes what it is given as `any`, or a descriptor, does)
-  let (_, d) = finishedFor l sym at body params repVars held (takesAny l k) (takesDesc l k) in
+  let (_, d) = finishedFor l sym at body params repVars (takesAny l k) (takesDesc l k) in
   let w = setRef l.defs (V.pushBack (getRef l.defs) d) in
   binding l bound (sInvoke l sym given [k])
 
--- What a `def` of its own, made of something in `env` that uses `uses` of
--- it, is given, and the scope it has that in: its parameters and
--- representation variables; what it is given for them, where it is made,
--- with what has to be worked out first; and the parameters that are `any`,
--- each with the variable it is taken out into.
-fun enclosed (l : L s) (env : LEnv s) (uses0 : Uses) : (LEnv s, [Binder], [(String, String)], [CutProd], [(String, Rep, CutProd)], [(String, Binder)]) ! { St s | e } =
+fun partsOf (x : Enclosed s) : (LEnv s, [Binder], [(String, String)], [CutProd], [(String, Rep, CutProd)]) = (x.at, x.params, x.repVars, x.given, x.bound)
+
+-- What the `def` `sym`, made of something in `env` that uses `uses0` of it, is
+-- given, and the scope it has that in. Each variable is held there as it is
+-- here. With `of`, how a value of that is held is worked out here for it.
+fun enclosed (l : L s) (env : LEnv s) (uses0 : Uses) (sym : Sym) (of : Maybe TRep) : Enclosed s ! { St s | e } =
   let values = match told l env.scope uses0 (lenOf env) with | Uses.Uses vs _ -> vs in
-  let at0 = { (envOf [] env.scope) | effectVars = env.effectVars } in
-  V.foldl
-    (\acc ls ->
-      match (acc, ls) with
-      | ((a, ps, rvs, gs, bound, held), (lv, slot)) ->
-          let typed =
-            \d av0 ->
-              let dv = name l ("d_" ++ hintOf av0) in
-              let av = name l (hintOf av0) in
-              (pushSlot a (Slot.STypeVar (Just dv) av), V.pushBack ps (Binder.Binder dv Rep.Desc), V.pushBack rvs (av, dv), V.pushBack gs (pVar l d), bound, held)
-          in
-          let gone = (pushSlot a Slot.SErased, ps, rvs, gs, bound, held) in
-          (match slot with
-           | Slot.SVar v isHeld ->
-               -- a type matched on, or that a clause is told: a type
-               -- parameter from here
-               if Ty.isTypeAt l.tc env.scope lv then typed v v
-               else if not (V.elem lv values) then gone
-               else
-                 let p = name l (hintOf v) in
-                 let wC = if V.elem v (getRef l.wrapped) then setRef l.wrapped (V.pushBack (getRef l.wrapped) p) else () in
-                 let r = Ty.rep l.tc env.scope (Ty.varType env.scope lv) in
-                 let kept = isHeld and Ty.isUnknown r in
-                 let (aK, key) = if kept then (a, None) else bindKey l a r in
-                 let (keys, more) = match key with | Just _ -> (let (d, b) = descriptorFor l env (Ty.valueText l.tc l.linear env.scope (Ty.varType env.scope lv)) r in ([d], b)) | None -> ([], []) in
-                 let known = if kept then None else boundAs l aK r in
-                 let rr = M.unwrapOr Rep.Any known in
-                 let (b, out) =
-                   if isHeld and not (sameAsAny rr) then
-                     let bx = name l "b" in
-                     (Binder.Binder bx Rep.Any, V.pushBack held (bx, Binder.Binder p rr))
-                   else (Binder.Binder p rr, held)
-                 in
-                 -- a record's descriptors for its fields that are types
-                 let (a2, ps2, rvs2, gs2) =
-                   V.foldl
-                     (\acc2 f ->
-                       match (acc2, f) with
-                       | ((ea, ep, er, eg), (_, i, Just d, av0)) ->
-                           let dv = name l ("d_" ++ hintOf av0) in
-                           let av = name l (hintOf av0) in
-                           (pushField ea (lv, i, Just dv, av), V.pushBack ep (Binder.Binder dv Rep.Desc), V.pushBack er (av, dv), V.pushBack eg (pVar l d))
-                       | _ -> acc2)
-                     (aK, V.concat [ps, keyBinder key, [b]], V.append rvs (vecOf key), V.concat [gs, keys, [pVar l v]])
-                     (fieldsAt env lv)
-                 in
-                 (pushSlot a2 (Slot.SVar p (M.isNone known)), ps2, rvs2, gs2, V.append bound more, out)
-           -- (a type's descriptor, whether the body names it or a type of
-           -- what it uses does)
-           | Slot.STypeVar (Just d) av0 -> typed d av0
-           | Slot.SFamily d w ->
-               let dv = name l (hintOf d) in
-               let wv = name l "which" in
-               (pushSlot a (Slot.SFamily dv wv), V.append ps [Binder.Binder dv Rep.Desc, Binder.Binder wv Rep.I64], rvs, V.append gs [pVar l d, pVar l w], bound, held)
-           -- (a resumption is a function like any other)
-           | Slot.SResume r ->
-               if not (V.elem lv values) then gone
-               else
-                 let p = name l (hintOf r) in
-                 let w2 = if V.elem r (getRef l.boxedResumes) then setRef l.boxedResumes (V.pushBack (getRef l.boxedResumes) p) else () in
-                 (pushSlot a (Slot.SResume p), V.pushBack ps (Binder.Binder p Rep.Ptr), rvs, V.pushBack gs (pVar l r), bound, held)
-           | other -> (pushSlot a other, ps, rvs, gs, bound, held)))
-    (at0, [], [], [], [], [])
-    (V.zip (V.range 0 (lenOf env)) env.slots)
+  let start = Enclosed { at = { (envOf [] env.scope) | effectVars = env.effectVars }, params = [], repVars = [], given = [], bound = [], names = [] } in
+  let keyed =
+    V.foldl
+      (\(to : Enclosed s) key ->
+        match key with
+        | (r, d, a) ->
+            let (to2, dv, av) = carried l to d a in
+            { to2 | at = { (to2.at) | keys = V.pushBack to2.at.keys (r, dv, av) } })
+      start
+      env.keys
+  in
+  let filled = V.foldl (\(to : Enclosed s) ls -> encloses l env values sym to (fst ls) (snd ls)) keyed (V.zip (V.range 0 (lenOf env)) env.slots) in
+  match of with
+  | Just r -> workedOut l env r filled
+  | None -> filled
+
+-- `to`, with how a value of `r` is held, worked out in `env` for it, if it has
+-- not got that already.
+fun workedOut (l : L s) (env : LEnv s) (r : TRep) (to : Enclosed s) : Enclosed s ! { St s | e } =
+  if M.isSome (settled l to.at r) then to
+  else
+    let (d, bound) = descriptorOf l env r in
+    let (at, key) = bindKey l to.at r in
+    { to | at = at, params = V.append to.params (keyBinder key), repVars = V.append to.repVars (vecOf key), given = V.pushBack to.given d, bound = V.append to.bound bound }
+
+-- `to`, with what it is given of the variable at `lv`, which is `slot`.
+fun encloses (l : L s) (env : LEnv s) (values : [Int]) (sym : Sym) (to : Enclosed s) (lv : Int) (slot : Slot) : Enclosed s ! { St s | e } =
+  let isValue = V.elem lv values in
+  let pushed = \(t : Enclosed s) x -> { t | at = pushSlot t.at x } in
+  let typed =
+    \d a ->
+      let (to2, dv, av) = carried l to d a in
+      pushed to2 (Slot.STypeVar (Just dv) av)
+  in
+  match slot with
+  -- a type matched on, or that a clause is told: a type parameter from here
+  | Slot.SVar d Rep.Desc -> typed d (hintOf d)
+  -- (a type's descriptor, whether the body names it or a type of what it uses
+  -- does)
+  | Slot.STypeVar (Just d) a -> typed d a
+  | Slot.SVar v held if isValue ->
+      -- a record's descriptors for its fields that are types
+      let withFields =
+        V.foldl
+          (\(t : Enclosed s) f ->
+            match f with
+            | (_, i, Just d, a) ->
+                let (t2, dv, av) = carried l t d a in
+                { t2 | at = pushField t2.at (lv, i, Just dv, av) }
+            | _ -> t)
+          to
+          (fieldsAt env lv)
+      in
+      let (to2, r) = renamed l withFields env held in
+      let (binder, is) = holding l (hintOf v) (Just r) in
+      let p = match binder with | Binder.Binder x _ -> x in
+      let w = if V.elem v (getRef l.wrapped) then setRef l.wrapped (V.pushBack (getRef l.wrapped) p) else () in
+      pushed { to2 | params = V.pushBack to2.params binder, given = V.pushBack to2.given (pVar l v) } is
+  | Slot.SFamily d w ->
+      let dv = name l (hintOf d) in
+      let wv = name l "which" in
+      pushed
+        { to | params = V.append to.params [Binder.Binder dv Rep.Desc, Binder.Binder wv Rep.I64], given = V.append to.given [pVar l d, pVar l w] }
+        (Slot.SFamily dv wv)
+  -- (a resumption is a function like any other)
+  | Slot.SResume r if isValue ->
+      let p = name l (hintOf r) in
+      let w2 = if V.elem r (getRef l.boxedResumes) then setRef l.boxedResumes (V.pushBack (getRef l.boxedResumes) p) else () in
+      pushed { to | params = V.pushBack to.params (Binder.Binder p Rep.Ptr), given = V.pushBack to.given (pVar l r) } (Slot.SResume p)
+  | Slot.SMissing owner if isValue ->
+      let w = want l owner lv in
+      pushed to (Slot.SMissing owner)
+  | Slot.SVar _ _ -> pushed to (Slot.SMissing (partOwner sym))
+  | Slot.SMissing _ -> pushed to (Slot.SMissing (partOwner sym))
+  | Slot.SResume _ -> pushed to Slot.SErased
+  | other -> pushed to other
+
+-- The descriptor variable `d`, for the representation variable `a`, given to
+-- what is being made a `def` of its own: what each is there.
+fun carried (l : L s) (to : Enclosed s) (d : String) (a : String) : (Enclosed s, String, String) ! { St s | e } =
+  let hint = hintOf a in
+  let dv = name l ("d_" ++ hint) in
+  let av = name l hint in
+  let to2 = { to | params = V.pushBack to.params (Binder.Binder dv Rep.Desc), repVars = V.pushBack to.repVars (av, dv), given = V.pushBack to.given (pVar l d), names = V.pushBack to.names (a, av) } in
+  (to2, dv, av)
+
+-- `r`, of a variable of `env`'s, as what is being made a `def` of its own has
+-- it.
+fun renamed (l : L s) (to : Enclosed s) (env : LEnv s) (r : Rep) : (Enclosed s, Rep) ! { St s | e } =
+  match r with
+  | Rep.Var a ->
+      (match V.find (\n -> fst n == a) to.names with
+       | Just (_, av) -> (to, Rep.Var av)
+       | None ->
+           -- (what binds a representation variable binds its descriptor)
+           (match descriptorNamed l env a with
+            | Just d ->
+                let (to2, _, av) = carried l to d a in
+                (to2, Rep.Var av)
+            | None -> (to, r)))
+  | _ -> (to, r)
 
 -- An application, or a head applied to nothing: a primitive, a constructor,
 -- an operation, a top-level function, or a value applied one argument at a
@@ -1915,41 +2119,52 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
   let w = noteLambdas l env head args in
   let walk = walkOf l env head args in
   let wraps = match walk with | Just wk -> wk.wraps | None -> [] in
-  -- what is given, or comes back, is of a type that computes from what is
-  -- bound here: known in a `def` of its own
-  let by =
-    V.foldl
-      (\acc ra -> match acc with | None -> (if M.isSome (heldArg l env (Arg.Of (snd ra))) then None else far l env (fst ra)) | _ -> acc)
-      None
-      (match walk with | Just wk -> V.zip wk.args args | None -> [])
+  -- what is given, or comes back, is of a type to be worked out, and so in a
+  -- `def` that is given how it is held (a variable held as `any`, given as
+  -- that, is only passed on)
+  let on = V.map (\ix -> M.isSome (heldArg l env (Arg.Of (snd ix))) and takesHeld l env head (fst ix)) (V.zip (V.range 0 (V.len args)) args) in
+  let taken = match walk with | Just wk -> V.concatMap (\ro -> if snd ro then [] else [fst ro]) (V.zip wk.args on) | None -> [] in
+  let given = V.concatMap (\x -> match x with | (_, from, to) -> V.append (Ty.arrowReps l.tc env.scope from) (Ty.arrowReps l.tc env.scope to)) wraps in
+  -- (an array written out is made of what is in it, and of no list)
+  let items = match arrayLiteral l head args with | Just xs -> V.map (\x -> Ty.repOf l.tc env.scope (dataOf l x)) xs | None -> [] in
+  let more = match takes l env head with | Just n -> n - V.len args | None -> 0 in
+  let back =
+    if more > 0 then
+      let (rest, result) = Ty.functionParams l.tc env.scope (dataOf l c) more in
+      V.pushBack (V.concatMap (\x -> match x with | (r, None, _, _) -> [r] | _ -> []) rest) result
+    else
+      let stored = match constantOf l head with | Just u -> (match Hm.lookup u (getRef l.tc.nativeInfo) with | Just (n, _) -> readsStored n | None -> False) | None -> False in
+      if stored then [Ty.repOf l.tc env.scope (dataOf l c)] else []
   in
-  let by1 =
-    match by with
-    | Just _ -> by
-    | None ->
-        V.foldl
-          (\acc r -> match acc with | None -> far l env r | _ -> acc)
-          None
-          (V.concatMap (\x -> match x with | (_, from, _) -> Ty.arrowReps l.tc env.scope from) wraps)
-  in
-  match (by1, V.head wraps) with
-  | (Just told, _) -> opened l env c told k
-  | (None, Just (i, from, to)) -> wrapping l env head args i from to k
-  | _ -> appliedAs l env c head args walk k
+  match firstOpens l env (V.concat [taken, given, items, back]) with
+  | Just r -> opened l env c (Just r) k
+  | None ->
+      -- a record whose fields that are types the function is told of, and
+      -- which is computed: bound first, for those to be read off it
+      (match readFirst l env head args with
+       | Just i ->
+           let j = M.unwrapOr i (V.find (\n -> isComputed l env (V.getOr head args n)) (V.range 0 i)) in
+           boundFirst l env head args j (j == i) k
+       | None ->
+           (match V.head wraps with
+            | Just (i, from, to) -> wrapping l env head args i from to k
+            | None -> appliedAs l env c head args walk more k))
 
 -- The rest of `application`, where nothing given is to be made a function of
 -- `any`.
-fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk : Maybe Walk) (k : CutCons) : CutStmt ! { St s | e } =
-  let by2 =
-    if givesAny l env head args walk == takesAny l k then None else far l env (Ty.repOf l.tc env.scope (dataOf l c))
+fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk : Maybe Walk) (more : Int) (k : CutCons) : CutStmt ! { St s | e } =
+  let by =
+    if givesAny l env head args walk == takesAny l k then None
+    else
+      let r = Ty.repOf l.tc env.scope (dataOf l c) in
+      if opens l env r then Just r else None
   in
-  match by2 with
-  | Just told -> opened l env c told k
+  match by with
+  | Just r -> opened l env c (Just r) k
   | None ->
   -- given only some of its arguments, where what comes after a type still to
   -- come is of it, or what it gives is of one it was told is `any`: a
   -- function of the program's own that is given the rest
-  let more = match takes l env head with | Just n -> n - V.len args | None -> 0 in
   let waits = match walk with | Just wk -> wk.waits | None -> False in
   let expands =
     if more <= 0 then False
@@ -1978,15 +2193,15 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
 
 -- What `head` is given and gives back (`Ty.walk`).
 fun walkOf (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) : Maybe Walk ! { St s | e } =
-  let isWrapped = \x -> match valueVar l env x with | Just v -> V.elem v (getRef l.wrapped) | None -> False in
+  let isWrapped = \x -> match boundVar l env x with | Just (v, _) -> V.elem v (getRef l.wrapped) | None -> False in
   Ty.walk l.tc l.linear env.scope (there env) (V.map isWrapped args) (dataOf l head) (V.map (dataOf l) args)
 
--- The variable a term is, if it is one that holds a value.
-fun valueVar (l : L s) (env : LEnv s) (c : Tm) : Maybe String =
+-- The variable a term is, if it is one that holds a value, and how.
+fun boundVar (l : L s) (env : LEnv s) (c : Tm) : Maybe (String, Rep) =
   match (l.a, c) with
   | ElaboratedTermVar i _ ->
       let at = lenOf env - (i + 1) in
-      if at < 0 then None else (match V.get env.slots at with | Just (Slot.SVar v _) -> Just v | _ -> None)
+      if at < 0 then None else (match V.get env.slots at with | Just (Slot.SVar v held) -> Just (v, held) | _ -> None)
   | _ -> None
 
 -- An argument as the typer's data, a lambda with the types of its binders
@@ -2002,17 +2217,8 @@ fun notedData (l : L s) (env : LEnv s) (c : Tm) : Core ! { St s | e } =
 -- `to`: one of `any` that does the same, bound first, after what is computed
 -- before it.
 fun wrapping (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) (i : Int) (from : Value) (to : Value) (k : CutCons) : CutStmt ! { St s | e } =
-  let cores = V.map (\x -> notedData l env x) args in
-  let waits = \j -> match V.get cores j with | Just c -> not (Ty.isThere c) and M.isNone (Ty.typeArgs l.tc env.scope c) | None -> False in
-  match V.find waits (V.range 0 i) with
-  | Just j ->
-      let x = V.getOr head args j in
-      let v = name l "v" in
-      let r = repOf l env x in
-      let inner = pushSlot (withScope env (Ty.define l.tc env.scope "given" (V.getOr Core.Error cores j))) (Slot.SVar v False) in
-      let (l2, t) = about l (Ty.withArgument (dataOf l head) cores j) in
-      let body = application l2 inner t k in
-      term l env x (kMuT l (Binder.Binder v r) body)
+  match V.find (\j -> isComputed l env (V.getOr head args j)) (V.range 0 i) with
+  | Just j -> boundFirst l env head args j False k
   | None ->
       atom l env (V.getOr head args i) (\p ->
         match converted l env p from to with
@@ -2020,24 +2226,80 @@ fun wrapping (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) (i : Int) (from 
         | Just q ->
             let v = name l "f" in
             let w = setRef l.wrapped (V.pushBack (getRef l.wrapped) v) in
-            let inner = pushSlot (withScope env (Ty.bindValue env.scope "given" from)) (Slot.SVar v False) in
-            let (l2, t) = about l (Ty.withArgument (dataOf l head) cores i) in
+            let inner = pushSlot (withScope env (Ty.bindValue env.scope "given" from)) (Slot.SVar v Rep.Ptr) in
+            let (l2, t) = about l (Ty.withArgument (dataOf l head) (V.map (\x -> notedData l env x) args) i) in
             let s = application l2 inner t k in
             sCut l q (kMuT l (Binder.Binder v Rep.Ptr) s))
 
--- What `converted` has made out of the arguments a function takes: the scope
--- of the `def`, and the one the object is made in, with what each has bound;
--- its parameters and representation variables, what it is given for them, and
--- what is to be bound first; what binds each argument in the `def`, and in
--- the object; and each that is not erased, with what it is of as the
--- function takes it, and as the object does.
+-- Whether `head` takes its argument at `i` as `any` whatever it is of.
+fun takesHeld (l : L s) (env : LEnv s) (head : Tm) (i : Int) : Bool ! { St s | e } =
+  let held = \ps n -> V.get ps n == Just Param.PHeld in
+  match (l.a, head) with
+  | ElaboratedTermVar v _ ->
+      let at = lenOf env - (v + 1) in
+      if at < 0 then False else (match V.get env.slots at with | Just (Slot.SDef _ params) -> held params i | _ -> False)
+  | ElaboratedTermOpaque u _ ->
+      (match (ctorInfo l u, opInfo l u) with
+       | (Just (CtorInfo.CtorInfo _ _ _ ps _), _) -> i >= ps and V.getOr False (unknownFields l u) (i - ps)
+       | (_, Just (OpInfo.OpInfo _ _ _ erased _ _)) -> i >= erased and V.getOr False (fst (opBoxes l u)) (i - erased)
+       | _ ->
+           if Hm.member u (getRef l.local) then
+             (match Hm.lookup u (getRef l.lifted) with
+              | Just (_, params, captured) -> held params (V.len captured + i)
+              | None -> False)
+           else
+             (match recParamsOf l u with
+              | Just params -> held params i
+              | None -> False))
+  | _ -> False
+
+-- Whether an argument has something to compute.
+fun isComputed (l : L s) (env : LEnv s) (x : Tm) : Bool ! { St s | e } =
+  let c = notedData l env x in
+  not (Ty.isThere c) and M.isNone (Ty.typeArgs l.tc env.scope c)
+
+-- The first argument that is a record `head` is to be told the types in, where
+-- they are in what computes it and nothing else: what an unknown function
+-- gives.
+fun readFirst (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) : Maybe Int ! { St s | e } =
+  let isCtor = match constantOf l head with | Just u -> M.isSome (ctorInfo l u) | None -> False in
+  if isCtor then None
+  else
+    V.find
+      (\i ->
+        let x = V.getOr head args i in
+        if not (isComputed l env x) then False
+        else
+          let c = notedData l env x in
+          match M.andThen (\t -> Ty.recordTypeFields l.tc t) (Ty.tyOf l.tc env.scope c) with
+          | Just (ctor, fields) -> V.any (\f -> Ty.isUnknown (Ty.fieldRep l.tc env.scope c ctor (fst f))) fields
+          | None -> False)
+      (V.range 0 (V.len args))
+
+-- `head` applied to `args`, the one at `j` computed first into a variable,
+-- which types know nothing of but its own (`plain`), or know as what it is.
+fun boundFirst (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) (j : Int) (plain : Bool) (k : CutCons) : CutStmt ! { St s | e } =
+  let cores = V.map (\x -> notedData l env x) args in
+  let given = V.getOr Core.Error cores j in
+  let told = settled l env (Ty.repOf l.tc env.scope given) in
+  let (binder, slot) = holding l "v" told in
+  let scope =
+    match (if plain then Ty.tyOf l.tc env.scope given else None) with
+    | Just ty -> Ty.bindValue env.scope "given" ty
+    | None -> Ty.define l.tc env.scope "given" given
+  in
+  let (l2, t) = about l (Ty.withArgument (dataOf l head) cores j) in
+  let rest = application l2 (pushSlot (withScope env scope) slot) t k in
+  boundTo l env (V.getOr head args j) binder (M.isNone told) rest
+
+-- What `converted` has made out of the arguments a function takes: what its
+-- `def` is given, with each bound in its scope, and the scope the object is
+-- made in; what binds each argument in the `def`, and in the object; and each
+-- that is not erased, with what it is of as the function takes it, and as the
+-- object does.
 record Taking s = {
-  at : LEnv s,
+  within : Enclosed s,
   out : LEnv s,
-  params : [Binder],
-  repVars : [(String, String)],
-  given : [CutProd],
-  bound : [(String, Rep, CutProd)],
   inner : [Binder],
   outer : [Binder],
   taken : [Maybe (String, Value, Value)]
@@ -2054,66 +2316,70 @@ fun converted (l : L s) (env : LEnv s) (p : CutProd) (from : Value) (to : Value)
   let sym = genericSymbol l in
   let is = there env in
   let used = V.concatMap (\ty -> V.filter (\lv -> V.getOr False is lv) (Ty.variablesIn l.tc ty)) [from, to] in
-  let (at0, params0, repVars0, given0, bound0, held) = enclosed l env (Uses.Uses (V.foldl insertSorted [] used) []) in
+  let within = enclosed l env (usesToo (Uses.Uses (V.foldl insertSorted [] used) []) (wantsOf l sym)) sym None in
   let f = name l "f" in
-  let start = Taking { at = at0, out = env, params = params0, repVars = repVars0, given = given0, bound = bound0, inner = [], outer = [], taken = [] } in
-  match taking l start from to with
+  match taking l env (Taking { within, out = env, inner = [], outer = [], taken = [] }) from to with
   | None -> None
-  | Just (t, from2, to2) -> objectOf l sym f held p t from2 to2
+  | Just (t, from2, to2) -> objectOf l sym f p t from2 to2
 
 -- The rest of `converted`, for what `taking` found: the `def` `sym`, whose
 -- parameter for `p` is `f`, and the object that calls it.
-fun objectOf (l : L s) (sym : Sym) (f : String) (held : [(String, Binder)]) (p : CutProd) (t : Taking s) (from2 : Value) (to2 : Value) : Maybe CutProd ! { St s | e } =
-  let env2 = t.at in
+fun objectOf (l : L s) (sym : Sym) (f : String) (p : CutProd) (t : Taking s) (from2 : Value) (to2 : Value) : Maybe CutProd ! { St s | e } =
+  let at = t.within.at in
+  let params = V.concat [t.within.params, [Binder.Binder f Rep.Ptr], t.inner] in
+  let repVars = t.within.repVars in
+  -- what is to be worked out of what it is given, each in turn
+  let each =
+    V.concatMap
+      (\x ->
+        match x with
+        | Just (_, dom, dom2) -> if M.isNone (Ty.arrow l.tc at.scope dom) then [Ty.rep l.tc at.scope dom, Ty.rep l.tc at.scope dom2] else []
+        | None -> [])
+      t.taken
+  in
+  let keys =
+    V.foldl
+      (\acc r -> if not (V.elem r acc) and opens l at r then V.pushBack acc r else acc)
+      []
+      (V.append each [Ty.rep l.tc at.scope from2, Ty.rep l.tc at.scope to2])
+  in
   let fine = newRef True in
-  let (_, d) =
-    finishedWith l sym env2 (V.concat [t.params, [Binder.Binder f Rep.Ptr], t.inner]) t.repVars None False False (\k ->
-      let (given, outOf, bound) =
+  let d =
+    if V.isEmpty keys then snd (finishedWith l sym at params repVars None False False (\k -> passesOn l at f t from2 to2 fine k))
+    else
+      -- (a `def` binds how they are held: this one works that out, and calls
+      -- one that is told)
+      let told = A.child sym "#of" in
+      let (at2, params2, repVars2) =
         V.foldl
-          (\acc x ->
-            match (acc, x) with
-            | ((gs, os, bs), None) -> (V.pushBack gs (pUnit l), os, bs)
-            | ((gs, os, bs), Just (v, dom, dom2)) ->
-                let here = Ty.rep l.tc env2.scope dom in
-                let other = Ty.rep l.tc env2.scope dom2 in
-                if M.isSome (Ty.arrow l.tc env2.scope dom) then
-                  if Ty.sameType l.tc dom dom2 then (V.pushBack gs (pVar l v), os, bs)
-                  else
-                    (match converted l env2 (pVar l v) dom2 dom with
-                     | Just q -> (V.pushBack gs q, os, bs)
-                     | None ->
-                         let w = setRef fine False in
-                         (V.pushBack gs (pUnit l), os, bs))
-                else if (here == TRep.Any) == (other == TRep.Any) then (V.pushBack gs (pVar l v), os, bs)
-                else if other == TRep.Any then
-                  let r = repTold l env2 here dom in
-                  let y = name l "v" in
-                  (V.pushBack gs (pVar l y), V.pushBack os (v, Binder.Binder y r), bs)
-                else
-                  let r = repTold l env2 other dom2 in
-                  let (q, more) = toAny l env2 (pVar l v) r in
-                  (V.pushBack gs q, os, V.append bs more))
-          ([], [], [])
-          t.taken
+          (\acc r ->
+            match acc with
+            | (e, ps, rvs) ->
+                let (e2, key) = bindKey l e r in
+                (e2, V.append ps (keyBinder key), V.append rvs (vecOf key)))
+          (at, params, repVars)
+          keys
       in
-      let after = returned l env2 from2 to2 k in
-      let heads = V.append [f] (V.map (\i -> name l "g") (V.range 1 (V.len given))) in
-      let calls =
-        V.foldr
-          (\hy acc ->
-            let k2 = match acc with | Just (h, s) -> kMuT l (Binder.Binder h Rep.Ptr) s | None -> after in
-            Just (fst hy, sCut l (pVar l (fst hy)) (kCall l "apply" [snd hy] [k2])))
-          None
-          (V.zip heads given)
-      in
-      let s = match calls with | Just (_, s) -> s | None -> sCut l (pVar l f) after in
-      V.foldr (\xy s2 -> takenOut l env2 (fst xy) (snd xy) s2) (binding l bound s) (V.append held outOf))
+      let (_, d2) = finishedWith l told at2 params2 repVars2 None False False (\k -> passesOn l at2 f t from2 to2 fine k) in
+      let w = setRef l.defs (V.pushBack (getRef l.defs) d2) in
+      let passed = V.map (\b -> match b with | Binder.Binder x _ -> pVar l x) params in
+      snd
+        (finishedWith l sym at params repVars None False False (\k ->
+          let (all, bound) =
+            V.foldl
+              (\acc r ->
+                let (p2, more) = descriptorOf l at r in
+                (V.pushBack (fst acc) p2, V.append (snd acc) more))
+              (passed, [])
+              keys
+          in
+          binding l bound (sInvoke l told all [k])))
   in
   let w = setRef l.defs (V.pushBack (getRef l.defs) d) in
   if not (getRef fine) then None
   else
     -- the object: one `apply` for each, the last calling it
-    let all = V.concat [t.given, [p], V.concatMap (\x -> match x with | Just (v, _, _) -> [pVar l v] | None -> []) t.taken] in
+    let all = V.concat [t.within.given, [p], V.concatMap (\x -> match x with | Just (v, _, _) -> [pVar l v] | None -> []) t.taken] in
     let k = name l "k" in
     let (_, _, _, object) =
       V.foldl
@@ -2131,63 +2397,77 @@ fun objectOf (l : L s) (sym : Sym) (f : String) (held : [(String, Binder)]) (p :
         (sInvoke l sym all [kVar l k], k, None, None)
         (V.reverse t.outer)
     in
-    (match object with
-     | None -> None
-     | Just ob ->
-         if V.isEmpty t.bound then Just ob
-         else
-           let j = name l "k" in
-           Just (pMu l j (binding l t.bound (sCut l ob (kVar l j)))))
+    object
+
+-- What the `def` of a function made another does, in `env`: gives `f` what
+-- it takes of what the object does, and `k` what comes back. (`fine`: told
+-- if one of them cannot be.)
+fun passesOn (l : L s) (env : LEnv s) (f : String) (t : Taking s) (from : Value) (to : Value) (fine : StRef s Bool) (k : CutCons) : CutStmt ! { St s | e } =
+  let (given, outOf, bound) =
+    V.foldl
+      (\acc x ->
+        match (acc, x) with
+        | ((gs, os, bs), None) -> (V.pushBack gs (pUnit l), os, bs)
+        | ((gs, os, bs), Just (v, dom, dom2)) ->
+            let here = Ty.rep l.tc env.scope dom in
+            let other = Ty.rep l.tc env.scope dom2 in
+            if M.isSome (Ty.arrow l.tc env.scope dom) then
+              if Ty.sameType l.tc dom dom2 then (V.pushBack gs (pVar l v), os, bs)
+              else
+                (match converted l env (pVar l v) dom2 dom with
+                 | Just q -> (V.pushBack gs q, os, bs)
+                 | None ->
+                     let w = setRef fine False in
+                     (V.pushBack gs (pUnit l), os, bs))
+            else if (here == TRep.Any) == (other == TRep.Any) then (V.pushBack gs (pVar l v), os, bs)
+            else if other == TRep.Any then
+              let r = repTold l env here dom in
+              let y = name l "v" in
+              (V.pushBack gs (pVar l y), V.pushBack os (v, Binder.Binder y r), bs)
+            else
+              let r = repTold l env other dom2 in
+              let (q, more) = toAny l env (pVar l v) r in
+              (V.pushBack gs q, os, V.append bs more))
+      ([], [], [])
+      t.taken
+  in
+  let after = returned l env from to k in
+  let heads = V.append [f] (V.map (\i -> name l "g") (V.range 1 (V.len given))) in
+  let calls =
+    V.foldr
+      (\hy acc ->
+        let k2 = match acc with | Just (h, s) -> kMuT l (Binder.Binder h Rep.Ptr) s | None -> after in
+        Just (fst hy, sCut l (pVar l (fst hy)) (kCall l "apply" [snd hy] [k2])))
+      None
+      (V.zip heads given)
+  in
+  let s = match calls with | Just (_, s) -> s | None -> sCut l (pVar l f) after in
+  V.foldr (\xy s2 -> takenOut l env (fst xy) (snd xy) s2) (binding l bound s) outOf
 
 -- The arguments of a function of type `from`, as one of type `to` takes
 -- them, and the types of what comes back.
-fun taking (l : L s) (t : Taking s) (from : Value) (to : Value) : Maybe (Taking s, Value, Value) ! { St s | e } =
-  match (Ty.arrow l.tc (scopeOf t.at) from, Ty.arrow l.tc (scopeOf t.at) to) with
+fun taking (l : L s) (env : LEnv s) (t : Taking s) (from : Value) (to : Value) : Maybe (Taking s, Value, Value) ! { St s | e } =
+  match (Ty.arrow l.tc t.out.scope from, Ty.arrow l.tc t.out.scope to) with
   | (Just (nm, erased, dom, cod), Just (_, _, dom2, cod2)) ->
       let x = name l nm in
-      let here = Ty.rep l.tc (scopeOf t.at) dom in
-      let other = Ty.rep l.tc (scopeOf t.at) dom2 in
-      let text = Ty.valueText l.tc l.linear (scopeOf t.at) dom2 in
+      let other = Ty.rep l.tc t.out.scope dom2 in
       (match settled l t.out other with
        | None ->
-           let w = refuse l t.out text other in
+           let w = refuse l t.out (Ty.valueText l.tc l.linear t.out.scope dom2) other in
            None
        | Just g ->
+           let scope = Ty.bindValue t.out.scope nm dom in
+           let out = pushSlot (withScope t.out scope) Slot.SErased in
            let outer = V.pushBack t.outer (Binder.Binder x (if erased then erasedAs g else g)) in
-           -- (`()`, or one given by what takes this for a function that uses
-           -- it: `()` is passed on)
-           if erased then taking l (bound1 (takenMore t t.at [] [] [] [] [] outer None) nm dom Slot.SErased) cod cod2
+           let put = \(w : Enclosed s) slot -> { w | at = pushSlot (withScope w.at scope) slot } in
+           if erased then
+             -- (`()`, or one given by what takes this for a function that uses
+             -- it: `()` is passed on)
+             taking l env { t | within = put t.within Slot.SErased, out = out, outer = outer, taken = V.pushBack t.taken None } cod cod2
            else
-             let (at, key) = bindKey l t.at other in
-             let (ds, more) = match key with | Just _ -> (let (d, b) = descriptorFor l t.out text other in ([d], b)) | None -> ([], []) in
-             (match boundAs l at other with
-              | Just r ->
-                  let t2 = takenMore t at (keyBinder key) (vecOf key) ds more [Binder.Binder x r] outer (Just (x, dom, dom2)) in
-                  taking l (bound1 t2 nm dom (Slot.SVar x (other == TRep.Any and here != TRep.Any))) cod cod2
-              | None ->
-                  let w = refuse l t.out text other in
-                  None))
+             let (within, r) = renamed l t.within env g in
+             taking l env { t | within = put within (Slot.SVar x r), out = out, inner = V.pushBack t.inner (Binder.Binder x r), outer = outer, taken = V.pushBack t.taken (Just (x, dom, dom2)) } cod cod2)
   | _ -> Just (t, from, to)
-
--- `t` with one more argument: its scope, and what there is more of each.
-fun takenMore (t : Taking s) (at : LEnv s) (params : [Binder]) (repVars : [(String, String)]) (given : [CutProd]) (bound : [(String, Rep, CutProd)]) (inner : [Binder]) (outer : [Binder]) (one : Maybe (String, Value, Value)) : Taking s =
-  Taking {
-    at = at,
-    out = t.out,
-    params = V.append t.params params,
-    repVars = V.append t.repVars repVars,
-    given = V.append t.given given,
-    bound = V.append t.bound bound,
-    inner = V.append t.inner inner,
-    outer = outer,
-    taken = V.pushBack t.taken one
-  }
-
--- One more of them bound in both scopes, a value of type `dom`, as `slot` in
--- the `def`'s.
-fun bound1 (t : Taking s) (nm : String) (dom : Value) (slot : Slot) : Taking s =
-  let scope = Ty.bindValue (scopeOf t.at) nm dom in
-  { t | at = pushSlot (withScope t.at scope) slot, out = pushSlot (withScope t.out scope) Slot.SErased }
 
 -- What gives `k` a value as one of type `to`, given it as one of type
 -- `from`: what a function made another gives back (`converted`).
@@ -2259,9 +2539,10 @@ fun applied (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (wants :
   let a = l.a in
   let generic =
     \u ->
-      match (if V.isEmpty args then heldArg l env (Arg.Of head) else None) with
-      -- (one that is `any`, as it is: `k` takes it so)
-      | Just v -> sCut l (pVar l v) k
+      match (if V.isEmpty args then boundVar l env head else None) with
+      -- a variable alone: as it is held where that is `any`, as `k` takes it
+      -- so, or as it is known to be here
+      | Just (v, held) -> sCut l (pVar l v) (knownAs l env head held k)
       | None ->
           (match value l env head with
            | Just f -> applyArgs l env f args wants k
@@ -2299,7 +2580,7 @@ fun applied (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (wants :
        | Just info -> construct l env c u info args wants k
        | None ->
            (match opInfo l u with
-            | Just info -> performed l env c u info args k
+            | Just info -> performed l env c u info args wants k
             | None ->
                 (match Hm.lookup u (getRef l.tc.nativeInfo) with
                  | Just ni -> nativeApp l env c ni args wants k
@@ -2338,7 +2619,9 @@ fun toAny (l : L s) (env : LEnv s) (p : CutProd) (r : Rep) : (CutProd, [(String,
        | Just d ->
            let k = name l "k" in
            let boxed = sCut l (pCon l (boxCtor l) [p]) (kVar l k) in
-           let test = isPointer l d boxed (sCut l p (kVar l k)) in
+           -- (one that is a pointer, bound again as `any`, which it is)
+           let w = name l "v" in
+           let test = isPointer l d boxed (sCut l p (kMuT l (Binder.Binder w Rep.Any) (sCut l (pVar l w) (kVar l k)))) in
            let made = name l "v" in
            (pVar l made, [(made, Rep.Any, pMu l k test)]))
   | _ -> (pCon l (boxCtor l) [p], [])
@@ -2348,8 +2631,8 @@ fun toAny (l : L s) (env : LEnv s) (p : CutProd) (r : Rep) : (CutProd, [(String,
 fun fromAny (l : L s) (env : LEnv s) (r : Rep) (k : CutCons) : CutCons ! { St s | e } =
   match r with
   | Rep.Any -> k
-  | Rep.Ptr -> k
-  | Rep.Str -> k
+  | Rep.Ptr -> plainly l r k
+  | Rep.Str -> plainly l r k
   | Rep.Var a ->
       (match descriptorNamed l env a with
        | None -> k
@@ -2384,8 +2667,7 @@ fun descriptorShown (l : L s) (env : LEnv s) (r : Rep) : CutProd ! { St s | e } 
 fun descriptorNamed (l : L s) (env : LEnv s) (a : String) : Maybe String ! { St s | e } =
   let ofSlots = V.concatMap (\x -> match x with | Slot.STypeVar (Just d) b -> (if b == a then [d] else []) | _ -> []) env.slots in
   let ofFields = V.concatMap (\f -> match f with | (_, _, Just d, b) -> (if b == a then [d] else []) | _ -> []) env.fields in
-  let asked = match V.last (getRef l.frames) with | Just (Frame.Frame _ _ keys) -> keys | None -> [] in
-  let ofKeys = V.concatMap (\k -> match k with | (_, d, b) -> if b == a then [d] else []) (V.append env.keys asked) in
+  let ofKeys = V.concatMap (\k -> match k with | (_, d, b) -> if b == a then [d] else []) env.keys in
   V.head (V.concat [ofSlots, ofFields, ofKeys])
 
 -- `s`, with what it uses bound before it, each with how it is represented.
@@ -2523,33 +2805,44 @@ fun untold (l : L s) : CutProd ! { St s | e } =
   let w = notLowered l ("how a value of the type " ++ M.unwrapOr "?" (getRef l.telling) ++ " is represented is not told") in
   pDesc l Rep.Any
 
+-- The descriptor of the type that the record at `lvl` holds as its field `i`,
+-- read off the record: one that came with no descriptor for it.
+fun readField (l : L s) (env : LEnv s) (lvl : Int) (i : Int) : (CutProd, [(String, Rep, CutProd)]) ! { St s | e } =
+  let r = Core.Var (lenOf env - 1 - lvl) (Ty.nameOf env.scope lvl) in
+  match M.andThen (\cf -> Ty.fieldOfRecord l.tc r (fst cf) i) (Ty.recordTypeFields l.tc (Ty.varType env.scope lvl)) with
+  | None -> (untold l, [])
+  | Just read ->
+      let j = name l "j" in
+      let w = setRef l.asDesc (V.pushBack (getRef l.asDesc) j) in
+      let s = describedCore l env read (kVar l j) in
+      let d = name l "d" in
+      (pVar l d, [(d, Rep.Desc, pMu l j s)])
+
 -- The descriptor of a representation the typer gave, with what has to be
 -- worked out first.
 fun descriptorOf (l : L s) (env : LEnv s) (r : TRep) : (CutProd, [(String, Rep, CutProd)]) ! { St s | e } =
-  match r with
-  | TRep.Var lvl ->
+  let keyed = M.map fst (keyOf env r) in
+  match (r, keyed) with
+  | (TRep.Var lvl, _) ->
       (match V.get env.slots lvl with
        | Just (Slot.STypeVar (Just d) _) -> (pVar l d, [])
        -- a record's field that is a type, which holds its descriptor
-       | Just (Slot.SVar d _) -> if Ty.isTypeAt l.tc env.scope lvl then (pVar l d, []) else (noDescriptor l env lvl, [])
-       | _ -> (noDescriptor l env lvl, []))
-  | TRep.Field lvl i ->
+       | Just (Slot.SVar d Rep.Desc) -> (pVar l d, [])
+       | _ -> (noDescriptor l env r lvl, []))
+  | (_, Just d) -> (pVar l d, [])
+  | (TRep.Field lvl i, _) ->
       (match fieldAt env lvl i with
        | Just (_, _, Just d, _) -> (pVar l d, [])
-       | _ -> (noDescriptor l env lvl, []))
-  | TRep.Of _ ->
-      (match keyed l env r with
-       | Just (d, _) -> (pVar l d, [])
-       | None -> madeOf l env r)
-  | TRep.Stuck n ->
-      (match keyed l env r with
-       | Just (d, _) -> (pVar l d, [])
-       | None -> if Ty.canTell env.scope r (there env) then describe l env n else (untold l, []))
-  | other -> (match settled l env other with | Just known -> (pDesc l known, []) | None -> (untold l, []))
+       | _ -> if tellable l env r then readField l env lvl i else (noDescriptor l env r lvl, []))
+  | (TRep.Of _, _) -> madeOf l env r
+  | (TRep.Stuck n, _) -> if tellable l env r then describe l env n else (untold l, [])
+  | _ -> (match settled l env r with | Just known -> (pDesc l known, []) | None -> (untold l, []))
 
 -- The descriptor of a type that the variable at `lvl` says, where nothing
 -- has it: the program is refused.
-fun noDescriptor (l : L s) (env : LEnv s) (lvl : Int) : CutProd ! { St s | e } =
+fun noDescriptor (l : L s) (env : LEnv s) (r : TRep) (lvl : Int) : CutProd ! { St s | e } =
+  -- (there after all, where this was made a `def` of its own?)
+  let w0 = tellable l env r in
   match getRef l.telling with
   | Just _ -> untold l
   | None ->
@@ -2785,10 +3078,7 @@ fun nativeApp (l : L s) (env : LEnv s) (whole : Tm) (ni : (String, Int)) (args :
   let (n, nparams) = ni in
   let proofs = proofsOf n in
   let all = nparams + nativeArity n + proofs in
-  let literal =
-    if n == "arrayFromList" and V.len args == all then M.andThen (\x -> listLiteral l x) (V.get args nparams) else None
-  in
-  match literal with
+  match arrayWritten l ni args with
   | Just items -> atoms l env items (\ps -> sCut l (pArray l ps) k)
   | None ->
       -- one the runtime has no primitive for: a `def` of the program's own
@@ -2866,7 +3156,18 @@ fun nativeApp (l : L s) (env : LEnv s) (whole : Tm) (ni : (String, Int)) (args :
                       else
                         let r = name l "r" in
                         let next = applyArgs l env (pVar l r) later [] k in
-                        readStored l op ps written (kMuT l (Binder.Binder r Rep.Any) next))))
+                        -- (a function, as it is applied)
+                        readStored l op ps written (kMuT l (Binder.Binder r Rep.Ptr) next))))
+
+-- The elements of an array written out, `#[x; y]`, if `head` given `args` is
+-- one.
+fun arrayLiteral (l : L s) (head : Tm) (args : [Tm]) : Maybe [Tm] ! { St s | e } =
+  M.andThen (\ni -> arrayWritten l ni args) (M.andThen (\u -> Hm.lookup u (getRef l.tc.nativeInfo)) (constantOf l head))
+
+-- The same, of the native `ni`.
+fun arrayWritten (l : L s) (ni : (String, Int)) (args : [Tm]) : Maybe [Tm] ! { St s | e } =
+  let (n, nparams) = ni in
+  if n == "arrayFromList" and V.len args == nparams + nativeArity n then M.andThen (\x -> listLiteral l x) (V.get args nparams) else None
 
 -- Whether an index is a literal, and so not below 0.
 fun writtenIndex (l : L s) (c : Tm) : Bool =
@@ -2917,10 +3218,9 @@ fun construct (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : CtorInfo) 
   | CtorInfo.CtorInfo nm dt _ nparams nfields ->
       let w = note l.datas dt in
       let s = symbolOr l u nm in
-      let reps = match Ty.ctorShape l.tc u with | Just (_, fs) -> V.map (\r -> rep l env r) fs | None -> [] in
+      -- what each field is declared, as what it holds is given
+      let (kinds, shape) = M.unwrapOr ([], []) (Ty.ctorShape l.tc u) in
       let erased = Ty.erasedFields l.tc u in
-      -- what is given a field declared `any` is made that
-      let declared = unknownFields l u in
       let wide = Ty.wideFields l.tc u in
       -- a field that is a type holds its descriptor, and one that is erased
       -- is not there
@@ -2928,8 +3228,15 @@ fun construct (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : CtorInfo) 
         V.append
           (V.replicate nparams Param.PSkip)
           (V.map
-            (\i -> if V.getOr False erased i then Param.PSkip else match V.getOr Rep.Any reps i with | Rep.Desc -> (if V.elem (nparams + i) wide then Param.PUnheld else Param.PDesc) | r -> if V.getOr False declared i then Param.PHeld else Param.PValue r)
-            (V.range 0 nfields))
+            (\ir ->
+              let i = fst ir in
+              if V.getOr False erased i then Param.PSkip
+              else
+                match fieldRepOf i (snd ir) kinds with
+                | Rep.Desc -> if V.elem (nparams + i) wide then Param.PUnheld else Param.PDesc
+                | Rep.Any -> Param.PHeld
+                | r -> Param.PValue r)
+            (V.zip (V.range 0 (V.len shape)) shape))
       in
       -- (and one that is a type that computes has none)
       let w2 =
@@ -2966,7 +3273,7 @@ fun fieldRepOf (i : Int) (r : TRep) (kinds : [Bool]) : Rep =
   | TRep.Var p -> if V.getOr False kinds p then Rep.Var ("a" ++ show p) else Rep.Any
   | other -> conv other
 
-fun performed (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : OpInfo) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
+fun performed (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : OpInfo) (args : [Tm]) (wants : [Bool]) (k : CutCons) : CutStmt ! { St s | e } =
   match info with
   | OpInfo.OpInfo nm eff _ erased arity _ ->
       let w = note l.effects eff in
@@ -2980,14 +3287,14 @@ fun performed (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : OpInfo) (a
       let params =
         V.append
           (V.map (\i -> match V.find (\t -> fst t == i) told with | Just (_, types) -> (if types == 0 then Param.PDesc else Param.PFamily) | None -> Param.PSkip) (V.range 0 erased))
-          (V.map (\ra -> if snd ra then Param.PHeld else Param.PValue (rep l env (fst ra))) (V.zip shape slots))
+          (V.map (\ra -> if snd ra then Param.PHeld else Param.PValue (conv (fst ra))) (V.zip shape slots))
       in
       let given = V.map (\x -> Arg.Of x) args in
       if V.len args < n then
-        partial l env whole (Head2.HPerform s result) params given [] k
+        partial l env whole (Head2.HPerform s result) params given wants k
       else
         let later = V.drop args n in
-        arguments l env params (V.take given n) [] (\ps ->
+        arguments l env params (V.take given n) wants (\ps ->
           let k2 =
             if V.isEmpty later then k
             else
@@ -3025,7 +3332,13 @@ fun isBoolAlt (l : L s) (alt : ElaboratedAlt) : Bool =
 -- consumer is named first if it is not a variable, so the arms share it.
 fun caseOf (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [ElaboratedAlt]) (k : CutCons) : CutStmt ! { St s | e } =
   let kind = kindCutCons l.out k in
-  if kind == CutConsKind.KVar or kind == CutConsKind.Halt then caseNamed l env whole scrutinee alts k
+  -- (no alternative can be: what is matched on is worked out, and that is as
+  -- far as it goes)
+  if V.isEmpty alts then
+    let told = settled l env (Ty.repOf l.tc env.scope (dataOf l scrutinee)) in
+    let (binder, _) = holding l "v" told in
+    boundTo l env scrutinee binder (M.isNone told) (sError l "no alternative for this")
+  else if kind == CutConsKind.KVar or kind == CutConsKind.Halt then caseNamed l env whole scrutinee alts k
   else
     let j = name l "j" in
     let inner = caseNamed l env whole scrutinee alts (kVar l j) in
@@ -3055,14 +3368,8 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
           (innerScope, types, V.map (\t -> Ty.rep l.tc innerScope t) types))
         alts
     in
-    let told =
-      V.foldl
-        (\acc sc -> match (acc, sc) with | (None, (_, _, rs)) -> V.foldl (\acc2 r -> match acc2 with | None -> far l env r | _ -> acc2) None rs | _ -> acc)
-        None
-        scopes
-    in
-    match told with
-    | Just by -> opened l env whole by k
+    match firstOpens l env (V.concatMap (\sc -> match sc with | (_, _, rs) -> rs) scopes) with
+    | Just r -> opened l env whole (Just r) k
     | None ->
     let arms =
       V.concatMap
@@ -3090,7 +3397,7 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                     f >= 0 and not (V.getOr False declared f)
                 | None -> False
               in
-              let opens = not (V.isEmpty held) and not reads in
+              let apart = not (V.isEmpty held) and not reads in
               -- the fields, and those that are `any`, each with what it is
               -- taken out into
               let (inner, fields, outOf) =
@@ -3100,28 +3407,27 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                     | ((e, fs, os), (i, x)) ->
                         if i < nparams or V.getOr False erased (i - nparams) then (pushSlot e Slot.SErased, fs, os)
                         else
-                          let v = name l x in
                           -- (one that is a family that takes types holds nothing)
-                          if V.elem i wide then (pushSlot e (Slot.STypeVar None x), V.pushBack fs (Binder.Binder v Rep.Desc), os)
+                          if V.elem i wide then (pushSlot e (Slot.STypeVar None x), V.pushBack fs (Binder.Binder (name l x) Rep.Desc), os)
                           -- a field that is a type holds its descriptor
-                          else if V.any (\f -> fst f == i) held then (pushSlot e (Slot.SVar v False), V.pushBack fs (Binder.Binder v Rep.Desc), os)
+                          else if V.any (\f -> fst f == i) held then
+                            let (b, slot) = holding l x (Just Rep.Desc) in
+                            (pushSlot e slot, V.pushBack fs b, os)
                           else
                             let known = match V.get logical i with | Just t -> settled l e t | None -> None in
                             let isAny = V.getOr False declared (i - nparams) or V.get reps i == Just TRep.Any in
-                            (match known with
-                             | Just r ->
-                                 if isAny and not (sameAsAny r) then
-                                   let b = name l "b" in
-                                   (pushSlot e (Slot.SVar v False), V.pushBack fs (Binder.Binder b Rep.Any), V.pushBack os (b, Binder.Binder v r))
-                                 else (pushSlot e (Slot.SVar v False), V.pushBack fs (Binder.Binder v r), os)
-                             | None ->
-                                 -- (as it was put there, which nothing here knows)
-                                 let w2 = if isAny then () else refuse l e (match V.get types i with | Just t -> Ty.valueText l.tc l.linear e.scope t | None -> "?") (V.getOr TRep.Computed logical i) in
-                                 (pushSlot e (Slot.SVar v True), V.pushBack fs (Binder.Binder v Rep.Any), os)))
+                            -- (as it was put there, if that is as `any`, which
+                            -- is all that is known here)
+                            let w2 = if isAny or M.isSome known then () else refuse l e (match V.get types i with | Just t -> Ty.valueText l.tc l.linear e.scope t | None -> "?") (V.getOr TRep.Computed logical i) in
+                            let (b, slot) = holding l x known in
+                            if isAny and not (sameAsAny (M.unwrapOr Rep.Any known)) then
+                              let bx = name l "b" in
+                              (pushSlot e slot, V.pushBack fs (Binder.Binder bx Rep.Any), V.pushBack os (bx, b))
+                            else (pushSlot e slot, V.pushBack fs b, os))
                   (withScope env innerScope, [], [])
                   (V.zip (V.range 0 (V.len vars)) vars)
               in
-              let body0 = if opens then opened l inner abody [] k else term l inner abody k in
+              let body0 = if apart then opened l inner abody None k else term l inner abody k in
               let body = V.foldr (\bx s -> takenOut l inner (fst bx) (snd bx) s) body0 outOf in
               [arm l (symbol l u) fields body]
           | _ -> [])
@@ -3167,7 +3473,7 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
              let inner3 = pushSlot (withScope inner2 scope3) (Slot.SResume r) in
              let w3 = if result then setRef l.boxedResumes (V.pushBack (getRef l.boxedResumes) r) else () in
              let kc = name l "k" in
-             let s0 = if V.isEmpty told then term l inner3 cbody (kVar l kc) else opened l inner3 cbody [] (kVar l kc) in
+             let s0 = if V.isEmpty told then term l inner3 cbody (kVar l kc) else opened l inner3 cbody None (kVar l kc) in
              let s = V.foldr (\bh acc -> takenOut l inner3 (fst bh) (snd bh) acc) s0 unboxed in
              [clause l (symbolOr l op opName) params r kc s]))
       clauses
@@ -3176,10 +3482,9 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
   let (retX, retK, retS) =
     match lambda l ret with
     | Just (x, grade, ty, rbody) ->
-        let (inner, bs) = bindMethodParam l env x grade ty False in
+        let (inner, xb) = bindMethodParam l env x grade ty False in
         let kc = name l "k" in
         let s = term l inner rbody (kVar l kc) in
-        let xb = match V.last bs with | Just bb -> bb | None -> Binder.Binder (name l "x") Rep.Unit in
         (xb, kc, s)
     | None ->
         let x = name l "x" in
@@ -3202,7 +3507,7 @@ fun erasedArgs (l : L s) (env : LEnv s) (lam : Tm) (n : Int) (told : [(Int, Int)
         (match V.find (\t -> fst t == i) told with
          | Just (_, types) ->
              let d = name l x in
-             if types == 0 then erasedArgs l (pushSlot env1 (Slot.SVar d False)) body (n - 1) told (i + 1) (V.pushBack params (Binder.Binder d Rep.Desc))
+             if types == 0 then erasedArgs l (pushSlot env1 (Slot.SVar d Rep.Desc)) body (n - 1) told (i + 1) (V.pushBack params (Binder.Binder d Rep.Desc))
              else
                let which = name l "which" in
                erasedArgs l (pushSlot env1 (Slot.SFamily d which)) body (n - 1) told (i + 1) (V.append params [Binder.Binder d Rep.Desc, Binder.Binder which Rep.I64])
@@ -3215,15 +3520,13 @@ fun opArgs (l : L s) (env : LEnv s) (lam : Tm) (n : Int) (params : [Binder]) (sl
     | None -> (env, lam, params, unboxed)
     | Just (x, grade, ty, body) ->
         let isAny = V.getOr False slots i in
-        -- (an erased one is given `()`, as a function's is)
-        let (env2, bs) = bindMethodParam l env x grade ty isAny in
-        (match V.head (if V.isEmpty bs then [Binder.Binder (name l x) Rep.Unit] else bs) with
-         | Just (Binder.Binder v r) ->
+        let (env2, binder) = bindMethodParam l env x grade ty isAny in
+        (match binder with
+         | Binder.Binder _ r ->
              if isAny and not (sameAsAny r) then
                let bx = name l "b" in
-               opArgs l env2 body (n - 1) (V.concat [params, [Binder.Binder bx Rep.Any], V.drop bs 1]) slots (i + 1) (V.pushBack unboxed (bx, Binder.Binder v r))
-             else opArgs l env2 body (n - 1) (V.append params (if V.isEmpty bs then [Binder.Binder v r] else bs)) slots (i + 1) unboxed
-         | None -> opArgs l env2 body (n - 1) params slots (i + 1) unboxed)
+               opArgs l env2 body (n - 1) (V.pushBack params (Binder.Binder bx Rep.Any)) slots (i + 1) (V.pushBack unboxed (bx, binder))
+             else opArgs l env2 body (n - 1) (V.pushBack params binder) slots (i + 1) unboxed)
 
 fun conv (r : TRep) : Rep =
   match r with
@@ -3511,13 +3814,35 @@ fun showAnswer (l : L s) (s : Scope s) (ty : Value) (k : CutCons) : Maybe (Rep, 
   let v = name l "answer" in
   match showValue l s ty (pVar l v) k False with
   | None -> None
-  | Just body ->
-      let r = flatRep l s ty in
-      Just (r, kMuT l (Binder.Binder v r) body)
+  | Just body -> M.map (\r -> (r, kMuT l (Binder.Binder v r) body)) (flatRep l s ty)
 
--- A representation for a closed type.
-fun flatRep (l : L s) (s : Scope s) (ty : Value) : Rep ! { St s | e } =
-  conv (Ty.rep l.tc s ty)
+-- A representation for a closed type: there are no type variables where the
+-- answer is shown. None for one that another field's value says, which has
+-- nothing to show.
+fun flatRep (l : L s) (s : Scope s) (ty : Value) : Maybe Rep ! { St s | e } =
+  match Ty.rep l.tc s ty with
+  | TRep.Erased -> Just Rep.Unit
+  | TRep.Var _ -> None
+  | TRep.Of _ -> None
+  | TRep.Field _ _ -> None
+  | TRep.Computed -> None
+  | TRep.Stuck _ -> None
+  | r -> Just (conv r)
+
+-- What the type `ty`, written out as `key`, is called by what shows its
+-- values: another that is written alike, as a `T` of two modules' is, is
+-- numbered.
+fun shownAs (l : L s) (s : Scope s) (key : String) (ty : Value) : String ! { St s | e } =
+  let is = Ty.constantsIn l.tc s ty in
+  let known = Hm.getOr [] key (getRef l.written) in
+  let n =
+    match V.find (\i -> V.get known i == Just is) (V.range 0 (V.len known)) with
+    | Just i -> i
+    | None ->
+        let w = setRef l.written (Hm.insert key (V.pushBack known is) (getRef l.written)) in
+        V.len known
+  in
+  if n == 0 then key else key ++ "#" ++ show (n + 1)
 
 fun pushDef (l : L s) (sym : Sym) (params : [(String, Rep)]) (k : String) (body : CutStmt) =
   setRef l.showDefs (V.pushBack (getRef l.showDefs) (defDecl l sym [] [] (V.map (\p -> match p with | (n, r) -> Binder.Binder n r) params) [k] (pureRow ()) body))
@@ -3554,13 +3879,15 @@ fun showValue (l : L s) (s : Scope s) (ty : Value) (x : CutProd) (k : CutCons) (
   -- a box is the IR's one-element tuple
   | Shown.Box inner ->
       let v = name l "x" in
-      let r = flatRep l s inner in
       let t = name l "s" in
-      M.map
+      M.andThen
+        (\r -> M.map
         (\body -> sCut l x (kCase l [arm l None [Binder.Binder v r] body]))
-        (showValue l s inner (pVar l v) (strBinder l t (concatTo l [pStr l "[", pVar l t, pStr l "]"] k)) False)
+        (showValue l s inner (pVar l v) (strBinder l t (concatTo l [pStr l "[", pVar l t, pStr l "]"] k)) False))
+        (flatRep l s inner)
   | Shown.Array elem -> M.map (\sh -> sInvoke l sh [x] [k]) (arrayShow l s ty elem)
-  | Shown.Data key ctors ->
+  | Shown.Data written ctors ->
+      let key = shownAs l s written ty in
       (match dataShow l s key ctors with
        | None -> None
        | Just (ShowDefs.ShowDefs sh at _) ->
@@ -3646,7 +3973,9 @@ fun dataDefs (l : L s) (s : Scope s) (defs : ShowDefs) (ctors : [(Int, String, [
             (match symbol l u with
              | None -> None
              | Just sym ->
-                 let (fields, vars) = shownFields l s u ftys held in
+                 match shownFields l s u ftys held with
+                 | None -> None
+                 | Just (fields, vars) ->
                  let body =
                    if V.isEmpty ftys then Just (sCut l (pStr l cn) kv)
                    -- `x :: xs`, written as it is read
@@ -3691,21 +4020,23 @@ fun dataDefs (l : L s) (s : Scope s) (defs : ShowDefs) (ctors : [(Int, String, [
 
 -- A binder for each field a value of constructor `u` holds, with whether it
 -- is held as `any`, and what stands for each it was declared with: the
--- binder's variable, or nothing for one that is erased.
-fun shownFields (l : L s) (s : Scope s) (u : Int) (fields : [ShownField]) (held : [TRep]) : ([(Binder, Bool)], [CutProd]) ! { St s | e } =
+-- binder's variable, or nothing for one that is erased. None if how one is
+-- held only another's value says.
+fun shownFields (l : L s) (s : Scope s) (u : Int) (fields : [ShownField]) (held : [TRep]) : Maybe ([(Binder, Bool)], [CutProd]) ! { St s | e } =
   let declared = unknownFields l u in
   V.foldl
     (\acc ix ->
       match (acc, ix) with
-      | ((binders, vars), (i, f)) ->
-          let there = match f with | ShownField.Value ty -> Just (flatRep l s ty) | ShownField.Type -> Just Rep.Desc | ShownField.Erased -> None in
-          (match there with
-           | None -> (binders, V.pushBack vars (pUnit l))
-           | Just r ->
-               let n = name l "f" in
-               let isAny = V.getOr False declared i or V.get held i == Just TRep.Any in
-               (V.pushBack binders (Binder.Binder n r, isAny), V.pushBack vars (pVar l n))))
-    ([], [])
+      | (None, _) -> None
+      | (Just (binders, vars), (_, ShownField.Erased)) -> Just (binders, V.pushBack vars (pUnit l))
+      | (Just (binders, vars), (i, f)) ->
+          M.map
+            (\r ->
+              let n = name l "f" in
+              let isAny = V.getOr False declared i or V.get held i == Just TRep.Any in
+              (V.pushBack binders (Binder.Binder n r, isAny), V.pushBack vars (pVar l n)))
+            (match f with | ShownField.Value ty -> flatRep l s ty | _ -> Just Rep.Desc))
+    (Just ([], []))
     (V.zip (V.range 0 (V.len fields)) fields)
 
 -- A data type's values as a field: in parentheses, if its constructor has
@@ -3723,7 +4054,9 @@ fun atomDef (l : L s) (s : Scope s) (sh : Sym) (a : Sym) (ctors : [(Int, String,
              | None -> None
              | Just sym ->
                  -- (not looked at: one that may be in a box is bound as that)
-                 let (fields0, _) = shownFields l s u ftys held in
+                 match shownFields l s u ftys held with
+                 | None -> None
+                 | Just (fields0, _) ->
                  let fields = V.map (\fa -> match fa with | (Binder.Binder n r, isAny) -> Binder.Binder n (if isAny then Rep.Any else r)) fields0 in
                  let whole = [pVar l x] in
                  let body =
@@ -3753,14 +4086,18 @@ fun tupleDefs (l : L s) (s : Scope s) (defs : ShowDefs) (pair : (Int, String, [S
            let x = name l "x" in
            let k = name l "k" in
            let f1 = name l "f" in
-           let fb1 = Binder.Binder f1 (flatRep l s first) in
            let f2 = name l "f" in
-           let fb2 = Binder.Binder f2 (flatRep l s second) in
+           match (flatRep l s first, flatRep l s second) with
+           | (None, _) -> None
+           | (_, None) -> None
+           | (Just r1, Just r2) ->
+           let fb1 = Binder.Binder f1 r1 in
+           let fb2 = Binder.Binder f2 r2 in
            let restItems =
              match Ty.shown l.tc l.linear s second with
-             | Shown.Data key cs ->
+             | Shown.Data written cs ->
                  if V.len cs == 1 and (match V.get cs 0 with | Just (cu, cn, _, _) -> cn == "Pair" and isPrelude l cu | None -> False) then
-                   (match dataShow l s key cs with
+                   (match dataShow l s (shownAs l s written second) cs with
                     | Just (ShowDefs.ShowDefs _ _ it) -> Just it
                     | None -> None)
                  else Just None
@@ -3795,10 +4132,12 @@ fun tupleDefs (l : L s) (s : Scope s) (defs : ShowDefs) (pair : (Int, String, [S
 fun arrayShow (l : L s) (s : Scope s) (array : Value) (elem : Value) : Maybe Sym ! { St s | e } =
   match Ty.typeKey l.tc l.linear s array with
   | None -> None
-  | Just key ->
-      (match Hm.lookup key (getRef l.shows) with
-       | Just known -> M.map (\d -> match d with | ShowDefs.ShowDefs sh _ _ -> sh) known
-       | None ->
+  | Just key0 ->
+      let key = shownAs l s key0 array in
+      (match (Hm.lookup key (getRef l.shows), flatRep l s elem) with
+       | (Just known, _) -> M.map (\d -> match d with | ShowDefs.ShowDefs sh _ _ -> sh) known
+       | (None, None) -> None
+       | (None, Just r) ->
            let sh = named l.package "show" key in
            let items = named l.package "items" key in
            let w = setRef l.shows (Hm.insert key (Just (ShowDefs.ShowDefs sh None (Just items))) (getRef l.shows)) in
@@ -3811,7 +4150,6 @@ fun arrayShow (l : L s) (s : Scope s) (array : Value) (elem : Value) : Maybe Sym
            let se = name l "s" in
            let j = name l "j" in
            let rest = name l "s" in
-           let r = flatRep l s elem in
            let more = sInvoke l items [pVar l xs, pVar l j, pVar l n] [strBinder l rest (concatTo l [pVar l se, pStr l "; ", pVar l rest] (kVar l k))] in
            let last = sCut l (pVar l se) (kVar l k) in
            let u1 = name l "u" in
@@ -3886,7 +4224,9 @@ fun makeEscape (l : L s) (escape : Sym) =
   in
   let which = primThen l "stringByteLength" [var e] len Rep.I64 (testEq l (var len) (pInt l 0) escaped plain) in
   let after = primThen l "add" [var i, pInt l 1] j Rep.I64 which in
-  let step = primThen l "stringByteAt" [var st2, var i] b Rep.I64 (sInvoke l byteS [var b] [strBinder l e after]) in
+  -- (a byte as the runtime has one, made an `Int`)
+  let u = name l "u" in
+  let step = primThen l "stringByteAt" [var st2, var i] u (Rep.Number "UInt8") (primThen l "toInt" [var u] b Rep.I64 (sInvoke l byteS [var b] [strBinder l e after])) in
   let end2 = primThen l "stringSlice" [var st2, var start, var n2] last Rep.Str (concatTo l [var acc, var last] kv) in
   let body2 = testEq l (var i) (var n2) step end2 in
   let w2 = pushDef l go [(st2, Rep.Str), (start, Rep.I64), (i, Rep.I64), (n2, Rep.I64), (acc, Rep.Str)] k2 body2 in

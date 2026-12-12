@@ -22,6 +22,7 @@ use Strata.Core (Core, CaseAlt, OpClause, Note)
 use Strata.Core as C
 use Strata.Ctx (Binder, Entry)
 use Strata.Tc (Meta)
+use Idyll.Elab (solutionOf)
 use Strata.Eval (quote)
 use Lingua.Lang (metaStart, metaEnd)
 use Std.St (getRef)
@@ -58,7 +59,7 @@ record Code = {
 @pub fun reachedBy (c : Checked s) (first : Int) (deps : [Compiled]) (root : Int) : Reached ! { St s | e } =
   let tc = c.tc in
   let metas = getRef tc.metas in
-  let solutions = V.map (\m -> match m with | Meta.Solved v _ -> Just (quote tc 0 v) | _ -> None) metas in
+  let solutions = V.map (\im -> match im with | (i, Meta.Solved v _) -> Just (solutionOf tc i v) | _ -> None) (V.zip (V.range 0 (V.len metas)) metas) in
   let recs = getRef tc.recDefs in
   let recNames = getRef tc.recNames in
   let localRecs = getRef tc.localRecs in

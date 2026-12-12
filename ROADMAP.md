@@ -696,7 +696,8 @@ from what `idyll.lock` pinned.
     descriptor of its own, worked out from those.
   - a type that computes, `Of b` with `Of True = Int`, is worked out when
     the program runs: the family is also a `def` from a `Bool` to a
-    descriptor (`Of."#rep"`), asked before what keeps such a value runs.
+    descriptor (`Of."#rep"`), asked where what needs it is reached, and no
+    sooner.
   - a type that only a `case` or an operation's clause has (`MkSome a x`,
     `collect : {a : Type} -> a -> List a`) makes what is under it a `def`
     generic in it; so does a closure that takes a type, and a function given
@@ -707,6 +708,11 @@ from what `idyll.lock` pinned.
   - a function given where what it takes or gives is `any`, as any is to one
     told of a family that computes (`apply {Of} b x (get b)`), is made one of
     `any` by an object round it.
+  - a local recursive function is lowered by what is known at every use of it
+    (one used where `b` is `True` and where it is `False` knows neither).
+  Both compilers' Cut is checked: that every value is held as what takes it
+  says it is (`idyllic-cut`'s `check` and `run`, which would have caught each
+  wrong answer found on the way).
   What nothing tells is refused, never guessed, and the message says the type,
   the function, and what to write where there is something. Left, then:
   - a value whose type computes from an erased argument (`eval : {t : Ty} ->
@@ -718,6 +724,8 @@ from what `idyll.lock` pinned.
     b) -> Of b -> Of True`).
   - a function value that takes a `b` and then an `Of b`: it has one form for
     its second argument whatever the first is, and nothing to say which.
+  - what a *type* given says is worked out where it is given, value or no
+    value of it: `len {Of (10 / n == 5)} Nil` stops where `n` is `0`.
   - a family that computes (`Of` itself) given to a function that takes or
     gives what it makes inside something else, a `List (b x)` or a pair, or
     kept in a constructor's field.
