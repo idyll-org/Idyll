@@ -572,3 +572,89 @@ fn a_type_left_open_is_bound_where_it_is_wanted() {
              f : Q v -> Int\nf q = 1\n\n";
     assert_eq!(body(&format!("{q}f (MkQ {{Z}} {{Int}} {{Vec.Nil}}) + f (MkQ {{S Z}} {{Nat}} {{Vec.Cons Z Vec.Nil}}) + f {{Int}} {{Z}} {{Vec.Nil}} MkQ\n")), "Int");
 }
+
+/// A signature generalised over what it leaves open leaves nothing to be
+/// found out later: a value it does not say (the `y` of `W x`) would be one
+/// for every use, at whatever type each is, so it is reported where it is
+/// left out, with what to write.
+#[test]
+fn what_a_generalised_signature_hides_is_to_be_said() {
+    let w = "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\ndata G : Type -> Type where\n  GI : G Int\n\n\
+             data W : {a : Type} -> {y : G a} -> a -> Type where\n  MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x\n\n";
+    let left_out = |src: &str| {
+        let got = checked(&format!("{w}{src}"));
+        let d = got.diagnostics.iter().find(|d| d.message == "the signature leaves something out").unwrap_or_else(|| panic!("{src}: {:#?}", got.diagnostics));
+        (d.labels[0].message.clone(), d.help.join(" "), got.diagnostics.len())
+    };
+    let said = "nothing in it says the implicit argument y, of type `G a`";
+    let write = "bind it, `{y : G a} ->`, and give it here by hand, as `{(y)}`, with any implicit arguments before it";
+    // (and nothing more is said of what that leaves unknown where it is used)
+    assert_eq!(left_out("mk : P x -> W x\nmk p = W.MkW\n\n1\n"), (said.to_string(), write.to_string(), 1));
+    for src in [
+        "f : W x -> Int\nf w = 1\n",
+        "data E : {a : Type} -> a -> Type where\n  MkE : W x -> E x\n",
+        "effect Ev where\n  op : P x -> W x\n",
+        "f : Int -> Int\nf i =\n  let mk : P x -> W x\n      mk p = W.MkW\n   in i\n",
+        "data Nat = Z | S Nat\n\nf : Nat -> P x -> W x\nf Nat.Z p = W.MkW\nf (Nat.S n) p = f n p\n",
+        "data Nat = Z | S Nat\n\nf : Nat -> P x -> W x\ng : Nat -> P x -> W x\nf Nat.Z p = W.MkW\nf (Nat.S n) p = g n p\ng n p = f n p\n",
+        "trait T (t : Type) where\n  op : t -> P x -> W x\n",
+        "trait T (t : Type) where\n  op : t -> Int\n\ninstance T (W x) where\n  op w = 1\n",
+        "record R = { op : P x -> W x }\n",
+    ] {
+        assert_eq!(left_out(src).0, said, "{src}");
+    }
+    // written so, each use says what it is
+    let written = "mk : {y : G a} -> P x -> W {(a)} {(y)} x\nmk p = W.MkW\n\nuseInt : {x : Int} -> P x -> W {Int} {G.GI} x\nuseInt p = mk p\n\n1\n";
+    assert_eq!(body(&format!("{w}{written}")), "Int");
+    // a `_` is for the signature to say too
+    let hole = left_out("f : P x -> List _\nf p = 1 :: Nil\n");
+    assert_eq!((hole.0.as_str(), hole.1.as_str()), ("nothing in it says what `_` is, of type `Type`", "write what it is in place of `_`"));
+    // and a type that is of no variable is any type, as a variable's is
+    let nil = "data PL : {a : Type} -> List a -> Type where\n  MkPL : {a : Type} -> {xs : List a} -> PL xs\n\nmk : P x -> PL Nil\nmk p = PL.MkPL\n\n\
+               a : PL {Int} Nil\na = mk (P.MkP {Int} {1})\n\nb : PL {String} Nil\nb = mk (P.MkP {String} {\"\"})\n\n1\n";
+    assert_eq!(body(&format!("{w}{nil}")), "Int");
+}
+
+/// A grade or a row a signature leaves open is settled by its first use, for
+/// every use; so it is no variable whose own type is another at each.
+#[test]
+fn what_grade_a_signature_leaves_open_is_of_no_generalised_variable() {
+    let w = "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\n\
+             data W : {a : Type} -> {r : Grade} -> a -> Type where\n  MkW : {a : Type} -> {r : Grade} -> {x : a} -> W {(a)} {(r)} x\n\n\
+             mk : P x -> W x\nmk p = W.MkW\n\n";
+    // `x` itself, which at `Int` would be a grade that is an `Int`
+    rejects(
+        &format!("{w}u : {{x : Grade}} -> P x -> W {{Grade}} {{x}} x\nu p = mk p\n"),
+        &["type mismatch: expected W Grade x x, but this has type W Grade ?0 x", "unsolved metavariable: could not infer the implicit argument r"],
+    );
+    assert_eq!(body(&format!("{w}u : {{x : Int}} -> P x -> W {{Int}} {{2}} x\nu p = mk p\n\nv : P \"\" -> W {{String}} {{2}} \"\"\nv p = mk p\n\n1\n")), "Int");
+}
+
+/// What is hidden in the type of a variable may be of what is hidden beside
+/// it, the `i : Fin n` of `T i`, for the second such variable as for the
+/// first.
+#[test]
+fn a_second_variable_of_what_is_left_open_is_generalised_too() {
+    let qq = "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata Fin : Nat -> Type where\n  FZ : Fin (S n)\n\n\
+              data T : {n : Nat} -> Fin n -> Type where\n  MkT : {n : Nat} -> {i : Fin n} -> T {(n)} i\n\n\
+              data QQ : {n : Nat} -> {i : Fin n} -> T i -> Type where\n  MkQQ : {n : Nat} -> {i : Fin n} -> {t : T i} -> QQ {(n)} {(i)} t\n\n\
+              g : QQ x -> QQ y -> Int\ng p q = 1\n\n";
+    assert_eq!(body(&format!("{qq}g (QQ.MkQQ {{S Z}} {{Fin.FZ}} {{T.MkT}}) (QQ.MkQQ {{S (S Z)}} {{Fin.FZ}} {{T.MkT}})\n")), "Int");
+}
+
+/// What an error says of a variable a signature was generalised over is said
+/// of it whatever it stands for, a value as well as a type, and of nothing
+/// else that has its name.
+#[test]
+fn what_is_said_of_a_generalised_variable_is_said_of_it() {
+    let p = "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\n\
+             data V : Nat -> Type where\n  V0 : V Z\n\ndata PV : {n : Nat} -> V n -> Type where\n  MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v\n\n";
+    let helps = |src: &str| -> Vec<String> { checked(&format!("{p}{src}")).diagnostics.iter().flat_map(|d| d.help.clone()).collect() };
+    let value = helps("k : {v : V Z} -> PV v -> Int\nk p = 1\n\nf : PV v -> Int\nf p = k p\n\n1\n");
+    assert!(
+        value.contains(&"nothing in the signature says what `n` is in the type of `v`, `V n`, so it is any `Nat`; write `{v : V ..} ->` to say".to_string()),
+        "{value:#?}"
+    );
+    let other = helps("f : P x -> Int\nf p = g 3\n  where\n    g : {a : Type} -> a -> a\n    g y = 3\n\n1\n");
+    assert!(!other.is_empty() && other.iter().all(|h| !h.starts_with("nothing in the signature says")), "{other:#?}");
+}

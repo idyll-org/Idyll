@@ -2187,3 +2187,338 @@ gen : {a : Type} -> (h : (x : [0] a) -> Int) -> (x : [0] a) -> Int
 gen h x = h x
 
 (ap zs "ab", gen zs "c", gen (\(x : [0] Float) -> 2) 1.5)
+%%%
+-- what is hidden in the signature `W xs`, a `G a`, would be one thing at every type: nothing says it, so it is reported there
+data Void
+
+data G : Type -> Type where
+  GI : G Int
+
+data PL : {a : Type} -> List a -> Type where
+  MkPL : {a : Type} -> {xs : List a} -> PL xs
+
+data W : {a : Type} -> {y : G a} -> List a -> Type where
+  MkW : {a : Type} -> {y : G a} -> {xs : List a} -> W {(a)} {(y)} xs
+
+mk : PL xs -> W xs
+mk p = W.MkW
+
+use1 : {xs : List Int} -> PL xs -> W {Int} {G.GI} xs
+use1 p = mk p
+
+conv : {b : Type} -> (g : [0] G b) -> Int -> b
+conv G.GI n = n
+
+ex : {y : G Void} -> W {Void} {(y)} Nil -> Int -> Void
+ex {y} w n = conv y n
+
+wrong : Void
+wrong = ex (mk (PL.MkPL {Void} {Nil})) 3
+
+1
+%%%
+-- the same of a length
+data Nat = Z | S Nat
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+use Eq.*
+
+data G : Nat -> Type where
+  GI : G (S Z)
+data V : Nat -> Type where
+  V0 : V Z
+  VS : V n -> V (S n)
+data PV : {n : Nat} -> V n -> Type where
+  MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v
+data W : {n : Nat} -> {y : G n} -> V n -> Type where
+  MkW : {n : Nat} -> {y : G n} -> {v : V n} -> W {(n)} {(y)} v
+
+mk : PV v -> W v
+mk p = W.MkW
+
+use1 : {v : V (S Z)} -> PV v -> W {S Z} {G.GI} v
+use1 p = mk p
+
+conv : {n : Nat} -> (g : [0] G n) -> Eq n (S Z)
+conv G.GI = Refl
+
+ex : {y : G Z} -> W {Z} {(y)} V.V0 -> Eq Z (S Z)
+ex {y} w = conv y
+
+wrong : Eq Z (S Z)
+wrong = ex (mk (PV.MkPV {Z} {V.V0}))
+
+1
+%%%
+-- and of a variable's own type, which would make a String of an Int
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+use P.*
+
+data G : Type -> Type where
+  GI : G Int
+data W : {a : Type} -> {y : G a} -> a -> Type where
+  MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x
+
+mk : P x -> W x
+mk p = W.MkW
+
+useInt : {x : Int} -> P x -> W {Int} {G.GI} x
+useInt p = mk p
+
+conv : {a : Type} -> (g : [0] G a) -> Int -> a
+conv G.GI n = n
+
+ex : {y : G String} -> W {String} {(y)} "" -> Int -> String
+ex {y} w n = conv y n
+
+bad : Int -> String
+bad = ex (mk (MkP {String} {""}))
+
+1
+%%%
+-- a constructor's signature says what it hides as much as a function's
+data G : Type -> Type where
+  GI : G Int
+data W : {a : Type} -> {y : G a} -> a -> Type where
+  MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x
+
+data E : {a : Type} -> a -> Type where
+  MkE : W x -> E x
+
+useInt : {x : Int} -> W {Int} {G.GI} x -> E x
+useInt w = E.MkE w
+
+conv : {a : Type} -> (g : [0] G a) -> Int -> a
+conv G.GI n = n
+
+ex : E "" -> Int -> String
+ex (E.MkE w) n = unw w n
+  where
+    unw : {y : G String} -> W {String} {(y)} "" -> Int -> String
+    unw {y} w n = conv y n
+
+1
+%%%
+-- and so do a local one's, an operation's, a trait's and those of a group
+data Nat = Z | S Nat
+use Nat.*
+
+data N : Nat -> Type where
+  NI : N (S Z)
+data V : Nat -> Type where
+  V0 : V Z
+  V1 : V n -> V (S n)
+data PV : {n : Nat} -> V n -> Type where
+  MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v
+data W : {n : Nat} -> {y : N n} -> V n -> Type where
+  MkW : {n : Nat} -> {y : N n} -> {v : V n} -> W {(n)} {(y)} v
+
+f : Int -> Int
+f i =
+  let mk : PV v -> W v
+      mk p = W.MkW
+   in i
+
+effect Ev where
+  op : PV v -> W v
+
+trait T (t : Type) where
+  method : t -> PV v -> W v
+
+even : Nat -> PV v -> W v
+odd : Nat -> PV v -> W v
+even Z p = W.MkW
+even (S n) p = odd n p
+odd Z p = W.MkW
+odd (S n) p = even n p
+
+1
+%%%
+-- what is to be written: bound, and given by hand
+data Nat = Z | S Nat
+use Nat.*
+
+data G : Type -> Type where
+  GI : G Int
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data W : {a : Type} -> {y : G a} -> a -> Type where
+  MkW : {a : Type} -> {y : G a} -> {x : a} -> W {(a)} {(y)} x
+
+mk : {y : G a} -> P x -> W {(a)} {(y)} x
+mk p = W.MkW
+
+useInt : {x : Int} -> P x -> W {Int} {G.GI} x
+useInt p = mk p
+
+useInt (P.MkP {Int} {3})
+%%%
+-- a type that is of no variable is any type too, each use its own; but a `_` is to be written
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data PL : {a : Type} -> List a -> Type where
+  MkPL : {a : Type} -> {xs : List a} -> PL xs
+
+mk : P x -> PL Nil
+mk p = PL.MkPL
+
+a : PL {Int} Nil
+a = mk (P.MkP {Int} {1})
+
+b : PL {String} Nil
+b = mk (P.MkP {String} {""})
+
+f : P x -> PL Nil
+f p = PL.MkPL {Int} {Nil}
+
+g : P x -> List _
+g p = 1 :: Nil
+
+h : P x -> PL {Int} _
+h p = PL.MkPL {Int} {Nil}
+
+1
+%%%
+-- a grade and a row left open are one for every use, so they mention no variable whose type is another at each
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data WG : {a : Type} -> {r : Grade} -> a -> Type where
+  MkWG : {a : Type} -> {r : Grade} -> {x : a} -> WG {(a)} {(r)} x
+data WE : {a : Type} -> {e : Effect} -> a -> Type where
+  MkWE : {a : Type} -> {e : Effect} -> {x : a} -> WE {(a)} {(e)} x
+
+mg : P x -> WG x
+mg p = WG.MkWG
+
+g1 : {x : Grade} -> P x -> WG {Grade} {x} x
+g1 p = mg p
+
+g2 : P 3 -> WG {Int} {3} 3
+g2 p = mg p
+
+me : P x -> WE x
+me p = WE.MkWE
+
+e1 : {x : Effect} -> P x -> WE {Effect} {x} x
+e1 p = me p
+
+e2 : P 3 -> WE {Int} {Div} 3
+e2 p = me p
+
+-- one whose type is known may be mentioned
+mk : P x -> Int [r] -> WG x
+mk p b = WG.MkWG
+
+k1 : {x : Int} -> {r : Grade} -> P x -> Int [r] -> WG {Int} {r} x
+k1 p b = mk p b
+
+1
+%%%
+-- a variable after another whose type is of what is still to be found
+data Nat = Z | S Nat
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data Fin : Nat -> Type where
+  FZ : Fin (S n)
+data T : {n : Nat} -> Fin n -> Type where
+  MkT : {n : Nat} -> {i : Fin n} -> T {(n)} i
+data QQ : {n : Nat} -> {i : Fin n} -> T i -> Type where
+  MkQQ : {n : Nat} -> {i : Fin n} -> {t : T i} -> QQ {(n)} {(i)} t
+
+f : QQ x -> Int
+f p = 1
+
+g : QQ x -> QQ y -> Int
+g p q = f p + f q
+
+h : QQ x -> QQ y -> Eq x y -> Int
+h p q e = g p q
+
+g (QQ.MkQQ {S Z} {Fin.FZ} {T.MkT}) (QQ.MkQQ {S (S Z)} {Fin.FZ} {T.MkT})
+%%%
+-- the same of a family
+data Nat = Z | S Nat
+use Nat.*
+
+data V : Nat -> Type where
+  V0 : V Z
+  V1 : V n -> V (S n)
+data Sg : (a : Type) -> (a -> Type) -> Type where
+  MkSg : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sg a b
+data PS : {a : Type} -> {b : a -> Type} -> Sg a b -> Type where
+  MkPS : {a : Type} -> {b : a -> Type} -> {s : Sg a b} -> PS s
+
+f : PS s -> Int
+f p = 1
+
+g : PS s -> PS t -> Int
+g p q = f p + f q
+
+g (PS.MkPS {Nat} {\n -> V n} {Sg.MkSg Z V.V0}) (PS.MkPS {Nat} {\n -> V n} {Sg.MkSg Z V.V0})
+%%%
+-- two proofs are not one for being of variables bound alike
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data PP : {a : Type} -> {x : a} -> P x -> Type where
+  MkPP : {a : Type} -> {x : a} -> {p : P x} -> PP p
+
+ex : PP p -> PP q -> Eq p q
+ex a b = Eq.Refl
+
+1
+%%%
+-- `Int -> a` is to be a `Type`, and so `a` is, whatever else would take it larger
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data P1 : {a : Type 1} -> a -> Type where
+  MkP1 : {a : Type 1} -> {x : a} -> P1 x
+
+f : P1 x -> P (\(u : Int) -> x) -> Int
+f p q = 1
+
+f {Int} {3} P1.MkP1 P.MkP + f {Type} {Int} P1.MkP1 P.MkP
+%%%
+-- the same of what a family gives
+data Z0 : {a : Type} -> {b : a -> Type} -> ((x : a) -> b x) -> Type where
+  Mk0 : {a : Type} -> {b : a -> Type} -> {f : (x : a) -> b x} -> Z0 {(a)} {(b)} f
+data Z1 : {a : Type} -> {b : a -> Type 1} -> ((x : a) -> b x) -> Type where
+  Mk1 : {a : Type} -> {b : a -> Type 1} -> {f : (x : a) -> b x} -> Z1 {(a)} {(b)} f
+
+f : Z1 g -> Z0 g -> Int
+f p q = 1
+
+f {Int} {\x -> Type} {\x -> Int} Z1.Mk1 Z0.Mk0
+%%%
+-- a value that is any value is told of as a type is, and by what it is, not what it is called
+data Nat = Z | S Nat
+use Nat.*
+
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data V : Nat -> Type where
+  V0 : V Z
+  V1 : V n -> V (S n)
+data PV : {n : Nat} -> V n -> Type where
+  MkPV : {n : Nat} -> {v : V n} -> PV {(n)} v
+
+k : {v : V Z} -> PV v -> Int
+k p = 1
+
+f : PV v -> Int
+f p = k p
+
+-- (this `a` is the one written, not the type of `x`)
+h : P x -> Int
+h p = g 3
+  where
+    g : {a : Type} -> a -> a
+    g y = 3
+
+1
