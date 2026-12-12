@@ -13,16 +13,21 @@ struct Checked {
     diags: Vec<String>,
 }
 
-fn run(src: &str) -> Checked {
-    let out = pipeline::run(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
-    let diags = out
-        .diagnostics
+const OPTS: Options = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+
+fn diags(out: &pipeline::Output) -> Vec<String> {
+    out.diagnostics
         .iter()
         .map(|d| match d.labels.first() {
             Some(l) => format!("{}: {}", d.message, l.message),
             None => d.message.clone(),
         })
-        .collect();
+        .collect()
+}
+
+fn run(src: &str) -> Checked {
+    let out = pipeline::run(src, &OPTS);
+    let diags = diags(&out);
     Checked { decls: out.decls.iter().map(|(x, ty)| format!("{x} : {ty}")).collect(), body: out.body_type, diags }
 }
 
@@ -320,15 +325,31 @@ fn a_definition_is_checked_against_its_signature() {
 
 #[test]
 fn a_native_is_declared_with_its_type_and_must_be_one() {
+    // a program declares none: what a native is, its type included, is
+    // taken at its word, so one of a false type would prove anything
     rejects(
-        "@native\nfrobnicate : Int -> Int\n\n1",
-        &["there is no native called frobnicate: @native declares something every back end implements, and this is not one of them"],
+        "data Void\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void\n\n1",
+        &["@native is for the prelude and Std: a native is whatever its declaration says it is, so a program declares none of its own: arrayLen as another type could prove anything"],
     );
-    // the prelude's array natives are declared already; a second
-    // declaration is checked the same way, and its arity must fit
-    rejects(
-        "@native\narrayLen : {a : Type} -> Array a -> Int -> Int\n\n1",
-        &["the type of the native arrayLen does not fit it: it takes 1 argument at run time, after any implicit ones, and has no effects"],
+    // the prelude and Std do, and each declaration must be of a native, and
+    // of its shape
+    let in_std = |src: &str, expected: &str| {
+        let package = pipeline::PackageSource::single("Std", "Lib.idl", src);
+        let out = pipeline::check_package_with(&package, pipeline::Deps::default(), &OPTS, false);
+        assert_eq!(diags(&out), [expected], "{src}");
+    };
+    in_std(
+        "@native\nfrobnicate : Int -> Int\n",
+        "there is no native called frobnicate: @native declares something every back end implements, and this is not one of them",
+    );
+    in_std(
+        "@native\narrayLen : {a : Type} -> Array a -> Int -> Int\n",
+        "the type of the native arrayLen does not fit it: it takes 1 argument at run time, after any implicit ones, and has no effects",
+    );
+    // (`arrayAt` without the proof it takes)
+    in_std(
+        "@native\narrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> a\n",
+        "the type of the native arrayAt does not fit it: it takes 2 arguments at run time, after any implicit ones, then a proof at grade 0, and has no effects",
     );
     rejects("@native\nf x = x\n\n1", &["parse error: @native goes on a signature, f : a"]);
 }

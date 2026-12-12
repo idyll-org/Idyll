@@ -12,7 +12,9 @@ arg : (i : Int) -> Maybe String ! Process
 arg i = argIn (argv ()) i
 
 argIn : (xs : Array String) -> (i : Int) -> Maybe String
-argIn xs i = if i < 0 then Nothing else if i < arrayLen xs then Just (arrayGet xs i) else Nothing
+argIn xs i = case arrayIndex xs i of
+  Just ok -> Just (arrayAt xs i ok)
+  Nothing -> Nothing
 
 -- The environment variable, or `fallback` if it is not set.
 @pub

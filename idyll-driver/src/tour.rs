@@ -321,10 +321,11 @@ turned (Size { width, height }) = Size { width = height, height = width }"),
         section: Section::Basics,
         text: &[
             "`#[10; 20; 30]`, with semicolons, is an array: any element in",
-            "constant time. `arrayGet`, `arraySet`, `arrayPush` and the rest",
+            "constant time. `arrayLen`, `arraySet`, `arrayPush` and the rest",
             "are the prelude's natives. An array is persistent, setting an",
             "element gives a new one, and is changed in place when nothing",
-            "else holds it. An index outside it stops the program.",
+            "else holds it. `arrayGet` aborts on an index outside it;",
+            "`arrayAt` cannot fail, given `arrayIndex`'s proof it is inside.",
         ],
         examples: &[
             ok("#[10; 20; 30]"),

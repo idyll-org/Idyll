@@ -426,7 +426,8 @@ impl Checker {
         for &p in path {
             let x = hir::Ident { unique: Some(p), text: String::new() };
             let (p_core, p_ty, _) = ctx.lookup(&x)?;
-            let (p_core, p_ty) = self.insert_implicit(ctx, node, p_core, p_ty);
+            // (a projection, and so pure)
+            let (p_core, p_ty) = self.insert_implicit(ctx, node, p_core, p_ty, &mut Usage::none());
             let Value::Pi { icit: Icit::Explicit, dom, cod, .. } = &*self.force(p_ty) else { return None };
             if !self.unify(ctx.lvl, ty.clone(), dom.clone()) {
                 return None;
@@ -473,7 +474,13 @@ impl Checker {
             };
             let arg_v = self.eval(&ctx.env, &arg);
             core = Rc::new(Core::App(core, self.argument(&grade, arg)));
-            ty = self.split_comp(self.apply(&cod, arg_v)).0;
+            let effects;
+            (ty, effects) = self.split_comp(self.apply(&cod, arg_v));
+            // a hint that may not give its value gives nothing to a search,
+            // which has no effects to say so with
+            if !self.row_is_empty(&effects) {
+                return None;
+            }
         }
         if !self.unify(ctx.lvl, ty, wanted.clone()) {
             return None;

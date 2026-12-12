@@ -172,8 +172,13 @@ fn abort_is_given_up_on_in_the_programs_own_code() {
 
 #[test]
 fn an_array_is_the_runtimes_array() {
-    let text = lowered("arrayGet (arrayPush #[1; 2] 3) 0\n");
-    has(&text, "<[1, 2] | μ̃ v_N: ptr.\n    prim arrayPush(v_N, 3; μ̃ v_N: ptr.\n      prim arrayGet(v_N, 0; μ̃ answer_N: i64.");
+    let text = lowered("arrayGetOr 0 (arrayPush #[1; 2] 3) 0\n");
+    has(&text, "<[1, 2] | μ̃ v_N: ptr.\n    prim arrayPush(v_N, 3; μ̃ v_N: ptr.\n      prim arrayGetOr(0, v_N, 0; μ̃ answer_N: i64.");
+    // `arrayAt` is the runtime's `arrayGet`, its proof erased: nothing is
+    // checked at run time but what the program checked itself
+    let text = lowered("f : (xs : Array Int) -> Int\nf xs = case arrayIndex xs 1 of\n  Just ok -> arrayAt xs 1 ok\n  Nothing -> 0\n\nf #[1; 2]\n");
+    has(&text, "prim arrayGet(xs_N, 1;");
+    assert!(!text.contains("arrayAt"), "{text}");
 }
 
 #[test]

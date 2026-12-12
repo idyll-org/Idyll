@@ -208,8 +208,8 @@ impl Checker {
         clauses: &[hir::Clause],
         expected: Option<VTy>,
     ) -> (Rc<Core>, VTy, Usage) {
-        let (s_c, s_ty, s_usage) = self.infer(ctx, scrutinee);
-        let (s_c, s_ty) = self.insert(ctx, scrutinee.id, s_c, s_ty);
+        let (s_c, s_ty, mut s_usage) = self.infer(ctx, scrutinee);
+        let (s_c, s_ty) = self.insert(ctx, scrutinee.id, s_c, s_ty, &mut s_usage);
         if matches!(*self.force(s_ty.clone()), Value::Error) {
             return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
         }
@@ -239,8 +239,10 @@ impl Checker {
                 return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
             }
         }
+        // (a top-level definition with effects is no variable to refine: to
+        // look at it has them)
         let variable = match &scrutinee.kind {
-            TermKind::Var(x) => ctx.bound_slot(x),
+            TermKind::Var(x) if self.effects_of(&s_usage).is_none() => ctx.bound_slot(x),
             _ => None,
         };
         match variable {

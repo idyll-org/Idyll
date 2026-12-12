@@ -180,8 +180,8 @@ fun uniqueIn (hir : HirArena) (x : HirIdent) : Int = V.getOr (0 - 1) (hirIdentUn
 -- match refines it; anything else is bound to a slot of its own first.
 @pub fun caseOf (tc : Checker s) (ctx : Ctx) (scrutinee : HirExpr) (clauses : [HirClause]) (expected : Maybe Value) : (Core, Value, Usage) ! { St s | e } =
   let hir = hirOf tc in
-  let (sC0, sTy0, sU) = infer tc ctx scrutinee in
-  let (sC, sTy) = insert tc ctx sC0 sTy0 in
+  let (sC0, sTy0, sU0) = infer tc ctx scrutinee in
+  let (sC, sTy, sU) = insert tc ctx sC0 sTy0 sU0 in
   match force tc sTy with
   | Value.Error -> (Core.Error, Value.Error, U.unknown ())
   | _ ->
@@ -214,9 +214,11 @@ fun uniqueIn (hir : HirArena) (x : HirIdent) : Int = V.getOr (0 - 1) (hirIdentUn
         let w2 = abandon tc goal in
         (Core.Error, Value.Error, U.unknown ())
       else
+        -- (a top-level definition with effects is no variable to refine: to
+        -- look at it has them)
         let variable =
           match (hir, scrutinee) with
-          | HirExprVar x -> X.boundSlot ctx (identOf hir x)
+          | HirExprVar x -> if M.isSome (effectsOf tc sU) then None else X.boundSlot ctx (identOf hir x)
           | _ -> None
         in
         (match variable with

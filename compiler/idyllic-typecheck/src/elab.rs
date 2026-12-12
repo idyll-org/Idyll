@@ -241,6 +241,12 @@ impl Checker {
         }
     }
 
+    /// Whether a row has nothing in it: no effects, and no variable.
+    pub(super) fn row_is_empty(&self, row: &Rc<Value>) -> bool {
+        let parts = self.row_parts(row);
+        parts.labels.is_empty() && parts.tails.is_empty()
+    }
+
     /// A row as a message shows it: without the row variables made only to
     /// keep it open for more, which nothing has filled.
     pub(super) fn row_has_error(&self, row: &Rc<Value>) -> bool {
@@ -303,8 +309,8 @@ impl Checker {
             self.record(t.id, Rc::new(Core::Type(0)));
             return (Rc::new(Core::LitTy(unit)), Rc::new(Value::LitTy(unit)), 0, Usage::none());
         }
-        let (core, ty, usage) = self.infer(ctx, t);
-        let (core, ty) = self.insert(ctx, t.id, core, ty);
+        let (core, ty, mut usage) = self.infer(ctx, t);
+        let (core, ty) = self.insert(ctx, t.id, core, ty, &mut usage);
         let ty = self.force(ty);
         let level = match &*ty {
             Value::Type(n) => Some(*n),
@@ -380,11 +386,9 @@ impl Checker {
         self.sort_of(&mut ctx.types(), ty.clone()).is_none_or(|actual| actual <= allowed)
     }
 
-    /// Apply a term to fresh metas for as long as its type asks for implicit
-    /// arguments.
-    /// The same, but only the implicit arguments: up to an auto one, or
-    /// anything else.
-    pub(super) fn insert_implicit(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy) -> (Rc<Core>, VTy) {
+    /// As [`Self::insert`], but only the implicit arguments: up to an auto
+    /// one, or anything else.
+    pub(super) fn insert_implicit(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
         loop {
             ty = self.force(ty);
             let Value::Pi { name, icit: Icit::Implicit, grade, dom, cod, .. } = &*ty else { return (core, ty) };
@@ -394,8 +398,17 @@ impl Checker {
             let (name, dom, cod) = (name.clone(), dom.clone(), cod.clone());
             self.note_linear_want(ctx, node, &name, &dom, &cod, arg_v.clone());
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
-            ty = self.split_comp(self.apply(&cod, arg_v)).0;
+            ty = self.given(&cod, arg_v, usage);
         }
+    }
+
+    /// What a function whose result is `cod` gives for an argument worked
+    /// out for it: calling it has its effects, whoever wrote the argument
+    /// (`c : {a : Type} -> a ! Abort`, at `Void`).
+    fn given(&self, cod: &Closure, arg: Rc<Value>, usage: &mut Usage) -> VTy {
+        let (ty, effects) = self.split_comp(self.apply(cod, arg));
+        usage.add_effect(effects);
+        ty
     }
 
     /// Whether what a binder's `cod` comes to mentions its variable where
@@ -426,18 +439,21 @@ impl Checker {
     }
 
     /// The auto arguments a type begins with, found.
-    fn insert_autos(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy) -> (Rc<Core>, VTy) {
+    fn insert_autos(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
         loop {
             ty = self.force(ty);
             let Value::Pi { icit: Icit::Auto, grade, dom, cod, .. } = &*ty else { return (core, ty) };
             let arg = self.auto_argument(ctx, node, dom.clone());
             let arg_v = self.eval(&ctx.env, &arg);
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
-            ty = self.split_comp(self.apply(cod, arg_v)).0;
+            ty = self.given(cod, arg_v, usage);
         }
     }
 
-    pub(super) fn insert(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy) -> (Rc<Core>, VTy) {
+    /// Apply a term to what its type asks for that was not written: a fresh
+    /// meta for an implicit argument, what is found for an auto one. What
+    /// doing so has the effects of is added to `usage`.
+    pub(super) fn insert(&mut self, ctx: &Ctx, node: NodeId, mut core: Rc<Core>, mut ty: VTy, usage: &mut Usage) -> (Rc<Core>, VTy) {
         loop {
             ty = self.force(ty);
             let Value::Pi { name, icit: icit @ (Icit::Implicit | Icit::Auto), grade, dom, cod, .. } = &*ty else { return (core, ty) };
@@ -455,7 +471,7 @@ impl Checker {
                 self.note_linear_want(ctx, node, &name, &dom, &cod, arg_v.clone());
             }
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
-            ty = self.split_comp(self.apply(cod, arg_v)).0;
+            ty = self.given(cod, arg_v, usage);
         }
     }
 
@@ -844,12 +860,13 @@ impl Checker {
         }
         match group {
             hir::BindGroup::NonRec(b) => {
-                let (rhs, ty, usage) = match &b.ty {
+                let (rhs, ty, usage, declared) = match &b.ty {
                     // no signature: infer, and let the definition be transparent
                     // (its parameters' grades worked out from its body)
                     None => {
                         self.infer_spine = parameters(&b.rhs);
-                        self.infer(ctx, &b.rhs)
+                        let (rhs, ty, usage) = self.infer(ctx, &b.rhs);
+                        (rhs, ty, usage, None)
                     }
                     // `x : b ! e`: computing `x` may have the effects `e`; a
                     // signature with no row allows none
@@ -867,14 +884,14 @@ impl Checker {
                             self.settle_deferred();
                         }
                         let (rhs, usage) = self.check_against_sig(ctx, &b.rhs, sig, vsig.clone());
+                        let allowed = self.eval(&ctx.env, &allowed);
                         if let Some(effects) = self.effects_of(&usage) {
-                            let allowed = self.eval(&ctx.env, &allowed);
                             if !self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
-                                let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
+                                let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed.clone()));
                                 self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                             }
                         }
-                        (rhs, vsig, usage)
+                        (rhs, vsig, usage, Some(allowed))
                     }
                 };
                 // what its overloaded names mean, once all of it is checked
@@ -893,11 +910,27 @@ impl Checker {
                     self.retry_postponed(false);
                     self.close_opened();
                 }
-                let quoted = self.quote(ctx.lvl, ty.clone());
-                self.record(b.id, quoted);
                 // A definition with effects has a value only at run time: two
                 // runs need not agree, so the types must not see it.
-                let bound = match self.effects_of(&usage) {
+                let does = match self.effects_of(&usage) {
+                    Some(effects) => Some(effects),
+                    None => declared.clone().filter(|_| self.lets == 0).filter(|d| !self.row_is_empty(d)),
+                };
+                // And a top-level one has them in its type, `boom : Void !
+                // Abort`, for whatever uses it to have too: a pure
+                // definition must not be made of one that may never have a
+                // value. (What uses a local one is in the `let` that has
+                // its effects already.)
+                let ty = match &does {
+                    Some(effects) if self.lets == 0 => {
+                        let row = declared.unwrap_or_else(|| effects.clone());
+                        Rc::new(Value::Comp(ty, row))
+                    }
+                    _ => ty,
+                };
+                let quoted = self.quote(ctx.lvl, ty.clone());
+                self.record(b.id, quoted);
+                let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
                     None => {
                         let v = self.eval(&ctx.env, &rhs);
@@ -940,6 +973,16 @@ impl Checker {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.clone()),
                         None => self.check(&ctx_rec, &b.rhs, ty.clone()),
                     };
+                    // a constant has no effects for what uses it to have: an
+                    // instance, say, whose field aborts (a function's are
+                    // its type's)
+                    if self.lets == 0 {
+                        if let Some(effects) = self.effects_of(&usage) {
+                            let effects = self.quote(ctx_rec.lvl, effects);
+                            let allowed = Rc::new(Core::Row(Vec::new(), Vec::new()));
+                            self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
+                        }
+                    }
                     if let Some(unique) = b.name.unique {
                         let name = b.name.text.clone();
                         members.push((unique, core.clone()));
@@ -1075,10 +1118,12 @@ impl Checker {
     /// `depth` constructors down: a meta applied to something, or a
     /// definition that would unfold but for one (`Elem ?c ?d`), as the
     /// domain of a function type (`Elem ?c ?d -> Bool`) or an argument of a
-    /// data type (`Box c (Elem ?c ?d)`) as much as on its own.
+    /// data type (`Box c (Elem ?c ?d)`) as much as on its own.  So does a
+    /// primitive given one: `So.Oh` is a `So (-1 < ?i)` once `?i` is `0`.
     fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
         match &*self.force(v.clone()) {
             Value::Flex(_, spine) => !spine.is_empty(),
+            Value::Prim(_, args) => args.iter().any(|a| matches!(&*self.force(a.clone()), Value::Flex(..)) || self.stuck_within(lvl, a, depth)),
             Value::Opaque(u, _, sp) => {
                 self.blocked(v)
                     || (depth > 0
@@ -1210,7 +1255,15 @@ impl Checker {
                 x => match (x.unique, ctx.lookup(&x)) {
                 // the renamer already reported this one; stay quiet
                 (None, _) => err(),
-                (Some(_), Some((core, ty, key))) => (core, ty, Usage::var(key)),
+                (Some(_), Some((core, ty, key))) => {
+                    // a top-level definition whose computing has effects:
+                    // its value is there only if that went well, so what
+                    // uses it has them too
+                    let (ty, effects) = self.split_comp(ty);
+                    let mut usage = Usage::var(key);
+                    usage.add_effect(effects);
+                    (core, ty, usage)
+                }
                 (Some(_), None) => {
                     self.error(nid, TypeErrorKind::UnknownVariable(x.text.clone()));
                     err()
@@ -1239,14 +1292,14 @@ impl Checker {
                 // (the head of `f x @{d}`: its auto argument is `d`)
                 let given = std::mem::take(&mut self.auto_given);
                 // `() [r]`: the unit *type*, since that is what can be boxed
-                let (f_c, f_ty, f_usage) = match (&f.kind, &a.kind) {
+                let (f_c, f_ty, mut f_usage) = match (&f.kind, &a.kind) {
                     (TermKind::Lit(Lit::Unit), TermKind::BoxIntro(_)) => {
                         let (c, _, _, usage) = self.infer_type(ctx, f);
                         (c, universe(0), usage)
                     }
                     _ => self.infer(ctx, f),
                 };
-                let (f_c, f_ty) = self.insert(ctx, f.id, f_c, f_ty);
+                let (f_c, f_ty) = self.insert(ctx, f.id, f_c, f_ty, &mut f_usage);
                 match (&*f_ty, &a.kind) {
                     // Juxtaposing brackets to a *type* is the graded modality,
                     // `a [r]`, not an application to a promoted `r`: types
@@ -1268,10 +1321,10 @@ impl Checker {
                         (Rc::new(Core::BoxTy(grade_c, f_c)), universe(0), f_usage)
                     }
                     _ => {
-                        let (core, ty, usage) = self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a);
+                        let (core, ty, mut usage) = self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a);
                         // an auto argument after the last one given is
                         // found now: what it is for is all there
-                        let (core, ty) = if given { (core, ty) } else { self.insert_autos(ctx, nid, core, ty) };
+                        let (core, ty) = if given { (core, ty) } else { self.insert_autos(ctx, nid, core, ty, &mut usage) };
                         // and one waiting for its type may have it now, as
                         // Lean synthesizes an application's instances once
                         // its arguments are elaborated: so that `2 + 2` in a
@@ -1302,9 +1355,9 @@ impl Checker {
             // searched for; the implicit ones before it are worked out
             TermKind::AutoApp(f, a) => {
                 self.auto_given = matches!(f.kind, TermKind::App(..));
-                let (f_c, f_ty, f_usage) = self.infer(ctx, f);
+                let (f_c, f_ty, mut f_usage) = self.infer(ctx, f);
                 self.auto_given = false;
-                let (f_c, f_ty) = self.insert_implicit(ctx, f.id, f_c, f_ty);
+                let (f_c, f_ty) = self.insert_implicit(ctx, f.id, f_c, f_ty, &mut f_usage);
                 match &*self.force(f_ty.clone()) {
                     Value::Pi { icit: Icit::Auto, .. } => self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a),
                     Value::Error => err(),
@@ -1422,11 +1475,11 @@ impl Checker {
             TermKind::BoxIntro(e) => {
                 let grade_c = self.fresh_meta(ctx, nid, "the grade of this box");
                 let grade = self.eval(&ctx.env, &grade_c);
-                let (e_c, e_ty, usage) = self.infer(ctx, e);
+                let (e_c, e_ty, mut usage) = self.infer(ctx, e);
                 // what goes in a box is a value: `[Nothing]` boxes a
                 // `Maybe ?a`, its implicit argument given, not a function
                 // of a type, which no box holds
-                let (e_c, e_ty) = self.insert(ctx, e.id, e_c, e_ty);
+                let (e_c, e_ty) = self.insert(ctx, e.id, e_c, e_ty, &mut usage);
                 self.linear_box(ctx, e.id, &e_ty);
                 let usage = usage.scale(&self.to_poly(grade.clone()));
                 (Rc::new(Core::BoxIntro(e_c)), Rc::new(Value::BoxTy(grade, e_ty)), usage)
@@ -1595,8 +1648,8 @@ impl Checker {
         x: &hir::Ident,
         boxed: &hir::Term,
     ) -> Option<(Ctx, Rc<Value>, Rc<Core>, Usage)> {
-        let (boxed_c, boxed_ty, boxed_usage) = self.infer(ctx, boxed);
-        let (boxed_c, boxed_ty) = self.insert(ctx, boxed.id, boxed_c, boxed_ty);
+        let (boxed_c, boxed_ty, mut boxed_usage) = self.infer(ctx, boxed);
+        let (boxed_c, boxed_ty) = self.insert(ctx, boxed.id, boxed_c, boxed_ty, &mut boxed_usage);
         let parts = match &*boxed_ty {
             Value::BoxTy(grade, a) => Some((grade.clone(), a.clone())),
             Value::Error => return None,
@@ -1830,12 +1883,12 @@ impl Checker {
             // cannot be that one, which is in `Type 1`, and then the term is
             // instantiated after all.
             _ => {
-                let (core, actual, usage) = self.infer(ctx, t);
+                let (core, actual, mut usage) = self.infer(ctx, t);
                 // (a meta applied to something is a type to be worked out
                 // from what it is applied to, not a bare unknown)
                 let (core, actual) = match &*self.force(expected.clone()) {
                     Value::Flex(m, spine) if spine.is_empty() && self.fits_meta(ctx, *m, &actual) => (core, actual),
-                    _ => self.insert(ctx, nid, core, actual),
+                    _ => self.insert(ctx, nid, core, actual, &mut usage),
                 };
                 if self.subtype(ctx.lvl, actual.clone(), expected.clone()) {
                     (core, usage)

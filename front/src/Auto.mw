@@ -28,10 +28,11 @@ use Strata.Core (Core, Builtin, CaseAlt)
 use Strata.Core as C
 use Strata.Value (Value, Elim)
 use Strata.Value as Va
+use Strata.Usage as U
 use Strata.Tc (Tc, Meta, MetaInfo, Origin, CtorInfo)
 use Idyll.Elab (Checker, saveChecker, restoreChecker)
 use Strata.Tc as T
-use Strata.Eval (force, apply, eval, quote, splitComp)
+use Strata.Eval (force, apply, eval, quote, row, splitComp)
 use Strata.Unify (unify)
 use Strata.Ctx (Ctx, Entry)
 use Strata.Ctx as X
@@ -370,7 +371,8 @@ fun through (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (path : [Int
       (match X.lookup ctx (named p) with
        | None -> None
        | Just (pCore0, pTy0, _) ->
-           let (pCore, pTy) = insertImplicit tc ctx pCore0 pTy0 in
+           -- (a projection, and so pure)
+           let (pCore, pTy, _) = insertImplicit tc ctx pCore0 pTy0 (U.none ()) in
            (match force tc pTy with
             | Value.Pi _ Icit.Explicit _ _ dom cod ->
                 if unify tc ctx.lvl ty dom then
@@ -393,11 +395,15 @@ fun candidateFits (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (wante
 -- that. Its own auto arguments are looked for once what it comes to is
 -- known, which is what says what they are.
 fun applyCandidate (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (wanted : Value) (depth : Int) : Maybe Core ! { St s | e } =
-  let (applied, result, owed) = candidateArgs tc ctx core ty [] in
-  if not (unify tc ctx.lvl result wanted) then None
-  else settleOwed tc ctx owed depth applied
+  match candidateArgs tc ctx core ty [] with
+  | None -> None
+  | Just (applied, result, owed) ->
+      if not (unify tc ctx.lvl result wanted) then None
+      else settleOwed tc ctx owed depth applied
 
-fun candidateArgs (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (owed : [(Int, Value)]) : (Core, Value, [(Int, Value)]) ! { St s | e } =
+-- (None for one that may not give its value: a search has no effects to
+-- say so with)
+fun candidateArgs (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (owed : [(Int, Value)]) : Maybe (Core, Value, [(Int, Value)]) ! { St s | e } =
   match force tc ty with
   | Value.Pi name icit grade _ dom cod if icit != Icit.Explicit ->
       let (arg, owed2) =
@@ -407,8 +413,11 @@ fun candidateArgs (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (owed 
         else (freshMetaWith tc ctx (Origin.Inferred ("the implicit argument " ++ name)) (Just dom), owed)
       in
       let argV = eval tc ctx.env arg in
-      candidateArgs tc ctx (Core.App core (argument tc grade arg)) (fst (splitComp tc (apply tc cod argV))) owed2
-  | fty -> (core, fty, owed)
+      let (given, effects) = splitComp tc (apply tc cod argV) in
+      (match row tc [effects] with
+       | Value.Row r if Va.rowIsEmpty r -> candidateArgs tc ctx (Core.App core (argument tc grade arg)) given owed2
+       | _ -> None)
+  | fty -> Just (core, fty, owed)
 
 fun settleOwed (tc : Checker s) (ctx : Ctx) (owed : [(Int, Value)]) (depth : Int) (core : Core) : Maybe Core ! { St s | e } =
   match V.head owed with

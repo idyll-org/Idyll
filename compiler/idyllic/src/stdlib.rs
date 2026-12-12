@@ -83,6 +83,20 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Yield", include_str!("../../../lib/Std/src/Yield.idl")),
 ];
 
+/// Whether a package read from `dir` may be called `name`, or why not: only
+/// Std is called Std, whose word the checker takes for what a native is.
+/// The Std every program has is [`source`]; one read from a directory is
+/// not it, whatever it says, but for the one a compiler is made from, in
+/// its own repository, built or tested there as the `root` of a build
+/// (never what something depends on, which nobody asked for by name).
+pub fn named(name: &str, dir: &std::path::Path, root: bool) -> Result<(), String> {
+    let ours = || root && dir.join("../../compiler/idyllic/src/prelude.idl").is_file();
+    if name != NAME || ours() {
+        return Ok(());
+    }
+    Err(format!("only the standard library is called `{NAME}`, and every package has it: call this package something else"))
+}
+
 /// The package to compile: its modules, as files of `lib/Std/src/`.
 pub fn source() -> PackageSource {
     let modules = MODULES

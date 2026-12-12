@@ -58,8 +58,8 @@ impl Checker {
             self.error(t.id, TypeErrorKind::NotASequence(ty));
             return (Rc::new(Core::Error), Usage::unknown());
         };
-        let (core, actual, usage) = self.build_seq(ctx, t, ctors, Some(&expected));
-        let (core, actual) = self.insert(ctx, t.id, core, actual);
+        let (core, actual, mut usage) = self.build_seq(ctx, t, ctors, Some(&expected));
+        let (core, actual) = self.insert(ctx, t.id, core, actual, &mut usage);
         if self.subtype(ctx.lvl, actual.clone(), expected.clone()) {
             return (core, usage);
         }
@@ -93,8 +93,8 @@ impl Checker {
         expected: Option<&VTy>,
     ) -> (Rc<Core>, VTy, Usage) {
         let TermKind::SeqCons(head, rest) = &t.kind else { return self.seq_ctor(ctx, nil) };
-        let (f_c, f_ty, f_usage) = self.seq_ctor(ctx, cons);
-        let (f_c, f_ty) = self.insert(ctx, t.id, f_c, f_ty);
+        let (f_c, f_ty, mut f_usage) = self.seq_ctor(ctx, cons);
+        let (f_c, f_ty) = self.insert(ctx, t.id, f_c, f_ty, &mut f_usage);
         if let Some(expected) = expected {
             self.expect_result(ctx, f_ty.clone(), 2, expected.clone());
         }

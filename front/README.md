@@ -737,7 +737,11 @@ it is matched against. The hook is where every term is inferred or
 checked (`elaborate`), after an implicit function wanted has bound its
 argument.
 
-**Effects.** A term's effects are collected in its usage as rows. Where a
+**Effects.** A top-level definition that is no function, `c : Int !
+Abort`, has its effects in its type, worked out where it has no signature,
+and a reference to it has them (`variable`), as a call to a function has;
+so does an implicit argument worked out for what has effects once given it
+(`insert`). A term's effects are collected in its usage as rows. Where a
 lambda ends, they become its type's (`a -> b ! {Log}`), and must fit what
 an expected type allows (`EffectNotAllowed`). A row variable still to be
 found takes what is missing and stays open for more, which is how
@@ -755,6 +759,21 @@ handles (`UnhandledEffects` if not).
 - `effect E where op : a -> b` declares `E : Effect` and
   `op : a -> b ! E`.
 - `@native` declares a type or an operation that every back end implements.
+  Only the prelude and Std may (`foreignNatives`): its type is taken at
+  its word, so one of a false type would prove anything. For that reason
+  nothing else may be called Std: a build refuses a package of that name,
+  wherever it is read from, and a dependency given it (`misnamedStd`,
+  `dependenciesOf` in `Driver.mw`; `stdlib::named` in Rust), but for the
+  repository's own `lib/Std`, built or tested from its own directory. Its
+  symbols have no version (`Std`, not `Std@0.1.0`), so that its modules
+  can name each other as every package names them.
+  Its type is checked to take as many arguments at run time as the native
+  does (`native` in `Decl.mw`), after any implicit ones, then as many
+  proofs at grade 0 as it takes (`proofsOf`): `arrayAt`'s one, an
+  `InBounds i (arrayLen xs)`, without which a read past the end would be a
+  pure term of any type, and so a proof of anything. A proof is erased, as
+  an implicit argument is: the CEK machine waits for it and does not look
+  at it, and the lowering skips it.
 
 The data types are then checked for strict positivity (`Positivity.mw`): a
 type may occur in its own fields only to the right of every arrow, since
@@ -776,8 +795,9 @@ The prelude's definitions come first and are checked like the program's.
 **Linear types** (the end of `Elab.mw`, `linear.rs`). A grade is a
 binder's, and a value may end up in any binder; so some types are linear
 themselves, their values never shared, and changing one in place never
-seen: `MArray`, and a data type with a field of a linear type or applied
-to one (`isLinear`, each data type worked out once, `tc.linearDatas`). A
+seen: `MArray`, an `Array` of linear values (an element read from it twice
+would be one value under two names), and a data type with a field of a
+linear type or applied to one (`isLinear`, each data type worked out once, `tc.linearDatas`). A
 variable of one is used at most once whatever its grade (`linearUsage`,
 from `leaveKey`, and for a `let`'s variables, which have no grade of their
 own, `linearLets`); a function type's binder of one that says no grade is
@@ -1066,6 +1086,16 @@ to a `case` on a variable reading such a field). A caller passes what that
 field of the dictionary it gives is (`Typer.fieldRep`): a constant for a
 known instance, its own descriptor for one it was given.
 
+An erased argument is not passed to a `def`, and an erased field of a
+constructor is not there (`Typer.erasedFields`). But a function that is a
+value, an object with an `apply`, is applied to an erased argument all the
+same, to `()`: what it does waits for it, as it must where the argument is
+a proof that it can (`arrayAt xs i`, `\(ok : [0] So (y != 0)) -> x / y`).
+So too a partial application with nothing but erased arguments to come
+(`waiting`), which takes as many as its `def` or primitive does and no
+more. And it is every erased argument, not only the last: where a type
+variable stands for a function type, which is last is not known.
+
 A lambda read back from a value (a solved metavariable's, say) has no
 types on its binders; passed as an argument, it takes those of the
 parameter it is passed for (`Ty.annotateArgs`, kept in `noted` for
@@ -1133,7 +1163,8 @@ Meadow's.)
 The Cut corpus (`cut-corpus/`, which `idyllic-cut` writes) runs on Glade:
 all 276 programs pass, the 19 with handlers among them, and on Silo too.
 
-A primitive whose answer is whatever was stored (`arrayGet`) has it bound at
+A primitive whose answer is whatever was stored (`arrayGet`, which is what
+the native `arrayAt` lowers to, its proof erased) has it bound at
 the element's representation before it goes on: given straight to a
 continuation, whose representation is always `ptr`, it would be taken for a
 pointer, which Glade survives (its values carry tags) and Silo does not.

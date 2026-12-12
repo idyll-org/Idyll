@@ -197,6 +197,7 @@ pub fn load_package(dir: &std::path::Path) -> Result<PackageSource, String> {
             .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()))
             .ok_or_else(|| format!("cannot tell what {} is called", dir.display()))?,
     };
+    crate::stdlib::named(&name, dir, true).map_err(|why| format!("{}: {why}", dir.display()))?;
     let src = dir.join("src");
     let mut files = Vec::new();
     collect_modules(&src, &mut Vec::new(), &mut files)?;

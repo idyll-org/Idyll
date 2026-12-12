@@ -19,13 +19,13 @@
 -- ω), so this says nothing of how often a variable is used: that is
 -- `Usage`'s.
 
-use Std.St (getRef, runSt)
+use Std.St (getRef, setRef, runSt)
 use Strata.Core (Core)
 use Strata.Core as C
 use Strata.Tc (Meta)
-use Strata.Ctx (Ctx)
+use Strata.Ctx (Ctx, Binder)
 use Strata.Ctx as X
-use Strata.Eval (quote)
+use Strata.Eval (quote, splitComp)
 use Strata.Check as Ch
 use Strata.Check (Verdict)
 use Idyll.Check (Checked, checkedAgainst)
@@ -63,7 +63,14 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
   let declAllowing = \ctx ty term allowed -> Ch.definitionAllowing cx ctx (C.zonked ty solutions) (Just (C.zonked term solutions)) allowed in
   let decl = \ctx ty term -> Ch.definition cx ctx (C.zonked ty solutions) (Just (C.zonked term solutions)) in
   let run = \ctx ty term -> declAllowing ctx ty term c.world in
-  let top = c.top in
+  -- A top-level `let` with effects has them in its type (`boom : Void !
+  -- Abort`), for what uses it to have too (`Elab`). That is the
+  -- elaborator's to hold it to: to Strata.Check it is a variable of what
+  -- it gives, as the `let` it is in the program performed them already.
+  let gives = \ty -> fst (splitComp tc ty) in
+  let wc = setRef tc.constants (Hm.map gives (getRef tc.constants)) in
+  let ofValue = \b -> match b with | Binder.Binder i n ty k g -> Binder.Binder i n (gives ty) k g in
+  let top = { c.top | binders = V.map ofValue c.top.binders } in
   -- the `let`s are the innermost binders of the top-level context, one
   -- each, in the order the program wraps them (`Elab.wrapLets`)
   let rhss = V.concatMap (\w -> match w with | Just (x, rhs) -> [(x, rhs)] | None -> []) c.lets in

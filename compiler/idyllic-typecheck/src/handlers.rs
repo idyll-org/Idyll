@@ -270,7 +270,7 @@ impl Checker {
 
         // what is handled: the effect, at the arguments the body has it at
         let (body_c, body_ty, mut body_usage) = self.infer(ctx, body);
-        let (body_c, body_ty) = self.insert(ctx, body.id, body_c, body_ty);
+        let (body_c, body_ty) = self.insert(ctx, body.id, body_c, body_ty, &mut body_usage);
         let row = self.row(body_usage.take_effects().into_iter());
         let parts = self.row_parts(&row);
         let ours: Vec<&(String, Rc<Value>)> = parts

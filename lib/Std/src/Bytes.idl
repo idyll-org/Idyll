@@ -39,7 +39,9 @@ bytesIsEmpty b = arrayLen b == 0
 -- `Just` the byte at `i`, or `Nothing` if `i` is out of range.
 @pub
 bytesGet : {a : Type} -> (b : Array a) -> (i : Int) -> Maybe a
-bytesGet b i = if i < 0 then Nothing else if i >= arrayLen b then Nothing else Just (arrayGet b i)
+bytesGet b i = case arrayIndex b i of
+  Just ok -> Just (arrayAt b i ok)
+  Nothing -> Nothing
 
 -- The byte at `i`, or `default` out of range.
 @pub
