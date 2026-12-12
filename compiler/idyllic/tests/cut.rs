@@ -593,7 +593,8 @@ fn a_value_of_a_type_that_computes_is_any_where_it_is_kept() {
     let why = cut(&format!("{of}{is}f : {{b : Bool}} -> Is b -> Int\nf i = let x = make i in 4\n\nf T\n")).expect_err("not lowered");
     assert_eq!(
         why,
-        ["in idyll:Main/f, a value of type Of b is used where what that type computes to, and so how the value is represented, is not known: this is not lowered yet"],
+        ["in idyll:Main/f, a value of type Of b is used where what that type computes to, and so how the value is represented, is not known, \
+          `b` being erased (take it as an argument that is there when the program runs, `(b : Bool) ->`): this is not lowered yet"],
     );
     // a type whose every case is a pointer is one
     let text = lowered("F : Bool -> Type\nF True = List Int\nF False = String\n\nf : (b : Bool) -> (F b) -> F b\nf b x = let y = x in y\n\nf False \"s\"\n");
