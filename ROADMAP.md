@@ -1734,6 +1734,13 @@ Not in Meadow, but they will come up along the way:
     at every `a` would prove anything. (A metavariable's solution is checked
     for its universe and its row's kind, not its type. Checking that as well
     would be a second line of defence, in `Strata.Unify` and `unify.rs`.)
+  - a later declaration could settle what an earlier one left open, after it
+    had been found strictly positive, or to end. An unknown no longer outlives
+    its declaration, and what judges one does it once it is closed
+    (`closing.rs`, `front/src/Closing.mw`). So a definition with no signature
+    has to be settled by its own body.
+  - strict positivity did not look at the effects of a function in a field, nor
+    the termination checker at a recursion through a local definition.
   - an equation that matches nothing was "unreachable", covered by the cases
     before it, though there were none.
   - `rewrite` took only a proof with a variable on one side (front/ only).

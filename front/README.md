@@ -679,22 +679,53 @@ question that cannot be answered yet, because one side is stuck on a
 metavariable applied to something, is kept and asked again after each
 definition.
 
+**Closing** (`Closing.mw`, `closing.rs`). An unknown does not outlive the
+declaration it arose in. At the end of a top-level definition (with its
+recursive group, and everything local to it), and of each type that stands
+alone (a constructor's signature, a field, an operation, a kind), whatever is
+still open is settled as far as anything says what it is: a number is read at
+its default, a grade being worked out is `[]`, a row with nothing in it is
+none. The rest is an error there, and solved as one. So everything in scope is
+known, which `stillOpen` asks each time (`Outlived` if not, a bug of the
+checker's), and what comes after a declaration never changes what it means.
+Why: the judgements made of a declaration are made once. A data type with an
+unknown in a field is strictly positive, and a function with one in its body
+ends, until a later use finds the unknown to be the type itself, or a call; each
+was a proof of `Void`. What judges a declaration therefore does it after it is
+closed:
+- strict positivity (`Positivity.mw`), and how large fields are;
+- whether a recursion ends. One nested in another definition is asked of again
+  if it had an unknown in it, and then every recursion that goes through more
+  than one group, `f` calling a local `h` that calls `f`, which neither's own
+  calls show. Each definition is made a function of everything around it, and
+  they are given to `checkTermination` together (`judgeNested`);
+- what looked at a type before it was known: the universe and the kind of row
+  each solution is in (`checkSolutions`), and whether a value used twice is of a
+  linear type (`checkUndecided`).
+
 **What a signature leaves open** (`generalise`). A variable a signature
 mentions and does not bind is bound in front of it by `Rename`, with no type;
 unification finds it from how the signature uses it. What is still open once
-the whole signature is checked is bound in front of that: first the types, as
-`{a : Type}` (each in the least universe it is wanted in), then the values in
-the variables' types, such as the `n` of a `Vec n a`, each after what its own
-type mentions. A value hidden anywhere else is an error where it is left out,
-`SignatureLeavesOut`. So nothing in a generalised signature is settled later,
-by its body or a use: one metavariable standing for a `G a`, for every `a` at
-once, would be found at `Int` and believed at `Void`. Only a grade or a row may
-still be open, one for every use, kept from mentioning a variable whose type
-was bound (`keepToKnown`). What something older than the signature depends on
-is left to that. An error that shows a variable bound this way says where it
-came from and what to write (`generalised`, by the binder's key). The type of
-such a variable may not mention a later one, so a metavariable in it that was
-made where both are in scope has to let go of the later (`narrow`).
+the whole signature is checked, its numbers read, is bound in front of that:
+first the types, as `{a : Type}` (each in the least universe it is wanted in),
+whether or not it names a variable; then whatever else is in its variables'
+types, such as the `n` of a `Vec n a`, a grade or a row, each after what its
+own type mentions. Anything hidden anywhere else is an error where it is left
+out, `SignatureLeavesOut` (but for a row, which is none). So nothing in a
+generalised signature is settled by its body: one metavariable standing for a
+`G a`, for every `a` at once, would be found at `Int` and believed at `Void`.
+What something older in the same definition depends on is left to that. An
+error about a variable bound this way says where it came from and what to write
+(`generalised`, by the binder's key). The type of such a variable may not
+mention a later one, so a metavariable in it that was made where both are in
+scope has to let go of the later (`narrow`).
+
+**Strict positivity** (`Positivity.mw`, `positivity.rs`) is `Strata.Positivity`
+but for effects, which that does not look at. A type in the row of a function
+is asked for by it, so it is no better off than in an argument, whether it is
+written there, `! Ask D`, or is what an effect's operations mention. And an
+operation may not give back a computation that performs its own effect
+(`checkEffects`): a handler could resume with the very computation it handles.
 
 **Auto arguments** (`Auto.mw`, `compiler/idyllic-typecheck/src/auto.rs`).
 Where an auto binder's argument is to be inserted (`{auto d : t}`, `t =>
