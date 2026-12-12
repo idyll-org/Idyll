@@ -35,9 +35,9 @@ use Std.Maybe.Maybe.*
 }
 
 @pub fun rewritingAt (tc : Checker s) (name : String) (eq : String) (anything : String) : Maybe Rewriting ! { St s | e } =
-  match V.find (\g -> match g with | GoalAt.GoalAt _ n _ _ _ -> n == name) (getRef tc.goals) with
+  match V.find (\g -> match g with | (GoalAt.GoalAt _ n _ _ _, _, _) -> n == name) (getRef tc.front.goals) with
   | None -> None
-  | Just (GoalAt.GoalAt _ _ lvl goal context) ->
+  | Just (GoalAt.GoalAt _ _ lvl goal context, _, _) ->
       let here = V.map (\c -> match c with | (x, _, t) -> (x, quote tc lvl t)) context in
       let want = quote tc lvl goal in
       (match M.map (\p -> spine (snd p) []) (V.find (\p -> fst p == eq) (V.reverse here)) with

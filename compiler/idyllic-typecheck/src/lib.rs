@@ -2079,12 +2079,18 @@ impl Checker {
     /// then what it was found to do, and no more.
     fn close_opened(&mut self) {
         for (m, n) in std::mem::take(&mut self.opened) {
-            let MetaEntry::Unsolved(info) = &self.metas[m] else { continue };
-            let info = info.clone();
-            let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
-            let solution = self.eval(&Default::default(), &none);
-            self.metas[m] = MetaEntry::Solved(solution, info);
+            self.close_meta(m, n);
         }
+    }
+
+    /// `m`, a row of `n` variables, solved as the empty one if it is still to
+    /// be found.
+    fn close_meta(&mut self, m: MetaVar, n: usize) {
+        let MetaEntry::Unsolved(info) = &self.metas[m] else { return };
+        let info = info.clone();
+        let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
+        let solution = self.eval(&Default::default(), &none);
+        self.metas[m] = MetaEntry::Solved(solution, info);
     }
 
     fn close_rows(&mut self) {
@@ -2101,11 +2107,8 @@ impl Checker {
         if self.row_kind(&mt.ty).is_none() {
             return false;
         }
-        let info = info.clone();
-        let n = info.ty.as_ref().map_or(0, |mt| mt.spine.len());
-        let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
-        let solution = self.eval(&Default::default(), &none);
-        self.metas[m] = MetaEntry::Solved(solution, info);
+        let n = mt.spine.len();
+        self.close_meta(m, n);
         true
     }
 

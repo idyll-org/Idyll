@@ -1991,11 +1991,11 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   -- closed, and so are solved (`Closing`); the recursive groups inside the
   -- top-level definition being checked, to be judged again once it is; the
   -- uses of what may be found to be of a linear type by then; and the goals
-  -- found, each its name, its type and its definition's variables
+  -- found, each with its type and its definition's variables
   closed : StRef s Int,
   nested : StRef s [Nested],
   undecided : StRef s [Undecided],
-  goals : StRef s [(String, Core, [(String, Core)])],
+  goals : StRef s [(GoalAt Lang.Meta, Core, [(String, Core)])],
   -- what the operations of each of the module's effects mention, by the
   -- uniques and names of those (`Positivity`)
   effectMentions : StRef s (HashMap Int [(Int, String)])
@@ -2809,6 +2809,8 @@ fun unbox (tc : Checker s) (ctx : Ctx) (x : Ident) (boxed : HirExpr) : Maybe (Ct
   let w = setRef tc.opened [] in
   V.foldl (\acc o -> match o with | (m, n) -> closeMeta tc m n) () opened
 
+-- `m`, a row of `n` variables, solved as the empty one if it is still to be
+-- found.
 fun closeMeta (tc : Checker s) (m : Int) (n : Int) =
   match T.meta tc m with
   | Just (Meta.Unsolved info) ->
@@ -2831,6 +2833,12 @@ fun closeRow (tc : Checker s) (m : Int) : Bool ! { St s | e } =
       else False
   | _ -> False
 
+-- The row a function made by equations was given to find, all of it checked:
+-- what nothing was added to is empty.
+@pub(pkg) fun closeFound (tc : Checker s) (row : Core) =
+  let rec go c n = (match c with | Core.App f _ -> go f (n + 1) | Core.Meta m -> closeMeta tc m n | _ -> ()) in
+  go row 0
+
 -- Every goal, `?name`, not reported yet, reported with the type wanted where
 -- it is: a warning, so what is around it can still be worked on. Kept as it is
 -- then, for `goalNamed`: what is not known of it is an error later.
@@ -2843,7 +2851,7 @@ fun closeRow (tc : Checker s) (m : Int) : Bool ! { St s | e } =
       | GoalAt.GoalAt at name l ty context ->
           let wanted = quote tc l ty in
           let around = V.map (\c -> match c with | (x, cl, t) -> (x, quote tc cl t)) context in
-          let w2 = setRef tc.front.goals (V.pushBack (getRef tc.front.goals) (name, wanted, around)) in
+          let w2 = setRef tc.front.goals (V.pushBack (getRef tc.front.goals) (g, wanted, around)) in
           let scope = V.map (\c -> "\n  ${fst c} : ${C.shown False (snd c)}") around in
           T.goal tc at ("goal ?${name} : ${C.shown False wanted}" ++ S.join "" scope))
     ()
@@ -2852,7 +2860,7 @@ fun closeRow (tc : Checker s) (m : Int) : Bool ! { St s | e } =
 -- The goal called `name`, as the checker found it: the type wanted there,
 -- and its definition's variables, each its name and type.
 @pub fun goalNamed (tc : Checker s) (name : String) : Maybe (Core, [(String, Core)]) ! { St s | e } =
-  M.map (\g -> match g with | (_, wanted, around) -> (wanted, around)) (V.find (\g -> match g with | (n, _, _) -> n == name) (getRef tc.front.goals))
+  M.map (\g -> match g with | (_, wanted, around) -> (wanted, around)) (V.find (\g -> match g with | (GoalAt.GoalAt _ n _ _ _, _, _) -> n == name) (getRef tc.front.goals))
 
 -- Every `_`, reported: filled in or not.
 @pub fun reportHoles (tc : Checker s) =

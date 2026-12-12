@@ -1739,6 +1739,8 @@ Not in Meadow, but they will come up along the way:
     its declaration, and what judges one does it once it is closed
     (`closing.rs`, `front/src/Closing.mw`). So a definition with no signature
     has to be settled by its own body.
+  - equations with no signature that did nothing, `f () = 3`, were refused for
+    "the effects of this function": they have none.
   - strict positivity did not look at the effects of a function in a field, nor
     the termination checker at a recursion through a local definition.
   - an equation that matches nothing was "unreachable", covered by the cases

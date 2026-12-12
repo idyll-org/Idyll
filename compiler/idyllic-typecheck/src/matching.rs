@@ -187,6 +187,7 @@ impl Checker {
         }
         let cod = self.fresh_meta(&under, nid, "the result type of this function");
         let effects = self.fresh_meta(&under, nid, "the effects of this function");
+        let row = (self.metas.len() - 1, under.bound_levels().count());
         let cod = Rc::new(Core::Comp(cod, effects));
         // (unnamed: an argument matched against a pattern has no name of
         // its own, and the result type does not mention it)
@@ -202,6 +203,8 @@ impl Checker {
         });
         let ty = self.eval(&ctx.env, &ty);
         let (core, usage) = self.elab_match(ctx, nid, clauses, ty.clone());
+        // (all of it checked, what nothing was added to has none)
+        self.close_meta(row.0, row.1);
         (core, ty, usage)
     }
 
@@ -448,6 +451,7 @@ impl Checker {
                 let ctx_arg = ctx.bind(None, "x", dom.clone());
                 let cod_c = self.fresh_meta(&ctx_arg, m.node, "the result type of this function");
                 let effects = self.fresh_meta(&ctx_arg, m.node, "the effects of this function");
+                let row = (self.metas.len() - 1, ctx_arg.bound_levels().count());
                 let cod_c = Rc::new(Core::Comp(cod_c, effects));
                 let pi = Rc::new(Value::Pi {
                     name: "x".into(),
@@ -458,7 +462,9 @@ impl Checker {
                     cod: Closure { env: ctx.env.clone(), body: cod_c },
                 });
                 if self.unify(ctx.lvl, goal.clone(), pi.clone()) {
-                    return self.intro(m, ctx, problems, pi);
+                    let done = self.intro(m, ctx, problems, pi);
+                    self.close_meta(row.0, row.1);
+                    return done;
                 }
                 self.too_many_patterns(m, ctx, &problems, goal)
             }

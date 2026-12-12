@@ -57,7 +57,7 @@ use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
-use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn)
+use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, closeFound, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -185,6 +185,7 @@ fun uniqueIn (hir : HirArena) (x : HirIdent) : Int = V.getOr (0 - 1) (hirIdentUn
   in
   let tyV = eval tc ctx.env ty in
   let (core, usage) = elabMatch tc ctx clauses tyV in
+  let w = closeFound tc effects in
   (core, tyV, usage)
 
 -- `case scrutinee of clauses`. A variable is matched where it is, so the
@@ -425,7 +426,11 @@ fun intro (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
       let codC = freshMeta tc ctxArg "the result type of this function" in
       let effects = freshMeta tc ctxArg "the effects of this function" in
       let pi = Value.Pi "x" Icit.Explicit (gradeValue G.default) (gradeValue G.defaultInType) dom (Closure.Closure ctx.env (Core.Comp codC effects)) in
-      if unify tc ctx.lvl goal pi then intro tc m ctx problems pi else tooManyPatterns tc m ctx problems goal
+      if unify tc ctx.lvl goal pi then
+        (let done = intro tc m ctx problems pi in
+         let w = closeFound tc effects in
+         done)
+      else tooManyPatterns tc m ctx problems goal
   | Value.Error ->
       let w = fail m in
       nothing ()

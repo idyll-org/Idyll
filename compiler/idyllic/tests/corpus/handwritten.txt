@@ -2863,3 +2863,14 @@ a : Int
 a = same 3
 
 1
+%%%
+-- what equations with no signature do is found from them: nothing here
+f () = 3
+
+g : Int
+g = let { h True = 1; h False = 2 } in h (f () == 3)
+
+main () = ()
+%%%
+-- and what is wrong in one is said once
+f () = printInt (area 3)
