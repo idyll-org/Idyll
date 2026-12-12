@@ -987,7 +987,7 @@ fn front_lets_only_std_be_called_std() {
         eprintln!("no front/ to build with");
         return;
     };
-    let root = std::env::temp_dir().join(format!("idyll-front-std-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("idyll-front-only-std-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let native = "data Void\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void\n";
     let main = "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n";

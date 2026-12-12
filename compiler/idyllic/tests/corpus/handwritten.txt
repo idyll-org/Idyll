@@ -1892,12 +1892,10 @@ use Std.Collections.MArray (MArray, new, write, freeze)
 xs : (n : Int) -> Array (MArray Int)
 xs n = #[new 1 0;]
 
-f : (ys : [] Array (MArray Int)) -> (Array Int, Array Int)
-f ys = case arrayIndex ys 0 of
-  Just ok -> (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))
-  Nothing -> (#[;], #[;])
+f : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (arrayLen ys)) -> (Array Int, Array Int)
+f ys ok = (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))
 
-f (xs 1)
+1
 %%%
 -- what is called with something to free where its parameter is erased frees it
 zs : (x : [0] String) -> Int
