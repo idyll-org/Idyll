@@ -128,14 +128,7 @@ impl Lower<'_> {
                 };
                 Statement::Call(which, vec![x], vec![k])
             }
-            // (the REPL shows one, which the value before it says the type of)
-            Shown::Nothing => {
-                if self.typer.stuck(ty) {
-                    let ty = self.typer.value_text(s, ty);
-                    self.refuse(&ty);
-                }
-                return None;
-            }
+            Shown::Nothing => return None,
         })
     }
 
