@@ -498,7 +498,7 @@ impl Program<'_> {
                 },
                 _ => Ok(Control::Eval(inner.clone(), env)),
             },
-            Core::Runtime(Note::Binds { .. }, inner) => Ok(Control::Eval(inner.clone(), env)),
+            Core::Runtime(Note::Binds { .. } | Note::Has(_), inner) => Ok(Control::Eval(inner.clone(), env)),
             Core::Lam(_, body) => value(Value::Closure { env, body: body.clone() }),
             Core::App(f, a) => {
                 kont.push(Frame::Arg { arg: a.clone(), env: env.clone() });
