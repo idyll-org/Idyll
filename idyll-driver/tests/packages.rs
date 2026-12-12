@@ -318,6 +318,40 @@ fn two_shapes(what: &str, main: &str) -> PathBuf {
 }
 
 #[test]
+fn only_std_is_called_std() {
+    // the checker takes Std's word for what a native is, so no package is
+    // Std but the one the compiler carries: not the one built, not what it
+    // depends on at any remove, and not by the name a dependency is given
+    let dir = scratch("std-name");
+    let manifest = |name: &str, deps: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}");
+    let native = "data Void\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void\n";
+    for (path, text) in [
+        ("rogue/Idyll.toml", manifest("Std", "")),
+        ("rogue/src/Lib.idl", native.to_string()),
+        ("mid/Idyll.toml", manifest("Mid", "Rogue = { path = \"../rogue\" }\n")),
+        ("mid/src/Lib.idl", "@pub\none : Int\none = 1\n".to_string()),
+        ("app/Idyll.toml", manifest("App", "Mid = { path = \"../mid\" }\n")),
+        ("app/src/Main.idl", "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n".to_string()),
+        ("other/Idyll.toml", manifest("Other", "")),
+        ("other/src/Lib.idl", native.to_string()),
+        ("alias/Idyll.toml", manifest("Alias", "Std = { path = \"../other\" }\n")),
+        ("alias/src/Main.idl", "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n".to_string()),
+    ] {
+        common::write(&dir.join(path), &text);
+    }
+    for (package, why) in [
+        ("rogue", "only the standard library is called `Std`"),
+        ("mid", "only the standard library is called `Std`"),
+        ("app", "only the standard library is called `Std`"),
+        ("alias", "`Std` is the standard library, which every package has"),
+    ] {
+        let out = pipeline::build(&dir.join(package), Profile::Debug, &common::OPTS);
+        let said = said(&out);
+        assert!(said.iter().any(|m| m.contains(why)), "{package}: {said:?}");
+    }
+}
+
+#[test]
 fn two_packages_may_each_declare_a_type_of_one_name() {
     // Each package's `Shape` is its own: both work side by side.
     let both = two_shapes(

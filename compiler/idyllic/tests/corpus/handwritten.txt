@@ -1834,3 +1834,79 @@ run b = handle b () with
   say x q k -> let u = putStr "said " in k ()
 
 run (\(u : ()) -> let a = ap ask in let b = ap1 (ask 2) in let c = sayIt (say "x") in let d = sayIt (say 7) in a * 100 + b)
+%%%
+-- a constructor and a function that erase a parameter of a type they are generic in, given where the type is known: what is passed on is by what they take themselves
+data G (k : Type 1) : Type 1 where
+  G : (x : [0] k) -> (xs : List Int) -> (s : String) -> G k
+
+fnk : {k : Type 1} -> (x : [0] k) -> (n : Int) -> Int
+fnk x n = n
+
+ap : (h : (x : [0] Type) -> (n : Int) -> Int) -> Int
+ap h = h Int 12
+
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: r) = x + sum r
+
+q : {k : Type 1} -> G k -> (Int, String)
+q (G.G x n s) = (sum n, s)
+
+mkg : (h : (x : [0] Type) -> (xs : List Int) -> (s : String) -> G Type) -> (Int, String)
+mkg h = q (h Int (1 :: 2 :: Nil) "hello")
+
+(ap fnk, mkg G.G)
+%%%
+-- the same of a constructor with one field after what it erases
+data G (k : Type 1) : Type 1 where
+  G : (x : [0] k) -> (n : Int) -> G k
+
+q : {k : Type 1} -> G k -> Int
+q (G.G x n) = n
+
+mkg : (h : (x : [0] Type) -> (n : Int) -> G Type) -> Int
+mkg h = q (h Int 12)
+
+mkg G.G
+%%%
+-- an erased field is shown as `_`, and the others are shown
+data T : Type where
+  A : (n : Int) -> T
+  B : (p : [0] Int) -> (n : Int) -> T
+  C : (p : [0] Int) -> T
+
+m : Maybe T
+m = Nothing
+
+(T.A 3, T.B 4 5 :: T.C 6 :: Nil, Just (T.B 1 2), (m, 3, (Nil : List T)), #[T.C 1; T.A 2])
+%%%
+-- a value with an erased field, alone
+data T : Type where
+  B : (p : [0] String) -> (n : Int) -> (q : [0] Int) -> T
+
+T.B "gone" 5 6
+%%%
+-- an array of linear values is linear: an element read from it twice would be one array written in place under two names
+use Std.Collections.MArray (MArray, new, write, freeze)
+
+xs : (n : Int) -> Array (MArray Int)
+xs n = #[new 1 0;]
+
+f : (ys : [] Array (MArray Int)) -> (Array Int, Array Int)
+f ys = case arrayIndex ys 0 of
+  Just ok -> (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))
+  Nothing -> (#[;], #[;])
+
+f (xs 1)
+%%%
+-- what is called with something to free where its parameter is erased frees it
+zs : (x : [0] String) -> Int
+zs x = 1
+
+ap : (f : String -> Int) -> String -> Int
+ap f s = f (s ++ s)
+
+gen : {a : Type} -> (h : (x : [0] a) -> Int) -> (x : [0] a) -> Int
+gen h x = h x
+
+(ap zs "ab", gen zs "c", gen (\(x : [0] Float) -> 2) 1.5)

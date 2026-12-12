@@ -977,6 +977,52 @@ fn front_checks_a_package_with_nothing_to_run() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// The checker takes Std's word for what a native is, so no package is
+/// Std but the one the compiler carries: not the one built, not one it
+/// depends on, and not by the name a dependency is given. The repository's
+/// own is, checked where it is.
+#[test]
+fn front_lets_only_std_be_called_std() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("idyll-front-std-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let native = "data Void\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void\n";
+    let main = "main : () -> () ! Eff\nmain () = putStrLn \"ran\"\n";
+    for (dir, name, deps, file, text) in [
+        ("rogue", "Std", "", "Lib.idl", native),
+        ("app", "App", "Rogue = { path = \"../rogue\" }\n", "Main.idl", main),
+        ("other", "Other", "", "Lib.idl", native),
+        ("alias", "Alias", "Std = { path = \"../other\" }\n", "Main.idl", main),
+    ] {
+        std::fs::create_dir_all(root.join(dir).join("src")).expect("a directory");
+        std::fs::write(
+            root.join(dir).join("Idyll.toml"),
+            format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}"),
+        )
+        .unwrap();
+        std::fs::write(root.join(dir).join("src").join(file), text).unwrap();
+    }
+    for (package, why) in [
+        ("rogue", "only the standard library is called `Std`"),
+        ("app", "only the standard library is called `Std`"),
+        ("alias", "`Std` is the standard library, which every package has"),
+    ] {
+        let (said, ok) = front_tool(&exe, &root.join(package), &["build"]);
+        assert!(!ok && said.contains(why), "{package}: {said}");
+    }
+    // (copied into a directory laid out as the repository, to build there)
+    let repo = root.join("repo");
+    copy_tree(&harness::repo().join("lib/Std"), &repo.join("lib/Std"));
+    std::fs::create_dir_all(repo.join("compiler/idyllic/src")).unwrap();
+    std::fs::write(repo.join("compiler/idyllic/src/prelude.idl"), idyllic::pipeline::PRELUDE).unwrap();
+    let (said, ok) = front_tool(&exe, &repo.join("lib/Std"), &["check"]);
+    assert!(ok, "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// What is wrong with a package is drawn in the file it is in, also where
 /// the modules that import each other are checked as one part, and the
 /// places of the second are not those of the first.

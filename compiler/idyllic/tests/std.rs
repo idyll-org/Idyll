@@ -938,9 +938,41 @@ fn a_linear_value_is_never_shared() {
     // a program's is used at most once
     assert_eq!(value(&format!("{m}arr : MArray Int\narr = new 2 0\n\nfreeze (write arr 1 5)")), "#[0; 5]");
     assert_eq!(linear(&format!("{m}arr : MArray Int\narr = new 2 0\n\n(freeze arr, freeze arr)")), 1);
+    // an array of them is linear as they are: reading one twice would give
+    // one array, written in place, two names
+    let held = format!("{m}xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\n\n");
+    assert_eq!(linear(&format!("{held}f : (ys : [] Array (MArray Int)) -> (Array Int, Array Int)\nf ys = case arrayIndex ys 0 of\n  Just ok -> (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))\n  Nothing -> (#[;], #[;])\n\nf (xs 1)\n")), 1);
+    assert_eq!(linear(&format!("{held}let ys = xs 1 in (arrayToList ys, arrayToList ys)\n")), 1);
+    assert_eq!(value(&format!("{held}case arrayToList (xs 1) of\n  m :: rest -> freeze (write m 0 3)\n  Nil -> #[;]")), "#[3;]");
+    assert_eq!(value("let ys = #[#[1; 2]; #[3;]] in (arrayLen ys, arrayLen ys)"), "(2, 2)");
     // and what holds one many times over, and is no linear value itself,
     // is fine: a list of them, `Maybe` one, a pair
     assert_eq!(value(&format!("{m}case (Just (new 1 3), new 2 4 :: Nil) of\n  (Just a, b :: rest) -> (freeze a, freeze b)\n  other -> (#[0;], #[0;])")), "(#[3;], #[4; 4])");
+}
+
+#[test]
+fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
+    // a function or constructor generic in the type of what it erases,
+    // given where that type is known: it is passed what it takes itself
+    let g = "data G (k : Type 1) : Type 1 where\n  G : (x : [0] k) -> (n : Int) -> G k\n\n\
+             q : {k : Type 1} -> G k -> Int\nq (G.G x n) = n\n\n\
+             fnk : {k : Type 1} -> (x : [0] k) -> (n : Int) -> Int\nfnk x n = n\n\n\
+             mkg : (h : (x : [0] Type) -> (n : Int) -> G Type) -> Int\nmkg h = q (h Int 12)\n\n\
+             ap : (h : (x : [0] Type) -> (n : Int) -> Int) -> Int\nap h = h Int 13\n\n";
+    assert_eq!(value_on_both(&format!("{g}(mkg G.G, ap fnk)\n")), "(12, 13)");
+    // an erased field is shown as `_`, and no value of its type is hidden
+    // for it
+    let t = "data T : Type where\n  A : (n : Int) -> T\n  B : (p : [0] Int) -> (n : Int) -> T\n  C : (p : [0] Int) -> T\n\n";
+    assert_eq!(value_on_both(&format!("{t}T.A 3\n")), "A 3");
+    assert_eq!(value_on_both(&format!("{t}(T.B 4 5, T.C 6 :: T.A 7 :: Nil, (Nothing : Maybe T))\n")), "(B _ 5, (C _) :: (A 7) :: Nil, Nothing)");
+    // and what is given for an erased parameter is freed, once, by a closure
+    // that takes it (Silo once kept each of these for good)
+    let src = "zs : (x : [0] String) -> Int\nzs x = 1\n\n\
+               call : (f : [] (String -> Int)) -> String -> Int\ncall f s = f s\n\n\
+               loop : (f : [] (String -> Int)) -> (n : [] Int) -> (acc : [] Int) -> Int ! Div\n\
+               loop f n acc = if n == 0 then acc else loop f (n - 1) (acc + call f (showInt n ++ \"!\"))\n\n\
+               loop zs 100000 0\n";
+    assert_eq!(value_on_both(src), "100000");
 }
 
 #[test]
