@@ -362,8 +362,9 @@ fn the_error_places_agree() {
     messages_agree(|l| l);
 }
 
-/// An application takes in a closing parenthesis, and an instance ends with
-/// its last method, not at what comes after the blank lines after it.
+/// An application takes in a closing parenthesis, and an instance and a trait
+/// end with their last method, not at what comes after the blank lines after
+/// it.
 #[test]
 fn a_node_ends_where_it_is_written() {
     let source = idyllic::pipeline::PRELUDE;
@@ -377,6 +378,12 @@ fn a_node_ends_where_it_is_written() {
     let end = start + second.trim_end().len();
     let overlapping = format!("{trait_}{first}{second}1\n");
     let said = messages(&prelude, &overlapping);
+    assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
+    // (a method's type and the type of reading it off the record)
+    let of = "data P : {a : Type} -> a -> Type where\n  MkP : P x\n\n";
+    let hidden = "trait U (a : Type) where\n  u : P x -> a";
+    let said = messages(&prelude, &format!("{of}{hidden}\n\n\n1\n"));
+    let (start, end) = (of.len(), of.len() + hidden.len());
     assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
 }
 

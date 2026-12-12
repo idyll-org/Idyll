@@ -859,11 +859,16 @@ where
         .ignore_then(head)
         .then_ignore(just(Token::Where))
         .then(choice((
-            entries.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
-            entries.delimited_by(just(Token::LBrace), just(Token::RBrace)),
+            entries.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)).map(|entries| (entries, true)),
+            entries.delimited_by(just(Token::LBrace), just(Token::RBrace)).map(|entries| (entries, false)),
         )))
-        .validate(|((name, params, supers), entries), e, emitter| {
-            let span = span_of(e.span());
+        .validate(|((name, params, supers), (entries, laid_out)), e, emitter| {
+            let mut span = span_of(e.span());
+            // (a block that is laid out is closed where what follows it
+            // starts, which is after the lines between)
+            if let (true, Some(last)) = (laid_out, entries.last()) {
+                span.end = last.span.end;
+            }
             let supers: Vec<(Ident, LTerm)> =
                 supers.into_iter().enumerate().map(|(i, c)| (Spanned::new(format!("#super{i}"), c.span), c)).collect();
             let sigs: Vec<(Ident, LTerm)> = entries
