@@ -116,7 +116,7 @@ impl Checker {
                 let mut gives = Heads::new();
                 self.heads(l, &result, &mut gives);
                 mentioned.extend(gives.clone());
-                given.entry(unique).or_default().push((op.id, op.name.text.clone(), gives));
+                given.entry(unique).or_default().push((op.ty.id, op.name.text.clone(), gives));
             }
             all.insert(unique, mentioned);
         }

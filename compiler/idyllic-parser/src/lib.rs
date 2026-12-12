@@ -443,11 +443,28 @@ pub fn parse_file_with(base: usize, src_len: usize, tokens: &[Spanned<Token>], f
 fn parse_tokens(src_len: usize, tokens: &[Spanned<Token>]) -> Result<Program, Vec<Diagnostic>> {
     // Post-layout, bare newlines carry no meaning (the significant ones have
     // become virtual `;`/`{`/`}`), but a few can survive; drop them.
-    let toks: Vec<(Token, SimpleSpan)> = tokens
-        .iter()
-        .filter(|t| t.node != Token::Newline)
-        .map(|t| (t.node.clone(), SimpleSpan::from(t.span.range())))
-        .collect();
+    //
+    // And a block's virtual `}` is found at the next thing written, after any
+    // blank lines and comments, which what the block is in does not go up to:
+    // it ends with the last thing written in it. (An error at one is still
+    // said where it is found.)
+    let mut toks: Vec<(Token, SimpleSpan)> = Vec::with_capacity(tokens.len());
+    let mut closed_at: std::collections::HashMap<usize, Span> = std::collections::HashMap::new();
+    let mut written = 0;
+    for t in tokens.iter().filter(|t| t.node != Token::Newline) {
+        let span = match t.node {
+            Token::VRBrace => {
+                closed_at.entry(written).or_insert(t.span);
+                Span::at(written)
+            }
+            Token::VLBrace | Token::VSemi => t.span,
+            _ => {
+                written = t.span.end;
+                t.span
+            }
+        };
+        toks.push((t.node.clone(), SimpleSpan::from(span.range())));
+    }
     let eoi = SimpleSpan::from(src_len..src_len);
     let input = toks.as_slice().map(eoi, |(t, s)| (t, s));
     // The errors borrow from `toks`, so turn them into owned diagnostics (and
@@ -456,7 +473,12 @@ fn parse_tokens(src_len: usize, tokens: &[Spanned<Token>]) -> Result<Program, Ve
         top().parse(input).into_result().map_err(|errs| {
             errs.into_iter()
                 .map(|e| {
-                    Diagnostic::error("parse error").label(span_of(*e.span()), e.to_string())
+                    let at = span_of(*e.span());
+                    let at = match e.found() {
+                        Some(Token::VRBrace) => closed_at.get(&at.start).copied().unwrap_or(at),
+                        _ => at,
+                    };
+                    Diagnostic::error("parse error").label(at, e.to_string())
                 })
                 .collect()
         });

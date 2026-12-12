@@ -729,6 +729,8 @@ fun endsInEffects (c : Core) : Bool =
 @pub fun effectShapes (tc : Checker s) (rows : [HirEffect]) : [EffectShape] ! { St s | e } =
   V.map
     (\row ->
-      let e = effectOf (hirOf tc) row in
-      EffectShape.EffectShape (H.uniqueOf e.name) (H.textOf e.name) (V.map (\o -> match o with | OpDecl.OpDecl at x _ _ -> (at, H.uniqueOf x, H.textOf x)) e.ops))
+      let h = hirOf tc in
+      let e = effectOf h row in
+      let named = \o -> let x = identOf h (hirOpName h o) in (metaHirExpr h (hirOpTy h o), H.uniqueOf x, H.textOf x) in
+      EffectShape.EffectShape (H.uniqueOf e.name) (H.textOf e.name) (V.map named (hirEffectOps h row)))
     rows

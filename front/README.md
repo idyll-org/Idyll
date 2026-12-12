@@ -1735,7 +1735,8 @@ of a program's own declarations is checked where the elaborator left it,
 with every solved metavariable substituted (`Core.zonked`):
 - each top-level `let`, against its binder's type, in the context of the
   definitions before it (`Ctx.prefix`);
-- each recursive definition, against its constant's type;
+- each recursive definition, against its constant's type, in the context it
+  was checked in (one inside another definition has that one's variables);
 - the program's expression.
 
 A recursive definition must perform nothing (`Check.definition`). A

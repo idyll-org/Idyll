@@ -364,15 +364,20 @@ fn the_error_places_agree() {
     messages_agree(|l| l);
 }
 
-/// An application takes in a closing parenthesis, and an instance and a trait
-/// end with their last method, not at what comes after the blank lines after
-/// it.
+/// An application takes in a closing parenthesis, and an instance, a trait and
+/// a definition that ends in a block end with the last thing in it, not at
+/// what comes after the blank lines after it.
 #[test]
 fn a_node_ends_where_it_is_written() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let positive = "data Bad a = Bad (Bad (Bad a))\n";
     assert!(messages(&prelude, positive).starts_with("18-29 "), "{}", messages(&prelude, positive));
+    for f in ["f n = h n where\n  h : Int -> Int\n  h x = f x", "f n = case n of\n  0 -> 1\n  _ -> f n"] {
+        let sig = "f : Int -> Int\n";
+        let said = messages(&prelude, &format!("{sig}{f}\n\n-- a comment\ng : Int\ng = 1\n"));
+        assert!(said.lines().any(|l| l.starts_with(&format!("{}-{} f may not terminate", sig.len(), sig.len() + f.len()))), "{said}");
+    }
     let trait_ = "trait T (a : Type) where\n  t : a\n";
     let first = "instance T Int where\n  t = 1\n";
     let second = "instance T Int where\n  t = 2\n\n\n";

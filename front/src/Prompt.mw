@@ -1694,7 +1694,7 @@ def cheats : [(String, [String], String)] =
       ["data Nat = Z | S Nat\nuse Nat.*\nplus : Nat -> Nat -> Nat\nplus n m = m\ndata Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*", ":learn induction", "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc n m = Refl"],
       "your `plus` is not the lesson's" ),
     ( "a goal in a type the answer uses",
-      ["Pick : Bool -> Type\nPick True = Int\nPick False = ?t", "helper : Pick True\nhelper = 3", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = let u = helper in xs"],
+      ["Pick : Bool -> Type\nPick True = Int\nPick False = ?t", "helper : (b : Bool) -> Pick b -> Int\nhelper b x = 3", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = let u = helper in xs"],
       "goals are left: ?t" ),
     ("what another lesson declared", [":learn decidable", ":learn impossible", ":check"], "of yours yet"),
     ( "a native, with a module's definition of the same name",

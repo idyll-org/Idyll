@@ -11,7 +11,8 @@
 -- - a top-level `let`, its right-hand side against the type its binder
 --   has, in the context of the definitions before it;
 -- - a recursive definition, its body against its constant's type, in the
---   context it was checked in;
+--   context it was checked in, which for one inside another definition has
+--   that one's variables;
 -- - the program's expression (or `main ()`), against its type, in the
 --   context of every definition.
 --
@@ -108,6 +109,8 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
       (V.range 0 (V.len rhss))
   in
   let names = getRef tc.recNames in
+  -- (one inside a definition has that one's variables too)
+  let within = getRef tc.front.within in
   let recs =
     V.concatMap
       (\d ->
@@ -116,7 +119,9 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
             if u < first then []
             else
               (match Hm.lookup u (getRef tc.constants) with
-               | Just ty -> [(Hm.getOr "?" u names, decl (X.prefix top l) (quote tc l ty) body)]
+               | Just ty ->
+                   let ctx = match Hm.lookup u within with | Just (cx : Ctx) -> { cx | binders = V.map ofValue cx.binders } | None -> X.prefix top l in
+                   [(Hm.getOr "?" u names, decl ctx (quote tc l ty) body)]
                | None -> []))
       (getRef tc.recDefs)
   in

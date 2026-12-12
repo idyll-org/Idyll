@@ -224,6 +224,7 @@ fun checkUndecided (tc : Checker s) : () ! { St s | e } =
 @pub(pkg) fun judgeNested (tc : Checker s) (ctx : Ctx) (mark : Int) (top : [(Int, String, Lang.Meta, Value)]) : Bool ! { St s | e } =
   let nested = getRef tc.front.nested in
   let w0 = setRef tc.front.nested [] in
+  let w1 = setRef tc.front.within (V.foldl (\acc (n : Nested) -> Hm.insert (match n.who with | (u, _, _, _) -> u) n.ctx acc) (getRef tc.front.within) nested) in
   if V.isEmpty nested then True
   else
     let failed =
