@@ -472,6 +472,9 @@ fun atMostOnce () : Grade = M.unwrapOr G.one (G.range G.zero G.one)
   match force tc ty with
   | Value.Opaque u _ spine ->
       (match Hm.lookup u (getRef tc.nativeInfo) with
+       -- (an array is as linear as what it holds, which each read of it
+       -- would give again)
+       | Just ("Array", _) -> V.any (\e -> match e with | Elim.App a -> isLinear tc a | _ -> False) spine
        | Just (name, _) -> name == "MArray"
        | None ->
            if not (Hm.member u (getRef tc.datas)) then False
