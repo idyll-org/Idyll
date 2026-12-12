@@ -1,0 +1,1226 @@
+-- `:learn`'s course, for front/'s REPL (`Prompt`): dependent types, from
+-- types as values to a well-typed little language, a lesson at a time.
+-- Each lesson explains one thing, may give an example to `:try`, and asks
+-- one thing of the learner: a declaration to write (`Kind.Define`), one the
+-- checker refuses to put right (`Kind.Fix`), or a question about what the
+-- checker will do (`Kind.Predict`). `Prompt` checks the answer with the
+-- checker itself: the declaration against the type wanted, then the tests,
+-- each an expression and what the prompt should say of it; a type given as
+-- an answer, by whether it and the one wanted are each the other.
+--
+-- What a lesson uses (`Lesson.uses`, from `givens`) is declared for it
+-- when it opens, unless the session has it already, so that any lesson can
+-- be started first. Every lesson is replayed by `Idyll replay`
+-- (`Prompt.replayedCourse`): each model solution passes its check, and a
+-- plausible wrong answer does not.
+
+use Std.Collections.Vector as V
+use Std.String as S
+use Std.Maybe as M
+use Std.Char as Ch
+use Idyll.Items as I
+use Idyll.Items (Item, ItemKind)
+
+-- What an exercise asks for.
+@pub data Kind = Define | Fix | Predict
+
+-- How a prediction is answered: by a type, the same as this one (each
+-- accepted where the other is wanted); or by one of the first of these
+-- words, whatever is around it, and none of the second.
+@pub data Answer = Typed String | Said [String] [String]
+
+-- An exercise: what to do, a line each (wrapped as shown); what `:try`
+-- puts on the prompt for it ("" for nothing); the declaration asked for and
+-- its type; the tests, each an expression and what the prompt says of it;
+-- for a prediction, its answer;
+-- the hints, each telling more; a model solution, entered as it is (an
+-- answer as `:answer` takes it); a plausible wrong one, which the check
+-- turns down; and why the solution works.
+@pub record Exercise = {
+  kind : Kind,
+  task : [String],
+  start : String,
+  name : String,
+  want : String,
+  tests : [(String, String)],
+  answer : Answer,
+  hints : [String],
+  solution : String,
+  wrong : String,
+  why : [String]
+}
+
+-- A lesson: an id for the progress file, a title, which part it is in (an
+-- index into `parts`), what it uses (`givens`, by name), its words, a line
+-- each, an example to `:try` first ("" for none), and its exercise.
+@pub record Lesson = {
+  id : String,
+  title : String,
+  part : Int,
+  uses : [String],
+  text : [String],
+  example : String,
+  exercise : Exercise
+}
+
+-- Something a lesson uses, declared for it: its name, what it needs first,
+-- and its source, and how the lessons show it, where that is shorter. No
+-- given is named as an exercise is, so that what the course declares is never
+-- taken for a learner's answer.
+--
+-- The source binds each variable it uses. Left unbound, as the lessons have
+-- them, an `n` is bound for you, unless the program declares an `n`: then it
+-- is that one, and `Vec (S n) a` is a vector of one length.
+@pub record Given = {
+  name : String,
+  needs : [String],
+  source : String,
+  short : String
+}
+
+-- Each part of the course: its title, and the words `:learn` takes for it.
+@pub def parts : [(String, [String])] =
+  [
+    ("types are values", ["values", "types", "basics"]),
+    ("indexed families", ["families", "indexed", "vectors", "vec"]),
+    ("proofs", ["proofs", "proof", "equality"]),
+    ("further", ["further", "intermediate", "more"])
+  ]
+
+-- What the lessons use, each after what it needs.
+@pub def givens : [Given] =
+  [
+    Given {
+      name = "Nat",
+      needs = [],
+      source = "data Nat = Z | S Nat\nuse Nat.*",
+      short = ""
+    },
+    Given {
+      name = "Vec",
+      needs = ["Nat"],
+      source = "data Vec : Nat -> Type -> Type where\n  Nil : {a : Type} -> Vec Z a\n  Cons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a\nuse Vec.*",
+      short = "data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\nuse Vec.*"
+    },
+    Given {
+      name = "plus",
+      needs = ["Nat"],
+      source = "plus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)",
+      short = ""
+    },
+    Given {
+      name = "listOf",
+      needs = ["Vec"],
+      source = "listOf : {n : Nat} -> {a : Type} -> Vec n a -> List a\nlistOf Nil = List.Nil\nlistOf (Cons x xs) = x :: listOf xs",
+      short = ""
+    },
+    Given {
+      name = "Fin",
+      needs = ["Nat"],
+      source = "data Fin : Nat -> Type where\n  FZ : {n : Nat} -> Fin (S n)\n  FS : {n : Nat} -> Fin n -> Fin (S n)\nuse Fin.*",
+      short = "data Fin : Nat -> Type where\n  FZ : Fin (S n)\n  FS : Fin n -> Fin (S n)\nuse Fin.*"
+    },
+    Given {
+      name = "Eq",
+      needs = [],
+      source = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*",
+      short = ""
+    },
+    Given {
+      name = "cong",
+      needs = ["Eq"],
+      source = "cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl",
+      short = "cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl"
+    },
+    Given {
+      name = "Void",
+      needs = [],
+      source = "data Void",
+      short = ""
+    },
+    Given {
+      name = "zNotS",
+      needs = ["Nat", "Eq", "Void"],
+      source = "zNotS : {n : Nat} -> Eq Z (S n) -> Void\nzNotS p impossible",
+      short = ""
+    },
+    Given {
+      name = "sNotZ",
+      needs = ["Nat", "Eq", "Void"],
+      source = "sNotZ : {n : Nat} -> Eq (S n) Z -> Void\nsNotZ p impossible",
+      short = ""
+    },
+    Given {
+      name = "succInj",
+      needs = ["Nat", "Eq"],
+      source = "succInj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m\nsuccInj Refl = Refl",
+      short = ""
+    },
+    Given {
+      name = "Dec",
+      needs = ["Void"],
+      source = "data Dec (p : Type) = Yes p | No (p -> Void)\nuse Dec.*",
+      short = ""
+    },
+    Given {
+      name = "isYes",
+      needs = ["Dec"],
+      source = "isYes : {p : Type} -> Dec p -> Bool\nisYes (Yes x) = True\nisYes (No f) = False",
+      short = ""
+    },
+    Given {
+      name = "Sigma",
+      needs = [],
+      source = "data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\nuse Sigma.*",
+      short = ""
+    },
+    Given {
+      name = "first",
+      needs = ["Sigma"],
+      source = "first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a\nfirst (Sigma x y) = x",
+      short = ""
+    },
+    Given {
+      name = "LTE",
+      needs = ["Nat"],
+      source = "data LTE : Nat -> Nat -> Type where\n  LTEZero : {n : Nat} -> LTE Z n\n  LTESucc : {n m : Nat} -> LTE n m -> LTE (S n) (S m)\nuse LTE.*",
+      short = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\nuse LTE.*"
+    },
+    Given {
+      name = "lteDown",
+      needs = ["LTE"],
+      source = "lteDown : {m n : Nat} -> LTE (S m) (S n) -> LTE m n\nlteDown (LTESucc p) = p",
+      short = ""
+    },
+    Given {
+      name = "Ty",
+      needs = [],
+      source = "data Ty = TInt | TBool\nuse Ty.*",
+      short = ""
+    },
+    Given {
+      name = "Val",
+      needs = ["Ty"],
+      source = "Val : Ty -> Type\nVal TInt = Int\nVal TBool = Bool",
+      short = ""
+    },
+    Given {
+      name = "Expr",
+      needs = ["Ty"],
+      source = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : {t : Ty} -> Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*",
+      short = "data Expr : Ty -> Type where\n  Num : Int -> Expr TInt\n  Truth : Bool -> Expr TBool\n  Add : Expr TInt -> Expr TInt -> Expr TInt\n  Less : Expr TInt -> Expr TInt -> Expr TBool\n  If : Expr TBool -> Expr t -> Expr t -> Expr t\nuse Expr.*"
+    }
+  ]
+
+-- The variables the lessons' signatures use and leave unbound, or bind.
+@pub def lessonVariables : [String] = ["a", "b", "c", "f", "k", "m", "n", "p", "t", "x", "y"]
+
+@pub def lessons : [Lesson] =
+  [
+    -- --- types are values ---------------------------------------------------
+    Lesson {
+      id = "types-are-values",
+      title = "Types are values",
+      part = 0,
+      uses = [],
+      text =
+        [
+          "In Idyll a type is a value like any other. `Int` and `Bool` are values",
+          "of type `Type`: try `:t Int`. (`Type` itself is in `Type 1`.)",
+          "",
+          "So a function can take a value and give back a type:",
+          "",
+          "  Pick : Bool -> Type",
+          "  Pick True = Int",
+          "  Pick False = String",
+          "",
+          "And a function's result type can call it. In `(b : Bool) -> Pick b` the",
+          "argument has a name, `b`, and the result type uses it: given `True` the",
+          "result is an `Int`, given `False` a `String`. That is a dependent",
+          "function type, the heart of this course.",
+          "",
+          "The prompt answers with a type in full, as `pick : (b : [1] Bool) -> ..`.",
+          "The `[1]` or `[0..1]` in it says how often an argument is used, and",
+          "`(_ : Int) -> ..` is only `Int -> ..`. You can ignore both for now."
+        ],
+      example = ":t Int",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task =
+            [
+              "Define `Pick` as above, and `pick : (b : Bool) -> Pick b`, where",
+              "`pick True` is 42 and `pick False` is \"forty-two\". In what `:try` gives",
+              "you, `?int` and `?string` are goals: places you have still to fill in,",
+              "which the prompt reminds you of with the type each one wants."
+            ],
+          start = "Pick : Bool -> Type\nPick True = Int\nPick False = String\npick : (b : Bool) -> Pick b\npick True = ?int\npick False = ?string",
+          name = "pick",
+          want = "(b : Bool) -> Pick b",
+          tests = [("pick True", "42 : Int"), ("pick False", "\"forty-two\" : String")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "Each equation of `pick` has its own result type: `Pick True` computes to `Int`, so `pick True = ..` wants an `Int`.",
+              "Put 42 in place of `?int` and \"forty-two\" in place of `?string`, and enter it all again: while a lesson is open, a new definition of a name replaces the old one."
+            ],
+          solution = "Pick : Bool -> Type\nPick True = Int\nPick False = String\npick : (b : Bool) -> Pick b\npick True = 42\npick False = \"forty-two\"",
+          wrong = "Pick : Bool -> Type\nPick True = Int\nPick False = String\npick : (b : Bool) -> Pick b\npick True = 7\npick False = \"seven\"",
+          why = ["`pick True` must be a `Pick True`, which computes to `Int`, so 42 fits there; a string fits only where the type is `Pick False`."]
+        }
+    },
+    Lesson {
+      id = "types-as-arguments",
+      title = "Types as arguments",
+      part = 0,
+      uses = [],
+      text =
+        [
+          "Since types are values, a function can take one as an argument:",
+          "",
+          "  id : (a : [0] Type) -> a -> a",
+          "  id a x = x",
+          "",
+          "`id Int 3` is 3: giving `Int` first makes the rest `Int -> Int`. The",
+          "type `a` is only used in types, never when the program runs, so its",
+          "grade is `[0]`: it is erased, and costs nothing at run time.",
+          "",
+          "A type that ranges over types is bigger than they are. `Int -> Int` is",
+          "in `Type`; a type that quantifies over all of `Type` can't be in `Type`",
+          "itself (that way lies a paradox), so it is one universe up."
+        ],
+      example = "id : (a : [0] Type) -> a -> a\nid a x = x",
+      exercise =
+        Exercise {
+          kind = Kind.Predict,
+          task =
+            [
+              "What is the type of `(a : [0] Type) -> a -> a`?",
+              "Answer with a type: `:answer TYPE`."
+            ],
+          start = ":t (a : [0] Type) -> a -> a",
+          name = "",
+          want = "",
+          tests = [],
+          answer = Answer.Typed "Type 1",
+          hints =
+            [
+              "`Int -> Int` is in `Type`. Is a type that ranges over all of `Type` in `Type` too?",
+              "Universes are numbered: `Type` is `Type 0`, and the next one up is `Type 1`."
+            ],
+          solution = "Type 1",
+          wrong = "Type",
+          why = ["It quantifies over every type in `Type`, so it lives one universe up, in `Type 1`. `:try` puts `:t` of it on the prompt."]
+        }
+    },
+    Lesson {
+      id = "implicit-arguments",
+      title = "Implicit arguments",
+      part = 0,
+      uses = [],
+      text =
+        [
+          "Passing types by hand gets old. Put the binder in braces, `{a : Type}`,",
+          "and the argument is implicit: the checker works it out from the other",
+          "arguments. It is erased, too, as `[0]` would make it.",
+          "",
+          "  id : {a : Type} -> a -> a",
+          "  id x = x",
+          "",
+          "`id 3` finds `a = Int` from the 3. Where nothing says what an implicit",
+          "argument is, give it in braces: `id {Bool} True`.",
+          "",
+          "A variable a signature uses but does not bind, like `a` and `b` in",
+          "`swap : (a, b) -> (b, a)`, is bound for you, as an implicit argument."
+        ],
+      example = "id : {a : Type} -> a -> a\nid x = x",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task =
+            [
+              "Define `compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c`,",
+              "which applies the second function, then the first."
+            ],
+          start = "compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c\ncompose f g x = ?todo",
+          name = "compose",
+          want = "{a b c : Type} -> (b -> c) -> (a -> b) -> a -> c",
+          tests = [("compose (\\(n : Int) -> n + 1) (\\(n : Int) -> n * 2) 5", "11 : Int"), ("compose (\\(b : Bool) -> if b then 1 else 2) (\\(n : Int) -> n < 3) 4", "2 : Int")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`x` is an `a`. Which of the two functions takes an `a`?",
+              "`g x` is a `b`, and `f` takes a `b`."
+            ],
+          solution = "compose : {a b c : Type} -> (b -> c) -> (a -> b) -> a -> c\ncompose f g x = f (g x)",
+          wrong = "compose : (a b c : Type) -> (b -> c) -> (a -> b) -> a -> c\ncompose a b c f g x = f (g x)",
+          why = ["Only `g` takes an `a`, and only `f` gives a `c`: the types leave one way to write it, and the checker found `a`, `b` and `c` (all `Int`) from the arguments."]
+        }
+    },
+    -- --- indexed families ---------------------------------------------------
+    Lesson {
+      id = "vectors",
+      title = "Vectors",
+      part = 1,
+      uses = ["Nat", "Vec"],
+      text =
+        [
+          "`Nat` counts: `Z` is zero and `S` one more, so `S (S Z)` is two. A",
+          "vector carries its length in its type:",
+          "",
+          "  data Vec : Nat -> Type -> Type where",
+          "    Nil : Vec Z a",
+          "    Cons : a -> Vec n a -> Vec (S n) a",
+          "",
+          "Each constructor says which `Vec` it builds. The length is an index: it",
+          "differs from constructor to constructor. The element type is the same",
+          "throughout, as a parameter is. `use Vec.*` brings `Nil` and `Cons` into",
+          "scope, and hides the list's `Nil`, which is still `List.Nil`."
+        ],
+      example = "Cons 1 Nil",
+      exercise =
+        Exercise {
+          kind = Kind.Predict,
+          task =
+            [
+              "What is the type of `Cons True (Cons False Nil)`?",
+              "Answer with a type: `:answer TYPE`."
+            ],
+          start = "Cons True (Cons False Nil)",
+          name = "",
+          want = "",
+          tests = [],
+          answer = Answer.Typed "Vec (S (S Z)) Bool",
+          hints =
+            [
+              "Count the `Cons`es: each one puts an `S` on the length, and `Nil` starts it at `Z`.",
+              "The type is `Vec LENGTH ELEMENT`."
+            ],
+          solution = "Vec (S (S Z)) Bool",
+          wrong = "Vec (S Z) Bool",
+          why = ["Two `Cons`es on a `Nil` make a length of `S (S Z)`, and the elements are `Bool`s: `Vec (S (S Z)) Bool`."]
+        }
+    },
+    Lesson {
+      id = "matching",
+      title = "Matching teaches the types",
+      part = 1,
+      uses = ["Nat", "Vec"],
+      text =
+        [
+          "Matching on a vector also tells the checker about its length. Here the",
+          "vector is a `Vec (S n) a`. `Nil` has length `Z`, which is never `S n`,",
+          "so there is no `Nil` case to write, and none is missing:",
+          "",
+          "  head : Vec (S n) a -> a",
+          "  head (Cons x xs) = x",
+          "",
+          "`head Nil` is not a crash when the program runs but an error when it is",
+          "checked. And inside the `Cons` case the checker knows more: `xs` has",
+          "length `n`."
+        ],
+      example = "head : Vec (S n) a -> a\nhead (Cons x xs) = x",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Define `tail : Vec (S n) a -> Vec n a`: all but the first element."],
+          start = "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = ?rest",
+          name = "tail",
+          want = "{n : Nat} -> {a : Type} -> Vec (S n) a -> Vec n a",
+          tests = [("tail (Cons 1 (Cons 2 (Cons 3 Nil)))", "Cons 2 (Cons 3 Nil) : Vec (S (S Z)) Int")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "One equation is enough: a `Vec (S n) a` is always a `Cons`.",
+              "In `Cons x xs`, `xs` is a `Vec n a`: just what the result type asks for."
+            ],
+          solution = "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs",
+          wrong = "tail : Vec (S n) a -> Vec (S n) a\ntail v = v",
+          why = ["The length `S n` rules `Nil` out, and the rest of a `Cons` of length `S n` has length `n`."]
+        }
+    },
+    Lesson {
+      id = "computing-in-types",
+      title = "Computing in types",
+      part = 1,
+      uses = ["Nat", "Vec", "plus"],
+      text =
+        [
+          "Types compute. `plus` adds two `Nat`s, and the checker can run it",
+          "inside a type, because it can see that it always finishes:",
+          "",
+          "  plus : Nat -> Nat -> Nat",
+          "  plus Z m = m",
+          "  plus (S n) m = S (plus n m)",
+          "",
+          "So two vectors appended make one as long as both, `Vec (plus n m) a`. In",
+          "the `Nil` equation `n` is `Z`, and `plus Z m` computes to `m`; in the",
+          "`Cons` one it is `S k`, and `plus (S k) m` to `S (plus k m)`. The",
+          "checker computes with the equations of `plus`, and nothing else: which",
+          "argument they match on matters."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Fix,
+          task =
+            [
+              "This `append` is refused. Read the errors, then fix its type (its",
+              "equations are right)."
+            ],
+          start = "append : Vec n a -> Vec m a -> Vec (plus m n) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)",
+          name = "append",
+          want = "{n m : Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (plus n m) a",
+          tests =
+            [
+              ("append (Cons 1 Nil) (Cons 2 (Cons 3 Nil))", "Cons 1 (Cons 2 (Cons 3 Nil)) : Vec (S (S (S Z))) Int"),
+              ("append (Cons 1 (Cons 2 Nil)) (Cons 3 Nil)", "Cons 1 (Cons 2 (Cons 3 Nil)) : Vec (S (S (S Z))) Int")
+            ],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "In the `Nil` equation `n` is `Z`. What does `plus m Z` compute to? Nothing: `plus` matches on its first argument, and `m` is not known.",
+              "Put first the length the equations match on: `plus n m`."
+            ],
+          solution = "append : Vec n a -> Vec m a -> Vec (plus n m) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)",
+          wrong = "append : Vec n a -> Vec m a -> Vec (plus m n) a\nappend Nil ys = ys\nappend (Cons x xs) ys = Cons x (append xs ys)",
+          why = ["`plus` matches on its first argument, and the patterns say what `n` is: `plus Z m` is `m`, and `plus (S k) m` is `S (plus k m)`, just what the right-hand sides are."]
+        }
+    },
+    Lesson {
+      id = "replicate",
+      title = "A length chosen at run time",
+      part = 1,
+      uses = ["Nat", "Vec"],
+      text =
+        [
+          "An argument can be used at run time and in the type at once. In",
+          "",
+          "  replicate : (n : Nat) -> a -> Vec n a",
+          "",
+          "`n` is how many copies to make, and the result type says the vector has",
+          "exactly that length: `replicate (S (S Z)) True` is a",
+          "`Vec (S (S Z)) Bool`.",
+          "",
+          "Matching on `n` teaches the result type too: in the equation for `Z` it",
+          "is `Vec Z a`, and in the one for `S k`, `Vec (S k) a`."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Define `replicate : (n : Nat) -> a -> Vec n a`, `n` copies of a value."],
+          start = "replicate : (n : Nat) -> a -> Vec n a\nreplicate Z x = ?none\nreplicate (S k) x = ?more",
+          name = "replicate",
+          want = "{a : Type} -> (n : Nat) -> a -> Vec n a",
+          tests = [("replicate (S (S Z)) True", "Cons True (Cons True Nil) : Vec (S (S Z)) Bool"), ("replicate Z 7", "Nil : Vec Z Int")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`?none` wants a `Vec Z a`: only one constructor builds one.",
+              "`?more` wants a `Vec (S k) a`: a `Cons` of `x` onto `k` copies of it."
+            ],
+          solution = "replicate : (n : Nat) -> a -> Vec n a\nreplicate Z x = Nil\nreplicate (S k) x = Cons x (replicate k x)",
+          wrong = "replicate : (n : Nat) -> a -> Vec n a\nreplicate Z x = Nil\nreplicate (S k) x = replicate k x",
+          why = ["Each equation builds a vector of the length its pattern says: `Nil` for `Z`, and for `S k` one more than the `k` copies the recursive call makes."]
+        }
+    },
+    Lesson {
+      id = "zip",
+      title = "Cases the types rule out",
+      part = 1,
+      uses = ["Nat", "Vec"],
+      text =
+        [
+          "`zip` pairs up two vectors. Its type says they are the same length:",
+          "",
+          "  zip : Vec n a -> Vec n b -> Vec n (a, b)",
+          "",
+          "Two vectors, each a `Nil` or a `Cons`, make four combinations of",
+          "constructors. A combination can be left out only if the types rule it",
+          "out: once the first vector is matched as `Nil`, `n` is `Z`, and the",
+          "second, a `Vec Z b`, can't be a `Cons`."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Predict,
+          task =
+            [
+              "How many equations must `zip` have? Answer with a number:",
+              "`:answer N`."
+            ],
+          start = "zip : Vec n a -> Vec n b -> Vec n (a, b)\nzip Nil Nil = Nil\nzip (Cons x xs) (Cons y ys) = Cons (x, y) (zip xs ys)",
+          name = "",
+          want = "",
+          tests = [],
+          answer = Answer.Said ["2", "two"] ["not", "zero", "none", "one", "three", "four", "all", "more", "less", "fewer", "least", "most", "over", "under", "minus"],
+          hints = ["Which combinations would need `n` to be `Z` and `S k` at once?"],
+          solution = "2",
+          wrong = "4",
+          why = ["Only `Nil Nil` and `Cons Cons`: in the other two, `n` would be `Z` and `S k` at once. `:try` puts the two equations on the prompt."]
+        }
+    },
+    Lesson {
+      id = "fin",
+      title = "Indices that are always in range",
+      part = 1,
+      uses = ["Nat", "Vec", "Fin"],
+      text =
+        [
+          "`Fin n` holds the numbers below `n`:",
+          "",
+          "  data Fin : Nat -> Type where",
+          "    FZ : Fin (S n)",
+          "    FS : Fin n -> Fin (S n)",
+          "",
+          "`FZ` is 0 and `FS` one more, and each is below a bound one bigger than",
+          "itself, at least. So `Fin Z` is empty, and `Fin (S (S Z))` has just",
+          "`FZ` and `FS FZ`.",
+          "",
+          "An index of type `Fin n` into a `Vec n a` is never out of range: no",
+          "`Maybe` to return, and nothing to crash."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task =
+            [
+              "Define `index : Fin n -> Vec n a -> a`: `index FZ` is the first",
+              "element, `index (FS FZ)` the second."
+            ],
+          start = "index : Fin n -> Vec n a -> a\nindex FZ (Cons x xs) = ?here\nindex (FS i) (Cons x xs) = ?later",
+          name = "index",
+          want = "{n : Nat} -> {a : Type} -> Fin n -> Vec n a -> a",
+          tests =
+            [
+              ("index (FS FZ) (Cons 10 (Cons 20 (Cons 30 Nil)))", "20 : Int"),
+              ("index FZ (Cons 10 (Cons 20 Nil))", "10 : Int"),
+              ("index (FS (FS FZ)) (Cons 10 (Cons 20 (Cons 30 (Cons 40 Nil))))", "30 : Int")
+            ],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "Matching the index as `FZ` or `FS i` makes `n` some `S k`, so the vector is a `Cons`: no `Nil` case is needed.",
+              "`index (FS i) (Cons x xs)` looks for `i` in `xs`: a recursive call."
+            ],
+          solution = "index : Fin n -> Vec n a -> a\nindex FZ (Cons x xs) = x\nindex (FS i) (Cons x xs) = index i xs",
+          wrong = "index : Fin n -> Vec n a -> a\nindex FZ (Cons x xs) = x\nindex (FS i) (Cons x xs) = x",
+          why = ["`FZ` is the head; `FS i` is `i` in the tail, where `i : Fin k` and the tail is a `Vec k a`, so the recursive call is in range too."]
+        }
+    },
+    Lesson {
+      id = "erasure",
+      title = "Erased indices",
+      part = 1,
+      uses = ["Nat", "Vec"],
+      text =
+        [
+          "An implicit argument is erased, grade `[0]`, there only for the checker.",
+          "The length a `Vec` carries is one, so it is gone when the program runs.",
+          "To count a vector you walk it:",
+          "",
+          "  length : Vec n a -> Nat",
+          "  length Nil = Z",
+          "  length (Cons x xs) = S (length xs)",
+          "",
+          "Or you keep the length at run time by giving its binder a grade:",
+          "`{n : [] Nat}`, `[]` saying it may be used any number of times. Then",
+          "`{n}`, a pattern in braces, names it. The price: every call passes the",
+          "length along."
+        ],
+      example = "length : Vec n a -> Nat\nlength Nil = Z\nlength (Cons x xs) = S (length xs)",
+      exercise =
+        Exercise {
+          kind = Kind.Fix,
+          task =
+            [
+              "This `len` would give the length without walking the vector, but the",
+              "checker refuses it. Fix its type."
+            ],
+          start = "len : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = n",
+          name = "len",
+          want = "{n : [] Nat} -> {a : Type} -> Vec n a -> Nat",
+          tests = [("len (Cons 1 (Cons 2 Nil))", "S (S Z) : Nat"), ("len (Cons True Nil)", "S Z : Nat"), ("len (Cons 1 (Cons 2 (Cons 3 Nil)))", "S (S (S Z)) : Nat")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "The error says `n` has grade 0 but is used once: erased, it isn't there to give back.",
+              "Give the binder a grade that lets it be used: `{n : [] Nat}`. Keep `{a : Type}` written after it: `{n}` takes the first implicit argument, and an `a` bound for you would come before `n`."
+            ],
+          solution = "len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = n",
+          wrong = "len : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} v = n",
+          why = ["With `[]` the length is passed at run time, and `{n}` matches the implicit argument the type binds first."]
+        }
+    },
+    -- --- proofs ---------------------------------------------------------------
+    Lesson {
+      id = "equality",
+      title = "Equality",
+      part = 2,
+      uses = ["Nat", "plus", "Eq"],
+      text =
+        [
+          "A proposition can be a type, and a proof a value of it. Equality:",
+          "",
+          "  data Eq : {a : Type} -> a -> a -> Type where",
+          "    Refl : {a : Type} -> {x : a} -> Eq x x",
+          "",
+          "`Refl` is the only way to make an `Eq`, and it only makes `Eq x x`: both",
+          "sides the same. But the same after computing: the checker runs `plus`",
+          "while it compares types, so a proof can be a sum the checker does for",
+          "you. (The checker shows `Eq Nat x y`: the implicit type of the two",
+          "sides comes first.)"
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Predict,
+          task =
+            [
+              "Is `(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))` accepted?",
+              "`:answer yes` or `:answer no`."
+            ],
+          start = "(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))",
+          name = "",
+          want = "",
+          tests = [],
+          answer = Answer.Said ["yes", "y", "yep", "yeah"] ["no", "n", "nope", "not", "isn", "never", "refused", "rejected", "false"],
+          hints = ["Work out `plus (S Z) (S Z)` by the equations of `plus`, as the checker would."],
+          solution = "yes",
+          wrong = "no",
+          why = ["`plus (S Z) (S Z)` computes to `S (plus Z (S Z))`, then to `S (S Z)`: both sides are the same, so `Refl` fits. `(Refl : Eq (plus (S Z) (S Z)) (S Z))` is refused."]
+        }
+    },
+    Lesson {
+      id = "symmetry",
+      title = "Matching on a proof",
+      part = 2,
+      uses = ["Eq"],
+      text =
+        [
+          "Matching on `Refl` teaches the checker that the two sides are equal, as",
+          "matching on `Cons` taught it a length. After the match, `x` and `y` are",
+          "one and the same, in every type that mentions them:",
+          "",
+          "  cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)",
+          "  cong f Refl = Refl",
+          "",
+          "Once the proof is matched as `Refl`, `f x` and `f y` are the same, and",
+          "`Refl` proves it. (`f` is only used in the type, so its grade is `[0]`.)"
+        ],
+      example = "cong : {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)\ncong f Refl = Refl",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Define `sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x`."],
+          start = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym p = ?flip",
+          name = "sym",
+          want = "{a : Type} -> {x y : a} -> Eq x y -> Eq y x",
+          tests = [],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`?flip` can't be `Refl` yet: nothing says `y` and `x` are the same.",
+              "Match the proof: `sym Refl = ..`. What does the goal become then?",
+              "Keep `{a : Type} -> {x y : a} ->` in front. With only `Eq x y -> Eq y x`, `x` and `y` are bound for you, but nothing says what type they have, and the checker answers that it could not infer `a`."
+            ],
+          solution = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym Refl = Refl",
+          wrong = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym p = p",
+          why = ["Matching `Refl` makes `x` and `y` one, and then `Eq y x` is `Eq x x`, which `Refl` is."]
+        }
+    },
+    Lesson {
+      id = "induction",
+      title = "Proof by induction",
+      part = 2,
+      uses = ["Nat", "plus", "Eq", "cong"],
+      text =
+        [
+          "`plus Z m` computes to `m` by itself. `plus n Z` does not: `n` is not",
+          "known, so `plus` is stuck. To prove `Eq (plus n Z) n`, match on `n`:",
+          "",
+          "  plusZero : (n : Nat) -> Eq (plus n Z) n",
+          "  plusZero Z = Refl",
+          "  plusZero (S k) = cong S (plusZero k)",
+          "",
+          "For `Z` both sides compute to `Z`. For `S k`, the goal computes to",
+          "`Eq (S (plus k Z)) (S k)`, and `cong S` of the proof for `k` gives it.",
+          "The recursive call is the induction hypothesis: the checker sees that",
+          "`k` is smaller than `S k`, so the proof is sure to finish."
+        ],
+      example = "plusZero : (n : Nat) -> Eq (plus n Z) n\nplusZero Z = Refl\nplusZero (S k) = cong S (plusZero k)",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Prove `plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))`."],
+          start = "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc Z m = ?zero\nplusSucc (S k) m = ?succ",
+          name = "plusSucc",
+          want = "(n m : Nat) -> Eq (plus n (S m)) (S (plus n m))",
+          tests = [],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "For `Z`, both sides compute to `S m`.",
+              "For `S k`, the goal computes to `Eq (S (plus k (S m))) (S (S (plus k m)))`: `cong S` of the proof for `k`."
+            ],
+          solution = "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc Z m = Refl\nplusSucc (S k) m = cong S (plusSucc k m)",
+          wrong = "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc n m = Refl",
+          why = ["`plus Z (S m)` and `S (plus Z m)` both compute to `S m`; for `S k` both sides start with an `S`, and what is under it is the proof for `k`."]
+        }
+    },
+    Lesson {
+      id = "transport",
+      title = "Changing a type with a proof",
+      part = 2,
+      uses = ["Nat", "Vec", "Eq"],
+      text =
+        [
+          "A proof that two things are equal lets you use one as the other.",
+          "Matching on `Refl` makes them one, so whatever had the first in its",
+          "type now has the second:",
+          "",
+          "  subst : (p : [0] a -> Type) -> Eq x y -> p x -> p y",
+          "  subst p Refl px = px",
+          "",
+          "`p` says which type to change, and is only used in types. So a vector",
+          "whose length is `plus n Z` can be given the length `n`, once `plusZero`",
+          "proves the two equal."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Define `castVec : Eq n m -> Vec n a -> Vec m a`."],
+          start = "castVec : Eq n m -> Vec n a -> Vec m a\ncastVec p v = ?cast",
+          name = "castVec",
+          want = "{n m : Nat} -> {a : Type} -> Eq n m -> Vec n a -> Vec m a",
+          tests = [("castVec Refl (Cons 1 (Cons 2 Nil))", "Cons 1 (Cons 2 Nil) : Vec (S (S Z)) Int")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`v` is a `Vec n a`, and a `Vec m a` is wanted: they differ until the proof is used.",
+              "Match `p` as `Refl`: then `n` and `m` are the same, and `v` has the type wanted."
+            ],
+          solution = "castVec : Eq n m -> Vec n a -> Vec m a\ncastVec Refl v = v",
+          wrong = "castVec : Eq n m -> Vec n a -> Vec m a\ncastVec p v = v",
+          why = ["Matching `Refl` makes `m` be `n`, so `v : Vec n a` is a `Vec m a`. It is `subst (\\k -> Vec k a)`, written out."]
+        }
+    },
+    Lesson {
+      id = "tactics",
+      title = "Goals and tactics",
+      part = 2,
+      uses = ["Nat", "plus", "Eq", "cong"],
+      text =
+        [
+          "A goal, `?name`, is a part of a program not written yet. The checker",
+          "says the type wanted there and what is in scope (`:goals` lists them),",
+          "and the rest of the program still checks.",
+          "",
+          "`:tactic ?name` proves a goal a step at a time, each step a `:by`:",
+          "  :by intro x       a lambda, for a goal that is a function",
+          "  :by cases x       a case on `x`, a goal for each constructor",
+          "  :by induction x   the same: a recursive call is the hypothesis",
+          "  :by exact e       `e`, which may have goals of its own",
+          "  :by rewrite p     a case on `p`, a proof of an equality",
+          "  :by undo          the step before back",
+          "`:qed` keeps the finished proof, and `:abandon` drops it. `:prove ?name`",
+          "looks for a term that fills the goal by itself."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task =
+            [
+              "Prove `plusOne : (n : Nat) -> Eq (plus n (S Z)) (S n)` in tactic mode:",
+              "`:try` puts it on the prompt with a goal, `?p`; enter it, then",
+              "`:tactic ?p`."
+            ],
+          start = "plusOne : (n : Nat) -> Eq (plus n (S Z)) (S n)\nplusOne n = ?p",
+          name = "plusOne",
+          want = "(n : Nat) -> Eq (plus n (S Z)) (S n)",
+          tests = [],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`:by induction n` gives a goal for `Z` and one for `S n1`.",
+              "The goal for `Z` computes to `Eq (S Z) (S Z)`: `:by exact Refl`.",
+              "The other is `Eq (S (plus n1 (S Z))) (S (S n1))`: `:by exact cong S (plusOne n1)`, then `:qed`."
+            ],
+          solution = "plusOne : (n : Nat) -> Eq (plus n (S Z)) (S n)\nplusOne Z = Refl\nplusOne (S k) = cong S (plusOne k)",
+          wrong = "plusOne : (n : Nat) -> Eq (plus n (S Z)) (S n)\nplusOne n = ?p",
+          why = ["In tactic mode: `:tactic ?p`, `:by induction n`, `:by exact Refl`, `:by exact cong S (plusOne n1)`, `:qed`. It is a proof by induction, as `plusZero` was."]
+        }
+    },
+    -- --- further --------------------------------------------------------------
+    Lesson {
+      id = "impossible",
+      title = "Impossible cases",
+      part = 3,
+      uses = ["Nat", "Eq", "Void"],
+      text =
+        [
+          "`data Void` has no constructors, so nothing has type `Void`. A function",
+          "that gives one back says its argument can't be had: a proof of \"not\".",
+          "",
+          "Where no value can match an equation's patterns, write `impossible` in",
+          "place of `= ..`, and the checker holds you to it:",
+          "",
+          "  absurd : Void -> a",
+          "  absurd v impossible",
+          "",
+          "A case the types rule out can be left out, as `Nil` was in `head`;",
+          "`impossible` says so out loud, and is how to write a function none of",
+          "whose cases can happen. (`nope : Nat -> Int` with `nope n impossible`",
+          "is refused: some values match.)"
+        ],
+      example = "absurd : Void -> a\nabsurd v impossible",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Prove `zeroNotSucc : Eq Z (S n) -> Void`: zero is no successor."],
+          start = "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p = ?never",
+          name = "zeroNotSucc",
+          want = "{n : Nat} -> Eq Z (S n) -> Void",
+          tests = [],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "There is no value to give back: no `Void` exists. So the argument can't exist either.",
+              "Can `Refl` have the type `Eq Z (S n)`? Then no pattern matches it: `zeroNotSucc p impossible`."
+            ],
+          solution = "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p impossible",
+          wrong = "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p = ?never",
+          why = ["`Refl` only makes `Eq x x`, and `Z` is never `S n`, so no proof of `Eq Z (S n)` exists, and the checker agrees there is nothing to match."]
+        }
+    },
+    Lesson {
+      id = "sigma",
+      title = "Dependent pairs",
+      part = 3,
+      uses = ["Nat", "Vec", "listOf", "Sigma", "first"],
+      text =
+        [
+          "How long is a vector after `filter`? That depends on its elements, so",
+          "no type written in advance can say. A dependent pair says \"some",
+          "length, and a vector that long\":",
+          "",
+          "  data Sigma : (a : Type) -> (a -> Type) -> Type where",
+          "    Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b",
+          "",
+          "`Sigma` is the name of the type and of its one constructor. The second",
+          "part's type depends on the first part: `Sigma Nat (\\k -> Vec k Int)` is a",
+          "length `k` and a `Vec k Int`, and `Sigma (S Z) (Cons 7 Nil)` is one.",
+          "",
+          "`case e of` matches on a value in the middle of an expression: under it,",
+          "a line for each pattern, an arrow, and what to give. The example takes a",
+          "pair apart so. (`first` gives a pair's length, and `listOf` the elements",
+          "of a vector as a list.)"
+        ],
+      example = "case (Sigma (S Z) (Cons 7 Nil) : Sigma Nat (\\k -> Vec k Int)) of\n  Sigma k v -> listOf v",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task =
+            [
+              "Define `filter : (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)`,",
+              "which keeps the elements the test holds of."
+            ],
+          start = "filter : (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)\nfilter p Nil = ?empty\nfilter p (Cons x xs) = ?more",
+          name = "filter",
+          want = "{n : Nat} -> {a : Type} -> (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)",
+          tests =
+            [
+              ("first (filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))))", "S (S Z) : Nat"),
+              ("first (filter (\\(x : Int) -> x > 5) (Cons 1 (Cons 2 (Cons 3 Nil))))", "Z : Nat"),
+              ("case filter (\\(x : Int) -> x > 1) (Cons 1 (Cons 2 (Cons 3 Nil))) of Sigma k v -> listOf v", "2 :: 3 :: Nil : List Int"),
+              ("case filter (\\(x : Int) -> x < 3) (Cons 1 (Cons 5 (Cons 2 Nil))) of Sigma k v -> listOf v", "1 :: 2 :: Nil : List Int")
+            ],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`filter p Nil` keeps nothing: the length `Z`, and `Nil`.",
+              "For `Cons x xs`, filter `xs` first and take the result apart: `case filter p xs of`, then `Sigma k ys -> ..`. Then keep `x` or not."
+            ],
+          solution = "filter : (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)\nfilter p Nil = Sigma Z Nil\nfilter p (Cons x xs) = case filter p xs of\n  Sigma k ys -> if p x then Sigma (S k) (Cons x ys) else Sigma k ys",
+          wrong = "filter : (a -> Bool) -> Vec n a -> Sigma Nat (\\k -> Vec k a)\nfilter p Nil = Sigma Z Nil\nfilter p (Cons x xs) = case filter p xs of\n  Sigma k ys -> Sigma (S k) (Cons x ys)",
+          why = ["Each `Sigma` pairs a length with a vector that long: `Z` with `Nil`, `S k` with a `Cons` onto `ys`, or `k` with `ys` itself."]
+        }
+    },
+    Lesson {
+      id = "decidable",
+      title = "Deciding equality",
+      part = 3,
+      uses = ["Nat", "Eq", "cong", "Void", "zNotS", "sNotZ", "succInj", "Dec", "isYes"],
+      text =
+        [
+          "A `Bool` says whether, but not why. `Dec p` says which, with a proof:",
+          "",
+          "  data Dec (p : Type) = Yes p | No (p -> Void)",
+          "",
+          "`Yes` holds a proof of `p`; `No` a proof that there is none, a function",
+          "that would turn one into a `Void`. Whether two `Nat`s are equal: both",
+          "`Z`, yes; `Z` and `S m`, no; `S n` and `S m`, whatever `n` and `m` are,",
+          "carried up a level.",
+          "",
+          "Here to use: `zNotS : Eq Z (S n) -> Void` and `sNotZ : Eq (S n) Z ->",
+          "Void` (each proved by `impossible`), `succInj : Eq (S n) (S m) -> Eq n m`",
+          "and `cong`."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Define `decEq : (n m : Nat) -> Dec (Eq n m)`."],
+          start = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = ?same\ndecEq Z (S m) = ?zs\ndecEq (S n) Z = ?sz\ndecEq (S n) (S m) = ?ss",
+          name = "decEq",
+          want = "(n m : Nat) -> Dec (Eq n m)",
+          tests = [("isYes (decEq (S Z) (S Z))", "True : Bool"), ("isYes (decEq (S Z) (S (S Z)))", "False : Bool"), ("isYes (decEq (S (S Z)) Z)", "False : Bool")],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "`?same` is `Yes Refl`; `?zs` is `No zNotS`, and `?sz` is `No sNotZ`.",
+              "`?ss` asks about `n` and `m`: `case decEq n m of`, then `Yes p -> Yes (cong S p)` and `No f -> No (\\(q : Eq (S n) (S m)) -> f (succInj q))`."
+            ],
+          solution = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = Yes Refl\ndecEq Z (S m) = No zNotS\ndecEq (S n) Z = No sNotZ\ndecEq (S n) (S m) = case decEq n m of\n  Yes p -> Yes (cong S p)\n  No f -> No (\\(q : Eq (S n) (S m)) -> f (succInj q))",
+          wrong = "decEq : (n m : Nat) -> Dec (Eq n m)\ndecEq Z Z = Yes Refl\ndecEq Z (S m) = No zNotS\ndecEq (S n) Z = No sNotZ\ndecEq (S n) (S m) = ?ss",
+          why = ["Every answer comes with its reason: a `Refl` built up with `cong S`, or a function that would turn a proof of equality into a `Void`."]
+        }
+    },
+    Lesson {
+      id = "erased-proofs",
+      title = "Erased proofs",
+      part = 3,
+      uses = ["Nat", "LTE", "lteDown"],
+      text =
+        [
+          "A proof can be a precondition, an argument only the checker needs. Give",
+          "it grade `[0]` and it is erased: it costs nothing at run time.",
+          "",
+          "  data LTE : Nat -> Nat -> Type where",
+          "    LTEZero : LTE Z n",
+          "    LTESucc : LTE n m -> LTE (S n) (S m)",
+          "",
+          "`LTE m n` proves that `m` is at most `n`, so a subtraction that never",
+          "goes below zero can ask for one: `(p : [0] LTE m n)`. An erased argument",
+          "never decides which equation runs, but it can be passed on where an",
+          "erased one is wanted (`lteDown p : LTE m n`, from `LTE (S m) (S n)`),",
+          "and its type still rules cases out. That takes an `impossible`, where",
+          "`head` could leave its case out: a `Nil` of length `S n` is ruled out as",
+          "soon as it is matched, but `Z` and `S m` are both good `Nat`s. Only `p`",
+          "can't be, and the checker looks at that when it is told to."
+        ],
+      example = "",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task =
+            [
+              "Define `minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat`, `n` take",
+              "away `m`."
+            ],
+          start = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = ?done\nminus (S n) (S m) p = ?step\nminus Z (S m) p impossible",
+          name = "minus",
+          want = "(n m : Nat) -> (p : [0] LTE m n) -> Nat",
+          tests =
+            [
+              ("minus (S (S (S Z))) (S Z) (LTESucc LTEZero)", "S (S Z) : Nat"),
+              ("minus (S (S (S Z))) (S (S Z)) (LTESucc (LTESucc LTEZero))", "S Z : Nat"),
+              ("minus (S (S Z)) Z LTEZero", "S (S Z) : Nat"),
+              ("minus (S (S Z)) (S (S Z)) (LTESucc (LTESucc LTEZero))", "Z : Nat")
+            ],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "Taking away `Z` leaves `n`. (`minus Z (S m) p` can't happen: `LTE (S m) Z` is empty.)",
+              "For `S n` and `S m`, take `m` from `n`; `lteDown p` turns `p : LTE (S m) (S n)` into the `LTE m n` that call wants."
+            ],
+          solution = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)\nminus Z (S m) p impossible",
+          wrong = "minus : (n m : Nat) -> (p : LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)\nminus Z (S m) p impossible",
+          why = ["`p` is only passed on to another erased argument, so it can stay `[0]`, and the type `LTE (S m) Z` rules the last case out."]
+        }
+    },
+    Lesson {
+      id = "typed-language",
+      title = "A well-typed language",
+      part = 3,
+      uses = ["Ty", "Val", "Expr"],
+      text =
+        [
+          "All together: a little language whose expressions carry their type.",
+          "",
+          "  data Ty = TInt | TBool",
+          "  Val : Ty -> Type                    -- TInt is Int, TBool is Bool",
+          "  data Expr : Ty -> Type where",
+          "    Num : Int -> Expr TInt",
+          "    Truth : Bool -> Expr TBool",
+          "    Add : Expr TInt -> Expr TInt -> Expr TInt",
+          "    Less : Expr TInt -> Expr TInt -> Expr TBool",
+          "    If : Expr TBool -> Expr t -> Expr t -> Expr t",
+          "",
+          "`Add (Num 1) (Truth True)` is refused, so no evaluator ever meets it.",
+          "Matching on an `Expr t` teaches `t`: an `Add` makes it `TInt`, and then",
+          "the result, `Val t`, is an `Int`."
+        ],
+      example = "If (Less (Num 1) (Num 2)) (Num 3) (Num 4)",
+      exercise =
+        Exercise {
+          kind = Kind.Define,
+          task = ["Define `eval : Expr t -> Val t`."],
+          start = "eval : Expr t -> Val t\neval (Num n) = ?num\neval (Truth b) = ?truth\neval (Add x y) = ?add\neval (Less x y) = ?less\neval (If c x y) = ?if",
+          name = "eval",
+          want = "{t : Ty} -> Expr t -> Val t",
+          tests =
+            [
+              ("eval (If (Less (Num 1) (Num 2)) (Add (Num 40) (Num 2)) (Num 0))", "42 : Int"),
+              ("eval (If (Less (Num 3) (Num 2)) (Num 1) (Num 2))", "2 : Int"),
+              ("eval (Less (Num 3) (Num 2))", "False : Bool"),
+              ("eval (Less (Num 1) (Num 2))", "True : Bool"),
+              ("eval (Less (Num 2) (Num 2))", "False : Bool"),
+              ("eval (Add (Num 1) (Add (Num 2) (Num 4)))", "7 : Int"),
+              ("eval (Truth False)", "False : Bool"),
+              ("eval (If (Truth True) (Truth False) (Truth True))", "False : Bool")
+            ],
+          answer = Answer.Said [] [],
+          hints =
+            [
+              "In the `Num n` equation `t` is `TInt`, so `Val t` is `Int`: `n` itself.",
+              "`eval x` of an `Expr TInt` is an `Int`, so `eval x + eval y` and `eval x < eval y` are fine; `If` is an `if` on `eval c`."
+            ],
+          solution = "eval : Expr t -> Val t\neval (Num n) = n\neval (Truth b) = b\neval (Add x y) = eval x + eval y\neval (Less x y) = eval x < eval y\neval (If c x y) = if eval c then eval x else eval y",
+          wrong = "eval : Expr t -> Val t\neval (Num n) = n\neval (Truth b) = b\neval (Add x y) = eval x + eval y\neval (Less x y) = eval y < eval x\neval (If c x y) = if eval c then eval x else eval y",
+          why = ["Each pattern fixes `t`, so `Val t` computes to the type of that equation's answer: no tags to check, and no case where they could disagree."]
+        }
+    }
+  ]
+
+-- How many columns a text takes on a terminal: two for each wide character,
+-- as Chinese and Japanese have.
+@pub fun columns (text : String) : Int =
+  let wide = \c ->
+    let n = Ch.code c in
+    (n >= 4352 and n <= 4447) or (n >= 11904 and n <= 42191) or (n >= 44032 and n <= 55203) or (n >= 63744 and n <= 64255) or (n >= 65040 and n <= 65135)
+      or (n >= 65280 and n <= 65376) or (n >= 127744 and n <= 129791) or n >= 131072
+  in
+  V.foldl (\acc c -> acc + (if wide c then 2 else 1)) 0 (S.chars text)
+
+-- `text` as lines of at most `width` columns, broken at spaces, and a word
+-- wider than that where it must be.
+@pub fun wrapped (text : String) (width : Int) : [String] =
+  let words = V.concatMap (\w -> if S.isEmpty w then [] else if columns w > width then broken w width else [w]) (S.split " " text) in
+  let (lines, line) =
+    V.foldl
+      (\acc w ->
+        match acc with
+        | (done, now) ->
+            if S.isEmpty now then (done, w)
+            else if columns now + 1 + columns w > width then (V.pushBack done now, w)
+            else (done, now ++ " " ++ w))
+      ([], "")
+      words
+  in
+  if S.isEmpty line then lines else V.pushBack lines line
+
+fun broken (word : String) (width : Int) : [String] =
+  let (done, now) =
+    V.foldl
+      (\acc c ->
+        match acc with
+        | (pieces, piece) -> (let more = piece ++ Ch.toString c in if columns more > width then (V.pushBack pieces piece, Ch.toString c) else (pieces, more)))
+      ([], "")
+      (S.chars word)
+  in
+  V.pushBack done now
+
+-- A text someone typed or a program gave, to be said again: without what
+-- would move or colour a terminal, and no longer than `most` columns.
+@pub fun sayable (text : String) (most : Int) : String =
+  let plain = S.fromChars (V.map (\c -> if Ch.code c < 32 or Ch.code c == 127 then '?' else c) (S.chars text)) in
+  if columns plain <= most then plain else V.getOr "" (broken plain (most - 2)) 0 ++ ".."
+
+-- Whether `text` answers a question with one of `accepted`, whatever is
+-- around it ("2 equations", "(2)", "N=2", "yes!"), and with no other answer:
+-- none of `against`, nor another number, one below zero among them.
+@pub fun answersWith (accepted : [String]) (against : [String]) (text : String) : Bool =
+  let plain = S.fromChars (V.map (\c -> if Ch.isAlphaNum c then c else ' ') (S.chars (S.toLower text))) in
+  let words = V.filter (\w -> not (S.isEmpty w)) (S.split " " plain) in
+  let wrong = \w -> V.elem w against or (M.isSome (S.toInt w) and not (V.elem w accepted)) in
+  let below = V.any (\w -> M.isSome (S.toInt w) and S.contains ("-" ++ w) text) accepted in
+  V.any (\w -> V.elem w accepted) words and not (V.any wrong words) and not below
+
+-- A type someone answered with, without what may be around it: quotes or
+-- backticks, "it is", a full stop; and `type 1` for `Type 1`.
+@pub fun answeredType (text : String) : String =
+  let t = S.trim text in
+  let n = S.byteLength t in
+  let around = V.any (\q -> n > 2 and S.startsWith q t and S.endsWith q t) ["`", "\"", "'"] in
+  let begins = V.find (\w -> S.startsWith w (S.toLower t)) ["it is ", "it's ", "the type is ", "its type is ", ": "] in
+  if around then answeredType (S.slice t 1 (n - 1))
+  else if n > 1 and V.any (\e -> S.endsWith e t) [".", "!", ",", ";"] then answeredType (S.slice t 0 (n - 1))
+  else
+    match begins with
+    | Just w -> answeredType (S.drop t (S.byteLength w))
+    | None -> if t == "type" or S.startsWith "type " t then "T" ++ S.drop t 1 else t
+
+-- The lessons a part has, by index.
+@pub fun lessonsOf (part : Int) : [Int] =
+  V.filter (\i -> match V.get lessons i with | Just (l : Lesson) -> l.part == part | None -> False) (V.range 0 (V.len lessons))
+
+-- What a lesson uses, with what each needs, in the order `givens` has them.
+@pub fun givensFor (names : [String]) : [Given] =
+  let rec closed wanted =
+    let more = V.concatMap (\(g : Given) -> if V.elem g.name wanted then V.filter (\n -> not (V.elem n wanted)) g.needs else []) givens in
+    if V.isEmpty more then wanted else closed (distinctNames (V.append wanted more))
+  in
+  let everything = closed names in
+  V.filter (\(g : Given) -> V.elem g.name everything) givens
+
+fun distinctNames (xs : [String]) : [String] = V.foldl (\acc x -> if V.elem x acc then acc else V.pushBack acc x) [] xs
+
+-- --- what a lesson uses, and what a session has ------------------------------------
+
+-- What a session, its items `there`, has of something a lesson uses: none
+-- of it, all of it, part of it (the `use` is missing), with what is still
+-- to declare; or something else by its name.
+@pub data Had = Nothing | Same | Part String | Other
+
+@pub fun had (there : [Item]) (g : Given) : Had =
+  let own = M.unwrapOr [] (I.itemsIn g.source) in
+  let theirs = I.saidOfName there g.name in
+  -- (as the lessons show it, it is the same unless one of its variables is
+  -- something the session declares)
+  let same = theirs == I.saidOfName own g.name or (isGiven g theirs and not (V.any (\x -> V.elem x lessonVariables and V.elem x (I.wordsOf g.short)) (I.definedIn there))) in
+  if V.isEmpty theirs then Had.Nothing
+  else if not same then Had.Other
+  else
+    let uses = \items -> V.filter (\(it : Item) -> it.kind == ItemKind.Use) items in
+    let have = V.map (\(it : Item) -> I.wordsOf it.source) (uses there) in
+    match V.filter (\(it : Item) -> not (V.elem (I.wordsOf it.source) have)) (uses own) with
+    | [] -> Had.Same
+    | missing -> Had.Part (S.trimEnd (I.sourceOf missing))
+
+-- Whether `words`, what is said of a given's name, is the given, in full or
+-- as the lessons show it.
+@pub fun isGiven (g : Given) (words : [String]) : Bool =
+  V.any (\text -> not (S.isEmpty text) and I.saidOfName (M.unwrapOr [] (I.itemsIn text)) g.name == words) [g.source, g.short]
+
+-- The declarations of a text, in order, each its name and its source: a
+-- definition's signature and equations together, and a type's with its
+-- `use T.*`, where one comes after the other. Nothing, if it does not
+-- parse.
+@pub fun declarationsOf (text : String) : [(String, String)] =
+  V.foldl
+    (\acc (it : Item) ->
+      let key = V.getOr "" it.names 0 in
+      match V.last acc with
+      | Just (k, t) if k == key or it.kind == ItemKind.Comment -> V.pushBack (V.take acc (V.len acc - 1)) (k, t ++ it.source)
+      | _ -> if it.kind == ItemKind.Comment then acc else V.pushBack acc (key, it.source))
+    []
+    (M.unwrapOr [] (I.itemsIn text))
+
+-- The names a text declares, as the parser reads it; none, if it does not
+-- parse.
+@pub fun declaredBy (text : String) : [String] = I.definedIn (M.unwrapOr [] (I.itemsIn text))

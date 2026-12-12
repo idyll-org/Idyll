@@ -26,6 +26,7 @@
 
 use Idyll.Session (checkup, problemsOf, GoalFacts, Proof, Checkup)
 use Idyll.Prove as Prove
+use Idyll.Items as Items
 use Strata.Core (Core)
 use Idyll.Surface (SurfaceProgram)
 use Idyll.Rename (PackageNames)
@@ -213,6 +214,31 @@ fun placed (p : Proof) (up : Checkup) (focus : String) (text : String) (prelude 
     let rest = V.filter (\g -> g != focus and V.elem g now) p.goals in
     let goals = V.append made rest in
     Ok (Proof { source, goals, said = M.unwrapOr "" (M.map (\g -> saidOf after g) (V.head goals)), before = V.append [(p.source, p.goals, p.said)] p.before })
+
+-- The proof `p`, begun in a session that has since become `session`: what
+-- has been built put in the place of the definition the goal was in, with
+-- everything else as it is now. Or why it cannot be: the definition is gone.
+@pub fun rebased (p : Proof) (session : String) : Result String Proof =
+  let (begun, named) = match V.last p.before with | Just (source, goals, _) -> (source, goals) | None -> (p.source, p.goals) in
+  if begun == session then Ok p
+  else
+    let goal = "?" ++ V.getOr "" named 0 in
+    let pieces = \text -> M.unwrapOr [] (Items.itemsIn text) in
+    let old = pieces begun in
+    let now = pieces session in
+    let gone = "the definition ${goal} was in is not among what is declared any more (:abandon drops the proof)" in
+    match V.find (\i -> V.elem goal (wordsAt old i)) (V.range 0 (V.len old)) with
+    | None -> Err gone
+    | Just i ->
+        (match V.find (\j -> sourceAt now j == sourceAt old i) (V.range 0 (V.len now)) with
+         | None -> Err gone
+         | Just j ->
+             let moved = \source -> S.join "" (V.concat [V.map (sourceAt now) (V.range 0 j), [sourceAt (pieces source) i], V.map (sourceAt now) (V.range (j + 1) (V.len now))]) in
+             Ok (Proof { source = moved p.source, goals = p.goals, said = p.said, before = V.map (\b -> match b with | (source, goals, said) -> (moved source, goals, said)) p.before }))
+
+fun sourceAt (items : [Items.Item]) (i : Int) : String = match V.get items i with | Just (it : Items.Item) -> it.source | None -> ""
+
+fun wordsAt (items : [Items.Item]) (i : Int) : [String] = Items.wordsOf (sourceAt items i)
 
 -- The goal worked on, with its type and what is in scope, and how many
 -- others are left.
