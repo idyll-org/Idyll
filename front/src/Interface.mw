@@ -104,6 +104,9 @@ use Idyll.Fixity (Declared)
   hints : [Int],
   traits : [Int],
   instanceFields : [Fields],
+  -- its definitions whose word is taken that they end: `@terminating`s and
+  -- instances (`Trust`)
+  terminating : [Int],
   -- which fields of each constructor a type may read off a known
   -- instance (`Checker::opened`)
   opens : [OpensEntry],

@@ -58,6 +58,9 @@ database! {
     -- which step of the tour a prompt is showing, -1 for none, and how many
     -- of its examples `:try` has offered (`Prompt`'s `:tour`)
     | input tour (unit : Int) : (Int, Int)
+    -- where a prompt is in the course on dependent types, and which of its
+    -- lessons are done (`Prompt`'s `:learn`)
+    | input learning (unit : Int) : Learning
     -- the last entry, and the declarations it was entered after (`:ir`)
     | input last (unit : Int) : (String, String)
     -- the package a file is a module of, if it is one (`Server`'s `opened`)
@@ -122,6 +125,34 @@ database! {
   before : [(String, [String], String)]
 }
 
+-- Where a prompt is in the course (`Course`, `Prompt`'s `:learn`): the
+-- lesson open (-1 for none); how many of its hints have been given; how
+-- many times `:try` has offered something; whether its solution has been
+-- shown; the lessons done, by id; the file they are kept in between
+-- sessions ("" for none), read once a session (`read`); what the course
+-- has declared, by name, which a learner's entry never replaces; the
+-- lesson open last (-1 for none), which `:learn` takes up again;
+-- whether the course's contents were the last thing `:learn` showed, so
+-- that `:next` opens a lesson rather than the tour; the learner's last
+-- answer in the lesson open, right or not, which `:edit` puts back on the
+-- prompt; and whether `:edit` has just put something there, whose entry then
+-- replaces what is declared already, a lesson open or not.
+@derive(PartialEq)
+@pub record Learning = {
+  at : Int,
+  hints : Int,
+  tried : Int,
+  shown : Bool,
+  done : [String],
+  file : String,
+  read : Bool,
+  given : [String],
+  last : Int,
+  listed : Bool,
+  attempt : String,
+  editing : Bool
+}
+
 -- What renaming found wrong, at the name it was resolving: its headline,
 -- and the label on a line after it, if it has one.
 
@@ -164,6 +195,23 @@ fun prepared (text : String) (prelude : Result [Diagnostic] SurfaceProgram) (std
            if not (V.isEmpty problems) then "(error)"
            else if V.isEmpty deps then Lo.cutText (sccModule m) "Main"
            else Lo.cutTextLinked (sccModule m) own "Main" False (V.map (\d -> match d with | (_, _, cp) -> cp) deps))
+  | _ -> "(error)"
+
+-- The same, for a prompt to run: without the definitions with a goal left in
+-- them that it does not use (`Lower.cutTextToRun`).
+@pub fun cutToRun (text : String) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : String ! e =
+  match (Surface.parsed text, prelude) with
+  | (Ok prog, Ok pre) ->
+      let deps =
+        if not (S.contains "Std" text) then []
+        else (match std () with | Ok (names, c) -> [("Std", names, c)] | Err _ -> [])
+      in
+      let first = V.foldl (\acc d -> match d with | (_, _, (c : Compiled)) -> if c.high > acc then c.high else acc) 0 deps in
+      let vis = Rename.mentionsVisibility (Rename.programOf prog) in
+      (match Rename.renamePackageWith "Main" [([], prog)] pre (V.map (\d -> match d with | (n, ns, _) -> (n, ns)) deps) [] first True vis with
+       | (m, own, problems) ->
+           if not (V.isEmpty problems) then "(error)"
+           else Lo.cutTextToRun (sccModule m) own "Main" (V.map (\d -> match d with | (_, _, cp) -> cp) deps))
   | _ -> "(error)"
 
 -- What is wrong with a program: what its syntax says, or what renaming it
