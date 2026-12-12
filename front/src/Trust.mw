@@ -1,0 +1,212 @@
+-- What a definition rests on, read off the terms the checker made: every
+-- definition it reaches, through the instances the checker found for it,
+-- and through Std's own code, compiled. Of those, what a proof may not rest
+-- on, since the checker takes someone's word for it:
+--
+-- - a goal, `?name`, not filled in yet;
+-- - a native, whose type is a declaration (`Reached.natives`);
+-- - a definition that refers to itself and that nothing showed to end
+--   (`Reached.vouched`): `@terminating` says so, and so does being an
+--   instance, whose uses of itself the termination check does not see
+--   (`Surface`'s `Item.Instance`).
+--
+-- The course (`Prompt`'s `:learn`) asks this of an exercise. Nothing here
+-- reads source: a name in a comment, or the same name somewhere else, is
+-- not a use of it.
+
+use Idyll.Check (Checked)
+use Idyll.Rename
+use Idyll.Interface (Compiled, TopLet, RecDef, owns)
+use Idyll.Link (zonk)
+use Strata.Core (Core, CaseAlt, OpClause, Note)
+use Strata.Core as C
+use Strata.Ctx (Binder, Entry)
+use Strata.Tc (Meta)
+use Strata.Eval (quote)
+use Lingua.Lang (metaStart, metaEnd)
+use Std.St (getRef)
+use Std.Collections.HashMap as Hm
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.Vector as V
+use Std.Maybe as M
+
+-- What a definition reaches: the goals left in it; the natives, each its
+-- unique, its name, and how many erased arguments (types) it takes first;
+-- and the definitions that refer to themselves on someone's word, each its
+-- unique, its name, and whether it is a trait's instance.
+@pub record Reached = {
+  goals : [String],
+  natives : [(Int, String, Int)],
+  vouched : [(Int, String, Bool)],
+  -- those that are the program's own, not the prelude's or a package's
+  own : [Int]
+}
+
+-- A definition's code, closed: the top-level definitions it mentions are
+-- constants, by their uniques. With its name, and the level from which a
+-- variable is no top-level definition but a local one, which a definition
+-- inside it is read with.
+record Code = {
+  name : String,
+  term : Core,
+  inner : Int
+}
+
+-- What `root`, a definition of the checked program `c`, reaches: in the
+-- program, in the prelude, and in the packages it was checked against.
+-- `first` is the program's own first unique.
+@pub fun reachedBy (c : Checked s) (first : Int) (deps : [Compiled]) (root : Int) : Reached ! { St s | e } =
+  let tc = c.tc in
+  let metas = getRef tc.metas in
+  let solutions = V.map (\m -> match m with | Meta.Solved v _ -> Just (quote tc 0 v) | _ -> None) metas in
+  let recs = getRef tc.recDefs in
+  let recNames = getRef tc.recNames in
+  let localRecs = getRef tc.localRecs in
+  let natives = getRef tc.nativeInfo in
+  let vouchedFor = V.append (getRef tc.terminating) (V.concatMap (\(p : Compiled) -> p.terminating) deps) in
+  -- the program's and the prelude's top-level `let`s, with their uniques
+  let lets = V.zip c.toplevel (V.concatMap (\w -> match w with | Just l -> [l] | None -> []) c.lets) in
+  let here = \level -> match V.get c.top.binders level with | Just (Binder.Binder _ _ _ u _) -> u | _ -> None in
+  let mine =
+    \u within ->
+      match V.find (\l -> fst l == u) lets with
+      | Just (_, (name, rhs)) ->
+          let level = match Hm.lookup u c.top.names with | Just (Entry.Local l) -> l | _ -> 0 in
+          Just (Code { name, term = closed here level level (C.zonked rhs solutions), inner = level })
+      | None ->
+          (match V.find (\d -> match d with | (x, _, _) -> x == u) recs with
+           | Just (_, level, core) ->
+               let inner = if V.elem u localRecs then within else level in
+               Just (Code { name = Hm.getOr "" u recNames, term = closed here level inner (C.zonked core solutions), inner })
+           | None -> None)
+  in
+  let code =
+    \u within ->
+      match V.find (\(p : Compiled) -> owns p u) deps with
+      | Just p -> codeIn here p u within
+      | None -> mine u within
+  in
+  let found = walk code natives [(root, 0)] Hm.empty in
+  -- (a goal in a type is one to fill, too: the types of the program's own
+  -- definitions that are reached are gone through for goals, though a proof
+  -- rests on nothing for being about it)
+  let declared = getRef tc.declared in
+  let typesOf = \u -> V.concatMap (\d -> match d with | (x, _, ty) -> if x == u then fst (mentioned (C.zonked ty solutions) ([], [])) else []) declared in
+  let typed = V.concatMap (\kv -> if fst kv >= first then V.map (\u -> (u, 0)) (typesOf (fst kv)) else []) (Hm.toVec found) in
+  let withTypes = if V.isEmpty (getRef tc.goals) then found else walk code natives typed found in
+  let names = Hm.toVec found in
+  -- (an instance's type is its trait, applied: after what it takes itself)
+  let traits = V.append (getRef tc.traits) (V.concatMap (\(p : Compiled) -> p.traits) deps) in
+  let rec headOf t = (match t with | Core.Pi _ _ _ _ _ cod -> headOf cod | Core.App f _ -> headOf f | Core.Opaque u _ -> u | _ -> 0 - 1) in
+  let instance = \u -> match V.find (\d -> match d with | (x, _, _) -> x == u) declared with | Just (_, _, ty) -> V.elem (headOf ty) traits | None -> False in
+  Reached {
+    goals = distinct (V.concatMap (\n -> match snd n with | (_, _, gs) -> gs) (Hm.toVec withTypes)),
+    natives = V.concatMap (\n -> M.unwrapOr [] (M.map (\i -> match i with | (name, erased) -> [(fst n, name, erased)]) (Hm.lookup (fst n) natives))) names,
+    vouched =
+      V.concatMap
+        (\n -> match n with
+          | (u, (name, edges, _)) -> if V.elem u vouchedFor and V.elem u (after found edges []) then [(u, name, instance u)] else [])
+        names,
+    own = V.filter (\u -> u >= first) (V.map fst names)
+  }
+
+-- A compiled package's definition. Its code's variables are the prelude's
+-- definitions, which every package has the same (`here`), then its own.
+fun codeIn (here : Int -> Maybe Int) (p : Compiled) (u : Int) (within : Int) : Maybe Code =
+  let at = \level -> if level < p.base then here level else M.map (\l -> match l with | TopLet.TopLet x _ _ -> x) (V.get p.lets (level - p.base)) in
+  match V.find (\k -> match V.get p.lets k with | Just (TopLet.TopLet x _ _) -> x == u | None -> False) (V.range 0 (V.len p.lets)) with
+  | Just k ->
+      M.map (\l -> match l with | TopLet.TopLet _ name rhs -> Code { name, term = closed at (p.base + k) (p.base + k) (zonk p rhs), inner = p.base + k }) (V.get p.lets k)
+  | None ->
+      M.map
+        (\d -> match d with
+          | RecDef.RecDef _ name level core local ->
+              let inner = if local then within else level in
+              Code { name, term = closed at level inner (zonk p core), inner })
+        (V.find (\d -> match d with | RecDef.RecDef x _ _ _ _ -> x == u) p.recDefs)
+
+-- A term written under `level` binders, each variable for a top-level
+-- definition (one below `inner`) the constant it is.
+fun closed (at : Int -> Maybe Int) (level : Int) (inner : Int) (c : Core) : Core =
+  C.transform c 0 (\x d ->
+    match x with
+    | Core.Var i name ->
+        let l = level - 1 - (i - d) in
+        if i < d or l < 0 or l >= inner then None else M.map (\u -> Core.Opaque u name) (at l)
+    | _ -> None)
+
+-- Every definition reached from `waiting`, each its name, the constants it
+-- mentions, and its goals.
+fun walk (code : Int -> Int -> Maybe Code) (natives : HashMap Int (String, Int)) (waiting : [(Int, Int)]) (done : HashMap Int (String, [Int], [String])) : HashMap Int (String, [Int], [String]) =
+  match V.head waiting with
+  | None -> done
+  | Just (u, within) ->
+      let rest = V.drop waiting 1 in
+      if M.isSome (Hm.lookup u done) then walk code natives rest done
+      else if M.isSome (Hm.lookup u natives) then walk code natives rest (Hm.insert u ("", [], []) done)
+      else
+        match code u within with
+        -- (a constructor, a type, an operation: nothing that is run)
+        | None -> walk code natives rest (Hm.insert u ("", [], []) done)
+        | Just (k : Code) ->
+            let (us, gs) = mentioned k.term ([], []) in
+            let more = V.concatMap (\x -> if M.isSome (Hm.lookup x done) then [] else [(x, k.inner)]) us in
+            walk code natives (V.append rest more) (Hm.insert u (k.name, us, gs) done)
+
+-- What is reached from `from`, given what each definition mentions.
+fun after (found : HashMap Int (String, [Int], [String])) (from : [Int]) (seen : [Int]) : [Int] =
+  V.foldl
+    (\acc u ->
+      if V.elem u acc then acc
+      else after found (match Hm.lookup u found with | Just (_, edges, _) -> edges | None -> []) (V.pushBack acc u))
+    seen
+    from
+
+-- The constants and the goals in a term, each once.
+fun mentioned (c : Core) (sofar : ([Int], [String])) : ([Int], [String]) =
+  let both = \a b -> mentioned b (mentioned a sofar) in
+  let all = \cs -> V.foldl (\acc x -> mentioned x acc) sofar cs in
+  match c with
+  | Core.Opaque u _ -> (match sofar with | (us, gs) -> if V.elem u us then sofar else (V.pushBack us u, gs))
+  | Core.Runtime n a ->
+      (match n with
+       | Note.Goal name -> (match sofar with | (us, gs) -> (us, if V.elem name gs then gs else V.pushBack gs name))
+       | Note.Binds _ (Just t) -> both t a
+       | Note.Has t -> both t a
+       | _ -> mentioned a sofar)
+  | Core.Pi _ _ gr inType dom cod -> all [gr, inType, dom, cod]
+  | Core.Lam _ b -> mentioned b sofar
+  | Core.App a b -> both a b
+  | Core.BoxTy a b -> both a b
+  | Core.BoxIntro a -> mentioned a sofar
+  | Core.Unbox a -> mentioned a sofar
+  | Core.Let _ a b -> both a b
+  | Core.GradeAdd a b -> both a b
+  | Core.GradeMul a b -> both a b
+  | Core.GradeRange a b -> both a b
+  | Core.Case s alts -> all (V.append [s] (V.map (\x -> match x with | CaseAlt.CaseAlt _ _ _ body -> body) alts))
+  | Core.Comp a b -> both a b
+  | Core.Row ls ts -> all (V.append ls ts)
+  | Core.Handle b r ops -> all (V.append [b, r] (V.map (\o -> match o with | OpClause.OpClause _ _ _ body -> body) ops))
+  | Core.Code a -> mentioned a sofar
+  | Core.Quote a -> mentioned a sofar
+  | Core.Splice a -> mentioned a sofar
+  | _ -> sofar
+
+-- The names in `spans` of the program's text that are spelled as one of
+-- `variables` and yet stand for a top-level definition of its own: a
+-- signature that says `Vec n a`, meaning any `n`, in a program that declares
+-- an `n`, is about that one.
+@pub fun capturedIn (m : Renamed) (spans : [(Int, Int)]) (variables : [String]) : [String] =
+  let h = hirArena m.hir in
+  let binds = \g -> match (h, g) with | HirGroupNonRec b -> [b] | HirGroupRec bs -> bs in
+  let top = V.concatMap (\g -> V.map (\b -> V.getOr (0 - 1) (hirIdentUniques h (hirBindName h b)) 0) (binds g)) (hirModuleGroups h (hirRoot m.hir)) in
+  distinct
+    (V.concatMap
+      (\o -> match o with
+        | (us, text, place) ->
+            let inside = V.any (\s -> metaStart place >= fst s and metaEnd place <= snd s) spans in
+            if inside and V.elem text variables and V.any (\u -> u >= m.first and V.elem u top) us then [text] else [])
+      (programNamed m))
+
+fun distinct (xs : [String]) : [String] = V.foldl (\acc x -> if V.elem x acc then acc else V.pushBack acc x) [] xs

@@ -27,7 +27,7 @@ does, how it is checked, and why it is built the way it is.
 | Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers (212) |
 | The formatter | `Syntax.mw` (a `format!`), `Format.mw` | done: `Idyll fmt`; every program comes out as the same program, and formatting it again changes nothing |
 | The language server | `Session.mw` (a `database!`), `Server.mw` (an `lsp!`) | begun: `Idyll lsp` publishes what is wrong with each open file where it is, says a term's type on hover, goes to definitions across files, colours a file and sets it out; one check an edit answers its requests, and Std is kept between runs |
-| The REPL | `Prompt.mw` (a `repl!`), over the same session | begun: `Idyll repl` keeps the declarations entered, runs expressions on Glade (the CEK machine where Meadow cannot be run), and says each answer and type as the Rust REPL does; it finds by type, searches for proofs, and fills goals in tactic mode |
+| The REPL | `Prompt.mw` (a `repl!`), over the same session; `Course.mw` | begun: `Idyll repl` keeps the declarations entered, runs expressions on Glade (the CEK machine where Meadow cannot be run), and says each answer and type as the Rust REPL does; it finds by type, searches for proofs, fills goals in tactic mode, and teaches dependent types (`:learn`) |
 | Tools for agents | `Agent.mw` (an `mcp!`), `Harness.mw`, over the same session | done: `Idyll agent` serves checking, goals, types, search, proof search and tactics over the Model Context Protocol |
 
 "Every program" means 1082 programs: the test corpora in
@@ -43,7 +43,7 @@ Idyll's command line, installed as `idyll`, on a package (a directory with
 an `Idyll.toml` and a `src/`):
 
 ```sh
-idyll                 # no command: the REPL, with `:tour`
+idyll                 # no command: the REPL, with `:tour` and `:learn`
 idyll new Hello       # a package in a new directory (`idyll init` here)
 cd Hello
 idyll run             # build it, and run it on Glade
@@ -89,6 +89,7 @@ than by checking the sources again.)
 Every example is replayed in both REPLs: front/'s by `idyll replay`, which
 the comparison test `front_takes_the_tour` runs (natively, since
 `meadow test` runs on Glade, where the replay takes many minutes).
+`idyll replay` then takes the course (`:learn`, front/'s own, below).
 
 **Entries.** An entry of one line is entered as it parses, unless it is a
 signature, has a bracket open, or ends in `where`, `=`, `->` or the like;
@@ -1438,10 +1439,145 @@ step the checker does not take is not taken. One check before a step and
 one after give all a step needs (`Session.checkup`: what is wrong, the
 goals in order and how each is said, and the facts of the goal worked on).
 
+`:learn` is a course on dependent types (`Course.mw`), twenty lessons in
+four parts: types as values, indexed families, proofs, and further (empty
+types, dependent pairs, decidable equality, erased proofs, a well-typed
+little language). The tour shows what is there. The course has the learner
+work things out, so each lesson explains one thing and asks one thing:
+- **define**: write a declaration. It is checked in the session, by the
+  checker itself: a hidden `check' : T` with `check' = Main.name` must
+  check, so the type is compared as the checker compares types, its grades
+  inferred, and everything the learner declared is there for it (operators
+  with their fixities, traits, what a `use M.*` brings). Then comes what
+  the definition rests on (below), and then each test, an expression, must
+  say what the lesson wants, as the prompt says it (`ran`). What the lesson
+  uses must be there as the course declares it: with a `plus` of the
+  learner's own, the lesson has nothing to check. `T`, and everything a
+  lesson declares, binds each variable it uses: a variable a signature
+  leaves unbound is bound for you only where the program declares nothing
+  of that name, and a learner may well have an `n`. Where the learner's own
+  signature means that `n`, the verdict says so (`Trust.capturedIn`);
+- **fix**: the same, from a definition the checker refuses;
+- **predict**: say what the checker will do, with `:answer`. A word counts
+  whatever is around it ("2 equations", "yes!"), if no other answer is there
+  too (`Course.answersWith`), and a type without its quotes or a full stop
+  (`Course.answeredType`). A type is compared by the checker, after
+  what the lesson uses alone: the answer and the type wanted are each
+  accepted where the other is wanted, so universes must agree as well as
+  what computes. An answer with brackets that do not pair, a `=`, `?`,
+  `_`, `;`, a comment or a line break is no type.
+
+What a definition rests on is read off the terms the checker made, never
+off the source (`Trust.mw`, `reachedBy`): from the hidden check's, whose
+body is the exercise's definition and no other of that name, through
+every definition they mention, the instances the checker found for them,
+the prelude, and Std's own compiled code (`Interface.Compiled`). A name in a
+comment, or the same name somewhere else, is no use of it. Of what is
+reached:
+- a goal, `?name`, is still to be filled, in a definition or in the type of
+  one. One the exercise does not reach is no matter;
+- a definition that uses itself and that nothing shows to end is turned
+  down: one marked `@terminating`, however it is written, and, in a proof,
+  an instance that uses itself. The termination check takes an instance to
+  end (`Surface`'s `Item.Instance`), so `instance Magic Void where magic n =
+  magic n` checks, and gives a `Void`. `Compiled.terminating` says which of
+  Std's are taken on trust;
+- a native that takes a type is turned down in a proof (an exercise no test
+  runs, or whose type has an `Eq`, a `Dec` or a `Void`), however it is come
+  by (`Std.Collections.MArray`'s `read` is made of some). Its type is a
+  declaration, and one that can fail is a value of any type at all. One that
+  takes no type gives an `Int` or the like, which proves nothing false.
+
+The session's `learning` input says where the course is: the lesson open
+and the one open last; the hints given (`:hint`, one at a time, each telling
+more); what `:try` has offered (the example, then the exercise's start, and
+the solution once `:solution` has shown it); what the course has declared;
+and the lessons done. Those are kept in `~/.idyll/learn` (`$IDYLL_HOME`,
+`Driver.idyllHome`, which takes a variable set to nothing as not set), one
+id a line, read once a session from its first 16 KB. The file is read again
+before it is written, so that two sessions keep each other's lessons, and
+ids this course has not got stay. A file that cannot be read, or is longer
+than that, is never written over; when a lesson done could not be kept, the
+verdict says so.
+
+A lesson declares what it uses (`Course.givens`: `Nat`, `Vec`, `plus`, `Eq`
+and the rest, each with what it needs) after the session's declarations,
+unless the session has them already. What the session has by one of those
+names must be the course's own text, set out as it may be, or the lesson
+says so, declares nothing, and suggests `:reset`. So any lesson can be taken
+first. No given is named as an exercise is, so what one lesson declares is
+never another's answer. `:reset` with a lesson open declares them again.
+
+What a session declares is read by the parser (`Items.mw`): its top-level
+items, each with what it defines (an instance, its head; a fixity, its
+operators) and its own piece of the source, the
+pieces together the whole. So `y <+> z = e` defines `<+>`, `foo (let x = 3 in
+x)` defines nothing, and a trait's methods are its trait's. While a lesson
+is open, an entry that defines a name defined already replaces it
+(`Items.replacedBy`), with the attributes and comment above it, so that a
+wrong attempt can be put right; equations alone keep the signature there
+is. The old one comes back if the new one is refused. What the course
+declared is never replaced: entered again just so, or as the lesson shows it,
+it is passed over, and something else by its name is not taken. An
+expression at the end of an entry is run once the rest is declared, and code
+copied from a lesson's page, set in as it is there, is moved to the left
+first (`Items.setOut`). An entry that defines the
+exercise's name is checked as `:check` checks it, and so is a proof kept by
+`:qed` that changed it.
+
+Tactic mode works on the session as it is when the proof began. Each `:by`,
+and `:qed`, first puts what has been built in the session as it is now
+(`Tactic.rebased`): in the place of the definition the goal was in, with
+whatever has been entered since. If that definition is gone, it says so.
+
+An answer can be gone over before it is entered and after. While a lesson
+is open, an entry of one line that declares something is unfinished
+(`Prompt.errorsIn`, `startsAnswer`), so a definition takes lines until an
+empty one, and the line editor's Up and Down go between them. What was
+answered last, the exercise and no helper, is kept in `Learning.attempt`, and
+`:edit` puts it back on the prompt; after `:qed`, that is the definition with
+the proof in it. `:edit NAME` does the same with a declaration of the
+learner's, all of it, wherever its pieces were entered. With no answer, or no
+lesson open, `:edit` puts back the last entry. What is entered after an
+`:edit` replaces what it declares, a lesson open or not. A command typed as
+the last line of a definition still open enters the definition, and then is
+run (`Prompt.commandAtEnd`).
+
+A lesson is set out in parts: its words under a rule, what is asked in a box
+(`Paint.boxed`), and what is said of an answer with a bar down its side
+(`Paint.barred`), green for right and yellow for not yet. On a terminal the
+course and the tour are coloured (`Paint.mw`): what is in backticks or set in
+by four spaces is code, coloured as the prompt colours what is typed, by the
+same parse and theme (`Lingua.Repl`'s `soft`). A token's spelling does not
+say whether a name is a type, a constructor or a function, so `Paint.Names`
+has the ones the lessons and the steps declare, and those are coloured too.
+Only colours are added, never a word changed, which a test holds for every
+lesson and step. `:theme` changes what is typed, and not yet these: Lingua
+keeps the theme to itself.
+
+`:next` and `:back` move through the course while a lesson is open, and
+through the tour otherwise; after `:learn` has listed the lessons, `:next`
+opens the first not done. Opening either the tour or the course leaves the
+other, and `:learn` takes up the lesson open last. `Idyll replay` takes
+every lesson after the tour (`replayedCourse`): each example and what `:try`
+offers is tried and must go through, each model solution passes its check,
+and each lesson's plausible wrong answer does not. After them come sessions
+that have gone wrong, or could: `cheats`, each turned down for what is wrong
+with it; `rightAnswers`, put in other ways or in a session with other things
+in it; `entriesInCourse`; and `withStd`. The unit tests run all but the last.
+
+A type function's signature (`Pick : Bool -> Type`, a capitalised name
+whose type ends in a universe) waits for its equations, as a function's
+does, while `True : Bool` is still an expression; a `=` that is part of an
+operator (`d == 0`) does not stop a line being a signature.
+
 The prompt runs an expression on Glade, as a program runs: the program,
 the declarations so far and the entry, is lowered to Cut (`Session.cutIn`,
 linked with Std where it names it) and handed to `meadow cut`, and what it
-prints is split from its answer. Where Meadow cannot be run, or
+prints is split from its answer. A definition the entry does not use is left
+out, one with a goal in it too (`Lower.cutTextToRun`): a top-level value that
+is a goal would stop the program before it began. The same thing said many
+times by the parser is said once (`drawnAs`). Where Meadow cannot be run, or
 `IDYLL_REPL_CEK` is set, the CEK machine runs it instead.
 
 `Idyll agent` (`Agent.mw`, an `mcp!`) serves the same things to agents,

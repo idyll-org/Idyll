@@ -63,7 +63,7 @@ use Std.Fs (writeString)
 use Idyll.Format as Fmt
 use Idyll.Session as Session
 use Idyll.Server (serveServer)
-use Idyll.Prompt (runPrompt, replayedTour)
+use Idyll.Prompt (runPrompt, replayedTour, replayedCourse)
 use Idyll.Agent (serveAgent)
 use Lingua.Green (dump)
 use Lingua.Diagnostic (renderAll, Diagnostic)
@@ -151,7 +151,7 @@ cli! {
         files : [String] "the files"
         check : Flag "Change nothing: say which files are not set out, and fail if any is not"
       }
-    | replay "The REPL tour's examples, entered in turn: those that do not do as the tour says" {}
+    | replay "The REPL tour's examples and the course's lessons, entered in turn: those that do not do as they say" {}
     | tokens "Each file's tokens, laid out" { files : [String] "the files" }
     | tree "Each file's lossless tree" { files : [String] "the files" }
     | parse "Each file's syntax tree, as S-expressions" { files : [String] "the files" }
@@ -186,14 +186,11 @@ fun main () =
   | (every, Tool.Lsp _) -> serveServer ()
   | (every, Tool.Repl) -> runPrompt ()
   | (_, Tool.Replay) ->
-      (match replayedTour () with
-       | [] -> writeOutput "every example does what the tour says
-"
-       | wrong ->
-           let w = writeOutput (S.join "
-" wrong ++ "
-") in
-           exit 1)
+      let tour = replayedTour () in
+      let course = replayedCourse () in
+      let a = if V.isEmpty tour then writeOutput "every example does what the tour says\n" else writeOutput (S.join "\n" tour ++ "\n") in
+      let b = if V.isEmpty course then writeOutput "every lesson of the course checks as it says\n" else writeOutput (S.join "\n" course ++ "\n") in
+      if V.isEmpty tour and V.isEmpty course then () else exit 1
   | (every, Tool.Agent) -> serveAgent ()
   | (every, Tool.Fmt r) -> if V.foldl (\ok f -> fmtFile r.check f and ok) True r.files then () else exit 1
   | (every, Tool.Tokens r) -> V.foldl (\u f -> each f dumpTokens) () r.files

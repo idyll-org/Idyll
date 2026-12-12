@@ -344,6 +344,24 @@ fun writeProgram (l : L s) (entry : Maybe Sym) (answer : Bool) (datas : [CutDecl
       | Ok text -> text
       | Err whys -> "(not lowered: " ++ S.join "; " whys ++ ")")
 
+-- The same, for a prompt to run an entry: a definition with a goal in it that
+-- the entry does not use is left out, as any other it does not use is. (What
+-- a goal does is not known, so it is otherwise kept, and a program with one
+-- that is a value stops before it begins.)
+@pub fun cutTextToRun (m : Renamed) (names : PackageNames) (package : String) (deps : [Compiled]) : String =
+  runSt (\() ->
+    let checked = checkedWith m False deps in
+    if not (V.isEmpty (getRef checked.tc.unsupported)) then "(unsupported)"
+    -- (a goal is kept among them, though it is a warning)
+    else if V.any (\kind -> kind != "Goal") (getRef checked.tc.errors) then "(error)"
+    else
+      let lets = V.zip checked.toplevel (V.concatMap (\l -> match l with | Just (_, rhs) -> [rhs] | None -> []) checked.lets) in
+      let hasGoal = \rhs -> IC.anyNode rhs (\x -> match x with | Core.Runtime (IC.Note.Goal _) _ -> True | _ -> False) in
+      let c = { checked | pure = V.append checked.pure (V.map fst (V.filter (\l -> hasGoal (snd l)) lets)) } in
+      match lowerIn (if V.isEmpty deps then c else linked c (compiledOf c m names) (toLink (compiledOf c m names) deps)) package with
+      | Ok text -> text
+      | Err whys -> "(not lowered: " ++ S.join "; " whys ++ ")")
+
 -- The same, as an editor shows a file of the package beside its source:
 -- linked with what it depends on, which its calls need, though it gives
 -- nothing to a package after it (so what it gives is no matter).

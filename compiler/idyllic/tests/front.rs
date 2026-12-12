@@ -1166,7 +1166,8 @@ fn front_makes_and_tests_a_package() {
 
 /// The tour in front/'s REPL: every example entered in turn does what the
 /// tour says (`Prompt.replayedTour`), as the Rust REPL's tests hold the same
-/// tour to.
+/// tour to. Then its course (`:learn`, `Prompt.replayedCourse`): every
+/// lesson's model solution passes its check, and its wrong answer does not.
 #[test]
 fn front_takes_the_tour() {
     let Ok(exe) = front() else {
@@ -1175,6 +1176,7 @@ fn front_takes_the_tour() {
     };
     let (said, ok) = front_tool(&exe, &repo(), &["replay"]);
     assert!(ok && said.contains("every example does what the tour says"), "{said}");
+    assert!(said.contains("every lesson of the course checks as it says"), "{said}");
 }
 
 /// Every example package run by front/'s own `idyll run` (on Silo where its

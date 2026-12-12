@@ -371,13 +371,17 @@ fun profileOf (root : String) (dir : String) (manifest : String) (profile : Stri
 -- (or `$IDYLL_HOME/std/<hash>`), the hash of the Std this program holds, so
 -- that every package of every build shares it, and a dependency's path is
 -- one that holds from any unit's directory.
-fun stdDir () : String ! { Process | e } =
-  let home =
-    match getEnv "IDYLL_HOME" with
-    | Just h -> h
-    | None -> Path.join (M.unwrapOr (M.unwrapOr "." (getEnv "HOME")) (getEnv "USERPROFILE")) ".idyll"
-  in
-  Path.join (Path.join home "std") (show stdHash)
+fun stdDir () : String ! { Process | e } = Path.join (Path.join (idyllHome ()) "std") (show stdHash)
+
+-- Idyll's home directory: `$IDYLL_HOME`, else `~/.idyll`. Std is written out
+-- there, git dependencies are fetched there, and the prompt keeps the
+-- lessons of `:learn` done there. A variable set to nothing is as one not
+-- set.
+@pub fun idyllHome () : String ! { Process | e } =
+  let set = \name -> M.andThen (\v -> if S.isEmpty v then None else Just v) (getEnv name) in
+  match set "IDYLL_HOME" with
+  | Just h -> h
+  | None -> Path.join (M.unwrapOr (M.unwrapOr "." (set "HOME")) (set "USERPROFILE")) ".idyll"
 
 -- Whether `dir` is where this compiler writes Std out (`stdDir`): a file
 -- under it is Std's own, as this compiler holds it and has compiled it,
@@ -963,6 +967,7 @@ def compilerSources : [String] =
     includeStr "Cek.mw",
     includeStr "Check.mw",
     includeStr "Compiled.mw",
+    includeStr "Course.mw",
     includeStr "CutAst.mw",
     includeStr "Decl.mw",
     includeStr "Driver.mw",
@@ -974,6 +979,7 @@ def compilerSources : [String] =
     includeStr "Handlers.mw",
     includeStr "Harness.mw",
     includeStr "Interface.mw",
+    includeStr "Items.mw",
     includeStr "Layout.mw",
     includeStr "Lex.mw",
     includeStr "Link.mw",
@@ -984,6 +990,7 @@ def compilerSources : [String] =
     includeStr "Messages.mw",
     includeStr "Num.mw",
     includeStr "Overloads.mw",
+    includeStr "Paint.mw",
     includeStr "Parts.mw",
     includeStr "Project.mw",
     includeStr "Prompt.mw",
@@ -999,6 +1006,7 @@ def compilerSources : [String] =
     includeStr "Syntax.mw",
     includeStr "Tactic.mw",
     includeStr "Tour.mw",
+    includeStr "Trust.mw",
     includeStr "Typer.mw",
     includeStr "Workspace.mw",
     includeStr "World.mw"
