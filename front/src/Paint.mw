@@ -1,0 +1,176 @@
+-- How the course (`:learn`) and the tour (`:tour`) are coloured: their words,
+-- and the code in them, which is coloured as the prompt colours what is
+-- typed -- the same parse, the same classes, the same theme -- so that a
+-- lesson's `Cons` and the learner's look alike.
+--
+-- The prompt's colours come from a token's spelling, which does not say
+-- whether a name is a type's, a constructor's or a function's. For the
+-- course's and the tour's code that is known, from their own declarations
+-- (`Names`), so those are coloured too.
+--
+-- Only colours are added: `Prompt.plainOf` of what is said here is the text
+-- that was given.
+
+use Std.Collections.Vector as V
+use Std.String as S
+use Std.Char as Ch
+use Std.Maybe as M
+use Lingua.Repl (painted, themeOr)
+use Lingua.Lsp (classified, classOf)
+use Idyll.Syntax (parseIdyll)
+use Idyll.Course (declarationsOf, declaredBy)
+
+-- `text` in the terminal's colour `code`, if `on`.
+@pub fun paint (on : Bool) (code : String) (text : String) : String =
+  if on and not (S.isEmpty text) then "\u{1b}[${code}m${text}\u{1b}[0m" else text
+
+-- The constructors and the functions a text declares.
+@pub record Names = {
+  constructors : [String],
+  functions : [String]
+}
+
+-- The prelude's constructors, as a lesson or a step may use them.
+def preludeConstructors : [String] = ["True", "False", "Nil", "Just", "Nothing", "Ok", "Err", "Pair"]
+
+-- What `sources`, programs each, declare.
+@pub fun namesIn (sources : [String]) : Names =
+  let decls = V.concatMap (\s -> declarationsOf s) sources in
+  let types = V.filter (\d -> S.contains "data " (snd d)) decls in
+  Names {
+    constructors = V.append preludeConstructors (V.concatMap (\d -> constructorsIn (snd d)) types),
+    functions = V.filter (\n -> S.byteLength n > 1 and startsLower n) (V.map fst decls)
+  }
+
+-- The constructors of a data type's declaration, written with `=` and `|`,
+-- or with `where` and a signature each.
+fun constructorsIn (source : String) : [String] =
+  let lines = V.filter (\l -> not (S.startsWith "use " l) and not (S.startsWith "--" l) and not (S.startsWith "@" l)) (S.split "\n" source) in
+  let first = \text -> V.getOr "" (V.filter (\w -> not (S.isEmpty w)) (S.split " " (S.trim text))) 0 in
+  let names =
+    if S.endsWith "where" (S.trimEnd (V.getOr "" lines 0)) then V.map first (V.drop lines 1)
+    else
+      (let text = S.join " " lines in
+       match S.indexOf "=" text with
+       | None -> []
+       | Just i -> V.map first (S.split "|" (S.drop text (i + 1))))
+  in V.filter startsUpper names
+
+fun startsUpper (s : String) : Bool = Ch.isUpper (V.getOr ' ' (S.chars s) 0)
+
+fun startsLower (s : String) : Bool = Ch.isLower (V.getOr ' ' (S.chars s) 0)
+
+-- Code, coloured: an entry, or part of one, or a command's line (`:t Int`),
+-- its name as the banner shows one.
+@pub fun codeShown (names : Names) (source : String) : String =
+  if V.any isCommandLine (S.split "\n" source) then S.join "\n" (V.map (\l -> lineShown names l) (S.split "\n" source))
+  else
+    let classes = classified (\k -> display k) (fst (parseIdyll source)) in
+    let heads = declaredBy source in
+    painted (themeOr "soft") source (V.map (\c -> named names heads source c) classes)
+
+fun isCommandLine (line : String) : Bool =
+  S.startsWith ":" line and Ch.isLower (V.getOr ' ' (S.chars line) 1)
+
+fun lineShown (names : Names) (line : String) : String =
+  if not (isCommandLine line) then codeShown names line
+  else
+    match S.indexOf " " line with
+    | None -> paint True "1;36" line
+    | Just i -> paint True "1;36" (S.slice line 0 i) ++ codeShown names (S.drop line i)
+
+-- A token's class, a name's made what the name is: a constructor's, a
+-- type's, or a function's (one known, or one `source` declares).
+fun named (names : Names) (heads : [String]) (source : String) (token : (Int, Int, Int)) : (Int, Int, Int) =
+  match token with
+  | (from, to, class) ->
+      if class != classOf "variable" and class != classOf "operator" then token
+      else
+        let text = S.slice source from to in
+        -- (`Nat.Z` is what its last name is)
+        let last = M.unwrapOr text (V.last (S.split "." text)) in
+        if startsUpper text then
+          (from, to, classOf (if startsLower last then "function" else if V.elem last names.constructors then "enumMember" else "type"))
+        else if startsLower text and (V.elem text names.functions or V.elem text heads) then (from, to, classOf "function")
+        else token
+
+-- Words, coloured: code in backticks as code, the backticks dim, and a
+-- command, `:hint`, as the banner shows one.
+@pub fun wordsShown (names : Names) (text : String) : String =
+  let pieces = S.split "`" text in
+  let n = V.len pieces in
+  let tick = paint True "2" "`" in
+  S.join
+    ""
+    (V.map
+      (\i ->
+        let piece = V.getOr "" pieces i in
+        if i % 2 == 0 then commandsShown piece
+        -- (a backtick never closed is only a character)
+        else if i == n - 1 then "`" ++ commandsShown piece
+        else tick ++ codeShown names piece ++ tick)
+      (V.range 0 n))
+
+-- Every `:name` that starts a word.
+fun commandsShown (text : String) : String =
+  let cs = S.chars text in
+  let n = V.len cs in
+  let at = \i -> V.getOr ' ' cs i in
+  let opens = \i -> at i == ':' and Ch.isLower (at (i + 1)) and (i == 0 or V.elem (at (i - 1)) [' ', '(', '\n']) in
+  let rec stop j = if j < n and Ch.isLower (at j) then stop (j + 1) else j in
+  let rec go i acc =
+    if i >= n then S.join "" acc
+    else if opens i then (let k = stop (i + 1) in go k (V.pushBack acc (paint True "1;36" (S.fromChars (V.drop (V.take cs k) i)))))
+    else go (i + 1) (V.pushBack acc (Ch.toString (at i)))
+  in go 0 []
+
+-- A page of a lesson or a step, coloured: its lines set in by four spaces
+-- or more are code, a run of them one piece; the rest are words.
+@pub fun pageShown (names : Names) (text : String) : String =
+  let isCode = \line -> S.startsWith "    " line and not (S.isEmpty (S.trim line)) in
+  let runs =
+    V.foldl
+      (\acc line ->
+        let n = V.len acc in
+        match V.last acc with
+        | Just (code, lines) ->
+            if code == isCode line then V.pushBack (V.take acc (n - 1)) (code, V.pushBack lines line)
+            else V.pushBack acc (isCode line, [line])
+        | None -> [(isCode line, [line])])
+      []
+      (S.split "\n" text)
+  in
+  S.join
+    "\n"
+    (V.map
+      (\r ->
+        match r with
+        | (False, lines) -> wordsShown names (S.join "\n" lines)
+        | (True, lines) ->
+            S.join
+              "\n"
+              (V.map (\l -> "    " ++ l) (S.split "\n" (codeShown names (S.join "\n" (V.map (\l -> S.drop l 4) lines))))))
+      runs)
+
+-- What is asked of the learner, in a box of its own under the explanation:
+-- `lines` of at most 72 columns, under `title`.
+@pub fun boxed (names : Names) (on : Bool) (title : String) (lines : [String]) : [String] =
+  let width = 72 in
+  let edge = paint on "36" in
+  let shown = if on then S.split "\n" (wordsShown names (S.join "\n" lines)) else lines in
+  let row = \i ->
+    (let pad = S.repeat " " (max 0 (width - S.charLength (V.getOr "" lines i))) in
+     "  ${edge "│"} ${V.getOr "" shown i}${pad} ${edge "│"}")
+  in
+  V.concat [
+    ["  ${edge "╭─"} ${paint on "1;36" title} ${edge (S.repeat "─" (width - 1 - S.charLength title) ++ "╮")}"],
+    V.map row (V.range 0 (V.len lines)),
+    ["  ${edge ("╰" ++ S.repeat "─" (width + 2) ++ "╯")}"]
+  ]
+
+-- What is said of an answer, a bar down its side in the colour `code`.
+@pub fun barred (on : Bool) (code : String) (text : String) : String =
+  "\n" ++ S.join "\n" (V.map (\l -> "${paint on code "┃"} ${l}") (S.split "\n" text))
+
+-- A rule across the page, under a lesson's title.
+@pub fun ruled (on : Bool) : String = "  " ++ paint on "2" (S.repeat "─" 76)

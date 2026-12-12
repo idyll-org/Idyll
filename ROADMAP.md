@@ -1023,6 +1023,15 @@ accepted when what it does fits within what resuming was found to.
   (Lingua's `Reply.Pages`, pinned 07cbed8, with Cut e2e4bd1). It runs
   expressions on Glade (2026-10-30), as a program runs, the CEK machine
   where Meadow cannot be run.
+  - [x] `:learn` (2026-12-10), a course on dependent types in twenty
+    lessons (`Course.mw`). The tour shows what is there; the course has the
+    learner work it out, from types as values to a well-typed
+    little language. Each lesson asks one thing: a definition to write or
+    fix, checked by the checker against the type wanted and then by tests,
+    or a question answered with `:answer`, a type compared by the checker.
+    `:hint`, `:solution`, `:check`, `:next` and `:back` go with it; a
+    lesson declares what it uses, and the lessons done are kept in
+    `~/.idyll/learn`. `Idyll replay` takes every lesson.
 - [~] **Searching and proving in the REPL**, for the REPL `front/` gets
   from Lingua's `repl!` (Chris, 2026-10-16). The Rust REPL already has
   the first two, which carry over; the third is new. **The finder is
