@@ -228,6 +228,8 @@ end.
    built](#step-1-as-built).
 2. **Bounds by types**: `index`/`update` with grade-`0` bound proofs,
    discharged by the checker where normal forms decide them. No solver yet.
+   The proof's form is the one the prelude's arrays take already: see
+   [Bounds proofs, as arrays have them](#bounds-proofs-as-arrays-have-them).
 3. **The solver**: verification conditions, SMT-LIB, Z3/cvc5 as a process;
    liveness, disjointness and `modifies`; termination measures on the same
    footing.
@@ -347,6 +349,78 @@ are, so `Buffer.Buffer [p]` can claim any length. That is harmless while
 the model checks every index against the block's own length, and unsound
 once `i < len` is a proof: step 2 must hide the constructor, or check the
 length against the block where a buffer is made.
+
+## Bounds proofs, as arrays have them
+
+Step 2's proofs have a form already, made for the prelude's arrays
+(2026-12-10). A pure read that stopped past the end would be a term of any
+type, and so a proof of anything (`arrayGet #[;] 0 : Void` checked), so
+the pure read now takes a proof and the read that checks says it may
+abort:
+
+```idyll
+data So : Bool -> Type where              -- that a test came out True
+  Oh : So True
+
+holds : (b : [1] Bool) -> Maybe (So b)    -- the proof, where it did
+
+data InBounds (i : Int) (n : Int) : Type where
+  InBounds : (lo : [0] So (intLt (intSub 0 1) i)) -> (hi : [0] So (intLt i n)) -> InBounds i n
+
+@native
+arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a
+
+arrayIndex : {a : Type} -> (xs : [0..1] Array a) -> (i : [] Int) -> Maybe (InBounds i (arrayLen xs))
+arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+```
+
+A proposition is a `So` of a test the program can run, or a data type
+of several; a proof is found by running the test (`holds`), and the
+branch where it came out `True` has it. A native may take such proofs
+after what it takes at run time, at grade `0`; both compilers erase them
+(`Native::proofs`, front/'s `Decl.proofsOf`), so the runtime's primitive
+is given what it always was. A constructor's field at grade `0` is not
+there at run time either, so an `InBounds` holds nothing, and a check
+makes one object, the `Just`. And a function with only a proof still to
+come, `arrayAt xs i` or `\(ok : [0] So b) -> ..`, does nothing until it is
+given it.
+
+How `Std.Low` carries it over:
+
+- **`index` and `update` take `(ok : [0] So (i < len))`.** A `UInt32` is
+  never below `0`, so one `So` is the whole bound. The loop of the
+  worked example gets it from the test it makes anyway:
+
+  ```idyll
+  go b i acc = case holds (i < len) of
+    Just ok -> go b (i + 1) (acc + index b i ok)
+    Nothing -> acc
+  ```
+
+  `Mem`'s operations stay at the model's level, and the model still
+  checks; with the proof, its `OutOfBounds` is never reached, and the C
+  back end has no check to drop.
+- **Normal forms decide too little yet.** A literal index into a buffer
+  of literal length should need no test: `So (uint32Lt 3 5)` is `So True`,
+  and `So.Oh` fits it. On `Int`, whose tests are primitives, it does:
+  `InBounds.InBounds So.Oh So.Oh` is an `InBounds 1 3`, and half of one
+  where half is known. But natives never compute in the checker (neither
+  `arrayLen #[1; 2]` nor `uint32Lt 3 5` reduces), so a proof about an
+  array's length or a `UInt32` always comes from a test. Step 2 should let the sized integers' natives
+  compute on literals in types, in both checkers (the Rust checker's
+  primitives do already, on `Int`; Strata's likewise), and check that
+  `i < len` unfolds through `PartialOrd UInt32` to `uint32Lt i len`
+  there. Then a hint, `@hint oh : So True`, can let auto search supply
+  the proofs that normal forms decide, and the rest come from tests.
+- **The constructor.** A proof about `len` means something only if the
+  buffer is that long, which is the note above: `Buffer.Buffer` must be
+  hidden, or checked where a buffer is made.
+
+`Std.Collections.MArray` is where this did not reach: a mutable array's
+length is not in its type, nor any term a proof could mention, so its
+read checks every index (`tryRead`, `readOr`, and `read`, which aborts),
+and the runtime's read is the module's own. `Buffer a len` has its length
+in its type, and so is the case the proofs fit.
 
 ## Open questions
 

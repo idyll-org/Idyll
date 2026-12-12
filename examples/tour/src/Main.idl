@@ -46,7 +46,7 @@ primesBelow n =
 
 -- Crossing out the multiples of `i`, if no smaller number crossed it out.
 sieveFrom : (n : [] Int) -> (i : [] Int) -> (marks : StArray Bool) -> StArray Bool
-sieveFrom n i marks = case St.get marks i of
+sieveFrom n i marks = case St.getOr False marks i of
   (b, m) -> let [prime] = b in
     if prime then St.forRange 2 (n / i + 1) (\(j : [] Int) (m2 : StArray Bool) -> if i * j < n then St.set m2 (i * j) False else m2) m
     else m

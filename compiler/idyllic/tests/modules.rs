@@ -253,3 +253,28 @@ fn a_package_is_read_from_its_directory() {
     assert!(err.contains("rename it to Helpers"), "{err}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn only_std_is_called_std() {
+    // the checker takes Std's word for what a native is, so a package that
+    // calls itself Std, by its manifest or by its directory's name, is
+    // turned away
+    let top = std::env::temp_dir().join(format!("idyllic-std-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&top);
+    for (dir, manifest) in [("rogue", Some("[package]\nname = \"Std\"\nversion = \"0.1.0\"\n")), ("Std", None)] {
+        let dir = top.join(dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/Lib.idl"), "data Void\n\n@native\narrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void\n").unwrap();
+        if let Some(manifest) = manifest {
+            std::fs::write(dir.join("Idyll.toml"), manifest).unwrap();
+        }
+        let err = pipeline::load_package(&dir).unwrap_err();
+        assert!(err.contains("only the standard library is called `Std`"), "{err}");
+    }
+    // the repository's own is read, and checks
+    let ours = pipeline::load_package(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../lib/Std")).unwrap();
+    assert_eq!(ours.name, "Std");
+    let out = pipeline::check_package_with(&ours, pipeline::Deps::default(), &OPTIONS, false);
+    assert!(out.diagnostics.is_empty(), "{:?}", diags(&out));
+    let _ = std::fs::remove_dir_all(&top);
+}

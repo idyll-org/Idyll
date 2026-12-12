@@ -50,8 +50,8 @@ fun defaultSeq (tc : Checker s) : Maybe (Int, Int) ! { St s | e } = Hm.lookup (g
       let w = T.errorOf tc "NotASequence" [quote tc ctx.lvl expected] [] in
       (Core.Error, U.unknown ())
   | Just ctors ->
-      let (core0, actual0, usage) = buildSeq tc ctx t ctors (Just expected) in
-      let (core, actual) = insert tc ctx core0 actual0 in
+      let (core0, actual0, usage0) = buildSeq tc ctx t ctors (Just expected) in
+      let (core, actual, usage) = insert tc ctx core0 actual0 usage0 in
       if subtype tc ctx.lvl actual expected then (core, usage)
       else
         let w = T.errorOf tc "Mismatch" [quote tc ctx.lvl expected, quote tc ctx.lvl actual] [] in
@@ -70,8 +70,8 @@ fun buildSeq (tc : Checker s) (ctx : Ctx) (t : HirExpr) (ctors : (Int, Int)) (ex
   let (nil, cons) = ctors in
   match (hirOf tc, t) with
   | HirExprSeqCons hd rest ->
-      let (fC0, fTy0, fU) = seqCtor tc ctx cons in
-      let (fC, fTy) = insert tc ctx fC0 fTy0 in
+      let (fC0, fTy0, fU0) = seqCtor tc ctx cons in
+      let (fC, fTy, fU) = insert tc ctx fC0 fTy0 fU0 in
       let w =
         match expected with
         | Just ex -> expectResult tc ctx fTy 2 ex

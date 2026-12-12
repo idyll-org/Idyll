@@ -46,6 +46,11 @@ use Std.Maybe.Maybe.*
 @derive(PartialEq)
 @pub data TRep = I64 | Bool | Unit | Str | Char | Number String | Ptr | Var Int | Field Int Int | Desc | Any | Erased
 
+-- A constructor's field, to be written out: a value of a type; a type,
+-- held as its descriptor, with nothing to write; or one that is erased, and
+-- not there.
+@pub data ShownField = Value Value | Type | Erased
+
 -- What a value of a type looks like written out, as the REPL shows one.
 @pub data Shown
   = Int
@@ -58,8 +63,8 @@ use Std.Maybe.Maybe.*
   | Box Value
   | Array Value
   -- data: the type written out, and each constructor that can make a
-  -- value of it, with its unique, name and fields' types
-  | Data String [(Int, String, [Value])]
+  -- value of it, with its unique, name and fields
+  | Data String [(Int, String, [ShownField])]
   | Nothing
 
 -- Where an elaborated program starts: the builtins, then the primitives.
@@ -234,27 +239,32 @@ fun typeFieldsFrom (tc : Checker s) (params : Int) (lvl : Int) (i : Int) (ty : V
 -- The parameters a term of function type still takes: each one's
 -- representation (a type variable of the function's own is `Any`), whether
 -- it is a type parameter, whether it is erased, and whether it is a record
--- with fields that are types (which a descriptor for each comes with).
-@pub fun functionParams (tc : Checker s) (s : Ctx) (c : Core) : [(TRep, Bool, Bool, Bool)] ! { St s | e } =
+-- with fields that are types (which a descriptor for each comes with). At
+-- most `n` of them; and how what it then gives is represented.
+@pub fun functionParams (tc : Checker s) (s : Ctx) (c : Core) (n : Int) : ([(TRep, Bool, Bool, Bool)], TRep) ! { St s | e } =
   match tyOf tc s c with
-  | None -> []
-  | Just t -> paramsFrom tc s s t []
+  | None -> ([], TRep.Any)
+  | Just t -> paramsFrom tc s s t n []
 
-fun paramsFrom (tc : Checker s) (s : Ctx) (inner : Ctx) (t : Value) (acc : [(TRep, Bool, Bool, Bool)]) : [(TRep, Bool, Bool, Bool)] ! { St s | e } =
+-- A representation, as one outside the function: a variable of the
+-- function's own is not there.
+fun outerRep (s : Ctx) (r : TRep) : TRep =
+  match r with
+  | TRep.Var l -> if l >= s.lvl then TRep.Any else TRep.Var l
+  | TRep.Field l i -> if l >= s.lvl then TRep.Any else TRep.Field l i
+  | other -> other
+
+fun paramsFrom (tc : Checker s) (s : Ctx) (inner : Ctx) (t0 : Value) (n : Int) (acc : [(TRep, Bool, Bool, Bool)]) : ([(TRep, Bool, Bool, Bool)], TRep) ! { St s | e } =
+  let (t, _) = splitComp tc t0 in
   match force tc t with
-  | Value.Pi name _ grade _ dom cod ->
+  | Value.Pi name _ grade _ dom cod if V.len acc < n ->
       let isTy = isUniverse tc dom in
       let erased = match Va.asConstant (toPoly tc (force tc grade)) with | Just g -> G.isZero g | None -> False in
-      let r =
-        match rep tc inner dom with
-        | TRep.Var l -> if l >= s.lvl then TRep.Any else TRep.Var l
-        | TRep.Field l i -> if l >= s.lvl then TRep.Any else TRep.Field l i
-        | other -> other
-      in
+      let r = outerRep s (rep tc inner dom) in
       let dict = not erased and M.isSome (recordTypeFields tc dom) in
       let lvl = inner.lvl in
-      paramsFrom tc s (X.bind inner None name dom) (apply tc cod (Va.vvar lvl name)) (V.pushBack acc (r, isTy, erased, dict))
-  | _ -> acc
+      paramsFrom tc s (X.bind inner None name dom) (apply tc cod (Va.vvar lvl name)) n (V.pushBack acc (r, isTy, erased, dict))
+  | _ -> (acc, outerRep s (rep tc inner t))
 
 -- `head`'s arguments `args`: for each lambda among them whose binders the
 -- program does not say the types of (one read back from a value, as a
@@ -340,6 +350,23 @@ fun shapeFrom (tc : Checker s) (params : Int) (base : Int) (s : Ctx) (i : Int) (
       shapeFrom tc params base (X.bind s None name dom) (i + 1) (apply tc cod (Va.vvar lvl name)) kinds2 fields2
   | _ -> (kinds, fields)
 
+-- Which of a constructor's fields are erased, taken at grade 0 (`ok : [0]
+-- So b`): a value of its holds nothing for them, as a function is given
+-- nothing for such an argument. (A type is held as its descriptor all the
+-- same.)
+@pub fun erasedFields (tc : Checker s) (c : Int) : [Bool] ! { St s | e } =
+  match Hm.lookup c (getRef tc.constants) with
+  | None -> []
+  | Just ty -> erasedFrom tc (ctorParams tc c) (scope tc).lvl 0 ty []
+
+fun erasedFrom (tc : Checker s) (params : Int) (lvl : Int) (i : Int) (ty : Value) (acc : [Bool]) : [Bool] ! { St s | e } =
+  match force tc ty with
+  | Value.Pi name _ grade _ dom cod ->
+      let zero = match Va.asConstant (toPoly tc (force tc grade)) with | Just g -> G.isZero g | None -> False in
+      let acc2 = if i < params then acc else V.pushBack acc (zero and not (isUniverse tc dom)) in
+      erasedFrom tc params (lvl + 1) (i + 1) (apply tc cod (Va.vvar lvl name)) acc2
+  | _ -> acc
+
 -- An operation's shape: its arguments' representations, after the erased
 -- ones, and its result's; a type variable of its own is `Any`.
 @pub fun opShape (tc : Checker s) (op : Int) : Maybe ([TRep], TRep) ! { St s | e } =
@@ -407,7 +434,17 @@ fun opFrom (tc : Checker s) (erased : Int) (arity : Int) (s : Ctx) (i : Int) (ty
                       (\c ->
                         let name = match T.ctorInfo tc c with | Just (CtorInfo.CtorInfo n _ _ _ _) -> n | None -> "" in
                         match ctorFields tc s c ty with
-                        | Just fields -> [(c, name, fields)]
+                        | Just fields ->
+                            let erased = erasedFields tc c in
+                            let field =
+                              \ix ->
+                                match ix with
+                                | (i, t) ->
+                                    if V.getOr False erased i then ShownField.Erased
+                                    else if isUniverse tc t then ShownField.Type
+                                    else ShownField.Value t
+                            in
+                            [(c, name, V.map field (V.zip (V.range 0 (V.len fields)) fields))]
                         | None -> [])
                       sorted
                   in
@@ -619,8 +656,10 @@ fun rowUnion (row : Row) (more : Row) : Row =
 -- The type of a term in a scope, if it can be worked out.
 @pub fun tyOf (tc : Checker s) (ctx : Ctx) (c : Core) : Maybe Value ! { St s | e } =
   match c with
-  | Core.Var i _ -> if i < ctx.lvl then Just (X.typeAt ctx (ctx.lvl - i - 1)) else None
-  | Core.Opaque u _ -> Hm.lookup u (getRef tc.constants)
+  -- (a definition with effects has them in its type, which what it gives
+  -- has not: `c : Int ! Abort` is an `Int`)
+  | Core.Var i _ -> if i < ctx.lvl then Just (fst (splitComp tc (X.typeAt ctx (ctx.lvl - i - 1)))) else None
+  | Core.Opaque u _ -> M.map (\t -> fst (splitComp tc t)) (Hm.lookup u (getRef tc.constants))
   | Core.Lit l -> Just (Value.LitTy (C.literalBuiltin l))
   | Core.Prim p ->
       (match Hm.lookup (primUnique p) ctx.names with

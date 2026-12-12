@@ -5,8 +5,15 @@
 --
 -- An element goes in unrestricted (`[]`), since reading it leaves it there
 -- too; and comes out in a box, `a []`, to be used as often as wanted: a
--- read is `case read m i of (b, m2) -> let [x] = b in ..`, the array given
--- back to use again.
+-- read is `case readOr d m i of (b, m2) -> let [x] = b in ..`, the array
+-- given back to use again.
+--
+-- A read must not fail and be pure, or a proof of anything could be made
+-- of one (an empty `MArray Void`, read). An `Array`'s index can be proved
+-- in range, against `arrayLen`; a mutable array's length is not in its
+-- type, nor any term a proof could mention, so each read here checks it:
+-- `tryRead` gives a `Maybe`, `readOr` a default, and `read` aborts. The
+-- runtime's read, `marrayGet`, which does not check, is this module's own.
 
 @linear
 
@@ -25,9 +32,8 @@ marrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a
 marrayLen : {a : Type} -> MArray a -> (Int [], MArray a)
 
 -- The element at `i`, and the array back. An index outside it is an error
--- at run time.
+-- at run time, so this is not public: `tryRead` checks first.
 @native
-@pub
 marrayGet : {a : Type} -> MArray a -> Int -> (a [], MArray a)
 
 -- The array with `x` at `i`. An index outside it is an error at run time.
@@ -54,9 +60,32 @@ new n x = marrayNew n x
 length : {a : Type} -> MArray a -> (Int [], MArray a)
 length m = marrayLen m
 
+-- The element at `i`, if `i` is an index of the array; and the array back.
 @pub
-read : {a : Type} -> MArray a -> Int -> (a [], MArray a)
-read m i = marrayGet m i
+tryRead : {a : Type} -> MArray a -> (i : [] Int) -> (Maybe (a []), MArray a)
+tryRead m i = case marrayLen m of
+  (bn, m2) -> let [n] = bn in
+    if i < 0 then (Nothing, m2)
+    else if i < n then (case marrayGet m2 i of
+      (b, m3) -> (Just b, m3))
+    else (Nothing, m2)
+
+-- The element at `i`, or `d` if `i` is not an index of the array; and the
+-- array back.
+@pub
+readOr : {a : Type} -> (d : [] a) -> MArray a -> (i : [] Int) -> (a [], MArray a)
+readOr d m i = case tryRead m i of
+  (found, m2) -> case found of
+    Just b -> (b, m2)
+    Nothing -> ([d], m2)
+
+-- The element at `i`, and the array back: an index outside it aborts.
+@pub
+read : {a : Type} -> MArray a -> (i : [] Int) -> (a [], MArray a) ! Abort
+read m i = case tryRead m i of
+  (found, m2) -> case found of
+    Just b -> (b, m2)
+    Nothing -> let ignored = marrayFreeze m2 in abort ("MArray.read: index " ++ showInt i ++ " out of bounds")
 
 @pub
 write : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a
@@ -70,18 +99,28 @@ freeze m = marrayFreeze m
 thaw : {a : Type} -> (xs : [] Array a) -> MArray a
 thaw xs = marrayThaw xs
 
--- What is at `i`, replaced by `f` of it.
+-- What is at `i`, replaced by `f` of it; the array as it was, if `i` is
+-- not an index of it.
 @pub
 modify : {a : Type} -> MArray a -> (i : [] Int) -> (f : [] ((x : [] a) -> a)) -> MArray a
-modify m i f = case marrayGet m i of
-  (b, m2) -> let [x] = b in marraySet m2 i (f x)
+modify m i f = case tryRead m i of
+  (found, m2) -> case found of
+    Just b -> let [x] = b in marraySet m2 i (f x)
+    Nothing -> m2
 
--- What is at `i` and what is at `j`, the other way round.
+-- What is at `i` and what is at `j`, the other way round; the array as it
+-- was, if either is not an index of it.
 @pub
 swap : {a : Type} -> MArray a -> (i : [] Int) -> (j : [] Int) -> MArray a
-swap m i j = case marrayGet m i of
-  (bx, m2) -> case marrayGet m2 j of
-    (by, m3) -> let [x] = bx in let [y] = by in marraySet (marraySet m3 i y) j x
+swap m i j = case tryRead m i of
+  (fi, m2) -> case tryRead m2 j of
+    (fj, m3) -> swapFound m3 i j fi fj
+
+swapFound : {a : Type} -> MArray a -> (i : [] Int) -> (j : [] Int) -> Maybe (a []) -> Maybe (a []) -> MArray a
+swapFound m i j (Just bx) (Just by) = let [x] = bx in let [y] = by in marraySet (marraySet m i y) j x
+swapFound m i j (Just bx) Nothing = let [x] = bx in m
+swapFound m i j Nothing (Just by) = let [y] = by in m
+swapFound m i j Nothing Nothing = m
 
 -- `f` of each index, from `0` up to `n`, written there: an array made in
 -- place, and frozen.

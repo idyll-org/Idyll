@@ -27,10 +27,16 @@
 -- The loops count an index up to a length, or follow the tree down by an
 -- index, neither of which the checker sees getting smaller: `@terminating`
 -- says they end.
+--
+-- Every array of the structure is read by a proof that the index is in it
+-- (`arrayIndex`, `A.get`), never by `arrayGet`, so nothing here aborts.
+-- Where the structure's own invariants say an index is in range, what is
+-- done if it were not is still written out, and never happens.
 
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Yield (Yield)
+use Std.Collections.Array as A
 
 -- Tuning.
 
@@ -50,8 +56,9 @@ pow2 n = if n < 1 then 1 else 2 * pow2 (n - 1)
 
 -- Arrays, end on.
 
-aLast : {a : Type} -> (xs : Array a) -> a
-aLast xs = arrayGet xs (arrayLen xs - 1)
+-- The last element, or `d` if there is none.
+aLast : {a : Type} -> (d : a) -> (xs : Array a) -> a
+aLast d xs = if arrayLen xs == 0 then d else arrayGetOr d xs (arrayLen xs - 1)
 
 aInit : {a : Type} -> (xs : Array a) -> Array a
 aInit xs = arraySlice xs 0 (arrayLen xs - 1)
@@ -88,9 +95,9 @@ nodeCap shift = pow2 (shift + bits)
 @terminating
 nodeLen : {a : Type} -> (shift : Int) -> (node : VNode a) -> Int
 nodeLen shift (Leaf xs) = arrayLen xs
-nodeLen shift (Branch (Just sizes) kids) = if arrayLen sizes == 0 then 0 else aLast sizes
+nodeLen shift (Branch (Just sizes) kids) = aLast 0 sizes
 nodeLen shift (Branch Nothing kids) =
-  if arrayLen kids == 0 then 0 else (arrayLen kids - 1) * pow2 shift + nodeLen (shift - bits) (aLast kids)
+  if arrayLen kids == 0 then 0 else (arrayLen kids - 1) * pow2 shift + nodeLen (shift - bits) (aLast emptyNode kids)
 
 -- The running lengths of `kids`, children of a node at `shift`.
 sizesOf : {a : Type} -> (shift : Int) -> (kids : Array (VNode a)) -> Array Int
@@ -98,10 +105,9 @@ sizesOf shift kids = sizesFrom shift kids 0 0 #[;]
 
 @terminating
 sizesFrom : {a : Type} -> (shift : Int) -> (kids : Array (VNode a)) -> (i : Int) -> (run : Int) -> Array Int -> Array Int
-sizesFrom shift kids i run acc =
-  if i < arrayLen kids
-    then sizesFrom shift kids (i + 1) (run + nodeLen (shift - bits) (arrayGet kids i)) (arrayPush acc (run + nodeLen (shift - bits) (arrayGet kids i)))
-    else acc
+sizesFrom shift kids i run acc = case arrayIndex kids i of
+  Just ok -> sizesFrom shift kids (i + 1) (run + nodeLen (shift - bits) (arrayAt kids i ok)) (arrayPush acc (run + nodeLen (shift - bits) (arrayAt kids i ok)))
+  Nothing -> acc
 
 -- A branch at `shift` of `kids`, relaxed if `sizes` says it was.
 rebuild : {a : Type} -> (shift : Int) -> (sizes : Maybe (Array Int)) -> (kids : Array (VNode a)) -> VNode a
@@ -115,29 +121,42 @@ relaxed shift kids = Branch (Just (sizesOf shift kids)) kids
 -- Indexing.
 
 -- The child of a relaxed branch the index `i` is in: the first whose
--- running length is past it.
+-- running length is past it (or past the last child, if none is: which a
+-- branch's invariant says never happens).
 @terminating
 findSlot : (sizes : Array Int) -> (i : Int) -> (k : Int) -> Int
-findSlot sizes i k = if i < arrayGet sizes k then k else findSlot sizes i (k + 1)
+findSlot sizes i k = case arrayIndex sizes k of
+  Just ok -> if i < arrayAt sizes k ok then k else findSlot sizes i (k + 1)
+  Nothing -> k
 
 -- `i`, inside the child at `slot` of a relaxed branch.
 within : (sizes : Array Int) -> (i : Int) -> (slot : Int) -> Int
-within sizes i slot = if slot == 0 then i else i - arrayGet sizes (slot - 1)
+within sizes i slot = if slot == 0 then i else i - arrayGetOr 0 sizes (slot - 1)
 
+-- The element at `i` of a node, which is in range: `Nothing` if it were
+-- not.
 @terminating
-nodeIndex : {a : Type} -> (shift : Int) -> (node : VNode a) -> (i : Int) -> a
-nodeIndex shift (Leaf xs) i = arrayGet xs i
-nodeIndex shift (Branch Nothing kids) i = nodeIndex (shift - bits) (arrayGet kids (i / pow2 shift)) (i % pow2 shift)
+nodeIndex : {a : Type} -> (shift : Int) -> (node : VNode a) -> (i : Int) -> Maybe a
+nodeIndex shift (Leaf xs) i = A.get xs i
+nodeIndex shift (Branch Nothing kids) i = case A.get kids (i / pow2 shift) of
+  Just kid -> nodeIndex (shift - bits) kid (i % pow2 shift)
+  Nothing -> Nothing
 nodeIndex shift (Branch (Just sizes) kids) i =
-  let slot = findSlot sizes i 0 in nodeIndex (shift - bits) (arrayGet kids slot) (within sizes i slot)
+  let slot = findSlot sizes i 0 in case A.get kids slot of
+    Just kid -> nodeIndex (shift - bits) kid (within sizes i slot)
+    Nothing -> Nothing
 
 @terminating
 nodeUpdate : {a : Type} -> (shift : Int) -> (node : VNode a) -> (i : Int) -> a -> VNode a
-nodeUpdate shift (Leaf xs) i x = Leaf (arraySet xs i x)
+nodeUpdate shift (Leaf xs) i x = Leaf (A.set xs i x)
 nodeUpdate shift (Branch Nothing kids) i x =
-  let slot = i / pow2 shift in Branch Nothing (arraySet kids slot (nodeUpdate (shift - bits) (arrayGet kids slot) (i % pow2 shift) x))
+  let slot = i / pow2 shift in case A.get kids slot of
+    Just kid -> Branch Nothing (arraySet kids slot (nodeUpdate (shift - bits) kid (i % pow2 shift) x))
+    Nothing -> Branch Nothing kids
 nodeUpdate shift (Branch (Just sizes) kids) i x =
-  let slot = findSlot sizes i 0 in Branch (Just sizes) (arraySet kids slot (nodeUpdate (shift - bits) (arrayGet kids slot) (within sizes i slot) x))
+  let slot = findSlot sizes i 0 in case A.get kids slot of
+    Just kid -> Branch (Just sizes) (arraySet kids slot (nodeUpdate (shift - bits) kid (within sizes i slot) x))
+    Nothing -> Branch (Just sizes) kids
 
 -- Building a tree at once.
 
@@ -186,7 +205,9 @@ nodeToArray (Branch sizes kids) = nodesToArray kids 0 #[;]
 
 @terminating
 nodesToArray : {a : Type} -> (kids : Array (VNode a)) -> (i : Int) -> Array a -> Array a
-nodesToArray kids i acc = if i < arrayLen kids then nodesToArray kids (i + 1) (arrayConcat acc (nodeToArray (arrayGet kids i))) else acc
+nodesToArray kids i acc = case arrayIndex kids i of
+  Just ok -> nodesToArray kids (i + 1) (arrayConcat acc (nodeToArray (arrayAt kids i ok)))
+  Nothing -> acc
 
 -- A whole chunk, onto the bottom right.
 
@@ -201,8 +222,8 @@ appendChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array 
 appendChunk shift (Leaf xs) chunk = Leaf xs
 appendChunk shift (Branch sizes kids) chunk =
   if shift == bits then rebuild shift sizes (arrayPush kids (Leaf chunk))
-  else if nodeLen (shift - bits) (aLast kids) + width < nodeCap (shift - bits) + 1
-    then rebuild shift sizes (aSetLast kids (appendChunk (shift - bits) (aLast kids) chunk))
+  else if nodeLen (shift - bits) (aLast emptyNode kids) + width < nodeCap (shift - bits) + 1
+    then rebuild shift sizes (aSetLast kids (appendChunk (shift - bits) (aLast emptyNode kids) chunk))
     else rebuild shift sizes (arrayPush kids (newSpine (shift - bits) chunk))
 
 -- Whether a node at `shift` has room for another chunk.
@@ -222,16 +243,16 @@ pushBackNode shift node chunk =
 @terminating
 lastChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> Array a
 lastChunk shift (Leaf xs) = xs
-lastChunk shift (Branch sizes kids) = if shift == bits then leafOf (aLast kids) else lastChunk (shift - bits) (aLast kids)
+lastChunk shift (Branch sizes kids) = if shift == bits then leafOf (aLast emptyNode kids) else lastChunk (shift - bits) (aLast emptyNode kids)
 
 @terminating
 popBackNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> VNode a
 popBackNode shift (Leaf xs) = emptyNode
 popBackNode shift (Branch sizes kids) =
   if shift == bits then rebuild shift sizes (aInit kids)
-  else if nodeLen (shift - bits) (popBackNode (shift - bits) (aLast kids)) == 0
+  else if nodeLen (shift - bits) (popBackNode (shift - bits) (aLast emptyNode kids)) == 0
     then rebuild shift sizes (aInit kids)
-    else rebuild shift sizes (aSetLast kids (popBackNode (shift - bits) (aLast kids)))
+    else rebuild shift sizes (aSetLast kids (popBackNode (shift - bits) (aLast emptyNode kids)))
 
 -- What a leaf holds; a branch where a leaf should be, nothing.
 leafOf : {a : Type} -> (node : VNode a) -> Array a
@@ -244,13 +265,13 @@ leafOf (Branch sizes kids) = #[;]
 shrunkShift : {a : Type} -> (shift : Int) -> (node : VNode a) -> Int
 shrunkShift shift (Leaf xs) = shift
 shrunkShift shift (Branch sizes kids) =
-  if bits < shift then (if arrayLen kids == 1 then shrunkShift (shift - bits) (arrayGet kids 0) else shift) else shift
+  if bits < shift then (if arrayLen kids == 1 then shrunkShift (shift - bits) (arrayGetOr emptyNode kids 0) else shift) else shift
 
 @terminating
 shrunkNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> VNode a
 shrunkNode shift (Leaf xs) = Leaf xs
 shrunkNode shift (Branch sizes kids) =
-  if bits < shift then (if arrayLen kids == 1 then shrunkNode (shift - bits) (arrayGet kids 0) else Branch sizes kids) else Branch sizes kids
+  if bits < shift then (if arrayLen kids == 1 then shrunkNode (shift - bits) (arrayGetOr emptyNode kids 0) else Branch sizes kids) else Branch sizes kids
 
 -- A whole chunk, onto the bottom left: what is in front of the first leaf
 -- makes the branches relaxed.
@@ -260,8 +281,8 @@ prependChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array
 prependChunk shift (Leaf xs) chunk = Leaf xs
 prependChunk shift (Branch sizes kids) chunk =
   if shift == bits then relaxed shift (arrayConcat #[Leaf chunk;] kids)
-  else if nodeLen (shift - bits) (arrayGet kids 0) + width < nodeCap (shift - bits) + 1
-    then relaxed shift (arraySet kids 0 (prependChunk (shift - bits) (arrayGet kids 0) chunk))
+  else if nodeLen (shift - bits) (arrayGetOr emptyNode kids 0) + width < nodeCap (shift - bits) + 1
+    then relaxed shift (arraySet kids 0 (prependChunk (shift - bits) (arrayGetOr emptyNode kids 0) chunk))
     else relaxed shift (arrayConcat #[newSpine (shift - bits) chunk;] kids)
 
 pushFrontNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> (chunk : Array a) -> VNode a
@@ -272,16 +293,16 @@ pushFrontNode shift node chunk =
 @terminating
 firstChunk : {a : Type} -> (shift : Int) -> (node : VNode a) -> Array a
 firstChunk shift (Leaf xs) = xs
-firstChunk shift (Branch sizes kids) = if shift == bits then leafOf (arrayGet kids 0) else firstChunk (shift - bits) (arrayGet kids 0)
+firstChunk shift (Branch sizes kids) = if shift == bits then leafOf (arrayGetOr emptyNode kids 0) else firstChunk (shift - bits) (arrayGetOr emptyNode kids 0)
 
 @terminating
 popFrontNode : {a : Type} -> (shift : Int) -> (node : VNode a) -> VNode a
 popFrontNode shift (Leaf xs) = emptyNode
 popFrontNode shift (Branch sizes kids) =
   if shift == bits then relaxed shift (aTail kids)
-  else if nodeLen (shift - bits) (popFrontNode (shift - bits) (arrayGet kids 0)) == 0
+  else if nodeLen (shift - bits) (popFrontNode (shift - bits) (arrayGetOr emptyNode kids 0)) == 0
     then relaxed shift (aTail kids)
-    else relaxed shift (arraySet kids 0 (popFrontNode (shift - bits) (arrayGet kids 0)))
+    else relaxed shift (arraySet kids 0 (popFrontNode (shift - bits) (arrayGetOr emptyNode kids 0)))
 
 -- Making one.
 
@@ -330,23 +351,24 @@ length v = len v
 isEmpty : {a : Type} -> (v : Vector a) -> Bool
 isEmpty v = len v == 0
 
--- The element at `i`, which is in range.
-getU : {a : Type} -> (v : Vector a) -> (i : Int) -> a
-getU Empty i = arrayGet #[;] i
-getU (Single xs) i = arrayGet xs i
+-- The element at `i`, if there is one: found through the buffers and the
+-- tree, each read checked.
+getU : {a : Type} -> (v : Vector a) -> (i : Int) -> Maybe a
+getU Empty i = Nothing
+getU (Single xs) i = A.get xs i
 getU (Full n sh oF iF mid iB oB) i = getOuterF sh oF iF mid iB oB i
 
-getOuterF : {a : Type} -> (sh : Int) -> (oF : Array a) -> (iF : Array a) -> (mid : VNode a) -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> a
-getOuterF sh oF iF mid iB oB i = if i < arrayLen oF then arrayGet oF i else getInnerF sh iF mid iB oB (i - arrayLen oF)
+getOuterF : {a : Type} -> (sh : Int) -> (oF : Array a) -> (iF : Array a) -> (mid : VNode a) -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> Maybe a
+getOuterF sh oF iF mid iB oB i = if i < arrayLen oF then A.get oF i else getInnerF sh iF mid iB oB (i - arrayLen oF)
 
-getInnerF : {a : Type} -> (sh : Int) -> (iF : Array a) -> (mid : VNode a) -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> a
-getInnerF sh iF mid iB oB i = if i < arrayLen iF then arrayGet iF i else getMid sh mid iB oB (i - arrayLen iF)
+getInnerF : {a : Type} -> (sh : Int) -> (iF : Array a) -> (mid : VNode a) -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> Maybe a
+getInnerF sh iF mid iB oB i = if i < arrayLen iF then A.get iF i else getMid sh mid iB oB (i - arrayLen iF)
 
-getMid : {a : Type} -> (sh : Int) -> (mid : VNode a) -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> a
+getMid : {a : Type} -> (sh : Int) -> (mid : VNode a) -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> Maybe a
 getMid sh mid iB oB i = if i < nodeLen sh mid then nodeIndex sh mid i else getBack iB oB (i - nodeLen sh mid)
 
-getBack : {a : Type} -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> a
-getBack iB oB i = if i < arrayLen iB then arrayGet iB i else arrayGet oB (i - arrayLen iB)
+getBack : {a : Type} -> (iB : Array a) -> (oB : Array a) -> (i : Int) -> Maybe a
+getBack iB oB i = if i < arrayLen iB then A.get iB i else A.get oB (i - arrayLen iB)
 
 -- Whether `i` is an index of `v`.
 @pub
@@ -356,12 +378,14 @@ inRange v i = if i < 0 then False else i < len v
 -- The element at `i`, counting from zero, if there is one.
 @pub
 get : {a : Type} -> (v : Vector a) -> (i : Int) -> Maybe a
-get v i = if inRange v i then Just (getU v i) else Nothing
+get v i = if inRange v i then getU v i else Nothing
 
 -- The element at `i`, or `fallback`.
 @pub
 getOr : {a : Type} -> (fallback : a) -> (v : Vector a) -> (i : Int) -> a
-getOr fallback v i = if inRange v i then getU v i else fallback
+getOr fallback v i = case get v i of
+  Just x -> x
+  Nothing -> fallback
 
 @pub
 head : {a : Type} -> (v : Vector a) -> Maybe a
@@ -405,7 +429,9 @@ setBack n sh oF iF mid iB oB i x =
 -- `v` with what is at `i` replaced by `f` of it.
 @pub
 updateAt : {a : Type} -> (v : Vector a) -> (i : Int) -> (f : ((x : a) -> a ! e)) -> Vector a ! e
-updateAt v i f = if inRange v i then setU v i (f (getU v i)) else v
+updateAt v i f = case get v i of
+  Just x -> setU v i (f x)
+  Nothing -> v
 
 -- Pushing and popping at the back.
 
@@ -487,7 +513,9 @@ append l r = if isEmpty l then r else appendFrom l (toArray r) 0
 
 @terminating
 appendFrom : {a : Type} -> (v : Vector a) -> (xs : Array a) -> (i : Int) -> Vector a
-appendFrom v xs i = if i < arrayLen xs then appendFrom (pushBack v (arrayGet xs i)) xs (i + 1) else v
+appendFrom v xs i = case arrayIndex xs i of
+  Just ok -> appendFrom (pushBack v (arrayAt xs i ok)) xs (i + 1)
+  Nothing -> v
 
 -- `n` kept between `0` and the length of `xs`.
 clampTo : {a : Type} -> (xs : Array a) -> (n : Int) -> Int
@@ -528,7 +556,9 @@ mapNode f (Branch sizes kids) = Branch sizes (mapNodes f kids 0 #[;])
 
 @terminating
 mapNodes : {a b : Type} -> (f : ((x : a) -> b ! e)) -> (kids : Array (VNode a)) -> (i : Int) -> Array (VNode b) -> Array (VNode b) ! e
-mapNodes f kids i acc = if i < arrayLen kids then mapNodes f kids (i + 1) (arrayPush acc (mapNode f (arrayGet kids i))) else acc
+mapNodes f kids i acc = case arrayIndex kids i of
+  Just ok -> mapNodes f kids (i + 1) (arrayPush acc (mapNode f (arrayAt kids i ok)))
+  Nothing -> acc
 
 @pub
 foldl : {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (v : Vector a) -> b ! e
@@ -613,7 +643,9 @@ concat vs = concatFrom (toArray vs) 0 Empty
 
 @terminating
 concatFrom : {a : Type} -> (vs : Array (Vector a)) -> (i : Int) -> (acc : Vector a) -> Vector a
-concatFrom vs i acc = if i < arrayLen vs then concatFrom vs (i + 1) (append acc (arrayGet vs i)) else acc
+concatFrom vs i acc = case arrayIndex vs i of
+  Just ok -> concatFrom vs (i + 1) (append acc (arrayAt vs i ok))
+  Nothing -> acc
 
 @pub
 concatMap : {a b : Type} -> (f : ((x : a) -> Vector b ! e)) -> (v : Vector a) -> Vector b ! e
@@ -637,7 +669,9 @@ dropArray xs n = fromArray (arraySlice xs n (arrayLen xs))
 
 @terminating
 prefixLen : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> (i : Int) -> Int ! e
-prefixLen keep xs i = if i < arrayLen xs then (if keep (arrayGet xs i) then prefixLen keep xs (i + 1) else i) else i
+prefixLen keep xs i = case arrayIndex xs i of
+  Just ok -> if keep (arrayAt xs i ok) then prefixLen keep xs (i + 1) else i
+  Nothing -> i
 
 -- Those that pass the test, and those that do not.
 @pub
@@ -677,12 +711,16 @@ minimum v = minimumBy Std.Num.Int.compare v
 
 -- The element nothing after it is `better` than, if there is one.
 bestOf : {a : Type} -> (better : ((x : a) -> (y : a) -> Bool)) -> (xs : Array a) -> Maybe a
-bestOf better xs = if arrayLen xs == 0 then Nothing else Just (bestFrom better xs 1 (arrayGet xs 0))
+bestOf better xs = case A.get xs 0 of
+  Just x -> Just (bestFrom better xs 1 x)
+  Nothing -> Nothing
 
 @terminating
 bestFrom : {a : Type} -> (better : ((x : a) -> (y : a) -> Bool)) -> (xs : Array a) -> (i : Int) -> (best : a) -> a
 bestFrom better xs i best =
-  if i < arrayLen xs then bestFrom better xs (i + 1) (if better best (arrayGet xs i) then arrayGet xs i else best) else best
+  case arrayIndex xs i of
+    Just ok -> bestFrom better xs (i + 1) (if better best (arrayAt xs i ok) then arrayAt xs i ok else best)
+    Nothing -> best
 
 -- Each element, yielded in turn (see `Std.Yield`).
 @pub
@@ -704,7 +742,11 @@ equalBy eq l r = if len l == len r then sameFrom eq (toArray l) (toArray r) 0 el
 
 @terminating
 sameFrom : {a : Type} -> (eq : ((x : a) -> (y : a) -> Bool)) -> (xs : Array a) -> (ys : Array a) -> (i : Int) -> Bool
-sameFrom eq xs ys i = if i < arrayLen xs then (if eq (arrayGet xs i) (arrayGet ys i) then sameFrom eq xs ys (i + 1) else False) else True
+sameFrom eq xs ys i = case arrayIndex xs i of
+  Just okx -> (case arrayIndex ys i of
+    Just oky -> if eq (arrayAt xs i okx) (arrayAt ys i oky) then sameFrom eq xs ys (i + 1) else False
+    Nothing -> False)
+  Nothing -> True
 
 -- By their elements: the first that differs orders them, and a vector
 -- that runs out first is the smaller.

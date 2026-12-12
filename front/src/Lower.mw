@@ -40,10 +40,11 @@ use Strata.Tc as T
 use Strata.Eval (quote)
 use Strata.Ctx (Ctx)
 use Strata.Ctx as X
-use Idyll.Typer (TRep, Shown)
+use Idyll.Typer (TRep, Shown, ShownField)
 use Idyll.Typer as Ty
 use Idyll.Prune as Pr
 use Idyll.Check (Checked)
+use Idyll.Decl (proofsOf)
 use Idyll.CutAst (Rep, Sym, Binder)
 use Idyll.CutAst as A
 use Idyll.Num as N
@@ -150,7 +151,11 @@ data Uses = Uses [Int] [Int]
 data ShowDefs = ShowDefs Sym (Maybe Sym) (Maybe Sym)
 
 -- What a partial application is of.
-data Head2 = HCall Sym | HCon Sym | HPerform Sym [Bool] Bool | HPrim String
+data Head2 = HCall Sym | HCon Sym | HPerform Sym [Bool] Bool | HPrim String Bool
+
+-- Whether a native gives back whatever an array or a cell holds, which only
+-- a binder can say how it is represented (what `HPrim`'s `Bool` says).
+fun readsStored (n : String) : Bool = n == "arrayAt" or n == "arrayGetOr" or n == "getRef"
 
 record L s = {
   tc : Checker s,
@@ -756,9 +761,24 @@ fun toplevel (l : L s) (env : LEnv) (sym : Sym) (rhs : Tm) : Slot ! { St s | e }
     Slot.SDef sym params
   else
     let r = repOf l env rhs in
-    let body = term l env rhs (kHalt l) in
+    -- one that may abort gives up where it is, as the program does: it runs
+    -- before the entry, outside the entry's handler
+    let body =
+      match mayAbort l env rhs with
+      | Just abort ->
+          let b = name l "b" in
+          let inner = term l env rhs (kVar l b) in
+          abortHandler l abort b inner r (kHalt l)
+      | None -> term l env rhs (kHalt l)
+    in
     let w = setRef l.vals (V.pushBack (getRef l.vals) (C.valDecl l.out C.nowhere (A.symText sym) (A.repText r) body)) in
     Slot.SVal sym
+
+-- The prelude's `abort`, if computing `c` may perform it.
+fun mayAbort (l : L s) (env : LEnv) (c : Tm) : Maybe Int ! { St s | e } =
+  match (Ty.performs l.tc (scopeOf env) (dataOf l c), preludeOp l "abort") with
+  | (Just (effects, _), Just (abort, eff)) -> if V.elem eff effects then Just abort else None
+  | _ -> None
 
 -- What each of a function's leading lambdas binds.
 fun paramsOf (l : L s) (env : LEnv) (c : Tm) : [Param] ! { St s | e } =
@@ -1138,25 +1158,22 @@ fun value (l : L s) (env : LEnv) (c : Tm) : Maybe CutProd ! { St s | e } =
   | _ -> if M.isSome (lambda l c) then Just (closure l env c) else None
 
 -- A lambda as codata: an object whose `apply` takes its argument. A type
--- parameter's is a descriptor; one erased otherwise is no method at all.
+-- parameter's is a descriptor, and one erased otherwise is `()`: there is
+-- nothing to pass, but the body is not to run before it is applied. It may
+-- do something, or fail where what is erased is a proof that it will not
+-- (`\(ok : [0] So (y != 0)) -> x / y`). Its variable is represented as any
+-- of its type is, for what is given it where an `a -> b` is wanted, which
+-- takes it to be let go of.
 fun closure (l : L s) (env : LEnv) (c : Tm) : CutProd ! { St s | e } =
   match lambda l c with
   | None -> pUnit l
   | Just (x, grade, ty, body) ->
       let (inner, b, rv) = bindMethodParam l env x grade ty in
-      (match b with
-       | None ->
-           -- erased: what it computes is the body's value itself
-           (match value l inner body with
-            | Just p -> p
-            | None ->
-                let k = name l "k" in
-                pMu l k (term l inner body (kVar l k)))
-       | Just binder ->
-           let row = rowOf l inner body in
-           let k = name l "k" in
-           let s = term l inner body (kVar l k) in
-           pCocase l [method l "apply" [binder] [k] row s])
+      let binder = match b with | Just given -> given | None -> Binder.Binder (name l x) (rep inner (Ty.rep l.tc (scopeOf inner) (Ty.varType (scopeOf inner) (lenOf inner - 1)))) in
+      let row = rowOf l inner body in
+      let k = name l "k" in
+      let s = term l inner body (kVar l k) in
+      pCocase l [method l "apply" [binder] [k] row s]
 
 -- An application, or a head applied to nothing: a primitive, a constructor,
 -- an operation, a top-level function, or a value applied one argument at a
@@ -1227,7 +1244,8 @@ fun application (l : L s) (env : LEnv) (c : Tm) (k : CutCons) : CutStmt ! { St s
   | _ -> generic ()
 
 -- `f a b ..`, `f` a value: `<f | apply(a; μ̃ g. <g | apply(b; k)>)>`. An
--- erased argument is a descriptor if it is a type, and nothing otherwise.
+-- erased argument is a descriptor if it is a type, and `()` otherwise: a
+-- function of one is an object too (see `closure`).
 fun applyArgs (l : L s) (env : LEnv) (f : CutProd) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
   match V.head args with
   | None -> sCut l f k
@@ -1236,8 +1254,8 @@ fun applyArgs (l : L s) (env : LEnv) (f : CutProd) (args : [Tm]) (k : CutCons) :
       let erased = match (l.a, first) with | ElaboratedTermRuntime n x -> (if isErased l n then Just x else None) | _ -> None in
       (match erased with
        | Just x ->
-           if not (Ty.isType l.tc (scopeOf env) (dataOf l x)) then applyArgs l env f rest k
-           else applyOne l env f (descriptor l env (dataOf l x)) rest k
+           let d = if Ty.isType l.tc (scopeOf env) (dataOf l x) then descriptor l env (dataOf l x) else pUnit l in
+           applyOne l env f d rest k
        | None -> atom l env first (\x -> applyOne l env f x rest k))
 
 fun applyOne (l : L s) (env : LEnv) (f : CutProd) (x : CutProd) (rest : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
@@ -1306,7 +1324,7 @@ fun arguments (l : L s) (env : LEnv) (params : [Param]) (args : [Arg]) rest : Cu
 -- a call whose result is applied to the rest; with fewer, an object
 -- waiting for the rest.
 fun call (l : L s) (env : LEnv) (whole : Tm) (s : Sym) (params : [Param]) (args : [Arg]) (k : CutCons) : CutStmt ! { St s | e } =
-  if V.len args < V.len params then partial l env whole (Head2.HCall s) (V.take params (V.len args)) args k
+  if V.len args < V.len params then partial l env whole (Head2.HCall s) params args k
   else
     let now = V.take args (V.len params) in
     let later = V.concatMap (\x -> match x with | Arg.Of t -> [t] | Arg.Level _ -> []) (V.drop args (V.len params)) in
@@ -1324,27 +1342,52 @@ fun call (l : L s) (env : LEnv) (whole : Tm) (s : Sym) (params : [Param]) (args 
 
 -- A partial application: its arguments computed, then an object taking the
 -- rest one `apply` at a time, as the partial application's type says.
-fun partial (l : L s) (env : LEnv) (whole : Tm) (head : Head2) (given : [Param]) (args : [Arg]) (k : CutCons) : CutStmt ! { St s | e } =
-  let remaining = Ty.functionParams l.tc (scopeOf env) (dataOf l whole) in
-  arguments l env given args (\g -> sCut l (waiting l env head g remaining) k)
+-- Which of what comes `head` takes, its own `params` say.
+fun partial (l : L s) (env : LEnv) (whole : Tm) (head : Head2) (params : [Param]) (args : [Arg]) (k : CutCons) : CutStmt ! { St s | e } =
+  let given = V.take params (V.len args) in
+  let rest = V.drop params (V.len args) in
+  let (remaining, result) = Ty.functionParams l.tc (scopeOf env) (dataOf l whole) (V.len rest) in
+  arguments l env given args (\g -> sCut l (waiting l env head g rest remaining result) k)
 
 -- The object a partial application is: one `apply` for each parameter still
--- to come, the last doing what `head` does with all of them.
-fun waiting (l : L s) (env : LEnv) (head : Head2) (given : [CutProd]) (remaining : [(TRep, Bool, Bool, Bool)]) : CutProd ! { St s | e } =
+-- to come (a descriptor for a type, `()` for one erased), the last doing
+-- what `head` does with all of them. It waits for an erased one too:
+-- `arrayAt xs i` is a function of a proof, and reads nothing until it is
+-- given one.
+fun waiting (l : L s) (env : LEnv) (head : Head2) (given : [CutProd]) (params : [Param]) (remaining : [(TRep, Bool, Bool, Bool)]) (result : TRep) : CutProd ! { St s | e } =
   let w = if V.any (\x -> match x with | (_, _, _, dict) -> dict) remaining then err l "a partial application that waits for a record with fields that are types is not lowered yet" else () in
   let names =
     V.map
-      (\x -> match x with | (r, isTy, _, _) -> (if isTy then Rep.Desc else rep env r, name l "a"))
-      (V.filter (\x -> match x with | (_, isTy, erased, _) -> isTy or not erased) remaining)
+      (\x -> match x with | (r, isTy, erased, _) -> (if isTy then Rep.Desc else rep env r, name l "a"))
+      remaining
   in
   let k = name l "k" in
-  let all = V.append given (V.map (\n -> pVar l (snd n)) names) in
+  -- What `head` takes is what it was declared to, not what this use of it
+  -- is at: an erased `x : k` is not passed to it, though at `k = Type` what
+  -- is applied to is a descriptor. An operation has a place for an erased
+  -- argument all the same.
+  let passed =
+    V.concatMap
+      (\x ->
+        match x with
+        | (param, ((_, _, erased, _), (_, n))) ->
+            (match param with
+             | Param.PSkip -> []
+             | Param.PValue _ -> if erased then [pUnit l] else [pVar l n]
+             | _ -> [pVar l n]))
+      (V.zip params (V.zip remaining names))
+  in
+  let all = V.append given passed in
   let done =
     match head with
     | Head2.HCall s -> sInvoke l s all [kVar l k]
     | Head2.HCon s -> sCut l (pCon l s all) (kVar l k)
     | Head2.HPerform s slots result -> sPerform l s (boxing l all slots) (if result then unboxing l Rep.Any (kVar l k) else kVar l k)
-    | Head2.HPrim op -> sPrim l op (primArgs l op all) [kVar l k]
+    -- (what was stored, bound as it is represented: see `nativeApp`)
+    | Head2.HPrim op True ->
+        let x = name l "x" in
+        readStored l op all False (kMuT l (Binder.Binder x (rep env result)) (sCut l (pVar l x) (kVar l k)))
+    | Head2.HPrim op False -> sPrim l op (primArgs l op all) [kVar l k]
   in
   -- innermost first: the last parameter's object does it
   let (body, cont, obj) =
@@ -1384,7 +1427,7 @@ fun primApp (l : L s) (env : LEnv) (whole : Tm) (p : Prim) (args : [Tm]) (k : Cu
   in
   let r = if p == Prim.StrAppend then Rep.Str else Rep.I64 in
   let params = [Param.PValue r, Param.PValue r] in
-  if V.len args < 2 then partial l env whole (Head2.HPrim op) (V.take params (V.len args)) (V.map (\x -> Arg.Of x) args) k
+  if V.len args < 2 then partial l env whole (Head2.HPrim op False) params (V.map (\x -> Arg.Of x) args) k
   else atoms l env (V.take args 2) (\ps -> sPrim l op (primArgs l op ps) [k])
 
 -- How a number of the type named `t` is held.
@@ -1395,14 +1438,16 @@ fun nativeArity (n : String) : Int =
   else if n == "Array" or n == "MArray" or n == "Ref" then 0
   else if V.elem n ["arrayLen", "arrayPop", "arrayFromList", "arrayToList", "marrayLen", "marrayFreeze", "marrayThaw", "newRef", "getRef"] then 1
   else if V.elem n ["stringByteLength", "stringToChars", "charsToString", "charCode", "charFromCode", "stringHash", "charHash", "boolHash", "stringToBytes", "bytesToString", "bytesToHex", "bytesFromHex"] then 1
-  else if V.elem n ["arrayGet", "arrayPush", "arrayConcat", "marrayNew", "marrayGet", "setRef", "stringByteAt", "stringCompare"] then 2
+  else if V.elem n ["arrayAt", "arrayPush", "arrayConcat", "marrayNew", "marrayGet", "setRef", "stringByteAt", "stringCompare"] then 2
   else 3
 
 -- A native: an array's operation is the runtime's primitive of the same
--- name, and an array literal an array.
+-- name (`arrayAt`'s is `arrayGet`, its proof erased), and an array literal
+-- an array.
 fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
   let (n, nparams) = ni in
-  let all = nparams + nativeArity n in
+  let proofs = proofsOf n in
+  let all = nparams + nativeArity n + proofs in
   let literal =
     if n == "arrayFromList" and V.len args == all then M.andThen (\x -> listLiteral l x) (V.get args nparams) else None
   in
@@ -1418,7 +1463,7 @@ fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [
            let reps =
              if M.isSome number then M.map (\p -> match p with | (op, t) -> V.map numberRep (N.takesEach op t)) number
              else if n == "arrayLen" or n == "arrayPop" then Just [Rep.Ptr]
-             else if n == "arrayGet" then Just [Rep.Ptr, Rep.I64]
+             else if n == "arrayAt" then Just [Rep.Ptr, Rep.I64]
              else if n == "arrayGetOr" then Just [Rep.Any, Rep.Ptr, Rep.I64]
              else if n == "arraySet" then Just [Rep.Ptr, Rep.I64, Rep.Any]
              else if n == "arrayPush" then Just [Rep.Ptr, Rep.Any]
@@ -1447,19 +1492,26 @@ fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [
                 let w = err l (n ++ " is not lowered yet") in
                 sError l n
             | Just rs ->
-                let params = V.append (V.replicate nparams Param.PSkip) (V.map (\r -> Param.PValue r) rs) in
-                let op = match number with | Just (o, t) -> N.prim o t | None -> if V.elem n ["stringHash", "charHash", "boolHash"] then "hash" else n in
-                if V.len args < all then partial l env whole (Head2.HPrim op) (V.take params (V.len args)) (V.map (\x -> Arg.Of x) args) k
+                -- (its proofs, after what it takes, are erased as its type
+                -- arguments are)
+                let params = V.concat [V.replicate nparams Param.PSkip, V.map (\r -> Param.PValue r) rs, V.replicate proofs Param.PSkip] in
+                let op =
+                  match number with
+                  | Just (o, t) -> N.prim o t
+                  | None -> if V.elem n ["stringHash", "charHash", "boolHash"] then "hash" else if n == "arrayAt" then "arrayGet" else n
+                in
+                if V.len args < all then partial l env whole (Head2.HPrim op (readsStored n)) params (V.map (\x -> Arg.Of x) args) k
                 else
-                  let values = V.slice args nparams all in
+                  let values = V.slice args nparams (all - proofs) in
                   let later = V.drop args all in
+                  let written = M.unwrapOr False (M.map (\v -> writtenIndex l v) (V.last values)) in
                   -- What an array or a cell holds comes out as whatever was
                   -- stored, which only a binder can say how it is
                   -- represented: given straight to a continuation, it would
                   -- be taken for a pointer (`docs/CUT.md`).
                   let isBinder = kindCutCons l.out k == CutConsKind.MuT in
                   let stored =
-                    if (n == "arrayGet" or n == "arrayGetOr" or n == "getRef") and V.isEmpty later and not isBinder then
+                    if readsStored n and V.isEmpty later and not isBinder then
                       (let r = repOf l env whole in if r == Rep.Ptr then None else Just r)
                     else None
                   in
@@ -1471,13 +1523,39 @@ fun nativeApp (l : L s) (env : LEnv) (whole : Tm) (ni : (String, Int)) (args : [
                       match stored with
                       | Just r ->
                           let x = name l "x" in
-                          sPrim l op ps [kMuT l (Binder.Binder x r) (sCut l (pVar l x) k)]
+                          readStored l op ps written (kMuT l (Binder.Binder x r) (sCut l (pVar l x) k))
                       | None ->
-                      if V.isEmpty later then sPrim l op ps [k]
+                      if V.isEmpty later then readStored l op ps written k
                       else
                         let r = name l "r" in
                         let next = applyArgs l env (pVar l r) later k in
-                        sPrim l op ps [kMuT l (Binder.Binder r Rep.Any) next])))
+                        readStored l op ps written (kMuT l (Binder.Binder r Rep.Any) next))))
+
+-- Whether an index is a literal, and so not below 0.
+fun writtenIndex (l : L s) (c : Tm) : Bool =
+  match (l.a, c) with
+  | ElaboratedTermLit (Literal.Int n) -> n >= 0
+  | _ -> False
+
+-- The runtime's primitive `op` of `ps`, given to `k`. Its `arrayGetOr` gives
+-- the default past the end of an array, but Glade's and Silo's stop at an
+-- index below 0, where Idyll's gives the default too: such an index is made
+-- the greatest there is, which is past the end of anything.
+-- (`written`: the index is a literal, `writtenIndex`)
+fun readStored (l : L s) (op : String) (ps : [CutProd]) (written : Bool) (k : CutCons) : CutStmt ! { St s | e } =
+  if op != "arrayGetOr" or written then sPrim l op ps [k]
+  else
+  match (V.get ps 0, V.get ps 1, V.get ps 2) with
+  | (Just d, Just xs, Just given) ->
+      let j = name l "j" in
+      let other = name l "u" in
+      let below = name l "u" in
+      let i = name l "i" in
+      let toJ = \x p -> kMuT l (Binder.Binder x Rep.Unit) (sCut l p (kVar l j)) in
+      -- (a test's continuations: where it is false, then where it is true)
+      let test = sPrim l "lt" [given, pInt l 0] [toJ other given, toJ below (pInt l 9223372036854775807)] in
+      sCut l (pMu l j test) (kMuT l (Binder.Binder i Rep.I64) (sPrim l op [d, xs, pVar l i] [k]))
+  | _ -> sPrim l op ps [k]
 
 -- The elements of a list written out, `x :: y :: Nil`, if `c` is one.
 fun listLiteral (l : L s) (c : Tm) : Maybe [Tm] ! { St s | e } = listFrom l c []
@@ -1503,9 +1581,17 @@ fun construct (l : L s) (env : LEnv) (whole : Tm) (u : Int) (info : CtorInfo) (a
       let w = note l.datas dt in
       let s = symbolOr l u nm in
       let reps = match Ty.ctorShape l.tc u with | Just (_, fs) -> V.map (\r -> rep env r) fs | None -> [] in
-      -- a field that is a type holds its descriptor
-      let params = V.append (V.replicate nparams Param.PSkip) (V.map (\i -> match V.getOr Rep.Any reps i with | Rep.Desc -> Param.PDesc | r -> Param.PValue r) (V.range 0 nfields)) in
-      if V.len args < V.len params then partial l env whole (Head2.HCon s) (V.take params (V.len args)) (V.map (\x -> Arg.Of x) args) k
+      let erased = Ty.erasedFields l.tc u in
+      -- a field that is a type holds its descriptor, and one that is erased
+      -- is not there
+      let params =
+        V.append
+          (V.replicate nparams Param.PSkip)
+          (V.map
+            (\i -> if V.getOr False erased i then Param.PSkip else match V.getOr Rep.Any reps i with | Rep.Desc -> Param.PDesc | r -> Param.PValue r)
+            (V.range 0 nfields))
+      in
+      if V.len args < V.len params then partial l env whole (Head2.HCon s) params (V.map (\x -> Arg.Of x) args) k
       else arguments l env params (V.map (\x -> Arg.Of x) (V.take args (V.len params))) (\ps -> sCut l (pCon l s ps) k)
 
 fun performed (l : L s) (env : LEnv) (whole : Tm) (u : Int) (info : OpInfo) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
@@ -1519,7 +1605,7 @@ fun performed (l : L s) (env : LEnv) (whole : Tm) (u : Int) (info : OpInfo) (arg
         let reps = match Ty.opShape l.tc u with | Just (ps, _) -> ps | None -> [] in
         let params = V.append (V.replicate erased Param.PSkip) (V.map (\r -> Param.PValue (rep env r)) reps) in
         let (slots, result) = opBoxes l u in
-        partial l env whole (Head2.HPerform s slots result) (V.take params (V.len args)) (V.map (\x -> Arg.Of x) args) k
+        partial l env whole (Head2.HPerform s slots result) params (V.map (\x -> Arg.Of x) args) k
       else
         let values = V.slice args erased n in
         let later = V.drop args n in
@@ -1606,12 +1692,13 @@ fun caseNamed (l : L s) (env : LEnv) (scrutinee : Tm) (alts : [ElaboratedAlt]) (
               let types = Ty.altTypes l.tc (scopeOf env) (dataOf l scrutinee) (altOf a alt) in
               let innerScope = Ty.altScope l.tc (scopeOf env) (dataOf l scrutinee) (altOf a alt) in
               let held = Ty.typeFields l.tc u in
+              let erased = Ty.erasedFields l.tc u in
               let (inner, fields) =
                 V.foldl
                   (\acc ix ->
                     match (acc, ix) with
                     | ((e, fs), (i, x)) ->
-                        if i < nparams then (pushSlot e Slot.SErased, fs)
+                        if i < nparams or V.getOr False erased (i - nparams) then (pushSlot e Slot.SErased, fs)
                         else
                           let v = name l x in
                           -- a field that is a type holds its descriptor
@@ -1697,13 +1784,12 @@ fun opArgs (l : L s) (env : LEnv) (lam : Tm) (n : Int) (params : [Binder]) (slot
     | None -> (env, lam, params, unboxed)
     | Just (x, grade, ty, body) ->
         let (env2, b, rv) = bindMethodParam l env x grade ty in
-        (match b with
-         | Just held ->
-             if V.getOr False slots i then
-               let bx = name l "b" in
-               opArgs l env2 body (n - 1) (V.pushBack params (Binder.Binder bx Rep.Ptr)) slots (i + 1) (V.pushBack unboxed (bx, held))
-             else opArgs l env2 body (n - 1) (V.pushBack params held) slots (i + 1) unboxed
-         | None -> opArgs l env2 body (n - 1) params slots (i + 1) unboxed)
+        -- (an erased one is given `()`, as a function's is)
+        let held = match b with | Just given -> given | None -> Binder.Binder (name l x) Rep.Unit in
+        if V.getOr False slots i then
+          let bx = name l "b" in
+          opArgs l env2 body (n - 1) (V.pushBack params (Binder.Binder bx Rep.Ptr)) slots (i + 1) (V.pushBack unboxed (bx, held))
+        else opArgs l env2 body (n - 1) (V.pushBack params held) slots (i + 1) unboxed
 
 fun conv (r : TRep) : Rep =
   match r with
@@ -1742,7 +1828,9 @@ fun declarations (l : L s) (entry : Maybe Sym) (answer : Bool) : String ! { St s
                 (\acc kv ->
                   match (acc, kv) with
                   | ((o, rvs), (u, CtorInfo.CtorInfo cn _ _ _ _)) ->
-                      let (kinds, fields) = M.unwrapOr ([], []) (Ty.ctorShape l.tc u) in
+                      let (kinds, allFields) = M.unwrapOr ([], []) (Ty.ctorShape l.tc u) in
+                      let erased = Ty.erasedFields l.tc u in
+                      let fields = V.concatMap (\ir -> if V.getOr False erased (fst ir) then [] else [snd ir]) (V.zip (V.range 0 (V.len allFields)) allFields) in
                       -- a field of a type parameter: that parameter's variable
                       let (fs, rvs2) =
                         V.foldl
@@ -2059,10 +2147,13 @@ fun showValue (l : L s) (s : Ctx) (ty : Value) (x : CutProd) (k : CutCons) (isAt
   | Shown.Nothing -> None
 
 -- Several values shown in turn, then `done` with their strings.
-fun showAll (l : L s) (s : Ctx) (items : [(Value, CutProd, Bool)]) (got : [CutProd]) done : Maybe CutStmt ! { St s | e } =
+fun showAll (l : L s) (s : Ctx) (items : [(ShownField, CutProd, Bool)]) (got : [CutProd]) done : Maybe CutStmt ! { St s | e } =
   match V.head items with
   | None -> Just (done got)
-  | Just (ty, x, isAtom) ->
+  -- what is not there at run time is written as a pattern leaves it out
+  | Just (ShownField.Type, _, _) -> showAll l s (V.drop items 1) (V.pushBack got (pStr l "_")) done
+  | Just (ShownField.Erased, _, _) -> showAll l s (V.drop items 1) (V.pushBack got (pStr l "_")) done
+  | Just (ShownField.Value ty, x, isAtom) ->
       let t = name l "s" in
       (match showAll l s (V.drop items 1) (V.pushBack got (pVar l t)) done with
        | None -> None
@@ -2071,7 +2162,7 @@ fun showAll (l : L s) (s : Ctx) (items : [(Value, CutProd, Bool)]) (got : [CutPr
 fun isPrelude (l : L s) (u : Int) : Bool = match Hm.lookup u l.symbols with | Just ("Prelude", _) -> True | _ -> False
 
 -- What shows a data type's values, made the first time it is asked for.
-fun dataShow (l : L s) (s : Ctx) (key : String) (ctors : [(Int, String, [Value])]) : Maybe ShowDefs ! { St s | e } =
+fun dataShow (l : L s) (s : Ctx) (key : String) (ctors : [(Int, String, [ShownField])]) : Maybe ShowDefs ! { St s | e } =
   match Hm.lookup key (getRef l.shows) with
   | Just known -> known
   | None ->
@@ -2096,7 +2187,7 @@ fun dataShow (l : L s) (s : Ctx) (key : String) (ctors : [(Int, String, [Value])
            None)
 
 -- `Just (Ok 3)`, `x :: xs`: a case on the constructor.
-fun dataDefs (l : L s) (s : Ctx) (defs : ShowDefs) (ctors : [(Int, String, [Value])]) : Maybe () ! { St s | e } =
+fun dataDefs (l : L s) (s : Ctx) (defs : ShowDefs) (ctors : [(Int, String, [ShownField])]) : Maybe () ! { St s | e } =
   let x = name l "x" in
   let k = name l "k" in
   let kv = kVar l k in
@@ -2110,8 +2201,7 @@ fun dataDefs (l : L s) (s : Ctx) (defs : ShowDefs) (ctors : [(Int, String, [Valu
             (match symbol l u with
              | None -> None
              | Just sym ->
-                 let fields = V.map (\t -> Binder.Binder (name l "f") (flatRep l s t)) ftys in
-                 let vars = V.map (\b -> match b with | Binder.Binder n _ -> pVar l n) fields in
+                 let (fields, vars) = shownFields l s ftys in
                  let body =
                    if V.isEmpty ftys then Just (sCut l (pStr l cn) kv)
                    -- `x :: xs`, written as it is read
@@ -2119,7 +2209,7 @@ fun dataDefs (l : L s) (s : Ctx) (defs : ShowDefs) (ctors : [(Int, String, [Valu
                      showAll
                        l
                        s
-                       [(V.getOr Value.Error ftys 0, V.getOr (pUnit l) vars 0, True), (V.getOr Value.Error ftys 1, V.getOr (pUnit l) vars 1, False)]
+                       [(V.getOr ShownField.Erased ftys 0, V.getOr (pUnit l) vars 0, True), (V.getOr ShownField.Erased ftys 1, V.getOr (pUnit l) vars 1, False)]
                        []
                        (\ss -> concatTo l [V.getOr (pUnit l) ss 0, pStr l " :: ", V.getOr (pUnit l) ss 1] kv)
                    else
@@ -2140,9 +2230,26 @@ fun dataDefs (l : L s) (s : Ctx) (defs : ShowDefs) (ctors : [(Int, String, [Valu
       Just ()
   | _ -> None
 
+-- A binder for each field a constructor's value holds, and what stands for
+-- each it was declared with: the binder's variable, or nothing for one that
+-- is erased.
+fun shownFields (l : L s) (s : Ctx) (fields : [ShownField]) : ([Binder], [CutProd]) ! { St s | e } =
+  V.foldl
+    (\acc f ->
+      match acc with
+      | (binders, vars) ->
+          let held = match f with | ShownField.Value ty -> Just (flatRep l s ty) | ShownField.Type -> Just Rep.Desc | ShownField.Erased -> None in
+          (match held with
+           | None -> (binders, V.pushBack vars (pUnit l))
+           | Just r ->
+               let n = name l "f" in
+               (V.pushBack binders (Binder.Binder n r), V.pushBack vars (pVar l n))))
+    ([], [])
+    fields
+
 -- A data type's values as a field: in parentheses, if its constructor has
 -- fields of its own.
-fun atomDef (l : L s) (s : Ctx) (sh : Sym) (a : Sym) (ctors : [(Int, String, [Value])]) : Maybe () ! { St s | e } =
+fun atomDef (l : L s) (s : Ctx) (sh : Sym) (a : Sym) (ctors : [(Int, String, [ShownField])]) : Maybe () ! { St s | e } =
   let x = name l "x" in
   let k = name l "k" in
   let arms =
@@ -2154,7 +2261,7 @@ fun atomDef (l : L s) (s : Ctx) (sh : Sym) (a : Sym) (ctors : [(Int, String, [Va
             (match symbol l u with
              | None -> None
              | Just sym ->
-                 let fields = V.map (\t -> Binder.Binder (name l "f") (flatRep l s t)) ftys in
+                 let (fields, _) = shownFields l s ftys in
                  let whole = [pVar l x] in
                  let body =
                    if V.isEmpty ftys then sInvoke l sh whole [kVar l k]
@@ -2169,15 +2276,16 @@ fun atomDef (l : L s) (s : Ctx) (sh : Sym) (a : Sym) (ctors : [(Int, String, [Va
   M.map (\arms0 -> pushShow l a x k (sCut l (pVar l x) (kCase l arms0))) arms
 
 -- `(1, True)`, and a pair nested to the right a longer tuple, `(1, 2, 3)`.
-fun tupleDefs (l : L s) (s : Ctx) (defs : ShowDefs) (pair : (Int, String, [Value])) : Maybe () ! { St s | e } =
+fun tupleDefs (l : L s) (s : Ctx) (defs : ShowDefs) (pair : (Int, String, [ShownField])) : Maybe () ! { St s | e } =
   match (defs, pair) with
   | (ShowDefs.ShowDefs sh _ (Just itemsDef), (u, _, ftys)) ->
       let w = match ctorInfo l u with | Just (CtorInfo.CtorInfo _ dt _ _ _) -> note l.datas dt | None -> () in
       (match symbol l u with
        | None -> None
        | Just sym ->
-           let first = V.getOr Value.Error ftys 0 in
-           let second = V.getOr Value.Error ftys 1 in
+           let fieldOf = \i -> match V.get ftys i with | Just (ShownField.Value ty) -> ty | _ -> Value.Error in
+           let first = fieldOf 0 in
+           let second = fieldOf 1 in
            -- the items: the first, then the rest's items if it is a pair
            let x = name l "x" in
            let k = name l "k" in

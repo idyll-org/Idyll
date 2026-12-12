@@ -569,8 +569,8 @@ fun rowPart (tc : Checker s) (ctx : Ctx) (t : HirExpr) : (Core, Bool) ! { St s |
   -- `()` is the unit value, and where a type is wanted, its type
   if isUnitLit (hirOf tc) t then (Core.LitTy Builtin.Unit, Value.LitTy Builtin.Unit, 0, U.none ())
   else
-      let (core0, ty0, usage) = infer tc ctx t in
-      let (core, ty1) = insert tc ctx core0 ty0 in
+      let (core0, ty0, usage0) = infer tc ctx t in
+      let (core, ty1, usage) = insert tc ctx core0 ty0 usage0 in
       let ty = force tc ty1 in
       let level =
         match ty with
@@ -632,40 +632,58 @@ fun fitsMeta (tc : Checker s) (ctx : Ctx) (m : Int) (ty : Value) : Bool ! { St s
 
 -- A term applied to new metavariables for as long as its type asks for
 -- implicit arguments.
--- (an auto argument is found by search; an implicit one, worked out)
-@pub fun insert (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) : (Core, Value) ! { St s | e } =
+-- (an auto argument is found by search; an implicit one, worked out.)
+-- What doing so has the effects of is added to the usage.
+@pub fun insert (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (usage : Usage) : (Core, Value, Usage) ! { St s | e } =
   match force tc ty with
   | Value.Pi name Icit.Implicit grade _ dom cod ->
       let arg = freshMetaWith tc ctx (Origin.Inferred ("the implicit argument " ++ name)) (Just dom) in
       let argV = eval tc ctx.env arg in
       let w = noteLinearWant tc ctx (getRef tc.at) name dom cod argV in
-      insert tc ctx (Core.App core (argument tc grade arg)) (fst (splitComp tc (apply tc cod argV)))
+      let (given, done) = givenBy tc cod argV usage in
+      insert tc ctx (Core.App core (argument tc grade arg)) given done
   | Value.Pi name Icit.Auto grade _ dom cod ->
       let later = determines tc (quote tc (ctx.lvl + 1) (apply tc cod (Va.vvar ctx.lvl name))) 0 in
       let arg = A.autoArgumentIn tc ctx dom later in
       let argV = eval tc ctx.env arg in
-      insert tc ctx (Core.App core (argument tc grade arg)) (fst (splitComp tc (apply tc cod argV)))
-  | fty -> (core, fty)
+      let (given, done) = givenBy tc cod argV usage in
+      insert tc ctx (Core.App core (argument tc grade arg)) given done
+  | fty -> (core, fty, usage)
+
+-- What a function whose result is `cod` gives for an argument worked out
+-- for it: calling it has its effects, whoever wrote the argument (`c : {a :
+-- Type} -> a ! Abort`, at `Void`).
+fun givenBy (tc : Checker s) (cod : Closure) (arg : Value) (usage : Usage) : (Value, Usage) ! { St s | e } =
+  let (ty, effects) = splitComp tc (apply tc cod arg) in
+  (ty, doing usage effects)
+
+-- A usage, having the effects of a row as well, if it has any.
+fun doing (usage : Usage) (effects : Value) : Usage =
+  match effects with
+  | Value.Row r if Va.rowIsEmpty r -> usage
+  | _ -> U.add usage (U.performs effects)
 
 -- The same, but only the implicit arguments: up to an auto one, or
 -- anything else.
-@pub fun insertImplicit (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) : (Core, Value) ! { St s | e } =
+@pub fun insertImplicit (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (usage : Usage) : (Core, Value, Usage) ! { St s | e } =
   match force tc ty with
   | Value.Pi name Icit.Implicit grade _ dom cod ->
       let arg = freshMetaWith tc ctx (Origin.Inferred ("the implicit argument " ++ name)) (Just dom) in
       let argV = eval tc ctx.env arg in
       let w = noteLinearWant tc ctx (getRef tc.at) name dom cod argV in
-      insertImplicit tc ctx (Core.App core (argument tc grade arg)) (fst (splitComp tc (apply tc cod argV)))
-  | fty -> (core, fty)
+      let (given, done) = givenBy tc cod argV usage in
+      insertImplicit tc ctx (Core.App core (argument tc grade arg)) given done
+  | fty -> (core, fty, usage)
 
 -- The auto arguments a type begins with, found.
-fun insertAutos (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) : (Core, Value) ! { St s | e } =
+fun insertAutos (tc : Checker s) (ctx : Ctx) (core : Core) (ty : Value) (usage : Usage) : (Core, Value, Usage) ! { St s | e } =
   match force tc ty with
   | Value.Pi name Icit.Auto grade _ dom cod ->
       let arg = A.autoArgument tc ctx dom in
       let argV = eval tc ctx.env arg in
-      insertAutos tc ctx (Core.App core (argument tc grade arg)) (fst (splitComp tc (apply tc cod argV)))
-  | fty -> (core, fty)
+      let (given, done) = givenBy tc cod argV usage in
+      insertAutos tc ctx (Core.App core (argument tc grade arg)) given done
+  | fty -> (core, fty, usage)
 
 -- An application's result, with the auto arguments after the last one
 -- given found: what they are for is all there.
@@ -676,13 +694,13 @@ fun autosAfter (tc : Checker s) (ctx : Ctx) (r : (Core, Value, Usage)) : (Core, 
 fun autosAfterIf (tc : Checker s) (ctx : Ctx) (trailing : Bool) (r : (Core, Value, Usage)) : (Core, Value, Usage) ! { St s | e } =
   match r with
   | (core, ty, usage) ->
-      let (c2, t2) = if trailing then insertAutos tc ctx core ty else (core, ty) in
+      let (c2, t2, u2) = if trailing then insertAutos tc ctx core ty usage else (core, ty, usage) in
       -- and one waiting for its type may have it now, as Lean synthesizes an
       -- application's instances once its arguments are elaborated: so that
       -- `2 + 2` in a type computes, rather than waiting for the end of the
       -- definition
       let w = if V.isEmpty (getRef tc.deferredAutos) and V.isEmpty (getRef tc.deferredLiterals) then False else A.settleAutosIn tc False True in
-      (c2, t2, usage)
+      (c2, t2, u2)
 
 -- --- usage against grades ----------------------------------------------------------
 
@@ -757,6 +775,9 @@ fun atMostOnce () : Grade = M.unwrapOr G.one (G.range G.zero G.one)
   match force tc ty with
   | Value.Opaque u _ spine ->
       (match Hm.lookup u (getRef tc.nativeInfo) with
+       -- (an array is as linear as what it holds, which each read of it
+       -- would give again)
+       | Just ("Array", _) -> V.any (\e -> match e with | Elim.App a -> isLinear tc a | _ -> False) spine
        | Just (name, _) -> name == "MArray"
        | None ->
            if not (Hm.member u (getRef tc.datas)) then False
@@ -1252,26 +1273,28 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
   match (h, group) with
   | HirGroupNonRec hb ->
       let b = BindOf { name = bindName h hb, ty = hirBindTy h hb, rhs = hirBindRhs h hb, at = metaHirBind h hb } in
-      let (rhs0, ty, usage) =
+      let (rhs0, ty0, usage, declared) =
         match b.ty with
         -- no signature: inferred, and the definition is transparent (its
         -- parameters' grades worked out from its body)
         | None ->
             let w = setRef tc.inferSpine (parameters h b.rhs) in
-            infer tc ctx b.rhs
+            let (c, t, u) = infer tc ctx b.rhs in
+            (c, t, u, None)
         | Just sig ->
             let before = beforeSig tc in
-            let (sigTy, allowed, sigC) = signature tc ctx sig (parameters h b.rhs) in
+            let (sigTy, allowedC, sigC) = signature tc ctx sig (parameters h b.rhs) in
             -- what a type searches for is found before the type is computed with
             let ws = if top then O.settle tc else () in
             let (_, vsig) = generalise tc ctx sigTy sigC before in
             let (rhsC, usage) = checkAgainstSig tc ctx b.rhs sigTy vsig in
+            let allowed = eval tc ctx.env allowedC in
             let w =
               match effectsOf tc usage with
-              | Just effects -> if effectsFit tc ctx.lvl effects (eval tc ctx.env allowed) then () else T.errorAt tc (metaHirExpr h b.rhs) "EffectNotAllowed" [quote tc ctx.lvl effects, quote tc ctx.lvl (eval tc ctx.env allowed)] []
+              | Just effects -> if effectsFit tc ctx.lvl effects allowed then () else T.errorAt tc (metaHirExpr h b.rhs) "EffectNotAllowed" [quote tc ctx.lvl effects, quote tc ctx.lvl allowed] []
               | None -> ()
             in
-            (rhsC, vsig, usage)
+            (rhsC, vsig, usage, Just allowed)
       in
       -- what it put off, once all of it is checked: found, and written over
       let rhs =
@@ -1289,11 +1312,29 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
           closeOpened tc
         else ()
       in
+      -- A definition with effects has a value only at run time, which the
+      -- types may not see. And a top-level one has them in its type, `boom
+      -- : Void ! Abort`, for whatever uses it to have too: a pure
+      -- definition must not be made of one that may never have a value.
+      -- (What uses a local one is in the `let` that has its effects
+      -- already.)
+      let does =
+        match effectsOf tc usage with
+        | Just effects -> Just effects
+        | None ->
+            (match declared with
+             | Just d if top -> (match row tc [d] with | Value.Row r if Va.rowIsEmpty r -> None | r -> Just r)
+             | _ -> None)
+      in
+      let ty =
+        match does with
+        | Just effects if top -> Value.Comp ty0 (M.unwrapOr effects declared)
+        | _ -> ty0
+      in
       let w2 = if getRef tc.lets == 0 then declare tc b.name (H.textOf b.name) (quote tc ctx.lvl ty) else () in
       let wn = if not top and M.isNone b.ty then T.noteBinder tc (H.uniqueOf b.name) ctx.lvl ty else () in
-      -- a definition with effects has a value only at run time
       let bound =
-        match effectsOf tc usage with
+        match does with
         | Just _ -> X.defineEffectful ctx b.name ty
         | None -> X.define ctx b.name ty (eval tc ctx.env rhs)
       in
@@ -1409,6 +1450,13 @@ fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) : (Cor
     | Just sig -> checkAgainstSig tc ctxRec b.rhs sig ty
     | None -> check tc ctxRec b.rhs ty
   in
+  -- a constant has no effects for what uses it to have: an instance, say,
+  -- whose field aborts (a function's are its type's)
+  let we =
+    match effectsOf tc usage with
+    | Just effects if getRef tc.lets == 0 -> T.errorAt tc (metaHirExpr (hirOf tc) b.rhs) "EffectNotAllowed" [quote tc ctxRec.lvl effects, Core.Row [] []] []
+    | _ -> ()
+  in
   let w = if getRef tc.lets == 0 then declare tc b.name (H.textOf b.name) (quote tc ctxRec.lvl ty) else () in
   let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (H.uniqueOf b.name, ctxRec.lvl, core)) in
   let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) (H.uniqueOf b.name)) else () in
@@ -1465,10 +1513,12 @@ fun defineGlobal (tc : Checker s) (ctx : Ctx) (g : HirGroup) : () ! { St s | e }
 -- `depth` constructors down: a meta applied to something, or a definition
 -- that would unfold but for one (`Elem ?c ?d`), as the domain of a function
 -- type (`Elem ?c ?d -> Bool`) or an argument of a data type (`Box c (Elem
--- ?c ?d)`) as much as on its own (`Checker::stuck_within`).
+-- ?c ?d)`) as much as on its own (`Checker::stuck_within`). So does a
+-- primitive given one: `So.Oh` is a `So (-1 < ?i)` once `?i` is `0`.
 fun stuckWithin (tc : Checker s) (lvl : Int) (v : Value) (depth : Int) : Bool ! { St s | e } =
   match force tc v with
   | Value.Flex _ sp -> not (V.isEmpty sp)
+  | Value.Prim _ args -> V.any (\a -> isFlex (force tc a) or stuckWithin tc lvl a depth) args
   | Value.Opaque u _ sp ->
       if blocked tc v then True
       else if depth > 0 and Hm.member u (getRef tc.datas) then
@@ -1714,7 +1764,8 @@ fun literalThrough (tc : Checker s) (ctx : Ctx) (lit : Literal) (ty : Value) : C
   match M.andThen (\u -> X.lookup ctx (H.Ident [u] method)) (Hm.lookup method (getRef tc.numberLits)) with
   | None -> mismatch ()
   | Just (f0, fty0, _) ->
-      let (f, fty) = insert tc ctx f0 fty0 in
+      -- (a method of a trait, and so pure)
+      let (f, fty, _) = insert tc ctx f0 fty0 (U.none ()) in
       (match force tc fty with
        | Value.Pi _ _ _ _ _ cod ->
            let arg = Core.Lit lit in
@@ -1777,11 +1828,11 @@ fun fallback (cx : Cx s) (again : Cx s -> (Core, Value, Usage) ! { St s | e }) (
   -- it (none, after a signature), not one a term inferred before it left
   let w0 = setRef tc.spineHere (getRef tc.inferSpine) in
   let w1 = setRef tc.inferSpine 0 in
-  let (core0, actual0, usage) = again { cx | goal = None } in
-  let (core, actual) =
+  let (core0, actual0, usage0) = again { cx | goal = None } in
+  let (core, actual, usage) =
     match force tc expected with
-    | Value.Flex m sp -> if V.isEmpty sp and fitsMeta tc ctx m actual0 then (core0, actual0) else insert tc ctx core0 actual0
-    | _ -> insert tc ctx core0 actual0
+    | Value.Flex m sp -> if V.isEmpty sp and fitsMeta tc ctx m actual0 then (core0, actual0, usage0) else insert tc ctx core0 actual0 usage0
+    | _ -> insert tc ctx core0 actual0 usage0
   in
   if subtype tc ctx.lvl actual expected then (core, expected, usage)
   else if postpone tc ctx.lvl actual expected then (core, expected, usage)
@@ -1895,10 +1946,10 @@ pass! {
            again
            (\(c : Cx s) ->
              let grade = freshValue c.tc c.ctx "the grade of this box" in
-             let (eC0, eTy0, usage) = infer c.tc c.ctx expr in
+             let (eC0, eTy0, usage0) = infer c.tc c.ctx expr in
              -- what goes in a box is a value: `[Nothing]` boxes a `Maybe
              -- ?a`, its implicit argument given, not a function of a type
-             let (eC, eTy) = insert c.tc c.ctx eC0 eTy0 in
+             let (eC, eTy, usage) = insert c.tc c.ctx eC0 eTy0 usage0 in
              let w = T.placing c.tc (metaHirExpr (hirOf c.tc) expr) (\() -> linearBox c.tc c.ctx.lvl eTy) in
              (Core.BoxIntro eC, Value.BoxTy grade eTy, U.scale usage (toPoly c.tc grade)))
            (\(c : Cx s) g ->
@@ -2040,7 +2091,11 @@ fun variable (tc : Checker s) (ctx : Ctx) (node : Int) (x0 : Ident) : (Core, Val
     failed ()
   else
     match X.lookup ctx x with
-    | Just (core, ty, key) -> (core, ty, U.var key)
+    | Just (core, ty0, key) ->
+        -- a top-level definition whose computing has effects: its value is
+        -- there only if that went well, so what uses it has them too
+        let (ty, effects) = splitComp tc ty0 in
+        (core, ty, doing (U.var key) effects)
     | None ->
         let w = T.errorOf tc "UnknownVariable" [] [H.textOf x] in
         failed ()
@@ -2237,9 +2292,9 @@ fun inferImplicitApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : 
 fun inferAutoApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, Value, Usage) ! { St s | e } =
   -- (the head of `f x @{d}` leaves its auto argument for `d`)
   let w0 = setRef tc.autoGiven (kindHirExpr (hirOf tc) f == HirExprKind.App) in
-  let (fC0, fTy0, fU) = infer tc ctx f in
+  let (fC0, fTy0, fU0) = infer tc ctx f in
   let w1 = setRef tc.autoGiven False in
-  let (fC, fTy) = T.placing tc (metaHirExpr (hirOf tc) f) (\() -> insertImplicit tc ctx fC0 fTy0) in
+  let (fC, fTy, fU) = T.placing tc (metaHirExpr (hirOf tc) f) (\() -> insertImplicit tc ctx fC0 fTy0 fU0) in
   match fTy with
   | Value.Pi _ Icit.Auto _ _ _ _ -> appliedAt tc ctx f fC fTy fU a
   | Value.Error -> failed ()
@@ -2269,13 +2324,13 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
         let w = T.errorAt tc (metaHirExpr h a) "LevelNotANumber" [] [] in
         failed ()
   else
-    let (fC0, fTy0, fU) =
+    let (fC0, fTy0, fU0) =
       if isUnitLit h f and argIsBox then
         let (c, _, _, usage) = inferType tc ctx f in
         (c, Value.Type 0, usage)
       else infer tc ctx f
     in
-    let (fC, fTy) = T.placing tc (metaHirExpr h f) (\() -> insert tc ctx fC0 fTy0) in
+    let (fC, fTy, fU) = T.placing tc (metaHirExpr h f) (\() -> insert tc ctx fC0 fTy0 fU0) in
     let boxed = match (h, a) with | HirExprBox g -> Just g | _ -> None in
     match (fTy, boxed) with
     -- brackets after a type are the graded modality, `a [r]`
@@ -2345,8 +2400,8 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
 -- `let [x] = boxed in ..`: the box elaborated, and `x` defined as its
 -- contents, which lets the body's type mention `x`.
 fun unbox (tc : Checker s) (ctx : Ctx) (x : Ident) (boxed : HirExpr) : Maybe (Ctx, Value, Core, Usage) ! { St s | e } =
-  let (bC0, bTy0, bU) = infer tc ctx boxed in
-  let (bC, bTy) = insert tc ctx bC0 bTy0 in
+  let (bC0, bTy0, bU0) = infer tc ctx boxed in
+  let (bC, bTy, bU) = insert tc ctx bC0 bTy0 bU0 in
   match bTy with
   | Value.Error -> None
   | _ ->

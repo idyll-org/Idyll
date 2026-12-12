@@ -18,6 +18,24 @@ fn value(src: &str) -> String {
     }
 }
 
+/// The same, on Silo, as native code.
+fn value_on_silo(src: &str) -> String {
+    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::meadow::Runtime::Silo);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    match out.evaluation {
+        Some(Evaluation::Value(v)) => v,
+        other => panic!("{src}\nran on Silo to {other:?}"),
+    }
+}
+
+/// A program's value on Glade and on Silo, which must be the one value.
+fn value_on_both(src: &str) -> String {
+    let glade = value(src);
+    assert_eq!(value_on_silo(src), glade, "{src}");
+    glade
+}
+
 /// What a program prints, running its `main`.
 fn printed(src: &str) -> String {
     let out = pipeline::run(src, &OPTS);
@@ -194,7 +212,7 @@ fn tuples_are_pairs() {
 
 #[test]
 fn arrays() {
-    let a = "use Std.Collections.Array (get, set, map, foldl, filter, reverse, range, sum, zip, checkIndex, at, indices, toList)\n\n";
+    let a = "use Std.Collections.Array (Index, get, set, update, map, foldl, foldr, filter, find, reverse, range, sum, zip, checkIndex, at, indices, toList)\n\n";
     assert_eq!(value(&format!("{a}get #[1; 2; 3] 1")), "Just 2");
     assert_eq!(value(&format!("{a}get #[1; 2; 3] 3")), "Nothing");
     // persistent: the old array is still there
@@ -203,12 +221,121 @@ fn arrays() {
     assert_eq!(value(&format!("{a}filter (\\(x : [] Int) -> x % 2 == 0) (range 0 7)")), "#[0; 2; 4; 6]");
     assert_eq!(value(&format!("{a}reverse #[1; 2; 3]")), "#[3; 2; 1]");
     assert_eq!(value(&format!("{a}zip #[1; 2] #[\"a\"; \"b\"; \"c\"]")), "#[(1, \"a\"); (2, \"b\")]");
+    // every element is read with a proof that its index is in range, so
+    // nothing here aborts, at either end or past it
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[;]\n\n(get #[1; 2; 3] (0 - 1), get #[1; 2; 3] 0, get xs 0)")), "(Nothing, Just 1, Nothing)");
+    assert_eq!(value(&format!("{a}(update #[1; 2] 1 (\\(x : Int) -> x * 10), update #[1; 2] 2 (\\(x : Int) -> x * 10))")), "(#[1; 20], #[1; 2])");
+    assert_eq!(value(&format!("{a}(foldl (\\(acc : Int) (x : Int) -> acc * 10 + x) 0 #[1; 2; 3], foldr (\\(x : Int) (acc : Int) -> acc * 10 + x) 0 #[1; 2; 3])")), "(123, 321)");
+    assert_eq!(value(&format!("{a}(find (\\(x : Int) -> x > 1) #[1; 2; 3], find (\\(x : Int) -> x > 5) #[1; 2; 3])")), "(Just 2, Nothing)");
     // an index checked once, then used without failing
     assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 2 of\n  Just i -> at xs i\n  Nothing -> 0")), "30");
-    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Std.Num.Fin.Fin (Std.Collections.Array.size xs)) -> at xs i) (indices xs)")), "10 :: 20 :: 30 :: Nil");
-    // an index outside an array stops the program, as dividing by zero does
-    let out = pipeline::run("arrayGet #[1; 2] 5", &OPTS);
-    assert_eq!(out.evaluation, Some(Evaluation::Stopped("arrayGet: index 5 out of bounds (len 2)".into())));
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\ncase checkIndex xs 3 of\n  Just i -> at xs i\n  Nothing -> 0")), "0");
+    assert_eq!(value(&format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nStd.Collections.List.map (\\(i : Index (arrayLen xs)) -> at xs i) (indices xs)")), "10 :: 20 :: 30 :: Nil");
+    // an index of one array is not one of another
+    let other = format!("{a}xs : Array Int\nxs = #[10; 20; 30]\n\nys : Array Int\nys = #[1;]\n\ncase checkIndex xs 2 of\n  Just i -> at ys i\n  Nothing -> 0");
+    assert!(rejected(&other).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(&other));
+}
+
+#[test]
+fn an_index_outside_an_array_aborts_and_proves_nothing() {
+    // the prelude's `arrayGet` checks, and aborts with the index and the
+    // length: an effect, which a handler can take
+    let out = pipeline::run("main : () -> () ! Eff\nmain () = printInt (arrayGet #[1; 2] 5)\n", &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(out.evaluation, Some(Evaluation::Exited(1)));
+    assert_eq!(out.errors, "arrayGet: index 5 out of bounds (len 2)\n");
+    assert_eq!(value("handle arrayGet #[1; 2] 5 with\n  abort m k -> let u = putErr m in 0 - 1\n"), "-1");
+    assert_eq!(value("arrayGet #[1; 2] 1"), "2");
+    // so a pure term cannot be made of it, and nothing false can be proved
+    // by one that stops
+    let void = "data Void\n\nboom : Void\nboom = arrayGet (arrayFromList Nil) 0\n";
+    assert!(rejected(void).iter().any(|m| m.contains("effects not allowed")), "{:?}", rejected(void));
+    let typed = "data Void\n\nf : () -> Void\nf u = (arrayGet #[;] 0 : Void)\n\n1\n";
+    assert!(!rejected(typed).is_empty());
+    // the pure read wants a proof, which no index outside the array has
+    let forged = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 (InBounds.InBounds So.Oh So.Oh)\n";
+    assert!(rejected(forged).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(forged));
+    let oh = "data Void\n\nboom : Void\nboom = arrayAt (arrayFromList Nil) 0 So.Oh\n";
+    assert!(rejected(oh).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(oh));
+    // nor can a program declare the native again, with a type of its own
+    for ty in [
+        "arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> a",
+        "arrayAt : {a : Type} -> (xs : [0..1] Array a) -> (i : Int) -> (ok : [0] ()) -> a",
+        "marrayGet : {a : Type} -> Array a -> Int -> a",
+        "arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void",
+    ] {
+        let src = format!("data Void\n\n@native\n{ty}\n\n1\n");
+        assert_eq!(rejected(&src), ["@native is for the prelude and Std"], "{src}");
+    }
+}
+
+#[test]
+fn a_bounds_proof_is_written_out_where_the_numbers_are() {
+    let two = "two : (ok : [0] InBounds 1 3) -> Int\ntwo ok = 5\n\n";
+    assert_eq!(value(&format!("{two}two (InBounds.InBounds So.Oh So.Oh)")), "5");
+    // half of one, where half is known
+    assert_eq!(value("from0 : (n : Int) -> (hi : [0] So (intLt 0 n)) -> InBounds 0 n\nfrom0 n hi = InBounds.InBounds So.Oh hi\n\n1"), "1");
+    let past = "two : (ok : [0] InBounds 5 3) -> Int\ntwo ok = 5\n\ntwo (InBounds.InBounds So.Oh So.Oh)\n";
+    assert_eq!(rejected(past), ["type mismatch"]);
+    let unknown = "f : (n : Int) -> InBounds 0 n\nf n = InBounds.InBounds So.Oh So.Oh\n\n1\n";
+    assert_eq!(rejected(unknown), ["type mismatch"]);
+}
+
+/// `g01` to `g07` of what an audit tried: a read, or a division, waiting
+/// for its proof.
+#[test]
+fn what_waits_for_a_proof_does_nothing_until_it_has_one() {
+    let part = "part : {b : Type} -> (ys : Array b) -> (d : b) -> (i : Int) -> (f : ((ok : [0] InBounds i (arrayLen ys)) -> b)) -> b\n\
+                part ys d i f = case arrayIndex ys i of\n  Just ok -> f ok\n  Nothing -> d\n\n\
+                xs : Array Int\nxs = #[10; 20; 30]\n\n";
+    // the native, given all but the proof
+    assert_eq!(value_on_both(&format!("{part}(part xs 0 2 (arrayAt xs 2), part xs 0 3 (arrayAt xs 3), part xs 0 (0 - 1) (arrayAt xs (0 - 1)))")), "(30, 0, 0)");
+    // and held in a variable, on the way to one
+    let held = "v : Int -> Int\nv i = let f = arrayAt xs i in case arrayIndex xs i of\n  Just ok -> f ok\n  Nothing -> 0 - 1\n\n";
+    assert_eq!(value_on_both(&format!("{part}{held}(v 1, v 9)")), "(20, -1)");
+    // a lambda of one
+    let lambda = "via : Int -> Int\nvia i = part xs 7 i (\\(ok : [0] InBounds i (arrayLen xs)) -> arrayAt xs i ok)\n\n";
+    assert_eq!(value_on_both(&format!("{part}{lambda}(via 1, via 3)")), "(20, 7)");
+    // the element is whatever the array holds
+    let floats = "fl : Array Float\nfl = #[1.5; 2.5]\n\nss : Array String\nss = #[\"a\"; \"bc\"]\n\n";
+    assert_eq!(
+        value_on_both(&format!("{part}{floats}(part fl 0.0 1 (arrayAt fl 1), part fl 0.0 2 (arrayAt fl 2), part ss \"none\" 1 (arrayAt ss 1), part ss \"none\" 2 (arrayAt ss 2))")),
+        "(2.5, 0.0, \"bc\", \"none\")"
+    );
+    // anything else that needs a proof: a division, in a function or a
+    // lambda, whose argument is all that is left
+    let division = "app : (b : Bool) -> (h : ((p : [0] So b) -> Int)) -> Int\napp b h = case holds b of\n  Just p -> h p\n  Nothing -> 0 - 1\n\n\
+                    by : (x : Int) -> (y : Int) -> (p : [0] So (y != 0)) -> Int\nby x y p = x / y\n\n";
+    assert_eq!(value_on_both(&format!("{division}(app (2 != 0) (by 4 2), app (0 != 0) (by 4 0), app (0 != 0) (\\(p : [0] So (0 != 0)) -> 4 / 0))")), "(2, -1, -1)");
+    // and one with an effect does it each time it is applied, not once
+    // before
+    let effect = "app : (h : [] ((p : [0] Int) -> Int ! Console)) -> Int ! Console\napp h = let u = putStr \"before \" in h 1 + h 2\n\n\
+                  f : (p : [0] Int) -> Int ! Console\nf p = let u = putStr \"ran \" in 1\n\n";
+    let said = printed(&format!("{effect}main : () -> () ! Eff\nmain () = let a = printInt (app f) in printInt (app (\\(p : [0] Int) -> let u = putStr \"lam \" in 1))\n"));
+    assert_eq!(said, "before ran ran 2\nbefore lam lam 2\n");
+}
+
+#[test]
+fn an_array_read_with_a_default_is_total_on_every_runtime() {
+    let src = "xs : Array Int\nxs = #[4; 5]\n\nf : Int -> Int\nf i = arrayGetOr 9 xs i\n\ng : (h : Int -> Int) -> Int\ng h = h 0 * 100 + h (0 - 1) * 10 + h 1\n\n\
+               (f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), Std.Collections.Array.getOr 9 xs (0 - 2), Std.Bytes.bytesGetOr 3 xs (0 - 1))";
+    assert_eq!(value_on_both(src), "(4, 5, 9, 9, 9, 495, 9, 3)");
+}
+
+#[test]
+fn the_pure_read_takes_a_proof_from_an_ordinary_comparison() {
+    // `arrayIndex` is the comparison a program makes anyway, `0 <= i` and
+    // `i < arrayLen xs`, and gives the proof in the branch where it holds
+    let get = "get : {a : Type} -> (xs : Array a) -> (i : Int) -> Maybe a\nget xs i = case arrayIndex xs i of\n  Just ok -> Just (arrayAt xs i ok)\n  Nothing -> Nothing\n\n";
+    assert_eq!(value(&format!("{get}(get #[10; 20; 30] 2, get #[10; 20; 30] 3, get #[10; 20; 30] (0 - 1))")), "(Just 30, Nothing, Nothing)");
+    // a sum in a loop, pure, with no `Abort`
+    let sum = "@terminating\nsumFrom : (xs : Array Int) -> (i : Int) -> (acc : Int) -> Int\nsumFrom xs i acc = case arrayIndex xs i of\n  Just ok -> sumFrom xs (i + 1) (acc + arrayAt xs i ok)\n  Nothing -> acc\n\n";
+    assert_eq!(value(&format!("{sum}sumFrom #[1; 2; 3; 4] 0 0")), "10");
+    // the proof is for that array and that index: another's is refused
+    let index = "f : (xs : Array Int) -> (i : Int) -> Int\nf xs i = case arrayIndex xs i of\n  Just ok -> arrayAt xs (i + 1) ok\n  Nothing -> 0\n\n1\n";
+    assert!(rejected(index).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(index));
+    let array = "f : (xs : Array Int) -> (ys : Array Int) -> (i : Int) -> Int\nf xs ys i = case arrayIndex xs i of\n  Just ok -> arrayAt ys i ok\n  Nothing -> 0\n\n1\n";
+    assert!(rejected(array).iter().any(|m| m.contains("mismatch")), "{:?}", rejected(array));
 }
 
 #[test]
@@ -228,15 +355,28 @@ fn a_function_from_a_module_that_is_not_linear_fits_the_library() {
 
 #[test]
 fn mutable_arrays() {
-    let m = "use Std.Collections.MArray (MArray, new, write, read, freeze, thaw, swap, modify, generate)\n\n";
+    let m = "use Std.Collections.MArray (MArray, new, write, read, readOr, tryRead, freeze, thaw, swap, modify, generate)\n\n";
     assert_eq!(value(&format!("{m}freeze (write (write (new 3 0) 0 7) 2 9)")), "#[7; 0; 9]");
     assert_eq!(value(&format!("{m}freeze (swap (thaw (generate 4 0 (\\(i : [] Int) -> i * 10))) 0 3)")), "#[30; 10; 20; 0]");
     assert_eq!(value(&format!("{m}freeze (modify (new 2 5) 1 (\\(x : [] Int) -> x + x))")), "#[5; 10]");
+    // an index that is not one changes nothing
+    assert_eq!(value(&format!("{m}(freeze (modify (new 2 5) 2 (\\(x : [] Int) -> x + x)), freeze (swap (new 2 5) 0 9))")), "(#[5; 5], #[5; 5])");
     // a read gives back the array, which is linear and must be used, and
     // the element boxed, to use as often as wanted
     assert_eq!(value(&format!("{m}case read (new 2 21) 1 of\n  (b, m2) -> let [x] = b in (x + x, freeze m2)")), "(42, #[21; 21])");
+    assert_eq!(value(&format!("{m}case readOr 7 (new 2 21) 2 of\n  (b, m2) -> let [x] = b in (x, freeze m2)")), "(7, #[21; 21])");
+    assert_eq!(value(&format!("{m}case tryRead (new 2 21) (0 - 1) of\n  (found, m2) -> (Std.Maybe.isJust found, freeze m2)")), "(False, #[21; 21])");
     // and, in a linear module, dropping the array is an error
     assert!(!rejected(&format!("@linear\n\n{m}case read (new 2 21) 1 of\n  (b, m2) -> let [x] = b in x + x")).is_empty());
+    // `read` checks the index, and aborts outside the array; the runtime's
+    // read, which does not, is the module's own, and a pure read of an
+    // empty `MArray Void` cannot be written
+    let out = pipeline::run(&format!("{m}main : () -> () ! Eff\nmain () = case read (new 2 21) 5 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in printInt x\n"), &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!((out.evaluation, out.errors.as_str()), (Some(Evaluation::Exited(1)), "MArray.read: index 5 out of bounds\n"));
+    assert!(!rejected("use Std.Collections.MArray (marrayGet)\n\n1\n").is_empty());
+    let void = format!("{m}data Void\n\nboom : Void\nboom = case read (thaw (arrayFromList Nil)) 0 of\n  (b, m2) -> let [x] = b in let a = freeze m2 in x\n");
+    assert!(rejected(&void).iter().any(|e| e.contains("effects not allowed")), "{:?}", rejected(&void));
 }
 
 #[test]
@@ -275,6 +415,20 @@ fn rrb_vectors() {
     assert_eq!(value(&format!("{v}isEmpty (drop (fromList #[1, 2]) 2)")), "True");
     assert_eq!(value(&format!("{v}toList (takeWhile (\\(x : [] Int) -> x < 3) (fromList #[1, 2, 3, 1]))")), "1 :: 2 :: Nil");
     assert_eq!(value(&format!("{v}toList (concat (fromList #[fromList #[1, 2], fromList #[3]]))")), "1 :: 2 :: 3 :: Nil");
+}
+
+#[test]
+fn a_vector_is_drained_from_either_end() {
+    // each length a shape of its own: a buffer and no tree, whole chunks,
+    // a chunk more. Every element comes out, in order, once
+    let drained = "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\n\n\
+                   front : (v : Vector Int) -> (i : Int) -> Bool ! Div\n\
+                   front v i = case V.get v 0 of\n  Nothing -> V.len v == 0 and i == 0\n  Just x -> x == 100 - i and V.len v == i and front (V.popFront v) (i - 1)\n\n\
+                   back : (v : Vector Int) -> (i : Int) -> Bool ! Div\n\
+                   back v i = case V.last v of\n  Nothing -> V.len v == 0 and i == 0\n  Just x -> x == 99 + i and V.len v == i and back (V.popBack v) (i - 1)\n\n\
+                   both : Int -> Bool ! Div\nboth n = front (V.range (100 - n) 100) n and back (V.range 100 (100 + n)) n\n\n\
+                   (both 1, both 32, both 33, both 64, both 65, both 70, both 100, both 1100)";
+    assert_eq!(value_on_both(drained), "(True, True, True, True, True, True, True, True)");
 }
 
 #[test]
@@ -748,7 +902,7 @@ fn st_cells_and_arrays_are_changed_in_place_as_meadows_are() {
     let src = format!(
         "{ST}sumTo : (n : Int) -> Int\nsumTo n = St.value (St.forRange 1 (n + 1) (\\(i : [] Int) (r : StRef Int) -> St.modifyRef r (\\(t : [] Int) -> t + i)) (St.newRef 0))\n\n\
          reversed : (v : Vector Int) -> Vector Int\nreversed v = case St.length (St.fromVec v) of\n  (bn, a) -> let [n] = bn in let [v] = St.toVec (St.forRange 0 (n / 2) (\\(i : [] Int) (m : StArray Int) -> St.swap m i (n - 1 - i)) a) in v\n\n\
-         fibStep : (i : [] Int) -> (m : StArray Int) -> StArray Int\nfibStep i m = case St.get m (i - 1) of\n  (b1, m2) -> case St.get m2 (i - 2) of\n    (b2, m3) -> let [x] = b1 in let [y] = b2 in St.set m3 i (x + y)\n\n\
+         fibStep : (i : [] Int) -> (m : StArray Int) -> StArray Int\nfibStep i m = case St.getOr 0 m (i - 1) of\n  (b1, m2) -> case St.getOr 0 m2 (i - 2) of\n    (b2, m3) -> let [x] = b1 in let [y] = b2 in St.set m3 i (x + y)\n\n\
          fibs : (n : Int) -> Vector Int\nfibs n =\n  let start = St.newArray n 0 in\n  let seeded = if n > 1 then St.set start 1 1 else start in\n  let [v] = St.toVec (St.forRange 2 n fibStep seeded) in v\n\n\
          below : (k : [] Int) -> (r : StRef Int) -> (Bool [], StRef Int)\nbelow k r = case St.getRef r of\n  (b, r2) -> let [x] = b in ([x < k], r2)\n\n\
          counted : () -> Int ! Div\ncounted u = St.value (St.while (below 5) (\\(r : StRef Int) -> St.modifyRef r (\\(x : [] Int) -> x + 1)) (St.newRef 0))\n\n\
@@ -784,9 +938,41 @@ fn a_linear_value_is_never_shared() {
     // a program's is used at most once
     assert_eq!(value(&format!("{m}arr : MArray Int\narr = new 2 0\n\nfreeze (write arr 1 5)")), "#[0; 5]");
     assert_eq!(linear(&format!("{m}arr : MArray Int\narr = new 2 0\n\n(freeze arr, freeze arr)")), 1);
+    // an array of them is linear as they are: reading one twice would give
+    // one array, written in place, two names
+    let held = format!("{m}xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\n\n");
+    assert_eq!(linear(&format!("{held}f : (ys : [] Array (MArray Int)) -> (Array Int, Array Int)\nf ys = case arrayIndex ys 0 of\n  Just ok -> (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))\n  Nothing -> (#[;], #[;])\n\nf (xs 1)\n")), 1);
+    assert_eq!(linear(&format!("{held}let ys = xs 1 in (arrayToList ys, arrayToList ys)\n")), 1);
+    assert_eq!(value(&format!("{held}case arrayToList (xs 1) of\n  m :: rest -> freeze (write m 0 3)\n  Nil -> #[;]")), "#[3;]");
+    assert_eq!(value("let ys = #[#[1; 2]; #[3;]] in (arrayLen ys, arrayLen ys)"), "(2, 2)");
     // and what holds one many times over, and is no linear value itself,
     // is fine: a list of them, `Maybe` one, a pair
     assert_eq!(value(&format!("{m}case (Just (new 1 3), new 2 4 :: Nil) of\n  (Just a, b :: rest) -> (freeze a, freeze b)\n  other -> (#[0;], #[0;])")), "(#[3;], #[4; 4])");
+}
+
+#[test]
+fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
+    // a function or constructor generic in the type of what it erases,
+    // given where that type is known: it is passed what it takes itself
+    let g = "data G (k : Type 1) : Type 1 where\n  G : (x : [0] k) -> (n : Int) -> G k\n\n\
+             q : {k : Type 1} -> G k -> Int\nq (G.G x n) = n\n\n\
+             fnk : {k : Type 1} -> (x : [0] k) -> (n : Int) -> Int\nfnk x n = n\n\n\
+             mkg : (h : (x : [0] Type) -> (n : Int) -> G Type) -> Int\nmkg h = q (h Int 12)\n\n\
+             ap : (h : (x : [0] Type) -> (n : Int) -> Int) -> Int\nap h = h Int 13\n\n";
+    assert_eq!(value_on_both(&format!("{g}(mkg G.G, ap fnk)\n")), "(12, 13)");
+    // an erased field is shown as `_`, and no value of its type is hidden
+    // for it
+    let t = "data T : Type where\n  A : (n : Int) -> T\n  B : (p : [0] Int) -> (n : Int) -> T\n  C : (p : [0] Int) -> T\n\n";
+    assert_eq!(value_on_both(&format!("{t}T.A 3\n")), "A 3");
+    assert_eq!(value_on_both(&format!("{t}(T.B 4 5, T.C 6 :: T.A 7 :: Nil, (Nothing : Maybe T))\n")), "(B _ 5, (C _) :: (A 7) :: Nil, Nothing)");
+    // and what is given for an erased parameter is freed, once, by a closure
+    // that takes it (Silo once kept each of these for good)
+    let src = "zs : (x : [0] String) -> Int\nzs x = 1\n\n\
+               call : (f : [] (String -> Int)) -> String -> Int\ncall f s = f s\n\n\
+               loop : (f : [] (String -> Int)) -> (n : [] Int) -> (acc : [] Int) -> Int ! Div\n\
+               loop f n acc = if n == 0 then acc else loop f (n - 1) (acc + call f (showInt n ++ \"!\"))\n\n\
+               loop zs 100000 0\n";
+    assert_eq!(value_on_both(src), "100000");
 }
 
 #[test]

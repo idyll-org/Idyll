@@ -999,8 +999,8 @@ reversed v = case St.length (St.fromVec v) of
   (bn, a) -> let [n] = bn in let [v] = St.toVec (St.forRange 0 (n / 2) (\(i : [] Int) (m : StArray Int) -> St.swap m i (n - 1 - i)) a) in v
 
 fibStep : (i : [] Int) -> (m : StArray Int) -> StArray Int
-fibStep i m = case St.get m (i - 1) of
-  (b1, m2) -> case St.get m2 (i - 2) of
+fibStep i m = case St.getOr 0 m (i - 1) of
+  (b1, m2) -> case St.getOr 0 m2 (i - 2) of
     (b2, m3) -> let [x] = b1 in let [y] = b2 in St.set m3 i (x + y)
 
 fibs : (n : Int) -> Vector Int
@@ -1948,3 +1948,242 @@ f : Q v -> Int
 f q = k q
 
 f (MkQ {Z} {Int} {Vec.Nil})
+%%%
+-- what waits for a proof does nothing until it has one: a native, a function and a lambda, each with only erased arguments to come
+part : {b : Type} -> (ys : Array b) -> (d : b) -> (i : Int) -> (f : ((ok : [0] InBounds i (arrayLen ys)) -> b)) -> b
+part ys d i f = case arrayIndex ys i of
+  Just ok -> f ok
+  Nothing -> d
+
+app : (b : Bool) -> (h : ((p : [0] So b) -> Int)) -> Int
+app b h = case holds b of
+  Just p -> h p
+  Nothing -> 0 - 1
+
+by : (x : Int) -> (y : Int) -> (p : [0] So (y != 0)) -> Int
+by x y p = x / y
+
+xs : Array Int
+xs = #[10; 20; 30]
+
+fl : Array Float
+fl = #[1.5; 2.5]
+
+held : Int -> Int
+held i = let f = arrayAt xs i in case arrayIndex xs i of
+  Just ok -> f ok
+  Nothing -> 0 - 1
+
+(part xs 0 2 (arrayAt xs 2), part xs 0 3 (arrayAt xs 3), part fl 0.0 1 (arrayAt fl 1), part fl 0.0 2 (arrayAt fl 2), held 1, held 9, app (2 != 0) (by 4 2), app (0 != 0) (by 4 0), app (0 != 0) (\(p : [0] So (0 != 0)) -> 4 / 0))
+%%%
+-- a function of an erased argument is one wherever it goes: between others, where the result may be a function, a constructor with an erased field, a function whose result is made after its first argument
+data Ix (n : Int) : Type where
+  Ix : (i : Int) -> (ok : [0] So (intLt i n)) -> Ix n
+
+mk : (n : Int) -> (i : Int) -> (ok : [0] So (intLt i n)) -> Ix n
+mk n i = Ix.Ix i
+
+got : (n : Int) -> (i : Int) -> Int
+got n i = case holds (intLt i n) of
+  Just ok -> (case mk n i ok of
+    Ix.Ix j k -> j)
+  Nothing -> 0 - 1
+
+two : (p : [0] Int) -> (x : Int) -> (q : [0] Int) -> Int
+two p x q = x * 2
+
+ap2 : (h : (p : [0] Int) -> (x : Int) -> (q : [0] Int) -> Int) -> Int
+ap2 h = h 1 21 2
+
+fn : (k : Int) -> (p : [0] Int) -> Int -> Int
+fn k p = if k == 0 then intAdd 1 else intMul k
+
+gen : {b : Type} -> (h : (p : [0] Int) -> b) -> b
+gen h = h 7
+
+pick : Int -> Int -> Int
+pick x = if x == 0 then intAdd 1 else intMul x
+
+use2 : (h : Int -> Int -> Int) -> Int
+use2 h = h 3 4
+
+once : (h : Int -> Int) -> Int
+once h = h 1
+
+never : (x : [0] Int) -> Int
+never x = 5
+
+(got 5 3, got 5 7, ap2 two, ap2 (\(p : [0] Int) (x : Int) (q : [0] Int) -> x + 1), gen (fn 0) 5 + gen (fn 3) 5, use2 pick, once never)
+%%%
+-- an array read with a default, below the array as past it, and given all but the index
+xs : Array Int
+xs = #[4; 5]
+
+f : Int -> Int
+f i = arrayGetOr 9 xs i
+
+g : (h : Int -> Int) -> Int
+g h = h 0 * 100 + h (0 - 1) * 10 + h 1
+
+(f 0, f 1, f 2, f (0 - 1), f (0 - 9223372036854775807 - 1), g (arrayGetOr 9 xs), arrayGetOr 7 xs 1, arrayGetOr 7 xs 2)
+%%%
+-- a vector drained from the front, through the tree and out of the last buffer
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+drain : (v : Vector Int) -> (acc : Int) -> Int ! Div
+drain v acc = case V.get v 0 of
+  Nothing -> acc
+  Just x -> drain (V.popFront v) (acc * 7 + x)
+
+(drain (V.range 0 33) 0, drain (V.range 0 70) 0, drain (V.range 0 100) 0)
+%%%
+-- a definition with effects, whose effects what uses it has
+data Void
+
+boom = (arrayGet #[;] 0 : Void)
+
+any : {a : Type} -> a ! Abort
+any = abort "x"
+
+half : Int ! Abort
+half = 2
+
+again : Int ! Abort
+again = half + half
+
+bad1 : Void
+bad1 = boom
+
+bad2 : () -> Void
+bad2 u = any
+
+bad3 : Int
+bad3 = again
+
+f : (p : [0] Void) -> Int
+f p = 1
+
+bad4 : Int
+bad4 = f boom
+
+1
+%%%
+-- proofs of bounds written out, where the numbers are there to compute with
+two : (ok : [0] InBounds 1 3) -> Int
+two ok = 5
+
+from0 : (n : Int) -> (hi : [0] So (intLt 0 n)) -> InBounds 0 n
+from0 n hi = InBounds.InBounds So.Oh hi
+
+bad : (n : Int) -> InBounds 0 n
+bad n = InBounds.InBounds So.Oh So.Oh
+
+two (InBounds.InBounds So.Oh So.Oh)
+%%%
+-- a native of a program's own, which could say anything
+data Void
+
+@native
+arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Void
+
+boom : Void
+boom = arrayLen #[1; 2]
+
+1
+%%%
+-- an operation with an erased argument: performed, given part of what it takes, and handled
+effect Ask where
+  ask : (p : [0] Int) -> (n : Int) -> Int
+  say : {a : Type} -> (x : a) -> (q : [0] Int) -> ()
+
+ap : (h : (p : [0] Int) -> (n : Int) -> Int ! {Ask | e}) -> Int ! {Ask | e}
+ap h = h 1 20
+
+ap1 : (h : (n : Int) -> Int ! {Ask | e}) -> Int ! {Ask | e}
+ap1 h = h 5
+
+sayIt : (h : (q : [0] Int) -> () ! {Ask | e}) -> () ! {Ask | e}
+sayIt h = h 3
+
+run : (b : () -> Int ! {Ask, Console}) -> Int ! Console
+run b = handle b () with
+  return x -> x
+  ask p n k -> k (n + 1)
+  say x q k -> let u = putStr "said " in k ()
+
+run (\(u : ()) -> let a = ap ask in let b = ap1 (ask 2) in let c = sayIt (say "x") in let d = sayIt (say 7) in a * 100 + b)
+%%%
+-- a constructor and a function that erase a parameter of a type they are generic in, given where the type is known: what is passed on is by what they take themselves
+data G (k : Type 1) : Type 1 where
+  G : (x : [0] k) -> (xs : List Int) -> (s : String) -> G k
+
+fnk : {k : Type 1} -> (x : [0] k) -> (n : Int) -> Int
+fnk x n = n
+
+ap : (h : (x : [0] Type) -> (n : Int) -> Int) -> Int
+ap h = h Int 12
+
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: r) = x + sum r
+
+q : {k : Type 1} -> G k -> (Int, String)
+q (G.G x n s) = (sum n, s)
+
+mkg : (h : (x : [0] Type) -> (xs : List Int) -> (s : String) -> G Type) -> (Int, String)
+mkg h = q (h Int (1 :: 2 :: Nil) "hello")
+
+(ap fnk, mkg G.G)
+%%%
+-- the same of a constructor with one field after what it erases
+data G (k : Type 1) : Type 1 where
+  G : (x : [0] k) -> (n : Int) -> G k
+
+q : {k : Type 1} -> G k -> Int
+q (G.G x n) = n
+
+mkg : (h : (x : [0] Type) -> (n : Int) -> G Type) -> Int
+mkg h = q (h Int 12)
+
+mkg G.G
+%%%
+-- an erased field is shown as `_`, and the others are shown
+data T : Type where
+  A : (n : Int) -> T
+  B : (p : [0] Int) -> (n : Int) -> T
+  C : (p : [0] Int) -> T
+
+m : Maybe T
+m = Nothing
+
+(T.A 3, T.B 4 5 :: T.C 6 :: Nil, Just (T.B 1 2), (m, 3, (Nil : List T)), #[T.C 1; T.A 2])
+%%%
+-- a value with an erased field, alone
+data T : Type where
+  B : (p : [0] String) -> (n : Int) -> (q : [0] Int) -> T
+
+T.B "gone" 5 6
+%%%
+-- an array of linear values is linear: an element read from it twice would be one array written in place under two names
+use Std.Collections.MArray (MArray, new, write, freeze)
+
+xs : (n : Int) -> Array (MArray Int)
+xs n = #[new 1 0;]
+
+f : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (arrayLen ys)) -> (Array Int, Array Int)
+f ys ok = (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))
+
+1
+%%%
+-- what is called with something to free where its parameter is erased frees it
+zs : (x : [0] String) -> Int
+zs x = 1
+
+ap : (f : String -> Int) -> String -> Int
+ap f s = f (s ++ s)
+
+gen : {a : Type} -> (h : (x : [0] a) -> Int) -> (x : [0] a) -> Int
+gen h x = h x
+
+(ap zs "ab", gen zs "c", gen (\(x : [0] Float) -> 2) 1.5)

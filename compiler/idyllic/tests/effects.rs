@@ -559,6 +559,62 @@ fn a_program_gives_up_with_abort() {
 }
 
 #[test]
+fn what_uses_a_definition_with_effects_has_them() {
+    // a definition that is no function runs once, before what uses it, and
+    // may never have a value: so its effects are part of its type, worked
+    // out where it has no signature...
+    let boom = "data Void\n\nboom = (arrayGet #[;] 0 : Void)\n\n";
+    let shown = |src: &str, name: &str| {
+        let out = accepts(src);
+        out.decls.iter().find(|(x, _)| x == name).unwrap_or_else(|| panic!("no {name}")).1.clone()
+    };
+    let pure = |label: &str| format!("effects not allowed: this has the effects {label}, but its type allows none");
+    let check = |src: &str| diags(&pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false }));
+    // ...and a pure definition cannot be made of one, whatever the effect
+    // and however it is reached
+    for (defs, effect) in [
+        (boom, "Abort"),
+        ("data Void\n\nboom = (abort \"x\" : Void)\n\n", "Abort"),
+        ("data Void\n\nspin : () -> Void ! Div\nspin u = spin u\n\nboom : Void ! Div\nboom = spin ()\n\n", "Div"),
+        // (its implicit argument worked out where it is used)
+        ("data Void\n\nboom : {a : Type} -> a ! Abort\nboom = abort \"x\"\n\n", "Abort"),
+        // (its signature says it may, though it does not)
+        ("data Void\n\nboom : Int ! Abort\nboom = 1\n\n", "Abort"),
+        // (one of another)
+        ("data Void\n\nfirst = (abort \"x\" : Void)\n\nboom = first\n\n", "Abort"),
+    ] {
+        let of = if defs.contains("Int !") { "Int" } else { "Void" };
+        for d in [format!("d : {of}\nd = boom\n"), format!("d : () -> {of}\nd u = boom\n"), format!("d : () -> {of}\nd u = let x = boom in x\n")] {
+            assert_eq!(check(&format!("{defs}{d}")), [pure(effect)], "{defs}{d}");
+        }
+        // one that says so can
+        assert!(check(&format!("{defs}d : {of} ! {effect}\nd = boom\n")).is_empty(), "{defs}");
+    }
+    assert_eq!(check(&format!("{boom}d : List Void\nd = boom :: Nil\n")), [pure("Abort")]);
+    // (looked into, as a variable is)
+    let record = "data Void\n\nrecord R = { v : Void }\n\nr = R { v = abort \"x\" }\n\n";
+    assert_eq!(check(&format!("{record}d : Void\nd = r.v\n")), [pure("Abort")]);
+    assert_eq!(check(&format!("{record}d : Void\nd = case r of\n  x -> x.v\n")), [pure("Abort")]);
+    // an instance is a constant, with no effects for what finds it to have
+    let instance = "data Void\n\ntrait Foo (a : Type) where\n  x : a\n\ninstance Foo Void where\n  x = abort \"no\"\n\nd : Void\nd = x\n";
+    assert_eq!(check(instance), [pure("Abort")]);
+    // nor can a proof, which is never run
+    let erased = format!("{boom}f : (p : [0] Void) -> Int\nf p = 1\n\nf boom\n");
+    assert_eq!(check(&erased), ["an erased argument must be pure: this has the effects Abort, but it is never run, so they could not happen"]);
+    // nor a type
+    assert_eq!(
+        check("data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nn : Int ! Abort\nn = abort \"x\"\n\nf : IEq n n -> Int\nf e = 1\n"),
+        ["a type must be pure: computing this type has the effects Abort"]
+    );
+    assert_eq!(shown("half : Int ! Abort\nhalf = if 1 == 1 then 2 else abort \"odd\"\n", "half"), "Int ! Abort");
+    assert_eq!(shown("half = if 1 == 1 then 2 else (abort \"odd\" : Int)\n", "half"), "Int ! Abort");
+    // a local one's effects are the `let`'s, as ever
+    assert!(check("f : Int -> Int ! Abort\nf n = let x = (abort \"no\" : Int) in x + x\n").is_empty());
+    // and a program uses one as it likes
+    assert_eq!(value("half : Int ! Abort\nhalf = if 1 == 1 then 2 else abort \"odd\"\n\nhalf + half\n"), "4 : Int");
+}
+
+#[test]
 fn main_is_a_function_of_unit_with_the_runtimes_effects() {
     let wrong = |ty: &str| format!("main has the wrong type: main is {ty}");
     rejects("main : Int\nmain = 3\n", &[&wrong("Int")]);

@@ -923,7 +923,7 @@ up to the value. Some values must never be shared whatever binder holds
 them: a mutable array, written in place, would be seen changing through
 any other name for it. So a type can be linear itself. `MArray` is, and so
 is a data type with a field of a linear type, or applied to one (`Pair
-(Int []) (MArray Int)`). In every module, linear or not:
+(Int []) (MArray Int)`), and an `Array` of them. In every module, linear or not:
 
 - a variable of a linear type is used at most once, whatever its grade;
 - a binder of one that says no grade is `[1]`, so a constructor's field
@@ -2018,18 +2018,52 @@ one, and `#[;]` the empty array.
 #[10; 99; 30] : Array Int
 > arrayGet #[10; 20; 30] 5
 : Int
-(stopped: arrayGet: index 5 out of bounds (len 3))
+(exited with 1)
 ```
 
-An index outside the array stops the program, as dividing by zero does.
+An index outside the array aborts: `arrayGet` checks the index, and if
+it is not one of the array's, it performs `Abort` (see [The world and
+`main`](#the-world-and-main)), whose message, `arrayGet: index 5 out of
+bounds (len 3)`, goes to standard error. Its type says so:
+
+```
+arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
+```
+
+A pure function that could stop instead would be a term of any type at
+all, and so a proof of anything (see [Types are total](#types-are-total)).
+The read that is pure, `arrayAt`, takes a proof that the index is in
+range, at grade `0`; `arrayIndex xs i` is the test a program would make
+anyway, `0 <= i` and `i < arrayLen xs`, and gives that proof (an
+`InBounds i (arrayLen xs)`) in the branch where it holds:
+
+```
+> get : Array Int -> Int -> Int
+get xs i = case arrayIndex xs i of
+  Just ok -> arrayAt xs i ok
+  Nothing -> 0
+
+get : Array Int -> Int -> Int
+> (get #[10; 20; 30] 2, get #[10; 20; 30] 5)
+(30, 0) : (Int, Int)
+```
+
+The proof is erased, so `arrayAt` reads with no check at run time: the
+only test is the one the program made. A proof for one index, or one
+array, is no proof for another; the types tell them apart. Until it is
+given the proof, `arrayAt xs i` is a function like any other, and reads
+nothing.
+
 `Array` and its operations are declared in the prelude as **natives**:
 `@native`, on a signature with no equations, declares something each
-back end implements itself, so the declaration is only its type.
+back end implements itself, so the declaration is only its type. That
+type is taken at its word, so only the prelude and the standard library
+may declare one: in a program, `@native` is an error.
 
 | Native | Type (all `{a : Type} -> ..`) |
 | --- | --- |
 | `arrayLen` | `(xs : [0..1] Array a) -> Int` |
-| `arrayGet` | `(xs : [0..1] Array a) -> Int -> a` |
+| `arrayAt` | `(xs : [0..1] Array a) -> (i : Int) -> (ok : [0] InBounds i (arrayLen xs)) -> a` |
 | `arrayGetOr` | `(d : [0..1] a) -> (xs : [0..1] Array a) -> Int -> a`: `d` outside it |
 | `arraySet` | `(xs : [0..1] Array a) -> Int -> a -> Array a` |
 | `arrayPush`, `arrayPop` | `Array a -> a -> Array a`; `(xs : [0..1] Array a) -> Array a`, all but the last |
@@ -2045,19 +2079,25 @@ so the array is taken with `[0..1]`, and one used twice is a `[]` value:
 
 ```
 > sumTo : Array Int -> Int
-sumTo xs = arrayLen xs + arrayGet xs 0
+sumTo xs = arrayLen xs + arrayGetOr 0 xs 0
 
 sumTo : Array Int -> Int
 > sumTo #[40; 2]
 42 : Int
 ```
 
+`arraySet` and `arrayPop` still stop the program outside the array, as
+dividing by zero does. What they give is an array, as what dividing gives
+is an `Int`: a type that has values anyway, so one that stops proves
+nothing that was not so, and they stay pure.
+
 The standard library has the rest (see [The standard
 library](#the-standard-library)): `Std.Collections.Array` with `map`,
-folds, `get` giving a `Maybe`, and indices whose type says they are in
-range; `Std.Collections.MArray`, arrays used linearly and so always
-changed in place; and `Std.Collections.Vector`, persistent vectors built
-of arrays.
+folds, `get` giving a `Maybe`, and indices that carry their proof
+(`checkIndex`, `at`), none of which aborts; `Std.Collections.MArray`,
+arrays used linearly and so always changed in place, read with
+`tryRead`, `readOr`, or `read`, which aborts; and
+`Std.Collections.Vector`, persistent vectors built of arrays.
 
 ## Pattern matching
 
@@ -2551,7 +2591,61 @@ uses one, and a program may have it at the top: that is what running it
 might do.
 
 A definition that isn't a function says it with its type,
-`total : Int ! Div`.
+`total : Int ! Div`. It is worked out once, before whatever uses it, and
+may never have a value, so what uses it has its effects too, as if it were
+called there: a pure definition can't be made of one. With no signature
+its type shows what it was found to do:
+
+```
+> half = if 1 == 1 then 2 else (abort "odd" : Int)
+
+half : Int ! Abort
+> double : Int
+double = half + half
+
+Error: effects not allowed
+   │ ╰── this has the effects Abort, but its type allows none
+double : Int
+> half + half
+4 : Int
+```
+
+A function is held to the same: one that says it is pure can't use a
+definition with effects, so it declares them, or the definition is one of
+no effects after all.
+
+```
+> limit : Int ! Abort
+limit = 10
+
+limit : Int ! Abort
+> within : Int -> Bool
+within n = n < limit
+
+Error: effects not allowed
+   │ ╰── this has the effects Abort, but its type allows none
+within : Int -> Bool
+> within : Int -> Bool ! Abort
+within n = n < limit
+
+within : Int -> Bool ! Abort
+```
+
+Because the definition is worked out when the program starts, a handler
+around a use of it comes too late to catch what it does: by then it has
+been done. `handle config with ...` below would never run, the program
+having stopped at `config`. Where the effect is to be handled, make the
+definition a function of `()`, which does nothing until it is called:
+
+```
+> config : () -> String ! Abort
+config () = abort "no file"
+
+config : () -> String ! Abort
+> handle config () with
+  abort why k -> why
+"no file" : String
+```
 
 When a definition does end, for a reason the checker can't see, the
 attribute `@terminating` says so, on the line before its signature:
@@ -2595,9 +2689,10 @@ Error: an erased argument must be pure
    │ ╰── this has the effects Div, but it is never run, so they could not happen
 ```
 
-The same goes for an argument a result type depends on, and a `let`
-whose right-hand side has effects gives the types a variable, not its
-value. This is what makes it safe to rely on a proof no one looks at: an
+The same goes for an argument a result type depends on, and for anything
+that mentions a top-level definition with effects (see [Div](#div)). A
+`let` whose right-hand side has effects gives the types a variable, not
+its value. This is what makes it safe to rely on a proof no one looks at: an
 erased argument of type `Eq n m` is certainly `Refl`, because only total
 code can make one, and so a function can match on it without the proof
 being there at run time:
@@ -2633,6 +2728,29 @@ Cons 1 Nil : Vec (S Z) Int
 
 A value of grade `0` with more than one constructor it could be still
 can't be matched on: choosing between them would mean looking at it.
+
+"Only total code" means a pure term must not fail either. One that stops
+the program is, to the types, a value of whatever type it was given: if
+reading past the end of an array were pure, `arrayGet #[;] 0 : Void`
+would be a proof of `Void`, and from that anything follows. So what can
+fail at run time, giving a value of any type, has an effect that says
+so, as `arrayGet` has `Abort`; or it takes a proof that it won't, as
+`arrayAt` does (see [Arrays](#arrays)):
+
+```
+> data Void
+
+Void : Type
+> boom : Void
+boom = arrayGet #[;] 0
+
+Error: effects not allowed
+   │ ╰── this has the effects Abort, but its type allows none
+```
+
+(Dividing by zero and `arraySet` past the end still stop the program:
+what they would give is an `Int` or an array, types with values anyway,
+so stopping instead proves nothing that was not so.)
 
 ### Your own effects
 
@@ -2986,8 +3104,11 @@ Unhandled, it writes its message to standard error and exits with status
 A program with a `main` and no expression of its own runs `main ()`.
 `main` takes `()` and gives `()`, and may have at most the effects in
 `Eff`: `main : () -> () ! Eff`. Leave its signature off, and its effects
-are inferred, and then held to that. Anything else is an error, found
-before the program runs:
+are inferred, and then held to that. `main` is a function, and has its
+effects when it is called: one whose own value has effects to be worked
+out (`main : (() -> () ! Eff) ! Abort`, an `if` that gives a function or
+aborts) is an error, so do that work inside it. Anything else is an error
+too, found before the program runs:
 
 ```
 > effect Ask where
@@ -3047,7 +3168,8 @@ every other file is a module named by its path: `src/Syntax.idl` is
 `Syntax`, and `src/Geometry/Shapes.idl` is `Geometry.Shapes`. Each is a
 name in a `use` path, so module files and directories are PascalCase; a
 lower-case one is an error that says what to rename it to. Without an
-`Idyll.toml`, the package is named after its directory. `idyll run App`
+`Idyll.toml`, the package is named after its directory. The one name it
+can't have is `Std`, the standard library's, which every package has. `idyll run App`
 builds and runs a package (its root's `main`), as `idyll run hello.idl`
 does a single file, which is a package of one module (see
 [Building and running](#building-and-running-idyll)).
@@ -3405,8 +3527,8 @@ is nothing to install.
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `append`, `zip`, `splitAt`, `fromList`, ... |
-| `Std.Collections.Array` | the rest of [arrays](#arrays): `get`, `set`, `map`, `foldl`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Fin (size xs)` |
-| `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `read`, `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
+| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
+| `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
 | `Std.Collections.Vector` | `Vector a`, Meadow's persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, ... |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
 | `Std.Collections.HashMap` | `HashMap k v`, Meadow's hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
@@ -3426,7 +3548,7 @@ is nothing to install.
 | `Std.Log` | the prelude's `Log`, as Meadow's: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |
 | `Std.Ref` | shared mutable cells, as Meadow's: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
-| `Std.St` | state changed in place, as Meadow's but linear rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), and an array, `StArray a` (`newArray`, `get`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
+| `Std.St` | state threaded through, as Meadow's but a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.State` | an effect: `get`, `put`, `modify`, and `runState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
@@ -3479,9 +3601,9 @@ Error: unsolved metavariable
 
 (`fromList` takes a list to a vector of the list's length, which its type
 computes: `Vec (Std.Collections.List.size xs) a`.) An array's length isn't
-in its type, but an index can be checked once and then carry the proof:
-`checkIndex xs i` gives a `Fin (size xs)`, which `at` takes and cannot
-fail with.
+in its type, but an index can be checked once and then carry the proof
+(see [Arrays](#arrays)): `checkIndex xs i` gives an `Index (arrayLen xs)`,
+which `at` takes and cannot fail with.
 
 ```
 > use Std.Collections.Array (checkIndex, at)
@@ -4070,11 +4192,26 @@ Whatever has grade `0` is not just unused at run time, it is not
 argument, for one — is never evaluated, and a grade-`0` box is never
 filled. That is why such an argument has to be pure (see
 [Types are total](#types-are-total)): its effects would never happen.
-Nothing erased reaches Cut at all.
+Nothing erased reaches Cut at all. A function still waits for an erased
+argument, though: `\(p : [0] So (y != 0)) -> x / y` divides once it is
+given its proof, and not before.
 
 ```
 > (\(n : [0] Int) -> 5) (6 * 7)
 5 : Int
+```
+
+A constructor may have an erased field too. There is nothing of it to
+show, so it is shown as `_`:
+
+```
+> data Checked : Type where
+  Checked : (n : Int) -> (ok : [0] So (intLt 0 n)) -> Checked
+
+Checked : Type
+Checked.Checked : (n : [1] Int) -> (ok : [0] So (0 < n)) -> Checked
+> Checked.Checked 3 So.Oh
+Checked 3 _ : Checked
 ```
 
 ### Compiling to native code
@@ -4196,7 +4333,7 @@ input can still be checked.
 | `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted; also a pattern |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
-| `@native f : t` | something each back end implements, declared with its type: the prelude's arrays |
+| `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
 | `@terminating` | before a signature: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |

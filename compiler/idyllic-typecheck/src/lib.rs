@@ -177,6 +177,13 @@ impl Usage {
         Usage { effects: vec![row], ..Usage::default() }
     }
 
+    /// Having the effects in `row` as well, if it has any.
+    pub fn add_effect(&mut self, row: Rc<Value>) {
+        if !matches!(&*row, Value::Row(r) if r.is_empty()) {
+            self.effects.push(row);
+        }
+    }
+
     /// Remove the effects, where a lambda (or a definition) ends.
     pub fn take_effects(&mut self) -> Vec<Rc<Value>> {
         std::mem::take(&mut self.effects)
@@ -457,6 +464,8 @@ pub enum TypeErrorKind {
     UnhandledEffects(Rc<Core>),
     /// an operation's type that is not `a -> b`
     OpSignature(String),
+    /// `@native` anywhere but in the prelude and Std
+    NativeOutsideStd(String),
     /// `@native` on a name no back end knows
     UnknownNative(String),
     /// a native declared with a type of the wrong shape, and what it needs
@@ -843,6 +852,9 @@ impl TypeError {
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))
                 .label(here, "an operation takes arguments and gives a result, as in a -> b; use () for none"),
+            TypeErrorKind::NativeOutsideStd(name) => Diagnostic::error("@native is for the prelude and Std")
+                .label(here, format!("a native is whatever its declaration says it is, so a program declares none of its own: {name} as another type could prove anything"))
+                .help("the prelude and Std declare every native there is; use theirs"),
             TypeErrorKind::UnknownNative(name) => Diagnostic::error(format!("there is no native called {name}"))
                 .label(here, "@native declares something every back end implements, and this is not one of them"),
             TypeErrorKind::NativeSignature(name, why) => {
@@ -1576,7 +1588,13 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let ctx = tc.import(&ctx, deps);
     // native types first, which the data types and effects may mention; and
     // native operations once those are known, as their types may mention them
-    let ctx = tc.declare_natives(&ctx, &m.natives, true);
+    // (only the prelude and Std declare any: what a native is, its type
+    // included, is taken at its word. What reads packages lets nothing but
+    // Std be called Std: `idyllic::stdlib::named`)
+    let trusted = |n: &&hir::NativeDecl| m.package == "Std" || n.name.unique.is_some_and(|u| in_prelude.contains(&u));
+    let (natives, foreign): (Vec<&hir::NativeDecl>, Vec<_>) = m.natives.iter().partition(trusted);
+    let ctx = tc.declare_natives(&ctx, &natives, true);
+    let ctx = tc.foreign_natives(&ctx, &foreign);
     let ctx = tc.declare_effects(&ctx, &m.effects);
     // the data types that mention no definition (see the SCC pass); the
     // rest once what they mention is
@@ -1584,7 +1602,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let first = (0..m.datas.len()).take_while(|&i| after(i) == 0).count();
     let ctx = tc.declare_datas(&ctx, &m.datas[..first]);
     let ctx = tc.declare_ops(&ctx, &m.effects);
-    let ctx = tc.declare_natives(&ctx, &m.natives, false);
+    let ctx = tc.declare_natives(&ctx, &natives, false);
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
     // binder left to hold the final usage to account.
