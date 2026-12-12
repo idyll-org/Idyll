@@ -82,6 +82,13 @@ fun once (text : String) =
   in
   assertEq (once "id : a -> a\nid x = x\n") "id : a -> a\nid x = x\n" "one that fits stays on its line"
 
+@test fun aLongConstructorsTypeIsALevelIn () =
+  let long = "data T : Type where\n  MkT : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (x : a) -> (y : b x) -> c x y -> T\n" in
+  assertEq
+    (once long)
+    "data T : Type where\n  MkT : {a : Type}\n    -> {b : a -> Type}\n    -> {c : (x : a) -> b x -> Type}\n    -> (x : a)\n    -> (y : b x)\n    -> c x y\n    -> T\n"
+    "no line of it at the column of the next constructor"
+
 @test fun aContinuationLineKeepsItsPlace () =
   assertEq (once "x = foo 1\n  2\n") "x =\n  foo 1\n    2\n" "the 2 still further in than foo"
 

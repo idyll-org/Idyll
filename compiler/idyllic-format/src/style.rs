@@ -173,10 +173,11 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         // line breaks with the group around it).
         Kind::Annot => &[IndentBy(2, &[LINE, IndentBy(1, &[Tok(":")]), WHOLE])],
         // elsewhere a type is a group of its own, so that its arrows break
-        // only if it does not fit
-        Kind::OpSig => &[Child(&[Kind::OpAttr], false), Child(&[Kind::Lower], false), Tok(":"), GROUPED],
-        Kind::CtorSig => &[Child(&[Kind::PlainCtor, Kind::ParenCtor], false), Tok(":"), GROUPED],
-        Kind::DataKind => &[Tok(":"), GROUPED],
+        // only if it does not fit: a level in, as a line at the column of
+        // what it is the type of would be the next of its block
+        Kind::OpSig => &[Child(&[Kind::OpAttr], false), Child(&[Kind::Lower], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
+        Kind::CtorSig => &[Child(&[Kind::PlainCtor, Kind::ParenCtor], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
+        Kind::DataKind => &[Tok(":"), IndentBy(UNIT, &[GROUPED])],
         Kind::FieldDecl => &[Child(&[Kind::Lower], false), Tok(":"), GROUPED],
         // an attribute is a line of its own
         Kind::AttrLine => &[
