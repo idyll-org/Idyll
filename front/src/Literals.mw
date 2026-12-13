@@ -17,7 +17,7 @@ use Strata.Core (Core, Builtin)
 use Strata.Core as C
 use Strata.Value (Value)
 use Strata.Tc (Tc, Meta, MetaInfo, Origin)
-use Idyll.Elab (Checker)
+use Idyll.Elab (Checker, errorIn)
 use Strata.Tc as T
 use Strata.Eval (force, eval, blocked, quote)
 use Strata.Unify (unify)
@@ -114,7 +114,7 @@ fun isBareMeta (tc : Checker s) (ty : Value) : Bool ! { St s | e } =
               | _ ->
                   if unify tc ctx.lvl t (Value.LitTy (defaultOf lit)) then Core.Lit lit
                   else
-                    let w3 = T.errorAt tc (T.placeOfMeta tc m) "Mismatch" [quote tc ctx.lvl t, Core.LitTy (defaultOf lit)] [] in
+                    let w3 = T.placing tc (T.placeOfMeta tc m) (\() -> errorIn tc ctx "Mismatch" [quote tc ctx.lvl t, Core.LitTy (defaultOf lit)]) in
                     Core.Error
             in
             let value = eval tc ctx.env core in

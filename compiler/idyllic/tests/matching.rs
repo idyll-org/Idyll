@@ -258,6 +258,54 @@ fn impossible_cases_can_be_left_out_or_said_so() {
     );
 }
 
+/// A case no equation covers is not missing if one of its arguments has a
+/// type none of whose constructors it can be: `LTE (S m) Z` has none, so
+/// `minus` needs no equation for `Z (S m) _`, as Agda finds too.
+#[test]
+fn a_case_whose_later_argument_has_no_constructor_is_not_missing() {
+    let lte = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\n";
+    let minus = "minus : (n m : Nat) -> LTE m n -> Nat\nminus n Z LTEZero = n\nminus (S n) (S m) (LTESucc q) = minus n m q\n\n";
+    assert_eq!(result(&format!("{NAT}{lte}{minus}minus (S (S Z)) (S Z) (LTESucc LTEZero)\n")), "S Z : Nat");
+    // (one a constructor of the later argument could still be is missing)
+    rejects(
+        &format!("{NAT}{lte}f : (n m : Nat) -> LTE m n -> Nat\nf n Z LTEZero = n\n"),
+        &["the patterns do not cover every case: missing: _ (S _) _"],
+    );
+}
+
+/// A case the checker finds cannot happen uses nothing: an argument the
+/// others use once is not one it has to use.
+#[test]
+fn a_case_that_cannot_happen_is_not_held_to_a_grade() {
+    let lte = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\n";
+    let keep = "keep : (n m : Nat) -> (x : [1] Int) -> (p : [1] LTE m n) -> (Int, LTE m n)\nkeep n Z x LTEZero = (x, LTEZero)\nkeep (S n) (S m) x (LTESucc q) = (x, LTESucc q)\n";
+    accepts(&format!("{NAT}{lte}{keep}"));
+}
+
+/// An equation no value matches, with none before it to cover it, is said
+/// to be impossible, not unreachable; one before it that covers it still
+/// makes it unreachable.
+#[test]
+fn an_equation_no_value_matches_is_impossible() {
+    let eq = "data Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\n\nuse Eq.*\n\ndata Void\n\n";
+    rejects(
+        &format!("{NAT}{eq}zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc Refl = zeroNotSucc Refl\n"),
+        &["impossible case: no value matches these patterns, so this case cannot happen"],
+    );
+    accepts(&format!("{NAT}{eq}zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc Refl impossible\n"));
+    // one after others, none of which takes anything it would: what it is
+    // given `n` as, `S n`, leaves its second argument nothing to be
+    let lte = "data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\n";
+    rejects(
+        &format!("{NAT}{lte}f : (n : Nat) -> LTE n Z -> Int\nf Z _ = 1\nf (S n) (LTESucc q) = 2\n"),
+        &["impossible case: no value matches these patterns, so this case cannot happen"],
+    );
+    rejects(
+        &format!("{NAT}f : (n : [0..1] Nat) -> Int\nf _ = 1\nf Z = 2\n"),
+        &["unreachable: the cases before this one cover everything it matches"],
+    );
+}
+
 #[test]
 fn a_dot_pattern_is_what_matching_worked_out() {
     let same = "same : (n : [] Nat) -> (m : [0] Nat) -> (p : [0..1] Eq n m) -> Nat\n";

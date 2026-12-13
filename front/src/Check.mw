@@ -25,13 +25,15 @@ use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx, Entry, Binder, Info)
 use Strata.Ctx as X
-use Idyll.Elab (Pending, effectsOf, enterGroups, infer, retryPostponed, closeOpened, closeRows, reportHoles, reportGoals, reportUnsolved, keyOf, wrapLets, install, checkLinearWants, linearTopLevel)
+use Idyll.Elab (Pending, effectsOf, enterGroups, infer, keyOf, wrapLets, install, linearTopLevel)
+use Idyll.Closing (settleDefinition, closeDefinition)
+use Idyll.Positivity (checkPositivity)
 use Idyll.Elaborated (ElaboratedProgram, newElaboratedBuilder, freezeElaborated, moduleRow)
 use Strata.Tc (Meta)
 use Idyll.Auto as A
 use Idyll.Overloads as O
 use Std.St (runSt)
-use Idyll.Decl (initial, declareNatives, foreignNatives, declareEffects, declareDatas, declareOps)
+use Idyll.Decl (initial, declareNatives, foreignNatives, declareEffects, declareDatas, declareOps, effectShapes)
 use Strata.Hir (Ident)
 use Idyll.Interface
 use Idyll.Elab (declareConstant, groupBinds)
@@ -173,6 +175,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   in
   let wb = setRef tc.supers m.supers in
   let wc = setRef tc.methods m.methods in
+  let wmain = setRef tc.front.main (M.unwrapOr (0 - 1) m.main) in
   let wd = setRef tc.traits (V.concatMap (\d -> if hirDataIsTrait h d then [uniqueOf h (hirDataName h d)] else []) datas) in
   let listOf = V.find (\d -> hirIdentText h (hirDataName h d) == "List" and uniqueOf h (hirDataName h d) < m.first) datas in
   let w0b = match listOf with | Just d -> setRef tc.list (uniqueOf h (hirDataName h d)) | None -> () in
@@ -202,8 +205,10 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   -- the data types that mention no definition; the rest once what they
   -- mention is
   let firstDatas = V.len (V.takeWhile (\a -> a == 0) dataAfter) in
-  let ctx3 = declareDatas tc ctx2 (V.take datasInOrder firstDatas) in
+  let (ctx3, shapes) = declareDatas tc ctx2 (V.take datasInOrder firstDatas) in
   let ctx4 = declareOps tc ctx3 effects in
+  -- (a data type may mention an effect, whose operations mention it)
+  let wp = checkPositivity tc (V.append shapes (effectShapes tc ctx4 effects)) in
   let ctx5 = declareNatives tc ctx4 natives False in
   let inPrelude = \g -> V.all (\b -> bindUnique h b < m.first) (bindsOf h g) in
   let preludeGroups = V.filter inPrelude groups in
@@ -239,7 +244,11 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
         let core = A.specialize tc ctx core1 ctx.lvl in
         let s3 = A.specializeRecDefs tc ctx mark in
         let w2 = if mainFits == Just False then () else T.placing tc (metaHirExpr h e) (\() -> unhandled tc ctx usage world) in
-        Just (core, quote tc ctx.lvl ty)
+        -- (its type shown with what is not known of it as unknown)
+        let wc = settleDefinition tc in
+        let shown = quote tc ctx.lvl ty in
+        let ended = closeDefinition tc ctx [] in
+        Just (core, shown)
     -- `main ()`
     | None ->
         if entry and mainFits == Just True then
@@ -250,15 +259,9 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   -- instances of traits: where they live, and that no two overlap
   let bindPlaces = V.foldl (\acc b -> Hm.insert (bindUnique h b) (metaHirBind h b) acc) Hm.empty (V.concatMap (bindsOf h) groups) in
   let wi = A.checkInstances tc ctx m.first bindPlaces in
-  let w2 = reportHoles tc in
-  let w2g = reportGoals tc in
-  let w3 = retryPostponed tc True in
-  let w4 = closeOpened tc in
-  let w5 = closeRows tc in
-  let wl1 = checkLinearWants tc in
   let named = V.map (\gp -> match gp with | (g, p) -> (M.map (\b -> identOf h (hirBindName h b)) (V.head (bindsOf h g)), p)) (V.zip groups owed) in
   let wl2 = linearTopLevel tc ctx bindPlaces named (getRef bodyUses) in
-  let w6 = reportUnsolved tc in
+  let w6 = closeDefinition tc ctx [] in
   -- the unique of each top-level `let`: each group that made one
   let toplevel =
     V.concatMap
@@ -587,6 +590,13 @@ fun enterInterleaved (tc : Checker s) (ctx : Ctx) (datas : [HirData]) (dataAfter
     let upto = if upto0 < g then g else upto0 in
     let (ctx1, o, l) = enterGroups tc ctx (V.slice groups g upto) in
     let stop = V.len (V.takeWhile (\a -> a <= upto) (V.drop dataAfter d)) in
-    if stop > 0 then enterInterleaved tc (declareDatas tc ctx1 (V.slice datas d (d + stop))) datas dataAfter groups upto (d + stop) (V.append owed o) (V.append lets l)
-    else if upto >= V.len groups then enterInterleaved tc (declareDatas tc ctx1 (V.drop datas d)) datas dataAfter groups upto (V.len datas) (V.append owed o) (V.append lets l)
+    if stop > 0 then enterInterleaved tc (datasJudged tc ctx1 (V.slice datas d (d + stop))) datas dataAfter groups upto (d + stop) (V.append owed o) (V.append lets l)
+    else if upto >= V.len groups then enterInterleaved tc (datasJudged tc ctx1 (V.drop datas d)) datas dataAfter groups upto (V.len datas) (V.append owed o) (V.append lets l)
     else enterInterleaved tc ctx1 datas dataAfter groups upto d (V.append owed o) (V.append lets l)
+
+-- Data types declared once every operation is, and held to be strictly
+-- positive there and then.
+fun datasJudged (tc : Checker s) (ctx : Ctx) (datas : [HirData]) : Ctx ! { St s | e } =
+  let (next, shapes) = declareDatas tc ctx datas in
+  let w = checkPositivity tc shapes in
+  next

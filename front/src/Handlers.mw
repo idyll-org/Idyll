@@ -29,7 +29,7 @@ use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx)
 use Strata.Ctx as X
-use Idyll.Elab (check, infer, insert, freshMeta, leaveBinder, lam, keyOf, hirOf)
+use Idyll.Elab (check, infer, insert, freshMeta, leaveBinder, lam, keyOf, hirOf, errorIn)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -183,7 +183,7 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
                         let u2 = leaveBinder tc inner x one usage False in
                         (lam tc ctx (H.textOf x) one bodyTy cBody, u2)
                     | None ->
-                        let w = if subtype tc ctx.lvl bodyTy result then () else T.errorAt tc (metaHirExpr (hirOf tc) body) "Mismatch" [quote tc ctx.lvl result, quote tc ctx.lvl bodyTy] [] in
+                        let w = if subtype tc ctx.lvl bodyTy result then () else T.placing tc (metaHirExpr (hirOf tc) body) (\() -> errorIn tc ctx "Mismatch" [quote tc ctx.lvl result, quote tc ctx.lvl bodyTy]) in
                         (lam tc ctx "x" one bodyTy (Core.Var 0 "x"), U.none ())
                   in
                   -- `op x k -> ..`, for each operation in turn

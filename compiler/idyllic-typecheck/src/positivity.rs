@@ -1,5 +1,5 @@
-//! Strict positivity: a data type may appear in its own constructors' fields
-//! only to the right of every arrow.
+//! Strict positivity: a data type or an effect may appear in what it is made
+//! of only to the right of every arrow.
 //!
 //! Without this, a data type can loop with no recursion in sight.  From
 //! `data Bad = Bad (Bad -> Int)` one writes `\b -> case b of Bad f -> f b`
@@ -8,45 +8,112 @@
 //! terminates.  So this sits beside the universe hierarchy in phase 0 of the
 //! roadmap.
 //!
-//! The rule, for the data types being defined (one strongly connected group
-//! of declarations at a time, so that mutually recursive types are checked
-//! together and each group can rely on the verdicts for the groups it
-//! mentions):
+//! # What an effect is made of
+//!
+//! An effect loops the same way, with no data type at all: a handler is given
+//! what an operation takes, and gives what it gives back.  So the two are one
+//! calculation, over the data types and the effects of a module together.  The
+//! signs come from what a computation is.  `() -> x ! E`, for an effect with
+//! operations `op : A -> B`, is a tree: it is done, with an `x`, or it has
+//! performed an `op`, and is an `A` and a tree for each `B` it might be
+//! answered with,
+//!
+//! ```text
+//! Tree E x  =  Done x  |  Op A (B -> Tree E x)
+//! ```
+//!
+//! and a handler is a fold over it.  (That is the tree of the effect's
+//! operations as a signature, and it is well founded if each of its parts is:
+//! a function whose result is a smaller tree is as smaller a thing as a field
+//! is.)  So for a fold to end, reading it as the data type it is:
+//!
+//! * what an operation *takes* is a field of the tree.  `fork : (() -> () !
+//!   Sched) -> ()` is as fine as `data Task = Fork Task Task`;
+//! * what an operation *gives* is to the left of an arrow in it: the handler
+//!   supplies it.  `get : () -> Thunk E` could be answered with the very
+//!   computation being handled, as `Bad` is applied to itself;
+//! * a function's row is what its tree is made of, so `A -> b ! E` has `E`
+//!   where it has `b`, to the right of its arrow; and a type that takes an
+//!   effect, `data Thunk (e : Effect) = T (() -> Int ! e)`, uses it strictly
+//!   positively by the same test as it would a type.
+//!
+//! An effect's parameters have polarities as a data type's do: `Yield a`, with
+//! `yield : a -> ()`, uses `a` strictly positively, `Ask a`, with `ask : () ->
+//! a`, does not, and neither does `State s`, which gives an `s`.
+//!
+//! # What is looked at
+//!
+//! Each type has an edge to each that what it is made of mentions, and a
+//! mention is good, where a least fixed point can be taken of it (a tree with
+//! trees in it), or bad.  A type is refused if a bad edge of its is on a circle,
+//! however many data types and effects that goes round through: for one strongly
+//! connected group at a time, no member may be mentioned badly in a member.
+//! With no bad edge in it, a group is the least fixed point of an operator that
+//! is strictly positive in all of its members at once, and every value of one
+//! is a well-founded tree.  Of a group's members, in a field or in what an
+//! operation takes:
 //!
 //! * a field that does not mention them is fine;
 //! * in a function type, they may not appear in the domain at all, and the
-//!   codomain must be positive in turn;
-//! * applied to arguments, they may not appear in those arguments (`T (T a)`);
-//! * inside another data type `D`, they may appear only in arguments for
-//!   parameters that `D` itself uses strictly positively, so a rose tree
+//!   codomain and the row must be positive in turn;
+//! * applied to arguments, they may not appear in those arguments (`T (T a)`),
+//!   though one like it is a least fixed point too, of an operator on types
+//!   with a parameter: it is refused for the rule to be simple to say;
+//! * inside another data type or effect `D`, they may appear only in arguments
+//!   for parameters that `D` itself uses strictly positively, so a rose tree
 //!   `Node a (List (Rose a))` is fine, and positivity is compositional;
-//! * anywhere else — under a type variable, `f (T a)`, where `f` could be
-//!   anything — they are rejected.
+//! * anywhere else, under a type variable, `f (T a)`, where `f` could be
+//!   anything, they are rejected.
+//!
+//! And what a constructor makes mentions what its *indices* do, badly. `IsA :
+//! Is (Ask X)` is an equation, `e = Ask X`, that whoever matches on it has. It
+//! holds for one `X` and not for a larger, so no fixed point can be taken of
+//! it; and it lets a field of a type that is a variable, `{e : Effect} -> Is e
+//! -> (() -> Void ! e) -> X`, be one with `X` in it. (The parameters of a
+//! constructor in an index, the `a` of `x :: xs`, are not looked at: the kind
+//! of the type says what they are, so matching finds nothing out.)
 //!
 //! A parameter's polarity is decided by the same test, treating the
 //! parameter as what is being looked for.  Within a group the answer is the
 //! greatest fixed point: every parameter starts positive and is demoted until
 //! nothing changes.
 
-use super::core::Lvl;
+use super::core::{Core, Lvl};
 use super::value::{vvar, Elim, Spine, Value};
-use super::{Checker, Positivity, TypeErrorKind};
-use idyllic_hir::NodeId;
-use std::collections::HashSet;
+use super::{Checker, Ctx, Positivity, TypeErrorKind};
+use idyllic_hir::{self as hir, NodeId};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// A constructor field, as positivity sees it: its type, and the size of the
-/// context it was elaborated in (the parameters, then the fields before it).
+/// What a part of a type is to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    /// a constructor's field
+    Field,
+    /// an index of what a constructor makes
+    Index,
+    /// what an operation takes
+    Takes,
+    /// what an operation gives back
+    Gives,
+}
+
+/// A part of what a data type or an effect is made of, as positivity sees it:
+/// its type (or what an index is), and the size of the context it was
+/// elaborated in (the parameters, then the fields before it).
 pub(super) struct Field {
     pub node: NodeId,
+    /// the constructor, or the operation
     pub ctor: String,
+    pub part: Part,
     pub lvl: Lvl,
     pub ty: Rc<Value>,
 }
 
-/// A data type declared in this module.
+/// A data type or an effect declared in this module.
 pub(super) struct DataShape {
     pub unique: usize,
+    pub name: String,
     /// the level of its first parameter, in its fields' contexts
     pub params_at: Lvl,
     pub params: usize,
@@ -54,16 +121,17 @@ pub(super) struct DataShape {
 }
 
 /// What an occurrence is being looked for.
+#[derive(Clone, Copy)]
 enum Target<'a> {
-    /// These data types: one group being checked.
-    Datas(&'a HashSet<usize>),
+    /// These data types and effects: one group being checked.
+    Types(&'a HashSet<usize>),
     /// A parameter, by its level, when deciding the parameter's polarity.
     Param(Lvl),
 }
 
 impl Target<'_> {
-    fn is_data(&self, u: usize) -> bool {
-        matches!(self, Target::Datas(set) if set.contains(&u))
+    fn is_type(&self, u: usize) -> bool {
+        matches!(self, Target::Types(set) if set.contains(&u))
     }
 
     fn is_param(&self, k: Lvl) -> bool {
@@ -71,48 +139,86 @@ impl Target<'_> {
     }
 }
 
+/// What was found: its unique (or a parameter's level), and its name.
+type Found = (usize, String);
+
 /// The offending name, and what is wrong with where it appears.
-type Violation = (String, Positivity);
+type Violation = (Found, Positivity);
 
 impl Checker {
-    /// Check every data type in the module for strict positivity, reporting
-    /// each field that fails, and record each type's parameter polarities
-    /// for the types that mention it.
+    /// The module's effects, whose operations are declared, as the types
+    /// their trees are.
+    pub(super) fn effect_shapes(&self, ctx: &Ctx, effects: &[hir::EffectDecl]) -> Vec<DataShape> {
+        let shape = |e: &hir::EffectDecl| {
+            let params = e.params.len();
+            let mut fields = Vec::new();
+            for op in &e.ops {
+                let Some(mut ty) = op.name.unique.and_then(|u| self.constants.get(&u).cloned()) else { continue };
+                let field = |part, lvl, ty| Field { node: op.ty.id, ctor: op.name.text.clone(), part, lvl, ty };
+                let mut lvl = ctx.lvl;
+                loop {
+                    let forced = self.force(ty);
+                    let Value::Pi { dom, cod, .. } = &*forced else {
+                        ty = forced;
+                        break;
+                    };
+                    if lvl >= ctx.lvl + params {
+                        fields.push(field(Part::Takes, lvl, dom.clone()));
+                    }
+                    ty = self.apply(cod, vvar(lvl, "_"));
+                    lvl += 1;
+                }
+                // (its own row aside, which is the effect)
+                fields.push(field(Part::Gives, lvl, self.split_comp(ty).0));
+            }
+            Some(DataShape { unique: e.name.unique?, name: e.name.text.clone(), params_at: ctx.lvl, params, fields })
+        };
+        effects.iter().filter_map(shape).collect()
+    }
+
+    /// Check data types and effects declared together for strict positivity,
+    /// reporting each part that fails, and record each type's parameter
+    /// polarities for the types that mention it.
     pub(super) fn check_positivity(&mut self, shapes: &[DataShape]) {
-        let index_of: std::collections::HashMap<usize, usize> =
-            shapes.iter().enumerate().map(|(i, d)| (d.unique, i)).collect();
-        let all: HashSet<usize> = index_of.keys().copied().collect();
+        for d in shapes {
+            self.positive_params.insert(d.unique, vec![true; d.params]);
+        }
+        let index_of: HashMap<usize, usize> = shapes.iter().enumerate().map(|(i, d)| (d.unique, i)).collect();
         let edges: Vec<Vec<usize>> = shapes
             .iter()
             .map(|d| {
-                let mut out = Vec::new();
-                for f in &d.fields {
-                    self.data_heads(f.lvl, &f.ty, &all, &mut out);
-                }
-                out.iter().filter_map(|u| index_of.get(u).copied()).collect()
+                let has = |u: usize| {
+                    let one = HashSet::from([u]);
+                    d.fields.iter().any(|f| self.has(f, &Target::Types(&one)).is_some())
+                };
+                (0..shapes.len()).filter(|&i| has(shapes[i].unique)).collect()
             })
             .collect();
         for group in strongly_connected(&edges) {
+            self.decide_polarities(shapes, &group);
             let members: HashSet<usize> = group.iter().map(|&i| shapes[i].unique).collect();
-            let target = Target::Datas(&members);
+            let target = Target::Types(&members);
             for &i in &group {
                 for f in &shapes[i].fields {
-                    if let Err((data, why)) = self.positive(f.lvl, &f.ty, &target) {
-                        let kind = TypeErrorKind::NotStrictlyPositive { data, ctor: f.ctor.clone(), why };
-                        self.error(f.node, kind);
+                    let Err(((found, data), why)) = self.part_holds(f, &target) else { continue };
+                    let round = round(&edges, &group, i, index_of[&found]);
+                    let names: Vec<&str> = round.iter().map(|&j| shapes[j].name.as_str()).collect();
+                    let kind = TypeErrorKind::NotStrictlyPositive { data, ctor: f.ctor.clone(), part: f.part, why };
+                    self.error(f.node, kind);
+                    if let [first, second, rest @ ..] = names.as_slice() {
+                        if !rest.is_empty() {
+                            let rest: String = rest.iter().map(|x| format!(", which has {x} in it")).collect();
+                            self.errors.last_mut().expect("just made").notes.push(format!("{first} has {second} in it{rest}"));
+                        }
                     }
                 }
             }
-            self.decide_polarities(shapes, &group);
         }
     }
 
     /// The parameters of a group of types that each type uses strictly
     /// positively: start with all of them, and demote until stable.
     fn decide_polarities(&mut self, shapes: &[DataShape], group: &[usize]) {
-        for &i in group {
-            self.positive_params.insert(shapes[i].unique, vec![true; shapes[i].params]);
-        }
         loop {
             let mut changed = false;
             for &i in group {
@@ -122,7 +228,7 @@ impl Checker {
                         continue;
                     }
                     let target = Target::Param(d.params_at + p);
-                    if d.fields.iter().any(|f| self.positive(f.lvl, &f.ty, &target).is_err()) {
+                    if d.fields.iter().any(|f| self.part_holds(f, &target).is_err()) {
                         self.positive_params.get_mut(&d.unique).expect("inserted above")[p] = false;
                         changed = true;
                     }
@@ -134,6 +240,22 @@ impl Checker {
         }
     }
 
+    /// `target` in a part of a type, anywhere.
+    fn has(&self, f: &Field, target: &Target) -> Option<Found> {
+        match f.part {
+            Part::Index => self.index_mentions(f.lvl, &f.ty, target),
+            _ => self.mentions(f.lvl, &f.ty, target),
+        }
+    }
+
+    /// Whether a part of a type is strictly positive in `target`.
+    fn part_holds(&self, f: &Field, target: &Target) -> Result<(), Violation> {
+        match f.part {
+            Part::Field | Part::Takes => self.positive(f.lvl, &f.ty, target),
+            Part::Index | Part::Gives => self.has(f, target).map_or(Ok(()), |found| Err((found, Positivity::AtAll))),
+        }
+    }
+
     /// Whether `v`, a type in a context of size `l`, is strictly positive in
     /// `target`.
     fn positive(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Result<(), Violation> {
@@ -141,21 +263,29 @@ impl Checker {
         let Some(found) = self.mentions(l, &v, target) else { return Ok(()) };
         match &*v {
             Value::Pi { dom, cod, .. } => {
-                if let Some(name) = self.mentions(l, dom, target) {
-                    return Err((name, Positivity::LeftOfArrow));
+                if let Some(found) = self.mentions(l, dom, target) {
+                    return Err((found, Positivity::LeftOfArrow));
                 }
                 self.positive(l + 1, &self.apply(cod, vvar(l, "_")), target)
             }
-            Value::BoxTy(_, a) | Value::Comp(a, _) => self.positive(l, a, target),
-            Value::Opaque(u, _, sp) if target.is_data(*u) => self.not_in_arguments(l, sp, target),
+            Value::Comp(a, e) => {
+                self.positive(l, e, target)?;
+                self.positive(l, a, target)
+            }
+            // (each effect of a row, and each variable)
+            Value::Row(r) => r.labels.iter().chain(&r.tails).try_for_each(|(_, e)| self.positive(l, e, target)),
+            Value::BoxTy(_, a) => self.positive(l, a, target),
+            Value::Opaque(u, _, sp) if target.is_type(*u) => self.not_in_arguments(l, sp, target),
             Value::Rigid(k, _, sp) if target.is_param(*k) => self.not_in_arguments(l, sp, target),
-            Value::Opaque(u, outer, sp) if self.datas.contains_key(u) || self.natives.contains_key(u) => {
+            Value::Opaque(u, outer, sp)
+                if self.datas.contains_key(u) || self.natives.contains_key(u) || self.effects.contains_key(u) =>
+            {
                 let polarity = self.positive_params.get(u);
                 for (i, elim) in sp.iter().enumerate() {
                     let Elim::App(arg) = elim else { return Err((found, Positivity::Unknown)) };
-                    if let Some(name) = self.mentions(l, arg, target) {
+                    if let Some(found) = self.mentions(l, arg, target) {
                         if !polarity.and_then(|p| p.get(i)).copied().unwrap_or(false) {
-                            return Err((name, Positivity::Nested(outer.clone())));
+                            return Err((found, Positivity::Nested(outer.clone())));
                         }
                         self.positive(l, arg, target)?;
                     }
@@ -174,24 +304,32 @@ impl Checker {
                 Elim::App(arg) => self.mentions(l, arg, target),
                 _ => None,
             };
-            if let Some(name) = found {
-                return Err((name, Positivity::OwnArgument));
+            if let Some(found) = found {
+                return Err((found, Positivity::OwnArgument));
             }
         }
         Ok(())
     }
 
-    /// The first occurrence of `target` in `v`, by name, looking everywhere.
-    fn mentions(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Option<String> {
+    /// The first occurrence of `target` in an index, but for the parameters
+    /// a constructor in it is given, which say nothing the kind does not.
+    fn index_mentions(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Option<Found> {
+        let v = self.force(v.clone());
+        let Value::Opaque(u, _, sp) = &*v else { return self.mentions(l, &v, target) };
+        let Some(ctor) = self.ctors.get(u) else { return self.mentions(l, &v, target) };
+        let params = self.positive_params.get(&ctor.data).map_or(0, Vec::len);
+        sp.iter().skip(params).find_map(|elim| match elim {
+            Elim::App(a) => self.index_mentions(l, a, target),
+            _ => None,
+        })
+    }
+
+    /// The first occurrence of `target` in `v`, looking everywhere.
+    fn mentions(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Option<Found> {
         let v = self.force(v.clone());
         match &*v {
-            Value::Type(_)
-            | Value::LitTy(_)
-            | Value::Lit(_)
-            | Value::Error
-            | Value::Grade(_)
-            | Value::GradeRange(..)
-            | Value::Handle(..) => None,
+            Value::Type(_) | Value::LitTy(_) | Value::Lit(_) | Value::Error | Value::Grade(_) | Value::GradeRange(..) => None,
+            Value::Handle(..) => self.written(l, &v, target),
             Value::Prim(_, args) => args.iter().find_map(|a| self.mentions(l, a, target)),
             Value::Stuck(h, sp) => self.mentions(l, h, target).or_else(|| self.spine_mentions(l, sp, target)),
             Value::Pi { dom, cod, .. } => self
@@ -201,15 +339,30 @@ impl Checker {
             Value::BoxTy(_, a) | Value::BoxIntro(a) => self.mentions(l, a, target),
             Value::Comp(a, e) => self.mentions(l, a, target).or_else(|| self.mentions(l, e, target)),
             Value::Row(r) => r.labels.iter().chain(&r.tails).find_map(|(_, a)| self.mentions(l, a, target)),
-            Value::Rigid(k, name, _) if target.is_param(*k) => Some(name.clone()),
-            Value::Opaque(u, name, _) if target.is_data(*u) => Some(name.clone()),
-            Value::Flex(_, sp) | Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) => {
-                self.spine_mentions(l, sp, target)
-            }
+            Value::Rigid(k, name, _) if target.is_param(*k) => Some((*k, name.clone())),
+            Value::Opaque(u, name, _) if target.is_type(*u) => Some((*u, name.clone())),
+            Value::Flex(_, sp) | Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) => self.spine_mentions(l, sp, target),
         }
     }
 
-    fn spine_mentions(&self, l: Lvl, sp: &Spine, target: &Target) -> Option<String> {
+    /// The same of what is stuck, read back.
+    fn written(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Option<Found> {
+        let found = std::cell::RefCell::new(None);
+        self.quote(l, v.clone()).transform(0, &|c, d| {
+            let here = match &**c {
+                Core::Opaque(u, name) if target.is_type(*u) => Some((*u, name.clone())),
+                Core::Var(i, name) if *i >= d && target.is_param(l + d - i - 1) => Some((l + d - i - 1, name.clone())),
+                _ => None,
+            };
+            if here.is_some() && found.borrow().is_none() {
+                *found.borrow_mut() = here;
+            }
+            None
+        });
+        found.into_inner()
+    }
+
+    fn spine_mentions(&self, l: Lvl, sp: &Spine, target: &Target) -> Option<Found> {
         sp.iter().find_map(|elim| match elim {
             Elim::App(a) => self.mentions(l, a, target),
             Elim::Unbox => None,
@@ -220,21 +373,39 @@ impl Checker {
             }),
         })
     }
+}
 
-    /// Every data type among `among` that `v` mentions, anywhere.
-    fn data_heads(&self, l: Lvl, v: &Rc<Value>, among: &HashSet<usize>, out: &mut Vec<usize>) {
-        for &u in among {
-            let one = HashSet::from([u]);
-            if self.mentions(l, v, &Target::Datas(&one)).is_some() && !out.contains(&u) {
-                out.push(u);
+/// The shortest way round a group from `from`, to `to`, which it has in it,
+/// and back.
+fn round(edges: &[Vec<usize>], group: &[usize], from: usize, to: usize) -> Vec<usize> {
+    let mut came: HashMap<usize, usize> = HashMap::from([(to, to)]);
+    let mut next = std::collections::VecDeque::from([to]);
+    while let Some(i) = next.pop_front() {
+        if i == from {
+            break;
+        }
+        for &j in &edges[i] {
+            if group.contains(&j) && !came.contains_key(&j) {
+                came.insert(j, i);
+                next.push_back(j);
             }
         }
     }
+    let mut back = vec![from];
+    let mut at = from;
+    while at != to {
+        let Some(&before) = came.get(&at) else { break };
+        at = before;
+        back.push(at);
+    }
+    back.push(from);
+    back.reverse();
+    back
 }
 
 /// Tarjan's algorithm.  Components come out dependencies first: a component
 /// is emitted only after every component reachable from it.
-fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(super) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     struct State<'a> {
         edges: &'a [Vec<usize>],
         next: usize,

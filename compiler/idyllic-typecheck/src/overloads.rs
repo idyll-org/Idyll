@@ -30,7 +30,7 @@ use hir::TermKind;
 #[derive(Clone)]
 pub(super) struct Deferred {
     /// the placeholder standing for it
-    meta: MetaVar,
+    pub(super) meta: MetaVar,
     /// the node its overloaded name was written at
     head: NodeId,
     term: hir::Term,

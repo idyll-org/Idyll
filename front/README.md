@@ -679,6 +679,73 @@ question that cannot be answered yet, because one side is stuck on a
 metavariable applied to something, is kept and asked again after each
 definition.
 
+**Closing** (`Closing.mw`, `closing.rs`). An unknown does not outlive the
+declaration it arose in. At the end of a top-level definition (with its
+recursive group, and everything local to it), and of each type that stands
+alone (a constructor's signature, a field, an operation, a kind), whatever is
+still open is settled as far as anything says what it is: a number is read at
+its default, a grade being worked out is `[]`, a row with nothing in it is
+none. The rest is an error there, and solved as one. So everything in scope is
+known, which `stillOpen` asks each time (`Outlived` if not, a bug of the
+checker's), and what comes after a declaration never changes what it means.
+Why: the judgements made of a declaration are made once. A data type with an
+unknown in a field is strictly positive, and a function with one in its body
+ends, until a later use finds the unknown to be the type itself, or a call; each
+was a proof of `Void`. What judges a declaration therefore does it after it is
+closed:
+- strict positivity (`Positivity.mw`), and how large fields are;
+- whether a recursion ends. One nested in another definition is asked of again
+  if it had an unknown in it, and then every recursion that goes through more
+  than one group, `f` calling a local `h` that calls `f`, which neither's own
+  calls show. Each definition is made a function of everything around it, and
+  they are looked at together (`judgeNested`). A type has terms in it, so this is
+  asked of every declaration that is closed (`judgeClosed`), a constructor's type
+  as a definition's. Definitions that all say `! Div` are not looked at;
+- what looked at a type before it was known: the universe and the kind of row
+  each solution is in, and that it is no computation, `Int ! Abort`, which no
+  variable for a type stands for (`checkSolutions`); and whether a value used
+  twice is of a linear type (`checkUndecided`).
+
+**Termination** (`Termination.mw`, `termination.rs`) is `Strata.Termination`,
+but for how it closes the calls. A call's summary has a source for each of the
+callee's parameters, of which there is at most one, rather than a matrix.
+Parameters that never go round a loop of calls smaller are left out first, and of
+two ways between the same definitions only one that says less is kept
+(`terminates`). Why: a local definition is looked at with everything around it as
+parameters, and each `Int` among those is measured against each other, so the
+matrices were large and there were very many.
+
+**What a signature leaves open** (`generalise`). A variable a signature
+mentions and does not bind is bound in front of it by `Rename`, with no type;
+unification finds it from how the signature uses it. What is still open once
+the whole signature is checked, its numbers read, is bound in front of that:
+first the types, as `{a : Type}` (each in the least universe it is wanted in),
+whether or not it names a variable; then whatever else is in its variables'
+types, such as the `n` of a `Vec n a`, a grade or a row, each after what its
+own type mentions. Anything hidden anywhere else is an error where it is left
+out, `SignatureLeavesOut` (but for a row, which is none). So nothing in a
+generalised signature is settled by its body: one metavariable standing for a
+`G a`, for every `a` at once, would be found at `Int` and believed at `Void`.
+What something older in the same definition depends on is left to that. An
+error about a variable bound this way says where it came from and what to write
+(`generalised`, by the binder's key). The type of such a variable may not
+mention a later one, so a metavariable in it that was made where both are in
+scope has to let go of the later (`narrow`).
+
+**Strict positivity** (`Positivity.mw`, `positivity.rs`) is `Strata.Positivity`
+but for effects and indices, which that does not look at. A module's data types
+and effects are judged together, since either loops through the other. The
+effect of `op : A -> B` is the tree of what a computation performs: an `A`, and a
+tree for each `B` it may be answered with. So what an operation takes is a field
+of it, and what it gives back is to the left of an arrow. `fork : Task -> ()`,
+for a `Task` that forks, is then fine, and `get : () -> Thunk E` is not, as a
+handler could resume with the very computation it handles. What a constructor
+makes mentions what its indices do, never positively: `IsA : Is (Ask X)` is an
+equation that whoever matches on it has. Each type has an edge to each that it
+mentions; a group that goes round (`components`) is refused if a mention in it is
+not strictly positive, and the error names the circle. A type's parameters, and
+an effect's, have the polarity their uses give them.
+
 **Auto arguments** (`Auto.mw`, `compiler/idyllic-typecheck/src/auto.rs`).
 Where an auto binder's argument is to be inserted (`{auto d : t}`, `t =>
 ..`; a trait's method wants its record so), a term of its type is
@@ -1459,7 +1526,13 @@ on, which may hold goals of its own:
   the inductive hypothesis, which the checker sees is structural;
 - `rewrite e`: a case on a proof of an equality, whose `Refl` refines the
   goal (`e` named by a `let` first if it is no variable, and checked once
-  to find its constructor);
+  to find its constructor). Where matching cannot make the two sides one,
+  as `plus n Z` and `n` of `plusZero n`, the goal is rewritten as Agda's
+  `rewrite` does it: `((\x1 eq1 -> (case eq1 of Refl -> ?g1)) : (x1 : [0]
+  Nat) -> (eq1 : [1] Eq x1 n) -> G) (plus n Z) (plusZero n)`, where `G` is
+  the goal with `x1` wherever it had `plus n Z`. `Spelled.mw` writes `G`, a
+  type the checker made, as source: the arguments a program leaves out left
+  out, and each constructor under its type;
 - `search`: the first term proof search finds;
 - `undo`.
 
@@ -1681,7 +1754,8 @@ of a program's own declarations is checked where the elaborator left it,
 with every solved metavariable substituted (`Core.zonked`):
 - each top-level `let`, against its binder's type, in the context of the
   definitions before it (`Ctx.prefix`);
-- each recursive definition, against its constant's type;
+- each recursive definition, against its constant's type, in the context it
+  was checked in (one inside another definition has that one's variables);
 - the program's expression.
 
 A recursive definition must perform nothing (`Check.definition`). A

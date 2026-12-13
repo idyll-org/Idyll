@@ -31,12 +31,13 @@ use Strata.Eval (force, apply, eval, quote, toPoly)
 use Strata.Unify (sortOf)
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
-use Idyll.Elab (checkType, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
+use Idyll.Elab (checkType, generalise, beforeSig, generalisedNote, anyTypeMark, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
 use Lingua.Lang (Meta)
-use Strata.Positivity (Shape, checkPositivity)
+use Idyll.Positivity (Shape, Part, effectShape)
+use Idyll.Closing (closeType, knownCore)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -115,7 +116,8 @@ fun paramKinds (tc : Checker s) (ctx : Ctx) (params : [(Ident, Maybe HirExpr)]) 
             | Just k -> checkType tc under k
             | None -> (Core.Type 0, Value.Type 0)
           in
-          (V.pushBack ks kC, X.bind under (Just x) (H.textOf x) kV))
+          let w = closeType tc under False in
+          (V.pushBack ks (knownCore tc under.lvl kC kV), X.bind under (Just x) (H.textOf x) kV))
     ([], ctx)
     params
 
@@ -134,7 +136,9 @@ fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (g
 
 -- The module's data types: all their kinds first, then all the
 -- constructors, so that a constructor may mention any of them.
-@pub fun declareDatas (tc : Checker s) (ctx : Ctx) (rows : [HirData]) : Ctx ! { St s | e } =
+-- And their shapes, for positivity, which is checked once every effect's
+-- operations are declared.
+@pub fun declareDatas (tc : Checker s) (ctx : Ctx) (rows : [HirData]) : (Ctx, [Shape]) ! { St s | e } =
   let datas = V.map (\d -> dataOf (hirOf tc) d) rows in
   let inherited = inheritedLevels tc (hirOf tc) datas in
   let (ctx1, kinds) =
@@ -153,7 +157,9 @@ fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (g
                        (Core.Type n, 0)
                    | None -> (Core.Type 0, 0))
               | Just k ->
-                  let (kC, kV) = checkType tc under k in
+                  let (kC0, kV) = checkType tc under k in
+                  let wk = closeType tc under False in
+                  let kC = knownCore tc under.lvl kC0 kV in
                   let (indices, last) = telescopeEnd tc under.lvl kV in
                   (match last with
                    | Value.Type 0 -> (kC, indices)
@@ -183,12 +189,11 @@ fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (g
         | ((c, shapes), (d, (ks, indices))) ->
             let (c2, fields) = declareCtors tc c d ks indices in
             let w = declareSeq tc d in
-            (c2, V.pushBack shapes (Shape.Shape (H.uniqueOf d.name) c.lvl (V.len d.params) fields)))
+            (c2, V.pushBack shapes (Shape.Shape (H.uniqueOf d.name) (H.textOf d.name) c.lvl (V.len d.params) fields)))
       (ctx1, [])
       (V.zip datas kinds)
   in
-  let w = checkPositivity tc shapes in
-  ctx2
+  (ctx2, shapes)
 
 -- The data types among `datas` whose kind is not written and that have a
 -- field of a large data type (a trait whose superclass has an associated
@@ -255,7 +260,7 @@ fun writtenLevel (h : HirArena) (k : HirExpr) : Maybe Int =
 -- The constructors of a data type, and all their fields, for positivity:
 -- each with the size of the context it is in, its type, its constructor and
 -- where it is written.
-fun declareCtors (tc : Checker s) (ctx : Ctx) (d : DataDecl) (ks : [Core]) (indices : Int) : (Ctx, [(Int, Value, String, Meta)]) ! { St s | e } =
+fun declareCtors (tc : Checker s) (ctx : Ctx) (d : DataDecl) (ks : [Core]) (indices : Int) : (Ctx, [(Part, Int, Value, String, Meta)]) ! { St s | e } =
   -- the parameters again, now that the type itself is in scope
   let params = bindParams tc ctx d.params ks in
   let n = V.len d.params in
@@ -279,8 +284,8 @@ fun declareCtors (tc : Checker s) (ctx : Ctx) (d : DataDecl) (ks : [Core]) (indi
                let w = declare tc d.name (H.textOf d.name ++ "." ++ H.textOf x) (quote tc c.lvl ty) in
                let info = CtorInfo.CtorInfo (H.textOf x) (H.uniqueOf d.name) tag (n + implicit) fields in
                let w2 = setRef tc.ctors (Hm.insert (H.uniqueOf x) info (getRef tc.ctors)) in
-               let w3 = setRef tc.opens (Hm.insert (H.uniqueOf x) (fieldOpens tc shape found fields) (getRef tc.opens)) in
-               (declareConstant tc c x ty, V.append fieldsSoFar (V.map (\fp -> match fp with | ((l, v), place) -> (l, v, H.textOf x, place)) (V.zip found (fieldPlaces (hirOf tc) shape (V.len found)))))))
+               let w3 = setRef tc.opens (Hm.insert (H.uniqueOf x) (fieldOpens tc shape (V.concatMap (\f -> match f with | (Part.Field, l, v, _) -> [(l, v)] | _ -> []) found) fields) (getRef tc.opens)) in
+               (declareConstant tc c x ty, V.append fieldsSoFar (V.map (\f -> match f with | (part, l, v, place) -> (part, l, v, H.textOf x, place)) found))))
     (ctx, [])
     (V.zip (V.range 0 (V.len d.ctors)) d.ctors)
 
@@ -356,7 +361,7 @@ fun kindAt (tc : Checker s) (d : DataDecl) : Meta ! { St s | e } =
 
 -- `C t ..`: the constructor's type under the parameters, `t -> .. -> T a ..`,
 -- each field linear.
-fun ctorFields (tc : Checker s) (d : DataDecl) (params : Ctx) (fields : [HirExpr]) : (Core, Int, Int, [(Int, Value)]) ! { St s | e } =
+fun ctorFields (tc : Checker s) (d : DataDecl) (params : Ctx) (fields : [HirExpr]) : (Core, Int, Int, [(Part, Int, Value, Meta)]) ! { St s | e } =
   let (elaborated, under, found) =
     V.foldl
       (\acc f ->
@@ -364,7 +369,8 @@ fun ctorFields (tc : Checker s) (d : DataDecl) (params : Ctx) (fields : [HirExpr
         | (es, u, fs) ->
             let (fC, fV, level, _) = inferType tc u f in
             let w = if level > dataLevel tc d then T.errorAt tc (metaHirExpr (hirOf tc) f) "LargeField" [] [H.textOf d.name, show level] else () in
-            (V.pushBack es fC, X.bind u None "_" fV, V.pushBack fs (u.lvl, fV)))
+            let wc = closeType tc u False in
+            (V.pushBack es (knownCore tc u.lvl fC fV), X.bind u None "_" fV, V.pushBack fs (Part.Field, u.lvl, fV, metaHirExpr (hirOf tc) f)))
       ([], params, [])
       fields
   in
@@ -380,30 +386,31 @@ fun ctorFields (tc : Checker s) (d : DataDecl) (params : Ctx) (fields : [HirExpr
   let ty = V.foldl (\acc f -> pi "_" G.one Icit.Explicit f acc) result (V.reverse elaborated) in
   (ty, 0, m, found)
 
--- `C : ty`: the constructor's type under the parameters, checked to end in
--- the type at its parameters and then at indices, and how many implicit
--- arguments and fields it has.
--- Where each of a constructor's `count` fields is written: a field, or a
--- domain of its signature, and the signature for one it does not write.
-fun fieldPlaces (h : HirArena) (shape : CtorShape) (count : Int) : [Meta] =
-  match shape with
-  | CtorShape.Fields fields -> V.map (\f -> metaHirExpr h f) fields
-  | CtorShape.Sig sig ->
-      let doms = domPlaces h sig in
-      V.map (\i -> V.getOr (metaHirExpr h sig) doms i) (V.range 0 count)
-
 -- Where a signature's domains are written, each in turn.
 fun domPlaces (h : HirArena) (t : HirExpr) : [Meta] =
   match (h, t) with
   | HirExprPi _ _ _ dom cod -> V.append [metaHirExpr h dom] (domPlaces h cod)
   | _ -> []
 
-fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (ctor : String) (sig : HirExpr) (indices : Int) : (Core, Int, Int, [(Int, Value)]) ! { St s | e } =
+-- And where what it ends in is.
+fun endPlace (h : HirArena) (t : HirExpr) : Meta =
+  match (h, t) with
+  | HirExprPi _ _ _ _ cod -> endPlace h cod
+  | _ -> metaHirExpr h t
+
+-- `C : ty`: the constructor's type under the parameters, checked to end in
+-- the type at its parameters and then at indices, and how many implicit
+-- arguments and fields it has.
+fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (ctor : String) (sig : HirExpr) (indices : Int) : (Core, Int, Int, [(Part, Int, Value, Meta)]) ! { St s | e } =
+  let before = beforeSig tc in
   let (sigC0, _) = checkType tc params sig in
   let whole = metaHirExpr (hirOf tc) sig in
   -- the fields it gives no grade are linear, as a list of fields is
-  let sigC = linearFields (hirOf tc) sig sigC0 in
-  let sigV = eval tc params.env sigC in
+  let sigC1 = linearFields (hirOf tc) sig sigC0 in
+  let (sigC, sigV, bound) = generalise tc params sig sigC1 before in
+  let wc = closeType tc params True in
+  -- (a type it was generalised over is written nowhere but the signature)
+  let extra = V.replicate bound whole in
   let (binders, last) = walk tc (X.types params) [] sigV in
   let n = V.len d.params in
   let rigidAt = \e l -> match e with | Elim.App (Value.Rigid k _ []) -> k == l | _ -> False in
@@ -429,19 +436,35 @@ fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (cto
   in
   let laterImplicit = V.any (\b -> match b with | (_, icit, _, _, _) -> icit == Icit.Implicit) (V.drop binders implicit) in
   let w = if not erased or laterImplicit then T.errorAt tc whole "CtorImplicit" [] [ctor] else () in
-  let places = domPlaces (hirOf tc) sig in
+  let places = V.append extra (domPlaces (hirOf tc) sig) in
   let w2 =
     V.foldl
       (\acc bi ->
         match bi with
         | ((lvl, icit, _, dom, types), i) ->
             (match sortOf tc types dom with
-             | Just level -> if level > dataLevel tc d and (icit == Icit.Explicit or not (V.elem lvl forced)) then T.errorAt tc (V.getOr whole places i) "LargeField" [] [H.textOf d.name, show level] else ()
+             | Just level -> if level > dataLevel tc d and (icit == Icit.Explicit or not (V.elem lvl forced)) then
+                   -- (one the signature was generalised over says so)
+                   let notes =
+                     match (if i < V.len extra then afterBinders sigC i else Core.Error) with
+                     | Core.Pi x _ _ _ d cod -> [anyTypeMark ++ generalisedNote tc x d sig cod (bound - i - 1)]
+                     | _ -> []
+                   in
+                   T.errorAt tc (V.getOr whole places i) "LargeField" [] (V.append [H.textOf d.name, show level] notes)
+                 else ()
              | None -> ()))
       ()
       (V.zip binders (V.range 0 (V.len binders)))
   in
-  (sigC, implicit, V.len binders - implicit, V.map (\b -> match b with | (lvl, _, _, dom, _) -> (lvl, dom)) binders)
+  let fields = V.map (\ib -> match ib with | (i, (lvl, _, _, dom, _)) -> (Part.Field, lvl, dom, V.getOr whole places i)) (V.zip (V.range 0 (V.len binders)) binders) in
+  -- (what matching on it finds out)
+  let given =
+    match last with
+    | Value.Opaque u _ sp if u == H.uniqueOf d.name ->
+        V.concatMap (\e -> match e with | Elim.App a -> [(Part.Index, paramsAt + n + V.len binders, a, endPlace (hirOf tc) sig)] | _ -> []) (V.drop sp n)
+    | _ -> []
+  in
+  (sigC, implicit, V.len binders - implicit, V.append fields given)
 
 -- A type's binders, each with its level, icit, grade, domain and the types
 -- of the slots before it; and what it ends in.
@@ -460,6 +483,18 @@ fun linearFields (h : HirArena) (sig : HirExpr) (core : Core) : Core =
       let g = if M.isNone ann and icit == Icit.Explicit then C.grade G.one else grade in
       Core.Pi name i g inType dom (linearFields h cod c)
   | _ -> core
+
+-- What is left of a type after its first `n` binders.
+fun afterBinders (c : Core) (n : Int) : Core =
+  match c with
+  | Core.Pi _ _ _ _ _ cod if n > 0 -> afterBinders cod (n - 1)
+  | _ -> c
+
+-- How many binders a type starts with.
+fun piCount (c : Core) : Int =
+  match c with
+  | Core.Pi _ _ _ _ _ cod -> 1 + piCount cod
+  | _ -> 0
 
 -- --- effects -------------------------------------------------------------------------
 
@@ -507,7 +542,10 @@ fun linearFields (h : HirArena) (sig : HirExpr) (core : Core) : Core =
             (\c2 io ->
               match io with
               | (index, OpDecl.OpDecl at x opTy many) ->
-                  let (sigC, _) = checkType tc params opTy in
+                  let before = beforeSig tc in
+                  let (sigC0, _) = checkType tc params opTy in
+                  let (sigC, _, _) = generalise tc params opTy sigC0 before in
+                  let wc = closeType tc params True in
                   (match withRow sigC 0 label with
                    | None ->
                        let w = match sigC with | Core.Error -> () | _ -> T.errorAt tc at "OpSignature" [] [H.textOf x] in
@@ -594,7 +632,9 @@ fun native (name : String) : Maybe (Bool, Int) =
            | Just (isType, arity) ->
                if isType != types then c
                else
-                 let (sig, _) = checkType tc c ty in
+                 let (sig0, sigV) = checkType tc c ty in
+                 let wc = closeType tc c True in
+                 let sig = knownCore tc c.lvl sig0 sigV in
                  let (params, ar) = shape sig 0 0 in
                  -- (a cell's operations end in `Mut`, and only they)
                  let mutation = V.elem (H.textOf x) ["newRef", "getRef", "setRef"] in
@@ -688,3 +728,13 @@ fun endsInEffects (c : Core) : Bool =
       X.extend c (Just (V.len builtins + i)) (C.primName p) (eval tc (Va.emptyEnv ()) ty) Info.Defined (Value.Prim p []))
     withTypes
     (V.range 0 8)
+
+-- The module's effects, declared in `ctx`, for `checkPositivity`.
+@pub fun effectShapes (tc : Checker s) (ctx : Ctx) (rows : [HirEffect]) : [Shape] ! { St s | e } =
+  V.map
+    (\row ->
+      let h = hirOf tc in
+      let e = effectOf h row in
+      let named = \o -> let x = identOf h (hirOpName h o) in (metaHirExpr h (hirOpTy h o), H.uniqueOf x, H.textOf x) in
+      effectShape tc (H.uniqueOf e.name) (H.textOf e.name) ctx.lvl (V.len e.params) (V.map named (hirEffectOps h row)))
+    rows

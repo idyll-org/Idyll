@@ -39,7 +39,7 @@ use Strata.Ctx as X
 use Strata.Hir (Ident)
 use Lingua.Lang as Lang
 use Lingua.Lang (noMeta)
-use Idyll.Elab (insertImplicit, argument, freshMetaWith)
+use Idyll.Elab (insertImplicit, argument, freshMetaWith, errorIn)
 use Idyll.Literals as L
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
@@ -76,7 +76,7 @@ fun errorCount (tc : Checker s) : Int ! { St s | e } = V.len (getRef tc.errors)
     match search tc ctx wanted 0 with
     | Ok found -> found
     | Err why ->
-        let w = T.errorOf tc why [quote tc ctx.lvl wanted] [] in
+        let w = errorIn tc ctx why [quote tc ctx.lvl wanted] in
         Core.Error
 
 -- A metavariable standing for an auto argument still to be found.
@@ -146,7 +146,7 @@ fun searchAutos (tc : Checker s) (last : Bool) (mid : Bool) : Bool ! { St s | e 
                 (match search tc ctx wanted 0 with
                  | Ok f -> f
                  | Err why ->
-                     let w3 = T.errorAt tc (T.placeOfMeta tc m) why [quote tc ctx.lvl wanted] [] in
+                     let w3 = T.placing tc (T.placeOfMeta tc m) (\() -> errorIn tc ctx why [quote tc ctx.lvl wanted]) in
                      Core.Error)
               else
                 let w3 = T.errorAt tc (T.placeOfMeta tc m) "UnknownInstance" [quote tc ctx.lvl wanted] [] in

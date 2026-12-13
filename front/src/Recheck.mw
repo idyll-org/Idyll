@@ -11,7 +11,8 @@
 -- - a top-level `let`, its right-hand side against the type its binder
 --   has, in the context of the definitions before it;
 -- - a recursive definition, its body against its constant's type, in the
---   context it was checked in;
+--   context it was checked in, which for one inside another definition has
+--   that one's variables;
 -- - the program's expression (or `main ()`), against its type, in the
 --   context of every definition.
 --
@@ -20,7 +21,7 @@
 -- `Usage`'s.
 
 use Std.St (getRef, setRef, runSt)
-use Strata.Core (Core)
+use Strata.Core (Core, Note)
 use Strata.Core as C
 use Strata.Tc (Meta)
 use Strata.Ctx (Ctx, Binder)
@@ -47,6 +48,12 @@ use Std.Maybe.Maybe.*
     if not (V.isEmpty (getRef c.tc.errors)) then "(errors)"
     else S.join "\n" (V.map (\l -> fst l ++ ": " ++ Ch.verdictText (snd l)) (verdicts c m.first)))
 
+-- Whether a term has an error in it, but for a goal's, `?name`, which stands
+-- for a term not written yet and is said to be one.
+fun hasError (c : Core) : Bool =
+  let written = C.transform c 0 (\x d -> match x with | Core.Runtime (Note.Goal _) _ -> Just (Core.Type 0) | _ -> None) in
+  C.anyNode written (\x -> match x with | Core.Error -> True | _ -> False)
+
 -- Each of the program's own declarations, by name, and what Strata.Check
 -- said of it.
 fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } =
@@ -60,8 +67,21 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
   -- defined (`decl`); a top-level `let` and the program's expression run
   -- as the program starts, so may perform what the runtime handles
   -- (`run`), the prelude's `Eff`
-  let declAllowing = \ctx ty term allowed -> Ch.definitionAllowing cx ctx (C.zonked ty solutions) (Just (C.zonked term solutions)) allowed in
-  let decl = \ctx ty term -> Ch.definition cx ctx (C.zonked ty solutions) (Just (C.zonked term solutions)) in
+  --
+  -- `Core.Error` stands for what is wrong, which has been reported, and is
+  -- of every type to the kernel: a declaration with one in it, where nothing
+  -- was, says something nobody checked, so it is refused here
+  let sound = \ty term verdict -> if hasError ty or hasError term then Verdict.Rejected "error" "it has an error in it that was not reported" else verdict () in
+  let declAllowing = \ctx ty0 term0 allowed ->
+    let ty = C.zonked ty0 solutions in
+    let term = C.zonked term0 solutions in
+    sound ty term (\() -> Ch.definitionAllowing cx ctx ty (Just term) allowed)
+  in
+  let decl = \ctx ty0 term0 ->
+    let ty = C.zonked ty0 solutions in
+    let term = C.zonked term0 solutions in
+    sound ty term (\() -> Ch.definition cx ctx ty (Just term))
+  in
   let run = \ctx ty term -> declAllowing ctx ty term c.world in
   -- A top-level `let` with effects has them in its type (`boom : Void !
   -- Abort`), for what uses it to have too (`Elab`). That is the
@@ -89,6 +109,8 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
       (V.range 0 (V.len rhss))
   in
   let names = getRef tc.recNames in
+  -- (one inside a definition has that one's variables too)
+  let within = getRef tc.front.within in
   let recs =
     V.concatMap
       (\d ->
@@ -97,7 +119,9 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
             if u < first then []
             else
               (match Hm.lookup u (getRef tc.constants) with
-               | Just ty -> [(Hm.getOr "?" u names, decl (X.prefix top l) (quote tc l ty) body)]
+               | Just ty ->
+                   let ctx = match Hm.lookup u within with | Just (cx : Ctx) -> { cx | binders = V.map ofValue cx.binders } | None -> X.prefix top l in
+                   [(Hm.getOr "?" u names, decl ctx (quote tc l ty) body)]
                | None -> []))
       (getRef tc.recDefs)
   in

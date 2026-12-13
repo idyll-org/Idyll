@@ -35,7 +35,7 @@ use idyllic_builtins::NumTy;
 /// A number literal whose type was not known yet.
 #[derive(Clone)]
 pub(super) struct DeferredLiteral {
-    meta: MetaVar,
+    pub(super) meta: MetaVar,
     node: NodeId,
     ctx: Ctx,
     ty: VTy,
@@ -96,7 +96,7 @@ impl Checker {
         };
         let mismatch = |this: &mut Self, ty: VTy| {
             let expected = this.quote(ctx.lvl, ty);
-            this.error(node, TypeErrorKind::Mismatch { expected, actual: Rc::new(Core::LitTy(read)) });
+            this.error_in(ctx, node, TypeErrorKind::Mismatch { expected, actual: Rc::new(Core::LitTy(read)) });
             Rc::new(Core::Error)
         };
         let x = hir::Ident { unique: self.prelude.get(method).copied(), text: method.into() };
@@ -157,7 +157,7 @@ impl Checker {
                         Rc::new(Core::Lit(d.lit.clone()))
                     } else {
                         let expected = self.quote(d.ctx.lvl, ty);
-                        self.error(d.node, TypeErrorKind::Mismatch { expected, actual: Rc::new(Core::LitTy(default)) });
+                        self.error_in(&d.ctx, d.node, TypeErrorKind::Mismatch { expected, actual: Rc::new(Core::LitTy(default)) });
                         Rc::new(Core::Error)
                     }
                 }

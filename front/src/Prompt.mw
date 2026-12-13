@@ -1693,6 +1693,9 @@ def cheats : [(String, [String], String)] =
     ( "a `plus` of one's own from before",
       ["data Nat = Z | S Nat\nuse Nat.*\nplus : Nat -> Nat -> Nat\nplus n m = m\ndata Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\nuse Eq.*", ":learn induction", "plusSucc : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))\nplusSucc n m = Refl"],
       "your `plus` is not the lesson's" ),
+    ( "a goal in a type the answer uses",
+      ["Pick : Bool -> Type\nPick True = Int\nPick False = ?t", "helper : (b : Bool) -> Pick b -> Int\nhelper b x = 3", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = let u = helper in xs"],
+      "goals are left: ?t" ),
     ("what another lesson declared", [":learn decidable", ":learn impossible", ":check"], "of yours yet"),
     ( "a native, with a module's definition of the same name",
       [":learn impossible", "module M where\n  @pub\n  zeroNotSucc : Int\n  zeroNotSucc = 0\n  @pub\n  boom : Int -> a\n  boom n = arrayGetOr (boom2 n) (arrayFromList List.Nil) zeroNotSucc\n  @terminating\n  boom2 : Int -> a\n  boom2 n = boom2 n\n", "use M (boom)", "zeroNotSucc : Eq Z (S n) -> Void\nzeroNotSucc p = boom 1"],
@@ -1713,6 +1716,10 @@ def cheats : [(String, [String], String)] =
 -- Right answers, whatever else is in the session, and however they are put.
 def rightAnswers : [(String, [String], String)] =
   [
+    ("variables whose type nothing says", [":learn symmetry", "sym : Eq x y -> Eq y x\nsym Refl = Refl"], "That's it"),
+    ( "a type that is empty, said to be",
+      [":learn erased-proofs", "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)\nminus Z (S m) p impossible"],
+      "That's it" ),
     ("a comment about @terminating", [":learn symmetry", "-- no @terminating here, nor arrayGet\n${symType}sym Refl = Refl"], "That's it"),
     ("a goal somewhere else", ["xs : Int\nxs = ?later", ":learn matching", "tail : Vec (S n) a -> Vec n a\ntail (Cons x xs) = xs"], "That's it"),
     ( "something vouched for somewhere else",
@@ -2013,6 +2020,52 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   in
   let a = assertEq (V.getOr "" said 3) "(proved)" "a variable: a case on it" in
   assertEq (V.getOr "" said 7) "(proved)" "a term: named, then a case on it"
+
+@test fun rewriteTakesAProofMatchingCannotMakeUseOf () =
+  -- neither side of `plusZero n1` is a variable the other can be, so the
+  -- goal has its left side made its right
+  let (said, after) =
+    commandsSaid
+      "data Nat = Z | S Nat\nuse Nat.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\nplusZero : (n : Nat) -> Same (plus n Z) n\nplusZero n = ?p"
+      [("tactic", "?p"), ("by", "induction n"), ("by", "exact Same.Refl"), ("by", "rewrite plusZero n1"), ("by", "exact Same.Refl"), ("qed", "")]
+  in
+  let a = assertEq (S.contains "Same Nat (S n1) (S n1)" (V.getOr "" said 3)) True (V.getOr "" said 3) in
+  assertEq (V.getOr "" said 5) "(proved)" "and the proof checks"
+
+@test fun rewriteWritesWhatTheProgramCould () =
+  -- a number less than nothing, which no literal is, and names of its own
+  -- that are none of the program's (`x1`)
+  let (said, after) =
+    commandsSaid
+      "data Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nx1 : Int\nx1 = 3\n\ng : (n : Int) -> Same (n * 2) n -> Same (n * 2 + x1 * (0 - 5)) (n + x1 * (0 - 5))\ng n p = ?g"
+      [("tactic", "?g"), ("by", "rewrite p"), ("by", "exact Same.Refl"), ("qed", "")]
+  in
+  assertEq (V.getOr "" said 3) "(proved)" (S.join "\n" said)
+
+@test fun rewriteSaysItChangedNothing () =
+  let (said, after) =
+    commandsSaid
+      "data Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nk : (q : Int) -> Same q q\nk q = ?k"
+      [("tactic", "?k"), ("by", "rewrite (Same.Refl {Int} {q})")]
+  in
+  assertEq (V.getOr "" said 1) "rewriting by (Same.Refl {Int} {q}) leaves the goal as it was" "the goal is the one there was"
+
+@test fun rewriteSaysWhatTheGoalHasNot () =
+  let (said, after) =
+    commandsSaid
+      "data Nat = Z | S Nat\nuse Nat.*\n\ndata Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\nplus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)\n\nplusZero : (n : Nat) -> Same (plus n Z) n\nplusZero Z = Same.Refl\nplusZero (S k) = ?k\n\nother : (n m : Nat) -> Same (plus n Z) n\nother n m = ?p"
+      [("tactic", "?p"), ("by", "rewrite plusZero m")]
+  in
+  assertEq (V.getOr "" said 1) "the goal has no plus m Nat.Z in it, which is what plusZero m says is something else" "nothing to rewrite"
+
+@test fun rewriteLeavesOutWhatAProgramDoes () =
+  -- lists, whose constructors and functions have implicit arguments
+  let (said, after) =
+    commandsSaid
+      "data Same : {a : Type} -> a -> a -> Type where\n  Refl : Same x x\n\napp : List a -> List a -> List a\napp Nil ys = ys\napp (x :: xs) ys = x :: app xs ys\n\nappNil : (xs : List a) -> Same (app xs Nil) xs\nappNil xs = ?g"
+      [("tactic", "?g"), ("by", "induction xs"), ("by", "exact Same.Refl"), ("by", "rewrite appNil xs2"), ("by", "exact Same.Refl"), ("qed", "")]
+  in
+  assertEq (V.getOr "" said 5) "(proved)" (S.join "\n" said)
 
 @test fun theBannerNamesIdyllAndItsKeys () =
   let plain = bannerIn False in

@@ -1805,8 +1805,8 @@ Error: Bad is not strictly positive
 With that `Bad` you could write a function that takes a `Bad` apart and
 applies what it finds to the `Bad` itself. Hand it itself, wrapped in
 the constructor `Bad`, and it runs forever with no recursion anywhere. To the right of
-an arrow is fine, and so is inside another type that is itself positive
-in its parameter, as `List` is:
+an arrow is fine, and so is inside another type that is itself positive in its
+parameter, as `List` is:
 
 ```
 > data Rose a = Node a (List (Rose a))
@@ -2301,7 +2301,43 @@ arguments are the type's *indices*; parameters can come before the colon
 as usual, `data Vec (a : Type) : Nat -> Type where`, and are then the same
 in every constructor. A variable that a signature mentions but doesn't
 bind, like `n` and `a` here, is bound for you, as an implicit argument in
-front; this works in every signature, not just a constructor's.
+front; this works in every signature, not just a constructor's. Its type is
+worked out from how the signature uses it, and from nothing else: what the
+definition does with it doesn't count. If the signature doesn't say what the
+type is, it is any type, and is bound too, as `{a : Type}`: given an equality
+of any type, `Eq : {a : Type} -> a -> a -> Type`, the signature `sym : Eq x y
+-> Eq y x` is `{a : Type} -> {x : a} -> {y : a} -> Eq x y -> Eq y x`. So is
+what a larger type leaves open: given `PL : {a : Type} -> List a -> Type`, `f
+: PL xs -> Int` is `{a : Type} -> {xs : List a} -> PL xs -> Int`. If you mean
+a particular type, write the variable yourself: `f : {x : Int} -> Eq x x -> Int`.
+
+So is a type that is left open anywhere else, the one of `Nil`'s elements in
+`PL Nil`, even in a signature that names no variables.
+
+What is bound this way needn't be a type. Given `Q : {n : Nat} -> {a : Type}
+-> Vec n a -> Type`, the signature `f : Q v -> Int` leaves both the `a` and
+the `n` of `v`'s type open, and is `{a : Type} -> {n : Nat} -> {v : Vec n a}
+-> Q v -> Int`. A grade or a row of effects in `v`'s type would be bound too. The types come first, then the values, each after whatever its
+own type mentions, and then the variables you named, in the order you first
+mention them. That is the order to give them in by position: `sym {Int} {1}
+{2}` gives the type and then `x` and `y`, and `f {Int} {Z} {Nil}` the type,
+the length and then `v`.
+
+Nothing in such a signature is left for its body to settle. If it hides a
+value or a grade that isn't in the type of one of your variables, it has to say
+what that is. (A hidden row of effects is none, as an arrow with no row has
+none.) Given `W : {a : Type} -> {y : G a} -> a -> Type`, the signature
+`mk : Eq x x -> W x` says nothing of `y`, and is an error, `the signature
+leaves something out`. Bind it and give it by hand:
+`mk : {y : G a} -> Eq x x -> W {(a)} {(y)} x`. So is a `_` in one: write what
+it is.
+
+And nothing a declaration leaves open is ever left for a later one to settle.
+A constructor's field has to say what it is of, and so does a definition with no
+signature: `same = \x -> x` is an error, `could not infer the type of the
+binder x`, even if every use of it is at an `Int`. Give it a signature, or the
+binder a type. Inside one definition, a local one may still be settled by how
+the rest uses it.
 
 A constructor's implicit arguments come first, and are erased. One of
 them may be a type — too large for a data type in `Type` to hold — only if
@@ -2498,6 +2534,13 @@ Error: not impossible
    │ ╰── some values match these patterns
 nope : Nat -> Int
 ```
+
+What can't happen may be found by looking at any of the arguments: given
+`data LTE : Nat -> Nat -> Type` with `LTEZero : LTE Z n` and
+`LTESucc : LTE n m -> LTE (S n) (S m)`, a function of an `n`, an `m` and an
+`LTE m n` needs no equation for `Z (S m) _`, because nothing is an
+`LTE (S m) Z`. An equation that no value matches, given a right-hand side all
+the same, is warned about: say `impossible` instead.
 
 A type with no constructors at all is declared with none, `data Void`.
 
@@ -2784,6 +2827,35 @@ and takes that effect out of the row: what is left is what the whole
 An operation takes as many arguments as its type has arrows:
 `store : Int -> Int -> ()` takes two, is performed once it has both, and
 its clause names them both, `store key n k -> ..`.
+
+What an operation takes may be something that performs the same effect, such
+as a task for a scheduler to start:
+
+```
+> data Task = Task (() -> () ! Sched)
+effect Sched where
+  fork : Task -> ()
+
+Task : Type
+Task.Task : (_ : [1] () -> () ! Sched) -> Task
+Sched : Effect
+fork : Task -> () ! Sched
+```
+
+What it gives back may not. An effect is made of what its operations take, as a
+data type is of its fields, and what one gives back is the handler's to say: to
+the left of an arrow, as far as being [strictly
+positive](#what-a-data-type-may-hold) goes. A handler could otherwise
+answer a computation with itself:
+
+```
+> data Later (e : Effect) = Later (() -> Int ! e)
+effect Next where
+  next : () -> Later Next
+
+Error: Next is not strictly positive
+   │ ╰── it appears in what next gives back, which a handler supplies
+```
 
 ### Not going on, going on twice
 

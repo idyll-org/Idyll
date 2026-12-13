@@ -64,7 +64,7 @@ impl Checker {
             return (core, usage);
         }
         let (expected, actual) = (self.quote(ctx.lvl, expected), self.quote(ctx.lvl, actual));
-        self.error(t.id, TypeErrorKind::Mismatch { expected, actual });
+        self.error_in(ctx, t.id, TypeErrorKind::Mismatch { expected, actual });
         (Rc::new(Core::Error), usage)
     }
 

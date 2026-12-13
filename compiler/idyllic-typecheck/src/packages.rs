@@ -192,7 +192,7 @@ impl Checker {
         let constant = |this: &Self, x: &hir::Ident| -> Option<ImportedConstant> {
             let unique = x.unique?;
             let ty = this.constant_type(ctx, unique)?;
-            let unfold = this.transparent.get(&unique).map(|u| u.export(this, ctx));
+            let unfold = this.transparent.get(&unique).map(|u| u.export(this, ctx, &meta_solutions));
             let unfold_on_case = this.transparent.get(&unique).is_some_and(|u| u.on_case);
             Some(ImportedConstant { unique, name: x.text.clone(), ty, value: None, unfold, unfold_on_case })
         };
