@@ -640,9 +640,11 @@ fun fromList (list : Value) (acc : [Value]) : Result Halt Value =
 
 -- --- showing the answer -----------------------------------------------------------------
 
--- A field that is itself an application, parenthesised.
-fun atom (s : String) : String =
-  if S.contains " " s and not (S.startsWith "[" s or S.startsWith "\"" s or S.startsWith "#" s or S.startsWith "(" s) then "(" ++ s ++ ")" else s
+-- A field, parenthesised if it is itself an application, as a list is: `Just
+-- ("a" :: Nil)`.
+fun atom (v : Value) : Maybe String =
+  let applied = match v with | Value.Con name _ fields -> name != "Pair" and not (V.isEmpty fields) | _ -> False in
+  M.map (\s -> if applied then "(" ++ s ++ ")" else s) (shown v)
 
 -- A value as the REPL shows it, if it is plain data.
 @pub fun shown (v : Value) : Maybe String =
@@ -658,8 +660,8 @@ fun atom (s : String) : String =
   | Value.Con "Pair" _ fields -> if V.len fields == 2 then tuple v [] else conShown "Pair" fields
   | Value.Con "::" _ fields ->
       if V.len fields == 2 then
-        (match (shown (V.getOr Value.Erased fields 0), shown (V.getOr Value.Erased fields 1)) with
-         | (Just a, Just b) -> Just (atom a ++ " :: " ++ b)
+        (match (atom (V.getOr Value.Erased fields 0), shown (V.getOr Value.Erased fields 1)) with
+         | (Just a, Just b) -> Just (a ++ " :: " ++ b)
          | _ -> None)
       else conShown "::" fields
   | Value.Con name _ fields -> conShown name fields
@@ -680,7 +682,7 @@ fun conShown (name : String) (fields : [Value]) : Maybe String =
     (\acc f ->
       match (acc, f) with
       | (Just s, Value.Erased) -> Just (s ++ " _")
-      | (Just s, _) -> M.map (\x -> s ++ " " ++ atom x) (shown f)
+      | (Just s, _) -> M.map (\x -> s ++ " " ++ x) (atom f)
       | _ -> None)
     (Just name)
     fields

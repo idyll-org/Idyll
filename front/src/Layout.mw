@@ -513,20 +513,22 @@ fun closeLayouts (st : State) (at : Int) : State =
        | c :: rest if not (explicit c) -> closeLayouts { (emit st Token.VRBrace at) | stack = rest } at
        | _ -> st)
 
--- `}` closes a block written with braces; a `let {`'s closing keyword may
--- come right after it.
+-- `}` closes a block written with braces; a `let {`'s closing keyword comes
+-- after it, on that line or a later one.
 fun closeExplicit (st : State) (t : At) (ms : [Mark]) (i : Int) : (Int, State) =
   match st.stack with
   -- inside a `#[`, `[` or `(`: the parser reports the `}`
   | ctx :: _ if explicit ctx and not (isBrace ctx.kind) -> (i + 1, emitTok st t)
   | ctx :: rest if explicit ctx and not (byKeyword ctx.closer) -> (i + 1, { (emitTok st t) | stack = rest })
-  -- (what closes it may start the next line: that is no new item)
   | ctx :: rest if explicit ctx ->
-      let at = match V.get ms (i + 1) with | Just (Mark.Indent _ _) -> i + 2 | _ -> i + 1 in
-      (match nextTok ms at with
-       | Just kw if closes kw.raw ctx.closer -> (at + 1, { (emitTok (emitTok st t) kw) | stack = rest })
+      let next = pastIndents ms (i + 1) in
+      (match nextTok ms next with
+       | Just kw if closes kw.raw ctx.closer -> (next + 1, { (emitTok (emitTok st t) kw) | stack = rest })
        | _ -> (i + 1, problem st t.from "unexpected closing brace"))
   | _ -> (i + 1, problem st t.from "unexpected closing brace")
+
+-- The first mark from `i` on that is no newline's.
+fun pastIndents (ms : [Mark]) (i : Int) : Int = match V.get ms i with | Just (Mark.Indent _ _) -> pastIndents ms (i + 1) | _ -> i
 
 fun isBrace (k : Kind) : Bool = match k with | Kind.Brace -> True | _ -> False
 

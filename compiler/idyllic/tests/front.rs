@@ -194,7 +194,7 @@ fn the_types_agree() {
     );
 }
 
-/// The programs of `families.txt` with a declaration that `Strata.Check`
+/// The programs of `families.txt` and `idioms.txt` with a declaration that `Strata.Check`
 /// rejects, by why it does.
 const BEYOND_STRATA: &[(&str, &[&str])] = &[
     (
@@ -236,11 +236,12 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "resumptions-of-effects-with-a-parameter", "an-instance-whose-family-computes",
             "a-known-instance-whose-family-computes", "an-instance-with-a-type-and-a-family-over-it",
             "a-method-given-part-of-its-arguments",
+            "families-and-reps", "type-representations", "equal-to-what-computes",
         ],
     ),
     (
         "a family given as a bare lambda, `{\\_ -> Int}`, whose binder the elaborator says no type of",
-        &["a5", "b1"],
+        &["a5", "b1", "iso", "final-tagless-record"],
     ),
     (
         // given to `Just` at `Maybe (a -> r)`, and to a local recursion in the
@@ -250,7 +251,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
     ),
 ];
 
-/// What an entry of `families.txt` is called: `-- name`, after what it says
+/// What an entry of `families.txt`, or of `idioms.txt`, is called: `-- name`, after what it says
 /// of itself.
 fn family_named(src: &str) -> &str {
     let name = src.lines().next().unwrap_or("").trim_start_matches("-- ");
@@ -286,7 +287,7 @@ fn strata_accepts_what_front_elaborates() {
     let mut rejected = Vec::new();
     let mut beyond = 0;
     for ((name, src), dump) in programs.iter().zip(&theirs) {
-        let entry = if name.starts_with("families") { family_named(src) } else { "" };
+        let entry = if name.starts_with("families") || name.starts_with("idioms") { family_named(src) } else { "" };
         let known = BEYOND_STRATA.iter().any(|(_, entries)| entries.contains(&entry));
         let before = rejected.len();
         for line in dump.lines() {
@@ -727,7 +728,7 @@ fn the_cut_of_a_package_agrees() {
     let std_dir = repo().join("lib/Std/src");
     let std_dir = std_dir.to_string_lossy();
     let of = |name: &str, src: &str| {
-        (name.starts_with("families") || name.starts_with("handwritten")) && !src.lines().any(|l| l.starts_with("main "))
+        (name.starts_with("families") || name.starts_with("idioms") || name.starts_with("handwritten")) && !src.lines().any(|l| l.starts_with("main "))
     };
     agree_with_some(
         &["cut", "--linked", "--prelude", "_prelude.txt", "--std", &std_dir],

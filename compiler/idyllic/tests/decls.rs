@@ -179,6 +179,8 @@ fn forall_is_gone_and_is_just_a_name() {
 fn explicit_let_blocks_still_use_braces() {
     // `{` after `let` opens a block of declarations, not a binder
     ok("let { x = 1; y = 2 } in x + y\n", &["x : Int", "y : Int"], Some("Int"));
+    // the `in` on a later line, as a long one is set out
+    ok("f : Int -> Int\nf n =\n  let {\n    x : Int; x = n }\n  in x + 1\nf 3\n", &["f : (_ : [1] Int) -> Int"], Some("Int"));
     ok("let { id : {a : Type} -> a -> a; id x = x } in id 1\n", &["id : {a : Type} -> (_ : [1] a) -> a"], Some("Int"));
 }
 

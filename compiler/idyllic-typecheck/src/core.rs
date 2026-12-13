@@ -149,7 +149,9 @@ pub enum Note {
     Goal(String),
     /// On a `case` whose alternatives are not all of one type: what type it
     /// is of, as matching knew it. `case b of { True => 3; False => "no" }`
-    /// is an `Of b`, which neither alternative says.
+    /// is an `Of b`, which neither alternative says; and `case r of { RI =>
+    /// n; RS => 0 }`, an `Int`, with an `n : a` that is one as `r : Rep a` is
+    /// `RI`.
     Has(Rc<Core>),
 }
 

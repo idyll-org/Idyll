@@ -146,6 +146,10 @@ pub struct Walk {
     /// the type given that the head cannot be told how values of are
     /// represented, written out
     pub spoiled: Option<String>,
+    /// the variable that would tell it if it were matched on, where that is
+    /// one: the `a` of an `F a` whose every `F a b` is held one way, and
+    /// another for another `a`
+    pub by: Option<String>,
     /// the functions given that take or give what is of it, each with its
     /// type here, and as the head is told it: what is given is a function
     /// that does with `any` what that one does (see `Lower::converted`)
@@ -347,6 +351,13 @@ impl Typer {
                 }
             }
             Rep::Computed if self.stuck(ty) => self.stuck_at(ty),
+            // (a type that is known here, `a` where a `Rep a` is `RI`, is as
+            // what it is; one known to be what computes is told by its own
+            // descriptor still)
+            told @ (Rep::Var(_) | Rep::Of(_) | Rep::Field(..)) if !s.matched.is_empty() => match self.rep_as(s, &self.matched_in(s, ty)) {
+                Rep::Computed => told,
+                known => known,
+            },
             rep => rep,
         }
     }
@@ -1042,7 +1053,7 @@ impl Typer {
             _ => Vec::new(),
         };
         let (mut of_value, mut of_type) = (false, false);
-        let mut out = Walk { args: Vec::new(), result: Rep::Computed, waits: false, spoiled: None, wraps: Vec::new(), applied: None };
+        let mut out = Walk { args: Vec::new(), result: Rep::Computed, waits: false, spoiled: None, by: None, wraps: Vec::new(), applied: None };
         // (the same, of the types given as they are)
         let mut plain = t.clone();
         let (mut marked, mut doms, mut steady) = (None, Vec::new(), true);
@@ -1104,6 +1115,7 @@ impl Typer {
                     // `Of b`: what is of it is kept as it is for the one and
                     // as `any` for the other, and it is not known which)
                     out.spoiled = Some(self.value_text(s, &v));
+                    out.by = self.told_by(given).into_iter().filter(|l| *l < s.ctx.lvl).min().map(|l| self.name_of(s, l));
                 }
             }
             t = self.chk.apply(cod, v);
@@ -1122,7 +1134,7 @@ impl Typer {
             // of which is not known)
             let both = of_value && of_type;
             if both || doms.iter().any(|d| self.spoils(s.ctx.lvl, d, steady, seen)) || self.rest_spoils(s.ctx.lvl, &t, operation, steady, seen) {
-                out.spoiled = marked;
+                (out.spoiled, out.by) = (marked, None);
             }
         }
         Some(out)
@@ -1227,6 +1239,30 @@ impl Typer {
         let Value::Pi { name, grade, dom, cod, .. } = &*self.known(s, ty) else { return None };
         let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
         Some((name.clone(), zero, dom.clone(), self.chk.split_comp(self.chk.apply(cod, vvar(s.ctx.lvl, name.clone()))).0))
+    }
+
+    /// The functions among what `head` takes (in `s`) that take something
+    /// erased, and no type: each with its place, its name, and what those are
+    /// called.
+    pub fn takes_erasing(&mut self, s: &Scope, head: &Rc<Core>, args: &[Rc<Core>]) -> Vec<(usize, String, Vec<String>)> {
+        let mut out = Vec::new();
+        let Some(mut t) = self.ty(s, head) else { return out };
+        for (i, a) in args.iter().enumerate() {
+            let Value::Pi { name, dom, cod, .. } = &*self.known(s, &t) else { break };
+            let (mut erased, mut ty, mut s2) = (Vec::new(), dom.clone(), s.clone());
+            while let Some((x, zero, dom, cod)) = self.arrow(&s2, &ty) {
+                if zero && self.former(&dom).is_none() {
+                    erased.push(x.clone());
+                }
+                s2 = self.bind_value(&s2, &x, &dom);
+                ty = cod;
+            }
+            if !erased.is_empty() {
+                out.push((i, name.clone(), erased));
+            }
+            t = self.given(s, cod, a);
+        }
+        out
     }
 
     /// How each value a function type takes, or gives in the end, is
@@ -1577,14 +1613,21 @@ impl Typer {
         let own = s.ctx.lvl..s.ctx.lvl + self.ctor_params(u);
         let mut pairs = vec![(self.chk.split_comp(made).0, ty.clone())];
         while let Some((made, is)) = pairs.pop() {
-            let (made, is) = (self.chk.force(made), self.chk.force(is));
+            // (each as what is known of it so far says: `Idn : Iso c c` making
+            // an `Iso a b` says that the `a` is the `b`)
+            let (made, is) = (self.resolved(inner, made), self.resolved(inner, is));
             match (&*made, &*is) {
                 (Value::Rigid(a, _, xs), Value::Rigid(b, _, ys)) if a == b && xs.is_empty() && ys.is_empty() => {}
                 (Value::Flex(..) | Value::Error, _) | (_, Value::Flex(..) | Value::Error) => {}
-                (Value::Rigid(l, _, sp), _) if sp.is_empty() && own.contains(l) => inner.matched.push((*l, is.clone())),
-                (_, Value::Rigid(l, _, sp)) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, made.clone())),
+                (Value::Rigid(l, _, sp), _) if sp.is_empty() && own.contains(l) => self.learn(inner, *l, &is),
+                // (of two that were there, the later is the one before it, as
+                // the checker has it)
+                (Value::Rigid(l, _, xs), Value::Rigid(k, _, ys)) if xs.is_empty() && ys.is_empty() && *k < *l && *l < s.ctx.lvl => {
+                    self.learn(inner, *l, &is)
+                }
+                (_, Value::Rigid(l, _, sp)) if sp.is_empty() && *l < s.ctx.lvl => self.learn(inner, *l, &made),
                 // (`Refl : Eq x x` making an `Eq b True`, the `x` being `b`)
-                (Value::Rigid(l, _, sp), _) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, is.clone())),
+                (Value::Rigid(l, _, sp), _) if sp.is_empty() && *l < s.ctx.lvl => self.learn(inner, *l, &is),
                 (Value::Opaque(a, _, xs), Value::Opaque(b, _, ys)) if a == b && xs.len() == ys.len() => {
                     for (x, y) in xs.iter().zip(ys) {
                         if let (Elim::App(x), Elim::App(y)) = (x, y) {
@@ -1595,6 +1638,25 @@ impl Typer {
                 _ => {}
             }
         }
+    }
+
+    /// `v`, as what is known in `s` says it is if it is a variable.
+    fn resolved(&self, s: &Scope, v: Rc<Value>) -> Rc<Value> {
+        let mut v = self.chk.force(v);
+        // (each is known once, by what is known of those before it)
+        for (l, is) in &s.matched {
+            if matches!(&*v, Value::Rigid(k, _, sp) if k == l && sp.is_empty()) {
+                v = self.chk.force(is.clone());
+            }
+        }
+        v
+    }
+
+    /// Know in `s` that the variable at `l` is `is`, a type or what one is
+    /// told by.
+    fn learn(&self, s: &mut Scope, l: Lvl, is: &Rc<Value>) {
+        let is = self.matched_in(s, is);
+        s.matched.push((l, is));
     }
 
     /// The scope inside an alternative of a `case` on the `Bool`

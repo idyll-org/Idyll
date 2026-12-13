@@ -14,6 +14,50 @@
 //! data type's own parameter holds is for [`crate::run`], which does the same
 //! as a program runs.
 //!
+//! # What refuses a program, and what only the tests ask
+//!
+//! [`check`] is for the tests, over every program of the corpora: it finds
+//! what may be wrong, and three of the things it goes by may say so of Cut
+//! that is right.
+//!
+//! - [`crate::flow`] knows every function ever put in a field, and not which
+//!   is there at one call. In `f (Just g) = g 1`, where `f` is only given
+//!   `Nothing` and another function has a `Just` of one that takes a string,
+//!   the call in `f` never happens, and nothing it could be given fits.
+//! - What a `def` gives is found the same way, from each of its ways of giving
+//!   something. `mk RI = 3; mk r = abort ".."` at an `RS` is to give a string,
+//!   and all that is seen to be given is a number.
+//! - How a value at a representation variable is held is said by a descriptor,
+//!   and is an `i64` as much as that one says. A value at `'a` given where an
+//!   `i64` is wanted is right if `a` is an `Int` there, which the lowering
+//!   knows and Cut does not say, but that it binds the value again.
+//!
+//! So a build goes by [`certain`], which asks none of these. What is left of
+//! its rules can be wrong of no Cut that would run rightly where it is
+//! reached:
+//!
+//! - *A name is bound, and as many things are given as are taken.* The
+//!   runtimes have nothing to run otherwise.
+//! - *A value is given where one like it is wanted*: the argument of a `def`,
+//!   a primitive, an operation or a constructor, a variable bound, a field
+//!   matched out, what a continuation in the same `def` is given. Both sides
+//!   are written there, and are said of this one value: not of what may come
+//!   from elsewhere. Each is asked only where both are of one kind that is
+//!   known (`i64`, `str`, `any` ..), a `def`'s own variables being what the
+//!   descriptors of this very call say, where those are written out. The two
+//!   are then held in different ways, whatever the program does: a word taken
+//!   for an address, or the other way. What is one way and the other at once,
+//!   a pointer and `any`, or `()`, which nothing looks at, is let be (see
+//!   [`goes`]).
+//! - *Two fields of one representation variable are alike*, the same, of one
+//!   constructor of one value.
+//!
+//! None of these depends on whether the place is reached: in one that is not,
+//! the lowering has still said two things of one value, and types that cannot
+//! both be (`Int` and `String`) are refused by the checker before that.
+//!
+//! # Bound again
+//!
 //! A value bound again, `<x | μ̃ y: i64. ..>` with `x: 'a`, is how the
 //! lowering says it knows more here of what `'a` is (the alternative where
 //! `b` is `True`, for the `Of b`): so that alone may change how a value is
@@ -22,9 +66,30 @@
 use super::*;
 use std::collections::HashMap;
 
-/// What is wrong with `p`: nothing, for what the lowering makes.
+/// What may be wrong with `p`: nothing, for what the lowering makes, but for
+/// a function that is called nowhere the program gets to (see the module's
+/// docs). For the tests.
 pub fn check(p: &Program) -> Vec<String> {
+    let mut wrong = each_place(p);
+    wrong.extend(crate::flow::check(p));
+    wrong
+}
+
+/// The same, by looking at each place by itself, and not at where functions
+/// go.
+pub fn each_place(p: &Program) -> Vec<String> {
+    looked_at(p, false)
+}
+
+/// What is certainly wrong with `p`, so that it is not to be run: see the
+/// module's docs for why none of it is ever wrong of a program that is right.
+pub fn certain(p: &Program) -> Vec<String> {
+    looked_at(p, true)
+}
+
+fn looked_at(p: &Program, certain: bool) -> Vec<String> {
     let mut c = Checker {
+        certain,
         defs: p.defs.iter().map(|d| (&d.symbol, d)).collect(),
         vals: p.vals.iter().map(|v| (&v.symbol, &v.rep)).collect(),
         ctors: p.datas.iter().flat_map(|d| d.ctors.iter().map(|(k, fields)| (d.symbol.child(k), fields.as_slice()))).collect(),
@@ -61,7 +126,6 @@ pub fn check(p: &Program) -> Vec<String> {
         let env = Scope { halt: Some(v.rep.clone()), ..Scope::default() };
         c.statement(&v.body, &env, &mut Vec::new());
     }
-    c.errors.extend(crate::flow::check(p));
     c.errors
 }
 
@@ -112,6 +176,8 @@ impl Scope {
 }
 
 struct Checker<'p> {
+    /// whether only what is certainly wrong is to be said
+    certain: bool,
     defs: HashMap<&'p Symbol, &'p Def>,
     vals: HashMap<&'p Symbol, &'p Rep>,
     ctors: HashMap<Symbol, &'p [Rep]>,
@@ -151,6 +217,12 @@ impl<'p> Checker<'p> {
         if !self.errors.contains(&said) {
             self.errors.push(said);
         }
+    }
+
+    /// Whether it may be that a value held one way is held the other: not
+    /// known, of one at a representation variable (see [`certain`]).
+    fn may_be(&self, a: &Rep, b: &Rep) -> bool {
+        self.certain && (matches!(a, Rep::Var(_)) || matches!(b, Rep::Var(_)))
     }
 
     /// The representation a descriptor says.
@@ -208,7 +280,7 @@ impl<'p> Checker<'p> {
                     let what = format!("the field {i} of {k}");
                     match (want, held) {
                         (Rep::Var(v), Some(held)) if !matches!(a, Producer::Unit) => match own.get(v) {
-                            Some(was) if !same_kind(was, &held) => self.wrong(format!("{what} is `{held}`, and another of the same is `{was}`")),
+                            Some(was) if !same_kind(was, &held) && !self.may_be(was, &held) => self.wrong(format!("{what} is `{held}`, and another of the same is `{was}`")),
                             _ => _ = own.insert(v, held),
                         },
                         (Rep::Var(_), _) => {}
@@ -242,7 +314,7 @@ impl<'p> Checker<'p> {
     /// is.
     fn fits(&mut self, p: &Producer, held: Held, want: &Rep, what: &str) {
         let Some(held) = held else { return };
-        if matches!(p, Producer::Unit) || goes(&held, want) {
+        if matches!(p, Producer::Unit) || goes(&held, want) || self.may_be(&held, want) {
             return;
         }
         self.wrong(format!("{what} is `{want}`, and is given `{held}`"));
@@ -259,6 +331,7 @@ impl<'p> Checker<'p> {
             let at = params.iter().position(|b| b.name == *d);
             match at.and_then(|i| args.get(i)).and_then(|p| self.described(p)) {
                 Some(r) => _ = is.insert(a.clone(), r),
+                None if self.certain => {}
                 None => self.wrong(format!("{to} is given no descriptor for '{a}")),
             }
         }
@@ -274,7 +347,7 @@ impl<'p> Checker<'p> {
     fn give(&mut self, p: Option<&Producer>, held: Held, k: &Consumer, env: &Scope, flows: &mut Vec<Flow>) {
         let unit = matches!(p, Some(Producer::Unit));
         let check = |this: &mut Self, want: &Rep, what: &str| match (&held, unit) {
-            (Some(held), false) if !goes(held, want) => this.wrong(format!("{what} is `{want}`, and is given `{held}`")),
+            (Some(held), false) if !goes(held, want) && !this.may_be(held, want) => this.wrong(format!("{what} is `{want}`, and is given `{held}`")),
             _ => {}
         };
         match k {
@@ -316,11 +389,11 @@ impl<'p> Checker<'p> {
                                 for (b, has) in arm.fields.iter().zip(fields) {
                                     match has {
                                         Rep::Var(v) => {
-                                            if own.insert(v, &b.rep).is_some_and(|was| !same_kind(was, &b.rep)) {
+                                            if own.insert(v, &b.rep).is_some_and(|was| !same_kind(was, &b.rep) && !self.may_be(was, &b.rep)) {
                                                 self.wrong(format!("`{}` of {k} is `{}`, and another of the same is not", b.name, b.rep));
                                             }
                                         }
-                                        has if *has == b.rep || alike(has, &b.rep) => {}
+                                        has if *has == b.rep || alike(has, &b.rep) || self.may_be(has, &b.rep) => {}
                                         has => self.wrong(format!("`{}` of {k} is `{}`, and the field is `{has}`", b.name, b.rep)),
                                     }
                                 }
@@ -415,6 +488,8 @@ impl<'p> Checker<'p> {
                     let fits = |r: &Rep, w: &Rep| r == w || alike(r, w) || matches!(r, Rep::Var(_));
                     let held = match &wants {
                         Some(Rep::Var(_)) | None => None,
+                        // (which of its ways is the one taken is not known)
+                        _ if self.certain => None,
                         Some(_) if gives.contains(&None) => None,
                         Some(w) => {
                             // (`()` is what is erased, too: no sign of another)
@@ -465,7 +540,7 @@ impl<'p> Checker<'p> {
                             }
                             for (b, has) in c.params.iter().zip(&o.params) {
                                 // (an erased one is `()` to both)
-                                if *has != b.rep && b.rep != Rep::Unit && !alike(has, &b.rep) {
+                                if *has != b.rep && b.rep != Rep::Unit && !alike(has, &b.rep) && !self.may_be(has, &b.rep) {
                                     self.wrong(format!("`{}` of {} is `{}`, and is given `{has}`", b.name, c.op, b.rep));
                                 }
                             }

@@ -1294,6 +1294,15 @@ how to hold (`settled` gives `None`) is held as `any`. Anything else that needs
 to be told refuses the program. Where an alternative says more of a variable
 than its binder could, it is bound again as that (`knownAs`).
 
+A type may be what an alternative says more of. In `si : {a : Type} -> Rep a ->
+a -> Int`, an `n : a` comes at `'a`, and is an `Int` where the `Rep a` is `RI`.
+`indices` compares the type of what is matched with what its constructor makes,
+and what that says of each variable in scope is kept beside what is matched on:
+that `a` is `Int`, or is the `b` it was told apart from until then (`Idn : Iso c
+c` making an `Iso a b`), each by what was known before it (`resolved`, `learn`).
+`rep` asks it, so `n` is an `i64` there whatever it is in: an argument, a
+function's, what another match found. Its descriptor still says the same.
+
 A `def` made of part of another is given what that part is seen to use, and a
 recursive definition inside another is lowered by what is known at every use
 of it, and not by what its first is in: `go`, used where `b` is `True` and
@@ -1910,7 +1919,9 @@ unlikely to accept for the same wrong reason.
 Strata also has an ascription, `Runtime (Note.Has t) e`. Matching writes one
 on a `case` whose alternatives are not all of one type (`Matching.caseAt`):
 `case b of { True => 3; False => "no" }` is an `Of b`, which neither
-alternative says and the lowering asks. `Lower` runs one as the term it
+alternative says and the lowering asks. So it does where matching tells what
+another variable is (`Matching.tells`): `case r of { RI -> n; RS -> 0 }` is an
+`Int`, and its first alternative an `a`. `Lower` runs one as the term it
 ascribes.
 
 A change to the kernel is made in Strata, and keeps these differential

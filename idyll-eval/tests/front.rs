@@ -16,6 +16,9 @@ mod tutorial_examples;
 #[allow(dead_code)]
 mod harness;
 
+#[path = "../../compiler/idyllic/tests/support/held.rs"]
+mod held;
+
 use idyll_eval::EvalError;
 use idyllic_world::World;
 use std::process::Command;
@@ -71,11 +74,11 @@ fn cut_runs_on(runtime: &str) {
     // each value held as what takes it says one is, as this compiler's Cut is
     // checked (`spec.rs`), and as the program runs
     let mut ill: Vec<String> = Vec::new();
-    for ((name, _), cut) in programs.iter().zip(&cuts).filter(|(_, cut)| !cut.starts_with('(') && runtime == "glade") {
+    for ((name, src), cut) in programs.iter().zip(&cuts).filter(|(_, cut)| !cut.starts_with('(') && runtime == "glade") {
         match idyllic_cut::parse::program(cut) {
             Err(why) => ill.push(format!("{name}: {why}")),
             Ok(program) => {
-                ill.extend(idyllic_cut::check::check(&program).into_iter().map(|why| format!("{name}: {why}")));
+                ill.extend(held::wrong(src, &program).into_iter().map(|why| format!("{name}: {why}")));
                 if let (_, idyllic_cut::run::Outcome::Wrong(why)) = idyllic_cut::run::run(&program, 3_000_000) {
                     ill.push(format!("{name}: {why}"));
                 }

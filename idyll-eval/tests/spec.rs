@@ -112,7 +112,7 @@ fn check(what: &str, src: &str, out: &Output, failures: &mut Vec<String>) -> boo
     if spec == Answer::Diverges {
         return true;
     }
-    if let Some(why) = out.cut.as_deref().and_then(ill_held) {
+    if let Some(why) = out.cut.as_deref().and_then(|cut| ill_held(src, cut)) {
         failures.push(format!("{what}: {why}\n{src}"));
         return true;
     }
@@ -173,13 +173,14 @@ fn the_compiler_test_corpus() {
 /// What is wrong with the Cut `text`, if anything: each value is held as
 /// what takes it says one is (`idyllic_cut::check`), and is as the program
 /// runs, on a machine that looks at how each is (`idyllic_cut::run`). The
-/// runtimes take a value at its word, and may answer rightly by luck.
-fn ill_held(text: &str) -> Option<String> {
+/// runtimes take a value at its word, and may answer rightly by luck. `src` is
+/// what it was made of, which says if it has a call that never happens.
+fn ill_held(src: &str, text: &str) -> Option<String> {
     let cut = match idyllic_cut::parse::program(text) {
         Ok(cut) => cut,
         Err(why) => return Some(format!("its Cut does not read back: {why}")),
     };
-    let wrong = idyllic_cut::check::check(&cut);
+    let wrong = held::wrong(src, &cut);
     if !wrong.is_empty() {
         return Some(wrong.join("; "));
     }
@@ -196,7 +197,8 @@ fn ill_held(text: &str) -> Option<String> {
 #[test]
 fn the_programs_of_type_families() {
     let (mut checked, mut unfinished, mut failures) = (0, 0, Vec::new());
-    for src in read("../compiler/idyllic/tests/corpus/families.txt").split("\n%%%\n") {
+    let both = ["families", "idioms"].map(|c| read(&format!("../compiler/idyllic/tests/corpus/{c}.txt"))).join("\n%%%\n");
+    for src in both.split("\n%%%\n") {
         let what = src.lines().next().unwrap_or("");
         let out = pipeline::compile(src, &OPTIONS);
         if out.has_errors() {
@@ -215,7 +217,7 @@ fn the_programs_of_type_families() {
         // (what is refused is said why in `cut.rs`)
         let Ok(cut) = idyllic_cut::lower::lower(&mut program, "Main") else { continue };
         checked += 1;
-        if let Some(why) = ill_held(&cut.to_string()) {
+        if let Some(why) = ill_held(src, &cut.to_string()) {
             failures.push(format!("{what}: {why}\n{src}"));
             continue;
         }
@@ -244,6 +246,9 @@ fn the_programs_of_type_families() {
 #[allow(dead_code)]
 #[path = "../../compiler/idyllic/tests/support/tutorial_examples.rs"]
 mod tutorial_examples;
+
+#[path = "../../compiler/idyllic/tests/support/held.rs"]
+mod held;
 
 /// Each fenced block of the tutorial is a REPL session, and each example in
 /// it is entered into that session, as the tutorial's own test does.

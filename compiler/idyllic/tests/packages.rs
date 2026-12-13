@@ -49,8 +49,8 @@ const UTIL: &str = "@pub\ndouble : Int -> Int\ndouble n = n * 2\n\n\
                     @pub\ngreeting : String\ngreeting = \"hello\"\n\n\
                     secret : Int\nsecret = 7\n";
 
-/// Each program of the corpus of type families, and one in three of those
-/// written by hand, compiled as a package and linked from what that gave
+/// Each program of the corpora of type families and of idioms, and one in three
+/// of those written by hand, compiled as a package and linked from what that gave
 /// alone, as a build does with a directory, is what it is as a file: refused
 /// for the same reason, or Cut that does the same, each value held as what
 /// takes it says.
@@ -58,6 +58,7 @@ const UTIL: &str = "@pub\ndouble : Int -> Int\ndouble n = n * 2\n\n\
 fn a_program_is_the_same_as_a_package() {
     let read = |corpus: &str| corpus.replace("\r\n", "\n").split("\n%%%\n").map(String::from).collect::<Vec<_>>();
     let mut programs = read(include_str!("corpus/families.txt"));
+    programs.extend(read(include_str!("corpus/idioms.txt")));
     programs.extend(read(include_str!("corpus/handwritten.txt")).into_iter().step_by(3));
     let next = std::sync::atomic::AtomicUsize::new(0);
     let found = std::sync::Mutex::new((0, Vec::new()));

@@ -249,3 +249,65 @@ def idyll:Main/\"#entry\" (; k_8: ptr) =
     assert_eq!(checked(&text), ["in idyll:Main/give: a resumption is given `i64`, and takes `any`"]);
     assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
 }
+
+/// What a build refuses a program for is only what is certainly wrong: not a
+/// call nothing that may be there fits, which may never happen, nor what a
+/// representation variable is.
+#[test]
+fn a_build_refuses_only_what_is_certainly_wrong() {
+    let certain = |text: &str| idyllic_cut::check::certain(&idyllic_cut::parse::program(text).expect("Cut"));
+    let program = |defs: &str| format!("cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n{defs}");
+    // `f (Just g) = g 1`, only ever given `Nothing`, and the one `Just` there is
+    // has a function that takes a string
+    let never = program(
+        "data idyll:Main/M { N; J(ptr) }
+
+def idyll:Main/f (m_1: ptr; k_2: ptr) =
+  <m_1 | case {
+    idyll:Main/M.N =>
+      <0 | k_2>;
+    idyll:Main/M.J(g_3: ptr) =>
+      <g_3 | apply(1; k_2)>
+  }>
+
+def idyll:Main/h (m_4: ptr; k_5: ptr) =
+  <m_4 | case {
+    idyll:Main/M.N =>
+      <0 | k_5>;
+    idyll:Main/M.J(g_6: ptr) =>
+      <g_6 | apply(\"ab\"; k_5)>
+  }>
+
+def idyll:Main/\"#entry\" (; k_7: ptr) =
+  idyll:Main/f(idyll:Main/M.N; μ̃ n_8: i64.
+    idyll:Main/h(idyll:Main/M.J(cocase {
+      apply(s_9: str; k_10: ptr) =>
+        prim stringByteLength(s_9; k_10)
+    }); k_7))
+",
+    );
+    assert_eq!(checked(&never), ["in idyll:Main/f: a function is given `i64`, and takes `str`"]);
+    assert_eq!(certain(&never), [""; 0]);
+    assert_eq!(run(&never), Outcome::Done(None));
+    // a number at `'a`, not bound again as one
+    let known = program(
+        "def idyll:Main/f <'a_2 = d_1> (d_1: desc, n_3: 'a_2; k_4: ptr) =
+  prim stringByteLength(n_3; k_4)
+
+def idyll:Main/\"#entry\" (; k_5: ptr) =
+  idyll:Main/f(desc(str), \"ab\"; k_5)
+",
+    );
+    assert_eq!(checked(&known).len(), 1);
+    assert_eq!(certain(&known), [""; 0]);
+    // and a word given for a string is refused wherever it is
+    let wrong = program(
+        "def idyll:Main/f (s_1: str; k_2: ptr) =
+  prim stringByteLength(s_1; k_2)
+
+def idyll:Main/\"#entry\" (; k_3: ptr) =
+  idyll:Main/f(3; k_3)
+",
+    );
+    assert_eq!(certain(&wrong), ["in idyll:Main/\"#entry\": `s_1` of idyll:Main/f is `str`, and is given `i64`"]);
+}
