@@ -21,9 +21,16 @@
 //! parameter `n` passed on as it is (`if i < n then`), makes `n - i` smaller.
 //! Up and down are measures apart: a loop that counts down and then up
 //! again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to end, as it
-//! does not for a negative `n`. The measures are only looked for when the
-//! group is not seen to end without them, so a group that never counts
-//! costs nothing more.
+//! does not for a negative `n`.
+//!
+//! The composed calls could be as many as there are summaries, so few are
+//! kept ([`terminates`]). What an argument is says which of the caller's
+//! parameters it came from, and there is one at most, so a summary is a
+//! source for each of the callee's parameters, and one composes with another
+//! in a step for each. Only a parameter that can go round a loop of calls
+//! smaller than it came counts. And of two ways from one definition to
+//! another, one that says less of every parameter is the only one looked at:
+//! whatever ends with it does with the other.
 //!
 //! A group that terminates becomes **transparent**: its members unfold when
 //! applied to enough arguments, so `S n + m` computes to `S (n + m)` inside a
@@ -68,13 +75,14 @@ impl Unfold {
     }
 
     /// The case tree, under its parameters, closed for another package to
-    /// unfold: normalised where it was defined, its references to the
-    /// top-level definitions there made constants.
-    pub(super) fn export(&self, chk: &Checker, ctx: &Ctx) -> (usize, Rc<Core>) {
+    /// unfold: as it was written, `solutions` in the place of its
+    /// metavariables and constants in the place of the top-level definitions
+    /// there.  Not what it computes to: it unfolds itself now, and one that
+    /// is no `case` at its head, `f x = 1 + (case x of N a b -> f a; ..)`,
+    /// would do so for ever.
+    pub(super) fn export(&self, chk: &Checker, ctx: &Ctx, solutions: &[Option<Rc<Core>>]) -> (usize, Rc<Core>) {
         let top = self.env.len();
-        let env = (0..self.arity).fold(self.env.clone(), |env, i| env.push(super::value::vvar(top + i, "x")));
-        let body = chk.quote(top + self.arity, chk.eval(&env, &self.body));
-        (self.arity, chk.close_at(ctx, top + self.arity, top, &body))
+        (self.arity, chk.close_at(ctx, top + self.arity, top, &self.body.zonked(solutions)))
     }
 }
 
@@ -97,10 +105,13 @@ impl Rel {
     }
 }
 
-/// A call's summary: for each of the caller's parameters and each of the
-/// callee's, how the argument passed relates to the parameter. With
-/// measures, each "parameter" is a [`Slot`].
-type Matrix = Vec<Vec<Rel>>;
+/// A call's summary: for each of the callee's parameters, the caller's
+/// parameter its argument came from, and how it relates to it. Each
+/// "parameter" is a [`Slot`].
+type Summary = Vec<Option<(usize, Rel)>>;
+
+/// A call: from which member of the group, to which, and its summary.
+type Call = (usize, usize, Summary);
 
 /// What the size-change test compares, of a definition of `n` parameters:
 /// the parameters themselves, and with measures (see the module docs) each
@@ -116,22 +127,29 @@ enum Slot {
 
 /// The most parameters a definition may have for its gaps to be measured:
 /// there are as many as pairs of them.
-const MOST_GAPS: usize = 6;
+const MOST_GAPS: usize = 12;
 
-fn slots(n: usize, measured: bool) -> usize {
-    match (measured, n <= MOST_GAPS) {
-        (false, _) => n,
-        (true, true) => 3 * n + n * n,
-        (true, false) => 3 * n,
-    }
+/// How many slots a definition of `n` parameters has.
+fn slots(n: usize) -> usize {
+    if n <= MOST_GAPS { 3 * n + n * n } else { 3 * n }
 }
 
-fn slot(i: usize, n: usize, measured: bool) -> Slot {
+fn slot(i: usize, n: usize) -> Slot {
     match () {
-        _ if !measured || i < n => Slot::Param(i),
+        _ if i < n => Slot::Param(i),
         _ if i < 2 * n => Slot::Down(i - n),
         _ if i < 3 * n => Slot::Up(i - 2 * n),
         _ => Slot::Gap((i - 3 * n) / n, (i - 3 * n) % n),
+    }
+}
+
+/// Which slot of a definition of `n` parameters `s` is, if it has it.
+fn place(s: Slot, n: usize) -> Option<usize> {
+    match s {
+        Slot::Param(p) => Some(p),
+        Slot::Down(p) => Some(n + p),
+        Slot::Up(p) => Some(2 * n + p),
+        Slot::Gap(q, p) => (n <= MOST_GAPS).then_some(3 * n + q * n + p),
     }
 }
 
@@ -150,22 +168,36 @@ struct Fact {
 }
 
 /// How a recursive group's termination came out: whether it ends, and if
-/// not, whether one of its calls counts an `Int` down with nothing to stop
-/// it, `f 0 = ..; f n = f (n - 1)`.
+/// not, how one of its calls counts with nothing to stop it.
 pub(super) struct Ends {
     pub(super) ends: bool,
-    pub(super) counted_down: bool,
+    pub(super) counted: Counted,
     /// whether there is something in it still to be found, which may yet
     /// be a call
     pub(super) unknown: bool,
 }
 
-fn compose(a: &Matrix, b: &Matrix, callee_params: usize) -> Matrix {
-    a.iter()
-        .map(|row| {
-            (0..callee_params)
-                .map(|k| row.iter().zip(b).map(|(r, b_row)| r.then(b_row[k])).max().unwrap_or(Rel::Unknown))
-                .collect()
+/// Whether a call of a group that is not seen to end counts an `Int` with no
+/// test to stop it, and which way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Counted {
+    No,
+    /// `f 0 = ..; f n = f (n - 1)`
+    Down,
+    /// `f n = f (n + 1)`
+    Up,
+    /// either, where the call is in a definition local to another of the
+    /// loop, so that a test in that is not known where the call is
+    Apart,
+}
+
+/// One call and then another.
+fn compose(first: &Summary, then: &Summary) -> Summary {
+    then.iter()
+        .map(|from| {
+            let (middle, r2) = (*from)?;
+            let (source, r1) = first[middle]?;
+            Some((source, r1.then(r2)))
         })
         .collect()
 }
@@ -192,46 +224,42 @@ impl Checker {
     /// Whether every loop of calls among `members`, defined in `ctx`, makes
     /// something smaller.
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
-        let index: HashMap<usize, usize> = members.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
         // with metavariables solved and definitions inlined, so that calls
         // made through them are seen
         let bodies: Vec<Rc<Core>> =
             members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect();
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
-        let arities: Vec<usize> = members.iter().map(|(_, core)| lambdas_of(core).0).collect();
-        // the parameters alone, and then, if a call counts, with measures
-        let walked = |measured: bool| {
-            let mut calls: HashSet<(usize, usize, Matrix)> = HashSet::new();
-            let mut counts = false;
-            let mut counted_down = false;
-            for (f, body) in bodies.iter().enumerate() {
-                let (n, inner) = lambdas(body, arities[f]);
-                let mut walk = Walk {
-                    base: ctx.lvl,
-                    origin: (0..n).map(|p| Some((p, Rel::Same))).collect(),
-                    splits: Vec::new(),
-                    facts: Vec::new(),
-                    measured,
-                    counts: false,
-                    counted_down: false,
-                    index: &index,
-                    arities: &arities,
-                    from: f,
-                    calls: &mut calls,
-                };
-                walk.term(inner, ctx.lvl + n);
-                counts |= walk.counts;
-                counted_down |= walk.counted_down;
-            }
-            let sizes: Vec<usize> = arities.iter().map(|&n| slots(n, measured)).collect();
-            (terminates(calls, &sizes), counts, counted_down)
-        };
-        let (mut ends, counts, _) = walked(false);
-        let mut counted_down = false;
-        if !ends && counts {
-            (ends, _, counted_down) = walked(true);
+        let group: Vec<(usize, &Rc<Core>, usize)> =
+            members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
+        Ends { unknown, ..self.all_end(ctx.lvl, &group) }
+    }
+
+    /// The same of their bodies, normal in a context of `base`, each with how
+    /// many arguments it takes.
+    pub(super) fn all_end(&self, base: Lvl, group: &[(usize, &Rc<Core>, usize)]) -> Ends {
+        let index: HashMap<usize, usize> = group.iter().enumerate().map(|(i, (u, ..))| (*u, i)).collect();
+        let arities: Vec<usize> = group.iter().map(|(.., n)| *n).collect();
+        let mut calls: HashSet<Call> = HashSet::new();
+        let mut counted = Counted::No;
+        for (f, (_, body, _)) in group.iter().enumerate() {
+            let (n, inner) = lambdas(body, arities[f]);
+            let mut walk = Walk {
+                base,
+                origin: (0..n).map(|p| Some((p, Rel::Same))).collect(),
+                splits: Vec::new(),
+                facts: Vec::new(),
+                counted,
+                index: &index,
+                arities: &arities,
+                from: f,
+                calls: &mut calls,
+            };
+            walk.term(inner, base + n);
+            counted = walk.counted;
         }
-        Ends { ends, counted_down: counted_down && !ends, unknown }
+        let sizes: Vec<usize> = arities.iter().map(|&n| slots(n)).collect();
+        let ends = terminates(&calls.into_iter().collect::<Vec<_>>(), &sizes);
+        Ends { ends, counted: if ends { Counted::No } else { counted }, unknown: false }
     }
 
     /// The instances of a recursive group checked at the top level that do
@@ -408,18 +436,14 @@ struct Walk<'a> {
     /// constructor applied to those variables is the variable again, so
     /// `ack (S m) n` passes `ack`'s own first argument back.
     splits: Vec<(usize, Vec<Lvl>, Origin)>,
-    /// what the tests around here say (with measures)
+    /// what the tests around here say
     facts: Vec<Fact>,
-    /// whether calls are summarised with measures
-    measured: bool,
-    /// whether a call passes a parameter plus or minus a number
-    counts: bool,
-    /// whether one counts down with no test to stop it
-    counted_down: bool,
+    /// whether a call counts with no test to stop it
+    counted: Counted,
     index: &'a HashMap<usize, usize>,
     arities: &'a [usize],
     from: usize,
-    calls: &'a mut HashSet<(usize, usize, Matrix)>,
+    calls: &'a mut HashSet<Call>,
 }
 
 impl Walk<'_> {
@@ -532,36 +556,60 @@ impl Walk<'_> {
         }
     }
 
-    /// How argument `arg` relates to slot `to` of the callee, from slot
-    /// `from` of the caller, the callee's other arguments being `args`.
-    fn related(&self, from: Slot, to: Slot, args: &[&Core], lvl: Lvl) -> Rel {
-        let param = |j: usize| args.get(j).and_then(|a| self.param(a, lvl));
-        let stepped = |j: usize| args.get(j).and_then(|a| self.stepped(a, lvl));
-        let below = |p: usize| self.facts.iter().any(|f| f.lo == Atom::Lit && self.fact_param(f.hi) == Some(p));
-        let above = |p: usize| self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && f.hi == Atom::Lit);
-        let under = |p: usize, q: usize| self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && self.fact_param(f.hi) == Some(q));
-        match (from, to) {
-            (Slot::Param(p), Slot::Param(j)) => match args.get(j).and_then(|a| self.origin_of(a, lvl)) {
-                Some((q, rel)) if q == p => rel,
-                _ => Rel::Unknown,
-            },
-            (Slot::Down(p), Slot::Down(j)) => match (param(j), stepped(j)) {
-                (Some(q), _) if q == p => Rel::Same,
-                (_, Some((q, k))) if q == p && k < 0 && below(p) => Rel::Smaller,
-                _ => Rel::Unknown,
-            },
-            (Slot::Up(p), Slot::Up(j)) => match (param(j), stepped(j)) {
-                (Some(q), _) if q == p => Rel::Same,
-                (_, Some((q, k))) if q == p && k > 0 && above(p) => Rel::Smaller,
-                _ => Rel::Unknown,
-            },
-            (Slot::Gap(q, p), Slot::Gap(jq, jp)) if q != p && param(jq) == Some(q) => match (param(jp), stepped(jp)) {
-                (Some(r), _) if r == p => Rel::Same,
-                (_, Some((r, k))) if r == p && k > 0 && under(p, q) => Rel::Smaller,
-                _ => Rel::Unknown,
-            },
-            _ => Rel::Unknown,
+    /// Whether a test around here says `p` is above a number.
+    fn below(&self, p: usize) -> bool {
+        self.facts.iter().any(|f| f.lo == Atom::Lit && self.fact_param(f.hi) == Some(p))
+    }
+
+    /// Whether one says it is below a number.
+    fn above(&self, p: usize) -> bool {
+        self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && f.hi == Atom::Lit)
+    }
+
+    /// Whether one says it is below the parameter `q`, or below some other
+    /// if there is none.
+    fn under_param(&self, p: usize, q: Option<usize>) -> bool {
+        self.facts.iter().any(|f| {
+            let hi = self.fact_param(f.hi);
+            self.fact_param(f.lo) == Some(p) && if q.is_some() { hi == q } else { hi.is_some() }
+        })
+    }
+
+    /// The summary of a call of a definition of `m` parameters with `args`.
+    fn summary(&mut self, m: usize, args: &[&Core], lvl: Lvl) -> Summary {
+        let n = self.arities[self.from];
+        let origins: Vec<Origin> = (0..m).map(|j| args.get(j).and_then(|a| self.origin_of(a, lvl))).collect();
+        let params: Vec<Option<usize>> = (0..m).map(|j| args.get(j).and_then(|a| self.param(a, lvl))).collect();
+        let steps: Vec<Option<(usize, i64)>> = (0..m).map(|j| args.get(j).and_then(|a| self.stepped(a, lvl))).collect();
+        for &(p, k) in steps.iter().flatten() {
+            if k < 0 && !self.below(p) {
+                self.counted = Counted::Down;
+            } else if k > 0 && !self.above(p) && !self.under_param(p, None) && self.counted == Counted::No {
+                self.counted = Counted::Up;
+            }
         }
+        let from = |s: Slot, rel: Rel| place(s, n).map(|i| (i, rel));
+        (0..slots(m))
+            .map(|c| match slot(c, m) {
+                Slot::Param(j) => origins[j],
+                Slot::Down(j) => match (params[j], steps[j]) {
+                    (Some(p), _) => from(Slot::Down(p), Rel::Same),
+                    (_, Some((p, k))) if k < 0 && self.below(p) => from(Slot::Down(p), Rel::Smaller),
+                    _ => None,
+                },
+                Slot::Up(j) => match (params[j], steps[j]) {
+                    (Some(p), _) => from(Slot::Up(p), Rel::Same),
+                    (_, Some((p, k))) if k > 0 && self.above(p) => from(Slot::Up(p), Rel::Smaller),
+                    _ => None,
+                },
+                Slot::Gap(jq, jp) => match (params[jq]?, params[jp], steps[jp]) {
+                    (q, Some(p), _) if p != q => from(Slot::Gap(q, p), Rel::Same),
+                    (q, _, Some((p, k))) if p != q && k > 0 && self.under_param(p, Some(q)) => from(Slot::Gap(q, p), Rel::Smaller),
+                    _ => None,
+                },
+            })
+            .map(|s| s.filter(|(_, rel)| *rel != Rel::Unknown))
+            .collect()
     }
 
     fn under(&mut self, n: usize, origin: Origin, body: &Core, lvl: Lvl) {
@@ -590,7 +638,7 @@ impl Walk<'_> {
                 self.term(scrutinee, lvl);
                 let whole = self.origin_of(scrutinee, lvl);
                 let o = whole.map(|(p, _)| (p, Rel::Smaller));
-                let test = if self.measured { Self::condition(scrutinee, lvl) } else { None };
+                let test = Self::condition(scrutinee, lvl);
                 for alt in alts.iter() {
                     if let super::core::Head::Con(c) = alt.head {
                         self.splits.push((c, (lvl..lvl + alt.vars.len()).collect(), whole));
@@ -620,23 +668,8 @@ impl Walk<'_> {
                 args.reverse();
                 if let Core::Opaque(u, _) = head {
                     if let Some(&to) = self.index.get(u) {
-                        let (n, m) = (self.arities[self.from], self.arities[to]);
-                        let measured = self.measured;
-                        let matrix: Matrix = (0..slots(n, measured))
-                            .map(|r| {
-                                (0..slots(m, measured))
-                                    .map(|c| self.related(slot(r, n, measured), slot(c, m, measured), &args, lvl))
-                                    .collect()
-                            })
-                            .collect();
-                        for j in 0..m {
-                            if let Some((p, k)) = args.get(j).and_then(|a| self.stepped(a, lvl)) {
-                                self.counts = true;
-                                let below = self.facts.iter().any(|f| f.lo == Atom::Lit && self.fact_param(f.hi) == Some(p));
-                                self.counted_down |= k < 0 && measured && !below;
-                            }
-                        }
-                        self.calls.insert((self.from, to, matrix));
+                        let summary = self.summary(self.arities[to], &args, lvl);
+                        self.calls.insert((self.from, to, summary));
                     }
                 } else {
                     self.term(head, lvl);
@@ -668,28 +701,102 @@ impl Walk<'_> {
     }
 }
 
-/// The size-change test: close the calls under composition, and look at
-/// every call from a definition to itself that composing with itself does
-/// not change.  Each must make some parameter smaller. `arities` are how
-/// many each definition's matrices have (its [`Slot`]s, with measures).
-fn terminates(calls: HashSet<(usize, usize, Matrix)>, arities: &[usize]) -> bool {
-    let mut all = calls.clone();
-    let mut fresh: Vec<(usize, usize, Matrix)> = calls.iter().cloned().collect();
+/// The size-change test: close the calls under composition, and look at every
+/// way from a definition to itself.  Gone round and round, each must make some
+/// parameter smaller. `sizes` are how many slots each definition has.
+///
+/// A way round for ever that ends is one some parameter goes round for ever,
+/// smaller again and again: so it comes to stay among slots each of which it
+/// can reach from each, one of them smaller. The others, and what goes between
+/// two such lots of slots, say nothing and are left out. Of two ways between
+/// the same definitions, one that says less of every slot is kept alone: what
+/// comes before and after does as well by the other.
+fn terminates(calls: &[Call], sizes: &[usize]) -> bool {
+    // the slots of all of them, and which go round smaller
+    let starts: Vec<usize> = sizes.iter().scan(0, |at, n| Some(std::mem::replace(at, *at + n))).collect();
+    let links = || {
+        calls.iter().flat_map(|(f, g, m)| {
+            m.iter().enumerate().filter_map(|(k, from)| from.map(|(i, rel)| (starts[*f] + i, starts[*g] + k, rel)))
+        })
+    };
+    let mut next = vec![Vec::new(); sizes.iter().sum()];
+    links().for_each(|(i, k, _)| next[i].push(k));
+    let mut lot = vec![0; next.len()];
+    for (c, members) in super::positivity::strongly_connected(&next).into_iter().enumerate() {
+        members.into_iter().for_each(|i| lot[i] = c);
+    }
+    let shrinks: HashSet<usize> = links().filter(|(i, k, rel)| lot[*i] == lot[*k] && *rel == Rel::Smaller).map(|(i, ..)| lot[i]).collect();
+    // each definition's slots that count, numbered again
+    let kept: Vec<Vec<usize>> =
+        starts.iter().zip(sizes).map(|(at, n)| (0..*n).filter(|i| shrinks.contains(&lot[at + i])).collect()).collect();
+    let calls: HashSet<Call> = calls
+        .iter()
+        .map(|(f, g, m)| {
+            let narrow = |k: &usize| {
+                let (i, rel) = m[*k]?;
+                let to = kept[*f].binary_search(&i).ok()?;
+                (lot[starts[*f] + i] == lot[starts[*g] + k]).then_some((to, rel))
+            };
+            (*f, *g, kept[*g].iter().map(narrow).collect())
+        })
+        .collect();
+
+    // (`a` says no more than `b`)
+    let says_less = |a: &Summary, b: &Summary| {
+        a.iter().zip(b).all(|(x, y)| match (x, y) {
+            (None, _) => true,
+            (Some((i, r)), Some((j, s))) => i == j && r <= s,
+            _ => false,
+        })
+    };
+    let mut ways: HashMap<(usize, usize), Vec<Rc<Summary>>> = HashMap::new();
+    let mut fresh: Vec<(usize, usize, Rc<Summary>)> = Vec::new();
+    let mut found = |f: usize, g: usize, m: Summary, fresh: &mut Vec<(usize, usize, Rc<Summary>)>| {
+        let known = ways.entry((f, g)).or_default();
+        if known.iter().any(|k| says_less(k, &m)) {
+            return true;
+        }
+        if f == g && !shrinks_round(&m) {
+            return false;
+        }
+        known.retain(|k| !says_less(&m, k));
+        let m = Rc::new(m);
+        known.push(m.clone());
+        fresh.push((f, g, m));
+        true
+    };
+    for (f, g, m) in &calls {
+        if !found(*f, *g, m.clone(), &mut fresh) {
+            return false;
+        }
+    }
     while let Some((f, g, m)) = fresh.pop() {
-        let next: Vec<(usize, usize, Matrix)> = all
-            .iter()
-            .filter(|(g2, ..)| *g2 == g)
-            .map(|(_, h, m2)| (f, *h, compose(&m, m2, arities[*h])))
-            .chain(all.iter().filter(|(.., h, _)| *h == f).map(|(e, _, m0)| (*e, g, compose(m0, &m, arities[g]))))
-            .collect();
-        for c in next {
-            if all.insert(c.clone()) {
-                fresh.push(c);
+        // (dropped since, for one that says less: nothing else has it)
+        if Rc::strong_count(&m) == 1 {
+            continue;
+        }
+        for (_, h, then) in calls.iter().filter(|(g2, ..)| *g2 == g) {
+            if !found(f, *h, compose(&m, then), &mut fresh) {
+                return false;
             }
         }
     }
-    all.iter().filter(|(f, g, _)| f == g).all(|(_, g, m)| {
-        let square = compose(m, m, arities[*g]);
-        square != *m || (0..m.len().min(arities[*g])).any(|i| m[i][i] == Rel::Smaller)
+    true
+}
+
+/// Whether some slot, gone round a way from a definition to itself again and
+/// again, comes back to itself smaller.
+fn shrinks_round(m: &Summary) -> bool {
+    (0..m.len()).any(|start| {
+        let (mut at, mut smaller) = (start, false);
+        for _ in 0..m.len() {
+            let Some((from, rel)) = m[at] else { return false };
+            smaller |= rel == Rel::Smaller;
+            at = from;
+            if at == start {
+                return smaller;
+            }
+        }
+        false
     })
 }

@@ -19,7 +19,7 @@
 //! Nat -> Type` wants `Nat`), and the modules of a package come in no
 //! particular order.
 
-use idyllic_hir::{Bind, BindGroup, Clause, CtorShape, DataDecl, GradeAnn, Module, PatKind, Pattern, Rhs, Term, TermKind};
+use idyllic_hir::{Bind, BindGroup, Clause, CtorDecl, CtorShape, DataDecl, EffectDecl, GradeAnn, Ident, Module, NativeDecl, OpDecl, PatKind, Pattern, Rhs, Term, TermKind};
 use std::collections::{HashMap, HashSet};
 
 /// Retopologize a whole module: its top-level groups, and every nested `let`
@@ -35,9 +35,31 @@ pub fn scc_module(m: Module) -> Module {
     let hints = m.hints.clone();
     let early: HashSet<usize> = hints.iter().copied().chain(m.supers.values().flatten().copied()).collect();
     let groups = m.groups.into_iter().flat_map(|g| scc_groups_with(vec![g], &hints, &early)).collect();
-    let datas = order_datas(m.datas);
+    // (and a `let` in a type is put in order as one anywhere is)
+    let datas = order_datas(m.datas.into_iter().map(scc_data).collect());
+    let effects = m.effects.into_iter().map(scc_effect).collect();
+    let natives = m.natives.into_iter().map(|n| NativeDecl { ty: scc_term(n.ty), ..n }).collect();
     let (datas, data_after, groups) = interleave(datas, groups);
-    Module { groups, datas, data_after, body: m.body.map(scc_term), ..m }
+    Module { groups, datas, effects, natives, data_after, body: m.body.map(scc_term), ..m }
+}
+
+/// Parameters, their kinds' `let`s in order.
+fn scc_params(params: Vec<(Ident, Option<Term>)>) -> Vec<(Ident, Option<Term>)> {
+    params.into_iter().map(|(x, kind)| (x, kind.map(scc_term))).collect()
+}
+
+fn scc_data(d: DataDecl) -> DataDecl {
+    let shape = |s| match s {
+        CtorShape::Fields(fields) => CtorShape::Fields(fields.into_iter().map(scc_term).collect()),
+        CtorShape::Sig(ty) => CtorShape::Sig(scc_term(ty)),
+    };
+    let ctors = d.ctors.into_iter().map(|c| CtorDecl { shape: shape(c.shape), ..c }).collect();
+    DataDecl { params: scc_params(d.params), kind: d.kind.map(scc_term), ctors, ..d }
+}
+
+fn scc_effect(e: EffectDecl) -> EffectDecl {
+    let ops = e.ops.into_iter().map(|op| OpDecl { ty: scc_term(op.ty), ..op }).collect();
+    EffectDecl { params: scc_params(e.params), ops, ..e }
 }
 
 /// What a data type's declaration mentions: its parameters' kinds, its

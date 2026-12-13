@@ -21,7 +21,7 @@
 
 use super::core::{lit_builtin, Core, Level, Lvl, MetaVar, Note};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
-use super::positivity::{DataShape, Field};
+use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
 use super::literals;
 use super::{BinderInfo, Checker, CtorInfo, Ctx, GoalInfo, HoleInfo, MetaEntry, MetaOrigin, MetaTy, RecDef, TypeErrorKind, Usage};
@@ -1355,6 +1355,15 @@ impl Checker {
                     None => {
                         self.infer_spine = parameters(&b.rhs);
                         let (rhs, ty, usage) = self.infer(ctx, &b.rhs);
+                        // (being `main` says what it takes, as a signature
+                        // would, where nothing else does)
+                        if self.lets == 0 && b.name.unique.is_some() && b.name.unique == self.main {
+                            if let Value::Pi { icit: Icit::Explicit, dom, .. } = &*self.force(ty.clone()) {
+                                if matches!(*self.force(dom.clone()), Value::Flex(..)) {
+                                    self.unify(ctx.lvl, dom.clone(), Rc::new(Value::LitTy(Builtin::Unit)));
+                                }
+                            }
+                        }
                         (rhs, ty, usage, None)
                     }
                     // `x : b ! e`: computing `x` may have the effects `e`; a
@@ -1417,8 +1426,7 @@ impl Checker {
                 self.record(b.id, quoted);
                 // and nothing after it sees it with anything unknown in it
                 if self.lets == 0 {
-                    self.close_definition();
-                    self.judge_nested(ctx, mark, &[]);
+                    self.close_definition(ctx, &[]);
                 }
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
@@ -1481,13 +1489,17 @@ impl Checker {
                 }
                 // what their overloaded names mean, once all of them are
                 // checked
+                let named = |b: &hir::Bind, ty: &Signature| b.name.unique.map(|u| (u, b.name.text.clone(), b.id, ty.value.clone()));
+                let named: Vec<super::closing::Member> = bs.iter().zip(&sigs).filter_map(|(b, ty)| named(b, ty)).collect();
+                // (whether it ends, as far as what is inside it is concerned)
+                let mut sound = true;
                 if self.lets == 0 {
                     self.settle_deferred();
                     self.resolve_rec_defs(mark);
                     self.specialize_rec_defs(&ctx_rec, mark);
                     members = members.into_iter().map(|(u, core)| (u, self.resolve(&core, ctx_rec.lvl))).collect();
                     members = members.into_iter().map(|(u, core)| (u, self.specialize(&ctx_rec, &core, ctx_rec.lvl))).collect();
-                    self.close_definition();
+                    sound = self.close_definition(&ctx_rec, &named);
                     // an instance with no parameters: what of it a method
                     // call can be made into
                     for (u, core) in &members {
@@ -1505,11 +1517,12 @@ impl Checker {
                 //    combinators, took most of the time Std took to check.)
                 //    An instance is vouched for too, and is checked as ever.
                 let vouched = bs.iter().all(|b| b.name.unique.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
-                let named = |b: &hir::Bind, ty: &Signature| b.name.unique.map(|u| (u, b.name.text.clone(), b.id, ty.value.clone()));
-                let named: Vec<(usize, String, NodeId, VTy)> = bs.iter().zip(&sigs).filter_map(|(b, ty)| named(b, ty)).collect();
-                // (what is inside it, and calls it, first)
-                let sound = self.lets > 0 || self.judge_nested(&ctx_rec, mark, &named);
-                let ended = match vouched {
+                // (and there is nothing to say of a group that says it may not
+                // end, all of it)
+                let silent = members.iter().all(|(u, core)| {
+                    named.iter().any(|(v, _, _, ty)| v == u && self.declares_div(ctx_rec.lvl, ty.clone(), super::termination::arity(core)))
+                });
+                let ended = match vouched || silent {
                     true => None,
                     false if sound => Some(self.check_termination(&ctx_rec, &members)),
                     false => Some(self.ends(&ctx_rec, &members)),
@@ -1521,7 +1534,7 @@ impl Checker {
                 let judged = !ended.as_ref().is_some_and(|e| e.ends && e.unknown);
                 if let Some(e) = ended.as_ref().filter(|e| !e.ends) {
                     for (u, name, node, ty) in &named {
-                        self.may_not_end(ctx_rec.lvl, (*u, name, *node), ty, &members, e.counted_down);
+                        self.may_not_end(ctx_rec.lvl, (*u, name, *node), ty, &members, e.counted);
                     }
                 }
                 if self.lets > 0 {
@@ -2068,7 +2081,14 @@ impl Checker {
                 let dom = self.eval(&ctx.env, &dom_c);
                 let ctx_arg = ctx.bind(None, "x", dom.clone());
                 let cod_c = self.fresh_meta(&ctx_arg, node, "the result type of this function");
-                let cod = Closure { env: ctx.env.clone(), body: cod_c };
+                // (what calling it does is to be found too, and is this
+                // call's once it is: none, if nothing says. It is not up to
+                // the argument, as nothing is known of one's value)
+                let row_c = self.fresh_meta(ctx, node, "the effects of this function");
+                self.opened.push((self.metas.len() - 1, ctx.bound_levels().count()));
+                let row = self.eval(&ctx.env, &row_c);
+                let row_c = self.quote(ctx_arg.lvl, row);
+                let cod = Closure { env: ctx.env.clone(), body: Rc::new(Core::Comp(cod_c, row_c)) };
                 let grade = constant_grade(Grade::DEFAULT).1;
                 let pi = Rc::new(Value::Pi {
                     name: "x".into(),
@@ -2098,7 +2118,7 @@ impl Checker {
                 // (not terminating, say) would never happen.
                 if let Some(effects) = self.effects_of(&a_usage) {
                     let erased = self.constant(&grade) == Some(Grade::ZERO);
-                    if erased || self.depends(ctx.lvl, &cod) {
+                    if (erased || self.depends(ctx.lvl, &cod)) && !self.effects_fit(ctx.lvl, effects.clone(), super::value::empty_row()) {
                         let effects = self.quote(ctx.lvl, effects);
                         self.error(a.id, TypeErrorKind::ImpureArgument { effects, erased });
                         // what the type would have said is unknown
@@ -2270,7 +2290,7 @@ impl Checker {
                 // a box nobody may open is never filled, so what would fill
                 // it must not have effects that then never happen
                 if self.constant(grade) == Some(Grade::ZERO) {
-                    if let Some(effects) = self.effects_of(&usage) {
+                    if let Some(effects) = self.effects_of(&usage).filter(|e| !self.effects_fit(ctx.lvl, e.clone(), super::value::empty_row())) {
                         let effects = self.quote(ctx.lvl, effects);
                         self.error(e.id, TypeErrorKind::ImpureArgument { effects, erased: true });
                     }
@@ -2473,7 +2493,7 @@ impl Checker {
                     Some(kind) => self.check_type(&under, kind),
                     None => (Rc::new(Core::Type(0)), Rc::new(Value::Type(0))),
                 };
-                self.close_type(false);
+                self.close_type(&under, false);
                 ks.push(self.known_core(under.lvl, k_c, &k_v));
                 under = under.bind(Some(x), &x.text, k_v);
             }
@@ -2488,7 +2508,7 @@ impl Checker {
                 },
                 Some(k) => {
                     let (k_c, k_v) = self.check_type(&under, k);
-                    self.close_type(false);
+                    self.close_type(&under, false);
                     let k_c = self.known_core(under.lvl, k_c, &k_v);
                     let (indices, end) = self.telescope_end(under.lvl, k_v);
                     match &*end {
@@ -2534,6 +2554,7 @@ impl Checker {
             }
             let mut shape = DataShape {
                 unique: d.name.unique.unwrap_or(usize::MAX),
+                name: d.name.text.clone(),
                 params_at: ctx.lvl,
                 params: d.params.len(),
                 fields: Vec::new(),
@@ -2581,7 +2602,7 @@ impl Checker {
     /// Which of a constructor's `count` fields a type may read off a known
     /// instance: those that are types, and a trait's superclasses.
     fn field_opens(&self, shape: &DataShape, c: &hir::CtorDecl, count: usize) -> Vec<bool> {
-        let fields: Vec<&Field> = shape.fields.iter().filter(|f| f.ctor == c.name.text).collect();
+        let fields: Vec<&Field> = shape.fields.iter().filter(|f| f.ctor == c.name.text && f.part == Part::Field).collect();
         let fields = &fields[fields.len().saturating_sub(count)..];
         let mut names = Vec::new();
         if let hir::CtorShape::Sig(sig) = &c.shape {
@@ -2698,8 +2719,8 @@ impl Checker {
             if level > self.data_level(d) {
                 self.error(f.id, TypeErrorKind::LargeField { data: d.name.text.clone(), level });
             }
-            shape.fields.push(Field { node: f.id, ctor: c.name.text.clone(), lvl: under.lvl, ty: f_v.clone() });
-            self.close_type(false);
+            shape.fields.push(Field { node: f.id, ctor: c.name.text.clone(), part: Part::Field, lvl: under.lvl, ty: f_v.clone() });
+            self.close_type(&under, false);
             elaborated.push(self.known_core(under.lvl, f_c, &f_v));
             under = under.bind(None, "_", f_v);
         }
@@ -2740,7 +2761,7 @@ impl Checker {
         // the fields it gives no grade are linear, as a list of fields is
         let sig_c = linear_fields(sig, &sig_c);
         let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(params, sig, sig_c, before);
-        self.close_type(true);
+        self.close_type(params, true);
         // the written domains, for errors about one argument (and for a
         // type it was generalised over, the signature)
         let mut nodes = vec![sig.id; extra];
@@ -2815,7 +2836,18 @@ impl Checker {
                     }
                 }
             }
-            shape.fields.push(Field { node, ctor: c.name.text.clone(), lvl, ty: dom });
+            shape.fields.push(Field { node, ctor: c.name.text.clone(), part: Part::Field, lvl, ty: dom });
+        }
+        if let Some(sp) = match &*ty {
+            Value::Opaque(u, _, sp) if Some(*u) == d.name.unique => Some(sp),
+            _ => None,
+        } {
+            // (what matching on it finds out)
+            for index in sp.iter().skip(n) {
+                if let Elim::App(a) = index {
+                    shape.fields.push(Field { node: t.id, ctor: c.name.text.clone(), part: Part::Index, lvl: types.len(), ty: a.clone() });
+                }
+            }
         }
         (sig_c, implicit, binders.len() - implicit)
     }

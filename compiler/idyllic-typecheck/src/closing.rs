@@ -26,7 +26,8 @@
 //! is in them makes them the same.
 
 use super::core::{Core, Lvl};
-use super::value::VTy;
+use super::termination::Counted;
+use super::value::{vvar, VTy, Value};
 use super::{Checker, Ctx, MetaEntry, MetaOrigin, TypeErrorKind};
 use idyllic_hir::NodeId;
 use std::collections::{HashMap, HashSet};
@@ -48,6 +49,10 @@ pub(super) struct Nested {
     pub judged: bool,
 }
 
+/// A member of a recursive group at the top level: its unique, its name, where
+/// it is and its type.
+pub(super) type Member = (usize, String, NodeId, VTy);
+
 impl Checker {
     /// The end of a top-level definition: what it left open settled, as far
     /// as anything says what it is.
@@ -65,17 +70,19 @@ impl Checker {
     }
 
     /// The same, and the rest reported; and then the definition is judged,
-    /// before anything after it has it in scope.
-    pub(super) fn close_definition(&mut self) {
+    /// before anything after it has it in scope. `top` is its recursive
+    /// group, if it is in one, in `ctx`: whether that is seen to end, as far
+    /// as what is inside it is concerned.
+    pub(super) fn close_definition(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
         self.settle_definition();
         self.report_unsolved_metas();
-        self.judge_closed();
+        self.judge_closed(ctx, top)
     }
 
-    /// The end of a type that nothing follows, a signature's (which may
-    /// bind what it leaves out, if `binds`) or a field's or a kind: the same,
-    /// what is left out being said of the type.
-    pub(super) fn close_type(&mut self, binds: bool) {
+    /// The end of a type in `ctx` that nothing follows, a signature's (which
+    /// may bind what it leaves out, if `binds`) or a field's or a kind: the
+    /// same, what is left out being said of the type.
+    pub(super) fn close_type(&mut self, ctx: &Ctx, binds: bool) {
         self.settle_deferred();
         self.settle_rest(&HashSet::new());
         self.retry_postponed(false);
@@ -87,7 +94,7 @@ impl Checker {
         self.report_unsaid(open, binds);
         // (a `_` something in it filled in)
         self.report_holes();
-        self.judge_closed();
+        self.judge_closed(ctx, &[]);
     }
 
     /// A type just closed, `core`, with what was found of it in its place:
@@ -96,9 +103,10 @@ impl Checker {
         if super::elab::unknown_in(&core) { self.quote(lvl, value.clone()) } else { core }
     }
 
-    /// What was decided of something not known then, decided again; and then
-    /// nothing is unknown.
-    fn judge_closed(&mut self) {
+    /// What every declaration comes to, once what it left open is settled:
+    /// what was decided of something not known then, decided again; and then
+    /// nothing is unknown, and what is defined inside it is judged.
+    fn judge_closed(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
         self.check_solutions();
         self.check_linear_wants();
         self.check_undecided();
@@ -107,6 +115,7 @@ impl Checker {
             debug_assert!(false, "{what} outlived its declaration");
             self.error(NodeId(0), TypeErrorKind::Outlived(what));
         }
+        self.judge_nested(ctx, top)
     }
 
     /// Something left open in what has been closed, if anything is: nothing
@@ -137,6 +146,22 @@ impl Checker {
     fn check_solutions(&mut self) {
         for m in self.closed..self.metas.len() {
             let MetaEntry::Solved(value, info) = &self.metas[m] else { continue };
+            // a type is what a value has, and a computation is no value: a
+            // variable for one is never `Int ! Abort`, as what uses it would
+            // say nothing of what it does
+            let (mut at, mut what) = (0, self.force(value.clone()));
+            while let Value::Lam(_, body) = &*what {
+                what = self.force(self.apply(body, vvar(at, "_")));
+                at += 1;
+            }
+            if let Value::Comp(_, row) = &*what {
+                if !self.row_is_empty(row) && !self.row_has_error(row) {
+                    let node = info.node;
+                    let effects = self.quote(at, self.shown_row(row.clone()));
+                    self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed: Rc::new(Core::Row(Vec::new(), Vec::new())) });
+                    continue;
+                }
+            }
             if info.ty.is_none() {
                 continue;
             }
@@ -147,18 +172,22 @@ impl Checker {
         }
     }
 
-    /// A recursive group nested in a definition that is now closed: judged,
-    /// if something in it was unknown when it was checked; and then every
-    /// recursion that goes through more than one group, as `f` does calling a
-    /// local `h` that calls `f`, which neither's own calls show. `top` is the
-    /// definition's own group, if it is recursive, in `ctx`, and `mark` where
-    /// its recursive definitions start. Whether every one of the second ends.
-    pub(super) fn judge_nested(&mut self, ctx: &Ctx, mark: usize, top: &[(usize, String, NodeId, VTy)]) -> bool {
+    /// What is defined inside a declaration that is now closed: each
+    /// recursive group in it judged, if something in it was unknown when it
+    /// was checked; and then every recursion that goes through more than one
+    /// group, as `f` does calling a local `h` that calls `f`, which neither's
+    /// own calls show. `top` is the declaration's own group, if it is a
+    /// recursive one, in `ctx`. Whether none of the second goes through that
+    /// and may not end.
+    ///
+    /// A type has terms in it, and so may have any of this, as a definition
+    /// does: a constructor's, an operation's, a native's.
+    fn judge_nested(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
         let nested = std::mem::take(&mut self.nested);
+        let mark = std::mem::replace(&mut self.rec_closed, self.rec_defs.len());
         if nested.is_empty() {
             return true;
         }
-        let mut sound = true;
         let mut failed: HashSet<usize> = HashSet::new();
         for n in nested.iter().filter(|n| !n.judged) {
             if failed.contains(&n.unique) || self.terminating.contains(&n.unique) {
@@ -167,8 +196,20 @@ impl Checker {
             let ended = self.ends(&n.ctx, &n.group);
             if !ended.ends {
                 failed.extend(n.group.iter().map(|(u, _)| *u));
-                self.may_not_end(n.ctx.lvl, (n.unique, &n.name, n.node), &n.ty, &n.group, ended.counted_down);
+                self.may_not_end(n.ctx.lvl, (n.unique, &n.name, n.node), &n.ty, &n.group, ended.counted);
             }
+        }
+        let all: Vec<(usize, Lvl, &VTy)> = (nested.iter().map(|n| (n.unique, n.ctx.lvl, &n.ty)))
+            .chain(top.iter().map(|(u, _, _, ty)| (*u, ctx.lvl, ty)))
+            .collect();
+        let arity = |s: &Self, u: usize| s.rec_defs[mark..].iter().find(|d| d.unique == u).map_or(0, |d| super::termination::arity(&d.core));
+        // (nothing is said of one that says it may not end, or that is
+        // vouched for; with nothing to be said of any, none is looked at)
+        if all.iter().all(|(u, lvl, ty)| self.terminating.contains(u) || self.declares_div(*lvl, (*ty).clone(), arity(self, *u))) {
+            for n in nested.iter().filter(|n| !self.terminating.contains(&n.unique)) {
+                self.transparent.remove(&n.unique);
+            }
+            return top.iter().all(|(u, ..)| self.terminating.contains(u));
         }
         // each definition as a function of everything around it, closed but
         // for what is at the top level, and so every call of it given that
@@ -205,9 +246,9 @@ impl Checker {
             found.into_inner()
         };
         let calls = std::cell::RefCell::new(vec![Vec::new(); lifted.len()]);
-        for (i, (_, core)) in lifted.iter().enumerate() {
-            let body = self.quote(base, self.eval(&ctx.env, core));
-            calls.borrow_mut()[i].extend(named(&body));
+        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect();
+        for (i, body) in bodies.iter().enumerate() {
+            calls.borrow_mut()[i].extend(named(body));
             body.transform(0, &|c, _| {
                 if let Core::App(_, given) = &**c {
                     if let Core::Opaque(u, _) = &**super::elab::head_of(c) {
@@ -221,46 +262,54 @@ impl Checker {
             });
         }
         let calls = calls.into_inner();
+        let mut opaque: HashSet<usize> = HashSet::new();
         for round in super::positivity::strongly_connected(&calls) {
-            let members: Vec<(usize, Rc<Core>)> = round.iter().map(|&i| lifted[i].clone()).collect();
-            let across = members.iter().any(|(u, _)| home(*u) != home(members[0].0));
-            let vouched = members.iter().any(|(u, _)| self.terminating.contains(u) || failed.contains(u));
+            let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();
+            let across = members.iter().any(|u| home(*u) != home(members[0]));
+            let vouched = members.iter().any(|u| self.terminating.contains(u) || failed.contains(u));
             if !across || vouched {
                 continue;
             }
-            let ended = self.ends(ctx, &members);
-            if ended.ends {
-                continue;
-            }
-            sound = false;
-            for (u, _) in &members {
-                let n = nested.iter().find(|n| n.unique == *u);
-                let arity = self.rec_defs[mark..].iter().find(|d| d.unique == *u).map(|d| d.core.clone()).into_iter().map(|c| (*u, c)).collect::<Vec<_>>();
-                match n {
-                    Some(n) => self.may_not_end(n.ctx.lvl, (*u, &n.name, n.node), &n.ty.clone(), &arity, ended.counted_down),
-                    None => {
-                        if let Some((_, name, node, ty)) = top.iter().find(|(v, ..)| v == u) {
-                            self.may_not_end(base, (*u, name, *node), ty, &arity, ended.counted_down);
-                        }
-                    }
+            let silent = members.iter().all(|u| {
+                all.iter().find(|(v, ..)| v == u).is_some_and(|(_, lvl, ty)| self.declares_div(*lvl, (*ty).clone(), arity(self, *u)))
+            });
+            let counted = if silent {
+                Counted::No
+            } else {
+                let group: Vec<(usize, &Rc<Core>, usize)> =
+                    round.iter().map(|&i| (lifted[i].0, &bodies[i], super::termination::arity(&lifted[i].1))).collect();
+                let ended = self.all_end(base, &group);
+                if ended.ends {
+                    continue;
+                }
+                // (what counts may be under a test in another of them)
+                if ended.counted == Counted::No { Counted::No } else { Counted::Apart }
+            };
+            opaque.extend(&members);
+            for u in members.iter().filter(|_| !silent) {
+                let own: Vec<(usize, Rc<Core>)> = self.rec_defs[mark..].iter().filter(|d| d.unique == *u).map(|d| (*u, d.core.clone())).collect();
+                if let Some(n) = nested.iter().find(|n| n.unique == *u) {
+                    self.may_not_end(n.ctx.lvl, (*u, &n.name, n.node), &n.ty, &own, counted);
+                } else if let Some((_, name, node, ty)) = top.iter().find(|(v, ..)| v == u) {
+                    self.may_not_end(base, (*u, name, *node), ty, &own, counted);
                 }
             }
         }
-        if sound {
-            self.transparent.extend(unfolding);
-        }
-        sound
+        // what goes round without being seen to end is never unfolded
+        self.transparent.extend(unfolding.into_iter().filter(|(u, _)| !opaque.contains(u)));
+        !top.iter().any(|(u, ..)| opaque.contains(u))
     }
 
     /// A definition not seen to end reported, unless its type says so or it
-    /// is vouched for.
-    pub(super) fn may_not_end(&mut self, lvl: Lvl, (unique, name, node): (usize, &str, NodeId), ty: &VTy, members: &[(usize, Rc<Core>)], counted_down: bool) {
-        if self.terminating.contains(&unique) {
+    /// is vouched for, or it has been.
+    pub(super) fn may_not_end(&mut self, lvl: Lvl, (unique, name, node): (usize, &str, NodeId), ty: &VTy, members: &[(usize, Rc<Core>)], counted: Counted) {
+        let said = |e: &super::TypeError| e.node == node && matches!(e.kind, TypeErrorKind::MayNotTerminate(..));
+        if self.terminating.contains(&unique) || self.errors.iter().any(said) {
             return;
         }
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
         if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
-            self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted_down));
+            self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted));
         }
     }
 

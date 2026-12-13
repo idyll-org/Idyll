@@ -83,26 +83,183 @@ fn what_a_type_turned_out_to_be_is_judged() {
     assert!(errors(p)[0].starts_with("universe too large: the implicit argument a must be a type in Type"), "{:#?}", errors(p));
 }
 
-/// A type in the effects of a function is asked for by it, so it is no more
-/// strictly positive there than in an argument.
+/// An effect is a tree of its operations, and one calculation is made of those
+/// and the data types: what an operation gives back is to the left of an arrow
+/// in it, and a circle through such a place can loop without recursion.
 #[test]
-fn a_type_in_an_effect_is_not_strictly_positive() {
+fn a_circle_through_data_types_and_effects_is_seen() {
     let ask = "effect Ask (a : Type) where\n  ask : () -> a\n\n";
-    says(&format!("{VOID}{ask}data D = MkD (() -> Void ! Ask D)\n"), &["D is not strictly positive: it appears in an effect in this field of MkD"]);
-    // by what its operations mention
-    says(&format!("{VOID}effect E where\n  get : () -> D\n\ndata D = MkD (() -> Void ! E)\n"), &["D is not strictly positive: it appears in an effect in this field of MkD"]);
-    // by a parameter used so
+    let thunk = "data Thunk (e : Effect) = T (() -> Void ! e)\n\n";
+    // an effect's parameter is used as its operations use it
+    says(
+        &format!("{VOID}{ask}data D = MkD (() -> Void ! Ask D)\n"),
+        &["D is not strictly positive: it appears inside Ask, whose parameter is not strictly positive, in this field of MkD"],
+    );
     says(
         &format!("{VOID}{ask}data F (a : Type) = MkF (() -> Void ! Ask a)\n\ndata D = MkD (F D)\n"),
         &["D is not strictly positive: it appears inside F, whose parameter is not strictly positive, in this field of MkD"],
     );
-    // and an effect needs no data type to come round to itself
+    let state = "effect State (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
     says(
-        &format!("{VOID}data Thunk (e : Effect) = T (() -> Void ! e)\n\neffect E where\n  get : () -> Thunk E\n"),
-        &["get gives back a computation with its own effect: what this gives may perform E, which get is an operation of"],
+        &format!("{state}data Obj = Obj Int (() -> () ! State Obj)\n"),
+        &["Obj is not strictly positive: it appears inside State, whose parameter is not strictly positive, in this field of Obj"],
     );
-    // functions with effects are as fine as they were
-    says("effect Log where\n  log : String -> ()\n\nrecord Runner = { run : () -> Int ! Log, next : Int -> Int ! Div }\n\ndata Stream = Cons Int (() -> Stream ! Div)\n\ndata Prog (a : Type) = Ret a | Act (() -> Prog a ! Log)\n", &[]);
+    // by what its operations give back
+    says(
+        &format!("{VOID}effect E where\n  get : () -> D\n\ndata D = MkD (() -> Void ! E)\n"),
+        &["D is not strictly positive: it appears in what get gives back, which a handler supplies"],
+    );
+    says(&format!("{VOID}{thunk}effect E where\n  get : () -> Thunk E\n"), &["E is not strictly positive: it appears in what get gives back, which a handler supplies"]);
+    // in more than one step, through a data type and an effect between
+    says(
+        &format!("{VOID}{thunk}effect A where\n  a : () -> Thunk B\n\neffect B where\n  b : Thunk C -> ()\n\neffect C where\n  c : Thunk A -> ()\n"),
+        &["B is not strictly positive: it appears in what a gives back, which a handler supplies"],
+    );
+    says(
+        &format!("{VOID}data D = MkD (() -> Void ! E1)\n\neffect E1 where\n  one : (() -> Void ! E2) -> ()\n\neffect E2 where\n  two : () -> D\n"),
+        &["D is not strictly positive: it appears in what two gives back, which a handler supplies"],
+    );
+    // to the left of an arrow in what one takes
+    says(&format!("{VOID}effect E where\n  put : ((() -> Void ! E) -> Void) -> Void\n"), &["E is not strictly positive: it appears to the left of an arrow in what put takes"]);
+    // and in an index, which whoever matches finds out
+    let is = "data Is : Effect -> Type where\n  IsA : Is (Ask X)\n\ndata X : Type where\n  MkX : {e : Effect} -> Is e -> (() -> Void ! e) -> X\n";
+    says(&format!("{VOID}{ask}{is}"), &["X is not strictly positive: it appears in an index of what IsA makes"]);
+    let all = "data All (a : Type) : List a -> Type where\n  None : All a Nil\n  Some : {x : a} -> {xs : List a} -> All a xs -> All a (x :: xs)\n\ndata Rose : Type where\n  Node : (xs : List Rose) -> All Rose xs -> Rose\n";
+    says(all, &[]);
+    // the circle is named
+    let out = pipeline::run(
+        &format!("{VOID}{thunk}effect A where\n  get : () -> Thunk B\n\neffect B where\n  put : (() -> Void ! A) -> Void\n"),
+        &Options { debug: false, style: OutputStyle::PLAIN, live: false },
+    );
+    assert_eq!(out.diagnostics[0].help.last().map(String::as_str), Some("A has B in it, which has A in it"));
+}
+
+/// What an operation takes is a field of its effect's tree: a task to fork, an
+/// event with what to do about it, a widget with its callback.
+#[test]
+fn an_operation_may_take_what_performs_its_effect() {
+    let fine = [
+        "data Task = Task (() -> () ! Sched)\n\neffect Sched where\n  fork : Task -> ()\n  yield : () -> ()\n\n\
+         hello : () -> () ! Sched\nhello () = let _ = fork (Task.Task (\\_ -> yield ())) in yield ()\n",
+        "effect Sched where\n  fork : (() -> () ! Sched) -> ()\n",
+        "data Event = Key Int | Timer Int (() -> () ! Loop)\n\neffect Loop where\n  post : Event -> ()\n  quit : () -> ()\n",
+        "record Button = { label : String, onClick : () -> () ! Ui }\n\neffect Ui where\n  show : Button -> ()\n",
+        "data Value = Num Int | Later (() -> Value ! Trace)\n\neffect Trace where\n  trace : Value -> ()\n",
+        "effect Yield (a : Type) where\n  yield : a -> ()\n\ndata Gen (a : Type) = Gen (() -> () ! Yield a)\n\ndata Tree = Leaf Int | Node (Gen Tree)\n",
+        "effect Log where\n  log : String -> ()\n\nrecord Runner = { run : () -> Int ! Log, next : Int -> Int ! Div }\n\ndata Stream = Cons Int (() -> Stream ! Div)\n\ndata Prog (a : Type) = Ret a | Act (() -> Prog a ! Log)\n",
+    ];
+    for src in fine {
+        says(src, &[]);
+    }
+}
+
+/// A type has terms in it, and what is defined inside one is held to what it
+/// is in a definition.
+#[test]
+fn what_is_defined_inside_a_type_is_judged() {
+    let pre = "data Void\n\ndata Nat = Z | S Nat\n\ndata P : Void -> Type where\n  Q : {v : Void} -> P v\n\n";
+    let ty = "P (let { f : Nat -> Void; f n = (let { h : Nat -> Void; h Nat.Z = f n; h (Nat.S m) = h m } in h n) } in f Nat.Z)";
+    // (a kind, which no constructor is declared before)
+    let kind = "(let { f : Int -> Type; f n = (let { h : Int -> Type; h m = if m <= 0 then f n else h (m - 1) } in h n) } in f 3)";
+    for decl in [
+        format!("data R : Void -> Type where\n  MkR : {ty} -> R v\n"),
+        format!("data R = MkR ({ty})\n"),
+        format!("data R : {kind} -> Type where\n  MkR : {{p : {kind}}} -> Int -> R p\n"),
+        format!("data R (p : {kind}) = MkR Int\n"),
+        format!("record R = {{ field : {ty} }}\n"),
+        format!("effect E where\n  op : () -> {ty}\n"),
+        format!("trait T (a : Type) where\n  t : a -> {ty}\n"),
+        format!("g : {ty} -> Int\ng p = 3\n"),
+        format!("g = \\(p : {ty}) -> 3\n"),
+    ] {
+        let got = errors(&format!("{pre}{decl}"));
+        let kinds: Vec<&str> = got.iter().map(|e| e.split(':').next().unwrap()).collect();
+        assert!(kinds.contains(&"h may not terminate") && kinds.contains(&"f may not terminate"), "{decl}\n{got:#?}");
+    }
+    // (an effect's parameter has fewer names yet)
+    let got = errors("effect E (p : (let { f : Int -> Type; f n = (let { h : Bool -> Type; h True = f n; h False = f n } in h True) } in f 3)) where\n  op : () -> Int\n");
+    assert!(got.iter().any(|e| e.starts_with("f may not terminate")), "{got:#?}");
+    // what is wrong in a type is found with it, before what comes after it
+    let got = errors(&format!("{pre}effect E where\n  op : () -> {ty}\n  other : Int\n"));
+    let kinds: Vec<&str> = got.iter().map(|e| e.split(':').next().unwrap()).collect();
+    assert_eq!(kinds, ["h may not terminate", "f may not terminate", "other is not an operation's type"]);
+    // a `let` in one is in order, as anywhere
+    says("data Nat = Z | S Nat\n\ndata P : Nat -> Type where\n  MkP : P (let { g : Nat -> Nat; g n = f n; f : Nat -> Nat; f n = n } in g Nat.Z)\n", &[]);
+}
+
+/// Nothing is said of what values a type has before its constructors are: so
+/// not that it has none.
+#[test]
+fn a_type_is_not_matched_on_before_its_constructors() {
+    let src = "data Void\n\ndata Nat = Z | S Nat\n\ndata A : (Nat -> Void) -> Type where\n  MkA : {f : Nat -> Void} -> A f\n\n\
+               data B : A (let { f : Nat -> Void; f n impossible } in f) -> Type where\n  MkB : Int -> B A.MkA\n";
+    says(src, &["not impossible: some values match these patterns"]);
+}
+
+/// What a definition is given it may call; and what is seen to end unfolds
+/// after it is judged as it did before.
+#[test]
+fn a_local_definition_calls_what_it_is_given_and_unfolds_after() {
+    let nat = "data Nat = Z | S Nat\n\n";
+    let given = "f : Nat -> Void\nf n = h f n\n  where\n    h : (Nat -> Void) -> Nat -> Void\n    h g Nat.Z = g (Nat.S Nat.Z)\n    h g (Nat.S m) = h g m\n";
+    let got = errors(&format!("{VOID}{nat}{given}"));
+    assert!(got.iter().any(|e| e.starts_with("f may not terminate")), "{got:#?}");
+    // (or what is around it, which it is given as everything there is)
+    let around = "f : Nat -> Void\nf n =\n  let g = \\m -> f m\n      h : Nat -> Void\n      h Nat.Z = g n\n      h (Nat.S m) = h m\n   in h n\n";
+    let got = errors(&format!("{VOID}{nat}{around}"));
+    assert!(got.iter().any(|e| e.starts_with("f may not terminate")), "{got:#?}");
+    let eq = "data Eq : Nat -> Nat -> Type where\n  Refl : {x : Nat} -> Eq x x\n\n";
+    let twice = "g = let { d : Nat -> Nat; d Nat.Z = Nat.Z; d (Nat.S n) = Nat.S (Nat.S (d n)) } in \\(x : Nat) -> d x\n\np : Eq (g (Nat.S Nat.Z)) (Nat.S (Nat.S Nat.Z))\np = Eq.Refl\n";
+    says(&format!("{nat}{eq}{twice}"), &[]);
+    // a definition that says it may not end is not looked at, nor unfolded
+    let div = "f : Nat -> Int ! Div\nf n = h n\n  where\n    h : Nat -> Int ! Div\n    h Nat.Z = f n\n    h (Nat.S m) = h m\n";
+    says(&format!("{nat}{div}"), &[]);
+    // and one that does not is said not to once
+    let twice = "f : Nat -> Int\nf n = f n + h n\n  where\n    h : Nat -> Int\n    h Nat.Z = f n\n    h (Nat.S m) = h m\n";
+    assert_eq!(errors(&format!("{nat}{twice}")).len(), 2);
+}
+
+/// The type of an operation, and of a native, is closed with it: what comes
+/// after does not say what it leaves out.
+#[test]
+fn an_operations_and_a_natives_unknown_is_their_own() {
+    says("effect E where\n  op : (x : _) -> Int\n\nt : () -> Int ! E\nt u = op 3\n", &["the signature leaves something out: nothing in it says what `_` is, of type `Type`"]);
+    let native = "@native\narrayLen : {a : Type} -> (xs : [0..1] _) -> Int\n\nn : Array Int -> Int\nn xs = arrayLen {Int} xs\n";
+    let package = pipeline::PackageSource::single("Std", "Lib.idl", native);
+    let out = pipeline::check_package_with(&package, pipeline::Deps::default(), &Options { debug: false, style: OutputStyle::PLAIN, live: false }, false);
+    let said: Vec<&str> = out.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(said, ["the signature leaves something out"]);
+}
+
+/// What a function that nothing is known of does is charged to what calls it,
+/// once it is known; and a type is never what a computation has.
+#[test]
+fn an_unknown_functions_effects_are_charged() {
+    let bx = "data Bx a = B a\n\nbx : {a : Type} -> a -> Bx a\nbx x = Bx.B x\n\n";
+    let late = "h = \\f -> let y = bx (f ()) in let g = (f : () -> Int ! Abort) in 5\n\nfive : Int\nfive = h (\\u -> abort \"no\")\n";
+    says(&format!("{bx}{late}"), &["effects not allowed: this has the effects Abort, but its type allows none"]);
+    let run = "run : {b : Type} -> (() -> b) -> Int\nrun f = let x = f () in 3\n\nbad : () -> Int ! Abort\nbad u = abort \"no\"\n\nfive : Int\nfive = run bad\n";
+    says(run, &["effects not allowed: this has the effects Abort, but its type allows none"]);
+    says("h = \\f -> let y = f () in 5\n\nfive : Int\nfive = h (\\u -> 3)\n", &["unsolved metavariable: could not infer the result type of this function"]);
+}
+
+/// Being `main` is part of a declaration: it takes `()`.
+#[test]
+fn main_takes_unit_where_nothing_says() {
+    for src in ["main _ = printInt 3\n", "main x = printInt 3\n", "main x = case x of\n  () -> printInt 3\n", "main = \\_ -> printInt 3\n"] {
+        says(src, &[]);
+    }
+    assert!(errors("main x = printInt x\n")[0].starts_with("main has the wrong type"));
+    says("other _ = printInt 3\n\nmain () = other ()\n", &["unsolved metavariable: could not infer the type of the binder _"]);
+}
+
+/// A function that is no `case` at its head is compiled as it is written, not
+/// as it computes, which would be for ever.
+#[test]
+fn a_recursion_under_what_it_gives_is_compiled() {
+    let tr = "data Tr = L | N Tr Tr\n\n";
+    says(&format!("{tr}f : Tr -> Int\nf x = let h y = (case x of {{ Tr.L -> 1; Tr.N a b -> f a }}) in h 3\n"), &[]);
+    says(&format!("{tr}f : Tr -> Int\nf x = 1 + (case x of {{ Tr.L -> 1; Tr.N a b -> f a }})\n"), &[]);
 }
 
 /// A signature is generalised over what it leaves open whether or not it

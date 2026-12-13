@@ -698,10 +698,22 @@ closed:
   if it had an unknown in it, and then every recursion that goes through more
   than one group, `f` calling a local `h` that calls `f`, which neither's own
   calls show. Each definition is made a function of everything around it, and
-  they are given to `checkTermination` together (`judgeNested`);
+  they are looked at together (`judgeNested`). A type has terms in it, so this is
+  asked of every declaration that is closed (`judgeClosed`), a constructor's type
+  as a definition's. Definitions that all say `! Div` are not looked at;
 - what looked at a type before it was known: the universe and the kind of row
-  each solution is in (`checkSolutions`), and whether a value used twice is of a
-  linear type (`checkUndecided`).
+  each solution is in, and that it is no computation, `Int ! Abort`, which no
+  variable for a type stands for (`checkSolutions`); and whether a value used
+  twice is of a linear type (`checkUndecided`).
+
+**Termination** (`Termination.mw`, `termination.rs`) is `Strata.Termination`,
+but for how it closes the calls. A call's summary has a source for each of the
+callee's parameters, of which there is at most one, rather than a matrix.
+Parameters that never go round a loop of calls smaller are left out first, and of
+two ways between the same definitions only one that says less is kept
+(`terminates`). Why: a local definition is looked at with everything around it as
+parameters, and each `Int` among those is measured against each other, so the
+matrices were large and there were very many.
 
 **What a signature leaves open** (`generalise`). A variable a signature
 mentions and does not bind is bound in front of it by `Rename`, with no type;
@@ -721,11 +733,18 @@ mention a later one, so a metavariable in it that was made where both are in
 scope has to let go of the later (`narrow`).
 
 **Strict positivity** (`Positivity.mw`, `positivity.rs`) is `Strata.Positivity`
-but for effects, which that does not look at. A type in the row of a function
-is asked for by it, so it is no better off than in an argument, whether it is
-written there, `! Ask D`, or is what an effect's operations mention. And an
-operation may not give back a computation that performs its own effect
-(`checkEffects`): a handler could resume with the very computation it handles.
+but for effects and indices, which that does not look at. A module's data types
+and effects are judged together, since either loops through the other. The
+effect of `op : A -> B` is the tree of what a computation performs: an `A`, and a
+tree for each `B` it may be answered with. So what an operation takes is a field
+of it, and what it gives back is to the left of an arrow. `fork : Task -> ()`,
+for a `Task` that forks, is then fine, and `get : () -> Thunk E` is not, as a
+handler could resume with the very computation it handles. What a constructor
+makes mentions what its indices do, never positively: `IsA : Is (Ask X)` is an
+equation that whoever matches on it has. Each type has an edge to each that it
+mentions; a group that goes round (`components`) is refused if a mention in it is
+not strictly positive, and the error names the circle. A type's parameters, and
+an effect's, have the polarity their uses give them.
 
 **Auto arguments** (`Auto.mw`, `compiler/idyllic-typecheck/src/auto.rs`).
 Where an auto binder's argument is to be inserted (`{auto d : t}`, `t =>

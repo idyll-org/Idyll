@@ -56,7 +56,7 @@ use Idyll.Literals as L
 use Idyll.Overloads as O
 use Idyll.Closing as Cl
 use Idyll.Sequences (checkSeq, inferSeq, arrayLiteral, arrayElement)
-use Strata.Termination (checkTermination, unfoldInstances, arity)
+use Idyll.Termination (Counted, checkTermination, ends, unfoldInstances, arity)
 use Strata.Cases (mentions)
 use Std.Collections.Vector as V
 use Std.Sort as Srt
@@ -1607,6 +1607,18 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
         | None ->
             let w = setRef tc.inferSpine (parameters h b.rhs) in
             let (c, t, u) = infer tc ctx b.rhs in
+            -- (being `main` says what it takes, as a signature would, where
+            -- nothing else does)
+            let wm =
+              if top and H.uniqueOf b.name == getRef tc.front.main then
+                (match force tc t with
+                 | Value.Pi _ Icit.Explicit _ _ dom _ ->
+                     (match force tc dom with
+                      | Value.Flex _ _ -> (let ok = unify tc ctx.lvl dom (Value.LitTy Builtin.Unit) in ())
+                      | _ -> ())
+                 | _ -> ())
+              else ()
+            in
             (c, t, u, None)
         | Just sig ->
             let (sigTy, allowedC, sigC, before) = signature tc ctx sig (parameters h b.rhs) in
@@ -1655,8 +1667,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
       -- and nothing after it sees it with anything unknown in it
       let wc =
         if top then
-          let wd = Cl.closeDefinition tc in
-          let ended = Cl.judgeNested tc ctx mark [] in
+          let ended = Cl.closeDefinition tc ctx [] in
           ()
         else ()
       in
@@ -1693,16 +1704,18 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
       let members0 = V.map (\bc -> match bc with | (b, (core, _)) -> (H.uniqueOf (nameOf b), core)) (V.zip bs checked) in
       -- what they put off, once all of them are checked; and an instance
       -- with no parameters, what of it a method call can be made into
-      let members =
+      let named = V.map (\bt -> match bt with | (b, (ty, _)) -> (H.uniqueOf (nameOf b), H.textOf (nameOf b), placeOf b, ty)) (V.zip bs sigs) in
+      -- (and whether it ends, as far as what is inside it is concerned)
+      let (members, sound) =
         if top then
           let s1 = O.settle tc in
           let s2 = A.resolveRecDefs tc mark in
           let s3 = A.specializeRecDefs tc ctxRec mark in
           let ms = V.map (\uc -> match uc with | (u, core) -> (u, A.specialize tc ctxRec (A.resolve tc core ctxRec.lvl) ctxRec.lvl)) members0 in
-          let s4 = Cl.closeDefinition tc in
+          let s4 = Cl.closeDefinition tc ctxRec named in
           let s5 = V.foldl (\acc uc -> match uc with | (u, core) -> if V.elem u (getRef tc.hints) then A.noteInstance tc ctxRec u core else ()) () ms in
-          ms
-        else members0
+          (ms, s4)
+        else (members0, True)
       in
       -- if they terminate they may compute in types from here on; if they may
       -- not, they must say so, unless `@terminating` says they end after all.
@@ -1717,23 +1730,23 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
             V.elem u (getRef tc.terminating) and not (V.elem u (getRef tc.hints)))
           bs
       in
-      let named = V.map (\bt -> match bt with | (b, (ty, _)) -> (H.uniqueOf (nameOf b), H.textOf (nameOf b), placeOf b, ty)) (V.zip bs sigs) in
-      -- (what is inside it, and calls it, first)
-      let sound = if top then Cl.judgeNested tc ctxRec mark named else True in
+      -- (and there is nothing to say of a group that says it may not end, all
+      -- of it)
+      let silent = vouched or V.all (\wc -> match wc with | ((_, _, _, ty), (_, core)) -> declaresDiv tc ctxRec.lvl ty (arity core)) (V.zip named members) in
       -- one inside another definition with something still to be found in it,
       -- which may be a call, is asked of at the end of that
-      let unknown = not top and not vouched and Cl.unknownIn tc ctxRec members in
-      let (terminates, countedDown) =
-        if vouched then (False, False)
+      let unknown = not top and not silent and Cl.unknownIn tc ctxRec members in
+      let (terminates, counted) =
+        if silent then (False, Counted.No)
         else if sound and not unknown then checkTermination tc ctxRec members
-        else Cl.ends tc ctxRec members
+        else ends tc ctxRec members
       in
       let w0 = unfoldInstances tc ctxRec members in
       let w =
-        if terminates or vouched then ()
+        if terminates or silent then ()
         else
           V.foldl
-            (\acc wc -> match wc with | (who, (core, _)) -> Cl.mayNotEnd tc ctxRec.lvl who core countedDown)
+            (\acc wc -> match wc with | (who, (core, _)) -> Cl.mayNotEnd tc ctxRec.lvl who core counted)
             ()
             (V.zip named checked)
       in
@@ -1998,11 +2011,13 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   -- where the members of the recursive groups inside definitions that have
   -- been closed were checked, by their uniques: for `Recheck`
   within : StRef s (HashMap Int Ctx),
+  -- how many of the recursive definitions had been made when the last
+  -- declaration was closed; and the program's `main`, by its unique, if it has
+  -- one
+  recClosed : StRef s Int,
+  main : StRef s Int,
   undecided : StRef s [Undecided],
-  goals : StRef s [(GoalAt Lang.Meta, Core, [(String, Core)])],
-  -- what the operations of each of the module's effects mention, by the
-  -- uniques and names of those (`Positivity`)
-  effectMentions : StRef s (HashMap Int [(Int, String)])
+  goals : StRef s [(GoalAt Lang.Meta, Core, [(String, Core)])]
 }
 
 -- A member of a recursive group inside another definition: what is said of it
@@ -2039,16 +2054,17 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       closed = newRef 0,
       nested = newRef [],
       within = newRef Hm.empty,
+      recClosed = newRef 0,
+      main = newRef (0 - 1),
       undecided = newRef [],
-      goals = newRef [],
-      effectMentions = newRef Hm.empty
+      goals = newRef []
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), effectMentions = newRef (getRef fr.effectMentions) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -2339,7 +2355,9 @@ pass! {
                   let w =
                     if constant c.tc grade == Just G.zero then
                       (match effectsOf c.tc usage with
-                       | Just _ -> T.placing c.tc (metaHirExpr (hirOf c.tc) expr) (\() -> T.error c.tc "ImpureArgument")
+                       | Just effects ->
+                           if effectsFit c.tc c.ctx.lvl effects (Va.emptyRow ()) then ()
+                           else T.placing c.tc (metaHirExpr (hirOf c.tc) expr) (\() -> T.errorOf c.tc "ImpureArgument" [quote c.tc c.ctx.lvl effects] ["erased"])
                        | None -> ())
                     else ()
                   in
@@ -2739,7 +2757,12 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
             let dom = freshValue tc ctx "the argument type of this function" in
             let ctxArg = X.bind ctx None "x" dom in
             let codC = freshMeta tc ctxArg "the result type of this function" in
-            let cod = Closure.Closure ctx.env codC in
+            -- (what calling it does is to be found too, and is this call's
+            -- once it is: none, if nothing says. It is not up to the argument,
+            -- as nothing is known of one's value)
+            let rowC = freshMeta tc ctx "the effects of this function" in
+            let wr = setRef tc.opened (V.pushBack (getRef tc.opened) (metaAt rowC 0)) in
+            let cod = Closure.Closure ctx.env (Core.Comp codC (quote tc ctxArg.lvl (eval tc ctx.env rowC))) in
             let grade = gradeValue G.default in
             let piV = Value.Pi "x" Icit.Explicit grade (gradeValue G.defaultInType) dom cod in
             if unify tc ctx.lvl fTy piV then Just (grade, dom, cod) else None
@@ -2762,7 +2785,7 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
              match effectsOf tc aU with
              | Just effects ->
                  let erased = constant tc grade == Just G.zero in
-                 if erased or depends tc ctx.lvl cod then
+                 if (erased or depends tc ctx.lvl cod) and not (effectsFit tc ctx.lvl effects (Va.emptyRow ())) then
                    let w = T.errorAt tc (metaHirExpr (hirOf tc) a) "ImpureArgument" [quote tc ctx.lvl effects] [if erased then "erased" else ""] in
                    Value.Error
                  else aV0
@@ -2841,8 +2864,12 @@ fun closeRow (tc : Checker s) (m : Int) : Bool ! { St s | e } =
 -- The row a function made by equations was given to find, all of it checked:
 -- what nothing was added to is empty.
 @pub(pkg) fun closeFound (tc : Checker s) (row : Core) =
-  let rec go c n = (match c with | Core.App f _ -> go f (n + 1) | Core.Meta m -> closeMeta tc m n | _ -> ()) in
-  go row 0
+  match metaAt row 0 with
+  | (m, n) -> if m < 0 then () else closeMeta tc m n
+
+-- The metavariable a term is, applied to `n` variables and more: it, and how
+-- many in all. (-1, if it is none.)
+fun metaAt (c : Core) (n : Int) : (Int, Int) = match c with | Core.App f _ -> metaAt f (n + 1) | Core.Meta m -> (m, n) | _ -> (0 - 1, n)
 
 -- Every goal, `?name`, not reported yet, reported with the type wanted where
 -- it is: a warning, so what is around it can still be worked on. Kept as it is

@@ -1026,6 +1026,7 @@ def compilerSources : [String] =
     includeStr "Surface.mw",
     includeStr "Syntax.mw",
     includeStr "Tactic.mw",
+    includeStr "Termination.mw",
     includeStr "Tour.mw",
     includeStr "Trust.mw",
     includeStr "Typer.mw",

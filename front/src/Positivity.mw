@@ -1,39 +1,94 @@
 -- Strict positivity: `compiler/idyllic-typecheck/src/positivity.rs`.
 --
--- A data type may appear in its own constructors' fields only to the right
--- of every arrow. Without this, `data Bad = Bad (Bad -> Int)` loops with no
--- recursion in sight, as `Type : Type` would. The rule, for one strongly
--- connected group of data types at a time:
+-- Strict positivity: a data type or an effect may appear in what it is made
+-- of only to the right of every arrow.
+--
+-- Without this, a data type can loop with no recursion in sight.  From
+-- `data Bad = Bad (Bad -> Int)` one writes `\b -> case b of Bad f -> f b`
+-- and applies it to itself wrapped in `Bad`: the same trick as `Type : Type`,
+-- and just as fatal to the promise that a term with an empty effect row
+-- terminates.  So this sits beside the universe hierarchy in phase 0 of the
+-- roadmap.
+--
+-- # What an effect is made of
+--
+-- An effect loops the same way, with no data type at all: a handler is given
+-- what an operation takes, and gives what it gives back.  So the two are one
+-- calculation, over the data types and the effects of a module together.  The
+-- signs come from what a computation is.  `() -> x ! E`, for an effect with
+-- operations `op : A -> B`, is a tree: it is done, with an `x`, or it has
+-- performed an `op`, and is an `A` and a tree for each `B` it might be
+-- answered with,
+--
+-- ```text
+-- Tree E x  =  Done x  |  Op A (B -> Tree E x)
+-- ```
+--
+-- and a handler is a fold over it.  (That is the tree of the effect's
+-- operations as a signature, and it is well founded if each of its parts is:
+-- a function whose result is a smaller tree is as smaller a thing as a field
+-- is.)  So for a fold to end, reading it as the data type it is:
+--
+-- * what an operation *takes* is a field of the tree.  `fork : (() -> () !
+--   Sched) -> ()` is as fine as `data Task = Fork Task Task`;
+-- * what an operation *gives* is to the left of an arrow in it: the handler
+--   supplies it.  `get : () -> Thunk E` could be answered with the very
+--   computation being handled, as `Bad` is applied to itself;
+-- * a function's row is what its tree is made of, so `A -> b ! E` has `E`
+--   where it has `b`, to the right of its arrow; and a type that takes an
+--   effect, `data Thunk (e : Effect) = T (() -> Int ! e)`, uses it strictly
+--   positively by the same test as it would a type.
+--
+-- An effect's parameters have polarities as a data type's do: `Yield a`, with
+-- `yield : a -> ()`, uses `a` strictly positively, `Ask a`, with `ask : () ->
+-- a`, does not, and neither does `State s`, which gives an `s`.
+--
+-- # What is looked at
+--
+-- Each type has an edge to each that what it is made of mentions, and a
+-- mention is good, where a least fixed point can be taken of it (a tree with
+-- trees in it), or bad.  A type is refused if a bad edge of its is on a circle,
+-- however many data types and effects that goes round through: for one strongly
+-- connected group at a time, no member may be mentioned badly in a member.
+-- With no bad edge in it, a group is the least fixed point of an operator that
+-- is strictly positive in all of its members at once, and every value of one
+-- is a well-founded tree.  Of a group's members, in a field or in what an
+-- operation takes:
 --
 -- * a field that does not mention them is fine;
--- * in a function type, they may not be in the domain, and the codomain
---   must be positive in turn;
--- * applied to arguments, they may not be in those (`T (T a)`);
--- * inside another data type, only in arguments for parameters it uses
---   strictly positively itself (`Node a (List (Rose a))`);
--- * in the effects of a function, `() -> b ! Ask (T a)`, they may not be at
---   all: performing the effect is asking its handler for one, so it is as
---   good as an argument. Nor may an effect whose operations mention them,
---   `effect E where get : () -> T a`;
--- * anywhere else, as `f (T a)`, they are rejected.
+-- * in a function type, they may not appear in the domain at all, and the
+--   codomain and the row must be positive in turn;
+-- * applied to arguments, they may not appear in those arguments (`T (T a)`),
+--   though one like it is a least fixed point too, of an operator on types
+--   with a parameter: it is refused for the rule to be simple to say;
+-- * inside another data type or effect `D`, they may appear only in arguments
+--   for parameters that `D` itself uses strictly positively, so a rose tree
+--   `Node a (List (Rose a))` is fine, and positivity is compositional;
+-- * anywhere else, under a type variable, `f (T a)`, where `f` could be
+--   anything, they are rejected.
 --
--- Whether a type uses a parameter strictly positively is the same test,
--- looking for the parameter; within a group, every parameter starts
--- positive and is demoted until nothing changes.
+-- And what a constructor makes mentions what its *indices* do, badly. `IsA :
+-- Is (Ask X)` is an equation, `e = Ask X`, that whoever matches on it has. It
+-- holds for one `X` and not for a larger, so no fixed point can be taken of
+-- it; and it lets a field of a type that is a variable, `{e : Effect} -> Is e
+-- -> (() -> Void ! e) -> X`, be one with `X` in it. (The parameters of a
+-- constructor in an index, the `a` of `x :: xs`, are not looked at: the kind
+-- of the type says what they are, so matching finds nothing out.)
 --
--- An effect loops the same way with no data type at all if an operation of
--- its own gives back a computation that performs it, `get : () -> Thunk E`: a
--- handler may resume with the very computation it handles. So what an
--- operation gives may not mention its effect, nor one that comes round to it
--- (`checkEffects`).
+-- A parameter's polarity is decided by the same test, treating the
+-- parameter as what is being looked for.  Within a group the answer is the
+-- greatest fixed point: every parameter starts positive and is demoted until
+-- nothing changes.
 --
--- (This is `Strata.Positivity`, but for effects, which that lets by. It is to
--- go back there with them.)
+-- (This is `Strata.Positivity`, but for effects and indices, which that lets
+-- by. It is to go back there with them.)
 
 use Std.St (StRef, newRef, getRef, setRef)
 use Strata.Core (Core, CaseAlt)
+use Strata.Core as C
 use Strata.Value (Value, Elim, Row)
 use Strata.Value as Va
+use Strata.Tc (CtorInfo)
 use Strata.Tc as T
 use Strata.Eval (force, apply, eval, quote, splitComp)
 use Strata.Graph (components)
@@ -45,138 +100,125 @@ use Std.Collections.HashMap (HashMap)
 use Std.Maybe as M
 use Std.Maybe.Maybe.*
 
--- A data type declared in the module: its unique, the level of its first
--- parameter in its fields' contexts, how many parameters, and its fields,
--- each with the size of the context it was elaborated in, its type and
--- its constructor's name.
-@pub data Shape = Shape Int Int Int [(Int, Value, String, Lang.Meta)]
+-- What a part of a type is to it: a constructor's field, an index of what one
+-- makes, what an operation takes, or what it gives back.
+@pub data Part = Field | Index | Takes | Gives
 
--- What an occurrence is being looked for: these data types, or a parameter
--- by its level.
-data Target = Datas [Int] | Param Int
+-- A data type or an effect declared in the module: its unique, its name, the
+-- level of its first parameter in its fields' contexts, how many parameters,
+-- and its parts: what each is, the size of the context it was elaborated in,
+-- its type (or what an index is), its constructor's or operation's name, and
+-- where it is.
+@pub data Shape = Shape Int String Int Int [(Part, Int, Value, String, Lang.Meta)]
 
-fun isData (t : Target) (u : Int) : Bool = match t with | Target.Datas us -> V.elem u us | _ -> False
+-- What an occurrence is being looked for: these data types and effects, or a
+-- parameter by its level.
+data Target = Types [Int] | Param Int
+
+fun isType (t : Target) (u : Int) : Bool = match t with | Target.Types us -> V.elem u us | _ -> False
 
 fun isParam (t : Target) (k : Int) : Bool = match t with | Target.Param p -> p == k | _ -> False
 
--- An effect declared in the module: its unique, its name, and its operations,
--- each where it is, its unique and its name.
-@pub data EffectShape = EffectShape Int String [(Lang.Meta, Int, String)]
+-- An effect of `n` parameters, declared in a context of `lvl`, as the type its
+-- tree is: its operations are each where its type is, its unique and its name.
+@pub fun effectShape (tc : Checker s) (u : Int) (name : String) (lvl : Int) (n : Int) (ops : [(Lang.Meta, Int, String)]) : Shape ! { St s | e } =
+  Shape.Shape u name lvl n
+    (V.concatMap
+      (\op ->
+        match op with
+        | (at, o, x) ->
+            (match Hm.lookup o (getRef tc.constants) with
+             | Just ty -> V.map (\p -> match p with | (part, l, t) -> (part, l, t, x, at)) (operation tc ty lvl (lvl + n) [])
+             | None -> []))
+      ops)
 
--- Once the operations of the module's effects are declared: what each
--- effect's mention, themselves and by the effects they mention, for
--- `checkPositivity`; and that none gives back a computation that performs it.
-@pub fun checkEffects (tc : Checker s) (effects : [EffectShape]) : () ! { St s | e } =
-  let read =
-    V.map
-      (\ef ->
-        match ef with
-        | EffectShape.EffectShape u name ops ->
-            (u, name, V.map (\op -> match op with | (at, o, x) -> (match Hm.lookup o (getRef tc.constants) with | Just ty -> (at, x, operation tc ty 0 []) | None -> (at, x, ([], [])))) ops))
-      effects
-  in
-  let direct = V.foldl (\acc r -> match r with | (u, _, ops) -> Hm.insert u (V.concatMap (\op -> match op with | (_, _, (takes, gives)) -> V.append takes gives) ops) acc) Hm.empty read in
-  let gives = V.foldl (\acc r -> match r with | (u, _, ops) -> Hm.insert u (V.concatMap (\op -> match op with | (_, _, (_, g)) -> V.map fst g) ops) acc) Hm.empty read in
-  -- an effect mentions what the effects it mentions do
-  let mentioned = \u -> V.concatMap (\v -> Hm.getOr [] v direct) (reached direct [u] []) in
-  let w = setRef tc.front.effectMentions (V.foldl (\acc r -> match r with | (u, _, _) -> Hm.insert u (mentioned u) acc) Hm.empty read) in
-  -- and gives back what those it gives back do
-  V.foldl
-    (\acc r ->
-      match r with
-      | (u, name, ops) ->
-          V.foldl
-            (\acc2 op ->
-              match op with
-              | (at, x, (_, g)) -> if V.any (\h -> V.elem u (reachedBy gives [fst h] [])) g then T.errorAt tc at "GivesItself" [] [name, x] else ())
-            ()
-            ops)
-    ()
-    read
-
--- What an operation's type mentions: what it takes, and what it gives (its
--- own row aside, which is the effect).
-fun operation (tc : Checker s) (ty : Value) (l : Int) (takes : [(Int, String)]) : ([(Int, String)], [(Int, String)]) ! { St s | e } =
+-- What an operation's type takes, after the effect's parameters, and what it
+-- gives (its own row aside, which is the effect).
+fun operation (tc : Checker s) (ty : Value) (l : Int) (own : Int) (takes : [(Part, Int, Value)]) : [(Part, Int, Value)] ! { St s | e } =
   match force tc ty with
-  | Value.Pi _ _ _ _ dom cod -> operation tc (apply tc cod (Va.vvar l "_")) (l + 1) (opaquesIn (quote tc l dom) takes)
-  | t -> (takes, opaquesIn (quote tc l (fst (splitComp tc t))) [])
-
--- Everything reached from `left`, itself included, by what each mentions.
-fun reached (direct : HashMap Int [(Int, String)]) (left : [Int]) (seen : [Int]) : [Int] =
-  reachedBy (V.foldl (\acc kv -> match kv with | (k, vs) -> Hm.insert k (V.map fst vs) acc) Hm.empty (Hm.toVec direct)) left seen
-
-fun reachedBy (next : HashMap Int [Int]) (left : [Int]) (seen : [Int]) : [Int] =
-  match V.head left with
-  | None -> seen
-  | Just u ->
-      let rest = V.drop left 1 in
-      if V.elem u seen then reachedBy next rest seen
-      else reachedBy next (V.append (Hm.getOr [] u next) rest) (V.pushBack seen u)
+  | Value.Pi _ _ _ _ dom cod -> operation tc (apply tc cod (Va.vvar l "_")) (l + 1) own (if l >= own then V.pushBack takes (Part.Takes, l, dom) else takes)
+  | t -> V.pushBack takes (Part.Gives, l, fst (splitComp tc t))
 
 @pub fun checkPositivity (tc : Checker s) (shapes : [Shape]) =
-  let uniques = V.map (\s -> match s with | Shape.Shape u _ _ _ -> u) shapes in
+  let w0 = V.foldl (\acc s -> match s with | Shape.Shape u _ _ n _ -> setRef tc.positive (Hm.insert u (V.replicate n True) (getRef tc.positive))) () shapes in
+  let uniques = V.map (\s -> match s with | Shape.Shape u _ _ _ _ -> u) shapes in
   let edges =
     V.map
       (\s ->
         match s with
-        | Shape.Shape _ _ _ fields ->
-            V.concatMap
-              (\i ->
-                let u = V.getOr 0 uniques i in
-                if V.any (\f -> match f with | (l, ty, _, _) -> M.isSome (mentions tc l ty (Target.Datas [u]))) fields then [i] else [])
-              (V.range 0 (V.len shapes)))
+        | Shape.Shape _ _ _ _ parts ->
+            V.filter (\i -> V.any (\p -> M.isSome (has tc p (Target.Types [V.getOr 0 uniques i]))) parts) (V.range 0 (V.len shapes)))
       shapes
   in
   V.foldl
     (\acc group ->
-      let members = V.map (\i -> V.getOr 0 uniques i) group in
-      let w =
-        V.foldl
-          (\a i ->
-            match V.get shapes i with
-            | Just (Shape.Shape _ _ _ fields) ->
-                V.foldl
-                  (\b f ->
-                    match f with
-                    | (l, ty, ctor, at) ->
-                        (match negative tc l ty (Target.Datas members) with
-                         | Just (name, why) -> T.errorAt tc at "NotStrictlyPositive" [] [name, ctor, why]
-                         | None -> ()))
-                  ()
-                  fields
-            | None -> ())
-          ()
-          group
-      in
-      decide tc (V.concatMap (\i -> match V.get shapes i with | Just s -> [s] | None -> []) group))
+      let w = decide tc (V.concatMap (\i -> match V.get shapes i with | Just s -> [s] | None -> []) group) in
+      let target = Target.Types (V.map (\i -> V.getOr 0 uniques i) group) in
+      V.foldl
+        (\a i ->
+          match V.get shapes i with
+          | Just (Shape.Shape _ _ _ _ parts) ->
+              V.foldl
+                (\b part ->
+                  match (bad tc part target, part) with
+                  | (Just ((u, name), why), (what, _, _, ctor, at)) ->
+                      let to = M.unwrapOr i (V.find (\j -> V.getOr 0 uniques j == u) group) in
+                      T.errorAt tc at "NotStrictlyPositive" [] [name, why ++ placeOf what ctor, partWord what, roundSaid (V.map (\j -> match V.get shapes j with | Just (Shape.Shape _ x _ _ _) -> x | None -> "") (roundOf edges group i to))]
+                  | _ -> ())
+                ()
+                parts
+          | None -> ())
+        ()
+        group)
     ()
     (components (V.len shapes) edges)
 
+fun partWord (part : Part) : String = match part with | Part.Gives -> "gives" | Part.Index -> "index" | _ -> ""
+
+-- Where a part is, in words.
+fun placeOf (part : Part) (ctor : String) : String =
+  match part with
+  | Part.Field -> " in this field of ${ctor}"
+  | Part.Takes -> " in what ${ctor} takes"
+  | Part.Gives -> " in what ${ctor} gives back, which a handler supplies"
+  | Part.Index -> " in an index of what ${ctor} makes"
+
+-- The shortest way round a group from `from`, to `to`, which it has in it, and
+-- back.
+fun roundOf (edges : [[Int]]) (group : [Int]) (from : Int) (to : Int) : [Int] =
+  let rec search next came =
+    match V.head next with
+    | None -> came
+    | Just i ->
+        if i == from then came
+        else
+          let new = V.filter (\j -> V.elem j group and not (V.any (\c -> fst c == j) came)) (V.getOr [] edges i) in
+          search (V.append (V.drop next 1) new) (V.append came (V.map (\j -> (j, i)) new))
+  in
+  let came = search [to] [(to, to)] in
+  let rec back at acc = if at == to then V.append [at] acc else (match V.find (\c -> fst c == at) came with | Just (_, before) -> back before (V.append [at] acc) | None -> acc) in
+  V.append [from] (back from [])
+
+-- It in words, if there is more than one in it.
+fun roundSaid (names : [String]) : String =
+  if V.len names < 3 then ""
+  else "${V.getOr "" names 0} has ${V.getOr "" names 1} in it" ++ V.foldl (\acc x -> acc ++ ", which has ${x} in it") "" (V.drop names 2)
+
 -- The parameters a group of types uses strictly positively: all of them to
 -- start with, demoted until stable.
-fun decide (tc : Checker s) (group : [Shape]) =
-  let w =
-    V.foldl
-      (\acc s -> match s with | Shape.Shape u _ n _ -> setRef tc.positive (Hm.insert u (V.replicate n True) (getRef tc.positive)))
-      ()
-      group
-  in
-  if demote tc group then decide2 tc group else ()
-
--- (again, without starting over)
-fun decide2 (tc : Checker s) (group : [Shape]) = if demote tc group then decide2 tc group else ()
+fun decide (tc : Checker s) (group : [Shape]) = if demote tc group then decide tc group else ()
 
 -- One round of demotions; whether there were any.
 fun demote (tc : Checker s) (group : [Shape]) : Bool ! { St s | e } =
   V.foldl
     (\changed s ->
       match s with
-      | Shape.Shape u at n fields ->
+      | Shape.Shape u _ at n parts ->
           V.foldl
             (\ch p ->
               let now = Hm.getOr [] u (getRef tc.positive) in
               if not (V.getOr False now p) then ch
-              else if V.any (\f -> match f with | (l, ty, _, _) -> M.isSome (negative tc l ty (Target.Param (at + p)))) fields then
+              else if V.any (\part -> M.isSome (bad tc part (Target.Param (at + p)))) parts then
                 let w = setRef tc.positive (Hm.insert u (V.set now p False) (getRef tc.positive)) in
                 True
               else ch)
@@ -185,9 +227,25 @@ fun demote (tc : Checker s) (group : [Shape]) : Bool ! { St s | e } =
     False
     group
 
+-- The target in a part of a type, anywhere: its unique (or a parameter's
+-- level), and its name.
+fun has (tc : Checker s) (part : (Part, Int, Value, String, Lang.Meta)) (target : Target) : Maybe (Int, String) ! { St s | e } =
+  match part with
+  | (Part.Index, l, v, _, _) -> indexMentions tc l v target
+  | (_, l, v, _, _) -> mentions tc l v target
+
+-- Where a part of a type is not strictly positive in the target, if it is
+-- not: what is there, and how it appears.
+fun bad (tc : Checker s) (part : (Part, Int, Value, String, Lang.Meta)) (target : Target) : Maybe ((Int, String), String) ! { St s | e } =
+  let atAll = \u -> M.map (\found -> (found, "it appears")) (has tc part target) in
+  match part with
+  | (Part.Index, _, _, _, _) -> atAll ()
+  | (Part.Gives, _, _, _, _) -> atAll ()
+  | (_, l, v, _, _) -> negative tc l v target
+
 -- Where `v`, a type in a context of `l` slots, is not strictly positive in
 -- the target, if it is not: what is there, and how it appears.
-fun negative (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe (String, String) ! { St s | e } =
+fun negative (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe ((Int, String), String) ! { St s | e } =
   let v = force tc v0 in
   match mentions tc l v target with
   | None -> None
@@ -200,12 +258,15 @@ fun negative (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe (
             | None -> negative tc (l + 1) (apply tc cod (Va.vvar l "_")) target)
        | Value.BoxTy _ a -> negative tc l a target
        | Value.Comp a e ->
-           (match mentions tc l e target with
-            | Just name -> Just (name, "it appears in an effect")
+           (match negative tc l e target with
+            | Just wrong -> Just wrong
             | None -> negative tc l a target)
+       -- (each effect of a row, and each variable)
+       | Value.Row (Row.Row ls ts) ->
+           V.foldl (\acc x -> match acc with | Just wrong -> Just wrong | None -> negative tc l (snd x) target) None (V.append ls ts)
        | Value.Opaque u outer sp ->
-           if isData target u then inArguments tc l sp target
-           else if Hm.member u (getRef tc.datas) or Hm.member u (getRef tc.natives) then
+           if isType target u then inArguments tc l sp target
+           else if Hm.member u (getRef tc.datas) or Hm.member u (getRef tc.natives) or Hm.member u (getRef tc.effects) then
              let polarity = Hm.lookup u (getRef tc.positive) in
              V.foldl
                (\acc i ->
@@ -229,7 +290,7 @@ fun negative (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe (
 
 -- At an occurrence of what is being defined: its arguments may not mention
 -- it again.
-fun inArguments (tc : Checker s) (l : Int) (sp : [Elim]) (target : Target) : Maybe (String, String) ! { St s | e } =
+fun inArguments (tc : Checker s) (l : Int) (sp : [Elim]) (target : Target) : Maybe ((Int, String), String) ! { St s | e } =
   V.foldl
     (\acc e ->
       match (acc, e) with
@@ -239,11 +300,11 @@ fun inArguments (tc : Checker s) (l : Int) (sp : [Elim]) (target : Target) : May
     None
     sp
 
-fun firstOf (tc : Checker s) (l : Int) (vs : [Value]) (target : Target) : Maybe String ! { St s | e } =
+fun firstOf (tc : Checker s) (l : Int) (vs : [Value]) (target : Target) : Maybe (Int, String) ! { St s | e } =
   V.foldl (\acc v -> match acc with | Just x -> Just x | None -> mentions tc l v target) None vs
 
 -- The first occurrence of the target in `v`, by name, looking everywhere.
-fun mentions (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe String ! { St s | e } =
+fun mentions (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe (Int, String) ! { St s | e } =
   match force tc v0 with
   | Value.Prim _ args -> firstOf tc l args target
   | Value.Stuck h sp ->
@@ -259,18 +320,35 @@ fun mentions (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe S
   | Value.BoxIntro a -> mentions tc l a target
   | Value.Comp a e -> firstOf tc l [a, e] target
   | Value.Row (Row.Row ls ts) -> firstOf tc l (V.map snd (V.append ls ts)) target
-  | Value.Rigid k name sp -> if isParam target k then Just name else spineMentions tc l sp target
+  | Value.Rigid k name sp -> if isParam target k then Just (k, name) else spineMentions tc l sp target
   | Value.Opaque u name sp ->
-      if isData target u then Just name
-      else
-        -- (an effect, by what its operations mention)
-        (match V.find (\d -> isData target (fst d)) (Hm.getOr [] u (getRef tc.front.effectMentions)) with
-         | Just (_, found) -> Just found
-         | None -> spineMentions tc l sp target)
+      if isType target u then Just (u, name) else spineMentions tc l sp target
   | Value.Flex _ sp -> spineMentions tc l sp target
+  | Value.Handle _ _ -> written tc l (force tc v0) target
   | _ -> None
 
-fun spineMentions (tc : Checker s) (l : Int) (sp : [Elim]) (target : Target) : Maybe String ! { St s | e } =
+-- The same of what is stuck, read back.
+fun written (tc : Checker s) (l : Int) (v : Value) (target : Target) : Maybe (Int, String) ! { St s | e } =
+  match target with
+  | Target.Types us -> V.find (\o -> V.elem (fst o) us) (opaquesIn (quote tc l v) [])
+  | Target.Param k -> if C.anyNode (C.transform (quote tc l v) 0 (\c d -> match c with | Core.Var i _ -> if i >= d and l + d - i - 1 == k then Just Core.Error else None | _ -> None)) (\c -> match c with | Core.Error -> True | _ -> False) then Just (k, "_") else None
+
+-- The first occurrence of the target in an index, but for the parameters a
+-- constructor in it is given, which say nothing the kind does not.
+fun indexMentions (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe (Int, String) ! { St s | e } =
+  let v = force tc v0 in
+  match v with
+  | Value.Opaque u _ sp ->
+      (match T.ctorInfo tc u with
+       | Just (CtorInfo.CtorInfo _ data_ _ _ _) ->
+           V.foldl
+             (\acc e -> match (acc, e) with | (Just x, _) -> Just x | (None, Elim.App a) -> indexMentions tc l a target | _ -> None)
+             None
+             (V.drop sp (V.len (Hm.getOr [] data_ (getRef tc.positive))))
+       | None -> mentions tc l v target)
+  | _ -> mentions tc l v target
+
+fun spineMentions (tc : Checker s) (l : Int) (sp : [Elim]) (target : Target) : Maybe (Int, String) ! { St s | e } =
   V.foldl
     (\acc e ->
       match acc with

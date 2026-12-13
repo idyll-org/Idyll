@@ -447,10 +447,7 @@ pub enum TypeErrorKind {
     /// type: `data U = U Type`
     LargeField { data: String, level: core::Level },
     /// a data type appearing where it is not strictly positive
-    NotStrictlyPositive { data: String, ctor: String, why: Positivity },
-    /// an operation that gives back a computation that performs the effect
-    /// it belongs to
-    GivesItself { effect: String, op: String },
+    NotStrictlyPositive { data: String, ctor: String, part: positivity::Part, why: Positivity },
     /// a metavariable that must be a type in `Type allowed` solved with one
     /// in `Type actual`: `id Type`, with `id : {a : Type} -> a -> a`
     UniverseTooLarge { what: String, solution: Rc<Core>, allowed: core::Level, actual: core::Level },
@@ -468,7 +465,7 @@ pub enum TypeErrorKind {
     /// whose type does not say `! Div`
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
-    MayNotTerminate(String, bool),
+    MayNotTerminate(String, termination::Counted),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -528,9 +525,8 @@ pub enum Positivity {
     /// in an argument of another data type, for a parameter that type does
     /// not use strictly positively
     Nested(String),
-    /// in the effects of a function, or in what the operations of one of
-    /// them take or give
-    InEffect,
+    /// in an index, or in what an operation gives back: anywhere there
+    AtAll,
     /// somewhere nothing is known about, such as under a type variable
     Unknown,
 }
@@ -577,6 +573,22 @@ pub fn number_metas(seen: &mut HashMap<String, usize>, text: &str) -> String {
             let next = seen.len();
             let n = *seen.entry(text[i + 1..end].to_string()).or_insert(next);
             out.push_str(&n.to_string());
+        }
+    }
+    out
+}
+
+/// What checking found wrong, each once: a type written once may be checked
+/// more than once (a trait's method is a field of its record, and a function
+/// that reads it). And a `_` the signature it is in was said to leave out is
+/// not one that nothing determines as well.
+pub fn diagnostics(errors: &[TypeError], spans: &SpanTable) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for d in errors.iter().map(|e| e.to_diagnostic(spans)) {
+        let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
+        let left_out = |e: &Diagnostic| e.message == "the signature leaves something out" && at(e) == at(&d);
+        if !out.contains(&d) && !(d.message == "unsolved hole" && out.iter().any(left_out)) {
+            out.push(d);
         }
     }
     out
@@ -693,9 +705,6 @@ impl TypeError {
                     (Some(what), _) => d.label(here, format!("nothing in it says {what}{of}")).help("write what it is"),
                 }
             }
-            TypeErrorKind::GivesItself { effect, op } => Diagnostic::error(format!("{op} gives back a computation with its own effect"))
-                .label(here, format!("what this gives may perform {effect}, which {op} is an operation of"))
-                .help("a handler could resume with the computation it is handling, which would loop without recursion"),
             TypeErrorKind::Outlived(what) => Diagnostic::error("internal error: something was left unknown")
                 .label(here, format!("{what} was neither found nor reported; please report this as a bug in Idyll")),
             TypeErrorKind::HoleSolved { ty, solution } => {
@@ -870,18 +879,21 @@ impl TypeError {
             TypeErrorKind::EffectfulLetEscapes(name) => Diagnostic::error("a type cannot depend on this")
                 .label(here, format!("the type of this depends on {name}, whose definition has effects"))
                 .help("give the whole a type annotation that does not mention it"),
-            TypeErrorKind::MayNotTerminate(name, counted_down) => {
+            TypeErrorKind::MayNotTerminate(name, counted) => {
                 let d = Diagnostic::error(format!("{name} may not terminate")).label(
                     here,
                     "no argument gets smaller on every round of its recursion, so it has the effect Div",
                 );
-                if *counted_down {
-                    d.help(format!(
-                        "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or say so in its type, as in {name} : .. -> .. ! Div"
-                    ))
-                } else {
-                    d.help(format!("say so in its type, as in {name} : .. -> .. ! Div"))
-                }
+                let div = format!("say so in its type, as in {name} : .. -> .. ! Div");
+                d.help(match counted {
+                    termination::Counted::Down => format!(
+                        "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
+                    ),
+                    termination::Counted::Apart => format!(
+                        "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
+                    ),
+                    termination::Counted::Up | termination::Counted::No => div,
+                })
             }
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
@@ -942,10 +954,11 @@ impl TypeError {
             TypeErrorKind::MainType(ty) => Diagnostic::error("main has the wrong type")
                 .label(here, format!("main is {ty}"))
                 .help("main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff"),
-            TypeErrorKind::NotStrictlyPositive { data, ctor, why } => {
+            TypeErrorKind::NotStrictlyPositive { data, ctor, part, why } => {
+                use positivity::Part;
                 let why = match why {
                     Positivity::LeftOfArrow => "it appears to the left of an arrow".to_string(),
-                    Positivity::InEffect => "it appears in an effect".to_string(),
+                    Positivity::AtAll => "it appears".to_string(),
                     Positivity::OwnArgument => "it appears in an argument of itself".to_string(),
                     Positivity::Nested(outer) => {
                         format!("it appears inside {outer}, whose parameter is not strictly positive,")
@@ -953,11 +966,23 @@ impl TypeError {
                     Positivity::Unknown => "it appears under a type it is not known to be positive in,".to_string(),
                 };
                 Diagnostic::error(format!("{data} is not strictly positive"))
-                    .label(here, format!("{why} in this field of {ctor}"))
-                    .help(
-                        "a data type may appear in its own constructors' fields only to the right of every \
-                         arrow; otherwise it can express a term that loops without recursion",
+                    .label(
+                        here,
+                        match part {
+                            Part::Field => format!("{why} in this field of {ctor}"),
+                            Part::Takes => format!("{why} in what {ctor} takes"),
+                            Part::Gives => format!("{why} in what {ctor} gives back, which a handler supplies"),
+                            Part::Index => format!("{why} in an index of what {ctor} makes"),
+                        },
                     )
+                    .help(match part {
+                        Part::Gives => "a handler could resume with the computation it is handling, which would loop without recursion",
+                        Part::Index => "whoever matches on one finds out what the index is, and could loop without recursion",
+                        Part::Field | Part::Takes => {
+                            "a data type may appear in its own constructors' fields only to the right of every \
+                             arrow; otherwise it can express a term that loops without recursion"
+                        }
+                    })
             }
         }
     }
@@ -1225,9 +1250,6 @@ pub struct Checker {
     /// every declared data type, by the unique of its name: its
     /// constructors, in order
     datas: HashMap<usize, Vec<usize>>,
-    /// what the operations of each of the module's effects mention, by the
-    /// uniques and names of those (see [`positivity`])
-    effect_mentions: HashMap<usize, std::collections::BTreeMap<usize, String>>,
     /// for each data type, which of its parameters it uses strictly
     /// positively (see [`positivity`]); and for each native type, all
     positive_params: HashMap<usize, Vec<bool>>,
@@ -1277,6 +1299,11 @@ pub struct Checker {
     /// The recursive groups inside the top-level definition being checked,
     /// to be judged again once it is closed.
     nested: Vec<closing::Nested>,
+    /// How many of the recursive definitions had been made when the last
+    /// declaration was closed.
+    rec_closed: usize,
+    /// The program's `main`, by its unique.
+    main: Option<usize>,
     /// The uses of what may be found to be of a linear type once the
     /// definition is closed (see [`linear`]).
     undecided: Vec<linear::Undecided>,
@@ -1546,7 +1573,6 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         rec_defs: Vec::new(),
         ctors: HashMap::new(),
         datas: HashMap::new(),
-        effect_mentions: HashMap::new(),
         positive_params: HashMap::new(),
         natives: HashMap::new(),
         terminating: m.terminating.clone(),
@@ -1565,6 +1591,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         postponed: Vec::new(),
         closed: 0,
         nested: Vec::new(),
+        rec_closed: 0,
+        main: m.main,
         undecided: Vec::new(),
         opened: Vec::new(),
         prunes: Default::default(),
@@ -1655,8 +1683,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let (ctx, shapes) = tc.declare_datas(&ctx, &m.datas[..first]);
     let ctx = tc.declare_ops(&ctx, &m.effects);
     // (a data type may mention an effect, whose operations mention it)
-    tc.check_effects(&m.effects);
-    tc.check_positivity(&shapes);
+    let effects = tc.effect_shapes(&ctx, &m.effects);
+    tc.check_positivity(&shapes.into_iter().chain(effects).collect::<Vec<_>>());
     let ctx = tc.declare_natives(&ctx, &natives, false);
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
@@ -1718,8 +1746,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
             // (its type shown with what is not known of it as unknown)
             tc.settle_definition();
             let ty = tc.quote(ctx.lvl, ty);
-            tc.close_definition();
-            tc.judge_nested(&ctx, mark, &[]);
+            tc.close_definition(&ctx, &[]);
             Some((core, ty))
         }
         // `main ()`
@@ -1742,7 +1769,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     // instances of traits: where they live, and that no two overlap
     tc.check_instances(&ctx, m);
     tc.linear_top_level(&ctx, &m.groups, &owed, uses);
-    tc.close_definition();
+    tc.close_definition(&ctx, &[]);
     // the prelude's own definitions, which come first
     let prelude_lets: Vec<(String, Rc<Core>)> = m
         .groups
