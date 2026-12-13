@@ -390,6 +390,18 @@ impl Checker {
             Value::Flex(m, sp) => format!("?{m:020}{}", spine(sp)),
             Value::Opaque(u, _, sp) => format!("c{u:020}{}", spine(sp)),
             Value::Stuck(h, sp) => format!("({}){}", self.effect_key_under(h, depth), spine(sp)),
+            Value::Pi { icit, grade, in_type, dom, cod, .. } => {
+                let of = |v: &Rc<Value>| self.effect_key_under(v, depth);
+                let cod = self.effect_key_under(&self.apply(cod, x()), depth + 1);
+                format!("({icit:?} [{}, {}] {} -> {cod})", of(grade), of(in_type), of(dom))
+            }
+            Value::BoxIntro(a) => format!("[{}]", self.effect_key_under(a, depth)),
+            Value::BoxTy(g, a) => format!("{} [{}]", self.effect_key_under(a, depth), self.effect_key_under(g, depth)),
+            Value::Comp(t, e) => format!("({} ! {})", self.effect_key_under(t, depth), self.effect_key_under(e, depth)),
+            Value::Prim(p, args) => {
+                let args: String = args.iter().map(|a| format!(" ({})", self.effect_key_under(a, depth))).collect();
+                format!("{}{args}", p.name())
+            }
             _ => super::value::atom_key(&v),
         }
     }

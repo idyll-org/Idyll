@@ -4558,3 +4558,24 @@ alike : (a b m : Nat) -> Same a b -> Same (inside a m) (inside b m)
 alike a b m Same.Refl = Same.Refl
 
 1
+%%%
+-- effects at functions' types, each the same wherever it is written
+effect Ask (a : Type) where
+  ask : () -> a
+
+plain : () -> Int ! Ask (Int -> Int)
+plain u = (ask {Int -> Int} ()) 3
+
+held : () -> Int ! Ask (Maybe (Int -> Int))
+held u = case ask {Maybe (Int -> Int)} () of
+  Just f -> f 4
+  Nothing -> 0
+
+again : () -> Int ! Ask (Int -> Int)
+again u = plain () + plain ()
+
+answered : Int
+answered = handle again () with
+  ask u k -> k (\n -> n * 2)
+
+answered
