@@ -4116,3 +4116,46 @@ f : (b : Bool) -> (() -> Int ! Ask (case b of { True -> String; False -> Int }))
 f b g = g
 
 1
+%%%
+-- an equation that is for more than one shape of argument, with a recursion in it
+data Nat = Z | S Nat
+use Nat.*
+int : Nat -> Int
+int Z = 0
+int (S n) = 1 + int n
+
+f : Nat -> Nat -> Int
+f (S a) Z = 1
+f a b = h b
+  where
+    h : Nat -> Int
+    h Z = int a
+    h (S k) = f a k + h k
+
+g : Nat -> Nat -> Nat -> Int
+g (S (S a)) (S b) Z = 1
+g (S a) b c = h a c
+  where
+    h : Nat -> Nat -> Int
+    h Z y = int b * 100 + int y
+    h (S k) y = h k (S y) + int a
+g a b c = 0 - h c
+  where
+    h : Nat -> Int
+    h Z = int b
+    h (S k) = h k + 1
+
+(f Z (S Z), f (S Z) (S (S Z)), f (S Z) Z, g (S (S Z)) (S Z) (S Z), g (S (S (S Z))) (S Z) Z, g (S (S (S Z))) Z Z, g Z (S (S Z)) (S Z))
+%%%
+-- and one that does not end
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat -> Int
+f (S a) Z = 1
+f a b = h b
+  where
+    h : Nat -> Int
+    h Z = 0
+    h (S k) = f a (S k) + h k
+
+1

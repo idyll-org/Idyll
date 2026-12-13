@@ -189,14 +189,24 @@ fun freshValue (tc : Checker s) (ctx : Ctx) (desc : String) : Value ! { St s | e
 --
 -- It is the types that need them. What runs finds them around it, and is given
 -- the term without (`withoutAround`).
+--
+-- And an equation is written once and may be checked more than once: `f a b = h
+-- a where h ..` after `f (S a) Z = 1` is what `f` is for an `S a` and for a `Z`,
+-- two places, with other things around each. What is defined in it is another
+-- definition in each, so the second goes by a unique of its own (`ownOf`).
 fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : Ctx ! { St s | e } =
   let from = getRef tc.localFrom in
   let around =
     if getRef tc.lets == 0 then []
     else V.filter (\l -> match X.infoAt ctx l with | Just Info.Bound -> True | Just Info.Effectful -> l >= from | _ -> False) (V.range 0 ctx.lvl)
   in
-  match keyOf x with
-  | Just u if not (V.isEmpty around) ->
+  let own = M.map (\u -> if getRef tc.lets > 0 and Hm.member u (getRef tc.constants) then freshUnique tc u else u) (keyOf x) in
+  let here = \(c : Ctx) -> match (keyOf x, own) with | (Just u, Just v) if u != v -> { c | names = Hm.insert (ownKey u) (Entry.Constant (Value.Opaque v "" [])) c.names } | _ -> c in
+  match own with
+  | Just u if V.isEmpty around ->
+      let w = setRef tc.constants (Hm.insert u ty (getRef tc.constants)) in
+      here (X.declareConstant ctx x ty)
+  | Just u ->
       -- the constant's own type is of them all; the slots' types, and its,
       -- moved under that many more
       let moved =
@@ -220,8 +230,24 @@ fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : Ctx
       let whole2 = eval tc ctx.env whole in
       let w = setRef tc.constants (Hm.insert u whole2 (getRef tc.constants)) in
       let w2 = setRef tc.front.around (Hm.insert u (Around { slots = around, here = ty, whole = whole2 }) (getRef tc.front.around)) in
-      X.declareConstant ctx x ty
-  | _ -> declareConstant tc ctx x ty
+      here (X.declareConstant ctx x ty)
+  | None -> declareConstant tc ctx x ty
+
+-- A unique no name has, for the definition `u` where it is checked again.
+fun freshUnique (tc : Checker s) (u : Int) : Int ! { St s | e } =
+  let own = getRef tc.front.nextUnique in
+  let w = setRef tc.front.nextUnique (own + 1) in
+  let w2 = if V.elem u (getRef tc.terminating) then setRef tc.terminating (V.pushBack (getRef tc.terminating) own) else () in
+  own
+
+-- The unique a recursive definition goes by in `ctx`, of the name `u`: its
+-- name's, or what is noted there of the name (`ownKey`, which no name has).
+fun ownOf (ctx : Ctx) (u : Int) : Int =
+  match Hm.lookup (ownKey u) ctx.names with
+  | Just (Entry.Constant (Value.Opaque own _ _)) -> own
+  | _ -> u
+
+fun ownKey (u : Int) : Int = 0 - 2 - u
 
 -- A term as it runs: with no reference to a recursive definition naming what is
 -- around it.
@@ -1774,10 +1800,10 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
       let ctxRec = V.foldl (\c bt -> match bt with | (b, (ty, _)) -> declareRecursive tc c (nameOf b) ty) ctx (V.zip bs sigs) in
       let checked = V.map (\bt -> match bt with | (b, (ty, bound)) -> checkMember tc ctxRec b ty bound) (V.zip bs sigs) in
       let rhs = V.foldl (\acc cu -> U.add acc (snd cu)) (U.none ()) checked in
-      let members0 = V.map (\bc -> match bc with | (b, (core, _)) -> (H.uniqueOf (nameOf b), core)) (V.zip bs checked) in
+      let members0 = V.map (\bc -> match bc with | (b, (core, _)) -> (ownOf ctxRec (H.uniqueOf (nameOf b)), core)) (V.zip bs checked) in
       -- what they put off, once all of them are checked; and an instance
       -- with no parameters, what of it a method call can be made into
-      let named = V.map (\bt -> match bt with | (b, (ty, _)) -> (H.uniqueOf (nameOf b), H.textOf (nameOf b), placeOf b, ty)) (V.zip bs sigs) in
+      let named = V.map (\bt -> match bt with | (b, (ty, _)) -> (ownOf ctxRec (H.uniqueOf (nameOf b)), H.textOf (nameOf b), placeOf b, ty)) (V.zip bs sigs) in
       -- (and whether it ends, as far as what is inside it is concerned)
       let (members, sound) =
         if top then
@@ -1886,9 +1912,10 @@ fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) (bound
     | Just effects if getRef tc.lets == 0 -> T.errorAt tc (metaHirExpr (hirOf tc) b.rhs) "EffectNotAllowed" [quote tc ctxRec.lvl effects, Core.Row [] []] []
     | _ -> ()
   in
-  let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (H.uniqueOf b.name, ctxRec.lvl, core)) in
-  let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) (H.uniqueOf b.name)) else () in
-  let w4 = setRef tc.recNames (Hm.insert (H.uniqueOf b.name) (H.textOf b.name) (getRef tc.recNames)) in
+  let u = ownOf ctxRec (H.uniqueOf b.name) in
+  let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (u, ctxRec.lvl, core)) in
+  let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) u) else () in
+  let w4 = setRef tc.recNames (Hm.insert u (H.textOf b.name) (getRef tc.recNames)) in
   (core, usage)
 
 -- The groups of a `let`: what is defined there is local.
@@ -2098,6 +2125,8 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   -- where each of those is, for `Calls` to look in it: how many slots there
   -- were at the top level, and its context
   inner : StRef s (HashMap Int (Int, Ctx)),
+  -- the next unique no name has
+  nextUnique : StRef s Int,
   -- the checker's `globals` and `transparent`, with the definitions at the top
   -- level by their names in what they are (`Trace`)
   globalsByName : StRef s (HashMap Int Value),
@@ -2152,6 +2181,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       recClosed = newRef 0,
       around = newRef Hm.empty,
       inner = newRef Hm.empty,
+      nextUnique = newRef 0,
       globalsByName = newRef Hm.empty,
       unfoldingsByName = newRef Hm.empty,
       main = newRef (0 - 1),
@@ -2163,7 +2193,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), nextUnique = newRef (getRef fr.nextUnique), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -2594,10 +2624,12 @@ fun variable (tc : Checker s) (ctx : Ctx) (node : Int) (x0 : Ident) : (Core, Val
         -- (a recursive definition inside another, with what is around it)
         let whole =
           match core with
-          | Core.Opaque u _ ->
-              (match Hm.lookup u (getRef tc.front.around) with
-               | Just (a : Around) -> V.foldl (\f l -> Core.App f (Core.Var (ctx.lvl - l - 1) (X.nameAt ctx l))) core a.slots
-               | None -> core)
+          | Core.Opaque u name ->
+              let own = ownOf ctx u in
+              let constant = Core.Opaque own name in
+              (match Hm.lookup own (getRef tc.front.around) with
+               | Just (a : Around) -> V.foldl (\f l -> Core.App f (Core.Var (ctx.lvl - l - 1) (X.nameAt ctx l))) constant a.slots
+               | None -> constant)
           | _ -> core
         in
         (whole, ty, doing (U.var key) effects)

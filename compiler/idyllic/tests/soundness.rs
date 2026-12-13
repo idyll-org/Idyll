@@ -244,3 +244,15 @@ fn an_effect_at_a_type_that_waits_is_no_other() {
         &[],
     );
 }
+
+/// What is defined in an equation that is for two shapes of argument is
+/// another definition in each: with one name for both, the second's arguments
+/// were the first's, and the program was not run, or stopped the compiler.
+#[test]
+fn an_equation_checked_twice_defines_two_things() {
+    let p = format!("{NAT}int : Nat -> Int\nint Z = 0\nint (S n) = 1 + int n\n\n");
+    let f = |call: &str| format!("{p}f : Nat -> Nat -> Int\nf (S a) Z = 1\nf a b = h b\n  where\n    h : Nat -> Int\n    h Z = int a\n    h (S k) = f a {call} + h k\n");
+    let out = pipeline::run(&format!("{}\n(f Z (S Z), f (S Z) (S (S Z)), f (S Z) Z)\n", f("k")), &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+    assert!(out.diagnostics.is_empty() && format!("{:?}", out.evaluation).contains("(0, 4, 1)"), "{:?}", out.evaluation);
+    assert_eq!(unending(&f("(S k)")), ["f", "h"]);
+}

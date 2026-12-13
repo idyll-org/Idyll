@@ -161,6 +161,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let out = newElaboratedBuilder () in
   let we = install tc out in
   let w0 = setRef tc.terminating m.terminating in
+  let wn = setRef tc.front.nextUnique (M.unwrapOr m.first (M.map (\r -> match r with | (_, hi, _) -> hi) (V.last m.ranges))) in
   -- what a search for an auto argument may find, and the traits
   let wa = setRef tc.hints m.hints in
   let wa2 =
