@@ -120,14 +120,6 @@ enum Param {
     Skip,
 }
 
-impl Param {
-    /// What a native takes, `rep` as it is declared: `any` there is an element
-    /// of what it is of, held as that is, and in no box.
-    fn element(rep: Rep) -> Param {
-        Param::Value(if rep == Rep::Any { Rep::Var("element".into()) } else { rep })
-    }
-}
-
 /// What a variable of Core's context is, in Cut.
 #[derive(Clone, Debug)]
 enum Slot {
@@ -3017,9 +3009,9 @@ impl Lower<'_> {
                         _ => self.descriptors(env, &ty, n, &mut bound),
                     });
                 }
-                // (one of a type that is a pointer or a string whichever it
-                // computes to is held as `any` too)
-                Param::Value(rep) => values.push((i, (a.clone(), *rep == Rep::Any || wants.get(i) == Some(&true)))),
+                // (one that is `any` is an element of an array or a cell that a
+                // native takes, held as it is there, and in no box)
+                Param::Value(_) => values.push((i, (a.clone(), wants.get(i) == Some(&true)))),
                 // (an operation has a place for an erased one all the same)
                 Param::Held if matches!(**a, Core::Runtime(Note::Erased, _)) => {
                     let unit = self.to_any(env, Producer::Unit, &Rep::Unit, &mut bound);
@@ -3248,7 +3240,7 @@ impl Lower<'_> {
         // arguments are)
         let params: Vec<Param> = (0..info.params)
             .map(|_| Param::Skip)
-            .chain(reps.iter().cloned().map(Param::element))
+            .chain(reps.iter().cloned().map(Param::Value))
             .chain((0..n.proofs()).map(|_| Param::Skip))
             .collect();
         let op = match n {

@@ -31,7 +31,7 @@ impl Lower<'_> {
             _ => return None,
         };
         let desc = generic.then_some(Param::Desc);
-        let params: Vec<Param> = desc.into_iter().chain(values.iter().cloned().map(Param::element)).collect();
+        let params: Vec<Param> = desc.into_iter().chain(values.iter().cloned().map(Param::Value)).collect();
         let symbol = Symbol::idyll(&self.package, &format!("#{}", n.name()));
         if self.natives_made.insert(n) {
             self.make_native(n, &symbol)?;
