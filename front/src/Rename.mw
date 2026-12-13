@@ -435,8 +435,8 @@ fun visible (r : Rn s) (owner : Int) (vis : Visibility) : Bool ! { St s | e } =
 
 -- What a dotted path names: a module, or a name in one or in scope, then a
 -- type's constructor or a record's field. The first segment is a module's
--- alias, a name in scope, a module under the package's root, the package's
--- own name, or a package it depends on.
+-- alias, a name in scope, a module under the package's root, a package it
+-- depends on, or the package's own name.
 -- The unique a module gives a name as.
 fun exportOf (r : Rn s) (m : Int) (name : String) : Maybe Int ! { St s | e } =
   match modAt r m with
@@ -462,20 +462,20 @@ fun resolvePath (r : Rn s) (segments : [String]) : Maybe Target ! { St s | e } =
               | Just (Target.Module m) if m != cur and exportOf r m first == Just u -> Just (Target.Module m)
               | _ -> Just (Target.Name u))
          | None ->
-             -- a module under the root, then the root by the package's own
-             -- name (a build knows the package by its version too,
-             -- `App@0.1.0`): in a package with a module of its own name,
-             -- `Matrix.mul` is that module's
+             -- a module under the root, then a package it depends on, then the
+             -- root by the package's own name (a build knows the package by its
+             -- version too, `App@0.1.0`): the own name last, so in a package
+             -- with a module of its name `Matrix.mul` is that module's
              (match (if pkg >= 0 then underRoot r pkg [first] else None) with
               | Just t -> Just t
               | None ->
-                  if pkg >= 0 and first == V.getOr "" (S.split "@" (V.getOr "" (getRef r.packageNames) pkg)) 0 then
-                    Just (match moduleAt r pkg [] with | Just m -> Target.Module m | None -> Target.Namespace pkg [])
-                  else
-                    let deps = V.getOr [] (getRef r.packageDeps) (if pkg >= 0 then pkg else 0) in
-                    (match V.find (\d -> V.getOr "" (getRef r.packageNames) d == first) deps with
-                     | Just d -> M.map (\m -> Target.Module m) (moduleAt r d [])
-                     | None ->
+                  let deps = V.getOr [] (getRef r.packageDeps) (if pkg >= 0 then pkg else 0) in
+                  (match V.find (\d -> V.getOr "" (getRef r.packageNames) d == first) deps with
+                   | Just d -> M.map (\m -> Target.Module m) (moduleAt r d [])
+                   | None ->
+                       if pkg >= 0 and first == V.getOr "" (S.split "@" (V.getOr "" (getRef r.packageNames) pkg)) 0 then
+                         Just (match moduleAt r pkg [] with | Just m -> Target.Module m | None -> Target.Namespace pkg [])
+                       else
                          let w = bad r "no module or type ${first}" in
                          None)))
   in

@@ -904,9 +904,10 @@ fn front_finds_a_module_by_the_packages_own_name() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
-/// A package with a module of its own name: the name is the module's, or that
-/// of the folder it is in, before it is the package's. (The Rust driver takes
-/// it as the package's only.)
+/// A package with a module of its own name, or one that depends on a package of
+/// its own name: the name is the module's, or that of the folder it is in, and
+/// the other package's, before it is the package's. (The Rust driver takes it
+/// as the package's only.)
 #[test]
 fn front_finds_a_module_named_as_its_package() {
     let Ok(exe) = front() else {
@@ -924,14 +925,27 @@ fn front_finds_a_module_named_as_its_package() {
             "use Matrix (Matrix, sz)\n\n",
             "sz (Matrix { n = 12 })",
         ),
+        ("../other/src/Lib.idl", "@pub\nmul : Int -> Int -> Int\nmul a b = a * b\n", "use Matrix (mul)\n\n", "mul 3 4"),
     ]
     .into_iter()
     .enumerate()
     {
-        let root = std::env::temp_dir().join(format!("idyll-front-same-{n}-{}", std::process::id()));
+        let whole = std::env::temp_dir().join(format!("idyll-front-same-{n}-{}", std::process::id()));
+        let root = whole.join("own");
+        std::fs::create_dir_all(&root).expect("a directory");
         for (path, text) in [
-            ("Idyll.toml".to_owned(), "[package]\nname = \"Matrix\"\nversion = \"0.1.0\"\n".to_owned()),
-            (format!("src/{module}"), text.to_owned()),
+            (
+                "Idyll.toml".to_owned(),
+                format!(
+                    "[package]\nname = \"Matrix\"\nversion = \"0.1.0\"\n{}",
+                    if module.starts_with("..") { "\n[dependencies]\nMatrix = { path = \"../other\" }\n" } else { "" }
+                ),
+            ),
+            (
+                "../other/Idyll.toml".to_owned(),
+                "[package]\nname = \"Matrix\"\nversion = \"0.2.0\"\n".to_owned(),
+            ),
+            (format!("src/{module}").replace("src/..", ".."), text.to_owned()),
             (
                 "src/Main.idl".to_owned(),
                 format!("{uses}main : () -> () ! Eff\nmain () = putStrLn \"${{{value}}}\"\n"),
@@ -943,7 +957,7 @@ fn front_finds_a_module_named_as_its_package() {
         }
         let (said, ok) = front_tool(&exe, &root, &["run"]);
         assert!(ok && said.contains("12\n"), "{module}, {uses}: {said}");
-        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&whole);
     }
 }
 
