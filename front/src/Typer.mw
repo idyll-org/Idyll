@@ -457,9 +457,41 @@ fun ctorFields (tc : Checker s) (s : Ctx) (c : Int) (ty : Value) : Maybe [Value]
   match (Hm.lookup c (getRef tc.constants), T.ctorInfo tc c) with
   | (Just cty0, Just (CtorInfo.CtorInfo _ _ _ params fs)) ->
       (match fieldsFrom tc s params (params + fs) 0 cty0 [] with
-       | Just (cty, fields) -> if unify tc s.lvl (fst (splitComp tc cty)) ty then Just fields else None
+       | Just (cty, fields) ->
+           -- argument by argument, as `altCtx` does: an index that waits for a
+           -- field, `A (case b of ..)`, may yet be the type's
+           (match (force tc (fst (splitComp tc cty)), force tc ty) with
+            | (Value.Opaque _ _ xs, Value.Opaque _ _ ys) ->
+                let wrong =
+                  V.foldl
+                    (\bad xy ->
+                      match xy with
+                      | (Elim.App x, Elim.App y) -> if bad or unify tc s.lvl x y then bad else apart tc x y
+                      | _ -> bad)
+                    False
+                    (V.zip xs ys)
+                in
+                if wrong then None else Just fields
+            | _ -> None)
        | None -> None)
   | _ -> None
+
+-- Whether two values are never the same, whatever is still to be known of them:
+-- of two constructors, say.
+fun apart (tc : Checker s) (x : Value) (y : Value) : Bool ! { St s | e } =
+  let isData = \u -> Hm.member u (getRef tc.datas) in
+  match (force tc x, force tc y) with
+  | (Value.Opaque a _ xs, Value.Opaque b _ ys) ->
+      let known = \u -> isData u or Hm.member u (getRef tc.ctors) in
+      known a and known b
+        and (a != b or V.any (\xy -> match xy with | (Elim.App p, Elim.App q) -> apart tc p q | _ -> False) (V.zip xs ys))
+  | (Value.Lit a, Value.Lit b) -> a != b
+  | (Value.LitTy a, Value.LitTy b) -> a != b
+  | (Value.LitTy _, Value.Opaque u _ _) -> isData u
+  | (Value.Opaque u _ _, Value.LitTy _) -> isData u
+  | (Value.BoxIntro p, Value.BoxIntro q) -> apart tc p q
+  | (Value.BoxTy _ p, Value.BoxTy _ q) -> apart tc p q
+  | _ -> False
 
 fun fieldsFrom (tc : Checker s) (s : Ctx) (params : Int) (all : Int) (i : Int) (cty : Value) (fields : [Value]) : Maybe (Value, [Value]) ! { St s | e } =
   if i >= all then Just (cty, fields)

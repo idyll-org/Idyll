@@ -611,7 +611,36 @@ impl Typer {
             cty = self.chk.apply(cod, v);
         }
         let (result, _) = self.chk.split_comp(cty);
-        self.chk.unify(s.ctx.lvl, result, ty.clone()).then_some(fields)
+        // argument by argument, as `alt_ctx` does: an index that waits for a
+        // field, `A (case b of ..)`, may yet be the type's
+        let (result, ty) = (self.chk.force(result), self.chk.force(ty.clone()));
+        let (Value::Opaque(_, _, xs), Value::Opaque(_, _, ys)) = (&*result, &*ty) else { return None };
+        for (x, y) in xs.iter().zip(ys) {
+            if let (super::value::Elim::App(x), super::value::Elim::App(y)) = (x, y) {
+                if !self.chk.unify(s.ctx.lvl, x.clone(), y.clone()) && self.apart(x, y) {
+                    return None;
+                }
+            }
+        }
+        Some(fields)
+    }
+
+    /// Whether two values are never the same, whatever is still to be known
+    /// of them: of two constructors, say.
+    fn apart(&self, x: &Rc<Value>, y: &Rc<Value>) -> bool {
+        use super::value::Elim;
+        match (&*self.chk.force(x.clone()), &*self.chk.force(y.clone())) {
+            (Value::Opaque(a, _, xs), Value::Opaque(b, _, ys)) => {
+                let known = |u: &usize| self.chk.ctors.contains_key(u) || self.chk.datas.contains_key(u);
+                let within = |(x, y): (&Elim, &Elim)| matches!((x, y), (Elim::App(x), Elim::App(y)) if self.apart(x, y));
+                known(a) && known(b) && (a != b || xs.iter().zip(ys).any(within))
+            }
+            (Value::Lit(a), Value::Lit(b)) => a != b,
+            (Value::LitTy(a), Value::LitTy(b)) => a != b,
+            (Value::LitTy(_), Value::Opaque(u, ..)) | (Value::Opaque(u, ..), Value::LitTy(_)) => self.chk.datas.contains_key(u),
+            (Value::BoxIntro(x), Value::BoxIntro(y)) | (Value::BoxTy(_, x), Value::BoxTy(_, y)) => self.apart(x, y),
+            _ => false,
+        }
     }
 
     /// How many of a constructor's arguments are erased type parameters.
