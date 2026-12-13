@@ -2621,7 +2621,7 @@ f n = let u = f n in 3
 
 Error: f may not terminate
    │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
-f : Int -> Int
+f : (_ : [1] Int) -> Int
 ```
 
 A definition may be given to another, which is looked at with it: `size
