@@ -57,7 +57,7 @@ impl Checker {
         match self.search(ctx, node, &wanted, 0) {
             Ok(found) => found,
             Err(why) => {
-                self.error(node, why);
+                self.error_in(ctx, node, why);
                 Rc::new(Core::Error)
             }
         }
@@ -121,7 +121,7 @@ impl Checker {
                 match self.search(&d.ctx, d.node, &d.wanted, 0) {
                     Ok(found) => found,
                     Err(why) => {
-                        self.error(d.node, why);
+                        self.error_in(&d.ctx, d.node, why);
                         Rc::new(Core::Error)
                     }
                 }
@@ -331,6 +331,7 @@ impl Checker {
             postponed: self.postponed.len(),
             opened: self.opened.len(),
             joins: self.joins.len(),
+            undecided: self.undecided.len(),
             deferred: self.deferred.len(),
             deferred_autos: self.deferred_autos.len(),
             deferred_literals: self.deferred_literals.len(),
@@ -344,6 +345,7 @@ impl Checker {
         self.postponed.truncate(mark.postponed);
         self.opened.truncate(mark.opened);
         self.joins.truncate(mark.joins);
+        self.undecided.truncate(mark.undecided);
         self.deferred.truncate(mark.deferred);
         self.deferred_autos.truncate(mark.deferred_autos);
         self.deferred_literals.truncate(mark.deferred_literals);
@@ -651,6 +653,7 @@ struct Mark {
     postponed: usize,
     opened: usize,
     joins: usize,
+    undecided: usize,
     deferred: usize,
     deferred_autos: usize,
     deferred_literals: usize,

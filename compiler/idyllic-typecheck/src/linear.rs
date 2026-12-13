@@ -42,6 +42,18 @@ pub(super) struct LinearWant {
     pub param: String,
 }
 
+/// A use of something whose type is not all known yet: of a variable, as
+/// often as `used` says, or boxed if that is nothing. Looked at again once
+/// its definition is closed.
+#[derive(Clone)]
+pub(super) struct Undecided {
+    pub ctx: Ctx,
+    pub node: NodeId,
+    pub name: String,
+    pub ty: VTy,
+    pub used: Option<Poly>,
+}
+
 /// `[0..1]`: at most once.
 fn at_most_once() -> Grade {
     Grade::range(Grade::ZERO, Grade::ONE).expect("not empty")
@@ -69,6 +81,30 @@ impl Checker {
                 self.is_linear(&inner)
             }
             _ => false,
+        }
+    }
+
+    /// Whether something in `ty` that may make it linear is still to be
+    /// found.
+    fn undecided(&self, ty: &VTy) -> bool {
+        match &*self.force(ty.clone()) {
+            Value::Flex(..) => true,
+            Value::Opaque(_, _, spine) => spine.iter().any(|e| matches!(e, Elim::App(a) if self.undecided(a))),
+            Value::BoxTy(_, inner) | Value::Comp(inner, _) => self.undecided(inner),
+            _ => false,
+        }
+    }
+
+    /// The uses whose types were not known, now that they are: those of a
+    /// linear type held to one.
+    pub(super) fn check_undecided(&mut self) {
+        for u in std::mem::take(&mut self.undecided) {
+            match &u.used {
+                Some(used) => {
+                    self.linear_usage(&u.ctx, u.node, &u.name, &u.ty, used);
+                }
+                None => self.linear_box(&u.ctx, u.node, &u.ty),
+            }
         }
     }
 
@@ -220,6 +256,8 @@ impl Checker {
         if self.is_linear(ty) {
             let ty = self.quote(ctx.lvl, ty.clone());
             self.error(node, TypeErrorKind::LinearBox(ty));
+        } else if self.undecided(ty) {
+            self.undecided.push(Undecided { ctx: ctx.clone(), node, name: String::new(), ty: ty.clone(), used: None });
         }
     }
 
@@ -228,6 +266,10 @@ impl Checker {
     /// out.
     pub(super) fn linear_usage(&mut self, ctx: &Ctx, node: NodeId, name: &str, ty: &VTy, used: &Poly) -> bool {
         if !self.is_linear(ty) {
+            // (one used at most once is as it should be, linear or not)
+            if !used.as_constant().is_some_and(|g| g.fits(at_most_once())) && self.undecided(ty) {
+                self.undecided.push(Undecided { ctx: ctx.clone(), node, name: name.to_string(), ty: ty.clone(), used: Some(used.clone()) });
+            }
             return false;
         }
         let allowed = Poly::constant(at_most_once()).into_value();

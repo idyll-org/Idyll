@@ -102,6 +102,7 @@
 //! * There is no syntax for giving an implicit argument explicitly.
 
 mod auto;
+mod closing;
 pub mod core;
 pub mod grade;
 mod elab;
@@ -333,6 +334,13 @@ pub enum TypeErrorKind {
     UnknownVariable(String),
     /// a metavariable that unification never pinned down
     UnsolvedMeta(String),
+    /// something a signature, a field or a kind does not say (`None` for a
+    /// `_`), its type if that can be written, and whether it could be bound
+    /// where it is
+    SignatureLeavesOut { what: Option<String>, ty: Option<Rc<Core>>, binds: bool },
+    /// something still open after its declaration was closed, which nothing
+    /// should be: a fault of the checker's (see [`closing`])
+    Outlived(String),
     /// an implicit argument given by hand, `f {a}`, to something whose type
     /// has no implicit binder next
     NoImplicitArgument(Rc<Core>),
@@ -407,6 +415,9 @@ pub enum TypeErrorKind {
     MissingCases(Vec<String>),
     /// an equation or alternative that can never be reached
     UnreachableClause,
+    /// an equation or alternative no value matches, which no clause before
+    /// it covers either: a case that cannot happen, which `impossible` says
+    ImpossibleClause,
     /// an equation with a different number of patterns from the first
     ClauseArity { expected: usize, given: usize },
     /// more patterns than the type has arguments
@@ -439,7 +450,7 @@ pub enum TypeErrorKind {
     /// type: `data U = U Type`
     LargeField { data: String, level: core::Level },
     /// a data type appearing where it is not strictly positive
-    NotStrictlyPositive { data: String, ctor: String, why: Positivity },
+    NotStrictlyPositive { data: String, ctor: String, part: positivity::Part, why: Positivity },
     /// a metavariable that must be a type in `Type allowed` solved with one
     /// in `Type actual`: `id Type`, with `id : {a : Type} -> a -> a`
     UniverseTooLarge { what: String, solution: Rc<Core>, allowed: core::Level, actual: core::Level },
@@ -457,7 +468,7 @@ pub enum TypeErrorKind {
     /// whose type does not say `! Div`
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
-    MayNotTerminate(String, bool),
+    MayNotTerminate(String, termination::Counted),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -517,6 +528,8 @@ pub enum Positivity {
     /// in an argument of another data type, for a parameter that type does
     /// not use strictly positively
     Nested(String),
+    /// in an index, or in what an operation gives back: anywhere there
+    AtAll,
     /// somewhere nothing is known about, such as under a type variable
     Unknown,
 }
@@ -563,6 +576,22 @@ pub fn number_metas(seen: &mut HashMap<String, usize>, text: &str) -> String {
             let next = seen.len();
             let n = *seen.entry(text[i + 1..end].to_string()).or_insert(next);
             out.push_str(&n.to_string());
+        }
+    }
+    out
+}
+
+/// What checking found wrong, each once: a type written once may be checked
+/// more than once (a trait's method is a field of its record, and a function
+/// that reads it). And a `_` the signature it is in was said to leave out is
+/// not one that nothing determines as well.
+pub fn diagnostics(errors: &[TypeError], spans: &SpanTable) -> Vec<Diagnostic> {
+    let mut out: Vec<Diagnostic> = Vec::new();
+    for d in errors.iter().map(|e| e.to_diagnostic(spans)) {
+        let at = |d: &Diagnostic| d.labels.first().map(|l| l.span);
+        let left_out = |e: &Diagnostic| e.message == "the signature leaves something out" && at(e) == at(&d);
+        if !out.contains(&d) && !(d.message == "unsolved hole" && out.iter().any(left_out)) {
+            out.push(d);
         }
     }
     out
@@ -663,6 +692,24 @@ impl TypeError {
             TypeErrorKind::UnsolvedMeta(desc) => Diagnostic::error("unsolved metavariable")
                 .label(here, format!("could not infer {desc}"))
                 .help("add a type annotation to pin it down"),
+            TypeErrorKind::SignatureLeavesOut { what, ty, binds } => {
+                let of = ty.as_ref().map(|t| format!(", of type `{t}`")).unwrap_or_default();
+                let d = Diagnostic::error("the signature leaves something out");
+                match (what, ty) {
+                    (None, _) => d.label(here, format!("nothing in it says what `_` is{of}")).help("write what it is in place of `_`"),
+                    (Some(what), Some(ty)) if *binds && what.starts_with(elab::IMPLICIT) => {
+                        let x = &what[elab::IMPLICIT.len()..];
+                        d.label(here, format!("nothing in it says {what}{of}"))
+                            .help(format!("bind it, `{{{x} : {ty}}} ->`, and give it here by hand, as `{{({x})}}`, with any implicit arguments before it"))
+                    }
+                    (Some(what), _) if what.starts_with(elab::IMPLICIT) => d
+                        .label(here, format!("nothing in it says {what}{of}"))
+                        .help("give it here by hand, in braces, with any implicit arguments before it"),
+                    (Some(what), _) => d.label(here, format!("nothing in it says {what}{of}")).help("write what it is"),
+                }
+            }
+            TypeErrorKind::Outlived(what) => Diagnostic::error("internal error: something was left unknown")
+                .label(here, format!("{what} was neither found nor reported; please report this as a bug in Idyll")),
             TypeErrorKind::HoleSolved { ty, solution } => {
                 Diagnostic::warning("found hole").label(here, format!("_ : {ty}  =  {solution}"))
             }
@@ -763,6 +810,9 @@ impl TypeError {
             TypeErrorKind::UnreachableClause => {
                 Diagnostic::warning("unreachable").label(here, "the cases before this one cover everything it matches")
             }
+            TypeErrorKind::ImpossibleClause => Diagnostic::warning("impossible case")
+                .label(here, "no value matches these patterns, so this case cannot happen")
+                .help("say so with `impossible` in place of its right-hand side"),
             TypeErrorKind::ClauseArity { expected, given } => {
                 Diagnostic::error("equations with different numbers of arguments")
                     .label(here, format!("this one has {given}, but the first has {expected}"))
@@ -832,18 +882,21 @@ impl TypeError {
             TypeErrorKind::EffectfulLetEscapes(name) => Diagnostic::error("a type cannot depend on this")
                 .label(here, format!("the type of this depends on {name}, whose definition has effects"))
                 .help("give the whole a type annotation that does not mention it"),
-            TypeErrorKind::MayNotTerminate(name, counted_down) => {
+            TypeErrorKind::MayNotTerminate(name, counted) => {
                 let d = Diagnostic::error(format!("{name} may not terminate")).label(
                     here,
                     "no argument gets smaller on every round of its recursion, so it has the effect Div",
                 );
-                if *counted_down {
-                    d.help(format!(
-                        "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or say so in its type, as in {name} : .. -> .. ! Div"
-                    ))
-                } else {
-                    d.help(format!("say so in its type, as in {name} : .. -> .. ! Div"))
-                }
+                let div = format!("say so in its type, as in {name} : .. -> .. ! Div");
+                d.help(match counted {
+                    termination::Counted::Down => format!(
+                        "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
+                    ),
+                    termination::Counted::Apart => format!(
+                        "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
+                    ),
+                    termination::Counted::Up | termination::Counted::No => div,
+                })
             }
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
@@ -904,9 +957,11 @@ impl TypeError {
             TypeErrorKind::MainType(ty) => Diagnostic::error("main has the wrong type")
                 .label(here, format!("main is {ty}"))
                 .help("main takes () and gives (), with at most the effects the runtime handles: main : () -> () ! Eff"),
-            TypeErrorKind::NotStrictlyPositive { data, ctor, why } => {
+            TypeErrorKind::NotStrictlyPositive { data, ctor, part, why } => {
+                use positivity::Part;
                 let why = match why {
                     Positivity::LeftOfArrow => "it appears to the left of an arrow".to_string(),
+                    Positivity::AtAll => "it appears".to_string(),
                     Positivity::OwnArgument => "it appears in an argument of itself".to_string(),
                     Positivity::Nested(outer) => {
                         format!("it appears inside {outer}, whose parameter is not strictly positive,")
@@ -914,11 +969,23 @@ impl TypeError {
                     Positivity::Unknown => "it appears under a type it is not known to be positive in,".to_string(),
                 };
                 Diagnostic::error(format!("{data} is not strictly positive"))
-                    .label(here, format!("{why} in this field of {ctor}"))
-                    .help(
-                        "a data type may appear in its own constructors' fields only to the right of every \
-                         arrow; otherwise it can express a term that loops without recursion",
+                    .label(
+                        here,
+                        match part {
+                            Part::Field => format!("{why} in this field of {ctor}"),
+                            Part::Takes => format!("{why} in what {ctor} takes"),
+                            Part::Gives => format!("{why} in what {ctor} gives back, which a handler supplies"),
+                            Part::Index => format!("{why} in an index of what {ctor} makes"),
+                        },
                     )
+                    .help(match part {
+                        Part::Gives => "a handler could resume with the computation it is handling, which would loop without recursion",
+                        Part::Index => "whoever matches on one finds out what the index is, and could loop without recursion",
+                        Part::Field | Part::Takes => {
+                            "a data type may appear in its own constructors' fields only to the right of every \
+                             arrow; otherwise it can express a term that loops without recursion"
+                        }
+                    })
             }
         }
     }
@@ -1232,6 +1299,20 @@ pub struct Checker {
     /// a meta nothing had solved (see [`Checker::postpone`]): tried again
     /// once the definition it is in has been checked.
     postponed: Vec<Postponed>,
+    /// How many of the metavariables belong to declarations that have been
+    /// closed, and so are solved (see [`closing`]).
+    closed: usize,
+    /// The recursive groups inside the top-level definition being checked,
+    /// to be judged again once it is closed.
+    nested: Vec<closing::Nested>,
+    /// How many of the recursive definitions had been made when the last
+    /// declaration was closed.
+    rec_closed: usize,
+    /// The program's `main`, by its unique.
+    main: Option<usize>,
+    /// The uses of what may be found to be of a linear type once the
+    /// definition is closed (see [`linear`]).
+    undecided: Vec<linear::Undecided>,
     /// The row variables made to keep a solved row open for more (see
     /// [`Checker::sibling`]): closed to the empty row when the top-level
     /// definition they were made in has been checked, if nothing filled
@@ -1297,6 +1378,9 @@ pub struct Checker {
     /// a signature's implicit binders that equations naming one before
     /// them left to their matching, by name (see `check_against_sig`)
     quantified: Vec<hir::Ident>,
+    /// what signatures were generalised over, each by its binder's key (see
+    /// [`Binder::key`]), with what an error that shows it is to say
+    generalised: HashMap<usize, String>,
     /// the instances being unfolded (see `Checker::opened`): one whose
     /// default reads another of its fields reads it once it is there
     opening: std::cell::RefCell<Vec<usize>>,
@@ -1387,6 +1471,9 @@ struct Postponed {
     actual: Rc<Value>,
     expected: Rc<Value>,
     node: NodeId,
+    /// the variables in scope a signature was generalised over, each with
+    /// what an error that shows it is to say
+    told: Vec<(Lvl, String)>,
 }
 
 /// One name a program can use, for whoever lists or searches them.
@@ -1517,6 +1604,11 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         globals: HashMap::new(),
         lets: 0,
         postponed: Vec::new(),
+        closed: 0,
+        nested: Vec::new(),
+        rec_closed: 0,
+        main: m.main,
+        undecided: Vec::new(),
         opened: Vec::new(),
         prunes: Default::default(),
         inferred: HashMap::new(),
@@ -1542,6 +1634,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         methods: m.methods.clone(),
         instance_fields: HashMap::new(),
         quantified: Vec::new(),
+        generalised: HashMap::new(),
         opening: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
@@ -1602,8 +1695,11 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     // rest once what they mention is
     let after = |i: usize| m.data_after.get(i).copied().unwrap_or(0);
     let first = (0..m.datas.len()).take_while(|&i| after(i) == 0).count();
-    let ctx = tc.declare_datas(&ctx, &m.datas[..first]);
+    let (ctx, shapes) = tc.declare_datas(&ctx, &m.datas[..first]);
     let ctx = tc.declare_ops(&ctx, &m.effects);
+    // (a data type may mention an effect, whose operations mention it)
+    let effects = tc.effect_shapes(&ctx, &m.effects);
+    tc.check_positivity(&shapes.into_iter().chain(effects).collect::<Vec<_>>());
     let ctx = tc.declare_natives(&ctx, &natives, false);
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
@@ -1619,11 +1715,15 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         g = upto.max(g);
         let stop = (d..m.datas.len()).take_while(|&i| after(i) <= g).count();
         if stop > 0 {
-            ctx = tc.declare_datas(&ctx, &m.datas[d..d + stop]);
+            let (next, shapes) = tc.declare_datas(&ctx, &m.datas[d..d + stop]);
+            ctx = next;
+            tc.check_positivity(&shapes);
             d += stop;
         } else if g >= m.groups.len() {
             // (data types the groups do not reach, declared last)
-            ctx = tc.declare_datas(&ctx, &m.datas[d..]);
+            let (next, shapes) = tc.declare_datas(&ctx, &m.datas[d..]);
+            ctx = next;
+            tc.check_positivity(&shapes);
             d = m.datas.len();
         }
     }
@@ -1658,7 +1758,11 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
             if main_fits != Some(false) {
                 tc.unhandled(&ctx, body.id, &usage, &world);
             }
-            Some((core, tc.quote(ctx.lvl, ty)))
+            // (its type shown with what is not known of it as unknown)
+            tc.settle_definition();
+            let ty = tc.quote(ctx.lvl, ty);
+            tc.close_definition(&ctx, &[]);
+            Some((core, ty))
         }
         // `main ()`
         (None, Some((main, true))) if entry => ctx.lookup(&main.name).map(|(f, _, _)| {
@@ -1679,14 +1783,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let body_type = body.as_ref().map(|(_, ty)| ty.clone());
     // instances of traits: where they live, and that no two overlap
     tc.check_instances(&ctx, m);
-    tc.report_holes();
-    tc.report_goals();
-    tc.retry_postponed(true);
-    tc.close_opened();
-    tc.close_rows();
-    tc.check_linear_wants();
     tc.linear_top_level(&ctx, &m.groups, &owed, uses);
-    tc.report_unsolved_metas();
+    tc.close_definition(&ctx, &[]);
     // the prelude's own definitions, which come first
     let prelude_lets: Vec<(String, Rc<Core>)> = m
         .groups
@@ -1863,7 +1961,9 @@ impl Checker {
                         }
                         None
                     });
-                    (!open.get()).then(|| self.solved_in(&answer))
+                    // (nor one that came to nothing, which is as unknown as
+                    // it was)
+                    (!open.get() && !matches!(*answer, Core::Error)).then(|| self.solved_in(&answer))
                 }
                 _ => None,
             },
@@ -2058,45 +2158,62 @@ impl Checker {
     /// then what it was found to do, and no more.
     fn close_opened(&mut self) {
         for (m, n) in std::mem::take(&mut self.opened) {
-            let MetaEntry::Unsolved(info) = &self.metas[m] else { continue };
-            let info = info.clone();
-            let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
-            let solution = self.eval(&Default::default(), &none);
-            self.metas[m] = MetaEntry::Solved(solution, info);
+            self.close_meta(m, n);
         }
+    }
+
+    /// `m`, a row of `n` variables, solved as the empty one if it is still to
+    /// be found.
+    fn close_meta(&mut self, m: MetaVar, n: usize) {
+        let MetaEntry::Unsolved(info) = &self.metas[m] else { return };
+        let info = info.clone();
+        let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
+        let solution = self.eval(&Default::default(), &none);
+        self.metas[m] = MetaEntry::Solved(solution, info);
     }
 
     fn close_rows(&mut self) {
-        for m in 0..self.metas.len() {
-            let MetaEntry::Unsolved(info) = &self.metas[m] else { continue };
-            let Some(mt) = &info.ty else { continue };
-            if self.row_kind(&mt.ty).is_none() {
-                continue;
-            }
-            let info = info.clone();
-            let n = info.ty.as_ref().map_or(0, |mt| mt.spine.len());
-            let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
-            let solution = self.eval(&Default::default(), &none);
-            self.metas[m] = MetaEntry::Solved(solution, info);
+        for m in self.closed..self.metas.len() {
+            self.close_row(m);
         }
     }
 
+    /// `m`, if it is a row still to be found, solved as the empty one.
+    /// Whether it was.
+    fn close_row(&mut self, m: MetaVar) -> bool {
+        let MetaEntry::Unsolved(info) = &self.metas[m] else { return false };
+        let Some(mt) = &info.ty else { return false };
+        if self.row_kind(&mt.ty).is_none() {
+            return false;
+        }
+        let n = mt.spine.len();
+        self.close_meta(m, n);
+        true
+    }
+
     /// Anything unification never pinned down is a genuine gap in the
-    /// program.  Run once, at the very end, so a meta solved late still
-    /// counts as solved.  Holes report themselves, so they are skipped here.
+    /// program, reported where it is and then an error.  Holes report
+    /// themselves, so nothing is said of them here; and nor is it of what a
+    /// signature was found not to say, which a use of what it is the
+    /// signature of then says nothing of either.
     fn report_unsolved_metas(&mut self) {
-        let unsolved: Vec<(NodeId, String)> = self
-            .metas
+        let unsaid: HashSet<String> = self
+            .errors
             .iter()
-            .filter_map(|e| match e {
-                MetaEntry::Unsolved(MetaInfo { node, origin: MetaOrigin::Inferred(desc), .. }) => {
-                    Some((*node, desc.clone()))
-                }
+            .filter_map(|e| match &e.kind {
+                TypeErrorKind::SignatureLeavesOut { what, .. } => what.clone(),
                 _ => None,
             })
             .collect();
-        for (node, desc) in unsolved {
-            self.error(node, TypeErrorKind::UnsolvedMeta(desc));
+        for m in self.closed..self.metas.len() {
+            let MetaEntry::Unsolved(info) = &self.metas[m] else { continue };
+            let info = info.clone();
+            if let MetaOrigin::Inferred(desc) = &info.origin {
+                if !unsaid.contains(desc) {
+                    self.error(info.node, TypeErrorKind::UnsolvedMeta(desc.clone()));
+                }
+            }
+            self.metas[m] = MetaEntry::Solved(Rc::new(Value::Error), info);
         }
     }
 }

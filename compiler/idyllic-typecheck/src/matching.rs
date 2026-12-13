@@ -38,9 +38,13 @@
 //! so its uses are that variable's.
 //!
 //! When no problem is left for some branch, that case is missing, and is
-//! reported as a pattern; an equation that no branch ever reaches is
-//! reported as unreachable.  Axiom K holds: a variable may be unified with
-//! itself, and that is simply dropped.
+//! reported as a pattern, unless one of its variables has a type none of
+//! whose constructors it can be: then the case cannot happen, and a `case`
+//! with no alternatives disposes of it, as Agda's absurd patterns do.  An
+//! equation that no branch ever reaches is reported as unreachable if one
+//! before it won where it was still in the running, and as impossible if
+//! none did: then no value matches it at all.  Axiom K holds: a variable may
+//! be unified with itself, and that is simply dropped.
 
 use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
@@ -92,6 +96,9 @@ struct Matcher {
     node: NodeId,
     /// which clauses some case reaches
     used: Vec<bool>,
+    /// which clauses were still in the running where another won: one
+    /// that never was, and is never reached, matches no value at all
+    shadowed: Vec<bool>,
     /// the cases no clause covers, as patterns
     missing: Vec<String>,
     /// the slots of what is matched, in order, to describe a case by
@@ -102,6 +109,10 @@ struct Matcher {
     unnamed: std::collections::HashSet<Lvl>,
     /// the signature's names for the implicit binders no pattern takes
     quantified: Vec<hir::Ident>,
+    /// The case just looked at is one the checker disposed of itself, as
+    /// nothing can be it: how it uses its variables is not for the equations
+    /// to answer for.
+    absurd: bool,
     /// Something was wrong, and has been reported.  Coverage and usage then
     /// say nothing: the missing cases would be the ones the error hid.
     failed: bool,
@@ -176,6 +187,7 @@ impl Checker {
         }
         let cod = self.fresh_meta(&under, nid, "the result type of this function");
         let effects = self.fresh_meta(&under, nid, "the effects of this function");
+        let row = (self.metas.len() - 1, under.bound_levels().count());
         let cod = Rc::new(Core::Comp(cod, effects));
         // (unnamed: an argument matched against a pattern has no name of
         // its own, and the result type does not mention it)
@@ -191,6 +203,8 @@ impl Checker {
         });
         let ty = self.eval(&ctx.env, &ty);
         let (core, usage) = self.elab_match(ctx, nid, clauses, ty.clone());
+        // (all of it checked, what nothing was added to has none)
+        self.close_meta(row.0, row.1);
         (core, ty, usage)
     }
 
@@ -234,7 +248,7 @@ impl Checker {
             let want = Rc::new(Value::LitTy(Builtin::Bool));
             if !self.unify(ctx.lvl, s_ty.clone(), want.clone()) {
                 let (expected, actual) = (self.quote(ctx.lvl, want), self.quote(ctx.lvl, s_ty));
-                self.error(scrutinee.id, TypeErrorKind::Mismatch { expected, actual });
+                self.error_in(ctx, scrutinee.id, TypeErrorKind::Mismatch { expected, actual });
                 self.abandon(&goal);
                 return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
             }
@@ -302,11 +316,13 @@ impl Checker {
         let mut m = Matcher {
             node: nid,
             used: vec![false; clauses.len()],
+            shadowed: vec![false; clauses.len()],
             missing: Vec::new(),
             args,
             arg_types,
             unnamed: Default::default(),
             quantified: std::mem::take(&mut self.quantified),
+            absurd: false,
             failed,
         };
         let (core, usage) = self.tree(&mut m, ctx, problems, goal.clone());
@@ -317,9 +333,12 @@ impl Checker {
         if !m.missing.is_empty() {
             self.error(nid, TypeErrorKind::MissingCases(std::mem::take(&mut m.missing)));
         }
-        for (clause, used) in clauses.iter().zip(&m.used) {
+        for ((clause, used), shadowed) in clauses.iter().zip(&m.used).zip(&m.shadowed) {
             if !used && !matches!(clause.rhs, hir::Rhs::Impossible) && self.plausible(ctx, &m, clause) {
-                self.error(clause.id, TypeErrorKind::UnreachableClause);
+                // covered by the clauses before it, or matching nothing at
+                // all: then it is a case that cannot happen, and says so
+                let kind = if *shadowed { TypeErrorKind::UnreachableClause } else { TypeErrorKind::ImpossibleClause };
+                self.error(clause.id, kind);
             }
         }
         (core, usage)
@@ -328,6 +347,14 @@ impl Checker {
     fn tree(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         loop {
             let Some(first) = problems.first_mut() else {
+                // no equation is left for this case, which is fine if it
+                // cannot happen: an argument of a type none of whose
+                // constructors it can be, as `LTE (S n) Z` (Agda's absurd
+                // pattern, found for you)
+                if let Some(found) = self.empty_split(m, ctx) {
+                    m.absurd = true;
+                    return found;
+                }
                 let case = self.describe(ctx, &m.args);
                 if !m.missing.contains(&case) {
                     m.missing.push(case);
@@ -424,6 +451,7 @@ impl Checker {
                 let ctx_arg = ctx.bind(None, "x", dom.clone());
                 let cod_c = self.fresh_meta(&ctx_arg, m.node, "the result type of this function");
                 let effects = self.fresh_meta(&ctx_arg, m.node, "the effects of this function");
+                let row = (self.metas.len() - 1, ctx_arg.bound_levels().count());
                 let cod_c = Rc::new(Core::Comp(cod_c, effects));
                 let pi = Rc::new(Value::Pi {
                     name: "x".into(),
@@ -434,7 +462,9 @@ impl Checker {
                     cod: Closure { env: ctx.env.clone(), body: cod_c },
                 });
                 if self.unify(ctx.lvl, goal.clone(), pi.clone()) {
-                    return self.intro(m, ctx, problems, pi);
+                    let done = self.intro(m, ctx, problems, pi);
+                    self.close_meta(row.0, row.1);
+                    return done;
                 }
                 self.too_many_patterns(m, ctx, &problems, goal)
             }
@@ -500,7 +530,7 @@ impl Checker {
                     let want = Rc::new(Value::LitTy(super::core::lit_builtin(lit)));
                     if !self.unify(ctx.lvl, ty.clone(), want.clone()) {
                         let (expected, actual) = (self.quote(ctx.lvl, ty), self.quote(ctx.lvl, want));
-                        self.error(pat.id, TypeErrorKind::Mismatch { expected, actual });
+                        self.error_in(ctx, pat.id, TypeErrorKind::Mismatch { expected, actual });
                         return Step::Failed;
                     }
                     if let Lit::Unit = lit {
@@ -669,6 +699,9 @@ impl Checker {
     fn leaf(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         let p = problems.remove(0);
         m.used[p.index] = true;
+        for q in &problems {
+            m.shadowed[q.index] = m.shadowed[q.index] || self.may_match(ctx, q);
+        }
         if let hir::Rhs::Impossible = p.clause.rhs {
             if let Some(found) = self.empty_split(m, ctx) {
                 return found;
@@ -720,6 +753,56 @@ impl Checker {
         (core, usage)
     }
 
+    /// Whether some value of this case matches what is left of a problem:
+    /// as [`Self::simplify`] would find, but with nothing reported, the
+    /// equation being one that may never be looked at.
+    fn may_match(&mut self, ctx: &Ctx, p: &Problem<'_>) -> bool {
+        let mut left: Vec<(&hir::Pattern, Target)> = p.constraints.clone();
+        while let Some((pat, target)) = left.pop() {
+            let (c, args) = match &pat.kind {
+                PatKind::As(_, q) => {
+                    left.push((q, target));
+                    continue;
+                }
+                PatKind::Lit(lit) => match &*self.force(self.target_value(ctx, &target)) {
+                    Value::Lit(l) if !super::literals::same_number(lit, l) => return false,
+                    _ => continue,
+                },
+                PatKind::Con(c, args) => (c, args),
+                _ => continue,
+            };
+            let named = self.pattern_unique(pat, c);
+            let Some((u, info)) = named.and_then(|u| Some((u, self.ctors.get(&u)?.clone()))) else { continue };
+            match &*self.force(self.target_value(ctx, &target)) {
+                Value::Opaque(c2, _, _) if self.ctors.contains_key(c2) && *c2 != u => return false,
+                Value::Opaque(c2, _, sp) if *c2 == u => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
+                Value::Rigid(k, _, sp) if sp.is_empty() => {
+                    let of = self.force(ctx.binders[*k].ty.clone());
+                    if !matches!(&*of, Value::Opaque(d, _, _) if *d == info.data) {
+                        continue;
+                    }
+                    let (inner, delta, unified) = self.instantiate(ctx, *k, u, &vec![None; self.ctor_arity(u)]);
+                    let Unified::Refined(mut ctx2, sigma) = unified else {
+                        match unified {
+                            Unified::Absurd => return false,
+                            _ => continue,
+                        }
+                    };
+                    // what is left, where the variable is this constructor
+                    ctx2.splits.insert(*k, (u, delta.iter().map(|(l, ..)| *l).collect()));
+                    left.push((pat, target));
+                    let rest = Problem { constraints: left, ..p.clone() };
+                    return match self.resubst_problems(inner.lvl, &sigma, vec![rest]).pop() {
+                        Some(rest) => self.may_match(&ctx2, &rest),
+                        None => true,
+                    };
+                }
+                _ => continue,
+            }
+        }
+        true
+    }
+
     /// `| g = e | ..`: the first guard that holds, and if none does, the
     /// clauses after this one.
     fn guards(
@@ -738,11 +821,12 @@ impl Checker {
             return (e_c, g_usage + e_usage);
         }
         let (f_c, f_usage) = self.guards(m, ctx, more, rest, goal);
+        let absurd = std::mem::take(&mut m.absurd);
         let alts = vec![
             CaseAlt { head: Head::Bool(true), name: "True".into(), vars: Vec::new(), body: e_c },
             CaseAlt { head: Head::Bool(false), name: "False".into(), vars: Vec::new(), body: f_c },
         ];
-        let either = self.join_usage(m.node, e_usage, f_usage);
+        let either = if absurd { e_usage } else { self.join_usage(m.node, e_usage, f_usage) };
         (Rc::new(Core::Case(g_c, Rc::new(alts))), g_usage + either)
     }
 
@@ -811,6 +895,7 @@ impl Checker {
                     }
                     Unified::Absurd | Unified::Stuck(..) => (Rc::new(Core::Error), Usage::unknown()),
                 };
+                let no_yes = std::mem::take(&mut m.absurd);
                 // the clauses that wanted this number here are out
                 let rest = problems.into_iter().filter(|p| !self.wants_literal(ctx, p, k, &lit)).collect();
                 let (no, no_usage) = self.tree(m, ctx, rest, goal);
@@ -818,7 +903,12 @@ impl Checker {
                     CaseAlt { head: Head::Bool(true), name: "True".into(), vars: Vec::new(), body: yes },
                     CaseAlt { head: Head::Bool(false), name: "False".into(), vars: Vec::new(), body: no },
                 ];
-                let both = self.join_usage(m.node, yes_usage, no_usage);
+                let both = match (no_yes, m.absurd) {
+                    (true, _) => no_usage,
+                    (_, true) => yes_usage,
+                    _ => self.join_usage(m.node, yes_usage, no_usage),
+                };
+                m.absurd = no_yes && m.absurd;
                 return (self.case_at(ctx, Rc::new(Core::Case(test, Rc::new(alts))), differs.then_some(whole)), used + both);
             }
             Split::Con => {
@@ -834,14 +924,16 @@ impl Checker {
                             differs |= self.refined(ctx.lvl, &goal, &goal2);
                             let ps = self.resubst_problems(ctx.lvl, &sigma, problems.clone());
                             let (body, u) = self.tree(m, &ctx2, ps, goal2);
-                            join(u);
+                            if !std::mem::take(&mut m.absurd) {
+                                join(u);
+                            }
                             let name = if b { "True" } else { "False" }.to_string();
                             alts.push(CaseAlt { head: Head::Bool(b), name, vars: Vec::new(), body });
                         }
                     }
-                    Value::Opaque(d, _, _) if self.datas.contains_key(d) => {
+                    Value::Opaque(d, _, _) if self.whole_data(*d).is_some() => {
                         let mut cases = Vec::new();
-                        for c in self.datas[d].clone() {
+                        for c in self.whole_data(*d).unwrap_or_default() {
                             let hints = |i: usize| self.field_hint(ctx, &problems, k, c, i);
                             let hints: Vec<Option<String>> = (0..self.ctor_arity(c)).map(hints).collect();
                             cases.push((c, self.instantiate(ctx, k, c, &hints)));
@@ -871,11 +963,12 @@ impl Checker {
                                     differs |= self.refined(inner.lvl, &goal, &goal2);
                                     let ps = self.resubst_problems(inner.lvl, &sigma, problems.clone());
                                     let (body, mut u) = self.tree(m, &ctx2, ps, goal2);
+                                    let absurd = std::mem::take(&mut m.absurd);
                                     if m.failed {
                                         u = Usage::unknown();
                                     }
                                     let whole = (!m.unnamed.contains(&k)).then(|| ctx.binders[k].name.clone());
-                                    for (lvl, key, hint, grade) in delta.iter().rev() {
+                                    for (lvl, key, hint, grade) in delta.iter().rev().filter(|_| !absurd) {
                                         // a field that is a type (an associated type) is
                                         // read off as often as wanted: a type has nothing at
                                         // run time but its descriptor, kept all the same
@@ -885,7 +978,9 @@ impl Checker {
                                         }
                                         self.leave_field(&ctx2, m.node, (*key, hint), grade.clone(), &mut u, whole.clone());
                                     }
-                                    join(u);
+                                    if !absurd {
+                                        join(u);
+                                    }
                                     let vars = delta.iter().map(|(_, _, hint, _)| hint.clone()).collect();
                                     alts.push(CaseAlt { head: Head::Con(c), name: self.ctors[&c].name.clone(), vars, body });
                                 }
@@ -906,6 +1001,8 @@ impl Checker {
                 }
             }
         }
+        // (nothing it could be is left, where there was something)
+        m.absurd = parts.is_empty() && !alts.is_empty();
         let usage = parts.into_iter().reduce(|a, b| self.join_usage(m.node, a, b));
         let case = Rc::new(Core::Case(scrutinee, Rc::new(alts)));
         let (case, usage) = match forced {
@@ -967,7 +1064,7 @@ impl Checker {
     fn fieldless(&self, ty: &VTy) -> bool {
         match &*self.force(ty.clone()) {
             Value::LitTy(_) => true,
-            Value::Opaque(d, _, _) => self.datas.get(d).is_some_and(|cs| cs.iter().all(|c| self.ctors[c].fields == 0)),
+            Value::Opaque(d, _, _) => self.whole_data(*d).is_some_and(|cs| cs.iter().all(|c| self.ctors[c].fields == 0)),
             _ => false,
         }
     }
@@ -989,6 +1086,14 @@ impl Checker {
             Some(g) if g.is_zero() => Usage::var(key),
             _ => Usage::var(key).scale(&grade),
         }
+    }
+
+    /// The constructors of a data type, once all of them are declared. A type
+    /// in its own kind, or in another's declared with it, or in one of its
+    /// constructors', has none that can be matched on: nothing is said yet of
+    /// what values it has, so nor that it has none.
+    fn whole_data(&self, d: usize) -> Option<Vec<usize>> {
+        self.datas.get(&d).filter(|cs| cs.iter().all(|c| self.ctors.contains_key(c))).cloned()
     }
 
     fn ctor_arity(&self, c: usize) -> usize {
@@ -1081,7 +1186,7 @@ impl Checker {
                 continue;
             }
             let Value::Opaque(d, _, _) = &*self.force(ctx.binders[k].ty.clone()) else { continue };
-            let Some(ctors) = self.datas.get(d).cloned() else { continue };
+            let Some(ctors) = self.whole_data(*d) else { continue };
             let empty = ctors.into_iter().all(|c| {
                 let hints = vec![None; self.ctor_arity(c)];
                 matches!(self.instantiate(ctx, k, c, &hints).2, Unified::Absurd)

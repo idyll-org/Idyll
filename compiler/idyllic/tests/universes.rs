@@ -275,3 +275,18 @@ fn an_implicit_argument_in_its_universe_is_fine() {
         &["universe too large: the implicit argument a must be a type in Type 1, but here it would be Type 1, which is in Type 2"],
     );
 }
+
+/// A type a signature leaves open is in the universe everything made of it
+/// is wanted in: `a` in a `Type`, if `Int -> a` is to be in one, and what a
+/// family gives, if it is to give one.
+#[test]
+fn a_type_left_open_is_as_small_as_what_is_made_of_it() {
+    let p = "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\n\ndata P1 : {a : Type 1} -> a -> Type where\n  MkP1 : {a : Type 1} -> {x : a} -> P1 x\n\n\
+             f : P1 x -> P (\\(u : Int) -> x) -> Int\nf p q = 1\n\n";
+    assert_eq!(diags(&run(&format!("{p}f {{Int}} {{3}} P1.MkP1 P.MkP\n"))), Vec::<String>::new());
+    assert_eq!(diags(&run(&format!("{p}f {{Type}} {{Int}} P1.MkP1 P.MkP\n")))[0], "type mismatch: expected Type, but this has type Type 1");
+    let z = "data Z0 : {a : Type} -> {b : a -> Type} -> ((x : a) -> b x) -> Type where\n  Mk0 : {a : Type} -> {b : a -> Type} -> {f : (x : a) -> b x} -> Z0 {(a)} {(b)} f\n\n\
+             data Z1 : {a : Type} -> {b : a -> Type 1} -> ((x : a) -> b x) -> Type where\n  Mk1 : {a : Type} -> {b : a -> Type 1} -> {f : (x : a) -> b x} -> Z1 {(a)} {(b)} f\n\n\
+             f : Z1 g -> Z0 g -> Int\nf p q = 1\n\n";
+    assert_eq!(diags(&run(&format!("{z}f {{Int}} {{\\x -> Type}} {{\\x -> Int}} Z1.Mk1 Z0.Mk0\n")))[0], "type mismatch: expected Type, but this has type Type 1");
+}

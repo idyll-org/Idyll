@@ -336,8 +336,11 @@ const PORTED: &[&str] = &[
     "type mismatch",
     "this is not a function",
     "unsolved metavariable",
+    "the signature leaves something out",
+    "internal error: something was left unknown",
     "the patterns do not cover every case",
     "unreachable",
+    "impossible case",
     "more than one hint gives a *",
     "nothing in scope gives *",
     "cannot tell what to look for",
@@ -442,14 +445,20 @@ fn the_error_places_agree() {
     messages_agree(|l| l);
 }
 
-/// An application takes in a closing parenthesis, and an instance ends with
-/// its last method, not at what comes after the blank lines after it.
+/// An application takes in a closing parenthesis, and an instance, a trait and
+/// a definition that ends in a block end with the last thing in it, not at
+/// what comes after the blank lines after it.
 #[test]
 fn a_node_ends_where_it_is_written() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let positive = "data Bad a = Bad (Bad (Bad a))\n";
     assert!(messages(&prelude, positive).starts_with("18-29 "), "{}", messages(&prelude, positive));
+    for f in ["f n = h n where\n  h : Int -> Int\n  h x = f x", "f n = case n of\n  0 -> 1\n  _ -> f n"] {
+        let sig = "f : Int -> Int\n";
+        let said = messages(&prelude, &format!("{sig}{f}\n\n-- a comment\ng : Int\ng = 1\n"));
+        assert!(said.lines().any(|l| l.starts_with(&format!("{}-{} f may not terminate", sig.len(), sig.len() + f.len()))), "{said}");
+    }
     let trait_ = "trait T (a : Type) where\n  t : a\n";
     let first = "instance T Int where\n  t = 1\n";
     let second = "instance T Int where\n  t = 2\n\n\n";
@@ -457,6 +466,12 @@ fn a_node_ends_where_it_is_written() {
     let end = start + second.trim_end().len();
     let overlapping = format!("{trait_}{first}{second}1\n");
     let said = messages(&prelude, &overlapping);
+    assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
+    // (a method's type and the type of reading it off the record)
+    let of = "data P : {a : Type} -> a -> Type where\n  MkP : P x\n\n";
+    let hidden = "trait U (a : Type) where\n  u : P x -> a";
+    let said = messages(&prelude, &format!("{of}{hidden}\n\n\n1\n"));
+    let (start, end) = (of.len(), of.len() + hidden.len());
     assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
 }
 
@@ -521,11 +536,9 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
     let module = idyllic_scc::scc_module(result.module);
     let deps: Vec<&idyllic_typecheck::packages::CompiledPackage> = if uses_std { vec![&*std] } else { Vec::new() };
     let checked = idyllic_typecheck::check_module(&module, spans.len(), false, &deps);
-    checked
-        .errors
-        .iter()
-        .map(|e| {
-            let d = e.to_diagnostic(&spans);
+    idyllic_typecheck::diagnostics(&checked.errors, &spans)
+        .into_iter()
+        .map(|d| {
             let place = place_of(&d);
             let line = match d.labels.first() {
                 Some(l) => format!("{place}{}: {}", d.message, l.message),
@@ -534,8 +547,14 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
             // (a name's candidates are what its message is for)
             if d.message.starts_with("no `") || d.message.starts_with("ambiguous `") {
                 format!("{line} | {}", d.help.join("\n").replace('\n', " | "))
+            } else if d.message == "the signature leaves something out" {
+                // (and what a signature leaves out, how to say it)
+                format!("{line} | {}", d.help.join(" | "))
             } else {
-                line
+                // (and where a type that is any type came from is what that
+                // is for)
+                let said: Vec<&str> = d.help.iter().map(String::as_str).filter(|h| h.starts_with("nothing in the signature says")).collect();
+                if said.is_empty() { line } else { format!("{line} | {}", said.join(" | ")) }
             }
         })
         .collect::<Vec<_>>()

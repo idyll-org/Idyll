@@ -17,14 +17,16 @@
 --   induction x   the same: a recursive call on a case's field, which the
 --                 checker sees is structural, is its inductive hypothesis
 --   rewrite e     a case on a proof of an equality, whose `Refl` refines
---                 the goal by it (`e` named first if it is no variable)
+--                 the goal by it (`e` named first if it is no variable), or
+--                 the goal with the left side of it made the right
 --   search        what proof search finds first, as `exact`
 --   undo          the step before back
 --
 -- When no goal is left, the source is the program with the goal filled:
 -- `:qed` keeps it.
 
-use Idyll.Session (checkup, problemsOf, GoalFacts, Proof, Checkup)
+use Idyll.Session (checkup, problemsOf, rewritingOf, GoalFacts, Proof, Checkup)
+use Idyll.Spelled (Rewriting, atomic)
 use Idyll.Prove as Prove
 use Idyll.Items as Items
 use Strata.Core (Core)
@@ -71,7 +73,20 @@ fun saidOf (up : Checkup) (name : String) : String = M.unwrapOr ("?" ++ name) (M
         | Just facts ->
             match filler p focus facts name args (S.join " " args) prelude std catalog with
             | Err why -> Err why
-            | Ok text -> placed p up focus text prelude std
+            | Ok text ->
+                (match placed p up focus text prelude std with
+                 | Err why -> Err why
+                 | Ok next ->
+                     if name == "rewrite" and sameGoal (saidOf up focus) next.said then Err "rewriting by ${S.join " " args} leaves the goal as it was"
+                     else Ok next)
+
+-- Whether a goal, as the checker says it, is the one before a step: the same
+-- type, and every variable there was as it was.
+fun sameGoal (before : String) (after : String) : Bool =
+  let lines = \s -> S.split "\n" s in
+  let type_ = \s -> M.unwrapOr s (M.map (\at -> S.drop s at) (S.indexOf " :" s)) in
+  let (b, a) = (lines before, lines after) in
+  type_ (V.getOr "" b 0) == type_ (V.getOr "" a 0) and V.all (\l -> V.elem l a) (V.drop b 1)
 
 -- What `tactic` puts in the place of `?focus`, as source; or why nothing.
 fun filler (p : Proof) (focus : String) (facts : GoalFacts) (tactic : String) (args : [String]) (rest : String) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) (catalog : [(String, Core, String)]) : Result String String ! e =
@@ -100,8 +115,12 @@ fun filler (p : Proof) (focus : String) (facts : GoalFacts) (tactic : String) (a
     filler p focus facts "cases" args rest prelude std catalog
   else if tactic == "rewrite" then
     (if S.isEmpty rest then Err "`rewrite` takes a proof of an equality"
-     else if V.any (\s -> fst s == rest) facts.splits then filler p focus facts "cases" args rest prelude std catalog
-     else rewritten p focus facts rest prelude std)
+     else
+       match V.find (\s -> fst s == rest) facts.splits with
+       | None -> rewritten p focus facts rest prelude std
+       | Just (_, ctors) ->
+           let matched = casesOn p.source focus rest ctors facts in
+           if V.isEmpty (wrongWith p focus matched prelude std) then Ok matched else rewritten p focus facts rest prelude std)
   else if tactic == "search" or tactic == "auto" then
     (match Prove.provedAt p.source focus catalog prelude std 1 with
      | Ok found ->
@@ -115,8 +134,16 @@ fun filler (p : Proof) (focus : String) (facts : GoalFacts) (tactic : String) (a
 -- on it, whose one constructor (`Refl`) refines the goal by what `e`
 -- proves. What that constructor is, the checker says of the named proof,
 -- in one check of the program with the name in place.
+--
+-- That is only of use where matching can make the two sides one: where one
+-- is a variable, or both are constructors'. Those of `plusZero n : Eq (plus
+-- n Z) n` are neither, so then the goal is rewritten as Agda's `rewrite`
+-- does it: what the left side is, `plus n Z`, is made a variable of its
+-- own wherever the goal has it, which the case can make the right side.
 fun rewritten (p : Proof) (focus : String) (facts : GoalFacts) (proof : String) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) : Result String String ! e =
-  let name = fieldName "eq" (V.map fst facts.locals) 0 in
+  -- (neither name made up here is one the program has: it could be what the
+  -- goal, or the proof, means by it)
+  let name = unusedName "eq" p.source (V.map fst facts.locals) 0 in
   let named = fresh p.source focus 1 in
   let head = "(let " ++ name ++ " = (" ++ proof ++ ") in " in
   let probe = filledWith p.source focus (head ++ "?" ++ named ++ ")") in
@@ -128,7 +155,16 @@ fun rewritten (p : Proof) (focus : String) (facts : GoalFacts) (proof : String) 
     | Just f ->
         match V.find (\s -> fst s == name) f.splits with
         | None -> Err "${proof} is no proof of an equality: its type is no data type to match on"
-        | Just (_, ctors) -> Ok (head ++ casesOn probe named name ctors f ++ ")")
+        | Just (_, ctors) ->
+            let matched = head ++ casesOn probe named name ctors f ++ ")" in
+            if V.isEmpty (wrongWith p focus matched prelude std) then Ok matched
+            else
+              let anything = unusedName "x" p.source (V.map fst f.locals) 1 in
+              match rewritingOf probe prelude std named name anything with
+              | None -> Err "`rewrite` cannot take ${proof}: matching cannot tell the sides of what it proves apart or make them one, and the goal cannot be written out with one in the other's place"
+              | Just r ->
+                  if not r.found then Err "the goal has no ${r.side} in it, which is what ${proof} says is something else"
+                  else Ok ("((\\${anything} ${name} -> " ++ casesOn probe named name ctors f ++ ") : ${r.motive}) ${atomic r.side} (${proof})")
 
 -- The names of the explicit arguments a goal's type takes, `x` for one it
 -- does not name.
@@ -172,6 +208,11 @@ fun casesOn (source : String) (focus : String) (x : String) (ctors : [(String, I
 fun fieldName (x : String) (taken : [String]) (j : Int) : String =
   let name = x ++ show j in
   if V.elem name taken then fieldName (x ++ "'") taken j else name
+
+-- A name no variable in scope has, nor anything `source` mentions.
+fun unusedName (x : String) (source : String) (taken : [String]) (j : Int) : String =
+  let name = fieldName x taken j in
+  if S.contains name source then unusedName x source taken (j + 1) else name
 
 -- How far in the line holding `word` starts.
 fun lineIndent (text : String) (word : String) : Int =

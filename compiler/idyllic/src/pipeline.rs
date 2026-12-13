@@ -811,12 +811,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.fixities = own_fixities;
     }
-    diagnostics.extend(
-        checked
-            .errors
-            .iter()
-            .map(|e| e.to_diagnostic(&renamed.spans)),
-    );
+    diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
     let decls = {
         // in the order they were written
         let mut decls: Vec<_> = checked.decl_types.iter().collect();
@@ -918,7 +913,7 @@ fn parted(
         let module = scc::scc_module(renamed.module);
         let all: Vec<&CompiledPackage> = deps.all.iter().copied().chain(imported.iter().copied()).collect();
         let checked = typecheck::check_module(&module, renamed.spans.len(), entry && part.root, &all);
-        said.extend(checked.errors.iter().map(|e| e.to_diagnostic(&renamed.spans)));
+        said.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
         // (checking may have made more: see `Checker::own_copy`)
         let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);
         next = end.div_ceil(PART_CHUNK) * PART_CHUNK;

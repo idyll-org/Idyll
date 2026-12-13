@@ -24,6 +24,7 @@ use Idyll.Scc (sccModule)
 use Idyll.Check (Checked, checkedAgainst, checkedWanting, checkedForEditor)
 use Strata.Eval (quote)
 use Idyll.Elab (goalNamed)
+use Idyll.Spelled (Rewriting, rewritingAt)
 use Strata.Tc (Tc, CtorInfo, ctorInfo)
 use Idyll.Elab (Checker)
 use Std.Collections.HashMap as Hm
@@ -391,6 +392,17 @@ fun packagePrepared (text : String) (pc : PackageContext) (built : () -> [Depend
             (goalNamed c.tc focus)
         in
         Checkup { wrong = V.append renaming (V.filter isError (diagnosticsIn c.tc m.linearBody)), goals, focused })
+
+-- What `rewrite` writes of the goal `?name`, by `eq`, a proof of an
+-- equality in scope there (`Spelled`), `anything` being the name its left
+-- side goes by.
+@pub fun rewritingOf (text : String) (prelude : Result [Diagnostic] SurfaceProgram) (std : () -> Result String (PackageNames, Compiled) ! e) (name : String) (eq : String) (anything : String) : Maybe Rewriting ! e =
+  match prepared text prelude std with
+  | Err _ -> None
+  | Ok (m, deps, _) ->
+      runSt (\() ->
+        let c = checkedAgainst (sccModule m) False deps in
+        rewritingAt c.tc name eq anything)
 
 -- A goal as the checker says it, `?name : T` and its context, with its name.
 fun goalEntry (said : String) : (String, String) =

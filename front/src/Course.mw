@@ -714,8 +714,8 @@ use Idyll.Items (Item, ItemKind)
       exercise =
         Exercise {
           kind = Kind.Define,
-          task = ["Define `sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x`."],
-          start = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym p = ?flip",
+          task = ["Define `sym : Eq x y -> Eq y x`."],
+          start = "sym : Eq x y -> Eq y x\nsym p = ?flip",
           name = "sym",
           want = "{a : Type} -> {x y : a} -> Eq x y -> Eq y x",
           tests = [],
@@ -723,11 +723,10 @@ use Idyll.Items (Item, ItemKind)
           hints =
             [
               "`?flip` can't be `Refl` yet: nothing says `y` and `x` are the same.",
-              "Match the proof: `sym Refl = ..`. What does the goal become then?",
-              "Keep `{a : Type} -> {x y : a} ->` in front. With only `Eq x y -> Eq y x`, `x` and `y` are bound for you, but nothing says what type they have, and the checker answers that it could not infer `a`."
+              "Match the proof: `sym Refl = ..`. What does the goal become then?"
             ],
-          solution = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym Refl = Refl",
-          wrong = "sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x\nsym p = p",
+          solution = "sym : Eq x y -> Eq y x\nsym Refl = Refl",
+          wrong = "sym : Eq x y -> Eq y x\nsym p = p",
           why = ["Matching `Refl` makes `x` and `y` one, and then `Eq y x` is `Eq x x`, which `Refl` is."]
         }
     },
@@ -1008,10 +1007,10 @@ use Idyll.Items (Item, ItemKind)
           "goes below zero can ask for one: `(p : [0] LTE m n)`. An erased argument",
           "never decides which equation runs, but it can be passed on where an",
           "erased one is wanted (`lteDown p : LTE m n`, from `LTE (S m) (S n)`),",
-          "and its type still rules cases out. That takes an `impossible`, where",
-          "`head` could leave its case out: a `Nil` of length `S n` is ruled out as",
-          "soon as it is matched, but `Z` and `S m` are both good `Nat`s. Only `p`",
-          "can't be, and the checker looks at that when it is told to."
+          "and its type still rules cases out: `Z` and `S m` are both good `Nat`s,",
+          "but nothing has type `LTE (S m) Z`, so taking `S m` from `Z` can't",
+          "happen. That case can be left out, as `Nil` was in `head`, or said to",
+          "be `impossible`."
         ],
       example = "",
       exercise =
@@ -1022,7 +1021,7 @@ use Idyll.Items (Item, ItemKind)
               "Define `minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat`, `n` take",
               "away `m`."
             ],
-          start = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = ?done\nminus (S n) (S m) p = ?step\nminus Z (S m) p impossible",
+          start = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = ?done\nminus (S n) (S m) p = ?step",
           name = "minus",
           want = "(n m : Nat) -> (p : [0] LTE m n) -> Nat",
           tests =
@@ -1035,12 +1034,12 @@ use Idyll.Items (Item, ItemKind)
           answer = Answer.Said [] [],
           hints =
             [
-              "Taking away `Z` leaves `n`. (`minus Z (S m) p` can't happen: `LTE (S m) Z` is empty.)",
+              "Taking away `Z` leaves `n`. (`minus Z (S m) p` needs no equation: `LTE (S m) Z` is empty.)",
               "For `S n` and `S m`, take `m` from `n`; `lteDown p` turns `p : LTE (S m) (S n)` into the `LTE m n` that call wants."
             ],
-          solution = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)\nminus Z (S m) p impossible",
+          solution = "minus : (n m : Nat) -> (p : [0] LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)",
           wrong = "minus : (n m : Nat) -> (p : LTE m n) -> Nat\nminus n Z p = n\nminus (S n) (S m) p = minus n m (lteDown p)\nminus Z (S m) p impossible",
-          why = ["`p` is only passed on to another erased argument, so it can stay `[0]`, and the type `LTE (S m) Z` rules the last case out."]
+          why = ["`p` is only passed on to another erased argument, so it can stay `[0]`, and the type `LTE (S m) Z` rules out taking `S m` from `Z`."]
         }
     },
     Lesson {

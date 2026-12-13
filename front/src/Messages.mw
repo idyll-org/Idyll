@@ -13,7 +13,7 @@
 -- by its kind (`said`).
 
 use Strata.Tc (Tc, Report)
-use Idyll.Elab (Checker, solutionOf)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -85,8 +85,11 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
       ([], 0)
       (getRef tc.placed)
   in
-  -- each once: an error found twice at the same node says the same twice
-  V.foldl (\acc d -> if V.elem d acc then acc else V.pushBack acc d) [] said
+  -- each once: an error found twice at the same node says the same twice. And
+  -- a `_` the signature it is in was said to leave out is not one that nothing
+  -- determines as well
+  let leftOut = \acc d -> message d == "unsolved hole" and V.any (\e -> message e == "the signature leaves something out" and whereAt e == whereAt d) acc in
+  V.foldl (\acc d -> if V.elem d acc or leftOut acc d then acc else V.pushBack acc d) [] said
 
 -- An error by its kind alone; a goal, and a hole filled in, are warnings,
 -- since what is around them can still be worked on.
@@ -104,6 +107,14 @@ fun plain (at : Meta) (kind : String) : Diagnostic =
 -- An error reported with its words' makings, said as the Rust checker says
 -- it.
 fun worded (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diagnostic =
+  match r with
+  | Report.Report _ _ words ->
+      -- (a note of its own among its words: what was said of a type the
+      -- signature was generalised over)
+      let notes = V.filter (\w -> S.startsWith anyTypeMark w) words in
+      V.foldl (\d w -> withNote (S.drop w (S.byteLength anyTypeMark)) d) (wordedBy sols linear at r) notes
+
+fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diagnostic =
   match r with
   | Report.Report kind types words ->
       -- (a mismatch's types with what was solved since put in, as the Rust
@@ -236,14 +247,38 @@ fun worded (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Diag
         withNote "a row variable takes effects resumed at most once unless it says otherwise: bind it as {e : Effect []}"
           (withLabel at "${word 0} stands for effects resumed at most once, and ${ty 0} has an operation declared @many" (errorAt at "these effects may be resumed more than once"))
       else if kind == "NotStrictlyPositive" then
-        withNote "a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion"
-          (withLabel at "${word 2} in this field of ${word 1}" (errorAt at "${word 0} is not strictly positive"))
+        (let d =
+           withNote
+             (if word 2 == "gives" then "a handler could resume with the computation it is handling, which would loop without recursion"
+              else if word 2 == "index" then "whoever matches on one finds out what the index is, and could loop without recursion"
+              else "a data type may appear in its own constructors' fields only to the right of every arrow; otherwise it can express a term that loops without recursion")
+             (withLabel at (word 1) (errorAt at "${word 0} is not strictly positive"))
+         in
+         if word 3 == "" then d else withNote (word 3) d)
+      else if kind == "SignatureLeavesOut" then
+        (let of = if V.isEmpty types then "" else ", of type `${ty 0}`" in
+         let what = word 0 in
+         let x = S.drop what (S.byteLength implicitMark) in
+         let said = \l -> withLabel at "nothing in it says ${l}${of}" (errorAt at "the signature leaves something out") in
+         if what == "" then withNote "write what it is in place of `_`" (said "what `_` is")
+         else if S.startsWith implicitMark what and (V.isEmpty types or word 1 != "binds") then
+           withNote "give it here by hand, in braces, with any implicit arguments before it" (said what)
+         else if S.startsWith implicitMark what then
+           withNote ("bind it, `{" ++ x ++ " : " ++ ty 0 ++ "} ->`, and give it here by hand, as `{(" ++ x ++ ")}`, with any implicit arguments before it") (said what)
+         else withNote "write what it is" (said what))
+      else if kind == "Outlived" then
+        withLabel at "${word 0} was neither found nor reported; please report this as a bug in Idyll" (errorAt at "internal error: something was left unknown")
       else if kind == "UnsolvedMeta" then withNote "add a type annotation to pin it down" (withLabel at "could not infer ${word 0}" (errorAt at "unsolved metavariable"))
       else if kind == "MissingCases" then withLabel at "missing: ${S.join ", " words}" (errorAt at "the patterns do not cover every case")
       else if kind == "UnreachableClause" then withLabel at "the cases before this one cover everything it matches" (warningAt at "unreachable")
+      else if kind == "ImpossibleClause" then
+        withNote "say so with `impossible` in place of its right-hand side"
+          (withLabel at "no value matches these patterns, so this case cannot happen" (warningAt at "impossible case"))
       else if kind == "MayNotTerminate" then
         withNote
-          (if word 1 == "counted down" then
+          (if word 1 == "apart" then
+             "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
+           else if word 1 == "down" then
              "an Int counted down ends where a test stops it, as `if n <= 0 then .. else ${word 0} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
            else "say so in its type, as in ${word 0} : .. -> .. ! Div")
           (withLabel at "no argument gets smaller on every round of its recursion, so it has the effect Div" (errorAt at "${word 0} may not terminate"))
@@ -291,9 +326,12 @@ fun times (linear : Bool) (used : Core) : String =
   V.map
     (\ie ->
       match ie with
-      | (i, T.Meta.Solved v _) -> (let answer = solutionOf tc i v in if open answer then None else Just answer)
+      -- (one that came to nothing is as unknown as it was)
+      | (i, T.Meta.Solved v _) -> (let answer = solutionOf tc i v in if open answer or isError answer then None else Just answer)
       | _ -> None)
     (V.zip (V.range 0 (V.len metas)) metas)
+
+fun isError (c : Core) : Bool = match c with | Core.Error -> True | _ -> False
 
 -- `c` with each metavariable `sols` has a solution for replaced by it,
 -- and the solution's own in turn: a mismatch's types as the Rust checker
@@ -323,6 +361,8 @@ def errorWords : [(String, String)] =
     ("NotAFunction", "this is applied, but it is not a function"),
     ("UsageMismatch", "this is used other than as its grade allows"),
     ("UnsolvedMeta", "what this is could not be worked out"),
+    ("SignatureLeavesOut", "the signature does not say what this is"),
+    ("Outlived", "internal error: something was left unknown"),
     ("MissingCases", "these patterns do not cover every case"),
     ("UnreachableClause", "this clause can never be reached"),
     ("AmbiguousName", "this name has more than one meaning here"),

@@ -23,6 +23,11 @@
 -- not metavariables: matching `xs : Vec n a` against `Cons x rest` defines
 -- `n` as `S m`, in the goal and in every other type. Where it finds two
 -- different constructors, the case cannot happen and needs no alternative.
+-- A case no equation is left for is missing, unless one of its variables
+-- has a type none of whose constructors it can be (`emptySplit`, Agda's
+-- absurd pattern found for you). An equation no case reaches is
+-- unreachable if one before it won where it was still in the running, and
+-- impossible if none did: no value matches it at all.
 --
 -- A variable split on is used as a scrutinee is, once; its fields come out
 -- with its grade times theirs (a data type's fields are linear, so with
@@ -53,7 +58,7 @@ use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
-use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade)
+use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, closeFound, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -83,6 +88,8 @@ data Step = Done | Fails | Splits Int How | Failed
 -- What one match finds out along the way.
 record Matcher s = {
   used : StRef s [Bool],
+  -- which clauses were still in the running where another won
+  shadowed : StRef s [Bool],
   missing : StRef s [String],
   -- the slots of what is matched, and their types before any matching
   args : StRef s [Int],
@@ -91,6 +98,10 @@ record Matcher s = {
   unnamed : StRef s [Int],
   -- the signature's names for the implicit binders no pattern takes
   quantified : StRef s [Ident],
+  -- the case just looked at is one the checker disposed of itself, as
+  -- nothing can be it: how it uses its variables is not for the equations to
+  -- answer for
+  absurd : StRef s Bool,
   -- something was wrong, and has been reported: coverage and usage then
   -- say nothing
   failed : StRef s Bool
@@ -175,6 +186,7 @@ fun uniqueIn (hir : HirArena) (x : HirIdent) : Int = V.getOr (0 - 1) (hirIdentUn
   in
   let tyV = eval tc ctx.env ty in
   let (core, usage) = elabMatch tc ctx clauses tyV in
+  let w = closeFound tc effects in
   (core, tyV, usage)
 
 -- `case scrutinee of clauses`. A variable is matched where it is, so the
@@ -211,7 +223,7 @@ fun uniqueIn (hir : HirArena) (x : HirIdent) : Int = V.getOr (0 - 1) (hirIdentUn
       in
       let notBool = boolPattern and not (unify tc ctx.lvl sTy (Value.LitTy Builtin.Bool)) in
       if notBool then
-        let w = T.errorOf tc "Mismatch" [Core.LitTy Builtin.Bool, quote tc ctx.lvl sTy] [] in
+        let w = errorIn tc ctx "Mismatch" [Core.LitTy Builtin.Bool, quote tc ctx.lvl sTy] in
         let w2 = abandon tc goal in
         (Core.Error, Value.Error, U.unknown ())
       else
@@ -262,11 +274,13 @@ fun runMatch (tc : Checker s) (ctx : Ctx) (clauses : [HirClause]) (problems : [P
   let m =
     Matcher {
       used = newRef (V.replicate (V.len clauses) False),
+      shadowed = newRef (V.replicate (V.len clauses) False),
       missing = newRef [],
       args = newRef args,
       argTypes = newRef (V.map (\k -> X.typeAt ctx k) args),
       unnamed = newRef [],
       quantified = newRef (getRef tc.quantified),
+      absurd = newRef False,
       failed = newRef failed
     }
   in
@@ -283,7 +297,10 @@ fun runMatch (tc : Checker s) (ctx : Ctx) (clauses : [HirClause]) (problems : [P
         (\acc i ->
           match V.get clauses i with
           | Just c ->
-              if not (V.getOr True (getRef m.used) i) and not (isImpossible hir (rhsOf hir c)) and plausible tc ctx m c then T.errorAt tc (metaHirClause hir c) "UnreachableClause" [] []
+              if not (V.getOr True (getRef m.used) i) and not (isImpossible hir (rhsOf hir c)) and plausible tc ctx m c then
+                -- covered by the clauses before it, or matching nothing at
+                -- all: a case that cannot happen
+                T.errorAt tc (metaHirClause hir c) (if V.getOr True (getRef m.shadowed) i then "UnreachableClause" else "ImpossibleClause") [] []
               else ()
           | None -> ())
         ()
@@ -296,9 +313,16 @@ fun runMatch (tc : Checker s) (ctx : Ctx) (clauses : [HirClause]) (problems : [P
 fun tree (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
   match V.head problems with
   | None ->
-      let case = describe tc ctx (getRef m.args) in
-      let w = if V.elem case (getRef m.missing) then () else setRef m.missing (V.pushBack (getRef m.missing) case) in
-      nothing ()
+      -- no equation is left for this case, which is fine if it cannot
+      -- happen: an argument of a type none of whose constructors it can be
+      (match emptySplit tc m ctx with
+       | Just found ->
+           let w = setRef m.absurd True in
+           found
+       | None ->
+           let case = describe tc ctx (getRef m.args) in
+           let w = if V.elem case (getRef m.missing) then () else setRef m.missing (V.pushBack (getRef m.missing) case) in
+           nothing ())
   | Just first ->
       (match first with
        | Problem.Problem _ _ pending _ _ _ ->
@@ -403,7 +427,11 @@ fun intro (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
       let codC = freshMeta tc ctxArg "the result type of this function" in
       let effects = freshMeta tc ctxArg "the effects of this function" in
       let pi = Value.Pi "x" Icit.Explicit (gradeValue G.default) (gradeValue G.defaultInType) dom (Closure.Closure ctx.env (Core.Comp codC effects)) in
-      if unify tc ctx.lvl goal pi then intro tc m ctx problems pi else tooManyPatterns tc m ctx problems goal
+      if unify tc ctx.lvl goal pi then
+        (let done = intro tc m ctx problems pi in
+         let w = closeFound tc effects in
+         done)
+      else tooManyPatterns tc m ctx problems goal
   | Value.Error ->
       let w = fail m in
       nothing ()
@@ -469,7 +497,7 @@ fun settleFirst (tc : Checker s) (ctx : Ctx) (p : Problem) : (Step, Problem) ! {
                 let lit = match force tc ty with | Value.LitTy b if L.readsAs written b -> L.readNumber tc written b | _ -> written in
                 let want = Value.LitTy (C.literalBuiltin lit) in
                 if not (unify tc ctx.lvl ty want) then
-                  let w = T.errorOf tc "Mismatch" [quote tc ctx.lvl ty, Core.LitTy (C.literalBuiltin lit)] [] in
+                  let w = errorIn tc ctx "Mismatch" [quote tc ctx.lvl ty, Core.LitTy (C.literalBuiltin lit)] in
                   (Step.Failed, p)
                 else
                   (match lit with
@@ -628,6 +656,7 @@ fun leaf (tc : Checker s) (m : Matcher s) (ctx : Ctx) (p : Problem) (rest : [Pro
   match p with
   | Problem.Problem clause index _ _ bindings dots ->
       let w = setRef m.used (V.set (getRef m.used) index True) in
+      let w1 = setRef m.shadowed (V.foldl (\acc q -> match q with | Problem.Problem _ i _ _ _ _ -> if V.getOr False acc i or not (mayMatch tc ctx q) then acc else V.set acc i True) (getRef m.shadowed) rest) in
       (match (hir, rhsOf hir clause) with
        | HirRhsImpossible ->
            (match emptySplit tc m ctx with
@@ -677,6 +706,57 @@ fun leaf (tc : Checker s) (m : Matcher s) (ctx : Ctx) (p : Problem) (rest : [Pro
            let u2 = V.foldl (\u l -> match l with | (x, _) -> leaveBinder tc inner x zero u False) usage (V.reverse lets) in
            (V.foldl (\acc l -> match l with | (x, c) -> Core.Let (H.textOf x) c acc) body (V.reverse lets), u2))
 
+-- Whether the case was one the checker disposed of itself, asked once.
+fun takeAbsurd (m : Matcher s) : Bool ! { St s | e } =
+  let was = getRef m.absurd in
+  let w = setRef m.absurd False in
+  was
+
+-- Whether some value of this case matches what is left of a problem: as
+-- `simplify` would find, but with nothing reported, the equation being one
+-- that may never be looked at (`may_match`).
+fun mayMatch (tc : Checker s) (ctx : Ctx) (p : Problem) : Bool ! { St s | e } =
+  match p with
+  | Problem.Problem _ _ _ cs _ _ ->
+      (match V.head cs with
+       | None -> True
+       | Just (pat, target) -> mayMatchFirst tc ctx p pat target (V.drop cs 1))
+
+fun mayMatchFirst (tc : Checker s) (ctx : Ctx) (p : Problem) (pat : HirPattern) (target : Target) (rest : [(HirPattern, Target)]) : Bool ! { St s | e } =
+  let hir = hirOf tc in
+  let onward = \cs -> match p with | Problem.Problem clause i pending _ bs ds -> mayMatch tc ctx (Problem.Problem clause i pending cs bs ds) in
+  match (hir, pat) with
+  | HirPatternAs _ q -> mayMatchFirst tc ctx p q target rest
+  | HirPatternLit lit ->
+      (match force tc (targetValue ctx target) with
+       | Value.Lit l -> L.sameNumber lit l and onward rest
+       | _ -> onward rest)
+  | HirPatternCon c args ->
+      let u = O.patternUnique tc pat c in
+      (match T.ctorInfo tc u with
+       | None -> onward rest
+       | Just (CtorInfo.CtorInfo _ dt _ _ _) ->
+           (match force tc (targetValue ctx target) with
+            | Value.Opaque c2 _ sp ->
+                if not (isCtor tc c2) then onward rest
+                else if c2 != u then False
+                else onward (V.append (V.zip args (fieldTargets tc ctx target u sp)) rest)
+            | Value.Rigid k _ [] ->
+                (match force tc (X.typeAt ctx k) with
+                 | Value.Opaque d _ _ ->
+                     if d != dt then onward rest
+                     else
+                       (match instantiate tc ctx k u (V.replicate (ctorArity tc u) None) (fieldGrades tc ctx k) with
+                        | (_, _, Unified.Absurd) -> False
+                        | (_, _, Unified.Stuck _ _) -> onward rest
+                        | (inner, delta, Unified.Refined ctx2 sigma) ->
+                            -- what is left, where the variable is this constructor
+                            let ctx3 = { ctx2 | splits = Hm.insert k (u, V.map (\dl -> match dl with | (l, _, _, _) -> l) delta) ctx2.splits } in
+                            V.all (\q -> mayMatch tc ctx3 q) (resubstProblems tc (lvlOf inner) sigma [p]))
+                 | _ -> onward rest)
+            | _ -> onward rest))
+  | _ -> onward rest
+
 -- `| g = e | ..`: the first guard that holds; if none does, the clauses
 -- after this one.
 fun guards (tc : Checker s) (m : Matcher s) (ctx : Ctx) (gs : [(HirExpr, HirExpr)]) (rest : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
@@ -690,8 +770,9 @@ fun guards (tc : Checker s) (m : Matcher s) (ctx : Ctx) (gs : [(HirExpr, HirExpr
        | Value.Lit (Literal.Bool True) -> (eC, U.add gU eU)
        | _ ->
            let (fC, fU) = guards tc m ctx (V.drop gs 1) rest goal in
+           let absurd = takeAbsurd m in
            let alts = [CaseAlt.CaseAlt (Head.BoolLit True) "True" [] eC, CaseAlt.CaseAlt (Head.BoolLit False) "False" [] fC] in
-           (Core.Case gC alts, U.add gU (joinUsage tc eU fU)))
+           (Core.Case gC alts, U.add gU (if absurd then eU else joinUsage tc eU fU)))
 
 fun joined (tc : Checker s) (acc : Maybe Usage) (u : Usage) : Maybe Usage ! { St s | e } =
   match acc with
@@ -738,11 +819,14 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
             (c, u, other)
         | _ -> (let (c, u) = nothing () in (c, u, False))
       in
+      let noYes = takeAbsurd m in
       -- the clauses that wanted this number here are out
       let rest = V.filter (\p -> not (wantsLiteral tc ctx p k lit)) problems in
       let (no, noU) = tree tc m ctx rest goal in
       let alts = [CaseAlt.CaseAlt (Head.BoolLit True) "True" [] yes, CaseAlt.CaseAlt (Head.BoolLit False) "False" [] no] in
-      (caseAt tc ctx (Core.Case test alts) goal differs, U.add used (joinUsage tc yesU noU))
+      let noNo = getRef m.absurd in
+      let w = setRef m.absurd (noYes and noNo) in
+      (caseAt tc ctx (Core.Case test alts) goal differs, U.add used (if noYes then noU else if noNo then yesU else joinUsage tc yesU noU))
   | How.ByCon ->
       (match force tc (X.typeAt ctx k) with
        | Value.LitTy Builtin.Bool ->
@@ -757,14 +841,15 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
                           let other = df or refined tc ctx.lvl goal goal2 in
                           let (body, u) = tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) goal2 in
                           let name = if b then "True" else "False" in
-                          (V.pushBack alts (CaseAlt.CaseAlt (Head.BoolLit b) name [] body), joined tc usage u, other)
+                          (V.pushBack alts (CaseAlt.CaseAlt (Head.BoolLit b) name [] body), if takeAbsurd m then usage else joined tc usage u, other)
                       | _ -> (alts, usage, df)))
                ([], None, False)
                [True, False]
            in
+           let w = setRef m.absurd (M.isNone usage and not (V.isEmpty alts)) in
            (caseAt tc ctx (Core.Case scrutinee alts) goal differs, U.add used (M.unwrapOr (U.none ()) usage))
        | Value.Opaque d _ _ ->
-           (match Hm.lookup d (getRef tc.datas) with
+           (match wholeData tc d with
             | Just ctors -> splitData tc m ctx problems goal k scrutinee used ctors
             | None -> notData tc m ctx problems (X.typeAt ctx k))
        | Value.Error ->
@@ -824,6 +909,7 @@ fun splitData (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]
                  let goal2 = refineGoal tc (lvlOf inner) sigma goal in
                  let other = df or refined tc (lvlOf inner) goal goal2 in
                  let (body, u0) = tree tc m ctx3 (resubstProblems tc (lvlOf inner) sigma problems) goal2 in
+                 let absurd = takeAbsurd m in
                  let u = if failedNow m then U.unknown () else u0 in
                  -- (a field that is a type, an associated type, is read off as
                  -- often as wanted: a type has nothing at run time but its
@@ -837,16 +923,18 @@ fun splitData (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]
                             | Value.Type _ -> snd (U.take uu (Just key))
                             | _ -> leaveField tc ctx3 key hint grade uu))
                      u
-                     (V.reverse delta)
+                     (if absurd then [] else V.reverse delta)
                  in
                  let vars = V.map (\dl -> match dl with | (_, _, hint, _) -> hint) delta in
                  let name = match ctorOf tc c with | CtorInfo.CtorInfo n _ _ _ _ -> n in
-                 (V.pushBack alts (CaseAlt.CaseAlt (Head.Con c) name vars body), joined tc usage u2, other)))
+                 (V.pushBack alts (CaseAlt.CaseAlt (Head.Con c) name vars body), if absurd then usage else joined tc usage u2, other)))
       ([], None, False)
       cases
   in
   let cased = Core.Case scrutinee alts in
   let total = M.unwrapOr (U.none ()) usage in
+  -- (nothing it could be is left, where there was something)
+  let w = setRef m.absurd (M.isNone usage and not (V.isEmpty alts)) in
   if forced then (caseAt tc ctx (Core.Runtime Note.Forced cased) goal differs, total)
   else (caseAt tc ctx cased goal differs, U.add used total)
 
@@ -875,12 +963,21 @@ fun fieldGrades (tc : Checker s) (ctx : Ctx) (k : Int) =
   let linearSlot = isLinear tc (X.typeAt ctx k) and (match Va.asConstant (toPoly tc whole) with | Just g -> not (G.isZero g) | None -> False) in
   \dom -> if linearSlot and not (isLinear tc dom) then gradeValue (defaultGrade tc) else whole
 
+-- The constructors of a data type, once all of them are declared. A type in
+-- its own kind, or in another's declared with it, or in one of its
+-- constructors', has none that can be matched on: nothing is said yet of what
+-- values it has, so nor that it has none.
+fun wholeData (tc : Checker s) (d : Int) : Maybe [Int] ! { St s | e } =
+  match Hm.lookup d (getRef tc.datas) with
+  | Just cs -> if V.all (\c -> M.isSome (T.ctorInfo tc c)) cs then Just cs else None
+  | None -> None
+
 -- Whether no value of a type has fields.
 fun fieldless (tc : Checker s) (ty : Value) : Bool ! { St s | e } =
   match force tc ty with
   | Value.LitTy _ -> True
   | Value.Opaque d _ _ ->
-      (match Hm.lookup d (getRef tc.datas) with
+      (match wholeData tc d with
        | Just cs -> V.all (\c -> match ctorOf tc c with | CtorInfo.CtorInfo _ _ _ _ f -> f == 0) cs
        | None -> False)
   | _ -> False
@@ -959,7 +1056,7 @@ fun emptySplit (tc : Checker s) (m : Matcher s) (ctx : Ctx) : Maybe (Core, Usage
           else
             (match force tc (X.typeAt ctx k) with
              | Value.Opaque d _ _ ->
-                 (match Hm.lookup d (getRef tc.datas) with
+                 (match wholeData tc d with
                   | Just ctors ->
                       let empty =
                         V.all

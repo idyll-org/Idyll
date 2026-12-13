@@ -44,14 +44,15 @@ use Std.Maybe.Maybe.*
 @pub fun close (ctx : Ctx) (c : Core) : Core = closeAt ctx ctx.lvl ctx.lvl c
 
 -- How a recursive definition unfolds, closed for another package: its case
--- tree normalised where it was defined, under its parameters.
-fun exportUnfold (tc : Checker s) (ctx : Ctx) (u : (Va.Env, Int, Core)) : Unfold ! { St s | e } =
+-- tree, under its parameters, as it was written, `solutions` in the place of
+-- its metavariables. Not what it computes to: it unfolds itself now, and one
+-- that is no `case` at its head, `f x = 1 + (case x of N a b -> f a; ..)`,
+-- would do so for ever.
+fun exportUnfold (ctx : Ctx) (solutions : [Maybe Core]) (u : (Va.Env, Int, Core)) : Unfold =
   match u with
   | (env, arity, body) ->
       let top = Va.envLen env in
-      let env2 = V.foldl (\e i -> Va.push e (Va.vvar (top + i) "x")) env (V.range 0 arity) in
-      let b = quote tc (top + arity) (eval tc env2 body) in
-      Unfold.Unfold arity (closeAt ctx (top + arity) top b)
+      Unfold.Unfold arity (closeAt ctx (top + arity) top (C.zonked body solutions))
 
 -- An unfolding, as an instance's (`Unfold.OnCase`) if `yes`.
 fun onCaseIf (yes : Bool) (u : Unfold) : Unfold =
@@ -77,11 +78,18 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   -- (checking may have made more than it was named with: `Elab.ownCopy`)
   let high = getRef tc.front.nextUnique in
   let own = \u -> u >= low and u < high in
+  let placeholders = getRef tc.placeholders in
+  let metas = getRef tc.metas in
+  let solutions =
+    V.map
+      (\i -> match V.get metas i with | Just (Meta.Solved v _) -> if V.elem i placeholders then None else Just (solutionOf tc i v) | _ -> None)
+      (V.range 0 (V.len metas))
+  in
   let constantOf =
     \u text ->
       M.map
         (\ty ->
-          let unfold = M.map (\t -> onCaseIf (V.elem u (getRef tc.onCase)) (exportUnfold tc ctx t)) (Hm.lookup u (getRef tc.transparent)) in
+          let unfold = M.map (\t -> onCaseIf (V.elem u (getRef tc.onCase)) (exportUnfold ctx solutions t)) (Hm.lookup u (getRef tc.transparent)) in
           Constant.Constant u text (close ctx (quote tc ctx.lvl ty)) None unfold)
         (Hm.lookup u (getRef tc.constants))
   in
@@ -100,13 +108,6 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let fromNatives = V.concatMap (\n -> constantNamed (hirNativeName h n)) (V.filter (\n -> own (uniqueOf h (hirNativeName h n))) (hirModuleNatives h root)) in
   -- the definitions: one with a slot has a value the types may see unless
   -- computing it has effects; a recursive one is a constant already
-  let placeholders = getRef tc.placeholders in
-  let metas = getRef tc.metas in
-  let solutions =
-    V.map
-      (\i -> match V.get metas i with | Just (Meta.Solved v _) -> if V.elem i placeholders then None else Just (solutionOf tc i v) | _ -> None)
-      (V.range 0 (V.len metas))
-  in
   -- (in the order they were checked: `Scc.interleave`)
   let (inOrder, after, checkedGroups) = interleave h (hirModuleDatas h root) (hirModuleGroups h root) in
   let groups = V.zip checkedGroups c.lets in

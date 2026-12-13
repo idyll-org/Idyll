@@ -94,7 +94,7 @@ record Code = {
   let declared = getRef tc.declared in
   let typesOf = \u -> V.concatMap (\d -> match d with | (x, _, ty) -> if x == u then fst (mentioned (C.zonked ty solutions) ([], [])) else []) declared in
   let typed = V.concatMap (\kv -> if fst kv >= first then V.map (\u -> (u, 0)) (typesOf (fst kv)) else []) (Hm.toVec found) in
-  let withTypes = if V.isEmpty (getRef tc.goals) then found else walk code natives typed found in
+  let withTypes = if V.isEmpty (getRef tc.front.goals) then found else walk code natives typed found in
   let names = Hm.toVec found in
   -- (an instance's type is its trait, applied: after what it takes itself)
   let traits = V.append (getRef tc.traits) (V.concatMap (\(p : Compiled) -> p.traits) deps) in

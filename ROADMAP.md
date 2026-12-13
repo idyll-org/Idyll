@@ -1781,3 +1781,38 @@ Not in Meadow, but they will come up along the way:
   used without limit, which an operation resumed at most once forbids.
   Inferring the tightest grade of each binder (*Grades suggested, not
   demanded*, above) would answer it.
+- **Rough edges a course on dependent types found** (2026-12-12), fixed in
+  both compilers, each with a test and a corpus entry:
+  - a case no equation covers was missing even where the type of a later
+    argument has no constructor for it.
+  - an auto-bound variable whose type nothing says left a metavariable
+    unsolved: its type is now bound in front of it, as `{a : Type}` (in the
+    universe the signature wants it in), and so is what is left open inside
+    a larger one, the `n` and the `a` of a `Vec n a`. Only the signature says
+    what it is, never the body, which is told so where it would only do for
+    one type. And nothing in such a signature is found out later: any other
+    type it leaves open is bound too, and a value it hides is an error there,
+    `the signature leaves something out`, since one metavariable for a `G a`
+    at every `a` would prove anything. (A metavariable's solution is checked
+    for its universe and its row's kind, not its type. Checking that as well
+    would be a second line of defence, in `Strata.Unify` and `unify.rs`.)
+  - a later declaration could settle what an earlier one left open, after it
+    had been found strictly positive, or to end. An unknown no longer outlives
+    its declaration, and what judges one does it once it is closed
+    (`closing.rs`, `front/src/Closing.mw`). So a definition with no signature
+    has to be settled by its own body.
+  - equations with no signature that did nothing, `f () = 3`, were refused for
+    "the effects of this function": they have none.
+  - strict positivity did not look at effects, nor at indices, and the
+    termination checker not at a recursion through a local definition. An effect
+    is now judged with the data types, as the tree of its operations
+    (`positivity.rs`).
+  - a function nothing is known of was taken to do nothing where it was called,
+    and a variable for a type could be `Int ! Abort`: either hid what a pure
+    definition does.
+  - a data type could be matched on in its own kind, as one with no values.
+  - Rust's checker overflowed its stack on a recursion under what is given back,
+    `f x = 1 + (case x of N a b -> f a; ..)`.
+  - an equation that matches nothing was "unreachable", covered by the cases
+    before it, though there were none.
+  - `rewrite` took only a proof with a variable on one side (front/ only).
