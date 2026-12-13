@@ -239,8 +239,10 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
         &["a5", "b1"],
     ),
     (
-        "`Just k` at `Maybe (a -> r)`, of a `k` whose type says it uses its `a` once",
-        &["a-resumption-as-a-value"],
+        // given to `Just` at `Maybe (a -> r)`, and to a local recursion in the
+        // clause, which is given what is around it
+        "a resumption is to it an `a -> r`, and its type says that it uses its `a` once",
+        &["a-resumption-as-a-value", "a-clause-with-a-local-function-of-what-it-is-given"],
     ),
 ];
 
