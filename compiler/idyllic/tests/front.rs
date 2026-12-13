@@ -904,6 +904,49 @@ fn front_finds_a_module_by_the_packages_own_name() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// A package with a module of its own name: the name is the module's, or that
+/// of the folder it is in, before it is the package's. (The Rust driver takes
+/// it as the package's only.)
+#[test]
+fn front_finds_a_module_named_as_its_package() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let mul = "mul : Int -> Int -> Int\nmul a b = a * b\n";
+    for (n, (module, text, uses, value)) in [
+        ("Matrix.idl", mul, "use Matrix (mul)\n\n", "mul 3 4"),
+        ("Matrix.idl", mul, "", "Matrix.mul 3 4"),
+        ("Matrix/Ops.idl", mul, "use Matrix.Ops (mul)\n\n", "mul 3 4"),
+        (
+            "Matrix.idl",
+            "record Matrix = { n : Int }\nsz : Matrix -> Int\nsz m = m.n\n",
+            "use Matrix (Matrix, sz)\n\n",
+            "sz (Matrix { n = 12 })",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let root = std::env::temp_dir().join(format!("idyll-front-same-{n}-{}", std::process::id()));
+        for (path, text) in [
+            ("Idyll.toml".to_owned(), "[package]\nname = \"Matrix\"\nversion = \"0.1.0\"\n".to_owned()),
+            (format!("src/{module}"), text.to_owned()),
+            (
+                "src/Main.idl".to_owned(),
+                format!("{uses}main : () -> () ! Eff\nmain () = putStrLn \"${{{value}}}\"\n"),
+            ),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
+            std::fs::write(path, text).expect("a file");
+        }
+        let (said, ok) = front_tool(&exe, &root, &["run"]);
+        assert!(ok && said.contains("12\n"), "{module}, {uses}: {said}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Functions with local recursive functions, in a package and in what it
 /// depends on, with types that compute across the two: what a package keeps
 /// says the local functions' types, which nothing else does.
