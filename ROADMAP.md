@@ -710,15 +710,24 @@ from what `idyll.lock` pinned.
     `any` by an object round it.
   - a local recursive function is lowered by what is known at every use of it
     (one used where `b` is `True` and where it is `False` knows neither).
+  - what is known by a match is known of every type that mentions it, under a
+    function or a projection too (`Of (f t)`, `Of s.flag`).
+  - a package keeps the types of the recursive functions inside its
+    definitions, so a program linked of packages is the program it is as a
+    file.
   Both compilers' Cut is checked: that every value is held as what takes it
-  says it is (`idyllic-cut`'s `check` and `run`, which would have caught each
-  wrong answer found on the way).
+  says it is, and what a function value is given and gives back as one that
+  may be there says (`idyllic-cut`'s `check`, `flow` and `run`, which would
+  have caught each wrong answer found on the way).
   What nothing tells is refused, never guessed, and the message says the type,
   the function, and what to write where there is something. Left, then:
   - a value whose type computes from an erased argument (`eval : {t : Ty} ->
     Expr t -> Val t`) kept, given to a function or an operation, or taken as
     a parameter: only giving back at once what a call gives is fine. Take `t`
-    as `(t : Ty)`. It is the same where the erased argument is a given
+    as `{t : [] Ty}`, which leaves what calls it as it is. A constructor
+    cannot say that of an implicit argument yet (the patterns of both
+    compilers take those to be erased), so one takes it as `(t : Ty)`, after
+    its implicit ones. It is the same where the erased argument is a given
     function's own (`run {Of} make`, with `make : {b : Bool} -> Is b -> Of
     b`), and where an erased proof says what the type is (`cast : (p : [0] So
     b) -> Of b -> Of True`).
@@ -727,6 +736,11 @@ from what `idyll.lock` pinned.
   - a family that computes (`Of` itself) given to a function that takes or
     gives what it makes inside something else, a `List (b x)` or a pair, or
     kept in a constructor's field.
+  - a value whose type has a family given only some of its arguments, made
+    where those aren't known (`g : (a : Bool) -> Sigma Bool (F a)` by `g a =
+    Sigma True (mk a True)`): what `F a` makes is held one way where `a` is
+    `True` and another where it is `False`. Made in an alternative of each, it
+    is lowered.
   - what a constructor's field that is a family that takes types, `f : Type
     -> Type`, makes: the field has no one descriptor to hold.
   - an answer with a value in it whose type is computed from another (`Sigma

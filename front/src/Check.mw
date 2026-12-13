@@ -152,6 +152,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   -- it after it: `Scc.interleave`)
   let (datasInOrder, dataAfter, groups) = interleave h datas (hirModuleGroups h root) in
   let tc = newChecker () in
+  let wU = setRef tc.front.nextUnique (match V.last m.ranges with | Just (_, high, _) -> high | None -> m.first) in
   let wwant = setRef tc.want want in
   let wtyping = setRef tc.front.typing (if typing then m.first else 0 - 1) in
   let wh = setRef tc.front.hir h in

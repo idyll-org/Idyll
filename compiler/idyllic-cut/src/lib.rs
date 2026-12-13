@@ -12,6 +12,7 @@
 //! runs.
 
 pub mod check;
+mod flow;
 pub mod lower;
 pub mod parse;
 pub mod print;

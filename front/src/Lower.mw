@@ -150,7 +150,10 @@ record LEnv s = {
   scope : Scope s,
   fields : [(Int, Int, Maybe String, String)],
   effectVars : [(Int, String, String)],
-  keys : [(TRep, String, String)]
+  keys : [(TRep, String, String)],
+  -- the variables that are erased arguments of a constructor matched on, each
+  -- with its name
+  made : [(Int, String)]
 }
 
 -- What a `def` made of part of another is given of it (`enclosed`): the
@@ -174,11 +177,14 @@ record Enclosed s = {
 -- another is to be given too. `known`: what is known wherever each recursive
 -- definition inside another is used, which alone it may be lowered by: one
 -- used in two alternatives of a `case` is not to take what the first says
--- for true in the other. `again`: whether something was found that lowering
+-- for true in the other. `copies`: the uniques of the copies of those, each by
+-- what it is a copy of, the level there are more variables at, and how many
+-- (`movedBy`). `again`: whether something was found that lowering
 -- this time did not know.
 record Learned s = {
   wants : StRef s (HashMap String [Int]),
   known : StRef s (HashMap Int Known),
+  copies : StRef s (HashMap String Int),
   again : StRef s Bool
 }
 
@@ -193,6 +199,9 @@ fun effectVarsOf (e : LEnv s) : [(Int, String, String)] = e.effectVars
 fun pushSlot (e : LEnv s) (x : Slot) : LEnv s = { e | slots = V.pushBack e.slots x }
 
 fun withScope (e : LEnv s) (c : Scope s) : LEnv s = { e | scope = c }
+
+-- The next variable is an erased argument of the constructor called `ctor`.
+fun pushMade (e : LEnv s) (ctor : String) : LEnv s = { e | made = V.pushBack e.made (lenOf e, ctor) }
 
 fun pushField (e : LEnv s) (f : (Int, Int, Maybe String, String)) : LEnv s = { e | fields = V.pushBack e.fields f }
 
@@ -209,7 +218,7 @@ fun fieldsAt (env : LEnv s) (lvl : Int) : [(Int, Int, Maybe String, String)] =
 fun lenOf (e : LEnv s) : Int = V.len e.slots
 
 -- An environment of `slots` and nothing more.
-fun envOf (slots : [Slot]) (scope : Scope s) : LEnv s = LEnv { slots, scope, fields = [], effectVars = [], keys = [] }
+fun envOf (slots : [Slot]) (scope : Scope s) : LEnv s = LEnv { slots, scope, fields = [], effectVars = [], keys = [], made = [] }
 
 -- The levels a term uses: as values, and at all.
 data Uses = Uses [Int] [Int]
@@ -238,6 +247,8 @@ record L s = {
   -- each recursive definition: its name, level, body, and whether it is
   -- inside another
   recs : HashMap Int (String, Int, ElaboratedTerm, Bool),
+  -- and each copy of one, its name, level and body (`movedBy`)
+  copied : StRef s (HashMap Int (String, Int, Core)),
   recParams : StRef s (HashMap Int [Param]),
   local : StRef s (HashMap Int (Int, Uses)),
   lifted : StRef s (HashMap Int (Sym, [Param], [Int])),
@@ -570,6 +581,22 @@ fun settled (l : L s) (env : LEnv s) (r : TRep) : Maybe Rep ! { St s | e } =
   | TRep.Stuck _ -> M.map (\da -> Rep.Var (snd da)) (keyOf env r)
   | TRep.Computed -> None
 
+-- `env`, in an alternative's `scope`, which knows more of its variables: what
+-- is told of a type is told of it under the name it has there.
+fun knowing (l : L s) (env : LEnv s) (scope : Scope s) : LEnv s ! { St s | e } =
+  let keys =
+    V.foldl
+      (\acc k ->
+        match k with
+        | (r, d, a) ->
+            let here = Ty.again l.tc scope r in
+            let isKey = match here with | TRep.Of _ -> True | TRep.Stuck _ -> True | _ -> False in
+            if isKey and not (V.any (\j -> match j with | (m, _, _) -> m == here) acc) then V.pushBack acc (here, d, a) else acc)
+      env.keys
+      env.keys
+  in
+  { env | scope = scope, keys = keys }
+
 -- The descriptor and representation variables of what a family makes of some
 -- types, `f a`, of a type that computes, `Of b`, or of one a record holds,
 -- where they have been worked out: given with a parameter, or to a `def` made
@@ -819,7 +846,10 @@ fun refuse (l : L s) (env : LEnv s) (ty : String) (r : TRep) : () ! { St s | e }
     | Just lv ->
         let x = Ty.nameOf env.scope lv in
         let is = Ty.valueText l.tc l.linear env.scope (Ty.varType env.scope lv) in
-        ", `" ++ x ++ "` being erased (take it as an argument that is there when the program runs, `(" ++ x ++ " : " ++ is ++ ") ->`)"
+        (match V.find (\m -> fst m == lv) env.made with
+         | Just (_, ctor) ->
+             ", `" ++ x ++ "` being erased by `" ++ ctor ++ "` (give `" ++ ctor ++ "` one that is there when the program runs, `(" ++ x ++ " : " ++ is ++ ") ->` after its implicit ones)"
+         | None -> ", `" ++ x ++ "` being erased (`{" ++ x ++ " : [] " ++ is ++ "} ->` has it there when the program runs, and leaves what calls this as it is; so does `(" ++ x ++ " : " ++ is ++ ") ->`, where it is written out already)")
   in
   notLowered l ("a value of type " ++ ty ++ " is used where what that type computes to, and so how the value is represented, is not known" ++ instead)
 
@@ -963,7 +993,7 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
           Hm.empty
           (elaboratedModuleDefs a root)
       in
-      lowerAgain checked package showIntU ready live recs program (Learned { wants = newRef Hm.empty, known = newRef Hm.empty, again = newRef False }) rounds
+      lowerAgain checked package showIntU ready live recs program (Learned { wants = newRef Hm.empty, known = newRef Hm.empty, copies = newRef Hm.empty, again = newRef False }) rounds
 
 -- How many times a program is lowered to learn what its parts use.
 def rounds : Int = 64
@@ -994,6 +1024,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           linear = checked.linear,
           symbols = checked.symbols,
           recs,
+          copied = newRef Hm.empty,
           recParams = newRef Hm.empty,
           local = newRef Hm.empty,
           lifted = newRef Hm.empty,
@@ -1315,16 +1346,23 @@ fun hintOf (x : String) : String =
   | Just last -> if V.len (S.split "_" x) > 1 then S.slice x 0 (S.byteLength x - S.byteLength last - 1) else x
   | None -> x
 
+-- The recursive definition `u`, or copy of one: its name, its level and its
+-- body, and what to lower that with.
+fun recOf (l : L s) (u : Int) : Maybe (L s, String, Int, Tm) ! { St s | e } =
+  match (Hm.lookup u l.recs, Hm.lookup u (getRef l.copied)) with
+  | (Just (nm, lvl, core, _), _) -> Just (atHome l, nm, lvl, core)
+  | (None, Just (nm, lvl, core)) -> let (l2, t) = about l core in Just (l2, nm, lvl, t)
+  | _ -> None
+
 -- A recursive definition inside another, as a `def` of its own, lifted the
 -- first time it is used: the variables of the enclosing definition it uses
 -- become its first parameters, a value as a value, a type as its
 -- descriptor. Named under the top-level definition it was in. It is lowered
 -- by what is known at every use of it, and no more.
 fun lift (l0 : L s) (u : Int) (env : LEnv s) : Maybe (Sym, [Param], [Int]) ! { St s | e } =
-  let l = atHome l0 in
-  match Hm.lookup u l.recs with
+  match recOf l0 u with
   | None -> None
-  | Just (nm, lvl, core, _) ->
+  | Just (l, nm, lvl, core) ->
       -- what is known at every use: here too
       let here = Ty.knownBefore l.tc env.scope lvl in
       let w =
@@ -1360,7 +1398,7 @@ fun liftedFrom (l : L s) (env : LEnv s) (u : Int) (nm : String) (lvl : Int) (cor
         let scope = Ty.prefixKnowing l.tc env.scope lvl known in
         let (values, all) = match told l scope uses0 lvl with | Uses.Uses vs xs -> (vs, xs) in
         -- where it was defined, with only what it uses of it
-        let at0 = { baseEnv | scope = scope, effectVars = [], keys = [] } in
+        let at0 = { baseEnv | scope = scope, effectVars = [], keys = [], made = V.filter (\m -> fst m < lvl) env.made } in
         let (at, binders, repVars, params, captured) =
           V.foldl (\acc lv -> captures l nm u values all acc lv (V.getOr Slot.SErased env.slots lv)) (at0, [], [], [], []) (V.range top lvl)
         in
@@ -1664,7 +1702,7 @@ fun term (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St s | e 
   else
     let isAny = takesAny l k in
     match needs l env c isAny with
-    | Just r -> opened l env c (Just r) k
+    | Just r -> openedAfter l env c r k
     | None ->
         -- (what only chooses among others hands `k` on to them)
         let k2 = if isAny and makes l c then givenAny l env c k else k in
@@ -1986,6 +2024,128 @@ fun genericSymbol (l : L s) : Sym ! { St s | e } =
   | Just sym -> A.child sym nm
   | None -> A.idyll l.package nm
 
+-- `c`, which needs how a value of `r` is held, given to `k`: after what `c`
+-- computes before anything else, as that may not come back, or print
+-- something, and what tells `r` may stop (`Of (10 / n == 5)`).
+fun openedAfter (l : L s) (env : LEnv s) (c : Tm) (r : TRep) (k : CutCons) : CutStmt ! { St s | e } =
+  match step l env (dataOf l c) True with
+  | Just (first, rest) ->
+      let (l2, t) = about l (Core.Let "given" first rest) in
+      term l2 env t k
+  | None -> opened l env c (Just r) k
+
+-- What `c` computes first, apart from itself, and `c` where that is a
+-- variable, the last bound. (`whole`: `c` is no part of another, and so the
+-- first of a `let` is in its place already.)
+fun step (l : L s) (env : LEnv s) (c : Core) (whole : Bool) : Maybe (Core, Core) ! { St s | e } =
+  let of = \x build -> M.map (\fh -> (fst fh, build (snd fh))) (stepOf l env x) in
+  match c with
+  | Core.Runtime n inner ->
+      let into = \note -> M.map (\fr -> (fst fr, Core.Runtime note (snd fr))) (step l env inner whole) in
+      (match (n, inner) with
+       | (Note.Binds _ _, Core.Lam _ _) -> None
+       | (Note.Binds g ty, _) -> into (Note.Binds g (M.map (\t -> Ty.shifted t 1) ty))
+       | (Note.Has t, _) -> into (Note.Has (Ty.shifted t 1))
+       | _ -> None)
+  | Core.App _ _ ->
+      let (head, args) = appliedTo c [] in
+      let parts = V.append [head] args in
+      let found = V.foldl (\acc i -> match acc with | Just _ -> acc | None -> M.map (\fh -> (i, fh)) (stepOf l env (V.getOr head parts i))) None (V.range 0 (V.len parts)) in
+      M.map
+        (\ifh ->
+          match ifh with
+          | (i, (first, here)) ->
+              let moved = V.map (\jp -> if fst jp == i then here else movedBy l env (snd jp) 1 0) (V.zip (V.range 0 (V.len parts)) parts) in
+              (first, V.foldl (\f x -> Core.App f x) (V.getOr head moved 0) (V.drop moved 1)))
+        found
+  | Core.Let x rhs body ->
+      (match step l env rhs False with
+       | Just (first, rest) -> Just (first, Core.Let x rest (movedBy l env body 1 1))
+       | None -> if whole then None else Just (rhs, body))
+  | Core.Case sc alts ->
+      of sc (\here -> Core.Case here (V.map (\a -> match a with | CaseAlt.CaseAlt h nm vars body -> CaseAlt.CaseAlt h nm vars (movedBy l env body 1 (V.len vars))) alts))
+  | Core.BoxIntro x -> of x (\here -> Core.BoxIntro here)
+  | Core.Unbox x -> of x (\here -> Core.Unbox here)
+  | _ -> None
+
+-- `c`, in `env` but under `own` binders, with `by` variables more before
+-- those. What it has in it that is defined inside another is defined under them
+-- too, if under anything of `c`'s: that is a definition of its own then, since
+-- where the variables one uses are is part of it.
+fun movedBy (l : L s) (env : LEnv s) (c : Core) (by : Int) (own : Int) : Core ! { St s | e } =
+  copiedIn l (Ty.shiftedUnder c by own) (lenOf env) by
+
+-- `c`, with a copy of each recursive definition it mentions that is defined
+-- after the level `at`, where there are `by` variables more.
+fun copiedIn (l : L s) (c : Core) (at : Int) (by : Int) : Core ! { St s | e } =
+  let after = \u ->
+    Hm.member u (getRef l.local)
+      and (match (Hm.lookup u l.recs, Hm.lookup u (getRef l.copied)) with
+           | (Just (_, lvl, _, _), _) -> lvl > at
+           | (None, Just (_, lvl, _)) -> lvl > at
+           | _ -> False)
+  in
+  let mentioned = if by == 0 then [] else V.foldl (\acc u -> if V.elem u acc or not (after u) then acc else V.pushBack acc u) [] (Ty.constantsOf c) in
+  if V.isEmpty mentioned then c
+  else
+    let copies = V.map (\u -> (u, copyOf l u at by)) mentioned in
+    IC.transform c 0 (\v _ ->
+      match v with
+      | Core.Opaque u x -> M.map (\uv -> Core.Opaque (snd uv) x) (V.find (\uv -> fst uv == u) copies)
+      | _ -> None)
+
+-- The copy of the recursive definition `u`.
+fun copyOf (l : L s) (u : Int) (at : Int) (by : Int) : Int ! { St s | e } =
+  let key = "${u}.${at}.${by}" in
+  let ids = getRef l.learned.copies in
+  let copy = M.unwrapOr (copiesFrom + V.len (Hm.toVec ids)) (Hm.lookup key ids) in
+  let w0 = setRef l.learned.copies (Hm.insert key copy ids) in
+  if Hm.member copy (getRef l.copied) then copy
+  else
+    match (recOf l u, Hm.lookup u (getRef l.local)) with
+    | (Just (l2, nm, lvl, body), Just (top, uses)) ->
+        let to = \x -> if x < at then x else x + by in
+        let core = Ty.shiftedUnder (dataOf l2 body) by (lvl - at) in
+        -- (there before what it has in it is looked at, as it may call itself)
+        let w1 = setRef l.copied (Hm.insert copy (nm, lvl + by, core) (getRef l.copied)) in
+        let moved = match uses with | Uses.Uses vs xs -> Uses.Uses (V.map to vs) (V.map to xs) in
+        let wanted = Hm.getOr [] (localOwner copy) (getRef l.learned.wants) in
+        let w2 = setRef l.local (Hm.insert copy (top, usesToo moved wanted) (getRef l.local)) in
+        let w3 = Ty.declareCopy l.tc u copy lvl to in
+        let w4 = setRef l.copied (Hm.insert copy (nm, lvl + by, copiedIn l core at by) (getRef l.copied)) in
+        copy
+    | _ -> u
+
+-- Where the uniques of copies start: above any the program has.
+def copiesFrom : Int = 281474976710656
+
+-- `whole`, a function of what is still to come (`Ty.expanded`), whose arguments
+-- given are each computed after the ones before it, or stay where they are,
+-- after all that is computed and under what is to come: the definitions in
+-- them are under those.
+fun givenMoved (l : L s) (env : LEnv s) (whole : Core) (before : Int) : Core ! { St s | e } =
+  match whole with
+  | Core.Let "given" first rest -> Core.Let "given" (copiedIn l first (lenOf env) before) (givenMoved l env rest (before + 1))
+  | _ -> copiedIn l whole (lenOf env) (before + lambdasOf whole)
+
+fun lambdasOf (c : Core) : Int =
+  match c with
+  | Core.Runtime (Note.Binds _ _) b -> lambdasOf b
+  | Core.Lam _ b -> 1 + lambdasOf b
+  | _ -> 0
+
+-- What `step` gives, of a part of something: itself, where nothing in it is
+-- and it has something to compute.
+fun stepOf (l : L s) (env : LEnv s) (c : Core) : Maybe (Core, Core) ! { St s | e } =
+  if Ty.isThere c or M.isSome (Ty.typeArgs l.tc env.scope c) then None
+  else
+    -- (a constructor's value is made with no more to compute, and is better
+    -- seen)
+    let made = match c with | Core.BoxIntro _ -> True | _ -> (match fst (appliedTo c []) with | Core.Opaque u _ -> M.isSome (ctorInfo l u) | _ -> False) in
+    match step l env c False with
+    | Just found -> Just found
+    | None -> if made then None else Just (c, Core.Var 0 "given")
+
 -- `body`, in `env`, given to `k`, as a `def` of its own: what is under a
 -- constructor that holds a type, `MkSome a x`, or is an operation's clause
 -- that is told one. The `def` has a representation variable for the type,
@@ -2009,7 +2169,7 @@ fun partsOf (x : Enclosed s) : (LEnv s, [Binder], [(String, String)], [CutProd],
 -- here. With `of`, how a value of that is held is worked out here for it.
 fun enclosed (l : L s) (env : LEnv s) (uses0 : Uses) (sym : Sym) (of : Maybe TRep) : Enclosed s ! { St s | e } =
   let values = match told l env.scope uses0 (lenOf env) with | Uses.Uses vs _ -> vs in
-  let start = Enclosed { at = { (envOf [] env.scope) | effectVars = env.effectVars }, params = [], repVars = [], given = [], bound = [], names = [] } in
+  let start = Enclosed { at = { (envOf [] env.scope) | effectVars = env.effectVars, made = env.made }, params = [], repVars = [], given = [], bound = [], names = [] } in
   let keyed =
     V.foldl
       (\(to : Enclosed s) key ->
@@ -2124,7 +2284,20 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
   -- what is given, or comes back, is of a type to be worked out, and so in a
   -- `def` that is given how it is held (a variable held as `any`, given as
   -- that, is only passed on)
-  let on = V.map (\ix -> M.isSome (heldArg l env (Arg.Of (snd ix))) and takesHeld l env head (fst ix)) (V.zip (V.range 0 (V.len args)) args) in
+  -- (and what a clause resumes with as `any` is made that by itself, the
+  -- resuming staying where the clause is)
+  let resumes =
+    match (l.a, head) with
+    | ElaboratedTermVar i _ ->
+        let at = lenOf env - (i + 1) in
+        if at < 0 then False else (match V.get env.slots at with | Just (Slot.SResume r) -> V.elem r (getRef l.boxedResumes) | _ -> False)
+    | _ -> False
+  in
+  let on =
+    V.map
+      (\ix -> if resumes and fst ix == 0 then True else M.isSome (heldArg l env (Arg.Of (snd ix))) and takesHeld l env head (fst ix))
+      (V.zip (V.range 0 (V.len args)) args)
+  in
   let taken = match walk with | Just wk -> V.concatMap (\ro -> if snd ro then [] else [fst ro]) (V.zip wk.args on) | None -> [] in
   let given = V.concatMap (\x -> match x with | (_, from, to) -> V.append (Ty.arrowReps l.tc env.scope from) (Ty.arrowReps l.tc env.scope to)) wraps in
   -- (an array written out is made of what is in it, and of no list)
@@ -2139,7 +2312,7 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
       if stored then [Ty.repOf l.tc env.scope (dataOf l c)] else []
   in
   match firstOpens l env (V.concat [taken, given, items, back]) with
-  | Just r -> opened l env c (Just r) k
+  | Just r -> openedAfter l env c r k
   | None ->
       -- a record whose fields that are types the function is told of, and
       -- which is computed: bound first, for those to be read off it
@@ -2162,7 +2335,7 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
       if opens l env r then Just r else None
   in
   match by with
-  | Just r -> opened l env c (Just r) k
+  | Just r -> openedAfter l env c r k
   | None ->
   -- given only some of its arguments, where what comes after a type still to
   -- come is of it, or what it gives is of one it was told is `any`: a
@@ -2178,10 +2351,10 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
   in
   match (if expands then Ty.expanded l.tc env.scope (dataOf l c) (dataOf l head) (V.map (dataOf l) args) else None) with
   | Just made ->
-      let (l2, t) = about l made in
+      let (l2, t) = about l (givenMoved l env made 0) in
       term l2 env t k
   | None ->
-  let w2 = match walk with | Just wk -> (match wk.spoiled with | Just ty -> notLowered l (IC.shown l.linear (dataOf l head) ++ " is given the type " ++ ty ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told") | None -> ()) | None -> () in
+  let w2 = match walk with | Just wk -> (match wk.spoiled with | Just ty -> notLowered l (if (match constantOf l head with | Just u -> M.isSome (ctorInfo l u) | None -> False) then IC.shown l.linear (dataOf l head) ++ " holds the type " ++ ty ++ ", which computes, and how a value of it is represented is not told" else IC.shown l.linear (dataOf l head) ++ " is given the type " ++ ty ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told") | None -> ()) | None -> () in
   let w3 = if waits then notLowered l "a function that is given a type that computes is given only some of its arguments" else () in
   let k2 =
     match (givesAny l env head args walk, takesAny l k) with
@@ -2514,7 +2687,7 @@ fun takes (l : L s) (env : LEnv s) (head : Tm) : Maybe Int ! { St s | e } =
        | (_, Just (OpInfo.OpInfo _ _ _ erased arity _), _, _) -> Just (erased + arity)
        | (_, _, Just (n, ps), _) -> Just (ps + nativeArity n + proofsOf n)
        | (_, _, _, Just (_, _, core, _)) -> Just (lambdaCount (atHome l) core)
-       | _ -> None)
+       | _ -> M.map (\r -> match r with | (l2, _, _, core) -> lambdaCount l2 core) (recOf l u))
   | _ -> None
 
 fun lambdaCount (l : L s) (c : Tm) : Int ! { St s | e } =
@@ -2904,17 +3077,16 @@ fun arguments (l : L s) (env : LEnv s) (params : [Param]) (args : [Arg]) (wants 
       pairs
   in
   let n = if V.len params < V.len args then V.len params else V.len args in
-  let s =
-    gathered
-      l
-      env
-      (V.map snd values)
-      []
-      (\ps ->
-        let all = V.concat [before, V.zip (V.map fst values) ps, after] in
-        rest (V.concatMap (\i -> V.map snd (V.filter (\ip -> fst ip == i) all)) (V.range 0 n)))
-  in
-  binding l bound s
+  -- (the descriptors last: what a type is told by may stop, and the arguments
+  -- may do something first)
+  gathered
+    l
+    env
+    (V.map snd values)
+    []
+    (\ps ->
+      let all = V.concat [before, V.zip (V.map fst values) ps, after] in
+      binding l bound (rest (V.concatMap (\i -> V.map snd (V.filter (\ip -> fst ip == i) all)) (V.range 0 n))))
 
 -- A top-level function called: with all its arguments, a call; with more,
 -- a call whose result is applied to the rest; with fewer, an object
@@ -3352,7 +3524,7 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
     let arm2 =
       \b ->
         match V.find (\alt -> elaboratedAltHead a alt == Head.BoolLit b) alts with
-        | Just alt -> term l (withScope env (Ty.boolScope env.scope (dataOf l scrutinee) b)) (elaboratedAltBody a alt) k
+        | Just alt -> term l (knowing l env (Ty.boolScope env.scope (dataOf l scrutinee) b)) (elaboratedAltBody a alt) k
         | None -> sError l "no alternative for this"
     in
     let f = arm2 False in
@@ -3371,7 +3543,7 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
         alts
     in
     match firstOpens l env (V.concatMap (\sc -> match sc with | (_, _, rs) -> rs) scopes) with
-    | Just r -> opened l env whole (Just r) k
+    | Just r -> openedAfter l env whole r k
     | None ->
     let arms =
       V.concatMap
@@ -3407,7 +3579,9 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                   (\acc ix ->
                     match (acc, ix) with
                     | ((e, fs, os), (i, x)) ->
-                        if i < nparams or V.getOr False erased (i - nparams) then (pushSlot e Slot.SErased, fs, os)
+                        if i < nparams or V.getOr False erased (i - nparams) then
+                          let name = match altOf a alt with | CaseAlt.CaseAlt _ nm _ _ -> nm in
+                          (pushSlot (pushMade e name) Slot.SErased, fs, os)
                         else
                           -- (one that is a family that takes types holds nothing)
                           if V.elem i wide then (pushSlot e (Slot.STypeVar None x), V.pushBack fs (Binder.Binder (name l x) Rep.Desc), os)
@@ -3426,7 +3600,7 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                               let bx = name l "b" in
                               (pushSlot e slot, V.pushBack fs (Binder.Binder bx Rep.Any), V.pushBack os (bx, b))
                             else (pushSlot e slot, V.pushBack fs b, os))
-                  (withScope env innerScope, [], [])
+                  (knowing l env innerScope, [], [])
                   (V.zip (V.range 0 (V.len vars)) vars)
               in
               let body0 = if apart then opened l inner abody None k else term l inner abody k in
@@ -3475,7 +3649,10 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
              let inner3 = pushSlot (withScope inner2 scope3) (Slot.SResume r) in
              let w3 = if result then setRef l.boxedResumes (V.pushBack (getRef l.boxedResumes) r) else () in
              let kc = name l "k" in
-             let s0 = if V.isEmpty told then term l inner3 cbody (kVar l kc) else opened l inner3 cbody None (kVar l kc) in
+             -- (what needs how a value of a type it is told is held is made a
+             -- `def` of its own, and no more: the runtimes know a clause that
+             -- only resumes by its resuming here, and keep nothing for it)
+             let s0 = term l inner3 cbody (kVar l kc) in
              let s = V.foldr (\bh acc -> takenOut l inner3 (fst bh) (snd bh) acc) s0 unboxed in
              [clause l (symbolOr l op opName) params r kc s]))
       clauses

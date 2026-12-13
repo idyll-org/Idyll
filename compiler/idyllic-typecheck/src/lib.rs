@@ -1181,6 +1181,9 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: Vec<RecDef>,
+    /// the next of the module's uniques, for what checking makes more of (see
+    /// `own_copy`)
+    next_unique: usize,
     /// every declared constructor, by the unique of its name
     ctors: HashMap<usize, CtorInfo>,
     /// every declared data type, by the unique of its name: its
@@ -1366,6 +1369,14 @@ pub struct RecDef {
     /// inside the top-level one with two parameters before it is at the
     /// level of the top-level definition two after.
     pub local: bool,
+    /// Where the variables of the top-level definition it is inside of
+    /// start: what is before them are top-level definitions.
+    pub from: Lvl,
+    /// The type of one that is local, where its package was compiled: it may
+    /// mention the variables it is defined under, as `core` does, so it is
+    /// none of the package's constants, and whoever links the package is
+    /// told of it here.
+    pub ty: Option<Rc<Core>>,
 }
 
 /// A term's type, and the type it was to have, that could not be unified
@@ -1487,6 +1498,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new(),
+        next_unique: m.uniques.1,
         ctors: HashMap::new(),
         datas: HashMap::new(),
         positive_params: HashMap::new(),

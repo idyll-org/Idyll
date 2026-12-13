@@ -172,6 +172,9 @@ struct Env {
     /// `typer::Rep::Stuck`), with its descriptor's variable and its
     /// representation variable
     keys: Vec<Key>,
+    /// the variables that are erased arguments of a constructor matched on,
+    /// each with its name
+    made: Vec<(usize, String)>,
 }
 
 type Key = (typer::Rep, String, String);
@@ -196,6 +199,9 @@ struct Learned {
     /// used, which alone it may be lowered by: one used in two alternatives
     /// of a `case` is not to take what the first says for true in the other
     known: HashMap<usize, typer::Known>,
+    /// the uniques of the copies of those, each by what it is a copy of, the
+    /// level there are more variables at, and how many (see [`Lower::moved`])
+    copies: HashMap<(usize, usize, usize), usize>,
     /// whether something was found that lowering this time did not know
     again: bool,
 }
@@ -348,6 +354,10 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
     Err(vec!["what the program's local functions use could not be worked out: this is not lowered yet".into()])
 }
 
+/// Where the uniques of copies start (see [`Lower::moved`]): above any the
+/// program has.
+const COPIES: usize = 1 << 48;
+
 /// How many times a program is lowered to learn what its parts use.
 const ROUNDS: usize = 64;
 
@@ -408,7 +418,7 @@ fn lower_once(
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
     // the context every program starts in: the builtins, then the primitives
-    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new() };
+    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
     env.slots.extend(Prim::ALL.iter().map(|p| Slot::Prim(*p)));
     // the top-level definitions, and the scope at each level they reach,
@@ -734,6 +744,19 @@ impl Lower<'_> {
         })
     }
 
+    /// `env`, in an alternative's `scope`, which knows more of its variables:
+    /// what is told of a type is told of it under the name it has there.
+    fn knowing(&self, env: &Env, scope: Scope) -> Env {
+        let mut keys = env.keys.clone();
+        for (r, d, a) in &env.keys {
+            let here = self.typer.again(&scope, *r);
+            if matches!(here, typer::Rep::Of(_) | typer::Rep::Stuck(_)) && !keys.iter().any(|k| k.0 == here) {
+                keys.push((here, d.clone(), a.clone()));
+            }
+        }
+        Env { scope, keys, ..env.clone() }
+    }
+
     /// The descriptor and representation variables of what a family makes of
     /// some types, `f a`, of a type that computes, `Of b`, or of one a record
     /// holds, where they have been worked out: given with a parameter, or to
@@ -943,7 +966,12 @@ impl Lower<'_> {
         let instead = erased.map_or(String::new(), |l| {
             let (x, is) = (self.typer.name_of(&env.scope, l), self.typer.var_type(&env.scope, l));
             let is = self.typer.value_text(&env.scope, &is);
-            format!(", `{x}` being erased (take it as an argument that is there when the program runs, `({x} : {is}) ->`)")
+            match env.made.iter().find(|m| m.0 == l) {
+                Some((_, made)) => {
+                    format!(", `{x}` being erased by `{made}` (give `{made}` one that is there when the program runs, `({x} : {is}) ->` after its implicit ones)")
+                }
+                None => format!(", `{x}` being erased (`{{{x} : [] {is}}} ->` has it there when the program runs, and leaves what calls this as it is; so does `({x} : {is}) ->`, where it is written out already)"),
+            }
         });
         self.not_lowered(&format!("a value of type {ty} is used where what that type computes to, and so how the value is represented, is not known{instead}"));
     }
@@ -1077,7 +1105,7 @@ impl Lower<'_> {
         let scope = env.scope.prefix_knowing(d.lvl, &known, self.typer);
         let uses = self.told(&scope, uses, d.lvl);
         // where it was defined, with only what it uses of it
-        let mut at = Env { slots: base.slots.clone(), scope, fields: base.fields.clone(), effect_vars: Vec::new(), keys: Vec::new() };
+        let mut at = Env { slots: base.slots.clone(), scope, fields: base.fields.clone(), effect_vars: Vec::new(), keys: Vec::new(), made: env.made.iter().filter(|m| m.0 < d.lvl).cloned().collect() };
         let (mut binders, mut rep_vars, mut params, mut captured) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for lvl in top..d.lvl {
             let used = match &env.slots[lvl] {
@@ -1381,7 +1409,7 @@ impl Lower<'_> {
         }
         let any = self.takes_any(&k);
         if let Some(r) = self.needs(env, c, any) {
-            return self.opened(env, c, Some(r), k);
+            return self.opened_after(env, c, r, k);
         }
         // (what only chooses among others hands `k` on to them)
         let inner = match &**c {
@@ -1715,6 +1743,156 @@ impl Lower<'_> {
         uses
     }
 
+    /// `c`, which needs how a value of `r` is held, given to `k`: after what
+    /// `c` computes before anything else, as that may not come back, or print
+    /// something, and what tells `r` may stop (`Of (10 / n == 5)`).
+    fn opened_after(&mut self, env: &Env, c: &Rc<Core>, r: typer::Rep, k: Consumer) -> Statement {
+        match self.step(env, c, true) {
+            Some((first, rest)) => self.term(env, &Rc::new(Core::Let("given".into(), first, rest)), k),
+            None => self.opened(env, c, Some(r), k),
+        }
+    }
+
+    /// What `c` computes first, apart from itself, and `c` where that is a
+    /// variable, the last bound. (`whole`: `c` is no part of another, and so
+    /// the first of a `let` is in its place already.)
+    fn step(&mut self, env: &Env, c: &Rc<Core>, whole: bool) -> Option<(Rc<Core>, Rc<Core>)> {
+        match &**c {
+            Core::Runtime(Note::Erased | Note::Goal(_) | Note::Forced, _) => None,
+            Core::Runtime(note, inner) if lambda(c).is_none() => {
+                let note = match note {
+                    Note::Binds { grade, ty } => Note::Binds { grade: *grade, ty: ty.as_ref().map(|t| shifted(t, 1)) },
+                    Note::Has(t) => Note::Has(shifted(t, 1)),
+                    other => other.clone(),
+                };
+                let (first, rest) = self.step(env, inner, whole)?;
+                Some((first, Rc::new(Core::Runtime(note, rest))))
+            }
+            Core::App(..) => {
+                let (head, args) = applied_to(c);
+                let mut parts: Vec<Rc<Core>> = std::iter::once(head).chain(args).collect();
+                for i in 0..parts.len() {
+                    if let Some((first, here)) = self.step_of(env, &parts[i]) {
+                        parts.iter_mut().for_each(|p| *p = self.moved(env, p, 1, 0));
+                        parts[i] = here;
+                        let rest = parts.into_iter().reduce(|f, a| Rc::new(Core::App(f, a))).expect("a head");
+                        return Some((first, rest));
+                    }
+                }
+                None
+            }
+            Core::Let(x, rhs, body) => match self.step(env, rhs, false) {
+                Some((first, rest)) => Some((first, Rc::new(Core::Let(x.clone(), rest, self.moved(env, body, 1, 1))))),
+                None if whole => None,
+                None => Some((rhs.clone(), body.clone())),
+            },
+            Core::Case(scrutinee, alts) => {
+                let (first, here) = self.step_of(env, scrutinee)?;
+                let alts = alts.iter().map(|a| idyllic_typecheck::core::CaseAlt { body: self.moved(env, &a.body, 1, a.vars.len()), ..a.clone() });
+                let alts = alts.collect();
+                Some((first, Rc::new(Core::Case(here, Rc::new(alts)))))
+            }
+            Core::BoxIntro(e) => self.step_of(env, e).map(|(first, here)| (first, Rc::new(Core::BoxIntro(here)))),
+            Core::Unbox(e) => self.step_of(env, e).map(|(first, here)| (first, Rc::new(Core::Unbox(here)))),
+            _ => None,
+        }
+    }
+
+    /// `c`, in `env` but under `own` binders, with `by` variables more before
+    /// those. What it has in it that is defined inside another is defined
+    /// under them too, if under anything of `c`'s: that is a definition of its
+    /// own then, since where the variables one uses are is part of it.
+    fn moved(&mut self, env: &Env, c: &Rc<Core>, by: usize, own: usize) -> Rc<Core> {
+        self.copied(&shifted_under(c, by, own), env.slots.len(), by)
+    }
+
+    /// `c`, with a copy of each recursive definition it mentions that is
+    /// defined after the level `at`, where there are `by` variables more.
+    fn copied(&mut self, c: &Rc<Core>, at: usize, by: usize) -> Rc<Core> {
+        let mentioned = std::cell::RefCell::new(BTreeSet::new());
+        c.transform(0, &|c, _| {
+            if let Core::Opaque(u, _) = &**c {
+                if self.local.contains_key(u) && self.recs.get(u).is_some_and(|d| d.lvl > at) {
+                    mentioned.borrow_mut().insert(*u);
+                }
+            }
+            None
+        });
+        let mentioned = mentioned.into_inner();
+        if mentioned.is_empty() || by == 0 {
+            return c.clone();
+        }
+        let copies: HashMap<usize, usize> = mentioned.into_iter().map(|u| (u, self.copy(u, at, by))).collect();
+        c.transform(0, &|c, _| match &**c {
+            Core::Opaque(u, x) => copies.get(u).map(|v| Rc::new(Core::Opaque(*v, x.clone()))),
+            _ => None,
+        })
+    }
+
+    /// The copy of the recursive definition `u`.
+    fn copy(&mut self, u: usize, at: usize, by: usize) -> usize {
+        let next = COPIES + self.learned.copies.len();
+        let copy = *self.learned.copies.entry((u, at, by)).or_insert(next);
+        if self.recs.contains_key(&copy) {
+            return copy;
+        }
+        let d = self.recs[&u].clone();
+        let to = |l: usize| if l < at { l } else { l + by };
+        let core = shifted_under(&d.core, by, d.lvl - at);
+        // (there before what it has in it is looked at, as it may call itself)
+        self.recs.insert(copy, RecDef { unique: copy, lvl: d.lvl + by, core: core.clone(), ..d.clone() });
+        let (top, mut uses) = self.local[&u].clone();
+        uses.values = uses.values.into_iter().map(to).collect();
+        uses.all = uses.all.into_iter().map(to).collect();
+        for wanted in self.learned.wants.get(&Owner::Local(copy)).into_iter().flatten() {
+            uses.values.insert(*wanted);
+            uses.all.insert(*wanted);
+        }
+        self.local.insert(copy, (top, uses));
+        self.typer.declare_copy(u, copy, d.lvl, to);
+        let core = self.copied(&core, at, by);
+        self.recs.get_mut(&copy).expect("just made").core = core;
+        copy
+    }
+
+    /// `whole`, a function of what is still to come (`Typer::expanded`), whose
+    /// arguments given are each computed after the ones before it, or stay
+    /// where they are, after all that is computed and under what is to come:
+    /// the definitions in them are under those.
+    fn given_moved(&mut self, env: &Env, whole: &Rc<Core>, before: usize) -> Rc<Core> {
+        match &**whole {
+            Core::Let(x, first, rest) if x == "given" => {
+                let first = self.copied(first, env.slots.len(), before);
+                Rc::new(Core::Let(x.clone(), first, self.given_moved(env, rest, before + 1)))
+            }
+            _ => {
+                let (mut under, mut at) = (before, whole.clone());
+                while let Some(body) = lambda(&at).map(|(.., body)| body.clone()) {
+                    under += 1;
+                    at = body;
+                }
+                self.copied(whole, env.slots.len(), under)
+            }
+        }
+    }
+
+    /// What [`Self::step`] gives, of a part of something: itself, where
+    /// nothing in it is and it has something to compute.
+    fn step_of(&mut self, env: &Env, c: &Rc<Core>) -> Option<(Rc<Core>, Rc<Core>)> {
+        if !self.computed(env, c) {
+            return None;
+        }
+        // (a constructor's value is made with no more to compute, and is
+        // better seen)
+        let made = |c: &Rc<Core>| matches!(&*applied_to(c).0, Core::Opaque(u, _) if self.ctors.contains_key(u)) || matches!(**c, Core::BoxIntro(_));
+        let made = made(c);
+        match self.step(env, c, false) {
+            None if made => None,
+            None => Some((c.clone(), Rc::new(Core::Var(0, "given".into())))),
+            found => found,
+        }
+    }
+
     /// `body`, in `env`, given to `k`, as a `def` of its own: what is under
     /// a constructor that holds a type, `MkSome a x`, or is an operation's
     /// clause that is told one. The `def` has a representation variable for
@@ -1740,7 +1918,7 @@ impl Lower<'_> {
     /// out here for it.
     fn enclosed(&mut self, env: &Env, uses: Uses, symbol: &Symbol, of: Option<typer::Rep>) -> Enclosed {
         let uses = self.told(&env.scope, uses, env.slots.len());
-        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new() };
+        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone() };
         let mut to = Enclosed { env: at, params: Vec::new(), rep_vars: Vec::new(), given: Vec::new(), bound: Vec::new(), rep_names: HashMap::new() };
         for (r, d, a) in &env.keys {
             let (dv, av) = self.carried(&mut to, d, a);
@@ -1852,7 +2030,11 @@ impl Lower<'_> {
         // what is given, or comes back, is of a type to be worked out, and so
         // in a `def` that is given how it is held
         // (a variable held as `any`, given as that, is only passed on)
-        let on: Vec<bool> = args.iter().enumerate().map(|(i, a)| self.held(env, a).is_some() && self.takes_held(env, &head, i)).collect();
+        // (and what a clause resumes with as `any` is made that by itself, the
+        // resuming staying where the clause is)
+        let resumes = matches!(&*head, Core::Var(i, _) if matches!(env.slots.get(env.slots.len().saturating_sub(i + 1)), Some(Slot::Resume(r)) if self.boxed_resumes.contains(r)));
+        let on: Vec<bool> =
+            args.iter().enumerate().map(|(i, a)| resumes && i == 0 || self.held(env, a).is_some() && self.takes_held(env, &head, i)).collect();
         let mut reps: Vec<typer::Rep> = walk.iter().flat_map(|w| w.args.iter().zip(&on)).filter(|(_, on)| !**on).map(|(r, _)| *r).collect();
         for (_, from, to) in walk.iter().flat_map(|w| &w.wraps) {
             reps.extend(self.typer.arrow_reps(&env.scope, from));
@@ -1871,7 +2053,7 @@ impl Lower<'_> {
             reps.push(self.typer.rep_of(&env.scope, c));
         }
         if let Some(r) = reps.into_iter().find(|r| self.opens(env, *r)) {
-            return self.opened(env, c, Some(r), k);
+            return self.opened_after(env, c, r, k);
         }
         // a record whose fields that are types the function is told of, and
         // which is computed: bound first, for those to be read off it
@@ -1904,7 +2086,7 @@ impl Lower<'_> {
         if self.gives_any(env, &head, &args, walk.as_ref()) != self.takes_any(&k) {
             let r = self.typer.rep_of(&env.scope, c);
             if self.opens(env, r) {
-                return self.opened(env, c, Some(r), k);
+                return self.opened_after(env, c, r, k);
             }
         }
         // given only some of its arguments, where what comes after a type
@@ -1916,12 +2098,16 @@ impl Lower<'_> {
             let gives = matches!(&*head, Core::Opaque(u, _) if self.ops.contains_key(u) || self.natives.contains_key(u)) && result.is_unknown();
             if unknown || gives || walk.as_ref().is_some_and(|w| w.waits) {
                 if let Some(whole) = self.typer.expanded(&env.scope, c, &head, &args) {
+                    let whole = self.given_moved(env, &whole, 0);
                     return self.term(env, &whole, k);
                 }
             }
         }
         if let Some(ty) = walk.as_ref().and_then(|w| w.spoiled.as_ref()) {
-            self.not_lowered(&format!("{head} is given the type {ty}, which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told"));
+            self.not_lowered(&match matches!(&*head, Core::Opaque(u, _) if self.ctors.contains_key(u)) {
+                true => format!("{head} holds the type {ty}, which computes, and how a value of it is represented is not told"),
+                false => format!("{head} is given the type {ty}, which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told"),
+            });
         }
         if walk.as_ref().is_some_and(|w| w.waits) {
             self.not_lowered("a function that is given a type that computes is given only some of its arguments");
@@ -2696,7 +2882,9 @@ impl Lower<'_> {
         let cores: Vec<(Rc<Core>, bool)> = values.iter().map(|(_, a)| a.clone()).collect();
         let positions: Vec<usize> = values.iter().map(|(i, _)| *i).collect();
         let n = params.len().min(args.len());
-        let s = self.gathered(env, &cores, Vec::new(), &mut |this, ps| {
+        // (the descriptors last: what a type is told by may stop, and the
+        // arguments may do something first)
+        self.gathered(env, &cores, Vec::new(), &mut |this, ps| {
             let mut by_position: HashMap<usize, Producer> = positions.iter().copied().zip(ps).collect();
             let mut ordered = Vec::new();
             for i in 0..n {
@@ -2704,9 +2892,9 @@ impl Lower<'_> {
                 ordered.extend(by_position.remove(&i));
                 ordered.extend(after.get(&i).cloned().unwrap_or_default());
             }
-            rest(this, ordered)
-        });
-        binding(bound, s)
+            let s = rest(this, ordered);
+            binding(bound.clone(), s)
+        })
     }
 
     /// A top-level function called: with all its arguments, a call; with
@@ -3161,7 +3349,7 @@ impl Lower<'_> {
         if alts.iter().all(|a| matches!(a.head, Head::Bool(_))) {
             let arm = |this: &mut Self, b: bool| match alts.iter().find(|a| a.head == Head::Bool(b)) {
                 Some(a) => {
-                    let inner = Env { scope: this.typer.bool_scope(&env.scope, scrutinee, b), ..env.clone() };
+                    let inner = this.knowing(env, this.typer.bool_scope(&env.scope, scrutinee, b));
                     this.term(&inner, &a.body, k.clone())
                 }
                 None => Statement::Error("no alternative for this".into()),
@@ -3187,7 +3375,7 @@ impl Lower<'_> {
             let types: Vec<_> = (env.scope.len()..scope.len()).map(|l| self.typer.var_type(&scope, l)).collect();
             let reps: Vec<typer::Rep> = types.iter().map(|t| self.typer.rep(&scope, t)).collect();
             if let Some(r) = reps.iter().find(|r| self.opens(env, **r)) {
-                return self.opened(env, whole, Some(*r), k);
+                return self.opened_after(env, whole, *r, k);
             }
             scopes.push((scope, types, reps));
         }
@@ -3198,7 +3386,7 @@ impl Lower<'_> {
                 self.datas.insert(i.data);
             }
             let params = info.as_ref().map_or(0, |i| i.params);
-            let mut inner = Env { slots: env.slots.clone(), scope: inner_scope, fields: env.fields.clone(), effect_vars: env.effect_vars.clone(), keys: env.keys.clone() };
+            let mut inner = self.knowing(env, inner_scope);
             let mut fields = Vec::new();
             let held = self.typer.type_fields(u);
             let wide = self.typer.wide_fields(u);
@@ -3223,6 +3411,7 @@ impl Lower<'_> {
             let erased = self.typer.erased_fields(u);
             for (i, x) in alt.vars.iter().enumerate() {
                 if i < params || erased.get(i - params) == Some(&true) {
+                    inner.made.push((inner.slots.len(), alt.name.clone()));
                     inner.slots.push(Slot::Erased);
                     continue;
                 }
@@ -3342,10 +3531,10 @@ impl Lower<'_> {
                 self.boxed_resumes.insert(r.clone());
             }
             let kc = self.name("k");
-            let mut s = match told.is_empty() {
-                true => self.term(&inner, &body, Consumer::Var(kc.clone())),
-                false => self.opened(&inner, &body, None, Consumer::Var(kc.clone())),
-            };
+            // (what needs how a value of a type it is told is held is made a
+            // `def` of its own, and no more: the runtimes know a clause that
+            // only resumes by its resuming here, and keep nothing for it)
+            let mut s = self.term(&inner, &body, Consumer::Var(kc.clone()));
             for (b, held) in unboxed.into_iter().rev() {
                 s = self.taken_out(&inner, b, held, s);
             }
@@ -3508,7 +3697,12 @@ fn prim_args(op: &str, args: Vec<Producer>) -> Vec<Producer> {
 
 /// `c`, made where `by` binders fewer are, put under them.
 fn shifted(c: &Rc<Core>, by: usize) -> Rc<Core> {
-    c.transform(0, &|c, d| match &**c {
+    shifted_under(c, by, 0)
+}
+
+/// The same, of what is under `own` binders of its own.
+fn shifted_under(c: &Rc<Core>, by: usize, own: usize) -> Rc<Core> {
+    c.transform(own, &|c, d| match &**c {
         Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + by, x.clone()))),
         _ => None,
     })

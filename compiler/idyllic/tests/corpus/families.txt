@@ -5222,3 +5222,766 @@ open (Bx h) b = h b (pick b)
 idd : {a : Type} -> a -> a
 idd x = x
 (us (\b x -> get b x), us get, via True inc, via False inc, via True (\b x -> inc b (inc b x)), open (Bx get) True, open (Bx (\b x -> get b x)) False, us (idd get), via False (idd (\b x -> x)))
+%%%
+-- matched-under-a-function
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+fr : Maybe Bool -> Bool
+fr Nothing = False
+fr (Just b) = b
+itr : {a : Type} -> Int -> (f : [] (a -> a)) -> a -> a
+itr n f x = if n <= 0 then x else itr (n - 1) f (f x)
+idf : {a : Type} -> a -> a
+idf x = x
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+f : (m : [] Maybe Bool) -> Of (fr m)
+f m = case m of { Nothing -> "z"; Just b -> idf (pick (fr m)) }
+(f (Just True), f (Just False), f Nothing)
+%%%
+-- matched-under-a-function-in-a-list
+data U = I | S | A U U
+use U.*
+El : U -> Type
+El I = Int
+El S = String
+El (A u v) = (El u, El v)
+def : (u : U) -> (n : [] Int) -> El u
+def I n = n
+def S n = "a"
+def (A u v) n = (def u n, def v (n + 1))
+dm : U -> U
+dm (A u v) = u
+dm u = u
+dq : U -> U
+dq u = case u of { A p q -> q; _ -> u }
+dr : U -> U
+dr I = I
+dr S = S
+dr (A u v) = u
+fn : Int -> Int
+fn n = n + 1
+hash : (u : U) -> El u -> Int
+hash I n = n
+hash S s = if s == "a" then 4 else 5
+hash (A u v) p = case p of (x, y) -> hash u x * 5 + hash v y
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+fr : Maybe Bool -> Bool
+fr Nothing = False
+fr (Just b) = b
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+f : (m : [] Maybe Bool) -> List (Of (fr m))
+f m = case m of { Nothing -> Nil; Just b -> pick (fr m) :: Nil }
+(f Nothing, f (Just True), f (Just False))
+%%%
+-- matched-index-under-a-function
+data U = I | S | A U U
+use U.*
+El : U -> Type
+El I = Int
+El S = String
+El (A u v) = (El u, El v)
+def : (u : U) -> (n : [] Int) -> El u
+def I n = n
+def S n = "a"
+def (A u v) n = (def u n, def v (n + 1))
+dm : U -> U
+dm (A u v) = u
+dm u = u
+dq : U -> U
+dq u = case u of { A p q -> q; _ -> u }
+dr : U -> U
+dr I = I
+dr S = S
+dr (A u v) = u
+fn : Int -> Int
+fn n = n + 1
+hash : (u : U) -> El u -> Int
+hash I n = n
+hash S s = if s == "a" then 4 else 5
+hash (A u v) p = case p of (x, y) -> hash u x * 5 + hash v y
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+f : (u : [] U) -> Int
+f u = case u of { I -> 7; S -> 8; A v w -> let g = \(z : [] El (dm u)) -> 3 in g (def (dm u) 0) }
+(f I, f S, f (A S I))
+%%%
+-- matched-record-projection
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+record Fld = { k : Bool, v : Of k, n : Int }
+f : (r : [] Fld) -> Int
+f r = case r of Fld k v n -> len (r.v :: v :: Nil)
+(f (Fld True 3 1), f (Fld False "a" 1))
+%%%
+-- matched-sigma-projection
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a
+first (Sigma x y) = x
+second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)
+second (Sigma x y) = y
+f : (s : [] Sigma Bool Of) -> Int
+f s = case s of Sigma x y -> len (second s :: Nil) + get x y + get (first s) (second s)
+(f (Sigma True 3), f (Sigma False "a"))
+%%%
+-- matched-state-flag
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+data St = On Bool | Off
+use St.*
+flag : St -> Bool
+flag (On b) = b
+flag Off = False
+upd : St -> St
+upd (On b) = Off
+upd Off = On True
+T : St -> Type
+T s = Of (flag s)
+ini : (s : St) -> T s
+ini s = pick (flag s)
+f : (s : [] St) -> (Int, List (T s))
+f s = case s of
+  On b -> (1, ini s :: Nil)
+  Off -> (2, ini s :: ini s :: Nil)
+(f (On True), f (On False), f Off)
+%%%
+-- matched-list-element
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+-- clause pattern + helper on whole
+nth : List Bool -> Int -> Bool
+nth Nil n = True
+nth (x :: xs) n = if n <= 0 then x else nth xs (n - 1)
+f : (bs : [] List Bool) -> Int
+f bs = case bs of { Nil -> 0; b :: r -> len (pick (nth bs 0) :: Nil) + len (pick b :: Nil) }
+(f Nil, f (True :: Nil))
+%%%
+-- matched-under-a-function-let
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+fr : Maybe Bool -> Bool
+fr Nothing = False
+fr (Just b) = b
+itr : {a : Type} -> Int -> (f : [] (a -> a)) -> a -> a
+itr n f x = if n <= 0 then x else itr (n - 1) f (f x)
+idf : {a : Type} -> a -> a
+idf x = x
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+f : (m : [] Maybe Bool) -> Of (fr m)
+f m = case m of { Nothing -> "z"; Just b -> (let y = pick (fr m) in let z = pick b in idf (idf y)) }
+(f (Just True), f (Just False), f Nothing)
+%%%
+-- effect-of-a-family-given-a-function
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (f b -> Int) -> Int
+p : Unit -> Int ! E Of
+p u = wi True (\(x : Int) -> x + 1)
+r : Unit -> Int
+r u = handle p () with
+  return r -> r
+  wi c g k -> k (g (pick c))
+r ()
+%%%
+-- effect-of-a-family-given-a-function-at-both
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (f b -> Int) -> Int
+p : (b : [] Bool) -> Int ! E Of
+p b = wi b (get b)
+r : (b : [] Bool) -> Int
+r b = handle p b with
+  return r -> r
+  wi c g k -> k (g (pick c))
+(r True, r False)
+%%%
+-- effect-of-a-family-that-gives
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+effect E (f : Bool -> Type) where
+  wi : (Bool -> f True) -> Int
+p : Unit -> Int ! E Of
+p u = wi (\b -> 4)
+r : Unit -> Int
+r u = handle p () with
+  return r -> r
+  wi g k -> k (g False + 1)
+r ()
+%%%
+-- effect-of-a-family-that-gives-at-both
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (Int -> f b) -> Int
+p : (b : [] Bool) -> Int ! E Of
+p b = wi b (\n -> bump b (pick b))
+r : (b : [] Bool) -> Int
+r b = handle p b with
+  return r -> r
+  wi c g k -> k (get c (g 1))
+(r True, r False)
+%%%
+-- effect-of-a-constant-family
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+data Is : Bool -> Type where
+  Y : Is True
+  N : Is False
+use Is.*
+
+-- constant family
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (f b -> Int) -> Int
+p : (b : [] Bool) -> Int ! E (\b -> Int)
+p b = wi b (\x -> x + 1)
+r : Unit -> Int
+r u = handle p True with
+  return r -> r
+  wi c q k -> k (q 4)
+r ()
+%%%
+-- effects-before-a-type
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+map' : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map' f Nil = Nil
+map' f (x :: xs) = f x :: map' f xs
+effect X where
+  stop : () -> Int
+two : {a : Type} -> Int -> a -> Int
+two n x = n
+snd' : {a : Type} -> (Int, a) -> Int
+snd' p = case p of (n, x) -> n
+say : String -> Int ! Console
+say s = let u = putStr (s ++ "\n") in 3
+
+-- dropped resumption before an argument whose type divides
+g : (n : [] Int) -> Int
+g n = handle two (stop ()) (pick (10 / n == 5)) with
+  return r -> r
+  stop u k -> 99
+(g 2, g 0)
+%%%
+-- effects-before-a-type-in-a-pair
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+map' : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map' f Nil = Nil
+map' f (x :: xs) = f x :: map' f xs
+effect X where
+  stop : () -> Int
+two : {a : Type} -> Int -> a -> Int
+two n x = n
+snd' : {a : Type} -> (Int, a) -> Int
+snd' p = case p of (n, x) -> n
+say : String -> Int ! Console
+say s = let u = putStr (s ++ "\n") in 3
+
+g : (n : [] Int) -> Int
+g n = handle snd' (stop (), pick (10 / n == 5)) with
+  return r -> r
+  stop u k -> 99
+(g 2, g 0)
+%%%
+-- proof-of-what-is-matched
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+map' : {a b : Type} -> (f : [] (a -> b)) -> List a -> List b
+map' f Nil = Nil
+map' f (x :: xs) = f x :: map' f xs
+
+-- with the In proof
+data Env : List Bool -> Type where
+  EN : Env Nil
+  EC : {t : Bool} -> {ts : List Bool} -> Of t -> Env ts -> Env (t :: ts)
+use Env.*
+data In : Bool -> List Bool -> Type where
+  Ih : {t : Bool} -> {ts : List Bool} -> In t (t :: ts)
+  It : {t u : Bool} -> {ts : List Bool} -> In t ts -> In t (u :: ts)
+use In.*
+look : (t : Bool) -> {ts : List Bool} -> In t ts -> Env ts -> Of t
+look t Ih (EC v e) = v
+look t (It i) (EC v e) = look t i e
+(look True Ih (EC {True} 3 EN), look False Ih (EC {False} "a" EN))
+%%%
+-- local-in-a-catch-all
+data K = A | B | C Int | D Int Int
+use K.*
+V : K -> Type
+V A = Int
+V B = String
+V (C n) = Float
+V (D m n) = Int
+df : (k : K) -> V k
+df A = 1
+df B = "b"
+df (C n) = 2.5
+df (D m n) = n
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+f : (b : [] K) -> Int
+f b = case b of { A -> 3; _ -> let { go : Int -> Int; go w = if w <= 0 then 7 else go (w - 1) } in go 2 }
+(f A, f B, f (C 1), f (D 1 2))
+%%%
+-- where-in-a-catch-all
+data K = A | B | C Int | D Int Int
+use K.*
+V : K -> Type
+V A = Int
+V B = String
+V (C n) = Float
+V (D m n) = Int
+df : (k : K) -> V k
+df A = 1
+df B = "b"
+df (C n) = 2.5
+df (D m n) = n
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+
+f : K -> Int
+f A = 3
+f b = go 2
+  where go : Int -> Int
+        go w = if w <= 0 then len (df b :: Nil) else go (w - 1)
+(f A, f B, f (C 1), f (D 1 2))
+%%%
+-- effect-of-a-named-family
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+G : Bool -> Type
+G b = Int
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (f b -> Int) -> Int
+p : (b : [] Bool) -> Int ! E G
+p b = wi b (\x -> x + 1)
+r : (b : [] Bool) -> Int
+r b = handle p b with
+  return r -> r
+  wi c g k -> k (g 4)
+(r True, r False)
+%%%
+-- effect-of-a-type-that-computes
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+effect T (s : Type) where
+  pu : s -> Int
+  gi : () -> s
+  fu : (s -> Int) -> Int
+  ba : (Int -> s) -> Int
+p : (b : [] Bool) -> Int ! T (Of b)
+p b = pu (gi ()) + fu (get b) + ba (\n -> pick b)
+r : (b : [] Bool) -> Int
+r b = handle p b with
+  return r -> r
+  pu x k -> k (get b x)
+  gi u k -> k (pick b)
+  fu g k -> k (g (pick b))
+  ba g k -> k (get b (g 3))
+(r True, r False)
+%%%
+-- effect-and-operation-families
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+effect W (f : Bool -> Type) where
+  w5 : {a : Type} -> (b : Bool) -> (f b -> a) -> a
+  w6 : {g : Bool -> Type} -> (b : Bool) -> f b -> (f b -> g b) -> g b
+p : (b : [] Bool) -> Int ! W Of
+p b = w5 b (get b) + get b (w6 {Of} {Of} b (pick b) (\x -> x))
+r : (b : [] Bool) -> Int
+r b = handle p b with
+  return r -> r
+  w5 c g k -> k (g (pick c))
+  w6 c x g k -> k (g x)
+(r True, r False)
+%%%
+-- erased-said-to-be-there
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Is : Bool -> Type where
+  Y : Is True
+  N : Is False
+use Is.*
+make : {b : Bool} -> Is b -> Of b
+make Y = 140698833649664
+make N = "no"
+l : {b : [] Bool} -> Is b -> (f : Of b -> Int) -> Int
+l i f = f (make i)
+(l Y (\n -> n + 1), l N (\n -> 7))
+%%%
+-- a-generic-operation-in-a-loop
+effect E where
+  rd : {a : Type} -> a -> a
+p : Int -> Int -> Int ! E
+p n acc = if n <= 0 then acc else p (n - 1) (rd n)
+r : Int -> Int
+r b = handle p 2000 0 with
+  return r -> r
+  rd c k -> k c
+r 1
+%%%
+-- local-recursion-in-packages
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+rep : (b : [] Bool) -> (n : Int) -> List (Of b)
+rep b n = go n
+  where go : Int -> List (Of b)
+        go i = if i <= 0 then Nil else pick b :: go (i - 1)
+join : List String -> String
+join Nil = ""
+join (x :: xs) = x ++ join xs
+xs : (n : Int) -> String
+xs n = go n ""
+  where go : Int -> String -> String
+        go i a = if i <= 0 then a else go (i - 1) (a ++ "x")
+f : (b : [] Bool) -> Int
+f b =
+  let go : Int -> Int
+      go i = if i <= 0 then 7 else go (i - 1)
+  in go 3
+(len (rep True 3), join (rep False 2), xs 4, f True + 3)
+%%%
+-- refused: family-of-some-of-its-arguments
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+F : Bool -> Bool -> Type
+F True b = Int
+F False b = Of b
+mk : (a : Bool) -> (b : Bool) -> F a b
+mk True b = 140698833649664
+mk False b = pick b
+g : (a : Bool) -> Sigma Bool (F a)
+g a = Sigma True (mk a True)
+
+(case g False of Sigma b x -> get b x, case g True of Sigma b x -> x)
+%%%
+-- family-of-some-known-in-each
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = if s == "no" then 7 else 8
+data Sigma : (a : Type) -> (a -> Type) -> Type where
+  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b
+use Sigma.*
+F : Bool -> Bool -> Type
+F True b = Int
+F False b = Of b
+mk : (a : Bool) -> (b : Bool) -> F a b
+mk True b = 140698833649664
+mk False b = pick b
+g : (a : Bool) -> Sigma Bool (F a)
+g True = Sigma True (mk True True)
+g False = Sigma True (mk False True)
+h : (a : Bool) -> Sigma Bool (F a) -> Int
+h True (Sigma b x) = x + 2
+h False (Sigma b x) = get b x
+
+-- what the family does with the field is the same for every one of them
+k : (a : Bool) -> (b : Bool) -> Sigma Bool (\x -> F a b)
+k a b = Sigma True (mk a b)
+last : (a : Bool) -> (b : Bool) -> Sigma Bool (\x -> F a b) -> F a b
+last a b (Sigma x y) = y
+
+(case g False of Sigma b x -> get b x, case g True of Sigma b x -> x, h True (g True), h False (g False), h False (Sigma False "no"), last True False (k True False), last False False (k False False), last False True (k False True) + 1)
+%%%
+-- local-under-a-value-worked-out-first
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+effect Stop where
+  stop : Unit -> Int
+two : {a : Type} -> Int -> a -> Int -> Int
+two n x m = n + m
+
+f : (b : [] Bool) -> Int -> Int ! Stop
+f b n =
+  let y = pick b
+  in two (stop ()) (pick b) (let z = pick b
+                                 go : Int -> Of b
+                                 go i = if i <= 0 then z else if i == 1 then y else go (i - 1)
+                                 w = go 2
+                                 ho : Int -> Int
+                                 ho i = if i <= 0 then (case w :: z :: Nil of (q :: qs) -> 1; Nil -> 0) else ho (i - 1) + n
+                             in ho 3)
+part : (b : [] Bool) -> Int -> (Of b -> Int)
+part b n = two3 (n + 1) (let z = pick b
+                             go : Int -> Of b
+                             go i = if i <= 0 then z else go (i - 1)
+                             ho : Int -> Int
+                             ho i = if i <= 0 then (case go 2 :: z :: Nil of (q :: qs) -> 5; Nil -> 0) else ho (i - 1) + n
+                         in ho 3)
+  where two3 : {a : Type} -> Int -> Int -> a -> Int
+        two3 a b c = a * 100 + b
+h : (b : [] Bool) -> Int
+h b = handle f b 10 with
+  return r -> r
+  stop u k -> k 1000
+(h True, h False, part True 2 7, part False 3 "s")
+%%%
+-- local-that-uses-one-worked-out-after
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 140698833649664
+pick False = "no"
+record Tr (t : Type) = { one : t, opp : t -> t }
+tr : (k : Bool) -> Tr (Of k)
+tr True = Tr (pick True) (\x -> x + 1)
+tr False = Tr (pick False) (\x -> x ++ "!")
+rn : {t : Type} -> Tr t -> t -> t
+rn (Tr o p) x = p x
+keep : {a b : Type} -> a -> b -> a
+keep x y = x
+
+f : (k : [] Bool) -> Int -> Maybe (Of k)
+f k n =
+  let start : Int -> List Int -> Of k
+      start w z = if w <= 0 then pick k else start (w - 1) (n :: z)
+      y = start 2 (keep (n :: Nil) (rn (tr k) (pick k)))
+      go : Int -> List Int -> Maybe (Of k)
+      go w z = if w <= 0 then Just (rn (tr k) y) else go (w - 1) (keep z (pick k))
+  in go 2 Nil
+
+(f True 3, f False 4)

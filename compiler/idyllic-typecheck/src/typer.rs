@@ -323,14 +323,34 @@ impl Typer {
     /// How a value of type `ty` (in `s`) is represented.
     pub fn rep(&self, s: &Scope, ty: &Rc<Value>) -> Rep {
         match self.rep_as(s, ty) {
-            Rep::Computed => {
-                let known = match s.matched.is_empty() {
-                    true => Rep::Computed,
-                    false => self.rep_as(s, &self.matched_in(s, ty)),
-                };
-                if known == Rep::Computed && self.stuck(ty) { self.stuck_at(ty) } else { known }
+            // (as what is matched on says it is: what is told of one type is
+            // not told of it under another name, `Of (fr m)` where `m` is
+            // `Just b` and so an `Of b`)
+            Rep::Computed if !s.matched.is_empty() => {
+                let ty = self.matched_in(s, ty);
+                match self.rep_as(s, &ty) {
+                    Rep::Computed if self.stuck(&ty) => self.stuck_at(&ty),
+                    known => known,
+                }
             }
+            Rep::Computed if self.stuck(ty) => self.stuck_at(ty),
             rep => rep,
+        }
+    }
+
+    /// What was represented as `r` before more was matched on, as `s` says it
+    /// is: the same, under the name it has here.
+    pub fn again(&self, s: &Scope, r: Rep) -> Rep {
+        match r {
+            Rep::Stuck(at) => {
+                let ty = self.chk.eval(&s.ctx.env, &self.stuck_type(at, s.ctx.lvl));
+                self.rep(s, &ty)
+            }
+            Rep::Of(at) => {
+                let (l, types) = self.applied(at);
+                self.applied_to(l, types.into_iter().map(|t| self.again(s, t)).collect())
+            }
+            r => r,
         }
     }
 
@@ -429,6 +449,9 @@ impl Typer {
         if out == lvl {
             return Some(ty);
         }
+        // (what it knows of its own variables, first)
+        let own: Vec<_> = inner.matched.iter().filter(|(l, _)| *l >= out).cloned().collect();
+        let ty = if own.is_empty() { ty } else { self.matched_in(&Scope { ctx: inner.ctx.clone(), matched: own }, &ty) };
         let (moved, lost) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
         let is = |k: Lvl| inner.matched.iter().find(|(l, v)| *l < out && matches!(&*self.chk.force(v.clone()), Value::Rigid(r, _, sp) if *r == k && sp.is_empty()));
         let c = self.chk.quote(lvl, ty.clone()).transform(0, &|c, d| match &**c {
@@ -451,14 +474,10 @@ impl Typer {
         }
     }
 
-    /// The type of a scrutinee, which is data: as what is matched on says,
-    /// if it does not say so itself.
+    /// The type of a scrutinee, as what is matched on says: which data it is,
+    /// and at what (an `Env ts`, where `ts` is known to be `t :: us`).
     fn data_in(&self, s: &Scope, ty: Rc<Value>) -> Rc<Value> {
-        match &*self.chk.force(ty.clone()) {
-            Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => ty,
-            _ if s.matched.is_empty() => ty,
-            _ => self.matched_in(s, &ty),
-        }
+        if s.matched.is_empty() { ty } else { self.matched_in(s, &ty) }
     }
 
     /// The same, by what `ty` says alone.
@@ -592,6 +611,11 @@ impl Typer {
         if types.is_empty() {
             return Rep::Var(l);
         }
+        self.applied_to(l, types)
+    }
+
+    /// The [`Rep::Of`] of the family at `l`, at `types`.
+    fn applied_to(&self, l: Lvl, types: Vec<Rep>) -> Rep {
         let mut applied = self.applied.borrow_mut();
         let known = (l, types);
         let at = applied.iter().position(|k| *k == known).unwrap_or_else(|| {
@@ -810,17 +834,23 @@ impl Typer {
         self.chk.row_kind(&v)
     }
 
-    /// Move the type of the recursive definition `u`, defined where `at`
-    /// variables were in scope, to where linking put them: the variable at
-    /// each level `l` is now at `moved(l)`.  (A recursive definition inside
-    /// another has a type that may mention the variables of the one it is
-    /// in, and linking puts the packages before it in front of them.)
-    pub fn relocate(&mut self, u: usize, at: Lvl, moved: impl Fn(Lvl) -> Lvl) {
-        let Some(ty) = self.chk.constants.get(&u).cloned() else { return };
-        let c = self.chk.quote(at, ty);
+    /// Declare the recursive definition `u`, inside another, of type `ty`,
+    /// said where `at` variables were in scope, as linking has put it: the
+    /// variable at each level `l` is now at `moved(l)`. (Its type may mention
+    /// the variables of the one it is in, and linking puts the packages
+    /// before it in front of them.)
+    pub fn declare_local(&mut self, u: usize, at: Lvl, ty: &Rc<Core>, moved: impl Fn(Lvl) -> Lvl) {
         let env = (0..at).fold(super::value::Env::empty(), |env, l| env.push(vvar(moved(l), "x")));
-        let ty = self.chk.eval(&env, &c);
+        let ty = self.chk.eval(&env, ty);
         self.chk.constants.insert(u, ty);
+    }
+
+    /// Declare `copy`, the recursive definition `u` inside another again, with
+    /// the variables it is defined under, `at` of them, at `moved` of each.
+    pub fn declare_copy(&mut self, u: usize, copy: usize, at: Lvl, moved: impl Fn(Lvl) -> Lvl) {
+        let Some(ty) = self.chk.constants.get(&u).cloned() else { return };
+        let ty = self.chk.quote(at, ty);
+        self.declare_local(copy, at, &ty, moved);
     }
 
     /// The name and kind of the effect variable at `lvl` in `s`, as
@@ -942,6 +972,13 @@ impl Typer {
         let mut t = self.ty(s, head)?;
         let constructor = matches!(&**head, Core::Opaque(u, _) if self.chk.ctors.contains_key(u));
         let operation = matches!(&**head, Core::Opaque(u, _) if self.chk.ops.contains_key(u));
+        // what its effect is of, the clause that handles it knows as it is
+        // here, and takes what is of it so: only what is the operation's own
+        // is it told of
+        let theirs = match &**head {
+            Core::Opaque(u, _) => self.effect_params(*u),
+            _ => 0,
+        };
         let mut out = Walk { args: Vec::new(), result: Rep::Computed, waits: false, spoiled: None, wraps: Vec::new() };
         // (the same, of the types given as they are)
         let mut plain = t.clone();
@@ -955,6 +992,11 @@ impl Typer {
             let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
             let mut v = self.chk.eval(&s.ctx.env, a);
             let n = self.former(dom);
+            if constructor && n.is_some() {
+                // (a family is what it is here, as it is where the value is
+                // matched on: see `alt_reps`)
+                v = self.data_in(s, v);
+            }
             out.args.push(if n.is_some() { Rep::Desc } else { self.rep(s, dom) });
             if n.is_none() && !zero && wrapped.get(i) != Some(&true) {
                 match &here {
@@ -967,7 +1009,7 @@ impl Typer {
             }
             let given = if n.is_some() { self.rep_of_kind(s, v.clone(), dom.clone()).0 } else { Rep::Desc };
             // (one that can be told when the program runs is: see `Stuck`)
-            if given.is_unknown() && !self.can_tell(given, told) {
+            if i >= theirs && given.is_unknown() && !self.can_tell(given, told) {
                 // (what a constructor holds of a type is as it is, and so
                 // is never made `any`; of a family, as it is told)
                 let same = self.steady(s, &v);
@@ -977,6 +1019,11 @@ impl Typer {
                     v = Rc::new(Value::Opaque(ANY, "any".into(), Vec::new()));
                     // (its descriptor: see `Lower::arguments`)
                     *out.args.last_mut().expect("just made") = Rep::Any;
+                } else if out.spoiled.is_none() && self.told_by(given).iter().any(|l| *l >= s.ctx.lvl) && self.keeps(s, cod) {
+                    // (`F a`, where `F True b` is an `Int` and `F False b` an
+                    // `Of b`: what is of it is kept as it is for the one and
+                    // as `any` for the other, and it is not known which)
+                    out.spoiled = Some(self.value_text(s, &v));
                 }
             }
             t = self.chk.apply(cod, v);
@@ -996,6 +1043,22 @@ impl Typer {
             }
         }
         Some(out)
+    }
+
+    /// Whether a constructor, what is left of whose type is `rest` of a
+    /// family, has a field there when the program runs that is of it.
+    fn keeps(&self, s: &Scope, rest: &super::value::Closure) -> bool {
+        let mut at = self.chk.apply(rest, Rc::new(Value::Opaque(ANY, "any".into(), Vec::new())));
+        let mut lvl = s.ctx.lvl;
+        while let Value::Pi { name, grade, dom, cod, .. } = &*self.chk.force(at.clone()) {
+            let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+            if !zero && self.told_any(lvl, dom) {
+                return true;
+            }
+            at = self.chk.apply(cod, vvar(lvl, name.clone()));
+            lvl += 1;
+        }
+        false
     }
 
     /// Whether a type given, a family over values, is the same whatever is
@@ -1424,12 +1487,17 @@ impl Typer {
             let Some(v) = inner.ctx.env.get(alt.vars.len() - 1 - i) else { return };
             made = self.chk.apply(cod, v);
         }
+        // (an erased argument of the constructor's own is what the variable it
+        // is equated with is, and not the other way: that may be there when
+        // the program runs)
+        let own = s.ctx.lvl..s.ctx.lvl + self.ctor_params(u);
         let mut pairs = vec![(self.chk.split_comp(made).0, ty.clone())];
         while let Some((made, is)) = pairs.pop() {
             let (made, is) = (self.chk.force(made), self.chk.force(is));
             match (&*made, &*is) {
                 (Value::Rigid(a, _, xs), Value::Rigid(b, _, ys)) if a == b && xs.is_empty() && ys.is_empty() => {}
                 (Value::Flex(..) | Value::Error, _) | (_, Value::Flex(..) | Value::Error) => {}
+                (Value::Rigid(l, _, sp), _) if sp.is_empty() && own.contains(l) => inner.matched.push((*l, is.clone())),
                 (_, Value::Rigid(l, _, sp)) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, made.clone())),
                 // (`Refl : Eq x x` making an `Eq b True`, the `x` being `b`)
                 (Value::Rigid(l, _, sp), _) if sp.is_empty() && *l < s.ctx.lvl => inner.matched.push((*l, is.clone())),
@@ -1509,6 +1577,12 @@ impl Typer {
         Rc::new(Value::Opaque(*u, name.clone(), at))
     }
 
+    /// How many of an operation's erased arguments are its effect's own
+    /// parameters: none, for what is no operation.
+    fn effect_params(&self, op: usize) -> usize {
+        self.chk.ops.get(&op).and_then(|o| self.chk.effects.get(&o.effect)).map_or(0, |e| e.kinds.len())
+    }
+
     /// Which of an operation's erased arguments are types, or families, of
     /// its own (with how many types each takes) that
     /// what it is given is of, `collect : {a : Type} -> a -> List a`: what
@@ -1517,13 +1591,7 @@ impl Typer {
     /// has no value of it to give.)
     pub fn op_types(&self, op: usize) -> Vec<(usize, usize)> {
         let Some((info, mut ty)) = self.chk.ops.get(&op).zip(self.chk.constants.get(&op).cloned()) else { return Vec::new() };
-        let mut effect = self.chk.constants.get(&info.effect).cloned().unwrap_or_else(|| Rc::new(Value::Error));
-        let base = self.scope().ctx.lvl;
-        let mut theirs = 0;
-        while let Value::Pi { name, cod, .. } = &*self.chk.force(effect.clone()) {
-            effect = self.chk.apply(cod, vvar(base + theirs, name.clone()));
-            theirs += 1;
-        }
+        let (base, theirs) = (self.scope().ctx.lvl, self.effect_params(op));
         let mut types: Vec<(usize, usize)> = Vec::new();
         let told = std::cell::RefCell::new(Vec::new());
         for i in 0..info.erased + info.arity {

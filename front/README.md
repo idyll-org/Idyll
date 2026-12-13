@@ -1070,7 +1070,7 @@ A lambda's type, as the typer works it out, says what calling it performs,
 so that a call to one bound in a `let` is counted too. A row is left off
 (unknown) where a call's type is not known, and on the last object of a
 partial application. Linking moves a recursive definition inside another
-to new levels, and its type with it (`Ty.relocate`), since that type may
+to new levels, and its type with it (`Ty.declareLocal`), since that type may
 name the enclosing definition's variables.
 
 Every binder needs a representation, which comes from its type. The
@@ -1154,9 +1154,24 @@ representation variable, so a term that needs to know how such a value is
 held (`needs`) is made a `def` of its own, `f."#generic1"`, that is given the
 descriptor (`opened`). It is worked out there, as the term is reached, and no
 sooner: what tells a type may stop, or take for ever, where the term is not
-reached, `Of (10 / n == 5)` where `n` is `0`. What is under a constructor that
-holds a type is made a `def` the same way, and an operation's clause that is
-told one, and a closure that takes one (`genericClosure`).
+reached, `Of (10 / n == 5)` where `n` is `0`. Nor sooner than what is written
+before it: where arguments before one that needs it perform or may stop, they
+are computed first, each in a `let` (`step`). Such a `let` puts the variables
+after it one further out, and a recursive definition inside another says what
+it uses by where that is, so one defined after it is copied, with what it uses
+where it now is (`movedBy`). What is under a constructor that
+holds a type is made a `def` the same way, and a closure that takes one
+(`genericClosure`), and what an operation's clause computes of a type it is
+told. The clause itself is not one: it resumes in its own body, as a clause
+that is told nothing does, since what it called would be waiting for the whole
+rest of the program, and a loop that performs would keep one for each time
+round.
+
+A type is looked for (`stuckAt`) as it is once what is matched is put for the
+variables it mentions (`matchedIn`). In the alternative where `t` is `TB`, `Of
+(f t)` and `Of (f TB)` are one type, and whatever is kept by a type is kept by
+the second; what was kept before the alternative was entered is kept by its
+new name too (`knowing`).
 
 A variable's slot says how its binder holds it, `SVar x rep`, and the two are
 made together (`holding`), the one place where a type that nothing here tells
@@ -1184,13 +1199,27 @@ when used (`toAny`, `fromAny`; for what is at a representation variable its
 descriptor is looked at as the program runs). Where an argument is wanted so
 it is given so (`gathered`), and a variable that holds its value so (`SVar x
 Rep.Any`) is taken out where what the type computes to is known: in the
-alternative where `b` is `True` (`Scope.matched`). A function generic in
+alternative where `b` is `True` (`Scope.matched`). A family is told
+to a constructor by what is known of it there (`Ty.walk`), and to what matches
+the value by what is known there (`Ty.altReps`). Those must come to the same,
+so one that is `F a`, a family only once `a` is known, is refused where it
+isn't (`keeps`): where `a` is `True` what it makes may be an `Int`, and where
+it is `False` an `Of b`, which is `any`. A function generic in
 a family that computes is told that what is of it is `any`, which is right
 where it takes or gives one as it is, and is refused where it is inside
 something else (`Ty.walk`). A function it is given that takes or gives what
 is of it is made one of `any`: an object that takes one in that form, takes
 it out, calls the function given, and does the same the other way with what
-comes back (`converted`).
+comes back (`converted`). An operation's own family is told so as well, and
+one its effect is of is not (`effectParams`): `E Of` says it to the performer
+and to the handler alike, so both hold what is of it as `Of` says.
+
+A package keeps the type of each recursive definition inside another, as it
+does of its own (`Compiled.mw`), and linking tells the typer them
+(`Ty.declareLocal`): they are all that says how what `go` gives is held. The
+elaborator may check one such definition more than once, where a catch-all
+equation is the alternative of several constructors, and each time after the
+first it is a definition of its own (`ownCopy`), with types of its own.
 
 A function only types use is left out of a program (`Prune`), and what a type
 says may still need it: the typer is given every top-level definition as it
@@ -1202,9 +1231,11 @@ wrongly or crashes, and may do neither for small numbers. So the Cut is
 checked (`compiler/idyllic-cut/src/check.rs`, on front/'s text too): every
 call, jump, constructor, primitive, operation and alternative is given values
 held as what takes them says, with a call's descriptors put for its
-representation variables. What cannot be seen so, what a closure is given,
-`run.rs` sees as it runs the Cut on a machine whose values say how they are
-held. `idyll-eval/tests/front.rs` does both for front/'s Cut of every program,
+representation variables. A function is a `ptr`, and nothing where it is
+called says what it takes, so `flow.rs` works out which functions may be
+there, through what they are kept in and performed with, and holds what is
+given and wanted back to what one of them says. `run.rs` runs the Cut on a
+machine whose values say how they are held, for what depends on them. `idyll-eval/tests/front.rs` does both for front/'s Cut of every program,
 `spec.rs` for the Rust compiler's, whose debug builds check every program they
 lower.
 

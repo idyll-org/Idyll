@@ -219,6 +219,17 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "sigma-projections", "trait-family-from-unknown", "family-of-lists", "family-of-arrays",
             "array-written-of-a-family", "known-by-a-literal", "branch-of-one-type", "known-by-a-proof",
             "given-a-function-of-a-family",
+            "matched-under-a-function", "matched-under-a-function-in-a-list",
+            "matched-record-projection", "matched-sigma-projection", "matched-state-flag",
+            "matched-list-element", "matched-under-a-function-let",
+            "effect-of-a-family-given-a-function", "effect-of-a-family-given-a-function-at-both",
+            "effect-of-a-family-that-gives", "effect-of-a-family-that-gives-at-both",
+            "effect-of-a-constant-family", "effects-before-a-type",
+            "effects-before-a-type-in-a-pair", "proof-of-what-is-matched",
+            "effect-of-a-named-family", "effect-of-a-type-that-computes",
+            "effect-and-operation-families", "local-recursion-in-packages",
+            "family-of-some-of-its-arguments", "family-of-some-known-in-each",
+            "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
         ],
     ),
     (
@@ -229,6 +240,8 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "e11", "j9", "k9", "m_g3", "x4", "q2b", "q8", "y3", "front-local-mutual", "local-by-its-uses",
             "local-by-its-uses-generic", "local-param-outer", "local-param-assoc", "local-told-by-outer",
             "branch-of-one-type",
+            "where-in-a-catch-all", "local-recursion-in-packages",
+            "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
         ],
     ),
     (
@@ -682,6 +695,27 @@ fn the_cut_agrees() {
     );
 }
 
+/// The same, each program as a package: compiled, and linked with Std from
+/// what that gave and nothing more, as `Idyll run` does with a directory. It is
+/// the program it is as a file. (The programs of type families, which is where
+/// the types a package keeps tell how its values are held, and those written by
+/// hand.)
+#[test]
+fn the_cut_of_a_package_agrees() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let std_dir = repo().join("lib/Std/src");
+    let std_dir = std_dir.to_string_lossy();
+    let of = |name: &str| name.starts_with("families") || name.starts_with("handwritten");
+    agree_with_some(
+        &["cut", "--linked", "--prelude", "_prelude.txt", "--std", &std_dir],
+        &[("_prelude.txt", source)],
+        of,
+        |src| cut(&prelude, src),
+        cut_canonical,
+    );
+}
+
 /// Every example package (`examples/`), a whole program of modules using
 /// Std, built by front/ (`Idyll build`): to the same Cut as this
 /// compiler's, which runs on Meadow (on Silo where the package's debug
@@ -816,6 +850,34 @@ fn front_builds_and_runs_a_package_with_a_dependency() {
     assert!(!ok && said.contains("Failed"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Functions with local recursive functions, in a package and in what it
+/// depends on, with types that compute across the two: what a package keeps
+/// says the local functions' types, which nothing else does.
+#[test]
+fn front_links_the_local_functions_of_packages() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("idyll-front-locals-{}", std::process::id()));
+    for (path, text) in TWO_PACKAGES {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
+        std::fs::write(path, text).expect("a file");
+    }
+    let (said, ok) = front_tool(&exe, &root.join("app"), &["run"]);
+    assert!(ok && said.contains("<xxx> 4 10 noyesyes\n"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The packages of that test, and what their files say.
+const TWO_PACKAGES: &[(&str, &str)] = &[
+    ("util/Idyll.toml", "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n"),
+    ("util/src/Lib.idl", include_str!("support/two_packages_util.idl")),
+    ("app/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../util\" }\n"),
+    ("app/src/Main.idl", include_str!("support/two_packages_app.idl")),
+];
 
 /// A build is made as a profile, under `target/<profile>`, one leaving
 /// another's where it was: debug on Glade, release as an executable, and the

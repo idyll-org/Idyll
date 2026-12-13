@@ -121,10 +121,10 @@ fun codeIn (here : Int -> Maybe Int) (p : Compiled) (u : Int) (within : Int) : M
   | None ->
       M.map
         (\d -> match d with
-          | RecDef.RecDef _ name level core local ->
+          | RecDef.RecDef _ name level core local _ ->
               let inner = if local then within else level in
               Code { name, term = closed at level inner (zonk p core), inner })
-        (V.find (\d -> match d with | RecDef.RecDef x _ _ _ _ -> x == u) p.recDefs)
+        (V.find (\d -> match d with | RecDef.RecDef x _ _ _ _ _ -> x == u) p.recDefs)
 
 -- A term written under `level` binders, each variable for a top-level
 -- definition (one below `inner`) the constant it is.

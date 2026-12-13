@@ -37,6 +37,25 @@ fn builds_app_against_a_path_dependency() {
     assert_eq!(common::value(&out), "90");
 }
 
+/// Functions with local recursive functions, in a package and in what it
+/// depends on, with types that compute across the two: what a package keeps
+/// says the local functions' types, which nothing else does. Built again,
+/// the dependency is read back from what the first build kept.
+#[test]
+fn the_local_functions_of_packages_are_linked_with_their_types() {
+    let dir = scratch("locals");
+    let (util, app) = (dir.join("Two/Util"), dir.join("Two/App"));
+    common::write(&util.join("Idyll.toml"), "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n");
+    common::write(&util.join("src/Lib.idl"), include_str!("../../compiler/idyllic/tests/support/two_packages_util.idl"));
+    common::write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
+    common::write(&app.join("src/Main.idl"), include_str!("../../compiler/idyllic/tests/support/two_packages_app.idl"));
+    for _ in 0..2 {
+        let out = pipeline::build(&app, Profile::Debug, &common::OPTS);
+        assert!(said(&out).is_empty(), "{:?}", said(&out));
+        assert_eq!(common::printed(&out), "<xxx> 4 10 noyesyes\n");
+    }
+}
+
 #[test]
 fn every_package_has_std_without_asking_for_it() {
     // no `[dependencies]` line names it, and the package builds and runs

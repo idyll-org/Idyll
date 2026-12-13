@@ -919,7 +919,9 @@ fn parted(
         let all: Vec<&CompiledPackage> = deps.all.iter().copied().chain(imported.iter().copied()).collect();
         let checked = typecheck::check_module(&module, renamed.spans.len(), entry && part.root, &all);
         said.extend(checked.errors.iter().map(|e| e.to_diagnostic(&renamed.spans)));
-        next = module.uniques.1.div_ceil(PART_CHUNK) * PART_CHUNK;
+        // (checking may have made more: see `Checker::own_copy`)
+        let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);
+        next = end.div_ceil(PART_CHUNK) * PART_CHUNK;
         declared.extend(declarations(&checked, &renamed.spans, &sources));
         // (where in the sources each is: the order they were written, all
         // parts together, below)

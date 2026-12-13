@@ -73,7 +73,9 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let ctx = c.top in
   let h = hirArena m.hir in
   let root = hirRoot m.hir in
-  let (low, high, name) = M.unwrapOr (m.first, m.first, "") (V.last m.ranges) in
+  let (low, _, name) = M.unwrapOr (m.first, m.first, "") (V.last m.ranges) in
+  -- (checking may have made more than it was named with: `Elab.ownCopy`)
+  let high = getRef tc.front.nextUnique in
   let own = \u -> u >= low and u < high in
   let constantOf =
     \u text ->
@@ -161,7 +163,15 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let locals = getRef tc.localRecs in
   let recDefs =
     V.concatMap
-      (\d -> match d with | (u, l, core) -> if own u then [RecDef.RecDef u (Hm.getOr "" u recNames) l core (V.elem u locals)] else [])
+      (\d ->
+        match d with
+        | (u, l, core) ->
+            if not (own u) then []
+            else
+              let local = V.elem u locals in
+              -- (a top-level one's type is its constant's)
+              let ty = M.map (\t -> closeAt ctx l (Hm.getOr l u (getRef tc.front.recsFrom)) (quote tc l t)) (if local then Hm.lookup u (getRef tc.constants) else None) in
+              [RecDef.RecDef u (Hm.getOr "" u recNames) l core local ty])
       (getRef tc.recDefs)
   in
   let nativeInfo = getRef tc.nativeInfo in

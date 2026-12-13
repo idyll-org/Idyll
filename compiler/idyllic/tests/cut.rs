@@ -224,7 +224,7 @@ fn what_is_refused_says_the_type_the_function_and_what_to_write() {
               make : {b : Bool} -> Is b -> Of b\nmake Y = 41\nmake N = \"no\"\n";
     let refused = |body: &str| cut(&format!("{of}{body}")).err().unwrap_or_default().join("\n");
     let erased = "a value of type Of b is used where what that type computes to, and so how the value is represented, is not known, \
-                  `b` being erased (take it as an argument that is there when the program runs, `(b : Bool) ->`)";
+                  `b` being erased (`{b : [] Bool} ->` has it there when the program runs, and leaves what calls this as it is; so does `(b : Bool) ->`, where it is written out already)";
     // given straight to a function; performed; a function of one, given
     let why = refused("l : {b : Bool} -> Is b -> (f : Of b -> Int) -> Int\nl i f = f (make i)\nl Y (\\n -> n + 1)");
     assert!(why.contains("/l, ") && why.contains(erased), "{why}");
@@ -233,6 +233,13 @@ fn what_is_refused_says_the_type_the_function_and_what_to_write() {
     assert!(why.contains("/w, ") && why.contains(erased), "{why}");
     let why = refused("g : {f : Bool -> Type} -> (h : {b : Bool} -> Is b -> f b) -> f True\ng h = h Y\ng {Of} make");
     assert!(why.contains(erased), "{why}");
+    // one that a constructor does not keep, which taking it does not give
+    let why = refused("data Some where\n  Mk : {b : Bool} -> Is b -> Some\nuse Some.*\n\
+                       f : Some -> Int\nf (Mk i) = let x = make i in 4\nf (Mk Y)");
+    assert!(
+        why.contains("`b` being erased by `Mk` (give `Mk` one that is there when the program runs, `(b : Bool) ->` after its implicit ones)"),
+        "{why}"
+    );
     // and with it as they say, they lower
     for body in [
         "l : (b : Bool) -> Is b -> (f : Of b -> Int) -> Int\nl b i f = f (make i)\nl True Y (\\n -> n + 1)",
@@ -565,7 +572,62 @@ fn an_operation_is_told_the_types_of_its_own() {
     let text = lowered(src);
     has(&text, "effect idyll:Main/Emit { collect(desc, any) -> ptr }");
     has(&text, "perform idyll:Main/Emit.collect(desc(i64), idyll:Prelude/\"#Box\".Box(3);");
-    has(&text, "def idyll:Main/\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, x_N: any, r_N: ptr; k_N: ptr)");
+    has(&text, "def idyll:Main/\"#generic1\" <'a_N = d_a_N> (d_a_N: desc, x_N: any; k_N: ptr)");
+    // and it goes on in the clause itself, after that. In the `def`, what
+    // the clause was begun with is waiting for it to end, and a program that
+    // performs in a loop keeps every one there has been
+    has(&text, "idyll:Main/\"#generic1\"(a_N, x_N; μ̃ v_N: ptr.");
+    has(&text, "<r_N | resume(v_N; k_N)>)");
+    // what is only handed back is as it came, and there is nothing to tell
+    let src = "effect Pass where\n  pass : {a : Type} -> a -> a\n\n\
+               go : Int -> Int -> Int ! Pass\ngo n acc = if n <= 0 then acc else go (n - 1) (pass n)\n\n\
+               handle go 9 0 with\n  return r -> r\n  pass x k -> k x\n";
+    let text = lowered(src);
+    assert!(!text.contains("#generic"), "{text}");
+    has(&text, "<r_N | resume(x_N; k_N)>");
+}
+
+/// Five million performings of an operation generic in what it is given, each
+/// handled and gone on from, take the memory of one. Where the clause was all
+/// a `def` generic in the type, every one waited there for those after it, a
+/// gigabyte of them. (Linux says how much a process ever had.)
+#[cfg(target_os = "linux")]
+#[test]
+fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
+    let text = cut("effect E where\n  rd : {a : Type} -> a -> a\n\n\
+                    p : Int -> Int -> Int ! E\np n acc = if n <= 0 then acc else p (n - 1) (rd n)\n\n\
+                    handle p 5000000 0 with\n  return r -> r\n  rd c k -> k c\n")
+    .expect("lowers");
+    let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
+    let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
+    let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
+    let status = format!("/proc/{}/status", running.id());
+    let mut most = 0;
+    while running.try_wait().expect("it runs").is_none() {
+        let said = std::fs::read_to_string(&status).unwrap_or_default();
+        let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
+        most = most.max(kb.unwrap_or(0));
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let out = running.wait_with_output().expect("it runs");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    assert!(most > 0 && most < 100_000, "{most} kB");
+}
+
+/// A type argument nobody wrote is worked out after the arguments before it:
+/// working one out runs the program's own code, and the first argument may
+/// stop the program, or perform.
+#[test]
+fn what_is_written_first_is_worked_out_first() {
+    let of = "Of : Bool -> Type\nOf True = Int\nOf False = String\n\
+              pick : (b : Bool) -> Of b\npick True = 3\npick False = \"no\"\n\
+              two : {a : Type} -> Int -> a -> Int\ntwo n x = n\n\
+              effect Stop where\n  stop : Unit -> Int\n";
+    let text = lowered(&format!("{of}f : Int -> Int ! Stop\nf n = two (stop ()) (pick (10 / n == 5))\n\nhandle f 0 with\n  return r -> r\n  stop u k -> 99\n"));
+    let f = &text[text.find("def idyll:Main/f ").expect("f")..];
+    let (stop, div) = (f.find("Stop.stop").expect("performed"), f.find("prim div").expect("divided"));
+    assert!(stop < div, "{f}");
 }
 
 #[test]
@@ -595,7 +657,7 @@ fn a_value_of_a_type_that_computes_is_any_where_it_is_kept() {
     assert_eq!(
         why,
         ["in idyll:Main/f, a value of type Of b is used where what that type computes to, and so how the value is represented, is not known, \
-          `b` being erased (take it as an argument that is there when the program runs, `(b : Bool) ->`): this is not lowered yet"],
+          `b` being erased (`{b : [] Bool} ->` has it there when the program runs, and leaves what calls this as it is; so does `(b : Bool) ->`, where it is written out already): this is not lowered yet"],
     );
     // a type whose every case is a pointer is one
     let text = lowered("F : Bool -> Type\nF True = List Int\nF False = String\n\nf : (b : Bool) -> (F b) -> F b\nf b x = let y = x in y\n\nf False \"s\"\n");

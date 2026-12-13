@@ -1164,6 +1164,7 @@ fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) : (Cor
   let w = if getRef tc.lets == 0 then declare tc b.name (H.textOf b.name) (quote tc ctxRec.lvl ty) else () in
   let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (H.uniqueOf b.name, ctxRec.lvl, core)) in
   let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) (H.uniqueOf b.name)) else () in
+  let w5 = setRef tc.front.recsFrom (Hm.insert (H.uniqueOf b.name) (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
   let w4 = setRef tc.recNames (Hm.insert (H.uniqueOf b.name) (H.textOf b.name) (getRef tc.recNames)) in
   (core, usage)
 
@@ -1337,7 +1338,13 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   types : StRef s [(Lang.Meta, Core)],
   -- the variables each metavariable was applied to where it was made, by
   -- their levels (`solutionOf`)
-  spines : StRef s (HashMap Int [Int])
+  spines : StRef s (HashMap Int [Int]),
+  -- where the variables of the top-level definition each recursive one is
+  -- inside of start: what is before them are top-level definitions
+  recsFrom : StRef s (HashMap Int Int),
+  -- the next of the module's uniques, for what checking makes more of
+  -- (`ownCopy`)
+  nextUnique : StRef s Int
 }
 
 -- Idyll's checker: the kernel's state with Idyll's own beside it, its
@@ -1353,14 +1360,16 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       typing = newRef (0 - 1),
       recording = newRef False,
       types = newRef [],
-      spines = newRef Hm.empty
+      spines = newRef Hm.empty,
+      recsFrom = newRef Hm.empty,
+      nextUnique = newRef 0
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), spines = newRef (getRef fr.spines) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -1369,6 +1378,8 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
     -- (the types an attempt given up on kept are given up with it)
     let w3 = setRef fr.types (getRef old.types) in
     let w4 = setRef fr.spines (getRef old.spines) in
+    let w5 = setRef fr.recsFrom (getRef old.recsFrom) in
+    let w6 = setRef fr.nextUnique (getRef old.nextUnique) in
     setRef fr.deferred (getRef old.deferred))
 
 -- A node's type, kept if the node holds the place asked about and lies
@@ -1687,10 +1698,11 @@ pass! {
            again
            (\(c : Cx s) -> inferLet c.tc c.ctx groups body)
            (\(c : Cx s) g ->
+             let before = copiesBefore c.tc groups in
              let (ctx2, pending, wraps) = enterLet c.tc c.ctx groups in
              let (bodyC, usage) = check c.tc ctx2 body g in
              let w = linearLets c.tc ctx2 c.ctx.lvl usage pending in
-             (wrapLets bodyC wraps, g, leaveGroups usage pending)))
+             (ownCopy c.tc before (wrapLets bodyC wraps), g, leaveGroups usage pending)))
     | Case { raw scrutinee, raw clauses } ->
         (let again = \(c : Cx s) -> elabExpr src out c node in
          mode
@@ -1942,7 +1954,51 @@ fun checkLam (tc : Checker s) (ctx : Ctx) (x : Ident) (ann : Maybe HirGrade) (ty
   let lamC = lam tc ctx name allowed dom bodyC in
   (lamC, leaveBinder tc ctx2 x allowed u1 False)
 
+-- The recursive definitions of `groups`, about to be checked, that have been
+-- checked before, each with the type it had then; and how many there were of
+-- all.
+fun copiesBefore (tc : Checker s) (groups : [HirGroup]) : (Int, [(Int, Maybe Value)]) ! { St s | e } =
+  let h = hirOf tc in
+  let before = getRef tc.recDefs in
+  let uniques = V.concatMap (\g -> match (h, g) with | HirGroupRec bs -> V.map (\b -> V.getOr (0 - 1) (hirIdentUniques h (hirBindName h b)) 0) bs | _ -> []) groups in
+  let again = V.filter (\u -> V.any (\d -> match d with | (v, _, _) -> v == u) before) uniques in
+  (V.len before, V.map (\u -> (u, Hm.lookup u (getRef tc.constants))) again)
+
+-- `core`, of a `let` just checked, whose recursive definitions are what
+-- `recDefs` has from `mark`: where the same `let` was checked before, as a
+-- catch-all equation's is once for each constructor it is left with (`f A =
+-- 3; f b = go 2 where ..`), those are others, under other variables, and go by
+-- uniques of their own.
+fun ownCopy (tc : Checker s) (before : (Int, [(Int, Maybe Value)])) (core : Core) : Core ! { St s | e } =
+  let (mark, copied) = before in
+  if V.isEmpty copied then core
+  else
+    let fresh =
+      V.map
+        (\uw ->
+          match uw with
+          | (u, was) ->
+              let v = getRef tc.front.nextUnique in
+              let w1 = setRef tc.front.nextUnique (v + 1) in
+              let own = Hm.lookup u (getRef tc.constants) in
+              -- (the first keeps its own type)
+              let w2 = match was with | Just ty -> setRef tc.constants (Hm.insert u ty (getRef tc.constants)) | None -> () in
+              let w3 = match own with | Just ty -> setRef tc.constants (Hm.insert v ty (getRef tc.constants)) | None -> () in
+              let w4 = setRef tc.localRecs (V.pushBack (getRef tc.localRecs) v) in
+              let w5 = setRef tc.recNames (Hm.insert v (Hm.getOr "" u (getRef tc.recNames)) (getRef tc.recNames)) in
+              let w6 = setRef tc.front.recsFrom (Hm.insert v (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
+              (u, v))
+        copied
+    in
+    let called = \u -> M.map snd (V.find (\p -> fst p == u) fresh) in
+    let own = \c -> C.transform c 0 (\x d -> match x with | Core.Opaque u n -> M.map (\v -> Core.Opaque v n) (called u) | _ -> None) in
+    let defs = getRef tc.recDefs in
+    let made = V.map (\d -> match d with | (u, l, c) -> (M.unwrapOr u (called u), l, own c)) (V.drop defs mark) in
+    let w = setRef tc.recDefs (V.append (V.take defs mark) made) in
+    own core
+
 fun inferLet (tc : Checker s) (ctx : Ctx) (groups : [HirGroup]) (body : HirExpr) : (Core, Value, Usage) ! { St s | e } =
+  let before = copiesBefore tc groups in
   let (ctx2, pending, wraps) = enterLet tc ctx groups in
   let (bodyC, ty, usage) = infer tc ctx2 body in
   -- the type may not mention what has a value only at run time
@@ -1956,7 +2012,7 @@ fun inferLet (tc : Checker s) (ctx : Ctx) (groups : [HirGroup]) (body : HirExpr)
     | None -> ty
   in
   let w = linearLets tc ctx2 ctx.lvl usage pending in
-  (wrapLets bodyC wraps, ty2, leaveGroups usage pending)
+  (ownCopy tc before (wrapLets bodyC wraps), ty2, leaveGroups usage pending)
 
 fun unsupported (tc : Checker s) (what : String) : (Core, Value, Usage) ! { St s | e } =
   let w = T.cannot tc what in

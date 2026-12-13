@@ -111,3 +111,75 @@ def idyll:Main/\"#entry\" (; k_1: ptr) =
     let program = idyllic_cut::parse::program(&text).expect("Cut");
     assert_eq!(idyllic_cut::parse::program(&program.to_string()).as_ref(), Ok(&program));
 }
+
+/// A function given to an operation whose effect is of a family: whoever
+/// performed it gave one that takes a box, and the clause, knowing the family,
+/// gave it the number. Each place is right by itself, so it is where the
+/// function goes that says they differ.
+#[test]
+fn a_function_performed_takes_what_the_clause_does_not_give() {
+    let text = "cut 0\nentry idyll:Main/\"#entry\"\nanswer none
+
+effect idyll:Main/E { wi(ptr) -> i64 }
+
+def idyll:Main/p (f_1: ptr; k_2: ptr) ! {idyll:Main/E} =
+  <cocase {
+    apply(v_3: any; k_4: ptr) =>
+      <v_3 | μ̃ b_5: ptr.
+        <b_5 | case {
+          idyll:Prelude/\"#Box\".Box(v_6: i64) =>
+            <f_1 | apply(v_6; k_4)>
+        }>>
+  } | μ̃ g_7: ptr.
+    perform idyll:Main/E.wi(g_7; k_2)>
+
+def idyll:Main/\"#entry\" (; k_8: ptr) =
+  handle {
+    idyll:Main/E.wi(g_9: ptr; r_10: ptr, k_11: ptr) =>
+      <g_9 | apply(4; μ̃ v_12: i64.
+        <r_10 | resume(v_12; k_11)>)>;
+    return(r_13: i64; k_14: ptr) =>
+      <r_13 | k_14>
+  } in μ b_15.
+    <cocase {
+      apply(n_16: i64; k_17: ptr) =>
+        prim add(n_16, 1; k_17)
+    } | μ̃ f_18: ptr.
+      idyll:Main/p(f_18; b_15)>
+  ; k_8
+";
+    let text = text.replace("\n\neffect", &format!("\n\n{BOX}effect"));
+    assert_eq!(checked(&text), ["in idyll:Main/\"#entry\": a function is given `i64`, and takes `any`"]);
+    assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
+}
+
+/// The same of what one gives back: a box, read as a number (and so a wrong
+/// answer, with nothing said).
+#[test]
+fn a_function_performed_gives_what_the_clause_does_not_take() {
+    let text = "cut 0\nentry idyll:Main/\"#entry\"\nanswer none
+
+effect idyll:Main/E { wi(ptr) -> i64 }
+
+def idyll:Main/p (; k_2: ptr) ! {idyll:Main/E} =
+  <cocase {
+    apply(v_3: bool; k_4: ptr) =>
+      <idyll:Prelude/\"#Box\".Box(4) | k_4>
+  } | μ̃ g_7: ptr.
+    perform idyll:Main/E.wi(g_7; k_2)>
+
+def idyll:Main/\"#entry\" (; k_8: ptr) =
+  handle {
+    idyll:Main/E.wi(g_9: ptr; r_10: ptr, k_11: ptr) =>
+      <g_9 | apply(false; μ̃ v_12: i64.
+        <r_10 | resume(v_12; k_11)>)>;
+    return(r_13: i64; k_14: ptr) =>
+      <r_13 | k_14>
+  } in μ b_15.
+    idyll:Main/p(; b_15)
+  ; k_8
+";
+    let text = text.replace("\n\neffect", &format!("\n\n{BOX}effect"));
+    assert_eq!(checked(&text), ["in idyll:Main/\"#entry\": what a function gives is wanted as `i64`, and it gives `ptr`"]);
+    assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
+}

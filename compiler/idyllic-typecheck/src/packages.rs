@@ -248,10 +248,10 @@ impl Checker {
         let first_own = ctx.binders.iter().position(|b| own(&b.key));
         let base = base.or(first_own).unwrap_or(ctx.lvl);
         let pick = |set: &HashSet<usize>, u: &usize| set.contains(u);
-        let own_set: HashSet<usize> = (m.uniques.0..m.uniques.1).collect();
+        let own_set: HashSet<usize> = (m.uniques.0..self.next_unique).collect();
         CompiledPackage {
             name: m.package.clone(),
-            uniques: m.uniques.0..m.uniques.1,
+            uniques: m.uniques.0..self.next_unique,
             names: m.names.clone(),
             constants,
             ctors: self.ctors.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, c)| (*u, c.clone())).collect(),
@@ -263,7 +263,16 @@ impl Checker {
             natives: self.natives.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, n)| (*u, *n)).collect(),
             base,
             lets: code,
-            rec_defs: rec_defs.iter().filter(|d| own_set.contains(&d.unique)).cloned().collect(),
+            rec_defs: rec_defs
+                .iter()
+                .filter(|d| own_set.contains(&d.unique))
+                .map(|d| {
+                    // (a top-level one's type is its constant's)
+                    let ty = self.constants.get(&d.unique).filter(|_| d.local);
+                    let ty = ty.map(|ty| self.close_at(ctx, d.lvl, d.from, &self.quote(d.lvl, ty.clone())));
+                    RecDef { ty, ..d.clone() }
+                })
+                .collect(),
             body,
             main: false,
             symbols: Vec::new(),
@@ -397,8 +406,9 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
     // a recursive definition inside another has a type that may mention
     // the variables of the one it is in, which have moved as its body's have
     for (p, &offset) in packages.iter().zip(&offsets) {
-        for d in p.rec_defs.iter().filter(|d| d.local && d.lvl >= p.base) {
-            root.typer.relocate(d.unique, d.lvl, |l| if l < p.base { l } else { l - p.base + offset });
+        for d in &p.rec_defs {
+            let Some(ty) = &d.ty else { continue };
+            root.typer.declare_local(d.unique, d.lvl, &zonk(p, ty), |l| if l < p.base { l } else { l - p.base + offset });
         }
     }
     // the top-level `let`s: the prelude's, then each package's in order
@@ -438,7 +448,13 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
             })
         };
         let lets: Vec<_> = p.lets.iter().enumerate().map(|(k, (u, name, rhs))| (*u, name.clone(), relocate(p.base + k, rhs))).collect();
-        let rec_defs: Vec<_> = p.rec_defs.iter().map(|d| RecDef { lvl: moved(d.lvl), core: relocate(d.lvl, &d.core), ..d.clone() }).collect();
+        let rec_defs: Vec<_> = p.rec_defs.iter().map(|d| RecDef {
+            lvl: moved(d.lvl),
+            core: relocate(d.lvl, &d.core),
+            from: moved(d.from),
+            ty: d.ty.as_ref().map(|ty| relocate(d.lvl, ty)),
+            ..d.clone()
+        }).collect();
         let body = p.body.as_ref().map(|(b, ty)| (relocate(p.base + p.lets.len(), b), zonk(&p, ty)));
         let instance_fields: Vec<_> =
             p.instance_fields.iter().map(|(u, fs)| (*u, fs.iter().map(|f| f.as_ref().map(|c| zonk(&p, c))).collect())).collect();
@@ -478,7 +494,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
 /// instances' fields.
 fn solved(mut p: CompiledPackage) -> CompiledPackage {
     p.lets = p.lets.iter().map(|(u, n, rhs)| (*u, n.clone(), zonk(&p, rhs))).collect();
-    p.rec_defs = p.rec_defs.iter().map(|d| RecDef { core: zonk(&p, &d.core), ..d.clone() }).collect();
+    p.rec_defs = p.rec_defs.iter().map(|d| RecDef { core: zonk(&p, &d.core), ty: d.ty.as_ref().map(|ty| zonk(&p, ty)), ..d.clone() }).collect();
     p.body = p.body.as_ref().map(|(b, ty)| (zonk(&p, b), zonk(&p, ty)));
     p.instance_fields = p.instance_fields.iter().map(|(u, fs)| (*u, fs.iter().map(|f| f.as_ref().map(|c| zonk(&p, c))).collect())).collect();
     p.meta_solutions = Vec::new();

@@ -29,7 +29,7 @@ use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
 use idyllic_hir::{self as hir, NodeId, TermKind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a binding group still owes once its scope has been checked: the
@@ -987,7 +987,7 @@ impl Checker {
                         let name = b.name.text.clone();
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
-                        self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local });
+                        self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local, from: self.local_from, ty: None });
                     }
                     rhs = rhs + usage;
                     let quoted = self.quote(ctx_rec.lvl, ty.clone());
@@ -1054,6 +1054,49 @@ impl Checker {
             (ty, row) = self.split_comp(self.apply(cod, vvar(lvl + i, name.clone())));
         }
         arity > 0 && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
+    }
+
+    /// The recursive definitions of `groups`, about to be checked, that have
+    /// been checked before, each with the type it had then; and how many there
+    /// were of all.
+    fn copies_before(&self, groups: &[hir::BindGroup]) -> (usize, Vec<(usize, Option<VTy>)>) {
+        let recursive = groups.iter().filter(|g| matches!(g, hir::BindGroup::Rec(_)));
+        let uniques = recursive.flat_map(|g| g.binds()).filter_map(|b| b.name.unique);
+        let again = uniques.filter(|u| self.rec_defs.iter().any(|d| d.unique == *u));
+        (self.rec_defs.len(), again.map(|u| (u, self.constants.get(&u).cloned())).collect())
+    }
+
+    /// `core`, of a `let` just checked, whose recursive definitions are what
+    /// `rec_defs` has from `mark`: where the same `let` was checked before, as
+    /// a catch-all equation's is once for each constructor it is left with
+    /// (`f A = 3; f b = go 2 where ..`), those are others, under other
+    /// variables, and go by uniques of their own.
+    fn own_copy(&mut self, (mark, copied): (usize, Vec<(usize, Option<VTy>)>), core: Rc<Core>) -> Rc<Core> {
+        if copied.is_empty() {
+            return core;
+        }
+        let mut fresh: HashMap<usize, usize> = HashMap::new();
+        for (u, was) in copied {
+            fresh.insert(u, self.next_unique);
+            // (the first keeps its own type)
+            let own = match was {
+                Some(was) => self.constants.insert(u, was),
+                None => self.constants.remove(&u),
+            };
+            self.constants.extend(own.map(|ty| (self.next_unique, ty)));
+            self.next_unique += 1;
+        }
+        let own = |core: &Rc<Core>| {
+            core.rewrite(0, &|c, _| match c {
+                Core::Opaque(u, x) => fresh.get(u).map(|v| Rc::new(Core::Opaque(*v, x.clone()))),
+                _ => None,
+            })
+        };
+        for d in &mut self.rec_defs[mark..] {
+            d.unique = fresh.get(&d.unique).copied().unwrap_or(d.unique);
+            d.core = own(&d.core);
+        }
+        own(&core)
     }
 
     /// The groups of a `let` block: what is defined there is local.
@@ -1494,6 +1537,7 @@ impl Checker {
                 None => err(),
             },
             TermKind::Let(groups, body) => {
+                let before = self.copies_before(groups);
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
                 let (body_c, ty, usage) = self.infer(&ctx2, body);
                 // the type may not mention what only has a value at run time
@@ -1508,7 +1552,8 @@ impl Checker {
                     None => ty,
                 };
                 self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                (Self::wrap_lets(body_c, wraps), ty, Self::leave_groups(usage, pending))
+                let core = self.own_copy(before, Self::wrap_lets(body_c, wraps));
+                (core, ty, Self::leave_groups(usage, pending))
             }
             TermKind::Case(scrutinee, clauses) => self.case_of(ctx, nid, scrutinee, clauses, None),
             // a row: effects and row variables
@@ -1864,10 +1909,12 @@ impl Checker {
                 None => (Rc::new(Core::Error), Usage::unknown()),
             },
             (TermKind::Let(groups, body), _) => {
+                let before = self.copies_before(groups);
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
                 let (body_c, usage) = self.check(&ctx2, body, expected.clone());
                 self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                (Self::wrap_lets(body_c, wraps), Self::leave_groups(usage, pending))
+                let core = self.own_copy(before, Self::wrap_lets(body_c, wraps));
+                (core, Self::leave_groups(usage, pending))
             }
             // Everything else: infer, fill in any implicit arguments, then
             // unify.

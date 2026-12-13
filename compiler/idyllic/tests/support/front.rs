@@ -207,8 +207,19 @@ pub fn agree(pass: &str, ours: impl Fn(&str) -> String) {
 /// The same, with `front/` run as `Idyll <args>`, `extra` files beside the
 /// programs, and both dumps put through `canon` before they are compared.
 pub fn agree_with(args: &[&str], extra: &[(&str, &str)], ours: impl Fn(&str) -> String, canon: impl Fn(&str) -> String) {
+    agree_with_some(args, extra, |_| true, ours, canon);
+}
+
+/// The same, for the programs whose names `of` says.
+pub fn agree_with_some(
+    args: &[&str],
+    extra: &[(&str, &str)],
+    of: impl Fn(&str) -> bool,
+    ours: impl Fn(&str) -> String,
+    canon: impl Fn(&str) -> String,
+) {
     let pass = args[0];
-    let programs = corpus();
+    let programs: Vec<(String, String)> = corpus().into_iter().filter(|(name, _)| of(name)).collect();
     let theirs = match dumps(args, extra, &programs) {
         Ok(d) => d,
         Err(why) if why.starts_with("no meadow") => {

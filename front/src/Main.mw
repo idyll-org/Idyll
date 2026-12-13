@@ -160,7 +160,10 @@ cli! {
     | types "Each file's declarations' types, and its errors" { files : [String] "the files" } with Dump
     | recheck "Each file's declarations, as elaborated, checked again by Strata's checker of Core" { files : [String] "the files" } with Dump
     | messages "Each file's errors, in words: each one's headline and label" { files : [String] "the files" } with Dump
-    | cut "Each file lowered to Cut" { files : [String] "the files" } with Dump
+    | cut "Each file lowered to Cut" {
+        files : [String] "the files"
+        linked : Flag "Each as a package: compiled, and linked from that alone, as a build does"
+      } with Dump
     | parted "A package's parts, and their dumps" { name : String "the package's name"  dir : String "its sources" } with Dump
     | compiled "A package compiled: its interface" { name : String "the package's name"  dir : String "its sources" } with Dump
     | package "A package checked whole: its declarations' types" { name : String "the package's name"  dir : String "its sources" } with Dump
@@ -201,7 +204,7 @@ fun main () =
   | (every, Tool.Types r) -> withPreludeOf r.dump.prelude (\prelude -> eachAgainstStd prelude r.dump.std r.files typed typedAgainst)
   | (every, Tool.Recheck r) -> withPreludeOf r.dump.prelude (\prelude -> eachAgainstStd prelude r.dump.std r.files rechecked recheckedAgainst)
   | (every, Tool.Messages r) -> withPreludeOf r.dump.prelude (\prelude -> eachAgainstStd prelude r.dump.std r.files (\pre text -> messagesIn pre None text) (\pre names std text -> messagesIn pre (Just (names, std)) text))
-  | (every, Tool.Cut r) -> withPreludeOf r.dump.prelude (\prelude -> eachAgainstStd prelude r.dump.std r.files cutOf cutAgainst)
+  | (every, Tool.Cut r) -> withPreludeOf r.dump.prelude (\prelude -> eachAgainstStd prelude r.dump.std r.files cutOf (if r.linked then cutLinked else cutAgainst))
   | (every, Tool.Parted r) -> withPreludeOf r.dump.prelude (\prelude -> packageDump prelude r.name r.dir (\modules texts -> partedDump prelude r.name modules texts))
   | (every, Tool.Compiled r) -> withPreludeOf r.dump.prelude (\prelude -> packageDump prelude r.name r.dir (\modules texts -> compiledDump prelude r.name modules))
   | (every, Tool.Package r) -> withPreludeOf r.dump.prelude (\prelude -> packageDump prelude r.name r.dir (\modules texts -> packageTypes prelude r.name modules))
@@ -414,6 +417,29 @@ fun cutAgainst prelude (names : Rename.PackageNames) (std : Compiled) (text : St
          -- compiler's `compile` makes it)
          | (m, own, problems) -> if V.isEmpty problems then Lo.cutTextLinked (sccModule m) own "Main" True [std] else "(error)")
 
+-- The same, the program compiled as a package and linked with Std from what
+-- that gave, which is all a build has of it (`Driver.linkedProgram`).
+fun cutLinked prelude (names : Rename.PackageNames) (std : Compiled) (text : String) : String =
+  match Surface.parsed text with
+  | Err _ -> "(error)"
+  | Ok prog ->
+      let vis = Rename.mentionsVisibility (Rename.programOf prog) in
+      (match Rename.renamePackageWith "Main" [([], prog)] prelude [("Std", names)] [] std.high True vis with
+       | (m, own, problems) ->
+           if not (V.isEmpty problems) then "(error)"
+           else
+             let grouped = sccModule m in
+             let compiled =
+               runSt (\() ->
+                 let c = checkedWith grouped True [std] in
+                 if not (V.isEmpty (St.getRef c.tc.errors)) then None else Just (compiledOf c grouped own))
+             in
+             match compiled with
+             | None -> "(error)"
+             | Just (cp : Compiled) ->
+                 let (empty, _, _) = Rename.renamePackageWith "Main" [] prelude [] [] cp.high True False in
+                 Lo.cutTextOfPackages (sccModule empty) cp [std] "Main")
+
 -- A program checked against Std compiled, if it names Std, as the test
 -- compares it.
 fun typedAgainst prelude (names : Rename.PackageNames) (std : Compiled) (text : String) : String =
@@ -540,7 +566,7 @@ fun dumpCompiled (p : Compiled) : String =
               p.constants
           in
           let lets = V.map (\l -> match l with | TopLet.TopLet _ n _ -> "let ${n}") p.lets in
-          let recs = V.map (\r -> match r with | RecDef.RecDef _ n _ _ local -> if local then "rec ${n} local" else "rec ${n}") p.recDefs in
+          let recs = V.map (\r -> match r with | RecDef.RecDef _ n _ _ local _ -> if local then "rec ${n} local" else "rec ${n}") p.recDefs in
           let hints = V.map (\u -> "hint ${nameOf u}") p.hints in
           let traits = V.map (\u -> "trait ${nameOf u}") p.traits in
           S.join "\n" (sortOn (\l -> l) (V.concat [constants, lets, recs, hints, traits]))

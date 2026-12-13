@@ -21,7 +21,7 @@ use Strata.Core as C
 use Strata.Value (Value, Elim, Closure, Row)
 use Strata.Value as Va
 use Strata.Grade as G
-use Strata.Tc (Tc, Meta, MetaInfo, MetaTy, CtorInfo, OpInfo)
+use Strata.Tc (Tc, Meta, MetaInfo, MetaTy, CtorInfo, OpInfo, EffectInfo)
 use Idyll.Elab (Checker)
 use Strata.Tc as T
 use Strata.Eval (force, apply, applySpine, eval, quote, toPoly, splitComp, unfoldStuck, rowParts, comp, vapp)
@@ -188,9 +188,23 @@ fun isUniverse (tc : Checker s) (v : Value) : Bool ! { St s | e } = match force 
 @pub fun rep (tc : Checker s) (s : Scope s) (ty : Value) : TRep ! { St s | e } =
   match repAs tc s ty with
   | TRep.Computed ->
-      let known = if V.isEmpty s.matched then TRep.Computed else repAs tc s (matchedIn tc s ty) in
-      if known == TRep.Computed and stuck tc ty then stuckAt tc s ty else known
+      -- (as what is matched on says it is: what is told of one type is not
+      -- told of it under another name, `Of (fr m)` where `m` is `Just b` and
+      -- so an `Of b`)
+      let is = if V.isEmpty s.matched then ty else matchedIn tc s ty in
+      let known = if V.isEmpty s.matched then TRep.Computed else repAs tc s is in
+      if known == TRep.Computed and stuck tc is then stuckAt tc s is else known
   | other -> other
+
+-- What was represented as `r` before more was matched on, as `s` says it is:
+-- the same, under the name it has here.
+@pub fun again (tc : Checker s) (s : Scope s) (r : TRep) : TRep ! { St s | e } =
+  match r with
+  | TRep.Stuck n -> rep tc s (eval tc s.ctx.env (stuckType s n))
+  | TRep.Of n ->
+      let (l, types) = appliedAt s n in
+      appliedTo s l (V.map (\t -> again tc s t) types)
+  | _ -> r
 
 -- The `TRep.Stuck` of `ty`, if all it is told by is variables.
 fun stuckAt (tc : Checker s) (s : Scope s) (ty : Value) : TRep ! { St s | e } =
@@ -261,11 +275,14 @@ fun inside (tc : Checker s) (s : Scope s) (scrutinee : Core) (alt : CaseAlt) : S
 -- `ty`, of what an alternative gives (in `inner`), as it is outside it, in
 -- `s`: one of the alternative's variables in it is what the constructor says
 -- it is of those. None where it says nothing.
-fun outsideAlt (tc : Checker s) (s : Scope s) (inner : Scope s) (ty : Value) : Maybe Value ! { St s | e } =
+fun outsideAlt (tc : Checker s) (s : Scope s) (inner : Scope s) (ty0 : Value) : Maybe Value ! { St s | e } =
   let out = s.ctx.lvl in
   let lvl = inner.ctx.lvl in
-  if out == lvl then Just ty
+  if out == lvl then Just ty0
   else
+    -- (what it knows of its own variables, first)
+    let known = V.filter (\m -> fst m >= out) inner.matched in
+    let ty = if V.isEmpty known then ty0 else matchedIn tc { inner | matched = known } ty0 in
     let c = quote tc lvl ty in
     let own = V.filter (\l -> l >= out) (V.map (\i -> lvl - i - 1) (freeIn c 0)) in
     if V.isEmpty own then Just ty
@@ -282,11 +299,9 @@ fun outsideAlt (tc : Checker s) (s : Scope s) (inner : Scope s) (ty : Value) : M
               | Core.Var i nm -> if i >= d and lvl + d - i - 1 >= out then Just (Core.Var (lvl + d - placeOf (lvl + d - i - 1) - 1) nm) else None
               | _ -> None)))
 
--- The type of a scrutinee, which is data: as what is matched on says, if
--- it does not say so itself.
-fun dataIn (tc : Checker s) (s : Scope s) (ty : Value) : Value ! { St s | e } =
-  let isData = match force tc ty with | Value.Opaque u _ _ -> Hm.member u (getRef tc.datas) | _ -> False in
-  if isData or V.isEmpty s.matched then ty else matchedIn tc s ty
+-- The type of a scrutinee, as what is matched on says: which data it is, and
+-- at what (an `Env ts`, where `ts` is known to be `t :: us`).
+fun dataIn (tc : Checker s) (s : Scope s) (ty : Value) : Value ! { St s | e } = if V.isEmpty s.matched then ty else matchedIn tc s ty
 
 -- The same as `rep`, by what `ty` says alone.
 fun repAs (tc : Checker s) (s : Scope s) (ty : Value) : TRep ! { St s | e } =
@@ -436,13 +451,16 @@ fun familyAt (tc : Checker s) (s : Scope s) (l : Int) (kind : Value) (sp : [Elim
   | Just (k, _, types) ->
       if not (isUniverse tc k) then TRep.Computed
       else if V.isEmpty types then TRep.Var l
-      else
-        let known = getRef s.applied in
-        match V.find (\i -> V.get known i == Just (l, types)) (V.range 0 (V.len known)) with
-        | Just i -> TRep.Of i
-        | None ->
-            let w = setRef s.applied (V.pushBack known (l, types)) in
-            TRep.Of (V.len known)
+      else appliedTo s l types
+
+-- The `TRep.Of` of the family at `l`, at `types`.
+fun appliedTo (s : Scope s) (l : Int) (types : [TRep]) : TRep ! { St s | e } =
+  let known = getRef s.applied in
+  match V.find (\i -> V.get known i == Just (l, types)) (V.range 0 (V.len known)) with
+  | Just i -> TRep.Of i
+  | None ->
+      let w = setRef s.applied (V.pushBack known (l, types)) in
+      TRep.Of (V.len known)
 
 -- The family a `TRep.Of` is of, and the types it is at.
 @pub fun appliedAt (s : Scope s) (n : Int) : (Int, [TRep]) ! { St s | e } = V.getOr (0, []) (getRef s.applied) n
@@ -620,18 +638,20 @@ fun ofAnything (tc : Checker s) (v : Value) (given : Int) : Value ! { St s | e }
 -- one: `False` for `Effect`, `True` for `Effect []`.
 @pub fun effectBinderKind (tc : Checker s) (s : Scope s) (ty : Core) : Maybe Bool ! { St s | e } = rowKind tc (eval tc s.ctx.env ty)
 
--- Move the type of the recursive definition `u`, defined where `at`
--- variables were in scope, to where linking put them: the variable at each
--- level `l` is now at `moved l`. (A recursive definition inside another has
--- a type that may mention the variables of the one it is in, and linking
--- puts the packages before it in front of them.)
-@pub fun relocate (tc : Checker s) (u : Int) (at : Int) (moved : Int -> Int) : () ! { St s | e } =
+-- Declare the recursive definition `u`, inside another, of type `ty`, said
+-- where `at` variables were in scope, as linking has put it: the variable at
+-- each level `l` is now at `moved l`. (Its type may mention the variables of
+-- the one it is in, and linking puts the packages before it in front of them.)
+@pub fun declareLocal (tc : Checker s) (u : Int) (at : Int) (ty : Core) (moved : Int -> Int) : () ! { St s | e } =
+  let env = V.foldl (\en l -> Va.push en (Va.vvar (moved l) "x")) (Va.emptyEnv ()) (V.range 0 at) in
+  setRef tc.constants (Hm.insert u (eval tc env ty) (getRef tc.constants))
+
+-- Declare `copy`, the recursive definition `u` inside another again, with the
+-- variables it is defined under, `at` of them, at `moved` of each.
+@pub fun declareCopy (tc : Checker s) (u : Int) (copy : Int) (at : Int) (moved : Int -> Int) : () ! { St s | e } =
   match Hm.lookup u (getRef tc.constants) with
   | None -> ()
-  | Just ty ->
-      let c = quote tc at ty in
-      let env = V.foldl (\en l -> Va.push en (Va.vvar (moved l) "x")) (Va.emptyEnv ()) (V.range 0 at) in
-      setRef tc.constants (Hm.insert u (eval tc env c) (getRef tc.constants))
+  | Just ty -> declareLocal tc copy at (quote tc at ty) moved
 
 -- The name and kind of the effect variable at a level, as effectBinderKind
 -- gives it, or None if it binds anything else.
@@ -765,6 +785,11 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
       let isIn = \table -> match head with | Core.Opaque u _ -> Hm.member u (getRef table) | _ -> False in
       let constructor = isIn tc.ctors in
       let operation = isIn tc.ops in
+      -- what its effect is of, the clause that handles it knows as it is
+      -- here, and takes what is of it so: only what is the operation's own is
+      -- it told of
+      let theirs = match head with | Core.Opaque u _ -> effectParams tc u | _ -> 0 in
+      let unkept = newRef None in
       let end =
         V.foldl
           (\acc ia ->
@@ -774,8 +799,10 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                 let (i, a) = ia in
                 (match known tc s t with
                  | Value.Pi _ _ grade _ dom cod ->
-                     let v = eval tc s.ctx.env a in
                      let isFormer = M.isSome (former tc dom) in
+                     -- (a constructor's family is what it is here, as it is
+                     -- where the value is matched on: see `altReps`)
+                     let v = (if constructor and isFormer then dataIn tc s (eval tc s.ctx.env a) else eval tc s.ctx.env a) in
                      let here = match known tc s plain with | Value.Pi _ _ _ _ d c -> Just (d, c) | _ -> None in
                      let is = if isFormer then TRep.Desc else rep tc s dom in
                      let taken = not isFormer and not (isZero tc grade) and not (V.getOr False wrapped i) in
@@ -786,7 +813,7 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                      let plain2 = match here with | Just (_, c) -> apply tc c v | None -> plain in
                      let given = if isFormer then fst (repOfKind tc s v dom []) else TRep.Desc in
                      -- (one that can be told when the program runs is)
-                     if isUnknown given and not (canTell s given there) then
+                     if i >= theirs and isUnknown given and not (canTell s given there) then
                        let st = steady tc s v in
                        -- (what a constructor holds of a type is as it is, and
                        -- so is never made `any`; of a family, as it is told)
@@ -794,7 +821,14 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                          let text = match marked with | None -> Just (valueText tc linear s v) | _ -> marked in
                          -- (its descriptor: see `Lower.arguments`)
                          Just (apply tc cod (anyType ()), plain2, V.pushBack reps TRep.Any, text, doms2, same and st, wraps2)
-                       else Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2)
+                       else
+                         -- (`F a`, where `F True b` is an `Int` and `F False
+                         -- b` an `Of b`: what is of it is kept as it is for
+                         -- the one and as `any` for the other, and it is not
+                         -- known which)
+                         let unclear = M.isNone (getRef unkept) and V.any (\l -> l >= s.ctx.lvl) (toldBy s given) and keeps tc s.ctx.lvl (apply tc cod (anyType ())) in
+                         let w = if unclear then setRef unkept (Just (valueText tc linear s v)) else () in
+                         Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2)
                      else Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2)
                  | _ -> None))
           (Just (t0, t0, [], None, [], True, []))
@@ -807,12 +841,19 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
           let result = rep tc s bare in
           -- what it still takes, and gives in the end
           let waits = M.isSome marked and (match known tc s bare with | Value.Pi _ _ _ _ _ _ -> True | _ -> False) and toldAny tc s.ctx.lvl t in
-          if M.isNone marked or constructor then Just (Walk { args = reps, result, waits, spoiled = None, wraps })
+          if M.isNone marked or constructor then Just (Walk { args = reps, result, waits, spoiled = getRef unkept, wraps })
           else
             -- (what an operation takes and gives is `any` at its handler too,
             -- whatever its effect is told)
             let bad = V.any (\d -> fst (spoils tc s.ctx.lvl d same [])) doms or fst (restSpoils tc s.ctx.lvl t operation same []) in
             Just (Walk { args = reps, result, waits, spoiled = if bad then marked else None, wraps })
+
+-- Whether a constructor, what is left of whose type is `ty` of a family, has a
+-- field there when the program runs that is of it.
+fun keeps (tc : Checker s) (lvl : Int) (ty : Value) : Bool ! { St s | e } =
+  match force tc ty with
+  | Value.Pi nm _ grade _ dom cod -> (not (isZero tc grade) and toldAny tc lvl dom) or keeps tc (lvl + 1) (apply tc cod (Va.vvar lvl nm))
+  | _ -> False
 
 -- Whether a type given, a family over values, is the same whatever is
 -- matched on here: one that computes from what it is given alone.
@@ -1043,6 +1084,13 @@ fun marked (tc : Checker s) (s : Scope s) (ty0 : Value) : Value ! { St s | e } =
        | None -> ty)
   | _ -> ty
 
+-- How many of an operation's erased arguments are its effect's own
+-- parameters: none, for what is no operation.
+fun effectParams (tc : Checker s) (op : Int) : Int ! { St s | e } =
+  match M.andThen (\o -> match o with | OpInfo.OpInfo _ eff _ _ _ _ -> Hm.lookup eff (getRef tc.effects)) (Hm.lookup op (getRef tc.ops)) with
+  | Just (EffectInfo.EffectInfo _ kinds _) -> V.len kinds
+  | None -> 0
+
 -- Which of an operation's erased arguments are types, or families, of its
 -- own (with how many types each takes) that what it is given is of, `collect
 -- : {a : Type} -> a -> List a`: what handles one is told how that is
@@ -1050,18 +1098,12 @@ fun marked (tc : Checker s) (s : Scope s) (ty0 : Value) : Value ! { St s | e } =
 -- `abort`'s, tells it nothing: it has no value of it to give.)
 @pub fun opTypes (tc : Checker s) (op : Int) : [(Int, Int)] ! { St s | e } =
   match (Hm.lookup op (getRef tc.constants), Hm.lookup op (getRef tc.ops)) with
-  | (Just ty, Just (OpInfo.OpInfo _ eff _ erased arity _)) ->
+  | (Just ty, Just (OpInfo.OpInfo _ _ _ erased arity _)) ->
       let base = (initial tc).lvl in
-      let theirs = match Hm.lookup eff (getRef tc.constants) with | Just t -> pis tc t base 0 | None -> 0 in
+      let theirs = effectParams tc op in
       let (types, told) = opTypesFrom tc ty theirs erased (erased + arity) base 0 [] [] in
       V.filter (\t -> V.elem (fst t) told) types
   | _ -> []
-
--- How many arguments a function type takes.
-fun pis (tc : Checker s) (ty : Value) (lvl : Int) (n : Int) : Int ! { St s | e } =
-  match force tc ty with
-  | Value.Pi nm _ _ _ _ cod -> pis tc (apply tc cod (Va.vvar lvl nm)) (lvl + 1) (n + 1)
-  | _ -> n
 
 fun opTypesFrom (tc : Checker s) (ty : Value) (theirs : Int) (erased : Int) (all : Int) (base : Int) (i : Int) (types : [(Int, Int)]) (told : [Int]) : ([(Int, Int)], [Int]) ! { St s | e } =
   if i >= all then (types, told)
@@ -1273,10 +1315,10 @@ fun indices (tc : Checker s) (s : Scope s) (inner : Scope s) (ty : Value) (u : I
       (V.range 0 vars)
   in
   match made with
-  | Just t -> indexPairs tc s.ctx.lvl [(fst (splitComp tc t), ty)] []
+  | Just t -> indexPairs tc s.ctx.lvl (ctorParams tc u) [(fst (splitComp tc t), ty)] []
   | None -> []
 
-fun indexPairs (tc : Checker s) (lvl : Int) (pairs : [(Value, Value)]) (out : [(Int, Value)]) : [(Int, Value)] ! { St s | e } =
+fun indexPairs (tc : Checker s) (lvl : Int) (params : Int) (pairs : [(Value, Value)]) (out : [(Int, Value)]) : [(Int, Value)] ! { St s | e } =
   match V.last pairs with
   | None -> out
   | Just (made0, is0) ->
@@ -1286,19 +1328,25 @@ fun indexPairs (tc : Checker s) (lvl : Int) (pairs : [(Value, Value)]) (out : [(
       let bare = \v -> match v with | Value.Rigid l _ sp -> (if V.isEmpty sp then Just l else None) | _ -> None in
       let isUnknown = \v -> match v with | Value.Flex _ _ -> True | Value.Error -> True | _ -> False in
       let unknown = isUnknown made or isUnknown is in
+      -- (an erased argument of the constructor's own is what the variable it is
+      -- equated with is, and not the other way: that may be there when the
+      -- program runs)
+      let own = match bare made with | Just l -> l >= lvl and l < lvl + params | None -> False in
+      if own then indexPairs tc lvl params rest (if unknown then out else match bare made with | Just l -> V.pushBack out (l, is) | None -> out)
+      else
       (match (bare made, bare is) with
        | (a, Just b) ->
-           if a == Just b or unknown or b >= lvl then indexPairs tc lvl rest out else indexPairs tc lvl rest (V.pushBack out (b, made))
+           if a == Just b or unknown or b >= lvl then indexPairs tc lvl params rest out else indexPairs tc lvl params rest (V.pushBack out (b, made))
        -- (`Refl : Eq x x` making an `Eq b True`, the `x` being `b`)
-       | (Just a, None) -> indexPairs tc lvl rest (if a < lvl and not unknown then V.pushBack out (a, is) else out)
+       | (Just a, None) -> indexPairs tc lvl params rest (if a < lvl and not unknown then V.pushBack out (a, is) else out)
        | _ ->
            (match (made, is) with
             | (Value.Opaque a _ xs, Value.Opaque b _ ys) ->
                 if a == b and V.len xs == V.len ys then
                   let more = V.concatMap (\xy -> match xy with | (Elim.App x, Elim.App y) -> [(x, y)] | _ -> []) (V.zip xs ys) in
-                  indexPairs tc lvl (V.append rest more) out
-                else indexPairs tc lvl rest out
-            | _ -> indexPairs tc lvl rest out))
+                  indexPairs tc lvl params (V.append rest more) out
+                else indexPairs tc lvl params rest out
+            | _ -> indexPairs tc lvl params rest out))
 
 -- The scope inside an alternative of a `case` on the `Bool` `scrutinee`.
 @pub fun boolScope (s : Scope s) (scrutinee : Core) (b : Bool) : Scope s =
@@ -1350,7 +1398,7 @@ fun matchedOn (s : Scope s) (scrutinee : Core) : Maybe Int =
 -- module's.
 @pub fun constantsIn (tc : Checker s) (s : Scope s) (ty : Value) : [Int] ! { St s | e } = constantsOf (quote tc s.ctx.lvl ty)
 
-fun constantsOf (c : Core) : [Int] =
+@pub fun constantsOf (c : Core) : [Int] =
   let each = \xs -> V.concatMap constantsOf xs in
   match c with
   | Core.Opaque u _ -> [u]
@@ -1485,8 +1533,11 @@ fun metasIn (c : Core) (acc : [Int]) : [Int] =
       | _ -> acc
 
 -- `c`, made where `d` binders fewer are, put under them.
-@pub fun shifted (c : Core) (d : Int) : Core =
-  C.transform c 0 (\v e ->
+@pub fun shifted (c : Core) (d : Int) : Core = shiftedUnder c d 0
+
+-- The same, of what is under `own` binders of its own.
+@pub fun shiftedUnder (c : Core) (d : Int) (own : Int) : Core =
+  C.transform c own (\v e ->
     match v with
     | Core.Var i x -> if i >= e then Just (Core.Var (i + d) x) else None
     | _ -> None)

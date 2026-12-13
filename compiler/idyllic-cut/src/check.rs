@@ -10,8 +10,9 @@
 //! for.
 //!
 //! What a closure takes is not written where it is applied (`apply(x; k)` of
-//! a `ptr`), and neither is what an array or a data type's own parameter
-//! holds: that is for [`crate::run`], which does the same as a program runs.
+//! a `ptr`): which may be there [`crate::flow`] works out. What an array or a
+//! data type's own parameter holds is for [`crate::run`], which does the same
+//! as a program runs.
 //!
 //! A value bound again, `<x | μ̃ y: i64. ..>` with `x: 'a`, is how the
 //! lowering says it knows more here of what `'a` is (the alternative where
@@ -60,6 +61,7 @@ pub fn check(p: &Program) -> Vec<String> {
         let env = Scope { halt: Some(v.rep.clone()), ..Scope::default() };
         c.statement(&v.body, &env, &mut Vec::new());
     }
+    c.errors.extend(crate::flow::check(p));
     c.errors
 }
 
@@ -573,7 +575,7 @@ fn same_kind(a: &Rep, b: &Rep) -> bool {
 /// looks at, may be held as `any`, in a box or not, where what is of its type
 /// may be a pointer elsewhere: `Vect n a`, `()` or a pair. A type is nothing
 /// either, where a function generic in what it is given is given one.
-fn goes(held: &Rep, want: &Rep) -> bool {
+pub(crate) fn goes(held: &Rep, want: &Rep) -> bool {
     held == want || *held == Rep::Unit || alike(held, want) || *want == Rep::Unit && (*held == Rep::Desc || alike(held, &Rep::Any))
 }
 
