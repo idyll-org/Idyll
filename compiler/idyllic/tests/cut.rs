@@ -211,7 +211,7 @@ fn a_program_of_type_families_is_lowered_or_refused() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(lowers > 220 && refused > 25, "{lowers} lowered, {refused} refused");
+    assert!(lowers > 300 && refused > 15, "{lowers} lowered, {refused} refused");
 }
 
 /// Where how a value is held is not told, the program is refused, and never
@@ -626,6 +626,32 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1", "{clause}");
         assert!(most > 0 && most < 100_000, "{clause}: {most} kB");
     }
+}
+
+/// A type that a constructor takes and its own type does not tell is held in its
+/// value, as its descriptor: nothing else could say how what is of it is. One
+/// the type does tell is not, and a list's or a pair's value is as small as it
+/// was.
+#[test]
+fn a_type_a_constructors_own_does_not_tell_is_held() {
+    let shown = "data Sh : Type 1 where\n  Sh : {a : Type} -> a -> (a -> String) -> Sh\n\nsh : Sh -> String\nsh (Sh.Sh x f) = f x\n\n";
+    let text = lowered(&format!("{shown}sh (Sh.Sh 3 (\\n -> \"n\"))\n"));
+    has(&text, "data idyll:Main/Sh { Sh(desc, any, ptr) }");
+    has(&text, "idyll:Main/Sh.Sh(desc(i64), idyll:Prelude/\"#Box\".Box(3), cocase");
+    // of a family that takes types, two things are
+    let text = lowered("data Cn : Type 1 where\n  Cn : {f : Type -> Type} -> f Int -> Cn\n\nn : Cn -> Int\nn (Cn.Cn x) = 4\n\nn (Cn.Cn {List} Nil)\n");
+    has(&text, "data idyll:Main/Cn { Cn(desc, i64, any) }");
+    // and where the type says some of them, the others
+    let ex = "data Ex : Type -> Type 1 where\n  Va : {a : Type} -> a -> Ex a\n  Fst : {a b : Type} -> Ex (a, b) -> Ex a\n  Pr : {a b : Type} -> Ex a -> Ex b -> Ex (a, b)\n\n\
+              size : {a : Type} -> Ex a -> Int\nsize (Ex.Va x) = 1\nsize (Ex.Fst p) = size p\nsize (Ex.Pr x y) = size x + size y\n\n";
+    let text = lowered(&format!("{ex}size (Ex.Fst (Ex.Pr (Ex.Va 1) (Ex.Va \"s\")))\n"));
+    has(&text, "data idyll:Main/Ex <'a0> { Va('a0); Fst(desc, ptr); Pr(desc, desc, ptr, ptr) }");
+    let plain = "data Tr a = Lf | Nd (Tr a) a (Tr a)\n\ndata Bx : Type -> Type where\n  Bx : {a : Type} -> a -> Bx a\n\nget : Bx Int -> Int\nget (Bx.Bx n) = n\n\n";
+    let text = lowered(&format!("{plain}(get (Bx.Bx 3), Tr.Nd Tr.Lf 2.5 Tr.Lf, Just 3, 4 :: Nil)\n"));
+    has(&text, "data idyll:Main/Tr <'a0> { Lf; Nd(ptr, 'a0, ptr) }");
+    has(&text, "data idyll:Main/Bx <'a0> { Bx('a0) }");
+    has(&text, "{ Nothing; Just('a0) }");
+    has(&text, "{ Nil; \"::\"('a0, ptr) }");
 }
 
 /// A function with many values each of a type of its own to be worked out: what

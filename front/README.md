@@ -1151,7 +1151,22 @@ after it, `<'d_Elem = d_d_Elem>`, so that a value of `Elem c` there has
 the representation variable `'d_Elem` (`TRep.Field`: a type that unfolds
 to a `case` on a variable reading such a field). A caller passes what that
 field of the dictionary it gives is (`Typer.fieldRep`): a constant for a
-known instance, its own descriptor for one it was given.
+known instance, its own descriptor for one it was given. A family there that
+computes (`sh = Sh Of pick get`) has none, and what is of it is `any` where a
+function is told of it, so a known instance's own methods, `sh.un True
+(sh.mk True)`, are told the same (`Typer.toldRecord`). One given only some of
+its arguments, `ap (sh.un True) (sh.mk True)`, is the function that takes the
+rest and calls it (`Typer.expanded`).
+
+A constructor is given a type as a function is: a field that is one is its
+descriptor, and an implicit argument that is one, the `a` of `Sh : {a : Type} ->
+a -> (a -> String) -> Sh`, is held in the value as its descriptor too, before
+the fields (`Typer.heldTypes`), since nothing else says it where the value is
+matched on. One the value's own type says, the `a` of a `Just : a -> Maybe a` or
+of `If : Ex Bool -> Ex a -> Ex a -> Ex a`, is not held: what is matched on is at
+that type. A family that takes types is held as two things, as it is passed. A
+value of such a type is `any` in the constructor's field, as of any type a field
+tells.
 
 An erased argument is not passed to a `def`, and an erased field of a
 constructor is not there (`Typer.erasedFields`). But a function that is a
@@ -1233,7 +1248,8 @@ told. The resuming is left out of that where it can be: what it was in would be
 waiting for the whole rest of the program, and a loop that performs would keep
 one for each time round. So a clause that ends in resuming whichever way it
 goes resumes in its own body, with what each way gives (`resuming`), as a
-clause that is told nothing does. A resumption used as a value is made the
+clause that is told nothing does. So for an operation that gives a value of its
+effect's parameter, which comes in a box as well. A resumption used as a value is made the
 function that resumes, which takes what its type says: what the runtimes resume
 with may be a box of that. A call of a recursive definition inside another is
 made a `def` too where what that uses of where it is has a type only a
@@ -1282,7 +1298,9 @@ where it takes or gives one as it is, and is refused where it is inside
 something else (`Ty.walk`). A function it is given that takes or gives what
 is of it is made one of `any`: an object that takes one in that form, takes
 it out, calls the function given, and does the same the other way with what
-comes back (`converted`). An operation's own family is told so as well, and
+comes back (`converted`). What it gives may be a function itself, `app {W} True
+f 4` with a `W True` an `Int -> Int`: that comes back first, and is applied then
+(`Walk.applied`). An operation's own family is told so as well, and
 one its effect is of is not (`effectParams`): `E Of` says it to the performer
 and to the handler alike, so both hold what is of it as `Of` says.
 

@@ -232,6 +232,10 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
             "locals-in-an-argument-of-one-given-some", "copies-under-what-computes",
             "told-by-a-field-two-definitions-out", "clauses-of-families-and-resumed-often",
+            "existentials-objects-and-families", "what-a-family-makes-applied-to-more",
+            "resumptions-of-effects-with-a-parameter", "an-instance-whose-family-computes",
+            "a-known-instance-whose-family-computes", "an-instance-with-a-type-and-a-family-over-it",
+            "a-method-given-part-of-its-arguments",
         ],
     ),
     (

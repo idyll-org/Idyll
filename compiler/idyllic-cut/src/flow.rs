@@ -419,6 +419,14 @@ impl<'p> Flow<'p> {
             }
             for (i, (_, held)) in s.args.iter().enumerate() {
                 let Some(given) = held.as_ref().and_then(|r| self.ways(r, 0)) else { continue };
+                // (one that takes a box is nowhere but where its clause
+                // resumes, or a part of that, as it is no function that
+                // whatever else may be there is one like: so it is held to
+                // by itself)
+                if i == 0 && resumed.contains(&&Rep::Any) && unfit(&given, &[Rep::Any], |g, t| goes(g, t)) {
+                    out.push(format!("in {}: a resumption is given {}, and takes `any`", s.at, listed(&given)));
+                    continue;
+                }
                 let takes = objects.iter().filter_map(|m| m.params.get(i)).map(|b| &b.rep).chain(resumed.iter().copied().filter(|_| i == 0));
                 let takes: Vec<Option<Vec<Rep>>> = takes.map(|r| self.ways(r, 0)).collect();
                 if takes.iter().any(Option::is_none) {

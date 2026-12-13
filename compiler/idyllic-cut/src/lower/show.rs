@@ -279,6 +279,15 @@ impl Lower<'_> {
     fn shown_fields(&mut self, s: &Scope, c: &ShownCtor) -> Option<(Vec<(Binder, bool)>, Vec<Producer>)> {
         let (mut binders, mut vars) = (Vec::new(), Vec::new());
         let declared = self.unknown_fields(c.unique);
+        // (the types it holds, which are not shown)
+        let held = self.typer.held_types(c.unique);
+        let params = self.typer.ctor_params(c.unique);
+        for n in held.iter().take(params).flatten() {
+            binders.push((Binder { name: self.name("d"), rep: Rep::Desc }, false));
+            if *n > 0 {
+                binders.push((Binder { name: self.name("w"), rep: Rep::I64 }, false));
+            }
+        }
         for (i, f) in c.fields.iter().enumerate() {
             let rep = match f {
                 ShownField::Value(ty) => self.flat_rep(s, ty)?,
@@ -292,6 +301,9 @@ impl Lower<'_> {
             vars.push(Producer::Var(name.clone()));
             let any = declared.get(i) == Some(&true) || c.held.get(i) == Some(&typer::Rep::Any);
             binders.push((Binder { name, rep }, any));
+            if held.get(params + i).copied().flatten().is_some_and(|n| n > 0) {
+                binders.push((Binder { name: self.name("w"), rep: Rep::I64 }, false));
+            }
         }
         Some((binders, vars))
     }
