@@ -650,7 +650,9 @@ impl Checker {
     /// computation has effects.
     pub(super) fn pure(&mut self, ctx: &Ctx, node: NodeId, usage: &Usage) -> bool {
         let Some(effects) = self.effects_of(usage) else { return true };
-        let effects = self.quote(ctx.lvl, effects);
+        // (they may be told by what is bound inside the type: `(n : Nat) ->
+        // Eq (f n) n`, with nothing known of `f`)
+        let effects = self.quote(ctx.lvl.max(1 << 30), effects);
         self.error(node, TypeErrorKind::ImpureType(effects));
         false
     }
