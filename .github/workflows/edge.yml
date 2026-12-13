@@ -4,7 +4,7 @@
 # `edge` is `master` and whatever is finished and not merged yet, so that it
 # can be tried on any machine before it is: nothing in it has to have been
 # reviewed, and the branch is remade, not merged. Install it with
-# `meadowup install idyll edge`, and again for a newer one; `meadowup default
+# `meadowup install idyll edge`, and again for a newer one; `meadowup install
 # idyll nightly` goes back.
 #
 # The builds are `release.yml`'s, as a nightly's are, made with Meadow's own
@@ -71,4 +71,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --title "$NAME" \
-            --notes "The branch \`edge\` as of $COMMIT: \`master\` and work that is not merged or reviewed yet. It may be wrong. Install it, or a newer one, with \`meadowup install idyll edge\`; \`meadowup default idyll nightly\` goes back."
+            --notes "The branch \`edge\` as of $COMMIT: \`master\` and work that is not merged or reviewed yet. It may be wrong. Install it, or a newer one, with \`meadowup install idyll edge\`; \`meadowup install idyll nightly\` goes back."
