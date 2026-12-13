@@ -482,7 +482,7 @@ impl Layouter {
     }
 
     /// '}' closes an explicit block; if that block was opened by 'let {' its
-    /// closing keyword may follow immediately.
+    /// closing keyword follows, on that line or a later one.
     fn close_explicit(&mut self, t: &Spanned<Token>, ms: &[Marked], i: usize) -> usize {
         if let Some(ctx) = self.top() {
             // inside a `#[`, `[` or `(`: the parser reports the `}`
@@ -491,7 +491,8 @@ impl Layouter {
                 return i + 1;
             }
             if ctx.is_explicit() {
-                match (&ctx.closer, ms.get(i + 1)) {
+                let next = (i + 1..ms.len()).find(|j| !matches!(ms[*j], Marked::Indent { .. })).unwrap_or(ms.len());
+                match (&ctx.closer, ms.get(next)) {
                     (None, _) => {
                         self.emit(t.node.clone(), t.span);
                         self.stack.pop();
@@ -501,7 +502,7 @@ impl Layouter {
                         self.emit(t.node.clone(), t.span);
                         self.emit(kw.node.clone(), kw.span);
                         self.stack.pop();
-                        return i + 2;
+                        return next + 1;
                     }
                     _ => {}
                 }
