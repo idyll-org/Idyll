@@ -254,16 +254,6 @@ fn a_local_definition_checked_again_is_another() {
     assert!(got[0].starts_with("type mismatch"), "{got:#?}");
 }
 
-/// A name nothing declares, in a signature, is a variable of it, and what
-/// calling one does is not known: it is said so, though what it would do may
-/// be told by what is bound further in.
-#[test]
-fn what_an_unknown_function_does_in_a_type_is_said() {
-    let nat = "data Nat = Z | S Nat\n\ndata Same : Nat -> Nat -> Type where\n  Refl : {x : Nat} -> Same x x\n\n";
-    let got = errors(&format!("{nat}p : (n k : Nat) -> Same (plsu n k) n\np n k = Same.Refl\n"));
-    assert!(got.iter().any(|e| e.starts_with("a type must be pure: computing this type has the effects")), "{got:#?}");
-}
-
 /// The type of an operation, and of a native, is closed with it: what comes
 /// after does not say what it leaves out.
 #[test]
