@@ -51,7 +51,8 @@
 --   other; and where there are `broad` nodes of one thing already, which is far
 --   more than is written in most programs, no function inside itself. One past
 --   that is a parameter, as data is, and goes where nothing is known of it: its
---   body is gone through there;
+--   body is gone through there. (A group that is not seen to end then is said to
+--   have this in it, `Counted.Deep`);
 -- * a node applies no more than `mostSteps` functions as it
 --   goes. After that, one that is applied is a node, and the call of it an
 --   edge. What it comes to is not known then, and that is all that is lost;
@@ -158,7 +159,9 @@ data Shape = Shape Value Int
   -- how many of the nodes are the group's own, and whether there were too many
   -- others to look at
   own : StRef s Int,
-  many : StRef s Bool
+  many : StRef s Bool,
+  -- whether there was a shape too large to be known whole
+  deep : StRef s Bool
 }
 
 -- The most nodes there may be that are not the group's own.
@@ -246,7 +249,8 @@ fun newGraph (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (all : Maybe
     left = newRef (mostLooked ()),
     handed = newRef [],
     own = newRef 0,
-    many = newRef False
+    many = newRef False,
+    deep = newRef False
   }
 
 -- Every call there is: from the group's own, each definition, or of an instance
@@ -293,6 +297,7 @@ fun judged (g : Graph s) : (Bool, Counted, Bool) ! { St s | e } =
     if ends then Counted.No
     else if not few then Counted.Many
     else if without making then Counted.Made
+    else if getRef g.deep then Counted.Deep
     else (let handed = getRef g.handed in if without (\c -> V.elem c handed) then Counted.Handed else getRef g.counted)
   in
   (ends, counted, saysSo)
@@ -613,13 +618,15 @@ record Shaping s = {
   most : Int,
   more : StRef s Int,
   holes : StRef s [Value],
-  gone : StRef s [Value]
+  gone : StRef s [Value],
+  -- whether something was one too many
+  cut : StRef s Bool
 }
 
 -- What is in a function, if it is not one too many, inside of those.
 fun within (s : Shaping s) (inside : [Written]) (here : Written) : Maybe [Written] ! { St s | e } =
   let is = \w -> match (w, here) with | (Written.Here a, Written.Here b) -> alike a b | (Written.Named u, Written.Named v) -> u == v | _ -> False in
-  if getRef s.more == 0 or V.len (V.filter is inside) >= s.most then None
+  if getRef s.more == 0 or V.len (V.filter is inside) >= s.most then (let w = setRef s.cut True in None)
   else
     let w = setRef s.more (getRef s.more - 1) in
     Just (V.pushBack inside here)
@@ -807,7 +814,7 @@ fun filled (g : Graph s) (v : Value) (first : Int) : Value =
       (\ia ->
         match ia with
         | (i, a) ->
-            let s = Shaping { most, more = newRef (largest ()), holes = newRef [], gone = newRef [] } in
+            let s = Shaping { most, more = newRef (largest ()), holes = newRef [], gone = newRef [], cut = g.deep } in
             (match if i < knownTo then shapeOf g s [] a else None with
              | Just value -> (Just (i, Shape.Shape value (V.len (getRef s.holes))), getRef s.holes, getRef s.gone)
              | None -> (None, [], if concerned g a then [a] else [])))

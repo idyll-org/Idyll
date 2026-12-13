@@ -250,6 +250,7 @@ fun howCounted (counted : Counted) : String =
   | Counted.Around -> "around"
   | Counted.Made -> "made"
   | Counted.Handed -> "handed"
+  | Counted.Deep -> "deep"
   | Counted.Many -> "many"
   | _ -> ""
 

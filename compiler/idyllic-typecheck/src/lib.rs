@@ -551,6 +551,7 @@ fn not_seen_to_end(name: &str, counted: &termination::Counted, or: &str) -> Stri
         Counted::Apart => "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call".into(),
         Counted::Around => "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n".into(),
         Counted::Handed => "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything".into(),
+        Counted::Deep => "functions are put inside each other here more than are followed, so it is not known what each is called with: give some of them a name, with what they take".into(),
         Counted::Up | Counted::Made | Counted::Many | Counted::No => return or.into(),
     };
     format!("{why}. Or {or}")

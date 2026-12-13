@@ -197,6 +197,8 @@ pub enum Counted {
     /// nor here: it is given to what cannot be looked at, and so may be
     /// called with anything
     Handed,
+    /// functions are put inside each other more than are followed
+    Deep,
     /// there is more to look at than is looked at
     Many,
     /// `f n = if n <= m then f (n + 1) else 0`: there is a test, which lets it

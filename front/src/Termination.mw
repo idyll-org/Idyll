@@ -107,10 +107,11 @@ data Call = Call Int Int [Maybe (Int, Int)]
 -- is a test, and it lets it go past the largest `Int` to the smallest, as `if n
 -- <= m then f (n + 1)` does. Or nothing is counted: an instance is used in
 -- making it (`Made`); or one is given to what cannot be looked at, and so may be
--- called with anything (`Handed`). Or there is more to look at than is looked at.
+-- called with anything (`Handed`); or functions are put inside each other more
+-- than are followed (`Deep`). Or there is more to look at than is looked at.
 @pub
 @derive(PartialEq)
-data Counted = No | Down | Up | Apart | Around | Made | Handed | Many
+data Counted = No | Down | Up | Apart | Around | Made | Handed | Deep | Many
 
 -- One call and then another.
 fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (Int, Int)] =

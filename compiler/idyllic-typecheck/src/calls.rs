@@ -51,7 +51,8 @@
 //!   inside each other; and where there are [`BROAD`] nodes of one thing
 //!   already, which is far more than is written in most programs, no function
 //!   inside itself. One past that is a parameter, as data is, and goes where
-//!   nothing is known of it: its body is gone through there;
+//!   nothing is known of it: its body is gone through there. (A group that is
+//!   not seen to end then is said to have this in it, [`Counted::Deep`]);
 //! * a node applies no more than [`super::trace::MOST_STEPS`] functions as it
 //!   goes. After that, one that is applied is a node, and the call of it an
 //!   edge. What it comes to is not known then, and that is all that is lost;
@@ -163,6 +164,8 @@ pub(super) struct Graph<'a> {
     own: usize,
     /// whether there were too many to look at
     many: bool,
+    /// whether there was a shape too large to be known whole
+    deep: std::cell::Cell<bool>,
     /// the calls with fewer arguments than there are to give
     handed: HashSet<Call>,
 }
@@ -206,6 +209,7 @@ impl<'a> Graph<'a> {
             used: RefCell::default(),
             own: 0,
             many: false,
+            deep: std::cell::Cell::new(false),
             handed: HashSet::new(),
         }
     }
@@ -255,6 +259,7 @@ impl<'a> Graph<'a> {
             true => Counted::No,
             false if self.many => Counted::Many,
             false if without(&making) => Counted::Made,
+            false if self.deep.get() => Counted::Deep,
             false if without(&|c| self.handed.contains(c)) => Counted::Handed,
             false => self.counted,
         };
@@ -781,10 +786,12 @@ impl<'a> Graph<'a> {
         };
         let many = self.nodes.iter().filter(is).count() >= BROAD;
         let deepest = if many { BROADEST } else { DEEPEST };
-        let (mut known, mut given, mut escape) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut known, mut given, mut escape, mut cut) = (Vec::new(), Vec::new(), Vec::new(), false);
         for (i, a) in args.iter().enumerate() {
-            let mut s = Shaping { deepest, left: LARGEST, inside: Vec::new(), data: Vec::new(), escape: Vec::new() };
-            match if i < known_to { self.shape(a, &mut s) } else { None } {
+            let mut s = Shaping { deepest, left: LARGEST, inside: Vec::new(), data: Vec::new(), escape: Vec::new(), cut: false };
+            let shape = if i < known_to { self.shape(a, &mut s) } else { None };
+            cut |= s.cut;
+            match shape {
                 Some(value) => {
                     known.push((i, Shape { value, data: s.data.len() }));
                     given.extend(s.data);
@@ -795,6 +802,9 @@ impl<'a> Graph<'a> {
             }
         }
         given.extend(args.iter().enumerate().filter(|(i, _)| !known.iter().any(|(j, _)| i == j)).map(|(_, a)| a.clone()));
+        if cut {
+            self.deep.set(true);
+        }
         let facts = if known.is_empty() { Vec::new() } else { facts(&given) };
         let node = self.node(what, known, facts)?;
         Some(Target { node, given, escape })
@@ -842,6 +852,8 @@ struct Shaping {
     /// part of it, so that nothing is known of what becomes of it
     data: Vec<Rc<Value>>,
     escape: Vec<Rc<Value>>,
+    /// whether something was one too many
+    cut: bool,
 }
 
 /// Where a function is written: here; or it is a definition.
@@ -859,6 +871,7 @@ impl Shaping {
             _ => false,
         };
         if self.left == 0 || self.inside.iter().filter(is).count() >= self.deepest {
+            self.cut = true;
             return None;
         }
         self.left -= 1;
