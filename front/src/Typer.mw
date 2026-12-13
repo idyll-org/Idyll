@@ -147,6 +147,13 @@ def anyUnique : Int = 0 - 7
 
 fun anyType () : Value = Value.Opaque anyUnique "any" []
 
+-- The same, for one whose values are all pointers or strings, which are `any`
+-- as they are: how a value of it is given, and not how one inside another is
+-- held, is all that is different.
+def heapUnique : Int = 0 - 8
+
+fun heapType () : Value = Value.Opaque heapUnique "any" []
+
 -- Where the levels of variables bound nowhere start.
 def freshLevel : Int = 4294967296
 
@@ -338,7 +345,7 @@ fun repByHead (tc : Checker s) (s : Scope s) (ty : Value) : Maybe TRep ! { St s 
   | Value.Comp a _ -> Just (repAs tc s a)
   -- a data type or an array is on the heap; an effect is no value at all
   | Value.Opaque u nm sp ->
-      if u == anyUnique then Just TRep.Any
+      if u == anyUnique or u == heapUnique then Just TRep.Any
       else if Hm.member u (getRef tc.datas) then Just TRep.Ptr
       else if isTypeNative tc u then Just TRep.Ptr
       else if Hm.member u (getRef tc.effects) then Just TRep.Erased
@@ -881,6 +888,7 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
       let ofValue = newRef False in
       let ofType = newRef False in
       let applied = newRef None in
+      let heap = newRef False in
       let end =
         V.foldl
           (\acc ia ->
@@ -931,10 +939,12 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                        -- head is told of as it is of one it is given itself)
                        (match (if constructor or isFormer then None else toldRecord tc s dom a) with
                         | Just told -> Just (apply tc cod told, plain2, V.pushBack reps is, (if M.isNone marked then Just (text tc linear s a) else marked), doms2, same, wraps2)
-                        | None -> Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2))
+                        | None ->
+                            let w = if given == TRep.Any then setRef heap True else () in
+                            Just (apply tc cod (if given == TRep.Any then heapType () else v), plain2, V.pushBack reps is, marked, doms2, same, wraps2))
                  | _ ->
                      (match known tc s plain with
-                      | Value.Pi _ _ _ _ _ _ if M.isSome marked ->
+                      | Value.Pi _ _ _ _ _ _ if M.isSome marked or getRef heap ->
                           let w = setRef applied (Just i) in
                           acc
                       | _ -> None)))

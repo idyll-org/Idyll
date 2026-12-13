@@ -145,6 +145,8 @@ enum Dest {
 #[derive(Clone, Debug)]
 enum Flow {
     Rep(Rep),
+    /// a pointer, made where it is given: no variable
+    Made(Rep),
     Of(Symbol, HashMap<String, Rep>),
     /// something not seen from here: what a closure gives back
     Unseen,
@@ -314,10 +316,22 @@ impl<'p> Checker<'p> {
     /// is.
     fn fits(&mut self, p: &Producer, held: Held, want: &Rep, what: &str) {
         let Some(held) = held else { return };
+        self.seen_as_any(Some(p), Some(&held), want, what);
         if matches!(p, Producer::Unit) || goes(&held, want) || self.may_be(&held, want) {
             return;
         }
         self.wrong(format!("{what} is `{want}`, and is given `{held}`"));
+    }
+
+    /// A variable that is a pointer or a string, or (`p` being `None`) what a
+    /// call gives that is one, given as `any` as it is. It may be a word in a
+    /// copy Meadow makes, where it is not reached, and then it is refused: so
+    /// it goes by a call of `#any` (see `Lower::kept`).
+    fn seen_as_any(&mut self, p: Option<&Producer>, held: Option<&Rep>, want: &Rep, what: &str) {
+        let seen = !self.certain && *want == Rep::Any && matches!(held, Some(Rep::Ptr | Rep::Str)) && matches!(p, None | Some(Producer::Var(_)));
+        if seen && !self.at.as_ref().is_some_and(keeps) {
+            self.wrong(format!("{what} is `any`, and is given what may be a word where it is not reached"));
+        }
     }
 
     /// The values `args` given to `params`: what each representation
@@ -346,6 +360,14 @@ impl<'p> Checker<'p> {
     /// A value held as `held` given to `k`.
     fn give(&mut self, p: Option<&Producer>, held: Held, k: &Consumer, env: &Scope, flows: &mut Vec<Flow>) {
         let unit = matches!(p, Some(Producer::Unit));
+        if let (Some(p), Consumer::MuTilde(Binder { rep, .. }, _)) = (p, k) {
+            self.seen_as_any(Some(p), held.as_ref(), rep, "what is bound");
+        }
+        if let (Some(p), Consumer::Var(j)) = (p, k) {
+            if let Some(Dest::Known(want)) = env.conts.get(j).cloned() {
+                self.seen_as_any(Some(p), held.as_ref(), &want, &format!("what `{j}` takes"));
+            }
+        }
         let check = |this: &mut Self, want: &Rep, what: &str| match (&held, unit) {
             (Some(held), false) if !goes(held, want) && !this.may_be(held, want) => this.wrong(format!("{what} is `{want}`, and is given `{held}`")),
             _ => {}
@@ -354,9 +376,14 @@ impl<'p> Checker<'p> {
             Consumer::Var(k) => match env.conts.get(k) {
                 // (one at a representation variable may be given what that
                 // is known to be in the alternative it comes from)
-                Some(Dest::Known(want)) if matches!((want, &held), (Rep::Var(_), Some(h)) if *h != Rep::Any && !matches!(h, Rep::Var(_))) => {}
+                // (another variable, where the two were found to be one)
+                Some(Dest::Known(want)) if matches!((want, &held), (Rep::Var(_), Some(h)) if *h != Rep::Any) => {}
                 Some(Dest::Known(want)) => check(self, want, &format!("what `{k}` takes")),
-                Some(Dest::Result) => flows.extend(if unit { Some(Rep::Unit) } else { held.clone() }.map(Flow::Rep)),
+                Some(Dest::Result) => {
+                    let made = !matches!(p, None | Some(Producer::Var(_)));
+                    let held = if unit { Some(Rep::Unit) } else { held.clone() };
+                    flows.extend(held.map(|r| if made { Flow::Made(r) } else { Flow::Rep(r) }));
+                }
                 Some(Dest::Elsewhere) => {}
                 // (a resumption is held, and so is a continuation never)
                 None => self.wrong(format!("the continuation `{k}` is not bound")),
@@ -419,7 +446,7 @@ impl<'p> Checker<'p> {
 
     /// What `f` gives its continuation, its variables being `is`: each way
     /// seen, through what it ends by calling (`None` for one not seen).
-    fn results(&self, f: &Symbol, is: &HashMap<String, Rep>, seen: &mut Vec<(Symbol, HashMap<String, Rep>)>) -> Vec<Held> {
+    fn results(&self, f: &Symbol, is: &HashMap<String, Rep>, seen: &mut Vec<(Symbol, HashMap<String, Rep>)>) -> Vec<(Held, bool)> {
         let this = (f.clone(), is.clone());
         if seen.contains(&this) {
             return Vec::new();
@@ -428,8 +455,9 @@ impl<'p> Checker<'p> {
         let mut out = Vec::new();
         for flow in self.gives.get(f).into_iter().flatten() {
             match flow {
-                Flow::Rep(r) => out.push(Some(put(r, is))),
-                Flow::Unseen => out.push(None),
+                Flow::Rep(r) => out.push((Some(put(r, is)), false)),
+                Flow::Made(r) => out.push((Some(put(r, is)), true)),
+                Flow::Unseen => out.push((None, false)),
                 Flow::Of(g, theirs) => {
                     let theirs = theirs.iter().map(|(a, r)| (a.clone(), put(r, is))).collect();
                     out.extend(self.results(g, &theirs, seen));
@@ -473,6 +501,9 @@ impl<'p> Checker<'p> {
                         continue;
                     }
                     let gives = self.results(f, &is, &mut Vec::new());
+                    let as_any = gives.iter().find(|(r, made)| !made && matches!(r, Some(Rep::Ptr | Rep::Str)));
+                    let as_any = as_any.and_then(|(r, _)| r.clone()).filter(|_| !keeps(f));
+                    let gives: Vec<Held> = gives.into_iter().map(|(r, _)| r).collect();
                     // (what it gives may differ from one alternative of it to
                     // another, as `pick : (b : Bool) -> Of b`'s does: one of
                     // them is what is wanted, or what that is is worked out
@@ -485,6 +516,9 @@ impl<'p> Checker<'p> {
                         },
                         _ => None,
                     };
+                    if let Some(w) = &wants {
+                        self.seen_as_any(None, as_any.as_ref(), w, &format!("what takes what {f} gives"));
+                    }
                     let fits = |r: &Rep, w: &Rep| r == w || alike(r, w) || matches!(r, Rep::Var(_));
                     let held = match &wants {
                         Some(Rep::Var(_)) | None => None,
@@ -628,6 +662,12 @@ impl<'p> Checker<'p> {
             _ => return None,
         })
     }
+}
+
+/// Whether `f` is one that gives what it is given as `any` (see
+/// `Lower::keeper`).
+fn keeps(f: &Symbol) -> bool {
+    f.package == "Prelude" && f.path.first().is_some_and(|s| s == "#any")
 }
 
 /// `r`, with each representation variable what `is` says it is.

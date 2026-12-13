@@ -1276,6 +1276,14 @@ c` making an `Iso a b`), each by what was known before it (`resolved`, `learn`).
 `rep` asks it, so `n` is an `i64` there whatever it is in: an argument, a
 function's, what another match found. Its descriptor still says the same.
 
+A pointer or a string given where `any` is wanted is `any` as it is, but goes by
+a call of `#any` (`kept`, `keeper`), which gives it back. Meadow copies `si` for
+each way an `a` is held, and puts a variable for another bound to it: in its copy
+for an `Int`, the alternative for a string is there, though nothing reaches it,
+and has the number wherever the string was. `any` is the one thing that minds,
+since Meadow refuses a word given to it (`docs/CUT.md`, open question 2). `#any`
+calls itself, where nothing gets to, so that no call of it is put in place.
+
 A `def` made of part of another is given what that part is seen to use, and a
 recursive definition inside another is lowered by what is known at every use
 of it, and not by what its first is in: `go`, used where `b` is `True` and

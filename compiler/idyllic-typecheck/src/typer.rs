@@ -120,6 +120,11 @@ pub struct ShownCtor {
 /// that is told only that what is of it is `any`: see [`Typer::walk`].
 const ANY: usize = usize::MAX - 1;
 
+/// The same, for one whose values are all pointers or strings, which are `any`
+/// as they are: how a value of it is given, and not how one inside another is
+/// held, is all that is different.
+const HEAP: usize = usize::MAX - 2;
+
 /// Where the levels of variables bound nowhere start.
 const FRESH: usize = 1 << 32;
 
@@ -524,7 +529,7 @@ impl Typer {
             Value::LitTy(_) | Value::Type(_) | Value::Row(_) => Rep::Erased,
             Value::Pi { .. } | Value::BoxTy(..) => Rep::Ptr,
             Value::Comp(a, _) => self.rep_as(s, a),
-            Value::Opaque(ANY, _, _) => Rep::Any,
+            Value::Opaque(ANY | HEAP, _, _) => Rep::Any,
             // a data type is on the heap; an effect is no value at all
             Value::Opaque(u, _, _) if self.chk.datas.contains_key(u) => Rep::Ptr,
             // an array: a heap object
@@ -1057,13 +1062,14 @@ impl Typer {
         // (the same, of the types given as they are)
         let mut plain = t.clone();
         let (mut marked, mut doms, mut steady) = (None, Vec::new(), true);
+        let mut heap = false;
         for (i, a) in args.iter().enumerate() {
             let here = match &*self.known(s, &plain) {
                 Value::Pi { dom, cod, .. } => Some((dom.clone(), cod.clone())),
                 _ => None,
             };
             let Value::Pi { grade, dom, cod, .. } = &*self.known(s, &t) else {
-                if here.is_none() || marked.is_none() {
+                if here.is_none() || marked.is_none() && !heap {
                     return None;
                 }
                 out.applied = Some(i);
@@ -1117,6 +1123,9 @@ impl Typer {
                     out.spoiled = Some(self.value_text(s, &v));
                     out.by = self.told_by(given).into_iter().filter(|l| *l < s.ctx.lvl).min().map(|l| self.name_of(s, l));
                 }
+            }
+            if n.is_some() && given == Rep::Any {
+                (v, heap) = (Rc::new(Value::Opaque(HEAP, "any".into(), Vec::new())), true);
             }
             t = self.chk.apply(cod, v);
         }

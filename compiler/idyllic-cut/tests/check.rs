@@ -311,3 +311,57 @@ def idyll:Main/\"#entry\" (; k_3: ptr) =
     );
     assert_eq!(certain(&wrong), ["in idyll:Main/\"#entry\": `s_1` of idyll:Main/f is `str`, and is given `i64`"]);
 }
+
+/// A string a match says an `a` is, given to `any` as it is: Meadow's copy for
+/// an `Int` has the number there, in the alternative for a string, and refuses
+/// the program.
+#[test]
+fn what_a_match_says_is_a_string_is_not_given_to_any_as_it_is() {
+    let program = |throw: &str| {
+        format!(
+            "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n\
+data idyll:Main/Rep {{ RI; RS }}
+
+effect idyll:Main/Exn {{ throw(any) -> i64 }}
+
+def idyll:Prelude/\"#any\".str (x_20: str; k_21: ptr) ! {{}} =
+  prim eq(0, 1; μ̃ b_22: bool.
+    prim if(b_22; μ̃ u_23: unit.
+      <x_20 | k_21>, μ̃ u_24: unit.
+      idyll:Prelude/\"#any\".str(x_20; k_21)))
+
+def idyll:Main/throws (s_30: str; k_31: ptr) =
+  {throw}
+
+def idyll:Main/f <'a_2 = d_1> (d_1: desc, r_3: ptr, x_4: 'a_2; k_5: ptr) =
+  <r_3 | case {{
+    idyll:Main/Rep.RI =>
+      <x_4 | k_5>;
+    idyll:Main/Rep.RS =>
+      <x_4 | μ̃ v_6: str.
+        idyll:Main/throws(v_6; k_5)>
+  }}>
+
+def idyll:Main/\"#entry\" (; k_7: ptr) =
+  handle {{
+    idyll:Main/Exn.throw(e_8: any; r_9: ptr, k_10: ptr) =>
+      <0 | k_10>;
+    return(x_11: i64; k_12: ptr) =>
+      <x_11 | k_12>
+  }} in μ b_13.
+    idyll:Main/f(desc(i64), idyll:Main/Rep.RI, 4; b_13)
+  ; k_7
+"
+        )
+    };
+    let copies = |text: &str| idyllic_cut::copies::check(&idyllic_cut::parse::program(text).expect("Cut"));
+    let as_it_is = program("perform idyll:Main/Exn.throw(s_30; k_31)");
+    assert_eq!(copies(&as_it_is), ["in idyll:Main/throws: the argument 0 of idyll:Main/Exn.throw is `any`, and is given `i64` in a copy", "in idyll:Main/throws: the argument 0 of idyll:Main/Exn.throw is `any`, and is given `f64` in a copy"]);
+    assert_eq!(checked(&as_it_is), ["in idyll:Main/throws: the argument 0 of idyll:Main/Exn.throw is `any`, and is given what may be a word where it is not reached"]);
+    // it runs all the same, as nothing gets there
+    assert_eq!(run(&as_it_is), Outcome::Done(None));
+    let kept = program("idyll:Prelude/\"#any\".str(s_30; μ̃ v_32: any.\n    perform idyll:Main/Exn.throw(v_32; k_31))");
+    assert_eq!(copies(&kept), [""; 0]);
+    assert_eq!(checked(&kept), [""; 0]);
+    assert_eq!(run(&kept), Outcome::Done(None));
+}
