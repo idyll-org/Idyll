@@ -30,6 +30,7 @@ use Strata.Eval (quote, splitComp)
 use Strata.Check as Ch
 use Strata.Check (Verdict)
 use Idyll.Check (Checked, checkedAgainst)
+use Idyll.Elab (Around)
 use Idyll.Rename
 use Idyll.Interface
 use Std.Collections.HashMap as Hm
@@ -88,6 +89,10 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
   -- elaborator's to hold it to: to Strata.Check it is a variable of what
   -- it gives, as the `let` it is in the program performed them already.
   let gives = \ty -> fst (splitComp tc ty) in
+  -- (and a recursive definition inside another is a constant of what is around
+  -- it, as `Elab.declareRecursive` has it)
+  let around = getRef tc.front.around in
+  let wa = V.foldl (\acc ka -> match ka with | (u, (a : Around)) -> setRef tc.constants (Hm.insert u a.whole (getRef tc.constants))) () (Hm.toVec around) in
   let wc = setRef tc.constants (Hm.map gives (getRef tc.constants)) in
   let ofValue = \b -> match b with | Binder.Binder i n ty k g -> Binder.Binder i n (gives ty) k g in
   let top = { c.top | binders = V.map ofValue c.top.binders } in
@@ -121,7 +126,8 @@ fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } 
               (match Hm.lookup u (getRef tc.constants) with
                | Just ty ->
                    let ctx = match Hm.lookup u within with | Just (cx : Ctx) -> { cx | binders = V.map ofValue cx.binders } | None -> X.prefix top l in
-                   [(Hm.getOr "?" u names, decl ctx (quote tc l ty) body)]
+                   let here = match Hm.lookup u around with | Just (a : Around) -> a.here | None -> ty in
+                   [(Hm.getOr "?" u names, decl ctx (quote tc l here) body)]
                | None -> []))
       (getRef tc.recDefs)
   in

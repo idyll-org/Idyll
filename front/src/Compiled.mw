@@ -10,7 +10,7 @@ use Strata.Core (Core)
 use Strata.Core as C
 use Strata.Value as Va
 use Strata.Tc (Tc, Meta)
-use Idyll.Elab (Checker)
+use Idyll.Elab (Checker, withoutAround)
 use Strata.Eval (eval, quote)
 use Strata.Ctx (Ctx, Binder, Entry, Info)
 use Strata.Ctx as X
@@ -148,7 +148,7 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
                 match wrap with
                 | Just (n, rhs) ->
                     (match (h, g) with
-                     | HirGroupNonRec bd -> V.pushBack cs (TopLet.TopLet (uniqueOf h (hirBindName h bd)) n rhs)
+                     | HirGroupNonRec bd -> V.pushBack cs (TopLet.TopLet (uniqueOf h (hirBindName h bd)) n (withoutAround tc rhs))
                      | _ -> cs)
                 | None -> cs
               in
@@ -162,7 +162,7 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let locals = getRef tc.localRecs in
   let recDefs =
     V.concatMap
-      (\d -> match d with | (u, l, core) -> if own u then [RecDef.RecDef u (Hm.getOr "" u recNames) l core (V.elem u locals)] else [])
+      (\d -> match d with | (u, l, core) -> if own u then [RecDef.RecDef u (Hm.getOr "" u recNames) l (withoutAround tc core) (V.elem u locals)] else [])
       (getRef tc.recDefs)
   in
   let nativeInfo = getRef tc.nativeInfo in
@@ -186,10 +186,10 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
     base = start,
     lets = code,
     recDefs,
-    body = M.map (\b -> Body.Body (fst b) (snd b)) c.answer,
+    body = M.map (\b -> Body.Body (withoutAround tc (fst b)) (snd b)) c.answer,
     main = c.ranMain,
     symbols = V.concatMap (\kv -> match kv with | (u, (p, path)) -> if own u then [Symbol.Symbol u p path] else []) (Hm.toVec c.symbols),
-    metaSolutions = solutions,
+    metaSolutions = V.map (\m -> M.map (\x -> withoutAround tc x) m) solutions,
     hints = sortOn (\u -> u) (V.filter own (getRef tc.hints)),
     traits = V.filter own (getRef tc.traits),
     instanceFields = sortOn (\f -> match f with | Fields.Fields u _ -> u) (V.concatMap (\kv -> if own (fst kv) then [Fields.Fields (fst kv) (snd kv)] else []) (Hm.toVec (getRef tc.instanceFields))),

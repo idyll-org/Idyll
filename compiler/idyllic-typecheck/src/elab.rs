@@ -96,7 +96,77 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        ctx.declare_opaque(x, ty)
+        ctx.declare_opaque(x, ty, Rc::new([]))
+    }
+
+    /// The same of a recursive definition. One inside another is known by
+    /// where it is written, so a reference to it names the variables around
+    /// it too, `go n xs` for a `go` in what takes `n`, as if it were a
+    /// parameter of `go`'s.
+    ///
+    /// Why: what it is goes by them. `k t n = go n where go Z = Sigma t Refl;
+    /// ..` is a pair with `t` first, and a `go` that did not say whose would
+    /// be one for every `t`, first for `Z` and first for `S Z`, which makes
+    /// `Z` be `S Z`.
+    ///
+    /// It is the types that need them. What runs finds them around it, and
+    /// is given the term without ([`Checker::without_around`]).
+    pub(super) fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> Ctx {
+        let known = |(l, b): &(Lvl, &super::Binder)| b.info == BinderInfo::Bound || (b.info == BinderInfo::Opaque && *l >= self.local_from);
+        let around: Rc<[Lvl]> = match self.lets {
+            0 => Rc::new([]),
+            _ => ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect(),
+        };
+        let (Some(u), false) = (x.unique, around.is_empty()) else { return self.declare_constant(ctx, x, ty) };
+        // the constant's own type is of them all; the slots' types, and its,
+        // moved under that many more
+        let k = around.len();
+        let moved = |c: &Rc<Core>, under: usize| {
+            c.transform(0, &|c, d| {
+                let Core::Var(i, n) = &**c else { return None };
+                let l = (ctx.lvl + d).checked_sub(i + 1).filter(|_| *i >= d)?;
+                let at = match around.iter().position(|a| *a == l) {
+                    Some(j) => d + under - j - 1,
+                    None => i + under,
+                };
+                Some(Rc::new(Core::Var(at, n.clone())))
+            })
+        };
+        let whole = around.iter().enumerate().rev().fold(moved(&self.quote(ctx.lvl, ty.clone()), k), |cod, (j, l)| {
+            Rc::new(Core::Pi {
+                name: ctx.binders[*l].name.clone(),
+                icit: Icit::Explicit,
+                grade: Core::grade(Grade::ZERO),
+                in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+                dom: moved(&self.quote(ctx.lvl, ctx.binders[*l].ty.clone()), j),
+                cod,
+            })
+        });
+        let whole = self.eval(&ctx.env, &whole);
+        self.constants.insert(u, whole);
+        self.around.insert(u, (k, ty.clone()));
+        ctx.declare_opaque(x, ty, around)
+    }
+
+    /// A term as it runs: with no reference to a recursive definition naming
+    /// what is around it.
+    pub(super) fn without_around(&self, c: &Rc<Core>) -> Rc<Core> {
+        if self.around.is_empty() {
+            return c.clone();
+        }
+        c.transform(0, &|c, _| {
+            let Core::App(..) = &**c else { return None };
+            let Core::Opaque(u, _) = &**head_of(c) else { return None };
+            let (k, _) = self.around.get(u)?;
+            let mut args = Vec::new();
+            let mut head = c;
+            while let Core::App(f, a) = &**head {
+                args.push(a);
+                head = f;
+            }
+            let rest = args.iter().rev().skip(*k);
+            Some(rest.fold(head.clone(), |f, a| Rc::new(Core::App(f, self.without_around(a)))))
+        })
     }
 
     /// Elaborate an explicit `_`: a meta for its value, remembered so it can
@@ -1460,7 +1530,7 @@ impl Checker {
                 // 2. declare all of them as opaque constants, so unification
                 //    cannot unfold a recursive definition forever.
                 let ctx_rec =
-                    bs.iter().zip(&sigs).fold(ctx.clone(), |c, (b, ty)| self.declare_constant(&c, &b.name, ty.value.clone()));
+                    bs.iter().zip(&sigs).fold(ctx.clone(), |c, (b, ty)| self.declare_recursive(&c, &b.name, ty.value.clone()));
                 // 3. check each right-hand side against its own signature.
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();

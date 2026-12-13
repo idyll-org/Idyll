@@ -33,10 +33,10 @@ use Strata.Tc as T
 use Strata.Eval (force, apply, vapp, eval, quote)
 use Strata.Unify (rowKind, sortOf, shownRow, rowHasError)
 use Strata.Ctx (Ctx)
-use Idyll.Termination (Counted, ends, allEnd, arity)
+use Idyll.Termination (Counted, allEnd, arity)
 use Strata.Graph (components)
 use Lingua.Lang as Lang
-use Idyll.Elab (Checker, Nested, Undecided, settleRest, retryPostponed, closeOpened, closeRows, reportHoles, reportGoals, reportUnsolved, reportUnsaid, checkLinearWants, linearUsage, linearBox, declaresDiv, opaquesIn, partsOf, headOf)
+use Idyll.Elab (Checker, Nested, Undecided, settleRest, retryPostponed, closeOpened, closeRows, reportHoles, reportGoals, reportUnsolved, reportUnsaid, checkLinearWants, linearUsage, linearBox, declaresDiv, opaquesIn, partsOf, headOf, zonk, withoutAround)
 use Idyll.Overloads as O
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
@@ -217,6 +217,11 @@ fun checkUndecided (tc : Checker s) : () ! { St s | e } =
     ()
     waiting
 
+-- Whether a group ends by its own calls, each definition's parameters being
+-- those it has where it is (`Termination.ends`).
+@pub(pkg) fun endsAlone (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Counted) ! { St s | e } =
+  allEnd ctx.lvl (V.map (\mc -> match mc with | (u, core) -> (u, withoutAround tc (quote tc ctx.lvl (eval tc ctx.env core)), arity core)) members)
+
 -- Whether there is something in `members` still to be found, which may yet be
 -- a call.
 @pub(pkg) fun unknownIn (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : Bool ! { St s | e } =
@@ -261,7 +266,7 @@ fun judgeNested (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
           let (unique, _, _, _) = n.who in
           if n.judged or V.elem unique bad or vouches unique then bad
           else
-            let (ended, counted) = ends tc n.ctx n.group in
+            let (ended, counted) = endsAlone tc n.ctx n.group in
             if ended then bad
             else
               let w = mayNotEnd tc n.ctx.lvl n.who (coreOf unique n.group) counted in
@@ -292,7 +297,7 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
         match one with
         | (u, lvl, core) ->
             let given =
-              C.transform (zonk tc core) 0 (\c d ->
+              C.transform (withoutAround tc (zonk tc core)) 0 (\c d ->
                 match c with
                 | Core.Opaque v _ -> M.map (\around -> V.foldl (\f l -> Core.App f (Core.Var (lvl + d - l - 1) "_")) c (V.range base around)) (Hm.lookup v at)
                 | _ -> None)
@@ -369,15 +374,3 @@ fun givenIn (c : Core) (acc : [(Int, Core)]) : [(Int, Core)] =
   V.foldl (\a2 x -> givenIn (snd x) a2) here (partsOf c)
 
 fun coreOf (u : Int) (members : [(Int, Core)]) : Core = M.unwrapOr Core.Error (M.map snd (V.find (\m -> fst m == u) members))
-
--- `core` with what each metavariable in it was solved with in its place.
-fun zonk (tc : Checker s) (core : Core) : Core ! { St s | e } =
-  let ms = opened core [] in
-  let sols = V.foldl (\acc m -> match T.meta tc m with | Just (Meta.Solved v _) -> Hm.insert m (zonk tc (quote tc 0 v)) acc | _ -> acc) Hm.empty ms in
-  C.transform core 0 (\c d -> match c with | Core.Meta m -> Hm.lookup m sols | _ -> None)
-
--- The metavariables `c` has in it.
-fun opened (c : Core) (acc : [Int]) : [Int] =
-  match c with
-  | Core.Meta m -> if V.elem m acc then acc else V.pushBack acc m
-  | _ -> V.foldl (\a x -> opened (snd x) a) acc (partsOf c)

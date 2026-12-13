@@ -230,3 +230,19 @@ fn a_packages_fixities_hold_in_the_packages_that_depend_on_it() {
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "16\n");
 }
+
+/// A recursion inside a package's function is told from itself, given
+/// something else, in a program that uses it too; and runs.
+#[test]
+fn a_recursion_inside_another_packages_function_is_known_by_what_it_is_given() {
+    let source = "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\ndata Eq : Nat -> Nat -> Type where\n  Refl : {x : Nat} -> Eq x x\n\n\
+                  @pub\ndata Sg : Nat -> Type where\n  Sg : {t : Nat} -> (r : Nat) -> Eq r t -> Sg t\n\n\
+                  @pub\nk : (t : [] Nat) -> Nat -> Sg t\nk t n = g n\n  where\n    g : Nat -> Sg t\n    g Z = Sg.Sg t Eq.Refl\n    g (S m) = g m\n";
+    let util = library("Util", source, &[], &[], 1);
+    let uses = "use Util (Nat, Eq, Sg, k)\nuse Util.Nat.*\nuse Util.Eq.*\n\nsnd : {t : [] Nat} -> (s : Sg t) -> Eq (case s of { Sg.Sg r p -> r }) t\nsnd (Sg.Sg r p) = p\n\n";
+    let run = |rest: &str| program(&format!("{uses}{rest}"), &[&util], &[("Util", &util)]);
+    let out = run("int : Nat -> Int\nint Z = 0\nint (S n) = 1 + int n\n\nmain () = printInt (case k (S (S Z)) (S Z) of { Sg.Sg r p -> int r })\n");
+    assert_eq!((diags(&out), &*out.printed), (Vec::new(), "2\n"));
+    let out = run("trans : {x y z : [] Nat} -> Eq x y -> Eq x z -> Eq y z\ntrans Refl Refl = Refl\n\nclash : Eq Z (S Z)\nclash = trans (snd (k Z Z)) (snd (k (S Z) Z))\n");
+    assert!(diags(&out).len() == 1 && diags(&out)[0].starts_with("type mismatch: "), "{:#?}", diags(&out));
+}

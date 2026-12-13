@@ -36,7 +36,7 @@ use Std.St (runSt)
 use Idyll.Decl (initial, declareNatives, foreignNatives, declareEffects, declareDatas, declareOps, effectShapes)
 use Strata.Hir (Ident)
 use Idyll.Interface
-use Idyll.Elab (declareConstant, groupBinds)
+use Idyll.Elab (declareConstant, groupBinds, withoutAround, Around)
 use Strata.Value as Va2
 use Idyll.Rename
 use Std.Collections.HashMap as Hm
@@ -268,17 +268,20 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
       (\gw -> match gw with | (g, Just _) -> (match (h, g) with | HirGroupNonRec b -> [bindUnique h b] | _ -> []) | _ -> [])
       (V.zip groups lets)
   in
-  let program = M.map (\b -> wrapLets (fst b) lets) body in
+  -- (what runs, with no local definition naming what is around it, which is
+  -- for the types: `Elab.declareRecursive`)
+  let program = M.map (\b -> withoutAround tc (wrapLets (fst b) lets)) body in
   let names = getRef tc.recNames in
   let locals = getRef tc.localRecs in
-  let defs = V.map (\d -> match d with | (u, l, c) -> (u, Hm.getOr "" u names, l, c, V.elem u locals)) (getRef tc.recDefs) in
+  let defs = V.map (\d -> match d with | (u, l, c) -> (u, Hm.getOr "" u names, l, withoutAround tc c, V.elem u locals)) (getRef tc.recDefs) in
   -- metavariables are closed, so their solutions mean the same anywhere
   let metas =
     V.concatMap
-      (\i -> match V.get (getRef tc.metas) i with | Just (Meta.Solved v _) -> [(i, quote tc 0 v)] | _ -> [])
+      (\i -> match V.get (getRef tc.metas) i with | Just (Meta.Solved v _) -> [(i, withoutAround tc (quote tc 0 v))] | _ -> [])
       (V.range 0 (V.len (getRef tc.metas)))
   in
   let root = moduleRow out program defs metas in
+  let wa = V.foldl (\acc ka -> match ka with | (u, (a : Around)) -> setRef tc.constants (Hm.insert u a.here (getRef tc.constants))) () (Hm.toVec (getRef tc.front.around)) in
   Checked {
     tc,
     bodyType = if ranMain then None else M.map snd body,
@@ -291,7 +294,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
     lets,
     answer = body,
     ranMain,
-    preludeLets = V.concatMap (\gw -> match gw with | (g, Just w) -> if inPrelude g then [w] else [] | _ -> []) (V.zip groups lets),
+    preludeLets = V.concatMap (\gw -> match gw with | (g, Just (x, rhs)) -> if inPrelude g then [(x, withoutAround tc rhs)] else [] | _ -> []) (V.zip groups lets),
     preludeTop = V.filter (\u -> u < m.first) toplevel,
     pure =
       V.filter

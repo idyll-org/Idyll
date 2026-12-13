@@ -3114,3 +3114,97 @@ walk w d z = if z < d then plane 0 else 0
     plane y = if y < w then plane (y + 1) else walk w d (z + 1)
 
 f 1 2 3 4 (1 :: 2 :: Nil)
+%%%
+-- a data type to the left of an arrow, in a recursion of its constructor's type
+data Void
+data Nat = Z | S Nat
+data IsZ : Nat -> Type where
+  IsZ0 : IsZ Nat.Z
+
+data Bad : Type where
+  MkBad : let { f : Nat -> Type; f Nat.Z = Bad -> Void; f (Nat.S m) = f m } in (n : Nat) -> IsZ n -> f n -> Bad
+
+app : Bad -> Bad -> Void
+app (Bad.MkBad n IsZ.IsZ0 g) x = g x
+
+om : Bad
+om = Bad.MkBad Nat.Z IsZ.IsZ0 (\x -> app x x)
+
+app om om
+%%%
+-- an effect in a recursion of its operation's type, and a parameter in one
+data Void
+data Nat = Z | S Nat
+effect E where
+  get : let { f : Nat -> Type; f Nat.Z = (() -> Void ! E) -> Void; f (Nat.S m) = f m } in (n : Nat) -> f n -> Void
+
+data B (a : Type) : Type where
+  MkB : let { f : Nat -> Type; f Nat.Z = a -> Void; f (Nat.S m) = f m } in (n : Nat) -> f n -> B a
+
+data D = MkD (B D)
+
+data Fine : Type where
+  MkFine : let { f : Nat -> Type; f Nat.Z = Nat; f (Nat.S m) = f m } in (n : Nat) -> (f n -> Void) -> Fine -> Fine
+
+1
+%%%
+-- a data type given to what has a recursion inside
+data Void
+data Nat = Z | S Nat
+F : Type -> Nat -> Type
+F t n = g n
+  where
+    g : Nat -> Type
+    g Nat.Z = t -> Void
+    g (Nat.S m) = g m
+
+data D : Type where
+  MkD : (n : Nat) -> F D n -> D
+
+1
+%%%
+-- a definition inside another is another for each thing that is given
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : Nat -> Nat -> Type where
+  Refl : {x : Nat} -> Eq x x
+
+use Eq.*
+data Sg : Nat -> Type where
+  Sg : {t : Nat} -> (r : Nat) -> Eq r t -> Sg t
+
+use Sg.*
+snd : {t : [] Nat} -> (s : Sg t) -> Eq (case s of { Sg r p -> r }) t
+snd (Sg r p) = p
+
+trans : {x y z : [] Nat} -> Eq x y -> Eq x z -> Eq y z
+trans Refl Refl = Refl
+
+k : (t : [] Nat) -> Nat -> Sg t
+k t n = g n
+  where
+    g : Nat -> Sg t
+    g Z = Sg t Refl
+    g (S m) = g m
+
+clash : Eq Z (S Z)
+clash = trans (snd (k Z Z)) (snd (k (S Z) Z))
+
+1
+%%%
+-- the same, of a definition inside a function, and what it is alike for
+data Nat = Z | S Nat
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+add : Nat -> Nat -> Nat
+add = \t -> let { g : Nat -> Nat; g Nat.Z = t; g (Nat.S m) = Nat.S (g m) } in g
+
+again : (t : Nat) -> (n : Nat) -> Eq (add t n) (add t n)
+again t n = Eq.Refl
+
+other : (n : Nat) -> Eq (add Nat.Z n) (add (Nat.S Nat.Z) n)
+other n = Eq.Refl
+
+add (Nat.S Nat.Z) (Nat.S Nat.Z)

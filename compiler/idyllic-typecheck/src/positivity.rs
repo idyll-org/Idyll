@@ -63,7 +63,9 @@
 //!   for parameters that `D` itself uses strictly positively, so a rose tree
 //!   `Node a (List (Rose a))` is fine, and positivity is compositional;
 //! * anywhere else, under a type variable, `f (T a)`, where `f` could be
-//!   anything, they are rejected.
+//!   anything, they are rejected; and so they are in what a type waits on: a
+//!   `case`, or a recursion, `f n` with an `f Z = T a -> Int`, which is looked
+//!   into for them where it is defined ([`Checker::made_of`]).
 //!
 //! And what a constructor makes mentions what its *indices* do, badly. `IsA :
 //! Is (Ask X)` is an equation, `e = Ask X`, that whoever matches on it has. It
@@ -341,16 +343,46 @@ impl Checker {
             Value::Row(r) => r.labels.iter().chain(&r.tails).find_map(|(_, a)| self.mentions(l, a, target)),
             Value::Rigid(k, name, _) if target.is_param(*k) => Some((*k, name.clone())),
             Value::Opaque(u, name, _) if target.is_type(*u) => Some((*u, name.clone())),
-            Value::Flex(_, sp) | Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) => self.spine_mentions(l, sp, target),
+            Value::Opaque(u, _, sp) => self.made_of(*u, target).or_else(|| self.spine_mentions(l, sp, target)),
+            Value::Flex(_, sp) | Value::Rigid(_, _, sp) => self.spine_mentions(l, sp, target),
         }
     }
 
     /// The same of what is stuck, read back.
     fn written(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Option<Found> {
+        self.in_core(l, &self.quote(l, v.clone()), target, &mut HashSet::new())
+    }
+
+    /// The same of what a constant stands for, where it is a recursion
+    /// defined inside the type: `let { f : Nat -> Type; f Z = Bad -> Void; ..
+    /// } in f n -> Bad` has `Bad` in it, though `f` is all that is seen of it
+    /// while `n` is a variable. (One at the top level comes before the types
+    /// that name it, so has none of them.)
+    fn made_of(&self, u: usize, target: &Target) -> Option<Found> {
+        self.in_definition(u, target, &mut HashSet::new())
+    }
+
+    fn in_definition(&self, u: usize, target: &Target, seen: &mut HashSet<usize>) -> Option<Found> {
+        // (they are few, and the last made: those of the types being declared)
+        let d = self.rec_defs.iter().rev().take_while(|d| d.local).find(|d| d.unique == u)?;
+        if !seen.insert(u) {
+            return None;
+        }
+        self.in_core(d.lvl, &self.zonk(&d.core), target, seen)
+    }
+
+    /// The first occurrence in a term of a context of `l`, in the recursions
+    /// it goes by too.
+    fn in_core(&self, l: Lvl, c: &Rc<Core>, target: &Target, seen: &mut HashSet<usize>) -> Option<Found> {
         let found = std::cell::RefCell::new(None);
-        self.quote(l, v.clone()).transform(0, &|c, d| {
+        let others = std::cell::RefCell::new(Vec::new());
+        c.transform(0, &|c, d| {
             let here = match &**c {
                 Core::Opaque(u, name) if target.is_type(*u) => Some((*u, name.clone())),
+                Core::Opaque(u, _) => {
+                    others.borrow_mut().push(*u);
+                    None
+                }
                 Core::Var(i, name) if *i >= d && target.is_param(l + d - i - 1) => Some((l + d - i - 1, name.clone())),
                 _ => None,
             };
@@ -359,7 +391,7 @@ impl Checker {
             }
             None
         });
-        found.into_inner()
+        found.into_inner().or_else(|| others.into_inner().into_iter().find_map(|u| self.in_definition(u, target, seen)))
     }
 
     fn spine_mentions(&self, l: Lvl, sp: &Spine, target: &Target) -> Option<Found> {

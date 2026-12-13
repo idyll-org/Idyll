@@ -1040,8 +1040,10 @@ enum Entry {
     /// A context slot, by level.  Several names can share one: see
     /// [`Binder::key`].
     Local(Lvl),
-    /// A recursive definition: a constant, with no slot.
-    Opaque(VTy),
+    /// A recursive definition: a constant, with no slot; and the slots
+    /// around one defined inside another, which a reference to it names
+    /// (see [`Checker::declare_recursive`]).
+    Opaque(VTy, Rc<[Lvl]>),
 }
 
 /// The typing context.
@@ -1166,10 +1168,10 @@ impl Ctx {
 
     /// Declare a recursive definition: nameable, but with no slot and no
     /// value.
-    fn declare_opaque(&self, x: &hir::Ident, ty: VTy) -> Ctx {
+    fn declare_opaque(&self, x: &hir::Ident, ty: VTy, around: Rc<[Lvl]>) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(ty));
+            next.names.insert(u, Entry::Opaque(ty, around));
         }
         next
     }
@@ -1190,7 +1192,11 @@ impl Ctx {
                 let b = &self.binders[*lvl];
                 (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
             }
-            Entry::Opaque(ty) => (Rc::new(Core::Opaque(unique, x.text.clone())), ty.clone(), unique),
+            Entry::Opaque(ty, around) => {
+                let named = |l: &Lvl| Rc::new(Core::Var(self.lvl - l - 1, self.binders[*l].name.clone()));
+                let constant = Rc::new(Core::Opaque(unique, x.text.clone()));
+                (around.iter().map(named).fold(constant, |f, a| Rc::new(Core::App(f, a))), ty.clone(), unique)
+            }
         })
     }
 
@@ -1302,6 +1308,9 @@ pub struct Checker {
     /// How many of the recursive definitions had been made when the last
     /// declaration was closed.
     rec_closed: usize,
+    /// The recursive definitions inside others: how many of the variables
+    /// around one a reference to it names, and its type, where it is.
+    around: HashMap<usize, (usize, VTy)>,
     /// The program's `main`, by its unique.
     main: Option<usize>,
     /// The uses of what may be found to be of a linear type once the
@@ -1592,6 +1601,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         closed: 0,
         nested: Vec::new(),
         rec_closed: 0,
+        around: HashMap::new(),
         main: m.main,
         undecided: Vec::new(),
         opened: Vec::new(),
@@ -1876,8 +1886,14 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
-    let rec_defs = std::mem::take(&mut tc.rec_defs);
+    let mut rec_defs = std::mem::take(&mut tc.rec_defs);
     let mut compiled = tc.compile_package(m, &ctx, &lets, body, &rec_defs, meta_solutions.clone());
+    // what is left is for running it, which finds what is around a local
+    // definition around it (see [`Checker::declare_recursive`])
+    rec_defs.iter_mut().for_each(|d| d.core = tc.without_around(&d.core));
+    let program = program.map(|p| tc.without_around(&p));
+    let prelude_lets = prelude_lets.into_iter().map(|(x, rhs)| (x, tc.without_around(&rhs))).collect();
+    let meta_solutions = meta_solutions.into_iter().map(|c| c.map(|c| tc.without_around(&c))).collect();
     compiled.main = ran_main;
     compiled.symbols = symbols
         .iter()
@@ -1886,6 +1902,9 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .collect();
     compiled.symbols.sort();
     let compiled = Some(compiled);
+    for (u, (_, ty)) in std::mem::take(&mut tc.around) {
+        tc.constants.insert(u, ty);
+    }
     let type_constructors = tc
         .datas
         .keys()

@@ -687,6 +687,6 @@ fn named_at(ctx: &Ctx, kept: &Rc<Core>, base: Lvl, depth: usize) -> Option<Rc<Co
     match ctx.names.get(u)? {
         Entry::Local(l) if *l < base => Some(Rc::new(Core::Var(base + depth - l - 1, x.clone()))),
         Entry::Local(_) => None,
-        Entry::Opaque(_) => Some(kept.clone()),
+        Entry::Opaque(..) => Some(kept.clone()),
     }
 }
