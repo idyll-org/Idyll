@@ -2235,3 +2235,238 @@ g3 r x = handle g3p r x with
   op r x k -> case r of { RI -> (let j = k in j) (let y = 3 in y); RF -> k (hd x (x :: Nil)); RS -> k (let y = "a" in y); o -> k x }
   mo r k -> case r of { RB -> k False; RI -> k 140698833649664; o -> k (mk r) }
 (g1 RB False, g1 RI 3, g1 (RP RI RS) (3, "q"), g2 RS "a", g2 RB True, g2 (RP RI RS) (3, "q"), g2 (RL RF) (1.5 :: Nil), g3 RS "no", g3 RF 2.5, g3 (RP RI RS) (3, "q"))
+%%%
+-- universe-of-codes
+data U = UI | UF | US | UL U | UP U U | UA U U
+use U.*
+El : U -> Type
+El UI = Int
+El UF = Float
+El US = String
+El (UL u) = List (El u)
+El (UP u v) = (El u, El v)
+El (UA u v) = El u -> El v
+show : (u : U) -> El u -> String
+showL : (u : [] U) -> List (El u) -> String
+show UI n = "${n}"
+show UF x = if x > 1.0 then "big" else "small"
+show US s = s
+show (UL u) xs = "[" ++ showL u xs ++ "]"
+show (UP u v) (x, y) = "(" ++ show u x ++ "," ++ show v y ++ ")"
+show (UA u v) f = "fun"
+showL u Nil = ""
+showL u (x :: xs) = show u x ++ ";" ++ showL u xs
+dflt : (u : U) -> El u
+dflt UI = 7
+dflt UF = 2.5
+dflt US = "d"
+dflt (UL u) = dflt u :: Nil
+dflt (UP u v) = (dflt u, dflt v)
+dflt (UA u v) = \x -> dflt v
+eq : (u : U) -> El u -> El u -> Bool
+eq UI a b = a == b
+eq US a b = a == b
+eq (UP u v) (a, b) (c, d) = if eq u a c then eq v b d else False
+eq u a b = False
+app : (u v : U) -> El (UA u v) -> El u -> El v
+app u v f x = f x
+(show (UP UI (UL US)) (3, "a" :: "b" :: Nil), show (UL (UP UF UI)) (dflt (UL (UP UF UI))), dflt (UA UI US) 3, app UI UF (\n -> if n > 2 then 1.5 else 0.5) 3, eq (UP UI US) (1, "a") (1, "a"), eq (UP UI US) (1, "a") (1, "b"))
+%%%
+-- schema-rows
+data Ty = TI | TS | TF
+use Ty.*
+El : Ty -> Type
+El TI = Int
+El TS = String
+El TF = Float
+Row : List Ty -> Type
+Row Nil = ()
+Row (t :: ts) = (El t, Row ts)
+sh1 : (t : Ty) -> El t -> String
+sh1 TI n = "${n}"
+sh1 TS s = s
+sh1 TF x = if x > 1.0 then "hi" else "lo"
+sh : (ts : List Ty) -> Row ts -> String
+sh Nil r = ""
+sh (t :: ts) (x, r) = sh1 t x ++ "|" ++ sh ts r
+parse1 : (t : Ty) -> String -> Maybe (El t)
+parse1 TI s = Just (stringByteLength s)
+parse1 TS s = Just s
+parse1 TF s = if s == "" then Nothing else Just 1.5
+parse : (ts : List Ty) -> List String -> Maybe (Row ts)
+parse Nil Nil = Just ()
+parse (t :: ts) (s :: ss) = case parse1 t s of
+  Just x -> case parse ts ss of { Just r -> Just (x, r); Nothing -> Nothing }
+  Nothing -> Nothing
+parse ts ss = Nothing
+sc : List Ty
+sc = TI :: TS :: TF :: Nil
+hd : (t : Ty) -> (ts : List Ty) -> Row (t :: ts) -> El t
+hd t ts (x, r) = x
+(sh sc (3, "ab", 2.5, ()), case parse sc ("abc" :: "q" :: "z" :: Nil) of { Just r -> sh sc r; Nothing -> "bad" }, case parse sc ("abc" :: "q" :: "" :: Nil) of { Just r -> sh sc r; Nothing -> "bad" }, hd TF Nil (2.5, ()))
+%%%
+-- computed-by-tag
+data Op = Add | Neg | Cmp
+Ty : Op -> Type
+Ty Op.Add = Int -> Int -> Int
+Ty Op.Neg = Int -> Int
+Ty Op.Cmp = Float -> Float -> Bool
+den : (o : Op) -> Ty o
+den Op.Add = \a b -> a + b
+den Op.Neg = \a -> 0 - a
+den Op.Cmp = \a b -> a < b
+Arg : Op -> Type
+Arg Op.Add = (Int, Int)
+Arg Op.Neg = Int
+Arg Op.Cmp = (Float, Float)
+Res : Op -> Type
+Res Op.Cmp = Bool
+Res o = Int
+run : (o : Op) -> Arg o -> Res o
+run Op.Add (a, b) = den Op.Add a b
+run Op.Neg a = den Op.Neg a
+run Op.Cmp (a, b) = den Op.Cmp a b
+data Call : Type where
+  Call : (o : Op) -> Arg o -> Call
+sh : Call -> String
+sh (Call.Call o a) = case o of { Op.Cmp -> (if run Op.Cmp a then "T" else "F"); Op.Add -> "${run Op.Add a}"; Op.Neg -> "${run Op.Neg a}" }
+(run Op.Add (3, 4), run Op.Neg 5, run Op.Cmp (1.5, 2.5), sh (Call.Call Op.Add (1, 2)), sh (Call.Call Op.Cmp (2.5, 1.5)), den Op.Neg 4)
+%%%
+-- read-and-write-by-tag
+data Tag : Type -> Type where
+  TI : Tag Int
+  TS : Tag String
+data Cell : Type 1 where
+  Cell : {a : Type} -> Tag a -> a -> Cell
+data Sheet = Sheet (Int -> Int) (Int -> String)
+read : {a : Type} -> Tag a -> Sheet -> Int -> a
+read Tag.TI (Sheet.Sheet f g) i = f i
+read Tag.TS (Sheet.Sheet f g) i = g i
+write : {a : Type} -> Tag a -> Sheet -> (i : [] Int) -> (v : [] a) -> Sheet
+write Tag.TI (Sheet.Sheet f g) i v = Sheet.Sheet (\j -> if i == j then v else f j) g
+write Tag.TS (Sheet.Sheet f g) i v = Sheet.Sheet f (\j -> if i == j then v else g j)
+modify : {a : Type} -> (t : [] Tag a) -> (s : [] Sheet) -> (i : [] Int) -> (a -> a) -> Sheet
+modify t s i f = write t s i (f (read t s i))
+put : Sheet -> Int -> Cell -> Sheet
+put s i (Cell.Cell t v) = write t s i v
+s0 : Sheet
+s0 = put (put (Sheet.Sheet (\i -> i) (\i -> "e")) 1 (Cell.Cell Tag.TI 40)) 1 (Cell.Cell Tag.TS "x")
+(read Tag.TI s0 1, read Tag.TS s0 1, read Tag.TI s0 2, read Tag.TI (modify Tag.TI s0 1 (\n -> n + 2)) 1, read Tag.TS (modify Tag.TS s0 2 (\s -> s ++ "!")) 2)
+%%%
+-- existential-plugins
+record Vt (s : Type) = { start : s, step : Int -> s -> s, show : s -> String }
+data Pl : Type 1 where
+  Pl : {s : Type} -> (name : String) -> (vt : [] Vt s) -> (st : [] s) -> Pl
+mk : {s : Type} -> String -> (v : [] Vt s) -> Pl
+mk n v = Pl.Pl n v v.start
+tick : Int -> Pl -> Pl
+tick n (Pl.Pl nm v s) = Pl.Pl nm v (v.step n s)
+pr : Pl -> String
+pr (Pl.Pl nm v s) = nm ++ "=" ++ v.show s
+many : (n : [] Int) -> Pl -> Pl
+many n p = if n <= 0 then p else many (n - 1) (tick n p)
+cnt : Vt Int
+cnt = Vt { start = 0, step = \n s -> n + s, show = \s -> "${s}" }
+sa : Int -> (Float, Int) -> (Float, Int)
+sa n (a, b) = (a + 1.5, b + n)
+ha : (Float, Int) -> String
+ha (a, b) = (if a > 4.0 then "gt" else "le") ++ "${b}"
+avg : Vt (Float, Int)
+avg = Vt { start = (0.0, 0), step = sa, show = ha }
+log : Vt String
+log = Vt { start = "", step = \n s -> s ++ "${n}", show = \s -> s }
+(pr (many 3 (mk "cnt" cnt)), pr (many 3 (mk "avg" avg)), pr (many 3 (mk "log" log)))
+%%%
+-- all-predicate
+data All : (p : Type -> Type) -> List2 -> Type 1 where
+  Nl : {p : Type -> Type} -> All p List2.N
+  Cn : {p : Type -> Type} -> {a : Type} -> {ts : List2} -> p a -> All p ts -> All p (List2.C a ts)
+data List2 : Type 1 where
+  N : List2
+  C : Type -> List2 -> List2
+data HL : List2 -> Type 1 where
+  E : HL List2.N
+  H : {a : Type} -> {ts : List2} -> a -> HL ts -> HL (List2.C a ts)
+data Sh (a : Type) = Sh (a -> String)
+shAll : {ts : List2} -> All Sh ts -> HL ts -> String
+shAll All.Nl HL.E = "."
+shAll (All.Cn (Sh.Sh f) ds) (HL.H x r) = f x ++ "," ++ shAll ds r
+map : {ts : List2} -> {p q : Type -> Type} -> (f : [] ({a : Type} -> p a -> q a)) -> All p ts -> All q ts
+map f All.Nl = All.Nl
+map f (All.Cn x r) = All.Cn (f x) (map f r)
+si : Sh Int
+si = Sh.Sh (\n -> "${n}")
+sf : Sh Float
+sf = Sh.Sh (\x -> if x > 1.0 then "b" else "s")
+ds : All Sh (List2.C Int (List2.C Float (List2.C String List2.N)))
+ds = All.Cn si (All.Cn sf (All.Cn (Sh.Sh (\s -> s)) All.Nl))
+wr : {a : Type} -> Sh a -> Sh a
+wr (Sh.Sh f) = Sh.Sh (\x -> "<" ++ f x ++ ">")
+(shAll ds (HL.H 3 (HL.H 2.5 (HL.H "z" HL.E))), shAll (map (\x -> wr x) ds) (HL.H 4 (HL.H 0.5 (HL.H "y" HL.E))))
+%%%
+-- sigma-filter
+data Nat = Z | S Nat
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Nat.Z a
+  Cons : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (Nat.S n) a
+data Sg : (a : Type) -> (a -> Type) -> Type where
+  Sg : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sg a b
+filter : {n : Nat} -> {a : Type} -> (p : [] (a -> Bool)) -> Vec n a -> Sg Nat (\m -> Vec m a)
+filter p Vec.Nil = Sg.Sg Nat.Z Vec.Nil
+filter p (Vec.Cons x xs) = keep p x (filter p xs)
+keep : {a : Type} -> (a -> Bool) -> (x : [] a) -> Sg Nat (\m -> Vec m a) -> Sg Nat (\m -> Vec m a)
+keep p x (Sg.Sg m ys) = if p x then Sg.Sg (Nat.S m) (Vec.Cons x ys) else Sg.Sg m ys
+toI : Nat -> Int
+toI Nat.Z = 0
+toI (Nat.S n) = 1 + toI n
+ls : {n : Nat} -> {a : Type} -> Vec n a -> List a
+ls Vec.Nil = Nil
+ls (Vec.Cons x xs) = x :: ls xs
+out : {a : Type} -> Sg Nat (\m -> Vec m a) -> (Int, List a)
+out (Sg.Sg m v) = (toI m, ls v)
+fromL : {a : Type} -> List a -> Sg Nat (\m -> Vec m a)
+fromL Nil = Sg.Sg Nat.Z Vec.Nil
+fromL (x :: xs) = case fromL xs of Sg.Sg m v -> Sg.Sg (Nat.S m) (Vec.Cons x v)
+(out (filter (\n -> n > 1) (Vec.Cons 1 (Vec.Cons 2 (Vec.Cons 3 Vec.Nil)))), out (filter (\x -> x > 1.0) (Vec.Cons 0.5 (Vec.Cons 2.5 Vec.Nil))), out (fromL ("a" :: "b" :: Nil)))
+%%%
+-- proofs-as-values
+data Nat = Z | S Nat
+data Eq : Nat -> Nat -> Type where
+  Refl : {n : Nat} -> Eq n n
+data Le : Nat -> Nat -> Type where
+  LZ : {n : Nat} -> Le Nat.Z n
+  LS : {m n : Nat} -> Le m n -> Le (Nat.S m) (Nat.S n)
+data Dec (p : Type) = Yes p | No
+le : (m n : Nat) -> Dec (Le m n)
+le Nat.Z n = Dec.Yes Le.LZ
+le (Nat.S m) Nat.Z = Dec.No
+le (Nat.S m) (Nat.S n) = case le m n of { Dec.Yes p -> Dec.Yes (Le.LS p); Dec.No -> Dec.No }
+data Vec : Nat -> Type -> Type where
+  Nil : {a : Type} -> Vec Nat.Z a
+  Cons : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (Nat.S n) a
+take : {m n : Nat} -> {a : Type} -> Le m n -> Vec n a -> Vec m a
+take Le.LZ v = Vec.Nil
+take (Le.LS p) (Vec.Cons x v) = Vec.Cons x (take p v)
+cong : {m n : Nat} -> Eq m n -> Eq (Nat.S m) (Nat.S n)
+cong Eq.Refl = Eq.Refl
+plus : Nat -> Nat -> Nat
+plus Nat.Z n = n
+plus (Nat.S m) n = Nat.S (plus m n)
+pz : (n : Nat) -> Eq (plus n Nat.Z) n
+pz Nat.Z = Eq.Refl
+pz (Nat.S n) = cong (pz n)
+castV : {m n : Nat} -> {a : Type} -> Eq m n -> Vec m a -> Vec n a
+castV Eq.Refl v = v
+app : {m n : Nat} -> {a : Type} -> Vec m a -> Vec n a -> Vec (plus m n) a
+app Vec.Nil w = w
+app (Vec.Cons x v) w = Vec.Cons x (app v w)
+ls : {n : Nat} -> {a : Type} -> Vec n a -> List a
+ls Vec.Nil = Nil
+ls (Vec.Cons x v) = x :: ls v
+two : Nat
+two = Nat.S (Nat.S Nat.Z)
+v2 : Vec two Float
+v2 = Vec.Cons 1.5 (Vec.Cons 2.5 Vec.Nil)
+v3 : Vec two Float
+v3 = castV (pz two) (app v2 Vec.Nil)
+(ls v3, case le (Nat.S Nat.Z) two of { Dec.Yes p -> ls (take p v2); Dec.No -> Nil }, case le (Nat.S two) two of { Dec.Yes p -> 1; Dec.No -> 0 })
