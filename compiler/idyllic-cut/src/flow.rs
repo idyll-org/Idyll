@@ -408,13 +408,19 @@ impl<'p> Flow<'p> {
                     _ => None,
                 })
                 .collect();
-            let resumes = self.has[s.recv].iter().any(|t| matches!(t, Thing::Resume(..)));
-            if objects.is_empty() || resumes {
+            // (a resumption takes what its operation gives)
+            let resumed = self.has[s.recv].iter().filter_map(|t| match t {
+                Thing::Resume(op, _) => self.ops.get(op),
+                _ => None,
+            });
+            let resumed: Vec<&Rep> = resumed.collect();
+            if objects.is_empty() && resumed.is_empty() {
                 continue;
             }
             for (i, (_, held)) in s.args.iter().enumerate() {
                 let Some(given) = held.as_ref().and_then(|r| self.ways(r, 0)) else { continue };
-                let takes: Vec<Option<Vec<Rep>>> = objects.iter().filter_map(|m| m.params.get(i)).map(|b| self.ways(&b.rep, 0)).collect();
+                let takes = objects.iter().filter_map(|m| m.params.get(i)).map(|b| &b.rep).chain(resumed.iter().copied().filter(|_| i == 0));
+                let takes: Vec<Option<Vec<Rep>>> = takes.map(|r| self.ways(r, 0)).collect();
                 if takes.iter().any(Option::is_none) {
                     continue;
                 }

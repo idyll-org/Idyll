@@ -6076,3 +6076,109 @@ cu t v = hh v
           where kk : Int -> Int
                 kk j = if j <= 0 then len (dva t :: Nil) else kk (j - 1)
 (cu Ba Aa, cu (Da 2 True) Aa, cu (Da 1 False) (Da 3 True))
+%%%
+-- a-clause-with-a-local-function-of-what-it-is-given
+effect Log where
+  put : {a : Type} -> Int -> (a -> String) -> a -> a
+  more : {f : Type -> Type} -> f Int -> (f Int -> Int) -> f Int
+p : () -> (Int, String, List Int) ! Log
+p () = (put 2 (\n -> "#") 5 + 1, put 1 (\s -> s) "z", more {List} (4 :: Nil) (\xs -> case xs of { Nil -> 0; x :: r -> x }))
+call : (Int -> String) -> Int -> String
+call g n = g n
+run : (f : () -> (Int, String, List Int) ! Log) -> (List String, (Int, String, List Int))
+run f = handle f () with
+  return r -> (Nil, r)
+  put n sh x k ->
+    let go : Int -> String
+        go i = if i <= 0 then "" else sh x ++ go (i - 1)
+        s = go n ++ call go 1
+    in case k x of (l, r) -> (s :: l, r)
+  more xs g k ->
+    let go : Int -> Int
+        go i = if i <= 0 then 0 else g xs + go (i - 1)
+    in if go 2 == 8 then k xs else k xs
+
+run p
+%%%
+-- a-resumption-as-a-value
+effect G where
+  gi : {a : Type} -> a -> a
+app : {a b : Type} -> (a -> b) -> a -> b
+app f x = f x
+slw : Bool -> Bool
+slw b = b
+t1 : (u : ()) -> (Int, String) ! G
+t1 u = (gi 3 + 1, gi "s")
+h1 = handle t1 () with { return r -> r; gi x k -> let j = k in j x }
+h2 = handle t1 () with { return r -> r; gi x k -> app k x }
+h3 = handle t1 () with { return r -> r; gi x k -> case Just k of { Just j -> j x; Nothing -> (0, "") }  }
+h4 : (c : Bool) -> (Int, String)
+h4 c = handle t1 () with { return r -> r; gi x k -> (if slw c then k else k) x }
+h5 : (c : Bool) -> (Int, String)
+h5 c = handle t1 () with { return r -> r; gi x k -> if slw c then k x else (9, "z") }
+h6 = handle t1 () with { return r -> r; gi x k -> let y = x in k y }
+h7 = handle t1 () with { return r -> r; gi x k -> case (x, 1) of { (a, b) -> k a } }
+h8 = handle t1 () with { return r -> r; gi x k -> case (k x) of { (a, b) -> (a + 1, b) } }
+h9 = handle gi 2.5 with { return r -> r; gi x k -> let j = k in j x }
+(h1, h2, h3, h4 True, h5 True, h5 False, h6, h7, h8, h9)
+%%%
+-- clauses-that-resume-each-way
+effect Pick where
+  first : {a : Type} -> List a -> a -> a
+go : Int -> List Int -> Int ! Pick
+go n acc = if n <= 0 then (case acc of { Nil -> 0; x :: xs -> x }) else go (n - 1) (first ((n :: Nil) :: Nil) acc)
+two : () -> (Int, String) ! Pick
+two () = (first (3 :: Nil) 4, first Nil "d")
+a = handle go 1000 Nil with
+  return r -> r
+  first xs d k -> case xs of { Nil -> k d; x :: rest -> k x }
+b = handle two () with
+  return r -> r
+  first xs d k -> let y = d in case (y, 1) of { (u, v) -> k u }
+c = handle two () with
+  return r -> r
+  first xs d k -> case xs of { Nil -> (7, "none"); x :: rest -> k x }
+
+(a, b, c)
+%%%
+-- clauses-of-families-and-resumed-often
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 10
+pick False = "no"
+effect H where
+  hh : {f : Bool -> Type} -> (b : Bool) -> f b -> (f b -> f b) -> f b
+  nn : {a b : Type} -> a -> (a -> b) -> b
+  tt : {f : Type -> Type} -> f Int -> Int -> f Int
+effect M where
+  @many mm : {a : Type} -> a -> a -> a
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+p : (b : [] Bool) -> (Of b, Int, String, List Int) ! H
+p b = (hh {Of} b (pick b) (bump b), nn "abc" (\s -> stringByteLength s), nn 4 (\n -> "x"), tt {List} (3 :: Nil) 2)
+rn : (b : [] Bool) -> (Of b, Int, String, List Int)
+rn b = handle p b with
+  return r -> r
+  hh c x g k -> case c of { True -> k (g x); False -> (let j = k in j (g (g x))) }
+  nn x g k -> (let go : Int -> Int
+                   go i = if i <= 0 then 1 else go (i - 1)
+                   y = g x
+               in if go 3 == 1 then k y else k (g x))
+  tt xs n k -> (let rep : Int -> Int
+                    rep i = if i <= 0 then (case xs :: Nil of { Nil -> 0; q :: qs -> 1 }) else rep (i - 1)
+                in if rep n > 5 then k xs else k xs)
+app2 : {a : Type} -> List a -> List a -> List a
+app2 Nil ys = ys
+app2 (x :: xs) ys = x :: app2 xs ys
+q : () -> List (Int, String) ! M
+q () = (mm 1 2, mm "a" "b") :: Nil
+m1 = handle q () with
+  return r -> r
+  mm x y k -> app2 (k x) (k y)
+m2 = handle q () with
+  return r -> r
+  mm x y k -> (let j = k in app2 (j x) (j y))
+(rn True, rn False, m1, m2)

@@ -46,6 +46,14 @@ use Std.Maybe.Maybe.*
 -- Something declared under a name: a constructor under its type.
 @pub fun child (s : Sym) (name : String) : Sym = match s with | Sym.Sym l p path -> Sym.Sym l p (V.pushBack path name)
 
+-- What a `def` made of part of another, `f."#generic1"`, is a part of.
+@pub fun withoutParts (s : Sym) : Sym =
+  match s with
+  | Sym.Sym l p path ->
+      (match V.last path with
+       | Just part if V.len path > 1 and S.startsWith "#generic" part -> withoutParts (Sym.Sym l p (V.take path (V.len path - 1)))
+       | _ -> s)
+
 fun splitPath (rest : String) (acc : [String]) : [String] =
   match S.indexOf "." rest with
   | Just i ->

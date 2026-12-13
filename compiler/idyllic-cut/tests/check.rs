@@ -183,3 +183,34 @@ def idyll:Main/\"#entry\" (; k_8: ptr) =
     assert_eq!(checked(&text), ["in idyll:Main/\"#entry\": what a function gives is wanted as `i64`, and it gives `ptr`"]);
     assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
 }
+
+/// A resumption put where a function is, which gave it the number itself: what
+/// resumes takes what the operation gives, a box.
+#[test]
+fn a_resumption_takes_what_its_operation_gives() {
+    let text = format!(
+        "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n{BOX}\
+effect idyll:Main/G {{ gi(any) -> any }}
+
+def idyll:Main/\"#entry\" (; k_8: ptr) =
+  handle {{
+    idyll:Main/G.gi(x_9: any; r_10: ptr, k_11: ptr) =>
+      <r_10 | μ̃ j_12: ptr.
+        <x_9 | case {{
+          idyll:Prelude/\"#Box\".Box(v_13: i64) =>
+            <j_12 | apply(v_13; k_11)>
+        }}>>;
+    return(r_14: i64; k_15: ptr) =>
+      <r_14 | k_15>
+  }} in μ b_16.
+    perform idyll:Main/G.gi(idyll:Prelude/\"#Box\".Box(3); μ̃ b_17: ptr.
+      <b_17 | case {{
+        idyll:Prelude/\"#Box\".Box(v_18: i64) =>
+          <v_18 | b_16>
+      }}>)
+  ; k_8
+"
+    );
+    assert_eq!(checked(&text), ["in idyll:Main/\"#entry\": a function is given `i64`, and takes `any`"]);
+    assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
+}

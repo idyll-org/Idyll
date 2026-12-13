@@ -1118,13 +1118,19 @@ impl Ctx {
 
     fn extend(&self, unique: Option<usize>, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) -> Ctx {
         let mut next = self.clone();
-        next.lvl = self.lvl + 1;
-        next.env = self.env.push(value);
-        next.binders.push(Binder { info, name: hint.to_string(), ty, key: unique, grade: None, auto: false });
+        next.grow(hint, ty, info, value);
         if let Some(u) = unique {
+            next.binders[self.lvl].key = unique;
             next.names.insert(u, Entry::Local(self.lvl));
         }
         next
+    }
+
+    /// The same, with no name, and this context itself.
+    fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
+        self.lvl += 1;
+        self.env = self.env.push(value);
+        self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a

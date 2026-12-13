@@ -1229,10 +1229,15 @@ it uses by where that is, so one defined after it is copied, with what it uses
 where it now is (`movedBy`). What is under a constructor that
 holds a type is made a `def` the same way, and a closure that takes one
 (`genericClosure`), and what an operation's clause computes of a type it is
-told. The clause itself is not one: it resumes in its own body, as a clause
-that is told nothing does, since what it called would be waiting for the whole
-rest of the program, and a loop that performs would keep one for each time
-round.
+told. The resuming is left out of that where it can be: what it was in would be
+waiting for the whole rest of the program, and a loop that performs would keep
+one for each time round. So a clause that ends in resuming whichever way it
+goes resumes in its own body, with what each way gives (`resuming`), as a
+clause that is told nothing does. A resumption used as a value is made the
+function that resumes, which takes what its type says: what the runtimes resume
+with may be a box of that. A call of a recursive definition inside another is
+made a `def` too where what that uses of where it is has a type only a
+descriptor tells (`capturedNeeds`).
 
 A type is looked for (`stuckAt`) as it is once what is matched is put for the
 variables it mentions (`matchedIn`). In the alternative where `t` is `TB`, `Of

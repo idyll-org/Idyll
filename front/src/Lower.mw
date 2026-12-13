@@ -674,6 +674,8 @@ fun needs (l : L s) (env : LEnv s) (c : Tm) (isAny : Bool) : Maybe TRep ! { St s
   | ElaboratedTermLet _ rhs _ -> only (of rhs)
   | ElaboratedTermUnbox _ -> only (of c)
   | ElaboratedTermBoxIntro e -> only (of e)
+  | ElaboratedTermApp _ _ -> capturedNeeds l env c
+  | ElaboratedTermOpaque _ _ -> capturedNeeds l env c
   | ElaboratedTermHandle _ ret _ ->
       let r = match lambda l ret with | Just (_, _, Just ty, _) -> Ty.repOfType l.tc env.scope ty | _ -> TRep.Computed in
       if isAny and not (opens l env r) then only (of c) else only r
@@ -684,6 +686,32 @@ fun needs (l : L s) (env : LEnv s) (c : Tm) (isAny : Bool) : Maybe TRep ! { St s
       else if kind == ElaboratedNoteKind.Binds or kind == ElaboratedNoteKind.Has then needs l env inner isAny
       else None
   | _ -> byLambda ()
+
+-- What `c` needs, a recursive definition inside another or a call of one: that
+-- takes what it uses of where it was defined at what its type says, `'a` for an
+-- `x : a`, which where only `a`'s descriptor is nothing here is. (What is of a
+-- type that computes it takes as `any`.)
+fun capturedNeeds (l : L s) (env : LEnv s) (c : Tm) : Maybe TRep ! { St s | e } =
+  match M.andThen (\u -> Hm.lookup u (getRef l.local)) (calledConstant l c) with
+  | None -> None
+  | Just (_, Uses.Uses values _) ->
+      V.foldl
+        (\acc lv ->
+          match (acc, V.get env.slots lv) with
+          | (None, Just (Slot.SVar _ held)) if held != Rep.Desc ->
+              let r = Ty.rep l.tc env.scope (Ty.varType env.scope lv) in
+              let typed = match r with | TRep.Var _ -> True | TRep.Of _ -> True | TRep.Field _ _ -> True | _ -> False in
+              if typed and opens l env r then Just r else None
+          | _ -> acc)
+        None
+        values
+
+-- The constant that `c` is, or applies.
+fun calledConstant (l : L s) (c : Tm) : Maybe Int =
+  match (l.a, c) with
+  | ElaboratedTermApp f _ -> calledConstant l f
+  | ElaboratedTermOpaque u _ -> Just u
+  | _ -> None
 
 -- `l`, for the term `c`, which is not of the program's own but worked out:
 -- with tables of it alone, and what it is there.
@@ -2017,7 +2045,9 @@ fun usesToo (uses : Uses) (more : [Int]) : Uses = match uses with | Uses.Uses vs
 -- The name of a `def` made of part of the one being lowered, or of the
 -- program's expression.
 fun genericSymbol (l : L s) : Sym ! { St s | e } =
-  let at = V.last (getRef l.frames) in
+  -- (one made of part of another is a part of what that is of: a name as long
+  -- as they are deep would be written at each call of it)
+  let at = M.map A.withoutParts (V.last (getRef l.frames)) in
   let key = match at with | Just sym -> A.symText sym | None -> "" in
   let n = M.unwrapOr 0 (Hm.lookup key (getRef l.generics)) + 1 in
   let w = setRef l.generics (Hm.insert key n (getRef l.generics)) in
@@ -2182,7 +2212,8 @@ fun enclosed (l : L s) (env : LEnv s) (uses0 : Uses) (sym : Sym) (of : Maybe TRe
       start
       env.keys
   in
-  let filled = V.foldl (\(to : Enclosed s) ls -> encloses l env values sym to (fst ls) (snd ls)) keyed (V.zip (V.range 0 (lenOf env)) env.slots) in
+  let part = partOwner sym in
+  let filled = V.foldl (\(to : Enclosed s) ls -> encloses l env values part to (fst ls) (snd ls)) keyed (V.zip (V.range 0 (lenOf env)) env.slots) in
   match of with
   | Just r -> workedOut l env r filled
   | None -> filled
@@ -2197,7 +2228,7 @@ fun workedOut (l : L s) (env : LEnv s) (r : TRep) (to : Enclosed s) : Enclosed s
     { to | at = at, params = V.append to.params (keyBinder key), repVars = V.append to.repVars (vecOf key), given = V.pushBack to.given d, bound = V.append to.bound bound }
 
 -- `to`, with what it is given of the variable at `lv`, which is `slot`.
-fun encloses (l : L s) (env : LEnv s) (values : [Int]) (sym : Sym) (to : Enclosed s) (lv : Int) (slot : Slot) : Enclosed s ! { St s | e } =
+fun encloses (l : L s) (env : LEnv s) (values : [Int]) (part : Owner) (to : Enclosed s) (lv : Int) (slot : Slot) : Enclosed s ! { St s | e } =
   let isValue = V.elem lv values in
   let pushed = \(t : Enclosed s) x -> { t | at = pushSlot t.at x } in
   let typed =
@@ -2243,8 +2274,8 @@ fun encloses (l : L s) (env : LEnv s) (values : [Int]) (sym : Sym) (to : Enclose
   | Slot.SMissing owner if isValue ->
       let w = want l owner lv in
       pushed to (Slot.SMissing owner)
-  | Slot.SVar _ _ -> pushed to (Slot.SMissing (partOwner sym))
-  | Slot.SMissing _ -> pushed to (Slot.SMissing (partOwner sym))
+  | Slot.SVar _ _ -> pushed to (Slot.SMissing part)
+  | Slot.SMissing _ -> pushed to (Slot.SMissing part)
   | Slot.SResume _ -> pushed to Slot.SErased
   | other -> pushed to other
 
@@ -3620,6 +3651,98 @@ fun readOff (l : L s) (c : Tm) : Maybe Int ! { St s | e } =
   | ElaboratedTermRuntime _ inner -> if M.isSome (lambda l c) then None else readOff l inner
   | _ -> None
 
+-- The body of a clause of an operation with types of its own, whose resumption,
+-- of type `ty`, is the last variable of `env`: with that applied wherever it is,
+-- and once, to all that is computed, if each way through the body ends in
+-- resuming. And what to lower it with.
+fun resuming (l : L s) (env : LEnv s) (ty : Core) (body : Tm) : (L s, Tm) ! { St s | e } =
+  match unnoted ty with
+  | Core.Pi _ _ _ _ dom _ ->
+      let given = dataOf l body in
+      -- (a name for it, `let j = k in j x`, is it: unless that is among what a
+      -- definition after it uses by where it is)
+      let after = \u ->
+        Hm.member u (getRef l.local)
+          and (match (Hm.lookup u l.recs, Hm.lookup u (getRef l.copied)) with
+               | (Just (_, lvl, _, _), _) -> lvl > lenOf env
+               | (None, Just (_, lvl, _)) -> lvl > lenOf env
+               | _ -> False)
+      in
+      let named = if V.any after (Ty.constantsOf given) then given else withoutNamesFor given 0 in
+      let applied = appliedWhereUsed named 0 dom in
+      let whole =
+        match fst (appliedTo applied []) with
+        | Core.Var 0 _ -> applied
+        | _ ->
+            (match resumedWith applied 0 dom with
+             | Just x -> Core.App (Core.Var 0 (Ty.nameOf env.scope (lenOf env - 1))) x
+             | None -> applied)
+      in
+      about l whole
+  | _ -> (l, body)
+
+fun unnoted (ty : Core) : Core =
+  match ty with
+  | Core.Runtime _ t -> unnoted t
+  | Core.BoxTy _ t -> unnoted t
+  | _ -> ty
+
+-- `c`, with the variable `d` for each that a `let` in it says is that.
+fun withoutNamesFor (c : Core) (d : Int) : Core =
+  IC.transform c d (\x at ->
+    match x with
+    | Core.Let _ (Core.Var i _) body if i == at ->
+        let inner = IC.transform body 0 (\y k ->
+          match y with
+          | Core.Var j n -> if j == k then Just (Core.Var (at + k) n) else if j > k then Just (Core.Var (j - 1) n) else None
+          | _ -> None)
+        in
+        Just (withoutNamesFor inner at)
+    | _ -> None)
+
+-- `c`, where the variable `d` is a resumption that takes a `dom` (of the context
+-- before it), with that applied everywhere: used as a value, `let j = k in j
+-- x`, it is the function that resumes, which takes what its type says, and not
+-- what the runtimes resume with, which may be a box of that.
+fun appliedWhereUsed (c : Core) (d : Int) (dom : Core) : Core =
+  IC.transform c d (\x at ->
+    match x with
+    | Core.Var i n if i == at ->
+        Just (Core.Runtime (Note.Binds None (Just (Ty.shifted dom (at + 1)))) (Core.Lam "v" (Core.App (Core.Var (at + 1) n) (Core.Var 0 "v"))))
+    | Core.App f a if isVar (unboxed f) at -> Just (Core.App f (appliedWhereUsed a at dom))
+    | _ -> None)
+
+fun isVar (c : Core) (d : Int) : Bool = match c with | Core.Var i _ -> i == d | _ -> False
+
+-- `c`, a resumption there as often as wanted taken out of its box.
+fun unboxed (c : Core) : Core =
+  match c with
+  | Core.Unbox x -> unboxed x
+  | Core.Runtime _ x -> unboxed x
+  | _ -> c
+
+-- What the resumption `d`, which takes a `dom`, is given by `c`, if each way
+-- through that ends in giving it something, and does nothing else with it.
+fun resumedWith (c : Core) (d : Int) (dom : Core) : Maybe Core =
+  let each = \alt ->
+    match alt with
+    | CaseAlt.CaseAlt h nm vars body -> M.map (\b -> CaseAlt.CaseAlt h nm vars b) (resumedWith body (d + V.len vars) dom)
+  in
+  match c with
+  | Core.Runtime (Note.Has _) x -> resumedWith x d dom
+  -- (one whose constructor its type forces has one way through)
+  | Core.Runtime Note.Forced (Core.Case sc alts) if V.len alts == 1 ->
+      M.map (\as2 -> Core.Runtime Note.Forced (Core.Case sc as2)) (allOf (V.map each alts))
+  | Core.App f x if isVar f d -> if mentionsVar x d then None else Just x
+  | Core.Let nm rhs body if not (mentionsVar rhs d) -> M.map (\b -> Core.Let nm rhs b) (resumedWith body (d + 1) dom)
+  | Core.Case sc alts if not (V.isEmpty alts) and not (mentionsVar sc d) ->
+      M.map (\as2 -> Core.Runtime (Note.Has (Ty.shifted dom (d + 1))) (Core.Case sc as2)) (allOf (V.map each alts))
+  | _ -> None
+
+fun allOf (xs : [Maybe a]) : Maybe [a] = if V.any M.isNone xs then None else Just (V.concatMap vecOf xs)
+
+fun mentionsVar (c : Core) (d : Int) : Bool = V.elem d (Ty.freeIn c 0)
+
 -- `handle body with clauses`.
 fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [ElaboratedOpClause]) (k : CutCons) : CutStmt ! { St s | e } =
   let a = l.a in
@@ -3653,8 +3776,15 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
              let kc = name l "k" in
              -- (what needs how a value of a type it is told is held is made a
              -- `def` of its own, and no more: the runtimes know a clause that
-             -- only resumes by its resuming here, and keep nothing for it)
-             let s0 = term l inner3 cbody (kVar l kc) in
+             -- only resumes by its resuming here, and keep nothing for it. So
+             -- one that does so whichever way it goes, `case xs of { Nil -> k
+             -- d; x :: r -> k x }`, resumes here with what each way gives)
+             let (l3, cbody2) =
+               match ty with
+               | Just t if not (V.isEmpty told) -> resuming l inner3 t cbody
+               | _ -> (l, cbody)
+             in
+             let s0 = term l3 inner3 cbody2 (kVar l kc) in
              let s = V.foldr (\bh acc -> takenOut l inner3 (fst bh) (snd bh) acc) s0 unboxed in
              [clause l (symbolOr l op opName) params r kc s]))
       clauses

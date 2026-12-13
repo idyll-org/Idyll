@@ -866,7 +866,7 @@ fun steady (tc : Checker s) (s : Scope s) (v : Value) : Bool ! { St s | e } =
 
 -- The variables a term mentions that `d` binders round it do not bind, as
 -- indices outside those.
-fun freeIn (c : Core) (d : Int) : [Int] =
+@pub fun freeIn (c : Core) (d : Int) : [Int] =
   let alt = \a -> match a with | CaseAlt.CaseAlt _ _ vars body -> freeIn body (d + V.len vars) in
   match c with
   | Core.Var i _ -> if i >= d then [i - d] else []

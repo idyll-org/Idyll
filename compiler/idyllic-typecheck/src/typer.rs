@@ -1990,12 +1990,18 @@ impl Typer {
                     union(&mut row, self.chk.row_parts(&e));
                 }
             }
-            Core::Let(x, rhs, body) => {
-                union(&mut row, self.effects(s, rhs, resumptions)?);
-                let ty = self.ty(s, rhs).unwrap_or_else(|| Rc::new(Value::Error));
-                let value = self.chk.eval(&s.ctx.env, rhs);
-                let under = s.with(s.ctx.extend(None, x, ty, BinderInfo::Defined, value));
-                union(&mut row, self.effects(&under, body, resumptions)?);
+            // (a chain of them in one scope, which grows: a copy for each
+            // would be as long as the chain)
+            Core::Let(..) => {
+                let (mut under, mut at) = (s.clone(), c);
+                while let Core::Let(x, rhs, body) = &**at {
+                    union(&mut row, self.effects(&under, rhs, resumptions)?);
+                    let ty = self.ty(&under, rhs).unwrap_or_else(|| Rc::new(Value::Error));
+                    let value = self.chk.eval(&under.ctx.env, rhs);
+                    under.ctx.grow(x, ty, BinderInfo::Defined, value);
+                    at = body;
+                }
+                union(&mut row, self.effects(&under, at, resumptions)?);
             }
             Core::Case(scrutinee, alts) => {
                 union(&mut row, self.effects(s, scrutinee, resumptions)?);

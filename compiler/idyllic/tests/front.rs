@@ -231,12 +231,16 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "family-of-some-of-its-arguments", "family-of-some-known-in-each",
             "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
             "locals-in-an-argument-of-one-given-some", "copies-under-what-computes",
-            "told-by-a-field-two-definitions-out",
+            "told-by-a-field-two-definitions-out", "clauses-of-families-and-resumed-often",
         ],
     ),
     (
         "a family given as a bare lambda, `{\\_ -> Int}`, whose binder the elaborator says no type of",
         &["a5", "b1"],
+    ),
+    (
+        "`Just k` at `Maybe (a -> r)`, of a `k` whose type says it uses its `a` once",
+        &["a-resumption-as-a-value"],
     ),
 ];
 

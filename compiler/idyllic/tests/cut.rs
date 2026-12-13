@@ -587,32 +587,60 @@ fn an_operation_is_told_the_types_of_its_own() {
     has(&text, "<r_N | resume(x_N; k_N)>");
 }
 
-/// Five million performings of an operation generic in what it is given, each
-/// handled and gone on from, take the memory of one. Where the clause was all
-/// a `def` generic in the type, every one waited there for those after it, a
-/// gigabyte of them. (Linux says how much a process ever had.)
+/// Millions of performings of an operation generic in what it is given, each
+/// handled and gone on from, take the memory of one, whatever the clause does
+/// with that first. Where what resumes is a `def` generic in the type, every
+/// one waits there for those after it, a gigabyte of them. (Linux says how
+/// much a process ever had.)
 #[cfg(target_os = "linux")]
 #[test]
 fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
-    let text = cut("effect E where\n  rd : {a : Type} -> a -> a\n\n\
-                    p : Int -> Int -> Int ! E\np n acc = if n <= 0 then acc else p (n - 1) (rd n)\n\n\
-                    handle p 5000000 0 with\n  return r -> r\n  rd c k -> k c\n")
-    .expect("lowers");
-    let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
-    let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
-    let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
-    let status = format!("/proc/{}/status", running.id());
-    let mut most = 0;
-    while running.try_wait().expect("it runs").is_none() {
-        let said = std::fs::read_to_string(&status).unwrap_or_default();
-        let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
-        most = most.max(kb.unwrap_or(0));
-        std::thread::sleep(std::time::Duration::from_millis(1));
+    let clauses = [
+        "rd c d k -> k d",
+        "rd c d k -> case c of { Nil -> k d; x :: r -> k x }",
+        "rd c d k -> let y = d in k y",
+        "rd c d k -> case (d, 1) of { (a, b) -> k a }",
+        "rd c d k -> let j = k in j d",
+        "rd c d k -> (let { f : Int -> Int; f i = if i <= 0 then (case d :: c of { Nil -> 0; q :: qs -> 1 }) else f (i - 1) } in if f 2 == 1 then k d else k d)",
+    ];
+    for clause in clauses {
+        let text = cut(&format!(
+            "effect E where\n  rd : {{a : Type}} -> List a -> a -> a\n\n\
+             p : Int -> Int -> Int ! E\np n acc = if n <= 0 then acc else p (n - 1) (rd Nil n)\n\n\
+             handle p 3000000 0 with\n  return r -> r\n  {clause}\n"
+        ))
+        .expect("lowers");
+        let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
+        let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
+        let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
+        let status = format!("/proc/{}/status", running.id());
+        let mut most = 0;
+        while running.try_wait().expect("it runs").is_none() {
+            let said = std::fs::read_to_string(&status).unwrap_or_default();
+            let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
+            most = most.max(kb.unwrap_or(0));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let out = running.wait_with_output().expect("it runs");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1", "{clause}");
+        assert!(most > 0 && most < 100_000, "{clause}: {most} kB");
     }
-    let out = running.wait_with_output().expect("it runs");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
-    assert!(most > 0 && most < 100_000, "{most} kB");
+}
+
+/// A function with many values each of a type of its own to be worked out: what
+/// is made a `def` inside another is named as part of what that is of, and is
+/// not a name longer for each it is in.
+#[test]
+fn many_types_worked_out_are_not_named_by_how_deep_they_are() {
+    let lets: String = (0..60).map(|i| format!("  let y{i} = idf (tp (n == {i}) {i}) in\n")).collect();
+    let src = format!(
+        "Of : Bool -> Type\nOf True = Int\nOf False = String\n\nidf : {{a : Type}} -> a -> a\nidf x = x\n\n\
+         tp : (b : Bool) -> Int -> Of b\ntp True n = n\ntp False n = \"s\"\n\nf : (n : [] Int) -> Int\nf n =\n{lets}  n\n\nf 2\n"
+    );
+    let text = lowered(&src);
+    has(&text, "def idyll:Main/f.\"#generic60\" ");
+    assert!(!text.contains("\"#generic1\".\"#generic"), "{text}");
 }
 
 /// A type argument nobody wrote is worked out after the arguments before it:

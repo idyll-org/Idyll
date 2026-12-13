@@ -184,7 +184,8 @@ type Key = (typer::Rep, String, String);
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Owner {
     Local(usize),
-    Part(Symbol),
+    /// (shared, as each variable a nested one is without says which)
+    Part(Rc<Symbol>),
 }
 
 /// What lowering a program once tells of how to lower it again: as little
@@ -837,6 +838,7 @@ impl Lower<'_> {
                 let r = given.map_or(typer::Rep::Computed, |ty| self.typer.rep_of_type(&env.scope, &ty));
                 if any && !self.opens(env, r) { of(self, inner) } else { r }
             }
+            Core::App(..) | Core::Opaque(..) => return self.captured(env, inner),
             _ => {
                 let (_, _, ty, _) = lambda(inner)?;
                 let ty = ty?;
@@ -847,6 +849,20 @@ impl Lower<'_> {
             }
         };
         self.opens(env, r).then_some(r)
+    }
+
+    /// What `c` needs, a recursive definition inside another or a call of one:
+    /// that takes what it uses of where it was defined at what its type says,
+    /// `'a` for an `x : a`, which where only `a`'s descriptor is nothing here
+    /// is. (What is of a type that computes it takes as `any`.)
+    fn captured(&mut self, env: &Env, c: &Rc<Core>) -> Option<typer::Rep> {
+        let Core::Opaque(u, _) = &*applied_to(c).0 else { return None };
+        let uses = self.local.get(u)?.1.values.clone();
+        uses.into_iter().filter(|l| matches!(env.slots.get(*l), Some(Slot::Var(_, rep)) if *rep != Rep::Desc)).find_map(|l| {
+            let ty = self.typer.var_type(&env.scope, l);
+            let r = self.typer.rep(&env.scope, &ty);
+            (matches!(r, typer::Rep::Var(_) | typer::Rep::Of(_) | typer::Rep::Field(..)) && self.opens(env, r)).then_some(r)
+        })
     }
 
     /// The descriptor of the type `Of b` that `at` is, worked out from what
@@ -1722,7 +1738,12 @@ impl Lower<'_> {
     /// The name of a `def` made of part of the one being lowered, or of the
     /// program's expression.
     fn generic_symbol(&mut self) -> Symbol {
-        let at = self.frames.last().cloned();
+        // (one made of part of another is a part of what that is of: a name
+        // as long as they are deep would be written at each call of it)
+        let mut at = self.frames.last().cloned();
+        while let Some(symbol) = at.as_mut().filter(|s| s.path.len() > 1 && s.path.last().is_some_and(|p| p.starts_with("#generic"))) {
+            symbol.path.pop();
+        }
         let n = self.generics.entry(at.clone()).or_insert(0);
         *n += 1;
         let name = format!("#generic{n}");
@@ -1743,7 +1764,7 @@ impl Lower<'_> {
                 uses.values.extend(&theirs.values);
             }
         }
-        uses.values.extend(self.learned.wants.get(&Owner::Part(symbol.clone())).into_iter().flatten());
+        uses.values.extend(self.learned.wants.get(&Owner::Part(Rc::new(symbol.clone()))).into_iter().flatten());
         uses
     }
 
@@ -1928,6 +1949,7 @@ impl Lower<'_> {
             let (dv, av) = self.carried(&mut to, d, a);
             to.env.keys.push((*r, dv, av));
         }
+        let part = Owner::Part(Rc::new(symbol.clone()));
         for (lvl, slot) in env.slots.iter().enumerate() {
             let slot = match slot {
                 // a type matched on, or that a clause is told: a type
@@ -1982,7 +2004,7 @@ impl Lower<'_> {
                     self.want(&owner, lvl);
                     Slot::Missing(owner)
                 }
-                Slot::Var(..) | Slot::Missing(_) => Slot::Missing(Owner::Part(symbol.clone())),
+                Slot::Var(..) | Slot::Missing(_) => Slot::Missing(part.clone()),
                 Slot::Resume(_) => Slot::Erased,
                 other => other.clone(),
             };
@@ -2243,7 +2265,7 @@ impl Lower<'_> {
         for ty in [from, to] {
             uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env).get(*l) == Some(&true)));
         }
-        uses.values.extend(self.learned.wants.get(&Owner::Part(symbol.clone())).into_iter().flatten());
+        uses.values.extend(self.learned.wants.get(&Owner::Part(Rc::new(symbol.clone()))).into_iter().flatten());
         let mut inside = self.enclosed(env, uses, &symbol, None);
         let f = self.name("f");
         // each argument: its variable, what it is of as `p` takes it, and as
@@ -3537,7 +3559,13 @@ impl Lower<'_> {
             let kc = self.name("k");
             // (what needs how a value of a type it is told is held is made a
             // `def` of its own, and no more: the runtimes know a clause that
-            // only resumes by its resuming here, and keep nothing for it)
+            // only resumes by its resuming here, and keep nothing for it. So
+            // one that does so whichever way it goes, `case xs of { Nil -> k
+            // d; x :: r -> k x }`, resumes here with what each way gives)
+            let body = match &ty {
+                Some(t) if !told.is_empty() => self.resuming(&inner, t, &body),
+                _ => body,
+            };
             let mut s = self.term(&inner, &body, Consumer::Var(kc.clone()));
             for (b, held) in unboxed.into_iter().rev() {
                 s = self.taken_out(&inner, b, held, s);
@@ -3555,6 +3583,32 @@ impl Lower<'_> {
         let b = self.name("b");
         let body = self.term(env, body, Consumer::Var(b.clone()));
         Statement::Handle(Box::new(Handle { clauses: cut_clauses, ret: ret_clause, body_cont: b, body, cont: k }))
+    }
+
+    /// The body of a clause of an operation with types of its own, whose
+    /// resumption, of type `ty`, is the last variable of `env`: with that
+    /// applied wherever it is, and once, to all that is computed, if each way
+    /// through the body ends in resuming.
+    fn resuming(&mut self, env: &Env, ty: &Rc<Core>, body: &Rc<Core>) -> Rc<Core> {
+        let mut ty = ty;
+        while let Core::Runtime(_, t) | Core::BoxTy(_, t) = &**ty {
+            ty = t;
+        }
+        let Core::Pi { dom, .. } = &**ty else { return body.clone() };
+        // (a name for it, `let j = k in j x`, is it: unless that is among
+        // what a definition after it uses by where it is)
+        let (mut uses, mut mentioned) = (Uses::default(), BTreeSet::new());
+        used(body, env.slots.len(), 0, false, &mut uses, &mut mentioned);
+        let alone = !mentioned.iter().any(|u| self.local.contains_key(u) && self.recs.get(u).is_some_and(|d| d.lvl > env.slots.len()));
+        let body = if alone { without_names_for(body, 0) } else { body.clone() };
+        let body = applied_where_used(&body, 0, dom);
+        if matches!(&*applied_to(&body).0, Core::Var(0, _)) {
+            return body;
+        }
+        match resumed_with(&body, 0, dom) {
+            Some(given) => Rc::new(Core::App(Rc::new(Core::Var(0, self.typer.name_of(&env.scope, env.slots.len() - 1))), given)),
+            None => body,
+        }
     }
 
     /// The table: data types, roles, effects and native operations.
@@ -3960,5 +4014,83 @@ fn used(c: &Core, at: usize, depth: usize, erased: bool, uses: &mut Uses, opaque
             }
         }
         Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::Meta(_) | Core::GradeLit(_) | Core::Error => {}
+    }
+}
+
+/// `c`, with the variable `d` for each that a `let` in it says is that.
+fn without_names_for(c: &Rc<Core>, d: usize) -> Rc<Core> {
+    c.transform(d, &|c, d| {
+        let Core::Let(_, rhs, body) = &**c else { return None };
+        if !matches!(&**rhs, Core::Var(i, _) if *i == d) {
+            return None;
+        }
+        let body = body.transform(0, &|c, k| match &**c {
+            Core::Var(i, x) if *i == k => Some(Rc::new(Core::Var(d + k, x.clone()))),
+            Core::Var(i, x) if *i > k => Some(Rc::new(Core::Var(i - 1, x.clone()))),
+            _ => None,
+        });
+        Some(without_names_for(&body, d))
+    })
+}
+
+/// `c`, where the variable `d` is a resumption that takes a `dom` (of the
+/// context before it), with that applied everywhere: used as a value, `let j =
+/// k in j x`, it is the function that resumes, which takes what its type says,
+/// and not what the runtimes resume with, which may be a box of that.
+fn applied_where_used(c: &Rc<Core>, d: usize, dom: &Rc<Core>) -> Rc<Core> {
+    c.transform(d, &|c, d| match &**c {
+        Core::Var(i, x) if *i == d => {
+            let call = Rc::new(Core::App(Rc::new(Core::Var(d + 1, x.clone())), Rc::new(Core::Var(0, "v".into()))));
+            Some(Rc::new(Core::Runtime(Note::Binds { grade: None, ty: Some(shifted(dom, d + 1)) }, Rc::new(Core::Lam("v".into(), call)))))
+        }
+        Core::App(f, a) if matches!(&**resumption(f), Core::Var(i, _) if *i == d) => Some(Rc::new(Core::App(f.clone(), applied_where_used(a, d, dom)))),
+        _ => None,
+    })
+}
+
+/// `c`, a resumption there as often as wanted taken out of its box.
+fn resumption(c: &Rc<Core>) -> &Rc<Core> {
+    match &**c {
+        Core::Unbox(e) => resumption(e),
+        Core::Runtime(_, e) => resumption(e),
+        _ => c,
+    }
+}
+
+/// What the resumption `d`, which takes a `dom`, is given by `c`, if each way
+/// through that ends in giving it something, and does nothing else with it.
+fn resumed_with(c: &Rc<Core>, d: usize, dom: &Rc<Core>) -> Option<Rc<Core>> {
+    let uses = |c: &Rc<Core>| {
+        let found = std::cell::Cell::new(false);
+        c.transform(d, &|c, d| {
+            if matches!(&**c, Core::Var(i, _) if *i == d) {
+                found.set(true);
+            }
+            None
+        });
+        found.get()
+    };
+    match &**c {
+        Core::Runtime(Note::Has(_), e) => resumed_with(e, d, dom),
+        // (one whose constructor its type forces has one way through)
+        Core::Runtime(Note::Forced, e) => match &**e {
+            Core::Case(scrutinee, alts) => {
+                let [a] = &alts[..] else { return None };
+                let a = idyllic_typecheck::core::CaseAlt { body: resumed_with(&a.body, d + a.vars.len(), dom)?, ..a.clone() };
+                Some(Rc::new(Core::Runtime(Note::Forced, Rc::new(Core::Case(scrutinee.clone(), Rc::new(vec![a]))))))
+            }
+            _ => None,
+        },
+        Core::App(f, given) if matches!(&**f, Core::Var(i, _) if *i == d) => (!uses(given)).then(|| given.clone()),
+        Core::Let(x, rhs, body) if !uses(rhs) => Some(Rc::new(Core::Let(x.clone(), rhs.clone(), resumed_with(body, d + 1, dom)?))),
+        Core::Case(scrutinee, alts) if !alts.is_empty() && !uses(scrutinee) => {
+            let alts: Option<Vec<_>> = alts
+                .iter()
+                .map(|a| Some(idyllic_typecheck::core::CaseAlt { body: resumed_with(&a.body, d + a.vars.len(), dom)?, ..a.clone() }))
+                .collect();
+            let whole = Rc::new(Core::Case(scrutinee.clone(), Rc::new(alts?)));
+            Some(Rc::new(Core::Runtime(Note::Has(shifted(dom, d + 1)), whole)))
+        }
+        _ => None,
     }
 }
