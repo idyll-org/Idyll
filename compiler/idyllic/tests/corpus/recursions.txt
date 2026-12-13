@@ -886,6 +886,52 @@ f n = ap (m {Nat} @{mk f}) n
 
 %%%
 -- ends
+-- inside an equation where a parameter is found to have a type that comes after it
+
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+use Rep.*
+g1 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+g1 RI x = 7
+g1 r x = (let { lp : Int -> Int; lp i = if i <= 0 then 4 else lp (i - 1) } in lp 2)
+(g1 RI 3, g1 (RP RI (RL RI)) (3, Nil))
+
+%%%
+-- ends
+-- and is given that
+
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+use Rep.*
+size : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+size RI x = 7
+size r x = (let { lp : Rep a -> Int -> Int; lp q i = if i <= 0 then 4 else lp r (i - 1) } in lp r 2)
+(size RI 3, size (RP RI (RL RI)) (3, Nil))
+
+%%%
+-- ends
+-- and comes to it
+
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+use Rep.*
+data Is : {a : Type 1} -> a -> a -> Type 1 where
+  Yes : {a : Type 1} -> {x : a} -> Is x x
+kept : {a : Type} -> (r : Rep a) -> (n : Int) -> Rep a
+kept RI n = RI
+kept r n = (let { lp : Int -> Rep a; lp i = if i <= 0 then r else lp (i - 1) } in lp n)
+same : {a : Type} -> (r : Rep a) -> (n : Int) -> Is (kept r n) (kept r n)
+same r n = Is.Yes
+1
+
+%%%
+-- ends
 -- merging, where a list is put back together
 
 merge : PartialOrd a => List a -> List a -> List a

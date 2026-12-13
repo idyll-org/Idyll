@@ -134,7 +134,7 @@ impl Checker {
             u
         };
         let known = |(l, b): &(Lvl, &super::Binder)| b.info == BinderInfo::Bound || (b.info == BinderInfo::Opaque && *l >= self.local_from);
-        let around: Rc<[Lvl]> = ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect();
+        let around = self.telescope(ctx, ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect());
         if around.is_empty() {
             self.constants.insert(own, ty.clone());
             return (ctx.declare_opaque(x, own, ty, around), Some(own));
@@ -167,6 +167,32 @@ impl Checker {
         self.constants.insert(own, whole);
         self.around.insert(own, (k, ty.clone()));
         (ctx.declare_opaque(x, own, ty, around), Some(own))
+    }
+
+    /// Some of a context's variables, each after those its type is of. They
+    /// come so but where one has been found to be more than it was: in the
+    /// second equation of `f RI = 1; f r = ..`, for an `r` that is an `RL q`,
+    /// `r` is a `Rep (List b)` and comes before `b`.
+    fn telescope(&self, ctx: &Ctx, mut left: Vec<Lvl>) -> Rc<[Lvl]> {
+        let of: std::collections::HashMap<Lvl, HashSet<Lvl>> = left
+            .iter()
+            .map(|&l| {
+                let found = std::cell::RefCell::new(HashSet::new());
+                self.quote(ctx.lvl, ctx.binders[l].ty.clone()).transform(0, &|c, d| {
+                    if let Core::Var(i, _) = &**c {
+                        found.borrow_mut().extend((ctx.lvl + d).checked_sub(i + 1).filter(|_| *i >= d));
+                    }
+                    None
+                });
+                (l, found.into_inner())
+            })
+            .collect();
+        let mut out = Vec::new();
+        while !left.is_empty() {
+            let free = left.iter().position(|l| !left.iter().any(|k| k != l && of[l].contains(k)));
+            out.push(left.remove(free.unwrap_or(0)));
+        }
+        out.into()
     }
 
     /// A term as it runs: with no reference to a recursive definition naming
@@ -205,7 +231,7 @@ impl Checker {
     /// and then `around`, the slots of `ctx` a definition there is known by:
     /// any other is a definition, which is put in its place.
     fn named_around(&self, top: Lvl, ctx: &Ctx, core: &Rc<Core>, around: &mut Vec<Lvl>) -> Rc<Core> {
-        *around = ctx.binders.iter().enumerate().filter(|(l, b)| *l >= top && b.info != BinderInfo::Defined).map(|(l, _)| l).collect();
+        *around = self.telescope(ctx, ctx.binders.iter().enumerate().filter(|(l, b)| *l >= top && b.info != BinderInfo::Defined).map(|(l, _)| l).collect()).to_vec();
         let k = around.len();
         core.transform(0, &|c, d| {
             let Core::Var(i, x) = &**c else { return None };

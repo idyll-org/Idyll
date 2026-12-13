@@ -249,7 +249,7 @@ fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : (Ct
   let from = getRef tc.localFrom in
   let around =
     if getRef tc.lets == 0 then []
-    else V.filter (\l -> match X.infoAt ctx l with | Just Info.Bound -> True | Just Info.Effectful -> l >= from | _ -> False) (V.range 0 ctx.lvl)
+    else telescope tc ctx (V.filter (\l -> match X.infoAt ctx l with | Just Info.Bound -> True | Just Info.Effectful -> l >= from | _ -> False) (V.range 0 ctx.lvl))
   in
   if V.isEmpty around then
     let w = setRef tc.constants (Hm.insert own ty (getRef tc.constants)) in
@@ -279,6 +279,29 @@ fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : (Ct
       let w = setRef tc.constants (Hm.insert own whole2 (getRef tc.constants)) in
       let w2 = setRef tc.front.around (Hm.insert own (Around { slots = around, here = ty, whole = whole2 }) (getRef tc.front.around)) in
       (inScope, own)
+
+-- Some of a context's variables, each after those its type is of. They come so
+-- but where one has been found to be more than it was: in the second equation
+-- of `f RI = 1; f r = ..`, for an `r` that is an `RL q`, `r` is a `Rep (List b)`
+-- and comes before `b`.
+@pub(pkg) fun telescope (tc : Checker s) (ctx : Ctx) (slots : [Int]) : [Int] ! { St s | e } =
+  let of = V.foldl (\acc l -> Hm.insert l (levelsIn (quote tc ctx.lvl (X.typeAt ctx l)) ctx.lvl []) acc) Hm.empty slots in
+  telescoped of slots []
+
+fun telescoped (of : HashMap Int [Int]) (left : [Int]) (out : [Int]) : [Int] =
+  if V.isEmpty left then out
+  else
+    let free = \l -> (let ks = Hm.getOr [] l of in not (V.any (\k -> k != l and V.elem k ks) left)) in
+    let next = M.unwrapOr (V.getOr 0 left 0) (V.find free left) in
+    telescoped of (V.filter (\l -> l != next) left) (V.pushBack out next)
+
+-- The levels of the variables in a term at `lvl` that are of what is around it.
+@pub(pkg) fun levelsIn (c : Core) (lvl : Int) (acc : [Int]) : [Int] = levelsUnder c lvl 0 acc
+
+fun levelsUnder (c : Core) (lvl : Int) (d : Int) (acc : [Int]) : [Int] =
+  match c with
+  | Core.Var i _ -> if i < d or V.elem (lvl + d - i - 1) acc then acc else V.pushBack acc (lvl + d - i - 1)
+  | _ -> V.foldl (\a x -> levelsUnder (snd x) lvl (d + fst x) a) acc (partsOf c)
 
 -- Where a context keeps which copy the constant named by `u` is there: beside
 -- the names, under no name's unique. (`Strata.Ctx` takes a constant to have its

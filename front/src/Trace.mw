@@ -48,7 +48,7 @@ use Strata.Tc as T
 use Strata.Eval (eval, force, quote, vapp, applySpine)
 use Strata.Ctx (Ctx, Binder, Info)
 use Strata.Ctx as X
-use Idyll.Elab (Checker, Around, partsOf, zonk)
+use Idyll.Elab (Checker, Around, levelsIn, partsOf, telescope, zonk)
 use Idyll.Auto as A
 use Idyll.Termination (lambdasOf, spine, arity)
 use Std.Collections.Vector as V
@@ -90,7 +90,7 @@ fun mostLooked () : Int = 4000
 
 fun byNameAt (tc : Checker s) (ctx : Ctx) (lvl : Int) (c : Core) : Core ! { St s | e } =
   let known = getRef tc.front.globalsByName in
-  let inner = V.filter (\l -> l < ctx.lvl) (freeIn c lvl []) in
+  let inner = V.filter (\l -> l < ctx.lvl) (levelsIn c lvl []) in
   let each =
     V.foldl
       (\acc l ->
@@ -110,14 +110,6 @@ fun byNameAt (tc : Checker s) (ctx : Ctx) (lvl : Int) (c : Core) : Core ! { St s
           if i < d then None
           else M.map (\r -> raised r (lvl - ctx.lvl + d)) (Hm.lookup (lvl + d - i - 1) each)
       | _ -> None)
-
--- The levels of the variables free in a term at `lvl`.
-fun freeIn (c : Core) (lvl : Int) (acc : [Int]) : [Int] = freeUnder c lvl 0 acc
-
-fun freeUnder (c : Core) (lvl : Int) (d : Int) (acc : [Int]) : [Int] =
-  match c with
-  | Core.Var i _ -> if i < d or V.elem (lvl + d - i - 1) acc then acc else V.pushBack acc (lvl + d - i - 1)
-  | _ -> V.foldl (\a x -> freeUnder (snd x) lvl (d + fst x) a) acc (partsOf c)
 
 -- A term under `n` more binders.
 fun raised (c : Core) (n : Int) : Core =
@@ -192,7 +184,7 @@ fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Co
   | None -> None
   | Just (_, _, core0) ->
       let core = byName tc ctx (A.resolve tc core0 ctx.lvl) in
-      let around = V.filter (\l -> X.infoAt ctx l != Just Info.Defined) (V.range top ctx.lvl) in
+      let around = telescope tc ctx (V.filter (\l -> X.infoAt ctx l != Just Info.Defined) (V.range top ctx.lvl)) in
       let k = V.len around in
       let placed =
         C.transform core 0 (\c d ->
