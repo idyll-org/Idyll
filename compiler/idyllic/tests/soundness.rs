@@ -256,3 +256,29 @@ fn an_equation_checked_twice_defines_two_things() {
     assert!(out.diagnostics.is_empty() && format!("{:?}", out.evaluation).contains("(0, 4, 1)"), "{:?}", out.evaluation);
     assert_eq!(unending(&f("(S k)")), ["f", "h"]);
 }
+
+/// The same, however the function comes by what is around it: two of it are
+/// one only for what is the same.
+#[test]
+fn a_local_recursion_is_not_one_at_two_captures() {
+    let p = format!(
+        "{NAT}data T = A | B | C\n\nuse T.*\n\ndata Same : {{a : Type}} -> a -> a -> Type where\n  Refl : {{a : Type}} -> {{x : a}} -> Same x x\n\n\
+         trait Num (a : Type) where\n  num : Nat\n\ninstance ia : Num Int where\n  num = Z\n\ninstance ib : Num Int where\n  num = S Z\n\n"
+    );
+    let go = |zero: &str| format!("g : Nat -> Nat; g Z = {zero}; g (S k) = g k");
+    let shapes = [
+        (format!("f : Nat -> Nat -> Nat\nf n m = let {{ {} }} in g m\n", go("n")), "f Z m", "f (S Z) m"),
+        (format!("f : Nat -> Nat -> Nat\nf n m = let {{ q = S n; {} }} in g m\n", go("q")), "f Z m", "f (S Z) m"),
+        (format!("f : Nat -> Nat -> Nat\nf (S n) m = let {{ {} }} in g m\nf Z m = Z\n", go("n")), "f (S Z) m", "f (S (S Z)) m"),
+        (format!("f : T -> Nat -> Nat\nf t m = case t of\n  A -> Z\n  u -> (let {{ {} }} in g m)\n", go("(case u of { B -> S Z; w -> Z })")), "f B m", "f C m"),
+        (format!("f : Num Int => Nat -> Nat\nf m = let {{ {} }} in g m\n", go("num {Int}")), "f @{ia} m", "f @{ib} m"),
+        ("f : Nat -> Nat -> Nat\nf n m = let { g : Nat -> Nat; g Z = Z; g (S k) = h k; h : Nat -> Nat; h Z = n; h (S k) = g k } in g m\n".into(), "f Z m", "f (S Z) m"),
+        ("f : Nat -> Nat -> Nat\nf n m = let { g : Nat -> Nat; g Z = Z; g (S k) = (let { h : Nat -> Nat; h Z = n; h (S j) = h j } in h k) } in g m\n".into(), "f Z m", "f (S Z) m"),
+    ];
+    for (f, one, other) in shapes {
+        let same = |a: &str, b: &str| errors(&format!("{p}{f}\ne : (m : Nat) -> Same ({a}) ({b})\ne m = Same.Refl\n"));
+        assert_eq!(same(one, one), Vec::<String>::new(), "{f}");
+        let got = same(one, other);
+        assert!(got.len() == 1 && got[0].starts_with("type mismatch: "), "{f}\n{got:#?}");
+    }
+}

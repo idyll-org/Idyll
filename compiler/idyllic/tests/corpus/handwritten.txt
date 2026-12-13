@@ -4447,6 +4447,9 @@ f n k = Eq.Refl
 foo : f a -> f a
 foo x = x
 
+goo : t a -> t a
+goo x = x
+
 1
 %%%
 -- resuming or not, by a variable from outside
@@ -4469,3 +4472,89 @@ h c = handle (ask () + 1) with
   ask _ k -> if c then (let _ = printInt 4 in k 3) else 9
 
 (f True, f False, g (Nat.S Nat.Z) (\u -> ask ()))
+%%%
+-- one local recursion seen at two values of what it captures, however it does
+data Nat = Z | S Nat
+use Nat.*
+data T = A | B | C
+use T.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+trait Num (a : Type) where
+  num : Nat
+
+instance ia : Num Int where
+  num = Z
+
+instance ib : Num Int where
+  num = S Z
+
+byParameter : Nat -> Nat -> Nat
+byParameter n m = g m
+  where
+    g : Nat -> Nat
+    g Z = n
+    g (S k) = g k
+
+byLet : Nat -> Nat -> Nat
+byLet n m = let { q = S n; g : Nat -> Nat; g Z = q; g (S k) = g k } in g m
+
+byTrait : Num Int => Nat -> Nat
+byTrait m = g m
+  where
+    g : Nat -> Nat
+    g Z = num {Int}
+    g (S k) = g k
+
+byPattern : T -> Nat -> Nat
+byPattern t m = case t of
+  A -> Z
+  u -> (let { g : Nat -> Nat; g Z = (case u of { B -> S Z; w -> Z }); g (S k) = g k } in g m)
+
+mutual : Nat -> Nat -> Nat
+mutual n m = g m
+  where
+    g : Nat -> Nat
+    g Z = Z
+    g (S k) = h k
+    h : Nat -> Nat
+    h Z = n
+    h (S k) = g k
+
+inside : Nat -> Nat -> Nat
+inside n m = g m
+  where
+    g : Nat -> Nat
+    g Z = Z
+    g (S k) = h k
+      where
+        h : Nat -> Nat
+        h Z = n
+        h (S j) = h j
+
+one : (m : Nat) -> Same (byParameter Z m) (byParameter (S Z) m)
+one m = Same.Refl
+
+two : (m : Nat) -> Same (byLet Z m) (byLet (S Z) m)
+two m = Same.Refl
+
+three : (m : Nat) -> Same (byTrait @{ia} m) (byTrait @{ib} m)
+three m = Same.Refl
+
+four : (m : Nat) -> Same (byPattern B m) (byPattern C m)
+four m = Same.Refl
+
+five : (m : Nat) -> Same (mutual Z m) (mutual (S Z) m)
+five m = Same.Refl
+
+six : (m : Nat) -> Same (inside Z m) (inside (S Z) m)
+six m = Same.Refl
+
+same : (n m : Nat) -> Same (byParameter n m) (byParameter n m)
+same n m = Same.Refl
+
+alike : (a b m : Nat) -> Same a b -> Same (inside a m) (inside b m)
+alike a b m Same.Refl = Same.Refl
+
+1

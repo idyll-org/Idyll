@@ -1059,7 +1059,7 @@ fun rowPart (tc : Checker s) (ctx : Ctx) (t : HirExpr) : (Core, Bool) ! { St s |
       (match level with
        | Just lv -> (core, eval tc ctx.env core, lv, usage)
        | None ->
-           let w = errorIn tc ctx "Mismatch" [Core.Type 0, quote tc ctx.lvl ty] in
+           let w = T.placing tc (metaHirExpr (hirOf tc) t) (\() -> errorIn tc ctx "Mismatch" [Core.Type 0, quote tc ctx.lvl ty]) in
            (Core.Error, Value.Error, 0, U.unknown ()))
 
 fun checkGrade (tc : Checker s) (ctx : Ctx) (t : HirExpr) : (Core, Value) ! { St s | e } =
