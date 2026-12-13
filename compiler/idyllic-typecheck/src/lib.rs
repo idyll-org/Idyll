@@ -334,6 +334,9 @@ pub enum TypeErrorKind {
     RecursiveBindingNeedsSignature(String),
     /// should not happen if the renamer ran; defensive
     UnknownVariable(String),
+    /// A name that nothing in scope has, applied in a signature: a variable
+    /// the signature is for any of, if nothing more were asked of it.
+    NotBound(String),
     /// a metavariable that unification never pinned down
     UnsolvedMeta(String),
     /// something a signature, a field or a kind does not say (`None` for a
@@ -639,6 +642,9 @@ impl TypeError {
                     "{name} is declared, but after this needs it: a data type's own constructor in its fields is one, and a `use` of its constructors hides any type of the same name, so bring in only those it does not clash with, as in `use T (A, B)`"
                 ))
             }
+            TypeErrorKind::NotBound(name) => Diagnostic::error(format!("name not in scope: {name}")).label(here, "used here").help(format!(
+                "a signature may mention a variable without binding it, but nothing here says what function {name} would be: to mean any, bind it, {{{name} : .. -> ..}} ->"
+            )),
             TypeErrorKind::NoMeaning { name, wanted, candidates } => {
                 let needed = match wanted {
                     Some(w) => format!("no `{name}` in scope has the type needed here, `{w}`"),
@@ -1275,6 +1281,8 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: Vec<RecDef>,
+    /// the variables signatures mention and do not bind
+    unbound: HashSet<usize>,
     /// the next of the module's uniques, for what checking makes more of (see
     /// [`Checker::declare_recursive`])
     next_unique: usize,
@@ -1618,6 +1626,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new(),
+        unbound: HashSet::new(),
         next_unique: m.uniques.1,
         ctors: HashMap::new(),
         datas: HashMap::new(),

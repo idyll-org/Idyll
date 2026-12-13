@@ -439,13 +439,20 @@ impl Checker {
         // What the handle expression does: the body's other effects, and
         // what the clauses do.  Resuming is running the rest of the body
         // under this handler, which is the same again.
+        // (in an alternative of a `case` on a variable, resuming does what it
+        // does where that variable is what it is there: `if c then k x else 9`
+        // has `?r True` in it, which under that test is `?r c`)
         let resumed_key = super::value::atom_key(&self.force(resumed.clone()));
+        let same = |this: &Self, v: &Rc<Value>| match (&*this.force(v.clone()), &*this.force(resumed.clone())) {
+            (Value::Flex(m, _), Value::Flex(n, _)) => m == n,
+            _ => false,
+        };
         let clause_effects: Vec<Rc<Value>> = ret_usage.take_effects().into_iter().chain(ops_usage.take_effects()).collect();
         let clause_parts = self.row_parts(&self.row(clause_effects.into_iter()));
         let total = self.row(
             std::iter::once(rest)
                 .chain(clause_parts.labels.iter().map(|(_, v)| v.clone()))
-                .chain(clause_parts.tails.iter().filter(|(k, _)| *k != resumed_key).map(|(_, v)| v.clone())),
+                .chain(clause_parts.tails.iter().filter(|(k, v)| *k != resumed_key && !same(self, v)).map(|(_, v)| v.clone())),
         );
         // (a clause may have made it more already: one that gives back a
         // function, calling the resumption and performing the handled effect

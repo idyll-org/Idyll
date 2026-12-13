@@ -368,3 +368,15 @@ fn nothing_in_the_corpora_outlives_its_declaration() {
     }
     assert!(checked > 300, "only {checked} programs were checked");
 }
+
+/// A name nothing has, applied in a signature, is said to be one, once: not
+/// that a type has effects, which is what is not known of it.
+#[test]
+fn a_function_a_signature_misspells_is_not_in_scope() {
+    let p = "data Nat = Z | S Nat\n\ndata Eq : {a : Type} -> a -> a -> Type where\n  Refl : {a : Type} -> {x : a} -> Eq x x\n\nplus : Nat -> Nat -> Nat\nplus n m = m\n\n";
+    says(&format!("{p}f : (n k : Nat) -> Eq (plsu n k) n\nf n k = Eq.Refl\n"), &["name not in scope: plsu: used here"]);
+    says(&format!("{p}foo : f a -> f a\nfoo x = x\n"), &["name not in scope: f: used here"]);
+    says(&format!("{p}data V : Nat -> Type where\n  C : {{n m : Nat}} -> V n -> V m -> V (plsu n m)\n"), &["name not in scope: plsu: used here"]);
+    // (one that is given no argument is any there is)
+    says(&format!("{p}f : (n : Nat) -> Eq k n -> Nat\nf n p = n\n"), &[]);
+}

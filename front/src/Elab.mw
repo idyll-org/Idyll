@@ -2195,7 +2195,9 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   recsFrom : StRef s (HashMap Int Int),
   -- the next of the module's uniques, for what checking makes more of
   -- (`declareRecursive`)
-  nextUnique : StRef s Int
+  nextUnique : StRef s Int,
+  -- the variables signatures mention and do not bind, by their uniques
+  unbound : StRef s [Int]
 }
 
 -- A member of a recursive group inside another definition: what is said of it
@@ -2250,14 +2252,15 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       undecided = newRef [],
       goals = newRef [],
       recsFrom = newRef Hm.empty,
-      nextUnique = newRef 0
+      nextUnique = newRef 0,
+      unbound = newRef []
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique) })
+  T.save tc (\(fr : Front s) -> Front { around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique), unbound = newRef (getRef fr.unbound) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -2749,6 +2752,7 @@ fun inferPi (tc : Checker s) (ctx : Ctx) (mx : Maybe Ident) (icit : Icit) (ann :
     if kindHirExpr h dom == HirExprKind.Omitted then
       -- a variable a signature mentions without binding it: its type is
       -- for unification to find
+      let w = match mx with | Just x -> setRef tc.front.unbound (V.pushBack (getRef tc.front.unbound) (H.uniqueOf x)) | None -> () in
       let c = freshMeta tc ctx ("the type of " ++ name) in
       (c, eval tc ctx.env c, 0, U.none ())
     else inferType tc ctx dom
@@ -2934,6 +2938,23 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
     in
     let (fC, fTy, fU) = T.placing tc (metaHirExpr h f) (\() -> insert tc ctx fC0 fTy0 fU0) in
     let boxed = match (h, a) with | HirExprBox g -> Just g | _ -> None in
+    -- a variable a signature mentions and does not bind is of whatever type it
+    -- is used at, but for a function's: what calling one does is not told by
+    -- that. So it is a name nothing has, misspelt as often as not
+    let nothing =
+      match (h, f) with
+      | HirExprVar x ->
+          let ident = identOf h x in
+          let open = match fTy with | Value.Flex _ _ -> True | _ -> False in
+          if open and M.isNone boxed and V.elem (H.uniqueOf ident) (getRef tc.front.unbound) then Just (H.textOf ident) else None
+      | _ -> None
+    in
+    if M.isSome nothing then
+      let w = T.errorAt tc (metaHirExpr h f) "NotBound" [] [M.unwrapOr "" nothing] in
+      -- (said once, and nothing more of what it is)
+      let w2 = match fTy with | Value.Flex m _ -> T.solve tc m Value.Error | _ -> () in
+      failed ()
+    else
     match (fTy, boxed) with
     -- brackets after a type are the graded modality, `a [r]`
     | (Value.Type n, Just g) ->

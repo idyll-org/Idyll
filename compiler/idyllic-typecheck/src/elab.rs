@@ -1945,6 +1945,20 @@ impl Checker {
                     _ => self.infer(ctx, f),
                 };
                 let (f_c, f_ty) = self.insert(ctx, f.id, f_c, f_ty, &mut f_usage);
+                // a variable a signature mentions and does not bind is of
+                // whatever type it is used at, but for a function's: what
+                // calling one does is not told by that. So it is a name
+                // nothing has, misspelt as often as not
+                let unbound = |x: &hir::Ident| x.unique.is_some_and(|u| self.unbound.contains(&u));
+                match (&f.kind, &*f_ty) {
+                    (TermKind::Var(x), Value::Flex(m, _)) if unbound(x) && !matches!(a.kind, TermKind::BoxIntro(_)) => {
+                        self.error(f.id, TypeErrorKind::NotBound(x.text.clone()));
+                        // (said once, and nothing more of what it is)
+                        self.fill(*m, Rc::new(Value::Error));
+                        return err();
+                    }
+                    _ => {}
+                }
                 match (&*f_ty, &a.kind) {
                     // Juxtaposing brackets to a *type* is the graded modality,
                     // `a [r]`, not an application to a promoted `r`: types
@@ -2036,6 +2050,7 @@ impl Checker {
                     // universe that turns out to be (a signature's own
                     // universe is never asked for)
                     TermKind::Omitted => {
+                        self.unbound.extend(mx.as_ref().and_then(|x| x.unique));
                         let c = self.fresh_meta(ctx, dom.id, format!("the type of {name}"));
                         let v = self.eval(&ctx.env, &c);
                         (c, v, 0, Usage::none())

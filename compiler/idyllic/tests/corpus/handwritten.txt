@@ -4431,3 +4431,41 @@ g1 {a} x n = hh n
   where hh : Int -> List (K a)
         hh m = if m <= 0 then Nil else (ap (\y -> key y) x) :: hh (m - 1)
 g1 3 2
+%%%
+-- a misspelt function in a signature
+data Nat = Z | S Nat
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+plus : Nat -> Nat -> Nat
+plus Nat.Z m = m
+plus (Nat.S n) m = Nat.S (plus n m)
+
+f : (n k : Nat) -> Eq (plsu n k) n
+f n k = Eq.Refl
+
+foo : f a -> f a
+foo x = x
+
+1
+%%%
+-- resuming or not, by a variable from outside
+effect G where
+  ask : () -> Int
+
+data Nat = Z | S Nat
+f : Bool -> Int
+f c = handle (ask () + 1) with
+  ask _ k -> if c then k 3 else 9
+
+g : Nat -> (() -> Int ! {G | e}) -> Int ! e
+g n t = handle t () with
+  ask _ k -> case n of
+    Nat.Z -> 9
+    Nat.S m -> k 3
+
+h : Bool -> Int
+h c = handle (ask () + 1) with
+  ask _ k -> if c then (let _ = printInt 4 in k 3) else 9
+
+(f True, f False, g (Nat.S Nat.Z) (\u -> ask ()))

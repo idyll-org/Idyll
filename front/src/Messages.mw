@@ -186,6 +186,9 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
       else if kind == "UnknownVariable" then
         withNote "${word 0} is declared, but after this needs it: a data type's own constructor in its fields is one, and a `use` of its constructors hides any type of the same name, so bring in only those it does not clash with, as in `use T (A, B)`"
           (withLabel at "unbound here" (errorAt at "not in scope: ${word 0}"))
+      else if kind == "NotBound" then
+        withNote ("a signature may mention a variable without binding it, but nothing here says what function ${word 0} would be: to mean any, bind it, {" ++ word 0 ++ " : .. -> ..} ->")
+          (withLabel at "used here" (errorAt at "name not in scope: ${word 0}"))
       else if kind == "BinderMismatch" then withLabel at "expected ${ty 0}, but the binder says ${ty 1}" (errorAt at "binder annotation does not match the expected argument type")
       else if kind == "BinderGradeMismatch" then
         withLabel at "${word 0} is written with grade ${ty 1}, but the type says ${ty 0}" (errorAt at "binder grade does not match the expected function type")
@@ -366,6 +369,7 @@ def errorWords : [(String, String)] =
   [
     ("Mismatch", "this has a type other than the one wanted"),
     ("UnknownVariable", "nothing of this name is in scope"),
+    ("NotBound", "nothing of this name is in scope"),
     ("NotAFunction", "this is applied, but it is not a function"),
     ("UsageMismatch", "this is used other than as its grade allows"),
     ("UnsolvedMeta", "what this is could not be worked out"),
