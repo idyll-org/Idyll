@@ -892,6 +892,9 @@ impl TypeError {
                     termination::Counted::Apart => format!(
                         "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
                     ),
+                    termination::Counted::Around => format!(
+                        "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n. Or {div}"
+                    ),
                     termination::Counted::Up | termination::Counted::No => div,
                 })
             }

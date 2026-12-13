@@ -2612,6 +2612,23 @@ up : Int -> Int -> Int
 (0, 5) : (Int, Int)
 ```
 
+It has to stop before the largest `Int` there is, after which comes the
+smallest. Where `i < n`, `i + 1` is never past it. Where `i <= n` it may
+be, as `n` may be the largest, and so may `i + 2` either way:
+
+```
+> upTo : Int -> Int -> Int
+upTo i n = if i <= n then upTo (i + 1) n else i
+
+Error: upTo may not terminate
+   │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
+upTo : Int -> Int -> Int
+> upTo : Int -> Int -> Int
+upTo i n = if i < n then upTo (i + 1) n else i + 1
+
+upTo : Int -> Int -> Int
+```
+
 Calling a function with `Div` has `Div` too, so it spreads to whatever
 uses one, and a program may have it at the top: that is what running it
 might do.

@@ -16,8 +16,11 @@
 -- Counting down, `f (n - 1)` under a test that `n` is above a number,
 -- makes `n` smaller; counting up, `f (i + 1)` under a test that `i` is
 -- below a number, or below a parameter `n` passed on as it is, makes `n -
--- i` smaller. Up and down are measures apart: a loop that counts down and
--- then up again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to
+-- i` smaller. So long, that is, as it is not counted past the largest `Int`,
+-- after which comes the smallest: where `i < n`, `i + 1` never is, but where
+-- `i <= n` it may be, and `i + 2` either way, if nothing says how large `i`
+-- is. And so down. Up and down are measures apart: a loop that counts down
+-- and then up again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to
 -- end, as it does not for a negative `n`.
 --
 -- The composed calls could be as many as there are summaries, so few are
@@ -96,18 +99,19 @@ fun placeIn (n : Int) (s : Slot) : Maybe Int =
 -- Whether a call of a group that is not seen to end counts an `Int` with no
 -- test to stop it, and which way: down, `f 0 = ..; f n = f (n - 1)`; up, `f n
 -- = f (n + 1)`; or either, where the call is in a definition local to another
--- of the loop, so that a test in that is not known where the call is.
+-- of the loop, so that a test in that is not known where the call is. Or there
+-- is a test, and it lets it go past the largest `Int` to the smallest, as `if n
+-- <= m then f (n + 1)` does.
 @pub
 @derive(PartialEq)
-data Counted = No | Down | Up | Apart
+data Counted = No | Down | Up | Apart | Around
 
 -- A variable (its level), or a number, in a comparison.
-data Atom = Var Int | Number
+data Atom = Var Int | Number Int
 
-fun isNumber (a : Atom) : Bool = match a with | Atom.Number -> True | _ -> False
-
--- What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-data Fact = Fact Atom Atom
+-- What a branch knows, of a test it is under: `lo < hi`, if it is strict, or
+-- `lo <= hi`.
+data Fact = Fact Atom Atom Bool
 
 -- One call and then another.
 fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (Int, Int)] =
@@ -394,14 +398,14 @@ fun factParam (w : Walk s) (a : Atom) : Maybe Int ! { St s | e } =
   | Atom.Var l ->
       if l < w.base then None
       else (match M.andThen (\o -> o) (V.get (getRef w.origin) (l - w.base)) with | Just (p, r) -> if r == same () then Just p else None | None -> None)
-  | Atom.Number -> None
+  | Atom.Number _ -> None
 
 -- A variable or a number, in a comparison.
 fun atomOf (c : Core) (lvl : Int) : Maybe Atom =
   match c with
   | Core.Runtime _ inner -> atomOf inner lvl
   | Core.Var i _ -> Just (Atom.Var (lvl - i - 1))
-  | Core.Lit (Literal.Int _) -> Just Atom.Number
+  | Core.Lit (Literal.Int n) -> Just (Atom.Number n)
   | _ -> None
 
 -- What a test says where it is true, and where it is false: `a < b`, or
@@ -412,7 +416,7 @@ fun condition (c : Core) (lvl : Int) : Maybe (Fact, Fact) =
   | Core.Runtime _ inner -> condition inner lvl
   | Core.App (Core.App (Core.Prim Prim.IntLt) a) b ->
       (match (atomOf a lvl, atomOf b lvl) with
-       | (Just x, Just y) -> Just (Fact.Fact x y, Fact.Fact y x)
+       | (Just x, Just y) -> Just (Fact.Fact x y True, Fact.Fact y x False)
        | _ -> None)
   | Core.Case s alts ->
       let gives =
@@ -427,19 +431,43 @@ fun condition (c : Core) (lvl : Int) : Maybe (Fact, Fact) =
        | _ -> None)
   | _ -> None
 
-fun boundedBelow (w : Walk s) (p : Int) : Bool ! { St s | e } =
-  V.any (\f -> match f with | Fact.Fact lo hi -> isNumber lo and factParam w hi == Just p) (getRef w.facts)
+fun largest () : Int = 9223372036854775807
 
-fun boundedAbove (w : Walk s) (p : Int) : Bool ! { St s | e } =
-  V.any (\f -> match f with | Fact.Fact lo hi -> factParam w lo == Just p and isNumber hi) (getRef w.facts)
+fun smallest () : Int = 0 - largest () - 1
 
--- Below the parameter `q`, or below some other if there is none.
-fun boundedBy (w : Walk s) (p : Int) (q : Maybe Int) : Bool ! { St s | e } =
+-- Whether a test around here says `p` is above a number, and far enough above
+-- the smallest there is for `k` less not to be past it.
+fun boundedBelow (w : Walk s) (p : Int) (k : Int) : Bool ! { St s | e } =
   V.any
     (\f ->
       match f with
-      | Fact.Fact lo hi -> factParam w lo == Just p and (let most = factParam w hi in if M.isSome q then most == q else M.isSome most))
+      | Fact.Fact (Atom.Number n) hi strict -> factParam w hi == Just p and (if strict and n < largest () then n + 1 else n) >= smallest () + k
+      | _ -> False)
     (getRef w.facts)
+
+-- Whether one says it is below a number, and `k` more is not past the largest.
+fun boundedAbove (w : Walk s) (p : Int) (k : Int) : Bool ! { St s | e } =
+  V.any
+    (\f ->
+      match f with
+      | Fact.Fact lo (Atom.Number n) strict -> factParam w lo == Just p and (if strict and n > smallest () then n - 1 else n) <= largest () - k
+      | _ -> False)
+    (getRef w.facts)
+
+-- Whether one says it is below the parameter `q`, or below some other if there
+-- is none, and `k` more is not past the largest: one more is not, of what is
+-- below anything.
+fun boundedBy (w : Walk s) (p : Int) (q : Maybe Int) (k : Int) : Bool ! { St s | e } =
+  let of =
+    V.filter
+      (\f -> match f with | Fact.Fact lo (Atom.Var _) _ -> factParam w lo == Just p | _ -> False)
+      (getRef w.facts)
+  in
+  let below = \f -> match f with | Fact.Fact _ hi _ -> (let most = factParam w hi in if M.isSome q then most == q else M.isSome most) in
+  V.any below of and (boundedAbove w p k or (k == 1 and V.any (\f -> match f with | Fact.Fact _ _ strict -> strict) of))
+
+-- Whether one says that it is at most something.
+fun atMost (w : Walk s) (p : Int) : Bool ! { St s | e } = V.any (\f -> match f with | Fact.Fact lo _ _ -> factParam w lo == Just p) (getRef w.facts)
 
 -- The summary of a call of a definition of `m` parameters with `args`.
 fun summary (w : Walk s) (m : Int) (args : [Core]) (lvl : Int) : [Maybe (Int, Int)] ! { St s | e } =
@@ -453,8 +481,11 @@ fun summary (w : Walk s) (m : Int) (args : [Core]) (lvl : Int) : [Maybe (Int, In
       (\acc st ->
         match st with
         | Just (p, k) ->
-            if k < 0 and not (boundedBelow w p) then setRef w.counted Counted.Down
-            else if k > 0 and not (boundedAbove w p) and not (boundedBy w p None) and getRef w.counted == Counted.No then setRef w.counted Counted.Up
+            let said = getRef w.counted in
+            if (if k < 0 then boundedBelow w p (0 - k) else boundedAbove w p k or boundedBy w p None k) then ()
+            else if k > 0 and (said == Counted.No or said == Counted.Up) and atMost w p then setRef w.counted Counted.Around
+            else if k < 0 then setRef w.counted Counted.Down
+            else if said == Counted.No then setRef w.counted Counted.Up
             else ()
         | None -> ())
       ()
@@ -471,8 +502,8 @@ fun summary (w : Walk s) (m : Int) (args : [Core]) (lvl : Int) : [Maybe (Int, In
           | _ -> None)
         (V.zip params steps)
   in
-  let down = counting Slot.Down (\p k -> k < 0 and boundedBelow w p) in
-  let up = counting Slot.Up (\p k -> k > 0 and boundedAbove w p) in
+  let down = counting Slot.Down (\p k -> k < 0 and boundedBelow w p (0 - k)) in
+  let up = counting Slot.Up (\p k -> k > 0 and boundedAbove w p k) in
   let gaps =
     if m > mostGaps () then []
     else
@@ -480,7 +511,7 @@ fun summary (w : Walk s) (m : Int) (args : [Core]) (lvl : Int) : [Maybe (Int, In
         (\top ->
           match top with
           | None -> V.replicate m None
-          | Just q -> counting (\p -> Slot.Gap q p) (\p k -> k > 0 and boundedBy w p (Just q)))
+          | Just q -> counting (\p -> Slot.Gap q p) (\p k -> k > 0 and boundedBy w p (Just q) k))
         params
   in
   -- (a gap is between two parameters)

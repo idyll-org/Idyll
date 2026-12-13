@@ -283,7 +283,7 @@ impl Checker {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
-                if ended.counted == Counted::No { Counted::No } else { Counted::Apart }
+                if matches!(ended.counted, Counted::No | Counted::Around) { ended.counted } else { Counted::Apart }
             };
             opaque.extend(&members);
             for u in members.iter().filter(|_| !silent) {

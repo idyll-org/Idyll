@@ -3208,3 +3208,39 @@ other : (n : Nat) -> Eq (add Nat.Z n) (add (Nat.S Nat.Z) n)
 other n = Eq.Refl
 
 add (Nat.S Nat.Z) (Nat.S Nat.Z)
+%%%
+-- an `Int` is not counted past the largest there is
+up : Int -> Int
+up i = if i < 9223372036854775807 then up (i + 4611686018427387904) else 0
+
+most : Int -> Int
+most i = if i <= 9223372036854775807 then most (i + 1) else 0
+
+to : Int -> Int -> Int
+to i n = if i > n then 0 else to (i + 1) n
+
+twos : Int -> Int -> Int
+twos i n = if i < n then twos (i + 2) n else 0
+
+1
+%%%
+-- and where it cannot be, it ends
+one : Int -> Int
+one i = if i < 9223372036854775807 then one (i + 1) else 0
+
+two : Int -> Int
+two i = if i < 9223372036854775806 then two (i + 2) else 0
+
+down : Int -> Int
+down i = if i <= 0 then 0 else down (i - 9223372036854775807)
+
+below : Int -> Int -> Int
+below i n = if i < n then 1 + below (i + 1) n else 0
+
+to : Int -> Int -> Int
+to i n = if i < n then i + to (i + 1) n else if i == n then i else 0
+
+capped : Int -> Int -> Int
+capped i n = if i > n then 0 else if i > 1000 then 0 else capped (i + 3) n
+
+(one 9223372036854775800, two 9223372036854775801, down 9, below 2 9, to 1 10, capped 990 2000)

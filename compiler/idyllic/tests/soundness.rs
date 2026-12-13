@@ -64,3 +64,31 @@ fn a_recursion_inside_another_is_known_by_what_is_around_it() {
         says(&format!("{p}{k}\nsame : (t : Nat) -> (n : Nat) -> Eq (case k t n of {{ Sg r p -> r }}) (case k t n of {{ Sg r p -> r }})\nsame t n = Refl\n"), &[]);
     }
 }
+
+/// An `Int` counted past the largest there is comes back round from the
+/// smallest, so it is only seen to end where it is not.
+#[test]
+fn an_int_counted_past_the_largest_does_not_end() {
+    let refused = ["f may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"];
+    let one = |test: &str, then: &str| format!("f : Int -> Int\nf i = if {test} then {then} else 0\n");
+    let two = |test: &str, then: &str| format!("f : Int -> Int -> Int\nf i n = if {test} then {then} else 0\n");
+    for src in [
+        one("i < 9223372036854775807", "f (i + 4611686018427387904)"),
+        one("i < 9223372036854775807", "f (i + 2)"),
+        one("i <= 9223372036854775807", "f (i + 1)"),
+        two("i < n", "f (i + 2) n"),
+        two("i <= n", "f (i + 1) n"),
+    ] {
+        says(&src, &refused);
+    }
+    for src in [
+        one("i < 9223372036854775807", "f (i + 1)"),
+        one("i < 9223372036854775806", "f (i + 2)"),
+        one("i <= 100", "f (i + 1)"),
+        one("i > 0", "f (i - 9223372036854775807)"),
+        two("i < n", "f (i + 1) n"),
+        two("i < n", "f (n - 1) n").replace("n - 1", "1 + i"),
+    ] {
+        says(&src, &[]);
+    }
+}

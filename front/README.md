@@ -934,7 +934,9 @@ parameters alone do not show a group ends, and a call passes a parameter
 plus or minus a number, it is looked at again with measures (`Slot`): each
 `Int` parameter counted down, under a test (`intLt`, or its negation) that
 it is above a number; counted up, under one that it is below a number; and
-counted up to another parameter passed on as it is (`q - p`). Each measure
+counted up to another parameter passed on as it is (`q - p`); and not past
+the largest `Int`, where it goes round to the smallest (`i + 1` under `i < n`
+is not, and may be under `i <= n`, as `i + 2` may under either). Each measure
 is a parameter of its own to the size-change test, so a loop that counts
 up and then down again does not end. `f 0 = ..; f n = f (n - 1)` does not
 (a negative `n` goes on for ever), and `MayNotTerminate` then says how to

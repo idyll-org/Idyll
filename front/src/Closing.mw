@@ -235,7 +235,7 @@ fun checkUndecided (tc : Checker s) : () ! { St s | e } =
       let said = V.any (\r -> match r with | (there, Report.Report kind _ _) -> kind == "MayNotTerminate" and there == at) (getRef tc.reported) in
       if said or V.elem unique (getRef tc.terminating) then ()
       else if declaresDiv tc lvl ty (arity core) then ()
-      else T.errorAt tc at "MayNotTerminate" [] [name, match counted with | Counted.Down -> "down" | Counted.Apart -> "apart" | _ -> ""]
+      else T.errorAt tc at "MayNotTerminate" [] [name, match counted with | Counted.Down -> "down" | Counted.Apart -> "apart" | Counted.Around -> "around" | _ -> ""]
 
 -- What is defined inside a declaration that is now closed: each recursive
 -- group in it judged, if something in it was unknown when it was checked; and
@@ -339,7 +339,7 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
           if ended then bad
           else
             -- (what counts may be under a test in another of them)
-            let how = if counted == Counted.No then Counted.No else Counted.Apart in
+            let how = if counted == Counted.No or counted == Counted.Around then counted else Counted.Apart in
             let w =
               if silent then ()
               else
