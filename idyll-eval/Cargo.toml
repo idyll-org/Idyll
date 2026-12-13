@@ -18,6 +18,7 @@ idyllic-world = { path = "../compiler/idyllic-world" }
 
 [dev-dependencies]
 idyllic = { path = "../compiler/idyllic" }
+idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }
 # for the differential with front/'s machine (tests/front.rs)
 idyllic-lexer = { path = "../compiler/idyllic-lexer" }

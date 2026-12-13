@@ -219,6 +219,51 @@ fn a_local_definition_calls_what_it_is_given_and_unfolds_after() {
     assert_eq!(errors(&format!("{nat}{twice}")).len(), 2);
 }
 
+/// A `let` in a catch-all equation is checked once for each constructor the
+/// equation is left with, each time under other variables. Its definitions are
+/// others each time: what is found of one of them is found of that one, which
+/// constant it is in what was put off, whether it ends and how it unfolds.
+#[test]
+fn a_local_definition_checked_again_is_another() {
+    let data = "data T = A | B | C Int Int\n\nuse T.*\n\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n";
+    // it ends by a round through `f`, in which `n` is another variable for
+    // each, one further in where the constructor has fields
+    let round = "f : T -> Nat -> Int\nf A n = 3\nf t n = h n\n  where\n    h : Nat -> Int\n    h Z = 0\n    h (S m) = f A m + f t m\n";
+    says(&format!("{data}{round}"), &[]);
+    // and does not where that gets no smaller, said of each of the two once
+    let endless = round.replace("f A m + f t m", "f t (S m)");
+    let got = errors(&format!("{data}{endless}"));
+    assert_eq!(got.iter().filter(|e| e.starts_with("h may not terminate")).count(), 1, "{got:#?}");
+    assert_eq!(got.len(), 2, "{got:#?}");
+    // nor by itself
+    let alone = "f : T -> Int -> Int\nf A n = 3\nf t n = h n\n  where\n    h : Int -> Int\n    h i = if i == n then 0 else h (i + 2)\n";
+    let got = errors(&format!("{data}{alone}"));
+    assert_eq!(got.len(), 1, "{got:#?}");
+    // one inside another, and each in a catch-all
+    let inside = "f : T -> T -> Nat -> Int\nf A u n = 3\nf t u n = g u n\n  where\n    g : T -> Nat -> Int\n    g B m = 1\n    g v m = h m\n      \
+                  where\n        h : Nat -> Int\n        h Z = 0\n        h (S k) = f t v k + f A u k\n";
+    says(&format!("{data}{inside}"), &[]);
+    // it computes in a type by what `t` is for it, and not for the last of
+    // them: `x` is `S Z`, and was proved to be `Z`
+    let same = "data Same : Nat -> Nat -> Type where\n  Refl : {x : Nat} -> Same x x\n\ntag : T\ntag = B\n\nx : Nat\nx = case tag of\n  A -> Z\n  t ->\n    \
+                let g : Nat -> Nat\n        g Z = case t of { B -> S Z; _ -> Z }\n        g (S k) = g k\n     in g (S Z)\n\n";
+    let data = data.replace("C Int Int", "C");
+    says(&format!("{data}{same}p : Same x (S Z)\np = Same.Refl\n"), &[]);
+    let got = errors(&format!("{data}{same}p : Same x Z\np = Same.Refl\n"));
+    assert_eq!(got.len(), 1, "{got:#?}");
+    assert!(got[0].starts_with("type mismatch"), "{got:#?}");
+}
+
+/// A name nothing declares, in a signature, is a variable of it, and what
+/// calling one does is not known: it is said so, though what it would do may
+/// be told by what is bound further in.
+#[test]
+fn what_an_unknown_function_does_in_a_type_is_said() {
+    let nat = "data Nat = Z | S Nat\n\ndata Same : Nat -> Nat -> Type where\n  Refl : {x : Nat} -> Same x x\n\n";
+    let got = errors(&format!("{nat}p : (n k : Nat) -> Same (plsu n k) n\np n k = Same.Refl\n"));
+    assert!(got.iter().any(|e| e.starts_with("a type must be pure: computing this type has the effects")), "{got:#?}");
+}
+
 /// The type of an operation, and of a native, is closed with it: what comes
 /// after does not say what it leaves out.
 #[test]

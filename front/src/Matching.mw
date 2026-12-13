@@ -44,6 +44,7 @@ use Idyll.Overloads as O
 use Idyll.Literals as L
 use Idyll.Num as N
 use Strata.Core as C
+use Idyll.Same (sameCore)
 use Strata.Value (Value, Elim, Env, Closure, Poly)
 use Strata.Value as Va
 use Strata.Grade (Grade)
@@ -809,10 +810,14 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
       in
       let eq = M.unwrapOr (Core.Prim Prim.IntEq) eqOf in
       let test = match tested with | (s, against) -> Core.App (Core.App eq s) (Core.Lit against) in
-      let (yes, yesU) =
+      let (yes, yesU, differs) =
         match unifyIndices tc ctx [(X.value ctx k, Value.Lit lit)] with
-        | Unified.Refined ctx2 sigma -> tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) (refineGoal tc ctx.lvl sigma goal)
-        | _ -> nothing ()
+        | Unified.Refined ctx2 sigma ->
+            let goal2 = refineGoal tc ctx.lvl sigma goal in
+            let other = refined tc ctx.lvl goal goal2 in
+            let (c, u) = tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) goal2 in
+            (c, u, other)
+        | _ -> (let (c, u) = nothing () in (c, u, False))
       in
       let noYes = takeAbsurd m in
       -- the clauses that wanted this number here are out
@@ -821,26 +826,28 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
       let alts = [CaseAlt.CaseAlt (Head.BoolLit True) "True" [] yes, CaseAlt.CaseAlt (Head.BoolLit False) "False" [] no] in
       let noNo = getRef m.absurd in
       let w = setRef m.absurd (noYes and noNo) in
-      (Core.Case test alts, U.add used (if noYes then noU else if noNo then yesU else joinUsage tc yesU noU))
+      (caseAt tc ctx (Core.Case test alts) goal differs, U.add used (if noYes then noU else if noNo then yesU else joinUsage tc yesU noU))
   | How.ByCon ->
       (match force tc (X.typeAt ctx k) with
        | Value.LitTy Builtin.Bool ->
-           let (alts, usage) =
+           let (alts, usage, differs) =
              V.foldl
                (\acc b ->
                  match acc with
-                 | (alts, usage) ->
+                 | (alts, usage, df) ->
                      (match unifyIndices tc ctx [(X.value ctx k, Value.Lit (Literal.Bool b))] with
                       | Unified.Refined ctx2 sigma ->
-                          let (body, u) = tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) (refineGoal tc ctx.lvl sigma goal) in
+                          let goal2 = refineGoal tc ctx.lvl sigma goal in
+                          let other = df or refined tc ctx.lvl goal goal2 in
+                          let (body, u) = tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) goal2 in
                           let name = if b then "True" else "False" in
-                          (V.pushBack alts (CaseAlt.CaseAlt (Head.BoolLit b) name [] body), if takeAbsurd m then usage else joined tc usage u)
-                      | _ -> (alts, usage)))
-               ([], None)
+                          (V.pushBack alts (CaseAlt.CaseAlt (Head.BoolLit b) name [] body), if takeAbsurd m then usage else joined tc usage u, other)
+                      | _ -> (alts, usage, df)))
+               ([], None, False)
                [True, False]
            in
            let w = setRef m.absurd (M.isNone usage and not (V.isEmpty alts)) in
-           (Core.Case scrutinee alts, U.add used (M.unwrapOr (U.none ()) usage))
+           (caseAt tc ctx (Core.Case scrutinee alts) goal differs, U.add used (M.unwrapOr (U.none ()) usage))
        | Value.Opaque d _ _ ->
            (match wholeData tc d with
             | Just ctors -> splitData tc m ctx problems goal k scrutinee used ctors
@@ -849,6 +856,19 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
            let w = fail m in
            nothing ()
        | _ -> notData tc m ctx problems (X.typeAt ctx k))
+
+-- Whether what an alternative is to be, `goal2`, is another type than the
+-- `case` it is of is, `goal`, both in a context of `lvl` variables.
+fun refined (tc : Checker s) (lvl : Int) (goal : Value) (goal2 : Value) : Bool ! { St s | e } =
+  match goal with
+  | Value.LitTy _ -> False
+  | _ -> not (sameCore (quote tc lvl goal) (quote tc lvl goal2))
+
+-- `cased`, noted to be of type `goal` if its alternatives are of others:
+-- `case b of { True => 3; False => "no" }` is an `Of b`, which neither
+-- alternative says.
+fun caseAt (tc : Checker s) (ctx : Ctx) (cased : Core) (goal : Value) (differs : Bool) : Core ! { St s | e } =
+  if differs then Core.Runtime (Note.Has (quote tc ctx.lvl goal)) cased else cased
 
 -- The first clause left: where what is wrong with a split is found.
 fun firstClause (tc : Checker s) (problems : [Problem]) : Lang.Meta ! { St s | e } =
@@ -873,20 +893,22 @@ fun splitData (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]
   -- constructor it could be, or none: then there is nothing to look at
   let possible = V.len (V.filter (\cs -> match cs with | (_, (_, _, Unified.Absurd)) -> False | _ -> True) cases) in
   let forced = possible <= 1 and erasedSlot tc ctx k in
-  let (alts, usage) =
+  let (alts, usage, differs) =
     V.foldl
       (\acc cs ->
         match (acc, cs) with
-        | ((alts, usage), (c, (inner, delta, unified))) ->
+        | ((alts, usage, df), (c, (inner, delta, unified))) ->
             (match unified with
-             | Unified.Absurd -> (alts, usage)
+             | Unified.Absurd -> (alts, usage, df)
              | Unified.Stuck a b ->
                  let w = T.errorAt tc (firstClause tc problems) "IndexUnificationStuck" [quote tc (lvlOf inner) a, quote tc (lvlOf inner) b] [] in
                  let w2 = fail m in
-                 (alts, usage)
+                 (alts, usage, df)
              | Unified.Refined ctx2 sigma ->
                  let ctx3 = { ctx2 | splits = Hm.insert k (c, V.map (\dl -> match dl with | (l, _, _, _) -> l) delta) ctx2.splits } in
-                 let (body, u0) = tree tc m ctx3 (resubstProblems tc (lvlOf inner) sigma problems) (refineGoal tc (lvlOf inner) sigma goal) in
+                 let goal2 = refineGoal tc (lvlOf inner) sigma goal in
+                 let other = df or refined tc (lvlOf inner) goal goal2 in
+                 let (body, u0) = tree tc m ctx3 (resubstProblems tc (lvlOf inner) sigma problems) goal2 in
                  let absurd = takeAbsurd m in
                  let u = if failedNow m then U.unknown () else u0 in
                  -- (a field that is a type, an associated type, is read off as
@@ -905,15 +927,16 @@ fun splitData (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]
                  in
                  let vars = V.map (\dl -> match dl with | (_, _, hint, _) -> hint) delta in
                  let name = match ctorOf tc c with | CtorInfo.CtorInfo n _ _ _ _ -> n in
-                 (V.pushBack alts (CaseAlt.CaseAlt (Head.Con c) name vars body), if absurd then usage else joined tc usage u2)))
-      ([], None)
+                 (V.pushBack alts (CaseAlt.CaseAlt (Head.Con c) name vars body), if absurd then usage else joined tc usage u2, other)))
+      ([], None, False)
       cases
   in
   let cased = Core.Case scrutinee alts in
   let total = M.unwrapOr (U.none ()) usage in
   -- (nothing it could be is left, where there was something)
   let w = setRef m.absurd (M.isNone usage and not (V.isEmpty alts)) in
-  if forced then (Core.Runtime Note.Forced cased, total) else (cased, U.add used total)
+  if forced then (caseAt tc ctx (Core.Runtime Note.Forced cased) goal differs, total)
+  else (caseAt tc ctx cased goal differs, U.add used total)
 
 -- Leaving the variable a constructor's argument became.
 fun leaveField (tc : Checker s) (ctx : Ctx) (key : Int) (name : String) (allowed : Value) (usage : Usage) : Usage ! { St s | e } =

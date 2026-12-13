@@ -5,12 +5,18 @@
 //! typed by representations, which the back end's reference interpreter runs
 //! and Glade and Silo compile.  This crate holds Cut as data ([`Program`] and
 //! what it is made of), prints it as that text ([`print`]), and lowers a
-//! checked Idyll program to it ([`lower`]).  The printer is the only place
-//! that knows the concrete syntax, so that following the spec as it settles
-//! is a change to one file.
+//! checked Idyll program to it ([`lower`]).  The printer, and the parser
+//! that reads back what it and front/'s write ([`parse`]), are the only
+//! places that know the concrete syntax.  Two checkers hold a program to the
+//! representations it declares: [`check`] by its text, and [`run`] as it
+//! runs.
 
+pub mod check;
+mod flow;
 pub mod lower;
+pub mod parse;
 pub mod print;
+pub mod run;
 
 use std::fmt;
 
@@ -81,13 +87,14 @@ impl Symbol {
 }
 
 /// `Math.double` as its segments, and `List.::` as `List` and `::`: the
-/// leading segments are identifiers (modules, a type), and whatever is left
+/// leading segments are identifiers (modules, a type), which may have a `'`
+/// in them (`Pi'.MkPi`), and whatever is left
 /// is the name, which may be an operator with dots of its own.
 fn split_path(path: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = path;
     while let Some((head, tail)) = rest.split_once('.') {
-        if !is_ident(head) || tail.is_empty() {
+        if !is_ident(&head.replace('\'', "_")) || tail.is_empty() {
             break;
         }
         out.push(head.to_string());

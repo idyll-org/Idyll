@@ -31,9 +31,11 @@ use Idyll.Fixity (Declared)
 
 -- A recursive definition, for running the program: its unique, its name,
 -- how many slots the context it was defined in had, its body, and whether
--- it was defined inside another definition.
+-- it was defined inside another definition. One that was has its type here:
+-- that may mention the variables it was defined under, as its body does, so it
+-- is none of the package's constants.
 @derive(Reflect)
-@pub data RecDef = RecDef Int String Int Core Bool
+@pub data RecDef = RecDef Int String Int Core Bool (Maybe Core)
 
 -- A name's symbol: its unique, its package, and its path there.
 @derive(Reflect)

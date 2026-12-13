@@ -113,7 +113,7 @@ impl Checker {
                         self.eval(&ctx.env, &c)
                     }
                 };
-                let meta = self.new_meta(t.id, MetaOrigin::Inferred("an overloaded name's meaning".into()), None);
+                let meta = self.new_meta(t.id, MetaOrigin::Inferred("an overloaded name's meaning".into()), None, Rc::new([]));
                 self.placeholders.insert(meta);
                 self.deferred.push(Deferred { meta, head, term: t.clone(), ctx: ctx.clone(), ty: ty.clone() });
                 (Rc::new(Core::Meta(meta)), ty, Usage::none())

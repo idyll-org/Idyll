@@ -315,10 +315,11 @@ use Idyll.Layout (Token, foldToken)
     -- breaks with the group around it).
     | Annot = indent 2(line indent 1(":") ty)
     -- elsewhere a type is a group of its own, so that its arrows break only
-    -- if it does not fit
-    | OpSig = attr name ":" group(ty)
-    | CtorSig = name ":" group(ty)
-    | Kind = ":" group(ty)
+    -- if it does not fit: a level in, as a line at the column of what it is
+    -- the type of would be the next of its block
+    | OpSig = attr name ":" indent(group(ty))
+    | CtorSig = name ":" indent(group(ty))
+    | Kind = ":" indent(group(ty))
     | FieldDecl = name ":" group(ty)
     -- an attribute is a line of its own
     | AttrLine = "@" tight name tight args tight sep newline

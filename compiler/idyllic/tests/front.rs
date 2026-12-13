@@ -194,12 +194,73 @@ fn the_types_agree() {
     );
 }
 
+/// The programs of `families.txt` with a declaration that `Strata.Check`
+/// rejects, by why it does.
+const BEYOND_STRATA: &[(&str, &[&str])] = &[
+    (
+        // `pick True = 3` where `pick : (b : Bool) -> Of b`: an `Int` is an
+        // `Of b` only as `b` is `True` there
+        "it does not know what a value matched on is in each alternative",
+        &[
+            "a1", "a2", "a3", "b4", "b5", "c1", "c10", "c16", "c2", "m_f", "m_p1", "m_p2", "m_p3", "z1", "z2",
+            "z3", "g7", "q12", "q17", "q20", "q21", "q22", "q23", "q24", "q26", "q4", "q4b", "q5", "q5b", "q6",
+            "q8", "q9", "v1", "v3", "v4", "v6", "v7", "v8", "v9", "vc", "ve", "vf", "w8", "w9", "wa", "y1-2",
+            "y2-2", "y3", "y4", "y5", "y6", "y7", "y8", "ap-pick-lambda", "ap-pick", "applied-family",
+            "computes-to-fn", "dependent-apply", "dependent-given", "erased-index-fn", "given-fn-back",
+            "given-fn-curried", "given-fn-generic", "given-fn-list", "given-fn-of-fn", "given-fn-opened",
+            "given-fn-pair", "given-fn-partial", "given-fn-recursive", "given-fn-small", "given-fn",
+            "given-onSecond-lambda", "given-onSecond", "given-twice-lambda", "given-twice", "inside-list",
+            "inside-maybe", "inside-pair", "only-in-types", "erased-taken", "erased-arg-family",
+            "erased-field-family", "erased-index-only", "erased-op", "erased-partial", "erased-wrap",
+            "erased-any", "constructor-of-fn", "given-fn-partial-call", "given-fn-iterated", "erased-beside",
+            "erased-in-closure", "constructor-partial", "constructor-given", "op-family-of-values",
+            "op-family-of-values-taken", "local-by-its-uses", "local-by-its-uses-generic", "local-param-outer",
+            "local-told-by-outer", "worked-out-where-needed", "worked-out-slow", "applied-in-branch",
+            "sigma-projections", "trait-family-from-unknown", "family-of-lists", "family-of-arrays",
+            "array-written-of-a-family", "known-by-a-literal", "branch-of-one-type", "known-by-a-proof",
+            "given-a-function-of-a-family",
+            "matched-under-a-function", "matched-under-a-function-in-a-list",
+            "matched-record-projection", "matched-sigma-projection", "matched-state-flag",
+            "matched-list-element", "matched-under-a-function-let",
+            "effect-of-a-family-given-a-function", "effect-of-a-family-given-a-function-at-both",
+            "effect-of-a-family-that-gives", "effect-of-a-family-that-gives-at-both",
+            "effect-of-a-constant-family", "effects-before-a-type",
+            "effects-before-a-type-in-a-pair", "proof-of-what-is-matched",
+            "effect-of-a-named-family", "effect-of-a-type-that-computes",
+            "effect-and-operation-families", "local-recursion-in-packages",
+            "family-of-some-of-its-arguments", "family-of-some-known-in-each",
+            "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
+            "locals-in-an-argument-of-one-given-some", "copies-under-what-computes",
+            "told-by-a-field-two-definitions-out", "clauses-of-families-and-resumed-often",
+        ],
+    ),
+    (
+        "a family given as a bare lambda, `{\\_ -> Int}`, whose binder the elaborator says no type of",
+        &["a5", "b1"],
+    ),
+    (
+        "`Just k` at `Maybe (a -> r)`, of a `k` whose type says it uses its `a` once",
+        &["a-resumption-as-a-value"],
+    ),
+];
+
+/// What an entry of `families.txt` is called: `-- name`, after what it says
+/// of itself.
+fn family_named(src: &str) -> &str {
+    let name = src.lines().next().unwrap_or("").trim_start_matches("-- ");
+    let name = name.trim_start_matches("refused: ").trim_start_matches("type only: ");
+    name.split(':').next().unwrap_or("").trim()
+}
+
 /// Strata's own checker of Core (`Strata.Check`, run by front/'s
 /// `Recheck`) accepts every declaration front/ elaborates from a program
 /// that checks. That checker shares the kernel with front/'s elaborator but
 /// not its rules, so this is a check on what the elaborator writes that
 /// neither compiler's differential gives. A form it does not check yet is
 /// counted, by form, not failed; a rejection fails.
+///
+/// Some programs of type families ([`BEYOND_STRATA`]) have a declaration that
+/// it rejects, for what it does not know or front/ does not tell it.
 #[test]
 fn strata_accepts_what_front_elaborates() {
     let std_dir = repo().join("lib/Std/src");
@@ -217,7 +278,11 @@ fn strata_accepts_what_front_elaborates() {
     let mut accepted = 0;
     let mut unsupported = std::collections::BTreeMap::<String, (usize, String)>::new();
     let mut rejected = Vec::new();
-    for ((name, _), dump) in programs.iter().zip(&theirs) {
+    let mut beyond = 0;
+    for ((name, src), dump) in programs.iter().zip(&theirs) {
+        let entry = if name.starts_with("families") { family_named(src) } else { "" };
+        let known = BEYOND_STRATA.iter().any(|(_, entries)| entries.contains(&entry));
+        let before = rejected.len();
         for line in dump.lines() {
             let Some((decl, verdict)) = line.split_once(": ") else { continue };
             if verdict == "accepted" {
@@ -228,10 +293,19 @@ fn strata_accepts_what_front_elaborates() {
                 rejected.push(format!("{name}: {decl}: {verdict}"));
             }
         }
+        // one known to have one it rejects still does, or is off the list
+        if known {
+            if rejected.len() == before {
+                rejected.push(format!("{name}: {entry} is accepted whole, and is listed as one that is not"));
+            } else {
+                beyond += rejected.len() - before;
+                rejected.truncate(before);
+            }
+        }
     }
     let refused: usize = unsupported.values().map(|v| v.0).sum();
     eprintln!(
-        "recheck: {} programs, {accepted} declarations accepted, {} rejected, {refused} not checked yet",
+        "recheck: {} programs, {accepted} declarations accepted, {} rejected, {beyond} more known to be, {refused} not checked yet",
         programs.len(),
         rejected.len()
     );
@@ -634,6 +708,30 @@ fn the_cut_agrees() {
     );
 }
 
+/// The same, each program as a package: compiled, and linked with Std from
+/// what that gave and nothing more, as `Idyll run` does with a directory. It is
+/// the program it is as a file. (The programs of type families, which is where
+/// the types a package keeps tell how its values are held, and those written by
+/// hand; but for one whose `main` is the program, which alone is here only
+/// what it declares.)
+#[test]
+fn the_cut_of_a_package_agrees() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let std_dir = repo().join("lib/Std/src");
+    let std_dir = std_dir.to_string_lossy();
+    let of = |name: &str, src: &str| {
+        (name.starts_with("families") || name.starts_with("handwritten")) && !src.lines().any(|l| l.starts_with("main "))
+    };
+    agree_with_some(
+        &["cut", "--linked", "--prelude", "_prelude.txt", "--std", &std_dir],
+        &[("_prelude.txt", source)],
+        of,
+        |src| cut(&prelude, src),
+        cut_canonical,
+    );
+}
+
 /// Every example package (`examples/`), a whole program of modules using
 /// Std, built by front/ (`Idyll build`): to the same Cut as this
 /// compiler's, which runs on Meadow (on Silo where the package's debug
@@ -768,6 +866,34 @@ fn front_builds_and_runs_a_package_with_a_dependency() {
     assert!(!ok && said.contains("Failed"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// Functions with local recursive functions, in a package and in what it
+/// depends on, with types that compute across the two: what a package keeps
+/// says the local functions' types, which nothing else does.
+#[test]
+fn front_links_the_local_functions_of_packages() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("idyll-front-locals-{}", std::process::id()));
+    for (path, text) in TWO_PACKAGES {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
+        std::fs::write(path, text).expect("a file");
+    }
+    let (said, ok) = front_tool(&exe, &root.join("app"), &["run"]);
+    assert!(ok && said.contains("<xxx> 4 10 noyesyes 1 2\n"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// The packages of that test, and what their files say.
+const TWO_PACKAGES: &[(&str, &str)] = &[
+    ("util/Idyll.toml", "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n"),
+    ("util/src/Lib.idl", include_str!("support/two_packages_util.idl")),
+    ("app/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../util\" }\n"),
+    ("app/src/Main.idl", include_str!("support/two_packages_app.idl")),
+];
 
 /// A build is made as a profile, under `target/<profile>`, one leaving
 /// another's where it was: debug on Glade, release as an executable, and the

@@ -13,7 +13,7 @@
 -- by its kind (`said`).
 
 use Strata.Tc (Tc, Report)
-use Idyll.Elab (Checker, anyTypeMark, implicitMark)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -322,13 +322,14 @@ fun times (linear : Bool) (used : Core) : String =
 -- mentions no variable: what the Rust checker's `solved_in` puts in its
 -- place.
 @pub fun solutionsOf (tc : Checker s) : [Maybe Core] ! { St s | e } =
+  let metas = getRef tc.metas in
   V.map
-    (\entry ->
-      match entry with
+    (\ie ->
+      match ie with
       -- (one that came to nothing is as unknown as it was)
-      | T.Meta.Solved v _ -> (let answer = quote tc 0 v in if open answer or isError answer then None else Just answer)
+      | (i, T.Meta.Solved v _) -> (let answer = solutionOf tc i v in if open answer or isError answer then None else Just answer)
       | _ -> None)
-    (getRef tc.metas)
+    (V.zip (V.range 0 (V.len metas)) metas)
 
 fun isError (c : Core) : Bool = match c with | Core.Error -> True | _ -> False
 

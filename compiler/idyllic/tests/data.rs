@@ -251,3 +251,60 @@ fn a_constructor_named_as_a_type_hides_it() {
     assert!(out.diagnostics[0].help.iter().any(|h| h.contains("use T (A, B)")), "{:?}", out.diagnostics[0].help);
     assert_eq!(result("data J = N | Int Int\n\nuse J (N)\n\nf : J -> Int\nf N = 0\nf (J.Int n) = n\n\nf (J.Int 4)\n"), "4 : Int");
 }
+
+/// A field whose type is what a field before it says, as a dependent pair's
+/// second: the value is made, matched and shown on Meadow's runtimes as the
+/// reference interpreter shows it, whether the second field is a word or a
+/// value whose type's index is the first field.
+#[test]
+fn a_field_whose_type_depends_on_another_is_made_matched_and_shown() {
+    let decls = "data Nat = Z | S Nat\n\nuse Nat.*\n\n\
+                 data Vec : Nat -> Type -> Type where\n  Nil : Vec Z a\n  Cons : a -> Vec n a -> Vec (S n) a\n\nuse Vec.*\n\n\
+                 data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\n\nuse Sigma.*\n\n";
+    assert_eq!(result(&format!("{decls}(Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "Sigma Z 5 : Sigma Nat (\\k -> Int)");
+    assert_eq!(
+        result(&format!("{decls}(Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int))\n")),
+        "Sigma (S Z) (Cons 5 Nil) : Sigma Nat (\\k -> Vec k Int)"
+    );
+    let second = "second : Sigma Nat (\\k -> Int) -> Int\nsecond (Sigma k n) = n + 1\n\n";
+    assert_eq!(result(&format!("{decls}{second}second (Sigma (S Z) 41)\n")), "42 : Int");
+}
+
+/// A closure generic in a type holds a value as its caller does, a word or
+/// not: what it captures, one in another, and one that resumes a handler.
+#[test]
+fn a_closure_generic_in_a_type_takes_what_the_type_is_of() {
+    assert_eq!(result("((\\a x -> x) : (a : [0] Type) -> a -> a) Int 3\n"), "3 : Int");
+    let both = "both : {b : Type} -> (y : [] b) -> (a : Type) -> a -> (a, b)\nboth y = \\a x -> (x, y)\n\n";
+    assert_eq!(result(&format!("{both}both 2.5 Int 7\n")), "(7, 2.5) : (Int, Float)");
+    let nested = "outer : (k : [] Int) -> (a : Type) -> a -> (b : Type) -> b -> (a, (b, Int))\nouter k = \\a x -> \\b y -> (x, (y, k))\n\n";
+    assert_eq!(result(&format!("{nested}outer 9 Float 1.5 Bool False\n")), "(1.5, False, 9) : (Float, Bool, Int)");
+    let run = "effect Ask where\n  ask : () -> Int\n\nrun : (u : ()) -> (a : Type) -> a -> (a, Int)\nrun u = handle ask () with\n  return n -> \\(a : Type) (x : a) -> (x, n)\n  ask _ k -> \\(a : Type) (x : a) -> k 5 a x\n\n";
+    assert_eq!(result(&format!("{run}run () Float 0.5\n")), "(0.5, 5) : (Float, Int)");
+    // (and one calling a recursive definition that uses what it is inside of)
+    let times = "times : (k : [] Int) -> (a : Type) -> (x : [] a) -> List a\ntimes k =\n  let go : {b : Type} -> (n : Int) -> (x : [] b) -> List b\n      go n x = if n <= 0 then Nil else if k == 0 then Nil else x :: go (n - 1) x\n   in \\a x -> go 2 x\n\n";
+    assert_eq!(result(&format!("{times}times 1 Float 0.5\n")), "0.5 :: 0.5 :: Nil : List Float");
+}
+
+/// A function generic in a type family, `b : a -> Type`, takes and gives
+/// its values as whoever says what `b` is has them, words and pointers,
+/// and so does one it is given.
+#[test]
+fn a_function_of_a_type_family_takes_and_gives_what_the_family_says() {
+    let decls = "data Nat = Z | S Nat\n\nuse Nat.*\n\n\
+                 data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\n\nuse Sigma.*\n\n\
+                 first : {a : Type} -> {b : a -> Type} -> Sigma a b -> a\nfirst (Sigma x y) = x\n\n\
+                 second : {a : Type} -> {b : a -> Type} -> (s : Sigma a b) -> b (first s)\nsecond (Sigma x y) = y\n\n\
+                 onSecond : {a : Type} -> {b : a -> Type} -> {c : Type} -> (f : [0..1] ((x : a) -> b x -> c)) -> Sigma a b -> c\nonSecond f (Sigma x y) = f x y\n\n";
+    assert_eq!(result(&format!("{decls}second (Sigma Z 5 : Sigma Nat (\\k -> Int)) + 1\n")), "6 : Int");
+    assert_eq!(result(&format!("{decls}second (Sigma Z (1 :: Nil) : Sigma Nat (\\k -> List Int))\n")), "1 :: Nil : List Int");
+    assert_eq!(result(&format!("{decls}onSecond (\\x n -> n + 1) (Sigma Z 5 : Sigma Nat (\\k -> Int))\n")), "6 : Int");
+    // (a type that computes is known in each case, and its values are left)
+    let pick = "Of : (b : Bool) -> Type\nOf True = Int\nOf False = String\n\npick : (b : Bool) -> Of b\npick True = 3\npick False = \"no\"\n\n";
+    assert_eq!(result(&format!("{pick}(pick True + 1, pick False)\n")), "(4, \"no\") : (Int, String)");
+    // Std's own, whose pairs of a length and a vector come as they did
+    assert_eq!(
+        result("use Std.Collections.Vec (Vec, fromListSome, toList)\nuse Std.Sigma (second)\n\ntoList (second (fromListSome #[1, 2, 3]))\n"),
+        "1 :: 2 :: 3 :: Nil : List Int"
+    );
+}

@@ -115,7 +115,7 @@ impl Checker {
     /// A number literal checked against `ty`, a type still to be worked
     /// out: a placeholder, read once it is known.
     pub(super) fn defer_literal(&mut self, ctx: &Ctx, node: NodeId, lit: &Lit, ty: VTy) -> Rc<Core> {
-        let meta = self.new_meta(node, MetaOrigin::Inferred("a number".into()), None);
+        let meta = self.new_meta(node, MetaOrigin::Inferred("a number".into()), None, Rc::new([]));
         self.placeholders.insert(meta);
         self.deferred_literals.push(DeferredLiteral { meta, node, ctx: ctx.clone(), ty, lit: lit.clone() });
         Rc::new(Core::Meta(meta))

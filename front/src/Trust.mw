@@ -22,6 +22,7 @@ use Strata.Core (Core, CaseAlt, OpClause, Note)
 use Strata.Core as C
 use Strata.Ctx (Binder, Entry)
 use Strata.Tc (Meta)
+use Idyll.Elab (solutionOf)
 use Strata.Eval (quote)
 use Lingua.Lang (metaStart, metaEnd)
 use Std.St (getRef)
@@ -58,7 +59,7 @@ record Code = {
 @pub fun reachedBy (c : Checked s) (first : Int) (deps : [Compiled]) (root : Int) : Reached ! { St s | e } =
   let tc = c.tc in
   let metas = getRef tc.metas in
-  let solutions = V.map (\m -> match m with | Meta.Solved v _ -> Just (quote tc 0 v) | _ -> None) metas in
+  let solutions = V.map (\im -> match im with | (i, Meta.Solved v _) -> Just (solutionOf tc i v) | _ -> None) (V.zip (V.range 0 (V.len metas)) metas) in
   let recs = getRef tc.recDefs in
   let recNames = getRef tc.recNames in
   let localRecs = getRef tc.localRecs in
@@ -120,10 +121,10 @@ fun codeIn (here : Int -> Maybe Int) (p : Compiled) (u : Int) (within : Int) : M
   | None ->
       M.map
         (\d -> match d with
-          | RecDef.RecDef _ name level core local ->
+          | RecDef.RecDef _ name level core local _ ->
               let inner = if local then within else level in
               Code { name, term = closed at level inner (zonk p core), inner })
-        (V.find (\d -> match d with | RecDef.RecDef x _ _ _ _ -> x == u) p.recDefs)
+        (V.find (\d -> match d with | RecDef.RecDef x _ _ _ _ _ -> x == u) p.recDefs)
 
 -- A term written under `level` binders, each variable for a top-level
 -- definition (one below `inner`) the constant it is.
