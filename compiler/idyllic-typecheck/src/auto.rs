@@ -49,7 +49,7 @@ impl Checker {
     /// is made only if nothing does.
     pub(super) fn auto_argument_in(&mut self, ctx: &Ctx, node: NodeId, wanted: VTy, later: bool) -> Rc<Core> {
         if later || !self.known(ctx, &wanted) {
-            let meta = self.new_meta(node, MetaOrigin::Inferred("an auto argument".into()), None);
+            let meta = self.new_meta(node, MetaOrigin::Inferred("an auto argument".into()), None, Rc::new([]));
             self.placeholders.insert(meta);
             self.deferred_autos.push(DeferredAuto { meta, node, ctx: ctx.clone(), wanted, later });
             return Rc::new(Core::Meta(meta));
@@ -466,7 +466,7 @@ impl Checker {
                 _ => break,
             };
             let arg = if icit == Icit::Auto {
-                let meta = self.new_meta(node, MetaOrigin::Inferred("an auto argument".into()), None);
+                let meta = self.new_meta(node, MetaOrigin::Inferred("an auto argument".into()), None, Rc::new([]));
                 self.placeholders.insert(meta);
                 owed.push((meta, dom.clone()));
                 Rc::new(Core::Meta(meta))

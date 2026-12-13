@@ -37,7 +37,7 @@ use Std.Maybe.Maybe.*
 @pub fun uses (own : Compiled) (dep : Compiled) : Bool =
   let hit = \c -> mentions own dep c in
   V.any (\l -> match l with | TopLet.TopLet _ _ rhs -> hit rhs) own.lets
-    or V.any (\d -> match d with | RecDef.RecDef _ _ _ core _ -> hit core) own.recDefs
+    or V.any (\d -> match d with | RecDef.RecDef _ _ _ core _ _ -> hit core) own.recDefs
     or (match own.body with | Just (Body.Body core _) -> hit core | None -> False)
 
 fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
@@ -123,7 +123,7 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
             V.map
               (\d ->
                 match d with
-                | RecDef.RecDef u name l core local -> (u, name, (if l < p.base then l else l - p.base + off), relocate p off l core, local))
+                | RecDef.RecDef u name l core local _ -> (u, name, (if l < p.base then l else l - p.base + off), relocate p off l core, local))
               p.recDefs)
       placedPackages
   in
@@ -137,8 +137,8 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
             V.foldl
               (\u1 d ->
                 match d with
-                | RecDef.RecDef u _ l _ local ->
-                    if local and l >= p.base then Ty.relocate c.tc u l (\x -> if x < p.base then x else x - p.base + off) else u1)
+                | RecDef.RecDef u _ l _ _ (Just ty) -> Ty.declareLocal c.tc u l (zonk p ty) (\x -> if x < p.base then x else x - p.base + off)
+                | _ -> u1)
               u0
               p.recDefs)
       ()
@@ -205,9 +205,9 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
             V.map
               (\d ->
                 match d with
-                | RecDef.RecDef u name l core local ->
+                | RecDef.RecDef u name l core local ty ->
                     let at = if l < p.base then l else l - p.base + off in
-                    RecDef.RecDef u name at (relocate p off l at core) local)
+                    RecDef.RecDef u name at (relocate p off l at core) local (M.map (\t -> relocate p off l at t) ty))
               p.recDefs)
       placed
   in

@@ -88,7 +88,7 @@ impl Checker {
         let info = match &self.metas[m] {
             MetaEntry::Unsolved(info) | MetaEntry::Solved(_, info) => info.clone(),
         };
-        let fresh = self.new_meta(info.node, info.origin, info.ty);
+        let fresh = self.new_meta(info.node, info.origin, info.ty, info.spine);
         self.opened.push((fresh, sp.len()));
         Some(Rc::new(Value::Flex(fresh, sp)))
     }
@@ -457,7 +457,8 @@ impl Checker {
             let spine = mt.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
             super::MetaTy { types: mt.types.clone(), spine, ty: mt.ty.clone() }
         });
-        let fresh = self.new_meta(info.node, info.origin.clone(), ty);
+        let spine = info.spine.iter().zip(keep).filter(|(_, k)| **k).map(|(l, _)| *l).collect();
+        let fresh = self.new_meta(info.node, info.origin.clone(), ty, spine);
         if let Some(at) = self.opened.iter().position(|(o, _)| *o == n) {
             let kept = keep.iter().filter(|k| **k).count();
             self.opened[at] = (fresh, kept);

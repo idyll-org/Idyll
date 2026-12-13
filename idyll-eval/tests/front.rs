@@ -68,6 +68,21 @@ fn cut_runs_on(runtime: &str) {
         }
         Err(why) => panic!("{why}"),
     };
+    // each value held as what takes it says one is, as this compiler's Cut is
+    // checked (`spec.rs`), and as the program runs
+    let mut ill: Vec<String> = Vec::new();
+    for ((name, _), cut) in programs.iter().zip(&cuts).filter(|(_, cut)| !cut.starts_with('(') && runtime == "glade") {
+        match idyllic_cut::parse::program(cut) {
+            Err(why) => ill.push(format!("{name}: {why}")),
+            Ok(program) => {
+                ill.extend(idyllic_cut::check::check(&program).into_iter().map(|why| format!("{name}: {why}")));
+                if let (_, idyllic_cut::run::Outcome::Wrong(why)) = idyllic_cut::run::run(&program, 3_000_000) {
+                    ill.push(format!("{name}: {why}"));
+                }
+            }
+        }
+    }
+    assert!(ill.is_empty(), "{} values front/ holds otherwise than what takes them says:\n{}", ill.len(), ill.join("\n"));
     let dir = std::env::temp_dir().join(format!("idyll-front-{runtime}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("a directory for the Cut");
     // each program to run, with what it should print, exit with, and answer
@@ -76,7 +91,13 @@ fn cut_runs_on(runtime: &str) {
         if cut.starts_with('(') || ["perform idyll:Prelude/Random.", "perform idyll:Prelude/Time."].iter().any(|op| cut.contains(op)) {
             continue;
         }
-        let Some((printed, answer, exit)) = expected(&prelude, src) else { continue };
+        let Some((printed, mut answer, exit)) = expected(&prelude, src) else { continue };
+        // an answer the program cannot write out, which the corpus says: only
+        // its type is printed, by whoever runs it
+        if src.starts_with("-- type only: ") {
+            assert!(cut.contains("\nanswer none\n"), "{name} writes its answer out:\n{src}");
+            answer = None;
+        }
         let file = dir.join(format!("{name}.cut"));
         std::fs::write(&file, cut).expect("the Cut can be written");
         jobs.push((name.clone(), file, format!("{printed}{}", answer.unwrap_or_default()), exit));
@@ -133,6 +154,9 @@ fn cut_runs_on(runtime: &str) {
         crashed.len(),
         crashed.iter().take(12).map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
     );
+    // (a program of type families that crashes one is as likely made wrongly)
+    let ours: Vec<&&String> = crashed.iter().filter(|n| n.starts_with("families")).collect();
+    assert!(ours.is_empty(), "{runtime} crashed on {ours:?}");
     assert!(wrong.is_empty(), "{} programs run otherwise than the reference says:\n{}", wrong.len(), wrong.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
 }
 

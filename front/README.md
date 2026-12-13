@@ -24,7 +24,7 @@ does, how it is checked, and why it is built the way it is.
 | Dependency order | `Scc.mw` (a `pass!` from `Hir` to `Hir`) | done |
 | Types | `Elab.mw` (a `pass!` from `Hir` to `Elaborated`, a `lang!`), `Check.mw`, `Auto.mw`, `Matching.mw`, `Termination.mw`, `Calls.mw`, `Trace.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`, `Positivity.mw`, `Ctx.mw`, `Usage.mw`, and the machinery under them | done: agrees on every program that gets this far (431, Std's users among them), and on the whole Std package (475 declarations) |
 | The CEK machine | `Cek.mw`, `World.mw` | done: the same answer, in the same number of steps, as `idyll-eval` on every program that runs (211) |
-| Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers (212) |
+| Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers, and the same reason on one that does not |
 | The formatter | `Syntax.mw` (a `format!`), `Format.mw` | done: `Idyll fmt`; every program comes out as the same program, and formatting it again changes nothing |
 | The language server | `Session.mw` (a `database!`), `Server.mw` (an `lsp!`) | begun: `Idyll lsp` publishes what is wrong with each open file where it is, says a term's type on hover, goes to definitions across files, colours a file and sets it out; one check an edit answers its requests, and Std is kept between runs |
 | The REPL | `Prompt.mw` (a `repl!`), over the same session; `Course.mw` | begun: `Idyll repl` keeps the declarations entered, runs expressions on Glade (the CEK machine where Meadow cannot be run), and says each answer and type as the Rust REPL does; it finds by type, searches for proofs, fills goals in tactic mode, and teaches dependent types (`:learn`) |
@@ -1158,7 +1158,7 @@ A lambda's type, as the typer works it out, says what calling it performs,
 so that a call to one bound in a `let` is counted too. A row is left off
 (unknown) where a call's type is not known, and on the last object of a
 partial application. Linking moves a recursive definition inside another
-to new levels, and its type with it (`Ty.relocate`), since that type may
+to new levels, and its type with it (`Ty.declareLocal`), since that type may
 name the enclosing definition's variables.
 
 Every binder needs a representation, which comes from its type. The
@@ -1228,23 +1228,116 @@ package has no type of its own for: the representations (`Rep`: `i64`,
 `u8`, `bool`, `char`, `unit`, `str`, `ptr`, ...) and symbols. Each
 declaration is a row of Cut's language from when it is made.
 
-An operation's slot of a type its effect or itself is generic in is
-declared `any`, and Cut's `any` holds a box (`docs/CUT.md`, open question
-2): what goes there travels in `#Box`, a data type of one field of any
-representation, declared when used. It is put in at the `perform` and
-taken out where a clause binds it; and what the operation gives back is
-put in where a clause resumes (`resume`, or `apply` for a resumption
-applied to more) and taken out at the `perform`'s continuation
-(`opBoxes`, `boxing`, `unboxing`).
+What tells a representation is a descriptor, whatever the type is told by.
+A type family, `b : a -> Type`, is a parameter as a type is: `b x` is held
+as its descriptor says, for every `x` (`TRep.Var`). One that takes types,
+`f : Type -> Type`, is passed as two things (`PFamily`): the descriptor of
+what it makes, or the place of the type it is given that what it makes is
+as; and `f a` (`TRep.Of`) has a descriptor worked out from those. A type
+that computes and is stuck, `Of b` (`TRep.Stuck`), has one too: the family
+is also a `def` from what it looks at to a descriptor, `Of."#rep"`
+(`familyDef`, `described`: its definition lowered as a term is, each type at
+the end of it written as its descriptor). Only a `def`'s signature binds a
+representation variable, so a term that needs to know how such a value is
+held (`needs`) is made a `def` of its own, `f."#generic1"`, that is given the
+descriptor (`opened`). It is worked out there, as the term is reached, and no
+sooner: what tells a type may stop, or take for ever, where the term is not
+reached, `Of (10 / n == 5)` where `n` is `0`. Nor sooner than what is written
+before it: where arguments before one that needs it perform or may stop, they
+are computed first, each in a `let` (`step`). Such a `let` puts the variables
+after it one further out, and a recursive definition inside another says what
+it uses by where that is, so one defined after it is copied, with what it uses
+where it now is (`movedBy`). What is under a constructor that
+holds a type is made a `def` the same way, and a closure that takes one
+(`genericClosure`), and what an operation's clause computes of a type it is
+told. The resuming is left out of that where it can be: what it was in would be
+waiting for the whole rest of the program, and a loop that performs would keep
+one for each time round. So a clause that ends in resuming whichever way it
+goes resumes in its own body, with what each way gives (`resuming`), as a
+clause that is told nothing does. A resumption used as a value is made the
+function that resumes, which takes what its type says: what the runtimes resume
+with may be a box of that. A call of a recursive definition inside another is
+made a `def` too where what that uses of where it is has a type only a
+descriptor tells (`capturedNeeds`).
 
-A method (a closure's `apply`, a handler clause) binds no representation
-variable of its own, as `docs/CUT.md` has it, so a closure taking a type
-parameter boxes that type's values (`any`) and passes `desc(any)` on.
+A type is looked for (`stuckAt`) as it is once what is matched is put for the
+variables it mentions (`matchedIn`). In the alternative where `t` is `TB`, `Of
+(f t)` and `Of (f TB)` are one type, and whatever is kept by a type is kept by
+the second; what was kept before the alternative was entered is kept by its
+new name too (`knowing`).
+
+A variable's slot says how its binder holds it, `SVar x rep`, and the two are
+made together (`holding`), the one place where a type that nothing here tells
+how to hold (`settled` gives `None`) is held as `any`. Anything else that needs
+to be told refuses the program. Where an alternative says more of a variable
+than its binder could, it is bound again as that (`knownAs`).
+
+A `def` made of part of another is given what that part is seen to use, and a
+recursive definition inside another is lowered by what is known at every use
+of it, and not by what its first is in: `go`, used where `b` is `True` and
+where it is `False`, knows neither. Both are found out only as the rest is
+lowered, so what was missed is noted and the program lowered again, until
+nothing is (`Learned`, `lowerAgain`).
+
+A type that computes from something erased is told by nothing. What a call
+gives of one can be given back at once; anything else done with it is
+refused, with a message that names the type and the function, and says to
+take what is erased as an argument that is not (`refuse`). So is asking for
+a descriptor that nothing tells (`untold`): nothing is ever lowered on a
+guess. A parameter of such a type, though, and whatever Cut declares `any` (an
+operation's slot of a type its effect is generic in, a field whose type a
+field before it is), holds one form: a pointer or a string as it is, and a
+word in `#Box`, a data type of one field of any representation, declared
+when used (`toAny`, `fromAny`; for what is at a representation variable its
+descriptor is looked at as the program runs). Where an argument is wanted so
+it is given so (`gathered`), and a variable that holds its value so (`SVar x
+Rep.Any`) is taken out where what the type computes to is known: in the
+alternative where `b` is `True` (`Scope.matched`). A family is told
+to a constructor by what is known of it there (`Ty.walk`), and to what matches
+the value by what is known there (`Ty.altReps`). Those must come to the same,
+so one that is `F a`, a family only once `a` is known, is refused where it
+isn't (`keeps`): where `a` is `True` what it makes may be an `Int`, and where
+it is `False` an `Of b`, which is `any`. A function generic in
+a family that computes is told that what is of it is `any`, which is right
+where it takes or gives one as it is, and is refused where it is inside
+something else (`Ty.walk`). A function it is given that takes or gives what
+is of it is made one of `any`: an object that takes one in that form, takes
+it out, calls the function given, and does the same the other way with what
+comes back (`converted`). An operation's own family is told so as well, and
+one its effect is of is not (`effectParams`): `E Of` says it to the performer
+and to the handler alike, so both hold what is of it as `Of` says.
+
+A package keeps the type of each recursive definition inside another, as it
+does of its own (`Compiled.mw`), and linking tells the typer them
+(`Ty.declareLocal`): they are all that says how what `go` gives is held. The
+elaborator may check one such definition more than once, where a catch-all
+equation is the alternative of several constructors, and each time after the
+first it is another definition, under other variables. So it has a unique of its
+own from before it is checked (`declareRecursive`): its type, how it unfolds and
+whether it ends are kept by that, and the context says which of them its name is.
+
+A function only types use is left out of a program (`Prune`), and what a type
+says may still need it: the typer is given every top-level definition as it
+was (`toplevels`), and one that working a type out calls as the program runs
+is made a `def` then, `isE."#told"` (`onlyInTypes`).
+
+The runtimes take a value at its word: an `i64` given to a `str` answers
+wrongly or crashes, and may do neither for small numbers. So the Cut is
+checked (`compiler/idyllic-cut/src/check.rs`, on front/'s text too): every
+call, jump, constructor, primitive, operation and alternative is given values
+held as what takes them says, with a call's descriptors put for its
+representation variables. A function is a `ptr`, and nothing where it is
+called says what it takes, so `flow.rs` works out which functions may be
+there, through what they are kept in and performed with, and holds what is
+given and wanted back to what one of them says. `run.rs` runs the Cut on a
+machine whose values say how they are held, for what depends on them. `idyll-eval/tests/front.rs` does both for front/'s Cut of every program,
+`spec.rs` for the Rust compiler's, whose debug builds check every program they
+lower.
 
 `idyll-eval/tests/front.rs` also runs front/'s Cut of every program with
 `meadow cut`, on Glade and on Silo, and holds it to the reference
-interpreter: the same printed, the same answer, the same exit status. All
-200 it runs do, on both. (A
+interpreter: the same printed, the same answer, the same exit status. All it
+runs do, on both. (A
 panic in Meadow's back end, should there be one, is counted apart as
 Meadow's.)
 
@@ -1790,8 +1883,11 @@ the elaborator and this checker share the kernel but not their rules, so
 a declaration the elaborator lets through wrongly is one the other is
 unlikely to accept for the same wrong reason.
 
-Strata also has an ascription, `Runtime (Note.Has t) e`. Idyll writes
-none, and `Lower` runs one as the term it ascribes.
+Strata also has an ascription, `Runtime (Note.Has t) e`. Matching writes one
+on a `case` whose alternatives are not all of one type (`Matching.caseAt`):
+`case b of { True => 3; False => "no" }` is an `Of b`, which neither
+alternative says and the lowering asks. `Lower` runs one as the term it
+ascribes.
 
 A change to the kernel is made in Strata, and keeps these differential
 tests passing (or comes with the change here that does), so that the Rust

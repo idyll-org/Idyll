@@ -333,7 +333,9 @@ impl Checker {
     /// A printed form of an effect, the same for two effects only if they are
     /// the same, with every solved metavariable in it expanded first: two
     /// `State ?1`s where `?1` has since been found to be `Int` are both
-    /// `State Int`.
+    /// `State Int`. A family an effect is given is what it makes of anything,
+    /// whatever its variable is called, and whether it is named or written
+    /// out: `E (\b -> Int)`, `E (\x -> Int)`, and `E G` where `G b = Int`.
     ///
     /// A `case` that waits is its alternatives, each run on variables of its
     /// own, as unifying two has it: not its environment, which is every
@@ -342,20 +344,37 @@ impl Checker {
         self.effect_key_under(v, 0)
     }
 
-    /// The same inside alternatives that bind `n` variables between them.
-    fn effect_key_under(&self, v: &Rc<Value>, n: usize) -> String {
-        // (past the level of any there is)
-        const BOUND: usize = usize::MAX / 2;
+    fn effect_key_under(&self, v: &Rc<Value>, depth: usize) -> String {
+        // (more variables than are ever in scope)
+        const BOUND: Lvl = 1 << 40;
         let v = self.force(v.clone());
+        let x = || super::value::vvar(BOUND + depth, "x");
+        match &*v {
+            Value::Lam(_, body) => return format!("\\{}", self.effect_key_under(&self.apply(body, x()), depth + 1)),
+            Value::Opaque(u, _, sp) if depth > 0 || self.transparent.contains_key(u) => {
+                let mut kind = self.constants.get(u).cloned();
+                for e in sp.iter() {
+                    let Elim::App(a) = e else { break };
+                    kind = kind.and_then(|k| match &*self.force(k) {
+                        Value::Pi { cod, .. } => Some(self.apply(cod, a.clone())),
+                        _ => None,
+                    });
+                }
+                if kind.is_some_and(|k| matches!(*self.force(k), Value::Pi { .. })) {
+                    return format!("\\{}", self.effect_key_under(&self.vapp(v.clone(), x()), depth + 1));
+                }
+            }
+            _ => {}
+        }
         let alternative = |env: &Env, alt: &CaseAlt| -> String {
             let k = alt.vars.len();
-            let env = (0..k).fold(env.clone(), |env, i| env.push(super::value::vvar(BOUND + n + i, "_")));
-            format!("{:?}: {}", alt.head, self.effect_key_under(&self.eval(&env, &alt.body), n + k))
+            let env = (0..k).fold(env.clone(), |env, i| env.push(super::value::vvar(BOUND + depth + i, "x")));
+            format!("{:?}: {}", alt.head, self.effect_key_under(&self.eval(&env, &alt.body), depth + k))
         };
         let spine = |sp: &[Elim]| -> String {
             sp.iter()
                 .map(|e| match e {
-                    Elim::App(a) => format!(" ({})", self.effect_key_under(a, n)),
+                    Elim::App(a) => format!(" ({})", self.effect_key_under(a, depth)),
                     Elim::Unbox => " unbox".to_string(),
                     Elim::Case(env, alts) => {
                         let alts: Vec<String> = alts.iter().map(|alt| alternative(env, alt)).collect();
@@ -370,7 +389,7 @@ impl Checker {
             Value::Rigid(l, _, sp) => format!("v{l:020}{}", spine(sp)),
             Value::Flex(m, sp) => format!("?{m:020}{}", spine(sp)),
             Value::Opaque(u, _, sp) => format!("c{u:020}{}", spine(sp)),
-            Value::Stuck(h, sp) => format!("({}){}", self.effect_key_under(h, n), spine(sp)),
+            Value::Stuck(h, sp) => format!("({}){}", self.effect_key_under(h, depth), spine(sp)),
             _ => super::value::atom_key(&v),
         }
     }

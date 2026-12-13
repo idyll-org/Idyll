@@ -670,8 +670,8 @@ from what `idyll.lock` pinned.
   fields with it, so a value of `Elem c` in code generic over `c` has the
   representation that descriptor says, as a value of a type variable has
   its descriptor's (`compiler/idyllic/tests/reps.rs`); a closure, which
-  binds no representation variable, holds one as `any`, as it does a type
-  variable's.
+  binds no representation variable, is a `def` of its own from where a type
+  is bound (see **Representations of dependent types**).
   Made to carry Std's parsers (2026-10-28, both compilers): a generic
   instance may give its own parameter, `Elem = a` (a type a constructor is
   given, or a record's field that is a type read off, counts as no use, a
@@ -684,15 +684,77 @@ from what `idyll.lock` pinned.
   type waits on a search is read after it. Left, as limitations: an
   instance's own methods, and the defaults it takes, see its associated
   types only through the instance being defined, which does not unfold
-  yet (give such a method in the instance); and a record's field whose
-  representation an earlier dictionary field says is `any`, as a dependent
-  pair's second field is, which wants the boxing `any` is still owed.
+  yet (give such a method in the instance).
   On the way, two costs: a package's definitions are exported as their
   right-hand sides, closed over the definitions before them, not as their
   normal forms (Std's parsers had made Std 18 MB that way, and the test
   suites six times slower); and a top-level definition the checker found
   pure is left out of a program that does not use it, as a value is
   (Std's parsers had been linked into every program that used Std).
+- [x] **Representations of dependent types** (2026-12-12, both compilers;
+  `compiler/idyllic/tests/corpus/families.txt`, whose programs run on Glade
+  and Silo as the reference interpreter runs them). How a value is held is
+  said by its type, and a type may be told by a value. What says so is
+  always a descriptor, so nothing is converted on the way:
+  - a family, `b : a -> Type`, is passed as one, the descriptor of `b x`
+    for every `x`, and is a parameter of a data type as a type is: a
+    dependent pair's second field is at `'a1`. One that takes types, `f :
+    Type -> Type`, is passed as two things: what it makes, or which of the
+    types it is given what it makes is as (`\a -> a`); and `f a` has a
+    descriptor of its own, worked out from those.
+  - a type that computes, `Of b` with `Of True = Int`, is worked out when
+    the program runs: the family is also a `def` from a `Bool` to a
+    descriptor (`Of."#rep"`), asked where what needs it is reached, and no
+    sooner.
+  - a type that only a `case` or an operation's clause has (`MkSome a x`,
+    `collect : {a : Type} -> a -> List a`) makes what is under it a `def`
+    generic in it; so does a closure that takes a type, and a function given
+    only some of its arguments with a type still to come.
+  - `any` is one form everywhere, a pointer or a string as it is and a word
+    in a box: a field whose type a field before it is, an operation's slot,
+    and an argument whose type computes.
+  - a function given where what it takes or gives is `any`, as any is to one
+    told of a family that computes (`apply {Of} b x (get b)`), is made one of
+    `any` by an object round it.
+  - a local recursive function is lowered by what is known at every use of it
+    (one used where `b` is `True` and where it is `False` knows neither).
+  - what is known by a match is known of every type that mentions it, under a
+    function or a projection too (`Of (f t)`, `Of s.flag`).
+  - a package keeps the types of the recursive functions inside its
+    definitions, so a program linked of packages is the program it is as a
+    file.
+  Both compilers' Cut is checked: that every value is held as what takes it
+  says it is, and what a function value is given and gives back as one that
+  may be there says (`idyllic-cut`'s `check`, `flow` and `run`, which would
+  have caught each wrong answer found on the way).
+  What nothing tells is refused, never guessed, and the message says the type,
+  the function, and what to write where there is something. Left, then:
+  - a value whose type computes from an erased argument (`eval : {t : Ty} ->
+    Expr t -> Val t`) kept, given to a function or an operation, or taken as
+    a parameter: only giving back at once what a call gives is fine. Take `t`
+    as `{t : [] Ty}`, which leaves what calls it as it is. A constructor
+    cannot say that of an implicit argument yet (the patterns of both
+    compilers take those to be erased), so one takes it as `(t : Ty)`, after
+    its implicit ones. It is the same where the erased argument is a given
+    function's own (`run {Of} make`, with `make : {b : Bool} -> Is b -> Of
+    b`), and where an erased proof says what the type is (`cast : (p : [0] So
+    b) -> Of b -> Of True`).
+  - what a *type* given says is worked out where it is given, value or no
+    value of it: `len {Of (10 / n == 5)} Nil` stops where `n` is `0`.
+  - a family that computes (`Of` itself) given to a function that takes or
+    gives what it makes inside something else, a `List (b x)` or a pair, or
+    kept in a constructor's field.
+  - a value whose type has a family given only some of its arguments, made
+    where those aren't known (`g : (a : Bool) -> Sigma Bool (F a)` by `g a =
+    Sigma True (mk a True)`): what `F a` makes is held one way where `a` is
+    `True` and another where it is `False`. Made in an alternative of each, it
+    is lowered.
+  - what a constructor's field that is a family that takes types, `f : Type
+    -> Type`, makes: the field has no one descriptor to hold.
+  - an answer with a value in it whose type is computed from another (`Sigma
+    True 3 : Sigma Bool Of`) is run, and only its type is printed. So is one
+    of a type that holds itself at ever larger types (`data Nest a = Nl | Cs
+    a (Nest (a, a))`).
 - [x] **A data type may mention a definition**: done 2026-10-28, both
   compilers. A data type was declared before every definition, so a
   field could not name a type alias or a type family (`data T = T Span`

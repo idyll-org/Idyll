@@ -16,7 +16,7 @@ use Strata.Value (Value, Row)
 use Strata.Value as Va
 use Strata.Hir (Icit, Literal)
 use Strata.Tc (Tc)
-use Idyll.Elab (Checker, newChecker)
+use Idyll.Elab (Checker, newChecker, solutionOf)
 use Idyll.Scc (interleave)
 use Strata.Tc as T
 use Strata.Eval (force, apply, eval, quote, row, rowParts, splitComp)
@@ -155,6 +155,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   -- it after it: `Scc.interleave`)
   let (datasInOrder, dataAfter, groups) = interleave h datas (hirModuleGroups h root) in
   let tc = newChecker () in
+  let wU = setRef tc.front.nextUnique (match V.last m.ranges with | Just (_, high, _) -> high | None -> m.first) in
   let wwant = setRef tc.want want in
   let wtyping = setRef tc.front.typing (if typing then m.first else 0 - 1) in
   let wh = setRef tc.front.hir h in
@@ -276,9 +277,10 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let locals = getRef tc.localRecs in
   let defs = V.map (\d -> match d with | (u, l, c) -> (u, Hm.getOr "" u names, l, withoutAround tc c, V.elem u locals)) (getRef tc.recDefs) in
   -- metavariables are closed, so their solutions mean the same anywhere
+  -- (`solutionOf`)
   let metas =
     V.concatMap
-      (\i -> match V.get (getRef tc.metas) i with | Just (Meta.Solved v _) -> [(i, withoutAround tc (quote tc 0 v))] | _ -> [])
+      (\i -> match V.get (getRef tc.metas) i with | Just (Meta.Solved v _) -> [(i, withoutAround tc (solutionOf tc i v))] | _ -> [])
       (V.range 0 (V.len (getRef tc.metas)))
   in
   let root = moduleRow out program defs metas in

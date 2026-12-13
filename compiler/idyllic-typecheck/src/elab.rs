@@ -82,7 +82,7 @@ impl Checker {
     /// The meta's type is `ty` where that is known: see [`MetaTy`].
     pub(super) fn fresh_meta_with(&mut self, ctx: &Ctx, node: NodeId, origin: MetaOrigin, ty: Option<VTy>) -> Rc<Core> {
         let ty = ty.map(|ty| MetaTy { types: Rc::new(ctx.types()), spine: ctx.bound_levels().collect(), ty });
-        let m = self.new_meta(node, origin, ty);
+        let m = self.new_meta(node, origin, ty, ctx.bound_levels().collect());
         ctx.bound_var_cores().fold(Rc::new(Core::Meta(m)), |acc, v| Rc::new(Core::App(acc, v)))
     }
 
@@ -96,13 +96,22 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        ctx.declare_opaque(x, ty, Rc::new([]))
+        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty, Rc::new([]))
     }
 
-    /// The same of a recursive definition. One inside another is known by
-    /// where it is written, so a reference to it names the variables around
-    /// it too, `go n xs` for a `go` in what takes `n`, as if it were a
-    /// parameter of `go`'s.
+    /// Declare `x`, of a recursive group, about to be checked: the context
+    /// with it in scope, and the unique of the constant it is there.
+    ///
+    /// That is its own, unless the `let` it is of was checked before, as a
+    /// catch-all equation's is once for each constructor it is left with
+    /// (`f A = 3; f b = go 2 where ..`). Each time is under other variables,
+    /// so each is another definition, with a unique of its own: everything
+    /// kept of a definition is kept by that, what it is, how it unfolds,
+    /// whether it ends. (What is said of the name is said of all of them.)
+    ///
+    /// One inside another is known by where it is written, so a reference to
+    /// it names the variables around it too, `go n xs` for a `go` in what
+    /// takes `n`, as if it were a parameter of `go`'s.
     ///
     /// Why: what it is goes by them. `k t n = go n where go Z = Sigma t Refl;
     /// ..` is a pair with `t` first, and a `go` that did not say whose would
@@ -111,13 +120,25 @@ impl Checker {
     ///
     /// It is the types that need them. What runs finds them around it, and
     /// is given the term without ([`Checker::without_around`]).
-    pub(super) fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> Ctx {
-        let known = |(l, b): &(Lvl, &super::Binder)| b.info == BinderInfo::Bound || (b.info == BinderInfo::Opaque && *l >= self.local_from);
-        let around: Rc<[Lvl]> = match self.lets {
-            0 => Rc::new([]),
-            _ => ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect(),
+    pub(super) fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> (Ctx, Option<usize>) {
+        let Some(u) = x.unique.filter(|_| self.lets > 0) else {
+            return (self.declare_constant(ctx, x, ty), x.unique);
         };
-        let (Some(u), false) = (x.unique, around.is_empty()) else { return self.declare_constant(ctx, x, ty) };
+        let own = if self.constants.contains_key(&u) {
+            self.next_unique += 1;
+            if self.terminating.contains(&u) {
+                self.terminating.insert(self.next_unique - 1);
+            }
+            self.next_unique - 1
+        } else {
+            u
+        };
+        let known = |(l, b): &(Lvl, &super::Binder)| b.info == BinderInfo::Bound || (b.info == BinderInfo::Opaque && *l >= self.local_from);
+        let around: Rc<[Lvl]> = ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect();
+        if around.is_empty() {
+            self.constants.insert(own, ty.clone());
+            return (ctx.declare_opaque(x, own, ty, around), Some(own));
+        }
         // the constant's own type is of them all; the slots' types, and its,
         // moved under that many more
         let k = around.len();
@@ -143,9 +164,9 @@ impl Checker {
             })
         });
         let whole = self.eval(&ctx.env, &whole);
-        self.constants.insert(u, whole);
-        self.around.insert(u, (k, ty.clone()));
-        ctx.declare_opaque(x, ty, around)
+        self.constants.insert(own, whole);
+        self.around.insert(own, (k, ty.clone()));
+        (ctx.declare_opaque(x, own, ty, around), Some(own))
     }
 
     /// A term as it runs: with no reference to a recursive definition naming
@@ -733,7 +754,9 @@ impl Checker {
     /// computation has effects.
     pub(super) fn pure(&mut self, ctx: &Ctx, node: NodeId, usage: &Usage) -> bool {
         let Some(effects) = self.effects_of(usage) else { return true };
-        let effects = self.quote(ctx.lvl, effects);
+        // (they may be told by what is bound inside the type: `(n : Nat) ->
+        // Eq (f n) n`, with nothing known of `f`)
+        let effects = self.quote(ctx.lvl.max(1 << 30), effects);
         self.error(node, TypeErrorKind::ImpureType(effects));
         false
     }
@@ -1090,7 +1113,7 @@ impl Checker {
     /// arrows' grades are being worked out does not depend on the
     /// parameters before them for that.
     pub(super) fn inferred_grade(&mut self, ctx: &Ctx, node: NodeId, name: &str) -> (Rc<Core>, Rc<Value>) {
-        let m = self.new_meta(node, MetaOrigin::Inferred(format!("the grade of {name}")), None);
+        let m = self.new_meta(node, MetaOrigin::Inferred(format!("the grade of {name}")), None, Rc::new([]));
         self.inferred.insert(m, super::Inferred { args: 0, waiting: Vec::new() });
         let c = Rc::new(Core::Meta(m));
         let v = self.eval(&ctx.env, &c);
@@ -1111,7 +1134,7 @@ impl Checker {
             let p = a.counts.remove(&k).unwrap_or_default();
             let q = theirs.remove(&k).unwrap_or_default();
             let joined = if self.waits_on(&p).is_some() || self.waits_on(&q).is_some() {
-                let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None);
+                let j = self.new_meta(node, MetaOrigin::Inferred("the larger of two uses".into()), None, Rc::new([]));
                 self.joins.push((j, p, q));
                 Poly::atom(Rc::new(Value::Flex(j, Default::default())))
             } else {
@@ -1564,12 +1587,16 @@ impl Checker {
                     .collect();
                 // 2. declare all of them as opaque constants, so unification
                 //    cannot unfold a recursive definition forever.
-                let ctx_rec =
-                    bs.iter().zip(&sigs).fold(ctx.clone(), |c, (b, ty)| self.declare_recursive(&c, &b.name, ty.value.clone()));
+                let (mut ctx_rec, mut own) = (ctx.clone(), Vec::new());
+                for (b, ty) in bs.iter().zip(&sigs) {
+                    let (next, unique) = self.declare_recursive(&ctx_rec, &b.name, ty.value.clone());
+                    ctx_rec = next;
+                    own.push(unique);
+                }
                 // 3. check each right-hand side against its own signature.
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();
-                for (b, ty) in bs.iter().zip(&sigs) {
+                for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
                         None => self.check(&ctx_rec, &b.rhs, ty.value.clone()),
@@ -1584,18 +1611,19 @@ impl Checker {
                             self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                         }
                     }
-                    if let Some(unique) = b.name.unique {
+                    if let Some(unique) = *unique {
                         let name = b.name.text.clone();
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
-                        self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local });
+                        self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local, from: self.local_from, ty: None });
                     }
                     rhs = rhs + usage;
                 }
                 // what their overloaded names mean, once all of them are
                 // checked
-                let named = |b: &hir::Bind, ty: &Signature| b.name.unique.map(|u| (u, b.name.text.clone(), b.id, ty.value.clone()));
-                let named: Vec<super::closing::Member> = bs.iter().zip(&sigs).filter_map(|(b, ty)| named(b, ty)).collect();
+                let named = |b: &hir::Bind, ty: &Signature, u: Option<usize>| Some((u?, b.name.text.clone(), b.id, ty.value.clone()));
+                let named: Vec<super::closing::Member> =
+                    bs.iter().zip(&sigs).zip(&own).filter_map(|((b, ty), u)| named(b, ty, *u)).collect();
                 // (whether it ends, as far as what is inside it is concerned)
                 let mut sound = true;
                 if self.lets == 0 {
@@ -1621,7 +1649,7 @@ impl Checker {
                 //    `Std.Json`'s parsers, combinators unfolded into
                 //    combinators, took most of the time Std took to check.)
                 //    An instance is vouched for too, and is checked as ever.
-                let vouched = bs.iter().all(|b| b.name.unique.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
+                let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)
                 let silent = members.iter().all(|(u, core)| {
@@ -1653,6 +1681,7 @@ impl Checker {
                     let quoted = self.quote(ctx_rec.lvl, ty.value.clone());
                     self.record(b.id, quoted);
                 }
+                // (its uses are counted by its name)
                 let uniques = bs.iter().map(|b| b.name.unique).collect();
                 (ctx_rec, Pending::Rec { uniques, rhs }, None)
             }
@@ -2281,9 +2310,10 @@ impl Checker {
             // they depend on exactly what it could: metas made in *this*
             // context could mention the box itself, and then the old one —
             // made outside its binder — could not be solved with them.
-            Value::Flex(_, sp) => {
+            Value::Flex(m, sp) => {
+                let spine = self.spine_of(*m);
                 let mut part = |desc: &str| {
-                    let m = self.new_meta(boxed.id, MetaOrigin::Inferred(desc.into()), None);
+                    let m = self.new_meta(boxed.id, MetaOrigin::Inferred(desc.into()), None, spine.clone());
                     Rc::new(Value::Flex(m, sp.clone()))
                 };
                 let (grade, a) = (part("the grade of this box"), part("the type inside this box"));

@@ -265,6 +265,9 @@ pub struct MetaInfo {
     /// what the metavariable's solution must be a member of, where that is
     /// known
     pub ty: Option<MetaTy>,
+    /// the levels of the bound variables it was applied to where it was
+    /// made (see [`Checker::solution`])
+    pub spine: Rc<[Lvl]>,
 }
 
 /// The type of a metavariable, in the context it was made in.  A meta is
@@ -1055,9 +1058,10 @@ enum Entry {
     /// [`Binder::key`].
     Local(Lvl),
     /// A recursive definition: a constant, with no slot; and the slots
-    /// around one defined inside another, which a reference to it names
-    /// (see [`Checker::declare_recursive`]).
-    Opaque(VTy, Rc<[Lvl]>),
+    /// around one defined inside another, which a reference to it names. The
+    /// constant's own unique is the name's, but for a copy of one (see
+    /// [`Checker::declare_recursive`]).
+    Opaque(usize, VTy, Rc<[Lvl]>),
 }
 
 /// The typing context.
@@ -1129,13 +1133,19 @@ impl Ctx {
 
     fn extend(&self, unique: Option<usize>, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) -> Ctx {
         let mut next = self.clone();
-        next.lvl = self.lvl + 1;
-        next.env = self.env.push(value);
-        next.binders.push(Binder { info, name: hint.to_string(), ty, key: unique, grade: None, auto: false });
+        next.grow(hint, ty, info, value);
         if let Some(u) = unique {
+            next.binders[self.lvl].key = unique;
             next.names.insert(u, Entry::Local(self.lvl));
         }
         next
+    }
+
+    /// The same, with no name, and this context itself.
+    fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
+        self.lvl += 1;
+        self.env = self.env.push(value);
+        self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
@@ -1180,12 +1190,12 @@ impl Ctx {
         self.extend(x.unique, &x.text, ty, BinderInfo::Opaque, vvar(self.lvl, &x.text))
     }
 
-    /// Declare a recursive definition: nameable, but with no slot and no
-    /// value.
-    fn declare_opaque(&self, x: &hir::Ident, ty: VTy, around: Rc<[Lvl]>) -> Ctx {
+    /// Declare a recursive definition, the constant `unique`: nameable, but
+    /// with no slot and no value.
+    fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy, around: Rc<[Lvl]>) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(ty, around));
+            next.names.insert(u, Entry::Opaque(unique, ty, around));
         }
         next
     }
@@ -1206,9 +1216,9 @@ impl Ctx {
                 let b = &self.binders[*lvl];
                 (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
             }
-            Entry::Opaque(ty, around) => {
+            Entry::Opaque(constant, ty, around) => {
                 let named = |l: &Lvl| Rc::new(Core::Var(self.lvl - l - 1, self.binders[*l].name.clone()));
-                let constant = Rc::new(Core::Opaque(unique, x.text.clone()));
+                let constant = Rc::new(Core::Opaque(*constant, x.text.clone()));
                 (around.iter().map(named).fold(constant, |f, a| Rc::new(Core::App(f, a))), ty.clone(), unique)
             }
         })
@@ -1265,6 +1275,9 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: Vec<RecDef>,
+    /// the next of the module's uniques, for what checking makes more of (see
+    /// [`Checker::declare_recursive`])
+    next_unique: usize,
     /// every declared constructor, by the unique of its name
     ctors: HashMap<usize, CtorInfo>,
     /// every declared data type, by the unique of its name: its
@@ -1473,6 +1486,14 @@ pub struct RecDef {
     /// inside the top-level one with two parameters before it is at the
     /// level of the top-level definition two after.
     pub local: bool,
+    /// Where the variables of the top-level definition it is inside of
+    /// start: what is before them are top-level definitions.
+    pub from: Lvl,
+    /// The type of one that is local, where its package was compiled: it may
+    /// mention the variables it is defined under, as `core` does, so it is
+    /// none of the package's constants, and whoever links the package is
+    /// told of it here.
+    pub ty: Option<Rc<Core>>,
 }
 
 /// A term's type, and the type it was to have, that could not be unified
@@ -1597,6 +1618,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new(),
+        next_unique: m.uniques.1,
         ctors: HashMap::new(),
         datas: HashMap::new(),
         positive_params: HashMap::new(),
@@ -1896,11 +1918,11 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .iter()
         .enumerate()
         .map(|(i, e)| match e {
-            // metas are closed, so their solutions make sense in any context;
-            // but for an overloaded name's placeholders, which were written
+            // metas are closed, so their solutions make sense in any context
+            // (see [`Checker::solution`]); but for an overloaded name's placeholders, which were written
             // over (see [`overloads`])
             MetaEntry::Solved(_, _) if tc.placeholders.contains(&i) => None,
-            MetaEntry::Solved(v, _) => Some(tc.quote(0, v.clone())),
+            MetaEntry::Solved(v, info) => Some(tc.solution(v, info)),
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
@@ -1974,8 +1996,8 @@ impl Checker {
     fn solved_in(&self, ty: &Rc<Core>) -> Rc<Core> {
         ty.rewrite(0, &|c, _| match c {
             Core::Meta(m) => match &self.metas[*m] {
-                MetaEntry::Solved(v, _) => {
-                    let answer = self.quote(0, v.clone());
+                MetaEntry::Solved(v, info) => {
+                    let answer = self.solution(v, info);
                     let open = std::cell::Cell::new(false);
                     answer.rewrite(0, &|c, d| {
                         if matches!(c, Core::Var(i, _) if *i >= d) {
@@ -2097,9 +2119,46 @@ impl Checker {
         self.next_key
     }
 
-    fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>) -> MetaVar {
-        self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty }));
+    fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>, spine: Rc<[Lvl]>) -> MetaVar {
+        self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
         self.metas.len() - 1
+    }
+
+    /// The variables a metavariable was applied to where it was made.
+    fn spine_of(&self, m: MetaVar) -> Rc<[Lvl]> {
+        let (MetaEntry::Unsolved(info) | MetaEntry::Solved(_, info)) = &self.metas[m];
+        info.spine.clone()
+    }
+
+    /// A metavariable's solution as a closed term: a function of the
+    /// variables it was applied to where it was made.
+    ///
+    /// It may hold a placeholder that had no answer yet when it was solved:
+    /// `K a ?d`, an associated type, of an instance still to be searched
+    /// for. A placeholder's answer is said in the context it was made in
+    /// (`d`, the parameter), so the solution is applied to those variables
+    /// again, read there, and made a function of them once more.
+    fn solution(&self, v: &Rc<Value>, info: &MetaInfo) -> Rc<Core> {
+        // (deeper than any context: a variable below it is one of a context)
+        const DEEP: Lvl = 1 << 30;
+        let (mut names, mut body) = (Vec::new(), v.clone());
+        for k in info.spine.iter() {
+            let Value::Lam(x, b) = &*self.force(body.clone()) else { break };
+            body = self.apply(b, Rc::new(Value::Rigid(*k, x.clone(), Vec::new())));
+            names.push(x.clone());
+        }
+        let params = &info.spine[..names.len()];
+        let read = self.quote(DEEP, body).rewrite(0, &|c, d| match c {
+            Core::Var(i, x) if *i >= d => {
+                let level = DEEP - 1 - (i - d);
+                Some(match params.iter().rposition(|k| *k == level) {
+                    Some(p) => Rc::new(Core::Var(d + params.len() - 1 - p, x.clone())),
+                    None => Rc::new(Core::Error),
+                })
+            }
+            _ => None,
+        });
+        names.into_iter().rev().fold(read, |acc, x| Rc::new(Core::Lam(x, acc)))
     }
 
     /// Report every goal, `?name`, with its type and context: a warning, so

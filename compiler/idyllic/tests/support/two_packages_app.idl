@@ -1,0 +1,26 @@
+use Util (Of, pick, rep, join, times, last)
+
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "yes"
+
+seven : (b : [] Bool) -> Int
+seven b =
+  let go : Int -> Int
+      go i = if i <= 0 then 7 else go (i - 1)
+  in go 3
+
+twice : (b : [] Bool) -> Of b
+twice b = go 2 (pick b)
+  where go : Int -> Of b -> Of b
+        go i y = if i <= 0 then y else go (i - 1) (bump b y)
+
+first : Int -> Int ! Div
+first n = g n
+  where
+    g : Int -> Int ! Div
+    g m = if m <= 0 then 2 else g (m - 1)
+
+main : () -> () ! { Console, Div }
+main () =
+  putStrLn "<${join (rep 3)}> ${times True (bump True) 1 (pick True)} ${seven True + 3} ${twice False} ${last 3} ${first 3}"

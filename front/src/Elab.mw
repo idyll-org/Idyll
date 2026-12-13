@@ -163,7 +163,47 @@ fun spineOfCore (c : Core) (args : [Core]) : (Core, [Core]) =
 @pub fun freshMetaWith (tc : Checker s) (ctx : Ctx) (origin : Origin) (ty : Maybe Value) : Core ! { St s | e } =
   let mt = M.map (\t -> MetaTy.MetaTy (X.types ctx) (X.boundLevels ctx) t) ty in
   let m = T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) origin mt) in
+  let w = setRef tc.front.spines (Hm.insert m (X.boundLevels ctx) (getRef tc.front.spines)) in
   V.foldl (\acc v -> Core.App acc v) (Core.Meta m) (X.boundVarCores ctx)
+
+-- Deeper than any context: a variable below it is one of a context.
+def deep : Int = 1073741824
+
+-- The metavariable `m`'s solution `v` as a closed term: a function of the
+-- variables it was applied to where it was made.
+--
+-- It may hold a placeholder that had no answer yet when it was solved: `K a
+-- ?d`, an associated type, of an instance still to be searched for. A
+-- placeholder's answer is said in the context it was made in (`d`, the
+-- parameter), so the solution is applied to those variables again, read
+-- there, and made a function of them once more.
+@pub fun solutionOf (tc : Checker s) (m : Int) (v : Value) : Core ! { St s | e } =
+  let spine = Hm.getOr [] m (getRef tc.front.spines) in
+  let (names, body) =
+    V.foldl
+      (\acc k ->
+        match acc with
+        | (xs, at) ->
+            (match force tc at with
+             | Value.Lam x cl -> (V.pushBack xs (x, k), apply tc cl (Va.vvar k x))
+             | _ -> acc))
+      ([], v)
+      spine
+  in
+  let n = V.len names in
+  let placeOf = \level -> V.foldl (\acc i -> if M.map snd (V.get names i) == Just level then Just i else acc) None (V.range 0 n) in
+  let read =
+    C.transform (quote tc deep body) 0 (\c d ->
+      match c with
+      | Core.Var i x ->
+          if i < d then None
+          else
+            (match placeOf (deep - 1 - (i - d)) with
+             | Just p -> Just (Core.Var (d + n - 1 - p) x)
+             | None -> Just Core.Error)
+      | _ -> None)
+  in
+  V.foldr (\x acc -> Core.Lam (fst x) acc) read names
 
 @pub fun freshMeta (tc : Checker s) (ctx : Ctx) (desc : String) : Core ! { St s | e } = freshMetaWith tc ctx (Origin.Inferred desc) None
 
@@ -178,10 +218,19 @@ fun freshValue (tc : Checker s) (ctx : Ctx) (desc : String) : Value ! { St s | e
   in
   X.declareConstant ctx x ty
 
--- The same of a recursive definition. One inside another is known by where it
--- is written, so a reference to it names the variables around it too, `go n xs`
--- for a `go` in what takes `n`, as if it were a parameter of `go`'s
--- (`variable`).
+-- Declare `x`, of a recursive group, about to be checked: the context with it
+-- in scope, and the unique of the constant it is there.
+--
+-- That is its own, unless the `let` it is of was checked before, as a
+-- catch-all equation's is once for each constructor it is left with (`f A =
+-- 3; f b = go 2 where ..`). Each time is under other variables, so each is
+-- another definition, with a unique of its own: everything kept of a
+-- definition is kept by that, what it is, how it unfolds, whether it ends.
+-- (What is said of the name is said of all of them.)
+--
+-- One inside another is known by where it is written, so a reference to it
+-- names the variables around it too, `go n xs` for a `go` in what takes `n`, as
+-- if it were a parameter of `go`'s (`variable`).
 --
 -- Why: what it is goes by them. `k t n = go n where go Z = Sigma t Refl; ..` is
 -- a pair with `t` first, and a `go` that did not say whose would be one for
@@ -189,14 +238,23 @@ fun freshValue (tc : Checker s) (ctx : Ctx) (desc : String) : Value ! { St s | e
 --
 -- It is the types that need them. What runs finds them around it, and is given
 -- the term without (`withoutAround`).
-fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : Ctx ! { St s | e } =
+fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : (Ctx, Int) ! { St s | e } =
+  let u = H.uniqueOf x in
+  let again = getRef tc.lets > 0 and Hm.member u (getRef tc.constants) in
+  let own = if again then getRef tc.front.nextUnique else u in
+  let w1 = if again then setRef tc.front.nextUnique (own + 1) else () in
+  let w2 = if again and V.elem u (getRef tc.terminating) then setRef tc.terminating (V.pushBack (getRef tc.terminating) own) else () in
+  let c0 = X.declareConstant ctx x ty in
+  let inScope = if again then { c0 | names = Hm.insert (copyKey u) (Entry.Local own) c0.names } else c0 in
   let from = getRef tc.localFrom in
   let around =
     if getRef tc.lets == 0 then []
     else V.filter (\l -> match X.infoAt ctx l with | Just Info.Bound -> True | Just Info.Effectful -> l >= from | _ -> False) (V.range 0 ctx.lvl)
   in
-  match keyOf x with
-  | Just u if not (V.isEmpty around) ->
+  if V.isEmpty around then
+    let w = setRef tc.constants (Hm.insert own ty (getRef tc.constants)) in
+    (inScope, own)
+  else
       -- the constant's own type is of them all; the slots' types, and its,
       -- moved under that many more
       let moved =
@@ -218,10 +276,30 @@ fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : Ctx
           (V.reverse (V.zip (V.range 0 (V.len around)) around))
       in
       let whole2 = eval tc ctx.env whole in
-      let w = setRef tc.constants (Hm.insert u whole2 (getRef tc.constants)) in
-      let w2 = setRef tc.front.around (Hm.insert u (Around { slots = around, here = ty, whole = whole2 }) (getRef tc.front.around)) in
-      X.declareConstant ctx x ty
-  | _ -> declareConstant tc ctx x ty
+      let w = setRef tc.constants (Hm.insert own whole2 (getRef tc.constants)) in
+      let w2 = setRef tc.front.around (Hm.insert own (Around { slots = around, here = ty, whole = whole2 }) (getRef tc.front.around)) in
+      (inScope, own)
+
+-- Where a context keeps which copy the constant named by `u` is there: beside
+-- the names, under no name's unique. (`Strata.Ctx` takes a constant to have its
+-- name's own, and what a copy is has to be the context's to say: what is put
+-- off until later is checked in the one it was in.)
+fun copyKey (u : Int) : Int = 0 - 281474976710656 - u
+
+-- `X.lookup`, with the constant that the name is in `ctx`.
+fun lookupIn (ctx : Ctx) (x : Ident) : Maybe (Core, Value, Int) ! e =
+  match X.lookup ctx x with
+  | Just (Core.Opaque u name, ty, key) ->
+      (match Hm.lookup (copyKey u) ctx.names with
+       | Just (Entry.Local copy) -> Just (Core.Opaque copy name, ty, key)
+       | _ -> Just (Core.Opaque u name, ty, key))
+  | found -> found
+
+-- The type of a definition, where it is.
+@pub(pkg) fun typeHere (tc : Checker s) (u : Int) : Maybe Value ! { St s | e } =
+  match Hm.lookup u (getRef tc.front.around) with
+  | Just (a : Around) -> Just a.here
+  | None -> Hm.lookup u (getRef tc.constants)
 
 -- A term as it runs: with no reference to a recursive definition naming what is
 -- around it.
@@ -617,7 +695,7 @@ fun applications (c : Core) (lvl : Int) (d : Int) (acc : [(Int, [Maybe Int])]) :
 -- `core` with what each metavariable in it was solved with in its place.
 @pub(pkg) fun zonk (tc : Checker s) (core : Core) : Core ! { St s | e } =
   let ms = opened core [] in
-  let sols = V.foldl (\acc m -> match T.meta tc m with | Just (Meta.Solved v _) -> Hm.insert m (zonk tc (quote tc 0 v)) acc | _ -> acc) Hm.empty ms in
+  let sols = V.foldl (\acc m -> match T.meta tc m with | Just (Meta.Solved v _) -> Hm.insert m (zonk tc (solutionOf tc m v)) acc | _ -> acc) Hm.empty ms in
   C.transform core 0 (\c d -> match c with | Core.Meta m -> Hm.lookup m sols | _ -> None)
 
 -- The metavariables `c` has in it.
@@ -692,6 +770,9 @@ fun pruneTo (tc : Checker s) (m : Int) (keep : [Bool]) : () ! { St s | e } =
       let kept = \spine -> V.concatMap (\p -> match p with | (l, k) -> if k then [l] else []) (V.zip spine keep) in
       let ty = M.map (\t -> match t with | MetaTy.MetaTy types spine of -> MetaTy.MetaTy types (kept spine) of) mty in
       let fresh = T.newMeta tc (MetaInfo.MetaInfo at origin ty) in
+      -- (what it was applied to where it was made: `solutionOf`)
+      let spines = getRef tc.front.spines in
+      let noted = match Hm.lookup m spines with | Just spine -> setRef tc.front.spines (Hm.insert fresh (kept spine) spines) | None -> () in
       let count = V.len (V.filter (\k -> k) keep) in
       let w = setRef tc.opened (V.map (\o -> match o with | (o2, c) -> if o2 == m then (fresh, count) else (o2, c)) (getRef tc.opened)) in
       let len = V.len keep in
@@ -1312,7 +1393,7 @@ fun linearLets (tc : Checker s) (ctx : Ctx) (from : Int) (usage : Usage) (pendin
         (\acc g ->
           match g with
           | (Just x, Pending.NonRec _ _) ->
-              (match X.lookup ctx x with
+              (match lookupIn ctx x with
                | Just (_, ty, _) -> if isLinear tc ty then T.errorAt tc (Hm.getOr Lang.noMeta (H.uniqueOf x) places) "LinearTopLevel" [quote tc ctx.lvl ty] [H.textOf x] else acc
                | None -> acc)
           | _ -> acc)
@@ -1771,13 +1852,18 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
           bs
       in
       -- each a constant, so that unification cannot unfold one forever
-      let ctxRec = V.foldl (\c bt -> match bt with | (b, (ty, _)) -> declareRecursive tc c (nameOf b) ty) ctx (V.zip bs sigs) in
-      let checked = V.map (\bt -> match bt with | (b, (ty, bound)) -> checkMember tc ctxRec b ty bound) (V.zip bs sigs) in
+      let (ctxRec, own) =
+        V.foldl
+          (\acc bt -> match (acc, bt) with | ((c, us), (b, (ty, _))) -> (match declareRecursive tc c (nameOf b) ty with | (c2, u) -> (c2, V.pushBack us u)))
+          (ctx, [])
+          (V.zip bs sigs)
+      in
+      let checked = V.map (\bt -> match bt with | ((b, (ty, bound)), u) -> checkMember tc ctxRec b u ty bound) (V.zip (V.zip bs sigs) own) in
       let rhs = V.foldl (\acc cu -> U.add acc (snd cu)) (U.none ()) checked in
-      let members0 = V.map (\bc -> match bc with | (b, (core, _)) -> (H.uniqueOf (nameOf b), core)) (V.zip bs checked) in
+      let members0 = V.map (\uc -> match uc with | (u, (core, _)) -> (u, core)) (V.zip own checked) in
       -- what they put off, once all of them are checked; and an instance
       -- with no parameters, what of it a method call can be made into
-      let named = V.map (\bt -> match bt with | (b, (ty, _)) -> (H.uniqueOf (nameOf b), H.textOf (nameOf b), placeOf b, ty)) (V.zip bs sigs) in
+      let named = V.map (\bt -> match bt with | ((b, (ty, _)), u) -> (u, H.textOf (nameOf b), placeOf b, ty)) (V.zip (V.zip bs sigs) own) in
       -- (and whether it ends, as far as what is inside it is concerned)
       let (members, sound) =
         if top then
@@ -1796,13 +1882,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
       -- stays opaque (checking normalises each body, which for Std.Json's
       -- parsers took most of the time Std took). An instance is vouched for
       -- too, and is checked as ever.
-      let vouched =
-        V.all
-          (\(b : BindOf) ->
-            let u = H.uniqueOf (nameOf b) in
-            V.elem u (getRef tc.terminating) and not (V.elem u (getRef tc.hints)))
-          bs
-      in
+      let vouched = V.all (\u -> V.elem u (getRef tc.terminating) and not (V.elem u (getRef tc.hints))) own in
       -- (and there is nothing to say of a group that says it may not end, all
       -- of it)
       let silent = vouched or V.all (\wc -> match wc with | ((_, _, _, ty), (_, core)) -> declaresDiv tc ctxRec.lvl ty (arity core)) (V.zip named members) in
@@ -1834,6 +1914,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
         if top then V.foldl (\acc bt -> match bt with | (b, (ty, _)) -> declare tc (nameOf b) (H.textOf (nameOf b)) (quote tc ctxRec.lvl ty)) () (V.zip bs sigs)
         else ()
       in
+      -- (its uses are counted by its name)
       (ctxRec, Pending.Rec (V.map (\(b : BindOf) -> keyOf b.name) bs) rhs, None)
   | _ -> (ctx, Pending.Rec [] (U.none ()), None)
 
@@ -1871,9 +1952,9 @@ fun placeOf (b : BindOf) : Lang.Meta = b.at
            n > 0 and (match rowParts tc r with | Row.Row ls _ -> V.any (\kv -> match snd kv with | Value.LitTy Builtin.Div -> True | _ -> False) ls)
        | None -> False)
 
--- One member of a recursive group, against its signature: its Core and
--- usage.
-fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) (bound : Int) : (Core, Usage) ! { St s | e } =
+-- One member of a recursive group, the constant `unique`, against its
+-- signature: its Core and usage.
+fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (unique : Int) (ty : Value) (bound : Int) : (Core, Usage) ! { St s | e } =
   let (core, usage) =
     match b.ty with
     | Just sig -> checkAgainstSig tc ctxRec b.rhs sig ty bound
@@ -1886,9 +1967,10 @@ fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) (bound
     | Just effects if getRef tc.lets == 0 -> T.errorAt tc (metaHirExpr (hirOf tc) b.rhs) "EffectNotAllowed" [quote tc ctxRec.lvl effects, Core.Row [] []] []
     | _ -> ()
   in
-  let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (H.uniqueOf b.name, ctxRec.lvl, core)) in
-  let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) (H.uniqueOf b.name)) else () in
-  let w4 = setRef tc.recNames (Hm.insert (H.uniqueOf b.name) (H.textOf b.name) (getRef tc.recNames)) in
+  let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (unique, ctxRec.lvl, core)) in
+  let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) unique) else () in
+  let w5 = setRef tc.front.recsFrom (Hm.insert unique (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
+  let w4 = setRef tc.recNames (Hm.insert unique (H.textOf b.name) (getRef tc.recNames)) in
   (core, usage)
 
 -- The groups of a `let`: what is defined there is local.
@@ -2073,6 +2155,9 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   typing : StRef s Int,
   recording : StRef s Bool,
   types : StRef s [(Lang.Meta, Core)],
+  -- the variables each metavariable was applied to where it was made, by
+  -- their levels (`solutionOf`)
+  spines : StRef s (HashMap Int [Int]),
   -- what signatures were generalised over, each by the unique its binder's
   -- uses are charged to, with what an error that shows it is to say; and the
   -- questions put off where such a one is in scope, each by its place, with
@@ -2104,7 +2189,13 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   unfoldingsByName : StRef s (HashMap Int (Env, Int, Core)),
   main : StRef s Int,
   undecided : StRef s [Undecided],
-  goals : StRef s [(GoalAt Lang.Meta, Core, [(String, Core)])]
+  goals : StRef s [(GoalAt Lang.Meta, Core, [(String, Core)])],
+  -- where the variables of the top-level definition each recursive one is
+  -- inside of start: what is before them are top-level definitions
+  recsFrom : StRef s (HashMap Int Int),
+  -- the next of the module's uniques, for what checking makes more of
+  -- (`declareRecursive`)
+  nextUnique : StRef s Int
 }
 
 -- A member of a recursive group inside another definition: what is said of it
@@ -2144,6 +2235,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       typing = newRef (0 - 1),
       recording = newRef False,
       types = newRef [],
+      spines = newRef Hm.empty,
       generalised = newRef Hm.empty,
       askedGeneralised = newRef [],
       closed = newRef 0,
@@ -2156,14 +2248,16 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       unfoldingsByName = newRef Hm.empty,
       main = newRef (0 - 1),
       undecided = newRef [],
-      goals = newRef []
+      goals = newRef [],
+      recsFrom = newRef Hm.empty,
+      nextUnique = newRef 0
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals) })
+  T.save tc (\(fr : Front s) -> Front { around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -2171,8 +2265,11 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
     let w2 = setRef fr.elab (getRef old.elab) in
     -- (the types an attempt given up on kept are given up with it)
     let w3 = setRef fr.types (getRef old.types) in
-    let w4 = setRef fr.nested (getRef old.nested) in
-    let w5 = setRef fr.undecided (getRef old.undecided) in
+    let w4 = setRef fr.spines (getRef old.spines) in
+    let w5 = setRef fr.nested (getRef old.nested) in
+    let w6 = setRef fr.undecided (getRef old.undecided) in
+    let w7 = setRef fr.recsFrom (getRef old.recsFrom) in
+    let w8 = setRef fr.nextUnique (getRef old.nextUnique) in
     setRef fr.deferred (getRef old.deferred))
 
 -- A node's type, kept if the node holds the place asked about and lies
@@ -2586,7 +2683,7 @@ fun variable (tc : Checker s) (ctx : Ctx) (node : Int) (x0 : Ident) : (Core, Val
     let w = T.error tc "AmbiguousName" in
     failed ()
   else
-    match X.lookup ctx x with
+    match lookupIn ctx x with
     | Just (core, ty0, key) ->
         -- a top-level definition whose computing has effects: its value is
         -- there only if that went well, so what uses it has them too
@@ -2920,8 +3017,14 @@ fun unbox (tc : Checker s) (ctx : Ctx) (x : Ident) (boxed : HirExpr) : Maybe (Ct
         | Value.BoxTy g a -> Just (g, a)
         -- not known to be a box yet: made one, of metavariables with the
         -- old one's spine
-        | Value.Flex _ sp ->
-            let part = \desc -> Value.Flex (T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) (Origin.Inferred desc) None)) sp in
+        | Value.Flex old sp ->
+            let part =
+              \desc ->
+                let m = T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) (Origin.Inferred desc) None) in
+                let spines = getRef tc.front.spines in
+                let w = setRef tc.front.spines (Hm.insert m (Hm.getOr [] old spines) spines) in
+                Value.Flex m sp
+            in
             let g = part "the grade of this box" in
             let a = part "the type inside this box" in
             if unify tc ctx.lvl bTy (Value.BoxTy g a) then Just (g, a) else None
