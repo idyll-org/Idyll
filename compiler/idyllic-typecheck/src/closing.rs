@@ -268,7 +268,8 @@ impl Checker {
         for round in rounds {
             let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();
             let across = members.iter().any(|u| home(*u) != home(members[0]));
-            if !across || members.iter().any(|u| failed.contains(u)) {
+            // (one that calls nothing round has nothing to be judged by)
+            if (round.len() == 1 && !calls[round[0]].contains(&round[0])) || members.iter().any(|u| failed.contains(u)) {
                 continue;
             }
             let silent = members.iter().all(|u| {
@@ -278,12 +279,12 @@ impl Checker {
                 Counted::No
             } else {
                 let group: Vec<(usize, Rc<Core>)> = round.iter().map(|&i| lifted[i].clone()).collect();
-                let ended = self.all_end(ctx, &group);
+                let ended = self.all_end(ctx, &group, &lifted);
                 if ended.ends {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
-                if matches!(ended.counted, Counted::Down | Counted::Up) { Counted::Apart } else { ended.counted }
+                if across && matches!(ended.counted, Counted::Down | Counted::Up) { Counted::Apart } else { ended.counted }
             };
             opaque.extend(&members);
             for u in members.iter().filter(|u| !silent && (!vouched.contains(u) || members.iter().all(|u| vouched.contains(u)))) {

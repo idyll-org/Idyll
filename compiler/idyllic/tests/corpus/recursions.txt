@@ -3387,6 +3387,97 @@ f b n = (if b then (\x -> f b x) else (\x -> f False x)) n
 
 %%%
 -- ends
+-- a function given to a local recursion
+
+data Nat = Z | S Nat
+use Nat.*
+data T = T Int (List T)
+
+f : T -> Int
+f (T.T n ks) = go (\k -> f k) ks
+  where
+    go : (h : T -> Int) -> List T -> Int
+    go h Nil = n
+    go h (x :: xs) = h x + go h xs
+
+%%%
+-- ends
+-- itself given to one
+
+data Nat = Z | S Nat
+use Nat.*
+data T = T Int (List T)
+
+f : T -> Int
+f (T.T n ks) = go f ks
+  where
+    go : (h : T -> Int) -> List T -> Int
+    go h Nil = n
+    go h (x :: xs) = h x + go h xs
+
+%%%
+-- says: f may not terminate
+-- and one that does not end
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+f : Nat -> Void
+f n = h f n
+  where
+    h : (Nat -> Void) -> Nat -> Void
+    h g Z = g (S Z)
+    h g (S m) = h g m
+
+%%%
+-- says: f may not terminate
+-- a function around a local recursion that does not end
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+f : Nat -> Void
+f n =
+  let g = \m -> f m
+      h : Nat -> Void
+      h Z = g n
+      h (S m) = h m
+   in h n
+
+%%%
+-- ends
+-- and one that does
+
+data Nat = Z | S Nat
+use Nat.*
+data T = T Int (List T)
+
+f : T -> Int
+f (T.T n ks) =
+  let g = \k -> f k
+      go : List T -> Int
+      go Nil = n
+      go (x :: xs) = g x + go xs
+   in go ks
+
+%%%
+-- says: f may not terminate; gs may not terminate
+-- given to one that calls it too
+
+data Nat = Z | S Nat
+use Nat.*
+data T = T Int (List T)
+
+f : T -> Int
+f (T.T n ks) = gs f ks
+gs : (h : T -> Int) -> List T -> Int
+gs h Nil = f (T.T 0 Nil)
+gs h (x :: xs) = h x + gs h xs
+
+%%%
+-- ends
 -- with combinators: a grammar of expressions, by fuel
 
 data Nat = Z | S Nat

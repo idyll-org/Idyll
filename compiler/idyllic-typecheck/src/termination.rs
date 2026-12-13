@@ -281,13 +281,13 @@ impl Checker {
 
     /// The same of definitions taken out from where they are, `lifted`: each
     /// a function of everything around it, and given that in every call.
-    pub(super) fn all_end(&self, ctx: &Ctx, lifted: &[(usize, Rc<Core>)]) -> Ends {
-        Graph::of_lifted(self, ctx, lifted).judge()
+    pub(super) fn all_end(&self, ctx: &Ctx, group: &[(usize, Rc<Core>)], lifted: &[(usize, Rc<Core>)]) -> Ends {
+        Graph::of_lifted(self, ctx, group, lifted).judge()
     }
 
     /// Which of those each of them calls, or has something else call.
     pub(super) fn who_calls(&self, ctx: &Ctx, lifted: &[(usize, Rc<Core>)]) -> Vec<Vec<usize>> {
-        Graph::of_lifted(self, ctx, lifted).who_calls()
+        Graph::of_lifted(self, ctx, lifted, lifted).who_calls()
     }
 
     /// What an instance is: under how many lambdas, for its parameters, it is

@@ -134,8 +134,9 @@ pub(super) struct Graph<'a> {
     pub(super) chk: &'a Checker,
     pub(super) ctx: &'a Ctx,
     members: &'a [(usize, Rc<Core>)],
-    /// whether a call of one is given all that is around it, as it is here
-    lifted: bool,
+    /// if they are taken out from where they are, every one that is: a call of
+    /// one is given all that is around it
+    lifted: Option<&'a [(usize, Rc<Core>)]>,
     watched: HashSet<usize>,
     nodes: Vec<Node>,
     calls: HashSet<Call>,
@@ -189,7 +190,7 @@ impl<'a> Graph<'a> {
             chk,
             ctx,
             members,
-            lifted: false,
+            lifted: None,
             watched: members.iter().map(|(u, _)| *u).collect(),
             nodes: Vec::new(),
             calls: HashSet::new(),
@@ -209,10 +210,10 @@ impl<'a> Graph<'a> {
         }
     }
 
-    /// The same of definitions taken out from where they are: see
-    /// [`Checker::all_end`].
-    pub(super) fn of_lifted(chk: &'a Checker, ctx: &'a Ctx, members: &'a [(usize, Rc<Core>)]) -> Graph<'a> {
-        Graph { lifted: true, ..Graph::new(chk, ctx, members) }
+    /// The same of definitions taken out from where they are, with all that
+    /// are: see [`Checker::all_end`].
+    pub(super) fn of_lifted(chk: &'a Checker, ctx: &'a Ctx, members: &'a [(usize, Rc<Core>)], all: &'a [(usize, Rc<Core>)]) -> Graph<'a> {
+        Graph { lifted: Some(all), ..Graph::new(chk, ctx, members) }
     }
 
     /// Every call there is: from the group's own, each definition, or of an
@@ -325,7 +326,7 @@ impl<'a> Graph<'a> {
         if let Some(known) = self.defined.borrow().get(&u) {
             return known.clone();
         }
-        let found = match self.members.iter().find(|(v, _)| *v == u) {
+        let found = match self.members.iter().chain(self.lifted.unwrap_or_default()).find(|(v, _)| *v == u) {
             Some((_, core)) => Some((self.ctx.env.clone(), core.clone())),
             None => match self.chk.transparent.get(&u) {
                 Some(f) => Some(f.whole()),
@@ -371,7 +372,7 @@ impl<'a> Graph<'a> {
     /// How many arguments a reference to a definition of the group names before
     /// its own: what is around it, which is the same for all of them here.
     pub(super) fn around(&self, u: usize) -> usize {
-        match !self.lifted && self.watched.contains(&u) {
+        match self.lifted.is_none() && self.watched.contains(&u) {
             true => self.chk.around.get(&u).map_or(0, |(k, _)| *k),
             false => 0,
         }
@@ -474,8 +475,9 @@ impl<'a> Graph<'a> {
                 let (env, core) = self.definition(u)?;
                 let n = arity(&core);
                 // (one taken out takes what was around it too)
-                let around = match self.members.iter().any(|(v, _)| *v == u) {
-                    true => self.chk.rec_defs.iter().rev().find(|d| self.lifted && d.unique == u).map_or(0, |d| d.lvl - base),
+                let around = match self.lifted.is_some_and(|all| all.iter().any(|(v, _)| *v == u)) {
+                    true => self.chk.rec_defs.iter().rev().find(|d| d.unique == u).map_or(0, |d| d.lvl - base),
+                    false if self.watched.contains(&u) => 0,
                     false => self.chk.around.get(&u).map_or(0, |(k, _)| *k),
                 };
                 let own = n - around;

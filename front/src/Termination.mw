@@ -264,7 +264,7 @@ fun shrinksRound (m : [Maybe (Int, Int)]) : Bool =
 -- nothing to stop it; if it ends, and it is not under a binder, its members
 -- unfold from now on.
 @pub(pkg) fun checkTermination (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Counted) ! { St s | e } =
-  let (ended, counted, saysSo) = judge tc ctx members False in
+  let (ended, counted, saysSo) = judge tc ctx members None in
   -- only a group with no enclosing variables: one nested under a binder is
   -- known by its binding site, so its instances could not be told apart
   if not ended or saysSo or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) then (ended, counted)

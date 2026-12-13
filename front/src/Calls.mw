@@ -133,8 +133,9 @@ data Shape = Shape Value Int
   ctx : Ctx,
   members : [(Int, Core)],
   byUnique : HashMap Int Core,
-  -- whether a call of one is given all that is around it, as it is there
-  lifted : Bool,
+  -- if they are taken out from where they are, every one that is: a call of one is
+  -- given all that is around it
+  lifted : Maybe (HashMap Int Core),
   nodes : StRef s [Node],
   -- which of them are of a definition
   nodesOf : StRef s (HashMap Int [Int]),
@@ -182,17 +183,19 @@ fun mostLooked () : Int = 10000
 
 -- Whether every loop of calls among `members`, defined in `ctx`, makes something
 -- smaller; if not, how one of its calls counts; and whether one says that it may
--- not end. Or the same of definitions taken out from where they are, `lifted`:
--- each a function of everything around it, and given that in every call.
-@pub(pkg) fun judge (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (lifted : Bool) : (Bool, Counted, Bool) ! { St s | e } =
+-- not end. Or the same of definitions taken out from where they are, of all that
+-- are, `lifted`: each a function of everything around it, and given that in
+-- every call.
+@pub(pkg) fun judge (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (lifted : Maybe [(Int, Core)]) : (Bool, Counted, Bool) ! { St s | e } =
   let mine = V.map (\m -> (fst m, byName tc ctx (snd m))) members in
-  named tc (\() -> judged (newGraph tc ctx mine lifted))
+  let all = M.map (\ms -> V.map (\m -> (fst m, byName tc ctx (snd m))) ms) lifted in
+  named tc (\() -> judged (newGraph tc ctx mine all))
 
 -- Which of those taken out each of them calls, or has something else call.
 @pub(pkg) fun whoCalls (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : [[Int]] ! { St s | e } =
   let mine = V.map (\m -> (fst m, byName tc ctx (snd m))) members in
   named tc (\() ->
-    let g = newGraph tc ctx mine True in
+    let g = newGraph tc ctx mine (Just mine) in
     let w = findCalls g in
     let place = V.foldl (\acc im -> Hm.insert (fst (snd im)) (fst im) acc) Hm.empty (V.zip (V.range 0 (V.len mine)) mine) in
     let nodes = getRef g.nodes in
@@ -224,13 +227,13 @@ fun reaches of (to : HashMap Int [Int]) (next : [Int]) (seen : [Int]) (out : [In
          | Just j -> reaches of to rest (V.pushBack seen n) (V.pushBack out j)
          | None -> reaches of to (V.append rest (Hm.getOr [] n to)) (V.pushBack seen n) out)
 
-fun newGraph (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (lifted : Bool) : Graph s ! { St s | e } =
+fun newGraph (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (all : Maybe [(Int, Core)]) : Graph s ! { St s | e } =
   Graph {
     tc,
     ctx,
     members,
     byUnique = V.foldl (\acc m -> Hm.insert (fst m) (snd m) acc) Hm.empty members,
-    lifted,
+    lifted = M.map (\ms -> V.foldl (\acc m -> Hm.insert (fst m) (snd m) acc) Hm.empty ms) all,
     nodes = newRef [],
     nodesOf = newRef Hm.empty,
     calls = newRef [],
@@ -387,7 +390,7 @@ fun isOutside (g : Graph s) (v : Value) : Bool ! { St s | e } =
 
 -- How many arguments a reference to a definition of the group names before its
 -- own: what is around it, which is the same for all of them here.
-@pub(pkg) fun aroundOf (g : Graph s) (u : Int) : Int ! { St s | e } = if watches g u and not g.lifted then namedBefore g.tc u else 0
+@pub(pkg) fun aroundOf (g : Graph s) (u : Int) : Int ! { St s | e } = if watches g u and M.isNone g.lifted then namedBefore g.tc u else 0
 
 -- Where a definition is, and what it is: one of the group's, or one that unfolds;
 -- or one inside another, which is done with but does not.
@@ -396,7 +399,7 @@ fun definition (g : Graph s) (u : Int) : Maybe (Env, Core) ! { St s | e } =
   | Just known -> known
   | None ->
       let found =
-        match (Hm.lookup u g.byUnique, Hm.lookup u (getRef g.tc.transparent), Hm.lookup u (getRef g.tc.front.inner)) with
+        match (if watches g u then Hm.lookup u g.byUnique else M.andThen (\all -> Hm.lookup u all) g.lifted, Hm.lookup u (getRef g.tc.transparent), Hm.lookup u (getRef g.tc.front.inner)) with
         | (Just core, _, _) -> Just (g.ctx.env, core)
         | (_, Just (env, k, body), _) -> Just (env, V.foldl (\c _ -> Core.Lam "x" c) body (V.range 0 k))
         | (_, _, Just (top, ctx)) -> takenOut g.tc u top ctx
@@ -526,9 +529,9 @@ fun takesOf (g : Graph s) (what : What) (known : [(Int, Shape)]) : Maybe (Int, B
            let n = arity core in
            -- (one taken out takes what was around it too)
            let around =
-             if not (watches g u) then namedBefore tc u
-             else if g.lifted then M.unwrapOr base (levelOf tc u) - base
-             else 0
+             if M.unwrapOr False (M.map (\all -> Hm.member u all) g.lifted) then M.unwrapOr base (levelOf tc u) - base
+             else if watches g u then 0
+             else namedBefore tc u
            in
            let own = n - around in
            (match (field, traitRecord tc core) with

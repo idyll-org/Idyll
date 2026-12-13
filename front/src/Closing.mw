@@ -224,7 +224,7 @@ fun checkUndecided (tc : Checker s) : () ! { St s | e } =
 -- Whether a group ends by its own calls, each definition's parameters being
 -- those it has where it is (`Calls.judge`).
 @pub(pkg) fun endsAlone (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Counted) ! { St s | e } =
-  match judge tc ctx members False with | (ended, counted, _) -> (ended, counted)
+  match judge tc ctx members None with | (ended, counted, _) -> (ended, counted)
 
 -- Whether there is something in `members` still to be found, which may yet be
 -- a call.
@@ -345,17 +345,19 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
         let members = V.map (\i -> V.getOr (0 - 1, Core.Error) lifted i) round in
         let homes = V.map (\m -> home (fst m)) members in
         let across = V.any (\h -> Just h != V.head homes) homes in
-        if not across or V.any (\m -> V.elem (fst m) failed) members then bad
+        -- (one that calls nothing round has nothing to be judged by)
+        let alone = match V.head round with | Just i -> V.len round == 1 and not (V.elem i (V.getOr [] calls i)) | None -> True in
+        if alone or V.any (\m -> V.elem (fst m) failed) members then bad
         else
           let silent = V.all (\m -> V.any (\one -> match one with | (u, _, _) -> u == fst m and saysDiv one) all) members in
           let (ended, counted) =
             if silent then (False, Counted.No)
-            else (match judge tc ctx members True with | (yes, how, _) -> (yes, how))
+            else (match judge tc ctx members (Just lifted) with | (yes, how, _) -> (yes, how))
           in
           if ended then bad
           else
             -- (what counts may be under a test in another of them)
-            let how = if counted == Counted.Down or counted == Counted.Up then Counted.Apart else counted in
+            let how = if across and (counted == Counted.Down or counted == Counted.Up) then Counted.Apart else counted in
             -- (nothing is said of one vouched for, by what it is inside)
             let besides = if V.all (\i -> V.elem i vouched) round then [] else V.map (\i -> fst (V.getOr (0 - 1, Core.Error) lifted i)) (V.filter (\i -> V.elem i vouched) round) in
             let w =
