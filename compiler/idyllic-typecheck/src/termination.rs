@@ -249,7 +249,7 @@ impl Checker {
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
         let mut graph = Graph::new(self, ctx, members);
         let normal: Vec<Rc<Core>> = members.iter().map(|(_, c)| self.quote(ctx.lvl, self.eval(&ctx.env, c))).collect();
-        let unknown = normal.iter().any(super::elab::unknown_in);
+        let unknown = normal.iter().any(|c| super::elab::unknown_in(c));
         let itself = normal.iter().any(|c| graph.names(c));
         Ends { unknown, itself, ..graph.judge() }
     }

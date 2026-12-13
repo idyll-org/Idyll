@@ -248,10 +248,10 @@ impl Checker {
         let first_own = ctx.binders.iter().position(|b| own(&b.key));
         let base = base.or(first_own).unwrap_or(ctx.lvl);
         let pick = |set: &HashSet<usize>, u: &usize| set.contains(u);
-        let own_set: HashSet<usize> = (m.uniques.0..self.next_unique).collect();
+        let own_set: HashSet<usize> = (m.uniques.0..m.uniques.1).collect();
         CompiledPackage {
             name: m.package.clone(),
-            uniques: m.uniques.0..self.next_unique,
+            uniques: m.uniques.0..m.uniques.1,
             names: m.names.clone(),
             constants,
             ctors: self.ctors.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, c)| (*u, c.clone())).collect(),

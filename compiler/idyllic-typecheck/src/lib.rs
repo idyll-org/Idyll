@@ -1056,9 +1056,8 @@ enum Entry {
     Local(Lvl),
     /// A recursive definition: a constant, with no slot; and the slots
     /// around one defined inside another, which a reference to it names
-    /// (see [`Checker::declare_recursive`]). And the unique it goes by, which
-    /// is not always its name's.
-    Opaque(VTy, Rc<[Lvl]>, usize),
+    /// (see [`Checker::declare_recursive`]).
+    Opaque(VTy, Rc<[Lvl]>),
 }
 
 /// The typing context.
@@ -1181,20 +1180,12 @@ impl Ctx {
         self.extend(x.unique, &x.text, ty, BinderInfo::Opaque, vvar(self.lvl, &x.text))
     }
 
-    /// The unique a recursive definition goes by, of the name `u`.
-    fn own(&self, u: usize) -> usize {
-        match self.names.get(&u) {
-            Some(Entry::Opaque(_, _, own)) => *own,
-            _ => u,
-        }
-    }
-
     /// Declare a recursive definition: nameable, but with no slot and no
     /// value.
-    fn declare_opaque(&self, x: &hir::Ident, ty: VTy, around: Rc<[Lvl]>, own: usize) -> Ctx {
+    fn declare_opaque(&self, x: &hir::Ident, ty: VTy, around: Rc<[Lvl]>) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(ty, around, own));
+            next.names.insert(u, Entry::Opaque(ty, around));
         }
         next
     }
@@ -1215,9 +1206,9 @@ impl Ctx {
                 let b = &self.binders[*lvl];
                 (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
             }
-            Entry::Opaque(ty, around, own) => {
+            Entry::Opaque(ty, around) => {
                 let named = |l: &Lvl| Rc::new(Core::Var(self.lvl - l - 1, self.binders[*l].name.clone()));
-                let constant = Rc::new(Core::Opaque(*own, x.text.clone()));
+                let constant = Rc::new(Core::Opaque(unique, x.text.clone()));
                 (around.iter().map(named).fold(constant, |f, a| Rc::new(Core::App(f, a))), ty.clone(), unique)
             }
         })
@@ -1337,8 +1328,6 @@ pub struct Checker {
     /// Where each of those is, for [`calls`] to look in it: how many slots
     /// there were at the top level, and its context.
     inner: HashMap<usize, (Lvl, Ctx)>,
-    /// The next unique no name has.
-    next_unique: usize,
     /// The program's `main`, by its unique.
     main: Option<usize>,
     /// The uses of what may be found to be of a linear type once the
@@ -1631,7 +1620,6 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         rec_closed: 0,
         around: HashMap::new(),
         inner: HashMap::new(),
-        next_unique: m.uniques.1,
         main: m.main,
         undecided: Vec::new(),
         opened: Vec::new(),

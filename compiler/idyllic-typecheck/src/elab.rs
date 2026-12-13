@@ -96,8 +96,7 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        let own = x.unique.unwrap_or_default();
-        ctx.declare_opaque(x, ty, Rc::new([]), own)
+        ctx.declare_opaque(x, ty, Rc::new([]))
     }
 
     /// The same of a recursive definition. One inside another is known by
@@ -112,34 +111,13 @@ impl Checker {
     ///
     /// It is the types that need them. What runs finds them around it, and
     /// is given the term without ([`Checker::without_around`]).
-    ///
-    /// And an equation is written once and may be checked more than once: `f
-    /// a b = h a where h ..` after `f (S a) Z = 1` is what `f` is for an `S a`
-    /// and for a `Z`, two places, with other things around each. What is
-    /// defined in it is another definition in each, so the second goes by a
-    /// unique of its own ([`super::Ctx::own`]).
     pub(super) fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> Ctx {
         let known = |(l, b): &(Lvl, &super::Binder)| b.info == BinderInfo::Bound || (b.info == BinderInfo::Opaque && *l >= self.local_from);
-        let seen = self.lets > 0 && x.unique.is_some_and(|u| self.constants.contains_key(&u));
-        let own = match (x.unique, seen) {
-            (Some(u), true) => {
-                self.next_unique += 1;
-                if self.terminating.contains(&u) {
-                    self.terminating.insert(self.next_unique - 1);
-                }
-                Some(self.next_unique - 1)
-            }
-            (u, _) => u,
-        };
         let around: Rc<[Lvl]> = match self.lets {
             0 => Rc::new([]),
             _ => ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect(),
         };
-        let Some(u) = own else { return self.declare_constant(ctx, x, ty) };
-        if around.is_empty() {
-            self.constants.insert(u, ty.clone());
-            return ctx.declare_opaque(x, ty, around, u);
-        }
+        let (Some(u), false) = (x.unique, around.is_empty()) else { return self.declare_constant(ctx, x, ty) };
         // the constant's own type is of them all; the slots' types, and its,
         // moved under that many more
         let k = around.len();
@@ -167,7 +145,7 @@ impl Checker {
         let whole = self.eval(&ctx.env, &whole);
         self.constants.insert(u, whole);
         self.around.insert(u, (k, ty.clone()));
-        ctx.declare_opaque(x, ty, around, u)
+        ctx.declare_opaque(x, ty, around)
     }
 
     /// A term as it runs: with no reference to a recursive definition naming
@@ -1606,7 +1584,7 @@ impl Checker {
                             self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                         }
                     }
-                    if let Some(unique) = b.name.unique.map(|u| ctx_rec.own(u)) {
+                    if let Some(unique) = b.name.unique {
                         let name = b.name.text.clone();
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
@@ -1616,7 +1594,7 @@ impl Checker {
                 }
                 // what their overloaded names mean, once all of them are
                 // checked
-                let named = |b: &hir::Bind, ty: &Signature| b.name.unique.map(|u| (ctx_rec.own(u), b.name.text.clone(), b.id, ty.value.clone()));
+                let named = |b: &hir::Bind, ty: &Signature| b.name.unique.map(|u| (u, b.name.text.clone(), b.id, ty.value.clone()));
                 let named: Vec<super::closing::Member> = bs.iter().zip(&sigs).filter_map(|(b, ty)| named(b, ty)).collect();
                 // (whether it ends, as far as what is inside it is concerned)
                 let mut sound = true;

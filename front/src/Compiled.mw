@@ -74,9 +74,7 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let ctx = c.top in
   let h = hirArena m.hir in
   let root = hirRoot m.hir in
-  let (low, _, name) = M.unwrapOr (m.first, m.first, "") (V.last m.ranges) in
-  -- (with those the checker took: `Elab.freshUnique`)
-  let high = getRef tc.front.nextUnique in
+  let (low, high, name) = M.unwrapOr (m.first, m.first, "") (V.last m.ranges) in
   let own = \u -> u >= low and u < high in
   let placeholders = getRef tc.placeholders in
   let metas = getRef tc.metas in
