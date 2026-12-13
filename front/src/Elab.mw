@@ -55,6 +55,7 @@ use Idyll.Auto as A
 use Idyll.Literals as L
 use Idyll.Overloads as O
 use Idyll.Closing as Cl
+use Idyll.Trace as Tr
 use Idyll.Sequences (checkSeq, inferSeq, arrayLiteral, arrayElement)
 use Idyll.Termination (Counted, checkTermination, unfoldInstances, arity)
 use Strata.Cases (mentions)
@@ -1826,6 +1827,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
         if top then ()
         else
           let judged = not (terminates and unknown) in
+          let wi = setRef tc.front.inner (V.foldl (\acc m -> Hm.insert (fst m) (getRef tc.localFrom, ctxRec) acc) (getRef tc.front.inner) members) in
           setRef tc.front.nested (V.append (getRef tc.front.nested) (V.map (\who -> Nested { who, ctx = ctxRec, group = members, judged }) named))
       in
       let wd =
@@ -1896,7 +1898,7 @@ fun enterLet (tc : Checker s) (ctx : Ctx) (groups : [HirGroup]) : (Ctx, [Pending
   let w2 = setRef tc.lets (getRef tc.lets - 1) in
   entered
 
-fun defineGlobal (tc : Checker s) (ctx : Ctx) (g : HirGroup) : () ! { St s | e } =
+fun defineGlobal (tc : Checker s) (before : Ctx) (ctx : Ctx) (g : HirGroup) (wrap : Maybe (String, Core)) : () ! { St s | e } =
   let h = hirOf tc in
   match (h, g) with
   | HirGroupNonRec b ->
@@ -1905,7 +1907,11 @@ fun defineGlobal (tc : Checker s) (ctx : Ctx) (g : HirGroup) : () ! { St s | e }
        | Just (Entry.Local level) ->
            (match V.get ctx.binders level with
             | Just (Binder.Binder Info.Defined _ _ _ _) ->
-                if Hm.member u (getRef tc.globals) then () else setRef tc.globals (Hm.insert u (X.value ctx level) (getRef tc.globals))
+                if Hm.member u (getRef tc.globals) then ()
+                else
+                  (match wrap with
+                   | Just (_, rhs) -> Tr.addGlobal tc before u (X.value ctx level) rhs
+                   | None -> Tr.addClosed tc u (X.value ctx level))
             | _ -> ())
        | _ -> ())
   | _ -> ()
@@ -1925,7 +1931,7 @@ fun defineGlobal (tc : Checker s) (ctx : Ctx) (g : HirGroup) : () ! { St s | e }
           let (next, p, wr) = checkGroup tc c g in
           -- (a top-level definition's value, by its name: what a
           -- dependency's exported right-hand side names the prelude's by)
-          let wg = if getRef tc.lets == 0 then defineGlobal tc next g else () in
+          let wg = if getRef tc.lets == 0 then defineGlobal tc c next g wr else () in
           let s = settleRest tc outer in
           -- what had to wait for the rest of the definition to be known
           let a = retryPostponed tc False in
@@ -2089,6 +2095,13 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   recClosed : StRef s Int,
   -- the recursive definitions inside others, by their uniques
   around : StRef s (HashMap Int Around),
+  -- where each of those is, for `Calls` to look in it: how many slots there
+  -- were at the top level, and its context
+  inner : StRef s (HashMap Int (Int, Ctx)),
+  -- the checker's `globals` and `transparent`, with the definitions at the top
+  -- level by their names in what they are (`Trace`)
+  globalsByName : StRef s (HashMap Int Value),
+  unfoldingsByName : StRef s (HashMap Int (Env, Int, Core)),
   main : StRef s Int,
   undecided : StRef s [Undecided],
   goals : StRef s [(GoalAt Lang.Meta, Core, [(String, Core)])]
@@ -2138,6 +2151,9 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       within = newRef Hm.empty,
       recClosed = newRef 0,
       around = newRef Hm.empty,
+      inner = newRef Hm.empty,
+      globalsByName = newRef Hm.empty,
+      unfoldingsByName = newRef Hm.empty,
       main = newRef (0 - 1),
       undecided = newRef [],
       goals = newRef []
@@ -2147,7 +2163,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), around = newRef (getRef fr.around), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), around = newRef (getRef fr.around), inner = newRef (getRef fr.inner), globalsByName = newRef (getRef fr.globalsByName), unfoldingsByName = newRef (getRef fr.unfoldingsByName), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->

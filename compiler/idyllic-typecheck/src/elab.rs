@@ -169,6 +169,41 @@ impl Checker {
         })
     }
 
+    /// A recursive definition inside another as a function of what is around
+    /// it too, as a reference to it names that ([`Checker::declare_recursive`]);
+    /// and the environment that is in, which is what is at the top level.
+    pub(super) fn taken_out(&self, u: usize) -> Option<(super::value::Env, Rc<Core>)> {
+        let (top, ctx) = self.inner.get(&u)?;
+        let core = &self.rec_defs.iter().rev().find(|d| d.unique == u)?.core;
+        let mut around: Vec<Lvl> = Vec::new();
+        let core = self.named_around(*top, ctx, &self.zonk(&self.resolve(core, ctx.lvl)), &mut around);
+        Some((ctx.env.outer(ctx.lvl - top), (0..around.len()).fold(core, |c, _| Rc::new(Core::Lam("_".into(), c)))))
+    }
+
+    /// `core`, of a context `ctx`, in one of the `top` slots at the top level
+    /// and then `around`, the slots of `ctx` a definition there is known by:
+    /// any other is a definition, which is put in its place.
+    fn named_around(&self, top: Lvl, ctx: &Ctx, core: &Rc<Core>, around: &mut Vec<Lvl>) -> Rc<Core> {
+        *around = ctx.binders.iter().enumerate().filter(|(l, b)| *l >= top && b.info != BinderInfo::Defined).map(|(l, _)| l).collect();
+        let k = around.len();
+        core.transform(0, &|c, d| {
+            let Core::Var(i, x) = &**c else { return None };
+            let l = (ctx.lvl + d).checked_sub(i + 1).filter(|_| *i >= d)?;
+            let at = match around.iter().position(|a| *a == l) {
+                Some(j) => d + k - j - 1,
+                None if l < top => top + k + d - l - 1,
+                None => {
+                    let value = self.named_around(top, ctx, &self.quote(ctx.lvl, ctx.value(l)), &mut Vec::new());
+                    return Some(value.transform(0, &|c, e| match &**c {
+                        Core::Var(i, x) if *i >= e => Some(Rc::new(Core::Var(i + d, x.clone()))),
+                        _ => None,
+                    }));
+                }
+            };
+            Some(Rc::new(Core::Var(at, x.clone())))
+        })
+    }
+
     /// Elaborate an explicit `_`: a meta for its value, remembered so it can
     /// be reported once unification has had a chance to fill it in.
     /// A goal, `?name`, wanted to be a `ty`: noted, with the variables of the
@@ -1608,6 +1643,7 @@ impl Checker {
                     }
                 }
                 if self.lets > 0 {
+                    self.inner.extend(members.iter().map(|(u, _)| (*u, (self.local_from, ctx_rec.clone()))));
                     let group = Rc::new(members.clone());
                     for (unique, name, node, ty) in named {
                         self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged });

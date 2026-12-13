@@ -602,6 +602,16 @@ impl Checker {
         unify
     }
 
+    /// What an instance with no name is called: what it is an instance of,
+    /// past what it is for any of.
+    pub(super) fn instance_head(&self, lvl: Lvl, ty: VTy) -> String {
+        let mut head = self.quote(lvl, ty);
+        while let Core::Pi { icit: Icit::Implicit | Icit::Auto, cod, .. } = &*head {
+            head = cod.clone();
+        }
+        format!("instance {head}")
+    }
+
     /// The hint `u`, referred to as `core` (with no name, as the search
     /// looks it up), with the name a type shows it by: its own, or for an
     /// instance with none, `instance Ord Int`.
@@ -611,12 +621,7 @@ impl Checker {
         let name = if name.is_empty() || name.contains("#instance") {
             let x = hir::Ident { unique: Some(u), text: String::new() };
             let Some((_, ty, _)) = ctx.lookup(&x) else { return core };
-            // (what it is an instance of, past what it is for any of)
-            let mut head = self.quote(ctx.lvl, ty);
-            while let Core::Pi { icit: Icit::Implicit | Icit::Auto, cod, .. } = &*head {
-                head = cod.clone();
-            }
-            format!("instance {head}")
+            self.instance_head(ctx.lvl, ty)
         } else {
             name
         };

@@ -2613,8 +2613,9 @@ fun itemOf out (table : [(String, Fixity)]) (it : IdyllItem) =
   let u2 =
     if a.terminating then
       match item with
-      | Item.Decl d -> if kindSurfaceDecl out d == SurfaceDeclKind.Sig then () else bad at "@terminating goes on a definition's signature, f : a"
-      | _ -> bad at "@terminating goes on a definition's signature, f : a"
+      | Item.Decl d -> if kindSurfaceDecl out d == SurfaceDeclKind.Sig then () else bad at "@terminating goes on a definition's signature, f : a, or before an instance"
+      | Item.Instance _ _ _ -> ()
+      | _ -> bad at "@terminating goes on a definition's signature, f : a, or before an instance"
     else ()
   in
   let u4 =
@@ -2732,13 +2733,12 @@ fun fileOf out (table : [(String, Fixity)]) (root : Syn) (raw : [IdyllEntry]) (n
                         decls = V.pushBack p.decls d
                       }
                   | Item.Use u -> { p | uses = V.pushBack p.uses u }
-                  -- an instance is a hint, unless it is named, and ends: what
-                  -- it refers to of itself is under its methods' lambdas
+                  -- an instance is a hint, unless it is named
                   | Item.Instance ds name named ->
                       {
                         p |
                         hints = if named then p.hints else V.pushBack p.hints name,
-                        terminating = V.pushBack p.terminating name,
+                        terminating = if a.terminating then V.pushBack p.terminating name else p.terminating,
                         shown = (match a.vis with | Just v -> V.pushBack p.shown (newSurfaceShown out im name v) | None -> p.shown),
                         decls = V.append p.decls ds
                       }

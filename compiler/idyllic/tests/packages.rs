@@ -246,3 +246,19 @@ fn a_recursion_inside_another_packages_function_is_known_by_what_it_is_given() {
     let out = run("trans : {x y z : [] Nat} -> Eq x y -> Eq x z -> Eq y z\ntrans Refl Refl = Refl\n\nclash : Eq Z (S Z)\nclash = trans (snd (k Z Z)) (snd (k (S Z) Z))\n");
     assert!(diags(&out).len() == 1 && diags(&out)[0].starts_with("type mismatch: "), "{:#?}", diags(&out));
 }
+
+/// What a package's function gives to a recursion inside it is seen to get
+/// there in a program that uses it: one given the definition it is used in,
+/// which is not looked into there, may call it with anything.
+#[test]
+fn another_package_hides_no_call_in_a_recursion_of_its_own() {
+    let source = "@pub\ndata Void\n\n@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n\
+                  @pub\ncall : {a : Type} -> (Nat -> a) -> Nat -> a\ncall k n = go n\n  where\n    go : Nat -> a\n    go Z = k n\n    go (S m) = go m\n\n\
+                  @pub\neach : (Nat -> Nat) -> Nat -> Nat\neach k Z = Z\neach k (S n) = k n\n";
+    let util = library("Util", source, &[], &[], 1);
+    let run = |rest: &str| program(&format!("use Util (Nat, Void, call, each)\nuse Util.Nat.*\n\n{rest}"), &[&util], &[("Util", &util)]);
+    let out = run("f : Nat -> Void\nf n = call f n\n\nbad : Void\nbad = f Z\n");
+    assert_eq!(diags(&out), ["f may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"]);
+    let out = run("f : Nat -> Nat\nf n = each f n\n\ng : Nat -> Nat\ng n = call (\\x -> x) n\n\nint : Nat -> Int\nint Z = 0\nint (S n) = 1 + int n\n\nmain () = printInt (int (g (S (S (f Z)))))\n");
+    assert_eq!((diags(&out), &*out.printed), (Vec::new(), "2\n"));
+}

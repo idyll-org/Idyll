@@ -37,6 +37,7 @@ use Idyll.Decl (initial, declareNatives, foreignNatives, declareEffects, declare
 use Strata.Hir (Ident)
 use Idyll.Interface
 use Idyll.Elab (declareConstant, groupBinds, withoutAround, Around)
+use Idyll.Trace as Tr
 use Strata.Value as Va2
 use Idyll.Rename
 use Std.Collections.HashMap as Hm
@@ -319,7 +320,7 @@ fun importAll (tc : Checker s) (ctx : Ctx) (deps : [Compiled]) : Ctx ! { St s | 
       (\acc level ->
         match V.get ctx.binders level with
         | Just (Binder.Binder Info.Defined _ _ (Just key) _) ->
-            if Hm.member key (getRef tc.globals) then () else setRef tc.globals (Hm.insert key (X.value ctx level) (getRef tc.globals))
+            if Hm.member key (getRef tc.globals) then () else Tr.addClosed tc key (X.value ctx level)
         | _ -> ())
       ()
       (V.range 0 (V.len ctx.binders))
@@ -343,12 +344,12 @@ fun importAll (tc : Checker s) (ctx : Ctx) (deps : [Compiled]) : Ctx ! { St s | 
                      | None -> setRef tc.numberLits (Hm.insert name u (getRef tc.numberLits)))
                   else ()
                 in
-                let w1 = match value with | Just v -> setRef tc.globals (Hm.insert u (eval tc (Va.emptyEnv ()) v) (getRef tc.globals)) | None -> () in
+                let w1 = match value with | Just v -> Tr.addClosed tc u (eval tc (Va.emptyEnv ()) v) | None -> () in
                 let w2 =
                   match unfold with
-                  | Just (Unfold.Unfold arity body) -> setRef tc.transparent (Hm.insert u (Va.emptyEnv (), arity, body) (getRef tc.transparent))
+                  | Just (Unfold.Unfold arity body) -> Tr.addClosedUnfolding tc u arity body
                   | Just (Unfold.OnCase arity body) ->
-                      let w3 = setRef tc.transparent (Hm.insert u (Va.emptyEnv (), arity, body) (getRef tc.transparent)) in
+                      let w3 = Tr.addClosedUnfolding tc u arity body in
                       setRef tc.onCase (V.pushBack (getRef tc.onCase) u)
                   | None -> ()
                 in

@@ -246,7 +246,7 @@ impl Checker {
             found.into_inner()
         };
         let calls = std::cell::RefCell::new(vec![Vec::new(); lifted.len()]);
-        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect();
+        let bodies = self.computing(ctx, &lifted);
         for (i, body) in bodies.iter().enumerate() {
             calls.borrow_mut()[i].extend(named(body));
             body.transform(0, &|c, _| {
@@ -276,14 +276,13 @@ impl Checker {
             let counted = if silent {
                 Counted::No
             } else {
-                let group: Vec<(usize, &Rc<Core>, usize)> =
-                    round.iter().map(|&i| (lifted[i].0, &bodies[i], super::termination::arity(&lifted[i].1))).collect();
-                let ended = self.all_end(base, &group);
+                let group: Vec<(usize, Rc<Core>)> = round.iter().map(|&i| lifted[i].clone()).collect();
+                let ended = self.all_end(ctx, &group);
                 if ended.ends {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
-                if matches!(ended.counted, Counted::No | Counted::Around) { ended.counted } else { Counted::Apart }
+                if matches!(ended.counted, Counted::No | Counted::Around | Counted::Made) { ended.counted } else { Counted::Apart }
             };
             opaque.extend(&members);
             for u in members.iter().filter(|_| !silent) {
@@ -303,13 +302,18 @@ impl Checker {
     /// A definition not seen to end reported, unless its type says so or it
     /// is vouched for, or it has been.
     pub(super) fn may_not_end(&mut self, lvl: Lvl, (unique, name, node): (usize, &str, NodeId), ty: &VTy, members: &[(usize, Rc<Core>)], counted: Counted) {
-        let said = |e: &super::TypeError| e.node == node && matches!(e.kind, TypeErrorKind::MayNotTerminate(..));
+        let said = |e: &super::TypeError| e.node == node && matches!(e.kind, TypeErrorKind::MayNotTerminate(..) | TypeErrorKind::InstanceMayNotTerminate(..));
         if self.terminating.contains(&unique) || self.errors.iter().any(said) {
             return;
         }
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
         if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
-            self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted));
+            let kind = match self.trait_record(core) {
+                Some(_) if name.contains("#instance") => TypeErrorKind::InstanceMayNotTerminate(self.instance_head(lvl, ty.clone()), counted == Counted::Made),
+                Some(_) => TypeErrorKind::InstanceMayNotTerminate(name.to_string(), counted == Counted::Made),
+                None => TypeErrorKind::MayNotTerminate(name.to_string(), counted),
+            };
+            self.error(node, kind);
         }
     }
 

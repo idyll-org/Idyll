@@ -284,6 +284,12 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
              "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
            else "say so in its type, as in ${word 0} : .. -> .. ! Div")
           (withLabel at "no argument gets smaller on every round of its recursion, so it has the effect Div" (errorAt at "${word 0} may not terminate"))
+      else if kind == "InstanceMayNotTerminate" and word 1 == "made" then
+        withNote "give what both use a name of its own, outside the instance; or make the method a function"
+          (withLabel at "a method of it that is no function uses the instance, which is not made before that is" (errorAt at "${word 0} may not terminate"))
+      else if kind == "InstanceMayNotTerminate" then
+        withNote "a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to"
+          (withLabel at "a method of it calls itself, and no argument gets smaller on every round" (errorAt at "${word 0} may not terminate"))
       else errorAt at (said kind)
 
 -- What a handler's clause calls an operation's `n` arguments, in a message.
@@ -368,6 +374,7 @@ def errorWords : [(String, String)] =
     ("UnreachableClause", "this clause can never be reached"),
     ("AmbiguousName", "this name has more than one meaning here"),
     ("MayNotTerminate", "this may not terminate"),
+    ("InstanceMayNotTerminate", "this may not terminate"),
     ("UnhandledEffects", "this performs effects nothing here handles")
   ]
 

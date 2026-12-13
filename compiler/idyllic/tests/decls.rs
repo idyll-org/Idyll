@@ -435,7 +435,7 @@ fn terminating_vouches_for_a_recursion_the_checker_cannot_see_end() {
     );
     rejects(
         "@terminating\ndata T = A\n\n1",
-        &["parse error: @terminating goes on a definition's signature, f : a"],
+        &["parse error: @terminating goes on a definition's signature, f : a, or before an instance"],
     );
 }
 

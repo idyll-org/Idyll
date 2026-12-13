@@ -194,8 +194,8 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Some(at), _) => return Err((at, "@native goes on a signature, f : a".into())),
     };
     if let Some(at) = terminating {
-        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
-            return Err((at, "@terminating goes on a definition's signature, f : a".into()));
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. }) | Item::Instance(..)) {
+            return Err((at, "@terminating goes on a definition's signature, f : a, or before an instance".into()));
         }
     }
     if let Some(at) = hint {
@@ -552,13 +552,14 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
             }
             Item::Use(u) => program.uses.push(u),
             Item::Fixity => {}
-            // an instance is a hint, unless it is named, and ends: what it
-            // refers to of itself is under its methods' lambdas
+            // an instance is a hint, unless it is named
             Item::Instance(decls, name, named) => {
                 if !named {
                     program.hints.push(name.clone());
                 }
-                program.terminating.push(name.clone());
+                if terminating {
+                    program.terminating.push(name.clone());
+                }
                 program.visibility.extend(vis.map(|v| (name.clone(), v)));
                 program.decls.extend(decls);
             }

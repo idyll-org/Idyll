@@ -102,6 +102,7 @@
 //! * There is no syntax for giving an implicit argument explicitly.
 
 mod auto;
+mod calls;
 mod closing;
 pub mod core;
 pub mod grade;
@@ -118,6 +119,7 @@ pub mod prune;
 mod positivity;
 mod sequences;
 mod termination;
+mod trace;
 mod tests;
 pub mod typer;
 mod unify;
@@ -466,6 +468,9 @@ pub enum TypeErrorKind {
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
     MayNotTerminate(String, termination::Counted),
+    /// The same of an instance, some method of which calls itself; or whose
+    /// record is used in making it.
+    InstanceMayNotTerminate(String, bool),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -895,9 +900,15 @@ impl TypeError {
                     termination::Counted::Around => format!(
                         "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n. Or {div}"
                     ),
-                    termination::Counted::Up | termination::Counted::No => div,
+                    termination::Counted::Up | termination::Counted::Made | termination::Counted::No => div,
                 })
             }
+            TypeErrorKind::InstanceMayNotTerminate(name, true) => Diagnostic::error(format!("{name} may not terminate"))
+                .label(here, "a method of it that is no function uses the instance, which is not made before that is")
+                .help("give what both use a name of its own, outside the instance; or make the method a function"),
+            TypeErrorKind::InstanceMayNotTerminate(name, false) => Diagnostic::error(format!("{name} may not terminate"))
+                .label(here, "a method of it calls itself, and no argument gets smaller on every round")
+                .help("a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to"),
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))
@@ -1314,6 +1325,9 @@ pub struct Checker {
     /// The recursive definitions inside others: how many of the variables
     /// around one a reference to it names, and its type, where it is.
     around: HashMap<usize, (usize, VTy)>,
+    /// Where each of those is, for [`calls`] to look in it: how many slots
+    /// there were at the top level, and its context.
+    inner: HashMap<usize, (Lvl, Ctx)>,
     /// The program's `main`, by its unique.
     main: Option<usize>,
     /// The uses of what may be found to be of a linear type once the
@@ -1605,6 +1619,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         nested: Vec::new(),
         rec_closed: 0,
         around: HashMap::new(),
+        inner: HashMap::new(),
         main: m.main,
         undecided: Vec::new(),
         opened: Vec::new(),

@@ -471,8 +471,8 @@ each at the place it was made from:
 - `@test` on a signature, which is read and checked to be on one (a
   definition `idyll test` runs); the tests themselves are run by the Rust
   driver, front/ having no `test` command yet;
-- `instance [name :] head where` and its equations: a `@terminating`
-  definition of the record, a hint unless it is named, whose body is
+- `instance [name :] head where` and its equations: a definition of the
+  record, a hint unless it is named, whose body is
   `RecordOf` (the trait, its arguments, each method's equations as
   `Equations`, which the renamer makes a `Match` as it does a definition's,
   and the instance's own name, `#instance@<offset>` when it has none),
@@ -928,7 +928,26 @@ choose a right-hand side (`Eval.unfold`), so `first (Sigma x y)` is `x` in
 `second`'s type. A group that may not terminate must say `! Div`, or be
 vouched for with `@terminating` (`MayNotTerminate` otherwise). A group
 that `@terminating` vouches for is taken at its word and not checked, so it
-stays opaque; an instance, which is vouched for too, is checked as ever.
+stays opaque.
+
+What calls what is found by `Calls.mw` (`calls.rs`), in what each definition
+computes, which `Trace.mw` (`trace.rs`) works out: its normal form, so that a
+call made through a local definition is seen with what it is given, and what
+normalising it throws away, which a program computes all the same (`f n = let u
+= f n in 3` never ends). `Trace` goes through the term with the values of its
+variables, keeping what is dropped where it is computed, under the tests that
+are around it. A nested definition is known with what is around it (`go` in
+`map f xs = go xs`), so what `map` is given is seen to get to `go`.
+
+`Calls` looks at more than the group: a definition that is given one of it, `map
+size kids`, is a node of its own, with that parameter known. An instance is a
+record, so it has a node for each of its methods, and one for making it: a
+method that is no function is worked out when the instance is made, and one that
+uses the instance is refused (`InstanceMayNotTerminate`). A method whose type in
+the trait says `! Div` is not looked at. What `@derive` writes is vouched for: it
+may go through what cannot be looked at, an array's elements, and it gives a
+`Bool` or a `String` and never unfolds, so nothing is proved by one.
+
 A recursion on an `Int` has nothing a split takes apart, so where the
 parameters alone do not show a group ends, and a call passes a parameter
 plus or minus a number, it is looked at again with measures (`Slot`): each
@@ -1584,10 +1603,10 @@ reached:
   one. One the exercise does not reach is no matter;
 - a definition that uses itself and that nothing shows to end is turned
   down: one marked `@terminating`, however it is written, and, in a proof,
-  an instance that uses itself. The termination check takes an instance to
-  end (`Surface`'s `Item.Instance`), so `instance Magic Void where magic n =
-  magic n` checks, and gives a `Void`. `Compiled.terminating` says which of
-  Std's are taken on trust;
+  a derived instance that uses itself, which is vouched for too (`Surface`'s
+  `Item.Derived`). One written by hand is judged as any recursion is, so one
+  that is accepted ends. `Compiled.terminating` says which of Std's are taken
+  on trust;
 - a native that takes a type is turned down in a proof (an exercise no test
   runs, or whose type has an `Eq`, a `Dec` or a `Void`), however it is come
   by (`Std.Collections.MArray`'s `read` is made of some). Its type is a

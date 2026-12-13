@@ -227,6 +227,14 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   shown as `_`, where its type's every value went unshown; and an array of
   linear values is linear. TUTORIAL.md, *Arrays* and *Types are total*;
   `docs/LOW.md` for how `Std.Low` takes the same proofs.
+- [x] **What proved `Void`** (2026-12-13), or ran the checker for ever, each
+  in both compilers. A recursion in a constructor's type hid the type being
+  declared from positivity; a recursion inside a function was one for every
+  argument of that; an instance was taken to end, whatever it did; a call
+  whose result is thrown away was no call, and nor was one given to a
+  function with a recursion inside it; and an `Int` was counted past the
+  largest. TUTORIAL.md, *Div* and *Traits*; front/README.md, *Termination*.
+  Left on trust: `@terminating`, what `@derive` writes, and the natives.
 - [x] **`@terminating`**, on a signature, vouches that a recursion ends that
   the checker cannot see ending (an index counting up to a length): it
   needs no `Div`, and stays opaque in types. The standard library's array
@@ -581,7 +589,7 @@ from what `idyll.lock` pinned.
   function per method reading it off the record found for it (`describe :
   {a : Type} -> {auto self : Describe a} -> a -> String`), and a definition
   per default, `Describe.#twice`, of the method's type. `instance C a => T
-  (List a) where` and equations is a `@hint`, `@terminating` recursive
+  (List a) where` and equations is a `@hint`, a recursive
   definition (it finds itself, for recursion at its own type) whose body
   is the record with the trait's arguments given, so that its fields are
   checked against known types: each method's equations one lambda over a
@@ -1611,7 +1619,8 @@ Not in Meadow, but they will come up along the way:
   and cannot shrink forever: here `arrayLen xs - i`. In three steps:
   1. **The counting loop, recognised.** A call under a guard `i < b`, with
      `i + 1` for `i` and `b` unchanged, is accepted with nothing written.
-     The guard also rules out `i + 1` wrapping. Std's `@terminating`s go,
+     The guard also rules out `i + 1` wrapping (as it does now for a
+     parameter `n`; `i <= n` does not). Std's `@terminating`s go,
      the ones this does not cover excepted.
   2. **A measure written down**, `@decreasing (arrayLen xs - i)` on the
      signature. At each recursive call, the measure must be smaller and

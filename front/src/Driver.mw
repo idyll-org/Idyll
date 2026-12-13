@@ -982,6 +982,7 @@ def compilerSources : [String] =
   [
     includeStr "Agent.mw",
     includeStr "Auto.mw",
+    includeStr "Calls.mw",
     includeStr "Cek.mw",
     includeStr "Check.mw",
     includeStr "Closing.mw",
@@ -1028,6 +1029,7 @@ def compilerSources : [String] =
     includeStr "Tactic.mw",
     includeStr "Termination.mw",
     includeStr "Tour.mw",
+    includeStr "Trace.mw",
     includeStr "Trust.mw",
     includeStr "Typer.mw",
     includeStr "Workspace.mw",

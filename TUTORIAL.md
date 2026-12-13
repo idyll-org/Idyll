@@ -238,7 +238,7 @@ The checker does the marking. A definition has to be yours, with no goals
 left; it has to have the type asked for, as the checker compares types;
 and some tests are run on it. What else is in your session doesn't get in
 the way, unless the definition uses it. A proof that leans on
-`@terminating`, on an instance that uses itself, or on one of the array
+`@terminating`, on a derived instance that uses itself, or on one of the array
 natives, whose types the checker takes on trust, proves nothing, and isn't
 accepted. An answer that is a type is compared the same way, so a type
 that computes to the one wanted is as good as it, and a different universe
@@ -1240,6 +1240,27 @@ record, its methods given by equations as any definition's are, the
 trait's defaults for those it leaves out. So `describe` is found by the
 type it is used at, and the instance for lists, which wants its elements',
 finds itself for the rest of the list.
+
+That makes it a recursive definition as any is, each of its methods apart:
+one that may not end has to say so (see [Div](#div)), or a `magic : Int ->
+a` could be had at any type at all. What it calls with itself is looked at
+too, so a tree whose branches are in a list is fine:
+
+```
+data Rose a = Rose a (List (Rose a))
+
+instance Describe a => Describe (Rose a) where
+  describe (Rose.Rose x kids) = describe x ++ describe kids
+
+describe (Rose.Rose 1 (Rose.Rose 2 Nil :: Nil))
+-- "12.,."
+```
+
+Where they are in an array, a `Vector` or a `HashMap` it cannot be seen to
+end, as a function over one cannot: `@terminating` before the instance says
+that it does. A method that may well not end says `! Div` in the trait. And
+a method that is no function, `zero : a`, is worked out when the instance
+is made, so it can't use the instance's others.
 
 A trait may have *superclasses*, written as constraints before its name.
 They are fields of its record, found for each instance, and what wants the
@@ -2591,6 +2612,22 @@ count : Int -> Int ! Div
 0 : Int
 ```
 
+What counts is what the program does, not what it comes to. `f n = let u =
+f n in 3` never gives its `3`, as `u` is worked out first:
+
+```
+> f : Int -> Int
+f n = let u = f n in 3
+
+Error: f may not terminate
+   │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
+f : Int -> Int
+```
+
+A definition may be given to another, which is looked at with it: `size
+(Rose x kids) = 1 + sum (map size kids)` ends, as `map` gives `size` what
+is in `kids`.
+
 `count (0 - 1)` goes on for ever: a negative `n` is never `0`. An `Int`
 has no constructor a match could take apart, so a recursion on one is
 seen to end where a test bounds what it counts. Counting down, a call on
@@ -2702,6 +2739,9 @@ halve : Int -> Int
 > halve 8
 3 : Int
 ```
+
+It goes before an instance too, for all of its methods. What `@derive`
+writes is taken to end.
 
 That is a promise, and nothing checks it: a `@terminating` definition
 that loops loops without `Div` to say it might. Such a definition still
@@ -4338,7 +4378,7 @@ carries on after an error, so one input can report several problems.
 | `cannot tell whether this pattern applies` | matching needs two indices to be equal, and they neither compute to the same thing nor to different constructors |
 | `not impossible`, `dot pattern does not match` | an `impossible` or `.e` that matching doesn't bear out |
 | `effects not allowed` | something has effects the type it is checked against doesn't allow; with no row, a type allows none |
-| `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div` |
+| `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div`; or an instance one of whose methods is one, or is made of itself (see [Traits](#traits)) |
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
@@ -4406,7 +4446,7 @@ input can still be checked.
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
-| `@terminating` | before a signature: the definition ends, though the checker can't see why |
+| `@terminating` | before a signature or an instance: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |
