@@ -1805,9 +1805,8 @@ Error: Bad is not strictly positive
 With that `Bad` you could write a function that takes a `Bad` apart and
 applies what it finds to the `Bad` itself. Hand it itself, wrapped in
 the constructor `Bad`, and it runs forever with no recursion anywhere. To the right of
-an arrow is fine, but not in the effects on it (`() -> Int ! Ask Bad` asks for
-a `Bad`, as an argument does); and so is inside another type that is itself
-positive in its parameter, as `List` is:
+an arrow is fine, and so is inside another type that is itself positive in its
+parameter, as `List` is:
 
 ```
 > data Rose a = Node a (List (Rose a))
@@ -2828,6 +2827,35 @@ and takes that effect out of the row: what is left is what the whole
 An operation takes as many arguments as its type has arrows:
 `store : Int -> Int -> ()` takes two, is performed once it has both, and
 its clause names them both, `store key n k -> ..`.
+
+What an operation takes may be something that performs the same effect, such
+as a task for a scheduler to start:
+
+```
+> data Task = Task (() -> () ! Sched)
+effect Sched where
+  fork : Task -> ()
+
+Task : Type
+Task.Task : (_ : [1] () -> () ! Sched) -> Task
+Sched : Effect
+fork : Task -> () ! Sched
+```
+
+What it gives back may not. An effect is made of what its operations take, as a
+data type is of its fields, and what one gives back is the handler's to say: to
+the left of an arrow, as far as being [strictly
+positive](#what-a-data-type-may-hold) goes. A handler could otherwise
+answer a computation with itself:
+
+```
+> data Later (e : Effect) = Later (() -> Int ! e)
+effect Next where
+  next : () -> Later Next
+
+Error: Next is not strictly positive
+   │ ╰── it appears in what next gives back, which a handler supplies
+```
 
 ### Not going on, going on twice
 

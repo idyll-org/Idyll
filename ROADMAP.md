@@ -1741,8 +1741,16 @@ Not in Meadow, but they will come up along the way:
     has to be settled by its own body.
   - equations with no signature that did nothing, `f () = 3`, were refused for
     "the effects of this function": they have none.
-  - strict positivity did not look at the effects of a function in a field, nor
-    the termination checker at a recursion through a local definition.
+  - strict positivity did not look at effects, nor at indices, and the
+    termination checker not at a recursion through a local definition. An effect
+    is now judged with the data types, as the tree of its operations
+    (`positivity.rs`).
+  - a function nothing is known of was taken to do nothing where it was called,
+    and a variable for a type could be `Int ! Abort`: either hid what a pure
+    definition does.
+  - a data type could be matched on in its own kind, as one with no values.
+  - Rust's checker overflowed its stack on a recursion under what is given back,
+    `f x = 1 + (case x of N a b -> f a; ..)`.
   - an equation that matches nothing was "unreachable", covered by the cases
     before it, though there were none.
   - `rewrite` took only a proof with a variable on one side (front/ only).

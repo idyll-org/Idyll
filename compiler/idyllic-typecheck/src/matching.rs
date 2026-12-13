@@ -927,9 +927,9 @@ impl Checker {
                             alts.push(CaseAlt { head: Head::Bool(b), name, vars: Vec::new(), body });
                         }
                     }
-                    Value::Opaque(d, _, _) if self.datas.contains_key(d) => {
+                    Value::Opaque(d, _, _) if self.whole_data(*d).is_some() => {
                         let mut cases = Vec::new();
-                        for c in self.datas[d].clone() {
+                        for c in self.whole_data(*d).unwrap_or_default() {
                             let hints = |i: usize| self.field_hint(ctx, &problems, k, c, i);
                             let hints: Vec<Option<String>> = (0..self.ctor_arity(c)).map(hints).collect();
                             cases.push((c, self.instantiate(ctx, k, c, &hints)));
@@ -1044,7 +1044,7 @@ impl Checker {
     fn fieldless(&self, ty: &VTy) -> bool {
         match &*self.force(ty.clone()) {
             Value::LitTy(_) => true,
-            Value::Opaque(d, _, _) => self.datas.get(d).is_some_and(|cs| cs.iter().all(|c| self.ctors[c].fields == 0)),
+            Value::Opaque(d, _, _) => self.whole_data(*d).is_some_and(|cs| cs.iter().all(|c| self.ctors[c].fields == 0)),
             _ => false,
         }
     }
@@ -1066,6 +1066,14 @@ impl Checker {
             Some(g) if g.is_zero() => Usage::var(key),
             _ => Usage::var(key).scale(&grade),
         }
+    }
+
+    /// The constructors of a data type, once all of them are declared. A type
+    /// in its own kind, or in another's declared with it, or in one of its
+    /// constructors', has none that can be matched on: nothing is said yet of
+    /// what values it has, so nor that it has none.
+    fn whole_data(&self, d: usize) -> Option<Vec<usize>> {
+        self.datas.get(&d).filter(|cs| cs.iter().all(|c| self.ctors.contains_key(c))).cloned()
     }
 
     fn ctor_arity(&self, c: usize) -> usize {
@@ -1158,7 +1166,7 @@ impl Checker {
                 continue;
             }
             let Value::Opaque(d, _, _) = &*self.force(ctx.binders[k].ty.clone()) else { continue };
-            let Some(ctors) = self.datas.get(d).cloned() else { continue };
+            let Some(ctors) = self.whole_data(*d) else { continue };
             let empty = ctors.into_iter().all(|c| {
                 let hints = vec![None; self.ctor_arity(c)];
                 matches!(self.instantiate(ctx, k, c, &hints).2, Unified::Absurd)

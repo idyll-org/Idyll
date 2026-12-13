@@ -26,8 +26,8 @@ use Strata.Usage as U
 use Strata.Ctx (Ctx, Entry, Binder, Info)
 use Strata.Ctx as X
 use Idyll.Elab (Pending, effectsOf, enterGroups, infer, keyOf, wrapLets, install, linearTopLevel)
-use Idyll.Closing (settleDefinition, closeDefinition, judgeNested)
-use Idyll.Positivity (checkPositivity, checkEffects)
+use Idyll.Closing (settleDefinition, closeDefinition)
+use Idyll.Positivity (checkPositivity)
 use Idyll.Elaborated (ElaboratedProgram, newElaboratedBuilder, freezeElaborated, moduleRow)
 use Strata.Tc (Meta)
 use Idyll.Auto as A
@@ -175,6 +175,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   in
   let wb = setRef tc.supers m.supers in
   let wc = setRef tc.methods m.methods in
+  let wmain = setRef tc.front.main (M.unwrapOr (0 - 1) m.main) in
   let wd = setRef tc.traits (V.concatMap (\d -> if hirDataIsTrait h d then [uniqueOf h (hirDataName h d)] else []) datas) in
   let listOf = V.find (\d -> hirIdentText h (hirDataName h d) == "List" and uniqueOf h (hirDataName h d) < m.first) datas in
   let w0b = match listOf with | Just d -> setRef tc.list (uniqueOf h (hirDataName h d)) | None -> () in
@@ -207,8 +208,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let (ctx3, shapes) = declareDatas tc ctx2 (V.take datasInOrder firstDatas) in
   let ctx4 = declareOps tc ctx3 effects in
   -- (a data type may mention an effect, whose operations mention it)
-  let wp = checkEffects tc (effectShapes tc effects) in
-  let wp2 = checkPositivity tc shapes in
+  let wp = checkPositivity tc (V.append shapes (effectShapes tc ctx4 effects)) in
   let ctx5 = declareNatives tc ctx4 natives False in
   let inPrelude = \g -> V.all (\b -> bindUnique h b < m.first) (bindsOf h g) in
   let preludeGroups = V.filter inPrelude groups in
@@ -247,8 +247,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
         -- (its type shown with what is not known of it as unknown)
         let wc = settleDefinition tc in
         let shown = quote tc ctx.lvl ty in
-        let wc2 = closeDefinition tc in
-        let ended = judgeNested tc ctx mark [] in
+        let ended = closeDefinition tc ctx [] in
         Just (core, shown)
     -- `main ()`
     | None ->
@@ -262,7 +261,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   let wi = A.checkInstances tc ctx m.first bindPlaces in
   let named = V.map (\gp -> match gp with | (g, p) -> (M.map (\b -> identOf h (hirBindName h b)) (V.head (bindsOf h g)), p)) (V.zip groups owed) in
   let wl2 = linearTopLevel tc ctx bindPlaces named (getRef bodyUses) in
-  let w6 = closeDefinition tc in
+  let w6 = closeDefinition tc ctx [] in
   -- the unique of each top-level `let`: each group that made one
   let toplevel =
     V.concatMap

@@ -842,7 +842,7 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
            let w = setRef m.absurd (M.isNone usage and not (V.isEmpty alts)) in
            (Core.Case scrutinee alts, U.add used (M.unwrapOr (U.none ()) usage))
        | Value.Opaque d _ _ ->
-           (match Hm.lookup d (getRef tc.datas) with
+           (match wholeData tc d with
             | Just ctors -> splitData tc m ctx problems goal k scrutinee used ctors
             | None -> notData tc m ctx problems (X.typeAt ctx k))
        | Value.Error ->
@@ -940,12 +940,21 @@ fun fieldGrades (tc : Checker s) (ctx : Ctx) (k : Int) =
   let linearSlot = isLinear tc (X.typeAt ctx k) and (match Va.asConstant (toPoly tc whole) with | Just g -> not (G.isZero g) | None -> False) in
   \dom -> if linearSlot and not (isLinear tc dom) then gradeValue (defaultGrade tc) else whole
 
+-- The constructors of a data type, once all of them are declared. A type in
+-- its own kind, or in another's declared with it, or in one of its
+-- constructors', has none that can be matched on: nothing is said yet of what
+-- values it has, so nor that it has none.
+fun wholeData (tc : Checker s) (d : Int) : Maybe [Int] ! { St s | e } =
+  match Hm.lookup d (getRef tc.datas) with
+  | Just cs -> if V.all (\c -> M.isSome (T.ctorInfo tc c)) cs then Just cs else None
+  | None -> None
+
 -- Whether no value of a type has fields.
 fun fieldless (tc : Checker s) (ty : Value) : Bool ! { St s | e } =
   match force tc ty with
   | Value.LitTy _ -> True
   | Value.Opaque d _ _ ->
-      (match Hm.lookup d (getRef tc.datas) with
+      (match wholeData tc d with
        | Just cs -> V.all (\c -> match ctorOf tc c with | CtorInfo.CtorInfo _ _ _ _ f -> f == 0) cs
        | None -> False)
   | _ -> False
@@ -1024,7 +1033,7 @@ fun emptySplit (tc : Checker s) (m : Matcher s) (ctx : Ctx) : Maybe (Core, Usage
           else
             (match force tc (X.typeAt ctx k) with
              | Value.Opaque d _ _ ->
-                 (match Hm.lookup d (getRef tc.datas) with
+                 (match wholeData tc d with
                   | Just ctors ->
                       let empty =
                         V.all

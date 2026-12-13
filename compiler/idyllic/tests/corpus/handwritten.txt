@@ -2874,3 +2874,227 @@ main () = ()
 %%%
 -- and what is wrong in one is said once
 f () = printInt (area 3)
+%%%
+-- a circle through what an operation takes: its effect to the left of an arrow
+data Void
+effect E where
+  put : ((() -> Void ! E) -> Void) -> Void
+
+run : (() -> Void ! E) -> Void
+run t = handle t () with
+  put g k -> g t
+
+bad : Void
+bad = run (\u -> put run)
+
+1
+%%%
+-- through two effects, one that gives a computation of the other
+data Void
+data Thunk (e : Effect) = T (() -> Void ! e)
+effect A where
+  get : () -> Thunk B
+effect B where
+  put : (() -> Void ! A) -> Void
+
+app : (() -> Void ! A) -> (() -> Void ! A) -> Void
+app f x = handle f () with
+  get _ k -> k (Thunk.T (\_ -> put x))
+
+1
+%%%
+-- through an index, which whoever matches on it finds out
+data Void
+effect Ask (a : Type) where
+  ask : () -> a
+data Is : Effect -> Type where
+  IsA : Is (Ask X)
+data X : Type where
+  MkX : {e : Effect} -> Is e -> (() -> Void ! e) -> X
+
+1
+%%%
+-- and through an operation with one
+data Void
+data Is : Type -> Type where
+  IsD : Is D
+effect Pack where
+  pack : (a : Type) -> Is a -> (a -> Void) -> Void
+data D = MkD (() -> Void ! Pack)
+
+1
+%%%
+-- through an effect's parameter, used both ways
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+data Obj = Obj Int (() -> () ! State Obj)
+
+1
+%%%
+-- what an operation takes is a field of its effect's tree
+data Task = Task (() -> () ! Sched)
+effect Sched where
+  fork : Task -> ()
+  yield : () -> ()
+
+hello : () -> () ! Sched
+hello () = let _ = fork (Task.Task (\_ -> yield ())) in yield ()
+
+run : (() -> () ! Sched) -> Int
+run t = handle t () with
+  return v -> 1
+  fork t k -> k () + 1
+  yield _ k -> k () + 10
+
+data Event = Key Int | Timer Int (() -> () ! Loop)
+effect Loop where
+  post : Event -> ()
+  quit : () -> ()
+
+record Button = { label : String, onClick : () -> () ! Ui }
+effect Ui where
+  show : Button -> ()
+  alert : String -> ()
+
+effect Yield (a : Type) where
+  yield1 : a -> ()
+data Gen (a : Type) = Gen (() -> () ! Yield a)
+data Tree = Leaf Int | Node (Gen Tree)
+
+collect : {a : Type} -> Gen a -> List a
+collect (Gen.Gen g) = handle g () with
+  return _ -> Nil
+  yield1 x k -> x :: k ()
+
+(run hello, collect (Gen.Gen (\_ -> let _ = yield1 1 in yield1 2)))
+%%%
+-- a recursion through a local definition, inside a constructor's type
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data P : Void -> Type where
+  MkP : P (let { f : Nat -> Void; f n = (let { h : Nat -> Void; h Z = f n; h (S m) = h m } in h n) } in f Z)
+
+1
+%%%
+-- and an operation's and a kind's
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Q : Void -> Type where
+  MkQ : {v : Void} -> Q v
+effect E where
+  op : () -> Q (let { f : Nat -> Void; f n = (let { h : Nat -> Void; h Z = f n; h (S m) = h m } in h n) } in f Z)
+data R : (let { f : Int -> Type; f n = (let { h : Int -> Type; h m = if m <= 0 then f n else h (m - 1) } in h n) } in f 3) -> Type where
+
+1
+%%%
+-- a `let` in a type is put in order
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data P : Nat -> Type where
+  MkP : P (let { g : Nat -> Nat; g n = f n; f : Nat -> Nat; f n = n } in g Z)
+data EqV : Void -> Void -> Type where
+  Refl : {x : Void} -> EqV x x
+getv : {v : [] Void} -> Void
+getv {v} = v
+data P2 : Void -> Type where
+  MkP2 : P2 (let { f : Nat -> Void; f n = getv; g : Nat -> Void; g Z = f Z; g (S n) = g n; tie : (n : Nat) -> EqV (f n) (g n); tie n = EqV.Refl } in f Z)
+
+1
+%%%
+-- a type is not matched on before its constructors are declared
+data Void
+data Nat = Z | S Nat
+data A : (Nat -> Void) -> Type where
+  MkA : {f : Nat -> Void} -> A f
+data B : A (let { f : Nat -> Void; f n impossible } in f) -> Type where
+  MkB : Int -> B A.MkA
+
+1
+%%%
+-- what a function nothing is known of does is what its call does
+data Bx a = B a
+bx : {a : Type} -> a -> Bx a
+bx x = Bx.B x
+
+h = \f -> let y = bx (f ()) in let g = (f : () -> Int ! Abort) in 5
+
+five : Int
+five = h (\u -> abort "performed in a pure definition")
+
+five
+%%%
+-- and a type is not `Int ! Abort`, which is what a computation has
+run2 : {b : Type} -> (() -> b) -> Int
+run2 f = let x = f () in 3
+
+bad : () -> Int ! Abort
+bad u = abort "no"
+
+five : Int
+five = run2 bad
+
+five
+%%%
+-- being `main` says what it takes
+main _ = printInt 3
+%%%
+-- a recursion under what is given back, or through a `let`
+data Tr = L | N Tr Tr
+f : Tr -> Int
+f x = let h y = (case x of { Tr.L -> 1; Tr.N a b -> f a }) in h 3
+
+g : Tr -> Int
+g x = 1 + (case x of { Tr.L -> 1; Tr.N a b -> g a })
+
+(f (Tr.N Tr.L Tr.L), g (Tr.N (Tr.N Tr.L Tr.L) Tr.L))
+%%%
+-- each error once, and the test an `Int` is stopped by beside what counts it
+data Nat = Z | S Nat
+f : Nat -> Int
+f n = f n + h n
+  where
+    h : Nat -> Int
+    h Nat.Z = f n
+    h (Nat.S m) = h m
+
+trait Foo (a : Type) where
+  bar : _
+
+rows : Int -> Int -> Int
+rows y acc = if y <= 0 then acc else cols 10 acc
+  where
+    cols : Int -> Int -> Int
+    cols x acc = if x <= 0 then rows (y - 1) acc else cols (x - 1) (acc + x * y)
+
+rows2 : Int -> Int -> Int
+rows2 y acc = cols 10 acc
+  where
+    cols : Int -> Int -> Int
+    cols x acc = if x <= 0 then (if y <= 0 then acc else rows2 (y - 1) acc) else cols (x - 1) (acc + x * y)
+
+1
+%%%
+-- two local definitions that call each other and back, over four numbers
+data Nat = Z | S Nat
+f : Int -> Int -> Int -> Int -> List Int -> Int
+f a b c d Nil = 0
+f a b c d (x :: xs) = h0 xs x
+  where
+    h0 : List Int -> Int -> Int
+    h0 Nil n = f a b c d xs
+    h0 (y :: ys) n = if n < a then h0 ys (n + 1) else f b c d a xs + h1 ys n
+    h1 : List Int -> Int -> Int
+    h1 Nil n = f a b c d xs
+    h1 (y :: ys) n = if n < a then h1 ys (n + 1) else f b c d a xs + h0 ys n
+
+walk : Int -> Int -> Int -> Int ! Div
+walk w d z = if z < d then plane 0 else 0
+  where
+    plane : Int -> Int ! Div
+    plane y = if y < w then plane (y + 1) else walk w d (z + 1)
+
+f 1 2 3 4 (1 :: 2 :: Nil)

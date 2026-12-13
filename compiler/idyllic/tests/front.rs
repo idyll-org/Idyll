@@ -255,7 +255,6 @@ const PORTED: &[&str] = &[
     "this is not a function",
     "unsolved metavariable",
     "the signature leaves something out",
-    "* gives back a computation with its own effect",
     "internal error: something was left unknown",
     "the patterns do not cover every case",
     "unreachable",
@@ -455,11 +454,9 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
     let module = idyllic_scc::scc_module(result.module);
     let deps: Vec<&idyllic_typecheck::packages::CompiledPackage> = if uses_std { vec![&*std] } else { Vec::new() };
     let checked = idyllic_typecheck::check_module(&module, spans.len(), false, &deps);
-    checked
-        .errors
-        .iter()
-        .map(|e| {
-            let d = e.to_diagnostic(&spans);
+    idyllic_typecheck::diagnostics(&checked.errors, &spans)
+        .into_iter()
+        .map(|d| {
             let place = place_of(&d);
             let line = match d.labels.first() {
                 Some(l) => format!("{place}{}: {}", d.message, l.message),
