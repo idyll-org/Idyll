@@ -28,7 +28,8 @@
 use super::core::{CaseAlt, Core, Lvl, Note};
 use super::value::{vvar, Elim, Env, Value};
 use super::Checker;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What is being gone through: the definitions whose calls matter, and the
@@ -42,13 +43,16 @@ pub(super) struct Trace<'a> {
     /// whether a definition is an instance
     instance: &'a dyn Fn(usize) -> bool,
     outside: Vec<Rc<Value>>,
+    /// what is known of functions looked in already, by where they are: they
+    /// are kept, so that nothing else comes to be there
+    looked: RefCell<HashMap<*const Value, (Rc<Value>, bool)>>,
 }
 
 impl<'a> Trace<'a> {
     pub fn new(chk: &'a Checker, env: &Env, watched: &'a HashSet<usize>, function: &'a dyn Fn(&Rc<Core>) -> bool, instance: &'a dyn Fn(usize) -> bool) -> Trace<'a> {
         let mut outside: Vec<Rc<Value>> = env.iter().collect();
         outside.reverse();
-        Trace { chk, watched, function, instance, outside }
+        Trace { chk, watched, function, instance, outside, looked: RefCell::default() }
     }
 
     /// What computing `c`, and giving what it comes to `args`, comes to; and
@@ -112,7 +116,14 @@ impl<'a> Trace<'a> {
             _ => v,
         };
         match &**v {
-            Value::Lam(_, cl) => self.live(&cl.env.push(vvar(0, "_")), &cl.body),
+            Value::Lam(_, cl) => {
+                if let Some((_, known)) = self.looked.borrow().get(&Rc::as_ptr(v)) {
+                    return *known;
+                }
+                let found = self.live(&cl.env.push(vvar(0, "_")), &cl.body);
+                self.looked.borrow_mut().insert(Rc::as_ptr(v), (v.clone(), found));
+                found
+            }
             Value::Opaque(u, _, sp) => self.watched.contains(u) || within(sp),
             Value::Rigid(_, _, sp) | Value::Flex(_, sp) => within(sp),
             Value::Stuck(h, sp) => self.concerned(h) || within(sp),

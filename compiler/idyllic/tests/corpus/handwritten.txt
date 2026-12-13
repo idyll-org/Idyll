@@ -4092,3 +4092,27 @@ data B = B1 | B2
 data A : Nat -> Type where
   MkA : (b : B) -> A (case b of { B.B1 -> Nat.Z; B.B2 -> Nat.S Nat.Z })
 A.MkA B.B1
+%%%
+-- an effect's variable applied to a `case` that waits
+t : Int -> Int ! Console
+t n = n
+
+ap : (a -> b ! e) -> a -> b ! e
+ap f x = f x
+
+g : Int -> Int
+g x = x
+
+f : Bool -> Int ! Console
+f b = g (case (case b of { True -> 1; False -> 1 }) of p -> ap t p)
+
+f True
+%%%
+-- an effect at a type that waits
+effect Ask (a : Type) where
+  ask : () -> a
+
+f : (b : Bool) -> (() -> Int ! Ask (case b of { True -> String; False -> Int })) -> (() -> Int ! Ask (case b of { True -> String; False -> Int }))
+f b g = g
+
+1

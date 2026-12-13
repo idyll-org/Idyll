@@ -224,3 +224,23 @@ fn an_instance_is_not_used_in_making_it() {
     says(&format!("{pair}instance M a => M b => M (a, b) where\n  m0 = (m0, m0)\n  m1 = (m1, m1)\n"), &[]);
     assert_eq!(unending(&format!("{pair}instance M a => M b => M (a, b) where\n  m0 = (m0, m0)\n  m1 = m0\n")), ["instance M (a, b)"]);
 }
+
+/// Two effects at a type that waits on a variable are the same only where the
+/// type is, whatever the variable; and finding that out takes no time.
+#[test]
+fn an_effect_at_a_type_that_waits_is_no_other() {
+    let ask = |ty: &str| format!("() -> Int ! Ask ({ty})");
+    let f = |from: &str, to: &str| format!("data Void\n\neffect Ask (a : Type) where\n  ask : () -> a\n\nf : (b : Bool) -> (c d : Type) -> ({}) -> ({})\nf b c d g = g\n", ask(from), ask(to));
+    let one = "case b of { True -> Void; False -> Int }";
+    let same = |from: &str, to: &str| errors(&f(from, to)).is_empty();
+    assert!(same(one, one));
+    assert!(same("if b then c else Int", "if b then c else Int"));
+    assert!(!same(one, "case b of { True -> Int; False -> Void }"));
+    assert!(!same("if b then c else Int", "if b then d else Int"));
+    // (what it took all the time there is to write down)
+    says(
+        "t : Int -> Int ! Console\nt n = n\n\nap : (a -> b ! e) -> a -> b ! e\nap f x = f x\n\ng : Int -> Int\ng x = x\n\n\
+         f : Bool -> Int ! Console\nf b = g (case (case b of { True -> 1; False -> 1 }) of p -> ap t p)\n",
+        &[],
+    );
+}

@@ -334,13 +334,33 @@ impl Checker {
     /// the same, with every solved metavariable in it expanded first: two
     /// `State ?1`s where `?1` has since been found to be `Int` are both
     /// `State Int`.
+    ///
+    /// A `case` that waits is its alternatives, each run on variables of its
+    /// own, as unifying two has it: not its environment, which is every
+    /// definition before it, and all that each of those is made of.
     pub fn effect_key(&self, v: &Rc<Value>) -> String {
+        self.effect_key_under(v, 0)
+    }
+
+    /// The same inside alternatives that bind `n` variables between them.
+    fn effect_key_under(&self, v: &Rc<Value>, n: usize) -> String {
+        // (past the level of any there is)
+        const BOUND: usize = usize::MAX / 2;
         let v = self.force(v.clone());
+        let alternative = |env: &Env, alt: &CaseAlt| -> String {
+            let k = alt.vars.len();
+            let env = (0..k).fold(env.clone(), |env, i| env.push(super::value::vvar(BOUND + n + i, "_")));
+            format!("{:?}: {}", alt.head, self.effect_key_under(&self.eval(&env, &alt.body), n + k))
+        };
         let spine = |sp: &[Elim]| -> String {
             sp.iter()
                 .map(|e| match e {
-                    Elim::App(a) => format!(" ({})", self.effect_key(a)),
-                    other => format!(" {other:?}"),
+                    Elim::App(a) => format!(" ({})", self.effect_key_under(a, n)),
+                    Elim::Unbox => " unbox".to_string(),
+                    Elim::Case(env, alts) => {
+                        let alts: Vec<String> = alts.iter().map(|alt| alternative(env, alt)).collect();
+                        format!(" case {{{}}}", alts.join("; "))
+                    }
                 })
                 .collect()
         };
@@ -350,6 +370,7 @@ impl Checker {
             Value::Rigid(l, _, sp) => format!("v{l:020}{}", spine(sp)),
             Value::Flex(m, sp) => format!("?{m:020}{}", spine(sp)),
             Value::Opaque(u, _, sp) => format!("c{u:020}{}", spine(sp)),
+            Value::Stuck(h, sp) => format!("({}){}", self.effect_key_under(h, n), spine(sp)),
             _ => super::value::atom_key(&v),
         }
     }
