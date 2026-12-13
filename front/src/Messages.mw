@@ -14,7 +14,7 @@
 
 use Strata.Tc (Tc, Report)
 use Idyll.Trace (alike)
-use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf, withoutAround)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf, withoutAround, zonk)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -71,6 +71,7 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
   let reports = getRef tc.reported in
   -- (the solutions quoted only if some error is to be said with types)
   let sols = if V.isEmpty reports then [] else solutionsOf tc in
+  let short = if V.any (\r -> match r with | (_, Report.Report k _ _) -> k == "Mismatch") reports then V.map (M.map (withoutAround tc)) sols else sols in
   -- each error, with the report made with it if one was: `errorOf` puts
   -- one in each list, in the same order, and `error` only the first
   let (said, _) =
@@ -80,7 +81,9 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
         | ((out, next), (at, kind)) ->
             match V.get reports next with
             | Just (a, Report.Report k ts ws) ->
-                if a == at and k == kind then (V.pushBack out (worded sols linear at (Report.Report k (if k == "Mismatch" then asWritten tc ts else ts) ws)), next + 1)
+                if a == at and k == kind then
+                  let (sols2, ts2) = if k == "Mismatch" and not (sameAsWritten tc ts) then (short, V.map (withoutAround tc) ts) else (sols, ts) in
+                  (V.pushBack out (worded sols2 linear at (Report.Report k ts2 ws)), next + 1)
                 else (V.pushBack out (plain at kind), next)
             | None -> (V.pushBack out (plain at kind), next))
       ([], 0)
@@ -92,11 +95,11 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
   let leftOut = \acc d -> message d == "unsolved hole" and V.any (\e -> message e == "the signature leaves something out" and whereAt e == whereAt d) acc in
   V.foldl (\acc d -> if V.elem d acc or leftOut acc d then acc else V.pushBack acc d) [] said
 
--- Two types with a local recursion as it is written, without what is around it,
--- unless that is all the two differ in.
-fun asWritten (tc : Checker s) (ts : [Core]) : [Core] ! { St s | e } =
-  let short = V.map (\c -> withoutAround tc c) ts in
-  if V.len short == 2 and alike (V.getOr Core.Error short 0) (V.getOr Core.Error short 1) then ts else short
+-- Whether two types are the same with each local recursion as it is written,
+-- without what is around it: then that is all they differ in, and is to be shown.
+fun sameAsWritten (tc : Checker s) (ts : [Core]) : Bool ! { St s | e } =
+  let short = V.map (\c -> withoutAround tc (zonk tc c)) ts in
+  V.len short == 2 and alike (V.getOr Core.Error short 0) (V.getOr Core.Error short 1)
 
 -- An error by its kind alone; a goal, and a hole filled in, are warnings,
 -- since what is around them can still be worked on.
