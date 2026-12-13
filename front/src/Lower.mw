@@ -98,11 +98,8 @@ def concatOp = "concatStrings"
 -- the place of the one it is as. `PKeyed` is a value of what such a family
 -- makes, `f a`, and before it the descriptor of that, which no one parameter
 -- is. `PHeld` is a value of a type that computes, `Of b`, as `any`.
--- `PUnheld` is a constructor's field that is a family that takes types, which
--- nothing is held for: a descriptor that nothing asks for (whatever would is
--- refused, the field being no `SFamily`).
 @derive(PartialEq)
-data Param = PValue Rep | PDesc | PSkip | PDict Rep Int [Int] | PFamily | PKeyed | PHeld | PUnheld
+data Param = PValue Rep | PDesc | PSkip | PDict Rep Int [Int] | PFamily | PKeyed | PHeld
 
 -- What a variable of Core's context is, in Cut.
 data Slot
@@ -2313,6 +2310,18 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
   -- passed)
   let w = noteLambdas l env head args in
   let walk = walkOf l env head args in
+  match M.andThen (\(wk : Walk) -> wk.applied) walk with
+  -- what comes back is a function where this is, and is applied here
+  | Just i ->
+      let parts = V.map (\a -> dataOf l a) args in
+      let first = V.foldl (\f a -> Core.App f a) (dataOf l head) (V.take parts i) in
+      let rest = V.foldl (\f a -> Core.App f (movedBy l env a 1 0)) (Core.Var 0 "given") (V.drop parts i) in
+      let (l2, t) = about l (Core.Let "given" first rest) in
+      term l2 env t k
+  | None -> applicationOf l env c head args walk k
+
+-- The same, where `head` is told of every argument.
+fun applicationOf (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk : Maybe Walk) (k : CutCons) : CutStmt ! { St s | e } =
   let wraps = match walk with | Just wk -> wk.wraps | None -> [] in
   -- what is given, or comes back, is of a type to be worked out, and so in a
   -- `def` that is given how it is held (a variable held as `any`, given as
@@ -2335,7 +2344,13 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
   let given = V.concatMap (\x -> match x with | (_, from, to) -> V.append (Ty.arrowReps l.tc env.scope from) (Ty.arrowReps l.tc env.scope to)) wraps in
   -- (an array written out is made of what is in it, and of no list)
   let items = match arrayLiteral l head args with | Just xs -> V.map (\x -> Ty.repOf l.tc env.scope (dataOf l x)) xs | None -> [] in
-  let more = match takes l env head with | Just n -> n - V.len args | None -> 0 in
+  let more =
+    match takes l env head with
+    | Just n if n > V.len args -> n - V.len args
+    -- (of a variable or a method it is not known how many it takes, but that
+    -- what it gives for these is a function)
+    | _ -> if (match walk with | Just wk -> wk.waits | None -> False) and reads l env head then 1 else 0
+  in
   let back =
     if more > 0 then
       let (rest, result) = Ty.functionParams l.tc env.scope (dataOf l c) more in
@@ -2728,6 +2743,24 @@ fun lambdaCount (l : L s) (c : Tm) : Int ! { St s | e } =
   | Just (_, _, _, body) -> 1 + lambdaCount l body
   | None -> 0
 
+-- Whether a function is there, or is read off a record and nothing is done
+-- for it: a variable, `d.un`.
+fun reads (l : L s) (env : LEnv s) (head : Tm) : Bool ! { St s | e } =
+  match constantOf l head with
+  | None -> Ty.isRead (notedData l env head)
+  | Just u ->
+      (match recOf l u with
+       | Just (l2, _, _, core) ->
+           let body = underLambdas l2 core in
+           not (Ty.isThere body) and Ty.isRead body
+       | None -> False)
+
+-- What a definition does, under all that it takes.
+fun underLambdas (l : L s) (c : Tm) : Core ! { St s | e } =
+  match lambda l c with
+  | Just (_, _, _, body) -> underLambdas l body
+  | None -> dataOf l c
+
 -- Whether what `head` applied to `args` gives is `any`: what a variable that
 -- holds it so has, what an operation gives that is declared to, and what is
 -- of a type `head` is told is (`Ty.walk`).
@@ -3079,7 +3112,6 @@ fun arguments (l : L s) (env : LEnv s) (params : [Param]) (args : [Arg]) (wants 
             in
             (match p with
              | Param.PSkip -> acc
-             | Param.PUnheld -> (vs, V.pushBack ds (i, pDesc l Rep.Any), fs, bs)
              | Param.PDesc -> typed 0
              | Param.PFamily -> typed 1
              | Param.PValue _ -> (V.pushBack vs (i, (x, wanted)), ds, fs, bs)
@@ -3200,7 +3232,6 @@ fun waiting (l : L s) (env : LEnv s) (head : Head2) (given : [CutProd]) (params 
         | ((ps, bs), (param, (step, (_, _, erased, _)))) ->
             (match (param, erased, V.head step) with
              | (Param.PSkip, _, _) -> acc
-             | (Param.PUnheld, _, _) -> (V.pushBack ps (pDesc l Rep.Any), bs)
              | (Param.PValue _, True, _) -> (V.pushBack ps (pUnit l), bs)
              | (Param.PHeld, True, _) ->
                  let (p, more) = toAny l env (pUnit l) Rep.Unit in
@@ -3428,34 +3459,36 @@ fun construct (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : CtorInfo) 
       -- what each field is declared, as what it holds is given
       let (kinds, shape) = M.unwrapOr ([], []) (Ty.ctorShape l.tc u) in
       let erased = Ty.erasedFields l.tc u in
-      let wide = Ty.wideFields l.tc u in
-      -- a field that is a type holds its descriptor, and one that is erased
-      -- is not there
+      -- what is a type is held as its descriptor, an argument its type does not
+      -- tell too, and what is erased is not there
+      let held = Ty.heldTypes l.tc u in
+      let typeAt = \i -> M.map (\n -> if n > 0 then Param.PFamily else Param.PDesc) (Ty.heldAt held i) in
       let params =
         V.append
-          (V.replicate nparams Param.PSkip)
+          (V.map (\i -> M.unwrapOr Param.PSkip (typeAt i)) (V.range 0 nparams))
           (V.map
             (\ir ->
               let i = fst ir in
               if V.getOr False erased i then Param.PSkip
               else
                 match fieldRepOf i (snd ir) kinds with
-                | Rep.Desc -> if V.elem (nparams + i) wide then Param.PUnheld else Param.PDesc
+                | Rep.Desc -> M.unwrapOr Param.PDesc (typeAt (nparams + i))
                 | Rep.Any -> Param.PHeld
                 | r -> Param.PValue r)
             (V.zip (V.range 0 (V.len shape)) shape))
       in
-      -- (and one that is a type that computes has none)
+      -- (and one that is a type that computes has none, but for a family that
+      -- does so whatever is given it: what is of that is `any`)
       let w2 =
         V.foldl
-          (\acc px ->
-            match px with
-            | (Param.PDesc, x) ->
+          (\acc ipx ->
+            match snd ipx with
+            | (Param.PDesc, x) if not (V.getOr False wants (fst ipx)) ->
                 let ty = typeData l env (erasedInner l x) in
                 if Ty.computes l.tc env.scope ty (there env) then notLowered l (nm ++ " holds the type " ++ Ty.text l.tc l.linear env.scope ty ++ ", which computes, and how a value of it is represented is not told") else ()
             | _ -> ())
           ()
-          (V.zip params args)
+          (V.zip (V.range 0 (V.len params)) (V.zip params args))
       in
       let given = V.map (\x -> Arg.Of x) args in
       if V.len args < V.len params then partial l env whole (Head2.HCon s) params given wants k
@@ -3588,9 +3621,8 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
               let info = ctorInfo l u in
               let w = match info with | Just (CtorInfo.CtorInfo _ dt _ _ _) -> note l.datas dt | None -> () in
               let nparams = match info with | Just (CtorInfo.CtorInfo _ _ _ p _) -> p | None -> 0 in
-              let held = Ty.typeFields l.tc u in
+              let held = Ty.heldTypes l.tc u in
               let erased = Ty.erasedFields l.tc u in
-              let wide = Ty.wideFields l.tc u in
               let declared = unknownFields l u in
               let reps = Ty.altReps l.tc (scopeOf env) (dataOf l scrutinee) (altOf a alt) in
               let abody = elaboratedAltBody a alt in
@@ -3604,7 +3636,7 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                     f >= 0 and not (V.getOr False declared f)
                 | None -> False
               in
-              let apart = not (V.isEmpty held) and not reads in
+              let apart = V.any M.isSome (V.drop held nparams) and not reads in
               -- the fields, and those that are `any`, each with what it is
               -- taken out into
               let (inner, fields, outOf) =
@@ -3612,17 +3644,20 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                   (\acc ix ->
                     match (acc, ix) with
                     | ((e, fs, os), (i, x)) ->
+                        (match Ty.heldAt held i with
+                         -- a type is held as its descriptor
+                         | Just 0 ->
+                             let (b, slot) = holding l x (Just Rep.Desc) in
+                             (pushSlot e slot, V.pushBack fs b, os)
+                         | Just _ ->
+                             let d = name l x in
+                             let which = name l "which" in
+                             (pushSlot e (Slot.SFamily d which), V.append fs [Binder.Binder d Rep.Desc, Binder.Binder which Rep.I64], os)
+                         | None ->
                         if i < nparams or V.getOr False erased (i - nparams) then
                           let name = match altOf a alt with | CaseAlt.CaseAlt _ nm _ _ -> nm in
                           (pushSlot (pushMade e name) Slot.SErased, fs, os)
                         else
-                          -- (one that is a family that takes types holds nothing)
-                          if V.elem i wide then (pushSlot e (Slot.STypeVar None x), V.pushBack fs (Binder.Binder (name l x) Rep.Desc), os)
-                          -- a field that is a type holds its descriptor
-                          else if V.any (\f -> fst f == i) held then
-                            let (b, slot) = holding l x (Just Rep.Desc) in
-                            (pushSlot e slot, V.pushBack fs b, os)
-                          else
                             let known = match V.get logical i with | Just t -> settled l e t | None -> None in
                             let isAny = V.getOr False declared (i - nparams) or V.get reps i == Just TRep.Any in
                             -- (as it was put there, if that is as `any`, which
@@ -3632,7 +3667,7 @@ fun caseNamed (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [El
                             if isAny and not (sameAsAny (M.unwrapOr Rep.Any known)) then
                               let bx = name l "b" in
                               (pushSlot e slot, V.pushBack fs (Binder.Binder bx Rep.Any), V.pushBack os (bx, b))
-                            else (pushSlot e slot, V.pushBack fs b, os))
+                            else (pushSlot e slot, V.pushBack fs b, os)))
                   (knowing l env innerScope, [], [])
                   (V.zip (V.range 0 (V.len vars)) vars)
               in
@@ -3781,7 +3816,7 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
              -- d; x :: r -> k x }`, resumes here with what each way gives)
              let (l3, cbody2) =
                match ty with
-               | Just t if not (V.isEmpty told) -> resuming l inner3 t cbody
+               | Just t if result or not (V.isEmpty told) -> resuming l inner3 t cbody
                | _ -> (l, cbody)
              in
              let s0 = term l3 inner3 cbody2 (kVar l kc) in
@@ -3875,21 +3910,31 @@ fun declarations (l : L s) (entry : Maybe Sym) (answer : Bool) : String ! { St s
               V.foldl
                 (\acc kv ->
                   match (acc, kv) with
-                  | ((o, rvs), (u, CtorInfo.CtorInfo cn _ _ _ _)) ->
+                  | ((o, rvs), (u, CtorInfo.CtorInfo cn _ _ nparams _)) ->
                       let (kinds, allFields) = M.unwrapOr ([], []) (Ty.ctorShape l.tc u) in
                       let erased = Ty.erasedFields l.tc u in
-                      let fields = V.concatMap (\ir -> if V.getOr False erased (fst ir) then [] else [snd ir]) (V.zip (V.range 0 (V.len allFields)) allFields) in
+                      let held = Ty.heldTypes l.tc u in
+                      let types = \n -> match n with | None -> [] | Just 0 -> [Rep.Desc] | Just _ -> [Rep.Desc, Rep.I64] in
+                      let fields =
+                        V.append
+                          (V.concatMap types (V.take held nparams))
+                          (V.concatMap
+                            (\ir ->
+                              if V.getOr False erased (fst ir) then []
+                              else match fieldRepOf (fst ir) (snd ir) kinds with | Rep.Desc -> types (Ty.heldAt held (nparams + fst ir)) | r -> [r])
+                            (V.zip (V.range 0 (V.len allFields)) allFields))
+                      in
                       -- a field of a type parameter: that parameter's variable
                       let (fs, rvs2) =
                         V.foldl
-                          (\a2 ir ->
+                          (\a2 r ->
                             match a2 with
                             | (f, rv) ->
-                                (match fieldRepOf (fst ir) (snd ir) kinds with
+                                (match r with
                                  | Rep.Var av -> (V.pushBack f (Rep.Var av), if V.elem av rv then rv else V.pushBack rv av)
                                  | other -> (V.pushBack f other, rv)))
                           ([], rvs)
-                          (V.zip (V.range 0 (V.len fields)) fields)
+                          fields
                       in
                       (V.pushBack o (cn, fs), rvs2))
                 ([], [])
@@ -4335,6 +4380,11 @@ fun dataDefs (l : L s) (s : Scope s) (defs : ShowDefs) (ctors : [(Int, String, [
 -- held only another's value says.
 fun shownFields (l : L s) (s : Scope s) (u : Int) (fields : [ShownField]) (held : [TRep]) : Maybe ([(Binder, Bool)], [CutProd]) ! { St s | e } =
   let declared = unknownFields l u in
+  -- (the types it holds, which are not shown)
+  let holds = Ty.heldTypes l.tc u in
+  let nparams = Ty.ctorParams l.tc u in
+  let place = \n -> if n > 0 then [(Binder.Binder (name l "w") Rep.I64, False)] else [] in
+  let types = V.concatMap (\h -> match h with | None -> [] | Just n -> V.append [(Binder.Binder (name l "d") Rep.Desc, False)] (place n)) (V.take holds nparams) in
   V.foldl
     (\acc ix ->
       match (acc, ix) with
@@ -4345,9 +4395,9 @@ fun shownFields (l : L s) (s : Scope s) (u : Int) (fields : [ShownField]) (held 
             (\r ->
               let n = name l "f" in
               let isAny = V.getOr False declared i or V.get held i == Just TRep.Any in
-              (V.pushBack binders (Binder.Binder n r, isAny), V.pushBack vars (pVar l n)))
+              (V.append (V.pushBack binders (Binder.Binder n r, isAny)) (M.unwrapOr [] (M.map place (Ty.heldAt holds (nparams + i)))), V.pushBack vars (pVar l n)))
             (match f with | ShownField.Value ty -> flatRep l s ty | _ -> Just Rep.Desc))
-    (Just ([], []))
+    (Just (types, []))
     (V.zip (V.range 0 (V.len fields)) fields)
 
 -- A data type's values as a field: in parentheses, if its constructor has

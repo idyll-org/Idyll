@@ -18,7 +18,7 @@ use Std.St (StRef, newRef, getRef, setRef)
 use Strata.Hir (Icit, Literal)
 use Strata.Core (Core, Builtin, Prim, Note, Head, CaseAlt, OpClause)
 use Strata.Core as C
-use Strata.Value (Value, Elim, Closure, Row)
+use Strata.Value (Value, Elim, Closure, Row, Env)
 use Strata.Value as Va
 use Strata.Grade as G
 use Strata.Tc (Tc, Meta, MetaInfo, MetaTy, CtorInfo, OpInfo, EffectInfo)
@@ -554,20 +554,52 @@ fun peel (c : Core) : Core =
   | Core.Runtime _ inner -> peel inner
   | _ -> c
 
--- A constructor's fields that are families that take types, `f : Type ->
--- Type`, each by its place among a constructor's arguments: what one makes
--- has no one descriptor, so there is nothing for it to hold.
-@pub fun wideFields (tc : Checker s) (ctor : Int) : [Int] ! { St s | e } =
+-- What a function's type, `.. -> cod`, gives for the argument `a`: that is
+-- worked out only if what is given is said by it, as a call in a call in a call
+-- would each be for every one round it.
+fun givenTo (tc : Checker s) (env : Env) (cod : Closure) (a : Core) : Value ! { St s | e } =
+  apply tc cod (if saysOf cod then eval tc env a else Value.Error)
+
+-- Whether what a function's type gives is said by what it is given.
+fun saysOf (cod : Closure) : Bool = match cod with | Closure.Closure _ body -> V.elem 0 (freeIn body 0)
+
+-- What a constructor's value holds of each of its arguments that is a type or a
+-- family, the erased ones first: for one, how many types it takes, as `former`
+-- says; None for anything else, and for one the value's own type tells, as an
+-- `a` of `Just : a -> Maybe a`.
+--
+-- What a type makes of how a value is held is a descriptor, and one a
+-- constructor takes and its type does not say is nowhere else: the `a` of `Sh :
+-- a -> (a -> String) -> Sh`, or the `b` of `Fst : Ex (a, b) -> Ex a`. So it is
+-- in the value, as a function is given one for its `{a : Type}`.
+@pub fun heldTypes (tc : Checker s) (ctor : Int) : [Maybe Int] ! { St s | e } =
   match Hm.lookup ctor (getRef tc.constants) with
   | None -> []
-  | Just ty -> wideFieldsFrom tc (ctorParams tc ctor) (initial tc).lvl 0 ty []
+  | Just ty ->
+      let base = (initial tc).lvl in
+      let (all, result) = formersFrom tc base ty [] in
+      let params = ctorParams tc ctor in
+      let told =
+        match force tc (fst (splitComp tc result)) with
+        | Value.Opaque _ _ sp ->
+            V.concatMap
+              (\e ->
+                match e with
+                | Elim.App x -> (match force tc x with | Value.Rigid l _ inner -> if V.isEmpty inner and l >= base and l < base + params then [l - base] else [] | _ -> [])
+                | _ -> [])
+              sp
+        | _ -> []
+      in
+      V.map (\ix -> if V.elem (fst ix) told then None else snd ix) (V.zip (V.range 0 (V.len all)) all)
 
-fun wideFieldsFrom (tc : Checker s) (params : Int) (lvl : Int) (i : Int) (ty : Value) (acc : [Int]) : [Int] ! { St s | e } =
+fun formersFrom (tc : Checker s) (lvl : Int) (ty : Value) (acc : [Maybe Int]) : ([Maybe Int], Value) ! { St s | e } =
   match force tc ty with
-  | Value.Pi name _ _ _ dom cod ->
-      let wide = match former tc dom with | Just n -> n > 0 | None -> False in
-      wideFieldsFrom tc params (lvl + 1) (i + 1) (apply tc cod (Va.vvar lvl name)) (if i >= params and wide then V.pushBack acc i else acc)
-  | _ -> acc
+  | Value.Pi name _ _ _ dom cod -> formersFrom tc (lvl + 1) (apply tc cod (Va.vvar lvl name)) (V.pushBack acc (former tc dom))
+  | _ -> (acc, ty)
+
+-- How many types what a constructor holds at the place `i` takes, if it holds a
+-- type or a family there.
+@pub fun heldAt (held : [Maybe Int]) (i : Int) : Maybe Int = V.getOr None held i
 
 -- A constructor's fields that are types, or families over values, each by
 -- its place among a `case` alternative's variables (after the constructor's
@@ -621,7 +653,31 @@ fun typeFieldsFrom (tc : Checker s) (params : Int) (lvl : Int) (i : Int) (ty : V
 @pub fun fieldRep (tc : Checker s) (s : Scope s) (r : Core) (ctor : Int) (field : Int) : TRep ! { St s | e } =
   match fieldOfRecord tc r ctor field with
   | None -> TRep.Computed
-  | Just c -> rep tc s (ofAnything tc (eval tc s.ctx.env c) 0)
+  | Just c ->
+      let v = eval tc s.ctx.env c in
+      let r' = rep tc s (ofAnything tc v 0) in
+      -- (one that computes, whatever is given it: the record was told that
+      -- what is of it is `any`, see `walk`)
+      if isUnknown r' and steady tc s v then TRep.Any else r'
+
+-- What the record `r`, of type `ty`, is to a function given it, if a field of
+-- its that is a family is one that computes: `anyType` is there for that, and
+-- the rest is as it is.
+fun toldRecord (tc : Checker s) (s : Scope s) (ty : Value) (r : Core) : Maybe Value ! { St s | e } =
+  match recordTypeFields tc ty with
+  | None -> None
+  | Just (ctor, fields) ->
+      let computing = V.concatMap (\f -> match fieldRep tc s r ctor (fst f) with | TRep.Any -> [fst f] | _ -> []) fields in
+      if V.isEmpty computing then None
+      else
+        (match T.ctorInfo tc ctor with
+         | None -> None
+         | Just (CtorInfo.CtorInfo nm _ _ params count) ->
+             let holds = \i ->
+               if V.elem i computing then Elim.App (anyType ())
+               else (match fieldOfRecord tc r ctor i with | Just c -> Elim.App (eval tc s.ctx.env c) | None -> Elim.App Value.Error)
+             in
+             Just (Value.Opaque ctor nm (V.map holds (V.range 0 (params + count)))))
 
 -- What a family makes of anything.
 fun ofAnything (tc : Checker s) (v : Value) (given : Int) : Value ! { St s | e } =
@@ -747,6 +803,21 @@ fun paramsFrom (tc : Checker s) (s : Scope s) (inner : Scope s) (t0 : Value) (n 
   | Core.Runtime (Note.Binds _ _) (Core.Lam _ _) -> True
   | _ -> False
 
+-- Whether a term is there, or is read off a record that is (`d.un`).
+@pub fun isRead (c : Core) : Bool =
+  match c with
+  | Core.Runtime _ c2 if not (isThere c) -> isRead c2
+  | Core.Case r alts ->
+      (match (V.len alts, V.head alts) with
+       | (1, Just (CaseAlt.CaseAlt _ _ vars body)) ->
+           (match unnoted body with
+            | Core.Var i _ -> i < V.len vars and isRead r
+            | _ -> False)
+       | _ -> False)
+  | _ -> isThere c
+
+fun unnoted (c : Core) : Core = match c with | Core.Runtime _ c2 -> unnoted c2 | _ -> c
+
 -- What a function type takes, each with its grade, if a constant, and its
 -- type, the first bound next in `s`.
 fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Maybe G.Grade, Core)]) : [(String, Maybe G.Grade, Core)] ! { St s | e } =
@@ -764,7 +835,7 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
 -- written out; and the functions given that take or give what is of it, each
 -- with its type here, and as the head is told it: what is given is a
 -- function that does with `any` what that one does (`Lower.converted`).
-@pub record Walk = { args : [TRep], result : TRep, waits : Bool, spoiled : Maybe String, wraps : [(Int, Value, Value)] }
+@pub record Walk = { args : [TRep], result : TRep, waits : Bool, spoiled : Maybe String, wraps : [(Int, Value, Value)], applied : Maybe Int }
 
 -- What `head` is given and gives back, applied to `args`.
 --
@@ -777,7 +848,10 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
 -- the other was made, which the head would take for a box: then the
 -- application is `spoiled`. `there` is which variables there are when the
 -- program runs, which may tell what the type is (`TRep.Stuck`); `wrapped` is
--- which arguments are functions that have been made ones of `any`.
+-- which arguments are functions that have been made ones of `any`. `applied` is
+-- how many of the arguments the head is told of, where what it gives for those
+-- is of a type it is told is `any`, and a function: `app {W} True f 4`, where a
+-- `W True` is an `Int -> Int`. The rest are for what comes back.
 @pub fun walk (tc : Checker s) (linear : Bool) (s : Scope s) (there : [Bool]) (wrapped : [Bool]) (head : Core) (args : [Core]) : Maybe Walk ! { St s | e } =
   match tyOf tc s head with
   | None -> None
@@ -790,11 +864,18 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
       -- it told of
       let theirs = match head with | Core.Opaque u _ -> effectParams tc u | _ -> 0 in
       let unkept = newRef None in
+      -- (a type that a constructor holds, its values are told of as a function
+      -- is of one it is given)
+      let held = match head with | Core.Opaque u _ -> (if constructor then heldTypes tc u else []) | _ -> [] in
+      let ofValue = newRef False in
+      let ofType = newRef False in
+      let applied = newRef None in
       let end =
         V.foldl
           (\acc ia ->
             match acc with
             | None -> None
+            | Just _ if M.isSome (getRef applied) -> acc
             | Just (t, plain, reps, marked, doms, same, wraps) ->
                 let (i, a) = ia in
                 (match known tc s t with
@@ -802,11 +883,11 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                      let isFormer = M.isSome (former tc dom) in
                      -- (a constructor's family is what it is here, as it is
                      -- where the value is matched on: see `altReps`)
-                     let v = (if constructor and isFormer then dataIn tc s (eval tc s.ctx.env a) else eval tc s.ctx.env a) in
+                     let v = (if constructor and isFormer then dataIn tc s (eval tc s.ctx.env a) else if isFormer or saysOf cod then eval tc s.ctx.env a else Value.Error) in
                      let here = match known tc s plain with | Value.Pi _ _ _ _ d c -> Just (d, c) | _ -> None in
                      let is = if isFormer then TRep.Desc else rep tc s dom in
                      let taken = not isFormer and not (isZero tc grade) and not (V.getOr False wrapped i) in
-                     let wrap = if taken and not constructor and converts tc s.ctx.lvl dom then here else None in
+                     let wrap = if taken and (not constructor or getRef ofValue) and converts tc s.ctx.lvl dom then here else None in
                      let wraps2 = match wrap with | Just (logical, _) -> V.pushBack wraps (i, logical, dom) | None -> wraps in
                      let doms2 = if taken and M.isNone wrap then V.pushBack doms dom else doms in
                      -- (the same, of the types given as they are)
@@ -817,7 +898,10 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                        let st = steady tc s v in
                        -- (what a constructor holds of a type is as it is, and
                        -- so is never made `any`; of a family, as it is told)
-                       if not constructor or st then
+                       let own = M.isSome (heldAt held i) in
+                       if not constructor or st or own then
+                         let w1 = if own then setRef ofValue True else () in
+                         let w2 = if constructor and not own then setRef ofType True else () in
                          let text = match marked with | None -> Just (valueText tc linear s v) | _ -> marked in
                          -- (its descriptor: see `Lower.arguments`)
                          Just (apply tc cod (anyType ()), plain2, V.pushBack reps TRep.Any, text, doms2, same and st, wraps2)
@@ -829,8 +913,18 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
                          let unclear = M.isNone (getRef unkept) and V.any (\l -> l >= s.ctx.lvl) (toldBy s given) and keeps tc s.ctx.lvl (apply tc cod (anyType ())) in
                          let w = if unclear then setRef unkept (Just (valueText tc linear s v)) else () in
                          Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2)
-                     else Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2)
-                 | _ -> None))
+                     else
+                       -- (a record with a family in it that computes, which the
+                       -- head is told of as it is of one it is given itself)
+                       (match (if constructor or isFormer then None else toldRecord tc s dom a) with
+                        | Just told -> Just (apply tc cod told, plain2, V.pushBack reps is, (if M.isNone marked then Just (text tc linear s a) else marked), doms2, same, wraps2)
+                        | None -> Just (apply tc cod v, plain2, V.pushBack reps is, marked, doms2, same, wraps2))
+                 | _ ->
+                     (match known tc s plain with
+                      | Value.Pi _ _ _ _ _ _ if M.isSome marked ->
+                          let w = setRef applied (Just i) in
+                          acc
+                      | _ -> None)))
           (Just (t0, t0, [], None, [], True, []))
           (V.zip (V.range 0 (V.len args)) args)
       in
@@ -841,12 +935,14 @@ fun stillToCome (tc : Checker s) (s : Scope s) (t : Value) (acc : [(String, Mayb
           let result = rep tc s bare in
           -- what it still takes, and gives in the end
           let waits = M.isSome marked and (match known tc s bare with | Value.Pi _ _ _ _ _ _ -> True | _ -> False) and toldAny tc s.ctx.lvl t in
-          if M.isNone marked or constructor then Just (Walk { args = reps, result, waits, spoiled = getRef unkept, wraps })
+          if M.isNone marked or (constructor and not (getRef ofValue)) then Just (Walk { args = reps, result, waits, spoiled = getRef unkept, wraps, applied = getRef applied })
           else
             -- (what an operation takes and gives is `any` at its handler too,
             -- whatever its effect is told)
-            let bad = V.any (\d -> fst (spoils tc s.ctx.lvl d same [])) doms or fst (restSpoils tc s.ctx.lvl t operation same []) in
-            Just (Walk { args = reps, result, waits, spoiled = if bad then marked else None, wraps })
+            -- (of two families, one it is told of and one its type is, what is
+            -- of which is not known)
+            let bad = (getRef ofValue and getRef ofType) or V.any (\d -> fst (spoils tc s.ctx.lvl d same [])) doms or fst (restSpoils tc s.ctx.lvl t operation same []) in
+            Just (Walk { args = reps, result, waits, spoiled = if bad then marked else getRef unkept, wraps, applied = getRef applied })
 
 -- Whether a constructor, what is left of whose type is `ty` of a family, has a
 -- field there when the program runs that is of it.
@@ -1178,7 +1274,7 @@ fun annotateFrom (tc : Checker s) (s0 : Scope s) (t : Value) (args : [Core]) (i 
       (match known tc s0 t with
        | Value.Pi _ _ _ _ dom cod ->
            let n = if isLam a then Just (lamNotes tc s (solvedType tc s0 (peel a)) dom) else None in
-           annotateFrom tc s0 (apply tc cod (eval tc s.env a)) args (i + 1) (V.pushBack acc n)
+           annotateFrom tc s0 (givenTo tc s.env cod a) args (i + 1) (V.pushBack acc n)
        | _ -> V.append acc (V.map (\x -> None) (V.drop args i)))
 
 -- A lambda's binders' grades and types, as `ty` (a function type) gives
@@ -1216,21 +1312,22 @@ fun formerFrom (tc : Checker s) (lvl : Int) (t : Value) : Bool ! { St s | e } =
   | None -> 0
 
 -- A constructor's shape: its erased arguments, each with whether it is a
--- type parameter, and its fields' representations, where `Var i` is the
+-- type parameter of its data type's, and its fields' representations, where `Var i` is the
 -- type parameter that is its `i`th erased argument.
 @pub fun ctorShape (tc : Checker s) (c : Int) : Maybe ([Bool], [TRep]) ! { St s | e } =
   match Hm.lookup c (getRef tc.constants) with
   | None -> None
   | Just ty ->
       let s = scope tc in
-      Just (shapeFrom tc (ctorParams tc c) s.ctx.lvl s 0 ty [] [])
+      Just (shapeFrom tc (heldTypes tc c) (ctorParams tc c) s.ctx.lvl s 0 ty [] [])
 
-fun shapeFrom (tc : Checker s) (params : Int) (base : Int) (s : Scope s) (i : Int) (ty : Value) (kinds : [Bool]) (fields : [TRep]) : ([Bool], [TRep]) ! { St s | e } =
+fun shapeFrom (tc : Checker s) (held : [Maybe Int]) (params : Int) (base : Int) (s : Scope s) (i : Int) (ty : Value) (kinds : [Bool]) (fields : [TRep]) : ([Bool], [TRep]) ! { St s | e } =
   match force tc ty with
   | Value.Pi name _ _ _ dom cod ->
       let lvl = s.ctx.lvl in
       let (kinds2, fields2) =
-        if i < params then (V.pushBack kinds (M.isSome (former tc dom)), fields)
+        -- (one the value itself tells is no parameter of its type)
+        if i < params then (V.pushBack kinds (M.isSome (former tc dom) and M.isNone (heldAt held i)), fields)
         -- a type, or a family, held as its descriptor
         else if M.isSome (former tc dom) then (kinds, V.pushBack fields TRep.Desc)
         else
@@ -1239,7 +1336,7 @@ fun shapeFrom (tc : Checker s) (params : Int) (base : Int) (s : Scope s) (i : In
             | TRep.Var l -> if l >= base then TRep.Var (l - base) else TRep.Any
             -- what a family of the type's own is at some types: as long as it
             -- is told by the type's parameters alone
-            | TRep.Of n -> if V.all (\l -> l >= base and l < base + params) (toldBy s (TRep.Of n)) then TRep.Of n else TRep.Any
+            | TRep.Of n -> if V.all (\l -> l >= base and l < base + params and M.isNone (heldAt held (l - base))) (toldBy s (TRep.Of n)) then TRep.Of n else TRep.Any
             | TRep.Field _ _ -> TRep.Any
             | TRep.Computed -> TRep.Any
             | TRep.Stuck _ -> TRep.Any
@@ -1247,7 +1344,7 @@ fun shapeFrom (tc : Checker s) (params : Int) (base : Int) (s : Scope s) (i : In
           in
           (kinds, V.pushBack fields r)
       in
-      shapeFrom tc params base (within s (X.bind s.ctx None name dom)) (i + 1) (apply tc cod (Va.vvar lvl name)) kinds2 fields2
+      shapeFrom tc held params base (within s (X.bind s.ctx None name dom)) (i + 1) (apply tc cod (Va.vvar lvl name)) kinds2 fields2
   | _ -> (kinds, fields)
 
 -- Which of a constructor's fields are erased, taken at grade 0 (`ok : [0]
@@ -1727,7 +1824,7 @@ fun effectsOf (tc : Checker s) (s : Scope s) (c : Core) (res : [Int]) : Maybe Ro
            if resumes then Just both
            else
              (match M.map (\t -> known tc s t) (tyOf tc s f) with
-              | Just (Value.Pi _ _ _ _ _ cod) -> Just (rowUnion both (rowParts tc (snd (splitComp tc (apply tc cod (eval tc s.ctx.env a))))))
+              | Just (Value.Pi _ _ _ _ _ cod) -> Just (rowUnion both (rowParts tc (snd (splitComp tc (givenTo tc s.ctx.env cod a)))))
               | _ -> None)
        | _ -> None)
   | Core.Let x rhs body ->
@@ -1846,7 +1943,7 @@ fun rowUnion (row : Row) (more : Row) : Row =
   | Core.Lam _ _ -> None
   | Core.App f a ->
       (match M.map (\t -> known tc s t) (tyOf tc s f) with
-       | Just (Value.Pi _ _ _ _ _ cod) -> Just (fst (splitComp tc (apply tc cod (eval tc s.ctx.env a))))
+       | Just (Value.Pi _ _ _ _ _ cod) -> Just (fst (splitComp tc (givenTo tc s.ctx.env cod a)))
        | _ -> None)
   | Core.BoxIntro e -> M.map (\a -> Value.BoxTy (Va.polyValue (Va.polyConstant G.any)) a) (tyOf tc s e)
   | Core.Unbox e ->

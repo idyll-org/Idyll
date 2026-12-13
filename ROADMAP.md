@@ -710,6 +710,10 @@ from what `idyll.lock` pinned.
     `any` by an object round it.
   - a local recursive function is lowered by what is known at every use of it
     (one used where `b` is `True` and where it is `False` knows neither).
+  - a constructor's value holds the descriptor of each type it takes and its
+    own type does not tell, `Sh : {a : Type} -> a -> (a -> String) -> Sh`, or
+    an evaluator's `Ap : {a b : Type} -> Ex (a -> b) -> Ex a -> Ex b`. A list's
+    or a pair's holds none.
   - what is known by a match is known of every type that mentions it, under a
     function or a projection too (`Of (f t)`, `Of s.flag`).
   - a package keeps the types of the recursive functions inside its
@@ -724,7 +728,8 @@ from what `idyll.lock` pinned.
   - a value whose type computes from an erased argument (`eval : {t : Ty} ->
     Expr t -> Val t`) kept, given to a function or an operation, or taken as
     a parameter: only giving back at once what a call gives is fine. Take `t`
-    as `{t : [] Ty}`, which leaves what calls it as it is. A constructor
+    as `{t : [] Ty}`, which leaves what calls it as it is. (A type that is
+    itself erased is no such argument: it is a descriptor.) A constructor
     cannot say that of an implicit argument yet (the patterns of both
     compilers take those to be erased), so one takes it as `(t : Ty)`, after
     its implicit ones. It is the same where the erased argument is a given
@@ -735,14 +740,12 @@ from what `idyll.lock` pinned.
     value of it: `len {Of (10 / n == 5)} Nil` stops where `n` is `0`.
   - a family that computes (`Of` itself) given to a function that takes or
     gives what it makes inside something else, a `List (b x)` or a pair, or
-    kept in a constructor's field.
+    to a constructor that keeps such a thing.
   - a value whose type has a family given only some of its arguments, made
     where those aren't known (`g : (a : Bool) -> Sigma Bool (F a)` by `g a =
     Sigma True (mk a True)`): what `F a` makes is held one way where `a` is
     `True` and another where it is `False`. Made in an alternative of each, it
     is lowered.
-  - what a constructor's field that is a family that takes types, `f : Type
-    -> Type`, makes: the field has no one descriptor to hold.
   - an answer with a value in it whose type is computed from another (`Sigma
     True 3 : Sigma Bool Of`) is run, and only its type is printed. So is one
     of a type that holds itself at ever larger types (`data Nest a = Nl | Cs

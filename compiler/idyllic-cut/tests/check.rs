@@ -211,6 +211,41 @@ def idyll:Main/\"#entry\" (; k_8: ptr) =
   ; k_8
 "
     );
-    assert_eq!(checked(&text), ["in idyll:Main/\"#entry\": a function is given `i64`, and takes `any`"]);
+    assert_eq!(checked(&text), ["in idyll:Main/\"#entry\": a resumption is given `i64`, and takes `any`"]);
+    assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
+}
+
+/// The same where a function that takes the number may be there too, which the
+/// resumption is not excused by.
+#[test]
+fn a_resumption_beside_a_function_takes_what_its_operation_gives() {
+    let text = format!(
+        "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n{BOX}\
+effect idyll:Main/G {{ gi(any) -> any }}
+
+def idyll:Main/give (f_1: ptr; k_2: ptr) =
+  <f_1 | apply(3; k_2)>
+
+def idyll:Main/\"#entry\" (; k_8: ptr) =
+  handle {{
+    idyll:Main/G.gi(x_9: any; r_10: ptr, k_11: ptr) =>
+      <cocase {{
+        apply(n_12: i64; k_13: ptr) =>
+          prim add(n_12, 1; k_13)
+      }} | μ̃ f_14: ptr.
+        idyll:Main/give(f_14; μ̃ n_15: i64.
+          idyll:Main/give(r_10; k_11))>;
+    return(r_16: i64; k_17: ptr) =>
+      <r_16 | k_17>
+  }} in μ b_18.
+    perform idyll:Main/G.gi(idyll:Prelude/\"#Box\".Box(3); μ̃ b_19: ptr.
+      <b_19 | case {{
+        idyll:Prelude/\"#Box\".Box(v_20: i64) =>
+          <v_20 | b_18>
+      }}>)
+  ; k_8
+"
+    );
+    assert_eq!(checked(&text), ["in idyll:Main/give: a resumption is given `i64`, and takes `any`"]);
     assert!(matches!(run(&text), Outcome::Wrong(_)), "{:?}", run(&text));
 }
