@@ -34,7 +34,7 @@ on:
   workflow_call:
     inputs:
       channel:
-        description: "`stable` or `nightly`: what the build says it is"
+        description: "`stable`, `nightly` or `edge`: what the build says it is"
         type: string
         required: true
       date:
@@ -97,25 +97,38 @@ jobs:
         shell: bash
         run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
 
-      - name: Install Meadow (nightly)
+      # An edge build is made with Meadow's own edge build, where there is one.
+      - name: Which Meadow to build with
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          release=nightly
+          if [ "$CHANNEL" = edge ] && gh release view edge --repo meadow-lang/meadow > /dev/null 2>&1; then
+            release=edge
+          fi
+          echo "building with Meadow's $release"
+          echo "MEADOW_RELEASE=$release" >> "$GITHUB_ENV"
+
+      - name: Install Meadow
         if: runner.os != 'Windows'
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/meadow-lang/meadow/master/scripts/meadowup-init.sh | sh -s -- --version nightly
+          curl -fsSL https://raw.githubusercontent.com/meadow-lang/meadow/master/scripts/meadowup-init.sh | sh -s -- --version "$MEADOW_RELEASE"
           echo "$HOME/.meadow/bin" >> "$GITHUB_PATH"
 
       # (meadowup-init.sh has no Windows build to fetch: meadowup's own)
-      - name: Install Meadow (nightly)
+      - name: Install Meadow
         if: runner.os == 'Windows'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          gh release download nightly --repo meadow-lang/meadow --pattern meadowup-x86_64.exe --dir "$RUNNER_TEMP"
-          "$RUNNER_TEMP/meadowup-x86_64.exe" install nightly --no-modify-path
+          gh release download "$MEADOW_RELEASE" --repo meadow-lang/meadow --pattern meadowup-x86_64.exe --dir "$RUNNER_TEMP"
+          "$RUNNER_TEMP/meadowup-x86_64.exe" install "$MEADOW_RELEASE" --no-modify-path
           echo "$USERPROFILE\\.meadow\\bin" >> "$GITHUB_PATH"
 
       - name: Say which build it is
@@ -130,6 +143,7 @@ jobs:
           case "$CHANNEL" in
             stable) version="0.1.0-alpha ($day $commit)" ;;
             nightly) version="0.1.0-alpha-nightly ($day $commit)" ;;
+            edge) version="0.1.0-alpha-edge ($day $commit)" ;;
             *) version="0.1.0-alpha-dev ($day $commit)" ;;
           esac
           grep -q 'version "0.1.0-alpha (dev)"' front/src/Main.mw

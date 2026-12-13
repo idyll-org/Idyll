@@ -23,7 +23,7 @@ on:
   pull_request:
   merge_group:
   push:
-    branches: [master]
+    branches: [master, edge]
   workflow_dispatch:
 
 concurrency:
