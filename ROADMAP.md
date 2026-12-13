@@ -718,7 +718,12 @@ from what `idyll.lock` pinned.
     function or a projection too (`Of (f t)`, `Of s.flag`). So is what one
     says a type is: an `n : a` is an `Int` where a `Rep a` beside it is `RI`,
     the way well-typed evaluators, dynamic values, typed printf and stack
-    machines are written (`corpus/idioms.txt`, 85 programs).
+    machines are written (`corpus/idioms.txt`, 98 programs).
+  - what is `any` as it is, a pointer or a string, is given so by a call that
+    Meadow sees nothing through (`#any`): in the copy of a generic function
+    for an `Int`, the alternative for a string has a number where the string
+    was, and a word may not be given to `any`. The tests look at each copy
+    (`copies.rs`).
   - a package keeps the types of the recursive functions inside its
     definitions, so a program linked of packages is the program it is as a
     file.

@@ -12,6 +12,7 @@
 //! runs.
 
 pub mod check;
+pub mod copies;
 mod flow;
 pub mod lower;
 pub mod parse;

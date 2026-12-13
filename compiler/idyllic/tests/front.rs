@@ -237,6 +237,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "a-known-instance-whose-family-computes", "an-instance-with-a-type-and-a-family-over-it",
             "a-method-given-part-of-its-arguments",
             "families-and-reps", "type-representations", "equal-to-what-computes",
+            "in-a-dependent-pair-by-a-rep", "given-to-any-at-every-kind",
         ],
     ),
     (

@@ -260,6 +260,9 @@ struct Lower<'t> {
     /// whether a value has been put in a box to go where an operation takes
     /// or gives `any` (see [`Lower::boxed`]), so the box's type is declared
     boxes_used: bool,
+    /// the `def`s that give a pointer or a string as `any`, made so far (see
+    /// [`Lower::keeper`])
+    keepers: Vec<Def>,
     /// the resumptions of clauses whose operation gives `any`: what they
     /// resume with goes as `any`
     boxed_resumes: std::collections::HashSet<String>,
@@ -405,6 +408,7 @@ fn lower_once(
         atoms: std::collections::HashSet::new(),
         natives_made: std::collections::HashSet::new(),
         boxes_used: false,
+        keepers: Vec::new(),
         generics: HashMap::new(),
         frames: Vec::new(),
         learned,
@@ -1288,6 +1292,7 @@ impl Lower<'_> {
     /// The same, whose value is to be given as `any`, or which is a type and
     /// whose descriptor is, as `takes` says.
     fn finished_for(&mut self, symbol: &Symbol, env: &Env, body: &Rc<Core>, params: Vec<Binder>, rep_vars: Vec<(String, String)>, takes: (bool, bool)) -> Def {
+        let takes = (takes.0 || !takes.1 && self.is_any(env, body), takes.1);
         let row = if takes.1 { Some(EffectRow::default()) } else { self.row(env, body) };
         self.finished_with(symbol, env, params, rep_vars, row, takes, &mut |this, k| this.term(env, body, k))
     }
@@ -1461,14 +1466,13 @@ impl Lower<'_> {
             Core::Runtime(Note::Erased, _) => Statement::Cut(Producer::Unit, k),
             Core::Runtime(Note::Goal(name), _) => self.goal_reached(name),
             Core::Runtime(Note::Forced, inner) => match &**inner {
-                Core::Case(_, alts) => match alts.first() {
-                    // the one alternative its type allows, nothing looked at
+                Core::Case(scrutinee, alts) => match alts.first() {
+                    // the one alternative its type allows, nothing looked at:
+                    // but what it says the variables of that type are
                     Some(alt) => {
-                        let mut inner_env = env.clone();
-                        for x in &alt.vars {
-                            inner_env.scope = self.typer.bind_unknown(&inner_env.scope, x);
-                            inner_env.slots.push(Slot::Erased);
-                        }
+                        let scope = self.typer.alt_scope(&env.scope, scrutinee, alt);
+                        let mut inner_env = self.knowing(env, scope);
+                        inner_env.slots.extend(alt.vars.iter().map(|_| Slot::Erased));
                         self.term(&inner_env, &alt.body, k)
                     }
                     None => Statement::Error("a case with no alternatives was reached".into()),
@@ -1535,7 +1539,22 @@ impl Lower<'_> {
         let v = self.name("v");
         let rep = self.rep_of(env, c);
         let body = rest(self, Producer::Var(v.clone()));
-        self.term(env, c, Consumer::MuTilde(Binder { name: v, rep }, Box::new(body)))
+        self.bound_to(env, c, Binder { name: v, rep }, false, body)
+    }
+
+    /// Whether `c`'s value is held as `any`: of a type that computes to one
+    /// whose values are pointers or strings, whichever it is. What an
+    /// alternative gives of one is known to be either.
+    fn is_any(&mut self, env: &Env, c: &Rc<Core>) -> bool {
+        self.typer.rep_of(&env.scope, c) == typer::Rep::Any
+    }
+
+    /// `k`, a continuation given `c`'s value, takes it as `any` if that is how
+    /// one of its type is held.
+    fn answered(&mut self, env: &Env, c: &Rc<Core>, k: &str) {
+        if self.is_any(env, c) {
+            self.as_any.insert(k.into());
+        }
     }
 
     /// Whether `k` takes what it is given as `any`.
@@ -1546,7 +1565,7 @@ impl Lower<'_> {
     /// What gives `k` the value of `c` as `any`, given it as it is.
     fn given_any(&mut self, env: &Env, c: &Rc<Core>, k: Consumer) -> Consumer {
         let rep = self.rep_of(env, c);
-        if same_as_any(&rep) {
+        if rep == Rep::Any || self.makes(c) {
             return k;
         }
         let v = self.name("v");
@@ -1555,10 +1574,70 @@ impl Lower<'_> {
         Consumer::MuTilde(Binder { name: v, rep }, Box::new(binding(bound, Statement::Cut(p, k))))
     }
 
+    /// Whether `c` is made where it is, a function, a string or a
+    /// constructor's value: a pointer or a string, whatever becomes of what is
+    /// round it (see [`Self::kept`]).
+    fn makes(&self, c: &Rc<Core>) -> bool {
+        let mut c = c;
+        while let Core::Runtime(Note::Binds { .. } | Note::Has(_), inner) = &**c {
+            c = inner;
+        }
+        match &**c {
+            Core::Lam(..) | Core::BoxIntro(_) | Core::Lit(Lit::Str(_)) => true,
+            _ => matches!(&*applied_to(c).0, Core::Opaque(u, _) if self.ctors.contains_key(u)),
+        }
+    }
+
+    /// `p`, a pointer or a string as `rep` says, as `any`: as it is, but by a
+    /// call that no optimiser sees through (`#any`).
+    ///
+    /// Meadow makes a copy of a function generic in `a` for each way an `a` is
+    /// held, and puts a variable for another bound to it. In the alternative
+    /// where a `Rep a` is `RS`, an `x : a` is bound again as a string; in the
+    /// copy for an `Int` that alternative is never reached, but it is there,
+    /// and has the number wherever the string was. Nothing minds that but
+    /// `any`, where Meadow refuses a word it can see (`docs/CUT.md`, open
+    /// question 2). Where the variable came from is no help: it may have been
+    /// given to a small function, whose body is put where it was called.
+    fn kept(&mut self, p: Producer, rep: &Rep, bound: &mut Bound) -> Producer {
+        if !matches!(p, Producer::Var(_)) || *rep == Rep::Any {
+            return p;
+        }
+        let (k, v) = (self.name("k"), self.name("v"));
+        let symbol = self.keeper(rep);
+        bound.push((v.clone(), Rep::Any, Producer::Mu(k.clone(), Box::new(Statement::Call(symbol, vec![p], vec![Consumer::Var(k)])))));
+        Producer::Var(v)
+    }
+
+    /// The `def` that gives what it is given, a pointer or a string as `rep`
+    /// says, as `any`. It calls itself where nothing gets to, as what does is
+    /// put in place of no call of it.
+    fn keeper(&mut self, rep: &Rep) -> Symbol {
+        let symbol = Symbol::idyll("Prelude", "#any").child(if *rep == Rep::Str { "str" } else { "ptr" });
+        if !self.keepers.iter().any(|d| d.symbol == symbol) {
+            let [x, k, b, no, yes] = ["x", "k", "b", "u", "u"].map(|x| self.name(x));
+            let unit = |u: String, s: Statement| Consumer::MuTilde(Binder { name: u, rep: Rep::Unit }, Box::new(s));
+            let given = Statement::Cut(Producer::Var(x.clone()), Consumer::Var(k.clone()));
+            let again = Statement::Call(symbol.clone(), vec![Producer::Var(x.clone())], vec![Consumer::Var(k.clone())]);
+            let test = Statement::Prim("if".into(), vec![Producer::Var(b.clone())], vec![unit(no, given), unit(yes, again)]);
+            let body = Statement::Prim("eq".into(), vec![Producer::Int(0), Producer::Int(1)], vec![Consumer::MuTilde(Binder { name: b, rep: Rep::Bool }, Box::new(test))]);
+            self.keepers.push(Def {
+                symbol: symbol.clone(),
+                rep_vars: Vec::new(),
+                effect_vars: Vec::new(),
+                params: vec![Binder { name: x, rep: rep.clone() }],
+                conts: vec![k],
+                row: Some(EffectRow::default()),
+                body,
+            });
+        }
+        symbol
+    }
+
     /// `c`'s value in the variable `x` for `rest`, as `any` where that is how
     /// `x` holds it as nothing told more (`as_any`).
     fn bound_to(&mut self, env: &Env, c: &Rc<Core>, x: Binder, as_any: bool, rest: Statement) -> Statement {
-        match as_any {
+        match as_any || x.rep == Rep::Any {
             false => self.term(env, c, Consumer::MuTilde(x, Box::new(rest))),
             true => self.term_as_any(env, c, x.name, rest),
         }
@@ -1718,6 +1797,7 @@ impl Lower<'_> {
         let params = vec![self.bind_method_param(&mut inner, &x, grade, ty.as_ref(), false)];
         let row = self.row(&inner, &body);
         let k = self.name("k");
+        self.answered(&inner, &body, &k);
         let s = self.term(&inner, &body, Consumer::Var(k.clone()));
         Producer::Cocase(vec![Method { name: "apply".into(), params, conts: vec![k], row, body: s }])
     }
@@ -2492,7 +2572,7 @@ impl Lower<'_> {
         match (here == typer::Rep::Any, there == typer::Rep::Any) {
             (false, true) => {
                 let rep = self.rep_told(env, here, from);
-                if same_as_any(&rep) {
+                if rep == Rep::Any {
                     return k;
                 }
                 let v = self.name("v");
@@ -2637,7 +2717,7 @@ impl Lower<'_> {
     /// of it is `bound` to a name, for what uses it to come after.
     fn to_any(&mut self, env: &Env, p: Producer, rep: &Rep, bound: &mut Bound) -> Producer {
         match rep {
-            Rep::Any | Rep::Ptr | Rep::Str => p,
+            Rep::Any | Rep::Ptr | Rep::Str => self.kept(p, rep, bound),
             Rep::Var(a) => {
                 let Some(d) = self.descriptor_named(env, a) else { return p };
                 let (k, b, u, v) = (self.name("k"), self.name("b"), self.name("u"), self.name("u"));
@@ -2929,7 +3009,9 @@ impl Lower<'_> {
                         _ => self.descriptors(env, &ty, n, &mut bound),
                     });
                 }
-                Param::Value(_) => values.push((i, (a.clone(), wants.get(i) == Some(&true)))),
+                // (one of a type that is a pointer or a string whichever it
+                // computes to is held as `any` too)
+                Param::Value(rep) => values.push((i, (a.clone(), *rep == Rep::Any || wants.get(i) == Some(&true)))),
                 // (an operation has a place for an erased one all the same)
                 Param::Held if matches!(**a, Core::Runtime(Note::Erased, _)) => {
                     let unit = self.to_any(env, Producer::Unit, &Rep::Unit, &mut bound);
@@ -3420,6 +3502,7 @@ impl Lower<'_> {
         }
         if !matches!(k, Consumer::Var(_) | Consumer::Halt) {
             let j = self.name("j");
+            self.answered(env, whole, &j);
             let inner = self.case(env, whole, scrutinee, alts, Consumer::Var(j.clone()));
             return Statement::Cut(Producer::Mu(j, Box::new(inner)), k);
         }
@@ -3621,6 +3704,7 @@ impl Lower<'_> {
                 Some(t) if result || !told.is_empty() => self.resuming(&inner, t, &body),
                 _ => body,
             };
+            self.answered(&inner, &body, &kc);
             let mut s = self.term(&inner, &body, Consumer::Var(kc.clone()));
             for (b, held) in unboxed.into_iter().rev() {
                 s = self.taken_out(&inner, b, held, s);
@@ -3633,9 +3717,11 @@ impl Lower<'_> {
         let mut inner = env.clone();
         let x = self.bind_method_param(&mut inner, &x, grade, ty.as_ref(), false);
         let kc = self.name("k");
+        self.answered(&inner, &ret, &kc);
         let s = self.term(&inner, &ret, Consumer::Var(kc.clone()));
         let ret_clause = (x, kc, s);
         let b = self.name("b");
+        self.answered(env, body, &b);
         let body = self.term(env, body, Consumer::Var(b.clone()));
         Statement::Handle(Box::new(Handle { clauses: cut_clauses, ret: ret_clause, body_cont: b, body, cont: k }))
     }
@@ -3763,7 +3849,11 @@ impl Lower<'_> {
             natives,
             effects,
             vals: std::mem::take(&mut self.vals),
-            defs: std::mem::take(&mut self.defs),
+            defs: {
+                self.keepers.sort_by_key(|d| d.symbol.to_string());
+                self.defs.append(&mut self.keepers);
+                std::mem::take(&mut self.defs)
+            },
         }
     }
 }

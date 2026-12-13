@@ -2496,3 +2496,309 @@ g0 r x = go 2
   where go : Int -> a
         go i = if i <= 0 then (case r of { RB -> sn (3, False); RF -> 0.5; o -> mk r }) else go (i - 1)
 g0 RB True
+%%%
+-- an-erased-equality
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+data Dyn : Type 1 where
+  Dyn : {a : Type} -> Rep a -> a -> Dyn
+
+-- 1 an erased equality, the type hidden
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> Int
+f Refl RI x y = x + y
+f Refl RS x y = stringByteLength (x ++ y)
+f Refl RF x y = if x + y > 2.0 then 1 else 0
+g : (d : [] Dyn) -> Int
+g (Dyn.Dyn r x) = f Refl r x x
+(g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))
+%%%
+-- thrown-by-a-rep
+use Std.Exn (Exn, throw, toResult)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+use Rep.*
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f RS x u = throw x
+f RI x u = x
+toResult (f RI 4)
+%%%
+-- put-by-a-rep
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 8 std state
+use Std.State (State, get, put, runState)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! State String
+f r x u = case r of { RS -> let _ = put x in 1; RI -> let _ = put "n" in x; RF -> 0 }
+(runState "s" (f RI 4), runState "s" (f RS "abcd"), runState "s" (f RF 3.0))
+%%%
+-- yielded-by-a-rep
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+
+-- 2 yield of a list known
+use Std.Yield (Yield, yield, collect)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Yield String
+f RS x u = let _ = yield x in yield (x ++ "!")
+f RI x u = yield "${x}"
+f r x u = ()
+(collect (f RI 4), collect (f RS "a"), collect (f RF 2.5))
+%%%
+-- thrown-by-an-equality
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+
+-- 9 equality
+use Std.Exn (Exn, throw, toResult)
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a : Type} -> Maybe (Eq a String) -> (x : [] a) -> () -> Int ! Exn String
+f (Just Refl) x u = throw x
+f Nothing x u = 1
+(toResult (f Nothing 4), toResult (f (Just Refl) "s"), toResult (f Nothing 2.5))
+%%%
+-- said-by-a-rep
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 5 a plain program: an effect of one type, with a string
+effect Say (t : Type) where
+  say : t -> ()
+h : (() -> () ! Say String) -> String
+h f = handle (let _ = f () in "") with
+  return s -> s
+  say s k -> s ++ k ()
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Say String
+f r x u = case r of { RS -> say x; RI -> say "${x}"; RF -> say "f" }
+(h (f RI 4), h (f RS "abcd"), h (f RF 3.0))
+%%%
+-- given-to-an-operation-by-a-rep
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 1
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+f r x = case r of { RS -> run (\(w : ()) -> op RS x); RI -> x; RF -> x }
+(f RI 4, f RS "abcd", f RF 3.0)
+%%%
+-- state-run-in-an-alternative
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+
+-- 4 the state's own type, matched
+use Std.State (State, get, put, runState)
+up : {a : Type} -> Rep a -> a -> String -> (String, String)
+up RS x s = runState s (\u -> let _ = put x in let t = get () in t ++ x)
+up RI n s = runState s (\u -> let _ = put "${n}" in get ())
+up r x s = (s, s)
+(up RS "a" "b", up RI 4 "b", up RF 2.5 "c")
+%%%
+-- in-a-dependent-pair-by-a-rep
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 7 a dependent pair made in the alternative
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Sg
+f r x = case r of { RS -> Sg.Sg False x; RI -> Sg.Sg True x; RF -> Sg.Sg True 1 }
+g : Sg -> String
+g (Sg.Sg True n) = "${n}"
+g (Sg.Sg False s) = s
+(g (f RI 4), g (f RS "abcd"), g (f RF 3.0))
+%%%
+-- fields-yielded
+-- 79 the same, yielding the string as it is
+use Std.Yield (Yield, yield, collect)
+data Fd : Type -> Type 1 where
+  FI : Fd Int
+  FS : Fd String
+  FL : {a : Type} -> Fd a -> Fd (List a)
+use Fd.*
+out : {a : Type} -> (f : [] Fd a) -> (x : [] a) -> () ! Yield String
+out FI n = yield "${n}"
+out FS s = yield s
+out (FL f) Nil = ()
+out (FL f) (x :: xs) = let _ = out f x in out (FL f) xs
+collect (\u -> let _ = out FI 3 in let _ = out FS "a" in out (FL (FL FI)) ((1 :: 2 :: Nil) :: Nil :: Nil))
+%%%
+-- yielded-in-a-catch-all
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+
+-- 3 inside one
+use Std.Yield (Yield, yield, collect)
+ls : {a : Type} -> Rep a -> (x : [] a) -> List a
+ls RI x = collect (\u -> yield (x + 1))
+ls r x = collect (\u -> let _ = yield x in yield x)
+ls RF 2.5
+%%%
+-- matched-at-every-kind
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RB : Rep Bool
+  RC : Rep Char
+  RU : Rep ()
+  RW : Rep Int8
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+  RM : {a : Type} -> Rep a -> Rep (Maybe a)
+  RA : {a : Type} -> Rep a -> Rep (Array a)
+  RN : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+use Rep.*
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+code : Char -> Int
+code 'a' = 1
+code c = 2
+mk : {a : Type} -> Rep a -> a
+mk RI = 1
+mk RF = 0.5
+mk RS = "s"
+mk RB = True
+mk RC = 'b'
+mk RU = ()
+mk RW = 1
+mk (RL r) = Nil
+mk (RP r s) = (mk r, mk s)
+mk (RM r) = Nothing
+mk (RA r) = #[mk r;]
+mk (RN r s) = \x -> mk s
+f : {a : Type} -> Rep a -> (x : [] a) -> Int
+f (RI) x = x % 5 + x * 2
+f (RF) x = if x * 2.0 > 1.0 then 1 else 2
+f (RS) x = stringByteLength (x ++ "!")
+f (RB) x = if x then 3 else 4
+f (RC) x = code x
+f (RU) x = case x of () -> 5
+f (RW) x = if x + x == x then 6 else 7
+f (RL r) x = len x + (case x of { Nil -> 0; y :: ys -> len ys })
+f (RP r s) x = case x of (u, v) -> len (u :: Nil) + len (v :: Nil)
+f (RM r) x = case x of { Just y -> len (y :: Nil); Nothing -> 0 }
+f (RA r) x = arrayLen x + (case arrayIndex x 0 of { Just p -> len (arrayAt x 0 p :: Nil); Nothing -> 0 })
+f (RN r s) x = len (x (mk r) :: Nil)
+(f RI 4, f RF 2.5, f RS "ab", f RB True, f RC 'a', f RU (), f RW (3 : Int8), f (RL RI) (1 :: 2 :: Nil), f (RP RI RS) (1, "a"), f (RM RF) (Just 2.5), f (RA RI) #[1; 2], f (RN RI RI) (\n -> n + 1))
+%%%
+-- given-to-any-at-every-kind
+use Std.Exn (Exn, throw, toResult)
+use Std.State (State, get, put, runState)
+use Std.Yield (Yield, yield, collect)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+data Some : Type 1 where
+  Some : {a : Type} -> Rep a -> a -> Some
+Of : Bool -> Type
+Of True = String
+Of False = Int
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+fail : String -> Int ! Exn String
+fail s = throw s
+th : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+th RS x u = let y = x in fail y
+th RI x u = x
+th r x u = 0
+tl : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn (List a)
+tl r x u = throw (x :: x :: Nil)
+st : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! State String
+st RS x u = let _ = put x in stringByteLength (get ())
+st RF x u = let _ = put "f" in if x > 1.0 then 1 else 0
+st r x u = 2
+ye : {a : Type} -> Rep a -> (x : [] a) -> List a
+ye RS x = collect (\u -> let _ = yield x in yield (x ++ "!"))
+ye r x = collect (\u -> yield x)
+sg : {a : Type} -> Rep a -> a -> Sg
+sg RS x = Sg.Sg True x
+sg RI x = Sg.Sg False x
+sg r x = Sg.Sg False 9
+un : Sg -> Int
+un (Sg.Sg True s) = stringByteLength s
+un (Sg.Sg False n) = n
+so : {a : Type} -> Rep a -> a -> Some
+so RS x = Some.Some RS x
+so r x = Some.Some (RL r) (x :: Nil)
+os : Some -> Int
+os (Some.Some RS s) = stringByteLength s
+os (Some.Some (RL r) xs) = 10 + len xs
+os s = 0
+app : {f : Bool -> Type} -> (b : Bool) -> (h : f b -> Int) -> f b -> Int
+app b h x = h x
+fa : {a : Type} -> Rep a -> a -> Int
+fa RS x = app {Of} True (\s -> stringByteLength s) x
+fa RI x = app {Of} False (\n -> n + 1) x
+fa r x = 3
+all : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Result String Int, Int, (Int, String), List a, Int, Int, Int)
+all r x = (toResult (th r x), (case toResult (tl r x) of { Ok n -> n; Err ys -> len ys }), runState "s" (st r x), ye r x, un (sg r x), os (so r x), fa r x)
+(all RI 4, all RF 2.5, all RS "abc", all (RL RI) (1 :: Nil))
