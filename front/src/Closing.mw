@@ -36,7 +36,7 @@ use Strata.Ctx (Ctx)
 use Idyll.Termination (Counted, ends, allEnd, arity)
 use Strata.Graph (components)
 use Lingua.Lang as Lang
-use Idyll.Elab (Checker, Nested, Undecided, settleRest, retryPostponed, closeOpened, closeRows, reportHoles, reportGoals, reportUnsolved, reportUnsaid, checkLinearWants, linearUsage, linearBox, declaresDiv, opaquesIn, partsOf, headOf)
+use Idyll.Elab (Checker, Nested, Undecided, solutionOf, settleRest, retryPostponed, closeOpened, closeRows, reportHoles, reportGoals, reportUnsolved, reportUnsaid, checkLinearWants, linearUsage, linearBox, declaresDiv, opaquesIn, partsOf, headOf)
 use Idyll.Overloads as O
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
@@ -373,7 +373,7 @@ fun coreOf (u : Int) (members : [(Int, Core)]) : Core = M.unwrapOr Core.Error (M
 -- `core` with what each metavariable in it was solved with in its place.
 fun zonk (tc : Checker s) (core : Core) : Core ! { St s | e } =
   let ms = opened core [] in
-  let sols = V.foldl (\acc m -> match T.meta tc m with | Just (Meta.Solved v _) -> Hm.insert m (zonk tc (quote tc 0 v)) acc | _ -> acc) Hm.empty ms in
+  let sols = V.foldl (\acc m -> match T.meta tc m with | Just (Meta.Solved v _) -> Hm.insert m (zonk tc (solutionOf tc m v)) acc | _ -> acc) Hm.empty ms in
   C.transform core 0 (\c d -> match c with | Core.Meta m -> Hm.lookup m sols | _ -> None)
 
 -- The metavariables `c` has in it.

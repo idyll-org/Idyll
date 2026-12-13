@@ -5,6 +5,8 @@
 //!
 //! * the program, lowered to Cut and run on Glade, Meadow's bytecode, as
 //!   every Idyll program is run, agrees with the interpreter;
+//! * its Cut holds each value as what takes it says one is, seen without
+//!   running it and as it runs;
 //! * and the interpreter never gets stuck: a program that type checks has
 //!   somewhere to go at every step.
 //!
@@ -23,6 +25,7 @@
 //! running any Idyll program does.
 
 use idyllic::pipeline::{self, Evaluation, Options, Output, Session};
+use idyllic_cut::run::Outcome;
 use idyllic_diagnostics::OutputStyle;
 use idyllic_world::World;
 use std::path::Path;
@@ -109,6 +112,10 @@ fn check(what: &str, src: &str, out: &Output, failures: &mut Vec<String>) -> boo
     if spec == Answer::Diverges {
         return true;
     }
+    if let Some(why) = out.cut.as_deref().and_then(|cut| ill_held(src, cut)) {
+        failures.push(format!("{what}: {why}\n{src}"));
+        return true;
+    }
     // a program run for its `main` answers nothing on Glade, which the
     // interpreter shows as `main`'s `()`
     let spec = if out.ran_main { unanswered(spec) } else { spec };
@@ -163,10 +170,85 @@ fn the_compiler_test_corpus() {
     report(checked, 50, failures);
 }
 
+/// What is wrong with the Cut `text`, if anything: each value is held as
+/// what takes it says one is (`idyllic_cut::check`), and is as the program
+/// runs, on a machine that looks at how each is (`idyllic_cut::run`). The
+/// runtimes take a value at its word, and may answer rightly by luck. `src` is
+/// what it was made of, which says if it has a call that never happens.
+fn ill_held(src: &str, text: &str) -> Option<String> {
+    let cut = match idyllic_cut::parse::program(text) {
+        Ok(cut) => cut,
+        Err(why) => return Some(format!("its Cut does not read back: {why}")),
+    };
+    let wrong = held::wrong(src, &cut);
+    if !wrong.is_empty() {
+        return Some(wrong.join("; "));
+    }
+    match idyllic_cut::run::run(&cut, 2_000_000).1 {
+        Outcome::Wrong(why) => Some(why),
+        _ => None,
+    }
+}
+
+/// The programs of type families, where how a value is held is told by other
+/// values: each that lowers holds every one as what takes it does, and comes
+/// to what the interpreter says, on a machine that looks. (Glade and Silo run
+/// front/'s Cut of them, which is the same: see `front.rs`.)
+#[test]
+fn the_programs_of_type_families() {
+    let (mut checked, mut unfinished, mut failures) = (0, 0, Vec::new());
+    let both = ["families", "idioms"].map(|c| read(&format!("../compiler/idyllic/tests/corpus/{c}.txt"))).join("\n%%%\n");
+    for src in both.split("\n%%%\n") {
+        let what = src.lines().next().unwrap_or("");
+        let out = pipeline::compile(src, &OPTIONS);
+        if out.has_errors() {
+            failures.push(format!("{what}: does not check"));
+            continue;
+        }
+        let spec = match reference(&out) {
+            Ok(Some(spec)) => spec,
+            Ok(None) => continue,
+            Err(why) => {
+                failures.push(format!("{what}: the reference interpreter got {why}"));
+                continue;
+            }
+        };
+        let Some(mut program) = out.checked else { continue };
+        // (what is refused is said why in `cut.rs`)
+        let Ok(cut) = idyllic_cut::lower::lower(&mut program, "Main") else { continue };
+        checked += 1;
+        if let Some(why) = ill_held(src, &cut.to_string()) {
+            failures.push(format!("{what}: {why}\n{src}"));
+            continue;
+        }
+        let (printed, outcome) = idyllic_cut::run::run(&cut, 20_000_000);
+        let spec = if src.starts_with("-- type only: ") { unanswered(spec) } else { spec };
+        let ran = match outcome {
+            Outcome::Done(shown) => answer(printed, shown),
+            Outcome::Exited(code) => printing(printed, Answer::Exited(code as i32)),
+            Outcome::Stopped(_) => printing(printed, Answer::Stopped),
+            // (no end in sight, or an operation of the world's that is not
+            // there to do)
+            _ => {
+                unfinished += 1;
+                continue;
+            }
+        };
+        if ran != spec {
+            failures.push(format!("{what}: the Cut gave {ran:?}, the specification {spec:?}\n{src}"));
+        }
+    }
+    eprintln!("{unfinished} of them not run to an end");
+    report(checked, 250, failures);
+}
+
 // only the source of each example is wanted here, not what it shows
 #[allow(dead_code)]
 #[path = "../../compiler/idyllic/tests/support/tutorial_examples.rs"]
 mod tutorial_examples;
+
+#[path = "../../compiler/idyllic/tests/support/held.rs"]
+mod held;
 
 /// Each fenced block of the tutorial is a REPL session, and each example in
 /// it is entered into that session, as the tutorial's own test does.

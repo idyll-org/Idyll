@@ -49,6 +49,60 @@ const UTIL: &str = "@pub\ndouble : Int -> Int\ndouble n = n * 2\n\n\
                     @pub\ngreeting : String\ngreeting = \"hello\"\n\n\
                     secret : Int\nsecret = 7\n";
 
+/// Each program of the corpora of type families and of idioms, and one in three
+/// of those written by hand, compiled as a package and linked from what that gave
+/// alone, as a build does with a directory, is what it is as a file: refused
+/// for the same reason, or Cut that does the same, each value held as what
+/// takes it says.
+#[test]
+fn a_program_is_the_same_as_a_package() {
+    let read = |corpus: &str| corpus.replace("\r\n", "\n").split("\n%%%\n").map(String::from).collect::<Vec<_>>();
+    let mut programs = read(include_str!("corpus/families.txt"));
+    programs.extend(read(include_str!("corpus/idioms.txt")));
+    programs.extend(read(include_str!("corpus/handwritten.txt")).into_iter().step_by(3));
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let found = std::sync::Mutex::new((0, Vec::new()));
+    std::thread::scope(|s| {
+        for _ in 0..std::thread::available_parallelism().map_or(2, |n| n.get().min(4)) {
+            // (checking recurses, so on a stack of the size the compiler has)
+            let worker = std::thread::Builder::new().stack_size(64 << 20).spawn_scoped(s, || {
+                while let Some(src) = programs.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                    let Some(wrong) = differs_as_a_package(src) else { continue };
+                    let mut found = found.lock().expect("no worker panicked");
+                    found.0 += 1;
+                    found.1.extend(wrong);
+                }
+            });
+            worker.expect("a thread");
+        }
+    });
+    let (ran, wrong) = found.into_inner().expect("no worker panicked");
+    assert!(wrong.is_empty(), "{} of {ran}:\n{}", wrong.len(), wrong.join("\n\n"));
+    assert!(ran > 300, "only {ran} programs");
+}
+
+/// How a program differs as a package from what it is as a file, if it does;
+/// nothing at all for one that does not check.
+fn differs_as_a_package(src: &str) -> Option<Option<String>> {
+    use idyllic_cut::{parse, run};
+    let alone = pipeline::compile(src, &OPTIONS);
+    if alone.has_errors() {
+        return None;
+    }
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None };
+    let out = pipeline::compile_package_with(&package("Main", src), deps, &OPTIONS);
+    let Some(compiled) = out.checked.and_then(|c| c.compiled) else {
+        return Some(Some(format!("does not check as a package:\n{src}")));
+    };
+    let linked = pipeline::link_compiled(&[&compiled], &OPTIONS);
+    let does = |out: &pipeline::Output| match &out.cut {
+        Some(cut) => format!("{:?}", run::run(&parse::program(cut).expect("Cut"), 300_000)),
+        None => format!("{:?}", out.not_lowered),
+    };
+    let (as_file, as_package) = (does(&alone), does(&linked));
+    Some((as_file != as_package).then(|| format!("{as_file}, and as a package {as_package}:\n{src}")))
+}
+
 #[test]
 fn a_program_uses_a_package_compiled_apart() {
     let util = library("Util", UTIL, &[], &[], 1);

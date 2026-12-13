@@ -105,6 +105,17 @@ mod tests {
     }
 
     #[test]
+    fn a_long_constructors_type_is_a_level_in() {
+        // no line of it at the column of the next constructor, which it
+        // would be read as
+        let long = "data T : Type where\n  MkT : {a : Type} -> {b : a -> Type} -> {c : (x : a) -> b x -> Type} -> (x : a) -> (y : b x) -> c x y -> T\n";
+        assert_eq!(
+            once(long),
+            "data T : Type where\n  MkT : {a : Type}\n    -> {b : a -> Type}\n    -> {c : (x : a) -> b x -> Type}\n    -> (x : a)\n    -> (y : b x)\n    -> c x y\n    -> T\n"
+        );
+    }
+
+    #[test]
     fn a_continuation_line_keeps_its_place() {
         assert_eq!(once("x = foo 1\n  2\n"), "x =\n  foo 1\n    2\n");
     }

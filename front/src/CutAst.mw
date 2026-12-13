@@ -46,12 +46,21 @@ use Std.Maybe.Maybe.*
 -- Something declared under a name: a constructor under its type.
 @pub fun child (s : Sym) (name : String) : Sym = match s with | Sym.Sym l p path -> Sym.Sym l p (V.pushBack path name)
 
+-- What a `def` made of part of another, `f."#generic1"`, is a part of.
+@pub fun withoutParts (s : Sym) : Sym =
+  match s with
+  | Sym.Sym l p path ->
+      (match V.last path with
+       | Just part if V.len path > 1 and S.startsWith "#generic" part -> withoutParts (Sym.Sym l p (V.take path (V.len path - 1)))
+       | _ -> s)
+
 fun splitPath (rest : String) (acc : [String]) : [String] =
   match S.indexOf "." rest with
   | Just i ->
       let head = S.slice rest 0 i in
       let tail = S.drop rest (i + 1) in
-      if isIdent head and not (S.isEmpty tail) then splitPath tail (V.pushBack acc head) else V.pushBack acc rest
+      -- (a type may have a `'` in its name, `Pi'.MkPi`)
+      if isIdent (S.join "_" (S.split "'" head)) and not (S.isEmpty tail) then splitPath tail (V.pushBack acc head) else V.pushBack acc rest
   | None -> V.pushBack acc rest
 
 fun isAlpha (c : Int) : Bool = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)

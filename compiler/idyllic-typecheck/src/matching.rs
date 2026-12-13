@@ -843,6 +843,8 @@ impl Checker {
         let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
         let used = self.split_use(ctx, k);
         let mut forced = false;
+        let mut differs = false;
+        let whole = goal.clone();
         let mut alts = Vec::new();
         // the alternatives' usages, joined once they are all known
         let mut parts: Vec<Usage> = Vec::new();
@@ -887,6 +889,7 @@ impl Checker {
                 let (yes, yes_usage) = match self.unify_indices(ctx, vec![(ctx.value(k), is)]) {
                     Unified::Refined(ctx2, sigma) => {
                         let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
+                        differs = self.refined(ctx.lvl, &goal, &goal2);
                         let ps = self.resubst_problems(ctx.lvl, &sigma, problems.clone());
                         self.tree(m, &ctx2, ps, goal2)
                     }
@@ -906,7 +909,7 @@ impl Checker {
                     _ => self.join_usage(m.node, yes_usage, no_usage),
                 };
                 m.absurd = no_yes && m.absurd;
-                return (Rc::new(Core::Case(test, Rc::new(alts))), used + both);
+                return (self.case_at(ctx, Rc::new(Core::Case(test, Rc::new(alts))), differs.then_some(whole)), used + both);
             }
             Split::Con => {
                 let ty = self.force(ctx.binders[k].ty.clone());
@@ -918,6 +921,7 @@ impl Checker {
                                 continue;
                             };
                             let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
+                            differs |= self.refined(ctx.lvl, &goal, &goal2);
                             let ps = self.resubst_problems(ctx.lvl, &sigma, problems.clone());
                             let (body, u) = self.tree(m, &ctx2, ps, goal2);
                             if !std::mem::take(&mut m.absurd) {
@@ -956,6 +960,7 @@ impl Checker {
                                 Unified::Refined(mut ctx2, sigma) => {
                                     ctx2.splits.insert(k, (c, delta.iter().map(|(l, ..)| *l).collect()));
                                     let goal2 = self.refine_goal(inner.lvl, &sigma, &goal);
+                                    differs |= self.refined(inner.lvl, &goal, &goal2) || self.tells(ctx.lvl, inner.lvl, k, &sigma);
                                     let ps = self.resubst_problems(inner.lvl, &sigma, problems.clone());
                                     let (body, mut u) = self.tree(m, &ctx2, ps, goal2);
                                     let absurd = std::mem::take(&mut m.absurd);
@@ -1000,9 +1005,35 @@ impl Checker {
         m.absurd = parts.is_empty() && !alts.is_empty();
         let usage = parts.into_iter().reduce(|a, b| self.join_usage(m.node, a, b));
         let case = Rc::new(Core::Case(scrutinee, Rc::new(alts)));
-        match forced {
+        let (case, usage) = match forced {
             true => (Rc::new(Core::Runtime(Note::Forced, case)), usage.unwrap_or_else(Usage::none)),
             false => (case, used + usage.unwrap_or_else(Usage::none)),
+        };
+        (self.case_at(ctx, case, differs.then_some(whole)), usage)
+    }
+
+    /// Whether what an alternative is to be, `refined`, is another type than
+    /// the `case` it is of is, `goal`, both in a context of `lvl` variables.
+    fn refined(&self, lvl: Lvl, goal: &VTy, refined: &VTy) -> bool {
+        !matches!(**goal, Value::LitTy(_)) && self.quote(lvl, goal.clone()) != self.quote(lvl, refined.clone())
+    }
+
+    /// Whether matching on the variable at `k`, one of `outer`, tells what
+    /// another of those is, as a `Rep a` being `RI` says that `a` is `Int`:
+    /// what an alternative gives is of the type of the `case` by that, and may
+    /// be an `a` itself.
+    fn tells(&self, outer: Lvl, lvl: Lvl, k: Lvl, sigma: &Option<Env>) -> bool {
+        let Some(env) = sigma else { return false };
+        let itself = |j: Lvl| matches!(env.get(lvl - j - 1).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
+        (0..outer).any(|j| j != k && !itself(j))
+    }
+
+    /// `case`, noted to be of type `goal` if its alternatives are of others,
+    /// or are by what is known in them alone.
+    fn case_at(&self, ctx: &Ctx, case: Rc<Core>, goal: Option<VTy>) -> Rc<Core> {
+        match goal {
+            Some(goal) => Rc::new(Core::Runtime(Note::Has(self.quote(ctx.lvl, goal)), case)),
+            None => case,
         }
     }
 

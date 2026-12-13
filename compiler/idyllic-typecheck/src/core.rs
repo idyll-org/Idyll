@@ -147,6 +147,12 @@ pub enum Note {
     /// term under it is no value (`Core::Error`, which the checker takes for
     /// anything); reaching it at run time stops the program, saying so.
     Goal(String),
+    /// On a `case` whose alternatives are not all of one type: what type it
+    /// is of, as matching knew it. `case b of { True => 3; False => "no" }`
+    /// is an `Of b`, which neither alternative says; and `case r of { RI =>
+    /// n; RS => 0 }`, an `Int`, with an `n : a` that is one as `r : Rep a` is
+    /// `RI`.
+    Has(Rc<Core>),
 }
 
 impl Core {
@@ -581,6 +587,7 @@ impl Core {
             Core::Runtime(n, a) => {
                 let n = match n {
                     Note::Binds { grade, ty: Some(t) } => Note::Binds { grade: *grade, ty: Some(go(t, depth)) },
+                    Note::Has(t) => Note::Has(go(t, depth)),
                     other => other.clone(),
                 };
                 Rc::new(Core::Runtime(n, go(a, depth)))
@@ -664,6 +671,7 @@ impl Core {
             Core::Runtime(n, a) => {
                 let n = match n {
                     Note::Binds { grade, ty: Some(t) } => Note::Binds { grade: *grade, ty: Some(go(t, depth)) },
+                    Note::Has(t) => Note::Has(go(t, depth)),
                     other => other.clone(),
                 };
                 Rc::new(Core::Runtime(n, go(a, depth)))

@@ -62,6 +62,8 @@ pub fn corpus() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, text) in [
         ("handwritten", include_str!("../corpus/handwritten.txt")),
+        ("families", include_str!("../corpus/families.txt")),
+        ("idioms", include_str!("../corpus/idioms.txt")),
         ("exhaustive", include_str!("../corpus/exhaustive.txt")),
         ("tutorial", include_str!("../corpus/tutorial.txt")),
     ] {
@@ -206,8 +208,19 @@ pub fn agree(pass: &str, ours: impl Fn(&str) -> String) {
 /// The same, with `front/` run as `Idyll <args>`, `extra` files beside the
 /// programs, and both dumps put through `canon` before they are compared.
 pub fn agree_with(args: &[&str], extra: &[(&str, &str)], ours: impl Fn(&str) -> String, canon: impl Fn(&str) -> String) {
+    agree_with_some(args, extra, |_, _| true, ours, canon);
+}
+
+/// The same, for the programs `of` says, by its name and its text.
+pub fn agree_with_some(
+    args: &[&str],
+    extra: &[(&str, &str)],
+    of: impl Fn(&str, &str) -> bool,
+    ours: impl Fn(&str) -> String,
+    canon: impl Fn(&str) -> String,
+) {
     let pass = args[0];
-    let programs = corpus();
+    let programs: Vec<(String, String)> = corpus().into_iter().filter(|(name, src)| of(name, src)).collect();
     let theirs = match dumps(args, extra, &programs) {
         Ok(d) => d,
         Err(why) if why.starts_with("no meadow") => {

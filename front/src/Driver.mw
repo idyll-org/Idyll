@@ -1018,6 +1018,7 @@ def compilerSources : [String] =
     includeStr "Prune.mw",
     includeStr "Recheck.mw",
     includeStr "Rename.mw",
+    includeStr "Same.mw",
     includeStr "Scc.mw",
     includeStr "Sequences.mw",
     includeStr "Server.mw",
