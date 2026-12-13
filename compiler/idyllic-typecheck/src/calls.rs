@@ -55,7 +55,8 @@
 //!   not seen to end then is said to have this in it, [`Counted::Deep`]);
 //! * a node applies no more than [`super::trace::MOST_STEPS`] functions as it
 //!   goes. After that, one that is applied is a node, and the call of it an
-//!   edge. What it comes to is not known then, and that is all that is lost;
+//!   edge. What it comes to is not known then, and that is all that is lost (and
+//!   is said to be so in the same way);
 //! * past [`MOST_NODES`] nodes nothing is judged: the group is taken not to
 //!   end, and is said to be too large to look at ([`Counted::Many`]).
 //!
@@ -280,6 +281,11 @@ impl<'a> Graph<'a> {
     pub(super) fn normalises(mut self) -> bool {
         self.everywhere = true;
         self.judge().ends
+    }
+
+    /// Less is known than there is to know, as there was too much of it.
+    pub(super) fn cut_short(&self) {
+        self.deep.set(true);
     }
 
     /// Something is not gone through to its end, so it is not known to have one.

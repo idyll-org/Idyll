@@ -46,7 +46,7 @@ use Strata.Ctx as X
 use Idyll.Elab (Checker, Around, levelsIn, partsOf, telescope, zonk)
 use Idyll.Auto as A
 use Idyll.Termination (Call, Slot, placeIn, same, smaller, lambdasOf, spine, arity)
-use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target, definition, givesUp)
+use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target, definition, givesUp, cutShort)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -307,6 +307,11 @@ fun anything (w : Walk s) : Value ! { St s | e } =
   let u = setRef w.given n in
   Va.vvar (givenBack () + n) "x"
 
+-- Whether all there may be were applied here, noted if so.
+fun spent (w : Walk s) (is : Bool) : Bool ! { St s | e } =
+  let u = if is then cutShort w.graph else () in
+  is
+
 fun stepped (w : Walk s) : Int ! { St s | e } =
   let n = getRef w.steps + 1 in
   let u = setRef w.steps n in
@@ -457,7 +462,7 @@ fun give (w : Walk s) (at : Here) (f0 : Value) (args : [Value]) : Value ! { St s
     else
       match f with
       | Value.Lam _ (Closure.Closure env body) ->
-          if stepped w > mostSteps () then
+          if spent w (stepped w > mostSteps ()) then
             (let u = calls w at What.Function (V.append [f] args) (1 + V.len args) in anything w)
           else give w at (term w at (Va.push env (V.getOr Value.Error args 0)) body) (V.drop args 1)
       | Value.Opaque u x sp ->
@@ -528,7 +533,7 @@ fun reach (w : Walk s) (at : Here) (u : Int) (x : String) (args : [Value]) (befo
         else if watches g u then (let u2 = calls w at (What.Of u None) (V.drop all (aroundOf g u)) 0 in anything w)
         else
           -- one that computes, given this, does what it does
-          (match if getRef w.steps < mostSteps () then unfolds g u all else None with
+          (match if not (spent w (getRef w.steps >= mostSteps ())) then unfolds g u all else None with
            | Just (env, body, n) ->
                let k = stepped w in
                give w at (term w at env body) (V.drop all n)
@@ -564,7 +569,7 @@ fun method (w : Walk s) (at : Here) (field : Int) (params : Int) (all : [Value])
              let inner = V.foldl Va.push env (V.take rest waits) in
              let body = snd (lambdasOf e) in
              -- one that computes, given this, does what it does
-             if not (watches g v) and getRef w.steps < mostSteps () and decides tc inner body then
+             if not (watches g v) and not (spent w (getRef w.steps >= mostSteps ())) and decides tc inner body then
                let k = stepped w in
                give w at (term w at inner body) (V.drop rest waits)
              else (let u = callsMethod w at v field given rest in anything w))
@@ -621,7 +626,7 @@ fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
     let u0 = setRef w.escaped (V.pushBack (getRef w.escaped) v) in
     match v with
     | Value.Lam x (Closure.Closure env body) ->
-        if stepped w > mostSteps () or V.any (\o -> alike o body) at.escaping then calls w at What.Function [v] 1
+        if spent w (stepped w > mostSteps ()) or V.any (\o -> alike o body) at.escaping then calls w at What.Function [v] 1
         else
           let arg = Va.vvar (lvlOf w at) x in
           under w { at | escaping = V.pushBack at.escaping body } 1 None (\at2 -> escape w at2 (term w at2 (Va.push env arg) body))
@@ -644,7 +649,7 @@ fun keeps (w : Walk s) (at : Here) (v : Value) : () ! { St s | e } =
   else
     match v with
     | Value.Lam x (Closure.Closure env body) ->
-        if stepped w > mostSteps () or V.any (\o -> alike o body) at.escaping then givesUp g
+        if spent w (stepped w > mostSteps ()) or V.any (\o -> alike o body) at.escaping then givesUp g
         else
           let arg = Va.vvar (lvlOf w at) x in
           under w { at | escaping = V.pushBack at.escaping body } 1 None (\at2 -> escape w at2 (term w at2 (Va.push env arg) body))

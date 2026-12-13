@@ -357,7 +357,7 @@ impl<'a, 'b> Walk<'a, 'b> {
             match &*f {
                 Value::Lam(_, cl) => {
                     self.steps += 1;
-                    if self.steps > MOST_STEPS {
+                    if self.spent(MOST_STEPS + 1) {
                         args.insert(0, f.clone());
                         self.call(What::Function, &args, args.len());
                         return self.anything();
@@ -442,7 +442,7 @@ impl<'a, 'b> Walk<'a, 'b> {
             return self.anything();
         }
         // one that computes, given this, does what it does
-        if self.steps < MOST_STEPS {
+        if !self.spent(MOST_STEPS) {
             let sp: Vec<Elim> = all.iter().cloned().map(Elim::App).collect();
             if let Some((env, body, n)) = chk.unfolds(u, &sp) {
                 self.steps += 1;
@@ -493,7 +493,7 @@ impl<'a, 'b> Walk<'a, 'b> {
             return value(all);
         }
         // one that computes, given this, does what it does
-        if !self.graph.watches(v) && self.steps < MOST_STEPS {
+        if !self.graph.watches(v) && !self.spent(MOST_STEPS) {
             let env = given.iter().chain(&rest[..waits_for]).fold(env, |env, v| env.push(v.clone()));
             let body = lambdas_of(&fields[field]).1;
             if chk.decides(&env, body) {
@@ -516,6 +516,15 @@ impl<'a, 'b> Walk<'a, 'b> {
             false => all.len(),
         };
         self.call(What::Of(v, Some(field)), &all, known_to);
+    }
+
+    /// Whether that many functions were applied here, which is all there may be.
+    fn spent(&self, most: usize) -> bool {
+        let spent = self.steps >= most;
+        if spent {
+            self.graph.cut_short();
+        }
+        spent
     }
 
     /// A call of something, given `args`, the first `known_to` of which it is to
@@ -558,7 +567,7 @@ impl<'a, 'b> Walk<'a, 'b> {
         match &*v {
             Value::Lam(x, cl) => {
                 self.steps += 1;
-                if self.steps > MOST_STEPS || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
+                if self.spent(MOST_STEPS + 1) || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
                     return self.call(What::Function, std::slice::from_ref(&v), 1);
                 }
                 self.escaping.push(cl.body.clone());
@@ -589,7 +598,7 @@ impl<'a, 'b> Walk<'a, 'b> {
         match &**v {
             Value::Lam(x, cl) => {
                 self.steps += 1;
-                if self.steps > MOST_STEPS || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
+                if self.spent(MOST_STEPS + 1) || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
                     return self.graph.gives_up();
                 }
                 self.escaping.push(cl.body.clone());
