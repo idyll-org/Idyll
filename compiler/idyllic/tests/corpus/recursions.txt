@@ -3120,6 +3120,272 @@ f 0 n = 3
 f n m = (let { lp : Int -> Int; lp i = if i <= 0 then 4 else lp (i - 1) } in lp 2)
 
 %%%
+-- says: f may not terminate
+-- a partial function with div
+
+data Nat = Z | S Nat
+use Nat.*
+
+f : Nat -> Nat -> Nat ! Div
+f n = let g = f n in \m -> m
+w : Nat -> Nat
+w n = let g = f n in Z
+
+%%%
+-- says: f may not terminate
+-- in data through a watched function
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Void)
+
+g : B -> Nat -> Void
+g (B.B h) n = h n
+f : Nat -> Void
+f n = g (B.B f) n
+
+%%%
+-- says: g may not terminate; f may not terminate
+-- the same with g in the group
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Void)
+
+g : B -> Nat -> Void
+g (B.B h) Z = f Z
+g (B.B h) n = h n
+f : Nat -> Void
+f n = g (B.B f) n
+
+%%%
+-- says: kv may not terminate
+-- dictionary chosen
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+pick : Bool -> (d : [] K Void) -> K Void
+pick True d = d
+pick False d = d
+instance kv : K Void where
+  k n = k {Void} @{pick (if 1 < 2 then True else False) kv} n
+
+%%%
+-- says: ask is resumed more than once; f may not terminate
+-- through a resumption
+
+data Nat = Z | S Nat
+use Nat.*
+
+effect Ask where
+  ask : () -> Nat
+f : Nat -> Nat
+f n = handle ask () with
+  return x -> x
+  ask u r -> f (r n)
+
+%%%
+-- says: f may not terminate
+-- a resumption given the function
+
+data Nat = Z | S Nat
+use Nat.*
+
+effect Ask2 where
+  ask2 : (g : Nat -> Nat) -> Nat
+f : Nat -> Nat
+f n = handle ask2 f with
+  return x -> x
+  ask2 g r -> r (g n)
+
+%%%
+-- says: f may not terminate
+-- boxed
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+ub : (b : (Nat -> Void) []) -> Nat -> Void
+ub b n = let [g] = b in g n
+f : Nat -> Void
+f n = ub [f] n
+
+%%%
+-- says: go may not terminate; f may not terminate
+-- local that captures
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+ap : {a b : Type} -> (f : a -> b) -> a -> b
+ap f x = f x
+
+f : Nat -> Void
+f n = go n
+  where
+    go : Nat -> Void
+    go Z = ap (\x -> f x) n
+    go (S j) = go j
+
+%%%
+-- says: f may not terminate
+-- twice through map of functions
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+map : {a b : Type} -> (f : a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+
+f : Nat -> Void
+f n = case map (\g -> g n) (f :: Nil) of { v :: vs -> v; Nil -> f n }
+
+%%%
+-- says: f may not terminate
+-- in a type argument's place
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+data Pr a b = Pr a b
+f : Nat -> Void
+f n = case Pr.Pr f n of { Pr.Pr g m -> g m }
+
+%%%
+-- says: f may not terminate
+-- counted the other way
+
+data Nat = Z | S Nat
+use Nat.*
+
+f : Int -> Int -> Int
+f i n = if i < n then f (n + 1) n else 0
+
+%%%
+-- says: f may not terminate
+-- a test of something else
+
+data Nat = Z | S Nat
+use Nat.*
+
+f : Int -> Int -> Int
+f i n = if n < i then f (i + 1) n else 0
+
+%%%
+-- ends
+-- facts of another call
+
+data Nat = Z | S Nat
+use Nat.*
+ap : {a b : Type} -> (f : a -> b) -> a -> b
+ap f x = f x
+
+f : Int -> Int
+f i = if i < 10 then ap (\j -> f (j + 1)) i else 0
+
+%%%
+-- says: f may not terminate
+-- a fact about what is given back
+
+data Nat = Z | S Nat
+use Nat.*
+
+f : Int -> Int
+f i = let j = f2 i in if j < 10 then f (j + 1) else 0
+f2 : Int -> Int
+f2 i = i - 1
+
+%%%
+-- says: h may not terminate
+-- branch by type
+
+data Nat = Z | S Nat
+use Nat.*
+
+If : Bool -> Type -> Type -> Type
+If True a b = a
+If False a b = b
+data W = MkW ((b : Bool) -> If b Nat Nat) | E
+h : W -> Nat
+h W.E = Z
+h (W.MkW g) = h W.E
+
+%%%
+-- says: mk may not terminate
+-- a tree that gives itself
+
+data Nat = Z | S Nat
+use Nat.*
+
+data W = MkW (Nat -> W) | E
+mk : Nat -> W
+mk n = W.MkW (\x -> mk n)
+h : W -> Nat
+h W.E = Z
+h (W.MkW g) = h (g Z)
+
+%%%
+-- says: h may not terminate
+-- the same through a function
+
+data Nat = Z | S Nat
+use Nat.*
+
+data W = MkW (Nat -> W) | E
+h : W -> Nat
+h W.E = Z
+h (W.MkW g) = h (W.MkW (\x -> g x))
+
+%%%
+-- says: f may not terminate
+-- compose many
+
+data Nat = Z | S Nat
+use Nat.*
+no : {a : Type} -> (x : a) -> Nat
+no x = Z
+
+co : {a b c : Type} -> (g : b -> c) -> (f : a -> b) -> a -> c
+co g f x = g (f x)
+f : Nat -> Nat
+f n = co no (co f (co (\x -> x) (\x -> x))) n
+
+%%%
+-- says: hv may not terminate; f may not terminate
+-- stored in an instance's field that is no function
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+trait H (a : Type) where
+  fns : List (Nat -> a)
+instance hv : H Void where
+  fns = f :: Nil
+f : Nat -> Void
+f n = case fns {Void} @{hv} of { g :: gs -> g n; Nil -> f n }
+
+%%%
+-- says: f may not terminate
+-- in an if's two ways
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+f : Bool -> Nat -> Void
+f b n = (if b then (\x -> f b x) else (\x -> f False x)) n
+
+%%%
 -- ends
 -- with combinators: a grammar of expressions, by fuel
 
