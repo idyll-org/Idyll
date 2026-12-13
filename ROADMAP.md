@@ -715,14 +715,19 @@ from what `idyll.lock` pinned.
     an evaluator's `Ap : {a b : Type} -> Ex (a -> b) -> Ex a -> Ex b`. A list's
     or a pair's holds none.
   - what is known by a match is known of every type that mentions it, under a
-    function or a projection too (`Of (f t)`, `Of s.flag`).
+    function or a projection too (`Of (f t)`, `Of s.flag`). So is what one
+    says a type is: an `n : a` is an `Int` where a `Rep a` beside it is `RI`,
+    the way well-typed evaluators, dynamic values, typed printf and stack
+    machines are written (`corpus/idioms.txt`, 85 programs).
   - a package keeps the types of the recursive functions inside its
     definitions, so a program linked of packages is the program it is as a
     file.
-  Both compilers' Cut is checked: that every value is held as what takes it
-  says it is, and what a function value is given and gives back as one that
-  may be there says (`idyllic-cut`'s `check`, `flow` and `run`, which would
-  have caught each wrong answer found on the way).
+  Both compilers' Cut is checked by the tests: that every value is held as
+  what takes it says it is, and what a function value is given and gives back
+  as one that may be there says (`idyllic-cut`'s `check`, `flow` and `run`,
+  which would have caught each wrong answer found on the way). A build of the
+  Rust compiler asks only what can be wrong of no program that is right
+  (`check::certain`): where functions go does not say which calls happen.
   What nothing tells is refused, never guessed, and the message says the type,
   the function, and what to write where there is something. Left, then:
   - a value whose type computes from an erased argument (`eval : {t : Ty} ->
@@ -734,7 +739,7 @@ from what `idyll.lock` pinned.
     compilers take those to be erased), so one takes it as `(t : Ty)`, after
     its implicit ones. It is the same where the erased argument is a given
     function's own (`run {Of} make`, with `make : {b : Bool} -> Is b -> Of
-    b`), and where an erased proof says what the type is (`cast : (p : [0] So
+    b`), and there the type of `run`'s parameter is what has to say it; and where an erased proof says what the type is (`cast : (p : [0] So
     b) -> Of b -> Of True`).
   - what a *type* given says is worked out where it is given, value or no
     value of it: `len {Of (10 / n == 5)} Nil` stops where `n` is `0`.
