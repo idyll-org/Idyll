@@ -217,6 +217,41 @@ fun freshValue (tc : Checker s) (ctx : Ctx) (desc : String) : Value ! { St s | e
   in
   X.declareConstant ctx x ty
 
+-- Declare `x`, of a recursive group, about to be checked: the context with it
+-- in scope, and the unique of the constant it is there.
+--
+-- That is its own, unless the `let` it is of was checked before, as a
+-- catch-all equation's is once for each constructor it is left with (`f A =
+-- 3; f b = go 2 where ..`). Each time is under other variables, so each is
+-- another definition, with a unique of its own: everything kept of a
+-- definition is kept by that, what it is, how it unfolds, whether it ends.
+-- (What is said of the name is said of all of them.)
+fun declareRecursive (tc : Checker s) (ctx : Ctx) (x : Ident) (ty : Value) : (Ctx, Int) ! { St s | e } =
+  let u = H.uniqueOf x in
+  if not (getRef tc.lets > 0 and Hm.member u (getRef tc.constants)) then (declareConstant tc ctx x ty, u)
+  else
+    let copy = getRef tc.front.nextUnique in
+    let w1 = setRef tc.front.nextUnique (copy + 1) in
+    let w2 = setRef tc.constants (Hm.insert copy ty (getRef tc.constants)) in
+    let w3 = if V.elem u (getRef tc.terminating) then setRef tc.terminating (V.pushBack (getRef tc.terminating) copy) else () in
+    let c = X.declareConstant ctx x ty in
+    ({ c | names = Hm.insert (copyKey u) (Entry.Local copy) c.names }, copy)
+
+-- Where a context keeps which copy the constant named by `u` is there: beside
+-- the names, under no name's unique. (`Strata.Ctx` takes a constant to have its
+-- name's own, and what a copy is has to be the context's to say: what is put
+-- off until later is checked in the one it was in.)
+fun copyKey (u : Int) : Int = 0 - 281474976710656 - u
+
+-- `X.lookup`, with the constant that the name is in `ctx`.
+fun lookupIn (ctx : Ctx) (x : Ident) : Maybe (Core, Value, Int) ! e =
+  match X.lookup ctx x with
+  | Just (Core.Opaque u name, ty, key) ->
+      (match Hm.lookup (copyKey u) ctx.names with
+       | Just (Entry.Local copy) -> Just (Core.Opaque copy name, ty, key)
+       | _ -> Just (Core.Opaque u name, ty, key))
+  | found -> found
+
 -- `_`: a metavariable for its value, remembered to be reported at the end.
 -- A goal, `?name`, wanted to be a `ty`: kept, to be reported; in its place
 -- a term that is no value, which stops the program if it is reached.
@@ -1282,7 +1317,7 @@ fun linearLets (tc : Checker s) (ctx : Ctx) (from : Int) (usage : Usage) (pendin
         (\acc g ->
           match g with
           | (Just x, Pending.NonRec _ _) ->
-              (match X.lookup ctx x with
+              (match lookupIn ctx x with
                | Just (_, ty, _) -> if isLinear tc ty then T.errorAt tc (Hm.getOr Lang.noMeta (H.uniqueOf x) places) "LinearTopLevel" [quote tc ctx.lvl ty] [H.textOf x] else acc
                | None -> acc)
           | _ -> acc)
@@ -1741,13 +1776,18 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
           bs
       in
       -- each a constant, so that unification cannot unfold one forever
-      let ctxRec = V.foldl (\c bt -> match bt with | (b, (ty, _)) -> declareConstant tc c (nameOf b) ty) ctx (V.zip bs sigs) in
-      let checked = V.map (\bt -> match bt with | (b, (ty, bound)) -> checkMember tc ctxRec b ty bound) (V.zip bs sigs) in
+      let (ctxRec, own) =
+        V.foldl
+          (\acc bt -> match (acc, bt) with | ((c, us), (b, (ty, _))) -> (match declareRecursive tc c (nameOf b) ty with | (c2, u) -> (c2, V.pushBack us u)))
+          (ctx, [])
+          (V.zip bs sigs)
+      in
+      let checked = V.map (\bt -> match bt with | ((b, (ty, bound)), u) -> checkMember tc ctxRec b u ty bound) (V.zip (V.zip bs sigs) own) in
       let rhs = V.foldl (\acc cu -> U.add acc (snd cu)) (U.none ()) checked in
-      let members0 = V.map (\bc -> match bc with | (b, (core, _)) -> (H.uniqueOf (nameOf b), core)) (V.zip bs checked) in
+      let members0 = V.map (\uc -> match uc with | (u, (core, _)) -> (u, core)) (V.zip own checked) in
       -- what they put off, once all of them are checked; and an instance
       -- with no parameters, what of it a method call can be made into
-      let named = V.map (\bt -> match bt with | (b, (ty, _)) -> (H.uniqueOf (nameOf b), H.textOf (nameOf b), placeOf b, ty)) (V.zip bs sigs) in
+      let named = V.map (\bt -> match bt with | ((b, (ty, _)), u) -> (u, H.textOf (nameOf b), placeOf b, ty)) (V.zip (V.zip bs sigs) own) in
       -- (and whether it ends, as far as what is inside it is concerned)
       let (members, sound) =
         if top then
@@ -1766,13 +1806,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
       -- stays opaque (checking normalises each body, which for Std.Json's
       -- parsers took most of the time Std took). An instance is vouched for
       -- too, and is checked as ever.
-      let vouched =
-        V.all
-          (\(b : BindOf) ->
-            let u = H.uniqueOf (nameOf b) in
-            V.elem u (getRef tc.terminating) and not (V.elem u (getRef tc.hints)))
-          bs
-      in
+      let vouched = V.all (\u -> V.elem u (getRef tc.terminating) and not (V.elem u (getRef tc.hints))) own in
       -- (and there is nothing to say of a group that says it may not end, all
       -- of it)
       let silent = vouched or V.all (\wc -> match wc with | ((_, _, _, ty), (_, core)) -> declaresDiv tc ctxRec.lvl ty (arity core)) (V.zip named members) in
@@ -1803,6 +1837,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
         if top then V.foldl (\acc bt -> match bt with | (b, (ty, _)) -> declare tc (nameOf b) (H.textOf (nameOf b)) (quote tc ctxRec.lvl ty)) () (V.zip bs sigs)
         else ()
       in
+      -- (its uses are counted by its name)
       (ctxRec, Pending.Rec (V.map (\(b : BindOf) -> keyOf b.name) bs) rhs, None)
   | _ -> (ctx, Pending.Rec [] (U.none ()), None)
 
@@ -1840,9 +1875,9 @@ fun placeOf (b : BindOf) : Lang.Meta = b.at
            n > 0 and (match rowParts tc r with | Row.Row ls _ -> V.any (\kv -> match snd kv with | Value.LitTy Builtin.Div -> True | _ -> False) ls)
        | None -> False)
 
--- One member of a recursive group, against its signature: its Core and
--- usage.
-fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) (bound : Int) : (Core, Usage) ! { St s | e } =
+-- One member of a recursive group, the constant `unique`, against its
+-- signature: its Core and usage.
+fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (unique : Int) (ty : Value) (bound : Int) : (Core, Usage) ! { St s | e } =
   let (core, usage) =
     match b.ty with
     | Just sig -> checkAgainstSig tc ctxRec b.rhs sig ty bound
@@ -1855,10 +1890,10 @@ fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (ty : Value) (bound
     | Just effects if getRef tc.lets == 0 -> T.errorAt tc (metaHirExpr (hirOf tc) b.rhs) "EffectNotAllowed" [quote tc ctxRec.lvl effects, Core.Row [] []] []
     | _ -> ()
   in
-  let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (H.uniqueOf b.name, ctxRec.lvl, core)) in
-  let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) (H.uniqueOf b.name)) else () in
-  let w5 = setRef tc.front.recsFrom (Hm.insert (H.uniqueOf b.name) (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
-  let w4 = setRef tc.recNames (Hm.insert (H.uniqueOf b.name) (H.textOf b.name) (getRef tc.recNames)) in
+  let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (unique, ctxRec.lvl, core)) in
+  let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) unique) else () in
+  let w5 = setRef tc.front.recsFrom (Hm.insert unique (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
+  let w4 = setRef tc.recNames (Hm.insert unique (H.textOf b.name) (getRef tc.recNames)) in
   (core, usage)
 
 -- The groups of a `let`: what is defined there is local.
@@ -2069,7 +2104,7 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   -- inside of start: what is before them are top-level definitions
   recsFrom : StRef s (HashMap Int Int),
   -- the next of the module's uniques, for what checking makes more of
-  -- (`ownCopy`)
+  -- (`declareRecursive`)
   nextUnique : StRef s Int
 }
 
@@ -2454,11 +2489,10 @@ pass! {
            again
            (\(c : Cx s) -> inferLet c.tc c.ctx groups body)
            (\(c : Cx s) g ->
-             let before = copiesBefore c.tc groups in
              let (ctx2, pending, wraps) = enterLet c.tc c.ctx groups in
              let (bodyC, usage) = check c.tc ctx2 body g in
              let w = linearLets c.tc ctx2 c.ctx.lvl usage pending in
-             (ownCopy c.tc before (wrapLets bodyC wraps), g, leaveGroups usage pending)))
+             (wrapLets bodyC wraps, g, leaveGroups usage pending)))
     | Case { raw scrutinee, raw clauses } ->
         (let again = \(c : Cx s) -> elabExpr src out c node in
          mode
@@ -2547,7 +2581,7 @@ fun variable (tc : Checker s) (ctx : Ctx) (node : Int) (x0 : Ident) : (Core, Val
     let w = T.error tc "AmbiguousName" in
     failed ()
   else
-    match X.lookup ctx x with
+    match lookupIn ctx x with
     | Just (core, ty0, key) ->
         -- a top-level definition whose computing has effects: its value is
         -- there only if that went well, so what uses it has them too
@@ -2710,51 +2744,7 @@ fun checkLam (tc : Checker s) (ctx : Ctx) (x : Ident) (ann : Maybe HirGrade) (ty
   let lamC = lam tc ctx name allowed dom bodyC in
   (lamC, leaveBinder tc ctx2 x allowed u1 False)
 
--- The recursive definitions of `groups`, about to be checked, that have been
--- checked before, each with the type it had then; and how many there were of
--- all.
-fun copiesBefore (tc : Checker s) (groups : [HirGroup]) : (Int, [(Int, Maybe Value)]) ! { St s | e } =
-  let h = hirOf tc in
-  let before = getRef tc.recDefs in
-  let uniques = V.concatMap (\g -> match (h, g) with | HirGroupRec bs -> V.map (\b -> V.getOr (0 - 1) (hirIdentUniques h (hirBindName h b)) 0) bs | _ -> []) groups in
-  let again = V.filter (\u -> V.any (\d -> match d with | (v, _, _) -> v == u) before) uniques in
-  (V.len before, V.map (\u -> (u, Hm.lookup u (getRef tc.constants))) again)
-
--- `core`, of a `let` just checked, whose recursive definitions are what
--- `recDefs` has from `mark`: where the same `let` was checked before, as a
--- catch-all equation's is once for each constructor it is left with (`f A =
--- 3; f b = go 2 where ..`), those are others, under other variables, and go by
--- uniques of their own.
-fun ownCopy (tc : Checker s) (before : (Int, [(Int, Maybe Value)])) (core : Core) : Core ! { St s | e } =
-  let (mark, copied) = before in
-  if V.isEmpty copied then core
-  else
-    let fresh =
-      V.map
-        (\uw ->
-          match uw with
-          | (u, was) ->
-              let v = getRef tc.front.nextUnique in
-              let w1 = setRef tc.front.nextUnique (v + 1) in
-              let own = Hm.lookup u (getRef tc.constants) in
-              -- (the first keeps its own type)
-              let w2 = match was with | Just ty -> setRef tc.constants (Hm.insert u ty (getRef tc.constants)) | None -> () in
-              let w3 = match own with | Just ty -> setRef tc.constants (Hm.insert v ty (getRef tc.constants)) | None -> () in
-              let w4 = setRef tc.localRecs (V.pushBack (getRef tc.localRecs) v) in
-              let w5 = setRef tc.recNames (Hm.insert v (Hm.getOr "" u (getRef tc.recNames)) (getRef tc.recNames)) in
-              let w6 = setRef tc.front.recsFrom (Hm.insert v (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
-              (u, v))
-        copied
-    in
-    let called = \u -> M.map snd (V.find (\p -> fst p == u) fresh) in
-    let own = \c -> C.transform c 0 (\x d -> match x with | Core.Opaque u n -> M.map (\v -> Core.Opaque v n) (called u) | _ -> None) in
-    let defs = getRef tc.recDefs in
-    let made = V.map (\d -> match d with | (u, l, c) -> (M.unwrapOr u (called u), l, own c)) (V.drop defs mark) in
-    let w = setRef tc.recDefs (V.append (V.take defs mark) made) in
-    own core
-
 fun inferLet (tc : Checker s) (ctx : Ctx) (groups : [HirGroup]) (body : HirExpr) : (Core, Value, Usage) ! { St s | e } =
-  let before = copiesBefore tc groups in
   let (ctx2, pending, wraps) = enterLet tc ctx groups in
   let (bodyC, ty, usage) = infer tc ctx2 body in
   -- the type may not mention what has a value only at run time
@@ -2768,7 +2758,7 @@ fun inferLet (tc : Checker s) (ctx : Ctx) (groups : [HirGroup]) (body : HirExpr)
     | None -> ty
   in
   let w = linearLets tc ctx2 ctx.lvl usage pending in
-  (ownCopy tc before (wrapLets bodyC wraps), ty2, leaveGroups usage pending)
+  (wrapLets bodyC wraps, ty2, leaveGroups usage pending)
 
 fun unsupported (tc : Checker s) (what : String) : (Core, Value, Usage) ! { St s | e } =
   let w = T.cannot tc what in

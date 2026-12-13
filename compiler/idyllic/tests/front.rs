@@ -230,20 +230,8 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "effect-and-operation-families", "local-recursion-in-packages",
             "family-of-some-of-its-arguments", "family-of-some-known-in-each",
             "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
-            "locals-in-an-argument-of-one-given-some",
-        ],
-    ),
-    (
-        // front/ hands it one in the scope of the top level, and not of the
-        // definition it is in, so what it uses of that is another variable
-        "a recursive definition that uses an argument of the one it is inside of",
-        &[
-            "e11", "j9", "k9", "m_g3", "x4", "q2b", "q8", "y3", "front-local-mutual", "local-by-its-uses",
-            "local-by-its-uses-generic", "local-param-outer", "local-param-assoc", "local-told-by-outer",
-            "branch-of-one-type",
-            "where-in-a-catch-all", "local-recursion-in-packages",
-            "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
-            "locals-in-an-argument-of-one-given-some",
+            "locals-in-an-argument-of-one-given-some", "copies-under-what-computes",
+            "told-by-a-field-two-definitions-out",
         ],
     ),
     (

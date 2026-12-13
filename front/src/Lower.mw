@@ -1443,8 +1443,10 @@ fun captures (l : L s) (nm : String) (u : Int) (values : [Int]) (all : [Int]) (a
   let used =
     match slot with
     | Slot.SVar _ held if held != Rep.Desc -> isValue
-    | Slot.SMissing owner if isValue ->
-        let w = want l owner lv in
+    -- (one only its types mention is not there either, till something asks for
+    -- it)
+    | Slot.SMissing owner ->
+        let w = if isValue then want l owner lv else () in
         False
     | _ -> V.elem lv all
   in

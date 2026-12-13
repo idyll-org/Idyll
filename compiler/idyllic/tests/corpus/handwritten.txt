@@ -3114,3 +3114,275 @@ walk w d z = if z < d then plane 0 else 0
     plane y = if y < w then plane (y + 1) else walk w d (z + 1)
 
 f 1 2 3 4 (1 :: 2 :: Nil)
+%%%
+-- a local definition of a catch-all equation, another for each constructor: each ends by what it calls round
+data T = A | B | C Int Bool | D (List Int)
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+num : T -> Int
+num A = 1
+num B = 2
+num (C n b) = n
+num (D xs) = 4
+f : T -> (n : Nat) -> (x : [] Int) -> Int
+f A n x = x
+f t n x = h n
+  where h : Nat -> Int
+        h Z = num t
+        h (S m) = f A m (x + 1) + f t m x
+(f A (S Z) 10, f B (S (S Z)) 10, f (C 7 True) (S Z) 10, f (D Nil) (S Z) 20)
+%%%
+-- and does not, which is said of it once
+data T = A | B | C Int Bool | D (List Int)
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+num : T -> Int
+num A = 1
+num B = 2
+num (C n b) = n
+num (D xs) = 4
+f : T -> (n : Nat) -> Int
+f A n = 3
+f t n = h n
+  where h : Nat -> Int
+        h Z = f t (S Z)
+        h (S m) = f t m
+(f A Z, f A (S Z))
+%%%
+-- and one that is under another, in a catch-all of its own
+data T = A | B | C Int Bool | D (List Int)
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+num : T -> Int
+num A = 1
+num B = 2
+num (C n b) = n
+num (D xs) = 4
+f : T -> (u : [] T) -> (x : [] Int) -> Int
+f A u x = x
+f t u x = go u 2
+  where go : T -> Int -> Int
+        go B i = i + num t
+        go v i = hh i
+          where hh : Int -> Int
+                hh j = if j <= 0 then num v * 100 + num t * 10 + x else 1000 + hh (j - 1)
+(f A B 1, f B B 1, f B A 1, f (C 7 True) (C 8 False) 2, f (D Nil) (D Nil) 3, f (C 3 False) A 4)
+%%%
+-- and two that call each other
+data T = A | B | C Int Bool | D (List Int)
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+num : T -> Int
+num A = 1
+num B = 2
+num (C n b) = n
+num (D xs) = 4
+f : T -> (n : Nat) -> (x : [] Int) -> Int
+f A n x = x
+f t n x = even n
+  where even : Nat -> Int
+        even Z = num t
+        even (S m) = odd m + x
+        odd : Nat -> Int
+        odd Z = 0 - num t
+        odd (S m) = even m
+(f A Z 1, f B (S (S Z)) 10, f (C 7 True) (S Z) 10, f (D Nil) (S (S (S Z))) 10)
+%%%
+-- and they compute in types, each by what it is under
+data T = A | B | C | D
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+num : T -> Int
+num A = 1
+num B = 2
+num C = 3
+num D = 4
+toInt' : Nat -> Int
+toInt' Z = 0
+toInt' (S n) = 1 + toInt' n
+size : T -> Nat
+size A = Z
+size B = S Z
+size C = S (S Z)
+size D = Z
+at : T
+at = C
+other : T
+other = D
+pair : (Int, Int)
+pair = (case at of
+    A -> 0
+    t ->
+      let add : Nat -> Nat -> Nat
+          add Z m = m
+          add (S k) m = S (add k m)
+          p : Same (add (S Z) (S Z)) (S (S Z))
+          p = Refl
+      in case p of Refl -> toInt' (add (S Z) (S Z)) * 10 + num t,
+  case other of
+    A -> 0
+    t ->
+      let grow : Nat -> Nat
+          grow Z = case t of { B -> S Z; C -> S (S Z); _ -> Z }
+          grow (S k) = S (S (grow k))
+          q : Same (grow Z) (size t)
+          q = Refl
+          r : Same (grow (S Z)) (S (S (size t)))
+          r = Refl
+      in case q of Refl -> toInt' (grow (S Z)))
+
+pair
+%%%
+-- and what is proved of one is of that one
+data T = A | B | C
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+at : T
+at = B
+x : Nat
+x = case at of
+  A -> Z
+  t ->
+    let grow : Nat -> Nat
+        grow Z = case t of { B -> S Z; _ -> Z }
+        grow (S k) = grow k
+    in grow (S Z)
+isOne : Same x (S Z)
+isOne = Refl
+toInt' : Nat -> Int
+toInt' Z = 0
+toInt' (S n) = 1 + toInt' n
+toInt' x
+%%%
+-- and not of another
+data T = A | B | C
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+at : T
+at = B
+x : Nat
+x = case at of
+  A -> Z
+  t ->
+    let grow : Nat -> Nat
+        grow Z = case t of { B -> S Z; _ -> Z }
+        grow (S k) = grow k
+    in grow (S Z)
+isOne : Same x Z
+isOne = Refl
+toInt' : Nat -> Int
+toInt' Z = 0
+toInt' (S n) = 1 + toInt' n
+toInt' x
+%%%
+-- and one that does not end by its own calls
+data T = A | B | C Int Bool | D (List Int)
+use T.*
+f : T -> Int -> Int
+f A x = x
+f t x = h x
+  where h : Int -> Int
+        h i = if i == x then i else h (i + 2)
+f B 3
+%%%
+-- a local definition given back by one that does not call itself
+data Nat = Z | S Nat
+f : Nat -> Int
+f n = 1 + go n 7
+  where
+    go : Nat -> (best : [] Int) -> Int
+    go Nat.Z best = best
+    go (Nat.S m) best = go m best
+
+(f (Nat.S (Nat.S Nat.Z)))
+%%%
+-- and local to another, with others beside it
+data Nat = Z | S Nat
+toNat : Int -> Nat
+toNat n = if n <= 0 then Nat.Z else Nat.S (toNat (n - 1))
+
+-- nested
+f : Nat -> (k : [] Int) -> Int
+f n k = a n
+  where
+    a : Nat -> Int
+    a Nat.Z = k
+    a (Nat.S m) = inner m + b m
+      where
+        inner : Nat -> Int
+        inner Nat.Z = k * 2
+        inner (Nat.S p) = inner2 p + 1
+        inner2 : Nat -> Int
+        inner2 Nat.Z = 100
+        inner2 (Nat.S p) = inner p + k
+    b : Nat -> Int
+    b Nat.Z = 7
+    b (Nat.S m) = a m
+
+(f (toNat 6) 10)
+%%%
+-- and that calls what it is in
+data Nat = Z | S Nat
+f : Nat -> Int
+f n = 1 + go n 0
+  where
+    go : Nat -> (best : [] Int) -> Int
+    go Nat.Z best = best
+    go (Nat.S m) best = let d = f m in if best < d then d else best
+
+(f (Nat.S (Nat.S Nat.Z)))
+%%%
+-- and given to a function
+app : (List Int -> Int) -> Int
+app f = f (4 :: Nil)
+add : Int
+add = app go
+  where
+    go : List Int -> Int
+    go Nil = 0
+    go (m :: _) = m + 1
+
+add
+%%%
+-- a local definition with a type argument solved to an associated type, judged with it
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+trait Sz (a : Type) where
+  K : Type
+  key : a -> K
+instance Sz Int where
+  K = Int
+  key n = n + 1
+g1 : {a : Type} -> {auto d : [] Sz a} -> (x : [] a) -> Int -> List (K a)
+g1 {a} x n = hh n
+  where hh : Int -> List (K a)
+        hh m = if m <= 0 then Nil else (ap (\y -> key y) x) :: hh (m - 1)
+g1 3 2

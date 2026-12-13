@@ -1043,8 +1043,10 @@ enum Entry {
     /// A context slot, by level.  Several names can share one: see
     /// [`Binder::key`].
     Local(Lvl),
-    /// A recursive definition: a constant, with no slot.
-    Opaque(VTy),
+    /// A recursive definition: a constant, with no slot. The constant's own
+    /// unique is the name's, but for a copy of one (see
+    /// [`Checker::declare_recursive`]).
+    Opaque(usize, VTy),
 }
 
 /// The typing context.
@@ -1167,12 +1169,12 @@ impl Ctx {
         self.extend(x.unique, &x.text, ty, BinderInfo::Opaque, vvar(self.lvl, &x.text))
     }
 
-    /// Declare a recursive definition: nameable, but with no slot and no
-    /// value.
-    fn declare_opaque(&self, x: &hir::Ident, ty: VTy) -> Ctx {
+    /// Declare a recursive definition, the constant `unique`: nameable, but
+    /// with no slot and no value.
+    fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(ty));
+            next.names.insert(u, Entry::Opaque(unique, ty));
         }
         next
     }
@@ -1193,7 +1195,7 @@ impl Ctx {
                 let b = &self.binders[*lvl];
                 (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
             }
-            Entry::Opaque(ty) => (Rc::new(Core::Opaque(unique, x.text.clone())), ty.clone(), unique),
+            Entry::Opaque(constant, ty) => (Rc::new(Core::Opaque(*constant, x.text.clone())), ty.clone(), unique),
         })
     }
 
@@ -1249,7 +1251,7 @@ pub struct Checker {
     local_from: Lvl,
     rec_defs: Vec<RecDef>,
     /// the next of the module's uniques, for what checking makes more of (see
-    /// `own_copy`)
+    /// [`Checker::declare_recursive`])
     next_unique: usize,
     /// every declared constructor, by the unique of its name
     ctors: HashMap<usize, CtorInfo>,

@@ -29,7 +29,7 @@ use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
 use idyllic_hir::{self as hir, NodeId, TermKind};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::rc::Rc;
 
 /// What a binding group still owes once its scope has been checked: the
@@ -96,7 +96,29 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        ctx.declare_opaque(x, ty)
+        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty)
+    }
+
+    /// Declare `x`, of a recursive group, about to be checked: the context
+    /// with it in scope, and the unique of the constant it is there.
+    ///
+    /// That is its own, unless the `let` it is of was checked before, as a
+    /// catch-all equation's is once for each constructor it is left with
+    /// (`f A = 3; f b = go 2 where ..`). Each time is under other variables,
+    /// so each is another definition, with a unique of its own: everything
+    /// kept of a definition is kept by that, what it is, how it unfolds,
+    /// whether it ends. (What is said of the name is said of all of them.)
+    fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> (Ctx, Option<usize>) {
+        let Some(u) = x.unique.filter(|u| self.lets > 0 && self.constants.contains_key(u)) else {
+            return (self.declare_constant(ctx, x, ty), x.unique);
+        };
+        let copy = self.next_unique;
+        self.next_unique += 1;
+        if self.terminating.contains(&u) {
+            self.terminating.insert(copy);
+        }
+        self.constants.insert(copy, ty.clone());
+        (ctx.declare_opaque(x, copy, ty), Some(copy))
     }
 
     /// Elaborate an explicit `_`: a meta for its value, remembered so it can
@@ -1459,12 +1481,16 @@ impl Checker {
                     .collect();
                 // 2. declare all of them as opaque constants, so unification
                 //    cannot unfold a recursive definition forever.
-                let ctx_rec =
-                    bs.iter().zip(&sigs).fold(ctx.clone(), |c, (b, ty)| self.declare_constant(&c, &b.name, ty.value.clone()));
+                let (mut ctx_rec, mut own) = (ctx.clone(), Vec::new());
+                for (b, ty) in bs.iter().zip(&sigs) {
+                    let (next, unique) = self.declare_recursive(&ctx_rec, &b.name, ty.value.clone());
+                    ctx_rec = next;
+                    own.push(unique);
+                }
                 // 3. check each right-hand side against its own signature.
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();
-                for (b, ty) in bs.iter().zip(&sigs) {
+                for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
                         None => self.check(&ctx_rec, &b.rhs, ty.value.clone()),
@@ -1479,7 +1505,7 @@ impl Checker {
                             self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                         }
                     }
-                    if let Some(unique) = b.name.unique {
+                    if let Some(unique) = *unique {
                         let name = b.name.text.clone();
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
@@ -1489,8 +1515,9 @@ impl Checker {
                 }
                 // what their overloaded names mean, once all of them are
                 // checked
-                let named = |b: &hir::Bind, ty: &Signature| b.name.unique.map(|u| (u, b.name.text.clone(), b.id, ty.value.clone()));
-                let named: Vec<super::closing::Member> = bs.iter().zip(&sigs).filter_map(|(b, ty)| named(b, ty)).collect();
+                let named = |b: &hir::Bind, ty: &Signature, u: Option<usize>| Some((u?, b.name.text.clone(), b.id, ty.value.clone()));
+                let named: Vec<super::closing::Member> =
+                    bs.iter().zip(&sigs).zip(&own).filter_map(|((b, ty), u)| named(b, ty, *u)).collect();
                 // (whether it ends, as far as what is inside it is concerned)
                 let mut sound = true;
                 if self.lets == 0 {
@@ -1516,7 +1543,7 @@ impl Checker {
                 //    `Std.Json`'s parsers, combinators unfolded into
                 //    combinators, took most of the time Std took to check.)
                 //    An instance is vouched for too, and is checked as ever.
-                let vouched = bs.iter().all(|b| b.name.unique.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
+                let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)
                 let silent = members.iter().all(|(u, core)| {
@@ -1547,6 +1574,7 @@ impl Checker {
                     let quoted = self.quote(ctx_rec.lvl, ty.value.clone());
                     self.record(b.id, quoted);
                 }
+                // (its uses are counted by its name)
                 let uniques = bs.iter().map(|b| b.name.unique).collect();
                 (ctx_rec, Pending::Rec { uniques, rhs }, None)
             }
@@ -1566,49 +1594,6 @@ impl Checker {
             (ty, row) = self.split_comp(self.apply(cod, vvar(lvl + i, name.clone())));
         }
         arity > 0 && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
-    }
-
-    /// The recursive definitions of `groups`, about to be checked, that have
-    /// been checked before, each with the type it had then; and how many there
-    /// were of all.
-    fn copies_before(&self, groups: &[hir::BindGroup]) -> (usize, Vec<(usize, Option<VTy>)>) {
-        let recursive = groups.iter().filter(|g| matches!(g, hir::BindGroup::Rec(_)));
-        let uniques = recursive.flat_map(|g| g.binds()).filter_map(|b| b.name.unique);
-        let again = uniques.filter(|u| self.rec_defs.iter().any(|d| d.unique == *u));
-        (self.rec_defs.len(), again.map(|u| (u, self.constants.get(&u).cloned())).collect())
-    }
-
-    /// `core`, of a `let` just checked, whose recursive definitions are what
-    /// `rec_defs` has from `mark`: where the same `let` was checked before, as
-    /// a catch-all equation's is once for each constructor it is left with
-    /// (`f A = 3; f b = go 2 where ..`), those are others, under other
-    /// variables, and go by uniques of their own.
-    fn own_copy(&mut self, (mark, copied): (usize, Vec<(usize, Option<VTy>)>), core: Rc<Core>) -> Rc<Core> {
-        if copied.is_empty() {
-            return core;
-        }
-        let mut fresh: HashMap<usize, usize> = HashMap::new();
-        for (u, was) in copied {
-            fresh.insert(u, self.next_unique);
-            // (the first keeps its own type)
-            let own = match was {
-                Some(was) => self.constants.insert(u, was),
-                None => self.constants.remove(&u),
-            };
-            self.constants.extend(own.map(|ty| (self.next_unique, ty)));
-            self.next_unique += 1;
-        }
-        let own = |core: &Rc<Core>| {
-            core.rewrite(0, &|c, _| match c {
-                Core::Opaque(u, x) => fresh.get(u).map(|v| Rc::new(Core::Opaque(*v, x.clone()))),
-                _ => None,
-            })
-        };
-        for d in &mut self.rec_defs[mark..] {
-            d.unique = fresh.get(&d.unique).copied().unwrap_or(d.unique);
-            d.core = own(&d.core);
-        }
-        own(&core)
     }
 
     /// The groups of a `let` block: what is defined there is local.
@@ -2047,7 +2032,6 @@ impl Checker {
                 None => err(),
             },
             TermKind::Let(groups, body) => {
-                let before = self.copies_before(groups);
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
                 let (body_c, ty, usage) = self.infer(&ctx2, body);
                 // the type may not mention what only has a value at run time
@@ -2062,8 +2046,7 @@ impl Checker {
                     None => ty,
                 };
                 self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                let core = self.own_copy(before, Self::wrap_lets(body_c, wraps));
-                (core, ty, Self::leave_groups(usage, pending))
+                (Self::wrap_lets(body_c, wraps), ty, Self::leave_groups(usage, pending))
             }
             TermKind::Case(scrutinee, clauses) => self.case_of(ctx, nid, scrutinee, clauses, None),
             // a row: effects and row variables
@@ -2426,12 +2409,10 @@ impl Checker {
                 None => (Rc::new(Core::Error), Usage::unknown()),
             },
             (TermKind::Let(groups, body), _) => {
-                let before = self.copies_before(groups);
                 let (ctx2, pending, wraps) = self.enter_let(ctx, groups);
                 let (body_c, usage) = self.check(&ctx2, body, expected.clone());
                 self.linear_lets(&ctx2, ctx.lvl, nid, &usage, &pending);
-                let core = self.own_copy(before, Self::wrap_lets(body_c, wraps));
-                (core, Self::leave_groups(usage, pending))
+                (Self::wrap_lets(body_c, wraps), Self::leave_groups(usage, pending))
             }
             // Everything else: infer, fill in any implicit arguments, then
             // unify.

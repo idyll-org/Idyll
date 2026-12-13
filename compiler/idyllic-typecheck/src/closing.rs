@@ -318,7 +318,7 @@ impl Checker {
     fn zonk(&self, core: &Rc<Core>) -> Rc<Core> {
         core.transform(0, &|c, _| match &**c {
             Core::Meta(m) => match &self.metas[*m] {
-                MetaEntry::Solved(v, _) => Some(self.zonk(&self.quote(0, v.clone()))),
+                MetaEntry::Solved(v, info) => Some(self.zonk(&self.solution(v, info))),
                 MetaEntry::Unsolved(_) => None,
             },
             _ => None,

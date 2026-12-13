@@ -1110,9 +1110,13 @@ impl Lower<'_> {
         for lvl in top..d.lvl {
             let used = match &env.slots[lvl] {
                 Slot::Var(_, rep) if *rep != Rep::Desc => uses.values.contains(&lvl),
-                Slot::Missing(owner) if uses.values.contains(&lvl) => {
-                    let owner = owner.clone();
-                    self.want(&owner, lvl);
+                // (one only its types mention is not there either, till
+                // something asks for it)
+                Slot::Missing(owner) => {
+                    if uses.values.contains(&lvl) {
+                        let owner = owner.clone();
+                        self.want(&owner, lvl);
+                    }
                     false
                 }
                 _ => uses.all.contains(&lvl),

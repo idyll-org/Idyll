@@ -75,7 +75,7 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
   let h = hirArena m.hir in
   let root = hirRoot m.hir in
   let (low, _, name) = M.unwrapOr (m.first, m.first, "") (V.last m.ranges) in
-  -- (checking may have made more than it was named with: `Elab.ownCopy`)
+  -- (checking may have made more than it was named with: `Elab.declareRecursive`)
   let high = getRef tc.front.nextUnique in
   let own = \u -> u >= low and u < high in
   let placeholders = getRef tc.placeholders in

@@ -6017,3 +6017,62 @@ w b k = case part b k (bump b (pick b)) (slowly k) of
     in (go 1 (p :: Nil), q)
 
 (part True 1 (pick True) 3, part False 5 "x" 4, part True 9 77 3, w True 2, w False 7)
+%%%
+-- copies-under-what-computes
+data T = A | B | C Int Bool | D (List Int)
+use T.*
+data Nat = Z | S Nat
+use Nat.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+use Same.*
+num : T -> Int
+num A = 1
+num B = 2
+num (C n b) = n
+num (D xs) = 4
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 10
+pick False = "no"
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+f : T -> (b : [] Bool) -> (x : [] Of b) -> List (Of b)
+f A b x = x :: Nil
+f t b x = go 2 (pick b)
+  where go : Int -> (y : [] Of b) -> List (Of b)
+        go i y = if i <= 0 then (if num t > 5 then y :: Nil else x :: y :: Nil) else y :: go (i - 1) (if i == 1 then x else y)
+(f A True 3, f B True 4, f (C 7 True) False "z", f (D Nil) False "q")
+%%%
+-- told-by-a-field-two-definitions-out
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 3
+pick False = "no"
+data Ka = Aa | Ba | Da Int Bool
+use Ka.*
+Va : Ka -> Type
+Va Aa = Int
+Va Ba = String
+Va (Da n b) = Of b
+dva : (k : Ka) -> Va k
+dva Aa = 4
+dva Ba = "b"
+dva (Da n b) = pick b
+cu : Ka -> (v : [] Ka) -> Int
+cu Aa v = 0
+cu t v = hh v
+  where hh : Ka -> Int
+        hh Ba = 1
+        hh w = kk 2
+          where kk : Int -> Int
+                kk j = if j <= 0 then len (dva t :: Nil) else kk (j - 1)
+(cu Ba Aa, cu (Da 2 True) Aa, cu (Da 1 False) (Da 3 True))

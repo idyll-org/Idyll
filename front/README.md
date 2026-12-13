@@ -1286,7 +1286,9 @@ does of its own (`Compiled.mw`), and linking tells the typer them
 (`Ty.declareLocal`): they are all that says how what `go` gives is held. The
 elaborator may check one such definition more than once, where a catch-all
 equation is the alternative of several constructors, and each time after the
-first it is a definition of its own (`ownCopy`), with types of its own.
+first it is another definition, under other variables. So it has a unique of its
+own from before it is checked (`declareRecursive`): its type, how it unfolds and
+whether it ends are kept by that, and the context says which of them its name is.
 
 A function only types use is left out of a program (`Prune`), and what a type
 says may still need it: the typer is given every top-level definition as it
