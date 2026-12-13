@@ -46,7 +46,7 @@ use Strata.Ctx as X
 use Idyll.Elab (Checker, Around, levelsIn, partsOf, telescope, zonk)
 use Idyll.Auto as A
 use Idyll.Termination (Call, Slot, placeIn, same, smaller, lambdasOf, spine, arity)
-use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target)
+use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target, definition, givesUp)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -266,7 +266,10 @@ record Here = {
   branches : [Int],
   splits : [(Int, [Int], Maybe (Int, Int))],
   facts : [Fact],
-  escaping : [Core]
+  escaping : [Core],
+  -- in what stays in a normal form, the level of the first variable there:
+  -- nothing is ever known of it, nor of any after it
+  kept : Maybe Int
 }
 
 fun lvlOf (w : Walk s) (at : Here) : Int = w.base + V.len at.origin
@@ -282,7 +285,8 @@ fun lvlOf (w : Walk s) (at : Here) : Int = w.base + V.len at.origin
       branches = [],
       splits = [],
       facts = V.map (\f -> match f with | Fact.Fact lo hi strict -> Fact.Fact (place lo) (place hi) strict) facts,
-      escaping = []
+      escaping = [],
+      kept = None
     }
   in
   each w at
@@ -594,6 +598,9 @@ fun callsMethod (w : Walk s) (at : Here) (v : Int) (field : Int) (given : [Value
 -- A call of something, given `args`, the first `knownTo` of which it is to know,
 -- if they are functions.
 fun calls (w : Walk s) (at : Here) (what : What) (args : [Value]) (knownTo : Int) : () ! { St s | e } =
+  if (match at.kept with | Just first -> waitsFor w what args first | None -> False) then V.foldl (\acc a -> escape w at a) () args
+  else
+  let u0 = if w.graph.everywhere and M.isNone at.kept then V.foldl (\acc a -> escape w { at | kept = Just (lvlOf w at) } a) () args else () in
   match target w.graph what args knownTo at.facts with
   | Just (to, given, gone) ->
       let m = arityOf w.graph to in
@@ -608,7 +615,8 @@ fun calls (w : Walk s) (at : Here) (what : What) (args : [Value]) (knownTo : Int
 fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
   let g = w.graph in
   let v = forceNamed g.tc v0 in
-  if not (concerned g v) or V.any (\o -> sameValue g o v) (getRef w.escaped) then ()
+  if M.isSome at.kept then keeps w at v
+  else if not (concerned g v) or V.any (\o -> sameValue g o v) (getRef w.escaped) then ()
   else
     let u0 = setRef w.escaped (V.pushBack (getRef w.escaped) v) in
     match v with
@@ -626,6 +634,54 @@ fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
              if Hm.member u (getRef g.tc.ctors) then V.foldl (\acc a -> escape w at a) () args
              else escapeDefinition w at u args)
     | _ -> escapeEachWay w at v
+
+-- The same in a normal form, where a function is there to be seen and is not given
+-- anything: what is in it is gone through all the same, as that is made normal
+-- too.
+fun keeps (w : Walk s) (at : Here) (v : Value) : () ! { St s | e } =
+  let g = w.graph in
+  if not (concerned g v) then ()
+  else
+    match v with
+    | Value.Lam x (Closure.Closure env body) ->
+        if stepped w > mostSteps () or V.any (\o -> alike o body) at.escaping then givesUp g
+        else
+          let arg = Va.vvar (lvlOf w at) x in
+          under w { at | escaping = V.pushBack at.escaping body } 1 None (\at2 -> escape w at2 (term w at2 (Va.push env arg) body))
+    | Value.BoxIntro a -> escape w at a
+    | Value.Quote a -> escape w at a
+    | Value.Opaque u _ sp ->
+        -- (a definition that waits for more than it has stays as it is)
+        (match argumentsOf sp with
+         | Just args -> V.foldl (\acc a -> escape w at a) () args
+         | None -> escapeEachWay w at v)
+    | _ -> escapeEachWay w at v
+
+-- Whether a call stays as it is in a normal form, whatever the variables around
+-- that come to be: what it looks at first is one of those that are bound in it,
+-- from `first` on.
+fun waitsFor (w : Walk s) (what : What) (args : [Value]) (first : Int) : Bool ! { St s | e } =
+  let of =
+    \env core n ->
+      let (k, body) = lambdasOf core in
+      if V.len args < n + k then True else waitsOn w (V.foldl Va.push env (V.take args (n + k))) body first
+  in
+  match what with
+  | What.Of u None -> (match definition w.graph u with | Just (env, core) -> of env core 0 | None -> True)
+  | What.Of u (Just i) -> (match recordOf w.graph u with | Just (env, n, fields) -> of env (V.getOr Core.Error fields i) n | None -> True)
+  | _ -> False
+
+fun waitsOn (w : Walk s) (env : Env) (c : Core) (first : Int) : Bool ! { St s | e } =
+  let tc = w.graph.tc in
+  match c with
+  | Core.Runtime _ inner -> waitsOn w env inner first
+  | Core.Let _ e body -> waitsOn w (Va.push env (eval tc env e)) body first
+  | Core.Case s alts ->
+      let v = headOf w (eval tc env s) in
+      (match chosen v alts with
+       | Just (body, fields) -> waitsOn w (V.foldl Va.push env fields) body first
+       | None -> (match v with | Value.Rigid l _ _ -> l >= first and l < givenBack () | _ -> False))
+  | _ -> False
 
 fun escapeEachWay (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
   let tc = w.graph.tc in

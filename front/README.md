@@ -925,7 +925,9 @@ smaller. This covers structural recursion, mutual recursion and
 lexicographic orders like Ackermann's. A group that terminates becomes
 *transparent*: from then on it unfolds in types, when its case tree can
 choose a right-hand side (`Eval.unfold`), so `first (Sigma x y)` is `x` in
-`second`'s type. A group that may not terminate must say `! Div`, or be
+`second`'s type. One that ends and yet has no end when it is written out with
+its parameters unknown, `f n = go (\x -> f x) n`, stays opaque
+(`Calls.normalises`). A group that may not terminate must say `! Div`, or be
 vouched for with `@terminating` (`MayNotTerminate` otherwise). A group
 that `@terminating` vouches for is taken at its word and not checked, so it
 stays opaque. One with a member that is not marked is judged whole, and that

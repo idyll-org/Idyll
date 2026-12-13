@@ -161,7 +161,10 @@ data Shape = Shape Value Int
   own : StRef s Int,
   many : StRef s Bool,
   -- whether there was a shape too large to be known whole
-  deep : StRef s Bool
+  deep : StRef s Bool,
+  -- whether what is asked is if each has a normal form, and not only if running
+  -- it ends: see `normalises`
+  everywhere : Bool
 }
 
 -- The most nodes there may be that are not the group's own.
@@ -193,6 +196,20 @@ fun mostLooked () : Int = 10000
   let mine = V.map (\m -> (fst m, byName tc ctx (snd m))) members in
   let all = M.map (\ms -> V.map (\m -> (fst m, byName tc ctx (snd m))) ms) lifted in
   named tc (\() -> judged (newGraph tc ctx mine all))
+
+-- Whether making each of them normal ends, with the group unfolding: what is to
+-- unfold in a type is made normal there. That is more than running it, as a
+-- function that is never run stays in what it is given to, and what is in it is
+-- made normal too: `f n = go (\x -> f x) n`, with a `go` that does nothing with
+-- that, ends, and unfolds for ever. But nothing is ever known of `x`, so a call
+-- that looks at it first, the `size k` of `map (\k -> size k) kids`, stays as it
+-- is.
+@pub(pkg) fun normalises (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : Bool ! { St s | e } =
+  let mine = V.map (\m -> (fst m, byName tc ctx (snd m))) members in
+  named tc (\() -> match judged { (newGraph tc ctx mine None) | everywhere = True } with | (ends, _, _) -> ends)
+
+-- Something is not gone through to its end, so it is not known to have one.
+@pub(pkg) fun givesUp (g : Graph s) : () ! { St s | e } = setRef g.many True
 
 -- Which of those taken out each of them calls, or has something else call.
 @pub(pkg) fun whoCalls (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : [[Int]] ! { St s | e } =
@@ -250,7 +267,8 @@ fun newGraph (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (all : Maybe
     handed = newRef [],
     own = newRef 0,
     many = newRef False,
-    deep = newRef False
+    deep = newRef False,
+    everywhere = False
   }
 
 -- Every call there is: from the group's own, each definition, or of an instance
@@ -399,7 +417,7 @@ fun isOutside (g : Graph s) (v : Value) : Bool ! { St s | e } =
 
 -- Where a definition is, and what it is: one of the group's, or one that unfolds;
 -- or one inside another, which is done with but does not.
-fun definition (g : Graph s) (u : Int) : Maybe (Env, Core) ! { St s | e } =
+@pub(pkg) fun definition (g : Graph s) (u : Int) : Maybe (Env, Core) ! { St s | e } =
   match Hm.lookup u (getRef g.defined) with
   | Just known -> known
   | None ->

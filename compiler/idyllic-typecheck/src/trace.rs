@@ -91,6 +91,9 @@ pub(super) struct Walk<'a, 'b> {
     /// the values of which nothing is known that have been gone through here
     /// already, under no test that is not around here too
     escaped: Vec<Rc<Value>>,
+    /// in what stays in a normal form, the level of the first variable there:
+    /// nothing is ever known of it, nor of any after it
+    kept: Option<Lvl>,
     steps: usize,
     given_back: usize,
 }
@@ -108,6 +111,7 @@ impl<'a, 'b> Walk<'a, 'b> {
             facts: facts.into_iter().map(|f| Fact { lo: at(f.lo), hi: at(f.hi), strict: f.strict }).collect(),
             escaping: Vec::new(),
             escaped: Vec::new(),
+            kept: None,
             steps: 0,
             given_back: 0,
         }
@@ -517,6 +521,14 @@ impl<'a, 'b> Walk<'a, 'b> {
     /// A call of something, given `args`, the first `known_to` of which it is to
     /// know, if they are functions.
     fn call(&mut self, what: What, args: &[Rc<Value>], known_to: usize) {
+        if self.kept.is_some_and(|first| self.waits(what, args, first)) {
+            return args.iter().for_each(|a| self.escape(a));
+        }
+        if self.graph.everywhere && self.kept.is_none() {
+            self.kept = Some(self.lvl());
+            args.iter().for_each(|a| self.escape(a));
+            self.kept = None;
+        }
         let facts = self.facts.clone();
         match self.graph.target(what, args, known_to, |given| facts_of(&facts, given)) {
             Some(to) => {
@@ -536,6 +548,9 @@ impl<'a, 'b> Walk<'a, 'b> {
     fn escape(&mut self, v: &Rc<Value>) {
         let chk = self.graph.chk;
         let v = chk.force_named(v.clone());
+        if self.kept.is_some() {
+            return self.keep(&v);
+        }
         if !self.graph.concerned(&v) || self.escaped.iter().any(|o| self.graph.same(o, &v)) {
             return;
         }
@@ -561,6 +576,71 @@ impl<'a, 'b> Walk<'a, 'b> {
                 Some(args) => self.escape_definition(*u, &args),
             },
             _ => self.escape_each_way(&v),
+        }
+    }
+
+    /// The same in a normal form, where a function is there to be seen and is
+    /// not given anything: what is in it is gone through all the same, as that
+    /// is made normal too.
+    fn keep(&mut self, v: &Rc<Value>) {
+        if !self.graph.concerned(v) {
+            return;
+        }
+        match &**v {
+            Value::Lam(x, cl) => {
+                self.steps += 1;
+                if self.steps > MOST_STEPS || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
+                    return self.graph.gives_up();
+                }
+                self.escaping.push(cl.body.clone());
+                let arg = vvar(self.lvl(), x.clone());
+                self.under(1, None, |w| {
+                    let r = w.term(&cl.env.push(arg), &cl.body);
+                    w.escape(&r);
+                });
+                self.escaping.pop();
+            }
+            Value::BoxIntro(a) => self.escape(a),
+            // (a definition that waits for more than it has stays as it is)
+            Value::Opaque(_, _, sp) if arguments(sp).is_some() => arguments(sp).into_iter().flatten().for_each(|a| self.escape(&a)),
+            _ => self.escape_each_way(v),
+        }
+    }
+
+    /// Whether a call stays as it is in a normal form, whatever the variables
+    /// around that come to be: what it looks at first is one of those that are
+    /// bound in it, from `first` on.
+    fn waits(&self, what: What, args: &[Rc<Value>], first: Lvl) -> bool {
+        let (env, body, n) = match what {
+            What::Of(u, None) => match self.graph.definition(u) {
+                Some((env, core)) => (env, lambdas_of(&core).1.clone(), arity(&core)),
+                None => return true,
+            },
+            What::Of(u, Some(i)) => match self.graph.record(u) {
+                Some((env, n, fields)) => (env, lambdas_of(&fields[i]).1.clone(), n + arity(&fields[i])),
+                None => return true,
+            },
+            What::Making(_) | What::Function => return false,
+        };
+        if args.len() < n {
+            return true;
+        }
+        self.waits_on(&args[..n].iter().fold(env, |env, a| env.push(a.clone())), &body, first)
+    }
+
+    fn waits_on(&self, env: &Env, c: &Rc<Core>, first: Lvl) -> bool {
+        let chk = self.graph.chk;
+        match &**c {
+            Core::Runtime(_, inner) => self.waits_on(env, inner, first),
+            Core::Let(_, e, body) => self.waits_on(&env.push(chk.eval(env, e)), body, first),
+            Core::Case(scrutinee, alts) => {
+                let v = self.head(chk.eval(env, scrutinee));
+                match chk.choose(&v, alts) {
+                    Some((alt, fields)) => self.waits_on(&fields.into_iter().fold(env.clone(), |e, f| e.push(f)), &alt.body, first),
+                    None => matches!(&*v, Value::Rigid(l, ..) if *l >= first && *l < GIVEN_BACK),
+                }
+            }
+            _ => false,
         }
     }
 

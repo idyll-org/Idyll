@@ -4344,3 +4344,43 @@ instance Sz a => Sz (Maybe a) where
 data T = T Int (List (T, Maybe T))
 instance Sz T where
   sz (T.T n ks) = let m = sz ks in if m < 0 then 0 else m + sz n
+
+%%%
+-- ends
+-- and given to itself again at every step: it ends, and has no end as a value in a type
+
+data Nat = Z | S Nat
+use Nat.*
+
+ap : (Nat -> Nat) -> Nat -> Nat
+ap f = \x -> f x
+
+f : Nat -> Nat
+f n = go (ap f) n
+  where
+    go : (w : [] Nat -> Nat) -> Nat -> Nat
+    go w Z = n
+    go w (S k) = go w k
+
+g : Nat -> Nat
+g Z = f Z
+g (S n) = g n
+
+%%%
+-- says: type mismatch
+-- so it stays as it is in a type, and is not what it gives
+
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+go : (w : [] Nat -> Nat) -> Nat -> Nat
+go w Z = Z
+go w (S k) = go w k
+
+f : Nat -> Nat
+f n = go (\x -> f x) n
+
+same : (n : Nat) -> Eq (f n) (go f n)
+same n = Eq.Refl

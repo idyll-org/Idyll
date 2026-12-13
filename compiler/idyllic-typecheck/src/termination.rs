@@ -229,7 +229,8 @@ impl Checker {
         // be a call of it
         let within = members.iter().any(|(u, _)| self.around.contains_key(u));
         let plain = ended.ends && !ended.unknown && !ended.says_so;
-        if plain && !within && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
+        let top = !within && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound);
+        if plain && top && Graph::new(self, ctx, members).normalises() {
             // (an instance that has itself in its fields is only looked into
             // by a `case`, as `unfold_instances` has it)
             for (u, core) in members {

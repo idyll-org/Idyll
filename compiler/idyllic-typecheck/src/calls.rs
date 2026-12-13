@@ -166,6 +166,9 @@ pub(super) struct Graph<'a> {
     many: bool,
     /// whether there was a shape too large to be known whole
     deep: std::cell::Cell<bool>,
+    /// whether what is asked is if each has a normal form, and not only if
+    /// running it ends: see [`Graph::normalises`]
+    pub(super) everywhere: bool,
     /// the calls with fewer arguments than there are to give
     handed: HashSet<Call>,
 }
@@ -210,6 +213,7 @@ impl<'a> Graph<'a> {
             own: 0,
             many: false,
             deep: std::cell::Cell::new(false),
+            everywhere: false,
             handed: HashSet::new(),
         }
     }
@@ -264,6 +268,23 @@ impl<'a> Graph<'a> {
             false => self.counted,
         };
         Ends { ends, counted, unknown: false, itself: false, says_so }
+    }
+
+    /// Whether making each of them normal ends, with the group unfolding: what
+    /// is to unfold in a type is made normal there. That is more than running
+    /// it, as a function that is never run stays in what it is given to, and
+    /// what is in it is made normal too: `f n = go (\x -> f x) n`, with a `go`
+    /// that does nothing with that, ends, and unfolds for ever. But nothing is
+    /// ever known of `x`, so a call that looks at it first, the `size k` of
+    /// `map (\k -> size k) kids`, stays as it is.
+    pub(super) fn normalises(mut self) -> bool {
+        self.everywhere = true;
+        self.judge().ends
+    }
+
+    /// Something is not gone through to its end, so it is not known to have one.
+    pub(super) fn gives_up(&mut self) {
+        self.many = true;
     }
 
     /// Which of the group each of them calls, or has something else do.

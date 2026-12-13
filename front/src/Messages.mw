@@ -14,7 +14,7 @@
 
 use Strata.Tc (Tc, Report)
 use Idyll.Trace (alike)
-use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf, withoutAround, zonk)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf, withoutAround)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -95,7 +95,7 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
 -- Two types with a local recursion as it is written, without what is around it,
 -- unless that is all the two differ in.
 fun asWritten (tc : Checker s) (ts : [Core]) : [Core] ! { St s | e } =
-  let short = V.map (\c -> withoutAround tc (zonk tc c)) ts in
+  let short = V.map (\c -> withoutAround tc c) ts in
   if V.len short == 2 and alike (V.getOr Core.Error short 0) (V.getOr Core.Error short 1) then ts else short
 
 -- An error by its kind alone; a goal, and a hole filled in, are warnings,

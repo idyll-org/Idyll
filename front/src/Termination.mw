@@ -57,7 +57,7 @@ use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
 use Strata.Graph (components)
 use Idyll.Elab (Checker, opaquesIn)
-use Idyll.Calls (judge)
+use Idyll.Calls (judge, normalises)
 use Idyll.Trace (addUnfolding, traitRecord)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
@@ -268,7 +268,7 @@ fun shrinksRound (m : [Maybe (Int, Int)]) : Bool =
   let (ended, counted, saysSo) = judge tc ctx members None in
   -- only a group with no enclosing variables: one nested under a binder is
   -- known by its binding site, so its instances could not be told apart
-  if not ended or saysSo or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) then (ended, counted)
+  if not ended or saysSo or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) or not (normalises tc ctx members) then (ended, counted)
   else
     -- (an instance that has itself in its fields is only looked into by a
     -- `case`, as `unfoldInstances` has it)
