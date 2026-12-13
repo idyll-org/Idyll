@@ -2114,10 +2114,11 @@ where
         // with no name: `{auto _ : C a} -> b`
         let arrow = ann
             .then(choice((just(Token::RArrow).to(Icit::Explicit), just(Token::RFatArrow).to(Icit::Auto))).then(comp(term.clone())).or_not())
-            .map(|(lhs, rhs)| match rhs {
+            .map_with(|(lhs, rhs), e| match rhs {
                 None => lhs,
+                // (from a parenthesis it starts with to one it ends with)
                 Some((icit, rhs)) => {
-                    let span = lhs.span.merge(rhs.span);
+                    let span = span_of(e.span());
                     Spanned::new(Term::Pi(None, icit, None, Box::new(lhs), Box::new(rhs)), span)
                 }
             });

@@ -2973,35 +2973,51 @@ collect (Gen.Gen g) = handle g () with
 data Void
 data Nat = Z | S Nat
 use Nat.*
+N : Type
+N = Nat -> Void
 data P : Void -> Type where
-  MkP : P (let { f : Nat -> Void; f n = (let { h : Nat -> Void; h Z = f n; h (S m) = h m } in h n) } in f Z)
+  MkP : P (let { f : N; f n = let { h : N; h Z = f n; h (S m) = h m } in h n } in f Z)
 
 1
 %%%
 -- and an operation's and a kind's
-data Void
-data Nat = Z | S Nat
-use Nat.*
-data Q : Void -> Type where
-  MkQ : {v : Void} -> Q v
+data V
+data N = Z | S N
+use N.*
+data Q : V -> Type where
+  MkQ : {v : V} -> Q v
 effect E where
-  op : () -> Q (let { f : Nat -> Void; f n = (let { h : Nat -> Void; h Z = f n; h (S m) = h m } in h n) } in f Z)
-data R : (let { f : Int -> Type; f n = (let { h : Int -> Type; h m = if m <= 0 then f n else h (m - 1) } in h n) } in f 3) -> Type where
+  o : () -> Q (let { f : N -> V; f n = let { h : N -> V; h Z = f n; h (S m) = h m } in h n } in f Z)
+data R : (let { f : Int -> Type; f n = f n } in f 3) -> Type where
 
 1
 %%%
 -- a `let` in a type is put in order
-data Void
 data Nat = Z | S Nat
 use Nat.*
 data P : Nat -> Type where
   MkP : P (let { g : Nat -> Nat; g n = f n; f : Nat -> Nat; f n = n } in g Z)
+data Eq : Nat -> Nat -> Type where
+  Refl : {x : Nat} -> Eq x x
+got : P Z
+got = P.MkP
+
+1
+%%%
+-- and an unknown in it is found by a proof after it, which is of a loop
+data Void
+data Nat = Z | S Nat
+use Nat.*
 data EqV : Void -> Void -> Type where
   Refl : {x : Void} -> EqV x x
 getv : {v : [] Void} -> Void
 getv {v} = v
-data P2 : Void -> Type where
-  MkP2 : P2 (let { f : Nat -> Void; f n = getv; g : Nat -> Void; g Z = f Z; g (S n) = g n; tie : (n : Nat) -> EqV (f n) (g n); tie n = EqV.Refl } in f Z)
+N : Type
+N = Nat -> Void
+T : N -> N -> Type
+T f g = (n : Nat) -> EqV (f n) (g n)
+data P : Void -> Type where
+  MkP : P (let { t : T f g; t n = EqV.Refl; f : N; f n = getv; g : N; g n = f n } in f Z)
 
 1
 %%%
