@@ -476,7 +476,7 @@ pub enum TypeErrorKind {
     MayNotTerminate(String, termination::Counted),
     /// The same of an instance, some method of which calls itself; or whose
     /// record is used in making it.
-    InstanceMayNotTerminate(String, bool),
+    InstanceMayNotTerminate(String, termination::Counted),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -540,6 +540,20 @@ pub enum Positivity {
     AtAll,
     /// somewhere nothing is known about, such as under a type variable
     Unknown,
+}
+
+/// What to do about a recursion that is not seen to end, going through a call
+/// of `name`: what would let it be, if that is known, or `or`.
+fn not_seen_to_end(name: &str, counted: &termination::Counted, or: &str) -> String {
+    use termination::Counted;
+    let why = match counted {
+        Counted::Down => format!("an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever"),
+        Counted::Apart => "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call".into(),
+        Counted::Around => "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n".into(),
+        Counted::Handed => "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything".into(),
+        Counted::Up | Counted::Made | Counted::Many | Counted::No => return or.into(),
+    };
+    format!("{why}. Or {or}")
 }
 
 /// A row as a phrase: `Div`, `{Log, Div}`, or "none".
@@ -894,30 +908,24 @@ impl TypeError {
                 .label(here, format!("the type of this depends on {name}, whose definition has effects"))
                 .help("give the whole a type annotation that does not mention it"),
             TypeErrorKind::MayNotTerminate(name, counted) => {
-                let d = Diagnostic::error(format!("{name} may not terminate")).label(
-                    here,
-                    "no argument gets smaller on every round of its recursion, so it has the effect Div",
-                );
-                let div = format!("say so in its type, as in {name} : .. -> .. ! Div");
-                d.help(match counted {
-                    termination::Counted::Down => format!(
-                        "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
-                    ),
-                    termination::Counted::Apart => format!(
-                        "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
-                    ),
-                    termination::Counted::Around => format!(
-                        "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n. Or {div}"
-                    ),
-                    termination::Counted::Up | termination::Counted::Made | termination::Counted::No => div,
-                })
+                let why = match counted {
+                    termination::Counted::Many => "it calls itself through too many definitions to look at, so it has the effect Div",
+                    _ => "no argument gets smaller on every round of its recursion, so it has the effect Div",
+                };
+                let or = format!("say so in its type, as in {name} : .. -> .. ! Div");
+                Diagnostic::error(format!("{name} may not terminate")).label(here, why).help(not_seen_to_end(name, counted, &or))
             }
-            TypeErrorKind::InstanceMayNotTerminate(name, true) => Diagnostic::error(format!("{name} may not terminate"))
+            TypeErrorKind::InstanceMayNotTerminate(name, termination::Counted::Made) => Diagnostic::error(format!("{name} may not terminate"))
                 .label(here, "a method of it that is no function uses the instance, which is not made before that is")
                 .help("give what both use a name of its own, outside the instance; or make the method a function"),
-            TypeErrorKind::InstanceMayNotTerminate(name, false) => Diagnostic::error(format!("{name} may not terminate"))
-                .label(here, "a method of it calls itself, and no argument gets smaller on every round")
-                .help("a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to"),
+            TypeErrorKind::InstanceMayNotTerminate(name, counted) => {
+                let why = match counted {
+                    termination::Counted::Many => "a method of it calls itself through too many definitions to look at",
+                    _ => "a method of it calls itself, and no argument gets smaller on every round",
+                };
+                let or = "a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to";
+                Diagnostic::error(format!("{name} may not terminate")).label(here, why).help(not_seen_to_end("m", counted, or))
+            }
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
             TypeErrorKind::OpSignature(op) => Diagnostic::error(format!("{op} is not an operation's type"))

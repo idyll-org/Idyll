@@ -202,6 +202,11 @@ pub enum Counted {
     Apart,
     /// nothing is counted: an instance is used in making it
     Made,
+    /// nor here: it is given to what cannot be looked at, and so may be
+    /// called with anything
+    Handed,
+    /// there is more to look at than is looked at
+    Many,
     /// `f n = if n <= m then f (n + 1) else 0`: there is a test, which lets it
     /// go past the largest `Int` to the smallest
     Around,

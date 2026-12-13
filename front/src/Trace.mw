@@ -20,7 +20,12 @@
 --   given to what is not known), it is gone through with nothing known of its
 --   argument;
 -- * an argument that is erased, a type or a proof, is never computed;
--- * of a `case` on what is known, only the alternative taken is.
+-- * of a `case` on what is known, only the alternative taken is;
+-- * a function nothing is known of the use of may make itself again when it is
+--   gone through, as a method does of an instance it makes its own with. The
+--   same one has nothing more to say; and one that is made otherwise every time,
+--   for ever, is not gone through to its end, and is taken to call what is
+--   watched with anything.
 --
 -- The result is the term normalised and the rest, as a row: `Core.Row` is a
 -- list of terms, and stands for nothing else here.
@@ -58,9 +63,13 @@ use Std.Maybe.Maybe.*
   tc : Checker s,
   ctx : Ctx,
   members : [(Int, Core)],
+  byUnique : HashMap Int Core,
   -- whether a call of one is given all that is around it, as it is there
   lifted : Bool,
   left : StRef s Int,
+  -- the functions being gone through with nothing known of their use, each
+  -- inside the one before
+  escaping : StRef s [Closure],
   -- what a definition inside another is, once it has been asked for
   inner : StRef s (HashMap Int (Maybe (Env, Core)))
 }
@@ -70,7 +79,7 @@ use Std.Maybe.Maybe.*
 fun mostLooked () : Int = 4000
 
 @pub(pkg) fun tracing (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (lifted : Bool) : Trace s ! { St s | e } =
-  Trace { tc, ctx, members, lifted, left = newRef (mostLooked ()), inner = newRef Hm.empty }
+  Trace { tc, ctx, members, byUnique = V.foldl (\acc m -> Hm.insert (fst m) (snd m) acc) Hm.empty members, lifted, left = newRef (mostLooked ()), escaping = newRef [], inner = newRef Hm.empty }
 
 -- --- definitions by name -----------------------------------------------------
 
@@ -138,10 +147,12 @@ fun raised (c : Core) (n : Int) : Core =
   setRef tc.front.globalsByName (Hm.insert u value (getRef tc.front.globalsByName))
 
 -- A recursive definition that unfolds from now on: `core`, checked in `ctx`.
+-- (What it is by name is found first, while it does not: what an argument left
+-- out was found to be may be itself, as an instance's is.)
 @pub(pkg) fun addUnfolding (tc : Checker s) (ctx : Ctx) (u : Int) (core : Core) : () ! { St s | e } =
+  let (k2, body2) = lambdasOf (byName tc ctx core) in
   let (k, body) = lambdasOf core in
   let w = setRef tc.transparent (Hm.insert u (ctx.env, k, body) (getRef tc.transparent)) in
-  let (k2, body2) = lambdasOf (byName tc ctx core) in
   setRef tc.front.unfoldingsByName (Hm.insert u (ctx.env, k2, body2) (getRef tc.front.unfoldingsByName))
 
 @pub(pkg) fun addClosedUnfolding (tc : Checker s) (u : Int) (k : Int) (body : Core) : () ! { St s | e } =
@@ -159,8 +170,8 @@ fun raised (c : Core) (n : Int) : Core =
 -- What a definition is, and the environment that is in: one of those watched,
 -- one that unfolds, or one inside another, which is done with but does not.
 @pub(pkg) fun definition (t : Trace s) (u : Int) : Maybe (Env, Core) ! { St s | e } =
-  match V.find (\m -> fst m == u) t.members with
-  | Just (_, core) -> Just (t.ctx.env, core)
+  match Hm.lookup u t.byUnique with
+  | Just core -> Just (t.ctx.env, core)
   | None ->
       (match Hm.lookup u (getRef t.tc.transparent) with
        | Just (env, k, body) -> Just (env, V.foldl (\c _ -> Core.Lam "x" c) body (V.range 0 k))
@@ -214,7 +225,7 @@ fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Co
   | Just (_, c) -> M.isSome (traitRecord t.tc c)
   | None -> False
 
-@pub(pkg) fun watches (t : Trace s) (u : Int) : Bool = V.any (\m -> fst m == u) t.members
+@pub(pkg) fun watches (t : Trace s) (u : Int) : Bool = Hm.member u t.byUnique
 
 -- How many arguments a reference to a definition inside another names before its
 -- own, which are what is around it.
@@ -222,6 +233,26 @@ fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Co
 
 -- The same of one of the group, for which it is the same in all of them here.
 @pub(pkg) fun aroundOf (t : Trace s) (u : Int) : Int ! { St s | e } = if watches t u and not t.lifted then namedBefore t.tc u else 0
+
+-- Which field of a trait's record a definition gives of what it is given last,
+-- if that is what it is, and how many arguments come before: what a trait's
+-- method is.
+@pub(pkg) fun projection (t : Trace s) (u : Int) : Maybe (Int, Int) ! { St s | e } =
+  match definition t u with
+  | None -> None
+  | Just (_, core) ->
+      let (n, body) = lambdasOf core in
+      (match plain body with
+       | Core.Case s alts ->
+           (match (plain s, V.len alts == 1, V.head alts) with
+            | (Core.Var 0 _, True, Just (CaseAlt.CaseAlt (Head.Con c) _ vars inner)) ->
+                (match (plain inner, Hm.lookup c (getRef t.tc.ctors)) with
+                 | (Core.Var k _, Just (T.CtorInfo.CtorInfo _ ty _ _ fields)) ->
+                     let field = V.len vars - k - 1 - (V.len vars - fields) in
+                     if field < 0 or n < 1 or not (V.elem ty (getRef t.tc.traits)) then None else Just (field, n - 1)
+                 | _ -> None)
+            | _ -> None)
+       | _ -> None)
 
 -- Whether a term is a function, or a record of them, whose computing is all in
 -- using it.
@@ -232,13 +263,28 @@ fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Co
   | _ ->
       (match spine c [] with
        | (Core.Opaque u _, args) ->
-           (match definition t u with
-            | Just (_, core) ->
-                (match traitRecord t.tc core with
-                 | Just (n, _) -> V.len args == n
-                 -- (given those it has lambdas for, it computes)
-                 | None -> V.len args < aroundOf t u + arity core)
-            | None -> False)
+           -- (one written out: an instance that is not recursive is what it is;
+           -- and a method of one, given less than it has lambdas for)
+           (match (traitRecord t.tc c, projection t u) with
+            | (Just (_, fields), _) -> V.all (\f -> not (names t f) or isFunction t f) fields
+            | (_, Just (field, params)) ->
+                (match V.get args params with
+                 | Just d ->
+                     (match if isFunction t d then spine (plain d) [] else (Core.Error, []) with
+                      | (Core.Opaque v _, _) ->
+                          (match M.andThen (\ec -> traitRecord t.tc (snd ec)) (definition t v) with
+                           | Just (_, fields) -> V.len args - params - 1 < arity (V.getOr Core.Error fields field)
+                           | None -> False)
+                      | _ -> False)
+                 | None -> False)
+            | _ ->
+                (match definition t u with
+                 | Just (_, core) ->
+                     (match traitRecord t.tc core with
+                      | Just (n, _) -> V.len args == n
+                      -- (given those it has lambdas for, it computes)
+                      | None -> V.len args < aroundOf t u + arity core)
+                 | None -> False))
        | _ -> False)
 
 -- A term without the notes on it.
@@ -264,7 +310,7 @@ fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Co
 -- erased never is).
 @pub(pkg) fun names (t : Trace s) (c : Core) : Bool =
   match c with
-  | Core.Opaque u _ -> V.any (\m -> fst m == u) t.members
+  | Core.Opaque u _ -> Hm.member u t.byUnique
   | Core.Runtime Note.Erased _ -> False
   | _ -> V.any (\x -> names t (snd x)) (partsOf c)
 
@@ -280,7 +326,7 @@ fun concerned (t : Trace s) (v : Value) : Bool ! { St s | e } =
 
 fun liveIn (t : Trace s) (env : Env) (c : Core) (d : Int) : Bool ! { St s | e } =
   match c with
-  | Core.Opaque u _ -> V.any (\m -> fst m == u) t.members
+  | Core.Opaque u _ -> Hm.member u t.byUnique
   | Core.Runtime Note.Erased _ -> False
   | Core.Var i _ -> if i < d then False else (match Va.envGet env (i - d) with | Just v -> concerns t v | None -> False)
   | _ -> V.any (\x -> liveIn t env (snd x) (d + fst x)) (partsOf c)
@@ -304,7 +350,7 @@ fun concerns (t : Trace s) (v0 : Value) : Bool ! { St s | e } =
     let v = match v0 with | Value.Flex _ _ -> force t.tc v0 | _ -> v0 in
     match v with
     | Value.Lam _ (Closure.Closure env body) -> liveIn t (Va.push env (Va.vvar 0 "_")) body 0
-    | Value.Opaque u _ sp -> V.any (\m -> fst m == u) t.members or within sp
+    | Value.Opaque u _ sp -> Hm.member u t.byUnique or within sp
     | Value.Rigid _ _ sp -> within sp
     | Value.Flex _ sp -> within sp
     | Value.Stuck h sp -> concerns t h or within sp
@@ -468,9 +514,16 @@ fun escapes (t : Trace s) (lvl : Int) (v0 : Value) : [Core] ! { St s | e } =
   else
     match v with
     | Value.Lam x (Closure.Closure env body) ->
+        let outer = getRef t.escaping in
+        let around = V.filter (\o -> match o with | Closure.Closure _ b -> alike b body) outer in
+        if V.any (\o -> sameClosure t 1 o (Closure.Closure env body)) around then []
+        else if V.len around >= mostAround () then V.map (\m -> Core.Opaque (fst m) "_") t.members
+        else
+        let w = setRef t.escaping (V.pushBack outer (Closure.Closure env body)) in
         let arg = Va.vvar lvl x in
         let whole = vapp t.tc v arg in
         let found = V.append (dropped t (Va.push env arg) (lvl + 1) body []) (escapes t (lvl + 1) whole) in
+        let w2 = setRef t.escaping outer in
         if V.isEmpty found then []
         else
           let seen = quote t.tc (lvl + 1) whole in
@@ -484,6 +537,64 @@ fun escapes (t : Trace s) (lvl : Int) (v0 : Value) : [Core] ! { St s | e } =
     | Value.Rigid l x sp -> waiting t lvl (Value.Rigid l x []) sp
     | Value.Stuck head sp -> V.append (escapes t lvl head) (waiting t lvl head sp)
     | _ -> []
+
+-- How many times over a function is gone through inside itself, made otherwise
+-- each time.
+fun mostAround () : Int = 3
+
+-- Whether two values are made of the same things: functions are the same where
+-- they are written alike with the same around them, which says that they throw
+-- the same away too.
+fun sameValue (t : Trace s) (a : Value) (b : Value) : Bool ! { St s | e } =
+  match (a, b) with
+  | (Value.Lam _ f, Value.Lam _ g) -> sameClosure t 1 f g
+  | (Value.Opaque u _ x, Value.Opaque v _ y) -> u == v and sameSpine t x y
+  | (Value.Rigid u _ x, Value.Rigid v _ y) -> u == v and sameSpine t x y
+  | (Value.Stuck h x, Value.Stuck i y) -> sameValue t h i and sameSpine t x y
+  | (Value.Prim p x, Value.Prim q y) -> p == q and V.len x == V.len y and V.all (\ab -> sameValue t (fst ab) (snd ab)) (V.zip x y)
+  | (Value.BoxIntro x, Value.BoxIntro y) -> sameValue t x y
+  | (Value.Quote x, Value.Quote y) -> sameValue t x y
+  | (Value.Lit x, Value.Lit y) -> x == y
+  | (Value.Handle e x, Value.Handle f y) -> sameClosure t 0 (Closure.Closure e x) (Closure.Closure f y)
+  -- (a type computes nothing)
+  | (Value.LitTy _, _) -> sameType t a b
+  | (Value.Type _, _) -> sameType t a b
+  | (Value.MetaType _, _) -> sameType t a b
+  | (Value.Pi _ _ _ _ _ _, _) -> sameType t a b
+  | (Value.BoxTy _ _, _) -> sameType t a b
+  | (Value.Row _, _) -> sameType t a b
+  | (Value.Comp _ _, _) -> sameType t a b
+  | (Value.Grade _, _) -> sameType t a b
+  | _ -> False
+
+-- (deeper than any context)
+fun sameType (t : Trace s) (a : Value) (b : Value) : Bool ! { St s | e } = alike (quote t.tc 1073741824 a) (quote t.tc 1073741824 b)
+
+fun sameSpine (t : Trace s) (xs : [Elim]) (ys : [Elim]) : Bool ! { St s | e } =
+  V.len xs == V.len ys
+    and V.all
+      (\xy ->
+        match xy with
+        | (Elim.App x, Elim.App y) -> sameValue t x y
+        | (Elim.Unbox, Elim.Unbox) -> True
+        | (Elim.Case e x, Elim.Case f y) -> sameClosure t 0 (Closure.Closure e (Core.Case Core.Error x)) (Closure.Closure f (Core.Case Core.Error y))
+        | _ -> False)
+      (V.zip xs ys)
+
+-- (what is in it being under `n` variables of its own)
+fun sameClosure (t : Trace s) (n : Int) (a : Closure) (b : Closure) : Bool ! { St s | e } =
+  match (a, b) with
+  | (Closure.Closure e x, Closure.Closure f y) ->
+      alike x y
+        and V.all
+          (\i -> match (Va.envGet e i, Va.envGet f i) with | (Just u, Just v) -> sameValue t u v | (None, None) -> True | _ -> False)
+          (used x n [])
+
+-- The variables in a term of what is around it, by where they are in that.
+fun used (c : Core) (d : Int) (acc : [Int]) : [Int] =
+  match c with
+  | Core.Var i _ -> if i < d or V.elem (i - d) acc then acc else V.pushBack acc (i - d)
+  | _ -> V.foldl (\a x -> used (snd x) (d + fst x) a) acc (partsOf c)
 
 -- The same of what is done to something that is not known: what it is given,
 -- and what each alternative of a `case` on it comes to.

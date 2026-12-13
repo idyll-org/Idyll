@@ -928,7 +928,9 @@ choose a right-hand side (`Eval.unfold`), so `first (Sigma x y)` is `x` in
 `second`'s type. A group that may not terminate must say `! Div`, or be
 vouched for with `@terminating` (`MayNotTerminate` otherwise). A group
 that `@terminating` vouches for is taken at its word and not checked, so it
-stays opaque.
+stays opaque. One with a member that is not marked is judged whole, and that
+one reported; what is defined inside a marked definition goes with it
+(`Closing.judgeNested`).
 
 What calls what is found by `Calls.mw` (`calls.rs`), in what each definition
 computes, which `Trace.mw` (`trace.rs`) works out: its normal form, so that a
@@ -943,7 +945,11 @@ are around it. A nested definition is known with what is around it (`go` in
 size kids`, is a node of its own, with that parameter known. An instance is a
 record, so it has a node for each of its methods, and one for making it: a
 method that is no function is worked out when the instance is made, and one that
-uses the instance is refused (`InstanceMayNotTerminate`). A method whose type in
+uses the instance is refused (`InstanceMayNotTerminate`). One of the group's own
+instances that is given one of the group, `m @{mk f}`, is another node again,
+which knows what it is given. Whatever names one of the group and is not known
+to the node it is given to counts as a call with anything; the comment at the
+top of `Calls.mw` says why nothing is left out. A method whose type in
 the trait says `! Div` is not looked at. What `@derive` writes is vouched for: it
 may go through what cannot be looked at, an array's elements, and it gives a
 `Bool` or a `String` and never unfolds, so nothing is proved by one.

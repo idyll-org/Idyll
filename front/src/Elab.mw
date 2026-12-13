@@ -1908,7 +1908,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
         else
           let judged = not (terminates and unknown) in
           let wi = setRef tc.front.inner (V.foldl (\acc m -> Hm.insert (fst m) (getRef tc.localFrom, ctxRec) acc) (getRef tc.front.inner) members) in
-          setRef tc.front.nested (V.append (getRef tc.front.nested) (V.map (\who -> Nested { who, ctx = ctxRec, group = members, judged }) named))
+          setRef tc.front.nested (V.append (getRef tc.front.nested) (V.map (\who -> Nested { who, ctx = ctxRec, group = members, judged, inside = None }) named))
       in
       let wd =
         if top then V.foldl (\acc bt -> match bt with | (b, (ty, _)) -> declare tc (nameOf b) (H.textOf (nameOf b)) (quote tc ctxRec.lvl ty)) () (V.zip bs sigs)
@@ -1955,6 +1955,7 @@ fun placeOf (b : BindOf) : Lang.Meta = b.at
 -- One member of a recursive group, the constant `unique`, against its
 -- signature: its Core and usage.
 fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (unique : Int) (ty : Value) (bound : Int) : (Core, Usage) ! { St s | e } =
+  let before = V.len (getRef tc.front.nested) in
   let (core, usage) =
     match b.ty with
     | Just sig -> checkAgainstSig tc ctxRec b.rhs sig ty bound
@@ -1967,6 +1968,7 @@ fun checkMember (tc : Checker s) (ctxRec : Ctx) (b : BindOf) (unique : Int) (ty 
     | Just effects if getRef tc.lets == 0 -> T.errorAt tc (metaHirExpr (hirOf tc) b.rhs) "EffectNotAllowed" [quote tc ctxRec.lvl effects, Core.Row [] []] []
     | _ -> ()
   in
+  let wi = setRef tc.front.nested (V.map (\k -> match k with | (i, (n : Nested)) -> if i < before or M.isSome n.inside then n else { n | inside = Just unique }) (V.zip (V.range 0 (V.len (getRef tc.front.nested))) (getRef tc.front.nested))) in
   let w2 = setRef tc.recDefs (V.pushBack (getRef tc.recDefs) (unique, ctxRec.lvl, core)) in
   let w3 = if getRef tc.lets > 0 then setRef tc.localRecs (V.pushBack (getRef tc.localRecs) unique) else () in
   let w5 = setRef tc.front.recsFrom (Hm.insert unique (getRef tc.localFrom) (getRef tc.front.recsFrom)) in
@@ -2202,13 +2204,15 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
 
 -- A member of a recursive group inside another definition: what is said of it
 -- if it is not seen to end (its unique, its name, where it is and its type),
--- the context its group was defined in, its group's members, and whether that
--- has been judged, having nothing unknown in it.
+-- the context its group was defined in, its group's members, whether that has
+-- been judged, having nothing unknown in it, and the recursive definition it is
+-- inside of, if any.
 @pub(pkg) record Nested = {
   who : (Int, String, Lang.Meta, Value),
   ctx : Ctx,
   group : [(Int, Core)],
-  judged : Bool
+  judged : Bool,
+  inside : Maybe Int
 }
 
 -- A recursive definition inside another: the slots a reference to it names, its
@@ -2738,6 +2742,18 @@ fun inferRange (tc : Checker s) (ctx : Ctx) (lo : HirExpr) (hi : HirExpr) : (Cor
       failed ()
   | _ -> (Core.GradeRange loC hiC, gradeTy (), U.none ())
 
+-- Whether a signature names a variable anywhere but as what is called in `f a`.
+fun namedUncalled (h : HirArena) (t : HirExpr) (x : Int) : Bool =
+  match (h, t) with
+  | HirExprVar y -> H.uniqueOf (identOf h y) == x
+  | HirExprApp f a -> (match (h, f) with | HirExprVar _ -> False | _ -> namedUncalled h f x) or namedUncalled h a x
+  | HirExprPi _ _ _ a b -> namedUncalled h a x or namedUncalled h b x
+  | HirExprEff a b -> namedUncalled h a x or namedUncalled h b x
+  | HirExprRow labels tail -> V.any (\l -> namedUncalled h l x) labels or (match tail with | Just l -> namedUncalled h l x | None -> False)
+  | HirExprBox a -> namedUncalled h a x
+  | HirExprAnn a _ -> namedUncalled h a x
+  | _ -> False
+
 -- `(x : [r] a) -> b`: it lives in the larger of its parts' universes.
 fun inferPi (tc : Checker s) (ctx : Ctx) (mx : Maybe Ident) (icit : Icit) (ann : Maybe HirGrade) (dom : HirExpr) (cod : HirExpr) : (Core, Value, Usage) ! { St s | e } =
   let spine = getRef tc.spineHere in
@@ -2751,8 +2767,9 @@ fun inferPi (tc : Checker s) (ctx : Ctx) (mx : Maybe Ident) (icit : Icit) (ann :
   let (domC, domV, domLevel, domU) =
     if kindHirExpr h dom == HirExprKind.Omitted then
       -- a variable a signature mentions without binding it: its type is
-      -- for unification to find
-      let w = match mx with | Just x -> setRef tc.front.unbound (V.pushBack (getRef tc.front.unbound) (H.uniqueOf x)) | None -> () in
+      -- for unification to find (one that is named elsewhere too, by a
+      -- constraint say, `f a -> Functor f => f b`, is told by that)
+      let w = match mx with | Just x -> if namedUncalled h cod (H.uniqueOf x) then () else setRef tc.front.unbound (V.pushBack (getRef tc.front.unbound) (H.uniqueOf x)) | None -> () in
       let c = freshMeta tc ctx ("the type of " ++ name) in
       (c, eval tc ctx.env c, 0, U.none ())
     else inferType tc ctx dom

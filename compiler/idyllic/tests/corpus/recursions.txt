@@ -1,0 +1,2509 @@
+-- says: mk may not terminate; f may not terminate
+-- an instance made of one of the group, by a function
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+mk : (Nat -> Void) -> M Void
+mk k = M { m = \n -> (let u = f in k n) }
+
+f : Nat -> Void
+f n = m @{mk f} n
+
+bad : Void
+bad = f Z
+
+%%%
+-- says: mp may not terminate; mv may not terminate
+-- and by an instance
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+data P a = P a
+
+instance mp : M a => M (P a) where
+  m n = (let u = \(x : Nat) -> m {Void} @{mv} x in P.P (m {a} n))
+
+instance mv : M Void where
+  m n = case m {P Void} @{mp @{mv}} n of { P.P v -> v }
+
+bad : Void
+bad = m {Void} @{mv} Z
+
+%%%
+-- says: mp may not terminate; mv may not terminate
+-- through three
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+data P a = P a
+
+instance mq : M a => M (P a) where
+  m n = P.P (m n)
+
+instance mp : M a => M (a, Nat) where
+  m n = (let u = \(x : Nat) -> m {Void} @{mv} x in (m {a} n, n))
+
+instance mv : M Void where
+  m n = case m {P (Void, Nat)} @{mq @{mp @{mv}}} n of { P.P (v, k) -> v }
+
+bad : Void
+bad = m {Void} @{mv} Z
+
+%%%
+-- says: mp may not terminate; mv may not terminate
+-- through a default
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+  l : Nat -> a
+  l n = m n
+
+data P a = P a
+
+instance mp : M a => M (P a) where
+  m n = (let u = \(x : Nat) -> l {Void} @{mv} x in P.P (l {a} n))
+
+instance mv : M Void where
+  m n = case l {P Void} @{mp @{mv}} n of { P.P v -> v }
+
+bad : Void
+bad = m {Void} @{mv} Z
+
+%%%
+-- says: ep may not terminate; ev may not terminate
+-- of a trait that is another's superclass
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait E (a : Type) where
+  e : Nat -> a
+
+trait E a => O (a : Type) where
+  o : Nat -> a
+
+data P a = P a
+
+instance ep : E a => E (P a) where
+  e n = (let u = \(x : Nat) -> e {Void} @{ev} x in P.P (e {a} n))
+
+instance ev : E Void where
+  e n = case e {P Void} @{ep @{ev}} n of { P.P v -> v }
+
+bad : Void
+bad = e {Void} @{ev} Z
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- one made by a recursion
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+mk : Nat -> (Nat -> Void) -> M Void
+mk Z k = M { m = \n -> (let u = \(x : Nat) -> f x in k n) }
+mk (S j) k = mk j k
+
+f : Nat -> Void
+f n = m {Void} @{mk n f} n
+
+bad : Void
+bad = f Z
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- and one that runs
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+mk : (Nat -> Nat) -> M Nat
+mk k = M { m = \n -> (let u = f in k n) }
+
+f : Nat -> Nat
+f n = m @{mk f} n
+
+f Z
+
+%%%
+-- says: mv may not terminate; h may not terminate
+-- a marked instance vouches for no other
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+
+trait M (a : Type) where
+  m : Nat -> a
+
+@terminating
+instance mn : M Nat where
+  m Z = Z
+  m (S n) = absurd (m {Void} @{mv} n)
+
+instance mv : M Void where
+  m n = h n
+    where
+      h : Nat -> Void
+      h Z = (let u = m {Nat} @{mn} Z in m {Void} @{mv} n)
+      h (S k) = h k
+
+bad : Void
+bad = m {Void} @{mv} Z
+
+%%%
+-- says: g may not terminate; h may not terminate
+-- nor a marked function
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+
+plus : Nat -> Nat -> Nat
+plus Z b = b
+plus (S a) b = S (plus a b)
+
+even : Nat -> Bool
+even Z = True
+even (S Z) = False
+even (S (S n)) = even n
+
+@terminating
+f : Nat -> Nat
+f n = if even (plus n n) then n else absurd (g n)
+
+g : Nat -> Void
+g n = h n
+  where
+    h : Nat -> Void
+    h Z = (let u = f n in g n)
+    h (S m) = h m
+
+bad : Void
+bad = g Z
+
+%%%
+-- says: g may not terminate; h may not terminate
+-- nor with nothing thrown away
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+
+plus : Nat -> Nat -> Nat
+plus Z b = b
+plus (S a) b = S (plus a b)
+
+even : Nat -> Bool
+even Z = True
+even (S Z) = False
+even (S (S n)) = even n
+
+@terminating
+f : Nat -> Nat
+f n = if even (plus n n) then n else absurd (g n)
+
+g : Nat -> Void
+g n = h n
+  where
+    h : Nat -> Void
+    h Z = g (f n)
+    h (S m) = h m
+
+bad : Void
+bad = g Z
+
+%%%
+-- ends
+-- an instance through two others
+
+data J = N | A (List (String, J))
+instance Debug J where
+  debug J.N = ""
+  debug (J.A xs) = debug xs
+
+%%%
+-- ends
+-- JSON shown
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait Sh a where
+  sh : a -> String
+instance Sh Int where
+  sh n = showInt n
+shs : Sh a => List a -> String
+shs Nil = ""
+shs (x :: xs) = sh x ++ shs xs
+instance Sh a => Sh (List a) where
+  sh xs = "[" ++ shs xs ++ "]"
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = sh a ++ sh b
+data Rose a = Rose a (List (Rose a))
+instance Sh a => Sh (Rose a) where
+  sh (Rose.Rose x k) = sh x ++ sh k
+data J = Null | Num Int | Arr (List J) | Obj (List (String, J)) | Opt (Maybe J)
+instance Sh String where
+  sh s = s
+instance Sh J where
+  sh J.Null = "null"
+  sh (J.Num n) = sh n
+  sh (J.Arr xs) = sh xs
+  sh (J.Obj kvs) = sh kvs
+  sh (J.Opt m) = sh m
+
+%%%
+-- ends
+-- a list of what may be there
+
+trait Sh a where
+  sh : a -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh a => Sh (List a) where
+  sh Nil = ""
+  sh (x :: xs) = sh x ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+data J = N | A (List (Maybe J))
+instance Sh J where
+  sh J.N = ""
+  sh (J.A xs) = sh xs
+
+%%%
+-- says: f may not terminate
+-- a call in an argument left out, thrown away
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+data W : (Nat -> Nat) -> Type where
+  MkW : (k : [0] (Nat -> Nat)) -> W k
+
+call : {k : [] (Nat -> Nat)} -> W k -> Nat -> Nat
+call {k} w n = k n
+
+f : Nat -> Nat
+f n = let u = call (W.MkW f) n in n
+
+
+f Z
+
+%%%
+-- says: f may not terminate
+-- the same, smaller
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+data W : Nat -> Type where
+  W : (d : [0] Nat) -> W d
+
+use2 : {d : [] Nat} -> W d -> Nat
+use2 {d} w = d
+
+f : Nat -> Nat
+f n = let u = use2 (W.W (f n)) in Z
+
+%%%
+-- ends
+-- an instance in an argument left out
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+data W : M Nat -> Type where
+  W : (d : [0] M Nat) -> W d
+
+use2 : {d : [] M Nat} -> W d -> Nat -> Nat
+use2 {d} w n = m @{d} n
+
+instance mv : M Nat where
+  m Z = Z
+  m (S n) = use2 (W.W mv) n
+
+%%%
+-- ends
+-- the same, thrown away
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait M (a : Type) where
+  m : Nat -> a
+
+data W : M Nat -> Type where
+  W : (d : [0] M Nat) -> W d
+
+use2 : {d : [] M Nat} -> W d -> Nat -> Nat
+use2 {d} w n = m @{d} n
+
+instance mv : M Nat where
+  m Z = Z
+  m (S n) = (let u = use2 (W.W mv) n in m @{mv} n)
+
+%%%
+-- says: mv may not terminate
+-- and one that goes round
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+trait M (a : Type) where
+  m : Nat -> a
+
+use2 : {d : [] M Void} -> Eq {M Void} d d -> Nat -> Nat
+use2 {d} w n = Z
+
+instance mv : M Void where
+  m n = let u = use2 (Eq.Refl {M Void} {mv}) n in m @{mv} n
+
+%%%
+-- ends
+-- a constraint written after what it is of
+
+data Void
+
+data Nat = Z | S Nat
+
+use Nat.*
+
+trait Fun2 (f : Type -> Type) where
+  one : f Int
+useF : f a -> Fun2 f => f a
+useF x = x
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- a record made and thrown away
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> (let u = f n in n), lo = h Z }
+f : Nat -> Nat
+f n = (let d = mk f in n)
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- and one given to what does not use it
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> (let u = f n in n), lo = h Z }
+no : {a : Type} -> (x : a) -> Nat
+no x = Z
+f : Nat -> Nat
+f n = no (mk f)
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- a field that is no function
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> (let u = f n in n), lo = h Z }
+f : Nat -> Nat
+f n = lo {Nat} @{mk f}
+
+%%%
+-- says: mk may not terminate; go may not terminate
+-- a maker of records inside
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+f : Nat -> Void
+f a = go a
+  where
+    mk : (h : [] Nat -> Void) -> K Void
+    mk h = K { k = \n -> (let u = go in h n) }
+    go : Nat -> Void
+    go n = k {Void} @{mk go} n
+
+%%%
+-- says: mk may not terminate; go may not terminate
+-- with what is around it
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+f : Nat -> Void
+f a = go a Z
+  where
+    mk : (x : [] Nat) -> K Void
+    mk x = K { k = \n -> go x n }
+    go : Nat -> Nat -> Void
+    go x n = k {Void} @{mk x} n
+
+%%%
+-- says: mk may not terminate; go may not terminate
+-- and parameters that change places
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+f : Nat -> Nat -> Void
+f a b = case b of
+    Z -> go a Z
+    S c -> go c b
+  where
+    mk : (x : [] Nat) -> K Void
+    mk x = K { k = \n -> case n of { Z -> go Z x; S j -> go j x } }
+    go : Nat -> Nat -> Void
+    go x n = k {Void} @{mk x} n
+
+%%%
+-- says: shR may not terminate
+-- a method as a value
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+
+trait Sh a where
+  sh : a -> Void
+mapL : {a b : Type} -> (f : (x : [] a) -> b) -> List a -> List b
+mapL f Nil = Nil
+mapL f (x :: xs) = f x :: mapL f xs
+data R = R (List R)
+instance shR : Sh R where
+  sh r = case mapL (sh @{shR}) (r :: Nil) of { (v :: vs) -> v; Nil -> sh @{shR} r }
+bad : Void
+bad = sh @{shR} (R.R Nil)
+
+%%%
+-- says: f may not terminate
+-- a record written out
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+f : Nat -> Void
+f n = k {Void} @{K { k = \j -> f j }} n
+
+%%%
+-- says: f may not terminate
+-- and given on
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+use2 : (d : [] K Void) -> Nat -> Void
+use2 d n = k {Void} @{d} n
+f : Nat -> Void
+f n = use2 (K { k = \j -> f j }) n
+
+%%%
+-- says: kv may not terminate
+-- an instance chosen by a function
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+pick : (b : Nat) -> (d : [] K Void) -> (e : [] K Void) -> K Void
+pick Z d e = d
+pick (S n) d e = e
+instance kv : K Void where
+  k n = k {Void} @{pick n kv kv} n
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- a maker given what a maker made
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+mk : (d : [] K Void) -> K Void
+mk d = K { k = \n -> (let u = f in k {Void} @{d} n) }
+f : Nat -> Void
+f n = k {Void} @{mk (mk (K { k = f }))} n
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- one that makes itself bigger every time
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+mk : (h : [] Nat -> Void) -> K Void
+mk h = K { k = \n -> k {Void} @{mk (\j -> (let u = f in h j))} n }
+f : Nat -> Void
+f n = k {Void} @{mk f} n
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- an instance kept in a data type
+
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+data B = B (K Void)
+mk : (b : [] B) -> K Void
+mk b = K { k = \n -> (let u = f in case b of { B.B d -> k {Void} @{d} n }) }
+f : Nat -> Void
+f n = k {Void} @{mk (B.B (K { k = f }))} n
+
+%%%
+-- ends
+-- one that ends
+
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+mk : (h : [] Nat -> Nat) -> K Nat
+mk h = K { k = \n -> case n of { Z -> Z; S j -> (let u = f j in h j) } }
+f : Nat -> Nat
+f n = k {Nat} @{mk f} n
+
+%%%
+-- ends
+-- a field that is not called
+
+data Nat = Z | S Nat
+use Nat.*
+
+trait T2 (a : Type) where
+  a1 : Nat -> a
+  a2 : Nat -> a
+use1 : (d : [] T2 Nat) -> Nat -> Nat
+use1 d n = a1 {Nat} @{d} n
+f : Nat -> Nat
+f Z = Z
+f (S n) = use1 (T2 { a1 = f, a2 = \j -> f (S (S j)) }) n
+
+%%%
+-- ends
+-- marked, with what is inside it
+
+data Nat = Z | S Nat
+use Nat.*
+
+@terminating
+hard : Nat -> Nat
+hard n = help n
+  where
+    help : Nat -> Nat
+    help Z = hard Z
+    help (S j) = help j
+
+%%%
+-- says: help may not terminate
+-- inside what is marked, a recursion of its own
+
+data Nat = Z | S Nat
+use Nat.*
+
+@terminating
+hard : Nat -> Nat
+hard n = help n
+  where
+    help : Nat -> Nat
+    help j = help j
+
+%%%
+-- says: two may not terminate; one may not terminate
+-- and one of two
+
+data Nat = Z | S Nat
+use Nat.*
+
+@terminating
+hard : Nat -> Nat
+hard n = one n
+  where
+    one : Nat -> Nat
+    one j = two j
+      where
+        two : Nat -> Nat
+        two Z = one j
+        two (S i) = two i
+
+%%%
+-- says: g may not terminate
+-- a marked instance, and what it goes round with
+
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+@terminating
+instance kn : K Nat where
+  k n = g n
+g : Nat -> Nat
+g n = k {Nat} @{kn} n
+
+%%%
+-- ends
+-- a maker inside that ends
+
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+f : Nat -> Nat -> Nat
+f a b = go a Z
+  where
+    mk : (x : [] Nat) -> K Nat
+    mk x = K { k = \n -> go x n }
+    go : Nat -> Nat -> Nat
+    go Z n = b
+    go (S x) n = k {Nat} @{mk x} n
+
+%%%
+-- ends
+-- and one that ends as its arguments change places
+
+data Nat = Z | S Nat
+use Nat.*
+trait K (a : Type) where
+  k : Nat -> a
+
+f : Nat -> Nat -> Nat
+f a b = go a Z
+  where
+    mk : (x : [] Nat) -> K Nat
+    mk x = K { k = \n -> go x n }
+    go : Nat -> Nat -> Nat
+    go x Z = b
+    go x (S n) = k {Nat} @{mk n} x
+
+%%%
+-- says: f may not terminate
+-- a method as a value, its instance made for it
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+no : (g : Nat -> Nat) -> Nat -> Nat
+no g n = n
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> n, lo = h Z }
+f : Nat -> Nat
+f n = no (m {Nat} @{mk f}) n
+
+%%%
+-- says: f may not terminate
+-- or before
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+no : (g : Nat -> Nat) -> Nat -> Nat
+no g n = n
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> n, lo = h Z }
+f : Nat -> Nat
+f n = let d = mk f in no (m {Nat} @{d}) n
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- in the group
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+no : (g : Nat -> Nat) -> Nat -> Nat
+no g n = n
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> (let u = f in n), lo = h Z }
+f : Nat -> Nat
+f n = no (m {Nat} @{mk f}) n
+
+%%%
+-- ends
+-- where nothing is called
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+no : (g : Nat -> Nat) -> Nat -> Nat
+no g n = n
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> (let u = f in n), lo = Z }
+f : Nat -> Nat
+f n = no (m {Nat} @{mk f}) n
+
+%%%
+-- says: mk may not terminate; f may not terminate
+-- and where it is
+
+data Nat = Z | S Nat
+use Nat.*
+trait M (a : Type) where
+  m : Nat -> a
+  lo : Nat
+
+mk : (h : [] Nat -> Nat) -> M Nat
+mk h = M { m = \n -> (let u = f in h n), lo = Z }
+ap : (g : Nat -> Nat) -> Nat -> Nat
+ap g n = g n
+f : Nat -> Nat
+f n = ap (m {Nat} @{mk f}) n
+
+%%%
+-- ends
+-- merging, where a list is put back together
+
+merge : PartialOrd a => List a -> List a -> List a
+merge Nil ys = ys
+merge xs Nil = xs
+merge (x :: xs) (y :: ys) = if x < y then x :: merge xs (y :: ys) else y :: merge (x :: xs) ys
+
+%%%
+-- ends
+-- at one type
+
+merge : List Int -> List Int -> List Int
+merge Nil ys = ys
+merge xs Nil = xs
+merge (x :: xs) (y :: ys) = if x < y then x :: merge xs (y :: ys) else y :: merge (x :: xs) ys
+
+%%%
+-- ends
+-- by a function given
+
+merge : {a : Type} -> (lt : (x : [] a) -> (y : [] a) -> Bool) -> List a -> List a -> List a
+merge lt Nil ys = ys
+merge lt xs Nil = xs
+merge lt (x :: xs) (y :: ys) = if lt x y then x :: merge lt xs (y :: ys) else y :: merge lt (x :: xs) ys
+
+%%%
+-- ends
+-- and a list of its own
+
+data L = N | C Int L
+merge : L -> L -> L
+merge L.N ys = ys
+merge xs L.N = xs
+merge (L.C x xs) (L.C y ys) = if x < y then L.C x (merge xs (L.C y ys)) else L.C y (merge (L.C x xs) ys)
+
+%%%
+-- ends
+-- an instance that makes itself again
+
+data Nat = Z | S Nat
+use Nat.*
+data P a = P a
+trait Mm (a : Type) where
+  mm : Nat -> Nat
+instance p0 : Mm b => Mm (P b) where
+  mm Z = Z
+  mm (S a) = mm {b} a
+
+k0 : (d : [] Mm Int) -> Mm Int
+k0 d = Mm { mm = \n -> mm {P Int} @{p0 @{k0 d}} Z }
+i0 : Mm Int
+i0 = Mm { mm = \n -> mm {Int} @{k0 i0} n }
+
+%%%
+-- says: i0 may not terminate
+-- one made bigger every time, which is not gone through to its end
+
+data Nat = Z | S Nat
+use Nat.*
+data P a = P a
+trait Mm (a : Type) where
+  mm : Nat -> Nat
+instance p0 : Mm b => Mm (P b) where
+  mm Z = Z
+  mm (S a) = mm {b} a
+
+k0 : (h : [] Nat -> Nat) -> Mm Int
+k0 h = Mm { mm = \n -> mm {P Int} @{p0 @{k0 (\j -> h (S j))}} Z }
+i0 : Nat -> Nat
+i0 n = mm {Int} @{k0 i0} n
+
+%%%
+-- says: i0 may not terminate
+-- though it would
+
+data Nat = Z | S Nat
+use Nat.*
+data P a = P a
+trait Mm (a : Type) where
+  mm : Nat -> Nat
+instance p0 : Mm b => Mm (P b) where
+  mm Z = Z
+  mm (S a) = mm {b} a
+
+k0 : (h : [] Nat -> Nat) -> Mm Int
+k0 h = Mm { mm = \n -> mm {P Int} @{p0 @{k0 (\j -> h (S j))}} Z }
+i0 : Nat -> Nat
+i0 Z = Z
+i0 (S n) = mm {Int} @{k0 i0} n
+
+%%%
+-- says: i0 may not terminate
+-- and one that does not end
+
+data Nat = Z | S Nat
+use Nat.*
+data P a = P a
+trait Mm (a : Type) where
+  mm : Nat -> Nat
+instance p0 : Mm b => Mm (P b) where
+  mm Z = Z
+  mm (S a) = mm {b} a
+
+no : (d : [] Mm Int) -> Nat
+no d = Z
+k0 : (h : [] Nat -> Nat) -> Mm Int
+k0 h = Mm { mm = \n -> (let u = h n in mm {P Int} @{p0 @{k0 (\j -> h (S j))}} Z) }
+i0 : Nat -> Nat
+i0 n = mm {Int} @{k0 i0} n
+
+%%%
+-- ends
+-- an instance: shows a tree
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Tree a = Leaf | Node (Tree a) a (Tree a)
+instance Sh a => Sh (Tree a) where
+  sh Tree.Leaf = "."
+  sh (Tree.Node l x r) = "(" ++ sh l ++ sh x ++ sh r ++ ")"
+
+%%%
+-- ends
+-- an instance: rose
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Rose a = Rose a (List (Rose a))
+instance Sh a => Sh (Rose a) where
+  sh (Rose.Rose x k) = sh x ++ sh k
+
+%%%
+-- ends
+-- an instance: json
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data J = Null | B Bool | Num Int | Str String | Arr (List J) | Obj (List (String, J))
+instance Sh J where
+  sh J.Null = "null"
+  sh (J.B b) = sh b
+  sh (J.Num n) = sh n
+  sh (J.Str s) = s
+  sh (J.Arr xs) = "[" ++ sh xs ++ "]"
+  sh (J.Obj kvs) = "{" ++ sh kvs ++ "}"
+
+%%%
+-- ends
+-- an instance: debug json
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data J = Null | Num Int | Arr (List J) | Obj (List (String, J))
+instance Debug J where
+  debug J.Null = "null"
+  debug (J.Num n) = debug n
+  debug (J.Arr xs) = debug xs
+  debug (J.Obj kvs) = debug kvs
+
+%%%
+-- ends
+-- an instance: maybe in list
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data T = N | A (List (Maybe T)) | M (Maybe T)
+instance Sh T where
+  sh T.N = "n"
+  sh (T.A xs) = sh xs
+  sh (T.M m) = sh m
+
+%%%
+-- ends
+-- an instance: result
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data T = N | A (Result String T) | L (List (Result Int T))
+instance Sh T where
+  sh T.N = "n"
+  sh (T.A r) = sh r
+  sh (T.L r) = sh r
+
+%%%
+-- ends
+-- an instance: nested pairs
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data T = N | A (List ((Int, T), (T, String)))
+instance Sh T where
+  sh T.N = "n"
+  sh (T.A r) = sh r
+
+%%%
+-- ends
+-- an instance: mutual trees
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data E = Lit Int | Block (List Stm)
+data Stm = Do E | Let String E | If E (List Stm) (Maybe (List Stm))
+instance shE : Sh E where
+  sh (E.Lit n) = sh n
+  sh (E.Block ss) = stms ss
+stms : List Stm -> String
+stms Nil = ""
+stms (Stm.Do e :: r) = sh @{shE} e ++ stms r
+stms (Stm.Let x e :: r) = x ++ sh @{shE} e ++ stms r
+stms (Stm.If c t Nothing :: r) = sh @{shE} c ++ stms t ++ stms r
+stms (Stm.If c t (Just e) :: r) = sh @{shE} c ++ stms t ++ stms e ++ stms r
+
+%%%
+-- ends
+-- an instance: eq tree
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+both2 : Bool -> Bool -> Bool
+both2 True b = b
+both2 False b = False
+
+data Tree = Leaf | Node Tree Int Tree
+instance PartialEq Tree where
+  Tree.Leaf == Tree.Leaf = True
+  (Tree.Node a x b) == (Tree.Node c y d) = both2 (a == c) (both2 (x == y) (b == d))
+  a == b = False
+
+%%%
+-- ends
+-- an instance: eq rose
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+both2 : Bool -> Bool -> Bool
+both2 True b = b
+both2 False b = False
+
+data Rose = Rose Int (List Rose)
+instance PartialEq Rose where
+  (Rose.Rose x xs) == (Rose.Rose y ys) = both2 (x == y) (xs == ys)
+
+%%%
+-- ends
+-- an instance: eq rose param
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+both2 : Bool -> Bool -> Bool
+both2 True b = b
+both2 False b = False
+
+data Rose a = Rose a (List (Rose a))
+instance PartialEq a => PartialEq (Rose a) where
+  (Rose.Rose x xs) == (Rose.Rose y ys) = both2 (x == y) (xs == ys)
+
+%%%
+-- ends
+-- an instance: ord nat
+
+data Nat = Z | S Nat
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+use Nat.*
+instance PartialEq Nat where
+  Z == Z = True
+  (S a) == (S b) = a == b
+  a == b = False
+instance PartialOrd Nat where
+  Z < (S b) = True
+  (S a) < (S b) = a < b
+  a < b = False
+
+%%%
+-- ends
+-- an instance: debug expr by helper
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data E = Num Int | Add E E | Neg E
+prec : E -> Int
+prec (E.Num n) = 3
+prec (E.Add a b) = 1
+prec (E.Neg a) = 2
+paren : Bool -> String -> String
+paren True s = "(" ++ s ++ ")"
+paren False s = s
+instance Debug E where
+  debug (E.Num n) = debug n
+  debug (E.Add a b) = debug a ++ " + " ++ debug b
+  debug (E.Neg a) = "-" ++ paren (prec a < 3) (debug a)
+
+%%%
+-- ends
+-- an instance: map helper
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Rose = Rose Int (List Rose)
+mapL : {a b : Type} -> (f : (x : [] a) -> b) -> List a -> List b
+mapL f Nil = Nil
+mapL f (x :: xs) = f x :: mapL f xs
+cat : List String -> String
+cat Nil = ""
+cat (x :: xs) = x ++ cat xs
+instance Sh Rose where
+  sh (Rose.Rose x k) = sh x ++ cat (mapL sh k)
+
+%%%
+-- ends
+-- an instance: fold helper
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Rose = Rose Int (List Rose)
+foldS : {a : Type} -> (f : (x : [] a) -> String) -> List a -> String
+foldS f Nil = ""
+foldS f (x :: xs) = f x ++ foldS f xs
+instance Sh Rose where
+  sh (Rose.Rose x k) = sh x ++ foldS (\y -> sh y) k
+
+%%%
+-- ends
+-- an instance: with a where
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Rose = Rose Int (List Rose)
+instance Sh Rose where
+  sh (Rose.Rose x k) = go k
+    where
+      go : List Rose -> String
+      go Nil = sh x
+      go (y :: ys) = sh y ++ go ys
+
+%%%
+-- ends
+-- an instance: size trait two methods
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Sized (a : Type) where
+  size : (x : a) -> Int
+  deep : (x : a) -> Int
+data Tree = Leaf | Node Tree Tree
+max2 : (a : Int) -> (b : Int) -> Int
+max2 a b = if a < b then b else a
+instance Sized Tree where
+  size Tree.Leaf = 1
+  size (Tree.Node a b) = size a + size b
+  deep Tree.Leaf = 0
+  deep (Tree.Node a b) = 1 + max2 (deep a) (deep b)
+
+%%%
+-- ends
+-- an instance: default method
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait P (a : Type) where
+  pr : (x : a) -> String
+  prs : (x : a) -> String
+  prs x = "<" ++ pr x ++ ">"
+data T = A Int | B T T
+instance P T where
+  pr (T.A n) = showInt n
+  pr (T.B a b) = prs a ++ prs b
+
+%%%
+-- ends
+-- an instance: map of tree as functor
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Inc (c : Type) where
+  over : (g : (x : [] Int) -> Int) -> c -> c
+data Tree = Leaf | Node Tree Int Tree
+instance Inc Tree where
+  over g Tree.Leaf = Tree.Leaf
+  over g (Tree.Node l x r) = Tree.Node (over g l) (g x) (over g r)
+
+%%%
+-- ends
+-- an instance: functor rose by list's
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Inc (c : Type) where
+  over : (g : (x : [] Int) -> Int) -> c -> c
+instance Inc Int where
+  over g x = g x
+instance Inc a => Inc (List a) where
+  over g Nil = Nil
+  over g (x :: xs) = over g x :: over g xs
+instance Inc a => Inc b => Inc (a, b) where
+  over g (x, y) = (over g x, over g y)
+data Rose = Rose Int (List (Int, Rose))
+instance Inc Rose where
+  over g (Rose.Rose x k) = Rose.Rose (g x) (over g k)
+
+%%%
+-- ends
+-- an instance: foldable rose
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Fo (c : Type) where
+  fo : (g : (x : [] Int) -> Int) -> c -> Int
+instance Fo Int where
+  fo g x = g x
+instance Fo a => Fo (List a) where
+  fo g Nil = 0
+  fo g (x :: xs) = fo g x + fo g xs
+instance Fo a => Fo (Maybe a) where
+  fo g Nothing = 0
+  fo g (Just x) = fo g x
+data Rose = Rose Int (Maybe (List Rose))
+instance Fo Rose where
+  fo g (Rose.Rose x k) = g x + fo g k
+total : Rose -> Int
+total r = fo (\x -> x) r
+
+%%%
+-- ends
+-- an instance: map as a tree of pairs
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Map k v = Tip | Bin (Map k v) k v (Map k v)
+instance Sh k => Sh v => Sh (Map k v) where
+  sh Map.Tip = ""
+  sh (Map.Bin l k v r) = sh l ++ sh (k, v) ++ sh r
+data J = N | O (Map String J)
+instance Sh J where
+  sh J.N = "n"
+  sh (J.O m) = sh m
+
+%%%
+-- ends
+-- an instance: newtype around a list
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Box a = Box a
+instance Sh a => Sh (Box a) where
+  sh (Box.Box x) = sh x
+data T = L | K (Box (List (Box T)))
+instance Sh T where
+  sh T.L = "l"
+  sh (T.K b) = sh b
+
+%%%
+-- ends
+-- an instance: superclass
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Sh a => Pp (a : Type) where
+  pp : (x : a) -> String
+data T = A Int | B (List T)
+instance Sh T where
+  sh (T.A n) = sh n
+  sh (T.B ts) = sh ts
+instance Pp T where
+  pp (T.A n) = sh n
+  pp (T.B ts) = go ts
+    where
+      go : List T -> String
+      go Nil = ""
+      go (t :: r) = pp t ++ go r
+
+%%%
+-- ends
+-- an instance: superclass through list
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Sh a => Pp (a : Type) where
+  pp : (x : a) -> String
+instance Pp Int where
+  pp n = sh n
+instance Pp a => Pp (List a) where
+  pp Nil = ""
+  pp (x :: xs) = pp x ++ pp xs
+data T = A Int | B (List T)
+instance Sh T where
+  sh (T.A n) = sh n
+  sh (T.B ts) = sh ts
+instance Pp T where
+  pp (T.A n) = pp n
+  pp (T.B ts) = pp ts ++ sh ts
+
+%%%
+-- ends
+-- an instance: three mutual
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data A1 = A1 (List B1)
+data B1 = B1 Int A1
+mapS : {a : Type} -> (f : (x : [] a) -> String) -> List a -> String
+mapS f Nil = ""
+mapS f (x :: xs) = f x ++ mapS f xs
+instance shA : Sh A1 where
+  sh (A1.A1 x) = mapS (sh @{shB}) x
+instance shB : Sh B1 where
+  sh (B1.B1 n x) = sh n ++ sh @{shA} x
+
+%%%
+-- ends
+-- an instance: partialeq through pair
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data J = N | O (List (String, J))
+instance PartialEq J where
+  J.N == J.N = True
+  (J.O a) == (J.O b) = a == b
+  a == b = False
+
+%%%
+-- ends
+-- an instance: partialeq through maybe
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data J = N | O (Maybe (List J))
+instance PartialEq J where
+  J.N == J.N = True
+  (J.O a) == (J.O b) = a == b
+  a == b = False
+
+%%%
+-- ends
+-- an instance: hash like
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait H (a : Type) where
+  h : (x : a) -> Int
+instance H Int where
+  h n = n
+instance H a => H (List a) where
+  h Nil = 7
+  h (x :: xs) = h x * 31 + h xs
+instance H a => H b => H (a, b) where
+  h (a, b) = h a * 17 + h b
+data T = A Int | B (List (Int, T))
+instance H T where
+  h (T.A n) = h n
+  h (T.B xs) = h xs
+
+%%%
+-- ends
+-- an instance: bounded constant beside
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Mon (a : Type) where
+  none : a
+  plus : (x : a) -> (y : a) -> a
+instance Mon Int where
+  none = 0
+  plus a b = a + b
+instance Mon a => Mon b => Mon (a, b) where
+  none = (none, none)
+  plus (a, b) (c, d) = (plus a c, plus b d)
+instance Mon (List a) where
+  none = Nil
+  plus Nil ys = ys
+  plus (x :: xs) ys = x :: plus xs ys
+sumUp : Mon m => List m -> m
+sumUp Nil = none
+sumUp (x :: xs) = plus x (sumUp xs)
+
+%%%
+-- ends
+-- an instance: monoid of trees
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Mon (a : Type) where
+  none : a
+  plus : (x : a) -> (y : a) -> a
+data Tree = Leaf | Node Tree Tree
+instance Mon Tree where
+  none = Tree.Leaf
+  plus Tree.Leaf t = t
+  plus (Tree.Node a b) t = Tree.Node a (plus b t)
+
+%%%
+-- ends
+-- an instance: enc dec json
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Enc (a : Type) where
+  enc : (x : a) -> J
+data J = N | I Int | A (List J) | O (List (String, J))
+instance Enc Int where
+  enc n = J.I n
+instance Enc a => Enc (List a) where
+  enc xs = J.A (go xs)
+    where
+      go : List a -> List J
+      go Nil = Nil
+      go (y :: ys) = enc y :: go ys
+data Rose = Rose Int (List Rose)
+instance Enc Rose where
+  enc (Rose.Rose n k) = J.O (("n", enc n) :: ("k", enc k) :: Nil)
+
+%%%
+-- ends
+-- an instance: nat show
+
+data Nat = Z | S Nat
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+use Nat.*
+instance Sh Nat where
+  sh Z = "0"
+  sh (S n) = "s" ++ sh n
+
+%%%
+-- ends
+-- an instance: list in maybe in pair in list
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data T = T (List (Maybe (Int, List T)))
+instance Sh T where
+  sh (T.T x) = sh x
+
+%%%
+-- ends
+-- an instance: types
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+both2 : Bool -> Bool -> Bool
+both2 True b = b
+both2 False b = False
+
+data Ty = TInt | TFun Ty Ty | TCon String (List Ty) | TRow (List (String, Ty)) (Maybe Ty)
+instance Debug Ty where
+  debug Ty.TInt = "Int"
+  debug (Ty.TFun a b) = debug a ++ " -> " ++ debug b
+  debug (Ty.TCon c ts) = c ++ debug ts
+  debug (Ty.TRow fs r) = debug fs ++ debug r
+instance PartialEq Ty where
+  Ty.TInt == Ty.TInt = True
+  (Ty.TFun a b) == (Ty.TFun c d) = both2 (a == c) (b == d)
+  (Ty.TCon c ts) == (Ty.TCon d us) = both2 (c == d) (ts == us)
+  (Ty.TRow f r) == (Ty.TRow g s) = both2 (f == g) (r == s)
+  a == b = False
+
+%%%
+-- ends
+-- an instance: vector
+
+data Nat = Z | S Nat
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Vec : Nat -> Type -> Type where
+  VNil : {a : Type} -> Vec Nat.Z a
+  VCons : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (Nat.S n) a
+instance Sh a => Sh (Vec n a) where
+  sh Vec.VNil = "."
+  sh (Vec.VCons x xs) = sh x ++ sh xs
+
+%%%
+-- ends
+-- an instance: free like
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Free a = Pure a | Bind (List (Free a)) (Maybe (Free a))
+instance Sh a => Sh (Free a) where
+  sh (Free.Pure x) = sh x
+  sh (Free.Bind xs m) = sh xs ++ sh m
+
+%%%
+-- ends
+-- an instance: display and debug both
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data T = A Int | B (List T)
+instance Debug T where
+  debug (T.A n) = debug n
+  debug (T.B ts) = debug ts
+instance Display T where
+  display (T.A n) = display n
+  display (T.B ts) = debug ts
+
+%%%
+-- ends
+-- an instance: nested datatype
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Perfect a = One a | Two (Perfect (a, a))
+instance Sh a => Sh (Perfect a) where
+  sh (Perfect.One x) = sh x
+  sh (Perfect.Two p) = sh p
+
+%%%
+-- ends
+-- an instance: array
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data T = A Int | B (List (Result T (Maybe T)))
+instance Debug T where
+  debug (T.A n) = debug n
+  debug (T.B ts) = debug ts
+
+%%%
+-- ends
+-- an instance: through a superclass
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+trait Sh a => Pp (a : Type) where
+  pp : (x : a) -> String
+both : Pp a => (x : a) -> String
+both x = pp x ++ sh x
+data T = A Int | B T T
+instance Sh T where
+  sh (T.A n) = sh n
+  sh (T.B a b) = sh a ++ sh b
+instance Pp T where
+  pp (T.A n) = sh n
+  pp (T.B a b) = both a ++ both b
+
+%%%
+-- ends
+-- an instance: method as a value in a helper
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+both2 : Bool -> Bool -> Bool
+both2 True b = b
+both2 False b = False
+
+data Rose = Rose Int (List Rose)
+mapL : {a b : Type} -> (f : (x : [] a) -> b) -> List a -> List b
+mapL f Nil = Nil
+mapL f (x :: xs) = f x :: mapL f xs
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+instance PartialEq Rose where
+  (Rose.Rose x xs) == (Rose.Rose y ys) = both2 (x == y) (len (mapL (\a -> a == a) xs) == len ys)
+
+%%%
+-- ends
+-- an instance: method as a value of the list's instance
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Rose = Rose Int (List (List Rose))
+mapL : {a b : Type} -> (f : (x : [] a) -> b) -> List a -> List b
+mapL f Nil = Nil
+mapL f (x :: xs) = f x :: mapL f xs
+cat : List String -> String
+cat Nil = ""
+cat (x :: xs) = x ++ cat xs
+instance Sh Rose where
+  sh (Rose.Rose x k) = sh x ++ cat (mapL sh k)
+
+%%%
+-- ends
+-- an instance: method composed
+
+trait Sh (a : Type) where
+  sh : (x : a) -> String
+instance Sh Int where
+  sh n = showInt n
+instance Sh String where
+  sh s = s
+instance Sh Bool where
+  sh True = "t"
+  sh False = "f"
+instance Sh a => Sh (List a) where
+  sh Nil = "."
+  sh (x :: xs) = sh x ++ "," ++ sh xs
+instance Sh a => Sh (Maybe a) where
+  sh Nothing = "none"
+  sh (Just x) = sh x
+instance Sh a => Sh b => Sh (a, b) where
+  sh (a, b) = "(" ++ sh a ++ ";" ++ sh b ++ ")"
+instance Sh a => Sh b => Sh (Result a b) where
+  sh (Err e) = "!" ++ sh e
+  sh (Ok x) = sh x
+
+data Rose = Rose Int (List Rose)
+comp : {a b c : Type} -> (g : (x : [] b) -> c) -> (f : (x : [] a) -> b) -> (x : [] a) -> c
+comp g f x = g (f x)
+mapL : {a b : Type} -> (f : (x : [] a) -> b) -> List a -> List b
+mapL f Nil = Nil
+mapL f (x :: xs) = f x :: mapL f xs
+cat : List String -> String
+cat Nil = ""
+cat (x :: xs) = x ++ cat xs
+tag : (s : String) -> String
+tag s = "<" ++ s
+instance Sh Rose where
+  sh (Rose.Rose x k) = sh x ++ cat (mapL (comp tag sh) k)

@@ -245,6 +245,20 @@ fn an_effect_at_a_type_that_waits_is_no_other() {
     );
 }
 
+/// And so two effects at functions' types, which are the same where those
+/// are, each time they are written.
+#[test]
+fn an_effect_at_a_function_is_known_by_its_type() {
+    let p = "data Void\n\neffect Ask (a : Type) where\n  ask : () -> a\n\n";
+    for ty in ["Int -> Int", "Maybe (Int -> Int)", "(a : Type) -> a -> a", "(n : [2] Int) -> Int ! Ask Int"] {
+        says(&format!("{p}f : () -> () ! Ask ({ty})\nf u = let x = ask {{{ty}}} () in ()\n").replace("(a : Type) -> a -> a", "Int -> Int -> Int"), &[]);
+    }
+    // (or a function that is asked for is one that was never given)
+    let bad = format!("{p}run : (() -> Void ! Ask (() -> Int)) -> Void\nrun t = handle t () with\n  ask u k -> k (\\v -> 3)\n\nbad : Void\nbad = run (\\u -> (ask {{() -> Void}} ()) ())\n");
+    let got = errors(&bad);
+    assert!(got.len() == 1 && got[0].contains("has the effects Ask (() -> Void), but its type allows Ask (() -> Int)"), "{got:#?}");
+}
+
 /// What is defined in an equation that is for two shapes of argument is
 /// another definition in each: with one name for both, the second's arguments
 /// were the first's, and the program was not run, or stopped the compiler.
@@ -281,4 +295,84 @@ fn a_local_recursion_is_not_one_at_two_captures() {
         let got = same(one, other);
         assert!(got.len() == 1 && got[0].starts_with("type mismatch: "), "{f}\n{got:#?}");
     }
+}
+
+/// What recursion is seen to end and what is not, a program at a time
+/// (`corpus/recursions.txt`, which front/ is held to as well): each says first
+/// that it does, or what is said of it.
+#[test]
+fn each_recursion_is_judged_as_it_says() {
+    let mut wrong = Vec::new();
+    for src in include_str!("corpus/recursions.txt").replace("\r\n", "\n").split("\n%%%\n") {
+        let first = src.lines().next().unwrap_or_default();
+        let expected: Vec<&str> = match first.strip_prefix("-- says: ") {
+            Some(list) => list.split("; ").collect(),
+            None => {
+                assert_eq!(first, "-- ends");
+                Vec::new()
+            }
+        };
+        let got = errors(src);
+        if got.len() != expected.len() || !got.iter().zip(&expected).all(|(g, e)| g.starts_with(e)) {
+            wrong.push(format!("{src}\n{got:#?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
+}
+
+/// A group may be of any size, and is not said to go round for that.
+#[test]
+fn a_large_group_is_judged() {
+    let one = |i: usize| format!("f{i} : Nat -> Nat\nf{i} Z = Z\nf{i} (S n) = f{} n\n\n", (i + 1) % 410);
+    says(&format!("{NAT}{}", (0..410).map(one).collect::<String>()), &[]);
+}
+
+/// A function that calls itself through a cell it is kept in goes round for
+/// ever, and says only `Mut`: nothing takes that away, so nothing that is pure
+/// is made of one. What can be had of a state that is taken away, a `State`
+/// that is handled or an array that is threaded through, is no such cell: for
+/// what is in it to use it, its type would have to be in itself. (But for a
+/// state in another, whose `get` may be answered by the wrong one: ROADMAP.md,
+/// *One effect at two types*.)
+#[test]
+fn a_knot_tied_through_a_cell_is_never_pure() {
+    let first = |src: &str, what: &str| {
+        let got = errors(src);
+        assert!(got.iter().any(|e| e.contains(what)), "{what}\n{src}\n{got:#?}");
+    };
+    // a shared cell
+    let cell = |ty: &str| {
+        format!(
+            "start : (m : [] Int) -> Int ! Mut\nstart m = m\n\nagain : (r : [] Ref ((m : [] Int) -> Int ! Mut)) -> (m : [] Int) -> Int ! Mut\nagain r m = (getRef r) m\n\n\
+             loop : (n : [] Int) -> {ty}\nloop n =\n  let r = newRef start in\n  let u = setRef r (again r) in\n  (getRef r) n\n"
+        )
+    };
+    says(&cell("Int ! Mut"), &[]);
+    first(&cell("Int"), "effects not allowed: this has the effects Mut");
+    first("peek : (n : Int) -> Int ! Mut\npeek n = n\n\npure : Int -> Int\npure n = handle peek n with\n  return x -> x\n", "this handler handles nothing");
+    first("run : {a : Type} -> (f : (u : ()) -> a ! e) -> a ! e\nrun f = f ()\n\nn : Int\nn = run (\\(u : ()) -> getRef (newRef 3))\n", "effects not allowed");
+    first("trait K (a : Type) where\n  k : Int\n\ninstance K Int where\n  k = getRef (newRef 3)\n", "effects not allowed");
+    // a data type with the state it uses in its own function
+    let state = "data Void\n\nuse Std.State (State, runState, get, put)\n\n";
+    let refused = "R is not strictly positive";
+    first(&format!("{state}data R = MkR ((n : Int) -> Void ! State R)\n"), refused);
+    first(&format!("{state}data T (e : Effect) = MkT ((n : Int) -> Void ! e)\n\ndata R = MkR (T (State R))\n"), refused);
+    first(&format!("{state}fam : Type -> Effect\nfam r = State r\n\ndata R = MkR ((n : Int) -> Void ! fam R)\n"), refused);
+    first("data Void\n\neffect Cell where\n  read : () -> R\n  write : (x : R) -> ()\n\ndata R = MkR ((n : Int) -> Void ! Cell)\n", refused);
+    let st = "data Void\n\nuse Std.St (StRef, StArray)\nuse Std.Collections.MArray (MArray)\n\n";
+    for held in ["StRef R -> Void", "StArray R -> Void", "MArray R -> Void", "Ref R -> Void", "Ref (R -> Void)"] {
+        first(&format!("{st}data R = MkR ({held})\n"), refused);
+    }
+    // and with none: what is kept has fewer effects than what uses it
+    let a = "use Std.State (State, runState, get, put)\n\nA : Type\nA = (n : [] Int) -> Int\n\ncall : (n : [] Int) -> Int ! State A\ncall n = (get {A} ()) n\n\n";
+    says(a, &[]);
+    first(&format!("{a}tie : (u : ()) -> Int ! State A\ntie u = let w = put {{A}} call in call 3\n"), "type mismatch: expected (n : Int) -> Int, but this has type (n : Int) -> Int ! State");
+    first(&format!("{a}tie : (u : ()) -> Int ! State A\ntie u = let w = put {{A}} (\\(n : [] Int) -> call n) in call 3\n"), "effects not allowed");
+    // nor can what is in an array have that array
+    first(
+        "use Std.Collections.MArray as M\nuse Std.Collections.MArray (MArray)\n\n\
+         app : (m : [1] MArray ((n : [] Int) -> Int)) -> (k : [] Int) -> Int\napp m k = case M.readOr (\\(j : [] Int) -> j) m 0 of\n  (b, m2) -> let [f] = b in f k\n\n\
+         tie : (m : [1] MArray ((n : [] Int) -> Int)) -> MArray ((n : [] Int) -> Int)\ntie m = M.write m 0 (app m)\n",
+        "a linear value used more than once",
+    );
 }

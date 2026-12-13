@@ -1244,7 +1244,8 @@ finds itself for the rest of the list.
 That makes it a recursive definition as any is, each of its methods apart:
 one that may not end has to say so (see [Div](#div)), or a `magic : Int ->
 a` could be had at any type at all. What it calls with itself is looked at
-too, so a tree whose branches are in a list is fine:
+too, so a tree whose branches are in a list is fine, or in a list of pairs,
+or a `Maybe` of one:
 
 ```
 data Rose a = Rose a (List (Rose a))
@@ -2741,10 +2742,14 @@ halve : Int -> Int
 ```
 
 It goes before an instance too, for all of its methods. What `@derive`
-writes is taken to end.
+writes is taken to end. It speaks for what it is on, with whatever is
+defined inside that, and for nothing else: another definition that goes
+round with it is judged as ever, and needs a mark of its own.
 
 That is a promise, and nothing checks it: a `@terminating` definition
-that loops loops without `Div` to say it might. Such a definition still
+that loops loops without `Div` to say it might. So may one with `Mut`, which
+can call itself through a cell it is kept in (see [Std](#the-standard-library)):
+the effect says as much, since nothing can handle it. Such a definition still
 isn't computed inside a type, which only a recursion seen to end is.
 
 ### Types are total

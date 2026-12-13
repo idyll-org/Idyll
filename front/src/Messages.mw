@@ -278,22 +278,37 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
         withNote "say so with `impossible` in place of its right-hand side"
           (withLabel at "no value matches these patterns, so this case cannot happen" (warningAt at "impossible case"))
       else if kind == "MayNotTerminate" then
-        withNote
-          (if word 1 == "apart" then
-             "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
-           else if word 1 == "down" then
-             "an Int counted down ends where a test stops it, as `if n <= 0 then .. else ${word 0} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
-           else if word 1 == "around" then
-             "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
-           else "say so in its type, as in ${word 0} : .. -> .. ! Div")
-          (withLabel at "no argument gets smaller on every round of its recursion, so it has the effect Div" (errorAt at "${word 0} may not terminate"))
+        withNote (notSeenToEnd (word 0) (word 1) "say so in its type, as in ${word 0} : .. -> .. ! Div")
+          (withLabel at
+            (if word 1 == "many" then "it calls itself through too many definitions to look at, so it has the effect Div"
+             else "no argument gets smaller on every round of its recursion, so it has the effect Div")
+            (errorAt at "${word 0} may not terminate"))
       else if kind == "InstanceMayNotTerminate" and word 1 == "made" then
         withNote "give what both use a name of its own, outside the instance; or make the method a function"
           (withLabel at "a method of it that is no function uses the instance, which is not made before that is" (errorAt at "${word 0} may not terminate"))
       else if kind == "InstanceMayNotTerminate" then
-        withNote "a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to"
-          (withLabel at "a method of it calls itself, and no argument gets smaller on every round" (errorAt at "${word 0} may not terminate"))
+        withNote (notSeenToEnd "m" (word 1) "a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to")
+          (withLabel at
+            (if word 1 == "many" then "a method of it calls itself through too many definitions to look at"
+             else "a method of it calls itself, and no argument gets smaller on every round")
+            (errorAt at "${word 0} may not terminate"))
       else errorAt at (said kind)
+
+-- What to do about a recursion that is not seen to end, going through a call of
+-- `name`: what would let it be, if that is known, or `other`.
+fun notSeenToEnd (name : String) (how : String) (other : String) : String =
+  let why =
+    if how == "down" then
+      "an Int counted down ends where a test stops it, as `if n <= 0 then .. else ${name} (n - 1)` does; `n == 0` lets a negative n go on for ever"
+    else if how == "apart" then
+      "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call"
+    else if how == "around" then
+      "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n"
+    else if how == "handed" then
+      "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything"
+    else ""
+  in
+  if S.isEmpty why then other else "${why}. Or ${other}"
 
 -- What a handler's clause calls an operation's `n` arguments, in a message.
 fun clauseArgs (n : Int) : [String] = V.map (\i -> V.getOr "x" ["x", "y", "z", "w"] (i % 4)) (V.range 0 n)

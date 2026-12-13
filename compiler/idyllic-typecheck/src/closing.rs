@@ -47,6 +47,8 @@ pub(super) struct Nested {
     pub ty: VTy,
     /// whether its group has been judged, having nothing unknown in it
     pub judged: bool,
+    /// the recursive definition it is inside of, if any
+    pub inside: Option<usize>,
 }
 
 /// A member of a recursive group at the top level: its unique, its name, where
@@ -180,6 +182,14 @@ impl Checker {
     /// recursive one, in `ctx`. Whether none of the second goes through that
     /// and may not end.
     ///
+    /// `@terminating` vouches for what it is on, with what is defined inside
+    /// that, which is part of it, and for nothing else: one that is not
+    /// marked is judged with all that it goes round with, those that are
+    /// marked among them, as a group at the top level is. Where all of a
+    /// recursion is marked, what there is of it inside is judged without
+    /// what the mark is on: that ends, so only what goes round without it
+    /// may not.
+    ///
     /// A type has terms in it, and so may have any of this, as a definition
     /// does: a constructor's, an operation's, a native's.
     fn judge_nested(&mut self, ctx: &Ctx, top: &[Member]) -> bool {
@@ -263,11 +273,31 @@ impl Checker {
         }
         let calls = calls.into_inner();
         let mut opaque: HashSet<usize> = HashSet::new();
-        for round in super::positivity::strongly_connected(&calls) {
+        let marked = |u: usize| {
+            let mut at = Some(u);
+            while let Some(u) = at.filter(|u| !self.terminating.contains(u)) {
+                at = nested.iter().find(|n| n.unique == u).and_then(|n| n.inside);
+            }
+            at.is_some()
+        };
+        let vouched: HashSet<usize> = lifted.iter().map(|(u, _)| *u).filter(|u| marked(*u)).collect();
+        // a round of calls, or where all of it is vouched for, what goes round
+        // in it without those that are marked
+        let rounds = |round: Vec<usize>| {
+            let is_marked = |i: &usize| self.terminating.contains(&lifted[*i].0);
+            if !round.iter().all(|&i| vouched.contains(&lifted[i].0)) || !round.iter().any(is_marked) {
+                return vec![round];
+            }
+            let rest: HashSet<usize> = round.into_iter().filter(|i| !is_marked(i)).collect();
+            let within = |(i, to): (usize, &Vec<usize>)| if rest.contains(&i) { to.iter().copied().filter(|j| rest.contains(j)).collect() } else { Vec::new() };
+            let within: Vec<Vec<usize>> = calls.iter().enumerate().map(within).collect();
+            super::positivity::strongly_connected(&within).into_iter().filter(|r| r.iter().all(|i| rest.contains(i))).collect()
+        };
+        let rounds: Vec<Vec<usize>> = super::positivity::strongly_connected(&calls).into_iter().flat_map(rounds).collect();
+        for round in rounds {
             let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();
             let across = members.iter().any(|u| home(*u) != home(members[0]));
-            let vouched = members.iter().any(|u| self.terminating.contains(u) || failed.contains(u));
-            if !across || vouched {
+            if !across || members.iter().any(|u| failed.contains(u)) {
                 continue;
             }
             let silent = members.iter().all(|u| {
@@ -282,10 +312,10 @@ impl Checker {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
-                if matches!(ended.counted, Counted::No | Counted::Around | Counted::Made) { ended.counted } else { Counted::Apart }
+                if matches!(ended.counted, Counted::Down | Counted::Up) { Counted::Apart } else { ended.counted }
             };
             opaque.extend(&members);
-            for u in members.iter().filter(|_| !silent) {
+            for u in members.iter().filter(|u| !silent && (!vouched.contains(u) || members.iter().all(|u| vouched.contains(u)))) {
                 let own: Vec<(usize, Rc<Core>)> = self.rec_defs[mark..].iter().filter(|d| d.unique == *u).map(|d| (*u, d.core.clone())).collect();
                 if let Some(n) = nested.iter().find(|n| n.unique == *u) {
                     self.may_not_end(n.ctx.lvl, (*u, &n.name, n.node), &n.ty, &own, counted);
@@ -309,8 +339,8 @@ impl Checker {
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
         if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
             let kind = match self.trait_record(core) {
-                Some(_) if name.contains("#instance") => TypeErrorKind::InstanceMayNotTerminate(self.instance_head(lvl, ty.clone()), counted == Counted::Made),
-                Some(_) => TypeErrorKind::InstanceMayNotTerminate(name.to_string(), counted == Counted::Made),
+                Some(_) if name.contains("#instance") => TypeErrorKind::InstanceMayNotTerminate(self.instance_head(lvl, ty.clone()), counted),
+                Some(_) => TypeErrorKind::InstanceMayNotTerminate(name.to_string(), counted),
                 None => TypeErrorKind::MayNotTerminate(name.to_string(), counted),
             };
             self.error(node, kind);

@@ -240,8 +240,18 @@ fun checkUndecided (tc : Checker s) : () ! { St s | e } =
       if said or V.elem unique (getRef tc.terminating) then ()
       else if declaresDiv tc lvl ty (arity core) then ()
       else if M.isSome (traitRecord tc core) then
-        T.errorAt tc at "InstanceMayNotTerminate" [] [if S.contains "#instance" name then A.instanceHead tc lvl ty else name, if counted == Counted.Made then "made" else ""]
-      else T.errorAt tc at "MayNotTerminate" [] [name, match counted with | Counted.Down -> "down" | Counted.Apart -> "apart" | Counted.Around -> "around" | _ -> ""]
+        T.errorAt tc at "InstanceMayNotTerminate" [] [if S.contains "#instance" name then A.instanceHead tc lvl ty else name, howCounted counted]
+      else T.errorAt tc at "MayNotTerminate" [] [name, howCounted counted]
+
+fun howCounted (counted : Counted) : String =
+  match counted with
+  | Counted.Down -> "down"
+  | Counted.Apart -> "apart"
+  | Counted.Around -> "around"
+  | Counted.Made -> "made"
+  | Counted.Handed -> "handed"
+  | Counted.Many -> "many"
+  | _ -> ""
 
 -- What is defined inside a declaration that is now closed: each recursive
 -- group in it judged, if something in it was unknown when it was checked; and
@@ -249,6 +259,13 @@ fun checkUndecided (tc : Checker s) : () ! { St s | e } =
 -- calling a local `h` that calls `f`, which neither's own calls show. `top` is
 -- the declaration's own group, if it is a recursive one, in `ctx`. Whether
 -- none of the second goes through that and may not end.
+--
+-- `@terminating` vouches for what it is on, with what is defined inside that,
+-- which is part of it, and for nothing else: one that is not marked is judged
+-- with all that it goes round with, those that are marked among them, as a group
+-- at the top level is. Where all of a recursion is marked, what there is of it
+-- inside is judged without what the mark is on: that ends, so only what goes
+-- round without it may not.
 --
 -- A type has terms in it, and so may have any of this, as a definition does: a
 -- constructor's, an operation's, a native's.
@@ -329,14 +346,16 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
       (V.range 0 (V.len lifted))
   in
   -- (those going round that are not seen to end)
+  let insideOf = \u -> M.andThen (\(n : Nested) -> n.inside) (V.find (\(n : Nested) -> uniqueOf n == u) nested) in
+  let isMarked = \i -> V.elem (fst (V.getOr (0 - 1, Core.Error) lifted i)) (getRef tc.terminating) in
+  let vouched = V.filter (\i -> vouchedFor tc insideOf (fst (V.getOr (0 - 1, Core.Error) lifted i))) (V.range 0 (V.len lifted)) in
   let opaque =
     V.foldl
       (\bad round ->
         let members = V.map (\i -> V.getOr (0 - 1, Core.Error) lifted i) round in
         let homes = V.map (\m -> home (fst m)) members in
         let across = V.any (\h -> Just h != V.head homes) homes in
-        let vouched = V.any (\m -> V.elem (fst m) (getRef tc.terminating) or V.elem (fst m) failed) members in
-        if not across or vouched then bad
+        if not across or V.any (\m -> V.elem (fst m) failed) members then bad
         else
           let silent = V.all (\m -> V.any (\one -> match one with | (u, _, _) -> u == fst m and saysDiv one) all) members in
           let (ended, counted) =
@@ -346,7 +365,9 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
           if ended then bad
           else
             -- (what counts may be under a test in another of them)
-            let how = if counted == Counted.No or counted == Counted.Around or counted == Counted.Made then counted else Counted.Apart in
+            let how = if counted == Counted.Down or counted == Counted.Up then Counted.Apart else counted in
+            -- (nothing is said of one vouched for, by what it is inside)
+            let besides = if V.all (\i -> V.elem i vouched) round then [] else V.map (\i -> fst (V.getOr (0 - 1, Core.Error) lifted i)) (V.filter (\i -> V.elem i vouched) round) in
             let w =
               if silent then ()
               else
@@ -354,6 +375,8 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
                   (\acc m ->
                     let u = fst m in
                     let core = M.unwrapOr Core.Error (M.map (\d -> match d with | (_, _, c) -> c) (V.find (\d -> match d with | (v, _, _) -> v == u) defs)) in
+                    if V.elem u besides then ()
+                    else
                     match V.find (\(n : Nested) -> uniqueOf n == u) nested with
                     | Just n -> mayNotEnd tc n.ctx.lvl n.who core how
                     | None ->
@@ -365,13 +388,26 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
             in
             V.append bad (V.map fst members))
       []
-      (components (V.len lifted) calls)
+      (V.concatMap (\round -> roundsIn (V.len lifted) calls isMarked (\i -> V.elem i vouched) round) (components (V.len lifted) calls))
   in
   -- what goes round without being seen to end is never unfolded
   let wb = setRef tc.transparent unfolding in
   let wb2 = setRef tc.front.unfoldingsByName unfoldingByName in
   let wb3 = dropUnfoldings tc opaque in
   not (V.any (\t -> match t with | (u, _, _, _) -> V.elem u opaque) top)
+
+-- Whether a definition is marked `@terminating`, or is inside one that is.
+fun vouchedFor (tc : Checker s) insideOf (u : Int) : Bool ! { St s | e } =
+  if V.elem u (getRef tc.terminating) then True else (match insideOf u with | Just v -> vouchedFor tc insideOf v | None -> False)
+
+-- A round of calls, or where all of it is vouched for, what goes round in it
+-- without those that are marked.
+fun roundsIn (n : Int) (calls : [[Int]]) isMarked isVouched (round : [Int]) : [[Int]] ! { St s | e } =
+  if not (V.all isVouched round and V.any isMarked round) then [round]
+  else
+    let rest = V.filter (\i -> not (isMarked i)) round in
+    let within = V.map (\ic -> match ic with | (i, to) -> if V.elem i rest then V.filter (\j -> V.elem j rest) to else []) (V.zip (V.range 0 n) calls) in
+    V.filter (\r -> V.all (\i -> V.elem i rest) r) (components n within)
 
 -- Each argument given to a constant in `c`, with that constant's unique.
 fun givenIn (c : Core) (acc : [(Int, Core)]) : [(Int, Core)] =

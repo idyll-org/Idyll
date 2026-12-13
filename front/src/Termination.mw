@@ -61,6 +61,7 @@ use Idyll.Calls (judge)
 use Idyll.Trace (addUnfolding, traitRecord)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
+use Std.Collections.HashMap (HashMap)
 use Std.Maybe as M
 use Std.Maybe.Maybe.*
 
@@ -81,6 +82,9 @@ fun andThen (a : Int) (b : Int) : Int = if a == 0 or b == 0 then 0 else if a == 
 @pub(pkg)
 @derive(PartialEq)
 data Call = Call Int Int [Maybe (Int, Int)]
+
+-- A number for a pair of definitions, there being far fewer than these.
+@pub(pkg) fun between (f : Int) (g : Int) : Int = f * 1000003 + g
 
 -- What the size-change test compares, of a definition of `n` parameters:
 -- the parameters themselves, and each one counted down, each
@@ -109,10 +113,11 @@ data Call = Call Int Int [Maybe (Int, Int)]
 -- of the loop, so that a test in that is not known where the call is. Or there
 -- is a test, and it lets it go past the largest `Int` to the smallest, as `if n
 -- <= m then f (n + 1)` does. Or nothing is counted: an instance is used in
--- making it (`Made`).
+-- making it (`Made`); or one is given to what cannot be looked at, and so may be
+-- called with anything (`Handed`). Or there is more to look at than is looked at.
 @pub
 @derive(PartialEq)
-data Counted = No | Down | Up | Apart | Around | Made
+data Counted = No | Down | Up | Apart | Around | Made | Handed | Many
 
 -- One call and then another.
 fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (Int, Int)] =
@@ -149,18 +154,18 @@ fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (I
                 (V.zip (V.range 0 (V.len m)) m))
         calls
     in
-    let next = V.foldl (\acc l -> match l with | (i, k, _) -> V.set acc i (let ks = V.getOr [] acc i in if V.elem k ks then ks else V.pushBack ks k)) (V.replicate total []) links in
+    let next = V.foldl (\acc l -> match l with | (i, k, _) -> V.set acc i (V.pushBack (V.getOr [] acc i) k)) (V.replicate total []) links in
     let lots = components total next in
     let lot = V.foldl (\acc cl -> match cl with | (c, members) -> V.foldl (\a i -> V.set a i c) acc members) (V.replicate total 0) (V.zip (V.range 0 (V.len lots)) lots) in
     let lotOf = \i -> V.getOr 0 lot i in
     let shrinks =
       V.foldl
-        (\acc l -> match l with | (i, k, rel) -> if rel == smaller () and lotOf i == lotOf k and not (V.elem (lotOf i) acc) then V.pushBack acc (lotOf i) else acc)
-        []
+        (\acc l -> match l with | (i, k, rel) -> if rel == smaller () and lotOf i == lotOf k then Hm.insert (lotOf i) True acc else acc)
+        Hm.empty
         links
     in
     -- each definition's slots that count, numbered again
-    let kept = V.map (\sn -> match sn with | (at, n) -> V.filter (\i -> V.elem (lotOf (at + i)) shrinks) (V.range 0 n)) (V.zip starts sizes) in
+    let kept = V.map (\sn -> match sn with | (at, n) -> V.filter (\i -> Hm.member (lotOf (at + i)) shrinks) (V.range 0 n)) (V.zip starts sizes) in
     let narrow =
       \c ->
         match c with
@@ -175,18 +180,21 @@ fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (I
                   | _ -> None)
                 (V.getOr [] kept g))
     in
-    let small = V.foldl (\acc c -> if V.any (\d -> alike c d) acc then acc else V.pushBack acc c) [] (V.map narrow calls) in
-    (match V.foldl (\acc c -> match acc with | Just state -> found state c | None -> None) (Just ([], [])) small with
+    let small = V.foldl distinct Hm.empty (V.map narrow calls) in
+    let first = V.foldl (\acc c -> match acc with | Just state -> found state c | None -> None) (Just (Hm.empty, [])) (V.concat (Hm.values small)) in
+    let from = V.foldl (\acc cs -> match V.head cs with | Just (Call.Call f _ _) -> Hm.insert f (V.append (Hm.getOr [] f acc) cs) acc | None -> acc) Hm.empty (Hm.values small) in
+    (match first with
      | None -> False
-     | Just (ways, fresh) -> closed small ways fresh)
+     | Just (ways, fresh) -> closed from ways fresh)
+
+-- A call among the others between the same two.
+fun distinct (known : HashMap Int [Call]) (c : Call) : HashMap Int [Call] =
+  match c with
+  | Call.Call f g _ -> (let mine = Hm.getOr [] (between f g) known in if V.elem c mine then known else Hm.insert (between f g) (V.pushBack mine c) known)
 
 -- Where `i` is among the slots kept, with how it relates.
 fun placeOf (i : Int) (rel : Int) (kept : [Int]) : Maybe (Int, Int) =
   M.map (\at -> (fst at, rel)) (V.find (\at -> snd at == i) (V.zip (V.range 0 (V.len kept)) kept))
-
-fun alike (a : Call) (b : Call) : Bool =
-  match (a, b) with
-  | (Call.Call f g m, Call.Call f2 g2 m2) -> f == f2 and g == g2 and m == m2
 
 -- Whether a call is between the same definitions and says no more than
 -- another.
@@ -198,22 +206,25 @@ fun saysLess (a : Call) (b : Call) : Bool =
           (\xy -> match xy with | (None, _) -> True | (Just (i, r), Just (j, s)) -> i == j and r <= s | _ -> False)
           (V.zip m m2)
 
--- A way found, among those known and those still to be gone on from; or
--- nothing, if it is one round that makes nothing smaller.
-fun found (state : ([Call], [Call])) (c : Call) : Maybe ([Call], [Call]) =
+-- A way found, among those known, by what they are between, and those still to
+-- be gone on from; or nothing, if it is one round that makes nothing smaller.
+fun found (state : (HashMap Int [Call], [Call])) (c : Call) : Maybe (HashMap Int [Call], [Call]) =
   match (state, c) with
   | ((ways, fresh), Call.Call f g m) ->
-      if V.any (\k -> saysLess k c) ways then Just state
+      let mine = Hm.getOr [] (between f g) ways in
+      if V.any (\k -> saysLess k c) mine then Just state
       else if f == g and not (shrinksRound m) then None
       else
-        let worse = \k -> not (saysLess c k) in
-        Just (V.pushBack (V.filter worse ways) c, V.pushBack (V.filter worse fresh) c)
+        let kept = V.filter (\k -> not (saysLess c k)) mine in
+        let left = if V.len kept == V.len mine then fresh else V.filter (\k -> not (saysLess c k)) fresh in
+        Just (Hm.insert (between f g) (V.pushBack kept c) ways, V.pushBack left c)
 
-fun closed (calls : [Call]) (ways : [Call]) (fresh : [Call]) : Bool =
+-- `calls`, by what they are from.
+fun closed (calls : HashMap Int [Call]) (ways : HashMap Int [Call]) (fresh : [Call]) : Bool =
   match V.last fresh with
   | None -> True
   | Just (Call.Call f g m) ->
-      let after = V.concatMap (\c -> match c with | Call.Call g2 h next -> if g2 == g then [Call.Call f h (compose m next)] else []) calls in
+      let after = V.map (\c -> match c with | Call.Call _ h next -> Call.Call f h (compose m next)) (Hm.getOr [] g calls) in
       (match V.foldl (\acc c -> match acc with | Just state -> found state c | None -> None) (Just (ways, V.take fresh (V.len fresh - 1))) after with
        | None -> False
        | Just (ways2, fresh2) -> closed calls ways2 fresh2)
@@ -295,8 +306,8 @@ fun isRecord (tc : Checker s) (u : Int) (core : Core) : Bool ! { St s | e } = V.
         match mc with
         | (u, core) ->
             if not (Hm.member u (getRef tc.transparent)) and isRecord tc u core then
-              (let w = addUnfolding tc ctx u core in
-               setRef tc.onCase (V.pushBack (getRef tc.onCase) u))
+              (let w = setRef tc.onCase (V.pushBack (getRef tc.onCase) u) in
+               addUnfolding tc ctx u core)
             else ())
       ()
       members

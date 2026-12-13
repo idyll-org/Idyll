@@ -62,6 +62,7 @@ pub fn corpus() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, text) in [
         ("handwritten", include_str!("../corpus/handwritten.txt")),
+        ("recursions", include_str!("../corpus/recursions.txt")),
         ("families", include_str!("../corpus/families.txt")),
         ("exhaustive", include_str!("../corpus/exhaustive.txt")),
         ("tutorial", include_str!("../corpus/tutorial.txt")),

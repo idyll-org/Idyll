@@ -25,6 +25,38 @@
 //! uses it, so only its own making can go round: `instance K Int where lo = f
 //! 3; f x = x + 1` uses the record to make `lo`, before it is made.
 //!
+//! # What is accounted for
+//!
+//! Every place that names one of the group is a call of it: with what it is
+//! given there; or, where it is only named, given on or kept, with anything,
+//! for nothing is known of who calls it. The one place that may leave it out is
+//! what some node is given, and there only as that node knows it: its body is
+//! what is computed with that very argument in it, so wherever it goes there it
+//! is named there, and the same is asked of that. So `known` is said of an
+//! argument in these cases and no others ([`Graph::calls_of`]):
+//!
+//! * it is one of those [`Graph::called_with`] gave the node, a function or a
+//!   record of them;
+//! * it is a method's instance, and each thing that is given which names one of
+//!   the group is such a one in the method's node. The instance is named by the
+//!   call itself, which is of its method, and of making it;
+//! * it is a method's instance given nothing that names one.
+//!
+//! One of the group's own is no different: an instance or a maker of records in
+//! the group, given something of the group, is another node than its own, which
+//! knows nothing of what it is given. (`mk k = M { m = \n -> k n }` calls
+//! nothing for all that its own node says; `m @{mk f}` calls `f`.)
+//!
+//! What computing an argument does before it is given on, `h (f n)`'s `f n`, is
+//! done where it is written and not where it goes, so a known one is still
+//! walked for that ([`Walk::given`]). Making a record is the same, and is seen
+//! in what is thrown away ([`super::trace`]), as [`Walk::term`]'s `Unbox`.
+//!
+//! Nothing else is left out. A definition not looked at, for it does not
+//! unfold, or there would be too many, makes no node, and so knows nothing:
+//! what it is given is walked. One with `! Div` in its type is not gone
+//! through, and its callers say so too.
+//!
 //! # What is looked at
 //!
 //! A definition's body, normal, with what normalising it throws away
@@ -83,11 +115,16 @@ pub(super) struct Graph<'a> {
     uses: HashSet<(usize, usize)>,
     /// what a definition inside another is, once it has been asked for
     inner: RefCell<HashMap<usize, Option<(Env, Rc<Core>)>>>,
+    /// how many of the nodes are the group's own
+    own: usize,
     /// whether there were too many to look at
     many: bool,
+    /// the calls of one that is given to what cannot be looked at
+    handed: HashSet<Call>,
 }
 
-/// The most definitions looked at, and the largest argument known.
+/// The most definitions looked at that are not the group's own, and the
+/// largest argument known.
 const MOST_NODES: usize = 400;
 const LARGEST_KNOWN: usize = 300;
 
@@ -102,7 +139,7 @@ impl<'a> Graph<'a> {
     pub(super) fn new(chk: &'a Checker, ctx: &'a Ctx, members: &'a [(usize, Rc<Core>)]) -> Graph<'a> {
         let watched = members.iter().map(|(u, _)| *u).collect();
         let (calls, uses) = (HashSet::new(), HashSet::new());
-        Graph { chk, ctx, members, lifted: false, watched, nodes: Vec::new(), calls, counted: Counted::No, uses, inner: RefCell::default(), many: false }
+        Graph { chk, ctx, members, lifted: false, watched, nodes: Vec::new(), calls, counted: Counted::No, uses, inner: RefCell::default(), own: 0, many: false, handed: HashSet::new() }
     }
 
     /// The same of definitions taken out from where they are: see
@@ -137,6 +174,7 @@ impl<'a> Graph<'a> {
 
     pub(super) fn judge(&mut self) -> Ends {
         self.roots();
+        self.own = self.nodes.len();
         // (more are found as they are gone through)
         let mut at = 0;
         while at < self.nodes.len() && !self.many {
@@ -166,13 +204,12 @@ impl<'a> Graph<'a> {
         let calls: Vec<Call> = self.calls.iter().cloned().collect();
         let ends = !self.many && terminates(&calls, &sizes);
         let says_so = self.nodes.iter().any(|n| n.says_so);
-        let made = || {
-            let others: Vec<Call> = calls.iter().filter(|(_, to, _)| !self.nodes[*to].making).cloned().collect();
-            !self.many && terminates(&others, &sizes)
-        };
+        let without = |is: &dyn Fn(&Call) -> bool| terminates(&calls.iter().filter(|c| !is(c)).cloned().collect::<Vec<Call>>(), &sizes);
         let counted = match ends {
             true => Counted::No,
-            false if made() => Counted::Made,
+            false if self.many => Counted::Many,
+            false if without(&|(_, to, _)| self.nodes[*to].making) => Counted::Made,
+            false if without(&|c| self.handed.contains(c)) => Counted::Handed,
             false => self.counted,
         };
         Ends { ends, counted, unknown: false, itself: false, says_so }
@@ -218,7 +255,7 @@ impl<'a> Graph<'a> {
         if let Some(i) = self.nodes.iter().position(|n| n.of == of && n.field == field && n.known == known) {
             return Some(i);
         }
-        if self.nodes.len() >= MOST_NODES {
+        if !known.is_empty() && self.nodes.len() >= self.own + MOST_NODES {
             self.many = true;
             return None;
         }
@@ -347,6 +384,21 @@ impl<'a> Graph<'a> {
             Core::App(..) | Core::Opaque(..) => {
                 let (head, args) = spine(c);
                 let Core::Opaque(u, _) = &**head else { return false };
+                // (one written out: an instance that is not recursive is
+                // what it is)
+                if let Some((_, fields)) = self.chk.trait_record(c) {
+                    return fields.iter().all(|f| !self.names(f) || self.is_function(f));
+                }
+                // (and a method of one, given less than it has lambdas for)
+                if let Some((field, params)) = self.projection(*u) {
+                    let Some(mut dictionary) = args.get(params).copied().filter(|d| self.is_function(d)) else { return false };
+                    while let Core::Runtime(_, inner) = &**dictionary {
+                        dictionary = inner;
+                    }
+                    let Core::Opaque(v, _) = &**spine(dictionary).0 else { return false };
+                    let record = self.definition(*v).and_then(|(_, c)| self.chk.trait_record(&c));
+                    return record.is_some_and(|(_, fields)| args.len() - params - 1 < arity(&fields[field]));
+                }
                 let Some((_, core)) = self.definition(*u) else { return false };
                 match self.chk.trait_record(&core) {
                     Some((n, _)) => args.len() == n,
@@ -386,30 +438,31 @@ impl<'a> Graph<'a> {
             }
             let (instance, given) = spine(dictionary);
             let Core::Opaque(v, _) = &**instance else { return out };
+            let given = &given[self.around(*v).min(given.len())..];
             let rest = &args[params + 1..];
-            if self.watched.contains(v) {
-                let whole: Vec<Rc<Core>> = owned(&given).into_iter().chain(owned(rest)).collect();
+            let watched = self.watched.contains(v);
+            if !watched && !self.is_instance(*v) {
+                return out;
+            }
+            let whole: Vec<&Rc<Core>> = given.iter().chain(rest).copied().collect();
+            // given something of the group, it is another, which knows that
+            match self.called_with(*v, None, given, lvl) {
+                Some((to, given, _)) => out.made.push((to, given)),
+                None if watched => out.made.extend(self.making(from, *v, given.len()).map(|to| (to, owned(given)))),
+                None => {}
+            }
+            if let Some((to, given, known)) = self.called_with(*v, Some(field), &whole, lvl) {
+                out.made.push((to, given));
+                let (of_it, of_call) = known.split_at(whole.len() - rest.len());
+                // (what its dictionary is given is all in that)
+                out.known[params] = whole.iter().zip(of_it).all(|(a, k)| *k || !self.names(a));
+                out.known[params + 1..].copy_from_slice(of_call);
+            } else if watched {
                 if let Some(to) = self.node(*v, Some(field), Vec::new()) {
-                    out.made.push((to, whole));
+                    out.made.push((to, owned(&whole)));
                 }
-                if let Some(to) = self.making(from, *v, given.len()) {
-                    out.made.push((to, owned(&given)));
-                }
-                out.known[params] = true;
-            } else if self.is_instance(*v) {
-                let whole: Vec<&Rc<Core>> = given.iter().copied().chain(rest.iter().copied()).collect();
-                if let Some((to, given, _)) = self.called_with(*v, None, &given, lvl) {
-                    out.made.push((to, given));
-                }
-                if let Some((to, given, known)) = self.called_with(*v, Some(field), &whole, lvl) {
-                    out.made.push((to, given));
-                    let n = whole.len() - rest.len();
-                    // (what its dictionary is given is all in that)
-                    out.known[params] = whole[..n].iter().zip(&known).all(|(a, k)| *k || !self.names(a));
-                    for (i, k) in known[n..].iter().enumerate() {
-                        out.known[params + 1 + i] = *k;
-                    }
-                }
+                // (what is not known of it is walked, with what it is given)
+                out.known[params] = !given.iter().any(|a| self.names(a));
             }
             return out;
         }
@@ -423,6 +476,7 @@ impl<'a> Graph<'a> {
             };
             // an instance, for something that is not known: it may call any
             // method of it, with anything
+            let args = &args[self.around(*u).min(args.len())..];
             for i in 0..fields.len() {
                 if let Some(to) = self.node(*u, Some(i), Vec::new()) {
                     out.made.push((to, owned(args)));
@@ -558,10 +612,13 @@ impl Walk<'_, '_> {
         }
         let Core::Opaque(u, _) = head else { return None };
         args.reverse();
+        // (its type's parameters are no part of it, and are written where it is
+        // put back together: the `a` of `x :: xs`)
+        let params = self.graph.chk.ctors.get(u).map_or(0, |c| c.params);
         self.splits.iter().rev().find_map(|(c, vars, origin)| {
             let same = c == u
                 && args.len() == vars.len()
-                && args.iter().zip(vars).all(|(a, v)| matches!(a, Core::Var(i, _) if lvl - i - 1 == *v));
+                && args.iter().zip(vars).skip(params).all(|(a, v)| matches!(a, Core::Var(i, _) if lvl - i - 1 == *v));
             same.then_some(*origin).flatten()
         })
     }
@@ -803,7 +860,11 @@ impl Walk<'_, '_> {
                 }
                 for (to, given) in calls.made {
                     let given: Vec<&Core> = given.iter().map(|a| &**a).collect();
-                    let summary = self.summary(self.graph.nodes[to].arity, &given, lvl);
+                    let arity = self.graph.nodes[to].arity;
+                    let summary = self.summary(arity, &given, lvl);
+                    if given.len() < arity {
+                        self.graph.handed.insert((self.from, to, summary.clone()));
+                    }
                     self.graph.calls.insert((self.from, to, summary));
                 }
                 for (a, known) in args.iter().zip(calls.known) {
@@ -816,16 +877,26 @@ impl Walk<'_, '_> {
             }
             // an instance's record made, and not used: see [`super::trace`]
             Core::Unbox(a) if matches!(&**spine(a).0, Core::Opaque(u, _) if self.graph.is_instance(*u)) => {
-                let (head, args) = spine(a);
+                let (head, all) = spine(a);
                 let Core::Opaque(u, _) = &**head else { return };
-                let made = match self.graph.watched.contains(u) {
-                    true => self.graph.making(self.from, *u, args.len()).map(|to| (to, args.iter().map(|a| (*a).clone()).collect())),
-                    false => self.graph.called_with(*u, None, &args, lvl).map(|(to, given, _)| (to, given)),
+                let args = &all[self.graph.around(*u).min(all.len())..];
+                let owned = || args.iter().map(|a| (*a).clone()).collect();
+                let (made, known) = match self.graph.called_with(*u, None, args, lvl) {
+                    Some((to, given, known)) => (Some((to, given)), known),
+                    None if self.graph.watched.contains(u) => (self.graph.making(self.from, *u, args.len()).map(|to| (to, owned())), vec![false; args.len()]),
+                    None => (None, vec![false; args.len()]),
                 };
                 if let Some((to, given)) = made {
                     let given: Vec<&Core> = given.iter().map(|a| &**a).collect();
                     let summary = self.summary(self.graph.nodes[to].arity, &given, lvl);
                     self.graph.calls.insert((self.from, to, summary));
+                }
+                for (a, known) in args.iter().zip(known) {
+                    if known {
+                        self.given(a, lvl);
+                    } else {
+                        self.term(a, lvl);
+                    }
                 }
             }
             Core::Row(labels, tails) => labels.iter().chain(tails).for_each(|c| self.term(c, lvl)),

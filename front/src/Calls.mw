@@ -22,6 +22,36 @@
 -- it, so only its own making can go round: `instance K Int where lo = f 3; f x =
 -- x + 1` uses the record to make `lo`, before it is made.
 --
+-- Every place that names one of the group is a call of it: with what it is given
+-- there; or, where it is only named, given on or kept, with anything, for
+-- nothing is known of who calls it. The one place that may leave it out is what
+-- some node is given, and there only as that node knows it: its body is what is
+-- computed with that very argument in it, so wherever it goes there it is named
+-- there, and the same is asked of that. So an argument is known in these cases
+-- and no others (`callsOf`):
+--
+-- * it is one of those `calledWith` gave the node, a function or a record of
+--   them;
+-- * it is a method's instance, and each thing that is given which names one of
+--   the group is such a one in the method's node. The instance is named by the
+--   call itself, which is of its method, and of making it;
+-- * it is a method's instance given nothing that names one.
+--
+-- One of the group's own is no different: an instance or a maker of records in
+-- the group, given something of the group, is another node than its own, which
+-- knows nothing of what it is given. (`mk k = M { m = \n -> k n }` calls nothing
+-- for all that its own node says; `m @{mk f}` calls `f`.)
+--
+-- What computing an argument does before it is given on, `h (f n)`'s `f n`, is
+-- done where it is written and not where it goes, so a known one is still walked
+-- for that (`given`). Making a record is the same, and is seen in what is thrown
+-- away (`Trace`), as `term`'s `Unbox`.
+--
+-- Nothing else is left out. A definition not looked at, for it does not unfold,
+-- or there would be too many, makes no node, and so knows nothing: what it is
+-- given is walked. One with `! Div` in its type is not gone through, and its
+-- callers say so too.
+--
 -- What is looked at is a definition's body, normal, with what normalising it
 -- throws away (`Trace`). One whose type says `! Div` is not looked at: whatever
 -- calls it has `Div` too, so all of a way round that goes through it says so.
@@ -37,7 +67,7 @@ use Strata.Eval (eval, force, apply, vapp)
 use Strata.Ctx (Ctx)
 use Idyll.Elab (Checker, partsOf, declaresDiv, Around)
 use Idyll.Termination
-use Idyll.Trace (Trace, tracing, definition, traitRecord, isInstance, isFunction, watches, aroundOf, namedBefore, plain, names, computed, making, alike, byName, named)
+use Idyll.Trace (Trace, tracing, definition, traitRecord, isInstance, isFunction, projection, watches, aroundOf, namedBefore, plain, names, computed, making, alike, byName, named)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -70,16 +100,25 @@ data Known = Known Int Core
 record Graph s = {
   trace : Trace s,
   nodes : StRef s [Node],
+  -- which of them are of a definition
+  nodesOf : StRef s (HashMap Int [Int]),
+  -- and the same by what they are between
   calls : StRef s [Call],
+  callsBetween : StRef s (HashMap Int [Call]),
   counted : StRef s Counted,
   -- what uses an instance with no parameters, which is made by now unless this
   -- is done in making it: which node does, and which makes that
   uses : StRef s [(Int, Int)],
-  -- whether there were too many to look at
+  -- the calls of one that is given to what cannot be looked at
+  handed : StRef s [Call],
+  -- how many of the nodes are the group's own, and whether there were too many
+  -- others to look at
+  own : StRef s Int,
   many : StRef s Bool
 }
 
--- The most definitions looked at, and the largest argument known.
+-- The most definitions looked at that are not the group's own, and the largest
+-- argument known.
 fun mostNodes () : Int = 400
 
 fun largestKnown () : Int = 300
@@ -101,7 +140,7 @@ fun largestKnown () : Int = 300
     V.map (\m -> Core.Row (V.concatMap (\(n : Node) -> if n.of == fst m then [n.body] else []) (getRef g.nodes)) []) mine)
 
 fun newGraph (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (lifted : Bool) : Graph s ! { St s | e } =
-  Graph { trace = tracing tc ctx members lifted, nodes = newRef [], calls = newRef [], counted = newRef Counted.No, uses = newRef [], many = newRef False }
+  Graph { trace = tracing tc ctx members lifted, nodes = newRef [], nodesOf = newRef Hm.empty, calls = newRef [], callsBetween = newRef Hm.empty, counted = newRef Counted.No, uses = newRef [], handed = newRef [], own = newRef 0, many = newRef False }
 
 -- The group's own: each definition, or of an instance each field, and the
 -- record.
@@ -119,6 +158,7 @@ fun roots (g : Graph s) : () ! { St s | e } =
 
 fun judged (g : Graph s) : (Bool, Counted, Bool) ! { St s | e } =
   let w = roots g in
+  let wo = setRef g.own (V.len (getRef g.nodes)) in
   -- (more are found as they are gone through)
   let w2 = walkFrom g 0 in
   let w3 = usedInMaking g in
@@ -128,11 +168,12 @@ fun judged (g : Graph s) : (Bool, Counted, Bool) ! { St s | e } =
   let few = not (getRef g.many) in
   let ends = few and terminates calls sizes in
   let saysSo = V.any (\(n : Node) -> n.saysSo) nodes in
+  let without = \is -> terminates (V.filter (\c -> not (is c)) calls) sizes in
   let counted =
     if ends then Counted.No
-    else
-      let others = V.filter (\c -> match c with | Call.Call _ to _ -> not (V.any (\(n : Node) -> n.isMaking) (V.take (V.drop nodes to) 1))) calls in
-      if few and terminates others sizes then Counted.Made else getRef g.counted
+    else if not few then Counted.Many
+    else if without (\c -> match c with | Call.Call _ to _ -> (match V.get nodes to with | Just (n : Node) -> n.isMaking | None -> False)) then Counted.Made
+    else (let handed = getRef g.handed in if without (\c -> V.elem c handed) then Counted.Handed else getRef g.counted)
   in
   (ends, counted, saysSo)
 
@@ -179,8 +220,12 @@ fun reachedFrom (calls : [Call]) (reached : [Int]) (next : [Int]) : [Int] =
       reachedFrom calls reached2 next2
 
 fun addCall (g : Graph s) (c : Call) : () ! { St s | e } =
-  let calls = getRef g.calls in
-  if V.any (\k -> k == c) calls then () else setRef g.calls (V.pushBack calls c)
+  let key = match c with | Call.Call f to _ -> between f to in
+  let known = Hm.getOr [] key (getRef g.callsBetween) in
+  if V.elem c known then ()
+  else
+    let w = setRef g.callsBetween (Hm.insert key (V.pushBack known c) (getRef g.callsBetween)) in
+    setRef g.calls (V.pushBack (getRef g.calls) c)
 
 fun arityOf (g : Graph s) (at : Int) : Int ! { St s | e } =
   match V.get (getRef g.nodes) at with
@@ -213,11 +258,11 @@ fun arguments (tc : Checker s) (lvl : Int) (ty : Value) (n : Int) : Int ! { St s
 -- there is none yet.
 fun nodeOf (g : Graph s) (u : Int) (field : Maybe Int) (known : [(Int, Known)]) : Maybe Int ! { St s | e } =
   let nodes = getRef g.nodes in
-  let isIt = \(n : Node) -> n.of == u and n.field == field and sameKnown n.known known in
-  match V.find (\i -> V.any isIt (V.take (V.drop nodes i) 1)) (V.range 0 (V.len nodes)) with
+  let isIt = \i -> match V.get nodes i with | Just (n : Node) -> n.field == field and sameKnown n.known known | None -> False in
+  match V.find isIt (Hm.getOr [] u (getRef g.nodesOf)) with
   | Just i -> Just i
   | None ->
-      if V.len nodes >= mostNodes () then
+      if not (V.isEmpty known) and V.len nodes >= getRef g.own + mostNodes () then
         (let w = setRef g.many True in None)
       else
         (match definition g.trace u with
@@ -296,7 +341,9 @@ fun newNode (g : Graph s) (u : Int) (field : Maybe Int) (known : [(Int, Known)])
     let body = V.foldl (\c _ -> Core.Lam "x" c) body0 (V.range base next) in
     let isMaking = M.isSome instanceOf and M.isNone field in
     let w = setRef g.nodes (V.pushBack (getRef g.nodes) (Node { of = u, field, known, body, arity = next - base, isMaking, saysSo })) in
-    Just (V.len (getRef g.nodes) - 1)
+    let at = V.len (getRef g.nodes) - 1 in
+    let w2 = setRef g.nodesOf (Hm.insert u (V.pushBack (Hm.getOr [] u (getRef g.nodesOf)) at) (getRef g.nodesOf)) in
+    Just at
 
 -- The type of an instance's `i`th field, by the trait's constructor and what the
 -- instance is for, `n` parameters being variables; and how many arguments it
@@ -325,32 +372,12 @@ fun methodOf (g : Graph s) (env0 : Env) (core : Core) (n : Int) (i : Int) : Mayb
        | _ -> None)
   | _ -> None
 
--- Which field of a trait's record a definition gives of what it is given last,
--- if that is what it is, and how many arguments come before: what a trait's
--- method is.
-fun projection (g : Graph s) (u : Int) : Maybe (Int, Int) ! { St s | e } =
-  match definition g.trace u with
-  | None -> None
-  | Just (_, core) ->
-      let (n, body) = lambdasOf core in
-      (match plain body with
-       | Core.Case s alts ->
-           (match (plain s, V.len alts == 1, V.head alts) with
-            | (Core.Var 0 _, True, Just (CaseAlt.CaseAlt (Head.Con c) _ vars inner)) ->
-                (match (plain inner, Hm.lookup c (getRef g.trace.tc.ctors)) with
-                 | (Core.Var k _, Just (T.CtorInfo.CtorInfo _ ty _ _ fields)) ->
-                     let field = V.len vars - k - 1 - (V.len vars - fields) in
-                     if field < 0 or n < 1 or not (V.elem ty (getRef g.trace.tc.traits)) then None else Just (field, n - 1)
-                 | _ -> None)
-            | _ -> None)
-       | _ -> None)
-
 -- The node of making the record of one of the group's instances, where using it
 -- does that: with no parameters, it is made once.
 fun makingOf (g : Graph s) (from : Int) (u : Int) (count : Int) : Maybe Int ! { St s | e } =
   let nodes = getRef g.nodes in
-  let isIt = \(n : Node) -> n.of == u and M.isNone n.field and V.isEmpty n.known in
-  match V.find (\i -> V.any isIt (V.take (V.drop nodes i) 1)) (V.range 0 (V.len nodes)) with
+  let isIt = \i -> match V.get nodes i with | Just (n : Node) -> M.isNone n.field and V.isEmpty n.known | None -> False in
+  match V.find isIt (Hm.getOr [] u (getRef g.nodesOf)) with
   | None -> None
   | Just at ->
       if count > 0 then Just at
@@ -365,7 +392,7 @@ fun callsOf (g : Graph s) (from : Int) (head : Core) (args : [Core]) (lvl : Int)
   let nothing = V.replicate (V.len args) False in
   match head with
   | Core.Opaque u _ ->
-      (match projection g u with
+      (match projection g.trace u with
        | Just (field, params) -> methodCalls g from field params args lvl
        | None ->
            if watches g.trace u then (ownCalls g from u args, nothing)
@@ -389,10 +416,11 @@ fun callsOf (g : Graph s) (from : Int) (head : Core) (args : [Core]) (lvl : Int)
 
 -- A call of one of the group's own. An instance, for something that is not
 -- known, may have any method of it called, with anything.
-fun ownCalls (g : Graph s) (from : Int) (u : Int) (args : [Core]) : [(Int, [Core])] ! { St s | e } =
+fun ownCalls (g : Graph s) (from : Int) (u : Int) (all : [Core]) : [(Int, [Core])] ! { St s | e } =
+  let args = V.drop all (aroundOf g.trace u) in
   let to = \m -> match m with | Just i -> [(i, args)] | None -> [] in
   match M.andThen (\ec -> traitRecord g.trace.tc (snd ec)) (definition g.trace u) with
-  | None -> (match nodeOf g u None [] with | Just i -> [(i, V.drop args (aroundOf g.trace u))] | None -> [])
+  | None -> (match nodeOf g u None [] with | Just i -> [(i, args)] | None -> [])
   | Just (_, fields) ->
       V.append (V.concatMap (\i -> to (nodeOf g u (Just i) [])) (V.range 0 (V.len fields))) (to (makingOf g from u (V.len args)))
 
@@ -400,22 +428,30 @@ fun ownCalls (g : Graph s) (from : Int) (u : Int) (args : [Core]) : [(Int, [Core
 fun methodCalls (g : Graph s) (from : Int) (field : Int) (params : Int) (args : [Core]) (lvl : Int) : ([(Int, [Core])], [Bool]) ! { St s | e } =
   let nothing = V.replicate (V.len args) False in
   match M.map (\d -> spine (plain d) []) (V.get args params) with
-  | Just (Core.Opaque v _, gs) ->
+  | Just (Core.Opaque v _, all) ->
+      let gs = V.drop all (aroundOf g.trace v) in
       let whole = V.append gs (V.drop args (params + 1)) in
-      if watches g.trace v then
-        let first = match nodeOf g v (Just field) [] with | Just to -> [(to, whole)] | None -> [] in
-        let second = match makingOf g from v (V.len gs) with | Just to -> [(to, gs)] | None -> [] in
-        (V.append first second, V.set nothing params True)
-      else if isInstance g.trace v then
-        let first = match calledWith g v None gs lvl with | Just (to, xs, _) -> [(to, xs)] | None -> [] in
+      let watched = watches g.trace v in
+      if not watched and not (isInstance g.trace v) then ([], nothing)
+      else
+        -- given something of the group, it is another, which knows that
+        let first =
+          match calledWith g v None gs lvl with
+          | Just (to, xs, _) -> [(to, xs)]
+          | None -> if watched then (match makingOf g from v (V.len gs) with | Just to -> [(to, gs)] | None -> []) else []
+        in
+        let n = V.len gs in
         (match calledWith g v (Just field) whole lvl with
          | Just (to, xs, known) ->
-             let n = V.len gs in
              -- (what its dictionary is given is all in that)
-             let all = V.all (\ak -> match ak with | (a, k) -> k or not (names g.trace a)) (V.zip gs (V.take known n)) in
-             (V.pushBack first (to, xs), V.concat [V.take nothing params, [all], V.drop known n])
-         | None -> (first, nothing))
-      else ([], nothing)
+             let inIt = V.all (\ak -> match ak with | (a, k) -> k or not (names g.trace a)) (V.zip gs (V.take known n)) in
+             (V.pushBack first (to, xs), V.concat [V.take nothing params, [inIt], V.drop known n])
+         | None ->
+             if not watched then (first, nothing)
+             else
+               let second = match nodeOf g v (Just field) [] with | Just to -> [(to, whole)] | None -> [] in
+               -- (what is not known of it is walked, with what it is given)
+               (V.append first second, V.set nothing params (not (V.any (\a -> names g.trace a) gs))))
   | _ -> ([], nothing)
 
 -- The node of a definition that is not the group's, given something of the
@@ -498,13 +534,16 @@ fun originOf (w : Walk s) (c : Core) (lvl : Int) : Maybe (Int, Int) ! { St s | e
       -- a split variable, put back together
       (match spine c [] with
        | (Core.Opaque u _, args) ->
+           -- (its type's parameters are no part of it, and are written where
+           -- it is put back together: the `a` of `x :: xs`)
+           let params = match Hm.lookup u (getRef w.graph.trace.tc.ctors) with | Just (T.CtorInfo.CtorInfo _ _ _ n _) -> n | None -> 0 in
            V.foldl
              (\acc sp ->
                match sp with
                | (con, vars, origin) ->
                    let isSame =
                      con == u and V.len args == V.len vars
-                       and V.all (\av -> match av with | (Core.Var i _, v) -> lvl - i - 1 == v | _ -> False) (V.zip args vars)
+                       and V.all (\av -> match av with | (Core.Var i _, v) -> lvl - i - 1 == v | _ -> False) (V.drop (V.zip args vars) params)
                    in
                    if isSame and M.isSome origin then origin else acc)
              None
@@ -722,13 +761,16 @@ fun term (w : Walk s) (c : Core) (lvl : Int) =
   | Core.Unbox a ->
       -- an instance's record made, and not used (`Trace.made`)
       (match spine a [] with
-       | (Core.Opaque u _, args) ->
+       | (Core.Opaque u _, all) ->
            if isInstance w.graph.trace u then
-             (let made =
-                if watches w.graph.trace u then M.map (\to -> (to, args)) (makingOf w.graph w.from u (V.len args))
-                else M.map (\tgk -> match tgk with | (to, gs, _) -> (to, gs)) (calledWith w.graph u None args lvl)
-              in
-              match made with | Just (to, gs) -> called w to gs lvl | None -> ())
+             let args = V.drop all (aroundOf w.graph.trace u) in
+             let (made, known) =
+               match calledWith w.graph u None args lvl with
+               | Just (to, gs, ks) -> (Just (to, gs), ks)
+               | None -> (if watches w.graph.trace u then M.map (\to -> (to, args)) (makingOf w.graph w.from u (V.len args)) else None, V.replicate (V.len args) False)
+             in
+             let u2 = match made with | Just (to, gs) -> called w to gs lvl | None -> () in
+             walked w args known lvl
            else term w a lvl
        | _ -> term w a lvl)
   -- (a call in a quote is code, which runs only where it is spliced: looked
@@ -745,11 +787,17 @@ fun call (w : Walk s) (c : Core) (lvl : Int) =
   let (made, known) = callsOf w.graph w.from head args lvl in
   let u = match head with | Core.Opaque _ _ -> () | _ -> term w head lvl in
   let u2 = V.foldl (\acc tg -> called w (fst tg) (snd tg) lvl) () made in
+  walked w args known lvl
+
+-- What something is given, and whether that is known in it.
+fun walked (w : Walk s) (args : [Core]) (known : [Bool]) (lvl : Int) =
   V.foldl (\acc ak -> match ak with | (a, isKnown) -> if isKnown then given w a lvl else term w a lvl) () (V.zip args known)
 
 fun called (w : Walk s) (to : Int) (args : [Core]) (lvl : Int) : () ! { St s | e } =
-  let m = summary w (arityOf w.graph to) args lvl in
-  addCall w.graph (Call.Call w.from to m)
+  let n = arityOf w.graph to in
+  let one = Call.Call w.from to (summary w n args lvl) in
+  let u = if V.len args < n then setRef w.graph.handed (V.pushBack (getRef w.graph.handed) one) else () in
+  addCall w.graph one
 
 -- A function given to something that is looked at with it: what making it does,
 -- which is what it is given itself, `h (f n)`. (The rest is done where it is

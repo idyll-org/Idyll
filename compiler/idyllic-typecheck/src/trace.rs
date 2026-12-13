@@ -20,17 +20,29 @@
 //!   result, a field, or given to what is not known), it is gone through with
 //!   nothing known of its argument;
 //! * an argument that is erased, a type or a proof, is never computed;
-//! * of a `case` on what is known, only the alternative taken is.
+//! * of a `case` on what is known, only the alternative taken is;
+//! * a function nothing is known of the use of may make itself again when it is
+//!   gone through, as a method does of an instance it makes its own with. The
+//!   same one has nothing more to say; and one that is made otherwise every
+//!   time, for ever, is not gone through to its end, and is taken to call what
+//!   is watched with anything.
 //!
 //! The result is the term normalised and the rest, as a row: [`Core::Row`] is
 //! a list of terms, and stands for nothing else here.
 
 use super::core::{CaseAlt, Core, Lvl, Note};
 use super::value::{vvar, Elim, Env, Value};
-use super::Checker;
+use super::{Checker, MetaEntry};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+
+/// How many times over a function is gone through inside itself, made
+/// otherwise each time.
+const MOST_AROUND: usize = 3;
+
+/// Deeper than any context.
+const DEEP: Lvl = 1 << 30;
 
 /// What is being gone through: the definitions whose calls matter, and the
 /// environment they are in, whose values can name none of them.
@@ -46,13 +58,18 @@ pub(super) struct Trace<'a> {
     /// what is known of functions looked in already, by where they are: they
     /// are kept, so that nothing else comes to be there
     looked: RefCell<HashMap<*const Value, (Rc<Value>, bool)>>,
+    /// the functions being gone through with nothing known of their use, each
+    /// inside the one before
+    escaping: RefCell<Vec<Rc<Value>>>,
+    /// the same of what metavariables were solved with
+    solved: RefCell<HashMap<usize, bool>>,
 }
 
 impl<'a> Trace<'a> {
     pub fn new(chk: &'a Checker, env: &Env, watched: &'a HashSet<usize>, function: &'a dyn Fn(&Rc<Core>) -> bool, instance: &'a dyn Fn(usize) -> bool) -> Trace<'a> {
         let mut outside: Vec<Rc<Value>> = env.iter().collect();
         outside.reverse();
-        Trace { chk, watched, function, instance, outside, looked: RefCell::default() }
+        Trace { chk, watched, function, instance, outside, looked: RefCell::default(), escaping: RefCell::default(), solved: RefCell::default() }
     }
 
     /// What computing `c`, and giving what it comes to `args`, comes to; and
@@ -89,6 +106,7 @@ impl<'a> Trace<'a> {
         let n = std::cell::OnceCell::new();
         has(c, &|c, d| match c {
             Core::Opaque(u, _) => self.watched.contains(u),
+            Core::Meta(m) => self.solved(*m),
             Core::Var(i, _) if *i >= d => {
                 let Some(v) = env.get(i - d) else { return false };
                 let l = n.get_or_init(|| env.len()) - (i - d) - 1;
@@ -96,6 +114,23 @@ impl<'a> Trace<'a> {
             }
             _ => false,
         })
+    }
+
+    /// The same of what a metavariable was solved with: an argument that was
+    /// left out is computed as one that was written is.  (It is a function of
+    /// the variables where it is, which are what it is given.)
+    fn solved(&self, m: usize) -> bool {
+        if let Some(known) = self.solved.borrow().get(&m) {
+            return *known;
+        }
+        // (one in itself says nothing more)
+        self.solved.borrow_mut().insert(m, false);
+        let found = match &self.chk.metas[m] {
+            MetaEntry::Solved(v, _) => self.concerned(v),
+            MetaEntry::Unsolved(_) => false,
+        };
+        self.solved.borrow_mut().insert(m, found);
+        found
     }
 
     /// The same of a value: whether a function in it, or it, names that.
@@ -278,11 +313,22 @@ impl<'a> Trace<'a> {
         }
         match &*v {
             Value::Lam(x, cl) => {
+                let body = |v: &Rc<Value>| matches!(&**v, Value::Lam(_, c) if Rc::ptr_eq(&c.body, &cl.body));
+                let around: Vec<Rc<Value>> = self.escaping.borrow().iter().filter(|o| body(o)).cloned().collect();
+                if around.iter().any(|o| self.same(o, &v)) {
+                    return;
+                }
+                if around.len() >= MOST_AROUND {
+                    out.extend(self.watched.iter().map(|u| Rc::new(Core::Opaque(*u, "_".into()))));
+                    return;
+                }
+                self.escaping.borrow_mut().push(v.clone());
                 let mut inner = Vec::new();
                 let arg = vvar(lvl, x.clone());
                 self.dropped(&cl.env.push(arg.clone()), lvl + 1, &cl.body, Vec::new(), &mut inner);
                 let whole = self.chk.vapp(v.clone(), arg);
                 self.escapes(lvl + 1, &whole, &mut inner);
+                self.escaping.borrow_mut().pop();
                 if !inner.is_empty() {
                     let seen = self.chk.quote(lvl + 1, whole);
                     inner = inner.iter().filter_map(|d| unseen(d, &seen)).collect();
@@ -302,6 +348,56 @@ impl<'a> Trace<'a> {
             }
             _ => {}
         }
+    }
+
+    /// Whether two values are made of the same things: functions are the same
+    /// where they are written at one place with the same around them, which
+    /// says that they throw the same away too.
+    fn same(&self, a: &Rc<Value>, b: &Rc<Value>) -> bool {
+        let spines = |a: &[Elim], b: &[Elim]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| match (a, b) {
+                    (Elim::App(a), Elim::App(b)) => self.same(a, b),
+                    (Elim::Unbox, Elim::Unbox) => true,
+                    (Elim::Case(e, x), Elim::Case(f, y)) => Rc::ptr_eq(x, y) && x.iter().all(|a| self.same_around(&a.body, a.vars.len(), e, f)),
+                    _ => false,
+                })
+        };
+        if Rc::ptr_eq(a, b) {
+            return true;
+        }
+        match (&**a, &**b) {
+            (Value::Lam(_, f), Value::Lam(_, g)) => Rc::ptr_eq(&f.body, &g.body) && self.same_around(&f.body, 1, &f.env, &g.env),
+            (Value::Opaque(u, _, x), Value::Opaque(v, _, y)) => u == v && spines(x, y),
+            (Value::Rigid(u, _, x), Value::Rigid(v, _, y)) => u == v && spines(x, y),
+            (Value::Stuck(h, x), Value::Stuck(i, y)) => self.same(h, i) && spines(x, y),
+            (Value::Prim(p, x), Value::Prim(q, y)) => p == q && x.len() == y.len() && x.iter().zip(y).all(|(a, b)| self.same(a, b)),
+            (Value::BoxIntro(a), Value::BoxIntro(b)) => self.same(a, b),
+            (Value::Lit(a), Value::Lit(b)) => a == b,
+            (Value::Handle(e, a), Value::Handle(f, b)) => Rc::ptr_eq(a, b) && self.same_around(a, 0, e, f),
+            // (a type computes nothing)
+            (Value::LitTy(_) | Value::Type(_) | Value::Pi { .. } | Value::BoxTy(..) | Value::Row(_) | Value::Comp(..) | Value::Grade(_), _) => {
+                self.chk.quote(DEEP, a.clone()) == self.chk.quote(DEEP, b.clone())
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether what a term uses of what is around it, past `n` variables of
+    /// its own, is the same in two environments.
+    fn same_around(&self, c: &Rc<Core>, n: usize, a: &Env, b: &Env) -> bool {
+        let used = RefCell::new(HashSet::new());
+        c.transform(0, &|c, d| {
+            if let Core::Var(i, _) = &**c {
+                used.borrow_mut().extend(i.checked_sub(d + n));
+            }
+            None
+        });
+        used.into_inner().into_iter().all(|i| match (a.get(i), b.get(i)) {
+            (Some(a), Some(b)) => self.same(&a, &b),
+            (None, None) => true,
+            _ => false,
+        })
     }
 
     /// The same of what is done to something that is not known: what it is

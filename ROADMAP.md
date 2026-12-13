@@ -235,6 +235,20 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   function with a recursion inside it; and an `Int` was counted past the
   largest. TUTORIAL.md, *Div* and *Traits*; front/README.md, *Termination*.
   Left on trust: `@terminating`, what `@derive` writes, and the natives.
+  An audit found more, put right with it: an instance in a recursive group
+  that is given something of the group; a `@terminating` that vouched for
+  its neighbours; and a call in an argument left out.
+- [ ] **One effect at two types** (found 2026-12-13, in both compilers, and
+  older than that). An operation goes to the nearest handler of its effect,
+  whatever type that is for, so `get {String} ()` under a handler for `State
+  Int` gives an `Int`. A handler whose computation has the effect twice in
+  its row is refused (*which State?*), but a row that comes in through a
+  variable is not looked into: `runState {Int} 3 body` has `body : () ->
+  String ! {State Int, State String}`, its `e` being `State String`. Nor can
+  it be seen in a type in `give : (() -> b ! e) -> b ! e`, where `give`
+  handles a `State` of its own around what it is given. With it a function
+  in one state can call itself through another, for ever, and be pure. What
+  the rule should be is open.
 - [x] **`@terminating`**, on a signature, vouches that a recursion ends that
   the checker cannot see ending (an index counting up to a length): it
   needs no `Div`, and stays opaque in types. The standard library's array

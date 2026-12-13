@@ -1597,10 +1597,14 @@ impl Checker {
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();
                 for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
+                    let before = self.nested.len();
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
                         None => self.check(&ctx_rec, &b.rhs, ty.value.clone()),
                     };
+                    for n in &mut self.nested[before..] {
+                        n.inside = n.inside.or(*unique);
+                    }
                     // a constant has no effects for what uses it to have: an
                     // instance, say, whose field aborts (a function's are
                     // its type's)
@@ -1674,7 +1678,7 @@ impl Checker {
                     self.inner.extend(members.iter().map(|(u, _)| (*u, (self.local_from, ctx_rec.clone()))));
                     let group = Rc::new(members.clone());
                     for (unique, name, node, ty) in named {
-                        self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged });
+                        self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged, inside: None });
                     }
                 }
                 for (b, ty) in bs.iter().zip(&sigs) {
@@ -2050,7 +2054,10 @@ impl Checker {
                     // universe that turns out to be (a signature's own
                     // universe is never asked for)
                     TermKind::Omitted => {
-                        self.unbound.extend(mx.as_ref().and_then(|x| x.unique));
+                        // (one that is named elsewhere too, by a constraint
+                        // say, `f a -> Functor f => f b`, is told by that)
+                        let told = |x: &usize| !named_uncalled(cod, *x);
+                        self.unbound.extend(mx.as_ref().and_then(|x| x.unique).filter(told));
                         let c = self.fresh_meta(ctx, dom.id, format!("the type of {name}"));
                         let v = self.eval(&ctx.env, &c);
                         (c, v, 0, Usage::none())
@@ -3001,6 +3008,20 @@ impl Checker {
             }
         }
         (sig_c, implicit, binders.len() - implicit)
+    }
+}
+
+/// Whether a signature names a variable anywhere but as what is called in
+/// `f a`.
+fn named_uncalled(t: &hir::Term, x: usize) -> bool {
+    let is = |t: &hir::Term| matches!(&t.kind, TermKind::Var(y) if y.unique == Some(x));
+    match &t.kind {
+        TermKind::Var(_) => is(t),
+        TermKind::App(f, a) => (!is(f) && named_uncalled(f, x)) || named_uncalled(a, x),
+        TermKind::Pi(_, _, _, a, b) | TermKind::Eff(a, b) => named_uncalled(a, x) || named_uncalled(b, x),
+        TermKind::Row(labels, tail) => labels.iter().chain(tail.as_deref()).any(|t| named_uncalled(t, x)),
+        TermKind::BoxIntro(t) | TermKind::Ann(t, _) => named_uncalled(t, x),
+        _ => false,
     }
 }
 
