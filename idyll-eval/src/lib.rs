@@ -914,8 +914,12 @@ fn under_lambda(c: &Rc<Core>) -> Result<Rc<Core>, EvalError> {
 /// A value as the REPL shows it, if it is plain data: a function or a type
 /// has nothing worth showing, and neither has anything that contains one.
 pub fn show(v: &Value) -> Option<String> {
-    // a field that is itself an application is parenthesised
-    let atom = |s: String| if s.contains(' ') && !s.starts_with(['[', '"', '#', '(']) { format!("({s})") } else { s };
+    // a field that is itself an application is parenthesised, and a list is
+    // one: `Just ("a" :: Nil)`
+    let atom = |v: &Value| {
+        let applied = matches!(v, Value::Con { name, fields, .. } if !fields.is_empty() && &**name != "Pair");
+        show(v).map(|s| if applied { format!("({s})") } else { s })
+    };
     match v {
         Value::Int(n) => Some(n.to_string()),
         Value::Num(n) => Some(n.to_string()),
@@ -945,7 +949,7 @@ pub fn show(v: &Value) -> Option<String> {
         }
         // `x :: xs` is written the way it is read
         Value::Con { name, fields, .. } if &**name == "::" && fields.len() == 2 => {
-            Some(format!("{} :: {}", atom(show(&fields[0])?), show(&fields[1])?))
+            Some(format!("{} :: {}", atom(&fields[0])?, show(&fields[1])?))
         }
         Value::Con { name, fields, .. } => {
             let mut out = name.to_string();
@@ -955,7 +959,7 @@ pub fn show(v: &Value) -> Option<String> {
                 // out: a field at grade `0`, or a type)
                 match &**f {
                     Value::Erased => out.push('_'),
-                    f => out.push_str(&atom(show(f)?)),
+                    f => out.push_str(&atom(f)?),
                 }
             }
             Some(out)

@@ -196,14 +196,15 @@ main () = putStrLn (first (listDir \".\"))
 }
 
 /// The programs of type families, and of types a program has at run time
-/// and not: each lowers, or is refused for what `-- refused` says it does.
+/// and not, and those a tutorial of dependent types has: each lowers, or is refused for what `-- refused` says it does.
 /// What those that lower do on Glade and Silo is held to the reference
 /// interpreter by `idyll-eval`'s tests, and the Cut itself to front/'s.
 #[test]
 fn a_program_of_type_families_is_lowered_or_refused() {
     let mut wrong = Vec::new();
     let (mut lowers, mut refused) = (0, 0);
-    for src in include_str!("corpus/families.txt").replace("\r\n", "\n").split("\n%%%\n") {
+    let both = format!("{}\n%%%\n{}", include_str!("corpus/families.txt"), include_str!("corpus/idioms.txt"));
+    for src in both.replace("\r\n", "\n").split("\n%%%\n") {
         match (src.starts_with("-- refused"), cut(src)) {
             (false, Ok(_)) => lowers += 1,
             (true, Err(why)) if why.iter().all(|w| w.ends_with("this is not lowered yet") && w.contains("type ")) => refused += 1,
@@ -211,7 +212,7 @@ fn a_program_of_type_families_is_lowered_or_refused() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-    assert!(lowers > 300 && refused > 15, "{lowers} lowered, {refused} refused");
+    assert!(lowers > 380 && refused > 15, "{lowers} lowered, {refused} refused");
 }
 
 /// Where how a value is held is not told, the program is refused, and never
@@ -232,7 +233,7 @@ fn what_is_refused_says_the_type_the_function_and_what_to_write() {
                        handle w Y with\n  return r -> r\n  pt x k -> k x");
     assert!(why.contains("/w, ") && why.contains(erased), "{why}");
     let why = refused("g : {f : Bool -> Type} -> (h : {b : Bool} -> Is b -> f b) -> f True\ng h = h Y\ng {Of} make");
-    assert!(why.contains(erased), "{why}");
+    assert!(why.contains("`b` being erased in what `g` is given for its `h` (`{b : [] Bool} ->` in the type of that `h` has it there"), "{why}");
     // one that a constructor does not keep, which taking it does not give
     let why = refused("data Some where\n  Mk : {b : Bool} -> Is b -> Some\nuse Some.*\n\
                        f : Some -> Int\nf (Mk i) = let x = make i in 4\nf (Mk Y)");
@@ -252,7 +253,23 @@ fn what_is_refused_says_the_type_the_function_and_what_to_write() {
     }
     // inside another value
     let why = refused("m : {f : Bool -> Type} -> (b : Bool) -> f b -> Maybe (f b)\nm b x = Just x\nm {Of} True 3");
-    assert!(why.contains("m is given the type Of, which computes"), "{why}");
+    assert!(why.contains("m is given the type Of, which computes") && why.contains("takes a type, `{a : Type} ->`, in place of the family"), "{why}");
+    let sigma = "data Sigma : (a : Type) -> (a -> Type) -> Type where\n  Sigma : {a : Type} -> {b : a -> Type} -> (x : a) -> b x -> Sigma a b\n\
+                 F : Bool -> Bool -> Type\nF True b = Int\nF False b = Of b\n\
+                 mk : (a : Bool) -> (b : Bool) -> F a b\nmk True b = 4\nmk False True = 3\nmk False False = \"no\"\n\
+                 g : (a : Bool) -> Sigma Bool (F a)\n";
+    let last = "case g True of Sigma.Sigma b x -> x";
+    let why = refused(&format!("{sigma}g a = Sigma.Sigma True (mk a True)\n{last}"));
+    assert!(why.contains("holds the type F a, which computes") && why.contains("made in each alternative of a `case` on `a`"), "{why}");
+    // and as those say
+    for body in [
+        "g : {f : Bool -> Type} -> (h : {b : [] Bool} -> Is b -> f b) -> f True\ng h = h Y\ng {Of} make",
+        "m : {a : Type} -> a -> Maybe a\nm x = Just x\nm {Of True} 3",
+        "m : (b : Bool) -> Of b -> Maybe (Of b)\nm b x = Just x\nm True 3",
+        &format!("{sigma}g a = case a of {{ True -> Sigma.Sigma True (mk a True); False -> Sigma.Sigma True (mk a True) }}\n{last}"),
+    ] {
+        assert_eq!(refused(body), "");
+    }
 }
 
 #[test]

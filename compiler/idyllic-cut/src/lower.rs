@@ -171,6 +171,8 @@ struct Env {
     /// the variables that are erased arguments of a constructor matched on,
     /// each with its name
     made: Vec<(usize, String)>,
+    /// and those that are erased arguments of a function made here
+    erased: Vec<usize>,
 }
 
 type Key = (typer::Rep, String, String);
@@ -295,6 +297,10 @@ struct Lower<'t> {
     showing: Vec<(usize, usize)>,
     /// the type a descriptor is being worked out for, written out
     telling: Option<String>,
+    /// the functions given to others that take something erased: where, by
+    /// how many variables there were, what that is called, what each is given
+    /// to, and what it is called there (see [`Lower::refuse`])
+    erasing: Vec<(usize, String, String, String)>,
 }
 
 /// `c` with each solved metavariable replaced by its solution (see
@@ -339,12 +345,11 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
     for _ in 0..ROUNDS {
         let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned);
         if !std::mem::take(&mut learned.again) {
-            // (every value where what takes it says one like it goes: a
-            // program where one is not would answer wrongly or crash, so it is
-            // never given to a runtime, whoever made the mistake)
+            // (a program where a value is certainly not held as what takes it
+            // says would answer wrongly or crash, so it is never given to a
+            // runtime. What only may be wrong, the tests look for)
             let Ok(program) = &out else { return out };
-            let wrong = crate::check::check(program);
-            debug_assert!(wrong.is_empty(), "the Cut made of {package} is wrong: {}", wrong.join("; "));
+            let wrong = crate::check::certain(program);
             if !wrong.is_empty() {
                 return Err(vec![format!("{}: this is the compiler's mistake, and not the program's", wrong.join("; "))]);
             }
@@ -411,6 +416,7 @@ fn lower_once(
         converted: std::collections::HashSet::new(),
         showing: Vec::new(),
         telling: None,
+        erasing: Vec::new(),
         boxed_resumes: std::collections::HashSet::new(),
         handled_by_entry: None,
         show_defs: Vec::new(),
@@ -418,7 +424,7 @@ fn lower_once(
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
     // the context every program starts in: the builtins, then the primitives
-    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new() };
+    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
     env.slots.extend(Prim::ALL.iter().map(|p| Slot::Prim(*p)));
     // the top-level definitions, and the scope at each level they reach,
@@ -985,6 +991,18 @@ impl Lower<'_> {
                 Some((_, made)) => {
                     format!(", `{x}` being erased by `{made}` (give `{made}` one that is there when the program runs, `({x} : {is}) ->` after its implicit ones)")
                 }
+                None if env.erased.contains(&l) => {
+                    let has = format!("(`{{{x} : [] {is}}} ->`");
+                    match self.erasing.iter().rev().find(|e| e.0 <= l && e.1 == x) {
+                        Some((_, _, to, name)) if name != "_" => {
+                            format!(", `{x}` being erased in what `{to}` is given for its `{name}` {has} in the type of that `{name}` has it there when the program runs)")
+                        }
+                        Some((_, _, to, _)) => {
+                            format!(", `{x}` being erased in a function that `{to}` is given {has} in the type `{to}` has for it has it there when the program runs)")
+                        }
+                        None => format!(", `{x}` being erased in a function made there {has} in its type has it there when the program runs)"),
+                    }
+                }
                 None => format!(", `{x}` being erased (`{{{x} : [] {is}}} ->` has it there when the program runs, and leaves what calls this as it is; so does `({x} : {is}) ->`, where it is written out already)"),
             }
         });
@@ -1120,7 +1138,7 @@ impl Lower<'_> {
         let scope = env.scope.prefix_knowing(d.lvl, &known, self.typer);
         let uses = self.told(&scope, uses, d.lvl);
         // where it was defined, with only what it uses of it
-        let mut at = Env { slots: base.slots.clone(), scope, fields: base.fields.clone(), effect_vars: Vec::new(), keys: Vec::new(), made: env.made.iter().filter(|m| m.0 < d.lvl).cloned().collect() };
+        let mut at = Env { slots: base.slots.clone(), scope, fields: base.fields.clone(), effect_vars: Vec::new(), keys: Vec::new(), made: env.made.iter().filter(|m| m.0 < d.lvl).cloned().collect(), erased: env.erased.iter().filter(|l| **l < d.lvl).copied().collect() };
         let (mut binders, mut rep_vars, mut params, mut captured) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for lvl in top..d.lvl {
             let used = match &env.slots[lvl] {
@@ -1408,6 +1426,7 @@ impl Lower<'_> {
         let ty = self.typer.var_type(&env.scope, lvl);
         let r = self.typer.rep(&env.scope, &ty);
         if grade.is_some_and(|g| g.is_zero()) {
+            env.erased.push(env.slots.len());
             env.slots.push(Slot::Erased);
             let rep = if as_any { Rep::Unit } else { erased_as(self.rep_told(env, r, &ty)) };
             return Binder { name: self.name(x), rep };
@@ -1948,7 +1967,7 @@ impl Lower<'_> {
     /// out here for it.
     fn enclosed(&mut self, env: &Env, uses: Uses, symbol: &Symbol, of: Option<typer::Rep>) -> Enclosed {
         let uses = self.told(&env.scope, uses, env.slots.len());
-        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone() };
+        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
         let mut to = Enclosed { env: at, params: Vec::new(), rep_vars: Vec::new(), given: Vec::new(), bound: Vec::new(), rep_names: HashMap::new() };
         for (r, d, a) in &env.keys {
             let (dv, av) = self.carried(&mut to, d, a);
@@ -2058,6 +2077,11 @@ impl Lower<'_> {
         // it is passed)
         let args = self.typer.annotate_args(&env.scope, &head, &args);
         let walk = self.walk(env, &head, &args);
+        if walk.as_ref().is_some_and(|w| !w.wraps.is_empty()) || args.iter().any(erases) {
+            for (_, name, erased) in self.typer.takes_erasing(&env.scope, &head, &args) {
+                self.erasing.extend(erased.into_iter().map(|x| (env.slots.len(), x, format!("{head}"), name.clone())));
+            }
+        }
         // what comes back is a function where this is, and is applied here
         if let Some(i) = walk.as_ref().and_then(|w| w.applied) {
             let apply = |f: Rc<Core>, a: Rc<Core>| Rc::new(Core::App(f, a));
@@ -2147,10 +2171,10 @@ impl Lower<'_> {
                 }
             }
         }
-        if let Some(ty) = walk.as_ref().and_then(|w| w.spoiled.as_ref()) {
+        if let Some((ty, by)) = walk.as_ref().and_then(|w| Some((w.spoiled.as_ref()?, w.by.as_ref()))) {
             self.not_lowered(&match matches!(&*head, Core::Opaque(u, _) if self.ctors.contains_key(u)) {
-                true => format!("{head} holds the type {ty}, which computes, and how a value of it is represented is not told"),
-                false => format!("{head} is given the type {ty}, which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told"),
+                true => holds(&head.to_string(), ty, by),
+                false => format!("{head} is given the type {ty}, which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told (one that takes a type, `{{a : Type}} ->`, in place of the family is told, given what `{ty}` makes; so is one written for `{ty}` itself)"),
             });
         }
         if walk.as_ref().is_some_and(|w| w.waits) {
@@ -2316,6 +2340,7 @@ impl Lower<'_> {
                 // that uses it: `()` is passed on)
                 taken.push(None);
                 binders.push(Binder { name: x, rep: erased_as(given) });
+                inside.env.erased.push(inside.env.slots.len());
                 Slot::Erased
             } else {
                 let rep = self.renamed(&mut inside, env, &given);
@@ -2819,7 +2844,7 @@ impl Lower<'_> {
     /// A descriptor that nothing tells: the program is refused.
     fn untold(&mut self) -> Producer {
         let ty = self.telling.clone().unwrap_or_else(|| "?".into());
-        self.not_lowered(&format!("how a value of the type {ty} is represented is not told"));
+        self.not_lowered(&format!("how a value of the type {ty} is represented is not told (given as a type, for an `{{a : Type}} ->`, and not by a family, it is)"));
         Producer::Desc(Rep::Any)
     }
 
@@ -3306,7 +3331,7 @@ impl Lower<'_> {
             };
             if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &there(env)) {
                 let ty = self.typer.text(&env.scope, a);
-                self.not_lowered(&format!("{} holds the type {ty}, which computes, and how a value of it is represented is not told", info.name));
+                self.not_lowered(&holds(&info.name, &ty, None));
             }
         }
         if args.len() < params.len() {
@@ -3906,6 +3931,29 @@ fn lambda(c: &Rc<Core>) -> Option<Lambda> {
         },
         _ => None,
     }
+}
+
+/// Whether something given is a function that takes something erased, and no
+/// type it is told of.
+fn erases(a: &Rc<Core>) -> bool {
+    let mut c = a.clone();
+    while let Some((_, grade, _, body)) = lambda(&c) {
+        if grade.is_some_and(|g| g.is_zero()) {
+            return true;
+        }
+        c = body;
+    }
+    false
+}
+
+/// What is said of the constructor `name` given the type `ty`, which computes,
+/// and which matching on `by` would tell of.
+fn holds(name: &str, ty: &str, by: Option<&String>) -> String {
+    let instead = match by {
+        Some(a) => format!("made in each alternative of a `case` on `{a}`, where what `{ty}` makes is known, it is"),
+        None => format!("one that takes a type, `{{a : Type}} ->`, in place of the family is told, given what `{ty}` makes; so is one written for `{ty}` itself"),
+    };
+    format!("{name} holds the type {ty}, which computes, and how a value of it is represented is not told ({instead})")
 }
 
 /// Where each recursive definition inside another is: the level of the

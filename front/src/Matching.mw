@@ -864,9 +864,21 @@ fun refined (tc : Checker s) (lvl : Int) (goal : Value) (goal2 : Value) : Bool !
   | Value.LitTy _ -> False
   | _ -> not (sameCore (quote tc lvl goal) (quote tc lvl goal2))
 
--- `cased`, noted to be of type `goal` if its alternatives are of others:
--- `case b of { True => 3; False => "no" }` is an `Of b`, which neither
--- alternative says.
+-- Whether matching on the variable at `k`, one of `outer`, tells what another
+-- of those is, as a `Rep a` being `RI` says that `a` is `Int`: what an
+-- alternative gives is of the type of the `case` by that, and may be an `a`
+-- itself.
+fun tells (tc : Checker s) (outer : Int) (lvl : Int) (k : Int) (sigma : Maybe Env) : Bool ! { St s | e } =
+  match sigma with
+  | None -> False
+  | Just env ->
+      let itself = \j -> match Va.envGet env (lvl - j - 1) with | Just (Value.Rigid x _ sp) -> x == j and V.isEmpty sp | _ -> False in
+      V.any (\j -> j != k and not (itself j)) (V.range 0 outer)
+
+-- `cased`, noted to be of type `goal` if its alternatives are of others, or
+-- are by what is known in them alone: `case b of { True => 3; False => "no" }`
+-- is an `Of b`, which neither alternative says, and `case r of { RI => n; RS =>
+-- 0 }` an `Int`, with an `n : a` that is one as `r : Rep a` is `RI`.
 fun caseAt (tc : Checker s) (ctx : Ctx) (cased : Core) (goal : Value) (differs : Bool) : Core ! { St s | e } =
   if differs then Core.Runtime (Note.Has (quote tc ctx.lvl goal)) cased else cased
 
@@ -907,7 +919,7 @@ fun splitData (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]
              | Unified.Refined ctx2 sigma ->
                  let ctx3 = { ctx2 | splits = Hm.insert k (c, V.map (\dl -> match dl with | (l, _, _, _) -> l) delta) ctx2.splits } in
                  let goal2 = refineGoal tc (lvlOf inner) sigma goal in
-                 let other = df or refined tc (lvlOf inner) goal goal2 in
+                 let other = df or refined tc (lvlOf inner) goal goal2 or tells tc ctx.lvl (lvlOf inner) k sigma in
                  let (body, u0) = tree tc m ctx3 (resubstProblems tc (lvlOf inner) sigma problems) goal2 in
                  let absurd = takeAbsurd m in
                  let u = if failedNow m then U.unknown () else u0 in

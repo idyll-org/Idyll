@@ -150,7 +150,9 @@ record LEnv s = {
   keys : [(TRep, String, String)],
   -- the variables that are erased arguments of a constructor matched on, each
   -- with its name
-  made : [(Int, String)]
+  made : [(Int, String)],
+  -- and those that are erased arguments of a function made here
+  erased : [Int]
 }
 
 -- What a `def` made of part of another is given of it (`enclosed`): the
@@ -200,6 +202,9 @@ fun withScope (e : LEnv s) (c : Scope s) : LEnv s = { e | scope = c }
 -- The next variable is an erased argument of the constructor called `ctor`.
 fun pushMade (e : LEnv s) (ctor : String) : LEnv s = { e | made = V.pushBack e.made (lenOf e, ctor) }
 
+-- The next variable is an erased argument of a function made here.
+fun pushErased (e : LEnv s) : LEnv s = pushSlot { e | erased = V.pushBack e.erased (lenOf e) } Slot.SErased
+
 fun pushField (e : LEnv s) (f : (Int, Int, Maybe String, String)) : LEnv s = { e | fields = V.pushBack e.fields f }
 
 fun pushEffectVar (e : LEnv s) (v : (Int, String, String)) : LEnv s = { e | effectVars = V.pushBack e.effectVars v }
@@ -215,7 +220,7 @@ fun fieldsAt (env : LEnv s) (lvl : Int) : [(Int, Int, Maybe String, String)] =
 fun lenOf (e : LEnv s) : Int = V.len e.slots
 
 -- An environment of `slots` and nothing more.
-fun envOf (slots : [Slot]) (scope : Scope s) : LEnv s = LEnv { slots, scope, fields = [], effectVars = [], keys = [], made = [] }
+fun envOf (slots : [Slot]) (scope : Scope s) : LEnv s = LEnv { slots, scope, fields = [], effectVars = [], keys = [], made = [], erased = [] }
 
 -- The levels a term uses: as values, and at all.
 data Uses = Uses [Int] [Int]
@@ -305,6 +310,10 @@ record L s = {
   showing : StRef s [(Int, Int)],
   -- the type a descriptor is being worked out for, written out
   telling : StRef s (Maybe String),
+  -- the functions given to others that take something erased: where, by how
+  -- many variables there were, what that is called, what each is given to, and
+  -- what it is called there (`refuse`)
+  erasing : StRef s [(Int, String, String, String)],
   -- what each metavariable was solved with, once a definition left out has
   -- one in it (`solved`)
   solutions : StRef s (Maybe [Maybe Core]),
@@ -874,6 +883,13 @@ fun refuse (l : L s) (env : LEnv s) (ty : String) (r : TRep) : () ! { St s | e }
         (match V.find (\m -> fst m == lv) env.made with
          | Just (_, ctor) ->
              ", `" ++ x ++ "` being erased by `" ++ ctor ++ "` (give `" ++ ctor ++ "` one that is there when the program runs, `(" ++ x ++ " : " ++ is ++ ") ->` after its implicit ones)"
+         | None if V.elem lv env.erased ->
+             let has = "(`{" ++ x ++ " : [] " ++ is ++ "} ->`" in
+             (match V.last (V.filter (\e -> match e with | (at, b, _, _) -> at <= lv and b == x) (getRef l.erasing)) with
+              | Just (_, _, to, nm) ->
+                  if nm != "_" then ", `" ++ x ++ "` being erased in what `" ++ to ++ "` is given for its `" ++ nm ++ "` " ++ has ++ " in the type of that `" ++ nm ++ "` has it there when the program runs)"
+                  else ", `" ++ x ++ "` being erased in a function that `" ++ to ++ "` is given " ++ has ++ " in the type `" ++ to ++ "` has for it has it there when the program runs)"
+              | None -> ", `" ++ x ++ "` being erased in a function made there " ++ has ++ " in its type has it there when the program runs)")
          | None -> ", `" ++ x ++ "` being erased (`{" ++ x ++ " : [] " ++ is ++ "} ->` has it there when the program runs, and leaves what calls this as it is; so does `(" ++ x ++ " : " ++ is ++ ") ->`, where it is written out already)")
   in
   notLowered l ("a value of type " ++ ty ++ " is used where what that type computes to, and so how the value is represented, is not known" ++ instead)
@@ -1084,6 +1100,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           wrapped = newRef [],
           showing = newRef [],
           telling = newRef None,
+          erasing = newRef [],
           solutions = newRef None,
           home = a,
           homeCores,
@@ -1423,7 +1440,7 @@ fun liftedFrom (l : L s) (env : LEnv s) (u : Int) (nm : String) (lvl : Int) (cor
         let scope = Ty.prefixKnowing l.tc env.scope lvl known in
         let (values, all) = match told l scope uses0 lvl with | Uses.Uses vs xs -> (vs, xs) in
         -- where it was defined, with only what it uses of it
-        let at0 = { baseEnv | scope = scope, effectVars = [], keys = [], made = V.filter (\m -> fst m < lvl) env.made } in
+        let at0 = { baseEnv | scope = scope, effectVars = [], keys = [], made = V.filter (\m -> fst m < lvl) env.made, erased = V.filter (\x -> x < lvl) env.erased } in
         let (at, binders, repVars, params, captured) =
           V.foldl (\acc lv -> captures l nm u values all acc lv (V.getOr Slot.SErased env.slots lv)) (at0, [], [], [], []) (V.range top lvl)
         in
@@ -1715,7 +1732,7 @@ fun bindMethodParam (l : L s) (env : LEnv s) (x : String) (grade : Maybe Grade) 
   let r = Ty.rep l.tc scope is in
   if (match grade with | Just g -> G.isZero g | None -> False) then
     let rr = if asAny then Rep.Unit else erasedAs (repTold l env1 r is) in
-    (pushSlot env1 Slot.SErased, Binder.Binder (name l x) rr)
+    (pushErased env1, Binder.Binder (name l x) rr)
   else
     let known = settled l env1 r in
     let (binder, slot) = holding l x (if M.isNone known and not asAny then Just (repTold l env1 r is) else known) in
@@ -2198,7 +2215,7 @@ fun partsOf (x : Enclosed s) : (LEnv s, [Binder], [(String, String)], [CutProd],
 -- here. With `of`, how a value of that is held is worked out here for it.
 fun enclosed (l : L s) (env : LEnv s) (uses0 : Uses) (sym : Sym) (of : Maybe TRep) : Enclosed s ! { St s | e } =
   let values = match told l env.scope uses0 (lenOf env) with | Uses.Uses vs _ -> vs in
-  let start = Enclosed { at = { (envOf [] env.scope) | effectVars = env.effectVars, made = env.made }, params = [], repVars = [], given = [], bound = [], names = [] } in
+  let start = Enclosed { at = { (envOf [] env.scope) | effectVars = env.effectVars, made = env.made, erased = env.erased }, params = [], repVars = [], given = [], bound = [], names = [] } in
   let keyed =
     V.foldl
       (\(to : Enclosed s) key ->
@@ -2310,6 +2327,13 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
   -- passed)
   let w = noteLambdas l env head args in
   let walk = walkOf l env head args in
+  let w2 =
+    if (match walk with | Just wk -> not (V.isEmpty wk.wraps) | None -> False) or V.any (\x -> erases l x) args then
+      let to = IC.shown l.linear (dataOf l head) in
+      let given = V.concatMap (\p -> V.map (\x -> (lenOf env, x, to, fst p)) (snd p)) (Ty.takesErasing l.tc env.scope (dataOf l head) (V.map (\a -> dataOf l a) args)) in
+      setRef l.erasing (V.append (getRef l.erasing) given)
+    else ()
+  in
   match M.andThen (\(wk : Walk) -> wk.applied) walk with
   -- what comes back is a function where this is, and is applied here
   | Just i ->
@@ -2319,6 +2343,23 @@ fun application (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St
       let (l2, t) = about l (Core.Let "given" first rest) in
       term l2 env t k
   | None -> applicationOf l env c head args walk k
+
+-- Whether something given is a function that takes something erased, and no
+-- type it is told of.
+fun erases (l : L s) (c : Tm) : Bool ! { St s | e } =
+  match lambda l c with
+  | Just (_, grade, _, body) -> (match grade with | Just g -> G.isZero g | None -> False) or erases l body
+  | None -> False
+
+-- What is said of the constructor `nm` given the type `ty`, which computes, and
+-- which matching on `by` would tell of.
+fun holds (nm : String) (ty : String) (by : Maybe String) : String =
+  let instead =
+    match by with
+    | Just a -> "made in each alternative of a `case` on `" ++ a ++ "`, where what `" ++ ty ++ "` makes is known, it is"
+    | None -> "one that takes a type, `{a : Type} ->`, in place of the family is told, given what `" ++ ty ++ "` makes; so is one written for `" ++ ty ++ "` itself"
+  in
+  nm ++ " holds the type " ++ ty ++ ", which computes, and how a value of it is represented is not told (" ++ instead ++ ")"
 
 -- The same, where `head` is told of every argument.
 fun applicationOf (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk : Maybe Walk) (k : CutCons) : CutStmt ! { St s | e } =
@@ -2402,7 +2443,16 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
       let (l2, t) = about l (givenMoved l env made 0) in
       term l2 env t k
   | None ->
-  let w2 = match walk with | Just wk -> (match wk.spoiled with | Just ty -> notLowered l (if (match constantOf l head with | Just u -> M.isSome (ctorInfo l u) | None -> False) then IC.shown l.linear (dataOf l head) ++ " holds the type " ++ ty ++ ", which computes, and how a value of it is represented is not told" else IC.shown l.linear (dataOf l head) ++ " is given the type " ++ ty ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told") | None -> ()) | None -> () in
+  let w2 =
+    match M.andThen (\(wk : Walk) -> M.map (\ty -> (ty, wk.by)) wk.spoiled) walk with
+    | Just (ty, by) ->
+        let nm = IC.shown l.linear (dataOf l head) in
+        let isCtor = match constantOf l head with | Just u -> M.isSome (ctorInfo l u) | None -> False in
+        notLowered l
+          (if isCtor then holds nm ty by
+           else nm ++ " is given the type " ++ ty ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told (one that takes a type, `{a : Type} ->`, in place of the family is told, given what `" ++ ty ++ "` makes; so is one written for `" ++ ty ++ "` itself)")
+    | None -> ()
+  in
   let w3 = if waits then notLowered l "a function that is given a type that computes is given only some of its arguments" else () in
   let k2 =
     match (givesAny l env head args walk, takesAny l k) with
@@ -2683,10 +2733,11 @@ fun taking (l : L s) (env : LEnv s) (t : Taking s) (from : Value) (to : Value) :
            let out = pushSlot (withScope t.out scope) Slot.SErased in
            let outer = V.pushBack t.outer (Binder.Binder x (if erased then erasedAs g else g)) in
            let put = \(w : Enclosed s) slot -> { w | at = pushSlot (withScope w.at scope) slot } in
+          let w0 = t.within in
            if erased then
              -- (`()`, or one given by what takes this for a function that uses
              -- it: `()` is passed on)
-             taking l env { t | within = put t.within Slot.SErased, out = out, outer = outer, taken = V.pushBack t.taken None } cod cod2
+             taking l env { t | within = { w0 | at = pushErased (withScope w0.at scope) }, out = out, outer = outer, taken = V.pushBack t.taken None } cod cod2
            else
              let (within, r) = renamed l t.within env g in
              taking l env { t | within = put within (Slot.SVar x r), out = out, inner = V.pushBack t.inner (Binder.Binder x r), outer = outer, taken = V.pushBack t.taken (Just (x, dom, dom2)) } cod cod2)
@@ -3043,7 +3094,7 @@ fun descriptorFor (l : L s) (env : LEnv s) (ty : String) (r : TRep) : (CutProd, 
 
 -- A descriptor that nothing tells: the program is refused.
 fun untold (l : L s) : CutProd ! { St s | e } =
-  let w = notLowered l ("how a value of the type " ++ M.unwrapOr "?" (getRef l.telling) ++ " is represented is not told") in
+  let w = notLowered l ("how a value of the type " ++ M.unwrapOr "?" (getRef l.telling) ++ " is represented is not told (given as a type, for an `{a : Type} ->`, and not by a family, it is)") in
   pDesc l Rep.Any
 
 -- The descriptor of the type that the record at `lvl` holds as its field `i`,
@@ -3485,7 +3536,7 @@ fun construct (l : L s) (env : LEnv s) (whole : Tm) (u : Int) (info : CtorInfo) 
             match snd ipx with
             | (Param.PDesc, x) if not (V.getOr False wants (fst ipx)) ->
                 let ty = typeData l env (erasedInner l x) in
-                if Ty.computes l.tc env.scope ty (there env) then notLowered l (nm ++ " holds the type " ++ Ty.text l.tc l.linear env.scope ty ++ ", which computes, and how a value of it is represented is not told") else ()
+                if Ty.computes l.tc env.scope ty (there env) then notLowered l (holds nm (Ty.text l.tc l.linear env.scope ty) None) else ()
             | _ -> ())
           ()
           (V.zip (V.range 0 (V.len params)) (V.zip params args))

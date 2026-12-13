@@ -63,6 +63,7 @@ pub fn corpus() -> Vec<(String, String)> {
     for (name, text) in [
         ("handwritten", include_str!("../corpus/handwritten.txt")),
         ("families", include_str!("../corpus/families.txt")),
+        ("idioms", include_str!("../corpus/idioms.txt")),
         ("exhaustive", include_str!("../corpus/exhaustive.txt")),
         ("tutorial", include_str!("../corpus/tutorial.txt")),
     ] {

@@ -960,7 +960,7 @@ impl Checker {
                                 Unified::Refined(mut ctx2, sigma) => {
                                     ctx2.splits.insert(k, (c, delta.iter().map(|(l, ..)| *l).collect()));
                                     let goal2 = self.refine_goal(inner.lvl, &sigma, &goal);
-                                    differs |= self.refined(inner.lvl, &goal, &goal2);
+                                    differs |= self.refined(inner.lvl, &goal, &goal2) || self.tells(ctx.lvl, inner.lvl, k, &sigma);
                                     let ps = self.resubst_problems(inner.lvl, &sigma, problems.clone());
                                     let (body, mut u) = self.tree(m, &ctx2, ps, goal2);
                                     let absurd = std::mem::take(&mut m.absurd);
@@ -1018,7 +1018,18 @@ impl Checker {
         !matches!(**goal, Value::LitTy(_)) && self.quote(lvl, goal.clone()) != self.quote(lvl, refined.clone())
     }
 
-    /// `case`, noted to be of type `goal` if its alternatives are of others.
+    /// Whether matching on the variable at `k`, one of `outer`, tells what
+    /// another of those is, as a `Rep a` being `RI` says that `a` is `Int`:
+    /// what an alternative gives is of the type of the `case` by that, and may
+    /// be an `a` itself.
+    fn tells(&self, outer: Lvl, lvl: Lvl, k: Lvl, sigma: &Option<Env>) -> bool {
+        let Some(env) = sigma else { return false };
+        let itself = |j: Lvl| matches!(env.get(lvl - j - 1).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
+        (0..outer).any(|j| j != k && !itself(j))
+    }
+
+    /// `case`, noted to be of type `goal` if its alternatives are of others,
+    /// or are by what is known in them alone.
     fn case_at(&self, ctx: &Ctx, case: Rc<Core>, goal: Option<VTy>) -> Rc<Core> {
         match goal {
             Some(goal) => Rc::new(Core::Runtime(Note::Has(self.quote(ctx.lvl, goal)), case)),
