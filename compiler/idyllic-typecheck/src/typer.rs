@@ -150,6 +150,11 @@ pub struct Walk {
     /// type here, and as the head is told it: what is given is a function
     /// that does with `any` what that one does (see `Lower::converted`)
     pub wraps: Vec<(usize, Rc<Value>, Rc<Value>)>,
+    /// how many of the arguments the head is told of, where what it gives
+    /// for those is of a type it is told is `any`, and a function: `app {W}
+    /// True f 4`, where a `W True` is an `Int -> Int`. The rest are for what
+    /// comes back.
+    pub applied: Option<usize>,
 }
 
 /// A constructor's field, to be written out.
@@ -299,6 +304,14 @@ impl Typer {
         }
         let value = self.chk.eval(&s.ctx.env, rhs);
         s.with(s.ctx.extend(None, name, ty, BinderInfo::Defined, value))
+    }
+
+    /// What a function's type, `.. -> cod`, gives for the argument `a` (in
+    /// `s`): that is worked out only if what is given is said by it, as a
+    /// call in a call in a call would each be for every one round it.
+    fn given(&self, s: &Scope, cod: &super::value::Closure, a: &Rc<Core>) -> Rc<Value> {
+        let v = if cod.body.mentions(0) { self.chk.eval(&s.ctx.env, a) } else { Rc::new(Value::Error) };
+        self.chk.apply(cod, v)
     }
 
     /// The type of the variable at `lvl`.
@@ -738,21 +751,35 @@ impl Typer {
         }
     }
 
-    /// A constructor's fields that are families that take types, `f : Type
-    /// -> Type`, each by its place among a constructor's arguments: what one
-    /// makes has no one descriptor, so there is nothing for it to hold.
-    pub fn wide_fields(&self, ctor: usize) -> Vec<usize> {
-        let mut out = Vec::new();
-        let Some(mut ty) = self.chk.constants.get(&ctor).cloned() else { return out };
+    /// What a constructor's value holds of each of its arguments that is a
+    /// type or a family, the erased ones first: for one, how many types it
+    /// takes, as [`Self::former`] says; `None` for anything else, and for one
+    /// the value's own type tells, as an `a` of `Just : a -> Maybe a`.
+    ///
+    /// What a type makes of how a value is held is a descriptor, and one a
+    /// constructor takes and its type does not say is nowhere else: the `a`
+    /// of `Sh : a -> (a -> String) -> Sh`, or the `b` of `Fst : Ex (a, b) ->
+    /// Ex a`. So it is in the value, as a function is given one for its `{a :
+    /// Type}`.
+    pub fn held_types(&self, ctor: usize) -> Vec<Option<usize>> {
+        let Some(mut ty) = self.chk.constants.get(&ctor).cloned() else { return Vec::new() };
         let params = self.ctor_params(ctor);
-        let (mut lvl, mut i) = (self.scope().ctx.lvl, 0);
+        let base = self.scope().ctx.lvl;
+        let mut out = Vec::new();
         while let Value::Pi { name, dom, cod, .. } = &*self.chk.force(ty.clone()) {
-            if i >= params && self.former(dom).is_some_and(|n| n > 0) {
-                out.push(i);
-            }
+            let lvl = base + out.len();
+            out.push(self.former(dom));
             ty = self.chk.apply(cod, vvar(lvl, name.clone()));
-            lvl += 1;
-            i += 1;
+        }
+        if let Value::Opaque(_, _, sp) = &*self.chk.force(self.chk.split_comp(ty).0) {
+            for e in sp {
+                let Elim::App(a) = e else { continue };
+                if let Value::Rigid(l, _, sp) = &*self.chk.force(a.clone()) {
+                    if sp.is_empty() && (base..base + params).contains(l) {
+                        out[*l - base] = None;
+                    }
+                }
+            }
         }
         out
     }
@@ -807,6 +834,7 @@ impl Typer {
     pub fn field_rep(&mut self, s: &Scope, record: &Rc<Core>, ctor: usize, field: usize) -> Rep {
         let Some(c) = self.field_of_record(record, ctor, field) else { return Rep::Computed };
         let v = self.chk.eval(&s.ctx.env, &c);
+        let whole = v.clone();
         // (a family: what it makes of anything)
         let mut v = self.chk.force(v);
         let mut given = 0;
@@ -814,7 +842,35 @@ impl Typer {
             v = self.chk.force(self.chk.apply(cl, vvar(FRESH + given, x.clone())));
             given += 1;
         }
-        self.rep(s, &v)
+        // (one that computes, whatever is given it: the record was told that
+        // what is of it is `any`, see [`Self::walk`])
+        match self.rep(s, &v) {
+            r if r.is_unknown() && self.steady(s, &whole) => Rep::Any,
+            r => r,
+        }
+    }
+
+    /// What the record `record`, of type `ty`, is to a function given it, if a
+    /// field of its that is a family is one that computes: [`ANY`] is there
+    /// for that, and the rest is as it is.
+    fn told_record(&mut self, s: &Scope, ty: &Rc<Value>, record: &Rc<Core>) -> Option<Rc<Value>> {
+        let (ctor, fields) = self.record_type_fields(ty)?;
+        let any: Vec<usize> = fields.iter().map(|f| f.0).filter(|f| self.field_rep(s, record, ctor, *f) == Rep::Any).collect();
+        if any.is_empty() {
+            return None;
+        }
+        let info = self.chk.ctors.get(&ctor)?.clone();
+        let mut args = Vec::new();
+        for i in 0..info.params + info.fields {
+            args.push(Elim::App(match any.contains(&i) {
+                true => Rc::new(Value::Opaque(ANY, "any".into(), Vec::new())),
+                false => {
+                    let c = self.field_of_record(record, ctor, i)?;
+                    self.chk.eval(&s.ctx.env, &c)
+                }
+            }));
+        }
+        Some(Rc::new(Value::Opaque(ctor, info.name.as_str().into(), args)))
     }
 
     /// Whether a binder of type `ty` (a term in `s`) is a type parameter,
@@ -979,7 +1035,14 @@ impl Typer {
             Core::Opaque(u, _) => self.effect_params(*u),
             _ => 0,
         };
-        let mut out = Walk { args: Vec::new(), result: Rep::Computed, waits: false, spoiled: None, wraps: Vec::new() };
+        // (a type that a constructor holds, its values are told of as a
+        // function is of one it is given)
+        let held = match &**head {
+            Core::Opaque(u, _) if constructor => self.held_types(*u),
+            _ => Vec::new(),
+        };
+        let (mut of_value, mut of_type) = (false, false);
+        let mut out = Walk { args: Vec::new(), result: Rep::Computed, waits: false, spoiled: None, wraps: Vec::new(), applied: None };
         // (the same, of the types given as they are)
         let mut plain = t.clone();
         let (mut marked, mut doms, mut steady) = (None, Vec::new(), true);
@@ -988,10 +1051,16 @@ impl Typer {
                 Value::Pi { dom, cod, .. } => Some((dom.clone(), cod.clone())),
                 _ => None,
             };
-            let Value::Pi { grade, dom, cod, .. } = &*self.known(s, &t) else { return None };
+            let Value::Pi { grade, dom, cod, .. } = &*self.known(s, &t) else {
+                if here.is_none() || marked.is_none() {
+                    return None;
+                }
+                out.applied = Some(i);
+                break;
+            };
             let zero = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
-            let mut v = self.chk.eval(&s.ctx.env, a);
             let n = self.former(dom);
+            let mut v = if n.is_some() || cod.body.mentions(0) { self.chk.eval(&s.ctx.env, a) } else { Rc::new(Value::Error) };
             if constructor && n.is_some() {
                 // (a family is what it is here, as it is where the value is
                 // matched on: see `alt_reps`)
@@ -1000,12 +1069,20 @@ impl Typer {
             out.args.push(if n.is_some() { Rep::Desc } else { self.rep(s, dom) });
             if n.is_none() && !zero && wrapped.get(i) != Some(&true) {
                 match &here {
-                    Some((logical, _)) if !constructor && self.converts(s.ctx.lvl, dom) => out.wraps.push((i, logical.clone(), dom.clone())),
+                    Some((logical, _)) if (!constructor || of_value) && self.converts(s.ctx.lvl, dom) => out.wraps.push((i, logical.clone(), dom.clone())),
                     _ => doms.push(dom.clone()),
                 }
             }
             if let Some((_, cod)) = here {
                 plain = self.chk.apply(&cod, v.clone());
+            }
+            // (a record with a family in it that computes, which the head is
+            // told of as it is of one it is given itself)
+            if !constructor && n.is_none() {
+                if let Some(told) = self.told_record(s, dom, a) {
+                    marked = marked.or_else(|| Some(self.text(s, a)));
+                    v = told;
+                }
             }
             let given = if n.is_some() { self.rep_of_kind(s, v.clone(), dom.clone()).0 } else { Rep::Desc };
             // (one that can be told when the program runs is: see `Stuck`)
@@ -1013,7 +1090,10 @@ impl Typer {
                 // (what a constructor holds of a type is as it is, and so
                 // is never made `any`; of a family, as it is told)
                 let same = self.steady(s, &v);
-                if !constructor || same {
+                let own = i < held.len() && held[i].is_some();
+                if !constructor || same || own {
+                    of_value |= own;
+                    of_type |= constructor && !own;
                     steady &= same;
                     marked = marked.or(Some(self.value_text(s, &v)));
                     v = Rc::new(Value::Opaque(ANY, "any".into(), Vec::new()));
@@ -1034,11 +1114,14 @@ impl Typer {
             let rest = self.chk.split_comp(t.clone()).0;
             out.waits = matches!(*self.known(s, &rest), Value::Pi { .. }) && self.told_any(s.ctx.lvl, &t);
         }
-        if marked.is_some() && !constructor {
+        if marked.is_some() && (!constructor || of_value) {
             // (what an operation takes and gives is `any` at its handler too,
             // whatever its effect is told)
             let seen = &mut Vec::new();
-            if doms.iter().any(|d| self.spoils(s.ctx.lvl, d, steady, seen)) || self.rest_spoils(s.ctx.lvl, &t, operation, steady, seen) {
+            // (of two families, one it is told of and one its type is, what is
+            // of which is not known)
+            let both = of_value && of_type;
+            if both || doms.iter().any(|d| self.spoils(s.ctx.lvl, d, steady, seen)) || self.rest_spoils(s.ctx.lvl, &t, operation, steady, seen) {
                 out.spoiled = marked;
             }
         }
@@ -1328,8 +1411,7 @@ impl Typer {
                 Core::Runtime(Note::Erased, inner) if bare(a) => Rc::new(Core::Runtime(Note::Erased, self.annotated(s, inner, dom))),
                 _ => a.clone(),
             });
-            let v = self.chk.eval(&s.ctx.env, a);
-            t = self.chk.apply(cod, v);
+            t = self.given(s, cod, a);
         }
         out.extend(args[out.len()..].iter().cloned());
         out
@@ -1367,12 +1449,13 @@ impl Typer {
     }
 
     /// A constructor's shape, from its type: its erased arguments, each with
-    /// whether it is a type parameter, and its fields' representations,
+    /// whether it is a type parameter of its data type's, and its fields' representations,
     /// where `Rep::Var(i)` is the type parameter that is its `i`th erased
     /// argument.
     pub fn ctor_shape(&mut self, ctor: usize) -> Option<(Vec<bool>, Vec<Rep>)> {
         let ty = self.chk.constants.get(&ctor)?.clone();
         let params = self.ctor_params(ctor);
+        let held = self.held_types(ctor);
         let mut s = self.scope();
         let base = s.ctx.lvl;
         let mut ty = ty;
@@ -1381,7 +1464,8 @@ impl Typer {
         while let Value::Pi { name, dom, cod, .. } = &*self.chk.force(ty.clone()) {
             let lvl = s.ctx.lvl;
             if i < params {
-                kinds.push(self.former(dom).is_some());
+                // (one the value itself tells is no parameter of its type)
+                kinds.push(self.former(dom).is_some() && held[i].is_none());
             } else if self.former(dom).is_some() {
                 // a type, or a family, held as its descriptor
                 fields.push(Rep::Desc);
@@ -1390,7 +1474,7 @@ impl Typer {
                     Rep::Var(l) if l >= base => Rep::Var(l - base),
                     // what a family of the type's own is at some types: as
                     // long as it is told by the type's parameters alone
-                    r @ Rep::Of(_) if self.told_by(r).iter().all(|l| (base..base + params).contains(l)) => r,
+                    r @ Rep::Of(_) if self.told_by(r).iter().all(|l| (base..base + params).contains(l) && held[*l - base].is_none()) => r,
                     Rep::Var(_) | Rep::Field(..) | Rep::Of(_) | Rep::Computed | Rep::Stuck(_) => Rep::Any,
                     other => other,
                 };
@@ -1985,8 +2069,7 @@ impl Typer {
                 if !resumes {
                     let f_ty = self.ty(s, f)?;
                     let Value::Pi { cod, .. } = &*self.known(s, &f_ty) else { return None };
-                    let a_v = self.chk.eval(&s.ctx.env, a);
-                    let (_, e) = self.chk.split_comp(self.chk.apply(cod, a_v));
+                    let (_, e) = self.chk.split_comp(self.given(s, cod, a));
                     union(&mut row, self.chk.row_parts(&e));
                 }
             }
@@ -2110,8 +2193,7 @@ impl Typer {
             Core::App(f, a) => {
                 let f_ty = self.ty(s, f)?;
                 let Value::Pi { cod, .. } = &*self.known(s, &f_ty) else { return None };
-                let a_v = self.chk.eval(&s.ctx.env, a);
-                self.chk.split_comp(self.chk.apply(cod, a_v)).0
+                self.chk.split_comp(self.given(s, cod, a)).0
             }
             Core::BoxIntro(e) => {
                 let a = self.ty(s, e)?;
@@ -2184,6 +2266,24 @@ fn union(row: &mut Row, more: Row) {
     }
     for (k, v) in more.tails {
         row.insert(k, v, true);
+    }
+}
+
+/// Whether a term is there, or is read off a record that is (`d.un`).
+pub fn is_read(c: &Rc<Core>) -> bool {
+    match &**c {
+        Core::Runtime(_, c) if !is_there(c) => is_read(c),
+        Core::Case(record, alts) => match alts.as_slice() {
+            [alt] => {
+                let mut body = &alt.body;
+                while let Core::Runtime(_, c) = &**body {
+                    body = c;
+                }
+                matches!(&**body, Core::Var(i, _) if *i < alt.vars.len()) && is_read(record)
+            }
+            _ => false,
+        },
+        _ => is_there(c),
     }
 }
 

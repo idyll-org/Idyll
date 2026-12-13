@@ -116,10 +116,6 @@ enum Param {
     /// descriptor for each of those fields, of the constructor's fields at
     /// these places (see `Typer::type_fields`)
     Dict(Rep, usize, Vec<usize>),
-    /// a constructor's field that is a family that takes types, which
-    /// nothing is held for: a descriptor that nothing asks for (whatever
-    /// would is refused, the field being no [`Slot::Family`])
-    Unheld,
     /// nothing: erased
     Skip,
 }
@@ -344,10 +340,13 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
         let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned);
         if !std::mem::take(&mut learned.again) {
             // (every value where what takes it says one like it goes: a
-            // program where one is not would answer wrongly or crash)
-            if let (true, Ok(program)) = (cfg!(debug_assertions), &out) {
-                let wrong = crate::check::check(program);
-                assert!(wrong.is_empty(), "the Cut made of {package} is wrong: {}", wrong.join("; "));
+            // program where one is not would answer wrongly or crash, so it is
+            // never given to a runtime, whoever made the mistake)
+            let Ok(program) = &out else { return out };
+            let wrong = crate::check::check(program);
+            debug_assert!(wrong.is_empty(), "the Cut made of {package} is wrong: {}", wrong.join("; "));
+            if !wrong.is_empty() {
+                return Err(vec![format!("{}: this is the compiler's mistake, and not the program's", wrong.join("; "))]);
             }
             return out;
         }
@@ -1798,7 +1797,13 @@ impl Lower<'_> {
                 let mut parts: Vec<Rc<Core>> = std::iter::once(head).chain(args).collect();
                 for i in 0..parts.len() {
                     if let Some((first, here)) = self.step_of(env, &parts[i]) {
-                        parts.iter_mut().for_each(|p| *p = self.moved(env, p, 1, 0));
+                        // (and not the one it is from, which is this again for
+                        // each call round it)
+                        for (j, p) in parts.iter_mut().enumerate() {
+                            if j != i {
+                                *p = self.moved(env, p, 1, 0);
+                            }
+                        }
                         parts[i] = here;
                         let rest = parts.into_iter().reduce(|f, a| Rc::new(Core::App(f, a))).expect("a head");
                         return Some((first, rest));
@@ -2053,6 +2058,14 @@ impl Lower<'_> {
         // it is passed)
         let args = self.typer.annotate_args(&env.scope, &head, &args);
         let walk = self.walk(env, &head, &args);
+        // what comes back is a function where this is, and is applied here
+        if let Some(i) = walk.as_ref().and_then(|w| w.applied) {
+            let apply = |f: Rc<Core>, a: Rc<Core>| Rc::new(Core::App(f, a));
+            let first = args[..i].iter().cloned().fold(head.clone(), apply);
+            let rest = args[i..].iter().map(|a| self.moved(env, a, 1, 0)).collect::<Vec<_>>();
+            let rest = rest.into_iter().fold(Rc::new(Core::Var(0, "given".into())), apply);
+            return self.term(env, &Rc::new(Core::Let("given".into(), first, rest)), k);
+        }
         // what is given, or comes back, is of a type to be worked out, and so
         // in a `def` that is given how it is held
         // (a variable held as `any`, given as that, is only passed on)
@@ -2070,7 +2083,12 @@ impl Lower<'_> {
         if let Some(items) = self.array_literal(&head, &args) {
             reps.extend(items.iter().map(|item| self.typer.rep_of(&env.scope, item)));
         }
-        let waits = self.takes(env, &head).and_then(|n| n.checked_sub(args.len())).filter(|n| *n > 0);
+        // (of a variable or a method it is not known how many it takes, but
+        // that what it gives for these is a function)
+        let waits = match self.takes(env, &head).and_then(|n| n.checked_sub(args.len())).filter(|n| *n > 0) {
+            None => walk.as_ref().filter(|w| w.waits && self.reads(&head)).map(|_| 1),
+            more => more,
+        };
         if let Some(n) = waits {
             let (rest, result) = self.typer.function_params(&env.scope, c, n);
             reps.extend(rest.into_iter().filter(|(_, former, ..)| former.is_none()).map(|(r, ..)| r));
@@ -2179,6 +2197,17 @@ impl Lower<'_> {
             }
             _ => None,
         }
+    }
+
+    /// Whether a function is there, or is read off a record and nothing is
+    /// done for it: a variable, `d.un`.
+    fn reads(&self, head: &Rc<Core>) -> bool {
+        let Core::Opaque(u, _) = &**head else { return typer::is_read(head) };
+        let Some(mut c) = self.recs.get(u).map(|r| r.core.clone()) else { return false };
+        while let Some((_, _, _, body)) = lambda(&c) {
+            c = body;
+        }
+        matches!(&*c, Core::Case(..) | Core::Runtime(..)) && typer::is_read(&c)
     }
 
     /// Whether `head` takes its argument at `i` as `any` whatever it is of.
@@ -2861,9 +2890,6 @@ impl Lower<'_> {
         for (i, (p, a)) in params.iter().zip(args).enumerate() {
             match p {
                 Param::Skip => {}
-                Param::Unheld => {
-                    descs.insert(i, vec![Producer::Desc(Rep::Any)]);
-                }
                 Param::Desc | Param::Family => {
                     let ty = match &**a {
                         Core::Runtime(Note::Erased, t) => t.clone(),
@@ -3003,7 +3029,6 @@ impl Lower<'_> {
         for ((param, step), (_, _, erased, _)) in params.iter().zip(&steps).zip(remaining) {
             match (param, step.as_slice()) {
                 (Param::Skip, _) => {}
-                (Param::Unheld, _) => all.push(Producer::Desc(Rep::Any)),
                 (Param::Value(_), _) if *erased => all.push(Producer::Unit),
                 (Param::Held, _) if *erased => all.push(self.to_any(env, Producer::Unit, &Rep::Unit, &mut bound)),
                 // (a value of what a family makes goes after its descriptor)
@@ -3259,26 +3284,27 @@ impl Lower<'_> {
         // what each field is declared, as what it holds is given
         let (kinds, fields) = self.typer.ctor_shape(u).unwrap_or_default();
         let erased = self.typer.erased_fields(u);
-        let wide = self.typer.wide_fields(u);
+        // what is a type is held as its descriptor, an argument its type does
+        // not tell too, and what is erased is not there
+        let held = self.typer.held_types(u);
+        let ty = |i: usize| held.get(i).copied().flatten().map(|n| if n > 0 { Param::Family } else { Param::Desc });
         let params: Vec<Param> = (0..info.params)
-            .map(|_| Param::Skip)
-            // a field that is a type holds its descriptor, and one that is
-            // erased is not there
+            .map(|i| ty(i).unwrap_or(Param::Skip))
             .chain(fields.iter().enumerate().map(|(i, r)| match field_rep(i, r, &kinds) {
                 _ if erased.get(i) == Some(&true) => Param::Skip,
-                Rep::Desc if wide.contains(&(info.params + i)) => Param::Unheld,
-                Rep::Desc => Param::Desc,
+                Rep::Desc => ty(info.params + i).unwrap_or(Param::Desc),
                 Rep::Any => Param::Held,
                 rep => Param::Value(rep),
             }))
             .collect();
-        // (and one that is a type that computes has none)
-        for (p, a) in params.iter().zip(args) {
+        // (and one that is a type that computes has none, but for a family
+        // that does so whatever is given it: what is of that is `any`)
+        for (i, (p, a)) in params.iter().zip(args).enumerate() {
             let a = match &**a {
                 Core::Runtime(Note::Erased, t) => t,
                 _ => a,
             };
-            if *p == Param::Desc && self.typer.computes(&env.scope, a, &there(env)) {
+            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &there(env)) {
                 let ty = self.typer.text(&env.scope, a);
                 self.not_lowered(&format!("{} holds the type {ty}, which computes, and how a value of it is represented is not told", info.name));
             }
@@ -3414,8 +3440,7 @@ impl Lower<'_> {
             let params = info.as_ref().map_or(0, |i| i.params);
             let mut inner = self.knowing(env, inner_scope);
             let mut fields = Vec::new();
-            let held = self.typer.type_fields(u);
-            let wide = self.typer.wide_fields(u);
+            let held = self.typer.held_types(u);
             let declared = self.unknown_fields(u);
             let reps = self.typer.alt_reps(&env.scope, scrutinee, alt);
             // the fields that are `any`, each with what it is taken out into
@@ -3433,27 +3458,32 @@ impl Lower<'_> {
                     _ => false,
                 }
             };
-            let opens = !held.is_empty() && !reads;
+            let opens = held.iter().skip(params).any(Option::is_some) && !reads;
             let erased = self.typer.erased_fields(u);
             for (i, x) in alt.vars.iter().enumerate() {
+                match held.get(i).copied().flatten() {
+                    // a type is held as its descriptor
+                    Some(0) => {
+                        let v = self.name(x);
+                        fields.push(Binder { name: v.clone(), rep: Rep::Desc });
+                        inner.slots.push(Slot::Var(v, Rep::Desc));
+                        continue;
+                    }
+                    Some(_) => {
+                        let (d, w) = (self.name(x), self.name("which"));
+                        fields.push(Binder { name: d.clone(), rep: Rep::Desc });
+                        fields.push(Binder { name: w.clone(), rep: Rep::I64 });
+                        inner.slots.push(Slot::Family(d, w));
+                        continue;
+                    }
+                    None => {}
+                }
                 if i < params || erased.get(i - params) == Some(&true) {
                     inner.made.push((inner.slots.len(), alt.name.clone()));
                     inner.slots.push(Slot::Erased);
                     continue;
                 }
                 let v = self.name(x);
-                // (one that is a family that takes types holds nothing)
-                if wide.contains(&i) {
-                    fields.push(Binder { name: v, rep: Rep::Desc });
-                    inner.slots.push(Slot::TypeVar(None, x.clone()));
-                    continue;
-                }
-                // a field that is a type holds its descriptor
-                if held.iter().any(|(f, _)| *f == i) {
-                    fields.push(Binder { name: v.clone(), rep: Rep::Desc });
-                    inner.slots.push(Slot::Var(v, Rep::Desc));
-                    continue;
-                }
                 let r = logical.get(i).copied().unwrap_or(typer::Rep::Computed);
                 let rep = self.settled(&inner, r);
                 let any = declared.get(i - params) == Some(&true) || reps.get(i) == Some(&typer::Rep::Any);
@@ -3563,7 +3593,7 @@ impl Lower<'_> {
             // one that does so whichever way it goes, `case xs of { Nil -> k
             // d; x :: r -> k x }`, resumes here with what each way gives)
             let body = match &ty {
-                Some(t) if !told.is_empty() => self.resuming(&inner, t, &body),
+                Some(t) if result || !told.is_empty() => self.resuming(&inner, t, &body),
                 _ => body,
             };
             let mut s = self.term(&inner, &body, Consumer::Var(kc.clone()));
@@ -3624,8 +3654,18 @@ impl Lower<'_> {
             for (u, c) in ctors {
                 let (kinds, fields) = self.typer.ctor_shape(u).unwrap_or_default();
                 let erased = self.typer.erased_fields(u);
+                let held = self.typer.held_types(u);
+                let types = |n: Option<usize>| match n {
+                    None => Vec::new(),
+                    Some(0) => vec![Rep::Desc],
+                    Some(_) => vec![Rep::Desc, Rep::I64],
+                };
                 let fields = fields.iter().enumerate().filter(|(i, _)| erased.get(*i) != Some(&true));
-                let fields = fields.map(|(i, r)| field_rep(i, r, &kinds)).collect::<Vec<Rep>>();
+                let fields = fields.flat_map(|(i, r)| match field_rep(i, r, &kinds) {
+                    Rep::Desc => types(held.get(c.params + i).copied().flatten()),
+                    rep => vec![rep],
+                });
+                let fields: Vec<Rep> = held.iter().take(c.params).flat_map(|n| types(*n)).chain(fields).collect();
                 for r in &fields {
                     if let Rep::Var(a) = r {
                         if !rep_vars.contains(a) {
