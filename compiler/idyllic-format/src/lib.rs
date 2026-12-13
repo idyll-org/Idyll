@@ -104,6 +104,25 @@ mod tests {
         assert_eq!(once("id : a -> a\nid x = x\n"), "id : a -> a\nid x = x\n");
     }
 
+    /// A `let` in braces whose `in` goes on a line of its own, in the type of a
+    /// constructor, an operation or a data type too, can be read again.
+    #[test]
+    fn a_long_let_in_braces_breaks_before_its_in() {
+        let ty = "P (let { f : Nat -> Void; f n = (let { h : Nat -> Void; h Z = f n; h (S m) = h m } in h n) } in f Z)";
+        let local = "let { f : Nat -> Type; f Z = Nat; f (S m) = f m; g : Nat -> Type; g Z = Nat; g (S m) = g m } in f Z -> P";
+        for src in [
+            format!("data P : Void -> Type where\n  MkP : {ty}\n  Q : P\n"),
+            format!("data P where\n  MkP : {local}\n  Q : P\n"),
+            format!("effect E where\n  op : {local}\n  other : Int -> Int\n"),
+            format!("data P : {local}\n\ndata Q = Q\n"),
+            format!("x = {local}\ny = 1\n"),
+        ] {
+            let out = once(&src);
+            assert_ne!(out, src);
+            assert!(!out.contains("(error)"), "{out}");
+        }
+    }
+
     #[test]
     fn a_continuation_line_keeps_its_place() {
         assert_eq!(once("x = foo 1\n  2\n"), "x =\n  foo 1\n    2\n");

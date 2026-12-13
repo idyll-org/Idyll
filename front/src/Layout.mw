@@ -520,9 +520,11 @@ fun closeExplicit (st : State) (t : At) (ms : [Mark]) (i : Int) : (Int, State) =
   -- inside a `#[`, `[` or `(`: the parser reports the `}`
   | ctx :: _ if explicit ctx and not (isBrace ctx.kind) -> (i + 1, emitTok st t)
   | ctx :: rest if explicit ctx and not (byKeyword ctx.closer) -> (i + 1, { (emitTok st t) | stack = rest })
+  -- (what closes it may start the next line: that is no new item)
   | ctx :: rest if explicit ctx ->
-      (match nextTok ms (i + 1) with
-       | Just kw if closes kw.raw ctx.closer -> (i + 2, { (emitTok (emitTok st t) kw) | stack = rest })
+      let at = match V.get ms (i + 1) with | Just (Mark.Indent _ _) -> i + 2 | _ -> i + 1 in
+      (match nextTok ms at with
+       | Just kw if closes kw.raw ctx.closer -> (at + 1, { (emitTok (emitTok st t) kw) | stack = rest })
        | _ -> (i + 1, problem st t.from "unexpected closing brace"))
   | _ -> (i + 1, problem st t.from "unexpected closing brace")
 
