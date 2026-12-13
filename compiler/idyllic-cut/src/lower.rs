@@ -120,6 +120,14 @@ enum Param {
     Skip,
 }
 
+impl Param {
+    /// What a native takes, `rep` as it is declared: `any` there is an element
+    /// of what it is of, held as that is, and in no box.
+    fn element(rep: Rep) -> Param {
+        Param::Value(if rep == Rep::Any { Rep::Var("element".into()) } else { rep })
+    }
+}
+
 /// What a variable of Core's context is, in Cut.
 #[derive(Clone, Debug)]
 enum Slot {
@@ -3240,7 +3248,7 @@ impl Lower<'_> {
         // arguments are)
         let params: Vec<Param> = (0..info.params)
             .map(|_| Param::Skip)
-            .chain(reps.iter().cloned().map(Param::Value))
+            .chain(reps.iter().cloned().map(Param::element))
             .chain((0..n.proofs()).map(|_| Param::Skip))
             .collect();
         let op = match n {

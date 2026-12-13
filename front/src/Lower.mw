@@ -3484,7 +3484,7 @@ fun nativeApp (l : L s) (env : LEnv s) (whole : Tm) (ni : (String, Int)) (args :
             | Just rs ->
                 -- (its proofs, after what it takes, are erased as its type
                 -- arguments are)
-                let params = V.concat [V.replicate nparams Param.PSkip, V.map (\r -> Param.PValue r) rs, V.replicate proofs Param.PSkip] in
+                let params = V.concat [V.replicate nparams Param.PSkip, V.map (\r -> elementOf r) rs, V.replicate proofs Param.PSkip] in
                 let op =
                   match number with
                   | Just (o, t) -> N.prim o t
@@ -4762,6 +4762,10 @@ fun makeEscape (l : L s) (escape : Sym) =
 -- is the runtime's mutable one, written in place (the `st` primitives); a
 -- read and a write give it back, and freezing and thawing copy it.
 
+-- What a native takes, `r` as it is declared: `any` there is an element of what
+-- it is of, held as that is, and in no box.
+fun elementOf (r : Rep) : Param = Param.PValue (if r == Rep.Any then Rep.Var "element" else r)
+
 fun nativeHelper (l : L s) (n : String) : Maybe (Sym, [Param]) ! { St s | e } =
   let values =
     if V.elem n ["arrayToList", "arrayFromList", "marrayLen", "marrayFreeze", "marrayThaw"] then Just [Rep.Ptr]
@@ -4776,7 +4780,7 @@ fun nativeHelper (l : L s) (n : String) : Maybe (Sym, [Param]) ! { St s | e } =
   match values with
   | None -> None
   | Just vs ->
-      let params = V.append (if generic then [Param.PDesc] else []) (V.map (\r -> Param.PValue r) vs) in
+      let params = V.append (if generic then [Param.PDesc] else []) (V.map (\r -> elementOf r) vs) in
       let sym = A.idyll l.package ("#" ++ n) in
       let made =
         if V.elem n (getRef l.nativesMade) then Just ()

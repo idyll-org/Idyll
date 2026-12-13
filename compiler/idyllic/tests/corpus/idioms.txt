@@ -2802,3 +2802,19 @@ fa r x = 3
 all : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Result String Int, Int, (Int, String), List a, Int, Int, Int)
 all r x = (toResult (th r x), (case toResult (tl r x) of { Ok n -> n; Err ys -> len ys }), runState "s" (st r x), ye r x, un (sg r x), os (so r x), fa r x)
 (all RI 4, all RF 2.5, all RS "abc", all (RL RI) (1 :: Nil))
+%%%
+-- natives-at-every-kind
+use Std.Collections.MArray (MArray, new, write, freeze)
+filled : (n : Int) -> MArray Int
+filled n = write (new n 1) 0 7
+gt : Int -> Array Int -> Int
+gt i xs = arrayGetOr 9 xs i
+pu : {a : Type} -> Array a -> (a -> Array a)
+pu xs = arrayPush xs
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+ga : {a : Type} -> a -> (Array a -> Int -> a)
+ga d = arrayGetOr d
+st : {a : Type} -> Array a -> (Int -> a -> Array a)
+st xs = arraySet xs
+(arrayGet (freeze (filled 3)) 0 + arrayLen (freeze (filled 3)), ap (pu #[1; 2]) 3, ga 5 #[1; 2] 7, ap (ap (st #[1; 2]) 1) 8, ap (pu #["a";]) "b", freeze (write (new 2 2.5) 1 0.5), freeze (write (new 2 "x") 1 "y"))
