@@ -48,7 +48,7 @@ use Idyll.CutAst as A
 use Idyll.Num as N
 use Cut as C
 use Std.Sort (sortOn)
-use Cut (CutBuilder, CutProd, CutCons, CutStmt, CutDecl, CutConsKind, CutConsView, kindCutCons, viewCutCons)
+use Cut (CutBuilder, CutProd, CutCons, CutStmt, CutDecl, CutConsKind, CutConsView, CutProdKind, kindCutCons, kindCutProd, viewCutCons)
 use Idyll.Check (checkedIn, checkedAt, checkedWith)
 use Idyll.Compiled (compiledOf)
 use Idyll.Link (linked, toLink)
@@ -278,6 +278,9 @@ record L s = {
   -- gives `any` (`boxed`), so the box's type is declared; and the
   -- resumptions of clauses whose operation gives `any`
   boxesUsed : StRef s Bool,
+  -- the `def`s that give a pointer or a string as `any`, made so far
+  -- (`keeper`)
+  keepers : StRef s [(Sym, CutDecl)],
   boxedResumes : StRef s [String],
   -- how many closures generic in a type have been made `def`s of their own
   -- (`genericClosure`), in each `def`
@@ -1087,6 +1090,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           showInt = newRef None,
           noted = homeNoted,
           boxesUsed = newRef False,
+          keepers = newRef [],
           boxedResumes = newRef [],
           generics = newRef Hm.empty,
           frames = newRef [],
@@ -1588,7 +1592,8 @@ fun finished (l : L s) (sym : Sym) (env : LEnv s) (body0 : Tm) (params : [Binder
 -- type and whose descriptor is (`asDesc`).
 fun finishedFor (l : L s) (sym : Sym) (env : LEnv s) (body0 : Tm) (params : [Binder]) (repVars : [(String, String)]) (asAny : Bool) (asDesc : Bool) : (CutRow, (Sym, CutDecl)) ! { St s | e } =
   let row = if asDesc then pureRow () else rowOf l env body0 in
-  finishedWith l sym env params repVars row asAny asDesc (\k -> term l env body0 k)
+  let isOne = asAny or (not asDesc and isAny l env body0) in
+  finishedWith l sym env params repVars row isOne asDesc (\k -> term l env body0 k)
 
 -- The same, of what `making` makes, given the continuation it is for.
 fun finishedWith (l : L s) (sym : Sym) (env : LEnv s) (params : [Binder]) (repVars : [(String, String)]) (row : CutRow) (asAny : Bool) (asDesc : Bool) making : (CutRow, (Sym, CutDecl)) ! { St s | e } =
@@ -1778,11 +1783,13 @@ fun termAs (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St s | 
        | ElaboratedNoteKind.Goal -> goalReached l (elaboratedNoteGoalName a n)
        | ElaboratedNoteKind.Forced ->
            (match (a, inner) with
-            | ElaboratedTermCase _ alts ->
+            | ElaboratedTermCase sc alts ->
                 (match V.head alts with
-                 -- the one alternative its type allows, nothing looked at
+                 -- the one alternative its type allows, nothing looked at: but
+                 -- what it says the variables of that type are
                  | Just alt ->
-                     let inner2 = V.foldl (\e x -> pushSlot (withScope e (Ty.bindUnknown (scopeOf e) x)) Slot.SErased) env (elaboratedAltVars a alt) in
+                     let inner1 = knowing l env (Ty.altScope l.tc (scopeOf env) (dataOf l sc) (altOf a alt)) in
+                     let inner2 = V.foldl (\e _ -> pushSlot e Slot.SErased) inner1 (elaboratedAltVars a alt) in
                      term l inner2 (elaboratedAltBody a alt) k
                  | None -> sError l "a case with no alternatives was reached")
             | _ -> term l env inner k)
@@ -1825,7 +1832,17 @@ fun atom (l : L s) (env : LEnv s) (c : Tm) rest : CutStmt ! { St s | e } =
       let v = name l "v" in
       let r = repOf l env c in
       let body = rest (pVar l v) in
-      term l env c (kMuT l (Binder.Binder v r) body)
+      boundTo l env c (Binder.Binder v r) False body
+
+-- Whether `c`'s value is held as `any`: of a type that computes to one whose
+-- values are pointers or strings, whichever it is. What an alternative gives of
+-- one is known to be either.
+fun isAny (l : L s) (env : LEnv s) (c : Tm) : Bool ! { St s | e } = Ty.repOf l.tc env.scope (dataOf l c) == TRep.Any
+
+-- `k`, a continuation given `c`'s value, takes it as `any` if that is how one
+-- of its type is held.
+fun answered (l : L s) (env : LEnv s) (c : Tm) (k : String) : () ! { St s | e } =
+  if isAny l env c then setRef l.asAny (V.pushBack (getRef l.asAny) k) else ()
 
 -- Whether `k` takes what it is given as `any`.
 fun takesAny (l : L s) (k : CutCons) : Bool ! { St s | e } =
@@ -1842,17 +1859,71 @@ fun takesDesc (l : L s) (k : CutCons) : Bool ! { St s | e } =
 -- What gives `k` the value of `c` as `any`, given it as it is.
 fun givenAny (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutCons ! { St s | e } =
   let r = repOf l env c in
-  if sameAsAny r then k
+  if r == Rep.Any or makesIt l c then k
   else
     let v = name l "v" in
     let (p, bound) = toAny l env (pVar l v) r in
     kMuT l (Binder.Binder v r) (binding l bound (sCut l p k))
 
+-- Whether `c` is made where it is, a function, a string or a constructor's
+-- value: a pointer or a string, whatever becomes of what is round it (`kept`).
+fun makesIt (l : L s) (c : Tm) : Bool ! { St s | e } =
+  match (l.a, c) with
+  | ElaboratedTermRuntime n inner ->
+      (match kindElaboratedNote l.a n with
+       | ElaboratedNoteKind.Binds -> makesIt l inner
+       | ElaboratedNoteKind.Has -> makesIt l inner
+       | _ -> False)
+  | ElaboratedTermLam _ _ -> True
+  | ElaboratedTermBoxIntro _ -> True
+  | ElaboratedTermLit (Literal.Str _) -> True
+  | _ -> (match constantOf l (fst (spine l c [])) with | Just u -> M.isSome (ctorInfo l u) | None -> False)
+
+-- `p`, a pointer or a string as `r` says, as `any`: as it is, but by a call
+-- that no optimiser sees through (`#any`).
+--
+-- Meadow makes a copy of a function generic in `a` for each way an `a` is
+-- held, and puts a variable for another bound to it. In the alternative where
+-- a `Rep a` is `RS`, an `x : a` is bound again as a string; in the copy for an
+-- `Int` that alternative is never reached, but it is there, and has the number
+-- wherever the string was. Nothing minds that but `any`, where Meadow refuses a
+-- word it can see (`docs/CUT.md`, open question 2). Where the variable came
+-- from is no help: it may have been given to a small function, whose body is
+-- put where it was called.
+fun kept (l : L s) (p : CutProd) (r : Rep) : (CutProd, [(String, Rep, CutProd)]) ! { St s | e } =
+  match kindCutProd l.out p with
+  | CutProdKind.Var if r != Rep.Any ->
+      let k = name l "k" in
+      let v = name l "v" in
+      let sym = keeper l r in
+      (pVar l v, [(v, Rep.Any, pMu l k (sInvoke l sym [p] [kVar l k]))])
+  | _ -> (p, [])
+
+-- The `def` that gives what it is given, a pointer or a string as `r` says, as
+-- `any`. It calls itself where nothing gets to, as what does is put in place of
+-- no call of it.
+fun keeper (l : L s) (r : Rep) : Sym ! { St s | e } =
+  let sym = A.child (A.idyll "Prelude" "#any") (if r == Rep.Str then "str" else "ptr") in
+  if V.any (\d -> fst d == sym) (getRef l.keepers) then sym
+  else
+    let x = name l "x" in
+    let k = name l "k" in
+    let b = name l "b" in
+    let no = name l "u" in
+    let yes = name l "u" in
+    let given = sCut l (pVar l x) (kVar l k) in
+    let again = sInvoke l sym [pVar l x] [kVar l k] in
+    let test = sPrim l "if" [pVar l b] [kMuT l (Binder.Binder no Rep.Unit) given, kMuT l (Binder.Binder yes Rep.Unit) again] in
+    let body = sPrim l "eq" [pInt l 0, pInt l 1] [kMuT l (Binder.Binder b Rep.Bool) test] in
+    let d = defDecl l sym [] [] [Binder.Binder x r] [k] (pureRow ()) body in
+    let w = setRef l.keepers (V.pushBack (getRef l.keepers) d) in
+    sym
+
 -- `c`'s value in the variable `x` for `rest`, as `any` where that is how `x`
 -- holds it as nothing told more (`asAny`).
 fun boundTo (l : L s) (env : LEnv s) (c : Tm) (x : Binder) (asAny : Bool) (rest : CutStmt) : CutStmt ! { St s | e } =
   match x with
-  | Binder.Binder v _ -> if asAny then termAsAny l env c v rest else term l env c (kMuT l x rest)
+  | Binder.Binder v r -> if asAny or r == Rep.Any then termAsAny l env c v rest else term l env c (kMuT l x rest)
 
 -- `c`'s value, as `any`, in the variable `v` for `rest`.
 fun termAsAny (l : L s) (env : LEnv s) (c : Tm) (v : String) (rest : CutStmt) : CutStmt ! { St s | e } =
@@ -2014,6 +2085,7 @@ fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
       let (inner, b) = bindMethodParam l env x grade ty False in
       let row = rowOf l inner body in
       let k = name l "k" in
+      let w = answered l inner body k in
       let s = term l inner body (kVar l k) in
       pCocase l [method l "apply" [b] [k] row s]
 
@@ -2751,7 +2823,7 @@ fun returned (l : L s) (env : LEnv s) (from : Value) (to : Value) (k : CutCons) 
   match (here == TRep.Any, other == TRep.Any) with
   | (False, True) ->
       let r = repTold l env here from in
-      if sameAsAny r then k
+      if r == Rep.Any then k
       else
         let v = name l "v" in
         let (p, bound) = toAny l env (pVar l v) r in
@@ -2903,8 +2975,8 @@ fun applied (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (wants :
 fun toAny (l : L s) (env : LEnv s) (p : CutProd) (r : Rep) : (CutProd, [(String, Rep, CutProd)]) ! { St s | e } =
   match r with
   | Rep.Any -> (p, [])
-  | Rep.Ptr -> (p, [])
-  | Rep.Str -> (p, [])
+  | Rep.Ptr -> kept l p r
+  | Rep.Str -> kept l p r
   | Rep.Var a ->
       (match descriptorNamed l env a with
        | None -> (p, [])
@@ -3165,6 +3237,8 @@ fun arguments (l : L s) (env : LEnv s) (params : [Param]) (args : [Arg]) (wants 
              | Param.PSkip -> acc
              | Param.PDesc -> typed 0
              | Param.PFamily -> typed 1
+             -- (one that is `any` is an element of an array or a cell that a
+             -- native takes, held as it is there, and in no box)
              | Param.PValue _ -> (V.pushBack vs (i, (x, wanted)), ds, fs, bs)
              | Param.PHeld ->
                  (match x with
@@ -3632,6 +3706,7 @@ fun caseOf (l : L s) (env : LEnv s) (whole : Tm) (scrutinee : Tm) (alts : [Elabo
   else if kind == CutConsKind.KVar or kind == CutConsKind.Halt then caseNamed l env whole scrutinee alts k
   else
     let j = name l "j" in
+    let w = answered l env whole j in
     let inner = caseNamed l env whole scrutinee alts (kVar l j) in
     sCut l (pMu l j inner) k
 
@@ -3870,6 +3945,7 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
                | Just t if result or not (V.isEmpty told) -> resuming l inner3 t cbody
                | _ -> (l, cbody)
              in
+             let w = answered l3 inner3 cbody2 kc in
              let s0 = term l3 inner3 cbody2 (kVar l kc) in
              let s = V.foldr (\bh acc -> takenOut l inner3 (fst bh) (snd bh) acc) s0 unboxed in
              [clause l (symbolOr l op opName) params r kc s]))
@@ -3881,6 +3957,7 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
     | Just (x, grade, ty, rbody) ->
         let (inner, xb) = bindMethodParam l env x grade ty False in
         let kc = name l "k" in
+        let w = answered l inner rbody kc in
         let s = term l inner rbody (kVar l kc) in
         (xb, kc, s)
     | None ->
@@ -3889,6 +3966,7 @@ fun handled (l : L s) (env : LEnv s) (body : Tm) (ret : Tm) (clauses : [Elaborat
         (Binder.Binder x Rep.Any, kc, sCut l (pVar l x) (kVar l kc))
   in
   let b = name l "b" in
+  let w = answered l env body b in
   let bodyS = term l env body (kVar l b) in
   sHandle l cutClauses retX retK retS b bodyS k
 
@@ -4055,7 +4133,8 @@ fun declarations (l : L s) (entry : Maybe Sym) (answer : Bool) : String ! { St s
       (getRef l.performed)
   in
   let natives = V.foldl (\acc x -> V.concat [V.filter (\y -> not (symLess (fst x) (fst y))) acc, [x], V.filter (\y -> symLess (fst x) (fst y)) acc]) [] natives0 in
-  writeProgram l entry answer (V.map snd datas) rs natives effects (getRef l.vals) (getRef l.defs)
+  let keepers = let ks = getRef l.keepers in V.concat (V.map (\r -> V.filter (\d -> match fst d with | Sym.Sym _ _ path -> V.last path == Just r) ks) ["ptr", "str"]) in
+  writeProgram l entry answer (V.map snd datas) rs natives effects (getRef l.vals) (V.append (getRef l.defs) keepers)
 
 -- --- where recursive definitions are ----------------------------------------------------
 

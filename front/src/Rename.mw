@@ -462,8 +462,9 @@ fun resolvePath (r : Rn s) (segments : [String]) : Maybe Target ! { St s | e } =
               | Just (Target.Module m) if m != cur and exportOf r m first == Just u -> Just (Target.Module m)
               | _ -> Just (Target.Name u))
          | None ->
-             -- the root, or in a part without it, what is under it
-             if pkg >= 0 and first == V.getOr "" (getRef r.packageNames) pkg then
+             -- the root, or in a part without it, what is under it (a build
+             -- knows the package by its version too, `App@0.1.0`)
+             if pkg >= 0 and first == V.getOr "" (S.split "@" (V.getOr "" (getRef r.packageNames) pkg)) 0 then
                Just (match moduleAt r pkg [] with | Just m -> Target.Module m | None -> Target.Namespace pkg [])
              else
                (match (if pkg >= 0 then underRoot r pkg [first] else None) with

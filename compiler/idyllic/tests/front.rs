@@ -237,6 +237,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "a-known-instance-whose-family-computes", "an-instance-with-a-type-and-a-family-over-it",
             "a-method-given-part-of-its-arguments",
             "families-and-reps", "type-representations", "equal-to-what-computes",
+            "in-a-dependent-pair-by-a-rep", "given-to-any-at-every-kind",
         ],
     ),
     (
@@ -871,6 +872,37 @@ fn front_builds_and_runs_a_package_with_a_dependency() {
     std::fs::write(app.join("src/Main.idl"), "main : () -> () ! Eff\nmain () = putStrLn 5\n").unwrap();
     let (said, ok) = front_tool(&exe, &app, &["run"]);
     assert!(!ok && said.contains("Failed"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// A module named from the package's own name, `use App.Syntax (..)`, as the
+/// tutorial has it, and by its path alone, and a dependency's beside them.
+#[test]
+fn front_finds_a_module_by_the_packages_own_name() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("idyll-front-own-{}", std::process::id()));
+    for (path, text) in [
+        ("Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n"),
+        ("src/Syntax.idl", "@pub(pkg)\ndata Expr = Lit Int | Add Expr Expr\n"),
+        (
+            "src/Eval.idl",
+            "use App.Syntax (Expr)\n\n@pub(pkg)\neval : Expr -> Int\neval (Expr.Lit n) = n\neval (Expr.Add a b) = eval a + eval b\n",
+        ),
+        (
+            "src/Main.idl",
+            "use App.Syntax (Expr)\nuse Eval (eval)\n\nmain : () -> () ! Eff\n\
+             main () = putStrLn \"${eval (Expr.Add (Expr.Lit 40) (App.Syntax.Expr.Lit 2))} ${App.Eval.eval (Expr.Lit 3)}\"\n",
+        ),
+    ] {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().expect("a directory")).expect("a directory");
+        std::fs::write(path, text).expect("a file");
+    }
+    let (said, ok) = front_tool(&exe, &root, &["run"]);
+    assert!(ok && said.contains("42 3\n"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
