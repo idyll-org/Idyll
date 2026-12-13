@@ -718,7 +718,7 @@ from what `idyll.lock` pinned.
     function or a projection too (`Of (f t)`, `Of s.flag`). So is what one
     says a type is: an `n : a` is an `Int` where a `Rep a` beside it is `RI`,
     the way well-typed evaluators, dynamic values, typed printf and stack
-    machines are written (`corpus/idioms.txt`, 84 programs).
+    machines are written (`corpus/idioms.txt`, 85 programs).
   - a package keeps the types of the recursive functions inside its
     definitions, so a program linked of packages is the program it is as a
     file.

@@ -2470,3 +2470,29 @@ v2 = Vec.Cons 1.5 (Vec.Cons 2.5 Vec.Nil)
 v3 : Vec two Float
 v3 = castV (pz two) (app v2 Vec.Nil)
 (ls v3, case le (Nat.S Nat.Z) two of { Dec.Yes p -> ls (take p v2); Dec.No -> Nil }, case le (Nat.S two) two of { Dec.Yes p -> 1; Dec.No -> 0 })
+%%%
+-- each-alternative-tells
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RB : Rep Bool
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+  RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+use Rep.*
+mk : {a : Type} -> Rep a -> a
+mk RI = 1
+mk RF = 2.5
+mk RS = "s"
+mk RB = True
+mk (RL r) = Nil
+mk (RP r s) = (mk r, mk s)
+mk (RA r s) = \x -> mk s
+sn : {a b : Type} -> (a, b) -> b
+sn (x, y) = y
+g0 : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+g0 r x = go 2
+  where go : Int -> a
+        go i = if i <= 0 then (case r of { RB -> sn (3, False); RF -> 0.5; o -> mk r }) else go (i - 1)
+g0 RB True

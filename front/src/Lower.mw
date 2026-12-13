@@ -4191,6 +4191,7 @@ pass! {
         (match (src, note) with
          | ElaboratedNoteErased -> expr (typedUx ux)
          | ElaboratedNoteBinds _ (Just t) -> usedJoined (usedTerm src (typedUx ux) t) (expr ux)
+         | ElaboratedNoteHas t -> usedJoined (usedTerm src (typedUx ux) t) (expr ux)
          | _ -> expr ux)
 }
 
