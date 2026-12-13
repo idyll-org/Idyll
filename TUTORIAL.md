@@ -2482,7 +2482,9 @@ The check is Agda's: every loop of calls, however roundabout, must make
 some argument smaller, where smaller means taken out of it by matching.
 That covers ordinary structural recursion, mutual recursion, and
 Ackermann's function, which is smaller in one argument or else the same
-in it and smaller in the other. A function it can't see finishing has to
+in it and smaller in the other. A function given to another is followed
+there, so `size (Node x kids) = 1 + sum (map size kids)` is fine, as each
+of the `kids` is smaller. A function it can't see finishing has to
 say so, with the effect `Div`; it still runs, but it can't be used in a
 type at all (see [Effects](#effects)).
 

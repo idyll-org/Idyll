@@ -242,36 +242,7 @@ impl Checker {
         // (none of them unfolding, which would hide a call)
         let unfolding: Vec<(usize, super::termination::Unfold)> =
             lifted.iter().filter_map(|(u, _)| Some((*u, self.transparent.remove(u)?))).collect();
-        // (what one is given it may call: a function around it, say, which is
-        // given it as everything around it is)
-        let place: HashMap<usize, usize> = lifted.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
-        let named = |c: &Rc<Core>| -> Vec<usize> {
-            let found = std::cell::RefCell::new(Vec::new());
-            c.transform(0, &|c, _| {
-                if let Core::Opaque(u, _) = &**c {
-                    found.borrow_mut().extend(place.get(u).copied());
-                }
-                None
-            });
-            found.into_inner()
-        };
-        let calls = std::cell::RefCell::new(vec![Vec::new(); lifted.len()]);
-        let bodies = self.computing(ctx, &lifted);
-        for (i, body) in bodies.iter().enumerate() {
-            calls.borrow_mut()[i].extend(named(body));
-            body.transform(0, &|c, _| {
-                if let Core::App(_, given) = &**c {
-                    if let Core::Opaque(u, _) = &**super::elab::head_of(c) {
-                        if let Some(&to) = place.get(u) {
-                            let given = named(given);
-                            calls.borrow_mut()[to].extend(given);
-                        }
-                    }
-                }
-                None
-            });
-        }
-        let calls = calls.into_inner();
+        let calls = self.who_calls(ctx, &lifted);
         let mut opaque: HashSet<usize> = HashSet::new();
         let marked = |u: usize| {
             let mut at = Some(u);

@@ -13,7 +13,8 @@
 -- by its kind (`said`).
 
 use Strata.Tc (Tc, Report)
-use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf)
+use Idyll.Trace (alike)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf, withoutAround, zonk)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -79,7 +80,7 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
         | ((out, next), (at, kind)) ->
             match V.get reports next with
             | Just (a, Report.Report k ts ws) ->
-                if a == at and k == kind then (V.pushBack out (worded sols linear at (Report.Report k ts ws)), next + 1)
+                if a == at and k == kind then (V.pushBack out (worded sols linear at (Report.Report k (if k == "Mismatch" then asWritten tc ts else ts) ws)), next + 1)
                 else (V.pushBack out (plain at kind), next)
             | None -> (V.pushBack out (plain at kind), next))
       ([], 0)
@@ -90,6 +91,12 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
   -- determines as well
   let leftOut = \acc d -> message d == "unsolved hole" and V.any (\e -> message e == "the signature leaves something out" and whereAt e == whereAt d) acc in
   V.foldl (\acc d -> if V.elem d acc or leftOut acc d then acc else V.pushBack acc d) [] said
+
+-- Two types with a local recursion as it is written, without what is around it,
+-- unless that is all the two differ in.
+fun asWritten (tc : Checker s) (ts : [Core]) : [Core] ! { St s | e } =
+  let short = V.map (\c -> withoutAround tc (zonk tc c)) ts in
+  if V.len short == 2 and alike (V.getOr Core.Error short 0) (V.getOr Core.Error short 1) then ts else short
 
 -- An error by its kind alone; a goal, and a hole filled in, are warnings,
 -- since what is around them can still be worked on.

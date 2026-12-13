@@ -11,23 +11,23 @@
 -- mutual recursion, and lexicographic orders like Ackermann's.
 --
 -- A recursion on an `Int` has no constructor to take apart, so it is seen
--- to end by a measure, where a test bounds it: each `Int` parameter has
--- three, each a parameter of its own to the size-change test (`Slot`).
--- Counting down, `f (n - 1)` under a test that `n` is above a number,
--- makes `n` smaller; counting up, `f (i + 1)` under a test that `i` is
--- below a number, or below a parameter `n` passed on as it is, makes `n -
--- i` smaller. So long, that is, as it is not counted past the largest `Int`,
--- after which comes the smallest: where `i < n`, `i + 1` never is, but where
--- `i <= n` it may be, and `i + 2` either way, if nothing says how large `i`
+-- to end by a measure, where a test bounds it: each `Int` parameter has two,
+-- each a parameter of its own to the size-change test (`Slot`). Counting down,
+-- `f (n - 1)` under a test that `n` is above something, makes `n` smaller;
+-- counting up, `f (i + 1)` under a test that `i` is below something, whatever
+-- that is, is as much nearer the largest `Int` there is. So long, that is, as it
+-- is not counted past that, after which comes the smallest: where `i < n`, `i +
+-- 1` never is, but where `i <= n` it may be, and `i + 2` either way, if nothing
+-- says how large `i`
 -- is. And so down. Up and down are measures apart: a loop that counts down
 -- and then up again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to
 -- end, as it does not for a negative `n`.
 --
--- What calls what is found by `Calls`, in what each definition computes
--- (`Trace`): its normal form, so that a call made through a local definition is
--- seen with what it is given, and what normalising it throws away, as a program
--- computes that too. An instance is a recursive definition as any is, each of
--- its methods apart; what `@derive` writes is vouched for, as what a program
+-- What calls what is found by `Calls`, which goes through what each definition
+-- does as it would run (`Trace`): so a call made through a local definition is
+-- seen with what it is given, and one whose result is thrown away is seen too, as
+-- a program computes that. An instance is a recursive definition as any is, each
+-- of its methods apart; what `@derive` writes is vouched for, as what a program
 -- marks `@terminating` is (a derived method gives a `Bool` or a `String`, and is
 -- never unfolded, so nothing is proved by one).
 --
@@ -86,26 +86,19 @@ data Call = Call Int Int [Maybe (Int, Int)]
 -- A number for a pair of definitions, there being far fewer than these.
 @pub(pkg) fun between (f : Int) (g : Int) : Int = f * 1000003 + g
 
--- What the size-change test compares, of a definition of `n` parameters:
--- the parameters themselves, and each one counted down, each
--- counted up to a number, and each counted up to another, `Gap q p` being
--- `q - p` (`Checker::check_termination`'s `Slot`).
-@pub(pkg) data Slot = Param Int | Down Int | Up Int | Gap Int Int
+-- What the size-change test compares, of what has `n` parameters: the parameters
+-- themselves, and each one counted down, and each counted up.
+@pub(pkg) data Slot = Param Int | Down Int | Up Int
 
--- The most parameters a definition may have for its gaps to be measured.
-@pub(pkg) fun mostGaps () : Int = 12
+-- How many slots there are for `n` parameters.
+@pub(pkg) fun slots (n : Int) : Int = 3 * n
 
--- How many slots a definition of `n` parameters has: them, them counted down
--- and up, and their gaps.
-@pub(pkg) fun slots (n : Int) : Int = if n <= mostGaps () then 3 * n + n * n else 3 * n
-
--- Which slot of a definition of `n` parameters one is, if it has it.
-@pub(pkg) fun placeIn (n : Int) (s : Slot) : Maybe Int =
+-- Which slot one is, of `n` parameters.
+@pub(pkg) fun placeIn (n : Int) (s : Slot) : Int =
   match s with
-  | Slot.Param p -> Just p
-  | Slot.Down p -> Just (n + p)
-  | Slot.Up p -> Just (2 * n + p)
-  | Slot.Gap q p -> if n <= mostGaps () then Just (3 * n + q * n + p) else None
+  | Slot.Param p -> p
+  | Slot.Down p -> n + p
+  | Slot.Up p -> 2 * n + p
 
 -- Whether a call of a group that is not seen to end counts an `Int` with no
 -- test to stop it, and which way: down, `f 0 = ..; f n = f (n - 1)`; up, `f n

@@ -1959,6 +1959,19 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .collect();
     compiled.symbols.sort();
     let compiled = Some(compiled);
+    let mut errors = std::mem::take(&mut tc.errors);
+    for e in &mut errors {
+        if let TypeErrorKind::Mismatch { expected, actual } = &mut e.kind {
+            *expected = tc.solved_in(expected);
+            *actual = tc.solved_in(actual);
+            // (a local recursion as it is written, without what is around it,
+            // unless that is all the two differ in)
+            let (a, b) = (tc.without_around(expected), tc.without_around(actual));
+            if a != b {
+                (*expected, *actual) = (a, b);
+            }
+        }
+    }
     for (u, (_, ty)) in std::mem::take(&mut tc.around) {
         tc.constants.insert(u, ty);
     }
@@ -1973,13 +1986,6 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
     let metas = tc.metas.clone();
-    let mut errors = std::mem::take(&mut tc.errors);
-    for e in &mut errors {
-        if let TypeErrorKind::Mismatch { expected, actual } = &mut e.kind {
-            *expected = tc.solved_in(expected);
-            *actual = tc.solved_in(actual);
-        }
-    }
     TypeCheckResult {
         body_type,
         compiled,

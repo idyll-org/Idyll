@@ -932,25 +932,32 @@ stays opaque. One with a member that is not marked is judged whole, and that
 one reported; what is defined inside a marked definition goes with it
 (`Closing.judgeNested`).
 
-What calls what is found by `Calls.mw` (`calls.rs`), in what each definition
-computes, which `Trace.mw` (`trace.rs`) works out: its normal form, so that a
-call made through a local definition is seen with what it is given, and what
-normalising it throws away, which a program computes all the same (`f n = let u
-= f n in 3` never ends). `Trace` goes through the term with the values of its
-variables, keeping what is dropped where it is computed, under the tests that
-are around it. A nested definition is known with what is around it (`go` in
-`map f xs = go xs`), so what `map` is given is seen to get to `go`.
+What calls what is found by `Calls.mw` (`calls.rs`). Everything that runs is a
+node: a definition of the group, a method of an instance, the making of one, a
+function written inside something, and a definition from outside that is given a
+function which names one of the group (`map size kids`), knowing that function.
+Each is gone through once, as it would run, by `Trace.mw` (`trace.rs`), and each
+call it makes is an edge, with how what is given compares with what the node was
+given. Evaluation is strict, so a call whose result is thrown away is an edge as
+any is (`f n = let u = f n in 3` never ends). What is known of a function that is
+given is its shape: which functions, written where, hold which others. The data
+in it is a parameter, so `map (\k -> n + size k) kids` is a node with `n` one of
+its parameters. A function whose use is not known (given to a variable, a native,
+one of the group) is gone through where it goes to that, given anything.
 
-`Calls` looks at more than the group: a definition that is given one of it, `map
-size kids`, is a node of its own, with that parameter known. An instance is a
-record, so it has a node for each of its methods, and one for making it: a
-method that is no function is worked out when the instance is made, and one that
-uses the instance is refused (`InstanceMayNotTerminate`). One of the group's own
-instances that is given one of the group, `m @{mk f}`, is another node again,
-which knows what it is given. Whatever names one of the group and is not known
-to the node it is given to counts as a call with anything; the comment at the
-top of `Calls.mw` says why nothing is left out. A method whose type in
-the trait says `! Div` is not looked at. What `@derive` writes is vouched for: it
+This was once judged on normal forms, with what normalising throws away kept
+beside them. That unrolled each function wherever it was used, and needed limits
+which small programs met, some of them by saying that nothing was there. Here a
+limit makes less known, which can only refuse, or else says that the group is too
+large to look at; the comment at the top of `Calls.mw` goes through them.
+
+An instance is a record, so it has a node for each of its methods, and one for
+making it: a method that is no function is worked out when the instance is made,
+and one that uses the instance is refused (`InstanceMayNotTerminate`), or two
+that are each made with the other. One of the group's own instances that is given
+one of the group, `m @{mk f}`, is another node again, which knows what it is
+given. A method whose type in
+the trait says `! Div` by the arguments it has lambdas for is not looked at. What `@derive` writes is vouched for: it
 may go through what cannot be looked at, an array's elements, and it gives a
 `Bool` or a `String` and never unfolds, so nothing is proved by one.
 
@@ -958,10 +965,10 @@ A recursion on an `Int` has nothing a split takes apart, so where the
 parameters alone do not show a group ends, and a call passes a parameter
 plus or minus a number, it is looked at again with measures (`Slot`): each
 `Int` parameter counted down, under a test (`intLt`, or its negation) that
-it is above a number; counted up, under one that it is below a number; and
-counted up to another parameter passed on as it is (`q - p`); and not past
-the largest `Int`, where it goes round to the smallest (`i + 1` under `i < n`
-is not, and may be under `i <= n`, as `i + 2` may under either). Each measure
+it is above something; and counted up, under one that it is below something,
+`i < n` whatever `n` is, which is nearer each time to the largest `Int`; and not
+past that, where it goes round to the smallest (`i + 1` under `i < n` is not, and
+may be under `i <= n`, as `i + 2` may under either). Each measure
 is a parameter of its own to the size-change test, so a loop that counts
 up and then down again does not end. `f 0 = ..; f n = f (n - 1)` does not
 (a negative `n` goes on for ever), and `MayNotTerminate` then says how to

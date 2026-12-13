@@ -320,6 +320,22 @@ fn each_recursion_is_judged_as_it_says() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
 
+/// In what is said of types, a local recursion is as it is written, without
+/// what is around it; but where two differ in nothing else.
+#[test]
+fn a_local_recursion_is_shown_as_it_is_written() {
+    let p = format!("{NAT}data Same : {{a : Type}} -> a -> a -> Type where\n  Refl : {{a : Type}} -> {{x : a}} -> Same x x\n\n");
+    let go = "let { g : Nat -> Nat; g Z = n; g (S k) = g k } in g m";
+    says(
+        &format!("{p}f : (n m : Nat) -> Same ({go}) m\nf n m = Same.Refl\n"),
+        &["type mismatch: expected Same Nat (g m) m, but this has type Same Nat (g m) (g m)"],
+    );
+    says(
+        &format!("{p}f : Nat -> Nat -> Nat\nf n m = {go}\n\ne : (m : Nat) -> Same (f Z m) (f (S Z) m)\ne m = Same.Refl\n"),
+        &["type mismatch: expected Same Nat (g Z m m) (g (S Z) m m), but this has type Same Nat (g Z m m) (g Z m m)"],
+    );
+}
+
 /// A group may be of any size, and is not said to go round for that.
 #[test]
 fn a_large_group_is_judged() {

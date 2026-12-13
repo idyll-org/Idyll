@@ -235,9 +235,16 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   function with a recursion inside it; and an `Int` was counted past the
   largest. TUTORIAL.md, *Div* and *Traits*; front/README.md, *Termination*.
   Left on trust: `@terminating`, what `@derive` writes, and the natives.
-  An audit found more, put right with it: an instance in a recursive group
+  Two audits found more, put right with it: an instance in a recursive group
   that is given something of the group; a `@terminating` that vouched for
-  its neighbours; and a call in an argument left out.
+  its neighbours; a call in an argument left out; a plain `let` in a type,
+  around a recursion in it; a method with `Div` given less than it takes;
+  and a limit that said nothing was there. The second time the judge of
+  recursions was made again, as a graph of everything that runs, each gone
+  through once (front/README.md, *Termination*), which also sees the end of
+  what it had begun to refuse: grammars of any length, effects in sequence
+  in a function given to `each`, and an instance that tests what its own
+  method gives.
 - [ ] **One effect at two types** (found 2026-12-13, in both compilers, and
   older than that). An operation goes to the nearest handler of its effect,
   whatever type that is for, so `get {String} ()` under a handler for `State

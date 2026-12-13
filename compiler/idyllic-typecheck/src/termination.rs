@@ -14,11 +14,11 @@
 //!
 //! A recursion on an `Int` has no constructor to take apart, so it is seen
 //! to end by a measure instead, where a test bounds it: each `Int` parameter
-//! `n` has three, each a parameter of its own to the size-change test (see
-//! [`Slot`]). Counting down, `f (n - 1)` under a test that `n` is above a
-//! number (`if n <= 0 then .. else`, `| n > 0`) makes `n` smaller; counting
-//! up, `f (i + 1)` under a test that `i` is below a number, or below another
-//! parameter `n` passed on as it is (`if i < n then`), makes `n - i` smaller.
+//! `n` has two, each a parameter of its own to the size-change test (see
+//! [`Slot`]). Counting down, `f (n - 1)` under a test that `n` is above
+//! something (`if n <= 0 then .. else`, `| n > 0`), makes `n` smaller; counting
+//! up, `f (i + 1)` under a test that `i` is below something (`if i < n then`,
+//! whatever `n` is), is as much nearer the largest `Int` there is.
 //! So long, that is, as it is not counted past the largest `Int`, after which
 //! comes the smallest: where `i < n`, `i + 1` never is, but where `i <= n` it
 //! may be, and `i + 2` either way, if nothing says how large `i` is. And so
@@ -26,14 +26,14 @@
 //! again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to end, as it
 //! does not for a negative `n`.
 //!
-//! What calls what is found by [`super::calls`], in what each definition
-//! computes ([`super::trace`]): its normal form, so that a call made through a
-//! local definition is seen with what it is given, and what normalising it
-//! throws away, as a program computes that too. An instance is a recursive
-//! definition as any is, each of its methods apart; what `@derive` writes is
-//! vouched for, as what a program marks `@terminating` is (a derived method
-//! gives a `Bool` or a `String`, and is never unfolded, so nothing is proved by
-//! one).
+//! What calls what is found by [`super::calls`], which goes through what each
+//! definition does as it would run ([`super::trace`]): so a call made through
+//! a local definition is seen with what it is given, and one whose result is
+//! thrown away is seen too, as a program computes that. An instance is a
+//! recursive definition as any is, each of its methods apart; what `@derive`
+//! writes is vouched for, as what a program marks `@terminating` is (a derived
+//! method gives a `Bool` or a `String`, and is never unfolded, so nothing is
+//! proved by one).
 //!
 //! The composed calls could be as many as there are summaries, so few are
 //! kept ([`terminates`]). What an argument is says which of the caller's
@@ -131,46 +131,38 @@ pub(super) type Summary = Vec<Option<(usize, Rel)>>;
 /// A call: from which member of the group, to which, and its summary.
 pub(super) type Call = (usize, usize, Summary);
 
-/// What the size-change test compares, of a definition of `n` parameters:
-/// the parameters themselves, and with measures (see the module docs) each
-/// one counted down, each counted up to a number, and each counted up to
-/// another, `Gap(q, p)` being `q - p`.
+/// What the size-change test compares, of what has `n` parameters: the
+/// parameters themselves, and with measures (see the module docs) each one
+/// counted down, and each counted up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Slot {
     Param(usize),
     Down(usize),
     Up(usize),
-    Gap(usize, usize),
 }
-
-/// The most parameters a definition may have for its gaps to be measured:
-/// there are as many as pairs of them.
-const MOST_GAPS: usize = 12;
 
 /// The most arguments a definition is taken to have.
 const MOST_ARGUMENTS: usize = 24;
 
-/// How many slots a definition of `n` parameters has.
+/// How many slots there are for `n` parameters.
 pub(super) fn slots(n: usize) -> usize {
-    if n <= MOST_GAPS { 3 * n + n * n } else { 3 * n }
+    3 * n
 }
 
 pub(super) fn slot(i: usize, n: usize) -> Slot {
-    match () {
-        _ if i < n => Slot::Param(i),
-        _ if i < 2 * n => Slot::Down(i - n),
-        _ if i < 3 * n => Slot::Up(i - 2 * n),
-        _ => Slot::Gap((i - 3 * n) / n, (i - 3 * n) % n),
+    match i / n {
+        0 => Slot::Param(i),
+        1 => Slot::Down(i - n),
+        _ => Slot::Up(i - 2 * n),
     }
 }
 
-/// Which slot of a definition of `n` parameters `s` is, if it has it.
-pub(super) fn place(s: Slot, n: usize) -> Option<usize> {
+/// Which slot `s` is, of `n` parameters.
+pub(super) fn place(s: Slot, n: usize) -> usize {
     match s {
-        Slot::Param(p) => Some(p),
-        Slot::Down(p) => Some(n + p),
-        Slot::Up(p) => Some(2 * n + p),
-        Slot::Gap(q, p) => (n <= MOST_GAPS).then_some(3 * n + q * n + p),
+        Slot::Param(p) => p,
+        Slot::Down(p) => n + p,
+        Slot::Up(p) => 2 * n + p,
     }
 }
 
@@ -252,11 +244,10 @@ impl Checker {
     /// Whether every loop of calls among `members`, defined in `ctx`, makes
     /// something smaller.
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
-        let mut graph = Graph::new(self, ctx, members);
-        let normal: Vec<Rc<Core>> = members.iter().map(|(_, c)| self.quote(ctx.lvl, self.eval(&ctx.env, c))).collect();
+                let normal: Vec<Rc<Core>> = members.iter().map(|(_, c)| self.quote(ctx.lvl, self.eval(&ctx.env, c))).collect();
         let unknown = normal.iter().any(|c| super::elab::unknown_in(c));
-        let itself = normal.iter().any(|c| graph.names(c));
-        Ends { unknown, itself, ..graph.judge() }
+        let itself = normal.iter().any(|c| names(c, members));
+        Ends { unknown, itself, ..Graph::new(self, ctx, members).judge() }
     }
 
     /// The type of a definition, and the level it is in; `lvl` for one that is
@@ -294,11 +285,9 @@ impl Checker {
         Graph::of_lifted(self, ctx, lifted).judge()
     }
 
-    /// What each of those computes ([`super::trace`]).
-    pub(super) fn computing(&self, ctx: &Ctx, lifted: &[(usize, Rc<Core>)]) -> Vec<Rc<Core>> {
-        let mut graph = Graph::of_lifted(self, ctx, lifted);
-        graph.roots();
-        lifted.iter().map(|(u, _)| graph.computed(*u)).collect()
+    /// Which of those each of them calls, or has something else call.
+    pub(super) fn who_calls(&self, ctx: &Ctx, lifted: &[(usize, Rc<Core>)]) -> Vec<Vec<usize>> {
+        Graph::of_lifted(self, ctx, lifted).who_calls()
     }
 
     /// What an instance is: under how many lambdas, for its parameters, it is
@@ -350,14 +339,13 @@ impl Checker {
     /// The same, but what it unfolds to as it is written: the environment
     /// its body is in, with its parameters, the body, and how many it has.
     pub(super) fn unfolds(&self, u: usize, sp: &Spine) -> Option<(Env, Rc<Core>, usize)> {
-        self.unfold(u, sp)?;
-        let f = self.transparent.get(&u)?;
+        let f = self.transparent.get(&u).filter(|f| !f.on_case && sp.len() >= f.arity)?;
         let mut env = f.env.clone();
         for elim in &sp[..f.arity] {
             let Elim::App(a) = elim else { return None };
             env = env.push(a.clone());
         }
-        Some((env, f.body.clone(), f.arity))
+        self.decides(&env, &f.body).then(|| (env, f.body.clone(), f.arity))
     }
 
     /// A transparent definition applied to `sp`, unfolded even where its
@@ -410,6 +398,19 @@ impl Checker {
         Some(self.force(self.apply_spine(record?, &sp[f.arity..])))
     }
 
+    /// Whether a case tree chooses its way down to a right-hand side.
+    pub(super) fn decides(&self, env: &Env, c: &Core) -> bool {
+        match c {
+            Core::Runtime(_, inner) => self.decides(env, inner),
+            Core::Let(_, e, body) => self.decides(&env.push(self.eval(env, e)), body),
+            Core::Case(scrutinee, alts) => {
+                let v = self.force(self.eval(env, scrutinee));
+                self.choose(&v, alts).is_some_and(|(alt, fields)| self.decides(&fields.into_iter().fold(env.clone(), |e, f| e.push(f)), &alt.body))
+            }
+            _ => true,
+        }
+    }
+
     /// Evaluate a case tree, or give up where it cannot choose.
     fn eval_tree(&self, env: &Env, c: &Core) -> Option<Rc<Value>> {
         match c {
@@ -453,15 +454,14 @@ impl Checker {
     }
 }
 
-/// Up to `most` of the lambdas a term starts with: how many, and what is
-/// under them.
-pub(super) fn lambdas(mut c: &Rc<Core>, most: usize) -> (usize, &Rc<Core>) {
-    let mut n = 0;
-    while let (true, Core::Lam(_, body)) = (n < most, &**c) {
-        n += 1;
-        c = body;
-    }
-    (n, c)
+/// Whether a term names one of these definitions.
+fn names(c: &Rc<Core>, members: &[(usize, Rc<Core>)]) -> bool {
+    let found = std::cell::Cell::new(false);
+    c.transform(0, &|c, _| {
+        found.set(found.get() || matches!(&**c, Core::Opaque(u, _) if members.iter().any(|(v, _)| u == v)));
+        found.get().then(|| c.clone())
+    });
+    found.get()
 }
 
 /// How many arguments a recursive definition takes before its case tree.

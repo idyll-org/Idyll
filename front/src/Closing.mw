@@ -34,7 +34,7 @@ use Strata.Eval (force, apply, vapp, eval, quote)
 use Strata.Unify (rowKind, sortOf, shownRow, rowHasError)
 use Strata.Ctx (Ctx)
 use Idyll.Termination (Counted, arity)
-use Idyll.Calls (judge, computing)
+use Idyll.Calls (judge, whoCalls)
 use Idyll.Trace (traitRecord, dropUnfoldings)
 use Strata.Graph (components)
 use Lingua.Lang as Lang
@@ -330,21 +330,11 @@ fun judgeRounds (tc : Checker s) (ctx : Ctx) (top : [(Int, String, Lang.Meta, Va
   in
   -- the groups calls go round, of definitions in more than one
   let home = \u -> match V.find (\(n : Nested) -> uniqueOf n == u) nested with | Just n -> fst (V.getOr (0 - 1, Core.Error) n.group 0) | None -> 0 - 1 in
-  let place = V.foldl (\acc iu -> match iu with | (i, (u, _)) -> Hm.insert u i acc) Hm.empty (V.zip (V.range 0 (V.len lifted)) lifted) in
-  let named = \c -> V.concatMap (\o -> match Hm.lookup (fst o) place with | Just i -> [i] | None -> []) (opaquesIn c []) in
   -- (none of them unfolding, which would hide a call)
   let unfolding = getRef tc.transparent in
   let unfoldingByName = getRef tc.front.unfoldingsByName in
   let wt = dropUnfoldings tc (V.map fst lifted) in
-  let bodies = computing tc ctx lifted in
-  -- (what one is given it may call: a function around it, say, which is
-  -- given it as everything around it is)
-  let handed = V.concatMap (\b -> V.concatMap (\g -> match Hm.lookup (fst g) place with | Just i -> [(i, named (snd g))] | None -> []) (givenIn b [])) bodies in
-  let calls =
-    V.map
-      (\i -> V.append (named (V.getOr Core.Error bodies i)) (V.concatMap (\h -> if fst h == i then snd h else []) handed))
-      (V.range 0 (V.len lifted))
-  in
+  let calls = whoCalls tc ctx lifted in
   -- (those going round that are not seen to end)
   let insideOf = \u -> M.andThen (\(n : Nested) -> n.inside) (V.find (\(n : Nested) -> uniqueOf n == u) nested) in
   let isMarked = \i -> V.elem (fst (V.getOr (0 - 1, Core.Error) lifted i)) (getRef tc.terminating) in
@@ -408,14 +398,5 @@ fun roundsIn (n : Int) (calls : [[Int]]) isMarked isVouched (round : [Int]) : [[
     let rest = V.filter (\i -> not (isMarked i)) round in
     let within = V.map (\ic -> match ic with | (i, to) -> if V.elem i rest then V.filter (\j -> V.elem j rest) to else []) (V.zip (V.range 0 n) calls) in
     V.filter (\r -> V.all (\i -> V.elem i rest) r) (components n within)
-
--- Each argument given to a constant in `c`, with that constant's unique.
-fun givenIn (c : Core) (acc : [(Int, Core)]) : [(Int, Core)] =
-  let here =
-    match c with
-    | Core.App _ a -> (match headOf c with | Core.Opaque u _ -> V.pushBack acc (u, a) | _ -> acc)
-    | _ -> acc
-  in
-  V.foldl (\a2 x -> givenIn (snd x) a2) here (partsOf c)
 
 fun coreOf (u : Int) (members : [(Int, Core)]) : Core = M.unwrapOr Core.Error (M.map snd (V.find (\m -> fst m == u) members))

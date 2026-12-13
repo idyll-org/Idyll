@@ -350,7 +350,7 @@ impl Checker {
 
     /// The same of what is stuck, read back.
     fn written(&self, l: Lvl, v: &Rc<Value>, target: &Target) -> Option<Found> {
-        self.in_core(l, &self.quote(l, v.clone()), target, &mut HashSet::new())
+        self.in_core(l, &self.quote(l, v.clone()), None, target, &mut HashSet::new())
     }
 
     /// The same of what a constant stands for, where it is a recursion
@@ -368,14 +368,16 @@ impl Checker {
         if !seen.insert(u) {
             return None;
         }
-        self.in_core(d.lvl, &self.zonk(&d.core), target, seen)
+        self.in_core(d.lvl, &self.zonk(&d.core), self.inner.get(&u).map(|(_, ctx)| ctx), target, seen)
     }
 
     /// The first occurrence in a term of a context of `l`, in the recursions
-    /// it goes by too.
-    fn in_core(&self, l: Lvl, c: &Rc<Core>, target: &Target, seen: &mut HashSet<usize>) -> Option<Found> {
+    /// it goes by too; and in what `ctx`, that context, says its names are,
+    /// `b` in `let b = Bad -> Void in let { f Z = b; .. } in ..`.
+    fn in_core(&self, l: Lvl, c: &Rc<Core>, ctx: Option<&Ctx>, target: &Target, seen: &mut HashSet<usize>) -> Option<Found> {
         let found = std::cell::RefCell::new(None);
         let others = std::cell::RefCell::new(Vec::new());
+        let names = std::cell::RefCell::new(std::collections::BTreeSet::new());
         c.transform(0, &|c, d| {
             let here = match &**c {
                 Core::Opaque(u, name) if target.is_type(*u) => Some((*u, name.clone())),
@@ -384,6 +386,10 @@ impl Checker {
                     None
                 }
                 Core::Var(i, name) if *i >= d && target.is_param(l + d - i - 1) => Some((l + d - i - 1, name.clone())),
+                Core::Var(i, _) if *i >= d => {
+                    names.borrow_mut().insert(l + d - i - 1);
+                    None
+                }
                 _ => None,
             };
             if here.is_some() && found.borrow().is_none() {
@@ -391,7 +397,14 @@ impl Checker {
             }
             None
         });
-        found.into_inner().or_else(|| others.into_inner().into_iter().find_map(|u| self.in_definition(u, target, seen)))
+        let named = |l: Lvl| {
+            let ctx = ctx.filter(|c| c.binders.get(l).is_some_and(|b| b.info == super::BinderInfo::Defined))?;
+            self.mentions(ctx.lvl, &ctx.value(l), target)
+        };
+        found
+            .into_inner()
+            .or_else(|| names.into_inner().into_iter().find_map(named))
+            .or_else(|| others.into_inner().into_iter().find_map(|u| self.in_definition(u, target, seen)))
     }
 
     fn spine_mentions(&self, l: Lvl, sp: &Spine, target: &Target) -> Option<Found> {

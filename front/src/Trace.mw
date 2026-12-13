@@ -1,85 +1,57 @@
--- What a definition computes, for `Calls` to look at: its body normalised, and
--- with it whatever running it would compute and then throw away.
+-- What something does when it runs, for `Calls`: each call it makes, and how what
+-- is given compares with what it was given itself.
 -- `compiler/idyllic-typecheck/src/trace.rs`.
 --
--- Whether a recursion ends is judged on normal forms, so that a call made
--- through a local definition is seen with what it is given. But a normal form
--- is what a term comes to, not what is done to get there. `f n = let u = f n in
--- 3` is `3`, and never ends: a program is strict, and computes `u` first. So
--- what normalising drops is kept beside it: what a `let` names, what a function
--- is given, and what a `case` looks at, each where it is computed, under the
--- tests that are around it there.
+-- It is gone through as a program goes through it, which is strict: what is given
+-- to a function, what a `let` names and what a `case` looks at are computed where
+-- they are written, used or not, so `f n = let u = f n in 3` calls `f`. Functions
+-- are applied as they come, with the values of what they have in them, so that a
+-- call made through a local definition is seen with what it is given. A `case` on
+-- what is known takes its alternative; on what is not, each is gone through,
+-- knowing what it was a `case` of, and, of a test, what the test said.
 --
--- What is dropped is found by going through the term as the program does, with
--- the values of its variables (an abstract interpretation of it, with the
--- checker's evaluator for the values):
+-- What a value is, where it is a function, is why there are values here. What is
+-- data may be anything: what comes of a call is a variable of which nothing is
+-- known.
 --
--- * a function that is named, or given to another, computes nothing yet. Where
---   it is applied is where its body is gone through, with what it is given; and
---   where nothing is known of what becomes of it (it is a result, a field, or
---   given to what is not known), it is gone through with nothing known of its
---   argument;
--- * an argument that is erased, a type or a proof, is never computed;
--- * of a `case` on what is known, only the alternative taken is;
--- * a function nothing is known of the use of may make itself again when it is
---   gone through, as a method does of an instance it makes its own with. The
---   same one has nothing more to say; and one that is made otherwise every time,
---   for ever, is not gone through to its end, and is taken to call what is
---   watched with anything.
+-- What may call one of the group is a function that names one (`concerned`), and
+-- everything that is done with one is here, so that none is passed over:
 --
--- The result is the term normalised and the rest, as a row: `Core.Row` is a
--- list of terms, and stands for nothing else here.
+-- * it is applied: its body is gone through (`give`), here, or, after `mostSteps`
+--   of them, as a node;
+-- * it is given to something: that is called (`reach`), and is a node that knows
+--   it, or it goes where nothing is known of it;
+-- * it goes where nothing is known of it (`escape`): its body is gone through,
+--   given anything. One inside itself is a node, given anything;
+-- * it is put in something, or is what something comes to: that is a value with it
+--   in it, of which the same is to be said;
+-- * nothing is done with it.
 --
--- Only what has to do with the definitions asked of is gone through (`live`),
--- which a closure says by what it names, and by the values of the variables in
--- it. A definition at the top level is a variable too, whose value is made of
--- all it uses; so here the program is taken with each of those by its name
--- (`byName`), which needs no looking into, as it comes before. Those are kept
--- beside the checker's own (`Front.globalsByName`, `Front.unfoldingsByName`),
--- and put in their place while something is traced (`named`).
+-- A definition at the top level is a variable, whose value is made of all it uses;
+-- so here the program is taken with each of those by its name (`byName`), which
+-- needs no looking into, as it comes before. Those are kept beside the checker's
+-- own (`Front.globalsByName`, `Front.unfoldingsByName`), and put in their place
+-- while something is gone through (`named`).
 
 use Std.St (StRef, newRef, getRef, setRef)
-use Strata.Core (Core, CaseAlt, Head, Note, OpClause)
+use Strata.Core (Core, CaseAlt, Head, OpClause, Prim)
 use Strata.Core as C
 use Strata.Hir (Literal)
 use Strata.Value (Value, Elim, Env, Closure)
 use Strata.Value as Va
 use Strata.Tc as T
-use Strata.Eval (eval, force, quote, vapp, applySpine)
+use Strata.Eval (eval, force, forceNamed, quote, apply, vapp, vunbox, unfoldStuck, applySpine)
 use Strata.Ctx (Ctx, Binder, Info)
 use Strata.Ctx as X
 use Idyll.Elab (Checker, Around, levelsIn, partsOf, telescope, zonk)
 use Idyll.Auto as A
-use Idyll.Termination (lambdasOf, spine, arity)
+use Idyll.Termination (Call, Slot, placeIn, same, smaller, lambdasOf, spine, arity)
+use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
 use Std.Maybe as M
 use Std.Maybe.Maybe.*
-
--- What is being gone through: the definitions whose calls matter, with what
--- each is, in a context; and how many closures more `live` may look in.
-@pub(pkg) record Trace s = {
-  tc : Checker s,
-  ctx : Ctx,
-  members : [(Int, Core)],
-  byUnique : HashMap Int Core,
-  -- whether a call of one is given all that is around it, as it is there
-  lifted : Bool,
-  left : StRef s Int,
-  -- the functions being gone through with nothing known of their use, each
-  -- inside the one before
-  escaping : StRef s [Closure],
-  -- what a definition inside another is, once it has been asked for
-  inner : StRef s (HashMap Int (Maybe (Env, Core)))
-}
-
--- The most closures looked in to see whether one has anything to do with what
--- is watched: past that it is taken to, which costs time and nothing else.
-fun mostLooked () : Int = 4000
-
-@pub(pkg) fun tracing (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (lifted : Bool) : Trace s ! { St s | e } =
-  Trace { tc, ctx, members, byUnique = V.foldl (\acc m -> Hm.insert (fst m) (snd m) acc) Hm.empty members, lifted, left = newRef (mostLooked ()), escaping = newRef [], inner = newRef Hm.empty }
 
 -- --- definitions by name -----------------------------------------------------
 
@@ -159,27 +131,10 @@ fun raised (c : Core) (n : Int) : Core =
 
 -- --- what a definition is ----------------------------------------------------
 
--- What a definition is, and the environment that is in: one of those watched,
--- one that unfolds, or one inside another, which is done with but does not.
-@pub(pkg) fun definition (t : Trace s) (u : Int) : Maybe (Env, Core) ! { St s | e } =
-  match Hm.lookup u t.byUnique with
-  | Just core -> Just (t.ctx.env, core)
-  | None ->
-      (match Hm.lookup u (getRef t.tc.transparent) with
-       | Just (env, k, body) -> Just (env, V.foldl (\c _ -> Core.Lam "x" c) body (V.range 0 k))
-       | None ->
-           (match (Hm.lookup u (getRef t.tc.front.inner), Hm.lookup u (getRef t.inner)) with
-            | (None, _) -> None
-            | (_, Just known) -> known
-            | (Just (top, ctx), None) ->
-                let found = takenOut t.tc u top ctx in
-                let w = setRef t.inner (Hm.insert u found (getRef t.inner)) in
-                found))
-
 -- A recursive definition inside another as a function of what is around it too,
 -- as a reference to it names that (`Elab.declareRecursive`); and the environment
 -- that is in, which is what is at the top level.
-fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Core) ! { St s | e } =
+@pub(pkg) fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Core) ! { St s | e } =
   match V.find (\d -> match d with | (v, _, _) -> v == u) (getRef tc.recDefs) with
   | None -> None
   | Just (_, _, core0) ->
@@ -212,438 +167,12 @@ fun takenOut (tc : Checker s) (u : Int) (top : Int) (ctx : Ctx) : Maybe (Env, Co
        | None -> None)
   | _ -> None
 
-@pub(pkg) fun isInstance (t : Trace s) (u : Int) : Bool ! { St s | e } =
-  match definition t u with
-  | Just (_, c) -> M.isSome (traitRecord t.tc c)
-  | None -> False
-
-@pub(pkg) fun watches (t : Trace s) (u : Int) : Bool = Hm.member u t.byUnique
-
 -- How many arguments a reference to a definition inside another names before its
 -- own, which are what is around it.
 @pub(pkg) fun namedBefore (tc : Checker s) (u : Int) : Int ! { St s | e } = match Hm.lookup u (getRef tc.front.around) with | Just (a : Around) -> V.len a.slots | None -> 0
 
--- The same of one of the group, for which it is the same in all of them here.
-@pub(pkg) fun aroundOf (t : Trace s) (u : Int) : Int ! { St s | e } = if watches t u and not t.lifted then namedBefore t.tc u else 0
-
--- Which field of a trait's record a definition gives of what it is given last,
--- if that is what it is, and how many arguments come before: what a trait's
--- method is.
-@pub(pkg) fun projection (t : Trace s) (u : Int) : Maybe (Int, Int) ! { St s | e } =
-  match definition t u with
-  | None -> None
-  | Just (_, core) ->
-      let (n, body) = lambdasOf core in
-      (match plain body with
-       | Core.Case s alts ->
-           (match (plain s, V.len alts == 1, V.head alts) with
-            | (Core.Var 0 _, True, Just (CaseAlt.CaseAlt (Head.Con c) _ vars inner)) ->
-                (match (plain inner, Hm.lookup c (getRef t.tc.ctors)) with
-                 | (Core.Var k _, Just (T.CtorInfo.CtorInfo _ ty _ _ fields)) ->
-                     let field = V.len vars - k - 1 - (V.len vars - fields) in
-                     if field < 0 or n < 1 or not (V.elem ty (getRef t.tc.traits)) then None else Just (field, n - 1)
-                 | _ -> None)
-            | _ -> None)
-       | _ -> None)
-
--- Whether a term is a function, or a record of them, whose computing is all in
--- using it.
-@pub(pkg) fun isFunction (t : Trace s) (c : Core) : Bool ! { St s | e } =
-  match c with
-  | Core.Runtime _ inner -> isFunction t inner
-  | Core.Lam _ _ -> True
-  | _ ->
-      (match spine c [] with
-       | (Core.Opaque u _, args) ->
-           -- (one written out: an instance that is not recursive is what it is;
-           -- and a method of one, given less than it has lambdas for)
-           (match (traitRecord t.tc c, projection t u) with
-            | (Just (_, fields), _) -> V.all (\f -> not (names t f) or isFunction t f) fields
-            | (_, Just (field, params)) ->
-                (match V.get args params with
-                 | Just d ->
-                     (match if isFunction t d then spine (plain d) [] else (Core.Error, []) with
-                      | (Core.Opaque v _, _) ->
-                          (match M.andThen (\ec -> traitRecord t.tc (snd ec)) (definition t v) with
-                           | Just (_, fields) -> V.len args - params - 1 < arity (V.getOr Core.Error fields field)
-                           | None -> False)
-                      | _ -> False)
-                 | None -> False)
-            | _ ->
-                (match definition t u with
-                 | Just (_, core) ->
-                     (match traitRecord t.tc core with
-                      | Just (n, _) -> V.len args == n
-                      -- (given those it has lambdas for, it computes)
-                      | None -> V.len args < aroundOf t u + arity core)
-                 | None -> False))
-       | _ -> False)
-
 -- A term without the notes on it.
 @pub(pkg) fun plain (c : Core) : Core = match c with | Core.Runtime _ inner -> plain inner | _ -> c
-
--- --- going through it --------------------------------------------------------
-
--- What computing `c`, and giving what it comes to `args`, comes to; and what
--- doing so throws away.
-@pub(pkg) fun computed (t : Trace s) (env : Env) (lvl : Int) (c : Core) (args : [Value]) : Core ! { St s | e } =
-  let whole = V.foldl (\f a -> vapp t.tc (force t.tc f) a) (eval t.tc env c) args in
-  let seen = quote t.tc lvl whole in
-  let found = V.append (dropped t env lvl c args) (escapes t lvl whole) in
-  let rest = V.concatMap (\d -> unseen d seen) found in
-  if V.isEmpty rest then seen else Core.Row (V.append [seen] rest) []
-
--- What making a record with these fields computes: what those that are not
--- functions do.
-@pub(pkg) fun making (t : Trace s) (env : Env) (lvl : Int) (fields : [Core]) : Core ! { St s | e } =
-  Core.Row (V.concatMap (\f -> strict t env lvl f) fields) []
-
--- Whether a term names one of those watched, anywhere it is computed (what is
--- erased never is).
-@pub(pkg) fun names (t : Trace s) (c : Core) : Bool =
-  match c with
-  | Core.Opaque u _ -> Hm.member u t.byUnique
-  | Core.Runtime Note.Erased _ -> False
-  | _ -> V.any (\x -> names t (snd x)) (partsOf c)
-
--- Whether computing a term could have anything to do with what is watched: it
--- names that, or a variable in it is of something that does.
-fun live (t : Trace s) (env : Env) (c : Core) : Bool ! { St s | e } =
-  let w = setRef t.left (mostLooked ()) in
-  liveIn t env c 0
-
-fun concerned (t : Trace s) (v : Value) : Bool ! { St s | e } =
-  let w = setRef t.left (mostLooked ()) in
-  concerns t v
-
-fun liveIn (t : Trace s) (env : Env) (c : Core) (d : Int) : Bool ! { St s | e } =
-  match c with
-  | Core.Opaque u _ -> Hm.member u t.byUnique
-  | Core.Runtime Note.Erased _ -> False
-  | Core.Var i _ -> if i < d then False else (match Va.envGet env (i - d) with | Just v -> concerns t v | None -> False)
-  | _ -> V.any (\x -> liveIn t env (snd x) (d + fst x)) (partsOf c)
-
--- The same of a value: whether a function in it, or it, names that.
-fun concerns (t : Trace s) (v0 : Value) : Bool ! { St s | e } =
-  let left = getRef t.left in
-  let w = setRef t.left (left - 1) in
-  if left <= 0 then True
-  else
-    let within =
-      \sp ->
-        V.any
-          (\el ->
-            match el with
-            | Elim.App a -> concerns t a
-            | Elim.Case env alts -> V.any (\a -> match a with | CaseAlt.CaseAlt _ _ vars body -> liveIn t (under env (V.len vars) 0) body 0) alts
-            | _ -> False)
-          sp
-    in
-    let v = match v0 with | Value.Flex _ _ -> force t.tc v0 | _ -> v0 in
-    match v with
-    | Value.Lam _ (Closure.Closure env body) -> liveIn t (Va.push env (Va.vvar 0 "_")) body 0
-    | Value.Opaque u _ sp -> Hm.member u t.byUnique or within sp
-    | Value.Rigid _ _ sp -> within sp
-    | Value.Flex _ sp -> within sp
-    | Value.Stuck h sp -> concerns t h or within sp
-    | Value.Prim _ args -> V.any (\a -> concerns t a) args
-    | Value.BoxIntro a -> concerns t a
-    | Value.Quote a -> concerns t a
-    | Value.Handle env c -> liveIn t env c 0
-    | _ -> False
-
--- An environment with `n` variables more, from level `lvl`.
-fun under (env : Env) (n : Int) (lvl : Int) : Env = V.foldl (\acc i -> Va.push acc (Va.vvar (lvl + i) "x")) env (V.range 0 n)
-
--- Something computed whose value is for something else to use: kept itself, if
--- it names what is watched, and what it throws away.
-fun strict (t : Trace s) (env : Env) (lvl : Int) (c : Core) : [Core] ! { St s | e } =
-  match plain c with
-  | Core.Lam _ _ -> []
-  | _ ->
-      if not (live t env c) then []
-      else
-        let v = force t.tc (eval t.tc env c) in
-        let own = match v with | Value.Lam _ _ -> [] | _ -> made t (quote t.tc lvl v) in
-        V.append own (dropped t env lvl c [])
-
--- What making a value does, `c` being that: a function in it is run where it is
--- used, and so is an instance (a record of them).
-fun made (t : Trace s) (c : Core) : [Core] ! { St s | e } =
-  if not (names t c) then []
-  else
-    match c with
-    | Core.Lam _ _ -> []
-    | Core.Runtime _ inner -> made t inner
-    | Core.BoxIntro inner -> made t inner
-    | Core.Case s alts ->
-        [Core.Case s (V.map (\a -> match a with | CaseAlt.CaseAlt h n vars body -> CaseAlt.CaseAlt h n vars (Core.Row (made t body) [])) alts)]
-    | _ ->
-        (match spine c [] with
-         | (Core.Opaque u _, args) ->
-             if Hm.member u (getRef t.tc.ctors) then
-               (let parts = V.concatMap (\a -> made t a) args in
-                if V.isEmpty parts then [] else [Core.Row parts []])
-             else if isInstance t u then [Core.Unbox c]
-             else if isFunction t c then []
-             else [c]
-         | _ -> [c])
-
--- What computing `c`, and giving what it comes to `args`, throws away.
-fun dropped (t : Trace s) (env : Env) (lvl : Int) (c : Core) (args : [Value]) : [Core] ! { St s | e } =
-  match c with
-  | Core.Runtime Note.Erased _ -> []
-  | Core.Runtime Note.Forced (Core.Case s alts) -> choice t env lvl s alts args
-  | Core.Runtime _ inner -> dropped t env lvl inner args
-  | Core.BoxIntro inner -> dropped t env lvl inner []
-  | Core.Unbox inner -> V.append (dropped t env lvl inner []) (run t lvl (eval t.tc env c) args)
-  | Core.Let _ e body -> V.append (strict t env lvl e) (dropped t (Va.push env (eval t.tc env e)) lvl body args)
-  | Core.Lam _ body ->
-      (match V.head args with
-       | Just first -> dropped t (Va.push env first) lvl body (V.drop args 1)
-       | None -> [])
-  | Core.App _ _ ->
-      let (head, given) = spine c [] in
-      let own = V.concatMap (\a -> strict t env lvl a) given in
-      V.append own (dropped t env lvl head (V.append (V.map (\a -> eval t.tc env a) given) args))
-  | Core.Case s alts -> V.append (strict t env lvl s) (choice t env lvl s alts args)
-  | Core.Handle body ret ops ->
-      V.concatMap
-        (\part -> V.append (strict t env lvl part) (escapes t lvl (eval t.tc env part)))
-        (V.append [body, ret] (V.map (\o -> match o with | OpClause.OpClause _ _ _ b -> b) ops))
-  -- (a quote is code, which runs only where it is spliced: gone through all the
-  -- same, as if it ran)
-  | Core.Quote a -> V.append (strict t env lvl a) (escapes t lvl (eval t.tc env a))
-  | Core.Splice a -> V.append (strict t env lvl a) (run t lvl (eval t.tc env c) args)
-  | Core.Var _ _ -> run t lvl (eval t.tc env c) args
-  | Core.Opaque _ _ -> run t lvl (eval t.tc env c) args
-  | Core.Prim _ -> run t lvl (eval t.tc env c) args
-  | Core.Meta _ -> run t lvl (eval t.tc env c) args
-  | _ -> []
-
--- The alternative a `case` takes, or each of them where it waits.
-fun choice (t : Trace s) (env : Env) (lvl : Int) (s : Core) (alts : [CaseAlt]) (args : [Value]) : [Core] ! { St s | e } =
-  let v = force t.tc (eval t.tc env s) in
-  match chosen v alts with
-  | Just (body, fields) -> dropped t (V.foldl Va.push env fields) lvl body args
-  | None -> alternatives lvl env (quote t.tc lvl v) alts (\env2 lvl2 body -> dropped t env2 lvl2 body args)
-
--- What `each` finds in the alternatives of a `case` that waits, under it.
-fun alternatives (lvl : Int) (env : Env) (s : Core) (alts : [CaseAlt]) each =
-  let found =
-    V.map
-      (\a ->
-        match a with
-        | CaseAlt.CaseAlt h n vars body -> CaseAlt.CaseAlt h n vars (Core.Row (each (under env (V.len vars) lvl) (lvl + V.len vars) body) []))
-      alts
-  in
-  if V.all (\a -> match a with | CaseAlt.CaseAlt _ _ _ (Core.Row parts _) -> V.isEmpty parts | _ -> False) found then [] else [Core.Case s found]
-
--- The alternative for a value, and its fields (`Strata.Eval`'s own is not for
--- others).
-fun chosen (v : Value) (alts : [CaseAlt]) : Maybe (Core, [Value]) =
-  match v with
-  | Value.Lit (Literal.Bool b) ->
-      V.foldl (\acc a -> match (acc, a) with | (None, CaseAlt.CaseAlt (Head.BoolLit x) _ _ body) -> if x == b then Just (body, []) else None | _ -> acc) None alts
-  | Value.Opaque u _ sp ->
-      V.foldl
-        (\acc a ->
-          match (acc, a) with
-          | (None, CaseAlt.CaseAlt (Head.Con c) _ vars body) ->
-              let given = V.concatMap (\el -> match el with | Elim.App x -> [x] | _ -> []) (V.drop sp (V.len sp - V.len vars)) in
-              if c == u and V.len given == V.len vars then Just (body, given) else None
-          | _ -> acc)
-        None
-        alts
-  | _ -> None
-
--- A value given `args`: what doing what it does throws away.
-fun run (t : Trace s) (lvl : Int) (f0 : Value) (args : [Value]) : [Core] ! { St s | e } =
-  if V.isEmpty args then []
-  else
-    let f = force t.tc f0 in
-    match f with
-    | Value.Lam _ (Closure.Closure env body) ->
-        -- (one that has nothing to do with what is watched, and is given
-        -- nothing that does, a library's, is not gone through)
-        if concerned t f or V.any (\a -> concerned t a) args then dropped t (Va.push env (V.getOr Value.Error args 0)) lvl body (V.drop args 1) else []
-    | Value.Opaque u _ sp ->
-        -- (a recursive definition that computes, given this, does what it
-        -- does; one that waits is there to be seen, with what it is given)
-        (match if V.any (\a -> concerned t a) args then unfolds t u (V.append sp (V.map Elim.App args)) else None with
-         | Just (env, body, n) -> dropped t env lvl body (V.drop args (n - V.len sp))
-         | None -> V.concatMap (\a -> escapes t lvl a) args)
-    | _ -> V.concatMap (\a -> escapes t lvl a) args
-
--- A definition applied to `sp`, where it unfolds: its body as it is written,
--- the environment that is in, with its parameters, and how many it has.
-fun unfolds (t : Trace s) (u : Int) (sp : [Elim]) : Maybe (Env, Core, Int) ! { St s | e } =
-  match Hm.lookup u (getRef t.tc.transparent) with
-  | None -> None
-  | Just (env0, n, body) ->
-      let given = V.concatMap (\el -> match el with | Elim.App a -> [a] | _ -> []) (V.take sp n) in
-      if V.len given < n or V.elem u (getRef t.tc.onCase) then None
-      else
-        let env = V.foldl Va.push env0 given in
-        if decides t env body then Just (env, body, n) else None
-
--- Whether a case tree chooses its way down to a right-hand side.
-fun decides (t : Trace s) (env : Env) (c : Core) : Bool ! { St s | e } =
-  match c with
-  | Core.Runtime _ inner -> decides t env inner
-  | Core.Let _ e body -> decides t (Va.push env (eval t.tc env e)) body
-  | Core.Case s alts ->
-      (match chosen (force t.tc (eval t.tc env s)) alts with
-       | Just (body, fields) -> decides t (V.foldl Va.push env fields) body
-       | None -> False)
-  | _ -> True
-
--- A value nothing is known of the use of: whatever a function in it throws
--- away, given anything.
-fun escapes (t : Trace s) (lvl : Int) (v0 : Value) : [Core] ! { St s | e } =
-  let v = force t.tc v0 in
-  if not (concerned t v) then []
-  else
-    match v with
-    | Value.Lam x (Closure.Closure env body) ->
-        let outer = getRef t.escaping in
-        let around = V.filter (\o -> match o with | Closure.Closure _ b -> alike b body) outer in
-        if V.any (\o -> sameClosure t 1 o (Closure.Closure env body)) around then []
-        else if V.len around >= mostAround () then V.map (\m -> Core.Opaque (fst m) "_") t.members
-        else
-        let w = setRef t.escaping (V.pushBack outer (Closure.Closure env body)) in
-        let arg = Va.vvar lvl x in
-        let whole = vapp t.tc v arg in
-        let found = V.append (dropped t (Va.push env arg) (lvl + 1) body []) (escapes t (lvl + 1) whole) in
-        let w2 = setRef t.escaping outer in
-        if V.isEmpty found then []
-        else
-          let seen = quote t.tc (lvl + 1) whole in
-          let rest = V.concatMap (\d -> unseen d seen) found in
-          if V.isEmpty rest then [] else [Core.Lam x (Core.Row rest [])]
-    | Value.BoxIntro a -> escapes t lvl a
-    | Value.Quote a -> escapes t lvl a
-    | Value.Handle env c -> dropped t env lvl c []
-    | Value.Prim _ args -> V.concatMap (\a -> escapes t lvl a) args
-    | Value.Opaque u x sp -> waiting t lvl (Value.Opaque u x []) sp
-    | Value.Rigid l x sp -> waiting t lvl (Value.Rigid l x []) sp
-    | Value.Stuck head sp -> V.append (escapes t lvl head) (waiting t lvl head sp)
-    | _ -> []
-
--- How many times over a function is gone through inside itself, made otherwise
--- each time.
-fun mostAround () : Int = 3
-
--- Whether two values are made of the same things: functions are the same where
--- they are written alike with the same around them, which says that they throw
--- the same away too.
-fun sameValue (t : Trace s) (a : Value) (b : Value) : Bool ! { St s | e } =
-  match (a, b) with
-  | (Value.Lam _ f, Value.Lam _ g) -> sameClosure t 1 f g
-  | (Value.Opaque u _ x, Value.Opaque v _ y) -> u == v and sameSpine t x y
-  | (Value.Rigid u _ x, Value.Rigid v _ y) -> u == v and sameSpine t x y
-  | (Value.Stuck h x, Value.Stuck i y) -> sameValue t h i and sameSpine t x y
-  | (Value.Prim p x, Value.Prim q y) -> p == q and V.len x == V.len y and V.all (\ab -> sameValue t (fst ab) (snd ab)) (V.zip x y)
-  | (Value.BoxIntro x, Value.BoxIntro y) -> sameValue t x y
-  | (Value.Quote x, Value.Quote y) -> sameValue t x y
-  | (Value.Lit x, Value.Lit y) -> x == y
-  | (Value.Handle e x, Value.Handle f y) -> sameClosure t 0 (Closure.Closure e x) (Closure.Closure f y)
-  -- (a type computes nothing)
-  | (Value.LitTy _, _) -> sameType t a b
-  | (Value.Type _, _) -> sameType t a b
-  | (Value.MetaType _, _) -> sameType t a b
-  | (Value.Pi _ _ _ _ _ _, _) -> sameType t a b
-  | (Value.BoxTy _ _, _) -> sameType t a b
-  | (Value.Row _, _) -> sameType t a b
-  | (Value.Comp _ _, _) -> sameType t a b
-  | (Value.Grade _, _) -> sameType t a b
-  | _ -> False
-
--- (deeper than any context)
-fun sameType (t : Trace s) (a : Value) (b : Value) : Bool ! { St s | e } = alike (quote t.tc 1073741824 a) (quote t.tc 1073741824 b)
-
-fun sameSpine (t : Trace s) (xs : [Elim]) (ys : [Elim]) : Bool ! { St s | e } =
-  V.len xs == V.len ys
-    and V.all
-      (\xy ->
-        match xy with
-        | (Elim.App x, Elim.App y) -> sameValue t x y
-        | (Elim.Unbox, Elim.Unbox) -> True
-        | (Elim.Case e x, Elim.Case f y) -> sameClosure t 0 (Closure.Closure e (Core.Case Core.Error x)) (Closure.Closure f (Core.Case Core.Error y))
-        | _ -> False)
-      (V.zip xs ys)
-
--- (what is in it being under `n` variables of its own)
-fun sameClosure (t : Trace s) (n : Int) (a : Closure) (b : Closure) : Bool ! { St s | e } =
-  match (a, b) with
-  | (Closure.Closure e x, Closure.Closure f y) ->
-      alike x y
-        and V.all
-          (\i -> match (Va.envGet e i, Va.envGet f i) with | (Just u, Just v) -> sameValue t u v | (None, None) -> True | _ -> False)
-          (used x n [])
-
--- The variables in a term of what is around it, by where they are in that.
-fun used (c : Core) (d : Int) (acc : [Int]) : [Int] =
-  match c with
-  | Core.Var i _ -> if i < d or V.elem (i - d) acc then acc else V.pushBack acc (i - d)
-  | _ -> V.foldl (\a x -> used (snd x) (d + fst x) a) acc (partsOf c)
-
--- The same of what is done to something that is not known: what it is given,
--- and what each alternative of a `case` on it comes to.
-fun waiting (t : Trace s) (lvl : Int) (head : Value) (sp : [Elim]) : [Core] ! { St s | e } =
-  match V.head sp with
-  | None -> []
-  | Just (Elim.Case env alts) ->
-      alternatives lvl env (quote t.tc lvl head) alts (\env2 lvl2 body -> escapes t lvl2 (applySpine t.tc (eval t.tc env2 body) (V.drop sp 1)))
-  | Just el ->
-      let own = match el with | Elim.App a -> escapes t lvl a | _ -> [] in
-      V.append own (waiting t lvl (applySpine t.tc head [el]) (V.drop sp 1))
-
--- What there is of `lost` that is not in `seen` to be looked at already:
--- computed there too, under no test that it is not under here. (What a function
--- is given is computed, and is in what it comes to more often than not: `1 + f
--- n` is given `f n`.)
-fun unseen (lost : Core) (seen : Core) : [Core] =
-  match lost with
-  | Core.Row parts _ ->
-      let left = V.concatMap (\d -> unseen d seen) parts in
-      if V.isEmpty left then [] else [Core.Row left []]
-  | _ -> unseenAmong lost [seen]
-
-fun unseenAmong (lost : Core) (at : [Core]) : [Core] =
-  match V.last at with
-  | None -> [lost]
-  | Just c ->
-      let rest = V.take at (V.len at - 1) in
-      let tested =
-        match (c, lost) with
-        | (Core.Case s alts, Core.Case s2 parts) -> if V.len alts == V.len parts and alike s s2 then Just (alts, parts) else None
-        | _ -> None
-      in
-      if alike c lost then []
-      else
-        match tested with
-        | Just (alts, parts) ->
-            let left =
-              V.map
-                (\pa -> match pa with | (CaseAlt.CaseAlt h n vars body, CaseAlt.CaseAlt _ _ _ there) -> CaseAlt.CaseAlt h n vars (Core.Row (unseen body there) []))
-                (V.zip parts alts)
-            in
-            if V.all (\a -> match a with | CaseAlt.CaseAlt _ _ _ (Core.Row ps _) -> V.isEmpty ps | _ -> False) left then [] else [Core.Case (scrutineeOf lost) left]
-        | None ->
-            let next =
-              match c with
-              | Core.App f a -> [f, a]
-              | Core.Case s _ -> [s]
-              | Core.Runtime Note.Erased _ -> []
-              | Core.Runtime _ a -> [a]
-              | Core.BoxIntro a -> [a]
-              | Core.Unbox a -> [a]
-              | _ -> []
-            in
-            unseenAmong lost (V.append rest next)
-
-fun scrutineeOf (c : Core) : Core = match c with | Core.Case s _ -> s | _ -> Core.Error
 
 -- Whether two terms are the same, whatever their variables are called.
 @pub(pkg) fun alike (a : Core) (b : Core) : Bool =
@@ -686,3 +215,695 @@ fun scrutineeOf (c : Core) : Core = match c with | Core.Case s _ -> s | _ -> Cor
   | (Core.Splice x, Core.Splice y) -> alike x y
   | (Core.Error, Core.Error) -> True
   | _ -> False
+
+-- --- going through a node ------------------------------------------------------
+
+-- The most functions a node applies as it goes; after that each is a node.
+fun mostSteps () : Int = 400
+
+-- The most tests inside each other that are looked in for what they say.
+fun mostTests () : Int = 8
+
+-- The level of the first of the variables that stand for what a call gives
+-- back, past any there is.
+fun givenBack () : Int = 1099511627776
+
+-- A variable (or, of what a node knows, a parameter), a number, or anything
+-- else, in a comparison.
+@pub(pkg)
+@derive(PartialEq)
+data Atom = Var Int | Number Int | Other
+
+-- What a test says: `lo < hi`, or, if it is not strict, `lo <= hi`.
+@pub(pkg)
+@derive(PartialEq)
+data Fact = Fact Atom Atom Bool
+
+-- Going through a node: which, the level of its first parameter, and how many
+-- functions it has applied; what calls have given back; and the values of which
+-- nothing is known that have been gone through already, under no test that is
+-- not around here too.
+record Walk s = {
+  graph : Graph s,
+  from : Int,
+  base : Int,
+  steps : StRef s Int,
+  given : StRef s Int,
+  escaped : StRef s [Value]
+}
+
+-- What is around something in it. For each variable from `base` on, which
+-- parameter it came out of and how it relates to it; those that are functions in
+-- something smaller, whose every result is (the `k` of `Get k`, by which `k s` is
+-- smaller than `Get k` too); the splits (the
+-- constructor, the levels its arguments were bound at, and where the variable
+-- split came from: that constructor applied to those variables is the variable
+-- again, so `ack (S m) n` passes `ack`'s own first argument back); what the
+-- tests say; and the functions being gone through of which nothing is known,
+-- each inside the one before.
+record Here = {
+  origin : [Maybe (Int, Int)],
+  branches : [Int],
+  splits : [(Int, [Int], Maybe (Int, Int))],
+  facts : [Fact],
+  escaping : [Core]
+}
+
+fun lvlOf (w : Walk s) (at : Here) : Int = w.base + V.len at.origin
+
+-- Everything a node does, `values` being what it is given, the variables of
+-- `arity` parameters in them.
+@pub(pkg) fun goThrough (g : Graph s) (from : Int) (base : Int) (count : Int) (facts : [Fact]) each : () ! { St s | e } =
+  let w = Walk { graph = g, from, base, steps = newRef 0, given = newRef 0, escaped = newRef [] } in
+  let place = \a -> match a with | Atom.Var p -> Atom.Var (base + p) | _ -> a in
+  let at =
+    Here {
+      origin = V.map (\p -> Just (p, same ())) (V.range 0 count),
+      branches = [],
+      splits = [],
+      facts = V.map (\f -> match f with | Fact.Fact lo hi strict -> Fact.Fact (place lo) (place hi) strict) facts,
+      escaping = []
+    }
+  in
+  each w at
+
+-- A definition's body, and what is given to what that comes to.
+@pub(pkg) fun compute (w : Walk s) (at : Here) (env : Env) (body : Core) (more : [Value]) : () ! { St s | e } =
+  escape w at (give w at (term w at env body) more)
+
+-- A function, given these.
+@pub(pkg) fun runs (w : Walk s) (at : Here) (f : Value) (args : [Value]) : () ! { St s | e } =
+  match f with
+  | Value.Lam _ (Closure.Closure env body) -> compute w at (Va.push env (V.getOr Value.Error args 0)) body (V.drop args 1)
+  | _ -> ()
+
+-- What a call gives back.
+fun anything (w : Walk s) : Value ! { St s | e } =
+  let n = getRef w.given + 1 in
+  let u = setRef w.given n in
+  Va.vvar (givenBack () + n) "x"
+
+fun stepped (w : Walk s) : Int ! { St s | e } =
+  let n = getRef w.steps + 1 in
+  let u = setRef w.steps n in
+  n
+
+-- What a term comes to, having gone through what computing it does.
+@pub(pkg) fun term (w : Walk s) (at : Here) (env : Env) (c : Core) : Value ! { St s | e } =
+  let tc = w.graph.tc in
+  let each = \cs -> V.foldl (\acc x -> let v = term w at env x in ()) () cs in
+  match c with
+  | Core.Runtime _ inner -> term w at env inner
+  | Core.Opaque u x -> reach w at u x [] None
+  | Core.App _ _ ->
+      let (head, given) = applied c [] in
+      let args = V.map (\a -> term w at env a) given in
+      (match head with
+       | Core.Opaque u x -> reach w at u x args None
+       | _ -> give w at (term w at env head) args)
+  | Core.Let _ e body -> term w at (Va.push env (term w at env e)) body
+  | Core.Case s alts -> cases w at (term w at env s) env alts
+  | Core.BoxIntro a -> Value.BoxIntro (term w at env a)
+  | Core.Unbox a -> vunbox tc (forceNamed tc (term w at env a))
+  -- a handler's clauses are run by what is handled, and what it gives back goes
+  -- to one of them
+  | Core.Handle body ret ops ->
+      let u =
+        V.foldl
+          (\acc part -> escape w at (term w at env part))
+          ()
+          (V.append [body, ret] (V.map (\o -> match o with | OpClause.OpClause _ _ _ b -> b) ops))
+      in
+      anything w
+  -- (a quote is code, which runs only where it is spliced: gone through all the
+  -- same, as if it ran)
+  | Core.Quote a -> (let u = escape w at (term w at env a) in eval tc env c)
+  | Core.Splice a -> (let u = escape w at (term w at env a) in anything w)
+  | Core.Code a -> (let u = each [a] in eval tc env c)
+  -- (a type with a call in it is one to be computed, by the checker)
+  | Core.Pi name _ g r dom cod ->
+      let u = each [g, r, dom] in
+      let u2 = under w at 1 None (\at2 -> let v = term w at2 (Va.push env (Va.vvar (lvlOf w at) name)) cod in ()) in
+      eval tc env c
+  | Core.BoxTy a b -> (let u = each [a, b] in eval tc env c)
+  | Core.Comp a b -> (let u = each [a, b] in eval tc env c)
+  | Core.GradeAdd a b -> (let u = each [a, b] in eval tc env c)
+  | Core.GradeMul a b -> (let u = each [a, b] in eval tc env c)
+  | Core.GradeRange a b -> (let u = each [a, b] in eval tc env c)
+  | Core.Row ls ts -> (let u = each (V.append ls ts) in eval tc env c)
+  | _ -> eval tc env c
+
+-- A term's head, through the notes on it, and what it is given.
+fun applied (c : Core) (args : [Core]) : (Core, [Core]) =
+  match c with
+  | Core.App f a -> applied f (V.append [a] args)
+  | Core.Runtime _ inner -> applied inner args
+  | _ -> (c, args)
+
+fun cases (w : Walk s) (at : Here) (v0 : Value) (env : Env) (alts : [CaseAlt]) : Value ! { St s | e } =
+  let v = headOf w v0 in
+  match chosen v alts with
+  | Just (body, fields) -> term w at (V.foldl Va.push env fields) body
+  | None ->
+      -- (what is looked in, and cannot be, may be taken apart there)
+      let u = escape w at v in
+      let each = V.map (\a -> alternative w at v env a (\at2 env2 -> concerned w.graph (term w at2 env2 (bodyOf a)))) alts in
+      -- (what comes of it is of no more use than what comes of a call, if it is
+      -- data)
+      let waits = applySpine w.graph.tc v [Elim.Case env alts] in
+      if not (V.any (\c -> c) each) and concerned w.graph waits then anything w else waits
+
+fun bodyOf (a : CaseAlt) : Core = match a with | CaseAlt.CaseAlt _ _ _ body -> body
+
+-- Something in an alternative of a `case` on `v`, of which nothing is known:
+-- what comes out of a split is smaller than what went in; and a branch of a test
+-- knows what the test said.
+fun alternative (w : Walk s) (at : Here) (v : Value) (env : Env) (alt : CaseAlt) each =
+  match alt with
+  | CaseAlt.CaseAlt h _ vars _ ->
+      let lvl = lvlOf w at in
+      let n = V.len vars in
+      let whole = originOf w at v in
+      let env2 = V.foldl (\acc i -> Va.push acc (Va.vvar (lvl + i) "x")) env (V.range 0 n) in
+      let at2 =
+        match h with
+        | Head.BoolLit b -> { at | facts = V.append at.facts (pick (condition w v (mostTests ())) b) }
+        | Head.Con c ->
+            { at | splits = V.pushBack at.splits (c, V.range lvl (lvl + n), whole), branches = V.append at.branches (branchesOf w.graph.tc c n lvl) }
+      in
+      under w at2 n (M.map (\pr -> (fst pr, smaller ())) whole) (\at3 -> each at3 env2)
+
+-- Which of the `n` variables a constructor's split binds, from `lvl`, are functions
+-- each of whose results is part of what was split, as a smaller tree is: a node
+-- with so many branches. Not if what it gives is of a type that goes by what it
+-- takes, which may be one that the split's is in, as `(a : Type) -> a` may; nor if
+-- it has effects, by which something else says what it gives.
+fun branchesOf (tc : Checker s) (c : Int) (n : Int) (lvl : Int) : [Int] ! { St s | e } =
+  match (Hm.lookup c (getRef tc.ctors), Hm.lookup c (getRef tc.constants)) with
+  | (Just (T.CtorInfo.CtorInfo _ _ _ params fields), Just ty0) ->
+      let before = if params + fields > n then params + fields - n else 0 in
+      snd
+        (V.foldl
+          (\acc i ->
+            match acc with
+            | (None, out) -> (None, out)
+            | (Just ty, out) ->
+                (match force tc ty with
+                 | Value.Pi _ _ _ _ dom cod ->
+                     let own = i >= before in
+                     let next = if own and isBranch tc dom (lvl + n) (lvl + n) then V.pushBack out (lvl + i - before) else out in
+                     (Just (apply tc cod (Va.vvar (if own then lvl + i - before else givenBack ()) "x")), next)
+                 | _ -> (None, out)))
+          (Just ty0, [])
+          (V.range 0 (params + fields)))
+  | _ -> []
+
+fun isBranch (tc : Checker s) (ty : Value) (first : Int) (lvl : Int) : Bool ! { St s | e } =
+  match force tc ty with
+  | Value.Pi _ _ _ _ _ cod -> isBranch tc (apply tc cod (Va.vvar lvl "x")) first (lvl + 1)
+  | Value.Comp _ _ -> False
+  | v -> lvl > first and not (V.any (\l -> l >= first) (levelsIn (quote tc lvl v) lvl []))
+
+fun under (w : Walk s) (at : Here) (n : Int) (origin : Maybe (Int, Int)) each =
+  let before = getRef w.escaped in
+  let out = each { at | origin = V.append at.origin (V.replicate n origin) } in
+  let u = setRef w.escaped before in
+  out
+
+-- --- functions ---------------------------------------------------------------
+
+-- A value as it is: a definition that is given something of the group is left as
+-- it is, since unfolding it is running it.
+fun headOf (w : Walk s) (v0 : Value) : Value ! { St s | e } =
+  let v = forceNamed w.graph.tc v0 in
+  match v with
+  | Value.Opaque _ _ _ -> if concerned w.graph v then v else force w.graph.tc v
+  | _ -> v
+
+-- What a function comes to, given these.
+fun give (w : Walk s) (at : Here) (f0 : Value) (args : [Value]) : Value ! { St s | e } =
+  let tc = w.graph.tc in
+  if V.isEmpty args then f0
+  else
+    let f = headOf w f0 in
+    if not (concerned w.graph f) and not (V.any (\a -> concerned w.graph a) args) then
+      -- (what has nothing to do with the group, a library's, is not gone
+      -- through)
+      V.foldl (\g a -> vapp tc (unnamed tc g) a) f args
+    else
+      match f with
+      | Value.Lam _ (Closure.Closure env body) ->
+          if stepped w > mostSteps () then
+            (let u = calls w at What.Function (V.append [f] args) (1 + V.len args) in anything w)
+          else give w at (term w at (Va.push env (V.getOr Value.Error args 0)) body) (V.drop args 1)
+      | Value.Opaque u x sp ->
+          (match argumentsOf sp with
+           | Just before -> reach w at u x args (Just before)
+           | None -> otherwise w at f args)
+      | _ -> otherwise w at f args
+
+-- A definition at the top level as what it is, and nothing else.
+fun unnamed (tc : Checker s) (v0 : Value) : Value ! { St s | e } =
+  let v = forceNamed tc v0 in
+  match v with
+  | Value.Opaque u _ sp ->
+      if Hm.member u (getRef tc.transparent) then v
+      else (match Hm.lookup u (getRef tc.globals) with | Just g -> unnamed tc (applySpine tc g sp) | None -> v)
+  | _ -> v
+
+-- The same of what is no function of its own: a `case` that waits, or a variable
+-- or what came of a call, of which nothing is known.
+fun otherwise (w : Walk s) (at : Here) (f : Value) (args : [Value]) : Value ! { St s | e } =
+  match waiting f with
+  | Just _ -> eachWay w at f args
+  | None -> (let u = V.foldl (\acc a -> escape w at a) () args in anything w)
+
+-- A `case` that waits, its alternatives being functions, given these: each of
+-- them is.
+fun eachWay (w : Walk s) (at : Here) (f : Value) (args : [Value]) : Value ! { St s | e } =
+  let tc = w.graph.tc in
+  match waiting f with
+  | None -> anything w
+  | Just (v, env, alts, rest) ->
+      let each =
+        V.map
+          (\a ->
+            alternative w at v env a (\at2 env2 ->
+              concerned w.graph (give w at2 (applySpine tc (eval tc env2 (bodyOf a)) rest) args)))
+          alts
+      in
+      if V.any (\c -> c) each then V.foldl (\g a -> vapp tc g a) f args else anything w
+
+-- What a definition comes to, given `before`, if that was done before, and now
+-- `args`: called, if that is all it waits for.
+fun reach (w : Walk s) (at : Here) (u : Int) (x : String) (args : [Value]) (before : Maybe [Value]) : Value ! { St s | e } =
+  let g = w.graph in
+  let tc = g.tc in
+  let all = V.append (M.unwrapOr [] before) args in
+  let value = Value.Opaque u x (V.map Elim.App all) in
+  if Hm.member u (getRef tc.ctors) then value
+  else if isGlobal g u then
+    -- (one at the top level that is not recursive: what it is)
+    (if V.isEmpty all then value else give w at (unnamed tc (Value.Opaque u x [])) all)
+  else if not (watches g u) and not (V.any (\a -> concerned g a) all) then
+    V.foldl (\f a -> vapp tc (unnamed tc f) a) (Value.Opaque u x []) all
+  else
+    match (projection g u, recordOf g u) with
+    | (Just (field, params), _) -> if V.len all <= params then value else method w at field params all value
+    | (_, Just (_, n0, _)) ->
+        let n = n0 + aroundOf g u in
+        -- (an instance's record is made when it is given all it takes)
+        let u2 =
+          if V.len all == n and M.map V.len before != Just n then
+            (if watches g u and n0 == 0 then usesMaking g w.from u else makes w at u all)
+          else ()
+        in
+        value
+    | _ ->
+        if isFunction g u all then value
+        else if watches g u then (let u2 = calls w at (What.Of u None) (V.drop all (aroundOf g u)) 0 in anything w)
+        else
+          -- one that computes, given this, does what it does
+          (match if getRef w.steps < mostSteps () then unfolds g u all else None with
+           | Just (env, body, n) ->
+               let k = stepped w in
+               give w at (term w at env body) (V.drop all n)
+           | None -> (let u2 = calls w at (What.Of u None) all (V.len all) in anything w))
+
+-- The making of an instance, given what it takes.
+fun makes (w : Walk s) (at : Here) (u : Int) (all : [Value]) : () ! { St s | e } =
+  let args = V.drop all (aroundOf w.graph u) in
+  calls w at (What.Making u) args (V.len args)
+
+-- The `field`th method of the instance `all` has after `params` others, given
+-- the rest.
+fun method (w : Walk s) (at : Here) (field : Int) (params : Int) (all : [Value]) (value : Value) : Value ! { St s | e } =
+  let g = w.graph in
+  let tc = g.tc in
+  let dictionary = headOf w (V.getOr Value.Error all params) in
+  let rest = V.drop all (params + 1) in
+  match (writtenOut tc dictionary, instanceOf g dictionary) with
+  | (Just (n, fields), _) -> give w at (V.getOr Value.Error fields (n + field)) rest
+  | (_, Just (v, given)) ->
+      (match recordOf g v with
+       | None -> anything w
+       | Just (env0, _, fields) ->
+           let e = V.getOr Core.Error fields field in
+           let waits = arity e in
+           let env = V.foldl Va.push env0 (V.drop given (aroundOf g v)) in
+           -- one that is another function, or a superclass, is that: what there
+           -- was to compute is computed when the instance is made
+           let is = if waits == 0 then eval tc env e else Value.Error in
+           if waits == 0 and hasFunction g is then give w at is rest
+           else if V.len rest < waits then value
+           else
+             let inner = V.foldl Va.push env (V.take rest waits) in
+             let body = snd (lambdasOf e) in
+             -- one that computes, given this, does what it does
+             if not (watches g v) and getRef w.steps < mostSteps () and decides tc inner body then
+               let k = stepped w in
+               give w at (term w at inner body) (V.drop rest waits)
+             else (let u = callsMethod w at v field given rest in anything w))
+  | _ ->
+      -- (nothing is known of which)
+      let u = escape w at dictionary in
+      let u2 = V.foldl (\acc a -> escape w at a) () rest in
+      anything w
+
+-- A record written out: how many parameters its type has, and all it is made of.
+fun writtenOut (tc : Checker s) (v : Value) : Maybe (Int, [Value]) ! { St s | e } =
+  match v with
+  | Value.Opaque c _ sp ->
+      (match (Hm.lookup c (getRef tc.ctors), argumentsOf sp) with
+       | (Just (T.CtorInfo.CtorInfo _ _ _ params _), Just args) -> Just (params, args)
+       | _ -> None)
+  | _ -> None
+
+fun callsMethod (w : Walk s) (at : Here) (v : Int) (field : Int) (given : [Value]) (rest : [Value]) : () ! { St s | e } =
+  let g = w.graph in
+  let own = V.drop given (aroundOf g v) in
+  let all = V.append own rest in
+  let knownTo =
+    if not (watches g v) then V.len all
+    -- (one of the group is its own, unless what it is given is)
+    else if V.any (\a -> concerned g a) own then V.len own
+    else 0
+  in
+  calls w at (What.Of v (Just field)) all knownTo
+
+-- A call of something, given `args`, the first `knownTo` of which it is to know,
+-- if they are functions.
+fun calls (w : Walk s) (at : Here) (what : What) (args : [Value]) (knownTo : Int) : () ! { St s | e } =
+  match target w.graph what args knownTo at.facts with
+  | Just (to, given, gone) ->
+      let m = arityOf w.graph to in
+      let u = addEdge w.graph (Call.Call w.from to (summary w at m given)) (V.len given < m) in
+      -- (past what it takes, nothing is known of what it is given)
+      V.foldl (\acc a -> escape w at a) () (V.append (V.drop given m) gone)
+  -- what it is cannot be looked at
+  | None -> V.foldl (\acc a -> escape w at a) () args
+
+-- A value of which nothing is known of what becomes: whatever a function in it
+-- does, given anything.
+fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
+  let g = w.graph in
+  let v = forceNamed g.tc v0 in
+  if not (concerned g v) or V.any (\o -> sameValue g o v) (getRef w.escaped) then ()
+  else
+    let u0 = setRef w.escaped (V.pushBack (getRef w.escaped) v) in
+    match v with
+    | Value.Lam x (Closure.Closure env body) ->
+        if stepped w > mostSteps () or V.any (\o -> alike o body) at.escaping then calls w at What.Function [v] 1
+        else
+          let arg = Va.vvar (lvlOf w at) x in
+          under w { at | escaping = V.pushBack at.escaping body } 1 None (\at2 -> escape w at2 (term w at2 (Va.push env arg) body))
+    | Value.BoxIntro a -> escape w at a
+    | Value.Quote a -> escape w at a
+    | Value.Opaque u _ sp ->
+        (match argumentsOf sp with
+         | None -> escapeEachWay w at v
+         | Just args ->
+             if Hm.member u (getRef g.tc.ctors) then V.foldl (\acc a -> escape w at a) () args
+             else escapeDefinition w at u args)
+    | _ -> escapeEachWay w at v
+
+fun escapeEachWay (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
+  let tc = w.graph.tc in
+  match waiting v0 with
+  | None -> ()
+  | Just (v, env, alts, rest) ->
+      V.foldl
+        (\acc a -> alternative w at v env a (\at2 env2 -> escape w at2 (applySpine tc (eval tc env2 (bodyOf a)) rest)))
+        ()
+        alts
+
+-- The same of a definition that waits for more than `args`.
+fun escapeDefinition (w : Walk s) (at : Here) (u : Int) (args : [Value]) : () ! { St s | e } =
+  let g = w.graph in
+  match (projection g u, recordOf g u) with
+  | (Just (field, params), _) ->
+      (match M.andThen (\d -> instanceOf g d) (V.get args params) with
+       | Just (v, given) -> callsMethod w at v field given (V.drop args (params + 1))
+       | None -> V.foldl (\acc a -> escape w at a) () args)
+  | (_, Just (_, n, fields)) ->
+      let u1 = if V.len args < n + aroundOf g u then makes w at u args else () in
+      -- (any method of it, with anything)
+      V.foldl (\acc i -> callsMethod w at u i args []) () (V.range 0 (V.len fields))
+  | _ ->
+      if watches g u then calls w at (What.Of u None) (V.drop args (aroundOf g u)) 0
+      else calls w at (What.Of u None) args (V.len args)
+
+-- --- sizes -------------------------------------------------------------------
+
+-- Where a value came from. (A box is as large as what is in it.)
+fun originOf (w : Walk s) (at : Here) (v0 : Value) : Maybe (Int, Int) ! { St s | e } =
+  match headOf w v0 with
+  | Value.Rigid l _ sp ->
+      let came = if l < w.base then None else M.andThen (\o -> o) (V.get at.origin (l - w.base)) in
+      if V.all (\e -> match e with | Elim.Unbox -> True | _ -> False) sp then came
+      else if V.elem l at.branches and V.all (\e -> match e with | Elim.App _ -> True | _ -> False) sp then
+        (match came with | Just (p, r) -> if r == smaller () then came else None | None -> None)
+      else None
+  | Value.BoxIntro a -> originOf w at a
+  -- a split variable, put back together
+  | Value.Opaque u _ sp ->
+      (match (Hm.lookup u (getRef w.graph.tc.ctors), argumentsOf sp) with
+       | (Just (T.CtorInfo.CtorInfo _ _ _ params _), Just args) ->
+           -- (its type's parameters are no part of it, and are written where it
+           -- is put back together: the `a` of `x :: xs`)
+           let is = \av -> match headOf w (fst av) with | Value.Rigid k _ xs -> V.isEmpty xs and k == snd av | _ -> False in
+           V.foldl
+             (\acc sp2 ->
+               match sp2 with
+               | (con, vars, origin) ->
+                   if con == u and M.isSome origin and V.len args == V.len vars and V.all is (V.drop (V.zip args vars) params) then origin else acc)
+             None
+             at.splits
+       | _ -> None)
+  | _ -> None
+
+-- The parameter a value is, as it is.
+fun paramOf (w : Walk s) (at : Here) (v : Value) : Maybe Int ! { St s | e } =
+  match originOf w at v with | Just (p, r) -> if r == same () then Just p else None | None -> None
+
+-- A parameter plus or minus a number: which, and by how much.
+fun countedBy (w : Walk s) (at : Here) (v : Value) : Maybe (Int, Int) ! { St s | e } =
+  let numberOf = \a -> match headOf w a with | Value.Lit (Literal.Int k) -> if k >= 1 then Just k else None | _ -> None in
+  match headOf w v with
+  | Value.Prim p args ->
+      let a = V.getOr Value.Error args 0 in
+      let b = V.getOr Value.Error args 1 in
+      if V.len args != 2 then None
+      else
+        (match p with
+         | Prim.IntSub -> (match (paramOf w at a, numberOf b) with | (Just q, Just k) -> Just (q, 0 - k) | _ -> None)
+         | Prim.IntAdd ->
+             (match (paramOf w at a, numberOf b, numberOf a, paramOf w at b) with
+              | (Just q, Just k, _, _) -> Just (q, k)
+              | (_, _, Just k, Just q) -> Just (q, k)
+              | _ -> None)
+         | _ -> None)
+  | _ -> None
+
+fun factParam (w : Walk s) (at : Here) (a : Atom) : Maybe Int =
+  match a with
+  | Atom.Var l ->
+      if l < w.base then None
+      else (match V.get at.origin (l - w.base) with | Just (Just (p, r)) -> if r == same () then Just p else None | _ -> None)
+  | _ -> None
+
+fun atomOf (w : Walk s) (v : Value) : Atom ! { St s | e } =
+  match headOf w v with
+  | Value.Rigid l _ sp -> if V.isEmpty sp then Atom.Var l else Atom.Other
+  | Value.Lit (Literal.Int n) -> Atom.Number n
+  | _ -> Atom.Other
+
+-- What a test says where it is true, and where it is false: `a < b`, or else `b
+-- <= a`; and of a `case` on another test, what each says where it can be so:
+-- `not t`, `s && t`, `s || t`.
+fun condition (w : Walk s) (v0 : Value) (depth : Int) : ([Fact], [Fact]) ! { St s | e } =
+  let tc = w.graph.tc in
+  let v1 = headOf w v0 in
+  -- (one by a definition, `both s t`: what that comes to)
+  let v =
+    match v1 with
+    | Value.Opaque u _ sp if M.isSome (argumentsOf sp) and not (concerned w.graph v1) -> M.unwrapOr v1 (unfoldStuck tc u sp)
+    | _ -> v1
+  in
+  match v with
+  | _ if depth == 0 -> ([], [])
+  | Value.Prim Prim.IntLt xs if V.len xs == 2 ->
+      let a = atomOf w (V.getOr Value.Error xs 0) in
+      let b = atomOf w (V.getOr Value.Error xs 1) in
+      ([Fact.Fact a b True], [Fact.Fact b a False])
+  | _ ->
+      (match waiting v with
+       | Just (test, env, alts, rest) if V.isEmpty rest ->
+           let gives =
+             \(b : Bool) ->
+               M.map
+                 (\a -> headOf w (eval tc env (bodyOf a)))
+                 (V.find (\a -> match a with | CaseAlt.CaseAlt (Head.BoolLit c) _ _ _ -> c == b | _ -> False) alts)
+           in
+           (match (gives True, gives False) with
+            | (Just t, Just f) ->
+                let (yes, no) = condition w test (depth - 1) in
+                let is = \x (b : Bool) -> match x with | Value.Lit (Literal.Bool c) -> c == b | _ -> False in
+                -- (it is `b` by one way alone, if the other never is)
+                let when =
+                  \(b : Bool) ->
+                    if is f (not b) then V.append yes (pick (condition w t (depth - 1)) b)
+                    else if is t (not b) then V.append no (pick (condition w f (depth - 1)) b)
+                    else []
+                in
+                (when True, when False)
+            | _ -> ([], []))
+       | _ -> ([], []))
+
+fun pick (both : ([Fact], [Fact])) (b : Bool) : [Fact] = if b then fst both else snd both
+
+fun largest () : Int = 9223372036854775807
+
+fun smallest () : Int = 0 - largest () - 1
+
+-- Whether a test around here says `p` is above something, and far enough above
+-- the smallest there is for `k` less not to be past it: one less is not, of what
+-- is above anything.
+fun boundedBelow (w : Walk s) (at : Here) (p : Int) (k : Int) : Bool =
+  V.any
+    (\f ->
+      match f with
+      | Fact.Fact lo hi strict ->
+          factParam w at hi == Just p
+            and (match lo with
+                 | Atom.Number n -> (if strict and n < largest () then n + 1 else n) >= smallest () + k
+                 | _ -> strict and k == 1))
+    at.facts
+
+-- Whether one says it is below something, and `k` more is not past the largest:
+-- one more is not, of what is below anything.
+fun boundedAbove (w : Walk s) (at : Here) (p : Int) (k : Int) : Bool =
+  V.any
+    (\f ->
+      match f with
+      | Fact.Fact lo hi strict ->
+          factParam w at lo == Just p
+            and (match hi with
+                 | Atom.Number n -> (if strict and n > smallest () then n - 1 else n) <= largest () - k
+                 | _ -> strict and k == 1))
+    at.facts
+
+-- The summary of a call of what has `m` parameters with `args`.
+fun summary (w : Walk s) (at : Here) (m : Int) (args : [Value]) : [Maybe (Int, Int)] ! { St s | e } =
+  let n = arityOf w.graph w.from in
+  let each = \f -> V.map (\j -> match V.get args j with | Just a -> f a | None -> None) (V.range 0 m) in
+  let origins = each (\a -> originOf w at a) in
+  let params = V.map (\o -> match o with | Just (p, r) -> if r == same () then Just p else None | None -> None) origins in
+  let steps = each (\a -> countedBy w at a) in
+  let wc =
+    V.foldl
+      (\acc st ->
+        match st with
+        | Just (p, k) ->
+            if (if k < 0 then boundedBelow w at p (0 - k) else boundedAbove w at p k) then ()
+            else counts w.graph (k < 0) (V.any (\f -> match f with | Fact.Fact lo _ _ -> factParam w at lo == Just p) at.facts)
+        | None -> ())
+      ()
+      steps
+  in
+  let counting =
+    \(slot : Int -> Slot) bounded ->
+      V.map
+        (\ps ->
+          match ps with
+          | (Just p, _) -> Just (placeIn n (slot p), same ())
+          | (_, Just (p, k)) -> if bounded p k then Just (placeIn n (slot p), smaller ()) else None
+          | _ -> None)
+        (V.zip params steps)
+  in
+  let down = counting Slot.Down (\p k -> k < 0 and boundedBelow w at p (0 - k)) in
+  let up = counting Slot.Up (\p k -> k > 0 and boundedAbove w at p k) in
+  V.concat [origins, down, up]
+
+-- What tests say of what a call is given, by where each is in that.
+@pub(pkg) fun factsOf (facts : [Fact]) (given : [Value]) : [Fact] =
+  let place =
+    \a ->
+      match a with
+      | Atom.Var l ->
+          (match V.find (\i -> match V.get given i with | Just (Value.Rigid k _ sp) -> V.isEmpty sp and k == l | _ -> False) (V.range 0 (V.len given)) with
+           | Just i -> Atom.Var i
+           | None -> Atom.Other)
+      | _ -> a
+  in
+  let isVar = \a -> match a with | Atom.Var _ -> True | _ -> False in
+  V.foldl
+    (\acc f ->
+      match f with
+      | Fact.Fact lo hi strict ->
+          let a = place lo in
+          let b = place hi in
+          let fact = Fact.Fact a b strict in
+          if (isVar a or isVar b) and not (V.elem fact acc) then V.pushBack acc fact else acc)
+    []
+    facts
+
+-- The alternative for a value, and its fields (`Strata.Eval`'s own is not for
+-- others).
+fun chosen (v : Value) (alts : [CaseAlt]) : Maybe (Core, [Value]) =
+  match v with
+  | Value.Lit (Literal.Bool b) ->
+      V.foldl (\acc a -> match (acc, a) with | (None, CaseAlt.CaseAlt (Head.BoolLit x) _ _ body) -> if x == b then Just (body, []) else None | _ -> acc) None alts
+  | Value.Opaque u _ sp ->
+      V.foldl
+        (\acc a ->
+          match (acc, a) with
+          | (None, CaseAlt.CaseAlt (Head.Con c) _ vars body) ->
+              let given = V.concatMap (\el -> match el with | Elim.App x -> [x] | _ -> []) (V.drop sp (V.len sp - V.len vars)) in
+              if c == u and V.len given == V.len vars then Just (body, given) else None
+          | _ -> acc)
+        None
+        alts
+  | _ -> None
+
+-- A definition applied to `args`, where it unfolds: its body as it is written,
+-- the environment that is in, with its parameters, and how many it has.
+fun unfolds (g : Graph s) (u : Int) (args : [Value]) : Maybe (Env, Core, Int) ! { St s | e } =
+  match Hm.lookup u (getRef g.tc.transparent) with
+  | None -> None
+  | Just (env0, n, body) ->
+      if V.len args < n or V.elem u (getRef g.tc.onCase) then None
+      else
+        let env = V.foldl Va.push env0 (V.take args n) in
+        if decides g.tc env body then Just (env, body, n) else None
+
+-- Whether a case tree chooses its way down to a right-hand side.
+fun decides (tc : Checker s) (env : Env) (c : Core) : Bool ! { St s | e } =
+  match c with
+  | Core.Runtime _ inner -> decides tc env inner
+  | Core.Let _ e body -> decides tc (Va.push env (eval tc env e)) body
+  | Core.Case s alts ->
+      (match chosen (force tc (eval tc env s)) alts with
+       | Just (body, fields) -> decides tc (V.foldl Va.push env fields) body
+       | None -> False)
+  | _ -> True
+
+-- A `case` that waits: on what, its alternatives and where they are, and what is
+-- done with what it comes to. (The last: what is before it is what it waits on.)
+fun waiting (v : Value) : Maybe (Value, Env, [CaseAlt], [Elim]) =
+  let split =
+    \sp on ->
+      let isCase = \i -> match V.get sp i with | Just (Elim.Case _ _) -> True | _ -> False in
+      match V.last (V.filter isCase (V.range 0 (V.len sp))) with
+      | Just i ->
+          (match V.get sp i with
+           | Just (Elim.Case env alts) -> Just (on (V.take sp i), env, alts, V.drop sp (i + 1))
+           | _ -> None)
+      | None -> None
+  in
+  match v with
+  | Value.Opaque u x sp -> split sp (\s -> Value.Opaque u x s)
+  | Value.Rigid l x sp -> split sp (\s -> Value.Rigid l x s)
+  | Value.Flex m sp -> split sp (\s -> Value.Flex m s)
+  | Value.Stuck h sp -> split sp (\s -> if V.isEmpty s then h else Value.Stuck h s)
+  | _ -> None

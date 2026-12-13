@@ -1,14 +1,62 @@
 //! What calls what in a recursive group, for [`super::termination`] to see
 //! whether every way round ends.
 //!
-//! A node is a definition of the group, or what it passes itself to: what a
-//! definition gives itself to may call it. `size (Node kids) = 1 + sum (map
-//! size kids)` is seen to end by looking at `map` given `size`, which calls it
-//! with what is in the list it is given. That is a definition like the others,
-//! with a parameter that is known ([`Known`]), and it is so for a function
-//! that names one of the group, `map (\k -> 2 * size k) kids`. What is given
-//! one and cannot be looked at, as it does not unfold, may call it with
-//! anything.
+//! A node is something that runs: a definition of the group; a method of an
+//! instance, or the making of one; another definition, where it is given a
+//! function that names one of the group; or a function that is written inside
+//! one of those. Each is gone through once, as it would run, with nothing
+//! known of what it is given but what is said below ([`super::trace`]), and
+//! each call it makes is an edge, with how what is given compares with what
+//! the caller was given. Whether the edges can go round for ever is for
+//! [`super::termination`] to say.
+//!
+//! # What is known
+//!
+//! `size (Node kids) = 1 + sum (map size kids)` ends by what `map` does with
+//! `size`. So a definition outside the group that is given a function is gone
+//! through with that function, as a node of its own: `map`, knowing `size`,
+//! calls `size` with what is in the list it has. `map (\k -> n + size k) kids`
+//! is the same, knowing a function that has `n` in it; and `n` is a parameter
+//! of that node, which is given the caller's, so that what becomes of it is
+//! followed like anything else.
+//!
+//! What is known is the *shape* of what is given ([`Walk::shape`]): which
+//! functions, written where, and what functions those hold in turn. All that
+//! is data is a parameter. A program has so many functions written in it, so
+//! there are as many nodes as there are ways to put those inside each other.
+//!
+//! # Every function is run somewhere
+//!
+//! A function that names one of the group has its body gone through wherever it
+//! may be run: where it is applied; in the node that knows it; or, where
+//! nothing is known of what becomes of it, where it goes to that, with nothing
+//! known of what it is given ([`Walk::escape`]). Nothing is known of what
+//! becomes of a function that is given to one of the group, to what does not
+//! unfold or to a variable, is part of what a definition comes to, or is in
+//! what a `case` waits on. That is all there is: a function is a value, and
+//! there are these things to do with one, and to do nothing. One that is never
+//! run never calls.
+//!
+//! What one of the group gives back is a variable in its caller, and so is what
+//! another node does: what there is to run in it has been gone through where it
+//! comes from.
+//!
+//! # Limits
+//!
+//! Functions put inside each other may be put there for ever: `k h = .. k (\j
+//! -> h (S j)) ..`. There are three limits, and none of them says that
+//! something ends, or leaves out a call:
+//!
+//! * a shape has no more than [`LARGEST`] functions, nor [`DEEPEST`] of one
+//!   inside each other; and where there are [`BROAD`] nodes of one thing
+//!   already, which is far more than is written in most programs, no function
+//!   inside itself. One past that is a parameter, as data is, and goes where
+//!   nothing is known of it: its body is gone through there;
+//! * a node applies no more than [`super::trace::MOST_STEPS`] functions as it
+//!   goes. After that, one that is applied is a node, and the call of it an
+//!   edge. What it comes to is not known then, and that is all that is lost;
+//! * past [`MOST_NODES`] nodes nothing is judged: the group is taken not to
+//!   end, and is said to be too large to look at ([`Counted::Many`]).
 //!
 //! # Instances
 //!
@@ -17,129 +65,148 @@
 //! given what the instance is given, and then what the method is. `instance
 //! Show a => Show (Rose a)`, whose `show (Node x kids)` is `show x ++ show
 //! kids`, shows the list by `List`'s instance, given this one for what is in
-//! it: which is looked at with it, as `map` is above.
+//! it: which is gone through with it, as `map` is above. One of the group's own
+//! that is given something of the group, `m @{mk f}`, is a node that knows it
+//! too.
 //!
 //! The record itself is made of those fields, and one more node does that:
-//! what the fields that are no functions compute. It is done when the instance
+//! what the fields that are no functions compute. It is done where the instance
 //! is used, if it has parameters. With none it is done once, before anything
 //! uses it, so only its own making can go round: `instance K Int where lo = f
 //! 3; f x = x + 1` uses the record to make `lo`, before it is made.
 //!
-//! # What is accounted for
+//! # What is not gone through
 //!
-//! Every place that names one of the group is a call of it: with what it is
-//! given there; or, where it is only named, given on or kept, with anything,
-//! for nothing is known of who calls it. The one place that may leave it out is
-//! what some node is given, and there only as that node knows it: its body is
-//! what is computed with that very argument in it, so wherever it goes there it
-//! is named there, and the same is asked of that. So `known` is said of an
-//! argument in these cases and no others ([`Graph::calls_of`]):
-//!
-//! * it is one of those [`Graph::called_with`] gave the node, a function or a
-//!   record of them;
-//! * it is a method's instance, and each thing that is given which names one of
-//!   the group is such a one in the method's node. The instance is named by the
-//!   call itself, which is of its method, and of making it;
-//! * it is a method's instance given nothing that names one.
-//!
-//! One of the group's own is no different: an instance or a maker of records in
-//! the group, given something of the group, is another node than its own, which
-//! knows nothing of what it is given. (`mk k = M { m = \n -> k n }` calls
-//! nothing for all that its own node says; `m @{mk f}` calls `f`.)
-//!
-//! What computing an argument does before it is given on, `h (f n)`'s `f n`, is
-//! done where it is written and not where it goes, so a known one is still
-//! walked for that ([`Walk::given`]). Making a record is the same, and is seen
-//! in what is thrown away ([`super::trace`]), as [`Walk::term`]'s `Unbox`.
-//!
-//! Nothing else is left out. A definition not looked at, for it does not
-//! unfold, or there would be too many, makes no node, and so knows nothing:
-//! what it is given is walked. One with `! Div` in its type is not gone
-//! through, and its callers say so too.
-//!
-//! # What is looked at
-//!
-//! A definition's body, normal, with what normalising it throws away
-//! ([`super::trace`]). One whose type says `! Div` is not looked at: whatever
-//! calls it has `Div` too, so all of a way round that goes through it says so.
+//! A definition whose type says `! Div` by the arguments it has lambdas for:
+//! whatever calls it has `Div` too, so all of a way round that goes through it
+//! says so. (With fewer, `m x = let g = m x in \y -> y` at `a -> a -> a ! Div`,
+//! what it does before the last has no `Div`, and is gone through.)
 
 use super::core::{Core, Head, Lvl};
-use super::termination::{arity, lambdas, lambdas_of, place, slot, slots, spine, terminates, Call, Counted, Ends, Rel, Slot, Summary};
-use super::trace::{names, Trace};
-use super::value::{vvar, Env, Value};
-use super::{Checker, Ctx};
+use super::termination::{arity, lambdas_of, slots, spine, terminates, Call, Counted, Ends, Summary};
+use super::trace::{Fact, Walk};
+use super::value::{vvar, Closure, Elim, Env, Value};
+use super::{Checker, Ctx, MetaEntry};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-/// What is looked at for calls: one of the group's definitions, or something
-/// it calls with one of them, as it is then.
+/// What a node runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum What {
+    /// a definition; or a method of an instance, by its field
+    Of(usize, Option<usize>),
+    /// the making of an instance's record
+    Making(usize),
+    /// a function written inside something, which is what is known
+    Function,
+}
+
+/// Something that runs.
 struct Node {
-    /// what it is of
-    of: usize,
-    /// of an instance, a field; or, with none, making its record
-    field: Option<usize>,
-    /// the arguments known to have something of the group in them, as they
-    /// are given
-    known: Vec<(usize, Known)>,
-    /// what it computes, under its parameters: the variables of what is
-    /// known, and then those of its own that are not
-    body: Rc<Core>,
+    what: What,
+    /// the arguments whose shape is known, by where they are
+    known: Vec<(usize, Shape)>,
+    /// what was known to be so where it was called, of its parameters
+    facts: Vec<Fact>,
+    /// how many parameters it has: the data in what is known, and then the
+    /// arguments that are not
     arity: usize,
-    /// whether it is making a record
-    making: bool,
+    /// how many arguments it takes, those that are known among them
+    takes: usize,
     /// whether its type says that it may not end
     says_so: bool,
 }
 
-/// An argument, as a function of so many variables in it.
-#[derive(Clone, PartialEq)]
-struct Known {
-    variables: usize,
-    term: Rc<Core>,
+/// A function, or a record of them, with each thing in it that is data a
+/// variable: the first at [`HOLE`], and so on.
+#[derive(Clone)]
+struct Shape {
+    value: Rc<Value>,
+    data: usize,
 }
+
+/// An instance: where it is, how many parameters it has, and its fields.
+pub(super) type Record = (Env, usize, Rc<Vec<Rc<Core>>>);
 
 /// The definitions being looked at, and the calls found among them.
 pub(super) struct Graph<'a> {
-    chk: &'a Checker,
-    ctx: &'a Ctx,
+    pub(super) chk: &'a Checker,
+    pub(super) ctx: &'a Ctx,
     members: &'a [(usize, Rc<Core>)],
     /// whether a call of one is given all that is around it, as it is here
     lifted: bool,
     watched: HashSet<usize>,
     nodes: Vec<Node>,
     calls: HashSet<Call>,
+    /// the same as they were found
+    found: Vec<Call>,
     counted: Counted,
     /// what uses an instance with no parameters, which is made by now unless
     /// this is done in making it: which node does, and which makes that
     uses: HashSet<(usize, usize)>,
-    /// what a definition inside another is, once it has been asked for
-    inner: RefCell<HashMap<usize, Option<(Env, Rc<Core>)>>>,
+    /// what definitions are, once each has been asked for
+    defined: RefCell<HashMap<usize, Option<(Env, Rc<Core>)>>>,
+    projected: RefCell<HashMap<usize, Option<(usize, usize)>>>,
+    recorded: RefCell<HashMap<usize, Option<Record>>>,
+    /// the same of what metavariables were solved with
+    solved: RefCell<HashMap<usize, Option<Rc<Core>>>>,
+    /// what is at the top level, which names none of the group
+    outside: HashSet<*const Value>,
+    /// which functions name one of the group, by where they are: they are
+    /// kept, so that nothing else comes to be there
+    looked: RefCell<HashMap<*const Value, (Rc<Value>, bool)>>,
+    /// what a function has in it of what is around it, by where it is written
+    used: RefCell<HashMap<*const Core, (Rc<Core>, Rc<Vec<usize>>)>>,
     /// how many of the nodes are the group's own
     own: usize,
     /// whether there were too many to look at
     many: bool,
-    /// the calls of one that is given to what cannot be looked at
+    /// the calls with fewer arguments than there are to give
     handed: HashSet<Call>,
 }
 
-/// The most definitions looked at that are not the group's own, and the
-/// largest argument known.
-const MOST_NODES: usize = 400;
-const LARGEST_KNOWN: usize = 300;
+/// The most nodes there may be that are not the group's own.
+const MOST_NODES: usize = 1000;
 
-/// What an application may call: each with what it is given; and which of its
-/// own arguments those account for.
-struct Calls {
-    made: Vec<(usize, Vec<Rc<Core>>)>,
-    known: Vec<bool>,
-}
+/// The most functions there are in a shape, and the most of one inside each
+/// other; and that where there are [`BROAD`] nodes of one definition already.
+const LARGEST: usize = 200;
+const DEEPEST: usize = 64;
+const BROAD: usize = 24;
+const BROADEST: usize = 1;
+
+/// The level of the first of the data in a shape, which its variables are past.
+const HOLE: Lvl = 1 << 50;
 
 impl<'a> Graph<'a> {
     pub(super) fn new(chk: &'a Checker, ctx: &'a Ctx, members: &'a [(usize, Rc<Core>)]) -> Graph<'a> {
-        let watched = members.iter().map(|(u, _)| *u).collect();
-        let (calls, uses) = (HashSet::new(), HashSet::new());
-        Graph { chk, ctx, members, lifted: false, watched, nodes: Vec::new(), calls, counted: Counted::No, uses, inner: RefCell::default(), own: 0, many: false, handed: HashSet::new() }
+        // (a name inside a definition may come to be of the group after all, by
+        // an argument left out that is found to be)
+        let top = members.first().and_then(|(u, _)| chk.rec_defs.iter().rev().find(|d| d.unique == *u)).map_or(0, |d| d.from);
+        let outer = ctx.env.outer(ctx.lvl.saturating_sub(top));
+        Graph {
+            chk,
+            ctx,
+            members,
+            lifted: false,
+            watched: members.iter().map(|(u, _)| *u).collect(),
+            nodes: Vec::new(),
+            calls: HashSet::new(),
+            found: Vec::new(),
+            counted: Counted::No,
+            uses: HashSet::new(),
+            defined: RefCell::default(),
+            projected: RefCell::default(),
+            recorded: RefCell::default(),
+            solved: RefCell::default(),
+            outside: outer.iter().map(|v| Rc::as_ptr(&v)).chain(chk.globals.values().map(Rc::as_ptr)).collect(),
+            looked: RefCell::default(),
+            used: RefCell::default(),
+            own: 0,
+            many: false,
+            handed: HashSet::new(),
+        }
     }
 
     /// The same of definitions taken out from where they are: see
@@ -148,176 +215,217 @@ impl<'a> Graph<'a> {
         Graph { lifted: true, ..Graph::new(chk, ctx, members) }
     }
 
-    /// The group's own: each definition, or of an instance each field, and
-    /// the record.
-    pub(super) fn roots(&mut self) {
+    /// Every call there is: from the group's own, each definition, or of an
+    /// instance each field, and the record, and from what those call.
+    fn find(&mut self) {
         for (u, core) in self.members {
             match self.chk.trait_record(core) {
                 None => {
-                    self.node(*u, None, Vec::new());
+                    self.node(What::Of(*u, None), Vec::new(), Vec::new());
                 }
                 Some((_, fields)) => {
-                    self.node(*u, None, Vec::new());
+                    self.node(What::Making(*u), Vec::new(), Vec::new());
                     for i in 0..fields.len() {
-                        self.node(*u, Some(i), Vec::new());
+                        self.node(What::Of(*u, Some(i)), Vec::new(), Vec::new());
                     }
                 }
             }
         }
-    }
-
-    /// All that one of them computes.
-    pub(super) fn computed(&self, u: usize) -> Rc<Core> {
-        let bodies = self.nodes.iter().filter(|n| n.of == u).map(|n| n.body.clone());
-        Rc::new(Core::Row(bodies.collect(), Vec::new()))
-    }
-
-    pub(super) fn judge(&mut self) -> Ends {
-        self.roots();
         self.own = self.nodes.len();
         // (more are found as they are gone through)
         let mut at = 0;
         while at < self.nodes.len() && !self.many {
-            if self.nodes[at].says_so {
-                at += 1;
-                continue;
+            if !self.nodes[at].says_so {
+                self.go_through(at);
             }
-            let (body, n) = (self.nodes[at].body.clone(), self.nodes[at].arity);
-            let (found, inner) = lambdas(&body, n);
-            let base = self.ctx.lvl;
-            let counted = self.counted;
-            let mut walk = Walk {
-                base,
-                origin: (0..found).map(|p| Some((p, Rel::Same))).collect(),
-                splits: Vec::new(),
-                facts: Vec::new(),
-                counted,
-                from: at,
-                graph: self,
-            };
-            walk.term(inner, base + found);
-            self.counted = walk.counted;
             at += 1;
         }
         self.used_in_making();
+    }
+
+    pub(super) fn judge(&mut self) -> Ends {
+        self.find();
         let sizes: Vec<usize> = self.nodes.iter().map(|n| slots(n.arity)).collect();
-        let calls: Vec<Call> = self.calls.iter().cloned().collect();
-        let ends = !self.many && terminates(&calls, &sizes);
+        let ends = !self.many && terminates(&self.found, &sizes);
         let says_so = self.nodes.iter().any(|n| n.says_so);
-        let without = |is: &dyn Fn(&Call) -> bool| terminates(&calls.iter().filter(|c| !is(c)).cloned().collect::<Vec<Call>>(), &sizes);
+        let making = |c: &Call| matches!(self.nodes[c.1].what, What::Making(_));
+        let without = |is: &dyn Fn(&Call) -> bool| terminates(&self.found.iter().filter(|c| !is(c)).cloned().collect::<Vec<Call>>(), &sizes);
         let counted = match ends {
             true => Counted::No,
             false if self.many => Counted::Many,
-            false if without(&|(_, to, _)| self.nodes[*to].making) => Counted::Made,
+            false if without(&making) => Counted::Made,
             false if without(&|c| self.handed.contains(c)) => Counted::Handed,
             false => self.counted,
         };
         Ends { ends, counted, unknown: false, itself: false, says_so }
     }
 
-    /// The uses of an instance with no parameters in what making it calls,
-    /// which are calls of the making.
+    /// Which of the group each of them calls, or has something else do.
+    pub(super) fn who_calls(&mut self) -> Vec<Vec<usize>> {
+        self.find();
+        let place: HashMap<usize, usize> = self.members.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
+        let of = |n: usize| match self.nodes[n].what {
+            What::Of(u, _) | What::Making(u) => place.get(&u).copied(),
+            What::Function => None,
+        };
+        let all: Vec<usize> = (0..self.members.len()).collect();
+        let mut to: Vec<Vec<usize>> = vec![Vec::new(); self.nodes.len()];
+        self.found.iter().for_each(|(f, g, _)| to[*f].push(*g));
+        let mut out = vec![Vec::new(); self.members.len()];
+        for (n, i) in (0..self.nodes.len()).filter_map(|n| Some((n, of(n)?))) {
+            let (mut seen, mut next) = (HashSet::new(), to[n].clone());
+            while let Some(m) = next.pop().filter(|_| !self.many) {
+                if !seen.insert(m) {
+                    continue;
+                }
+                match of(m) {
+                    Some(j) if !out[i].contains(&j) => out[i].push(j),
+                    Some(_) => {}
+                    None => next.extend(&to[m]),
+                }
+            }
+            if self.many {
+                out[i] = all.clone();
+            }
+            out[i].sort_unstable();
+        }
+        out
+    }
+
+    /// The uses of an instance with no parameters in what making it calls, or
+    /// makes, which are calls of the making.
     fn used_in_making(&mut self) {
-        let makings: HashSet<usize> = self.uses.iter().map(|(_, to)| *to).collect();
+        let ways: Vec<(usize, usize)> = self.found.iter().map(|(f, g, _)| (*f, *g)).chain(self.uses.iter().copied()).collect();
+        let mut makings: Vec<usize> = self.uses.iter().map(|(_, to)| *to).collect();
+        makings.sort_unstable();
+        makings.dedup();
+        let mut calls = Vec::new();
         for making in makings {
             let (mut reached, mut next) = (HashSet::from([making]), vec![making]);
             while let Some(at) = next.pop() {
-                next.extend(self.calls.iter().filter(|(f, ..)| *f == at).map(|(_, to, _)| *to).filter(|to| reached.insert(*to)));
+                next.extend(ways.iter().filter(|(f, _)| *f == at).map(|(_, to)| *to).filter(|to| reached.insert(*to)));
             }
-            self.calls.extend(self.uses.iter().filter(|(from, to)| *to == making && reached.contains(from)).map(|(from, to)| (*from, *to, Vec::new())));
+            calls.extend(self.uses.iter().filter(|(from, to)| *to == making && reached.contains(from)).copied());
+        }
+        calls.sort_unstable();
+        calls.into_iter().for_each(|(from, to)| self.call((from, to, Vec::new())));
+    }
+
+    fn call(&mut self, call: Call) {
+        if self.calls.insert(call.clone()) {
+            self.found.push(call);
         }
     }
 
+    // --- what things are ---------------------------------------------------
+
     /// Where a definition is, and what it is: one of the group's, or one that
-    /// unfolds.
-    fn definition(&self, u: usize) -> Option<(Env, Rc<Core>)> {
-        if let Some((_, core)) = self.members.iter().find(|(v, _)| *v == u) {
-            return Some((self.ctx.env.clone(), core.clone()));
-        }
-        if let Some(f) = self.chk.transparent.get(&u) {
-            return Some(f.whole());
-        }
-        // (one inside another, which is done with but does not unfold)
-        if !self.chk.inner.contains_key(&u) {
-            return None;
-        }
-        if let Some(known) = self.inner.borrow().get(&u) {
+    /// unfolds; or one inside another, which is done with but does not.
+    pub(super) fn definition(&self, u: usize) -> Option<(Env, Rc<Core>)> {
+        if let Some(known) = self.defined.borrow().get(&u) {
             return known.clone();
         }
-        let found = self.chk.taken_out(u);
-        self.inner.borrow_mut().insert(u, found.clone());
+        let found = match self.members.iter().find(|(v, _)| *v == u) {
+            Some((_, core)) => Some((self.ctx.env.clone(), core.clone())),
+            None => match self.chk.transparent.get(&u) {
+                Some(f) => Some(f.whole()),
+                None => self.chk.inner.get(&u).and_then(|_| self.chk.taken_out(u)),
+            },
+        };
+        self.defined.borrow_mut().insert(u, found.clone());
         found
     }
 
-    /// The node of a definition, or of a field of it, given what is known:
-    /// made, if there is none yet.
-    fn node(&mut self, of: usize, field: Option<usize>, known: Vec<(usize, Known)>) -> Option<usize> {
-        if let Some(i) = self.nodes.iter().position(|n| n.of == of && n.field == field && n.known == known) {
-            return Some(i);
+    /// What a metavariable was solved with: an argument that was left out is
+    /// computed as one that was written is.
+    pub(super) fn solution(&self, m: usize) -> Option<Rc<Core>> {
+        if let Some(known) = self.solved.borrow().get(&m) {
+            return known.clone();
         }
-        if !known.is_empty() && self.nodes.len() >= self.own + MOST_NODES {
-            self.many = true;
-            return None;
+        let found = match &self.chk.metas[m] {
+            MetaEntry::Solved(v, info) => Some(self.chk.solution(v, info)),
+            MetaEntry::Unsolved(_) => None,
+        };
+        self.solved.borrow_mut().insert(m, found.clone());
+        found
+    }
+
+    pub(super) fn watches(&self, u: usize) -> bool {
+        self.watched.contains(&u)
+    }
+
+    /// An instance of a trait: how many parameters it has, and its record's
+    /// fields as they are written, with where that is.
+    pub(super) fn record(&self, u: usize) -> Option<Record> {
+        if let Some(known) = self.recorded.borrow().get(&u) {
+            return known.clone();
         }
-        let (env, core) = self.definition(of)?;
-        let record = self.chk.trait_record(&core);
-        let (n, base) = (arity(&core), self.ctx.lvl);
-        // (one taken out takes what was around it too)
-        let around = match self.members.iter().any(|(u, _)| *u == of) {
-            true => self.chk.rec_defs.iter().rev().find(|d| self.lifted && d.unique == of).map_or(0, |d| d.lvl - base),
-            false => self.chk.around.get(&of).map_or(0, |(k, _)| *k),
-        };
-        let own = n - around;
-        let method = field.and_then(|i| self.method(&env, &core, n, i));
-        let more = match (&record, field) {
-            (None, _) => self.chk.more_arguments(of, own),
-            (Some((_, fields)), Some(i)) => method.as_ref().map_or_else(|| arity(&fields[i]), |(_, m)| *m),
-            (Some(_), None) => 0,
-        };
-        // one that says it may not end is called by nothing that does not
-        // say so too, so no way round goes through it that does not
-        let says_so = match (&record, &method) {
-            (Some(_), Some((ty, m))) => self.chk.declares_div(base + n, ty.clone(), *m),
-            (Some(_), None) => false,
-            (None, _) => self.chk.type_of(of, base).is_some_and(|(lvl, ty)| self.chk.declares_div(lvl, ty, own)),
-        };
-        let (mut next, mut values) = (base, vec![None; n + more]);
-        for (at, k) in &known {
-            let term = self.chk.eval(&self.ctx.env, &k.term);
-            let whole = (0..k.variables).fold(term, |f, i| self.chk.vapp(f, vvar(next + i, "x")));
-            next += k.variables;
-            // (past all the arguments it is taken to have, it is not looked
-            // at)
-            *values.get_mut(*at)? = Some(whole);
+        let found = self.definition(u).and_then(|(env, core)| {
+            let (n, fields) = self.chk.trait_record(&core)?;
+            Some((env, n, Rc::new(fields)))
+        });
+        self.recorded.borrow_mut().insert(u, found.clone());
+        found
+    }
+
+    /// How many arguments a reference to a definition of the group names before
+    /// its own: what is around it, which is the same for all of them here.
+    pub(super) fn around(&self, u: usize) -> usize {
+        match !self.lifted && self.watched.contains(&u) {
+            true => self.chk.around.get(&u).map_or(0, |(k, _)| *k),
+            false => 0,
         }
-        let values: Vec<Rc<Value>> = values
-            .into_iter()
-            .map(|v| {
-                v.unwrap_or_else(|| {
-                    next += 1;
-                    vvar(next - 1, "x")
-                })
-            })
-            .collect();
-        let instance = |u: usize| self.is_instance(u);
-        let function = |c: &Rc<Core>| self.is_function(c);
-        let trace = Trace::new(self.chk, &env, &self.watched, &function, &instance);
-        let making = record.is_some() && field.is_none();
-        let body = match (record, field) {
-            (None, _) => trace.computed(&env, next, &core, values),
-            (Some((_, fields)), Some(i)) => {
-                let env = values[..n].iter().fold(env.clone(), |env, v| env.push(v.clone()));
-                trace.computed(&env, next, &fields[i], values[n..].to_vec())
+    }
+
+    /// How many arguments a definition that can be looked at takes before it
+    /// computes.
+    pub(super) fn waits_for(&self, u: usize) -> Option<usize> {
+        Some(self.around(u) + arity(&self.definition(u)?.1))
+    }
+
+    /// Which field of a trait's record a definition gives of what it is
+    /// given last, if that is what it is, and how many arguments come before:
+    /// what a trait's method is.
+    pub(super) fn projection(&self, u: usize) -> Option<(usize, usize)> {
+        if let Some(known) = self.projected.borrow().get(&u) {
+            return *known;
+        }
+        let found = self.project(u);
+        self.projected.borrow_mut().insert(u, found);
+        found
+    }
+
+    fn project(&self, u: usize) -> Option<(usize, usize)> {
+        let (_, core) = self.definition(u)?;
+        let (n, body) = lambdas_of(&core);
+        let plain = |mut c: &'_ Rc<Core>| {
+            while let Core::Runtime(_, inner) = &**c {
+                c = inner;
             }
-            (Some((_, fields)), None) => {
-                let env = values[..n].iter().fold(env.clone(), |env, v| env.push(v.clone()));
-                trace.making(&env, next, &fields)
-            }
+            c.clone()
         };
-        let arity = next - base;
-        let body = (0..arity).fold(body, |c, _| Rc::new(Core::Lam("x".into(), c)));
-        self.nodes.push(Node { of, field, known, body, arity, making, says_so });
-        Some(self.nodes.len() - 1)
+        let body = plain(body);
+        let Core::Case(scrutinee, alts) = &*body else { return None };
+        let ([alt], Core::Var(0, _)) = (&alts[..], &*plain(scrutinee)) else { return None };
+        let (Head::Con(c), Core::Var(k, _)) = (alt.head, &*plain(&alt.body)) else { return None };
+        let info = self.chk.ctors.get(&c).filter(|i| self.chk.traits.contains(&i.data))?;
+        Some((alt.vars.len().checked_sub(k + 1)?.checked_sub(alt.vars.len() - info.fields)?, n.checked_sub(1)?))
+    }
+
+    /// Whether a value is what something at the top level is.
+    pub(super) fn is_outside(&self, v: &Rc<Value>) -> bool {
+        self.outside.contains(&Rc::as_ptr(v))
+    }
+
+    /// Whether a function names one of the group, which is found by `look` and
+    /// remembered.
+    pub(super) fn looked_in(&self, v: &Rc<Value>, look: impl FnOnce() -> bool) -> bool {
+        if let Some((_, known)) = self.looked.borrow().get(&Rc::as_ptr(v)) {
+            return *known;
+        }
+        let found = look();
+        self.looked.borrow_mut().insert(Rc::as_ptr(v), (v.clone(), found));
+        found
     }
 
     /// The type of an instance's `i`th field, by the trait's constructor and
@@ -341,583 +449,438 @@ impl<'a> Graph<'a> {
         Some((dom.clone(), self.chk.arguments(base + n, dom.clone())))
     }
 
-    /// Which field of a trait's record a definition gives of what it is
-    /// given last, if that is what it is, and how many arguments come before:
-    /// what a trait's method is.
-    fn projection(&self, u: usize) -> Option<(usize, usize)> {
-        let (_, core) = self.definition(u)?;
-        let (n, body) = lambdas_of(&core);
-        let plain = |mut c: &'_ Rc<Core>| {
-            while let Core::Runtime(_, inner) = &**c {
-                c = inner;
-            }
-            c.clone()
+    // --- nodes -------------------------------------------------------------
+
+    /// The node of something that runs, given what is known: made, if there is
+    /// none yet. None if it cannot be looked at, or there are too many.
+    fn node(&mut self, what: What, known: Vec<(usize, Shape)>, facts: Vec<Fact>) -> Option<usize> {
+        let is = |n: &Node| {
+            n.what == what
+                && n.facts == facts
+                && n.known.len() == known.len()
+                && n.known.iter().zip(&known).all(|((i, a), (j, b))| i == j && self.same(&a.value, &b.value))
         };
-        let body = plain(body);
-        let Core::Case(scrutinee, alts) = &*body else { return None };
-        let ([alt], Core::Var(0, _)) = (&alts[..], &*plain(scrutinee)) else { return None };
-        let (Head::Con(c), Core::Var(k, _)) = (alt.head, &*plain(&alt.body)) else { return None };
-        let info = self.chk.ctors.get(&c).filter(|i| self.chk.traits.contains(&i.data))?;
-        Some((alt.vars.len().checked_sub(k + 1)?.checked_sub(alt.vars.len() - info.fields)?, n.checked_sub(1)?))
-    }
-
-    /// How many arguments a reference to a definition of the group names before
-    /// its own: what is around it, which is the same for all of them here.
-    fn around(&self, u: usize) -> usize {
-        match !self.lifted && self.watched.contains(&u) {
-            true => self.chk.around.get(&u).map_or(0, |(k, _)| *k),
-            false => 0,
+        if let Some(i) = self.nodes.iter().position(is) {
+            return Some(i);
         }
-    }
-
-    /// Whether a definition is an instance of a trait, its record written out.
-    fn is_instance(&self, u: usize) -> bool {
-        self.definition(u).is_some_and(|(_, c)| self.chk.trait_record(&c).is_some())
-    }
-
-    /// Whether a term is a function, or a record of them, whose computing is
-    /// all in using it.
-    fn is_function(&self, c: &Rc<Core>) -> bool {
-        match &**c {
-            Core::Runtime(_, c) => self.is_function(c),
-            Core::Lam(..) => true,
-            Core::App(..) | Core::Opaque(..) => {
-                let (head, args) = spine(c);
-                let Core::Opaque(u, _) = &**head else { return false };
-                // (one written out: an instance that is not recursive is
-                // what it is)
-                if let Some((_, fields)) = self.chk.trait_record(c) {
-                    return fields.iter().all(|f| !self.names(f) || self.is_function(f));
-                }
-                // (and a method of one, given less than it has lambdas for)
-                if let Some((field, params)) = self.projection(*u) {
-                    let Some(mut dictionary) = args.get(params).copied().filter(|d| self.is_function(d)) else { return false };
-                    while let Core::Runtime(_, inner) = &**dictionary {
-                        dictionary = inner;
-                    }
-                    let Core::Opaque(v, _) = &**spine(dictionary).0 else { return false };
-                    let record = self.definition(*v).and_then(|(_, c)| self.chk.trait_record(&c));
-                    return record.is_some_and(|(_, fields)| args.len() - params - 1 < arity(&fields[field]));
-                }
-                let Some((_, core)) = self.definition(*u) else { return false };
-                match self.chk.trait_record(&core) {
-                    Some((n, _)) => args.len() == n,
-                    // (given those it has lambdas for, it computes)
-                    None => args.len() < self.around(*u) + arity(&core),
-                }
+        let base = self.ctx.lvl;
+        let (takes, says_so) = match what {
+            What::Function => {
+                let Value::Lam(_, cl) = &*known.first()?.1.value else { return None };
+                (1 + 1 + arity(&cl.body), false)
             }
-            _ => false,
-        }
-    }
-
-    /// The node of making the record of one of the group's instances, where
-    /// using it does that: with no parameters, it is made once.
-    fn making(&mut self, from: usize, u: usize, given: usize) -> Option<usize> {
-        let at = self.nodes.iter().position(|n| n.of == u && n.field.is_none() && n.known.is_empty())?;
-        if given == 0 {
-            self.uses.insert((from, at));
-        }
-        (given > 0).then_some(at)
-    }
-
-    pub(super) fn names(&self, c: &Rc<Core>) -> bool {
-        names(c, &self.watched)
-    }
-
-    /// What `head`, given `args` at `lvl`, may call.
-    fn calls_of(&mut self, from: usize, head: &Rc<Core>, args: &[&Rc<Core>], lvl: Lvl) -> Calls {
-        let mut out = Calls { made: Vec::new(), known: vec![false; args.len()] };
-        let Core::Opaque(u, _) = &**head else { return out };
-        let owned = |args: &[&Rc<Core>]| -> Vec<Rc<Core>> { args.iter().map(|a| (*a).clone()).collect() };
-        // a method, of an instance that is known
-        if let Some((field, params)) = self.projection(*u) {
-            let Some(dictionary) = args.get(params) else { return out };
-            let mut dictionary = *dictionary;
-            while let Core::Runtime(_, inner) = &**dictionary {
-                dictionary = inner;
-            }
-            let (instance, given) = spine(dictionary);
-            let Core::Opaque(v, _) = &**instance else { return out };
-            let given = &given[self.around(*v).min(given.len())..];
-            let rest = &args[params + 1..];
-            let watched = self.watched.contains(v);
-            if !watched && !self.is_instance(*v) {
-                return out;
-            }
-            let whole: Vec<&Rc<Core>> = given.iter().chain(rest).copied().collect();
-            // given something of the group, it is another, which knows that
-            match self.called_with(*v, None, given, lvl) {
-                Some((to, given, _)) => out.made.push((to, given)),
-                None if watched => out.made.extend(self.making(from, *v, given.len()).map(|to| (to, owned(given)))),
-                None => {}
-            }
-            if let Some((to, given, known)) = self.called_with(*v, Some(field), &whole, lvl) {
-                out.made.push((to, given));
-                let (of_it, of_call) = known.split_at(whole.len() - rest.len());
-                // (what its dictionary is given is all in that)
-                out.known[params] = whole.iter().zip(of_it).all(|(a, k)| *k || !self.names(a));
-                out.known[params + 1..].copy_from_slice(of_call);
-            } else if watched {
-                if let Some(to) = self.node(*v, Some(field), Vec::new()) {
-                    out.made.push((to, owned(&whole)));
-                }
-                // (what is not known of it is walked, with what it is given)
-                out.known[params] = !given.iter().any(|a| self.names(a));
-            }
-            return out;
-        }
-        if self.watched.contains(u) {
-            let core = self.definition(*u).expect("a member").1;
-            let Some((_, fields)) = self.chk.trait_record(&core) else {
-                if let Some(to) = self.node(*u, None, Vec::new()) {
-                    out.made.push((to, owned(&args[self.around(*u).min(args.len())..])));
-                }
-                return out;
-            };
-            // an instance, for something that is not known: it may call any
-            // method of it, with anything
-            let args = &args[self.around(*u).min(args.len())..];
-            for i in 0..fields.len() {
-                if let Some(to) = self.node(*u, Some(i), Vec::new()) {
-                    out.made.push((to, owned(args)));
-                }
-            }
-            if let Some(to) = self.making(from, *u, args.len()) {
-                out.made.push((to, owned(args)));
-            }
-            return out;
-        }
-        if self.chk.ctors.contains_key(u) || !args.iter().any(|a| self.names(a)) {
-            return out;
-        }
-        // another instance, given something of the group, for something that
-        // is not known: the same
-        let fields = match self.definition(*u).and_then(|(_, c)| self.chk.trait_record(&c)) {
-            Some((_, fields)) => (0..fields.len()).map(Some).chain([None]).collect(),
-            None => vec![None],
-        };
-        for field in fields {
-            if let Some((to, given, known)) = self.called_with(*u, field, args, lvl) {
-                out.made.push((to, given));
-                out.known = known;
-            }
-        }
-        out
-    }
-
-    /// The node of a definition that is not the group's, given something of
-    /// the group: which that is, what it is given in turn, and which of the
-    /// arguments are known in it.
-    fn called_with(&mut self, u: usize, field: Option<usize>, args: &[&Rc<Core>], lvl: Lvl) -> Option<(usize, Vec<Rc<Core>>, Vec<bool>)> {
-        let mut known = Vec::new();
-        let mut is_known = vec![false; args.len()];
-        let mut given: Vec<Rc<Core>> = Vec::new();
-        for (i, a) in args.iter().enumerate() {
-            if !self.names(a) || !self.is_function(a) {
-                continue;
-            }
-            let base = self.ctx.lvl;
-            // as a function of its variables, in the order they come
-            let vars = std::cell::RefCell::new(Vec::new());
-            let size = std::cell::Cell::new(0);
-            a.transform(0, &|c, d| {
-                size.set(size.get() + 1);
-                if let Core::Var(i, _) = &**c {
-                    let l = (lvl + d).checked_sub(i + 1).filter(|l| *i >= d && *l >= base);
-                    if let Some(l) = l.filter(|l| !vars.borrow().contains(l)) {
-                        vars.borrow_mut().push(l);
-                    }
-                }
-                None
-            });
-            let vars: Vec<Lvl> = vars.into_inner();
-            if size.get() > LARGEST_KNOWN {
-                continue;
-            }
-            let m = vars.len();
-            let term = a.transform(0, &|c, d| {
-                let Core::Var(i, _) = &**c else { return None };
-                let l = (lvl + d).checked_sub(i + 1).filter(|_| *i >= d)?;
-                let at = match vars.iter().position(|v| *v == l) {
-                    Some(p) => d + m - p - 1,
-                    None => base + m + d - l - 1,
+            What::Making(u) => (self.record(u)?.1, false),
+            What::Of(u, field) => {
+                let (env, core) = self.definition(u)?;
+                let n = arity(&core);
+                // (one taken out takes what was around it too)
+                let around = match self.members.iter().any(|(v, _)| *v == u) {
+                    true => self.chk.rec_defs.iter().rev().find(|d| self.lifted && d.unique == u).map_or(0, |d| d.lvl - base),
+                    false => self.chk.around.get(&u).map_or(0, |(k, _)| *k),
                 };
-                Some(Rc::new(Core::Var(at, "x".into())))
-            });
-            let term = (0..m).fold(term, |c, _| Rc::new(Core::Lam("x".into(), c)));
-            given.extend(vars.iter().map(|l| Rc::new(Core::Var(lvl - l - 1, "x".into()))));
-            known.push((i, Known { variables: m, term }));
-            is_known[i] = true;
-        }
-        if known.is_empty() {
+                let own = n - around;
+                match field {
+                    None => {
+                        let says = self.chk.type_of(u, base).is_some_and(|(lvl, ty)| self.chk.declares_div(lvl, ty, own));
+                        (n + self.chk.more_arguments(u, own), says)
+                    }
+                    Some(i) => {
+                        let (_, fields) = self.chk.trait_record(&core)?;
+                        let lambdas = arity(&fields[i]);
+                        match self.method(&env, &core, n, i) {
+                            Some((ty, m)) => (n + m.max(lambdas), self.chk.declares_div(base + n, ty, lambdas)),
+                            None => (n + lambdas, false),
+                        }
+                    }
+                }
+            }
+        };
+        // (past all the arguments it is taken to have, it is not looked at)
+        if known.iter().any(|(at, _)| *at >= takes) {
             return None;
         }
-        let to = self.node(u, field, known)?;
-        given.extend(args.iter().zip(&is_known).filter(|(_, k)| !**k).map(|(a, _)| (*a).clone()));
-        Some((to, given, is_known))
-    }
-}
-
-/// A variable, or a number, in a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Atom {
-    Var(Lvl),
-    Lit(i64),
-}
-
-/// What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-#[derive(Clone, Copy, Debug)]
-struct Fact {
-    lo: Atom,
-    hi: Atom,
-    strict: bool,
-}
-
-/// Where a variable came from: which of the definition's parameters, and
-/// how it relates to it.
-type Origin = Option<(usize, Rel)>;
-
-/// Collecting a definition's calls to its group.
-struct Walk<'a, 'b> {
-    /// the level of the definition's first parameter
-    base: Lvl,
-    /// for each variable from `base` on: which parameter it came out of,
-    /// and whether it is smaller than it
-    origin: Vec<Origin>,
-    /// the splits around here: the constructor, the levels its arguments
-    /// were bound at, and where the variable split came from.  That
-    /// constructor applied to those variables is the variable again, so
-    /// `ack (S m) n` passes `ack`'s own first argument back.
-    splits: Vec<(usize, Vec<Lvl>, Origin)>,
-    /// what the tests around here say
-    facts: Vec<Fact>,
-    /// whether a call counts with no test to stop it
-    counted: Counted,
-    from: usize,
-    graph: &'a mut Graph<'b>,
-}
-
-impl Walk<'_, '_> {
-    fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
-        if let Core::Var(i, _) = c {
-            let at = (lvl - i - 1).checked_sub(self.base)?;
-            return self.origin.get(at).copied().flatten();
+        if self.own > 0 && self.nodes.len() >= self.own + MOST_NODES {
+            self.many = true;
+            return None;
         }
-        // a split variable, put back together
-        let mut args = Vec::new();
-        let mut head = c;
-        while let Core::App(f, a) = head {
-            args.push(&**a);
-            head = f;
+        let data: usize = known.iter().map(|(_, s)| s.data).sum();
+        let arity = data + takes - known.len();
+        self.nodes.push(Node { what, known, facts, arity, takes, says_so });
+        Some(self.nodes.len() - 1)
+    }
+
+    /// Everything a node does.
+    fn go_through(&mut self, at: usize) {
+        let base = self.ctx.lvl;
+        let Node { what, known, facts, arity, takes, .. } = &self.nodes[at];
+        let (what, arity, facts) = (*what, *arity, facts.clone());
+        let mut next = base;
+        let mut values: Vec<Option<Rc<Value>>> = vec![None; *takes];
+        for (i, shape) in known {
+            values[*i] = Some(self.filled(&shape.value, next));
+            next += shape.data;
         }
-        let Core::Opaque(u, _) = head else { return None };
-        args.reverse();
-        // (its type's parameters are no part of it, and are written where it is
-        // put back together: the `a` of `x :: xs`)
-        let params = self.graph.chk.ctors.get(u).map_or(0, |c| c.params);
-        self.splits.iter().rev().find_map(|(c, vars, origin)| {
-            let same = c == u
-                && args.len() == vars.len()
-                && args.iter().zip(vars).skip(params).all(|(a, v)| matches!(a, Core::Var(i, _) if lvl - i - 1 == *v));
-            same.then_some(*origin).flatten()
-        })
-    }
-
-    /// The parameter a variable is, as it is.
-    fn param(&self, c: &Core, lvl: Lvl) -> Option<usize> {
-        match c {
-            Core::Runtime(_, inner) => self.param(inner, lvl),
-            Core::Var(..) => match self.origin_of(c, lvl) {
-                Some((p, Rel::Same)) => Some(p),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// A parameter plus or minus a number: which, and by how much.
-    fn stepped(&self, c: &Core, lvl: Lvl) -> Option<(usize, i64)> {
-        let Core::App(f, b) = c else {
-            return match c {
-                Core::Runtime(_, inner) => self.stepped(inner, lvl),
-                _ => None,
-            };
-        };
-        let Core::App(op, a) = &**f else { return None };
-        let number = |c: &Core| match c {
-            Core::Lit(idyllic_ast::Lit::Int(k)) if *k >= 1 => Some(*k),
-            _ => None,
-        };
-        match &**op {
-            Core::Prim(idyllic_builtins::Prim::IntSub) => Some((self.param(a, lvl)?, -number(b)?)),
-            Core::Prim(idyllic_builtins::Prim::IntAdd) => match (self.param(a, lvl), number(b), number(a), self.param(b, lvl)) {
-                (Some(p), Some(k), ..) | (.., Some(k), Some(p)) => Some((p, k)),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The parameter a fact's variable is, as it is.
-    fn fact_param(&self, a: Atom) -> Option<usize> {
-        match a {
-            Atom::Var(l) => match self.origin.get(l.checked_sub(self.base)?) {
-                Some(Some((p, Rel::Same))) => Some(*p),
-                _ => None,
-            },
-            Atom::Lit(_) => None,
-        }
-    }
-
-    /// A variable or a number, in a comparison.
-    fn atom(c: &Core, lvl: Lvl) -> Option<Atom> {
-        match c {
-            Core::Runtime(_, inner) => Self::atom(inner, lvl),
-            Core::Var(i, _) => Some(Atom::Var(lvl - i - 1)),
-            Core::Lit(idyllic_ast::Lit::Int(n)) => Some(Atom::Lit(*n)),
-            _ => None,
-        }
-    }
-
-    /// What a test says where it is true, and where it is false: `a < b`,
-    /// or else `b <= a`; `not t` (a `case` of `t` giving the other `Bool`)
-    /// the other way round.
-    fn condition(c: &Core, lvl: Lvl) -> Option<(Fact, Fact)> {
-        match c {
-            Core::Runtime(_, inner) => Self::condition(inner, lvl),
-            Core::App(f, b) => match &**f {
-                Core::App(op, a) if matches!(**op, Core::Prim(idyllic_builtins::Prim::IntLt)) => {
-                    let (a, b) = (Self::atom(a, lvl)?, Self::atom(b, lvl)?);
-                    Some((Fact { lo: a, hi: b, strict: true }, Fact { lo: b, hi: a, strict: false }))
-                }
-                _ => None,
-            },
-            Core::Case(scrutinee, alts) => {
-                let (yes, no) = Self::condition(scrutinee, lvl)?;
-                let gives = |b: bool| {
-                    alts.iter().find(|a| a.head == Head::Bool(b)).and_then(|a| match &*a.body {
-                        Core::Lit(idyllic_ast::Lit::Bool(v)) => Some(*v),
-                        _ => None,
-                    })
-                };
-                match (gives(true)?, gives(false)?) {
-                    (true, false) => Some((yes, no)),
-                    (false, true) => Some((no, yes)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether a test around here says `p` is above a number, and far enough
-    /// above the smallest there is for `k` less not to be past it.
-    fn below(&self, p: usize, k: i64) -> bool {
-        self.facts.iter().any(|f| match f.lo {
-            Atom::Lit(n) if self.fact_param(f.hi) == Some(p) => n.saturating_add(f.strict.into()).checked_sub(k).is_some(),
-            _ => false,
-        })
-    }
-
-    /// Whether one says it is below a number, and `k` more is not past the
-    /// largest.
-    fn above(&self, p: usize, k: i64) -> bool {
-        self.facts.iter().any(|f| match f.hi {
-            Atom::Lit(n) if self.fact_param(f.lo) == Some(p) => n.saturating_sub(f.strict.into()).checked_add(k).is_some(),
-            _ => false,
-        })
-    }
-
-    /// Whether one says it is below the parameter `q`, or below some other
-    /// if there is none, and `k` more is not past the largest: one more is
-    /// not, of what is below anything.
-    fn under_param(&self, p: usize, q: Option<usize>, k: i64) -> bool {
-        let of = |f: &&Fact| self.fact_param(f.lo) == Some(p) && matches!(f.hi, Atom::Var(_));
-        let under = self.facts.iter().filter(of).any(|f| {
-            let hi = self.fact_param(f.hi);
-            if q.is_some() { hi == q } else { hi.is_some() }
-        });
-        under && (self.above(p, k) || (k == 1 && self.facts.iter().filter(of).any(|f| f.strict)))
-    }
-
-    /// Whether one says that it is at most something.
-    fn at_most(&self, p: usize) -> bool {
-        self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p))
-    }
-
-    /// The summary of a call of a definition of `m` parameters with `args`.
-    fn summary(&mut self, m: usize, args: &[&Core], lvl: Lvl) -> Summary {
-        let n = self.graph.nodes[self.from].arity;
-        let origins: Vec<Origin> = (0..m).map(|j| args.get(j).and_then(|a| self.origin_of(a, lvl))).collect();
-        let params: Vec<Option<usize>> = (0..m).map(|j| args.get(j).and_then(|a| self.param(a, lvl))).collect();
-        let steps: Vec<Option<(usize, i64)>> = (0..m).map(|j| args.get(j).and_then(|a| self.stepped(a, lvl))).collect();
-        for &(p, k) in steps.iter().flatten() {
-            let tested = |k: i64| if k < 0 { self.below(p, -k) } else { self.above(p, k) || self.under_param(p, None, k) };
-            if tested(k) {
-                continue;
-            }
-            self.counted = match self.counted {
-                Counted::No | Counted::Up if k > 0 && self.at_most(p) => Counted::Around,
-                _ if k < 0 => Counted::Down,
-                Counted::No => Counted::Up,
-                said => said,
-            };
-        }
-        let from = |s: Slot, rel: Rel| place(s, n).map(|i| (i, rel));
-        (0..slots(m))
-            .map(|c| match slot(c, m) {
-                Slot::Param(j) => origins[j],
-                Slot::Down(j) => match (params[j], steps[j]) {
-                    (Some(p), _) => from(Slot::Down(p), Rel::Same),
-                    (_, Some((p, k))) if k < 0 && self.below(p, -k) => from(Slot::Down(p), Rel::Smaller),
-                    _ => None,
-                },
-                Slot::Up(j) => match (params[j], steps[j]) {
-                    (Some(p), _) => from(Slot::Up(p), Rel::Same),
-                    (_, Some((p, k))) if k > 0 && self.above(p, k) => from(Slot::Up(p), Rel::Smaller),
-                    _ => None,
-                },
-                Slot::Gap(jq, jp) => match (params[jq]?, params[jp], steps[jp]) {
-                    (q, Some(p), _) if p != q => from(Slot::Gap(q, p), Rel::Same),
-                    (q, _, Some((p, k))) if p != q && k > 0 && self.under_param(p, Some(q), k) => from(Slot::Gap(q, p), Rel::Smaller),
-                    _ => None,
-                },
+        let values: Vec<Rc<Value>> = values
+            .into_iter()
+            .map(|v| {
+                v.unwrap_or_else(|| {
+                    next += 1;
+                    vvar(next - 1, "x")
+                })
             })
-            .map(|s| s.filter(|(_, rel)| *rel != Rel::Unknown))
-            .collect()
-    }
-
-    fn under(&mut self, n: usize, origin: Origin, body: &Rc<Core>, lvl: Lvl) {
-        self.origin.extend(std::iter::repeat_n(origin, n));
-        self.term(body, lvl + n);
-        self.origin.truncate(self.origin.len() - n);
-    }
-
-    /// A function given to something that is looked at with it: what making it
-    /// does, which is what it is given itself, `h (f n)`. (The rest is done
-    /// where it is used.)
-    fn given(&mut self, c: &Rc<Core>, lvl: Lvl) {
-        match &**c {
-            Core::Runtime(_, inner) => self.given(inner, lvl),
-            Core::App(..) => {
-                for a in spine(c).1 {
-                    if self.graph.is_function(a) {
-                        self.given(a, lvl);
-                    } else {
-                        self.term(a, lvl);
-                    }
-                }
+            .collect();
+        let mut walk = Walk::new(self, at, base, arity, facts);
+        match what {
+            What::Function => walk.run(&values[0], &values[1..]),
+            What::Making(u) => {
+                let Some((env, n, fields)) = walk.graph.record(u) else { return };
+                let env = values[..n].iter().fold(env, |env, v| env.push(v.clone()));
+                fields.iter().for_each(|f| walk.make(&env, f));
             }
+            What::Of(u, None) => {
+                let Some((env, core)) = walk.graph.definition(u) else { return };
+                let (n, body) = lambdas_of(&core);
+                let env = values[..n].iter().fold(env, |env, v| env.push(v.clone()));
+                walk.compute(&env, body, &values[n..]);
+            }
+            What::Of(u, Some(i)) => {
+                let Some((env, n, fields)) = walk.graph.record(u) else { return };
+                let env = values[..n].iter().fold(env, |env, v| env.push(v.clone()));
+                let (k, body) = lambdas_of(&fields[i]);
+                let env = values[n..n + k].iter().fold(env, |env, v| env.push(v.clone()));
+                walk.compute(&env, body, &values[n + k..]);
+            }
+        }
+    }
+
+    // --- shapes ------------------------------------------------------------
+
+    /// What a function has in it of what is around it, under its own variable.
+    fn used(&self, body: &Rc<Core>) -> Rc<Vec<usize>> {
+        if let Some((_, known)) = self.used.borrow().get(&Rc::as_ptr(body)) {
+            return known.clone();
+        }
+        let found = RefCell::new(std::collections::BTreeSet::new());
+        body.transform(0, &|c, d| {
+            if let Core::Var(i, _) = &**c {
+                found.borrow_mut().extend(i.checked_sub(d + 1));
+            }
+            None
+        });
+        let found = Rc::new(found.into_inner().into_iter().collect::<Vec<usize>>());
+        self.used.borrow_mut().insert(Rc::as_ptr(body), (body.clone(), found.clone()));
+        found
+    }
+
+    /// The shape of a function, or of what has one in it. None for data; and
+    /// for what is too large for one.
+    fn shape(&self, v: &Rc<Value>, s: &mut Shaping) -> Option<Rc<Value>> {
+        if self.is_outside(v) {
+            return self.has_function(v).then(|| v.clone());
+        }
+        let v = self.chk.force_named(v.clone());
+        match &*v {
+            Value::Lam(x, cl) => {
+                let used = self.used(&cl.body);
+                let env = s.within(Written::Here(cl.body.clone()), |s| {
+                    let mut entries = Vec::new();
+                    for i in 0..used.last().map_or(0, |i| i + 1) {
+                        entries.push(match (used.binary_search(&i), cl.env.get(i)) {
+                            (Ok(_), Some(v)) => self.inside(&v, s),
+                            _ => Rc::new(Value::Error),
+                        });
+                    }
+                    entries.into_iter().rev().fold(Env::empty(), |env, v| env.push(v))
+                })?;
+                Some(Rc::new(Value::Lam(x.clone(), Closure { env, body: cl.body.clone() })))
+            }
+            Value::Opaque(u, x, sp) => {
+                let args = arguments(sp).filter(|_| self.has_function(&v))?;
+                let args = s.within(Written::Named(*u), |s| args.iter().map(|a| Elim::App(self.inside(a, s))).collect())?;
+                Some(Rc::new(Value::Opaque(*u, x.clone(), args)))
+            }
+            Value::BoxIntro(a) => Some(Rc::new(Value::BoxIntro(self.shape(a, s)?))),
+            _ => None,
+        }
+    }
+
+    /// The same of something in one: what is data is a variable.
+    fn inside(&self, v: &Rc<Value>, s: &mut Shaping) -> Rc<Value> {
+        if self.is_outside(v) {
+            return v.clone();
+        }
+        if let Some(shape) = self.shape(v, s) {
+            return shape;
+        }
+        let v = self.chk.force_named(v.clone());
+        match &*v {
+            // (there are only so many of these)
+            Value::Lit(idyllic_ast::Lit::Bool(_)) => return v,
+            Value::Opaque(u, _, sp) if sp.is_empty() && self.chk.ctors.contains_key(u) => return v,
             _ => {}
         }
+        if self.concerned(&v) {
+            s.escape.push(v.clone());
+        }
+        let is = |d: &Rc<Value>| matches!((&**d, &*v), (Value::Rigid(a, _, x), Value::Rigid(b, _, y)) if a == b && x.is_empty() && y.is_empty());
+        let at = s.data.iter().position(is).unwrap_or_else(|| {
+            s.data.push(v.clone());
+            s.data.len() - 1
+        });
+        vvar(HOLE + at, "x")
     }
 
-    fn term(&mut self, c: &Rc<Core>, lvl: Lvl) {
-        match &**c {
-            Core::Lam(_, body) => self.under(1, None, body, lvl),
-            Core::Pi { grade, in_type, dom, cod, .. } => {
-                self.term(grade, lvl);
-                self.term(in_type, lvl);
-                self.term(dom, lvl);
-                self.under(1, None, cod, lvl);
-            }
-            Core::Let(_, e, body) => {
-                self.term(e, lvl);
-                let o = self.origin_of(e, lvl);
-                self.under(1, o, body, lvl);
-            }
-            // what comes out of a split is smaller than what went in; and a
-            // branch of a test knows what the test said
-            Core::Case(scrutinee, alts) => {
-                self.term(scrutinee, lvl);
-                let whole = self.origin_of(scrutinee, lvl);
-                let o = whole.map(|(p, _)| (p, Rel::Smaller));
-                let test = Self::condition(scrutinee, lvl);
-                for alt in alts.iter() {
-                    if let Head::Con(c) = alt.head {
-                        self.splits.push((c, (lvl..lvl + alt.vars.len()).collect(), whole));
-                    }
-                    let fact = match (alt.head, test) {
-                        (Head::Bool(true), Some((yes, _))) => Some(yes),
-                        (Head::Bool(false), Some((_, no))) => Some(no),
-                        _ => None,
-                    };
-                    self.facts.extend(fact);
-                    self.under(alt.vars.len(), o, &alt.body, lvl);
-                    if fact.is_some() {
-                        self.facts.pop();
-                    }
-                    if let Head::Con(_) = alt.head {
-                        self.splits.pop();
-                    }
-                }
-            }
-            Core::App(..) | Core::Opaque(..) => {
-                let (head, args) = spine(c);
-                let calls = self.graph.calls_of(self.from, head, &args, lvl);
-                if !matches!(&**head, Core::Opaque(..)) {
-                    self.term(head, lvl);
-                }
-                for (to, given) in calls.made {
-                    let given: Vec<&Core> = given.iter().map(|a| &**a).collect();
-                    let arity = self.graph.nodes[to].arity;
-                    let summary = self.summary(arity, &given, lvl);
-                    if given.len() < arity {
-                        self.graph.handed.insert((self.from, to, summary.clone()));
-                    }
-                    self.graph.calls.insert((self.from, to, summary));
-                }
-                for (a, known) in args.iter().zip(calls.known) {
-                    if known {
-                        self.given(a, lvl);
-                    } else {
-                        self.term(a, lvl);
-                    }
-                }
-            }
-            // an instance's record made, and not used: see [`super::trace`]
-            Core::Unbox(a) if matches!(&**spine(a).0, Core::Opaque(u, _) if self.graph.is_instance(*u)) => {
-                let (head, all) = spine(a);
-                let Core::Opaque(u, _) = &**head else { return };
-                let args = &all[self.graph.around(*u).min(all.len())..];
-                let owned = || args.iter().map(|a| (*a).clone()).collect();
-                let (made, known) = match self.graph.called_with(*u, None, args, lvl) {
-                    Some((to, given, known)) => (Some((to, given)), known),
-                    None if self.graph.watched.contains(u) => (self.graph.making(self.from, *u, args.len()).map(|to| (to, owned())), vec![false; args.len()]),
-                    None => (None, vec![false; args.len()]),
-                };
-                if let Some((to, given)) = made {
-                    let given: Vec<&Core> = given.iter().map(|a| &**a).collect();
-                    let summary = self.summary(self.graph.nodes[to].arity, &given, lvl);
-                    self.graph.calls.insert((self.from, to, summary));
-                }
-                for (a, known) in args.iter().zip(known) {
-                    if known {
-                        self.given(a, lvl);
-                    } else {
-                        self.term(a, lvl);
-                    }
-                }
-            }
-            Core::Row(labels, tails) => labels.iter().chain(tails).for_each(|c| self.term(c, lvl)),
-            Core::Handle(body, ret, ops) => {
-                self.term(body, lvl);
-                self.term(ret, lvl);
-                ops.iter().for_each(|op| self.term(&op.body, lvl));
-            }
-            Core::BoxTy(a, b) | Core::Comp(a, b) | Core::GradeAdd(a, b) | Core::GradeMul(a, b) | Core::GradeRange(a, b) => {
-                self.term(a, lvl);
-                self.term(b, lvl);
-            }
-            Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => self.term(a, lvl),
-            Core::Type(_)
-            | Core::LitTy(_)
-            | Core::Lit(_)
-            | Core::Prim(_)
-            | Core::Var(..)
-            | Core::Meta(_)
-            | Core::GradeLit(_)
-            | Core::Error => {}
+    /// Whether a value is a function, or has one in it, whatever it names.
+    pub(super) fn has_function(&self, v: &Rc<Value>) -> bool {
+        match &*self.chk.force_named(v.clone()) {
+            Value::Lam(..) => true,
+            Value::Opaque(u, _, sp) => arguments(sp).is_some_and(|args| match self.chk.ctors.contains_key(u) {
+                true => args.iter().any(|a| self.has_function(a)),
+                false => self.is_function(*u, &args),
+            }),
+            Value::BoxIntro(a) => self.has_function(a),
+            _ => false,
         }
     }
+
+    /// Whether a definition given `args` is a function still, or an instance,
+    /// which is a record of them: what it does is all in using it.
+    pub(super) fn is_function(&self, u: usize, args: &[Rc<Value>]) -> bool {
+        if let Some((field, params)) = self.projection(u) {
+            let Some(dictionary) = args.get(params) else { return true };
+            let Some((v, _)) = self.instance(dictionary) else { return false };
+            return self.record(v).is_some_and(|(_, _, fields)| args.len() - params - 1 < arity(&fields[field]));
+        }
+        match self.record(u) {
+            Some((_, n, _)) => args.len() <= n + self.around(u),
+            None => self.waits_for(u).is_some_and(|n| args.len() < n),
+        }
+    }
+
+    /// An instance and what it is given, if a value is one that is known.
+    pub(super) fn instance(&self, v: &Rc<Value>) -> Option<(usize, Vec<Rc<Value>>)> {
+        let v = self.chk.force_named(v.clone());
+        let Value::Opaque(u, _, sp) = &*v else { return None };
+        let args = arguments(sp)?;
+        (self.record(*u)?.1 + self.around(*u) == args.len()).then_some((*u, args))
+    }
+
+    /// Whether running something in a value may have anything to do with the
+    /// group: a function in it names one, or has in it what does.
+    pub(super) fn concerned(&self, v: &Rc<Value>) -> bool {
+        if self.is_outside(v) {
+            return false;
+        }
+        let v = self.chk.force_named(v.clone());
+        let waiting = |sp: &[Elim]| {
+            sp.iter().any(|e| match e {
+                Elim::Case(env, alts) => alts.iter().any(|a| {
+                    let env = a.vars.iter().fold(env.clone(), |env, x| env.push(vvar(HOLE, x.clone())));
+                    self.live(&env, &a.body)
+                }),
+                _ => false,
+            })
+        };
+        match &*v {
+            Value::Lam(_, cl) => self.looked_in(&v, || self.live(&cl.env.push(vvar(HOLE, "_")), &cl.body)),
+            Value::Opaque(u, _, sp) => match arguments(sp) {
+                Some(args) if self.chk.ctors.contains_key(u) => args.iter().any(|a| self.concerned(a)),
+                Some(args) => self.looked_in(&v, || (self.watches(*u) || args.iter().any(|a| self.concerned(a))) && self.is_function(*u, &args)),
+                None => waiting(sp),
+            },
+            Value::Rigid(_, _, sp) | Value::Stuck(_, sp) | Value::Flex(_, sp) => waiting(sp),
+            Value::BoxIntro(a) => self.concerned(a),
+            _ => false,
+        }
+    }
+
+    /// The same of a term, where it is.
+    fn live(&self, env: &Env, c: &Rc<Core>) -> bool {
+        let found = std::cell::Cell::new(false);
+        c.transform(0, &|c, d| {
+            if !found.get() {
+                found.set(match &**c {
+                    Core::Opaque(u, _) => self.watches(*u),
+                    Core::Meta(m) => self.solution(*m).is_some_and(|c| self.live(&Env::empty(), &c)),
+                    Core::Var(i, _) if *i >= d => env.get(i - d).is_some_and(|v| self.concerned(&v)),
+                    _ => false,
+                });
+            }
+            found.get().then(|| c.clone())
+        });
+        found.get()
+    }
+
+    /// Whether two values are the same: functions are where they are written in
+    /// one place, and what they have of what is around them is.
+    pub(super) fn same(&self, a: &Rc<Value>, b: &Rc<Value>) -> bool {
+        if Rc::ptr_eq(a, b) {
+            return true;
+        }
+        let all = |a: &[Elim], b: &[Elim]| {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|(a, b)| match (a, b) {
+                    (Elim::App(a), Elim::App(b)) => self.same(a, b),
+                    (Elim::Unbox, Elim::Unbox) => true,
+                    _ => false,
+                })
+        };
+        match (&**a, &**b) {
+            (Value::Lam(_, f), Value::Lam(_, g)) => {
+                let same = |i: &usize| matches!((f.env.get(*i), g.env.get(*i)), (Some(a), Some(b)) if self.same(&a, &b));
+                written_alike(&f.body, &g.body) && self.used(&f.body).iter().all(same)
+            }
+            (Value::Opaque(u, _, x), Value::Opaque(v, _, y)) => u == v && all(x, y),
+            (Value::Rigid(u, _, x), Value::Rigid(v, _, y)) => u == v && all(x, y),
+            (Value::Prim(p, x), Value::Prim(q, y)) => p == q && x.len() == y.len() && x.iter().zip(y).all(|(a, b)| self.same(a, b)),
+            (Value::BoxIntro(a), Value::BoxIntro(b)) => self.same(a, b),
+            (Value::Lit(a), Value::Lit(b)) => a == b,
+            (Value::LitTy(a), Value::LitTy(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// A shape with variables from a level for what is data in it.
+    fn filled(&self, v: &Rc<Value>, first: Lvl) -> Rc<Value> {
+        if self.is_outside(v) {
+            return v.clone();
+        }
+        match &**v {
+            Value::Rigid(l, x, sp) if *l >= HOLE => Rc::new(Value::Rigid(l - HOLE + first, x.clone(), sp.clone())),
+            Value::Lam(x, cl) => {
+                let entries: Vec<Rc<Value>> = cl.env.iter().map(|v| self.filled(&v, first)).collect();
+                let env = entries.into_iter().rev().fold(Env::empty(), |env, v| env.push(v));
+                Rc::new(Value::Lam(x.clone(), Closure { env, body: cl.body.clone() }))
+            }
+            Value::Opaque(u, x, sp) => {
+                let each = |e: &Elim| match e {
+                    Elim::App(a) => Elim::App(self.filled(a, first)),
+                    e => e.clone(),
+                };
+                Rc::new(Value::Opaque(*u, x.clone(), sp.iter().map(each).collect()))
+            }
+            Value::BoxIntro(a) => Rc::new(Value::BoxIntro(self.filled(a, first))),
+            _ => v.clone(),
+        }
+    }
+
+    // --- calls -------------------------------------------------------------
+
+    /// The node of something that is given `args`, the first `known_to` of
+    /// them to be known if they are functions; `facts` says what is known of
+    /// what it is given, where it is called.
+    pub(super) fn target(&mut self, what: What, args: &[Rc<Value>], known_to: usize, facts: impl Fn(&[Rc<Value>]) -> Vec<Fact>) -> Option<Target> {
+        // (where there are many of it, they are told apart by less)
+        let here = |v: Option<&Rc<Value>>| if let Some(Value::Lam(_, cl)) = v.map(|v| &**v) { Some(cl.body.clone()) } else { None };
+        let function = here(args.first()).filter(|_| what == What::Function);
+        let is = |n: &&Node| {
+            let same = || matches!((&function, here(n.known.first().map(|(_, s)| &s.value))), (Some(a), Some(b)) if written_alike(a, &b));
+            n.what == what && !n.known.is_empty() && (what != What::Function || same())
+        };
+        let many = self.nodes.iter().filter(is).count() >= BROAD;
+        let deepest = if many { BROADEST } else { DEEPEST };
+        let (mut known, mut given, mut escape) = (Vec::new(), Vec::new(), Vec::new());
+        for (i, a) in args.iter().enumerate() {
+            let mut s = Shaping { deepest, left: LARGEST, inside: Vec::new(), data: Vec::new(), escape: Vec::new() };
+            match if i < known_to { self.shape(a, &mut s) } else { None } {
+                Some(value) => {
+                    known.push((i, Shape { value, data: s.data.len() }));
+                    given.extend(s.data);
+                    escape.extend(s.escape);
+                }
+                None if self.concerned(a) => escape.push(a.clone()),
+                None => {}
+            }
+        }
+        given.extend(args.iter().enumerate().filter(|(i, _)| !known.iter().any(|(j, _)| i == j)).map(|(_, a)| a.clone()));
+        let facts = if known.is_empty() { Vec::new() } else { facts(&given) };
+        let node = self.node(what, known, facts)?;
+        Some(Target { node, given, escape })
+    }
+
+    /// An edge, `summary` being of so many of its slots' arguments.
+    pub(super) fn edge(&mut self, from: usize, to: usize, summary: Summary, short: bool) {
+        if short {
+            self.handed.insert((from, to, summary.clone()));
+        }
+        self.call((from, to, summary));
+    }
+
+    pub(super) fn arity(&self, node: usize) -> usize {
+        self.nodes[node].arity
+    }
+
+    /// The making of an instance of the group with no parameters, used.
+    pub(super) fn uses(&mut self, from: usize, u: usize) {
+        if let Some(at) = self.nodes.iter().position(|n| n.what == What::Making(u)) {
+            self.uses.insert((from, at));
+        }
+    }
+
+    /// What a call that counts says of how (see [`Counted`]).
+    pub(super) fn counts(&mut self, down: bool, at_most: bool) {
+        self.counted = match self.counted {
+            Counted::No | Counted::Up if !down && at_most => Counted::Around,
+            _ if down => Counted::Down,
+            Counted::No => Counted::Up,
+            said => said,
+        };
+    }
+}
+
+/// A shape being made.
+struct Shaping {
+    /// the most of one function inside each other, and how many more there may
+    /// be in all
+    deepest: usize,
+    left: usize,
+    /// what it is inside of
+    inside: Vec<Written>,
+    /// what is data in it, so far; and what names one of the group and is not
+    /// part of it, so that nothing is known of what becomes of it
+    data: Vec<Rc<Value>>,
+    escape: Vec<Rc<Value>>,
+}
+
+/// Where a function is written: here; or it is a definition.
+enum Written {
+    Here(Rc<Core>),
+    Named(usize),
+}
+
+impl Shaping {
+    /// What is in a function, if it is not one too many.
+    fn within<T>(&mut self, at: Written, each: impl FnOnce(&mut Shaping) -> T) -> Option<T> {
+        let is = |w: &&Written| match (*w, &at) {
+            (Written::Here(a), Written::Here(b)) => written_alike(a, b),
+            (Written::Named(u), Written::Named(v)) => u == v,
+            _ => false,
+        };
+        if self.left == 0 || self.inside.iter().filter(is).count() >= self.deepest {
+            return None;
+        }
+        self.left -= 1;
+        self.inside.push(at);
+        let out = each(self);
+        self.inside.pop();
+        Some(out)
+    }
+}
+
+pub(super) fn written_alike(a: &Rc<Core>, b: &Rc<Core>) -> bool {
+    Rc::ptr_eq(a, b) || a == b
+}
+
+/// What a value's head is given, if it is given things and nothing else.
+pub(super) fn arguments(sp: &[Elim]) -> Option<Vec<Rc<Value>>> {
+    sp.iter().map(|e| if let Elim::App(a) = e { Some(a.clone()) } else { None }).collect()
+}
+
+/// What a call gives another node.
+pub(super) struct Target {
+    pub(super) node: usize,
+    /// what its parameters are given
+    pub(super) given: Vec<Rc<Value>>,
+    /// what goes where nothing is known of it
+    pub(super) escape: Vec<Rc<Value>>,
 }
