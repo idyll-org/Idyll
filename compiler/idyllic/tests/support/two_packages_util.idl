@@ -27,3 +27,12 @@ times : (b : [] Bool) -> (f : [] (Of b -> Of b)) -> Int -> (x : Of b) -> Of b
 times b f n x = go n x
   where go : Int -> Of b -> Of b
         go i y = if i <= 0 then y else go (i - 1) (f y)
+
+-- what the local function gives is all that says how this is held: it is no
+-- recursion of its own
+@pub
+last : Int -> Int ! Div
+last n = g n
+  where
+    g : Int -> Int ! Div
+    g m = if m <= 0 then 1 else g (m - 1)

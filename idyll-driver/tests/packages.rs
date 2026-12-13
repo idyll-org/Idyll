@@ -52,7 +52,7 @@ fn the_local_functions_of_packages_are_linked_with_their_types() {
     for _ in 0..2 {
         let out = pipeline::build(&app, Profile::Debug, &common::OPTS);
         assert!(said(&out).is_empty(), "{:?}", said(&out));
-        assert_eq!(common::printed(&out), "<xxx> 4 10 noyesyes\n");
+        assert_eq!(common::printed(&out), "<xxx> 4 10 noyesyes 1 2\n");
     }
 }
 

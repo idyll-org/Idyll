@@ -5985,3 +5985,35 @@ f k n =
   in go 2 Nil
 
 (f True 3, f False 4)
+%%%
+-- locals-in-an-argument-of-one-given-some
+Of : Bool -> Type
+Of True = Int
+Of False = String
+pick : (b : Bool) -> Of b
+pick True = 10
+pick False = "no"
+app3 : {a b : Type} -> (f : a -> b) -> (n : Int) -> a -> Int -> (b, Int)
+app3 f n x m = (f x, n * 100 + m)
+slowly : Int -> Int
+slowly n = if n <= 0 then 1 else slowly (n - 1)
+part : (b : [] Bool) -> (k : [] Int) -> (Of b -> Int -> (Of b, Int))
+part b k = app3 (\x -> let y = pick b
+                           go : Int -> Of b -> Of b
+                           go i z = if i <= 0 then z else if k > 3 then go (i - 1) y else x2 (i - 1) z
+                           x2 : Int -> Of b -> Of b
+                           x2 i z = go i z
+                       in go 2 x) (slowly 3)
+bump : (b : Bool) -> Of b -> Of b
+bump True n = n + 1
+bump False s = s ++ "!"
+w : (b : [] Bool) -> (k : [] Int) -> (List (Of b), Int)
+w b k = case part b k (bump b (pick b)) (slowly k) of
+  (p, q) ->
+    let z = bump b (pick b)
+        p2 = bump b z
+        go : Int -> List (Of b) -> List (Of b)
+        go i l = if i <= 0 then z :: l else go (i - 1) (p2 :: l)
+    in (go 1 (p :: Nil), q)
+
+(part True 1 (pick True) 3, part False 5 "x" 4, part True 9 77 3, w True 2, w False 7)

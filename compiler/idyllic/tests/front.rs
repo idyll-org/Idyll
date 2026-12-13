@@ -230,6 +230,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "effect-and-operation-families", "local-recursion-in-packages",
             "family-of-some-of-its-arguments", "family-of-some-known-in-each",
             "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
+            "locals-in-an-argument-of-one-given-some",
         ],
     ),
     (
@@ -242,6 +243,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
             "branch-of-one-type",
             "where-in-a-catch-all", "local-recursion-in-packages",
             "local-under-a-value-worked-out-first", "local-that-uses-one-worked-out-after",
+            "locals-in-an-argument-of-one-given-some",
         ],
     ),
     (
@@ -699,14 +701,17 @@ fn the_cut_agrees() {
 /// what that gave and nothing more, as `Idyll run` does with a directory. It is
 /// the program it is as a file. (The programs of type families, which is where
 /// the types a package keeps tell how its values are held, and those written by
-/// hand.)
+/// hand; but for one whose `main` is the program, which alone is here only
+/// what it declares.)
 #[test]
 fn the_cut_of_a_package_agrees() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let std_dir = repo().join("lib/Std/src");
     let std_dir = std_dir.to_string_lossy();
-    let of = |name: &str| name.starts_with("families") || name.starts_with("handwritten");
+    let of = |name: &str, src: &str| {
+        (name.starts_with("families") || name.starts_with("handwritten")) && !src.lines().any(|l| l.starts_with("main "))
+    };
     agree_with_some(
         &["cut", "--linked", "--prelude", "_prelude.txt", "--std", &std_dir],
         &[("_prelude.txt", source)],
@@ -867,7 +872,7 @@ fn front_links_the_local_functions_of_packages() {
         std::fs::write(path, text).expect("a file");
     }
     let (said, ok) = front_tool(&exe, &root.join("app"), &["run"]);
-    assert!(ok && said.contains("<xxx> 4 10 noyesyes\n"), "{said}");
+    assert!(ok && said.contains("<xxx> 4 10 noyesyes 1 2\n"), "{said}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
