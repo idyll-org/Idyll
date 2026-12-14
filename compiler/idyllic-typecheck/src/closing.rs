@@ -159,7 +159,8 @@ impl Checker {
             if let Value::Comp(_, row) = &*what {
                 if !self.row_is_empty(row) && !self.row_has_error(row) {
                     let node = info.node;
-                    let effects = self.quote(at, self.shown_row(row.clone()));
+                    // (it may be told by what is bound inside)
+                    let effects = self.quote(super::elab::FAR, self.shown_row(row.clone()));
                     self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed: Rc::new(Core::Row(Vec::new(), Vec::new())) });
                     continue;
                 }

@@ -797,8 +797,7 @@ impl Checker {
         }
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
         // (and by what is bound inside, as above)
-        let far = ctx.lvl.max(1 << 30);
-        let (effects, allowed) = (self.quote(far, effects), self.quote(far, allowed));
+        let (effects, allowed) = (self.quote(FAR, effects), self.quote(FAR, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
     }
 
@@ -1538,7 +1537,7 @@ impl Checker {
                         let allowed = self.eval(&ctx.env, &allowed);
                         if let Some(effects) = self.effects_of(&usage) {
                             if !self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
-                                let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed.clone()));
+                                let (effects, allowed) = (self.quote(FAR, effects), self.quote(FAR, allowed.clone()));
                                 self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                             }
                         }
@@ -1638,7 +1637,7 @@ impl Checker {
                     // its type's)
                     if self.lets == 0 {
                         if let Some(effects) = self.effects_of(&usage) {
-                            let effects = self.quote(ctx_rec.lvl, effects);
+                            let effects = self.quote(FAR, effects);
                             let allowed = Rc::new(Core::Row(Vec::new(), Vec::new()));
                             self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                         }
@@ -3104,7 +3103,7 @@ pub(super) const IMPLICIT: &str = "the implicit argument ";
 const TYPES: [&str; 4] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"];
 
 /// Further than every level there is.
-const FAR: Lvl = 1 << 32;
+pub(super) const FAR: Lvl = 1 << 32;
 
 /// The metavariable an application is of, if it is of one.
 fn meta_head(c: &Rc<Core>) -> Option<MetaVar> {
