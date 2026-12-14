@@ -1,0 +1,68 @@
+data Void
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data Eq1 : {a : Type 1} -> a -> a -> Type 1 where
+  Refl1 : {a : Type 1} -> {x : a} -> Eq1 x x
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+El : Effect -> Type
+El e = (() -> Void ! e) -> Void
+%%
+-- w1 any injectivity of a data type
+data I (f : Effect -> Effect) = I0
+inj : (f g : Effect -> Effect) -> Eq1 (I f) (I g) -> Eq f g
+inj f g Eq1.Refl1 = Eq.Refl
+%%
+-- w2 bad russell by an effect that names itself in its operation
+data Arg : (Effect -> Effect) -> Type where
+  MkArg : {f : Effect -> Effect} -> (x : Effect) -> Eq x (Foo f) -> El (f x) -> Arg f
+effect Foo (f : Effect -> Effect) where
+  tell : Arg f -> Void
+cast : {e f : Effect} -> Eq e f -> (() -> Void ! e) -> (() -> Void ! f)
+cast Eq.Refl g = g
+conv : (f g : Effect -> Effect) -> Eq (Foo f) (Foo g) -> El (f (Foo f)) -> El (g (Foo g))
+conv f g p k = handle (cast p (\u -> tell {f} (Arg.MkArg (Foo f) Eq.Refl k))) () with
+  return x -> absurd x
+  tell a r -> case a of { Arg.MkArg x Eq.Refl k2 -> k2 }
+%%
+-- w3 any comp injectivity
+effect Sta (s : Type) where
+  gett : () -> s
+data I (f : Effect -> Effect) = I0
+inj : (f g : Effect -> Effect) -> Eq1 (() -> Void ! Sta (I f)) (() -> Void ! Sta (I g)) -> Eq f g
+inj f g Eq1.Refl1 = Eq.Refl
+%%
+-- w4 bad two opaque calls taken for different
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat
+f n = (\(q : Nat) -> case n of { Z -> S Z; S m -> S (f m) }) Z
+no : Eq (f Z) (S Z) -> Void
+no e impossible
+%%
+-- w5 bad two opaque functions taken for different
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat
+f n = (\(q : Nat) -> case n of { Z -> S Z; S m -> S (f m) }) Z
+g : Nat -> Nat
+g n = (\(q : Nat) -> case n of { Z -> S Z; S m -> S (g m) }) Z
+no : Eq (f Z) (g Z) -> Void
+no e impossible
+%%
+-- w6 bad moved one on a variable against a constructor it may be
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat
+f n = S (case n of { Z -> Z; S m -> f m })
+no : (n : Nat) -> Eq (f n) (S Z) -> Void
+no n e impossible
+%%
+-- w7 good one it cannot be
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat
+f n = S (case n of { Z -> Z; S m -> f m })
+no : (n : Nat) -> Eq (f n) Z -> Void
+no Z e impossible
+no (S n) e impossible

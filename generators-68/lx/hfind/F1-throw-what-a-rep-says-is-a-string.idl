@@ -1,0 +1,9 @@
+use Std.Exn (Exn, throw, toResult)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+use Rep.*
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f RS x u = throw x
+f RI x u = x
+toResult (f RI 4)

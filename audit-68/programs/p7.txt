@@ -1,0 +1,157 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+-- leak of a clause's type variable
+effect Dy where
+  dy : {t : Type} -> t -> Int
+f : Int -> Int
+f z = handle (handle dy "a" with { dy x k -> throw x }) with { throw e k -> e }
+f 1
+%%
+effect Dy where
+  dy : {t : Type} -> t -> Int
+f : Int -> Int ! Exn Int
+f z = handle dy "a" with { dy x k -> throw x }
+f 1
+%%
+-- through a match in the clause
+data Cmd : Type -> Type 1 where
+  CI : Cmd Int
+  CS : Cmd String
+effect Dy where
+  dy : {t : Type} -> Cmd t -> t -> Int
+f : Int -> Int
+f z = handle (handle dy Cmd.CS "a" with { dy c x k -> case c of { Cmd.CI -> throw x; Cmd.CS -> throw x } }) with { throw e k -> e }
+f 1
+%%
+data Cmd : Type -> Type 1 where
+  CI : Cmd Int
+  CS : Cmd String
+effect Dy where
+  dy : {t : Type} -> Cmd t -> t -> Int
+f : Int -> Int
+f z = handle (handle dy Cmd.CS "a" with { dy c x k -> case c of { Cmd.CI -> 0; Cmd.CS -> throw x } }) with { throw e k -> stringByteLength e }
+f 1
+%%
+data Cmd : Type -> Type 1 where
+  CI : Cmd Int
+  CS : Cmd String
+effect Dy where
+  dy : {t : Type} -> Cmd t -> t -> Int
+f : Int -> Int
+f z = handle (handle dy Cmd.CS "a" with { dy c x k -> case c of { Cmd.CI -> throw x; Cmd.CS -> 5 } }) with { throw e k -> e }
+f 1
+%%
+-- let bound with effects
+data Nat = Z | S Nat
+use Nat.*
+F : Nat -> Type
+F Z = Int
+F (S n) = String
+effect AskN where
+  askN : () -> Nat
+mk : (n : [] Nat) -> F n
+mk Z = 3
+mk (S n) = "a"
+f : Int -> Int
+f z = handle (handle (let n = askN () in throw (mk n)) with { askN u k -> k (S Z) }) with { throw e k -> 3 }
+f 1
+%%
+data Nat = Z | S Nat
+use Nat.*
+F : Nat -> Type
+F Z = Int
+F (S n) = String
+effect AskN where
+  askN : () -> Nat
+mk : (n : [] Nat) -> F n
+mk Z = 3
+mk (S n) = "a"
+f : Int -> Int ! AskN
+f z = handle (let n = askN () in throw (mk n)) with { throw e k -> 3 }
+handle f 1 with { askN u k -> k (S Z) }
+%%
+-- resumption: k's argument with leaks
+effect Dy where
+  dy : {t : Type} -> t -> t
+f : Int -> Int
+f z = handle (handle (let a = dy "a" in dy 3) with { dy x k -> let u = throw x in k x }) with { throw e k -> e }
+f 1
+%%
+-- case of a case, leak from inner of the scrutinee
+f : Pack -> Int
+f p = handle (case (case p of { Mk r x -> throw x }) of { True -> 1; False -> 2 }) with { throw e k -> e }
+f (Mk RS "a")
+%%
+-- leak through an if in alternative
+f : Pack -> Int
+f p = handle (case p of { Mk r x -> (if True then throw x else 1) }) with { throw e k -> e }
+f (Mk RS "a")
+%%
+-- leak through let-bound match's body
+f : Pack -> Int
+f p = handle (let a = (case p of { Mk r x -> (let g = \(u : ()) -> (throw x : Int) in g ()) }) in a + 1) with { throw e k -> e }
+f (Mk RS "a")
+%%
+-- leak through a local function with a signature
+f : Pack -> Int
+f p = handle g p with { throw e k -> e }
+  where g : Pack -> Int ! Exn Int
+        g (Mk r x) = throw x
+f (Mk RS "a")
+%%
+-- leak through a dependent type of a projection
+ty : Pack -> Type
+ty (Mk {t} r x) = t
+vl : (p : [] Pack) -> ty p
+vl (Mk r x) = x
+f : (p : [] Pack) -> Int ! Exn (ty p)
+f (Mk r x) = throw x
+g : (p : [] Pack) -> String
+g p = handle (let w = f p in "n") with { throw e k -> (case p of { Mk r x -> sh r e }) }
+(g (Mk RI 3), g (Mk RS "q"))

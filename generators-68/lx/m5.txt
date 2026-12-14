@@ -1,0 +1,111 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+%%%
+-- 1 resume an operation with a type of its own
+effect Ask where
+  ask : {a : Type} -> Rep a -> a
+h : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (() -> String ! Ask) -> String
+h r x f = handle f () with
+  return s -> s
+  ask q k -> case q of { RS -> k (two r x); RI -> k 4; RF -> k 2.5; RL t -> k Nil }
+two : {a : Type} -> Rep a -> a -> String
+two RS x = x
+two r x = "other"
+(h RI 4 (\u -> ask RS), h RS "x" (\u -> ask RS ++ "${ask RI}"), h RF 2.5 (\u -> "a"))
+%%%
+-- 2 resume of an effect of a type, in the alternative
+effect Get (s : Type) where
+  gt : () -> s
+h : {a b : Type} -> (r : [] Rep a) -> (x : [] a) -> (d : [] String) -> (() -> b ! Get String) -> b
+h RS x d f = handle f () with
+  return s -> s
+  gt u k -> k x
+h r x d f = handle f () with
+  return s -> s
+  gt u k -> k d
+(h RI 4 "d" (\u -> gt ()), h RS "x" "d" (\u -> gt () ++ gt ()), h RF 2.5 "d" (\u -> 3))
+%%%
+-- 3 the same, the match inside the clause
+effect Get (s : Type) where
+  gt : () -> s
+h : {a b : Type} -> (r : [] Rep a) -> (x : [] a) -> (() -> b ! Get String) -> b
+h r x f = handle f () with
+  return s -> s
+  gt u k -> case r of { RS -> k x; RI -> k "i"; RF -> k "f"; RL t -> k "l" }
+(h RI 4 (\u -> gt ()), h RS "x" (\u -> gt () ++ gt ()), h RF 2.5 (\u -> 3), h (RL RI) Nil (\u -> gt ()))
+%%%
+-- 4 a closure generic in a type kept in data
+data Poly : Type 1 where
+  Poly : ({a : Type} -> a -> Int -> a) -> Poly
+ap : {a : Type} -> Poly -> a -> Int -> a
+ap (Poly.Poly f) x n = f x n
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (p : [] Poly) -> Int
+f RS x p = stringByteLength (ap p x 1)
+f RI x p = ap p x 1 + 1
+f r x p = 0
+g : (p : [] Poly) -> {a : Type} -> (r : [] Rep a) -> (x : [] a) -> String
+g (Poly.Poly h) RS x = h x 3 ++ "."
+g (Poly.Poly h) r x = "-"
+p : Poly
+p = Poly.Poly (\x n -> x)
+(f RS "ab" p, f RI 4 p, f RF 0.5 p, g p RS "q", g p RI 4, g p RF 1.5)
+%%%
+-- 5 an argument function that is generic
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (h : [] ({b : Type} -> b -> (b, Int))) -> Int
+f RS x h = (case h x of (s, n) -> stringByteLength s + n)
+f RI x h = (case h x of (m, n) -> m + n)
+f r x h = 0
+(f RS "abc" (\y -> (y, 1)), f RI 4 (\y -> (y, 2)), f RF 0.5 (\y -> (y, 3)))
+%%%
+-- 6 a family held in a constructor with a parameter of family
+data Box (f : Bool -> Type) = Box (f False) (f True)
+K : Type -> Bool -> Type
+K a b = a
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Box (\b -> String)
+f RS x = Box.Box x (x ++ "1")
+f r x = Box.Box "a" "b"
+g : Box (\b -> String) -> String
+g (Box.Box s t) = s ++ t
+(g (f RS "q"), g (f RI 4), g (f RF 0.5))
+%%%
+-- 7 a list of any pairs: heterogeneous list by a computed row
+Row : List Bool -> Type
+Row Nil = ()
+Row (True :: r) = (Int, Row r)
+Row (False :: r) = (String, Row r)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Row (False :: True :: Nil)
+f RS x = (x, (1, ()))
+f RI x = ("i", (x, ()))
+f r x = ("o", (0, ()))
+(f RS "a", f RI 4, f RF 0.5)
+%%%
+-- 8 a trait method given the known value, at an associated type
+trait Out (a : Type) where
+  O : Type
+  mk : String -> a -> O
+instance Out Int where
+  O = String
+  mk s n = s ++ "${n}"
+instance Out Bool where
+  O = Int
+  mk s b = stringByteLength s
+f : {a b : Type} -> {auto d : Out b} -> (r : [] Rep a) -> (x : [] a) -> (dflt y : [] b) -> Out.O b
+f RS x d y = mk x y
+f r x d y = mk "none" d
+(f RS "ab" 1 2, f RI 4 1 2, f RF 0.5 True False, f RS "abc" True False)
+%%%
+-- 9 log and own effect with two types
+use Std.Exn (Exn, throw, toResult)
+use Std.State (State, get, put, modify, runState)
+eval : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> a ! {State (List String), Exn String}
+eval r x u = case r of
+  RS -> let _ = modify (\l -> x :: l) in if x == "" then throw "empty" else x
+  RI -> let _ = put Nil in if x > 5 then throw "big" else x + 1
+  RF -> x
+  RL t -> x
+(toResult (\u -> runState ("s" :: Nil) (eval RI 4)), toResult (\u -> runState Nil (eval RS "")), toResult (\u -> runState Nil (eval RS "a")))

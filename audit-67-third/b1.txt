@@ -1,0 +1,40 @@
+chk : Int -> Int -> (Int -> Int) -> Int
+chk i n k = if i < n then k i else 0
+ap : (Int -> Int) -> Int -> Int
+ap k i = k i
+%%
+-- y1 good f1 alone
+f1 : Int -> Int -> Int
+f1 i0 i1 = ap (\j6 -> chk (i1 + 2) i1 (\j7 -> f1 j7 (i1 - 1))) (i1 + 2)
+%%
+-- y2 good simpler
+f1 : Int -> Int -> Int
+f1 i0 i1 = chk (i1 + 2) i1 (\j7 -> f1 j7 (i1 - 1))
+%%
+-- y3 good simplest
+f : Int -> Int
+f i = chk i 10 (\j -> f (j + 1))
+%%
+-- y4 good
+f : Int -> Int
+f i = chk 0 i (\j -> f (i - 1))
+%%
+-- y5 good
+f : Int -> Int
+f i = if 0 < i then f (i - 1) else 0
+%%
+-- y6 bad iter with f1
+f0 : Int -> Int
+f0 i0 = ap (\j3 -> f0 4) 4
+%%
+-- y7 good
+g : Int -> Int -> Int
+g i n = chk i n (\j -> g (j + 1) n)
+%%
+-- y8 good
+g : Int -> Int
+g i = chk (i + 2) i (\j -> g (i - 1))
+%%
+-- y9 good
+g : Int -> Int
+g i = if i + 2 < i then g (i - 1) else 0

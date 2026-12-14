@@ -1,0 +1,120 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+%%%
+-- 1 a plain effect
+effect Say where
+  say : String -> ()
+h : (() -> () ! Say) -> String
+h f = handle (let _ = f () in "") with
+  return s -> s
+  say s k -> s ++ k ()
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Say
+f r x u = case r of { RS -> say x; RI -> say "${x}"; RF -> say "f"; o -> () }
+(h (f RI 4), h (f RS "abcd"), h (f RF 3.0))
+%%%
+-- 2 yield of a list known
+use Std.Yield (Yield, yield, collect)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Yield String
+f RS x u = let _ = yield x in yield (x ++ "!")
+f RI x u = yield "${x}"
+f r x u = ()
+(collect (f RI 4), collect (f RS "a"), collect (f RF 2.5))
+%%%
+-- 3 a list
+use Std.Yield (Yield, yield, collect)
+f : {a : Type} -> Rep a -> a -> () -> () ! Yield (List Int)
+f RI x u = yield (x :: Nil)
+f (RL r) x u = g r x
+f r x u = ()
+g : {a : Type} -> Rep a -> List a -> () ! Yield (List Int)
+g RI xs = yield xs
+g r xs = ()
+(collect (f RI 4), collect (f (RL RI) (1 :: Nil)), collect (f (RL RS) ("a" :: Nil)), collect (f RF 2.5))
+%%%
+-- 4 the state's own type, matched
+use Std.State (State, get, put, runState)
+up : {a : Type} -> Rep a -> a -> String -> (String, String)
+up RS x s = runState s (\u -> let _ = put x in let t = get () in t ++ x)
+up RI n s = runState s (\u -> let _ = put "${n}" in get ())
+up r x s = (s, s)
+(up RS "a" "b", up RI 4 "b", up RF 2.5 "c")
+%%%
+-- 5 a closure kept: generic function taking any
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Sg
+f r x = case r of { RS -> Sg.Sg False x; o -> Sg.Sg False "n" }
+g : Sg -> String
+g (Sg.Sg True n) = "${n}"
+g (Sg.Sg False s) = s
+(g (f RI 4), g (f RS "abcd"), g (f RF 3.0))
+%%%
+-- 6 std sigma of a fixed family
+use Std.Sigma (Sigma)
+use Std.Sigma.Sigma.*
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Sigma Int (\n -> String)
+f RS x = Sigma 1 x
+f r x = Sigma 0 ""
+g : Sigma Int (\n -> String) -> (Int, String)
+g (Sigma n s) = (n, s)
+(g (f RI 4), g (f RS "abcd"), g (f RF 3.0))
+%%%
+-- 7 resume with the known value: what an operation gives is any
+effect Ask where
+  ask : {a : Type} -> Rep a -> a
+h : {a b : Type} -> Rep a -> (x : [] a) -> (() -> String ! Ask) -> String
+h r x f = handle f () with
+  return s -> s
+  ask q k -> case q of { RS -> (case r of { RS -> k x; o -> k "other" }); RI -> k 4; RF -> k 2.5; RL t -> k Nil }
+(h RI 4 (\u -> ask RS), h RS "x" (\u -> ask RS ++ "${ask RI}"), h RF 2.5 (\u -> "a"))
+%%%
+-- 8 resume where the operation's effect has the type
+use Std.State (State, get, put, runState)
+h : {a : Type} -> Rep a -> a -> (() -> String ! State String) -> String
+h RS x f = handle f () with
+  return s -> s
+  get u k -> k x
+  put s k -> k ()
+h r x f = "no"
+(h RI 4 (\u -> get ()), h RS "x" (\u -> get () ++ "y"), h RF 2.5 (\u -> "a"))
+%%%
+-- 9 equality
+use Std.Exn (Exn, throw, toResult)
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a : Type} -> Maybe (Eq a String) -> (x : [] a) -> () -> Int ! Exn String
+f (Just Refl) x u = throw x
+f Nothing x u = 1
+(toResult (f Nothing 4), toResult (f (Just Refl) "s"), toResult (f Nothing 2.5))
+%%%
+-- 10 dynamic
+use Std.Exn (Exn, throw, toResult)
+data Dyn : Type 1 where
+  Dyn : {a : Type} -> Rep a -> a -> Dyn
+int : Dyn -> Int ! Exn String
+int (Dyn.Dyn RI n) = n
+int (Dyn.Dyn RS s) = throw s
+int (Dyn.Dyn r x) = throw "other"
+(toResult (\u -> int (Dyn.Dyn RI 4)), toResult (\u -> int (Dyn.Dyn RS "s")), toResult (\u -> int (Dyn.Dyn RF 1.5)))
+%%%
+-- 11 a known function thrown
+use Std.Exn (Exn, throw, toResult)
+data T : Type -> Type 1 where
+  TI : T Int
+  TF : T (Int -> Int)
+f : {a : Type} -> T a -> (x : [] a) -> () -> Int ! Exn (Int -> Int)
+f T.TF x u = throw x
+f T.TI x u = x
+w : Result (Int -> Int) Int -> Int
+w (Ok n) = n
+w (Err g) = g 3
+(w (toResult (f T.TI 4)), w (toResult (f T.TF (\n -> n + 1))))

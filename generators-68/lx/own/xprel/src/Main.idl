@@ -1,0 +1,14 @@
+use Std.Exn (Exn, throw, toResult)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+
+any : Int -> Int
+any n = n + 1
+
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f Rep.RS x u = throw x
+f Rep.RI x u = any x
+
+main : () -> () ! Eff
+main () = putStrLn "${(toResult (f Rep.RS "a"), toResult (f Rep.RI 1))}"

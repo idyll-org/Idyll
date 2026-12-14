@@ -1,0 +1,34 @@
+Of : Bool -> Type
+Of True = Int
+Of False = String
+G : Bool -> Type
+G b = Int
+H : Bool -> Type
+H = \b -> Int
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (f b -> Int) -> Int
+p : (b : [] Bool) -> Int ! E G
+p b = wi b (\x -> x + 1)
+q : (b : [] Bool) -> Int ! E (\x -> Int)
+q b = p b + wi b (\x -> x + 2)
+q2 : (b : [] Bool) -> Int ! E H
+q2 b = q b
+p3 : (b : [] Bool) -> Int ! E (\x -> Of x)
+p3 b = wi b (get b)
+get : (b : Bool) -> Of b -> Int
+get True n = n + 1
+get False s = 7
+p4 : (b : [] Bool) -> Int ! E Of
+p4 b = p3 b
+r : Bool -> Int
+r b = handle q2 b with
+  return r -> r
+  wi c g k -> k (g 4)
+r4 : (b : [] Bool) -> Int
+r4 b = handle p4 b with
+  return r -> r
+  wi c g k -> k (get c (pk c) + g (pk c))
+pk : (b : Bool) -> Of b
+pk True = 140698833649664
+pk False = "no"
+(r True, r4 True, r4 False)

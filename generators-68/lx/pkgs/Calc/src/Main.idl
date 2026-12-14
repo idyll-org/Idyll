@@ -1,0 +1,36 @@
+use Read (read)
+use Eval (eval)
+use Syntax (Expr, show, size)
+use Std.Exn (Exn, toResult)
+use Std.Test (assertEq)
+
+inputs : List String
+inputs = #["1 + 2 * 3", "(1 + 2) * 3 - 4", "#x = 5; x * x", "10 / (3 - 3)", "y + 1", "2 +", "7 7", "#a = 2; #b = a * 10; b - a / 2"]
+
+line : (s : [] String) -> String ! Div
+line s = s ++ " => " ++ result (read s)
+  where
+    result : Result String Expr -> String ! Div
+    result (Err m) = m
+    result (Ok e) = both e
+    both : (e : [] Expr) -> String
+    both e = show e ++ " [" ++ showInt (size e) ++ "] = " ++ value (toResult (\() -> eval Nil e))
+    value : Result String Int -> String
+    value (Ok n) = showInt n
+    value (Err m) = "error: " ++ m
+
+main : () -> () ! Eff
+main () = go inputs
+  where
+    go : List String -> () ! {Console, Div}
+    go Nil = ()
+    go (s :: rest) = let u = putStrLn (line s) in go rest
+
+@test
+reads : () -> () ! {Test, Div}
+reads () = assertEq (case read "1 + 2" of { Ok e -> size e; Err m -> 0 }) 3 "size"
+
+@test
+adds : () -> () ! Test
+adds () = let r = toResult (\() -> eval Nil (Syntax.Expr.Bin '+' (Syntax.Expr.Num 1) (Syntax.Expr.Num 2))) in
+  assertEq (case r of { Ok n -> n; Err m -> 0 }) 3 "sum"

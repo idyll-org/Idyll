@@ -1,0 +1,440 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+map : {a b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+foldr : {a b : Type} -> (f : a -> b -> b ! e) -> b -> (xs : List a) -> b ! e
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+foldl : {a b : Type} -> (f : b -> a -> b ! e) -> b -> (xs : List a) -> b ! e
+foldl f z Nil = z
+foldl f z (x :: xs) = foldl f (f z x) xs
+append : {a : Type} -> List a -> List a -> List a
+append Nil ys = ys
+append (x :: xs) ys = x :: append xs ys
+concatMap : {a b : Type} -> (f : a -> List b ! e) -> (xs : List a) -> List b ! e
+concatMap f Nil = Nil
+concatMap f (x :: xs) = append (f x) (concatMap f xs)
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+%%
+-- g1 good interpreter with env as list and closures
+data Ty = TInt | TFun Ty Ty
+data Tm = Var Int | Lam Ty Tm | App Tm Tm | Lit Int | Plus Tm Tm | If0 Tm Tm Tm | Let Tm Tm
+data Val = VInt Int | VClo (List Val) Tm | Err
+nth : List Val -> Int -> Val
+nth Nil n = Val.Err
+nth (x :: xs) n = if n == 0 then x else nth xs (n - 1)
+eval : Nat -> List Val -> Tm -> Val
+eval Z env t = Val.Err
+eval (S k) env t = case t of
+  Tm.Var n -> nth env n
+  Tm.Lam ty b -> Val.VClo env b
+  Tm.App f x -> case eval k env f of
+    Val.VClo e b -> eval k (eval k env x :: e) b
+    Val.VInt n -> Val.Err
+    Val.Err -> Val.Err
+  Tm.Lit n -> Val.VInt n
+  Tm.Plus a b -> case (eval k env a, eval k env b) of
+    (Val.VInt x, Val.VInt y) -> Val.VInt (x + y)
+    other -> Val.Err
+  Tm.If0 c a b -> case eval k env c of
+    Val.VInt 0 -> eval k env a
+    other -> eval k env b
+  Tm.Let a b -> eval k (eval k env a :: env) b
+%%
+-- g2 good HOAS-like normaliser with continuation
+data E = N Int | Add E E | Mul E E | Neg E
+ev : E -> (Int -> Int) -> Int
+ev (E.N n) k = k n
+ev (E.Add a b) k = ev a (\x -> ev b (\y -> k (x + y)))
+ev (E.Mul a b) k = ev a (\x -> ev b (\y -> k (x * y)))
+ev (E.Neg a) k = ev a (\x -> k (0 - x))
+ev (E.Add (E.N 1) (E.N 2)) (\x -> x)
+%%
+-- g3 good difference lists
+data T a = L a | B (T a) (T a)
+toD : {a : Type} -> T a -> (List a -> List a)
+toD (T.L x) = \r -> x :: r
+toD (T.B l r) = let f = toD l
+                    g = toD r
+                 in \z -> f (g z)
+toD2 : {a : Type} -> T a -> List a -> List a
+toD2 (T.L x) = (x ::)
+toD2 (T.B l r) = \z -> toD2 l (toD2 r z)
+%%
+-- g4 good mutual trees with map lambda
+data T a = T a (F a)
+data F a = F (List (T a))
+sumT : T Int -> Int
+sumT (T.T n f) = n + sumF f
+sumF : F Int -> Int
+sumF (F.F ts) = foldr (\t acc -> sumT t + acc) 0 ts
+mapT : {a b : Type} -> (f : a -> b) -> T a -> T b
+mapT f (T.T x g) = T.T (f x) (mapF f g)
+mapF : {a b : Type} -> (f : a -> b) -> F a -> F b
+mapF f (F.F ts) = F.F (map (\t -> mapT f t) ts)
+%%
+-- g5 good rose tree depth first numbering, state passing
+data R a = R a (List (R a))
+num : {a : Type} -> R a -> Int -> (R (Int, a), Int)
+num (R.R x ks) n = case nums ks (n + 1) of { (ks2, m) -> (R.R (n, x) ks2, m) }
+nums : {a : Type} -> List (R a) -> Int -> (List (R (Int, a)), Int)
+nums Nil n = (Nil, n)
+nums (k :: ks) n = case num k n of { (k2, m) -> case nums ks m of { (r, o) -> (k2 :: r, o) } }
+%%
+-- g6 good same by foldl with a pair
+data R a = R a (List (R a))
+num : {a : Type} -> Int -> R a -> (Int, R Int)
+num n (R.R x ks) = case foldl (\p k -> case p of { (m, acc) -> case num m k of { (m2, k2) -> (m2, k2 :: acc) } }) (n + 1, Nil) ks of
+  (m, rs) -> (m, R.R n rs)
+%%
+-- g7 good state monad
+data St s a = St (s -> (a, s))
+run : {s a : Type} -> St s a -> s -> (a, s)
+run (St.St f) s = f s
+ret : {s a : Type} -> a -> St s a
+ret x = St.St (\s -> (x, s))
+bind : {s a b : Type} -> St s a -> (a -> St s b) -> St s b
+bind m k = St.St (\s -> case run m s of { (a, t) -> run (k a) t })
+data T = L Int | B T T
+label : T -> St Int T
+label (T.L n) = bind (St.St (\s -> (s, s + 1))) (\i -> ret (T.L i))
+label (T.B a b) = bind (label a) (\x -> bind (label b) (\y -> ret (T.B x y)))
+mapS : {s a b : Type} -> (a -> St s b) -> List a -> St s (List b)
+mapS f Nil = ret Nil
+mapS f (x :: xs) = bind (f x) (\y -> bind (mapS f xs) (\ys -> ret (y :: ys)))
+data R = R Int (List R)
+lab : R -> St Int R
+lab (R.R n ks) = bind (St.St (\s -> (s, s + 1))) (\i -> bind (mapS lab ks) (\ks2 -> ret (R.R i ks2)))
+fst : {a b : Type} -> (a, b) -> a
+fst (x, y) = x
+case fst (run (lab (R.R 5 (R.R 6 Nil :: Nil))) 0) of { R.R n ks -> n }
+%%
+-- g8 good fuel stream
+data Stream a = Cons a (() -> Stream a) | End
+take : {a : Type} -> Nat -> Stream a -> List a
+take Z s = Nil
+take (S n) (Stream.Cons x f) = x :: take n (f ())
+take (S n) Stream.End = Nil
+len2 : {a : Type} -> Stream a -> Nat
+len2 Stream.End = Z
+len2 (Stream.Cons x f) = S (len2 (f ()))
+fromL : {a : Type} -> List a -> Stream a
+fromL Nil = Stream.End
+fromL (x :: xs) = Stream.Cons x (\u -> fromL xs)
+%%
+-- g9 good free monad full
+data F a = Ret a | Say String (F a) | Ask (String -> F a)
+bind : {a b : Type} -> F a -> (a -> F b) -> F b
+bind (F.Ret a) k = k a
+bind (F.Say s m) k = F.Say s (bind m k)
+bind (F.Ask g) k = F.Ask (\s -> bind (g s) k)
+run : {a : Type} -> List String -> F a -> (List String, Maybe a)
+run inp (F.Ret a) = (Nil, Just a)
+run inp (F.Say s m) = case run inp m of { (o, r) -> (s :: o, r) }
+run Nil (F.Ask g) = (Nil, Nothing)
+run (i :: is) (F.Ask g) = run is (g i)
+mapF : {a b : Type} -> (a -> b) -> F a -> F b
+mapF f m = bind m (\a -> F.Ret (f a))
+%%
+-- g10 good generic free with functor by hand
+data Op a = Get (Int -> a) | Put Int a
+data Fr a = Pure a | Roll (Op (Fr a))
+runFr : {a : Type} -> Fr a -> Int -> (a, Int)
+runFr (Fr.Pure a) s = (a, s)
+runFr (Fr.Roll (Op.Get k)) s = runFr (k s) s
+runFr (Fr.Roll (Op.Put n m)) s = runFr m n
+mapOp : {a b : Type} -> (a -> b) -> Op a -> Op b
+mapOp f (Op.Get k) = Op.Get (\n -> f (k n))
+mapOp f (Op.Put n a) = Op.Put n (f a)
+bindFr : {a b : Type} -> Fr a -> (a -> Fr b) -> Fr b
+bindFr (Fr.Pure a) k = k a
+bindFr (Fr.Roll o) k = Fr.Roll (mapOp (\m -> bindFr m k) o)
+%%
+-- g11 good fold algebra cata
+data X a = Lit Int | Add a a | Many (List a)
+data Fix = In (X Fix)
+mapX : {a b : Type} -> (a -> b) -> X a -> X b
+mapX f (X.Lit n) = X.Lit n
+mapX f (X.Add a b) = X.Add (f a) (f b)
+mapX f (X.Many xs) = X.Many (map f xs)
+cata : {a : Type} -> (X a -> a) -> Fix -> a
+cata alg (Fix.In x) = alg (mapX (cata alg) x)
+para : {a : Type} -> (X (Fix, a) -> a) -> Fix -> a
+para alg (Fix.In x) = alg (mapX (\t -> (t, para alg t)) x)
+%%
+-- g12 good merge sort by fuel and split
+split : {a : Type} -> List a -> (List a, List a)
+split Nil = (Nil, Nil)
+split (x :: Nil) = (x :: Nil, Nil)
+split (x :: y :: r) = case split r of { (a, b) -> (x :: a, y :: b) }
+merge : List Int -> List Int -> List Int
+merge Nil ys = ys
+merge xs Nil = xs
+merge (x :: xs) (y :: ys) = if x < y then x :: merge xs (y :: ys) else y :: merge (x :: xs) ys
+msort : Nat -> List Int -> List Int
+msort Z xs = xs
+msort (S n) xs = case split xs of { (a, b) -> merge (msort n a) (msort n b) }
+%%
+-- g13 good bottom-up merge sort local go
+merge : List Int -> List Int -> List Int
+merge Nil ys = ys
+merge xs Nil = xs
+merge l@(x :: xs) r@(y :: ys) = if x < y then x :: merge xs r else y :: merge l ys
+pairs : List (List Int) -> List (List Int)
+pairs (a :: b :: r) = merge a b :: pairs r
+pairs r = r
+%%
+-- g14 good local go many params
+rev : {a : Type} -> List a -> List a
+rev xs = go xs Nil
+  where
+    go : List a -> List a -> List a
+    go Nil acc = acc
+    go (y :: ys) acc = go ys (y :: acc)
+%%
+-- g15 good search int loops
+isPrime : Int -> Bool
+isPrime n = go 2
+  where
+    go : Int -> Bool
+    go i = if i < n then (if n % i == 0 then False else go (i + 1)) else True
+count : Int -> Int
+count n = loop 0 0
+  where
+    loop : Int -> Int -> Int
+    loop i acc = if i < n then loop (i + 1) (if isPrime i then acc + 1 else acc) else acc
+%%
+-- g16 good nested loops
+tri : Int -> Int
+tri n = outer 0 0
+  where
+    outer : Int -> Int -> Int
+    outer i acc = if i >= n then acc else outer (i + 1) (inner i 0 acc)
+    inner : Int -> Int -> Int -> Int
+    inner i j acc = if j >= i then acc else inner i (j + 1) (acc + i * j)
+%%
+-- g17 good power
+pow : Int -> Int -> Int
+pow b e = if e <= 0 then 1 else b * pow b (e - 1)
+%%
+-- g18 good zip with index
+idx : {a : Type} -> Int -> List a -> List (Int, a)
+idx i Nil = Nil
+idx i (x :: xs) = (i, x) :: idx (i + 1) xs
+%%
+-- g19 good permutations by fuel and insert
+ins : {a : Type} -> a -> List a -> List (List a)
+ins x Nil = (x :: Nil) :: Nil
+ins x (y :: ys) = (x :: y :: ys) :: map (y ::) (ins x ys)
+perms : {a : Type} -> List a -> List (List a)
+perms Nil = Nil :: Nil
+perms (x :: xs) = concatMap (ins x) (perms xs)
+%%
+-- g20 good pretty printer docs
+data Doc = Nil2 | Text String | Line | Cat Doc Doc | Nest Int Doc | Alt Doc Doc
+data Mode = Flat | Break
+fmt : Nat -> Int -> Int -> List (Int, Mode, Doc) -> List String
+fmt Z w k xs = Nil
+fmt (S f) w k Nil = Nil
+fmt (S f) w k ((i, m, d) :: r) = case d of
+  Doc.Nil2 -> fmt f w k r
+  Doc.Text s -> s :: fmt f w (k + 1) r
+  Doc.Line -> case m of { Mode.Flat -> " " :: fmt f w (k + 1) r; Mode.Break -> "\n" :: fmt f w i r }
+  Doc.Cat a b -> fmt f w k ((i, m, a) :: (i, m, b) :: r)
+  Doc.Nest j x -> fmt f w k ((i + j, m, x) :: r)
+  Doc.Alt a b -> if fits f (w - k) ((i, Mode.Flat, a) :: r) then fmt f w k ((i, Mode.Flat, a) :: r) else fmt f w k ((i, m, b) :: r)
+fits : Nat -> Int -> List (Int, Mode, Doc) -> Bool
+fits Z w xs = True
+fits (S f) w Nil = True
+fits (S f) w ((i, m, d) :: r) = if w < 0 then False else case d of
+  Doc.Nil2 -> fits f w r
+  Doc.Text s -> fits f (w - 1) r
+  Doc.Line -> True
+  Doc.Cat a b -> fits f w ((i, m, a) :: (i, m, b) :: r)
+  Doc.Nest j x -> fits f w ((i + j, m, x) :: r)
+  Doc.Alt a b -> fits f w ((i, m, a) :: r)
+%%
+-- g21 good flatten docs structural
+data Doc = Text String | Cat Doc Doc | Group Doc | Line
+flat : Doc -> Doc
+flat (Doc.Text s) = Doc.Text s
+flat (Doc.Cat a b) = Doc.Cat (flat a) (flat b)
+flat (Doc.Group d) = flat d
+flat Doc.Line = Doc.Text " "
+layouts : Doc -> List String
+layouts (Doc.Text s) = s :: Nil
+layouts (Doc.Cat a b) = concatMap (\x -> map (\y -> x ++ y) (layouts b)) (layouts a)
+layouts (Doc.Group d) = append (layouts2 d) (layouts d)
+layouts Doc.Line = "\n" :: Nil
+layouts2 : Doc -> List String
+layouts2 (Doc.Text s) = s :: Nil
+layouts2 (Doc.Cat a b) = concatMap (\x -> map (\y -> x ++ y) (layouts2 b)) (layouts2 a)
+layouts2 (Doc.Group d) = layouts2 d
+layouts2 Doc.Line = " " :: Nil
+%%
+-- g22 good type checker
+data Ty = I | Bo | Fn Ty Ty | Pr Ty Ty
+tyEq : Ty -> Ty -> Bool
+tyEq Ty.I Ty.I = True
+tyEq Ty.Bo Ty.Bo = True
+tyEq (Ty.Fn a b) (Ty.Fn c d) = tyEq a c and tyEq b d
+tyEq (Ty.Pr a b) (Ty.Pr c d) = if tyEq a c then tyEq b d else False
+tyEq x y = False
+data Tm = V Int | L Ty Tm | A Tm Tm | T Tm Tm | Fs Tm | Sn Tm | Tt | N Int | If Tm Tm Tm
+look : List Ty -> Int -> Maybe Ty
+look Nil n = Nothing
+look (t :: ts) n = if n <= 0 then Just t else look ts (n - 1)
+bindM : {a b : Type} -> Maybe a -> (a -> Maybe b) -> Maybe b
+bindM Nothing k = Nothing
+bindM (Just x) k = k x
+infer : List Ty -> Tm -> Maybe Ty
+infer g (Tm.V n) = look g n
+infer g (Tm.L t b) = bindM (infer (t :: g) b) (\r -> Just (Ty.Fn t r))
+infer g (Tm.A f x) = bindM (infer g f) (\tf -> case tf of
+  Ty.Fn a b -> bindM (infer g x) (\tx -> if tyEq a tx then Just b else Nothing)
+  other -> Nothing)
+infer g (Tm.T a b) = infer g a |> (\m -> bindM m (\x -> bindM (infer g b) (\y -> Just (Ty.Pr x y))))
+infer g (Tm.Fs p) = bindM (infer g p) (\t -> case t of { Ty.Pr a b -> Just a; o -> Nothing })
+infer g (Tm.Sn p) = bindM (infer g p) (\t -> case t of { Ty.Pr a b -> Just b; o -> Nothing })
+infer g Tm.Tt = Just Ty.Bo
+infer g (Tm.N n) = Just Ty.I
+infer g (Tm.If c a b) = case (infer g c, infer g a, infer g b) of
+  (Just Ty.Bo, Just x, Just y) -> if tyEq x y then Just x else Nothing
+  other -> Nothing
+%%
+-- g23 good checking function then inferring mutual with result
+data Ty = I | Fn Ty Ty
+data Ch = Lam Ch | Up Sy
+data Sy = V Int | App Sy Ch | Ann Ch Ty
+look : List Ty -> Int -> Maybe Ty
+look Nil n = Nothing
+look (t :: ts) n = if n <= 0 then Just t else look ts (n - 1)
+eq : Ty -> Ty -> Bool
+eq Ty.I Ty.I = True
+eq (Ty.Fn a b) (Ty.Fn c d) = eq a c and eq b d
+eq a b = False
+check : List Ty -> Ch -> Ty -> Bool
+check g (Ch.Lam b) (Ty.Fn a r) = check (a :: g) b r
+check g (Ch.Lam b) t = False
+check g (Ch.Up s) t = case synth g s of { Just u -> eq t u; Nothing -> False }
+synth : List Ty -> Sy -> Maybe Ty
+synth g (Sy.V n) = look g n
+synth g (Sy.App f x) = case synth g f of
+  Just (Ty.Fn a b) -> if check g x a then Just b else Nothing
+  o -> Nothing
+synth g (Sy.Ann c t) = if check g c t then Just t else Nothing
+%%
+-- g24 good queens
+safe : Int -> Int -> List Int -> Bool
+safe q d Nil = True
+safe q d (x :: xs) = if q == x or (q == x + d or q == x - d) then False else safe q (d + 1) xs
+range : Int -> Nat -> List Int
+range i Z = Nil
+range i (S n) = i :: range (i + 1) n
+queens : Int -> Nat -> List (List Int)
+queens n Z = Nil :: Nil
+queens n (S k) = concatMap (\qs -> concatMap (\q -> if safe q 1 qs then (q :: qs) :: Nil else Nil) (range 0 (S (S (S (S Z)))))) (queens n k)
+len (queens 4 (S (S (S (S Z)))))
+%%
+-- g25 good trie
+data Trie = Node Bool (List (Int, Trie))
+emptyT : Trie
+emptyT = Trie.Node False Nil
+insert : List Int -> Trie -> Trie
+insert Nil (Trie.Node b ks) = Trie.Node True ks
+insert (c :: cs) (Trie.Node b ks) = Trie.Node b (upd ks)
+  where
+    upd : List (Int, Trie) -> List (Int, Trie)
+    upd Nil = (c, insert cs emptyT) :: Nil
+    upd ((d, t) :: r) = if c == d then (d, insert cs t) :: r else (d, t) :: upd r
+member : List Int -> Trie -> Bool
+member Nil (Trie.Node b ks) = b
+member (c :: cs) (Trie.Node b ks) = find ks
+  where
+    find : List (Int, Trie) -> Bool
+    find Nil = False
+    find ((d, t) :: r) = if c == d then member cs t else find r
+sizeT : Trie -> Int
+sizeT (Trie.Node b ks) = foldr (\p n -> case p of { (c, t) -> sizeT t + n }) (if b then 1 else 0) ks
+%%
+-- g26 good red black insert
+data Co = R | B
+data T = E | N Co T Int T
+bal : Co -> T -> Int -> T -> T
+bal Co.B (T.N Co.R (T.N Co.R a x b) y c) z d = T.N Co.R (T.N Co.B a x b) y (T.N Co.B c z d)
+bal Co.B (T.N Co.R a x (T.N Co.R b y c)) z d = T.N Co.R (T.N Co.B a x b) y (T.N Co.B c z d)
+bal Co.B a x (T.N Co.R (T.N Co.R b y c) z d) = T.N Co.R (T.N Co.B a x b) y (T.N Co.B c z d)
+bal Co.B a x (T.N Co.R b y (T.N Co.R c z d)) = T.N Co.R (T.N Co.B a x b) y (T.N Co.B c z d)
+bal c a x b = T.N c a x b
+insert : Int -> T -> T
+insert x t = case ins t of { T.N c a y b -> T.N Co.B a y b; T.E -> T.E }
+  where
+    ins : T -> T
+    ins T.E = T.N Co.R T.E x T.E
+    ins s@(T.N c a y b) = if x < y then bal c (ins a) y b else if y < x then bal c a y (ins b) else s
+height : T -> Int
+height T.E = 0
+height (T.N c a x b) = case c of { Co.B -> 1 + height a; Co.R -> height a }
+%%
+-- g27 good regex derivatives
+data Re = Emp | Eps | Ch Int | Seq Re Re | Al Re Re | Star Re
+nul : Re -> Bool
+nul Re.Emp = False
+nul Re.Eps = True
+nul (Re.Ch c) = False
+nul (Re.Seq a b) = nul a and nul b
+nul (Re.Al a b) = nul a or nul b
+nul (Re.Star a) = True
+der : Int -> Re -> Re
+der c Re.Emp = Re.Emp
+der c Re.Eps = Re.Emp
+der c (Re.Ch d) = if c == d then Re.Eps else Re.Emp
+der c (Re.Seq a b) = if nul a then Re.Al (Re.Seq (der c a) b) (der c b) else Re.Seq (der c a) b
+der c (Re.Al a b) = Re.Al (der c a) (der c b)
+der c (Re.Star a) = Re.Seq (der c a) (Re.Star a)
+match : Re -> List Int -> Bool
+match r Nil = nul r
+match r (c :: cs) = match (der c r) cs
+%%
+-- g28 good regex by continuation, star with shrink test as Nat
+data Re = Ch Int | Seq Re Re | Al Re Re | Star Re
+go : Nat -> Re -> List Int -> (List Int -> Bool) -> Bool
+go Z r s k = False
+go (S n) (Re.Ch c) Nil k = False
+go (S n) (Re.Ch c) (d :: ds) k = if c == d then k ds else False
+go (S n) (Re.Seq a b) s k = go n a s (\t -> go n b t k)
+go (S n) (Re.Al a b) s k = go n a s k or go n b s k
+go (S n) (Re.Star a) s k = k s or go n a s (\t -> go n (Re.Star a) t k)
+%%
+-- g29 good regex by continuation structural
+data Re = Ch Int | Seq Re Re | Al Re Re
+go : Re -> List Int -> (List Int -> Bool) -> Bool
+go (Re.Ch c) Nil k = False
+go (Re.Ch c) (d :: ds) k = if c == d then k ds else False
+go (Re.Seq a b) s k = go a s (\t -> go b t k)
+go (Re.Al a b) s k = go a s k or go b s k
+%%
+-- g30 good expression simplifier with helper smart constructors
+data E = N Int | V String | Add E E | Mul E E
+add : E -> E -> E
+add (E.N 0) e = e
+add e (E.N 0) = e
+add (E.N a) (E.N b) = E.N (a + b)
+add a b = E.Add a b
+mul : E -> E -> E
+mul (E.N 0) e = E.N 0
+mul (E.N 1) e = e
+mul a b = E.Mul a b
+simp : E -> E
+simp (E.Add a b) = add (simp a) (simp b)
+simp (E.Mul a b) = mul (simp a) (simp b)
+simp e = e
+diff : String -> E -> E
+diff x (E.N n) = E.N 0
+diff x (E.V y) = if x == y then E.N 1 else E.N 0
+diff x (E.Add a b) = simp (E.Add (diff x a) (diff x b))
+diff x (E.Mul a b) = simp (E.Add (E.Mul (diff x a) b) (E.Mul a (diff x b)))

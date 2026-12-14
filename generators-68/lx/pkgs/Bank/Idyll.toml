@@ -1,0 +1,6 @@
+[package]
+name = "Bank"
+version = "0.1.0"
+
+[dependencies]
+Ledger = { path = "../Ledger" }

@@ -1,0 +1,218 @@
+use Std.Collections.List as L
+use Std.String as Str
+use Std.Cmp (Ord, compare)
+use Std.Ordering (Ordering)
+use Std.Ordering.Ordering.*
+use Std.Hash (Hash, hash, combine)
+%%
+-- i1 good
+data X = Atom String | Li (List X)
+instance Debug X where
+  debug (X.Atom s) = s
+  debug (X.Li xs) = "(" ++ Str.join " " (L.map debug xs) ++ ")"
+%%
+-- i2 good
+data X = Atom String | Li (List X)
+instance Display X where
+  display (X.Atom s) = s
+  display (X.Li xs) = "(" ++ L.foldr (\x acc -> display x ++ " " ++ acc) "" xs ++ ")"
+%%
+-- i3 good
+data X = Atom String | Li (List X)
+instance PartialEq X where
+  (X.Atom a) == (X.Atom b) = a == b
+  (X.Li a) == (X.Li b) = a == b
+  a == b = False
+instance PartialOrd X where
+  (X.Atom a) < (X.Atom b) = a < b
+  (X.Atom a) < (X.Li b) = True
+  (X.Li a) < (X.Atom b) = False
+  (X.Li a) < (X.Li b) = lt a b
+    where
+      lt : List X -> List X -> Bool
+      lt Nil Nil = False
+      lt Nil ys = True
+      lt xs Nil = False
+      lt (x :: xs) (y :: ys) = if x < y then True else if y < x then False else lt xs ys
+instance Ord X where
+%%
+-- i4 good
+data X = Atom String | Li (List X)
+instance PartialEq X where
+  (X.Atom a) == (X.Atom b) = a == b
+  (X.Li a) == (X.Li b) = L.all (\(p : (X, X)) -> case p of { (x, y) -> x == y }) (L.zip a b)
+  a == b = False
+%%
+-- i5 good
+data X = Atom String | Li (List X)
+instance PartialEq X where
+  (X.Atom a) == (X.Atom b) = a == b
+  (X.Li a) == (X.Li b) = L.length a == L.length b and L.foldr (\b acc -> b and acc) True (L.zipWith (\x y -> x == y) a b)
+  a == b = False
+%%
+-- i6 good
+data X = Atom String | Li (List X)
+instance PartialEq X where
+  a == b = debugX a == debugX b
+debugX : X -> String
+debugX (X.Atom s) = s
+debugX (X.Li xs) = Str.concatAll (L.map debugX xs)
+%%
+-- i7 good
+data X = Atom Int | Li (List X) | Pa X X
+instance PartialEq X where
+  (X.Atom a) == (X.Atom b) = a == b
+  (X.Li a) == (X.Li b) = a == b
+  (X.Pa a b) == (X.Pa c d) = (a, b) == (c, d)
+  a == b = False
+instance Hash X where
+  hash (X.Atom n) = hash n
+  hash (X.Li xs) = L.foldl (\h x -> combine h (hash x)) 7 xs
+  hash (X.Pa a b) = combine (hash a) (hash b)
+%%
+-- i8 good indentation
+data X = Leaf String | Node String (List X)
+trait Pretty (a : Type) where
+  pretty : Int -> a -> String
+instance Pretty X where
+  pretty n (X.Leaf s) = Str.repeat "  " n ++ s ++ "\n"
+  pretty n (X.Node s ks) = Str.repeat "  " n ++ s ++ "\n" ++ Str.concatAll (L.map (pretty (n + 1)) ks)
+%%
+-- i9 good reversed kids
+data X = Leaf String | Node String (List X)
+instance Debug X where
+  debug (X.Leaf s) = s
+  debug (X.Node s ks) = s ++ Str.join "," (L.reverse (L.map debug ks))
+%%
+-- i10 good reversed kids before
+data X = Leaf String | Node String (List X)
+instance Debug X where
+  debug (X.Leaf s) = s
+  debug (X.Node s ks) = s ++ Str.join "," (L.map debug (L.reverse ks))
+%%
+-- i11 good filtered kids
+data X = Leaf String | Node String (List X)
+isLeaf : X -> Bool
+isLeaf (X.Leaf s) = True
+isLeaf x = False
+instance Debug X where
+  debug (X.Leaf s) = s
+  debug (X.Node s ks) = s ++ Str.join "," (L.map debug (L.filter isLeaf ks))
+%%
+-- i12 good local go with separator
+data X = Leaf String | Node String (List X)
+instance Debug X where
+  debug (X.Leaf s) = s
+  debug (X.Node s ks) = s ++ "[" ++ go True ks ++ "]"
+    where
+      go : Bool -> List X -> String
+      go first Nil = ""
+      go first (x :: xs) = (if first then "" else ", ") ++ debug x ++ go False xs
+%%
+-- i13 good statement language
+data E = Va String | Nu Int | Bi String E E | Ca String (List E) | Fi E String | Ix E E | Un String E | Te E E E | La (List String) E
+data S = Ex E | As String E | If E (List S) (Maybe (List S)) | Wh E (List S) | Re (Maybe E) | Fo String E (List S) | Bl (List S) | Fn String (List (String, String)) (List S)
+instance Display E where
+  display (E.Va x) = x
+  display (E.Nu n) = display n
+  display (E.Bi o a b) = "(" ++ display a ++ " " ++ o ++ " " ++ display b ++ ")"
+  display (E.Ca f xs) = f ++ "(" ++ Str.join ", " (L.map (\x -> display x) xs) ++ ")"
+  display (E.Fi e x) = "${e}.${x}"
+  display (E.Ix a i) = "${a}[${i}]"
+  display (E.Un o a) = o ++ display a
+  display (E.Te c a b) = "${c} ? ${a} : ${b}"
+  display (E.La xs b) = "\\" ++ Str.unwords xs ++ " -> " ++ display b
+instance Display S where
+  display (S.Ex e) = display e ++ ";"
+  display (S.As x e) = "${x} = ${e};"
+  display (S.If c t Nothing) = "if (${c}) " ++ display (S.Bl t)
+  display (S.If c t (Just e)) = "if (${c}) " ++ block t ++ " else " ++ block e
+    where
+      block : List S -> String
+      block ss = "{" ++ Str.join "\n" (L.map (\s -> display s) ss) ++ "}"
+  display (S.Wh c b) = "while (${c}) {" ++ Str.concatAll (L.map (\s -> display s) b) ++ "}"
+  display (S.Re Nothing) = "return;"
+  display (S.Re (Just e)) = "return ${e};"
+  display (S.Fo x e b) = "for ${x} in ${e} {" ++ Str.concatAll (L.map (\s -> display s) b) ++ "}"
+  display (S.Bl b) = "{" ++ Str.concatAll (L.map (\s -> display s) b) ++ "}"
+  display (S.Fn f ps b) = "fn " ++ f ++ "(" ++ Str.join ", " (L.map (\(p : (String, String)) -> case p of { (x, t) -> x ++ ": " ++ t }) ps) ++ ") {" ++ Str.concatAll (L.map (\s -> display s) b) ++ "}"
+%%
+-- i14 good same without reconstructed block
+data S = If String (List S) | Bl (List S) | Sk
+instance Display S where
+  display (S.If c t) = "if (${c}) " ++ display (S.Bl t)
+  display (S.Bl b) = "{" ++ Str.concatAll (L.map (\s -> display s) b) ++ "}"
+  display S.Sk = "skip"
+%%
+-- i15 good normalize then show
+data N = Z | S N
+instance Display N where
+  display n = showInt (go n 0)
+    where
+      go : N -> Int -> Int
+      go N.Z k = k
+      go (N.S m) k = go m (k + 1)
+%%
+-- i16 good semigroup of maps
+trait Semi (a : Type) where
+  (<>) : a -> a -> a
+data T a = L a | B (T a) (T a)
+instance Semi a => Semi (T a) where
+  (T.L x) <> (T.L y) = T.L (x <> y)
+  (T.L x) <> (T.B a b) = T.B (T.L x <> a) b
+  (T.B a b) <> t = T.B a (b <> t)
+%%
+-- i17 good eq through show of cents and negative
+data M = Money Int
+instance Display M where
+  display (M.Money n) = if n < 0 then "-" ++ display (M.Money (0 - n)) else showInt n
+%%
+-- i18 good swapped comparison
+data V = A Int | B Int
+instance PartialEq V where
+  (V.A a) == (V.A b) = a == b
+  (V.B a) == (V.B b) = a == b
+  a == b = False
+instance PartialOrd V where
+  (V.A a) < (V.A b) = a < b
+  (V.B a) < (V.B b) = a < b
+  (V.A a) < (V.B b) = True
+  (V.B a) < (V.A b) = False
+  a > b = b < a
+  a >= b = a == b or b < a
+%%
+-- i19 good symmetric swap
+data V = A Int | B Int | C
+instance PartialEq V where
+  (V.A a) == (V.A b) = a == b
+  (V.B a) == (V.B b) = a == b
+  V.C == V.C = True
+  (V.A a) == (V.B b) = a == b
+  (V.B b) == (V.A a) = (V.A a) == (V.B b)
+  a == b = False
+%%
+-- i20 good le defined by lt then default
+data V = A Int
+instance PartialEq V where
+  a != b = if a == b then False else True
+  (V.A a) == (V.A b) = a == b
+instance PartialOrd V where
+  x < y = case (x, y) of { (V.A a, V.A b) -> a < b }
+  x <= y = x < y or x == y
+%%
+-- i21 good ord by compare list of pairs
+data J = Nu | Ob (List (String, J))
+instance PartialEq J where
+  J.Nu == J.Nu = True
+  (J.Ob a) == (J.Ob b) = a == b
+  a == b = False
+instance PartialOrd J where
+  J.Nu < J.Nu = False
+  J.Nu < b = True
+  a < J.Nu = False
+  (J.Ob a) < (J.Ob b) = lt a b
+    where
+      lt : List (String, J) -> List (String, J) -> Bool
+      lt Nil (y :: ys) = True
+      lt ((k, x) :: xs) ((l, y) :: ys) = k < l or (k == l and (x < y or (x == y and lt xs ys)))
+      lt xs ys = False

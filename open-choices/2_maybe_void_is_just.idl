@@ -1,0 +1,21 @@
+data Void
+use Std.State (State, runState, get, put)
+first : {a b : Type} -> (p : (a, b)) -> a
+first (x, y) = x
+
+-- own
+effect Ask (a : Type) where
+  ask : () -> a
+give : {a b : Type} -> (x : a) -> (body : (u : ()) -> b ! {Ask a | e}) -> b ! e
+give x body = handle body () with
+  return v -> v
+  ask u k -> k x
+body : (u : ()) -> Maybe Void ! {Ask (Maybe Int), Ask (Maybe Void)}
+body u = ask {Maybe Void} ()
+inner : (u : ()) -> Maybe Void ! Ask (Maybe Void)
+inner u = give (Just 3) body
+out : Maybe Void
+out = give Nothing inner
+n : Int
+n = case out of { Just v -> 1; Nothing -> 0 }
+n

@@ -1,0 +1,94 @@
+trait Sh (a : Type) where
+  sh : a -> String
+data Tr a = Lf a | Nd (Tr a) (Tr a)
+opt : {a b : Type} -> b -> (a -> b) -> Maybe a -> b
+opt d f m = case m of { Nothing -> d; Just x -> f x }
+instance Sh a => Sh (Tr a) where
+  sh t = "(" ++ (case t of { Tr.Lf x -> sh x; Tr.Nd l r -> sh l ++ " " ++ sh r }) ++ ")"
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+foldr : {a b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+either : {a b c : Type} -> (a -> c) -> (b -> c) -> Either a b -> c
+either f g e = case e of { Either.Left x -> f x; Either.Right y -> g y }
+data Either a b = Left a | Right b
+%%
+-- b1 good one opt
+data J = N Int | A (Tr J) | O (Maybe J)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.O m) = opt "none" sh m
+%%
+-- b2 good one opt, a lambda
+data J = N Int | A (Tr J) | O (Maybe J)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.O m) = opt "none" (\j -> "some " ++ sh j) m
+%%
+-- b3 good two opts
+data J = N Int | A (Tr J) | O (Maybe J) (Maybe J)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.O m k) = opt "none" sh m ++ opt "nix" (\j -> sh j) k
+%%
+-- b4 good map and foldr
+data J = N Int | A (Tr J) | L (List J)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.L xs) = foldr (\j s -> sh j ++ s) "" xs ++ foldr (\x y -> x ++ y) "" (map sh xs)
+%%
+-- b5 good either and nested opt
+data J = N Int | A (Tr J) | E (Either J (Maybe J))
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.E e) = either sh (\m -> opt "" sh m) e
+%%
+-- b6 good pipe into lambda
+data J = N Int | A (Tr J) | P J J
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.P a b) = (a, b) |> (\p -> case p of { (x, y) -> sh x ++ sh y })
+%%
+-- b7 good nested opts
+data J = N Int | A (Tr J) | M (Maybe (Maybe J))
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.M m) = opt "a" (opt "b" sh) m
+%%
+-- b8 good map lookup helper with continuation
+data J = N Int | A (Tr J) | P J J
+wth : {a b : Type} -> a -> (a -> b) -> b
+wth x k = k x
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.P a b) = wth a (\x -> wth b (\y -> sh x ++ sh y))
+%%
+-- b9 good difference list style
+data J = N Int | A (Tr J) | P J J | Q (List J)
+shs : J -> String -> String
+shs j s = sh j ++ s
+cat : (String -> String) -> (String -> String) -> String -> String
+cat f g s = f (g s)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.P a b) = cat (shs a) (shs b) ""
+  sh (J.Q xs) = foldr (\x k -> cat (shs x) k) (\s -> s) xs ""
+%%
+-- b10 good three trees
+data J = N Int | A (Tr J) | B (Tr (Tr J)) | P J J
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.B t) = sh t
+  sh (J.P a b) = (if sh a == "" then \s -> s ++ sh b else \s -> sh a ++ s) "x"

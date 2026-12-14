@@ -1,0 +1,52 @@
+--- a/Strata/src/Core.mw	2026-12-12 02:37:36.819871000 -0600
++++ b/Strata/src/Core.mw	2026-12-12 02:37:37.080832200 -0600
+@@ -309,6 +309,21 @@
+   | Core.App (Core.Opaque _ name) a -> if name == "Pair" then Just a else None
+   | _ -> None
+ 
++-- `x` and the name, if `g` is a constructor named by an operator, waiting
++-- for its second argument: `(::) Int x`. What comes before `x` is implicit,
++-- which a program would not write either, and goes unsaid; the list's has
++-- one such, so `(::) Int` is waiting for its first.
++fun infixOf (g : Core) : Maybe (Core, String) =
++  match g with
++  | Core.App h a -> M.map (\name -> (a, name)) (operatorOf h 0)
++  | _ -> None
++
++fun operatorOf (h : Core) (given : Int) : Maybe String =
++  match h with
++  | Core.App f _ -> operatorOf f (given + 1)
++  | Core.Opaque _ name -> if S.startsWith ":" name and (name != "::" or given == 1) then Just name else None
++  | _ -> None
++
+ -- `x : a`, `x : [s] a` or `x : (s, r) a`, the grades said only where they
+ -- are not what goes unsaid.
+ fun binder (linear : Bool) (x : String) (g : Core) (inType : Core) (default : Grade) (dom : Core) : String =
+@@ -402,7 +417,11 @@
+        -- the prelude's pair is a tuple, and one nested to the right a longer
+        -- one, `(Int, Bool, String)`
+        | Just first -> tuple linear first b
+-       | None -> paren (prec > 10) (g f 10 ++ " " ++ g b 11))
++       | None ->
++           (match infixOf f with
++            -- a constructor written infix reads so, `x :: xs`
++            | Just (a, name) -> paren (prec > 5) (g a 6 ++ " " ++ name ++ " " ++ g b 5)
++            | None -> paren (prec > 10) (g f 10 ++ " " ++ g b 11)))
+   | Core.Lam x b -> paren (prec > 0) ("\\" ++ x ++ " -> " ++ g b 0)
+   | Core.Let x e b -> paren (prec > 0) ("let " ++ x ++ " = " ++ g e 0 ++ " in " ++ g b 0)
+   -- an implicit binder is written in braces; it is erased unless it says
+@@ -463,6 +482,14 @@
+   let t = pair (Core.LitTy Builtin.Int) (pair (Core.LitTy Builtin.Bool) (Core.LitTy Builtin.Str)) in
+   assertEq (shown False t) "(Int, Bool, String)" "a pair nested to the right is a tuple"
+ 
++@test fun aConstructorWrittenInfix () =
++  let int = Core.LitTy Builtin.Int in
++  let cons = \x xs -> Core.App (Core.App (Core.App (Core.Opaque 7 "::") int) x) xs in
++  let a = assertEq (shown False (Core.App (v 2 "NonEmpty") (cons (v 1 "x") (v 0 "xs")))) "NonEmpty (x :: xs)" "its implicit argument left out, as an argument" in
++  let b = assertEq (shown False (cons (v 2 "x") (cons (v 1 "y") (v 0 "ys")))) "x :: y :: ys" "nested to the right" in
++  let c = assertEq (shown False (cons (cons (v 2 "x") (v 1 "xs")) (v 0 "xss"))) "(x :: xs) :: xss" "and to the left" in
++  assertEq (shown False (Core.App (Core.App (Core.Opaque 7 "::") int) (v 0 "x"))) ":: Int x" "one waiting for its last is as it was"
++
+ @test fun rowsAndComputations () =
+   let row = Core.Row [Core.Opaque 3 "Ask", Core.Opaque 4 "Log"] [] in
+   let a = assertEq (shown False (Core.Comp (Core.LitTy Builtin.Int) row)) "Int ! {Ask, Log}" "a row" in

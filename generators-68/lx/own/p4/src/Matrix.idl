@@ -1,0 +1,3 @@
+record Matrix = { n : Int }
+sz : Matrix -> Int
+sz m = m.n

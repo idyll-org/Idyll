@@ -1,0 +1,125 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data T = L | U T | B T T
+use T.*
+data Two = Two Nat Nat
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+data P (a : Type) (c : Type) = P a c
+%%
+-- d1 good type function with case under arrow
+F : Nat -> Type
+F n = Int -> (case n of { Z -> Int; S m -> F m })
+x : F (S Z)
+x = \a -> \b -> a + b
+%%
+-- d2 good type level function with an inner case
+F : Nat -> Type
+F n = P Int (case n of { Z -> Bool; S m -> F m })
+x : F (S Z)
+x = P.P 1 (P.P 2 True)
+y : (n : Nat) -> F n -> F n
+y n p = p
+%%
+-- d3 bad type level function negative through an inner case
+F : Nat -> Type -> Type
+F n a = P Int (case n of { Z -> (a -> Void); S m -> F m a })
+data D = D (n : Nat) (F n D)
+%%
+-- d4 bad negative under arrow in inner case
+F : Nat -> Type -> Type
+F n a = Int -> (case n of { Z -> (a -> Void); S m -> F m a })
+data D = D (F Z D)
+%%
+-- d4b bad negative under arrow in inner case, void
+F : Nat -> Type -> Type
+F n a = Int -> (case n of { Z -> (a -> Void); S m -> F m a })
+data D = D (n : Nat) (F n D)
+om : D -> Void
+om (D.D n f) = case n of { Z -> Z2 f (D.D n f); S m -> om (D.D Z f) }
+%%
+-- d5 good erased
+f : {a : Type} -> (xs : List a) -> (k : [0] Nat) -> Nat
+f xs k = S (case xs of { Nil -> Z; y :: ys -> f ys (S k) })
+a : Eq (f (1 :: 2 :: Nil) Z) (S (S (S Z)))
+a = Eq.Refl
+b : {a : Type} -> (x : a) -> (xs : List a) -> Eq (f (x :: xs) Z) (S (f xs (S Z)))
+b x xs = Eq.Refl
+%%
+-- d6 good induction
+f : T -> Nat
+f t = S (case t of { L -> Z; U a -> f a; B a b -> add (f a) (f b) })
+g : T -> Nat
+g L = S Z
+g (U a) = S (g a)
+g (B a b) = S (add (g a) (g b))
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Eq.Refl = Eq.Refl
+trans : {a : Type} -> {x y z : a} -> Eq x y -> Eq y z -> Eq x z
+trans Eq.Refl Eq.Refl = Eq.Refl
+p : (t : T) -> Eq (f t) (g t)
+p L = Eq.Refl
+p (U a) = cong S (p a)
+p (B a b) = cong S (trans (cong (\x -> add x (f b)) (p a)) (cong (add (g a)) (p b)))
+%%
+-- d7 good well typed evaluator with inner case returning a type-dependent value
+data Ty = I | Bo | Fn Ty Ty
+El : Ty -> Type
+El Ty.I = Int
+El Ty.Bo = Bool
+El (Ty.Fn a b) = El a -> El b
+dflt : (t : Ty) -> El t
+dflt Ty.I = 0
+dflt Ty.Bo = True
+dflt (Ty.Fn a b) = \x -> dflt b
+sz : Ty -> Int
+sz t = 1 + (case t of { Ty.I -> 0; Ty.Bo -> 0; Ty.Fn a b -> sz a + sz b })
+q : Eq (sz (Ty.Fn Ty.I Ty.Bo)) 3
+q = Eq.Refl
+%%
+-- d8 good dependent alternatives inside arguments
+data V : Nat -> Type where
+  N : V Z
+  C : {n : Nat} -> Int -> V n -> V (S n)
+fst : {n : Nat} -> V n -> V n -> Int
+fst v w = (case v of { V.N -> 0; V.C x r -> x }) + (case w of { V.N -> 0; V.C x r -> x + fst r r })
+a : Eq (fst (V.C 1 (V.C 2 V.N)) (V.C 3 (V.C 4 V.N))) 8
+a = Eq.Refl
+%%
+-- d9 good dependent zip with inner case where type of alt refines
+data V : Nat -> Type where
+  N : V Z
+  C : {n : Nat} -> Int -> V n -> V (S n)
+dot : {n : Nat} -> V n -> V n -> Int
+dot v w = 0 + (case v of { V.N -> 0; V.C x r -> (case w of { V.C y s -> x * y + dot r s }) })
+a : Eq (dot (V.C 1 (V.C 2 V.N)) (V.C 3 (V.C 4 V.N))) 11
+a = Eq.Refl
+%%
+-- d10 good literals and strings in inner patterns
+f : List Int -> Int
+f xs = 1 + (case xs of { Nil -> 0; 0 :: r -> f r; 1 :: 2 :: r -> 10 + f r; x :: r -> x + f r })
+a : Eq (f (0 :: 1 :: 2 :: 1 :: 3 :: Nil)) 19
+a = Eq.Refl
+%%
+-- d11 good as patterns wildcard
+f : T -> Nat
+f t = S (case t of { U (U x) -> f (U x); U y -> f y; B _ (U z) -> add (f z) (S Z); _ -> Z })
+a : Eq (f (B L (U (U (U L))))) (S (S (S (S (S Z)))))
+a = Eq.Refl
+%%
+-- d12 good tuple let pattern
+f : T -> (Nat, Nat)
+f t = let (a, b) = case t of { L -> (Z, S Z); U x -> f x; B x y -> (case f x of { (p, q) -> (q, p) }) } in (S a, b)
+a : Eq (f (U (B L L))) (S (S (S Z)), S Z)
+a = Eq.Refl
+%%
+-- d13 good records
+record R = { x : Nat, y : Nat }
+f : T -> R
+f t = let r = (case t of { L -> { x = Z, y = Z }; U a -> f a; B a b -> { x = (f a).x, y = (f b).y } }) in { r | x = S r.x }
+a : Eq (f (U (U L))).x (S (S (S Z)))
+a = Eq.Refl

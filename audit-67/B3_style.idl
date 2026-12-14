@@ -1,0 +1,21 @@
+data J = N Int | L (List J) | M (List J)
+data Style = Style String String
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+concat : List String -> String
+concat Nil = ""
+concat (x :: xs) = x ++ concat xs
+joinW : {a : Type} -> Style -> (a -> String) -> List a -> String
+joinW (Style.Style open close) f Nil = close
+joinW (Style.Style open close) f (x :: xs) = open ++ f x ++ joinW (Style.Style open close) f xs
+joinS : {a : Type} -> Style -> (a -> String) -> List a -> String
+joinS st f xs = case st of { Style.Style open close -> case xs of { Nil -> close; x :: r -> open ++ f x ++ joinS st f r } }
+
+-- q3 good instance
+trait Show (a : Type) where
+  show : a -> String
+instance Show J where
+  show (J.N n) = debug n
+  show (J.L xs) = joinS (Style.Style "[" "]") show xs
+  show (J.M xs) = concat (map show xs)

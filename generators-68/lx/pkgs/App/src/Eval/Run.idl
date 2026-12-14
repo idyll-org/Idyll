@@ -1,0 +1,24 @@
+use Core (Rep, Emit, emit, text)
+use Core.Rep.*
+use Syntax (Ex)
+use Syntax.Ex.*
+
+@pub
+plus : {a : Type} -> Rep a -> a -> a -> a
+plus RInt x y = x + y
+plus RStr x y = x ++ y
+plus RFlt x y = x + y
+plus (RList r) x y = Std.Collections.List.append x y
+plus (RPair r s) (a, b) (c, d) = (plus r a c, plus s b d)
+
+@pub
+eval : {a : Type} -> Ex a -> a ! Emit String
+eval (Lit r x) = x
+eval (Add r a b) = let x = eval a in plus r x (eval b)
+eval (If c a b) = if eval c == 0 then eval b else eval a
+eval (Pair a b) = let x = eval a in (x, eval b)
+eval (Snd p) = case eval p of (x, y) -> y
+eval (Say r e) = said r (eval e)
+
+said : {a : Type} -> Rep a -> (x : [] a) -> a ! Emit String
+said r x = let _ = emit (text r x) in x

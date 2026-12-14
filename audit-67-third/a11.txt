@@ -1,0 +1,42 @@
+%%
+-- h1 bad
+up : Int -> Int
+up i = if i < 9223372036854775806 then up (i + 1) else i
+f : Int -> Int
+f i = if i != i then f i else up 3
+%%
+-- h2 bad
+up : Int -> Int
+up i = if i < 1000000000 then up (i + 1) else i
+f : Int -> Int
+f i = if i > 0 then f (i - 1) else up 3
+%%
+-- h3 bad
+up : Int -> Int
+up i = if i < 1000000000 then up (i + 1) else i
+f : Int -> Int
+f i = up 3
+%%
+-- h4 good
+fib : Int -> Int
+fib n = if n < 2 then n else if n > 100 then 0 else fib (n - 1) + fib (n - 2)
+bench : Int -> Int
+bench i = if i > 0 then fib 30 + bench (i - 1) else 0
+%%
+-- h5 good
+sum : Int -> Int -> Int
+sum i acc = if i < 10000000 then sum (i + 1) (acc + i) else acc
+bench : Int -> Int
+bench i = if i > 0 then sum 0 0 + bench (i - 1) else 0
+%%
+-- h6 good
+sum : Int -> Int -> Int
+sum i acc = if i < 10000000 then sum (i + 1) (acc + i) else acc
+instance Debug (Int -> Int) where
+  debug f = showInt (sum 0 0)
+%%
+-- h7 good
+sum : Int -> Int -> Int
+sum i n = if i < n then sum (i + 1) n else n
+main : () -> () ! Eff
+main u = printInt (sum 0 100000000)

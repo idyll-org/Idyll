@@ -1,0 +1,1 @@
+cd /home/results/audit68; export IDYLL_HOME=$PWD/home; for f in "$@"; do for x in new mas; do F=r/$x/front/target/release/native/silo/Idyll; echo "$x $($F cut --prelude r/$x/compiler/idyllic/src/prelude.idl $f | sed -n 2p) $($F messages --prelude r/$x/compiler/idyllic/src/prelude.idl $f)"; done; done

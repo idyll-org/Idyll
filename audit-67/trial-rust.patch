@@ -1,0 +1,154 @@
+diff --git a/compiler/idyllic-typecheck/src/calls.rs b/compiler/idyllic-typecheck/src/calls.rs
+index de2f3445..0dbc7e76 100644
+--- a/compiler/idyllic-typecheck/src/calls.rs
++++ b/compiler/idyllic-typecheck/src/calls.rs
+@@ -560,10 +560,26 @@ impl<'a> Graph<'a> {
+         }
+         let data: usize = known.iter().map(|(_, s)| s.data).sum();
+         let arity = data + takes - known.len();
++        if std::env::var("DBGN").is_ok() {
++            let ks: Vec<String> = known.iter().map(|(i, s)| format!("{i}:{}", self.dbg(&s.value, 0))).collect();
++            eprintln!("NODE {} {:?} takes {} known {}", self.nodes.len(), what, takes, ks.join(" "));
++        }
+         self.nodes.push(Node { what, known, facts, arity, takes, says_so });
+         Some(self.nodes.len() - 1)
+     }
+ 
++    fn dbg(&self, v: &Rc<Value>, d: usize) -> String {
++        if d > 6 { return "..".into(); }
++        match &**v {
++            Value::Lam(x, cl) => format!("\\{x}[{}]", cl.env.iter().map(|v| self.dbg(&v, d + 1)).collect::<Vec<_>>().join(",")),
++            Value::Opaque(u, x, sp) => format!("({x}#{u}{})", sp.iter().map(|e| if let Elim::App(a) = e { format!(" {}", self.dbg(a, d + 1)) } else { " ?".into() }).collect::<String>()),
++            Value::Rigid(l, ..) => format!("v{}", if *l >= HOLE { l - HOLE } else { *l }),
++            Value::Error => "_".into(),
++            Value::BoxIntro(a) => format!("[{}]", self.dbg(a, d + 1)),
++            _ => "?".into(),
++        }
++    }
++
+     /// Everything a node does.
+     fn go_through(&mut self, at: usize) {
+         let base = self.ctx.lvl;
+diff --git a/compiler/idyllic-typecheck/src/heads.rs b/compiler/idyllic-typecheck/src/heads.rs
+index aa8cd373..bf22fde7 100644
+--- a/compiler/idyllic-typecheck/src/heads.rs
++++ b/compiler/idyllic-typecheck/src/heads.rs
+@@ -51,41 +51,42 @@ impl Moving<'_> {
+             Core::Case(on, alts) => {
+                 let on = self.first(on)?;
+                 let alts = alts.iter().map(|a| Some(CaseAlt { body: self.first(&a.body)?, ..a.clone() })).collect::<Option<Vec<CaseAlt>>>()?;
+-                self.put(&on, 0, &|on, by| {
++                let more: usize = alts.iter().map(|a| 1 + splits(&a.body)).sum();
++                self.put(&on, 0, more, &|on, by| {
+                     let alts = alts.iter().map(|a| CaseAlt { body: raised(&a.body, by, a.vars.len()), ..a.clone() }).collect();
+                     Some(Rc::new(Core::Case(on.clone(), Rc::new(alts))))
+                 })
+             }
+             Core::Let(x, e, body) => {
+                 let (e, body) = (self.first(e)?, self.first(body)?);
+-                self.put(&e, 0, &|e, by| Some(Rc::new(Core::Let(x.clone(), e.clone(), raised(&body, by, 1)))))
++                self.put(&e, 0, splits(&body), &|e, by| Some(Rc::new(Core::Let(x.clone(), e.clone(), raised(&body, by, 1)))))
+             }
+             Core::App(f, a) => {
+                 let (f, a) = (self.first(f)?, self.first(a)?);
+-                self.put(&f, 0, &|f, by| self.put(&raised(&a, by, 0), 0, &|a, more| Some(Rc::new(Core::App(raised(f, more, 0), a.clone())))))
++                self.put(&f, 0, splits(&a), &|f, by| self.put(&raised(&a, by, 0), 0, 0, &|a, more| Some(Rc::new(Core::App(raised(f, more, 0), a.clone())))))
+             }
+-            Core::BoxIntro(e) => self.put(&self.first(e)?, 0, &|e, _| Some(Rc::new(Core::BoxIntro(e.clone())))),
+-            Core::Unbox(e) => self.put(&self.first(e)?, 0, &|e, _| Some(Rc::new(Core::Unbox(e.clone())))),
++            Core::BoxIntro(e) => self.put(&self.first(e)?, 0, 0, &|e, _| Some(Rc::new(Core::BoxIntro(e.clone())))),
++            Core::Unbox(e) => self.put(&self.first(e)?, 0, 0, &|e, _| Some(Rc::new(Core::Unbox(e.clone())))),
+             _ => Some(c.clone()),
+         }
+     }
+ 
+     /// What `around` makes of something: put into each alternative, if that is a
+     /// `case` to move; it is told how many variables more it is under there.
+-    fn put(&self, c: &Rc<Core>, by: usize, around: &dyn Fn(&Rc<Core>, usize) -> Option<Rc<Core>>) -> Option<Rc<Core>> {
++    fn put(&self, c: &Rc<Core>, by: usize, copied: usize, around: &dyn Fn(&Rc<Core>, usize) -> Option<Rc<Core>>) -> Option<Rc<Core>> {
+         match self.moves(c) {
+-            true => self.put_in(c, by, around),
++            true => self.put_in(c, by, copied, around),
+             false => around(c, by),
+         }
+     }
+ 
+-    fn put_in(&self, c: &Rc<Core>, by: usize, around: &dyn Fn(&Rc<Core>, usize) -> Option<Rc<Core>>) -> Option<Rc<Core>> {
++    fn put_in(&self, c: &Rc<Core>, by: usize, copied: usize, around: &dyn Fn(&Rc<Core>, usize) -> Option<Rc<Core>>) -> Option<Rc<Core>> {
+         match &**c {
+-            Core::Runtime(_, e) => self.put(e, by, around),
+-            Core::Let(x, e, body) => Some(Rc::new(Core::Let(x.clone(), e.clone(), self.put(body, by + 1, around)?))),
++            Core::Runtime(_, e) => self.put(e, by, copied, around),
++            Core::Let(x, e, body) => Some(Rc::new(Core::Let(x.clone(), e.clone(), self.put(body, by + 1, copied, around)?))),
+             Core::Case(on, alts) => {
+-                self.left.set(self.left.get().checked_sub(alts.len())?);
+-                let alts = alts.iter().map(|a| Some(CaseAlt { body: self.put(&a.body, by + a.vars.len(), around)?, ..a.clone() }));
++                self.left.set(self.left.get().checked_sub(alts.len().saturating_mul(1 + copied))?);
++                let alts = alts.iter().map(|a| Some(CaseAlt { body: self.put(&a.body, by + a.vars.len(), copied, around)?, ..a.clone() }));
+                 Some(Rc::new(Core::Case(on.clone(), Rc::new(alts.collect::<Option<Vec<CaseAlt>>>()?))))
+             }
+             _ => around(c, by),
+@@ -118,3 +119,15 @@ fn raised(c: &Rc<Core>, by: usize, own: usize) -> Rc<Core> {
+         }),
+     }
+ }
++
++/// How many alternatives there are in a term.
++fn splits(c: &Rc<Core>) -> usize {
++    let found = Cell::new(0);
++    c.transform(0, &|c, _| {
++        if let Core::Case(_, alts) = &**c {
++            found.set(found.get() + alts.len());
++        }
++        None
++    });
++    found.get()
++}
+diff --git a/compiler/idyllic-typecheck/src/trace.rs b/compiler/idyllic-typecheck/src/trace.rs
+index f1cbd642..db900df9 100644
+--- a/compiler/idyllic-typecheck/src/trace.rs
++++ b/compiler/idyllic-typecheck/src/trace.rs
+@@ -106,6 +106,8 @@ pub(super) struct Walk<'a, 'b> {
+     most: usize,
+     steps: usize,
+     given_back: usize,
++    /// the definitions and methods being gone into here, each inside the one before
++    inside: Vec<(usize, Option<usize>)>,
+ }
+ 
+ impl<'a, 'b> Walk<'a, 'b> {
+@@ -126,6 +128,7 @@ impl<'a, 'b> Walk<'a, 'b> {
+             most: MOST_STEPS,
+             steps: 0,
+             given_back: 0,
++            inside: Vec::new(),
+         }
+     }
+ 
+@@ -524,9 +527,11 @@ impl<'a, 'b> Walk<'a, 'b> {
+         // one that computes, given this, does what it does
+         if !self.spent(0) {
+             let sp: Vec<Elim> = all.iter().cloned().map(Elim::App).collect();
+-            if let Some((env, body, n)) = chk.unfolds(u, &sp, !self.graph.everywhere) {
++            if let Some((env, body, n)) = chk.unfolds(u, &sp, !self.graph.everywhere && !self.inside.contains(&(u, None))) {
+                 self.steps += 1;
++                self.inside.push((u, None));
+                 let v = self.term(&env, &body);
++                self.inside.pop();
+                 return self.give(v, all.split_off(n));
+             }
+         }
+@@ -576,9 +581,12 @@ impl<'a, 'b> Walk<'a, 'b> {
+         if !self.graph.watches(v) && !self.spent(0) {
+             let env = given.iter().chain(&rest[..waits_for]).fold(env, |env, v| env.push(v.clone()));
+             let body = lambdas_of(&fields[field]).1;
+-            if if self.graph.everywhere { chk.decides(&env, body) } else { chk.begins(&env, body) } {
++            let again = self.inside.contains(&(v, Some(field)));
++            if if again { starts_with_case(body) && chk.decides(&env, body) } else if self.graph.everywhere { chk.decides(&env, body) } else { chk.begins(&env, body) } {
+                 self.steps += 1;
++                self.inside.push((v, Some(field)));
+                 let r = self.term(&env, body);
++                self.inside.pop();
+                 return self.give(r, rest[waits_for..].to_vec());
+             }
+         }

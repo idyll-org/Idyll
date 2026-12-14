@@ -1,0 +1,15 @@
+exec(open('/home/audit67c/patch.py').read().split("sub('calls.rs'")[0])
+sub('trace.rs',[
+("        self.at_head = false;\n        let v = self.give(v, more.to_vec());\n        self.escape(&v);","        self.at_head = true;\n        let v = self.give(v, more.to_vec());\n        self.at_head = true;\n        self.escape(&v);\n        self.at_head = false;"),
+("    fn give(&mut self, mut f: Rc<Value>, mut args: Vec<Rc<Value>>) -> Rc<Value> {\n        let chk = self.graph.chk;","    fn give(&mut self, mut f: Rc<Value>, mut args: Vec<Rc<Value>>) -> Rc<Value> {\n        let chk = self.graph.chk;\n        let at_head = std::mem::replace(&mut self.at_head, false);"),
+("return self.each_way(&f, &args),","return self.each_way(&f, &args, at_head),"),
+("    fn each_way(&mut self, f: &Rc<Value>, args: &[Rc<Value>]) -> Rc<Value> {","    fn each_way(&mut self, f: &Rc<Value>, args: &[Rc<Value>], at_head: bool) -> Rc<Value> {"),
+("            concerned |= self.alternative(&v, &env, alt, |w, env| {\n                let g = chk.apply_spine(chk.eval(env, &alt.body), &rest);","            self.at_head = at_head;\n            concerned |= self.alternative(&v, &env, alt, |w, env| {\n                w.at_head = at_head;\n                let g = w.way(env, &alt.body, &rest);"),
+("    fn escape(&mut self, v: &Rc<Value>) {\n        let chk = self.graph.chk;","    fn escape(&mut self, v: &Rc<Value>) {\n        let at_head = std::mem::replace(&mut self.at_head, false);\n        let chk = self.graph.chk;"),
+("None => self.escape_each_way(&v),","None => self.escape_each_way(&v, at_head),"),
+("            _ => self.escape_each_way(&v),\n        }\n    }\n\n    /// The same in a normal form","            _ => self.escape_each_way(&v, at_head),\n        }\n    }\n\n    /// The same in a normal form"),
+("            _ => self.escape_each_way(v),","            _ => self.escape_each_way(v, false),"),
+("    fn escape_each_way(&mut self, v: &Rc<Value>) {","    /// What an alternative comes to, with what is done with it after.\n    fn way(&mut self, env: &Env, body: &Rc<Core>, rest: &[Elim]) -> Rc<Value> {\n        let chk = self.graph.chk;\n        let mut r = self.term(env, body);\n        self.at_head = false;\n        for e in rest {\n            r = match e {\n                Elim::App(a) => self.give(r, vec![a.clone()]),\n                e => chk.apply_spine(chk.force_named(r), &[e.clone()]),\n            };\n        }\n        r\n    }\n\n    fn escape_each_way(&mut self, v: &Rc<Value>, at_head: bool) {"),
+("            self.alternative(&v, &env, alt, |w, env| {\n                let r = chk.apply_spine(chk.eval(env, &alt.body), &rest);\n                w.escape(&r);","            self.at_head = at_head;\n            self.alternative(&v, &env, alt, |w, env| {\n                w.at_head = at_head;\n                let r = w.way(env, &alt.body, &rest);\n                w.at_head = at_head;\n                w.escape(&r);"),
+("    fn escape_each_way(&mut self, v: &Rc<Value>, at_head: bool) {\n        let chk = self.graph.chk;\n","    fn escape_each_way(&mut self, v: &Rc<Value>, at_head: bool) {\n"),
+])

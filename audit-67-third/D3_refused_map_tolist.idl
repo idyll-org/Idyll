@@ -1,0 +1,7 @@
+use Std.Collections.Map (Map)
+use Std.Collections.Map as M
+data J = N Int | O (Map String J)
+
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.O m) = debug (M.toList m)

@@ -1,0 +1,164 @@
+use Std.Collections.List as L
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Collections.Map (Map)
+use Std.Collections.Map as M
+use Std.String as Str
+use Std.State (State, get, put, runState, modify)
+%%
+-- j1 good ast with vectors and Div
+data E = N Int | Call String (Vector E) | Bl (Vector E)
+size : E -> Int ! Div
+size (E.N n) = 1
+size (E.Call f xs) = 1 + V.sum (V.map size xs)
+size (E.Bl xs) = V.foldl (\n x -> n + size x) 0 xs
+%%
+-- j2 good fuel over vectors
+data Nat = Z | S Nat
+data E = N Int | Call String (Vector E)
+size : Nat -> E -> Int
+size Nat.Z e = 0
+size (Nat.S k) (E.N n) = 1
+size (Nat.S k) (E.Call f xs) = 1 + V.sum (V.map (size k) xs)
+%%
+-- j3 good marked instance over vector
+data E = N Int | Call String (Vector E)
+@terminating
+instance Debug E where
+  debug (E.N n) = debug n
+  debug (E.Call f xs) = f ++ debug xs
+%%
+-- j4 good derived over vector
+@derive(Debug, PartialEq)
+data E = N Int | Call String (Vector E) | Ob (List (String, E))
+%%
+-- j5 good interpreter in state effect
+data Nat = Z | S Nat
+data E = N Int | V String | Add E E | Set String E | Seq (List E) | If E E E
+ev : E -> Int ! State (Map String Int)
+ev (E.N n) = n
+ev (E.V x) = M.getOr 0 x (get ())
+ev (E.Add a b) = let x = ev a in let y = ev b in x + y
+ev (E.Set x e) = let v = ev e in let _ = modify (\m -> M.insert x v m) in v
+ev (E.Seq es) = L.foldl (\r e -> ev e) 0 es
+ev (E.If c a b) = if ev c == 0 then ev b else ev a
+run : E -> Int
+run e = case runState M.empty (\u -> ev e) of { (a, m) -> a }
+%%
+-- j6 good map transform in values
+data J = Nu | St String | Ar (List J) | Ob (Map String J)
+depth : J -> Int
+depth J.Nu = 0
+depth (J.St s) = 1
+depth (J.Ar xs) = 1 + L.foldl (\m x -> mx m (depth x)) 0 xs
+depth (J.Ob m) = 1 + M.foldr (\k v a -> mx (depth v) a) 0 m
+mx : Int -> Int -> Int
+mx a b = if a < b then b else a
+upper : J -> J
+upper (J.St s) = J.St (s ++ "!")
+upper (J.Ar xs) = J.Ar (L.map upper xs)
+upper (J.Ob m) = J.Ob (M.map upper m)
+upper j = j
+%%
+-- j7 good free variables and substitution
+data T = Va String | La String T | Ap T T | Le (List (String, T)) T
+fv : T -> List String
+fv (T.Va x) = x :: Nil
+fv (T.La x b) = L.filter (\y -> y != x) (fv b)
+fv (T.Ap f a) = L.append (fv f) (fv a)
+fv (T.Le bs b) = L.append (L.concatMap (\(p : (String, T)) -> case p of { (x, e) -> fv e }) bs) (L.filter (\y -> not2 (L.any (\(p : (String, T)) -> case p of { (x, e) -> x == y }) bs)) (fv b))
+not2 : Bool -> Bool
+not2 b = if b then False else True
+sub : String -> T -> T -> T
+sub x s (T.Va y) = if x == y then s else T.Va y
+sub x s (T.La y b) = if x == y then T.La y b else T.La y (sub x s b)
+sub x s (T.Ap f a) = T.Ap (sub x s f) (sub x s a)
+sub x s (T.Le bs b) = T.Le (L.map (\(p : (String, T)) -> case p of { (y, e) -> (y, sub x s e) }) bs) (sub x s b)
+%%
+-- j8 good sort insertion on user
+insert : Int -> List Int -> List Int
+insert x Nil = x :: Nil
+insert x (y :: ys) = if x < y then x :: y :: ys else y :: insert x ys
+isort : List Int -> List Int
+isort xs = L.foldr insert Nil xs
+%%
+-- j9 good quicksort by fuel and Div
+qs : List Int -> List Int ! Div
+qs Nil = Nil
+qs (p :: xs) = case L.partition (\x -> x < p) xs of { (a, b) -> L.append (qs a) (p :: qs b) }
+%%
+-- j10 good quicksort marked
+@terminating
+qs : List Int -> List Int
+qs Nil = Nil
+qs (p :: xs) = case L.partition (\x -> x < p) xs of { (a, b) -> L.append (qs a) (p :: qs b) }
+%%
+-- j11 good gcd marked and collatz Div
+@terminating
+gcd : Int -> Int -> Int
+gcd a b = if b == 0 then a else gcd b (a % b)
+collatz : Int -> Int ! Div
+collatz n = if n <= 1 then 0 else 1 + collatz (if n % 2 == 0 then n / 2 else 3 * n + 1)
+%%
+-- j12 good show tree with vectors via fold and helper instance
+data R a = R a (List (R a))
+instance Debug a => Debug (R a) where
+  debug (R.R x ks) = debug x ++ (if L.isEmpty ks then "" else debug ks)
+mapR : {a b : Type} -> (f : a -> b) -> R a -> R b
+mapR f (R.R x ks) = R.R (f x) (L.map (\k -> mapR f k) ks)
+zipR : {a b : Type} -> R a -> R b -> R (a, b)
+zipR (R.R a xs) (R.R b ys) = R.R (a, b) (go xs ys)
+  where
+    go : List (R a) -> List (R b) -> List (R (a, b))
+    go (x :: xs) (y :: ys) = zipR x y :: go xs ys
+    go xs ys = Nil
+%%
+-- j13 good lexer loops on strings with Int
+scan : String -> Int -> Int -> Int
+scan s i n = if i < n then (if Std.String.startsWith " " s then i else scan s (i + 1) n) else n
+tok : String -> List Int
+tok s = go 0
+  where
+    n = Std.String.byteLength s
+    go : Int -> List Int
+    go i = if i < n then i :: go (i + 1) else Nil
+%%
+-- j14 good type inference with counter by state
+data Ty = TV Int | TI | TF Ty Ty
+data T = Va Int | La T | Ap T T | Li Int
+apply : List (Int, Ty) -> Ty -> Ty
+apply s (Ty.TV n) = case L.lookup (\a b -> a == b) n s of { Just t -> t; Nothing -> Ty.TV n }
+apply s Ty.TI = Ty.TI
+apply s (Ty.TF a b) = Ty.TF (apply s a) (apply s b)
+occurs : Int -> Ty -> Bool
+occurs n (Ty.TV m) = n == m
+occurs n Ty.TI = False
+occurs n (Ty.TF a b) = occurs n a or occurs n b
+gen : T -> List Ty -> Int -> (Ty, List (Ty, Ty), Int)
+gen (T.Li k) g n = (Ty.TI, Nil, n)
+gen (T.Va i) g n = (ix g i, Nil, n)
+gen (T.La b) g n = case gen b (Ty.TV n :: g) (n + 1) of { (t, cs, m) -> (Ty.TF (Ty.TV n) t, cs, m) }
+gen (T.Ap f a) g n = case gen f g n of { (tf, c1, n1) -> case gen a g n1 of { (ta, c2, n2) -> (Ty.TV n2, (tf, Ty.TF ta (Ty.TV n2)) :: L.append c1 c2, n2 + 1) } }
+ix : List Ty -> Int -> Ty
+ix Nil i = Ty.TI
+ix (t :: ts) i = if i <= 0 then t else ix ts (i - 1)
+%%
+-- j15 good zipper up
+data T = L | N T Int T
+data C = Top | Lf C Int T | Rt T Int C
+up : T -> C -> T
+up t C.Top = t
+up t (C.Lf c x r) = up (T.N t x r) c
+up t (C.Rt l x c) = up (T.N l x t) c
+%%
+-- j16 good game of life style rows
+row : Int -> Int -> (Int -> Int -> Bool) -> String
+row y w f = go 0
+  where
+    go : Int -> String
+    go x = if x >= w then "" else (if f x y then "#" else ".") ++ go (x + 1)
+grid : Int -> Int -> (Int -> Int -> Bool) -> List String
+grid w h f = go 0
+  where
+    go : Int -> List String
+    go y = if y >= h then Nil else row y w f :: go (y + 1)

@@ -1,0 +1,13 @@
+data P : {a : Type} -> a -> Type where
+  MkP : {a : Type} -> {x : a} -> P x
+data P1 : {a : Type 1} -> a -> Type where
+  MkP1 : {a : Type 1} -> {x : a} -> P1 x
+
+lift : {a : Type} -> {x : a} -> P x -> P1 x
+lift p = P1.MkP1
+
+tw : {b : Type 1} -> {y : b} -> P1 y -> P1 y -> Int
+tw p q = 1
+
+bad : Int
+bad = tw (lift P.MkP) (P1.MkP1 {Type} {Int})

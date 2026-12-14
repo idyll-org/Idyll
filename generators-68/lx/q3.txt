@@ -1,0 +1,163 @@
+--PRE
+use Std.Exn (Exn, throw, toResult)
+use Std.Yield (Yield, yield, collect)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+idf : {a : Type} -> a -> a
+idf x = x
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+arr : {a : Type} -> (x : [] a) -> (y : [] a) -> Array a
+arr x y = arrayPush #[x;] y
+%%
+-- an equality whose variable is the constructor's own, erased
+data Q : Type -> Type -> Type 1 where
+  Q : {c : Type} -> Q c c
+f : {a b : Type} -> (p : [0] Q a b) -> (x : [] a) -> (y : [] b) -> Array a
+f Q.Q x y = arr x y
+g : {a b : Type} -> (p : [0] Q a b) -> (x : [] a) -> (y : [] b) -> (Array b, List a, List b)
+g Q.Q x y = (arrayPush #[y;] x, x :: y :: Nil, y :: x :: Nil)
+(f Q.Q 1 2, f Q.Q "a" "b", f Q.Q 1.5 2.5, g Q.Q 1 2, g Q.Q "a" "b", g Q.Q 1.5 2.5)
+%%
+-- the same, not erased
+data Q : Type -> Type -> Type 1 where
+  Q : {c : Type} -> Q c c
+f : {a b : Type} -> (p : [] Q a b) -> (x : [] a) -> (y : [] b) -> Array a
+f Q.Q x y = arr x y
+g : {a b : Type} -> Q a b -> (x : [] a) -> (y : [] b) -> (Array b, List a, List b)
+g Q.Q x y = (arrayPush #[y;] x, x :: y :: Nil, y :: x :: Nil)
+(f Q.Q 1 2, f Q.Q "a" "b", f Q.Q 1.5 2.5, g Q.Q 1 2, g Q.Q "a" "b", g Q.Q 1.5 2.5)
+%%
+-- an erased one that says a type is a list of something
+data IsL : Type -> Type 1 where
+  IsL : {c : Type} -> IsL (List c)
+data IsP : Type -> Type -> Type 1 where
+  IsP : {c d : Type} -> IsP (c, d) d
+f : {a : Type} -> (p : [0] IsL a) -> (x : [] a) -> (Int, a, Array a)
+f IsL.IsL x = (len x, idf x, arr x x)
+hd : {a : Type} -> (p : [0] IsL a) -> (x : [] a) -> (y : [] a) -> a
+hd IsL.IsL Nil y = y
+hd IsL.IsL (x :: xs) y = x :: y
+g : {a b : Type} -> (p : [0] IsP a b) -> (x : [] a) -> b -> b
+g IsP.IsP x y = case x of (u, v) -> v
+(f IsL.IsL (1 :: Nil), f IsL.IsL ("a" :: Nil), hd IsL.IsL (1.5 :: Nil) (2.5 :: Nil), g IsP.IsP (1, 2) 3, g IsP.IsP (1, "a") "b", g IsP.IsP ("c", 1.5) 2.5)
+%%
+-- an erased equality of values that types compute from
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Same (b : Bool) : Bool -> Type where
+  Same : Same b b
+use Same.*
+f : (b c : Bool) -> (p : [0] Same b c) -> (x : [] Of b) -> Of c
+f b c Same x = x
+g : {c : Bool} -> (b : [] Bool) -> (p : [0] Same b c) -> (x : [] Of b) -> (y : [] Of c) -> Array (Of b)
+g b Same x y = arr x y
+h : (b c : [] Bool) -> (p : [0] Same b c) -> (x : [] Of b) -> (y : [] Of c) -> Int
+h True c Same x y = x + y
+h False c Same x y = stringByteLength (x ++ y)
+k : (c : [] Bool) -> (p : [0] Same c True) -> (x : [] Of c) -> Int
+k c Same x = x + 1
+(f True True Same 4, f False False Same "a", g True Same 1 2, g False Same "a" "b", h True True Same 4 5, h False False Same "a" "bc", k True Same 4)
+%%
+-- two erased equalities, crossing, and the value used under both names
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b c d : Type} -> (p : [0] Eq a b) -> (q : [0] Eq c d) -> (r : [0] Eq b c) -> (x : [] a) -> (y : [] d) -> (Array a, Array d, (a, d))
+f Refl Refl Refl x y = (arr x y, arr y x, (y, x))
+g : {a b c d : Type} -> (p : [0] Eq a b) -> (q : [0] Eq c d) -> (r : [0] Eq a d) -> Rep c -> (x : [] a) -> (y : [] b) -> (z : [] c) -> (w : [] d) -> a
+g Refl Refl Refl RI x y z w = x + y + z + w
+g Refl Refl Refl RS x y z w = x ++ y ++ z ++ w
+g Refl Refl Refl r x y z w = w
+(f Refl Refl Refl 1 2, f Refl Refl Refl "a" "b", f Refl Refl Refl 1.5 2.5, g Refl Refl Refl RI 1 2 3 4, g Refl Refl Refl RS "a" "b" "c" "d", g Refl Refl Refl RF 1.5 2.5 3.5 4.5)
+%%
+-- Leibniz and casts under functions and families, erased
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+cast : {f : Type -> Type} -> {a b : Type} -> (p : [0] Eq a b) -> f a -> f b
+cast Refl x = x
+idt : Type -> Type
+idt a = a
+fnt : Type -> Type
+fnt a = a -> a
+prt : Type -> Type
+prt a = (a, Int)
+cst : Type -> Type
+cst a = Int
+(cast {idt} (Refl : Eq Int Int) 3, cast {idt} (Refl : Eq String String) "a", cast {idt} (Refl : Eq Float Float) 1.5, (cast {fnt} (Refl : Eq Int Int) (\n -> n + 1)) 4, cast {prt} (Refl : Eq String String) ("a", 1), cast {cst} (Refl : Eq String String) 7, cast {List} (Refl : Eq Float Float) (1.5 :: Nil))
+%%
+-- erased and matched in a local function, a closure and a handler
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> List b
+f {a} {b} p r x y = collect {b} (\u -> case p of Refl -> (let _ = yield {b} x in let _ = yield {b} y in go 2))
+  where
+    go : (n : [] Int) -> () ! Yield b
+    go n = if n <= 0 then () else (let _ = yield y in go (n - 1))
+g : {a b : Type} -> (p : [0] Eq a b) -> (x : [] a) -> (b -> Array a)
+g p x = \y -> (case p of Refl -> arr x y)
+(f Refl RI 1 2, f Refl RS "a" "b", f Refl RF 1.5 2.5, (g Refl 1) 2, (g Refl "a") "b", (g Refl 1.5) 2.5)
+%%
+-- a fin and a vector: forced alternatives with indices
+data N = Z | S N
+use N.*
+data Vec : N -> Type -> Type where
+  VN : {a : Type} -> Vec Z a
+  VC : {n : N} -> {a : Type} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+data Pos : N -> Type where
+  Pos : {n : N} -> Pos (S n)
+hd : {n : N} -> {a : Type} -> (p : [0] Pos n) -> Vec n a -> a
+hd Pos.Pos (VC x xs) = x
+El : N -> Type
+El Z = Int
+El (S n) = String
+el : (n : [] N) -> (p : [0] Pos n) -> (x : [] El n) -> Int
+el n Pos.Pos x = stringByteLength x
+es : {n : N} -> (p : [0] Pos n) -> (x : [] El n) -> Array String
+es Pos.Pos x = arr x x
+(hd Pos.Pos (VC 1 VN), hd Pos.Pos (VC "a" (VC "b" VN)), hd Pos.Pos (VC 1.5 VN), el (S Z) Pos.Pos "abc", es {S Z} Pos.Pos "q")
+%%
+-- an erased proof beside a record and a family of it
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+record Iso (a b : Type) = { to : (a -> b), from : (b -> a) }
+iso : {a b : Type} -> (p : [0] Eq a b) -> Iso a b
+iso Refl = Iso { to = \x -> x, from = \x -> x }
+tr : {a b c : Type} -> (p : [0] Eq a b) -> (q : [0] Eq b c) -> Eq a c
+tr Refl Refl = Refl
+sy : {a b : Type} -> (p : [0] Eq a b) -> Eq b a
+sy Refl = Refl
+use2 : {a b : Type} -> (p : [0] Eq a b) -> (x : [] a) -> (y : [] b) -> (a, b)
+use2 p x y = case sy p of Refl -> (y, x)
+(((iso (Refl : Eq Int Int)).to) 3, ((iso (Refl : Eq String String)).from) "a", use2 (tr (Refl : Eq Float Float) Refl) 1.5 2.5, use2 Refl "a" "b", use2 (sy Refl) 1 2)
+%%
+-- what Std says equal, erased
+data Eq {t : Type 1} (x : t) : t -> Type 1 where
+  Refl : Eq x x
+f : {a b : Type} -> (p : [0] Eq a b) -> (x : [] a) -> (y : [] b) -> Array a
+f Eq.Refl x y = arr x y
+(f Eq.Refl 1 2, f Eq.Refl "a" "b", f Eq.Refl 1.5 2.5)
+%%
+-- an erased Refl that says a type is an array or a function
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b : Type} -> (p : [0] Eq a (Array b)) -> (x : [] a) -> (y : [] b) -> Array b
+f Refl x y = arrayPush x y
+g : {a b : Type} -> (p : [0] Eq (Array b) a) -> (x : [] a) -> (y : [] b) -> b
+g Refl x y = arrayGetOr y x 0
+h : {a b c : Type} -> (p : [0] Eq a (b -> c)) -> (x : [] a) -> b -> c
+h Refl x y = x y
+k : {a b c : Type} -> (p : [0] Eq a b) -> (q : [0] Eq c b) -> (x : [] a) -> (y : [] b) -> (z : [] c) -> Array c
+k Refl Refl x y z = arrayPush #[x; y] z
+(f Refl #[1;] 2, f Refl #["a";] "b", g Refl #[1.5;] 2.5, g Refl #["a";] "b", h Refl (\n -> n + 1) 4, h Refl (\s -> s ++ "!") "a", k Refl Refl 1 2 3, k Refl Refl "a" "b" "c", k Refl Refl 1.5 2.5 3.5)

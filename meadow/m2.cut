@@ -1,0 +1,38 @@
+cut 0
+entry t:Main/main
+answer str
+
+effect t:Main/M { @many mm(unit) -> i64 }
+
+effect t:Main/N { ni(unit) -> i64 }
+
+def t:Main/h (u_1: unit; k_2: ptr) ! {t:Main/M} =
+  handle {
+    t:Main/N.ni(v_3: unit; r_4: ptr, k_5: ptr) =>
+      <r_4 | resume(1; μ̃ v_6: i64.
+        prim mul(v_6, 2; k_5))>;
+    return(r_7: i64; k_8: ptr) =>
+      <r_7 | k_8>
+  } in μ b_9.
+    perform t:Main/M.mm(unit; μ̃ v_10: i64.
+      perform t:Main/N.ni(unit; μ̃ v_11: i64.
+        prim add(v_10, v_11; b_9)))
+  ; k_2
+
+def t:Main/main (; k_12: ptr) =
+  <μ b_30.
+  handle {
+    t:Main/M.mm(v_13: unit; r_14: ptr, k_15: ptr) =>
+      <r_14 | resume(2; μ̃ v_16: i64.
+        prim mul(v_16, 1000; μ̃ v_17: i64.
+          <r_14 | resume(3; μ̃ v_18: i64.
+            prim add(v_17, v_18; k_15))>))>;
+    return(r_19: i64; k_20: ptr) =>
+      <r_19 | k_20>
+  } in μ b_21.
+    t:Main/h(unit; b_21)
+  ; b_30 | μ̃ v_31: i64.
+    prim eq(v_31, 6008; μ̃ v_32: bool.
+      prim if(v_32; μ̃ u_33: unit.
+        <"6008: right" | k_12>, μ̃ u_34: unit.
+        <"not 6008: wrong" | k_12>))>

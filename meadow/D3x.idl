@@ -1,0 +1,9 @@
+G : Bool -> Type
+G b = Int
+effect E (f : Bool -> Type) where
+  wi : (b : Bool) -> (f b -> Int) -> Int
+p : (b : [] Bool) -> Int ! E (\b -> Int)
+p b = wi b (\x -> x + 1)
+q : (b : [] Bool) -> Int ! E (\x -> String)
+q b = p b
+1

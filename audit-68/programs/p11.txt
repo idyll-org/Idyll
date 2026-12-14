@@ -1,0 +1,93 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+g : {a : Type} -> Rep a -> String
+g r = case r of { RP RI r5 -> (case r5 of { RL RI -> "a"; RI -> "bc"; _ -> "c" }); _ -> "d" }
+(g (RP RI (RL RI)), g (RP RI RI), g (RP RI RS), g (RP RS RI))
+%%
+g : {a : Type} -> Rep a -> String
+g r = case r of { RL RI -> "a"; RI -> "bc"; _ -> "c" }
+(g (RL RI), g (RL RS), g RI)
+%%
+g : {a : Type} -> Rep a -> String
+g r = case r of { RL RI -> "a"; _ -> "c" }
+(g (RL RI), g (RL RS), g RI)
+%%
+g : {a : Type} -> Rep a -> String
+g r = (case r of { RL RI -> "a"; _ -> "c" }) ++ "x"
+(g (RL RI), g (RL RS), g RI)
+%%
+g : {a : Type} -> Rep a -> String
+g (RL RI) = "a"
+g RI = "bc"
+g _ = "c"
+(g (RL RI), g (RL RS), g RI)
+%%
+g : {a : Type} -> Rep a -> a -> String
+g r x = case r of { RI -> (case r of { RI -> "a"; _ -> "b" }); RS -> (case r of { RI -> "c"; _ -> "d" }); _ -> "e" }
+(g RI 1, g RS "a")
+%%
+g : {a : Type} -> Rep a -> a -> String
+g r x = case r of { RI -> (case r of { RI -> "a"; _ -> "b" }); _ -> "e" }
+(g RI 1, g RS "a")
+%%
+g : {a : Type} -> Rep a -> Rep a -> String
+g RI r = case r of { RI -> "a"; _ -> "b" }
+g s r = "c"
+(g RI RI, g RS RS)
+%%
+g : {a : Type} -> Rep a -> Rep a -> String
+g RI RI = "a"
+g RI RS = "x"
+g s r = "c"
+(g RI RI, g RS RS)
+%%
+g : {a : Type} -> Rep a -> Rep a -> String
+g RI RI = "a"
+g s r = "c"
+(g RI RI, g RS RS)

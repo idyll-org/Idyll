@@ -1,0 +1,55 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Fr a = Pure a | Get (Nat -> Fr a)
+fbind : {a b : Type} -> Fr a -> (a -> Fr b) -> Fr b
+fbind (Fr.Pure x) k = k x
+fbind (Fr.Get g) k = Fr.Get (\n -> fbind (g n) k)
+it : Nat -> (Nat -> Void) -> Void
+it Z k = k Z
+it (S n) k = it n k
+data Pr a = Pu a | Ge (Nat -> Pr a)
+pb : Pr Nat -> (Nat -> Void) -> Void
+pb (Pr.Pu x) k = k x
+pb (Pr.Ge g) k = pb (g Z) k
+data P = P Nat
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+%%
+-- e1 bad
+f0 : P -> Void
+f0 a = case a of { P.P x -> it (S Z) (\q -> f0 a) }
+%%
+-- e2 bad
+f0 : P -> Void
+f0 a = case a of { P.P x -> pb (Pr.Ge (\n -> Pr.Pu Z)) (\q -> f0 a) }
+%%
+-- e3 bad
+f0 : P -> Fr Void
+f0 a = case a of { P.P x -> fbind (Fr.Pure Z) (\q -> f0 a) }
+%%
+-- e4 bad
+f0 : P -> Fr Void
+f0 a = case a of { P.P x -> ap (\q -> f0 a) Z }
+%%
+-- e5 bad
+f0 : P -> Fr Void
+f0 a = case a of { P.P x -> Fr.Get (\q -> f0 a) }
+%%
+-- e6 bad
+f0 : P -> Fr Void
+f0 (P.P x) = Fr.Get (\q -> f0 (P.P x))
+%%
+-- e7 bad
+f0 : P -> Fr Void
+f0 (P.P x) = fbind (Fr.Get (\n -> Fr.Pure Z)) (\q -> f0 (P.P x))
+%%
+-- e8 bad
+f0 : Nat -> Fr Void
+f0 Z = fbind (Fr.Get (\n -> Fr.Pure Z)) (\q -> f0 Z)
+f0 (S n) = f0 n
+%%
+-- e9 bad
+f0 : Nat -> Fr Void
+f0 Z = f0 Z
+f0 (S n) = fbind (Fr.Get (\m -> Fr.Pure Z)) (\q -> f0 (S n))

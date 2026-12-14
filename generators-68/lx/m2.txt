@@ -1,0 +1,79 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+%%%
+-- 1
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+f r x = case r of { RS -> run (\(w : ()) -> op RS x); RI -> x; RF -> x }
+(f RI 4, f RS "abcd", f RF 3.0)
+%%%
+-- 2
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+f RS x = run (\(w : ()) -> op RS x)
+f r x = x
+(f RI 4, f RS "abcd", f RF 3.0)
+%%%
+-- 3
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> a ! Op
+f r x u = case r of { RS -> op RS x; RI -> x; RF -> x }
+(run (f RI 4), run (f RS "abcd"), run (f RF 3.0))
+%%%
+-- 4 only Int
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> a ! Op
+f r x u = case r of { RS -> op RS x; o -> x }
+run (f RI 4)
+%%%
+-- 5 a plain program: an effect of one type, with a string
+effect Say (t : Type) where
+  say : t -> ()
+h : (() -> () ! Say String) -> String
+h f = handle (let _ = f () in "") with
+  return s -> s
+  say s k -> s ++ k ()
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Say String
+f r x u = case r of { RS -> say x; RI -> say "${x}"; RF -> say "f" }
+(h (f RI 4), h (f RS "abcd"), h (f RF 3.0))
+%%%
+-- 6 no effect: a family given to a generic function
+Of : Bool -> Type
+Of True = Int
+Of False = String
+ap : {f : Bool -> Type} -> (b : Bool) -> f b -> (f b -> Int) -> Int
+ap b x g = g x
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+f r x = case r of { RS -> ap {Of} False x (\s -> stringByteLength s); RI -> ap {Of} True x (\n -> n + 1); RF -> 0 }
+(f RI 4, f RS "abcd", f RF 3.0)
+%%%
+-- 7 a dependent pair made in the alternative
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Sg
+f r x = case r of { RS -> Sg.Sg False x; RI -> Sg.Sg True x; RF -> Sg.Sg True 1 }
+g : Sg -> String
+g (Sg.Sg True n) = "${n}"
+g (Sg.Sg False s) = s
+(g (f RI 4), g (f RS "abcd"), g (f RF 3.0))
+%%%
+-- 8 std state
+use Std.State (State, get, put, runState)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! State String
+f r x u = case r of { RS -> let _ = put x in 1; RI -> let _ = put "n" in x; RF -> 0 }
+(runState "s" (f RI 4), runState "s" (f RS "abcd"), runState "s" (f RF 3.0))
+%%%
+-- 9 exn
+use Std.Exn (Exn, throw, toResult)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! Exn String
+f r x u = case r of { RS -> throw x; RI -> x; RF -> 0 }
+(toResult (f RI 4), toResult (f RS "abcd"), toResult (f RF 3.0))

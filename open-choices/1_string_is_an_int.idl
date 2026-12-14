@@ -1,0 +1,13 @@
+data Void
+use Std.State (State, runState, get, put)
+first : {a b : Type} -> (p : (a, b)) -> a
+first (x, y) = x
+
+-- str
+body : (u : ()) -> String ! {State Int, State String}
+body u = get {String} ()
+inner : (u : ()) -> String ! State String
+inner u = first (runState 3 body)
+out : String
+out = first (runState "x" inner)
+out

@@ -1,0 +1,231 @@
+--PRE
+use Std.Exn (Exn, throw, toResult, withDefault, ensure, ofMaybe)
+use Std.State (State, get, put, modify, runState)
+use Std.Yield (Yield, yield, collect)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RB : Rep Bool
+  RC : Rep Char
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RN : Rep (Int -> Int)
+  RA : Rep (Array String)
+use Rep.*
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+idf : {a : Type} -> a -> a
+idf x = x
+%%
+-- through a small function
+small : String -> String
+small s = s
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f RS x u = throw (small x)
+f RI x u = x
+f r x u = 2
+(toResult (f RI 4), toResult (f RS "a"), toResult (f RF 1.5), toResult (f RB True), toResult (f RC 'a'), toResult (f (RL RI) (1 :: Nil)))
+%%
+-- through idf at the type
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f RS x u = throw (idf x)
+f RI x u = idf x
+f r x u = 2
+(toResult (f RI 4), toResult (f RS "a"), toResult (f RF 1.5))
+%%
+-- through a record's field
+record Bx (a : Type) = { v : a, n : Int }
+f : {a : Type} -> Rep a -> (x : [] Bx a) -> () -> Int ! Exn String
+f RS x u = throw x.v
+f RI x u = x.v + x.n
+f r x u = x.n
+(toResult (f RI (Bx { v = 4, n = 1 })), toResult (f RS (Bx { v = "a", n = 1 })), toResult (f RF (Bx { v = 1.5, n = 3 })))
+%%
+-- through a pair matched
+f : {a : Type} -> Rep a -> (x : [] (a, a)) -> () -> Int ! Exn String
+f RS (x, y) u = if x == "b" then throw y else throw x
+f RI (x, y) u = x + y
+f r x u = 7
+(toResult (f RI (4, 5)), toResult (f RS ("a", "c")), toResult (f RS ("b", "c")), toResult (f RF (1.5, 2.5)))
+%%
+-- through a list's head, and recursion
+f : {a : Type} -> Rep a -> (x : [] (List a)) -> () -> Int ! Exn String
+f RS (x :: xs) u = if x == "" then f RS xs () else throw x
+f RI (x :: xs) u = x + f RI xs ()
+f r x u = len x
+(toResult (f RI (4 :: 5 :: Nil)), toResult (f RS ("" :: "c" :: Nil)), toResult (f RS Nil), toResult (f RF (1.5 :: 2.5 :: Nil)))
+%%
+-- through a closure that captures it
+f : {a : Type} -> Rep a -> (x : [] a) -> (() -> Int ! Exn String)
+f RS x = \u -> throw x
+f RI x = \u -> x
+f r x = \u -> 0
+(toResult (f RI 4), toResult (f RS "a"), toResult (f RF 1.5))
+%%
+-- through a closure given it
+ap : {a b : Type} -> (a -> b ! e) -> a -> b ! e
+ap f x = f x
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f RS x u = ap (\(s : String) -> throw s) x
+f RI x u = ap (\(n : Int) -> n + 1) x
+f r x u = 0
+(toResult (f RI 4), toResult (f RS "a"), toResult (f RF 1.5))
+%%
+-- through a local recursion
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+f RS x u = (let go : (n : [] Int) -> (y : [] String) -> Int ! Exn String
+                go n y = if n <= 0 then throw y else go (n - 1) y
+            in go 3 x)
+f RI x u = x
+f r x u = 0
+(toResult (f RI 4), toResult (f RS "a"), toResult (f RF 1.5))
+%%
+-- a local recursion generic in what is matched outside
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! Yield String
+f {a} r x u = (let go : (n : [] Int) -> (y : [] a) -> Int ! Yield String
+                   go n y = if n <= 0 then (case r of { RS -> (let _ = yield y in 1); RI -> y; o -> 2 }) else go (n - 1) y
+               in go 3 x)
+g : {a : Type} -> Rep a -> (x : [] a) -> List String
+g r x = collect (\u -> let _ = f r x () in ())
+(g RI 4, g RS "a", g RF 1.5, g (RL RI) Nil)
+%%
+-- what a resumption is given
+effect Ask (t : Type) where
+  ask : Int -> t
+h : {t b : Type} -> (x : [] t) -> (() -> b ! Ask t) -> b
+h x f = handle f () with
+  return y -> y
+  ask n k -> k x
+f : {a : Type} -> Rep a -> (x : [] a) -> String
+f RS x = h x (\u -> ask 1 ++ ask 2)
+f RI x = h x (\u -> "${(ask 1 : Int)}")
+f r x = h x (\u -> "n")
+(f RI 4, f RS "a", f RF 1.5, f (RL RS) ("a" :: Nil))
+%%
+-- resumed with, in an alternative of the clause
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+h : {b : Type} -> (() -> b ! Op) -> b
+h f = handle f () with
+  return y -> y
+  op r x k -> case r of { RS -> k x; RI -> k (x + 1); RL s -> k (x); o -> k x }
+(h (\u -> op RI 4), h (\u -> op RS "a"), h (\u -> op RF 1.5), h (\u -> op (RL RI) (1 :: Nil)), h (\u -> op RN (\n -> n + 1) 4), h (\u -> op RB True), h (\u -> op RC 'a'))
+%%
+-- what a handler gives, matched
+f : {a : Type} -> Rep a -> (x : [] a) -> a
+f {a} RS x = (case toResult {String} {String} (\u -> throw {String} {String} x) of { Ok y -> y; Err y -> y })
+f {a} RI x = (case toResult {Int} {Int} (\u -> throw {Int} {Int} x) of { Ok y -> y + 1; Err y -> y + 2 })
+f {a} r x = (case toResult {a} {a} (\u -> throw {a} {a} x) of { Ok y -> y; Err y -> y })
+(f RI 4, f RS "a", f RF 1.5, f RN (\n -> n + 1) 4, f RA #["z";], f RB True, f RC 'a')
+%%
+-- functions and arrays put as what they are
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! State (Int -> Int)
+f RN x u = let _ = put {Int -> Int} x in (get {Int -> Int} ()) 4
+f RI x u = let _ = put {Int -> Int} (\n -> n + x) in (get {Int -> Int} ()) 5
+f r x u = (get {Int -> Int} ()) 1
+g : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! State (Array String)
+g RA x u = let _ = put x in arrayLen (get ())
+g RS x u = let _ = put (arrayPush (get ()) x) in arrayLen (get ())
+g r x u = arrayLen (get ())
+fs : {a b : Type} -> (a, b) -> a
+fs (x, y) = x
+(fs (runState (\n -> n) (f RN (\n -> n * 2))), fs (runState (\n -> n) (f RI 3)), fs (runState (\n -> n) (f RF 3.0)), runState #["a";] (g RA #["b"; "c"]), runState #["a";] (g RS "b"), runState #["a";] (g RB True))
+%%
+-- the same effect again, through the alternative of two matches
+f : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> () -> Int ! Yield String
+f RS RS x y u = let _ = yield x in let _ = yield y in 2
+f RS RI x y u = let _ = yield x in y
+f RI RS x y u = let _ = yield y in x
+f r s x y u = 0
+g : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> List String
+g r s x y = collect (\u -> let _ = f r s x y () in ())
+(g RI RI 4 5, g RS RI "a" 5, g RI RS 5 "b", g RS RS "a" "b", g RF RS 1.5 "b", g RS RF "c" 1.5)
+%%
+-- two variables found to be one, and then a string
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b : Type} -> Eq a b -> Rep a -> (x : [] a) -> (y : [] b) -> () -> Int ! Exn String
+f Refl RS x y u = if x == "a" then throw y else throw x
+f Refl RI x y u = x + y
+f Refl r x y u = 0
+(toResult (f Refl RI 4 5), toResult (f Refl RS "a" "b"), toResult (f Refl RS "b" "c"), toResult (f Refl RF 1.5 2.5))
+%%
+-- the same, erased, every order
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b c : Type} -> (p : [0] Eq a b) -> (q : [0] Eq b c) -> Rep c -> (x : [] a) -> (y : [] b) -> (z : [] c) -> () -> Int ! Exn String
+f Refl Refl RS x y z u = throw (x ++ y ++ z)
+f Refl Refl RI x y z u = x + y + z
+f Refl Refl r x y z u = 0
+g : {a b c : Type} -> (p : [0] Eq a b) -> (q : [0] Eq b c) -> Rep a -> (x : [] a) -> (y : [] b) -> (z : [] c) -> () -> Int ! Exn String
+g Refl Refl RS x y z u = throw z
+g Refl Refl RI x y z u = z
+g Refl Refl r x y z u = 0
+(toResult (f Refl Refl RI 4 5 6), toResult (f Refl Refl RS "a" "b" "c"), toResult (f Refl Refl RF 1.5 2.5 3.5), toResult (g Refl Refl RI 4 5 6), toResult (g Refl Refl RS "a" "b" "c"), toResult (g Refl Refl RF 1.5 2.5 3.5))
+%%
+-- an erased equality with a concrete type
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a : Type} -> (p : [0] Eq a Int) -> (x : [] a) -> Int
+f Refl x = x + 1
+g : {a : Type} -> (p : [0] Eq Int a) -> (x : [] a) -> Int
+g Refl x = x + 1
+h : {a : Type} -> (p : [0] Eq a String) -> (x : [] a) -> () -> Int ! Exn String
+h Refl x u = throw x
+data E2 : Type -> Type -> Type where
+  E2 : E2 Int String
+k : {a b : Type} -> (p : [0] E2 a b) -> (x : [] a) -> (y : [] b) -> String
+k E2.E2 x y = "${x + 1}" ++ y
+co : {a b : Type} -> (p : [0] Eq a b) -> a -> b
+co Refl x = x
+(f Refl 4, g Refl 5, toResult (h Refl "a"), k E2.E2 4 "b", co Refl 3, co Refl "c", co Refl 2.5, co Refl (1 :: Nil))
+%%
+-- an erased equality's alternative gives a function of it, and keeps it
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b : Type} -> (p : [0] Eq a b) -> (x : [] a) -> (b -> (a, b))
+f Refl x = \y -> (y, x)
+g : {a b : Type} -> (p : [0] Eq a b) -> (xs : [] List a) -> List b
+g Refl Nil = Nil
+g Refl (x :: xs) = x :: g Refl xs
+h : {a b : Type} -> (p : [0] Eq a b) -> (n : [] Int) -> (x : [] a) -> b
+h Refl n x = (let { go : (n : [] Int) -> (y : [] b) -> a; go n y = if n <= 0 then y else go (n - 1) y } in go n x)
+(f Refl 1 2, f Refl "a" "b", f Refl 1.5 2.5, g Refl (1 :: 2 :: Nil), g Refl ("a" :: Nil), g Refl (1.5 :: Nil), h Refl 2 4, h Refl 2 "a", h Refl 2 1.5)
+%%
+-- nested in a dependent pair, thrown out of it
+Of : Bool -> Type
+Of True = String
+Of False = Int
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+use Sg.*
+f : Sg -> () -> Int ! Exn String
+f (Sg True s) u = throw s
+f (Sg False n) u = n
+g : (s : [] Sg) -> () -> Int ! Exn Sg
+g s u = throw s
+h : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn Sg
+h RS x u = throw (Sg True x)
+h RI x u = throw (Sg False x)
+h r x u = 0
+un : Sg -> String
+un (Sg True s) = s
+un (Sg False n) = "${n + 1}"
+e : Result Sg Int -> String
+e (Ok n) = "ok"
+e (Err s) = un s
+(toResult (f (Sg True "a")), toResult (f (Sg False 4)), e (toResult (g (Sg True "b"))), e (toResult (g (Sg False 1))), e (toResult (h RS "c")), e (toResult (h RI 5)), e (toResult (h RF 5.5)))
+%%
+-- many uses of one, in a loop that allocates
+f : {a : Type} -> (r : [] Rep a) -> (n : [] Int) -> (x : [] a) -> () -> () ! Yield String
+f RS n x u = if n <= 0 then () else (let _ = yield x in let _ = yield x in f RS (n - 1) (x ++ ".") ())
+f r n x u = ()
+tot : List String -> Int
+tot Nil = 0
+tot (x :: xs) = stringByteLength x + tot xs
+(tot (collect (f RS 60 "a")), tot (collect (f RI 60 1)))

@@ -1,0 +1,356 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RB : Rep Bool
+  RC : Rep Char
+  RU : Rep ()
+  R8 : Rep Int8
+  RF3 : Rep Float32
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RM : {a : Type} -> Rep a -> Rep (Maybe a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+  RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+idd : {a : Type} -> a -> a
+idd x = x
+%%%
+-- 1 state effect: what it holds is told by a constructor's argument
+use Std.State (State, get, put, runState)
+sI : Int -> Int
+sI n = case runState n (\u -> let _ = put (get () + n) in get ()) of (a, b) -> a * 100 + b
+both : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (a, a)
+both r x = runState x (\u -> let y = get () in let _ = put (up r y) in up r (get ()))
+up : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+up RI n = sI n
+up RF x = x + x
+up RS s = s ++ s
+up (RL r) (x :: xs) = up r x :: xs
+up r x = x
+(both RI 3, both RS "ab", both RF 1.5, both RB True, both R8 (toInt8 5), both (RL RI) (4 :: 5 :: Nil), both (RL RF) (0.5 :: Nil))
+%%%
+-- 2 a family's effect, told by the index of a match
+data T = A | B
+use T.*
+O : T -> Type
+O A = Int
+O B = String
+effect Cell (s : Type) where
+  rd : () -> s
+  wr : s -> ()
+run : {t : [] T} -> {a : Type} -> (() -> a ! Cell (O t)) -> (O t -> (a, O t))
+run f = handle f () with
+  return x -> \s -> (x, s)
+  rd u k -> \(s : [] _) -> k s s
+  wr v k -> \s -> k () v
+a1 : () -> Int ! Cell Int
+a1 u = let _ = wr (rd () + 1) in rd () * 2
+b1 : () -> Int ! Cell String
+b1 u = let _ = wr (rd () ++ "x") in stringByteLength (rd ())
+go : (t : T) -> O t -> (Int, O t)
+go A x = run {A} a1 x
+go B x = run {B} b1 x
+(go A 4, go B "ab")
+%%%
+-- 3 an effect's resumption escapes as data, resumed at each type
+effect Ask where
+  ask : {a : Type} -> Rep a -> a
+data Later : Type 1 where
+  Done : Int -> Later
+  Wait : {a : Type} -> Rep a -> (a -> Later) -> Later
+prog : () -> Int ! Ask
+prog u = ask RI + stringByteLength (ask RS) + (if ask RF > 1.0 then 10 else 20) + (case ask (RP RI RB) of (n, b) -> if b then n else 0)
+start : () -> Later
+start u = handle prog () with
+  return n -> Later.Done n
+  ask r k -> Later.Wait r k
+val : {a : Type} -> Rep a -> a
+val RI = 5
+val RS = "four"
+val RF = 2.5
+val RB = True
+val RC = 'c'
+val RU = ()
+val R8 = toInt8 3
+val RF3 = toFloat32 1.0
+val (RL r) = val r :: Nil
+val (RM r) = Just (val r)
+val (RP r s) = (val r, val s)
+val (RA r s) = \x -> val s
+run : Later -> (fuel : [] Int) -> Int ! Div
+run (Later.Done n) f = n + f
+run (Later.Wait RI k) f = run (k (100 + f)) (f + 1)
+run (Later.Wait r k) f = run (k (val r)) (f + 1)
+run (start ()) 0
+%%%
+-- 4 clause that matches on the representation and resumes with the known value
+effect Ask where
+  ask : {a : Type} -> Rep a -> a -> a
+h : {b : Type} -> (() -> b ! Ask) -> b
+h f = handle f () with
+  return x -> x
+  ask r x k -> case r of
+    RI -> k (x + 1)
+    RS -> k (x ++ x)
+    RF -> let y = x * 2.0 in k y
+    RB -> if x then k False else k True
+    o -> k x
+h (\u -> (ask RI 4, ask RS "ab", ask RF 1.5, ask RB True, ask RC 'x', ask (RL RI) (1 :: Nil)))
+%%%
+-- 5 clause with a state threaded, answer type a function
+effect Log where
+  lg : {a : Type} -> Rep a -> a -> ()
+  last : () -> String
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n}"
+sh RS s = s
+sh RF x = "${x}"
+sh (RL r) Nil = ";"
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh r x = "?"
+h : {b : Type} -> (() -> b ! Log) -> (String -> (b, String))
+h f = handle f () with
+  return x -> \s -> (x, s)
+  lg r x k -> case r of
+    RI -> \s -> k () (s ++ "${x + 1}")
+    RS -> \s -> k () (x ++ s)
+    o -> \s -> k () (s ++ sh o x)
+  last u k -> \(s : [] String) -> k s s
+h (\u -> let _ = lg RI 4 in let _ = lg RS "z" in let _ = lg (RL RF) (0.5 :: Nil) in let s = last () in let _ = lg RF 2.5 in stringByteLength s) "-"
+%%%
+-- 6 many: resumed for each element, types differ
+effect Pick where
+  @many pick : {a : Type} -> Rep a -> List a -> a
+cm : {a b : Type} -> (f : [] (a -> List b)) -> List a -> List b
+cm f Nil = Nil
+cm f (x :: xs) = app (f x) (cm f xs)
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+h : {b : Type} -> (() -> b ! Pick) -> List b
+h f = handle f () with
+  return x -> x :: Nil
+  pick r xs k -> case r of
+    RI -> cm (\n -> k (n * 10)) xs
+    RS -> cm (\s -> k (s ++ ".")) xs
+    o -> cm k xs
+h (\u -> (pick RI (1 :: 2 :: Nil), pick RS ("a" :: Nil), pick RB (True :: False :: Nil), pick RF (0.5 :: Nil)))
+%%%
+-- 7 mutable linear cells of the told type
+use Std.St as St
+use Std.St (StRef, StArray)
+f : {a : Type} -> Rep a -> (x : [] a) -> a
+f RI n = St.value (St.modifyRef (St.newRef n) (\m -> m + n))
+f RS s = St.value (St.modifyRef (St.newRef s) (\m -> m ++ s))
+f RF x = St.value (St.setRef (St.newRef x) 9.5)
+f r x = St.value (St.newRef x)
+g : {a : Type} -> Rep a -> (x d : [] a) -> a
+g RI x d = case St.getOr d (St.set (St.newArray 3 x) 1 (x + 5)) 1 of (v, a) -> let [w] = v in w
+g RF x d = case St.getOr d (St.set (St.newArray 3 x) 1 (x + 5.0)) 1 of (v, a) -> let [w] = v in w
+g r x d = case St.getOr d (St.newArray 3 x) 7 of (v, a) -> let [w] = v in w
+(f RI 4, f RS "a", f RF 1.0, f RB True, g RI 1 2, g RF 1.0 2.0, g RS "a" "b")
+%%%
+-- 8 shared refs written in one alternative and read outside
+upd : {a : Type} -> (r : [] Rep a) -> (c : [] Ref a) -> (x : [] a) -> (n : [] Ref Int) -> () ! Mut
+upd RI c x n = setRef c (getRef c + x)
+upd RS c x n = setRef c (x ++ getRef c)
+upd RF c x n = let _ = setRef n 5 in setRef c (x / 2.0)
+upd o c x n = setRef n 1
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (a, Int) ! Mut
+f r x =
+  let c = newRef x in
+  let n = newRef 0 in
+  let _ = upd r c x n in
+  (getRef c, getRef n)
+main : () -> () ! Eff
+main () = putStrLn (debug (f RI 3) ++ debug (f RS "ab") ++ debug (case f RF 3.0 of (x, n) -> (x > 1.4 and x < 1.6, n)) ++ debug (f RB True))
+%%%
+-- 9 equalities as fields of data, used twice
+data Is (a : Type) = IsI (Eq a Int) | IsS (Eq a String) | IsL (Eq a (List Int)) | No
+use Is.*
+f : {a : Type} -> (i : [] Is a) -> (x y : [] a) -> a
+f (IsI Refl) x y = x + y
+f (IsS Refl) x y = x ++ y
+f (IsL Refl) x y = len x :: y
+f No x y = y
+g : {a : Type} -> (i : [] Is a) -> (x : [] a) -> Int
+g i x = case i of
+  IsI e -> (case e of Refl -> x * 2)
+  IsS e -> (case e of Refl -> stringByteLength x + (case i of { IsS e2 -> (case e2 of Refl -> stringByteLength (x ++ x)); o -> 0 }))
+  IsL e -> (case e of Refl -> len x)
+  No -> 0
+(f (IsI Refl) 3 4, f (IsS Refl) "a" "b", f (IsL Refl) (1 :: 2 :: Nil) (7 :: Nil), f No True False, g (IsI Refl) 4, g (IsS Refl) "abc", g (IsL Refl) (1 :: Nil), g No 0.5)
+%%%
+-- 10 equality of two type variables, then a Rep of one tells the other
+f : {a b : Type} -> Eq a b -> Rep a -> (x : [] a) -> (y : [] b) -> Int
+f Refl RI x y = x * 10 + y
+f Refl RS x y = stringByteLength (x ++ y)
+f Refl RF x y = if x < y then 1 else 2
+f Refl r x y = 0
+g : {a b : Type} -> Eq a b -> Rep b -> (x : [] a) -> (y : [] b) -> Int
+g Refl RI x y = x * 10 + y
+g Refl RS x y = stringByteLength (x ++ y)
+g Refl RF x y = if x < y then 1 else 2
+g Refl r x y = 0
+h : {a b : Type} -> (r : [] Rep b) -> Eq b a -> (x : [] a) -> (y : [] b) -> (k : [] (a -> b -> Int)) -> Int
+h RI e x y k = case e of Refl -> x + y + k y x
+h RF e x y k = case e of Refl -> k y x + (if x + y > 1.0 then 100 else 0)
+h r e x y k = case e of Refl -> k x y
+(f Refl RI 1 2, f Refl RS "a" "bc", f Refl RF 0.5 1.5, g Refl RI 1 2, g Refl RS "a" "bc", g Refl RF 0.5 1.5, h RI Refl 1 2 (\a b -> a * b), h RF Refl 1.0 2.0 (\a b -> if a > b then 7 else 8), h RB Refl True False (\a b -> if a then 1 else 2))
+%%%
+-- 11 a value sent out of the alternative under many shapes
+data Bx a = Bx a | By (a -> a) a
+use Bx.*
+wrap : {a : Type} -> Rep a -> (x : [] a) -> (Bx a, List a, Maybe (a, Int), () -> a)
+wrap RI n = (By (\m -> m + n) 1, n :: 5 :: Nil, Just (n * 2, 1), \u -> n - 1)
+wrap RF x = (By (\y -> y * x) 2.0, x :: Nil, Just (x, 2), \u -> x + 0.5)
+wrap RS s = (Bx (s ++ "1"), Nil, Nothing, \u -> s)
+wrap r x = (By idd x, x :: x :: Nil, Just (x, 3), \u -> x)
+un : {a : Type} -> Bx a -> a
+un (Bx x) = x
+un (By f x) = f x
+all : {a : Type} -> Rep a -> (x : [] a) -> (a, Int, Maybe (a, Int), a)
+all r x = case wrap r x of (b, l, m, f) -> (un b, len l, m, f ())
+(all RI 4, all RF 1.5, all RS "s", all RB True, all R8 (toInt8 5), all RF3 (toFloat32 2.5))
+%%%
+-- 12 generic function given the told values in the branch, partial applications
+fold : {a b : Type} -> (f : [] (b -> a -> b)) -> b -> List a -> b
+fold f z Nil = z
+fold f z (x :: xs) = fold f (f z x) xs
+tot : {a : Type} -> (r : [] Rep a) -> (xs : [] List a) -> (d : [] a) -> a
+tot RI xs d = fold (\a b -> a + b) d xs
+tot RF xs d = fold (\a b -> a + b) d xs
+tot RS xs d = fold (\a b -> b ++ a) d xs
+tot r xs d = d
+cnt : {a : Type} -> (r : [] Rep a) -> (xs : [] List a) -> Int
+cnt r xs = fold (\n x -> n + (case r of { RI -> x; RS -> stringByteLength x; RF -> if x > 1.0 then 1 else 0; o -> 1 })) 0 xs
+(tot RI (1 :: 2 :: Nil) 10, tot RF (0.5 :: 0.25 :: Nil) 1.0, tot RS ("a" :: "b" :: Nil) "z", tot RB (True :: Nil) False, cnt RI (4 :: 5 :: Nil), cnt RS ("ab" :: "c" :: Nil), cnt RF (0.5 :: 1.5 :: Nil), cnt RU (() :: Nil))
+%%%
+-- 13 an optional representation
+f : {a : Type} -> Maybe (Eq a Int) -> (x : [] a) -> (d : [] Int) -> Int
+f (Just Refl) x d = x + d
+f Nothing x d = d
+g : {a b : Type} -> Maybe (Eq a b) -> (x : [] a) -> (y : [] b) -> (b, a)
+g (Just Refl) x y = (x, y)
+g Nothing x y = (y, x)
+(f (Just Refl) 4 5, f Nothing "a" 5, f Nothing 2.5 6, g (Just Refl) 1 2, g (Just Refl) 1.5 2.5, g Nothing 1 "a", g Nothing 0.5 True)
+%%%
+-- 14 existential pairs with equal types compared
+data Any : Type 1 where
+  Any : {a : Type} -> Rep a -> a -> Any
+eqA : Any -> Any -> Bool
+eqA (Any.Any RI x) (Any.Any RI y) = x == y
+eqA (Any.Any RS x) (Any.Any RS y) = x == y
+eqA (Any.Any RF x) (Any.Any RF y) = x < y + 0.001 and y < x + 0.001
+eqA (Any.Any RB x) (Any.Any s y) = case s of { RB -> x == y; o -> False }
+eqA (Any.Any r x) (Any.Any s y) = False
+add : Any -> Any -> Any
+add (Any.Any RI x) (Any.Any s y) = case s of
+  RI -> Any.Any RI (x + y)
+  RF -> Any.Any RF (toFloat x + y)
+  RS -> Any.Any RS ("${x}" ++ y)
+  o -> Any.Any o y
+add (Any.Any r x) b = Any.Any r x
+sh : Any -> String
+sh (Any.Any RI n) = "I${n}"
+sh (Any.Any RF n) = "F${n}"
+sh (Any.Any RS n) = "S${n}"
+sh (Any.Any RB n) = "B${n}"
+sh (Any.Any r x) = "?"
+(eqA (Any.Any RI 3) (Any.Any RI 3), eqA (Any.Any RI 3) (Any.Any RS "3"), eqA (Any.Any RF 1.5) (Any.Any RF 1.5), eqA (Any.Any RB True) (Any.Any RB True), eqA (Any.Any RB True) (Any.Any RI 1), sh (add (Any.Any RI 1) (Any.Any RI 2)), sh (add (Any.Any RI 1) (Any.Any RF 0.5)), sh (add (Any.Any RI 1) (Any.Any RS "x")), sh (add (Any.Any RI 1) (Any.Any RB False)))
+%%%
+-- 15 nested alternatives of nested alternatives, variable from the outermost
+f : {a b c : Type} -> (r : [] Rep a) -> (s : [] Rep b) -> (t : [] Rep c) -> (x : [] a) -> (y : [] b) -> (z : [] c) -> Int
+f r s t x y z = case r of
+  RI -> (case s of
+    RF -> (case t of
+      RS -> x + (if y > 1.0 then 10 else 20) + stringByteLength z
+      RI -> x * z + (if y > 1.0 then 10 else 20)
+      o -> x + 1)
+    RI -> (case t of
+      RF -> if z > 0.5 then x + y else x - y
+      RB -> if z then x * y else 0
+      o -> x * y + 1)
+    o -> x)
+  RS -> (case t of
+    RS -> stringByteLength (x ++ z) + (case s of { RI -> y; o -> 0 })
+    o -> stringByteLength x)
+  o -> 0
+(f RI RF RS 1 2.5 "abc", f RI RF RI 2 0.5 7, f RI RI RF 5 3 0.7, f RI RI RB 5 3 True, f RI RI RS 5 3 "", f RS RI RS "a" 4 "bc", f RS RB RU "abc" True (), f RC RI RI 'a' 1 1)
+%%%
+-- 16 a guard on the known value falls through to the next equation
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (y : [] a) -> String
+f RI x y
+  | x > y = "gt"
+  | x == y = "eq"
+f RF x y | x > y = "fgt"
+f RS x y | x == y = x
+f r x y = two r x y
+two : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (y : [] a) -> String
+two r x y = case r of { RI -> "${x - y}"; RF -> "${x + y}"; RS -> x ++ y; o -> "o" }
+(f RI 3 2, f RI 2 2, f RI 1 2, f RF 2.0 1.0, f RF 1.0 2.0, f RS "a" "a", f RS "a" "b", f RB True False)
+%%%
+-- 17 mutual recursion over representations with an accumulator of the type
+ev : {a : Type} -> (r : [] Rep a) -> (n : [] Int) -> (x : [] a) -> a ! Div
+od : {a : Type} -> (r : [] Rep a) -> (n : [] Int) -> (x : [] a) -> a ! Div
+ev r n x = if n <= 0 then x else od r (n - 1) (case r of { RI -> x + n; RF -> x + 0.5; RS -> x ++ "e"; o -> x })
+od r n x = if n <= 0 then x else (case r of { RI -> ev RI (n - 1) (x * 2); RF -> ev RF (n - 1) (x * 2.0); RS -> ev r (n - 1) ("o" ++ x); o -> ev o (n - 1) x })
+(ev RI 5 1, ev RF 4 1.0, ev RS 3 "", ev RB 3 True, od RI 100000 1 == od RI 100000 1)
+%%%
+-- 18 type-level result from a type argument matched: F a computed from Rep a
+Out : {a : Type} -> Rep a -> Type
+Out RI = Int
+Out RF = Int
+Out RS = String
+Out r = ()
+f : {a : Type} -> (r : Rep a) -> (x : [] a) -> Out r
+f RI x = x + 1
+f RF x = if x > 1.0 then 1 else 0
+f RS x = x ++ "!"
+f RB x = ()
+f RC x = ()
+f RU x = x
+f R8 x = ()
+f RF3 x = ()
+f (RL r) x = ()
+f (RM r) x = ()
+f (RP r s) x = ()
+f (RA r s) x = ()
+(f RI 4, f RF 1.5, f RS "a", f RU (), f (RL RI) Nil)
+%%%
+-- 19 lists of pairs of reps and functions on them
+data Field : Type -> Type 1 where
+  Fd : {r a : Type} -> String -> Rep a -> (r -> a) -> (r -> a -> r) -> Field r
+record P = { nm : String, age : Int, ht : Float }
+fields : List1 (Field P)
+data List1 : Type 1 -> Type 1 where
+  N1 : {t : Type 1} -> List1 t
+  C1 : {t : Type 1} -> t -> List1 t -> List1 t
+use List1.*
+fields = C1 (Field.Fd "name" RS (\p -> p.nm) (\p x -> { p | nm = x })) (C1 (Field.Fd "age" RI (\p -> p.age) (\p x -> { p | age = x })) (C1 (Field.Fd "ht" RF (\p -> p.ht) (\p x -> { p | ht = x })) N1))
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n}"
+sh RS s = "'" ++ s ++ "'"
+sh RF x = "${x}"
+sh r x = "?"
+row : {r : Type} -> List1 (Field r) -> (x : [] r) -> String
+row N1 x = ""
+row (C1 (Field.Fd n r g s) fs) x = n ++ "=" ++ sh r (g x) ++ ";" ++ row fs x
+bump : {r : Type} -> List1 (Field r) -> (x : [] r) -> r
+bump N1 x = x
+bump (C1 (Field.Fd n r g s) fs) x = bump fs (s x (case r of { RI -> g x + 1; RS -> g x ++ n; RF -> g x * 2.0; o -> g x }))
+p : P
+p = P { nm = "Ann", age = 41, ht = 1.5 }
+(row fields p, row fields (bump fields p))
+%%%
+-- 20 bounded loop: the value is unboxed and boxed ten thousand times
+loop : {a : Type} -> (r : [] Rep a) -> (n : [] Int) -> (f : [] (a -> a)) -> (x : [] a) -> a ! Div
+loop r n f x = if n == 0 then x else loop r (n - 1) f (f (case r of { RI -> x + 1; RF -> x + 1.0; o -> x }))
+(loop RI 10000 (\n -> n + 1) 0, loop RF 10000 (\x -> x - 0.5) 0.0, loop RS 10000 (\s -> s) "a", loop (RA RI RI) 3 (\g -> \n -> g n + 1) (\n -> n) |> (\g -> g 5))

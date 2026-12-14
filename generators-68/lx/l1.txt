@@ -1,0 +1,77 @@
+f : Int -> Int
+f n = let { x = n }
+in x + 1
+f 3
+%%%
+f : Int -> Int
+f n = (let { x = n }
+         in x + 1)
+(f 3, #[let { a = 1 }
+  in a, 2], (let { b = 2;
+   c = b }
+     in
+      c))
+%%%
+f : (m : Maybe Int) -> Int
+f m =
+  let y = case m of { Just n -> n; Nothing -> 0 }
+      z = let { q = 1 }
+          in q
+  in y + z
+f (Just 4)
+%%%
+let { x = 1 }
+%%%
+f : Int -> Int
+f n = let { x = n }
+
+g : Int -> Int
+g n = n
+g 3
+%%%
+f : Int -> Int
+f n = let { x = let { y = n }
+               in y; z = 3 }
+      in x + z
+f 2
+%%%
+f : Int -> Int
+f n = let { x = case n of { 0 -> 1; _ -> 2 } }
+      in if x == 1
+         then let { k = 3 }
+              in k
+         else let k = 4
+              in k
+f 0 + f 1
+%%%
+let { x = 1 } -- one
+-- two
+in x
+%%%
+f : Int -> Int
+f n = let { } in n
+f 1
+%%%
+f : Int -> Int
+f n = let { go : Int -> Int
+          ; go i = if i <= 0 then 0 else i + go (i - 1)
+          }
+      in go n
+f 4
+%%%
+f : Int -> Int
+f n = n + y
+  where { y = n * 2;
+          z = 1 }
+f 4
+%%%
+(let { x = 1 }
+ in x
+ , let { y = 2 }
+ in y)
+%%%
+case (let { x = 1 }
+      in x) of
+  1 -> "one"
+  _ -> let { z = "o" }
+    in z ++ "x"

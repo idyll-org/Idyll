@@ -1,0 +1,21 @@
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+concat : List String -> String
+concat Nil = ""
+concat (x :: xs) = x ++ concat xs
+
+-- d5 good size trait with 1 + case on a user list, and foldr with the method named
+trait Size (a : Type) where
+  size : a -> Int
+data Seq a = Empty | Cons a (Seq a)
+instance Size a => Size (Seq a) where
+  size s = 1 + (case s of { Seq.Empty -> 0; Seq.Cons x r -> size x + size r })
+sumBy : {a : Type} -> (a -> Int) -> List a -> Int
+sumBy f Nil = 0
+sumBy f (x :: xs) = f x + sumBy f xs
+data E = Num Int | Block (Seq E) | Call String (List E)
+instance Size E where
+  size (E.Num n) = 1
+  size (E.Block b) = size b
+  size (E.Call f xs) = 1 + sumBy size xs

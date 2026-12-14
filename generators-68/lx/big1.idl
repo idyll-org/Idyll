@@ -1,0 +1,186 @@
+-- A typed spreadsheet: cells of typed formulas, a schema known only when it
+-- is read, errors as an effect, and a report.
+use Std.Collections.Map as M
+use Std.Collections.Map (Map)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Exn (Exn, throw, toResult)
+use Std.State (State, get, put, runState)
+
+-- --- types of columns --------------------------------------------------------
+
+data Ty : Type -> Type 1 where
+  TInt : Ty Int
+  TFlt : Ty Float
+  TStr : Ty String
+  TBit : Ty Bool
+  TOpt : {a : Type} -> Ty a -> Ty (Maybe a)
+  TPair : {a b : Type} -> Ty a -> Ty b -> Ty (a, b)
+use Ty.*
+
+data Same (a : Type) : Type -> Type where
+  Same : Same a a
+
+same : {a b : Type} -> Ty a -> Ty b -> Maybe (Same a b)
+same TInt TInt = Just Same.Same
+same TFlt TFlt = Just Same.Same
+same TStr TStr = Just Same.Same
+same TBit TBit = Just Same.Same
+same (TOpt s) (TOpt t) = case same s t of { Just Same.Same -> Just Same.Same; Nothing -> Nothing }
+same (TPair s t) (TPair u v) = case same s u of
+  Nothing -> Nothing
+  Just Same.Same -> (case same t v of { Just Same.Same -> Just Same.Same; Nothing -> Nothing })
+same s t = Nothing
+
+nameOf : {a : Type} -> Ty a -> String
+nameOf TInt = "int"
+nameOf TFlt = "float"
+nameOf TStr = "text"
+nameOf TBit = "bit"
+nameOf (TOpt t) = nameOf t ++ "?"
+nameOf (TPair s t) = nameOf s ++ "*" ++ nameOf t
+
+render : {a : Type} -> Ty a -> a -> String
+render TInt n = "${n}"
+render TFlt x = "${x}"
+render TStr s = "'" ++ s ++ "'"
+render TBit b = if b then "yes" else "no"
+render (TOpt t) m = case m of { Nothing -> "-"; Just x -> render t x }
+render (TPair s t) (x, y) = "<" ++ render s x ++ "," ++ render t y ++ ">"
+
+zero : {a : Type} -> Ty a -> a
+zero TInt = 0
+zero TFlt = 0.0
+zero TStr = ""
+zero TBit = False
+zero (TOpt t) = Nothing
+zero (TPair s t) = (zero s, zero t)
+
+-- --- values and formulas -------------------------------------------------------
+
+data Cell : Type 1 where
+  Cell : {a : Type} -> Ty a -> a -> Cell
+
+data Fm : Type -> Type 1 where
+  Lit : {a : Type} -> Ty a -> a -> Fm a
+  Ref : {a : Type} -> Ty a -> String -> Fm a
+  Add : Fm Int -> Fm Int -> Fm Int
+  AddF : Fm Float -> Fm Float -> Fm Float
+  Cat : Fm String -> Fm String -> Fm String
+  If : {a : Type} -> Fm Bool -> Fm a -> Fm a -> Fm a
+  Lt : Fm Int -> Fm Int -> Fm Bool
+  Two : {a b : Type} -> Fm a -> Fm b -> Fm (a, b)
+  Fst : {a b : Type} -> Fm (a, b) -> Fm a
+  Show : {a : Type} -> Ty a -> Fm a -> Fm String
+use Fm.*
+
+data Row : Type 1 where
+  End : Row
+  Col : String -> Cell -> Row -> Row
+use Row.*
+
+find : (k : [] String) -> Row -> Cell ! Exn String
+find k End = Cell.Cell TStr (throw ("no column " ++ k))
+find k (Col j c r) = if k == j then c else find k r
+
+as : {a : Type} -> (t : [] Ty a) -> Cell -> a ! Exn String
+as t (Cell.Cell s x) = case same s t of
+  Just Same.Same -> x
+  Nothing -> throw "wanted ${nameOf t}"
+
+eval : {a : Type} -> (row : [] Row) -> Fm a -> a ! Exn String
+eval row (Lit t x) = x
+eval row (Ref t k) = as t (find k row)
+eval row (Add a b) = eval row a + eval row b
+eval row (AddF a b) = eval row a + eval row b
+eval row (Cat a b) = eval row a ++ eval row b
+eval row (If c a b) = if eval row c then eval row a else eval row b
+eval row (Lt a b) = let x = eval row a in x < eval row b
+eval row (Two a b) = let x = eval row a in (x, eval row b)
+eval row (Fst p) = case eval row p of (x, y) -> x
+eval row (Show t a) = render t (eval row a)
+
+-- --- a sum of whatever is numeric, kept by type -----------------------------------
+
+record Sums = { ints : Int, floats : Float, texts : List String, count : Int }
+
+noSums : Sums
+noSums = Sums { ints = 0, floats = 0.0, texts = Nil, count = 0 }
+
+note : {a : Type} -> Ty a -> (x : [] a) -> (s : [] Sums) -> Sums
+note TInt n s = { s | ints = s.ints + n, count = s.count + 1 }
+note TFlt x s = { s | floats = s.floats + x, count = s.count + 1 }
+note TStr t s = { s | texts = t :: s.texts, count = s.count + 1 }
+note (TOpt t) m s = case m of { Nothing -> s; Just x -> note t x s }
+note (TPair a b) (x, y) s = note a x (note b y s)
+note t x s = { s | count = s.count + 1 }
+
+sums : Row -> Sums -> Sums
+sums End s = s
+sums (Col k (Cell.Cell t x) r) s = sums r (note t x s)
+
+bump : Row -> Row
+bump End = End
+bump (Col k (Cell.Cell TInt n) r) = Col k (Cell.Cell TInt (n + 1)) (bump r)
+bump (Col k (Cell.Cell TStr s) r) = Col k (Cell.Cell TStr (s ++ "+")) (bump r)
+bump (Col k (Cell.Cell (TOpt t) m) r) = Col k (Cell.Cell (TOpt t) (case m of { Nothing -> Just (zero t); Just x -> Just x })) (bump r)
+bump (Col k c r) = Col k c (bump r)
+
+line : Row -> String
+line End = ""
+line (Col k (Cell.Cell t x) r) = k ++ ":" ++ nameOf t ++ "=" ++ render t x ++ " " ++ line r
+
+-- --- reading a row, its schema first ------------------------------------------------
+
+data Schema : Type 1 where
+  SNil : Schema
+  SCol : {a : Type} -> String -> Ty a -> Schema -> Schema
+use Schema.*
+
+read : {a : Type} -> Ty a -> (s : [] String) -> a ! Exn String
+read TInt s = case S.toInt s of { Just n -> n; Nothing -> throw ("not an int: " ++ s) }
+read TFlt s = case S.toInt s of { Just n -> toFloat n / 2.0; Nothing -> throw ("not a float: " ++ s) }
+read TStr s = s
+read TBit s = if s == "y" then True else if s == "n" then False else throw ("not a bit: " ++ s)
+read (TOpt t) s = if s == "" then Nothing else Just (read t s)
+read (TPair a b) s = case S.split "/" s of
+  (x :: y :: Nil) -> let u = read a x in (u, read b y)
+  _ -> throw ("not a pair: " ++ s)
+
+row : {b : Type} -> Schema -> List String -> (k : [] (Row -> b)) -> b ! Exn String
+row SNil Nil k = k End
+row (SCol n t r) (x :: xs) k = let v = read t x in row r xs (\q -> k (Col n (Cell.Cell t v) q))
+row s xs k = throw "a row of another length"
+
+schema : Schema
+schema = SCol "id" TInt (SCol "name" TStr (SCol "rate" TFlt (SCol "on" TBit (SCol "extra" (TOpt (TPair TInt TStr)) SNil))))
+
+-- --- using it all ---------------------------------------------------------------------
+
+label : Fm String
+label = Cat (Ref TStr "name") (Cat (Lit TStr "#") (If (Lt (Ref TInt "id") (Lit TInt 10)) (Show TInt (Add (Ref TInt "id") (Lit TInt 100))) (Show (TPair TFlt TBit) (Two (AddF (Ref TFlt "rate") (Lit TFlt 0.5)) (Ref TBit "on")))))
+
+bad : Fm Int
+bad = Add (Lit TInt 1) (Ref TInt "name")
+
+report : String -> String
+report text = case toResult (\u -> row schema (S.split "," text) (\q -> detail q)) of
+  Err why -> "bad row: " ++ why
+  Ok s -> s
+
+detail : (r : [] Row) -> String
+detail r =
+  let ans = (case toResult (\u -> eval r label) of { Ok s -> s; Err e -> "!" ++ e })
+      err = (case toResult (\u -> eval r bad) of { Ok n -> "${n}"; Err e -> "!" ++ e })
+      t = sums (bump r) (sums r noSums)
+  in line r ++ "| " ++ line (bump r) ++ "| " ++ ans ++ " " ++ err ++ " | ${t.ints} ${t.floats} ${t.count} " ++ S.join "," t.texts
+
+-- rows numbered by a state
+number : List String -> List String ! State Int
+number Nil = Nil
+number (x :: xs) = let n = get () in let _ = put (n + 1) in let rest = number xs in ("${n}. " ++ x) :: rest
+
+all : List String
+all = L.map report ("3,ann,5,y," :: "12,bob,7,n,4/z" :: "x,c,1,y," :: "1,d,1,q," :: "1,2" :: "1,e,2,y,4" :: Nil)
+
+case runState 1 (\u -> number all) of (ls, n) -> (ls, n)

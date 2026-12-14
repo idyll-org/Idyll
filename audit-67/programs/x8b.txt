@@ -1,0 +1,59 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data T = L | U T | B T T | M (List T)
+use T.*
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+zl : {a b : Type} -> (a -> b -> Nat) -> List a -> List b -> Nat
+zl g l ys = case l of { Nil -> Z; x :: xs -> case ys of { Nil -> Z; y :: r -> add (g x y) (add (zl g l r) (zl g xs r)) } }
+data St a = St (Nat -> (a, Nat))
+run : {a : Type} -> St a -> Nat -> (a, Nat)
+run (St.St f) s = f s
+ret : {a : Type} -> a -> St a
+ret x = St.St (\s -> (x, s))
+bind : {a b : Type} -> St a -> (a -> St b) -> St b
+bind m k = St.St (\s -> case run m s of { (x, t) -> run (k x) t })
+%%
+-- j1 good inner case keeps choosing
+f : T -> Nat -> Nat
+f L n = n
+f (U a) n = f a n
+f (B a b) n = zl (\x y -> f x y) (a :: b :: Nil) (n :: n :: Nil)
+f (M ts) n = Z
+%%
+-- j2 good inner case keeps choosing over an unknown list
+f : T -> List Nat -> Nat
+f L n = Z
+f (U a) n = f a n
+f (B a b) n = zl (\x y -> f x n) (a :: b :: a :: b :: Nil) n
+f (M ts) n = Z
+%%
+-- j3 good and then a state
+f : T -> List Nat -> St Nat
+f L n = ret Z
+f (U a) n = f a n
+f (B a b) n = let w = zl (\x y -> case run (f x n) Z of { (p, q) -> p }) (a :: b :: Nil) n in bind (f a n) (\x -> bind (f b n) (\y -> ret (add w (add x y))))
+f (M ts) n = ret Z
+%%
+-- j4 good many times
+f : T -> List Nat -> St Nat
+f L n = ret Z
+f (U a) n = f a n
+f (B a b) n = let w = \(c : T) -> zl (\x y -> case run (f x n) Z of { (p, q) -> p }) (c :: c :: c :: Nil) n in let w1 = w a in let w2 = w b in let w3 = w a in let w4 = w a in bind (f a n) (\x -> bind (f b n) (\y -> bind (f a (x :: n)) (\z -> bind (f b (y :: n)) (\u -> ret (add w1 (add x y))))))
+f (M ts) n = ret Z
+%%
+-- j5 bad hidden after the limit
+f : T -> List Nat -> St Nat
+f L n = ret Z
+f (U a) n = f a n
+f (B a b) n = let w = \(c : T) -> zl (\x y -> case run (f x n) Z of { (p, q) -> p }) (c :: c :: c :: Nil) n in let w1 = w a in let w2 = w b in let w3 = w a in let w4 = w a in bind (f a n) (\x -> bind (f (B a b) n) (\y -> ret (add w1 (add x y))))
+f (M ts) n = ret Z
+%%
+-- j6 bad hidden within
+f : T -> List Nat -> Nat
+f L n = Z
+f (U a) n = f a n
+f (B a b) n = zl (\x y -> f x n) (a :: b :: a :: B a b :: Nil) n
+f (M ts) n = Z

@@ -1,0 +1,234 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+-- two hidden, row of two effects
+f : Pack -> Pack -> Int ! {Exn Int, Exn String}
+f (Mk RI x) (Mk RS y) = if x > 2 then throw x else throw y
+f (Mk RI x) q = throw x
+f (Mk RS x) q = throw x
+f p q = 0
+(toI (\u -> toS (\u -> f (Mk RI 3) (Mk RS "q"))), toI (\u -> toS (\u -> f (Mk RI 1) (Mk RS "q"))))
+%%
+-- exn a, exn b swapped
+f : {a b : Type} -> Rep a -> Rep b -> a -> b -> Int ! {Exn a, Exn b}
+f RI RS x y = if x > 1 then throw x else throw y
+f RI RI x y = throw (x + y)
+f (RL r) s x y = throw x
+f r s x y = throw y
+(toI (\u -> toS (\u -> f RI RS 3 "a")), toI (\u -> toS (\u -> f RI RS 0 "a")), toI (\u -> f RI RI 0 4), toI (\u -> toR (\u -> f (RL RI) RI (3 :: Nil) 4)))
+%%
+-- a, b both Int, handled as one or other
+f : {a b : Type} -> Rep a -> Rep b -> a -> b -> Int ! {Exn a, Exn b}
+f RI RI x y = throw (x + y)
+f r s x y = throw y
+hA : {a c : Type} -> Rep a -> (() -> c ! {Exn a | e}) -> (a -> c) -> c ! e
+hA r f g = handle f () with
+  throw e k -> g e
+g : {a b : Type} -> Rep a -> Rep b -> a -> b -> String
+g r s x y = hA r (\u -> hA s (\u -> let w = f r s x y in "n") (\e -> "b" ++ sh s e)) (\e -> "a" ++ sh r e)
+(g RI RI 1 2, g RS RI "a" 2, g RI RS 1 "z")
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+nt : Bool -> Bool
+nt True = False
+nt False = True
+f : (b : [] Bool) -> F b -> F (nt b) -> Int ! {Exn (F (nt b)), Exn (F b)}
+f True x y = if x > 3 then throw x else throw y
+f False x y = if y > 3 then throw y else throw x
+(toI (\u -> toS (\u -> f True 4 "a")), toI (\u -> toS (\u -> f True 1 "a")), toI (\u -> toS (\u -> f False "b" 9)))
+%%
+-- an equality
+f : {a b : Type} -> Eq a b -> a -> b -> Int ! Exn a
+f Refl x y = throw y
+g : {a b : Type} -> Eq a b -> a -> b -> Int ! Exn b
+g Refl x y = throw x
+h : {a b : Type} -> Eq a b -> a -> b -> Int ! {Exn a, Exn b}
+h e x y = case e of { Refl -> (if True then throw x else throw y) }
+(toR (\u -> f Refl 1 2), toR (\u -> g Refl 1 2), toI (\u -> h Refl 1 2))
+%%
+-- equality of lists
+f : {a b : Type} -> Eq (List a) (List b) -> a -> b -> Int ! Exn a
+f Refl x y = throw y
+g : {a b : Type} -> Eq (List a) b -> a -> b -> Int ! Exn b
+g Refl x y = throw (x :: y)
+(toR (\u -> f Refl 1 2), toR (\u -> g Refl 1 (3 :: Nil)))
+%%
+-- equality to concrete
+f : {a b : Type} -> Eq (List a) b -> Eq a Int -> a -> b -> Int ! {Exn b, Exn a}
+f Refl Refl x y = case y of { Nil -> throw x; z :: zs -> throw (x :: z :: Nil) }
+(toI (\u -> toR (\u -> f Refl Refl 1 Nil)), toI (\u -> toR (\u -> f Refl Refl 1 (7 :: Nil))))
+%%
+-- where with its own
+f : {a : Type} -> Rep a -> a -> Int ! Exn a
+f (RL s) x = go s x
+  where
+    go : {b : Type} -> Rep b -> List b -> Int ! Exn (List b)
+    go s ys = throw (case ys of { Nil -> Nil; z :: zs -> zs })
+f r x = throw x
+(toR (\u -> f RI 4), toR (\u -> f (RL RI) (3 :: 4 :: Nil)))
+%%
+-- local without a signature
+f : {a : Type} -> Rep a -> a -> Int ! Exn a
+f r x = case r of { RI -> (let g = \(n : Int) -> (throw (n + x) : Int) in g 1); RL s -> (let g = \ys -> (throw (case ys of { Nil -> x; z :: zs -> z :: x }) : Int) in g x); _ -> throw x }
+(toR (\u -> f RI 4), toR (\u -> f (RL RI) (3 :: 4 :: Nil)))
+%%
+-- escape via put/get state
+f : Pack -> Pack -> Int
+f p q = case runState 0 (\u -> let a = (case p of Mk r x -> put x) in get () + 1) of (a, b) -> a
+f (Mk RS "a") (Mk RI 1)
+%%
+-- escape via polymorphic row variable: caller of a function given a closure
+ap : {b : Type} -> (() -> b ! e) -> b ! e
+ap f = f ()
+f : Pack -> Int
+f p = handle ap (\u -> (case p of Mk r x -> (throw x : Int))) with
+  throw e k -> e
+f (Mk RS "a")
+%%
+ap : {b : Type} -> (() -> b ! e) -> b ! e
+ap f = f ()
+f : Pack -> Int ! Exn Int
+f (Mk r x) = ap (\u -> (throw x : Int))
+f (Mk RS "a")
+%%
+ap : {b : Type} -> (() -> b ! e) -> b ! e
+ap f = f ()
+f : Pack -> Int
+f p = handle (case p of Mk r x -> ap (\u -> (throw x : Int))) with
+  throw e k -> 3
+f (Mk RS "a")
+%%
+-- a row given by what a constructor hides
+data Act : Type 1 where
+  Act : {e : Effect} -> (() -> Int ! e) -> Act
+run1 : Act -> Int
+run1 a = case a of Act.Act f -> f ()
+run1 (Act.Act (\u -> throw 3))
+%%
+data Act : Type 1 where
+  Act : {e : Effect} -> (() -> Int ! e) -> Act
+run1 : Act -> Int ! e
+run1 a = case a of Act.Act f -> f ()
+run1 (Act.Act (\u -> throw 3))
+%%
+data Act : Type 1 where
+  Act : {e : Effect} -> (() -> Int ! e) -> Act
+run1 : Act -> (Int -> Int)
+run1 a = let g = (case a of Act.Act f -> f ()) in \x -> x + g
+run1 (Act.Act (\u -> throw 3)) 1
+%%
+-- row refl
+data REq (e : Effect) : Effect -> Type 1 where
+  RR : REq e e
+co : {e f : Effect} -> REq e f -> (() -> Int ! e) -> Int ! f
+co REq.RR g = g ()
+co2 : {e f : Effect} -> REq f e -> (() -> Int ! e) -> Int ! f
+co2 REq.RR g = g ()
+(toI (\u -> co REq.RR (\u -> throw 3)), toI (\u -> co2 REq.RR (\u -> throw 3)), co REq.RR (\u -> 4))
+%%
+-- row refl wrong
+data REq (e : Effect) : Effect -> Type 1 where
+  RR : REq e e
+co : {e f g : Effect} -> REq e f -> (() -> Int ! g) -> Int ! f
+co REq.RR g = g ()
+1
+%%
+-- row refl to a union
+data IsL : Effect -> Type 1 where
+  IL : {e : Effect} -> IsL {Log | e}
+co : {e : Effect} -> IsL e -> (() -> Int ! e) -> Int ! e
+co IsL.IL g = let u = log "a" in g ()
+o : (() -> Int ! {Log | e}) -> Int ! e
+o f = handle f () with
+  log s k -> 10 + k ()
+(o (\u -> co IsL.IL (\v -> 4)), toI (\u -> o (\u -> co IsL.IL (\v -> throw 5))))
+%%
+-- a row variable narrowed to nothing
+data Pu : Effect -> Type 1 where
+  Pu : Pu {}
+  Ex : Pu (Exn Int)
+co : {e : Effect} -> Pu e -> (() -> Int ! e) -> Int
+co Pu.Pu g = g ()
+co Pu.Ex g = case toI g of { Ok n -> n; Err n -> n * 2 }
+(co Pu.Pu (\u -> 3), co Pu.Ex (\u -> throw 4))
+%%
+-- narrowed and wrong
+data Pu : Effect -> Type 1 where
+  Pu : Pu {}
+  Ex : Pu (Exn Int)
+co : {e : Effect} -> Pu e -> (() -> Int ! e) -> Int
+co Pu.Pu g = g ()
+co Pu.Ex g = g ()
+1
+%%
+-- narrowed and wrong, catch all
+data Pu : Effect -> Type 1 where
+  Pu : Pu {}
+  Ex : Pu (Exn Int)
+co : {e : Effect} -> Pu e -> (() -> Int ! e) -> Int
+co Pu.Pu g = g ()
+co p g = g ()
+1
+%%
+-- narrowed, other function gets e
+data Pu : Effect -> Type 1 where
+  Pu : Pu {}
+  Ex : Pu (Exn Int)
+co : {e : Effect} -> Pu e -> (() -> Int ! e) -> (() -> Int)
+co p g = case p of { Pu.Pu -> g; Pu.Ex -> \u -> 3 }
+co Pu.Pu (\u -> 5) ()
+%%
+-- narrowed let outside
+data Pu : Effect -> Type 1 where
+  Pu : Pu {}
+  Ex : Pu (Exn Int)
+co : {e : Effect} -> Pu e -> (() -> Int ! e) -> Int
+co p g = let h = (\(u : ()) -> case p of { Pu.Pu -> g (); Pu.Ex -> 3 }) in h ()
+co Pu.Pu (\u -> 5)

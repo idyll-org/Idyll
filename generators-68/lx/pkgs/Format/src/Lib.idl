@@ -1,0 +1,23 @@
+-- Typed `printf`: what a format takes is computed from it.
+@pub
+data Fmt = Stop | Lit String Fmt | D Fmt | Str Fmt | Fl Fmt
+use Fmt.*
+
+@pub
+Takes : Fmt -> Type
+Takes Stop = String
+Takes (Lit s f) = Takes f
+Takes (D f) = Int -> Takes f
+Takes (Str f) = String -> Takes f
+Takes (Fl f) = Float -> Takes f
+
+@pub
+format : (f : [] Fmt) -> Takes f
+format f = go f ""
+  where
+    go : (f : [] Fmt) -> (acc : [] String) -> Takes f
+    go Stop acc = acc
+    go (Lit s f) acc = go f (acc ++ s)
+    go (D f) acc = \n -> go f (acc ++ showInt n)
+    go (Str f) acc = \s -> go f (acc ++ s)
+    go (Fl f) acc = \x -> go f (acc ++ (if x > 2.0 then "big" else "small"))

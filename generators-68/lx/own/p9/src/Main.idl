@@ -1,0 +1,4 @@
+use Use (y)
+
+main : () -> () ! Eff
+main () = putStrLn "${y}"

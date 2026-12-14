@@ -1,0 +1,20 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+data Dyn : Type 1 where
+  Dyn : {a : Type} -> Rep a -> a -> Dyn
+
+-- 1 an erased equality, the type hidden
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> Int
+f Refl RI x y = x + y
+f Refl RS x y = stringByteLength (x ++ y)
+f Refl RF x y = if x + y > 2.0 then 1 else 0
+g : (d : [] Dyn) -> Int
+g (Dyn.Dyn r x) = f Refl r x x
+(g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))

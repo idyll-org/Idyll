@@ -1,0 +1,59 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Void)
+run : B -> Nat -> Void
+run (B.B g) n = g n
+mk : Nat -> (Nat -> Void) -> B
+mk Z k = B.B k
+mk (S n) k = mk n k
+%%
+-- m1 bad
+f : Nat -> B
+f Z = mk Z (\q -> run (f Z) q)
+f (S n) = f n
+bad : Void
+bad = run (f Z) Z
+%%
+-- m2 bad
+f : Nat -> Void
+f n = run (case n of { Z -> mk Z f; S m -> mk Z f }) n
+bad : Void
+bad = f Z
+%%
+-- m3 bad
+f : Nat -> Void
+f n = run (if True then mk Z f else mk Z f) n
+%%
+-- m4 bad
+f : Nat -> Void
+f n = run (mk Z f) n
+%%
+-- m5 bad function result
+add : Nat -> (Nat -> Void) -> Nat -> Void
+add Z k = \q -> k q
+add (S n) k = \q -> add n k q
+f : Nat -> Nat -> Void
+f Z = add Z (\q -> f Z q)
+f (S n) = f n
+bad : Void
+bad = f Z Z
+%%
+-- m6 bad list result
+map : {a b : Type} -> (f : a -> b) -> (xs : List a) -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+hd : List (Nat -> Void) -> Nat -> Void
+hd (g :: gs) n = g n
+hd Nil n = hd2 n
+f : Nat -> Void
+f n = n |> hd (case n of { Z -> map (\x -> f) (Z :: Nil); S m -> map (\x -> f) (Z :: Nil)})
+%%
+-- m7 bad in instance
+trait M (a : Type) where
+  m : Nat -> a
+instance M B where
+  m Z = mk Z (\q -> run (m Z) q)
+  m (S n) = m n
+bad : Void
+bad = run (m Z) Z

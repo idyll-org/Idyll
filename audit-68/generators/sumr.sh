@@ -1,0 +1,1 @@
+cd /home/results/audit68; for n in "$@"; do tail -2 g10-$n.log | cut -c1-300; grep -v "^ok\|^  (master ref" g10-$n.log | cut -c1-500 | head -${M:-40}; grep " ILL " g10-$n.log | sed 's/.*:: *//; s/`-*//g; s/?[0-9]* [a-z0-9 _]*/?/g' | cut -c1-70 | sort | uniq -c | sort -rn | head -12; done

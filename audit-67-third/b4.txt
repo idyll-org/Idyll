@@ -1,0 +1,87 @@
+data Nat = Z | S Nat
+use Nat.*
+data Pr a = Pure a | Get (Int -> Pr a) | Put Int (Pr a)
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data E = N Int | A E E
+%%
+-- e1 good free monad steps
+steps : Pr Int -> Int
+steps m = 1 + (case m of { Pr.Pure x -> 0; Pr.Get k -> steps (k 0); Pr.Put s r -> steps r })
+total : List (Pr Int) -> Int
+total Nil = 0
+total (m :: ms) = steps m + total ms
+%%
+-- e2 good two tests
+count : Int -> Int -> Int
+count i n = 1 + (if i < n and i < 100 then count (i + 1) n else 0)
+total : List Int -> Int
+total Nil = 0
+total (m :: ms) = count 0 m + total ms
+%%
+-- e3 good plain size
+size : E -> Int
+size e = 1 + (case e of { E.N n -> 0; E.A a b -> size a + size b })
+total : List E -> Int
+total Nil = 0
+total (m :: ms) = size m + total ms
+%%
+-- e4 good digits
+digits : Int -> Int
+digits n = 1 + (if n > 9 then digits (n - 10) else 0)
+total : List Int -> Int
+total Nil = 0
+total (m :: ms) = digits m + total ms
+%%
+-- e5 good string
+stars : Int -> String
+stars n = "*" ++ (if n > 1 then stars (n - 1) else "")
+lines : List Int -> String
+lines Nil = ""
+lines (m :: ms) = stars m ++ "\n" ++ lines ms
+%%
+-- e6 good list head
+upto : Int -> List Int
+upto n = n :: (if n > 0 then upto (n - 1) else Nil)
+all : List Int -> List (List Int)
+all Nil = Nil
+all (m :: ms) = upto m :: all ms
+%%
+-- e7 good up to
+range : Int -> Int -> List Int
+range a b = if a < b then a :: range (a + 1) b else Nil
+all : List Int -> List (List Int)
+all Nil = Nil
+all (m :: ms) = range 0 m :: all ms
+%%
+-- e8 good in non recursive
+digits : Int -> Int
+digits n = 1 + (if n > 9 then digits (n - 10) else 0)
+dd : Int -> Int
+dd n = digits n + 1
+main : Int -> Int
+main n = dd n
+dd 5
+%%
+-- e9 good guard style with let
+f : Int -> Int
+f n = let r = (if n > 0 then f (n - 1) else 0) in r + 1
+total : List Int -> Int
+total Nil = 0
+total (m :: ms) = f m + total ms
+%%
+-- e10 good in instance
+size : E -> Int
+size e = 1 + (case e of { E.N n -> 0; E.A a b -> size a + size b })
+instance PartialEq E where
+  a == b = size a == size b
+instance Debug E where
+  debug (E.N n) = debug n
+  debug e@(E.A a b) = debug a ++ debug b ++ showInt (size e)
+%%
+-- e11 good pair result
+f : E -> (Int, Int)
+f e = (1, case e of { E.N n -> n; E.A a b -> case f a of { (x, y) -> x } })
+total : List E -> Int
+total Nil = 0
+total (m :: ms) = case f m of { (a, b) -> a + total ms }

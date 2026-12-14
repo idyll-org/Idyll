@@ -1,0 +1,41 @@
+-- A board of anything, held in an array a row at a time.
+
+@pub
+record Board (a : Type) = { width : Int, height : Int, cells : Array a }
+
+@pub
+make : (w : [] Int) -> (h : [] Int) -> (f : [] (Int -> Int -> a)) -> Board a
+make w h f = Board w h (tabulate (w * h) (\(i : [] Int) -> f (i % w) (i / w)))
+
+tabulate : (n : [] Int) -> (f : [] (Int -> a)) -> Array a
+tabulate n f = Std.Collections.Array.fromList (go (n - 1) Nil)
+  where
+    go : (i : [] Int) -> List a -> List a
+    go i acc = if i < 0 then acc else go (i - 1) (f i :: acc)
+
+@pub
+at : (g : [] Board a) -> (d : [] a) -> (x : [] Int) -> (y : [] Int) -> a
+at g d x y = arrayGetOr d g.cells (wrap g.width x + g.width * wrap g.height y)
+  where
+    wrap : (m : [] Int) -> (n : [] Int) -> Int
+    wrap m n = if n < 0 then wrap' (n + m) else if n >= m then n - m else n
+    wrap' : Int -> Int
+    wrap' n = n
+
+@pub
+count : (p : [] (a -> Bool)) -> (d : [] a) -> (g : [] Board a) -> Int ! Div
+count p d g = go 0 0
+  where
+    n : Int
+    n = g.width * g.height
+    go : (i : [] Int) -> Int -> Int ! Div
+    go i acc = if i >= n then acc else go (i + 1) (if p (arrayGetOr d g.cells i) then acc + 1 else acc)
+
+@pub
+lines : (show : [] (a -> String)) -> (d : [] a) -> (g : [] Board a) -> List String ! Div
+lines show d g = rows 0
+  where
+    rows : (y : [] Int) -> List String ! Div
+    rows y = if y >= g.height then Nil else cols y 0 "" :: rows (y + 1)
+    cols : (y : [] Int) -> (x : [] Int) -> String -> String ! Div
+    cols y x acc = if x >= g.width then acc else cols y (x + 1) (acc ++ show (at g d x y))

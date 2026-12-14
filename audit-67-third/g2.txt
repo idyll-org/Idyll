@@ -1,0 +1,377 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Eq.Refl = Eq.Refl
+trans : {a : Type} -> {x y z : a} -> Eq x y -> Eq y z -> Eq x z
+trans Eq.Refl Eq.Refl = Eq.Refl
+sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x
+sym Eq.Refl = Eq.Refl
+map : {a b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+foldr : {a b : Type} -> (f : a -> b -> b ! e) -> b -> (xs : List a) -> b ! e
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+append : {a : Type} -> List a -> List a -> List a
+append Nil ys = ys
+append (x :: xs) ys = x :: append xs ys
+%%
+-- h1 good plus comm
+plusZ : (n : Nat) -> Eq (plus n Z) n
+plusZ Z = Eq.Refl
+plusZ (S k) = cong S (plusZ k)
+plusS : (n m : Nat) -> Eq (plus n (S m)) (S (plus n m))
+plusS Z m = Eq.Refl
+plusS (S k) m = cong S (plusS k m)
+comm : (n m : Nat) -> Eq (plus n m) (plus m n)
+comm Z m = sym (plusZ m)
+comm (S k) m = trans (cong S (comm k m)) (sym (plusS m k))
+assoc : (a b c : Nat) -> Eq (plus (plus a b) c) (plus a (plus b c))
+assoc Z b c = Eq.Refl
+assoc (S a) b c = cong S (assoc a b c)
+%%
+-- h2 good vec things
+data Vec : Nat -> Type -> Type where
+  Nl : {a : Type} -> Vec Z a
+  Cs : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (S n) a
+data Fin : Nat -> Type where
+  FZ : {n : Nat} -> Fin (S n)
+  FS : {n : Nat} -> Fin n -> Fin (S n)
+app : {n m : Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (plus n m) a
+app Vec.Nl ys = ys
+app (Vec.Cs x xs) ys = Vec.Cs x (app xs ys)
+at : {n : Nat} -> {a : Type} -> Vec n a -> Fin n -> a
+at (Vec.Cs x xs) Fin.FZ = x
+at (Vec.Cs x xs) (Fin.FS i) = at xs i
+zipV : {n : Nat} -> {a b c : Type} -> (a -> b -> c) -> Vec n a -> Vec n b -> Vec n c
+zipV f Vec.Nl Vec.Nl = Vec.Nl
+zipV f (Vec.Cs x xs) (Vec.Cs y ys) = Vec.Cs (f x y) (zipV f xs ys)
+rep : {a : Type} -> (n : Nat) -> a -> Vec n a
+rep Z x = Vec.Nl
+rep (S n) x = Vec.Cs x (rep n x)
+tr : {m : Nat} -> {a : Type} -> (n : Nat) -> Vec m (Vec n a) -> Vec n (Vec m a)
+tr n Vec.Nl = rep n Vec.Nl
+tr n (Vec.Cs r rs) = zipV (\x xs -> Vec.Cs x xs) r (tr n rs)
+tab : {a : Type} -> (n : Nat) -> (Fin n -> a) -> Vec n a
+tab Z f = Vec.Nl
+tab (S n) f = Vec.Cs (f Fin.FZ) (tab n (\i -> f (Fin.FS i)))
+toNat : {n : Nat} -> Fin n -> Nat
+toNat Fin.FZ = Z
+toNat (Fin.FS i) = S (toNat i)
+%%
+-- h3 good well typed evaluator
+data Ty = I | B | Fn Ty Ty
+El : Ty -> Type
+El Ty.I = Int
+El Ty.B = Bool
+El (Ty.Fn a b) = El a -> El b
+data Tm : List Ty -> Ty -> Type where
+  Vr : {g : List Ty} -> {t : Ty} -> In t g -> Tm g t
+  Lm : {g : List Ty} -> {s t : Ty} -> Tm (s :: g) t -> Tm g (Ty.Fn s t)
+  Ap : {g : List Ty} -> {s t : Ty} -> Tm g (Ty.Fn s t) -> Tm g s -> Tm g t
+  Nu : {g : List Ty} -> Int -> Tm g Ty.I
+  Iff : {g : List Ty} -> {t : Ty} -> Tm g Ty.B -> Tm g t -> Tm g t -> Tm g t
+data In : Ty -> List Ty -> Type where
+  Here : {t : Ty} -> {g : List Ty} -> In t (t :: g)
+  There : {t s : Ty} -> {g : List Ty} -> In t g -> In t (s :: g)
+data Env : List Ty -> Type where
+  E0 : Env Nil
+  Ex : {t : Ty} -> {g : List Ty} -> El t -> Env g -> Env (t :: g)
+look : {g : List Ty} -> {t : Ty} -> In t g -> Env g -> El t
+look In.Here (Env.Ex v e) = v
+look (In.There i) (Env.Ex v e) = look i e
+eval : {g : List Ty} -> {t : Ty} -> Tm g t -> Env g -> El t
+eval (Tm.Vr i) e = look i e
+eval (Tm.Lm b) e = \x -> eval b (Env.Ex x e)
+eval (Tm.Ap f x) e = (eval f e) (eval x e)
+eval (Tm.Nu n) e = n
+eval (Tm.Iff c a b) e = if eval c e then eval a e else eval b e
+%%
+-- h4 good accessibility
+data Lt : Nat -> Nat -> Type where
+  LZ : {n : Nat} -> Lt Z (S n)
+  LS : {n m : Nat} -> Lt n m -> Lt (S n) (S m)
+data Acc : Nat -> Type where
+  Acc : {x : Nat} -> ((y : Nat) -> Lt y x -> Acc y) -> Acc x
+f : (n : Nat) -> Acc n -> Nat
+f Z a = Z
+f (S n) (Acc.Acc h) = S (f n (h n (self n)))
+self : (n : Nat) -> Lt n (S n)
+self Z = Lt.LZ
+self (S n) = Lt.LS (self n)
+%%
+-- h5 good acc without dependency
+data Wf = Wf (Nat -> Wf)
+f : Nat -> Wf -> Nat
+f n (Wf.Wf h) = case n of { Z -> Z; S m -> f n (h m) }
+%%
+-- h6 good handler in recursion
+effect Tick where
+  tick : () -> Int
+data T = L | N T Int T
+label : T -> T ! Tick
+label T.L = T.L
+label (T.N a n b) = let a2 = label a in let m = tick () in T.N a2 m (label b)
+run : T -> Int -> (T, Int)
+run t n = (handle label t with
+  return x -> \(s : Int) -> (x, s)
+  tick u k -> \(s : Int) -> (k s) (s + 1)) n
+%%
+-- h7 good exceptions inside recursion handled
+effect Thr where
+  thr : String -> Void
+data E = N Int | D E E | Tr E E
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+ev : E -> Int ! Thr
+ev (E.N n) = n
+ev (E.D a b) = let y = ev b in if y == 0 then absurd (thr "div") else ev a / y
+ev (E.Tr a b) = handle ev a with
+  return x -> x
+  thr s k -> ev b
+top : E -> Maybe Int
+top e = handle ev e with
+  return x -> Just x
+  thr s k -> Nothing
+%%
+-- h8 good nondeterminism
+effect Ch where
+  @many ch : () -> Bool
+pick : List Int -> Int ! Ch
+pick Nil = 0
+pick (x :: xs) = if ch () then x else pick xs
+all : (() -> Int ! Ch) -> List Int
+all f = handle f () with
+  return x -> x :: Nil
+  ch u k -> append (k True) (k False)
+all (\u -> pick (1 :: 2 :: 3 :: Nil))
+%%
+-- h9 good yield stream over tree
+effect Yd where
+  yd : Int -> ()
+data T = L | N T Int T
+walk : T -> () ! Yd
+walk T.L = ()
+walk (T.N a x b) = let _ = walk a in let _ = yd x in walk b
+toL : T -> List Int
+toL t = handle walk t with
+  return u -> Nil
+  yd x k -> x :: k ()
+eqT : T -> T -> Bool
+eqT a b = case (toL a, toL b) of { (x, y) -> same x y }
+same : List Int -> List Int -> Bool
+same Nil Nil = True
+same (x :: xs) (y :: ys) = x == y and same xs ys
+same a b = False
+%%
+-- h10 good handler whose clauses call recursion on smaller
+effect Rd where
+  rd : () -> Nat
+f : Nat -> Nat
+f Z = Z
+f (S n) = handle g n with
+  return x -> x
+  rd u k -> k (f n)
+g : Nat -> Nat ! Rd
+g n = S (rd ())
+%%
+-- h11 good cps with effects polymorphic
+trav : {a : Type} -> (f : a -> () ! e) -> (xs : List a) -> () ! e
+trav f Nil = ()
+trav f (x :: xs) = let _ = f x in trav f xs
+data R = R Int (List R)
+effect Out where
+  out : Int -> ()
+dfs : R -> () ! Out
+dfs (R.R n ks) = let _ = out n in trav dfs ks
+dfs2 : R -> () ! Out
+dfs2 (R.R n ks) = let _ = out n in trav (\k -> dfs2 k) ks
+coll : R -> List Int
+coll r = handle dfs r with
+  return u -> Nil
+  out n k -> n :: k ()
+%%
+-- h12 good instances on free-ish types
+trait Functor (f : Type -> Type) where
+  fmap : {a b : Type} -> (a -> b) -> f a -> f b
+instance Functor List where
+  fmap g Nil = Nil
+  fmap g (x :: xs) = g x :: fmap g xs
+instance Functor Maybe where
+  fmap g Nothing = Nothing
+  fmap g (Just x) = Just (g x)
+data Free (f : Type -> Type) (a : Type) = Pure a
+data Rose a = Rose a (List (Rose a))
+instance Functor Rose where
+  fmap g (Rose.Rose x ks) = Rose.Rose (g x) (fmap (fmap g) ks)
+%%
+-- h13 good Monad trait and state
+trait Monad (m : Type -> Type) where
+  pure : {a : Type} -> a -> m a
+  bind : {a b : Type} -> m a -> (a -> m b) -> m b
+instance Monad Maybe where
+  pure x = Just x
+  bind Nothing k = Nothing
+  bind (Just x) k = k x
+instance Monad List where
+  pure x = x :: Nil
+  bind Nil k = Nil
+  bind (x :: xs) k = append (k x) (bind xs k)
+mapM : {m : Type -> Type} -> {a b : Type} -> Monad m => (a -> m b) -> List a -> m (List b)
+mapM f Nil = pure Nil
+mapM f (x :: xs) = bind (f x) (\y -> bind (mapM f xs) (\ys -> pure (y :: ys)))
+data E = N Int | Ad (List E)
+ev : E -> Maybe Int
+ev (E.N n) = Just n
+ev (E.Ad es) = bind (mapM ev es) (\xs -> Just (foldr (\a b -> a + b) 0 xs))
+evL : E -> List Int
+evL (E.N n) = n :: n + 1 :: Nil
+evL (E.Ad es) = bind (mapM evL es) (\xs -> pure (foldr (\a b -> a + b) 0 xs))
+%%
+-- h14 good foldable/traversable with effect instance
+trait Foldable (t : Type -> Type) where
+  foldMap : {a b : Type} -> (b -> b -> b) -> b -> (a -> b) -> t a -> b
+instance Foldable List where
+  foldMap o z f Nil = z
+  foldMap o z f (x :: xs) = o (f x) (foldMap o z f xs)
+data Rose a = Rose a (List (Rose a))
+instance Foldable Rose where
+  foldMap o z f (Rose.Rose x ks) = o (f x) (foldMap o z (foldMap o z f) ks)
+data Bt a = Lf | Nd (Bt a) a (Bt a)
+instance Foldable Bt where
+  foldMap o z f Bt.Lf = z
+  foldMap o z f (Bt.Nd a x b) = o (foldMap o z f a) (o (f x) (foldMap o z f b))
+%%
+-- h15 good showsPrec-like trait
+trait Sh (a : Type) where
+  shp : Int -> a -> String
+  sh : a -> String
+  sh x = shp 0 x
+instance Sh Int where
+  shp p n = if n < 0 then par (p > 6) (showInt n) else showInt n
+par : Bool -> String -> String
+par b s = if b then "(" ++ s ++ ")" else s
+data E = N Int | Ad E E | Ml E E | Ng E | Cl String (List E)
+instance Sh E where
+  shp p (E.N n) = shp p n
+  shp p (E.Ad a b) = par (p > 6) (shp 6 a ++ " + " ++ shp 7 b)
+  shp p (E.Ml a b) = par (p > 7) (shp 7 a ++ " * " ++ shp 8 b)
+  shp p (E.Ng a) = "-" ++ shp 9 a
+  shp p (E.Cl f xs) = f ++ "(" ++ sep (map (\x -> sh x) xs) ++ ")"
+sep : List String -> String
+sep Nil = ""
+sep (x :: Nil) = x
+sep (x :: xs) = x ++ ", " ++ sep xs
+%%
+-- h16 good ord compare via trait for recursive type with lists
+data O = Ltt | Eqq | Gtt
+trait Cmp (a : Type) where
+  cmp : a -> a -> O
+thn : O -> O -> O
+thn O.Eqq y = y
+thn x y = x
+instance Cmp Int where
+  cmp a b = if a < b then O.Ltt else if b < a then O.Gtt else O.Eqq
+instance Cmp a => Cmp (List a) where
+  cmp Nil Nil = O.Eqq
+  cmp Nil ys = O.Ltt
+  cmp xs Nil = O.Gtt
+  cmp (x :: xs) (y :: ys) = thn (cmp x y) (cmp xs ys)
+instance Cmp a => Cmp b => Cmp (a, b) where
+  cmp (a, b) (c, d) = thn (cmp a c) (cmp b d)
+data J = Nu | Nm Int | Ar (List J) | Ob (List (Int, J))
+rank : J -> Int
+rank J.Nu = 0
+rank (J.Nm n) = 1
+rank (J.Ar n) = 2
+rank (J.Ob n) = 3
+instance Cmp J where
+  cmp (J.Nm a) (J.Nm b) = cmp a b
+  cmp (J.Ar a) (J.Ar b) = cmp a b
+  cmp (J.Ob a) (J.Ob b) = cmp a b
+  cmp a b = cmp (rank a) (rank b)
+%%
+-- h17 good monoid-of-functions instance
+trait Mo (a : Type) where
+  e0 : a
+  op : a -> a -> a
+instance Mo Int where
+  e0 = 0
+  op a b = a + b
+instance Mo a => Mo (Maybe a) where
+  e0 = Nothing
+  op Nothing y = y
+  op x Nothing = x
+  op (Just x) (Just y) = Just (op x y)
+instance Mo (List a) where
+  e0 = Nil
+  op xs ys = append xs ys
+cat : Mo a => List a -> a
+cat Nil = e0
+cat (x :: xs) = op x (cat xs)
+data T = L Int | B (List T)
+leaves : T -> List Int
+leaves (T.L n) = n :: Nil
+leaves (T.B ts) = cat (map leaves ts)
+%%
+-- h18 good church-like fold via record algebra
+record Alg (r : Type) = { num : Int -> r, add : r -> r -> r, lst : List r -> r }
+data E = N Int | A E E | Ls (List E)
+fold : {r : Type} -> Alg r -> E -> r
+fold g (E.N n) = g.num n
+fold g (E.A a b) = g.add (fold g a) (fold g b)
+fold g (E.Ls es) = g.lst (map (fold g) es)
+evA : Alg Int
+evA = Alg { num = \n -> n, add = \a b -> a + b, lst = \xs -> foldr (\a b -> a + b) 0 xs }
+fold evA (E.A (E.N 1) (E.Ls (E.N 2 :: E.N 3 :: Nil)))
+%%
+-- h19 good object style record of closures finite
+record Obj = { get : () -> Int, name : String }
+mk : Nat -> List Obj
+mk Z = Nil
+mk (S n) = Obj { get = \u -> foldr (\o a -> a + (Obj.get o) ()) 1 (mk n), name = "x" } :: mk n
+%%
+-- h20 good decision of equality proof with recursion
+data Dec (a : Type) = Yes a | No (a -> Void)
+noZS : {n : Nat} -> Eq Z (S n) -> Void
+noZS e impossible
+noSZ : {n : Nat} -> Eq (S n) Z -> Void
+noSZ e impossible
+inj : {n m : Nat} -> Eq (S n) (S m) -> Eq n m
+inj Eq.Refl = Eq.Refl
+dec : (n m : Nat) -> Dec (Eq n m)
+dec Z Z = Dec.Yes Eq.Refl
+dec Z (S m) = Dec.No noZS
+dec (S n) Z = Dec.No noSZ
+dec (S n) (S m) = case dec n m of
+  Dec.Yes p -> Dec.Yes (cong S p)
+  Dec.No f -> Dec.No (\q -> f (inj q))
+%%
+-- h21 good type-level recursion with function args
+Vect : Nat -> Type -> Type
+Vect Z a = ()
+Vect (S n) a = (a, Vect n a)
+mapT : (a -> b) -> (n : Nat) -> Vect n a -> Vect n b
+mapT f Z u = ()
+mapT f (S n) (x, r) = (f x, mapT f n r)
+Curry : List Type -> Type -> Type
+Curry Nil r = r
+Curry (t :: ts) r = t -> Curry ts r
+%%
+-- h22 good printf
+data Fm = End | IntF Fm | StrF String Fm
+Pf : Fm -> Type
+Pf Fm.End = String
+Pf (Fm.IntF f) = Int -> Pf f
+Pf (Fm.StrF s f) = Pf f
+pf : (f : Fm) -> String -> Pf f
+pf Fm.End acc = acc
+pf (Fm.IntF f) acc = \n -> pf f (acc ++ showInt n)
+pf (Fm.StrF s f) acc = pf f (acc ++ s)
+pf (Fm.IntF (Fm.StrF "x" Fm.End)) "" 3

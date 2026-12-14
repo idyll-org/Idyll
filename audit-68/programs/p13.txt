@@ -1,0 +1,133 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a
+f ra x = case ra of { RS -> ap (\u -> 25); _ -> 3 }
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a
+f RS x = ap (\u -> throw x)
+f ra x = 3
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> Int ! Exn a
+f RS = ap (\u -> 25)
+f ra = 3
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> Int ! Exn a
+f RS = 1 + ap (\u -> throw "a")
+f ra = 3
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> (x : [] a) -> Int ! {Exn a, Log}
+f RS x = ap (\u -> 25)
+f ra x = 3
+1
+%%
+mp : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+f : {a : Type} -> Rep a -> (x : [] a) -> List Int ! {Exn a}
+f RI x = mp (\y -> y + x) (1 :: Nil)
+f (RL RI) x = mp (\y -> y + 1) x
+f ra x = throw x
+(toI (\u -> f RI 4), toS (\u -> f RS "a"))
+%%
+mp : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+f : {a : Type} -> Rep a -> (x : [] a) -> List Int ! {Exn a}
+f r x = case r of { RI -> mp (\y -> y + x) (1 :: Nil); RL RI -> mp (\y -> y + 1) x; _ -> throw x }
+(toI (\u -> f RI 4), toS (\u -> f RS "a"))
+%%
+mp : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+f : {a : Type} -> Rep a -> (x : [] a) -> List Int ! {State a}
+f r x = case r of { RI -> mp (\y -> y + get ()) (1 :: Nil); RL RI -> mp (\y -> y + 1) x; _ -> Nil }
+(runState 3 (\u -> f RI 4), runState "a" (\u -> f RS "a"), runState (1 :: Nil) (\u -> f (RL RI) (1 :: Nil)))
+%%
+mp : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+data Nat = Z | S Nat
+use Nat.*
+data Vec : Nat -> Type -> Type where
+  VN : {a : Type} -> Vec Z a
+  VC : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+f : {n : Nat} -> Vec n Int -> List Int ! {Exn (Vec n Int)}
+f VN = mp (\y -> y + 1) (1 :: Nil)
+f (VC x xs) = mp (\y -> y + x) (1 :: Nil)
+toR (\u -> f (VC 3 VN))
+%%
+mp : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+data Nat = Z | S Nat
+use Nat.*
+data Vec : Nat -> Type -> Type where
+  VN : {a : Type} -> Vec Z a
+  VC : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+f : {n : Nat} -> Vec n Int -> List Int ! {Exn (Vec n Int)}
+f VN = Nil
+f (VC x VN) = mp (\y -> y + x) (1 :: Nil)
+f (VC x (VC y zs)) = mp (\z -> z + x) (y :: Nil)
+toR (\u -> f (VC 3 VN))

@@ -1,0 +1,6 @@
+[package]
+name = "Calc"
+version = "0.1.0"
+
+[dependencies]
+Parsing = { path = "../Parsing" }

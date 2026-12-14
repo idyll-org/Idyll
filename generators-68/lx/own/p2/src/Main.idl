@@ -1,0 +1,2 @@
+main : () -> () ! Eff
+main () = putStrLn "${Matrix.mul 3 4}"

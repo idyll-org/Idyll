@@ -1,0 +1,91 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- n1 bad top function with let rec inside, type passed
+G : Type -> Type
+G a = let { f : Nat -> Type; f Z = a -> Void; f (S m) = f m } in {n : [] Nat} -> f n
+data T = C (G T)
+%%
+-- n2 bad param polarity through inner rec
+data D (a : Type) = D (let { f : Nat -> Type; f Z = a -> Void; f (S m) = f m } in (n : Nat) -> f n)
+data T = C (D T)
+%%
+-- n3 bad param polarity through let and rec
+data D (a : Type) = D (let b = a -> Void in let { f : Nat -> Type; f Z = b; f (S m) = f m } in (n : Nat) -> f n)
+data T = C (D T)
+%%
+-- n4 bad let function
+data T = C (let g = \(a : Type) -> a -> Void in let { f : Nat -> Type; f Z = g T; f (S m) = f m } in (n : Nat) -> f n)
+%%
+-- n5 bad nested recs
+data T = C (let { h : Nat -> Type; h Z = T -> Void; h (S m) = h m } in let { f : Nat -> Type; f Z = h (S Z); f (S m) = f m } in (n : Nat) -> f n)
+%%
+-- n6 bad record field
+record T = { go : let { f : Nat -> Type; f Z = T -> Void; f (S m) = f m } in (n : Nat) -> f n }
+%%
+-- n7 bad trait method type
+trait Tr (a : Type) where
+  go : let { f : Nat -> Type; f Z = Tr a -> Void; f (S m) = f m } in (n : Nat) -> f n
+%%
+-- n8 bad trait with data
+trait Tr (a : Type) where
+  go : let { f : Nat -> Type; f Z = a -> Void; f (S m) = f m } in (n : Nat) -> f n
+data T = C (Tr T)
+%%
+-- n9 bad through two datas
+data A = A (let { f : Nat -> Type; f Z = B -> Void; f (S m) = f m } in (n : Nat) -> f n)
+data B = B A
+%%
+-- n10 bad by case on constructor field
+data T = C (let { f : Nat -> Type -> Type; f Z a = a -> Void; f (S m) a = f m a } in (n : Nat) -> f n T)
+%%
+-- n11 bad by where in top function and param function
+H : (Type -> Type) -> Type -> Type
+H g a = {n : [] Nat} -> go n
+  where
+    go : Nat -> Type
+    go Z = g a
+    go (S m) = go m
+data T = C (H (\x -> x -> Void) T)
+%%
+-- n12 bad positive list then neg
+data T = C (List (let { f : Nat -> Type; f Z = T -> Void; f (S m) = f m } in (n : Nat) -> f n))
+%%
+-- n13 good
+data T = C (let { f : Nat -> Type; f Z = Nat; f (S m) = f m } in (n : Nat) -> f n) T | N
+%%
+-- n14 bad effect op by record
+record R (e : Effect) = { go : () -> Void ! e }
+effect E where
+  op : Nat -> R E
+%%
+-- n15 bad effect op by trait assoc
+trait Fam (a : Type) where
+  El : Type -> Type
+instance Fam Nat where
+  El b = b -> Void
+data T = C (El Nat T)
+%%
+-- n16 bad by trait method type function rec
+trait Fam (a : Type) where
+  El : Nat -> Type -> Type
+instance Fam Nat where
+  El Z b = b -> Void
+  El (S n) b = El Nat n b
+data T = C ((n : Nat) -> El Nat n T)
+%%
+-- n17 bad by data param used as function arg in rec
+F : List Type -> Type -> Type
+F Nil r = r
+F (t :: ts) r = t -> F ts r
+data T = C (F (T :: Nil) Void)
+%%
+-- n18 bad by Maybe index
+data Ix : Maybe Type -> Type where
+  I : {a : Type} -> a -> Ix (Just a)
+data T = C (Ix (Just (T -> Void)))

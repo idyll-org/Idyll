@@ -1,0 +1,9 @@
+use App.Syntax (..)
+use App.Syntax.Expr.*
+
+ev : Expr -> Int
+ev (Lit n) = n
+ev (Add a b) = ev a + ev b
+
+main : () -> () ! Eff
+main () = putStrLn "${ev (Add (Lit 1) (Lit 2))}"

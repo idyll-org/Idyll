@@ -1,0 +1,23 @@
+use Syntax (Expr)
+use Syntax.Expr.*
+use Std.Exn (Exn, throw)
+use Std.String (equal)
+
+eval : (env : [] List (String, Int)) -> Expr -> Int ! Exn String
+eval env e = go env e
+  where
+    go : (env : [] List (String, Int)) -> Expr -> Int ! Exn String
+    go env (Num n) = n
+    go env (Var x) = find x env
+    go env (Bin c a b) = let x = go env a in let y = go env b in apply c x y
+    go env (Let x e b) = let v = go env e in go ((x, v) :: env) b
+
+    find : (x : [] String) -> List (String, Int) -> Int ! Exn String
+    find x Nil = throw (x ++ " is not defined")
+    find x ((y, v) :: rest) = if equal x y then v else find x rest
+
+    apply : Char -> Int -> Int -> Int ! Exn String
+    apply '+' x y = x + y
+    apply '-' x y = x - y
+    apply '*' x y = x * y
+    apply _ x y = if y == 0 then throw "division by zero" else x / y

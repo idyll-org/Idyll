@@ -1,0 +1,61 @@
+--PRE
+Of : Bool -> Type
+Of True = Int
+Of False = String
+%%%
+-- 1
+use Std.Yield (Yield, yield, collect)
+out : (b : Bool) -> Of b -> () ! Yield String
+out True n = yield "${n}"
+out False s = yield s
+collect (\u -> let _ = out True 3 in out False "a")
+%%%
+-- 2
+use Std.Exn (Exn, throw, toResult)
+f : (b : [] Bool) -> (x : [] Of b) -> Int ! Exn String
+f b x = case b of { True -> x; False -> throw x }
+(toResult (\u -> f True 3), toResult (\u -> f False "a"))
+%%%
+-- 3
+use Std.State (State, get, put, runState)
+f : {b : [] Bool} -> (x : [] Of b) -> () ! State String
+f {b} x = case b of { True -> put "n"; False -> put x }
+(runState "" (\u -> f {True} 3), runState "" (\u -> f {False} "a"))
+%%%
+-- 4 tags and lists
+use Std.Yield (Yield, yield, collect)
+data Tag = I | S | L Tag
+use Tag.*
+El : Tag -> Type
+El I = Int
+El S = String
+El (L t) = List (El t)
+out : (t : [] Tag) -> (x : [] El t) -> () ! Yield String
+out I n = yield "${n}"
+out S s = yield s
+out (L t) Nil = ()
+out (L t) (x :: xs) = let _ = out t x in out (L t) xs
+collect (\u -> let _ = out I 3 in let _ = out S "a" in out (L (L I)) ((1 :: 2 :: Nil) :: Nil))
+%%%
+-- 5 a sigma-like value matched
+use Std.Yield (Yield, yield, collect)
+data Some where
+  Some : (b : Bool) -> Of b -> Some
+out : Some -> () ! Yield String
+out (Some.Some True n) = yield "${n}"
+out (Some.Some False s) = yield s
+collect (\u -> let _ = out (Some.Some True 3) in out (Some.Some False "a"))
+%%%
+-- 6 index: a typed expression over codes
+use Std.Exn (Exn, throw, toResult)
+data Ex : Bool -> Type where
+  N : Int -> Ex True
+  Q : String -> Ex False
+  Len : Ex False -> Ex True
+  Bad : Ex False -> Ex False
+ev : {b : [] Bool} -> Ex b -> Of b ! Exn String
+ev (Ex.N n) = n
+ev (Ex.Q s) = s
+ev (Ex.Len e) = stringByteLength (ev e)
+ev (Ex.Bad e) = throw (ev e)
+(toResult (\u -> ev (Ex.Len (Ex.Q "ab"))), toResult (\u -> ev (Ex.Bad (Ex.Q "ab"))))

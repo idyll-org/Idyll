@@ -1,0 +1,31 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+idd : {a : Type} -> a -> a
+idd x = x
+%%%
+-- 1 joined at b what is at a
+f : {a b : Type} -> (e : [] Eq a b) -> (x : [] a) -> (y : [] b) -> (c : [] Bool) -> b
+f {a} {b} e x y c = case e of Refl -> idd {b} (if c then x else y)
+(f Refl 1 2 True, f Refl "a" "b" False)
+%%%
+-- 2
+f : {a b : Type} -> (e : [] Eq a b) -> (x : [] a) -> (y : [] b) -> (c : [] Bool) -> b
+f {a} {b} e x y c = case e of Refl -> (let v : b
+                                           v = (if c then x else y) in v)
+(f Refl 1 2 True, f Refl "a" "b" False)
+%%%
+-- 3
+f : {a b : Type} -> (e : [] Eq a b) -> (x : [] a) -> (y : [] b) -> (g : [] (b -> Int)) -> Int
+f {a} {b} e x y g = case e of Refl -> g x + g y
+(f Refl 1 2 (\n -> n), f Refl "a" "b" stringByteLength)
+%%%
+-- 4
+f : {a b : Type} -> (e : [] Eq a b) -> (x : [] a) -> (y : [] b) -> (g : [] (b -> a)) -> (a, b)
+f {a} {b} e x y g = case e of Refl -> (g x, g (g y))
+(f Refl 1 2 (\n -> n + 1), f Refl "a" "b" (\s -> s ++ "."))

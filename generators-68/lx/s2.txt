@@ -1,0 +1,29 @@
+data IsL : Type -> Type 1 where
+  IsL : {c : Type} -> IsL (List c)
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+f : {a : Type} -> (p : [0] IsL a) -> (x : [] a) -> Int
+f IsL.IsL x = len x
+(f IsL.IsL (1.5 :: Nil), f IsL.IsL (123456789123 :: 5 :: Nil), f IsL.IsL ("a" :: Nil))
+%%
+data IsL : Type -> Type 1 where
+  IsL : {c : Type} -> IsL (List c)
+f : {a : Type} -> (p : [0] IsL a) -> (x : [] a) -> Bool
+f IsL.IsL Nil = True
+f IsL.IsL (x :: xs) = False
+(f IsL.IsL (1.5 :: Nil), f IsL.IsL (123456789123 :: Nil))
+%%
+data IsL : Type -> Type 1 where
+  IsL : {c : Type} -> IsL (List c)
+hd : {a : Type} -> (p : [0] IsL a) -> (x : [] a) -> (y : [] a) -> a
+hd IsL.IsL Nil y = y
+hd IsL.IsL (x :: xs) y = x :: y
+(hd IsL.IsL (1.5 :: Nil) (2.5 :: Nil), hd IsL.IsL (123456789123 :: Nil) Nil)
+%%
+data IsL : Type -> Type 1 where
+  IsL : {c : Type} -> IsL (List c)
+hd : {a : Type} -> (p : [0] IsL a) -> (x : [] a) -> (y : [] a) -> a
+hd IsL.IsL Nil y = y
+hd IsL.IsL (x :: xs) y = x :: y
+(hd IsL.IsL ("a" :: Nil) ("b" :: Nil), hd IsL.IsL ((1 :: Nil) :: Nil) Nil)

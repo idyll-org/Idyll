@@ -1,0 +1,77 @@
+-- Types at run time, for other packages.
+@pub
+data Rep : Type -> Type 1 where
+  RInt : Rep Int
+  RStr : Rep String
+  RFlt : Rep Float
+  RList : {a : Type} -> Rep a -> Rep (List a)
+  RPair : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+
+use Rep.*
+
+@pub
+data Same (a : Type) : Type -> Type where
+  Same : Same a a
+
+@pub
+same : {a b : Type} -> Rep a -> Rep b -> Maybe (Same a b)
+same RInt RInt = Just Same.Same
+same RStr RStr = Just Same.Same
+same RFlt RFlt = Just Same.Same
+same (RList r) (RList s) = case same r s of { Just Same.Same -> Just Same.Same; Nothing -> Nothing }
+same (RPair r s) (RPair t u) = case same r t of
+  Just Same.Same -> (case same s u of { Just Same.Same -> Just Same.Same; Nothing -> Nothing })
+  Nothing -> Nothing
+same r s = Nothing
+
+@pub
+cast : {a b : Type} -> Rep a -> Rep b -> a -> Maybe b
+cast r s x = case same r s of { Just Same.Same -> Just x; Nothing -> Nothing }
+
+@pub
+text : {a : Type} -> (r : Rep a) -> a -> String
+text r x = go r x ""
+  where
+    go : {b : Type} -> Rep b -> b -> String -> String
+    go RInt n acc = acc ++ "${n}"
+    go RStr s acc = acc ++ "\"" ++ s ++ "\""
+    go RFlt x acc = acc ++ "${x}"
+    go (RList r) xs acc = acc ++ "[" ++ items r xs ++ "]"
+    go (RPair r s) (x, y) acc = go s y (go r x (acc ++ "(") ++ ",") ++ ")"
+    items : {b : Type} -> (r : [] Rep b) -> List b -> String
+    items r Nil = ""
+    items r (x :: xs) = go r x "" ++ ";" ++ items r xs
+
+-- A trait with a family, and what is generic in it.
+@pub
+trait Store (f : Type -> Type) where
+  Key : Type
+  blank : f Int
+  step : Key -> f Int -> f Int
+  done : f Int -> Int
+
+@pub
+runStore : {f : Type -> Type} -> {auto s : Store f} -> List (Key f) -> Int
+runStore {f} ks = done {f} (go ks (blank {f}))
+  where
+    go : List (Key f) -> f Int -> f Int
+    go Nil acc = acc
+    go (k :: r) acc = go r (step {f} k acc)
+
+@pub
+effect Emit (a : Type) where
+  emit : a -> ()
+
+@pub
+gather : {a b : Type} -> (() -> b ! {Emit a | e}) -> (b, List a) ! e
+gather f = handle f () with
+  return x -> (x, Nil)
+  emit x k -> case k () of (r, xs) -> (r, x :: xs)
+
+@pub
+zero : {a : Type} -> Rep a -> a
+zero RInt = 0
+zero RStr = ""
+zero RFlt = 0.0
+zero (RList r) = Nil
+zero (RPair r s) = (zero r, zero s)

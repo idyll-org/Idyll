@@ -1,0 +1,87 @@
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+concat : List String -> String
+concat Nil = ""
+concat (x :: xs) = x ++ concat xs
+%%
+-- d1 good derived tree then map debug
+@derive(Debug)
+data Tree a = Leaf a | Node (Tree a) (Tree a)
+data J = N Int | T (Tree J) | L (List J)
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.T t) = debug t
+  debug (J.L xs) = concat (map debug xs)
+%%
+-- d2 good Std list then map debug
+data J = N Int | T (List J) | O (Maybe J) | P (J, J) | L (List J)
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.T t) = debug t
+  debug (J.O m) = debug m
+  debug (J.P p) = debug p
+  debug (J.L xs) = concat (map debug xs)
+%%
+-- d3 good eq hand written around-if and compare by name
+@derive(PartialEq)
+data Tree a = Leaf a | Node (Tree a) (Tree a)
+all2 : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+all2 f Nil Nil = True
+all2 f (x :: xs) (y :: ys) = f x y and all2 f xs ys
+all2 f xs ys = False
+data J = N Int | T (Tree J) | L (List J)
+instance PartialEq J where
+  (J.N a) == (J.N b) = a == b
+  (J.T a) == (J.T b) = a == b
+  (J.L a) == (J.L b) = all2 (==) a b
+  a == b = False
+%%
+-- d4 good eq tree written with and around cases
+data Tree a = Leaf a | Node (Tree a) (Tree a)
+all2 : {a : Type} -> (a -> a -> Bool) -> List a -> List a -> Bool
+all2 f Nil Nil = True
+all2 f (x :: xs) (y :: ys) = f x y and all2 f xs ys
+all2 f xs ys = False
+instance PartialEq a => PartialEq (Tree a) where
+  s == t = not (case (s, t) of { (Tree.Leaf a, Tree.Leaf b) -> not (a == b); (Tree.Node a b, Tree.Node c d) -> not (a == c and b == d); (x, y) -> True })
+not : Bool -> Bool
+not b = if b then False else True
+data J = N Int | T (Tree J) | L (List J)
+instance PartialEq J where
+  (J.N a) == (J.N b) = a == b
+  (J.T a) == (J.T b) = a == b
+  (J.L a) == (J.L b) = all2 (==) a b
+  a == b = False
+%%
+-- d5 good size trait with 1 + case on a user list, and foldr with the method named
+trait Size (a : Type) where
+  size : a -> Int
+data Seq a = Empty | Cons a (Seq a)
+instance Size a => Size (Seq a) where
+  size s = 1 + (case s of { Seq.Empty -> 0; Seq.Cons x r -> size x + size r })
+sumBy : {a : Type} -> (a -> Int) -> List a -> Int
+sumBy f Nil = 0
+sumBy f (x :: xs) = f x + sumBy f xs
+data E = Num Int | Block (Seq E) | Call String (List E)
+instance Size E where
+  size (E.Num n) = 1
+  size (E.Block b) = size b
+  size (E.Call f xs) = 1 + sumBy size xs
+%%
+-- d6 good the same with if in an argument
+trait Size (a : Type) where
+  size : a -> Int
+data Seq a = Empty | Cons a (Seq a)
+instance Size a => Size (Seq a) where
+  size s = max 1 (case s of { Seq.Empty -> 0; Seq.Cons x r -> size x + size r })
+max : Int -> Int -> Int
+max a b = if a < b then b else a
+sumBy : {a : Type} -> (a -> Int) -> List a -> Int
+sumBy f Nil = 0
+sumBy f (x :: xs) = f x + sumBy f xs
+data E = Num Int | Block (Seq E) | Call String (List E)
+instance Size E where
+  size (E.Num n) = 1
+  size (E.Block b) = size b
+  size (E.Call f xs) = 1 + sumBy size xs

@@ -1,0 +1,154 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data T = L | U T | B T T
+use T.*
+data Two = Two Nat Nat
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+%%
+-- c1 good case under lambda given away then applied
+ap : (Nat -> Nat) -> Nat -> Nat
+ap f n = f n
+f : T -> Nat
+f t = S (ap (\q -> case t of { L -> q; U a -> add (f a) q; B a b -> add (f b) (f a) }) (S Z))
+a : Eq (f (B (U L) L)) (S (S (S (S (S (S Z))))))
+a = Eq.Refl
+%%
+-- c2 good let chain and shadowing
+f : T -> Nat -> Nat
+f t n = let t2 = t in let n = S n in add (case t2 of { L -> n; U n -> f n Z; B n m -> add (f m Z) (f n Z) }) n
+a : Eq (f (B (U L) L) Z) (S (S (S (S Z))))
+a = Eq.Refl
+%%
+-- c3 good case of case with shadowed names
+f : T -> Nat -> Nat
+f t k = add k (case (case t of { L -> Two.Two k Z; U k -> Two.Two (f k Z) k2; B k b -> Two.Two (f b Z) (f k (S Z)) }) of { Two.Two a b -> add a (S (add b k)) })
+k2 : Nat
+k2 = S (S Z)
+a : Eq (f (B (U L) L) (S Z)) (f (B (U L) L) (S Z))
+a = Eq.Refl
+b : Eq (f (U L) (S Z)) (S (S (S (S (S (S Z))))))
+b = Eq.Refl
+%%
+-- c4 bad wrong result
+f : T -> Nat -> Nat
+f t k = add k (case (case t of { L -> Two.Two k Z; U k -> Two.Two (f k Z) k2; B k b -> Two.Two (f b Z) (f k (S Z)) }) of { Two.Two a b -> add a (S (add b k)) })
+k2 : Nat
+k2 = S (S Z)
+b : Eq (f (U L) (S Z)) (S (S (S (S (S (S (S Z)))))))
+b = Eq.Refl
+%%
+-- c5 good open under constructors
+f : T -> Nat
+f t = S (case t of { L -> Z; U a -> f a; B a b -> add (f a) (f b) })
+p : (x y : T) -> Eq (f (B x (U y))) (S (add (f x) (S (f y))))
+p x y = Eq.Refl
+q : (x : T) -> Eq (f (U x)) (S (f x))
+q x = Eq.Refl
+%%
+-- c6 good proof by induction about inner case
+f : T -> Nat
+f t = S (case t of { L -> Z; U a -> f a; B a b -> add (f a) (f b) })
+g : T -> Nat
+g L = S Z
+g (U a) = S (g a)
+g (B a b) = S (add (g a) (g b))
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Eq.Refl = Eq.Refl
+cong2 : {a b c : Type} -> {x y : a} -> {u v : b} -> (f : [0] a -> [0] b -> c) -> Eq x y -> Eq u v -> Eq (f x u) (f y v)
+cong2 f Eq.Refl Eq.Refl = Eq.Refl
+p : (t : T) -> Eq (f t) (g t)
+p L = Eq.Refl
+p (U a) = cong S (p a)
+p (B a b) = cong S (cong2 add (p a) (p b))
+%%
+-- c7 good if in an argument
+ins : Int -> List Int -> List Int
+ins x Nil = x :: Nil
+ins x (y :: ys) = (if x < y then x else y) :: (if x < y then y :: ys else ins x ys)
+a : Eq (ins 3 (1 :: 2 :: 5 :: Nil)) (1 :: 2 :: 3 :: 5 :: Nil)
+a = Eq.Refl
+cnt : List Int -> Int
+cnt xs = 1 + (case xs of { Nil -> 0; x :: r -> if x < 3 then cnt r else 1 + cnt r })
+b : Eq (cnt (1 :: 5 :: 9 :: Nil)) 6
+b = Eq.Refl
+%%
+-- c8 bad same with a wrong number
+cnt : List Int -> Int
+cnt xs = 1 + (case xs of { Nil -> 0; x :: r -> if x < 3 then cnt r else 1 + cnt r })
+b : Eq (cnt (1 :: 5 :: 9 :: Nil)) 5
+b = Eq.Refl
+%%
+-- c9 good type level function with an inner case
+data P (a b : Type) = P a b
+F : Nat -> Type
+F n = P Int (case n of { Z -> Bool; S m -> F m })
+x : F (S Z)
+x = P.P 1 (P.P 2 True)
+y : (n : Nat) -> F n -> Int
+y n p = case p of { P.P a b -> a }
+%%
+-- c10 bad type level function negative through an inner case
+data P (a b : Type) = P a b
+F : Nat -> Type -> Type
+F n a = P Int (case n of { Z -> (a -> Void); S m -> F m a })
+data D = D (n : Nat) (F n D)
+%%
+-- c11 good indexed vector map with inner case
+data V : Nat -> Type where
+  N : V Z
+  C : {n : Nat} -> Int -> V n -> V (S n)
+sum : {n : Nat} -> V n -> Int
+sum v = 1 + (case v of { V.N -> 0; V.C x r -> x + sum r })
+a : Eq (sum (V.C 1 (V.C 2 V.N))) 6
+a = Eq.Refl
+%%
+-- c12 good mutual with inner cases
+ev : Nat -> Bool
+ev n = not (case n of { Z -> False; S m -> ev2 m })
+ev2 : Nat -> Bool
+ev2 n = not (case n of { Z -> False; S m -> ev m })
+not : Bool -> Bool
+not True = False
+not False = True
+a : Eq (ev (S (S Z))) True
+a = Eq.Refl
+%%
+-- c13 good inner case with graded erased var
+f : {0 a : Type} -> (xs : List a) -> (k : [0] Nat) -> Nat
+f xs k = S (case xs of { Nil -> Z; y :: ys -> f ys (S k) })
+a : Eq (f (1 :: 2 :: Nil) Z) (S (S (S Z)))
+a = Eq.Refl
+b : {a : Type} -> (x : a) -> (xs : List a) -> Eq (f (x :: xs) Z) (S (f xs (S Z)))
+b x xs = Eq.Refl
+%%
+-- c14 good where inside moved
+f : T -> Nat
+f t = add (case t of { L -> Z; U a -> f a; B a b -> go a (f b) }) (S Z)
+  where
+    go : T -> Nat -> Nat
+    go L n = n
+    go (U x) n = S (go x n)
+    go (B x y) n = go x (go y n)
+a : Eq (f (B (U (U L)) L)) (S (S (S (S Z))))
+a = Eq.Refl
+%%
+-- c15 good pairs, case scrutinee pair
+f : T -> T -> Nat
+f s t = S (case (s, t) of { (L, b) -> Z; (U a, U b) -> f a b; (U a, b) -> f a b; (B a c, b) -> add (f a b) (f c b) })
+a : Eq (f (U (U L)) (U L)) (S (S (S Z)))
+a = Eq.Refl
+%%
+-- c16 good two cases in two arguments
+f : T -> T -> Nat
+f s t = add (case s of { L -> S Z; U a -> f a t; B a b -> f b t }) (case t of { L -> Z; U a -> f s L; B a b -> S Z })
+%%
+-- c17 good same lexicographic
+f : T -> T -> Nat
+f s t = add (case s of { L -> S Z; U a -> f a t; B a b -> f b a }) (case t of { L -> Z; U a -> f s a; B a b -> f s b })
+a : Eq (f (U L) (U L)) (S (S (S (S Z))))
+a = Eq.Refl

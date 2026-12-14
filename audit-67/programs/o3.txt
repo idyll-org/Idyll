@@ -1,0 +1,76 @@
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+foldr : {a b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+foldl : {a b : Type} -> (b -> a -> b) -> b -> List a -> b
+foldl f z Nil = z
+foldl f z (x :: xs) = foldl f (f z x) xs
+inter : String -> List String -> String
+inter s Nil = ""
+inter s (x :: Nil) = x
+inter s (x :: xs) = x ++ s ++ inter s xs
+paren : Bool -> String -> String
+paren b s = if b then "(" ++ s ++ ")" else s
+%%
+-- a1 good named instances in a group with a function
+trait Show (a : Type) where
+  showsPrec : Int -> a -> String -> String
+  show : a -> String
+  show x = showsPrec 0 x ""
+  showList : List a -> String -> String
+  showList xs r = "[" ++ inter ", " (map (\x -> showsPrec 0 x "") xs) ++ "]" ++ r
+instance Show Int where
+  showsPrec d n r = debug n ++ r
+instance Show a => Show (List a) where
+  showsPrec d xs r = showList xs r
+instance Show a => Show (Maybe a) where
+  showsPrec d m r = case m of { Nothing -> "Nothing" ++ r; Just x -> paren (d > 10) ("Just " ++ showsPrec 11 x "") ++ r }
+data E = Num Int | Var String | Add E E | Lam String E | Call E (List E) | Cond E E (Maybe E) | Nest (List (Maybe E))
+instance Show E where
+  showsPrec d e r = case e of {
+    E.Num n -> showsPrec d n r;
+    E.Var x -> x ++ r;
+    E.Add a b -> paren (d > 6) (showsPrec 6 a (" + " ++ showsPrec 7 b "")) ++ r;
+    E.Lam x b -> paren (d > 0) ("\\" ++ x ++ ". " ++ show b) ++ r;
+    E.Call f xs -> showsPrec 10 f (showList xs r);
+    E.Cond c a b -> "if " ++ show c ++ " then " ++ show a ++ showsPrec 11 b r;
+    E.Nest xs -> inter ";" (map show xs) ++ showsPrec 0 xs r }
+%%
+-- a2 good the same, S an instance too
+trait Show (a : Type) where
+  show : a -> String
+instance Show a => Show (List a) where
+  show xs = "[" ++ inter ", " (map show xs) ++ "]"
+instance Show a => Show (Maybe a) where
+  show m = "<" ++ (case m of { Nothing -> "-"; Just x -> show x }) ++ ">"
+unm : {a : Type} -> Maybe (List a) -> List a
+unm Nothing = Nil
+unm (Just xs) = xs
+data E = Num Int | Add E E | Call E (List E) | Cond E E (Maybe E) | Arr (List (List E)) | Opt (Maybe (List E))
+instance Show E where
+  show (E.Num n) = debug n
+  show (E.Add a b) = show a ++ "+" ++ show b
+  show (E.Call f xs) = show f ++ show xs
+  show (E.Cond c a b) = show c ++ show a ++ show b
+  show (E.Arr xss) = inter "\n" (map show xss)
+  show (E.Opt m) = show m ++ foldr (\x s -> show x ++ s) "" (unm m)
+%%
+-- a6 good eq and ord on terms with zipped children
+data Ordr = Lt | Equ | Gt
+trait Ord2 (a : Type) where
+  cmp : a -> a -> Ordr
+  less : a -> a -> Bool
+  less x y = case cmp x y of { Ordr.Lt -> True; _ -> False }
+thn : Ordr -> Ordr -> Ordr
+thn a b = case a of { Ordr.Equ -> b; _ -> a }
+instance Ord2 Int where
+  cmp a b = if a < b then Ordr.Lt else if b < a then Ordr.Gt else Ordr.Equ
+instance Ord2 a => Ord2 (List a) where
+  cmp xs ys = case (xs, ys) of { (Nil, Nil) -> Ordr.Equ; (Nil, _) -> Ordr.Lt; (_, Nil) -> Ordr.Gt; (a :: as, b :: bs) -> thn (cmp a b) (cmp as bs) }
+instance Ord2 a => Ord2 b => Ord2 (a, b) where
+  cmp p q = case (p, q) of { ((a, b), (c, d)) -> thn (cmp a c) (cmp b d) }
+data Tm = V Int | F Int (List Tm) | P Tm Tm
+instance Ord2 Tm where
+  cmp s t = case (s, t) of { (Tm.V a, Tm.V b) -> cmp a b; (Tm.V a, _) -> Ordr.Lt; (Tm.F f xs, Tm.F g ys) -> thn (cmp f g) (cmp xs ys); (Tm.F f xs, Tm.V b) -> Ordr.Gt; (Tm.F f xs, _) -> Ordr.Lt; (Tm.P a b, Tm.P c d) -> cmp (a, b) (c, d); (Tm.P a b, _) -> Ordr.Gt }

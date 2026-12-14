@@ -1,0 +1,55 @@
+data X = At Int | Pa X X | Tr X X X
+%%
+-- p1 good
+instance PartialEq X where
+  (X.At a) == (X.At b) = a == b
+  (X.Pa a b) == (X.Pa c d) = (a, b) == (c, d)
+  a == b = False
+%%
+-- p2 good
+instance Debug X where
+  debug (X.At a) = debug a
+  debug (X.Pa a b) = debug (a, b)
+  debug (X.Tr a b c) = debug (a, b, c)
+%%
+-- p3 good
+instance Debug X where
+  debug (X.At a) = debug a
+  debug (X.Pa a b) = debug (a, b)
+  debug (X.Tr a b c) = debug a
+%%
+-- p4 good
+instance Debug X where
+  debug (X.At a) = debug a
+  debug (X.Pa a b) = debug (Just a) ++ debug (Just b)
+  debug (X.Tr a b c) = debug a
+%%
+-- p5 good
+instance Debug X where
+  debug (X.At a) = debug a
+  debug (X.Pa a b) = debug (a :: b :: Nil)
+  debug (X.Tr a b c) = debug #[a, b, c]
+%%
+-- p6 good
+sum : (X -> Int) -> List X -> Int
+sum f Nil = 0
+sum f (x :: xs) = f x + sum f xs
+size : X -> Int
+size (X.At n) = 1
+size (X.Pa a b) = 1 + sum size (a :: b :: Nil)
+size (X.Tr a b c) = 1 + sum size #[a, b, c]
+%%
+-- p7 good
+instance PartialEq X where
+  x == y = case (x, y) of
+    (X.At a, X.At b) -> a == b
+    (X.Pa a b, X.Pa c d) -> a == c and b == d
+    (X.Tr a b c, X.Tr d e f) -> a == d and b == e and c == f
+    other -> False
+%%
+-- p8 good
+instance PartialEq X where
+  (X.At a) == (X.At b) = a == b
+  (X.Pa a b) == (X.Pa c d) = #[a, b] == #[c, d]
+  (X.Tr a b c) == (X.Tr d e f) = #[a, b, c] == #[d, e, f]
+  a == b = False

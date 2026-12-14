@@ -1,0 +1,6 @@
+[package]
+name = "LeftA"
+version = "0.1.0"
+
+[dependencies]
+Reps = { path = "../xrep" }

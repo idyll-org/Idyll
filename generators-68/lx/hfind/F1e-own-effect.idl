@@ -1,0 +1,23 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 5 a plain program: an effect of one type, with a string
+effect Say (t : Type) where
+  say : t -> ()
+h : (() -> () ! Say String) -> String
+h f = handle (let _ = f () in "") with
+  return s -> s
+  say s k -> s ++ k ()
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Say String
+f r x u = case r of { RS -> say x; RI -> say "${x}"; RF -> say "f" }
+(h (f RI 4), h (f RS "abcd"), h (f RF 3.0))

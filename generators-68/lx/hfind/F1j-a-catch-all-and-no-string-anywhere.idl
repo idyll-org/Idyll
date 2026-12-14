@@ -1,0 +1,13 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+
+-- 3 inside one
+use Std.Yield (Yield, yield, collect)
+ls : {a : Type} -> Rep a -> (x : [] a) -> List a
+ls RI x = collect (\u -> yield (x + 1))
+ls r x = collect (\u -> let _ = yield x in yield x)
+ls RF 2.5

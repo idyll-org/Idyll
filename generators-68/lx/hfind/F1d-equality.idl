@@ -1,0 +1,17 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+
+-- 9 equality
+use Std.Exn (Exn, throw, toResult)
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a : Type} -> Maybe (Eq a String) -> (x : [] a) -> () -> Int ! Exn String
+f (Just Refl) x u = throw x
+f Nothing x u = 1
+(toResult (f Nothing 4), toResult (f (Just Refl) "s"), toResult (f Nothing 2.5))

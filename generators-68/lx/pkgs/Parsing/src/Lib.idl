@@ -1,0 +1,116 @@
+-- A little parser library: a parser takes what is left and gives a value and
+-- the rest, or nothing.
+use Std.Char (isDigit, isSpace, isAlpha)
+use Std.String (chars, fromChars)
+use Std.Collections.List (reverse)
+
+@pub
+data Parser a = MkParser (List Char -> Maybe (a, List Char) ! Div)
+
+use Parser.*
+
+@pub
+run : Parser a -> String -> Maybe (a, String) ! Div
+run (MkParser p) s = case p (chars s) of
+  Nothing -> Nothing
+  Just (x, rest) -> Just (x, fromChars rest)
+
+@pub
+pure : (x : [] a) -> Parser a
+pure x = MkParser (\cs -> Just (x, cs))
+
+@pub
+bind : (p : [] Parser a) -> (f : [] (a -> Parser b)) -> Parser b
+bind p f = MkParser (\cs -> case p of
+  MkParser g -> case g cs of
+    Nothing -> Nothing
+    Just (x, rest) -> case f x of
+      MkParser h -> h rest)
+
+@pub
+map : (f : [] (a -> b)) -> (p : [] Parser a) -> Parser b
+map f p = MkParser (\cs -> case p of
+  MkParser g -> case g cs of
+    Nothing -> Nothing
+    Just (x, rest) -> Just (f x, rest))
+
+@pub
+orElse : (p : [] Parser a) -> (q : [] Parser a) -> Parser a
+orElse p q = MkParser (\(cs : [] List Char) -> case p of
+  MkParser g -> case g cs of
+    Just r -> Just r
+    Nothing -> case q of
+      MkParser h -> h cs)
+
+@pub
+satisfy : (ok : [] (Char -> Bool)) -> Parser Char
+satisfy ok = MkParser go
+  where
+    go : List Char -> Maybe (Char, List Char) ! Div
+    go Nil = Nothing
+    go (c :: rest) = if ok c then Just (c, rest) else Nothing
+
+-- as many as there are
+@pub
+many : (p : [] Parser a) -> Parser (List a)
+many p = MkParser (\cs -> go Nil cs)
+  where
+    go : List a -> (cs : [] List Char) -> Maybe (List a, List Char) ! Div
+    go acc cs = case p of
+      MkParser g -> case g cs of
+        Nothing -> Just (reverse acc, cs)
+        Just (x, rest) -> go (x :: acc) rest
+
+@pub
+some : (p : [] Parser a) -> Parser (List a)
+some p = bind p (\(x : [] a) -> map (\xs -> x :: xs) (many p))
+
+@pub
+spaces : Parser ()
+spaces = map (\cs -> ()) (many (satisfy isSpace))
+
+@pub
+token : (p : [] Parser a) -> Parser a
+token p = bind p (\(x : [] a) -> map (\u -> x) spaces)
+
+@pub
+symbol : (c : [] Char) -> Parser Char
+symbol c = token (satisfy (\d -> charCode d == charCode c))
+
+@pub
+number : Parser Int
+number = token (map value (some (satisfy isDigit)))
+  where
+    value : List Char -> Int
+    value cs = go 0 cs
+    go : Int -> List Char -> Int
+    go n Nil = n
+    go n (c :: cs) = go (n * 10 + (charCode c - 48)) cs
+
+@pub
+name : Parser String
+name = token (map fromChars (some (satisfy isAlpha)))
+
+-- `p`s with `op`s between, to the left
+@pub
+chainl : (p : [] Parser a) -> (op : [] Parser (a -> a -> a)) -> Parser a
+chainl p op = MkParser start
+  where
+    start : List Char -> Maybe (a, List Char) ! Div
+    start cs = case p of
+      MkParser g -> case g cs of
+        Nothing -> Nothing
+        Just (x, rest) -> more x rest
+    more : (x : [] a) -> (cs : [] List Char) -> Maybe (a, List Char) ! Div
+    more x cs = case op of
+      MkParser o -> case o cs of
+        Nothing -> Just (x, cs)
+        Just (f, rest) -> case p of
+          MkParser g -> case g rest of
+            Nothing -> Nothing
+            Just (y, left) -> more (f x y) left
+
+@pub
+delay : (f : [] (() -> Parser a ! Div)) -> Parser a
+delay f = MkParser (\cs -> case f () of
+  MkParser g -> g cs)

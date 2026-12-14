@@ -1,0 +1,156 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data T = L | U T | B T T
+use T.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+trait Sz (a : Type) where
+  siz : a -> Nat
+  two : a -> Nat
+  two x = siz x
+%%
+-- k1 bad terminating laundering through type computed
+@terminating
+f : Nat -> Void
+f n = f n
+bad : Void
+bad = f Z
+%%
+-- k2 bad unmarked uses marked smaller lie
+@terminating
+g : T -> T
+g t = U t
+f : T -> Nat
+f L = Z
+f (U a) = f (g a)
+f (B a b) = Z
+%%
+-- k3 bad instance default loops in trait with superclass
+trait Sz a => Big (a : Type) where
+  big : a -> Nat
+  big x = siz x
+instance Sz T where
+  siz t = big t
+instance Big T
+%%
+-- k4 bad instance as argument of local go
+instance Sz T where
+  siz t = go t
+    where
+      go : T -> Nat
+      go L = Z
+      go (U a) = siz (U a)
+      go (B a b) = go a
+%%
+-- k5 bad captured by local function used later
+f : T -> Nat -> Nat
+f t n = go n
+  where
+    go : Nat -> Nat
+    go Z = Z
+    go (S m) = f t (S m)
+%%
+-- k6 bad captured through two levels with smaller on another
+f : T -> Nat -> Nat
+f t n = go n t
+  where
+    go : Nat -> T -> Nat
+    go Z u = Z
+    go (S m) u = h u
+      where
+        h : T -> Nat
+        h L = f t n
+        h (U a) = h a
+        h (B a b) = h a
+%%
+-- k7 good captured smaller
+f : T -> Nat -> Nat
+f t n = go n t
+  where
+    go : Nat -> T -> Nat
+    go Z u = Z
+    go (S m) u = h u
+      where
+        h : T -> Nat
+        h L = go m t
+        h (U a) = h a
+        h (B a b) = f a m
+%%
+-- k8 bad handler returns closure that calls self on state
+effect A where
+  a : () -> T
+f : T -> Nat
+f t = handle g t with
+  return x -> x
+  a u k -> k t
+g : T -> Nat ! A
+g L = Z
+g (U x) = f (a ())
+g (B x y) = g x
+%%
+-- k9 bad resumption gives whole in inner case
+effect A where
+  a : T -> T
+f : T -> Nat
+f t = S (case t of { L -> Z; U x -> (handle go x with { return r -> r; a u k -> k (U u) }); B x y -> f x })
+go : T -> Nat ! A
+go x = f (a x)
+%%
+-- k10 good operation gives a smaller one but unknown
+effect A where
+  a : T -> Nat
+f : T -> Nat
+f t = S (case t of { L -> Z; U x -> (handle go x with { return r -> r; a u k -> k (f x) }); B x y -> f x })
+go : T -> Nat ! A
+go x = a x
+%%
+-- k11 bad via array map native
+f : T -> Nat
+f t = case arrayGet (arrayMap (\u -> f t) (arrayNew 1 Z)) 0 of { n -> n }
+%%
+-- k12 bad function in a Maybe made by an inner case, given back
+pick : T -> (T -> Nat) -> Maybe (T -> Nat)
+pick t g = case t of { L -> Just g; U a -> pick a g; B a b -> Nothing }
+f : T -> Nat
+f t = case pick L (\x -> f x) of { Just g -> g t; Nothing -> Z }
+%%
+-- k13 bad the same on a variable tree
+pick : T -> (T -> Nat) -> Maybe (T -> Nat)
+pick t g = case t of { L -> Just g; U a -> pick a g; B a b -> Nothing }
+f : T -> T -> Nat
+f s t = case pick s (\x -> f s x) of { Just g -> g t; Nothing -> Z }
+%%
+-- k14 bad function kept in a tree of functions by recursion in waiting case
+data FT = FL | FN (T -> Nat) FT
+build : T -> (T -> Nat) -> FT
+build t g = case t of { L -> FT.FL; U a -> FT.FN g (build a g); B a b -> FT.FN (\x -> g x) (build b (\x -> g a)) }
+use1 : FT -> T -> Nat
+use1 f t = case f of { FT.FL -> Z; FT.FN g r -> add (g t) (use1 r t) }
+f : T -> Nat
+f t = use1 (build t f) t
+%%
+-- k15 bad the same only in the second layer
+data FT = FL | FN (T -> Nat) FT
+build : T -> (T -> Nat) -> FT
+build t g = case t of { L -> FT.FL; U a -> FT.FN (\x -> Z) (build a (\x -> Z)); B a b -> FT.FN (\x -> Z) (build b (\x -> g (B a b))) }
+use1 : FT -> Nat
+use1 f = case f of { FT.FL -> Z; FT.FN g r -> add (g L) (use1 r) }
+f : T -> Nat
+f t = use1 (build t f)
+%%
+-- k16 good tree of functions on smaller
+data FT = FL | FN (T -> Nat) FT
+build : T -> (T -> Nat) -> FT
+build t g = case t of { L -> FT.FL; U a -> FT.FN g (build a g); B a b -> FT.FN (\x -> g x) (build b (\x -> g x)) }
+use1 : FT -> T -> Nat
+use1 f t = case f of { FT.FL -> Z; FT.FN g r -> add (g t) (use1 r t) }
+f : T -> Nat
+f L = Z
+f (U a) = use1 (build a f) a
+f (B a b) = use1 (build b (\x -> f a)) (B a b)

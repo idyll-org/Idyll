@@ -1,0 +1,370 @@
+-- 51 printf by a format data with a computed type, and effects after all the arguments
+data Fmt = End | Lit String Fmt | D Fmt | S Fmt | F Fmt
+Ty : Fmt -> Type
+Ty Fmt.End = String
+Ty (Fmt.Lit s f) = Ty f
+Ty (Fmt.D f) = Int -> Ty f
+Ty (Fmt.S f) = String -> Ty f
+Ty (Fmt.F f) = Float -> Ty f
+go : (f : Fmt) -> String -> Ty f
+go Fmt.End acc = acc
+go (Fmt.Lit s f) acc = go f (acc ++ s)
+go (Fmt.D f) acc = \n -> go f (acc ++ "${n}")
+go (Fmt.S f) acc = \s -> go f (acc ++ s)
+go (Fmt.F f) acc = \x -> go f (acc ++ "${x}")
+printf : (f : Fmt) -> Ty f
+printf f = go f ""
+greet : String -> Int -> String
+greet = printf (Fmt.Lit "hi " (Fmt.S (Fmt.Lit ", you are " (Fmt.D Fmt.End))))
+(greet "ann" 41, printf (Fmt.D (Fmt.D Fmt.End)) 1 2, printf (Fmt.F (Fmt.Lit "!" Fmt.End)) 2.5, Std.Collections.List.map (greet "bob") (1 :: 2 :: Nil))
+%%%
+-- 52 result type by a flag, in lists and maps
+opt : Bool -> Type
+opt True = Maybe Int
+opt False = Int
+find : (safe : Bool) -> List Int -> (i : [] Int) -> opt safe
+find True Nil i = Nothing
+find False Nil i = 0 - 1
+find True (x :: xs) i = if i == 0 then Just x else find True xs (i - 1)
+find False (x :: xs) i = if i == 0 then x else find False xs (i - 1)
+(find True (1 :: 2 :: Nil) 1, find True Nil 0, find False (1 :: 2 :: Nil) 1 + 1, find False Nil 0, Std.Collections.List.map (find False (5 :: 6 :: Nil)) (0 :: 1 :: 2 :: Nil))
+%%%
+-- 53 a dependent pair in a list, shown by a function
+data Tag = I | S | L
+use Tag.*
+Of : Tag -> Type
+Of I = Int
+Of S = String
+Of L = List Int
+data Some where
+  Some : (t : Tag) -> Of t -> Some
+sh : (t : Tag) -> Of t -> String
+sh I n = "${n}"
+sh S s = s
+sh L xs = debug xs
+shs : List Some -> String
+shs Nil = ""
+shs (Some.Some t v :: r) = sh t v ++ "," ++ shs r
+mapI : (f : [] (Int -> Int)) -> Some -> Some
+mapI f (Some.Some I n) = Some.Some I (f n)
+mapI f (Some.Some L xs) = Some.Some L (Std.Collections.List.map f xs)
+mapI f (Some.Some S s) = Some.Some S s
+xs : List Some
+xs = Some.Some I 3 :: Some.Some S "q" :: Some.Some L (1 :: 2 :: Nil) :: Nil
+(shs xs, shs (Std.Collections.List.map (mapI (\n -> n * 10)) xs))
+%%%
+-- 54 optional arguments as a record with Maybe functions
+record Hooks (a : Type) = { before : Maybe (a -> a), after : Maybe (a -> a), onErr : Maybe (String -> a) }
+none : {a : Type} -> Hooks a
+none = Hooks { before = Nothing, after = Nothing, onErr = Nothing }
+ap : {a : Type} -> Maybe (a -> a) -> a -> a
+ap Nothing x = x
+ap (Just f) x = f x
+run : {a : Type} -> (h : [] Hooks a) -> (a -> Result String a) -> a -> Maybe a
+run h f x = case f (ap h.before x) of
+  Ok y -> Just (ap h.after y)
+  Err e -> (case h.onErr of { Just g -> Just (g e); Nothing -> Nothing })
+(run none (\(n : Int) -> Ok (n + 1)) 1, run ({ none | before = Just (\n -> n * 2) }) (\(n : Int) -> Ok (n + 1)) 5, run none (\(s : String) -> Err "bad") "x", run ({ none | onErr = Just (\e -> e ++ "!") }) (\(s : String) -> Err "bad") "x", run ({ none | after = Just (\x -> x * 2.0) }) (\(x : Float) -> Ok x) 1.5)
+%%%
+-- 55 a table of commands and an empty one of another type
+data Cmd (s : Type) = Cmd String (s -> Int -> s)
+use Cmd.*
+runC : {s : Type} -> List (Cmd s) -> (name : [] String) -> (n : [] Int) -> s -> s
+runC Nil name n s = s
+runC (Cmd k f :: cs) name n s = if k == name then f s n else runC cs name n s
+(runC (Cmd "add" (\a b -> a + b) :: Cmd "sub" (\a b -> a - b) :: Nil) "sub" 3 10, runC Nil "x" 1 "s", runC (Cmd "app" (\a b -> a ++ "${b}") :: Nil) "app" 3 "s", runC Nil "y" 2 0.5)
+%%%
+-- 56 continuations: callcc style search with early exit
+each : {a r : Type} -> List a -> (f : [] (a -> r -> r)) -> r -> r
+each Nil f z = z
+each (x :: xs) f z = f x (each xs f z)
+firstBig : List Int -> Maybe Int
+firstBig xs = each xs (\x rest -> if x > 10 then Just x else rest) Nothing
+sumUntil : List Float -> Float
+sumUntil xs = each xs (\x rest -> if x < 0.0 then 0.0 else x + rest) 0.0
+(firstBig (1 :: 12 :: 30 :: Nil), firstBig Nil, sumUntil (1.5 :: 2.0 :: 0.0 - 1.0 :: 9.0 :: Nil), each ("a" :: "b" :: Nil) (\x r -> x ++ r) "")
+%%%
+-- 57 differential lists and codensity
+DL : Type -> Type
+DL a = List a -> List a
+one : {a : Type} -> a -> DL a
+one x = \xs -> x :: xs
+cat : {a : Type} -> DL a -> DL a -> DL a
+cat f g = \xs -> f (g xs)
+data Tr a = L a | N (Tr a) (Tr a)
+use Tr.*
+fr : {a : Type} -> Tr a -> DL a
+fr (L x) = one x
+fr (N l r) = cat (fr l) (fr r)
+(fr (N (L 1) (N (L 2) (L 3))) Nil, fr (N (L "a") (L "b")) ("c" :: Nil), (cat (one 0.5) (one 1.5)) Nil)
+%%%
+-- 58 lenses as records of functions, composed
+record Lens (s : Type) (a : Type) = { view : s -> a, over : (a -> a) -> s -> s }
+comp : {s a b : Type} -> (l : [] Lens s a) -> (m : [] Lens a b) -> Lens s b
+comp l m = Lens { view = \s -> (Lens.view m) ((Lens.view l) s), over = \f -> \s -> (Lens.over l) ((Lens.over m) f) s }
+fstL : {a b : Type} -> Lens (a, b) a
+fstL = Lens { view = \p -> Std.Tuple.fst p, over = \f -> \p -> (case p of (x, y) -> (f x, y)) }
+sndL : {a b : Type} -> Lens (a, b) b
+sndL = Lens { view = \p -> Std.Tuple.snd p, over = \f -> \p -> (case p of (x, y) -> (x, f y)) }
+l : Lens ((Int, String), Float) String
+l = comp fstL sndL
+((Lens.view l) ((1, "a"), 2.5), (Lens.over l) (\s -> s ++ "!") ((1, "a"), 2.5), (Lens.over (comp fstL fstL)) (\n -> n + 1) ((1, "a"), 2.5), (Lens.view sndL) (1, True))
+%%%
+-- 59 a trait with an operation over a higher-kinded parameter kept as data
+data Fn : (Type -> Type) -> Type 1 where
+  Fn : {f : Type -> Type} -> (({a b : Type} -> (g : [] (a -> b)) -> f a -> f b)) -> Fn f
+mapF : {f : Type -> Type} -> {a b : Type} -> Fn f -> (g : [] (a -> b)) -> f a -> f b
+mapF (Fn.Fn m) g x = m g x
+mMaybe : Fn Maybe
+mMaybe = Fn.Fn (\{a} {b} g m -> case m of { Nothing -> Nothing; Just x -> Just (g x) })
+incr : {f : Type -> Type} -> Fn f -> f Int -> f Int
+incr d x = mapF d (\n -> n + 1) x
+(incr mMaybe (Just 4), incr mMaybe Nothing, mapF mMaybe (\n -> "${n}") (Just 5))
+%%%
+-- 60 text tables with padding
+use Std.String as S
+use Std.Collections.List as L
+pad : (n : [] Int) -> (s : [] String) -> String
+pad n s = s ++ S.repeat " " (n - S.byteLength s)
+width : List String -> Int
+width ss = L.foldl (\(m : [] Int) (s : String) -> Std.Num.Int.max m (S.byteLength s)) 0 ss
+table : (rows : [] List (String, Int)) -> String
+table rows = S.unlines (L.map (\(p : (String, Int)) -> case p of (k, v) -> pad (w + 1) k ++ "| ${v}") rows)
+  where w = width (L.map (\(p : (String, Int)) -> Std.Tuple.fst p) rows)
+table (("apples", 3) :: ("fig", 12) :: Nil)
+%%%
+-- 61 csv parse into records with errors per line
+use Std.String as S
+use Std.Collections.List as L
+record Person = { name : String, age : Int }
+person : (line : [] String) -> Result String Person
+person line = case S.split "," line of
+  (n :: a :: Nil) -> (case S.toInt (S.trim a) of { Just k -> Ok (Person { name = S.trim n, age = k }); Nothing -> Err ("bad age in " ++ line) })
+  _ -> Err ("bad line " ++ line)
+load : String -> (List Person, List String)
+load t = L.foldr (\(r : Result String Person) (acc : (List Person, List String)) -> case acc of (ps, es) -> (case r of { Ok p -> (p :: ps, es); Err e -> (ps, e :: es) })) (Nil, Nil) (L.map person (L.filter (\(s : String) -> S.isEmpty s == False) (S.lines t)))
+case load "ann, 41\nbob,x\n\ncy, 7\nz" of
+  (ps, es) -> (L.map (\(p : Person) -> (p.name, p.age)) ps, es)
+%%%
+-- 62 type checker for a small language giving typed results by a Sigma-like pair
+data Ty = TI | TB
+use Ty.*
+El : Ty -> Type
+El TI = Int
+El TB = Bool
+data Ex = N Int | B Bool | Plus Ex Ex | Less Ex Ex | If Ex Ex Ex
+use Ex.*
+data Val where
+  Val : (t : Ty) -> El t -> Val
+use Val.*
+infer : Ex -> Maybe Val
+infer (N n) = Just (Val TI n)
+infer (B b) = Just (Val TB b)
+infer (Plus a b) = case infer a of
+  Just (Val TI m) -> (case infer b of { Just (Val TI n) -> Just (Val TI (m + n)); _ -> Nothing })
+  _ -> Nothing
+infer (Less a b) = case infer a of
+  Just (Val TI m) -> (case infer b of { Just (Val TI n) -> Just (Val TB (m < n)); _ -> Nothing })
+  _ -> Nothing
+infer (If c t e) = case infer c of
+  Just (Val TB b) -> if b then infer t else infer e
+  _ -> Nothing
+sh : Maybe Val -> String
+sh Nothing = "type error"
+sh (Just (Val TI n)) = "${n}"
+sh (Just (Val TB b)) = "${b}"
+(sh (infer (If (Less (N 1) (N 2)) (Plus (N 3) (N 4)) (B False))), sh (infer (Plus (N 1) (B True))), sh (infer (Less (N 5) (N 2))))
+%%%
+-- 63 property tests by hand with Random
+use Std.Random as R
+use Std.Collections.List as L
+@terminating
+gen : (n : [] Int) -> List Int ! Random
+gen n = if n <= 0 then Nil else let x = R.between 0 100 in x :: gen (n - 1)
+check : (p : [] (List Int -> Bool)) -> (k : [] Int) -> Bool ! {Random, Div}
+check p k = if k == 0 then True else (if p (gen (k % 9)) then check p (k - 1) else False)
+(R.withSeed 5 (\u -> check (\(xs : [] List Int) -> L.reverse (L.reverse xs) == xs) 50), R.withSeed 5 (\u -> check (\(xs : [] List Int) -> Std.Sort.isSorted (Std.Sort.sort xs)) 50), R.withSeed 5 (\u -> check (\(xs : [] List Int) -> L.reverse xs == xs) 50))
+%%%
+-- 64 trait with associated type that is a function, and one that is a pair
+trait Enc (a : Type) where
+  Code : Type
+  enc : a -> Code
+  dec : Code -> a
+instance Enc Bool where
+  Code = Int
+  enc b = if b then 1 else 0
+  dec n = n == 1
+instance Enc String where
+  Code = List Char
+  enc s = arrayToList (stringToChars s)
+  dec cs = charsToString (arrayFromList cs)
+instance Enc a => Enc b => Enc (a, b) where
+  Code = Pair (Code b) (Code a)
+  enc (x, y) = (enc y, enc x)
+  dec (x, y) = (dec y, dec x)
+trip : {a : Type} -> {auto d : Enc a} -> a -> a
+trip x = dec (enc x)
+(enc True, enc ("ab", False), trip ("ab", True), (dec (1, 'z' :: Nil) : (String, Bool)))
+%%%
+-- 65 a trait with a constant and one used by its type alone
+trait Bounded (a : Type) where
+  lo : a
+  hi : a
+instance Bounded Int8 where
+  lo = toInt8 (0 - 128)
+  hi = toInt8 127
+instance Bounded Bool where
+  lo = False
+  hi = True
+instance Bounded Char where
+  lo = 'a'
+  hi = 'z'
+range : {a : Type} -> Bounded a => (a, a)
+range = (lo, hi)
+((range : (Int8, Int8)), (range : (Bool, Bool)), (range : (Char, Char)))
+%%%
+-- 66 sized integers in records, arrays and lists, wrapping
+record Px = { r : UInt8, g : UInt8, b : UInt8, a : Float32 }
+mix : (p q : [] Px) -> Px
+mix p q = Px { r = p.r + q.r, g = p.g - q.g, b = p.b * q.b, a = p.a / q.a }
+sum : List UInt16 -> UInt16
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+x : Px
+x = mix (Px { r = 200, g = 3, b = 20, a = toFloat32 1.0 }) (Px { r = 100, g = 5, b = 20, a = toFloat32 4.0 })
+(x.r, x.g, x.b, x.a, sum (toUInt16 65000 :: toUInt16 1000 :: Nil), arrayGetOr (toInt8 0) #[toInt8 100 + toInt8 100; 5;] 0)
+%%%
+-- 67 laziness by functions: infinite streams as data
+data Str a = Cons a (() -> Str a ! Div)
+use Str.*
+from : (n : [] Int) -> Str Int ! Div
+from n = Cons n (\u -> from (n + 1))
+takeS : {a : Type} -> (n : [] Int) -> Str a -> List a ! Div
+takeS n (Cons x f) = if n == 0 then Nil else x :: takeS (n - 1) (f ())
+mapS : {a b : Type} -> (f : [] (a -> b)) -> Str a -> Str b ! Div
+mapS f (Cons x t) = Cons (f x) (\u -> mapS f (t ()))
+zipS : {a b : Type} -> Str a -> Str b -> Str (a, b) ! Div
+zipS (Cons x f) (Cons y g) = Cons (x, y) (\u -> zipS (f ()) (g ()))
+takeS 3 (zipS (from 1) (mapS (\n -> "${n * n}") (from 2)))
+%%%
+-- 68 a small VM with jumps
+data Op = Push Int | AddO | MulO | Dup | Swap | Jz Int | Jmp Int | Dec | Halt
+use Op.*
+code : Array Op
+code = #[Push 1; Push 5; Dup; Jz 8; Dup; Push 0; AddO; Jmp 9; Halt; Swap; Dup; AddO; Swap; Dec; Jmp 2;]
+step : (pc : [] Int) -> (st : List Int) -> (fuel : [] Int) -> List Int ! Div
+step pc st fuel = if fuel == 0 then st else case (arrayGetOr Halt code pc, st) of
+  (Push n, s) -> step (pc + 1) (n :: s) (fuel - 1)
+  (AddO, a :: b :: s) -> step (pc + 1) (a + b :: s) (fuel - 1)
+  (MulO, a :: b :: s) -> step (pc + 1) (a * b :: s) (fuel - 1)
+  (Dup, a :: s) -> dup a s pc fuel
+  (Swap, a :: b :: s) -> step (pc + 1) (b :: a :: s) (fuel - 1)
+  (Jz t, a :: s) -> if a == 0 then step t s (fuel - 1) else step (pc + 1) s (fuel - 1)
+  (Jmp t, s) -> step t s (fuel - 1)
+  (Dec, a :: s) -> step (pc + 1) (a - 1 :: s) (fuel - 1)
+  (_, s) -> s
+dup : (a : [] Int) -> List Int -> (pc : [] Int) -> (fuel : [] Int) -> List Int ! Div
+dup a s pc fuel = step (pc + 1) (a :: a :: s) (fuel - 1)
+step 0 Nil 1000
+%%%
+-- 69 game of life on a list of lists
+use Std.Collections.List as L
+use Std.Collections.Set as Set
+alive : (b : [] List (Int, Int)) -> (p : [] (Int, Int)) -> Bool
+alive b p = L.any (\(q : (Int, Int)) -> q == p) b
+nb : (b : [] List (Int, Int)) -> (x y : [] Int) -> Int
+nb b x y = L.length (L.filter (\(d : [] (Int, Int)) -> case d of (dx, dy) -> alive b (x + dx, y + dy)) #[(0 - 1, 0 - 1), (0, 0 - 1), (1, 0 - 1), (0 - 1, 0), (1, 0), (0 - 1, 1), (0, 1), (1, 1)])
+next : (b : [] List (Int, Int)) -> List (Int, Int)
+next b = L.concatMap (\(y : [] Int) -> L.filterMap (\(x : [] Int) -> let n = nb b x y in if n == 3 or (n == 2 and alive b (x, y)) then Just (x, y) else Nothing) (L.range 0 (Std.Num.Nat.fromInt 5))) (L.range 0 (Std.Num.Nat.fromInt 5))
+(next ((1, 2) :: (2, 2) :: (3, 2) :: Nil), next (next ((1, 2) :: (2, 2) :: (3, 2) :: Nil)))
+%%%
+-- 70 timing-free log, captured
+use Std.Log as Log
+work : (n : [] Int) -> Int ! Log
+work n = let _ = Log.info "start ${n}" in let m = n * 2 in let _ = Log.debug "m ${m}" in let _ = (if m > 5 then Log.warn "big" else ()) in m
+case Log.captured (\u -> work 2 + work 3) of
+  (n, ls) -> (n, Std.Collections.List.map (\(p : (Log.Level, String)) -> Std.Tuple.snd p) ls)
+%%%
+-- 71 either, partition, traverse in Result
+use Std.Either (Either, partitionEithers, either)
+use Std.Either.Either.*
+trav : {a b e : Type} -> (f : [] (a -> Result e b)) -> List a -> Result e (List b)
+trav f Nil = Ok Nil
+trav f (x :: xs) = case f x of
+  Err e -> Err e
+  Ok y -> (case trav f xs of { Ok ys -> Ok (y :: ys); Err e -> Err e })
+pos : (n : [] Int) -> Result String Int
+pos n = if n > 0 then Ok (n * 10) else Err "not ${n}"
+(trav pos (1 :: 2 :: Nil), trav pos (1 :: 0 :: 0 - 3 :: Nil), partitionEithers (Left 1 :: Right "a" :: Left 2 :: Nil), either (\(n : Int) -> "${n}") (\(s : String) -> s) (Left 4))
+%%%
+-- 72 tree from std, zipper moves
+data Z a = Z (List a) a (List a)
+use Z.*
+right : {a : Type} -> Z a -> Maybe (Z a)
+right (Z l x Nil) = Nothing
+right (Z l x (y :: r)) = Just (Z (x :: l) y r)
+left : {a : Type} -> Z a -> Maybe (Z a)
+left (Z Nil x r) = Nothing
+left (Z (y :: l) x r) = Just (Z l y (x :: r))
+set : {a : Type} -> a -> Z a -> Z a
+set y (Z l x r) = Z l y r
+(>=>) : {a b c : Type} -> (a -> Maybe b) -> (g : [] (b -> Maybe c)) -> a -> Maybe c
+(>=>) f g x = case f x of { Nothing -> Nothing; Just y -> g y }
+z : Z Int
+z = Z Nil 1 (2 :: 3 :: Nil)
+((right >=> right) z, (right >=> left) z, (right >=> (\q -> Just (set 9 q))) z, left z, (right >=> (right >=> right)) z)
+%%%
+-- 73 simple regex matcher by derivatives
+data Re = Nul | Eps | Ch Char | Alt Re Re | Seq Re Re | Star Re
+use Re.*
+nullable : Re -> Bool
+nullable Nul = False
+nullable Eps = True
+nullable (Ch c) = False
+nullable (Alt a b) = nullable a or nullable b
+nullable (Seq a b) = nullable a and nullable b
+nullable (Star r) = True
+der : (c : [] Char) -> (r : [] Re) -> Re
+der c Nul = Nul
+der c Eps = Nul
+der c (Ch d) = if c == d then Eps else Nul
+der c (Alt a b) = Alt (der c a) (der c b)
+der c (Seq a b) = if nullable a then Alt (Seq (der c a) b) (der c b) else Seq (der c a) b
+der c (Star r) = Seq (der c r) (Star r)
+matches : Re -> List Char -> Bool
+matches r Nil = nullable r
+matches r (c :: cs) = matches (der c r) cs
+m : Re -> String -> Bool
+m r s = matches r (arrayToList (stringToChars s))
+r : Re
+r = Seq (Star (Alt (Ch 'a') (Ch 'b'))) (Ch 'c')
+(m r "ababc", m r "c", m r "abca", m r "")
+%%%
+-- 74 simulated bank with MArray (linear)
+use Std.Collections.MArray as M
+use Std.Collections.MArray (MArray)
+bubble : (xs : [] Array Int) -> Array Int
+bubble xs = M.freeze (outer (arrayLen xs) (M.thaw xs))
+  where
+    outer : (n : [] Int) -> (m : [1] MArray Int) -> MArray Int
+    outer n m = if n <= 1 then m else outer2 n m
+    outer2 : (n : [] Int) -> (m : [1] MArray Int) -> MArray Int
+    outer2 n m = m
+arrayToList (bubble #[3; 1; 2;])
+%%%
+-- 75 laws: proofs of list append, used by a cast of a Vec
+use Std.Eq (Eq, cong, sym)
+use Std.Eq.Eq.*
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+assoc : {a : Type} -> (xs : List a) -> (ys zs : [0] List a) -> Eq (app (app xs ys) zs) (app xs (app ys zs))
+assoc Nil ys zs = Refl
+assoc (x :: xs) ys zs = cong (\r -> x :: r) (assoc xs ys zs)
+data Of : List Int -> Type where
+  Of : {xs : List Int} -> Int -> Of xs
+co : {xs ys : List Int} -> (p : [0] Eq xs ys) -> Of xs -> Of ys
+co Refl o = o
+un : {xs : List Int} -> Of xs -> Int
+un (Of.Of n) = n
+un (co (assoc (1 :: Nil) (2 :: Nil) (3 :: Nil)) (Of.Of 5))

@@ -1,0 +1,21 @@
+diff --git a/compiler/idyllic-typecheck/src/typer.rs b/compiler/idyllic-typecheck/src/typer.rs
+index 8373d43b..bc4c635b 100644
+--- a/compiler/idyllic-typecheck/src/typer.rs
++++ b/compiler/idyllic-typecheck/src/typer.rs
+@@ -213,14 +213,14 @@ impl Found {
+         if self.types.len() >= Found::MOST {
+             self.types.clear();
+         }
+-        self.types.insert((s.id, Rc::as_ptr(c)), (c.clone(), ty.clone()));
++        let _ = (s,c,ty);
+     }
+ 
+     fn keep_row(&mut self, s: &Scope, c: &Rc<Core>, row: &Row) {
+         if self.rows.len() >= Found::MOST {
+             self.rows.clear();
+         }
+-        self.rows.insert((s.id, Rc::as_ptr(c)), (c.clone(), row.clone()));
++        let _ = (s,c,row);
+     }
+ }
+ 

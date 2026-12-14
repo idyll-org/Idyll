@@ -1,0 +1,34 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Fr a = Pure a | Get (Nat -> Fr a)
+fbind : {a b : Type} -> Fr a -> (a -> Fr b) -> Fr b
+fbind (Fr.Pure x) k = k x
+fbind (Fr.Get g) k = Fr.Get (\n -> fbind (g n) k)
+frun : {a : Type} -> Fr a -> Nat -> a
+frun (Fr.Pure x) s = x
+frun (Fr.Get g) s = frun (g s) s
+app1 : {a b : Type} -> (a -> b ! e) -> a -> b ! e
+app1 f x = f x
+record Ob = { run : Nat -> Nat, kid : Nat }
+data P = P Nat Nat
+%%
+-- g1 bad
+f0 : Ob -> Fr Void
+f0 a = case a of { Ob.Ob r x -> fbind (Fr.Get (\n -> Fr.Pure Z)) (\q -> f0 a) }
+%%
+-- g2 bad
+f0 : Ob -> Nat -> Fr Void
+f0 a b = case a of { Ob.Ob r x -> fbind (Fr.Get (\n -> Fr.Pure Z)) (\q -> f0 a b) }
+%%
+-- g3 bad
+f0 : P -> Nat -> Fr Void
+f0 a b = case a of { P.P r x -> fbind (Fr.Get (\n -> Fr.Pure Z)) (\q -> f0 a b) }
+%%
+-- g4 bad
+f0 : P -> Fr Void
+f0 a = case a of { P.P r x -> fbind (app1 (\(y : Nat) -> Fr.Get (\n -> Fr.Pure Z)) x) (\q -> app1 (\(y : Nat) -> f0 a) x) }
+%%
+-- g5 bad
+f0 : Ob -> Fr Void
+f0 a = case a of { Ob.Ob r x -> fbind (app1 (\(y : Nat) -> Fr.Get (\n -> Fr.Pure Z)) x) (\q -> app1 (\(y : Nat) -> f0 a) x) }

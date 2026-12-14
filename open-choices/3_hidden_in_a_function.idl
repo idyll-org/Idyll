@@ -1,0 +1,20 @@
+data Void
+effect Ask (a : Type) where
+  ask : () -> a
+
+-- hidden2
+both : {b : Type} -> (body : (u : ()) -> b ! e) -> (u : ()) -> b ! {Ask (Maybe Int) | e}
+both body u = let x = ask {Maybe Int} () in body ()
+give : {b : Type} -> (body : (u : ()) -> b ! e) -> b ! e
+give body = handle both body () with
+  return v -> v
+  ask u k -> k (Just 3)
+main1 : (u : ()) -> Maybe Void ! Ask (Maybe Void)
+main1 u = give (\(v : ()) -> ask {Maybe Void} ())
+out : Maybe Void
+out = handle main1 () with
+  return v -> v
+  ask u k -> k Nothing
+n : Int
+n = case out of { Just v -> 1; Nothing -> 0 }
+n

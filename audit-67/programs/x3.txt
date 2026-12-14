@@ -1,0 +1,97 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data T = L | U T | B T T
+use T.*
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+%%
+-- e1 bad knot: existential row in State
+effect Sta (s : Type) where
+  gett : () -> s
+data R = MkR (e : Effect) (() -> Nat ! e)
+f : () -> Nat ! Sta R
+f u = case gett () of { R.MkR e g -> Z }
+%%
+-- e2 bad existential row packaged with its handler
+effect Sta (s : Type) where
+  gett : () -> s
+data R = MkR (e : Effect) (() -> Nat ! e) ((() -> Nat ! e) -> Nat)
+f : () -> Nat ! Sta R
+f u = case gett () of { R.MkR e g h -> h g }
+run : R -> (() -> Nat ! Sta R) -> Nat
+run r g = handle g () with
+  return x -> x
+  gett u k -> k r
+%%
+-- e3 bad universe E E
+data E = E (b : Type) (Nat -> b)
+x : E -> E
+x e = E.E E (\n -> e)
+%%
+-- e4 bad index hides negative
+data D = D (a : Type) (Eq a (D -> Void)) a
+%%
+-- e5 bad universe girardish
+data U = U (a : Type) (a -> Type)
+%%
+-- e6 bad St knot with a cell of functions
+use Std.St as St
+use Std.Maybe
+f : Int -> Int
+f n = n
+%%
+-- e7 bad trait self with method div without saying
+trait M (a : Type) where
+  m : a -> a
+instance M Nat where
+  m Z = Z
+  m (S n) = m (S n)
+%%
+-- e8 bad instance through list of itself
+trait M (a : Type) where
+  m : a -> Nat
+instance M a => M (List a) where
+  m Nil = Z
+  m (x :: xs) = add (m x) (m xs)
+data R = R (List R)
+instance M R where
+  m (R.R ks) = m (R.R ks :: Nil)
+%%
+-- e9 bad inner case stuck hides growth
+f : T -> T -> Nat
+f s t = S (case s of { L -> case t of { L -> Z; U x -> f (U s) x; B x y -> f t x }; U a -> f a (U t); B a b -> Z })
+%%
+-- e10 bad moved case with loop in let dropped
+f : T -> Nat
+f t = let u = (case t of { L -> f L; U a -> Z; B a b -> Z }) in Z
+%%
+-- e11 bad mutual through inner cases
+f : T -> Nat
+f t = S (case t of { L -> Z; U a -> g a t; B a b -> f b })
+g : T -> T -> Nat
+g a t = S (case a of { L -> f t; U x -> g x t; B x y -> Z })
+%%
+-- e12 bad copying a smaller through equality transport
+data Bx (a : Type) = Bx a
+cast : {a b : Type} -> Eq a b -> a -> b
+cast Eq.Refl x = x
+f : {a : Type} -> Eq a (Bx a) -> Bx a -> Void
+f e (Bx.Bx x) = f e (cast e x)
+%%
+-- e13 bad postulated equality on branch function
+data Tr (a : Type) = N (Nat -> a)
+f : {a : Type} -> (a -> Tr a) -> Tr a -> Void
+f c (Tr.N g) = f c (c (g Z))
+%%
+-- e14 bad branch function cast
+data Tr (a : Type) = N (Nat -> a)
+cast : {a b : Type} -> Eq a b -> a -> b
+cast Eq.Refl x = x
+f : {a : Type} -> (e : Eq a (Tr a)) -> Tr a -> Void
+f Eq.Refl (Tr.N g) = f Eq.Refl (g Z)

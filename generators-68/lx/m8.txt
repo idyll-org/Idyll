@@ -1,0 +1,27 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+%%%
+-- 1 a catch-all, where no type is named
+use Std.Yield (Yield, yield, collect)
+twice : {a : Type} -> Rep a -> (x : [] a) -> () ! Yield a
+twice RF x = yield x
+twice r x = let _ = yield x in yield x
+(collect (\u -> twice RI 4), collect (\u -> twice RS "a"), collect (\u -> twice RF 2.5))
+%%%
+-- 2
+use Std.Exn (Exn, throw, toResult)
+chk : {a : Type} -> Rep a -> (bad : [] (a -> Bool)) -> (x : [] a) -> a ! Exn a
+chk RF bad x = x
+chk r bad x = if bad x then throw x else x
+(toResult (\u -> chk RI (\n -> n > 3) 4), toResult (\u -> chk RS (\s -> s == "a") "b"), toResult (\u -> chk RS (\s -> s == "b") "b"), toResult (\u -> chk RF (\x -> x > 1.0) 2.5))
+%%%
+-- 3 inside one
+use Std.Yield (Yield, yield, collect)
+ls : {a : Type} -> Rep a -> (x : [] a) -> List a
+ls RI x = collect (\u -> yield (x + 1))
+ls r x = collect (\u -> let _ = yield x in yield x)
+(ls RI 4, ls RS "a", ls RF 2.5)

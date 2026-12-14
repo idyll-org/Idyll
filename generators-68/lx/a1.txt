@@ -1,0 +1,448 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RB : Rep Bool
+  RC : Rep Char
+  RU : Rep ()
+  R8 : Rep Int8
+  RF3 : Rep Float32
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RM : {a : Type} -> Rep a -> Rep (Maybe a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+  RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+%%%
+-- sized numbers and chars
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n + 1}"
+sh RF x = "${x * 2.0}"
+sh RS s = s ++ "!"
+sh RB b = if b then "yes" else "no"
+sh RC c = "${charCode c}"
+sh RU u = "unit"
+sh R8 n = "${n + toInt8 100}"
+sh RF3 x = "${x + x}"
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RM r) Nothing = "N"
+sh (RM r) (Just x) = "J" ++ sh r x
+sh (RP r s) (x, y) = "(" ++ sh r x ++ ";" ++ sh s y ++ ")"
+sh (RA r s) f = "fun"
+(sh R8 (toInt8 50), sh RF3 (toFloat32 1.25), sh RC 'a', sh RU (), sh (RL (RP R8 (RM RF3))) ((toInt8 1, Just (toFloat32 0.5)) :: (toInt8 2, Nothing) :: Nil))
+%%%
+-- literal patterns at the known type
+f : {a : Type} -> Rep a -> a -> Int
+f RI 0 = 100
+f RI 7 = 107
+f RI n = n
+f RS "" = 200
+f RS "ab" = 202
+f RS s = stringByteLength s
+f RB True = 1
+f RB False = 2
+f RF x = 3
+f RC 'x' = 4
+f RC c = charCode c
+f r x = 9
+(f RI 0, f RI 7, f RI 12, f RS "", f RS "ab", f RS "abc", f RB True, f RB False, f RC 'x', f RC 'a', f RF 0.5, f RU ())
+%%%
+-- as-patterns and guards
+f : {a : Type} -> Rep a -> a -> Int
+f RI n | n > 10 = n * 2
+       | n < 0 = 0 - n
+f RS s | stringByteLength s > 2 = 33
+f (RL q) l@(x :: xs) | len xs == 1 = len l
+f (RL q) l@(x :: xs) = len (x :: l)
+f (RP q w) p@(x, y) = hp q w p + f q x * f w y
+f r x = 0
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+hp : {a b : Type} -> Rep a -> Rep b -> (a, b) -> Int
+hp RI RI p@(x, y) = x + (case p of (u, v) -> u * v)
+hp RI RS p = (case p of (u, v) -> u + stringByteLength v)
+hp q RI p@(x, y) = y
+hp q w p = 0
+(f (RP RI RS) (4, "abc"), f RI 11, f RI (0 - 3), f RI 5, f RS "abc", f RS "a", f (RL RI) (3 :: 4 :: Nil), f (RL RI) (4 :: Nil), f (RL RS) ("a" :: Nil), f (RP RI RI) (2, 5))
+%%%
+-- a trait found inside the alternative
+trait Siz (a : Type) where
+  siz : a -> Int
+instance Siz Int where
+  siz n = n
+instance Siz String where
+  siz s = stringByteLength s
+instance Siz a => Siz (List a) where
+  siz Nil = 0
+  siz (x :: xs) = siz x + siz xs
+fl : {a : Type} -> Rep a -> (xs : [] List a) -> (Int, String)
+fl RI xs = (siz xs, debug xs)
+fl RS xs = (siz xs, debug (xs, xs))
+fl o xs = (0, "l")
+f : {a : Type} -> Rep a -> (x : [] a) -> (Int, String)
+f RI n = (siz n, display n)
+f RS s = (siz s, debug s)
+f (RL r) xs = fl r xs
+f RB b = (if b == True then 1 else 0, display b)
+f r x = (0, "?")
+(f RI 4, f RS "abc", f (RL RI) (1 :: 2 :: Nil), f (RL RS) ("a" :: "bb" :: Nil), f RB True, f RF 0.5)
+%%%
+-- a dictionary from a constructor
+data Sh (a : Type) = Sh (Display a) (PartialEq a)
+sh : {a : Type} -> Sh a -> (x : [] a) -> (y : [] a) -> String
+sh (Sh.Sh d1 d2) x y = if (==) @{d2} x y then display @{d1} x else display @{d1} x ++ "/" ++ display @{d1} y
+mk : {a : Type} -> {auto d : Display a} -> {auto e : PartialEq a} -> Maybe (Sh a)
+mk @{d} @{e} = Just (Sh.Sh d e)
+dict : {a : Type} -> Rep a -> Maybe (Sh a)
+dict RI = mk
+dict RS = mk
+dict RF = mk
+dict r = Nothing
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (y : [] a) -> String
+f r x y = case dict r of { Just d -> sh d x y; Nothing -> "none" }
+(f RI 3 4, f RS "a" "a", f RF 0.5 1.5, f RB True True)
+%%%
+-- records with a type and its representation, updated in an alternative
+record Cell (a : Type) = { rep : Rp a, val : a, count : Int }
+data Rp : Type -> Type where
+  PI : Rp Int
+  PS : Rp String
+  PF : Rp Float
+use Rp.*
+bump : {a : Type} -> Cell a -> Cell a
+bump (Cell { rep = PI, val, count }) = Cell { rep = PI, val = val + 1, count = count + 1 }
+bump (Cell { rep = PS, val, count }) = Cell { rep = PS, val = val ++ "!", count = count + 1 }
+bump c = c
+go : {a : Type} -> (c : [] Cell a) -> Cell a
+go c = case c.rep of
+  PI -> { c | count = c.count + 10 }
+  PF -> { c | count = 0 }
+  r -> c
+(case bump (Cell { rep = PI, val = 4, count = 0 }) of Cell r v n -> (v, n), case bump (Cell { rep = PS, val = "a", count = 0 }) of Cell r v n -> (v, n), (go (Cell { rep = PI, val = 4, count = 1 })).count, (go (Cell { rep = PF, val = 4.5, count = 1 })).val)
+%%%
+-- a known type in an effect's parameter
+effect St (s : Type) where
+  gt : () -> s
+  pt : s -> ()
+run : {s a : Type} -> s -> (() -> a ! {St s | e}) -> (a, s) ! e
+run s f = thr f s
+thr : {s a : Type} -> (() -> a ! {St s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \t -> (x, t)
+  gt u k -> \t -> k t t
+  pt n k -> \t -> k () n
+st2 : {a : Type} -> () -> Int ! St (List a)
+st2 u = let _ = pt (dbl (gt ())) in len (gt ())
+step : {a : Type} -> Rep a -> () -> Int ! St a
+step RI u = let _ = pt (gt () + 1) in gt () * 2
+step RS u = let _ = pt (gt () ++ "x") in stringByteLength (gt ())
+step RF u = let _ = pt (gt () * 2.0) in if gt () > 3.0 then 1 else 0
+step (RL {a} q) u = st2 {a} ()
+step r u = 0
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+dbl : {a : Type} -> List a -> List a
+dbl Nil = Nil
+dbl (x :: xs) = x :: x :: dbl xs
+twice : {a : Type} -> (r : [] Rep a) -> a -> (Int, a)
+twice r x = run x (\u -> step r () + step r ())
+(twice RI 3, twice RS "ab", twice RF 1.5, twice (RL RI) (1 :: Nil), twice RB True)
+%%%
+-- handler inside the alternative, with the init of the type a
+effect St (s : Type) where
+  gt : () -> s
+  pt : s -> ()
+run : {s a : Type} -> s -> (() -> a ! {St s | e}) -> (a, s) ! e
+run s f = thr f s
+thr : {s a : Type} -> (() -> a ! {St s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \t -> (x, t)
+  gt u k -> \t -> k t t
+  pt n k -> \t -> k () n
+f : {a : Type} -> Rep a -> a -> (a, a)
+f RI n = run n (\u -> let _ = pt (gt () + n) in gt ())
+f RS s = run s (\u -> let _ = pt (gt () ++ s) in gt ())
+f RF x = run x (\u -> let _ = pt (gt () + x) in x)
+f (RP RI q) p = run p (\u -> let w = gt () in let _ = pt p in w)
+f r x = run x (\u -> gt ())
+(f RI 3, f RS "a", f RF 1.5, f (RP RI RF) (1, 0.5), f RB True)
+%%%
+-- resumption escapes the alternative
+effect Ask where
+  ask : {a : Type} -> Rep a -> a
+data Later : Type 1 where
+  Done : Int -> Later
+  Wait : {a : Type} -> Rep a -> (a -> Later) -> Later
+prog : () -> Int ! Ask
+prog u = ask RI + stringByteLength (ask RS) + (if ask RF > 1.0 then 10 else 20)
+start : () -> Later
+start u = handle prog () with
+  return n -> Later.Done n
+  ask r k -> Later.Wait r k
+feed : Later -> Int -> Int
+feed (Later.Done n) fuel = n
+feed (Later.Wait RI k) f = go (k 100) (f + 1)
+  where go : Later -> Int -> Int
+        go l f = feed2 l
+feed (Later.Wait r k) f = 0 - 1
+feed2 : Later -> Int
+feed2 (Later.Done n) = n
+feed2 (Later.Wait RI k) = feed3 (k 7)
+feed2 (Later.Wait RS k) = feed3 (k "abcde")
+feed2 (Later.Wait RF k) = feed3 (k 2.5)
+feed2 (Later.Wait r k) = 0 - 2
+feed3 : Later -> Int
+feed3 (Later.Done n) = n
+feed3 (Later.Wait RF k) = (case k 0.5 of { Later.Done n -> n; l -> 0 - 4 })
+feed3 l = 0 - 3
+feed (start ()) 0
+%%%
+-- mutable arrays and lists of the known type
+f : {a : Type} -> Rep a -> Array a -> Int
+f RI xs = arrayGetOr 0 xs 1 + arrayLen (arrayPush xs 3)
+f RF xs = if arrayGetOr 0.0 xs 0 > 1.0 then 1 else 0
+f RS xs = stringByteLength (arrayGetOr "" xs 0 ++ arrayGetOr "zz" xs 9)
+f RB xs = if arrayGetOr False xs 0 then 5 else 6
+f (RP q w) xs = case arrayAt' xs of { Just (n, x) -> fi q n; Nothing -> 7 }
+f r xs = arrayLen xs
+fi : {a : Type} -> Rep a -> a -> Int
+fi RI n = n
+fi RS s = 10 + stringByteLength s
+fi r x = 8
+arrayAt' : {a : Type} -> Array a -> Maybe a
+arrayAt' xs = case arrayToList xs of { Nil -> Nothing; x :: r -> Just x }
+g : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int
+g r x = f r #[x; x;]
+(g RI 4, g RF 2.5, g RS "ab", g RB True, g (RP RI RF) (3, 0.5), g (RL RI) Nil)
+%%%
+-- array elements pushed with the known type and read outside
+f : {a : Type} -> Rep a -> (x : [] a) -> Array a
+f RI n = #[n; n + 1; 5;]
+f RF x = arrayPush #[x;] 1.5
+f RS s = arraySet #[s; s;] 1 "q"
+f RB b = #[b; False;]
+f r x = #[x;]
+g : {a : Type} -> Rep a -> (d : [] a) -> (Int, a)
+g r d = let [xs] = [f r d] in (arrayLen xs, arrayGetOr d xs 1)
+(g RI 4, g RF 0.5, g RS "x", g RB True, g RC 'c')
+%%%
+-- eq of representations, cast under constructors
+eqr : {a b : Type} -> Rep a -> Rep b -> Maybe (Eq a b)
+eqr RI RI = Just Refl
+eqr RS RS = Just Refl
+eqr RF RF = Just Refl
+eqr RB RB = Just Refl
+eqr (RL r) (RL s) = case eqr r s of { Just Refl -> Just Refl; Nothing -> Nothing }
+eqr (RP r s) (RP t u) = case eqr r t of { Nothing -> Nothing; Just Refl -> case eqr s u of { Just Refl -> Just Refl; Nothing -> Nothing } }
+eqr r s = Nothing
+castTo : {a b : Type} -> Rep a -> (r : [] Rep b) -> a -> b -> b
+castTo r s x d = case eqr r s of { Just Refl -> x; Nothing -> d }
+same : {a b : Type} -> (r : [] Rep a) -> (s : [] Rep b) -> (a -> a -> Int) -> (x : [] a) -> (y : [] b) -> Int
+same r s f x y = case eqr r s of
+  Just Refl -> f x y + f y x
+  Nothing -> f x x
+(castTo RI RI 3 4, castTo RI RS 3 "d", castTo (RP RI (RL RS)) (RP RI (RL RS)) (1, "a" :: Nil) (2, Nil), same RI RI (\a b -> a - 2 * b) 5 7, same RF RF (\a b -> if a < b then 1 else 10) 0.5 1.5, same RS RB (\a b -> stringByteLength (a ++ b)) "abc" True)
+%%%
+-- chained equalities, variables equal to each other both ways
+tr : {a b c : Type} -> Eq a b -> Eq b c -> a -> (c -> Int) -> Int
+tr Refl Refl x f = f x
+sy : {a b : Type} -> Eq a b -> b -> (a -> a) -> b
+sy Refl y f = f y
+both : {a b c : Type} -> Eq a b -> Rep c -> Eq c b -> (x : [] a) -> (y : [] c) -> (z : [] b) -> Int
+both Refl RI Refl x y z = x + y * 10 + z * 100
+both Refl RS Refl x y z = stringByteLength (x ++ y ++ z)
+both Refl RF Refl x y z = if x + y + z > 3.0 then 1 else 0
+both Refl r Refl x y z = 0
+(tr Refl Refl 4 (\n -> n + 1), sy Refl 2.5 (\x -> x + 1.0), both Refl RI Refl 1 2 3, both Refl RS Refl "a" "bb" "c", both Refl RF Refl 1.0 1.5 1.0, both Refl RB Refl True True True)
+%%%
+-- continuation passing with two unknown types
+f : {a r : Type} -> Rep a -> Rep r -> a -> (a -> r) -> r
+f RI RI x k = k (x + 1) + 1
+f RI RS x k = k x ++ k 9
+f RS RI x k = k (x ++ "y") * 2
+f RF RF x k = k (x + 0.5) * 2.0
+f RI s x k = k x
+f r RF x k = k x + 100.0
+f r s x k = k x
+(f RI RI 3 (\n -> n * 2), f RI RS 3 (\n -> "${n}"), f RS RI "ab" stringByteLength, f RF RF 1.0 (\x -> x * 3.0), f RI RB 3 (\n -> n == 3), f RB RF True (\b -> if b then 1.0 else 2.0), f RB RB True (\b -> b))
+%%%
+-- bound outside, used inside under lets, lambdas and pairs
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Int, a)
+f r x =
+  let y = x
+      p = (x, 3)
+      h = \(z : a) -> (z, y)
+      l = x :: y :: Nil
+  in case r of
+    RI -> (case h y of (u, v) -> u + v + (case p of (m, n) -> m * n) + sum l, y + 1)
+    RS -> (stringByteLength (case h y of (u, v) -> u ++ v), case p of (m, n) -> m ++ y)
+    RF -> (if y > 1.0 then 1 else 0, case h x of (u, v) -> u + v)
+    o -> (0, case h x of (u, v) -> v)
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+(f RI 3, f RS "ab", f RF 1.5, f RB True)
+%%%
+-- local recursion on the known value, and one generic called at it
+@terminating
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+f RI n = go 3 n
+  where
+    go : Int -> Int -> Int
+    go k acc = if k <= 0 then acc + n else go (k - 1) (acc * 2)
+f RS s = go 2
+  where
+    go : Int -> String
+    go k = if k <= 0 then s else go (k - 1) ++ s
+f r x = go 2 x
+  where
+    go : Int -> a -> a
+    go k y = if k <= 0 then y else go (k - 1) x
+(f RI 5, f RS "ab", f RF 1.5, f (RL RI) (1 :: Nil))
+%%%
+-- local function outside with a match inside on a later representation
+f : {a : Type} -> (r : [] Rep a) -> (xs : List a) -> a -> a
+f r xs d = go xs d
+  where
+    add : a -> a -> a
+    add x y = case r of
+      RI -> x + y
+      RS -> x ++ y
+      RF -> x * y
+      RB -> if x then y else False
+      o -> y
+    go : List a -> a -> a
+    go Nil acc = acc
+    go (x :: xs) acc = go xs (add acc x)
+(f RI (1 :: 2 :: 3 :: Nil) 10, f RS ("a" :: "b" :: Nil) "z", f RF (2.0 :: 1.5 :: Nil) 1.0, f RB (True :: Nil) True, f RC ('a' :: 'b' :: Nil) 'c')
+%%%
+-- data that holds a -> a
+data Ed a = Ed (a -> a) | Two (Ed a) (Ed a) | K a
+use Ed.*
+ap : {a : Type} -> Ed a -> a -> a
+ap (Ed f) x = f x
+ap (Two f g) x = ap g (ap f x)
+ap (K y) x = y
+ed : {a : Type} -> Rep a -> (x : [] a) -> Ed a
+ed RI n = Two (Ed (\m -> m + n)) (Ed (\m -> m * 2))
+ed RS s = Two (Ed (\t -> t ++ s)) (Two (Ed (\t -> "<" ++ t)) (Ed (\t -> t ++ ">")))
+ed RF x = K (x + 1.0)
+ed (RP r s) (x, y) = Ed (bth (ap (ed r x)) (ap (ed s y)))
+ed r x = K x
+bth : {a b : Type} -> (a -> a) -> (b -> b) -> (a, b) -> (a, b)
+bth f g (x, y) = (f x, g y)
+inspect : {a : Type} -> Rep a -> Ed a -> a -> Int
+inspect RI (Ed f) n = f (n + 1) - f n
+inspect RI (K m) n = m + n
+inspect RI (Two f g) n = inspect RI f n + inspect RI g n
+inspect r e x = 0 - 1
+(ap (ed RI 3) 4, ap (ed RS "s") "t", ap (ed RF 2.0) 1.0, ap (ed (RP RI (RP RS RF)) (3, "s", 2.0)) (4, "t", 1.0), inspect RI (ed RI 3) 10, inspect RS (ed RS "a") "b")
+%%%
+-- catch-all equations whose variable is found out in the body
+f : {a b : Type} -> (r : [] Rep a) -> (s : [] Rep b) -> (x : [] a) -> (y : [] b) -> Int
+f RI RI x y = x * y
+f r RS x y = stringByteLength y + two r x
+f RS s x y = stringByteLength x + (case s of { RI -> y; RF -> if y > 0.5 then 1000 else 2000; o -> 0 })
+f r s x y = tw3 r s x y
+tw3 : {a b : Type} -> (r : [] Rep a) -> (s : [] Rep b) -> (x : [] a) -> (y : [] b) -> Int
+tw3 r s x y = case r of
+  RF -> tw2 s x y
+  u -> 77
+tw2 : {a : Type} -> Rep a -> Float -> a -> Int
+tw2 RI x y = if x > 1.0 then y else 0 - y
+tw2 RF x y = if x > y then 1 else 2
+tw2 o x y = 66
+two : {a : Type} -> Rep a -> a -> Int
+two q x = case q of { RI -> x; RS -> stringByteLength (x ++ x); o -> 0 }
+(f RI RI 3 4, f RI RS 3 "ab", f RS RS "a" "b", f RF RS 0.5 "abc", f RS RI "ab" 5, f RS RF "ab" 0.7, f RF RI 2.0 5, f RF RF 0.1 0.2, f RB RB True True)
+%%%
+-- shadowing: the same names bound again with other types
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> String
+f RI x = (\x -> x ++ "s") "${x}"
+f RS x = (\x -> "${x * 2}") (stringByteLength x)
+f (RP r s) (x, y0) = let { y = y0; z = y0 }
+  in case r of
+  RI -> let y = x + 1 in "${y}" ++ f s (case s of { RI -> 5; RS -> "in"; RF -> 0.5; o -> y0 })
+  o -> f s z ++ (let z = 4 in "${z}")
+f RF x = (\x -> "${x + 1}") 3
+f r x = "o"
+(f RI 3, f RS "abc", f (RP RI RS) (4, "o"), f (RP RI RI) (4, 6), f (RP RS RI) ("a", 8), f (RP RI RB) (4, True), f RF 2.0)
+%%%
+-- what an inner match gives back goes on outside
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (a -> String) -> String
+f r x k = k (case r of { RI -> x + 1; RS -> x ++ "?"; RF -> x * 2.0; RB -> if x then False else True; o -> x }) ++ (if (case r of { RI -> x == 3; RS -> x == "a"; o -> False }) then "T" else "F")
+(f RI 3 (\n -> "${n}"), f RS "a" (\s -> s), f RF 1.5 (\x -> "${x}"), f RB True (\b -> "${b}"), f RC 'a' (\c -> "${c}"))
+%%%
+-- functions of the known type applied, composed and stored
+f : {a b : Type} -> Rep a -> Rep b -> (g : [] (a -> b)) -> (x : [] a) -> String
+f RI RI g x = "${g (g x) + (\h -> h (x + 1)) g}"
+f RI RS g x = g x ++ g 0
+f RS RI g x = "${g (x ++ x)}"
+f RI (RA q w) g x = f1 q w g x
+f (RA q w) RI g h = f2 q w g h
+f (RA q w) RS g h = f3 q w g h
+f r s g x = "-"
+f1 : {a b : Type} -> Rep a -> Rep b -> (g : [] (Int -> a -> b)) -> (x : [] Int) -> String
+f1 RI RI g x = "${g x 1 + (g 2) x}"
+f1 RS w g x = case w of { RI -> "${g x "a"}"; RS -> g 1 "b" ++ (\h -> h "c") (g x); o -> "?" }
+f1 q w g x = "."
+f2 : {a b : Type} -> Rep a -> Rep b -> (g : [] ((a -> b) -> Int)) -> (h : [] (a -> b)) -> String
+f2 q RI g h = "${g (\n -> h n + 1) + g h}"
+f2 RS RS g h = h "x" ++ "${g (\s -> s ++ h s)}"
+f2 q w g h = "${g h}"
+f3 : {a b : Type} -> Rep a -> Rep b -> (g : [] ((a -> b) -> String)) -> (h : [] (a -> b)) -> String
+f3 RI RS g h = g (\n -> h n ++ ".") ++ h 3
+f3 q w g h = g h
+(f RI (RA RS RS) (\a b -> b ++ "${a}") 4, f (RA RS RS) RI (\h -> stringByteLength (h "ab")) (\s -> s ++ "!"), f RI RI (\n -> n + 2) 5, f RI RS (\n -> "${n}") 5, f RS RI stringByteLength "abc", f RI (RA RI RI) (\a b -> a * 10 + b) 4, f (RA RI RI) RI (\h -> h 10) (\n -> n * n), f (RA RI RS) RS (\h -> h 1 ++ h 2) (\n -> "${n}"), f RB RB (\b -> b) True)
+%%%
+-- vectors of a known type
+data Nat = Z | S Nat
+use Nat.*
+data Vec : Nat -> Type -> Type where
+  Nl : {a : Type} -> Vec Z a
+  Cn : {n : Nat} -> {a : Type} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+tot : {n : Nat} -> {a : Type} -> Rep a -> Vec n a -> a -> a
+tot r Nl d = d
+tot RI (Cn x xs) d = x + tot RI xs d
+tot RS (Cn x xs) d = x ++ tot RS xs d
+tot (RP q w) (Cn x xs) d = addp q w x (tot (RP q w) xs d)
+tot r (Cn x xs) d = x
+addp : {a b : Type} -> Rep a -> Rep b -> (a, b) -> (a, b) -> (a, b)
+addp RI RS (x, s) (y, t) = (x + y, s ++ t)
+addp RI w (x, s) (y, t) = (x * y, t)
+addp q w p (y, t) = p
+hd : {n : Nat} -> {a : Type} -> Rep a -> Vec (S n) a -> Int
+hd RI (Cn x xs) = x
+hd RS (Cn x xs) = stringByteLength x
+hd RF (Cn x xs) = if x > 1.0 then 1 else 0
+hd r (Cn x xs) = 0 - 1
+(tot RI (Cn 1 (Cn 2 Nl)) 10, tot RS (Cn "a" (Cn "b" Nl)) "z", tot (RP RI RS) (Cn (1, "x") (Cn (2, "y") Nl)) (3, "z"), tot RF (Cn 2.5 Nl) 0.5, hd RI (Cn 4 Nl), hd RS (Cn "abc" Nl), hd RF (Cn 2.5 Nl), hd RB (Cn True Nl))
+%%%
+-- void elimination and abort beside a known value
+data Void
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Tag : Type -> Type 1 where
+  TI : Tag Int
+  TV : Tag Void
+  TS : Tag String
+f : {a : Type} -> Tag a -> a -> Int
+f Tag.TI n = n
+f Tag.TV v = absurd v
+f Tag.TS s = stringByteLength s
+g : {a : Type} -> Tag a -> a ! Abort
+g Tag.TI = 4
+g Tag.TV = abort "void"
+g Tag.TS = "four"
+h : {a : Type} -> Tag a -> Int -> a ! Abort
+h Tag.TI n = if n > 3 then abort "big" else n
+h Tag.TS n = if n > 3 then abort "big" else "${n}"
+h t n = abort "no"
+(f Tag.TI 4, f Tag.TS "abc", handle g Tag.TI with { return x -> x; abort (w : [] String) k -> stringByteLength w }, handle g Tag.TS with { return x -> x; abort (w : [] String) k -> w }, handle (case g Tag.TV of v -> "got") with { return x -> x; abort (w : [] String) k -> w }, handle h Tag.TI 9 with { return x -> x; abort (w : [] String) k -> stringByteLength w }, handle h Tag.TS 2 with { return x -> x; abort (w : [] String) k -> w })

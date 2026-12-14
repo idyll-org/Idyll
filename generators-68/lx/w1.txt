@@ -1,0 +1,73 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+data Dyn : Type 1 where
+  Dyn : {a : Type} -> Rep a -> a -> Dyn
+%%%
+-- 1 an erased equality, the type hidden
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> Int
+f Refl RI x y = x + y
+f Refl RS x y = stringByteLength (x ++ y)
+f Refl RF x y = if x + y > 2.0 then 1 else 0
+g : (d : [] Dyn) -> Int
+g (Dyn.Dyn r x) = f Refl r x x
+(g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))
+%%%
+-- 2 recursive, so that it is not inlined
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (n : [] Int) -> (x : [] a) -> (y : [] b) -> Float ! Div
+f Refl RI n x y = if n > 0 then f Refl RI (n - 1) x (x + y) else toFloat (x + y)
+f Refl RS n x y = if n > 0 then f Refl RS (n - 1) (x ++ y) y else toFloat (stringByteLength (x ++ y))
+f Refl RF n x y = if n > 0 then f Refl RF (n - 1) y (x + y) else x * y
+g : (d : [] Dyn) -> Float ! Div
+g (Dyn.Dyn r x) = f Refl r 2 x x
+(g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))
+%%%
+-- 3 giving back at the other
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> (b, List a, Int -> b)
+f Refl RI x y = (x + y, y :: Nil, \n -> x + n)
+f Refl RS x y = (x ++ y, y :: Nil, \n -> x)
+f Refl RF x y = (x + y, y :: Nil, \n -> y * 2.0)
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n}"
+sh RS s = s
+sh RF x = "${x}"
+g : (d : [] Dyn) -> String
+g (Dyn.Dyn r x) = case f Refl r x x of
+  (y, (l, h)) -> sh r y ++ " " ++ sh r (h 3) ++ " " ++ (case l of { z :: q -> sh r z; Nil -> "-" })
+(g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))
+%%%
+-- 4 the same with the proof kept
+f : {a b : Type} -> Eq a b -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> (b, List a, Int -> b)
+f Refl RI x y = (x + y, y :: Nil, \n -> x + n)
+f Refl RS x y = (x ++ y, y :: Nil, \n -> x)
+f Refl RF x y = (x + y, y :: Nil, \n -> y * 2.0)
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n}"
+sh RS s = s
+sh RF x = "${x}"
+g : (d : [] Dyn) -> String
+g (Dyn.Dyn r x) = case f Refl r x x of
+  (y, (l, h)) -> sh r y ++ " " ++ sh r (h 3) ++ " " ++ (case l of { z :: q -> sh r z; Nil -> "-" })
+(g (Dyn.Dyn RI 4), g (Dyn.Dyn RS "ab"), g (Dyn.Dyn RF 1.5))
+%%%
+-- 5 an array and a number of 8 bits beside an erased proof
+data R2 : Type -> Type 1 where
+  A8 : R2 Int8
+  AF : R2 Float32
+  AI : R2 Int
+use R2.*
+data D2 : Type 1 where
+  D2 : {a : Type} -> R2 a -> a -> D2
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] R2 a) -> (x : [] a) -> (y : [] b) -> (a, String)
+f Refl A8 x y = (y + x, "${x + y}")
+f Refl AF x y = (y + x, "${x * y}")
+f Refl AI x y = (y + x, "${arrayGetOr 0 #[x; y;] 1}")
+g : (d : [] D2) -> String
+g (D2.D2 r x) = case f Refl r x x of (y, s) -> s ++ (case f Refl r y x of (z, t) -> t)
+(g (D2.D2 A8 (toInt8 100)), g (D2.D2 AF (toFloat32 1.5)), g (D2.D2 AI 7))

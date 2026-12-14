@@ -1,0 +1,39 @@
+chk : Int -> Int -> (Int -> Int) -> Int
+chk i n k = if i < n then k i else 0
+ap : (Int -> Int) -> Int -> Int
+ap k i = k i
+data Nat2 = Z | S Nat2
+iter : Nat2 -> (Int -> Int) -> Int -> Int
+iter Nat2.Z k i = i
+iter (Nat2.S m) k i = let u = k i in iter m k i
+f1 : Int -> Int -> Int
+f1 i0 i1 = ap (\j6 -> chk (i1 + 2) i1 (\j7 -> f1 j7 (i1 - 1))) (i1 + 2)
+%%
+-- z1
+f0 : Int -> Int
+f0 i0 = (if (i0 < i0) then (let g2 : Int -> Int = \j1 -> (if (j1 < j1) then (f0 (i0 + 1)) else (f1 (j1 - 2) j1)) in g2 i0) else (iter (Nat2.S Nat2.Z) (\j3 -> (let g5 : Int -> Int = \j4 -> (f0 4) in g5 j3)) 4))
+%%
+-- z2
+f0 : Int -> Int
+f0 i0 = iter (Nat2.S Nat2.Z) (\j3 -> f0 4) 4
+%%
+-- z3
+f0 : Int -> Int
+f0 i0 = if i0 < i0 then f1 (i0 - 2) i0 else f0 4
+%%
+-- z4
+f0 : Int -> Int
+f0 i0 = let g2 : Int -> Int = \j1 -> (if (j1 < j1) then f0 (i0 + 1) else f1 (j1 - 2) j1) in g2 i0
+%%
+-- z5
+f0 : Int -> Int
+f0 i0 = f1 4 i0
+%%
+-- z6
+p222 : Int -> Int
+p222 i = f1 2 4
+%%
+-- z7
+h : Int -> Int
+h 0 = 0
+h i = if i < 0 then 0 else (let u = f1 2 4 in h (i - 1))

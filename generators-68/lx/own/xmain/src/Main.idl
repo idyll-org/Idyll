@@ -1,0 +1,17 @@
+use Reps (Rep, thrown, pushed)
+use LeftA (left, kept)
+use RightB (right, strs)
+use Std.State (runState)
+use Std.Exn (Exn, throw, toResult)
+
+again : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+again Rep.RS x u = throw x
+again r x u = 1
+
+main : () -> () ! Eff
+main () =
+  let _ = putStrLn "${(left Rep.RI 4, left Rep.RS "a", left Rep.RF 1.5)}"
+  let _ = putStrLn "${(right Rep.RI 4, right Rep.RS "a", right Rep.RF 1.5)}"
+  let _ = putStrLn "${(runState "q" (kept Rep.RS "abc"), runState "q" (kept Rep.RI 3))}"
+  let _ = putStrLn "${(strs "z", pushed #[1;] 2, pushed #[1.5;] 2.5)}"
+  putStrLn "${(toResult (again Rep.RS "b"), toResult (again Rep.RI 1), toResult (thrown Rep.RF 1.5))}"

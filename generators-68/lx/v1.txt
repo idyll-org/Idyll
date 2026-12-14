@@ -1,0 +1,77 @@
+data Void
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Tag : Type -> Type 1 where
+  TI : Tag Int
+  TV : Tag Void
+  TS : Tag String
+  TU : Tag ()
+use Tag.*
+f : {a : Type} -> Tag a -> a -> Int
+f TI n = n
+f TV v = absurd v
+f TS s = stringByteLength s
+f TU u = 0
+g : {a : Type} -> Tag a -> Maybe a
+g TI = Just 4
+g TV = Nothing
+g TS = Just "four"
+g TU = Just ()
+h : {a : Type} -> (t : [] Tag a) -> (x : [] a) -> (a, Int)
+h TV v = absurd v
+h TU u = ((), 1)
+h t x = (x, f t x)
+(f TI 4, f TS "abc", f TU (), g TI, g TS, g TU, case g TV of { Nothing -> "none"; Just v -> absurd v }, h TI 3, h TU ())
+%%%
+data Void
+data Or a b = L a | R b
+use Or.*
+left : {a b : Type} -> (b -> Void) -> Or a b -> a
+left k (L x) = x
+left k (R y) = no (k y)
+no : {a : Type} -> Void -> a
+no v impossible
+(left (\v -> v) (L 3 : Or Int Void), left (\v -> v) (L "a" : Or String Void), left (\v -> v) (L 2.5 : Or Float Void))
+%%%
+-- abort at types held differently, in alternatives not all reached
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+pick : {a : Type} -> Rep a -> (n : [] Int) -> (x : [] a) -> a ! Abort
+pick RI n x = if n > 2 then abort "i" else x + n
+pick RS n x = if n > 2 then abort x else if n > 1 then x else abort (x ++ "!")
+pick r n x = abort "r"
+say : (() -> String ! Abort) -> String
+say f = handle f () with
+  return x -> x
+  abort w k -> "!" ++ w
+(say (\u -> "${pick RI 1 2}"), say (\u -> "${pick RI 3 2}"), say (\u -> pick RS 2 "s"), say (\u -> pick RS 3 "s"), say (\u -> pick RS 0 "s"), say (\u -> "${pick RF 0 2.5}"))
+%%%
+-- () and erased things beside known ones
+data Rep : Type -> Type 1 where
+  RU : Rep ()
+  RI : Rep Int
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+use Rep.*
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (g : [] (a -> a)) -> (a, Int)
+f RU x g = (g x, 1)
+f RI x g = (g (g x), x)
+f (RP r s) (x, y) g = case g (x, y) of (u, v) -> case f r u (\z -> z) of (w, n) -> case f s v (\z -> z) of (q, m) -> ((w, q), n + m)
+(f RU () (\u -> u), f RI 4 (\n -> n + 1), f (RP RU (RP RI RU)) ((), (5, ())) (\p -> p))
+%%%
+-- proofs kept and dropped beside a known type
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+f : {a b : Type} -> (p : [0] Eq a b) -> (r : [] Rep a) -> (x : [] a) -> (y : [] b) -> Int
+f Refl RI x y = x + y
+f Refl RS x y = stringByteLength (x ++ y)
+g : {a b : Type} -> (p : [0] Eq a b) -> a -> b
+g Refl x = x
+(f Refl RI 1 2, f Refl RS "a" "b", g Refl 2.5, g Refl "s", g Refl 4)

@@ -1,0 +1,52 @@
+data T = L | M (List T) | U T
+use T.*
+trait Sz (a : Type) where
+  siz : a -> Int
+  two : a -> Int -> Int
+  two x n = siz x + n
+%%
+-- s1 good auto, list instance with an inner case
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> two x (siz r) })
+instance Sz T where
+  siz x = case x of { L -> 1; U a -> siz a; M v1 -> siz v1 }
+%%
+-- s2 good alias
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> two x (siz r) })
+dic : {a : Type} -> {auto x : a} -> a
+dic @{x} = x
+li : {a : Type} -> {auto x : Sz a} -> Sz (List a)
+li @{x} = dic
+instance it : Sz T where
+  siz x = case x of { L -> 1; U a -> siz @{it} a; M v1 -> siz @{li @{it}} v1 }
+%%
+-- s3 good alias, head case
+instance Sz a => Sz (List a) where
+  siz Nil = 0
+  siz (x :: r) = two x (siz r)
+dic : {a : Type} -> {auto x : a} -> a
+dic @{x} = x
+li : {a : Type} -> {auto x : Sz a} -> Sz (List a)
+li @{x} = dic
+instance it : Sz T where
+  siz x = case x of { L -> 1; U a -> siz @{it} a; M v1 -> siz @{li @{it}} v1 }
+%%
+-- s4 good head case, auto
+instance Sz a => Sz (List a) where
+  siz Nil = 0
+  siz (x :: r) = two x (siz r)
+instance Sz T where
+  siz x = case x of { L -> 1; U a -> siz a; M v1 -> siz v1 }
+%%
+-- s5 good auto, siz not two
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> siz x + siz r })
+instance Sz T where
+  siz x = case x of { L -> 1; U a -> siz a; M v1 -> siz v1 }
+%%
+-- s6 good inner case in T
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> siz x + siz r })
+instance Sz T where
+  siz x = 1 + (case x of { L -> 1; U a -> siz a; M v1 -> siz v1 })

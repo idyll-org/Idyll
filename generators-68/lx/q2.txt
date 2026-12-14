@@ -1,0 +1,214 @@
+--PRE
+use Std.Collections.MArray as MA
+use Std.St as St
+use Std.Exn (Exn, throw, toResult)
+use Std.State (State, get, put, runState)
+use Std.Yield (Yield, yield, collect)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RB : Rep Bool
+  RC : Rep Char
+use Rep.*
+ap : {a b : Type} -> (a -> b) -> a -> b
+ap f x = f x
+fs : {a b : Type} -> (a, b) -> a
+fs (x, y) = x
+record P = { p : Int, q : String }
+%%
+-- every array native, generic
+all : {a : Type} -> (x : [] a) -> (y : [] a) -> (List a, List a, List a, List a, List a, List a, List a, a, a, Int)
+all x y = (arrayToList #[x; y], arrayToList (arraySet #[x; y] 0 y), arrayToList (arrayPush #[x;] y), arrayToList (arrayPop #[x; y]), arrayToList (arraySlice #[x; y; x] 1 3), arrayToList (arrayConcat #[x;] #[y;]), arrayToList (arrayFromList (y :: x :: Nil)), arrayGetOr x #[y;] 0, arrayGetOr x #[y;] 5, arrayLen #[x; y; x])
+(all 1 2, all 1.5 2.5, all True False, all 'a' 'b', all "a" "b", all (1 :: Nil) Nil, all (1, "a") (2, "b"), all (Just 1) Nothing, all () (), all #[1;] #[2; 3])
+%%
+-- the same, each given part of its arguments
+g : {a : Type} -> (x : [] a) -> (y : [] a) -> (List a, List a, List a, List a, List a, List a, a)
+g x y = (arrayToList (ap (arrayPush #[x;]) y), arrayToList (ap (arraySet #[x; y] 1) x), arrayToList (ap (arrayConcat #[x;]) #[y;]), arrayToList (ap arrayPop #[x; y]), arrayToList (ap (arraySlice #[x; y] 0) 1), ap arrayToList (ap arrayFromList (x :: Nil)), ap (arrayGetOr x #[y;]) 0)
+(g 1 2, g 1.5 2.5, g True False, g 'a' 'b', g "a" "b", g (1 :: Nil) Nil, g (1, "a") (2, "b"), g () ())
+%%
+-- natives as values, held in data
+record Ops (a : Type) = { push : [] (Array a -> a -> Array a), set : [] (Array a -> Int -> a -> Array a), get : [] (a -> Array a -> Int -> a) }
+ops : {a : Type} -> Ops a
+ops = Ops { push = arrayPush, set = arraySet, get = arrayGetOr }
+h : {a : Type} -> (o : [] Ops a) -> (x : [] a) -> (y : [] a) -> (a, a)
+h o x y = (o.get x (o.push #[x;] y) 1, o.get x (o.set #[x; x] 1 y) 1)
+(h ops 1 2, h ops "a" "b", h ops 1.5 2.5, h ops True False, h ops 'a' 'b', h ops (1 :: Nil) Nil)
+%%
+-- functions and records as elements
+f : Array (Int -> Int) -> Int
+f xs = (arrayGetOr (\n -> n) xs 1) 5
+g : Array P -> String
+g xs = (arrayGetOr (P { p = 0, q = "z" }) xs 0).q
+(f #[\n -> n + 1; \n -> n * 2], f (arrayPush #[\n -> n + 1;] (\n -> n * 3)), f (arraySet #[\n -> n; \n -> n] 1 (\n -> n - 1)), g #[P { p = 1, q = "a" };], g (arraySet #[P { p = 1, q = "a" };] 0 (P { p = 2, q = "b" })), g #[;])
+%%
+-- matched by a rep: elements written and read
+f : {a : Type} -> Rep a -> (x : [] a) -> (xs : [] Array a) -> (a, Int)
+f RI x xs = (arrayGetOr 0 (arrayPush xs (x + 1)) (arrayLen xs), arrayLen xs)
+f RS x xs = (arrayGetOr "" (arrayPush xs (x ++ "!")) (arrayLen xs), stringByteLength (arrayGetOr x xs 0))
+f RF x xs = (arrayGetOr 0.5 (arraySet xs 0 (x + x)) 0, 2)
+f r x xs = (arrayGetOr x xs 0, 3)
+(f RI 4 #[1; 2], f RS "a" #["bcd";], f RF 1.5 #[2.5;], f RB True #[False;], f RC 'a' #['b';])
+%%
+-- marrays at every kind, in a generic function
+m : {a : Type} -> (x : [] a) -> (y : [] a) -> (Array a, Array a, Array a, (Maybe (a []), Int))
+m x y = (MA.freeze (MA.write (MA.new 3 x) 1 y), MA.freeze (MA.swap (MA.thaw #[x; y]) 0 1), MA.freeze (MA.modify (MA.thaw #[x; y]) 0 (\z -> y)), (case MA.tryRead (MA.thaw #[x; y]) 1 of (v, r) -> (v, arrayLen (MA.freeze r))))
+(m 1 2, m 1.5 2.5, m True False, m 'a' 'b', m "a" "b", m (1 :: Nil) Nil, m (1, "a") (2, "b"))
+%%
+-- generate, and readOr
+gn : {a : Type} -> (n : [] Int) -> (x : [] a) -> (f : [] ((i : [] Int) -> a)) -> Array a
+gn n x f = MA.generate n x f
+ro : {a : Type} -> (x : [] a) -> (xs : [] Array a) -> a
+ro x xs = let (b, r) = MA.readOr x (MA.thaw xs) 0 in let [v] = b in let n = arrayLen (MA.freeze r) in v
+(gn 3 0 (\i -> i * i), gn 3 "" (\i -> "${i}"), gn 2 0.5 (\i -> 1.5), gn 2 (\n -> n) (\i -> \n -> n + i) |> arrayLen, ro 1 #[2;], ro "a" #["b";], ro 1.5 #[;])
+%%
+-- cells
+c : {a : Type} -> (x : [] a) -> (y : [] a) -> (a, a, a)
+c x y = (St.value (St.newRef x), St.value (St.setRef (St.newRef x) y), St.value (St.modifyRef (St.newRef x) (\z -> y)))
+(c 1 2, c 1.5 2.5, c True False, c 'a' 'b', c "a" "b", c (1 :: Nil) Nil, fs (fs ((c (\n -> n + 1) (\n -> n * 2)) |> (\t -> case t of (p, q, r) -> ((p 1 + q 5 + r 6, 0), 0)))))
+%%
+-- arrays in a state, of a variable type
+push : {a : Type} -> (x : [] a) -> (n : [] Int) -> () -> () ! State (Array a)
+push x n u = if n <= 0 then () else (let _ = put (arrayPush (get ()) x) in push x (n - 1) ())
+g : {a : Type} -> (x : [] a) -> (n : [] Int) -> Array a
+g x n = case runState #[;] (push x n) of (u, s) -> s
+(g 1 3, g 1.5 2, g "a" 2, g True 2, g 'c' 1, g (1 :: Nil) 2)
+%%
+-- arrays thrown, with a rep, of what a match says
+f : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn (Array String)
+f RS x u = throw #[x; x ++ "!"]
+f RI x u = throw (arrayPush #[;] "${x}")
+f r x u = throw #[;]
+(toResult (f RS "a"), toResult (f RI 4), toResult (f RF 1.5))
+%%
+-- a dependent pair's field put in an array
+Of : Bool -> Type
+Of True = String
+Of False = Int
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+use Sg.*
+f : (s : [] Sg) -> (Array String, Array Int)
+f (Sg True s) = (arrayPush #[s;] s, #[;])
+f (Sg False n) = (#[;], arraySet #[n; n] 1 7)
+ar : (b : Bool) -> (x : [] Of b) -> Array (Of b)
+ar b x = arrayPush #[x;] x
+sz : (b : Bool) -> (x : [] Of b) -> Int
+sz b x = arrayLen (arraySet (ar b x) 0 x)
+gt : (b : Bool) -> (x : [] Of b) -> Of b
+gt b x = arrayGetOr x (ar b x) 0
+gp : (b : Bool) -> (x : [] Of b) -> Of b
+gp b x = ap (arrayGetOr x (ar b x)) 0
+(f (Sg True "a"), f (Sg False 4), ar True "b", ar False 5, sz True "a", sz False 5, gt True "c", gt False 6, gp True "d", gp False 8)
+%%
+-- the same of a family given
+tw : {f : Bool -> Type} -> (b : [] Bool) -> (x : [] f b) -> Array (f b)
+tw b x = arrayPush #[x;] x
+tg : {f : Bool -> Type} -> (b : [] Bool) -> (x : [] f b) -> f b
+tg b x = arrayGetOr x (arraySet #[x; x] 0 x) 0
+tp : {f : Bool -> Type} -> (b : [] Bool) -> (x : [] f b) -> (f b -> Array (f b))
+tp b x = arrayPush #[x;]
+tm : {f : Bool -> Type} -> (b : [] Bool) -> (x : [] f b) -> Array (f b)
+tm b x = MA.freeze (MA.write (MA.new 2 x) 1 x)
+Of : Bool -> Type
+Of True = String
+Of False = Int
+(tw {Of} True "a", tw {Of} False 4, tg {Of} True "a", tg {Of} False 4, tp {Of} True "a" "b", tp {Of} False 4 5, tm {Of} True "a", tm {Of} False 9)
+%%
+-- a type that is a pointer or a string, whichever
+Hp : Bool -> Type
+Hp True = String
+Hp False = List Int
+hp : (b : Bool) -> (x : [] Hp b) -> Array (Hp b)
+hp b x = arrayPush (arraySet #[x;] 0 x) x
+hr : (b : Bool) -> (x : [] Hp b) -> Hp b
+hr b x = arrayGetOr x (hp b x) 1
+hs : (b : Bool) -> (x : [] Hp b) -> () -> Hp b ! State (Hp b)
+hs b x u = let _ = put x in get ()
+hc : (b : Bool) -> (x : [] Hp b) -> Hp b
+hc b x = St.value (St.setRef (St.newRef x) x)
+hm : (b : Bool) -> (x : [] Hp b) -> Array (Hp b)
+hm b x = MA.freeze (MA.write (MA.new 2 x) 1 x)
+hl : (b : Bool) -> (x : [] Hp b) -> List (Hp b)
+hl b x = arrayToList (ap (arrayPush #[x;]) x)
+(hp True "a", hp False (1 :: Nil), hr True "a", hr False (2 :: Nil), fs (runState "z" (hs True "a")), fs (runState Nil (hs False (3 :: Nil))), hc True "c", hc False Nil, hm True "a", hm False (1 :: Nil), hl True "a", hl False Nil)
+%%
+-- the same, its values closed over, matched, looped
+Hp : Bool -> Type
+Hp True = String
+Hp False = List Int
+sz : (b : Bool) -> Hp b -> Int
+sz True s = stringByteLength s
+sz False xs = 100
+lp : (b : [] Bool) -> (n : [] Int) -> (x : [] Hp b) -> Hp b
+lp b n x = if n <= 0 then x else (case arrayIndex #[x;] 0 of { Just ok -> lp b (n - 1) (arrayAt #[x;] 0 ok); Nothing -> x })
+cl : (b : [] Bool) -> (x : [] Hp b) -> (() -> Hp b)
+cl b x = \u -> x
+ch : (b : [] Bool) -> (c : [] Bool) -> (x : [] Hp b) -> (y : [] Hp b) -> Hp b
+ch b c x y = if c then x else y
+tr : (b : [] Bool) -> (x : [] Hp b) -> () -> Int ! Exn (Hp b)
+tr b x u = throw (ch b True x x)
+yl : (b : [] Bool) -> (x : [] Hp b) -> List (Hp b)
+yl b x = collect (\u -> let _ = yield x in yield (lp b 2 x))
+er : (b : [] Bool) -> Result (Hp b) Int -> Int
+er b (Ok n) = n
+er b (Err x) = sz b x
+(sz True (lp True 3 "abc"), sz False (lp False 3 Nil), sz True (cl True "ab" ()), sz False (cl False Nil ()), ch True True "a" "b", ch False False Nil (1 :: Nil), er True (toResult (tr True "abcd")), er False (toResult (tr False Nil)), yl True "a", yl False Nil)
+%%
+-- the array natives at a variable the alternative knows is an array
+data RR : Type -> Type 1 where
+  AI : RR (Array Int)
+  AS : RR (Array String)
+  ST : RR String
+use RR.*
+f : {a : Type} -> RR a -> (x : [] a) -> Int
+f AI x = arrayGetOr 0 (arrayPush x 5) (arrayLen x)
+f AS x = stringByteLength (arrayGetOr "" (arrayConcat x x) 0)
+f ST x = arrayLen (stringToChars x)
+g : {a : Type} -> RR a -> (x : [] a) -> Array a
+g r x = arrayPush #[x;] x
+(f AI #[1;], f AS #["abc";], f ST "ab", arrayLen (g AI #[1;]), g ST "a", g AS #["b";])
+%%
+-- hash maps and friends are over arrays: at a word, a string, and a family
+use Std.Collections.HashMap as HM
+use Std.Collections.HashTable as HT
+use Std.Collections.Map as M
+use Std.Hash (Hash)
+use Std.Cmp (Ord)
+Of : Bool -> Type
+Of True = String
+Of False = Int
+hm : {v : Type} -> (x : [] v) -> (y : [] v) -> (v, List (String, v))
+hm x y = (HM.getOr x "b" (HM.insert "b" y (HM.insert "a" x HM.empty)), HM.toList (HM.insert "a" y (HM.singleton "a" x)))
+mm : {v : Type} -> (x : [] v) -> (y : [] v) -> (v, List (Int, v))
+mm x y = (M.getOr x 2 (M.insert 2 y (M.insert 1 x M.empty)), M.toList (M.insert 2 y (M.insert 1 x M.empty)))
+fm : (b : [] Bool) -> (x : [] Of b) -> (y : [] Of b) -> Of b
+fm b x y = HM.getOr x "q" (HM.insert "q" y HM.empty)
+fk : (b : [] Bool) -> (x : [] Of b) -> (y : [] Of b) -> List (Int, Of b)
+fk b x y = M.toList (M.insert 2 y (M.insert 1 x M.empty))
+(hm 1 2, hm "x" "y", hm 1.5 2.5, hm True False, mm 1 2, mm "x" "y", mm (1 :: Nil) Nil, fm True "a" "b", fm False 4 5, fk True "a" "b", fk False 4 5)
+%%
+-- an array in an effect's clause, and in a resumption
+effect Ar (t : Type) where
+  arr : Array t -> t
+h : {t b : Type} -> (d : [] t) -> (() -> b ! Ar t) -> b
+h d f = handle f () with
+  return y -> y
+  arr xs k -> k (arrayGetOr d (arrayPush xs d) 0)
+f : {a : Type} -> Rep a -> (x : [] a) -> String
+f RS x = h x (\u -> arr #[x ++ "1"; x] ++ arr #[;])
+f RI x = h "q" (\u -> arr #["${x}";] ++ arr #[;])
+f r x = h "q" (\u -> arr #[;])
+(f RI 4, f RS "a", f RF 1.5, h 4 (\u -> arr #[7;] + arr #[;]), h 0.5 (\u -> arr #[;]))
+%%
+-- option of an array, array of arrays, set through several
+aa : {a : Type} -> (x : [] a) -> Array (Array a)
+aa x = arraySet (arrayPush #[#[x;];] #[x; x]) 0 (arrayPush (arrayGetOr #[;] #[#[x;];] 0) x)
+g2 : {a : Type} -> (d : [] a) -> (xs : [] Array (Array a)) -> a
+g2 d xs = arrayGetOr d (arrayGetOr #[;] xs 1) 1
+(aa 1, aa "a", aa 1.5, g2 0 (aa 1), g2 "" (aa "a"), g2 0.5 (aa 1.5), g2 False (aa True))
+%%
+-- the same at the small numbers
+s8 : {a : Type} -> (x : [] a) -> (y : [] a) -> (a, Array a, a)
+s8 x y = (arrayGetOr x #[y;] 0, arraySet #[x; x] 1 y, St.value (St.setRef (St.newRef x) y))
+(s8 (1 : Int8) 2, s8 (1 : UInt8) 255, s8 (1 : Int16) 2, s8 (1.5 : Float32) 2.5, s8 (1 : UInt64) 2, s8 (Ok 1 : Result String Int) (Err "a"))

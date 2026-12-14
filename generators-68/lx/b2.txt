@@ -1,0 +1,314 @@
+-- 31 lambda calculus with de Bruijn, normalise, show
+data Tm = Var Int | Lam Tm | App Tm Tm
+use Tm.*
+data Vl = Clo (List Vl) Tm | Neu Int (List Vl)
+use Vl.*
+at : List Vl -> (i : [] Int) -> Vl
+at Nil i = Neu (0 - 1) Nil
+at (v :: vs) i = if i == 0 then v else at vs (i - 1)
+eval : (g : [] List Vl) -> Tm -> Vl ! Div
+eval g (Var i) = at g i
+eval g (Lam b) = Clo g b
+eval g (App f x) = app (eval g f) (eval g x)
+app : Vl -> Vl -> Vl ! Div
+app (Clo g b) v = eval (v :: g) b
+app (Neu i sp) v = Neu i (v :: sp)
+quote : (n : [] Int) -> Vl -> Tm ! Div
+quote n (Neu i sp) = spine n (Var (n - i - 1)) sp
+quote n (Clo g b) = Lam (quote (n + 1) (eval (Neu n Nil :: g) b))
+spine : (n : [] Int) -> Tm -> List Vl -> Tm ! Div
+spine n h Nil = h
+spine n h (v :: vs) = App (spine n h vs) (quote n v)
+two : Tm
+two = Lam (Lam (App (Var 1) (App (Var 1) (Var 0))))
+quote 0 (eval Nil (App (App (Lam (Lam (App (Var 1) (App (Var 1) (Var 0))))) two) (Lam (Var 0))))
+%%%
+-- 32 universe-indexed values with a total evaluator
+data Ty = TNat | TBool | TArr Ty Ty
+use Ty.*
+El : Ty -> Type
+El TNat = Int
+El TBool = Bool
+El (TArr a b) = El a -> El b
+data Ctx = Emp | Ext Ctx Ty
+use Ctx.*
+data Ix : Ctx -> Ty -> Type where
+  Here : {g : Ctx} -> {t : Ty} -> Ix (Ext g t) t
+  There : {g : Ctx} -> {t u : Ty} -> Ix g t -> Ix (Ext g u) t
+data Env : Ctx -> Type where
+  Nl : Env Emp
+  Cn : {g : Ctx} -> (t : Ty) -> El t -> Env g -> Env (Ext g t)
+use Env.*
+len : {g : Ctx} -> Env g -> Int
+len Nl = 0
+len (Cn t v e) = 1 + len e
+top : {g : Ctx} -> {t : [] Ty} -> Env (Ext g t) -> El t
+top (Cn t v e) = v
+def : (t : Ty) -> El t
+def TNat = 7
+def TBool = True
+def (TArr a b) = \_ -> def b
+(len (Cn TNat 3 (Cn TBool True Nl)), top (Cn TNat 3 Nl), top (Cn TBool False Nl), (def (TArr TNat TBool)) 4, def (TArr TBool (TArr TNat TNat)) True 9)
+%%%
+-- 33 computed arity: zipWithN, sum of n numbers
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+Fun : Nat -> Type -> Type
+Fun Z r = r
+Fun (S n) r = Int -> Fun n r
+sumN : (n : Nat) -> (acc : Int) -> Fun n Int
+sumN Z acc = acc
+sumN (S n) acc = \x -> sumN n (acc + x)
+strN : (n : Nat) -> (acc : String) -> Fun n String
+strN Z acc = acc
+strN (S n) acc = \x -> strN n (acc ++ "${x};")
+(sumN (S (S (S Z))) 0 1 2 3, sumN Z 5, strN (S (S Z)) "" 4 5)
+%%%
+-- 34 tuple of types: a heterogeneous record by a list of types
+data Types : Type 1 where
+  TNil : Types
+  TCons : Type -> Types -> Types
+use Types.*
+Row : Types -> Type
+Row TNil = ()
+Row (TCons a r) = (a, Row r)
+r : Row (TCons Int (TCons String (TCons Bool TNil)))
+r = (1, ("a", (True, ())))
+hd : {a : Type} -> {r : Types} -> Row (TCons a r) -> a
+hd (x, y) = x
+tl : {a : Type} -> {r : [] Types} -> Row (TCons a r) -> Row r
+tl (x, y) = y
+(hd {Int} {TCons String (TCons Bool TNil)} r, hd {String} {TCons Bool TNil} (tl {Int} {TCons String (TCons Bool TNil)} r), r)
+%%%
+-- 35 decidable equality used for a lookup
+use Std.Dec (Dec, isYes)
+use Std.Dec.Dec.*
+use Std.Num.Nat (Nat, decEq, fromInt)
+use Std.Eq (Eq)
+use Std.Eq.Eq.*
+P : Nat -> Type
+P Nat.Z = Int
+P (Nat.S n) = String
+find : (k : [] Nat) -> List (Nat, Int) -> Int
+find k Nil = 0 - 1
+find k ((j, v) :: r) = case decEq k j of { Yes p -> v; No n -> find k r }
+conv : (n m : [] Nat) -> P n -> P m -> P n
+conv n m x y = case decEq n m of { Yes Refl -> y; No q -> x }
+(find (fromInt 3) #[(fromInt 1, 10), (fromInt 3, 30)], find (fromInt 9) Nil, conv (fromInt 0) (fromInt 0) 4 5, conv (fromInt 1) (fromInt 2) "a" "b", conv (fromInt 2) (fromInt 2) "a" "b", conv (fromInt 0) (fromInt 1) 4 "c")
+%%%
+-- 36 free monad of a console language, two interpreters
+data Cmd a = Say String a | Ask (String -> a) | Pure Int
+data Pr = Say String Pr | Ask (String -> Pr) | Ret Int
+use Pr.*
+prog : Pr
+prog = Say "name?" (Ask (\n -> Say ("hi " ++ n) (Ask (\m -> Ret (stringByteLength n * stringByteLength m)))))
+run : List String -> Pr -> (Int, List String) ! Div
+run ins (Ret n) = (n, Nil)
+run ins (Say s p) = case run ins p of (n, out) -> (n, s :: out)
+run Nil (Ask k) = run Nil (k "")
+run (i :: is) (Ask k) = run is (k i)
+depth : Pr -> Int ! Div
+depth (Ret n) = 0
+depth (Say s p) = 1 + depth p
+depth (Ask k) = 1 + depth (k "x")
+(run ("ann" :: "bo" :: Nil) prog, depth prog)
+%%%
+-- 37 church numerals, polymorphic, at several types
+Ch : Type 1
+Ch = {a : Type} -> (f : [] (a -> a)) -> a -> a
+zero : Ch
+zero f x = x
+suc : (n : [] Ch) -> Ch
+suc n f x = f (n f x)
+add : (n m : [] Ch) -> Ch
+add n m f x = n f (m f x)
+mul : (n m : [] Ch) -> Ch
+mul n m f x = n (m f) x
+three : Ch
+three = suc (suc (suc zero))
+(three (\n -> n + 1) 0, (mul three three) (\s -> s ++ "|") "", add three (suc zero) (\x -> x * 2.0) 1.0)
+%%%
+-- 38 a priority queue (leftist heap) generic, heap sort
+use Std.Cmp (Ord)
+data Heap a = E | T Int a (Heap a) (Heap a)
+use Heap.*
+rk : {a : Type} -> Heap a -> Int
+rk E = 0
+rk (T r x a b) = r
+mk : {a : Type} -> a -> (l r : [] Heap a) -> Heap a
+mk x a b = if rk a >= rk b then T (rk b + 1) x a b else T (rk a + 1) x b a
+@terminating
+merge : {a : Type} -> PartialOrd a => (l r : [] Heap a) -> Heap a
+merge E h = h
+merge h E = h
+merge h1@(T r1 x l1 r1') h2@(T r2 y l2 r2') = if x <= y then mk x l1 (merge r1' h2) else mk y l2 (merge h1 r2')
+build : {a : Type} -> PartialOrd a => (xs : [] List a) -> Heap a
+build Nil = E
+build (x :: xs) = merge (T 1 x E E) (build xs)
+@terminating
+drain : {a : Type} -> PartialOrd a => (h : [] Heap a) -> List a
+drain E = Nil
+drain (T r x a b) = x :: drain (merge a b)
+(drain (build (5 :: 2 :: 8 :: 1 :: 5 :: Nil)), drain (build ("pear" :: "apple" :: "fig" :: Nil)), drain (build (2.5 :: 0.5 :: Nil)))
+%%%
+-- 39 dijkstra on a small graph with Map and Set
+use Std.Collections.Map as M
+use Std.Collections.Map (Map)
+use Std.Collections.List as L
+Graph : Type
+Graph = Map Int (List (Int, Int))
+g : Graph
+g = M.fromList #[(1, #[(2, 7), (3, 9), (6, 14)]), (2, #[(3, 10), (4, 15)]), (3, #[(4, 11), (6, 2)]), (4, #[(5, 6)]), (6, #[(5, 9)])]
+relax : (d : [] Int) -> Map Int Int -> List (Int, Int) -> Map Int Int
+relax d dist es = L.foldl (\(m : Map Int Int) (e : (Int, Int)) -> case e of (v, w) -> (let nd = d + w in case M.lookup v m of { Just old -> if nd < old then M.insert v nd m else m; Nothing -> M.insert v nd m })) dist es
+pick : List Int -> Map Int Int -> Maybe (Int, Int)
+pick done dist = M.foldr (\(k : Int) (v : Int) (acc : Maybe (Int, Int)) -> if L.any (\(x : Int) -> x == k) done then acc else case acc of { Just (j, w) -> if v <= w then Just (k, v) else acc; Nothing -> Just (k, v) }) Nothing dist
+@terminating
+go : List Int -> Map Int Int -> Map Int Int
+go done dist = case pick done dist of
+  Nothing -> dist
+  Just (k, d) -> go (k :: done) (relax d dist (M.getOr Nil k g))
+M.toList (go Nil (M.fromList #[(1, 0)]))
+%%%
+-- 40 exceptions of two types, nested
+use Std.Exn (Exn, throw, toResult)
+data Bad = Parse String | Range Int
+use Bad.*
+digit : (c : [] Char) -> Int ! Exn Bad
+digit c = if c >= '0' and c <= '9' then charCode c - 48 else throw (Parse "bad ${c}")
+num : List Char -> (acc : Int) -> Int ! Exn Bad
+num Nil acc = acc
+num (c :: cs) acc = num cs (acc * 10 + digit c)
+checked : String -> Int ! Exn Bad
+checked s = let n = num (arrayToList (stringToChars s)) 0 in if n > 1000 then throw (Range n) else n
+say : Result Bad Int -> String
+say (Ok n) = "ok ${n}"
+say (Err (Parse s)) = "parse: " ++ s
+say (Err (Range n)) = "range: ${n}"
+(say (toResult (\u -> checked "123")), say (toResult (\u -> checked "12x")), say (toResult (\u -> checked "9999")), toResult (\u -> case toResult (\u -> checked "1z") of { Ok n -> n; Err e -> throw "outer" }) )
+%%%
+-- 41 coroutines: two producers zipped through a list
+use Std.Yield (Yield, yield, collect)
+zip2 : {a b : Type} -> (() -> () ! Yield a) -> (() -> () ! Yield b) -> List (a, b)
+zip2 p q = Std.Collections.List.zip (collect p) (collect q)
+zip2 (\u -> let _ = yield 1 in yield 2) (\u -> let _ = yield "a" in let _ = yield "b" in yield "c")
+%%%
+-- 42 a scheduler with tasks
+use Std.Collections.List as L
+data Task = Task (() -> () ! Sched)
+effect Sched where
+  fork : Task -> ()
+  pause : () -> ()
+  out : String -> ()
+data Susp = Susp (() -> (List Susp, List String))
+work : String -> (n : [] Int) -> () ! {Sched, Div}
+work s n = if n == 0 then () else let _ = out "${s}${n}" in let _ = pause () in work s (n - 1)
+step : (() -> () ! {Sched, Div}) -> List String ! Div
+step f = handle f () with
+  return u -> "end" :: Nil
+  fork t k -> "fork" :: k ()
+  pause u k -> "." :: k ()
+  out s k -> s :: k ()
+step (\u -> let _ = fork (Task.Task (\u -> out "x")) in work "a" 2)
+%%%
+-- 43 memo fib in a linear array
+use Std.St as St
+use Std.St (StArray)
+use Std.Collections.Vector as V
+fibs : (n : [] Int) -> List Int
+fibs n =
+  let a = St.set (St.newArray (n + 1) 0) 1 1 in
+  let b = St.forRange 2 (n + 1) (\(i : [] Int) (m : StArray Int) -> case St.getOr 0 m (i - 1) of (x, m2) -> case St.getOr 0 m2 (i - 2) of (y, m3) -> let [p] = x in let [q] = y in St.set m3 i (p + q)) a in
+  let [v] = St.toVec b in V.toList v
+fibs 12
+%%%
+-- 44 bits, hex and bases
+use Std.Num.Bits as B
+use Std.Num.Bits (bitAnd, bitOr, bitXor, shl, shr, popCount)
+use Std.String as S
+@terminating
+base : (b : [] Int) -> (n : [] Int) -> String
+base b n = if n < b then dig n else base b (n / b) ++ dig (n % b)
+dig : (d : [] Int) -> String
+dig d = if d < 10 then "${d}" else charsToString #[charFromCode (87 + d);]
+(base 16 48879, base 2 10, bitAnd 12 10, bitOr 12 10, bitXor 12 10, shl 1 10, shr 1024 3, popCount 255, 0xFF, 0b101)
+%%%
+-- 45 Nat arithmetic with proofs used in a type
+use Std.Num.Nat (Nat, plusComm, toInt, fromInt)
+use Std.Num.Nat.Nat.*
+use Std.Collections.Vec (Vec)
+use Std.Collections.Vec as V
+use Std.Collections.Vec.Vec.*
+use Std.Eq (Eq)
+use Std.Eq.Eq.*
+castV : {n m : Nat} -> {a : Type} -> (p : [0] Eq n m) -> Vec n a -> Vec m a
+castV Refl v = v
+swapApp : {n m : [] Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (n + m) a
+swapApp {n} {m} xs ys = castV (plusComm m n) (V.append ys xs)
+V.toList (swapApp (Cons 1 Nil) (Cons 2 (Cons 3 Nil)))
+%%%
+-- 46 mutual data and functions: rose trees and forests, paths
+data Rose a = Rose a (Forest a)
+data Forest a = None | More (Rose a) (Forest a)
+use Rose.*
+use Forest.*
+paths : {a : Type} -> (pre : [] List a) -> (t : [] Rose a) -> List (List a)
+pathsF : {a : Type} -> (pre : [] List a) -> (t : [] Forest a) -> List (List a)
+paths pre (Rose x None) = Std.Collections.List.reverse (x :: pre) :: Nil
+paths pre (Rose x fs) = pathsF (x :: pre) fs
+pathsF pre None = Nil
+pathsF pre (More t fs) = Std.Collections.List.append (paths pre t) (pathsF pre fs)
+t : Rose Int
+t = Rose 1 (More (Rose 2 None) (More (Rose 3 (More (Rose 4 None) None)) None))
+paths Nil t
+%%%
+-- 47 options with many fields, defaults, updates chained
+record Opts = { name : String, depth : Int, rate : Float, verbose : Bool, tags : List String, onDone : Int -> String }
+def : Opts
+def = Opts { name = "x", depth = 3, rate = 0.5, verbose = False, tags = Nil, onDone = \n -> "${n}" }
+withTag : String -> Opts -> Opts
+withTag s o = { o | tags = s :: o.tags }
+use2 : Opts -> String
+use2 (Opts { name, rate = r, onDone = f }) = name ++ f 3 ++ "${r}"
+o : Opts
+o = { (withTag "b" (withTag "a" def)) | depth = 9, onDone = \n -> "<${n * 2}>" }
+(o.name, o.depth, o.rate, o.verbose, o.tags, (Opts.onDone o) 4, use2 o, use2 def)
+%%%
+-- 48 polymorphic records of functions: a logger and a store interface
+record Store (s : Type) = { get : s -> String -> Maybe Int, put : s -> String -> Int -> s, empty : s }
+listStore : Store (List (String, Int))
+listStore = Store {
+    get = \s k -> Std.Collections.List.lookup (\(a b : String) -> a == b) k s,
+    put = \s k v -> (k, v) :: s,
+    empty = Nil }
+funStore : Store (String -> Maybe Int)
+funStore = Store { get = \s k -> s k, put = \s (k : [] String) (v : [] Int) -> \(q : [] String) -> if q == k then Just v else s q, empty = \q -> Nothing }
+test : {s : Type} -> (st : [] Store s) -> List (Maybe Int)
+test st = let s = st.put (st.put st.empty "a" 1) "b" 2 in st.get s "a" :: st.get s "b" :: st.get s "c" :: Nil
+(test listStore, test funStore)
+%%%
+-- 49 show an expression with precedence, parse back by hand
+data Ex = N Int | Neg Ex | Bin Char Ex Ex
+use Ex.*
+prec : (c : [] Char) -> Int
+prec c = case c of { '+' -> 1; '-' -> 1; '*' -> 2; '/' -> 2; _ -> 3 }
+sh : (p : [] Int) -> Ex -> String
+sh p (N n) = "${n}"
+sh p (Neg e) = "-" ++ sh 9 e
+sh p (Bin c a b) = let q = prec c in let s = sh q a ++ " " ++ display c ++ " " ++ sh (q + 1) b in if q < p then "(" ++ s ++ ")" else s
+diff : Ex -> Ex
+diff (N n) = N 0
+diff (Neg e) = Neg (diff e)
+diff (Bin '*' a b) = Bin '+' (Bin '*' (diff a) b) (Bin '*' a (diff b))
+diff (Bin c a b) = Bin c (diff a) (diff b)
+e : Ex
+e = Bin '*' (Bin '+' (N 1) (N 2)) (Neg (Bin '-' (N 3) (Bin '-' (N 4) (N 5))))
+(sh 0 e, sh 0 (diff e))
+%%%
+-- 50 console with given input
+use Std.Console as C
+loop : (n : [] Int) -> () ! {Console, Div}
+loop n = case readLine () of
+  Nothing -> putStrLn "bye after ${n}"
+  Just s -> let _ = putStrLn "${n}: ${s}" in loop (n + 1)
+C.withOutput (\(u : ()) -> C.withInput (Std.Collections.Vector.fromList #["a", "b"]) (\(u : ()) -> loop 0))

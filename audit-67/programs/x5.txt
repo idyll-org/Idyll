@@ -1,0 +1,120 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+effect Sta (s : Type) where
+  gett : () -> s
+runS : {s : Type} -> s -> (() -> Void ! Sta s) -> Void
+runS r g = handle g () with
+  return x -> x
+  gett u k -> k r
+%%
+-- p1 bad effect index eq
+data X : Type where
+  MkX : (e : Effect) -> (() -> Void ! e) -> Eq e (Sta X) -> X
+cast : {e f : Effect} -> Eq e f -> (() -> Void ! e) -> (() -> Void ! f)
+cast Eq.Refl g = g
+om : X -> Void
+om (X.MkX e g p) = runS (X.MkX e g p) (cast p g)
+f : () -> Void ! Sta X
+f u = om (gett {X} ())
+bad : Void
+bad = om (X.MkX (Sta X) f Eq.Refl)
+%%
+-- p2 bad the same by a parameter that is an index of the result
+data Eq2 (a : Effect) : Effect -> Type where
+  R2 : Eq2 a a
+data X : Type where
+  MkX : (e : Effect) -> (() -> Void ! e) -> Eq2 (Sta X) e -> X
+%%
+-- p3 bad the same with e left out
+data Is (a : Type) : Effect -> Type where
+  Is : Is a (Sta a)
+data X : Type where
+  MkX : {e : Effect} -> (() -> Void ! e) -> Is X e -> X
+%%
+-- p4 bad split in two data types
+data Is (a : Type) : Effect -> Type where
+  Is : Is a (Sta a)
+data Pk (a : Type) : Type where
+  Pk : {e : Effect} -> (() -> Void ! e) -> Is a e -> Pk a
+data X = MkX (Pk X)
+%%
+-- p5 bad large elimination to an effect
+data R : Type where
+  MkR : (e : Effect) -> (() -> Void ! e) -> R
+eff : R -> Effect
+eff (R.MkR e g) = e
+body : (r : R) -> (() -> Void ! eff r)
+body (R.MkR e g) = g
+data X : Type where
+  MkX : (r : R) -> Eq (eff r) (Sta X) -> X
+%%
+-- p6 bad large elimination, effect function of a nat
+F : Nat -> Type -> Effect
+F Z a = Sta a
+F (S n) a = F n a
+data X = MkX (n : Nat) (() -> Void ! F n X)
+%%
+-- p6b bad large elimination, effect function of a nat, gadt
+F : Nat -> Type -> Effect
+F Z a = Sta a
+F (S n) a = F n a
+data X : Type where
+  MkX : (n : Nat) -> (() -> Void ! F n X) -> X
+%%
+-- p6c bad the same with inner case moved or opaque
+F : Nat -> Type -> Effect
+F n a = (\(u : Nat) -> case n of { Z -> Sta a; S m -> F m a }) Z
+data X : Type where
+  MkX : (() -> Void ! F (S Z) X) -> X
+%%
+-- p7 bad effect alias rows with the type in it
+effect Two a = {Sta a, Div}
+data X : Type where
+  MkX : (() -> Void ! Two X) -> X
+%%
+-- p8 bad effect field in a record of effects
+record Pe = { ef : Effect, n : Nat }
+data X : Type where
+  MkX : (() -> Void ! (Pe.ef (Pe { ef = Sta X, n = Z }))) -> X
+%%
+-- p9 bad trait associated effect
+trait Ef (a : Type) where
+  El : Effect
+instance Ef Nat where
+  El = {}
+data X : Type where
+  MkX : (() -> Void ! (El {Nat})) -> X
+instance Ef X where
+  El = Sta X
+data Y : Type where
+  MkY : (() -> Void ! (El {Y})) -> Y
+instance Ef Y where
+  El = Sta Y
+%%
+-- p9b bad trait associated effect with parameter
+trait Ef (a : Type) where
+  El : Effect
+data B (a : Type) = B a
+instance Ef (B a) where
+  El = Sta a
+data X : Type where
+  MkX : (() -> Void ! (El {B X})) -> X
+%%
+-- p10 bad two effects at existential with handler given
+data R : Type where
+  MkR : (e : Effect) -> (() -> Void ! e) -> ((() -> Void ! e) -> Void) -> R
+f : () -> Void ! Sta R
+f u = case gett {R} () of { R.MkR e g h -> h g }
+hh : (() -> Void ! Sta R) -> Void
+hh g = runS (R.MkR (Sta R) f hh) g
+bad : Void
+bad = hh f
+%%
+-- p11 bad existential with handler taking a state of any type
+data R : Type where
+  MkR : (e : Effect) -> (() -> Void ! e) -> ((k : Effect) -> (() -> Void ! {e | k}) -> Void ! k) -> R
+f : () -> Void ! Sta R
+f u = case gett {R} () of { R.MkR e g h -> h (Sta R) g }

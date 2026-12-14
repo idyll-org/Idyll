@@ -1,0 +1,59 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Void)
+runB : B -> Nat -> Void
+runB (B.B g) n = g n
+mk : Nat -> (Nat -> Void) -> B
+mk Z k = B.B k
+mk (S n) k = mk n k
+data P a = P a
+data Two = Two B (Nat -> Void)
+trait M (a : Type) where
+  go : Nat -> Void
+  pr : Two
+%%
+-- q1 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> runB b n }
+  pr = Two.Two (B.B (\q -> go {Int} @{i} q)) (\q -> go {Int} @{i} q)
+bad : Void
+bad = go {Int} @{i} Z
+%%
+-- q2 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> runB b n }
+  pr = pr {Int} @{j}
+instance j : M Int where
+  go n = go n
+  pr = Two.Two (B.B (\q -> hd q)) hd
+%%
+-- q3 bad
+mq : (Nat -> Void) -> M Int
+mq k = M.M k (Two.Two (mk Z k) k)
+f : Nat -> Void
+f n = case pr {Int} @{mq f} of { Two.Two b g -> runB b n }
+bad : Void
+bad = f Z
+%%
+-- q4 bad
+mq : (Nat -> Void) -> M Int
+mq k = M { go = k, pr = Two.Two (mk Z k) k }
+f : Nat -> Void
+f n = case pr {Int} @{mq f} of { Two.Two b g -> runB b n }
+bad : Void
+bad = f Z
+%%
+-- q5 bad pair in data
+mq : (Nat -> Void) -> Two
+mq k = Two.Two (mk Z k) k
+f : Nat -> Void
+f n = case mq f of { Two.Two b g -> runB b n }
+bad : Void
+bad = f Z

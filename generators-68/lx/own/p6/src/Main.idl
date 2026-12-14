@@ -1,0 +1,8 @@
+data Shape = Circle Int | Sq Int
+
+area : Shape -> Int
+area (Shape.Circle r) = 3 * r * r
+area (Shape.Sq a) = a * a
+
+main : () -> () ! Eff
+main () = putStrLn "${area (Shape.Circle 2) + area (Shape.Sq 3)}"

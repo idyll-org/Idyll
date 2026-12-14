@@ -1,0 +1,478 @@
+-- 1 word count with Map and sorting
+use Std.Collections.Map as M
+use Std.Collections.Map (Map)
+use Std.Collections.List as L
+use Std.String as S
+use Std.Sort (sortBy)
+use Std.Cmp (comparing, reversed, thenBy)
+text : String
+text = "the quick brown fox jumps over the lazy dog the fox"
+counts : List String -> Map String Int
+counts ws = L.foldl (\(m : Map String Int) (w : String) -> M.insertWith (\a b -> a + b) w 1 m) M.empty ws
+top : List (String, Int)
+top = sortBy (thenBy (reversed (comparing (\(p : (String, Int)) -> Std.Tuple.snd p) Std.Num.Int.compare)) (comparing (\(p : (String, Int)) -> Std.Tuple.fst p) S.compare)) (M.toList (counts (S.words text)))
+L.take (Std.Num.Nat.fromInt 4) top
+%%%
+-- 2 set algebra
+use Std.Collections.Set as Set
+use Std.Collections.List as L
+a : Set.Set Int
+a = Set.fromList #[5, 3, 9, 1, 3]
+b : Set.Set Int
+b = Set.fromList #[9, 2, 5]
+(Set.toList (Set.union a b), Set.toList (Set.diff a b), Set.toList (Set.intersect a b), Set.subset b a, Set.size a, Set.minElem a, Set.maxElem b, Set.member 3 a, Set.toList (Set.delete 5 a))
+%%%
+-- 3 Set of pairs and of strings, as keys of a Map
+use Std.Collections.Set as Set
+use Std.Collections.Map as M
+use Std.Cmp (Ord)
+data K = K Int Int
+instance PartialEq K where
+  x == y = case x of K a b -> case y of K c d -> a == c and b == d
+instance PartialOrd K where
+  x < y = case x of K a b -> case y of K c d -> a < c or (a == c and b < d)
+instance Ord K where
+kn : K -> (Int, Int)
+kn (K.K a b) = (a, b)
+use K.*
+grid : Set.Set K
+grid = Set.fromList #[K 1 2, K 0 5, K 1 0]
+idx : M.Map K Float
+idx = M.fromList #[(K 1 9, 2.5), (K 1 3, 0.5), (K 0 7, 9.0)]
+(Std.Collections.List.map kn (Set.toList grid), M.lookup (K 1 3) idx, M.lookup (K 1 4) idx, case M.minEntry idx of { Just (k, x) -> (kn k, x); Nothing -> ((0, 0), 0.0) }, Set.member (K 0 5) grid, Set.member (K 5 0) grid)
+%%%
+-- 4 json round trip
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+doc : Json
+doc = J.jObject (V.fromList #[("name", J.jString "Ann \"q\""), ("age", J.jInt 41), ("tags", J.jArray (V.fromList #[J.jString "x", J.jNull (), J.jBool True])), ("pi", Json.Float 3.25)])
+back : String -> String
+back s = case J.parse s of
+  Ok j -> J.render j
+  Err why -> "bad: " ++ why
+(J.render doc, back (J.render doc) == J.render doc, back "[1, 2,", case J.parse "{\"a\": {\"b\": [10, 20]}}" of { Ok j -> (case J.path (V.fromList #["a", "b"]) j of { Just x -> J.render x; Nothing -> "-" }); Err e -> e }, J.asInt (Json.Int 4))
+%%%
+-- 5 a calculator with Std's parser
+use Std.String.Parse (Parser, pure, bind, map, skipThen, thenSkip, alt, many, eof, parse, between, defer, chainl1)
+use Std.String.Parse.Lexer as Lx
+use Std.String.Parse.Char as C
+data E = Num Int | Add E E | Sub E E | Mul E E
+use E.*
+sym : String -> Parser String String
+sym s = Lx.symbol C.space s
+num : Parser String E
+num = map Num (Lx.lexeme C.space Lx.decimal)
+@terminating
+expr : () -> Parser String E
+@terminating
+term : () -> Parser String E
+@terminating
+factor : () -> Parser String E
+expr u = chainl1 (defer term) (alt (map (\(_ : String) -> \(a b : [] E) -> Add a b) (sym "+")) (map (\(_ : String) -> \(a b : [] E) -> Sub a b) (sym "-")))
+term u = chainl1 (defer factor) (map (\(_ : String) -> \(a b : [] E) -> Mul a b) (sym "*"))
+factor u = alt num (between (sym "(") (sym ")") (defer expr))
+eval : E -> Int
+eval (Num n) = n
+eval (Add a b) = eval a + eval b
+eval (Sub a b) = eval a - eval b
+eval (Mul a b) = eval a * eval b
+run : String -> Result String Int
+run s = case parse (thenSkip (skipThen C.space (expr ())) eof) s of
+  Ok e -> Ok (eval e)
+  Err (at, why) -> Err why
+(run "1 + 2 * (3 - 4) * 5", run " 7 ", run "2 * ", run "(1+1)*(2+2)")
+%%%
+-- 6 state monad via effect: counter labels on a tree
+use Std.State (State, get, put, modify, runState)
+data Tree a = Leaf | Node (Tree a) a (Tree a)
+use Tree.*
+label : {a : Type} -> Tree a -> Tree (Int, a) ! State Int
+label Leaf = Leaf
+label (Node l x r) =
+  let l2 = label l in
+  let n = get () in
+  let _ = put (n + 1) in
+  let r2 = label r in
+  Node l2 (n, x) r2
+flat : {a : Type} -> Tree a -> List a
+flat Leaf = Nil
+flat (Node l x r) = Std.Collections.List.append (flat l) (x :: flat r)
+t : Tree String
+t = Node (Node Leaf "a" Leaf) "b" (Node (Node Leaf "c" Leaf) "d" Leaf)
+case runState 10 (\(u : ()) -> label t) of
+  (t2, n) -> (flat t2, n)
+%%%
+-- 7 two states of different types nested
+use Std.State (State, get, put, runState)
+effect Emit where
+  emit : String -> ()
+collect : {a : Type} -> (() -> a ! {Emit | e}) -> (a, List String) ! e
+collect f = handle f () with
+  return x -> (x, Nil)
+  emit s k -> case k () of (x, ss) -> (x, s :: ss)
+work : () -> Int ! {State Int, Emit}
+work u =
+  let n = get () in
+  let _ = emit "n=${n}" in
+  let _ = put (n * 2) in
+  let m = get () in
+  let _ = emit "m=${m}" in
+  n + m
+collect (\u -> runState 21 (\u -> work ()))
+%%%
+-- 8 seeded randomness: shuffle, choose
+use Std.Random as R
+use Std.Collections.Vector as V
+@terminating
+dice : (n : [] Int) -> List Int ! Random
+dice n = if n == 0 then Nil else let d = R.between 1 7 in d :: dice (n - 1)
+(R.withSeed 42 (\u -> dice 5) == R.withSeed 42 (\u -> dice 5), Std.Collections.List.all (\(d : Int) -> d >= 1 and d <= 6) (R.withSeed 7 (\u -> dice 20)), V.len (R.withSeed 1 (\u -> R.shuffle (V.range 0 10))), Std.Sort.sort (V.toList (R.withSeed 1 (\u -> R.shuffle (V.range 0 10)))))
+%%%
+-- 9 streams
+use Std.Stream as St
+use Std.Yield (Yield, yield)
+fibs : () -> () ! {Yield Int, Div}
+fibs u = go 0 1
+  where
+    go : Int -> Int -> () ! {Yield Int, Div}
+    go a b = let _ = yield a in go b (a + b)
+St.take 10 (\u -> St.filter (\(x : Int) -> x % 2 == 0) (\u -> St.map (\(x : Int) -> x * 3) fibs))
+%%%
+-- 10 stream folds, with strings
+use Std.Stream as St
+use Std.Yield (Yield, yield)
+words : () -> () ! Yield String
+words u = St.ofList #["a", "bb", "ccc", "dddd"]
+(St.fold (\(n : Int) (s : String) -> n + stringByteLength s) 0 words, St.toList words, St.find (\(s : String) -> stringByteLength s > 2) words, St.any (\(s : String) -> s == "bb") words, St.count words, St.first (\u -> St.range 5 9), St.sum (\u -> St.range 1 5))
+%%%
+-- 11 numeric: newton, simpson, floats
+use Std.Num.Float as F
+integrate : (f : [] (Float -> Float)) -> (lo hi : [] Float) -> (n : [] Int) -> Float ! Div
+integrate f lo hi n = h / 3.0 * go 0 0.0
+  where
+    h = (hi - lo) / toFloat n
+    w : Int -> Float
+    w i = if i == 0 or i == n then 1.0 else if i % 2 == 1 then 4.0 else 2.0
+    go : Int -> Float -> Float ! Div
+    go i acc = if i > n then acc else go (i + 1) (acc + w i * f (lo + h * toFloat i))
+near : Float -> Float -> Bool
+near x y = F.abs (x - y) < 0.0001
+(near (integrate (\x -> x * x) 0.0 3.0 10) 9.0, near (integrate F.sin 0.0 F.pi 100) 2.0, near (F.sqrt 2.0) 1.41421356, F.round 2.6, floor (F.pow 2.0 10.0 + 0.5), near (F.exp (F.ln 5.0)) 5.0)
+%%%
+-- 12 generic numeric code at several types
+sumTo : {n : Type} -> Integer n => PartialEq n => Sub n => Add n => (k : [] n) -> n ! Div
+sumTo k = if k == 0 then 0 else k + sumTo (k - 1)
+power : {n : Type} -> Mul n => (one x : [] n) -> (k : [] Int) -> n ! Div
+power one x k = if k == 0 then one else if k % 2 == 0 then power one (x * x) (k / 2) else x * power one x (k - 1)
+(sumTo 10, sumTo (toUInt8 30), sumTo (toInt8 10), power 1 3 5, power 1.0 1.5 2, power (toInt16 1) (toInt16 3) 11)
+%%%
+-- 13 matrices as lists, with transposition
+use Std.Collections.List as L
+Matrix : Type
+Matrix = List (List Int)
+dot : List Int -> List Int -> Int
+dot xs ys = L.sum (L.zipWith (\a b -> a * b) xs ys)
+@terminating
+transpose : List (List Int) -> List (List Int)
+transpose Nil = Nil
+transpose (Nil :: _) = Nil
+transpose m = L.filterMap L.head m :: transpose (L.filterMap L.tail m)
+mul : Matrix -> Matrix -> Matrix
+mul a b = L.map (\(r : List Int) -> L.map (\(c : List Int) -> dot r c) cols) a
+  where cols = transpose b
+(mul #[#[1, 2], #[3, 4]] #[#[0, 1], #[1, 0]], transpose #[#[1, 2, 3], #[4, 5, 6]])
+%%%
+-- 14 a bank with records, updates and errors
+use Std.Exn (Exn, throw, toResult)
+record Account = { owner : String, balance : Int, history : List Int }
+deposit : Int -> Account -> Account
+deposit n a = { a | balance = a.balance + n, history = n :: a.history }
+withdraw : Int -> Account -> Account ! Exn String
+withdraw n a =
+  if a.balance < n then throw "${a.owner} has only ${a.balance}"
+  else { a | balance = a.balance - n, history = (0 - n) :: a.history }
+start : Account
+start = Account { owner = "Ann", balance = 100, history = Nil }
+(toResult (\u -> (withdraw 30 (deposit 50 start)).balance), toResult (\u -> (withdraw 30 (withdraw 80 start)).balance), (deposit 5 (deposit 6 start)).history)
+%%%
+-- 15 traits with a default, a superclass, polymorphic instance
+trait Shape (a : Type) where
+  area : a -> Float
+  name : (a -> String)
+  name x = "shape"
+trait Shape a => Solid (a : Type) where
+  height : (x : [] a) -> Float
+  volume : (x : [] a) -> Float
+  volume x = area x * height x
+record Sq = { side : Float }
+record Bx = { base : Sq, h : Float }
+instance Shape Sq where
+  area s = s.side * s.side
+  name s = "square"
+instance Shape Bx where
+  area b = area b.base
+instance Solid Bx where
+  height b = b.h
+instance Shape a => Shape (List a) where
+  area Nil = 0.0
+  area (x :: xs) = area x + area xs
+describe : {a : Type} -> Solid a => (x : [] a) -> String
+describe x = name x ++ " " ++ display (volume x)
+b : Bx
+b = Bx { base = Sq { side = 2.0 }, h = 1.5 }
+(describe b, name b.base, area (b.base :: Sq { side = 1.0 } :: Nil), name (b :: Nil))
+%%%
+-- 16 associated types: containers generic
+trait Coll (c : Type) where
+  Item : Type
+  nil : c
+  add : Item -> c -> c
+  items : c -> List Item
+instance Coll (List Int) where
+  Item = Int
+  nil = Nil
+  add x xs = x :: xs
+  items xs = xs
+instance Coll String where
+  Item = Char
+  nil = ""
+  add c s = charsToString #[c;] ++ s
+  items s = arrayToList (stringToChars s)
+addAll : {c : Type} -> {auto d : Coll c} -> List (Item c) -> c -> c
+addAll Nil c = c
+addAll (x :: xs) c = add x (addAll xs c)
+size : {c : Type} -> {auto d : Coll c} -> c -> Int
+size c = Std.Collections.List.length (items c)
+(addAll (1 :: 2 :: Nil) (nil : List Int), addAll ('a' :: 'b' :: Nil) "cd", size "hello", size (5 :: Nil), items "xy")
+%%%
+-- 17 monoids and foldMap
+trait Monoid (a : Type) where
+  zero : a
+  (<+>) : a -> a -> a
+infixr 6 <+>
+instance Monoid Int where
+  zero = 0
+  (<+>) a b = a + b
+instance Monoid String where
+  zero = ""
+  (<+>) a b = a ++ b
+instance Monoid a => Monoid b => Monoid (a, b) where
+  zero = (zero, zero)
+  (<+>) (a, b) (c, d) = (a <+> c, b <+> d)
+instance Monoid (List a) where
+  zero = Nil
+  (<+>) xs ys = Std.Collections.List.append xs ys
+foldMap : {a m : Type} -> Monoid m => (f : [] (a -> m)) -> List a -> m
+foldMap f Nil = zero
+foldMap f (x :: xs) = f x <+> foldMap f xs
+foldMap (\(n : Int) -> (n, ("${n}", n :: n :: Nil))) (1 :: 2 :: 3 :: Nil)
+%%%
+-- 18 functor and monad traits over type constructors
+trait Functor (f : Type -> Type) where
+  fmap : {a b : Type} -> (g : [] (a -> b)) -> f a -> f b
+trait Functor m => Monad (m : Type -> Type) where
+  ret : {a : Type} -> a -> m a
+  (>>=) : {a b : Type} -> m a -> (g : [] (a -> m b)) -> m b
+infixl 1 >>=
+instance Functor Maybe where
+  fmap g Nothing = Nothing
+  fmap g (Just x) = Just (g x)
+instance Monad Maybe where
+  ret x = Just x
+  Nothing >>= g = Nothing
+  Just x >>= g = g x
+instance Functor List where
+  fmap g xs = Std.Collections.List.map g xs
+instance Monad List where
+  ret x = x :: Nil
+  xs >>= g = Std.Collections.List.concatMap g xs
+safeDiv : Int -> (b : [] Int) -> Maybe Int
+safeDiv a b = if b == 0 then Nothing else Just (a / b)
+mapM : {m : Type -> Type} -> {a b : Type} -> Monad m => (g : [] (a -> m b)) -> List a -> m (List b)
+mapM g Nil = ret Nil
+mapM g (x :: xs) = g x >>= (\(y : [] _) -> mapM g xs >>= (\ys -> ret (y :: ys)))
+(safeDiv 100 5 >>= safeDiv 60, safeDiv 1 0 >>= safeDiv 60, mapM (safeDiv 12) (1 :: 2 :: 3 :: Nil), mapM (\(n : [] Int) -> n :: n * 10 :: Nil) (1 :: 2 :: Nil), fmap (\(n : Int) -> "${n}") (1 :: Nil))
+%%%
+-- 19 a writer and reader as functions
+Reader : Type -> Type -> Type
+Reader r a = r -> a
+ask : {r : Type} -> Reader r r
+ask = \r -> r
+bindR : {r a b : Type} -> Reader r a -> (a -> Reader r b) -> (r : [] r) -> b
+bindR m f r = f (m r) r
+cfg : Reader (String, Int) String
+cfg = bindR (\(p : (String, Int)) -> case p of (s, n) -> s) (\s -> \p -> case p of (t, n) -> s ++ "/" ++ t ++ "${n + 1}")
+cfg ("x", 4)
+%%%
+-- 20 text: caesar, palindromes, capitalising
+use Std.String as S
+use Std.Char as C
+use Std.Collections.List as L
+shift : (k : [] Int) -> (c : [] Char) -> Char
+shift k c
+  | C.isUpper c = C.fromCode ((C.code c - 65 + k) % 26 + 65)
+  | C.isLower c = C.fromCode ((C.code c - 97 + k) % 26 + 97)
+  | otherwise = c
+caesar : (k : [] Int) -> String -> String
+caesar k s = charsToString (arrayFromList (L.map (shift k) (arrayToList (stringToChars s))))
+pal : String -> Bool
+pal s = cs == L.reverse cs
+  where cs = L.filter C.isAlpha (L.map C.toLower (arrayToList (stringToChars s)))
+(caesar 3 "Hello, World", caesar 23 (caesar 3 "Hello, World"), pal "A man, a plan, a canal: Panama", pal "ab", S.join "-" (S.split "," "a,b,,c"), S.toUpper "shout", S.trim "  x ", S.lines "a\nb")
+%%%
+-- 21 run length coding and back
+use Std.Collections.List as L
+enc : List Char -> List (Char, Int)
+enc Nil = Nil
+enc (c :: cs) = case enc cs of
+  (d, n) :: rest | c == d -> (d, n + 1) :: rest
+  rest -> (c, 1) :: rest
+dec : List (Char, Int) -> List Char
+dec Nil = Nil
+dec ((c, n) :: rest) = L.append (L.replicate (Std.Num.Nat.fromInt n) c) (dec rest)
+cs : List Char
+cs = arrayToList (stringToChars "aaabccdd")
+(enc cs, dec (enc cs) == cs)
+%%%
+-- 22 n queens
+use Std.Collections.List as L
+safe : (q : [] Int) -> (d : [] Int) -> List Int -> Bool
+safe q d Nil = True
+safe q d (c :: cs) = if c == q or c == q + d or c == q - d then False else safe q (d + 1) cs
+@terminating
+queens : (n : [] Int) -> (k : [] Int) -> List (List Int)
+queens n k = if k == 0 then Nil :: Nil else L.concatMap (\(qs : [] List Int) -> L.filterMap (\(q : [] Int) -> if safe q 1 qs then Just (q :: qs) else Nothing) (L.range 1 (Std.Num.Nat.fromInt n))) (queens n (k - 1))
+(L.length (queens 6 6), L.head (queens 8 8))
+%%%
+-- 23 union find in arrays with St
+use Std.St as St
+use Std.St (StArray)
+use Std.Collections.Vector as V
+sieve : (n : [] Int) -> Int
+sieve n =
+  let arr = St.forRange 2 n (\(i : [] Int) (a : StArray Int) -> St.forRange 1 (n / i + 1) (\(j : [] Int) (b : StArray Int) -> if i * j < n then St.modify b (i * j) (\(x : [] Int) -> x + 1) else b) a) (St.newArray n 0) in
+  let [v] = St.toVec arr in
+  V.foldl (\(acc : Int) (x : Int) -> if x == 1 then acc + 1 else acc) 0 v
+sieve 100
+%%%
+-- 24 hash maps of lists (grouping)
+use Std.Collections.HashMap as H
+use Std.Collections.HashMap (HashMap)
+use Std.Collections.List as L
+group : {k v : Type} -> {auto h : Std.Hash.Hash k} -> List (k, v) -> HashMap k (List v)
+group Nil = H.empty
+group ((k, v) :: rest) = H.alter (\m -> case m of { Just vs -> Just (v :: vs); Nothing -> Just (v :: Nil) }) k (group rest)
+g : HashMap Int (List String)
+g = group #[(1, "a"), (2, "b"), (1, "c")]
+(H.getOr Nil 1 g, H.getOr Nil 2 g, H.getOr Nil 3 g, H.size g, H.member 2 (H.delete 2 g))
+%%%
+-- 25 vectors with lengths: zip, splitAt, index
+use Std.Collections.Vec as V
+use Std.Collections.Vec (Vec)
+use Std.Collections.Vec.Vec.*
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+use Std.Num.Fin (Fin)
+use Std.Num.Fin.Fin.*
+v : Vec (S (S (S Z))) Int
+v = Cons 1 (Cons 2 (Cons 3 Nil))
+dot : {n : Nat} -> Vec n Int -> Vec n Int -> Int
+dot xs ys = V.sum (V.zipWith (\a b -> a * b) xs ys)
+(dot v (V.reverse v), V.index (FS FZ) v, V.toList (V.map (\x -> "${x}") v), V.head (V.tail v), V.toList (V.append v v), case V.splitAt (S Z) v of (a, b) -> (V.toList a, V.toList b))
+%%%
+-- 26 sigma: filter of a vec
+use Std.Collections.Vec as V
+use Std.Collections.Vec (Vec)
+use Std.Collections.Vec.Vec.*
+use Std.Num.Nat (Nat)
+use Std.Num.Nat.Nat.*
+use Std.Sigma (Sigma)
+use Std.Sigma.Sigma.*
+filt : {n : Nat} -> {a : Type} -> (p : [] ((x : [] a) -> Bool)) -> Vec n a -> Sigma Nat (\m -> Vec m a)
+filt p Nil = Sigma Z Nil
+filt p (Cons x xs) = case filt p xs of
+  Sigma m ys -> if p x then Sigma (S m) (Cons x ys) else Sigma m ys
+evens : Sigma Nat (\m -> Vec m Int)
+evens = filt (\n -> n % 2 == 0) (Cons 1 (Cons 2 (Cons 4 Nil)))
+case evens of
+  Sigma m ys -> (Std.Num.Nat.toInt m, V.toList ys)
+%%%
+-- 27 typed state machine with indices
+data St = Idle | Run | Done
+data Job : St -> Type where
+  New : String -> Job St.Idle
+  Go : String -> Int -> Job St.Run
+  End : Int -> Job St.Done
+start : Job St.Idle -> Job St.Run
+start (Job.New s) = Job.Go s 0
+tick : Job St.Run -> Job St.Run
+tick (Job.Go s n) = Job.Go (s ++ ".") (n + 1)
+stop : Job St.Run -> Job St.Done
+stop (Job.Go s n) = Job.End (n + stringByteLength s)
+res : Job St.Done -> Int
+res (Job.End n) = n
+res (stop (tick (tick (start (Job.New "job")))))
+%%%
+-- 28 backtracking with many, and a list of solutions
+effect Amb where
+  @many amb : List Int -> Int
+  @many dead : () -> Int
+all : {a : Type} -> (() -> a ! Amb) -> List a
+all f = handle f () with
+  return x -> x :: Nil
+  amb xs k -> Std.Collections.List.concatMap k xs
+  dead u k -> Nil
+triple : () -> (Int, Int, Int) ! Amb
+triple u =
+  let r = 1 :: 2 :: 3 :: 4 :: 5 :: Nil in
+  let a = amb r in
+  let b = amb r in
+  let c = amb r in
+  if a * a + b * b == c * c then (a, b, c) else (dead (), 0, 0)
+all triple
+%%%
+-- 29 an imperative language
+use Std.Collections.Map as M
+use Std.Collections.Map (Map)
+data Ex = L Int | V String | B Char Ex Ex
+data Stm = Set String Ex | Seq Stm Stm | While Ex Stm | If Ex Stm Stm | Skip
+use Ex.*
+use Stm.*
+Env : Type
+Env = Map String Int
+ev : (g : [] Env) -> Ex -> Int
+ev g (L n) = n
+ev g (V x) = M.getOr 0 x g
+ev g (B op a b) = bin op (ev g a) (ev g b)
+bin : (op : [] Char) -> (x y : [] Int) -> Int
+bin op x y
+  | op == '+' = x + y
+  | op == '-' = x - y
+  | op == '*' = x * y
+  | op == '<' = if x < y then 1 else 0
+  | otherwise = 0
+ex : (s : [] Stm) -> (g : [] Env) -> Env ! Div
+ex Skip g = g
+ex (Set x e) g = M.insert x (ev g e) g
+ex (Seq a b) g = ex b (ex a g)
+ex (If c a b) g = if ev g c == 0 then ex b g else ex a g
+ex (While c s) g = if ev g c == 0 then g else ex (While c s) (ex s g)
+prog : Stm
+prog = Seq (Set "n" (L 10)) (Seq (Set "r" (L 1)) (While (B '<' (L 0) (V "n")) (Seq (Set "r" (B '*' (V "r") (V "n"))) (Set "n" (B '-' (V "n") (L 1))))))
+M.toList (ex prog M.empty)
+%%%
+-- 30 refs, closures sharing a cell, memo
+use Std.Ref as Ref
+counter : () -> (() -> Int ! Mut) ! Mut
+counter u = let r = newRef 0 in \u -> let _ = setRef r (getRef r + 1) in getRef r
+pair : () -> (Int, Int, Int) ! Mut
+pair u =
+  let c = counter () in
+  let d = counter () in
+  let _ = c () in
+  let a = c () in
+  let b = d () in
+  (a, b, c ())
+main : () -> () ! Eff
+main () = putStrLn (debug (pair ()))

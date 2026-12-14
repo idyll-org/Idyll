@@ -1,0 +1,15 @@
+use CatchLib (make, show, copies, each)
+use CatchLib.Kinds (K, V, size)
+use CatchLib.Kinds.K.*
+use More (two, rank)
+use Std.Test (assertEq)
+
+line : (k : [] K) -> String
+line k = case two k (make k) of (x, s) -> show k x ++ " " ++ s ++ " ${size k} ${rank k}"
+
+main : () -> () ! Eff
+main () = putStr (each (\(k : [] K) (s : String) -> s ++ line k ++ "\n") "")
+
+@test
+sizes : () -> () ! Test
+sizes () = assertEq (each (\k n -> n + size k) 0) 33 "sizes"

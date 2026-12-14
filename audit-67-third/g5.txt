@@ -1,0 +1,145 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+plus : Nat -> Nat -> Nat
+plus Z m = m
+plus (S n) m = S (plus n m)
+cong : {a b : Type} -> {x y : a} -> (f : [0] a -> b) -> Eq x y -> Eq (f x) (f y)
+cong f Eq.Refl = Eq.Refl
+map : {a b : Type} -> (f : a -> b) -> (xs : List a) -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+len : {a : Type} -> List a -> Nat
+len Nil = Z
+len (x :: xs) = S (len xs)
+%%
+-- q1 good list lemmas
+appNil : {a : Type} -> (xs : List a) -> Eq (app xs Nil) xs
+appNil Nil = Eq.Refl
+appNil (x :: xs) = cong (\r -> x :: r) (appNil xs)
+appAssoc : {a : Type} -> (xs ys zs : List a) -> Eq (app (app xs ys) zs) (app xs (app ys zs))
+appAssoc Nil ys zs = Eq.Refl
+appAssoc (x :: xs) ys zs = cong (\r -> x :: r) (appAssoc xs ys zs)
+mapLen : {a b : Type} -> (f : a -> b) -> (xs : List a) -> Eq (len (map f xs)) (len xs)
+mapLen f Nil = Eq.Refl
+mapLen f (x :: xs) = cong S (mapLen f xs)
+mapComp : {a b c : Type} -> (f : b -> c) -> (g : a -> b) -> (xs : List a) -> Eq (map f (map g xs)) (map (\x -> f (g x)) xs)
+mapComp f g Nil = Eq.Refl
+mapComp f g (x :: xs) = cong (\r -> f (g x) :: r) (mapComp f g xs)
+%%
+-- q2 good rose map lemma with nested map in a type
+data R = R (List R)
+size : R -> Nat
+size (R.R ks) = S (sum (map size ks))
+sum : List Nat -> Nat
+sum Nil = Z
+sum (x :: xs) = plus x (sum xs)
+lem : (r : R) -> Eq (size r) (size r)
+lem r = Eq.Refl
+one : Eq (size (R.R (R.R Nil :: R.R Nil :: Nil))) (S (S (S Z)))
+one = Eq.Refl
+mir : R -> R
+mir (R.R ks) = R.R (map mir ks)
+two : Eq (mir (R.R (R.R Nil :: Nil))) (R.R (R.R Nil :: Nil))
+two = Eq.Refl
+%%
+-- q3 good function not a case at its head in a type, closed
+count : Nat -> Nat
+count n = S (case n of { Z -> Z; S m -> count m })
+t : Eq (count (S (S Z))) (S (S (S Z)))
+t = Eq.Refl
+%%
+-- q4 good function not a case at its head in a type, open under constructor
+count : Nat -> Nat
+count n = S (case n of { Z -> Z; S m -> count m })
+t : (n : Nat) -> Eq (count Z) (S Z)
+t n = Eq.Refl
+%%
+-- q5 good sorted insertion indexed by proofs
+data Le : Nat -> Nat -> Type where
+  LZ : {n : Nat} -> Le Z n
+  LS : {n m : Nat} -> Le n m -> Le (S n) (S m)
+data Or2 (a b : Type) = In1 a | In2 b
+tot : (n m : Nat) -> Or2 (Le n m) (Le m n)
+tot Z m = Or2.In1 Le.LZ
+tot (S n) Z = Or2.In2 Le.LZ
+tot (S n) (S m) = case tot n m of { Or2.In1 p -> Or2.In1 (Le.LS p); Or2.In2 p -> Or2.In2 (Le.LS p) }
+data Srt : Nat -> Type where
+  SN : {b : Nat} -> Srt b
+  SC : {b : Nat} -> (x : Nat) -> Le b x -> Srt x -> Srt b
+ins : {b : Nat} -> (x : Nat) -> Le b x -> Srt b -> Srt b
+ins x p Srt.SN = Srt.SC x p Srt.SN
+ins x p (Srt.SC y q r) = case tot x y of { Or2.In1 l -> Srt.SC x p (Srt.SC y l r); Or2.In2 l -> Srt.SC y q (ins x l r) }
+isort : List Nat -> Srt Z
+isort Nil = Srt.SN
+isort (x :: xs) = ins x Le.LZ (isort xs)
+%%
+-- q6 good universe of codes decoded with functions
+data U = Na | Ar U U | Pi2 (Nat -> U)
+El : U -> Type
+El U.Na = Nat
+El (U.Ar a b) = El a -> El b
+El (U.Pi2 f) = (n : Nat) -> El (f n)
+dflt : (u : U) -> El u
+dflt U.Na = Z
+dflt (U.Ar a b) = \x -> dflt b
+dflt (U.Pi2 f) = \n -> dflt (f n)
+%%
+-- q7 good well-founded by fuel proof
+data Ac : Nat -> Type where
+  Ac : {n : Nat} -> ((m : Nat) -> Eq (S m) n -> Ac m) -> Ac n
+go : (n : Nat) -> Ac n -> Nat
+go Z a = Z
+go (S n) (Ac.Ac f) = S (go n (f n Eq.Refl))
+acc : (n : Nat) -> Ac n
+acc n = Ac.Ac (h n)
+h : (n : Nat) -> (m : Nat) -> Eq (S m) n -> Ac m
+h (S n) m Eq.Refl = acc m
+%%
+-- q8 good proof by mutual even odd
+data Ev : Nat -> Type where
+  EZ : Ev Z
+  ES : {n : Nat} -> Od n -> Ev (S n)
+data Od : Nat -> Type where
+  OS : {n : Nat} -> Ev n -> Od (S n)
+evod : (n : Nat) -> Nat -> Nat
+evod n Z = n
+evod n (S m) = evod (S n) m
+ee : {n m : Nat} -> Ev n -> Ev m -> Ev (plus n m)
+ee Ev.EZ q = q
+ee (Ev.ES p) q = Ev.ES (oe p q)
+oe : {n m : Nat} -> Od n -> Ev m -> Od (plus n m)
+oe (Od.OS p) q = Od.OS (ee p q)
+%%
+-- q9 good finite sets, weakening and substitution of de Bruijn terms
+data F : Nat -> Type where
+  FZ : {n : Nat} -> F (S n)
+  FS : {n : Nat} -> F n -> F (S n)
+data T : Nat -> Type where
+  V : {n : Nat} -> F n -> T n
+  L : {n : Nat} -> T (S n) -> T n
+  A : {n : Nat} -> T n -> T n -> T n
+lift : {n m : Nat} -> (F n -> F m) -> F (S n) -> F (S m)
+lift r F.FZ = F.FZ
+lift r (F.FS i) = F.FS (r i)
+ren : {n m : Nat} -> (F n -> F m) -> T n -> T m
+ren r (T.V i) = T.V (r i)
+ren r (T.L b) = T.L (ren (lift r) b)
+ren r (T.A f a) = T.A (ren r f) (ren r a)
+ups : {n m : Nat} -> (F n -> T m) -> F (S n) -> T (S m)
+ups s F.FZ = T.V F.FZ
+ups s (F.FS i) = ren (\j -> F.FS j) (s i)
+sub : {n m : Nat} -> (F n -> T m) -> T n -> T m
+sub s (T.V i) = s i
+sub s (T.L b) = T.L (sub (ups s) b)
+sub s (T.A f a) = T.A (sub s f) (sub s a)
+nf : {n : Nat} -> Nat -> T n -> T n
+nf Z t = t
+nf (S k) (T.A f a) = case nf k f of { T.L b -> nf k (sub (\i -> case i of { F.FZ -> a; F.FS j -> T.V j }) b); g -> T.A g (nf k a) }
+nf (S k) (T.L b) = T.L (nf k b)
+nf k t = t

@@ -1,0 +1,20 @@
+use Core (Rep)
+use Core.Rep.*
+
+@pub
+data Ex : Type -> Type 1 where
+  Lit : {a : Type} -> Rep a -> a -> Ex a
+  Add : {a : Type} -> Rep a -> Ex a -> Ex a -> Ex a
+  If : {a : Type} -> Ex Int -> Ex a -> Ex a -> Ex a
+  Pair : {a b : Type} -> Ex a -> Ex b -> Ex (a, b)
+  Snd : {a b : Type} -> Ex (a, b) -> Ex b
+  Say : {a : Type} -> Rep a -> Ex a -> Ex a
+
+@pub
+size : {a : Type} -> Ex a -> Int
+size (Ex.Lit r x) = 1
+size (Ex.Add r a b) = size a + size b + 1
+size (Ex.If c a b) = size c + size a + size b + 1
+size (Ex.Pair a b) = size a + size b + 1
+size (Ex.Snd p) = size p + 1
+size (Ex.Say r a) = size a + 1

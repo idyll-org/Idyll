@@ -1,0 +1,52 @@
+use Typed (Ty, Val, Expr, eval, show)
+use Typed.Ty.*
+use Env (Env, blank, showEnv)
+use CatchLib (each)
+use CatchLib.Kinds (K, size)
+
+-- `n` of them, as the type's list
+@pub
+many : (t : [] Ty) -> (n : [] Int) -> (f : [] (Int -> Val t)) -> Val (TList t)
+many t n f = go n Nil
+  where
+    go : (i : [] Int) -> List (Val t) -> List (Val t)
+    go i acc = if i <= 0 then acc else go (i - 1) (f (i - 1) :: acc)
+
+@pub
+table : (t : [] Ty) -> List (Val t) -> String
+table t xs = rows xs 1
+  where
+    rows : List (Val t) -> (i : [] Int) -> String
+    rows Nil i = end i
+    rows (x :: rest) i = "${i}: " ++ show t x ++ "\n" ++ rows rest (i + 1)
+    end : Int -> String
+    end _ = let go : Int -> String
+                go j = if j <= 0 then "" else "-" ++ go (j - 1)
+            in go 3
+
+@pub
+weight : Int
+weight = each (\k n -> n + size k) 0
+
+-- an effect that hands out values of any type of the language
+@pub
+effect Give where
+  give : (t : Ty) -> Val t
+  kept : {a : Type} -> a -> a
+
+@pub
+giving : {a : Type} -> (body : () -> a ! {Give | e}) -> a ! e
+giving body = handle body () with
+  return x -> x
+  give t k -> k (Typed.zero t)
+  kept x k -> k x
+
+@pub
+counted : {a : Type} -> (body : () -> a ! {Give | e}) -> (a, Int) ! e
+counted body = threaded body 0
+
+threaded : {a : Type} -> (body : () -> a ! {Give | e}) -> (Int -> (a, Int) ! e) ! e
+threaded body = handle body () with
+  return x -> \n -> (x, n)
+  give t k -> \n -> k (Typed.zero t) (n + 1)
+  kept x k -> \n -> k x (n + 10)

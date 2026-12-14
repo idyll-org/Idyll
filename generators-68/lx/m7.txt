@@ -1,0 +1,56 @@
+--PRE
+use Std.State (State, get, put, runState)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RX : Rep (List String)
+  RG : Rep (Int -> Int)
+use Rep.*
+data Dyn : Type 1 where
+  Dyn : {a : Type} -> Rep a -> a -> Dyn
+%%%
+-- 1 a list
+f : {a : Type} -> Rep a -> (x : [] a) -> () ! State (List String)
+f RX x = put x
+f r x = ()
+(runState Nil (\u -> f RI 4), runState Nil (\u -> f RX ("a" :: Nil)))
+%%%
+-- 2 a hidden type, its constructor known at the call
+f : Dyn -> () ! State String
+f (Dyn.Dyn RS x) = put x
+f d = ()
+(runState "" (\u -> f (Dyn.Dyn RI 4)), runState "" (\u -> f (Dyn.Dyn RS "a")))
+%%%
+-- 3 the value at two places, boxed and not
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Int ! State String
+f RS x = let _ = put x in stringByteLength x
+f RI x = x
+f r x = 0
+(runState "" (\u -> f RI 4), runState "" (\u -> f RS "a"))
+%%%
+-- 4 only called at a string: is it right then
+f : {a : Type} -> Rep a -> (x : [] a) -> () ! State String
+f RS x = put x
+f r x = ()
+runState "" (\u -> f RS "abc")
+%%%
+-- 5 through a let
+f : {a : Type} -> Rep a -> (x : [] a) -> () ! State String
+f RS x = let y = x ++ "" in put y
+f r x = ()
+(runState "" (\u -> f RI 4), runState "" (\u -> f RS "a"))
+%%%
+-- 6 a recursive function, at a number first
+f : {a : Type} -> (r : [] Rep a) -> (n : [] Int) -> (x : [] a) -> () ! {State String, Div}
+f RS n x = if n <= 0 then put x else f RS (n - 1) (x ++ ".")
+f RI n x = if n <= 0 then () else f RI (n - 1) (x + 1)
+f r n x = ()
+(runState "" (\u -> f RI 4 4), runState "" (\u -> f RS 2 "a"))
+%%%
+-- 7 given as a function
+f : {a : Type} -> Rep a -> (x : [] a) -> () ! State String
+f RS x = put x
+f r x = ()
+ap : (Int -> () ! State String) -> () ! State String
+ap g = g 5
+(runState "" (\u -> ap (f RI)), runState "" (\u -> f RS "a"))

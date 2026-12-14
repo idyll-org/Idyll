@@ -1,0 +1,29 @@
+use Format (Fmt, format, Takes)
+use Format.Fmt.*
+use Typed (Ty, Val, show, zero)
+use Typed.Ty.*
+
+greet : Fmt
+greet = Lit "hello, " (Str (Lit ": " (D (Lit " and " (Fl Stop)))))
+
+-- formats for a type
+fmtOf : Ty -> Fmt
+fmtOf TInt = D Stop
+fmtOf TStr = Str Stop
+fmtOf _ = Stop
+
+line : (t : [] Ty) -> (x : [] Val t) -> String
+line t x = show t x ++ " " ++ other t x
+  where
+    other : (t : [] Ty) -> Val t -> String
+    other TInt n = format (fmtOf TInt) (n + 1)
+    other TStr s = format (fmtOf TStr) (s ++ "!")
+    other t _ = format (fmtOf TBool)
+
+main : () -> () ! Eff
+main () =
+  let a = putStrLn (format greet "you" 3 2.5) in
+  let b = putStrLn (format (D (Lit "/" (D Stop))) 1 2) in
+  let c = putStrLn (line TInt 4) in
+  let d = putStrLn (line TStr "s") in
+  putStrLn (line (TList TInt) (zero (TList TInt)))

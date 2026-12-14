@@ -1,0 +1,236 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+f : Int -> Int ! State (Int -> Int)
+f n = let g = (get () : Int -> Int) in let u = put (\x -> g (x + n)) in g n
+case runState (\x -> x * 2) (\u -> f 3 + f 4) of (a, g) -> (a, g 1)
+%%
+-- grades that differ
+f : Int -> Int ! Exn ((x : [] Int) -> Int)
+f n = throw (\(x : [] Int) -> x + x + n)
+g : Int -> Int ! Exn ((x : [] Int) -> Int)
+g n = f n
+h : Int -> Int
+h n = case toR (\u -> g n) of { Ok n -> n; Err k -> k 5 }
+h 2
+%%
+f : Int -> Int ! Exn ((x : [] Int) -> Int)
+f n = throw (\(x : [] Int) -> x + x + n)
+g : Int -> Int ! Exn ((x : Int) -> Int)
+g n = f n
+1
+%%
+f : Int -> Int ! Exn ((x : Int) -> Int)
+f n = throw (\(x : Int) -> x + n)
+g : Int -> Int ! Exn ((x : [] Int) -> Int)
+g n = f n
+h : Int -> Int
+h n = case toR (\u -> g n) of { Ok n -> n; Err k -> k 5 }
+h 2
+%%
+f : Int -> Int ! Exn ((x : [1] Int) -> Int)
+f n = throw (\(x : [1] Int) -> x + n)
+g : Int -> Int ! Exn ((x : [0..1] Int) -> Int)
+g n = f n
+1
+%%
+-- implicit against explicit
+f : Int -> Int ! Exn ({a : Type} -> a -> Int)
+f n = throw (\{a} x -> n)
+1
+%%
+f : ({a : Type} -> a -> a) -> Int ! Exn ({a : Type} -> a -> a)
+f n = throw {_} n
+g : ({a : Type} -> a -> a) -> Int ! Exn ({b : Type} -> b -> b)
+g n = f n
+h : ({a : Type} -> a -> a) -> Int ! Exn ((a : Type) -> a -> a)
+h n = f n
+1
+%%
+-- effects in the function's type
+f : (Int -> Int ! Log) -> Int ! Exn (Int -> Int ! Log)
+f g = throw g
+f2 : (Int -> Int ! Log) -> Int ! Exn (Int -> Int ! {Log})
+f2 g = f g
+f3 : (Int -> Int ! Log) -> Int ! Exn (Int -> Int ! Ask)
+f3 g = f g
+1
+%%
+f : (Int -> Int ! Log) -> Int ! Exn (Int -> Int ! {Log, Ask})
+f g = throw g
+f2 : (Int -> Int ! Log) -> Int ! Exn (Int -> Int ! {Ask, Log})
+f2 g = f g
+f3 : (Int -> Int ! Log) -> Int ! Exn (Int -> Int)
+f3 g = f g
+1
+%%
+-- dependent function's type
+F : Bool -> Type
+F True = Int
+F False = String
+f : ((b : [] Bool) -> F b) -> Int ! Exn ((b : [] Bool) -> F b)
+f g = throw g
+f2 : ((b : [] Bool) -> F b) -> Int ! Exn ((c : [] Bool) -> F c)
+f2 g = f g
+f3 : ((b : [] Bool) -> F b) -> Int ! Exn ((c : [] Bool) -> F True)
+f3 g = f g
+case toR (\u -> f2 (\b -> case b of { True -> 3; False -> "ab" })) of { Ok n -> (n, "o"); Err g -> (g True, g False) }
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f : (b : [] Bool) -> (F b -> Int) -> Int ! Exn (F b -> Int)
+f b g = throw g
+f2 : (c : [] Bool) -> (F c -> Int) -> Int ! Exn (F c -> Int)
+f2 True g = f True (\x -> g x + 1)
+f2 False g = throw (\x -> g (x ++ "!"))
+case toR (\u -> f2 True (\x -> x)) of { Ok n -> n; Err g -> g 5 }
+%%
+-- alias
+K : Type -> Type
+K a = a -> Int
+f : K Int -> Int ! Exn (K Int)
+f g = throw g
+f2 : K Int -> Int ! Exn (Int -> Int)
+f2 g = f (\x -> g x * 2)
+case toR (\u -> f2 (\x -> x + 1)) of { Ok n -> n; Err g -> g 5 }
+%%
+-- metas not solved yet: the first says
+f : Int -> Int
+f n = case toR (\u -> if n > 3 then throw (\x -> x + 1) else throw (\(x : Int) -> x * n)) of { Ok n -> n; Err g -> g 5 }
+(f 1, f 4)
+%%
+f : Int -> Int
+f n = case toR (\u -> if n > 3 then throw Nil else throw (n :: Nil)) of { Ok n -> n; Err Nil -> 0; Err (x :: xs) -> x }
+(f 1, f 4)
+%%
+-- two effects the same or not in one row
+f : (Int -> Int) -> Int ! {Exn (Int -> Int), Exn Int}
+f g = if g 1 > 3 then throw g else throw (g 1)
+f2 : (Int -> Int) -> Int ! {Exn Int, Exn (Int -> Int)}
+f2 g = f g
+1
+%%
+-- grade variables
+data Bx (g : Grade) (a : Type) = Bx (a [g])
+f : {g : Grade} -> Bx g Int -> Int ! Exn (Bx g Int)
+f x = throw x
+f2 : {h : Grade} -> Bx h Int -> Int ! Exn (Bx h Int)
+f2 x = f x
+f3 : {h : Grade} -> Bx h Int -> Int ! Exn (Bx 1 Int)
+f3 x = f x
+1
+%%
+data Bx (g : Grade) (a : Type) = Bx (a [g])
+f : {g h : Grade} -> Bx (g + h) Int -> Int ! Exn (Bx (g + h) Int)
+f x = throw x
+f2 : {g h : Grade} -> Bx (g + h) Int -> Int ! Exn (Bx (h + g) Int)
+f2 x = f {g} {h} x
+f3 : {g h : Grade} -> Bx (g * h + 1) Int -> Int ! Exn (Bx (1 + h * g) Int)
+f3 x = throw x
+1
+%%
+-- box types
+f : Int [2] -> Int ! Exn (Int [2])
+f x = throw x
+f2 : Int [2] -> Int ! Exn (Int [3])
+f2 x = f x
+1
+%%
+-- a type that is a case
+f : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f b x = throw x
+f2 : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f2 b x = f b x
+f3 : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f3 True x = f True (x + 1)
+f3 False x = throw (x ++ "a")
+f4 : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then String else Int)
+f4 b x = f b x
+1
+%%
+f : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f b x = throw x
+f2 : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f2 b x = f b x
+f3 : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f3 True x = f True (x + 1)
+f3 False x = throw (x ++ "a")
+f5 : (b c : [] Bool) -> (if b then Int else String) -> Int ! Exn (if c then Int else String)
+f5 True True x = f True (x + 1)
+f5 True False x = f False "q"
+f5 False c x = throw x
+1
+%%
+f : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f b x = throw x
+f3 : (b : [] Bool) -> (if b then Int else String) -> Int ! Exn (if b then Int else String)
+f3 True x = f True (x + 1)
+f3 False x = throw (x ++ "a")
+(toI (\u -> f3 True 3), toS (\u -> f3 False "n"))
+%%
+-- partial application of a family
+f : {g : Type -> Type} -> g Int -> Int ! Exn (g Int)
+f x = throw x
+f2 : List Int -> Int ! Exn (List Int)
+f2 x = f x
+f3 : {g : Type -> Type} -> g Int -> Int ! Exn (List Int)
+f3 x = f x
+1
+%%
+-- an effect as an argument of a type
+data Th (e : Effect) = Th (() -> Int ! e)
+f : Th Log -> Int ! Exn (Th Log)
+f x = throw x
+f2 : Th {Log} -> Int ! Exn (Th {Log})
+f2 x = f x
+f4 : Th {Log, Ask} -> Int ! Exn (Th {Ask, Log})
+f4 x = throw x
+f3 : Th Log -> Int ! Exn (Th Ask)
+f3 x = f x
+1

@@ -1,0 +1,47 @@
+use Kinds (K, V, size)
+use Kinds.K.*
+
+-- what is there for a kind that has nothing of its own
+@pub
+make : (k : K) -> V k
+make A = 1
+make B = "b"
+make (C n) = n > 2
+make (D m n) = go m
+  where
+    go : Int -> Int
+    go i = if i <= 0 then n else go (i - 1) + 1
+make (E s) = s
+
+@pub
+show : (k : [] K) -> (x : [] V k) -> String
+show A n = showInt n
+show B s = s
+show (C n) b = if b then "T" else "F"
+show (E t) s = t ++ "/" ++ s
+show k x = "other" ++ stars (size k)
+  where
+    stars : Int -> String
+    stars n = if n <= 0 then "" else "*" ++ stars (n - 1)
+
+-- `n` copies, of any kind but `A` with a mark after each
+@pub
+copies : (k : [] K) -> (n : [] Int) -> (x : [] V k) -> String
+copies A n x = go n
+  where
+    go : Int -> String
+    go i = if i <= 0 then "" else show A x ++ go (i - 1)
+copies k n x = go n ""
+  where
+    go : Int -> (acc : [] String) -> String
+    go i acc = if i <= 0 then acc else back (i - 1) (acc ++ show k x ++ ",")
+    back : Int -> (acc : [] String) -> String
+    back i acc = go i acc
+
+@pub
+each : {a : Type} -> (f : [] (K -> a -> a)) -> a -> a
+each f z = go #[A, B, C 3, D 2 5, E "e"] z
+  where
+    go : List K -> a -> a
+    go Nil z = z
+    go (k :: ks) z = go ks (f k z)

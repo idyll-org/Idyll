@@ -1,0 +1,220 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data T = L | U T | B T T
+use T.*
+data P (a : Type) (c : Type) = P a c
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+map : {a b : Type} -> (f : a -> b) -> (xs : List a) -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+ap : (Nat -> Nat) -> Nat -> Nat
+ap f n = f n
+%%
+-- h1 good function result waits, open use
+f : T -> Nat -> Nat
+f t = case t of { L -> \n -> n; U a -> \n -> S (f a n); B a b -> \n -> f a (f b n) }
+p : (t : T) -> (n : Nat) -> Eq (f t n) (f t n)
+p t n = Eq.Refl
+q : (t : T) -> Eq (f t) (f t)
+q t = Eq.Refl
+g : T -> Nat
+g L = Z
+g (U a) = f a (g a)
+g (B a b) = add (g a) (f b Z)
+r : Eq (g (U (B L (U L)))) (S (S Z))
+r = Eq.Refl
+%%
+-- h2 good function result in lambda with inner case under it
+f : T -> Nat -> Nat
+f t = \n -> S (case t of { L -> n; U a -> f a n; B a b -> f a (f b n) })
+p : (t : T) -> (n : Nat) -> Eq (f t n) (f t n)
+p t n = Eq.Refl
+q : (t : T) -> Eq (f t) (f t)
+q t = Eq.Refl
+r : Eq (f (U L) Z) (S (S Z))
+r = Eq.Refl
+%%
+-- h3 good let then lambda
+f : T -> Nat -> Nat
+f t = let k = S Z in \n -> S (case t of { L -> add k n; U a -> f a n; B a b -> f a (f b n) })
+q : (t : T) -> Eq (f t) (f t)
+q t = Eq.Refl
+p : (t : T) -> (n : Nat) -> Eq (f t n) (f t n)
+p t n = Eq.Refl
+g : T -> Nat
+g L = f L Z
+g (U a) = f a (g a)
+g (B a b) = f (B a b) (g a)
+%%
+-- h4 good given to a function in an argument
+f : T -> Nat
+f t = ap (\q -> case t of { L -> q; U a -> f a; B a b -> add (f a) (f b) }) Z
+p : (t : T) -> Eq (f t) (f t)
+p t = Eq.Refl
+g : T -> Nat
+g L = f L
+g (U a) = add (f a) (g a)
+g (B a b) = f (B a b)
+%%
+-- h5 good type family with inner case in a pair, recursion over its values
+F : Nat -> Type
+F n = P Nat (case n of { Z -> Nat; S m -> F m })
+mk : (n : Nat) -> F n
+mk Z = P.P Z Z
+mk (S n) = P.P n (mk n)
+g : (n : Nat) -> F n -> Nat
+g Z (P.P a b) = add a b
+g (S n) (P.P a r) = add a (g n r)
+x : Eq (g (S (S Z)) (mk (S (S Z)))) (S Z)
+x = Eq.Refl
+%%
+-- h6 good type family with inner case as an argument of List
+F : Nat -> Type
+F n = List (case n of { Z -> Nat; S m -> F m })
+g : (n : Nat) -> F n -> Nat
+g Z xs = case xs of { Nil -> Z; x :: r -> x }
+g (S n) xs = case xs of { Nil -> Z; x :: r -> g n x }
+y : F (S Z)
+y = (S Z :: Nil) :: Nil
+%%
+-- h7 good rose with inner map case
+data R = R Nat (List R)
+sum : List Nat -> Nat
+sum Nil = Z
+sum (x :: xs) = add x (sum xs)
+f : R -> Nat
+f r = S (sum (map (\k -> case k of { R.R n ks -> add n (f k) }) (case r of { R.R n ks -> ks })))
+p : (r : R) -> Eq (f r) (f r)
+p r = Eq.Refl
+h : R -> Nat
+h (R.R n ks) = sum (map (\k -> add (f k) (h k)) ks)
+%%
+-- h8 good method with inner case, transparent instance
+trait Sz (a : Type) where
+  siz : a -> Nat
+instance Sz T where
+  siz t = S (case t of { L -> Z; U a -> siz a; B a b -> add (siz a) (siz b) })
+p : (t : T) -> Eq (siz t) (siz t)
+p t = Eq.Refl
+g : T -> Nat
+g L = siz L
+g (U a) = add (siz a) (g a)
+g (B a b) = siz (B a b)
+%%
+-- h9 good instance and function in one group with inner cases
+trait Sz (a : Type) where
+  siz : a -> Nat
+data R = R Nat (List R)
+all : List R -> Nat
+all xs = S (case xs of { Nil -> Z; x :: r -> add (siz x) (all r) })
+instance Sz R where
+  siz r = S (case r of { R.R n ks -> all ks })
+p : (r : R) -> Eq (siz r) (siz r)
+p r = Eq.Refl
+q : (r : List R) -> Eq (all r) (all r)
+q r = Eq.Refl
+g : List R -> Nat
+g Nil = Z
+g (x :: xs) = add (siz x) (add (all xs) (g xs))
+%%
+-- h10 good instance with parameter
+trait Sz (a : Type) where
+  siz : a -> Nat
+instance Sz Nat where
+  siz n = n
+data Ro a = Ro a (List (Ro a))
+instance Sz a => Sz (List a) where
+  siz xs = S (case xs of { Nil -> Z; x :: r -> add (siz x) (siz r) })
+instance Sz a => Sz (Ro a) where
+  siz r = S (case r of { Ro.Ro x ks -> add (siz x) (siz ks) })
+p : (r : Ro Nat) -> Eq (siz r) (siz r)
+p r = Eq.Refl
+q : Sz a => (r : Ro a) -> Eq (siz r) (siz r)
+q r = Eq.Refl
+%%
+-- h11 good a handler inside a case that moves
+effect Ask where
+  ask : () -> Nat
+f : T -> Nat
+f t = S (case t of { L -> Z; U a -> handle g a with { return x -> x; ask u k -> k (f a) }; B a b -> f b })
+g : T -> Nat ! Ask
+g t = add (ask ()) (f t)
+p : (t : T) -> Eq (f t) (f t)
+p t = Eq.Refl
+%%
+-- h12 good effectful one with inner case
+effect Ask where
+  ask : () -> Nat
+f : T -> Nat ! Ask
+f t = add (ask ()) (case t of { L -> ask (); U a -> f a; B a b -> add (f b) (f a) })
+run : T -> Nat
+run t = handle f t with
+  return x -> x
+  ask u k -> k (S Z)
+p : (t : T) -> Eq (run t) (run t)
+p t = Eq.Refl
+%%
+-- h13 good polymorphic nested data inner case
+data N a = E | C a (N (P a a))
+f : {a : Type} -> N a -> Nat
+f n = S (case n of { N.E -> Z; N.C x r -> f r })
+p : {a : Type} -> (n : N a) -> Eq (f n) (f n)
+p n = Eq.Refl
+c : Eq (f (N.C Z (N.C (P.P Z Z) N.E))) (S (S (S Z)))
+c = Eq.Refl
+%%
+-- h14 good int recursion with inner if
+f : Int -> Int
+f n = 1 + (if n < 1 then 0 else f (n - 1))
+c : Eq (f 5) 6
+c = Eq.Refl
+p : (n : Int) -> Eq (f n) (f n)
+p n = Eq.Refl
+g : Int -> Int
+g n = if n < 1 then f n else f n + g (n - 1)
+q : (n : Int) -> Eq (g n) (g n)
+q n = Eq.Refl
+%%
+-- h15 good linear
+f : (t : [1] T) -> Nat
+f t = S (case t of { L -> Z; U a -> f a; B a b -> add (f a) (f b) })
+p : (t : T) -> Eq (f (U t)) (S (f t))
+p t = Eq.Refl
+%%
+-- h16 good indexed data whose alternatives change the type of other arguments
+data V : Nat -> Type where
+  N : V Z
+  C : {n : Nat} -> Nat -> V n -> V (S n)
+zip : {n : Nat} -> V n -> V n -> V n
+zip v w = case v of { V.N -> V.N; V.C x r -> case w of { V.C y s -> V.C (add x y) (zip r s) } }
+sm : {n : Nat} -> V n -> V n -> Nat
+sm v w = S (case v of { V.N -> Z; V.C x r -> (case w of { V.C y s -> add x (sm s r) }) })
+p : {n : Nat} -> (x : Nat) -> (r s : V n) -> Eq (sm (V.C x r) (V.C x s)) (S (add x (sm s r)))
+p x r s = Eq.Refl
+q : {n : Nat} -> (v w : V n) -> Eq (sm v w) (sm v w)
+q v w = Eq.Refl
+%%
+-- h17 good tail through application of a case
+f : T -> Nat -> Nat
+f t n = (case t of { L -> \m -> m; U a -> f a; B a b -> \m -> f a (f b m) }) (S n)
+p : (t : T) -> (n : Nat) -> Eq (f (U t) n) (f t (S n))
+p t n = Eq.Refl
+q : (t : T) -> Eq (f t) (f t)
+q t = Eq.Refl
+%%
+-- h18 good scrutinee is the recursion
+f : T -> Nat
+f t = case (case t of { L -> Z; U a -> f a; B a b -> add (f a) (f b) }) of { Z -> S Z; S n -> add n n }
+p : (t : T) -> Eq (f t) (f t)
+p t = Eq.Refl
+g : T -> Nat
+g L = f L
+g (U a) = case f a of { Z -> g a; S n -> n }
+g (B a b) = add (f (B b a)) (g a)
+c : Eq (g (B L L)) (g (B L L))
+c = Eq.Refl

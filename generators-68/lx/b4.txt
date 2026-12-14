@@ -1,0 +1,249 @@
+-- 76 generic stateful helpers at several types
+use Std.State (State, get, put, modify, runState)
+push : {a : Type} -> a -> () ! State (List a)
+push x = modify (\xs -> x :: xs)
+pop : {a : Type} -> (d : a) -> a ! State (List a)
+pop {a} d = take (get () : List a)
+  where
+    take : List a -> a ! State (List a)
+    take Nil = d
+    take (x :: xs) = let _ = put xs in x
+swap : {a : Type} -> (d : [] a) -> () ! State (List a)
+swap d = let x = pop d in let y = pop d in let _ = push x in push y
+(runState (1 :: 2 :: 3 :: Nil) (\u -> let _ = swap 0 in pop 9), runState ("a" :: Nil) (\u -> let _ = push "b" in let _ = swap "" in pop "z"), runState Nil (\u -> pop 2.5))
+%%%
+-- 77 a supply of fresh names over an expression, two effects of one family at two types
+use Std.State (State, get, put, runState)
+use Std.Exn (Exn, throw, toResult)
+data E = V String | L String E | A E E
+use E.*
+fresh : String -> String ! State Int
+fresh s = let n = get () in let _ = put (n + 1) in s ++ "${n}"
+ren : (g : [] List (String, String)) -> E -> E ! {State Int, Exn String}
+ren g (V x) = V (look g x)
+ren g (L x b) = let y = fresh "v" in L y (ren ((x, y) :: g) b)
+ren g (A f x) = let h = ren g f in A h (ren g x)
+look : List (String, String) -> (x : [] String) -> String ! Exn String
+look Nil x = throw x
+look ((y, z) :: r) x = if x == y then z else look r x
+sh : E -> String
+sh (V x) = x
+sh (L x b) = "(" ++ x ++ "." ++ sh b ++ ")"
+sh (A f x) = sh f ++ " " ++ sh x
+(toResult (\u -> case runState 0 (\u -> ren Nil (L "x" (L "x" (A (V "x") (V "x"))))) of (e, n) -> (sh e, n)), toResult (\u -> case runState 0 (\u -> ren Nil (L "x" (V "y"))) of (e, n) -> (sh e, n)))
+%%%
+-- 78 logging typed values: a writer of rendered fields
+use Std.Yield (Yield, yield, collect)
+data Fd : Type -> Type 1 where
+  FI : Fd Int
+  FS : Fd String
+  FL : {a : Type} -> Fd a -> Fd (List a)
+use Fd.*
+out : {a : Type} -> (f : [] Fd a) -> (x : [] a) -> () ! Yield String
+out FI n = yield "${n}"
+out FS s = yield ("'" ++ s ++ "'")
+out (FL f) Nil = yield "."
+out (FL f) (x :: xs) = let _ = out f x in out (FL f) xs
+collect (\u -> let _ = out FI 3 in let _ = out FS "a" in out (FL (FL FI)) ((1 :: 2 :: Nil) :: Nil :: Nil))
+%%%
+-- 79 the same, yielding the string as it is
+use Std.Yield (Yield, yield, collect)
+data Fd : Type -> Type 1 where
+  FI : Fd Int
+  FS : Fd String
+  FL : {a : Type} -> Fd a -> Fd (List a)
+use Fd.*
+out : {a : Type} -> (f : [] Fd a) -> (x : [] a) -> () ! Yield String
+out FI n = yield "${n}"
+out FS s = yield s
+out (FL f) Nil = ()
+out (FL f) (x :: xs) = let _ = out f x in out (FL f) xs
+collect (\u -> let _ = out FI 3 in let _ = out FS "a" in out (FL (FL FI)) ((1 :: 2 :: Nil) :: Nil :: Nil))
+%%%
+-- 80 a stack of any list of types, ops that push and pop as effects
+effect Mem (a : Type) where
+  alloc : a -> Int
+  load : Int -> a
+run : {a b : Type} -> (d : [] a) -> (() -> b ! {Mem a | e}) -> b ! e
+run d f = (thr d f) Nil
+thr : {a b : Type} -> (d : [] a) -> (() -> b ! {Mem a | e}) -> (List a -> b ! e) ! e
+thr d f = handle f () with
+  return x -> \s -> x
+  alloc v k -> \(s : [] List a) -> k (len s) (app s (v :: Nil))
+  load i k -> \(s : [] List a) -> k (at d i s) s
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+at : {a : Type} -> a -> (i : [] Int) -> List a -> a
+at d i Nil = d
+at d i (x :: xs) = if i == 0 then x else at d (i - 1) xs
+(run 0 (\u -> let a = alloc 5 in let b = alloc 6 in load a * 10 + load b), run "?" (\u -> let a = alloc "x" in load a ++ load 7), run 0.0 (\u -> run "n" (\u -> let a = alloc "s" in load a)))
+%%%
+-- 81 a generic cache: a map in a state, polymorphic in key and value
+use Std.State (State, get, put, runState)
+use Std.Collections.Map as M
+use Std.Collections.Map (Map)
+use Std.Cmp (Ord)
+cached : {k v : Type} -> {auto o : Ord k} -> (key : [] k) -> (f : k -> v) -> v ! State (Pair (Map k v) Int)
+cached {k} {v} key f = case (get () : Pair (Map k v) Int) of
+  (m, n) -> (case M.lookup key m of
+    Just v -> v
+    Nothing -> upd key (f key) m n)
+upd : {k v : Type} -> {auto o : Ord k} -> (key : [] k) -> (w : [] v) -> (m : [] Map k v) -> (n : [] Int) -> v ! State (Pair (Map k v) Int)
+upd key w m n = let _ = put (M.insert key w m, n + 1) in w
+t1 : () -> Int ! State (Pair (Map Int Int) Int)
+t1 u = cached 3 (\x -> x * x) + cached 4 (\x -> x * x) + cached 3 (\x -> 0)
+t2 : () -> String ! State (Pair (Map String String) Int)
+t2 u = let a = cached "a" (\x -> x ++ "!") in a ++ cached "a" (\x -> "no")
+(case runState (M.empty, 0) t1 of (x, (m, n)) -> (x, n), case runState (M.empty, 0) t2 of (x, (m, n)) -> (x, n))
+%%%
+-- 82 sorting by several keys, records in vectors
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Sort (sortVectorBy)
+use Std.Cmp (comparing, thenBy, reversed)
+record Emp = { name : String, dept : String, pay : Float, years : Int }
+es : Vector Emp
+es = V.fromList #[Emp { name = "ann", dept = "x", pay = 2.5, years = 3 }, Emp { name = "bob", dept = "y", pay = 1.5, years = 9 }, Emp { name = "cy", dept = "x", pay = 4.0, years = 1 }]
+total : Vector Emp -> Float
+total v = V.foldl (\(s : Float) (e : Emp) -> s + e.pay) 0.0 v
+(V.toList (V.map (\(e : Emp) -> e.name) (sortVectorBy (thenBy (comparing (\(e : Emp) -> e.dept) Std.String.compare) (reversed (comparing (\(e : Emp) -> e.years) Std.Num.Int.compare))) es)), total es, V.len (V.filter (\(e : Emp) -> e.pay > 2.0 and e.years > 1) es))
+%%%
+-- 83 type-level computation: matrices by Nat, identity, power
+use Std.Num.Nat (Nat, fromInt)
+use Std.Num.Nat.Nat.*
+use Std.Collections.Vec as V
+use Std.Collections.Vec (Vec)
+use Std.Collections.Vec.Vec.*
+Mat : Nat -> Nat -> Type -> Type
+Mat n m a = Vec n (Vec m a)
+tab : {a : Type} -> (n : Nat) -> (f : [] (Int -> a)) -> Vec n a
+tab n f = go n 0
+  where
+    go : (k : Nat) -> (i : [] Int) -> Vec k a
+    go Z i = Nil
+    go (S k) i = Cons (f i) (go k (i + 1))
+ident : (n : [] Nat) -> Mat n n Int
+ident n = tab n (\(i : [] Int) -> tab n (\(j : [] Int) -> if i == j then 1 else 0))
+cols : {n : Nat} -> {a : Type} -> (m : Nat) -> (x : [] Mat n m a) -> Mat m n a
+cols Z x = Nil
+cols (S m) x = Cons (V.map (\(r : Vec (S m) a) -> V.head r) x) (cols m (V.map (\(r : Vec (S m) a) -> V.tail r) x))
+mul : {n k : Nat} -> (m : [] Nat) -> Mat n k Int -> (b : Mat k m Int) -> Mat n m Int
+mul m a b = let c = cols m b in V.map (\(r : [] Vec k Int) -> V.map (\(q : Vec k Int) -> V.sum (V.zipWith (\x y -> x * y) r q)) c) a
+two : Nat
+two = S (S Z)
+f : Mat two two Int
+f = Cons (Cons 1 (Cons 1 Nil)) (Cons (Cons 1 (Cons 0 Nil)) Nil)
+V.toList (V.map (\(r : Vec two Int) -> V.toList r) (mul two (mul two f (mul two f f)) (ident two)))
+%%%
+-- 84 json decoding by a typed decoder record
+use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+record Dec (a : Type) = { run : Json -> Result String a }
+int : Dec Int
+int = Dec { run = \j -> case J.asInt j of { Just n -> Ok n; Nothing -> Err "int" } }
+str : Dec String
+str = Dec { run = \j -> case J.asString j of { Just s -> Ok s; Nothing -> Err "string" } }
+field : {a : Type} -> (k : [] String) -> (d : [] Dec a) -> Dec a
+field k d = Dec { run = \j -> case J.get k j of { Just v -> (Dec.run d) v; Nothing -> Err ("no " ++ k) } }
+both : {a b : Type} -> (p : [] Dec a) -> (q : [] Dec b) -> Dec (a, b)
+both p q = Dec { run = \(j : [] Json) -> case (Dec.run p) j of { Err e -> Err e; Ok x -> (case (Dec.run q) j of { Err e -> Err e; Ok y -> Ok (x, y) }) } }
+opt : {a : Type} -> (p : [] Dec a) -> Dec (Maybe a)
+opt p = Dec { run = \j -> case (Dec.run p) j of { Err e -> Ok Nothing; Ok x -> Ok (Just x) } }
+many : {a : Type} -> (p : [] Dec a) -> Dec (List a)
+many {a} p = Dec { run = \j -> case J.asArray j of { Nothing -> Err "array"; Just v -> V.foldr (\x (acc : Result String (List a)) -> case acc of { Err e -> Err e; Ok xs -> (case (Dec.run p) x of { Ok y -> Ok (y :: xs); Err e -> Err e }) }) (Ok Nil) v } }
+person : Dec (String, (Int, Maybe (List Int)))
+person = both (field "name" str) (both (field "age" int) (opt (field "xs" (many int))))
+dec : {a : Type} -> (d : [] Dec a) -> String -> Result String a
+dec d s = case J.parse s of { Ok j -> (Dec.run d) j; Err e -> Err e }
+(dec person "{\"name\":\"a\",\"age\":4,\"xs\":[1,2]}", dec person "{\"name\":\"a\",\"age\":4,\"xs\":[1,\"2\"]}", dec person "{\"name\":\"a\"}", dec (many str) "[\"p\",\"q\"]")
+%%%
+-- 85 simulation: a queue of events with closures and floats
+use Std.Collections.List as L
+data Ev = Ev Float (() -> List Ev) String
+at : Ev -> Float
+at (Ev.Ev t f s) = t
+insert : (e : [] Ev) -> (es : [] List Ev) -> List Ev
+insert e Nil = e :: Nil
+insert e (x :: xs) = if at e < at x then e :: x :: xs else x :: insert e xs
+run : List Ev -> (n : [] Int) -> List String ! Div
+run Nil n = Nil
+run (Ev.Ev t f s :: es) n = if n <= 0 then Nil else ("${t} " ++ s) :: run (more (f ()) es) (n - 1)
+more : List Ev -> (es : [] List Ev) -> List Ev
+more Nil es = es
+more (x :: xs) es = insert x (more xs es)
+tick : (t : [] Float) -> Ev ! Div
+tick t = Ev.Ev t (\u -> Ev.Ev (t + 1.5) (\u -> Nil) "tock" :: Nil) "tick"
+run (insert (tick 0.5) (insert (Ev.Ev 1.0 (\u -> Nil) "once") (Ev.Ev 3.0 (\u -> Nil) "end" :: Nil))) 10
+%%%
+-- 86 finding by a typed key in a store of mixed values, and updating
+data K : Type -> Type 1 where
+  KName : K String
+  KAge : K Int
+  KTags : K (List String)
+use K.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+eqK : {a b : Type} -> K a -> K b -> Maybe (Eq a b)
+eqK KName KName = Just Eq.Refl
+eqK KAge KAge = Just Eq.Refl
+eqK KTags KTags = Just Eq.Refl
+eqK a b = Nothing
+data Store : Type 1 where
+  Em : Store
+  Put : {a : Type} -> K a -> a -> Store -> Store
+use Store.*
+get : {a : Type} -> (k : [] K a) -> (d : a) -> Store -> a
+get k d Em = d
+get k d (Put j v s) = case eqK j k of { Just Eq.Refl -> v; Nothing -> get k d s }
+adj : {a : Type} -> (k : [] K a) -> (f : [] (a -> a)) -> Store -> Store
+adj k f Em = Em
+adj k f (Put j v s) = case eqK j k of { Just Eq.Refl -> Put j (f v) s; Nothing -> Put j v (adj k f s) }
+s : Store
+s = adj KAge (\n -> n + 1) (adj KTags (\t -> "z" :: t) (Put KName "ann" (Put KAge 41 (Put KTags ("x" :: Nil) Em))))
+(get KName "" s, get KAge 0 s, get KTags Nil s, get KAge 7 Em)
+%%%
+-- 87 a check with errors kept, not thrown: applicative by hand
+data Chk a = Bad (List String) | Good a
+use Chk.*
+ap : {a b : Type} -> Chk (a -> b) -> Chk a -> Chk b
+ap (Bad e) (Bad f) = Bad (Std.Collections.List.append e f)
+ap (Bad e) (Good x) = Bad e
+ap (Good f) (Bad e) = Bad e
+ap (Good f) (Good x) = Good (f x)
+infixl 4 `ap`
+record U = { nm : String, ag : Int, em : String }
+need : String -> (ok : Bool) -> String -> Chk String
+need s ok why = if ok then Good s else Bad (why :: Nil)
+mk : (n : [] String) -> (a : [] Int) -> (e : [] String) -> Chk U
+mk n a e = Good (\nm ag em -> U { nm, ag, em }) `ap` need n (stringByteLength n > 0) "name" `ap` (if a > 0 then Good a else Bad ("age" :: Nil)) `ap` need e (Std.String.contains "@" e) "email"
+sh : Chk U -> String
+sh (Good u) = u.nm
+sh (Bad es) = Std.String.join "," es
+(sh (mk "a" 3 "a@b"), sh (mk "" 0 "x"), sh (mk "q" 0 "x@"))
+%%%
+-- 88 an interpreter with a typed environment and typed errors thrown as values
+use Std.Exn (Exn, throw, toResult)
+data T : Type -> Type 1 where
+  I : T Int
+  S : T String
+use T.*
+data Ex : Type -> Type 1 where
+  N : Int -> Ex Int
+  Q : String -> Ex String
+  Fail : {a : Type} -> T a -> Ex String -> Ex a
+  Len : Ex String -> Ex Int
+  Rep : Ex Int -> Ex String -> Ex String
+  Try : {a : Type} -> T a -> Ex a -> (String -> Ex a) -> Ex a
+ev : {a : Type} -> Ex a -> a ! {Exn String, Div}
+ev (Ex.N n) = n
+ev (Ex.Q s) = s
+ev (Ex.Fail t e) = throw (ev e)
+ev (Ex.Len e) = stringByteLength (ev e)
+ev (Ex.Rep n e) = let k = ev n in if k > 3 then throw "too many" else Std.String.repeat (ev e) k
+ev (Ex.Try t e h) = case toResult (\u -> ev e) of { Ok x -> x; Err why -> ev (h why) }
+(toResult (\u -> ev (Ex.Len (Ex.Rep (Ex.N 3) (Ex.Q "ab")))), toResult (\u -> ev (Ex.Try I (Ex.Fail I (Ex.Q "boom")) (\w -> Ex.Len (Ex.Q w)))), toResult (\u -> ev (Ex.Try S (Ex.Rep (Ex.N 9) (Ex.Q "a")) (\w -> Ex.Q (w ++ "!")))), toResult (\u -> ev (Ex.Fail S (Ex.Q "out"))))

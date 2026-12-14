@@ -1,0 +1,37 @@
+use Typed (Ty, Val, Expr, eval, show, eq, zero, tyName)
+use Typed.Ty.*
+use Typed.Expr.*
+use Programs (Prog, all, inc)
+use Std.Test (assert)
+
+run : Prog -> String
+run (Prog.Prog t e) = let v = eval t e in show t v ++ " : " ++ tyName t ++ (if same t v then " (zero)" else "")
+  where
+    same : (t : [] Ty) -> (v : [] Val t) -> Bool
+    same t v = eq t v (zero t)
+
+-- a list of values of a type, put together
+fold : (t : [] Ty) -> (f : [] ((x : [] Val t) -> (y : [] Val t) -> Val t)) -> List (Val t) -> Val t
+fold t f xs = go (zero t) xs
+  where
+    go : (acc : [] Val t) -> List (Val t) -> Val t
+    go acc Nil = acc
+    go acc (x :: rest) = go (f acc x) rest
+
+main : () -> () ! Eff
+main () =
+  let a = go all in
+  let b = putStrLn (show TInt (fold TInt (\x y -> x + y) #[1, 2, 3])) in
+  putStrLn (show TStr (fold TStr (\x y -> x ++ y) #["p", "q"]))
+  where
+    go : List Prog -> () ! Console
+    go Nil = ()
+    go (p :: ps) = let u = putStrLn (run p) in go ps
+
+@test
+incs : () -> () ! Test
+incs () = assert (eq TInt (eval TInt (Ap TInt inc (I 2))) 3) "two and one"
+
+@test
+folds : () -> () ! Test
+folds () = assert (eq (TList TInt) (fold (TList TInt) (\x y -> y) #[#[1], #[2, 3]]) #[2, 3]) "the last"

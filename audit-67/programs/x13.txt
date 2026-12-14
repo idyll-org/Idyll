@@ -1,0 +1,59 @@
+data J = N Int | L (List J) | M (List J)
+data Style = Style String String
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+concat : List String -> String
+concat Nil = ""
+concat (x :: xs) = x ++ concat xs
+joinW : {a : Type} -> Style -> (a -> String) -> List a -> String
+joinW (Style.Style open close) f Nil = close
+joinW (Style.Style open close) f (x :: xs) = open ++ f x ++ joinW (Style.Style open close) f xs
+joinS : {a : Type} -> Style -> (a -> String) -> List a -> String
+joinS st f xs = case st of { Style.Style open close -> case xs of { Nil -> close; x :: r -> open ++ f x ++ joinS st f r } }
+%%
+-- q1 good plain function
+show : J -> String
+show (J.N n) = debug n
+show (J.L xs) = joinS (Style.Style "[" "]") show xs
+show (J.M xs) = concat (map show xs)
+%%
+-- q2 good plain function, the other way
+show : J -> String
+show (J.N n) = debug n
+show (J.L xs) = joinW (Style.Style "[" "]") show xs
+show (J.M xs) = concat (map show xs)
+%%
+-- q3 good instance
+trait Show (a : Type) where
+  show : a -> String
+instance Show J where
+  show (J.N n) = debug n
+  show (J.L xs) = joinS (Style.Style "[" "]") show xs
+  show (J.M xs) = concat (map show xs)
+%%
+-- q4 good bool flag known
+pr : {a : Type} -> Bool -> (a -> String) -> List a -> String
+pr b f xs = if b then (case xs of { Nil -> ""; x :: r -> "(" ++ f x ++ ")" ++ pr b f r }) else (case xs of { Nil -> ""; x :: r -> f x ++ pr b f r })
+show : J -> String
+show (J.N n) = debug n
+show (J.L xs) = pr True show xs
+show (J.M xs) = pr False (\x -> show x) xs ++ concat (map show xs)
+%%
+-- q5 good state monad after a known flag
+pr : {a : Type} -> Bool -> (a -> String) -> List a -> String
+pr b f xs = if b then (case xs of { Nil -> ""; x :: r -> "(" ++ f x ++ ")" ++ pr b f r }) else (case xs of { Nil -> ""; x :: r -> f x ++ pr b f r })
+data St a = St (Int -> (a, Int))
+run : {a : Type} -> St a -> Int -> (a, Int)
+run (St.St f) s = f s
+ret : {a : Type} -> a -> St a
+ret x = St.St (\s -> (x, s))
+bind : {a b : Type} -> St a -> (a -> St b) -> St b
+bind m k = St.St (\s -> case run m s of { (x, t) -> run (k x) t })
+mapM : {a b : Type} -> (a -> St b) -> List a -> St (List b)
+mapM f Nil = ret Nil
+mapM f (x :: xs) = bind (f x) (\y -> bind (mapM f xs) (\ys -> ret (y :: ys)))
+show : J -> String
+show (J.N n) = debug n
+show (J.L xs) = pr True show xs
+show (J.M xs) = case run (mapM (\x -> ret (show x)) xs) 0 of { (ss, n) -> concat ss }

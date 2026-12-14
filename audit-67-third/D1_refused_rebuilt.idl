@@ -1,0 +1,14 @@
+data S = If String (List S) | Bl (List S) | Sk
+
+join : List String -> String
+join Nil = ""
+join (x :: xs) = x ++ join xs
+
+map : {a b : Type} -> (f : a -> b) -> (xs : List a) -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+
+instance Display S where
+  display (S.If c t) = "if (${c}) " ++ display (S.Bl t)
+  display (S.Bl b) = "{" ++ join (map (\s -> display s) b) ++ "}"
+  display S.Sk = "skip"

@@ -1,0 +1,67 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data T = L | U T | B T T
+use T.*
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+trait Sz (a : Type) where
+  siz : a -> Nat
+  two : a -> Nat
+  two x = siz x
+instance Sz a => Sz (List a) where
+  siz xs = S (case xs of { Nil -> Z; x :: r -> add (siz x) (siz r) })
+instance Sz a => Sz b => Sz (a, b) where
+  siz p = case p of { (x, y) -> add (siz x) (siz y) }
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+%%
+-- m1 bad loop hidden behind a spent node, by name
+data J = N | A (List J) | K J
+instance Sz J where
+  siz J.N = Z
+  siz (J.A xs) = siz xs
+  siz (J.K j) = siz (map siz (J.K j :: Nil))
+instance Sz Nat where
+  siz n = n
+%%
+-- m2 bad loop hidden in an alternative after it
+data J = N | A (List J) | K J
+instance Sz J where
+  siz J.N = Z
+  siz (J.A xs) = siz (J.N :: J.A xs :: Nil)
+  siz (J.K j) = siz j
+%%
+-- m3 bad loop hidden in what is past the list's depth
+data J = N | A (List J) | K J
+instance Sz J where
+  siz J.N = Z
+  siz (J.A xs) = siz ((J.N, xs) :: (J.N, xs) :: (J.A xs, xs) :: Nil)
+  siz (J.K j) = siz j
+%%
+-- m4 bad closures after the limit that hold the whole
+data J = N | A (List J) | K J
+data W = W (() -> Nat)
+run : W -> Nat
+run (W.W f) = f ()
+both : W -> W -> W
+both a b = W.W (\u -> add (run a) (run b))
+sw : {a : Type} -> Sz a => a -> W
+sw x = W.W (\u -> siz x)
+instance Sz J where
+  siz J.N = Z
+  siz (J.A xs) = add (siz xs) (run (both (sw xs) (both (sw (J.N :: Nil)) (sw (J.A xs :: Nil)))))
+  siz (J.K j) = siz j
+%%
+-- m5 bad dictionary made after the limit
+data J = N | A (List J) | K J
+wrap : {a : Type} -> Sz a -> Sz a
+wrap d = Sz.Sz (\x -> S (siz @{d} x)) (\x -> two @{d} x)
+dic : {a : Type} -> {auto x : a} -> a
+dic @{x} = x
+instance it : Sz J where
+  siz J.N = Z
+  siz (J.A xs) = add (case xs of { Nil -> Z; x :: r -> siz @{it} x }) (siz @{wrap (wrap it)} (J.A xs))
+  siz (J.K j) = siz @{it} j

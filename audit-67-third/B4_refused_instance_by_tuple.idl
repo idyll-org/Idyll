@@ -1,0 +1,6 @@
+data X = At Int | Pa X X
+
+instance PartialEq X where
+  (X.At a) == (X.At b) = a == b
+  (X.Pa a b) == (X.Pa c d) = (a, b) == (c, d)
+  a == b = False

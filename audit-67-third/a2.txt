@@ -1,0 +1,167 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- u1 bad ask knot via data
+effect Ask where
+  ask : () -> Th
+data Th = Th (() -> Void ! Ask)
+%%
+-- u2 bad op takes fine but gives param
+effect Ask (a : Type) where
+  ask : () -> a
+data Th (e : Effect) = Th (() -> Void ! e)
+data X = X (Th (Ask X))
+%%
+-- u3 bad row var exist
+effect Reader (r : Type) where
+  ask : () -> r
+data R (e : Effect) = MkR (() -> Void ! {Reader (R e), e})
+%%
+-- u7 bad induction recursion order
+data T = C (F -> Void)
+F : Type
+F = T
+%%
+-- u10 bad rec family neg
+F : Nat -> Type -> Type
+F Z a = a -> Void
+F (S n) a = F n a
+data T = C ({n : [] Nat} -> F n T)
+%%
+-- u10b bad rec family neg
+F : Nat -> Type -> Type
+F Z a = a -> Void
+F (S n) a = F n a
+data T = C {n : [] Nat} (F n T)
+%%
+-- u11 bad in trait-associated type
+trait Fam (a : Type) where
+  El : Type
+data T = C (El Int -> Void)
+instance Fam Int where
+  El = T
+%%
+-- u12 bad associated type with instance param
+trait Fam (a : Type) where
+  El : Type
+instance Fam a => Fam (List a) where
+  El = El a -> Void
+data P a = P a
+instance Fam (P a) where
+  El = a
+data T = C (El (List (P T)))
+om : T -> Void
+om (T.C f) = f (T.C f)
+bad : Void
+bad = om (T.C om)
+%%
+-- u12b good associated type with instance param
+trait Fam (a : Type) where
+  El : Type
+data P a = P a
+instance Fam (P a) where
+  El = a
+data T = C (El (P T)) | N
+ln : T -> Nat
+ln T.N = Z
+ln (T.C t) = S (ln t)
+%%
+-- u13 bad church existential by GADT index
+data T : Type where
+  C : Eq {Type} Int (T -> Void) -> T
+%%
+-- u15 bad fn under param used twice
+data Cont r a = Cont ((a -> r) -> r)
+data T = C (Cont Void T)
+%%
+-- u16 bad extra args on branch
+data W (a : Type 1) : Type 1 = MkW (Int -> a)
+f : W ((b : Type) -> b -> b) -> W ((b : Type) -> b -> b) -> Void
+f (W.MkW k) w = f (k 0 (W ((b : Type) -> b -> b)) w) w
+bad : Void
+bad = f (W.MkW (\n b x -> x)) (W.MkW (\n b x -> x))
+%%
+-- u17 bad extra args on branch, mono
+data W (a : Type) : Type = MkW (Int -> a)
+f : (t : [0] Type) -> W (t -> t) -> t -> Void
+f t (W.MkW k) x = f t (W.MkW k) (k 0 x)
+%%
+-- u18 bad extra args on branch, two params
+data W a = MkW (Int -> a)
+data T = T (Nat -> Nat)
+f : W (Nat -> Nat) -> Nat -> Void
+f (W.MkW k) n = f (W.MkW k) (k 0 (S n))
+%%
+-- u19 bad extra args, GADT type argument
+data D : Type -> Type where
+  A : {a : Type} -> (Int -> a) -> D a
+  N : Nat -> D Nat
+g : D (Nat -> Nat) -> D Nat -> Void
+g (D.A k) d = h (k 0 Z) d
+h : Nat -> D Nat -> Void
+h n d = g (D.A (\i x -> x)) d
+%%
+-- u20 bad tree of itself by result with arrow after
+data Tr = Leaf | Nd (Nat -> Nat -> Tr)
+d : Tr -> Nat
+d Tr.Leaf = Z
+d (Tr.Nd k) = d (Tr.Nd (\i -> k i))
+%%
+-- u21 good tree
+data Tr = Leaf | Nd (Nat -> Nat -> Tr)
+d : Tr -> Nat
+d Tr.Leaf = Z
+d (Tr.Nd k) = d (Tr.Nd2 (k Z))
+%%
+-- u22 bad effectful k partially
+data Tr = Leaf | Nd (Nat -> (Nat -> Tr))
+d : Tr -> Nat
+d Tr.Leaf = Z
+d (Tr.Nd k) = let g = k Z in d (g (d (Tr.Nd k)))
+%%
+-- u23 bad trait record tree with default
+trait Str (a : Type) where
+  hd : Nat
+  tl : Nat -> Str a
+f : Str Int -> Nat
+f d = case d of { Str.Str h k -> S (f (k h)) }
+instance i : Str Int where
+  hd = Z
+  tl n = case n of { Z -> i; S m -> i }
+%%
+-- u24 bad superclass rec
+trait A a where
+  na : Nat -> Nat
+trait A a => B a where
+  nb : Nat -> Nat
+instance ia : A Int where
+  na n = nb {Int} @{ib} n
+instance ib : B Int where
+  nb n = na {Int} n
+%%
+-- u25 bad instance from fn returning instance
+trait Str (a : Type) where
+  tl : Nat -> Str a
+mk : Nat -> Str Int
+mk n = Str.Str (\m -> mk (S m))
+f : Str Int -> Void
+f d = case d of { Str.Str k -> f (k Z) }
+bad : Void
+bad = f (mk Z)
+%%
+-- u26 bad instance via other value def
+trait Str (a : Type) where
+  tl : Nat -> Str a
+x : Str Int
+x = Str.Str (\m -> x)
+%%
+-- u27 bad instance returned in pair
+trait Str (a : Type) where
+  tl : Nat -> Maybe (Str a, Nat)
+instance i : Str Int where
+  tl n = Just (i, n)

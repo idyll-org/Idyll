@@ -1,0 +1,91 @@
+-- A typed expression language, and its evaluator: no tag on a value, as its
+-- type says what it is.
+@pub
+data Ty = TInt | TBool | TStr | TFun Ty Ty | TList Ty
+use Ty.*
+
+@pub
+Val : Ty -> Type
+Val TInt = Int
+Val TBool = Bool
+Val TStr = String
+Val (TFun a b) = (x : [] Val a) -> Val b
+Val (TList a) = List (Val a)
+
+@pub
+data Expr : Ty -> Type where
+  I : Int -> Expr TInt
+  B : Bool -> Expr TBool
+  S : String -> Expr TStr
+  Add : Expr TInt -> Expr TInt -> Expr TInt
+  Less : Expr TInt -> Expr TInt -> Expr TBool
+  Cat : Expr TStr -> Expr TStr -> Expr TStr
+  If : {t : Ty} -> Expr TBool -> Expr t -> Expr t -> Expr t
+  Len : (t : Ty) -> Expr (TList t) -> Expr TInt
+  Nil' : (t : Ty) -> Expr (TList t)
+  Cons' : (t : Ty) -> Expr t -> Expr (TList t) -> Expr (TList t)
+  Ap : {b : Ty} -> (a : Ty) -> Expr (TFun a b) -> Expr a -> Expr b
+  Prim : {t : Ty} -> Val t -> Expr t
+use Expr.*
+
+@pub
+eval : (t : [] Ty) -> Expr t -> Val t
+eval TInt (I n) = n
+eval TBool (B b) = b
+eval TStr (S s) = s
+eval TInt (Add a b) = eval TInt a + eval TInt b
+eval TBool (Less a b) = eval TInt a < eval TInt b
+eval TStr (Cat a b) = eval TStr a ++ eval TStr b
+eval t (If c a b) = if eval TBool c then eval t a else eval t b
+eval TInt (Len t e) = count 0 (eval (TList t) e)
+  where
+    count : Int -> List (Val t) -> Int
+    count n Nil = n
+    count n (x :: xs) = count (n + 1) xs
+eval (TList t) (Nil' _) = Nil
+eval (TList t) (Cons' _ x xs) = eval t x :: eval (TList t) xs
+eval t (Ap a f x) = (eval (TFun a t) f) (eval a x)
+eval t (Prim v) = v
+
+@pub
+show : (t : [] Ty) -> Val t -> String
+show TInt n = showInt n
+show TBool b = if b then "yes" else "no"
+show TStr s = "'" ++ s ++ "'"
+show (TFun a b) f = "<${tyName a} -> ${tyName b}>"
+show (TList a) xs = "[" ++ go xs ++ "]"
+  where
+    go : List (Val a) -> String
+    go Nil = ""
+    go (x :: Nil) = show a x
+    go (x :: rest) = show a x ++ ", " ++ go rest
+
+@pub
+tyName : Ty -> String
+tyName TInt = "Int"
+tyName TBool = "Bool"
+tyName TStr = "Str"
+tyName (TFun a b) = "(" ++ tyName a ++ " -> " ++ tyName b ++ ")"
+tyName (TList a) = "[" ++ tyName a ++ "]"
+
+-- a value for each type
+@pub
+zero : (t : [] Ty) -> Val t
+zero TInt = 0
+zero TBool = False
+zero TStr = ""
+zero (TFun a b) = \x -> zero b
+zero (TList a) = Nil
+
+@pub
+eq : (t : [] Ty) -> (x : [] Val t) -> (y : [] Val t) -> Bool
+eq TInt x y = x == y
+eq TBool x y = if x then y else if y then False else True
+eq TStr x y = Std.String.equal x y
+eq (TFun a b) f g = eq b (f (zero a)) (g (zero a))
+eq (TList a) xs ys = go xs ys
+  where
+    go : (xs : [] List (Val a)) -> (ys : [] List (Val a)) -> Bool
+    go Nil Nil = True
+    go (x :: xs) (y :: ys) = if eq a x y then go xs ys else False
+    go _ _ = False

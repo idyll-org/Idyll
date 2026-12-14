@@ -1,0 +1,10 @@
+data Void
+effect Ask (a : Type) where
+  ask : () -> a
+
+-- pi
+run : (() -> Void ! Ask (() -> Int)) -> Void
+run t = handle t () with
+  ask u k -> k (\v -> 3)
+bad : Void
+bad = run (\u -> (ask {() -> Void} ()) ())

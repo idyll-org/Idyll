@@ -1,0 +1,73 @@
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+ap : (Int -> Int) -> Int -> Int
+ap k i = k i
+%%
+-- c1 good
+d : Int -> Int
+d n = 1 + (if n > 9 then d (n - 9) else 0)
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i
+%%
+-- c2 good
+d : Nat -> Nat
+d n = S (case n of { Z -> Z; S m -> d m })
+g : Nat -> Nat
+g Z = Z
+g (S i) = S (S (g i))
+h : (n : Nat) -> Eq (d n) (d n)
+h n = Eq.Refl
+k : Nat -> Nat
+k n = case n of { Z -> d n; S m -> k m }
+%%
+-- c3 good
+d : Int -> Int
+d n = ap (\j -> if j > 0 then d (j - 1) else 0) n
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i
+%%
+-- c4 good
+chk : Int -> Int -> (Int -> Int) -> Int
+chk i n k = if i < n then k i else 0
+d : Int -> Int
+d n = chk 0 n (\j -> d (n - 1))
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i
+%%
+-- c5 good
+d : Int -> Int
+d n = let r = n - 1 in if n > 0 then d r else 0
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i
+%%
+-- c6 good
+d : Int -> Int
+d n = 1 + (if n > 0 then d (n - 1) else 0)
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i
+%%
+-- c7 good
+d : Int -> Int -> Int
+d n m = ap (\j -> if 0 < n then d (n - 1) j else 0) m
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i i
+%%
+-- c8 good
+p1 : Int -> Int -> Int
+p1 a b = a + b
+d : Int -> Int -> Int
+d n m = p1 m (if 0 < n then d (n - 1) m else 0)
+g : Int -> Int
+g i = if i > 5 then g (i - 1) else d i i
+%%
+-- c9 good
+d : List Int -> Nat -> Nat
+d xs n = S (case xs of { Nil -> n; x :: r -> d r n })
+g : List Int -> Nat
+g (x :: r) = g r
+g Nil = d Nil Z
+k : List Int -> Nat -> Nat
+k (x :: r) n = k r n
+k y n = d y n

@@ -1,0 +1,25 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 7 a dependent pair made in the alternative
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Sg where
+  Sg : (b : Bool) -> Of b -> Sg
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> Sg
+f r x = case r of { RS -> Sg.Sg False x; RI -> Sg.Sg True x; RF -> Sg.Sg True 1 }
+g : Sg -> String
+g (Sg.Sg True n) = "${n}"
+g (Sg.Sg False s) = s
+(g (f RI 4), g (f RS "abcd"), g (f RF 3.0))

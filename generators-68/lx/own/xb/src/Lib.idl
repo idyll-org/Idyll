@@ -1,0 +1,12 @@
+use Reps (Rep, pushed)
+use Std.Yield (Yield, yield, collect)
+
+@pub
+right : {a : Type} -> Rep a -> (x : [] a) -> List String
+right Rep.RS x = collect (\u -> let _ = yield x in yield (x ++ "!"))
+right Rep.RI x = collect (\u -> yield "${x}")
+right r x = Nil
+
+@pub
+strs : (x : [] String) -> Array String
+strs x = pushed #[;] x

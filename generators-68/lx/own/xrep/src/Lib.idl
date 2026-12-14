@@ -1,0 +1,22 @@
+use Std.Exn (Exn, throw)
+use Std.Yield (Yield, yield)
+
+@pub
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+
+@pub
+thrown : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! Exn String
+thrown Rep.RS x u = throw x
+thrown Rep.RI x u = x
+thrown r x u = 0
+
+@pub
+pushed : {a : Type} -> Array a -> (x : [] a) -> Array a
+pushed xs x = arrayPush (arrayPush xs x) x
+
+@pub
+anyIn : {a : Type} -> (x : [] a) -> (f : (a -> Int)) -> Int
+anyIn x f = f x

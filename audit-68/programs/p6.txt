@@ -1,0 +1,111 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+data IsE : Effect -> Type 1 where
+  IE : {e : Effect} -> IsE ({Exn Int | e})
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> stringByteLength s
+handle f IsE.IE with { throw n k -> n }
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> stringByteLength s
+handle f IsE.IE with { throw n k -> n }
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> s + 1
+handle f IsE.IE with { throw n k -> n }
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> 100
+handle f IsE.IE with { throw n k -> n }
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int
+f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> s + 1
+f IsE.IE
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+  IS : IsE (State Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle (case p of { IsE.IE -> throw (3 : Int); IsE.IS -> throw (4 : Int) }) with
+  throw s k -> s + 1
+handle f IsE.IE with { throw n k -> n }
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+  IS : IsE (State Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = toV (\u -> (case p of { IsE.IE -> throw (3 : Int); IsE.IS -> throw "ab" }))
+toV : {a : Type} -> (() -> Int ! {Exn a | e}) -> Int ! e
+toV g = handle g () with { throw x k -> 77 }
+(handle f IsE.IE with { throw n k -> n }, runState 1 (\u -> f IsE.IS))
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = case toS (\u -> (case p of { IsE.IE -> throw (3 : Int) })) of { Ok n -> n; Err s -> stringByteLength s }
+handle f IsE.IE with { throw n k -> n }
+%%
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int
+f p = case toS (\u -> (case p of { IsE.IE -> throw (3 : Int) })) of { Ok n -> n; Err s -> stringByteLength s }
+f IsE.IE

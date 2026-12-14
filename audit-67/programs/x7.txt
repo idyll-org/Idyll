@@ -1,0 +1,133 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data T = L | U T | B T T
+use T.*
+data W a = W a (List (W a)) | E
+data Any : Type 1 where
+  MkAny : {a : Type} -> Sz a -> a -> Any
+trait Sz (a : Type) where
+  siz : a -> Nat
+  two : a -> Nat
+  two x = add (siz x) (siz x)
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+wrap : {a : Type} -> Sz a -> Sz a
+wrap d = Sz.Sz (\x -> S (siz @{d} x)) (\x -> two @{d} x)
+instance Sz Nat where
+  siz n = n
+instance Sz a => Sz (List a) where
+  siz Nil = Z
+  siz (x :: xs) = add (siz x) (siz xs)
+%%
+-- i1 good nested instance
+instance Sz a => Sz (W a) where
+  siz W.E = Z
+  siz (W.W x ks) = add (two x) (siz ks)
+%%
+-- i2 good wrapped dictionary of list
+instance Sz a => Sz (W a) where
+  siz W.E = Z
+  siz (W.W x ks) = add (siz @{wrap (the Sz a)} x) (siz ks)
+the : (a : Type) -> {auto d : a} -> a
+the a {d} = d
+%%
+-- i3 bad default method calls itself through two
+instance Sz T where
+  siz L = Z
+  siz (U a) = two (U a)
+  siz (B a b) = siz a
+%%
+-- i4 bad wrap of itself
+instance i : Sz T where
+  siz t = siz @{wrap i} t
+%%
+-- i5 good wrap of itself smaller
+instance i : Sz T where
+  siz L = Z
+  siz (U a) = siz @{wrap i} a
+  siz (B a b) = two @{wrap (wrap i)} b
+%%
+-- i6 bad existential holds own dictionary
+instance i : Sz T where
+  siz t = out (Any.MkAny i t)
+out : Any -> Nat
+out (Any.MkAny d x) = siz @{d} x
+%%
+-- i7 good existential holds own dictionary and smaller
+out : Any -> Nat
+out (Any.MkAny d x) = siz @{d} x
+instance i : Sz T where
+  siz L = Z
+  siz (U a) = out (Any.MkAny i a)
+  siz (B a b) = add (out (Any.MkAny (wrap i) a)) (siz b)
+%%
+-- i8 bad instance given by a function that loops through the type
+f : {a : Type} -> Sz a -> a -> Nat
+f d x = siz @{d} x
+g : T -> Nat
+g t = f (Sz.Sz g g) t
+%%
+-- i9 bad wrapping a dictionary of functions of the group
+g : T -> Nat
+g t = siz @{wrap (Sz.Sz g h)} t
+h : T -> Nat
+h t = Z
+%%
+-- i10 bad list of any
+lst : List Any -> Nat
+lst Nil = Z
+lst (a :: as) = add (out a) (lst as)
+out : Any -> Nat
+out (Any.MkAny d x) = siz @{d} x
+instance i : Sz T where
+  siz t = lst (Any.MkAny i t :: Nil)
+%%
+-- i11 bad two of itself with B swapped
+instance i : Sz T where
+  siz L = Z
+  siz (U a) = siz a
+  siz (B a b) = siz (B b a)
+%%
+-- i12 bad polymorphic recursion growing dictionary
+f : {a : Type} -> Sz a -> Nat -> a -> Nat
+f d n x = f (wrap d) n x
+%%
+-- i13 good polymorphic recursion growing dictionary with fuel
+f : {a : Type} -> Sz a -> Nat -> a -> Nat
+f d Z x = siz @{d} x
+f d (S n) x = f (wrap d) n x
+%%
+-- i14 bad grows type with instance
+f : {a : Type} -> Sz a -> Nat -> a -> Nat
+f d n x = f (wrapl d) n (x :: Nil)
+wrapl : {a : Type} -> Sz a -> Sz (List a)
+wrapl d = Sz.Sz (\xs -> case xs of { Nil -> Z; x :: r -> siz @{d} x }) (\x -> Z)
+%%
+-- i15 bad instance that searches for itself at another type and returns
+instance Sz (W T) where
+  siz W.E = Z
+  siz (W.W x ks) = siz x
+instance Sz T where
+  siz L = Z
+  siz (U a) = siz (W.W (U a) Nil)
+  siz (B a b) = siz (W.W a Nil)
+%%
+-- i16 bad via Any with a closure kept
+data K = K (T -> Nat)
+app : K -> T -> Nat
+app (K.K f) t = f t
+f : T -> Nat
+f L = Z
+f (U a) = app (K.K f) (U a)
+f (B a b) = app (K.K (\x -> f a)) (B a b)
+%%
+-- i17 good the same with smaller
+data K = K (T -> Nat)
+app : K -> T -> Nat
+app (K.K f) t = f t
+f : T -> Nat
+f L = Z
+f (U a) = app (K.K f) a
+f (B a b) = app (K.K (\x -> f a)) (B a b)

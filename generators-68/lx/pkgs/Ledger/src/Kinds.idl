@@ -1,0 +1,11 @@
+@pub
+data Kind = Balance | Transfer | Note
+use Kind.*
+
+-- what each kind of entry carries
+@pub
+Entry : Kind -> Type
+Entry Balance = Int
+Entry Transfer = (String, Int)
+Entry Note = String
+

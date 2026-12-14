@@ -1,0 +1,67 @@
+-- Accounts as an effect, with the kind of an entry saying what it carries.
+use Std.Exn (Exn, throw)
+
+use Kinds (Kind, Entry)
+use Kinds.Kind.*
+
+@pub
+effect Accounts where
+  balance : String -> Int
+  setTo : String -> Int -> ()
+  record' : (k : Kind) -> Entry k -> ()
+  audited : {a : Type} -> String -> a -> a
+
+@pub
+deposit : (who : [] String) -> (n : [] Int) -> Int ! {Accounts, Exn String}
+deposit who n =
+  if n <= 0 then throw "a deposit must be positive"
+  else
+    let b = balance who in
+    let u = setTo who (b + n) in
+    let v = record' Transfer (who, n) in
+    audited "deposit" (b + n)
+
+@pub
+withdraw : (who : [] String) -> (n : [] Int) -> Int ! {Accounts, Exn String}
+withdraw who n =
+  let b = balance who in
+  if b < n then throw "${who} has only ${b}"
+  else
+    let u = setTo who (b - n) in
+    let v = record' Transfer (who, 0 - n) in
+    audited "withdraw" (b - n)
+
+@pub
+transfer : (from : [] String) -> (to : [] String) -> (n : [] Int) -> (Int, Int) ! {Accounts, Exn String}
+transfer from to n =
+  let a = withdraw from n in
+  let b = deposit to n in
+  let u = record' Note "${from} paid ${to}" in
+  audited "transfer" (a, b)
+
+@pub
+showEntry : (k : Kind) -> Entry k -> String
+showEntry Balance n = "= " ++ showInt n
+showEntry Transfer (who, n) = who ++ (if n < 0 then " " else " +") ++ showInt n
+showEntry Note s = "-- " ++ s
+
+-- Run with the accounts in a list, the log kept as text, each entry shown
+-- as it came.
+@pub
+runLedger : {a : Type} -> (accounts : List (String, Int)) -> (body : () -> a ! {Accounts | e}) -> (a, List (String, Int), List String) ! e
+runLedger accounts body = threaded body accounts Nil
+
+threaded : {a : Type} -> (body : () -> a ! {Accounts | e}) -> (List (String, Int) -> List String -> (a, List (String, Int), List String) ! e) ! e
+threaded body = (handle body () with
+  return x -> \accts -> \log -> (x, accts, Std.Collections.List.reverse log)
+  balance who k -> \(accts : [] List (String, Int)) -> \log -> k (find who accts) accts log
+  setTo who n k -> \accts -> \log -> k () (put who n accts) log
+  record' kind e k -> \accts -> \log -> k () accts (showEntry kind e :: log)
+  audited what x k -> \accts -> \log -> k x accts (("audit " ++ what) :: log))
+  where
+    find : (who : [] String) -> List (String, Int) -> Int
+    find who Nil = 0
+    find who ((w, n) :: rest) = if Std.String.equal who w then n else find who rest
+    put : (who : [] String) -> (n : [] Int) -> List (String, Int) -> List (String, Int)
+    put who n Nil = (who, n) :: Nil
+    put who n ((w, m) :: rest) = if Std.String.equal who w then (w, n) :: rest else (w, m) :: put who n rest

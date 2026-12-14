@@ -1,0 +1,7 @@
+use Std.Collections.List as L
+use Std.String as Str
+data X = Leaf String | Node String (List X)
+
+instance Debug X where
+  debug (X.Leaf s) = s
+  debug (X.Node s ks) = s ++ Str.join "," (L.map debug (L.reverse ks))

@@ -1,0 +1,61 @@
+--- /dev/fd/63	2026-12-12 11:19:36.000000000 -0600
++++ /dev/fd/62	2026-12-12 11:19:36.000000000 -0600
+@@ -396,10 +396,58 @@
+             self.metas[m] = MetaEntry::Solved(Rc::new(Value::Error), info);
+             return true;
+         }
++        if std::env::var_os("NO2ND").is_none() {
++            if let Some(mt) = &info.ty {
++                let at = mt.types.len();
++                let inst = mt.spine.iter().fold(value.clone(), |f, &k| self.vapp(f, vvar(k, mt.types[k].0.clone())));
++                if let Some(actual) = self.type_of(&mt.types, &inst) {
++                    if self.apart(&actual, &mt.ty) {
++                        if std::env::var_os("SAY2ND").is_some() {
++                            eprintln!("2ND {} : {} not {}", self.quote(at, inst), self.quote(at, actual), self.quote(at, mt.ty.clone()));
++                        }
++                        return false;
++                    }
++                }
++            }
++        }
+         self.metas[m] = MetaEntry::Solved(value, info);
+         true
+     }
+ 
++    fn type_of(&self, types: &[(String, Rc<Value>)], v: &Rc<Value>) -> Option<Rc<Value>> {
++        let v = self.force(v.clone());
++        let (mut ty, sp) = match &*v {
++            Value::Rigid(k, _, sp) => (types.get(*k)?.1.clone(), sp),
++            Value::Opaque(u, _, sp) => (self.constants.get(u)?.clone(), sp),
++            Value::Lit(l) => return Some(Rc::new(Value::LitTy(super::core::lit_builtin(l)))),
++            _ => return None,
++        };
++        for elim in sp {
++            let forced = self.force(ty);
++            ty = match (elim, &*forced) {
++                (Elim::App(a), Value::Pi { cod, .. }) => self.apply(cod, a.clone()),
++                (Elim::Unbox, Value::BoxTy(_, a)) => a.clone(),
++                _ => return None,
++            };
++        }
++        Some(ty)
++    }
++
++    fn apart(&self, a: &Rc<Value>, b: &Rc<Value>) -> bool {
++        match (&*self.force(a.clone()), &*self.force(b.clone())) {
++            (Value::LitTy(x), Value::LitTy(y)) => x != y && !matches!(x, idyllic_builtins::Builtin::Effect) ,
++            (Value::Opaque(x, _, sx), Value::Opaque(y, _, sy)) => {
++                let known = |u: &usize| self.datas.contains_key(u) || self.ctors.contains_key(u) || !self.constants.contains_key(u);
++                if !known(x) || !known(y) { return false; }
++                x != y || sx.len() == sy.len() && sx.iter().zip(sy).any(|p| matches!(p, (Elim::App(x), Elim::App(y)) if self.apart(x, y)))
++            }
++            (Value::LitTy(_), Value::Opaque(u, ..)) | (Value::Opaque(u, ..), Value::LitTy(_)) => self.datas.contains_key(u) || !self.constants.contains_key(u),
++            (Value::Rigid(x, _, sx), Value::Rigid(y, _, sy)) => x != y && sx.is_empty() && sy.is_empty(),
++            (Value::Rigid(..), Value::LitTy(_)) | (Value::LitTy(_), Value::Rigid(..)) => false,
++            _ => false,
++        }
++    }
++
+     /// An auto argument still waiting for its search (the `i`th), met by
+     /// unification: what it is equated with is what it is, in the context
+     /// the search would have been made in, which it may mention (as a found

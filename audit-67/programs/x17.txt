@@ -1,0 +1,109 @@
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- f1 good printf style arguments by a list of kinds, case under an arrow
+Args : Nat -> Type
+Args n = Int -> (if0 n Int (\m -> Args m))
+if0 : Nat -> Type -> (Nat -> Type) -> Type
+if0 Z a f = a
+if0 (S m) a f = f m
+%%
+-- f2 good arrow
+Args : Nat -> Type
+Args n = Int -> (case n of { Z -> Int; S m -> Args m })
+sum : (n : Nat) -> Int -> Args n
+sum Z acc = \x -> acc + x
+sum (S m) acc = \x -> sum m (acc + x)
+t : Eq (sum (S Z) 0 1 2) 3
+t = Eq.Refl
+%%
+-- f3 good monoid style proofs where the function maps with a lambda that has a case
+data T = L Int | N (List T)
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+size : T -> Int
+size (T.L n) = 1
+size (T.N ts) = 1 + sum (map (\t -> case t of { T.L n -> 1; T.N us -> size (T.N us) }) ts)
+t : Eq (size (T.N (T.L 1 :: T.N (T.L 2 :: Nil) :: Nil))) 4
+t = Eq.Refl
+%%
+-- f4 good a curried function by a lambda then used in a proof
+half : Nat -> Nat
+half n = go n False
+  where
+    go : Nat -> Bool -> Nat
+    go Z b = Z
+    go (S m) b = if b then S (go m False) else go m True
+t : Eq (half (S (S (S Z)))) (S Z)
+t = Eq.Refl
+%%
+-- f5 good local go, eq on a variable
+rev : List Int -> List Int
+rev xs = go xs Nil
+  where
+    go : List Int -> List Int -> List Int
+    go Nil acc = acc
+    go (y :: ys) acc = go ys (y :: acc)
+t : Eq (rev (1 :: 2 :: Nil)) (2 :: 1 :: Nil)
+t = Eq.Refl
+%%
+-- f6 good fold with a lambda that has a case, recursion by name
+data T = L Int | N (List T)
+foldr : {a b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+flat : T -> List Int
+flat t = case t of { T.L n -> n :: Nil; T.N ts -> foldr (\k acc -> app (flat k) acc) Nil ts }
+app : List Int -> List Int -> List Int
+app xs ys = case xs of { Nil -> ys; x :: r -> x :: app r ys }
+t : Eq (flat (T.N (T.L 1 :: T.N (T.L 2 :: Nil) :: Nil))) (1 :: 2 :: Nil)
+t = Eq.Refl
+%%
+-- f7 good insertion sort and sortedness computed with inner ifs under lambda-built lists
+ins : Int -> List Int -> List Int
+ins x ys = case ys of { Nil -> x :: Nil; y :: r -> if x < y then x :: y :: r else y :: ins x r }
+sort : List Int -> List Int
+sort xs = foldr (\x acc -> ins x acc) Nil xs
+foldr : {a b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+t : Eq (sort (3 :: 1 :: 2 :: Nil)) (1 :: 2 :: 3 :: Nil)
+t = Eq.Refl
+%%
+-- f8 good function composed of a state monad, computed in a type
+data T = L | B T Int T
+St : Type -> Type
+St a = Int -> (a, Int)
+lab : T -> St T
+lab t = case t of { T.L -> \s -> (T.L, s); T.B a x b -> \s -> case lab a s of { (a2, s2) -> case lab b (s2 + 1) of { (b2, s3) -> (T.B a2 s2 b2, s3) } } }
+t : Eq (lab (T.B T.L 9 (T.B T.L 9 T.L)) 0) (T.B T.L 0 (T.B T.L 1 T.L), 2)
+t = Eq.Refl
+%%
+-- f9 good the same by a lambda first
+data T = L | B T Int T
+lab : T -> Int -> (T, Int)
+lab t = \s -> case t of { T.L -> (T.L, s); T.B a x b -> case lab a s of { (a2, s2) -> case lab b (s2 + 1) of { (b2, s3) -> (T.B a2 s2 b2, s3) } } }
+t : Eq (lab (T.B T.L 9 (T.B T.L 9 T.L)) 0) (T.B T.L 0 (T.B T.L 1 T.L), 2)
+t = Eq.Refl
+%%
+-- f10 good let first then lambda
+data T = L | B T Int T
+tot : T -> Int
+tot t = let add = \(a b : Int) -> a + b in case t of { T.L -> 0; T.B a x b -> add x (add (tot a) (tot b)) }
+t : Eq (tot (T.B T.L 9 (T.B T.L 9 T.L))) 18
+t = Eq.Refl
+%%
+-- f11 good handler used in between
+data T = L | B T Int T
+wth : {a b : Type} -> a -> (a -> b) -> b
+wth x k = k x
+tot : T -> Int
+tot t = wth (1 + 2) (\k -> case t of { T.L -> 0; T.B a x b -> k + x + tot a + tot b })
+t : Eq (tot (T.B T.L 9 (T.B T.L 9 T.L))) 24
+t = Eq.Refl

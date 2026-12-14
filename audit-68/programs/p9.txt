@@ -1,0 +1,139 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int ! Exn (F c -> Int)
+f2 True g = throw (\x -> g x + 1)
+f2 False g = throw (\x -> g (x ++ "!"))
+(case toR (\u -> f2 True (\x -> x)) of { Ok n -> n; Err g -> g 5 }, case toR (\u -> f2 False (\x -> stringByteLength x)) of { Ok n -> n; Err g -> g "ab" })
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Result (F c -> Int) Int
+f2 True g = Err (\x -> g x + 1)
+f2 False g = Err (\x -> g (x ++ "!"))
+(case f2 True (\x -> x) of { Ok n -> n; Err g -> g 5 }, case f2 False (\x -> stringByteLength x) of { Ok n -> n; Err g -> g "ab" })
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> (F c -> Int)
+f2 True g = (\x -> g x + 1)
+f2 False g = (\x -> g (x ++ "!"))
+(f2 True (\x -> x) 5, f2 False (\x -> stringByteLength x) "ab")
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int
+f2 True g = case toR (\u -> throw (\x -> g x + 1)) of { Ok n -> n; Err g -> g 5 }
+f2 False g = case toR (\u -> throw (\x -> g (x ++ "!"))) of { Ok n -> n; Err g -> g "ab" }
+(f2 True (\x -> x), f2 False (\x -> stringByteLength x))
+%%
+f2 : {a : Type} -> Rep a -> (a -> Int) -> Int ! Exn (a -> Int)
+f2 RI g = throw (\x -> g x + 1)
+f2 RS g = throw (\x -> g (x ++ "!"))
+f2 r g = throw g
+(case toR (\u -> f2 RI (\x -> x)) of { Ok n -> n; Err g -> g 5 }, case toR (\u -> f2 RS (\x -> stringByteLength x)) of { Ok n -> n; Err g -> g "ab" })
+%%
+f2 : {a : Type} -> Rep a -> (a -> Int) -> Int ! Exn (a -> Int)
+f2 RI g = throw (\x -> x + 1)
+f2 RS g = throw (\x -> stringByteLength x)
+f2 r g = throw g
+(case toR (\u -> f2 RI (\x -> x)) of { Ok n -> n; Err g -> g 5 }, case toR (\u -> f2 RS (\x -> stringByteLength x)) of { Ok n -> n; Err g -> g "ab" })
+%%
+f2 : {a : Type} -> Rep a -> (a -> Int) -> Int ! Exn (a -> Int)
+f2 RI g = throw g
+f2 RS g = throw g
+f2 r g = throw g
+(case toR (\u -> f2 RI (\x -> x)) of { Ok n -> n; Err g -> g 5 }, case toR (\u -> f2 RS (\x -> stringByteLength x)) of { Ok n -> n; Err g -> g "ab" })
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int ! Exn (F c -> Int)
+f2 True g = throw (\(x : Int) -> g x + 1)
+f2 False g = throw (\(x : String) -> g (x ++ "!"))
+(case toR (\u -> f2 True (\x -> x)) of { Ok n -> n; Err g -> g 5 }, case toR (\u -> f2 False (\x -> stringByteLength x)) of { Ok n -> n; Err g -> g "ab" })
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int ! Exn (F c -> Int)
+f2 True g = g 4
+f2 False g = throw (\x -> g (x ++ "!"))
+(case toR (\u -> f2 True (\x -> x)) of { Ok n -> n; Err g -> g 5 }, case toR (\u -> f2 False (\x -> stringByteLength x)) of { Ok n -> n; Err g -> g "ab" })
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int ! Exn (F c -> Int)
+f2 True g = g 4
+f2 False g = throw (\x -> g x)
+1
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int
+f2 True g = g 4
+f2 False g = let h = (\x -> g x) in h "a"
+f2 True (\x -> x)
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+f2 : (c : [] Bool) -> (F c -> Int) -> Int ! Yield Int
+f2 True g = g 4
+f2 False g = let h = List.Cons (\x -> g x) Nil in 3
+effect Yield (a : Type) where
+  yield : a -> ()
+1

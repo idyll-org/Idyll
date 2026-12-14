@@ -1,0 +1,147 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- t1 bad codata by trait record, instance
+trait Str (a : Type) where
+  tl : () -> Str a
+instance i : Str Int where
+  tl u = i
+f : Str Int -> Void
+f d = case d of { Str.Str k -> f (k ()) }
+bad : Void
+bad = f i
+%%
+-- t2 bad negative trait
+trait B (a : Type) where
+  app : B a -> Void
+om : B Int -> Void
+om d = case d of { B.B f -> f d }
+instance i : B Int where
+  app d = om d
+bad : Void
+bad = om i
+%%
+-- t3 bad negative trait by method
+trait B (a : Type) where
+  app : B a -> Void
+om : (d : B Int) -> Void
+om d = app {Int} @{d} d
+bad : Void
+bad = om (B.B om)
+%%
+-- t4 bad ask knot
+effect Ask where
+  ask : () -> (() -> Void ! Ask)
+f : () -> Void ! Ask
+f u = ask () ()
+run : (() -> Void ! Ask) -> Void
+run g = handle g () with
+  return x -> x
+  ask _ k -> k g
+bad : Void
+bad = run f
+%%
+-- t5 bad reader through data
+effect Reader (r : Type) where
+  ask : () -> r
+data R = MkR (() -> Void ! Reader R)
+f : () -> Void ! Reader R
+f u = case ask {R} () of { R.MkR g -> g () }
+run : Void
+run = handle f () with
+  return x -> x
+  ask _ k -> k (R.MkR f)
+%%
+-- t6 bad reader through data with row param
+effect Reader (r : Type) where
+  ask : () -> r
+data R (e : Effect) = MkR (() -> Void ! {Reader (R e), e})
+f : () -> Void ! Reader (R {})
+f u = case ask {R {}} () of { R.MkR g -> g () }
+bad : Void
+bad = handle f () with
+  return x -> x
+  ask _ k -> k (R.MkR f)
+%%
+-- t7 bad induction recursion
+data T = C (F Z -> Void)
+F : Nat -> Type
+F Z = T
+F (S n) = F n
+%%
+-- t8 bad synonym negative
+Neg : Type -> Type
+Neg a = a -> Void
+data T = C (Neg T)
+om : T -> Void
+om (T.C f) = f (T.C f)
+%%
+-- t9 bad synonym after
+data T = C (Neg T)
+Neg : Type -> Type
+Neg a = a -> Void
+%%
+-- t10 bad rec family neg
+F : Nat -> Type -> Type
+F Z a = a -> Void
+F (S n) a = F n a
+data T = C (n : Nat) (F n T)
+om : T -> Void
+om (T.C Z f) = f (T.C Z f)
+om (T.C (S n) f) = om (T.C n f)
+bad : Void
+bad = om (T.C Z om)
+%%
+-- t11 bad in trait-associated type
+trait Fam (a : Type) where
+  El : Type
+data T = C (El {Int} -> Void)
+instance Fam Int where
+  El = T
+%%
+-- t12 bad associated type with instance param
+trait Fam (a : Type) where
+  El : Type
+instance Fam a => Fam (List a) where
+  El = El {a} -> Void
+data P a = P a
+instance Fam (P a) where
+  El = a
+data T = C (El {List (P T)})
+om : T -> Void
+om (T.C f) = f (T.C f)
+bad : Void
+bad = om (T.C om)
+%%
+-- t13 bad church existential by GADT index
+data Is : Type -> Type where
+  Is : (a : [0] Type) -> Is a
+data T : Type where
+  C : {a : Type} -> Eq a (T -> Void) -> a -> T
+%%
+-- t14 good positive
+data Tr = Leaf | Nd (Nat -> Tr)
+d : Tr -> Nat
+d Tr.Leaf = Z
+d (Tr.Nd k) = S (d (k Z))
+%%
+-- t15 bad fn under param used twice
+data Cont (r a : Type) = Cont ((a -> r) -> r)
+data T = C (Cont Void T)
+%%
+-- t16 bad extra args on branch
+data W (a : Type) = MkW (Int -> a)
+f : W ((b : Type) -> b -> b) -> Void
+f (W.MkW k) = f (k 0 (W ((b : Type) -> b -> b)) (W.MkW k))
+bad : Void
+bad = f (W.MkW (\n b x -> x))
+%%
+-- t17 bad extra args on branch, mono
+data W (a : Type) = MkW (Int -> a)
+f : (t : Type) -> Eq t (W (t -> t)) -> W (t -> t) -> t -> Void
+f t e (W.MkW k) x = f t e (case e of { Eq.Refl -> k 0 x }) x

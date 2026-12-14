@@ -1,0 +1,36 @@
+use Grid (Board, make, count, lines)
+use Rules (Cell, alive, showCell, step)
+use Rules.Cell.*
+use Std.Test (assertEq)
+
+glider : Board Cell
+glider = make 8 6 cell
+  where
+    cell : Int -> Int -> Cell
+    cell 1 0 = Alive
+    cell 2 1 = Alive
+    cell 0 2 = Alive
+    cell 1 2 = Alive
+    cell 2 2 = Alive
+    cell _ _ = Dead
+
+after : (n : [] Int) -> (g : [] Board Cell) -> Board Cell ! Div
+after n g = if n <= 0 then g else after (n - 1) (step g)
+
+main : () -> () ! Eff
+main () = gens 0 glider
+  where
+    gens : (n : [] Int) -> (g : [] Board Cell) -> () ! {Console, Div}
+    gens n g =
+      if n > 3 then ()
+      else
+        let u = putStrLn "-- ${n}: ${count alive Dead g}" in
+        let v = out (lines showCell Dead g) in
+        gens (n + 1) (step g)
+    out : List String -> () ! Console
+    out Nil = ()
+    out (l :: ls) = let u = putStrLn l in out ls
+
+@test
+keeps : () -> () ! {Test, Div}
+keeps () = assertEq (count alive Dead (after 20 glider)) 5 "a glider has five"

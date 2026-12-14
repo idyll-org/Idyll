@@ -1,0 +1,146 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- w1 bad instance type field recursion
+trait Fam (a : Type) where
+  El : Nat -> Type
+data T (a : Type) (d : Fam a) = C (El a @{d} Z -> Void)
+instance i : Fam Int where
+  El n = T Int i
+om : T Int i -> Void
+om (T.C f) = f (T.C f)
+bad : Void
+bad = om (T.C om)
+%%
+-- w2 bad G
+data T (f : Nat -> Type) = C (f Z -> Void)
+g : Nat -> Type
+g n = T g
+om : g Z -> Void
+om (T.C f) = f (T.C f)
+bad : Void
+bad = om (T.C om)
+%%
+-- w3 bad instance type constant
+trait Fam (a : Type) where
+  El : Type
+data T (a : Type) (d : Fam a) = C (El a @{d} -> Void)
+instance i : Fam Int where
+  El = T Int i
+om : T Int i -> Void
+om (T.C f) = f (T.C f)
+bad : Void
+bad = om (T.C om)
+%%
+-- w4 bad instance with param type field
+trait Fam (a : Type) where
+  El : Type
+data T (a : Type) (d : Fam a) = C (El a @{d} -> Void)
+instance i : Fam a => Fam (List a) where
+  El = T (List a) i
+%%
+-- w5 bad field by test
+data T : Type where
+  C : (b : Bool) -> (if b then (T -> Void) else Int) -> T
+%%
+-- w6 bad effect alias
+effect Ask where
+  ask : () -> X
+effect App = {Ask}
+data X = X (() -> Void ! App)
+%%
+-- w7 bad row function
+Rw : Nat -> Effect
+Rw Z = {}
+Rw (S n) = Rw n
+effect Ask where
+  ask : () -> X
+data X = X ({n : [] Nat} -> () -> Void ! {Ask | Rw n})
+%%
+-- w8 bad record field neg
+record P = { run : P -> Void }
+%%
+-- w9 bad record polymorphic param
+record P a = { run : a -> Void }
+data Q = Q (P Q)
+%%
+-- w10 bad box negative
+data Q = Q (Q [] -> Void)
+%%
+-- w11 bad box2
+data Q = Q ((Q -> Void) [])
+%%
+-- w12 bad array of neg
+data Q = Q (Array (Q -> Void))
+%%
+-- w13 bad comp of param
+data H (e : Effect) = H (() -> Void ! e)
+data B (e : Effect) = B (H e -> Void)
+effect E where
+  op : B E -> ()
+%%
+-- w14 good tree of op args
+data H (e : Effect) = H (() -> Void ! e)
+effect E where
+  op : H E -> ()
+%%
+-- w15 bad trait in data negative
+trait Tr (a : Type) where
+  app : a -> Void
+data Q = Q (Tr Q)
+%%
+-- w16 bad trait dictionary as param of function in data
+trait Tr (a : Type) where
+  app : a -> Void
+data Q = Q (Tr Q => Void)
+%%
+-- w17 bad mutual record/trait
+trait Tr (a : Type) where
+  app : Q -> a
+data Q = Q ((Tr Int) -> Void)
+%%
+-- w18 bad trait mutual with data
+trait Tr (a : Type) where
+  app : Q -> a
+data Q = Q (Tr Void)
+om : Q -> Void
+om (Q.Q d) = app {Void} @{d} (Q.Q d)
+%%
+-- w19 bad erased field neg
+data Q = Q ([0] Q -> Void)
+%%
+-- w20 bad erased field
+data Q : Type where
+  Q : (x : [0] (Q -> Void)) -> Q
+%%
+-- w21 bad vec params as function
+data V (f : Type -> Type) = V (f Int)
+data Q = Q (V (\a -> Q -> Void))
+%%
+-- w22 bad vec params via recursion function param
+F : (Type -> Type) -> Nat -> Type
+F g Z = g Int
+F g (S n) = F g n
+data Q = Q ({n : [] Nat} -> F (\a -> Q -> Void) n)
+%%
+-- w23 bad type-level case on list
+Arr : List Type -> Type
+Arr Nil = Void
+Arr (t :: ts) = t -> Arr ts
+%%
+-- w24 bad index equals
+data W : Nat -> Type where
+  WZ : W Z
+  WS : {n : Nat} -> (W n -> W (S n)) -> W (S n)
+%%
+-- w25 bad in a polymorphic field
+data Q = Q ((a : [0] Nat) -> Q -> Void)
+%%
+-- w26 bad phantoms param neg
+data Ph (a : Type) = Ph
+data Q = Q (Ph Q -> Void)

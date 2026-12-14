@@ -1,0 +1,32 @@
+use Grid (Board, make, at)
+
+data Cell = Dead | Alive
+use Cell.*
+
+alive : Cell -> Bool
+alive Alive = True
+alive Dead = False
+
+showCell : Cell -> String
+showCell Alive = "#"
+showCell Dead = "."
+
+neighbours : (g : [] Board Cell) -> (x : [] Int) -> (y : [] Int) -> Int
+neighbours g x y = go #[(0 - 1, 0 - 1), (0, 0 - 1), (1, 0 - 1), (0 - 1, 0), (1, 0), (0 - 1, 1), (0, 1), (1, 1)] 0
+  where
+    go : List (Int, Int) -> Int -> Int
+    go Nil n = n
+    go ((dx, dy) :: rest) n = go rest (n + one (at g Dead (x + dx) (y + dy)))
+    one : Cell -> Int
+    one Alive = 1
+    one _ = 0
+
+step : (g : [] Board Cell) -> Board Cell
+step g = make g.width g.height next
+  where
+    next : (x : [] Int) -> (y : [] Int) -> Cell
+    next x y = rule (at g Dead x y) (neighbours g x y)
+    rule : Cell -> (n : [] Int) -> Cell
+    rule Alive 2 = Alive
+    rule _ 3 = Alive
+    rule _ _ = Dead

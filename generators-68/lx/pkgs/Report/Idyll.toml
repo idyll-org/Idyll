@@ -1,0 +1,7 @@
+[package]
+name = "Report"
+version = "0.1.0"
+
+[dependencies]
+Schema = { path = "../Schema" }
+Parsing = { path = "../Parsing" }

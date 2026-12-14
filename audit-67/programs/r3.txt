@@ -1,0 +1,61 @@
+trait Sz (a : Type) where
+  siz : a -> Int
+  two : a -> Int -> Int
+  two x n = siz x + n
+%%
+-- u1 good auto
+data T = L | M (List T) | W (Wr T)
+data Wr a = E0 | Wr a (Wr a)
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> two x (siz r) })
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 1
+  siz (Wr.Wr x ks) = siz x + siz ks
+instance Sz T where
+  siz T.L = 1
+  siz (T.M ts) = siz ts
+  siz (T.W w) = siz w + 0
+%%
+-- u2 good auto, both inner
+data T = L | M (List T) | W (Wr T)
+data Wr a = E0 | Wr a (Wr a)
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> two x (siz r) })
+instance Sz a => Sz (Wr a) where
+  siz w = 1 + (case w of { Wr.E0 -> 0; Wr.Wr x ks -> two x (siz ks) })
+instance Sz T where
+  siz T.L = 1
+  siz (T.M ts) = siz ts + siz ts
+  siz (T.W w) = siz w + siz w
+%%
+-- u3 good through one alias
+data T = L | M (List T) | W (Wr T)
+data Wr a = E0 | Wr a (Wr a)
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> two x (siz r) })
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 1
+  siz (Wr.Wr x ks) = siz x + siz ks
+instance Sz T where
+  siz T.L = 1
+  siz (T.M ts) = total ts
+  siz (T.W w) = totw w + 0
+total : {a : Type} -> Sz a => List a -> Int
+total xs = siz xs
+totw : {a : Type} -> Sz a => Wr a -> Int
+totw xs = siz xs
+%%
+-- u4 good named instances
+data T = L | M (List T) | W (Wr T)
+data Wr a = E0 | Wr a (Wr a)
+dic : {a : Type} -> {auto x : a} -> a
+dic @{x} = x
+instance Sz a => Sz (List a) where
+  siz xs = 1 + (case xs of { Nil -> 0; x :: r -> two x (siz r) })
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 1
+  siz (Wr.Wr x ks) = siz x + siz ks
+instance it : Sz T where
+  siz T.L = 1
+  siz (T.M ts) = siz @{dic} ts
+  siz (T.W w) = siz @{dic} w + 0

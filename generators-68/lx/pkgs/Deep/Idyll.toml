@@ -1,0 +1,7 @@
+[package]
+name = "Deep"
+version = "0.1.0"
+
+[dependencies]
+Mid = { path = "../Mid" }
+Typed = { path = "../Typed" }

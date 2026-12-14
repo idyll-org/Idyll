@@ -1,0 +1,13 @@
+-- 79 the same, yielding the string as it is
+use Std.Yield (Yield, yield, collect)
+data Fd : Type -> Type 1 where
+  FI : Fd Int
+  FS : Fd String
+  FL : {a : Type} -> Fd a -> Fd (List a)
+use Fd.*
+out : {a : Type} -> (f : [] Fd a) -> (x : [] a) -> () ! Yield String
+out FI n = yield "${n}"
+out FS s = yield s
+out (FL f) Nil = ()
+out (FL f) (x :: xs) = let _ = out f x in out (FL f) xs
+collect (\u -> let _ = out FI 3 in let _ = out FS "a" in out (FL (FL FI)) ((1 :: 2 :: Nil) :: Nil :: Nil))

@@ -1,0 +1,162 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- v1 bad implicit instance inside function declared either order
+trait M (a : Type) where
+  m : Nat -> a
+f : Nat -> Void
+f n = m n
+instance M Void where
+  m n = f n
+bad : Void
+bad = f Z
+%%
+-- v2 bad interpolation
+data T = T Nat
+instance Display T where
+  display x = "${x}"
+%%
+-- v3 bad interpolation through fn
+data T = T Nat
+sh : T -> String
+sh x = "a${x}b"
+instance Display T where
+  display x = sh x
+%%
+-- v4 bad literal via operator
+data T = T Nat
+instance PartialEq T where
+  x == y = x == y
+%%
+-- v4b bad section
+data T = T Nat
+instance PartialEq T where
+  x == y = (== y) x
+%%
+-- v4c bad via default !=
+data T = T Nat
+instance PartialEq T where
+  x == y = if x != y then False else True
+%%
+-- v4d bad via list instance
+data T = T Nat
+instance PartialEq T where
+  x == y = #[x] == #[y]
+%%
+-- v4e bad via pair instance and superclass
+data T = T Nat
+instance PartialEq T where
+  x == y = (x, 1) == (y, 1)
+%%
+-- v4f bad via PartialOrd superclass
+data T = T Nat
+instance PartialEq T where
+  x == y = if x <= y then y <= x else False
+instance PartialOrd T where
+  x < y = if x == y then False else True
+%%
+-- v5 bad hint
+record M (a : Type) = { m : Nat -> a }
+g : {a : Type} -> {auto d : M a} -> Nat -> a
+g @{d} n = d.m n
+@hint
+h : M Void
+h = M { m = \n -> g n }
+%%
+-- v6 bad auto proof of a function
+@hint
+f : Nat -> Void
+f n = ap n
+ap : {auto g : Nat -> Void} -> Nat -> Void
+ap @{g} n = g n
+%%
+-- v7 bad auto with args
+ask : {a : Type} -> {auto x : a} -> a
+ask @{x} = x
+@hint
+v : Nat -> Void
+v n = ask n
+%%
+-- v8 bad auto by CAF
+ask : {a : Type} -> {auto x : a} -> a
+ask @{x} = x
+@hint
+v : Void
+v = ask
+%%
+-- v9 bad auto with auto param
+data P = P Nat
+ask : {a : Type} -> {auto x : a} -> a
+ask @{x} = x
+record Q = { q : Void }
+@hint
+v : Nat -> Q
+v n = Q { q = case (ask {_} : Q) of { Q.Q z -> z } }
+%%
+-- v10 bad record update via itself
+record Q = { q : Nat -> Void, r : Nat }
+v : Q
+v = { v | r = Z }
+%%
+-- v11 bad record field self
+record Q = { q : Nat -> Void, r : Nat }
+v : Q
+v = Q { q = \n -> v.q n, r = Z }
+%%
+-- v12 bad record of functions, one through other by update
+record Q = { q : Nat -> Void, r : Nat -> Void }
+mk : Q -> Q
+mk v = { v | q = \n -> v.r n }
+w : Q
+w = Q { q = \n -> (mk w).q n, r = \n -> (mk w).r n }
+%%
+-- v13 bad guards
+f : Nat -> Void
+f n | g n = f n
+    | otherwise = f n
+g : Nat -> Bool
+g n = True
+%%
+-- v14 bad instance where uses local
+trait M (a : Type) where
+  m : Nat -> a
+instance M Void where
+  m n = go n where
+    go : Nat -> Void
+    go Z = m Z
+    go (S k) = go k
+%%
+-- v15 bad trait default only
+trait M (a : Type) where
+  m : Nat -> a
+  l : Nat -> a
+  m n = l n
+  l n = m n
+instance M Void where
+bad : Void
+bad = m Z
+%%
+-- v16 bad default through list instance
+trait M (a : Type) where
+  m : Nat -> a
+  l : Nat -> List a
+  l n = #[m n]
+instance M Void where
+  m n = case l {Void} n of { x :: xs -> x; Nil -> m n }
+%%
+-- v17 bad superclass default
+trait A (a : Type) where
+  x : Nat -> a
+trait A a => B (a : Type) where
+  y : Nat -> a
+  y n = x n
+instance A Void where
+  x n = y n
+instance B Void where
+bad : Void
+bad = y Z

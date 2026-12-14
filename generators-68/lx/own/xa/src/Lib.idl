@@ -1,0 +1,12 @@
+use Reps (Rep, thrown, pushed)
+use Std.Exn (toResult)
+use Std.State (State, put, get, runState)
+
+@pub
+left : {a : Type} -> Rep a -> (x : [] a) -> String
+left r x = case toResult (thrown r x) of { Ok n -> "${n}"; Err s -> s }
+
+@pub
+kept : {a : Type} -> Rep a -> (x : [] a) -> () -> Int ! State String
+kept Rep.RS x u = let _ = put x in stringByteLength (get ())
+kept r x u = arrayLen (pushed #[;] x)

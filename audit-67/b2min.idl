@@ -1,0 +1,17 @@
+data Tree a = Leaf a | Node (Tree a) (Tree a)
+data J = N Int | T (Tree J) | L (List J)
+trait Show (a : Type) where
+  show : a -> String
+instance Show a => Show (Tree a) where
+  show t = "(" ++ (case t of { Tree.Leaf x -> show x; Tree.Node l r -> show l ++ " " ++ show r }) ++ ")"
+concat : List String -> String
+concat Nil = ""
+concat (x :: xs) = x ++ concat xs
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+instance Show J where
+  show (J.N n) = debug n
+  show (J.T t) = show t
+  show (J.L xs) = concat (map show xs)
+show (J.L (J.T (Tree.Node (Tree.Leaf (J.N 1)) (Tree.Leaf (J.N 2))) :: J.N 3 :: Nil))

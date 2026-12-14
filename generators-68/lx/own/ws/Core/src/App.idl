@@ -1,0 +1,3 @@
+@pub
+two : Int
+two = 2

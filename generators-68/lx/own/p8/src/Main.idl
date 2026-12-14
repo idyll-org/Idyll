@@ -1,0 +1,4 @@
+use Core (one)
+
+main : () -> () ! Eff
+main () = putStrLn "${one}"

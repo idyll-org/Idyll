@@ -1,0 +1,6 @@
+use Core (one)
+use Core.App (two)
+use App.Util (three)
+
+main : () -> () ! Eff
+main () = putStrLn "${one + two + three}"

@@ -1,0 +1,102 @@
+-- Rows told by a schema.
+use Std.Eq (Eq)
+@pub
+data Col = CInt | CText | CFlag | CMaybe Col
+use Col.*
+
+@pub
+Cell : Col -> Type
+Cell CInt = Int
+Cell CText = String
+Cell CFlag = Bool
+Cell (CMaybe c) = Maybe (Cell c)
+
+@pub
+data Cols = End | Field String Col Cols
+use Cols.*
+
+@pub
+Row : Cols -> Type
+Row End = ()
+Row (Field n c s) = (Cell c, Row s)
+
+@pub
+data Table where
+  Table : (s : Cols) -> List (Row s) -> Table
+
+@pub
+showCell : (c : [] Col) -> Cell c -> String
+showCell CInt n = showInt n
+showCell CText s = s
+showCell CFlag b = if b then "y" else "n"
+showCell (CMaybe c) Nothing = "-"
+showCell (CMaybe c) (Just x) = showCell c x
+
+@pub
+showRow : (s : [] Cols) -> Row s -> String
+showRow End _ = ""
+showRow (Field n c s) (x, rest) = showCell c x ++ more s rest
+  where
+    more : (s : [] Cols) -> Row s -> String
+    more End _ = ""
+    more (Field m d t) r = "|" ++ showRow (Field m d t) r
+
+@pub
+header : (s : Cols) -> String
+header End = ""
+header (Field n c End) = n
+header (Field n c s) = n ++ "|" ++ header s
+
+@pub
+showTable : Table -> List String
+showTable (Table.Table s rows) = header s :: go rows
+  where
+    go : List (Row s) -> List String
+    go Nil = Nil
+    go (r :: rs) = showRow s r :: go rs
+
+-- what a column adds up to
+@pub
+total : (s : [] Cols) -> (want : [] String) -> List (Row s) -> Int
+total s want rows = sum rows 0
+  where
+    sum : List (Row s) -> Int -> Int
+    sum Nil n = n
+    sum (r :: rs) n = sum rs (n + pick s r)
+    pick : (s : [] Cols) -> Row s -> Int
+    pick End _ = 0
+    pick (Field n c t) (x, rest) = if Std.String.equal n want then number c x else pick t rest
+    number : (c : [] Col) -> Cell c -> Int
+    number CInt n = n
+    number CFlag b = if b then 1 else 0
+    number (CMaybe c) (Just x) = number c x
+    number _ _ = 0
+
+@pub
+trait Encode (a : Type) where
+  Code : Type
+  encode : a -> Code
+  width : Code -> Int
+
+@pub
+instance Encode Int where
+  Code = Float
+  encode n = if n > 9 then 2.0 else 1.0
+  width x = if x > 1.5 then 2 else 1
+
+@pub
+instance Encode String where
+  Code = Int
+  encode s = Std.String.byteLength s
+  width n = n
+
+@pub
+widest : {a : Type} -> Encode a => List a -> Int
+widest xs = go 0 (codes xs)
+  where
+    codes : List a -> List (Code a)
+    codes Nil = Nil
+    codes (x :: rest) = encode x :: codes rest
+    go : (m : [] Int) -> List (Code a) -> Int
+    go m Nil = m
+    go m (c :: rest) = let w = width c in go (if w > m then w else m) rest

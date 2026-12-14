@@ -1,0 +1,216 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+%%
+-- closure made in an alternative, called outside: effect must be said
+f : {a : Type} -> Rep a -> a -> Int ! Exn a
+f r x = let g = (case r of { RI -> (\(u : ()) -> throw x); RS -> (\u -> throw x); _ -> (\u -> 3) }) in g ()
+(toR (\u -> f RI 4), toR (\u -> f RS "a"), toR (\u -> f (RL RI) Nil))
+%%
+-- closure typed pure made in an alternative
+f : {a : Type} -> Rep a -> a -> Int
+f r x = let g = (case r of { RI -> (\(u : ()) -> throw x); _ -> (\u -> 3) }) in g ()
+f RI 4
+%%
+-- closure of hidden type
+f : Pack -> (() -> Int)
+f p = case p of Mk r x -> (\u -> throw x)
+f (Mk RI 3) ()
+%%
+-- inferred closure of hidden type
+f : Pack -> Int
+f p = let g = (case p of Mk r x -> (\(u : ()) -> (throw x : Int))) in g ()
+f (Mk RI 3)
+%%
+-- two hidden, row of two effects
+f : Pack -> Pack -> Int ! {Exn Int, Exn String}
+f (Mk RI x) (Mk RS y) = if x > 2 then throw x else throw y
+f (Mk RI x) q = throw x
+f (Mk RS x) q = throw x
+f p q = 0
+(toR {Int} (\u -> toR {String} (\u -> f (Mk RI 3) (Mk RS "q"))), toR {Int} (\u -> toR {String} (\u -> f (Mk RI 1) (Mk RS "q"))))
+%%
+-- exn a, exn b swapped
+f : {a b : Type} -> Rep a -> Rep b -> a -> b -> Int ! {Exn a, Exn b}
+f RI RS x y = if x > 1 then throw x else throw y
+f RI RI x y = throw (x + y)
+f (RL r) s x y = throw x
+f r s x y = throw y
+(toR {Int} (\u -> toR {String} (\u -> f RI RS 3 "a")), toR {Int} (\u -> toR {String} (\u -> f RI RS 0 "a")), toR {Int} (\u -> f RI RI 0 4))
+%%
+-- exn b said when a and b both Int, handled as a then b
+f : {a b : Type} -> Rep a -> Rep b -> a -> b -> Int ! {Exn a, Exn b}
+f RI RI x y = throw (x + y)
+f r s x y = throw y
+g : {a b : Type} -> Rep a -> Rep b -> a -> b -> String
+g r s x y = case toR {a} (\u -> toR {b} (\u -> f r s x y)) of
+  Ok (Ok n) -> "n"
+  Ok (Err e) -> "b" ++ sh s e
+  Err e -> "a" ++ sh r e
+(g RI RI 1 2, g RS RI "a" 2, g RI RS 1 "z")
+%%
+-- handler around alternatives, state refined
+f : {s : Type} -> Rep s -> s -> Int ! State s
+f RI x = let u = put (x + 1) in get () + 1
+f RS x = let u = put (x ++ "!") in stringByteLength (get ())
+f (RL r) x = let u = put (case x of { Nil -> Nil; y :: ys -> y :: y :: ys }) in 7
+f r x = let u = put x in 0
+(runState 4 (\u -> f RI 5), runState "a" (\u -> f RS "bc"), runState (1 :: Nil) (\u -> f (RL RI) (2 :: Nil)))
+%%
+-- resumption in alternatives, state by a match on a variable
+g : {s : Type} -> Rep s -> (() -> Int ! State s) -> s -> Int
+g r f s0 = (handle f () with
+  return x -> \(s : s) -> x
+  get u k -> (case r of { RI -> \s -> k s s; _ -> \s -> k s s })
+  put v k -> \s -> k () v) s0
+g RI (\u -> let w = put (get () + 3) in get ()) 4
+%%
+-- effect at type family
+F : Bool -> Type
+F True = Int
+F False = String
+f : (b : [] Bool) -> F b -> Int ! Exn (F b)
+f True x = throw (x + 1)
+f False x = throw (x ++ "!")
+g : (b : [] Bool) -> F b -> String
+g b x = case toR (\u -> f b x) of { Ok n -> "ok"; Err e -> (case b of { True -> showInt e; False -> e }) }
+(g True 3, g False "a")
+%%
+-- wrong one
+F : Bool -> Type
+F True = Int
+F False = String
+f : (b : [] Bool) -> F b -> Int ! Exn (F b)
+f True x = throw "a"
+f False x = throw (x ++ "!")
+1
+%%
+-- wrong one through not
+F : Bool -> Type
+F True = Int
+F False = String
+nt : Bool -> Bool
+nt True = False
+nt False = True
+f : (b : [] Bool) -> F b -> Int ! Exn (F (nt b))
+f True x = throw x
+f False x = throw x
+1
+%%
+F : Bool -> Type
+F True = Int
+F False = String
+nt : Bool -> Bool
+nt True = False
+nt False = True
+f : (b : [] Bool) -> F b -> F (nt b) -> Int ! {Exn (F (nt b)), Exn (F b)}
+f True x y = if x > 3 then throw x else throw y
+f False x y = if y > 3 then throw y else throw x
+(toR {Int} (\u -> toR {String} (\u -> f True 4 "a")), toR {Int} (\u -> toR {String} (\u -> f True 1 "a")), toR {Int} (\u -> toR {String} (\u -> f False "b" 9)))
+%%
+-- an equality
+f : {a b : Type} -> Eq a b -> a -> b -> Int ! Exn a
+f Refl x y = throw y
+g : {a b : Type} -> Eq a b -> a -> b -> Int ! Exn b
+g Refl x y = throw x
+h : {a b : Type} -> Eq a b -> a -> b -> Int ! {Exn a, Exn b}
+h e x y = case e of Refl -> (if True then throw x else throw y)
+(toR (\u -> f Refl 1 2), toR (\u -> g Refl 1 2), toR {Int} (\u -> h Refl 1 2))
+%%
+-- equality of pairs
+f : {a b c d : Type} -> Eq (a, b) (c, d) -> a -> d -> Int ! Exn c
+f Refl x y = throw x
+g : {a b c d : Type} -> Eq (a, b) (c, d) -> a -> d -> Int ! Exn (d, c)
+g Refl x y = throw (y, x)
+(toR (\u -> f Refl 1 "a"), toR (\u -> g Refl 1 "a"))
+%%
+-- bad: equality of pairs wrong way
+f : {a b c d : Type} -> Eq (a, b) (c, d) -> a -> d -> Int ! Exn c
+f Refl x y = throw y
+1
+%%
+-- let generalised local function in an alternative, effect escapes by its type
+f : {a : Type} -> Rep a -> a -> Int ! Exn a
+f r x = case r of
+  RI -> let g = \(n : Int) -> (throw (n + x) : Int) in g 1
+  RL s -> go s x
+  _ -> throw x
+  where go : {b : Type} -> Rep b -> List b -> Int ! Exn (List b)
+        go s ys = throw ys
+(toR (\u -> f RI 4), toR (\u -> f (RL RI) (3 :: Nil)))
+%%
+-- effect in scrutinee told by a match
+f : {a : Type} -> Rep a -> a -> Int ! Exn a
+f RI x = case (throw x : Bool) of { True -> 1; False -> throw (x + 2) }
+f (RP r s) (x, y) = case r of { RI -> (case s of { RI -> throw (y, x); _ -> throw (x + 1, y) }); _ -> 0 }
+f r x = 0
+(toR (\u -> f RI 4), toR (\u -> f (RP RI RI) (3, 4)), toR (\u -> f (RP RI RS) (3, "s")))
+%%
+-- hidden, thrown in a local handler with clause resuming
+f : Pack -> String
+f (Mk r x) = case toR (\u -> (throw x : Int)) of { Ok n -> "n"; Err e -> sh r e }
+g : Pack -> String
+g p = case p of Mk r x -> (case toR (\u -> if True then (throw x : Int) else 3) of { Ok n -> "n"; Err e -> sh r e })
+(f (Mk RI 3), g (Mk (RL RS) ("a" :: Nil)))
+%%
+-- escape through handler outside alternative, return type any
+f : Pack -> Pack -> String
+f p q = handle (case p of Mk r x -> throw x) with
+  return s -> s
+  throw e k -> (case q of Mk r2 y -> sh r2 e)
+f (Mk RI 1) (Mk RS "a")
+%%
+-- escape through toR outside
+f : Pack -> Int
+f p = case toR (\u -> (case p of Mk r x -> (throw x : Int))) of { Ok n -> n; Err e -> e }
+f (Mk RS "a")
+%%
+-- escape via put/get state
+f : Pack -> Pack -> Int
+f p q = fst (runState 0 (\u -> let a = (case p of Mk r x -> put x) in get () + 1))
+f (Mk RS "a") (Mk RI 1)
+%%
+-- escape via two alternatives
+data P2 : Type 1 where
+  A : {t : Type} -> t -> P2
+  B : {t : Type} -> (t -> Int) -> P2
+f : P2 -> P2 -> Int
+f p q = handle (case p of { P2.A x -> throw x; P2.B g -> 0 }) with
+  throw e k -> (case q of { P2.A x -> 0; P2.B g -> g e })
+f (P2.A "a") (P2.B (\n -> n + 1))

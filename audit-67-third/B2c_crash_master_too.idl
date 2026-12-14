@@ -1,0 +1,8 @@
+data E = N Int | A E E
+
+size : E -> Int
+size e = 1 + (case e of { E.N n -> 0; E.A a b -> size a + size b })
+
+total : List E -> Int
+total Nil = 0
+total (m :: ms) = size m + total ms

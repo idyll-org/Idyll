@@ -1,0 +1,6 @@
+[package]
+name = "Catch"
+version = "0.1.0"
+
+[dependencies]
+CatchLib = { path = "../CatchLib" }

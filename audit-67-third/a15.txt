@@ -1,0 +1,77 @@
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+runB : B -> Nat -> Nat
+runB (B.B g) n = g n
+mk : Nat -> (Nat -> Nat) -> B
+mk Z k = B.B k
+mk (S n) k = mk n k
+data P a = P a
+data Two = Two B (Nat -> Nat)
+trait M (a : Type) where
+  go : Nat -> Nat
+  pr : Two
+one : Nat -> Nat
+one n = n
+fst : Two -> B
+fst (Two.Two b g) = b
+rr : Nat -> B -> Nat -> Nat
+rr Z b n = runB b n
+rr (S k) b n = rr k b n
+%%
+-- s1 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> let u = runB b n in Z }
+  pr = Two.Two (B.B one) one
+go {Int} @{i} Z
+%%
+-- s2 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> let u = rr Z b n in Z }
+  pr = Two.Two (B.B one) one
+%%
+-- s3 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> let u = rr n b n in Z }
+  pr = Two.Two (B.B one) one
+%%
+-- s4 bad two level data in alternatives
+f : Nat -> Two
+f Z = Two.Two (mk Z (\q -> let u = fst (f Z) in runB (fst (f Z)) q)) one
+f (S n) = f n
+runB (fst (f Z)) Z
+%%
+-- s5 bad
+hold : Two -> Nat -> Nat
+hold (Two.Two b g) Z = Z
+hold (Two.Two b g) (S n) = let u = runB b n in hold (Two.Two b g) n
+f : Nat -> Nat
+f n = hold (case n of { Z -> Two.Two (mk n f) f; S m -> Two.Two (mk n f) f }) (S Z)
+f Z
+%%
+-- s6 bad
+f : Nat -> Nat
+f n = runB (fst (case n of { Z -> Two.Two (mk n f) one; S m -> Two.Two (mk n f) one })) n
+f Z
+%%
+-- s7 bad
+f : Nat -> Nat
+f n = let t = (case n of { Z -> mk n f; S m -> mk n f }) in let u = rr n t n in Z
+f Z
+%%
+-- s8 bad
+f : Nat -> Nat
+f n = let t = (if n2b n then mk n f else mk Z f) in let u = runB t n in Z
+n2b : Nat -> Bool
+n2b Z = True
+n2b (S n) = n2b n
+f Z

@@ -1,0 +1,265 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RB : Rep Bool
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {a b : Type} -> Rep a -> Rep b -> Rep (a, b)
+  RA : {a b : Type} -> Rep a -> Rep b -> Rep (a -> b)
+use Rep.*
+len : {a : Type} -> List a -> Int
+len Nil = 0
+len (x :: xs) = 1 + len xs
+%%%
+-- 1 called never: alternatives for types nobody uses, with abort
+mk : {a : Type} -> Rep a -> a ! Abort
+mk RI = 3
+mk r = abort "no"
+use2 : {a : Type} -> (r : [] Rep a) -> (f : [] (a -> Int)) -> Int ! Abort
+use2 r f = f (mk r)
+handle use2 RI (\n -> n + 1) + use2 RS stringByteLength with
+  return n -> (case n of { 0 -> "z"; _ -> "nz" })
+  abort w k -> w ++ "!"
+%%%
+-- 2 empty containers of functions at several types
+runAll : {a : Type} -> (fs : List (a -> a)) -> a -> a
+runAll Nil x = x
+runAll (f :: fs) x = runAll fs (f x)
+fi : List (Int -> Int)
+fi = Nil
+ff : Maybe (Float -> String)
+ff = Nothing
+apm : {a b : Type} -> Maybe (a -> b) -> a -> b -> b
+apm Nothing x d = d
+apm (Just f) x d = f x
+(runAll fi 3, runAll ((\s -> s ++ "a") :: Nil) "b", runAll (Nil : List (Bool -> Bool)) True, apm ff 2.5 "d", apm (Just (\n -> n + 1)) 3 4)
+%%%
+-- 3 arrays of functions, read out of range or not
+dflt : {a : Type} -> Array (a -> Int) -> (i : [] Int) -> a -> Int
+dflt fs i x = (arrayGetOr (\y -> 0 - 1 + (case #[y;] of _ -> 0)) fs i) x
+(dflt #[(\n -> n * 2); (\n -> n * 3);] 1 5, dflt (#[;] : Array (String -> Int)) 0 "a", dflt #[stringByteLength;] 0 "abc", dflt (#[;] : Array (Float -> Int)) 3 0.5)
+%%%
+-- 4 Void in a type, an alternative that cannot be
+data Void
+no : {a : Type} -> Void -> a
+no v impossible
+f : {a : Type} -> Result Void a -> a
+f (Ok x) = x
+f (Err v) = no v
+g : Either2 Int Void -> Int
+g (L2 n) = n
+g (R2 v) = no v
+data Either2 a b = L2 a | R2 b
+use Either2.*
+(f (Ok 3), f (Ok "a"), f (Ok 2.5), g (L2 5))
+%%%
+-- 5 handler whose operation is never performed, with function payload
+effect E where
+  op : (Int -> String) -> Float
+  q : {a : Type} -> Rep a -> (a -> a) -> a
+h : {b : Type} -> (() -> b ! E) -> b
+h f = handle f () with
+  return x -> x
+  op g k -> k (if stringByteLength (g 3) > 1 then 1.5 else 0.5)
+  q r g k -> case r of
+    RI -> k (g 1)
+    RS -> k (g "s")
+    RF -> k (g 0.5)
+    o -> k (def o)
+def : {a : Type} -> Rep a -> a
+def RI = 0
+def RF = 0.0
+def RS = ""
+def RB = False
+def (RL r) = Nil
+def (RP r s) = (def r, def s)
+def (RA r s) = \x -> def s
+(h (\u -> 4), h (\u -> q RI (\n -> n + 5)), h (\u -> "x"), h (\u -> (q RB (\b -> b), q (RP RI RS) (\p -> p), op (\n -> "abc"))))
+%%%
+-- 6 dead code after a known boolean, types held differently
+Of : Bool -> Type
+Of True = Int
+Of False = String
+val : (b : Bool) -> Of b
+val True = 4
+val False = "v"
+f : (b : Bool) -> (g : [] (Of b -> Int)) -> Int
+f True g = g 3 + g (val True)
+f False g = g "ab" + g (val False)
+k : (b : Bool) -> (Of b -> Int) -> Int
+k b g = if b then 0 else 1
+(f True (\n -> n), f False stringByteLength, k True (\n -> n), k False stringByteLength)
+%%%
+-- 7 records of optional callbacks never given at one type
+record Ev (a : Type) = { name : String, cb : Maybe (a -> String), all : List (a -> Int) }
+fire : {a : Type} -> Ev a -> (x : [] a) -> (String, Int)
+fire e x = case e of
+    Ev { name, cb, all } -> (name ++ (case cb of { Just f -> f x; Nothing -> "-" }), go all 0)
+  where
+    go : List (a -> Int) -> Int -> Int
+    go Nil n = n
+    go (f :: fs) n = go fs (n + f x)
+(fire (Ev { name = "i", cb = Nothing, all = Nil }) 3, fire (Ev { name = "s", cb = Just (\s -> s ++ "!"), all = (\s -> stringByteLength s) :: Nil }) "ab", fire (Ev { name = "f", cb = Nothing, all = (\x -> if x > 1.0 then 1 else 0) :: Nil }) 2.5)
+%%%
+-- 8 case giving functions of different types by a family
+Fn : Bool -> Type
+Fn True = Int -> Int
+Fn False = String -> Float -> String
+pick : (b : Bool) -> Fn b
+pick b = case b of
+  True -> \n -> n * 2
+  False -> \s x -> s ++ "${x}"
+use1 : (b : Bool) -> Fn b -> String
+use1 True f = "${f 4}"
+use1 False f = f "a" 0.5
+(use1 True (pick True), use1 False (pick False), (pick True) 21, (pick False) "z" 1.5)
+%%%
+-- 9 the result of a case whose alternatives are of different types, passed along
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+f {a} r x = idd {a} (case r of
+  RI -> x + 1
+  RS -> x ++ "!"
+  RF -> x
+  RB -> False
+  o -> x : a)
+idd : {a : Type} -> a -> a
+idd x = x
+g : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (a, Int)
+g {a} r x = (idd {a} (case r of { RI -> 5; RS -> "five"; RF -> 5.0; o -> x }), case r of { RI -> x; RS -> stringByteLength x; o -> 0 })
+h : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> List a
+h {a} r x = idd {a} (case r of { RI -> x; RS -> x; RF -> 1.0; o -> x }) :: (if len (x :: Nil) == 1 then x else idd {a} (case r of { RI -> 0; o -> x })) :: Nil
+(f RI 1, f RS "a", f RF 2.5, f RB True, g RI 3, g RS "abc", g RF 0.5, g RB True, h RI 4, h RF 2.0, h RS "s")
+%%%
+-- 10 a let whose value is such a case, and a closure over it
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (Int, a)
+f r x =
+  let y : a
+      y = case r of { RI -> x * 2; RS -> x ++ x; RF -> x + x; o -> x }
+      g : Int -> a
+      g n = if n > 0 then y else x
+      n : Int
+      n = case r of { RI -> y; RS -> stringByteLength y; RF -> if y > 1.0 then 1 else 0; o -> 9 }
+  in (n, g n)
+(f RI 4, f RS "ab", f RF 0.75, f RB True, f RI 0)
+%%%
+-- 11 the scrutinee computed: a function of the variable
+data T = I | S | P T T
+use T.*
+El : T -> Type
+El I = Int
+El S = String
+El (P a b) = (El a, El b)
+rep : (t : T) -> Rep (El t)
+rep I = RI
+rep S = RS
+rep (P a b) = RP (rep a) (rep b)
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n}"
+sh RS s = s
+sh (RP r s) (x, y) = sh r x ++ "/" ++ sh s y
+sh r x = "?"
+go : (t : [] T) -> El t -> String
+go t x = sh (rep t) x
+bump : (t : [] T) -> El t -> El t
+bump I n = n + 1
+bump S s = s ++ "+"
+bump (P a b) (x, y) = (bump a x, bump b y)
+(go I 3, go (P I (P S I)) (1, ("a", 2)), go (P S S) (bump (P S S) ("x", "y")), go (P I I) (bump (P I I) (4, 5)))
+%%%
+-- 12 let with braces and in on the next line, nested and in odd places
+f : Int -> Int
+f n =
+  let { x = n + 1; y = x * 2 }
+  in x + y
+g : (n : [] Int) -> Int
+g n = let {
+    a = n;
+    b = let { c = a; d = 2 }
+      in c * d
+  }
+ in if a > 0 then let { z = a }
+   in z + b else b
+h : (n : [] Int) -> (Int, String)
+h n = (let { x = 1 }
+
+  -- a comment between
+
+  in x + n, let { s = "a" } in s ++ "b")
+(f 3, g 4, h 5, let { q = 1 }
+ in q)
+%%%
+-- 13 let with braces inside case, if, do blocks of let _
+f : (m : [] Maybe Int) -> Int
+f m = case m of
+  Just n -> let { k = n * 2; go : Int -> Int; go i = i + k }
+    in go 1
+  Nothing -> let { k = 0 }
+    in case k of { 0 -> 10; _ -> 20 }
+r : Int
+r = let u = 1
+        v = let { w = u + 1 }
+            in w * 2
+    in u + v
+(f (Just 4), f Nothing, r)
+%%%
+-- 14 printing of nested things
+data T a = N a | Two a a | E
+use T.*
+record R = { xs : List Int, m : Maybe (List String), t : T Int }
+neg : Int
+neg = 0 - 5
+(Just (1 :: Nil), Just (Just 3), (1 :: Nil) :: (2 :: 3 :: Nil) :: Nil, N (N E : T (T Int)), Two (Just "a b") Nothing, R { xs = neg :: Nil, m = Just ("(x" :: "y z" :: Nil), t = N neg }, N (1, 2), Just #[1; 2;], N "(a) b", N 'c', Just (), N (0.0 - 1.5))
+%%%
+-- 15 mutual functions over two reps with swaps of type variables
+f : {a b : Type} -> (r : [] Rep a) -> (s : [] Rep b) -> (n : [] Int) -> (x : [] a) -> (y : [] b) -> String ! Div
+f r s n x y = if n == 0 then sh r x ++ sh s y else (case r of
+  RI -> f s RI (n - 1) y (x + n)
+  RS -> f s RS (n - 1) y (x ++ "s")
+  RF -> f s RI (n - 1) y n
+  o -> f s o (n - 1) y x)
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = "${n};"
+sh RS s = s ++ ";"
+sh RF x = "${x};"
+sh RB b = "${b};"
+sh r x = "?;"
+(f RI RS 3 1 "a", f RF RB 4 0.5 True, f (RL RI) RI 2 Nil 5, f RS RS 2 "p" "q")
+%%%
+-- 16 equality from a field of a record, transport both ways in one function
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+record Iso (a : Type) (b : Type) = { tag : String, same : Eq a b }
+conv : {a b : Type} -> (i : [] Iso a b) -> (x : [] a) -> (b, a, b)
+conv i x = case i of Iso t Refl -> (x, x, x)
+sum3 : {a : Type} -> (i : [] Iso a Int) -> (x : [] a) -> Int
+sum3 i x = case i of Iso { tag = t, same = Refl } -> x + x + stringByteLength t
+sum4 : {a : Type} -> (i : [] Iso Int a) -> (x : [] a) -> a
+sum4 (Iso { tag, same = Refl }) x = x + stringByteLength tag
+(conv (Iso { tag = "t", same = Refl }) 4, conv (Iso { tag = "t", same = Refl }) 0.5, sum3 (Iso { tag = "abc", same = Refl }) 10, sum4 (Iso { tag = "abc", same = Refl }) 20)
+%%%
+-- 17 found equal to a function type and applied
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+ap : {a b : Type} -> Eq a (Int -> b) -> (x : a) -> b
+ap Refl f = f 3
+ap2 : {a b c : Type} -> Eq a (b -> c) -> (f : [] a) -> (x : [] b) -> Eq c Int -> Int
+ap2 Refl f x Refl = f x + f x
+ls : {a b : Type} -> Eq a (List b) -> (x : [] a) -> (h : [] (b -> Int)) -> Int
+ls Refl Nil h = 0
+ls Refl (x :: xs) h = h x + ls Refl xs h
+pr : {a b c : Type} -> Eq a (b, c) -> a -> (c, b)
+pr Refl (x, y) = (y, x)
+(ap Refl (\n -> n + 1), ap Refl (\n -> "${n}"), ap2 Refl stringByteLength "abc" Refl, ap2 Refl (\x -> if x > 1.0 then 1 else 0) 2.5 Refl, ls Refl (1 :: 2 :: Nil) (\n -> n), ls Refl ("a" :: Nil) stringByteLength, pr Refl (1, "a"), pr Refl (0.5, True))
+%%%
+-- 18 catch-all over many constructors with a where in it and a let after
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> (k : [] Int) -> Int ! Div
+f r x k = go k + more
+  where
+    go : (i : [] Int) -> Int ! Div
+    go i = if i <= 0 then (case r of { RS -> stringByteLength x; RF -> if x > 1.0 then 7 else 8; o -> 1 }) else 1 + go (i - 1)
+    more : Int
+    more = case r of { RS -> stringByteLength (x ++ x); o -> 0 }
+(f RI 4 3, f RS "abc" 3, f RF 2.5 2, f RB True 1, f (RL RI) (1 :: Nil) 0)

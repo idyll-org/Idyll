@@ -1,0 +1,17 @@
+data Expr = Num Int | Var String | Bin Char Expr Expr | Let String Expr Expr
+use Expr.*
+
+show : Expr -> String
+show (Num n) = showInt n
+show (Var x) = x
+show (Bin c a b) = "(" ++ show a ++ " " ++ Std.Char.toString c ++ " " ++ show b ++ ")"
+show (Let x e b) = "let " ++ x ++ " = " ++ show e ++ " in " ++ show b
+
+size : Expr -> Int
+size e = go e 0
+  where
+    go : Expr -> Int -> Int
+    go (Num n) k = k + 1
+    go (Var x) k = k + 1
+    go (Bin c a b) k = go a (go b (k + 1))
+    go (Let x e b) k = go e (go b (k + 1))

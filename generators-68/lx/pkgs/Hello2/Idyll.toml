@@ -1,0 +1,7 @@
+[package]
+name = "Hello2"
+version = "0.1.0"
+
+[dependencies]
+Format = { path = "../Format" }
+Typed = { path = "../Typed" }

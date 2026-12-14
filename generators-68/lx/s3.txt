@@ -1,0 +1,8 @@
+use Std.Yield (Yield, yield, collect)
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+use Rep.*
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> List Float
+f {a} r x = collect {Float} (\(z : ()) -> (case r of { RF -> yield {Float} x; o -> yield {Float} 1.5 }))
+(f RF 2.5, f RI 1)

@@ -1,0 +1,40 @@
+use Core (Rep, gather, text, cast, zero, Store, runStore)
+use Core.Rep.*
+use Syntax (Ex, size)
+use Syntax.Ex.*
+use Eval.Run (eval, plus)
+
+data Tally (a : Type) = Tally Int Int
+
+instance Store Tally where
+  Key = String
+  blank = Tally.Tally 0 1
+  step k (Tally.Tally a b) = Tally.Tally (a + stringByteLength k) (b * 2)
+  done (Tally.Tally a b) = a * 100 + b
+
+data Opt a = None | Some a
+use Opt.*
+
+instance Store Opt where
+  Key = Int
+  blank = None
+  step k m = case m of { None -> Some k; Some n -> Some (n * k) }
+  done m = case m of { None -> 0 - 1; Some n -> n }
+
+show : {a : Type} -> (r : [] Rep a) -> Ex a -> String
+show r e = case gather (\u -> eval e) of (v, out) -> text r v ++ " after " ++ text (RList RStr) out
+
+ex1 : Ex (Int, String)
+ex1 = Pair (Add RInt (Lit RInt 1) (Say RInt (Lit RInt 41))) (If (Lit RInt 0) (Lit RStr "no") (Say RStr (Add RStr (Lit RStr "a") (Lit RStr "b"))))
+
+rp : Rep (Int, String)
+rp = RPair RInt RStr
+
+main : () -> () ! Eff
+main () =
+  let _ = putStrLn (show rp ex1)
+      _ = putStrLn (show RStr (Snd ex1))
+      _ = putStrLn (show (RPair RInt (RList RFlt)) (Add (RPair RInt (RList RFlt)) (Lit (RPair RInt (RList RFlt)) (1, 0.5 :: Nil)) (Lit (RPair RInt (RList RFlt)) (zero (RPair RInt (RList RFlt))))))
+      _ = putStrLn (debug (cast rp rp (3, "x")) ++ debug (cast RInt RFlt 4) ++ debug (cast (RList RFlt) (RList RFlt) (2.5 :: Nil)))
+      _ = putStrLn (debug (runStore {Tally} ("ab" :: "c" :: Nil), runStore {Opt} (3 :: 4 :: 5 :: Nil)))
+  in putStrLn "${size ex1}"

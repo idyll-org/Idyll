@@ -1,0 +1,12 @@
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+map' : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+map' f Nil = Nil
+map' f (x :: xs) = f x :: map' f xs
+f : {a : Type} -> Rep a -> (x : [] a) -> List Int ! Exn a
+f Rep.RI x = map' (\y -> y + x) (1 :: Nil)
+f r x = throw x
+1

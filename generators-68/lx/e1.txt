@@ -1,0 +1,161 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+data LE : Type -> Type -> Type where
+  LE : {a : Type} -> LE a (List a)
+sm : Int -> Int
+sm n = n
+%%%
+-- 0
+f : {a b c d : Type} -> Rep d -> (Eq c a) -> (Eq b a) -> (Eq a d) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f RI Refl Refl Refl xa xb xc xd g = (xd + xb * 10 + g xc * 100, xa + xb + xc + xd)
+f RS Refl Refl Refl xa xb xc xd g = (xd ++ xb ++ g xc, stringByteLength (xa ++ xb ++ xc ++ xd))
+f r Refl Refl Refl xa xb xc xd g = (g xd, 0)
+(f RI Refl Refl Refl 1 2 3 4 (\n -> n + 1), f RS Refl Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f RF Refl Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 1
+f : {a b c d : Type} -> Rep c -> (Eq c b) -> (Eq d a) -> (Eq a b) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f RI Refl Refl Refl xa xb xc xd g = (xa + xb * 10 + g xc * 100, xa + xb + xc + xd)
+f RS Refl Refl Refl xa xb xc xd g = (xa ++ xb ++ g xc, stringByteLength (xa ++ xb ++ xc ++ xd))
+f r Refl Refl Refl xa xb xc xd g = (g xa, 0)
+(f RI Refl Refl Refl 1 2 3 4 (\n -> n + 1), f RS Refl Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f RF Refl Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 2
+f : {a b c d : Type} -> (Eq a c) -> Rep d -> (Eq b a) -> (Eq a d) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e0 of Refl -> (case e2 of Refl -> (case e1 of { RI -> (case e3 of Refl -> (xb + xc * 10 + g xd * 100, xa + xb + xc + xd)); RS -> (case e3 of Refl -> (xb ++ xc ++ g xd, stringByteLength (xa ++ xb ++ xc ++ xd))); RF -> (case e3 of Refl -> (g xb, if xa + xd > 1.0 then 1 else 0)) })))
+(f Refl RI Refl Refl 1 2 3 4 (\n -> n + 1), f Refl RS Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl RF Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 3
+f : {a b c d : Type} -> (Eq c b) -> Rep c -> (Eq a c) -> (Eq b d) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e1 of { RI -> (case e3 of Refl -> (case e2 of Refl -> (case e0 of Refl -> (xc + xd * 10 + g xb * 100, xa + xb + xc + xd)))); RS -> (case e3 of Refl -> (case e2 of Refl -> (case e0 of Refl -> (xc ++ xd ++ g xb, stringByteLength (xa ++ xb ++ xc ++ xd))))); RF -> (case e3 of Refl -> (case e2 of Refl -> (case e0 of Refl -> (g xc, if xa + xd > 1.0 then 1 else 0)))) })
+(f Refl RI Refl Refl 1 2 3 4 (\n -> n + 1), f Refl RS Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl RF Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 4
+f : {a b c d : Type} -> (Eq c a) -> (Eq b c) -> (Eq d c) -> Rep b -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xa + xd * 10 + g xc * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xa ++ xd ++ g xc, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xa, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 5
+f : {a b c d : Type} -> (Eq c b) -> (Eq a d) -> (Eq a b) -> Rep d -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e1 of Refl -> (case e0 of Refl -> (case e3 of { RI -> (case e2 of Refl -> (xd + xb * 10 + g xa * 100, xa + xb + xc + xd)); RS -> (case e2 of Refl -> (xd ++ xb ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))); RF -> (case e2 of Refl -> (g xd, if xa + xd > 1.0 then 1 else 0)) })))
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 6
+f : {a b c d : Type} -> (Eq b d) -> (Eq c d) -> (Eq b a) -> Rep c -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xa + xc * 10 + g xb * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xa ++ xc ++ g xb, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xa, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 7
+f : {a b c d : Type} -> Rep d -> (Eq c a) -> (Eq d b) -> (Eq a b) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f RI Refl Refl Refl xa xb xc xd g = (xa + xd * 10 + g xc * 100, xa + xb + xc + xd)
+f RS Refl Refl Refl xa xb xc xd g = (xa ++ xd ++ g xc, stringByteLength (xa ++ xb ++ xc ++ xd))
+f r Refl Refl Refl xa xb xc xd g = (g xa, 0)
+(f RI Refl Refl Refl 1 2 3 4 (\n -> n + 1), f RS Refl Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f RF Refl Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 8
+f : {a b c d : Type} -> (Eq c b) -> (Eq c a) -> (Eq d b) -> Rep d -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xc + xb * 10 + g xa * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xc ++ xb ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xc, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 9
+f : {a b c d : Type} -> Rep d -> (Eq b a) -> (Eq a c) -> (Eq c d) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f RI Refl Refl Refl xa xb xc xd g = (xb + xc * 10 + g xa * 100, xa + xb + xc + xd)
+f RS Refl Refl Refl xa xb xc xd g = (xb ++ xc ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))
+f r Refl Refl Refl xa xb xc xd g = (g xb, 0)
+(f RI Refl Refl Refl 1 2 3 4 (\n -> n + 1), f RS Refl Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f RF Refl Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 10
+f : {a b c d : Type} -> (Eq d c) -> (Eq a c) -> Rep d -> (Eq a b) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e3 of Refl -> (case e0 of Refl -> (case e1 of Refl -> (case e2 of { RI -> (xc + xd * 10 + g xb * 100, xa + xb + xc + xd); RS -> (xc ++ xd ++ g xb, stringByteLength (xa ++ xb ++ xc ++ xd)); RF -> (g xc, if xa + xd > 1.0 then 1 else 0) }))))
+(f Refl Refl RI Refl 1 2 3 4 (\n -> n + 1), f Refl Refl RS Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl RF Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 11
+f : {a b c d : Type} -> (Eq a b) -> (Eq c b) -> (Eq b d) -> Rep c -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xb + xd * 10 + g xa * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xb ++ xd ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xb, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 12
+f : {a b c d : Type} -> (Eq a b) -> (Eq b c) -> (Eq b d) -> Rep c -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e1 of Refl -> (case e2 of Refl -> (case e0 of Refl -> (case e3 of { RI -> (xb + xd * 10 + g xa * 100, xa + xb + xc + xd); RS -> (xb ++ xd ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd)); RF -> (g xb, if xa + xd > 1.0 then 1 else 0) }))))
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 13
+f : {a b c d : Type} -> (Eq a d) -> Rep a -> (Eq b a) -> (Eq c b) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e2 of Refl -> (case e1 of { RI -> (case e3 of Refl -> (case e0 of Refl -> (xa + xc * 10 + g xd * 100, xa + xb + xc + xd))); RS -> (case e3 of Refl -> (case e0 of Refl -> (xa ++ xc ++ g xd, stringByteLength (xa ++ xb ++ xc ++ xd)))); RF -> (case e3 of Refl -> (case e0 of Refl -> (g xa, if xa + xd > 1.0 then 1 else 0))) }))
+(f Refl RI Refl Refl 1 2 3 4 (\n -> n + 1), f Refl RS Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl RF Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 14
+f : {a b c d : Type} -> Rep c -> (Eq d a) -> (Eq a b) -> (Eq a c) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e3 of Refl -> (case e1 of Refl -> (case e0 of { RI -> (case e2 of Refl -> (xb + xc * 10 + g xa * 100, xa + xb + xc + xd)); RS -> (case e2 of Refl -> (xb ++ xc ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))); RF -> (case e2 of Refl -> (g xb, if xa + xd > 1.0 then 1 else 0)) })))
+(f RI Refl Refl Refl 1 2 3 4 (\n -> n + 1), f RS Refl Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f RF Refl Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 15
+f : {a b c d : Type} -> (Eq a c) -> (Eq b c) -> (Eq a d) -> Rep c -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xb + xd * 10 + g xa * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xb ++ xd ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xb, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 16
+f : {a b c d : Type} -> (Eq d a) -> (Eq b a) -> Rep b -> (Eq c a) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl RI Refl xa xb xc xd g = (xc + xa * 10 + g xb * 100, xa + xb + xc + xd)
+f Refl Refl RS Refl xa xb xc xd g = (xc ++ xa ++ g xb, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl r Refl xa xb xc xd g = (g xc, 0)
+(f Refl Refl RI Refl 1 2 3 4 (\n -> n + 1), f Refl Refl RS Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl RF Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 17
+f : {a b c d : Type} -> (Eq c a) -> (Eq d a) -> Rep d -> (Eq b a) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e2 of { RI -> (case e0 of Refl -> (case e1 of Refl -> (case e3 of Refl -> (xd + xb * 10 + g xc * 100, xa + xb + xc + xd)))); RS -> (case e0 of Refl -> (case e1 of Refl -> (case e3 of Refl -> (xd ++ xb ++ g xc, stringByteLength (xa ++ xb ++ xc ++ xd))))); RF -> (case e0 of Refl -> (case e1 of Refl -> (case e3 of Refl -> (g xd, if xa + xd > 1.0 then 1 else 0)))) })
+(f Refl Refl RI Refl 1 2 3 4 (\n -> n + 1), f Refl Refl RS Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl RF Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 18
+f : {a b c d : Type} -> (Eq a c) -> (Eq d c) -> (Eq d b) -> Rep b -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xb + xd * 10 + g xc * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xb ++ xd ++ g xc, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xb, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 19
+f : {a b c d : Type} -> (Eq b c) -> Rep a -> (Eq d b) -> (Eq a c) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e1 of { RI -> (case e0 of Refl -> (case e2 of Refl -> (case e3 of Refl -> (xd + xc * 10 + g xa * 100, xa + xb + xc + xd)))); RS -> (case e0 of Refl -> (case e2 of Refl -> (case e3 of Refl -> (xd ++ xc ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))))); RF -> (case e0 of Refl -> (case e2 of Refl -> (case e3 of Refl -> (g xd, if xa + xd > 1.0 then 1 else 0)))) })
+(f Refl RI Refl Refl 1 2 3 4 (\n -> n + 1), f Refl RS Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl RF Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 20
+f : {a b c d : Type} -> (Eq c b) -> (Eq c a) -> Rep d -> (Eq c d) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl RI Refl xa xb xc xd g = (xc + xb * 10 + g xd * 100, xa + xb + xc + xd)
+f Refl Refl RS Refl xa xb xc xd g = (xc ++ xb ++ g xd, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl r Refl xa xb xc xd g = (g xc, 0)
+(f Refl Refl RI Refl 1 2 3 4 (\n -> n + 1), f Refl Refl RS Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl RF Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 21
+f : {a b c d : Type} -> (Eq a b) -> Rep c -> (Eq d a) -> (Eq c d) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f e0 e1 e2 e3 xa xb xc xd g = (case e0 of Refl -> (case e3 of Refl -> (case e1 of { RI -> (case e2 of Refl -> (xc + xa * 10 + g xb * 100, xa + xb + xc + xd)); RS -> (case e2 of Refl -> (xc ++ xa ++ g xb, stringByteLength (xa ++ xb ++ xc ++ xd))); RF -> (case e2 of Refl -> (g xc, if xa + xd > 1.0 then 1 else 0)) })))
+(f Refl RI Refl Refl 1 2 3 4 (\n -> n + 1), f Refl RS Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl RF Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 22
+f : {a b c d : Type} -> (Eq d a) -> (Eq b d) -> (Eq a c) -> Rep c -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f Refl Refl Refl RI xa xb xc xd g = (xc + xb * 10 + g xd * 100, xa + xb + xc + xd)
+f Refl Refl Refl RS xa xb xc xd g = (xc ++ xb ++ g xd, stringByteLength (xa ++ xb ++ xc ++ xd))
+f Refl Refl Refl r xa xb xc xd g = (g xc, 0)
+(f Refl Refl Refl RI 1 2 3 4 (\n -> n + 1), f Refl Refl Refl RS "a" "bb" "c" "dd" (\s -> s ++ "!"), f Refl Refl Refl RF 1.0 0.5 2.0 0.25 (\x -> x * 2.0))
+%%%
+-- 23
+f : {a b c d : Type} -> Rep a -> (Eq b d) -> (Eq c b) -> (Eq d a) -> (xa : [] a) -> (xb : [] b) -> (xc : [] c) -> (xd : [] d) -> (g : [] (c -> b)) -> (d, Int)
+f RI Refl Refl Refl xa xb xc xd g = (xd + xc * 10 + g xa * 100, xa + xb + xc + xd)
+f RS Refl Refl Refl xa xb xc xd g = (xd ++ xc ++ g xa, stringByteLength (xa ++ xb ++ xc ++ xd))
+f r Refl Refl Refl xa xb xc xd g = (g xd, 0)
+(f RI Refl Refl Refl 1 2 3 4 (\n -> n + 1), f RS Refl Refl Refl "a" "bb" "c" "dd" (\s -> s ++ "!"), f RF Refl Refl Refl 1.0 0.5 2.0 0.25 (\x -> x * 2.0))

@@ -1,0 +1,8 @@
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> 100
+handle f IsE.IE with { throw n k -> n }

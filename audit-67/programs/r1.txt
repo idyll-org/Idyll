@@ -1,0 +1,48 @@
+data T = L | W (Wr T)
+use T.*
+data Wr a = E0 | Wr a (List (Wr a))
+trait Sz (a : Type) where
+  siz : a -> Int
+  two : a -> Int -> Int
+  two x n = siz x + n
+fold : {a : Type} -> (a -> Int -> Int) -> Int -> List a -> Int
+fold f z Nil = z
+fold f z (x :: xs) = f x (fold f z xs)
+%%
+-- r1 good as found
+instance Sz a => Sz (Wr a) where
+  siz w = 1 + (case w of { Wr.E0 -> 0; Wr.Wr x ks -> two x (fold (\k n -> siz k + n) 0 ks) })
+instance Sz T where
+  siz x = case x of { L -> 1; W v1 -> siz v1 }
+%%
+-- r2 good equations
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 0
+  siz (Wr.Wr x ks) = two x (fold (\k n -> siz k + n) 0 ks)
+instance Sz T where
+  siz L = 1
+  siz (W w) = siz w
+%%
+-- r3 good siz in place of two
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 0
+  siz (Wr.Wr x ks) = siz x + fold (\k n -> siz k + n) 0 ks
+instance Sz T where
+  siz L = 1
+  siz (W w) = siz w
+%%
+-- r4 good list instance
+instance Sz a => Sz (List a) where
+  siz Nil = 0
+  siz (x :: xs) = siz x + siz xs
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 0
+  siz (Wr.Wr x ks) = siz x + siz ks
+instance Sz T where
+  siz L = 1
+  siz (W w) = siz w
+%%
+-- r5 good no T
+instance Sz a => Sz (Wr a) where
+  siz Wr.E0 = 0
+  siz (Wr.Wr x ks) = two x (fold (\k n -> siz k + n) 0 ks)

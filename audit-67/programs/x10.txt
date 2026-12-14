@@ -1,0 +1,72 @@
+trait Sh (a : Type) where
+  sh : a -> String
+%%
+-- y1 good tree instance written around a case, then a pipe of closures
+data Tr a = Lf a | Nd (Tr a) (Tr a)
+data J = N Int | A (Tr J) | P J J | K J
+instance Sh a => Sh (Tr a) where
+  sh t = "(" ++ (case t of { Tr.Lf x -> sh x; Tr.Nd l r -> sh l ++ " " ++ sh r }) ++ ")"
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.P a b) = a |> sh
+  sh (J.K a) = run (bind (get a) (\s -> ret (s ++ "!")))
+data W = W (() -> String)
+run : W -> String
+run (W.W f) = f ()
+ret : String -> W
+ret s = W.W (\u -> s)
+get : {a : Type} -> Sh a => a -> W
+get x = W.W (\u -> sh x)
+bind : W -> (String -> W) -> W
+bind w k = W.W (\u -> run (k (run w)))
+%%
+-- y2 good a first projection of a pair
+data Tr a = Lf a | Nd (Tr a) (Tr a)
+data J = N Int | A (Tr J) | P J J
+instance Sh a => Sh (Tr a) where
+  sh t = "(" ++ (case t of { Tr.Lf x -> sh x; Tr.Nd l r -> sh l ++ " " ++ sh r }) ++ ")"
+two : {a b : Type} -> a -> b -> (a, b)
+two x y = (x, y)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.P a b) = case two a b of { (x, y) -> sh x ++ sh y }
+%%
+-- y3 good the same, with the smaller two first
+data Tr a = Lf a | Nd (Tr a) (Tr a)
+data J = N Int | P J J | A (Tr J)
+instance Sh a => Sh (Tr a) where
+  sh t = "(" ++ (case t of { Tr.Lf x -> sh x; Tr.Nd l r -> sh l ++ " " ++ sh r }) ++ ")"
+two : {a b : Type} -> a -> b -> (a, b)
+two x y = (x, y)
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.P a b) = case two a b of { (x, y) -> sh x ++ sh y }
+  sh (J.A t) = sh t
+%%
+-- y4 good identity
+data Tr a = Lf a | Nd (Tr a) (Tr a)
+data J = N Int | A (Tr J) | Pa J Int
+instance Sh a => Sh (Tr a) where
+  sh t = "(" ++ (case t of { Tr.Lf x -> sh x; Tr.Nd l r -> sh l ++ " " ++ sh r }) ++ ")"
+strip : J -> J
+strip j = j
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.Pa a p) = if p > 1 then sh (strip a) else sh a
+%%
+-- y5 good maybe default
+data Tr a = Lf a | Nd (Tr a) (Tr a)
+data J = N Int | A (Tr J) | O (Maybe J)
+instance Sh a => Sh (Tr a) where
+  sh t = "(" ++ (case t of { Tr.Lf x -> sh x; Tr.Nd l r -> sh l ++ " " ++ sh r }) ++ ")"
+instance Sh a => Sh (Maybe a) where
+  sh m = "?" ++ (case m of { Nothing -> "-"; Just x -> sh x })
+opt : {a b : Type} -> b -> (a -> b) -> Maybe a -> b
+opt d f m = case m of { Nothing -> d; Just x -> f x }
+instance Sh J where
+  sh (J.N n) = debug n
+  sh (J.A t) = sh t
+  sh (J.O m) = opt "none" sh m ++ (opt (\s -> s) (\j s -> sh j ++ s) m) "end"

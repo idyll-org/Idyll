@@ -1,0 +1,30 @@
+use Schema (Col, Cols, Row, Table, showTable, total, widest, showRow)
+use Schema.Col.*
+use Schema.Cols.*
+use Read (rows)
+use Std.Test (assertEq)
+
+people : Cols
+people = Field "name" CText (Field "age" CInt (Field "ok" CFlag (Field "paid" (CMaybe CInt) End)))
+
+given : List String
+given = #["ann 31 y 5", "bob 2 n -", "broken", "cy 140 y 77"]
+
+printAll : List String -> () ! Console
+printAll Nil = ()
+printAll (l :: ls) = let u = putStrLn l in printAll ls
+
+main : () -> () ! Eff
+main () =
+  let a = printAll (showTable (Table.Table people (rows people given))) in
+  let b = putStrLn "ages ${total people "age" (rows people given)}, ok ${total people "ok" (rows people given)}, paid ${total people "paid" (rows people given)}" in
+  let c = putStrLn "${widest #["a", "long", "to"]} ${widest #[1, 22, 3]}" in
+  putStrLn (showRow (Field "x" CInt End) (7, ()))
+
+@test
+totals : () -> () ! {Test, Div}
+totals () = assertEq (total people "age" (rows people given)) 173 "ages"
+
+@test
+wide : () -> () ! Test
+wide () = assertEq (widest #[1, 22]) 2 "two digits"

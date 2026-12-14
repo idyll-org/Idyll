@@ -1,0 +1,41 @@
+--- a/compiler/idyllic-typecheck/src/core.rs
++++ b/compiler/idyllic-typecheck/src/core.rs
+@@ -288,6 +288,22 @@
+     }
+ }
+ 
++/// `x` and the name, if `g` is a constructor named by an operator, waiting
++/// for its second argument: `(::) Int x`.  What comes before `x` is
++/// implicit, which a program would not write either, and goes unsaid; the
++/// list's has one such, so `(::) Int` is waiting for its first.
++fn infix_of(g: &Core) -> Option<(&Core, &str)> {
++    let Core::App(h, a) = g else { return None };
++    let (mut head, mut given) = (h, 0);
++    while let Core::App(f, _) = &**head {
++        (head, given) = (f, given + 1);
++    }
++    match &**head {
++        Core::Opaque(_, name) if name.starts_with(':') && (name != "::" || given == 1) => Some((a, name)),
++        _ => None,
++    }
++}
++
+ impl fmt::Display for Core {
+     /// Render for error messages, in the surface syntax.  Binders are shown
+     /// using their name hints, so shadowed names can look ambiguous; that is
+@@ -456,6 +472,15 @@
+                     go(rest, 0, f)?;
+                     write!(f, ")")
+                 }
++                // a constructor written infix reads so, `x :: xs`
++                Core::App(g, b) if infix_of(g).is_some() => {
++                    let (a, name) = infix_of(g).expect("checked");
++                    paren(prec > 5, f, |f| {
++                        go(a, 6, f)?;
++                        write!(f, " {name} ")?;
++                        go(b, 5, f)
++                    })
++                }
+                 Core::App(g, a) => paren(prec > 10, f, |f| {
+                     go(g, 10, f)?;
+                     write!(f, " ")?;

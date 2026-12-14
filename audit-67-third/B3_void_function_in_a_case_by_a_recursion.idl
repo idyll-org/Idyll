@@ -1,0 +1,18 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Void)
+
+run : B -> Nat -> Void
+run (B.B g) n = g n
+
+mk : Nat -> (Nat -> Void) -> B
+mk Z k = B.B k
+mk (S n) k = mk n k
+
+f : Nat -> B
+f Z = mk Z (\q -> run (f Z) q)
+f (S n) = f n
+
+bad : Void
+bad = run (f Z) Z

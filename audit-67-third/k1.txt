@@ -1,0 +1,246 @@
+%%
+-- k1 bad cyclic modules negative type family
+--PKG App
+use A (T)
+om : T -> T
+om t = t
+--MOD A
+use B (F)
+data T = C (F Z)
+data Nat = Z | S Nat
+use Nat.*
+--MOD B
+use A (T, Nat)
+use A.Nat.*
+data Void
+F : Nat -> Type
+F Z = T -> Void
+F (S n) = F n
+%%
+-- k2 bad cyc modules mutual recursion
+--PKG App
+use A (f)
+--MOD A
+use B (g, Nat)
+use B.Nat.*
+f : Nat -> Nat
+f n = g n
+--MOD B
+use A (f)
+data Nat = Z | S Nat
+use Nat.*
+g : Nat -> Nat
+g n = f n
+%%
+-- k3 bad data in three modules
+--PKG App
+use A (T)
+--MOD A
+use B (U)
+data T = C U
+--MOD B
+use A (T)
+data Void
+data U = U (T -> Void)
+%%
+-- k4 bad package call with inner go
+--PKG P
+@pub
+data Nat = Z | S Nat
+use Nat.*
+@pub
+call : (Nat -> Nat) -> Nat -> Nat
+call k n = go n
+  where
+    go : Nat -> Nat
+    go Z = k n
+    go (S m) = go m
+--PKG App
+use P (Nat, call)
+use P.Nat.*
+f : Nat -> Nat
+f n = call f n
+%%
+-- k5 bad package call no inner
+--PKG P
+@pub
+data Nat = Z | S Nat
+use Nat.*
+@pub
+call : (Nat -> Nat) -> Nat -> Nat
+call k n = k n
+--PKG App
+use P (Nat, call)
+use P.Nat.*
+f : Nat -> Nat
+f n = call f n
+%%
+-- k6 bad package record maker
+--PKG P
+@pub
+data Nat = Z | S Nat
+@pub
+trait M (a : Type) where
+  m : Nat -> a
+@pub
+data B a = B a
+@pub
+instance M a => M (B a) where
+  m n = B.B (m n)
+--PKG App
+use P (Nat, M, m, B)
+use P.Nat.*
+data Void
+instance M Void where
+  m n = case m {B Void} n of { B.B v -> v }
+%%
+-- k7 bad package recursive helper thrown away
+--PKG P
+@pub
+data Nat = Z | S Nat
+use Nat.*
+@pub
+drop : (Nat -> Nat) -> Nat -> Nat
+drop k Z = Z
+drop k (S n) = let u = k (S n) in drop k n
+--PKG App
+use P (Nat, drop)
+use P.Nat.*
+f : Nat -> Nat
+f n = drop f n
+%%
+-- k8 good size by package map
+--PKG P
+@pub
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+@pub
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+--PKG App
+use P (map, sum)
+data R = R (List R)
+size : R -> Int
+size (R.R ks) = 1 + sum (map size ks)
+%%
+-- k9 good size by package map with go
+--PKG P
+@pub
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f xs = go xs
+  where
+    go : List a -> List b
+    go Nil = Nil
+    go (x :: xs) = f x :: go xs
+--PKG App
+use P (map)
+data R = R (List R)
+inc : R -> R
+inc (R.R ks) = R.R (map inc ks)
+%%
+-- k10 good instance of package container with go
+--PKG P
+@pub
+data Tr a = Lf | Nd (Tr a) a (Tr a)
+use Tr.*
+@pub
+instance Debug a => Debug (Tr a) where
+  debug t = "{" ++ go t ++ "}"
+    where
+      go : Tr a -> String
+      go Lf = ""
+      go (Nd l x r) = go l ++ debug x ++ go r
+--PKG App
+use P (Tr)
+data J = N Int | O (Tr J)
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.O t) = debug t
+%%
+-- k11 good instance of package container without go
+--PKG P
+@pub
+data Tr a = Lf | Nd (Tr a) a (Tr a)
+use Tr.*
+@pub
+instance Debug a => Debug (Tr a) where
+  debug Lf = ""
+  debug (Nd l x r) = debug l ++ debug x ++ debug r
+--PKG App
+use P (Tr)
+data J = N Int | O (Tr J)
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.O t) = debug t
+%%
+-- k12 good std map of self debug
+--PKG App
+use Std.Collections.Map (Map)
+use Std.Collections.Map as M
+data J = N Int | O (Map String J)
+sz : J -> Int
+sz (J.N n) = 1
+sz (J.O m) = M.foldr (\k v acc -> sz v + acc) 0 m
+%%
+-- k13 good std json like with map instance
+--PKG App
+use Std.Collections.Map (Map)
+use Std.Collections.Map as M
+data J = N Int | O (Map String J)
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.O m) = debug (M.toList m)
+%%
+-- k14 good std json like with map instance2
+--PKG App
+use Std.Collections.Map (Map)
+use Std.Collections.Map as M
+data J = N Int | O (Map String J)
+instance Debug J where
+  debug (J.N n) = debug n
+  debug (J.O m) = M.foldr (\k v acc -> k ++ ":" ++ debug v ++ acc) "" m
+%%
+-- k15 bad instance from package makes negative
+--PKG P
+@pub
+trait Fam (a : Type) where
+  El : Type
+@pub
+data Neg a = Neg
+@pub
+data Void
+@pub
+instance Fam (Neg a) where
+  El = a -> Void
+--PKG App
+use P (Fam, El, Neg, Void)
+data T = C (El (Neg T))
+om : T -> Void
+om (T.C f) = f (T.C f)
+bad : Void
+bad = om (T.C om)
+%%
+-- k16 bad package type function
+--PKG P
+@pub
+data Void
+@pub
+data Nat = Z | S Nat
+use Nat.*
+@pub
+F : Nat -> Type -> Type
+F Z a = a -> Void
+F (S n) a = F n a
+--PKG App
+use P (F, Void, Nat)
+use P.Nat.*
+data T = C ((n : Nat) -> F n T)
+om : T -> Void
+om (T.C f) = f Z (T.C f)
+bad : Void
+bad = om (T.C (\n -> g n))
+g : (n : Nat) -> F n T
+g Z = om
+g (S n) = g n

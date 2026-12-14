@@ -1,0 +1,17 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 1
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> a
+f r x = case r of { RS -> run (\(w : ()) -> op RS x); RI -> x; RF -> x }
+(f RI 4, f RS "abcd", f RF 3.0)

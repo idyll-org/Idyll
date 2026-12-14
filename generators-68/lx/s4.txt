@@ -1,0 +1,19 @@
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! Exn a) -> Result a b
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+f : Int -> Int
+f m = (case toResult {(Int -> Int)} {Int} (\(z : ()) -> (if True then throw {(Int -> Int)} {Int} (\(v : [] Int) -> 4) else 71)) of { Ok v -> v; Err g -> g 1 })
+f 1
+%%
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! Exn a) -> Result a b
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+f : (m : [] Int) -> Int
+f m = (case toResult {(Int -> Int)} {Int} (\(z : ()) -> (if True then throw {(Int -> Int)} {Int} (\(v : [] Int) -> m) else 71)) of { Ok v -> v; Err g -> g 1 })
+f 1

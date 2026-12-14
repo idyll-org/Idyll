@@ -1,0 +1,24 @@
+-- Reading a row of a schema with the parser library.
+use Schema (Col, Cols, Row, Cell)
+use Schema.Col.*
+use Schema.Cols.*
+use Parsing (Parser, bind, map, orElse, number, name, symbol, pure, run, delay)
+
+cell : (c : [] Col) -> Parser (Cell c)
+cell CInt = number
+cell CText = name
+cell CFlag = orElse (map (\u -> True) (symbol 'y')) (map (\u -> False) (symbol 'n'))
+cell (CMaybe c) = orElse (map (\u -> Nothing) (symbol '-')) (map (\x -> Just x) (cell c))
+
+row : (s : [] Cols) -> Parser (Row s)
+row End = pure ()
+row (Field n c s) = bind (cell c) (\(x : [] Cell c) -> map (\r -> (x, r)) (row s))
+
+rows : (s : [] Cols) -> List String -> List (Row s) ! Div
+rows s lines = go lines
+  where
+    go : List String -> List (Row s) ! Div
+    go Nil = Nil
+    go (l :: ls) = case run (row s) l of
+      Just (r, "") -> r :: go ls
+      _ -> go ls

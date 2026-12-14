@@ -1,0 +1,31 @@
+use Mid (many, table, weight, Give, give, kept, giving, counted)
+use Mid.Env (Env, blank, showEnv)
+use Typed (Ty, Val, Expr, eval, show)
+use Typed.Ty.*
+use Typed.Expr.*
+use Std.Test (assertEq)
+
+types : List Ty
+types = #[TInt, TStr, TList TBool, TFun TInt TStr]
+
+ask : (t : [] Ty) -> (x : [] Val t) -> String ! Give
+ask t x = go 2
+  where
+    go : Int -> String ! Give
+    go i = if i <= 0 then show t (kept x) else show t (give t) ++ " " ++ go (i - 1)
+
+sumTo : Int -> Int ! Give
+sumTo n = if n <= 0 then give TInt else kept n + sumTo (n - 1)
+
+main : () -> () ! Eff
+main () =
+  let a = putStrLn (table TInt (many TInt 3 (\i -> i * i))) in
+  let b = putStrLn (table (TList TStr) (many (TList TStr) 2 (\i -> showInt i :: "x" :: Nil))) in
+  let c = putStrLn (showEnv types (blank types)) in
+  let d = putStrLn (giving (\() -> ask TInt 7 ++ "/" ++ ask TStr "s")) in
+  let e = (case counted (\() -> sumTo 100) of (s, n) -> putStrLn "${s} in ${n}") in
+  putStrLn "${weight}"
+
+@test
+counts : () -> () ! Test
+counts () = case counted (\() -> ask (TList TInt) #[1, 2]) of (s, n) -> assertEq n 12 s

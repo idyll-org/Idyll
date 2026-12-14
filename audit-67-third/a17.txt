@@ -1,0 +1,61 @@
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+runB : B -> Nat -> Nat
+runB (B.B g) n = g n
+mk : Nat -> (Nat -> Nat) -> B
+mk Z k = B.B k
+mk (S n) k = mk n k
+data P a = P a
+data Two = Two B (Nat -> Nat)
+trait M (a : Type) where
+  go : Nat -> Nat
+  pr : Two
+one : Nat -> Nat
+one n = n
+fst : Two -> B
+fst (Two.Two b g) = b
+rr : Nat -> B -> Nat -> Nat
+rr Z b n = runB b n
+rr (S k) b n = rr k b n
+%%
+-- s9 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> h b }
+  pr = Two.Two (B.B one) one
+h : B -> Nat
+h b = let u = \(x : Nat) -> go {Int} @{i} x in runB b Z
+go {Int} @{i} Z
+%%
+-- s10 bad
+mq : (Nat -> Nat) -> M Int
+mq k = M { go = one, pr = Two.Two (mk Z k) one }
+f : Nat -> Nat
+f n = case pr {Int} @{mq f} of { Two.Two b g -> h b }
+h : B -> Nat
+h b = let u = f in runB b Z
+f Z
+%%
+-- s11 bad
+mq : (Nat -> Nat) -> M Int
+mq k = M { go = one, pr = Two.Two (mk Z k) k }
+f : Nat -> Nat
+f n = case pr {Int} @{mq f} of { Two.Two b g -> h b }
+h : B -> Nat
+h b = let u = f in runB b Z
+f Z
+%%
+-- s12 bad lists of it
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) one
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> h (b :: Nil) }
+  pr = Two.Two (B.B one) one
+h : List B -> Nat
+h Nil = Z
+h (b :: bs) = let u = \(x : Nat) -> go {Int} @{i} x in runB b Z
+go {Int} @{i} Z

@@ -1,0 +1,4 @@
+use Matrix (..)
+
+main : () -> () ! Eff
+main () = putStrLn "${sz (Matrix { n = 4 })}"

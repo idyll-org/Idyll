@@ -1,0 +1,198 @@
+%%
+-- a1 good pretty printer with precedence and inner if
+use Std.String as S
+data E = Num Int | Var String | Add E E | Mul E E | Let String E E | Call String (List E)
+pr : Int -> E -> String
+pr p e = (if p > prec e then "(" else "") ++ (case e of {
+    E.Num n -> debug n;
+    E.Var x -> x;
+    E.Add a b -> pr 1 a ++ " + " ++ pr 2 b;
+    E.Mul a b -> pr 2 a ++ " * " ++ pr 3 b;
+    E.Let x a b -> "let " ++ x ++ " = " ++ pr 0 a ++ " in " ++ pr 0 b;
+    E.Call f xs -> f ++ "(" ++ args xs ++ ")" }) ++ (if p > prec e then ")" else "")
+args : List E -> String
+args xs = case xs of { Nil -> ""; x :: Nil -> pr 0 x; x :: r -> pr 0 x ++ ", " ++ args r }
+prec : E -> Int
+prec (E.Add a b) = 1
+prec (E.Mul a b) = 2
+prec (E.Let x a b) = 0
+prec e = 3
+pr 0 (E.Mul (E.Add (E.Num 1) (E.Var "x")) (E.Call "f" (E.Num 2 :: E.Var "y" :: Nil)))
+%%
+-- a2 good vm with fuel and stack
+data I = Push Int | AddI | Jmp Int | Jz Int | Halt
+nth : {a : Type} -> Int -> List a -> Maybe a
+nth n Nil = Nothing
+nth n (x :: xs) = if n == 0 then Just x else nth (n - 1) xs
+data Fuel = Done | More Fuel
+vm : Fuel -> List I -> Int -> List Int -> Maybe Int
+vm f prog pc st = case f of {
+  Fuel.Done -> Nothing;
+  Fuel.More g -> case nth pc prog of {
+    Nothing -> Nothing;
+    Just i -> case (i, st) of {
+      (I.Push n, s) -> vm g prog (pc + 1) (n :: s);
+      (I.AddI, a :: b :: s) -> vm g prog (pc + 1) (a + b :: s);
+      (I.Jmp k, s) -> vm g prog k s;
+      (I.Jz k, 0 :: s) -> vm g prog k s;
+      (I.Jz k, n :: s) -> vm g prog (pc + 1) s;
+      (I.Halt, x :: s) -> Just x;
+      (i, s) -> Nothing } } }
+%%
+-- a3 good unification style with substitution lists and fuel Int
+data Ty = TV Int | TF Ty Ty | TC String
+look : Int -> List (Int, Ty) -> Maybe Ty
+look n Nil = Nothing
+look n ((m, t) :: r) = if n == m then Just t else look n r
+app : Int -> List (Int, Ty) -> Ty -> Ty
+app fuel s t = case t of {
+  Ty.TV n -> (case look n s of { Nothing -> t; Just u -> if fuel > 0 then app (fuel - 1) s u else u });
+  Ty.TF a b -> Ty.TF (app fuel s a) (app fuel s b);
+  Ty.TC c -> t }
+occ : Int -> Ty -> Bool
+occ n t = case t of { Ty.TV m -> n == m; Ty.TF a b -> occ n a or occ n b; Ty.TC c -> False }
+uni : Ty -> Ty -> List (Int, Ty) -> Maybe (List (Int, Ty))
+uni a b s = case (a, b) of {
+  (Ty.TV n, t) -> if occ n t then Nothing else Just ((n, t) :: s);
+  (t, Ty.TV n) -> if occ n t then Nothing else Just ((n, t) :: s);
+  (Ty.TF a1 b1, Ty.TF a2 b2) -> (case uni a1 a2 s of { Nothing -> Nothing; Just s1 -> uni b1 b2 s1 });
+  (Ty.TC c, Ty.TC d) -> if c == d then Just s else Nothing;
+  (x, y) -> Nothing }
+%%
+-- a4 good parser combinators with a depth
+data P a = P (List Int -> Maybe (a, List Int))
+run : {a : Type} -> P a -> List Int -> Maybe (a, List Int)
+run (P.P f) s = f s
+pure : {a : Type} -> a -> P a
+pure x = P.P (\s -> Just (x, s))
+bind : {a b : Type} -> P a -> (a -> P b) -> P b
+bind p k = P.P (\s -> case run p s of { Nothing -> Nothing; Just (x, r) -> run (k x) r })
+alt : {a : Type} -> P a -> P a -> P a
+alt p q = P.P (\s -> case run p s of { Nothing -> run q s; Just r -> Just r })
+tok : Int -> P Int
+tok t = P.P (\s -> case s of { Nil -> Nothing; x :: xs -> if x == t then Just (x, xs) else Nothing })
+many : {a : Type} -> Int -> P a -> P (List a)
+many n p = if n > 0 then alt (bind p (\x -> bind (many (n - 1) p) (\xs -> pure (x :: xs)))) (pure Nil) else pure Nil
+data E = N Int | A E E
+expr : Int -> P E
+expr n = if n > 0 then bind (term n) (\x -> bind (many n (bind (tok 10) (\u -> term n))) (\ys -> pure (foldl (\a b -> E.A a b) x ys))) else fail
+term : Int -> P E
+term n = alt (bind (tok 1) (\x -> pure (E.N x))) (if n > 0 then bind (tok 8) (\u -> bind (expr (n - 1)) (\e -> bind (tok 9) (\v -> pure e))) else fail)
+fail : {a : Type} -> P a
+fail = P.P (\s -> Nothing)
+foldl : {a b : Type} -> (b -> a -> b) -> b -> List a -> b
+foldl f z Nil = z
+foldl f z (x :: xs) = foldl f (f z x) xs
+%%
+-- a5 good free monad interpreter with handlers
+data F a = Pu a | Rd (Int -> F a) | Wr Int (F a)
+bind : {a b : Type} -> F a -> (a -> F b) -> F b
+bind m k = case m of { F.Pu x -> k x; F.Rd g -> F.Rd (\n -> bind (g n) k); F.Wr n r -> F.Wr n (bind r k) }
+data Pg = Skip | Inc Int | Sq Pg Pg | Rp Pg
+comp : Pg -> F Int
+comp p = case p of { Pg.Skip -> F.Pu 0; Pg.Inc n -> F.Rd (\s -> F.Wr (s + n) (F.Pu s)); Pg.Sq a b -> bind (comp a) (\x -> bind (comp b) (\y -> F.Pu (x + y))); Pg.Rp q -> bind (comp q) (\x -> comp q) }
+run : {a : Type} -> Int -> F a -> (a, Int)
+run s m = case m of { F.Pu x -> (x, s); F.Rd g -> run s (g s); F.Wr n r -> run n r }
+run 1 (comp (Pg.Sq (Pg.Inc 2) (Pg.Rp (Pg.Inc 3))))
+%%
+-- a6 good alpha beta game tree with folds
+data G = Leaf Int | Node (List G)
+maxi : G -> Int
+maxi g = case g of { G.Leaf n -> n; G.Node gs -> foldr (\x m -> let v = mini x in if v > m then v else m) (0 - 1000) gs }
+mini : G -> Int
+mini g = case g of { G.Leaf n -> n; G.Node gs -> foldr (\x m -> let v = maxi x in if v < m then v else m) 1000 gs }
+foldr : {a b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+size : G -> Int
+size g = 1 + (case g of { G.Leaf n -> 0; G.Node gs -> foldr (\x n -> size x + n) 0 gs })
+%%
+-- a7 good json like with instances Debug and eq and compare through pairs
+data J = Nul | Bo Bool | Nu Int | St String | Ar (List J) | Ob (List (String, J))
+instance Debug J where
+  debug j = case j of { J.Nul -> "null"; J.Bo b -> (if b then "true" else "false"); J.Nu n -> debug n; J.St s -> debug s; J.Ar xs -> "[" ++ commas (map debug xs) ++ "]"; J.Ob kvs -> "{" ++ commas (map (\(k, v) -> debug k ++ ":" ++ debug v) kvs) ++ "}" }
+commas : List String -> String
+commas Nil = ""
+commas (x :: Nil) = x
+commas (x :: xs) = x ++ "," ++ commas xs
+map : {a b : Type} -> (f : a -> b) -> (xs : List a) -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+debug (J.Ob (("a", J.Ar (J.Nu 1 :: J.Nul :: Nil)) :: Nil))
+%%
+-- a8 good red black style insertion with balance
+data C = R | K
+data RB = E | T C RB Int RB
+bal : C -> RB -> Int -> RB -> RB
+bal C.K (RB.T C.R (RB.T C.R a x b) y c) z d = RB.T C.R (RB.T C.K a x b) y (RB.T C.K c z d)
+bal C.K (RB.T C.R a x (RB.T C.R b y c)) z d = RB.T C.R (RB.T C.K a x b) y (RB.T C.K c z d)
+bal C.K a x (RB.T C.R (RB.T C.R b y c) z d) = RB.T C.R (RB.T C.K a x b) y (RB.T C.K c z d)
+bal C.K a x (RB.T C.R b y (RB.T C.R c z d)) = RB.T C.R (RB.T C.K a x b) y (RB.T C.K c z d)
+bal c a x b = RB.T c a x b
+ins : Int -> RB -> RB
+ins x s = case go s of { RB.E -> RB.E; RB.T c a y b -> RB.T C.K a y b }
+  where
+    go : RB -> RB
+    go RB.E = RB.T C.R RB.E x RB.E
+    go (RB.T c a y b) = if x < y then bal c (go a) y b else if y < x then bal c a y (go b) else RB.T c a y b
+toL : RB -> List Int -> List Int
+toL t acc = case t of { RB.E -> acc; RB.T c a x b -> toL a (x :: toL b acc) }
+%%
+-- a9 good state effect with tree relabel and inner let
+use Std.State as S
+data Tr = Lf | Nd Tr Int Tr
+lab : Tr -> Tr ! S.State Int
+lab t = case t of { Tr.Lf -> Tr.Lf; Tr.Nd a x b -> let a2 = lab a in let n = S.get () in let _ = S.put (n + 1) in let b2 = lab b in Tr.Nd a2 n b2 }
+%%
+-- a10 good gcd and collatz with fuel and div
+gcd : Int -> Int -> Int ! Div
+gcd a b = if b == 0 then a else gcd b (a % b)
+pow : Int -> Int -> Int
+pow b n = (if n > 0 then b else 1) * (if n > 1 then pow b (n - 1) else 1)
+pow 2 5
+%%
+-- a11 good string split like loop over chars
+words : List Int -> List Int -> List (List Int)
+words cur xs = case xs of { Nil -> (case cur of { Nil -> Nil; _ -> cur :: Nil }); c :: r -> if c == 32 then (case cur of { Nil -> words Nil r; _ -> cur :: words Nil r }) else words (c :: cur) r }
+%%
+-- a12 good mergesort with fuel by a length tree
+split : {a : Type} -> List a -> (List a, List a)
+split Nil = (Nil, Nil)
+split (x :: Nil) = (x :: Nil, Nil)
+split (x :: y :: r) = case split r of { (a, b) -> (x :: a, y :: b) }
+merge : List Int -> List Int -> List Int
+merge xs ys = case xs of { Nil -> ys; x :: xr -> case ys of { Nil -> xs; y :: yr -> if x < y then x :: merge xr ys else y :: merge xs yr } }
+sort : Int -> List Int -> List Int
+sort n xs = case xs of { Nil -> Nil; x :: Nil -> xs; _ -> if n > 0 then (case split xs of { (a, b) -> merge (sort (n - 1) a) (sort (n - 1) b) }) else xs }
+sort 5 (3 :: 1 :: 2 :: 5 :: 4 :: Nil)
+%%
+-- a13 good zipper and tree of types
+data Z2 = Z2 (List Int) Int (List Int)
+right : Z2 -> Maybe Z2
+right (Z2.Z2 l x r) = case r of { Nil -> Nothing; y :: ys -> Just (Z2.Z2 (x :: l) y ys) }
+toEnd : Int -> Z2 -> Z2
+toEnd n z = case right z of { Nothing -> z; Just y -> if n > 0 then toEnd (n - 1) y else y }
+%%
+-- a14 good trait functor traversable like on rose
+trait Fun (f : Type -> Type) where
+  fmap : {a b : Type} -> (a -> b) -> f a -> f b
+data Ro a = Ro a (List (Ro a))
+instance Fun List where
+  fmap f xs = case xs of { Nil -> Nil; x :: r -> f x :: fmap f r }
+instance Fun Ro where
+  fmap f r = case r of { Ro.Ro x ks -> Ro.Ro (f x) (fmap (\k -> fmap f k) ks) }
+%%
+-- a15 good trait monoid foldMap on tree
+trait Mon (a : Type) where
+  em : a
+  ap : a -> a -> a
+instance Mon Int where
+  em = 0
+  ap a b = a + b
+instance Mon (List a) where
+  em = Nil
+  ap xs ys = case xs of { Nil -> ys; x :: r -> x :: ap r ys }
+data Tr a = Lf | Nd (Tr a) a (Tr a)
+fm : {a m : Type} -> Mon m => (a -> m) -> Tr a -> m
+fm f t = case t of { Tr.Lf -> em; Tr.Nd l x r -> ap (fm f l) (ap (f x) (fm f r)) }
+fm (\x -> x :: Nil) (Tr.Nd Tr.Lf 1 (Tr.Nd Tr.Lf 2 Tr.Lf))

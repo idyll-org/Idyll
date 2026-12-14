@@ -1,0 +1,46 @@
+use Ledger (Accounts, balance, record', deposit, withdraw, transfer, runLedger)
+use Ledger.Kinds (Kind, Entry)
+use Ledger.Kinds.Kind.*
+use Std.Exn (Exn, toResult)
+use Std.Test (assertEq)
+
+data Order = In String Int | Out String Int | Move String String Int
+use Order.*
+
+orders : List Order
+orders = #[In "ann" 100, In "bob" 20, Move "ann" "bob" 30, Out "bob" 70, Out "ann" 10, In "ann" 0, Move "cat" "ann" 1]
+
+-- each order, and what came of it; one that fails leaves the rest to go on
+simulate : List Order -> List String ! Accounts
+simulate os = go 1 os
+  where
+    go : (i : [] Int) -> List Order -> List String ! Accounts
+    go i Nil = let u = record' Balance i in Nil
+    go i (o :: rest) =
+      let r = toResult (\() -> one o) in
+      let s = "#${i} ${said r}" in
+      s :: go (i + 1) rest
+    one : Order -> Int ! {Accounts, Exn String}
+    one (In who n) = deposit who n
+    one (Out who n) = withdraw who n
+    one (Move a b n) = case transfer a b n of (x, y) -> x * 1000 + y
+    said : Result String Int -> String
+    said (Ok n) = "ok " ++ showInt n
+    said (Err m) = "refused: " ++ m
+
+each : (f : [] (a -> () ! e)) -> List a -> () ! e
+each f Nil = ()
+each f (x :: xs) = let u = f x in each f xs
+
+main : () -> () ! Eff
+main () = case runLedger Nil (\() -> simulate orders) of
+  (said, accounts, log) ->
+    let a = each putStrLn said in
+    let b = each (\(p : (String, Int)) -> case p of (who, n) -> putStrLn "${who}: ${n}") accounts in
+    each putStrLn log
+
+@test
+moves : () -> () ! Test
+moves () = case runLedger #[("a", 5)] (\() -> toResult (\() -> transfer "a" "b" 3)) of
+  (Ok (x, y), _, log) -> assertEq (x * 10 + y) 23 "what is left"
+  (Err m, _, log) -> assertEq 0 1 m

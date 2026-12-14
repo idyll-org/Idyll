@@ -1,0 +1,279 @@
+--PRE
+data Nat = Z | S Nat
+use Nat.*
+data Vec : Nat -> Type -> Type where
+  VN : {a : Type} -> Vec Z a
+  VC : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+effect Yield (a : Type) where
+  yield : a -> ()
+effect Reader (r : Type) where
+  env : () -> r
+effect Choose where
+  @many flip : () -> Bool
+  nope : {a : Type} -> () -> a
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+collect : {a : Type} -> (() -> () ! {Yield a | e}) -> List a ! e
+collect body = handle body () with
+  return u -> Nil
+  yield x k -> x :: k ()
+reader : {r a : Type} -> r -> (() -> a ! {Reader r | e}) -> a ! e
+reader r f = handle f () with
+  env u k -> k r
+logs : {a : Type} -> (() -> a ! {Log | e}) -> (String, a) ! e
+logs f = handle f () with
+  return x -> ("", x)
+  log s k -> case k () of (t, x) -> (s ++ t, x)
+askW : {a : Type} -> Int -> (() -> a ! {Ask | e}) -> a ! e
+askW n f = handle f () with
+  ask u k -> k n
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+all : {a : Type} -> (() -> a ! Choose) -> List a
+all f = handle f () with
+  return x -> x :: Nil
+  flip u k -> app (k True) (k False)
+  nope u k -> Nil
+%%
+-- typed interpreter with typed errors
+data Ty = TI | TB
+den : Ty -> Type
+den Ty.TI = Int
+den Ty.TB = Bool
+data Ex : Ty -> Type where
+  Num : Int -> Ex Ty.TI
+  Tru : Ex Ty.TB
+  Add : Ex Ty.TI -> Ex Ty.TI -> Ex Ty.TI
+  Dv : Ex Ty.TI -> Ex Ty.TI -> Ex Ty.TI
+  If : {t : Ty} -> Ex Ty.TB -> Ex t -> Ex t -> Ex t
+  Eqi : Ex Ty.TI -> Ex Ty.TI -> Ex Ty.TB
+  Rd : Ex Ty.TI
+use Ex.*
+ev : {t : Ty} -> Ex t -> den t ! {Exn String, Ask, Log}
+ev (Num n) = n
+ev Tru = True
+ev (Add a b) = ev a + ev b
+ev (Dv a b) = let x = ev a in let y = ev b in if y == 0 then throw "div" else x / y
+ev (If c a b) = let u = log "if;" in if ev c then ev a else ev b
+ev (Eqi a b) = ev a == ev b
+ev Rd = ask ()
+run : Ex Ty.TI -> (String, Result String Int)
+run e = logs (\u -> toR (\v -> askW 7 (\w -> ev e)))
+(run (Add (Num 1) (If (Eqi Rd (Num 7)) (Num 4) (Num 5))), run (Dv Rd (Add (Num 1) (Num (0 - 1)))))
+%%
+-- effect polymorphic maps, folds without signatures
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+1
+%%
+mp : {a b : Type} -> (a -> b ! e) -> List a -> List b ! e
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+fo : {a b : Type} -> (b -> a -> b ! e) -> b -> List a -> b ! e
+fo f z Nil = z
+fo f z (x :: xs) = fo f (f z x) xs
+vm : {n : Nat} -> {a b : Type} -> (a -> b ! e) -> Vec n a -> Vec n b ! e
+vm f VN = VN
+vm f (VC x xs) = VC (f x) (vm f xs)
+tot : {n : Nat} -> Vec n Int -> Int ! Log
+tot VN = 0
+tot (VC x xs) = let u = log (showInt x) in x + tot xs
+(runState 0 (\u -> mp (\x -> let w = put (get () + x) in get ()) (1 :: 2 :: 3 :: Nil)), toR (\u -> fo (\a x -> if x > 2 then throw a else a + x) 0 (1 :: 2 :: 3 :: Nil)),
+ logs (\u -> tot (vm (\x -> let w = log "." in x + 1) (VC 1 (VC 2 VN)))))
+%%
+-- handler clause matching on its argument and resuming
+f : List Int -> Int ! {Ask, Log}
+f Nil = ask ()
+f (x :: xs) = let u = log "x" in x + f xs + ask ()
+h : (xs : [] List Int) -> Int ! Log
+h xs = handle f xs with
+  ask u k -> case xs of { Nil -> k 0; y :: Nil -> k 1; y :: z :: zs -> k y }
+(logs (\u -> h Nil), logs (\u -> h (5 :: Nil)), logs (\u -> h (5 :: 6 :: Nil)))
+%%
+-- clause matching on operation's argument
+data Cmd : Type -> Type 1 where
+  Rd : Cmd Int
+  Wr : String -> Cmd ()
+effect Io where
+  doit : {a : Type} -> Cmd a -> a
+prog : () -> Int ! Io
+prog u = let a = doit Cmd.Rd in let w = doit (Cmd.Wr "hi") in a + doit Cmd.Rd
+run : (() -> Int ! {Io | e}) -> Int ! {Log | e}
+run f = handle f () with
+  doit c k -> case c of { Cmd.Rd -> k 20; Cmd.Wr s -> let u = log s in k () }
+logs (\u -> run prog)
+%%
+-- same with equations
+data Cmd : Type -> Type 1 where
+  Rd : Cmd Int
+  Wr : String -> Cmd ()
+  Fa : {a : Type} -> Cmd a
+effect Io where
+  doit : {a : Type} -> Cmd a -> a
+prog : () -> Int ! Io
+prog u = let a = doit Cmd.Rd in let w = doit (Cmd.Wr "hi") in if a > 3 then doit Cmd.Fa else doit Cmd.Rd
+run : (() -> Int ! {Io | e}) -> Int ! {Log, Exn String | e}
+run f = handle f () with
+  doit c k -> case c of { Cmd.Rd -> k 2 + k' 3; Cmd.Wr s -> let u = log s in k (); Cmd.Fa -> throw "fa" }
+k' : Int -> Int
+k' n = n
+toR (\u -> logs (\u -> run prog))
+%%
+-- parser with state and exn
+tok : () -> Int ! {State (List Int), Exn String}
+tok u = case get () of
+  Nil -> throw "eof"
+  x :: xs -> let w = put xs in x
+peek : () -> Maybe Int ! State (List Int)
+peek u = case get () of { Nil -> Nothing; x :: xs -> Just x }
+term : () -> Int ! {State (List Int), Exn String}
+term u = let t = tok () in if t == 0 then throw "zero" else t
+toR (\u -> runState (3 :: 4 :: Nil) (\v -> let a = term () in let b = term () in case peek () of { Nothing -> a * b; Just x -> term () }))
+%%
+toR2 : {b : Type} -> (() -> b ! {Exn (String, Int) | e}) -> Result (String, Int) b ! e
+toR2 f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+tok : () -> Int ! {State (Int, List Int), Exn (String, Int)}
+tok u = case get () of
+  (i, Nil) -> throw ("eof", i)
+  (i, x :: xs) -> let w = put (i + 1, xs) in x
+many : (n : [] Nat) -> List Int ! {State (Int, List Int), Exn (String, Int)}
+many Z = Nil
+many (S m) = let x = tok () in x :: many m
+(toR2 (\u -> runState (0, 3 :: 4 :: Nil) (\v -> many (S (S Z)))), toR2 (\u -> runState (0, 3 :: 4 :: Nil) (\v -> many (S (S (S Z))))))
+%%
+-- nondeterminism with matches
+pick : {a : Type} -> List a -> a ! Choose
+pick Nil = nope ()
+pick (x :: xs) = if flip () then x else pick xs
+all (\u -> let a = pick (1 :: 2 :: 3 :: Nil) in let b = pick (a :: 4 :: Nil) in case (a, b) of { (1, n) -> n; (m, 4) -> m * 10; _ -> nope () })
+%%
+-- generator by a tree
+data Tree (a : Type) = Leaf | Node (Tree a) a (Tree a)
+walk : {a : Type} -> Tree a -> () ! Yield a
+walk Tree.Leaf = ()
+walk (Tree.Node l x r) = let u = walk l in let v = yield x in walk r
+each : {a : Type} -> (a -> () ! e) -> (() -> () ! {Yield a | e}) -> () ! e
+each f g = handle g () with
+  yield x k -> let u = f x in k ()
+t : Tree Int
+t = Tree.Node (Tree.Node Tree.Leaf 1 Tree.Leaf) 2 (Tree.Node Tree.Leaf 3 Tree.Leaf)
+(collect (\u -> walk t), logs (\u -> each (\x -> log (showInt x)) (\v -> walk t)), collect (\u -> each (\x -> let u = yield "a" in yield (showInt x)) (\v -> walk t)))
+%%
+-- resource handler
+effect Res where
+  open' : String -> Int
+  close' : Int -> ()
+withRes : {a : Type} -> String -> (Int -> a ! {Exn String | e}) -> a ! {Res, Exn String | e}
+withRes s f = let h = open' s in case toR (\u -> f h) of { Ok x -> let w = close' h in x; Err e -> let w = close' h in throw e }
+runRes : {a : Type} -> (() -> a ! {Res | e}) -> a ! {Log | e}
+runRes f = handle f () with
+  open' s k -> let u = log ("o" ++ s) in k (stringByteLength s)
+  close' n k -> let u = log ("c" ++ showInt n) in k ()
+(logs (\u -> toR (\v -> runRes (\w -> withRes "ab" (\h -> withRes "c" (\g -> if h > 1 then throw "bad" else h + g))))), logs (\u -> toR {_} {_} (\v -> runRes (\w -> withRes "a" (\h -> withRes "c" (\g -> if h > 1 then throw "bad" else h + g))))))
+%%
+-- local function in an alternative using the enclosing effects
+f : (xs : [] List Int) -> Int ! {State Int, Exn String}
+f xs = case xs of
+  Nil -> throw "none"
+  y :: ys -> go ys y
+    where go : List Int -> Int -> Int ! {State Int, Exn String}
+          go Nil a = a
+          go (z :: zs) a = let u = put (get () + 1) in if z == 0 then throw "zero" else go zs (a + z)
+(runState 0 (\u -> toR (\v -> f (1 :: 2 :: 3 :: Nil))), runState 0 (\u -> toR (\v -> f (1 :: 0 :: 3 :: Nil))), runState 0 (\u -> toR (\v -> f Nil)))
+%%
+-- unsignatured local function with alternatives
+f : (xs : [] List Int) -> Int ! {State Int, Exn String}
+f xs = let g = \zs -> case zs of { Nil -> throw "g"; z :: rest -> (let u = put z in z + 1) } in case xs of { Nil -> g Nil; y :: ys -> g ys + y }
+(runState 0 (\u -> toR (\v -> f (1 :: 2 :: 3 :: Nil))), runState 0 (\u -> toR (\v -> f (1 :: Nil))))
+%%
+-- top level without signature, effects inferred through alternatives
+eff1 xs = case xs of { Nil -> throw "g"; z :: rest -> (let u = put (z + 1) in z + ask ()) }
+askW 3 (\w -> runState 0 (\u -> toR (\v -> eff1 (1 :: 2 :: 3 :: Nil))))
+%%
+-- functions in data
+data Op = Op String (Int -> Int -> Int ! Exn String)
+ops : List Op
+ops = Op.Op "+" (\a b -> a + b) :: Op.Op "/" (\a b -> if b == 0 then throw "dz" else a / b) :: Nil
+go : List Op -> Int -> Int -> Int ! Exn String
+go Nil a b = throw "no"
+go (Op.Op n f :: rest) a b = if n == "/" then f a b else go rest a b
+(toR (\u -> go ops 6 2), toR (\u -> go ops 6 0))
+%%
+-- Reader of functions and records
+record Cfg = { name : String, depth : Int, f : Int -> Int }
+p : () -> Int ! Reader Cfg
+p u = case env () of c -> c.f c.depth
+q : () -> String ! {Reader Cfg, Exn Int}
+q u = let c = env () in if c.depth > 2 then throw (p ()) else c.name
+(reader (Cfg { name = "a", depth = 3, f = \x -> x * 2 }) (\u -> toR q), toR (\u -> reader (Cfg { name = "a", depth = 1, f = \x -> x * 2 }) q))
+%%
+-- effect-polymorphic traversals on GADT
+data Free (f : Type -> Type) (a : Type) : Type 1 where
+  Pure : a -> Free f a
+  Bind : {b : Type} -> f b -> (b -> Free f a) -> Free f a
+data Con : Type -> Type where
+  Say : String -> Con ()
+  Num : Con Int
+runF : {f : Type -> Type} -> {a : Type} -> ({b : Type} -> f b -> b ! e) -> Free f a -> a ! e
+runF h (Free.Pure x) = x
+runF h (Free.Bind c k) = runF h (k (h c))
+hc : {b : Type} -> Con b -> b ! {Log, Ask}
+hc (Con.Say s) = log s
+hc Con.Num = ask ()
+logs (\u -> askW 5 (\v -> runF hc (Free.Bind Con.Num (\n -> Free.Bind (Con.Say (showInt n)) (\w -> Free.Pure (n + 1))))))
+%%
+-- index effects
+effect Stk (n : Nat) where
+  push : Int -> ()
+f : (n : [] Nat) -> Int ! Stk n
+f Z = let u = push {Z} 3 in 1
+f (S m) = let u = push {S m} 4 in 2
+handle f (S Z) with { push n k -> n + k () }
+%%
+effect Stk (n : Nat) where
+  push : Vec n Int -> ()
+sum : {n : Nat} -> Vec n Int -> Int
+sum VN = 0
+sum (VC x xs) = x + sum xs
+f : {n : Nat} -> Vec n Int -> Int ! Stk n
+f VN = let u = push VN in 1
+f (VC x xs) = let u = push (VC (x + 1) xs) in let v = push (VC 100 xs) in 2
+run : {n : Nat} -> (() -> Int ! Stk n) -> Int
+run g = handle g () with { push n k -> sum n + k () }
+(run (\u -> f (VC 1 (VC 2 VN))), run (\u -> f VN))
+%%
+-- many in alternatives
+f : (xs : [] List Int) -> List Int
+f xs = handle (case xs of { Nil -> if flip () then 1 else 2; x :: r -> (if flip () then x else (if flip () then nope () else x + 1)) }) with
+  return y -> y :: Nil
+  flip u k -> case xs of { Nil -> k True; z :: zs -> app (k False) (k True) }
+  nope u k -> Nil
+(f Nil, f (5 :: Nil))
+%%
+-- handle in each alternative, different effects
+f : (b : [] Bool) -> Int ! Ask
+f True = handle (throw 3 + 1) with { throw e k -> e + ask () }
+f False = handle (let u = log "a" in ask ()) with { log s k -> stringByteLength s + k () }
+(askW 10 (\u -> f True), askW 10 (\u -> f False))

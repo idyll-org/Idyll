@@ -1,0 +1,172 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+%%
+-- x1 bad le var
+f : Int -> Int -> Int
+f i n = if i <= n then f (i + 1) n else i
+%%
+-- x2 good le lit
+f : Int -> Int
+f i = if i <= 100 then f (i + 1) else i
+%%
+-- x3 bad le maxint
+f : Int -> Int
+f i = if i <= 9223372036854775807 then f (i + 1) else i
+%%
+-- x4 good le maxint-1
+f : Int -> Int
+f i = if i <= 9223372036854775806 then f (i + 1) else i
+%%
+-- x5 bad step 2 var
+f : Int -> Int -> Int
+f i n = if i < n then f (i + 2) n else i
+%%
+-- x6 good step 2 lit
+f : Int -> Int
+f i = if i < 100 then f (i + 2) else i
+%%
+-- x7 bad step near
+f : Int -> Int
+f i = if i < 9223372036854775807 then f (i + 2) else i
+%%
+-- x8 bad step huge
+f : Int -> Int
+f i = if i < 2 then f (i + 9223372036854775807) else i
+%%
+-- x9 bad down past
+f : Int -> Int
+f i = if 0 - 9223372036854775807 < i then f (i - 2) else i
+%%
+-- x10 good down ge 0 step 3
+f : Int -> Int
+f i = if i >= 0 then f (i - 3) else i
+%%
+-- x11 bad changing bound
+f : Int -> Int -> Int
+f i n = if i < n then f (i + 1) (n + 1) else i
+%%
+-- x12 bad up then down
+f : Int -> Int
+f i = if i < 10 then f (i + 1) else if i > 10 then f (i - 1) else f (i - 1)
+%%
+-- x13 bad swap
+f : Int -> Int -> Int
+f i n = if i < n then f n (i + 1) else i
+%%
+-- x14 good two counters
+f : Int -> Int -> Int
+f i j = if i > 0 then f (i - 1) (j + 5) else if j > 0 then f i (j - 1) else 0
+%%
+-- x15 good lex with reset
+f : Int -> Int -> Int
+f i j = if j > 0 then f i (j - 1) else if i > 0 then f (i - 1) 100 else 0
+%%
+-- x16 bad lex with reset
+f : Int -> Int -> Int
+f i j = if j > 0 then f (i + 1) (j - 1) else if i > 0 then f (i - 1) 100 else 0
+%%
+-- x17 good negative literal through let
+f : Int -> Int
+f i = let n = i - 1 in if i > 0 then f n else 0
+%%
+-- x18 bad shadowed var
+f : Int -> Int
+f i = let n = i in let i = 5 in if i > 0 then f (n - 1) else 0
+%%
+-- x19 bad test on other branch
+f : Int -> Int
+f i = let b = i > 0 in if b then 0 else f (i - 1)
+%%
+-- x20 bad test inverted not
+f : Int -> Int
+f i = if (if i > 0 then False else True) then f (i - 1) else 0
+%%
+-- x21 good test inverted not
+f : Int -> Int
+f i = if (if i > 0 then False else True) then 0 else f (i - 1)
+%%
+-- x22 good and
+f : Int -> Int -> Int
+f i n = if i < n and n < 100 then f (i + 1) n else 0
+%%
+-- x23 bad or
+f : Int -> Int -> Int
+f i n = if i < n or n < 100 then f (i + 1) n else 0
+%%
+-- x24 bad test on given back
+f : Int -> Int
+f i = let j = g i in if j > 0 then f (j - 1) else 0
+g : Int -> Int
+g i = i + 5
+%%
+-- x25 bad test via function changes
+f : Int -> Int
+f i = chk i (\j -> f (j - 1))
+chk : Int -> (Int -> Int) -> Int
+chk i k = if i > 0 then k (i + 7) else 0
+%%
+-- x26 good test via function
+f : Int -> Int
+f i = chk i (\j -> f (j - 1))
+chk : Int -> (Int -> Int) -> Int
+chk i k = if i > 0 then k i else 0
+%%
+-- x27 bad test via function later
+f : Int -> Int
+f i = chk i (\j -> f (j - 1))
+chk : Int -> (Int -> Int) -> Int
+chk i k = if i > 0 then 0 else k i
+%%
+-- x28 bad fact stale
+f : Int -> Int -> Int
+f i n = if i > 0 then g (\u -> f (n - 1) i) else 0
+g : (() -> Int) -> Int
+g k = k ()
+%%
+-- x29 bad local counter in data
+data P = P Int
+f : P -> Int
+f (P.P n) = if n < 10 then f (P.P (n + 1)) else if n > 20 then 0 else f (P.P (n - 1))
+%%
+-- x30 bad int8 wrap
+use Std.Num.Int (Int8)
+f : Int8 -> Int
+f i = if i < 127 then f (i + 1) else f (i + 1)
+%%
+-- x31 good int in data
+data P = P Int
+f : P -> Int
+f (P.P n) = if n < 10 then f (P.P (n + 1)) else 0
+%%
+-- x32 bad ge
+f : Int -> Int -> Int
+f i n = if i >= n then f (i - 1) n else 0
+%%
+-- x33 good gt
+f : Int -> Int -> Int
+f i n = if i > n then f (i - 1) n else 0
+%%
+-- x34 bad eq guard
+f : Int -> Int
+f i = if i == 0 then 0 else f (i - 1)
+%%
+-- x35 good while with ne and lt
+f : Int -> Int -> Int
+f i n = if i == n then 0 else if i < n then f (i + 1) n else 0
+%%
+-- x36 bad nested int up by mutual
+f : Int -> Int
+f i = if i < 10 then g (i + 1) else 0
+g : Int -> Int
+g i = if i > 5 then f (i - 1) else 0
+%%
+-- x37 good guard style
+f : Int -> Int
+f n | n <= 0 = 0
+    | n > 100 = f (n - 10)
+    | otherwise = 1 + f (n - 1)

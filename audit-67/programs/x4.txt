@@ -1,0 +1,153 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+data T = L | U T | B T T
+use T.*
+add : Nat -> Nat -> Nat
+add Z m = m
+add (S n) m = S (add n m)
+absurd : {a : Type} -> Void -> a
+absurd v impossible
+%%
+-- e1 bad existential row in Type
+effect Sta (s : Type) where
+  gett : () -> s
+data R : Type where
+  MkR : (e : Effect) -> (() -> Nat ! e) -> R
+%%
+-- e1b bad existential row in Type 1 at State in Type
+effect Sta (s : Type) where
+  gett : () -> s
+data R : Type 1 where
+  MkR : (e : Effect) -> (() -> Nat ! e) -> R
+f : () -> Nat ! Sta R
+f u = case gett () of { R.MkR e g -> Z }
+%%
+-- e2 bad existential row packaged with its handler
+effect Sta (s : Type 1) where
+  gett : () -> s
+data R : Type 1 where
+  MkR : (e : Effect) -> (() -> Nat ! e) -> ((() -> Nat ! e) -> Nat) -> R
+f : () -> Nat ! Sta R
+f u = case gett () of { R.MkR e g h -> h g }
+run : R -> (() -> Nat ! Sta R) -> Nat
+run r g = handle g () with
+  return x -> x
+  gett u k -> k r
+h : (() -> Nat ! Sta R) -> Nat
+h g = run (R.MkR (Sta R) f h) g
+bad : Nat
+bad = h f
+%%
+-- e2b bad existential row, handler gives itself out of the state
+effect Sta (s : Type 1) where
+  gett : () -> s
+data R : Type 1 where
+  MkR : (e : Effect) -> (() -> Nat ! e) -> ((() -> Nat ! e) -> (R -> Nat)) -> R
+f : () -> Nat ! Sta R
+f u = let r = gett () in case r of { R.MkR e g h -> h g r }
+h : (() -> Nat ! Sta R) -> (R -> Nat)
+h g = handle g () with
+  return x -> \(r : R) -> x
+  gett u k -> \(r : R) -> k r r
+bad : Nat
+bad = h f (R.MkR (Sta R) f h)
+%%
+-- e2c bad the same with no negative R in R
+effect Sta (s : Type 1) where
+  gett : () -> s
+data R : Type 1 where
+  MkR : (e : Effect) -> (() -> Nat ! e) -> ((() -> Nat ! e) -> Nat) -> R
+f : () -> Nat ! Sta R
+f u = case gett () of { R.MkR e g h -> h g }
+%%
+-- e2d bad existential type with state function
+effect Sta (s : Type 1) where
+  gett : () -> s
+data R : Type 1 where
+  MkR : (a : Type) -> a -> (a -> Nat) -> R
+f : () -> Nat ! Sta R
+f u = case gett () of { R.MkR a g h -> h g }
+g : (() -> Nat ! Sta R) -> Nat
+g k = Z
+x : R
+x = R.MkR (() -> Nat ! Sta R) f g
+%%
+-- e3 bad universe E E
+data E : Type where
+  E : (b : Type) -> (Nat -> b) -> E
+x : E -> E
+x e = E.E E (\n -> e)
+%%
+-- e3b bad universe E1 in itself
+data E : Type 1 where
+  E : (b : Type) -> (Nat -> b) -> E
+x : E -> E
+x e = E.E E (\n -> e)
+%%
+-- e3c bad universe E1 in itself at type 1
+data E : Type 1 where
+  E : (b : Type 1) -> (Nat -> b) -> E
+x : E -> E
+x e = E.E E (\n -> e)
+%%
+-- e4 bad index hides negative
+data D : Type 1 where
+  D : (a : Type 1) -> Eq a (D -> Void) -> a -> D
+%%
+-- e15 bad family recursion through inner case makes negative by function on index
+data Two = Two Nat Nat
+F : Nat -> (Type -> Type)
+F n = case n of { Z -> \a -> a -> Void; S m -> \a -> F m a }
+data D = C (F (S Z) D)
+%%
+-- e16 bad negative via let inner case moved
+F : Nat -> Type -> Type
+F n a = let g = case n of { Z -> a -> Void; S m -> F m a } in g
+data D = C (F (S Z) D)
+%%
+-- e16b bad negative via opaque type
+F : Nat -> Type -> Type
+F n a = (\(u : Nat) -> case n of { Z -> a -> Void; S m -> F m a }) Z
+data D = C (F (S Z) D)
+%%
+-- e17 bad branch where result type is the data through a family
+Fam : Nat -> Type -> Type
+Fam n a = a
+data Q = Q (Nat -> Q) (Nat -> Nat -> Q)
+f : Q -> Nat
+f (Q.Q g h) = f (Q.Q g h)
+%%
+-- e18 good branch two args
+data Q = Q (Nat -> Nat -> Q) | E0
+f : Q -> Nat
+f Q.E0 = Z
+f (Q.Q h) = S (f (h Z Z))
+%%
+-- e19 bad branch given to a wrapper that gives back whole
+data Q = Q (Nat -> Q) | E0
+k : (Nat -> Q) -> Nat -> Q
+k g n = Q.Q g
+f : Q -> Nat
+f Q.E0 = Z
+f (Q.Q h) = S (f (k h Z))
+%%
+-- e20 bad coinductive via handler resume storing
+effect Y where
+  y : () -> Nat
+data Co = Co (() -> Co) | Dn
+mk : () -> Co ! Y
+mk u = let _ = y () in mk u
+%%
+-- e21 bad wait on case with function applied later
+app : {a b : Type} -> (a -> b) -> a -> b
+app f x = f x
+f : Nat -> Nat -> Nat
+f n = case n of { Z -> \m -> m; S k -> \m -> app (case m of { Z -> f k; S j -> f n }) m }
+%%
+-- e22 bad in opposite order lexicographic confusion
+f : Nat -> Nat -> Nat
+f (S n) (S m) = add (f n (S (S m))) (f (S (S n)) m)
+f a b = Z

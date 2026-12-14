@@ -1,0 +1,12 @@
+data E = N Int | V Int | Ad E E | Su E E | Mu E E | Ng E | Iff E E E | Lt E E
+record Info = { size : Int, depth : Int, vars : Int, calls : Int, cost : Int }
+max : Int -> Int -> Int
+max a b = if a < b then b else a
+info : E -> Info
+info e =
+  let size = case e of { E.N n -> 1; E.V x -> 1; E.Ad a b -> 1 + (info a).size + (info b).size; E.Su a b -> 1 + (info a).size + (info b).size; E.Mu a b -> 1 + (info a).size + (info b).size; E.Ng a -> 1 + (info a).size; E.Iff a b c -> 1 + (info a).size + (info b).size + (info c).size; E.Lt a b -> 1 + (info a).size + (info b).size } in
+  let depth = case e of { E.N n -> 1; E.V x -> 1; E.Ad a b -> 1 + max (info a).depth (info b).depth; E.Su a b -> 1 + max (info a).depth (info b).depth; E.Mu a b -> 1 + max (info a).depth (info b).depth; E.Ng a -> 1 + (info a).depth; E.Iff a b c -> 1 + max (info a).depth (max (info b).depth (info c).depth); E.Lt a b -> 1 + max (info a).depth (info b).depth } in
+  let vars = case e of { E.N n -> 0; E.V x -> 1; E.Ad a b -> (info a).vars + (info b).vars; E.Su a b -> (info a).vars + (info b).vars; E.Mu a b -> (info a).vars + (info b).vars; E.Ng a -> (info a).vars; E.Iff a b c -> (info a).vars + (info b).vars + (info c).vars; E.Lt a b -> (info a).vars + (info b).vars } in
+  let calls = case e of { E.N n -> 0; E.V x -> 0; E.Ad a b -> (info a).calls + (info b).calls; E.Su a b -> (info a).calls + (info b).calls; E.Mu a b -> 1 + (info a).calls + (info b).calls; E.Ng a -> (info a).calls; E.Iff a b c -> (info a).calls + (info b).calls + (info c).calls; E.Lt a b -> (info a).calls + (info b).calls } in
+  let cost = case e of { E.N n -> 0; E.V x -> 1; E.Ad a b -> 1 + (info a).cost + (info b).cost; E.Su a b -> 1 + (info a).cost + (info b).cost; E.Mu a b -> 3 + (info a).cost + (info b).cost; E.Ng a -> 1 + (info a).cost; E.Iff a b c -> 2 + (info a).cost + (info b).cost + (info c).cost; E.Lt a b -> 1 + (info a).cost + (info b).cost } in
+  Info { size = size, depth = depth, vars = vars, calls = calls, cost = cost }

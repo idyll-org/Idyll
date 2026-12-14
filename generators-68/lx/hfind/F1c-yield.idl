@@ -1,0 +1,15 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+
+-- 2 yield of a list known
+use Std.Yield (Yield, yield, collect)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> () ! Yield String
+f RS x u = let _ = yield x in yield (x ++ "!")
+f RI x u = yield "${x}"
+f r x u = ()
+(collect (f RI 4), collect (f RS "a"), collect (f RF 2.5))

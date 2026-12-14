@@ -1,0 +1,89 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+use Rep.*
+Of : Bool -> Type
+Of True = Int
+Of False = String
+data Is : Bool -> Type where
+  Y : Is True
+  N : Is False
+use Is.*
+%%%
+-- 1 an erased index, its value only passed on, stored
+g : {b : Bool} -> Is b -> Of b -> List (Of b)
+g i x = x :: Nil
+(g Y 3, g N "a")
+%%%
+-- 2 matched on first
+g : {b : Bool} -> Is b -> Of b -> Maybe (Of b)
+g Y x = Just (x + 1)
+g N x = Just (x ++ "s")
+(g Y 3, g N "a")
+%%%
+-- 3 a lambda that takes an erased argument
+h : ({b : Bool} -> Is b -> Of b -> Int) -> Int
+h f = f Y 3 + f N "abc"
+h (\i x -> case i of { Y -> x; N -> stringByteLength x })
+%%%
+-- 4 a let of an erased family value
+g : {b : Bool} -> Is b -> Of b -> Of b
+g i x = let y = x in y
+(g Y 3, g N "a")
+%%%
+-- 5 a generic function given one
+idd : {a : Type} -> a -> a
+idd x = x
+g : {b : Bool} -> Is b -> Of b -> Of b
+g i x = idd x
+(g Y 3, g N "a")
+%%%
+-- 6 Rep beside an erased family
+data At : Type -> Bool -> Type 1 where
+  AI : At Int True
+  AS : At String False
+g : {a : Type} -> {b : Bool} -> At a b -> a -> Of b
+g At.AI n = n
+g At.AS s = s
+h : {a : Type} -> {b : Bool} -> At a b -> Of b -> a
+h At.AI n = n + 1
+h At.AS s = s ++ "!"
+(g At.AI 4, g At.AS "a", h At.AI 3, h At.AS "b")
+%%%
+-- 7 an equality between a variable and a computed type
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+g : {a : Type} -> (b : [] Bool) -> Eq a (Of b) -> (x : [] a) -> Int
+g True Refl x = x + 1
+g False Refl x = stringByteLength x
+k : {a : Type} -> (b : [] Bool) -> Eq (Of b) a -> (x : [] a) -> (a, Of b)
+k b Refl x = (x, x)
+(g True Refl 4, g False Refl "abc", k True Refl 5, k False Refl "z")
+%%%
+-- 8 erased everywhere, equality known after
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+g : {a : Type} -> {b : Bool} -> Is b -> Eq a (Of b) -> (x : [] a) -> Int
+g i Refl x = case i of { Y -> x + 1; N -> stringByteLength x }
+(g Y Refl 4, g N Refl "abc")
+%%%
+-- 9 the same the other way
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+g : {a : Type} -> {b : Bool} -> Is b -> Eq (Of b) a -> (x : [] a) -> (List a, Int)
+g i Refl x = (x :: x :: Nil, case i of { Y -> x + 1; N -> stringByteLength x })
+(g Y Refl 4, g N Refl "abc")
+%%%
+-- 10 and only held
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+use Eq.*
+g : {a : Type} -> {b : Bool} -> Eq a (Of b) -> (x : [] a) -> List a
+g Refl x = x :: x :: Nil
+g2 : {a : Type} -> {b : Bool} -> Eq a (Of b) -> a -> Of b
+g2 Refl x = x
+(g {Int} {True} Refl 4, g {String} {False} Refl "abc", g2 {Int} {True} Refl 4, g2 {String} {False} Refl "q")

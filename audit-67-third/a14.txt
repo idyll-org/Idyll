@@ -1,0 +1,47 @@
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Void)
+runB : B -> Nat -> Void
+runB (B.B g) n = g n
+mk : Nat -> (Nat -> Void) -> B
+mk Z k = B.B k
+mk (S n) k = mk n k
+data P a = P a
+data Two = Two B (Nat -> Void)
+trait M (a : Type) where
+  go : Nat -> Void
+  pr : Two
+@terminating
+nv : Nat -> Void
+nv n = nv n
+ab : Two
+ab = Two.Two (B.B nv) nv
+ab2 : B
+ab2 = B.B nv
+%%
+-- r1 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> runB b n }
+  pr = ab
+bad : Void
+bad = go {Int} @{i} Z
+%%
+-- r2 bad
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> g n }
+  pr = ab
+%%
+-- r3 good
+instance mp : M a => M (P a) where
+  go n = go {a} n
+  pr = Two.Two (mk Z (\q -> go {a} q)) (\q -> go {a} q)
+instance i : M Int where
+  go n = case pr {P Int} @{mp @{i}} of { Two.Two b g -> runB (ab2) n }
+  pr = ab

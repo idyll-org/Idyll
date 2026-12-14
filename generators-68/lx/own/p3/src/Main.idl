@@ -1,0 +1,4 @@
+use Matrix.Ops (mul)
+
+main : () -> () ! Eff
+main () = putStrLn "${mul 3 4}"

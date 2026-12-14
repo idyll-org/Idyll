@@ -1,0 +1,42 @@
+data Void
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+effect Sta (s : Type) where
+  gett : () -> s
+data I (f : Effect -> Effect) = I0
+El : Effect -> Type
+El e = (() -> Void ! e) -> Void
+%%
+-- v0 bad effect is small
+x : Type
+x = Effect
+%%
+-- v1 bad injectivity
+inj : (f g : Effect -> Effect) -> Eq (I f) (I g) -> Eq f g
+inj f g Eq.Refl = Eq.Refl
+%%
+-- v2 bad injectivity through an effect
+inj : (f g : Effect -> Effect) -> Eq (Sta (I f)) (Sta (I g)) -> Eq f g
+inj f g Eq.Refl = Eq.Refl
+%%
+-- v3 bad cantor
+data Bad : Effect -> Type where
+  MkBad : {e : Effect} -> (f : Effect -> Effect) -> Eq e (Sta (I f)) -> (El (f e) -> Void) -> Bad e
+di : Effect -> Effect
+di e = Sta (Bad e)
+d : Effect
+d = Sta (I di)
+inj : (f g : Effect -> Effect) -> Eq (Sta (I f)) (Sta (I g)) -> El (g d) -> El (f d)
+inj f g Eq.Refl k = k
+refute : Bad d -> El (di d) -> Void
+refute (Bad.MkBad f p nf) k = nf (inj f di (sym p) k)
+sym : {a : Type} -> {x y : a} -> Eq x y -> Eq y x
+sym Eq.Refl = Eq.Refl
+no1 : El (di d) -> Void
+no1 k = k (\u -> refute (gett {Bad d} ()) k)
+yes : El (di d)
+yes g = handle g () with
+  return x -> x
+  gett u r -> r (Bad.MkBad di Eq.Refl no1)
+bad : Void
+bad = no1 yes

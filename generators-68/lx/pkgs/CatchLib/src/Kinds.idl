@@ -1,0 +1,21 @@
+@pub
+data K = A | B | C Int | D Int Int | E String
+use K.*
+
+@pub
+V : K -> Type
+V A = Int
+V B = String
+V (C n) = Bool
+V (D m n) = Int
+V (E s) = String
+
+@pub
+size : K -> Int
+size A = 1
+size k = go 3 0
+  where
+    go : Int -> Int -> Int
+    go i acc = if i <= 0 then acc + bonus 2 else go (i - 1) (acc + 2)
+    bonus : Int -> Int
+    bonus i = if i <= 0 then 0 else 1 + bonus (i - 1)

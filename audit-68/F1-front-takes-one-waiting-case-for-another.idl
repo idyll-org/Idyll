@@ -1,0 +1,10 @@
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+F : Bool -> Type
+F b = case b of { True -> Int; False -> String }
+G : Bool -> Type
+G b = case b of { True -> String; False -> Int }
+f4 : (b : [] Bool) -> F b -> Int ! Exn (G b)
+f4 b x = throw x
+handle f4 True 3 with
+  throw s k -> stringByteLength s

@@ -1,0 +1,17 @@
+use CatchLib (make, show, copies, each)
+use CatchLib.Kinds (K, V, size)
+use CatchLib.Kinds.K.*
+
+two : (k : [] K) -> (x : [] V k) -> (V k, String)
+two B x = (x, "two " ++ x)
+two k x = (x, go 2)
+  where
+    go : Int -> String
+    go i = if i <= 0 then "." else copies k i x ++ go (i - 1)
+
+rank : K -> Int
+rank (C n) = n
+rank _ =
+  let go : Int -> Int
+      go i = if i <= 0 then 27 else go (i - 1)
+  in go 1

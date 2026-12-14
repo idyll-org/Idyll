@@ -1,0 +1,61 @@
+%%
+-- p1 good
+--PKG A
+@pub data Nat = Z | S Nat
+@pub data T = L | U T | B T T
+@pub data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+@pub size : T -> Nat
+size t = Nat.S (case t of { T.L -> Nat.Z; T.U a -> size a; T.B a b -> add (size a) (size b) })
+@pub add : Nat -> Nat -> Nat
+add Nat.Z m = m
+add (Nat.S n) m = Nat.S (add n m)
+@pub fam : Nat -> Type
+fam n = List (case n of { Nat.Z -> Nat; Nat.S m -> fam m })
+--PKG B
+use A.*
+c : Eq (size (T.U T.L)) (Nat.S (Nat.S Nat.Z))
+c = Eq.Refl
+o : (x y : T) -> Eq (size (T.B x (T.U y))) (Nat.S (add (size x) (Nat.S (size y))))
+o x y = Eq.Refl
+v : (x : T) -> Eq (size x) (size x)
+v x = Eq.Refl
+deep : T -> Nat
+deep T.L = size T.L
+deep (T.U a) = add (size a) (deep a)
+deep (T.B a b) = add (size (T.B b a)) (deep b)
+w : (x : T) -> Eq (deep (T.U x)) (add (size x) (deep x))
+w x = Eq.Refl
+f : fam (Nat.S Nat.Z)
+f = (Nat.Z :: Nil) :: Nil
+%%
+-- p2 bad
+--PKG A
+@pub data Nat = Z | S Nat
+@pub data T = L | U T | B T T
+@pub data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+@pub size : T -> Nat
+size t = Nat.S (case t of { T.L -> Nat.Z; T.U a -> size a; T.B a b -> size b })
+--PKG B
+use A.*
+c : Eq (size (T.U T.L)) (Nat.S (Nat.S (Nat.S Nat.Z)))
+c = Eq.Refl
+%%
+-- p3 good
+--PKG A
+@pub trait Size (a : Type) where
+  size : a -> Int
+@pub data Sq a = Emp | Cons a (Sq a)
+@pub instance Size a => Size (Sq a) where
+  size s = 1 + (case s of { Sq.Emp -> 0; Sq.Cons x r -> size x + size r })
+@pub sumBy : {a : Type} -> (a -> Int) -> List a -> Int
+sumBy f Nil = 0
+sumBy f (x :: xs) = f x + sumBy f xs
+--PKG B
+use A.*
+data E = Num Int | Block (Sq E) | Call String (List E)
+instance Size E where
+  size (E.Num n) = 1
+  size (E.Block b) = size b
+  size (E.Call f xs) = 1 + sumBy size xs

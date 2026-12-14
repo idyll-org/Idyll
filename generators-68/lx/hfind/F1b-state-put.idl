@@ -1,0 +1,18 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+use Rep.*
+effect Op where
+  op : {a : Type} -> Rep a -> a -> a
+run : {b : Type} -> (() -> b ! Op) -> b
+run f = handle f () with
+  return x -> x
+  op r x k -> case r of { RI -> k (x % 100 + 1); RS -> k (stringSlice x 0 3); RF -> k (x / 2.0) }
+
+-- 8 std state
+use Std.State (State, get, put, runState)
+f : {a : Type} -> (r : [] Rep a) -> (x : [] a) -> () -> Int ! State String
+f r x u = case r of { RS -> let _ = put x in 1; RI -> let _ = put "n" in x; RF -> 0 }
+(runState "s" (f RI 4), runState "s" (f RS "abcd"), runState "s" (f RF 3.0))

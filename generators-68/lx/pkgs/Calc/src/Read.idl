@@ -1,0 +1,27 @@
+use Parsing (Parser, run, pure, bind, map, orElse, symbol, number, name, chainl, delay)
+use Syntax (Expr)
+use Syntax.Expr.*
+
+expr : () -> Parser Expr ! Div
+expr () = chainl (delay term) (orElse (op '+') (op '-'))
+
+op : (c : [] Char) -> Parser (Expr -> Expr -> Expr)
+op c = map (\u -> \a -> \b -> Bin c a b) (symbol c)
+
+term : () -> Parser Expr ! Div
+term () = chainl (delay atom) (orElse (op '*') (op '/'))
+
+atom : () -> Parser Expr ! Div
+atom () = orElse (map Num number) (orElse letIn (orElse (map Var name) parens))
+  where
+    parens : Parser Expr
+    parens = bind (symbol '(') (\u -> bind (delay expr) (\(e : [] Expr) -> map (\v -> e) (symbol ')')))
+    letIn : Parser Expr
+    letIn = bind (symbol '#') (\u -> bind name (\(x : [] String) -> bind (symbol '=') (\v -> bind (delay expr) (\(e : [] Expr) ->
+      bind (symbol ';') (\w -> map (\b -> Let x e b) (delay expr))))))
+
+read : String -> Result String Expr ! Div
+read s = case run (expr ()) s of
+  Nothing -> Err "does not read"
+  Just (e, "") -> Ok e
+  Just (e, rest) -> Err ("left over: " ++ rest)

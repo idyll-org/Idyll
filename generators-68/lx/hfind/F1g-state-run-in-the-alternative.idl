@@ -1,0 +1,15 @@
+--PRE
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RF : Rep Float
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+
+-- 4 the state's own type, matched
+use Std.State (State, get, put, runState)
+up : {a : Type} -> Rep a -> a -> String -> (String, String)
+up RS x s = runState s (\u -> let _ = put x in let t = get () in t ++ x)
+up RI n s = runState s (\u -> let _ = put "${n}" in get ())
+up r x s = (s, s)
+(up RS "a" "b", up RI 4 "b", up RF 2.5 "c")

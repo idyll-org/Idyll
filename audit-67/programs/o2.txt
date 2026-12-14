@@ -1,0 +1,175 @@
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f Nil = Nil
+map f (x :: xs) = f x :: map f xs
+foldr : {a b : Type} -> (a -> b -> b) -> b -> List a -> b
+foldr f z Nil = z
+foldr f z (x :: xs) = f x (foldr f z xs)
+foldl : {a b : Type} -> (b -> a -> b) -> b -> List a -> b
+foldl f z Nil = z
+foldl f z (x :: xs) = foldl f (f z x) xs
+inter : String -> List String -> String
+inter s Nil = ""
+inter s (x :: Nil) = x
+inter s (x :: xs) = x ++ s ++ inter s xs
+paren : Bool -> String -> String
+paren b s = if b then "(" ++ s ++ ")" else s
+%%
+-- a1 good three mutually recursive types, showsPrec, lists and maybes
+trait Show (a : Type) where
+  showsPrec : Int -> a -> String -> String
+  show : a -> String
+  show x = showsPrec 0 x ""
+  showList : List a -> String -> String
+  showList xs r = "[" ++ inter ", " (map (\x -> showsPrec 0 x "") xs) ++ "]" ++ r
+instance Show Int where
+  showsPrec d n r = debug n ++ r
+instance Show String where
+  showsPrec d n r = debug n ++ r
+instance Show a => Show (List a) where
+  showsPrec d xs r = showList xs r
+instance Show a => Show (Maybe a) where
+  showsPrec d m r = case m of { Nothing -> "Nothing" ++ r; Just x -> paren (d > 10) ("Just " ++ showsPrec 11 x "") ++ r }
+data E = Num Int | Var String | Add E E | Lam String E | Call E (List E) | Cond E E (Maybe E) | Block S
+data S = Let String E | Seq (List S) | Ret (Maybe E)
+instance Show E where
+  showsPrec d e r = case e of {
+    E.Num n -> showsPrec d n r;
+    E.Var x -> x ++ r;
+    E.Add a b -> paren (d > 6) (showsPrec 6 a (" + " ++ showsPrec 7 b "")) ++ r;
+    E.Lam x b -> paren (d > 0) ("\\" ++ x ++ ". " ++ show b) ++ r;
+    E.Call f xs -> showsPrec 10 f (showList xs r);
+    E.Cond c a b -> "if " ++ show c ++ " then " ++ show a ++ showsPrec 11 b r;
+    E.Block s -> "{" ++ showS s ++ "}" ++ r }
+showS : S -> String
+showS (S.Let x e) = x ++ " = " ++ show e
+showS (S.Seq ss) = inter "; " (map showS ss)
+showS (S.Ret m) = "return " ++ show m
+%%
+-- a2 good the same, S an instance too
+trait Show (a : Type) where
+  show : a -> String
+instance Show a => Show (List a) where
+  show xs = "[" ++ inter ", " (map show xs) ++ "]"
+instance Show a => Show (Maybe a) where
+  show m = "<" ++ (case m of { Nothing -> "-"; Just x -> show x }) ++ ">"
+data E = Num Int | Add E E | Call E (List E) | Cond E E (Maybe E) | Arr (List (List E)) | Opt (Maybe (List E))
+instance Show E where
+  show (E.Num n) = debug n
+  show (E.Add a b) = show a ++ "+" ++ show b
+  show (E.Call f xs) = show f ++ show xs
+  show (E.Cond c a b) = show c ++ show a ++ show b
+  show (E.Arr xss) = inter "\n" (map show xss)
+  show (E.Opt m) = show m ++ foldr (\x s -> show x ++ s) "" (case m of { Nothing -> Nil; Just xs -> xs })
+%%
+-- a3 good hash and compare
+trait Hash (a : Type) where
+  hash : Int -> a -> Int
+instance Hash Int where
+  hash s n = (s * 31 + n) % 1000003
+instance Hash a => Hash (List a) where
+  hash s xs = foldl (\h x -> hash h x) (s + 7) xs
+instance Hash a => Hash b => Hash (a, b) where
+  hash s p = case p of { (x, y) -> hash (hash s x) y }
+data J = N Int | A (List J) | O (List (Int, J))
+instance Hash J where
+  hash s j = 17 + (case j of { J.N n -> hash s n; J.A xs -> hash (s + 1) xs; J.O kvs -> hash (s + 2) kvs })
+%%
+-- a4 good doc monoid
+data Doc = Emp | Txt String | Cat Doc Doc | Nest Int Doc | Line
+trait Pretty (a : Type) where
+  pretty : a -> Doc
+infixr 6 <+>
+(<+>) : Doc -> Doc -> Doc
+a <+> b = Doc.Cat a b
+vcat : List Doc -> Doc
+vcat xs = foldr (\x d -> x <+> Doc.Line <+> d) Doc.Emp xs
+data Xml = El String (List (String, String)) (List Xml) | Tx String
+instance Pretty a => Pretty (List a) where
+  pretty xs = vcat (map pretty xs)
+instance Pretty (String, String) where
+  pretty (a, b) = Doc.Txt (a ++ "=" ++ b)
+instance Pretty Xml where
+  pretty (Xml.Tx s) = Doc.Txt s
+  pretty (Xml.El n as ks) = Doc.Txt ("<" ++ n) <+> pretty as <+> Doc.Txt ">" <+> Doc.Nest 2 (pretty ks) <+> Doc.Txt ("</" ++ n ++ ">")
+render : Int -> Doc -> String
+render i d = case d of { Doc.Emp -> ""; Doc.Txt s -> s; Doc.Cat a b -> render i a ++ render i b; Doc.Nest k e -> render (i + k) e; Doc.Line -> "\n" ++ spaces i }
+spaces : Int -> String
+spaces n = if n > 0 then " " ++ spaces (n - 1) else ""
+%%
+-- a5 good to and from a value with maybe monad
+data V = I Int | S String | L (List V)
+trait Ser (a : Type) where
+  to : a -> V
+  from : V -> Maybe a
+andThen : {a b : Type} -> Maybe a -> (a -> Maybe b) -> Maybe b
+andThen m k = case m of { Nothing -> Nothing; Just x -> k x }
+trav : {a b : Type} -> (a -> Maybe b) -> List a -> Maybe (List b)
+trav f Nil = Just Nil
+trav f (x :: xs) = andThen (f x) (\y -> andThen (trav f xs) (\ys -> Just (y :: ys)))
+instance Ser Int where
+  to n = V.I n
+  from v = case v of { V.I n -> Just n; _ -> Nothing }
+instance Ser a => Ser (List a) where
+  to xs = V.L (map to xs)
+  from v = case v of { V.L vs -> trav from vs; _ -> Nothing }
+data T = Lf Int | Nd (List T)
+instance Ser T where
+  to t = case t of { T.Lf n -> to n; T.Nd ks -> to ks }
+  from v = case v of { V.I n -> Just (T.Lf n); V.L vs -> andThen (trav from vs) (\ks -> Just (T.Nd ks)); _ -> Nothing }
+%%
+-- a6 good eq and ord on terms with zipped children
+data Ordr = Lt | Equ | Gt
+trait Ord2 (a : Type) where
+  cmp : a -> a -> Ordr
+  less : a -> a -> Bool
+  less x y = case cmp x y of { Ordr.Lt -> True; _ -> False }
+thn : Ordr -> Ordr -> Ordr
+thn a b = case a of { Ordr.Equ -> b; _ -> a }
+instance Ord2 Int where
+  cmp a b = if a < b then Ordr.Lt else if b < a then Ordr.Gt else Ordr.Equ
+instance Ord2 a => Ord2 (List a) where
+  cmp xs ys = case (xs, ys) of { (Nil, Nil) -> Ordr.Equ; (Nil, _) -> Ordr.Lt; (_, Nil) -> Ordr.Gt; (a :: as, b :: bs) -> thn (cmp a b) (cmp as bs) }
+instance Ord2 a => Ord2 b => Ord2 (a, b) where
+  cmp p q = case (p, q) of { ((a, b), (c, d)) -> thn (cmp a c) (cmp b d) }
+data Tm = V Int | F Int (List Tm) | P (Tm, Tm)
+instance Ord2 Tm where
+  cmp s t = case (s, t) of { (Tm.V a, Tm.V b) -> cmp a b; (Tm.V a, _) -> Ordr.Lt; (Tm.F f xs, Tm.F g ys) -> thn (cmp f g) (cmp xs ys); (Tm.F f xs, Tm.V b) -> Ordr.Gt; (Tm.F f xs, _) -> Ordr.Lt; (Tm.P p, Tm.P q) -> cmp p q; (Tm.P p, _) -> Ordr.Gt }
+%%
+-- a7 good substitution trait over two syntaxes
+trait Subst (a : Type) where
+  subst : (Int -> Maybe Ty) -> a -> a
+  free : a -> List Int
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+data Ty = TV Int | TF Ty Ty | TC String (List Ty)
+data Sch = Sch (List Int) Ty
+instance Subst a => Subst (List a) where
+  subst s xs = map (subst s) xs
+  free xs = foldr (\x ys -> app (free x) ys) Nil xs
+instance Subst Ty where
+  subst s t = case t of { Ty.TV n -> (case s n of { Nothing -> t; Just u -> u }); Ty.TF a b -> Ty.TF (subst s a) (subst s b); Ty.TC c ts -> Ty.TC c (subst s ts) }
+  free t = case t of { Ty.TV n -> n :: Nil; Ty.TF a b -> app (free a) (free b); Ty.TC c ts -> free ts }
+instance Subst Sch where
+  subst s (Sch.Sch vs t) = Sch.Sch vs (subst (\n -> if elem n vs then Nothing else s n) t)
+  free (Sch.Sch vs t) = free t
+elem : Int -> List Int -> Bool
+elem x Nil = False
+elem x (y :: ys) = x == y or elem x ys
+%%
+-- a8 good evaluation trait with effects in the method
+effect Err where
+  err : String -> Int
+trait Ev (a : Type) where
+  ev : List (String, Int) -> a -> Int ! Err
+look : List (String, Int) -> String -> Int ! Err
+look Nil x = err x
+look ((y, n) :: r) x = if x == y then n else look r x
+data E = N Int | X String | Ad E E | Sm (List E) | Dv E E
+instance Ev a => Ev (List a) where
+  ev env xs = foldrE (\x n -> ev env x + n) 0 xs
+foldrE : {a b : Type} -> (a -> b -> b ! e) -> b -> List a -> b ! e
+foldrE f z Nil = z
+foldrE f z (x :: xs) = f x (foldrE f z xs)
+instance Ev E where
+  ev env e = case e of { E.N n -> n; E.X x -> look env x; E.Ad a b -> ev env a + ev env b; E.Sm xs -> ev env xs; E.Dv a b -> (let d = ev env b in if d == 0 then err "div" else ev env a / d) }

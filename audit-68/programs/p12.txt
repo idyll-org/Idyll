@@ -1,0 +1,108 @@
+--PRE
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+data Pack : Type 1 where
+  Mk : {t : Type} -> Rep t -> t -> Pack
+use Pack.*
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+use Eq.*
+sh : {a : Type} -> Rep a -> a -> String
+sh RI n = showInt n
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+sh (RP r s) (x, y) = "<" ++ sh r x ++ ";" ++ sh s y ++ ">"
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+toI : {b : Type} -> (() -> b ! {Exn Int | e}) -> Result Int b ! e
+toI f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+toS : {b : Type} -> (() -> b ! {Exn String | e}) -> Result String b ! e
+toS f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+%%
+effect Yield (a : Type) where
+  yield : a -> ()
+collect : {a : Type} -> (() -> () ! {Yield a | e}) -> List a ! e
+collect body = handle body () with
+  return u -> Nil
+  yield x k -> x :: k ()
+ln : {a : Type} -> List a -> Int
+ln Nil = 0
+ln (x :: xs) = 1 + ln xs
+f : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> Int ! {Exn b}
+f RS rb x y = ln (collect (\(u : ()) -> yield 25))
+f ra rb x y = 3
+handle f RS RI "a" 3 with { throw e k -> e }
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> Int ! {Exn b}
+f RS rb x y = ap (\(u : ()) -> 25)
+f ra rb x y = 3
+handle f RS RI "a" 3 with { throw e k -> e }
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> Int ! {Exn b}
+f RS rb x y = ap (\u -> 25)
+f ra rb x y = 3
+handle f RS RI "a" 3 with { throw e k -> e }
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> (x : [] a) -> Int ! Log
+f RS x = ap (\u -> 25)
+f ra x = 3
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> (x : [] a) -> Int
+f RS x = ap (\u -> 25)
+f ra x = 3
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a
+f RS x = ap (\u -> 25)
+f ra x = 3
+1
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> Int ! {Exn b}
+f ra rb x y = case ra of { RS -> ap (\(u : ()) -> 25); _ -> 4 }
+handle f RS RI "a" 3 with { throw e k -> e }
+%%
+ap : (() -> Int ! e) -> Int ! e
+ap f = f ()
+f : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> Int ! {Exn b}
+f ra rb x y = case ra of { RS -> ap (\(u : ()) -> stringByteLength x); _ -> ap (\u -> case rb of { RI -> y; _ -> 4 }) }
+handle f RS RI "a" 3 with { throw e k -> e }

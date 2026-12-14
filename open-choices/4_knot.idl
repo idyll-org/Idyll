@@ -1,0 +1,26 @@
+-- a pure term that goes round for ever, with no Div: `again` finds itself in
+-- the state it was run in, where it looks for another
+use Std.State (State, runState, get)
+
+first : {a b : Type} -> (p : (a, b)) -> a
+first (x, y) = x
+
+F : Type
+F = Maybe ((n : [] Int) -> Int)
+
+G : Type
+G = Maybe ((n : [] Int) -> Int ! State F)
+
+again : (n : [] Int) -> Int ! State F
+again n = case get {F} () of { Just f -> f n; Nothing -> 0 }
+
+body : (u : ()) -> Int ! {State G, State F}
+body u = case get {G} () of { Just g -> g 1; Nothing -> 0 }
+
+inner : (u : ()) -> Int ! State F
+inner u = first (runState (Just again) body)
+
+out : Int
+out = first (runState Nothing inner)
+
+out

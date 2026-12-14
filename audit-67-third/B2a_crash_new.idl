@@ -1,0 +1,8 @@
+data Pr a = Pure a | Get (Int -> Pr a) | Put Int (Pr a)
+
+steps : Pr Int -> Int
+steps m = 1 + (case m of { Pr.Pure x -> 0; Pr.Get k -> steps (k 0); Pr.Put s r -> steps r })
+
+total : List (Pr Int) -> Int
+total Nil = 0
+total (m :: ms) = steps m + total ms

@@ -1,0 +1,24 @@
+use Typed (Ty, Expr, Val)
+use Typed.Ty.*
+use Typed.Expr.*
+
+-- a program with its type
+data Prog : Type where
+  Prog : (t : Ty) -> Expr t -> Prog
+
+twice : (t : [] Ty) -> Expr (TFun (TFun t t) (TFun t t))
+twice t = Prim (\(f : [] ((x : [] Val t) -> Val t)) -> \x -> f (f x))
+
+inc : Expr (TFun TInt TInt)
+inc = Prim (\n -> n + 1)
+
+all : List Prog
+all = #[
+  Prog.Prog TInt (Add (I 1) (I 2)),
+  Prog.Prog TStr (If (Less (I 1) (I 2)) (Cat (S "a") (S "b")) (S "c")),
+  Prog.Prog TInt (Ap TInt (Ap (TFun TInt TInt) (twice TInt) inc) (I 40)),
+  Prog.Prog (TList TInt) (Cons' TInt (I 1) (Cons' TInt (I 2) (Nil' TInt))),
+  Prog.Prog TInt (Len TStr (Cons' TStr (S "x") (Cons' TStr (S "y") (Nil' TStr)))),
+  Prog.Prog (TFun TInt TInt) inc,
+  Prog.Prog (TList (TList TBool)) (Cons' (TList TBool) (Cons' TBool (B True) (Nil' TBool)) (Nil' (TList TBool)))
+]

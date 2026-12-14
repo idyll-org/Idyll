@@ -1,0 +1,6 @@
+count : Int -> Int -> Int
+count i n = 1 + (if i < n and i < 100 then count (i + 1) n else 0)
+
+total : List Int -> Int
+total Nil = 0
+total (m :: ms) = count 0 m + total ms

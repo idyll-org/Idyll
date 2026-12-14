@@ -1,0 +1,206 @@
+--PRE
+data Nat = Z | S Nat
+use Nat.*
+data Vec : Nat -> Type -> Type where
+  VN : {a : Type} -> Vec Z a
+  VC : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect State (s : Type) where
+  get : () -> s
+  put : s -> ()
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+effect Yield (a : Type) where
+  yield : a -> ()
+effect Reader (r : Type) where
+  env : () -> r
+effect Choose where
+  @many flip : () -> Bool
+  nope : {a : Type} -> () -> a
+toR : {a b : Type} -> (() -> b ! {Exn a | e}) -> Result a b ! e
+toR f = handle f () with
+  return x -> Ok x
+  throw e k -> Err e
+runState : {s a : Type} -> s -> (() -> a ! {State s | e}) -> (a, s) ! e
+runState s f = (thr f) s
+thr : {s a : Type} -> (() -> a ! {State s | e}) -> (s -> (a, s) ! e) ! e
+thr f = handle f () with
+  return x -> \s -> (x, s)
+  get u k -> \s -> (k s) s
+  put v k -> \s -> (k ()) v
+collect : {a : Type} -> (() -> () ! {Yield a | e}) -> List a ! e
+collect body = handle body () with
+  return u -> Nil
+  yield x k -> x :: k ()
+reader : {r a : Type} -> r -> (() -> a ! {Reader r | e}) -> a ! e
+reader r f = handle f () with
+  env u k -> k r
+logs : {a : Type} -> (() -> a ! {Log | e}) -> (String, a) ! e
+logs f = handle f () with
+  return x -> ("", x)
+  log s k -> case k () of (t, x) -> (s ++ t, x)
+askW : {a : Type} -> Int -> (() -> a ! {Ask | e}) -> a ! e
+askW n f = handle f () with
+  ask u k -> k n
+app : {a : Type} -> List a -> List a -> List a
+app Nil ys = ys
+app (x :: xs) ys = x :: app xs ys
+all : {a : Type} -> (() -> a ! Choose) -> List a
+all f = handle f () with
+  return x -> x :: Nil
+  flip u k -> app (k True) (k False)
+  nope u k -> Nil
+%%
+-- parser with state and exn
+tok : () -> Int ! {State (List Int), Exn String}
+tok u = case (get () : List Int) of
+  Nil -> throw "eof"
+  x :: xs -> let w = put xs in x
+peek : () -> Maybe Int ! State (List Int)
+peek u = case (get () : List Int) of { Nil -> Nothing; x :: xs -> Just x }
+term : () -> Int ! {State (List Int), Exn String}
+term u = let t = tok () in if t == 0 then throw "zero" else t
+toR (\u -> runState (3 :: 4 :: Nil) (\v -> let a = term () in let b = term () in case peek () of { Nothing -> a * b; Just x -> term () }))
+%%
+tok : () -> Int ! {State (Int, List Int), Exn (String, Int)}
+tok u = case (get () : (Int, List Int)) of
+  (i, Nil) -> throw ("eof", i)
+  (i, x :: xs) -> let w = put (i + 1, xs) in x
+many : (n : [] Nat) -> List Int ! {State (Int, List Int), Exn (String, Int)}
+many Z = Nil
+many (S m) = let x = tok () in x :: many m
+(toR (\u -> runState (0, 3 :: 4 :: Nil) (\v -> many (S (S Z)))), toR (\u -> runState (0, 3 :: 4 :: Nil) (\v -> many (S (S (S Z))))))
+%%
+-- unsignatured local function with alternatives
+f : (xs : [] List Int) -> Int ! {State Int, Exn String}
+f xs = let g = \(zs : List Int) -> case zs of { Nil -> throw "g"; z :: rest -> (let u = put z in z + 1) } in case xs of { Nil -> g Nil; y :: ys -> g ys + y }
+(runState 0 (\u -> toR (\v -> f (1 :: 2 :: 3 :: Nil))), runState 0 (\u -> toR (\v -> f (1 :: Nil))))
+%%
+-- top level without signature, effects inferred through alternatives
+eff1 (xs : List Int) = case xs of { Nil -> throw "g"; z :: rest -> (let u = put (z + 1) in z + ask ()) }
+askW 3 (\w -> runState 0 (\u -> toR (\v -> eff1 (1 :: 2 :: 3 :: Nil))))
+%%
+eff1 = \(xs : List Int) -> case xs of { Nil -> throw "g"; z :: rest -> (let u = put (z + 1) in z + ask ()) }
+eff2 = \(f : Int -> Int) (n : Nat) -> case n of { Z -> f 1; S m -> (let u = yield m in f (ask ())) }
+(askW 3 (\w -> runState 0 (\u -> toR (\v -> eff1 (1 :: 2 :: 3 :: Nil)))), collect (\u -> let x = askW 3 (\v -> eff2 (\y -> y) (S (S Z))) in ()))
+%%
+-- unsignatured yields of a hidden index
+eff1 = \(n : Nat) (v : Vec n Int) -> case v of { VN -> yield v; VC x xs -> yield v }
+eff2 = \(n : Nat) (v : Vec n Int) -> case v of { VN -> yield VN; VC x xs -> yield (VC x xs) }
+1
+%%
+eff3 = \(n : Nat) (v : Vec n Int) -> case v of { VN -> (); VC x xs -> yield xs }
+1
+%%
+eff3 : {n : Nat} -> (v : Vec n Int) -> () ! Yield (Vec n Int)
+eff3 VN = yield VN
+eff3 (VC x xs) = eff4 x xs
+  where eff4 : {m : Nat} -> Int -> Vec m Int -> () ! Yield (Vec (S m) Int)
+        eff4 y v = let u = yield (VC y v) in yield (VC 0 v)
+sum : {n : Nat} -> Vec n Int -> Int
+sum VN = 0
+sum (VC x xs) = x + sum xs
+run : {n : Nat} -> (() -> () ! Yield (Vec n Int)) -> Int
+run f = handle f () with { return u -> 0; yield v k -> sum v + 10 * k () }
+(run (\u -> eff3 (VC 1 (VC 2 VN))), run (\u -> eff3 VN))
+%%
+-- effect-polymorphic traversals on GADT
+data Free (f : Type -> Type) (a : Type) : Type 1 where
+  Pure : a -> Free f a
+  Bind : {b : Type} -> f b -> (b -> Free f a) -> Free f a
+data Con : Type -> Type where
+  Say : String -> Con ()
+  Num : Con Int
+runF : {f : Type -> Type} -> {a : Type} -> ({b : Type} -> f b -> b ! {Div | e}) -> Free f a -> a ! {Div | e}
+runF h (Free.Pure x) = x
+runF h (Free.Bind c k) = runF h (k (h c))
+hc : {b : Type} -> Con b -> b ! {Log, Ask}
+hc (Con.Say s) = log s
+hc Con.Num = ask ()
+logs (\u -> askW 5 (\v -> runF hc (Free.Bind Con.Num (\n -> Free.Bind (Con.Say "w") (\w -> Free.Pure (n + 1))))))
+%%
+-- index effects
+effect Stk (n : Nat) where
+  push : Int -> ()
+f : (n : [] Nat) -> Int ! Stk n
+f Z = let u = push {Z} 3 in 1
+f (S m) = let u = push {S m} 4 in 2
+handle f (S Z) with { push n k -> n + k () }
+%%
+effect Stk (n : Nat) where
+  push : Vec n Int -> ()
+sum : {n : Nat} -> Vec n Int -> Int
+sum VN = 0
+sum (VC x xs) = x + sum xs
+f : {n : Nat} -> Vec n Int -> Int ! Stk n
+f VN = let u = push VN in 1
+f (VC x xs) = let u = push (VC (x + 1) xs) in let v = push (VC 100 xs) in 2
+run : {n : Nat} -> (() -> Int ! Stk n) -> Int
+run g = handle g () with { push v k -> sum v + k () }
+(run (\u -> f (VC 1 (VC 2 VN))), run (\u -> f VN))
+%%
+-- operation polymorphic in an index, resumed at what the match says
+effect Ix (n : Nat) where
+  giv : () -> Vec n Int
+sum : {n : Nat} -> Vec n Int -> Int
+sum VN = 0
+sum (VC x xs) = x + sum xs
+rep : (n : [] Nat) -> Int -> Vec n Int
+rep Z x = VN
+rep (S m) x = VC x (rep m x)
+f : (n : [] Nat) -> Int ! Ix n
+f Z = sum (giv ())
+f (S m) = case giv () of VC x xs -> x + sum xs
+run : (n : [] Nat) -> Int
+run n = handle f n with { giv u k -> case n of { Z -> k VN; S m -> k (VC 7 (rep m 1)) } }
+(run Z, run (S Z), run (S (S (S Z))))
+%%
+-- Div through alternatives
+f : (n : [] Int) -> (b : [] Bool) -> Int ! {Div, Exn Int}
+f n b = case b of { True -> (if n > 100 then throw n else f (n * 2) False); False -> f (n + 1) True }
+toR (\u -> f 1 True)
+%%
+f : (n : [] Int) -> (b : [] Bool) -> Int ! {Exn Int}
+f n b = case b of { True -> (if n > 100 then throw n else f (n * 2) False); False -> f (n + 1) True }
+1
+%%
+-- mutual with state
+ev : List Int -> Int ! State Int
+od : List Int -> Int ! State Int
+ev Nil = get ()
+ev (x :: xs) = let u = put (get () + x) in od xs
+od Nil = 0
+od (x :: xs) = let u = put (get () - x) in ev xs
+(runState 10 (\u -> ev (1 :: 2 :: Nil)), runState 10 (\u -> ev (1 :: Nil)))
+%%
+-- handler whose clauses match on several variables, nested
+f : (a : [] Bool) -> (b : [] Bool) -> (n : [] Nat) -> Int ! Log
+f a b n = handle (ask () + ask ()) with
+  return x -> case n of { Z -> x; S m -> (let u = log "r" in x * 2) }
+  ask u k -> case (a, b) of { (True, True) -> k 1; (True, False) -> (let w = log "t" in k 2); (False, _) -> case n of { Z -> k 3; S Z -> 0; S (S m) -> (let w = log "z" in k 4) } }
+logs (\u -> (f True True Z, f True False (S Z), f False True Z, f False True (S Z), f False False (S (S Z))))
+%%
+-- handler whose clause matches on bound let
+f : (a : [] Nat) -> Int ! Log
+f a = let b = S a in handle (ask () + ask ()) with
+  ask u k -> case b of { S Z -> k 1; S (S m) -> (case a of { S q -> (let w = log "q" in k 2) }) ; Z -> 0}
+logs (\u -> (f Z, f (S Z)))
+%%
+-- handler whose clause matches, state passing
+f : (a : [] Nat) -> Int -> (Int, Int) ! Log
+f a s0 = (handle (let u = put (get () + 1) in let v = put (get () * 2) in get ()) with
+  return x -> \s -> (x, s)
+  get u k -> \s -> case a of { Z -> k s s; S m -> (let w = log "g" in k (s + 1) s) }
+  put v k -> \s -> case a of { Z -> k () v; S Z -> k () (v + 100); S (S m) -> (let w = log "p" in k () 0) }) s0
+logs (\u -> (f Z 5, f (S Z) 5, f (S (S Z)) 5))
+%%
+f : (a : [] Nat) -> Int -> (Int, Int) ! Log
+f a s0 = (handle (let u = put (get () + 1) in let v = put (get () * 2) in get ()) with
+  return x -> \s -> (x, s)
+  get u k -> case a of { Z -> \s -> k s s; S m -> \s -> (let w = log "g" in k (s + 1) s) }
+  put v k -> case a of { Z -> \s -> k () v; S Z -> \s -> k () (v + 100); S (S m) -> \s -> (let w = log "p" in k () 0) }) s0
+logs (\u -> (f Z 5, f (S Z) 5, f (S (S Z)) 5))

@@ -1,0 +1,6 @@
+digits : Int -> Int
+digits n = 1 + (if n > 9 then digits (n - 10) else 0)
+
+total : List Int -> Int
+total Nil = 0
+total (m :: ms) = digits m + total ms
