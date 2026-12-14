@@ -164,6 +164,9 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
       else if kind == "UnhandledEffects" then
         withNote "at the top of a program, only the effects in Eff are handled, by the runtime"
           (withLabel at "the program has the effects ${ty 0}, and nothing handles them" (errorAt at "unhandled effects"))
+      else if kind == "EffectsOfMatched" then
+        withNote "handle them inside it, or say in the function's type what they are outside"
+          (withLabel at "an alternative of this has the effects ${ty 0}, and what that is, is known only inside it" (errorAt at "effects known only in an alternative"))
       else if kind == "ImpureType" then withLabel at "computing this type has the effects ${ty 0}" (errorAt at "a type must be pure")
       else if kind == "ImpureArgument" then
         (if word 0 == "erased" then withLabel at "this has the effects ${ty 0}, but it is never run, so they could not happen" (errorAt at "an erased argument must be pure")

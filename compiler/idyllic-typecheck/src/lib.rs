@@ -456,6 +456,10 @@ pub enum TypeErrorKind {
     UniverseTooLarge { what: String, solution: Rc<Core>, allowed: core::Level, actual: core::Level },
     /// a computation with effects its type does not allow
     EffectNotAllowed { effects: Rc<Core>, allowed: Rc<Core> },
+    /// a computation in an alternative whose effects are told by what is
+    /// known there alone, `Exn t` with the `t` of what was matched, where
+    /// nothing outside it says what they are
+    EffectsOfMatched(Rc<Core>),
     /// a type whose computation has effects
     ImpureType(Rc<Core>),
     /// an argument with effects, where one has to be pure: erased, or one
@@ -864,6 +868,9 @@ impl TypeError {
                 }
                 d
             }
+            TypeErrorKind::EffectsOfMatched(effects) => Diagnostic::error("effects known only in an alternative")
+                .label(here, format!("an alternative of this has the effects {effects}, and what that is, is known only inside it"))
+                .help("handle them inside it, or say in the function's type what they are outside"),
             TypeErrorKind::ImpureType(effects) => Diagnostic::error("a type must be pure")
                 .label(here, format!("computing this type has the effects {effects}"))
                 .help("only total code runs in types; a function that may not terminate has the effect Div"),
@@ -1066,6 +1073,14 @@ pub struct Ctx {
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
+    /// The slots matching has found what they are, and the first of them.
+    found: Rc<Vec<Lvl>>,
+    moved: Lvl,
+    /// The slots before this one may be behind: what one is, or its type, may
+    /// mention a variable found out since, as the `a` found to be a `(b, c)`
+    /// does where `b` is then found to be `Int` (see
+    /// [`Checker::caught_up`]).
+    behind: Lvl,
 }
 
 impl Ctx {
@@ -1078,7 +1093,8 @@ impl Ctx {
         let mut binders = self.binders.clone();
         binders.truncate(lvl);
         let splits = self.splits.iter().filter(|(l, _)| **l < lvl).map(|(l, s)| (*l, s.clone())).collect();
-        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits }
+        let (found, moved, behind) = (self.found.clone(), self.moved, self.behind);
+        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits, found, moved, behind }
     }
 
     /// The context every module starts in: the primitive type constants (each
@@ -1087,7 +1103,7 @@ impl Ctx {
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
         let mut ctx =
-            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new() };
+            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new(), found: Rc::default(), moved: Lvl::MAX, behind: 0 };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {
@@ -1386,6 +1402,9 @@ pub struct Checker {
     /// a signature's implicit binders that equations naming one before
     /// them left to their matching, by name (see `check_against_sig`)
     quantified: Vec<hir::Ident>,
+    /// the row that what is being checked has its effects in, if that is said
+    /// (see `matching::Allowed`)
+    allowed: Option<matching::Allowed>,
     /// what signatures were generalised over, each by its binder's key (see
     /// [`Binder::key`]), with what an error that shows it is to say
     generalised: HashMap<usize, String>,
@@ -1642,6 +1661,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         methods: m.methods.clone(),
         instance_fields: HashMap::new(),
         quantified: Vec::new(),
+        allowed: None,
         generalised: HashMap::new(),
         opening: Default::default(),
         naming: Default::default(),

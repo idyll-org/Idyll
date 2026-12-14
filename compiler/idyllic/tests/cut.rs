@@ -629,11 +629,17 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         .expect("lowers");
         let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
         let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
+        let called = format!("Name:\t{}", exe.file_name().expect("a name").to_string_lossy());
         let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
         let status = format!("/proc/{}/status", running.id());
         let mut most = 0;
         while running.try_wait().expect("it runs").is_none() {
             let said = std::fs::read_to_string(&status).unwrap_or_default();
+            // (until it is this program, it is the one that starts it, with
+            // all that has)
+            if said.lines().next() != Some(&called) {
+                continue;
+            }
             let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
             most = most.max(kb.unwrap_or(0));
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -748,4 +754,26 @@ fn a_closure_generic_in_a_type_is_a_def_of_its_own() {
     // and it is told what a type of any grade is, not given `unit` for it
     let text = lowered("((\\a x -> x) : (a : Type) -> a -> a) Int 3\n");
     has(&text, "apply(desc(i64);");
+}
+
+/// What a `case` looks at is worked out once, however many it is inside: these
+/// took time by the cube of how deep they go, and 200 of them a minute and a half.
+#[test]
+fn cases_nested_in_what_a_case_looks_at_are_lowered_in_time() {
+    let nested = |deep: usize, first: &str, around: &dyn Fn(usize, String) -> String| (0..deep).fold(first.to_string(), |s, i| around(i, s));
+    let pairs = nested(200, "(x, 1)", &|i, s| format!("(case {s} of (a{i}, b{i}) -> (b{i}, a{i}))"));
+    let maybes = nested(200, "(Just x)", &|i, s| format!("(case {s} of {{ Just a{i} -> Just (a{i} + 1); Nothing -> Nothing }})"));
+    let components: Vec<String> = (0..120).map(|i| format!("a{i}")).collect();
+    let tuple = format!("({})", components.join(", "));
+    let (ty, numbers) = (vec!["Int"; 120].join(", "), vec!["1"; 120].join(", "));
+    let started = std::time::Instant::now();
+    for src in [
+        format!("f : (x : [] Int) -> (Int, Int)\nf x = {pairs}\n\nf 1"),
+        format!("f : (x : [] Int) -> Maybe Int\nf x = {maybes}\n\nf 1"),
+        format!("f : ({ty}) -> Int\nf {tuple} = a0 + a119\n\nf ({numbers})"),
+    ] {
+        let lowered = std::thread::Builder::new().stack_size(1 << 30).spawn(move || cut(&src).err()).expect("a thread").join();
+        assert_eq!(lowered.expect("lowered"), None);
+    }
+    assert!(started.elapsed().as_secs() < 60, "took {:?}", started.elapsed());
 }

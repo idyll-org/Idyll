@@ -789,3 +789,129 @@ fn resuming_where_the_rest_of_the_computation_may_not_run_says_so() {
     // with a signature, as Std.State's `threaded` has, it is fine
     accepts(&format!("{store}threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div\nthreaded u = {handler}\n\nthreaded () 3\n"));
 }
+
+const EXN: &str = "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\n";
+const REP: &str = "data Rep : Type -> Type 1 where\n  RI : Rep Int\n  RS : Rep String\n  RL : {a : Type} -> Rep a -> Rep (List a)\nuse Rep.*\n\n";
+
+/// The row a signature gives is looked at again where a match says what is in
+/// it: in the equation where `a` is a `List b`, `Exn a` is `Exn (List b)`.
+#[test]
+fn an_effect_is_what_a_match_says_it_is() {
+    let tl = "tl : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a\n\
+              tl RI x = throw (x + 1)\ntl (RL r) x = case r of { RI -> throw (1 :: x); _ -> throw Nil }\ntl r x = throw x\n\n\
+              size : {a : Type} -> Rep a -> (x : [] a) -> Int\n\
+              size RI n = n\nsize (RL r) (x :: xs) = size r x + size (RL r) xs\nsize r x = 0\n\n\
+              run : {a : Type} -> Rep a -> (x : [] a) -> Int\n\
+              run r x = handle tl r x with\n  throw e k -> size r e\n\n";
+    assert_eq!(value(&format!("{EXN}{REP}{tl}(run RI 4, run RS \"a\", run (RL RI) (5 :: Nil))")), "(5, 0, 6) : (Int, Int, Int)");
+    // a row variable too, and an index
+    let row = "effect Log where\n  log : String -> ()\n\ndata Of : Effect -> Type 1 where\n  Logs : Of Log\n  Throws : Of (Exn Int)\nuse Of.*\n\n\
+               go : Of e -> Int ! e\ngo Logs = let u = log \"a\" in 1\ngo Throws = throw 3\n";
+    accepts(&format!("{EXN}{row}"));
+    // and it is that and no other
+    rejects(
+        &format!("{EXN}{REP}f : {{a : Type}} -> Rep a -> (x : [] a) -> Int ! Exn a\nf (RL r) x = throw (x :: Nil)\nf r x = throw x\n"),
+        &["effects not allowed: this has the effects {Exn (List a), Exn a}, but its type allows Exn a"],
+    );
+    rejects(
+        &format!("{EXN}{REP}f : {{a : Type}} -> Rep a -> (x : [] a) -> Int ! Exn Int\nf (RL r) x = throw x\nf r x = 0\n"),
+        &["effects not allowed: this has the effects Exn a, but its type allows Exn Int"],
+    );
+    rejects(
+        &format!("{EXN}{REP}f : {{a : Type}} -> Rep a -> (x : [] a) -> Int ! Exn a\nf RI x = throw \"no\"\nf r x = throw x\n"),
+        &["effects not allowed: this has the effects {Exn String, Exn a}, but its type allows Exn a"],
+    );
+}
+
+/// So is what an alternative does that isn't known yet, as what resuming does
+/// is not in a handler's clause: that is what it was before the match.
+#[test]
+fn a_clause_resumes_in_an_alternative() {
+    let nat = format!("{EXN}effect Ask where\n  ask : () -> Int\n\ndata Nat = Z | S Nat\nuse Nat.*\n\n");
+    let f = "f : (n : [] Nat) -> (c : [] Bool) -> Int\n\
+             f n c = handle (1 + ask ()) with\n  ask u k -> case n of { Z -> 9; S Z -> if c then k 2 else 8; S (S m) -> k 3 }\n\n";
+    assert_eq!(
+        value(&format!("{nat}{f}(f Z True, f (S Z) True, f (S Z) False, f (S (S Z)) True)")),
+        "(9, 3, 8, 4) : (Int, Int, Int, Int)"
+    );
+}
+
+/// What a constructor hides is known only where it is matched, and an effect
+/// told by it is not one outside. It had been: the type was read as whatever
+/// variable came to be bound in its place further on, here the `a` that what
+/// `throw` gives back is of, so that a string was an `Int`.
+#[test]
+fn an_effect_told_by_what_a_constructor_hides_stays_where_it_is_matched() {
+    let pack = format!("{EXN}data Pack : Type 1 where\n  Mk : {{t : Type}} -> t -> Pack\n\n");
+    let told = "effects known only in an alternative: an alternative of this has the effects Exn t, and what that is, is known only inside it";
+    rejects(
+        &format!("{pack}f : Pack -> Int\nf p = handle (1 + (case p of Pack.Mk x -> throw x)) with\n  throw e k -> k e\n\nf (Pack.Mk \"x\")"),
+        &[told],
+    );
+    rejects(&format!("{pack}f : Pack -> Int\nf p = let g = \\(q : Pack) -> (case q of Pack.Mk x -> throw x) in g p\n"), &[told]);
+    rejects(
+        &format!("{pack}f : Pack -> Int ! Exn Int\nf (Pack.Mk x) = throw x\n"),
+        &["effects not allowed: this has the effects Exn t, but its type allows Exn Int"],
+    );
+    // handled where it is known, it is no effect outside
+    assert_eq!(value(&format!("{pack}f : Pack -> Int\nf (Pack.Mk x) = handle (1 + throw x) with\n  throw e k -> 2\n\nf (Pack.Mk \"x\")")), "2 : Int");
+}
+
+/// Two effects are one if what they are at is, however it is written: a
+/// function's type, or a `case` that waits. (A type of either had been told
+/// from another by where it was in memory, or by the whole of what was in
+/// scope, written out: without end, for a program of one line.)
+#[test]
+fn an_effect_is_told_by_what_it_is_at() {
+    let result = format!(
+        "{EXN}toResult : {{a b : Type}} -> (body : (u : ()) -> b ! Exn a) -> Result a b\n\
+         toResult body = handle body () with\n  return x -> Ok x\n  throw e k -> Err e\n\n"
+    );
+    let f = "f : Int -> Int\nf m = case toResult {(Int -> Int)} {Int} (\\(z : ()) -> throw (\\(v : [] Int) -> v + 1)) of { Ok v -> v; Err g -> g m }\n\nf 3";
+    assert_eq!(value(&format!("{result}{f}")), "4 : Int");
+    rejects(
+        &format!("{EXN}p : (String -> Int) -> Int ! Exn (Int -> Int)\np g = throw g\n"),
+        &["effects not allowed: this has the effects Exn (String -> Int), but its type allows Exn (Int -> Int)"],
+    );
+    let waits = "F : Bool -> Type\nF True = Int\nF False = String\n\n\
+                 p : (b : [] Bool) -> (x : [] F b) -> Int ! Exn (case b of { True -> F b; False -> F b })\np b x = throw x\n\n\
+                 q : (b : [] Bool) -> (x : [] F b) -> Int ! Exn (case b of { True -> F b; False -> F b })\nq b x = p b x\n";
+    rejects(&format!("{EXN}{waits}"), &["effects not allowed: this has the effects Exn (F b), but its type allows Exn (case b of { True -> F b; False -> F b })"]);
+}
+
+/// What a function's type binds is told apart from what an effect in its row
+/// does, and from what is bound round it; and it is one type whatever it is
+/// called.
+#[test]
+fn an_effect_at_a_type_that_binds_is_one_whatever_it_binds_it_as() {
+    let e = "F : Bool -> Type\nF True = Int\nF False = String\n\neffect E (f : Bool -> Type) where\n  e : (b : Bool) -> f b -> Int\n\n";
+    let of = |row: &str| format!("((x : [] Bool) -> Int ! {row})");
+    let both = of("{E (\\b -> F x), E (\\b -> F b)}");
+    accepts(&format!(
+        "{EXN}{e}p : {both} -> Int ! Exn {both}\np g = throw g\n\nq : {both} -> Int ! Exn ((y : [] Bool) -> Int ! {{E (\\z -> F z), E (\\x -> F y)}})\nq g = p g\n"
+    ));
+    let out = run(&format!("{EXN}{e}p : {both} -> Int ! Exn {both}\np g = throw g\n\nq : {both} -> Int ! Exn {}\nq g = p g\n", of("E (\\b -> F x)")));
+    assert!(diags(&out).first().is_some_and(|d| d.starts_with("effects not allowed")), "{:#?}", diags(&out));
+}
+
+/// A row nothing says anything of has nothing in it, also where a function
+/// applied at once has put something in place of a variable it might have
+/// been told by.
+#[test]
+fn what_is_applied_at_once_has_no_effects_that_nothing_says() {
+    let ap = "ap : {a b : Type} -> (a -> b ! e) -> a -> b ! e\nap f x = f x\n\n";
+    assert_eq!(value(&format!("{ap}f : (x : [] Int) -> Int\nf x = (\\(u : [] Int) -> ap (\\y -> y + u) x) (x * 2)\n\nf 4")), "12 : Int");
+    let exn = format!(
+        "{EXN}toResult : {{a b : Type}} -> (body : (u : ()) -> b ! {{Exn a | e}}) -> Result a b ! e\n\
+         toResult body = handle body () with\n  return x -> Ok x\n  throw e k -> Err e\n\n\
+         data Eq (a : Type) : Type -> Type where\n  Refl : Eq a a\n\n"
+    );
+    // (what is thrown is not said, and that is all that is wrong)
+    rejects(
+        &format!(
+            "{exn}f : {{a b : Type}} -> (e : [] Eq a b) -> (x : [] Int) -> Int\n\
+             f e x = (\\(u : [] Int) -> case toResult (\\(z : ()) -> x) of {{ Ok v -> v; Err w -> u }}) (case e of Eq.Refl -> 1)\n"
+        ),
+        &["unsolved metavariable: could not infer the implicit argument a"],
+    );
+}

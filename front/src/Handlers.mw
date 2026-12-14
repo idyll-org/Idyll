@@ -24,12 +24,12 @@ use Strata.Tc (Tc, EffectInfo, OpInfo)
 use Idyll.Elab (Checker)
 use Strata.Tc as T
 use Strata.Eval (force, apply, eval, quote, row, rowParts, toPoly, splitComp)
-use Strata.Unify (unify, subtype, effectsFit)
+use Strata.Unify (unify, subtype, effectsFit, rowHasError)
 use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx)
 use Strata.Ctx as X
-use Idyll.Elab (check, infer, insert, freshMeta, leaveBinder, lam, keyOf, hirOf, errorIn)
+use Idyll.Elab (check, infer, insert, freshMeta, leaveBinder, lam, keyOf, hirOf, errorIn, allowing)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -140,7 +140,8 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
         failed ()
       else
         -- what is handled: the effect, at the arguments the body has it at
-        let (bodyC0, bodyTy0, bodyU1) = infer tc ctx body in
+        let some = M.map (\a -> match a with | (row, _) -> (row, False)) (getRef tc.front.allowed) in
+        let (bodyC0, bodyTy0, bodyU1) = allowing tc some (\() -> infer tc ctx body) in
         let (bodyC, bodyTy, bodyU0) = insert tc ctx bodyC0 bodyTy0 bodyU1 in
         let theRow = row tc (U.effectsOf bodyU0) in
         let bodyU = U.withoutEffects bodyU0 in
@@ -152,6 +153,8 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
                  (match force tc (snd (V.getOr ("", Value.Error) ours 0)) with
                   | Value.Opaque _ _ sp -> Just (V.concatMap (\e -> match e with | Elim.App a -> [a] | _ -> []) sp)
                   | _ -> Just [])
+               -- (it may: what was wrong with its effects has been reported)
+               else if V.isEmpty ours and rowHasError tc theRow then Just (V.map (\k -> Value.Error) kinds)
                -- the body does not have the effect: the handler does nothing,
                -- but is still checked, at arguments nothing determines yet
                else if V.isEmpty ours then

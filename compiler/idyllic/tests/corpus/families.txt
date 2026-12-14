@@ -6669,3 +6669,251 @@ pt b = go 1
   where go : Int -> Int
         go m = if m <= 0 then 5 else ap (sh.un b) (sh.mk b)
 (h2 {Of} pick ad 3 4, ap (wa {Of} ad True 3) 4, ap (wa {Of} ad False "a") "bc", ap (sh.un True) (sh.mk True), pt False, (let k = wa {Of} ad True in k 1 2))
+%%%
+-- nested-say-what-was-bound
+-- what nested patterns say reaches what was bound before
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+  RL : {b : Type} -> Rep b -> Rep (List b)
+use Rep.*
+ap : {a : Type} -> Rep a -> (a -> Int) -> Int
+ap (RP RI RS) f = f (1, "x")
+ap (RP (RP r RS) (RL (RL RI))) f = case r of { RI -> f ((2, "y"), (3 :: Nil) :: Nil); _ -> 100 }
+ap (RL (RP RS RI)) f = f (("z", 4) :: Nil)
+ap RI f = f 5
+ap r f = 0
+sm : List Int -> Int
+sm Nil = 0
+sm (n :: ns) = n + sm ns
+(ap (RP RI RS) (\p -> case p of (n, s) -> n + stringByteLength s),
+ ap (RP (RP RI RS) (RL (RL RI))) (\p -> case p of { ((n, s), l :: ls) -> n + sm l; _ -> 0 }),
+ ap (RL (RP RS RI)) (\l -> case l of { (s, n) :: r -> n + stringByteLength s; Nil -> 0 }), ap RI (\n -> n), ap RS (\s -> 7))
+%%%
+-- match-in-a-match: a call that never happens
+-- one match inside another says what was bound before both is
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+ap : {a : Type} -> Rep a -> (a -> Int) -> a -> Int
+ap r f x = case r of
+  RP s t -> (case s of
+    RI -> (case t of
+      RS -> f (1, "x") + fst' x
+      _ -> f x)
+    _ -> f x)
+  _ -> f x
+fst' : (Int, String) -> Int
+fst' (n, s) = n
+ap (RP RI RS) (\p -> case p of (n, s) -> n + stringByteLength s) (40, "abc")
+%%%
+-- index-two-levels-down
+-- a number two levels down in what a value's type is told by
+data Nat = Z | S Nat
+use Nat.*
+F : Nat -> Type
+F Z = Int
+F (S Z) = String
+F (S (S n)) = (Int, F n)
+g : (n : [] Nat) -> F n -> (F n -> Int) -> Int
+g Z x k = k x + x
+g (S Z) x k = k x + stringByteLength x
+g (S (S Z)) x k = k (1, 2) + (case x of (a, b) -> a + b)
+g (S (S (S n))) x k = case x of (a, b) -> a + k (3, b)
+(g Z 4 (\n -> n), g (S Z) "abc" (\s -> stringByteLength s), g (S (S Z)) (10, 20) (\p -> case p of (a, b) -> a + b), g (S (S (S Z))) (5, "xy") (\p -> case p of (a, s) -> a + stringByteLength s))
+%%%
+-- two-proofs
+-- what two proofs say together
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+data Pk (a : Type) : Type 1 where
+  Pk : {b c : Type} -> Eq a (b, c) -> Eq b Int -> Eq c String -> Pk a
+h : {a : Type} -> (x : a) -> (k : a -> Int) -> Pk a -> Int
+h x k (Pk.Pk Eq.Refl Eq.Refl Eq.Refl) = case x of (n, s) -> k (n + 1, s ++ "!")
+h (1, "a") (\p -> case p of (n, s) -> n + stringByteLength s) (Pk.Pk Eq.Refl Eq.Refl Eq.Refl)
+%%%
+-- nested-with-guards
+-- a clause with guards goes on to the next with what is known
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+q : {a : Type} -> Rep a -> (a -> Int) -> (n : [] Int) -> Int
+q (RP RI RS) f n
+  | n > 10 = f (n, "big")
+  | n > 5 = f (n, "")
+q (RP r s) f 3 = 33
+q (RP RI RS) f n = f (n, "small")
+q (RP RI RI) f n = f (n, n)
+q r f n = 0
+w : (Int, String) -> Int
+w (n, s) = n + stringByteLength s
+(q (RP RI RS) w 11, q (RP RI RS) w 6, q (RP RI RS) w 3, q (RP RI RS) w 1, q (RP RI RI) (\p -> case p of (a, b) -> a * b) 4)
+%%%
+-- effect-a-match-narrows
+-- the effects of a function are told by what it matches
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RF : Rep Float
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+shown : (n : [] Int) -> String
+shown n = showInt n
+tl : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a
+tl RI x = throw (x + 1)
+tl RF x = throw (x * 2.0)
+tl RS x = if x == "" then 0 else throw (x ++ x)
+tl (RL r) x = case r of
+  RI -> throw (1 :: x)
+  RS -> case x of { Nil -> throw Nil; y :: ys -> throw (("a" ++ y) :: ys) }
+  _ -> throw Nil
+ts : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn (List a)
+ts (RL r) x = throw (x :: Nil)
+ts r x = throw (x :: x :: Nil)
+sh : {a : Type} -> Rep a -> (x : [] a) -> String
+sh RI n = showInt n
+sh RF n = if n > 2.5 then "f3" else "f"
+sh RS s = s
+sh (RL r) Nil = "."
+sh (RL r) (x :: xs) = sh r x ++ "," ++ sh (RL r) xs
+run : {a : Type} -> Rep a -> (() -> Int ! Exn a) -> String
+run r f = handle shown (f ()) with
+  throw e k -> sh r e
+(run RI (\u -> tl RI 5), run RF (\u -> tl RF 1.5), run RS (\u -> tl RS "q"), run RS (\u -> tl RS ""), run (RL RI) (\u -> tl (RL RI) (7 :: Nil)), run (RL RS) (\u -> tl (RL RS) ("z" :: Nil)), run (RL (RL RI)) (\u -> ts (RL RI) (3 :: Nil)), run (RL RF) (\u -> ts RF 4.5))
+%%%
+-- row-a-match-narrows
+-- a row variable is what a match says it is
+effect Log where
+  log : String -> ()
+effect Ask where
+  ask : () -> Int
+data Eff : Effect -> Type 1 where
+  EL : Eff Log
+  EA : Eff Ask
+use Eff.*
+go : Eff e -> (Int -> Int ! e) -> Int ! e
+go EL f = let u = log "go" in f 1
+go EA f = ask () + f 2
+shown : (n : [] Int) -> String
+shown n = showInt n
+out : (() -> Int ! {Log | e}) -> String ! e
+out f = handle shown (f ()) with
+  log s k -> s ++ " " ++ k ()
+inn : {b : Type} -> (() -> b ! {Ask | e}) -> b ! e
+inn f = handle f () with
+  ask u k -> k 40
+(out (\u -> go EL (\n -> let w = log "in" in n)), inn (\u -> go EA (\n -> n)), inn (\v -> out (\u -> go EL (\n -> n))))
+%%%
+-- effect-at-a-narrowed-index
+-- an effect at a number a match says, in a closure and with a state
+data Nat = Z | S Nat
+use Nat.*
+data Vec : Nat -> Type -> Type where
+  VN : {a : Type} -> Vec Z a
+  VC : {a : Type} -> {n : Nat} -> a -> Vec n a -> Vec (S n) a
+use Vec.*
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+len : {n : Nat} -> Vec n Int -> Int
+len VN = 0
+len (VC x xs) = x + len xs
+f : (n : [] Nat) -> Vec n Int -> Int ! Exn (Vec n Int)
+f Z v = throw VN
+f (S Z) v = throw (VC 5 VN)
+f (S (S m)) v = add 1
+  where
+    add : (u : [] Int) -> Int ! Exn (Vec (S (S m)) Int)
+    add u = case v of VC x xs -> throw (VC (x + u) xs)
+run : {n : Nat} -> (() -> Int ! Exn (Vec n Int)) -> Int
+run f = handle f () with
+  throw e k -> len e
+(run {Z} (\u -> f Z VN), run {S Z} (\u -> f (S Z) (VC 1 VN)), run {S (S Z)} (\u -> f (S (S Z)) (VC 1 (VC 2 VN))))
+%%%
+-- effect-handled-where-matched
+-- one handled where it is matched, and one told by an equality
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+data Some : Type 1 where
+  Some : {a : Type} -> Rep a -> a -> Some
+size : {a : Type} -> Rep a -> a -> Int
+size RI n = n
+size (RL r) Nil = 0
+size (RL r) (x :: xs) = size r x + size (RL r) xs
+f : Some -> Int
+f (Some.Some r x) = handle (1 + throw x) with
+  return y -> y
+  throw e k -> size r e
+g : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a
+g r x = handle (case r of { RI -> throw x; RL s -> throw x }) with
+  throw e k -> 1 + throw e
+run : (() -> Int ! Exn (List Int)) -> Int
+run f = handle f () with
+  throw e k -> size (RL RI) e
+(f (Some.Some (RL RI) (3 :: 4 :: Nil)), f (Some.Some RI 9), run (\u -> g (RL RI) (2 :: Nil)))
+%%%
+-- applied-at-once-no-effects
+-- a function applied at once calls one whose effects nothing says
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! {Exn a | e}) -> Result a b ! e
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+ap : {a b : Type} -> (a -> b ! e) -> a -> b ! e
+ap f x = f x
+f : (x : [] Int) -> Int
+f x = (\(u : [] Int) -> case toResult (\(z : ()) -> if x > 3 then throw 7 else x) of { Ok v -> v; Err w -> u + w }) 1
+g : (x : [] Int) -> Int
+g x = (\(u : [] Int) -> ap (\y -> y + u) x) (case x of { 4 -> 10; _ -> 20 })
+(f 4, f 2, g 4, g 5)
+%%%
+-- effect-at-a-function-type
+-- an effect at a function type
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! Exn a) -> Result a b
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+f : (m : [] Int) -> Int
+f m = case toResult {(Int -> Int)} {Int} (\(z : ()) -> if m > 1 then throw (\v -> v + m) else 71) of { Ok v -> v; Err g -> g 1 }
+p : (Int -> Int) -> Int ! Exn (Int -> Int)
+p g = throw g
+q : (Int -> Int) -> Int ! Exn (Int -> Int)
+q g = p (\n -> g (g n))
+h : (Int -> Int) -> Int
+h g = case toResult (\(z : ()) -> q g) of { Ok v -> v; Err g -> g 5 }
+(f 1, f 2, h (\n -> n * 3))
+%%%
+-- resumed-in-an-alternative
+-- a clause that matches on a variable resumes in what it finds
+effect Ask where
+  ask : () -> Int
+effect Log where
+  log : String -> ()
+f : (c : [] Bool) -> Int
+f c = handle (1 + ask ()) with
+  ask u k -> if c then k 3 else 9
+e : (c : [] Bool) -> (d : [] Bool) -> Int
+e c d = handle (1 + ask ()) with
+  ask u k -> if c then (if d then k 3 else 4) else (if d then 5 else k 6)
+data Nat = Z | S Nat
+use Nat.*
+g : (n : [] Nat) -> Int ! Log
+g n = handle (let w = log "x" in 1 + ask ()) with
+  ask u k -> case n of { Z -> 9; S Z -> k 2; S (S m) -> let w = log "y" in k 3 }
+out : (() -> Int ! Log) -> Int
+out f = handle f () with
+  log s k -> 10 + k ()
+((f True, f False), (e True True, e True False, e False True, e False False), out (\u -> g Z), out (\u -> g (S Z)), out (\u -> g (S (S Z))))

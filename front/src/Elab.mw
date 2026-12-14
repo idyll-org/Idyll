@@ -166,7 +166,17 @@ fun spineOfCore (c : Core) (args : [Core]) : (Core, [Core]) =
   V.foldl (\acc v -> Core.App acc v) (Core.Meta m) (X.boundVarCores ctx)
 
 -- Deeper than any context: a variable below it is one of a context.
-def deep : Int = 1073741824
+@pub(pkg) def deep : Int = 1073741824
+
+-- `act`, checking what has its effects in `row` and in no other.
+@pub(pkg) fun inRow (tc : Checker s) (row : Value) act = allowing tc (Just (row, True)) act
+
+@pub(pkg) fun allowing (tc : Checker s) (allowed : Maybe (Value, Bool)) act =
+  let before = getRef tc.front.allowed in
+  let w = setRef tc.front.allowed allowed in
+  let done = act () in
+  let w2 = setRef tc.front.allowed before in
+  done
 
 -- The metavariable `m`'s solution `v` as a closed term: a function of the
 -- variables it was applied to where it was made.
@@ -927,12 +937,41 @@ fun pure (tc : Checker s) (ctx : Ctx) (usage : Usage) : Bool ! { St s | e } =
 
 -- Where a lambda ends: its body's effects are what calling it does, and
 -- must be among those its type allows. Making a function has none.
+-- `effectsFit`, where what has the effects is done: a row variable still to
+-- be found that is applied to something other than variables, so that nothing
+-- could say what it is of them, has no more. `(\u -> ap (\y -> y + u) x) 1`
+-- has the effects `?e 1`, with the `?e` of an `ap` that nothing more is said
+-- of.
+fun effectsAllowed (tc : Checker s) (l : Int) (effects : Value) (allowed : Value) : Bool ! { St s | e } =
+  effectsFit tc l effects allowed
+    or (match rowParts tc effects with
+        | Row.Row _ tails ->
+            let closed =
+              V.foldl
+                (\acc kv ->
+                  match force tc (snd kv) with
+                  | Value.Flex m sp if not (isPattern tc sp) ->
+                      let w = closeMeta tc m (V.len sp) in
+                      True
+                  | _ -> acc)
+                False
+                tails
+            in
+            closed and effectsFit tc l effects allowed)
+
+-- Whether a metavariable is applied to distinct variables, and nothing else.
+fun isPattern (tc : Checker s) (sp : [Elim]) : Bool ! { St s | e } =
+  let vars =
+    V.concatMap (\e -> match e with | Elim.App v -> (match force tc v with | Value.Rigid k _ [] -> [k] | _ -> []) | _ -> []) sp
+  in
+  V.len vars == V.len sp and V.len (V.foldl (\acc k -> if V.elem k acc then acc else V.pushBack acc k) [] vars) == V.len sp
+
 @pub(pkg) fun closeEffects (tc : Checker s) (ctx : Ctx) (usage : Usage) (allowed : Value) : Usage ! { St s | e } =
   let effects = row tc (U.effectsOf usage) in
   let rest = U.withoutEffects usage in
   let w =
     if U.isUnknown rest then ()
-    else if effectsFit tc ctx.lvl effects allowed then ()
+    else if effectsAllowed tc ctx.lvl effects allowed then ()
     else T.errorOf tc "EffectNotAllowed" [quote tc ctx.lvl (shownRow tc effects), quote tc ctx.lvl (shownRow tc allowed)] []
   in
   rest
@@ -1584,7 +1623,7 @@ fun checkAgainstSig (tc : Checker s) (ctx : Ctx) (rhs : HirExpr) (sig : HirExpr)
       let note = generalisedNote tc name (quote tc ctx.lvl dom) sig (quote tc ctx2.lvl applied) (bound - 1) in
       let wn = setRef tc.front.generalised (Hm.insert key note (getRef tc.front.generalised)) in
       let (codV, allowed) = splitComp tc applied in
-      let (body, usage) = checkAgainstSig tc ctx2 rhs sig codV (bound - 1) in
+      let (body, usage) = inRow tc allowed (\() -> checkAgainstSig tc ctx2 rhs sig codV (bound - 1)) in
       let u1 = closeEffects tc ctx2 usage allowed in
       let u2 = leaveKey tc ctx2 (Just key) name grade u1 False in
       (lam tc ctx name grade dom body, u2)
@@ -1603,7 +1642,7 @@ fun checkAgainstWritten (tc : Checker s) (ctx : Ctx) (rhs : HirExpr) (sig : HirE
       let ctx1 = X.graded (X.bind ctx (Just x) name dom) grade in
       let ctx2 = if sigIcit == Icit.Auto then X.autoBound ctx1 else ctx1 in
       let (codV, allowed) = splitComp tc (apply tc cod (Va.vvar ctx.lvl name)) in
-      let (body, usage) = checkAgainstSig tc ctx2 rhs sigCod codV 0 in
+      let (body, usage) = inRow tc allowed (\() -> checkAgainstSig tc ctx2 rhs sigCod codV 0) in
       let u1 = closeEffects tc ctx2 usage allowed in
       let u2 = leaveBinder tc ctx2 x grade u1 False in
       (lam tc ctx name grade dom body, u2)
@@ -1701,11 +1740,11 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
         | Just sig ->
             let (sigTy, allowedC, sigC, before) = signature tc ctx sig (parameters h b.rhs) in
             let (_, vsig, bound) = generalise tc ctx sigTy sigC before in
-            let (rhsC, usage) = checkAgainstSig tc ctx b.rhs sigTy vsig bound in
             let allowed = eval tc ctx.env allowedC in
+            let (rhsC, usage) = inRow tc allowed (\() -> checkAgainstSig tc ctx b.rhs sigTy vsig bound) in
             let w =
               match effectsOf tc usage with
-              | Just effects -> if effectsFit tc ctx.lvl effects allowed then () else T.errorAt tc (metaHirExpr h b.rhs) "EffectNotAllowed" [quote tc ctx.lvl effects, quote tc ctx.lvl allowed] []
+              | Just effects -> if effectsAllowed tc ctx.lvl effects allowed then () else T.errorAt tc (metaHirExpr h b.rhs) "EffectNotAllowed" [quote tc ctx.lvl effects, quote tc ctx.lvl allowed] []
               | None -> ()
             in
             (rhsC, vsig, usage, Just allowed)
@@ -2105,7 +2144,17 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   recsFrom : StRef s (HashMap Int Int),
   -- the next of the module's uniques, for what checking makes more of
   -- (`declareRecursive`)
-  nextUnique : StRef s Int
+  nextUnique : StRef s Int,
+  -- the row that what is being checked has its effects in, if that is said,
+  -- and whether all it does is to be in it (`Matching.alternative`)
+  allowed : StRef s (Maybe (Value, Bool)),
+  -- the slots matching has found what they are, around here, and the first of
+  -- them; and the slots that may be behind, those before this one: what one
+  -- is, or its type, may mention a variable found out since
+  -- (`Matching.caughtUp`)
+  solved : StRef s [Int],
+  moved : StRef s Int,
+  behind : StRef s Int
 }
 
 -- A member of a recursive group inside another definition: what is said of it
@@ -2148,14 +2197,18 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       undecided = newRef [],
       goals = newRef [],
       recsFrom = newRef Hm.empty,
-      nextUnique = newRef 0
+      nextUnique = newRef 0,
+      allowed = newRef None,
+      solved = newRef [],
+      moved = newRef deep,
+      behind = newRef 0
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique), allowed = newRef (getRef fr.allowed), solved = newRef (getRef fr.solved), moved = newRef (getRef fr.moved), behind = newRef (getRef fr.behind) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->
@@ -2230,7 +2283,7 @@ fun elaborateAt (tc : Checker s) (cx : Cx s) (t : HirExpr) : (Core, Value, Usage
                 let ctx1 = X.graded (X.bind ctx None name dom) grade in
                 let ctx2 = if icit == Icit.Auto then X.autoBound ctx1 else ctx1 in
                 let (codV, allowed) = splitComp tc (apply tc cod (Va.vvar ctx.lvl name)) in
-                let (bodyC, _, usage) = elaborate tc { cx | ctx = ctx2, goal = Just codV } t in
+                let (bodyC, _, usage) = inRow tc allowed (\() -> elaborate tc { cx | ctx = ctx2, goal = Just codV } t) in
                 let u2 = closeEffects tc ctx2 usage allowed in
                 (lam tc ctx name grade dom bodyC, force tc g0, u2)
             | g -> O.overloaded tc cx.ctx t head (Just g)))
@@ -2285,7 +2338,7 @@ fun within (cx : Cx s) (again : Cx s -> (Core, Value, Usage) ! { St s | e }) (bo
            -- an auto binder is what a search inside may find
            let ctx2 = if icit == Icit.Auto then X.autoBound ctx1 else ctx1 in
            let (codV, allowed) = splitComp tc (apply tc cod (Va.vvar ctx.lvl name)) in
-           let (bodyC, _, usage) = again { cx | ctx = ctx2, goal = Just codV } in
+           let (bodyC, _, usage) = inRow tc allowed (\() -> again { cx | ctx = ctx2, goal = Just codV }) in
            let u2 = closeEffects tc ctx2 usage allowed in
            (lam tc ctx name grade dom bodyC, g, u2)
        | _ -> body { cx | goal = Just g })
@@ -2450,7 +2503,7 @@ pass! {
                     if constant c.tc grade == Just G.zero then
                       (match effectsOf c.tc usage with
                        | Just effects ->
-                           if effectsFit c.tc c.ctx.lvl effects (Va.emptyRow ()) then ()
+                           if effectsAllowed c.tc c.ctx.lvl effects (Va.emptyRow ()) then ()
                            else T.placing c.tc (metaHirExpr (hirOf c.tc) expr) (\() -> T.errorOf c.tc "ImpureArgument" [quote c.tc c.ctx.lvl effects] ["erased"])
                        | None -> ())
                     else ()
@@ -2696,7 +2749,7 @@ fun inferLam (tc : Checker s) (ctx : Ctx) (x : Ident) (ann : Maybe HirGrade) (ty
   let ctx2 = X.graded (X.bind ctx (Just x) name dom) grade in
   -- the body goes on with the definition's parameters
   let w1 = setRef tc.inferSpine (if spine > 0 then spine - 1 else 0) in
-  let (bodyC, bodyTy, usage) = infer tc ctx2 body in
+  let (bodyC, bodyTy, usage) = allowing tc None (\() -> infer tc ctx2 body) in
   -- what calling it does is what its body does
   let effects = row tc (U.effectsOf usage) in
   let bodyTy2 = comp tc bodyTy effects in
@@ -2739,7 +2792,7 @@ fun checkLam (tc : Checker s) (ctx : Ctx) (x : Ident) (ann : Maybe HirGrade) (ty
   let wn = if M.isNone tyAnn then T.noteBinder tc (H.uniqueOf x) ctx.lvl dom else () in
   let ctx2 = X.graded (X.bind ctx (Just x) name dom) allowed in
   let (codV, effects) = splitComp tc (apply tc cod (Va.vvar ctx.lvl name)) in
-  let (bodyC, usage) = check tc ctx2 body codV in
+  let (bodyC, usage) = inRow tc effects (\() -> check tc ctx2 body codV) in
   let u1 = closeEffects tc ctx2 usage effects in
   let lamC = lam tc ctx name allowed dom bodyC in
   (lamC, leaveBinder tc ctx2 x allowed u1 False)
@@ -2879,7 +2932,7 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
              match effectsOf tc aU with
              | Just effects ->
                  let erased = constant tc grade == Just G.zero in
-                 if (erased or depends tc ctx.lvl cod) and not (effectsFit tc ctx.lvl effects (Va.emptyRow ())) then
+                 if (erased or depends tc ctx.lvl cod) and not (effectsAllowed tc ctx.lvl effects (Va.emptyRow ())) then
                    let w = T.errorAt tc (metaHirExpr (hirOf tc) a) "ImpureArgument" [quote tc ctx.lvl effects] [if erased then "erased" else ""] in
                    Value.Error
                  else aV0
@@ -2939,7 +2992,7 @@ fun unbox (tc : Checker s) (ctx : Ctx) (x : Ident) (boxed : HirExpr) : Maybe (Ct
 
 -- `m`, a row of `n` variables, solved as the empty one if it is still to be
 -- found.
-fun closeMeta (tc : Checker s) (m : Int) (n : Int) =
+@pub(pkg) fun closeMeta (tc : Checker s) (m : Int) (n : Int) =
   match T.meta tc m with
   | Just (Meta.Unsolved info) ->
       let none = V.foldl (\body i -> Core.Lam "_" body) (Core.Row [] []) (V.range 0 n) in

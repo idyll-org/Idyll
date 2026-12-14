@@ -902,6 +902,26 @@ The branching and that unification are the kernel's (`Cases.mw`:
 `instantiate`, `unifyIndices`, `refine`), given by `Matching` the rule for
 how often a field may be used (`fieldGrades`); reading the patterns and
 deciding where to branch is `Matching`'s.
+
+What a variable was found to be may mention newer ones, which a pattern
+further in finds out: in `ap (RP RI RS) f = f (1, "x")`, the `a` of `f : a ->
+Int` is a `(b, c)` by the first constructor, and `b` and `c` are `Int` and
+`String` by those inside it. `refine` brings up to date only what comes after
+the first variable it solves, so the slots before that may be behind
+(`front.moved`, `front.behind`), and `catchUp` and `catchUpNamed` bring up to
+date the ones that are looked at next, or have a name in the right-hand side.
+
+An alternative's effects are said as they are outside it (`alternative`,
+`effectsOutside`). `front.allowed` is the row the function being checked has
+its effects in, and each alternative knows it as the match says it is: where
+`a` is a `List b`, `Exn a` is `Exn (List b)`, and what the alternative does that
+is an `Exn (List b)` is that `Exn a`. What the row doesn't say is put back as it
+is outside (`saidOutside`): an effect no row is given for, and a row still to be
+found, as what resuming does is in a handler's clause. An effect told by what is
+bound only in the alternative (the `t` of a `Pack` whose constructor hides it) is
+an error there. It can't be kept: a variable is a level, and at that level there
+will be another outside.
+
 Missing cases and unreachable equations are reported. `if` is a `case` on
 `Bool`. The fields a split binds are used as often as the value was, times
 their own grade (once, for a data type's fields).
@@ -1254,6 +1274,14 @@ function that resumes, which takes what its type says: what the runtimes resume
 with may be a box of that. A call of a recursive definition inside another is
 made a `def` too where what that uses of where it is has a type only a
 descriptor tells (`capturedNeeds`).
+
+What a `case` looks at is asked about where it is lowered, and again for each
+`case` it is in: how what it gives is held, and what it performs (a `let` of
+what performs something is only a variable to the types). So what is found of
+the right-hand side of a `let` is found of each term inside it in the same
+scope, once, and kept with the scope (`facts`, `LEnv.known`). The Rust compiler
+keeps what it finds by the scope and where the term is in memory
+(`typer::Found`).
 
 A type is looked for (`stuckAt`) as it is once what is matched is put for the
 variables it mentions (`matchedIn`). In the alternative where `t` is `TB`, `Of
