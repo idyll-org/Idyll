@@ -902,6 +902,15 @@ The branching and that unification are the kernel's (`Cases.mw`:
 `instantiate`, `unifyIndices`, `refine`), given by `Matching` the rule for
 how often a field may be used (`fieldGrades`); reading the patterns and
 deciding where to branch is `Matching`'s.
+
+What a variable was found to be may mention newer ones, which a pattern
+further in finds out: in `ap (RP RI RS) f = f (1, "x")`, the `a` of `f : a ->
+Int` is a `(b, c)` by the first constructor, and `b` and `c` are `Int` and
+`String` by those inside it. `refine` brings up to date only what comes after
+the first variable it solves, so the slots before that may be behind
+(`front.moved`, `front.behind`), and `catchUp` and `catchUpNamed` bring up to
+date the ones that are looked at next, or have a name in the right-hand side.
+
 Missing cases and unreachable equations are reported. `if` is a `case` on
 `Bool`. The fields a split binds are used as often as the value was, times
 their own grade (once, for a data type's fields).

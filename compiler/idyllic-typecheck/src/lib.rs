@@ -1066,6 +1066,13 @@ pub struct Ctx {
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
+    /// The first slot matching has found anything about.
+    moved: Lvl,
+    /// The slots before this one may be behind: what one is, or its type, may
+    /// mention a variable found out since, as the `a` found to be a `(b, c)`
+    /// does where `b` is then found to be `Int` (see
+    /// [`Checker::caught_up`]).
+    behind: Lvl,
 }
 
 impl Ctx {
@@ -1078,7 +1085,8 @@ impl Ctx {
         let mut binders = self.binders.clone();
         binders.truncate(lvl);
         let splits = self.splits.iter().filter(|(l, _)| **l < lvl).map(|(l, s)| (*l, s.clone())).collect();
-        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits }
+        let (moved, behind) = (self.moved, self.behind);
+        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits, moved, behind }
     }
 
     /// The context every module starts in: the primitive type constants (each
@@ -1087,7 +1095,7 @@ impl Ctx {
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
         let mut ctx =
-            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new() };
+            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new(), moved: Lvl::MAX, behind: 0 };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {

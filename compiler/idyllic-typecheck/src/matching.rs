@@ -48,7 +48,7 @@
 
 use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
-use super::{BinderInfo, Checker, Ctx, TypeErrorKind, Usage};
+use super::{BinderInfo, Checker, Ctx, Entry, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
@@ -346,6 +346,8 @@ impl Checker {
 
     fn tree(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         loop {
+            let caught_up = self.catch_up(ctx, problems.first(), &m.args);
+            let ctx = caught_up.as_ref().unwrap_or(ctx);
             let Some(first) = problems.first_mut() else {
                 // no equation is left for this case, which is fine if it
                 // cannot happen: an argument of a type none of whose
@@ -698,6 +700,8 @@ impl Checker {
     /// bound.
     fn leaf(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         let p = problems.remove(0);
+        let caught_up = self.catch_up_named(ctx, &p);
+        let ctx = caught_up.as_ref().unwrap_or(ctx);
         m.used[p.index] = true;
         for q in &problems {
             m.shadowed[q.index] = m.shadowed[q.index] || self.may_match(ctx, q);
@@ -1426,16 +1430,116 @@ impl Checker {
             .collect()
     }
 
+    /// The context as what is looked at next needs it, the patterns of
+    /// `first` or, no equation being left, the arguments themselves; nothing
+    /// if it is that already.
+    ///
+    /// It is left until it is needed, which where one value is taken apart
+    /// level by level is at the end ([`Self::catch_up_named`]): each level
+    /// finds out what the one above it is made of.
+    fn catch_up(&self, ctx: &Ctx, first: Option<&Problem<'_>>, args: &[Lvl]) -> Option<Ctx> {
+        if ctx.moved >= ctx.behind {
+            return None;
+        }
+        let Some(first) = first else { return Some(self.caught_up(ctx, args.to_vec())) };
+        if !first.pending.is_empty() {
+            return None;
+        }
+        let looked_at = |p: &hir::Pattern| !matches!(peel(p).kind, PatKind::Var(_) | PatKind::Wild | PatKind::Dot(_));
+        let (_, target) = first.constraints.iter().find(|(p, _)| looked_at(p))?;
+        // (what was found last is up to date)
+        if matches!(target, Target::Slot(k) if *k >= ctx.behind) {
+            return None;
+        }
+        // what may be a constructor by now, and wasn't one
+        let waits = |k: &Lvl| match &*self.force(ctx.value(*k)) {
+            Value::Opaque(c, ..) => !self.ctors.contains_key(c),
+            Value::Rigid(_, _, sp) => !sp.is_empty(),
+            Value::Lit(_) | Value::LitTy(_) | Value::Type(_) => false,
+            _ => true,
+        };
+        let wanted = (ctx.moved..ctx.behind.min(ctx.lvl)).filter(waits).collect();
+        Some(self.caught_up(ctx, wanted))
+    }
+
+    /// The context for the right-hand side of `p`, which has won: what each
+    /// variable with a name was found to be, up to date.
+    fn catch_up_named(&self, ctx: &Ctx, p: &Problem<'_>) -> Option<Ctx> {
+        if ctx.moved >= ctx.behind {
+            return None;
+        }
+        let slot = |t: &Target| match t {
+            Target::Slot(k) => Some(*k),
+            Target::Value(..) => None,
+        };
+        let named = ctx.names.values().filter_map(|e| match e {
+            Entry::Local(k) => Some(*k),
+            Entry::Opaque(..) => None,
+        });
+        let bound = p.bindings.iter().filter_map(|(_, _, t)| slot(t));
+        let dotted = p.dots.iter().filter_map(|(_, t)| slot(t));
+        Some(self.caught_up(ctx, named.chain(bound).chain(dotted).collect()))
+    }
+
+    /// `ctx` with what is known of the slots `wanted`, and the type of each of
+    /// those and of every variable nothing is known of, as it is now.
+    ///
+    /// What a variable was found to be mentions those still unknown then,
+    /// which may be newer than it is, and be found out later: `a` is `(b, c)`,
+    /// by matching a `Rep a`, and `b` is then `Int`, by matching the `Rep b`
+    /// inside. Those mention only what was found later still, so each is put
+    /// right after the ones it mentions.
+    fn caught_up(&self, ctx: &Ctx, wanted: Vec<Lvl>) -> Ctx {
+        let range = ctx.moved..ctx.behind.min(ctx.lvl);
+        let mut values: Vec<Rc<Value>> = ctx.env.iter().collect();
+        values.reverse();
+        let mut done = vec![false; ctx.lvl];
+        let mut next = ctx.clone();
+        let mut types: Vec<Lvl> = range.clone().filter(|k| ctx.binders[*k].info.unknown()).collect();
+        for k in wanted.into_iter().filter(|k| range.contains(k)) {
+            self.catch_up_slot(ctx, k, &mut values, &mut done);
+            types.push(k);
+        }
+        for k in types {
+            let ty = self.quote(ctx.lvl, ctx.binders[k].ty.clone());
+            let found = found_in(ctx, &ty);
+            if !found.is_empty() {
+                found.into_iter().for_each(|j| self.catch_up_slot(ctx, j, &mut values, &mut done));
+                next.binders[k].ty = self.eval(&values.iter().fold(Env::empty(), |env, v| env.push(v.clone())), &ty);
+            }
+        }
+        next.env = values.into_iter().fold(Env::empty(), |env, v| env.push(v));
+        next
+    }
+
+    /// What slot `k` is, in `values`, where what it mentions is known now.
+    fn catch_up_slot(&self, ctx: &Ctx, k: Lvl, values: &mut Vec<Rc<Value>>, done: &mut [bool]) {
+        if std::mem::replace(&mut done[k], true) || ctx.binders[k].info.unknown() {
+            return;
+        }
+        let value = self.quote(ctx.lvl, values[k].clone());
+        let found = found_in(ctx, &value);
+        if !found.is_empty() {
+            found.into_iter().for_each(|j| self.catch_up_slot(ctx, j, values, done));
+            values[k] = self.eval(&values.iter().fold(Env::empty(), |env, v| env.push(v.clone())), &value);
+        }
+    }
+
     /// The context, having learned `sigma`: each solved variable defined as
     /// its solution, and every value and type that could mention one
-    /// brought up to date.  A slot's value and type can only mention the
-    /// slots before it, so those before the first solved one stay as they
-    /// are — which spares the (closed) top-level definitions.
+    /// brought up to date.  A slot's value and type mention only the slots
+    /// before it, so those before the first solved one stay as they are —
+    /// which spares the (closed) top-level definitions — unless matching had
+    /// found something of one already, which may be told by newer ones: those
+    /// are behind, and are brought up to date where they are looked at
+    /// ([`Self::caught_up`]).
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
         let old: Vec<Rc<Value>> = ctx.env.iter().collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
+        next.behind = if ctx.moved < first { first.max(ctx.behind) } else { ctx.behind };
+        next.moved = first.min(ctx.moved);
         let mut new_env = Env::empty();
         for (k, v) in old.into_iter().enumerate() {
             if k < first {
@@ -1450,6 +1554,56 @@ impl Checker {
         }
         next.env = new_env;
         next
+    }
+}
+
+/// The variables a term in `ctx` mentions that the types know the value of.
+/// (None that is up to date mentions one: it is what that is instead.)
+fn found_in(ctx: &Ctx, c: &Core) -> Vec<Lvl> {
+    let mut found = std::collections::BTreeSet::new();
+    variables(c, 0, &mut |i| {
+        let k = ctx.lvl - i - 1;
+        if !ctx.binders[k].info.unknown() {
+            found.insert(k);
+        }
+    });
+    found.into_iter().collect()
+}
+
+/// Each variable a term mentions, by its index outside the term, `depth` of
+/// the variables around here being the term's own.
+pub(super) fn variables(c: &Core, depth: usize, seen: &mut dyn FnMut(usize)) {
+    match c {
+        Core::Var(j, _) => {
+            if *j >= depth {
+                seen(j - depth);
+            }
+        }
+        Core::Pi { grade, in_type, dom, cod, .. } => {
+            [grade, in_type, dom].into_iter().for_each(|c| variables(c, depth, seen));
+            variables(cod, depth + 1, seen);
+        }
+        Core::Lam(_, b) => variables(b, depth + 1, seen),
+        Core::Let(_, e, b) => {
+            variables(e, depth, seen);
+            variables(b, depth + 1, seen);
+        }
+        Core::App(a, b)
+        | Core::BoxTy(a, b)
+        | Core::GradeAdd(a, b)
+        | Core::GradeMul(a, b)
+        | Core::GradeRange(a, b)
+        | Core::Comp(a, b) => [a, b].into_iter().for_each(|c| variables(c, depth, seen)),
+        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => variables(a, depth, seen),
+        Core::Handle(b, r, ops) => {
+            [b, r].into_iter().chain(ops.iter().map(|op| &op.body)).for_each(|c| variables(c, depth, seen));
+        }
+        Core::Row(labels, tails) => labels.iter().chain(tails).for_each(|c| variables(c, depth, seen)),
+        Core::Case(s, alts) => {
+            variables(s, depth, seen);
+            alts.iter().for_each(|a| variables(&a.body, depth + a.vars.len(), seen));
+        }
+        Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::Opaque(..) | Core::Meta(_) | Core::GradeLit(_) | Core::Error => {}
     }
 }
 

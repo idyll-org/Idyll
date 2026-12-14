@@ -166,7 +166,7 @@ fun spineOfCore (c : Core) (args : [Core]) : (Core, [Core]) =
   V.foldl (\acc v -> Core.App acc v) (Core.Meta m) (X.boundVarCores ctx)
 
 -- Deeper than any context: a variable below it is one of a context.
-def deep : Int = 1073741824
+@pub(pkg) def deep : Int = 1073741824
 
 -- The metavariable `m`'s solution `v` as a closed term: a function of the
 -- variables it was applied to where it was made.
@@ -2134,7 +2134,12 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   recsFrom : StRef s (HashMap Int Int),
   -- the next of the module's uniques, for what checking makes more of
   -- (`declareRecursive`)
-  nextUnique : StRef s Int
+  nextUnique : StRef s Int,
+  -- the first slot matching has found anything about, around here; and the
+  -- slots that may be behind, those before this one: what one is, or its
+  -- type, may mention a variable found out since (`Matching.caughtUp`)
+  moved : StRef s Int,
+  behind : StRef s Int
 }
 
 -- A member of a recursive group inside another definition: what is said of it
@@ -2177,14 +2182,16 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
       undecided = newRef [],
       goals = newRef [],
       recsFrom = newRef Hm.empty,
-      nextUnique = newRef 0
+      nextUnique = newRef 0,
+      moved = newRef deep,
+      behind = newRef 0
     })
     (Lang.spanMeta 0 0)
 
 -- The checker as it is now, to go back to (`restoreChecker`), Idyll's own
 -- tables with the kernel's.
 @pub fun saveChecker (tc : Checker s) : Checker s ! { St s | e } =
-  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique) })
+  T.save tc (\(fr : Front s) -> Front { hir = newRef (getRef fr.hir), elab = newRef (getRef fr.elab), deferred = newRef (getRef fr.deferred), typing = newRef (getRef fr.typing), recording = newRef (getRef fr.recording), types = newRef (getRef fr.types), generalised = newRef (getRef fr.generalised), askedGeneralised = newRef (getRef fr.askedGeneralised), closed = newRef (getRef fr.closed), nested = newRef (getRef fr.nested), within = newRef (getRef fr.within), recClosed = newRef (getRef fr.recClosed), main = newRef (getRef fr.main), undecided = newRef (getRef fr.undecided), goals = newRef (getRef fr.goals), spines = newRef (getRef fr.spines), recsFrom = newRef (getRef fr.recsFrom), nextUnique = newRef (getRef fr.nextUnique), moved = newRef (getRef fr.moved), behind = newRef (getRef fr.behind) })
 
 @pub fun restoreChecker (tc : Checker s) (saved : Checker s) : () ! { St s | e } =
   T.restore tc saved (\(fr : Front s) (old : Front s) ->

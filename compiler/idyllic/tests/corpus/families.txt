@@ -6670,6 +6670,90 @@ pt b = go 1
         go m = if m <= 0 then 5 else ap (sh.un b) (sh.mk b)
 (h2 {Of} pick ad 3 4, ap (wa {Of} ad True 3) 4, ap (wa {Of} ad False "a") "bc", ap (sh.un True) (sh.mk True), pt False, (let k = wa {Of} ad True in k 1 2))
 %%%
+-- nested-say-what-was-bound
+-- what nested patterns say reaches what was bound before
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+  RL : {b : Type} -> Rep b -> Rep (List b)
+use Rep.*
+ap : {a : Type} -> Rep a -> (a -> Int) -> Int
+ap (RP RI RS) f = f (1, "x")
+ap (RP (RP r RS) (RL (RL RI))) f = case r of { RI -> f ((2, "y"), (3 :: Nil) :: Nil); _ -> 100 }
+ap (RL (RP RS RI)) f = f (("z", 4) :: Nil)
+ap RI f = f 5
+ap r f = 0
+sm : List Int -> Int
+sm Nil = 0
+sm (n :: ns) = n + sm ns
+(ap (RP RI RS) (\p -> case p of (n, s) -> n + stringByteLength s),
+ ap (RP (RP RI RS) (RL (RL RI))) (\p -> case p of { ((n, s), l :: ls) -> n + sm l; _ -> 0 }),
+ ap (RL (RP RS RI)) (\l -> case l of { (s, n) :: r -> n + stringByteLength s; Nil -> 0 }), ap RI (\n -> n), ap RS (\s -> 7))
+%%%
+-- match-in-a-match: a call that never happens
+-- one match inside another says what was bound before both is
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+ap : {a : Type} -> Rep a -> (a -> Int) -> a -> Int
+ap r f x = case r of
+  RP s t -> (case s of
+    RI -> (case t of
+      RS -> f (1, "x") + fst' x
+      _ -> f x)
+    _ -> f x)
+  _ -> f x
+fst' : (Int, String) -> Int
+fst' (n, s) = n
+ap (RP RI RS) (\p -> case p of (n, s) -> n + stringByteLength s) (40, "abc")
+%%%
+-- index-two-levels-down
+-- a number two levels down in what a value's type is told by
+data Nat = Z | S Nat
+use Nat.*
+F : Nat -> Type
+F Z = Int
+F (S Z) = String
+F (S (S n)) = (Int, F n)
+g : (n : [] Nat) -> F n -> (F n -> Int) -> Int
+g Z x k = k x + x
+g (S Z) x k = k x + stringByteLength x
+g (S (S Z)) x k = k (1, 2) + (case x of (a, b) -> a + b)
+g (S (S (S n))) x k = case x of (a, b) -> a + k (3, b)
+(g Z 4 (\n -> n), g (S Z) "abc" (\s -> stringByteLength s), g (S (S Z)) (10, 20) (\p -> case p of (a, b) -> a + b), g (S (S (S Z))) (5, "xy") (\p -> case p of (a, s) -> a + stringByteLength s))
+%%%
+-- two-proofs
+-- what two proofs say together
+data Eq (a : Type) : Type -> Type 1 where
+  Refl : Eq a a
+data Pk (a : Type) : Type 1 where
+  Pk : {b c : Type} -> Eq a (b, c) -> Eq b Int -> Eq c String -> Pk a
+h : {a : Type} -> (x : a) -> (k : a -> Int) -> Pk a -> Int
+h x k (Pk.Pk Eq.Refl Eq.Refl Eq.Refl) = case x of (n, s) -> k (n + 1, s ++ "!")
+h (1, "a") (\p -> case p of (n, s) -> n + stringByteLength s) (Pk.Pk Eq.Refl Eq.Refl Eq.Refl)
+%%%
+-- nested-with-guards
+-- a clause with guards goes on to the next with what is known
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+q : {a : Type} -> Rep a -> (a -> Int) -> (n : [] Int) -> Int
+q (RP RI RS) f n
+  | n > 10 = f (n, "big")
+  | n > 5 = f (n, "")
+q (RP r s) f 3 = 33
+q (RP RI RS) f n = f (n, "small")
+q (RP RI RI) f n = f (n, n)
+q r f n = 0
+w : (Int, String) -> Int
+w (n, s) = n + stringByteLength s
+(q (RP RI RS) w 11, q (RP RI RS) w 6, q (RP RI RS) w 3, q (RP RI RS) w 1, q (RP RI RI) (\p -> case p of (a, b) -> a * b) 4)
+%%%
 -- applied-at-once-no-effects
 -- a function applied at once calls one whose effects nothing says
 effect Exn (e : Type) where

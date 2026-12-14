@@ -39,7 +39,7 @@
 
 use Std.St (StRef, newRef, getRef, setRef)
 use Strata.Hir (Icit, Literal)
-use Strata.Core (Core, Builtin, Prim, Note, Head, CaseAlt)
+use Strata.Core (Core, Builtin, Prim, Note, Head, CaseAlt, OpClause)
 use Idyll.Overloads as O
 use Idyll.Literals as L
 use Idyll.Num as N
@@ -56,7 +56,7 @@ use Strata.Eval (force, apply, eval, quote, toPoly, splitComp, renormalise)
 use Strata.Unify (unify)
 use Strata.Usage (Usage)
 use Strata.Usage as U
-use Strata.Ctx (Ctx, Info)
+use Strata.Ctx (Ctx, Info, Entry, Binder)
 use Strata.Ctx as X
 use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, closeFound, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn)
 use Strata.Hir (Ident)
@@ -310,7 +310,8 @@ fun runMatch (tc : Checker s) (ctx : Ctx) (clauses : [HirClause]) (problems : [P
 
 -- --- the tree ---------------------------------------------------------------------
 
-fun tree (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
+fun tree (tc : Checker s) (m : Matcher s) (ctx0 : Ctx) (problems : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
+  let ctx = catchUp tc m ctx0 (V.head problems) in
   match V.head problems with
   | None ->
       -- no equation is left for this case, which is fine if it cannot
@@ -651,8 +652,9 @@ fun targetType (ctx : Ctx) (t : Target) : Value =
 
 -- The first problem has won: its right-hand side checked, with its names
 -- bound.
-fun leaf (tc : Checker s) (m : Matcher s) (ctx : Ctx) (p : Problem) (rest : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
+fun leaf (tc : Checker s) (m : Matcher s) (ctx0 : Ctx) (p : Problem) (rest : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
   let hir = hirOf tc in
+  let ctx = catchUpNamed tc ctx0 p in
   match p with
   | Problem.Problem clause index _ _ bindings dots ->
       let w = setRef m.used (V.set (getRef m.used) index True) in
@@ -815,7 +817,7 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
         | Unified.Refined ctx2 sigma ->
             let goal2 = refineGoal tc ctx.lvl sigma goal in
             let other = refined tc ctx.lvl goal goal2 in
-            let (c, u) = tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) goal2 in
+            let (c, u) = alternative tc m ctx ctx2 sigma (foundBy tc ctx2 sigma) (resubstProblems tc ctx.lvl sigma problems) goal2 in
             (c, u, other)
         | _ -> (let (c, u) = nothing () in (c, u, False))
       in
@@ -839,7 +841,7 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
                       | Unified.Refined ctx2 sigma ->
                           let goal2 = refineGoal tc ctx.lvl sigma goal in
                           let other = df or refined tc ctx.lvl goal goal2 in
-                          let (body, u) = tree tc m ctx2 (resubstProblems tc ctx.lvl sigma problems) goal2 in
+                          let (body, u) = alternative tc m ctx ctx2 sigma (foundBy tc ctx2 sigma) (resubstProblems tc ctx.lvl sigma problems) goal2 in
                           let name = if b then "True" else "False" in
                           (V.pushBack alts (CaseAlt.CaseAlt (Head.BoolLit b) name [] body), if takeAbsurd m then usage else joined tc usage u, other)
                       | _ -> (alts, usage, df)))
@@ -857,6 +859,157 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
            nothing ()
        | _ -> notData tc m ctx problems (X.typeAt ctx k))
 
+-- An alternative, in `ctx`, which knows `sigma` of the context it is in, which
+-- says what the slots at `found` are: with what `refine` in `matching.rs` keeps
+-- of which of them may be behind.
+fun alternative (tc : Checker s) (m : Matcher s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (found : [Int]) (problems : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
+  let (moved, behind) = (getRef tc.front.moved, getRef tc.front.behind) in
+  let first = M.unwrapOr ctx.lvl (V.head found) in
+  let w = setRef tc.front.moved (if first < moved then first else moved) in
+  let w2 = setRef tc.front.behind (if moved < first and first > behind and first < ctx.lvl then first else behind) in
+  let done = tree tc m ctx problems goal in
+  let w3 = setRef tc.front.moved moved in
+  let w4 = setRef tc.front.behind behind in
+  done
+
+-- The slots `sigma` says anything of, the first of them first. (Those before
+-- the definition being checked are definitions, of which a match says
+-- nothing.)
+fun foundBy (tc : Checker s) (ctx : Ctx) (sigma : Maybe Env) : [Int] ! { St s | e } =
+  match sigma with
+  | None -> []
+  | Just env ->
+      V.filter
+        (\k -> match Va.envGet env (ctx.lvl - k - 1) with | Just (Value.Rigid x _ sp) -> x != k or not (V.isEmpty sp) | _ -> True)
+        (V.range (if getRef tc.localFrom < ctx.lvl then getRef tc.localFrom else 0) ctx.lvl)
+
+-- --- variables found out later -------------------------------------------------
+
+-- The context as what is looked at next needs it, the patterns of the first
+-- problem or, none being left, the arguments themselves.
+--
+-- It is left until it is needed, which where one value is taken apart level
+-- by level is at the end (`catchUpNamed`): each level finds out what the one
+-- above it is made of.
+fun catchUp (tc : Checker s) (m : Matcher s) (ctx : Ctx) (first : Maybe Problem) : Ctx ! { St s | e } =
+  let (moved, behind) = (getRef tc.front.moved, getRef tc.front.behind) in
+  if moved >= behind then ctx
+  else
+    match first with
+    | None -> caughtUp tc ctx (getRef m.args)
+    | Just (Problem.Problem _ _ pending constraints _ _) ->
+        let hir = hirOf tc in
+        let lookedAt = \pat -> match (hir, peel hir pat) with | HirPatternVar _ -> False | HirPatternWild -> False | HirPatternDot _ -> False | _ -> True in
+        if not (V.isEmpty pending) then ctx
+        else
+          (match V.find (\c -> lookedAt (fst c)) constraints with
+           | None -> ctx
+           -- (what was found last is up to date)
+           | Just (_, Target.Slot k) if k >= behind -> ctx
+           | Just _ ->
+               -- what may be a constructor by now, and wasn't one
+               let waits =
+                 \k ->
+                   match force tc (X.value ctx k) with
+                   | Value.Opaque c _ _ -> not (isCtor tc c)
+                   | Value.Rigid _ _ sp -> not (V.isEmpty sp)
+                   | Value.Lit _ -> False
+                   | Value.LitTy _ -> False
+                   | Value.Type _ -> False
+                   | _ -> True
+               in
+               caughtUp tc ctx (V.filter waits (V.range moved (if behind < ctx.lvl then behind else ctx.lvl))))
+
+-- The context for the right-hand side of `p`, which has won: what each
+-- variable with a name was found to be, up to date.
+fun catchUpNamed (tc : Checker s) (ctx : Ctx) (p : Problem) : Ctx ! { St s | e } =
+  if getRef tc.front.moved >= getRef tc.front.behind then ctx
+  else
+    match p with
+    | Problem.Problem _ _ _ _ bindings dots ->
+        let slot = \t -> match t with | Target.Slot k -> [k] | _ -> [] in
+        let named = V.concatMap (\kv -> match snd kv with | Entry.Local k -> [k] | _ -> []) (Hm.toVec ctx.names) in
+        caughtUp tc ctx (V.concat [named, V.concatMap (\b -> slot (snd b)) bindings, V.concatMap (\d -> slot (snd d)) dots])
+
+-- `ctx` with what is known of the slots `wanted`, and the type of each of
+-- those and of every variable nothing is known of, as it is now.
+--
+-- What a variable was found to be mentions those still unknown then, which
+-- may be newer than it is, and be found out later: `a` is `(b, c)`, by
+-- matching a `Rep a`, and `b` is then `Int`, by matching the `Rep b` inside.
+-- Those mention only what was found later still, so each is put right after
+-- the ones it mentions.
+fun caughtUp (tc : Checker s) (ctx : Ctx) (wanted : [Int]) : Ctx ! { St s | e } =
+  let (moved, behind) = (getRef tc.front.moved, getRef tc.front.behind) in
+  let range = V.range moved (if behind < ctx.lvl then behind else ctx.lvl) in
+  let slots = V.filter (\k -> k >= moved and k < behind and k < ctx.lvl) wanted in
+  let values = newRef (Va.envValues ctx.env) in
+  let done = newRef Hm.empty in
+  let envNow = \() -> V.foldl Va.push (Va.emptyEnv ()) (getRef values) in
+  let w = V.foldl (\acc k -> catchUpSlot tc ctx values done k) () slots in
+  let binders =
+    V.foldl
+      (\bs k ->
+        match V.get ctx.binders k with
+        | Just (Binder.Binder info name ty key grade) ->
+            let shown = quote tc ctx.lvl ty in
+            let found = foundIn ctx shown in
+            if V.isEmpty found then bs
+            else
+              let w2 = V.foldl (\acc j -> catchUpSlot tc ctx values done j) () found in
+              V.set bs k (Binder.Binder info name (eval tc (envNow ()) shown) key grade)
+        | None -> bs)
+      ctx.binders
+      (V.append (V.filter (\k -> X.unknownAt ctx k) range) slots)
+  in
+  { ctx | env = envNow (), binders = binders }
+
+-- What slot `k` is, in `values`, where what it mentions is known now.
+fun catchUpSlot (tc : Checker s) (ctx : Ctx) (values : StRef s [Value]) (done : StRef s (Hm.HashMap Int Bool)) (k : Int) : () ! { St s | e } =
+  if X.unknownAt ctx k or Hm.member k (getRef done) then ()
+  else
+    let w = setRef done (Hm.insert k True (getRef done)) in
+    let shown = quote tc ctx.lvl (V.getOr Value.Error (getRef values) k) in
+    let found = foundIn ctx shown in
+    if V.isEmpty found then ()
+    else
+      let w2 = V.foldl (\acc j -> catchUpSlot tc ctx values done j) () found in
+      setRef values (V.set (getRef values) k (eval tc (V.foldl Va.push (Va.emptyEnv ()) (getRef values)) shown))
+
+-- The variables a term in `ctx` mentions that the types know the value of.
+-- (None that is up to date mentions one: it is what that is instead.)
+fun foundIn (ctx : Ctx) (c : Core) : [Int] =
+  V.foldl (\acc k -> if X.unknownAt ctx k or V.elem k acc then acc else V.pushBack acc k) [] (variables c ctx.lvl)
+
+-- The variables a term in a context of `lvl` of them mentions, by their
+-- levels.
+fun variables (c : Core) (lvl : Int) : [Int] = variablesUnder c lvl 0
+
+fun variablesUnder (c : Core) (lvl : Int) (own : Int) : [Int] =
+  let of = \x -> variablesUnder x lvl own in
+  let under = \x n -> variablesUnder x lvl (own + n) in
+  match c with
+  | Core.Var j _ -> if j >= own then [lvl - (j - own) - 1] else []
+  | Core.Pi _ _ g r dom cod -> V.concat [of g, of r, of dom, under cod 1]
+  | Core.Lam _ b -> under b 1
+  | Core.Let _ e b -> V.append (of e) (under b 1)
+  | Core.App a b -> V.append (of a) (of b)
+  | Core.BoxTy a b -> V.append (of a) (of b)
+  | Core.GradeAdd a b -> V.append (of a) (of b)
+  | Core.GradeMul a b -> V.append (of a) (of b)
+  | Core.GradeRange a b -> V.append (of a) (of b)
+  | Core.Comp a b -> V.append (of a) (of b)
+  | Core.BoxIntro a -> of a
+  | Core.Unbox a -> of a
+  | Core.Code a -> of a
+  | Core.Quote a -> of a
+  | Core.Splice a -> of a
+  | Core.Runtime _ a -> of a
+  | Core.Handle b r ops -> V.concat [of b, of r, V.concatMap (\o -> match o with | OpClause.OpClause _ _ _ body -> of body) ops]
+  | Core.Row ls ts -> V.concatMap of (V.append ls ts)
+  | Core.Case s alts -> V.append (of s) (V.concatMap (\a -> match a with | CaseAlt.CaseAlt _ _ vars body -> under body (V.len vars)) alts)
+  | _ -> []
+
 -- Whether what an alternative is to be, `goal2`, is another type than the
 -- `case` it is of is, `goal`, both in a context of `lvl` variables.
 fun refined (tc : Checker s) (lvl : Int) (goal : Value) (goal2 : Value) : Bool ! { St s | e } =
@@ -867,13 +1020,8 @@ fun refined (tc : Checker s) (lvl : Int) (goal : Value) (goal2 : Value) : Bool !
 -- Whether matching on the variable at `k`, one of `outer`, tells what another
 -- of those is, as a `Rep a` being `RI` says that `a` is `Int`: what an
 -- alternative gives is of the type of the `case` by that, and may be an `a`
--- itself.
-fun tells (tc : Checker s) (outer : Int) (lvl : Int) (k : Int) (sigma : Maybe Env) : Bool ! { St s | e } =
-  match sigma with
-  | None -> False
-  | Just env ->
-      let itself = \j -> match Va.envGet env (lvl - j - 1) with | Just (Value.Rigid x _ sp) -> x == j and V.isEmpty sp | _ -> False in
-      V.any (\j -> j != k and not (itself j)) (V.range 0 outer)
+-- itself. `found` are those it says anything of.
+fun tells (outer : Int) (k : Int) (found : [Int]) : Bool = V.any (\j -> j != k and j < outer) found
 
 -- `cased`, noted to be of type `goal` if its alternatives are of others, or
 -- are by what is known in them alone: `case b of { True => 3; False => "no" }`
@@ -919,8 +1067,9 @@ fun splitData (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]
              | Unified.Refined ctx2 sigma ->
                  let ctx3 = { ctx2 | splits = Hm.insert k (c, V.map (\dl -> match dl with | (l, _, _, _) -> l) delta) ctx2.splits } in
                  let goal2 = refineGoal tc (lvlOf inner) sigma goal in
-                 let other = df or refined tc (lvlOf inner) goal goal2 or tells tc ctx.lvl (lvlOf inner) k sigma in
-                 let (body, u0) = tree tc m ctx3 (resubstProblems tc (lvlOf inner) sigma problems) goal2 in
+                 let found = foundBy tc ctx3 sigma in
+                 let other = df or refined tc (lvlOf inner) goal goal2 or tells ctx.lvl k found in
+                 let (body, u0) = alternative tc m ctx ctx3 sigma found (resubstProblems tc (lvlOf inner) sigma problems) goal2 in
                  let absurd = takeAbsurd m in
                  let u = if failedNow m then U.unknown () else u0 in
                  -- (a field that is a type, an associated type, is read off as
