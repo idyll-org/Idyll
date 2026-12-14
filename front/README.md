@@ -1275,6 +1275,14 @@ with may be a box of that. A call of a recursive definition inside another is
 made a `def` too where what that uses of where it is has a type only a
 descriptor tells (`capturedNeeds`).
 
+What a `case` looks at is asked about where it is lowered, and again for each
+`case` it is in: how what it gives is held, and what it performs (a `let` of
+what performs something is only a variable to the types). So what is found of
+the right-hand side of a `let` is found of each term inside it in the same
+scope, once, and kept with the scope (`facts`, `LEnv.known`). The Rust compiler
+keeps what it finds by the scope and where the term is in memory
+(`typer::Found`).
+
 A type is looked for (`stuckAt`) as it is once what is matched is put for the
 variables it mentions (`matchedIn`). In the alternative where `t` is `TB`, `Of
 (f t)` and `Of (f TB)` are one type, and whatever is kept by a type is kept by

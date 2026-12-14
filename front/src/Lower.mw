@@ -38,7 +38,7 @@ use Strata.Grade as G
 use Strata.Tc (Tc, Meta, CtorInfo, OpInfo, EffectInfo)
 use Idyll.Elab (Checker, solutionOf)
 use Strata.Tc as T
-use Idyll.Typer (TRep, Shown, ShownField, Scope, Walk, Known)
+use Idyll.Typer (TRep, Shown, ShownField, Scope, Walk, Known, Facts)
 use Idyll.Typer as Ty
 use Idyll.Prune as Pr
 use Idyll.Check (Checked)
@@ -152,7 +152,10 @@ record LEnv s = {
   -- with its name
   made : [(Int, String)],
   -- and those that are erased arguments of a function made here
-  erased : [Int]
+  erased : [Int],
+  -- the terms what is found of which, in this scope, is known already
+  -- (`facts`)
+  known : Hm.HashMap Tm Facts
 }
 
 -- What a `def` made of part of another is given of it (`enclosed`): the
@@ -197,7 +200,36 @@ fun effectVarsOf (e : LEnv s) : [(Int, String, String)] = e.effectVars
 
 fun pushSlot (e : LEnv s) (x : Slot) : LEnv s = { e | slots = V.pushBack e.slots x }
 
-fun withScope (e : LEnv s) (c : Scope s) : LEnv s = { e | scope = c }
+fun withScope (e : LEnv s) (c : Scope s) : LEnv s = { e | scope = c, known = Hm.empty }
+
+-- What is found of `c` (`Typer.Facts`), and of each term in it that is in the
+-- scope it is in, added to what is `known`: so that of a `case` in what a
+-- `case` looks at, however deep, each is worked out once.
+fun facts (l : L s) (scope : Scope s) (known : Hm.HashMap Tm Facts) (c : Tm) : (Facts, Hm.HashMap Tm Facts) ! { St s | e } =
+  match Hm.lookup c known with
+  | Just found -> (found, known)
+  | None ->
+      let (found, inside) =
+        match (l.a, c) with
+        | ElaboratedTermLet x rhs body ->
+            let (given, k1) = facts l scope known rhs in
+            (Ty.letFacts l.tc scope x (dataOf l rhs) given (dataOf l body), k1)
+        | ElaboratedTermApp f x ->
+            let (head, k1) = facts l scope known f in
+            -- (the type of what is as it is, a function above all, is asked
+            -- for only if something else does)
+            let inside = match (l.a, x) with | ElaboratedTermLet _ _ _ -> True | ElaboratedTermApp _ _ -> True | ElaboratedTermCase _ _ -> True | _ -> False in
+            let (given, k2) = if inside then facts l scope k1 x else ((None, Ty.rowOf l.tc scope (dataOf l x)), k1) in
+            (Ty.appFacts l.tc scope head (dataOf l x) given, k2)
+        | _ -> (Ty.factsOf l.tc scope (dataOf l c), known)
+      in
+      (found, Hm.insert c found inside)
+
+-- How a term's value is represented, as the typer says it.
+fun typerRep (l : L s) (env : LEnv s) (c : Tm) : TRep ! { St s | e } =
+  match Hm.lookup c env.known with
+  | Just found -> Ty.repFound l.tc env.scope (fst found)
+  | None -> Ty.repOf l.tc env.scope (dataOf l c)
 
 -- The next variable is an erased argument of the constructor called `ctor`.
 fun pushMade (e : LEnv s) (ctor : String) : LEnv s = { e | made = V.pushBack e.made (lenOf e, ctor) }
@@ -220,7 +252,7 @@ fun fieldsAt (env : LEnv s) (lvl : Int) : [(Int, Int, Maybe String, String)] =
 fun lenOf (e : LEnv s) : Int = V.len e.slots
 
 -- An environment of `slots` and nothing more.
-fun envOf (slots : [Slot]) (scope : Scope s) : LEnv s = LEnv { slots, scope, fields = [], effectVars = [], keys = [], made = [], erased = [] }
+fun envOf (slots : [Slot]) (scope : Scope s) : LEnv s = LEnv { slots, scope, fields = [], effectVars = [], keys = [], made = [], erased = [], known = Hm.empty }
 
 -- The levels a term uses: as values, and at all.
 data Uses = Uses [Int] [Int]
@@ -604,7 +636,7 @@ fun knowing (l : L s) (env : LEnv s) (scope : Scope s) : LEnv s ! { St s | e } =
       env.keys
       env.keys
   in
-  { env | scope = scope, keys = keys }
+  { env | scope = scope, keys = keys, known = Hm.empty }
 
 -- The descriptor and representation variables of what a family makes of some
 -- types, `f a`, of a type that computes, `Of b`, or of one a record holds,
@@ -671,7 +703,7 @@ fun firstOpens (l : L s) (env : LEnv s) (rs : [TRep]) : Maybe TRep ! { St s | e 
 -- first.
 fun needs (l : L s) (env : LEnv s) (c : Tm) (isAny : Bool) : Maybe TRep ! { St s | e } =
   let a = l.a in
-  let of = \t -> Ty.repOf l.tc env.scope (dataOf l t) in
+  let of = \t -> typerRep l env t in
   let only = \r -> if opens l env r then Just r else None in
   let byLambda =
     \u ->
@@ -861,10 +893,11 @@ fun onlyInTypes (l : L s) (u : Int) : Maybe (Sym, [Param]) ! { St s | e } =
 
 -- The representation of a term's value, which has to be known: where it is
 -- not, the program is refused.
-fun repOf (l : L s) (env : LEnv s) (c : Tm) : Rep ! { St s | e } = repOfCore l env (dataOf l c)
+fun repOf (l : L s) (env : LEnv s) (c : Tm) : Rep ! { St s | e } = settledRep l env (dataOf l c) (typerRep l env c)
 
-fun repOfCore (l : L s) (env : LEnv s) (c : Core) : Rep ! { St s | e } =
-  let is = Ty.repOf l.tc env.scope c in
+fun repOfCore (l : L s) (env : LEnv s) (c : Core) : Rep ! { St s | e } = settledRep l env c (Ty.repOf l.tc env.scope c)
+
+fun settledRep (l : L s) (env : LEnv s) (c : Core) (is : TRep) : Rep ! { St s | e } =
   match settled l env is with
   | Just r -> r
   | None ->
@@ -1444,7 +1477,7 @@ fun liftedFrom (l : L s) (env : LEnv s) (u : Int) (nm : String) (lvl : Int) (cor
         let scope = Ty.prefixKnowing l.tc env.scope lvl known in
         let (values, all) = match told l scope uses0 lvl with | Uses.Uses vs xs -> (vs, xs) in
         -- where it was defined, with only what it uses of it
-        let at0 = { baseEnv | scope = scope, effectVars = [], keys = [], made = V.filter (\m -> fst m < lvl) env.made, erased = V.filter (\x -> x < lvl) env.erased } in
+        let at0 = { baseEnv | scope = scope, known = Hm.empty, effectVars = [], keys = [], made = V.filter (\m -> fst m < lvl) env.made, erased = V.filter (\x -> x < lvl) env.erased } in
         let (at, binders, repVars, params, captured) =
           V.foldl (\acc lv -> captures l nm u values all acc lv (V.getOr Slot.SErased env.slots lv)) (at0, [], [], [], []) (V.range top lvl)
         in
@@ -1801,11 +1834,13 @@ fun termAs (l : L s) (env : LEnv s) (c : Tm) (k : CutCons) : CutStmt ! { St s | 
        | ElaboratedNoteKind.Has -> term l env inner k)
   | ElaboratedTermLam _ _ -> sCut l (closure l env c) k
   | ElaboratedTermLet x rhs body ->
-      let told = settled l env (Ty.repOf l.tc env.scope (dataOf l rhs)) in
+      let (found, known) = facts l env.scope env.known rhs in
+      let env2 = { env | known = known } in
+      let told = settled l env (Ty.repFound l.tc env.scope (fst found)) in
       let (binder, slot) = holding l x told in
-      let inner = pushSlot (withScope env (Ty.define l.tc (scopeOf env) x (dataOf l rhs))) slot in
+      let inner = pushSlot (withScope env (Ty.defineAs l.tc (scopeOf env) x (dataOf l rhs) found)) slot in
       let rest = term l inner body k in
-      boundTo l env rhs binder (M.isNone told) rest
+      boundTo l env2 rhs binder (M.isNone told) rest
   | ElaboratedTermCase sc alts -> caseOf l env c sc alts k
   | ElaboratedTermBoxIntro e -> atom l env e (\p -> sCut l (pTuple l [p]) k)
   | ElaboratedTermUnbox e -> unbox l env c e k
@@ -1837,7 +1872,7 @@ fun atom (l : L s) (env : LEnv s) (c : Tm) rest : CutStmt ! { St s | e } =
 -- Whether `c`'s value is held as `any`: of a type that computes to one whose
 -- values are pointers or strings, whichever it is. What an alternative gives of
 -- one is known to be either.
-fun isAny (l : L s) (env : LEnv s) (c : Tm) : Bool ! { St s | e } = Ty.repOf l.tc env.scope (dataOf l c) == TRep.Any
+fun isAny (l : L s) (env : LEnv s) (c : Tm) : Bool ! { St s | e } = typerRep l env c == TRep.Any
 
 -- `k`, a continuation given `c`'s value, takes it as `any` if that is how one
 -- of its type is held.
@@ -1936,7 +1971,7 @@ fun termAsAny (l : L s) (env : LEnv s) (c : Tm) (v : String) (rest : CutStmt) : 
 -- known to be here: one at a representation variable, bound again as what that
 -- is where a `case` says so.
 fun knownAs (l : L s) (env : LEnv s) (c : Tm) (held : Rep) (k : CutCons) : CutCons ! { St s | e } =
-  match settled l env (Ty.repOf l.tc env.scope (dataOf l c)) with
+  match settled l env (typerRep l env c) with
   | None -> k
   | Just r ->
       if r == held then k
@@ -2492,7 +2527,7 @@ fun appliedAs (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (walk 
   let by =
     if givesAny l env head args walk == takesAny l k then None
     else
-      let r = Ty.repOf l.tc env.scope (dataOf l c) in
+      let r = typerRep l env c in
       if opens l env r then Just r else None
   in
   match by with
