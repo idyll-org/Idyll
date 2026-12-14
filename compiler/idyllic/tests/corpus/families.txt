@@ -6917,3 +6917,27 @@ out : (() -> Int ! Log) -> Int
 out f = handle f () with
   log s k -> 10 + k ()
 ((f True, f False), (e True True, e True False, e False True, e False False), out (\u -> g Z), out (\u -> g (S Z)), out (\u -> g (S (S Z))))
+%%%
+-- handled-on-the-way
+-- an effect a match says the row has, handled on the way out of the function
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+effect Log where
+  log : Int -> ()
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+after : () -> Int -> Int
+after u x = x
+caught : {e : Effect} -> IsE e -> Int ! e
+caught p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
+  throw s k -> s + 100
+passed : {e : Effect} -> IsE e -> Int ! e
+passed p = handle after (log 1) (case p of { IsE.IE -> throw (4 : Int) }) with
+  log n k -> k ()
+inner : {e : Effect} -> IsE e -> Int ! e
+inner p = handle (handle after (log 2) (case p of { IsE.IE -> throw (5 : Int) }) with { log n k -> k () }) with
+  throw s k -> s * 10
+outside : (() -> Int ! Exn Int) -> Int
+outside f = handle f () with
+  throw n k -> n + 1000
+(outside (\u -> caught IsE.IE), outside (\u -> passed IsE.IE), outside (\u -> inner IsE.IE))

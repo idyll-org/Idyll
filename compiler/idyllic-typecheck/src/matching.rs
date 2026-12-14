@@ -129,9 +129,17 @@ pub(super) const PAST_ALL: Lvl = 1 << 30;
 #[derive(Clone)]
 pub(super) struct Allowed {
     pub row: Rc<Value>,
-    /// Whether all that what is being checked does is to be in it. (What the
-    /// body of a `handle` does is not: some of it is handled.)
-    pub all: bool,
+    /// The effects that the `handle`s between here and where `row` is said
+    /// handle, nearest first. If there are any, not all that what is being
+    /// checked does is to be in `row`: some of it is handled on the way.
+    pub handled: Vec<usize>,
+}
+
+impl Allowed {
+    /// Whether all that what is being checked does is to be in the row.
+    pub fn all(&self) -> bool {
+        self.handled.is_empty()
+    }
 }
 
 /// What to do with the first problem.
@@ -1034,7 +1042,7 @@ impl Checker {
 
     /// `check`, of what has its effects in `row` and in no other.
     pub(super) fn within<T>(&mut self, row: &Rc<Value>, check: impl FnOnce(&mut Self) -> T) -> T {
-        self.allowing(Some(Allowed { row: row.clone(), all: true }), check)
+        self.allowing(Some(Allowed { row: row.clone(), handled: Vec::new() }), check)
     }
 
     pub(super) fn allowing<T>(&mut self, allowed: Option<Allowed>, check: impl FnOnce(&mut Self) -> T) -> T {
@@ -1057,7 +1065,7 @@ impl Checker {
     ) -> (Rc<Core>, Usage) {
         let allowed = self.allowed.clone().map(|a| {
             let parts = self.allowed_inside(ctx.lvl, sigma, &a.row);
-            Allowed { row: self.row(parts.into_iter().map(|(_, inside)| inside)), all: a.all }
+            Allowed { row: self.row(parts.into_iter().map(|(_, inside)| inside)), handled: a.handled }
         });
         let (body, mut usage) = self.allowing(allowed, |c| c.tree(m, ctx, problems, goal));
         self.effects_outside(m.node, outer, ctx, sigma, &mut usage);
@@ -1107,7 +1115,7 @@ impl Checker {
         let lost = self.row(lost.into_iter());
         let past = l.max(PAST_ALL);
         let effects = self.quote(past, lost);
-        let row = allowed.filter(|a| a.all).map(|a| {
+        let row = allowed.filter(|a| a.all()).map(|a| {
             let inside = self.allowed_inside(l, sigma, &a.row);
             self.row(inside.into_iter().map(|(_, inside)| inside))
         });
@@ -1141,11 +1149,14 @@ impl Checker {
                 let row = self.row_parts(row);
                 row.labels.iter().chain(&row.tails).any(|(k, _)| *k == key)
             };
-            if let Some((e, _)) = parts.iter().find(|(_, inside)| is_in(inside)) {
+            // (not one a `handle` on the way handles: that is where it goes,
+            // as itself, whatever the row is said to be here)
+            let handled = matches!(self.effect_head(v), Some((false, u)) if a.handled.contains(&u));
+            if let Some((e, _)) = parts.iter().find(|(_, inside)| is_in(inside)).filter(|_| !handled) {
                 return Some(e.clone());
             }
             // the one of its head there, as `effects_fit` has it
-            if let (true, false, Some(head)) = (a.all, tail, self.effect_head(v)) {
+            if let (true, false, Some(head)) = (a.all(), tail, self.effect_head(v)) {
                 let mut same = Vec::new();
                 for (e, inside) in &parts {
                     let alike = self.row_parts(inside).labels.into_iter().filter(|(_, w)| self.effect_head(w) == Some(head));

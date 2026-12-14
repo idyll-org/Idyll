@@ -837,6 +837,22 @@ fn an_effect_is_what_a_match_says_it_is() {
     );
 }
 
+/// What a `handle` in the function handles is not the row's, though a match
+/// says the row has it: a `throw` goes to the nearest handler of `Exn`, and
+/// that handler is given an `Int`. (It had been taken for the row, `e`, so that
+/// the handler was checked at a type nothing said, here a `String`.)
+#[test]
+fn an_effect_a_handle_on_the_way_handles_is_not_the_rows() {
+    let is = format!("{EXN}effect Log where\n  log : Int -> ()\n\ndata IsE : Effect -> Type 1 where\n  IE : IsE (Exn Int)\n\nafter : () -> Int -> Int\nafter u x = x\n\n");
+    let at = |clause: &str| format!("{is}f : {{e : Effect}} -> IsE e -> Int ! e\nf p = handle (case p of {{ IsE.IE -> throw (3 : Int) }}) with\n  throw s k -> {clause}\n\n");
+    rejects(&at("stringByteLength s"), &["type mismatch: expected String, but this has type Int"]);
+    assert_eq!(value(&format!("{}handle f IsE.IE with {{ throw n k -> n }}", at("100"))), "100 : Int");
+    assert_eq!(value(&format!("{}handle f IsE.IE with {{ throw n k -> n }}", at("s + 1"))), "4 : Int");
+    // one that handles another effect leaves it the row's
+    let passed = "g : {e : Effect} -> IsE e -> Int ! e\ng p = handle after (log 1) (case p of { IsE.IE -> throw (4 : Int) }) with\n  log n k -> k ()\n\n";
+    assert_eq!(value(&format!("{is}{passed}handle g IsE.IE with {{ throw n k -> n + 1000 }}")), "1004 : Int");
+}
+
 /// So is what an alternative does that isn't known yet, as what resuming does
 /// is not in a handler's clause: that is what it was before the match.
 #[test]
