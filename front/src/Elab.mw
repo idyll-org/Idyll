@@ -169,9 +169,9 @@ fun spineOfCore (c : Core) (args : [Core]) : (Core, [Core]) =
 @pub(pkg) def deep : Int = 1073741824
 
 -- `act`, checking what has its effects in `row` and in no other.
-@pub(pkg) fun inRow (tc : Checker s) (row : Value) act = allowing tc (Just (row, True)) act
+@pub(pkg) fun inRow (tc : Checker s) (row : Value) act = allowing tc (Just (row, [])) act
 
-@pub(pkg) fun allowing (tc : Checker s) (allowed : Maybe (Value, Bool)) act =
+@pub(pkg) fun allowing (tc : Checker s) (allowed : Maybe (Value, [Int])) act =
   let before = getRef tc.front.allowed in
   let w = setRef tc.front.allowed allowed in
   let done = act () in
@@ -2146,8 +2146,10 @@ fun leaveGroups (usage : Usage) (pending : [Pending]) : Usage =
   -- (`declareRecursive`)
   nextUnique : StRef s Int,
   -- the row that what is being checked has its effects in, if that is said,
-  -- and whether all it does is to be in it (`Matching.alternative`)
-  allowed : StRef s (Maybe (Value, Bool)),
+  -- and the effects that the `handle`s between here and where it is said
+  -- handle: if there are any, not all it does is to be in it
+  -- (`Matching.alternative`)
+  allowed : StRef s (Maybe (Value, [Int])),
   -- the slots matching has found what they are, around here, and the first of
   -- them; and the slots that may be behind, those before this one: what one
   -- is, or its type, may mention a variable found out since

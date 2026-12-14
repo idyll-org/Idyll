@@ -273,7 +273,12 @@ impl Checker {
         }
 
         // what is handled: the effect, at the arguments the body has it at
-        let some = self.allowed.clone().map(|a| super::matching::Allowed { all: false, ..a });
+        // (and what the body does of it is not the row's, wherever a match says
+        // the row has it)
+        let some = self.allowed.clone().map(|mut a| {
+            a.handled.insert(0, effect);
+            a
+        });
         let (body_c, body_ty, mut body_usage) = self.allowing(some, |c| c.infer(ctx, body));
         let (body_c, body_ty) = self.insert(ctx, body.id, body_c, body_ty, &mut body_usage);
         let row = self.row(body_usage.take_effects().into_iter());

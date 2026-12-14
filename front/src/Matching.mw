@@ -869,14 +869,14 @@ fun alternative (tc : Checker s) (m : Matcher s) (outer : Ctx) (ctx : Ctx) (sigm
   let w = setRef tc.front.moved (if first < moved then first else moved) in
   let w2 = setRef tc.front.behind (if moved < first and first > behind and first < ctx.lvl then first else behind) in
   let parts = match allowed with | Just (r, _) -> allowedInside tc ctx.lvl sigma found r | None -> [] in
-  let inside = M.map (\a -> match a with | (_, all) -> (row tc (V.map snd parts), all)) allowed in
+  let inside = M.map (\a -> match a with | (_, handled) -> (row tc (V.map snd parts), handled)) allowed in
   let solved = getRef tc.front.solved in
   let w3 = setRef tc.front.solved (V.append solved found) in
   let (body, usage) = allowing tc inside (\() -> tree tc m ctx problems goal) in
   let w4 = setRef tc.front.solved solved in
   let w5 = setRef tc.front.moved moved in
   let w6 = setRef tc.front.behind behind in
-  (body, effectsOutside tc outer ctx sigma parts (match allowed with | Just (_, all) -> all | None -> False) usage)
+  (body, effectsOutside tc outer ctx sigma parts (match allowed with | Just (_, handled) -> Just handled | None -> None) usage)
 
 -- The slots `sigma` says anything of, the first of them first. (Those before
 -- the definition being checked are definitions, of which a match says
@@ -905,15 +905,18 @@ fun allowedInside (tc : Checker s) (l : Int) (sigma : Maybe Env) (found : [Int])
 -- Leaving an alternative, checked in `ctx`, for the context it is in, `outer`:
 -- the effects it had, said without what is known in it alone.
 -- `parts` are the effects of the row the function has its effects in, each with
--- what it is in the alternative (`allowedInside`), and `all` whether all that
--- is done here is to be in that.
+-- what it is in the alternative (`allowedInside`), and `handled` the effects
+-- the `handle`s between here and there handle: if there are none, all that is
+-- done here is to be in that row.
 --
 -- One that is, there, an effect `E` of the row the function has its effects
 -- in, is `E`; and any other is what it is with the variables for what they are
 -- there (`saidOutside`). So nothing is taken for an effect that it is not. It
 -- may not mention what is bound in the alternative then. (It would mean another
 -- variable outside, one bound later in the same place.)
-fun effectsOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (parts : [(Value, Value)]) (all : Bool) (usage : Usage) : Usage ! { St s | e } =
+fun effectsOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (parts : [(Value, Value)]) (handled : Maybe [Int]) (usage : Usage) : Usage ! { St s | e } =
+  let all = match handled with | Just hs -> V.isEmpty hs | None -> False in
+  let hs = M.unwrapOr [] handled in
   if U.isUnknown usage or V.isEmpty (U.effectsOf usage) then usage
   else
     let told = if V.isEmpty parts then [] else V.filter (\p -> match p with | (e, inside) -> not (sameCore (quote tc deep e) (quote tc deep inside))) parts in
@@ -924,7 +927,7 @@ fun effectsOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env
             (\acc tv ->
               match (acc, tv) with
               | ((out, lost), (tail, v)) ->
-                  (match effectOutside tc outer ctx sigma parts told all v tail with
+                  (match effectOutside tc outer ctx sigma parts told all hs v tail with
                    | Just e -> (V.pushBack out e, lost)
                    | None -> (out, V.pushBack lost v)))
             ([], [])
@@ -948,14 +951,17 @@ fun effectsOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env
 -- What `v`, an effect of an alternative, is outside it, or a row variable if
 -- `tail`; nothing if nothing says. `told` are those of `parts` that the
 -- alternative says something of.
-fun effectOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (parts : [(Value, Value)]) (told : [(Value, Value)]) (all : Bool) (v : Value) (tail : Bool) : Maybe Value ! { St s | e } =
+fun effectOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (parts : [(Value, Value)]) (told : [(Value, Value)]) (all : Bool) (handled : [Int]) (v : Value) (tail : Bool) : Maybe Value ! { St s | e } =
   let here = quote tc deep v in
   let same = \w -> sameCore (quote tc deep w) here in
   let inRowOf = \w -> match rowParts tc w with | Row.Row ls ts -> V.any (\kv -> same (snd kv)) (V.append ls ts) in
   if V.isEmpty told then leftOpen tc outer ctx sigma v here tail
   else if V.any (\p -> same (fst p)) parts then Just v
   else
-    match V.find (\p -> inRowOf (snd p)) told with
+    -- (not one a `handle` on the way handles: that is where it goes, as
+    -- itself, whatever the row is said to be here)
+    let byHandled = match effectHead tc v with | Just (False, u) -> V.elem u handled | _ -> False in
+    match (if byHandled then None else V.find (\p -> inRowOf (snd p)) told) with
     | Just (e, _) -> Just e
     | None ->
         -- the one of its head there, as `effectsFit` has it
