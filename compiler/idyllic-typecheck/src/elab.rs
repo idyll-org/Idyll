@@ -652,7 +652,7 @@ impl Checker {
         let Some(effects) = self.effects_of(usage) else { return true };
         // (they may be told by what is bound inside the type: `(n : Nat) ->
         // Eq (f n) n`, with nothing known of `f`)
-        let effects = self.quote(ctx.lvl.max(1 << 30), effects);
+        let effects = self.quote(ctx.lvl.max(super::matching::PAST_ALL), effects);
         self.error(node, TypeErrorKind::ImpureType(effects));
         false
     }
@@ -666,7 +666,10 @@ impl Checker {
             return;
         }
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
-        let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
+        // (they may be told by what is bound further in, where that was found
+        // to be wrong: see `pure`)
+        let l = ctx.lvl.max(super::matching::PAST_ALL);
+        let (effects, allowed) = (self.quote(l, effects), self.quote(l, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
     }
 
@@ -1331,7 +1334,7 @@ impl Checker {
                 let (ty, rest) = (self.quote(ctx.lvl, dom.clone()), self.quote(ctx2.lvl, applied.clone()));
                 self.generalised.insert(key, generalised_note(name, &ty, sig, &rest, bound - 1));
                 let (cod_v, allowed) = self.split_comp(applied);
-                let (body, mut usage) = self.check_against_sig(&ctx2, rhs, sig, cod_v, bound - 1);
+                let (body, mut usage) = self.within(&allowed, |c| c.check_against_sig(&ctx2, rhs, sig, cod_v, bound - 1));
                 self.close_effects(&ctx2, rhs.id, &mut usage, allowed);
                 self.leave_key(&ctx2, rhs.id, (Some(key), name), grade.clone(), &mut usage, false);
                 return (self.lam(ctx, name.clone(), grade, dom, body), usage);
@@ -1348,7 +1351,7 @@ impl Checker {
                 // an auto binder is what a search inside may find
                 let ctx2 = if *sig_icit == Icit::Auto { ctx2.auto_bound() } else { ctx2 };
                 let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
-                let (body, mut usage) = self.check_against_sig(&ctx2, rhs, sig_cod, cod_v, 0);
+                let (body, mut usage) = self.within(&allowed, |c| c.check_against_sig(&ctx2, rhs, sig_cod, cod_v, 0));
                 self.close_effects(&ctx2, rhs.id, &mut usage, allowed);
                 self.leave_binder(&ctx2, rhs.id, x, grade.clone(), &mut usage, false);
                 return (self.lam(ctx, name.clone(), grade, dom, body), usage);
@@ -1433,8 +1436,8 @@ impl Checker {
                         let (sig_c, _) = self.check_type(ctx, sig);
                         self.infer_spine = 0;
                         let Signature { value: vsig, bound, .. } = self.generalise(ctx, sig, sig_c, before);
-                        let (rhs, usage) = self.check_against_sig(ctx, &b.rhs, sig, vsig.clone(), bound);
                         let allowed = self.eval(&ctx.env, &allowed);
+                        let (rhs, usage) = self.within(&allowed, |c| c.check_against_sig(ctx, &b.rhs, sig, vsig.clone(), bound));
                         if let Some(effects) = self.effects_of(&usage) {
                             if !self.effects_allowed(ctx.lvl, &effects, &allowed) {
                                 let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed.clone()));
@@ -2029,7 +2032,7 @@ impl Checker {
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&grade);
                 // the body goes on with the definition's parameters
                 self.infer_spine = spine.saturating_sub(1);
-                let (body_c, body_ty, mut usage) = self.infer(&ctx2, body);
+                let (body_c, body_ty, mut usage) = self.allowing(None, |c| c.infer(&ctx2, body));
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 let body_ty = self.comp(body_ty, effects);
@@ -2293,7 +2296,7 @@ impl Checker {
                 // an auto binder is what a search inside may find
                 let ctx2 = if *icit == Icit::Auto { ctx2.auto_bound() } else { ctx2 };
                 let (cod_v, allowed) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
-                let (body_c, mut usage) = self.check(&ctx2, t, cod_v);
+                let (body_c, mut usage) = self.within(&allowed, |c| c.check(&ctx2, t, cod_v));
                 self.close_effects(&ctx2, nid, &mut usage, allowed);
                 (self.lam(ctx, name.clone(), grade, dom, body_c), usage)
             }
@@ -2338,7 +2341,7 @@ impl Checker {
                 let name = x.text.clone();
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
-                let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
+                let (body_c, mut usage) = self.within(&effects, |c| c.check(&ctx2, body, cod_v));
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);

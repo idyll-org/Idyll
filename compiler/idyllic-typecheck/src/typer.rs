@@ -503,6 +503,37 @@ impl Typer {
         }
     }
 
+    /// `row`, of what an alternative does (in `inner`), as it is outside it,
+    /// in `s`: an effect at what is known only in the alternative, `Exn (List
+    /// b)` with the `b` of what was matched, is that effect at something.
+    fn row_outside(&self, s: &Scope, inner: &Scope, row: Row) -> Row {
+        if s.ctx.lvl == inner.ctx.lvl {
+            return row;
+        }
+        let nothing = || Rc::new(Value::Error);
+        let mut out = Row::default();
+        for (_, v) in row.labels {
+            let v = match &*self.chk.force(v.clone()) {
+                Value::Opaque(u, name, sp) if !sp.is_empty() => {
+                    let args = sp.iter().map(|e| match e {
+                        Elim::App(a) => Elim::App(self.outside(s, inner, a.clone()).unwrap_or_else(nothing)),
+                        e => e.clone(),
+                    });
+                    Rc::new(Value::Opaque(*u, name.clone(), args.collect()))
+                }
+                _ => v,
+            };
+            out.insert(self.chk.effect_key(&v), v, false);
+        }
+        for (k, v) in row.tails {
+            match self.outside(s, inner, v) {
+                Some(v) => out.insert(k, v, true),
+                None => out.insert("!".into(), nothing(), false),
+            }
+        }
+        out
+    }
+
     /// The type of a scrutinee, as what is matched on says: which data it is,
     /// and at what (an `Env ts`, where `ts` is known to be `t :: us`).
     fn data_in(&self, s: &Scope, ty: Rc<Value>) -> Rc<Value> {
@@ -2161,7 +2192,8 @@ impl Typer {
                 union(&mut row, self.effects(s, scrutinee, resumptions)?);
                 for alt in alts.iter() {
                     let inner = self.inside(s, scrutinee, alt);
-                    union(&mut row, self.effects(&inner, &alt.body, resumptions)?);
+                    let done = self.effects(&inner, &alt.body, resumptions)?;
+                    union(&mut row, self.row_outside(s, &inner, done));
                 }
             }
             Core::Handle(body, ret, clauses) => {

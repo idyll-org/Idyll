@@ -273,7 +273,8 @@ impl Checker {
         }
 
         // what is handled: the effect, at the arguments the body has it at
-        let (body_c, body_ty, mut body_usage) = self.infer(ctx, body);
+        let some = self.allowed.clone().map(|a| super::matching::Allowed { all: false, ..a });
+        let (body_c, body_ty, mut body_usage) = self.allowing(some, |c| c.infer(ctx, body));
         let (body_c, body_ty) = self.insert(ctx, body.id, body_c, body_ty, &mut body_usage);
         let row = self.row(body_usage.take_effects().into_iter());
         let parts = self.row_parts(&row);
@@ -293,6 +294,8 @@ impl Checker {
                     .collect(),
                 _ => unreachable!("matched above"),
             },
+            // (it may: what was wrong with its effects has been reported)
+            [] if self.row_has_error(&row) => info.kinds.iter().map(|_| Rc::new(Value::Error)).collect(),
             // the body does not have the effect: the handler does nothing,
             // but is still checked, at arguments nothing determines yet
             [] => (0..info.kinds.len())
@@ -452,7 +455,8 @@ impl Checker {
         // itself, `\st -> let u = putStr s in k () st`, has made resuming
         // that function's effects; claiming more than it does is sound)
         if !self.unify(ctx.lvl, resumed.clone(), total.clone()) && !self.effects_fit(ctx.lvl, total.clone(), resumed) {
-            let row = self.quote(ctx.lvl, total.clone());
+            // (it may be told by what a clause binds)
+            let row = self.quote(ctx.lvl.max(super::matching::PAST_ALL), total.clone());
             self.error(nid, TypeErrorKind::ResumedEffects { effect: info.name.clone(), row });
         }
         let usage = body_usage + ret_usage + ops_usage + Usage::effect(total);

@@ -45,20 +45,20 @@ use Idyll.Literals as L
 use Idyll.Num as N
 use Strata.Core as C
 use Idyll.Same (sameCore)
-use Strata.Value (Value, Elim, Env, Closure, Poly)
+use Strata.Value (Value, Elim, Env, Closure, Poly, Row)
 use Strata.Value as Va
 use Strata.Grade (Grade)
 use Strata.Grade as G
-use Strata.Tc (Tc, Meta, CtorInfo)
+use Strata.Tc (Tc, Meta, MetaInfo, Origin, CtorInfo)
 use Idyll.Elab (Checker)
 use Strata.Tc as T
-use Strata.Eval (force, apply, eval, quote, toPoly, splitComp, renormalise)
-use Strata.Unify (unify)
+use Strata.Eval (force, apply, eval, quote, toPoly, splitComp, renormalise, row, rowParts)
+use Strata.Unify (unify, shownRow)
 use Strata.Usage (Usage)
 use Strata.Usage as U
 use Strata.Ctx (Ctx, Info, Entry, Binder)
 use Strata.Ctx as X
-use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, closeFound, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn)
+use Idyll.Elab (check, infer, insert, freshMeta, closeEffects, closeFound, leaveKey, leaveBinder, lam, gradeFits, fitsOrWaits, joinUsage, defaultGrade, keyOf, effectsOf, hirOf, isLinear, inferredGrade, settleGrade, errorIn, inRow, allowing, closeMeta, deep)
 use Strata.Hir (Ident)
 use Strata.Hir as H
 use Idyll.Rename
@@ -414,7 +414,7 @@ fun intro (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
           problems
       in
       let (codV, effects) = splitComp tc (apply tc cod (Va.vvar lvl hint)) in
-      let (body, usage0) = tree tc m ctx2 problems2 codV in
+      let (body, usage0) = inRow tc effects (\() -> tree tc m ctx2 problems2 codV) in
       -- after an error, what was used is anyone's guess
       let usage = if failedNow m then U.unknown () else usage0 in
       -- what the equations do is what calling the function does
@@ -859,18 +859,24 @@ fun split (tc : Checker s) (m : Matcher s) (ctx : Ctx) (problems : [Problem]) (g
            nothing ()
        | _ -> notData tc m ctx problems (X.typeAt ctx k))
 
--- An alternative, in `ctx`, which knows `sigma` of the context it is in, which
--- says what the slots at `found` are: with what `refine` in `matching.rs` keeps
--- of which of them may be behind.
+-- An alternative, in `ctx`, which knows `sigma` of the context it is in,
+-- `outer`, which says what the slots at `found` are: what it does is said as it
+-- is there. (`alternative`; and what `refine` there keeps of which slots may be
+-- behind.)
 fun alternative (tc : Checker s) (m : Matcher s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (found : [Int]) (problems : [Problem]) (goal : Value) : (Core, Usage) ! { St s | e } =
-  let (moved, behind) = (getRef tc.front.moved, getRef tc.front.behind) in
+  let (moved, behind, allowed) = (getRef tc.front.moved, getRef tc.front.behind, getRef tc.front.allowed) in
   let first = M.unwrapOr ctx.lvl (V.head found) in
   let w = setRef tc.front.moved (if first < moved then first else moved) in
   let w2 = setRef tc.front.behind (if moved < first and first > behind and first < ctx.lvl then first else behind) in
-  let done = tree tc m ctx problems goal in
-  let w3 = setRef tc.front.moved moved in
-  let w4 = setRef tc.front.behind behind in
-  done
+  let parts = match allowed with | Just (r, _) -> allowedInside tc ctx.lvl sigma found r | None -> [] in
+  let inside = M.map (\a -> match a with | (_, all) -> (row tc (V.map snd parts), all)) allowed in
+  let solved = getRef tc.front.solved in
+  let w3 = setRef tc.front.solved (V.append solved found) in
+  let (body, usage) = allowing tc inside (\() -> tree tc m ctx problems goal) in
+  let w4 = setRef tc.front.solved solved in
+  let w5 = setRef tc.front.moved moved in
+  let w6 = setRef tc.front.behind behind in
+  (body, effectsOutside tc outer ctx sigma parts (match allowed with | Just (_, all) -> all | None -> False) usage)
 
 -- The slots `sigma` says anything of, the first of them first. (Those before
 -- the definition being checked are definitions, of which a match says
@@ -882,6 +888,194 @@ fun foundBy (tc : Checker s) (ctx : Ctx) (sigma : Maybe Env) : [Int] ! { St s | 
       V.filter
         (\k -> match Va.envGet env (ctx.lvl - k - 1) with | Just (Value.Rigid x _ sp) -> x != k or not (V.isEmpty sp) | _ -> True)
         (V.range (if getRef tc.localFrom < ctx.lvl then getRef tc.localFrom else 0) ctx.lvl)
+
+-- Each effect and row variable of `r`, and what it is where `sigma` is known,
+-- which says what the variables at `found` are: itself, if it mentions none.
+-- (A variable still to be found is left as it is, as a goal is.)
+fun allowedInside (tc : Checker s) (l : Int) (sigma : Maybe Env) (found : [Int]) (r : Value) : [(Value, Value)] ! { St s | e } =
+  match rowParts tc r with
+  | Row.Row labels tails ->
+      V.map
+        (\kv ->
+          let v = snd kv in
+          let is = quote tc l v in
+          if V.any (\k -> V.elem k found) (variables is l) then (v, refineGoal tc l sigma v) else (v, v))
+        (V.append labels tails)
+
+-- Leaving an alternative, checked in `ctx`, for the context it is in, `outer`:
+-- the effects it had, said without what is known in it alone.
+-- `parts` are the effects of the row the function has its effects in, each with
+-- what it is in the alternative (`allowedInside`), and `all` whether all that
+-- is done here is to be in that.
+--
+-- One that is, there, an effect `E` of the row the function has its effects
+-- in, is `E`; and any other is what it is with the variables for what they are
+-- there (`saidOutside`). So nothing is taken for an effect that it is not. It
+-- may not mention what is bound in the alternative then. (It would mean another
+-- variable outside, one bound later in the same place.)
+fun effectsOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (parts : [(Value, Value)]) (all : Bool) (usage : Usage) : Usage ! { St s | e } =
+  if U.isUnknown usage or V.isEmpty (U.effectsOf usage) then usage
+  else
+    let told = if V.isEmpty parts then [] else V.filter (\p -> match p with | (e, inside) -> not (sameCore (quote tc deep e) (quote tc deep inside))) parts in
+    match rowParts tc (row tc (U.effectsOf usage)) with
+    | Row.Row labels tails ->
+        let (outside, lost) =
+          V.foldl
+            (\acc tv ->
+              match (acc, tv) with
+              | ((out, lost), (tail, v)) ->
+                  (match effectOutside tc outer ctx sigma parts told all v tail with
+                   | Just e -> (V.pushBack out e, lost)
+                   | None -> (out, V.pushBack lost v)))
+            ([], [])
+            (V.append (V.map (\kv -> (False, snd kv)) labels) (V.map (\kv -> (True, snd kv)) tails))
+        in
+        let rest = V.foldl (\u e -> U.add u (U.performs e)) (U.withoutEffects usage) outside in
+        if V.isEmpty lost then rest
+        else
+          -- the function's own row says what it may be instead, if it has
+          -- the effect at something else
+          let heads = V.map (effectHead tc) lost in
+          let effects = quote tc deep (row tc lost) in
+          let inside = if all then row tc (V.map snd parts) else Va.emptyRow () in
+          let alike = match rowParts tc inside with | Row.Row ls _ -> V.any (\kv -> V.elem (effectHead tc (snd kv)) heads) ls in
+          let w =
+            if alike then T.errorOf tc "EffectNotAllowed" [effects, quote tc deep (shownRow tc inside)] []
+            else T.errorOf tc "EffectsOfMatched" [effects] []
+          in
+          U.add rest (U.performs Value.Error)
+
+-- What `v`, an effect of an alternative, is outside it, or a row variable if
+-- `tail`; nothing if nothing says. `told` are those of `parts` that the
+-- alternative says something of.
+fun effectOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (parts : [(Value, Value)]) (told : [(Value, Value)]) (all : Bool) (v : Value) (tail : Bool) : Maybe Value ! { St s | e } =
+  let here = quote tc deep v in
+  let same = \w -> sameCore (quote tc deep w) here in
+  let inRowOf = \w -> match rowParts tc w with | Row.Row ls ts -> V.any (\kv -> same (snd kv)) (V.append ls ts) in
+  if V.isEmpty told then leftOpen tc outer ctx sigma v here tail
+  else if V.any (\p -> same (fst p)) parts then Just v
+  else
+    match V.find (\p -> inRowOf (snd p)) told with
+    | Just (e, _) -> Just e
+    | None ->
+        -- the one of its head there, as `effectsFit` has it
+        let head = if all and not tail then effectHead tc v else None in
+        let alike =
+          if M.isNone head then []
+          else V.concatMap (\p -> match rowParts tc (snd p) with | Row.Row ls _ -> V.map (\kv -> (fst p, snd kv)) (V.filter (\kv -> effectHead tc (snd kv) == head) ls)) parts
+        in
+        let paired =
+          if V.len alike != 1 then None
+          else
+            match V.getOr (Value.Error, Value.Error) alike 0 with
+            | (e, w) -> if not (sameCore (quote tc deep e) (quote tc deep w)) and unify tc ctx.lvl v w then Just e else None
+        in
+        (match paired with
+         | Just e -> Just e
+         | None -> leftOpen tc outer ctx sigma v here tail)
+
+-- The same, of one the function's row says nothing of, `v`, read back as
+-- `here`: what it is with the variables for what they are there; or, a row
+-- nothing more is said of, none, as it is at the end.
+fun leftOpen (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env) (v : Value) (here : Core) (tail : Bool) : Maybe Value ! { St s | e } =
+  let open = match force tc v with | Value.Flex m sp if tail -> Just (m, sp) | _ -> None in
+  let told = match open with | Just (_, sp) -> not (V.all (\e -> M.isSome (variableOf tc outer.lvl e)) sp) | None -> not (mentionsOnly outer.lvl here) in
+  let said = if told then saidOutside tc outer ctx sigma v else v in
+  if leaves tc outer.lvl said then Just said
+  else
+    M.map
+      (\mn ->
+        let w = closeMeta tc (fst mn) (V.len (snd mn)) in
+        Va.emptyRow ())
+      open
+
+-- `v`, of an alternative checked in `ctx`, with each variable of `outer` that
+-- `sigma` says is something put where that is: `Exn (List b)` is `Exn a` where
+-- `a` is `List b`.
+--
+-- A row still to be found is told by the variables it was made under, in their
+-- order, as each is known to be by then: `?e (S m)` is `?e n` where `n` is `S
+-- m`.
+fun saidOutside (tc : Checker s) (outer0 : Ctx) (ctx : Ctx) (sigma : Maybe Env) (v : Value) : Value ! { St s | e } =
+  let values = match sigma with | Just env -> Va.envValues env | None -> [] in
+  let solved =
+    V.concatMap
+      (\k -> match V.get values k with | None -> [] | Just (Value.Rigid x n sp) -> if x == k and V.isEmpty sp then [] else [(k, Value.Rigid x n sp)] | Just is -> [(k, is)])
+      (V.range 0 outer0.lvl)
+  in
+  match force tc v with
+  | Value.Flex m sp ->
+      -- each variable it may have been made under, as it is known to be
+      -- outside and in the alternative
+      let found = getRef tc.front.solved in
+      let outer = if getRef tc.front.moved < getRef tc.front.behind then caughtUp tc outer0 found else outer0 in
+      let under =
+        V.concatMap
+          (\k -> if X.unknownAt outer k or V.elem k found then (let is = X.value outer k in [(k, is, quote tc deep (resubst tc ctx.lvl sigma is))]) else [])
+          (V.range 0 outer.lvl)
+      in
+      let args =
+        V.foldl
+          (\acc e ->
+            match (acc, e) with
+            | ((next, done), Elim.App a) ->
+                (match variableOf tc outer.lvl e with
+                 | Just k -> (k + 1, V.pushBack done e)
+                 | None ->
+                     let here = quote tc deep a in
+                     (match V.find (\u -> match u with | (k, _, inside) -> k >= next and sameCore inside here) under with
+                      | Just (k, is, _) -> (k + 1, V.pushBack done (Elim.App is))
+                      | None -> (next, V.pushBack done (Elim.App (putBack tc ctx solved a)))))
+            | ((next, done), _) -> (next, V.pushBack done e))
+          (0, [])
+          sp
+      in
+      Value.Flex m (snd args)
+  | _ -> putBack tc ctx solved v
+
+-- The one of the first `outer` variables that something is applied to.
+fun variableOf (tc : Checker s) (outer : Int) (e : Elim) : Maybe Int ! { St s | e } =
+  match e with
+  | Elim.App a -> (match force tc a with | Value.Rigid k _ [] -> if k < outer then Just k else None | _ -> None)
+  | _ -> None
+
+-- `a` with each variable of `solved` where what it is found to be is.
+fun putBack (tc : Checker s) (ctx : Ctx) (solved : [(Int, Value)]) (a : Value) : Value ! { St s | e } =
+  let l = V.foldl (\acc k -> if k >= acc then k + 1 else acc) ctx.lvl (variables (quote tc deep a) deep) in
+  let is = V.map (\kv -> (fst kv, quote tc l (snd kv))) solved in
+  let put =
+    C.transform
+      (quote tc l a)
+      0
+      (\c d ->
+        let under = \x -> if d == 0 then x else C.transform x 0 (\y n -> match y with | Core.Var i nm -> if i >= n then Just (Core.Var (i + d) nm) else None | _ -> None) in
+        M.map (\kv -> Core.Var (l + d - fst kv - 1) (X.nameAt ctx (fst kv))) (V.find (\kv -> sameCore (under (snd kv)) c) is))
+  in
+  eval tc (V.foldl (\env k -> Va.push env (Va.vvar k (X.nameAt ctx k))) (Va.emptyEnv ()) (V.range 0 l)) put
+
+-- The head of an effect with parameters, `State` of `State s`.
+fun effectHead (tc : Checker s) (v : Value) : Maybe (Bool, Int) ! { St s | e } =
+  match force tc v with
+  | Value.Opaque u _ sp if not (V.isEmpty sp) -> Just (False, u)
+  | Value.Rigid l _ sp if not (V.isEmpty sp) -> Just (True, l)
+  | _ -> None
+
+-- Whether `v` is a value of the context of the first `outer` variables of
+-- those it may mention: it mentions none of the others. A metavariable in it
+-- that is applied to one may no longer depend on that: it is solved without,
+-- by one made outside, which is what `v` then is.
+fun leaves (tc : Checker s) (outer : Int) (v : Value) : Bool ! { St s | e } =
+  if mentionsOnly outer (quote tc deep v) then True
+  else
+    let m = T.newMeta tc (MetaInfo.MetaInfo (getRef tc.at) (Origin.Inferred "the effects of this alternative") None) in
+    let spine = V.map (\k -> Elim.App (Va.vvar k "x")) (V.range 0 outer) in
+    let w = setRef tc.front.spines (Hm.insert m (V.range 0 outer) (getRef tc.front.spines)) in
+    if unify tc deep (Value.Flex m spine) v then True
+    else
+      let w2 = T.solve tc m Value.Error in
+      False
+
+fun mentionsOnly (outer : Int) (here : Core) : Bool = V.all (\k -> k < outer) (variables here deep)
 
 -- --- variables found out later -------------------------------------------------
 

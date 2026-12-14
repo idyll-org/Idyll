@@ -24,7 +24,7 @@ use Strata.Grade as G
 use Strata.Tc (Tc, Meta, MetaInfo, MetaTy, CtorInfo, OpInfo, EffectInfo)
 use Idyll.Elab (Checker)
 use Strata.Tc as T
-use Strata.Eval (force, apply, applySpine, eval, quote, toPoly, splitComp, unfoldStuck, rowParts, comp, vapp)
+use Strata.Eval (force, apply, applySpine, eval, quote, toPoly, splitComp, unfoldStuck, rowParts, effectKey, comp, vapp)
 use Strata.Unify (unify, rowKind)
 use Strata.Ctx (Ctx, Info, Entry)
 use Strata.Ctx as X
@@ -313,6 +313,35 @@ fun outsideAlt (tc : Checker s) (s : Scope s) (inner : Scope s) (ty0 : Value) : 
               match x with
               | Core.Var i nm -> if i >= d and lvl + d - i - 1 >= out then Just (Core.Var (lvl + d - placeOf (lvl + d - i - 1) - 1) nm) else None
               | _ -> None)))
+
+-- `r`, of what an alternative does (in `inner`), as it is outside it, in `s`:
+-- an effect at what is known only in the alternative, `Exn (List b)` with the
+-- `b` of what was matched, is that effect at something.
+fun rowOutside (tc : Checker s) (s : Scope s) (inner : Scope s) (r : Row) : Row ! { St s | e } =
+  if s.ctx.lvl == inner.ctx.lvl then r
+  else
+    match r with
+    | Row.Row labels tails ->
+        let withLabels =
+          V.foldl
+            (\acc kv ->
+              let v =
+                match force tc (snd kv) with
+                | Value.Opaque u name sp if not (V.isEmpty sp) ->
+                    Value.Opaque u name (V.map (\e -> match e with | Elim.App a -> Elim.App (M.unwrapOr Value.Error (outsideAlt tc s inner a)) | _ -> e) sp)
+                | _ -> snd kv
+              in
+              Va.rowInsert acc (effectKey tc v) v False)
+            (Row.Row [] [])
+            labels
+        in
+        V.foldl
+          (\acc kv ->
+            match outsideAlt tc s inner (snd kv) with
+            | Just v -> Va.rowInsert acc (fst kv) v True
+            | None -> Va.rowInsert acc "!" Value.Error False)
+          withLabels
+          tails
 
 -- The type of a scrutinee, as what is matched on says: which data it is, and
 -- at what (an `Env ts`, where `ts` is known to be `t :: us`).
@@ -1901,7 +1930,9 @@ fun effectsOf (tc : Checker s) (s : Scope s) (c : Core) (res : [Int]) : Maybe Ro
         (\acc alt ->
           match acc with
           | None -> None
-          | Just r -> M.map (\r2 -> rowUnion r r2) (effectsOf tc (inside tc s scrut alt) (match alt with | CaseAlt.CaseAlt _ _ _ b -> b) res))
+          | Just r ->
+              let inner = inside tc s scrut alt in
+              M.map (\r2 -> rowUnion r (rowOutside tc s inner r2)) (effectsOf tc inner (match alt with | CaseAlt.CaseAlt _ _ _ b -> b) res))
         (effectsOf tc s scrut res)
         alts
   | Core.Handle body ret clauses ->

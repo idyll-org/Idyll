@@ -175,7 +175,11 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   the scrutinee is replaced by the pattern in the goal type, and the
   constructor's indices are unified with the scrutinee's (injectivity,
   disjointness, the occurs check), with the solutions substituted into the
-  context.
+  context, however deep the pattern that gives one is (`ap (RP RI RS) f = f
+  (1, "x")`, with `f : a -> Int` beside the `Rep a`), and into the row of
+  effects (`Exn a` is `Exn (List b)` where `a` is a `List b`). An effect told
+  by what only an alternative has, the type a constructor hides, is none
+  outside it.
 - [x] **Dot patterns** for positions forced by unification, and **absurd
   patterns** for cases unification rules out, written Idris's way:
   `noFin i impossible`.

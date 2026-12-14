@@ -911,6 +911,17 @@ the first variable it solves, so the slots before that may be behind
 (`front.moved`, `front.behind`), and `catchUp` and `catchUpNamed` bring up to
 date the ones that are looked at next, or have a name in the right-hand side.
 
+An alternative's effects are said as they are outside it (`alternative`,
+`effectsOutside`). `front.allowed` is the row the function being checked has
+its effects in, and each alternative knows it as the match says it is: where
+`a` is a `List b`, `Exn a` is `Exn (List b)`, and what the alternative does that
+is an `Exn (List b)` is that `Exn a`. What the row doesn't say is put back as it
+is outside (`saidOutside`): an effect no row is given for, and a row still to be
+found, as what resuming does is in a handler's clause. An effect told by what is
+bound only in the alternative (the `t` of a `Pack` whose constructor hides it) is
+an error there. It can't be kept: a variable is a level, and at that level there
+will be another outside.
+
 Missing cases and unreachable equations are reported. `if` is a `case` on
 `Bool`. The fields a split binds are used as often as the value was, times
 their own grade (once, for a data type's fields).

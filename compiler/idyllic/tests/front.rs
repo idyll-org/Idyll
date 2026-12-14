@@ -203,6 +203,7 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
         "it does not know what a value matched on is in each alternative",
         &[
             "nested-say-what-was-bound", "match-in-a-match", "index-two-levels-down", "two-proofs", "nested-with-guards",
+            "effect-a-match-narrows", "row-a-match-narrows", "effect-at-a-narrowed-index", "effect-handled-where-matched",
             "a1", "a2", "a3", "b4", "b5", "c1", "c10", "c16", "c2", "m_f", "m_p1", "m_p2", "m_p3", "z1", "z2",
             "z3", "g7", "q12", "q17", "q20", "q21", "q22", "q23", "q24", "q26", "q4", "q4b", "q5", "q5b", "q6",
             "q8", "q9", "v1", "v3", "v4", "v6", "v7", "v8", "v9", "vc", "ve", "vf", "w8", "w9", "wa", "y1-2",
