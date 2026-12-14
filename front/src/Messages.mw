@@ -13,7 +13,8 @@
 -- by its kind (`said`).
 
 use Strata.Tc (Tc, Report)
-use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf)
+use Idyll.Trace (alike)
+use Idyll.Elab (Checker, anyTypeMark, implicitMark, solutionOf, withoutAround, zonk)
 use Strata.Tc as T
 use Strata.Core as C
 use Strata.Core (Core)
@@ -70,6 +71,7 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
   let reports = getRef tc.reported in
   -- (the solutions quoted only if some error is to be said with types)
   let sols = if V.isEmpty reports then [] else solutionsOf tc in
+  let short = if V.any (\r -> match r with | (_, Report.Report k _ _) -> k == "Mismatch") reports then V.map (M.map (withoutAround tc)) sols else sols in
   -- each error, with the report made with it if one was: `errorOf` puts
   -- one in each list, in the same order, and `error` only the first
   let (said, _) =
@@ -79,7 +81,9 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
         | ((out, next), (at, kind)) ->
             match V.get reports next with
             | Just (a, Report.Report k ts ws) ->
-                if a == at and k == kind then (V.pushBack out (worded sols linear at (Report.Report k ts ws)), next + 1)
+                if a == at and k == kind then
+                  let (sols2, ts2) = if k == "Mismatch" and not (sameAsWritten tc ts) then (short, V.map (withoutAround tc) ts) else (sols, ts) in
+                  (V.pushBack out (worded sols2 linear at (Report.Report k ts2 ws)), next + 1)
                 else (V.pushBack out (plain at kind), next)
             | None -> (V.pushBack out (plain at kind), next))
       ([], 0)
@@ -90,6 +94,12 @@ fun labelsIn (inside : Meta -> Bool) (d : Diagnostic) : Diagnostic =
   -- determines as well
   let leftOut = \acc d -> message d == "unsolved hole" and V.any (\e -> message e == "the signature leaves something out" and whereAt e == whereAt d) acc in
   V.foldl (\acc d -> if V.elem d acc or leftOut acc d then acc else V.pushBack acc d) [] said
+
+-- Whether two types are the same with each local recursion as it is written,
+-- without what is around it: then that is all they differ in, and is to be shown.
+fun sameAsWritten (tc : Checker s) (ts : [Core]) : Bool ! { St s | e } =
+  let short = V.map (\c -> withoutAround tc (zonk tc c)) ts in
+  V.len short == 2 and alike (V.getOr Core.Error short 0) (V.getOr Core.Error short 1)
 
 -- An error by its kind alone; a goal, and a hole filled in, are warnings,
 -- since what is around them can still be worked on.
@@ -186,6 +196,9 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
       else if kind == "UnknownVariable" then
         withNote "${word 0} is declared, but after this needs it: a data type's own constructor in its fields is one, and a `use` of its constructors hides any type of the same name, so bring in only those it does not clash with, as in `use T (A, B)`"
           (withLabel at "unbound here" (errorAt at "not in scope: ${word 0}"))
+      else if kind == "NotBound" then
+        withNote ("a signature may mention a variable without binding it, but nothing here says what function ${word 0} would be: to mean any, bind it, {" ++ word 0 ++ " : .. -> ..} ->")
+          (withLabel at "used here" (errorAt at "name not in scope: ${word 0}"))
       else if kind == "BinderMismatch" then withLabel at "expected ${ty 0}, but the binder says ${ty 1}" (errorAt at "binder annotation does not match the expected argument type")
       else if kind == "BinderGradeMismatch" then
         withLabel at "${word 0} is written with grade ${ty 1}, but the type says ${ty 0}" (errorAt at "binder grade does not match the expected function type")
@@ -275,14 +288,41 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
         withNote "say so with `impossible` in place of its right-hand side"
           (withLabel at "no value matches these patterns, so this case cannot happen" (warningAt at "impossible case"))
       else if kind == "MayNotTerminate" then
-        withNote
-          (if word 1 == "apart" then
-             "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
-           else if word 1 == "down" then
-             "an Int counted down ends where a test stops it, as `if n <= 0 then .. else ${word 0} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or say so in its type, as in ${word 0} : .. -> .. ! Div"
-           else "say so in its type, as in ${word 0} : .. -> .. ! Div")
-          (withLabel at "no argument gets smaller on every round of its recursion, so it has the effect Div" (errorAt at "${word 0} may not terminate"))
+        withNote (notSeenToEnd (word 0) (word 1) "say so in its type, as in ${word 0} : .. -> .. ! Div")
+          (withLabel at
+            (if word 1 == "many" then "it calls itself through too many definitions to look at, so it has the effect Div"
+             else "no argument gets smaller on every round of its recursion, so it has the effect Div")
+            (errorAt at "${word 0} may not terminate"))
+      else if kind == "InstanceMayNotTerminate" and word 1 == "made" then
+        withNote "give what both use a name of its own, outside the instance; or make the method a function"
+          (withLabel at "a method of it that is no function uses the instance, which is not made before that is" (errorAt at "${word 0} may not terminate"))
+      else if kind == "InstanceMayNotTerminate" then
+        withNote (notSeenToEnd "m" (word 1) "a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to")
+          (withLabel at
+            (if word 1 == "many" then "a method of it calls itself through too many definitions to look at"
+             else "a method of it calls itself, and no argument gets smaller on every round")
+            (errorAt at "${word 0} may not terminate"))
       else errorAt at (said kind)
+
+-- What to do about a recursion that is not seen to end, going through a call of
+-- `name`: what would let it be, if that is known, or `other`.
+fun notSeenToEnd (name : String) (how : String) (other : String) : String =
+  let why =
+    if how == "down" then
+      "an Int counted down ends where a test stops it, as `if n <= 0 then .. else ${name} (n - 1)` does; `n == 0` lets a negative n go on for ever"
+    else if how == "apart" then
+      "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call"
+    else if how == "around" then
+      "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n"
+    else if how == "deep" then
+      "functions are put inside each other here more than are followed, so it is not known what each is called with: give some of them a name, with what they take"
+    else if how == "handed" then
+      "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything"
+    else if how == "many" then
+      "there is more here than is looked at: what some of it does may be put in definitions that do not call it back"
+    else ""
+  in
+  if S.isEmpty why then other else "${why}. Or ${other}"
 
 -- What a handler's clause calls an operation's `n` arguments, in a message.
 fun clauseArgs (n : Int) : [String] = V.map (\i -> V.getOr "x" ["x", "y", "z", "w"] (i % 4)) (V.range 0 n)
@@ -358,6 +398,7 @@ def errorWords : [(String, String)] =
   [
     ("Mismatch", "this has a type other than the one wanted"),
     ("UnknownVariable", "nothing of this name is in scope"),
+    ("NotBound", "nothing of this name is in scope"),
     ("NotAFunction", "this is applied, but it is not a function"),
     ("UsageMismatch", "this is used other than as its grade allows"),
     ("UnsolvedMeta", "what this is could not be worked out"),
@@ -367,6 +408,7 @@ def errorWords : [(String, String)] =
     ("UnreachableClause", "this clause can never be reached"),
     ("AmbiguousName", "this name has more than one meaning here"),
     ("MayNotTerminate", "this may not terminate"),
+    ("InstanceMayNotTerminate", "this may not terminate"),
     ("UnhandledEffects", "this performs effects nothing here handles")
   ]
 

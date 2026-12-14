@@ -3115,6 +3115,1051 @@ walk w d z = if z < d then plane 0 else 0
 
 f 1 2 3 4 (1 :: 2 :: Nil)
 %%%
+-- a data type to the left of an arrow, in a recursion of its constructor's type
+data Void
+data Nat = Z | S Nat
+data IsZ : Nat -> Type where
+  IsZ0 : IsZ Nat.Z
+
+data Bad : Type where
+  MkBad : let { f : Nat -> Type; f Nat.Z = Bad -> Void; f (Nat.S m) = f m } in (n : Nat) -> IsZ n -> f n -> Bad
+
+app : Bad -> Bad -> Void
+app (Bad.MkBad n IsZ.IsZ0 g) x = g x
+
+om : Bad
+om = Bad.MkBad Nat.Z IsZ.IsZ0 (\x -> app x x)
+
+app om om
+%%%
+-- an effect in a recursion of its operation's type, and a parameter in one
+data Void
+data Nat = Z | S Nat
+effect E where
+  get : let { f : Nat -> Type; f Nat.Z = (() -> Void ! E) -> Void; f (Nat.S m) = f m } in (n : Nat) -> f n -> Void
+
+data B (a : Type) : Type where
+  MkB : let { f : Nat -> Type; f Nat.Z = a -> Void; f (Nat.S m) = f m } in (n : Nat) -> f n -> B a
+
+data D = MkD (B D)
+
+data Fine : Type where
+  MkFine : let { f : Nat -> Type; f Nat.Z = Nat; f (Nat.S m) = f m } in (n : Nat) -> (f n -> Void) -> Fine -> Fine
+
+1
+%%%
+-- a data type given to what has a recursion inside
+data Void
+data Nat = Z | S Nat
+F : Type -> Nat -> Type
+F t n = g n
+  where
+    g : Nat -> Type
+    g Nat.Z = t -> Void
+    g (Nat.S m) = g m
+
+data D : Type where
+  MkD : (n : Nat) -> F D n -> D
+
+1
+%%%
+-- a definition inside another is another for each thing that is given
+data Void
+data Nat = Z | S Nat
+use Nat.*
+data Eq : Nat -> Nat -> Type where
+  Refl : {x : Nat} -> Eq x x
+
+use Eq.*
+data Sg : Nat -> Type where
+  Sg : {t : Nat} -> (r : Nat) -> Eq r t -> Sg t
+
+use Sg.*
+snd : {t : [] Nat} -> (s : Sg t) -> Eq (case s of { Sg r p -> r }) t
+snd (Sg r p) = p
+
+trans : {x y z : [] Nat} -> Eq x y -> Eq x z -> Eq y z
+trans Refl Refl = Refl
+
+k : (t : [] Nat) -> Nat -> Sg t
+k t n = g n
+  where
+    g : Nat -> Sg t
+    g Z = Sg t Refl
+    g (S m) = g m
+
+clash : Eq Z (S Z)
+clash = trans (snd (k Z Z)) (snd (k (S Z) Z))
+
+1
+%%%
+-- the same, of a definition inside a function, and what it is alike for
+data Nat = Z | S Nat
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+add : Nat -> Nat -> Nat
+add = \t -> let { g : Nat -> Nat; g Nat.Z = t; g (Nat.S m) = Nat.S (g m) } in g
+
+again : (t : Nat) -> (n : Nat) -> Eq (add t n) (add t n)
+again t n = Eq.Refl
+
+other : (n : Nat) -> Eq (add Nat.Z n) (add (Nat.S Nat.Z) n)
+other n = Eq.Refl
+
+add (Nat.S Nat.Z) (Nat.S Nat.Z)
+%%%
+-- an `Int` is not counted past the largest there is
+up : Int -> Int
+up i = if i < 9223372036854775807 then up (i + 4611686018427387904) else 0
+
+most : Int -> Int
+most i = if i <= 9223372036854775807 then most (i + 1) else 0
+
+to : Int -> Int -> Int
+to i n = if i > n then 0 else to (i + 1) n
+
+twos : Int -> Int -> Int
+twos i n = if i < n then twos (i + 2) n else 0
+
+1
+%%%
+-- and where it cannot be, it ends
+one : Int -> Int
+one i = if i < 9223372036854775807 then one (i + 1) else 0
+
+two : Int -> Int
+two i = if i < 9223372036854775806 then two (i + 2) else 0
+
+down : Int -> Int
+down i = if i <= 0 then 0 else down (i - 9223372036854775807)
+
+below : Int -> Int -> Int
+below i n = if i < n then 1 + below (i + 1) n else 0
+
+to : Int -> Int -> Int
+to i n = if i < n then i + to (i + 1) n else if i == n then i else 0
+
+capped : Int -> Int -> Int
+capped i n = if i > n then 0 else if i > 1000 then 0 else capped (i + 3) n
+
+(one 9223372036854775800, two 9223372036854775801, down 9, below 2 9, to 1 10, capped 990 2000)
+%%%
+-- what is computed and thrown away: a `let`
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Int
+f n = let u = f n in 3
+
+1
+%%%
+-- what is computed and thrown away: a pair's half
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Int
+f n = case P (f n) 5 of { P a b -> b }
+
+1
+%%%
+-- what is computed and thrown away: an argument
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+const2 : Int -> Int -> Int
+const2 a b = b
+f : Nat -> Int
+f n = const2 (f n) 3
+
+1
+%%%
+-- what is computed and thrown away: in a function given away
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+app2 : (Nat -> Int) -> Nat -> Int
+app2 h Z = 0
+app2 h (S m) = h m
+f : Nat -> Int
+f n = app2 (\m -> let u = f n in 3) n
+
+1
+%%%
+-- what is computed and thrown away: a record's field
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+record R = { a : Int, b : Int }
+f : Nat -> Int
+f n = (R { a = f n, b = 4 }).b
+
+1
+%%%
+-- what is computed and thrown away: in a local definition
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Int
+f n = g n
+  where
+    g : Nat -> Int
+    g m = let u = f n in 3
+
+1
+%%%
+-- what is computed and thrown away: of something smaller
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Int
+f n = case n of { Z -> 0; S m -> (let u = f m in 3) }
+
+1
+%%%
+-- what is computed and thrown away: before the test
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Int -> Int
+f n = let u = f (n - 1) in if n <= 0 then 0 else u
+
+1
+%%%
+-- what is computed and thrown away: a local definition returned
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Nat -> Int
+f n = g
+  where
+    g : Nat -> Int
+    g Z = 0
+    g (S m) = f n m
+
+1
+%%%
+-- what is computed and thrown away: one that does not end
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Nat -> Int
+f n = g
+  where
+    g : Nat -> Int
+    g Z = 0
+    g (S m) = f n (S m)
+
+1
+%%%
+-- what is computed and thrown away: before it is given the rest
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Nat -> Int
+f n = let u = f n in \m -> 3
+
+1
+%%%
+-- what is computed and thrown away: in a handler
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+effect Ask where
+  ask : () -> Int
+f : Nat -> Int
+f n = handle (let u = f n in 3) with
+  ask _ k -> k 3
+
+1
+%%%
+-- what is computed and thrown away: in a function to be applied
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+f : Nat -> Nat -> Int
+f n m = (case m of { Z -> \(x : Int) -> 3; S k -> (let u = f n m in \(x : Int) -> 3) }) 4
+
+1
+%%%
+-- what something else does with it: a call that computes
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+f : Nat -> Int
+f n = g (\m -> f n) (S Z)
+
+1
+%%%
+-- what something else does with it: one that waits
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+f : Nat -> Int
+f Z = 0
+f (S n) = 1 + g (\m -> 1 + f n) n
+
+1
+%%%
+-- what something else does with it: something smaller from inside
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+f : Nat -> Int
+f Z = 0
+f (S n) = 1 + g (\m -> 1 + f m) (S n)
+
+1
+%%%
+-- what something else does with it: each of a list
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+data Rose = Rose Int (List Rose)
+mp : {a b : Type} -> (a -> b) -> List a -> List b
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+size : Rose -> Int
+size (Rose.Rose n kids) = 1 + sum (mp size kids)
+
+1
+%%%
+-- what something else does with it: a function of each
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+data Rose = Rose Int (List Rose)
+mp : {a b : Type} -> (a -> b) -> List a -> List b
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+size : Rose -> Int
+size (Rose.Rose n kids) = 1 + sum (mp (\k -> 2 * size k) kids)
+
+1
+%%%
+-- what something else does with it: itself in a list
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+data Rose = Rose Int (List Rose)
+mp : {a b : Type} -> (a -> b) -> List a -> List b
+mp f Nil = Nil
+mp f (x :: xs) = f x :: mp f xs
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+size : Rose -> Int
+size (Rose.Rose n kids) = 1 + sum (mp (\k -> 2 * size k) (Rose.Rose n kids :: Nil))
+
+1
+%%%
+-- what something else does with it: again and again
+data Nat = Z | S Nat
+use Nat.*
+data P a b = P a b
+g : (Nat -> Int) -> Nat -> Int
+g h Z = 3
+g h (S m) = let u = h m in g h m
+it : {a : Type} -> Nat -> (a -> a) -> a -> a
+it Z f x = x
+it (S n) f x = f (it n f x)
+f : Nat -> Nat
+f Z = Z
+f (S n) = it (S (S n)) f n
+
+1
+%%%
+-- what something else does with it: what a function is given first
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+h : Nat -> Nat -> Nat
+h Z b = b
+h (S a) b = h a b
+g : (Nat -> Nat) -> Nat -> Nat
+g k Z = Z
+g k (S m) = g k m
+g2 : (Nat -> Nat) -> Nat -> Nat
+g2 k Z = Z
+g2 k (S m) = k (g2 k m)
+f : Nat -> Nat
+f n = g (h (f n)) n
+
+1
+%%%
+-- what something else does with it: of something smaller
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+h : Nat -> Nat -> Nat
+h Z b = b
+h (S a) b = h a b
+g : (Nat -> Nat) -> Nat -> Nat
+g k Z = Z
+g k (S m) = g k m
+g2 : (Nat -> Nat) -> Nat -> Nat
+g2 k Z = Z
+g2 k (S m) = k (g2 k m)
+f : Nat -> Nat
+f Z = Z
+f (S n) = g (h (f n)) n
+
+1
+%%%
+-- what something else does with it: kept in an alternative
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+h : Nat -> Nat -> Nat
+h Z b = b
+h (S a) b = h a b
+g : (Nat -> Nat) -> Nat -> Nat
+g k Z = Z
+g k (S m) = g k m
+g2 : (Nat -> Nat) -> Nat -> Nat
+g2 k Z = Z
+g2 k (S m) = k (g2 k m)
+f : Nat -> B
+f n = case n of
+  Z -> B.B (\x -> x)
+  S k -> B.B (\x -> let u = (case f n of { B.B c -> c x }) in Z)
+
+1
+%%%
+-- what something else does with it: through three names
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+h : Nat -> Nat -> Nat
+h Z b = b
+h (S a) b = h a b
+g : (Nat -> Nat) -> Nat -> Nat
+g k Z = Z
+g k (S m) = g k m
+g2 : (Nat -> Nat) -> Nat -> Nat
+g2 k Z = Z
+g2 k (S m) = k (g2 k m)
+f : Nat -> Nat
+f n = let { a = \x -> f x; b = \y -> a y; c = B.B b } in (case c of { B.B q -> let u = q n in Z })
+
+1
+%%%
+-- what something else does with it: a function made by it
+data Nat = Z | S Nat
+use Nat.*
+data B = B (Nat -> Nat)
+h : Nat -> Nat -> Nat
+h Z b = b
+h (S a) b = h a b
+g : (Nat -> Nat) -> Nat -> Nat
+g k Z = Z
+g k (S m) = g k m
+g2 : (Nat -> Nat) -> Nat -> Nat
+g2 k Z = Z
+g2 k (S m) = k (g2 k m)
+f : Nat -> Nat -> Nat
+f n = let u = g (f n) n in \m -> Z
+v : Nat
+v = f Z Z
+
+1
+%%%
+-- an instance is judged as any recursion: of nothing
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+instance Magic Void where
+  magic n = magic n
+bad : Void
+bad = magic 0
+
+1
+%%%
+-- an instance is judged as any recursion: vouched for
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+@terminating
+instance Magic Void where
+  magic n = magic n
+
+1
+%%%
+-- an instance is judged as any recursion: through its own for a list
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait Wr (a : Type) where
+  wr : a -> Void
+instance Wr a => Wr (List a) where
+  wr Nil = wr {List a} Nil
+  wr (x :: xs) = wr x
+
+1
+%%%
+-- an instance is judged as any recursion: of lists
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait Len (a : Type) where
+  le : a -> Int
+instance Len Int where
+  le n = 1
+instance Len a => Len (List a) where
+  le Nil = 0
+  le (x :: xs) = le x + le xs
+le (1 :: 2 :: Nil)
+%%%
+-- an instance is judged as any recursion: that says so
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait R a where
+  run : a -> Int ! Div
+instance R Int where
+  run n = run n
+1
+%%%
+-- an instance is judged as any recursion: with a function that does
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait R a where
+  run : a -> Int ! Div
+loop : Nat -> Int ! Div
+loop n = run {Nat} @{rn} n
+instance rn : R Nat where
+  run n = loop n
+1
+%%%
+-- an instance is judged as any recursion: with a function
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+f : Int -> Void
+f n = magic @{mv} n
+instance mv : Magic Void where
+  magic n = f n
+
+1
+%%%
+-- an instance is judged as any recursion: of a trait with another
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait Base a where
+  base : a -> Int
+trait Base a => Sub a where
+  sub : a -> Int
+  sub x = base x
+instance Base Nat where
+  base n = 1
+instance Sub Nat where
+  sub Z = 0
+  sub (S n) = sub n + base n
+sub (S Z)
+%%%
+-- an instance is judged as any recursion: of defaults that call each other
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait Two a where
+  one : a -> Int
+  two : a -> Int
+  one x = two x
+  two x = one x
+instance Two Int where
+  one x = 1
+instance Two Nat where
+1
+%%%
+-- an instance is judged as any recursion: of values
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait V a where
+  v : a
+  w : Int -> a
+instance V Nat where
+  v = w 3
+  w n = v
+
+1
+%%%
+-- an instance is judged as any recursion: of a list of itself
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+data Rose a = Rose a (List (Rose a))
+trait Sh a where
+  sh : a -> String
+instance Sh Int where
+  sh n = "i"
+instance Sh a => Sh (List a) where
+  sh Nil = ""
+  sh (x :: xs) = sh x ++ sh xs
+instance Sh a => Sh (Rose a) where
+  sh (Rose.Rose x kids) = sh x ++ sh kids
+sh (Rose.Rose 1 (Rose.Rose 2 Nil :: Nil))
+%%%
+-- an instance is judged as any recursion: of a list of the same
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+data Rose a = Rose a (List (Rose a))
+trait Sh a where
+  sh : a -> String
+instance Sh Int where
+  sh n = "i"
+instance Sh a => Sh (List a) where
+  sh Nil = ""
+  sh (x :: xs) = sh x ++ sh xs
+instance Sh a => Sh (Rose a) where
+  sh (Rose.Rose x kids) = sh x ++ sh (Rose.Rose x kids :: Nil)
+1
+%%%
+-- an instance is judged as any recursion: of a vector of itself
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+
+data J = L Int | A (Vector J)
+instance Debug J where
+  debug (J.L n) = debug n
+  debug (J.A v) = debug v
+1
+%%%
+-- an instance is judged as any recursion: of a number
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait C a where
+  c : a -> Int
+instance C Int where
+  c n = if n <= 0 then 0 else c (n - 1)
+c 4
+%%%
+-- an instance is judged as any recursion: of what is thrown away
+data Void
+data Nat = Z | S Nat
+use Nat.*
+use Std.Collections.Vector (Vector)
+trait Magic (a : Type) where
+  magic : Int -> a
+trait C a where
+  c : a -> Int
+instance C Int where
+  c n = let u = c n in 4
+1
+%%%
+-- an instance used in making it: by a value after
+trait K a where
+  lo : Int
+  hi : Int
+  f : Int -> Int
+instance K Int where
+  lo = 2
+  hi = (lo {Int} : Int) + 10
+  f x = x + 1
+(hi {Int} : Int)
+%%%
+-- an instance used in making it: through its function
+trait K a where
+  lo : Int
+  hi : Int
+  f : Int -> Int
+instance K Int where
+  lo = f {Int} 2
+  hi = 10
+  f x = x + 1
+(lo {Int} : Int)
+%%%
+-- an instance used in making it: with parameters
+trait K a where
+  lo : Int
+  hi : Int
+  f : Int -> Int
+trait M a where
+  m0 : a
+  m1 : a
+  mf : a -> a
+instance M Int where
+  m0 = 1
+  m1 = 2
+  mf x = x
+instance M a => M b => M (a, b) where
+  m0 = (m0, m0)
+  m1 = m0
+  mf x = x
+case m1 {(Int, Int)} of { (a, b) -> b }
+%%%
+-- an instance used in making it: through a function outside
+trait K a where
+  lo : Int
+  k3 : Int -> Int
+instance ki : K Int where
+  lo = f 3
+  k3 x = 3
+f : Int -> Int
+f x = k3 {Int} @{ki} x
+1
+%%%
+-- an instance used in making it: and not
+trait K a where
+  lo : Int
+  k3 : Int -> Int
+instance ki : K Int where
+  lo = 4
+  k3 x = f x
+f : Int -> Int
+f x = (lo {Int} @{ki} : Int) + x
+k3 {Int} @{ki} 1
+%%%
+-- an instance used in making it: no: inside a method
+trait K a where
+  lo : Int
+  k3 : Int -> Int
+data Nat = Z | S Nat
+trait M a where
+  m : a -> Nat -> Int
+instance M Int where
+  m x n = go n
+    where
+      go : Nat -> Int
+      go Nat.Z = x
+      go (Nat.S k) = 1 + m x k
+m 1 (Nat.S Nat.Z)
+%%%
+-- an instance used in making it: no: going round inside a method
+trait K a where
+  lo : Int
+  k3 : Int -> Int
+data Nat = Z | S Nat
+trait M a where
+  m : a -> Nat -> Int
+instance M Int where
+  m x n = go n
+    where
+      go : Nat -> Int
+      go Nat.Z = x
+      go (Nat.S k) = 1 + m x n
+1
+%%%
+-- given to what has a recursion inside: of nothing
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+g : (Nat -> Void) -> Nat -> Void
+g k n = go n
+  where
+    go : Nat -> Void
+    go Z = k n
+    go (S m) = go m
+f : Nat -> Void
+f n = g f n
+bad : Void
+bad = f Z
+
+1
+%%%
+-- given to what has a recursion inside: a hint
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+mk : (Int -> Void) -> Nat -> Magic Void
+mk f n = go n
+  where
+    go : Nat -> Magic Void
+    go Z = Magic.Magic f
+    go (S m) = go m
+@hint
+mv : Magic Void
+mv = mk (\n -> magic n) Z
+
+1
+%%%
+-- given to what has a recursion inside: an instance
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+g : (Int -> Void) -> Nat -> Int -> Void
+g k n x = go n
+  where
+    go : Nat -> Void
+    go Z = k x
+    go (S m) = go m
+instance Magic Void where
+  magic n = g magic Z n
+
+1
+%%%
+-- given to what has a recursion inside: as an instance
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+g : {a : Type} -> Magic a => Nat -> Int -> a
+g n x = go n
+  where
+    go : Nat -> a
+    go Z = magic x
+    go (S m) = go m
+instance Magic Void where
+  magic n = g Z n
+
+1
+%%%
+-- given to what has a recursion inside: each of a list
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+data Rose = Rose Int (List Rose)
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f xs = go xs
+  where
+    go : List a -> List b
+    go Nil = Nil
+    go (x :: xs) = f x :: go xs
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+size : Rose -> Int
+size (Rose.Rose n kids) = 1 + sum (map size kids)
+
+1
+%%%
+-- given to what has a recursion inside: by another name
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+data Rose = Rose Int (List Rose)
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f xs =
+  let g = \x -> f x
+      go : List a -> List b
+      go Nil = Nil
+      go (x :: xs) = g x :: go xs
+  in go xs
+sum : List Int -> Int
+sum Nil = 0
+sum (x :: xs) = x + sum xs
+size : Rose -> Int
+size (Rose.Rose n kids) = 1 + sum (map size kids)
+
+1
+%%%
+-- given to what has a recursion inside: itself in a list
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+data Rose = Rose Int (List Rose)
+map : {a b : Type} -> (a -> b) -> List a -> List b
+map f xs =
+  let g = \x -> f x
+      go : List a -> List b
+      go Nil = Nil
+      go (x :: xs) = g x :: go xs
+  in go xs
+size : Rose -> List Int
+size (Rose.Rose n kids) = case map size (Rose.Rose n kids :: Nil) of { Nil -> Nil; x :: xs -> x }
+
+1
+%%%
+-- given to what has a recursion inside: inside the definition
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+f : Nat -> Int
+f n = h n
+  where
+    apply : (Nat -> Int) -> Nat -> Int
+    apply k m = go m
+      where
+        go : Nat -> Int
+        go Z = k m
+        go (S j) = go j
+    h : Nat -> Int
+    h Z = 0
+    h (S m) = apply h m
+
+1
+%%%
+-- given to what has a recursion inside: the same again
+data Void
+data Nat = Z | S Nat
+use Nat.*
+trait Magic (a : Type) where
+  magic : Int -> a
+f : Nat -> Int
+f n = h n
+  where
+    apply : (Nat -> Int) -> Nat -> Int
+    apply k m = go m
+      where
+        go : Nat -> Int
+        go Z = k m
+        go (S j) = go j
+    h : Nat -> Int
+    h Z = 0
+    h (S m) = apply h (S m)
+
+1
+%%%
+-- a value whose type waits for a field: shown
+data Nat = Z | S Nat
+data B = B1 | B2
+data A : Nat -> Type where
+  MkA : (b : B) -> A (case b of { B.B1 -> Nat.Z; B.B2 -> Nat.S Nat.Z })
+A.MkA B.B1
+%%%
+-- an effect's variable applied to a `case` that waits
+t : Int -> Int ! Console
+t n = n
+
+ap : (a -> b ! e) -> a -> b ! e
+ap f x = f x
+
+g : Int -> Int
+g x = x
+
+f : Bool -> Int ! Console
+f b = g (case (case b of { True -> 1; False -> 1 }) of p -> ap t p)
+
+f True
+%%%
+-- an effect at a type that waits
+effect Ask (a : Type) where
+  ask : () -> a
+
+f : (b : Bool) -> (() -> Int ! Ask (case b of { True -> String; False -> Int })) -> (() -> Int ! Ask (case b of { True -> String; False -> Int }))
+f b g = g
+
+1
+%%%
+-- an equation that is for more than one shape of argument, with a recursion in it
+data Nat = Z | S Nat
+use Nat.*
+int : Nat -> Int
+int Z = 0
+int (S n) = 1 + int n
+
+f : Nat -> Nat -> Int
+f (S a) Z = 1
+f a b = h b
+  where
+    h : Nat -> Int
+    h Z = int a
+    h (S k) = f a k + h k
+
+g : Nat -> Nat -> Nat -> Int
+g (S (S a)) (S b) Z = 1
+g (S a) b c = h a c
+  where
+    h : Nat -> Nat -> Int
+    h Z y = int b * 100 + int y
+    h (S k) y = h k (S y) + int a
+g a b c = 0 - h c
+  where
+    h : Nat -> Int
+    h Z = int b
+    h (S k) = h k + 1
+
+(f Z (S Z), f (S Z) (S (S Z)), f (S Z) Z, g (S (S Z)) (S Z) (S Z), g (S (S (S Z))) (S Z) Z, g (S (S (S Z))) Z Z, g Z (S (S Z)) (S Z))
+%%%
+-- and one that does not end
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat -> Int
+f (S a) Z = 1
+f a b = h b
+  where
+    h : Nat -> Int
+    h Z = 0
+    h (S k) = f a (S k) + h k
+
+1
+%%%
 -- a local definition of a catch-all equation, another for each constructor: each ends by what it calls round
 data T = A | B | C Int Bool | D (List Int)
 use T.*
@@ -3386,3 +4431,151 @@ g1 {a} x n = hh n
   where hh : Int -> List (K a)
         hh m = if m <= 0 then Nil else (ap (\y -> key y) x) :: hh (m - 1)
 g1 3 2
+%%%
+-- a misspelt function in a signature
+data Nat = Z | S Nat
+data Eq : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Eq x x
+
+plus : Nat -> Nat -> Nat
+plus Nat.Z m = m
+plus (Nat.S n) m = Nat.S (plus n m)
+
+f : (n k : Nat) -> Eq (plsu n k) n
+f n k = Eq.Refl
+
+foo : f a -> f a
+foo x = x
+
+goo : t a -> t a
+goo x = x
+
+1
+%%%
+-- resuming or not, by a variable from outside
+effect G where
+  ask : () -> Int
+
+data Nat = Z | S Nat
+f : Bool -> Int
+f c = handle (ask () + 1) with
+  ask _ k -> if c then k 3 else 9
+
+g : Nat -> (() -> Int ! {G | e}) -> Int ! e
+g n t = handle t () with
+  ask _ k -> case n of
+    Nat.Z -> 9
+    Nat.S m -> k 3
+
+h : Bool -> Int
+h c = handle (ask () + 1) with
+  ask _ k -> if c then (let _ = printInt 4 in k 3) else 9
+
+(f True, f False, g (Nat.S Nat.Z) (\u -> ask ()))
+%%%
+-- one local recursion seen at two values of what it captures, however it does
+data Nat = Z | S Nat
+use Nat.*
+data T = A | B | C
+use T.*
+data Same : {a : Type} -> a -> a -> Type where
+  Refl : {a : Type} -> {x : a} -> Same x x
+
+trait Num (a : Type) where
+  num : Nat
+
+instance ia : Num Int where
+  num = Z
+
+instance ib : Num Int where
+  num = S Z
+
+byParameter : Nat -> Nat -> Nat
+byParameter n m = g m
+  where
+    g : Nat -> Nat
+    g Z = n
+    g (S k) = g k
+
+byLet : Nat -> Nat -> Nat
+byLet n m = let { q = S n; g : Nat -> Nat; g Z = q; g (S k) = g k } in g m
+
+byTrait : Num Int => Nat -> Nat
+byTrait m = g m
+  where
+    g : Nat -> Nat
+    g Z = num {Int}
+    g (S k) = g k
+
+byPattern : T -> Nat -> Nat
+byPattern t m = case t of
+  A -> Z
+  u -> (let { g : Nat -> Nat; g Z = (case u of { B -> S Z; w -> Z }); g (S k) = g k } in g m)
+
+mutual : Nat -> Nat -> Nat
+mutual n m = g m
+  where
+    g : Nat -> Nat
+    g Z = Z
+    g (S k) = h k
+    h : Nat -> Nat
+    h Z = n
+    h (S k) = g k
+
+inside : Nat -> Nat -> Nat
+inside n m = g m
+  where
+    g : Nat -> Nat
+    g Z = Z
+    g (S k) = h k
+      where
+        h : Nat -> Nat
+        h Z = n
+        h (S j) = h j
+
+one : (m : Nat) -> Same (byParameter Z m) (byParameter (S Z) m)
+one m = Same.Refl
+
+two : (m : Nat) -> Same (byLet Z m) (byLet (S Z) m)
+two m = Same.Refl
+
+three : (m : Nat) -> Same (byTrait @{ia} m) (byTrait @{ib} m)
+three m = Same.Refl
+
+four : (m : Nat) -> Same (byPattern B m) (byPattern C m)
+four m = Same.Refl
+
+five : (m : Nat) -> Same (mutual Z m) (mutual (S Z) m)
+five m = Same.Refl
+
+six : (m : Nat) -> Same (inside Z m) (inside (S Z) m)
+six m = Same.Refl
+
+same : (n m : Nat) -> Same (byParameter n m) (byParameter n m)
+same n m = Same.Refl
+
+alike : (a b m : Nat) -> Same a b -> Same (inside a m) (inside b m)
+alike a b m Same.Refl = Same.Refl
+
+1
+%%%
+-- effects at functions' types, each the same wherever it is written
+effect Ask (a : Type) where
+  ask : () -> a
+
+plain : () -> Int ! Ask (Int -> Int)
+plain u = (ask {Int -> Int} ()) 3
+
+held : () -> Int ! Ask (Maybe (Int -> Int))
+held u = case ask {Maybe (Int -> Int)} () of
+  Just f -> f 4
+  Nothing -> 0
+
+again : () -> Int ! Ask (Int -> Int)
+again u = plain () + plain ()
+
+answered : Int
+answered = handle again () with
+  ask u k -> k (\n -> n * 2)
+
+answered

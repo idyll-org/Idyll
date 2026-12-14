@@ -608,7 +608,8 @@ fn an_operation_is_told_the_types_of_its_own() {
 /// handled and gone on from, take the memory of one, whatever the clause does
 /// with that first. Where what resumes is a `def` generic in the type, every
 /// one waits there for those after it, a gigabyte of them. (Linux says how
-/// much a process ever had.)
+/// much a process ever had; which is what this one has, until it is another
+/// program, by its name.)
 #[cfg(target_os = "linux")]
 #[test]
 fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
@@ -635,7 +636,9 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         while running.try_wait().expect("it runs").is_none() {
             let said = std::fs::read_to_string(&status).unwrap_or_default();
             let kb = said.lines().find_map(|l| l.strip_prefix("VmHWM:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok());
-            most = most.max(kb.unwrap_or(0));
+            if said.starts_with("Name:\tloop\n") {
+                most = most.max(kb.unwrap_or(0));
+            }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         let out = running.wait_with_output().expect("it runs");

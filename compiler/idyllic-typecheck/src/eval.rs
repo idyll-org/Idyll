@@ -336,6 +336,10 @@ impl Checker {
     /// `State Int`. A family an effect is given is what it makes of anything,
     /// whatever its variable is called, and whether it is named or written
     /// out: `E (\b -> Int)`, `E (\x -> Int)`, and `E G` where `G b = Int`.
+    ///
+    /// A `case` that waits is its alternatives, each run on variables of its
+    /// own, as unifying two has it: not its environment, which is every
+    /// definition before it, and all that each of those is made of.
     pub fn effect_key(&self, v: &Rc<Value>) -> String {
         self.effect_key_under(v, 0)
     }
@@ -362,11 +366,20 @@ impl Checker {
             }
             _ => {}
         }
+        let alternative = |env: &Env, alt: &CaseAlt| -> String {
+            let k = alt.vars.len();
+            let env = (0..k).fold(env.clone(), |env, i| env.push(super::value::vvar(BOUND + depth + i, "x")));
+            format!("{:?}: {}", alt.head, self.effect_key_under(&self.eval(&env, &alt.body), depth + k))
+        };
         let spine = |sp: &[Elim]| -> String {
             sp.iter()
                 .map(|e| match e {
                     Elim::App(a) => format!(" ({})", self.effect_key_under(a, depth)),
-                    other => format!(" {other:?}"),
+                    Elim::Unbox => " unbox".to_string(),
+                    Elim::Case(env, alts) => {
+                        let alts: Vec<String> = alts.iter().map(|alt| alternative(env, alt)).collect();
+                        format!(" case {{{}}}", alts.join("; "))
+                    }
                 })
                 .collect()
         };
@@ -376,6 +389,19 @@ impl Checker {
             Value::Rigid(l, _, sp) => format!("v{l:020}{}", spine(sp)),
             Value::Flex(m, sp) => format!("?{m:020}{}", spine(sp)),
             Value::Opaque(u, _, sp) => format!("c{u:020}{}", spine(sp)),
+            Value::Stuck(h, sp) => format!("({}){}", self.effect_key_under(h, depth), spine(sp)),
+            Value::Pi { icit, grade, in_type, dom, cod, .. } => {
+                let of = |v: &Rc<Value>| self.effect_key_under(v, depth);
+                let cod = self.effect_key_under(&self.apply(cod, x()), depth + 1);
+                format!("({icit:?} [{}, {}] {} -> {cod})", of(grade), of(in_type), of(dom))
+            }
+            Value::BoxIntro(a) => format!("[{}]", self.effect_key_under(a, depth)),
+            Value::BoxTy(g, a) => format!("{} [{}]", self.effect_key_under(a, depth), self.effect_key_under(g, depth)),
+            Value::Comp(t, e) => format!("({} ! {})", self.effect_key_under(t, depth), self.effect_key_under(e, depth)),
+            Value::Prim(p, args) => {
+                let args: String = args.iter().map(|a| format!(" ({})", self.effect_key_under(a, depth))).collect();
+                format!("{}{args}", p.name())
+            }
             _ => super::value::atom_key(&v),
         }
     }

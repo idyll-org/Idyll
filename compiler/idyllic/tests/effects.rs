@@ -789,3 +789,17 @@ fn resuming_where_the_rest_of_the_computation_may_not_run_says_so() {
     // with a signature, as Std.State's `threaded` has, it is fine
     accepts(&format!("{store}threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div\nthreaded u = {handler}\n\nthreaded () 3\n"));
 }
+
+/// A clause may resume or not by what a variable from outside the handler is:
+/// what resuming does in an alternative is what it does.
+#[test]
+fn a_clause_resumes_or_not_by_a_variable_from_outside() {
+    let g = "effect G where\n  ask : () -> Int\n\n";
+    let f = |ty: &str, then: &str| format!("{g}f : Bool -> {ty}\nf c = handle (ask () + 1) with\n  ask _ k -> if c then {then} else 9\n\n(f True, f False)\n");
+    let out = accepts(&f("Int", "k 3"));
+    assert!(format!("{:?}", out.evaluation).contains("(4, 9)"), "{:?}", out.evaluation);
+    accepts(&format!("{g}{NAT}f : Nat -> (() -> Int ! {{G | e}}) -> Int ! e\nf n t = handle t () with\n  ask _ k -> case n of\n    Z -> 9\n    S m -> k 3\n"));
+    // and what it does besides is still its own
+    rejects(&f("Int", "(let _ = printInt 4 in k 3)"), &["effects not allowed: this has the effects Console, but its type allows none"]);
+    accepts(&f("Int ! Console", "(let _ = printInt 4 in k 3)"));
+}

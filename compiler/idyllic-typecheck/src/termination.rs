@@ -14,14 +14,26 @@
 //!
 //! A recursion on an `Int` has no constructor to take apart, so it is seen
 //! to end by a measure instead, where a test bounds it: each `Int` parameter
-//! `n` has three, each a parameter of its own to the size-change test (see
-//! [`Slot`]). Counting down, `f (n - 1)` under a test that `n` is above a
-//! number (`if n <= 0 then .. else`, `| n > 0`) makes `n` smaller; counting
-//! up, `f (i + 1)` under a test that `i` is below a number, or below another
-//! parameter `n` passed on as it is (`if i < n then`), makes `n - i` smaller.
-//! Up and down are measures apart: a loop that counts down and then up
+//! `n` has two, each a parameter of its own to the size-change test (see
+//! [`Slot`]). Counting down, `f (n - 1)` under a test that `n` is above
+//! something (`if n <= 0 then .. else`, `| n > 0`), makes `n` smaller; counting
+//! up, `f (i + 1)` under a test that `i` is below something (`if i < n then`,
+//! whatever `n` is), is as much nearer the largest `Int` there is.
+//! So long, that is, as it is not counted past the largest `Int`, after which
+//! comes the smallest: where `i < n`, `i + 1` never is, but where `i <= n` it
+//! may be, and `i + 2` either way, if nothing says how large `i` is. And so
+//! down. Up and down are measures apart: a loop that counts down and then up
 //! again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to end, as it
 //! does not for a negative `n`.
+//!
+//! What calls what is found by [`super::calls`], which goes through what each
+//! definition does as it would run ([`super::trace`]): so a call made through
+//! a local definition is seen with what it is given, and one whose result is
+//! thrown away is seen too, as a program computes that. An instance is a
+//! recursive definition as any is, each of its methods apart; what `@derive`
+//! writes is vouched for, as what a program marks `@terminating` is (a derived
+//! method gives a `Bool` or a `String`, and is never unfolded, so nothing is
+//! proved by one).
 //!
 //! The composed calls could be as many as there are summaries, so few are
 //! kept ([`terminates`]). What an argument is says which of the caller's
@@ -38,7 +50,10 @@
 //! can choose its way down to a right-hand side.  A call whose case tree is
 //! stuck on a variable stays a call, `n + m`, rather than becoming the
 //! stuck `case` it would unfold to, which conversion checking could not see
-//! the end of.
+//! the end of.  So what it unfolds to is to have an end, with what is waiting
+//! in it: if it has none as it is written, `size e = 1 + (case e of ..)`, it
+//! has its `case`s put first ([`super::heads`]), and if there is none then
+//! either, it stays a constant (`Checker::unfolding`).
 //!
 //! A group that does not terminate stays opaque, and nothing is reported:
 //! it still runs, it just cannot compute in a type.  (Divergence as an
@@ -47,6 +62,8 @@
 //! identified by its binding site, so its instances could not be told apart.
 
 use super::core::{CaseAlt, Core, Head, Lvl};
+use super::calls::Graph;
+use super::heads::cases_first;
 use super::value::{Elim, Env, Spine, Value};
 use super::{BinderInfo, Checker, Ctx};
 use std::collections::{HashMap, HashSet};
@@ -68,6 +85,11 @@ pub(super) struct Unfold {
 }
 
 impl Unfold {
+    /// The whole of it, as it was written, and the environment that is in.
+    pub(super) fn whole(&self) -> (Env, Rc<Core>) {
+        (self.env.clone(), (0..self.arity).fold(self.body.clone(), |c, _| Rc::new(Core::Lam("x".into(), c))))
+    }
+
     /// One another package compiled: its case tree is closed, so it needs no
     /// environment.
     pub(super) fn closed(arity: usize, body: Rc<Core>, on_case: bool) -> Unfold {
@@ -88,7 +110,7 @@ impl Unfold {
 
 /// How a call's argument relates to one of the caller's parameters.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-enum Rel {
+pub(super) enum Rel {
     Unknown,
     Same,
     Smaller,
@@ -108,63 +130,44 @@ impl Rel {
 /// A call's summary: for each of the callee's parameters, the caller's
 /// parameter its argument came from, and how it relates to it. Each
 /// "parameter" is a [`Slot`].
-type Summary = Vec<Option<(usize, Rel)>>;
+pub(super) type Summary = Vec<Option<(usize, Rel)>>;
 
 /// A call: from which member of the group, to which, and its summary.
-type Call = (usize, usize, Summary);
+pub(super) type Call = (usize, usize, Summary);
 
-/// What the size-change test compares, of a definition of `n` parameters:
-/// the parameters themselves, and with measures (see the module docs) each
-/// one counted down, each counted up to a number, and each counted up to
-/// another, `Gap(q, p)` being `q - p`.
+/// What the size-change test compares, of what has `n` parameters: the
+/// parameters themselves, and with measures (see the module docs) each one
+/// counted down, and each counted up.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Slot {
+pub(super) enum Slot {
     Param(usize),
     Down(usize),
     Up(usize),
-    Gap(usize, usize),
 }
 
-/// The most parameters a definition may have for its gaps to be measured:
-/// there are as many as pairs of them.
-const MOST_GAPS: usize = 12;
+/// The most arguments a definition is taken to have.
+const MOST_ARGUMENTS: usize = 24;
 
-/// How many slots a definition of `n` parameters has.
-fn slots(n: usize) -> usize {
-    if n <= MOST_GAPS { 3 * n + n * n } else { 3 * n }
+/// How many slots there are for `n` parameters.
+pub(super) fn slots(n: usize) -> usize {
+    3 * n
 }
 
-fn slot(i: usize, n: usize) -> Slot {
-    match () {
-        _ if i < n => Slot::Param(i),
-        _ if i < 2 * n => Slot::Down(i - n),
-        _ if i < 3 * n => Slot::Up(i - 2 * n),
-        _ => Slot::Gap((i - 3 * n) / n, (i - 3 * n) % n),
+pub(super) fn slot(i: usize, n: usize) -> Slot {
+    match i / n {
+        0 => Slot::Param(i),
+        1 => Slot::Down(i - n),
+        _ => Slot::Up(i - 2 * n),
     }
 }
 
-/// Which slot of a definition of `n` parameters `s` is, if it has it.
-fn place(s: Slot, n: usize) -> Option<usize> {
+/// Which slot `s` is, of `n` parameters.
+pub(super) fn place(s: Slot, n: usize) -> usize {
     match s {
-        Slot::Param(p) => Some(p),
-        Slot::Down(p) => Some(n + p),
-        Slot::Up(p) => Some(2 * n + p),
-        Slot::Gap(q, p) => (n <= MOST_GAPS).then_some(3 * n + q * n + p),
+        Slot::Param(p) => p,
+        Slot::Down(p) => n + p,
+        Slot::Up(p) => 2 * n + p,
     }
-}
-
-/// A variable, or a number, in a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Atom {
-    Var(Lvl),
-    Lit,
-}
-
-/// What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-#[derive(Clone, Copy, Debug)]
-struct Fact {
-    lo: Atom,
-    hi: Atom,
 }
 
 /// How a recursive group's termination came out: whether it ends, and if
@@ -175,6 +178,10 @@ pub(super) struct Ends {
     /// whether there is something in it still to be found, which may yet
     /// be a call
     pub(super) unknown: bool,
+    /// whether what it comes to has any of it in it
+    pub(super) itself: bool,
+    /// whether some of it says that it may not end
+    pub(super) says_so: bool,
 }
 
 /// Whether a call of a group that is not seen to end counts an `Int` with no
@@ -189,6 +196,18 @@ pub enum Counted {
     /// either, where the call is in a definition local to another of the
     /// loop, so that a test in that is not known where the call is
     Apart,
+    /// nothing is counted: an instance is used in making it
+    Made,
+    /// nor here: it is given to what cannot be looked at, and so may be
+    /// called with anything
+    Handed,
+    /// functions are put inside each other more than are followed
+    Deep,
+    /// there is more to look at than is looked at
+    Many,
+    /// `f n = if n <= m then f (n + 1) else 0`: there is a test, which lets it
+    /// go past the largest `Int` to the smallest
+    Around,
 }
 
 /// One call and then another.
@@ -212,54 +231,94 @@ impl Checker {
         // definition with effects is not one, since it is not a parameter.
         // And only what is all there: what is still to be found in it might
         // be a call of it
-        if ended.ends && !ended.unknown && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
-            for (u, core) in members {
-                let (arity, body) = lambdas_of(core);
-                self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
-            }
+        let within = members.iter().any(|(u, _)| self.around.contains_key(u));
+        let plain = ended.ends && !ended.unknown && !ended.says_so;
+        let top = !within && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound);
+        let unfolding = if plain && top { self.unfolding(ctx, members, ended.itself) } else { None };
+        for (u, core) in unfolding.unwrap_or_default() {
+            let (arity, body) = lambdas_of(&core);
+            self.transparent.insert(u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
         }
         ended
+    }
+
+    /// What those of a group that ends unfold to from now on: what they are, if
+    /// that has an end written out, whatever they are given; or that with its
+    /// `case`s first ([`super::heads`]). An instance that has itself in its
+    /// fields, or what is in a group with it, is only looked into by a `case`,
+    /// as `unfold_instances` has it: `itself` is whether there is one.
+    fn unfolding(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)], itself: bool) -> Option<Vec<(usize, Rc<Core>)>> {
+        let stays = |u: &usize, core: &Rc<Core>| itself && (self.hints.contains(u) || self.trait_record(core).is_some());
+        let staying: HashSet<usize> = members.iter().filter(|(u, c)| stays(u, c)).map(|(u, _)| *u).collect();
+        let unfold = |all: Vec<(usize, Rc<Core>)>| all.into_iter().filter(|(u, _)| !staying.contains(u)).collect();
+        if Graph::new(self, ctx, members).normalises(&staying) {
+            return Some(unfold(members.to_vec()));
+        }
+        let first = |(u, c): &(usize, Rc<Core>)| Some((*u, if staying.contains(u) { c.clone() } else { cases_first(c, members)? }));
+        let moved: Vec<(usize, Rc<Core>)> = members.iter().map(first).collect::<Option<_>>()?;
+        Graph::new(self, ctx, &moved).normalises(&staying).then(|| unfold(moved))
     }
 
     /// Whether every loop of calls among `members`, defined in `ctx`, makes
     /// something smaller.
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
-        // with metavariables solved and definitions inlined, so that calls
-        // made through them are seen
-        let bodies: Vec<Rc<Core>> =
-            members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect();
-        let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
-        let group: Vec<(usize, &Rc<Core>, usize)> =
-            members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
-        Ends { unknown, ..self.all_end(ctx.lvl, &group) }
+                let normal: Vec<Rc<Core>> = members.iter().map(|(_, c)| self.quote(ctx.lvl, self.eval(&ctx.env, c))).collect();
+        let unknown = normal.iter().any(|c| super::elab::unknown_in(c));
+        let itself = normal.iter().any(|c| names(c, members));
+        Ends { unknown, itself, ..Graph::new(self, ctx, members).judge() }
     }
 
-    /// The same of their bodies, normal in a context of `base`, each with how
-    /// many arguments it takes.
-    pub(super) fn all_end(&self, base: Lvl, group: &[(usize, &Rc<Core>, usize)]) -> Ends {
-        let index: HashMap<usize, usize> = group.iter().enumerate().map(|(i, (u, ..))| (*u, i)).collect();
-        let arities: Vec<usize> = group.iter().map(|(.., n)| *n).collect();
-        let mut calls: HashSet<Call> = HashSet::new();
-        let mut counted = Counted::No;
-        for (f, (_, body, _)) in group.iter().enumerate() {
-            let (n, inner) = lambdas(body, arities[f]);
-            let mut walk = Walk {
-                base,
-                origin: (0..n).map(|p| Some((p, Rel::Same))).collect(),
-                splits: Vec::new(),
-                facts: Vec::new(),
-                counted,
-                index: &index,
-                arities: &arities,
-                from: f,
-                calls: &mut calls,
-            };
-            walk.term(inner, base + n);
-            counted = walk.counted;
+    /// The type of a definition, and the level it is in; `lvl` for one that is
+    /// closed.
+    pub(super) fn type_of(&self, u: usize, lvl: Lvl) -> Option<(Lvl, Rc<Value>)> {
+        match self.around.get(&u) {
+            Some((_, ty)) => Some((self.rec_defs.iter().rev().find(|d| d.unique == u)?.lvl, ty.clone())),
+            None => Some((lvl, self.constants.get(&u)?.clone())),
         }
-        let sizes: Vec<usize> = arities.iter().map(|&n| slots(n)).collect();
-        let ends = terminates(&calls.into_iter().collect::<Vec<_>>(), &sizes);
-        Ends { ends, counted: if ends { Counted::No } else { counted }, unknown: false }
+    }
+
+    /// How many arguments a recursive definition takes after the `n` it has
+    /// lambdas for, by its type: up to one with effects, which are had before
+    /// the rest are given. `f n = g` with a local `g : Nat -> Int` takes two:
+    /// a call that gives `f` both gives `g` the second.
+    pub(super) fn more_arguments(&self, u: usize, n: usize) -> usize {
+        self.type_of(u, 0).map_or(0, |(lvl, ty)| self.arguments(lvl, ty).saturating_sub(n))
+    }
+
+    /// How many arguments a type takes, up to one with effects.
+    pub(super) fn arguments(&self, lvl: Lvl, mut ty: Rc<Value>) -> usize {
+        let mut n = 0;
+        while n < MOST_ARGUMENTS {
+            let forced = self.force(ty);
+            let Value::Pi { cod, .. } = &*forced else { break };
+            ty = self.apply(cod, super::value::vvar(lvl + n, "x"));
+            n += 1;
+        }
+        n
+    }
+
+    /// The same of definitions taken out from where they are, `lifted`: each
+    /// a function of everything around it, and given that in every call.
+    pub(super) fn all_end(&self, ctx: &Ctx, group: &[(usize, Rc<Core>)], lifted: &[(usize, Rc<Core>)]) -> Ends {
+        Graph::of_lifted(self, ctx, group, lifted).judge()
+    }
+
+    /// Which of those each of them calls, or has something else call.
+    pub(super) fn who_calls(&self, ctx: &Ctx, lifted: &[(usize, Rc<Core>)]) -> Vec<Vec<usize>> {
+        Graph::of_lifted(self, ctx, lifted, lifted).who_calls()
+    }
+
+    /// What an instance is: under how many lambdas, for its parameters, it is
+    /// a trait's record, and that record's fields as they are written.
+    pub(super) fn trait_record(&self, core: &Rc<Core>) -> Option<(usize, Vec<Rc<Core>>)> {
+        let (n, mut body) = lambdas_of(core);
+        while let Core::Runtime(_, inner) = &**body {
+            body = inner;
+        }
+        let (head, args) = spine(body);
+        let Core::Opaque(c, _) = &**head else { return None };
+        let info = self.ctors.get(c).filter(|i| self.traits.contains(&i.data) && args.len() == i.params + i.fields)?;
+        Some((n, args[info.params..].iter().map(|a| (*a).clone()).collect()))
     }
 
     /// The instances of a recursive group checked at the top level that do
@@ -272,7 +331,7 @@ impl Checker {
             return;
         }
         for (u, core) in members {
-            if self.hints.contains(u) && !self.transparent.contains_key(u) {
+            if (self.hints.contains(u) || self.trait_record(core).is_some()) && !self.transparent.contains_key(u) {
                 let (arity, body) = lambdas_of(core);
                 self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: true });
             }
@@ -293,6 +352,19 @@ impl Checker {
         }
         let v = self.eval_tree(&env, &f.body)?;
         Some(self.apply_spine(v, &sp[f.arity..]))
+    }
+
+    /// The same, but what it unfolds to as it is written: the environment
+    /// its body is in, with its parameters, the body, and how many it has. If
+    /// `begun` is enough, its case tree need only choose where it starts.
+    pub(super) fn unfolds(&self, u: usize, sp: &Spine, begun: bool) -> Option<(Env, Rc<Core>, usize)> {
+        let f = self.transparent.get(&u).filter(|f| !f.on_case && sp.len() >= f.arity)?;
+        let mut env = f.env.clone();
+        for elim in &sp[..f.arity] {
+            let Elim::App(a) = elim else { return None };
+            env = env.push(a.clone());
+        }
+        (if begun { self.begins(&env, &f.body) } else { self.decides(&env, &f.body) }).then(|| (env, f.body.clone(), f.arity))
     }
 
     /// A transparent definition applied to `sp`, unfolded even where its
@@ -345,6 +417,29 @@ impl Checker {
         Some(self.force(self.apply_spine(record?, &sp[f.arity..])))
     }
 
+    /// Whether a case tree chooses where it starts, if it starts with a `case`.
+    pub(super) fn begins(&self, env: &Env, c: &Core) -> bool {
+        match c {
+            Core::Runtime(_, inner) => self.begins(env, inner),
+            Core::Let(_, e, body) => self.begins(&env.push(self.eval(env, e)), body),
+            Core::Case(scrutinee, alts) => self.choose(&self.force(self.eval(env, scrutinee)), alts).is_some(),
+            _ => true,
+        }
+    }
+
+    /// Whether a case tree chooses its way down to a right-hand side.
+    pub(super) fn decides(&self, env: &Env, c: &Core) -> bool {
+        match c {
+            Core::Runtime(_, inner) => self.decides(env, inner),
+            Core::Let(_, e, body) => self.decides(&env.push(self.eval(env, e)), body),
+            Core::Case(scrutinee, alts) => {
+                let v = self.force(self.eval(env, scrutinee));
+                self.choose(&v, alts).is_some_and(|(alt, fields)| self.decides(&fields.into_iter().fold(env.clone(), |e, f| e.push(f)), &alt.body))
+            }
+            _ => true,
+        }
+    }
+
     /// Evaluate a case tree, or give up where it cannot choose.
     fn eval_tree(&self, env: &Env, c: &Core) -> Option<Rc<Value>> {
         match c {
@@ -388,15 +483,14 @@ impl Checker {
     }
 }
 
-/// Up to `most` of the lambdas a term starts with: how many, and what is
-/// under them.
-fn lambdas(mut c: &Rc<Core>, most: usize) -> (usize, &Rc<Core>) {
-    let mut n = 0;
-    while let (true, Core::Lam(_, body)) = (n < most, &**c) {
-        n += 1;
-        c = body;
-    }
-    (n, c)
+/// Whether a term names one of these definitions.
+pub(super) fn names(c: &Rc<Core>, members: &[(usize, Rc<Core>)]) -> bool {
+    let found = std::cell::Cell::new(false);
+    c.transform(0, &|c, _| {
+        found.set(found.get() || matches!(&**c, Core::Opaque(u, _) if members.iter().any(|(v, _)| u == v)));
+        found.get().then(|| c.clone())
+    });
+    found.get()
 }
 
 /// How many arguments a recursive definition takes before its case tree.
@@ -406,7 +500,7 @@ pub(super) fn arity(core: &Rc<Core>) -> usize {
 
 /// How many lambdas an elaborated term starts with, looking through the
 /// notes elaboration leaves on them, and what is under them.
-fn lambdas_of(mut c: &Rc<Core>) -> (usize, &Rc<Core>) {
+pub(super) fn lambdas_of(mut c: &Rc<Core>) -> (usize, &Rc<Core>) {
     let mut n = 0;
     loop {
         match &**c {
@@ -420,285 +514,15 @@ fn lambdas_of(mut c: &Rc<Core>) -> (usize, &Rc<Core>) {
     }
 }
 
-/// Where a variable came from: which of the definition's parameters, and
-/// how it relates to it.
-type Origin = Option<(usize, Rel)>;
-
-/// Collecting a definition's calls to its group.
-struct Walk<'a> {
-    /// the level of the definition's first parameter
-    base: Lvl,
-    /// for each variable from `base` on: which parameter it came out of,
-    /// and whether it is smaller than it
-    origin: Vec<Origin>,
-    /// the splits around here: the constructor, the levels its arguments
-    /// were bound at, and where the variable split came from.  That
-    /// constructor applied to those variables is the variable again, so
-    /// `ack (S m) n` passes `ack`'s own first argument back.
-    splits: Vec<(usize, Vec<Lvl>, Origin)>,
-    /// what the tests around here say
-    facts: Vec<Fact>,
-    /// whether a call counts with no test to stop it
-    counted: Counted,
-    index: &'a HashMap<usize, usize>,
-    arities: &'a [usize],
-    from: usize,
-    calls: &'a mut HashSet<Call>,
-}
-
-impl Walk<'_> {
-    fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
-        if let Core::Var(i, _) = c {
-            let at = (lvl - i - 1).checked_sub(self.base)?;
-            return self.origin.get(at).copied().flatten();
-        }
-        // a split variable, put back together
-        let mut args = Vec::new();
-        let mut head = c;
-        while let Core::App(f, a) = head {
-            args.push(&**a);
-            head = f;
-        }
-        let Core::Opaque(u, _) = head else { return None };
-        args.reverse();
-        self.splits.iter().rev().find_map(|(c, vars, origin)| {
-            let same = c == u
-                && args.len() == vars.len()
-                && args.iter().zip(vars).all(|(a, v)| matches!(a, Core::Var(i, _) if lvl - i - 1 == *v));
-            same.then_some(*origin).flatten()
-        })
+/// A term's head and what it is applied to.
+pub(super) fn spine(c: &Rc<Core>) -> (&Rc<Core>, Vec<&Rc<Core>>) {
+    let (mut head, mut args) = (c, Vec::new());
+    while let Core::App(f, a) = &**head {
+        args.push(a);
+        head = f;
     }
-
-    /// The parameter a variable is, as it is.
-    fn param(&self, c: &Core, lvl: Lvl) -> Option<usize> {
-        match c {
-            Core::Runtime(_, inner) => self.param(inner, lvl),
-            Core::Var(..) => match self.origin_of(c, lvl) {
-                Some((p, Rel::Same)) => Some(p),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// A parameter plus or minus a number: which, and by how much.
-    fn stepped(&self, c: &Core, lvl: Lvl) -> Option<(usize, i64)> {
-        let Core::App(f, b) = c else {
-            return match c {
-                Core::Runtime(_, inner) => self.stepped(inner, lvl),
-                _ => None,
-            };
-        };
-        let Core::App(op, a) = &**f else { return None };
-        let number = |c: &Core| match c {
-            Core::Lit(idyllic_ast::Lit::Int(k)) if *k >= 1 => Some(*k),
-            _ => None,
-        };
-        match &**op {
-            Core::Prim(idyllic_builtins::Prim::IntSub) => Some((self.param(a, lvl)?, -number(b)?)),
-            Core::Prim(idyllic_builtins::Prim::IntAdd) => match (self.param(a, lvl), number(b), number(a), self.param(b, lvl)) {
-                (Some(p), Some(k), ..) | (.., Some(k), Some(p)) => Some((p, k)),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// The parameter a fact's variable is, as it is.
-    fn fact_param(&self, a: Atom) -> Option<usize> {
-        match a {
-            Atom::Var(l) => match self.origin.get(l.checked_sub(self.base)?) {
-                Some(Some((p, Rel::Same))) => Some(*p),
-                _ => None,
-            },
-            Atom::Lit => None,
-        }
-    }
-
-    /// A variable or a number, in a comparison.
-    fn atom(c: &Core, lvl: Lvl) -> Option<Atom> {
-        match c {
-            Core::Runtime(_, inner) => Self::atom(inner, lvl),
-            Core::Var(i, _) => Some(Atom::Var(lvl - i - 1)),
-            Core::Lit(idyllic_ast::Lit::Int(_)) => Some(Atom::Lit),
-            _ => None,
-        }
-    }
-
-    /// What a test says where it is true, and where it is false: `a < b`,
-    /// or else `b <= a`; `not t` (a `case` of `t` giving the other `Bool`)
-    /// the other way round.
-    fn condition(c: &Core, lvl: Lvl) -> Option<(Fact, Fact)> {
-        match c {
-            Core::Runtime(_, inner) => Self::condition(inner, lvl),
-            Core::App(f, b) => match &**f {
-                Core::App(op, a) if matches!(**op, Core::Prim(idyllic_builtins::Prim::IntLt)) => {
-                    let (a, b) = (Self::atom(a, lvl)?, Self::atom(b, lvl)?);
-                    Some((Fact { lo: a, hi: b }, Fact { lo: b, hi: a }))
-                }
-                _ => None,
-            },
-            Core::Case(scrutinee, alts) => {
-                let (yes, no) = Self::condition(scrutinee, lvl)?;
-                let gives = |b: bool| {
-                    alts.iter().find(|a| a.head == super::core::Head::Bool(b)).and_then(|a| match &*a.body {
-                        Core::Lit(idyllic_ast::Lit::Bool(v)) => Some(*v),
-                        _ => None,
-                    })
-                };
-                match (gives(true)?, gives(false)?) {
-                    (true, false) => Some((yes, no)),
-                    (false, true) => Some((no, yes)),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    /// Whether a test around here says `p` is above a number.
-    fn below(&self, p: usize) -> bool {
-        self.facts.iter().any(|f| f.lo == Atom::Lit && self.fact_param(f.hi) == Some(p))
-    }
-
-    /// Whether one says it is below a number.
-    fn above(&self, p: usize) -> bool {
-        self.facts.iter().any(|f| self.fact_param(f.lo) == Some(p) && f.hi == Atom::Lit)
-    }
-
-    /// Whether one says it is below the parameter `q`, or below some other
-    /// if there is none.
-    fn under_param(&self, p: usize, q: Option<usize>) -> bool {
-        self.facts.iter().any(|f| {
-            let hi = self.fact_param(f.hi);
-            self.fact_param(f.lo) == Some(p) && if q.is_some() { hi == q } else { hi.is_some() }
-        })
-    }
-
-    /// The summary of a call of a definition of `m` parameters with `args`.
-    fn summary(&mut self, m: usize, args: &[&Core], lvl: Lvl) -> Summary {
-        let n = self.arities[self.from];
-        let origins: Vec<Origin> = (0..m).map(|j| args.get(j).and_then(|a| self.origin_of(a, lvl))).collect();
-        let params: Vec<Option<usize>> = (0..m).map(|j| args.get(j).and_then(|a| self.param(a, lvl))).collect();
-        let steps: Vec<Option<(usize, i64)>> = (0..m).map(|j| args.get(j).and_then(|a| self.stepped(a, lvl))).collect();
-        for &(p, k) in steps.iter().flatten() {
-            if k < 0 && !self.below(p) {
-                self.counted = Counted::Down;
-            } else if k > 0 && !self.above(p) && !self.under_param(p, None) && self.counted == Counted::No {
-                self.counted = Counted::Up;
-            }
-        }
-        let from = |s: Slot, rel: Rel| place(s, n).map(|i| (i, rel));
-        (0..slots(m))
-            .map(|c| match slot(c, m) {
-                Slot::Param(j) => origins[j],
-                Slot::Down(j) => match (params[j], steps[j]) {
-                    (Some(p), _) => from(Slot::Down(p), Rel::Same),
-                    (_, Some((p, k))) if k < 0 && self.below(p) => from(Slot::Down(p), Rel::Smaller),
-                    _ => None,
-                },
-                Slot::Up(j) => match (params[j], steps[j]) {
-                    (Some(p), _) => from(Slot::Up(p), Rel::Same),
-                    (_, Some((p, k))) if k > 0 && self.above(p) => from(Slot::Up(p), Rel::Smaller),
-                    _ => None,
-                },
-                Slot::Gap(jq, jp) => match (params[jq]?, params[jp], steps[jp]) {
-                    (q, Some(p), _) if p != q => from(Slot::Gap(q, p), Rel::Same),
-                    (q, _, Some((p, k))) if p != q && k > 0 && self.under_param(p, Some(q)) => from(Slot::Gap(q, p), Rel::Smaller),
-                    _ => None,
-                },
-            })
-            .map(|s| s.filter(|(_, rel)| *rel != Rel::Unknown))
-            .collect()
-    }
-
-    fn under(&mut self, n: usize, origin: Origin, body: &Core, lvl: Lvl) {
-        self.origin.extend(std::iter::repeat_n(origin, n));
-        self.term(body, lvl + n);
-        self.origin.truncate(self.origin.len() - n);
-    }
-
-    fn term(&mut self, c: &Core, lvl: Lvl) {
-        match c {
-            Core::Lam(_, body) => self.under(1, None, body, lvl),
-            Core::Pi { grade, in_type, dom, cod, .. } => {
-                self.term(grade, lvl);
-                self.term(in_type, lvl);
-                self.term(dom, lvl);
-                self.under(1, None, cod, lvl);
-            }
-            Core::Let(_, e, body) => {
-                self.term(e, lvl);
-                let o = self.origin_of(e, lvl);
-                self.under(1, o, body, lvl);
-            }
-            // what comes out of a split is smaller than what went in; and a
-            // branch of a test knows what the test said
-            Core::Case(scrutinee, alts) => {
-                self.term(scrutinee, lvl);
-                let whole = self.origin_of(scrutinee, lvl);
-                let o = whole.map(|(p, _)| (p, Rel::Smaller));
-                let test = Self::condition(scrutinee, lvl);
-                for alt in alts.iter() {
-                    if let super::core::Head::Con(c) = alt.head {
-                        self.splits.push((c, (lvl..lvl + alt.vars.len()).collect(), whole));
-                    }
-                    let fact = match (alt.head, test) {
-                        (super::core::Head::Bool(true), Some((yes, _))) => Some(yes),
-                        (super::core::Head::Bool(false), Some((_, no))) => Some(no),
-                        _ => None,
-                    };
-                    self.facts.extend(fact);
-                    self.under(alt.vars.len(), o, &alt.body, lvl);
-                    if fact.is_some() {
-                        self.facts.pop();
-                    }
-                    if let super::core::Head::Con(_) = alt.head {
-                        self.splits.pop();
-                    }
-                }
-            }
-            Core::App(..) | Core::Opaque(..) => {
-                let mut args = Vec::new();
-                let mut head = c;
-                while let Core::App(f, a) = head {
-                    args.push(&**a);
-                    head = f;
-                }
-                args.reverse();
-                if let Core::Opaque(u, _) = head {
-                    if let Some(&to) = self.index.get(u) {
-                        let summary = self.summary(self.arities[to], &args, lvl);
-                        self.calls.insert((self.from, to, summary));
-                    }
-                } else {
-                    self.term(head, lvl);
-                }
-                for a in args {
-                    self.term(a, lvl);
-                }
-            }
-            Core::Row(labels, tails) => labels.iter().chain(tails).for_each(|c| self.term(c, lvl)),
-            Core::Handle(body, ret, ops) => {
-                self.term(body, lvl);
-                self.term(ret, lvl);
-                ops.iter().for_each(|op| self.term(&op.body, lvl));
-            }
-            Core::BoxTy(a, b) | Core::Comp(a, b) | Core::GradeAdd(a, b) | Core::GradeMul(a, b) | Core::GradeRange(a, b) => {
-                self.term(a, lvl);
-                self.term(b, lvl);
-            }
-            Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => self.term(a, lvl),
-            Core::Type(_)
-            | Core::LitTy(_)
-            | Core::Lit(_)
-            | Core::Prim(_)
-            | Core::Var(..)
-            | Core::Meta(_)
-            | Core::GradeLit(_)
-            | Core::Error => {}
-        }
-    }
+    args.reverse();
+    (head, args)
 }
 
 /// The size-change test: close the calls under composition, and look at every
@@ -711,7 +535,7 @@ impl Walk<'_> {
 /// two such lots of slots, say nothing and are left out. Of two ways between
 /// the same definitions, one that says less of every slot is kept alone: what
 /// comes before and after does as well by the other.
-fn terminates(calls: &[Call], sizes: &[usize]) -> bool {
+pub(super) fn terminates(calls: &[Call], sizes: &[usize]) -> bool {
     // the slots of all of them, and which go round smaller
     let starts: Vec<usize> = sizes.iter().scan(0, |at, n| Some(std::mem::replace(at, *at + n))).collect();
     let links = || {

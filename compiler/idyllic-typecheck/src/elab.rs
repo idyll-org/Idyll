@@ -96,7 +96,7 @@ impl Checker {
         if let Some(u) = x.unique {
             self.constants.insert(u, ty.clone());
         }
-        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty)
+        ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty, Rc::new([]))
     }
 
     /// Declare `x`, of a recursive group, about to be checked: the context
@@ -108,17 +108,147 @@ impl Checker {
     /// so each is another definition, with a unique of its own: everything
     /// kept of a definition is kept by that, what it is, how it unfolds,
     /// whether it ends. (What is said of the name is said of all of them.)
-    fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> (Ctx, Option<usize>) {
-        let Some(u) = x.unique.filter(|u| self.lets > 0 && self.constants.contains_key(u)) else {
+    ///
+    /// One inside another is known by where it is written, so a reference to
+    /// it names the variables around it too, `go n xs` for a `go` in what
+    /// takes `n`, as if it were a parameter of `go`'s.
+    ///
+    /// Why: what it is goes by them. `k t n = go n where go Z = Sigma t Refl;
+    /// ..` is a pair with `t` first, and a `go` that did not say whose would
+    /// be one for every `t`, first for `Z` and first for `S Z`, which makes
+    /// `Z` be `S Z`.
+    ///
+    /// It is the types that need them. What runs finds them around it, and
+    /// is given the term without ([`Checker::without_around`]).
+    pub(super) fn declare_recursive(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> (Ctx, Option<usize>) {
+        let Some(u) = x.unique.filter(|_| self.lets > 0) else {
             return (self.declare_constant(ctx, x, ty), x.unique);
         };
-        let copy = self.next_unique;
-        self.next_unique += 1;
-        if self.terminating.contains(&u) {
-            self.terminating.insert(copy);
+        let own = if self.constants.contains_key(&u) {
+            self.next_unique += 1;
+            if self.terminating.contains(&u) {
+                self.terminating.insert(self.next_unique - 1);
+            }
+            self.next_unique - 1
+        } else {
+            u
+        };
+        let known = |(l, b): &(Lvl, &super::Binder)| b.info == BinderInfo::Bound || (b.info == BinderInfo::Opaque && *l >= self.local_from);
+        let around = self.telescope(ctx, ctx.binders.iter().enumerate().filter(known).map(|(l, _)| l).collect());
+        if around.is_empty() {
+            self.constants.insert(own, ty.clone());
+            return (ctx.declare_opaque(x, own, ty, around), Some(own));
         }
-        self.constants.insert(copy, ty.clone());
-        (ctx.declare_opaque(x, copy, ty), Some(copy))
+        // the constant's own type is of them all; the slots' types, and its,
+        // moved under that many more
+        let k = around.len();
+        let moved = |c: &Rc<Core>, under: usize| {
+            c.transform(0, &|c, d| {
+                let Core::Var(i, n) = &**c else { return None };
+                let l = (ctx.lvl + d).checked_sub(i + 1).filter(|_| *i >= d)?;
+                let at = match around.iter().position(|a| *a == l) {
+                    Some(j) => d + under - j - 1,
+                    None => i + under,
+                };
+                Some(Rc::new(Core::Var(at, n.clone())))
+            })
+        };
+        let whole = around.iter().enumerate().rev().fold(moved(&self.quote(ctx.lvl, ty.clone()), k), |cod, (j, l)| {
+            Rc::new(Core::Pi {
+                name: ctx.binders[*l].name.clone(),
+                icit: Icit::Explicit,
+                grade: Core::grade(Grade::ZERO),
+                in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+                dom: moved(&self.quote(ctx.lvl, ctx.binders[*l].ty.clone()), j),
+                cod,
+            })
+        });
+        let whole = self.eval(&ctx.env, &whole);
+        self.constants.insert(own, whole);
+        self.around.insert(own, (k, ty.clone()));
+        (ctx.declare_opaque(x, own, ty, around), Some(own))
+    }
+
+    /// Some of a context's variables, each after those its type is of. They
+    /// come so but where one has been found to be more than it was: in the
+    /// second equation of `f RI = 1; f r = ..`, for an `r` that is an `RL q`,
+    /// `r` is a `Rep (List b)` and comes before `b`.
+    fn telescope(&self, ctx: &Ctx, mut left: Vec<Lvl>) -> Rc<[Lvl]> {
+        let of: std::collections::HashMap<Lvl, HashSet<Lvl>> = left
+            .iter()
+            .map(|&l| {
+                let found = std::cell::RefCell::new(HashSet::new());
+                self.quote(ctx.lvl, ctx.binders[l].ty.clone()).transform(0, &|c, d| {
+                    if let Core::Var(i, _) = &**c {
+                        found.borrow_mut().extend((ctx.lvl + d).checked_sub(i + 1).filter(|_| *i >= d));
+                    }
+                    None
+                });
+                (l, found.into_inner())
+            })
+            .collect();
+        let mut out = Vec::new();
+        while !left.is_empty() {
+            let free = left.iter().position(|l| !left.iter().any(|k| k != l && of[l].contains(k)));
+            out.push(left.remove(free.unwrap_or(0)));
+        }
+        out.into()
+    }
+
+    /// A term as it runs: with no reference to a recursive definition naming
+    /// what is around it.
+    pub(super) fn without_around(&self, c: &Rc<Core>) -> Rc<Core> {
+        if self.around.is_empty() {
+            return c.clone();
+        }
+        c.transform(0, &|c, _| {
+            let Core::App(..) = &**c else { return None };
+            let Core::Opaque(u, _) = &**head_of(c) else { return None };
+            let (k, _) = self.around.get(u)?;
+            let mut args = Vec::new();
+            let mut head = c;
+            while let Core::App(f, a) = &**head {
+                args.push(a);
+                head = f;
+            }
+            let rest = args.iter().rev().skip(*k);
+            Some(rest.fold(head.clone(), |f, a| Rc::new(Core::App(f, self.without_around(a)))))
+        })
+    }
+
+    /// A recursive definition inside another as a function of what is around
+    /// it too, as a reference to it names that ([`Checker::declare_recursive`]);
+    /// and the environment that is in, which is what is at the top level.
+    pub(super) fn taken_out(&self, u: usize) -> Option<(super::value::Env, Rc<Core>)> {
+        let (top, ctx) = self.inner.get(&u)?;
+        let core = &self.rec_defs.iter().rev().find(|d| d.unique == u)?.core;
+        let mut around: Vec<Lvl> = Vec::new();
+        let core = self.named_around(*top, ctx, &self.zonk(&self.resolve(core, ctx.lvl)), &mut around);
+        Some((ctx.env.outer(ctx.lvl - top), (0..around.len()).fold(core, |c, _| Rc::new(Core::Lam("_".into(), c)))))
+    }
+
+    /// `core`, of a context `ctx`, in one of the `top` slots at the top level
+    /// and then `around`, the slots of `ctx` a definition there is known by:
+    /// any other is a definition, which is put in its place.
+    fn named_around(&self, top: Lvl, ctx: &Ctx, core: &Rc<Core>, around: &mut Vec<Lvl>) -> Rc<Core> {
+        *around = self.telescope(ctx, ctx.binders.iter().enumerate().filter(|(l, b)| *l >= top && b.info != BinderInfo::Defined).map(|(l, _)| l).collect()).to_vec();
+        let k = around.len();
+        core.transform(0, &|c, d| {
+            let Core::Var(i, x) = &**c else { return None };
+            let l = (ctx.lvl + d).checked_sub(i + 1).filter(|_| *i >= d)?;
+            let at = match around.iter().position(|a| *a == l) {
+                Some(j) => d + k - j - 1,
+                None if l < top => top + k + d - l - 1,
+                None => {
+                    let value = self.named_around(top, ctx, &self.quote(ctx.lvl, ctx.value(l)), &mut Vec::new());
+                    return Some(value.transform(0, &|c, e| match &**c {
+                        Core::Var(i, x) if *i >= e => Some(Rc::new(Core::Var(i + d, x.clone()))),
+                        _ => None,
+                    }));
+                }
+            };
+            Some(Rc::new(Core::Var(at, x.clone())))
+        })
     }
 
     /// Elaborate an explicit `_`: a meta for its value, remembered so it can
@@ -666,7 +796,8 @@ impl Checker {
             return;
         }
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
-        let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
+        // (and by what is bound inside, as above)
+        let (effects, allowed) = (self.quote(FAR, effects), self.quote(FAR, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
     }
 
@@ -1406,7 +1537,7 @@ impl Checker {
                         let allowed = self.eval(&ctx.env, &allowed);
                         if let Some(effects) = self.effects_of(&usage) {
                             if !self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
-                                let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed.clone()));
+                                let (effects, allowed) = (self.quote(FAR, effects), self.quote(FAR, allowed.clone()));
                                 self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                             }
                         }
@@ -1493,16 +1624,20 @@ impl Checker {
                 let mut rhs = Usage::none();
                 let mut members = Vec::new();
                 for ((b, ty), unique) in bs.iter().zip(&sigs).zip(&own) {
+                    let before = self.nested.len();
                     let (core, usage) = match &b.ty {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
                         None => self.check(&ctx_rec, &b.rhs, ty.value.clone()),
                     };
+                    for n in &mut self.nested[before..] {
+                        n.inside = n.inside.or(*unique);
+                    }
                     // a constant has no effects for what uses it to have: an
                     // instance, say, whose field aborts (a function's are
                     // its type's)
                     if self.lets == 0 {
                         if let Some(effects) = self.effects_of(&usage) {
-                            let effects = self.quote(ctx_rec.lvl, effects);
+                            let effects = self.quote(FAR, effects);
                             let allowed = Rc::new(Core::Row(Vec::new(), Vec::new()));
                             self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                         }
@@ -1567,9 +1702,10 @@ impl Checker {
                     }
                 }
                 if self.lets > 0 {
+                    self.inner.extend(members.iter().map(|(u, _)| (*u, (self.local_from, ctx_rec.clone()))));
                     let group = Rc::new(members.clone());
                     for (unique, name, node, ty) in named {
-                        self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged });
+                        self.nested.push(super::closing::Nested { unique, name, node, ctx: ctx_rec.clone(), group: group.clone(), ty, judged, inside: None });
                     }
                 }
                 for (b, ty) in bs.iter().zip(&sigs) {
@@ -1840,6 +1976,20 @@ impl Checker {
                     _ => self.infer(ctx, f),
                 };
                 let (f_c, f_ty) = self.insert(ctx, f.id, f_c, f_ty, &mut f_usage);
+                // a variable a signature mentions and does not bind is of
+                // whatever type it is used at, but for a function's: what
+                // calling one does is not told by that. So it is a name
+                // nothing has, misspelt as often as not
+                let unbound = |x: &hir::Ident| x.unique.is_some_and(|u| self.unbound.contains(&u));
+                match (&f.kind, &*f_ty) {
+                    (TermKind::Var(x), Value::Flex(m, _)) if unbound(x) && !matches!(a.kind, TermKind::BoxIntro(_)) => {
+                        self.error(f.id, TypeErrorKind::NotBound(x.text.clone()));
+                        // (said once, and nothing more of what it is)
+                        self.fill(*m, Rc::new(Value::Error));
+                        return err();
+                    }
+                    _ => {}
+                }
                 match (&*f_ty, &a.kind) {
                     // Juxtaposing brackets to a *type* is the graded modality,
                     // `a [r]`, not an application to a promoted `r`: types
@@ -1931,6 +2081,10 @@ impl Checker {
                     // universe that turns out to be (a signature's own
                     // universe is never asked for)
                     TermKind::Omitted => {
+                        // (one that is named elsewhere too, by a constraint
+                        // say, `f a -> Functor f => f b`, is told by that)
+                        let told = |x: &usize| !named_uncalled(cod, *x);
+                        self.unbound.extend(mx.as_ref().and_then(|x| x.unique).filter(told));
                         let c = self.fresh_meta(ctx, dom.id, format!("the type of {name}"));
                         let v = self.eval(&ctx.env, &c);
                         (c, v, 0, Usage::none())
@@ -2884,6 +3038,20 @@ impl Checker {
     }
 }
 
+/// Whether a signature names a variable anywhere but as what is called in
+/// `f a`.
+fn named_uncalled(t: &hir::Term, x: usize) -> bool {
+    let is = |t: &hir::Term| matches!(&t.kind, TermKind::Var(y) if y.unique == Some(x));
+    match &t.kind {
+        TermKind::Var(_) => is(t),
+        TermKind::App(f, a) => (!is(f) && named_uncalled(f, x)) || named_uncalled(a, x),
+        TermKind::Pi(_, _, _, a, b) | TermKind::Eff(a, b) => named_uncalled(a, x) || named_uncalled(b, x),
+        TermKind::Row(labels, tail) => labels.iter().chain(tail.as_deref()).any(|t| named_uncalled(t, x)),
+        TermKind::BoxIntro(t) | TermKind::Ann(t, _) => named_uncalled(t, x),
+        _ => false,
+    }
+}
+
 /// A constructor's signature, `C : a -> Vec n a -> Vec (S n) a`, with each of
 /// How many explicit parameters a definition's equations take: its
 /// lambdas, or its clauses' patterns. Only those of its signature's arrows
@@ -2935,7 +3103,7 @@ pub(super) const IMPLICIT: &str = "the implicit argument ";
 const TYPES: [&str; 4] = ["the type of ", "the argument type of ", "the result type of ", "what to look for"];
 
 /// Further than every level there is.
-const FAR: Lvl = 1 << 32;
+pub(super) const FAR: Lvl = 1 << 32;
 
 /// The metavariable an application is of, if it is of one.
 fn meta_head(c: &Rc<Core>) -> Option<MetaVar> {

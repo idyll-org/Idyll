@@ -6,9 +6,8 @@
 -- - a goal, `?name`, not filled in yet;
 -- - a native, whose type is a declaration (`Reached.natives`);
 -- - a definition that refers to itself and that nothing showed to end
---   (`Reached.vouched`): `@terminating` says so, and so does being an
---   instance, whose uses of itself the termination check does not see
---   (`Surface`'s `Item.Instance`).
+--   (`Reached.vouched`): `@terminating` says so, and so does `@derive`, of
+--   the instances it writes (`Surface`'s `Item.Derived`).
 --
 -- The course (`Prompt`'s `:learn`) asks this of an exercise. Nothing here
 -- reads source: a name in a comment, or the same name somewhere else, is

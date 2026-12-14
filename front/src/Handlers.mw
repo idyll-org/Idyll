@@ -195,11 +195,16 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
                     let opsU = V.foldl (\acc r -> U.add acc (snd r)) (U.none ()) done in
                     -- what the handle does: the body's other effects, and what
                     -- the clauses do; resuming is the same again
+                    -- (in an alternative of a `case` on a variable, resuming
+                    -- does what it does where that variable is what it is
+                    -- there: `if c then k x else 9` has `?r True` in it, which
+                    -- under that test is `?r c`)
                     let resumedKey = Va.atomKey (force tc resumed) in
+                    let isResumed = \v -> match (force tc v, force tc resumed) with | (Value.Flex m _, Value.Flex n _) -> m == n | _ -> False in
                     let clauseRow = row tc (V.append (U.effectsOf retU) (U.effectsOf opsU)) in
                     (match rowParts tc clauseRow with
                      | Row.Row cls cts ->
-                         let total = row tc (V.concat [[rest], V.map snd cls, V.map snd (V.filter (\kv -> fst kv != resumedKey) cts)]) in
+                         let total = row tc (V.concat [[rest], V.map snd cls, V.map snd (V.filter (\kv -> fst kv != resumedKey and not (isResumed (snd kv))) cts)]) in
                          -- (a clause may have made resuming more already: one
                          -- giving back a function that resumes and performs
                          -- the handled effect itself; claiming more is sound)

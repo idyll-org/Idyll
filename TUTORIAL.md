@@ -238,7 +238,7 @@ The checker does the marking. A definition has to be yours, with no goals
 left; it has to have the type asked for, as the checker compares types;
 and some tests are run on it. What else is in your session doesn't get in
 the way, unless the definition uses it. A proof that leans on
-`@terminating`, on an instance that uses itself, or on one of the array
+`@terminating`, on a derived instance that uses itself, or on one of the array
 natives, whose types the checker takes on trust, proves nothing, and isn't
 accepted. An answer that is a type is compared the same way, so a type
 that computes to the one wanted is as good as it, and a different universe
@@ -1240,6 +1240,54 @@ record, its methods given by equations as any definition's are, the
 trait's defaults for those it leaves out. So `describe` is found by the
 type it is used at, and the instance for lists, which wants its elements',
 finds itself for the rest of the list.
+
+That makes it a recursive definition as any is, each of its methods apart:
+one that may not end has to say so (see [Div](#div)), or a `magic : Int ->
+a` could be had at any type at all. What it calls with itself is looked at
+too, so a tree whose branches are in a list is fine, or in a list of pairs,
+or a `Maybe` of one:
+
+```
+data Rose a = Rose a (List (Rose a))
+
+instance Describe a => Describe (Rose a) where
+  describe (Rose.Rose x kids) = describe x ++ describe kids
+
+describe (Rose.Rose 1 (Rose.Rose 2 Nil :: Nil))
+-- "12.,."
+```
+
+What it is called with has to be *part* of what it was given, taken out of
+it by a pattern, as for any recursion on data. These do end, and are refused,
+as what they go on with was made and not taken out:
+
+| refused | write |
+|---|---|
+| a child put in another constructor: `describe (When c ss) = .. ++ describe (Both ss)` | a function that both use, as below |
+| children turned about first: `map describe (reverse kids)` | `reverse (map describe kids)` |
+| two lists of children zipped: `all (\(x, y) -> x == y) (zip xs ys)` | `xs == ys` |
+| the same arguments, changed about: `B b == A a = A a == B b` | what that equation gives |
+| children filtered, `filter p kids`, or got out of a `Map`, an array, a `Vector` or a `HashMap`: `debug (toList m)` | `@terminating` before the instance, which says that it ends |
+
+```
+data Stmt = Say String | Both (List Stmt) | When String (List Stmt)
+
+each : List Stmt -> (Stmt -> String) -> String
+each Nil f = ""
+each (s :: ss) f = f s ++ ";" ++ each ss f
+
+instance Describe Stmt where
+  describe (Stmt.Say x) = x
+  describe (Stmt.Both ss) = "{" ++ each ss describe ++ "}"
+  describe (Stmt.When c ss) = "when ${c} {" ++ each ss describe ++ "}"
+
+describe (Stmt.When "x" (Stmt.Say "y" :: Nil))
+-- "when x {y;}"
+```
+
+A method that may well not end says `! Div` in the trait. And
+a method that is no function, `zero : a`, is worked out when the instance
+is made, so it can't use the instance's others.
 
 A trait may have *superclasses*, written as constraints before its name.
 They are fields of its record, found for each instance, and what wants the
@@ -2460,7 +2508,9 @@ The check is Agda's: every loop of calls, however roundabout, must make
 some argument smaller, where smaller means taken out of it by matching.
 That covers ordinary structural recursion, mutual recursion, and
 Ackermann's function, which is smaller in one argument or else the same
-in it and smaller in the other. A function it can't see finishing has to
+in it and smaller in the other. A function given to another is followed
+there, so `size (Node x kids) = 1 + sum (map size kids)` is fine, as each
+of the `kids` is smaller. A function it can't see finishing has to
 say so, with the effect `Div`; it still runs, but it can't be used in a
 type at all (see [Effects](#effects)).
 
@@ -2591,6 +2641,22 @@ count : Int -> Int ! Div
 0 : Int
 ```
 
+What counts is what the program does, not what it comes to. `f n = let u =
+f n in 3` never gives its `3`, as `u` is worked out first:
+
+```
+> f : Int -> Int
+f n = let u = f n in 3
+
+Error: f may not terminate
+   │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
+f : (_ : [1] Int) -> Int
+```
+
+A definition may be given to another, which is looked at with it: `size
+(Rose x kids) = 1 + sum (map size kids)` ends, as `map` gives `size` what
+is in `kids`.
+
 `count (0 - 1)` goes on for ever: a negative `n` is never `0`. An `Int`
 has no constructor a match could take apart, so a recursion on one is
 seen to end where a test bounds what it counts. Counting down, a call on
@@ -2610,6 +2676,23 @@ up i n = if i < n then up (i + 1) n else i
 up : Int -> Int -> Int
 > (countdown 3, up 0 5)
 (0, 5) : (Int, Int)
+```
+
+It has to stop before the largest `Int` there is, after which comes the
+smallest. Where `i < n`, `i + 1` is never past it. Where `i <= n` it may
+be, as `n` may be the largest, and so may `i + 2` either way:
+
+```
+> upTo : Int -> Int -> Int
+upTo i n = if i <= n then upTo (i + 1) n else i
+
+Error: upTo may not terminate
+   │ ╰── no argument gets smaller on every round of its recursion, so it has the effect Div
+upTo : Int -> Int -> Int
+> upTo : Int -> Int -> Int
+upTo i n = if i < n then upTo (i + 1) n else i + 1
+
+upTo : Int -> Int -> Int
 ```
 
 Calling a function with `Div` has `Div` too, so it spreads to whatever
@@ -2686,8 +2769,15 @@ halve : Int -> Int
 3 : Int
 ```
 
+It goes before an instance too, for all of its methods. What `@derive`
+writes is taken to end. It speaks for what it is on, with whatever is
+defined inside that, and for nothing else: another definition that goes
+round with it is judged as ever, and needs a mark of its own.
+
 That is a promise, and nothing checks it: a `@terminating` definition
-that loops loops without `Div` to say it might. Such a definition still
+that loops loops without `Div` to say it might. So may one with `Mut`, which
+can call itself through a cell it is kept in (see [Std](#the-standard-library)):
+the effect says as much, since nothing can handle it. Such a definition still
 isn't computed inside a type, which only a recursion seen to end is.
 
 ### Types are total
@@ -4321,7 +4411,7 @@ carries on after an error, so one input can report several problems.
 | `cannot tell whether this pattern applies` | matching needs two indices to be equal, and they neither compute to the same thing nor to different constructors |
 | `not impossible`, `dot pattern does not match` | an `impossible` or `.e` that matching doesn't bear out |
 | `effects not allowed` | something has effects the type it is checked against doesn't allow; with no row, a type allows none |
-| `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div` |
+| `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div`; or an instance one of whose methods is one, or is made of itself (see [Traits](#traits)) |
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
@@ -4389,7 +4479,7 @@ input can still be checked.
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
-| `@terminating` | before a signature: the definition ends, though the checker can't see why |
+| `@terminating` | before a signature or an instance: the definition ends, though the checker can't see why |
 | `\x -> e`, `\_ -> e` | lambda; `_` for a parameter it doesn't name |
 | `\(x : t) -> e` | lambda with a typed parameter |
 | `\x (y z : t) -> e` | several parameters |

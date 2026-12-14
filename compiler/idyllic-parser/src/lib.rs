@@ -194,8 +194,8 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Some(at), _) => return Err((at, "@native goes on a signature, f : a".into())),
     };
     if let Some(at) = terminating {
-        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
-            return Err((at, "@terminating goes on a definition's signature, f : a".into()));
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. }) | Item::Instance(..)) {
+            return Err((at, "@terminating goes on a definition's signature, f : a, or before an instance".into()));
         }
     }
     if let Some(at) = hint {
@@ -552,13 +552,14 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
             }
             Item::Use(u) => program.uses.push(u),
             Item::Fixity => {}
-            // an instance is a hint, unless it is named, and ends: what it
-            // refers to of itself is under its methods' lambdas
+            // an instance is a hint, unless it is named
             Item::Instance(decls, name, named) => {
                 if !named {
                     program.hints.push(name.clone());
                 }
-                program.terminating.push(name.clone());
+                if terminating {
+                    program.terminating.push(name.clone());
+                }
                 program.visibility.extend(vis.map(|v| (name.clone(), v)));
                 program.decls.extend(decls);
             }
@@ -2132,8 +2133,10 @@ where
             .then(lambda_binder(term.clone()).repeated().at_least(1).collect::<Vec<Vec<LPat>>>())
             .then_ignore(just(Token::RArrow))
             .then(term.clone())
-            .map(|((backslash, groups), body)| {
-                let span = backslash.merge(body.span);
+            .map_with(|((backslash, groups), body), e| {
+                // (to the end, with the `)` of a body in parentheses; and so of
+                // the others here)
+                let span = backslash.merge(span_of(e.span()));
                 let pats: Vec<LPat> = groups.into_iter().flatten().collect();
                 // `\{a} x -> e` names an implicit argument, which only an
                 // equation's patterns can: such a lambda is one equation
@@ -2165,8 +2168,8 @@ where
             .then(let_decls)
             .then_ignore(just(Token::In))
             .then(term.clone())
-            .map(|((let_span, decls), body)| {
-                let span = let_span.merge(body.span);
+            .map_with(|((let_span, decls), body), e| {
+                let span = let_span.merge(span_of(e.span()));
                 Spanned::new(Term::Let(decls, Box::new(body)), span)
             });
 
@@ -2187,8 +2190,8 @@ where
             )))
             .then_ignore(just(Token::In))
             .then(term.clone())
-            .map(|((let_span, (x, boxed)), body)| {
-                let span = let_span.merge(body.span);
+            .map_with(|((let_span, (x, boxed)), body), e| {
+                let span = let_span.merge(span_of(e.span()));
                 Spanned::new(Term::LetBox(x, Box::new(boxed), Box::new(body)), span)
             });
 
@@ -2234,8 +2237,8 @@ where
             .then(term.clone())
             .then(just(Token::Then).map_with(|_, e| span_of(e.span())).then(term.clone()))
             .then(just(Token::Else).map_with(|_, e| span_of(e.span())).then(term.clone()))
-            .map(|(((if_span, c), (then_span, a)), (else_span, b))| {
-                let span = if_span.merge(b.span);
+            .map_with(|(((if_span, c), (then_span, a)), (else_span, b)), e| {
+                let span = if_span.merge(span_of(e.span()));
                 let alt = |b: bool, at: Span, body: LTerm| Alt {
                     pat: Spanned::new(Pat::Lit(Lit::Bool(b)), at),
                     rhs: Rhs::Plain(body),

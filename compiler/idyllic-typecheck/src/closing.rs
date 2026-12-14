@@ -47,6 +47,8 @@ pub(super) struct Nested {
     pub ty: VTy,
     /// whether its group has been judged, having nothing unknown in it
     pub judged: bool,
+    /// the recursive definition it is inside of, if any
+    pub inside: Option<usize>,
 }
 
 /// A member of a recursive group at the top level: its unique, its name, where
@@ -157,7 +159,8 @@ impl Checker {
             if let Value::Comp(_, row) = &*what {
                 if !self.row_is_empty(row) && !self.row_has_error(row) {
                     let node = info.node;
-                    let effects = self.quote(at, self.shown_row(row.clone()));
+                    // (it may be told by what is bound inside)
+                    let effects = self.quote(super::elab::FAR, self.shown_row(row.clone()));
                     self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed: Rc::new(Core::Row(Vec::new(), Vec::new())) });
                     continue;
                 }
@@ -179,6 +182,14 @@ impl Checker {
     /// own calls show. `top` is the declaration's own group, if it is a
     /// recursive one, in `ctx`. Whether none of the second goes through that
     /// and may not end.
+    ///
+    /// `@terminating` vouches for what it is on, with what is defined inside
+    /// that, which is part of it, and for nothing else: one that is not
+    /// marked is judged with all that it goes round with, those that are
+    /// marked among them, as a group at the top level is. Where all of a
+    /// recursion is marked, what there is of it inside is judged without
+    /// what the mark is on: that ends, so only what goes round without it
+    /// may not.
     ///
     /// A type has terms in it, and so may have any of this, as a definition
     /// does: a constructor's, an operation's, a native's.
@@ -219,7 +230,7 @@ impl Checker {
         let lifted: Vec<(usize, Rc<Core>)> = defs
             .iter()
             .map(|(u, lvl, core)| {
-                let given = self.zonk(core).transform(0, &|c, d| {
+                let given = self.without_around(&self.zonk(core)).transform(0, &|c, d| {
                     let Core::Opaque(v, _) = &**c else { return None };
                     let around = *at.get(v)?;
                     Some((base..around).fold(c.clone(), |f, l| Rc::new(Core::App(f, Rc::new(Core::Var(lvl + d - l - 1, "_".into()))))))
@@ -232,42 +243,34 @@ impl Checker {
         // (none of them unfolding, which would hide a call)
         let unfolding: Vec<(usize, super::termination::Unfold)> =
             lifted.iter().filter_map(|(u, _)| Some((*u, self.transparent.remove(u)?))).collect();
-        // (what one is given it may call: a function around it, say, which is
-        // given it as everything around it is)
-        let place: HashMap<usize, usize> = lifted.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
-        let named = |c: &Rc<Core>| -> Vec<usize> {
-            let found = std::cell::RefCell::new(Vec::new());
-            c.transform(0, &|c, _| {
-                if let Core::Opaque(u, _) = &**c {
-                    found.borrow_mut().extend(place.get(u).copied());
-                }
-                None
-            });
-            found.into_inner()
-        };
-        let calls = std::cell::RefCell::new(vec![Vec::new(); lifted.len()]);
-        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect();
-        for (i, body) in bodies.iter().enumerate() {
-            calls.borrow_mut()[i].extend(named(body));
-            body.transform(0, &|c, _| {
-                if let Core::App(_, given) = &**c {
-                    if let Core::Opaque(u, _) = &**super::elab::head_of(c) {
-                        if let Some(&to) = place.get(u) {
-                            let given = named(given);
-                            calls.borrow_mut()[to].extend(given);
-                        }
-                    }
-                }
-                None
-            });
-        }
-        let calls = calls.into_inner();
+        let calls = self.who_calls(ctx, &lifted);
         let mut opaque: HashSet<usize> = HashSet::new();
-        for round in super::positivity::strongly_connected(&calls) {
+        let marked = |u: usize| {
+            let mut at = Some(u);
+            while let Some(u) = at.filter(|u| !self.terminating.contains(u)) {
+                at = nested.iter().find(|n| n.unique == u).and_then(|n| n.inside);
+            }
+            at.is_some()
+        };
+        let vouched: HashSet<usize> = lifted.iter().map(|(u, _)| *u).filter(|u| marked(*u)).collect();
+        // a round of calls, or where all of it is vouched for, what goes round
+        // in it without those that are marked
+        let rounds = |round: Vec<usize>| {
+            let is_marked = |i: &usize| self.terminating.contains(&lifted[*i].0);
+            if !round.iter().all(|&i| vouched.contains(&lifted[i].0)) || !round.iter().any(is_marked) {
+                return vec![round];
+            }
+            let rest: HashSet<usize> = round.into_iter().filter(|i| !is_marked(i)).collect();
+            let within = |(i, to): (usize, &Vec<usize>)| if rest.contains(&i) { to.iter().copied().filter(|j| rest.contains(j)).collect() } else { Vec::new() };
+            let within: Vec<Vec<usize>> = calls.iter().enumerate().map(within).collect();
+            super::positivity::strongly_connected(&within).into_iter().filter(|r| r.iter().all(|i| rest.contains(i))).collect()
+        };
+        let rounds: Vec<Vec<usize>> = super::positivity::strongly_connected(&calls).into_iter().flat_map(rounds).collect();
+        for round in rounds {
             let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();
             let across = members.iter().any(|u| home(*u) != home(members[0]));
-            let vouched = members.iter().any(|u| self.terminating.contains(u) || failed.contains(u));
-            if !across || vouched {
+            // (one that calls nothing round has nothing to be judged by)
+            if (round.len() == 1 && !calls[round[0]].contains(&round[0])) || members.iter().any(|u| failed.contains(u)) {
                 continue;
             }
             let silent = members.iter().all(|u| {
@@ -276,17 +279,16 @@ impl Checker {
             let counted = if silent {
                 Counted::No
             } else {
-                let group: Vec<(usize, &Rc<Core>, usize)> =
-                    round.iter().map(|&i| (lifted[i].0, &bodies[i], super::termination::arity(&lifted[i].1))).collect();
-                let ended = self.all_end(base, &group);
+                let group: Vec<(usize, Rc<Core>)> = round.iter().map(|&i| lifted[i].clone()).collect();
+                let ended = self.all_end(ctx, &group, &lifted);
                 if ended.ends {
                     continue;
                 }
                 // (what counts may be under a test in another of them)
-                if ended.counted == Counted::No { Counted::No } else { Counted::Apart }
+                if across && matches!(ended.counted, Counted::Down | Counted::Up) { Counted::Apart } else { ended.counted }
             };
             opaque.extend(&members);
-            for u in members.iter().filter(|_| !silent) {
+            for u in members.iter().filter(|u| !silent && (!vouched.contains(u) || members.iter().all(|u| vouched.contains(u)))) {
                 let own: Vec<(usize, Rc<Core>)> = self.rec_defs[mark..].iter().filter(|d| d.unique == *u).map(|d| (*u, d.core.clone())).collect();
                 if let Some(n) = nested.iter().find(|n| n.unique == *u) {
                     self.may_not_end(n.ctx.lvl, (*u, &n.name, n.node), &n.ty, &own, counted);
@@ -303,19 +305,24 @@ impl Checker {
     /// A definition not seen to end reported, unless its type says so or it
     /// is vouched for, or it has been.
     pub(super) fn may_not_end(&mut self, lvl: Lvl, (unique, name, node): (usize, &str, NodeId), ty: &VTy, members: &[(usize, Rc<Core>)], counted: Counted) {
-        let said = |e: &super::TypeError| e.node == node && matches!(e.kind, TypeErrorKind::MayNotTerminate(..));
+        let said = |e: &super::TypeError| e.node == node && matches!(e.kind, TypeErrorKind::MayNotTerminate(..) | TypeErrorKind::InstanceMayNotTerminate(..));
         if self.terminating.contains(&unique) || self.errors.iter().any(said) {
             return;
         }
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
         if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
-            self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted));
+            let kind = match self.trait_record(core) {
+                Some(_) if name.contains("#instance") => TypeErrorKind::InstanceMayNotTerminate(self.instance_head(lvl, ty.clone()), counted),
+                Some(_) => TypeErrorKind::InstanceMayNotTerminate(name.to_string(), counted),
+                None => TypeErrorKind::MayNotTerminate(name.to_string(), counted),
+            };
+            self.error(node, kind);
         }
     }
 
     /// `core` with what each metavariable in it was solved with in its
     /// place.
-    fn zonk(&self, core: &Rc<Core>) -> Rc<Core> {
+    pub(super) fn zonk(&self, core: &Rc<Core>) -> Rc<Core> {
         core.transform(0, &|c, _| match &**c {
             Core::Meta(m) => match &self.metas[*m] {
                 MetaEntry::Solved(v, info) => Some(self.zonk(&self.solution(v, info))),

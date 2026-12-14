@@ -245,8 +245,10 @@ const BEYOND_STRATA: &[(&str, &[&str])] = &[
         &["a5", "b1", "iso", "final-tagless-record"],
     ),
     (
-        "`Just k` at `Maybe (a -> r)`, of a `k` whose type says it uses its `a` once",
-        &["a-resumption-as-a-value"],
+        // given to `Just` at `Maybe (a -> r)`, and to a local recursion in the
+        // clause, which is given what is around it
+        "a resumption is to it an `a -> r`, and its type says that it uses its `a` once",
+        &["a-resumption-as-a-value", "a-clause-with-a-local-function-of-what-it-is-given"],
     ),
 ];
 
@@ -1287,6 +1289,26 @@ fn front_draws_what_is_wrong_in_the_file_it_is_in() {
     std::fs::write(root.join("src/Pong.idl"), "use Ping (ping)\n\n@pub\npong : Int\npong = missing\n").unwrap();
     let (said, ok) = front_tool(&exe, &root, &["build"]);
     assert!(!ok && said.contains("Pong.idl:5:8") && said.contains(" 5 │ pong = missing"), "{said}");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// What is only to be said of a package, a hole filled in or a case that cannot
+/// be, is said, and the package built and run.
+#[test]
+fn front_builds_what_it_only_warns_of() {
+    let Ok(exe) = front() else {
+        eprintln!("no front/ to build with");
+        return;
+    };
+    let root = std::env::temp_dir().join(format!("idyll-front-warned-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("src")).expect("a directory");
+    std::fs::write(root.join("Idyll.toml"), "[package]\nname = \"Warned\"\nversion = \"0.1.0\"\n").unwrap();
+    std::fs::write(root.join("src/Main.idl"), "h : Int -> Int\nh n = let x = (n : _) in x\n\nmain : () -> () ! Eff\nmain () = putStrLn \"${h 4}\"\n").unwrap();
+    let home = std::env::temp_dir().join("idyll-front-home");
+    let out = std::process::Command::new(&exe).arg("run").current_dir(&root).env("IDYLL_HOME", home).output().expect("front/ runs");
+    let (said, warned) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success() && said.contains("4"), "{said}{warned}");
+    assert!(warned.contains("Warning: found hole") && warned.contains("Main.idl:2:20"), "{said}{warned}");
     let _ = std::fs::remove_dir_all(&root);
 }
 

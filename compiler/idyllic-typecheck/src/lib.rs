@@ -102,11 +102,13 @@
 //! * There is no syntax for giving an implicit argument explicitly.
 
 mod auto;
+mod calls;
 mod closing;
 pub mod core;
 pub mod grade;
 mod elab;
 mod eval;
+mod heads;
 pub mod handlers;
 mod linear;
 mod literals;
@@ -118,6 +120,7 @@ pub mod prune;
 mod positivity;
 mod sequences;
 mod termination;
+mod trace;
 mod tests;
 pub mod typer;
 mod unify;
@@ -332,6 +335,9 @@ pub enum TypeErrorKind {
     RecursiveBindingNeedsSignature(String),
     /// should not happen if the renamer ran; defensive
     UnknownVariable(String),
+    /// A name that nothing in scope has, applied in a signature: a variable
+    /// the signature is for any of, if nothing more were asked of it.
+    NotBound(String),
     /// a metavariable that unification never pinned down
     UnsolvedMeta(String),
     /// something a signature, a field or a kind does not say (`None` for a
@@ -469,6 +475,9 @@ pub enum TypeErrorKind {
     /// a recursion not seen to end, and whether it counts an `Int` down
     /// with no test to stop it
     MayNotTerminate(String, termination::Counted),
+    /// The same of an instance, some method of which calls itself; or whose
+    /// record is used in making it.
+    InstanceMayNotTerminate(String, termination::Counted),
     /// `b ! e` anywhere but after an arrow or as a definition's type
     EffectOutsideArrow,
     /// effects left over at the top of the program
@@ -532,6 +541,22 @@ pub enum Positivity {
     AtAll,
     /// somewhere nothing is known about, such as under a type variable
     Unknown,
+}
+
+/// What to do about a recursion that is not seen to end, going through a call
+/// of `name`: what would let it be, if that is known, or `or`.
+fn not_seen_to_end(name: &str, counted: &termination::Counted, or: &str) -> String {
+    use termination::Counted;
+    let why = match counted {
+        Counted::Down => format!("an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever"),
+        Counted::Apart => "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call".into(),
+        Counted::Around => "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n".into(),
+        Counted::Handed => "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything".into(),
+        Counted::Deep => "functions are put inside each other here more than are followed, so it is not known what each is called with: give some of them a name, with what they take".into(),
+        Counted::Many => "there is more here than is looked at: what some of it does may be put in definitions that do not call it back".into(),
+        Counted::Up | Counted::Made | Counted::No => return or.into(),
+    };
+    format!("{why}. Or {or}")
 }
 
 /// A row as a phrase: `Div`, `{Log, Div}`, or "none".
@@ -634,6 +659,9 @@ impl TypeError {
                     "{name} is declared, but after this needs it: a data type's own constructor in its fields is one, and a `use` of its constructors hides any type of the same name, so bring in only those it does not clash with, as in `use T (A, B)`"
                 ))
             }
+            TypeErrorKind::NotBound(name) => Diagnostic::error(format!("name not in scope: {name}")).label(here, "used here").help(format!(
+                "a signature may mention a variable without binding it, but nothing here says what function {name} would be: to mean any, bind it, {{{name} : .. -> ..}} ->"
+            )),
             TypeErrorKind::NoMeaning { name, wanted, candidates } => {
                 let needed = match wanted {
                     Some(w) => format!("no `{name}` in scope has the type needed here, `{w}`"),
@@ -883,20 +911,23 @@ impl TypeError {
                 .label(here, format!("the type of this depends on {name}, whose definition has effects"))
                 .help("give the whole a type annotation that does not mention it"),
             TypeErrorKind::MayNotTerminate(name, counted) => {
-                let d = Diagnostic::error(format!("{name} may not terminate")).label(
-                    here,
-                    "no argument gets smaller on every round of its recursion, so it has the effect Div",
-                );
-                let div = format!("say so in its type, as in {name} : .. -> .. ! Div");
-                d.help(match counted {
-                    termination::Counted::Down => format!(
-                        "an Int counted down ends where a test stops it, as `if n <= 0 then .. else {name} (n - 1)` does; `n == 0` lets a negative n go on for ever. Or {div}"
-                    ),
-                    termination::Counted::Apart => format!(
-                        "its recursion goes through a local definition, and a test in one of them is not known in the other: make the test that stops an Int in the definition that counts it, around the call. Or {div}"
-                    ),
-                    termination::Counted::Up | termination::Counted::No => div,
-                })
+                let why = match counted {
+                    termination::Counted::Many => "it calls itself through too many definitions to look at, so it has the effect Div",
+                    _ => "no argument gets smaller on every round of its recursion, so it has the effect Div",
+                };
+                let or = format!("say so in its type, as in {name} : .. -> .. ! Div");
+                Diagnostic::error(format!("{name} may not terminate")).label(here, why).help(not_seen_to_end(name, counted, &or))
+            }
+            TypeErrorKind::InstanceMayNotTerminate(name, termination::Counted::Made) => Diagnostic::error(format!("{name} may not terminate"))
+                .label(here, "a method of it that is no function uses the instance, which is not made before that is")
+                .help("give what both use a name of its own, outside the instance; or make the method a function"),
+            TypeErrorKind::InstanceMayNotTerminate(name, counted) => {
+                let why = match counted {
+                    termination::Counted::Many => "a method of it calls itself through too many definitions to look at",
+                    _ => "a method of it calls itself, and no argument gets smaller on every round",
+                };
+                let or = "a method that may not end says so in the trait, with ! Div on its type; and @terminating before the instance says that this one does, though it cannot be seen to";
+                Diagnostic::error(format!("{name} may not terminate")).label(here, why).help(not_seen_to_end("m", counted, or))
             }
             TypeErrorKind::EffectOutsideArrow => Diagnostic::error("effects belong to a function type")
                 .label(here, "write this after an arrow, as in a -> b ! e"),
@@ -1043,10 +1074,11 @@ enum Entry {
     /// A context slot, by level.  Several names can share one: see
     /// [`Binder::key`].
     Local(Lvl),
-    /// A recursive definition: a constant, with no slot. The constant's own
-    /// unique is the name's, but for a copy of one (see
+    /// A recursive definition: a constant, with no slot; and the slots
+    /// around one defined inside another, which a reference to it names. The
+    /// constant's own unique is the name's, but for a copy of one (see
     /// [`Checker::declare_recursive`]).
-    Opaque(usize, VTy),
+    Opaque(usize, VTy, Rc<[Lvl]>),
 }
 
 /// The typing context.
@@ -1177,10 +1209,10 @@ impl Ctx {
 
     /// Declare a recursive definition, the constant `unique`: nameable, but
     /// with no slot and no value.
-    fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy) -> Ctx {
+    fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy, around: Rc<[Lvl]>) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(unique, ty));
+            next.names.insert(u, Entry::Opaque(unique, ty, around));
         }
         next
     }
@@ -1201,7 +1233,11 @@ impl Ctx {
                 let b = &self.binders[*lvl];
                 (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
             }
-            Entry::Opaque(constant, ty) => (Rc::new(Core::Opaque(*constant, x.text.clone())), ty.clone(), unique),
+            Entry::Opaque(constant, ty, around) => {
+                let named = |l: &Lvl| Rc::new(Core::Var(self.lvl - l - 1, self.binders[*l].name.clone()));
+                let constant = Rc::new(Core::Opaque(*constant, x.text.clone()));
+                (around.iter().map(named).fold(constant, |f, a| Rc::new(Core::App(f, a))), ty.clone(), unique)
+            }
         })
     }
 
@@ -1256,6 +1292,8 @@ pub struct Checker {
     /// what a goal in it lists of its context is what is bound from there
     local_from: Lvl,
     rec_defs: Vec<RecDef>,
+    /// the variables signatures mention and do not bind
+    unbound: HashSet<usize>,
     /// the next of the module's uniques, for what checking makes more of (see
     /// [`Checker::declare_recursive`])
     next_unique: usize,
@@ -1316,6 +1354,12 @@ pub struct Checker {
     /// How many of the recursive definitions had been made when the last
     /// declaration was closed.
     rec_closed: usize,
+    /// The recursive definitions inside others: how many of the variables
+    /// around one a reference to it names, and its type, where it is.
+    around: HashMap<usize, (usize, VTy)>,
+    /// Where each of those is, for [`calls`] to look in it: how many slots
+    /// there were at the top level, and its context.
+    inner: HashMap<usize, (Lvl, Ctx)>,
     /// The program's `main`, by its unique.
     main: Option<usize>,
     /// The uses of what may be found to be of a linear type once the
@@ -1593,6 +1637,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         goals: Vec::new(),
         local_from: 0,
         rec_defs: Vec::new(),
+        unbound: HashSet::new(),
         next_unique: m.uniques.1,
         ctors: HashMap::new(),
         datas: HashMap::new(),
@@ -1615,6 +1660,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         closed: 0,
         nested: Vec::new(),
         rec_closed: 0,
+        around: HashMap::new(),
+        inner: HashMap::new(),
         main: m.main,
         undecided: Vec::new(),
         opened: Vec::new(),
@@ -1899,8 +1946,14 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
             MetaEntry::Unsolved(_) => None,
         })
         .collect();
-    let rec_defs = std::mem::take(&mut tc.rec_defs);
+    let mut rec_defs = std::mem::take(&mut tc.rec_defs);
     let mut compiled = tc.compile_package(m, &ctx, &lets, body, &rec_defs, meta_solutions.clone());
+    // what is left is for running it, which finds what is around a local
+    // definition around it (see [`Checker::declare_recursive`])
+    rec_defs.iter_mut().for_each(|d| d.core = tc.without_around(&d.core));
+    let program = program.map(|p| tc.without_around(&p));
+    let prelude_lets = prelude_lets.into_iter().map(|(x, rhs)| (x, tc.without_around(&rhs))).collect();
+    let meta_solutions = meta_solutions.into_iter().map(|c| c.map(|c| tc.without_around(&c))).collect();
     compiled.main = ran_main;
     compiled.symbols = symbols
         .iter()
@@ -1909,6 +1962,22 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .collect();
     compiled.symbols.sort();
     let compiled = Some(compiled);
+    let mut errors = std::mem::take(&mut tc.errors);
+    for e in &mut errors {
+        if let TypeErrorKind::Mismatch { expected, actual } = &mut e.kind {
+            *expected = tc.solved_in(expected);
+            *actual = tc.solved_in(actual);
+            // (a local recursion as it is written, without what is around it,
+            // unless that is all the two differ in)
+            let (a, b) = (tc.without_around(expected), tc.without_around(actual));
+            if a != b {
+                (*expected, *actual) = (a, b);
+            }
+        }
+    }
+    for (u, (_, ty)) in std::mem::take(&mut tc.around) {
+        tc.constants.insert(u, ty);
+    }
     let type_constructors = tc
         .datas
         .keys()
@@ -1920,13 +1989,6 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
     let metas = tc.metas.clone();
-    let mut errors = std::mem::take(&mut tc.errors);
-    for e in &mut errors {
-        if let TypeErrorKind::Mismatch { expected, actual } = &mut e.kind {
-            *expected = tc.solved_in(expected);
-            *actual = tc.solved_in(actual);
-        }
-    }
     TypeCheckResult {
         body_type,
         compiled,

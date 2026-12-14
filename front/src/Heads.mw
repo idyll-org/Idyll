@@ -1,0 +1,110 @@
+-- A definition with its `case`s moved to where it starts (`heads.rs`).
+--
+-- A definition unfolds in a type once the `case`s it starts with can choose, so
+-- `count (S Z) = S (count Z)` is there to be seen, and `count n` stays as it is.
+-- One whose `case` is inside something, `size e = 1 + (case e of A a b -> size a
+-- + ..)`, starts with none: it would unfold whatever `e` is, and leave the `case`
+-- waiting with `size a` in it, which unfolds too, and so on for ever. With its
+-- `case` first, `size e = case e of A a b -> 1 + (size a + ..)`, it is the same
+-- function, as everything here is strict, and waits for `e`
+-- (`Termination.unfolding`).
+--
+-- Only what names one of the group is moved: a `case` with none of it inside may
+-- wait where it is. And nothing is moved out from under a lambda, which is not
+-- run where it is written.
+
+use Strata.Core as C
+use Strata.Core (Core, CaseAlt)
+use Idyll.Elab (partsOf)
+use Std.St (StRef, newRef, getRef, setRef)
+use Std.Collections.Vector as V
+use Std.Maybe as M
+use Std.Maybe.Maybe.*
+
+-- The most alternatives that something is put into. `(case a of ..) + (case b of
+-- ..)` has the second in each of the first's, so there may be a great many.
+fun mostPut () : Int = 400
+
+record Moving s = {
+  members : [Int],
+  left : StRef s Int
+}
+
+-- A definition of the group with the `case`s in it first; none if that is too
+-- large.
+@pub(pkg) fun casesFirst (core : Core) (members : [Int]) : Maybe Core ! { St s | e } =
+  underLambdas (Moving { members, left = newRef (mostPut ()) }) core
+
+fun underLambdas (m : Moving s) (c : Core) : Maybe Core ! { St s | e } =
+  match c with
+  | Core.Lam x body -> M.map (\b -> Core.Lam x b) (underLambdas m body)
+  | Core.Runtime note (Core.Lam x body) -> M.map (\i -> Core.Runtime note i) (underLambdas m (Core.Lam x body))
+  | _ -> first m c
+
+fun first (m : Moving s) (c : Core) : Maybe Core ! { St s | e } =
+  match c with
+  | Core.Runtime note e -> M.map (\e2 -> if moves m e2 then e2 else Core.Runtime note e2) (first m e)
+  | Core.Case on alts ->
+      (match (first m on, eachAlt alts (\body _ -> first m body)) with
+       | (Just on2, Just alts2) ->
+           put m on2 0 (\v by ->
+             Just (Core.Case v (V.map (\a -> match a with | CaseAlt.CaseAlt h x vars body -> CaseAlt.CaseAlt h x vars (raised body by (V.len vars))) alts2)))
+       | _ -> None)
+  | Core.Let x e body ->
+      (match (first m e, first m body) with
+       | (Just e2, Just body2) -> put m e2 0 (\v by -> Just (Core.Let x v (raised body2 by 1)))
+       | _ -> None)
+  | Core.App f a ->
+      (match (first m f, first m a) with
+       | (Just f2, Just a2) -> put m f2 0 (\g by -> put m (raised a2 by 0) 0 (\b more -> Just (Core.App (raised g more 0) b)))
+       | _ -> None)
+  | Core.BoxIntro e -> M.andThen (\e2 -> put m e2 0 (\v _ -> Just (Core.BoxIntro v))) (first m e)
+  | Core.Unbox e -> M.andThen (\e2 -> put m e2 0 (\v _ -> Just (Core.Unbox v))) (first m e)
+  | _ -> Just c
+
+-- Each alternative with its body done, and told how many variables it binds.
+fun eachAlt (alts : [CaseAlt]) each =
+  V.foldl
+    (\acc a ->
+      match (acc, a) with
+      | (Just out, CaseAlt.CaseAlt h x vars body) -> M.map (\b -> V.pushBack out (CaseAlt.CaseAlt h x vars b)) (each body (V.len vars))
+      | _ -> None)
+    (Just [])
+    alts
+
+-- What `around` makes of something: put into each alternative, if that is a `case`
+-- to move; it is told how many variables more it is under there.
+fun put (m : Moving s) (c : Core) (by : Int) around =
+  if moves m c then
+    match c with
+    | Core.Runtime _ e -> put m e by around
+    | Core.Let x e body -> M.map (\b -> Core.Let x e b) (put m body (by + 1) around)
+    | Core.Case on alts ->
+        let left = getRef m.left - V.len alts in
+        if left < 0 then None
+        else
+          let u = setRef m.left left in
+          M.map (\alts2 -> Core.Case on alts2) (eachAlt alts (\body n -> put m body (by + n) around))
+    | _ -> around c by
+  else around c by
+
+-- Whether something starts with a `case`, and names one of the group.
+fun moves (m : Moving s) (c : Core) : Bool = startsWithCase c and names m.members c
+
+fun names (members : [Int]) (c : Core) : Bool =
+  match c with
+  | Core.Opaque u _ -> V.elem u members
+  | _ -> V.any (\x -> names members (snd x)) (partsOf c)
+
+-- Whether a term is a `case`, or what it names first and then one.
+@pub(pkg) fun startsWithCase (c : Core) : Bool =
+  match c with
+  | Core.Runtime _ inner -> startsWithCase inner
+  | Core.Let _ _ body -> startsWithCase body
+  | Core.Case _ _ -> True
+  | _ -> False
+
+-- A term under `by` more variables, put after the `own` first.
+fun raised (c : Core) (by : Int) (own : Int) : Core =
+  if by == 0 then c
+  else C.transform c own (\x d -> match x with | Core.Var i n -> if i >= d then Just (Core.Var (i + by) n) else None | _ -> None)

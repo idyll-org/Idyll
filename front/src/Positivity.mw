@@ -65,7 +65,9 @@
 --   for parameters that `D` itself uses strictly positively, so a rose tree
 --   `Node a (List (Rose a))` is fine, and positivity is compositional;
 -- * anywhere else, under a type variable, `f (T a)`, where `f` could be
---   anything, they are rejected.
+--   anything, they are rejected; and so they are in what a type waits on: a
+--   `case`, or a recursion, `f n` with an `f Z = T a -> Int`, which is looked
+--   into for them where it is defined (`madeOf`).
 --
 -- And what a constructor makes mentions what its *indices* do, badly. `IsA :
 -- Is (Ask X)` is an equation, `e = Ask X`, that whoever matches on it has. It
@@ -91,9 +93,11 @@ use Strata.Value as Va
 use Strata.Tc (CtorInfo)
 use Strata.Tc as T
 use Strata.Eval (force, apply, eval, quote, splitComp)
+use Strata.Ctx (Ctx, Info)
+use Strata.Ctx as X
 use Strata.Graph (components)
 use Lingua.Lang as Lang
-use Idyll.Elab (Checker, opaquesIn)
+use Idyll.Elab (Checker, partsOf, zonk)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -322,16 +326,53 @@ fun mentions (tc : Checker s) (l : Int) (v0 : Value) (target : Target) : Maybe (
   | Value.Row (Row.Row ls ts) -> firstOf tc l (V.map snd (V.append ls ts)) target
   | Value.Rigid k name sp -> if isParam target k then Just (k, name) else spineMentions tc l sp target
   | Value.Opaque u name sp ->
-      if isType target u then Just (u, name) else spineMentions tc l sp target
+      if isType target u then Just (u, name)
+      else
+        (match madeOf tc u target with
+         | Just x -> Just x
+         | None -> spineMentions tc l sp target)
   | Value.Flex _ sp -> spineMentions tc l sp target
   | Value.Handle _ _ -> written tc l (force tc v0) target
   | _ -> None
 
 -- The same of what is stuck, read back.
-fun written (tc : Checker s) (l : Int) (v : Value) (target : Target) : Maybe (Int, String) ! { St s | e } =
-  match target with
-  | Target.Types us -> V.find (\o -> V.elem (fst o) us) (opaquesIn (quote tc l v) [])
-  | Target.Param k -> if C.anyNode (C.transform (quote tc l v) 0 (\c d -> match c with | Core.Var i _ -> if i >= d and l + d - i - 1 == k then Just Core.Error else None | _ -> None)) (\c -> match c with | Core.Error -> True | _ -> False) then Just (k, "_") else None
+fun written (tc : Checker s) (l : Int) (v : Value) (target : Target) : Maybe (Int, String) ! { St s | e } = fst (inCore tc None l (quote tc l v) target [])
+
+-- The same of what a constant stands for, where it is a recursion defined
+-- inside the type: `let { f : Nat -> Type; f Z = Bad -> Void; .. } in f n ->
+-- Bad` has `Bad` in it, though `f` is all that is seen of it while `n` is a
+-- variable. (One at the top level comes before the types that name it, so has
+-- none of them.)
+fun madeOf (tc : Checker s) (u : Int) (target : Target) : Maybe (Int, String) ! { St s | e } = fst (inDefinition tc u target [])
+
+fun inDefinition (tc : Checker s) (u : Int) (target : Target) (seen : [Int]) : (Maybe (Int, String), [Int]) ! { St s | e } =
+  if V.elem u seen or not (V.elem u (getRef tc.localRecs)) then (None, seen)
+  else
+    match V.find (\d -> match d with | (v, _, _) -> v == u) (getRef tc.recDefs) with
+    | Just (_, l, core) -> inCore tc (M.map snd (Hm.lookup u (getRef tc.front.inner))) l (zonk tc core) target (V.pushBack seen u)
+    | None -> (None, seen)
+
+-- The first occurrence in a term of a context of `l`, in the recursions it
+-- goes by too; and which of those have been looked in. And in what `ctx`, the
+-- context it is in, says its names are, `b` in `let b = Bad -> Void in let { f Z
+-- = b; .. } in ..`.
+fun inCore (tc : Checker s) (ctx : Maybe Ctx) (l : Int) (c : Core) (target : Target) (seen : [Int]) : (Maybe (Int, String), [Int]) ! { St s | e } =
+  match c with
+  | Core.Opaque u name -> if isType target u then (Just (u, name), seen) else inDefinition tc u target seen
+  | Core.Var i name ->
+      let at = l - i - 1 in
+      (match ctx with
+       | _ if isParam target at -> (Just (at, name), seen)
+       | Just cx if X.infoAt cx at == Just Info.Defined -> (mentions tc cx.lvl (X.value cx at) target, seen)
+       | _ -> (None, seen))
+  | _ ->
+      V.foldl
+        (\acc part ->
+          match (acc, part) with
+          | ((None, looked), (n, x)) -> inCore tc ctx (l + n) x target looked
+          | _ -> acc)
+        (None, seen)
+        (partsOf c)
 
 -- The first occurrence of the target in an index, but for the parameters a
 -- constructor in it is given, which say nothing the kind does not.

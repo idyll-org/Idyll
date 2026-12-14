@@ -11,14 +11,25 @@
 -- mutual recursion, and lexicographic orders like Ackermann's.
 --
 -- A recursion on an `Int` has no constructor to take apart, so it is seen
--- to end by a measure, where a test bounds it: each `Int` parameter has
--- three, each a parameter of its own to the size-change test (`Slot`).
--- Counting down, `f (n - 1)` under a test that `n` is above a number,
--- makes `n` smaller; counting up, `f (i + 1)` under a test that `i` is
--- below a number, or below a parameter `n` passed on as it is, makes `n -
--- i` smaller. Up and down are measures apart: a loop that counts down and
--- then up again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to
+-- to end by a measure, where a test bounds it: each `Int` parameter has two,
+-- each a parameter of its own to the size-change test (`Slot`). Counting down,
+-- `f (n - 1)` under a test that `n` is above something, makes `n` smaller;
+-- counting up, `f (i + 1)` under a test that `i` is below something, whatever
+-- that is, is as much nearer the largest `Int` there is. So long, that is, as it
+-- is not counted past that, after which comes the smallest: where `i < n`, `i +
+-- 1` never is, but where `i <= n` it may be, and `i + 2` either way, if nothing
+-- says how large `i`
+-- is. And so down. Up and down are measures apart: a loop that counts down
+-- and then up again does not end. `f 0 = ..; f n = f (n - 1)` is not seen to
 -- end, as it does not for a negative `n`.
+--
+-- What calls what is found by `Calls`, which goes through what each definition
+-- does as it would run (`Trace`): so a call made through a local definition is
+-- seen with what it is given, and one whose result is thrown away is seen too, as
+-- a program computes that. An instance is a recursive definition as any is, each
+-- of its methods apart; what `@derive` writes is vouched for, as what a program
+-- marks `@terminating` is (a derived method gives a `Bool` or a `String`, and is
+-- never unfolded, so nothing is proved by one).
 --
 -- The composed calls could be as many as there are summaries, so few are
 -- kept (`terminates`). What an argument is says which of the caller's
@@ -39,17 +50,16 @@
 -- which that does with a whole matrix for each, and all of them. It is to go
 -- back there with this.)
 
-use Std.St (StRef, newRef, getRef, setRef, runSt)
-use Strata.Core (Core, CaseAlt, Head, OpClause, Prim)
-use Strata.Hir (Literal)
-use Strata.Value (Value)
-use Strata.Value as Va
-use Strata.Tc (Tc)
-use Strata.Tc as T
+use Std.St (getRef, setRef)
+use Strata.Core (Core)
 use Strata.Eval (eval, quote)
 use Strata.Ctx (Ctx, Info)
 use Strata.Ctx as X
 use Strata.Graph (components)
+use Idyll.Elab (Checker, opaquesIn)
+use Idyll.Calls (judge, normalises)
+use Idyll.Trace (addUnfolding, traitRecord)
+use Idyll.Heads (casesFirst)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -58,11 +68,11 @@ use Std.Maybe.Maybe.*
 
 -- How a call's argument relates to a parameter of the caller: unknown (0),
 -- the same (1), or smaller (2), in that order.
-fun unknown () : Int = 0
+@pub(pkg) fun unknown () : Int = 0
 
-fun same () : Int = 1
+@pub(pkg) fun same () : Int = 1
 
-fun smaller () : Int = 2
+@pub(pkg) fun smaller () : Int = 2
 
 -- Through one call and then another.
 fun andThen (a : Int) (b : Int) : Int = if a == 0 or b == 0 then 0 else if a == 1 and b == 1 then 1 else 2
@@ -70,44 +80,39 @@ fun andThen (a : Int) (b : Int) : Int = if a == 0 or b == 0 then 0 else if a == 
 -- A call: from which member, to which, and for each of the callee's
 -- parameters, the caller's parameter its argument came from and how it
 -- relates to it. Each "parameter" is a `Slot`.
+@pub(pkg)
+@derive(PartialEq)
 data Call = Call Int Int [Maybe (Int, Int)]
 
--- What the size-change test compares, of a definition of `n` parameters:
--- the parameters themselves, and each one counted down, each
--- counted up to a number, and each counted up to another, `Gap q p` being
--- `q - p` (`Checker::check_termination`'s `Slot`).
-data Slot = Param Int | Down Int | Up Int | Gap Int Int
+-- A number for a pair of definitions, there being far fewer than these.
+@pub(pkg) fun between (f : Int) (g : Int) : Int = f * 1000003 + g
 
--- The most parameters a definition may have for its gaps to be measured.
-fun mostGaps () : Int = 12
+-- What the size-change test compares, of what has `n` parameters: the parameters
+-- themselves, and each one counted down, and each counted up.
+@pub(pkg) data Slot = Param Int | Down Int | Up Int
 
--- How many slots a definition of `n` parameters has: them, them counted down
--- and up, and their gaps.
-fun slots (n : Int) : Int = if n <= mostGaps () then 3 * n + n * n else 3 * n
+-- How many slots there are for `n` parameters.
+@pub(pkg) fun slots (n : Int) : Int = 3 * n
 
--- Which slot of a definition of `n` parameters one is, if it has it.
-fun placeIn (n : Int) (s : Slot) : Maybe Int =
+-- Which slot one is, of `n` parameters.
+@pub(pkg) fun placeIn (n : Int) (s : Slot) : Int =
   match s with
-  | Slot.Param p -> Just p
-  | Slot.Down p -> Just (n + p)
-  | Slot.Up p -> Just (2 * n + p)
-  | Slot.Gap q p -> if n <= mostGaps () then Just (3 * n + q * n + p) else None
+  | Slot.Param p -> p
+  | Slot.Down p -> n + p
+  | Slot.Up p -> 2 * n + p
 
 -- Whether a call of a group that is not seen to end counts an `Int` with no
 -- test to stop it, and which way: down, `f 0 = ..; f n = f (n - 1)`; up, `f n
 -- = f (n + 1)`; or either, where the call is in a definition local to another
--- of the loop, so that a test in that is not known where the call is.
+-- of the loop, so that a test in that is not known where the call is. Or there
+-- is a test, and it lets it go past the largest `Int` to the smallest, as `if n
+-- <= m then f (n + 1)` does. Or nothing is counted: an instance is used in
+-- making it (`Made`); or one is given to what cannot be looked at, and so may be
+-- called with anything (`Handed`); or functions are put inside each other more
+-- than are followed (`Deep`). Or there is more to look at than is looked at.
 @pub
 @derive(PartialEq)
-data Counted = No | Down | Up | Apart
-
--- A variable (its level), or a number, in a comparison.
-data Atom = Var Int | Number
-
-fun isNumber (a : Atom) : Bool = match a with | Atom.Number -> True | _ -> False
-
--- What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-data Fact = Fact Atom Atom
+data Counted = No | Down | Up | Apart | Around | Made | Handed | Deep | Many
 
 -- One call and then another.
 fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (Int, Int)] =
@@ -128,7 +133,7 @@ fun compose (first : [Maybe (Int, Int)]) (next : [Maybe (Int, Int)]) : [Maybe (I
 -- two such lots of slots, say nothing and are left out. Of two ways between
 -- the same definitions, one that says less of every slot is kept alone: what
 -- comes before and after does as well by the other.
-fun terminates (calls : [Call]) (sizes : [Int]) : Bool =
+@pub(pkg) fun terminates (calls : [Call]) (sizes : [Int]) : Bool =
   if V.isEmpty calls then True
   else
     -- the slots of all of them, and which go round smaller
@@ -144,18 +149,18 @@ fun terminates (calls : [Call]) (sizes : [Int]) : Bool =
                 (V.zip (V.range 0 (V.len m)) m))
         calls
     in
-    let next = V.foldl (\acc l -> match l with | (i, k, _) -> V.set acc i (let ks = V.getOr [] acc i in if V.elem k ks then ks else V.pushBack ks k)) (V.replicate total []) links in
+    let next = V.foldl (\acc l -> match l with | (i, k, _) -> V.set acc i (V.pushBack (V.getOr [] acc i) k)) (V.replicate total []) links in
     let lots = components total next in
     let lot = V.foldl (\acc cl -> match cl with | (c, members) -> V.foldl (\a i -> V.set a i c) acc members) (V.replicate total 0) (V.zip (V.range 0 (V.len lots)) lots) in
     let lotOf = \i -> V.getOr 0 lot i in
     let shrinks =
       V.foldl
-        (\acc l -> match l with | (i, k, rel) -> if rel == smaller () and lotOf i == lotOf k and not (V.elem (lotOf i) acc) then V.pushBack acc (lotOf i) else acc)
-        []
+        (\acc l -> match l with | (i, k, rel) -> if rel == smaller () and lotOf i == lotOf k then Hm.insert (lotOf i) True acc else acc)
+        Hm.empty
         links
     in
     -- each definition's slots that count, numbered again
-    let kept = V.map (\sn -> match sn with | (at, n) -> V.filter (\i -> V.elem (lotOf (at + i)) shrinks) (V.range 0 n)) (V.zip starts sizes) in
+    let kept = V.map (\sn -> match sn with | (at, n) -> V.filter (\i -> Hm.member (lotOf (at + i)) shrinks) (V.range 0 n)) (V.zip starts sizes) in
     let narrow =
       \c ->
         match c with
@@ -170,18 +175,21 @@ fun terminates (calls : [Call]) (sizes : [Int]) : Bool =
                   | _ -> None)
                 (V.getOr [] kept g))
     in
-    let small = V.foldl (\acc c -> if V.any (\d -> alike c d) acc then acc else V.pushBack acc c) [] (V.map narrow calls) in
-    (match V.foldl (\acc c -> match acc with | Just state -> found state c | None -> None) (Just ([], [])) small with
+    let small = V.foldl distinct Hm.empty (V.map narrow calls) in
+    let first = V.foldl (\acc c -> match acc with | Just state -> found state c | None -> None) (Just (Hm.empty, [])) (V.concat (Hm.values small)) in
+    let from = V.foldl (\acc cs -> match V.head cs with | Just (Call.Call f _ _) -> Hm.insert f (V.append (Hm.getOr [] f acc) cs) acc | None -> acc) Hm.empty (Hm.values small) in
+    (match first with
      | None -> False
-     | Just (ways, fresh) -> closed small ways fresh)
+     | Just (ways, fresh) -> closed from ways fresh)
+
+-- A call among the others between the same two.
+fun distinct (known : HashMap Int [Call]) (c : Call) : HashMap Int [Call] =
+  match c with
+  | Call.Call f g _ -> (let mine = Hm.getOr [] (between f g) known in if V.elem c mine then known else Hm.insert (between f g) (V.pushBack mine c) known)
 
 -- Where `i` is among the slots kept, with how it relates.
 fun placeOf (i : Int) (rel : Int) (kept : [Int]) : Maybe (Int, Int) =
   M.map (\at -> (fst at, rel)) (V.find (\at -> snd at == i) (V.zip (V.range 0 (V.len kept)) kept))
-
-fun alike (a : Call) (b : Call) : Bool =
-  match (a, b) with
-  | (Call.Call f g m, Call.Call f2 g2 m2) -> f == f2 and g == g2 and m == m2
 
 -- Whether a call is between the same definitions and says no more than
 -- another.
@@ -193,22 +201,25 @@ fun saysLess (a : Call) (b : Call) : Bool =
           (\xy -> match xy with | (None, _) -> True | (Just (i, r), Just (j, s)) -> i == j and r <= s | _ -> False)
           (V.zip m m2)
 
--- A way found, among those known and those still to be gone on from; or
--- nothing, if it is one round that makes nothing smaller.
-fun found (state : ([Call], [Call])) (c : Call) : Maybe ([Call], [Call]) =
+-- A way found, among those known, by what they are between, and those still to
+-- be gone on from; or nothing, if it is one round that makes nothing smaller.
+fun found (state : (HashMap Int [Call], [Call])) (c : Call) : Maybe (HashMap Int [Call], [Call]) =
   match (state, c) with
   | ((ways, fresh), Call.Call f g m) ->
-      if V.any (\k -> saysLess k c) ways then Just state
+      let mine = Hm.getOr [] (between f g) ways in
+      if V.any (\k -> saysLess k c) mine then Just state
       else if f == g and not (shrinksRound m) then None
       else
-        let worse = \k -> not (saysLess c k) in
-        Just (V.pushBack (V.filter worse ways) c, V.pushBack (V.filter worse fresh) c)
+        let kept = V.filter (\k -> not (saysLess c k)) mine in
+        let left = if V.len kept == V.len mine then fresh else V.filter (\k -> not (saysLess c k)) fresh in
+        Just (Hm.insert (between f g) (V.pushBack kept c) ways, V.pushBack left c)
 
-fun closed (calls : [Call]) (ways : [Call]) (fresh : [Call]) : Bool =
+-- `calls`, by what they are from.
+fun closed (calls : HashMap Int [Call]) (ways : HashMap Int [Call]) (fresh : [Call]) : Bool =
   match V.last fresh with
   | None -> True
   | Just (Call.Call f g m) ->
-      let after = V.concatMap (\c -> match c with | Call.Call g2 h next -> if g2 == g then [Call.Call f h (compose m next)] else []) calls in
+      let after = V.map (\c -> match c with | Call.Call _ h next -> Call.Call f h (compose m next)) (Hm.getOr [] g calls) in
       (match V.foldl (\acc c -> match acc with | Just state -> found state c | None -> None) (Just (ways, V.take fresh (V.len fresh - 1))) after with
        | None -> False
        | Just (ways2, fresh2) -> closed calls ways2 fresh2)
@@ -236,7 +247,7 @@ fun shrinksRound (m : [Maybe (Int, Int)]) : Bool =
   | _ -> (0, c)
 
 -- Up to `most` lambdas.
-fun lambdas (c : Core) (most : Int) : (Int, Core) =
+@pub(pkg) fun lambdas (c : Core) (most : Int) : (Int, Core) =
   match c with
   | Core.Lam _ body -> if most > 0 then (match lambdas body (most - 1) with | (n, inner) -> (n + 1, inner)) else (0, c)
   | _ -> (0, c)
@@ -244,324 +255,67 @@ fun lambdas (c : Core) (most : Int) : (Int, Core) =
 -- How many arguments a recursive definition takes before its case tree.
 @pub fun arity (c : Core) : Int = fst (lambdasOf c)
 
+-- A term's head and its arguments, after which come `args`.
+@pub(pkg) fun spine (c : Core) (args : [Core]) : (Core, [Core]) =
+  match c with
+  | Core.App f a -> spine f (V.append [a] args)
+  | _ -> (c, args)
+
 -- After a recursive group is checked: whether every loop of calls in it
 -- makes something smaller, and if not, how one of its calls counts with
 -- nothing to stop it; if it ends, and it is not under a binder, its members
 -- unfold from now on.
-@pub fun checkTermination (tc : Tc s f p) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Counted) ! { St s | e } =
-  let (ended, counted) = ends tc ctx members in
+@pub(pkg) fun checkTermination (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Counted) ! { St s | e } =
+  let (ended, counted, saysSo) = judge tc ctx members None in
   -- only a group with no enclosing variables: one nested under a binder is
   -- known by its binding site, so its instances could not be told apart
-  if not ended or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) then (ended, counted)
+  if not ended or saysSo or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) then (ended, counted)
+  else (let w = V.foldl (\acc mc -> addUnfolding tc ctx (fst mc) (snd mc)) () (unfolding tc ctx members) in (True, counted))
+
+-- What those of a group that ends unfold to from now on: what they are, if that
+-- has an end written out, whatever they are given; or that with its `case`s first
+-- (`Heads.mw`); none if neither has. An instance that has itself in its fields, or
+-- what is in a group with it, is only looked into by a `case`, as
+-- `unfoldInstances` has it.
+fun unfolding (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : [(Int, Core)] ! { St s | e } =
+  let itself =
+    V.any
+      (\mc -> V.any (\o -> V.any (\m -> fst m == fst o) members) (opaquesIn (quote tc ctx.lvl (eval tc ctx.env (snd mc))) []))
+      members
+  in
+  let staying = V.map fst (V.filter (\mc -> itself and isRecord tc (fst mc) (snd mc)) members) in
+  let own = \all -> V.filter (\mc -> not (V.elem (fst mc) staying)) all in
+  if normalises tc ctx members staying then own members
   else
-    let w2 =
+    let us = V.map fst members in
+    let moved =
       V.foldl
         (\acc mc ->
-          match mc with
-          | (u, core) ->
-              (match lambdasOf core with
-               | (k, body) -> setRef tc.transparent (Hm.insert u (ctx.env, k, body) (getRef tc.transparent))))
-        ()
+          match acc with
+          | None -> None
+          | Just out -> M.map (\c -> V.pushBack out (fst mc, c)) (if V.elem (fst mc) staying then Just (snd mc) else casesFirst (snd mc) us))
+        (Just [])
         members
     in
-    (True, counted)
+    match moved with
+    | Just all -> if normalises tc ctx all staying then own all else []
+    | None -> []
 
--- Whether every loop of calls among `members`, defined in `ctx`, makes
--- something smaller, with metavariables solved and definitions inlined, so
--- that calls made through them are seen.
-@pub fun ends (tc : Tc s f p) (ctx : Ctx) (members : [(Int, Core)]) : (Bool, Counted) ! { St s | e } =
-  allEnd ctx.lvl (V.map (\mc -> match mc with | (u, core) -> (u, quote tc ctx.lvl (eval tc ctx.env core), arity core)) members)
-
--- The same of their bodies, normal in a context of `base`, each with how many
--- arguments it takes.
-@pub fun allEnd (base : Int) (group : [(Int, Core, Int)]) : (Bool, Counted) =
-  runSt (\() ->
-    let index = V.foldl (\m ig -> match ig with | (i, (u, _, _)) -> Hm.insert u i m) Hm.empty (V.zip (V.range 0 (V.len group)) group) in
-    let arities = V.map (\g -> match g with | (_, _, n) -> n) group in
-    let calls = newRef [] in
-    let counted = newRef Counted.No in
-    let w =
-      V.foldl
-        (\acc fg ->
-          match fg with
-          | (from, (_, body, most)) ->
-              let (n, inner) = lambdas body most in
-              let walk =
-                Walk { base, origin = newRef (V.map (\p -> Just (p, same ())) (V.range 0 n)), splits = newRef [], facts = newRef [], counted, index, arities, from, calls }
-              in
-              term walk inner (base + n))
-        ()
-        (V.zip (V.range 0 (V.len group)) group)
-    in
-    if terminates (getRef calls) (V.map slots arities) then (True, Counted.No) else (False, getRef counted))
+fun isRecord (tc : Checker s) (u : Int) (core : Core) : Bool ! { St s | e } = V.elem u (getRef tc.hints) or M.isSome (traitRecord tc core)
 
 -- The instances of a recursive group checked at the top level that do not
 -- unfold already (`Checker::unfold_instances`): each unfolds where a
 -- `case` reads a type or a superclass off it.
-@pub fun unfoldInstances (tc : Tc s f p) (ctx : Ctx) (members : [(Int, Core)]) : () ! { St s | e } =
+@pub(pkg) fun unfoldInstances (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : () ! { St s | e } =
   if V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) then ()
   else
     V.foldl
       (\acc mc ->
         match mc with
         | (u, core) ->
-            if V.elem u (getRef tc.hints) and not (Hm.member u (getRef tc.transparent)) then
-              (match lambdasOf core with
-               | (k, body) ->
-                   let w = setRef tc.transparent (Hm.insert u (ctx.env, k, body) (getRef tc.transparent)) in
-                   setRef tc.onCase (V.pushBack (getRef tc.onCase) u))
+            if not (Hm.member u (getRef tc.transparent)) and isRecord tc u core then
+              (let w = setRef tc.onCase (V.pushBack (getRef tc.onCase) u) in
+               addUnfolding tc ctx u core)
             else ())
       ()
       members
-
--- Collecting a definition's calls to its group: the level of its first
--- parameter; for each variable from there, which parameter it came out of
--- and how it relates to it; the splits around (the constructor, the levels
--- its arguments were bound at, and where the variable split came from).
-record Walk s = {
-  base : Int,
-  origin : StRef s [Maybe (Int, Int)],
-  splits : StRef s [(Int, [Int], Maybe (Int, Int))],
-  -- what the tests around here say; and whether a call counts with no test to
-  -- stop it
-  facts : StRef s [Fact],
-  counted : StRef s Counted,
-  index : HashMap Int Int,
-  arities : [Int],
-  from : Int,
-  calls : StRef s [Call]
-}
-
--- A term's head and its arguments.
-fun spine (c : Core) (args : [Core]) : (Core, [Core]) =
-  match c with
-  | Core.App f a -> spine f (V.append [a] args)
-  | _ -> (c, args)
-
-fun originOf (w : Walk s) (c : Core) (lvl : Int) : Maybe (Int, Int) ! { St s | e } =
-  match c with
-  | Core.Var i _ ->
-      let at = lvl - i - 1 - w.base in
-      if at < 0 then None else M.andThen (\o -> o) (V.get (getRef w.origin) at)
-  | _ ->
-      -- a split variable, put back together
-      (match spine c [] with
-       | (Core.Opaque u _, args) ->
-           V.foldl
-             (\acc sp ->
-               match sp with
-               | (con, vars, origin) ->
-                   let isSame =
-                     con == u and V.len args == V.len vars
-                       and V.all (\av -> match av with | (Core.Var i _, v) -> lvl - i - 1 == v | _ -> False) (V.zip args vars)
-                   in
-                   if isSame and M.isSome origin then origin else acc)
-             None
-             (getRef w.splits)
-       | _ -> None)
-
--- The parameter a variable is, as it is.
-fun paramOf (w : Walk s) (c : Core) (lvl : Int) : Maybe Int ! { St s | e } =
-  match c with
-  | Core.Runtime _ inner -> paramOf w inner lvl
-  | Core.Var _ _ -> (match originOf w c lvl with | Just (p, r) -> if r == same () then Just p else None | None -> None)
-  | _ -> None
-
--- A positive number, written.
-fun numberOf (c : Core) : Maybe Int =
-  match c with
-  | Core.Lit (Literal.Int k) -> if k >= 1 then Just k else None
-  | _ -> None
-
--- A parameter plus or minus a number: which, and by how much.
-fun stepped (w : Walk s) (c : Core) (lvl : Int) : Maybe (Int, Int) ! { St s | e } =
-  match c with
-  | Core.Runtime _ inner -> stepped w inner lvl
-  | Core.App (Core.App (Core.Prim Prim.IntSub) a) b ->
-      (match (paramOf w a lvl, numberOf b) with
-       | (Just p, Just k) -> Just (p, 0 - k)
-       | _ -> None)
-  | Core.App (Core.App (Core.Prim Prim.IntAdd) a) b ->
-      (match (paramOf w a lvl, numberOf b, numberOf a, paramOf w b lvl) with
-       | (Just p, Just k, _, _) -> Just (p, k)
-       | (_, _, Just k, Just p) -> Just (p, k)
-       | _ -> None)
-  | _ -> None
-
--- The parameter a fact's variable is, as it is.
-fun factParam (w : Walk s) (a : Atom) : Maybe Int ! { St s | e } =
-  match a with
-  | Atom.Var l ->
-      if l < w.base then None
-      else (match M.andThen (\o -> o) (V.get (getRef w.origin) (l - w.base)) with | Just (p, r) -> if r == same () then Just p else None | None -> None)
-  | Atom.Number -> None
-
--- A variable or a number, in a comparison.
-fun atomOf (c : Core) (lvl : Int) : Maybe Atom =
-  match c with
-  | Core.Runtime _ inner -> atomOf inner lvl
-  | Core.Var i _ -> Just (Atom.Var (lvl - i - 1))
-  | Core.Lit (Literal.Int _) -> Just Atom.Number
-  | _ -> None
-
--- What a test says where it is true, and where it is false: `a < b`, or
--- else `b <= a`; `not t` (a `case` of `t` giving the other `Bool`) the
--- other way round.
-fun condition (c : Core) (lvl : Int) : Maybe (Fact, Fact) =
-  match c with
-  | Core.Runtime _ inner -> condition inner lvl
-  | Core.App (Core.App (Core.Prim Prim.IntLt) a) b ->
-      (match (atomOf a lvl, atomOf b lvl) with
-       | (Just x, Just y) -> Just (Fact.Fact x y, Fact.Fact y x)
-       | _ -> None)
-  | Core.Case s alts ->
-      let gives =
-        \(b : Bool) ->
-          match V.find (\a -> match a with | CaseAlt.CaseAlt (Head.BoolLit v) _ _ _ -> v == b | _ -> False) alts with
-          | Just (CaseAlt.CaseAlt _ _ _ (Core.Lit (Literal.Bool v))) -> Just v
-          | _ -> None
-      in
-      (match (condition s lvl, gives True, gives False) with
-       | (Just (yes, no), Just True, Just False) -> Just (yes, no)
-       | (Just (yes, no), Just False, Just True) -> Just (no, yes)
-       | _ -> None)
-  | _ -> None
-
-fun boundedBelow (w : Walk s) (p : Int) : Bool ! { St s | e } =
-  V.any (\f -> match f with | Fact.Fact lo hi -> isNumber lo and factParam w hi == Just p) (getRef w.facts)
-
-fun boundedAbove (w : Walk s) (p : Int) : Bool ! { St s | e } =
-  V.any (\f -> match f with | Fact.Fact lo hi -> factParam w lo == Just p and isNumber hi) (getRef w.facts)
-
--- Below the parameter `q`, or below some other if there is none.
-fun boundedBy (w : Walk s) (p : Int) (q : Maybe Int) : Bool ! { St s | e } =
-  V.any
-    (\f ->
-      match f with
-      | Fact.Fact lo hi -> factParam w lo == Just p and (let most = factParam w hi in if M.isSome q then most == q else M.isSome most))
-    (getRef w.facts)
-
--- The summary of a call of a definition of `m` parameters with `args`.
-fun summary (w : Walk s) (m : Int) (args : [Core]) (lvl : Int) : [Maybe (Int, Int)] ! { St s | e } =
-  let n = V.getOr 0 w.arities w.from in
-  let each = \f -> V.map (\j -> match V.get args j with | Just a -> f a | None -> None) (V.range 0 m) in
-  let origins = each (\a -> originOf w a lvl) in
-  let params = each (\a -> paramOf w a lvl) in
-  let steps = each (\a -> stepped w a lvl) in
-  let wc =
-    V.foldl
-      (\acc st ->
-        match st with
-        | Just (p, k) ->
-            if k < 0 and not (boundedBelow w p) then setRef w.counted Counted.Down
-            else if k > 0 and not (boundedAbove w p) and not (boundedBy w p None) and getRef w.counted == Counted.No then setRef w.counted Counted.Up
-            else ()
-        | None -> ())
-      ()
-      steps
-  in
-  let at = \s rel -> M.map (\i -> (i, rel)) (placeIn n s) in
-  let counting =
-    \(slot : Int -> Slot) bounded ->
-      V.map
-        (\ps ->
-          match ps with
-          | (Just p, _) -> at (slot p) (same ())
-          | (_, Just (p, k)) -> if bounded p k then at (slot p) (smaller ()) else None
-          | _ -> None)
-        (V.zip params steps)
-  in
-  let down = counting Slot.Down (\p k -> k < 0 and boundedBelow w p) in
-  let up = counting Slot.Up (\p k -> k > 0 and boundedAbove w p) in
-  let gaps =
-    if m > mostGaps () then []
-    else
-      V.concatMap
-        (\top ->
-          match top with
-          | None -> V.replicate m None
-          | Just q -> counting (\p -> Slot.Gap q p) (\p k -> k > 0 and boundedBy w p (Just q)))
-        params
-  in
-  -- (a gap is between two parameters)
-  let apart = \s -> match s with | Just (i, _) -> if i >= 3 * n and (i - 3 * n) / n == (i - 3 * n) % n then None else s | None -> None in
-  V.concat [origins, down, up, V.map apart gaps]
-
-fun under (w : Walk s) (n : Int) (origin : Maybe (Int, Int)) (body : Core) (lvl : Int) =
-  let before = getRef w.origin in
-  let u = setRef w.origin (V.append before (V.replicate n origin)) in
-  let u2 = term w body (lvl + n) in
-  setRef w.origin before
-
-fun term (w : Walk s) (c : Core) (lvl : Int) =
-  match c with
-  | Core.Lam _ body -> under w 1 None body lvl
-  | Core.Pi _ _ g r dom cod ->
-      let u = V.foldl (\acc x -> term w x lvl) () [g, r, dom] in
-      under w 1 None cod lvl
-  | Core.Let _ e body ->
-      let u = term w e lvl in
-      under w 1 (originOf w e lvl) body lvl
-  -- what comes out of a split is smaller than what went in; and a branch
-  -- of a test knows what the test said
-  | Core.Case s alts ->
-      let u = term w s lvl in
-      let whole = originOf w s lvl in
-      let o = M.map (\pr -> match pr with | (p, _) -> (p, smaller ())) whole in
-      let test = condition s lvl in
-      V.foldl
-        (\acc alt ->
-          match alt with
-          | CaseAlt.CaseAlt (Head.Con con) _ vars body ->
-              let before = getRef w.splits in
-              let u2 = setRef w.splits (V.pushBack before (con, V.range lvl (lvl + V.len vars), whole)) in
-              let u3 = under w (V.len vars) o body lvl in
-              setRef w.splits before
-          | CaseAlt.CaseAlt (Head.BoolLit b) _ vars body ->
-              let known = getRef w.facts in
-              let u2 =
-                match test with
-                | Just (yes, no) -> setRef w.facts (V.pushBack known (if b then yes else no))
-                | None -> ()
-              in
-              let u3 = under w (V.len vars) o body lvl in
-              setRef w.facts known)
-        ()
-        alts
-  | Core.App _ _ -> call w c lvl
-  | Core.Opaque _ _ -> call w c lvl
-  | Core.Row ls ts -> V.foldl (\acc x -> term w x lvl) () (V.append ls ts)
-  | Core.Handle b r ops ->
-      let u = term w b lvl in
-      let u2 = term w r lvl in
-      V.foldl (\acc op -> match op with | OpClause.OpClause _ _ _ body -> term w body lvl) () ops
-  | Core.BoxTy a b -> V.foldl (\acc x -> term w x lvl) () [a, b]
-  | Core.Comp a b -> V.foldl (\acc x -> term w x lvl) () [a, b]
-  | Core.GradeAdd a b -> V.foldl (\acc x -> term w x lvl) () [a, b]
-  | Core.GradeMul a b -> V.foldl (\acc x -> term w x lvl) () [a, b]
-  | Core.GradeRange a b -> V.foldl (\acc x -> term w x lvl) () [a, b]
-  | Core.BoxIntro a -> term w a lvl
-  | Core.Unbox a -> term w a lvl
-  -- (a call in a quote is code, which runs only where it is spliced: looked
-  -- at all the same, as if it ran)
-  | Core.Code a -> term w a lvl
-  | Core.Quote a -> term w a lvl
-  | Core.Splice a -> term w a lvl
-  | Core.Runtime _ a -> term w a lvl
-  | _ -> ()
-
--- An application: a call to the group, summarised, and its arguments
--- walked.
-fun call (w : Walk s) (c : Core) (lvl : Int) =
-  let (head, args) = spine c [] in
-  let u =
-    match head with
-    | Core.Opaque fu _ ->
-        (match Hm.lookup fu w.index with
-         | Just to ->
-             let m = summary w (V.getOr 0 w.arities to) args lvl in
-             setRef w.calls (V.pushBack (getRef w.calls) (Call.Call w.from to m))
-         | None -> ())
-    | _ -> term w head lvl
-  in
-  V.foldl (\acc a -> term w a lvl) () args

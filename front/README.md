@@ -22,7 +22,7 @@ does, how it is checked, and why it is built the way it is.
 | What the tree means | `Surface.mw`: a `lang!`, written from the tree by `pass!`es | done: agrees with the Rust parser on every program; errors drawn at the nodes they are about |
 | Renaming | `Rename.mw` (a `pass!` from `Surface` to `Hir`, a `lang!`), `Hir.mw` | done: packages of modules, after the prelude and their dependencies |
 | Dependency order | `Scc.mw` (a `pass!` from `Hir` to `Hir`) | done |
-| Types | `Elab.mw` (a `pass!` from `Hir` to `Elaborated`, a `lang!`), `Check.mw`, `Auto.mw`, `Matching.mw`, `Termination.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`, `Positivity.mw`, `Ctx.mw`, `Usage.mw`, and the machinery under them | done: agrees on every program that gets this far (431, Std's users among them), and on the whole Std package (475 declarations) |
+| Types | `Elab.mw` (a `pass!` from `Hir` to `Elaborated`, a `lang!`), `Check.mw`, `Auto.mw`, `Matching.mw`, `Termination.mw`, `Calls.mw`, `Trace.mw`, `Heads.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`, `Positivity.mw`, `Ctx.mw`, `Usage.mw`, and the machinery under them | done: agrees on every program that gets this far (431, Std's users among them), and on the whole Std package (475 declarations) |
 | The CEK machine | `Cek.mw`, `World.mw` | done: the same answer, in the same number of steps, as `idyll-eval` on every program that runs (211) |
 | Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers, and the same reason on one that does not |
 | The formatter | `Syntax.mw` (a `format!`), `Format.mw` | done: `Idyll fmt`; every program comes out as the same program, and formatting it again changes nothing |
@@ -471,8 +471,8 @@ each at the place it was made from:
 - `@test` on a signature, which is read and checked to be on one (a
   definition `idyll test` runs); the tests themselves are run by the Rust
   driver, front/ having no `test` command yet;
-- `instance [name :] head where` and its equations: a `@terminating`
-  definition of the record, a hint unless it is named, whose body is
+- `instance [name :] head where` and its equations: a definition of the
+  record, a hint unless it is named, whose body is
   `RecordOf` (the trait, its arguments, each method's equations as
   `Equations`, which the renamer makes a `Match` as it does a definition's,
   and the instance's own name, `#instance@<offset>` when it has none),
@@ -925,16 +925,56 @@ smaller. This covers structural recursion, mutual recursion and
 lexicographic orders like Ackermann's. A group that terminates becomes
 *transparent*: from then on it unfolds in types, when its case tree can
 choose a right-hand side (`Eval.unfold`), so `first (Sigma x y)` is `x` in
-`second`'s type. A group that may not terminate must say `! Div`, or be
+`second`'s type. What it unfolds to has to have an end too, written out with
+its parameters unknown (`Calls.normalises`), and nothing is known there of what
+a `case` waits for: `size e = 1 + (case e of A a b -> size a + ..)` ends, and on
+a variable would unfold to a `case` with `size a` in it, and so on for ever. Such
+a one unfolds with its `case`s put first (`Heads.mw`, `heads.rs`), which is the
+same function and waits for `e`. One with no end even so, `f n = go (\x -> f x)
+n`, stays opaque. A group that may not terminate must say `! Div`, or be
 vouched for with `@terminating` (`MayNotTerminate` otherwise). A group
 that `@terminating` vouches for is taken at its word and not checked, so it
-stays opaque; an instance, which is vouched for too, is checked as ever.
+stays opaque. One with a member that is not marked is judged whole, and that
+one reported; what is defined inside a marked definition goes with it
+(`Closing.judgeNested`).
+
+What calls what is found by `Calls.mw` (`calls.rs`). Everything that runs is a
+node: a definition of the group, a method of an instance, the making of one, a
+function written inside something, and a definition from outside that is given a
+function which names one of the group (`map size kids`), knowing that function.
+Each is gone through once, as it would run, by `Trace.mw` (`trace.rs`), and each
+call it makes is an edge, with how what is given compares with what the node was
+given. Evaluation is strict, so a call whose result is thrown away is an edge as
+any is (`f n = let u = f n in 3` never ends). What is known of a function that is
+given is its shape: which functions, written where, hold which others. The data
+in it is a parameter, so `map (\k -> n + size k) kids` is a node with `n` one of
+its parameters. A function whose use is not known (given to a variable, a native,
+one of the group) is gone through where it goes to that, given anything.
+
+This was once judged on normal forms, with what normalising throws away kept
+beside them. That unrolled each function wherever it was used, and needed limits
+which small programs met, some of them by saying that nothing was there. Here a
+limit makes less known, which can only refuse, or else says that the group is too
+large to look at; the comment at the top of `Calls.mw` goes through them.
+
+An instance is a record, so it has a node for each of its methods, and one for
+making it: a method that is no function is worked out when the instance is made,
+and one that uses the instance is refused (`InstanceMayNotTerminate`), or two
+that are each made with the other. One of the group's own instances that is given
+one of the group, `m @{mk f}`, is another node again, which knows what it is
+given. A method whose type in
+the trait says `! Div` by the arguments it has lambdas for is not looked at. What `@derive` writes is vouched for: it
+may go through what cannot be looked at, an array's elements, and it gives a
+`Bool` or a `String` and never unfolds, so nothing is proved by one.
+
 A recursion on an `Int` has nothing a split takes apart, so where the
 parameters alone do not show a group ends, and a call passes a parameter
 plus or minus a number, it is looked at again with measures (`Slot`): each
 `Int` parameter counted down, under a test (`intLt`, or its negation) that
-it is above a number; counted up, under one that it is below a number; and
-counted up to another parameter passed on as it is (`q - p`). Each measure
+it is above something; and counted up, under one that it is below something,
+`i < n` whatever `n` is, which is nearer each time to the largest `Int`; and not
+past that, where it goes round to the smallest (`i + 1` under `i < n` is not, and
+may be under `i <= n`, as `i + 2` may under either). Each measure
 is a parameter of its own to the size-change test, so a loop that counts
 up and then down again does not end. `f 0 = ..; f n = f (n - 1)` does not
 (a negative `n` goes on for ever), and `MayNotTerminate` then says how to
@@ -1710,10 +1750,10 @@ reached:
   one. One the exercise does not reach is no matter;
 - a definition that uses itself and that nothing shows to end is turned
   down: one marked `@terminating`, however it is written, and, in a proof,
-  an instance that uses itself. The termination check takes an instance to
-  end (`Surface`'s `Item.Instance`), so `instance Magic Void where magic n =
-  magic n` checks, and gives a `Void`. `Compiled.terminating` says which of
-  Std's are taken on trust;
+  a derived instance that uses itself, which is vouched for too (`Surface`'s
+  `Item.Derived`). One written by hand is judged as any recursion is, so one
+  that is accepted ends. `Compiled.terminating` says which of Std's are taken
+  on trust;
 - a native that takes a type is turned down in a proof (an exercise no test
   runs, or whose type has an `Eq`, a `Dec` or a `Void`), however it is come
   by (`Std.Collections.MArray`'s `read` is made of some). Its type is a

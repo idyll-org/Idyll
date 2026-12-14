@@ -259,6 +259,10 @@ fun searchHints (tc : Checker s) (ctx : Ctx) (wanted : Value) (depth : Int) : Re
     else if V.isEmpty fitting then Err "NoInstance"
     else Err "AmbiguousInstance"
 
+-- What an instance with no name is called: what it is an instance of, past
+-- what it is for any of.
+@pub(pkg) fun instanceHead (tc : Checker s) (lvl : Int) (ty : Value) : String ! { St s | e } = "instance " ++ C.shown (getRef tc.linear) (pastImplicits (quote tc lvl ty))
+
 -- The hint `u`, referred to as `core` (with no name, as the search looks it
 -- up), with the name a type shows it by: its own, or for an instance with
 -- none, `instance Ord Int`.
@@ -267,7 +271,7 @@ fun called (tc : Checker s) (ctx : Ctx) (u : Int) (core : Core) : Core ! { St s 
   let name =
     if own == "" or S.contains "#instance" own then
       match X.lookup ctx (named u) with
-      | Just (_, ty, _) -> "instance " ++ C.shown (getRef tc.linear) (pastImplicits (quote tc ctx.lvl ty))
+      | Just (_, ty, _) -> instanceHead tc ctx.lvl ty
       | None -> own
     else own
   in

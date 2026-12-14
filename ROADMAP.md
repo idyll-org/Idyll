@@ -227,6 +227,39 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   shown as `_`, where its type's every value went unshown; and an array of
   linear values is linear. TUTORIAL.md, *Arrays* and *Types are total*;
   `docs/LOW.md` for how `Std.Low` takes the same proofs.
+- [x] **What proved `Void`** (2026-12-13), or ran the checker for ever, each
+  in both compilers. A recursion in a constructor's type hid the type being
+  declared from positivity; a recursion inside a function was one for every
+  argument of that; an instance was taken to end, whatever it did; a call
+  whose result is thrown away was no call, and nor was one given to a
+  function with a recursion inside it; and an `Int` was counted past the
+  largest. TUTORIAL.md, *Div* and *Traits*; front/README.md, *Termination*.
+  Left on trust: `@terminating`, what `@derive` writes, and the natives.
+  Two audits found more, put right with it: an instance in a recursive group
+  that is given something of the group; a `@terminating` that vouched for
+  its neighbours; a call in an argument left out; a plain `let` in a type,
+  around a recursion in it; a method with `Div` given less than it takes;
+  and a limit that said nothing was there. The second time the judge of
+  recursions was made again, as a graph of everything that runs, each gone
+  through once (front/README.md, *Termination*), which also sees the end of
+  what it had begun to refuse: grammars of any length, effects in sequence
+  in a function given to `each`, and an instance that tests what its own
+  method gives. A third found that what a function makes of another, in a
+  `case` that waits, was not looked in; and that a function whose `case` is
+  inside something, used on a variable, ran the checker out of stack.
+  Left: a program with a data type that is refused, as not strictly positive,
+  can still run the checker out of stack, in computing with it.
+- [ ] **One effect at two types** (found 2026-12-13, in both compilers, and
+  older than that). An operation goes to the nearest handler of its effect,
+  whatever type that is for, so `get {String} ()` under a handler for `State
+  Int` gives an `Int`. A handler whose computation has the effect twice in
+  its row is refused (*which State?*), but a row that comes in through a
+  variable is not looked into: `runState {Int} 3 body` has `body : () ->
+  String ! {State Int, State String}`, its `e` being `State String`. Nor can
+  it be seen in a type in `give : (() -> b ! e) -> b ! e`, where `give`
+  handles a `State` of its own around what it is given. With it a function
+  in one state can call itself through another, for ever, and be pure. What
+  the rule should be is open.
 - [x] **`@terminating`**, on a signature, vouches that a recursion ends that
   the checker cannot see ending (an index counting up to a length): it
   needs no `Div`, and stays opaque in types. The standard library's array
@@ -581,7 +614,7 @@ from what `idyll.lock` pinned.
   function per method reading it off the record found for it (`describe :
   {a : Type} -> {auto self : Describe a} -> a -> String`), and a definition
   per default, `Describe.#twice`, of the method's type. `instance C a => T
-  (List a) where` and equations is a `@hint`, `@terminating` recursive
+  (List a) where` and equations is a `@hint`, a recursive
   definition (it finds itself, for recursion at its own type) whose body
   is the record with the trait's arguments given, so that its fields are
   checked against known types: each method's equations one lambda over a
@@ -1686,7 +1719,8 @@ Not in Meadow, but they will come up along the way:
   and cannot shrink forever: here `arrayLen xs - i`. In three steps:
   1. **The counting loop, recognised.** A call under a guard `i < b`, with
      `i + 1` for `i` and `b` unchanged, is accepted with nothing written.
-     The guard also rules out `i + 1` wrapping. Std's `@terminating`s go,
+     The guard also rules out `i + 1` wrapping (as it does now for a
+     parameter `n`; `i <= n` does not). Std's `@terminating`s go,
      the ones this does not cover excepted.
   2. **A measure written down**, `@decreasing (arrayLen xs - i)` on the
      signature. At each recursive call, the measure must be smaller and

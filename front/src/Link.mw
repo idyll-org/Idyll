@@ -14,6 +14,7 @@ use Std.St (StRef, newRef, getRef, setRef)
 use Strata.Core (Core, Note, Head, CaseAlt, OpClause)
 use Strata.Core as C
 use Idyll.Check (Checked)
+use Idyll.Elab (withoutAround)
 use Idyll.Interface
 use Idyll.Rename (PackageNames)
 use Idyll.Elaborated (ElaboratedProgram, newElaboratedBuilder, freezeElaborated, moduleRow)
@@ -112,7 +113,7 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
   let names = getRef c.tc.recNames in
   let locals = getRef c.tc.localRecs in
   let preludeRecs =
-    V.concatMap (\d -> match d with | (u, l, core) -> if ownsAny u then [] else [(u, Hm.getOr "" u names, l, core, V.elem u locals)]) (getRef c.tc.recDefs)
+    V.concatMap (\d -> match d with | (u, l, core) -> if ownsAny u then [] else [(u, Hm.getOr "" u names, l, withoutAround c.tc core, V.elem u locals)]) (getRef c.tc.recDefs)
   in
   let packageRecs =
     V.concatMap

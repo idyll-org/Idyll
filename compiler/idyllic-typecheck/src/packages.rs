@@ -242,7 +242,7 @@ impl Checker {
                 }
             }
             if let (hir::BindGroup::NonRec(b), Some((name, rhs))) = (group, wrap) {
-                code.extend(b.name.unique.map(|u| (u, name.clone(), rhs.clone())));
+                code.extend(b.name.unique.map(|u| (u, name.clone(), self.without_around(rhs))));
             }
         }
         let first_own = ctx.binders.iter().position(|b| own(&b.key));
@@ -263,20 +263,22 @@ impl Checker {
             natives: self.natives.iter().filter(|(u, _)| pick(&own_set, u)).map(|(u, n)| (*u, *n)).collect(),
             base,
             lets: code,
+            // (as they run: only what the types see says more)
             rec_defs: rec_defs
                 .iter()
                 .filter(|d| own_set.contains(&d.unique))
                 .map(|d| {
                     // (a top-level one's type is its constant's)
-                    let ty = self.constants.get(&d.unique).filter(|_| d.local);
+                    let here = self.around.get(&d.unique).map(|(_, ty)| ty).or_else(|| self.constants.get(&d.unique));
+                    let ty = here.filter(|_| d.local);
                     let ty = ty.map(|ty| self.close_at(ctx, d.lvl, d.from, &self.quote(d.lvl, ty.clone())));
-                    RecDef { ty, ..d.clone() }
+                    RecDef { ty, core: self.without_around(&d.core), ..d.clone() }
                 })
                 .collect(),
-            body,
+            body: body.map(|(core, ty)| (self.without_around(&core), ty)),
             main: false,
             symbols: Vec::new(),
-            meta_solutions,
+            meta_solutions: meta_solutions.iter().map(|c| c.as_ref().map(|c| self.without_around(c))).collect(),
             hints: {
                 let mut hints: Vec<usize> = self.hints.iter().copied().filter(|u| own_set.contains(u)).collect();
                 hints.sort_unstable();
