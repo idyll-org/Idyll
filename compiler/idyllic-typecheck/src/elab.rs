@@ -662,12 +662,43 @@ impl Checker {
     /// making a function has no effects.
     pub(super) fn close_effects(&mut self, ctx: &Ctx, node: NodeId, usage: &mut Usage, allowed: Rc<Value>) {
         let effects = self.row(usage.take_effects().into_iter());
-        if usage.is_unknown() || self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
+        if usage.is_unknown() || self.effects_allowed(ctx.lvl, &effects, &allowed) {
             return;
         }
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
         let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
+    }
+
+    /// [`Self::effects_fit`], where what has the effects is done: a row
+    /// variable still to be found that is applied to something other than
+    /// variables, so that nothing could say what it is of them, has no more.
+    /// `(\u -> ap (\y -> y + u) x) 1` has the effects `?e 1`, with the `?e` of
+    /// an `ap` that nothing more is said of.
+    fn effects_allowed(&mut self, l: Lvl, effects: &Rc<Value>, allowed: &Rc<Value>) -> bool {
+        if self.effects_fit(l, effects.clone(), allowed.clone()) {
+            return true;
+        }
+        let mut closed = false;
+        for (_, v) in self.row_parts(effects).tails {
+            if let Value::Flex(m, sp) = &*self.force(v) {
+                if !self.is_pattern(sp) {
+                    self.close_meta(*m, sp.len());
+                    closed = true;
+                }
+            }
+        }
+        closed && self.effects_fit(l, effects.clone(), allowed.clone())
+    }
+
+    /// Whether a metavariable is applied to distinct variables, and nothing
+    /// else.
+    fn is_pattern(&self, sp: &super::value::Spine) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        sp.iter().all(|e| match e {
+            Elim::App(v) => matches!(&*self.force(v.clone()), Value::Rigid(k, _, args) if args.is_empty() && seen.insert(*k)),
+            _ => false,
+        })
     }
 
     /// `effects ⊆ allowed`.  A row variable of `allowed` that is still a
@@ -1405,7 +1436,7 @@ impl Checker {
                         let (rhs, usage) = self.check_against_sig(ctx, &b.rhs, sig, vsig.clone(), bound);
                         let allowed = self.eval(&ctx.env, &allowed);
                         if let Some(effects) = self.effects_of(&usage) {
-                            if !self.effects_fit(ctx.lvl, effects.clone(), allowed.clone()) {
+                            if !self.effects_allowed(ctx.lvl, &effects, &allowed) {
                                 let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed.clone()));
                                 self.error(b.rhs.id, TypeErrorKind::EffectNotAllowed { effects, allowed });
                             }
@@ -2148,7 +2179,7 @@ impl Checker {
                 // (not terminating, say) would never happen.
                 if let Some(effects) = self.effects_of(&a_usage) {
                     let erased = self.constant(&grade) == Some(Grade::ZERO);
-                    if (erased || self.depends(ctx.lvl, &cod)) && !self.effects_fit(ctx.lvl, effects.clone(), super::value::empty_row()) {
+                    if (erased || self.depends(ctx.lvl, &cod)) && !self.effects_allowed(ctx.lvl, &effects, &super::value::empty_row()) {
                         let effects = self.quote(ctx.lvl, effects);
                         self.error(a.id, TypeErrorKind::ImpureArgument { effects, erased });
                         // what the type would have said is unknown
@@ -2321,7 +2352,7 @@ impl Checker {
                 // a box nobody may open is never filled, so what would fill
                 // it must not have effects that then never happen
                 if self.constant(grade) == Some(Grade::ZERO) {
-                    if let Some(effects) = self.effects_of(&usage).filter(|e| !self.effects_fit(ctx.lvl, e.clone(), super::value::empty_row())) {
+                    if let Some(effects) = self.effects_of(&usage).filter(|e| !self.effects_allowed(ctx.lvl, e, &super::value::empty_row())) {
                         let effects = self.quote(ctx.lvl, effects);
                         self.error(e.id, TypeErrorKind::ImpureArgument { effects, erased: true });
                     }

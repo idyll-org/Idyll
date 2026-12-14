@@ -828,3 +828,25 @@ fn an_effect_at_a_type_that_binds_is_one_whatever_it_binds_it_as() {
     let out = run(&format!("{EXN}{e}p : {both} -> Int ! Exn {both}\np g = throw g\n\nq : {both} -> Int ! Exn {}\nq g = p g\n", of("E (\\b -> F x)")));
     assert!(diags(&out).first().is_some_and(|d| d.starts_with("effects not allowed")), "{:#?}", diags(&out));
 }
+
+/// A row nothing says anything of has nothing in it, also where a function
+/// applied at once has put something in place of a variable it might have
+/// been told by.
+#[test]
+fn what_is_applied_at_once_has_no_effects_that_nothing_says() {
+    let ap = "ap : {a b : Type} -> (a -> b ! e) -> a -> b ! e\nap f x = f x\n\n";
+    assert_eq!(value(&format!("{ap}f : (x : [] Int) -> Int\nf x = (\\(u : [] Int) -> ap (\\y -> y + u) x) (x * 2)\n\nf 4")), "12 : Int");
+    let exn = format!(
+        "{EXN}toResult : {{a b : Type}} -> (body : (u : ()) -> b ! {{Exn a | e}}) -> Result a b ! e\n\
+         toResult body = handle body () with\n  return x -> Ok x\n  throw e k -> Err e\n\n\
+         data Eq (a : Type) : Type -> Type where\n  Refl : Eq a a\n\n"
+    );
+    // (what is thrown is not said, and that is all that is wrong)
+    rejects(
+        &format!(
+            "{exn}f : {{a b : Type}} -> (e : [] Eq a b) -> (x : [] Int) -> Int\n\
+             f e x = (\\(u : [] Int) -> case toResult (\\(z : ()) -> x) of {{ Ok v -> v; Err w -> u }}) (case e of Eq.Refl -> 1)\n"
+        ),
+        &["unsolved metavariable: could not infer the implicit argument a"],
+    );
+}

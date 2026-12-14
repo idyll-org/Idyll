@@ -6670,6 +6670,22 @@ pt b = go 1
         go m = if m <= 0 then 5 else ap (sh.un b) (sh.mk b)
 (h2 {Of} pick ad 3 4, ap (wa {Of} ad True 3) 4, ap (wa {Of} ad False "a") "bc", ap (sh.un True) (sh.mk True), pt False, (let k = wa {Of} ad True in k 1 2))
 %%%
+-- applied-at-once-no-effects
+-- a function applied at once calls one whose effects nothing says
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! {Exn a | e}) -> Result a b ! e
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+ap : {a b : Type} -> (a -> b ! e) -> a -> b ! e
+ap f x = f x
+f : (x : [] Int) -> Int
+f x = (\(u : [] Int) -> case toResult (\(z : ()) -> if x > 3 then throw 7 else x) of { Ok v -> v; Err w -> u + w }) 1
+g : (x : [] Int) -> Int
+g x = (\(u : [] Int) -> ap (\y -> y + u) x) (case x of { 4 -> 10; _ -> 20 })
+(f 4, f 2, g 4, g 5)
+%%%
 -- effect-at-a-function-type
 -- an effect at a function type
 effect Exn (e : Type) where

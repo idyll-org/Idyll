@@ -927,12 +927,41 @@ fun pure (tc : Checker s) (ctx : Ctx) (usage : Usage) : Bool ! { St s | e } =
 
 -- Where a lambda ends: its body's effects are what calling it does, and
 -- must be among those its type allows. Making a function has none.
+-- `effectsFit`, where what has the effects is done: a row variable still to
+-- be found that is applied to something other than variables, so that nothing
+-- could say what it is of them, has no more. `(\u -> ap (\y -> y + u) x) 1`
+-- has the effects `?e 1`, with the `?e` of an `ap` that nothing more is said
+-- of.
+fun effectsAllowed (tc : Checker s) (l : Int) (effects : Value) (allowed : Value) : Bool ! { St s | e } =
+  effectsFit tc l effects allowed
+    or (match rowParts tc effects with
+        | Row.Row _ tails ->
+            let closed =
+              V.foldl
+                (\acc kv ->
+                  match force tc (snd kv) with
+                  | Value.Flex m sp if not (isPattern tc sp) ->
+                      let w = closeMeta tc m (V.len sp) in
+                      True
+                  | _ -> acc)
+                False
+                tails
+            in
+            closed and effectsFit tc l effects allowed)
+
+-- Whether a metavariable is applied to distinct variables, and nothing else.
+fun isPattern (tc : Checker s) (sp : [Elim]) : Bool ! { St s | e } =
+  let vars =
+    V.concatMap (\e -> match e with | Elim.App v -> (match force tc v with | Value.Rigid k _ [] -> [k] | _ -> []) | _ -> []) sp
+  in
+  V.len vars == V.len sp and V.len (V.foldl (\acc k -> if V.elem k acc then acc else V.pushBack acc k) [] vars) == V.len sp
+
 @pub(pkg) fun closeEffects (tc : Checker s) (ctx : Ctx) (usage : Usage) (allowed : Value) : Usage ! { St s | e } =
   let effects = row tc (U.effectsOf usage) in
   let rest = U.withoutEffects usage in
   let w =
     if U.isUnknown rest then ()
-    else if effectsFit tc ctx.lvl effects allowed then ()
+    else if effectsAllowed tc ctx.lvl effects allowed then ()
     else T.errorOf tc "EffectNotAllowed" [quote tc ctx.lvl (shownRow tc effects), quote tc ctx.lvl (shownRow tc allowed)] []
   in
   rest
@@ -1705,7 +1734,7 @@ fun checkGroupIn (tc : Checker s) (ctx : Ctx) (group : HirGroup) : (Ctx, Pending
             let allowed = eval tc ctx.env allowedC in
             let w =
               match effectsOf tc usage with
-              | Just effects -> if effectsFit tc ctx.lvl effects allowed then () else T.errorAt tc (metaHirExpr h b.rhs) "EffectNotAllowed" [quote tc ctx.lvl effects, quote tc ctx.lvl allowed] []
+              | Just effects -> if effectsAllowed tc ctx.lvl effects allowed then () else T.errorAt tc (metaHirExpr h b.rhs) "EffectNotAllowed" [quote tc ctx.lvl effects, quote tc ctx.lvl allowed] []
               | None -> ()
             in
             (rhsC, vsig, usage, Just allowed)
@@ -2450,7 +2479,7 @@ pass! {
                     if constant c.tc grade == Just G.zero then
                       (match effectsOf c.tc usage with
                        | Just effects ->
-                           if effectsFit c.tc c.ctx.lvl effects (Va.emptyRow ()) then ()
+                           if effectsAllowed c.tc c.ctx.lvl effects (Va.emptyRow ()) then ()
                            else T.placing c.tc (metaHirExpr (hirOf c.tc) expr) (\() -> T.errorOf c.tc "ImpureArgument" [quote c.tc c.ctx.lvl effects] ["erased"])
                        | None -> ())
                     else ()
@@ -2879,7 +2908,7 @@ fun inferApp (tc : Checker s) (ctx : Ctx) (f : HirExpr) (a : HirExpr) : (Core, V
              match effectsOf tc aU with
              | Just effects ->
                  let erased = constant tc grade == Just G.zero in
-                 if (erased or depends tc ctx.lvl cod) and not (effectsFit tc ctx.lvl effects (Va.emptyRow ())) then
+                 if (erased or depends tc ctx.lvl cod) and not (effectsAllowed tc ctx.lvl effects (Va.emptyRow ())) then
                    let w = T.errorAt tc (metaHirExpr (hirOf tc) a) "ImpureArgument" [quote tc ctx.lvl effects] [if erased then "erased" else ""] in
                    Value.Error
                  else aV0

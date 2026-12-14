@@ -3386,3 +3386,16 @@ g1 {a} x n = hh n
   where hh : Int -> List (K a)
         hh m = if m <= 0 then Nil else (ap (\y -> key y) x) :: hh (m - 1)
 g1 3 2
+%%%
+-- nothing says what is thrown
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! {Exn a | e}) -> Result a b ! e
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+f : {a b : Type} -> (e : [] Eq a b) -> (x : [] Int) -> Int
+f e x = (\(u : [] Int) -> case toResult (\(z : ()) -> x) of { Ok v -> v; Err w -> u }) (case e of Eq.Refl -> 1)
+1
