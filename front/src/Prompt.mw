@@ -2139,7 +2139,7 @@ fun commandsSaid (declared : String) (commands : [(String, String)]) =
   let code = codeIn True "data Vec : Nat -> Type where\n  Nil : Vec Z\ntail (Cons x xs) = 1 -- one" in
   let a = assertEq (V.map (\p -> S.contains p code) ["\u{1b}[1;35mdata\u{1b}[0m", "\u{1b}[36mVec\u{1b}[0m", "\u{1b}[34mCons\u{1b}[0m", "\u{1b}[93mtail\u{1b}[0m", "\u{1b}[33m1\u{1b}[0m"]) (V.replicate 5 True) "a keyword, a type, a constructor, a function, a number" in
   let words = wordsColoured True "Give `Nat.S n`, then :hint (or :t); a : b, and one ` alone" in
-  let b = assertEq (S.contains "\u{1b}[34mNat.S\u{1b}[0m n" words, S.contains "\u{1b}[1;36m:hint\u{1b}[0m" words, S.contains "a : b" words, plainOf words) (True, True, True, "Give `Nat.S n`, then :hint (or :t); a : b, and one ` alone") "code in words, and commands" in
+  let b = assertEq (S.contains "\u{1b}[34mNat.S\u{1b}[0m \u{1b}[94mn\u{1b}[0m" words, S.contains "\u{1b}[1;36m:hint\u{1b}[0m" words, S.contains "a : b" words, plainOf words) (True, True, True, "Give `Nat.S n`, then :hint (or :t); a : b, and one ` alone") "code in words, and commands" in
   let c = assertEq (codeIn True ":t Int") "\u{1b}[1;36m:t\u{1b}[0m \u{1b}[36mInt\u{1b}[0m" "a command's line" in
   let same = \text -> plainOf (pageIn True text) == text in
   let lost =
