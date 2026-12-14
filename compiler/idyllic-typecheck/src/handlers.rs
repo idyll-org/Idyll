@@ -439,7 +439,7 @@ impl Checker {
         // What the handle expression does: the body's other effects, and
         // what the clauses do.  Resuming is running the rest of the body
         // under this handler, which is the same again.
-        let resumed_key = super::value::atom_key(&self.force(resumed.clone()));
+        let resumed_key = self.effect_key(&resumed);
         let clause_effects: Vec<Rc<Value>> = ret_usage.take_effects().into_iter().chain(ops_usage.take_effects()).collect();
         let clause_parts = self.row_parts(&self.row(clause_effects.into_iter()));
         let total = self.row(

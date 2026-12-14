@@ -6669,3 +6669,21 @@ pt b = go 1
   where go : Int -> Int
         go m = if m <= 0 then 5 else ap (sh.un b) (sh.mk b)
 (h2 {Of} pick ad 3 4, ap (wa {Of} ad True 3) 4, ap (wa {Of} ad False "a") "bc", ap (sh.un True) (sh.mk True), pt False, (let k = wa {Of} ad True in k 1 2))
+%%%
+-- effect-at-a-function-type
+-- an effect at a function type
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! Exn a) -> Result a b
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+f : (m : [] Int) -> Int
+f m = case toResult {(Int -> Int)} {Int} (\(z : ()) -> if m > 1 then throw (\v -> v + m) else 71) of { Ok v -> v; Err g -> g 1 }
+p : (Int -> Int) -> Int ! Exn (Int -> Int)
+p g = throw g
+q : (Int -> Int) -> Int ! Exn (Int -> Int)
+q g = p (\n -> g (g n))
+h : (Int -> Int) -> Int
+h g = case toResult (\(z : ()) -> q g) of { Ok v -> v; Err g -> g 5 }
+(f 1, f 2, h (\n -> n * 3))

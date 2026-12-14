@@ -789,3 +789,42 @@ fn resuming_where_the_rest_of_the_computation_may_not_run_says_so() {
     // with a signature, as Std.State's `threaded` has, it is fine
     accepts(&format!("{store}threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div\nthreaded u = {handler}\n\nthreaded () 3\n"));
 }
+
+const EXN: &str = "effect Exn (e : Type) where\n  throw : {a : Type} -> e -> a\n\n";
+
+/// Two effects are one if what they are at is, however it is written: a
+/// function's type, or a `case` that waits. (A type of either had been told
+/// from another by where it was in memory, or by the whole of what was in
+/// scope, written out: without end, for a program of one line.)
+#[test]
+fn an_effect_is_told_by_what_it_is_at() {
+    let result = format!(
+        "{EXN}toResult : {{a b : Type}} -> (body : (u : ()) -> b ! Exn a) -> Result a b\n\
+         toResult body = handle body () with\n  return x -> Ok x\n  throw e k -> Err e\n\n"
+    );
+    let f = "f : Int -> Int\nf m = case toResult {(Int -> Int)} {Int} (\\(z : ()) -> throw (\\(v : [] Int) -> v + 1)) of { Ok v -> v; Err g -> g m }\n\nf 3";
+    assert_eq!(value(&format!("{result}{f}")), "4 : Int");
+    rejects(
+        &format!("{EXN}p : (String -> Int) -> Int ! Exn (Int -> Int)\np g = throw g\n"),
+        &["effects not allowed: this has the effects Exn (String -> Int), but its type allows Exn (Int -> Int)"],
+    );
+    let waits = "F : Bool -> Type\nF True = Int\nF False = String\n\n\
+                 p : (b : [] Bool) -> (x : [] F b) -> Int ! Exn (case b of { True -> F b; False -> F b })\np b x = throw x\n\n\
+                 q : (b : [] Bool) -> (x : [] F b) -> Int ! Exn (case b of { True -> F b; False -> F b })\nq b x = p b x\n";
+    rejects(&format!("{EXN}{waits}"), &["effects not allowed: this has the effects Exn (F b), but its type allows Exn (case b of { True -> F b; False -> F b })"]);
+}
+
+/// What a function's type binds is told apart from what an effect in its row
+/// does, and from what is bound round it; and it is one type whatever it is
+/// called.
+#[test]
+fn an_effect_at_a_type_that_binds_is_one_whatever_it_binds_it_as() {
+    let e = "F : Bool -> Type\nF True = Int\nF False = String\n\neffect E (f : Bool -> Type) where\n  e : (b : Bool) -> f b -> Int\n\n";
+    let of = |row: &str| format!("((x : [] Bool) -> Int ! {row})");
+    let both = of("{E (\\b -> F x), E (\\b -> F b)}");
+    accepts(&format!(
+        "{EXN}{e}p : {both} -> Int ! Exn {both}\np g = throw g\n\nq : {both} -> Int ! Exn ((y : [] Bool) -> Int ! {{E (\\z -> F z), E (\\x -> F y)}})\nq g = p g\n"
+    ));
+    let out = run(&format!("{EXN}{e}p : {both} -> Int ! Exn {both}\np g = throw g\n\nq : {both} -> Int ! Exn {}\nq g = p g\n", of("E (\\b -> F x)")));
+    assert!(diags(&out).first().is_some_and(|d| d.starts_with("effects not allowed")), "{:#?}", diags(&out));
+}
