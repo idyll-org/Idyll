@@ -796,7 +796,9 @@ impl Checker {
             return;
         }
         let (effects, allowed) = (self.shown_row(effects), self.shown_row(allowed));
-        let (effects, allowed) = (self.quote(ctx.lvl, effects), self.quote(ctx.lvl, allowed));
+        // (and by what is bound inside, as above)
+        let far = ctx.lvl.max(1 << 30);
+        let (effects, allowed) = (self.quote(far, effects), self.quote(far, allowed));
         self.error(node, TypeErrorKind::EffectNotAllowed { effects, allowed });
     }
 

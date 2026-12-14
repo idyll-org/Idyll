@@ -22,7 +22,7 @@ does, how it is checked, and why it is built the way it is.
 | What the tree means | `Surface.mw`: a `lang!`, written from the tree by `pass!`es | done: agrees with the Rust parser on every program; errors drawn at the nodes they are about |
 | Renaming | `Rename.mw` (a `pass!` from `Surface` to `Hir`, a `lang!`), `Hir.mw` | done: packages of modules, after the prelude and their dependencies |
 | Dependency order | `Scc.mw` (a `pass!` from `Hir` to `Hir`) | done |
-| Types | `Elab.mw` (a `pass!` from `Hir` to `Elaborated`, a `lang!`), `Check.mw`, `Auto.mw`, `Matching.mw`, `Termination.mw`, `Calls.mw`, `Trace.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`, `Positivity.mw`, `Ctx.mw`, `Usage.mw`, and the machinery under them | done: agrees on every program that gets this far (431, Std's users among them), and on the whole Std package (475 declarations) |
+| Types | `Elab.mw` (a `pass!` from `Hir` to `Elaborated`, a `lang!`), `Check.mw`, `Auto.mw`, `Matching.mw`, `Termination.mw`, `Calls.mw`, `Trace.mw`, `Heads.mw`, `Handlers.mw`, `Sequences.mw`, `Decl.mw`, `Positivity.mw`, `Ctx.mw`, `Usage.mw`, and the machinery under them | done: agrees on every program that gets this far (431, Std's users among them), and on the whole Std package (475 declarations) |
 | The CEK machine | `Cek.mw`, `World.mw` | done: the same answer, in the same number of steps, as `idyll-eval` on every program that runs (211) |
 | Cut | `Lower.mw`, `Typer.mw`, `Prune.mw`, `CutAst.mw`, `Emit.mw` | done: the same Cut as `idyllic-cut` on every program that lowers, and the same reason on one that does not |
 | The formatter | `Syntax.mw` (a `format!`), `Format.mw` | done: `Idyll fmt`; every program comes out as the same program, and formatting it again changes nothing |
@@ -925,9 +925,13 @@ smaller. This covers structural recursion, mutual recursion and
 lexicographic orders like Ackermann's. A group that terminates becomes
 *transparent*: from then on it unfolds in types, when its case tree can
 choose a right-hand side (`Eval.unfold`), so `first (Sigma x y)` is `x` in
-`second`'s type. One that ends and yet has no end when it is written out with
-its parameters unknown, `f n = go (\x -> f x) n`, stays opaque
-(`Calls.normalises`). A group that may not terminate must say `! Div`, or be
+`second`'s type. What it unfolds to has to have an end too, written out with
+its parameters unknown (`Calls.normalises`), and nothing is known there of what
+a `case` waits for: `size e = 1 + (case e of A a b -> size a + ..)` ends, and on
+a variable would unfold to a `case` with `size a` in it, and so on for ever. Such
+a one unfolds with its `case`s put first (`Heads.mw`, `heads.rs`), which is the
+same function and waits for `e`. One with no end even so, `f n = go (\x -> f x)
+n`, stays opaque. A group that may not terminate must say `! Div`, or be
 vouched for with `@terminating` (`MayNotTerminate` otherwise). A group
 that `@terminating` vouches for is taken at its word and not checked, so it
 stays opaque. One with a member that is not marked is judged whole, and that

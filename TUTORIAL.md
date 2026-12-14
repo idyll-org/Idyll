@@ -1257,9 +1257,35 @@ describe (Rose.Rose 1 (Rose.Rose 2 Nil :: Nil))
 -- "12.,."
 ```
 
-Where they are in an array, a `Vector` or a `HashMap` it cannot be seen to
-end, as a function over one cannot: `@terminating` before the instance says
-that it does. A method that may well not end says `! Div` in the trait. And
+What it is called with has to be *part* of what it was given, taken out of
+it by a pattern, as for any recursion on data. These do end, and are refused,
+as what they go on with was made and not taken out:
+
+| refused | write |
+|---|---|
+| a child put in another constructor: `describe (When c ss) = .. ++ describe (Both ss)` | a function that both use, as below |
+| children turned about first: `map describe (reverse kids)` | `reverse (map describe kids)` |
+| two lists of children zipped: `all (\(x, y) -> x == y) (zip xs ys)` | `xs == ys` |
+| the same arguments, changed about: `B b == A a = A a == B b` | what that equation gives |
+| children filtered, `filter p kids`, or got out of a `Map`, an array, a `Vector` or a `HashMap`: `debug (toList m)` | `@terminating` before the instance, which says that it ends |
+
+```
+data Stmt = Say String | Both (List Stmt) | When String (List Stmt)
+
+each : List Stmt -> (Stmt -> String) -> String
+each Nil f = ""
+each (s :: ss) f = f s ++ ";" ++ each ss f
+
+instance Describe Stmt where
+  describe (Stmt.Say x) = x
+  describe (Stmt.Both ss) = "{" ++ each ss describe ++ "}"
+  describe (Stmt.When c ss) = "when ${c} {" ++ each ss describe ++ "}"
+
+describe (Stmt.When "x" (Stmt.Say "y" :: Nil))
+-- "when x {y;}"
+```
+
+A method that may well not end says `! Div` in the trait. And
 a method that is no function, `zero : a`, is worked out when the instance
 is made, so it can't use the instance's others.
 
