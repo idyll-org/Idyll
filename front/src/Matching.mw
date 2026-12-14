@@ -958,10 +958,13 @@ fun effectOutside (tc : Checker s) (outer : Ctx) (ctx : Ctx) (sigma : Maybe Env)
   if V.isEmpty told then leftOpen tc outer ctx sigma v here tail
   else if V.any (\p -> same (fst p)) parts then Just v
   else
-    -- (not one a `handle` on the way handles: that is where it goes, as
-    -- itself, whatever the row is said to be here)
+    -- (one a `handle` on the way handles is not taken for a part of the row
+    -- of another head, a row variable `e` the match says is `Exn Int`: the
+    -- `handle` is where it goes, and it has to see it. `Exn a`, where `a` is
+    -- `Int` here, is the same effect)
     let byHandled = match effectHead tc v with | Just (False, u) -> V.elem u handled | _ -> False in
-    match (if byHandled then None else V.find (\p -> inRowOf (snd p)) told) with
+    let found = V.find (\p -> inRowOf (snd p)) told in
+    match (match found with | Just (e, _) -> (if byHandled and effectHead tc e != effectHead tc v then None else found) | None -> None) with
     | Just (e, _) -> Just e
     | None ->
         -- the one of its head there, as `effectsFit` has it
