@@ -10,7 +10,7 @@
 -- has no value to show, `: Int -> Int`). What is wrong with an entry is
 -- drawn against the entry.
 
-use Lingua (repl!)
+use Lingua (repl!, lsp!)
 use Lingua.Repl (Reply, Hit, hitName, helped)
 use Lingua.Diagnostic (Diagnostic, Severity, renderAll, whereAt, isError)
 use Nettle.Report as N
@@ -25,7 +25,7 @@ use Idyll.Tour (Step, steps, sections)
 use Idyll.Course (Lesson, Exercise, Kind, Answer, Given, lessons, parts, givens, wrapped, sayable, answersWith, answeredType, columns, isGiven, lessonVariables, lessonsOf, givensFor, Had, had, declarationsOf, declaredBy)
 use Idyll.Items (Item, ItemKind, itemsIn, definedIn, saidOfName, sourceOf, replacedBy, writtenOf, setOut)
 use Idyll.Trust (Reached, reachedBy, capturedIn)
-use Idyll.Paint (paint, Names, namesIn, codeShown, pageShown, wordsShown, boxed, barred, ruled)
+use Idyll.Paint (paint, Names, namesIn, codeShown, pageShown, wordsShown, boxed, barred, ruled, spelledIn)
 use Idyll.Messages (diagnosticsIn, shiftedBack)
 use Idyll.Find as Find
 use Idyll.Prove as Prove
@@ -55,6 +55,17 @@ use Std.String as S
 use Std.Char as Ch
 use Std.Maybe as M
 use Std.Result.Result.*
+
+-- What is typed is coloured as it is typed, by what each name in it is
+-- (`typedResolved`): `repl!` colours a line with the tokens of the server
+-- its database has, and this one is the prompt's own, declared before it.
+-- (`Server`'s is for a file an editor has open, checked on its own.)
+lsp! {
+  Typed "idyll" for Session
+    | text = setSessionSource
+    | tree = treeIn
+    | resolved = typedResolved
+}
 
 repl! {
   pub Prompt "idyll" for Session
@@ -286,6 +297,24 @@ fun reportOf (path : String) (d : Diagnostic) =
 -- --- the rest of what the prompt asks ---------------------------------------------
 
 fun treeIn db file = answered (fst (parseIdyll "")) (\() -> fst (sessionParsed db file))
+
+-- What each name of the entry being typed is, as far as can be told yet:
+-- checked as entering it will check it, after the declarations entered so
+-- far (the lesson's among them), what each resolved to; and where it does
+-- not parse or resolve yet, what the declarations say of its spelling. So a
+-- name is coloured as what it is as soon as that is known, as Meadow's prompt
+-- colours one. The text checked is the session's file 1, whose check is kept
+-- until what is typed changes.
+fun typedResolved db file =
+  let entry = answered "" (\() -> sessionSource db file) in
+  let before = earlierIn db in
+  let base = S.byteLength before in
+  let w = setSessionSource db 1 (before ++ entry ++ "\n") in
+  -- (a lone program, as an entry is: the package is set once)
+  let w2 = if M.isNone (answered None (\() -> Just (sessionPackage db 1))) then setSessionPackage db 1 None else () in
+  let found = answered [] (\() -> sessionResolved db 1) in
+  let mine = V.concatMap (\c -> match c with | (at, k) -> if at >= base and at < base + S.byteLength entry then [(at - base, k)] else []) found in
+  if V.isEmpty mine then spelledIn (namesIn [before]) entry else mine
 
 -- Where the line editor is told the entry is unfinished: at its end, if the
 -- entry wants more lines (`wantsMore`, the Rust REPL's rule); else nowhere,
