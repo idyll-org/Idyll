@@ -1149,10 +1149,13 @@ impl Checker {
                 let row = self.row_parts(row);
                 row.labels.iter().chain(&row.tails).any(|(k, _)| *k == key)
             };
-            // (not one a `handle` on the way handles: that is where it goes,
-            // as itself, whatever the row is said to be here)
+            // (one a `handle` on the way handles is not taken for a part of
+            // the row of another head, a row variable `e` the match says is
+            // `Exn Int`: the `handle` is where it goes, and it has to see it.
+            // `Exn a`, where `a` is `Int` here, is the same effect)
             let handled = matches!(self.effect_head(v), Some((false, u)) if a.handled.contains(&u));
-            if let Some((e, _)) = parts.iter().find(|(_, inside)| is_in(inside)).filter(|_| !handled) {
+            let found = parts.iter().find(|(_, inside)| is_in(inside));
+            if let Some((e, _)) = found.filter(|(e, _)| !handled || self.effect_head(e) == self.effect_head(v)) {
                 return Some(e.clone());
             }
             // the one of its head there, as `effects_fit` has it
