@@ -21,6 +21,7 @@ use super::{BinderInfo, Checker, Ctx, MetaEntry};
 use crate::grade::Grade;
 use idyllic_builtins::{Builtin, Native, Prim};
 use idyllic_hir::NodeId;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// How a value is represented at run time, as the shared back end's IRs
@@ -186,6 +187,46 @@ pub struct Typer {
     /// what each [`Rep::Stuck`] is of: the type, read back where [`TOP`]
     /// variables are in scope, so that it is the same one wherever it is met
     stuck: std::cell::RefCell<Vec<Rc<Core>>>,
+    /// What has been worked out of terms: see [`Found`].
+    found: Found,
+}
+
+/// The type of a term in a scope and what it performs, once worked out, by
+/// the scope and where the term is (which is kept, so that it is not another's
+/// place while this lasts).
+///
+/// What a `case` is of is asked about where that is lowered and again for each
+/// `case` it is in, and what is inside it each time, so a `case` in what a
+/// `case` looks at in what another does took time by the cube of how deep it
+/// went.
+#[derive(Default)]
+struct Found {
+    types: HashMap<(u64, *const Core), (Rc<Core>, Rc<Value>)>,
+    rows: HashMap<(u64, *const Core), (Rc<Core>, Row)>,
+}
+
+impl Found {
+    /// More than a definition asks for, and little to keep.
+    const MOST: usize = 1 << 16;
+
+    fn keep_type(&mut self, s: &Scope, c: &Rc<Core>, ty: &Rc<Value>) {
+        if self.types.len() >= Found::MOST {
+            self.types.clear();
+        }
+        self.types.insert((s.id, Rc::as_ptr(c)), (c.clone(), ty.clone()));
+    }
+
+    fn keep_row(&mut self, s: &Scope, c: &Rc<Core>, row: &Row) {
+        if self.rows.len() >= Found::MOST {
+            self.rows.clear();
+        }
+        self.rows.insert((s.id, Rc::as_ptr(c)), (c.clone(), row.clone()));
+    }
+}
+
+/// Whether what a term is takes working out.
+fn takes_work(c: &Core) -> bool {
+    matches!(c, Core::App(..) | Core::Let(..) | Core::Case(..) | Core::Handle(..) | Core::Runtime(Note::Binds { .. }, _))
 }
 
 /// What is known at some point of the variables before it: see
@@ -208,9 +249,26 @@ pub struct Scope {
     /// the variables a `case` has matched on, each with what it turned out
     /// to be: what types computed from it are known by
     matched: Vec<(Lvl, Rc<Value>)>,
+    /// which scope this is: no two that differ are the same one
+    id: u64,
+}
+
+/// An [`Scope::id`] no scope has.
+fn another() -> u64 {
+    thread_local!(static LAST: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
+    LAST.with(|l| {
+        l.set(l.get() + 1);
+        l.get()
+    })
 }
 
 impl Scope {
+    /// Know that the variable at `l` is `is`.
+    fn know(&mut self, l: Lvl, is: Rc<Value>) {
+        self.matched.push((l, is));
+        self.id = another();
+    }
+
     /// How many variables are in scope.
     pub fn len(&self) -> usize {
         self.ctx.lvl
@@ -254,23 +312,23 @@ impl Scope {
             });
             typer.chk.eval(&env, &c)
         };
-        Scope { ctx: self.ctx.prefix(lvl), matched: known.0.iter().map(|(l, c)| (*l, here(c))).collect() }
+        Scope { ctx: self.ctx.prefix(lvl), matched: known.0.iter().map(|(l, c)| (*l, here(c))).collect(), id: another() }
     }
 
     /// This one, inside `outer`, with only what is known here and not there.
     fn only_since(&self, outer: &Scope) -> Scope {
-        Scope { ctx: self.ctx.clone(), matched: self.matched[outer.matched.len().min(self.matched.len())..].to_vec() }
+        Scope { ctx: self.ctx.clone(), matched: self.matched[outer.matched.len().min(self.matched.len())..].to_vec(), id: another() }
     }
 
     /// `ctx`, what this one is or a part of it, with what is known here.
     fn with(&self, ctx: Ctx) -> Scope {
-        Scope { matched: self.matched.iter().filter(|(l, _)| *l < ctx.lvl).cloned().collect(), ctx }
+        Scope { matched: self.matched.iter().filter(|(l, _)| *l < ctx.lvl).cloned().collect(), ctx, id: another() }
     }
 }
 
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
-        Typer { chk, applied: Default::default(), stuck: Default::default() }
+        Typer { chk, applied: Default::default(), stuck: Default::default(), found: Found::default() }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -288,7 +346,7 @@ impl Typer {
     /// Where an elaborated program starts: the builtins, then the
     /// primitives.
     pub fn scope(&self) -> Scope {
-        Scope { ctx: Ctx::initial(&self.chk), matched: Vec::new() }
+        Scope { ctx: Ctx::initial(&self.chk), matched: Vec::new(), id: another() }
     }
 
     /// `s` with a variable of type `ty` (a term in `s`) bound.
@@ -441,12 +499,27 @@ impl Typer {
     /// `ty` (in `s`), with each variable matched on what it turned out to
     /// be.
     fn matched_in(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
+        if s.matched.is_empty() {
+            return ty.clone();
+        }
+        let lvl = s.ctx.lvl;
+        let read = |ty: &Rc<Value>| {
+            let c = self.chk.quote(lvl, ty.clone());
+            let mut of = HashSet::new();
+            super::matching::variables(&c, 0, &mut |i| {
+                of.extend(lvl.checked_sub(i + 1));
+            });
+            (c, of)
+        };
         let mut ty = ty.clone();
+        let (mut c, mut of) = read(&ty);
         // (a variable one turned out to have in it may be matched on too)
         for (l, is) in &s.matched {
-            let c = self.chk.quote(s.ctx.lvl, ty);
-            let env = (0..s.ctx.lvl).fold(super::value::Env::empty(), |env, k| env.push(if k == *l { is.clone() } else { vvar(k, "x") }));
-            ty = self.chk.eval(&env, &c);
+            if of.contains(l) {
+                let env = (0..lvl).fold(super::value::Env::empty(), |env, k| env.push(if k == *l { is.clone() } else { vvar(k, "x") }));
+                ty = self.chk.eval(&env, &c);
+                (c, of) = read(&ty);
+            }
         }
         ty
     }
@@ -480,7 +553,7 @@ impl Typer {
         }
         // (what it knows of its own variables, first)
         let own: Vec<_> = inner.matched.iter().filter(|(l, _)| *l >= out).cloned().collect();
-        let ty = if own.is_empty() { ty } else { self.matched_in(&Scope { ctx: inner.ctx.clone(), matched: own }, &ty) };
+        let ty = if own.is_empty() { ty } else { self.matched_in(&Scope { ctx: inner.ctx.clone(), matched: own, id: another() }, &ty) };
         let (moved, lost) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
         let is = |k: Lvl| inner.matched.iter().find(|(l, v)| *l < out && matches!(&*self.chk.force(v.clone()), Value::Rigid(r, _, sp) if *r == k && sp.is_empty()));
         let c = self.chk.quote(lvl, ty.clone()).transform(0, &|c, d| match &**c {
@@ -501,6 +574,37 @@ impl Typer {
             (_, true) => Some(self.chk.eval(&inner.ctx.env, &c)),
             _ => Some(ty),
         }
+    }
+
+    /// `row`, of what an alternative does (in `inner`), as it is outside it,
+    /// in `s`: an effect at what is known only in the alternative, `Exn (List
+    /// b)` with the `b` of what was matched, is that effect at something.
+    fn row_outside(&self, s: &Scope, inner: &Scope, row: Row) -> Row {
+        if s.ctx.lvl == inner.ctx.lvl {
+            return row;
+        }
+        let nothing = || Rc::new(Value::Error);
+        let mut out = Row::default();
+        for (_, v) in row.labels {
+            let v = match &*self.chk.force(v.clone()) {
+                Value::Opaque(u, name, sp) if !sp.is_empty() => {
+                    let args = sp.iter().map(|e| match e {
+                        Elim::App(a) => Elim::App(self.outside(s, inner, a.clone()).unwrap_or_else(nothing)),
+                        e => e.clone(),
+                    });
+                    Rc::new(Value::Opaque(*u, name.clone(), args.collect()))
+                }
+                _ => v,
+            };
+            out.insert(self.chk.effect_key(&v), v, false);
+        }
+        for (k, v) in row.tails {
+            match self.outside(s, inner, v) {
+                Some(v) => out.insert(k, v, true),
+                None => out.insert("!".into(), nothing(), false),
+            }
+        }
+        out
     }
 
     /// The type of a scrutinee, as what is matched on says: which data it is,
@@ -915,6 +1019,7 @@ impl Typer {
         let env = (0..at).fold(super::value::Env::empty(), |env, l| env.push(vvar(moved(l), "x")));
         let ty = self.chk.eval(&env, ty);
         self.chk.constants.insert(u, ty);
+        self.found = Found::default();
     }
 
     /// Declare `copy`, the recursive definition `u` inside another again, with
@@ -1600,7 +1705,7 @@ impl Typer {
         if let Some(l) = self.matched_on(s, scrutinee) {
             let Head::Con(u) = alt.head else { return inner };
             let args = alt.vars.iter().enumerate().map(|(i, x)| Elim::App(vvar(s.ctx.lvl + i, x.clone()))).collect();
-            inner.matched.push((l, Rc::new(Value::Opaque(u, alt.name.clone().into(), args))));
+            inner.know(l, Rc::new(Value::Opaque(u, alt.name.clone().into(), args)));
         }
         inner
     }
@@ -1665,7 +1770,7 @@ impl Typer {
     /// told by.
     fn learn(&self, s: &mut Scope, l: Lvl, is: &Rc<Value>) {
         let is = self.matched_in(s, is);
-        s.matched.push((l, is));
+        s.know(l, is);
     }
 
     /// The scope inside an alternative of a `case` on the `Bool`
@@ -1673,9 +1778,9 @@ impl Typer {
     pub fn bool_scope(&self, s: &Scope, scrutinee: &Rc<Core>, b: bool) -> Scope {
         let mut inner = s.clone();
         if let Some(l) = self.matched_on(s, scrutinee) {
-            inner.matched.push((l, Rc::new(Value::Lit(idyllic_ast::Lit::Bool(b)))));
-        } else if let Some(known) = self.compared(s, scrutinee).filter(|_| b) {
-            inner.matched.push(known);
+            inner.know(l, Rc::new(Value::Lit(idyllic_ast::Lit::Bool(b))));
+        } else if let Some((l, is)) = self.compared(s, scrutinee).filter(|_| b) {
+            inner.know(l, is);
         }
         inner
     }
@@ -2128,6 +2233,18 @@ impl Typer {
     /// lambda performs nothing until it is called, and an erased term never
     /// runs.
     fn effects(&mut self, s: &Scope, c: &Rc<Core>, resumptions: &[Lvl]) -> Option<Row> {
+        if !resumptions.is_empty() || !takes_work(c) {
+            return self.effects_worked_out(s, c, resumptions);
+        }
+        if let Some((_, row)) = self.found.rows.get(&(s.id, Rc::as_ptr(c))) {
+            return Some(row.clone());
+        }
+        let row = self.effects_worked_out(s, c, resumptions)?;
+        self.found.keep_row(s, c, &row);
+        Some(row)
+    }
+
+    fn effects_worked_out(&mut self, s: &Scope, c: &Rc<Core>, resumptions: &[Lvl]) -> Option<Row> {
         let mut row = Row::default();
         match &**c {
             Core::Runtime(Note::Erased, _) | Core::Lam(..) => {}
@@ -2153,6 +2270,7 @@ impl Typer {
                     let ty = self.ty(&under, rhs).unwrap_or_else(|| Rc::new(Value::Error));
                     let value = self.chk.eval(&under.ctx.env, rhs);
                     under.ctx.grow(x, ty, BinderInfo::Defined, value);
+                    under.id = another();
                     at = body;
                 }
                 union(&mut row, self.effects(&under, at, resumptions)?);
@@ -2161,7 +2279,8 @@ impl Typer {
                 union(&mut row, self.effects(s, scrutinee, resumptions)?);
                 for alt in alts.iter() {
                     let inner = self.inside(s, scrutinee, alt);
-                    union(&mut row, self.effects(&inner, &alt.body, resumptions)?);
+                    let done = self.effects(&inner, &alt.body, resumptions)?;
+                    union(&mut row, self.row_outside(s, &inner, done));
                 }
             }
             Core::Handle(body, ret, clauses) => {
@@ -2212,6 +2331,18 @@ impl Typer {
     }
 
     fn ty(&mut self, s: &Scope, c: &Rc<Core>) -> Option<Rc<Value>> {
+        if !takes_work(c) {
+            return self.ty_worked_out(s, c);
+        }
+        if let Some((_, ty)) = self.found.types.get(&(s.id, Rc::as_ptr(c))) {
+            return Some(ty.clone());
+        }
+        let ty = self.ty_worked_out(s, c)?;
+        self.found.keep_type(s, c, &ty);
+        Some(ty)
+    }
+
+    fn ty_worked_out(&mut self, s: &Scope, c: &Rc<Core>) -> Option<Rc<Value>> {
         let erased = |t: Rc<Value>| Some(t);
         Some(match &**c {
             // (a definition with effects has them in its type, which what it

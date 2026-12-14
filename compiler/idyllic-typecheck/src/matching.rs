@@ -48,7 +48,7 @@
 
 use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
-use super::{BinderInfo, Checker, Ctx, TypeErrorKind, Usage};
+use super::{BinderInfo, Checker, Ctx, Entry, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
@@ -116,6 +116,22 @@ struct Matcher {
     /// Something was wrong, and has been reported.  Coverage and usage then
     /// say nothing: the missing cases would be the ones the error hid.
     failed: bool,
+}
+
+/// More variables than are ever in scope: where something is read back that
+/// may mention any bound further in than here.
+pub(super) const PAST_ALL: Lvl = 1 << 30;
+
+/// The row a function's body is to have its effects in, as far as what is
+/// known where it is checked goes: in the alternative where `a` is `List b`,
+/// `Exn a` is `Exn (List b)`. An alternative's effects are said again as the
+/// `Exn a` they are outside it ([`Checker::effects_outside`]).
+#[derive(Clone)]
+pub(super) struct Allowed {
+    pub row: Rc<Value>,
+    /// Whether all that what is being checked does is to be in it. (What the
+    /// body of a `handle` does is not: some of it is handled.)
+    pub all: bool,
 }
 
 /// What to do with the first problem.
@@ -346,6 +362,8 @@ impl Checker {
 
     fn tree(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         loop {
+            let caught_up = self.catch_up(ctx, problems.first(), &m.args);
+            let ctx = caught_up.as_ref().unwrap_or(ctx);
             let Some(first) = problems.first_mut() else {
                 // no equation is left for this case, which is fine if it
                 // cannot happen: an argument of a type none of whose
@@ -434,7 +452,7 @@ impl Checker {
                     m.arg_types.push(dom.clone());
                 }
                 let (cod, effects) = self.split_comp(self.apply(cod, vvar(lvl, hint.clone())));
-                let (body, mut usage) = self.tree(m, &ctx2, problems, cod);
+                let (body, mut usage) = self.within(&effects, |c| c.tree(m, &ctx2, problems, cod));
                 // after an error, what was used is anyone's guess
                 if m.failed {
                     usage = Usage::unknown();
@@ -698,6 +716,8 @@ impl Checker {
     /// bound.
     fn leaf(&mut self, m: &mut Matcher, ctx: &Ctx, mut problems: Vec<Problem<'_>>, goal: VTy) -> (Rc<Core>, Usage) {
         let p = problems.remove(0);
+        let caught_up = self.catch_up_named(ctx, &p);
+        let ctx = caught_up.as_ref().unwrap_or(ctx);
         m.used[p.index] = true;
         for q in &problems {
             m.shadowed[q.index] = m.shadowed[q.index] || self.may_match(ctx, q);
@@ -891,7 +911,7 @@ impl Checker {
                         let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
                         differs = self.refined(ctx.lvl, &goal, &goal2);
                         let ps = self.resubst_problems(ctx.lvl, &sigma, problems.clone());
-                        self.tree(m, &ctx2, ps, goal2)
+                        self.alternative(m, ctx, &ctx2, &sigma, ps, goal2)
                     }
                     Unified::Absurd | Unified::Stuck(..) => (Rc::new(Core::Error), Usage::unknown()),
                 };
@@ -923,7 +943,7 @@ impl Checker {
                             let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
                             differs |= self.refined(ctx.lvl, &goal, &goal2);
                             let ps = self.resubst_problems(ctx.lvl, &sigma, problems.clone());
-                            let (body, u) = self.tree(m, &ctx2, ps, goal2);
+                            let (body, u) = self.alternative(m, ctx, &ctx2, &sigma, ps, goal2);
                             if !std::mem::take(&mut m.absurd) {
                                 join(u);
                             }
@@ -962,7 +982,7 @@ impl Checker {
                                     let goal2 = self.refine_goal(inner.lvl, &sigma, &goal);
                                     differs |= self.refined(inner.lvl, &goal, &goal2) || self.tells(ctx.lvl, inner.lvl, k, &sigma);
                                     let ps = self.resubst_problems(inner.lvl, &sigma, problems.clone());
-                                    let (body, mut u) = self.tree(m, &ctx2, ps, goal2);
+                                    let (body, mut u) = self.alternative(m, ctx, &ctx2, &sigma, ps, goal2);
                                     let absurd = std::mem::take(&mut m.absurd);
                                     if m.failed {
                                         u = Usage::unknown();
@@ -1010,6 +1030,223 @@ impl Checker {
             false => (case, used + usage.unwrap_or_else(Usage::none)),
         };
         (self.case_at(ctx, case, differs.then_some(whole)), usage)
+    }
+
+    /// `check`, of what has its effects in `row` and in no other.
+    pub(super) fn within<T>(&mut self, row: &Rc<Value>, check: impl FnOnce(&mut Self) -> T) -> T {
+        self.allowing(Some(Allowed { row: row.clone(), all: true }), check)
+    }
+
+    pub(super) fn allowing<T>(&mut self, allowed: Option<Allowed>, check: impl FnOnce(&mut Self) -> T) -> T {
+        let before = std::mem::replace(&mut self.allowed, allowed);
+        let checked = check(self);
+        self.allowed = before;
+        checked
+    }
+
+    /// An alternative, in `ctx`, which knows `sigma` of the context it is in,
+    /// `outer`: what it does is said as it is there.
+    fn alternative(
+        &mut self,
+        m: &mut Matcher,
+        outer: &Ctx,
+        ctx: &Ctx,
+        sigma: &Option<Env>,
+        problems: Vec<Problem<'_>>,
+        goal: VTy,
+    ) -> (Rc<Core>, Usage) {
+        let allowed = self.allowed.clone().map(|a| {
+            let parts = self.allowed_inside(ctx.lvl, sigma, &a.row);
+            Allowed { row: self.row(parts.into_iter().map(|(_, inside)| inside)), all: a.all }
+        });
+        let (body, mut usage) = self.allowing(allowed, |c| c.tree(m, ctx, problems, goal));
+        self.effects_outside(m.node, outer, ctx, sigma, &mut usage);
+        (body, usage)
+    }
+
+    /// Each effect and row variable of `row`, and what it is where `sigma` is
+    /// known. (A variable still to be found is left as it is, as a goal is:
+    /// see [`Self::refine_goal`].)
+    fn allowed_inside(&self, l: Lvl, sigma: &Option<Env>, row: &Rc<Value>) -> Vec<(Rc<Value>, Rc<Value>)> {
+        let parts = self.row_parts(row);
+        parts.labels.into_iter().chain(parts.tails).map(|(_, v)| (v.clone(), self.refine_goal(l, sigma, &v))).collect()
+    }
+
+    /// Leaving the alternative checked in `ctx`, for the context it is in,
+    /// `outer`: the effects it had, said without what is known in it alone.
+    ///
+    /// One that is, there, an effect `E` of the row the function has its
+    /// effects in, is `E`; and any other is what it is with the variables for
+    /// what they are there ([`Self::said_outside`]). So nothing is taken for an
+    /// effect that it is not. It may not mention what is bound in the
+    /// alternative then. (It would mean another variable outside, one bound
+    /// later in the same place.)
+    fn effects_outside(&mut self, node: NodeId, outer: &Ctx, ctx: &Ctx, sigma: &Option<Env>, usage: &mut Usage) {
+        let l = ctx.lvl;
+        let effects = self.row(usage.take_effects().into_iter());
+        if usage.is_unknown() {
+            return;
+        }
+        let allowed = self.allowed.clone();
+        let parts = self.row_parts(&effects);
+        let (mut outside, mut lost) = (Vec::new(), Vec::new());
+        for (tail, v) in parts.labels.iter().map(|(_, v)| (false, v)).chain(parts.tails.iter().map(|(_, v)| (true, v))) {
+            match self.effect_outside(outer, ctx, &allowed, sigma, v, tail) {
+                Some(e) => outside.push(e),
+                None => lost.push(v.clone()),
+            }
+        }
+        outside.into_iter().for_each(|e| usage.add_effect(e));
+        if lost.is_empty() {
+            return;
+        }
+        usage.add_effect(Rc::new(Value::Error));
+        // the function's own row says what it may be instead, if it has the
+        // effect at something else
+        let heads: Vec<_> = lost.iter().map(|v| self.effect_head(v)).collect();
+        let lost = self.row(lost.into_iter());
+        let past = l.max(PAST_ALL);
+        let effects = self.quote(past, lost);
+        let row = allowed.filter(|a| a.all).map(|a| {
+            let inside = self.allowed_inside(l, sigma, &a.row);
+            self.row(inside.into_iter().map(|(_, inside)| inside))
+        });
+        let alike = |row: &Rc<Value>| self.row_parts(row).labels.iter().any(|(_, w)| heads.contains(&self.effect_head(w)));
+        let kind = match row.filter(alike) {
+            Some(row) => TypeErrorKind::EffectNotAllowed { effects, allowed: self.quote(past, self.shown_row(row)) },
+            None => TypeErrorKind::EffectsOfMatched(effects),
+        };
+        self.error(node, kind);
+    }
+
+    /// What `v`, an effect of an alternative, is outside it, or a row
+    /// variable if `tail`; `None` if nothing says.
+    fn effect_outside(
+        &mut self,
+        outer: &Ctx,
+        ctx: &Ctx,
+        allowed: &Option<Allowed>,
+        sigma: &Option<Env>,
+        v: &Rc<Value>,
+        tail: bool,
+    ) -> Option<Rc<Value>> {
+        let l = ctx.lvl;
+        if let Some(a) = allowed {
+            let key = self.effect_key(v);
+            let parts = self.allowed_inside(l, sigma, &a.row);
+            if parts.iter().any(|(e, _)| self.effect_key(e) == key) {
+                return Some(v.clone());
+            }
+            let is_in = |row: &Rc<Value>| {
+                let row = self.row_parts(row);
+                row.labels.iter().chain(&row.tails).any(|(k, _)| *k == key)
+            };
+            if let Some((e, _)) = parts.iter().find(|(_, inside)| is_in(inside)) {
+                return Some(e.clone());
+            }
+            // the one of its head there, as `effects_fit` has it
+            if let (true, false, Some(head)) = (a.all, tail, self.effect_head(v)) {
+                let mut same = Vec::new();
+                for (e, inside) in &parts {
+                    let alike = self.row_parts(inside).labels.into_iter().filter(|(_, w)| self.effect_head(w) == Some(head));
+                    same.extend(alike.map(|(_, w)| (e.clone(), w)));
+                }
+                if let [(e, w)] = same.as_slice() {
+                    if self.effect_key(e) != self.effect_key(w) && self.unify(l, v.clone(), w.clone()) {
+                        return Some(e.clone());
+                    }
+                }
+            }
+        }
+        let open = match &*self.force(v.clone()) {
+            Value::Flex(m, sp) if tail => Some((*m, sp.len())),
+            _ => None,
+        };
+        let told = match &*self.force(v.clone()) {
+            Value::Flex(_, sp) if tail => sp.iter().any(|e| self.variable_of(outer.lvl, e).is_none()),
+            _ => !self.mentions_only(outer.lvl, v),
+        };
+        let v = if told { self.said_outside(outer, ctx, sigma, v) } else { v.clone() };
+        if self.leaves(outer.lvl, &v) {
+            return Some(v);
+        }
+        // (a row nothing more is said of is none, as it is at the end)
+        open.map(|(m, n)| {
+            self.close_meta(m, n);
+            super::value::empty_row()
+        })
+    }
+
+    /// `v`, of an alternative checked in `ctx`, with each variable of `outer`
+    /// that `sigma` says is something put where that is: `Exn (List b)` is
+    /// `Exn a` where `a` is `List b`.
+    ///
+    /// A row still to be found is told by the variables it was made under, in
+    /// their order, as each is known to be by then: `?e (S m)` is `?e n` where
+    /// `n` is `S m`.
+    fn said_outside(&self, outer: &Ctx, ctx: &Ctx, sigma: &Option<Env>, v: &Rc<Value>) -> Rc<Value> {
+        let name = |k: Lvl| ctx.binders.get(k).map_or_else(|| "x".to_string(), |b| b.name.clone());
+        let itself = |k: Lvl, v: &Rc<Value>| matches!(&**v, Value::Rigid(x, _, sp) if *x == k && sp.is_empty());
+        let mut known: Vec<Rc<Value>> = sigma.iter().flat_map(|env| env.iter()).collect();
+        known.reverse();
+        let solved: Vec<(Lvl, Rc<Value>)> = known.into_iter().take(outer.lvl).enumerate().filter(|(k, v)| !itself(*k, v)).collect();
+        let back = |a: &Rc<Value>| {
+            let mut l = ctx.lvl;
+            variables(&self.quote(PAST_ALL, a.clone()), 0, &mut |i| l = l.max(PAST_ALL - i));
+            let c = self.quote(l, a.clone()).transform(0, &|c, d| {
+                let (k, _) = solved.iter().find(|(_, is)| self.quote(l + d, is.clone()) == *c)?;
+                Some(Rc::new(Core::Var(l + d - k - 1, name(*k))))
+            });
+            self.eval(&(0..l).fold(Env::empty(), |env, k| env.push(vvar(k, name(k)))), &c)
+        };
+        let Value::Flex(m, sp) = &*self.force(v.clone()) else { return back(v) };
+        // each variable it may have been made under, as it is known to be
+        // outside and in the alternative
+        let caught_up = (outer.moved < outer.behind).then(|| self.caught_up(outer, outer.found.to_vec()));
+        let outer = caught_up.as_ref().unwrap_or(outer);
+        let under: Vec<(Lvl, Rc<Value>, Rc<Core>)> = (0..outer.lvl)
+            .filter(|k| outer.binders[*k].info.unknown() || outer.found.contains(k))
+            .map(|k| (k, outer.value(k), self.quote(PAST_ALL, self.resubst(ctx.lvl, sigma, outer.value(k)))))
+            .collect();
+        let mut next = 0;
+        let args = sp.iter().map(|e| {
+            let Elim::App(a) = e else { return e.clone() };
+            if let Some(k) = self.variable_of(outer.lvl, e) {
+                next = k + 1;
+                return e.clone();
+            }
+            let here = self.quote(PAST_ALL, a.clone());
+            match under.iter().find(|(k, _, inside)| *k >= next && *inside == here) {
+                Some((k, outside, _)) => {
+                    next = k + 1;
+                    Elim::App(outside.clone())
+                }
+                None => Elim::App(back(a)),
+            }
+        });
+        Rc::new(Value::Flex(*m, args.collect()))
+    }
+
+    /// The one of the first `outer` variables that something is applied to.
+    fn variable_of(&self, outer: Lvl, e: &Elim) -> Option<Lvl> {
+        let Elim::App(a) = e else { return None };
+        match &*self.force(a.clone()) {
+            Value::Rigid(k, _, sp) if *k < outer && sp.is_empty() => Some(*k),
+            _ => None,
+        }
+    }
+
+    /// Whether `v` is a value of the context of the first `outer` variables of
+    /// those it may mention: it mentions none of the others. A metavariable
+    /// in it that is applied to one may no longer depend on that.
+    fn leaves(&mut self, outer: Lvl, v: &Rc<Value>) -> bool {
+        self.mentions_only(outer, v) || self.scoped(outer, PAST_ALL, v)
+    }
+
+    fn mentions_only(&self, outer: Lvl, v: &Rc<Value>) -> bool {
+        let mut only = true;
+        variables(&self.quote(PAST_ALL, v.clone()), 0, &mut |i| only &= PAST_ALL - i <= outer);
+        only
     }
 
     /// Whether what an alternative is to be, `refined`, is another type than
@@ -1426,16 +1663,117 @@ impl Checker {
             .collect()
     }
 
+    /// The context as what is looked at next needs it, the patterns of
+    /// `first` or, no equation being left, the arguments themselves; nothing
+    /// if it is that already.
+    ///
+    /// It is left until it is needed, which where one value is taken apart
+    /// level by level is at the end ([`Self::catch_up_named`]): each level
+    /// finds out what the one above it is made of.
+    fn catch_up(&self, ctx: &Ctx, first: Option<&Problem<'_>>, args: &[Lvl]) -> Option<Ctx> {
+        if ctx.moved >= ctx.behind {
+            return None;
+        }
+        let Some(first) = first else { return Some(self.caught_up(ctx, args.to_vec())) };
+        if !first.pending.is_empty() {
+            return None;
+        }
+        let looked_at = |p: &hir::Pattern| !matches!(peel(p).kind, PatKind::Var(_) | PatKind::Wild | PatKind::Dot(_));
+        let (_, target) = first.constraints.iter().find(|(p, _)| looked_at(p))?;
+        // (what was found last is up to date)
+        if matches!(target, Target::Slot(k) if *k >= ctx.behind) {
+            return None;
+        }
+        // what may be a constructor by now, and wasn't one
+        let waits = |k: &Lvl| match &*self.force(ctx.value(*k)) {
+            Value::Opaque(c, ..) => !self.ctors.contains_key(c),
+            Value::Rigid(_, _, sp) => !sp.is_empty(),
+            Value::Lit(_) | Value::LitTy(_) | Value::Type(_) => false,
+            _ => true,
+        };
+        let wanted = (ctx.moved..ctx.behind.min(ctx.lvl)).filter(waits).collect();
+        Some(self.caught_up(ctx, wanted))
+    }
+
+    /// The context for the right-hand side of `p`, which has won: what each
+    /// variable with a name was found to be, up to date.
+    fn catch_up_named(&self, ctx: &Ctx, p: &Problem<'_>) -> Option<Ctx> {
+        if ctx.moved >= ctx.behind {
+            return None;
+        }
+        let slot = |t: &Target| match t {
+            Target::Slot(k) => Some(*k),
+            Target::Value(..) => None,
+        };
+        let named = ctx.names.values().filter_map(|e| match e {
+            Entry::Local(k) => Some(*k),
+            Entry::Opaque(..) => None,
+        });
+        let bound = p.bindings.iter().filter_map(|(_, _, t)| slot(t));
+        let dotted = p.dots.iter().filter_map(|(_, t)| slot(t));
+        Some(self.caught_up(ctx, named.chain(bound).chain(dotted).collect()))
+    }
+
+    /// `ctx` with what is known of the slots `wanted`, and the type of each of
+    /// those and of every variable nothing is known of, as it is now.
+    ///
+    /// What a variable was found to be mentions those still unknown then,
+    /// which may be newer than it is, and be found out later: `a` is `(b, c)`,
+    /// by matching a `Rep a`, and `b` is then `Int`, by matching the `Rep b`
+    /// inside. Those mention only what was found later still, so each is put
+    /// right after the ones it mentions.
+    fn caught_up(&self, ctx: &Ctx, wanted: Vec<Lvl>) -> Ctx {
+        let range = ctx.moved..ctx.behind.min(ctx.lvl);
+        let mut values: Vec<Rc<Value>> = ctx.env.iter().collect();
+        values.reverse();
+        let mut done = vec![false; ctx.lvl];
+        let mut next = ctx.clone();
+        let mut types: Vec<Lvl> = range.clone().filter(|k| ctx.binders[*k].info.unknown()).collect();
+        for k in wanted.into_iter().filter(|k| range.contains(k)) {
+            self.catch_up_slot(ctx, k, &mut values, &mut done);
+            types.push(k);
+        }
+        for k in types {
+            let ty = self.quote(ctx.lvl, ctx.binders[k].ty.clone());
+            let found = found_in(ctx, &ty);
+            if !found.is_empty() {
+                found.into_iter().for_each(|j| self.catch_up_slot(ctx, j, &mut values, &mut done));
+                next.binders[k].ty = self.eval(&values.iter().fold(Env::empty(), |env, v| env.push(v.clone())), &ty);
+            }
+        }
+        next.env = values.into_iter().fold(Env::empty(), |env, v| env.push(v));
+        next
+    }
+
+    /// What slot `k` is, in `values`, where what it mentions is known now.
+    fn catch_up_slot(&self, ctx: &Ctx, k: Lvl, values: &mut Vec<Rc<Value>>, done: &mut [bool]) {
+        if std::mem::replace(&mut done[k], true) || ctx.binders[k].info.unknown() {
+            return;
+        }
+        let value = self.quote(ctx.lvl, values[k].clone());
+        let found = found_in(ctx, &value);
+        if !found.is_empty() {
+            found.into_iter().for_each(|j| self.catch_up_slot(ctx, j, values, done));
+            values[k] = self.eval(&values.iter().fold(Env::empty(), |env, v| env.push(v.clone())), &value);
+        }
+    }
+
     /// The context, having learned `sigma`: each solved variable defined as
     /// its solution, and every value and type that could mention one
-    /// brought up to date.  A slot's value and type can only mention the
-    /// slots before it, so those before the first solved one stay as they
-    /// are — which spares the (closed) top-level definitions.
+    /// brought up to date.  A slot's value and type mention only the slots
+    /// before it, so those before the first solved one stay as they are —
+    /// which spares the (closed) top-level definitions — unless matching had
+    /// found something of one already, which may be told by newer ones: those
+    /// are behind, and are brought up to date where they are looked at
+    /// ([`Self::caught_up`]).
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
         let old: Vec<Rc<Value>> = ctx.env.iter().collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
+        next.behind = if ctx.moved < first { first.max(ctx.behind) } else { ctx.behind };
+        next.moved = first.min(ctx.moved);
+        next.found = Rc::new(ctx.found.iter().chain(sigma.keys()).copied().collect());
         let mut new_env = Env::empty();
         for (k, v) in old.into_iter().enumerate() {
             if k < first {
@@ -1450,6 +1788,56 @@ impl Checker {
         }
         next.env = new_env;
         next
+    }
+}
+
+/// The variables a term in `ctx` mentions that the types know the value of.
+/// (None that is up to date mentions one: it is what that is instead.)
+fn found_in(ctx: &Ctx, c: &Core) -> Vec<Lvl> {
+    let mut found = std::collections::BTreeSet::new();
+    variables(c, 0, &mut |i| {
+        let k = ctx.lvl - i - 1;
+        if !ctx.binders[k].info.unknown() {
+            found.insert(k);
+        }
+    });
+    found.into_iter().collect()
+}
+
+/// Each variable a term mentions, by its index outside the term, `depth` of
+/// the variables around here being the term's own.
+pub(super) fn variables(c: &Core, depth: usize, seen: &mut dyn FnMut(usize)) {
+    match c {
+        Core::Var(j, _) => {
+            if *j >= depth {
+                seen(j - depth);
+            }
+        }
+        Core::Pi { grade, in_type, dom, cod, .. } => {
+            [grade, in_type, dom].into_iter().for_each(|c| variables(c, depth, seen));
+            variables(cod, depth + 1, seen);
+        }
+        Core::Lam(_, b) => variables(b, depth + 1, seen),
+        Core::Let(_, e, b) => {
+            variables(e, depth, seen);
+            variables(b, depth + 1, seen);
+        }
+        Core::App(a, b)
+        | Core::BoxTy(a, b)
+        | Core::GradeAdd(a, b)
+        | Core::GradeMul(a, b)
+        | Core::GradeRange(a, b)
+        | Core::Comp(a, b) => [a, b].into_iter().for_each(|c| variables(c, depth, seen)),
+        Core::BoxIntro(a) | Core::Unbox(a) | Core::Runtime(_, a) => variables(a, depth, seen),
+        Core::Handle(b, r, ops) => {
+            [b, r].into_iter().chain(ops.iter().map(|op| &op.body)).for_each(|c| variables(c, depth, seen));
+        }
+        Core::Row(labels, tails) => labels.iter().chain(tails).for_each(|c| variables(c, depth, seen)),
+        Core::Case(s, alts) => {
+            variables(s, depth, seen);
+            alts.iter().for_each(|a| variables(&a.body, depth + a.vars.len(), seen));
+        }
+        Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::Opaque(..) | Core::Meta(_) | Core::GradeLit(_) | Core::Error => {}
     }
 }
 

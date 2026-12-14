@@ -4579,3 +4579,81 @@ answered = handle again () with
   ask u k -> k (\n -> n * 2)
 
 answered
+%%%
+-- nothing says what is thrown
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+toResult : {a b : Type} -> (body : (u : ()) -> b ! {Exn a | e}) -> Result a b ! e
+toResult body = handle body () with
+  return x -> Ok x
+  throw e k -> Err e
+data Eq (a : Type) : Type -> Type where
+  Refl : Eq a a
+f : {a b : Type} -> (e : [] Eq a b) -> (x : [] Int) -> Int
+f e x = (\(u : [] Int) -> case toResult (\(z : ()) -> x) of { Ok v -> v; Err w -> u }) (case e of Eq.Refl -> 1)
+1
+%%%
+-- an effect told by a type a constructor hides is not one of another type outside
+data Pack : Type 1 where
+  Mk : {t : Type} -> t -> Pack
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+f : Pack -> Int
+f p = handle (1 + (case p of Pack.Mk x -> throw x)) with
+  return r -> r
+  throw e k -> k e
+g : Pack -> Int ! Exn Int
+g (Pack.Mk x) = throw x
+h : Pack -> Int
+h p = (\(q : Pack) -> case q of Pack.Mk x -> throw x) p
+f (Pack.Mk "x")
+%%%
+-- an effect is what the signature's is where the match is, and no other
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RL : {a : Type} -> Rep a -> Rep (List a)
+use Rep.*
+tl : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn a
+tl RI x = throw "no"
+tl RS x = throw (x :: Nil)
+tl (RL r) x = throw (x :: Nil)
+g : {a : Type} -> Rep a -> (x : [] a) -> Int ! Exn Int
+g RI x = throw x
+g RS x = 1
+g (RL r) x = throw x
+h : {a : Type} -> Rep a -> (x : [] a) -> Int
+h RI x = throw x
+h RS x = 1
+h (RL r) x = throw x
+k : {a b : Type} -> Rep a -> Rep b -> (x : [] a) -> (y : [] b) -> Int ! Exn a
+k RI RI x y = throw y
+k RI RS x y = throw y
+k (RL r) (RL s) x y = throw y
+k r s x y = throw x
+1
+%%%
+-- what is matched further in is not what it was before
+data Rep : Type -> Type 1 where
+  RI : Rep Int
+  RS : Rep String
+  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)
+use Rep.*
+ap : {a : Type} -> Rep a -> (a -> Int) -> Int
+ap (RP RI RS) f = let p = ("x", 1) in f p
+ap (RP RI r) f = f (1, 2)
+ap r f = 0
+1
+%%%
+-- the cases missing two levels down
+data Nat = Z | S Nat
+use Nat.*
+f : Nat -> Nat -> Int
+f Z _ = 0
+f (S (S n)) m = 1
+g : (Bool, List Int) -> Int
+g (True, Nil) = 1
+g (False, x :: Nil) = x
+1

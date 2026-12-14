@@ -400,6 +400,23 @@ impl Checker {
         true
     }
 
+    /// Whether `v`, in a context of `gamma` variables, means something in that
+    /// of the first `outer` of them: whether it mentions those alone, once the
+    /// metavariables in it are pruned of the others.
+    pub(super) fn scoped(&mut self, outer: Lvl, gamma: Lvl, v: &Rc<Value>) -> bool {
+        let pren = PartialRenaming { dom: outer, cod: gamma, map: (0..outer).map(|k| (k, k)).collect(), names: Vec::new() };
+        loop {
+            self.prunes.borrow_mut().clear();
+            if self.rename(MetaVar::MAX, &pren, v.clone()).is_some() {
+                return true;
+            }
+            let prunes = std::mem::take(&mut *self.prunes.borrow_mut());
+            if prunes.is_empty() || !prunes.into_iter().all(|(n, keep)| self.prune(n, &keep)) {
+                return false;
+            }
+        }
+    }
+
     /// An auto argument still waiting for its search (the `i`th), met by
     /// unification: what it is equated with is what it is, in the context
     /// the search would have been made in, which it may mention (as a found

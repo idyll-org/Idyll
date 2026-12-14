@@ -336,21 +336,28 @@ impl Checker {
     /// `State Int`. A family an effect is given is what it makes of anything,
     /// whatever its variable is called, and whether it is named or written
     /// out: `E (\b -> Int)`, `E (\x -> Int)`, and `E G` where `G b = Int`.
-    ///
-    /// A `case` that waits is its alternatives, each run on variables of its
-    /// own, as unifying two has it: not its environment, which is every
-    /// definition before it, and all that each of those is made of.
+    /// So too what else has a term of its own in it, a function's type or a
+    /// `case` that waits: it is what that comes to on variables of its own.
     pub fn effect_key(&self, v: &Rc<Value>) -> String {
-        self.effect_key_under(v, 0)
+        // (a row met while another's is made is among the variables of that)
+        self.effect_key_under(v, UNDER.with(|u| u.get()))
     }
 
     fn effect_key_under(&self, v: &Rc<Value>, depth: usize) -> String {
+        with_own(depth, || self.effect_key_at(v, depth))
+    }
+
+    fn effect_key_at(&self, v: &Rc<Value>, depth: usize) -> String {
         // (more variables than are ever in scope)
         const BOUND: Lvl = 1 << 40;
         let v = self.force(v.clone());
         let x = || super::value::vvar(BOUND + depth, "x");
+        let key = |a: &Rc<Value>| self.effect_key_under(a, depth);
         match &*v {
-            Value::Lam(_, body) => return format!("\\{}", self.effect_key_under(&self.apply(body, x()), depth + 1)),
+            Value::Lam(_, body) => {
+                let body = with_own(depth + 1, || self.apply(body, x()));
+                return format!("\\{}", self.effect_key_under(&body, depth + 1));
+            }
             Value::Opaque(u, _, sp) if depth > 0 || self.transparent.contains_key(u) => {
                 let mut kind = self.constants.get(u).cloned();
                 for e in sp.iter() {
@@ -361,23 +368,25 @@ impl Checker {
                     });
                 }
                 if kind.is_some_and(|k| matches!(*self.force(k), Value::Pi { .. })) {
-                    return format!("\\{}", self.effect_key_under(&self.vapp(v.clone(), x()), depth + 1));
+                    let body = with_own(depth + 1, || self.vapp(v.clone(), x()));
+                    return format!("\\{}", self.effect_key_under(&body, depth + 1));
                 }
             }
             _ => {}
         }
-        let alternative = |env: &Env, alt: &CaseAlt| -> String {
-            let k = alt.vars.len();
-            let env = (0..k).fold(env.clone(), |env, i| env.push(super::value::vvar(BOUND + depth + i, "x")));
-            format!("{:?}: {}", alt.head, self.effect_key_under(&self.eval(&env, &alt.body), depth + k))
+        // `c`, under `vars` variables of its own and those of `env`
+        let under = |env: &Env, vars: usize, c: &Rc<Core>| {
+            let env = (0..vars).fold(env.clone(), |env, i| env.push(super::value::vvar(BOUND + depth + i, "x")));
+            self.effect_key_under(&with_own(depth + vars, || self.eval(&env, c)), depth + vars)
         };
         let spine = |sp: &[Elim]| -> String {
             sp.iter()
                 .map(|e| match e {
-                    Elim::App(a) => format!(" ({})", self.effect_key_under(a, depth)),
+                    Elim::App(a) => format!(" ({})", key(a)),
                     Elim::Unbox => " unbox".to_string(),
                     Elim::Case(env, alts) => {
-                        let alts: Vec<String> = alts.iter().map(|alt| alternative(env, alt)).collect();
+                        let alts: Vec<String> =
+                            alts.iter().map(|a| format!("{:?} {}", a.head, under(env, a.vars.len(), &a.body))).collect();
                         format!(" case {{{}}}", alts.join("; "))
                     }
                 })
@@ -389,20 +398,39 @@ impl Checker {
             Value::Rigid(l, _, sp) => format!("v{l:020}{}", spine(sp)),
             Value::Flex(m, sp) => format!("?{m:020}{}", spine(sp)),
             Value::Opaque(u, _, sp) => format!("c{u:020}{}", spine(sp)),
-            Value::Stuck(h, sp) => format!("({}){}", self.effect_key_under(h, depth), spine(sp)),
+            Value::Stuck(h, sp) => format!("({}){}", key(h), spine(sp)),
             Value::Pi { icit, grade, in_type, dom, cod, .. } => {
-                let of = |v: &Rc<Value>| self.effect_key_under(v, depth);
-                let cod = self.effect_key_under(&self.apply(cod, x()), depth + 1);
-                format!("({icit:?} [{}, {}] {} -> {cod})", of(grade), of(in_type), of(dom))
+                format!("({icit:?} [{}, {}] {} -> {})", key(grade), key(in_type), key(dom), under(&cod.env, 1, &cod.body))
             }
-            Value::BoxIntro(a) => format!("[{}]", self.effect_key_under(a, depth)),
-            Value::BoxTy(g, a) => format!("{} [{}]", self.effect_key_under(a, depth), self.effect_key_under(g, depth)),
-            Value::Comp(t, e) => format!("({} ! {})", self.effect_key_under(t, depth), self.effect_key_under(e, depth)),
-            Value::Prim(p, args) => {
-                let args: String = args.iter().map(|a| format!(" ({})", self.effect_key_under(a, depth))).collect();
-                format!("{}{args}", p.name())
+            Value::BoxTy(g, a) => format!("{} [{}]", key(a), key(g)),
+            Value::BoxIntro(a) => format!("[{}]", key(a)),
+            Value::Comp(t, e) => format!("({} ! {})", key(t), key(e)),
+            Value::Row(r) => {
+                let sorted = |part: &[(String, Rc<Value>)]| {
+                    let mut keys: Vec<String> = part.iter().map(|(_, a)| key(a)).collect();
+                    keys.sort();
+                    keys.join(",")
+                };
+                format!("{{{}|{}}}", sorted(&r.labels), sorted(&r.tails))
             }
-            _ => super::value::atom_key(&v),
+            Value::Prim(p, args) => format!("{}{}", p.name(), args.iter().map(|a| format!(" ({})", key(a))).collect::<String>()),
+            Value::GradeRange(lo, hi) => format!("({}..{})", key(lo), key(hi)),
+            Value::Grade(p) => {
+                let product = |(atoms, g): (&[Rc<Value>], Grade)| {
+                    let mut keys: Vec<String> = atoms.iter().map(key).collect();
+                    keys.sort();
+                    format!("{g}*{}", keys.join("*"))
+                };
+                let mut terms: Vec<String> = p.terms().map(product).collect();
+                terms.sort();
+                format!("({})", terms.join("+"))
+            }
+            Value::Handle(env, c) => {
+                let Core::Handle(body, ret, ops) = &**c else { unreachable!("a handle") };
+                let ops: Vec<String> = ops.iter().map(|op| format!("{} {}", op.op, under(env, 0, &op.body))).collect();
+                format!("handle {{{}; {}; {}}}", under(env, 0, body), under(env, 0, ret), ops.join("; "))
+            }
+            Value::Lam(..) | Value::Type(_) | Value::LitTy(_) | Value::Lit(_) | Value::Error => super::value::atom_key(&v),
         }
     }
 
@@ -541,7 +569,18 @@ impl Checker {
     }
 }
 
+/// `act`, for an effect's key, where it has `depth` variables of its own.
+fn with_own<T>(depth: usize, act: impl FnOnce() -> T) -> T {
+    let before = UNDER.with(|u| u.replace(depth));
+    let done = act();
+    UNDER.with(|u| u.set(before));
+    done
+}
+
 thread_local! {
+    /// How many variables of its own the effect whose key is being made has
+    /// around here (see [`Checker::effect_key`]).
+    static UNDER: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// What each value forced to, while a `force` runs (see [`Checker::force`]).
     static FORCED: std::cell::RefCell<Option<std::collections::HashMap<*const Value, (Rc<Value>, Rc<Value>)>>> = const { std::cell::RefCell::new(None) };
 }

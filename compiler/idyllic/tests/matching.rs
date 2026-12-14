@@ -509,3 +509,30 @@ fn an_implicit_pattern_where_none_is_to_match_is_an_error() {
     rejects("f : Int -> Int\nf {x} = x\n", &[misplaced]);
     rejects("f : Int -> Int -> Int\nf x {y} = x\n", &[misplaced]);
 }
+
+/// What a pattern inside another says is known of what was bound before
+/// either: `a` is a `(b, c)`, and then `b` is `Int` and `c` is `String`.
+#[test]
+fn what_nested_patterns_say_is_known_of_what_was_bound_before() {
+    let rep = "data Rep : Type -> Type 1 where\n  RI : Rep Int\n  RS : Rep String\n  RP : {b c : Type} -> Rep b -> Rep c -> Rep (b, c)\nuse Rep.*\n\n\
+               ap : {a : Type} -> Rep a -> (a -> Int) -> Int\n";
+    let used = "\n\n(ap (RP RI (RP RI RS)) (\\p -> case p of (n, (m, s)) -> n + m), ap RI (\\n -> n))";
+    assert_eq!(
+        result(&format!("{rep}ap (RP RI (RP RI RS)) f = f (1, (2, \"x\"))\nap RI f = f 5\nap r f = 0{used}")),
+        "(3, 5) : (Int, Int)"
+    );
+    // by one match inside another too
+    assert_eq!(
+        result(&format!("{rep}ap r f = case r of {{ RP s t -> (case t of {{ RP u v -> (case s of {{ RI -> (case u of {{ RI -> (case v of {{ RS -> f (1, (2, \"x\")); _ -> 0 }}); _ -> 0 }}); _ -> 0 }}); _ -> 0 }}); RI -> f 5; _ -> 0 }}{used}")),
+        "(3, 5) : (Int, Int)"
+    );
+    rejects(
+        &format!("{rep}ap (RP RI RS) f = f (\"x\", 1)\nap r f = 0\n"),
+        &["type mismatch: expected (Int, String), but this has type (String, Int)"],
+    );
+    // and the cases missing are said as far down as they were looked at
+    rejects(
+        &format!("{NAT}f : Nat -> Nat -> Int\nf Z _ = 0\nf (S (S n)) m = 1\n"),
+        &["the patterns do not cover every case: missing: (S Z) _"],
+    );
+}
