@@ -59,6 +59,7 @@ use Strata.Graph (components)
 use Idyll.Elab (Checker, opaquesIn)
 use Idyll.Calls (judge, normalises)
 use Idyll.Trace (addUnfolding, traitRecord)
+use Idyll.Heads (casesFirst)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -268,24 +269,37 @@ fun shrinksRound (m : [Maybe (Int, Int)]) : Bool =
   let (ended, counted, saysSo) = judge tc ctx members None in
   -- only a group with no enclosing variables: one nested under a binder is
   -- known by its binding site, so its instances could not be told apart
-  if not ended or saysSo or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) or not (normalises tc ctx members) then (ended, counted)
+  if not ended or saysSo or V.any (\l -> X.infoAt ctx l == Just Info.Bound) (V.range 0 ctx.lvl) then (ended, counted)
+  else (let w = V.foldl (\acc mc -> addUnfolding tc ctx (fst mc) (snd mc)) () (unfolding tc ctx members) in (True, counted))
+
+-- What those of a group that ends unfold to from now on: what they are, if that
+-- has an end written out, whatever they are given; or that with its `case`s first
+-- (`Heads.mw`); none if neither has. An instance that has itself in its fields, or
+-- what is in a group with it, is only looked into by a `case`, as
+-- `unfoldInstances` has it.
+fun unfolding (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : [(Int, Core)] ! { St s | e } =
+  let itself =
+    V.any
+      (\mc -> V.any (\o -> V.any (\m -> fst m == fst o) members) (opaquesIn (quote tc ctx.lvl (eval tc ctx.env (snd mc))) []))
+      members
+  in
+  let staying = V.map fst (V.filter (\mc -> itself and isRecord tc (fst mc) (snd mc)) members) in
+  let own = \all -> V.filter (\mc -> not (V.elem (fst mc) staying)) all in
+  if normalises tc ctx members staying then own members
   else
-    -- (an instance that has itself in its fields is only looked into by a
-    -- `case`, as `unfoldInstances` has it)
-    let itself =
-      V.any
-        (\mc -> V.any (\o -> V.any (\m -> fst m == fst o) members) (opaquesIn (quote tc ctx.lvl (eval tc ctx.env (snd mc))) []))
-        members
-    in
-    let w2 =
+    let us = V.map fst members in
+    let moved =
       V.foldl
         (\acc mc ->
-          match mc with
-          | (u, core) -> if itself and isRecord tc u core then () else addUnfolding tc ctx u core)
-        ()
+          match acc with
+          | None -> None
+          | Just out -> M.map (\c -> V.pushBack out (fst mc, c)) (if V.elem (fst mc) staying then Just (snd mc) else casesFirst (snd mc) us))
+        (Just [])
         members
     in
-    (True, counted)
+    match moved with
+    | Just all -> if normalises tc ctx all staying then own all else []
+    | None -> []
 
 fun isRecord (tc : Checker s) (u : Int) (core : Core) : Bool ! { St s | e } = V.elem u (getRef tc.hints) or M.isSome (traitRecord tc core)
 

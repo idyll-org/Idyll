@@ -108,6 +108,7 @@ pub mod core;
 pub mod grade;
 mod elab;
 mod eval;
+mod heads;
 pub mod handlers;
 mod linear;
 mod literals;
@@ -552,7 +553,8 @@ fn not_seen_to_end(name: &str, counted: &termination::Counted, or: &str) -> Stri
         Counted::Around => "after the largest Int comes the smallest, and nothing here keeps it from going round: i + 1 is never past it where i < n, but may be where i <= n, and so may i + 2 where i < n".into(),
         Counted::Handed => "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything".into(),
         Counted::Deep => "functions are put inside each other here more than are followed, so it is not known what each is called with: give some of them a name, with what they take".into(),
-        Counted::Up | Counted::Made | Counted::Many | Counted::No => return or.into(),
+        Counted::Many => "there is more here than is looked at: what some of it does may be put in definitions that do not call it back".into(),
+        Counted::Up | Counted::Made | Counted::No => return or.into(),
     };
     format!("{why}. Or {or}")
 }

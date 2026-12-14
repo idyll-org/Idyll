@@ -50,7 +50,10 @@
 //! can choose its way down to a right-hand side.  A call whose case tree is
 //! stuck on a variable stays a call, `n + m`, rather than becoming the
 //! stuck `case` it would unfold to, which conversion checking could not see
-//! the end of.
+//! the end of.  So what it unfolds to is to have an end, with what is waiting
+//! in it: if it has none as it is written, `size e = 1 + (case e of ..)`, it
+//! has its `case`s put first ([`super::heads`]), and if there is none then
+//! either, it stays a constant (`Checker::unfolding`).
 //!
 //! A group that does not terminate stays opaque, and nothing is reported:
 //! it still runs, it just cannot compute in a type.  (Divergence as an
@@ -60,6 +63,7 @@
 
 use super::core::{CaseAlt, Core, Head, Lvl};
 use super::calls::Graph;
+use super::heads::cases_first;
 use super::value::{Elim, Env, Spine, Value};
 use super::{BinderInfo, Checker, Ctx};
 use std::collections::{HashMap, HashSet};
@@ -230,18 +234,29 @@ impl Checker {
         let within = members.iter().any(|(u, _)| self.around.contains_key(u));
         let plain = ended.ends && !ended.unknown && !ended.says_so;
         let top = !within && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound);
-        if plain && top && Graph::new(self, ctx, members).normalises() {
-            // (an instance that has itself in its fields is only looked into
-            // by a `case`, as `unfold_instances` has it)
-            for (u, core) in members {
-                if ended.itself && (self.hints.contains(u) || self.trait_record(core).is_some()) {
-                    continue;
-                }
-                let (arity, body) = lambdas_of(core);
-                self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
-            }
+        let unfolding = if plain && top { self.unfolding(ctx, members, ended.itself) } else { None };
+        for (u, core) in unfolding.unwrap_or_default() {
+            let (arity, body) = lambdas_of(&core);
+            self.transparent.insert(u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
         }
         ended
+    }
+
+    /// What those of a group that ends unfold to from now on: what they are, if
+    /// that has an end written out, whatever they are given; or that with its
+    /// `case`s first ([`super::heads`]). An instance that has itself in its
+    /// fields, or what is in a group with it, is only looked into by a `case`,
+    /// as `unfold_instances` has it: `itself` is whether there is one.
+    fn unfolding(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)], itself: bool) -> Option<Vec<(usize, Rc<Core>)>> {
+        let stays = |u: &usize, core: &Rc<Core>| itself && (self.hints.contains(u) || self.trait_record(core).is_some());
+        let staying: HashSet<usize> = members.iter().filter(|(u, c)| stays(u, c)).map(|(u, _)| *u).collect();
+        let unfold = |all: Vec<(usize, Rc<Core>)>| all.into_iter().filter(|(u, _)| !staying.contains(u)).collect();
+        if Graph::new(self, ctx, members).normalises(&staying) {
+            return Some(unfold(members.to_vec()));
+        }
+        let first = |(u, c): &(usize, Rc<Core>)| Some((*u, if staying.contains(u) { c.clone() } else { cases_first(c, members)? }));
+        let moved: Vec<(usize, Rc<Core>)> = members.iter().map(first).collect::<Option<_>>()?;
+        Graph::new(self, ctx, &moved).normalises(&staying).then(|| unfold(moved))
     }
 
     /// Whether every loop of calls among `members`, defined in `ctx`, makes
@@ -340,15 +355,16 @@ impl Checker {
     }
 
     /// The same, but what it unfolds to as it is written: the environment
-    /// its body is in, with its parameters, the body, and how many it has.
-    pub(super) fn unfolds(&self, u: usize, sp: &Spine) -> Option<(Env, Rc<Core>, usize)> {
+    /// its body is in, with its parameters, the body, and how many it has. If
+    /// `begun` is enough, its case tree need only choose where it starts.
+    pub(super) fn unfolds(&self, u: usize, sp: &Spine, begun: bool) -> Option<(Env, Rc<Core>, usize)> {
         let f = self.transparent.get(&u).filter(|f| !f.on_case && sp.len() >= f.arity)?;
         let mut env = f.env.clone();
         for elim in &sp[..f.arity] {
             let Elim::App(a) = elim else { return None };
             env = env.push(a.clone());
         }
-        self.decides(&env, &f.body).then(|| (env, f.body.clone(), f.arity))
+        (if begun { self.begins(&env, &f.body) } else { self.decides(&env, &f.body) }).then(|| (env, f.body.clone(), f.arity))
     }
 
     /// A transparent definition applied to `sp`, unfolded even where its
@@ -399,6 +415,16 @@ impl Checker {
         let record = self.eval_tree(&env, &f.body);
         self.opening.borrow_mut().retain(|o| o != u);
         Some(self.force(self.apply_spine(record?, &sp[f.arity..])))
+    }
+
+    /// Whether a case tree chooses where it starts, if it starts with a `case`.
+    pub(super) fn begins(&self, env: &Env, c: &Core) -> bool {
+        match c {
+            Core::Runtime(_, inner) => self.begins(env, inner),
+            Core::Let(_, e, body) => self.begins(&env.push(self.eval(env, e)), body),
+            Core::Case(scrutinee, alts) => self.choose(&self.force(self.eval(env, scrutinee)), alts).is_some(),
+            _ => true,
+        }
     }
 
     /// Whether a case tree chooses its way down to a right-hand side.
@@ -458,7 +484,7 @@ impl Checker {
 }
 
 /// Whether a term names one of these definitions.
-fn names(c: &Rc<Core>, members: &[(usize, Rc<Core>)]) -> bool {
+pub(super) fn names(c: &Rc<Core>, members: &[(usize, Rc<Core>)]) -> bool {
     let found = std::cell::Cell::new(false);
     c.transform(0, &|c, _| {
         found.set(found.get() || matches!(&**c, Core::Opaque(u, _) if members.iter().any(|(v, _)| u == v)));

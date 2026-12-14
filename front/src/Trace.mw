@@ -22,7 +22,9 @@
 -- * it is given to something: that is called (`reach`), and is a node that knows
 --   it, or it goes where nothing is known of it;
 -- * it goes where nothing is known of it (`escape`): its body is gone through,
---   given anything. One inside itself is a node, given anything;
+--   given anything. One inside itself is a node, given anything. (So a value is to
+--   have been computed, with every function it comes to in it; one that is a call
+--   still to be made is made here);
 -- * it is put in something, or is what something comes to: that is a value with it
 --   in it, of which the same is to be said;
 -- * nothing is done with it.
@@ -46,7 +48,8 @@ use Strata.Ctx as X
 use Idyll.Elab (Checker, Around, levelsIn, partsOf, telescope, zonk)
 use Idyll.Auto as A
 use Idyll.Termination (Call, Slot, placeIn, same, smaller, lambdasOf, spine, arity)
-use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target, definition, givesUp, cutShort)
+use Idyll.Calls (Graph, What, arityOf, addEdge, usesMaking, counts, watches, isGlobal, aroundOf, recordOf, projection, argumentsOf, hasFunction, isFunction, instanceOf, concerned, sameValue, target, definition, givesUp, cutShort, stays)
+use Idyll.Heads (startsWithCase)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -218,8 +221,11 @@ fun raised (c : Core) (n : Int) : Core =
 
 -- --- going through a node ------------------------------------------------------
 
--- The most functions a node applies as it goes; after that each is a node.
+-- The most functions a node applies as it goes, and how many more for each
+-- application written in it; after that each is a node.
 fun mostSteps () : Int = 400
+
+fun stepsEach () : Int = 16
 
 -- The most tests inside each other that are looked in for what they say.
 fun mostTests () : Int = 8
@@ -239,14 +245,15 @@ data Atom = Var Int | Number Int | Other
 @derive(PartialEq)
 data Fact = Fact Atom Atom Bool
 
--- Going through a node: which, the level of its first parameter, and how many
--- functions it has applied; what calls have given back; and the values of which
+-- Going through a node: which, the level of its first parameter, how many functions
+-- it may apply, and how many it has; what calls have given back; and the values of which
 -- nothing is known that have been gone through already, under no test that is
 -- not around here too.
 record Walk s = {
   graph : Graph s,
   from : Int,
   base : Int,
+  most : StRef s Int,
   steps : StRef s Int,
   given : StRef s Int,
   escaped : StRef s [Value]
@@ -269,7 +276,10 @@ record Here = {
   escaping : [Core],
   -- in what stays in a normal form, the level of the first variable there:
   -- nothing is ever known of it, nor of any after it
-  kept : Maybe Int
+  kept : Maybe Int,
+  -- whether what is gone through next is where a definition starts, the `case`s of
+  -- which are to choose before it unfolds in a type
+  starts : Bool
 }
 
 fun lvlOf (w : Walk s) (at : Here) : Int = w.base + V.len at.origin
@@ -277,7 +287,7 @@ fun lvlOf (w : Walk s) (at : Here) : Int = w.base + V.len at.origin
 -- Everything a node does, `values` being what it is given, the variables of
 -- `arity` parameters in them.
 @pub(pkg) fun goThrough (g : Graph s) (from : Int) (base : Int) (count : Int) (facts : [Fact]) each : () ! { St s | e } =
-  let w = Walk { graph = g, from, base, steps = newRef 0, given = newRef 0, escaped = newRef [] } in
+  let w = Walk { graph = g, from, base, most = newRef (mostSteps ()), steps = newRef 0, given = newRef 0, escaped = newRef [] } in
   let place = \a -> match a with | Atom.Var p -> Atom.Var (base + p) | _ -> a in
   let at =
     Here {
@@ -286,19 +296,34 @@ fun lvlOf (w : Walk s) (at : Here) : Int = w.base + V.len at.origin
       splits = [],
       facts = V.map (\f -> match f with | Fact.Fact lo hi strict -> Fact.Fact (place lo) (place hi) strict) facts,
       escaping = [],
-      kept = None
+      kept = None,
+      starts = False
     }
   in
   each w at
 
--- A definition's body, and what is given to what that comes to.
-@pub(pkg) fun compute (w : Walk s) (at : Here) (env : Env) (body : Core) (more : [Value]) : () ! { St s | e } =
-  escape w at (give w at (term w at env body) more)
+-- More functions may be applied in what more is written in.
+@pub(pkg) fun allows (w : Walk s) (body : Core) : () ! { St s | e } = setRef w.most (mostSteps () + stepsEach () * applications body)
+
+fun applications (c : Core) : Int =
+  let here = match c with | Core.App _ _ -> 1 | _ -> 0 in
+  V.foldl (\acc x -> acc + applications (snd x)) here (partsOf c)
+
+-- A body, and what is given to what that comes to; `starts` if it is a
+-- definition's.
+@pub(pkg) fun compute (w : Walk s) (at0 : Here) (env : Env) (body : Core) (more : [Value]) (starts : Bool) : () ! { St s | e } =
+  let at = { at0 | starts = starts and startsWithCase body } in
+  let v = give w at (term w at env body) more in
+  -- (what a function in an alternative does with more is not where the definition
+  -- starts)
+  escape w { at | starts = at.starts and V.isEmpty more } v
 
 -- A function, given these.
 @pub(pkg) fun runs (w : Walk s) (at : Here) (f : Value) (args : [Value]) : () ! { St s | e } =
   match f with
-  | Value.Lam _ (Closure.Closure env body) -> compute w at (Va.push env (V.getOr Value.Error args 0)) body (V.drop args 1)
+  | Value.Lam _ (Closure.Closure env body) ->
+      let more = allows w body in
+      compute w at (Va.push env (V.getOr Value.Error args 0)) body (V.drop args 1) False
   | _ -> ()
 
 -- What a call gives back.
@@ -318,11 +343,12 @@ fun stepped (w : Walk s) : Int ! { St s | e } =
   n
 
 -- What a term comes to, having gone through what computing it does.
-@pub(pkg) fun term (w : Walk s) (at : Here) (env : Env) (c : Core) : Value ! { St s | e } =
+@pub(pkg) fun term (w : Walk s) (at0 : Here) (env : Env) (c : Core) : Value ! { St s | e } =
   let tc = w.graph.tc in
+  let at = { at0 | starts = False } in
   let each = \cs -> V.foldl (\acc x -> let v = term w at env x in ()) () cs in
   match c with
-  | Core.Runtime _ inner -> term w at env inner
+  | Core.Runtime _ inner -> term w at0 env inner
   | Core.Opaque u x -> reach w at u x [] None
   | Core.App _ _ ->
       let (head, given) = applied c [] in
@@ -330,8 +356,8 @@ fun stepped (w : Walk s) : Int ! { St s | e } =
       (match head with
        | Core.Opaque u x -> reach w at u x args None
        | _ -> give w at (term w at env head) args)
-  | Core.Let _ e body -> term w at (Va.push env (term w at env e)) body
-  | Core.Case s alts -> cases w at (term w at env s) env alts
+  | Core.Let _ e body -> term w at0 (Va.push env (term w at env e)) body
+  | Core.Case s alts -> cases w at0 (term w at env s) env alts
   | Core.BoxIntro a -> Value.BoxIntro (term w at env a)
   | Core.Unbox a -> vunbox tc (forceNamed tc (term w at env a))
   -- a handler's clauses are run by what is handled, and what it gives back goes
@@ -369,14 +395,15 @@ fun applied (c : Core) (args : [Core]) : (Core, [Core]) =
   | Core.Runtime _ inner -> applied inner args
   | _ -> (c, args)
 
-fun cases (w : Walk s) (at : Here) (v0 : Value) (env : Env) (alts : [CaseAlt]) : Value ! { St s | e } =
+fun cases (w : Walk s) (at0 : Here) (v0 : Value) (env : Env) (alts : [CaseAlt]) : Value ! { St s | e } =
   let v = headOf w v0 in
   match chosen v alts with
-  | Just (body, fields) -> term w at (V.foldl Va.push env fields) body
+  | Just (body, fields) -> term w at0 (V.foldl Va.push env fields) body
   | None ->
+      let at = { at0 | starts = False } in
       -- (what is looked in, and cannot be, may be taken apart there)
       let u = escape w at v in
-      let each = V.map (\a -> alternative w at v env a (\at2 env2 -> concerned w.graph (term w at2 env2 (bodyOf a)))) alts in
+      let each = V.map (\a -> alternative w at v env a at0.starts (\(at2 : Here) env2 -> concerned w.graph (term w { at2 | starts = at0.starts } env2 (bodyOf a)))) alts in
       -- (what comes of it is of no more use than what comes of a call, if it is
       -- data)
       let waits = applySpine w.graph.tc v [Elim.Case env alts] in
@@ -386,14 +413,18 @@ fun bodyOf (a : CaseAlt) : Core = match a with | CaseAlt.CaseAlt _ _ _ body -> b
 
 -- Something in an alternative of a `case` on `v`, of which nothing is known:
 -- what comes out of a split is smaller than what went in; and a branch of a test
--- knows what the test said.
-fun alternative (w : Walk s) (at : Here) (v : Value) (env : Env) (alt : CaseAlt) each =
+-- knows what the test said. In a normal form that is so only of one that a
+-- definition `starts` with: any other is there, waiting, with nothing known of
+-- what it has.
+fun alternative (w : Walk s) (at : Here) (v : Value) (env : Env) (alt : CaseAlt) (starts : Bool) each =
   match alt with
   | CaseAlt.CaseAlt h _ vars _ ->
       let lvl = lvlOf w at in
       let n = V.len vars in
-      let whole = originOf w at v in
       let env2 = V.foldl (\acc i -> Va.push acc (Va.vvar (lvl + i) "x")) env (V.range 0 n) in
+      if w.graph.everywhere and not starts then under w { at | kept = Just (M.unwrapOr lvl at.kept) } n None (\at3 -> each at3 env2)
+      else
+      let whole = originOf w at v in
       let at2 =
         match h with
         | Head.BoolLit b -> { at | facts = V.append at.facts (pick (condition w v (mostTests ())) b) }
@@ -450,26 +481,35 @@ fun headOf (w : Walk s) (v0 : Value) : Value ! { St s | e } =
   | _ -> v
 
 -- What a function comes to, given these.
-fun give (w : Walk s) (at : Here) (f0 : Value) (args : [Value]) : Value ! { St s | e } =
+fun give (w : Walk s) (at0 : Here) (f0 : Value) (args : [Value]) : Value ! { St s | e } =
   let tc = w.graph.tc in
+  let at = { at0 | starts = False } in
   if V.isEmpty args then f0
   else
     let f = headOf w f0 in
     if not (concerned w.graph f) and not (V.any (\a -> concerned w.graph a) args) then
-      -- (what has nothing to do with the group, a library's, is not gone
-      -- through)
-      V.foldl (\g a -> vapp tc (unnamed tc g) a) f args
+      -- (what has nothing to do with the group, a library's, is not gone through;
+      -- and a number that is still to be computed, as `fib 30`, is not, as any
+      -- would do)
+      let prim = match f with | Value.Prim _ _ -> True | _ -> False in
+      V.foldl (\g a -> vapp tc (unnamed tc g) (if prim and isCall tc a then anything w else a)) f args
     else
       match f with
       | Value.Lam _ (Closure.Closure env body) ->
-          if spent w (stepped w > mostSteps ()) then
+          if spent w (stepped w > getRef w.most) then
             (let u = calls w at What.Function (V.append [f] args) (1 + V.len args) in anything w)
           else give w at (term w at (Va.push env (V.getOr Value.Error args 0)) body) (V.drop args 1)
       | Value.Opaque u x sp ->
           (match argumentsOf sp with
            | Just before -> reach w at u x args (Just before)
-           | None -> otherwise w at f args)
-      | _ -> otherwise w at f args
+           | None -> otherwise w at0 f args)
+      | _ -> otherwise w at0 f args
+
+-- Whether a value is a call still to be made.
+fun isCall (tc : Checker s) (v : Value) : Bool ! { St s | e } =
+  match unnamed tc v with
+  | Value.Opaque u _ _ -> not (Hm.member u (getRef tc.ctors))
+  | _ -> False
 
 -- A definition at the top level as what it is, and nothing else.
 fun unnamed (tc : Checker s) (v0 : Value) : Value ! { St s | e } =
@@ -485,7 +525,7 @@ fun unnamed (tc : Checker s) (v0 : Value) : Value ! { St s | e } =
 fun otherwise (w : Walk s) (at : Here) (f : Value) (args : [Value]) : Value ! { St s | e } =
   match waiting f with
   | Just _ -> eachWay w at f args
-  | None -> (let u = V.foldl (\acc a -> escape w at a) () args in anything w)
+  | None -> (let u = V.foldl (\acc a -> escape w { at | starts = False } a) () args in anything w)
 
 -- A `case` that waits, its alternatives being functions, given these: each of
 -- them is.
@@ -497,11 +537,26 @@ fun eachWay (w : Walk s) (at : Here) (f : Value) (args : [Value]) : Value ! { St
       let each =
         V.map
           (\a ->
-            alternative w at v env a (\at2 env2 ->
-              concerned w.graph (give w at2 (applySpine tc (eval tc env2 (bodyOf a)) rest) args)))
+            alternative w at v env a at.starts (\(at2 : Here) env2 ->
+              let at3 = { at2 | starts = at.starts and V.isEmpty rest and startsWithCase (bodyOf a) } in
+              concerned w.graph (give w at3 (way w at3 env2 (bodyOf a) rest) args)))
           alts
       in
       if V.any (\c -> c) each then V.foldl (\g a -> vapp tc g a) f args else anything w
+
+-- What an alternative comes to, with what is done with that. It is gone through as it
+-- was where the `case` is, and not only made a value of: `mk Z (\q -> f q)` is a
+-- call still to be made, and what `mk` makes of its function is in what that
+-- gives.
+fun way (w : Walk s) (at : Here) (env : Env) (body : Core) (rest : [Elim]) : Value ! { St s | e } =
+  let tc = w.graph.tc in
+  V.foldl
+    (\v el ->
+      match el with
+      | Elim.App a -> give w { at | starts = False } v [a]
+      | _ -> applySpine tc (forceNamed tc v) [el])
+    (term w at env body)
+    rest
 
 -- What a definition comes to, given `before`, if that was done before, and now
 -- `args`: called, if that is all it waits for.
@@ -533,7 +588,7 @@ fun reach (w : Walk s) (at : Here) (u : Int) (x : String) (args : [Value]) (befo
         else if watches g u then (let u2 = calls w at (What.Of u None) (V.drop all (aroundOf g u)) 0 in anything w)
         else
           -- one that computes, given this, does what it does
-          (match if not (spent w (getRef w.steps >= mostSteps ())) then unfolds g u all else None with
+          (match if not (spent w (getRef w.steps >= getRef w.most)) then unfolds g u all else None with
            | Just (env, body, n) ->
                let k = stepped w in
                give w at (term w at env body) (V.drop all n)
@@ -569,7 +624,7 @@ fun method (w : Walk s) (at : Here) (field : Int) (params : Int) (all : [Value])
              let inner = V.foldl Va.push env (V.take rest waits) in
              let body = snd (lambdasOf e) in
              -- one that computes, given this, does what it does
-             if not (watches g v) and not (spent w (getRef w.steps >= mostSteps ())) and decides tc inner body then
+             if not (watches g v) and not (spent w (getRef w.steps >= getRef w.most)) and (if g.everywhere then decides tc inner body else begins tc inner body) then
                let k = stepped w in
                give w at (term w at inner body) (V.drop rest waits)
              else (let u = callsMethod w at v field given rest in anything w))
@@ -603,7 +658,10 @@ fun callsMethod (w : Walk s) (at : Here) (v : Int) (field : Int) (given : [Value
 -- A call of something, given `args`, the first `knownTo` of which it is to know,
 -- if they are functions.
 fun calls (w : Walk s) (at : Here) (what : What) (args : [Value]) (knownTo : Int) : () ! { St s | e } =
-  if (match at.kept with | Just first -> waitsFor w what args first | None -> False) then V.foldl (\acc a -> escape w at a) () args
+  -- (a method of an instance that does not unfold stays as it is)
+  let staying = match what with | What.Of u (Just _) -> stays w.graph u | What.Making u -> stays w.graph u | _ -> False in
+  if w.graph.everywhere and staying then V.foldl (\acc a -> escape w at a) () args
+  else if (match at.kept with | Just first -> waitsFor w what args first | None -> False) then V.foldl (\acc a -> escape w at a) () args
   else
   let u0 = if w.graph.everywhere and M.isNone at.kept then V.foldl (\acc a -> escape w { at | kept = Just (lvlOf w at) } a) () args else () in
   match target w.graph what args knownTo at.facts with
@@ -617,8 +675,9 @@ fun calls (w : Walk s) (at : Here) (what : What) (args : [Value]) (knownTo : Int
 
 -- A value of which nothing is known of what becomes: whatever a function in it
 -- does, given anything.
-fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
+fun escape (w : Walk s) (at0 : Here) (v0 : Value) : () ! { St s | e } =
   let g = w.graph in
+  let at = { at0 | starts = False } in
   let v = forceNamed g.tc v0 in
   if M.isSome at.kept then keeps w at v
   else if not (concerned g v) or V.any (\o -> sameValue g o v) (getRef w.escaped) then ()
@@ -626,7 +685,7 @@ fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
     let u0 = setRef w.escaped (V.pushBack (getRef w.escaped) v) in
     match v with
     | Value.Lam x (Closure.Closure env body) ->
-        if spent w (stepped w > mostSteps ()) or V.any (\o -> alike o body) at.escaping then calls w at What.Function [v] 1
+        if spent w (stepped w > getRef w.most) or V.any (\o -> alike o body) at.escaping then calls w at What.Function [v] 1
         else
           let arg = Va.vvar (lvlOf w at) x in
           under w { at | escaping = V.pushBack at.escaping body } 1 None (\at2 -> escape w at2 (term w at2 (Va.push env arg) body))
@@ -634,11 +693,11 @@ fun escape (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
     | Value.Quote a -> escape w at a
     | Value.Opaque u _ sp ->
         (match argumentsOf sp with
-         | None -> escapeEachWay w at v
+         | None -> escapeEachWay w at0 v
          | Just args ->
              if Hm.member u (getRef g.tc.ctors) then V.foldl (\acc a -> escape w at a) () args
              else escapeDefinition w at u args)
-    | _ -> escapeEachWay w at v
+    | _ -> escapeEachWay w at0 v
 
 -- The same in a normal form, where a function is there to be seen and is not given
 -- anything: what is in it is gone through all the same, as that is made normal
@@ -649,7 +708,7 @@ fun keeps (w : Walk s) (at : Here) (v : Value) : () ! { St s | e } =
   else
     match v with
     | Value.Lam x (Closure.Closure env body) ->
-        if spent w (stepped w > mostSteps ()) or V.any (\o -> alike o body) at.escaping then givesUp g
+        if spent w (stepped w > getRef w.most) or V.any (\o -> alike o body) at.escaping then givesUp g
         else
           let arg = Va.vvar (lvlOf w at) x in
           under w { at | escaping = V.pushBack at.escaping body } 1 None (\at2 -> escape w at2 (term w at2 (Va.push env arg) body))
@@ -673,7 +732,9 @@ fun waitsFor (w : Walk s) (what : What) (args : [Value]) (first : Int) : Bool ! 
   in
   match what with
   | What.Of u None -> (match definition w.graph u with | Just (env, core) -> of env core 0 | None -> True)
-  | What.Of u (Just i) -> (match recordOf w.graph u with | Just (env, n, fields) -> of env (V.getOr Core.Error fields i) n | None -> True)
+  -- (a method is a function in a record, which is there as soon as it is given all
+  -- it takes)
+  | What.Of u (Just i) -> (match recordOf w.graph u with | Just (_, n, fields) -> V.len args < n + arity (V.getOr Core.Error fields i) | None -> True)
   | _ -> False
 
 fun waitsOn (w : Walk s) (env : Env) (c : Core) (first : Int) : Bool ! { St s | e } =
@@ -689,12 +750,14 @@ fun waitsOn (w : Walk s) (env : Env) (c : Core) (first : Int) : Bool ! { St s | 
   | _ -> False
 
 fun escapeEachWay (w : Walk s) (at : Here) (v0 : Value) : () ! { St s | e } =
-  let tc = w.graph.tc in
   match waiting v0 with
   | None -> ()
   | Just (v, env, alts, rest) ->
       V.foldl
-        (\acc a -> alternative w at v env a (\at2 env2 -> escape w at2 (applySpine tc (eval tc env2 (bodyOf a)) rest)))
+        (\acc a ->
+          alternative w at v env a at.starts (\(at2 : Here) env2 ->
+            let at3 = { at2 | starts = at.starts and V.isEmpty rest and startsWithCase (bodyOf a) } in
+            escape w at3 (way w at3 env2 (bodyOf a) rest)))
         ()
         alts
 
@@ -936,7 +999,17 @@ fun unfolds (g : Graph s) (u : Int) (args : [Value]) : Maybe (Env, Core, Int) ! 
       if V.len args < n or V.elem u (getRef g.tc.onCase) then None
       else
         let env = V.foldl Va.push env0 (V.take args n) in
-        if decides g.tc env body then Just (env, body, n) else None
+        -- (its case tree need only choose where it starts, but for what it is as a
+        -- normal form)
+        if (if g.everywhere then decides g.tc env body else begins g.tc env body) then Just (env, body, n) else None
+
+-- Whether a case tree chooses where it starts, if it starts with a `case`.
+fun begins (tc : Checker s) (env : Env) (c : Core) : Bool ! { St s | e } =
+  match c with
+  | Core.Runtime _ inner -> begins tc env inner
+  | Core.Let _ e body -> begins tc (Va.push env (eval tc env e)) body
+  | Core.Case s alts -> M.isSome (chosen (force tc (eval tc env s)) alts)
+  | _ -> True
 
 -- Whether a case tree chooses its way down to a right-hand side.
 fun decides (tc : Checker s) (env : Env) (c : Core) : Bool ! { St s | e } =

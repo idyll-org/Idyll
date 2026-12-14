@@ -54,7 +54,8 @@
 --   body is gone through there. (A group that is not seen to end then is said to
 --   have this in it, `Counted.Deep`);
 -- * a node applies no more than `mostSteps` functions as it
---   goes. After that, one that is applied is a node, and the call of it an
+--   goes, and some for each application it has in it, so that one with many is
+--   not short of them. After that, one that is applied is a node, and the call of it an
 --   edge. What it comes to is not known then, and that is all that is lost (and is
 --   said to be so in the same way);
 -- * past `mostNodes` nodes nothing is judged: the group is taken not to
@@ -95,7 +96,7 @@ use Strata.Eval (eval, force, forceNamed, apply)
 use Strata.Ctx (Ctx)
 use Idyll.Elab (Checker, partsOf, declaresDiv, Around)
 use Idyll.Termination
-use Idyll.Trace (Fact, Walk, Here, goThrough, compute, runs, term, factsOf, traitRecord, namedBefore, takenOut, plain, alike, byName, named)
+use Idyll.Trace (Fact, Walk, Here, goThrough, allows, compute, runs, term, factsOf, traitRecord, namedBefore, takenOut, plain, alike, byName, named)
 use Std.Collections.Vector as V
 use Std.Collections.HashMap as Hm
 use Std.Collections.HashMap (HashMap)
@@ -165,7 +166,9 @@ data Shape = Shape Value Int
   deep : StRef s Bool,
   -- whether what is asked is if each has a normal form, and not only if running
   -- it ends: see `normalises`
-  everywhere : Bool
+  everywhere : Bool,
+  -- then, the instances of the group that do not unfold
+  staying : [Int]
 }
 
 -- The most nodes there may be that are not the group's own.
@@ -205,9 +208,15 @@ fun mostLooked () : Int = 10000
 -- that, ends, and unfolds for ever. But nothing is ever known of `x`, so a call
 -- that looks at it first, the `size k` of `map (\k -> size k) kids`, stays as it
 -- is.
-@pub(pkg) fun normalises (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) : Bool ! { St s | e } =
+--
+-- And where a `case` waits, what is in it is made normal, with nothing known of
+-- what it waits for; but for the `case`s a definition starts with, as it does not
+-- unfold until those choose. So nothing in `size e = 1 + (case e of A a b -> size a
+-- + ..)` is kept from unfolding by `a` being smaller than `e`. `staying` are the
+-- instances that do not unfold.
+@pub(pkg) fun normalises (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (staying : [Int]) : Bool ! { St s | e } =
   let mine = V.map (\m -> (fst m, byName tc ctx (snd m))) members in
-  named tc (\() -> match judged { (newGraph tc ctx mine None) | everywhere = True } with | (ends, _, _) -> ends)
+  named tc (\() -> match judged { (newGraph tc ctx mine None) | everywhere = True, staying } with | (ends, _, _) -> ends)
 
 -- Less is known than there is to know, as there was too much of it.
 @pub(pkg) fun cutShort (g : Graph s) : () ! { St s | e } = setRef g.deep True
@@ -272,7 +281,8 @@ fun newGraph (tc : Checker s) (ctx : Ctx) (members : [(Int, Core)]) (all : Maybe
     own = newRef 0,
     many = newRef False,
     deep = newRef False,
-    everywhere = False
+    everywhere = False,
+    staying = []
   }
 
 -- Every call there is: from the group's own, each definition, or of an instance
@@ -284,10 +294,12 @@ fun findCalls (g : Graph s) : () ! { St s | e } =
         match m with
         | (u, core) ->
             (match traitRecord g.tc core with
-             | None -> (let w = nodeOf g (What.Of u None) [] [] in ())
+             | None -> (let w = nodeOf g (What.Of u None) [] [] 0 in ())
              | Just (_, fields) ->
-                 let w = nodeOf g (What.Making u) [] [] in
-                 V.foldl (\a2 i -> let w2 = nodeOf g (What.Of u (Just i)) [] [] in ()) () (V.range 0 (V.len fields))))
+                 if V.elem u g.staying then ()
+                 else
+                   let w = nodeOf g (What.Making u) [] [] 0 in
+                   V.foldl (\a2 i -> let w2 = nodeOf g (What.Of u (Just i)) [] [] 0 in ()) () (V.range 0 (V.len fields))))
       ()
       g.members
   in
@@ -405,6 +417,10 @@ fun arguments (tc : Checker s) (lvl : Int) (ty : Value) (n : Int) : Int ! { St s
 
 @pub(pkg) fun watches (g : Graph s) (u : Int) : Bool = Hm.member u g.byUnique
 
+-- Whether the methods of an instance stay as they are in a normal form.
+@pub(pkg) fun stays (g : Graph s) (u : Int) : Bool ! { St s | e } =
+  V.elem u g.staying or (not (watches g u) and (not (Hm.member u (getRef g.tc.transparent)) or V.elem u (getRef g.tc.onCase)))
+
 -- Whether something is a definition at the top level that is not recursive,
 -- which names none of the group.
 @pub(pkg) fun isGlobal (g : Graph s) (u : Int) : Bool ! { St s | e } =
@@ -515,16 +531,19 @@ fun bucket (what : What) : Int =
   | What.Function -> 0 - 1
 
 -- The node of something that runs, given what is known: made, if there is none
--- yet. None if it cannot be looked at, or there are too many.
-fun nodeOf (g : Graph s) (what : What) (known : [(Int, Shape)]) (facts : [Fact]) : Maybe Int ! { St s | e } =
+-- yet. None if it cannot be looked at, or there are too many. (A function is known
+-- by its lambdas alone, and may give another: it is to take all it is `given0`.)
+fun nodeOf (g : Graph s) (what : What) (known : [(Int, Shape)]) (facts : [Fact]) (given0 : Int) : Maybe Int ! { St s | e } =
   let nodes = getRef g.nodes in
-  let isIt = \i -> match V.get nodes i with | Just (n : Node) -> n.what == what and n.facts == facts and sameKnown g n.known known | None -> False in
+  let given = if what == What.Function then given0 else 0 in
+  let isIt = \i -> match V.get nodes i with | Just (n : Node) -> n.what == what and n.takes >= given and n.facts == facts and sameKnown g n.known known | None -> False in
   match V.find isIt (Hm.getOr [] (bucket what) (getRef g.nodesOf)) with
   | Just i -> Just i
   | None ->
       (match takesOf g what known with
        | None -> None
-       | Just (takes, saysSo) ->
+       | Just (takes0, saysSo) ->
+           let takes = if takes0 > given then takes0 else given in
            -- (past all the arguments it is taken to have, it is not looked at)
            if V.any (\k -> fst k >= takes) known then None
            else if getRef g.own > 0 and V.len nodes >= getRef g.own + mostNodes () then (let w = setRef g.many True in None)
@@ -607,13 +626,15 @@ fun nodeDone (g : Graph s) (from : Int) (n : Node) : () ! { St s | e } =
         (match definition g u with
          | Just (env0, core) ->
              let (k, body) = lambdasOf core in
-             compute w at (V.foldl Va.push env0 (V.take values k)) body (V.drop values k)
+             let more = allows w body in
+             compute w at (V.foldl Va.push env0 (V.take values k)) body (V.drop values k) True
          | None -> ())
     | What.Of u (Just i) ->
         (match recordOf g u with
          | Just (env0, k, fields) ->
              let (m, body) = lambdasOf (V.getOr Core.Error fields i) in
-             compute w at (V.foldl Va.push env0 (V.take values (k + m))) body (V.drop values (k + m))
+             let more = allows w body in
+             compute w at (V.foldl Va.push env0 (V.take values (k + m))) body (V.drop values (k + m)) False
          | None -> ()))
 
 -- --- shapes ------------------------------------------------------------------
@@ -736,7 +757,8 @@ fun insideOf (g : Graph s) (s : Shaping s) (inside : [Written]) (v0 : Value) : V
   | _ -> None
 
 -- Whether running something in a value may have anything to do with the group: a
--- function in it names one, or has in it what does.
+-- function in it names one, or has in it what does; or it is a call still to be
+-- made, of one or with one.
 @pub(pkg) fun concerned (g : Graph s) (v : Value) : Bool ! { St s | e } =
   let w = setRef g.left (mostLooked ()) in
   concerns g v
@@ -762,8 +784,8 @@ fun concerns (g : Graph s) (v0 : Value) : Bool ! { St s | e } =
     | Value.Opaque u _ sp ->
         (match argumentsOf sp with
          | Just args ->
-             if Hm.member u (getRef g.tc.ctors) then V.any (\a -> concerns g a) args
-             else (watches g u or V.any (\a -> concerns g a) args) and isFunction g u args
+             -- (with all it takes, it is a call that is not made yet)
+             (not (Hm.member u (getRef g.tc.ctors)) and watches g u) or V.any (\a -> concerns g a) args
          | None -> waits sp)
     | Value.Rigid _ _ sp -> waits sp
     | Value.Stuck _ sp -> waits sp
@@ -847,4 +869,4 @@ fun filled (g : Graph s) (v : Value) (first : Int) : Value =
   let gone = V.concatMap (\e -> match e with | (_, _, out) -> out) each in
   let rest = V.concatMap (\ea -> match ea with | ((None, _, _), a) -> [a] | _ -> []) (V.zip each args) in
   let given = V.append data1 rest in
-  M.map (\to -> (to, given, gone)) (nodeOf g what known (if V.isEmpty known then [] else factsOf facts given))
+  M.map (\to -> (to, given, gone)) (nodeOf g what known (if V.isEmpty known then [] else factsOf facts given) (V.len args))

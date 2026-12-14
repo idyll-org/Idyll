@@ -54,7 +54,8 @@
 //!   nothing is known of it: its body is gone through there. (A group that is
 //!   not seen to end then is said to have this in it, [`Counted::Deep`]);
 //! * a node applies no more than [`super::trace::MOST_STEPS`] functions as it
-//!   goes. After that, one that is applied is a node, and the call of it an
+//!   goes, and some for each application it has in it, so that one with many is
+//!   not short of them. After that, one that is applied is a node, and the call of it an
 //!   edge. What it comes to is not known then, and that is all that is lost (and
 //!   is said to be so in the same way);
 //! * past [`MOST_NODES`] nodes nothing is judged: the group is taken not to
@@ -170,6 +171,8 @@ pub(super) struct Graph<'a> {
     /// whether what is asked is if each has a normal form, and not only if
     /// running it ends: see [`Graph::normalises`]
     pub(super) everywhere: bool,
+    /// then, the instances of the group that do not unfold
+    staying: HashSet<usize>,
     /// the calls with fewer arguments than there are to give
     handed: HashSet<Call>,
 }
@@ -215,6 +218,7 @@ impl<'a> Graph<'a> {
             many: false,
             deep: std::cell::Cell::new(false),
             everywhere: false,
+            staying: HashSet::new(),
             handed: HashSet::new(),
         }
     }
@@ -231,12 +235,13 @@ impl<'a> Graph<'a> {
         for (u, core) in self.members {
             match self.chk.trait_record(core) {
                 None => {
-                    self.node(What::Of(*u, None), Vec::new(), Vec::new());
+                    self.node(What::Of(*u, None), Vec::new(), Vec::new(), 0);
                 }
+                Some(_) if self.staying.contains(u) => {}
                 Some((_, fields)) => {
-                    self.node(What::Making(*u), Vec::new(), Vec::new());
+                    self.node(What::Making(*u), Vec::new(), Vec::new(), 0);
                     for i in 0..fields.len() {
-                        self.node(What::Of(*u, Some(i)), Vec::new(), Vec::new());
+                        self.node(What::Of(*u, Some(i)), Vec::new(), Vec::new(), 0);
                     }
                 }
             }
@@ -278,8 +283,15 @@ impl<'a> Graph<'a> {
     /// that does nothing with that, ends, and unfolds for ever. But nothing is
     /// ever known of `x`, so a call that looks at it first, the `size k` of
     /// `map (\k -> size k) kids`, stays as it is.
-    pub(super) fn normalises(mut self) -> bool {
+    ///
+    /// And where a `case` waits, what is in it is made normal, with nothing known
+    /// of what it waits for; but for the `case`s a definition starts with, as it
+    /// does not unfold until those choose. So nothing in `size e = 1 + (case e of
+    /// A a b -> size a + ..)` is kept from unfolding by `a` being smaller than
+    /// `e`. `staying` are the instances that do not unfold.
+    pub(super) fn normalises(mut self, staying: &HashSet<usize>) -> bool {
         self.everywhere = true;
+        self.staying = staying.clone();
         self.judge().ends
     }
 
@@ -381,6 +393,11 @@ impl<'a> Graph<'a> {
         };
         self.solved.borrow_mut().insert(m, found.clone());
         found
+    }
+
+    /// Whether the methods of an instance stay as they are in a normal form.
+    pub(super) fn stays(&self, u: usize) -> bool {
+        self.staying.contains(&u) || self.chk.transparent.get(&u).is_none_or(|f| f.on_case) && !self.watches(u)
     }
 
     pub(super) fn watches(&self, u: usize) -> bool {
@@ -486,9 +503,13 @@ impl<'a> Graph<'a> {
 
     /// The node of something that runs, given what is known: made, if there is
     /// none yet. None if it cannot be looked at, or there are too many.
-    fn node(&mut self, what: What, known: Vec<(usize, Shape)>, facts: Vec<Fact>) -> Option<usize> {
+    fn node(&mut self, what: What, known: Vec<(usize, Shape)>, facts: Vec<Fact>, given: usize) -> Option<usize> {
+        // (a function is known by its lambdas alone, and may give another: it is
+        // to take all it is `given`)
+        let given = if what == What::Function { given } else { 0 };
         let is = |n: &Node| {
             n.what == what
+                && n.takes >= given
                 && n.facts == facts
                 && n.known.len() == known.len()
                 && n.known.iter().zip(&known).all(|((i, a), (j, b))| i == j && self.same(&a.value, &b.value))
@@ -500,7 +521,7 @@ impl<'a> Graph<'a> {
         let (takes, says_so) = match what {
             What::Function => {
                 let Value::Lam(_, cl) = &*known.first()?.1.value else { return None };
-                (1 + 1 + arity(&cl.body), false)
+                ((1 + 1 + arity(&cl.body)).max(given), false)
             }
             What::Making(u) => (self.record(u)?.1, false),
             What::Of(u, field) => {
@@ -575,14 +596,16 @@ impl<'a> Graph<'a> {
                 let Some((env, core)) = walk.graph.definition(u) else { return };
                 let (n, body) = lambdas_of(&core);
                 let env = values[..n].iter().fold(env, |env, v| env.push(v.clone()));
-                walk.compute(&env, body, &values[n..]);
+                walk.allow(body);
+                walk.compute(&env, body, &values[n..], true);
             }
             What::Of(u, Some(i)) => {
                 let Some((env, n, fields)) = walk.graph.record(u) else { return };
                 let env = values[..n].iter().fold(env, |env, v| env.push(v.clone()));
                 let (k, body) = lambdas_of(&fields[i]);
                 let env = values[n..n + k].iter().fold(env, |env, v| env.push(v.clone()));
-                walk.compute(&env, body, &values[n + k..]);
+                walk.allow(body);
+                walk.compute(&env, body, &values[n + k..], false);
             }
         }
     }
@@ -700,7 +723,8 @@ impl<'a> Graph<'a> {
     }
 
     /// Whether running something in a value may have anything to do with the
-    /// group: a function in it names one, or has in it what does.
+    /// group: a function in it names one, or has in it what does; or it is a
+    /// call still to be made, of one or with one.
     pub(super) fn concerned(&self, v: &Rc<Value>) -> bool {
         if self.is_outside(v) {
             return false;
@@ -719,7 +743,8 @@ impl<'a> Graph<'a> {
             Value::Lam(_, cl) => self.looked_in(&v, || self.live(&cl.env.push(vvar(HOLE, "_")), &cl.body)),
             Value::Opaque(u, _, sp) => match arguments(sp) {
                 Some(args) if self.chk.ctors.contains_key(u) => args.iter().any(|a| self.concerned(a)),
-                Some(args) => self.looked_in(&v, || (self.watches(*u) || args.iter().any(|a| self.concerned(a))) && self.is_function(*u, &args)),
+                // (with all it takes, it is a call that is not made yet)
+                Some(args) => self.looked_in(&v, || self.watches(*u) || args.iter().any(|a| self.concerned(a))),
                 None => waiting(sp),
             },
             Value::Rigid(_, _, sp) | Value::Stuck(_, sp) | Value::Flex(_, sp) => waiting(sp),
@@ -833,7 +858,7 @@ impl<'a> Graph<'a> {
             self.deep.set(true);
         }
         let facts = if known.is_empty() { Vec::new() } else { facts(&given) };
-        let node = self.node(what, known, facts)?;
+        let node = self.node(what, known, facts, args.len())?;
         Some(Target { node, given, escape })
     }
 

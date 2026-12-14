@@ -23,21 +23,26 @@
 //! * it is given to something: that is called ([`Walk::reach`]), and is a node
 //!   that knows it, or it goes where nothing is known of it;
 //! * it goes where nothing is known of it ([`Walk::escape`]): its body is gone
-//!   through, given anything. One inside itself is a node, given anything;
+//!   through, given anything. One inside itself is a node, given anything. (So a
+//!   value is to have been computed, with every function it comes to in it; one
+//!   that is a call still to be made is made here);
 //! * it is put in something, or is what something comes to: that is a value with
 //!   it in it, of which the same is to be said;
 //! * nothing is done with it.
 
 use super::calls::{arguments, written_alike, Graph, What};
 use super::core::{CaseAlt, Core, Head, Lvl};
+use super::heads::starts_with_case;
 use super::termination::{arity, lambdas_of, place, slot, slots, Rel, Slot, Summary};
 use super::value::{vvar, Elim, Env, Value};
 use idyllic_ast::Lit;
 use idyllic_builtins::Prim;
 use std::rc::Rc;
 
-/// The most functions a node applies as it goes; after that each is a node.
+/// The most functions a node applies as it goes, and how many more for each
+/// application written in it; after that each is a node.
 pub(super) const MOST_STEPS: usize = 400;
+const STEPS_EACH: usize = 16;
 
 /// The most tests inside each other that are looked in for what they say.
 const MOST_TESTS: usize = 8;
@@ -94,6 +99,11 @@ pub(super) struct Walk<'a, 'b> {
     /// in what stays in a normal form, the level of the first variable there:
     /// nothing is ever known of it, nor of any after it
     kept: Option<Lvl>,
+    /// whether what is gone through next is where a definition starts, the
+    /// `case`s of which are to choose before it unfolds in a type
+    starts: bool,
+    /// how many functions may be applied here, and how many have been
+    most: usize,
     steps: usize,
     given_back: usize,
 }
@@ -112,6 +122,8 @@ impl<'a, 'b> Walk<'a, 'b> {
             escaping: Vec::new(),
             escaped: Vec::new(),
             kept: None,
+            starts: false,
+            most: MOST_STEPS,
             steps: 0,
             given_back: 0,
         }
@@ -121,17 +133,36 @@ impl<'a, 'b> Walk<'a, 'b> {
         self.base + self.origin.len()
     }
 
-    /// A definition's body, and what is given to what that comes to.
-    pub(super) fn compute(&mut self, env: &Env, body: &Rc<Core>, more: &[Rc<Value>]) {
+    /// More functions may be applied in what more is written in.
+    pub(super) fn allow(&mut self, body: &Rc<Core>) {
+        let written = std::cell::Cell::new(0);
+        body.transform(0, &|c, _| {
+            written.set(written.get() + matches!(&**c, Core::App(..)) as usize);
+            None
+        });
+        self.most = MOST_STEPS + STEPS_EACH * written.get();
+    }
+
+    /// A body, and what is given to what that comes to; `starts` if it is a
+    /// definition's.
+    pub(super) fn compute(&mut self, env: &Env, body: &Rc<Core>, more: &[Rc<Value>], starts: bool) {
+        let starts = starts && starts_with_case(body);
+        self.starts = starts;
         let v = self.term(env, body);
+        self.starts = starts;
         let v = self.give(v, more.to_vec());
+        // (what a function in an alternative does with more is not where the
+        // definition starts)
+        self.starts = starts && more.is_empty();
         self.escape(&v);
+        self.starts = false;
     }
 
     /// A function, given these.
     pub(super) fn run(&mut self, f: &Rc<Value>, args: &[Rc<Value>]) {
         let Value::Lam(_, cl) = &**f else { return };
-        self.compute(&cl.env.push(args[0].clone()), &cl.body, &args[1..]);
+        self.allow(&cl.body);
+        self.compute(&cl.env.push(args[0].clone()), &cl.body, &args[1..], false);
     }
 
     /// Part of a record, which is made.
@@ -150,8 +181,12 @@ impl<'a, 'b> Walk<'a, 'b> {
     /// What a term comes to, having gone through what computing it does.
     fn term(&mut self, env: &Env, c: &Rc<Core>) -> Rc<Value> {
         let chk = self.graph.chk;
+        let starts = std::mem::take(&mut self.starts);
         match &**c {
-            Core::Runtime(_, inner) => self.term(env, inner),
+            Core::Runtime(_, inner) => {
+                self.starts = starts;
+                self.term(env, inner)
+            }
             Core::Opaque(u, x) => self.reach(*u, x, Vec::new(), None),
             Core::Meta(m) => match self.graph.solution(*m) {
                 Some(c) => self.term(&Env::empty(), &c),
@@ -181,11 +216,12 @@ impl<'a, 'b> Walk<'a, 'b> {
             }
             Core::Let(_, e, body) => {
                 let v = self.term(env, e);
+                self.starts = starts;
                 self.term(&env.push(v), body)
             }
             Core::Case(scrutinee, alts) => {
                 let v = self.term(env, scrutinee);
-                self.case(v, env, alts)
+                self.case(v, env, alts, starts)
             }
             Core::BoxIntro(a) => Rc::new(Value::BoxIntro(self.term(env, a))),
             Core::Unbox(a) => {
@@ -229,18 +265,20 @@ impl<'a, 'b> Walk<'a, 'b> {
         }
     }
 
-    fn case(&mut self, v: Rc<Value>, env: &Env, alts: &Rc<Vec<CaseAlt>>) -> Rc<Value> {
+    fn case(&mut self, v: Rc<Value>, env: &Env, alts: &Rc<Vec<CaseAlt>>, starts: bool) -> Rc<Value> {
         let chk = self.graph.chk;
         let v = self.head(v);
         if let Some((alt, fields)) = chk.choose(&v, alts) {
             let env = fields.into_iter().fold(env.clone(), |env, f| env.push(f));
+            self.starts = starts;
             return self.term(&env, &alt.body);
         }
         // (what is looked in, and cannot be, may be taken apart there)
         self.escape(&v);
         let mut concerned = false;
         for alt in alts.iter() {
-            concerned |= self.alternative(&v, env, alt, |w, env| {
+            concerned |= self.alternative(&v, env, alt, starts, |w, env| {
+                w.starts = starts;
                 let r = w.term(env, &alt.body);
                 w.graph.concerned(&r)
             });
@@ -256,10 +294,20 @@ impl<'a, 'b> Walk<'a, 'b> {
 
     /// Something in an alternative of a `case` on `v`, of which nothing is
     /// known: what comes out of a split is smaller than what went in; and a
-    /// branch of a test knows what the test said.
-    fn alternative<T>(&mut self, v: &Rc<Value>, env: &Env, alt: &CaseAlt, each: impl FnOnce(&mut Self, &Env) -> T) -> T {
+    /// branch of a test knows what the test said. In a normal form that is so
+    /// only of one that a definition `starts` with: any other is there, waiting,
+    /// with nothing known of what it has.
+    fn alternative<T>(&mut self, v: &Rc<Value>, env: &Env, alt: &CaseAlt, starts: bool, each: impl FnOnce(&mut Self, &Env) -> T) -> T {
         let lvl = self.lvl();
         let n = alt.vars.len();
+        if self.graph.everywhere && !starts {
+            let env = alt.vars.iter().enumerate().fold(env.clone(), |env, (i, x)| env.push(vvar(lvl + i, x.clone())));
+            let kept = self.kept;
+            self.kept = kept.or(Some(lvl));
+            let out = self.under(n, None, |w| each(w, &env));
+            self.kept = kept;
+            return out;
+        }
         let whole = self.origin_of(v);
         let env = alt.vars.iter().enumerate().fold(env.clone(), |env, (i, x)| env.push(vvar(lvl + i, x.clone())));
         let before = self.facts.len();
@@ -347,26 +395,34 @@ impl<'a, 'b> Walk<'a, 'b> {
     /// What a function comes to, given these.
     fn give(&mut self, mut f: Rc<Value>, mut args: Vec<Rc<Value>>) -> Rc<Value> {
         let chk = self.graph.chk;
+        let mut starts = std::mem::take(&mut self.starts);
         while !args.is_empty() {
             f = self.head(f);
             if !self.graph.concerned(&f) && !args.iter().any(|a| self.graph.concerned(a)) {
                 // (what has nothing to do with the group, a library's, is not
-                // gone through)
-                return args.into_iter().fold(f, |f, a| chk.vapp(chk.force_named(f), a));
+                // gone through; and a number that is still to be computed, as
+                // `fib 30`, is not, as any would do)
+                let prim = matches!(&*f, Value::Prim(..));
+                for a in args {
+                    let a = if prim && self.is_call(&a) { self.anything() } else { a };
+                    f = chk.vapp(chk.force_named(f), a);
+                }
+                return f;
             }
             match &*f {
                 Value::Lam(_, cl) => {
                     self.steps += 1;
-                    if self.spent(MOST_STEPS + 1) {
+                    if self.spent(1) {
                         args.insert(0, f.clone());
                         self.call(What::Function, &args, args.len());
                         return self.anything();
                     }
                     let env = cl.env.push(args.remove(0));
                     f = self.term(&env, &cl.body);
+                    starts = false;
                 }
                 Value::Opaque(u, x, sp) if arguments(sp).is_some() => return self.reach(*u, x, args, arguments(sp)),
-                _ if waiting(&f).is_some() => return self.each_way(&f, &args),
+                _ if waiting(&f).is_some() => return self.each_way(&f, &args, starts),
                 // a variable, or what came of a call: nothing is known of it
                 _ => {
                     args.iter().for_each(|a| self.escape(a));
@@ -377,15 +433,22 @@ impl<'a, 'b> Walk<'a, 'b> {
         f
     }
 
+    /// Whether a value is a call still to be made.
+    fn is_call(&self, v: &Rc<Value>) -> bool {
+        matches!(&*self.graph.chk.force_named(v.clone()), Value::Opaque(u, ..) if !self.graph.chk.ctors.contains_key(u))
+    }
+
     /// A `case` that waits, its alternatives being functions, given these: each
     /// of them is.
-    fn each_way(&mut self, f: &Rc<Value>, args: &[Rc<Value>]) -> Rc<Value> {
+    fn each_way(&mut self, f: &Rc<Value>, args: &[Rc<Value>], starts: bool) -> Rc<Value> {
         let chk = self.graph.chk;
         let Some((v, env, alts, rest)) = waiting(f) else { return self.anything() };
         let mut concerned = false;
         for alt in alts.iter() {
-            concerned |= self.alternative(&v, &env, alt, |w, env| {
-                let g = chk.apply_spine(chk.eval(env, &alt.body), &rest);
+            concerned |= self.alternative(&v, &env, alt, starts, |w, env| {
+                let starts = starts && rest.is_empty() && starts_with_case(&alt.body);
+                let g = w.way(env, &alt.body, &rest, starts);
+                w.starts = starts;
                 let r = w.give(g, args.to_vec());
                 w.graph.concerned(&r)
             });
@@ -394,6 +457,23 @@ impl<'a, 'b> Walk<'a, 'b> {
             true => args.iter().fold(f.clone(), |f, a| chk.vapp(f, a.clone())),
             false => self.anything(),
         }
+    }
+
+    /// What an alternative comes to, with what is done with that. It is gone
+    /// through as it was where the `case` is, and not only made a value of:
+    /// `mk Z (\q -> f q)` is a call still to be made, and what `mk` makes of its
+    /// function is in what that gives.
+    fn way(&mut self, env: &Env, body: &Rc<Core>, rest: &[Elim], starts: bool) -> Rc<Value> {
+        let chk = self.graph.chk;
+        self.starts = starts;
+        let mut v = self.term(env, body);
+        for e in rest {
+            v = match e {
+                Elim::App(a) => self.give(v, vec![a.clone()]),
+                e => chk.apply_spine(chk.force_named(v), std::slice::from_ref(e)),
+            };
+        }
+        v
     }
 
     /// What a definition comes to, given `before`, if that was done before, and
@@ -442,9 +522,9 @@ impl<'a, 'b> Walk<'a, 'b> {
             return self.anything();
         }
         // one that computes, given this, does what it does
-        if !self.spent(MOST_STEPS) {
+        if !self.spent(0) {
             let sp: Vec<Elim> = all.iter().cloned().map(Elim::App).collect();
-            if let Some((env, body, n)) = chk.unfolds(u, &sp) {
+            if let Some((env, body, n)) = chk.unfolds(u, &sp, !self.graph.everywhere) {
                 self.steps += 1;
                 let v = self.term(&env, &body);
                 return self.give(v, all.split_off(n));
@@ -493,10 +573,10 @@ impl<'a, 'b> Walk<'a, 'b> {
             return value(all);
         }
         // one that computes, given this, does what it does
-        if !self.graph.watches(v) && !self.spent(MOST_STEPS) {
+        if !self.graph.watches(v) && !self.spent(0) {
             let env = given.iter().chain(&rest[..waits_for]).fold(env, |env, v| env.push(v.clone()));
             let body = lambdas_of(&fields[field]).1;
-            if chk.decides(&env, body) {
+            if if self.graph.everywhere { chk.decides(&env, body) } else { chk.begins(&env, body) } {
                 self.steps += 1;
                 let r = self.term(&env, body);
                 return self.give(r, rest[waits_for..].to_vec());
@@ -518,9 +598,9 @@ impl<'a, 'b> Walk<'a, 'b> {
         self.call(What::Of(v, Some(field)), &all, known_to);
     }
 
-    /// Whether that many functions were applied here, which is all there may be.
-    fn spent(&self, most: usize) -> bool {
-        let spent = self.steps >= most;
+    /// Whether all the functions there may be were applied here, and so many more.
+    fn spent(&self, more: usize) -> bool {
+        let spent = self.steps >= self.most + more;
         if spent {
             self.graph.cut_short();
         }
@@ -530,6 +610,10 @@ impl<'a, 'b> Walk<'a, 'b> {
     /// A call of something, given `args`, the first `known_to` of which it is to
     /// know, if they are functions.
     fn call(&mut self, what: What, args: &[Rc<Value>], known_to: usize) {
+        // (a method of an instance that does not unfold stays as it is)
+        if self.graph.everywhere && matches!(what, What::Of(u, Some(_)) | What::Making(u) if self.graph.stays(u)) {
+            return args.iter().for_each(|a| self.escape(a));
+        }
         if self.kept.is_some_and(|first| self.waits(what, args, first)) {
             return args.iter().for_each(|a| self.escape(a));
         }
@@ -556,6 +640,7 @@ impl<'a, 'b> Walk<'a, 'b> {
     /// it does, given anything.
     fn escape(&mut self, v: &Rc<Value>) {
         let chk = self.graph.chk;
+        let starts = std::mem::take(&mut self.starts);
         let v = chk.force_named(v.clone());
         if self.kept.is_some() {
             return self.keep(&v);
@@ -567,7 +652,7 @@ impl<'a, 'b> Walk<'a, 'b> {
         match &*v {
             Value::Lam(x, cl) => {
                 self.steps += 1;
-                if self.spent(MOST_STEPS + 1) || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
+                if self.spent(1) || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
                     return self.call(What::Function, std::slice::from_ref(&v), 1);
                 }
                 self.escaping.push(cl.body.clone());
@@ -580,11 +665,11 @@ impl<'a, 'b> Walk<'a, 'b> {
             }
             Value::BoxIntro(a) => self.escape(a),
             Value::Opaque(u, _, sp) => match arguments(sp) {
-                None => self.escape_each_way(&v),
+                None => self.escape_each_way(&v, starts),
                 Some(args) if chk.ctors.contains_key(u) => args.iter().for_each(|a| self.escape(a)),
                 Some(args) => self.escape_definition(*u, &args),
             },
-            _ => self.escape_each_way(&v),
+            _ => self.escape_each_way(&v, starts),
         }
     }
 
@@ -598,7 +683,7 @@ impl<'a, 'b> Walk<'a, 'b> {
         match &**v {
             Value::Lam(x, cl) => {
                 self.steps += 1;
-                if self.spent(MOST_STEPS + 1) || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
+                if self.spent(1) || self.escaping.iter().any(|o| written_alike(o, &cl.body)) {
                     return self.graph.gives_up();
                 }
                 self.escaping.push(cl.body.clone());
@@ -612,7 +697,7 @@ impl<'a, 'b> Walk<'a, 'b> {
             Value::BoxIntro(a) => self.escape(a),
             // (a definition that waits for more than it has stays as it is)
             Value::Opaque(_, _, sp) if arguments(sp).is_some() => arguments(sp).into_iter().flatten().for_each(|a| self.escape(&a)),
-            _ => self.escape_each_way(v),
+            _ => self.escape_each_way(v, false),
         }
     }
 
@@ -625,10 +710,9 @@ impl<'a, 'b> Walk<'a, 'b> {
                 Some((env, core)) => (env, lambdas_of(&core).1.clone(), arity(&core)),
                 None => return true,
             },
-            What::Of(u, Some(i)) => match self.graph.record(u) {
-                Some((env, n, fields)) => (env, lambdas_of(&fields[i]).1.clone(), n + arity(&fields[i])),
-                None => return true,
-            },
+            // (a method is a function in a record, which is there as soon as it is
+            // given all it takes)
+            What::Of(u, Some(i)) => return self.graph.record(u).is_none_or(|(_, n, fields)| args.len() < n + arity(&fields[i])),
             What::Making(_) | What::Function => return false,
         };
         if args.len() < n {
@@ -653,12 +737,13 @@ impl<'a, 'b> Walk<'a, 'b> {
         }
     }
 
-    fn escape_each_way(&mut self, v: &Rc<Value>) {
-        let chk = self.graph.chk;
+    fn escape_each_way(&mut self, v: &Rc<Value>, starts: bool) {
         let Some((v, env, alts, rest)) = waiting(v) else { return };
         for alt in alts.iter() {
-            self.alternative(&v, &env, alt, |w, env| {
-                let r = chk.apply_spine(chk.eval(env, &alt.body), &rest);
+            self.alternative(&v, &env, alt, starts, |w, env| {
+                let starts = starts && rest.is_empty() && starts_with_case(&alt.body);
+                let r = w.way(env, &alt.body, &rest, starts);
+                w.starts = starts;
                 w.escape(&r);
             });
         }

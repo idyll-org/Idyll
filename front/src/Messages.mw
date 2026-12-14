@@ -318,6 +318,8 @@ fun notSeenToEnd (name : String) (how : String) (other : String) : String =
       "functions are put inside each other here more than are followed, so it is not known what each is called with: give some of them a name, with what they take"
     else if how == "handed" then
       "it is given to what is not looked into, a native or a definition that does not unfold, which may call it with anything"
+    else if how == "many" then
+      "there is more here than is looked at: what some of it does may be put in definitions that do not call it back"
     else ""
   in
   if S.isEmpty why then other else "${why}. Or ${other}"
