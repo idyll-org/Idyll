@@ -1002,6 +1002,7 @@ def compilerSources : [String] =
     includeStr "Format.mw",
     includeStr "Handlers.mw",
     includeStr "Harness.mw",
+    includeStr "Heads.mw",
     includeStr "Interface.mw",
     includeStr "Items.mw",
     includeStr "Layout.mw",
