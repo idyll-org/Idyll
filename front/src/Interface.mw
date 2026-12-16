@@ -118,12 +118,19 @@ use Idyll.Fixity (Declared)
   -- its `@test`s, which `idyll test` links into one program; and, if one is
   -- no test, what is wrong with it, drawn
   tests : [TestEntry],
-  testsWrong : String
+  testsWrong : String,
+  -- what C may call (`@export`): a library of the package is made of them
+  exports : [ExportEntry]
 }
 
 -- A `@test`: its unique, its name, and whether it is `() -> ()`.
 @derive(Reflect)
 @pub data TestEntry = TestEntry Int String Bool
+
+-- An `@export`, checked to be a function C can call: its unique, the name C
+-- calls it by, and how what it answers is held in Cut.
+@derive(Reflect)
+@pub data ExportEntry = ExportEntry Int String String
 
 -- A constructor's fields a type may read off a known instance.
 @derive(Reflect)
