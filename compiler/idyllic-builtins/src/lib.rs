@@ -358,6 +358,19 @@ pub enum Native {
     BytesToString,
     /// `Array UInt8 -> String`: two lower-case hex digits a byte
     BytesToHex,
+    /// `FfiArg : Type`: an argument of a call of C, as the runtime's
+    /// `Process.ffiCall` takes one, `(kind, integer, float, text)` (see
+    /// `Std.Ffi`)
+    FfiArg,
+    /// `Int -> Int -> Float -> String -> FfiArg`
+    FfiArgOf,
+    /// `FfiAnswer : Type`: what a call of C answered, `(integer, float,
+    /// text)`, of which the one its kind of answer says is the answer
+    FfiAnswer,
+    /// `FfiAnswer -> Int`, `FfiAnswer -> Float`, `FfiAnswer -> String`
+    FfiAnswerInt,
+    FfiAnswerFloat,
+    FfiAnswerText,
     /// `String -> Maybe (Array UInt8)`: hex digits, two a byte, either
     /// case; `Nothing` for an odd count or anything else
     BytesFromHex,
@@ -369,7 +382,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 38] = [
+    pub const NAMED: [Native; 44] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -408,6 +421,12 @@ impl Native {
         Native::BytesToString,
         Native::BytesToHex,
         Native::BytesFromHex,
+        Native::FfiArg,
+        Native::FfiArgOf,
+        Native::FfiAnswer,
+        Native::FfiAnswerInt,
+        Native::FfiAnswerFloat,
+        Native::FfiAnswerText,
     ];
 
     /// Every native there is.
@@ -458,6 +477,12 @@ impl Native {
             Native::BytesToString => "bytesToString",
             Native::BytesToHex => "bytesToHex",
             Native::BytesFromHex => "bytesFromHex",
+            Native::FfiArg => "FfiArg",
+            Native::FfiArgOf => "ffiArg",
+            Native::FfiAnswer => "FfiAnswer",
+            Native::FfiAnswerInt => "ffiAnswerInt",
+            Native::FfiAnswerFloat => "ffiAnswerFloat",
+            Native::FfiAnswerText => "ffiAnswerText",
         }
     }
 
@@ -467,7 +492,7 @@ impl Native {
 
     /// A type constructor, rather than an operation: erased at run time.
     pub fn is_type(self) -> bool {
-        matches!(self, Native::Array | Native::MArray | Native::Ref)
+        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer)
     }
 
     /// A type whose values are linear: never shared, so changed in place
@@ -506,7 +531,7 @@ impl Native {
     pub fn arity(self) -> usize {
         match self {
             Native::Num(op, _) => op.arity(),
-            Native::Array | Native::MArray | Native::Ref => 0,
+            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer => 0,
             Native::ArrayLen
             | Native::ArrayPop
             | Native::ArrayFromList
@@ -527,7 +552,10 @@ impl Native {
             | Native::StringToBytes
             | Native::BytesToString
             | Native::BytesToHex
-            | Native::BytesFromHex => 1,
+            | Native::BytesFromHex
+            | Native::FfiAnswerInt
+            | Native::FfiAnswerFloat
+            | Native::FfiAnswerText => 1,
             Native::ArrayAt
             | Native::ArrayPush
             | Native::ArrayConcat
@@ -542,6 +570,7 @@ impl Native {
             | Native::MArraySet
             | Native::StringSlice
             | Native::StringIndexOf => 3,
+            Native::FfiArgOf => 4,
         }
     }
 }

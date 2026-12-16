@@ -189,6 +189,26 @@ backslashed k = charsToString (arrayFromList (charFromCode 92 :: charFromCode k 
 @native
 Array : Type -> Type
 
+-- An argument of a call of C, and what one answers, as the runtime has them
+-- (`Process`'s `ffiCall`): `Std.Ffi` makes the one and reads the other.
+@native
+FfiArg : Type
+
+@native
+ffiArg : Int -> Int -> Float -> String -> FfiArg
+
+@native
+FfiAnswer : Type
+
+@native
+ffiAnswerInt : FfiAnswer -> Int
+
+@native
+ffiAnswerFloat : FfiAnswer -> Float
+
+@native
+ffiAnswerText : FfiAnswer -> String
+
 @native
 arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
 
@@ -997,6 +1017,19 @@ effect Process where
   setEnv : String -> String -> ()
   removeEnv : String -> ()
   isTerminal : Int -> Bool
+  -- Calling C, what `Std.Ffi` is written over (look there for how to use
+  -- them): a library, a function and a place in memory are addresses.
+  ffiOpen : String -> Result String Int
+  ffiSymbol : Int -> String -> Result String Int
+  ffiAlloc : Int -> Int
+  ffiFree : Int -> ()
+  ffiWriteInts : Int -> Int -> Array Int -> Result String ()
+  ffiReadInts : Int -> Int -> Bool -> Int -> Result String (Array Int)
+  ffiWriteFloats : Int -> Int -> Array Float -> Result String ()
+  ffiReadFloats : Int -> Int -> Int -> Result String (Array Float)
+  ffiReadText : Int -> Int -> String
+  ffiFailure : () -> String
+  ffiCall : Int -> Int -> Array FfiArg -> Result String FfiAnswer
 
 readDir : String -> Result String (List String) ! Fs
 readDir path = case listDir path of

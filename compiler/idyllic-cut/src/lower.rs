@@ -74,6 +74,17 @@ const NATIVE: &[(&str, &str)] = &[
     ("setEnv", "Process.setEnv"),
     ("removeEnv", "Process.removeEnv"),
     ("isTerminal", "Process.isTerminal"),
+    ("ffiOpen", "Process.ffiOpen"),
+    ("ffiSymbol", "Process.ffiSymbol"),
+    ("ffiAlloc", "Process.ffiAlloc"),
+    ("ffiFree", "Process.ffiFree"),
+    ("ffiWriteInts", "Process.ffiWriteInts"),
+    ("ffiReadInts", "Process.ffiReadInts"),
+    ("ffiWriteFloats", "Process.ffiWriteFloats"),
+    ("ffiReadFloats", "Process.ffiReadFloats"),
+    ("ffiReadText", "Process.ffiReadText"),
+    ("ffiFailure", "Process.ffiFailure"),
+    ("ffiCall", "Process.ffiCall"),
     ("nextInt", "Random.nextInt"),
     ("intBetween", "Random.intBetween"),
     ("nextSeed", "Random.nextSeed"),
@@ -255,6 +266,9 @@ struct Lower<'t> {
     /// an operation the entry handles itself (`abort`), which so needs no
     /// runtime operation
     handled_by_entry: Option<usize>,
+    /// what C may call: each definition, the name C calls it by, and how
+    /// what it answers is held
+    c_exports: Vec<(usize, String, Rep)>,
     /// the natives with no primitive whose `def`s have been made
     natives_made: std::collections::HashSet<Native>,
     /// whether a value has been put in a box to go where an operation takes
@@ -383,6 +397,7 @@ fn lower_once(
         tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).map(|d| (d.unique, d.clone())).collect();
     let toplevel = tc.toplevel.clone();
     let (ran_main, body_type) = (tc.ran_main, tc.body_type.clone());
+    let c_exports = c_exports(tc);
     let mut l = Lower {
         typer: &mut tc.typer,
         symbols: &tc.symbols,
@@ -423,6 +438,7 @@ fn lower_once(
         erasing: Vec::new(),
         boxed_resumes: std::collections::HashSet::new(),
         handled_by_entry: None,
+        c_exports,
         show_defs: Vec::new(),
         show_int: None,
     };
@@ -3841,6 +3857,17 @@ impl Lower<'_> {
             }
         }
         natives.sort();
+        // what C may call, each a `def` (a function the checker took as one
+        // with parameters, which an `@export` with a signature is)
+        let mut exports = Vec::new();
+        for (u, name, result) in self.c_exports.clone() {
+            let Some(symbol) = self.symbol(u) else { continue };
+            if !self.defs.iter().chain(&self.keepers).any(|d| d.symbol == symbol) {
+                self.errors.push(format!("{name} is not lowered as a function, and C cannot call it"));
+                continue;
+            }
+            exports.push(Export { name, symbol, result });
+        }
         Program {
             entry,
             answer,
@@ -3848,6 +3875,7 @@ impl Lower<'_> {
             roles,
             natives,
             effects,
+            exports,
             vals: std::mem::take(&mut self.vals),
             defs: {
                 self.keepers.sort_by_key(|d| d.symbol.to_string());
@@ -3856,6 +3884,35 @@ impl Lower<'_> {
             },
         }
     }
+}
+
+/// Each function C may call, `@export`ed and checked to be one, with the
+/// name C calls it by and how what it answers is held: what its type ends in,
+/// after its arrows, a type C has.
+fn c_exports(tc: &TypeCheckResult) -> Vec<(usize, String, Rep)> {
+    tc.exports
+        .iter()
+        .filter_map(|(u, name)| {
+            let d = tc.catalog.iter().find(|d| d.unique == Some(*u))?;
+            let mut ty = d.ty.clone();
+            loop {
+                ty = match &*ty {
+                    Core::Pi { cod, .. } => cod.clone(),
+                    Core::Comp(t, _) => t.clone(),
+                    Core::BoxTy(_, t) => t.clone(),
+                    _ => break,
+                };
+            }
+            let rep = match &*ty {
+                Core::LitTy(idyllic_builtins::Builtin::Unit) => Rep::Unit,
+                Core::LitTy(idyllic_builtins::Builtin::Bool) => Rep::Bool,
+                Core::LitTy(idyllic_builtins::Builtin::Char) => Rep::Char,
+                Core::LitTy(b) => Rep::number(b.number()?),
+                _ => return None,
+            };
+            Some((*u, name.clone(), rep))
+        })
+        .collect()
 }
 
 /// How a constructor's field of representation `r` is declared, `kinds`

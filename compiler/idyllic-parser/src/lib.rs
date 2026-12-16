@@ -135,6 +135,10 @@ enum Attribute {
     /// `@test`, on a signature: the definition is a test, `() -> ()`, which
     /// `idyll test` runs
     Test,
+    /// `@export`, `@export(c_name)`, on a signature: the function is one C
+    /// may call, by its own name or the one given, and a program of them is
+    /// built as a library
+    Export(Option<String>),
     /// `@linear`, at the top of a module: its unannotated binders are linear
     Linear,
     /// `@hint`, on a signature: the definition is offered to the search for
@@ -148,8 +152,9 @@ enum Attribute {
 /// The item with its attributes, or what is wrong with them.
 /// An item, how visible it is, whether `@terminating` is on it, whether
 /// `@linear` came before it (which is the module's, not the item's),
-/// whether `@hint` is on it, and whether `@test` is.
-type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool);
+/// whether `@hint` is on it, whether `@test` is, and the name C calls it
+/// by if `@export` is.
+type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, Option<Option<String>>);
 
 fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (Span, String)> {
     let mut seq = None;
@@ -160,6 +165,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let mut hint = None;
     let mut linear = false;
     let mut derive = None;
+    let mut export = None;
     for (attr, at) in attrs {
         match attr {
             Attribute::Derive(ts) if derive.is_none() => derive = Some((ts, at)),
@@ -169,6 +175,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
             Attribute::Terminating if terminating.is_none() => terminating = Some(at),
             Attribute::Test if test.is_none() => test = Some(at),
             Attribute::Hint if hint.is_none() => hint = Some(at),
+            Attribute::Export(name) if export.is_none() => export = Some((name, at)),
             Attribute::Linear => linear = true,
             _ => return Err((at, "this attribute is given twice".into())),
         }
@@ -177,7 +184,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let item = match (native, item) {
         // an upper-case signature, which reads as an annotated expression
         // (see `signature_of`), with an attribute on it
-        (None, Item::Expr(e)) if vis.is_some() || terminating.is_some() || hint.is_some() || test.is_some() => match signature_of(e) {
+        (None, Item::Expr(e)) if vis.is_some() || terminating.is_some() || hint.is_some() || test.is_some() || export.is_some() => match signature_of(e) {
             Ok(sig) => Item::Decl(sig),
             Err(e) => Item::Expr(e),
         },
@@ -206,6 +213,11 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     if let Some(at) = test {
         if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
             return Err((at, "@test goes on a definition's signature, f : () -> ()".into()));
+        }
+    }
+    if let Some((_, at)) = &export {
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
+            return Err((*at, "@export goes on a function's signature, f : Int -> Int".into()));
         }
     }
     let item = match item {
@@ -250,7 +262,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         }
         (Some((_, at)), _) => return Err((at, "@derive goes on a data type".into())),
     };
-    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some()))
+    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name)))
 }
 
 /// The instance of trait `t` that `@derive` writes for the data type `d`,
@@ -496,13 +508,14 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
         visibility: Vec::new(),
         terminating: Vec::new(),
         tests: Vec::new(),
+        exports: Vec::new(),
         hints: Vec::new(),
         linear: false,
         body: None,
         modules: Vec::new(),
     };
     let mut items = items.into_iter().peekable();
-    while let Some((item, vis, terminating, linear, hint, test)) = items.next() {
+    while let Some((item, vis, terminating, linear, hint, test, export)) = items.next() {
         program.linear |= linear;
         // the name a definition's visibility is for
         let defined = |d: &LDecl| match &d.node {
@@ -548,6 +561,10 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 if test {
                     program.tests.push(defined(&d));
                 }
+                if let Some(name) = &export {
+                    let f = defined(&d);
+                    program.exports.push((f.clone(), name.clone().unwrap_or_else(|| f.node.clone())));
+                }
                 program.decls.push(d);
             }
             Item::Use(u) => program.uses.push(u),
@@ -564,7 +581,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 program.decls.extend(decls);
             }
             Item::Module(name, inner) => {
-                if vis.is_some() || terminating || linear || hint || test {
+                if vis.is_some() || terminating || linear || hint || test || export.is_some() {
                     return Err(vec![Diagnostic::error("parse error")
                         .label(name.span, "a module takes no attribute: what is in it does")]);
                 }
@@ -638,7 +655,12 @@ where
         )
         .map(Attribute::Derive);
     let test = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "test" => () }).to(Attribute::Test);
-    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, hint, linear, derive))
+    // `@export`, or `@export(c_name)`
+    let export = just(Token::At)
+        .ignore_then(select! { Token::LowerIdent(s) if s == "export" => () })
+        .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
+        .map(Attribute::Export);
+    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, export, hint, linear, derive))
         .map_with(|a, e| (a, span_of(e.span())))
         .then_ignore(semi.clone().or_not());
     let item = recursive(|item| {
@@ -678,7 +700,7 @@ where
                 let at = if at == Span::at(0) { span_of(e.span()) } else { at };
                 emitter.emit(Rich::custom(SimpleSpan::from(at.range()), why));
                 // (reported; what is left is nothing)
-                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false)
+                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, None)
             }
         })
     });

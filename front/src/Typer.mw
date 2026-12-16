@@ -218,7 +218,7 @@ def topLevel : Int = 8589934592
 
 fun isTypeNative (tc : Checker s) (u : Int) : Bool ! { St s | e } =
   match Hm.lookup u (getRef tc.nativeInfo) with
-  | Just (name, _) -> name == "Array" or name == "MArray" or name == "Ref"
+  | Just (name, _) -> V.elem name ["Array", "MArray", "Ref", "FfiArg", "FfiAnswer"]
   | None -> False
 
 fun isUniverse (tc : Checker s) (v : Value) : Bool ! { St s | e } = match force tc v with | Value.Type _ -> True | _ -> False

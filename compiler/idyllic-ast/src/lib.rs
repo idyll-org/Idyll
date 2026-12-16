@@ -285,6 +285,9 @@ pub struct Program {
     pub terminating: Vec<Ident>,
     /// the definitions `@test` makes tests, which `idyll test` runs
     pub tests: Vec<Ident>,
+    /// the functions `@export` makes C's to call, each with the name C
+    /// calls it by: its own, or the one `@export(name)` gives
+    pub exports: Vec<(Ident, String)>,
     /// the definitions `@hint` offers to the search for an auto argument
     pub hints: Vec<Ident>,
     /// `@linear`: an unannotated binder here is linear, `[1]`, rather than

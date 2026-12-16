@@ -1268,3 +1268,39 @@ fn low_free_takes_its_handle_once() {
         "freed twice"
     );
 }
+
+/// `Std.Ffi` calls C on both runtimes: a string, an integer and a float in
+/// and out, memory C fills, a struct laid out as C lays it out, its fields
+/// read and written at their widths, and a function called through its
+/// address in a table, as a C library hands its plugins their calls.
+#[test]
+fn c_is_called_through_std_ffi() {
+    let ffi = "use Std.Ffi (Arg, CType, Library, Function, Ptr, open, function, callInt, callFloat, callPtr, withBuffer, withText, readText, readUnsigned, offsetOf, sizeOf, alignOf, field, writeInt, readInt, writeFloat, readFloat, writePtr, readPtr, addressOf, functionAt)\n\n\
+               libc : () -> Result String Library ! Process\n\
+               libc u = case open \"libc.so.6\" of\n  Ok l -> Ok l\n  Err e -> (case open \"libSystem.dylib\" of { Ok l -> Ok l; Err e2 -> open \"ucrtbase.dll\" })\n\n\
+               bind : Result String a -> (a -> Result String b ! e) -> Result String b ! e\nbind (Ok x) f = f x\nbind (Err e) f = Err e\n\n\
+               call : String -> (Function -> Result String b ! Process) -> Result String b ! Process\n\
+               call name f = bind (libc ()) (\\l -> bind (function l name) f)\n\n";
+    assert_eq!(
+        value_on_both(&format!("{ffi}(call \"strlen\" (\\f -> callInt f (Arg.String \"héllo\" :: Nil)), call \"labs\" (\\f -> callInt f (Arg.Int (0 - 7) :: Nil)), call \"atof\" (\\f -> callFloat f (Arg.String \"2.5\" :: Nil)))")),
+        "(Ok 6, Ok 7, Ok 2.5)"
+    );
+    let filled = "filled : Function -> Result String (String, List Int) ! Process\n\
+                  filled f = withBuffer 16 (\\p -> bind (callPtr f (Arg.Ptr p :: Arg.Int 104 :: Arg.Int 3 :: Nil)) (\\q -> bind (readUnsigned p 1 4) (\\bs -> Ok (readText p 3, bs))))\n\n\
+                  counted : Function -> Result String (Int, Int) ! Process\n\
+                  counted f = withText \"héllo\" (\\p n -> bind (callInt f (Arg.Ptr p :: Nil)) (\\c -> Ok (c, n)))\n\n\
+                  tabled : Function -> Result String Int ! Process\n\
+                  tabled f = withBuffer 8 (\\t -> let u = writePtr t (addressOf f) in bind (readPtr t) (\\at -> callInt (functionAt at) (Arg.Int (0 - 9) :: Nil)))\n\n";
+    assert_eq!(
+        value_on_both(&format!("{ffi}{filled}(call \"memset\" filled, call \"strlen\" counted, call \"labs\" tabled)")),
+        "(Ok (\"hhh\", 104 :: 104 :: 104 :: 0 :: Nil), Ok (6, 6), Ok 9)"
+    );
+    let layout = "shape : List CType\nshape = CType.U8 :: CType.U32 :: CType.U8 :: CType.F64 :: CType.U16 :: Nil\n\n\
+                  transform : CType\ntransform = CType.Aligned 16 (CType.StructOf (CType.ArrayOf CType.F32 3 :: CType.ArrayOf CType.F32 4 :: CType.ArrayOf CType.F32 3 :: Nil))\n\n\
+                  fields : () -> Result String (Int, Float) ! Process\n\
+                  fields u = withBuffer 32 (\\p -> let a = writeInt (field p shape 1) CType.U32 4000000000 in let b = writeFloat (field p shape 3) CType.F64 0.5 in bind (readInt (field p shape 1) CType.U32) (\\n -> bind (readFloat (field p shape 3) CType.F64) (\\x -> Ok (n, x))))\n\n";
+    assert_eq!(
+        value_on_both(&format!("{ffi}{layout}((offsetOf shape 1, offsetOf shape 3, offsetOf shape 4), (sizeOf (CType.StructOf shape), alignOf (CType.StructOf shape)), (sizeOf transform, alignOf transform), offsetOf (CType.U8 :: transform :: Nil) 1, fields ())")),
+        "((4, 16, 24), (32, 8), (48, 16), 16, Ok (4000000000, 0.5))"
+    );
+}
