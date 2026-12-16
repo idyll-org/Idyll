@@ -269,8 +269,9 @@ pub fn run(cut: &str, how: &Running) -> Ran {
 }
 
 /// Build a program of Cut for `runtime` without running it, in `dir`, as
-/// `name`: the executable Silo makes, or Glade's bytecode image. What a
-/// front end's `build` asks for.
+/// `name`: the executable Silo makes, or Glade's bytecode image; or, for a
+/// program that exports functions to C (`@export`), the library of them,
+/// named as this system names one. What a front end's `build` asks for.
 pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{name}.cut"));
@@ -286,11 +287,21 @@ pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<Path
         let why: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
         return Err(refused(&why.join("\n")));
     }
+    let library = format!("{}{name}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     let made = match runtime {
+        Runtime::Silo if is_library(cut) => dir.join("target/release/native/silo").join(library),
+        Runtime::Glade if is_library(cut) => dir.join("target/release/native").join(library),
         Runtime::Silo => dir.join("target/release/native/silo").join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
         Runtime::Glade => dir.join(format!("{name}.cut")),
     };
     Ok(made)
+}
+
+/// Whether a program of Cut exports functions to C, and so is built as a
+/// library of them rather than run: as Meadow tells, by a line of it that
+/// starts `export`.
+pub fn is_library(cut: &str) -> bool {
+    cut.lines().any(|l| l.starts_with("export "))
 }
 
 /// What `meadow cut --emit what` prints of a program of Cut: a form of it

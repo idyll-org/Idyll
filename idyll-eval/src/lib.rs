@@ -758,7 +758,13 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 num::Answer::Text(s) => Value::Str(s.into()),
             }
         }
-        Native::Array | Native::MArray | Native::Ref => Value::Erased,
+        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer => Value::Erased,
+        // (an argument for C is its parts; no call of C is made here, so
+        // nothing ever answers one)
+        Native::FfiArgOf => Value::Array(args.to_vec()),
+        Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => {
+            return Err(EvalError::Stopped("the reference interpreter calls no C".into()))
+        }
         Native::NewRef => Value::Ref(Rc::new(std::cell::RefCell::new(args[0].clone()))),
         Native::GetRef => match &*args[0] {
             Value::Ref(cell) => cell.borrow().as_ref().clone(),

@@ -107,6 +107,7 @@ pub mod core;
 pub mod grade;
 mod elab;
 mod eval;
+mod exports;
 pub mod handlers;
 mod linear;
 mod literals;
@@ -516,6 +517,8 @@ pub enum TypeErrorKind {
     TestType { name: String, ty: Rc<Core> },
     /// tests to run, and no `Std.Test` to run them with
     NoTestRunner,
+    /// an `@export` that is no function C can call, and why
+    ExportType { name: String, ty: Rc<Core>, why: String },
 }
 
 /// Where a data type appears that makes it fail strict positivity.
@@ -952,6 +955,9 @@ impl TypeError {
             TypeErrorKind::TestType { name, ty } => Diagnostic::error("a test has the wrong type")
                 .label(here, format!("{name} is {ty}"))
                 .help("a test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff"),
+            TypeErrorKind::ExportType { name, ty, why } => Diagnostic::error("C cannot call this")
+                .label(here, format!("{name} is {ty}: {why}"))
+                .help("an @export takes and gives numbers, Bool, Char or (), with at most the effects the runtime handles: f : Int -> Int32 ! Process"),
             TypeErrorKind::NoTestRunner => Diagnostic::error("nothing to run the tests with")
                 .help("idyll test runs them with Std.Test's testWanted, testsBegin, testAt and testsEnd"),
             TypeErrorKind::MainType(ty) => Diagnostic::error("main has the wrong type")
@@ -1562,6 +1568,9 @@ pub struct TypeCheckResult {
     /// Definitions every back end keeps, used or not (see [`prune`]): none,
     /// unless whoever lowers the program says otherwise.
     pub roots: HashSet<usize>,
+    /// The functions C may call (`@export`), each checked to be one, with the
+    /// name C calls it by.
+    pub exports: Vec<(usize, String)>,
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
@@ -1747,6 +1756,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let prelude: HashSet<usize> = m.prelude.values().copied().collect();
     let main = m.groups.iter().flat_map(hir::BindGroup::binds).find(|b| b.name.unique.is_some() && b.name.unique == m.main);
     let main_fits = main.map(|b| tc.check_main(&ctx, b, world.clone()));
+    // what C may call, which are used whatever else is
+    let exports = tc.check_exports(&ctx, m, world.clone());
     // what the program uses of its top-level definitions: its expression's
     // uses, or `main`, used once
     let mut uses: Option<Usage> = main.map(|b| b.name.unique.map_or_else(Usage::none, Usage::var));
@@ -1777,7 +1788,13 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
             let call = Rc::new(Core::App(f, Rc::new(Core::Lit(idyllic_ast::Lit::Unit))));
             (call, Rc::new(Core::LitTy(Builtin::Unit)))
         }),
+        // a library of what C may call, and nothing of its own to run
+        (None, _) if entry && !exports.is_empty() => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
         (None, _) => None,
+    };
+    let mut uses = match (uses, exports.is_empty()) {
+        (uses, true) => uses,
+        (uses, false) => Some(exports.iter().fold(uses.unwrap_or_else(Usage::none), |u, (x, _)| u + Usage::var(*x))),
     };
     // `idyll test`: the tests, in place of the expression or `main`
     let body = if m.testing && entry {
@@ -1945,7 +1962,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         errors,
         symbols,
         toplevel,
-        roots: HashSet::new(),
+        roots: exports.iter().map(|(u, _)| *u).collect(),
+        exports,
         pure,
         catalog,
         typer: typer::Typer::new(tc),

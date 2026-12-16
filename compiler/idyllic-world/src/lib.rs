@@ -45,6 +45,17 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("setEnv", 2),
     ("removeEnv", 1),
     ("isTerminal", 1),
+    ("ffiOpen", 1),
+    ("ffiSymbol", 2),
+    ("ffiAlloc", 1),
+    ("ffiFree", 1),
+    ("ffiWriteInts", 3),
+    ("ffiReadInts", 4),
+    ("ffiWriteFloats", 3),
+    ("ffiReadFloats", 3),
+    ("ffiReadText", 2),
+    ("ffiFailure", 1),
+    ("ffiCall", 3),
     ("nextInt", 1),
     ("intBetween", 2),
     ("nextSeed", 1),
@@ -312,6 +323,14 @@ impl World {
                     _ => false,
                 })
             }
+            // Calling C (`Std.Ffi`), which only Meadow's runtimes do: here a
+            // library is never found, and memory never had
+            ("ffiOpen" | "ffiSymbol" | "ffiWriteInts" | "ffiReadInts" | "ffiWriteFloats" | "ffiReadFloats" | "ffiCall", _) => {
+                Answer::Con("Err", 0, vec![Answer::str("the reference interpreter calls no C")])
+            }
+            ("ffiAlloc", _) => Answer::Int(0),
+            ("ffiFree", _) => Answer::Unit,
+            ("ffiReadText" | "ffiFailure", _) => Answer::str(""),
             // Fs
             ("readToString", [Str(path)]) => Answer::result(std::fs::read_to_string(&**path), Answer::str),
             ("writeString", [Str(path), Str(text)]) => Answer::result(std::fs::write(&**path, text.as_bytes()), unit),

@@ -35,7 +35,8 @@ struct Cli {
     release: bool,
 
     /// Build the program into a native executable, with Silo, and write it
-    /// here, rather than run it.
+    /// here, rather than run it; or, for a program of `@export` functions,
+    /// into a library of them that C calls.
     #[arg(short, long, value_name = "EXE")]
     output: Option<PathBuf>,
 

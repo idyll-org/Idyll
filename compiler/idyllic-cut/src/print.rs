@@ -272,6 +272,9 @@ pub fn program(p: &Program) -> String {
         writeln!(out, "entry {entry}").unwrap();
         writeln!(out, "answer {}", if p.answer == Answer::Str { "str" } else { "none" }).unwrap();
     }
+    for e in &p.exports {
+        writeln!(out, "export {:?} = {} -> {}", e.name, e.symbol, e.result).unwrap();
+    }
     for d in &p.datas {
         let vars = if d.rep_vars.is_empty() {
             String::new()
@@ -368,6 +371,7 @@ mod tests {
             roles: vec![("nil".into(), Symbol::idyll("Prelude", "List").child("Nil"))],
             natives: vec![(Symbol::idyll("Prelude", "Console.putStr"), "Console.writeOutput".into())],
             effects: vec![],
+            exports: vec![],
             vals: vec![Val {
                 symbol: Symbol::idyll("App", "greeting"),
                 rep: Rep::Str,

@@ -1,0 +1,365 @@
+-- Calling C, as Meadow's `Std.Ffi` does it, over the prelude's `Process`
+-- operations that Meadow's runtimes do (`ffiOpen`, `ffiCall`, ...):
+--
+--   use Std.Ffi (Arg, open, function, callFloat)
+--
+--   pow : Float -> Float -> Result String Float ! Process
+--   pow x y = case open "libm.so.6" of
+--     Err why -> Err why
+--     Ok libm -> case function libm "pow" of
+--       Err why -> Err why
+--       Ok f -> callFloat f (Arg.Float x :: Arg.Float y :: Nil)
+--
+-- A library is opened by its path, or by a name the system's loader knows
+-- where to find; a function is found in it by name; and the function is
+-- called with a list of arguments, by the `call..` that says what it answers.
+--
+--   C                               here
+--   int, long, size_t, a pointer    Arg.Int, Arg.Ptr   callInt, callPtr
+--   double                          Arg.Float          callFloat
+--   float                           Arg.Float32        callFloat32
+--   const char *                    Arg.String         callString
+--   void                                               callUnit
+--
+-- An `Arg.String` is handed over as a NUL-terminated string that lasts as
+-- long as the call does; a string answered is copied, and a null one is "".
+--
+-- **Nothing checks a call.** There is no declaration of the function here
+-- to check it against, so what is passed and which `call..` is used are
+-- taken at their word, and a call that says it wrongly does whatever the C
+-- does -- usually crash. A call takes at most eight integers, pointers and
+-- strings and eight floats; a struct passed by value, a variadic function
+-- such as `printf`, and a C function calling back into Idyll are not
+-- expressible. A binding of a library is where its calls are said once, at
+-- their types, for the rest of a program to call as Idyll.
+--
+-- A function need not be found by name: one whose address is in memory, in
+-- a table of them that a C library hands its plugins, is called through
+-- `functionAt`. And C's structs are laid out here as C lays them out, by
+-- `CType`: `offsetOf`, `sizeOf` and `alignOf` say where a field is, and
+-- `readInt`, `writeFloat` and the rest read and write one value there.
+--
+-- A `Ptr` is an address and nothing more: it is never followed or freed by
+-- the runtime. Memory C is to fill is `alloc`ed and `free`d by hand, or lent
+-- for the length of a function by `withBuffer`.
+--
+-- Only Meadow's runtimes call C, Glade and Silo, on Unix and on Windows on
+-- x86-64. The reference interpreter and front/'s CEK machine do not: there
+-- no library is found, and `alloc` answers `null`.
+
+use Std.Collections.List as L
+use Std.Bytes (stringToBytes)
+
+-- A library, opened.
+@pub
+data Library = Library Int
+
+-- A function in one.
+@pub
+data Function = Function Int
+
+-- An address in C's memory.
+@pub
+data Ptr = Ptr Int
+
+-- An argument to a call: `Float` a C `double`, `Float32` a C `float`.
+@pub
+data Arg = Int Int | Float Float | Float32 Float | String String | Ptr Ptr
+
+-- The pointer to nothing.
+@pub
+null : Ptr
+null = Ptr.Ptr 0
+
+-- The address itself, for arithmetic C would do with it.
+@pub
+address : Ptr -> Int
+address (Ptr.Ptr at) = at
+
+@pub
+isNull : Ptr -> Bool
+isNull p = address p == 0
+
+-- The address `bytes` further on.
+@pub
+offset : Ptr -> Int -> Ptr
+offset p bytes = Ptr.Ptr (address p + bytes)
+
+-- Open the library at `path`, or of that name wherever the system's loader
+-- looks: `Err` says why not.
+@pub
+open : String -> Result String Library ! Process
+open path = case ffiOpen path of
+  Ok at -> Ok (Library.Library at)
+  Err why -> Err why
+
+-- The library this program is: the library a plugin is, where the functions
+-- it exports to C are found, to hand C their addresses. (Silo cannot open a
+-- program that is an executable: there only a library is its own.)
+@pub
+own : () -> Result String Library ! Process
+own u = open ""
+
+-- What the last call C made into this library failed with, if one has since
+-- this was last asked. A failure in a function the library exports ends that
+-- call, which answers C zero, and not the program C is.
+@pub
+failure : () -> Maybe String ! Process
+failure u = let why = ffiFailure () in if why == "" then Nothing else Just why
+
+-- The function `name` in `library`.
+@pub
+function : Library -> String -> Result String Function ! Process
+function (Library.Library lib) name = case ffiSymbol lib name of
+  Ok at -> Ok (Function.Function at)
+  Err why -> Err why
+
+-- An argument as the runtime takes it: what kind it is, and its part.
+wire : Arg -> FfiArg
+wire (Arg.Int n) = ffiArg 0 n 0.0 ""
+wire (Arg.Ptr p) = ffiArg 0 (address p) 0.0 ""
+wire (Arg.Float x) = ffiArg 1 0 x ""
+wire (Arg.String s) = ffiArg 2 0 0.0 s
+wire (Arg.Float32 x) = ffiArg 3 0 x ""
+
+-- A call, answered as the kind `answer` says: 0 nothing, 1 an integer, 2 a
+-- `double`, 3 a string, 4 a `float`.
+invoke : Function -> Int -> List Arg -> Result String FfiAnswer ! Process
+invoke (Function.Function at) answer args = ffiCall at answer (arrayFromList (L.map wire args))
+
+-- Call a function that answers nothing.
+@pub
+callUnit : Function -> List Arg -> Result String () ! Process
+callUnit f args = case invoke f 0 args of
+  Ok a -> Ok ()
+  Err why -> Err why
+
+-- Call a function that answers an integer.
+@pub
+callInt : Function -> List Arg -> Result String Int ! Process
+callInt f args = case invoke f 1 args of
+  Ok a -> Ok (ffiAnswerInt a)
+  Err why -> Err why
+
+-- Call a function that answers a pointer.
+@pub
+callPtr : Function -> List Arg -> Result String Ptr ! Process
+callPtr f args = case invoke f 1 args of
+  Ok a -> Ok (Ptr.Ptr (ffiAnswerInt a))
+  Err why -> Err why
+
+-- Call a function that answers a `double`. One that answers a `float` is
+-- `callFloat32`'s: its answer is half the size.
+@pub
+callFloat : Function -> List Arg -> Result String Float ! Process
+callFloat f args = case invoke f 2 args of
+  Ok a -> Ok (ffiAnswerFloat a)
+  Err why -> Err why
+
+-- Call a function that answers a `float`.
+@pub
+callFloat32 : Function -> List Arg -> Result String Float ! Process
+callFloat32 f args = case invoke f 4 args of
+  Ok a -> Ok (ffiAnswerFloat a)
+  Err why -> Err why
+
+-- Call a function that answers a C string, which is copied.
+@pub
+callString : Function -> List Arg -> Result String String ! Process
+callString f args = case invoke f 3 args of
+  Ok a -> Ok (ffiAnswerText a)
+  Err why -> Err why
+
+-- The function whose address `p` is: one read out of a table of them, as a
+-- C library hands its plugins what they may call.
+@pub
+functionAt : Ptr -> Function
+functionAt p = Function.Function (address p)
+
+-- The address of a function, to hand to C.
+@pub
+addressOf : Function -> Ptr
+addressOf (Function.Function at) = Ptr.Ptr at
+
+-- --- memory ------------------------------------------------------------------
+
+-- `bytes` bytes of C's memory, zeroed: `null` if there are none to be had.
+@pub
+alloc : Int -> Ptr ! Process
+alloc bytes = Ptr.Ptr (ffiAlloc bytes)
+
+-- Give back what `alloc`, or C's `malloc`, allocated.
+@pub
+free : Ptr -> () ! Process
+free p = ffiFree (address p)
+
+-- Run `body` with `bytes` bytes of memory, freed after.
+@pub
+withBuffer : {a : Type} -> Int -> (Ptr -> a ! {Process | e}) -> a ! {Process | e}
+withBuffer bytes body =
+  let p = alloc bytes in
+  let answer = body p in
+  let u = free p in
+  answer
+
+-- Write `xs` from `p` on, each as an integer of `width` bytes: 1, 2, 4 or 8.
+@pub
+writeInts : Ptr -> Int -> List Int -> Result String () ! Process
+writeInts p width xs = ffiWriteInts (address p) width (arrayFromList xs)
+
+-- Read `count` signed integers of `width` bytes from `p`.
+@pub
+readInts : Ptr -> Int -> Int -> Result String (List Int) ! Process
+readInts p width count = listed (ffiReadInts (address p) width True count)
+
+-- Read `count` unsigned integers of `width` bytes from `p`: bytes, with a
+-- width of 1.
+@pub
+readUnsigned : Ptr -> Int -> Int -> Result String (List Int) ! Process
+readUnsigned p width count = listed (ffiReadInts (address p) width False count)
+
+-- Write `xs` from `p` on, each as a float of `width` bytes: 4 for a C
+-- `float`, 8 for a `double`.
+@pub
+writeFloats : Ptr -> Int -> List Float -> Result String () ! Process
+writeFloats p width xs = ffiWriteFloats (address p) width (arrayFromList xs)
+
+-- Read `count` floats of `width` bytes from `p`.
+@pub
+readFloats : Ptr -> Int -> Int -> Result String (List Float) ! Process
+readFloats p width count = listed (ffiReadFloats (address p) width count)
+
+listed : {a : Type} -> Result String (Array a) -> Result String (List a)
+listed (Ok xs) = Ok (arrayToList xs)
+listed (Err why) = Err why
+
+-- The `bytes` bytes at `p`, as text.
+@pub
+readText : Ptr -> Int -> String ! Process
+readText p bytes = ffiReadText (address p) bytes
+
+-- Run `body` with `text` in C's memory: its address and how many bytes it
+-- is, for a function that takes a pointer and a length. A NUL follows it,
+-- for one that wants that instead; it is freed after.
+@pub
+withText : {a : Type} -> String -> (Ptr -> Int -> a ! {Process | e}) -> a ! {Process | e}
+withText text body =
+  let bytes = L.map toInt (arrayToList (stringToBytes text)) in
+  let n = L.length bytes in
+  withBuffer (n + 1) (\p -> let u = writeInts p 1 bytes in body p n)
+
+-- --- C's types, and where a struct's fields are -------------------------------
+
+-- A C type, as far as where it goes and how much room it takes: an integer
+-- of so many bytes, signed or not; `size_t`; a `float` or a `double`; a
+-- pointer; an array of so many; a struct of fields in order; or a type
+-- aligned more than its own say, as `_Alignas` does.
+@pub
+data CType = U8 | U16 | U32 | U64 | I8 | I16 | I32 | I64 | Usize | F32 | F64 | Pointer | ArrayOf CType Int | StructOf (List CType) | Aligned Int CType
+
+-- How many bytes a value of type `t` takes, its padding at the end included.
+-- (Each of these goes only into what a type is made of, so each ends.)
+@pub
+sizeOf : CType -> Int
+sizeOf (CType.ArrayOf e n) = sizeOf e * n
+sizeOf (CType.StructOf fields) = roundUp (fieldsEnd fields 0 1) (widest fields 1)
+sizeOf (CType.Aligned n inner) = roundUp (sizeOf inner) (larger n (alignOf inner))
+sizeOf t = scalarSize t
+
+-- Where a value of type `t` may start: at a multiple of this.
+@pub
+alignOf : CType -> Int
+alignOf (CType.ArrayOf e n) = alignOf e
+alignOf (CType.StructOf fields) = widest fields 1
+alignOf (CType.Aligned n inner) = larger n (alignOf inner)
+alignOf t = scalarSize t
+
+-- A type that is not made of others: its size, which is its alignment.
+scalarSize : CType -> Int
+scalarSize CType.U8 = 1
+scalarSize CType.I8 = 1
+scalarSize CType.U16 = 2
+scalarSize CType.I16 = 2
+scalarSize CType.U32 = 4
+scalarSize CType.I32 = 4
+scalarSize CType.F32 = 4
+scalarSize t = 8
+
+larger : Int -> Int -> Int
+larger a b = if a > b then a else b
+
+widest : List CType -> Int -> Int
+widest Nil a = a
+widest (f :: rest) a = widest rest (larger (alignOf f) a)
+
+-- Where field `i` of a struct of `fields` starts, from the struct's start.
+@pub
+offsetOf : List CType -> Int -> Int
+offsetOf fields i = fieldsEnd (before i fields) 0 (alignOf (fieldAt i fields))
+
+before : Int -> List CType -> List CType
+before i Nil = Nil
+before i (f :: rest) = if i <= 0 then Nil else f :: before (i - 1) rest
+
+fieldAt : Int -> List CType -> CType
+fieldAt i Nil = CType.U8
+fieldAt i (f :: rest) = if i <= 0 then f else fieldAt (i - 1) rest
+
+-- Where the fields end, laid out from `at`, and then where one aligned to
+-- `next` would start.
+fieldsEnd : List CType -> Int -> Int -> Int
+fieldsEnd Nil at next = roundUp at next
+fieldsEnd (f :: rest) at next = fieldsEnd rest (roundUp at (alignOf f) + sizeOf f) next
+
+roundUp : Int -> Int -> Int
+roundUp n to = if to <= 1 then n else ((n + to - 1) / to) * to
+
+-- Field `i` of the struct of `fields` at `p`.
+@pub
+field : Ptr -> List CType -> Int -> Ptr
+field p fields i = offset p (offsetOf fields i)
+
+-- Read the integer of type `t` at `p`: signed for `I8` to `I64`, and a
+-- pointer's address for `Pointer`. A `U64` past what an `Int` holds comes
+-- back as the negative number of the same bits.
+@pub
+readInt : Ptr -> CType -> Result String Int ! Process
+readInt p t = case ffiReadInts (address p) (sizeOf t) (signed t) 1 of
+  Ok xs -> Ok (arrayGetOr 0 xs 0)
+  Err why -> Err why
+
+signed : CType -> Bool
+signed CType.I8 = True
+signed CType.I16 = True
+signed CType.I32 = True
+signed CType.I64 = True
+signed t = False
+
+-- Write `n` at `p` as an integer of type `t`.
+@pub
+writeInt : Ptr -> CType -> Int -> Result String () ! Process
+writeInt p t n = writeInts p (sizeOf t) (n :: Nil)
+
+-- Read the pointer at `p`.
+@pub
+readPtr : Ptr -> Result String Ptr ! Process
+readPtr p = case readInt p CType.Pointer of
+  Ok at -> Ok (Ptr.Ptr at)
+  Err why -> Err why
+
+-- Write the pointer `q` at `p`.
+@pub
+writePtr : Ptr -> Ptr -> Result String () ! Process
+writePtr p q = writeInt p CType.Pointer (address q)
+
+-- Read the `F32` or `F64` at `p`.
+@pub
+readFloat : Ptr -> CType -> Result String Float ! Process
+readFloat p t = case ffiReadFloats (address p) (sizeOf t) 1 of
+  Ok xs -> Ok (arrayGetOr 0.0 xs 0)
+  Err why -> Err why
+
+-- Write `x` at `p` as an `F32` or `F64`.
+@pub
+writeFloat : Ptr -> CType -> Float -> Result String () ! Process
+writeFloat p t x = writeFloats p (sizeOf t) (x :: Nil)

@@ -1065,6 +1065,7 @@ def compilerSources : [String] =
     ("Json", includeStr "../../lib/Std/src/Json.idl"),
     ("Log", includeStr "../../lib/Std/src/Log.idl"),
     ("Low", includeStr "../../lib/Std/src/Low.idl"),
+    ("Ffi", includeStr "../../lib/Std/src/Ffi.idl"),
     ("Maybe", includeStr "../../lib/Std/src/Maybe.idl"),
     ("Num.Bits", includeStr "../../lib/Std/src/Num/Bits.idl"),
     ("Num.Fin", includeStr "../../lib/Std/src/Num/Fin.idl"),
