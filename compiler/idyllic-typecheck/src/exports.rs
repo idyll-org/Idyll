@@ -12,16 +12,16 @@ use idyllic_hir as hir;
 use std::rc::Rc;
 
 impl Checker {
-    /// The exports of `m` that are what C can call, each checked: the others
-    /// are reported.
-    pub(super) fn check_exports(&mut self, ctx: &Ctx, m: &hir::Module, world: Rc<Value>) -> Vec<(usize, String)> {
+    /// The exports of `m` that are what C can call, each checked, with its
+    /// type: the others are reported.
+    pub(super) fn check_exports(&mut self, ctx: &Ctx, m: &hir::Module, world: Rc<Value>) -> Vec<(usize, String, Rc<super::core::Core>)> {
         let binds: Vec<&hir::Bind> = m.groups.iter().flat_map(hir::BindGroup::binds).collect();
         let mut fit = Vec::new();
         for (u, c_name) in &m.exports {
             let Some(b) = binds.iter().find(|b| b.name.unique == Some(*u)) else { continue };
             let Some((_, ty, _)) = ctx.lookup(&b.name) else { continue };
             match self.c_function(ctx, ty.clone(), world.clone()) {
-                Ok(()) => fit.push((*u, c_name.clone())),
+                Ok(()) => fit.push((*u, c_name.clone(), self.quote(ctx.lvl, ty))),
                 Err(why) => {
                     let ty = self.quote(ctx.lvl, ty);
                     self.error(b.id, TypeErrorKind::ExportType { name: b.name.text.clone(), ty, why });

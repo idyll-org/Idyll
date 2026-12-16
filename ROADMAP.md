@@ -262,8 +262,14 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
   String ! {State Int, State String}`, its `e` being `State String`. Nor can
   it be seen in a type in `give : (() -> b ! e) -> b ! e`, where `give`
   handles a `State` of its own around what it is given. With it a function
-  in one state can call itself through another, for ever, and be pure. What
-  the rule should be is open.
+  in one state can call itself through another, for ever, and be pure.
+  Decided (2026-12-16): a handler of an effect with arguments is refused
+  where the body it handles has that effect only through the row's variable
+  (*which Exn is handled here is not said*), in both compilers; a function
+  that handles one names it, at its arguments, in the row of what it is given,
+  as Meadow infers it (`f : (() -> n ! {Exn String | e}) -> n ! e`). An effect
+  with no arguments is the same wherever it comes from, and is still handled
+  through `e`. Built on `checker-fix-68` (eeefee31), with #68's fixes.
 - [x] **`@terminating`**, on a signature, vouches that a recursion ends that
   the checker cannot see ending (an index counting up to a length): it
   needs no `Div`, and stays opaque in types. The standard library's array

@@ -102,6 +102,10 @@ pub struct CompiledPackage {
     /// anything is parsed)
     #[serde(default)]
     pub fixities: Vec<(String, idyllic_ast::Fixity)>,
+    /// what C may call (`@export`), each with the name C calls it by and its
+    /// type: a library linked with the package has them
+    #[serde(default)]
+    pub exports: Vec<(usize, String, Rc<Core>)>,
 }
 
 impl Checker {
@@ -292,6 +296,7 @@ impl Checker {
                 fields
             },
             fixities: Vec::new(),
+            exports: Vec::new(),
         }
     }
 }
@@ -325,7 +330,17 @@ pub fn uses(root: &TypeCheckResult, dep: &CompiledPackage) -> bool {
         }
     }
     let (range, solutions) = (&dep.uniques, &root.meta_solutions);
+    // (what C may call is used, though the program, a library's, is `()`:
+    // the definitions its exports are, and what those call, in any part of
+    // the package)
+    let library = !root.exports.is_empty();
     root.program.as_ref().is_some_and(|p| mentions(p, range, solutions))
+        || (library && root.rec_defs.iter().any(|d| mentions(&d.core, range, solutions)))
+        || (library
+            && root.compiled.as_ref().is_some_and(|cp| {
+                cp.rec_defs.iter().any(|d| mentions(&d.core, range, &cp.meta_solutions))
+                    || cp.lets.iter().any(|(_, _, c)| mentions(c, range, &cp.meta_solutions))
+            }))
         || root.rec_defs.iter().any(|d| mentions(&d.core, range, solutions))
 }
 
@@ -463,6 +478,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         let names = &p.names;
         out.names.modules.extend(names.modules.iter().cloned());
         out.names.exports.extend(names.exports.iter().cloned());
+        out.exports.extend(p.exports.iter().cloned());
         out.names.types.extend(names.types.iter().cloned());
         out.names.effect_ops.extend(names.effect_ops.iter().cloned());
         out.names.fields.extend(names.fields.iter().cloned());

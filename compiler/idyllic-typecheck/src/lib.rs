@@ -1632,8 +1632,9 @@ pub struct TypeCheckResult {
     /// unless whoever lowers the program says otherwise.
     pub roots: HashSet<usize>,
     /// The functions C may call (`@export`), each checked to be one, with the
-    /// name C calls it by.
-    pub exports: Vec<(usize, String)>,
+    /// name C calls it by and its type: the package's own, and in a program
+    /// those of every package it is linked with.
+    pub exports: Vec<(usize, String, Rc<Core>)>,
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
@@ -1823,8 +1824,15 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let prelude: HashSet<usize> = m.prelude.values().copied().collect();
     let main = m.groups.iter().flat_map(hir::BindGroup::binds).find(|b| b.name.unique.is_some() && b.name.unique == m.main);
     let main_fits = main.map(|b| tc.check_main(&ctx, b, world.clone()));
-    // what C may call, which are used whatever else is
-    let exports = tc.check_exports(&ctx, m, world.clone());
+    // what C may call, which are used whatever else is: the package's own,
+    // and, in a program, every package's it is linked with (a library of
+    // bindings exports what its users' plugins are called through)
+    let own_exports = tc.check_exports(&ctx, m, world.clone());
+    let exports: Vec<(usize, String, Rc<Core>)> = own_exports
+        .iter()
+        .cloned()
+        .chain(deps.iter().filter(|_| entry).flat_map(|p| p.exports.iter().cloned()))
+        .collect();
     // what the program uses of its top-level definitions: its expression's
     // uses, or `main`, used once
     let mut uses: Option<Usage> = main.map(|b| b.name.unique.map_or_else(Usage::none, Usage::var));
@@ -1861,7 +1869,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     };
     let mut uses = match (uses, exports.is_empty()) {
         (uses, true) => uses,
-        (uses, false) => Some(exports.iter().fold(uses.unwrap_or_else(Usage::none), |u, (x, _)| u + Usage::var(*x))),
+        (uses, false) => Some(own_exports.iter().fold(uses.unwrap_or_else(Usage::none), |u, (x, _, _)| u + Usage::var(*x))),
     };
     // `idyll test`: the tests, in place of the expression or `main`
     let body = if m.testing && entry {
@@ -1985,6 +1993,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .collect();
     let mut rec_defs = std::mem::take(&mut tc.rec_defs);
     let mut compiled = tc.compile_package(m, &ctx, &lets, body, &rec_defs, meta_solutions.clone());
+    compiled.exports = own_exports.clone();
     // what is left is for running it, which finds what is around a local
     // definition around it (see [`Checker::declare_recursive`])
     rec_defs.iter_mut().for_each(|d| d.core = tc.without_around(&d.core));
@@ -2044,7 +2053,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         errors,
         symbols,
         toplevel,
-        roots: exports.iter().map(|(u, _)| *u).collect(),
+        roots: exports.iter().map(|(u, _, _)| *u).collect(),
         exports,
         pure,
         catalog,

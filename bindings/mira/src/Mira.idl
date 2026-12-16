@@ -1,0 +1,661 @@
+-- mira's plugin interface, for plugins and scripts written in Idyll: a port of
+-- mira's Meadow bindings (`bindings/meadow` in mira), call for call, over
+-- `Std.Ffi`.
+--
+-- A plugin is a package that uses this one and exports, with `@export`, the
+-- function mira loads it with:
+--
+--   @export
+--   mira_plugin_load : (api : Int) -> (app : Int) -> Int32 ! Process
+--   mira_plugin_load api app = M.load api app (\p -> ...)
+--
+-- and one exported function for each of its systems, `(s : Int) -> (user :
+-- Int) -> () ! Process`, named when the system is added. Inside a system,
+-- `M.system s user` gives what the calls here take. Everything happens on the
+-- one thread mira calls a plugin on.
+--
+-- The table of the engine's functions is `include/mira.h` in mira: each call
+-- here is one of its slots. A slot's number is its place after the table's two
+-- header words.
+--
+-- Handles are typed here where Meadow's are numbers: a `Component`, an
+-- `Entity` and a `Mesh` are told apart by their types, and a position, a
+-- direction and a scale are a `Vec3`.
+
+use Std.Ffi (Arg, Ptr, Function, CType, Library)
+use Std.Ffi as Ffi
+use Std.Collections.List as L
+use Std.Num.Float as F
+
+-- --- handles ------------------------------------------------------------------
+
+-- A component: the engine's (`mira.Transform`) or a plugin's. 0 is none.
+@pub
+data Component = Component Int
+
+-- An entity. `noEntity` is none.
+@pub
+data Entity = Entity Int
+
+-- A mesh the engine made.
+@pub
+data Mesh = Mesh Int
+
+@pub
+componentId : Component -> Int
+componentId (Component.Component c) = c
+
+@pub
+entityId : Entity -> Int
+entityId (Entity.Entity e) = e
+
+@pub
+noEntity : Entity
+noEntity = Entity.Entity (0 - 1)
+
+-- A point, a direction or a scale.
+@pub
+data Vec3 = Vec3 Float Float Float
+
+-- A rotation, a unit quaternion (x, y, z, w).
+@pub
+data Quat = Quat Float Float Float Float
+
+-- --- the plugin while it loads, and a system while it runs ----------------------
+
+-- What a plugin is given to set itself up with: the engine's table, the app
+-- being set up, and a block of memory of the plugin's own that every one of
+-- its systems is handed.
+@pub
+data Plugin = Plugin Ptr Int Ptr
+
+-- One run of one system: the engine's table, the run, and the plugin's block.
+@pub
+data System = System Ptr Int Ptr
+
+-- The block: the table, then where what the plugin keeps for its systems is.
+block : List CType
+block = CType.Pointer :: CType.Pointer :: Nil
+
+-- The version of the plugin interface these bindings speak, which the engine
+-- asks a plugin for first. Exported from here, with every plugin.
+@export
+mira_plugin_abi_version : (u : ()) -> UInt32
+mira_plugin_abi_version u = fromInt 1
+
+-- The last place in the engine's table of functions that these bindings call.
+lastSlot : Int
+lastSlot = 84
+
+-- Sets a plugin up: `body` registers its components and systems, and answers
+-- 0, or anything else to refuse to load.
+@pub
+load : Int -> Int -> (Plugin -> Int ! Process) -> Int32 ! Process
+load apiAt appAt body =
+  let api = Ptr.Ptr apiAt in
+  -- (an engine older than these bindings has a shorter table: calling past
+  -- its end would jump anywhere, so such an engine is refused)
+  if ok (Ffi.readInt (Ffi.offset api 4) CType.U32) < 8 + 8 * (lastSlot + 1) then fromInt (0 - 1)
+  else
+    let mine = Ffi.alloc (Ffi.sizeOf (CType.StructOf block)) in
+    let u1 = Ffi.writePtr (Ffi.field mine block 0) api in
+    let u2 = Ffi.writePtr (Ffi.field mine block 1) Ffi.null in
+    fromInt (body (Plugin.Plugin api appAt mine))
+
+-- The run of a system, from what mira called the system's function with.
+@pub
+system : Int -> Int -> System ! Process
+system s user =
+  let mine = Ptr.Ptr user in
+  System.System (okPtr (Ffi.readPtr (Ffi.field mine block 0))) s mine
+
+-- Keeps numbers for the plugin's systems (the components it registered, say),
+-- to be read back in them with `kept`, by place.
+@pub
+keep : Plugin -> List Int -> () ! Process
+keep (Plugin.Plugin api app mine) numbers =
+  let room = Ffi.alloc (8 * Std.Num.Int.max 1 (L.length numbers)) in
+  let u1 = Ffi.writeInts room 8 numbers in
+  let u2 = Ffi.writePtr (Ffi.field mine block 1) room in
+  ()
+
+-- The number kept at a place.
+@pub
+kept : System -> Int -> Int ! Process
+kept (System.System api s mine) at = ok (Ffi.readInt (Ffi.offset (okPtr (Ffi.readPtr (Ffi.field mine block 1))) (8 * at)) CType.I64)
+
+-- A pointer as a number to keep, and a kept number as the pointer it was.
+@pub
+address : Ptr -> Int
+address p = Ffi.address p
+
+@pub
+pointer : Int -> Ptr
+pointer n = Ptr.Ptr n
+
+-- --- calling the table ----------------------------------------------------------
+
+ok : Result String Int -> Int
+ok (Ok x) = x
+ok (Err e) = 0
+
+okFloat : Result String Float -> Float
+okFloat (Ok x) = x
+okFloat (Err e) = 0.0
+
+okPtr : Result String Ptr -> Ptr
+okPtr (Ok p) = p
+okPtr (Err e) = Ffi.null
+
+slot : Ptr -> Int -> Function ! Process
+slot api i = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.offset api (8 + 8 * i))))
+
+apiOf : System -> Ptr
+apiOf (System.System api s mine) = api
+
+runOf : System -> Arg
+runOf (System.System api s mine) = Arg.Int s
+
+call : System -> Int -> List Arg -> Int ! Process
+call sys i args = ok (Ffi.callInt (slot (apiOf sys) i) (runOf sys :: args))
+
+callUnit : System -> Int -> List Arg -> () ! Process
+callUnit sys i args = let r = Ffi.callUnit (slot (apiOf sys) i) (runOf sys :: args) in ()
+
+-- Text that outlives the call: a name the engine keeps.
+lasting : String -> (Ptr, Int) ! Process
+lasting text = Ffi.withText text (\p n ->
+  let q = Ffi.alloc (n + 1) in
+  let u = Ffi.writeInts q 1 (unsigned (Ffi.readUnsigned p 1 n)) in
+  (q, n))
+
+unsigned : Result String (List Int) -> List Int
+unsigned (Ok xs) = xs
+unsigned (Err e) = Nil
+
+-- The address of an exported function of the plugin itself.
+ownFunction : String -> Ptr ! Process
+ownFunction name = case Ffi.own () of
+  Ok lib -> (case Ffi.function lib name of
+    Ok f -> Ffi.addressOf f
+    Err e -> Ffi.null)
+  Err e -> Ffi.null
+
+-- A 32-bit answer, as the signed number it is.
+signed32 : Int -> Int
+signed32 n = let m = n % 4294967296 in if m >= 2147483648 then m - 4294967296 else m
+
+-- --- components and state (while loading) ------------------------------------------
+
+-- A component the engine defines ("mira.Transform"), or another plugin did:
+-- its handle, or `Component 0` if there is none.
+@pub
+lookupComponent : Plugin -> String -> Component ! Process
+lookupComponent (Plugin.Plugin api app mine) name =
+  Component.Component (Ffi.withText name (\t n -> ok (Ffi.callInt (slot api 2) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr Ffi.null :: Arg.Ptr Ffi.null :: Nil))))
+
+-- Defines a component of this plugin's, `size` bytes aligned to `align`, or
+-- finds the one it defined before a reload: its handle, or `Component 0`.
+@pub
+registerComponent : Plugin -> String -> Int -> Int -> Component ! Process
+registerComponent (Plugin.Plugin api app mine) name size align =
+  Component.Component (Ffi.withText name (\t n -> ok (Ffi.callInt (slot api 1) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Int size :: Arg.Int align :: Arg.Int 0 :: Nil))))
+
+-- A block of memory the engine keeps for as long as the app runs, through
+-- reloads, found by name: zeroed the first time.
+@pub
+state : Plugin -> String -> Int -> Int -> Ptr ! Process
+state (Plugin.Plugin api app mine) name size align =
+  Ffi.withText name (\t n -> okPtr (Ffi.callPtr (slot api 3) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Int size :: Arg.Int align :: Nil)))
+
+-- Asks for a part of the engine a plain game is without ("voxels"), before any
+-- system that uses it runs. Answers 0, or why not as another number.
+@pub
+require : Plugin -> String -> Int ! Process
+require (Plugin.Plugin api app mine) part =
+  Ffi.withText part (\t n -> ok (Ffi.callInt (slot api 61) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Nil)) % 4294967296)
+
+-- --- systems (while loading) ---------------------------------------------------
+
+-- When in the frame a system runs.
+@pub
+data Stage = Startup | First | PreUpdate | FixedUpdate | Update | PostUpdate | Last
+
+stageNumber : Stage -> Int
+stageNumber Stage.Startup = 0
+stageNumber Stage.First = 1
+stageNumber Stage.PreUpdate = 2
+stageNumber Stage.FixedUpdate = 3
+stageNumber Stage.Update = 4
+stageNumber Stage.PostUpdate = 5
+stageNumber Stage.Last = 6
+
+-- What a system does with a component, for the entities it visits: reads it,
+-- writes it, needs it there, or needs it not there; reads or writes it where it
+-- is there, keeping no entity out (the pointer is null on one without it); or
+-- only the entities whose component is new to the system since it last ran,
+-- added or changed, or added. Reads and writes give a pointer to the value, in
+-- the order they are listed.
+@pub
+data Term = Reads Component | Writes Component | Having Component | Lacking Component | MayRead Component | MayWrite Component | ChangedSince Component | AddedSince Component
+
+termWords : Term -> List Int
+termWords (Term.Reads c) = componentId c :: 0 :: Nil
+termWords (Term.Writes c) = componentId c :: 1 :: Nil
+termWords (Term.Having c) = componentId c :: 2 :: Nil
+termWords (Term.Lacking c) = componentId c :: 3 :: Nil
+termWords (Term.MayRead c) = componentId c :: 4 :: Nil
+termWords (Term.MayWrite c) = componentId c :: 5 :: Nil
+termWords (Term.ChangedSince c) = componentId c :: 6 :: Nil
+termWords (Term.AddedSince c) = componentId c :: 7 :: Nil
+
+termsWritten : List Term -> List Int
+termsWritten Nil = Nil
+termsWritten (t :: rest) = L.append (termWords t) (termsWritten rest)
+
+-- The system as the engine is given it: its name, length, stage and flags, the
+-- runner and what it is handed, and the terms.
+systemDesc : List CType
+systemDesc = CType.Pointer :: CType.Usize :: CType.U32 :: CType.U32 :: CType.Pointer :: CType.Pointer :: CType.Pointer :: CType.Usize :: Nil
+
+-- What the engine hands the runner for one system: the plugin's block, and the
+-- function that is the system.
+running : List CType
+running = CType.Pointer :: CType.Pointer :: Nil
+
+-- Adds a system: its name, its stage, the name of the exported function that
+-- runs it, and the entities it visits. Answers 0, or why not as another
+-- number.
+--
+-- The engine calls the system through `mira_idyll_run`, below, which calls the
+-- function named here: if it fails, the engine is told, as it is of any system
+-- that fails, and the game goes on.
+@pub
+addSystem : Plugin -> String -> Stage -> String -> List Term -> Int ! Process
+addSystem (Plugin.Plugin api app mine) name stage run terms = case lasting name of
+  (text, n) -> describedSystem api app mine text n stage run terms
+
+describedSystem : Ptr -> Int -> Ptr -> Ptr -> Int -> Stage -> String -> List Term -> Int ! Process
+describedSystem api app mine text n stage run terms =
+  let count = L.length terms in
+  let listed = Ffi.alloc (8 * Std.Num.Int.max 1 count) in
+  let u0 = Ffi.writeInts listed 4 (termsWritten terms) in
+  Ffi.withBuffer (Ffi.sizeOf (CType.StructOf systemDesc)) (\d ->
+    let u1 = Ffi.writePtr (Ffi.field d systemDesc 0) text in
+    let u2 = Ffi.writeInt (Ffi.field d systemDesc 1) CType.Usize n in
+    let u3 = Ffi.writeInt (Ffi.field d systemDesc 2) CType.U32 (stageNumber stage) in
+    let u4 = Ffi.writeInt (Ffi.field d systemDesc 3) CType.U32 0 in
+    let one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running)) in
+    let v1 = Ffi.writePtr (Ffi.field one running 0) mine in
+    let v2 = Ffi.writePtr (Ffi.field one running 1) (ownFunction run) in
+    let u5 = Ffi.writePtr (Ffi.field d systemDesc 4) (ownFunction "mira_idyll_run") in
+    let u6 = Ffi.writePtr (Ffi.field d systemDesc 5) one in
+    let u7 = Ffi.writePtr (Ffi.field d systemDesc 6) (if count == 0 then Ffi.null else listed) in
+    let u8 = Ffi.writeInt (Ffi.field d systemDesc 7) CType.Usize count in
+    ok (Ffi.callInt (slot api 4) (Arg.Int app :: Arg.Ptr d :: Nil)))
+
+-- Adds a system with more than one query: the first is query 0, the next 1,
+-- and so on, each gone through with `forEachIn` or `foldIn`.
+@pub
+addSystemWith : Plugin -> String -> Stage -> String -> List (List Term) -> Int ! Process
+addSystemWith p name stage run Nil = addSystem p name stage run Nil
+addSystemWith p name stage run (first :: rest) =
+  let status = addSystem p name stage run first in
+  if status != 0 then status else addQueries p name rest
+
+addQueries : Plugin -> String -> List (List Term) -> Int ! Process
+addQueries p name Nil = 0
+addQueries p name (terms :: rest) = let status = addQuery p name terms in if status != 0 then status else addQueries p name rest
+
+-- Another query for the system of that name, added above.
+addQuery : Plugin -> String -> List Term -> Int ! Process
+addQuery (Plugin.Plugin api app mine) name terms =
+  let count = L.length terms in
+  let listed = Ffi.alloc (8 * Std.Num.Int.max 1 count) in
+  let u = Ffi.writeInts listed 4 (termsWritten terms) in
+  let q = Ffi.withText name (\t n -> ok (Ffi.callInt (slot api 13) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr listed :: Arg.Int count :: Nil)) % 4294967296) in
+  if q > 0 then (if q < 2147483648 then 0 else 0 - 4) else 0 - 4
+
+-- Runs one system for the engine: calls the function that is the system, with
+-- the plugin's block as its `user`, and if that call failed tells the engine
+-- why, with `system_fail`. Exported from here, with every plugin.
+@export
+mira_idyll_run : (s : Int) -> (user : Int) -> () ! Process
+mira_idyll_run s user =
+  let one = Ptr.Ptr user in
+  let mine = okPtr (Ffi.readPtr (Ffi.field one running 0)) in
+  let body = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.field one running 1))) in
+  let r = Ffi.callUnit body (Arg.Int s :: Arg.Int (Ffi.address mine) :: Nil) in
+  told s mine
+
+-- Tells the engine, with `system_fail`, why the call just made failed, if it
+-- did.
+told : Int -> Ptr -> () ! Process
+told s mine = case Ffi.failure () of
+  Just why ->
+    let api = okPtr (Ffi.readPtr (Ffi.field mine block 0)) in
+    Ffi.withText why (\t n -> let f = Ffi.callUnit (slot api 47) (Arg.Int s :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr Ffi.null :: Arg.Int 0 :: Nil) in ())
+  Nothing -> ()
+
+-- --- hooks (while loading) -----------------------------------------------------
+
+-- Has the plugin's exported function named `run` called the moment
+-- `component` arrives on an entity that hadn't one, by anything. The function
+-- is `(s : Int) -> (entity : Int) -> (user : Int) -> () ! Process`; inside
+-- it, `system s user` gives what the calls here take. Answers 0, or -1: no
+-- exported function of that name, a component that doesn't exist, or more
+-- than 1024 hooks.
+@pub
+onAdd : Plugin -> Component -> String -> Int ! Process
+onAdd p component run = addHook p component 0 run
+
+-- Has the function named `run` called the moment `component` is about to
+-- leave an entity: removed, or the entity despawned. See `onAdd`.
+@pub
+onRemove : Plugin -> Component -> String -> Int ! Process
+onRemove p component run = addHook p component 1 run
+
+addHook : Plugin -> Component -> Int -> String -> Int ! Process
+addHook (Plugin.Plugin api app mine) component moment run =
+  let body = ownFunction run in
+  if Ffi.address body == 0 then 0 - 1
+  else
+    let one = Ffi.alloc (Ffi.sizeOf (CType.StructOf running)) in
+    let v1 = Ffi.writePtr (Ffi.field one running 0) mine in
+    let v2 = Ffi.writePtr (Ffi.field one running 1) body in
+    signed32 (ok (Ffi.callInt (slot api 84) (Arg.Int app :: Arg.Int (componentId component) :: Arg.Int moment :: Arg.Ptr (ownFunction "mira_idyll_hook") :: Arg.Ptr one :: Nil)))
+
+-- Runs one hook for the engine, as `mira_idyll_run` runs a system.
+@export
+mira_idyll_hook : (s : Int) -> (entity : Int) -> (user : Int) -> () ! Process
+mira_idyll_hook s entity user =
+  let one = Ptr.Ptr user in
+  let mine = okPtr (Ffi.readPtr (Ffi.field one running 0)) in
+  let body = Ffi.functionAt (okPtr (Ffi.readPtr (Ffi.field one running 1))) in
+  let r = Ffi.callUnit body (Arg.Int s :: Arg.Int entity :: Arg.Int (Ffi.address mine) :: Nil) in
+  told s mine
+
+-- --- inside a system: time, entities and queries -----------------------------------
+
+-- Seconds since the last frame (or the fixed step, in `FixedUpdate`).
+@pub
+deltaSeconds : System -> Float ! Process
+deltaSeconds sys = okFloat (Ffi.callFloat32 (slot (apiOf sys) 5) (runOf sys :: Nil))
+
+-- Seconds since the app began.
+@pub
+elapsedSeconds : System -> Float ! Process
+elapsedSeconds sys = okFloat (Ffi.callFloat (slot (apiOf sys) 6) (runOf sys :: Nil))
+
+-- A new entity, made when the system returns.
+@pub
+spawn : System -> Entity ! Process
+spawn sys = Entity.Entity (call sys 9 Nil)
+
+@pub
+despawn : System -> Entity -> () ! Process
+despawn sys entity = callUnit sys 10 (Arg.Int (entityId entity) :: Nil)
+
+-- Puts a component's value (the bytes at `value`) on an entity, when the
+-- system returns.
+@pub
+insert : System -> Entity -> Component -> Ptr -> () ! Process
+insert sys entity component value = callUnit sys 11 (Arg.Int (entityId entity) :: Arg.Int (componentId component) :: Arg.Ptr value :: Nil)
+
+-- Puts a component that is one 32-bit integer on an entity.
+@pub
+insertInt32 : System -> Entity -> Component -> Int -> () ! Process
+insertInt32 sys entity component n = Ffi.withBuffer 4 (\v -> let u = Ffi.writeInt v CType.I32 n in insert sys entity component v)
+
+-- Puts a component that is one 32-bit float on an entity.
+@pub
+insertFloat32 : System -> Entity -> Component -> Float -> () ! Process
+insertFloat32 sys entity component x = Ffi.withBuffer 4 (\v -> let u = Ffi.writeFloat v CType.F32 x in insert sys entity component v)
+
+-- Puts a component that is 32-bit floats, one after another, on an entity.
+@pub
+insertFloats : System -> Entity -> Component -> List Float -> () ! Process
+insertFloats sys entity component xs =
+  Ffi.withBuffer (4 * Std.Num.Int.max 1 (L.length xs)) (\v -> let u = Ffi.writeFloats v 4 xs in insert sys entity component v)
+
+@pub
+remove : System -> Entity -> Component -> () ! Process
+remove sys entity component = callUnit sys 12 (Arg.Int (entityId entity) :: Arg.Int (componentId component) :: Nil)
+
+-- Room for the pointers the engine writes for each entity: never less than
+-- for 32, so that a count smaller than the query has cannot have it write past
+-- the end.
+pointerRoom : Int -> Int
+pointerRoom count = 8 * Std.Num.Int.max 32 count
+
+-- The pointer to the `i`th component the engine wrote for an entity.
+pointerAt : Ptr -> Int -> Ptr ! Process
+pointerAt found i = okPtr (Ffi.readPtr (Ffi.offset found (8 * i)))
+
+pointersOf : Ptr -> Int -> Int -> List Ptr ! Process
+pointersOf found i count = if i >= count then Nil else pointerAt found i :: pointersOf found (i + 1) count
+
+-- Each entity the system visits, with the buffer the engine wrote its
+-- components' pointers to.
+visiting : System -> Int -> (Entity -> Ptr -> () ! Process) -> () ! Process
+visiting sys count body = Ffi.withBuffer 8 (\e -> Ffi.withBuffer (pointerRoom count) (\found -> visit sys e found body))
+
+-- (the engine says when there are no more)
+@terminating
+visit : System -> Ptr -> Ptr -> (Entity -> Ptr -> () ! Process) -> () ! Process
+visit sys e found body =
+  if call sys 7 (Arg.Ptr e :: Arg.Ptr found :: Nil) % 256 == 0 then ()
+  else
+    let u = body (Entity.Entity (ok (Ffi.readInt e CType.U64))) found in
+    visit sys e found body
+
+-- Runs `body` for each entity the system visits, with the entity and a pointer
+-- to each component it reads or writes, in order. `count` is how many of those
+-- there are.
+@pub
+forEach : System -> Int -> (Entity -> List Ptr -> () ! Process) -> () ! Process
+forEach sys count body = visiting sys count (\entity found -> body entity (pointersOf found 0 count))
+
+-- The same, for a system with no component to read or write, one, two or
+-- three: each pointer handed over by itself.
+@pub
+forEach0 : System -> (Entity -> () ! Process) -> () ! Process
+forEach0 sys body = visiting sys 0 (\entity found -> body entity)
+
+@pub
+forEach1 : System -> (Entity -> Ptr -> () ! Process) -> () ! Process
+forEach1 sys body = visiting sys 1 (\entity found -> body entity (pointerAt found 0))
+
+@pub
+forEach2 : System -> (Entity -> Ptr -> Ptr -> () ! Process) -> () ! Process
+forEach2 sys body = visiting sys 2 (\entity found -> body entity (pointerAt found 0) (pointerAt found 1))
+
+@pub
+forEach3 : System -> (Entity -> Ptr -> Ptr -> Ptr -> () ! Process) -> () ! Process
+forEach3 sys body = visiting sys 3 (\entity found -> body entity (pointerAt found 0) (pointerAt found 1) (pointerAt found 2))
+
+-- Works something out from each entity of query `q` (from `addSystemWith`) in
+-- turn, from its first entity each time, so that one can go through a query
+-- inside another: `body` is given what it has so far (`start`, before the
+-- first), the entity and its components' pointers.
+@pub
+foldIn : {a : Type} -> System -> Int -> Int -> a -> (a -> Entity -> List Ptr -> a ! Process) -> a ! Process
+foldIn sys q count start body = folding sys q count start (\so entity found -> body so entity (pointersOf found 0 count))
+
+@pub
+forEachIn : System -> Int -> Int -> (Entity -> List Ptr -> () ! Process) -> () ! Process
+forEachIn sys q count body = folding sys q count () (\u entity found -> body entity (pointersOf found 0 count))
+
+folding : {a : Type} -> System -> Int -> Int -> a -> (a -> Entity -> Ptr -> a ! Process) -> a ! Process
+folding sys q count start body =
+  let u = callUnit sys 16 (Arg.Int q :: Nil) in
+  Ffi.withBuffer 8 (\e -> Ffi.withBuffer (pointerRoom count) (\found -> foldVisit sys q e found start body))
+
+@terminating
+foldVisit : {a : Type} -> System -> Int -> Ptr -> Ptr -> a -> (a -> Entity -> Ptr -> a ! Process) -> a ! Process
+foldVisit sys q e found so body =
+  if call sys 14 (Arg.Int q :: Arg.Ptr e :: Arg.Ptr found :: Nil) % 256 == 0 then so
+  else foldVisit sys q e found (body so (Entity.Entity (ok (Ffi.readInt e CType.U64))) found) body
+
+-- Reading and writing a 32-bit integer or float that a pointer from `forEach`
+-- points at; and an entity, or another 64-bit number, kept in a state block.
+@pub
+readInt32 : Ptr -> Int ! Process
+readInt32 at = ok (Ffi.readInt at CType.I32)
+
+@pub
+writeInt32 : Ptr -> Int -> () ! Process
+writeInt32 at n = let u = Ffi.writeInt at CType.I32 n in ()
+
+@pub
+readInt64 : Ptr -> Int ! Process
+readInt64 at = ok (Ffi.readInt at CType.I64)
+
+@pub
+writeInt64 : Ptr -> Int -> () ! Process
+writeInt64 at n = let u = Ffi.writeInt at CType.I64 n in ()
+
+@pub
+readFloat32 : Ptr -> Int -> Float ! Process
+readFloat32 at index = okFloat (Ffi.readFloat (Ffi.offset at (4 * index)) CType.F32)
+
+@pub
+writeFloat32 : Ptr -> Int -> Float -> () ! Process
+writeFloat32 at index x = let u = Ffi.writeFloat (Ffi.offset at (4 * index)) CType.F32 x in ()
+
+-- --- mira.Transform: 48 bytes, 16-aligned; translation at 0, rotation (x y z w)
+-- at 16, scale at 32 ------------------------------------------------------------
+
+@pub
+transformSize : Int
+transformSize = 48
+
+@pub
+transformAlign : Int
+transformAlign = 16
+
+@pub
+translation : Ptr -> Vec3 ! Process
+translation t = Vec3.Vec3 (readFloat32 t 0) (readFloat32 t 1) (readFloat32 t 2)
+
+@pub
+setTranslation : Ptr -> Vec3 -> () ! Process
+setTranslation t (Vec3.Vec3 x y z) =
+  let u1 = writeFloat32 t 0 x in
+  let u2 = writeFloat32 t 1 y in
+  writeFloat32 t 2 z
+
+@pub
+rotation : Ptr -> Quat ! Process
+rotation t = Quat.Quat (readFloat32 t 4) (readFloat32 t 5) (readFloat32 t 6) (readFloat32 t 7)
+
+@pub
+setRotation : Ptr -> Quat -> () ! Process
+setRotation t (Quat.Quat x y z w) =
+  let u1 = writeFloat32 t 4 x in
+  let u2 = writeFloat32 t 5 y in
+  let u3 = writeFloat32 t 6 z in
+  writeFloat32 t 7 w
+
+@pub
+scale : Ptr -> Vec3 ! Process
+scale t = Vec3.Vec3 (readFloat32 t 8) (readFloat32 t 9) (readFloat32 t 10)
+
+@pub
+setScale : Ptr -> Vec3 -> () ! Process
+setScale t (Vec3.Vec3 x y z) =
+  let u1 = writeFloat32 t 8 x in
+  let u2 = writeFloat32 t 9 y in
+  writeFloat32 t 10 z
+
+-- No rotation.
+@pub
+unturned : Quat
+unturned = Quat.Quat 0.0 0.0 0.0 1.0
+
+-- Puts a transform on an entity: where it is, how it is turned, and its scale.
+@pub
+insertTransform : System -> Entity -> Component -> Vec3 -> Quat -> Vec3 -> () ! Process
+insertTransform sys entity transform at turned scaled =
+  Ffi.withBuffer transformSize (\t ->
+    let u1 = setTranslation t at in
+    let u2 = setRotation t turned in
+    let u3 = setScale t scaled in
+    insert sys entity transform t)
+
+-- Puts a transform on an entity at a point, unturned and of its own size.
+@pub
+insertAt : System -> Entity -> Component -> Vec3 -> () ! Process
+insertAt sys entity transform at = insertTransform sys entity transform at unturned (Vec3.Vec3 1.0 1.0 1.0)
+
+-- --- vectors and rotations -----------------------------------------------------
+
+@pub
+plus : Vec3 -> Vec3 -> Vec3
+plus (Vec3.Vec3 a b c) (Vec3.Vec3 x y z) = Vec3.Vec3 (a + x) (b + y) (c + z)
+
+@pub
+minus : Vec3 -> Vec3 -> Vec3
+minus (Vec3.Vec3 a b c) (Vec3.Vec3 x y z) = Vec3.Vec3 (a - x) (b - y) (c - z)
+
+@pub
+scaled : Float -> Vec3 -> Vec3
+scaled s (Vec3.Vec3 x y z) = Vec3.Vec3 (s * x) (s * y) (s * z)
+
+@pub
+dot : Vec3 -> Vec3 -> Float
+dot (Vec3.Vec3 a b c) (Vec3.Vec3 x y z) = a * x + b * y + c * z
+
+@pub
+cross : Vec3 -> Vec3 -> Vec3
+cross (Vec3.Vec3 a b c) (Vec3.Vec3 x y z) = Vec3.Vec3 (b * z - c * y) (c * x - a * z) (a * y - b * x)
+
+@pub
+length : Vec3 -> Float
+length v = F.sqrt (dot v v)
+
+@pub
+distance : Vec3 -> Vec3 -> Float
+distance a b = length (minus a b)
+
+-- The same direction, of length 1 (or nought, for nought).
+@pub
+unit : Vec3 -> Vec3
+unit v = let n = length v in if n == 0.0 then v else scaled (1.0 / n) v
+
+-- A turn of `angle` radians about `axis`.
+@pub
+around : Vec3 -> Float -> Quat
+around axis angle = turnedAbout (unit axis) (F.sin (angle / 2.0)) (F.cos (angle / 2.0))
+
+turnedAbout : Vec3 -> Float -> Float -> Quat
+turnedAbout (Vec3.Vec3 x y z) s c = Quat.Quat (x * s) (y * s) (z * s) c
+
+-- `a` after `b`.
+@pub
+times : Quat -> Quat -> Quat
+times (Quat.Quat ax ay az aw) (Quat.Quat bx by bz bw) =
+  Quat.Quat
+    (aw * bx + ax * bw + ay * bz - az * by)
+    (aw * by - ax * bz + ay * bw + az * bx)
+    (aw * bz + ax * by - ay * bx + az * bw)
+    (aw * bw - ax * bx - ay * by - az * bz)
+
+-- `v` turned by `q`.
+@pub
+rotating : Quat -> Vec3 -> Vec3
+rotating (Quat.Quat x y z w) v =
+  let u = Vec3.Vec3 x y z in
+  let t = scaled 2.0 (cross u v) in
+  plus (plus v (scaled w t)) (cross u t)
+
+-- --- logging and the window -----------------------------------------------------
+
+-- Says something in the engine's log.
+@pub
+logInfo : System -> String -> () ! Process
+logInfo sys message = Ffi.withText message (\t n -> let r = Ffi.callUnit (slot (apiOf sys) 0) (Arg.Int 3 :: Arg.Ptr t :: Arg.Int n :: Nil) in ())
+
+@pub
+setWindowTitle : System -> String -> () ! Process
+setWindowTitle sys title = Ffi.withText title (\t n -> callUnit sys 33 (Arg.Ptr t :: Arg.Int n :: Nil))
