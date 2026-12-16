@@ -1,0 +1,46 @@
+-- IdyllBoot: Idyll's compiler, written in Idyll. For now its passes'
+-- dumps, each after a line `== <file>`, as front/ writes them, for the
+-- tests that hold each pass to the Rust compiler's
+-- (`compiler/idyllic/tests/boot.rs`):
+--
+--   IdyllBoot tokens FILES...    each file's tokens, laid out
+
+use Lex (lex)
+use Layout (layout)
+use Token (Tok)
+use Token.Kind.*
+use Std.Collections.Vector as V
+use Std.String as S
+
+-- A token as the dumps write it: its text, the virtual ones as «{» «;» «}».
+shown : (src : String) -> (t : Tok) -> String
+shown src t =
+  if t.kind == KVLBrace then "«{»"
+  else if t.kind == KVSemi then "«;»"
+  else if t.kind == KVRBrace then "«}»"
+  else stringSlice src t.start t.stop
+
+-- The tokens of `src`, laid out, a space between each two.
+@pub
+tokensDump : (src : String) -> String ! Div
+tokensDump src = S.join " " (V.toList (V.map (shown src) (layout src (lex src))))
+
+-- Each file's dump, after a line naming it.
+dumpAll : (dump : (src : String) -> String ! Div) -> (files : List String) -> () ! Eff
+dumpAll dump Nil = ()
+dumpAll dump (f :: rest) =
+  let _ = putStrLn ("== " ++ f) in
+  let _ = dumpOne dump f (readToString f) in
+  dumpAll dump rest
+
+dumpOne : (dump : (src : String) -> String ! Div) -> (f : String) -> (read : Result String String) -> () ! Eff
+dumpOne dump f (Ok src) = putStrLn (dump src)
+dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
+
+usage : String
+usage = "usage: IdyllBoot tokens FILES..."
+
+main : () -> () ! Eff
+main () = case args () of
+  "tokens" :: files -> dumpAll tokensDump files
+  _ -> let _ = putErr (usage ++ "\n") in exit 2

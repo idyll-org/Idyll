@@ -1,0 +1,80 @@
+-- Idyll's tokens, as the Rust lexer's `Token` has them
+-- (`compiler/idyllic-lexer/src/token.rs`).
+--
+-- A token is its kind and where it is: the bytes from `start` up to `stop`
+-- of the source. What a literal holds is not decoded here: the text is
+-- there to be read, by the parser, when it is wanted.
+
+-- What a token is. The last three are virtual: the lexer never makes them,
+-- only the layout pass, for the blocks indentation says are there.
+@pub
+@derive(PartialEq)
+data Kind
+  = KError
+  | KNewline
+  | KUpper
+  | KQualUpper
+  | KQualLower
+  | KLower
+  | KOp
+  | KBacktick
+  | KGoal
+  | KConOp
+  | KInt
+  | KFloat
+  | KStr
+  | KInterpStart
+  | KInterpMid
+  | KInterpEnd
+  | KChar
+  | KLParen
+  | KRParen
+  | KLBrace
+  | KRBrace
+  | KLBracket
+  | KRBracket
+  | KVLBrace
+  | KVRBrace
+  | KVSemi
+  | KBang
+  | KHash
+  | KBackSlash
+  | KColon
+  | KSemi
+  | KComma
+  | KPeriod
+  | KEq
+  | KLArrow
+  | KRArrow
+  | KRFatArrow
+  | KBar
+  | KUnderscore
+  | KAt
+  | KInfinity
+  | KMod
+  | KModule
+  | KUse
+  | KData
+  | KType
+  | KLet
+  | KIn
+  | KWhere
+  | KEffect
+  | KHandle
+  | KWith
+  | KCase
+  | KAnd
+  | KOr
+  | KOf
+  | KIf
+  | KThen
+  | KElse
+
+-- A token, and the bytes of the source it covers.
+@pub
+record Tok = { kind : Kind, start : Int, stop : Int }
+
+-- A token of no width at `at`, as the layout pass makes its virtual ones.
+@pub
+tokAt : (kind : Kind) -> (at : Int) -> Tok
+tokAt kind at = Tok { kind = kind, start = at, stop = at }

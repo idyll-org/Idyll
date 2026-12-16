@@ -1,0 +1,7 @@
+[package]
+name = "IdyllBoot"
+version = "0.1.0"
+
+# Idyll's compiler, written in Idyll: the bootstrap. It is written a pass at
+# a time, each pass checked against the Rust compiler's on the same programs
+# (`compiler/idyllic/tests/boot.rs`), as front/ is. See README.md.
