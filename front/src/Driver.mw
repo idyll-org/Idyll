@@ -340,6 +340,14 @@ fun binIn (out : String) : String = Path.join out "bin"
 
 fun executableNames (name : String) : [String] = [name, "${name}.exe"]
 
+-- What a library of a package's `@export`s is called, as each system names
+-- one.
+fun libraryNames (name : String) : [String] = ["lib${name}.so", "lib${name}.dylib", "${name}.dll"]
+
+-- Whether a program of Cut exports functions to C, and so is built as a
+-- library of them: as Meadow tells, by a line that starts `export`.
+fun isLibrary (cut : String) : Bool = V.any (\l -> S.startsWith "export " l) (S.split "\n" cut)
+
 -- A runtime as a manifest and `--backend` name it, as the build's option
 -- names it; and what naming one sets.
 fun backendNamed (name : String) : Maybe String =
@@ -887,6 +895,8 @@ fun testsBody (tests : [TestEntry]) (deps : [Compiled]) : Maybe Core =
 -- with.
 fun executableBuilt (o : UnitsOptions) (name : String) (cut : String) (out : String) : Result String () ! { Fs, Process | e } =
   let gone = executableGone name out in
+  if isLibrary cut then libraryBuilt o name cut out
+  else
   match o.backend with
   | UnitsBackend.Glade -> Ok ()
   | UnitsBackend.Silo ->
@@ -913,7 +923,31 @@ fun executableBuilt (o : UnitsOptions) (name : String) (cut : String) (out : Str
             | Ok (_, _, said) -> Err said))
 
 fun executableGone (name : String) (out : String) : () ! { Fs | e } =
-  V.foldl (\u f -> match removeFile (Path.join (binIn out) f) with | _ -> ()) () (executableNames name)
+  V.foldl (\u f -> match removeFile (Path.join (binIn out) f) with | _ -> ()) () (V.append (executableNames name) (libraryNames name))
+
+-- A program of `@export`s, built by Meadow as a library of them, on Glade or
+-- Silo as the build says, and put where an executable would be: there is no
+-- program to run, so on Glade too it is built now.
+fun libraryBuilt (o : UnitsOptions) (name : String) (cut : String) (out : String) : Result String () ! { Fs, Process | e } =
+  let silo = match o.backend with | UnitsBackend.Silo -> True | _ -> False in
+  let work = Path.join out (if silo then "silo" else "glade") in
+  let made = createDirAll work in
+  match writeString (Path.join work "${name}.cut", cut) with
+  | Err why -> Err why
+  | Ok _ ->
+      let args = V.concat [["cut"], (if silo then ["--runtime", "silo"] else []), ["--no-run", "${name}.cut"]] in
+      (match spawn (command (meadowExe ()) |> withArgs args |> withCwd work) with
+       | Err why -> Err "could not run meadow: ${why}\n"
+       | Ok (0, _, _) ->
+           let native = Path.joinAll (V.concat [[work, "target", "release", "native"], (if silo then ["silo"] else [])]) in
+           let bin = createDirAll (binIn out) in
+           (match V.find (\f -> exists (Path.join native f)) (libraryNames name) with
+            | None -> Err "Meadow left no library for ${name}\n"
+            | Just f ->
+                (match copy (Path.join native f, Path.join (binIn out) f) with
+                 | Ok _ -> Ok ()
+                 | Err why -> Err "${why}\n"))
+       | Ok (_, _, said) -> Err said)
 
 -- --- compiling a package ---------------------------------------------------------
 

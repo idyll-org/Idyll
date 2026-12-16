@@ -1054,7 +1054,8 @@ fun opInfo (l : L s) (u : Int) : Maybe OpInfo ! { St s | e } = Hm.lookup u (getR
   -- an answer is shown with the prelude's `showInt`, so it stays; a
   -- program that runs its `main` shows none
   let showIntU = V.find (\kv -> snd kv == ("Prelude", "showInt")) (Hm.toVec checked.symbols) in
-  let roots = if checked.ranMain then [] else V.map fst (vecOf showIntU) in
+  -- (and what C may call is kept, used or not)
+  let roots = V.append (if checked.ranMain then [] else V.map fst (vecOf showIntU)) (V.map (\x -> match x with | (u, _, _) -> u) checked.exports) in
   -- a hole is what it was solved with: first, so that what only a solution
   -- uses is kept; and what the program never uses is left out
   let (ready, live) = Pr.prepared checked.elaborated checked.toplevel (getRef tc.ctors) roots checked.pure in
@@ -1230,7 +1231,31 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
         | None -> term l env c kEntry
       in
       let w5 = setRef l.defs (V.pushBack (getRef l.defs) (defDecl l entry [] [] [] [k] None body)) in
-      let text = declarations l (Just entry) answer in
+      let text0 = declarations l (Just entry) answer in
+      -- what C may call, after the program's first lines: each a `def`, as
+      -- an `@export` with a signature is lowered to (`export "c" = S -> rep`)
+      let exportLines =
+        V.concatMap
+          (\x ->
+            match x with
+            | (u, cName, rep) ->
+                (match symbol l u with
+                 | Just sym ->
+                     let s = A.symText sym in
+                     if S.contains ("\ndef " ++ s ++ " ") text0 then ["export " ++ show cName ++ " = " ++ s ++ " -> " ++ rep]
+                     else let w = err l (cName ++ " is not lowered as a function, and C cannot call it") in []
+                 | None -> []))
+          checked.exports
+      in
+      let text =
+        if V.isEmpty exportLines then text0
+        else
+          (match S.indexOfFrom "\nanswer " text0 0 with
+           | Just at ->
+               let lineEnd = M.unwrapOr (S.byteLength text0) (S.indexOfFrom "\n" text0 (at + 1)) in
+               S.slice text0 0 (lineEnd + 1) ++ S.join "\n" exportLines ++ "\n" ++ S.drop text0 (lineEnd + 1)
+           | None -> text0)
+      in
       if V.isEmpty (getRef l.errors) then Ok text else Err (getRef l.errors)
 
 -- The top-level `let`s: each a slot, and the scope after it a level. `whole`

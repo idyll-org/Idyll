@@ -81,6 +81,9 @@ fun bindUnique (h : HirArena) (b : HirBind) : Int = uniqueOf h (hirBindName h b)
   lets : [Maybe (String, Core)],
   answer : Maybe (Core, Core),
   ranMain : Bool,
+  -- what C may call (`@export`), each checked to be one: its unique, the
+  -- name C calls it by, and how what it answers is held in Cut
+  exports : [(Int, String, String)],
   -- the prelude's own top-level `let`s and their uniques, which every
   -- package has the same: what a linked program starts with (`Link`)
   preludeLets : [(String, Core)],
@@ -227,9 +230,14 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
   in
   let main = V.find (\b -> Just (bindUnique h b) == m.main) (V.concatMap (bindsOf h) groups) in
   let mainFits = M.map (\b -> T.placing tc (metaHirBind h b) (\() -> checkMain tc ctx (identOf h (hirBindName h b)) world)) main in
+  -- what C may call, which are used whatever else is
+  let exported = exportsChecked tc ctx (V.concatMap (bindsOf h) groups) h m.exports world in
   -- what the program uses of its top-level definitions: its expression's
   -- uses, or `main`, used once
-  let bodyUses = newRef (M.map (\b -> U.var (bindUnique h b)) main) in
+  let mainUses = M.map (\b -> U.var (bindUnique h b)) main in
+  let bodyUses =
+    newRef (if V.isEmpty exported then mainUses else Just (V.foldl (\u x -> match x with | (e, _, _) -> U.add u (U.var e)) (M.unwrapOr (U.none ()) mainUses) exported))
+  in
   let body =
     match hirModuleBody h root with
     | Just e ->
@@ -255,6 +263,8 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
     | None ->
         if entry and mainFits == Just True then
           M.andThen (\b -> M.map (\found -> match found with | (f, _, _) -> (Core.App f (Core.Lit Literal.Unit), Core.LitTy Builtin.Unit)) (X.lookup ctx (identOf h (hirBindName h b)))) main
+        -- a library of what C may call, and nothing of its own to run
+        else if entry and not (V.isEmpty exported) then Just (Core.Lit Literal.Unit, Core.LitTy Builtin.Unit)
         else None
   in
   let ranMain = M.isNone (hirModuleBody h root) and M.isSome body in
@@ -297,6 +307,7 @@ fun checkedKeeping (m : Renamed) (entry : Bool) (deps : [Compiled]) (want : Int)
     lets,
     answer = body,
     ranMain,
+    exports = exported,
     preludeLets = V.concatMap (\gw -> match gw with | (g, Just (x, rhs)) -> if inPrelude g then [(x, withoutAround tc rhs)] else [] | _ -> []) (V.zip groups lets),
     preludeTop = V.filter (\u -> u < m.first) toplevel,
     pure =
@@ -553,6 +564,70 @@ fun checkTest (tc : Checker s) (ctx : Ctx) (name : String) (test : Ident) (world
       in
       let w = if fits then () else T.errorOf tc "TestType" [quote tc ctx.lvl ty] [name] in
       fits
+
+-- --- exports ---------------------------------------------------------------------------
+
+-- Each `@export` of a module checked to be a function C can call: its
+-- unique, the name C calls it by, and how what it answers is held. What is
+-- not one is reported, with why (`ExportType`), as `idyllic-typecheck`'s
+-- `exports.rs` says it.
+fun exportsChecked (tc : Checker s) (ctx : Ctx) binds h (exports : [(Int, String)]) (world : Value) : [(Int, String, String)] ! { St s | e } =
+  V.concatMap
+    (\x ->
+      match x with
+      | (u, cName) ->
+          (match V.find (\b -> bindUnique h b == u) binds with
+           | None -> []
+           | Just b ->
+               let name = hirIdentText h (hirBindName h b) in
+               T.placing tc (metaHirBind h b) (\() ->
+                 match X.lookup ctx (identOf h (hirBindName h b)) with
+                 | None -> []
+                 | Just (_, ty, _) ->
+                     (match cFunction tc ctx.lvl ty world 0 with
+                      | Ok rep -> [(u, cName, rep)]
+                      | Err why ->
+                          let w = T.errorOf tc "ExportType" [quote tc ctx.lvl ty] [name, why] in
+                          [])))
+          )
+    exports
+
+-- Whether `ty` is a function C can call: how what it answers is held, or
+-- what is wrong. `n` arguments have been taken, under `lvl`.
+fun cFunction (tc : Checker s) (lvl : Int) (ty : Value) (world : Value) (n : Int) : Result String String ! { St s | e } =
+  match force tc ty with
+  | Value.Error -> Ok "i64"
+  | Value.Pi x Icit.Explicit _ _ dom cod ->
+      if M.isNone (cRep tc dom) then Err "its argument ${show (n + 1)} is not of a type C can pass: a number, Bool, Char or ()"
+      else
+        let (result, effects) = splitComp tc (apply tc cod (Va.vvar lvl x)) in
+        (match force tc result with
+         | Value.Pi _ _ _ _ _ _ -> cFunction tc (lvl + 1) result world (n + 1)
+         | _ ->
+             (match cRep tc result with
+              | None -> Err "what it answers is not of a type C can take: a number, Bool, Char or ()"
+              | Just rep ->
+                  if effectsFit tc (lvl + 1) effects world then Ok rep
+                  else Err "it has effects the runtime does not do itself, which nothing would be there to handle"))
+  | Value.Pi _ _ _ _ _ _ -> Err "it takes something implicit, which C has no way to give"
+  | _ -> Err "it is no function"
+
+-- How a value of `ty` is held, if it is one C passes as it is.
+fun cRep (tc : Checker s) (ty : Value) : Maybe String ! { St s | e } =
+  match force tc ty with
+  | Value.LitTy Builtin.Int -> Just "i64"
+  | Value.LitTy Builtin.Bool -> Just "bool"
+  | Value.LitTy Builtin.Char -> Just "char"
+  | Value.LitTy Builtin.Unit -> Just "unit"
+  | Value.LitTy (Builtin.Number n) ->
+      if n == "Float" or n == "Float64" then Just "f64"
+      else if n == "Float32" then Just "f32"
+      else if S.startsWith "UInt" n then Just ("u" ++ S.drop n 4)
+      else if S.startsWith "Int" n then Just ("i" ++ S.drop n 3)
+      else None
+  | Value.BoxTy _ inner -> cRep tc inner
+  | Value.Error -> Just "i64"
+  | _ -> None
 
 -- --- the dump --------------------------------------------------------------------------
 

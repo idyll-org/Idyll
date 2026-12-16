@@ -237,6 +237,9 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
           (withLabel at "resuming runs the rest of the handled computation, which has the effects ${ty 0}" (errorAt at "resuming this ${word 0} handler does what its clauses may not"))
       else if kind == "AmbiguousHandler" then withLabel at "the handled computation has the effects ${ty 0}" (errorAt at "which ${word 0}?")
       else if kind == "BadSeq" then withLabel at (word 1) (errorAt at "${word 0} cannot be built with #[..]")
+      else if kind == "ExportType" then
+        withNote "an @export takes and gives numbers, Bool, Char or (), with at most the effects the runtime handles: f : Int -> Int32 ! Process"
+          (withLabel at "${word 0} is ${ty 0}: ${word 1}" (errorAt at "C cannot call this"))
       else if kind == "TestType" then
         withNote "a test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff"
           (withLabel at "${word 0} is ${ty 0}" (errorAt at "a test has the wrong type"))

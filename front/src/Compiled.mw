@@ -208,5 +208,6 @@ fun bindsOf (h : HirArena) (g : HirGroup) : [HirBind] =
     -- read before anything is parsed: the driver's to fill in
     fixities = [],
     tests = [],
-    testsWrong = ""
+    testsWrong = "",
+    exports = V.map (\x -> match x with | (u, cName, rep) -> ExportEntry.ExportEntry u cName rep) c.exports
   }
