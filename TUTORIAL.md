@@ -4327,6 +4327,7 @@ carries on after an error, so one input can report several problems.
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
 | `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq`, or an `@seq` that names the wrong constructors |
 | `the handler does not handle every operation`, `one handler, one effect`, `f is not an operation`, `op is handled twice` | a handler that can't be right |
+| `which E is handled here is not said` | a handler of an effect with arguments, whose body has the effect only through a row variable `e`: name `E`, at its arguments, in the row of what is handled, `! {E a | e}` |
 | `universe too large` | an implicit argument (or hole) filled with a type from a larger universe than it allows |
 | `C does not build a T`, `unsupported implicit argument of C`, `a data type's kind ends in Type`, `T has indices, so its constructors need types` | a `data .. where` declaration that isn't well-formed |
 | `this is not a box` | `let [x] = e` or a `[x]` pattern where `e` isn't an `a [r]` |
