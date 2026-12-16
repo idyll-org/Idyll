@@ -14,8 +14,9 @@
 # the runtimes are what `master` of Meadow has. The front/ comparisons build
 # front/ with it, and so do the reference interpreter's, which also run
 # front/'s Cut on Glade and Silo. The Rust compiler's own tests run programs
-# on Meadow's runtimes too, and leave front/'s comparisons (IDYLL_FRONT_SKIP)
-# to the job of their own.
+# on Meadow's runtimes too, and boot/'s comparisons (boot/, the compiler
+# written in Idyll, built by the Rust compiler), and leave front/'s
+# comparisons (IDYLL_FRONT_SKIP) to the jobs of their own.
 
 name: ci
 
@@ -55,7 +56,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           token: ${{ github.token }}
-      # front/'s comparisons are the job below's
+      # front/'s comparisons are jobs of their own; boot/'s, a few minutes,
+      # run here
       - working-directory: compiler
         env:
           IDYLL_FRONT_SKIP: "1"

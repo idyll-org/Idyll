@@ -1665,6 +1665,37 @@ and Silo run with the answers the CEK machine gives. Done 2026-10-21, and
 whole packages too, Std's users among them. What is left is front/'s own
 driver (`idyll run` as front/), its REPL, and error messages compared.
 
+## The compiler in Idyll: `boot/`
+
+**Begun 2026-12-16** (Chris: eventually Meadow, Idyll and both runtimes
+written in Idyll, the runtimes matching the Rust ones exactly in the
+low-level fragment). Idyll's compiler written again in Idyll, so that Idyll
+builds itself: the package `boot/` (`IdyllBoot`), ported from the Rust
+compiler pass by pass and held to it by `compiler/idyllic/tests/boot.rs`,
+on front/'s harness and corpus, with boot/ built by the Rust compiler as
+native code. `boot/README.md` has it pass by pass.
+
+- [x] **Tokens and layout** (`Lex.idl`, `Layout.idl`): logos's longest
+  match and priorities written out by hand, strings with holes as the Rust
+  lexer reads them, and `idyllic-layout` as it is. Every program agrees,
+  token for token: the corpus, boot/'s own sources and the corners of the
+  lexical grammar (1893).
+- [ ] **Parsing**, to a dump that agrees with `idyllic-parser`'s, the
+  ones that parse and the ones that do not.
+- [ ] Lexing's and layout's errors, said as the Rust passes say them.
+- [ ] **Renaming** and **dependency order**.
+- [ ] **Types**: the checker.
+- [ ] **Cut**: the lowering, its output run on Glade and Silo.
+- [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
+- [ ] **Self-hosting**: boot/ built by the Rust compiler (stage 1) builds
+  boot/ (stage 2), and stage 2's Cut of boot/ is stage 1's, byte for byte.
+  The Rust compiler stays stage 0 until a release built without it has
+  passed everything once.
+
+Then, in this order: Meadow's compiler in Idyll (Meadow's
+`docs/MEADOW-IN-IDYLL.md`, MI-8), and Glade and Silo in the low-level
+fragment (MI-1 to MI-7, on *Low-level code* in Phase 7).
+
 ## Not porting
 
 - **`meadow-infer`**: Idyll's bidirectional elaborator replaces Hindley–Milner

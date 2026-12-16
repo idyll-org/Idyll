@@ -5,6 +5,7 @@
 //! interpreter's (`idyll-eval/tests/front.rs`), each of which declares the
 //! `tutorial_examples` module this reads the tutorial with.
 
+use idyllic_lexer::token::Token;
 use idyllic_span::LineIndex;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -119,7 +120,19 @@ pub fn idl_files(dir: &Path, out: &mut Vec<PathBuf>) {
 /// `extra` files beside them, which `args` may name), and front/ run on them
 /// once, its output cut at each `== <file>` line.
 pub fn dumps(args: &[&str], extra: &[(&str, &str)], programs: &[(String, String)]) -> Result<Vec<String>, String> {
-    let exe = front()?;
+    dumps_of(front(), args, extra, programs)
+}
+
+/// The same, by another compiler that writes its dumps as `front/` does,
+/// such as `boot/`, the compiler written in Idyll: its executable, or why
+/// there is none.
+pub fn dumps_of(
+    exe: Result<PathBuf, String>,
+    args: &[&str],
+    extra: &[(&str, &str)],
+    programs: &[(String, String)],
+) -> Result<Vec<String>, String> {
+    let exe = exe?;
     // a directory of this call's own: two tests of one run may dump with the
     // same pass at once, and each removes its directory when done
     static CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -219,9 +232,33 @@ pub fn agree_with_some(
     ours: impl Fn(&str) -> String,
     canon: impl Fn(&str) -> String,
 ) {
-    let pass = args[0];
+    agree_by(front(), args, extra, of, ours, canon);
+}
+
+/// [`agree_with_some`], with the dumps written by `exe` in `front/`'s place.
+pub fn agree_by(
+    exe: Result<PathBuf, String>,
+    args: &[&str],
+    extra: &[(&str, &str)],
+    of: impl Fn(&str, &str) -> bool,
+    ours: impl Fn(&str) -> String,
+    canon: impl Fn(&str) -> String,
+) {
     let programs: Vec<(String, String)> = corpus().into_iter().filter(|(name, src)| of(name, src)).collect();
-    let theirs = match dumps(args, extra, &programs) {
+    agree_on(exe, args, extra, &programs, ours, canon);
+}
+
+/// [`agree_by`], on the programs given.
+pub fn agree_on(
+    exe: Result<PathBuf, String>,
+    args: &[&str],
+    extra: &[(&str, &str)],
+    programs: &[(String, String)],
+    ours: impl Fn(&str) -> String,
+    canon: impl Fn(&str) -> String,
+) {
+    let pass = args[0];
+    let theirs = match dumps_of(exe, args, extra, programs) {
         Ok(d) => d,
         Err(why) if why.starts_with("no meadow") => {
             eprintln!("{why}: front/ was not checked");
@@ -298,3 +335,20 @@ pub fn renumbered_by(dump: &str, mark: char) -> String {
     out
 }
 
+/// The tokens this compiler's lexer and layout make of `src`, as `front/`
+/// writes them: each as the text it covers, the virtual ones as «{» «;» «}»,
+/// a space between each two.
+pub fn tokens(src: &str) -> String {
+    let lexed = idyllic_lexer::tokenize(src);
+    let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
+    laid.tokens
+        .iter()
+        .map(|t| match t.node {
+            Token::VLBrace => "«{»".to_string(),
+            Token::VSemi => "«;»".to_string(),
+            Token::VRBrace => "«}»".to_string(),
+            _ => src[t.span.start..t.span.end].to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}

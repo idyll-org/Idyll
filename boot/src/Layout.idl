@@ -1,0 +1,306 @@
+-- The layout (offside) pass, as the Rust compiler's
+-- (`compiler/idyllic-layout`): indentation made into blocks the parser can
+-- see, as virtual braces and semicolons, `«{»`, `«;»` and `«}»`.
+--
+-- In two stages, as there:
+--
+--   * marking: after each keyword that opens a block (`let`, `where`, `of`,
+--     `with`) where it opens one, the column its items line up at; and each
+--     newline as the column of the line it starts;
+--   * laying out: those marks read with a stack of open blocks. A line at
+--     a block's column is a new item of it, further right goes on with the
+--     item, further left ends the block. `in` closes the `let` waiting for
+--     it, wherever it is. Braces, `#[`, `[` and `(` suspend layout until
+--     what closes them, and closing them closes the blocks opened inside.
+--
+-- What goes wrong (a block opened no further right than the one around it,
+-- a `}` that closes nothing) is not said yet, only gone past as the Rust
+-- pass goes past it.
+
+use Token (Kind, Tok, tokAt)
+use Token.Kind.*
+use Lex (byte)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+not : (b : Bool) -> Bool
+not b = if b then False else True
+
+-- ---------------------------------------------------------------------------
+-- Columns
+-- ---------------------------------------------------------------------------
+
+-- Where the line with byte `i` in it starts.
+lineStart : (src : String) -> (i : Int) -> Int ! Div
+lineStart src i = if i <= 0 then 0 else if byte src (i - 1) == 10 then i else lineStart src (i - 1)
+
+-- The column of byte `i`, from 1, in bytes from the start of its line.
+@pub
+column : (src : String) -> (i : Int) -> Int ! Div
+column src i = i - lineStart src i + 1
+
+-- ---------------------------------------------------------------------------
+-- Marking
+-- ---------------------------------------------------------------------------
+
+-- A token; a block opened, at the column its items line up at, whether `in`
+-- closes it (a `let`'s), and the keyword that opened it; or a line begun,
+-- at its column, by the newline before it.
+data Marked = MTok Tok | MOpen Int Bool Tok | MIndent Int Tok
+
+use Marked.*
+
+isHerald : (k : Kind) -> Bool
+isHerald k = k == KLet or k == KWhere or k == KOf or k == KWith
+
+skipNewlines : (toks : Vector Tok) -> (j : Int) -> Int ! Div
+skipNewlines toks j = case V.get toks j of
+  Just t -> if t.kind == KNewline then skipNewlines toks (j + 1) else j
+  Nothing -> j
+
+-- A block marked after every keyword that opens one: at the column of its
+-- first token. An explicit `{` opens none; at the end of the text only a
+-- `let` does.
+markBlocks : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (out : Vector Marked) -> Vector Marked ! Div
+markBlocks src toks i out = case V.get toks i of
+  Nothing -> out
+  Just t ->
+    let out1 = V.pushBack out (MTok t) in
+    if not (isHerald t.kind) then markBlocks src toks (i + 1) out1
+    else
+      let isLet = t.kind == KLet in
+      let opens = case V.get toks (i + 1) of { Nothing -> isLet; Just n -> n.kind != KLBrace } in
+      if not opens then markBlocks src toks (i + 1) out1
+      else
+        let j = skipNewlines toks (i + 1) in
+        case V.get toks j of
+          Nothing -> markBlocks src toks j (V.pushBack out1 (MOpen 0 isLet t))
+          Just first ->
+            let out2 = V.pushBack out1 (MOpen (column src first.start) isLet t) in
+            -- a `let` looks at its first token again, which may open a
+            -- block itself; `where` and `of` take it as read
+            if isLet then markBlocks src toks j out2 else markBlocks src toks (j + 1) (V.pushBack out2 (MTok first))
+
+isNewline : (m : Marked) -> Bool
+isNewline (MTok t) = t.kind == KNewline
+isNewline _ = False
+
+-- Each newline before a token made the column of that token. A newline at
+-- the end, or before another (a blank line, or one of only a comment),
+-- begins nothing.
+markIndents : (src : String) -> (ms : Vector Marked) -> (i : Int) -> (out : Vector Marked) -> Vector Marked ! Div
+markIndents src ms i out = case V.get ms i of
+  Nothing -> out
+  Just m ->
+    if isNewline m then case V.get ms (i + 1) of
+      Nothing -> markIndents src ms (i + 1) out
+      Just next -> case next of
+        MTok t ->
+          if t.kind == KNewline then markIndents src ms (i + 1) out
+          else markIndents src ms (i + 2) (V.pushBack (V.pushBack out (MIndent (column src t.start) (newlineOf m))) next)
+        _ -> markIndents src ms (i + 1) (V.pushBack out m)
+    else markIndents src ms (i + 1) (V.pushBack out m)
+
+newlineOf : (m : Marked) -> Tok
+newlineOf (MTok t) = t
+newlineOf (MOpen c l t) = t
+newlineOf (MIndent c t) = t
+
+-- ---------------------------------------------------------------------------
+-- Laying out
+-- ---------------------------------------------------------------------------
+
+-- What opened a block: a keyword (or the file), whose items line up and
+-- which dedenting closes; or `{`, `#[`, `[` or `(`, closed by what closes
+-- them.
+@derive(PartialEq)
+data Opened = OLayout | OBrace | OSeq | OBracket | OParen
+
+use Opened.*
+
+-- An open block: the column its items line up at (0 for one that dedenting
+-- does not close), whether `in` closes it, and what opened it.
+record Ctx = { col : Int, byIn : Bool, opened : Opened }
+
+isExplicit : (c : Ctx) -> Bool
+isExplicit c = c.opened != OLayout
+
+-- The blocks open, innermost first, and the tokens so far.
+record St = { stack : List Ctx, out : Vector Tok }
+
+emit : (st : St) -> (t : Tok) -> St
+emit st t = { st | out = V.pushBack st.out t }
+
+-- A virtual token where `at` is.
+virtual : (st : St) -> (k : Kind) -> (at : Tok) -> St
+virtual st k at = emit st (Tok { kind = k, start = at.start, stop = at.stop })
+
+push : (st : St) -> (c : Ctx) -> St
+push st c = { st | stack = c :: st.stack }
+
+pop : (st : St) -> St
+pop st = case st.stack of
+  Nil -> st
+  c :: rest -> { st | stack = rest }
+
+-- A block that dedenting does not close.
+group : (st : St) -> (o : Opened) -> (byIn : Bool) -> St
+group st o byIn = push st (Ctx { col = 0, byIn = byIn, opened = o })
+
+-- The tokens of `src`, laid out: every block it has, written out.
+@pub
+layout : (src : String) -> (toks : Vector Tok) -> Vector Tok ! Div
+layout src toks =
+  let ms = markIndents src (markBlocks src toks 0 V.empty) 0 V.empty in
+  let end = case V.last toks of { Just t -> t; Nothing -> tokAt KNewline 0 } in
+  let st = St { stack = Ctx { col = 1, byIn = False, opened = OLayout } :: Nil, out = V.singleton (tokAt KVLBrace 0) } in
+  (run ms end 0 st).out
+
+run : (ms : Vector Marked) -> (end : Tok) -> (i : Int) -> (st : St) -> St ! Div
+run ms end i st = case V.get ms i of
+  Nothing -> closeAll end st
+  Just m -> case step ms i m st of
+    (j, st2) -> run ms end j st2
+
+step : (ms : Vector Marked) -> (i : Int) -> (m : Marked) -> (st : St) -> (Int, St) ! Div
+step ms i (MIndent c nl) st = indent c nl ms i st
+step ms i (MOpen c byIn at) st = open c byIn at ms i st
+step ms i (MTok t) st = token t ms i st
+
+-- A line begun at column `c`, against the innermost block: at its column, a
+-- new item; further right, the item goes on; further left, the block is
+-- over, and the line is held against the next one out. If what closes the
+-- block (`in`) starts the line, it goes after the block's `«}»`.
+indent : (c : Int) -> (nl : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St) ! Div
+indent c nl ms i st = case st.stack of
+  Nil -> (i + 1, st)
+  ctx :: rest ->
+    if c == ctx.col then (i + 1, virtual st KVSemi nl)
+    else if c > ctx.col then (i + 1, st)
+    else
+      let st1 = pop (virtual st KVRBrace nl) in
+      case closedByIn ctx ms (i + 1) of
+        Just t -> (i + 2, emit st1 t)
+        Nothing -> indent c nl ms i st1
+
+-- The `in` at `j`, if `ctx` is a block it closes.
+closedByIn : (ctx : Ctx) -> (ms : Vector Marked) -> (j : Int) -> Maybe Tok
+closedByIn ctx ms j =
+  if ctx.byIn then case V.get ms j of
+    Just m -> case m of
+      MTok t -> if t.kind == KIn then Just t else Nothing
+      _ -> Nothing
+    Nothing -> Nothing
+  else Nothing
+
+-- A block opened at column `c`: only further right than the one around it.
+-- One no further right is empty, and what follows a new line of the one
+-- around it, but for a `let`'s, which must hold something.
+open : (c : Int) -> (byIn : Bool) -> (at : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St) ! Div
+open c byIn at ms i st = case st.stack of
+  ctx :: rest ->
+    if c > ctx.col then (i + 1, push (virtual st KVLBrace at) (Ctx { col = c, byIn = byIn, opened = OLayout }))
+    else if not byIn then indent c at ms i (virtual (virtual st KVLBrace at) KVRBrace at)
+    -- a `let` nested no further right: an error, and the block around it is
+    -- given up
+    else (i + 1, pop st)
+  Nil ->
+    if c > 0 then (i + 1, push (virtual st KVLBrace at) (Ctx { col = c, byIn = byIn, opened = OLayout }))
+    else indent c at ms i (virtual (virtual st KVLBrace at) KVRBrace at)
+
+-- The token at `i + 1`, if it is a token of kind `k`.
+nextIs : (k : Kind) -> (ms : Vector Marked) -> (i : Int) -> Maybe Tok
+nextIs k ms i = case V.get ms (i + 1) of
+  Just m -> case m of
+    MTok t -> if t.kind == k then Just t else Nothing
+    _ -> Nothing
+  Nothing -> Nothing
+
+token : (t : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St) ! Div
+token t ms i st =
+  if t.kind == KRBrace then closeExplicit t ms i st
+  -- `let {`: a block written out, but one a later `in` still closes
+  else if t.kind == KLet then (case nextIs KLBrace ms i of
+    Just lb -> (i + 2, group (emit (emit st t) lb) OBrace True)
+    Nothing -> plain t ms i st)
+  else if t.kind == KLBrace then (i + 1, group (emit st t) OBrace False)
+  -- `#[`: a sequence literal, with layout suspended until its `]`
+  else if t.kind == KHash then (case nextIs KLBracket ms i of
+    Just lb -> (i + 2, group (emit (emit st t) lb) OSeq False)
+    Nothing -> plain t ms i st)
+  else if t.kind == KLBracket then (i + 1, group (emit st t) OBracket False)
+  else if t.kind == KLParen then (i + 1, group (emit st t) OParen False)
+  else if t.kind == KRBracket then (i + 1, emit (closeGroup (\(o : Opened) -> o == OSeq or o == OBracket) t st) t)
+  else if t.kind == KRParen then (i + 1, emit (closeGroup (\(o : Opened) -> o == OParen) t st) t)
+  -- a `,` separates the items of the group it is in, never of a block: the
+  -- blocks opened since the item began are over
+  else if t.kind == KComma then plain t ms i (if hasExplicit st.stack then closeAbove t st else st)
+  else plain t ms i st
+
+-- A token that opens and closes nothing but, if it is an `in`, the `let`
+-- waiting for it.
+plain : (t : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St)
+plain t ms i st = case st.stack of
+  ctx :: rest ->
+    if not (isExplicit ctx) and ctx.byIn and t.kind == KIn then (i + 1, pop (emit (virtual st KVRBrace t) t))
+    else (i + 1, emit st t)
+  Nil -> (i + 1, emit st t)
+
+hasExplicit : (stack : List Ctx) -> Bool
+hasExplicit Nil = False
+hasExplicit (c :: rest) = if isExplicit c then True else hasExplicit rest
+
+-- Every block closed down to the innermost group.
+closeAbove : (at : Tok) -> (st : St) -> St ! Div
+closeAbove at st = case st.stack of
+  Nil -> st
+  c :: rest -> if isExplicit c then st else closeAbove at (pop (virtual st KVRBrace at))
+
+-- A `]` or `)` closes the innermost group if it is one it closes (`kinds`),
+-- and the blocks opened inside it. What it matches nothing of is the
+-- parser's to say.
+closeGroup : (kinds : (o : Opened) -> Bool) -> (at : Tok) -> (st : St) -> St ! Div
+closeGroup kinds at st = case innermostGroup st.stack of
+  Just o -> if kinds o then pop (closeAbove at st) else st
+  Nothing -> st
+
+innermostGroup : (stack : List Ctx) -> Maybe Opened
+innermostGroup Nil = Nothing
+innermostGroup (c :: rest) = if isExplicit c then Just c.opened else innermostGroup rest
+
+-- The first mark from `j` that begins no line.
+pastIndents : (ms : Vector Marked) -> (j : Int) -> Int ! Div
+pastIndents ms j = case V.get ms j of
+  Just m -> case m of
+    MIndent c t -> pastIndents ms (j + 1)
+    _ -> j
+  Nothing -> j
+
+-- `}` closes a block written out; if it was opened by `let {`, its `in`
+-- follows, on that line or a later one. In a `#[`, `[` or `(` it is the
+-- parser's to report, and one that closes nothing is dropped.
+closeExplicit : (t : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St) ! Div
+closeExplicit t ms i st = case st.stack of
+  ctx :: rest ->
+    if ctx.opened == OBrace then
+      if not ctx.byIn then (i + 1, pop (emit st t))
+      else
+        let next = pastIndents ms (i + 1) in
+        case V.get ms next of
+          Just m -> (case m of
+            MTok kw -> if kw.kind == KIn then (next + 1, pop (emit (emit st t) kw)) else (i + 1, st)
+            _ -> (i + 1, st))
+          Nothing -> (i + 1, st)
+    else if isExplicit ctx then (i + 1, emit st t)
+    else (i + 1, st)
+  Nil -> (i + 1, st)
+
+-- At the end every block is closed, at the last token; a `{` never closed
+-- stops it, and a `[` or `(` is the parser's to report.
+closeAll : (end : Tok) -> (st : St) -> St ! Div
+closeAll end st = case st.stack of
+  Nil -> st
+  ctx :: rest ->
+    if ctx.opened == OBracket or ctx.opened == OParen then closeAll end (pop st)
+    else if isExplicit ctx then st
+    else closeAll end (pop (virtual st KVRBrace end))

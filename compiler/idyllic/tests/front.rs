@@ -11,8 +11,6 @@
 //! machine without Meadow can still run the rest. `IDYLL_FRONT_MEADOW` names
 //! another `meadow` to build it with.
 
-use idyllic_lexer::token::Token;
-use idyllic_span::LineIndex;
 
 #[path = "support/tutorial_examples.rs"]
 #[allow(dead_code)]
@@ -22,24 +20,7 @@ mod tutorial_examples;
 #[allow(dead_code)]
 mod harness;
 use harness::*;
-
-/// The tokens this compiler's lexer and layout make of `src`, as `front/`
-/// writes them: each as the text it covers, the virtual ones as «{» «;» «}»,
-/// a space between each two.
-fn tokens(src: &str) -> String {
-    let lexed = idyllic_lexer::tokenize(src);
-    let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
-    laid.tokens
-        .iter()
-        .map(|t| match t.node {
-            Token::VLBrace => "«{»".to_string(),
-            Token::VSemi => "«;»".to_string(),
-            Token::VRBrace => "«}»".to_string(),
-            _ => src[t.span.start..t.span.end].to_string(),
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
+use idyllic_span::LineIndex;
 
 #[test]
 fn the_tokens_and_their_layout_agree() {
