@@ -223,6 +223,9 @@ fun wordedBy (sols : [Maybe Core]) (linear : Bool) (at : Meta) (r : Report) : Di
           "a clause that gives back a function and resumes in it needs that function's type to allow them: give the handler a signature, as Std.State's `threaded` has"
           (withLabel at "resuming runs the rest of the handled computation, which has the effects ${ty 0}" (errorAt at "resuming this ${word 0} handler does what its clauses may not"))
       else if kind == "AmbiguousHandler" then withLabel at "the handled computation has the effects ${ty 0}" (errorAt at "which ${word 0}?")
+      else if kind == "HandledThroughRow" then
+        withNote "name ${word 0}, at its arguments, in the effects of what is handled"
+          (withLabel at "the handled computation has the effects ${ty 0}, and ${word 0} only through a variable of them" (errorAt at "which ${word 0} is handled here is not said"))
       else if kind == "BadSeq" then withLabel at (word 1) (errorAt at "${word 0} cannot be built with #[..]")
       else if kind == "TestType" then
         withNote "a test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff"

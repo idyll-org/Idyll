@@ -3474,3 +3474,15 @@ f : {e : Effect} -> IsE e -> Int ! e
 f p = handle (case p of { IsE.IE -> throw (3 : Int) }) with
   throw s k -> stringByteLength s
 handle f IsE.IE with { throw n k -> n }
+%%%
+-- a handler of an effect with an argument, whose body has it only through the row's variable, is refused: it would be given whatever `e` is
+effect Exn (e : Type) where
+  throw : {a : Type} -> e -> a
+data IsE : Effect -> Type 1 where
+  IE : IsE (Exn Int)
+thrower : {e : Effect} -> IsE e -> () -> Int ! e
+thrower p u = case p of { IsE.IE -> throw (3 : Int) }
+f : {e : Effect} -> IsE e -> Int ! e
+f p = handle thrower p () with
+  throw s k -> stringByteLength s
+handle f IsE.IE with { throw n k -> n }

@@ -398,6 +398,7 @@ const PORTED: &[&str] = &[
     "a return clause names one thing",
     "*'s clause names * things",
     "which *?",
+    "which * is handled here is not said",
     "* cannot be built with #[..]",
     "main has the wrong type",
     "a linear value boxed",

@@ -301,6 +301,17 @@ impl Checker {
             },
             // (it may: what was wrong with its effects has been reported)
             [] if self.row_has_error(&row) => info.kinds.iter().map(|_| Rc::new(Value::Error)).collect(),
+            // the body has it only through a variable of the row, `e`, which
+            // may be the effect at any argument: the clauses would be checked
+            // at an argument nothing determines, and given whatever `e` turns
+            // out to be. A function that handles an effect has its effect, at
+            // its arguments, named in the row of what it is given. (One with
+            // no arguments is the same effect wherever it comes from)
+            [] if !info.kinds.is_empty() && parts.tails.iter().any(|(_, t)| matches!(&*self.force(t.clone()), Value::Rigid(..))) => {
+                let row = self.quote(ctx.lvl, row);
+                self.error(nid, TypeErrorKind::HandledThroughRow { effect: info.name.clone(), row });
+                return err();
+            }
             // the body does not have the effect: the handler does nothing,
             // but is still checked, at arguments nothing determines yet
             [] => (0..info.kinds.len())

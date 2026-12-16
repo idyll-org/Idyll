@@ -499,6 +499,9 @@ pub enum TypeErrorKind {
     /// a handler's effect twice over in the body's row, or a row the
     /// resumption cannot be given
     AmbiguousHandler { effect: String, row: Rc<Core> },
+    /// a handler whose effect the body has only through a variable of its
+    /// row, which may be that effect at any argument
+    HandledThroughRow { effect: String, row: Rc<Core> },
     /// resuming runs the rest of the handled computation, whose effects
     /// (`row`) the type a clause resumes in does not allow: a clause giving
     /// back a function that resumes, where nothing gave that function's
@@ -938,6 +941,9 @@ impl TypeError {
             }
             TypeErrorKind::AmbiguousHandler { effect, row } => Diagnostic::error(format!("which {effect}?"))
                 .label(here, format!("the handled computation has the effects {row}")),
+            TypeErrorKind::HandledThroughRow { effect, row } => Diagnostic::error(format!("which {effect} is handled here is not said"))
+                .label(here, format!("the handled computation has the effects {row}, and {effect} only through a variable of them"))
+                .help(format!("name {effect}, at its arguments, in the effects of what is handled")),
             TypeErrorKind::ResumedEffects { effect, row } => Diagnostic::error(format!("resuming this {effect} handler does what its clauses may not"))
                 .label(here, format!("resuming runs the rest of the handled computation, which has the effects {row}"))
                 .help("a clause that gives back a function and resumes in it needs that function's type to allow them: give the handler a signature, as Std.State's `threaded` has"),

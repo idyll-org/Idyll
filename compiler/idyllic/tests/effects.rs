@@ -839,6 +839,31 @@ fn an_effect_a_handle_on_the_way_handles_is_not_the_rows() {
     assert_eq!(value(&format!("{is}{passed}handle g IsE.IE with {{ throw n k -> n + 1000 }}")), "1004 : Int");
 }
 
+/// A handler whose effect has arguments, and whose body has it only through a
+/// variable of the row, `e`, is refused: `e` may be that effect at any
+/// argument, and the clause would be given whatever it is (#68's fresh audit,
+/// C3 and C4: an `Int` taken for a `String`). Named in the row, it is checked
+/// at what it is named at; an effect with no arguments is the same wherever
+/// it comes from.
+#[test]
+fn an_effect_handled_through_a_row_variable_is_refused() {
+    let is = format!("{EXN}data IsE : Effect -> Type 1 where\n  IE : IsE (Exn Int)\n\n");
+    let said = &["which Exn is handled here is not said: the handled computation has the effects e, and Exn only through a variable of them"];
+    // through a function given to it
+    rejects(&format!("{is}f : {{e : Effect}} -> (() -> Int ! e) -> Int ! e\nf g = handle g () with\n  throw s k -> 0\n\n"), said);
+    // through a helper that a match lets throw an `Int`
+    let thrower = "thrower : {e : Effect} -> IsE e -> () -> Int ! e\nthrower p u = case p of { IsE.IE -> throw (3 : Int) }\n\n";
+    rejects(&format!("{is}{thrower}f : {{e : Effect}} -> IsE e -> Int ! e\nf p = handle thrower p () with\n  throw s k -> stringByteLength s\n\n"), said);
+    // through a local function with a signature
+    rejects(&format!("{is}f : {{e : Effect}} -> IsE e -> Int ! e\nf p =\n  let g : () -> Int ! e = \\u -> case p of {{ IsE.IE -> throw (3 : Int) }} in\n  handle g () with\n    throw s k -> stringByteLength s\n\n"), said);
+    // named in the row, it is what it is named at
+    let named = "h : {e : Effect} -> (() -> Int ! {Exn Int | e}) -> Int ! e\nh g = handle g () with\n  throw s k -> s + 1\n\n";
+    assert_eq!(value(&format!("{EXN}{named}h (\\u -> throw (3 : Int))")), "4 : Int");
+    // with no arguments, it is the same effect wherever it comes from
+    let log = "effect Log where\n  log : Int -> ()\n\nquiet : {e : Effect} -> (() -> Int ! e) -> Int ! e\nquiet g = handle g () with\n  log n k -> k ()\n\n";
+    assert_eq!(value(&format!("{log}quiet (\\u -> 7)")), "7 : Int");
+}
+
 /// So is what an alternative does that isn't known yet, as what resuming does
 /// is not in a handler's clause: that is what it was before the match.
 #[test]

@@ -157,6 +157,12 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
                   | _ -> Just [])
                -- (it may: what was wrong with its effects has been reported)
                else if V.isEmpty ours and rowHasError tc theRow then Just (V.map (\k -> Value.Error) kinds)
+               -- the body has it only through a variable of the row, `e`,
+               -- which may be the effect at any argument: a function that
+               -- handles an effect has it, at its arguments, named in the row
+               -- of what it is given. (One with no arguments is the same
+               -- effect wherever it comes from)
+               else if V.isEmpty ours and not (V.isEmpty kinds) and V.any (\kv -> match force tc (snd kv) with | Value.Rigid _ _ _ -> True | _ -> False) tails then None
                -- the body does not have the effect: the handler does nothing,
                -- but is still checked, at arguments nothing determines yet
                else if V.isEmpty ours then
@@ -165,7 +171,7 @@ fun handleEffect (tc : Checker s) (ctx : Ctx) (body : HirExpr) (clauses : [Claus
              in
              (match args with
               | None ->
-                  let w = T.errorOf tc "AmbiguousHandler" [quote tc ctx.lvl theRow] [effName] in
+                  let w = T.errorOf tc (if V.isEmpty ours then "HandledThroughRow" else "AmbiguousHandler") [quote tc ctx.lvl theRow] [effName] in
                   failed ()
               | Just args ->
                   let handled = V.map fst ours in
