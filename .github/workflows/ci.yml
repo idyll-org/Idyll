@@ -13,11 +13,10 @@
 # another, they outgrew a job's time. Meadow is the nightly build: front/ and
 # the runtimes are what `master` of Meadow has. The front/ comparisons build
 # front/ with it, and so do the reference interpreter's, which also run
-# front/'s Cut on Glade and Silo. boot/, the compiler written in Idyll, is
-# built by the Rust compiler and compared with it in a job of its own. The
-# Rust compiler's own tests run programs on Meadow's runtimes too, and leave
-# front/'s and boot/'s comparisons (IDYLL_FRONT_SKIP, IDYLL_BOOT_SKIP) to
-# the jobs of their own.
+# front/'s Cut on Glade and Silo. The Rust compiler's own tests run programs
+# on Meadow's runtimes too, and boot/'s comparisons (boot/, the compiler
+# written in Idyll, built by the Rust compiler), and leave front/'s
+# comparisons (IDYLL_FRONT_SKIP) to the jobs of their own.
 
 name: ci
 
@@ -57,11 +56,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           token: ${{ github.token }}
-      # front/'s and boot/'s comparisons are jobs of their own
+      # front/'s comparisons are jobs of their own; boot/'s, a few minutes,
+      # run here
       - working-directory: compiler
         env:
           IDYLL_FRONT_SKIP: "1"
-          IDYLL_BOOT_SKIP: "1"
         run: cargo test --workspace --no-fail-fast
 
   differentials:
@@ -101,18 +100,6 @@ jobs:
           token: ${{ github.token }}
       - working-directory: compiler
         run: cargo test --release -p idyllic --test front --no-fail-fast front_
-
-  boot:
-    name: boot/ (the compiler in Idyll) against the compiler
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          token: ${{ github.token }}
-      - working-directory: compiler
-        run: cargo test --release -p idyllic --test boot --no-fail-fast
 
   driver:
     name: The driver
@@ -164,7 +151,7 @@ jobs:
   check:
     name: check
     if: always()
-    needs: [front, compiler, differentials, front-checker, front-builds, boot, driver, eval, cut-corpus, editor]
+    needs: [front, compiler, differentials, front-checker, front-builds, driver, eval, cut-corpus, editor]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed
