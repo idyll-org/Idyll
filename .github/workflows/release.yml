@@ -75,6 +75,14 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             experimental: true
+          # Android, which is what Termux on a phone is, as Meadow ships it:
+          # built here with the runner's NDK (`meadow build --target`), and so
+          # not run here. Experimental until it has run on a phone
+          # (docs/MOBILE.md).
+          - target: aarch64-linux-android
+            os: ubuntu-latest
+            cross: true
+            experimental: true
 
     steps:
       - uses: actions/checkout@v4
@@ -137,13 +145,34 @@ jobs:
           rm front/src/Main.mw.orig
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
+      - name: Use the Android NDK
+        if: matrix.cross
+        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+
       - name: Build
+        if: ${{ !matrix.cross }}
         working-directory: front
         run: meadow build --release
+
+      # For another system: what it is built into, checked to be that, with
+      # its version in it, but not run.
+      - name: Build (for another system)
+        if: matrix.cross
+        working-directory: front
+        run: |
+          meadow build --release --target ${{ matrix.target }}
+          built="target/release/native/${{ matrix.target }}/silo/Idyll"
+          file "$built" | tee /dev/stderr | grep -q 'ARM aarch64'
+          grep -aqF "$VERSION" "$built"
+          mkdir -p "$RUNNER_TEMP/idyll" "$RUNNER_TEMP/idyll-fmt"
+          cp "$built" "$RUNNER_TEMP/idyll/idyll"
+          cp ../release/requires "$RUNNER_TEMP/idyll/requires"
+          cp "$built" "$RUNNER_TEMP/idyll-fmt/idyll-fmt"
 
       # The executable as it will be installed: a package made, run and
       # tested by it, on the meadow it was built with.
       - name: Smoke test
+        if: ${{ !matrix.cross }}
         shell: bash
         run: |
           exe=""
@@ -164,6 +193,7 @@ jobs:
       # The same executable as `idyll-fmt`: it sets a file out, and `--check`
       # fails on one that is not.
       - name: Smoke test (idyll-fmt)
+        if: ${{ !matrix.cross }}
         shell: bash
         run: |
           exe=""
