@@ -3892,9 +3892,8 @@ impl Lower<'_> {
 fn c_exports(tc: &TypeCheckResult) -> Vec<(usize, String, Rep)> {
     tc.exports
         .iter()
-        .filter_map(|(u, name)| {
-            let d = tc.catalog.iter().find(|d| d.unique == Some(*u))?;
-            let mut ty = d.ty.clone();
+        .filter_map(|(u, name, ty)| {
+            let mut ty = ty.clone();
             loop {
                 ty = match &*ty {
                     Core::Pi { cod, .. } => cod.clone(),

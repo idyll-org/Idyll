@@ -1,0 +1,54 @@
+-- mira's counter plugin (mira's docs/BINDINGS.md), written with the Idyll
+-- bindings: what a language's bindings are checked with.
+
+use Mira as M
+use Mira (Stage, Term, Vec3)
+
+step : Float
+step = STEP
+
+@export
+mira_plugin_load : (api : Int) -> (app : Int) -> Int32 ! Process
+mira_plugin_load api app = M.load api app (\p ->
+  let transform = M.lookupComponent p "mira.Transform" in
+  let counter = M.registerComponent p "test.Counter" 4 4 in
+  let loads = M.state p "test.loads" 4 4 in
+  let u1 = M.writeInt32 loads (M.readInt32 loads + 1) in
+  let u2 = M.keep p (M.componentId transform :: M.componentId counter :: M.address loads :: Nil) in
+  let boot = M.addSystem p "boot" Stage.Startup "counter_boot" Nil in
+  let adopt = M.addSystem p "adopt" Stage.Update "counter_adopt" (Term.Having transform :: Term.Lacking counter :: Nil) in
+  let stepping = M.addSystem p "step" Stage.Update "counter_step" (Term.Writes transform :: Term.Writes counter :: Nil) in
+  if M.componentId transform == 0 then 0 - 2 else if boot + adopt + stepping == 0 then 0 else 0 - 3)
+
+-- The counter component, kept by the loader.
+counterOf : M.System -> M.Component ! Process
+counterOf sys = M.Component.Component (M.kept sys 1)
+
+-- An entity with a counter of 100.
+@export
+counter_boot : (s : Int) -> (user : Int) -> () ! Process
+counter_boot s user =
+  let sys = M.system s user in
+  M.insertInt32 sys (M.spawn sys) (counterOf sys) 100
+
+-- Each entity with a transform and no counter is given one of 0.
+@export
+counter_adopt : (s : Int) -> (user : Int) -> () ! Process
+counter_adopt s user =
+  let sys = M.system s user in
+  M.forEach0 sys (\e -> M.insertInt32 sys e (counterOf sys) 0)
+
+-- Each moves `step` along x, is put at the number of loads on z, and counts
+-- one more.
+@export
+counter_step : (s : Int) -> (user : Int) -> () ! Process
+counter_step s user =
+  let sys = M.system s user in
+  let loads = M.readInt32 (M.pointer (M.kept sys 2)) in
+  M.forEach2 sys (\e t c ->
+    let u1 = M.setTranslation t (stepped (M.translation t) loads) in
+    M.writeInt32 c (M.readInt32 c + 1))
+
+-- `step` further along x, at the number of loads on z.
+stepped : Vec3 -> Int -> Vec3
+stepped (Vec3.Vec3 x y z) loads = Vec3.Vec3 (x + step) y (toFloat loads)
