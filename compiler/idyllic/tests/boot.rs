@@ -35,7 +35,9 @@ fn boot() -> Result<PathBuf, String> {
                 .output()
                 .map_err(|e| format!("no meadow to build boot/ with ({e})"))?;
             let dir = repo().join("boot");
-            let exe = dir.join("target").join(format!("IdyllBoot{}", std::env::consts::EXE_SUFFIX));
+            let target = dir.join("target");
+            std::fs::create_dir_all(&target).map_err(|e| format!("no {} for boot/ ({e})", target.display()))?;
+            let exe = target.join(format!("IdyllBoot{}", std::env::consts::EXE_SUFFIX));
             let out = Command::new(env!("CARGO_BIN_EXE_idyllic"))
                 .arg(&dir)
                 .arg("-o")
