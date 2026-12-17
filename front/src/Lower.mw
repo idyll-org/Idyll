@@ -2948,7 +2948,10 @@ fun applied (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (wants :
       let at = lenOf env - (i + 1) in
       (match V.get (slotsOf env) (if at < 0 then 0 else at) with
        | Just (Slot.SPrim p) -> primApp l env c p args k
-       | Just (Slot.SDef s params) -> call l env c s params given wants k
+       | Just (Slot.SDef s params) ->
+           (match intComparison s with
+            | Just op if V.len args == 2 -> compared l env op args k
+            | _ -> call l env c s params given wants k)
        | Just (Slot.SResume r) ->
            let boxed = V.elem r (getRef l.boxedResumes) in
            (match (V.head args, V.len args) with
@@ -2984,7 +2987,10 @@ fun applied (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (wants :
                             call l env c s params all (V.append (V.replicate (V.len captured) False) wants) k)
                      else
                        (match recParamsOf l u with
-                        | Just params -> call l env c (symbolOr l u nm) params given wants k
+                        | Just params ->
+                            (match intComparison (symbolOr l u nm) with
+                             | Just op if V.len args == 2 -> compared l env op args k
+                             | _ -> call l env c (symbolOr l u nm) params given wants k)
                         | None ->
                             (match onlyInTypes l u with
                              | Just (s, params) -> call l env c s params given wants k
@@ -3430,6 +3436,20 @@ fun waiting (l : L s) (env : LEnv s) (head : Head2) (given : [CutProd]) (params 
       (V.reverse steps)
   in
   M.unwrapOr (pMu l cont body) obj
+
+-- The runtime's primitive that a comparison of `Int`s of the prelude's is,
+-- where it is no primitive of Idyll's: `intGe` is `ge` (`int_comparison`).
+fun intComparison (s : Sym) : Maybe String =
+  let shown = A.symText s in
+  if shown == "idyll:Prelude/intGe" then Just "ge"
+  else if shown == "idyll:Prelude/intLe" then Just "le"
+  else if shown == "idyll:Prelude/intNe" then Just "ne"
+  else None
+
+-- One of those given both its arguments: that primitive (`compared`).
+-- Called as itself, it left a join point Meadow's inliner does not fold.
+fun compared (l : L s) (env : LEnv s) (op : String) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
+  atoms l env args (\ps -> sPrim l op ps [k])
 
 fun primApp (l : L s) (env : LEnv s) (whole : Tm) (p : Prim) (args : [Tm]) (k : CutCons) : CutStmt ! { St s | e } =
   let op =

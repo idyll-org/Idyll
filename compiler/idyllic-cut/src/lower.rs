@@ -2653,7 +2653,7 @@ impl Lower<'_> {
                 let slot = env.slots.get(env.slots.len().saturating_sub(i + 1)).cloned();
                 match slot {
                     Some(Slot::Prim(p)) => return self.prim(env, c, p, args, k),
-                    Some(Slot::Def(s, _)) if args.len() >= 2 && int_comparison(&s).is_some() => {
+                    Some(Slot::Def(s, _)) if args.len() == 2 && int_comparison(&s).is_some() => {
                         return self.compared(env, int_comparison(&s).unwrap_or("eq"), args, k);
                     }
                     Some(Slot::Def(s, params)) => return self.call(env, c, s, &params, args, wants, k),
@@ -2699,7 +2699,7 @@ impl Lower<'_> {
                     let wants: Vec<bool> = captured.iter().map(|_| false).chain(wants.iter().copied()).collect();
                     return self.call(env, c, s, &params, &all, &wants, k);
                 }
-                if let Some(op) = self.symbol(*u).as_ref().and_then(int_comparison).filter(|_| args.len() >= 2) {
+                if let Some(op) = self.symbol(*u).as_ref().and_then(int_comparison).filter(|_| args.len() == 2) {
                     return self.compared(env, op, args, k);
                 }
                 if let Some(params) = self.rec_params(*u) {
@@ -3224,12 +3224,7 @@ impl Lower<'_> {
     /// fold, and every loop that tested so ran twice the calls.
     fn compared(&mut self, env: &Env, op: &str, args: &[Rc<Core>], k: Consumer) -> Statement {
         let op = op.to_string();
-        let rest = args[2..].to_vec();
-        if rest.is_empty() {
-            return self.atoms(env, &args[..2], &mut |_, ps| Statement::Prim(op.clone(), ps, vec![k.clone()]));
-        }
-        // (a `Bool` applied to more is no program that checked)
-        Statement::Error(op)
+        self.atoms(env, args, &mut |_, ps| Statement::Prim(op.clone(), ps, vec![k.clone()]))
     }
 
     fn prim(&mut self, env: &Env, whole: &Rc<Core>, p: Prim, args: &[Rc<Core>], k: Consumer) -> Statement {
