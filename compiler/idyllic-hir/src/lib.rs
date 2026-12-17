@@ -314,6 +314,9 @@ pub struct Module {
     /// the package's tests, the definitions marked `@test`, in the order
     /// they were written
     pub tests: Vec<usize>,
+    /// the functions marked `@export`, each with the name C calls it by:
+    /// what a library of the package is made of
+    pub exports: Vec<(usize, String)>,
     /// whether the program is to run the tests in `tests` rather than its
     /// expression or `main` (`idyll test`): set by whoever compiles it
     pub testing: bool,

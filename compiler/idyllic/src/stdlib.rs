@@ -53,6 +53,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Json", include_str!("../../../lib/Std/src/Json.idl")),
     ("Log", include_str!("../../../lib/Std/src/Log.idl")),
     ("Low", include_str!("../../../lib/Std/src/Low.idl")),
+    ("Ffi", include_str!("../../../lib/Std/src/Ffi.idl")),
     ("Maybe", include_str!("../../../lib/Std/src/Maybe.idl")),
     ("Num.Bits", include_str!("../../../lib/Std/src/Num/Bits.idl")),
     ("Num.Fin", include_str!("../../../lib/Std/src/Num/Fin.idl")),

@@ -164,7 +164,10 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
         c.pure
         (V.concatMap (\(p : Compiled) -> V.concatMap (\k -> match k with | Constant.Constant u _ _ (Just _) _ -> [u] | _ -> []) p.constants) packages),
     symbols,
-    bodyType = if own.main then None else M.map snd body
+    bodyType = if own.main then None else M.map snd body,
+    -- what C may call: every package's, a library of bindings' as well as
+    -- the program's own (the entry points of a plugin of an engine's, say)
+    exports = V.concatMap (\(p : Compiled) -> V.map (\x -> match x with | ExportEntry.ExportEntry u cName rep -> (u, cName, rep)) p.exports) (V.pushBack deps own)
   }
 
 -- A package compiled a part at a time, as one package (`packages::merge`):
@@ -250,6 +253,7 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
     opens = all (\(p : Compiled) -> p.opens),
     tests = all (\(p : Compiled) -> p.tests),
     testsWrong = S.join "" (V.map (\(p : Compiled) -> p.testsWrong) parts),
+    exports = all (\(p : Compiled) -> p.exports),
     fixities = all (\(p : Compiled) -> p.fixities)
   }
 
@@ -292,5 +296,6 @@ fun mentions (own : Compiled) (dep : Compiled) (c : Core) : Bool =
     opens = [],
     fixities = [],
     tests = [],
-    testsWrong = ""
+    testsWrong = "",
+    exports = []
   }

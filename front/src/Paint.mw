@@ -1,7 +1,9 @@
 -- How the course (`:learn`) and the tour (`:tour`) are coloured: their words,
 -- and the code in them, which is coloured as the prompt colours what is
 -- typed -- the same parse, the same classes, the same theme -- so that a
--- lesson's `Cons` and the learner's look alike.
+-- lesson's `Cons` and the learner's look alike. The theme is the one the
+-- prompt starts in, Meadow's prompt's (`bright`): a colour for each thing
+-- name resolution tells apart, variables too.
 --
 -- The prompt's colours come from a token's spelling, which does not say
 -- whether a name is a type's, a constructor's or a function's. For the
@@ -16,7 +18,7 @@ use Std.String as S
 use Std.Char as Ch
 use Std.Maybe as M
 use Lingua.Repl (painted, themeOr)
-use Lingua.Lsp (classified, classOf)
+use Lingua.Lsp (classified, classOf, tokenTypes)
 use Idyll.Syntax (parseIdyll)
 use Idyll.Course (declarationsOf, declaredBy)
 
@@ -67,7 +69,7 @@ fun startsLower (s : String) : Bool = Ch.isLower (V.getOr ' ' (S.chars s) 0)
   else
     let classes = classified (\k -> display k) (fst (parseIdyll source)) in
     let heads = declaredBy source in
-    painted (themeOr "soft") source (V.map (\c -> named names heads source c) classes)
+    painted (themeOr "bright") source (V.map (\c -> named names heads source c) classes)
 
 fun isCommandLine (line : String) : Bool =
   S.startsWith ":" line and Ch.isLower (V.getOr ' ' (S.chars line) 1)
@@ -78,6 +80,18 @@ fun lineShown (names : Names) (line : String) : String =
     match S.indexOf " " line with
     | None -> paint True "1;36" line
     | Just i -> paint True "1;36" (S.slice line 0 i) ++ codeShown names (S.drop line i)
+
+-- What each name of `source` is by its spelling, as `names` and the
+-- declarations of `source` say: each name's first byte and its class, for
+-- what is typed before it can be checked.
+@pub fun spelledIn (names : Names) (source : String) : [(Int, String)] =
+  let classes = classified (\k -> display k) (fst (parseIdyll source)) in
+  let heads = declaredBy source in
+  V.concatMap
+    (\c ->
+      match (c, named names heads source c) with
+      | ((_, _, was), (from, _, now)) -> if now == was then [] else [(from, V.getOr "" tokenTypes now)])
+    classes
 
 -- A token's class, a name's made what the name is: a constructor's, a
 -- type's, or a function's (one known, or one `source` declares).

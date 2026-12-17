@@ -320,6 +320,19 @@ pub struct Program {
     /// in the order they are computed
     pub vals: Vec<Val>,
     pub defs: Vec<Def>,
+    /// what C may call: each a definition, the name C calls it by, and how
+    /// what it answers is held (`export "c_name" = S -> rep`)
+    pub exports: Vec<Export>,
+}
+
+/// `export "c_name" = S -> rep`: definition `S` is a function C can call as
+/// `c_name`, each of its parameters a C argument, answering `result`. A
+/// program of exports is built as a library, not an executable.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Export {
+    pub name: String,
+    pub symbol: Symbol,
+    pub result: Rep,
 }
 
 #[cfg(test)]

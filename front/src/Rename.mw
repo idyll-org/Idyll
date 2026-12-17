@@ -79,6 +79,8 @@ record Rn s = {
   hints : StRef s [Int],
   -- the definitions marked `@test`, in the order they were written
   tests : StRef s [Int],
+  -- the functions marked `@export`, with the names C calls them by
+  exports : StRef s [(Int, String)],
   -- each trait's methods with a default: the method, the default's unique,
   -- and whether the method is a function; by the trait's record type
   defaults : StRef s (HashMap Int [(String, Int, Bool)]),
@@ -151,6 +153,7 @@ fun new () =
     terminating = newRef [],
     hints = newRef [],
     tests = newRef [],
+    exports = newRef [],
     defaults = newRef Hm.empty,
     supers = newRef Hm.empty,
     methods = newRef Hm.empty,
@@ -1091,6 +1094,8 @@ record Program = {
   terminating : [String],
   hints : [String],
   tests : [String],
+  -- each `@export`, with the name C calls it by
+  exports : [(String, String)],
   linear : Bool,
   body : Maybe SurfaceExpr
 }
@@ -1156,6 +1161,7 @@ fun twice (r : Rn s) (modules : [([String], SurfaceProgram)]) =
     terminating = V.map text (surfaceFileTerminating a f),
     hints = V.map text (surfaceFileHints a f),
     tests = V.map text (surfaceFileTests a f),
+    exports = V.map (\x -> (text (surfaceExportName a x), text (surfaceExportCName a x))) (surfaceFileExports a f),
     linear = surfaceFileLinear a f,
     body = surfaceFileBody a f
   }
@@ -1585,6 +1591,17 @@ fun bindProgram (r : Rn s) (prog : Program) (decls : [SurfaceDecl]) : Bound ! { 
       ()
       defs
   in
+  -- what C may call, by the names it calls them
+  let w2d =
+    V.foldl
+      (\acc (d : Def) ->
+        let u = H.uniqueOf d.name in
+        match V.find (\x -> fst x == H.textOf d.name) prog.exports with
+        | Just (_, c) -> if V.any (\y -> fst y == u) (getRef r.exports) then acc else setRef r.exports (V.pushBack (getRef r.exports) (u, c))
+        | None -> acc)
+      ()
+      defs
+  in
   Bound { datas = prog.datas, dataNames, effectNames, defs, natives }
 
 -- What a program says, its names bound and its `use`s taken.
@@ -1815,6 +1832,7 @@ fun namesGiven (r : Rn s) (count : Int) (first : Int) (datas : [(Int, String)]) 
                  terminating = getRef r.terminating,
                  hints = getRef r.hints,
                  tests = getRef r.tests,
+                 exports = getRef r.exports,
                  supers = getRef r.supers,
                  methods = getRef r.methods,
                  linearBody,
@@ -1838,6 +1856,8 @@ fun namesGiven (r : Rn s) (count : Int) (first : Int) (datas : [(Int, String)]) 
   hints : [Int],
   -- the definitions marked `@test`, which `idyll test` runs
   tests : [Int],
+  -- the functions marked `@export`, each with the name C calls it by
+  exports : [(Int, String)],
   -- each trait's superclass projections and methods (see `Rn`)
   supers : HashMap Int [Int],
   methods : HashMap Int (Int, Int, Int),
@@ -1999,6 +2019,7 @@ fun renamePackageAt out (r : Rn s) (pkg : Int) (first : Int) (progs : [Program])
                  terminating = getRef r.terminating,
                  hints = getRef r.hints,
                  tests = getRef r.tests,
+                 exports = getRef r.exports,
                  supers = getRef r.supers,
                  methods = getRef r.methods,
                  linearBody,

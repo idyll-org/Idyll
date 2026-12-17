@@ -28,6 +28,8 @@ impl Lower<'_> {
             Native::MArrayGet => (&[Rep::Ptr, Rep::I64], true),
             Native::MArraySet => (&[Rep::Ptr, Rep::I64, Rep::Any], true),
             Native::StringByteAt => (&[Rep::Str, Rep::I64], false),
+            Native::FfiArgOf => (&[Rep::I64, Rep::I64, Rep::F64, Rep::Str], false),
+            Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => (&[Rep::Ptr], false),
             _ => return None,
         };
         let desc = generic.then_some(Param::Desc);
@@ -171,12 +173,50 @@ impl Lower<'_> {
                 self.defs.push(def(symbol, vec![Binder { name: m, rep: Rep::Ptr }], &k, body));
             }
             Native::StringByteAt => self.make_byte_at(symbol),
+            Native::FfiArgOf | Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => self.make_ffi(n, symbol),
             _ => return None,
         }
         Some(())
     }
 
     /// `stringByteAt`, which takes no type, and so no descriptor: the
+    /// What `Std.Ffi` hands `Process.ffiCall` and is answered with, which are
+    /// the runtime's tuples: an argument, `(kind, integer, float, text)`,
+    /// made of its parts; and one part of an answer, `(integer, float,
+    /// text)`, taken out of it.
+    fn make_ffi(&mut self, n: Native, symbol: &Symbol) {
+        let k = self.name("k");
+        let (params, body) = if n == Native::FfiArgOf {
+            let names: Vec<String> = ["kind", "n", "x", "s"].iter().map(|x| self.name(x)).collect();
+            let reps = [Rep::I64, Rep::I64, Rep::F64, Rep::Str];
+            let params = names.iter().zip(reps).map(|(name, rep)| Binder { name: name.clone(), rep }).collect();
+            let tuple = Producer::Tuple(names.iter().map(|x| Producer::Var(x.clone())).collect());
+            (params, Statement::Cut(tuple, Consumer::Var(k.clone())))
+        } else {
+            let (t, i, x, s) = (self.name("t"), self.name("n"), self.name("x"), self.name("s"));
+            let part = match n {
+                Native::FfiAnswerInt => &i,
+                Native::FfiAnswerFloat => &x,
+                _ => &s,
+            };
+            let arm = Arm {
+                ctor: None,
+                fields: vec![Binder { name: i.clone(), rep: Rep::I64 }, Binder { name: x.clone(), rep: Rep::F64 }, Binder { name: s.clone(), rep: Rep::Str }],
+                body: Statement::Cut(Producer::Var(part.clone()), Consumer::Var(k.clone())),
+            };
+            (vec![Binder { name: t.clone(), rep: Rep::Ptr }], Statement::Cut(Producer::Var(t), Consumer::Case(vec![arm])))
+        };
+        self.defs.push(Def {
+            symbol: symbol.clone(),
+            rep_vars: Vec::new(),
+            effect_vars: Vec::new(),
+            params,
+            conts: vec![k],
+            row: Some(EffectRow::default()),
+            body,
+        });
+    }
+
     /// runtime's byte is a `u8`, made an `Int`.
     fn make_byte_at(&mut self, symbol: &Symbol) {
         let (k, s, i, b) = (self.name("k"), self.name("s"), self.name("i"), self.name("b"));

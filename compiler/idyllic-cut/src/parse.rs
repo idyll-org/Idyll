@@ -308,6 +308,7 @@ impl Parser {
             effects: Vec::new(),
             vals: Vec::new(),
             defs: Vec::new(),
+            exports: Vec::new(),
         };
         while *self.peek() != Tok::End {
             let Tok::Ident(w) = self.peek().clone() else { return self.wrong("a declaration") };
@@ -315,6 +316,16 @@ impl Parser {
             match w.as_str() {
                 "entry" => p.entry = Some(self.symbol()?),
                 "answer" => p.answer = if self.ident()? == "str" { Answer::Str } else { Answer::None },
+                // `export "c_name" = S -> rep`
+                "export" => {
+                    let Tok::Str(name) = self.peek().clone() else { return self.wrong("the name C calls it by, in quotes") };
+                    self.next();
+                    self.punct("=")?;
+                    let symbol = self.symbol()?;
+                    self.punct("->")?;
+                    let result = self.rep()?;
+                    p.exports.push(Export { name, symbol, result });
+                }
                 "data" => p.datas.push(self.data()?),
                 "roles" => {
                     self.punct("{")?;

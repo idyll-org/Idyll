@@ -74,6 +74,13 @@ fun nothing () : Answer = Answer.Con "Nothing" 0 []
     else
       let span = toUInt64 (hi - lo) in
       Just (Ok (Answer.Int (toInt (toUInt64 lo + toUInt64 (nextRandom w) % span))))
+  -- calling C (`Std.Ffi`), which only Meadow's runtimes do: here a library
+  -- is never found, and memory never had
+  else if V.elem op ["ffiOpen", "ffiSymbol", "ffiWriteInts", "ffiReadInts", "ffiWriteFloats", "ffiReadFloats", "ffiCall"] then
+    Just (Ok (Answer.Con "Err" 0 [Answer.Str "the CEK machine calls no C"]))
+  else if op == "ffiAlloc" then Just (Ok (Answer.Int 0))
+  else if op == "ffiFree" then Just (Ok Answer.Unit)
+  else if op == "ffiReadText" or op == "ffiFailure" then Just (Ok (Answer.Str ""))
   else if op == "exit" then Just (Err (Stop.Exit (int 0)))
   else if op == "argv" then Just (Ok (Answer.Array []))
   else if op == "fail" then Just (Err (Stop.Failed str))
