@@ -36,6 +36,12 @@ marrayLen : {a : Type} -> MArray a -> (Int [], MArray a)
 @native
 marrayGet : {a : Type} -> MArray a -> Int -> (a [], MArray a)
 
+-- The element at `i`, or `d` if `i` is not an index of the array; and the
+-- array back. `readOr`, as the runtime's read and one test of the index,
+-- with no `Maybe` made between them.
+@native
+marrayGetOr : {a : Type} -> (d : [] a) -> MArray a -> Int -> (a [], MArray a)
+
 -- The array with `x` at `i`. An index outside it is an error at run time.
 @native
 @pub
@@ -74,10 +80,7 @@ tryRead m i = case marrayLen m of
 -- array back.
 @pub
 readOr : {a : Type} -> (d : [] a) -> MArray a -> (i : [] Int) -> (a [], MArray a)
-readOr d m i = case tryRead m i of
-  (found, m2) -> case found of
-    Just b -> (b, m2)
-    Nothing -> ([d], m2)
+readOr d m i = marrayGetOr d m i
 
 -- The element at `i`, and the array back: an index outside it aborts.
 @pub

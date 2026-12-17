@@ -589,7 +589,7 @@ fun native (name : String) : Maybe (Bool, Int) =
       ("Array", True, 0), ("arrayLen", False, 1), ("arrayAt", False, 2), ("arrayGetOr", False, 3),
       ("arraySet", False, 3), ("arrayPush", False, 2), ("arrayPop", False, 1), ("arraySlice", False, 3),
       ("arrayConcat", False, 2), ("arrayFromList", False, 1), ("arrayToList", False, 1), ("MArray", True, 0),
-      ("marrayNew", False, 2), ("marrayLen", False, 1), ("marrayGet", False, 2), ("marraySet", False, 3),
+      ("marrayNew", False, 2), ("marrayLen", False, 1), ("marrayGet", False, 2), ("marrayGetOr", False, 3), ("marraySet", False, 3),
       ("marrayFreeze", False, 1), ("marrayThaw", False, 1), ("Ref", True, 0), ("newRef", False, 1), ("getRef", False, 1),
       ("setRef", False, 2), ("stringByteLength", False, 1), ("stringByteAt", False, 2),
       ("stringSlice", False, 3), ("stringCompare", False, 2), ("stringIndexOf", False, 3), ("stringToChars", False, 1),

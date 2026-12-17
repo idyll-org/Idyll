@@ -26,6 +26,7 @@ impl Lower<'_> {
             }
             Native::MArrayNew => (&[Rep::I64, Rep::Any], true),
             Native::MArrayGet => (&[Rep::Ptr, Rep::I64], true),
+            Native::MArrayGetOr => (&[Rep::Any, Rep::Ptr, Rep::I64], true),
             Native::MArraySet => (&[Rep::Ptr, Rep::I64, Rep::Any], true),
             Native::StringByteAt => (&[Rep::Str, Rep::I64], false),
             Native::FfiArgOf => (&[Rep::I64, Rep::I64, Rep::F64, Rep::Str], false),
@@ -51,6 +52,14 @@ impl Lower<'_> {
             .map(|(u, c)| (*u, c.data))?;
         self.datas.insert(data);
         self.symbol(u)
+    }
+
+    /// `Pair([x], m)` given to `k`, the box bound first: `<#tuple(x) | μ̃ b.
+    /// <Pair(b, m) | k>>`.
+    fn read_answer(&mut self, pair: Symbol, x: Producer, m: &str, k: Consumer) -> Statement {
+        let b = self.name("b");
+        let answer = Statement::Cut(Producer::Con(pair, vec![Producer::Var(b.clone()), Producer::Var(m.to_string())]), k);
+        Statement::Cut(Producer::Tuple(vec![x]), Consumer::MuTilde(Binder { name: b, rep: Rep::Ptr }, Box::new(answer)))
     }
 
     fn make_native(&mut self, n: Native, symbol: &Symbol) -> Option<()> {
@@ -139,20 +148,53 @@ impl Lower<'_> {
                 self.defs.push(def(symbol, vec![Binder { name: count, rep: Rep::I64 }, Binder { name: x, rep: elem.clone() }], &k, body));
             }
             // a read gives back the array, with what it read boxed: the
-            // prelude's `Pair`, the box the IR's one-element tuple
+            // prelude's `Pair`, the box the IR's one-element tuple. The box
+            // is bound before the pair is made of it, so that the pair is of
+            // variables, and is taken apart where it is given, once Meadow
+            // has put this where it is called.
             Native::MArrayLen => {
                 let pair = self.prelude_ctor("Pair")?;
                 let (m, len) = (self.name("m"), self.name("n"));
-                let answer = Producer::Con(pair, vec![Producer::Tuple(vec![var(&len)]), var(&m)]);
-                let body = Statement::Prim("stArrayLen".into(), vec![var(&m)], vec![bind(&len, Rep::I64, Statement::Cut(answer, kv()))]);
+                let answer = self.read_answer(pair, var(&len), &m, kv());
+                let body = Statement::Prim("stArrayLen".into(), vec![var(&m)], vec![bind(&len, Rep::I64, answer)]);
                 self.defs.push(def(symbol, vec![Binder { name: m, rep: Rep::Ptr }], &k, body));
             }
             Native::MArrayGet => {
                 let pair = self.prelude_ctor("Pair")?;
                 let (m, i, e) = (self.name("m"), self.name("i"), self.name("e"));
-                let answer = Producer::Con(pair, vec![Producer::Tuple(vec![var(&e)]), var(&m)]);
-                let body = Statement::Prim("stGetArray".into(), vec![var(&m), var(&i)], vec![bind(&e, elem.clone(), Statement::Cut(answer, kv()))]);
+                let answer = self.read_answer(pair, var(&e), &m, kv());
+                let body = Statement::Prim("stGetArray".into(), vec![var(&m), var(&i)], vec![bind(&e, elem.clone(), answer)]);
                 self.defs.push(def(symbol, vec![Binder { name: m, rep: Rep::Ptr }, Binder { name: i, rep: Rep::I64 }], &k, body));
+            }
+            // the element, or `d` where the index is not one of the array's:
+            // either given to one join point, which makes the answer, so
+            // that the answer is made in one place
+            Native::MArrayGetOr => {
+                let pair = self.prelude_ctor("Pair")?;
+                let (x, m, i, j, len) = (self.name("d"), self.name("m"), self.name("i"), self.name("j"), self.name("n"));
+                let (below, at, over, e, under) = (self.name("u"), self.name("u"), self.name("u"), self.name("x"), self.name("u"));
+                let joined = |p: Producer| Statement::Cut(p, Consumer::Var(j.clone()));
+                let read = Statement::Prim(
+                    "stGetArray".into(),
+                    vec![var(&m), var(&i)],
+                    vec![bind(&e, elem.clone(), joined(var(&e)))],
+                );
+                let within = Statement::Prim(
+                    "lt".into(),
+                    vec![var(&i), var(&len)],
+                    vec![bind(&over, Rep::Unit, joined(var(&x))), bind(&at, Rep::Unit, read)],
+                );
+                let test = Statement::Prim(
+                    "lt".into(),
+                    vec![var(&i), Producer::Int(0)],
+                    vec![bind(&below, Rep::Unit, within), bind(&under, Rep::Unit, joined(var(&x)))],
+                );
+                let found = Statement::Prim("stArrayLen".into(), vec![var(&m)], vec![bind(&len, Rep::I64, test)]);
+                let v = self.name("v");
+                let answer = self.read_answer(pair, var(&v), &m, kv());
+                let body = Statement::Cut(Producer::Mu(j.clone(), Box::new(found)), bind(&v, elem.clone(), answer));
+                let params = vec![Binder { name: x, rep: elem.clone() }, Binder { name: m, rep: Rep::Ptr }, Binder { name: i, rep: Rep::I64 }];
+                self.defs.push(def(symbol, params, &k, body));
             }
             // written in place, and given back
             Native::MArraySet => {

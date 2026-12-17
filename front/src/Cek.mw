@@ -566,6 +566,7 @@ fun native (n : String) (args : [Value]) : Result Halt Value =
   else if n == "marrayNew" then (match int 0 with | Ok k -> Ok (Value.Array (V.replicate (if k > 0 then k else 0) (arg 1))) | Err h -> Err h)
   else if n == "marrayLen" then (match array 0 with | Ok items -> Ok (pair (Value.Int (V.len items)) (arg 0)) | Err h -> Err h)
   else if n == "marrayGet" then both (array 0) (int 1) (\items i -> match at items i with | Ok k -> Ok (pair (V.getOr Value.Erased items k) (arg 0)) | Err h -> Err h)
+  else if n == "marrayGetOr" then both (array 1) (int 2) (\items i -> match at items i with | Ok k -> Ok (pair (V.getOr Value.Erased items k) (arg 1)) | Err _ -> Ok (pair (arg 0) (arg 1)))
   else if n == "stringByteLength" then (match text 0 with | Ok s -> Ok (Value.Int (stringByteLength s)) | Err h -> Err h)
   else if n == "stringByteAt" then
     both (text 0) (int 1) (\s i ->

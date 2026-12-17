@@ -4815,6 +4815,7 @@ fun nativeHelper (l : L s) (n : String) : Maybe (Sym, [Param]) ! { St s | e } =
     if V.elem n ["arrayToList", "arrayFromList", "marrayLen", "marrayFreeze", "marrayThaw"] then Just [Rep.Ptr]
     else if n == "marrayNew" then Just [Rep.I64, Rep.Any]
     else if n == "marrayGet" then Just [Rep.Ptr, Rep.I64]
+    else if n == "marrayGetOr" then Just [Rep.Any, Rep.Ptr, Rep.I64]
     else if n == "marraySet" then Just [Rep.Ptr, Rep.I64, Rep.Any]
     else if n == "stringByteAt" then Just [Rep.Str, Rep.I64]
     else if n == "ffiArg" then Just [Rep.I64, Rep.I64, Rep.Number "Float", Rep.Str]
@@ -4879,6 +4880,13 @@ fun makeByteAt (l : L s) (sym : Sym) =
   let b = name l "b" in
   let body = sPrim l "stringByteAt" [pVar l st, pVar l i] [kMuT l (Binder.Binder b (Rep.Number "UInt8")) (sPrim l "toInt" [pVar l b] [kVar l k])] in
   setRef l.defs (V.pushBack (getRef l.defs) (defDecl l sym [] [] [Binder.Binder st Rep.Str, Binder.Binder i Rep.I64] [k] (pureRow ()) body))
+
+-- `Pair([x], m)` given to `k`, the box bound first: `<#tuple(x) | μ̃ b.
+-- <Pair(b, m) | k>>`. The pair is then of variables, and is taken apart
+-- where it is given, once Meadow has put the native where it is called.
+fun readAnswer (l : L s) (pair : Sym) (x : CutProd) (m : String) (k : CutCons) : CutStmt ! { St s | e } =
+  let b = name l "b" in
+  sCut l (pTuple l [x]) (kMuT l (Binder.Binder b Rep.Ptr) (sCut l (pCon l pair [pVar l b, pVar l m]) k))
 
 fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
   let d = name l "d" in
@@ -4945,14 +4953,14 @@ fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
     let x = name l "x" in
     let w = push (mk sym [Binder.Binder count Rep.I64, Binder.Binder x elem] k (sPrim l "stNewArray" [var count, var x] [kv])) in
     Just ()
-  -- a read gives back the array, with what it read boxed
+  -- a read gives back the array, with what it read boxed (`readAnswer`)
   else if n == "marrayLen" then
     M.map
       (\pair ->
         let m = name l "m" in
         let len = name l "n" in
-        let answer = pCon l pair [pTuple l [var len], var m] in
-        push (mk sym [Binder.Binder m Rep.Ptr] k (sPrim l "stArrayLen" [var m] [bind len Rep.I64 (sCut l answer kv)])))
+        let answer = readAnswer l pair (var len) m kv in
+        push (mk sym [Binder.Binder m Rep.Ptr] k (sPrim l "stArrayLen" [var m] [bind len Rep.I64 answer])))
       (preludeCtor l "Pair")
   else if n == "marrayGet" then
     M.map
@@ -4960,8 +4968,34 @@ fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
         let m = name l "m" in
         let i = name l "i" in
         let e = name l "e" in
-        let answer = pCon l pair [pTuple l [var e], var m] in
-        push (mk sym [Binder.Binder m Rep.Ptr, Binder.Binder i Rep.I64] k (sPrim l "stGetArray" [var m, var i] [bind e elem (sCut l answer kv)])))
+        let answer = readAnswer l pair (var e) m kv in
+        push (mk sym [Binder.Binder m Rep.Ptr, Binder.Binder i Rep.I64] k (sPrim l "stGetArray" [var m, var i] [bind e elem answer])))
+      (preludeCtor l "Pair")
+  -- the element, or `d` where the index is not one of the array's: either
+  -- given to one join point, which makes the answer, so that the answer is
+  -- made in one place
+  else if n == "marrayGetOr" then
+    M.map
+      (\pair ->
+        let x = name l "d" in
+        let m = name l "m" in
+        let i = name l "i" in
+        let j = name l "j" in
+        let len = name l "n" in
+        let below = name l "u" in
+        let at = name l "u" in
+        let over = name l "u" in
+        let e = name l "x" in
+        let under = name l "u" in
+        let joined = \p -> sCut l p (kVar l j) in
+        let read = sPrim l "stGetArray" [var m, var i] [bind e elem (joined (var e))] in
+        let within = sPrim l "lt" [var i, var len] [bind over Rep.Unit (joined (var x)), bind at Rep.Unit read] in
+        let test = sPrim l "lt" [var i, pInt l 0] [bind below Rep.Unit within, bind under Rep.Unit (joined (var x))] in
+        let found = sPrim l "stArrayLen" [var m] [bind len Rep.I64 test] in
+        let v = name l "v" in
+        let answer = readAnswer l pair (var v) m kv in
+        let body = sCut l (pMu l j found) (bind v elem answer) in
+        push (mk sym [Binder.Binder x elem, Binder.Binder m Rep.Ptr, Binder.Binder i Rep.I64] k body))
       (preludeCtor l "Pair")
   -- written in place, and given back
   else if n == "marraySet" then
