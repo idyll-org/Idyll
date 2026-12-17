@@ -1254,7 +1254,11 @@ shows a type.
   order of work and the open questions, is `docs/LOW.md`. Step 1 is done
   (2026-12-06): `Std.Low`, the effect and a model of memory that runs it,
   catching at run time what later steps prove away (`docs/LOW.md`, "Step 1,
-  as built"; `examples/buffers`). Five pieces:
+  as built"; `examples/buffers`). Step 4 is done too (2026-12-17):
+  `idyllic --extract` makes plain C of functions marked `@extract`, with a
+  library of it and a typed binding the rest of a program calls it through
+  ("Step 4, as built"); and step 2's bounds proofs as far as tests give
+  them ("Step 2, as built"). Five pieces:
   - **A `Mem` effect**: stack frames and heap regions, `alloca`, `malloc`
     and `free`, buffers whose lengths are in their types, reads and writes
     through pointers, machine integers of fixed widths.
