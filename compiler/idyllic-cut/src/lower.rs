@@ -271,6 +271,10 @@ struct Lower<'t> {
     c_exports: Vec<(usize, String, Rep)>,
     /// the natives with no primitive whose `def`s have been made
     natives_made: std::collections::HashSet<Native>,
+    /// The lambda that is the body of the closure being made, if that is
+    /// one: what is after its last binder is a `def` of its own (see
+    /// [`Self::closure`]).
+    curried: Option<*const Core>,
     /// whether a value has been put in a box to go where an operation takes
     /// or gives `any` (see [`Lower::boxed`]), so the box's type is declared
     boxes_used: bool,
@@ -422,6 +426,7 @@ fn lower_once(
         written: HashMap::new(),
         atoms: std::collections::HashSet::new(),
         natives_made: std::collections::HashSet::new(),
+        curried: None,
         boxes_used: false,
         keepers: Vec::new(),
         generics: HashMap::new(),
@@ -1856,6 +1861,9 @@ impl Lower<'_> {
     /// for a function that uses one, and give it one.
     fn closure(&mut self, env: &Env, c: &Rc<Core>) -> Producer {
         let Some((x, grade, ty, body)) = lambda(c) else { unreachable!("a closure is a lambda") };
+        // (the last of several binders, `\x y -> body`: a closure that a
+        // closure makes, each time that one is applied)
+        let last = self.curried.take() == Some(Rc::as_ptr(c));
         if let Some(t) = ty.as_ref().filter(|t| self.typer.type_binder(&env.scope, t).is_some()) {
             return self.generic_closure(env, c, &x, grade, t, &body);
         }
@@ -1864,7 +1872,19 @@ impl Lower<'_> {
         let row = self.row(&inner, &body);
         let k = self.name("k");
         self.answered(&inner, &body, &k);
-        let s = self.term(&inner, &body, Consumer::Var(k.clone()));
+        let s = match lambda(&body) {
+            Some(_) => {
+                self.curried = Some(Rc::as_ptr(&body));
+                let s = self.term(&inner, &body, Consumer::Var(k.clone()));
+                self.curried = None;
+                s
+            }
+            // what it does, a `def` of its own that it calls: what is
+            // bound there, and taken apart, is so in no method, where
+            // Meadow's inliner moves nothing that it binds
+            None if last => self.opened(&inner, &body, None, Consumer::Var(k.clone())),
+            None => self.term(&inner, &body, Consumer::Var(k.clone())),
+        };
         Producer::Cocase(vec![Method { name: "apply".into(), params, conts: vec![k], row, body: s }])
     }
 

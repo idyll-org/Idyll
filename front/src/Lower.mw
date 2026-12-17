@@ -269,6 +269,9 @@ record L s = {
   shows : StRef s (HashMap String (Maybe ShowDefs)),
   handledByEntry : StRef s (Maybe Int),
   nativesMade : StRef s [String],
+  -- the lambda that is the body of the closure being made, if that is one:
+  -- what is after its last binder is a `def` of its own (`closure`)
+  curried : StRef s (Maybe Tm),
   atoms : StRef s [String],
   showDefs : StRef s [(Sym, CutDecl)],
   showInt : StRef s (Maybe Sym),
@@ -1087,6 +1090,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           shows = newRef Hm.empty,
           handledByEntry = newRef None,
           nativesMade = newRef [],
+          curried = newRef None,
           atoms = newRef [],
           showDefs = newRef [],
           showInt = newRef None,
@@ -2159,6 +2163,10 @@ fun value (l : L s) (env : LEnv s) (c : Tm) : Maybe CutProd ! { St s | e } =
 -- is, as whoever calls it may take it for a function that uses one, and give
 -- it one.
 fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
+  -- (the last of several binders, `\x y -> body`: a closure that a closure
+  -- makes, each time that one is applied)
+  let last = getRef l.curried == Just c in
+  let w0 = setRef l.curried None in
   match lambda l c with
   | None -> pUnit l
   | Just (x, grade, Just t, body) if M.isSome (Ty.typeBinder l.tc (scopeOf env) t) -> genericClosure l env c x grade t body
@@ -2167,8 +2175,30 @@ fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
       let row = rowOf l inner body in
       let k = name l "k" in
       let w = answered l inner body k in
-      let s = term l inner body (kVar l k) in
+      let s =
+        if isLambda l body then
+          (let w1 = setRef l.curried (Just body) in
+           let s1 = term l inner body (kVar l k) in
+           let w2 = setRef l.curried None in
+           s1)
+        -- what it does, a `def` of its own that it calls: what is bound
+        -- there, and taken apart, is so in no method, where Meadow's inliner
+        -- moves nothing that it binds
+        else if last then opened l inner body None (kVar l k)
+        else term l inner body (kVar l k)
+      in
       pCocase l [method l "apply" [b] [k] row s]
+
+-- Whether `c` is a lambda, as `lambda` says, without noting anything.
+fun isLambda (l : L s) (c : Tm) : Bool =
+  let a = l.a in
+  match (a, c) with
+  | ElaboratedTermLam _ _ -> True
+  | ElaboratedTermRuntime n inner ->
+      (match (a, n) with
+       | ElaboratedNoteBinds _ _ -> (match (a, inner) with | ElaboratedTermLam _ _ -> True | _ -> False)
+       | _ -> False)
+  | _ -> False
 
 -- A closure generic in a type, `\a -> body` with `a : Type`: a method binds
 -- no representation variable (`docs/CUT.md`: only a `def`'s signature does),
