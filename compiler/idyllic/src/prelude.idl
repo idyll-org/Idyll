@@ -85,13 +85,19 @@ instance PartialEq Char where
   x == y = intEq (charCode x) (charCode y)
 
 instance PartialOrd Char where
-  x < y = intLt (charCode x) (charCode y)
+  (<) = charLt
+  (>) = charGt
+  (<=) = charLe
+  (>=) = charGe
 
 instance PartialEq String where
   x == y = intEq (stringCompare x y) 0
 
 instance PartialOrd String where
-  x < y = intLt (stringCompare x y) 0
+  (<) = stringLt
+  (>) = stringGt
+  (<=) = stringLe
+  (>=) = stringGe
 
 instance PartialEq () where
   x == y = True
@@ -117,6 +123,107 @@ intLe x y = if intLt y x then False else True
 
 intGe : (x : [] Int) -> (y : [] Int) -> Bool
 intGe x y = if intLt x y then False else True
+
+-- The other comparisons of each ordered type, named, so that a known
+-- instance's is called as itself and not through its dictionary (`(>)` at
+-- `Float` is `floatGt`), as `Int`'s always were.
+int8Gt : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Gt x y = int8Lt y x
+
+int8Le : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Le x y = if int8Lt y x then False else True
+
+int8Ge : (x : [] Int8) -> (y : [] Int8) -> Bool
+int8Ge x y = if int8Lt x y then False else True
+
+int16Gt : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Gt x y = int16Lt y x
+
+int16Le : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Le x y = if int16Lt y x then False else True
+
+int16Ge : (x : [] Int16) -> (y : [] Int16) -> Bool
+int16Ge x y = if int16Lt x y then False else True
+
+int32Gt : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Gt x y = int32Lt y x
+
+int32Le : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Le x y = if int32Lt y x then False else True
+
+int32Ge : (x : [] Int32) -> (y : [] Int32) -> Bool
+int32Ge x y = if int32Lt x y then False else True
+
+uint8Gt : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Gt x y = uint8Lt y x
+
+uint8Le : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Le x y = if uint8Lt y x then False else True
+
+uint8Ge : (x : [] UInt8) -> (y : [] UInt8) -> Bool
+uint8Ge x y = if uint8Lt x y then False else True
+
+uint16Gt : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Gt x y = uint16Lt y x
+
+uint16Le : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Le x y = if uint16Lt y x then False else True
+
+uint16Ge : (x : [] UInt16) -> (y : [] UInt16) -> Bool
+uint16Ge x y = if uint16Lt x y then False else True
+
+uint32Gt : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Gt x y = uint32Lt y x
+
+uint32Le : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Le x y = if uint32Lt y x then False else True
+
+uint32Ge : (x : [] UInt32) -> (y : [] UInt32) -> Bool
+uint32Ge x y = if uint32Lt x y then False else True
+
+uint64Gt : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Gt x y = uint64Lt y x
+
+uint64Le : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Le x y = if uint64Lt y x then False else True
+
+uint64Ge : (x : [] UInt64) -> (y : [] UInt64) -> Bool
+uint64Ge x y = if uint64Lt x y then False else True
+
+floatGt : (x : [] Float) -> (y : [] Float) -> Bool
+floatGt x y = floatLt y x
+
+floatLe : (x : [] Float) -> (y : [] Float) -> Bool
+floatLe x y = if floatLt y x then False else True
+
+floatGe : (x : [] Float) -> (y : [] Float) -> Bool
+floatGe x y = if floatLt x y then False else True
+
+float32Gt : (x : [] Float32) -> (y : [] Float32) -> Bool
+float32Gt x y = float32Lt y x
+
+float32Le : (x : [] Float32) -> (y : [] Float32) -> Bool
+float32Le x y = if float32Lt y x then False else True
+
+float32Ge : (x : [] Float32) -> (y : [] Float32) -> Bool
+float32Ge x y = if float32Lt x y then False else True
+
+charLt : (x : [] Char) -> (y : [] Char) -> Bool
+charLt x y = intLt (charCode x) (charCode y)
+charGt : (x : [] Char) -> (y : [] Char) -> Bool
+charGt x y = intLt (charCode y) (charCode x)
+charLe : (x : [] Char) -> (y : [] Char) -> Bool
+charLe x y = if intLt (charCode y) (charCode x) then False else True
+charGe : (x : [] Char) -> (y : [] Char) -> Bool
+charGe x y = if intLt (charCode x) (charCode y) then False else True
+stringLt : (x : [] String) -> (y : [] String) -> Bool
+stringLt x y = intLt (stringCompare x y) 0
+stringGt : (x : [] String) -> (y : [] String) -> Bool
+stringGt x y = intLt 0 (stringCompare x y)
+stringLe : (x : [] String) -> (y : [] String) -> Bool
+stringLe x y = intLt (stringCompare x y) 1
+stringGe : (x : [] String) -> (y : [] String) -> Bool
+stringGe x y = intLt (intSub 0 1) (stringCompare x y)
 
 trait Display (a : Type) where
   display : (x : [] a) -> String
@@ -415,6 +522,9 @@ instance PartialEq Int8 where
 
 instance PartialOrd Int8 where
   (<) = int8Lt
+  (>) = int8Gt
+  (<=) = int8Le
+  (>=) = int8Ge
 
 instance Display Int8 where
   display = int8Show
@@ -486,6 +596,9 @@ instance PartialEq Int16 where
 
 instance PartialOrd Int16 where
   (<) = int16Lt
+  (>) = int16Gt
+  (<=) = int16Le
+  (>=) = int16Ge
 
 instance Display Int16 where
   display = int16Show
@@ -554,6 +667,9 @@ instance PartialEq Int32 where
 
 instance PartialOrd Int32 where
   (<) = int32Lt
+  (>) = int32Gt
+  (<=) = int32Le
+  (>=) = int32Ge
 
 instance Display Int32 where
   display = int32Show
@@ -622,6 +738,9 @@ instance PartialEq UInt8 where
 
 instance PartialOrd UInt8 where
   (<) = uint8Lt
+  (>) = uint8Gt
+  (<=) = uint8Le
+  (>=) = uint8Ge
 
 instance Display UInt8 where
   display = uint8Show
@@ -690,6 +809,9 @@ instance PartialEq UInt16 where
 
 instance PartialOrd UInt16 where
   (<) = uint16Lt
+  (>) = uint16Gt
+  (<=) = uint16Le
+  (>=) = uint16Ge
 
 instance Display UInt16 where
   display = uint16Show
@@ -758,6 +880,9 @@ instance PartialEq UInt32 where
 
 instance PartialOrd UInt32 where
   (<) = uint32Lt
+  (>) = uint32Gt
+  (<=) = uint32Le
+  (>=) = uint32Ge
 
 instance Display UInt32 where
   display = uint32Show
@@ -826,6 +951,9 @@ instance PartialEq UInt64 where
 
 instance PartialOrd UInt64 where
   (<) = uint64Lt
+  (>) = uint64Gt
+  (<=) = uint64Le
+  (>=) = uint64Ge
 
 instance Display UInt64 where
   display = uint64Show
@@ -879,6 +1007,9 @@ instance PartialEq Float where
 
 instance PartialOrd Float where
   (<) = floatLt
+  (>) = floatGt
+  (<=) = floatLe
+  (>=) = floatGe
 
 instance Display Float where
   display = floatShow
@@ -924,6 +1055,9 @@ instance PartialEq Float32 where
 
 instance PartialOrd Float32 where
   (<) = float32Lt
+  (>) = float32Gt
+  (<=) = float32Le
+  (>=) = float32Ge
 
 instance Display Float32 where
   display = float32Show
