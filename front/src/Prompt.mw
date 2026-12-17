@@ -522,7 +522,10 @@ fun bannerIn (on : Bool) : String =
 
 -- The banner, where someone is typing: a prompt read from a file or a pipe
 -- says only what its entries do.
-fun started db (arg : String) : String ! { Process | e } = if isTerminal 0 then bannerIn (colourOn ()) else ""
+-- (where either end of the prompt is a terminal, a person is at it: asked of
+-- standard input alone, a Mac's terminal showed no banner, where Meadow's
+-- prompt, which shows its own always, did)
+fun started db (arg : String) : String ! { Process | e } = if isTerminal 0 or isTerminal 1 then bannerIn (colourOn ()) else ""
 
 -- `:help` and `:h`, as `:help` lists them: what they do is `helpCommands`'.
 def helpRows =
