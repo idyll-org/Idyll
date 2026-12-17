@@ -2653,6 +2653,9 @@ impl Lower<'_> {
                 let slot = env.slots.get(env.slots.len().saturating_sub(i + 1)).cloned();
                 match slot {
                     Some(Slot::Prim(p)) => return self.prim(env, c, p, args, k),
+                    Some(Slot::Def(s, _)) if args.len() >= 2 && int_comparison(&s).is_some() => {
+                        return self.compared(env, int_comparison(&s).unwrap_or("eq"), args, k);
+                    }
                     Some(Slot::Def(s, params)) => return self.call(env, c, s, &params, args, wants, k),
                     // (resumed and applied to more, `k s s` in a handler
                     // giving back a function: what it is resumed with is
@@ -2695,6 +2698,9 @@ impl Lower<'_> {
                     all.extend(args.iter().cloned());
                     let wants: Vec<bool> = captured.iter().map(|_| false).chain(wants.iter().copied()).collect();
                     return self.call(env, c, s, &params, &all, &wants, k);
+                }
+                if let Some(op) = self.symbol(*u).as_ref().and_then(int_comparison).filter(|_| args.len() >= 2) {
+                    return self.compared(env, op, args, k);
                 }
                 if let Some(params) = self.rec_params(*u) {
                     let s = self.symbol(*u).unwrap_or_else(|| Symbol::idyll("", name));
@@ -3209,6 +3215,21 @@ impl Lower<'_> {
             self.not_lowered("what gives a value of a type that computes is given only some of its arguments");
             Rep::Any
         })
+    }
+
+    /// One of the prelude's comparisons of `Int`s that is no primitive of
+    /// Idyll's (`intGe x y`, written `if intLt x y then False else True`),
+    /// given both its arguments: the runtime's primitive of the same test.
+    /// Called as itself, it left a join point that Meadow's inliner does not
+    /// fold, and every loop that tested so ran twice the calls.
+    fn compared(&mut self, env: &Env, op: &str, args: &[Rc<Core>], k: Consumer) -> Statement {
+        let op = op.to_string();
+        let rest = args[2..].to_vec();
+        if rest.is_empty() {
+            return self.atoms(env, &args[..2], &mut |_, ps| Statement::Prim(op.clone(), ps, vec![k.clone()]));
+        }
+        // (a `Bool` applied to more is no program that checked)
+        Statement::Error(op)
     }
 
     fn prim(&mut self, env: &Env, whole: &Rc<Core>, p: Prim, args: &[Rc<Core>], k: Consumer) -> Statement {
@@ -3912,6 +3933,19 @@ fn c_exports(tc: &TypeCheckResult) -> Vec<(usize, String, Rep)> {
             Some((*u, name.clone(), rep))
         })
         .collect()
+}
+
+/// The runtime's primitive that a comparison of `Int`s of the prelude's is,
+/// where it is no primitive of Idyll's: `intGe` is `ge`.
+fn int_comparison(s: &Symbol) -> Option<&'static str> {
+    let shown = s.to_string();
+    let name = shown.strip_prefix("idyll:Prelude/")?;
+    match name {
+        "intGe" => Some("ge"),
+        "intLe" => Some("le"),
+        "intNe" => Some("ne"),
+        _ => None,
+    }
 }
 
 /// How a constructor's field of representation `r` is declared, `kinds`
