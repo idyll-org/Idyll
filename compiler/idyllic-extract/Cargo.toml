@@ -1,0 +1,12 @@
+[package]
+name = "idyllic-extract"
+description = "The C back end of Idyll's low-level fragment, Std.Low: @extract"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+idyllic-ast.workspace = true
+idyllic-builtins.workspace = true
+idyllic-typecheck.workspace = true

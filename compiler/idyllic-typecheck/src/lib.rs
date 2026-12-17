@@ -1572,6 +1572,9 @@ pub struct TypeCheckResult {
     /// name C calls it by and its type: the package's own, and in a program
     /// those of every package it is linked with.
     pub exports: Vec<(usize, String, Rc<Core>)>,
+    /// The package's functions marked `@extract`, with the names their C
+    /// has: what `idyllic --extract` makes C of (docs/LOW.md)
+    pub extracts: Vec<(usize, String)>,
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
@@ -1797,7 +1800,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
             (call, Rc::new(Core::LitTy(Builtin::Unit)))
         }),
         // a library of what C may call, and nothing of its own to run
-        (None, _) if entry && !exports.is_empty() => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
+        (None, _) if entry && (!exports.is_empty() || m.extracting) => Some((Rc::new(Core::Lit(idyllic_ast::Lit::Unit)), Rc::new(Core::LitTy(Builtin::Unit)))),
         (None, _) => None,
     };
     let mut uses = match (uses, exports.is_empty()) {
@@ -1973,6 +1976,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         toplevel,
         roots: exports.iter().map(|(u, _, _)| *u).collect(),
         exports,
+        extracts: m.extracts.clone(),
         pure,
         catalog,
         typer: typer::Typer::new(tc),

@@ -8,4 +8,5 @@ target
 *.OLD
 line-count.sh
 bench/build/
+bench/bytes/build/
 bench/*/*.exe

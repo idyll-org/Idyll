@@ -1,0 +1,71 @@
+-- Buffers in C's memory, for a program to hand to the C that `idyllic
+-- --extract` made of its `Std.Low` functions (docs/LOW.md). The binding it
+-- writes takes a `CBuffer UInt32` where the Idyll function takes a `Buffer
+-- UInt32 len`, gives C its address, and checks its length against what the
+-- function's type says:
+--
+--   use Std.Low.Host (CBuffer)
+--   use Std.Low.Host as Host
+--
+--   case Host.fromList 4 (1 :: 2 :: 3 :: Nil) of        -- 4 bytes each
+--     Ok b -> Buffers.sum lib b                         -- Ok 6, from C
+--     Err why -> Err why
+--
+-- The memory is C's: `release` gives it back, and nothing does otherwise.
+-- Its elements are integers of `width` bytes, read and written as `Integer`
+-- converts them, keeping their low bits.
+
+use Std.Ffi (Ptr)
+use Std.Ffi as Ffi
+use Std.Collections.List as L
+
+-- `len` elements, each `width` bytes, at an address in C's memory.
+@pub
+data CBuffer (a : Type) = CBuffer Ptr UInt32 Int
+
+-- `len` elements of `width` bytes, zeroed: `Err` if there is no memory to
+-- be had.
+@pub
+new : {a : Type} -> (width : Int) -> (len : UInt32) -> Result String (CBuffer a) ! Process
+new width len =
+  let p = Ffi.alloc (if toInt len == 0 then width else width * toInt len) in
+  if Ffi.isNull p then Err "no memory for the buffer" else Ok (CBuffer.CBuffer p len width)
+
+-- `xs`, in a buffer of their own, each `width` bytes.
+@pub
+fromList : {a : Type} -> Integer a => (width : Int) -> (xs : List a) -> Result String (CBuffer a) ! Process
+fromList width xs = case new width (toUInt32 (L.length xs)) of
+  Err why -> Err why
+  Ok b -> case write b xs of
+    Err why -> Err why
+    Ok u -> Ok b
+
+-- `xs` written over the buffer's elements, from the first: `Err` if there
+-- are more of them than it holds.
+@pub
+write : {a : Type} -> Integer a => (b : CBuffer a) -> (xs : List a) -> Result String () ! Process
+write (CBuffer.CBuffer p len width) xs =
+  if L.length xs > toInt len then Err "more elements than the buffer holds"
+  else Ffi.writeInts p width (L.map (\(x : a) -> toInt x) xs)
+
+-- Its elements, first to last.
+@pub
+toList : {a : Type} -> Integer a => (b : CBuffer a) -> Result String (List a) ! Process
+toList (CBuffer.CBuffer p len width) = case Ffi.readUnsigned p width (toInt len) of
+  Err why -> Err why
+  Ok ns -> Ok (L.map (\(n : Int) -> fromInt n) ns)
+
+-- How many elements it has.
+@pub
+length : {a : Type} -> (b : CBuffer a) -> UInt32
+length (CBuffer.CBuffer p len width) = len
+
+-- Where it is, for C.
+@pub
+pointer : {a : Type} -> (b : CBuffer a) -> Ptr
+pointer (CBuffer.CBuffer p len width) = p
+
+-- Its memory, given back. It is not to be used after.
+@pub
+release : {a : Type} -> (b : CBuffer a) -> () ! Process
+release (CBuffer.CBuffer p len width) = Ffi.free p

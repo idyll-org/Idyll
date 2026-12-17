@@ -190,6 +190,8 @@ struct Renamer {
     /// the definitions marked `@test`, in order
     tests: Vec<usize>,
     exports: Vec<(usize, String)>,
+    /// the definitions marked `@extract`, with the names their C has
+    extracts: Vec<(usize, String)>,
     /// the definitions marked `@hint`
     hints: std::collections::HashSet<usize>,
     /// each trait's methods with a default, the default, and whether the
@@ -482,7 +484,9 @@ pub fn rename_part(
         terminating: r.terminating,
         tests: r.tests,
         exports: r.exports,
+        extracts: r.extracts,
         testing: false,
+        extracting: false,
         hints: r.hints,
         supers: r.supers,
         methods: r.methods,
@@ -555,6 +559,7 @@ impl Renamer {
             terminating: Default::default(),
             tests: Vec::new(),
             exports: Vec::new(),
+            extracts: Vec::new(),
             hints: Default::default(),
             defaults: HashMap::new(),
             supers: HashMap::new(),
@@ -670,6 +675,11 @@ impl Renamer {
             if let (Some(u), Some((_, c))) = (name.unique, prog.exports.iter().find(|(x, _)| x.node == name.text)) {
                 if !self.exports.iter().any(|(v, _)| *v == u) {
                     self.exports.push((u, c.clone()));
+                }
+            }
+            if let (Some(u), Some((_, c))) = (name.unique, prog.extracts.iter().find(|(x, _)| x.node == name.text)) {
+                if !self.extracts.iter().any(|(v, _)| *v == u) {
+                    self.extracts.push((u, c.clone()));
                 }
             }
             if let (Some(u), true) = (name.unique, prog.hints.iter().any(|x| x.node == name.text)) {

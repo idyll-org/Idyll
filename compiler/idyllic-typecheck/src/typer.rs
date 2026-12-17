@@ -453,6 +453,18 @@ impl Typer {
 
     /// What `ty` (in `s`) is, worked out as far as what is matched on lets
     /// it be: a function's type, where `F b` is one as `b` is `True`.
+    /// `ty` (in `s`) with its head worked out, and its effects left off:
+    /// what a back end that reads types itself (`idyllic --extract`) looks at.
+    pub fn head_of(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
+        self.known(s, ty)
+    }
+
+    /// Whether `ty` is a type of types (`Type`, `Type -> Type`, ..): what a
+    /// value of it is, is nothing at run time.
+    pub fn is_kind(&self, ty: &Rc<Value>) -> bool {
+        self.former(ty).is_some()
+    }
+
     fn known(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
         let v = self.chk.force(self.chk.split_comp(ty.clone()).0);
         match &*v {

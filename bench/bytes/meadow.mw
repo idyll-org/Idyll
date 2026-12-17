@@ -1,0 +1,12 @@
+use Std.Console (println)
+
+fun bytes (i : Int) (n : Int) (acc : #[UInt8]) : #[UInt8] =
+  if i < n then bytes (i + 1) n (arrayPush acc (toUInt8 (i * 7 + 3))) else acc
+
+fun fnvFrom (b : #[UInt8]) (i : Int) (n : Int) (h : UInt32) : UInt32 =
+  if i < n then fnvFrom b (i + 1) n (bitXor h (toUInt32 (arrayGet b i)) * 16777619) else h
+
+fun rounds (b : #[UInt8]) (n : Int) (r : Int) (h : UInt32) : UInt32 =
+  if r == 0 then h else rounds b n (r - 1) (fnvFrom b 0 n h)
+
+fun main () = println (toInt (rounds (bytes 0 1000000 #[]) 1000000 50 2166136261))

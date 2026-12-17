@@ -317,9 +317,15 @@ pub struct Module {
     /// the functions marked `@export`, each with the name C calls it by:
     /// what a library of the package is made of
     pub exports: Vec<(usize, String)>,
+    /// the functions marked `@extract`, each with the name its C has (see
+    /// docs/LOW.md): what `idyllic --extract` makes C of
+    pub extracts: Vec<(usize, String)>,
     /// whether the program is to run the tests in `tests` rather than its
     /// expression or `main` (`idyll test`): set by whoever compiles it
     pub testing: bool,
+    /// whether the package is checked for `idyllic --extract`, which makes C
+    /// of `extracts`: a package with no `main` is then a program all the same
+    pub extracting: bool,
     /// the definitions `@hint` offers to the search for an auto argument
     pub hints: std::collections::HashSet<usize>,
     /// each trait's superclasses, as the projections of its record that

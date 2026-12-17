@@ -3,8 +3,9 @@
 *Design note. Recorded 2026-10-18 from the discussion of 2026-10-17
 (ROADMAP.md, Phase 7, "Low-level code"). Step 1 of the order of work is
 built (2026-12-06): `Std.Low`, described under [Step 1, as
-built](#step-1-as-built). The rest is not; names and syntax there are
-sketches, and the open questions are at the end.*
+built](#step-1-as-built). Step 4, C made of it, is built too (2026-12-17):
+[Step 4, as built](#step-4-as-built). The rest is not; names and syntax
+there are sketches, and the open questions are at the end.*
 
 ## What it is for
 
@@ -233,8 +234,10 @@ end.
 3. **The solver**: verification conditions, SMT-LIB, Z3/cvc5 as a process;
    liveness, disjointness and `modifies`; termination measures on the same
    footing.
-4. **`@extract` and the C back end**: the fragment's checks, erasure, C
-   output, and the foreign interface from high-level code.
+4. **`@extract` and the C back end** (done, 2026-12-17, ahead of steps 2
+   and 3): the fragment's checks, erasure, C output, and the foreign
+   interface from high-level code. See [Step 4, as
+   built](#step-4-as-built).
 5. **A real library in it**: a hash (SHA-256, say) checked against its pure
    specification and against a known C implementation.
 6. **What Meadow's runtime needs**, to be written in this fragment (Chris,
@@ -349,6 +352,151 @@ are, so `Buffer.Buffer [p]` can claim any length. That is harmless while
 the model checks every index against the block's own length, and unsound
 once `i < len` is a proof: step 2 must hide the constructor, or check the
 length against the block where a buffer is made.
+
+## Step 4, as built
+
+`idyllic --extract DIR PACKAGE` makes C of the functions of a package
+marked `@extract`, written against `Std.Low`, and of everything they call.
+It writes four files into `DIR`: `<name>.c`, one translation unit with no
+runtime (it includes only `stdbool.h`, `stdint.h`, `stdio.h` and
+`stdlib.h`); `<name>.h`, the marked functions' prototypes; `lib<name>.so`,
+built of it by `cc -O2` (or `$CC`); and `<Name>C.idl`, an Idyll module
+binding the library at the functions' types. The crate is
+`compiler/idyllic-extract`; the tests are `compiler/idyllic/tests/low.rs`.
+
+```idyll
+@extract                       -- or @extract(c_name)
+sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
+sum b = go b 0 0
+```
+
+```c
+uint32_t sum(uint32_t len, uint32_t *b) {
+  uint32_t r_1;
+  r_1 = idyll_go(len, b, ((uint32_t)0u), ((uint32_t)0u));
+  return r_1;
+}
+
+static uint32_t idyll_go(uint32_t len, uint32_t *b, uint32_t i, uint32_t acc) {
+  ...
+  for (;;) {
+    __1 = (i < len);
+    if (__1) {
+      if (!(i < len)) IDYLL_LOW_FAULT("index out of bounds", (int64_t)i, (int64_t)len);
+      x_2 = b[i];
+      ...
+      i = i_3;
+      acc = acc_4;
+      continue;
+    } else {
+      return acc;
+    }
+  }
+}
+```
+
+The choices it made:
+
+- **Where it is.** The Rust compiler only, as a pass of its own after
+  checking and linking, reading the elaborated program (`Core`) and working
+  the types out again with the checker's `Typer`, as the lowering to Cut
+  does. front/ reads `@extract`, checks it is on a function's signature, and
+  compiles the program as it would without it: `@extract` changes nothing
+  about what a program means, only what more can be made of it. Why: the
+  back end is a consumer of the checked program, not a part of the
+  language both compilers must agree on, and its design is not settled
+  (step 2 changes what it is given, step 3 what it may assume); front/
+  follows once it is.
+- **What C gets.** Each argument there at run time, in order: a value of
+  grade `0`, a type, a proof, a trait's dictionary and a `()` are not. So
+  `{len : [] UInt32}` is an argument, as LOW.md's example has it, and
+  `{len : UInt32}` is not. A `Buffer a len` is an `a *`; its length is
+  wherever the program keeps one. `UInt8` .. `UInt64` and `Int8` .. `Int`
+  are `uint8_t` .. `int64_t`, `Bool` is `bool`, `()` is `void`.
+- **Arithmetic is Idyll's.** It wraps at each width: it is done in
+  `uint32_t` or `uint64_t` and cast back, so that neither a signed overflow
+  nor a small unsigned type promoted to `int` is undefined. A shift is
+  taken modulo the width, a signed division of the least by `-1` wraps, and
+  a division by zero stops the program. A trait's method at a machine
+  integer type (`<`, `>`, `!=`, `+`, `toInt`, `bitXor`, `shl`, ...), and a
+  conversion (`toUInt8`, ...), is its C operator; any other function it
+  calls, the prelude's and Std's included, is extracted with it if it is in
+  the fragment, and refused if not.
+- **Calls and loops.** Each function is a C function, `static` unless
+  marked. A call of itself in tail position is a loop (`for (;;)`, its
+  parameters given their new values); other calls are C calls, which
+  `clang -O2` makes tail calls where they are. A call, and each read or
+  write of memory, is given a variable of its own, in the order Idyll
+  evaluates them, since C leaves the order of a call's arguments open.
+- **Frames are blocks.** `pushFrame ()` opens a C block and `popFrame ()`
+  closes it, and `alloca x n` in it is an array local to the block (a C99
+  variable-length array), so it ends with the frame, on every path,
+  including the next round of a loop. `withFrame (\(u : ()) -> ..)` is the
+  body in a block. A frame must be pushed and popped in one function, on
+  every branch alike, and not be left pushed at a return or a loop: what
+  does otherwise is refused.
+- **What the model catches, the C checks, where it is cheap.** An index
+  out of bounds (checked against the length the buffer's type names, which
+  must be there at run time: the extraction says so if it is not), a length
+  past `maxWords` (2^24, as the model has it), a `malloc` that gives
+  nothing, and a division by zero each call `IDYLL_LOW_FAULT`, which by
+  default writes `fault: index out of bounds (4, 4)` and aborts; a program
+  may define its own. A use after `free` or after a frame is popped is not
+  checked: step 3 proves those away. Until it does, they are what they are
+  in C, which a sanitizer finds (`-fsanitize=address`, which the tests use).
+- **What is refused**, each with why and where: a function made or taken
+  as a value (a closure, or a function partly applied); data other than the
+  types above (a pair, a list, a string); a `case` on anything but a
+  `Bool`; an effect other than `Mem` (`Div` is allowed: a loop); a handler;
+  a function generic in a type; floats, for now; `Mem`'s own operations
+  (`readWord`, ...) and the model's functions (`toList`, `runMem`, `live`).
+
+**Calling it.** The binding, `<Name>C.idl`, has a type `Library` of the
+functions found, `load path` to open the library and find them, and a
+function for each marked one, at its types, which calls the C through
+`Std.Ffi`:
+
+```idyll
+-- sum, in C: sum.
+@pub
+sum : (lib : Library) -> (b1 : CBuffer UInt32) -> Result String UInt32 ! Process
+sum (Library.Library f0 _ _) b1 =
+  let len0 = Host.length b1 in
+  case Ffi.callInt f0 (Arg.Int (toInt len0) :: Arg.Ptr (Host.pointer b1) :: Nil) of
+    Err why -> Err why
+    Ok r -> Ok (fromInt r)
+```
+
+A buffer is a `CBuffer a` of `Std.Low.Host`: memory of C's, made by the
+program (`Host.new`, `Host.fromList`) and read back (`Host.toList`), whose
+length the binding checks against what the function's type says, before
+the call. An implicit length a buffer's type names is not taken: the
+buffer says it, and every other buffer of that length is checked against
+it (`reverseInto`'s `src` and `dst`); an explicit one, or a constant
+(`Buffer UInt32 64`), is checked. So the unchecked `Ffi.call..` is written
+once, by the extraction, from the signature it checked. A call through
+`Std.Ffi` costs more than a call in C, so an extracted function is best
+one that does a whole loop a call.
+
+**Measured** (`bench/bytes/`): FNV-1a over a million bytes, fifty times,
+on this 4-core Linux machine with two other builds running; median of 5,
+start-up included. The extracted C, called once from an Idyll program on
+Silo, took 177 ms (best 127); the same loop in ordinary Idyll over an
+`Array UInt8` on Silo, 29.7 s (best 27.1); in Meadow on Silo, 18.4 s; in C
+written by hand, 116 ms (best 110). The extracted C runs within 15% of the
+hand-written C, the difference mostly the bounds check and start-up, and
+some 170 times faster than the ordinary Idyll. (Ordinary Idyll's loop is
+slow for reasons of its own, mostly a sized integer's arithmetic and
+`arrayGetOr` going through the runtime: 550 ns a byte here.)
+
+**Checked** (`tests/low.rs`): `tests/low/Kernels.idl` has a sum, a reverse
+in place, FNV-1a and Adler-32 of bytes, SHA-256's message schedule, and
+scratch space on the stack both ways (`withFrame`, and `pushFrame` and
+`popFrame` by hand). An Idyll program runs each on lengths from 0 to 1000
+by `runMem` and as C through the binding, and the 40 answers agree. The
+worked example's `sum`, `reverseInto` and `squaresBelow` are extracted and
+called from C. The faults stop the C as they stop the model; arithmetic at
+every width agrees with the model's; and each refusal above says why.
 
 ## Bounds proofs, as arrays have them
 

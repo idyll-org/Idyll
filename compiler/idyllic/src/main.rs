@@ -40,6 +40,13 @@ struct Cli {
     #[arg(short, long, value_name = "EXE")]
     output: Option<PathBuf>,
 
+    /// Make C of the package's `@extract` functions (`Std.Low`'s fragment,
+    /// docs/LOW.md), and write it into this directory: `<name>.c`, `<name>.h`,
+    /// `lib<name>.so` (built with `cc`, or `$CC`) and the Idyll binding of
+    /// it, `<Name>C.idl`.
+    #[arg(long, value_name = "DIR")]
+    extract: Option<PathBuf>,
+
     /// Make every unannotated binder linear, `[1]`, as if each module said
     /// `@linear`; otherwise it is unrestricted, `[]`.
     #[arg(long)]
@@ -71,7 +78,9 @@ fn command() -> ExitCode {
     style.unicode &= !cli.ascii;
     let opts = Options { debug: cli.debug, style, live: true };
 
-    if cli.output.is_some() {
+    if let Some(dir) = &cli.extract {
+        extract_file(&cli.file, dir, &opts, &cli)
+    } else if cli.output.is_some() {
         compile_file(&cli.file, &opts, &cli)
     } else {
         check_file(&cli.file, &opts, &cli)
@@ -93,6 +102,30 @@ fn load(path: &Path, linear: bool) -> Result<pipeline::PackageSource, String> {
     };
     package.linear = linear;
     Ok(package)
+}
+
+fn extract_file(path: &Path, dir: &Path, opts: &Options, cli: &Cli) -> ExitCode {
+    let package = match load(path, cli.linear) {
+        Ok(package) => package,
+        Err(why) => {
+            eprintln!("error: {why}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let made = idyllic::pipeline::extract_package(&package, opts)
+        .and_then(|x| idyllic::extract::write(&package.name, &x, dir).map_err(|why| format!("error: {why}\n")));
+    match made {
+        Ok(files) => {
+            for f in files {
+                println!("{}", f.display());
+            }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprint!("{why}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn compile_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
@@ -120,6 +153,7 @@ fn compile_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
     if cli.cut {
         println!("{cut}\n");
     }
+
     let Some(exe) = &cli.output else { return ExitCode::SUCCESS };
     let dir = std::env::temp_dir().join(format!("idyllic-{}", std::process::id()));
     let name = exe.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());

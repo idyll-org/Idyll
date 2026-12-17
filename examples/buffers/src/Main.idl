@@ -3,8 +3,12 @@
 -- them, read with `index` and written with `update`. `runMem` runs them
 -- against a model of the heap written in Idyll, which stops a program at
 -- its first fault: here a read after a free, and an index past the end.
--- Nothing is proved yet. Later steps prove those faults away, and compile
--- the same code to C.
+-- Nothing is proved yet: a later step proves those faults away.
+--
+-- The same code compiles to C: `idyllic --extract out examples/buffers`
+-- makes plain C of the functions marked `@extract` (`sum`, `reverseInto` and
+-- `squaresBelow`), with no runtime, and a library of it that a program calls
+-- through the binding it writes beside it (docs/LOW.md, "Step 4, as built").
 --
 -- `free` takes its handle once, so a handle held once is freed once:
 --
@@ -12,7 +16,7 @@
 --     twice b = let u = free b in free b    -- b has grade 1, but is used 2 times
 
 use Std.Console (printLines)
-use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, toList, pushFrame, popFrame, runMem, runMemFrom, emptyHeap, leaked, describe)
+use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, toList, pushFrame, popFrame, withFrame, runMem, runMemFrom, emptyHeap, leaked, describe)
 use Std.Test (assertEq)
 
 -- The specification: a list's sum, wrapping at 2^32, as `UInt32`'s `+` does.
@@ -22,6 +26,7 @@ spec (x :: xs) = x + spec xs
 
 -- A buffer's sum, as docs/LOW.md writes it: a loop over its indices, up to
 -- the length its type gives.
+@extract
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
 sum b = go b 0 0
 
@@ -41,6 +46,7 @@ letters b i = if i < len then (let u = update b i (toUInt8 (i + 97)) in letters 
 
 -- `src` reversed into `dst`, through scratch space in a frame of its own,
 -- which ends with it.
+@extract
 reverseInto : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> () ! Mem
 reverseInto src dst =
   let u = pushFrame () in
@@ -67,6 +73,15 @@ sumOfSquares n =
   let ok = s == spec (toList b) in
   let v = free b in
   (s, ok)
+
+-- The squares below `n`, summed, in scratch space on the stack: what C
+-- can call, as the specification is a list's, which C has not got.
+@extract
+squaresBelow : (n : [] UInt32) -> UInt32 ! Mem
+squaresBelow n = withFrame (\(u : ()) ->
+  let b = alloca (0 : UInt32) n in
+  let v = squares b 0 in
+  sum b)
 
 -- Five letters, reversed.
 reversed : () -> List UInt8 ! Mem
@@ -113,6 +128,7 @@ bytes xs = Std.String.unwords (Std.Collections.List.map (\(c : UInt8) -> showInt
 main : () -> () ! Eff
 main () = printLines #[
   "sum of squares below 10: " ++ shown checked (runMem (\(u : ()) -> sumOfSquares 10)),
+  "and on the stack: " ++ shown word (runMem (\(u : ()) -> squaresBelow 10)),
   "reversed: " ++ shown bytes (runMem reversed),
   "read after free: " ++ shown word (runMem afterFree),
   "past the end: " ++ shown word (runMem pastTheEnd),
