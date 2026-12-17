@@ -371,6 +371,50 @@ pub enum Native {
     FfiAnswerInt,
     FfiAnswerFloat,
     FfiAnswerText,
+    /// `Task : Type -> Type`: a green thread, which answers an `a` (see
+    /// `Std.Thread`)
+    Task,
+    /// `Channel : Type -> Type`: a queue between threads
+    Channel,
+    /// `TVar : Type -> Type`: a variable every thread sees, changed by
+    /// transactions (see `Std.Stm`)
+    TVar,
+    /// `{a : Type} -> (() -> a ! Runtime) -> Task a ! Thread`: the runtime's
+    /// `threadSpawn`, told how what the thread answers is held
+    ThreadSpawn,
+    /// `{a : Type} -> Task a -> a ! Thread`
+    ThreadAwait,
+    /// `() -> () ! Thread`
+    ThreadYield,
+    /// `{a : Type} -> Task a -> () ! Thread`
+    ThreadCancel,
+    /// `() -> Bool ! Thread`
+    ThreadCancelled,
+    /// `{a : Type} -> () -> Channel a ! Thread`
+    ChannelNew,
+    /// `{a : Type} -> Channel a -> a -> () ! Thread`
+    ChannelSend,
+    /// `{a : Type} -> Channel a -> a ! Thread`
+    ChannelReceive,
+    /// `{a : Type} -> a -> TVar a ! Stm`, inside a transaction, and
+    /// `stmNewIO`, the same with `Thread`, outside one: both the runtime's
+    /// `stmNew`
+    StmNew,
+    StmNewIO,
+    /// `{a : Type} -> TVar a -> Maybe a ! Stm`: `Nothing` is a conflict
+    StmRead,
+    /// `{a : Type} -> TVar a -> a -> () ! Stm`
+    StmWrite,
+    /// `() -> () ! Thread`, `() -> Bool ! Thread`, `() -> () ! Thread`: a
+    /// transaction's log begun, committed (or not, if it conflicted), and
+    /// waited on
+    StmBegin,
+    StmCommit,
+    StmWait,
+    /// `() -> () ! Stm`: a nested log, for `orElse`, kept or dropped
+    StmNest,
+    StmMerge,
+    StmRollback,
     /// `String -> Maybe (Array UInt8)`: hex digits, two a byte, either
     /// case; `Nothing` for an odd count or anything else
     BytesFromHex,
@@ -382,7 +426,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 44] = [
+    pub const NAMED: [Native; 65] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -427,6 +471,27 @@ impl Native {
         Native::FfiAnswerInt,
         Native::FfiAnswerFloat,
         Native::FfiAnswerText,
+        Native::Task,
+        Native::Channel,
+        Native::TVar,
+        Native::ThreadSpawn,
+        Native::ThreadAwait,
+        Native::ThreadYield,
+        Native::ThreadCancel,
+        Native::ThreadCancelled,
+        Native::ChannelNew,
+        Native::ChannelSend,
+        Native::ChannelReceive,
+        Native::StmNew,
+        Native::StmNewIO,
+        Native::StmRead,
+        Native::StmWrite,
+        Native::StmBegin,
+        Native::StmCommit,
+        Native::StmWait,
+        Native::StmNest,
+        Native::StmMerge,
+        Native::StmRollback,
     ];
 
     /// Every native there is.
@@ -483,6 +548,27 @@ impl Native {
             Native::FfiAnswerInt => "ffiAnswerInt",
             Native::FfiAnswerFloat => "ffiAnswerFloat",
             Native::FfiAnswerText => "ffiAnswerText",
+            Native::Task => "Task",
+            Native::Channel => "Channel",
+            Native::TVar => "TVar",
+            Native::ThreadSpawn => "threadSpawn",
+            Native::ThreadAwait => "threadAwait",
+            Native::ThreadYield => "threadYield",
+            Native::ThreadCancel => "threadCancel",
+            Native::ThreadCancelled => "threadCancelled",
+            Native::ChannelNew => "channelNew",
+            Native::ChannelSend => "channelSend",
+            Native::ChannelReceive => "channelReceive",
+            Native::StmNew => "stmNew",
+            Native::StmNewIO => "stmNewIO",
+            Native::StmRead => "stmRead",
+            Native::StmWrite => "stmWrite",
+            Native::StmBegin => "stmBegin",
+            Native::StmCommit => "stmCommit",
+            Native::StmWait => "stmWait",
+            Native::StmNest => "stmNest",
+            Native::StmMerge => "stmMerge",
+            Native::StmRollback => "stmRollback",
         }
     }
 
@@ -492,7 +578,7 @@ impl Native {
 
     /// A type constructor, rather than an operation: erased at run time.
     pub fn is_type(self) -> bool {
-        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer)
+        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar)
     }
 
     /// A type whose values are linear: never shared, so changed in place
@@ -501,10 +587,34 @@ impl Native {
         matches!(self, Native::MArray)
     }
 
-    /// An operation on cells, whose type ends in the effect `Mut`: what
-    /// it does is seen, so it is no function of its arguments.
-    pub fn is_mutation(self) -> bool {
-        matches!(self, Native::NewRef | Native::GetRef | Native::SetRef)
+    /// An operation whose type ends in an effect the runtime does itself:
+    /// a cell's, `Mut`; a thread's or a channel's, `Thread`; and a
+    /// transaction's, `Stm`. What it does is seen, so it is no function of
+    /// its arguments.
+    pub fn effect(self) -> Option<&'static str> {
+        Some(match self {
+            Native::NewRef | Native::GetRef | Native::SetRef => "Mut",
+            Native::ThreadSpawn
+            | Native::ThreadAwait
+            | Native::ThreadYield
+            | Native::ThreadCancel
+            | Native::ThreadCancelled
+            | Native::ChannelNew
+            | Native::ChannelSend
+            | Native::ChannelReceive
+            | Native::StmNewIO
+            | Native::StmBegin
+            | Native::StmCommit
+            | Native::StmWait => "Thread",
+            Native::StmNew | Native::StmRead | Native::StmWrite | Native::StmNest | Native::StmMerge | Native::StmRollback => "Stm",
+            _ => return None,
+        })
+    }
+
+    /// Whether it is an operation of a thread, a channel or a transaction,
+    /// which only Meadow's runtimes do.
+    pub fn is_thread_op(self) -> bool {
+        matches!(self.effect(), Some("Thread" | "Stm"))
     }
 
     /// How many proofs it takes after its arguments: explicit, at grade
@@ -522,6 +632,7 @@ impl Native {
     pub fn prim_name(self) -> &'static str {
         match self {
             Native::ArrayAt => "arrayGet",
+            Native::StmNewIO => "stmNew",
             n => n.name(),
         }
     }
@@ -531,7 +642,24 @@ impl Native {
     pub fn arity(self) -> usize {
         match self {
             Native::Num(op, _) => op.arity(),
-            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer => 0,
+            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar => 0,
+            Native::ThreadSpawn
+            | Native::ThreadAwait
+            | Native::ThreadYield
+            | Native::ThreadCancel
+            | Native::ThreadCancelled
+            | Native::ChannelNew
+            | Native::ChannelReceive
+            | Native::StmNew
+            | Native::StmNewIO
+            | Native::StmRead
+            | Native::StmBegin
+            | Native::StmCommit
+            | Native::StmWait
+            | Native::StmNest
+            | Native::StmMerge
+            | Native::StmRollback => 1,
+            Native::ChannelSend | Native::StmWrite => 2,
             Native::ArrayLen
             | Native::ArrayPop
             | Native::ArrayFromList

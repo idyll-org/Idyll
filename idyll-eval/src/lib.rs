@@ -758,7 +758,28 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 num::Answer::Text(s) => Value::Str(s.into()),
             }
         }
-        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer => Value::Erased,
+        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar => {
+            Value::Erased
+        }
+        // threads, channels and transactions are Meadow's runtimes' alone
+        Native::ThreadSpawn
+        | Native::ThreadAwait
+        | Native::ThreadYield
+        | Native::ThreadCancel
+        | Native::ThreadCancelled
+        | Native::ChannelNew
+        | Native::ChannelSend
+        | Native::ChannelReceive
+        | Native::StmNew
+        | Native::StmNewIO
+        | Native::StmRead
+        | Native::StmWrite
+        | Native::StmBegin
+        | Native::StmCommit
+        | Native::StmWait
+        | Native::StmNest
+        | Native::StmMerge
+        | Native::StmRollback => return Err(EvalError::Stopped("the reference interpreter runs no threads".into())),
         // (an argument for C is its parts; no call of C is made here, so
         // nothing ever answers one)
         Native::FfiArgOf => Value::Array(args.to_vec()),

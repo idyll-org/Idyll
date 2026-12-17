@@ -1,0 +1,103 @@
+-- Software transactional memory, as Meadow's `Std.Stm`.
+--
+--   use Std.Stm as Stm
+--
+--   transfer : TVar Int -> TVar Int -> Int -> () ! {Thread, Div}
+--   transfer from to amount = Stm.atomically (\u ->
+--     let balance = Stm.readTVar from in
+--     let c = Stm.check (balance >= amount) in
+--     let w = Stm.writeTVar from (balance - amount) in
+--     Stm.modifyTVar to (\b -> b + amount))
+--
+-- A `TVar` is a variable every thread sees. It changes only inside
+-- `atomically`, and all a transaction does happens as one step: no other
+-- thread sees `from` debited and `to` not yet credited.
+--
+-- A transaction is a function whose type allows it only `Stm`: it cannot
+-- print, spawn, or touch a cell, and so it can be run again, as often as it
+-- takes, without anyone telling. Transactions take no locks: each keeps a
+-- log, and when two collide one runs again. `retry` gives up for now, until
+-- something the transaction read is written; `orElse` tries one
+-- transaction and, if it retries, another. A `TVar` holds immutable data:
+-- no cell, mutable array or function, which the runtime refuses.
+--
+-- The log, the clock and the commit are the runtime's (the prelude's `stm`
+-- natives); running a transaction, `retry`, `orElse` and running again are
+-- handlers over the prelude's effect `Stm`, here. Meadow's runtimes only:
+-- the reference interpreter and front/'s CEK machine run no threads.
+
+-- How an attempt at a transaction ended.
+data Attempt a = Done a | Retried | Conflicted
+
+use Attempt.*
+
+-- A new `TVar`, inside a transaction.
+@pub
+newTVar : {a : Type} -> (x : [] a) -> TVar a ! Stm
+newTVar x = stmNew x
+
+-- A new `TVar`, outside one.
+@pub
+newTVarIO : {a : Type} -> (x : [] a) -> TVar a ! Thread
+newTVarIO x = stmNewIO x
+
+-- What `tv` holds, as this transaction sees it.
+@pub
+readTVar : {a : Type} -> (tv : [] TVar a) -> a ! Stm
+readTVar tv = case stmRead tv of
+  Just x -> x
+  Nothing -> conflictSignal ()
+
+-- Make `tv` hold `x` when this transaction commits.
+@pub
+writeTVar : {a : Type} -> (tv : [] TVar a) -> (x : [] a) -> () ! Stm
+writeTVar tv x = stmWrite tv x
+
+@pub
+modifyTVar : {a : Type} -> (tv : [] TVar a) -> (f : [] (a -> a ! Stm)) -> () ! Stm
+modifyTVar tv f = writeTVar tv (f (readTVar tv))
+
+-- Give up for now: wait until something this transaction read changes,
+-- then run it again.
+@pub
+retry : {a : Type} -> () -> a ! Stm
+retry u = retrySignal ()
+
+-- Carry on only if `ok`; otherwise `retry`.
+@pub
+check : (ok : Bool) -> () ! Stm
+check ok = if ok then () else retry ()
+
+-- `body`, and how it ended. (Its `Stm` is handled here, its log's
+-- operations being the runtime's.)
+attempt : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> Attempt a
+attempt body = handle body () with
+  return x -> Done x
+  retrySignal u k -> Retried
+  conflictSignal u k -> Conflicted
+
+-- `first`, or `second` if `first` retries. What `first` wrote is dropped
+-- if it retries; what it read still counts.
+@pub
+orElse : {a : Type} -> (first : [] ((u : ()) -> a ! Stm)) -> (second : [] ((u : ()) -> a ! Stm)) -> a ! Stm
+orElse first second =
+  let n = stmNest () in
+  case attempt first of
+    Done x -> let m = stmMerge () in x
+    Retried -> let r = stmRollback () in second ()
+    Conflicted -> let r = stmRollback () in conflictSignal ()
+
+-- Run `body` as one transaction, as many times as it takes.
+@pub
+atomically : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> a ! {Thread, Div}
+atomically body =
+  let b = stmBegin () in
+  case attempt body of
+    Done x -> if stmCommit () then x else atomically body
+    Retried -> let w = stmWait () in atomically body
+    Conflicted -> atomically body
+
+-- What `tv` holds now, as a transaction of its own.
+@pub
+readTVarIO : {a : Type} -> (tv : [] TVar a) -> a ! {Thread, Div}
+readTVarIO tv = atomically (\u -> readTVar tv)

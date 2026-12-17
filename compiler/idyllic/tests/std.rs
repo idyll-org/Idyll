@@ -1328,3 +1328,50 @@ fn c_is_called_through_std_ffi() {
         "((4, 16, 24), (32, 8), (48, 16), 16, Ok (4000000000, 0.5))"
     );
 }
+
+/// `Std.Thread` and `Std.Stm` on both runtimes: threads answering through
+/// `await`, a channel fed by two threads and drained by a third, a `TVar`
+/// changed by transactions on several threads, and `orElse` taking its
+/// second branch when the first retries.
+#[test]
+fn threads_channels_and_transactions() {
+    let uses = "use Std.Thread as Thread\nuse Std.Stm as Stm\n\n\
+                fib : Int -> Int\nfib n = if n < 2 then n else fib (n - 1) + fib (n - 2)\n\n\
+                produce : Channel Int -> Int -> Int -> () ! Thread\n\
+                produce ch i n = if i >= n then () else let u = Thread.send ch i in produce ch (i + 1) n\n\n\
+                drain : Channel Int -> Int -> Int -> Int ! Thread\n\
+                drain ch n acc = if n <= 0 then acc else drain ch (n - 1) (acc + Thread.receive ch)\n\n";
+    assert_eq!(
+        value_on_both(&format!("{uses}let a = Thread.spawn (\\u -> fib 20) in let b = Thread.spawn (\\u -> \"done\") in let x = Thread.await a in (x, Thread.await b, Thread.await a)")),
+        "(6765, \"done\", 6765)"
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let ch = Thread.newChannel () in let p = Thread.spawn (\\u -> produce ch 0 500) in let q = Thread.spawn (\\u -> produce ch 500 1000) in let r = Thread.spawn (\\u -> drain ch 1000 0) in Thread.await r")),
+        "499500"
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let tv = Stm.newTVarIO 0 in let ws = Thread.parMap (\\i -> Stm.atomically (\\u -> Stm.modifyTVar tv (\\x -> x + i))) (1 :: 2 :: 3 :: 4 :: Nil) in (ws, Stm.readTVarIO tv)")),
+        "(() :: () :: () :: () :: Nil, 10)"
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let tv = Stm.newTVarIO 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.readTVar tv > 5) in 1) (\\v -> let w = Stm.writeTVar tv 9 in 2)) + Stm.readTVarIO tv")),
+        "11"
+    );
+}
+
+/// What a thread may do is in its type: what the runtime answers, and not
+/// an effect the spawning thread handles; and what crosses to it is
+/// copied, so a linear value never does.
+#[test]
+fn a_thread_does_only_what_the_runtime_answers() {
+    let handled = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
+                   toResult (\\u -> Thread.await (Thread.spawn (\\v -> throw \"no\")))";
+    assert!(rejected(handled).iter().any(|m| m.contains("effects not allowed")), "{:?}", rejected(handled));
+    // handled inside the thread, it may
+    let inside = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
+                  r : () -> Result String Int ! Thread\nr u = Thread.await (Thread.spawn (\\v -> toResult (\\w -> throw \"no\")))\n\nr ()";
+    assert_eq!(value_on_both(inside), "Err \"no\"");
+    let linear = "use Std.Thread as Thread\nuse Std.Collections.MArray (MArray)\n\n\
+                  f : (m : [1] MArray Int) -> () ! Thread\nf m = let ch = Thread.newChannel () in Thread.send ch m\n\n1";
+    assert!(rejected(linear).iter().any(|m| m.contains("linear")), "{:?}", rejected(linear));
+}
