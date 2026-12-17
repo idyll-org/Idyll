@@ -572,6 +572,56 @@ fn lower_once(
     }
 }
 
+/// What takes a value into `x` for `rest`: `μ̃ x. rest`, but where all
+/// `rest` does is take `x` apart, and its arms do not name it, the `case`
+/// itself. A pair a function gives back is then taken apart where it is
+/// made, once Meadow has put the function where it is called: its inliner
+/// moves a constructor of variables into a `case` it is given to, and into
+/// a variable used once only where that is not in a method.
+fn taken_apart(x: Binder, rest: Statement) -> Consumer {
+    match rest {
+        Statement::Cut(Producer::Var(v), Consumer::Case(arms)) if v == x.name && x.rep == Rep::Ptr && !arms.iter().any(|a| names_stmt(&a.body, &x.name)) => {
+            Consumer::Case(arms)
+        }
+        rest => Consumer::MuTilde(x, Box::new(rest)),
+    }
+}
+
+/// Whether `s` names the variable (or continuation) `x` anywhere. Every
+/// name the lowering binds is its own, so any mention is of the one.
+fn names_stmt(s: &Statement, x: &str) -> bool {
+    match s {
+        Statement::Cut(p, c) => names_prod(p, x) || names_cons(c, x),
+        Statement::Call(_, ps, cs) | Statement::Prim(_, ps, cs) => ps.iter().any(|p| names_prod(p, x)) || cs.iter().any(|c| names_cons(c, x)),
+        Statement::Let(_, p, rest) => names_prod(p, x) || names_stmt(rest, x),
+        Statement::Handle(h) => {
+            names_stmt(&h.ret.2, x) || names_stmt(&h.body, x) || names_cons(&h.cont, x) || h.clauses.iter().any(|c| names_stmt(&c.body, x))
+        }
+        Statement::Perform(_, ps, c) => ps.iter().any(|p| names_prod(p, x)) || names_cons(c, x),
+        Statement::Error(_) => false,
+    }
+}
+
+fn names_prod(p: &Producer, x: &str) -> bool {
+    match p {
+        Producer::Var(v) => v == x,
+        Producer::Con(_, ps) | Producer::Tuple(ps) | Producer::Array(ps) => ps.iter().any(|p| names_prod(p, x)),
+        Producer::Mu(_, s) => names_stmt(s, x),
+        Producer::Cocase(ms) => ms.iter().any(|m| names_stmt(&m.body, x)),
+        _ => false,
+    }
+}
+
+fn names_cons(c: &Consumer, x: &str) -> bool {
+    match c {
+        Consumer::Var(v) => v == x,
+        Consumer::Halt => false,
+        Consumer::MuTilde(_, s) => names_stmt(s, x),
+        Consumer::Case(arms) => arms.iter().any(|a| names_stmt(&a.body, x)),
+        Consumer::Method(_, ps, cs) => ps.iter().any(|p| names_prod(p, x)) || cs.iter().any(|c| names_cons(c, x)),
+    }
+}
+
 /// Whether `c` mentions the constant `u`.
 fn mentions(c: &Core, u: usize) -> bool {
     match c {
@@ -1654,7 +1704,7 @@ impl Lower<'_> {
     /// `x` holds it as nothing told more (`as_any`).
     fn bound_to(&mut self, env: &Env, c: &Rc<Core>, x: Binder, as_any: bool, rest: Statement) -> Statement {
         match as_any || x.rep == Rep::Any {
-            false => self.term(env, c, Consumer::MuTilde(x, Box::new(rest))),
+            false => self.term(env, c, taken_apart(x, rest)),
             true => self.term_as_any(env, c, x.name, rest),
         }
     }

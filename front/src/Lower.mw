@@ -48,7 +48,7 @@ use Idyll.CutAst as A
 use Idyll.Num as N
 use Cut as C
 use Std.Sort (sortOn)
-use Cut (CutBuilder, CutProd, CutCons, CutStmt, CutDecl, CutConsKind, CutConsView, CutProdKind, kindCutCons, kindCutProd, viewCutCons)
+use Cut (CutBuilder, CutProd, CutCons, CutStmt, CutDecl, CutConsKind, CutConsView, CutProdKind, CutProdView, CutStmtView, kindCutCons, kindCutProd, viewCutCons, viewCutProd, viewCutStmt, cutCaseArmBody, cutMethodBody, cutClauseBody)
 use Idyll.Check (checkedIn, checkedAt, checkedWith)
 use Idyll.Compiled (compiledOf)
 use Idyll.Link (linked, toLink)
@@ -1949,7 +1949,62 @@ fun keeper (l : L s) (r : Rep) : Sym ! { St s | e } =
 -- holds it as nothing told more (`asAny`).
 fun boundTo (l : L s) (env : LEnv s) (c : Tm) (x : Binder) (asAny : Bool) (rest : CutStmt) : CutStmt ! { St s | e } =
   match x with
-  | Binder.Binder v r -> if asAny or r == Rep.Any then termAsAny l env c v rest else term l env c (kMuT l x rest)
+  | Binder.Binder v r -> if asAny or r == Rep.Any then termAsAny l env c v rest else term l env c (takenApart l x rest)
+
+-- What takes a value into `x` for `rest`: `μ̃ x. rest`, but where all `rest`
+-- does is take `x` apart, and its arms do not name it, the `case` itself. A
+-- pair a function gives back is then taken apart where it is made, once
+-- Meadow has put the function where it is called: its inliner moves a
+-- constructor of variables into a `case` it is given to, and into a variable
+-- used once only where that is not in a method.
+fun takenApart (l : L s) (x : Binder) (rest : CutStmt) : CutCons ! { St s | e } =
+  match x with
+  | Binder.Binder v r ->
+      let whole =
+        match viewCutStmt l.out rest with
+        | CutStmtView.Cut c ->
+            (match (viewCutProd l.out c.prod, viewCutCons l.out c.cons) with
+             | (CutProdView.Var p, CutConsView.Case k) ->
+                 if p.name == v and r == Rep.Ptr and not (V.any (\arm -> namesStmt l v (cutCaseArmBody l.out arm)) k.arms) then Just c.cons else None
+             | _ -> None)
+        | _ -> None
+      in
+      (match whole with
+       | Just k -> k
+       | None -> kMuT l x rest)
+
+-- Whether `st` names the variable (or continuation) `x` anywhere. Every name
+-- the lowering binds is its own, so any mention is of the one.
+fun namesStmt (l : L s) (x : String) (st : CutStmt) : Bool ! { St s | e } =
+  match viewCutStmt l.out st with
+  | CutStmtView.Cut r -> namesProd l x r.prod or namesCons l x r.cons
+  | CutStmtView.Invoke r -> V.any (\p -> namesProd l x p) r.args or V.any (\c -> namesCons l x c) r.conts
+  | CutStmtView.Prim r -> V.any (\p -> namesProd l x p) r.args or V.any (\c -> namesCons l x c) r.conts
+  | CutStmtView.Perform r -> V.any (\p -> namesProd l x p) r.args or namesCons l x r.cont
+  | CutStmtView.Handle r ->
+      namesStmt l x r.retBody or namesStmt l x r.body or namesCons l x r.cont
+        or V.any (\c -> namesStmt l x (cutClauseBody l.out c)) r.clauses
+  | CutStmtView.Error _ -> False
+  | CutStmtView.At r -> namesStmt l x r.body
+
+fun namesProd (l : L s) (x : String) (p : CutProd) : Bool ! { St s | e } =
+  match viewCutProd l.out p with
+  | CutProdView.Var r -> r.name == x
+  | CutProdView.Con r -> V.any (\q -> namesProd l x q) r.args
+  | CutProdView.Tuple r -> V.any (\q -> namesProd l x q) r.items
+  | CutProdView.Array r -> V.any (\q -> namesProd l x q) r.items
+  | CutProdView.Record r -> V.any (\q -> namesProd l x q) r.values
+  | CutProdView.Mu r -> namesStmt l x r.body
+  | CutProdView.Cocase r -> V.any (\m -> namesStmt l x (cutMethodBody l.out m)) r.methods
+  | _ -> False
+
+fun namesCons (l : L s) (x : String) (c : CutCons) : Bool ! { St s | e } =
+  match viewCutCons l.out c with
+  | CutConsView.KVar r -> r.name == x
+  | CutConsView.Halt _ -> False
+  | CutConsView.MuT r -> namesStmt l x r.body
+  | CutConsView.Call r -> V.any (\q -> namesProd l x q) r.args or V.any (\k -> namesCons l x k) r.conts
+  | CutConsView.Case r -> V.any (\arm -> namesStmt l x (cutCaseArmBody l.out arm)) r.arms
 
 -- `c`'s value, as `any`, in the variable `v` for `rest`.
 fun termAsAny (l : L s) (env : LEnv s) (c : Tm) (v : String) (rest : CutStmt) : CutStmt ! { St s | e } =
