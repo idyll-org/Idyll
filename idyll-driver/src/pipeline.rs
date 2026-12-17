@@ -371,6 +371,7 @@ fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Ca
                     first_unique: floor,
                     parts: parts.as_ref().map(|p| p as &dyn pipeline::PartStore),
                     tests: testing,
+                    extracting: false,
                 };
                 // Every package is compiled as a program, its `main` to be
                 // run, whether or not it is the one asked for: what a
