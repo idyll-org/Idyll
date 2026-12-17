@@ -16,7 +16,7 @@
 --     twice b = let u = free b in free b    -- b has grade 1, but is used 2 times
 
 use Std.Console (printLines)
-use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, toList, pushFrame, popFrame, withFrame, runMem, runMemFrom, emptyHeap, leaked, describe)
+use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, read, toList, pushFrame, popFrame, withFrame, runMem, runMemFrom, emptyHeap, leaked, describe)
 use Std.Test (assertEq)
 
 -- The specification: a list's sum, wrapping at 2^32, as `UInt32`'s `+` does.
@@ -25,24 +25,32 @@ spec Nil = 0
 spec (x :: xs) = x + spec xs
 
 -- A buffer's sum, as docs/LOW.md writes it: a loop over its indices, up to
--- the length its type gives.
+-- the length its type gives. `index` takes a proof that its index is in
+-- bounds, which the loop's own test gives (`holds`): there is nothing to
+-- check when it runs, and the C made of it checks nothing.
 @extract
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
 sum b = go b 0 0
 
 @terminating
 go : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem
-go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc
+go b i acc = case holds (i < len) of
+  Just ok -> go b (i + 1) (acc + index b i ok)
+  Nothing -> acc
 
 -- Each index's square, written there.
 @terminating
 squares : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem
-squares b i = if i < len then (let u = update b i (i * i) in squares b (i + 1)) else ()
+squares b i = case holds (i < len) of
+  Just ok -> let u = update b i ok (i * i) in squares b (i + 1)
+  Nothing -> ()
 
 -- The letters from `a`, as bytes.
 @terminating
 letters : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-letters b i = if i < len then (let u = update b i (toUInt8 (i + 97)) in letters b (i + 1)) else ()
+letters b i = case holds (i < len) of
+  Just ok -> let u = update b i ok (toUInt8 (i + 97)) in letters b (i + 1)
+  Nothing -> ()
 
 -- `src` reversed into `dst`, through scratch space in a frame of its own,
 -- which ends with it.
@@ -57,11 +65,16 @@ reverseInto src dst =
 
 @terminating
 copy : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-copy src dst i = if i < len then (let u = update dst i (index src i) in copy src dst (i + 1)) else ()
+copy src dst i = case holds (i < len) of
+  Just ok -> let u = update dst i ok (index src i ok) in copy src dst (i + 1)
+  Nothing -> ()
 
 @terminating
 reverseFrom : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-reverseFrom src dst i = if i < len then (let u = update dst i (index src (len - 1 - i)) in reverseFrom src dst (i + 1)) else ()
+reverseFrom src dst i = case holds (i < len) of
+  -- (the index from the end, `len - 1 - i`, is checked as it is read)
+  Just ok -> let u = update dst i ok (read src (len - 1 - i)) in reverseFrom src dst (i + 1)
+  Nothing -> ()
 
 -- The squares below `n`, summed in a buffer of `n`, and whether that is
 -- what the specification says of them.
@@ -99,9 +112,9 @@ reversed u =
 afterFree : () -> UInt32 ! Mem
 afterFree u = let b = malloc (1 : UInt32) 4 in let v = free b in sum b
 
--- One past the end.
+-- One past the end, read with no proof: `read` checks.
 pastTheEnd : () -> UInt32 ! Mem
-pastTheEnd u = let b = malloc (1 : UInt32) 4 in index b 4
+pastTheEnd u = let b = malloc (1 : UInt32) 4 in read b 4
 
 -- A buffer never freed.
 leaky : () -> () ! Mem

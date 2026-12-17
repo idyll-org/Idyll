@@ -1,7 +1,7 @@
--- C's memory, as an effect: the first step of Idyll's low-level fragment
--- (docs/LOW.md). `Mem`'s operations are C's: frames on a stack, `alloca`
--- within one, `malloc` and `free`, and reads and writes through buffers
--- whose lengths are in their types:
+-- C's memory, as an effect: Idyll's low-level fragment (docs/LOW.md).
+-- `Mem`'s operations are C's: frames on a stack, `alloca` within one,
+-- `malloc` and `free`, and reads and writes through buffers whose lengths
+-- are in their types:
 --
 --   use Std.Low (Mem, Buffer, index, runMem)
 --
@@ -10,16 +10,23 @@
 --
 --   @terminating
 --   go : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem
---   go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc
+--   go b i acc = case holds (i < len) of
+--     Just ok -> go b (i + 1) (acc + index b i ok)
+--     Nothing -> acc
+--
+-- `index` and `update` take a proof that the index is in bounds, at grade
+-- `0`, which is gone when the program runs: here the test the loop makes
+-- anyway gives it (`holds`, the prelude's). `read` and `write` take none,
+-- and check.
 --
 -- `runMem` runs such a computation against a model of memory written in
 -- Idyll, a heap as a data structure: each buffer a block of words, with
 -- where it came from and whether it is still live. So a program written to
 -- `Mem` runs in the REPL, in tests and on every back end, with no C
--- compiler. Nothing is proved yet: a read out of bounds, a use after a
+-- compiler. A read out of bounds through `read` or `write`, a use after a
 -- `free` or after a buffer's frame is popped, is caught by the model as it
--- runs, and ends the run with a `Fault`. Later steps prove these away, and
--- compile `Mem` to C.
+-- runs, and ends the run with a `Fault`; a later step proves the last two
+-- away. `idyllic --extract` compiles functions written to `Mem` to C.
 --
 -- A buffer holds machine integers (`UInt8`, `UInt32`, `UInt64`, or any type
 -- with an `Integer`), and arithmetic on them wraps at their width, as Idyll's
@@ -31,12 +38,19 @@ use Std.Collections.Vector as V
 
 -- --- buffers -----------------------------------------------------------------
 
--- A pointer to `len` elements of type `a`, its length in its type. The
--- `Int` is where it is: its block's address in the model. It is boxed,
+-- A pointer to `len` elements of type `a`, its length in its type. What it
+-- holds is where it is, an `Address a len`, which only `malloc` and `alloca`
+-- make: so a buffer is never claimed to be longer than it is, nor of
+-- elements other than its own, which a proof that an index is below `len`
+-- relies on.
+@pub
+data Buffer (a : Type) (len : UInt32) = Buffer (Address a len)
+
+-- Where a buffer of `len` elements of `a` is: its block's address in the
+-- model. Private to Std.Low, so that no one else can make one. It is boxed,
 -- `Int []`, so that a handle held once, as `free` holds it, still gives an
 -- address to use as often as the model needs.
-@pub
-data Buffer (a : Type) (len : UInt32) = Buffer (Int [])
+data Address (a : Type) (len : UInt32) = Address (Int [])
 
 -- What went wrong, when the model catches a program at it. Each names the
 -- buffer by its address.
@@ -99,12 +113,12 @@ effect Mem where
 -- popped.
 @pub
 alloca : {a : Type} -> Integer a => (init : a) -> (len : UInt32) -> Buffer a len ! Mem
-alloca init len = let p = allocaWords (toInt init) len in Buffer.Buffer [p]
+alloca init len = let p = allocaWords (toInt init) len in Buffer.Buffer (Address.Address [p])
 
 -- `len` elements, each `init`, on the heap: live until they are freed.
 @pub
 malloc : {a : Type} -> Integer a => (init : a) -> (len : UInt32) -> Buffer a len ! Mem
-malloc init len = let p = mallocWords (toInt init) len in Buffer.Buffer [p]
+malloc init len = let p = mallocWords (toInt init) len in Buffer.Buffer (Address.Address [p])
 
 -- The buffer `malloc` made, given back. It takes its handle once, `[1]`: a
 -- caller that holds the handle once, as a linear binder does, cannot free
@@ -112,17 +126,30 @@ malloc init len = let p = mallocWords (toInt init) len in Buffer.Buffer [p]
 -- catches that as it runs.
 @pub
 free : {a : Type} -> {len : UInt32} -> (b : [1] Buffer a len) -> () ! Mem
-free (Buffer.Buffer bp) = let [p] = bp in freeWords p
+free (Buffer.Buffer (Address.Address bp)) = let [p] = bp in freeWords p
 
--- The element at `i`.
+-- The element at `i`, which is in bounds: `ok` says so, and is gone when
+-- the program runs, so the C that `idyllic --extract` makes checks nothing.
+-- (The model checks all the same: with the proof, it never finds one out.)
 @pub
-index : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> a ! Mem
-index (Buffer.Buffer bp) i = let [p] = bp in fromInt (readWord p i)
+index : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (ok : [0] So (i < len)) -> a ! Mem
+index b i ok = read b i
 
--- `x`, written at `i`.
+-- `x`, written at `i`, which is in bounds, as `index`.
 @pub
-update : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (x : a) -> () ! Mem
-update (Buffer.Buffer bp) i x = let [p] = bp in writeWord p i (toInt x)
+update : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (ok : [0] So (i < len)) -> (x : a) -> () ! Mem
+update b i ok x = write b i x
+
+-- The element at `i`, checked: an `i` out of bounds stops the run, the
+-- model's `OutOfBounds`, as it stops the C.
+@pub
+read : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> a ! Mem
+read (Buffer.Buffer (Address.Address bp)) i = let [p] = bp in fromInt (readWord p i)
+
+-- `x`, written at `i`, checked, as `read`.
+@pub
+write : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (x : a) -> () ! Mem
+write (Buffer.Buffer (Address.Address bp)) i x = let [p] = bp in writeWord p i (toInt x)
 
 -- How many elements: what the type says.
 @pub
@@ -137,7 +164,7 @@ toList b = toListBelow b len Nil
 -- The elements before `i`, then `acc`.
 @terminating
 toListBelow : {a : Type} -> {len : UInt32} -> Integer a => (b : Buffer a len) -> (i : UInt32) -> (acc : List a) -> List a ! Mem
-toListBelow b i acc = if i == 0 then acc else toListBelow b (i - 1) (index b (i - 1) :: acc)
+toListBelow b i acc = if i == 0 then acc else toListBelow b (i - 1) (read b (i - 1) :: acc)
 
 -- What `body` gives, run in a frame of its own: the buffers it allocates
 -- with `alloca` end when it does. If `body` is cut short by another effect
@@ -183,7 +210,7 @@ emptyHeap = Heap.Heap V.empty Nil
 -- Whether `b` may still be used in `h`.
 @pub
 live : {a : Type} -> {len : UInt32} -> (h : Heap) -> (b : Buffer a len) -> Bool
-live h (Buffer.Buffer bp) = let [p] = bp in case liveBlock p h of
+live h (Buffer.Buffer (Address.Address bp)) = let [p] = bp in case liveBlock p h of
   Ok found -> True
   Err f -> False
 
@@ -191,14 +218,14 @@ live h (Buffer.Buffer bp) = let [p] = bp in case liveBlock p h of
 -- buffer was ever there.
 @pub
 contents : {a : Type} -> {len : UInt32} -> Integer a => (h : Heap) -> (b : Buffer a len) -> List a
-contents h (Buffer.Buffer bp) = let [p] = bp in case blockAt p h of
+contents h (Buffer.Buffer (Address.Address bp)) = let [p] = bp in case blockAt p h of
   Nothing -> Nil
   Just (Block.Block origin status words) -> V.toList (V.map (\(w : Int) -> fromInt w) words)
 
 -- Whether two buffers are apart: in the model, different blocks.
 @pub
 disjoint : {a b : Type} -> {n m : UInt32} -> (x : Buffer a n) -> (y : Buffer b m) -> Bool
-disjoint (Buffer.Buffer bp) (Buffer.Buffer bq) = let [p] = bp in let [q] = bq in p != q
+disjoint (Buffer.Buffer (Address.Address bp)) (Buffer.Buffer (Address.Address bq)) = let [p] = bp in let [q] = bq in p != q
 
 -- The addresses of what `malloc` made and nothing freed: what a program
 -- that ended with `h` leaked.

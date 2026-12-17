@@ -4,8 +4,9 @@
 (ROADMAP.md, Phase 7, "Low-level code"). Step 1 of the order of work is
 built (2026-12-06): `Std.Low`, described under [Step 1, as
 built](#step-1-as-built). Step 4, C made of it, is built too (2026-12-17):
-[Step 4, as built](#step-4-as-built). The rest is not; names and syntax
-there are sketches, and the open questions are at the end.*
+[Step 4, as built](#step-4-as-built); and step 2's proofs, as far as tests
+give them: [Step 2, as built](#step-2-as-built). The rest is not; names
+and syntax there are sketches, and the open questions are at the end.*
 
 ## What it is for
 
@@ -227,7 +228,8 @@ end.
    and a handler that runs the model in pure Idyll. Programs run,
    unverified, on the existing back ends. See [Step 1, as
    built](#step-1-as-built).
-2. **Bounds by types**: `index`/`update` with grade-`0` bound proofs,
+2. **Bounds by types** (in part, 2026-12-17: proofs from tests; see [Step
+   2, as built](#step-2-as-built)): `index`/`update` with grade-`0` bound proofs,
    discharged by the checker where normal forms decide them. No solver yet.
    The proof's form is the one the prelude's arrays take already: see
    [Bounds proofs, as arrays have them](#bounds-proofs-as-arrays-have-them).
@@ -351,7 +353,8 @@ Left for step 2: `Buffer`'s constructor is public, as Std's constructors
 are, so `Buffer.Buffer [p]` can claim any length. That is harmless while
 the model checks every index against the block's own length, and unsound
 once `i < len` is a proof: step 2 must hide the constructor, or check the
-length against the block where a buffer is made.
+length against the block where a buffer is made. (Done: see [Step 2, as
+built](#step-2-as-built).)
 
 ## Step 4, as built
 
@@ -369,6 +372,9 @@ binding the library at the functions' types. The crate is
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
 sum b = go b 0 0
 ```
+
+(Here as it was before step 2, `go` reading with a check; with its index
+proved, the check is gone.)
 
 ```c
 uint32_t sum(uint32_t len, uint32_t *b) {
@@ -436,8 +442,10 @@ The choices it made:
   every branch alike, and not be left pushed at a return or a loop: what
   does otherwise is refused.
 - **What the model catches, the C checks, where it is cheap.** An index
-  out of bounds (checked against the length the buffer's type names, which
-  must be there at run time: the extraction says so if it is not), a length
+  out of bounds through `read` or `write` (checked against the length the
+  buffer's type names, which must be there at run time: the extraction says
+  so if it is not; `index` and `update` take a proof instead, and are not
+  checked, step 2), a length
   past `maxWords` (2^24, as the model has it), a `malloc` that gives
   nothing, and a division by zero each call `IDYLL_LOW_FAULT`, which by
   default writes `fault: index out of bounds (4, 4)` and aborts; a program
@@ -479,15 +487,21 @@ once, by the extraction, from the signature it checked. A call through
 one that does a whole loop a call.
 
 **Measured** (`bench/bytes/`): FNV-1a over a million bytes, fifty times,
-on this 4-core Linux machine with two other builds running; median of 5,
-start-up included. The extracted C, called once from an Idyll program on
-Silo, took 177 ms (best 127); the same loop in ordinary Idyll over an
-`Array UInt8` on Silo, 29.7 s (best 27.1); in Meadow on Silo, 18.4 s; in C
-written by hand, 116 ms (best 110). The extracted C runs within 15% of the
-hand-written C, the difference mostly the bounds check and start-up, and
-some 170 times faster than the ordinary Idyll. (Ordinary Idyll's loop is
-slow for reasons of its own, mostly a sized integer's arithmetic and
-`arrayGetOr` going through the runtime: 550 ns a byte here.)
+on a 4-core Linux machine shared with other builds; median of 5, start-up
+included, milliseconds.
+
+| | with bounds checks (step 4) | indices proved (step 2) |
+| --- | ---: | ---: |
+| extracted C, called once from Idyll on Silo | 177 | **82** |
+| ordinary Idyll, an `Array UInt8`, on Silo | 29 682 | 19 895 |
+| Meadow, on Silo | 18 437 | 13 694 |
+| C written by hand | 116 | 82 |
+
+(The two columns are two runs, the machine less loaded in the second.)
+With its indices proved, the extracted C is the hand-written C's speed, and
+some 240 times ordinary Idyll's. Ordinary Idyll's loop is slow for reasons
+of its own, which this does not touch: a sized integer's arithmetic and
+`arrayGetOr` go through the runtime, some 400 ns a byte here.
 
 **Checked** (`tests/low.rs`): `tests/low/Kernels.idl` has a sum, a reverse
 in place, FNV-1a and Adler-32 of bytes, SHA-256's message schedule, and
@@ -497,6 +511,41 @@ by `runMem` and as C through the binding, and the 40 answers agree. The
 worked example's `sum`, `reverseInto` and `squaresBelow` are extracted and
 called from C. The faults stop the C as they stop the model; arithmetic at
 every width agrees with the model's; and each refusal above says why.
+
+## Step 2, as built
+
+The proofs, in the form arrays have them (below), as far as tests give
+them:
+
+- **A buffer's length cannot be claimed.** `Buffer a len` holds an
+  `Address a len`, a type private to `Std.Low` whose constructor only
+  `malloc` and `alloca` use. `Buffer.Buffer` is still public, but it can
+  only be given what a buffer of that very type holds: `Buffer.Buffer a :
+  Buffer UInt32 100` for an `a` taken out of a `Buffer UInt32 2` is a type
+  error, and so is making an `Address` outside `Std.Low`. (Idyll has no
+  constructors private to a public type; this gives the same.)
+- **`index` and `update` take `(ok : [0] So (i < len))`**, erased, and
+  the extracted C checks nothing for them. The loop's own test gives the
+  proof:
+
+  ```idyll
+  go b i acc = case holds (i < len) of
+    Just ok -> go b (i + 1) (acc + index b i ok)
+    Nothing -> acc
+  ```
+
+  The extraction makes `case holds t of { Just ok -> ..; Nothing -> .. }`
+  an `if (t)`, the proof nothing in C.
+- **`read` and `write` check**: they take no proof, and the model stops at
+  `OutOfBounds`, as the C does. An index the program has no test for, such
+  as `len - 1 - i`, is read so, or tested with `holds` (a test the C makes,
+  where it would have checked anyway).
+
+Not yet: an index known when compiled (`index w 3` of a `Buffer UInt32
+64`) still needs a test, as natives never compute in either checker, so
+`So (uint32Lt 3 64)` is not `So True`. That is the rest of step 2, below:
+the sized integers' natives computing on literals in types, in both
+checkers, and `@hint oh : So True`.
 
 ## Bounds proofs, as arrays have them
 

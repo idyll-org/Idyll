@@ -1,7 +1,9 @@
 -- Loops over buffers, written against Std.Low and marked @extract: the
 -- extraction tests (tests/low.rs) make C of them, and hold it to the model.
+-- Most index with a proof, which the loop's test gives (`holds`), and the C
+-- checks nothing; SHA-256's schedule reads with `read`, which checks.
 
-use Std.Low (Mem, Buffer, index, update, malloc, alloca, free, withFrame, pushFrame, popFrame)
+use Std.Low (Mem, Buffer, index, update, read, write, malloc, alloca, free, withFrame, pushFrame, popFrame)
 use Std.Num.Bits (Bits, bitXor, bitOr, bitAnd, shl, ushr)
 
 -- A buffer's sum, wrapping at 2^32.
@@ -12,7 +14,9 @@ sum b = sumFrom b 0 0
 
 @terminating
 sumFrom : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem
-sumFrom b i acc = if i < len then sumFrom b (i + 1) (acc + index b i) else acc
+sumFrom b i acc = case holds (i < len) of
+  Just ok -> sumFrom b (i + 1) (acc + index b i ok)
+  Nothing -> acc
 
 -- A buffer reversed where it is, by swapping its ends.
 @pub
@@ -25,11 +29,16 @@ swapFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! M
 swapFrom b i =
   if i < len / 2 then
     let j = len - 1 - i in
-    let x = index b i in
-    let y = index b j in
-    let u = update b i y in
-    let v = update b j x in
-    swapFrom b (i + 1)
+    case holds (i < len) of
+      Just ok -> case holds (j < len) of
+        Just ok2 ->
+          let x = index b i ok in
+          let y = index b j ok2 in
+          let u = update b i ok y in
+          let v = update b j ok2 x in
+          swapFrom b (i + 1)
+        Nothing -> ()
+      Nothing -> ()
   else ()
 
 -- FNV-1a, 32 bits, of a buffer of bytes.
@@ -40,7 +49,9 @@ fnv1a b = fnvFrom b 0 2166136261
 
 @terminating
 fnvFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> (h : UInt32) -> UInt32 ! Mem
-fnvFrom b i h = if i < len then fnvFrom b (i + 1) (bitXor h (toUInt32 (index b i)) * 16777619) else h
+fnvFrom b i h = case holds (i < len) of
+  Just ok -> fnvFrom b (i + 1) (bitXor h (toUInt32 (index b i ok)) * 16777619)
+  Nothing -> h
 
 -- Adler-32 of a buffer of bytes.
 @pub
@@ -50,11 +61,11 @@ adler32 b = adlerFrom b 0 1 0
 
 @terminating
 adlerFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> (a : UInt32) -> (s : UInt32) -> UInt32 ! Mem
-adlerFrom b i a s =
-  if i < len then
-    let a2 = (a + toUInt32 (index b i)) % 65521 in
+adlerFrom b i a s = case holds (i < len) of
+  Just ok ->
+    let a2 = (a + toUInt32 (index b i ok)) % 65521 in
     adlerFrom b (i + 1) a2 ((s + a2) % 65521)
-  else bitOr (shl s 16) a
+  Nothing -> bitOr (shl s 16) a
 
 -- SHA-256's message schedule: the 48 words after the first 16, each made of
 -- four before it.
@@ -76,15 +87,17 @@ schedule w = scheduleFrom w 16
 scheduleFrom : (w : Buffer UInt32 64) -> (t : UInt32) -> () ! Mem
 scheduleFrom w t =
   if t < 64 then
-    let x = sigma1 (index w (t - 2)) + index w (t - 7) + sigma0 (index w (t - 15)) + index w (t - 16) in
-    let u = update w t x in
+    let x = sigma1 (read w (t - 2)) + read w (t - 7) + sigma0 (read w (t - 15)) + read w (t - 16) in
+    let u = write w t x in
     scheduleFrom w (t + 1)
   else ()
 
 -- Bytes of a pattern, `i * 7 + 3` at `i`.
 @terminating
 pattern : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-pattern b i = if i < len then (let u = update b i (toUInt8 (i * 7 + 3)) in pattern b (i + 1)) else ()
+pattern b i = case holds (i < len) of
+  Just ok -> let u = update b i ok (toUInt8 (i * 7 + 3)) in pattern b (i + 1)
+  Nothing -> ()
 
 -- Each of the above, on `n` bytes of the pattern, made and freed here: what
 -- the tests run on the model and as C, and compare.
@@ -133,7 +146,9 @@ squaresOf n =
 
 @terminating
 squares : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem
-squares b i = if i < len then (let u = update b i (i * i) in squares b (i + 1)) else ()
+squares b i = case holds (i < len) of
+  Just ok -> let u = update b i ok (i * i) in squares b (i + 1)
+  Nothing -> ()
 
 -- The schedule of the words `seed + i`, summed.
 @pub
@@ -149,13 +164,13 @@ scheduleOf seed =
 
 @terminating
 fill : (w : Buffer UInt32 64) -> (seed : UInt32) -> (i : UInt32) -> () ! Mem
-fill w seed i = if i < 16 then (let u = update w i (seed * 2654435761 + i) in fill w seed (i + 1)) else ()
+fill w seed i = if i < 16 then (let u = write w i (seed * 2654435761 + i) in fill w seed (i + 1)) else ()
 
 -- Faults: what the model stops at, and the C does too.
 @pub
 @extract
 pastTheEnd : (n : [] UInt32) -> UInt32 ! Mem
-pastTheEnd n = let b = malloc (1 : UInt32) n in index b n
+pastTheEnd n = let b = malloc (1 : UInt32) n in read b n
 
 @pub
 @extract

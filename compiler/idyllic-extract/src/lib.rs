@@ -15,7 +15,8 @@
 //! | `malloc x n`, `free b`                  | `malloc`, `free`                   |
 //! | `alloca x n` in a frame                 | an array local to a block          |
 //! | `pushFrame ()` .. `popFrame ()`, `withFrame` | `{` .. `}`                    |
-//! | `index b i`, `update b i x`             | `b[i]`, `b[i] = x`, bounds checked |
+//! | `index b i ok`, `update b i ok x`       | `b[i]`, `b[i] = x`: `ok` proved it |
+//! | `read b i`, `write b i x`               | the same, bounds checked           |
 //! | a function                              | a C function; a call of itself in  |
 //! |                                         | tail position, a loop              |
 //!
@@ -24,8 +25,8 @@
 //! other than `Mem`, and a function still generic in a type.
 //!
 //! The C checks what the model (`runMem`) catches as it runs where checking
-//! costs little: an index out of bounds (until the index comes with a proof,
-//! step 2), a length past the model's `maxWords`, a `malloc` that gives
+//! costs little: an index out of bounds (where it comes with no proof, by
+//! `read` and `write`), a length past the model's `maxWords`, a `malloc` that gives
 //! nothing, and division by zero. Each stops the program, saying which, as
 //! the model would stop the run. A use after `free` or after a frame is
 //! popped is not checked: step 3 proves those away.
@@ -316,6 +317,9 @@ enum Local {
     Unit,
     /// a C variable, or an expression with no effects (a literal)
     Val(String, CTy),
+    /// what `holds test` gives, a `Maybe (So test)`: `Just` a proof, which
+    /// is nothing at run time, exactly where the C test (a variable) is true
+    Holds(String),
 }
 
 /// What is done with a value a term computes, where it is in tail position.
@@ -424,6 +428,11 @@ impl Extractor<'_> {
             Some(("Std", path)) => path.strip_prefix("Low.").map(|p| p.strip_prefix("Mem.").unwrap_or(p)),
             _ => None,
         }
+    }
+
+    /// Whether the constructor `u` is `ty`'s `name` (the prelude's).
+    fn ctor_is(&self, u: usize, ty: &str, name: &str) -> bool {
+        self.symbol(u).is_some_and(|(p, path)| p == "Prelude" && path == format!("{ty}.{name}"))
     }
 
     /// What a definition's name says it is, for messages.
@@ -798,8 +807,46 @@ impl Fn<'_, '_> {
                             Ok(())
                         }
                     }
+                } else if let Some(test) = self.holds(b, s, scrut)? {
+                    // `case holds t of { Just ok -> ..; Nothing -> .. }`: a
+                    // test, the proof in its first branch nothing in C
+                    let at = b.frames;
+                    let mut branches = Vec::new();
+                    for want in ["Just", "Nothing"] {
+                        let Some(alt) = alts.iter().find(|a| matches!(a.head, Head::Con(u) if self.x.ctor_is(u, "Maybe", want))) else {
+                            branches.push(None);
+                            continue;
+                        };
+                        branches.push(Some(alt));
+                    }
+                    b.line(format!("if ({test}) {{"));
+                    for (k, alt) in branches.into_iter().enumerate() {
+                        if k == 1 {
+                            b.line("} else {");
+                        }
+                        b.depth += 1;
+                        match alt {
+                            Some(alt) => {
+                                let inner = self.x.typer.alt_scope(s, scrut, alt);
+                                let n = inner.len() - s.len();
+                                for _ in 0..n {
+                                    self.env.push(Local::Erased);
+                                }
+                                let r = self.tail(b, &inner, &alt.body, dest);
+                                for _ in 0..n {
+                                    self.env.pop();
+                                }
+                                r?;
+                            }
+                            None => b.line("abort();"),
+                        }
+                        self.same_frames(b, at)?;
+                        b.depth -= 1;
+                    }
+                    b.line("}");
+                    Ok(())
                 } else {
-                    Err(format!("{}: a case on data, which is not extracted: only on Bool", b.name))
+                    Err(format!("{}: a case on data, which is not extracted: only on Bool, and on what holds gives", b.name))
                 }
             }
             Core::Runtime(Note::Has(_), inner) | Core::BoxIntro(inner) | Core::Unbox(inner) => self.tail(b, s, inner, dest),
@@ -905,6 +952,9 @@ impl Fn<'_, '_> {
         if let Core::Runtime(Note::Erased, _) = &**rhs {
             return Ok(Local::Erased);
         }
+        if let Some(test) = self.holds(b, s, rhs)? {
+            return Ok(Local::Holds(test));
+        }
         let t = match self.type_of(s, rhs) {
             Ok(t) => t,
             Err(why) => {
@@ -974,6 +1024,7 @@ impl Fn<'_, '_> {
                 VarIs::Local(Local::Val(e, t)) => Ok((e, t)),
                 VarIs::Local(Local::Unit) => Ok((String::new(), CTy::Unit)),
                 VarIs::Local(Local::Erased) => Err(format!("{}: {x} is used at run time, but is nothing there", b.name)),
+                VarIs::Local(Local::Holds(_)) => Err(format!("{}: {x}, what holds gave, is used other than by a case on it", b.name)),
                 VarIs::Top(_) | VarIs::Prim(_) | VarIs::Builtin => self.call(b, s, c, c, &[]),
             },
             Core::App(..) | Core::Opaque(..) | Core::Prim(_) => {
@@ -1009,6 +1060,28 @@ impl Fn<'_, '_> {
         let v = b.temp("t", t);
         b.line(format!("{v} = {e};"));
         v
+    }
+
+    /// The test, as a C variable, if `c` is what `holds test` gives.
+    fn holds(&mut self, b: &mut Body, s: &Scope, c: &Rc<Core>) -> R<Option<String>> {
+        let mut c = c;
+        while let Core::Runtime(_, inner) = &**c {
+            c = inner;
+        }
+        if let Core::Var(i, _) = &**c {
+            if let VarIs::Local(Local::Holds(t)) = self.var(s, *i) {
+                return Ok(Some(t));
+            }
+            return Ok(None);
+        }
+        let (head, args) = spine(c);
+        let is_holds = self.head_unique(s, &head).is_some_and(|u| self.x.symbol(u) == Some(("Prelude", "holds")));
+        if !is_holds || args.len() != 1 {
+            return Ok(None);
+        }
+        let (e, _) = self.value(b, s, &args[0])?;
+        let v = self.held(b, e, &CTy::Bool);
+        Ok(Some(v))
     }
 
     /// The definition `head` is, if it is one.
@@ -1344,9 +1417,13 @@ impl Fn<'_, '_> {
         };
         let partly = |n: usize| if args.len() == n { Ok(()) } else { Err(format!("{}: Std.Low's {name} partly applied, a closure", b.name)) };
         match name {
-            // index {a} {len} dict b i
-            "index" | "update" => {
-                partly(if name == "index" { 5 } else { 6 })?;
+            // index {a} {len} dict b i ok, update {a} {len} dict b i ok x:
+            // the proof says the index is in bounds, and nothing is checked;
+            // read {a} {len} dict b i, write {a} {len} dict b i x: checked
+            "index" | "update" | "read" | "write" => {
+                let proved = name == "index" || name == "update";
+                let writes = name == "update" || name == "write";
+                partly(5 + usize::from(proved) + usize::from(writes))?;
                 let t = elem(self, 0).map_err(|why| format!("{}: {why}", b.name))?;
                 let len = unerased(&args[1]).clone();
                 let (buf, _) = self.value(b, s, &args[3])?;
@@ -1354,16 +1431,18 @@ impl Fn<'_, '_> {
                 let i = self.held(b, i, &CTy::Num(NumTy::Word(Width::U32)));
                 // (what is written is worked out first, as Idyll gives a
                 // function its arguments before it runs)
-                let x = if name == "update" {
-                    let (x, _) = self.value(b, s, &args[5])?;
+                let x = if writes {
+                    let (x, _) = self.value(b, s, &args[5 + usize::from(proved)])?;
                     Some(self.held(b, x, &t))
                 } else {
                     None
                 };
-                let (n, _) = self.value(b, s, &len).map_err(|why| {
-                    format!("{why}: the bounds check of {name} needs the buffer's length at run time: take it as {{len : [] UInt32}}")
-                })?;
-                b.line(format!("if (!({i} < {n})) IDYLL_LOW_FAULT(\"index out of bounds\", (int64_t){i}, (int64_t){n});"));
+                if !proved {
+                    let (n, _) = self.value(b, s, &len).map_err(|why| {
+                        format!("{why}: the bounds check of {name} needs the buffer's length at run time: take it as {{len : [] UInt32}}, or give {} a proof that the index is in bounds", if writes { "update" } else { "index" })
+                    })?;
+                    b.line(format!("if (!({i} < {n})) IDYLL_LOW_FAULT(\"index out of bounds\", (int64_t){i}, (int64_t){n});"));
+                }
                 match x {
                     None => {
                         let v = b.temp("x", &t);

@@ -82,6 +82,16 @@ fn the_c_answers_as_the_model_does() {
     let dir = scratch("kernels");
     let x = extracted(&single("Kernels", KERNELS), &dir);
     assert!(x.functions.iter().any(|f| f.c_name == "fnv1a"), "{:?}", x.functions);
+    // an index proved in bounds is not checked; one read with `read` is
+    let body = |name: &str| {
+        let lines: Vec<&str> = x.c.lines().skip_while(|l| !(l.contains(&format!(" {name}(")) && l.ends_with(") {"))).collect();
+        let end = lines.iter().position(|l| *l == "}").expect("its end");
+        lines[..end].join("\n")
+    };
+    for proved in ["idyll_sumFrom", "idyll_fnvFrom", "idyll_adlerFrom", "idyll_swapFrom", "idyll_pattern"] {
+        assert!(!body(proved).contains("IDYLL_LOW_FAULT"), "{}", body(proved));
+    }
+    assert_eq!(body("idyll_scheduleFrom").matches("index out of bounds").count(), 5, "{}", body("idyll_scheduleFrom"));
     let binding = std::fs::read_to_string(dir.join("KernelsC.idl")).expect("the binding");
     let lib = dir.join(idyllic::extract::library_file("kernels"));
     let host = HOST.replace("LIBRARY", &lib.display().to_string());
@@ -173,7 +183,7 @@ fn the_faults_the_model_catches_stop_the_c() {
     assert_eq!(model.evaluation, Some(Evaluation::Value("(Err (OutOfBounds 0 4 4), Err (TooBig 4294967295), Err (Freed 0))".into())), "{:#?}", model.diagnostics);
 }
 
-const LOW: &str = "use Std.Low (Mem, Buffer, index, update, malloc, alloca, free, pushFrame, popFrame, withFrame)\n\n";
+const LOW: &str = "use Std.Low (Mem, Buffer, index, update, read, write, malloc, alloca, free, pushFrame, popFrame, withFrame)\n\n";
 
 /// What is not in the fragment is refused, saying why: a closure, data,
 /// an effect other than `Mem`, a function generic in a type, frames that do
@@ -206,8 +216,8 @@ fn what_the_fragment_cannot_have_is_refused() {
     says("@extract\nf : (n : UInt32) -> () ! Mem\nf n = pushFrame ()\n", "it returns with a frame still pushed");
     // a bounds check needs the length
     says(
-        "@extract\nf : {len : UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem\nf b = index b 0\n",
-        "the bounds check of index needs the buffer's length at run time",
+        "@extract\nf : {len : UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem\nf b = read b 0\n",
+        "the bounds check of read needs the buffer's length at run time",
     );
     // and nothing marked
     assert!(refused("f : (x : UInt32) -> UInt32\nf x = x\n").contains("nothing is marked @extract"));
