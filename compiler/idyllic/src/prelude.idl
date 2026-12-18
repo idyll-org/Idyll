@@ -1219,4 +1219,95 @@ getRef : {a : Type} -> Ref a -> a ! Mut
 @native
 setRef : {a : Type} -> Ref a -> (x : [] a) -> () ! Mut
 
-effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div}
+-- Green threads, as Meadow's (`Std.Thread` is written over these): each
+-- with a heap of its own, run on every core by the runtime. Starting one,
+-- waiting for one and a channel's sending and receiving are the effect
+-- `Thread`, which the runtime does itself, as it does `Mut`'s. Threads
+-- share nothing mutable: what crosses -- the function a thread is started
+-- with and what it captures, a message, an answer -- is copied, and a
+-- `Ref` or a mutable array that would cross is refused when it runs; what
+-- is sent is unrestricted (`[]`), so a linear value never is.
+effect Thread where
+
+-- A transaction's control, never resumed (`Std.Stm`'s `atomically` and
+-- `orElse` handle it), and the runtime's log, which the natives below
+-- that end in `Stm` read and write.
+effect Stm where
+  retrySignal : {a : Type} -> () -> a
+  conflictSignal : {a : Type} -> () -> a
+
+-- What a thread may do: only what the runtime answers itself, since it
+-- starts with no handlers. Another effect it uses it handles itself.
+-- (`Abort`, which the program's entry handles, is not here.)
+effect Runtime = {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}
+
+@native
+Task : Type -> Type
+
+@native
+Channel : Type -> Type
+
+@native
+TVar : Type -> Type
+
+-- Start running `body ()` on a thread of its own, which may do what the
+-- runtime answers (`Runtime`, written out: a native comes before the
+-- names of rows).
+@native
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+
+-- Wait for a thread to end, and take a copy of what it answered.
+@native
+threadAwait : {a : Type} -> Task a -> a ! Thread
+
+@native
+threadYield : () -> () ! Thread
+
+@native
+threadCancel : {a : Type} -> Task a -> () ! Thread
+
+@native
+threadCancelled : () -> Bool ! Thread
+
+@native
+channelNew : {a : Type} -> () -> Channel a ! Thread
+
+@native
+channelSend : {a : Type} -> Channel a -> (x : [] a) -> () ! Thread
+
+@native
+channelReceive : {a : Type} -> Channel a -> a ! Thread
+
+@native
+stmNew : {a : Type} -> (x : [] a) -> TVar a ! Stm
+
+@native
+stmNewIO : {a : Type} -> (x : [] a) -> TVar a ! Thread
+
+-- What a transaction sees in `tv`; `Nothing` if it was written since the
+-- transaction began, which is a conflict.
+@native
+stmRead : {a : Type} -> TVar a -> Maybe a ! Stm
+
+@native
+stmWrite : {a : Type} -> TVar a -> (x : [] a) -> () ! Stm
+
+@native
+stmBegin : () -> () ! Thread
+
+@native
+stmCommit : () -> Bool ! Thread
+
+@native
+stmWait : () -> () ! Thread
+
+@native
+stmNest : () -> () ! Stm
+
+@native
+stmMerge : () -> () ! Stm
+
+@native
+stmRollback : () -> () ! Stm
+
+effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}

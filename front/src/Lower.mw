@@ -236,7 +236,7 @@ data Head2 = HCall Sym | HCon Sym | HPerform Sym Bool | HPrim String Bool
 
 -- Whether a native gives back whatever an array or a cell holds, which only
 -- a binder can say how it is represented (what `HPrim`'s `Bool` says).
-fun readsStored (n : String) : Bool = n == "arrayAt" or n == "arrayGetOr" or n == "getRef"
+fun readsStored (n : String) : Bool = V.elem n ["arrayAt", "arrayGetOr", "getRef", "threadAwait", "channelReceive"]
 
 record L s = {
   tc : Checker s,
@@ -3474,9 +3474,11 @@ fun numberRep (t : String) : Rep = if t == "Int" then Rep.I64 else Rep.Number t
 
 fun nativeArity (n : String) : Int =
   if M.isSome (N.ofName n) then M.unwrapOr 0 (M.map (\p -> N.arity (fst p)) (N.ofName n))
-  else if V.elem n ["Array", "MArray", "Ref", "FfiArg", "FfiAnswer"] then 0
+  else if V.elem n ["Array", "MArray", "Ref", "FfiArg", "FfiAnswer", "Task", "Channel", "TVar"] then 0
   else if n == "ffiArg" then 4
   else if V.elem n ["ffiAnswerInt", "ffiAnswerFloat", "ffiAnswerText"] then 1
+  else if V.elem n ["threadSpawn", "threadAwait", "threadYield", "threadCancel", "threadCancelled", "channelNew", "channelReceive", "stmNew", "stmNewIO", "stmRead", "stmBegin", "stmCommit", "stmWait", "stmNest", "stmMerge", "stmRollback"] then 1
+  else if V.elem n ["channelSend", "stmWrite"] then 2
   else if V.elem n ["arrayLen", "arrayPop", "arrayFromList", "arrayToList", "marrayLen", "marrayFreeze", "marrayThaw", "newRef", "getRef"] then 1
   else if V.elem n ["stringByteLength", "stringToChars", "charsToString", "charCode", "charFromCode", "stringHash", "charHash", "boolHash", "stringToBytes", "bytesToString", "bytesToHex", "bytesFromHex"] then 1
   else if V.elem n ["arrayAt", "arrayPush", "arrayConcat", "marrayNew", "marrayGet", "setRef", "stringByteAt", "stringCompare"] then 2
@@ -3497,6 +3499,9 @@ fun nativeApp (l : L s) (env : LEnv s) (whole : Tm) (ni : (String, Int)) (args :
       (match helper with
        | Just (s, ps) -> call l env whole s ps (V.map (\x -> Arg.Of x) args) wants k
        | None ->
+           -- what a transaction reads is answered as the runtime's optional
+           -- value, the prelude's `Maybe`, which is so declared
+           let wj = if n == "stmRead" then (let j = preludeCtor l "Just" in ()) else () in
            let number = N.ofName n in
            let reps =
              if M.isSome number then M.map (\p -> match p with | (op, t) -> V.map numberRep (N.takesEach op t)) number
@@ -3523,6 +3528,12 @@ fun nativeApp (l : L s) (env : LEnv s) (whole : Tm) (ni : (String, Int)) (args :
              else if n == "newRef" then Just [Rep.Any]
              else if n == "getRef" then Just [Rep.Ptr]
              else if n == "setRef" then Just [Rep.Ptr, Rep.Any]
+             -- a thread's, a channel's and a transaction's (`threadSpawn` is a
+             -- `def`, which says how the thread's answer is held)
+             else if V.elem n ["threadAwait", "threadCancel", "channelReceive", "stmRead"] then Just [Rep.Ptr]
+             else if V.elem n ["threadYield", "threadCancelled", "channelNew", "stmBegin", "stmCommit", "stmWait", "stmNest", "stmMerge", "stmRollback"] then Just [Rep.Unit]
+             else if n == "channelSend" or n == "stmWrite" then Just [Rep.Ptr, Rep.Any]
+             else if n == "stmNew" or n == "stmNewIO" then Just [Rep.Any]
              else None
            in
            (match reps with
@@ -3536,7 +3547,7 @@ fun nativeApp (l : L s) (env : LEnv s) (whole : Tm) (ni : (String, Int)) (args :
                 let op =
                   match number with
                   | Just (o, t) -> N.prim o t
-                  | None -> if V.elem n ["stringHash", "charHash", "boolHash"] then "hash" else if n == "arrayAt" then "arrayGet" else n
+                  | None -> if V.elem n ["stringHash", "charHash", "boolHash"] then "hash" else if n == "arrayAt" then "arrayGet" else if n == "stmNewIO" then "stmNew" else n
                 in
                 if V.len args < all then partial l env whole (Head2.HPrim op (readsStored n)) params (V.map (\x -> Arg.Of x) args) [] k
                 else
@@ -4172,6 +4183,9 @@ fun declarations (l : L s) (entry : Maybe Sym) (answer : Bool) : String ! { St s
           (match Hm.lookup u l.symbols with
            | Just ("Prelude", _) ->
                let on = match opInfo l u with | Just (OpInfo.OpInfo n _ _ _ _ _) -> n | None -> "" in
+               -- (a transaction's control, which `Std.Stm` always handles:
+               -- `Stm` is no effect of the world's)
+               if V.elem on ["retrySignal", "conflictSignal"] then [] else
                (match V.find (\nr -> fst nr == on) nativeOps with
                 | Just (_, runtime) -> vecOf (M.map (\s -> (s, runtime)) (symbol l u))
                 | None ->
@@ -4819,6 +4833,7 @@ fun nativeHelper (l : L s) (n : String) : Maybe (Sym, [Param]) ! { St s | e } =
     else if n == "stringByteAt" then Just [Rep.Str, Rep.I64]
     else if n == "ffiArg" then Just [Rep.I64, Rep.I64, Rep.Number "Float", Rep.Str]
     else if V.elem n ["ffiAnswerInt", "ffiAnswerFloat", "ffiAnswerText"] then Just [Rep.Ptr]
+    else if n == "threadSpawn" then Just [Rep.Ptr]
     else None
   in
   -- `stringByteAt` and those of `Std.Ffi` take no type, and so no descriptor
@@ -4977,5 +4992,11 @@ fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
     let m = name l "m" in
     let op = if n == "marrayFreeze" then "stFreeze" else "stThaw" in
     let w = push (mk sym [Binder.Binder m Rep.Ptr] k (sPrim l op [var m] [kv])) in
+    Just ()
+  -- the runtime's, told first how what the thread answers is held, which
+  -- nothing else at the spawn says (`docs/CUT.md`)
+  else if n == "threadSpawn" then
+    let f = name l "f" in
+    let w = push (mk sym [Binder.Binder f Rep.Ptr] k (sPrim l "threadSpawn" [pDesc l elem, var f] [kv])) in
     Just ()
   else None

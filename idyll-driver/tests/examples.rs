@@ -116,6 +116,15 @@ fn buffers_run_on_the_model_of_memory_and_its_faults_are_caught() {
 }
 
 #[test]
+fn threads_share_work_a_channel_and_accounts() {
+    assert_eq!(
+        printed("threads"),
+        "fib, on three threads: 6765, 10946, 17711\n1 to 1000, from two threads: 500500\n\
+         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n"
+    );
+}
+
+#[test]
 fn the_interpreter_runs_its_programs() {
     let out = printed("interpreter");
     for line in [

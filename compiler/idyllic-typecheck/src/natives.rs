@@ -65,12 +65,13 @@ impl Checker {
             let fits = match native.is_type() {
                 // a type constructor: its kind ends in a universe
                 true => ends_in_universe(&sig),
-                // (a cell's operations end in `Mut`, and only they)
+                // (a cell's operations end in `Mut`, a thread's in `Thread`, a
+                // transaction's in `Stm`, and only they)
                 // (and a proof, `arrayAt`'s, is an argument at grade 0)
                 false => {
                     arity == native.arity() + native.proofs()
                         && erased_last(&sig, native.proofs())
-                        && ends_in_effects(&sig) == native.is_mutation()
+                        && ends_in_effects(&sig) == native.effect().is_some()
                 }
             };
             if !fits && !matches!(*sig, Core::Error) {
@@ -84,7 +85,10 @@ impl Checker {
                         1 => " then a proof at grade 0,".to_string(),
                         p => format!(" then {p} proofs at grade 0,"),
                     };
-                    let effects = if native.is_mutation() { "ends in the effect Mut" } else { "has no effects" };
+                    let effects = match native.effect() {
+                        Some(e) => format!("ends in the effect {e}"),
+                        None => "has no effects".to_string(),
+                    };
                     format!("it takes {n} argument{s} at run time, after any implicit ones,{proofs} and {effects}")
                 };
                 self.error(n.id, TypeErrorKind::NativeSignature(n.name.text.clone(), why));

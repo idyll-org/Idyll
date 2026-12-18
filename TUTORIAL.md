@@ -3068,7 +3068,7 @@ The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
 ```
-effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div}
+effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
 with these operations (and `Maybe` and `Result` declared alongside,
@@ -3085,6 +3085,7 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | `Abort` | `abort : {a : Type} -> String -> a`, which gives up: unhandled, it writes its message to standard error and exits with status 1 |
 | `Log` | `logAt : Int -> String -> ()`, a line at a level from 0 (debug) to 3 (error): unhandled, it goes to standard error with the time and level, if `MEADOW_LOG` lets it (`Std.Log` has `info` and the rest, and handlers that capture or silence it) |
 | `Mut` | no operations a handler could take: `newRef : {a : Type} -> a -> Ref a ! Mut`, `getRef : {a : Type} -> Ref a -> a ! Mut` and `setRef : {a : Type} -> Ref a -> a -> () ! Mut` are the runtime's own, on cells (`Ref a`) that may be shared, held in many places and changed through any of them (`Std.Ref` has the rest: `modify`, `swap`, `bump`, ...) |
+| `Thread` | no operations a handler could take: starting a green thread, waiting for one, and a channel's sending and receiving are the runtime's own (see [Threads](#threads)) |
 
 The runtime prints only strings. `putStrLn` and `printInt` are ordinary
 prelude functions over `putStr`, not operations, so a handler of
@@ -3175,7 +3176,7 @@ ask : () -> Int ! Ask
 main () = printInt (ask ())
 
 Error: effects not allowed
-   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Fs, Process, Random, Time, Test, Abort, Log, Mut}
+   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Thread}
 ```
 
 A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
@@ -3191,9 +3192,50 @@ main () = case readLine () of
   Nothing -> putStrLn "hello, whoever you are"
 ```
 
-In the REPL, defining `main` doesn't run it; `main ()` does. Meadow's
-`Eff` also has `Mut` and `Thread`: Idyll's references will be linear
-values rather than an effect, and threads come later.
+In the REPL, defining `main` doesn't run it; `main ()` does.
+
+### Threads
+
+`Std.Thread` has Meadow's green threads, and `Std.Stm` its transactions.
+A thread is cheap, a small heap of its own, and the runtime runs them on
+every core:
+
+```
+use Std.Thread as Thread
+use Std.Stm as Stm
+
+produce : Channel Int -> Int -> Int -> () ! Thread
+produce ch i n = if i >= n then () else let u = Thread.send ch i in produce ch (i + 1) n
+
+main : () -> () ! Eff
+main () =
+  let ch = Thread.newChannel () in
+  let p = Thread.spawn (\u -> produce ch 0 10) in
+  let total = Stm.newTVarIO 0 in
+  let ws = Thread.parMap (\i -> Stm.atomically (\u -> Stm.modifyTVar total (\x -> x + i))) (1 :: 2 :: 3 :: Nil) in
+  let first = Thread.receive ch in
+  printInt (first + Stm.readTVarIO total)
+```
+
+Threads share nothing mutable: what reaches another thread (the function
+it was started with and what that captures, a message, an answer) is a
+copy. So what is sent is unrestricted, `[]`: a linear value, a mutable
+array, is never sent, and a `Ref` that would cross is refused when the
+program runs. A `Task a`, a `Channel a` and a `TVar a` are the runtime's
+handles, and may be shared freely.
+
+What a spawned function may do is in its type: it starts with no
+handlers, so it has at most `Runtime`, the effects the runtime answers
+itself (`Eff` without `Abort`). One of the spawning thread's own handlers
+it cannot reach, and that is a type error; an effect it handles itself it
+may use. A transaction, `atomically`'s argument, has only `Stm`: it cannot
+print or spawn, and so it can be run again when it collides with
+another, without anyone telling. `retry` waits for what it read to
+change, and `orElse` tries another transaction instead.
+
+Threads run only on Meadow's runtimes, Glade and Silo. The reference
+interpreter, and front/'s CEK machine, stop at a thread's first
+operation, saying they run no threads.
 
 ## Modules and packages
 
@@ -4475,8 +4517,9 @@ These aren't implemented yet. This section shrinks as they land.
 - **More of effects.** Natively, a program with a handler keeps every
   continuation on the heap, even where its grade says it is resumed once
   or not at all (Meadow's fast paths for those, and for tail-resumptive
-  clauses, aren't here yet). Of Meadow's world there are no references,
-  threads or subprocesses yet, nor bytes or file metadata, and a `String`
+  clauses, aren't here yet). Of Meadow's world there are no
+  subprocesses yet, nor threads' releases (`bracket`, `defer`), `race` or
+  `timeout`, nor bytes or file metadata, and a `String`
   can only be printed, written or passed on, not built or taken apart. Rows
   are sets, so a handler can't handle one `State Int` and leave another,
   and a function type with a smaller row isn't accepted where one with a

@@ -1,0 +1,42 @@
+-- Meadow's benchmarks/tasks/matmul/matmul.mw: a 256x256 multiply of flat
+-- arrays of doubles, `i k j` order, every value a small whole number.
+-- Meadow's `runSt` arrays are Idyll's linear `St` arrays, each operation
+-- giving the array back, so the loops thread the arrays through `forRange`.
+-- A read is `getOr 0.0`, since `forRange`'s body may not abort; Meadow's `get`
+-- checks its index too.
+use Std.Console (println)
+use Std.St as St
+use Std.St (StArray)
+
+n : Int
+n = 256
+
+-- a and b filled in one loop, as Meadow's does
+fill : (i : [] Int) -> (ab : (StArray Float, StArray Float)) -> (StArray Float, StArray Float)
+fill i ab = St.forRange 0 n (\(j : [] Int) (st : (StArray Float, StArray Float)) -> case st of
+  (a, b) -> (St.set a (i * n + j) (toFloat ((i + j) % 10)), St.set b (i * n + j) (toFloat ((i * j) % 10)))) ab
+
+-- c[i][j] += aik * b[k][j], for every j
+row : (i : [] Int) -> (k : [] Int) -> (aik : [] Float) -> (bc : (StArray Float, StArray Float)) -> (StArray Float, StArray Float)
+row i k aik bc = St.forRange 0 n (\(j : [] Int) (st : (StArray Float, StArray Float)) -> case st of
+  (b, c) -> case St.getOr 0.0 c (i * n + j) of
+    (cb, c2) -> let [cij] = cb in case St.getOr 0.0 b (k * n + j) of
+      (bb, b2) -> let [bkj] = bb in (b2, St.set c2 (i * n + j) (cij + aik * bkj))) bc
+
+multiply : (i : [] Int) -> (abc : (StArray Float, StArray Float, StArray Float)) -> (StArray Float, StArray Float, StArray Float)
+multiply i abc = St.forRange 0 n (\(k : [] Int) (st : (StArray Float, StArray Float, StArray Float)) -> case st of
+  (a, b, c) -> case St.getOr 0.0 a (i * n + k) of
+    (ab, a2) -> let [aik] = ab in case row i k aik (b, c) of
+      (b2, c2) -> (a2, b2, c2)) abc
+
+diag : (i : [] Int) -> (acc : [] Float) -> (c : StArray Float) -> Float ! Div
+diag i acc c = if i >= n then (let gone = St.freeze c in acc) else case St.getOr 0.0 c (i * n + i) of
+  (cb, c2) -> let [cii] = cb in diag (i + 1) (acc + cii) c2
+
+product : () -> Float ! Div
+product u = case St.forRange 0 n fill (St.newArray (n * n) 0.0, St.newArray (n * n) 0.0) of
+  (a, b) -> case St.forRange 0 n multiply (a, b, St.newArray (n * n) 0.0) of
+    (a2, b2, c) -> let ga = St.freeze a2 in let gb = St.freeze b2 in diag 0 0.0 c
+
+main : () -> () ! Eff
+main () = println (floor (product ()))
