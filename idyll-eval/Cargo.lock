@@ -302,6 +302,7 @@ dependencies = [
  "idyllic-builtins",
  "idyllic-cut",
  "idyllic-diagnostics",
+ "idyllic-extract",
  "idyllic-hir",
  "idyllic-layout",
  "idyllic-lexer",
@@ -345,6 +346,15 @@ version = "0.1.0-alpha"
 dependencies = [
  "ariadne",
  "idyllic-span",
+]
+
+[[package]]
+name = "idyllic-extract"
+version = "0.1.0-alpha"
+dependencies = [
+ "idyllic-ast",
+ "idyllic-builtins",
+ "idyllic-typecheck",
 ]
 
 [[package]]
