@@ -779,7 +779,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::StmWait
         | Native::StmNest
         | Native::StmMerge
-        | Native::StmRollback => return Err(EvalError::Stopped("the reference interpreter runs no threads".into())),
+        | Native::StmRollback => return Err(EvalError::Stopped("threads run only on Meadow's runtimes".into())),
         // (an argument for C is its parts; no call of C is made here, so
         // nothing ever answers one)
         Native::FfiArgOf => Value::Array(args.to_vec()),

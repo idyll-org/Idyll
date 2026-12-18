@@ -540,7 +540,7 @@ fun native (n : String) (args : [Value]) : Result Halt Value =
   else if n == "ffiArg" then Ok (Value.Array args)
   else if V.elem n ["ffiAnswerInt", "ffiAnswerFloat", "ffiAnswerText"] then Err (Halt.Stopped "the CEK machine calls no C")
   -- (threads, channels and transactions are Meadow's runtimes' alone)
-  else if V.elem n ["threadSpawn", "threadAwait", "threadYield", "threadCancel", "threadCancelled", "channelNew", "channelReceive", "stmNew", "stmNewIO", "stmRead", "stmBegin", "stmCommit", "stmWait", "stmNest", "stmMerge", "stmRollback", "channelSend", "stmWrite"] then Err (Halt.Stopped "the CEK machine runs no threads")
+  else if V.elem n ["threadSpawn", "threadAwait", "threadYield", "threadCancel", "threadCancelled", "channelNew", "channelReceive", "stmNew", "stmNewIO", "stmRead", "stmBegin", "stmCommit", "stmWait", "stmNest", "stmMerge", "stmRollback", "channelSend", "stmWrite"] then Err (Halt.Stopped "threads run only on Meadow's runtimes")
   else if n == "arrayLen" then (match array 0 with | Ok items -> Ok (Value.Int (V.len items)) | Err h -> Err h)
   else if n == "arrayAt" then both (array 0) (int 1) (\items i -> match at items i with | Ok k -> Ok (V.getOr Value.Erased items k) | Err h -> Err h)
   else if n == "arrayGetOr" then both (array 1) (int 2) (\items i -> match at items i with | Ok k -> Ok (V.getOr Value.Erased items k) | Err _ -> Ok (arg 0))
