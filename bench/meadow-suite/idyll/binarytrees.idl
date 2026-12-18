@@ -1,0 +1,28 @@
+-- Meadow's benchmarks/tasks/binarytrees/binarytrees.mw: build a small tree,
+-- walk it, drop it, 67 million nodes over, one long-lived tree kept alive.
+-- Each tip carries the iteration it was built in.
+use Std.Console (println)
+
+data Tree = Tip Int | Fork Tree Tree
+
+build : (v : [] Int) -> (d : [] Int) -> Tree ! Div
+build v d = if d <= 0 then Tree.Tip v else Tree.Fork (build v (d - 1)) (build (v + 1) (d - 1))
+
+check : Tree -> Int
+check (Tree.Tip v) = v
+check (Tree.Fork l r) = check l + check r
+
+trees : (d : [] Int) -> (n : [] Int) -> (acc : [] Int) -> Int ! Div
+trees d n acc = if n == 0 then acc else trees d (n - 1) (acc + check (build n d))
+
+pow2 : (e : [] Int) -> Int ! Div
+pow2 e = if e <= 0 then 1 else 2 * pow2 (e - 1)
+
+depths : (d : [] Int) -> (top : [] Int) -> (acc : [] Int) -> Int ! Div
+depths d top acc = if d > top then acc else depths (d + 2) top (acc + trees d (pow2 (top - d + 4)) 0)
+
+main : () -> () ! Eff
+main () =
+  let top = 18 in
+  let lasting = build 1 top in
+  println (depths 4 top 0 + check lasting)

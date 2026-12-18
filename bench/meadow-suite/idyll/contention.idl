@@ -1,0 +1,48 @@
+-- Meadow's benchmarks/tasks/contention/contention.mw: eight threads moving
+-- money between sixteen accounts, a hundred and fifty thousand transfers in
+-- all, each reading two accounts and writing two as one transaction.
+use Std.Console (println)
+use Std.Thread as Thread
+use Std.Stm as Stm
+
+accounts : Int
+accounts = 16
+
+workers : Int
+workers = 8
+
+moves : Int
+moves = 20000
+
+step : (tvs : [] Array (TVar Int)) -> (spare : [] TVar Int) -> (s : [] Int) -> (n : [] Int) -> () ! {Thread, Div}
+step tvs spare s n =
+  if n <= 0 then ()
+  else
+    let s2 = s * 48271 % 2147483647 in
+    let a = s2 % accounts in
+    let b = s2 / accounts % accounts in
+    let amt = 1 + s2 % 10 in
+    let u = if a == b then () else transfer (arrayGetOr spare tvs a) (arrayGetOr spare tvs b) amt in
+    step tvs spare s2 (n - 1)
+
+transfer : (from : [] TVar Int) -> (to : [] TVar Int) -> (amt : [] Int) -> () ! {Thread, Div}
+transfer from to amt =
+  Stm.atomically (\v ->
+    let w = Stm.modifyTVar from (\x -> x - amt) in
+    Stm.modifyTVar to (\x -> x + amt))
+
+fresh : (i : [] Int) -> List (TVar Int) ! Thread
+fresh i = if i >= accounts then Nil else let tv = Stm.newTVarIO 1000 in tv :: fresh (i + 1)
+
+shown : (tvs : [] List (TVar Int)) -> String ! {Thread, Div}
+shown Nil = ""
+shown (tv :: Nil) = showInt (Stm.readTVarIO tv)
+shown (tv :: rest) = let x = showInt (Stm.readTVarIO tv) in x ++ "," ++ shown rest
+
+main : () -> () ! Eff
+main () =
+  let list = fresh 0 in
+  let tvs = arrayFromList list in
+  let spare = Stm.newTVarIO 0 in
+  let done = Thread.parMap (\w -> step tvs spare (w + 1) moves) (0 :: 1 :: 2 :: 3 :: 4 :: 5 :: 6 :: 7 :: Nil) in
+  println (shown list)

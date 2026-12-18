@@ -1,0 +1,8 @@
+-- fib 32, the naive way: Meadow's benchmarks/tasks/fib/fib.mw.
+use Std.Console (println)
+
+fib : (n : [] Int) -> Int ! Div
+fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
+
+main : () -> () ! Eff
+main () = println (fib 32)
