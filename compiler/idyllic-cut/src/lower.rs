@@ -49,6 +49,10 @@ pub const EXIT_MARK: char = '\u{1f}';
 
 /// The runtime's operation for each world operation of the prelude's that
 /// has one of the same shape.
+/// The prelude's `Stm` operations: never the runtime's, but `Std.Stm`'s
+/// handlers'.
+const STM_SIGNALS: [&str; 2] = ["retrySignal", "conflictSignal"];
+
 const NATIVE: &[(&str, &str)] = &[
     ("putStr", "Console.writeOutput"),
     ("putErr", "Console.writeError"),
@@ -3583,6 +3587,11 @@ impl Lower<'_> {
             .chain(reps.iter().cloned().map(Param::Value))
             .chain((0..n.proofs()).map(|_| Param::Skip))
             .collect();
+        // what a transaction reads is answered as the runtime's optional
+        // value, the prelude's `Maybe`, which is so declared
+        if n == Native::StmRead {
+            self.prelude_ctor("Just");
+        }
         let op = match n {
             Native::Num(op, ty) => op.prim(ty),
             Native::StringHash | Native::CharHash | Native::BoolHash => "hash".to_string(),
@@ -3617,6 +3626,20 @@ impl Lower<'_> {
             Native::NewRef => &[Rep::Any],
             Native::GetRef => &[Rep::Ptr],
             Native::SetRef => &[Rep::Ptr, Rep::Any],
+            // a thread's, a channel's and a transaction's (`threadSpawn` is
+            // a `def`, which says how the thread's answer is held)
+            Native::ThreadAwait | Native::ThreadCancel | Native::ChannelReceive | Native::StmRead => &[Rep::Ptr],
+            Native::ThreadYield
+            | Native::ThreadCancelled
+            | Native::ChannelNew
+            | Native::StmBegin
+            | Native::StmCommit
+            | Native::StmWait
+            | Native::StmNest
+            | Native::StmMerge
+            | Native::StmRollback => &[Rep::Unit],
+            Native::ChannelSend | Native::StmWrite => &[Rep::Ptr, Rep::Any],
+            Native::StmNew | Native::StmNewIO => &[Rep::Any],
             _ => &[],
         }
     }
@@ -4173,6 +4196,11 @@ impl Lower<'_> {
                 continue;
             }
             let name = &self.ops[&u].name;
+            // a transaction's control, which `Std.Stm` always handles (`Stm`
+            // is no effect of the world's, so nothing else could perform it)
+            if STM_SIGNALS.contains(&name.as_str()) {
+                continue;
+            }
             match NATIVE.iter().find(|(n, _)| n == name) {
                 Some((_, runtime)) => natives.push((self.symbol(u).expect("a symbol"), runtime.to_string())),
                 None => self.errors.push(format!(
@@ -4407,7 +4435,7 @@ enum Head2 {
 /// Whether a native gives back whatever an array or a cell holds, which only
 /// a binder can say how it is represented.
 fn reads_stored(n: Native) -> bool {
-    matches!(n, Native::ArrayAt | Native::ArrayGetOr | Native::GetRef)
+    matches!(n, Native::ArrayAt | Native::ArrayGetOr | Native::GetRef | Native::ThreadAwait | Native::ChannelReceive)
 }
 
 /// A lambda's variable, the variable's grade if a constant, its type if

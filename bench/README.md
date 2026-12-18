@@ -130,3 +130,11 @@ There a continuation lived on the machine stack, calls were `call` and
   measured.
 * The C `map` allocates a new cell and frees the old one, like the others.
   A C programmer would overwrite the cell in place.
+
+## Meadow's own suite
+
+`meadow-suite/` holds Idyll versions of Meadow's cross-language benchmarks
+(`fib`, `binarytrees`, `matmul`, `rbtree`, `wordfreq`, `mandelbrot`,
+`pipeline`, `contention`). Its `run.sh` times each one beside Meadow's
+program, on Glade and Silo. `docs/BENCHMARKS.md` gives the results, and what
+in Idyll's Cut makes it slower where it is slower.

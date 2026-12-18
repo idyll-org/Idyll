@@ -31,6 +31,7 @@ impl Lower<'_> {
             Native::StringByteAt => (&[Rep::Str, Rep::I64], false),
             Native::FfiArgOf => (&[Rep::I64, Rep::I64, Rep::F64, Rep::Str], false),
             Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => (&[Rep::Ptr], false),
+            Native::ThreadSpawn => (&[Rep::Ptr], true),
             _ => return None,
         };
         let desc = generic.then_some(Param::Desc);
@@ -44,7 +45,7 @@ impl Lower<'_> {
 
     /// A constructor of the prelude's, by name: its symbol, its data type
     /// declared for the program.
-    fn prelude_ctor(&mut self, name: &str) -> Option<Symbol> {
+    pub(super) fn prelude_ctor(&mut self, name: &str) -> Option<Symbol> {
         let (u, data) = self
             .ctors
             .iter()
@@ -215,6 +216,13 @@ impl Lower<'_> {
                 self.defs.push(def(symbol, vec![Binder { name: m, rep: Rep::Ptr }], &k, body));
             }
             Native::StringByteAt => self.make_byte_at(symbol),
+            // the runtime's, told first how what the thread answers is held,
+            // which nothing else at the spawn says (`docs/CUT.md`)
+            Native::ThreadSpawn => {
+                let f = self.name("f");
+                let body = Statement::Prim("threadSpawn".into(), vec![Producer::Desc(elem.clone()), var(&f)], vec![kv()]);
+                self.defs.push(def(symbol, vec![Binder { name: f, rep: Rep::Ptr }], &k, body));
+            }
             Native::FfiArgOf | Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => self.make_ffi(n, symbol),
             _ => return None,
         }

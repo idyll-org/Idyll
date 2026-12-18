@@ -910,8 +910,8 @@ and a `Map` built with one `Ord` is rejected when used with another.
   with the time and level, as `MEADOW_LOG` lets it), and `Std.Log` has the
   levels and Meadow's handlers, `captured`, `silenced` and `atLeast`.
   Meadow's `Ops` and `Eff` are the prelude's own: its operator traits, and
-  its `effect Eff` (which has `Log` as Meadow's does, and not yet `Net` or
-  `Thread`, whose runtimes' natives are not bound).
+  its `effect Eff` (which has `Log` as Meadow's does, `Thread` since
+  phase 7's threads, and not yet `Net`, whose runtime's natives are not bound).
   `Num.Float`, `Collections.Tree`, `Test.Property` and `Test.Fuzz` are
   done as well (2026-10-29), each with what Meadow's own tests check of it;
   of `Test.Fuzz`, `fuzz` only, since `fuzzGuided` steers by the runtime's
@@ -921,8 +921,8 @@ and a `Map` built with one `Ord` is rejected when used with another.
   taking the table and giving it back.
   Meadow's other modules are not placed yet: `Terminal`, whose raw mode,
   keys and size are Console operations Cut does not offer yet, and those
-  on the runtimes' larger natives (`Thread`, `Stm`, `Net`, `Http`, `Tls`, `Ffi`,
-  `Macro`).
+  on the runtimes' larger natives (`Net`, `Http`, `Tls`, `Macro`; `Ffi`,
+  `Thread` and `Stm` are placed since, the last two in phase 7).
 - [x] **Adapt rather than copy**: `St` becomes linear mutable references
   and arrays (`MArray`, and a cell beside it) rather than an effect: a
   linear value is never shared, so changing it in place is never seen, and
@@ -1242,6 +1242,21 @@ shows a type.
   are effects and handlers, so they port, and the shared runtimes already
   schedule green threads (Glade's per-thread heaps and work stealing, Silo's
   coroutines); what is left is the language's side of it.
+  Threads, channels and STM are done (2026-12-17), in both compilers:
+  `Std.Thread` (`spawn`, `await`, `send`, `receive`, `cancel`, `parMap`, ...)
+  and `Std.Stm` (`atomically`, `retry`, `orElse`, `TVar`s), over the
+  runtimes' primitives, which the prelude declares as natives (`Task`,
+  `Channel`, `TVar`, `threadSpawn`, `stmRead`, ...) ending in `Thread`, an
+  effect with no operations as `Mut` is, or `Stm`, whose two operations,
+  never resumed, `atomically` and `orElse` handle. A spawned function has
+  at most `Runtime`, what the runtime answers (`Eff` without `Abort`), and
+  what crosses to a thread is unrestricted. Meadow's `pipeline` and
+  `contention` benchmarks run, with Meadow's answers. Glade and Silo only:
+  the reference interpreter and front/'s CEK machine stop at a thread's
+  first operation. Not yet: a thread's releases (`bracket`, `finally`,
+  `defer`, over `threadDefer` and `threadTake`), `race` and `timeout`;
+  `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
+  than handle there.
 - [ ] **Macros** (Meadow's `docs/MACROS.md`).
 - [ ] **A debugger** (Meadow's `dap/`).
 - [ ] **An installer**, `idyllup`, after Meadow's `meadowup`, once there is

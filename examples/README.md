@@ -17,6 +17,7 @@ for native code, built by Silo. Either needs `meadow` installed.
 | [`linear/`](linear) | Grades: `[0]`, `[1]`, `[0..1]`, `[2]`, and `@linear` modules: an insertion sort in place on an `MArray`, and tickets that have to be redeemed exactly once |
 | [`interpreter/`](interpreter) | An interpreter for a small functional language, read from its text (strings and characters taken apart, a recursive-descent parser), with closures and recursion. Errors are `Exn`, and steps are counted with `State` |
 | [`buffers/`](buffers) | C's memory as an effect (`Std.Low`, the first step of `docs/LOW.md`): buffers whose lengths are in their types, `malloc`, `free`, `alloca` in a frame, docs/LOW.md's sum held to its specification, all run on a model of the heap that catches a read after a free and an index past the end; indices proved in bounds; and the same functions as C, `idyllic --extract` |
+| [`threads/`](threads) | Green threads (`Std.Thread`) and transactions (`Std.Stm`), as Meadow's: `parMap`, a channel fed by two threads, transfers between accounts that `retry` until there is money, and `orElse`. Meadow's runtimes only: the reference interpreter runs no threads |
 
 `euler` sets `backend = "silo"` for its debug profile: its sieve does
 millions of writes to an array of two million, so even a plain `idyll run`

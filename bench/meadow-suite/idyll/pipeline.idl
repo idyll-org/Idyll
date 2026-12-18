@@ -1,0 +1,30 @@
+-- Meadow's benchmarks/tasks/pipeline/pipeline.mw: four producer threads each
+-- send fifty thousand numbers into one channel, and the main thread receives
+-- all two hundred thousand and adds them up.
+use Std.Console (println)
+use Std.Thread as Thread
+
+producers : Int
+producers = 4
+
+each : Int
+each = 50000
+
+send : (ch : [] Channel Int) -> (base : [] Int) -> (i : [] Int) -> () ! Thread
+send ch base i =
+  if i >= each then ()
+  else let u = Thread.send ch (base + i) in send ch base (i + 1)
+
+drain : (ch : [] Channel Int) -> (n : [] Int) -> (acc : [] Int) -> Int ! Thread
+drain ch n acc = if n <= 0 then acc else drain ch (n - 1) (acc + Thread.receive ch)
+
+start : (ch : [] Channel Int) -> (p : [] Int) -> () ! Thread
+start ch p =
+  if p >= producers then ()
+  else let t = Thread.spawn (\u -> send ch (p * each) 0) in start ch (p + 1)
+
+main : () -> () ! Eff
+main () =
+  let ch = Thread.newChannel () in
+  let u = start ch 0 in
+  println (drain ch (producers * each) 0)

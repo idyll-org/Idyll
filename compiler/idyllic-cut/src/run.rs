@@ -644,6 +644,14 @@ impl<'p> Machine<'p> {
             }
             ("stFreeze", [Cell(c)]) => Ok(Array(Rc::new(c.borrow().clone()))),
             ("stThaw", [Array(xs)]) => Ok(Cell(Rc::new(RefCell::new((**xs).clone())))),
+            // threads, channels and transactions take `()` where they take
+            // nothing, as the runtimes' prims do; this machine runs none
+            (
+                "threadSpawn" | "threadAwait" | "threadYield" | "threadCancel" | "threadCancelled" | "channelNew" | "channelSend"
+                | "channelReceive" | "stmNew" | "stmRead" | "stmWrite" | "stmBegin" | "stmCommit" | "stmWait" | "stmNest"
+                | "stmMerge" | "stmRollback",
+                _,
+            ) => Err(Outcome::Unsupported(format!("`{op}`: threads run only on Meadow's runtimes"))),
             _ if args.iter().any(|a| matches!(a, Unit)) || arithmetic.is_some() => Err(bad()),
             _ => Err(Outcome::Unsupported(format!("`{op}` of {}", given()))),
         }

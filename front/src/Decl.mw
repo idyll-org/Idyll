@@ -597,13 +597,27 @@ fun native (name : String) : Maybe (Bool, Int) =
       ("stringHash", False, 1), ("charHash", False, 1), ("boolHash", False, 1),
       ("stringToBytes", False, 1), ("bytesToString", False, 1), ("bytesToHex", False, 1), ("bytesFromHex", False, 1),
       ("FfiArg", True, 0), ("ffiArg", False, 4), ("FfiAnswer", True, 0), ("ffiAnswerInt", False, 1),
-      ("ffiAnswerFloat", False, 1), ("ffiAnswerText", False, 1)
+      ("ffiAnswerFloat", False, 1), ("ffiAnswerText", False, 1),
+      ("Task", True, 0), ("Channel", True, 0), ("TVar", True, 0),
+      ("threadSpawn", False, 1), ("threadAwait", False, 1), ("threadYield", False, 1), ("threadCancel", False, 1), ("threadCancelled", False, 1),
+      ("channelNew", False, 1), ("channelReceive", False, 1), ("stmNew", False, 1), ("stmNewIO", False, 1), ("stmRead", False, 1),
+      ("stmBegin", False, 1), ("stmCommit", False, 1), ("stmWait", False, 1), ("stmNest", False, 1), ("stmMerge", False, 1),
+      ("stmRollback", False, 1), ("channelSend", False, 2), ("stmWrite", False, 2)
     ]
   in
   match V.find (\t -> match t with | (x, _, _) -> x == name) table with
   | Just (_, ty, n) -> Just (ty, n)
   -- an operation on numbers of one type (see `Num`)
   | None -> M.map (\p -> (False, N.arity (fst p))) (N.ofName name)
+
+-- The effect a native operation ends in, which the runtime does itself: a
+-- cell's, `Mut`; a thread's or a channel's, `Thread`; a transaction's,
+-- `Stm`.
+fun nativeEffect (name : String) : Maybe String =
+  if V.elem name ["newRef", "getRef", "setRef"] then Just "Mut"
+  else if V.elem name ["stmNew", "stmRead", "stmWrite", "stmNest", "stmMerge", "stmRollback"] then Just "Stm"
+  else if V.elem name ["threadSpawn", "threadAwait", "threadYield", "threadCancel", "threadCancelled", "channelNew", "channelReceive", "stmNew", "stmNewIO", "stmRead", "stmBegin", "stmCommit", "stmWait", "stmNest", "stmMerge", "stmRollback", "channelSend", "stmWrite"] then Just "Thread"
+  else None
 
 -- The natives a program declares itself, which only the prelude and Std
 -- may: each is an error, and a name of no type that is known.
@@ -638,15 +652,17 @@ fun native (name : String) : Maybe (Bool, Int) =
                  let wc = closeType tc c True in
                  let sig = knownCore tc c.lvl sig0 sigV in
                  let (params, ar) = shape sig 0 0 in
-                 -- (a cell's operations end in `Mut`, and only they)
-                 let mutation = V.elem (H.textOf x) ["newRef", "getRef", "setRef"] in
+                 -- (a cell's operations end in `Mut`, a thread's in `Thread`, a
+                 -- transaction's in `Stm`, and only they)
+                 let endsIn = nativeEffect (H.textOf x) in
+                 let mutation = M.isSome endsIn in
                  -- (and a proof, `arrayAt`'s, is an argument at grade 0)
                  let proofs = proofsOf (H.textOf x) in
                  let fits = if isType then endsInUniverse sig else ar == arity + proofs and erasedLast sig proofs and endsInEffects sig == mutation in
                  let provided = if proofs == 0 then "" else if proofs == 1 then " then a proof at grade 0," else " then ${show proofs} proofs at grade 0," in
                  let why =
                    if isType then "a native type's kind ends in Type, as in Type -> Type"
-                   else "it takes ${show arity} argument${if arity == 1 then "" else "s"} at run time, after any implicit ones,${provided} and ${if mutation then "ends in the effect Mut" else "has no effects"}"
+                   else "it takes ${show arity} argument${if arity == 1 then "" else "s"} at run time, after any implicit ones,${provided} and ${match endsIn with | Just e -> "ends in the effect " ++ e | None -> "has no effects"}"
                  in
                  let w = match sig with | Core.Error -> () | _ -> if fits then () else T.errorAt tc at "NativeSignature" [] [H.textOf x, why] in
                  let u = H.uniqueOf x in
