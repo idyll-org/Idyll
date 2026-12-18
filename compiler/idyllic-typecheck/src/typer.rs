@@ -978,6 +978,34 @@ impl Typer {
         (out, result)
     }
 
+    /// Whether a value of type `ty` (in `s`) is a function that takes `n`
+    /// values one after another, none a type, erased, a record with fields
+    /// that are types, or of a type that computes: what may be given all `n`
+    /// at once.
+    pub fn takes_values(&self, s: &Scope, ty: &Rc<Value>, n: usize) -> bool {
+        let (mut t, mut inner) = (self.chk.split_comp(ty.clone()).0, s.clone());
+        for _ in 0..n {
+            let Value::Pi { name, grade, dom, cod, .. } = &*self.known(&inner, &t) else { return false };
+            let erased = self.chk.to_poly(self.chk.force(grade.clone())).as_constant().is_some_and(|g| g.is_zero());
+            if erased || self.former(dom).is_some() || self.record_type_fields(dom).is_some() {
+                return false;
+            }
+            // (each held as its type says, where the function is: not as what
+            // a type that computes, or the one before, makes it)
+            let plain = matches!(
+                self.rep(&inner, dom),
+                Rep::I64 | Rep::Word(_) | Rep::F64 | Rep::F32 | Rep::Bool | Rep::Unit | Rep::Str | Rep::Char | Rep::Ptr | Rep::Var(_)
+            );
+            if !plain {
+                return false;
+            }
+            let lvl = inner.ctx.lvl;
+            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
+            t = self.chk.split_comp(self.chk.apply(cod, vvar(lvl, name.clone()))).0;
+        }
+        true
+    }
+
     /// `head` given only some of its arguments, `args` (in `s`), as a
     /// function that takes the rest and calls it: what is computed for
     /// those given, once, and a lambda for each still to come, which says
