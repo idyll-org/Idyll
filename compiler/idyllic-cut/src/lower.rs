@@ -39,7 +39,7 @@ use idyllic_typecheck::grade::Grade;
 use idyllic_typecheck::typer::{self, Scope, Typer};
 use idyllic_typecheck::value::Value;
 use idyllic_typecheck::{RecDef, TypeCheckResult};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
 /// What a program run by [`lower_marked`] writes on standard output just
@@ -133,6 +133,10 @@ enum Param {
     Dict(Rep, usize, Vec<usize>),
     /// nothing: erased
     Skip,
+    /// a function that the `def` only gives two values at once (or passes
+    /// on to itself, in the same place): an object whose one method,
+    /// `apply2`, takes both (see [`Lower::pair_params`])
+    Pair,
 }
 
 /// What a variable of Core's context is, in Cut.
@@ -275,6 +279,12 @@ struct Lower<'t> {
     c_exports: Vec<(usize, String, Rep)>,
     /// the natives with no primitive whose `def`s have been made
     natives_made: std::collections::HashSet<Native>,
+    /// The lambda that is the body of the closure being made, if that is
+    /// one: what is after its last binder is a `def` of its own (see
+    /// [`Self::closure`]).
+    curried: Option<*const Core>,
+    /// The variables of the `def` being lowered that are [`Param::Pair`]s.
+    pairs: HashSet<String>,
     /// whether a value has been put in a box to go where an operation takes
     /// or gives `any` (see [`Lower::boxed`]), so the box's type is declared
     boxes_used: bool,
@@ -313,6 +323,10 @@ struct Lower<'t> {
     /// the variables that are functions made ones of `any` (see
     /// [`Lower::converted`])
     converted: std::collections::HashSet<String>,
+    /// How each of those takes its first two values, where it takes two:
+    /// as `any` where the type it was made of says so. What a function given
+    /// two at once ([`Param::Pair`]) made of it gives it.
+    converted_takes: HashMap<String, Vec<Rep>>,
     /// the data types being shown, each inside the one before it, with how
     /// long their types are, written out (see `show.rs`)
     showing: Vec<(usize, usize)>,
@@ -426,6 +440,8 @@ fn lower_once(
         written: HashMap::new(),
         atoms: std::collections::HashSet::new(),
         natives_made: std::collections::HashSet::new(),
+        curried: None,
+        pairs: HashSet::new(),
         boxes_used: false,
         keepers: Vec::new(),
         generics: HashMap::new(),
@@ -437,6 +453,7 @@ fn lower_once(
         families: HashMap::new(),
         in_types: HashMap::new(),
         converted: std::collections::HashSet::new(),
+        converted_takes: HashMap::new(),
         showing: Vec::new(),
         telling: None,
         erasing: Vec::new(),
@@ -504,7 +521,8 @@ fn lower_once(
             continue;
         };
         let symbol = l.symbol(u).unwrap_or_else(|| Symbol::idyll(package, &d.name));
-        let def = l.def(&symbol, &at, &d.core);
+        let me = l.symbol(u);
+        let def = l.def(&symbol, &at, &d.core, me.as_ref());
         l.defs.push(def);
     }
     // the entry: the program's expression, written out as the REPL writes
@@ -573,6 +591,56 @@ fn lower_once(
         Ok(out)
     } else {
         Err(l.errors)
+    }
+}
+
+/// What takes a value into `x` for `rest`: `μ̃ x. rest`, but where all
+/// `rest` does is take `x` apart, and its arms do not name it, the `case`
+/// itself. A pair a function gives back is then taken apart where it is
+/// made, once Meadow has put the function where it is called: its inliner
+/// moves a constructor of variables into a `case` it is given to, and into
+/// a variable used once only where that is not in a method.
+fn taken_apart(x: Binder, rest: Statement) -> Consumer {
+    match rest {
+        Statement::Cut(Producer::Var(v), Consumer::Case(arms)) if v == x.name && x.rep == Rep::Ptr && !arms.iter().any(|a| names_stmt(&a.body, &x.name)) => {
+            Consumer::Case(arms)
+        }
+        rest => Consumer::MuTilde(x, Box::new(rest)),
+    }
+}
+
+/// Whether `s` names the variable (or continuation) `x` anywhere. Every
+/// name the lowering binds is its own, so any mention is of the one.
+fn names_stmt(s: &Statement, x: &str) -> bool {
+    match s {
+        Statement::Cut(p, c) => names_prod(p, x) || names_cons(c, x),
+        Statement::Call(_, ps, cs) | Statement::Prim(_, ps, cs) => ps.iter().any(|p| names_prod(p, x)) || cs.iter().any(|c| names_cons(c, x)),
+        Statement::Let(_, p, rest) => names_prod(p, x) || names_stmt(rest, x),
+        Statement::Handle(h) => {
+            names_stmt(&h.ret.2, x) || names_stmt(&h.body, x) || names_cons(&h.cont, x) || h.clauses.iter().any(|c| names_stmt(&c.body, x))
+        }
+        Statement::Perform(_, ps, c) => ps.iter().any(|p| names_prod(p, x)) || names_cons(c, x),
+        Statement::Error(_) => false,
+    }
+}
+
+fn names_prod(p: &Producer, x: &str) -> bool {
+    match p {
+        Producer::Var(v) => v == x,
+        Producer::Con(_, ps) | Producer::Tuple(ps) | Producer::Array(ps) => ps.iter().any(|p| names_prod(p, x)),
+        Producer::Mu(_, s) => names_stmt(s, x),
+        Producer::Cocase(ms) => ms.iter().any(|m| names_stmt(&m.body, x)),
+        _ => false,
+    }
+}
+
+fn names_cons(c: &Consumer, x: &str) -> bool {
+    match c {
+        Consumer::Var(v) => v == x,
+        Consumer::Halt => false,
+        Consumer::MuTilde(_, s) => names_stmt(s, x),
+        Consumer::Case(arms) => arms.iter().any(|a| names_stmt(&a.body, x)),
+        Consumer::Method(_, ps, cs) => ps.iter().any(|p| names_prod(p, x)) || cs.iter().any(|c| names_cons(c, x)),
     }
 }
 
@@ -963,7 +1031,7 @@ impl Lower<'_> {
         }
         let made = self.typer.family(u).zip(self.symbol(u)).map(|(c, symbol)| {
             let env = self.levels[0].clone();
-            (c.clone(), env.clone(), symbol.child("#rep"), Rc::new(self.params_of(&env, &c)))
+            (c.clone(), env.clone(), symbol.child("#rep"), Rc::new(self.params_of(&env, &c, None)))
         });
         // (known before its body is lowered, which may call it)
         self.families.insert(u, made.as_ref().map(|(_, _, symbol, params)| (symbol.clone(), params.clone())));
@@ -1056,8 +1124,8 @@ impl Lower<'_> {
             return Slot::Erased;
         }
         if lambda(rhs).is_some() {
-            let params = Rc::new(self.params_of(env, rhs));
-            let def = self.def(symbol, env, rhs);
+            let params = Rc::new(self.params_of(env, rhs, Some(symbol)));
+            let def = self.def(symbol, env, rhs, Some(symbol));
             self.defs.push(def);
             Slot::Def(symbol.clone(), params)
         } else {
@@ -1085,8 +1153,11 @@ impl Lower<'_> {
         effects.contains(&op.effect).then_some(*abort)
     }
 
-    /// What each of a function's leading lambdas binds, in `env`.
-    fn params_of(&mut self, env: &Env, c: &Rc<Core>) -> Vec<Param> {
+    /// What each of a function's leading lambdas binds, in `env`: of the
+    /// `def` `me`, if it is one, whose functions it gives two values at once
+    /// are [`Param::Pair`]s.
+    fn params_of(&mut self, env: &Env, c: &Rc<Core>, me: Option<&Symbol>) -> Vec<Param> {
+        let whole = c.clone();
         let mut env = env.clone();
         let mut out = Vec::new();
         let mut c = c.clone();
@@ -1111,7 +1182,71 @@ impl Lower<'_> {
             });
             c = body;
         }
+        if let Some(me) = me {
+            for p in self.pair_params(&env, &whole, me) {
+                out[p] = Param::Pair;
+            }
+        }
         out
+    }
+
+    /// Which of the leading lambdas of `c`, the `def` `me` (bound, in
+    /// `env`), bind a function that it only ever gives two values at once,
+    /// `f x y`, or passes on in the same place when it calls itself: those
+    /// it is given as an object with one method, `apply2`, that takes both.
+    /// So a loop's step, `forRange lo hi (\i st -> ..) st`, is no closure
+    /// that makes another each time it is called.
+    fn pair_params(&self, env: &Env, c: &Rc<Core>, me: &Symbol) -> Vec<usize> {
+        let mut lambdas = 0;
+        let mut body = c.clone();
+        while let Some((_, _, _, b)) = lambda(&body) {
+            lambdas += 1;
+            body = b;
+        }
+        let Some(base) = env.slots.len().checked_sub(lambdas) else { return Vec::new() };
+        let mut out = Vec::new();
+        for p in 0..lambdas {
+            if !matches!(env.slots.get(base + p), Some(Slot::Var(_, Rep::Ptr))) {
+                continue;
+            }
+            let ty = self.typer.var_type(&env.scope, base + p);
+            if !self.typer.takes_values(&env.scope, &ty, 2) {
+                continue;
+            }
+            let f = lambdas - 1 - p;
+            if self.only_paired(&body, 0, f, (p, lambdas, me)) {
+                out.push(p);
+            }
+        }
+        out
+    }
+
+    /// Whether `c`, `depth` binders inside the `def` `me`'s body, gives the
+    /// variable `f` (its index there) two values wherever it names it, but
+    /// where it passes it on to `me` as its parameter `at`, of `n`.
+    fn only_paired(&self, c: &Rc<Core>, depth: usize, f: usize, (at, n, me): (usize, usize, &Symbol)) -> bool {
+        let go = |c: &Rc<Core>, d: usize| self.only_paired(c, d, f, (at, n, me));
+        let is_f = |c: &Rc<Core>| matches!(&**c, Core::Var(i, _) if *i == f + depth);
+        match &**c {
+            Core::App(..) => {
+                let (head, args) = applied_to(c);
+                if is_f(&head) {
+                    return args.len() == 2 && args.iter().all(|a| !matches!(&**a, Core::Runtime(Note::Erased, _)) && go(a, depth));
+                }
+                if matches!(&*head, Core::Opaque(u, _) if self.symbol(*u).as_ref() == Some(me)) && args.len() >= n {
+                    return args.iter().enumerate().all(|(j, a)| (j == at && is_f(a)) || go(a, depth));
+                }
+                go(&head, depth) && args.iter().all(|a| go(a, depth))
+            }
+            Core::Var(..) => !is_f(c),
+            Core::Lam(_, b) => go(b, depth + 1),
+            Core::Let(_, e, b) => go(e, depth) && go(b, depth + 1),
+            Core::Case(scrutinee, alts) => go(scrutinee, depth) && alts.iter().all(|a| go(&a.body, depth + a.vars.len())),
+            Core::Handle(b, r, ops) => go(b, depth) && go(r, depth) && ops.iter().all(|o| go(&o.body, depth)),
+            Core::Runtime(_, e) | Core::BoxIntro(e) | Core::Unbox(e) => go(e, depth),
+            // (a type mentions no value that is run)
+            _ => true,
+        }
     }
 
     /// A recursive definition's parameters, in the scope it is defined in.
@@ -1121,7 +1256,8 @@ impl Lower<'_> {
         }
         let d = self.recs.get(&u)?.clone();
         let at = self.levels.iter().find(|e| e.slots.len() == d.lvl)?.clone();
-        let params = Rc::new(self.params_of(&at, &d.core));
+        let me = self.symbol(u);
+        let params = Rc::new(self.params_of(&at, &d.core, me.as_ref()));
         self.rec_params.insert(u, params.clone());
         Some(params)
     }
@@ -1198,6 +1334,9 @@ impl Lower<'_> {
                     let keyed = matches!(r, typer::Rep::Of(_)) && self.bind_key(&mut at, r, &mut binders, &mut rep_vars);
                     let told = self.settled(&at, r);
                     let (binder, slot) = self.holding(&hint(x), told);
+                    if self.pairs.contains(x) {
+                        self.pairs.insert(binder.name.clone());
+                    }
                     let rep = binder.rep.clone();
                     binders.push(binder);
                     // a record with fields that are types: their descriptors too
@@ -1245,7 +1384,7 @@ impl Lower<'_> {
             n += 1;
             symbol = enclosing.child(&format!("{}#{n}", d.name));
         }
-        params.extend(self.params_of(&at, &d.core));
+        params.extend(self.params_of(&at, &d.core, None));
         let params = Rc::new(params);
         // known before its body is lowered, which may call it
         self.lifted.insert(u, (symbol.clone(), params.clone(), captured.clone()));
@@ -1256,7 +1395,7 @@ impl Lower<'_> {
                 at.effect_vars.push((lvl, self.name(&e), if many { Kind::ManyEffect } else { Kind::Effect }));
             }
         }
-        let def = self.def_after(&symbol, &at, &d.core, binders, rep_vars);
+        let def = self.def_after(&symbol, &at, &d.core, binders, rep_vars, None);
         self.defs.push(def);
         Some((symbol, params, captured))
     }
@@ -1283,14 +1422,23 @@ impl Lower<'_> {
 
     /// A function as a `def`: its leading lambdas are its parameters.  It
     /// declares the effect variables `env` has, and its own.
-    fn def(&mut self, symbol: &Symbol, env: &Env, c: &Rc<Core>) -> Def {
-        self.def_after(symbol, env, c, Vec::new(), Vec::new())
+    fn def(&mut self, symbol: &Symbol, env: &Env, c: &Rc<Core>, me: Option<&Symbol>) -> Def {
+        self.def_after(symbol, env, c, Vec::new(), Vec::new(), me)
     }
 
     /// The same, after the parameters `params`, with the representation
     /// variables they bind, which `env` has already: what a lifted one is
     /// given of where it was.
-    fn def_after(&mut self, symbol: &Symbol, env: &Env, c: &Rc<Core>, mut params: Vec<Binder>, mut rep_vars: Vec<(String, String)>) -> Def {
+    fn def_after(
+        &mut self,
+        symbol: &Symbol,
+        env: &Env,
+        c: &Rc<Core>,
+        mut params: Vec<Binder>,
+        mut rep_vars: Vec<(String, String)>,
+        me: Option<&Symbol>,
+    ) -> Def {
+        let whole = c.clone();
         let mut env = env.clone();
         let mut c = c.clone();
         while let Some((x, grade, ty, body)) = lambda(&c) {
@@ -1300,6 +1448,15 @@ impl Lower<'_> {
             }
             self.bind_param(&mut env, &x, grade, ty.as_ref(), &mut params, &mut rep_vars);
             c = body;
+        }
+        // (the functions given two values at once, as objects that take both)
+        if let Some(me) = me {
+            let base = env.slots.len() - lambda_count(&whole);
+            for p in self.pair_params(&env, &whole, me) {
+                if let Some(Slot::Var(v, _)) = env.slots.get(base + p) {
+                    self.pairs.insert(v.clone());
+                }
+            }
         }
         self.finished(symbol, &env, &c, params, rep_vars)
     }
@@ -1658,7 +1815,7 @@ impl Lower<'_> {
     /// `x` holds it as nothing told more (`as_any`).
     fn bound_to(&mut self, env: &Env, c: &Rc<Core>, x: Binder, as_any: bool, rest: Statement) -> Statement {
         match as_any || x.rep == Rep::Any {
-            false => self.term(env, c, Consumer::MuTilde(x, Box::new(rest))),
+            false => self.term(env, c, taken_apart(x, rest)),
             true => self.term_as_any(env, c, x.name, rest),
         }
     }
@@ -1810,6 +1967,9 @@ impl Lower<'_> {
     /// for a function that uses one, and give it one.
     fn closure(&mut self, env: &Env, c: &Rc<Core>) -> Producer {
         let Some((x, grade, ty, body)) = lambda(c) else { unreachable!("a closure is a lambda") };
+        // (the last of several binders, `\x y -> body`: a closure that a
+        // closure makes, each time that one is applied)
+        let last = self.curried.take() == Some(Rc::as_ptr(c));
         if let Some(t) = ty.as_ref().filter(|t| self.typer.type_binder(&env.scope, t).is_some()) {
             return self.generic_closure(env, c, &x, grade, t, &body);
         }
@@ -1818,7 +1978,19 @@ impl Lower<'_> {
         let row = self.row(&inner, &body);
         let k = self.name("k");
         self.answered(&inner, &body, &k);
-        let s = self.term(&inner, &body, Consumer::Var(k.clone()));
+        let s = match lambda(&body) {
+            Some(_) => {
+                self.curried = Some(Rc::as_ptr(&body));
+                let s = self.term(&inner, &body, Consumer::Var(k.clone()));
+                self.curried = None;
+                s
+            }
+            // what it does, a `def` of its own that it calls: what is
+            // bound there, and taken apart, is so in no method, where
+            // Meadow's inliner moves nothing that it binds
+            None if last => self.opened(&inner, &body, None, Consumer::Var(k.clone())),
+            None => self.term(&inner, &body, Consumer::Var(k.clone())),
+        };
         Producer::Cocase(vec![Method { name: "apply".into(), params, conts: vec![k], row, body: s }])
     }
 
@@ -2101,6 +2273,13 @@ impl Lower<'_> {
                     if self.converted.contains(v) {
                         self.converted.insert(binder.name.clone());
                     }
+                    if let Some(takes) = self.converted_takes.get(v).cloned() {
+                        self.converted_takes.insert(binder.name.clone(), takes);
+                    }
+                    // (a function given two values at once is one there too)
+                    if self.pairs.contains(v) {
+                        self.pairs.insert(binder.name.clone());
+                    }
                     to.params.push(binder);
                     to.given.push(Producer::Var(v.clone()));
                     slot
@@ -2242,6 +2421,8 @@ impl Lower<'_> {
                 Some(q) => {
                     let v = this.name("f");
                     this.converted.insert(v.clone());
+                    let takes = this.takes_of(&env2, &to);
+                    this.converted_takes.insert(v.clone(), takes);
                     let mut inner = env2.clone();
                     inner.scope = this.typer.bind_value(&env2.scope, "given", &from);
                     inner.slots.push(Slot::Var(v.clone(), Rep::Ptr));
@@ -2412,6 +2593,20 @@ impl Lower<'_> {
     /// `b`, so what it does with all of them is a `def`, which is asked how
     /// each is represented as any is. `None`, with the program refused,
     /// where that is not told.
+    /// How a function of type `ty` takes its first two values, as
+    /// [`Self::converted`] binds them.
+    fn takes_of(&mut self, env: &Env, ty: &Rc<Value>) -> Vec<Rep> {
+        let (mut scope, mut t, mut out) = (env.scope.clone(), ty.clone(), Vec::new());
+        while out.len() < 2 {
+            let Some((name, _, dom, cod)) = self.typer.arrow(&scope, &t) else { break };
+            let r = self.typer.rep(&scope, &dom);
+            out.push(self.settled(env, r).unwrap_or(Rep::Any));
+            scope = self.typer.bind_value(&scope, &name, &dom);
+            t = cod;
+        }
+        out
+    }
+
     fn converted(&mut self, env: &Env, p: Producer, from: &Rc<Value>, to: &Rc<Value>) -> Option<Producer> {
         let symbol = self.generic_symbol();
         let mut uses = Uses::default();
@@ -2626,12 +2821,12 @@ impl Lower<'_> {
         }
         let made = self.typer.family(u).zip(self.symbol(u)).map(|(c, symbol)| {
             let env = self.levels[0].clone();
-            (c.clone(), env.clone(), symbol.child("#told"), Rc::new(self.params_of(&env, &c)))
+            (c.clone(), env.clone(), symbol.child("#told"), Rc::new(self.params_of(&env, &c, None)))
         });
         self.in_types.insert(u, made.as_ref().map(|(_, _, symbol, params)| (symbol.clone(), params.clone())));
         let (c, env, symbol, params) = made?;
         let outer = std::mem::take(&mut self.frames);
-        let def = self.def(&symbol, &env, &c);
+        let def = self.def(&symbol, &env, &c, None);
         self.frames = outer;
         self.defs.push(def);
         Some((symbol, params))
@@ -2725,6 +2920,10 @@ impl Lower<'_> {
                 let k = self.known_as(env, head, &held, k);
                 return Statement::Cut(Producer::Var(v), k);
             }
+        }
+        // a function of the `def`'s given two values at once, `f x y`
+        if let Some(v) = self.paired(env, head) {
+            return self.apply_pair(env, Producer::Var(v), args, wants, k);
         }
         // a value applied one argument at a time
         let Some(f) = self.value(env, head) else {
@@ -3018,9 +3217,36 @@ impl Lower<'_> {
         let mut descs: HashMap<usize, Vec<Producer>> = HashMap::new();
         // the descriptors that come after a record, for its fields that are types
         let mut after: HashMap<usize, Vec<Producer>> = HashMap::new();
+        // the functions given two values at once that are made of others
+        // here, with how those two are represented
+        let mut paired: HashMap<usize, (Rep, Rep)> = HashMap::new();
         for (i, (p, a)) in params.iter().zip(args).enumerate() {
             match p {
                 Param::Skip => {}
+                // one of the caller's own, passed on as it is; a lambda of two
+                // values, an object that takes both; anything else, one that
+                // gives it one and then the other
+                Param::Pair => {
+                    if let Some(v) = self.paired(env, a) {
+                        descs.insert(i, vec![Producer::Var(v)]);
+                    } else if let Some(obj) = self.pair_closure(env, a) {
+                        descs.insert(i, vec![obj]);
+                    } else {
+                        // (one made a function of `any`, as that takes them:
+                        // see `Self::converted`)
+                        let held: Vec<Rep> = match value_var(env, a).and_then(|v| self.converted_takes.get(&v).cloned()) {
+                            Some(takes) => takes,
+                            None => {
+                                let (reps, _) = self.typer.function_params(&env.scope, a, 2);
+                                reps.iter().map(|(r, ..)| self.settled(env, *r).unwrap_or(Rep::Any)).collect()
+                            }
+                        };
+                        let mut held = held.into_iter();
+                        let (x, y) = (held.next().unwrap_or(Rep::Any), held.next().unwrap_or(Rep::Any));
+                        paired.insert(i, (x, y));
+                        values.push((i, (a.clone(), false)));
+                    }
+                }
                 Param::Desc | Param::Family => {
                     let ty = match &**a {
                         Core::Runtime(Note::Erased, t) => t.clone(),
@@ -3074,7 +3300,10 @@ impl Lower<'_> {
             let mut ordered = Vec::new();
             for i in 0..n {
                 ordered.extend(descs.get(&i).cloned().unwrap_or_default());
-                ordered.extend(by_position.remove(&i));
+                ordered.extend(by_position.remove(&i).map(|p| match paired.get(&i) {
+                    Some((x, y)) => this.pair_of(p, x.clone(), y.clone()),
+                    None => p,
+                }));
                 ordered.extend(after.get(&i).cloned().unwrap_or_default());
             }
             let s = rest(this, ordered);
@@ -3082,11 +3311,90 @@ impl Lower<'_> {
         })
     }
 
+    /// The variable `c` is, if it is one of the `def`'s functions given two
+    /// values at once ([`Param::Pair`]).
+    fn paired(&self, env: &Env, c: &Rc<Core>) -> Option<String> {
+        let Core::Var(i, _) = &**c else { return None };
+        match env.slots.get(env.slots.len().checked_sub(i + 1)?)? {
+            Slot::Var(v, _) if self.pairs.contains(v) => Some(v.clone()),
+            _ => None,
+        }
+    }
+
+    /// `f x y`, `f` a function given two values at once: both computed,
+    /// then `<f | apply2(x, y; k)>`.
+    fn apply_pair(&mut self, env: &Env, f: Producer, args: &[Rc<Core>], wants: &[bool], k: Consumer) -> Statement {
+        if args.len() != 2 {
+            self.not_lowered("a function given two values at once is given another number");
+            return Statement::Error("apply2".into());
+        }
+        let cores: Vec<(Rc<Core>, bool)> = args.iter().enumerate().map(|(i, a)| (a.clone(), wants.get(i) == Some(&true))).collect();
+        self.gathered(env, &cores, Vec::new(), &mut |_, ps| Statement::Cut(f.clone(), Consumer::Method("apply2".into(), ps, vec![k.clone()])))
+    }
+
+    /// A lambda of two values, `\x y -> body`, as an object whose one
+    /// method, `apply2`, takes both: `None` for one of a type, or of
+    /// something erased.
+    fn pair_closure(&mut self, env: &Env, c: &Rc<Core>) -> Option<Producer> {
+        let (x, gx, tx, inner_lambda) = lambda(c)?;
+        let (y, gy, ty, body) = lambda(&inner_lambda)?;
+        // (each a value, the second's type as it is once the first is bound)
+        let erased = |g: Option<Grade>| g.is_some_and(|g| g.is_zero());
+        let first = match &tx {
+            Some(t) => self.typer.bind(&env.scope, &x, t),
+            None => self.typer.bind_unknown(&env.scope, &x),
+        };
+        let typed = |this: &mut Self, s: &Scope, t: &Option<Rc<Core>>| t.as_ref().is_some_and(|t| this.typer.type_binder(s, t).is_some());
+        if erased(gx) || erased(gy) || typed(self, &env.scope, &tx) || typed(self, &first, &ty) {
+            return None;
+        }
+        let mut inner = env.clone();
+        let px = self.bind_method_param(&mut inner, &x, gx, tx.as_ref(), false);
+        let py = self.bind_method_param(&mut inner, &y, gy, ty.as_ref(), false);
+        let row = self.row(&inner, &body);
+        let k = self.name("k");
+        self.answered(&inner, &body, &k);
+        let s = match lambda(&body) {
+            Some(_) => {
+                self.curried = Some(Rc::as_ptr(&body));
+                let s = self.term(&inner, &body, Consumer::Var(k.clone()));
+                self.curried = None;
+                s
+            }
+            None => self.opened(&inner, &body, None, Consumer::Var(k.clone())),
+        };
+        Some(Producer::Cocase(vec![Method { name: "apply2".into(), params: vec![px, py], conts: vec![k], row, body: s }]))
+    }
+
+    /// A function `f`, given one value at a time, as one given two at once:
+    /// `apply2(x, y; k) => <f | apply(x; μ̃ g. <g | apply(y; k)>)>`.
+    fn pair_of(&mut self, f: Producer, x: Rep, y: Rep) -> Producer {
+        let (xv, yv, k, g) = (self.name("x"), self.name("y"), self.name("k"), self.name("g"));
+        let then = Statement::Cut(Producer::Var(g.clone()), Consumer::Method("apply".into(), vec![Producer::Var(yv.clone())], vec![Consumer::Var(k.clone())]));
+        let body = Statement::Cut(
+            f,
+            Consumer::Method("apply".into(), vec![Producer::Var(xv.clone())], vec![Consumer::MuTilde(Binder { name: g, rep: Rep::Ptr }, Box::new(then))]),
+        );
+        let params = vec![Binder { name: xv, rep: x }, Binder { name: yv, rep: y }];
+        Producer::Cocase(vec![Method { name: "apply2".into(), params, conts: vec![k], row: None, body }])
+    }
+
     /// A top-level function called: with all its arguments, a call; with
     /// more, a call whose result is applied to the rest; with fewer, an
     /// object waiting for the rest.
     #[allow(clippy::too_many_arguments)]
     fn call(&mut self, env: &Env, whole: &Rc<Core>, s: Symbol, params: &Rc<Vec<Param>>, args: &[Rc<Core>], wants: &[bool], k: Consumer) -> Statement {
+        // (given only some, one that takes a function given two values at
+        // once: a lambda that calls it with all, which gives it that)
+        if args.len() < params.len() && params.contains(&Param::Pair) {
+            let (head, all) = applied_to(whole);
+            if let Some(expanded) = self.typer.expanded(&env.scope, whole, &head, &all) {
+                let expanded = self.given_moved(env, &expanded, 0);
+                return self.term(env, &expanded, k);
+            }
+            self.not_lowered("a function that takes one given two values at once, given only some of its arguments");
+            return Statement::Error(s.to_string());
+        }
         if args.len() < params.len() {
             return self.partial(env, whole, Head2::Call(s), params, (args, wants), k);
         }
@@ -4065,6 +4373,16 @@ fn value_var(env: &Env, c: &Core) -> Option<String> {
 }
 
 /// The head of an application, and what it is applied to.
+/// How many lambdas `c` starts with.
+fn lambda_count(c: &Rc<Core>) -> usize {
+    let (mut n, mut c) = (0, c.clone());
+    while let Some((_, _, _, body)) = lambda(&c) {
+        n += 1;
+        c = body;
+    }
+    n
+}
+
 fn applied_to(c: &Rc<Core>) -> (Rc<Core>, Vec<Rc<Core>>) {
     let mut args = Vec::new();
     let mut head = c.clone();

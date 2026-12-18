@@ -309,6 +309,10 @@ pub enum Native {
     /// `{a : Type} -> MArray a -> Int -> Pair (a []) (MArray a)`: partial,
     /// and so private to `Std.Collections.MArray`, whose reads check first
     MArrayGet,
+    /// `{a : Type} -> (d : [] a) -> MArray a -> Int -> Pair (a []) (MArray
+    /// a)`: the element at the index, or `d` if it is not one of the
+    /// array's; a read that checks, made of one bounds test
+    MArrayGetOr,
     /// `{a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a`
     MArraySet,
     /// `{a : Type} -> MArray a -> Array a`
@@ -426,7 +430,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 65] = [
+    pub const NAMED: [Native; 66] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -442,6 +446,7 @@ impl Native {
         Native::MArrayNew,
         Native::MArrayLen,
         Native::MArrayGet,
+        Native::MArrayGetOr,
         Native::MArraySet,
         Native::MArrayFreeze,
         Native::MArrayThaw,
@@ -519,6 +524,7 @@ impl Native {
             Native::MArrayNew => "marrayNew",
             Native::MArrayLen => "marrayLen",
             Native::MArrayGet => "marrayGet",
+            Native::MArrayGetOr => "marrayGetOr",
             Native::MArraySet => "marraySet",
             Native::MArrayFreeze => "marrayFreeze",
             Native::MArrayThaw => "marrayThaw",
@@ -695,6 +701,7 @@ impl Native {
             Native::ArrayGetOr
             | Native::ArraySet
             | Native::ArraySlice
+            | Native::MArrayGetOr
             | Native::MArraySet
             | Native::StringSlice
             | Native::StringIndexOf => 3,

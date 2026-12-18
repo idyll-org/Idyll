@@ -91,6 +91,23 @@ time is shown for reference.
   bound to the runtimes' natives as Meadow binds them. So `pipeline` and
   `contention` now have Idyll versions.
 
+- **Causes 3 and 4 below**, for the most part (PR #74). `MArray.readOr`
+  is one native read. A `case` on a call is the call's continuation. A
+  lambda of several binders has a `def` of its own for its body. And a
+  function a loop only ever applies to two values at once is passed as one
+  object with a method that takes both. Medians of 7 runs, in ms, on an
+  idle machine; "before" is master 957a7bd7:
+
+  | | Meadow Silo | before | after | Meadow Glade | before | after |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | matmul | 108 | 1991 | 159 | 376 | 2054 | 785 |
+  | wordfreq | 158 | 225 | 158 | 466 | 489 | 422 |
+
+  matmul on Glade is still about 2.1× Meadow's time: each step rebuilds
+  the state tuple, and the bounds test leaves a join point. Boxes (`a []`)
+  still cost an allocation each, and wordfreq still compares keys through
+  the `Hash` dictionary's superclass.
+
 ### Threads
 
 Medians and minimums of 7 runs, in ms. The 4-core VM was idle, just after a

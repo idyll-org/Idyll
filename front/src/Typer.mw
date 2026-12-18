@@ -764,6 +764,36 @@ fun paramsFrom (tc : Checker s) (s : Scope s) (inner : Scope s) (t0 : Value) (n 
       paramsFrom tc s (within inner (X.bind inner.ctx None name dom)) (apply tc cod (Va.vvar lvl name)) n (V.pushBack acc (r, isTy, erased, dict))
   | _ -> (acc, outside s (rep tc inner t))
 
+-- Whether a value of type `ty` is a function that takes `n` values one after
+-- another, none a type, erased, a record with fields that are types, or of a
+-- type that computes: what may be given all `n` at once.
+fun plainRep (r : TRep) : Bool =
+  match r with
+  | TRep.I64 -> True
+  | TRep.Bool -> True
+  | TRep.Unit -> True
+  | TRep.Str -> True
+  | TRep.Char -> True
+  | TRep.Number _ -> True
+  | TRep.Ptr -> True
+  | TRep.Var _ -> True
+  | _ -> False
+
+@pub fun takesValues (tc : Checker s) (s : Scope s) (ty : Value) (n : Int) : Bool ! { St s | e } =
+  if n <= 0 then True
+  else
+    let (t, _) = splitComp tc ty in
+    match known tc s t with
+    | Value.Pi name _ grade _ dom cod ->
+        if isZero tc grade or M.isSome (former tc dom) or M.isSome (recordTypeFields tc dom) then False
+        -- (each held as its type says, where the function is: not as what a
+        -- type that computes, or the one before, makes it)
+        else if not (plainRep (rep tc s dom)) then False
+        else
+          let lvl = s.ctx.lvl in
+          takesValues tc (within s (X.bind s.ctx None name dom)) (apply tc cod (Va.vvar lvl name)) (n - 1)
+    | _ -> False
+
 -- `head` given only some of its arguments, `args`, as a function that takes
 -- the rest and calls it: what is computed for those given, once, and a
 -- lambda for each still to come, which says what its type is. None if it is

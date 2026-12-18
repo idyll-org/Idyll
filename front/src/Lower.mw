@@ -48,7 +48,7 @@ use Idyll.CutAst as A
 use Idyll.Num as N
 use Cut as C
 use Std.Sort (sortOn)
-use Cut (CutBuilder, CutProd, CutCons, CutStmt, CutDecl, CutConsKind, CutConsView, CutProdKind, kindCutCons, kindCutProd, viewCutCons)
+use Cut (CutBuilder, CutProd, CutCons, CutStmt, CutDecl, CutConsKind, CutConsView, CutProdKind, CutProdView, CutStmtView, kindCutCons, kindCutProd, viewCutCons, viewCutProd, viewCutStmt, cutCaseArmBody, cutMethodBody, cutClauseBody)
 use Idyll.Check (checkedIn, checkedAt, checkedWith)
 use Idyll.Compiled (compiledOf)
 use Idyll.Link (linked, toLink)
@@ -100,7 +100,10 @@ def concatOp = "concatStrings"
 -- makes, `f a`, and before it the descriptor of that, which no one parameter
 -- is. `PHeld` is a value of a type that computes, `Of b`, as `any`.
 @derive(PartialEq)
-data Param = PValue Rep | PDesc | PSkip | PDict Rep Int [Int] | PFamily | PKeyed | PHeld
+-- (`PPair`: a function that the `def` only gives two values at once, or
+-- passes on to itself in the same place: an object whose one method,
+-- `apply2`, takes both, see `pairParams`)
+data Param = PValue Rep | PDesc | PSkip | PDict Rep Int [Int] | PFamily | PKeyed | PHeld | PPair
 
 -- What a variable of Core's context is, in Cut.
 data Slot
@@ -269,6 +272,11 @@ record L s = {
   shows : StRef s (HashMap String (Maybe ShowDefs)),
   handledByEntry : StRef s (Maybe Int),
   nativesMade : StRef s [String],
+  -- the lambda that is the body of the closure being made, if that is one:
+  -- what is after its last binder is a `def` of its own (`closure`)
+  curried : StRef s (Maybe Tm),
+  -- the variables of the `def` being lowered that are `PPair`s
+  pairs : StRef s [String],
   atoms : StRef s [String],
   showDefs : StRef s [(Sym, CutDecl)],
   showInt : StRef s (Maybe Sym),
@@ -309,6 +317,10 @@ record L s = {
   inTypes : StRef s (HashMap Int (Maybe (Sym, [Param]))),
   -- the variables that are functions made ones of `any` (`converted`)
   wrapped : StRef s [String],
+  -- how each of those takes its first two values, where it takes two: as
+  -- `any` where the type it was made of says so (`takesOf`), which what a
+  -- function given two at once (`PPair`) made of it gives it
+  wrappedTakes : StRef s [(String, [Rep])],
   -- the data types being shown, each inside the one before it, with how long
   -- their types are, written out (`dataShow`)
   showing : StRef s [(Int, Int)],
@@ -852,7 +864,7 @@ fun onlyInTypes (l : L s) (u : Int) : Maybe (Sym, [Param]) ! { St s | e } =
            let w = setRef l.inTypes (Hm.insert u (Just (sym, params)) (getRef l.inTypes)) in
            let outer = getRef l.frames in
            let w2 = setRef l.frames [] in
-           let d = defOf l2 sym env t [] [] in
+           let d = defOf l2 sym env t [] [] None in
            let w3 = setRef l.frames outer in
            let w4 = setRef l.defs (V.pushBack (getRef l.defs) d) in
            Just (sym, params)
@@ -1087,6 +1099,8 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           shows = newRef Hm.empty,
           handledByEntry = newRef None,
           nativesMade = newRef [],
+          curried = newRef None,
+          pairs = newRef [],
           atoms = newRef [],
           showDefs = newRef [],
           showInt = newRef None,
@@ -1104,6 +1118,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           families = newRef Hm.empty,
           inTypes = newRef Hm.empty,
           wrapped = newRef [],
+          wrappedTakes = newRef [],
           showing = newRef [],
           telling = newRef None,
           erasing = newRef [],
@@ -1147,7 +1162,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
                    | Just at ->
                        if Ty.isTypeFormer tc at.scope (dataOf l core) then ()
                        else
-                       let d = defOf l (M.unwrapOr (A.idyll package nm) (symbol l u)) at core [] [] in
+                       let d = defOf l (M.unwrapOr (A.idyll package nm) (symbol l u)) at core [] [] (symbol l u) in
                        setRef l.defs (V.pushBack (getRef l.defs) d)))
           ()
           -- (in the order they were named, as two that have a local `go` each
@@ -1348,8 +1363,8 @@ fun toplevel (l : L s) (env : LEnv s) (sym : Sym) (rhs : Tm) : Slot ! { St s | e
   -- a type, a row or a type family is nothing at run time
   if Ty.isTypeFormer l.tc (scopeOf env) (dataOf l rhs) then Slot.SErased
   else if M.isSome (lambda l rhs) then
-    let params = paramsOf l env rhs in
-    let d = defOf l sym env rhs [] [] in
+    let params = paramsOfDef l env rhs (Just sym) in
+    let d = defOf l sym env rhs [] [] (Just sym) in
     let w = setRef l.defs (V.pushBack (getRef l.defs) d) in
     Slot.SDef sym params
   else
@@ -1374,9 +1389,22 @@ fun mayAbort (l : L s) (env : LEnv s) (c : Tm) : Maybe Int ! { St s | e } =
   | _ -> None
 
 -- What each of a function's leading lambdas binds.
-fun paramsOf (l : L s) (env : LEnv s) (c : Tm) : [Param] ! { St s | e } =
+fun paramsOf (l : L s) (env : LEnv s) (c : Tm) : [Param] ! { St s | e } = fst (paramsAndScope l env c)
+
+-- The same, of the `def` `me`, if it is one: its functions it gives two
+-- values at once are `PPair`s.
+fun paramsOfDef (l : L s) (env : LEnv s) (c : Tm) (me : Maybe Sym) : [Param] ! { St s | e } =
+  let (ps, inner) = paramsAndScope l env c in
+  match me with
+  | None -> ps
+  | Just m ->
+      let pairs = pairParams l inner c m in
+      V.map (\ip -> if V.elem (fst ip) pairs then Param.PPair else snd ip) (V.zip (V.range 0 (V.len ps)) ps)
+
+-- `paramsOf`, and where its lambdas are bound.
+fun paramsAndScope (l : L s) (env : LEnv s) (c : Tm) : ([Param], LEnv s) ! { St s | e } =
   match lambda l c with
-  | None -> []
+  | None -> ([], env)
   | Just (x, grade, ty, body) ->
       let lvl = lenOf env in
       let (env2, params, repVars) = bindParam l env x grade ty in
@@ -1395,7 +1423,72 @@ fun paramsOf (l : L s) (env : LEnv s) (c : Tm) : [Param] ! { St s | e } =
         | (_, Just (Binder.Binder _ r)) -> if V.isEmpty repVars then Param.PValue r else Param.PDesc
         | _ -> Param.PSkip
       in
-      V.append [p] (paramsOf l env2 body)
+      let (rest, inner) = paramsAndScope l env2 body in
+      (V.append [p] rest, inner)
+
+-- Which of the leading lambdas of `c`, the `def` `me` (bound, in `env`),
+-- bind a function that it only ever gives two values at once, `f x y`, or
+-- passes on in the same place when it calls itself: those it is given as an
+-- object with one method, `apply2`, that takes both. So a loop's step,
+-- `forRange lo hi (\i st -> ..) st`, is no closure that makes another each
+-- time it is called.
+fun pairParams (l : L s) (env : LEnv s) (c : Tm) (me : Sym) : [Int] ! { St s | e } =
+  let n = leadingLambdas l c in
+  let body = afterLambdas l c in
+  let base = lenOf env - n in
+  if base < 0 then []
+  else
+    V.filter
+      (\p ->
+        match V.get (slotsOf env) (base + p) with
+        | Just (Slot.SVar _ Rep.Ptr) ->
+            Ty.takesValues l.tc env.scope (Ty.varType env.scope (base + p)) 2 and onlyPaired l body 0 (n - 1 - p) p n me
+        | _ -> False)
+      (V.range 0 n)
+
+-- Whether `c`, `depth` binders inside the `def` `me`'s body, gives the
+-- variable `f` (its index there) two values wherever it names it, but where
+-- it passes it on to `me` as its parameter `at`, of `n`.
+fun onlyPaired (l : L s) (c : Tm) (depth : Int) (f : Int) (at : Int) (n : Int) (me : Sym) : Bool ! { St s | e } =
+  let a = l.a in
+  let go = \t d -> onlyPaired l t d f at n me in
+  let isF = \t -> match (a, t) with | ElaboratedTermVar i _ -> i == f + depth | _ -> False in
+  match (a, c) with
+  | ElaboratedTermApp _ _ ->
+      let (head, args) = spine l c [] in
+      let isMe = match (a, head) with | ElaboratedTermOpaque u _ -> symbol l u == Just me | _ -> False in
+      if isF head then V.len args == 2 and V.all (\x -> not (erasedTerm l x) and go x depth) args
+      else if isMe and V.len args >= n then V.all (\ix -> (fst ix == at and isF (snd ix)) or go (snd ix) depth) (V.zip (V.range 0 (V.len args)) args)
+      else go head depth and V.all (\x -> go x depth) args
+  | ElaboratedTermVar _ _ -> not (isF c)
+  | ElaboratedTermLam _ b -> go b (depth + 1)
+  | ElaboratedTermLet _ e b -> go e depth and go b (depth + 1)
+  | ElaboratedTermCase sc alts -> go sc depth and V.all (\alt -> go (elaboratedAltBody a alt) (depth + V.len (elaboratedAltVars a alt))) alts
+  | ElaboratedTermHandle b r ops -> go b depth and go r depth and V.all (\o -> go (elaboratedOpClauseBody a o) depth) ops
+  | ElaboratedTermRuntime _ e -> go e depth
+  | ElaboratedTermBoxIntro e -> go e depth
+  | ElaboratedTermUnbox e -> go e depth
+  -- (a type mentions no value that is run)
+  | _ -> True
+
+-- Whether `c` is an argument erased.
+fun erasedTerm (l : L s) (c : Tm) : Bool =
+  match (l.a, c) with
+  | ElaboratedTermRuntime n _ -> isErased l n
+  | _ -> False
+
+-- How many lambdas `c` starts with, and what is after them, as `lambda` says,
+-- without noting anything.
+fun leadingLambdas (l : L s) (c : Tm) : Int = if isLambda l c then 1 + leadingLambdas l (lambdaBody l c) else 0
+
+fun afterLambdas (l : L s) (c : Tm) : Tm = if isLambda l c then afterLambdas l (lambdaBody l c) else c
+
+fun lambdaBody (l : L s) (c : Tm) : Tm =
+  let a = l.a in
+  match (a, c) with
+  | ElaboratedTermLam _ b -> b
+  | ElaboratedTermRuntime _ inner -> (match (a, inner) with | ElaboratedTermLam _ b -> b | _ -> c)
+  | _ -> c
 
 -- A recursive definition's parameters, in the scope it is defined in.
 fun recParamsOf (l0 : L s) (u : Int) : Maybe [Param] ! { St s | e } =
@@ -1409,7 +1502,7 @@ fun recParamsOf (l0 : L s) (u : Int) : Maybe [Param] ! { St s | e } =
            (match V.find (\e -> lenOf e == lvl) (getRef l.levels) with
             | None -> None
             | Just at ->
-                let params = paramsOf l at core in
+                let params = paramsOfDef l at core (symbol l u) in
                 let w = setRef l.recParams (Hm.insert u params (getRef l.recParams)) in
                 Just params))
 
@@ -1501,7 +1594,7 @@ fun liftedFrom (l : L s) (env : LEnv s) (u : Int) (nm : String) (lvl : Int) (cor
         in
         -- (made before what there is so far is read: it may lift others, as
         -- one of two that call each other does)
-        let d = defOf l sym atE core repVars binders in
+        let d = defOf l sym atE core repVars binders None in
         let w2 = setRef l.defs (V.pushBack (getRef l.defs) d) in
         Just (sym, allParams, captured)
 
@@ -1549,6 +1642,7 @@ fun captures (l : L s) (nm : String) (u : Int) (values : [Int]) (all : [Int]) (a
         let r = Ty.rep l.tc at.scope ty in
         let (atK, key) = (match r with | TRep.Of _ -> bindKey l at r | _ -> (at, None)) in
         let (binder, held) = holding l (hintOf x) (settled l atK r) in
+        let w0 = match binder with | Binder.Binder bn _ -> if V.elem x (getRef l.pairs) then setRef l.pairs (V.pushBack (getRef l.pairs) bn) else () in
         let rr = match binder with | Binder.Binder _ is -> is in
         let bs1 = V.pushBack (V.append bs (keyBinder key)) binder in
         let rvs1 = V.append rvs (vecOf key) in
@@ -1606,8 +1700,19 @@ fun told (l : L s) (s : Scope s) (uses : Uses) (lvl : Int) : Uses ! { St s | e }
 -- `outerParams` (with `outerReps`, their representations' variables), what
 -- a lifted one is given. It declares the effect variables `env` has, and
 -- its own.
-fun defOf (l : L s) (sym : Sym) (env : LEnv s) (c : Tm) (outerReps : [(String, String)]) (outerParams : [Binder]) : (Sym, CutDecl) ! { St s | e } =
+fun defOf (l : L s) (sym : Sym) (env : LEnv s) (c : Tm) (outerReps : [(String, String)]) (outerParams : [Binder]) (me : Maybe Sym) : (Sym, CutDecl) ! { St s | e } =
   let (env2, body0, params, repVars) = defParams l env c [] [] in
+  -- (the functions given two values at once, as objects that take both)
+  let w =
+    match me with
+    | Just m ->
+        let base = lenOf env2 - leadingLambdas l c in
+        V.foldl
+          (\u p -> match V.get (slotsOf env2) (base + p) with | Just (Slot.SVar v _) -> setRef l.pairs (V.pushBack (getRef l.pairs) v) | _ -> ())
+          ()
+          (pairParams l env2 c m)
+    | None -> ()
+  in
   snd (finished l sym env2 body0 (V.append outerParams params) (V.append outerReps repVars))
 
 -- The `def` of `body`, in `env`, whose parameters are `params`, and its row.
@@ -1949,7 +2054,62 @@ fun keeper (l : L s) (r : Rep) : Sym ! { St s | e } =
 -- holds it as nothing told more (`asAny`).
 fun boundTo (l : L s) (env : LEnv s) (c : Tm) (x : Binder) (asAny : Bool) (rest : CutStmt) : CutStmt ! { St s | e } =
   match x with
-  | Binder.Binder v r -> if asAny or r == Rep.Any then termAsAny l env c v rest else term l env c (kMuT l x rest)
+  | Binder.Binder v r -> if asAny or r == Rep.Any then termAsAny l env c v rest else term l env c (takenApart l x rest)
+
+-- What takes a value into `x` for `rest`: `μ̃ x. rest`, but where all `rest`
+-- does is take `x` apart, and its arms do not name it, the `case` itself. A
+-- pair a function gives back is then taken apart where it is made, once
+-- Meadow has put the function where it is called: its inliner moves a
+-- constructor of variables into a `case` it is given to, and into a variable
+-- used once only where that is not in a method.
+fun takenApart (l : L s) (x : Binder) (rest : CutStmt) : CutCons ! { St s | e } =
+  match x with
+  | Binder.Binder v r ->
+      let whole =
+        match viewCutStmt l.out rest with
+        | CutStmtView.Cut c ->
+            (match (viewCutProd l.out c.prod, viewCutCons l.out c.cons) with
+             | (CutProdView.Var p, CutConsView.Case k) ->
+                 if p.name == v and r == Rep.Ptr and not (V.any (\arm -> namesStmt l v (cutCaseArmBody l.out arm)) k.arms) then Just c.cons else None
+             | _ -> None)
+        | _ -> None
+      in
+      (match whole with
+       | Just k -> k
+       | None -> kMuT l x rest)
+
+-- Whether `st` names the variable (or continuation) `x` anywhere. Every name
+-- the lowering binds is its own, so any mention is of the one.
+fun namesStmt (l : L s) (x : String) (st : CutStmt) : Bool ! { St s | e } =
+  match viewCutStmt l.out st with
+  | CutStmtView.Cut r -> namesProd l x r.prod or namesCons l x r.cons
+  | CutStmtView.Invoke r -> V.any (\p -> namesProd l x p) r.args or V.any (\c -> namesCons l x c) r.conts
+  | CutStmtView.Prim r -> V.any (\p -> namesProd l x p) r.args or V.any (\c -> namesCons l x c) r.conts
+  | CutStmtView.Perform r -> V.any (\p -> namesProd l x p) r.args or namesCons l x r.cont
+  | CutStmtView.Handle r ->
+      namesStmt l x r.retBody or namesStmt l x r.body or namesCons l x r.cont
+        or V.any (\c -> namesStmt l x (cutClauseBody l.out c)) r.clauses
+  | CutStmtView.Error _ -> False
+  | CutStmtView.At r -> namesStmt l x r.body
+
+fun namesProd (l : L s) (x : String) (p : CutProd) : Bool ! { St s | e } =
+  match viewCutProd l.out p with
+  | CutProdView.Var r -> r.name == x
+  | CutProdView.Con r -> V.any (\q -> namesProd l x q) r.args
+  | CutProdView.Tuple r -> V.any (\q -> namesProd l x q) r.items
+  | CutProdView.Array r -> V.any (\q -> namesProd l x q) r.items
+  | CutProdView.Record r -> V.any (\q -> namesProd l x q) r.values
+  | CutProdView.Mu r -> namesStmt l x r.body
+  | CutProdView.Cocase r -> V.any (\m -> namesStmt l x (cutMethodBody l.out m)) r.methods
+  | _ -> False
+
+fun namesCons (l : L s) (x : String) (c : CutCons) : Bool ! { St s | e } =
+  match viewCutCons l.out c with
+  | CutConsView.KVar r -> r.name == x
+  | CutConsView.Halt _ -> False
+  | CutConsView.MuT r -> namesStmt l x r.body
+  | CutConsView.Call r -> V.any (\q -> namesProd l x q) r.args or V.any (\k -> namesCons l x k) r.conts
+  | CutConsView.Case r -> V.any (\arm -> namesStmt l x (cutCaseArmBody l.out arm)) r.arms
 
 -- `c`'s value, as `any`, in the variable `v` for `rest`.
 fun termAsAny (l : L s) (env : LEnv s) (c : Tm) (v : String) (rest : CutStmt) : CutStmt ! { St s | e } =
@@ -2104,6 +2264,10 @@ fun value (l : L s) (env : LEnv s) (c : Tm) : Maybe CutProd ! { St s | e } =
 -- is, as whoever calls it may take it for a function that uses one, and give
 -- it one.
 fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
+  -- (the last of several binders, `\x y -> body`: a closure that a closure
+  -- makes, each time that one is applied)
+  let last = getRef l.curried == Just c in
+  let w0 = setRef l.curried None in
   match lambda l c with
   | None -> pUnit l
   | Just (x, grade, Just t, body) if M.isSome (Ty.typeBinder l.tc (scopeOf env) t) -> genericClosure l env c x grade t body
@@ -2112,8 +2276,30 @@ fun closure (l : L s) (env : LEnv s) (c : Tm) : CutProd ! { St s | e } =
       let row = rowOf l inner body in
       let k = name l "k" in
       let w = answered l inner body k in
-      let s = term l inner body (kVar l k) in
+      let s =
+        if isLambda l body then
+          (let w1 = setRef l.curried (Just body) in
+           let s1 = term l inner body (kVar l k) in
+           let w2 = setRef l.curried None in
+           s1)
+        -- what it does, a `def` of its own that it calls: what is bound
+        -- there, and taken apart, is so in no method, where Meadow's inliner
+        -- moves nothing that it binds
+        else if last then opened l inner body None (kVar l k)
+        else term l inner body (kVar l k)
+      in
       pCocase l [method l "apply" [b] [k] row s]
+
+-- Whether `c` is a lambda, as `lambda` says, without noting anything.
+fun isLambda (l : L s) (c : Tm) : Bool =
+  let a = l.a in
+  match (a, c) with
+  | ElaboratedTermLam _ _ -> True
+  | ElaboratedTermRuntime n inner ->
+      (match (a, n) with
+       | ElaboratedNoteBinds _ _ -> (match (a, inner) with | ElaboratedTermLam _ _ -> True | _ -> False)
+       | _ -> False)
+  | _ -> False
 
 -- A closure generic in a type, `\a -> body` with `a : Type`: a method binds
 -- no representation variable (`docs/CUT.md`: only a `def`'s signature does),
@@ -2371,6 +2557,9 @@ fun encloses (l : L s) (env : LEnv s) (values : [Int]) (part : Owner) (to : Encl
       let (binder, is) = holding l (hintOf v) (Just r) in
       let p = match binder with | Binder.Binder x _ -> x in
       let w = if V.elem v (getRef l.wrapped) then setRef l.wrapped (V.pushBack (getRef l.wrapped) p) else () in
+      let wT = match V.find (\t -> fst t == v) (getRef l.wrappedTakes) with | Just (_, ts) -> setRef l.wrappedTakes (V.pushBack (getRef l.wrappedTakes) (p, ts)) | None -> () in
+      -- (a function given two values at once is one there too)
+      let w2 = if V.elem v (getRef l.pairs) then setRef l.pairs (V.pushBack (getRef l.pairs) p) else () in
       pushed { to2 | params = V.pushBack to2.params binder, given = V.pushBack to2.given (pVar l v) } is
   | Slot.SFamily d w ->
       let dv = name l (hintOf d) in
@@ -2597,6 +2786,7 @@ fun wrapping (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) (i : Int) (from 
         | Just q ->
             let v = name l "f" in
             let w = setRef l.wrapped (V.pushBack (getRef l.wrapped) v) in
+            let wT = setRef l.wrappedTakes (V.pushBack (getRef l.wrappedTakes) (v, takesOf l env to)) in
             let inner = pushSlot (withScope env (Ty.bindValue env.scope "given" from)) (Slot.SVar v Rep.Ptr) in
             let (l2, t) = about l (Ty.withArgument (dataOf l head) (V.map (\x -> notedData l env x) args) i) in
             let s = application l2 inner t k in
@@ -2934,12 +3124,16 @@ fun applied (l : L s) (env : LEnv s) (c : Tm) (head : Tm) (args : [Tm]) (wants :
       -- so, or as it is known to be here
       | Just (v, held) -> sCut l (pVar l v) (knownAs l env head held k)
       | None ->
-          (match value l env head with
-           | Just f -> applyArgs l env f args wants k
+          (match pairedVar l env head with
+           -- a function of the `def`'s given two values at once, `f x y`
+           | Just v -> applyPair l env (pVar l v) args wants k
            | None ->
-               let fv = name l "f" in
-               let rest = applyArgs l env (pVar l fv) args wants k in
-               term l env head (kMuT l (Binder.Binder fv Rep.Ptr) rest))
+               (match value l env head with
+                | Just f -> applyArgs l env f args wants k
+                | None ->
+                    let fv = name l "f" in
+                    let rest = applyArgs l env (pVar l fv) args wants k in
+                    term l env head (kMuT l (Binder.Binder fv Rep.Ptr) rest)))
   in
   let given = V.map (\x -> Arg.Of x) args in
   match (a, head) with
@@ -3267,6 +3461,16 @@ fun arguments (l : L s) (env : LEnv s) (params : [Param]) (args : [Arg]) (wants 
             in
             (match p with
              | Param.PSkip -> acc
+             -- one of the caller's own, passed on as it is; a lambda of two
+             -- values, an object that takes both; anything else, one that gives
+             -- it one and then the other
+             | Param.PPair ->
+                 (match pairedArg l env x with
+                  | Just v -> (vs, V.pushBack ds (i, pVar l v), fs, bs)
+                  | None ->
+                      (match (match x with | Arg.Of t -> pairClosure l env t | Arg.Level _ -> None) with
+                       | Just obj -> (vs, V.pushBack ds (i, obj), fs, bs)
+                       | None -> (V.pushBack vs (i, (x, False)), ds, fs, bs)))
              | Param.PDesc -> typed 0
              | Param.PFamily -> typed 1
              -- (one that is `any` is an element of an array or a cell that a
@@ -3307,14 +3511,124 @@ fun arguments (l : L s) (env : LEnv s) (params : [Param]) (args : [Arg]) (wants 
     (V.map snd values)
     []
     (\ps ->
-      let all = V.concat [before, V.zip (V.map fst values) ps, after] in
+      let given = V.map (\vp -> match vp with | ((i, (x, _)), p) -> (i, if isPair (V.get params i) then pairOfArg l env x p else p)) (V.zip values ps) in
+      let all = V.concat [before, given, after] in
       binding l bound (rest (V.concatMap (\i -> V.map snd (V.filter (\ip -> fst ip == i) all)) (V.range 0 n))))
+
+-- Whether a parameter is a `PPair`.
+fun isPair (p : Maybe Param) : Bool =
+  match p with
+  | Just Param.PPair -> True
+  | _ -> False
+
+-- The variable `c` is, if it is one of the `def`'s functions given two values
+-- at once (`PPair`).
+fun pairedVar (l : L s) (env : LEnv s) (c : Tm) : Maybe String ! { St s | e } =
+  match (l.a, c) with
+  | ElaboratedTermVar i _ ->
+      (match V.get (slotsOf env) (lenOf env - (i + 1)) with
+       | Just (Slot.SVar v _) -> if V.elem v (getRef l.pairs) then Just v else None
+       | _ -> None)
+  | _ -> None
+
+fun pairedArg (l : L s) (env : LEnv s) (x : Arg) : Maybe String ! { St s | e } =
+  match x with
+  | Arg.Of t -> pairedVar l env t
+  | Arg.Level _ -> None
+
+-- `f x y`, `f` a function given two values at once: both computed, then
+-- `<f | apply2(x, y; k)>`.
+fun applyPair (l : L s) (env : LEnv s) (f : CutProd) (args : [Tm]) (wants : [Bool]) (k : CutCons) : CutStmt ! { St s | e } =
+  if V.len args != 2 then
+    let w = notLowered l "a function given two values at once is given another number" in
+    sError l "apply2"
+  else gathered l env (V.map (\ix -> (Arg.Of (snd ix), V.getOr False wants (fst ix))) (V.zip (V.range 0 2) args)) [] (\ps -> sCut l f (kCall l "apply2" ps [k]))
+
+-- A lambda of two values, `\x y -> body`, as an object whose one method,
+-- `apply2`, takes both: None for one of a type, or of something erased.
+fun pairClosure (l : L s) (env : LEnv s) (c : Tm) : Maybe CutProd ! { St s | e } =
+  match lambda l c with
+  | None -> None
+  | Just (x, gx, tx, inner) ->
+      (match lambda l inner with
+       | None -> None
+       | Just (y, gy, ty, body) ->
+           -- (each a value, the second's type as it is once the first is bound)
+           let erased = \g -> match g with | Just g2 -> G.isZero g2 | None -> False in
+           let first = match tx with | Just t -> Ty.bind l.tc env.scope x t | None -> Ty.bindUnknown env.scope x in
+           let typed = \sc t -> match t with | Just t2 -> M.isSome (Ty.typeBinder l.tc sc t2) | None -> False in
+           if erased gx or erased gy or typed env.scope tx or typed first ty then None
+           else
+             let (env1, px) = bindMethodParam l env x gx tx False in
+             let (env2, py) = bindMethodParam l env1 y gy ty False in
+             let row = rowOf l env2 body in
+             let k = name l "k" in
+             let w = answered l env2 body k in
+             let s =
+               if isLambda l body then
+                 (let w1 = setRef l.curried (Just body) in
+                  let s1 = term l env2 body (kVar l k) in
+                  let w2 = setRef l.curried None in
+                  s1)
+               else opened l env2 body None (kVar l k)
+             in
+             Just (pCocase l [method l "apply2" [px, py] [k] row s]))
+
+-- What is given for a function given two values at once, made of `x`, which
+-- takes them one at a time, as `p`.
+fun pairOfArg (l : L s) (env : LEnv s) (x : Arg) (p : CutProd) : CutProd ! { St s | e } =
+  -- (one made a function of `any`, as that takes them: see `converted`)
+  let made = match (match x with | Arg.Of t -> boundVar l env t | Arg.Level _ -> None) with
+    | Just (v, _) -> M.map snd (V.find (\t -> fst t == v) (getRef l.wrappedTakes))
+    | None -> None
+  in
+  let held =
+    match made with
+    | Just ts -> ts
+    | None ->
+        let (reps, _) = Ty.functionParams l.tc env.scope (argData l env x) 2 in
+        V.map (\r -> match r with | (t, _, _, _) -> M.unwrapOr Rep.Any (settled l env t)) reps
+  in
+  pairOf l p (V.getOr Rep.Any held 0) (V.getOr Rep.Any held 1)
+
+-- How a function of type `ty` takes its first two values, as `converted`
+-- binds them.
+fun takesOf (l : L s) (env : LEnv s) (ty : Value) : [Rep] ! { St s | e } = takesFrom l env env.scope ty []
+
+fun takesFrom (l : L s) (env : LEnv s) (sc : Scope s) (ty : Value) (acc : [Rep]) : [Rep] ! { St s | e } =
+  if V.len acc >= 2 then acc
+  else
+    match Ty.arrow l.tc sc ty with
+    | Just (nm, _, dom, cod) -> takesFrom l env (Ty.bindValue sc nm dom) cod (V.pushBack acc (M.unwrapOr Rep.Any (settled l env (Ty.rep l.tc sc dom))))
+    | None -> acc
+
+-- A function `f`, given one value at a time, as one given two at once:
+-- `apply2(x, y; k) => <f | apply(x; μ̃ g. <g | apply(y; k)>)>`.
+fun pairOf (l : L s) (f : CutProd) (rx : Rep) (ry : Rep) : CutProd ! { St s | e } =
+  let xv = name l "x" in
+  let yv = name l "y" in
+  let k = name l "k" in
+  let g = name l "g" in
+  let next = sCut l (pVar l g) (kCall l "apply" [pVar l yv] [kVar l k]) in
+  let body = sCut l f (kCall l "apply" [pVar l xv] [kMuT l (Binder.Binder g Rep.Ptr) next]) in
+  pCocase l [method l "apply2" [Binder.Binder xv rx, Binder.Binder yv ry] [k] None body]
 
 -- A top-level function called: with all its arguments, a call; with more,
 -- a call whose result is applied to the rest; with fewer, an object
 -- waiting for the rest.
 fun call (l : L s) (env : LEnv s) (whole : Tm) (s : Sym) (params : [Param]) (args : [Arg]) (wants : [Bool]) (k : CutCons) : CutStmt ! { St s | e } =
-  if V.len args < V.len params then partial l env whole (Head2.HCall s) params args wants k
+  -- (given only some, one that takes a function given two values at once: a
+  -- lambda that calls it with all, which gives it that)
+  if V.len args < V.len params and V.any (\p -> isPair (Just p)) params then
+    let (head, all) = spine l whole [] in
+    (match Ty.expanded l.tc env.scope (dataOf l whole) (dataOf l head) (V.map (dataOf l) all) with
+     | Just made ->
+         let (l2, t) = about l (givenMoved l env made 0) in
+         term l2 env t k
+     | None ->
+         let w = notLowered l "a function that takes one given two values at once, given only some of its arguments" in
+         sError l (A.symText s))
+  else if V.len args < V.len params then partial l env whole (Head2.HCall s) params args wants k
   else
     let now = V.take args (V.len params) in
     let later = V.concatMap (\x -> match x with | Arg.Of t -> [t] | Arg.Level _ -> []) (V.drop args (V.len params)) in
@@ -4829,6 +5143,7 @@ fun nativeHelper (l : L s) (n : String) : Maybe (Sym, [Param]) ! { St s | e } =
     if V.elem n ["arrayToList", "arrayFromList", "marrayLen", "marrayFreeze", "marrayThaw"] then Just [Rep.Ptr]
     else if n == "marrayNew" then Just [Rep.I64, Rep.Any]
     else if n == "marrayGet" then Just [Rep.Ptr, Rep.I64]
+    else if n == "marrayGetOr" then Just [Rep.Any, Rep.Ptr, Rep.I64]
     else if n == "marraySet" then Just [Rep.Ptr, Rep.I64, Rep.Any]
     else if n == "stringByteAt" then Just [Rep.Str, Rep.I64]
     else if n == "ffiArg" then Just [Rep.I64, Rep.I64, Rep.Number "Float", Rep.Str]
@@ -4895,6 +5210,13 @@ fun makeByteAt (l : L s) (sym : Sym) =
   let body = sPrim l "stringByteAt" [pVar l st, pVar l i] [kMuT l (Binder.Binder b (Rep.Number "UInt8")) (sPrim l "toInt" [pVar l b] [kVar l k])] in
   setRef l.defs (V.pushBack (getRef l.defs) (defDecl l sym [] [] [Binder.Binder st Rep.Str, Binder.Binder i Rep.I64] [k] (pureRow ()) body))
 
+-- `Pair([x], m)` given to `k`, the box bound first: `<#tuple(x) | μ̃ b.
+-- <Pair(b, m) | k>>`. The pair is then of variables, and is taken apart
+-- where it is given, once Meadow has put the native where it is called.
+fun readAnswer (l : L s) (pair : Sym) (x : CutProd) (m : String) (k : CutCons) : CutStmt ! { St s | e } =
+  let b = name l "b" in
+  sCut l (pTuple l [x]) (kMuT l (Binder.Binder b Rep.Ptr) (sCut l (pCon l pair [pVar l b, pVar l m]) k))
+
 fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
   let d = name l "d" in
   let a = name l "a" in
@@ -4960,14 +5282,14 @@ fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
     let x = name l "x" in
     let w = push (mk sym [Binder.Binder count Rep.I64, Binder.Binder x elem] k (sPrim l "stNewArray" [var count, var x] [kv])) in
     Just ()
-  -- a read gives back the array, with what it read boxed
+  -- a read gives back the array, with what it read boxed (`readAnswer`)
   else if n == "marrayLen" then
     M.map
       (\pair ->
         let m = name l "m" in
         let len = name l "n" in
-        let answer = pCon l pair [pTuple l [var len], var m] in
-        push (mk sym [Binder.Binder m Rep.Ptr] k (sPrim l "stArrayLen" [var m] [bind len Rep.I64 (sCut l answer kv)])))
+        let answer = readAnswer l pair (var len) m kv in
+        push (mk sym [Binder.Binder m Rep.Ptr] k (sPrim l "stArrayLen" [var m] [bind len Rep.I64 answer])))
       (preludeCtor l "Pair")
   else if n == "marrayGet" then
     M.map
@@ -4975,8 +5297,34 @@ fun makeGeneric (l : L s) (n : String) (sym : Sym) : Maybe () ! { St s | e } =
         let m = name l "m" in
         let i = name l "i" in
         let e = name l "e" in
-        let answer = pCon l pair [pTuple l [var e], var m] in
-        push (mk sym [Binder.Binder m Rep.Ptr, Binder.Binder i Rep.I64] k (sPrim l "stGetArray" [var m, var i] [bind e elem (sCut l answer kv)])))
+        let answer = readAnswer l pair (var e) m kv in
+        push (mk sym [Binder.Binder m Rep.Ptr, Binder.Binder i Rep.I64] k (sPrim l "stGetArray" [var m, var i] [bind e elem answer])))
+      (preludeCtor l "Pair")
+  -- the element, or `d` where the index is not one of the array's: either
+  -- given to one join point, which makes the answer, so that the answer is
+  -- made in one place
+  else if n == "marrayGetOr" then
+    M.map
+      (\pair ->
+        let x = name l "d" in
+        let m = name l "m" in
+        let i = name l "i" in
+        let j = name l "j" in
+        let len = name l "n" in
+        let below = name l "u" in
+        let at = name l "u" in
+        let over = name l "u" in
+        let e = name l "x" in
+        let under = name l "u" in
+        let joined = \p -> sCut l p (kVar l j) in
+        let read = sPrim l "stGetArray" [var m, var i] [bind e elem (joined (var e))] in
+        let within = sPrim l "lt" [var i, var len] [bind over Rep.Unit (joined (var x)), bind at Rep.Unit read] in
+        let test = sPrim l "lt" [var i, pInt l 0] [bind below Rep.Unit within, bind under Rep.Unit (joined (var x))] in
+        let found = sPrim l "stArrayLen" [var m] [bind len Rep.I64 test] in
+        let v = name l "v" in
+        let answer = readAnswer l pair (var v) m kv in
+        let body = sCut l (pMu l j found) (bind v elem answer) in
+        push (mk sym [Binder.Binder x elem, Binder.Binder m Rep.Ptr, Binder.Binder i Rep.I64] k body))
       (preludeCtor l "Pair")
   -- written in place, and given back
   else if n == "marraySet" then

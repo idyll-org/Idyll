@@ -869,6 +869,13 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
             let items = array(&args[0])?;
             pair(items[at(&items, int(&args[1])?)?].clone(), args[0].clone())
         }
+        Native::MArrayGetOr => {
+            let items = array(&args[1])?;
+            match at(&items, int(&args[2])?) {
+                Ok(i) => pair(items[i].clone(), args[1].clone()),
+                Err(_) => pair(args[0].clone(), args[1].clone()),
+            }
+        }
         Native::MArrayFreeze | Native::MArrayThaw => args[0].as_ref().clone(),
         Native::StringByteLength => Value::Int(text(&args[0])?.len() as i64),
         Native::StringByteAt => {
