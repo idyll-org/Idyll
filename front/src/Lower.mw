@@ -317,6 +317,10 @@ record L s = {
   inTypes : StRef s (HashMap Int (Maybe (Sym, [Param]))),
   -- the variables that are functions made ones of `any` (`converted`)
   wrapped : StRef s [String],
+  -- how each of those takes its first two values, where it takes two: as
+  -- `any` where the type it was made of says so (`takesOf`), which what a
+  -- function given two at once (`PPair`) made of it gives it
+  wrappedTakes : StRef s [(String, [Rep])],
   -- the data types being shown, each inside the one before it, with how long
   -- their types are, written out (`dataShow`)
   showing : StRef s [(Int, Int)],
@@ -1114,6 +1118,7 @@ fun lowerOnce (checked : Checked s) (package : String) (showIntU : Maybe (Int, (
           families = newRef Hm.empty,
           inTypes = newRef Hm.empty,
           wrapped = newRef [],
+          wrappedTakes = newRef [],
           showing = newRef [],
           telling = newRef None,
           erasing = newRef [],
@@ -2552,6 +2557,7 @@ fun encloses (l : L s) (env : LEnv s) (values : [Int]) (part : Owner) (to : Encl
       let (binder, is) = holding l (hintOf v) (Just r) in
       let p = match binder with | Binder.Binder x _ -> x in
       let w = if V.elem v (getRef l.wrapped) then setRef l.wrapped (V.pushBack (getRef l.wrapped) p) else () in
+      let wT = match V.find (\t -> fst t == v) (getRef l.wrappedTakes) with | Just (_, ts) -> setRef l.wrappedTakes (V.pushBack (getRef l.wrappedTakes) (p, ts)) | None -> () in
       -- (a function given two values at once is one there too)
       let w2 = if V.elem v (getRef l.pairs) then setRef l.pairs (V.pushBack (getRef l.pairs) p) else () in
       pushed { to2 | params = V.pushBack to2.params binder, given = V.pushBack to2.given (pVar l v) } is
@@ -2780,6 +2786,7 @@ fun wrapping (l : L s) (env : LEnv s) (head : Tm) (args : [Tm]) (i : Int) (from 
         | Just q ->
             let v = name l "f" in
             let w = setRef l.wrapped (V.pushBack (getRef l.wrapped) v) in
+            let wT = setRef l.wrappedTakes (V.pushBack (getRef l.wrappedTakes) (v, takesOf l env to)) in
             let inner = pushSlot (withScope env (Ty.bindValue env.scope "given" from)) (Slot.SVar v Rep.Ptr) in
             let (l2, t) = about l (Ty.withArgument (dataOf l head) (V.map (\x -> notedData l env x) args) i) in
             let s = application l2 inner t k in
@@ -3570,9 +3577,30 @@ fun pairClosure (l : L s) (env : LEnv s) (c : Tm) : Maybe CutProd ! { St s | e }
 -- What is given for a function given two values at once, made of `x`, which
 -- takes them one at a time, as `p`.
 fun pairOfArg (l : L s) (env : LEnv s) (x : Arg) (p : CutProd) : CutProd ! { St s | e } =
-  let (reps, _) = Ty.functionParams l.tc env.scope (argData l env x) 2 in
-  let held = V.map (\r -> match r with | (t, _, _, _) -> M.unwrapOr Rep.Any (settled l env t)) reps in
+  -- (one made a function of `any`, as that takes them: see `converted`)
+  let made = match (match x with | Arg.Of t -> boundVar l env t | Arg.Level _ -> None) with
+    | Just (v, _) -> M.map snd (V.find (\t -> fst t == v) (getRef l.wrappedTakes))
+    | None -> None
+  in
+  let held =
+    match made with
+    | Just ts -> ts
+    | None ->
+        let (reps, _) = Ty.functionParams l.tc env.scope (argData l env x) 2 in
+        V.map (\r -> match r with | (t, _, _, _) -> M.unwrapOr Rep.Any (settled l env t)) reps
+  in
   pairOf l p (V.getOr Rep.Any held 0) (V.getOr Rep.Any held 1)
+
+-- How a function of type `ty` takes its first two values, as `converted`
+-- binds them.
+fun takesOf (l : L s) (env : LEnv s) (ty : Value) : [Rep] ! { St s | e } = takesFrom l env env.scope ty []
+
+fun takesFrom (l : L s) (env : LEnv s) (sc : Scope s) (ty : Value) (acc : [Rep]) : [Rep] ! { St s | e } =
+  if V.len acc >= 2 then acc
+  else
+    match Ty.arrow l.tc sc ty with
+    | Just (nm, _, dom, cod) -> takesFrom l env (Ty.bindValue sc nm dom) cod (V.pushBack acc (M.unwrapOr Rep.Any (settled l env (Ty.rep l.tc sc dom))))
+    | None -> acc
 
 -- A function `f`, given one value at a time, as one given two at once:
 -- `apply2(x, y; k) => <f | apply(x; μ̃ g. <g | apply(y; k)>)>`.

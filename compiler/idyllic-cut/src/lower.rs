@@ -319,6 +319,10 @@ struct Lower<'t> {
     /// the variables that are functions made ones of `any` (see
     /// [`Lower::converted`])
     converted: std::collections::HashSet<String>,
+    /// How each of those takes its first two values, where it takes two:
+    /// as `any` where the type it was made of says so. What a function given
+    /// two at once ([`Param::Pair`]) made of it gives it.
+    converted_takes: HashMap<String, Vec<Rep>>,
     /// the data types being shown, each inside the one before it, with how
     /// long their types are, written out (see `show.rs`)
     showing: Vec<(usize, usize)>,
@@ -445,6 +449,7 @@ fn lower_once(
         families: HashMap::new(),
         in_types: HashMap::new(),
         converted: std::collections::HashSet::new(),
+        converted_takes: HashMap::new(),
         showing: Vec::new(),
         telling: None,
         erasing: Vec::new(),
@@ -2264,6 +2269,9 @@ impl Lower<'_> {
                     if self.converted.contains(v) {
                         self.converted.insert(binder.name.clone());
                     }
+                    if let Some(takes) = self.converted_takes.get(v).cloned() {
+                        self.converted_takes.insert(binder.name.clone(), takes);
+                    }
                     // (a function given two values at once is one there too)
                     if self.pairs.contains(v) {
                         self.pairs.insert(binder.name.clone());
@@ -2409,6 +2417,8 @@ impl Lower<'_> {
                 Some(q) => {
                     let v = this.name("f");
                     this.converted.insert(v.clone());
+                    let takes = this.takes_of(&env2, &to);
+                    this.converted_takes.insert(v.clone(), takes);
                     let mut inner = env2.clone();
                     inner.scope = this.typer.bind_value(&env2.scope, "given", &from);
                     inner.slots.push(Slot::Var(v.clone(), Rep::Ptr));
@@ -2579,6 +2589,20 @@ impl Lower<'_> {
     /// `b`, so what it does with all of them is a `def`, which is asked how
     /// each is represented as any is. `None`, with the program refused,
     /// where that is not told.
+    /// How a function of type `ty` takes its first two values, as
+    /// [`Self::converted`] binds them.
+    fn takes_of(&mut self, env: &Env, ty: &Rc<Value>) -> Vec<Rep> {
+        let (mut scope, mut t, mut out) = (env.scope.clone(), ty.clone(), Vec::new());
+        while out.len() < 2 {
+            let Some((name, _, dom, cod)) = self.typer.arrow(&scope, &t) else { break };
+            let r = self.typer.rep(&scope, &dom);
+            out.push(self.settled(env, r).unwrap_or(Rep::Any));
+            scope = self.typer.bind_value(&scope, &name, &dom);
+            t = cod;
+        }
+        out
+    }
+
     fn converted(&mut self, env: &Env, p: Producer, from: &Rc<Value>, to: &Rc<Value>) -> Option<Producer> {
         let symbol = self.generic_symbol();
         let mut uses = Uses::default();
@@ -3204,8 +3228,16 @@ impl Lower<'_> {
                     } else if let Some(obj) = self.pair_closure(env, a) {
                         descs.insert(i, vec![obj]);
                     } else {
-                        let (reps, _) = self.typer.function_params(&env.scope, a, 2);
-                        let mut held = reps.iter().map(|(r, ..)| self.settled(env, *r).unwrap_or(Rep::Any));
+                        // (one made a function of `any`, as that takes them:
+                        // see `Self::converted`)
+                        let held: Vec<Rep> = match value_var(env, a).and_then(|v| self.converted_takes.get(&v).cloned()) {
+                            Some(takes) => takes,
+                            None => {
+                                let (reps, _) = self.typer.function_params(&env.scope, a, 2);
+                                reps.iter().map(|(r, ..)| self.settled(env, *r).unwrap_or(Rep::Any)).collect()
+                            }
+                        };
+                        let mut held = held.into_iter();
                         let (x, y) = (held.next().unwrap_or(Rep::Any), held.next().unwrap_or(Rep::Any));
                         paired.insert(i, (x, y));
                         values.push((i, (a.clone(), false)));
