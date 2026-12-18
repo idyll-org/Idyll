@@ -1,0 +1,60 @@
+-- The extracted C of Kernels, called through its binding (KernelsC, which
+-- `idyllic --extract` wrote), held to the model: each function run on the
+-- same input both ways, by `runMem` and as C, must give the same answer.
+
+use Std.Low (Fault, runMem, describe)
+use Std.Low.Host (CBuffer)
+use Std.Low.Host as Host
+use Std.Collections.List as L
+use Kernels as K
+use KernelsC (Library)
+use KernelsC as C
+
+-- The two answers, if they are one.
+agree : (what : String) -> (m : Result Fault UInt32) -> (c : Result String UInt32) -> Result String UInt32
+agree what (Ok x) (Ok y) = if x == y then Ok x else Err (what ++ ": the model says " ++ showInt (toInt x) ++ ", the C " ++ showInt (toInt y))
+agree what (Err f) c = Err (what ++ ": the model stopped: " ++ describe f)
+agree what m (Err why) = Err (what ++ ": " ++ why)
+
+-- Each function of a length, both ways.
+each : (lib : Library) -> (ns : List UInt32) -> List (Result String UInt32) ! Process
+each lib Nil = Nil
+each lib (n :: rest) =
+  agree "fnvOf" (runMem (\(u : ()) -> K.fnvOf n)) (C.fnvOf lib n)
+    :: agree "adlerOf" (runMem (\(u : ()) -> K.adlerOf n)) (C.adlerOf lib n)
+    :: agree "reversedOf" (runMem (\(u : ()) -> K.reversedOf n)) (C.reversedOf lib n)
+    :: agree "squaresOf" (runMem (\(u : ()) -> K.squaresOf n)) (C.squaresOf lib n)
+    :: agree "scheduleOf" (runMem (\(u : ()) -> K.scheduleOf n)) (C.scheduleOf lib n)
+    :: each lib rest
+
+-- What went wrong, or how many agreed.
+verdict : (rs : List (Result String UInt32)) -> String
+verdict rs = case L.filter (\(r : Result String UInt32) -> case r of { Ok x -> False; Err e -> True }) rs of
+  Nil -> "agreed " ++ showInt (L.length rs)
+  bad -> Std.String.join "; " (L.map (\(r : Result String UInt32) -> case r of { Ok x -> ""; Err e -> e }) bad)
+
+-- Buffers made here, in C's memory, handed to the C.
+buffers : (lib : Library) -> Result String (UInt32, List UInt8, Result String ()) ! Process
+buffers lib = case Host.fromList 4 ((1 : UInt32) :: 2 :: 3 :: 4000000000 :: Nil) of
+  Err why -> Err why
+  Ok words -> case C.sum lib words of
+    Err why -> Err why
+    Ok s -> case Host.fromList 1 ((97 : UInt8) :: 98 :: 99 :: 100 :: 101 :: Nil) of
+      Err why -> Err why
+      Ok bytes -> case C.reverse lib bytes of
+        Err why -> Err why
+        Ok u -> case Host.toList bytes of
+          Err why -> Err why
+          -- a schedule wants 64 words: 4 are refused
+          Ok back -> Ok (s, back, C.schedule lib words)
+
+main : () -> () ! Eff
+main () = case C.load "LIBRARY" of
+  Err why -> Std.Console.print ("cannot load: " ++ why)
+  Ok lib ->
+    let u = Std.Console.print (verdict (each lib (0 :: 1 :: 2 :: 15 :: 16 :: 17 :: 100 :: 1000 :: Nil))) in
+    Std.Console.print (case buffers lib of
+      Err why -> why
+      Ok (s, back, sched) ->
+        showInt (toInt s) ++ " " ++ Std.String.unwords (L.map (\(c : UInt8) -> showInt (toInt c)) back) ++ " "
+          ++ (case sched of { Ok u -> "scheduled"; Err why -> why }))

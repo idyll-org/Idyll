@@ -101,6 +101,10 @@ pub struct Deps<'a> {
     /// the tests to run, as the program, rather than its expression or
     /// `main` (`idyll test`); the package is then checked whole, not in parts
     pub tests: Option<&'a TestSelection>,
+    /// whether the package is checked to make C of its `@extract` functions
+    /// (`idyllic --extract`): then it is checked whole, and is a program
+    /// with nothing of its own to run if it has no `main`
+    pub extracting: bool,
 }
 
 /// Which of a package's `@test` definitions `idyll test` runs: those whose
@@ -589,6 +593,19 @@ pub fn compile_package_with(package: &PackageSource, deps: Deps<'_>, opts: &Opti
 
 /// Only check a program: no lowering, no running.  (With no `main` run,
 /// either.)
+/// Make C of a package's `@extract` functions (docs/LOW.md): the package
+/// checked whole and linked, then extracted. `Err` is what is wrong: the
+/// diagnostics, written out, or why the extraction refused.
+pub fn extract_package(package: &PackageSource, opts: &Options) -> Result<idyllic_extract::Extracted, String> {
+    let deps = Deps { extracting: true, ..Deps::default() };
+    let mut out = build(package, deps, opts, true, Stage::Link);
+    if out.has_errors() {
+        return Err(idyllic_diagnostics::render_map(&out.diagnostics, &out.sources, opts.style));
+    }
+    let Some(checked) = out.checked.as_mut() else { return Err("the package did not check".into()) };
+    idyllic_extract::extract(checked).map_err(|why| why.iter().map(|w| format!("error: {w}\n")).collect())
+}
+
 pub fn check(src: &str, opts: &Options) -> Output {
     run_with(src, opts, false, Stage::Check)
 }
@@ -645,6 +662,9 @@ fn linked(packages: &[&CompiledPackage], opts: &Options, stage: Stage) -> Output
 pub(crate) enum Stage {
     /// check it
     Check,
+    /// and link it with the packages it uses, for a back end of its own
+    /// (`@extract`'s, which makes C)
+    Link,
     /// and lower it, to Cut
     Lower,
     /// and run it, as this says
@@ -671,7 +691,7 @@ pub(crate) fn with_std<R>(package: &str, deps: Deps<'_>, f: impl FnOnce(Deps<'_>
     let std_package = stdlib::compiled();
     let all: Vec<&CompiledPackage> = std::iter::once(&*std_package).chain(deps.all.iter().copied()).collect();
     let direct: Vec<(&str, &CompiledPackage)> = std::iter::once((NAME, &*std_package)).chain(deps.direct.iter().copied()).collect();
-    f(Deps { all: &all, direct: &direct, first_unique: deps.first_unique.max(std_package.uniques.end), parts: deps.parts, tests: deps.tests })
+    f(Deps { all: &all, direct: &direct, first_unique: deps.first_unique.max(std_package.uniques.end), parts: deps.parts, tests: deps.tests, extracting: deps.extracting })
 }
 
 /// The packages a checked program is to be linked with: all of `deps`,
@@ -769,7 +789,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
     // (a module written inside a file whose path another module has is
     // the renamer's to report, which it can only with both in one part)
-    if parts.len() > 1 && deps.tests.is_none() && !crate::parts::clash(&paths, &asts) {
+    if parts.len() > 1 && deps.tests.is_none() && !deps.extracting && !crate::parts::clash(&paths, &asts) {
         let salts = fixity.parts.iter().map(fixity_salt).collect();
         return Ok(parted(package, deps, &asts, &prelude, &parts, entry, diagnostics, sources, (salts, fixity.own)));
     }
@@ -801,6 +821,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
             .map(rename::RenameError::to_diagnostic),
     );
     let mut module = scc::scc_module(renamed.module);
+    module.extracting = deps.extracting;
     // `idyll test`: the tests asked for are the program
     if let Some(selection) = deps.tests {
         module.testing = true;
@@ -1089,7 +1110,7 @@ pub(crate) fn finish(
     let runs = !diagnostics.iter().any(Diagnostic::is_error) && checked.program.is_some();
     let ran = match stage {
         _ if !runs => None,
-        Stage::Check => None,
+        Stage::Check | Stage::Link => None,
         Stage::Lower => Some(evaluate(&mut checked, None)),
         Stage::Run(running) => Some(evaluate(&mut checked, Some(&running))),
     };

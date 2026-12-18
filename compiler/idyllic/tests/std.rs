@@ -1187,7 +1187,7 @@ fn hash_tables() {
 
 /// `Std.Low`: C's memory as the effect `Mem`, its buffers' lengths in their
 /// types, run by `runMem` against a model of the heap written in Idyll.
-const LOW: &str = "use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, length, toList, withFrame, runMem, runMemFrom, emptyHeap, live, contents, leaked, describe)\n\
+const LOW: &str = "use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, read, write, length, toList, withFrame, runMem, runMemFrom, emptyHeap, live, contents, leaked, describe)\n\
                    use Std.Result (withDefault)\n\n\
                    said : {a : Type} -> (r : Result Fault a) -> String\nsaid (Ok x) = \"ok\"\nsaid (Err f) = describe f\n\n";
 
@@ -1195,9 +1195,9 @@ const LOW: &str = "use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index,
 fn low_buffers_are_allocated_read_written_and_freed() {
     // a buffer on the heap, and one in a frame, which ends with it
     let src = format!(
-        "{LOW}roundTrip : () -> (UInt32, UInt32, List UInt8) ! Mem\nroundTrip u =\n  let b = malloc (7 : UInt32) 3 in\n  let w = update b 1 40 in\n  \
-         let x = index b 0 + index b 1 in\n  let n = length b in\n  let v = free b in\n  \
-         let s = withFrame (\\(u : ()) -> let t = alloca (9 : UInt8) 2 in let w = update t 0 1 in toList t) in\n  (x, n, s)\n\n\
+        "{LOW}roundTrip : () -> (UInt32, UInt32, List UInt8) ! Mem\nroundTrip u =\n  let b = malloc (7 : UInt32) 3 in\n  let w = write b 1 40 in\n  \
+         let x = read b 0 + read b 1 in\n  let n = length b in\n  let v = free b in\n  \
+         let s = withFrame (\\(u : ()) -> let t = alloca (9 : UInt8) 2 in let w = write t 0 1 in toList t) in\n  (x, n, s)\n\n\
          withDefault (0, 0, Nil) (runMem roundTrip)\n"
     );
     assert_eq!(value(&src), "(47, 3, 1 :: 9 :: Nil)");
@@ -1211,9 +1211,9 @@ fn low_sums_a_buffer_as_its_specification_does() {
         "{LOW}spec : List UInt32 -> UInt32\nspec Nil = 0\nspec (x :: xs) = x + spec xs\n\n\
          sum : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> UInt32 ! Mem\nsum b = go b 0 0\n\n\
          @terminating\ngo : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem\n\
-         go b i acc = if i < len then go b (i + 1) (acc + index b i) else acc\n\n\
+         go b i acc = case holds (i < len) of\n  Just ok -> go b (i + 1) (acc + index b i ok)\n  Nothing -> acc\n\n\
          @terminating\nfill : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem\n\
-         fill b i = if i < len then (let u = update b i (i * i) in fill b (i + 1)) else ()\n\n\
+         fill b i = case holds (i < len) of\n  Just ok -> let u = update b i ok (i * i) in fill b (i + 1)\n  Nothing -> ()\n\n\
          squares : (n : [] UInt32) -> (UInt32, Bool) ! Mem\nsquares n =\n  let b = malloc (0 : UInt32) n in\n  let u = fill b 0 in\n  \
          let s = sum b in\n  let ok = s == spec (toList b) in\n  let v = free b in\n  (s, ok)\n\n\
          wrapped : () -> UInt32 ! Mem\nwrapped u =\n  let b = malloc (2147483648 : UInt32) 3 in\n  let s = sum b in\n  let v = free b in\n  s\n\n\
@@ -1227,13 +1227,13 @@ fn low_faults_are_caught_by_the_model() {
     // unverified: a use after a free or after a frame, an index out of
     // bounds, ends the run with what went wrong
     let src = format!(
-        "{LOW}afterFree : () -> UInt32 ! Mem\nafterFree u = let b = malloc (7 : UInt32) 2 in let v = free b in index b 0\n\n\
-         outOfBounds : () -> UInt32 ! Mem\noutOfBounds u = let b = malloc (7 : UInt32) 2 in index b 2\n\n\
+        "{LOW}afterFree : () -> UInt32 ! Mem\nafterFree u = let b = malloc (7 : UInt32) 2 in let v = free b in read b 0\n\n\
+         outOfBounds : () -> UInt32 ! Mem\noutOfBounds u = let b = malloc (7 : UInt32) 2 in read b 2\n\n\
          twiceFreed : () -> () ! Mem\ntwiceFreed u = let b = malloc (7 : UInt32) 2 in let v = free b in free b\n\n\
-         escaped : () -> UInt32 ! Mem\nescaped u = let b = withFrame (\\(u : ()) -> (alloca (5 : UInt32) 3)) in index b 0\n\n\
-         noFrame : () -> UInt32 ! Mem\nnoFrame u = let b = alloca (5 : UInt32) 1 in index b 0\n\n\
+         escaped : () -> UInt32 ! Mem\nescaped u = let b = withFrame (\\(u : ()) -> (alloca (5 : UInt32) 3)) in read b 0\n\n\
+         noFrame : () -> UInt32 ! Mem\nnoFrame u = let b = alloca (5 : UInt32) 1 in read b 0\n\n\
          onTheStack : () -> () ! Mem\nonTheStack u = withFrame (\\(u : ()) -> let b = alloca (5 : UInt32) 1 in free b)\n\n\
-         wrapped : () -> UInt32 ! Mem\nwrapped u = let b = malloc (5 : UInt32) ((0 : UInt32) - 1) in index b 0\n\n\
+         wrapped : () -> UInt32 ! Mem\nwrapped u = let b = malloc (5 : UInt32) ((0 : UInt32) - 1) in read b 0\n\n\
          (said (runMem afterFree), said (runMem outOfBounds), said (runMem twiceFreed), said (runMem escaped), said (runMem noFrame), said (runMem onTheStack), said (runMem wrapped), runMem outOfBounds == Err (Fault.OutOfBounds 0 2 2))\n"
     );
     assert_eq!(
@@ -1249,10 +1249,34 @@ fn low_memory_is_looked_into_after_a_run() {
     // what a buffer holds, whether it is live, and what was never freed
     let src = format!(
         "{LOW}leaky : () -> Buffer UInt32 2 ! Mem\nleaky u =\n  let b = malloc (3 : UInt32) 2 in\n  let c = malloc (4 : UInt32) 2 in\n  \
-         let v = update b 1 8 in\n  let w = free c in\n  b\n\n\
+         let v = write b 1 8 in\n  let w = free c in\n  b\n\n\
          case runMemFrom emptyHeap leaky of\n  (Ok b, h) -> (live h b, contents h b, leaked h)\n  (Err f, h) -> (False, Nil, Nil)\n"
     );
     assert_eq!(value(&src), "(True, 3 :: 8 :: Nil, 0 :: Nil)");
+}
+
+#[test]
+fn low_indices_are_proved_in_bounds_and_lengths_are_not_claimed() {
+    // `index` takes a proof that its index is below the length, which a
+    // test gives in the branch where it came out true
+    let src = format!(
+        "{LOW}first : {{len : [] UInt32}} -> (b : Buffer UInt32 len) -> UInt32 ! Mem\n\
+         first b = case holds (0 < len) of\n  Just ok -> index b 0 ok\n  Nothing -> 0\n\n\
+         withDefault 0 (runMem (\\(u : ()) -> let b = malloc (7 : UInt32) 2 in first b))\n"
+    );
+    assert_eq!(value(&src), "7");
+    // with none, it does not check
+    assert!(!rejected(&format!("{LOW}f : (b : Buffer UInt32 2) -> UInt32 ! Mem\nf b = index b 0\n\n1\n")).is_empty());
+    // the proof is of the buffer's own length: one claimed longer is no
+    // buffer, as only Std.Low makes what a buffer holds
+    let said = rejected(&format!(
+        "{LOW}longer : (b : Buffer UInt32 2) -> Buffer UInt32 100 ! Mem\nlonger (Buffer.Buffer a) = Buffer.Buffer a\n\n1\n"
+    ));
+    assert!(said.iter().any(|m| m.contains("mismatch")), "{said:#?}");
+    let said = rejected(&format!(
+        "{LOW}forged : () -> Buffer UInt32 100\nforged u = Buffer.Buffer (Std.Low.Address.Address [0])\n\n1\n"
+    ));
+    assert!(said.iter().any(|m| m.contains("private")), "{said:#?}");
 }
 
 #[test]

@@ -27,6 +27,11 @@ over a bump arena. Meadow is there twice: on Silo, the runtime Idyll's
 executables are built on, and on Glade compiled ahead of time, its release
 default.
 
+`bytes/` is apart, with a `run.sh` of its own: FNV-1a over a million bytes,
+fifty times, as C extracted from `Std.Low` (`idyllic --extract`, called once
+through its binding), in ordinary Idyll, in Meadow, and in C by hand (see
+docs/LOW.md, "Step 4, as built").
+
 ## Results
 
 One Windows 11 x86-64 laptop, 2026-11-03; Meadow nightly 2026-11-02

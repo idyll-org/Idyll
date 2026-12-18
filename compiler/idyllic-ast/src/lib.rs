@@ -288,6 +288,9 @@ pub struct Program {
     /// the functions `@export` makes C's to call, each with the name C
     /// calls it by: its own, or the one `@export(name)` gives
     pub exports: Vec<(Ident, String)>,
+    /// the functions `@extract` makes C of (`idyllic --extract`), each with
+    /// the name its C has
+    pub extracts: Vec<(Ident, String)>,
     /// the definitions `@hint` offers to the search for an auto argument
     pub hints: Vec<Ident>,
     /// `@linear`: an unannotated binder here is linear, `[1]`, rather than

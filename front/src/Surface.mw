@@ -220,10 +220,15 @@ record Attrs = {
   derive : Maybe [(Syn, String)],
   -- `@export`, `@export(cName)`, on a signature: the function is one C may
   -- call, by its own name or the one given
-  export : Maybe (Maybe String)
+  export : Maybe (Maybe String),
+  -- `@extract`, `@extract(cName)`, on a signature: the function is in
+  -- `Std.Low`'s fragment, and the Rust driver's `idyllic --extract` makes C
+  -- of it (docs/LOW.md); front/ reads it and checks where it is, and the
+  -- program means what it would without it
+  extract : Maybe (Maybe String)
 }
 
-def noAttrs = Attrs { seq = None, vis = None, native = False, terminating = False, hint = False, test = False, linear = False, derive = None, export = None }
+def noAttrs = Attrs { seq = None, vis = None, native = False, terminating = False, hint = False, test = False, linear = False, derive = None, export = None, extract = None }
 
 -- What the passes carry down the tree: a record's earlier fields, which a
 -- later one's type reads off `self` -- each field's name, and the record's
@@ -2007,7 +2012,7 @@ fun useDecl out (cx : Cx) (d : IdyllUseDecl) =
 
 -- --- attributes ------------------------------------------------------------------------
 
-data Attribute = Seq String String | Vis Visibility | Native | Terminating | Hint | Test | Linear | Derive [(Syn, String)] | Export (Maybe String)
+data Attribute = Seq String String | Vis Visibility | Native | Terminating | Hint | Test | Linear | Derive [(Syn, String)] | Export (Maybe String) | Extract (Maybe String)
 
 fun attribute (line : IdyllAttrLine) =
   let name = textOf (idyllAttrLineName line) in
@@ -2032,6 +2037,8 @@ fun attribute (line : IdyllAttrLine) =
   | ("test", 0, _, _) -> Just Attribute.Test
   | ("export", 0, _, _) -> Just (Attribute.Export None)
   | ("export", 2, Just (cName, None), _) -> Just (Attribute.Export (Just cName))
+  | ("extract", 0, _, _) -> Just (Attribute.Extract None)
+  | ("extract", 2, Just (cName, None), _) -> Just (Attribute.Extract (Just cName))
   | ("linear", 0, _, _) -> Just Attribute.Linear
   -- `@derive(Display, PartialEq)`: upper-case names, and nothing else
   | ("derive", c, _, _) if c >= 2 ->
@@ -2059,7 +2066,8 @@ fun attrsOf (at : Syn) (lines : [IdyllAttrLine]) : Attrs ! { Report | e } =
           if acc.terminating then let u = twice () in acc else { acc | terminating = True }
       | Just Attribute.Hint -> if acc.hint then let u = twice () in acc else { acc | hint = True }
       | Just Attribute.Test -> if acc.test then let u = twice () in acc else { acc | test = True }
-      | Just (Attribute.Export c) -> if M.isSome acc.export then let u = twice () in acc else { acc | export = Just c }
+      | Just (Attribute.Export c) -> if M.isSome acc.export or M.isSome acc.extract then let u = twice () in acc else { acc | export = Just c }
+      | Just (Attribute.Extract c) -> if M.isSome acc.export or M.isSome acc.extract then let u = twice () in acc else { acc | extract = Just c }
       | Just Attribute.Linear -> { acc | linear = True }
       | Just (Attribute.Derive ts) -> if M.isSome acc.derive then let u = twice () in acc else { acc | derive = Just ts }
       | None -> acc)
@@ -2604,7 +2612,7 @@ fun itemOf out (table : [(String, Fixity)]) (it : IdyllItem) =
     | Just (IdyllItemBody.Line l) ->
         (match lineItem out cx l with
          -- an upper-case signature with an attribute on it
-         | Item.Expr e if (M.isSome a.vis or a.terminating or a.hint or a.test or M.isSome a.export) and not a.native ->
+         | Item.Expr e if (M.isSome a.vis or a.terminating or a.hint or a.test or M.isSome a.export or M.isSome a.extract) and not a.native ->
              (match upperSig out (metaOf at) e with
               | Just d -> Item.Decl d
               | None -> Item.Expr e)
@@ -2647,9 +2655,16 @@ fun itemOf out (table : [(String, Fixity)]) (it : IdyllItem) =
       | _ -> bad at "@export goes on a function's signature, f : Int -> Int"
     else ()
   in
+  let u7 =
+    if M.isSome a.extract then
+      match item with
+      | Item.Decl d -> if kindSurfaceDecl out d == SurfaceDeclKind.Sig then () else bad at "@extract goes on a function's signature, f : Int -> Int"
+      | _ -> bad at "@extract goes on a function's signature, f : Int -> Int"
+    else ()
+  in
   let u3 =
     match item with
-    | Item.Module _ -> if M.isSome a.vis or M.isSome a.seq or a.linear or M.isSome a.export then bad at "a module takes no attribute: what is in it does" else ()
+    | Item.Module _ -> if M.isSome a.vis or M.isSome a.seq or a.linear or M.isSome a.export or M.isSome a.extract then bad at "a module takes no attribute: what is in it does" else ()
     | Item.Expr _ -> if M.isSome a.vis or M.isSome a.seq then bad at "an expression has no attributes" else ()
     | Item.Data _ -> ()
     | _ -> if M.isSome a.seq then bad at "@seq goes on a data type" else ()

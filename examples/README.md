@@ -16,7 +16,7 @@ for native code, built by Silo. Either needs `meadow` installed.
 | [`vectors/`](vectors) | Dependent types: matrices whose dimensions are in their types, an index checked once and then carried as a `Fin`, and a proof by induction |
 | [`linear/`](linear) | Grades: `[0]`, `[1]`, `[0..1]`, `[2]`, and `@linear` modules: an insertion sort in place on an `MArray`, and tickets that have to be redeemed exactly once |
 | [`interpreter/`](interpreter) | An interpreter for a small functional language, read from its text (strings and characters taken apart, a recursive-descent parser), with closures and recursion. Errors are `Exn`, and steps are counted with `State` |
-| [`buffers/`](buffers) | C's memory as an effect (`Std.Low`, the first step of `docs/LOW.md`): buffers whose lengths are in their types, `malloc`, `free`, `alloca` in a frame, docs/LOW.md's sum held to its specification, all run on a model of the heap that catches a read after a free and an index past the end |
+| [`buffers/`](buffers) | C's memory as an effect (`Std.Low`, the first step of `docs/LOW.md`): buffers whose lengths are in their types, `malloc`, `free`, `alloca` in a frame, docs/LOW.md's sum held to its specification, all run on a model of the heap that catches a read after a free and an index past the end; indices proved in bounds; and the same functions as C, `idyllic --extract` |
 
 `euler` sets `backend = "silo"` for its debug profile: its sieve does
 millions of writes to an array of two million, so even a plain `idyll run`

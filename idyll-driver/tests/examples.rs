@@ -109,7 +109,7 @@ fn linear_sorts_in_place_and_redeems_its_tickets() {
 fn buffers_run_on_the_model_of_memory_and_its_faults_are_caught() {
     assert_eq!(
         printed("buffers"),
-        "sum of squares below 10: 285, as the specification says\nreversed: 101 100 99 98 97\n\
+        "sum of squares below 10: 285, as the specification says\nand on the stack: 285\nreversed: 101 100 99 98 97\n\
          read after free: fault: buffer 0 used after it was freed\n\
          past the end: fault: index 4 out of bounds of buffer 0, of length 4\nleaked: 0\n"
     );
