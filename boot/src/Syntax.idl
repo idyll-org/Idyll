@@ -1,0 +1,163 @@
+-- The surface syntax: what the parser makes of a program, as the Rust
+-- compiler's `idyllic-ast` has it, desugarings included (records, traits,
+-- instances, `if`, `and`, operators, strings with holes).
+--
+-- A name is its text; where something was written is kept only where a
+-- name is made from it (an instance with no name of its own, `_ = e`, a
+-- section's parameter), which the parser does as it reads.
+
+-- A literal. A character is its code; a float, the text it prints as.
+@pub
+data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Int | LFloat String
+
+-- How an argument is given: written, worked out, or found by search.
+@pub
+@derive(PartialEq)
+data Icit = Explicit | Implicit | Auto
+
+@pub
+data Visibility = Private | Super | Package | Public
+
+-- A grade, and what a binder's type is charged for mentioning it:
+-- `[r]` or `(s, r)`.
+@pub
+data Grade = Grade Term (Maybe Term)
+
+-- A binder: its name, whether it is unboxed (`[x]`), its grade and its type.
+@pub
+data Param = Param String Bool (Maybe Grade) (Maybe Term)
+
+@pub
+data Term
+  = TType
+  | TVar String
+  | TLit Lit
+  | TPi (Maybe String) Icit (Maybe Grade) Term Term
+  | TLam Param Term
+  | TApp Term Term
+  | TIApp Term Term
+  | TAApp Term Term
+  -- an instance: the trait, its arguments, the methods, and its name
+  | TRecordOf String (List Term) (List (String, Term)) String
+  | TEquations (List (List Pat, Rhs))
+  | TAnn Term Term
+  | THole
+  | TGoal String
+  | TBox Term
+  | TInf
+  | TRange Term Term
+  | TLetBox String Term Term
+  | TLet (List Decl) Term
+  | TCase Term (List Alt)
+  | TEff Term Term
+  | TRow (List Term) (Maybe Term)
+  | THandle Term (List Clause)
+  | TSeq (List Term)
+  | TArray (List Term)
+  | TRecord String (List (String, Term))
+  | TProj Term String
+  | TUpdate Term (List (String, Term))
+
+@pub
+data Pat
+  = PBind Param
+  | PWild
+  | PLit Lit
+  | PCon String (List Pat)
+  | PAs String Pat
+  | PDot Term
+  | PSeq (List Pat)
+  | PRecord String (List (String, Pat))
+  | PImplicit Icit Pat
+
+@pub
+data Rhs = Plain Term | Guarded (List (Term, Term)) | Impossible
+
+@pub
+data Alt = Alt Pat Rhs
+
+-- A handler's clause: the operation, its parameters, and what it does.
+@pub
+data Clause = Clause String (List String) Term
+
+@pub
+data Decl = Sig String Term | Def String (List Pat) (Maybe Term) Rhs | Native String Term
+
+-- A constructor: its fields, or its type in full.
+@pub
+data Ctor = Fields (List Term) | CSig Term
+
+-- A data type: its name, parameters (with kinds where given), its kind,
+-- constructors, `@seq`'s two, visibility, a record's fields, whether it is
+-- a trait, and a trait's defaults (method, the default's name, whether the
+-- method is a function).
+@pub
+record Data = { dname : String, dparams : List (String, Maybe Term), kind : Maybe Term, ctors : List (String, Ctor), dseq : Maybe (String, String), dvis : Visibility, fields : Maybe (List String), isTrait : Bool, defaults : List (String, String, Bool) }
+
+-- An operation: its name, whether it may resume more than once, its type.
+@pub
+data OpSig = OpSig String Bool Term
+
+@pub
+record Effect = { ename : String, eparams : List (String, Maybe Term), ops : List OpSig, evis : Visibility }
+
+-- `use`: whether `@pub`, the path, `.*`, the alias, the names.
+@pub
+data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
+
+@pub
+record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, body : Maybe Term, modules : List (String, Program) }
+
+use Lit.*
+use Icit.*
+use Visibility.*
+use Grade.*
+use Param.*
+use Term.*
+use Pat.*
+use Rhs.*
+use Alt.*
+use Clause.*
+use Decl.*
+use Ctor.*
+use OpSig.*
+use Use.*
+
+-- The constructor of pairs, as `(a, b)` is built.
+@pub
+tuple : String
+tuple = "(,)"
+
+-- `t` with `name` replaced by `by`, where it is not bound again: as
+-- `idyllic_ast::substitute`, which records' projections are typed with.
+@pub
+substitute : (t : Term) -> (name : String) -> (by : Term) -> Term
+substitute (TVar x) name by = if x == name then by else TVar x
+substitute (TPi x icit g dom cod) name by =
+  let cod2 = case x of { Just y -> (if y == name then cod else substitute cod name by); Nothing -> substitute cod name by } in
+  TPi x icit g (substitute dom name by) cod2
+substitute (TLam (Param x u g ty) body) name by =
+  let ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing } in
+  TLam (Param x u g ty2) (if x == name then body else substitute body name by)
+substitute (TApp f a) name by = TApp (substitute f name by) (substitute a name by)
+substitute (TIApp f a) name by = TIApp (substitute f name by) (substitute a name by)
+substitute (TAApp f a) name by = TAApp (substitute f name by) (substitute a name by)
+substitute (TAnn e ty) name by = TAnn (substitute e name by) (substitute ty name by)
+substitute (TBox e) name by = TBox (substitute e name by)
+substitute (TRange a b) name by = TRange (substitute a name by) (substitute b name by)
+substitute (TEff a b) name by = TEff (substitute a name by) (substitute b name by)
+substitute (TRow ls tl) name by =
+  TRow (substituteAll ls name by) (case tl of { Just t -> Just (substitute t name by); Nothing -> Nothing })
+substitute (TSeq es) name by = TSeq (substituteAll es name by)
+substitute (TArray es) name by = TArray (substituteAll es name by)
+substitute (TRecord r fs) name by = TRecord r (substituteFields fs name by)
+substitute (TProj e f) name by = TProj (substitute e name by) f
+substitute other name by = other
+
+substituteAll : (ts : List Term) -> (name : String) -> (by : Term) -> List Term
+substituteAll Nil name by = Nil
+substituteAll (t :: rest) name by = substitute t name by :: substituteAll rest name by
+
+substituteFields : (fs : List (String, Term)) -> (name : String) -> (by : Term) -> List (String, Term)
+substituteFields Nil name by = Nil
+substituteFields ((f, t) :: rest) name by = (f, substitute t name by) :: substituteFields rest name by

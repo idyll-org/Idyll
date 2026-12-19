@@ -14,8 +14,8 @@
 --     what closes them, and closing them closes the blocks opened inside.
 --
 -- What goes wrong (a block opened no further right than the one around it,
--- a `}` that closes nothing) is not said yet, only gone past as the Rust
--- pass goes past it.
+-- a `}` that closes nothing, a `{` never closed) is counted, not said yet,
+-- and gone past as the Rust pass goes past it.
 
 use Token (Kind, Tok, tokAt)
 use Token.Kind.*
@@ -125,8 +125,13 @@ record Ctx = { col : Int, byIn : Bool, opened : Opened }
 isExplicit : (c : Ctx) -> Bool
 isExplicit c = c.opened != OLayout
 
--- The blocks open, innermost first, and the tokens so far.
-record St = { stack : List Ctx, out : Vector Tok }
+-- The blocks open, innermost first, the tokens so far, and how many things
+-- were wrong.
+@pub
+record St = { stack : List Ctx, out : Vector Tok, errs : Int }
+
+wrong : (st : St) -> St
+wrong st = { st | errs = st.errs + 1 }
 
 emit : (st : St) -> (t : Tok) -> St
 emit st t = { st | out = V.pushBack st.out t }
@@ -150,11 +155,16 @@ group st o byIn = push st (Ctx { col = 0, byIn = byIn, opened = o })
 -- The tokens of `src`, laid out: every block it has, written out.
 @pub
 layout : (src : String) -> (toks : Vector Tok) -> Vector Tok ! Div
-layout src toks =
+layout src toks = (laidOut src toks).out
+
+-- The same, and how many things were wrong.
+@pub
+laidOut : (src : String) -> (toks : Vector Tok) -> St ! Div
+laidOut src toks =
   let ms = markIndents src (markBlocks src toks 0 V.empty) 0 V.empty in
   let end = case V.last toks of { Just t -> t; Nothing -> tokAt KNewline 0 } in
-  let st = St { stack = Ctx { col = 1, byIn = False, opened = OLayout } :: Nil, out = V.singleton (tokAt KVLBrace 0) } in
-  (run ms end 0 st).out
+  let st = St { stack = Ctx { col = 1, byIn = False, opened = OLayout } :: Nil, out = V.singleton (tokAt KVLBrace 0), errs = 0 } in
+  run ms end 0 st
 
 run : (ms : Vector Marked) -> (end : Tok) -> (i : Int) -> (st : St) -> St ! Div
 run ms end i st = case V.get ms i of
@@ -203,7 +213,7 @@ open c byIn at ms i st = case st.stack of
     else if not byIn then indent c at ms i (virtual (virtual st KVLBrace at) KVRBrace at)
     -- a `let` nested no further right: an error, and the block around it is
     -- given up
-    else (i + 1, pop st)
+    else (i + 1, pop (wrong st))
   Nil ->
     if c > 0 then (i + 1, push (virtual st KVLBrace at) (Ctx { col = c, byIn = byIn, opened = OLayout }))
     else indent c at ms i (virtual (virtual st KVLBrace at) KVRBrace at)
@@ -288,12 +298,12 @@ closeExplicit t ms i st = case st.stack of
         let next = pastIndents ms (i + 1) in
         case V.get ms next of
           Just m -> (case m of
-            MTok kw -> if kw.kind == KIn then (next + 1, pop (emit (emit st t) kw)) else (i + 1, st)
-            _ -> (i + 1, st))
-          Nothing -> (i + 1, st)
+            MTok kw -> if kw.kind == KIn then (next + 1, pop (emit (emit st t) kw)) else (i + 1, wrong st)
+            _ -> (i + 1, wrong st))
+          Nothing -> (i + 1, wrong st)
     else if isExplicit ctx then (i + 1, emit st t)
-    else (i + 1, st)
-  Nil -> (i + 1, st)
+    else (i + 1, wrong st)
+  Nil -> (i + 1, wrong st)
 
 -- At the end every block is closed, at the last token; a `{` never closed
 -- stops it, and a `[` or `(` is the parser's to report.
@@ -302,5 +312,5 @@ closeAll end st = case st.stack of
   Nil -> st
   ctx :: rest ->
     if ctx.opened == OBracket or ctx.opened == OParen then closeAll end (pop st)
-    else if isExplicit ctx then st
+    else if isExplicit ctx then wrong st
     else closeAll end (pop (virtual st KVRBrace end))

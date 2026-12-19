@@ -86,7 +86,7 @@ The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
 | `idyll-driver/`| The Rust driver: the REPL, its tour, and the build system, which front/ follows     |
 | `front/`       | `idyll`: the compiler in Meadow, with Lingua ([front/README.md](front/README.md))   |
-| `boot/`        | The compiler in Idyll, the bootstrap, begun: tokens and layout ([boot/README.md](boot/README.md)) |
+| `boot/`        | The compiler in Idyll, the bootstrap, begun: tokens, layout and the parser ([boot/README.md](boot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
