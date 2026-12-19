@@ -1,0 +1,72 @@
+# The edge builds: `master`, built for every platform and published under the
+# tag `edge` each time it moves, so that what has just merged can be tried on
+# any machine (a phone too) the same hour, not the next morning as the
+# nightly is. Install it with `meadowup install idyll edge`, and again for a
+# newer one; `meadowup install idyll nightly` goes back.
+#
+# The builds are `release.yml`'s, as a nightly's are, made with Meadow's own
+# edge build. `idyll --version` says `0.1.0-alpha-edge (<day> <commit>)`. The
+# release is named `nightly <day> <commit>`, as `meadowup` tells one build of a
+# moving tag from the next by a name of that shape.
+
+name: edge
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+# Only the newest push is worth building.
+concurrency:
+  group: edge
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  which:
+    name: which build it is
+    runs-on: ubuntu-latest
+    outputs:
+      date: ${{ steps.look.outputs.date }}
+      commit: ${{ steps.look.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: look
+        run: |
+          echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: which
+    uses: ./.github/workflows/release.yml
+    with:
+      channel: edge
+      date: ${{ needs.which.outputs.date }}
+      commit: ${{ needs.which.outputs.commit }}
+
+  publish:
+    needs: [which, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: artifacts
+      # The branch has the tag's name, so the tag is always named in full.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: nightly ${{ needs.which.outputs.date }} ${{ needs.which.outputs.commit }}
+          COMMIT: ${{ needs.which.outputs.commit }}
+        run: |
+          git tag -f edge
+          git push -f origin refs/tags/edge
+          gh release delete edge --repo "$GITHUB_REPOSITORY" --yes || true
+          gh release create edge $(find artifacts -type f) \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease \
+            --title "$NAME" \
+            --notes "\`master\` as of $COMMIT, built when it moved. Install it, or a newer one, with \`meadowup install idyll edge\`; \`meadowup install idyll nightly\` goes back."
