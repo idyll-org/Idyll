@@ -12,8 +12,8 @@ front/ was and as MeadowBoot is to Meadow's.
 | --- | --- | --- |
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
-| Parsing | | next |
-| Renaming, dependency order | | |
+| Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
+| Renaming, dependency order | | next |
 | Types | | |
 | Cut | | |
 | The driver: packages, builds | | |
@@ -21,7 +21,8 @@ front/ was and as MeadowBoot is to Meadow's.
 "Every program" is front/'s corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
-grammar the corpus has few of: 1893 programs.
+grammar and of the parser that the corpus has few of: 1897 programs, and
+78 corners.
 
 ## How it is checked
 
@@ -36,6 +37,7 @@ written the same way. It shares front/'s harness
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
 cd boot && idyll run -- tokens ../examples/hello/src/Main.idl
+cd boot && idyll run -- parse ../examples/hello/src/Main.idl
 ```
 
 Each pass ports the Rust pass, not front/'s: the Rust compiler is the
@@ -61,12 +63,41 @@ on.
 begin, at what columns) and a stack of open blocks that reads the marks,
 the state threaded through as a record (`St`) rather than changed in place.
 
+## The parser
+
+`idyllic-parser` is chumsky's combinators, and what it accepts is what they
+do, so `Parse.idl` writes them again with the same meaning: an alternative
+that fails gives way to the next from where it started, however far it got;
+a repetition stops at the first element that fails; and what chumsky's
+`validate` reports (an integer past 64 bits, an array written with commas,
+an attribute where it does not go) does not stop the parse, but makes it an
+error at the end, unless it was found in an alternative given up. A parser
+is a function of the tokens, where it starts and how many such errors there
+are so far (`P a`), so giving an alternative up gives its errors up too.
+
+The grammar is the Rust parser's, rule for rule and in its order: terms,
+patterns and declarations in `Parse.idl`, a program's items in `Items.idl`,
+records, traits, instances and `@derive` desugared there as the Rust parser
+desugars them. Operator chains are grouped by fixity as they are read, the
+fixities read off the file's tokens first (`declared`). The tree
+(`Syntax.idl`) is written out as `tests/front.rs`'s `w::program` writes the
+Rust one (`Dump.idl`).
+
+What the lexer or the layout reports makes the dump `(error)`, as the
+Rust side's does, so both now count what is wrong: error tokens, a string's
+hole never closed, a layout block nested no further right, a `}` that
+closes nothing; and `Literal.idl` checks each literal's escapes as the Rust
+lexer does. A float is printed from the double it reads as, made exactly
+where its digits fit below 2^53 and its power of ten in 10^22; two of the
+corpus's floats do not (30 and 17 digits), and their programs are counted
+`(unsupported)` until there is arithmetic on larger numbers.
+
 ## The bootstrap
 
 The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
-   layout (done), the parser, the renamer and dependency order, the
+   layout (done), the parser (done), the renamer and dependency order, the
    checker, the lowering to Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
@@ -92,4 +123,14 @@ the language's roadmap. So far:
 - Every loop over an index is `! Div` (or `@terminating`): the checker sees
   a count up to a bound end only when the bound is tested in the same
   definition, and a lexer's bound is "the byte there is not one of these".
-- A native build of boot/ takes a minute and a quarter.
+- A native build of boot/ takes two minutes; it then parses all 1897
+  programs in eight seconds.
+- A `case` inside a `let` binding needs parentheses or braces: the `in`
+  closes only the innermost block, which is the `case`'s.
+- A field is found by its name, not by the type of the record it is read
+  off: two records with a `toks` field need `Lexed.toks lx`.
+- A lambda passed before the argument that fixes its parameter's type is
+  checked first, without it: `mapP (\p -> ..) parser` fails where
+  `via parser (\p -> ..)` works.
+- A constructor's field cannot be a tuple type written bare: `C (A, B)`.
+- `++.` cannot be an operator's name.

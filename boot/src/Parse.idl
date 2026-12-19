@@ -1,0 +1,981 @@
+-- The parser, as the Rust compiler's (`compiler/idyllic-parser`): terms,
+-- patterns and declarations here, the items of a program in `Items`.
+--
+-- The Rust parser is chumsky's combinators, and what it accepts is what
+-- they do, so they are written again here with the same meaning:
+--
+--   * an alternative that fails gives way to the next, from where the
+--     first started, however far it got (`orElse`, `choice`): there is no
+--     committing, only backtracking;
+--   * a repetition stops at the first element that fails, and keeps what
+--     came before (`many`, `sepBy`);
+--   * what chumsky's `validate` reports does not stop the parse, but the
+--     parse is an error at the end if any is still counted: an error found
+--     in an alternative given up is given up with it (`Res`'s count);
+--   * `try_map`'s failure is a failure like any other (`refuse`).
+--
+-- The grammar is the Rust parser's, rule for rule and in its order; the
+-- comments say which. A name is the text of its token.
+
+use Token (Kind, Tok)
+use Token.Kind.*
+use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, Alt, Clause, Decl, tuple)
+use Syntax.Lit.*
+use Syntax.Icit.*
+use Syntax.Grade.*
+use Syntax.Param.*
+use Syntax.Term.*
+use Syntax.Pat.*
+use Syntax.Rhs.*
+use Syntax.Alt.*
+use Syntax.Clause.*
+use Syntax.Decl.*
+use Literal as L
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+
+-- ---------------------------------------------------------------------------
+-- Parsers
+-- ---------------------------------------------------------------------------
+
+-- Which way operators of one level group, and how tightly.
+@pub
+@derive(PartialEq)
+data Assoc = ALeft | ARight | ANone
+
+use Assoc.*
+
+@pub
+data Fixity = Fixity Assoc Int
+
+-- What a parse reads: the source, its tokens (laid out, no newlines), and
+-- the operators' fixities.
+@pub
+record Env = { src : String, toks : Vector Tok, fixities : List (String, Fixity) }
+
+-- A parse: nothing, or what it made, where it stopped, and how many errors
+-- it found on the way.
+@pub
+data Res a = No | Yes a Int Int
+
+use Res.*
+
+@pub
+P : Type -> Type
+P a = (e : Env) -> (i : Int) -> (n : Int) -> Res a ! Div
+
+@pub
+pure : {a : Type} -> (x : a) -> P a
+pure x = \e i n -> Yes x i n
+
+@pub
+refuse : {a : Type} -> P a
+refuse = \e i n -> No
+
+@pub
+bind : {a b : Type} -> (p : P a) -> (f : (x : a) -> P b) -> P b
+bind p f = \e i n -> case p e i n of
+  No -> No
+  Yes x j m -> f x e j m
+
+-- `p`'s result put through `f`: `mapP`, with the parser first, so that
+-- `f`'s parameter has a type before `f` is checked.
+@pub
+via : {a b : Type} -> (p : P a) -> (f : (x : a) -> b) -> P b
+via p f = mapP f p
+
+@pub
+mapP : {a b : Type} -> (f : (x : a) -> b) -> (p : P a) -> P b
+mapP f p = \e i n -> case p e i n of
+  No -> No
+  Yes x j m -> Yes (f x) j m
+
+-- `p`, then `q`, keeping both.
+@pub
+both : {a b : Type} -> (p : P a) -> (q : P b) -> P (a, b)
+both p q = bind p (\x -> via q (\y -> (x, y)))
+
+-- `p`, then `q`, keeping `q`'s (chumsky's `ignore_then`).
+@pub
+right : {a b : Type} -> (p : P a) -> (q : P b) -> P b
+right p q = bind p (\x -> q)
+
+-- `p`, then `q`, keeping `p`'s (chumsky's `then_ignore`).
+@pub
+left : {a b : Type} -> (p : P a) -> (q : P b) -> P a
+left p q = bind p (\x -> via q (\y -> x))
+
+@pub
+orElse : {a : Type} -> (p : P a) -> (q : P a) -> P a
+orElse p q = \e i n -> case p e i n of
+  No -> q e i n
+  r -> r
+
+@pub
+choice : {a : Type} -> (ps : List (P a)) -> P a
+choice Nil = refuse
+choice (p :: rest) = orElse p (choice rest)
+
+@pub
+optional : {a : Type} -> (p : P a) -> P (Maybe a)
+optional p = \e i n -> case p e i n of
+  No -> Yes Nothing i n
+  Yes x j m -> Yes (Just x) j m
+
+@pub
+many : {a : Type} -> (p : P a) -> P (List a)
+many p = \e i n -> case p e i n of
+  No -> Yes Nil i n
+  Yes x j m -> case many p e j m of
+    Yes xs k o -> Yes (x :: xs) k o
+    No -> No
+
+@pub
+many1 : {a : Type} -> (p : P a) -> P (List a)
+many1 p = bind p (\x -> via (many p) (\xs -> x :: xs))
+
+-- Items separated by `sep`: none or more (at least one, with `one`), and a
+-- separator after the last if `trailing`.
+@pub
+sepBy : {a b : Type} -> (one : Bool) -> (trailing : Bool) -> (p : P a) -> (sep : P b) -> P (List a)
+sepBy one trailing p sep = \e i n -> case p e i n of
+  No -> if one then No else Yes Nil i n
+  Yes x j m -> case sepRest trailing p sep e j m of
+    Yes xs k o -> Yes (x :: xs) k o
+    No -> No
+
+sepRest : {a b : Type} -> (trailing : Bool) -> (p : P a) -> (sep : P b) -> P (List a)
+sepRest trailing p sep = \e i n -> case sep e i n of
+  No -> Yes Nil i n
+  Yes s j m -> case p e j m of
+    No -> if trailing then Yes Nil j m else Yes Nil i n
+    Yes x k o -> case sepRest trailing p sep e k o of
+      Yes xs l q -> Yes (x :: xs) l q
+      No -> No
+
+@pub
+between : {a b c : Type} -> (open : P a) -> (p : P b) -> (close : P c) -> P b
+between open p close = left (right open p) close
+
+-- An error, said and gone past: what chumsky's `validate` emits.
+@pub
+complain : {a : Type} -> (x : a) -> P a
+complain x = \e i n -> Yes x i (n + 1)
+
+-- Succeeds, reading nothing, where `p` fails.
+@pub
+notP : {a : Type} -> (p : P a) -> P ()
+notP p = \e i n -> case p e i n of
+  No -> Yes () i n
+  Yes x j m -> No
+
+-- `p`, read and then put back.
+@pub
+ahead : {a : Type} -> (p : P a) -> P a
+ahead p = \e i n -> case p e i n of
+  No -> No
+  Yes x j m -> Yes x i n
+
+-- The end of the tokens.
+@pub
+end : P ()
+end = \e i n -> if i >= V.len e.toks then Yes () i n else No
+
+-- Where the next token starts in the source.
+@pub
+here : P Int
+here = \e i n -> case V.get e.toks i of
+  Just t -> Yes t.start i n
+  Nothing -> Yes (stringByteLength e.src) i n
+
+-- ---------------------------------------------------------------------------
+-- Tokens
+-- ---------------------------------------------------------------------------
+
+@pub
+textOf : (e : Env) -> (t : Tok) -> String
+textOf e t = stringSlice e.src t.start t.stop
+
+-- The next token, if `ok` says it is one to take.
+@pub
+satisfy : (ok : (e : Env) -> (t : Tok) -> Bool) -> P Tok
+satisfy ok = \e i n -> case V.get e.toks i of
+  Just t -> if ok e t then Yes t (i + 1) n else No
+  Nothing -> No
+
+-- A token of kind `k`.
+@pub
+just : (k : Kind) -> P Tok
+just k = satisfy (\e t -> t.kind == k)
+
+-- A token of kind `k`, as its text.
+@pub
+named : (k : Kind) -> P String
+named k = \e i n -> case V.get e.toks i of
+  Just t -> if t.kind == k then Yes (textOf e t) (i + 1) n else No
+  Nothing -> No
+
+-- A token of kind `k` whose text is `w`: a word that means something only
+-- where it is, `record`, `@pub`'s `pub`.
+@pub
+word : (k : Kind) -> (w : String) -> P ()
+word k w = via (satisfy (\e t -> t.kind == k and textOf e t == w)) (\t -> ())
+
+-- A token of any of the kinds, as its text.
+@pub
+namedAny : (ks : List Kind) -> P String
+namedAny ks = \e i n -> case V.get e.toks i of
+  Just t -> if elemKind t.kind ks then Yes (textOf e t) (i + 1) n else No
+  Nothing -> No
+
+elemKind : (k : Kind) -> (ks : List Kind) -> Bool
+elemKind k Nil = False
+elemKind k (x :: rest) = if k == x then True else elemKind k rest
+
+-- A token of none of the kinds.
+noneOf : (ks : List Kind) -> P Tok
+noneOf ks = satisfy (\e t -> if elemKind t.kind ks then False else True)
+
+-- The separator of a block's items: `;`, written or laid out.
+@pub
+semi : P Tok
+semi = orElse (just KVSemi) (just KSemi)
+
+@pub
+lower : P String
+lower = named KLower
+
+@pub
+upper : P String
+upper = named KUpper
+
+parens : {a : Type} -> (p : P a) -> P a
+parens p = between (just KLParen) p (just KRParen)
+
+braces : {a : Type} -> (p : P a) -> P a
+braces p = between (just KLBrace) p (just KRBrace)
+
+brackets : {a : Type} -> (p : P a) -> P a
+brackets p = between (just KLBracket) p (just KRBracket)
+
+-- A block written out, or laid out.
+@pub
+laidOut : {a : Type} -> (p : P a) -> P a
+laidOut p = between (just KVLBrace) p (just KVRBrace)
+
+@pub
+braced : {a : Type} -> (p : P a) -> P a
+braced p = braces p
+
+-- ---------------------------------------------------------------------------
+-- Building
+-- ---------------------------------------------------------------------------
+
+@pub
+var : (x : String) -> Term
+var x = TVar x
+
+@pub
+app : (f : Term) -> (a : Term) -> Term
+app f a = TApp f a
+
+@pub
+bindPat : (x : String) -> Pat
+bindPat x = PBind (Param x False Nothing Nothing)
+
+-- `0..∞`, any number of uses: `[]`.
+@pub
+anyUses : Term
+anyUses = TRange (TLit (LInt 0)) TInf
+
+-- `a + b`: the operator applied to both. `a and b` is `if a then b else
+-- False`, and `a or b` is `if a then True else b`.
+@pub
+binary : (lhs : Term) -> (op : String) -> (rhs : Term) -> Term
+binary lhs "and" rhs = TCase lhs (Alt (PLit (LBool True)) (Plain rhs) :: Alt (PLit (LBool False)) (Plain (TLit (LBool False))) :: Nil)
+binary lhs "or" rhs = TCase lhs (Alt (PLit (LBool True)) (Plain (TLit (LBool True))) :: Alt (PLit (LBool False)) (Plain rhs) :: Nil)
+binary lhs op rhs = app (app (var op) lhs) rhs
+
+-- `(a, b, c)`: a pair nesting to the right; `(a)` is `a`.
+tupleTerm : (items : List Term) -> Term
+tupleTerm (x :: Nil) = x
+tupleTerm (x :: rest) = app (app (var tuple) x) (tupleTerm rest)
+tupleTerm Nil = TLit LUnit
+
+tuplePattern : (items : List Pat) -> Pat
+tuplePattern (x :: Nil) = x
+tuplePattern (x :: rest) = PCon tuple (x :: tuplePattern rest :: Nil)
+tuplePattern Nil = PWild
+
+-- A section, `(+ 1)` or `(1 +)`: a function of the operand it is missing,
+-- named from where it is written.
+section : (op : String) -> (lhs : Maybe Term) -> (rhs : Maybe Term) -> (at : Int) -> Term
+section op lhs rhs at =
+  let x = "#section@" ++ showInt at in
+  let l = case lhs of { Just t -> t; Nothing -> var x } in
+  let r = case rhs of { Just t -> t; Nothing -> var x } in
+  TLam (Param x False Nothing Nothing) (binary l op r)
+
+-- ---------------------------------------------------------------------------
+-- Fixities
+-- ---------------------------------------------------------------------------
+
+-- The language's own operators' fixities.
+builtin : (op : String) -> Maybe Fixity
+builtin "|>" = Just (Fixity ALeft 1)
+builtin "<|" = Just (Fixity ARight 0)
+builtin "or" = Just (Fixity ARight 2)
+builtin "and" = Just (Fixity ARight 3)
+builtin "*" = Just (Fixity ALeft 7)
+builtin "/" = Just (Fixity ALeft 7)
+builtin "%" = Just (Fixity ALeft 7)
+builtin "+" = Just (Fixity ALeft 6)
+builtin "-" = Just (Fixity ALeft 6)
+builtin "::" = Just (Fixity ARight 5)
+builtin "++" = Just (Fixity ARight 5)
+builtin "==" = Just (Fixity ANone 4)
+builtin "!=" = Just (Fixity ANone 4)
+builtin "<" = Just (Fixity ANone 4)
+builtin ">" = Just (Fixity ANone 4)
+builtin "<=" = Just (Fixity ANone 4)
+builtin ">=" = Just (Fixity ANone 4)
+builtin _ = Nothing
+
+lookupFixity : (op : String) -> (table : List (String, Fixity)) -> Maybe Fixity
+lookupFixity op Nil = Nothing
+lookupFixity op ((x, f) :: rest) = if x == op then Just f else lookupFixity op rest
+
+fixityOf : (op : String) -> (table : List (String, Fixity)) -> Fixity
+fixityOf op table = case builtin op of
+  Just f -> f
+  Nothing -> case lookupFixity op table of
+    Just f -> f
+    Nothing -> Fixity ALeft 9
+
+levelOf : (f : Fixity) -> Int
+levelOf (Fixity a l) = l
+
+assocOf : (f : Fixity) -> Assoc
+assocOf (Fixity a l) = a
+
+-- The keyword a fixity declaration starts with: a keyword only before a
+-- number.
+@pub
+fixityKeyword : (w : String) -> Maybe Assoc
+fixityKeyword "infixl" = Just ALeft
+fixityKeyword "infixr" = Just ARight
+fixityKeyword "infix" = Just ANone
+fixityKeyword _ = Nothing
+
+-- The fixities a file's tokens (laid out) declare, the first of each
+-- operator's, as `fixity::declared` and `fixity::table` read them.
+@pub
+declared : (src : String) -> (toks : Vector Tok) -> List (String, Fixity) ! Div
+declared src toks = declaredFrom src toks 0 Nil
+
+declaredFrom : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (table : List (String, Fixity)) -> List (String, Fixity) ! Div
+declaredFrom src toks i table = case V.get toks i of
+  Nothing -> table
+  Just t ->
+    let w = stringSlice src t.start t.stop in
+    let starts = i == 0 or (case V.get toks (i - 1) of { Just p -> elemKind p.kind (KVLBrace :: KVSemi :: KLBrace :: KSemi :: Nil); Nothing -> False }) in
+    case (if t.kind == KLower and starts then fixityKeyword w else Nothing) of
+      Nothing -> declaredFrom src toks (i + 1) table
+      Just assoc -> case levelAt src toks (i + 1) of
+        Nothing -> declaredFrom src toks (i + 1) table
+        Just level -> declaredFrom src toks (i + 1) (declaredOps src toks (i + 2) (Fixity assoc level) table)
+
+levelAt : (src : String) -> (toks : Vector Tok) -> (i : Int) -> Maybe Int ! Div
+levelAt src toks i = case V.get toks i of
+  Just t -> if t.kind == KInt then (case L.integer (stringSlice src t.start t.stop) of { Just l -> (if l <= 9 then Just l else Nothing); Nothing -> Nothing }) else Nothing
+  Nothing -> Nothing
+
+isOperatorKind : (k : Kind) -> Bool
+isOperatorKind k = k == KOp or k == KConOp or k == KBacktick
+
+-- The operators a declaration names from `j`, each added to the table if
+-- it is not the language's own and not declared before.
+declaredOps : (src : String) -> (toks : Vector Tok) -> (j : Int) -> (f : Fixity) -> (table : List (String, Fixity)) -> List (String, Fixity) ! Div
+declaredOps src toks j f table =
+  let kindAt = \(k : Int) -> case V.get toks k of { Just t -> t.kind; Nothing -> KNewline } in
+  let opText = \(t : Tok) -> if t.kind == KBacktick then stringSlice src (t.start + 1) (t.stop - 1) else stringSlice src t.start t.stop in
+  let found =
+        if isOperatorKind (kindAt j) then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
+        else if kindAt j == KLParen and isOperatorKind (kindAt (j + 1)) and kindAt (j + 2) == KRParen then (case V.get toks (j + 1) of { Just t -> Just (opText t, j + 3); Nothing -> Nothing })
+        else Nothing in
+  case found of
+    Nothing -> table
+    Just (op, next) ->
+      let table2 = (case builtin op of { Just own -> table; Nothing -> (case lookupFixity op table of { Just before -> table; Nothing -> appendFix table (op, f) }) }) in
+      if kindAt next == KComma then declaredOps src toks (next + 1) f table2 else table2
+
+appendFix : (table : List (String, Fixity)) -> (x : (String, Fixity)) -> List (String, Fixity)
+appendFix Nil x = x :: Nil
+appendFix (y :: rest) x = y :: appendFix rest x
+
+-- A chain of operands and the operators between them, grouped by the
+-- operators' fixities; `Nothing` where two operators of one level do not
+-- group the same way.
+group : (first : Term) -> (rest : List (String, Term)) -> (table : List (String, Fixity)) -> Maybe Term ! Div
+group first rest table = case climb first 0 rest table of
+  Just (t, left) -> Just t
+  Nothing -> Nothing
+
+-- Precedence climbing, as `fixity::climb`: the term, and what is left.
+climb : (lhs : Term) -> (min : Int) -> (rest : List (String, Term)) -> (table : List (String, Fixity)) -> Maybe (Term, List (String, Term)) ! Div
+climb lhs min Nil table = Just (lhs, Nil)
+climb lhs min ((op, rhs) :: more) table =
+  let here = fixityOf op table in
+  if levelOf here < min then Just (lhs, (op, rhs) :: more)
+  else case climbRight here rhs more table of
+    Just (r, left) -> climb (binary lhs op r) min left table
+    Nothing -> Nothing
+
+-- What an operator of fixity `here` takes on its right.
+climbRight : (here : Fixity) -> (rhs : Term) -> (rest : List (String, Term)) -> (table : List (String, Fixity)) -> Maybe (Term, List (String, Term)) ! Div
+climbRight here rhs Nil table = Just (rhs, Nil)
+climbRight here rhs ((next, t) :: more) table =
+  let after = fixityOf next table in
+  if levelOf after > levelOf here then (case climb rhs (levelOf here + 1) ((next, t) :: more) table of
+    Just (r, left) -> climbRight here r left table
+    Nothing -> Nothing)
+  else if levelOf after == levelOf here then
+    (if assocOf here == ARight and assocOf after == ARight then (case climb rhs (levelOf here) ((next, t) :: more) table of
+      Just (r, left) -> climbRight here r left table
+      Nothing -> Nothing)
+    else if assocOf here == ALeft and assocOf after == ALeft then Just (rhs, (next, t) :: more)
+    else Nothing)
+  else Just (rhs, (next, t) :: more)
+
+foldBinary : (lhs : Term) -> (rest : List (String, Term)) -> Term
+foldBinary lhs Nil = lhs
+foldBinary lhs ((op, r) :: more) = foldBinary (binary lhs op r) more
+
+-- ---------------------------------------------------------------------------
+-- Literals
+-- ---------------------------------------------------------------------------
+
+-- A literal: a number, a string, a character, `True`, `False` or `()`. An
+-- integer past 64 bits is an error, read on as 0.
+@pub
+literal : P Lit
+literal = choice (int :: litToken :: via (both (just KLParen) (just KRParen)) (\x -> LUnit) :: Nil)
+
+int : P Lit
+int = bind (named KInt) (\text -> \e i n -> case L.integer text of
+  Just v -> Yes (LInt v) i n
+  Nothing -> Yes (LInt 0) i (n + 1))
+
+litToken : P Lit
+litToken = \e i n -> case V.get e.toks i of
+  Nothing -> No
+  Just t ->
+    let text = textOf e t in
+    if t.kind == KFloat then Yes (LFloat (case L.float text of { Just f -> f; Nothing -> text })) (i + 1) n
+    else if t.kind == KStr then Yes (LStr (case L.string text of { Just s -> s; Nothing -> "" })) (i + 1) n
+    else if t.kind == KChar then Yes (LChar (case L.character text of { Just c -> c; Nothing -> 65533 })) (i + 1) n
+    else if t.kind == KUpper and text == "True" then Yes (LBool True) (i + 1) n
+    else if t.kind == KUpper and text == "False" then Yes (LBool False) (i + 1) n
+    else No
+
+-- ---------------------------------------------------------------------------
+-- Names
+-- ---------------------------------------------------------------------------
+
+-- An operator that can be defined: not one starting with a colon.
+@pub
+operatorName : P String
+operatorName = named KOp
+
+-- A constructor's name: upper-case, or an operator starting with a colon.
+@pub
+constructor : P String
+constructor = namedAny (KUpper :: KConOp :: Nil)
+
+-- A name a binder can have: a lower-case one, or `_` for none.
+@pub
+binderName : P String
+binderName = orElse lower (via (just KUnderscore) (\t -> "_"))
+
+-- An operator between operands: any but `..` and `:?`; a name in
+-- backticks; `and` and `or`.
+chainOperator : P String
+chainOperator = \e i n -> case V.get e.toks i of
+  Nothing -> No
+  Just t ->
+    let text = textOf e t in
+    if t.kind == KOp and text != ".." then Yes text (i + 1) n
+    else if t.kind == KConOp and text != ":?" then Yes text (i + 1) n
+    else if t.kind == KBacktick then Yes (stringSlice text 1 (stringByteLength text - 1)) (i + 1) n
+    else if t.kind == KAnd then Yes "and" (i + 1) n
+    else if t.kind == KOr then Yes "or" (i + 1) n
+    else No
+
+-- A name in backticks, as its name.
+backticked : P String
+backticked = via (named KBacktick) (\s -> stringSlice s 1 (stringByteLength s - 1))
+
+-- The operator `name` itself.
+opNamed : (name : String) -> P String
+opNamed name = via (satisfy (\e t -> t.kind == KOp and textOf e t == name)) (\t -> name)
+
+-- ---------------------------------------------------------------------------
+-- Binders
+-- ---------------------------------------------------------------------------
+
+params : (names : List String) -> (g : Maybe Grade) -> (ty : Maybe Term) -> List Param
+params Nil g ty = Nil
+params (x :: rest) g ty = Param x False g ty :: params rest g ty
+
+-- The inside of a parenthesised binder after its names: `: grades? type`.
+-- With grades, or failing that without.
+@pub
+annotation : P (Maybe Grade, Term)
+annotation e i n = (right (just KColon) (orElse (both (mapP Just grades) term) (via term (\t -> (Nothing, t))))) e i n
+
+grades : P Grade
+grades e i n = (choice (
+  via (both (just KLBracket) (just KRBracket)) (\x -> Grade anyUses Nothing)
+  :: via (brackets term) (\s -> Grade s Nothing)
+  :: via (parens (both (left term (just KComma)) term)) (\p -> case p of { (s, r) -> Grade s (Just r) })
+  :: Nil)) e i n
+
+-- A lambda's binder; a parenthesised group yields a parameter per name.
+binder : P (List Param)
+binder e i n = (choice (
+  via binderName (\x -> Param x False Nothing Nothing :: Nil)
+  :: via (brackets lower) (\x -> Param x True Nothing Nothing :: Nil)
+  :: via (both (just KLParen) (just KRParen)) (\x -> Param "_" False Nothing (Just (TLit LUnit)) :: Nil)
+  :: via (parens (both (many1 binderName) (optional annotation))) (\p -> case p of { (names, ann) -> (case ann of { Just (g, ty) -> params names g (Just ty); Nothing -> params names Nothing Nothing }) })
+  :: Nil)) e i n
+
+-- A lambda's binder, or `{x}` or `@{x}`: each as a pattern.
+lambdaBinder : P (List Pat)
+lambdaBinder e i n = (choice (
+  mapP (mapList PBind) binder
+  :: via (braces lower) (\x -> PImplicit Implicit (bindPat x) :: Nil)
+  :: via (right (just KAt) (braces lower)) (\x -> PImplicit Auto (bindPat x) :: Nil)
+  :: Nil)) e i n
+
+@pub
+mapList : {a b : Type} -> (f : (x : a) -> b) -> (xs : List a) -> List b
+mapList f Nil = Nil
+mapList f (x :: rest) = f x :: mapList f rest
+
+@pub
+concatList : {a : Type} -> (xss : List (List a)) -> List a
+concatList Nil = Nil
+concatList (xs :: rest) = appendList xs (concatList rest)
+
+@pub
+appendList : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
+appendList Nil ys = ys
+appendList (x :: rest) ys = x :: appendList rest ys
+
+anyList : {a : Type} -> (p : (x : a) -> Bool) -> (xs : List a) -> Bool
+anyList p Nil = False
+anyList p (x :: rest) = if p x then True else anyList p rest
+
+-- ---------------------------------------------------------------------------
+-- Sequences
+-- ---------------------------------------------------------------------------
+
+-- `#[a, b]`, a sequence, or `#[a; b]`, an array, of terms or patterns: its
+-- elements, and whether it is an array. An array's last `;` may end it,
+-- and `#[;]` is the empty array; what is not well formed is said, and read
+-- all the same.
+@pub
+seqItems : {a : Type} -> (item : P a) -> P (List a, Bool)
+seqItems item = bind (right (just KHash) (brackets (both (optional item) (many (both seqSep (optional item)))))) (\p -> case p of
+  (first, rest) -> checkedSeq first rest)
+
+seqSep : P Bool
+seqSep = orElse (via (just KComma) (\t -> False)) (via (just KSemi) (\t -> True))
+
+checkedSeq : {a : Type} -> (first : Maybe a) -> (rest : List (Bool, Maybe a)) -> P (List a, Bool)
+checkedSeq first rest =
+  let array = anyList (\(s : (Bool, Maybe a)) -> case s of { (semi, x) -> semi }) rest in
+  let items = appendList (case first of { Just x -> x :: Nil; Nothing -> Nil }) (present rest) in
+  let n = lengthList rest in
+  let ok =
+        if array then
+          (let empty = isNothing first and n == 1 and allMissing rest in
+           let filled = isJust first and filledUpTo rest 0 n in
+           if anyList (\(s : (Bool, Maybe a)) -> case s of { (semi, x) -> if semi then False else True }) rest then False
+           else if empty then True else filled)
+        else (if isNothing first and n > 0 then False else if anyList (\(s : (Bool, Maybe a)) -> case s of { (semi, x) -> isNothing x }) rest then False else True) in
+  if ok then pure (items, array) else complain (items, array)
+
+present : {a : Type} -> (rest : List (Bool, Maybe a)) -> List a
+present Nil = Nil
+present ((s, Just x) :: rest) = x :: present rest
+present ((s, Nothing) :: rest) = present rest
+
+lengthList : {a : Type} -> (xs : List a) -> Int
+lengthList Nil = 0
+lengthList (x :: rest) = 1 + lengthList rest
+
+isNothing : {a : Type} -> (m : Maybe a) -> Bool
+isNothing Nothing = True
+isNothing (Just x) = False
+
+isJust : {a : Type} -> (m : Maybe a) -> Bool
+isJust m = if isNothing m then False else True
+
+allMissing : {a : Type} -> (rest : List (Bool, Maybe a)) -> Bool
+allMissing Nil = True
+allMissing ((s, x) :: more) = if isNothing x then allMissing more else False
+
+-- Every element there, but for a last `;` with nothing after.
+filledUpTo : {a : Type} -> (rest : List (Bool, Maybe a)) -> (k : Int) -> (n : Int) -> Bool
+filledUpTo Nil k n = True
+filledUpTo ((s, x) :: more) k n = if isJust x or k + 1 == n then filledUpTo more (k + 1) n else False
+
+-- ---------------------------------------------------------------------------
+-- Patterns
+-- ---------------------------------------------------------------------------
+
+upperOrQual : P String
+upperOrQual = namedAny (KUpper :: KQualUpper :: Nil)
+
+-- A pattern that needs no parentheses to be an argument.
+@pub
+apattern : P Pat
+apattern e i n = (orElse (choice (
+  -- `x@p` (but `x @{p}` is `x` and then `@{p}`)
+  via (both (left lower (both (just KAt) (ahead (notP (just KLBrace))))) apattern) (\p -> case p of { (x, q) -> PAs x q })
+  :: via (braces pattern) (\p -> PImplicit Implicit p)
+  :: via (right (just KAt) (braces pattern)) (\p -> PImplicit Auto p)
+  :: mapP PLit literal
+  :: via (just KUnderscore) (\t -> PWild)
+  :: mapP bindPat lower
+  -- `Point { x = p }`; `Point { x }` is `Point { x = x }`
+  :: via (both upperOrQual (braces (sepBy False True fieldPattern (just KComma)))) (\p -> case p of { (r, fs) -> PRecord r fs })
+  :: via upperOrQual (\c -> PCon c Nil)
+  :: mapP PDot (right (just KPeriod) dotted)
+  :: via (brackets lower) (\x -> PBind (Param x True Nothing Nothing))
+  :: bind (seqItems pattern) (\p -> case p of { (items, array) -> if array then complain (PSeq items) else pure (PSeq items) })
+  :: Nil))
+  (mapP tuplePattern (parens (sepBy True False pattern (just KComma))))) e i n
+
+fieldPattern : P (String, Pat)
+fieldPattern e i n = (via (both lower (optional (right (just KEq) pattern))) (\p -> case p of { (x, q) -> (x, case q of { Just r -> r; Nothing -> bindPat x }) })) e i n
+
+-- `.x` or `.(e)`: a term, not a pattern.
+dotted : P Term
+dotted e i n = (orElse (mapP var (orElse lower upperOrQual)) (parens term)) e i n
+
+-- A pattern: a constructor applied to argument patterns, or patterns
+-- joined by `::`, to the right.
+@pub
+pattern : P Pat
+pattern e i n = (via (both operand (many (right consOp operand))) (\p -> case p of { (first, rest) -> consRight first rest })) e i n
+
+consOp : P String
+consOp = via (satisfy (\e t -> t.kind == KConOp and textOf e t == "::")) (\t -> "::")
+
+consRight : (first : Pat) -> (rest : List Pat) -> Pat
+consRight first Nil = first
+consRight first (p :: more) = PCon "::" (first :: consRight p more :: Nil)
+
+-- A constructor applied to argument patterns, or an argument pattern.
+@pub
+operand : P Pat
+operand e i n = (orElse (via (both upperOrQual (many1 apattern)) (\p -> case p of { (c, args) -> PCon c args })) apattern) e i n
+
+-- `f Nil impossible` reads as a last pattern named `impossible`: this
+-- takes it off again.
+impossible : (pats : List Pat) -> Maybe (List Pat)
+impossible Nil = Nothing
+impossible (PBind (Param "impossible" False Nothing Nothing) :: Nil) = Just Nil
+impossible (PBind (Param x u g ty) :: Nil) = Nothing
+impossible (p :: Nil) = Nothing
+impossible (p :: rest) = case impossible rest of
+  Just ps -> Just (p :: ps)
+  Nothing -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Effects in types
+-- ---------------------------------------------------------------------------
+
+-- `b` or `b ! e`: a result, and the effects of computing it.
+@pub
+comp : P Term
+comp e i n = (via (both term (optional (right (just KBang) row))) (\p -> case p of { (t, r) -> case r of { Just row -> TEff t row; Nothing -> t } })) e i n
+
+-- A row of effects in braces, `{Log, Div | e}`, or a single effect.
+@pub
+row : P Term
+row e i n =
+  let rowAtom = orElse (mapP var (namedAny (KUpper :: KQualUpper :: KQualLower :: KLower :: Nil))) (parens term) in
+  let single = via (both rowAtom (many rowAtom)) (\p -> case p of { (f, args) -> foldApps f args }) in
+  let inBraces = via (braces (both (sepBy False False term (just KComma)) (optional (right (just KBar) term)))) (\p -> case p of { (labels, tl) -> TRow labels tl }) in
+  (orElse inBraces single) e i n
+
+foldApps : (f : Term) -> (args : List Term) -> Term
+foldApps f Nil = f
+foldApps f (a :: rest) = foldApps (app f a) rest
+
+-- ---------------------------------------------------------------------------
+-- Declarations
+-- ---------------------------------------------------------------------------
+
+-- An equation's right-hand side, with what its `where` defines in scope.
+withWhere : (r : Rhs) -> (local : Maybe (List Decl)) -> Rhs
+withWhere r Nothing = r
+withWhere (Plain e) (Just ds) = Plain (TLet ds e)
+withWhere (Guarded gs) (Just ds) = Guarded (mapList (\(g : (Term, Term)) -> case g of { (c, b) -> (TLet ds c, TLet ds b) }) gs)
+withWhere Impossible (Just ds) = Impossible
+
+-- `= e`, or guards, then perhaps `where` and a block.
+rhsP : P Rhs
+rhsP e i n =
+  let guard = both (right (just KBar) (left term (just KEq))) term in
+  let local = sepBy True True decl semi in
+  let whereClause = right (just KWhere) (orElse (laidOut local) (braces local)) in
+  (via (both (orElse (mapP Plain (right (just KEq) term)) (mapP Guarded (many1 guard))) (optional whereClause)) (\p -> case p of { (r, w) -> withWhere r w })) e i n
+
+-- A definition's name: lower-case, or an operator in parentheses.
+defName : P String
+defName = orElse lower (parens operatorName)
+
+-- A signature or an equation.
+@pub
+decl : P Decl
+decl e i n =
+  let group = via (parens (both (many1 binderName) annotation)) (\p -> case p of { (names, (g, ty)) -> mapList PBind (params names g (Just ty)) }) in
+  let paramsP = mapP concatList (many (orElse group (via apattern (\p -> p :: Nil)))) in
+  -- no right-hand side only where no `=` or `|` comes next
+  let noRhs = via (orElse (mapP (\t -> ()) (ahead (noneOf (KEq :: KBar :: Nil)))) end) (\x -> Nothing) in
+  let prefix = bind (both (both (both (orElse defName upper) paramsP) (optional (right (just KColon) comp))) (orElse (mapP Just rhsP) noRhs)) (\p -> case p of
+        (((f, ps), ty), r) -> case r of
+          Just rhs -> pure (Def f ps ty rhs)
+          Nothing -> case impossible ps of
+            Just (q :: qs) -> (case ty of { Nothing -> pure (Def f (q :: qs) Nothing Impossible); Just t -> refuse })
+            _ -> refuse) in
+  let infix = via (both (both (both operand (orElse operatorName (bind backticked (\s -> if S.contains "." s then refuse else pure s)))) operand) rhsP) (\p -> case p of { (((l, op), r), rhs) -> Def op (l :: r :: Nil) Nothing rhs }) in
+  let wild = via (both (left (both (left here (just KUnderscore)) (optional (right (just KColon) comp))) (just KEq)) term) (\p -> case p of { ((at, ty), body) -> Def ("#_@" ++ showInt at) Nil ty (Plain body) }) in
+  let sig = via (both (left defName (just KColon)) comp) (\p -> case p of { (f, ty) -> Sig f ty }) in
+  (choice (wild :: prefix :: infix :: sig :: Nil)) e i n
+
+-- ---------------------------------------------------------------------------
+-- Terms
+-- ---------------------------------------------------------------------------
+
+-- `x = e, ..` in braces: a record's fields; `x` alone is `x = x`, a pun.
+fieldValues : P (List ((String, Term), Bool))
+fieldValues e i n = (sepBy False True (via (both lower (optional (right (just KEq) term))) (\p -> case p of { (x, v) -> case v of { Just t -> ((x, t), False); Nothing -> ((x, var x), True) } })) (just KComma)) e i n
+
+withoutPuns : (fs : List ((String, Term), Bool)) -> List (String, Term)
+withoutPuns Nil = Nil
+withoutPuns ((f, pun) :: rest) = f :: withoutPuns rest
+
+-- A string's hole: a term, `display`ed, or with `:?` after it, `debug`ged.
+hole : P (Term, Bool)
+hole e i n = (both term (mapP isJust (optional (satisfy (\e t -> t.kind == KConOp and textOf e t == ":?"))))) e i n
+
+-- A string piece's text, unquoted and unescaped.
+pieceText : (e : Env) -> (t : Tok) -> String ! Div
+pieceText e t =
+  let text = textOf e t in
+  let body = if t.kind == KInterpEnd then stringSlice text 1 (stringByteLength text - 1) else stringSlice text 1 (stringByteLength text - 2) in
+  case L.unescape body of { Just s -> s; Nothing -> "" }
+
+piece : (k : Kind) -> P String
+piece k = \e i n -> case V.get e.toks i of
+  Just t -> if t.kind == k then Yes (pieceText e t) (i + 1) n else No
+  Nothing -> No
+
+-- `"a ${x} b"`: its pieces and its holes' renderings, appended.
+interpolated : P Term
+interpolated e i n = (via (both (both (both (piece KInterpStart) hole) (many (both (piece KInterpMid) hole))) (piece KInterpEnd)) (\p -> case p of { (((first, h), rest), last) -> interpolation first h rest last })) e i n
+
+interpolation : (first : String) -> (h : (Term, Bool)) -> (rest : List (String, (Term, Bool))) -> (last : String) -> Term
+interpolation first h rest last =
+  let middle = concatList (mapList (\(r : (String, (Term, Bool))) -> case r of { (text, hh) -> appendList (textPart text) (rendered hh :: Nil) }) rest) in
+  let parts = appendList (textPart first) (rendered h :: appendList middle (textPart last)) in
+  appendAll parts
+
+textPart : (s : String) -> List Term
+textPart s = if S.isEmpty s then Nil else TLit (LStr s) :: Nil
+
+rendered : (h : (Term, Bool)) -> Term
+rendered (t, debug) = app (var (if debug then "#debug" else "#display")) t
+
+appendAll : (parts : List Term) -> Term
+appendAll Nil = TLit (LStr "")
+appendAll (p :: Nil) = p
+appendAll (p :: rest) = app (app (var "#append") p) (appendAll rest)
+
+-- An atom.
+atom0 : P Term
+atom0 e i n = (choice (
+  interpolated
+  -- `Point { x = 1, y = 2 }`
+  :: via (both upperOrQual (braces fieldValues)) (\p -> case p of { (r, fs) -> TRecord r (withoutPuns fs) })
+  -- `{ p | x = 3 }`, but not `{ p | x }`, a row's tail
+  :: bind (braces (both (left term (just KBar)) fieldValues)) (\p -> case p of
+       (r, fs) -> case fs of
+         Nil -> refuse
+         (f, True) :: Nil -> refuse
+         _ -> pure (TUpdate r (withoutPuns fs)))
+  :: via (just KType) (\t -> TType)
+  :: via (just KUnderscore) (\t -> THole)
+  :: via (named KGoal) (\g -> TGoal (stringSlice g 1 (stringByteLength g)))
+  :: via (just KInfinity) (\t -> TInf)
+  :: mapP TLit literal
+  :: mapP var (namedAny (KLower :: KUpper :: KQualUpper :: KQualLower :: Nil))
+  -- `(+)`
+  :: mapP var (parens operatorName)
+  -- `(+ 1)`
+  :: via (both here (parens (both chainOperator term))) (\p -> case p of { (at, (op, r)) -> section op Nothing (Just r) at })
+  -- `(e)`, a tuple `(a, b)`, or a section `(1 +)`
+  :: bind (both here (parens (both (sepBy True False term (just KComma)) (optional chainOperator)))) (\p -> case p of
+       (at, (items, op)) -> case op of
+         Nothing -> pure (tupleTerm items)
+         Just o -> case items of
+           x :: Nil -> pure (section o (Just x) Nothing at)
+           _ -> complain (tupleTerm items))
+  -- `[e]`
+  :: mapP TBox (brackets term)
+  -- `#[a, b]`, `#[a; b]`
+  :: via (seqItems term) (\p -> case p of { (items, array) -> if array then TArray items else TSeq items })
+  -- `[]`, `[0..∞]`
+  :: via (both (just KLBracket) (just KRBracket)) (\x -> TBox anyUses)
+  :: Nil)) e i n
+
+-- An atom, and the fields read off it, `p.pos.x`.
+atom : P Term
+atom e i n = (via (both atom0 (many (right (just KPeriod) lower))) (\p -> case p of { (a, fs) -> foldProj a fs })) e i n
+
+foldProj : (a : Term) -> (fs : List String) -> Term
+foldProj a Nil = a
+foldProj a (f :: rest) = foldProj (TProj a f) rest
+
+-- An argument: an atom, `{e}` given for an implicit one, `@{e}` for an
+-- auto one.
+argument : P (Term, Icit)
+argument e i n = (choice (
+  via atom (\a -> (a, Explicit))
+  :: via (braces term) (\a -> (a, Implicit))
+  :: via (right (just KAt) (braces term)) (\a -> (a, Auto))
+  :: Nil)) e i n
+
+applied : (f : Term) -> (args : List (Term, Icit)) -> Term
+applied f Nil = f
+applied f ((a, Explicit) :: rest) = applied (TApp f a) rest
+applied f ((a, Implicit) :: rest) = applied (TIApp f a) rest
+applied f ((a, Auto) :: rest) = applied (TAApp f a) rest
+
+appP : P Term
+appP e i n = (via (both atom (many argument)) (\p -> case p of { (f, args) -> applied f args })) e i n
+
+-- `a + b * c`, grouped by the operators' fixities; where two do not group,
+-- said, and read on as if they grouped to the left.
+compare : P Term
+compare e i n = (bind (both appP (many (both chainOperator appP))) (\p -> case p of
+  (first, rest) -> \e2 i2 n2 -> case group first rest e2.fixities of
+    Just t -> Yes t i2 n2
+    Nothing -> Yes (foldBinary first rest) i2 (n2 + 1))) e i n
+
+-- `lo..hi`
+range : P Term
+range e i n = (via (both compare (optional (right (opNamed "..") compare))) (\p -> case p of { (lo, hi) -> case hi of { Just h -> TRange lo h; Nothing -> lo } })) e i n
+
+-- `e : t`
+ann : P Term
+ann e i n = (via (both range (optional (right (just KColon) term))) (\p -> case p of { (x, ty) -> case ty of { Just t -> TAnn x t; Nothing -> x } })) e i n
+
+namesAndType : P (List String, (Maybe Grade, Term))
+namesAndType e i n = (both (many1 lower) annotation) e i n
+
+-- A dependent function's domain: `(x y : a)`, `{a : Type}`, `{auto d : C a}`.
+domain : P (List Param, Icit)
+domain e i n =
+  let mk = \(icit : Icit) (d : (List String, (Maybe Grade, Term))) -> case d of { (names, (g, ty)) -> (params names g (Just ty), icit) } in
+  (choice (
+    mapP (mk Explicit) (parens namesAndType)
+    :: mapP (mk Auto) (braces (right (word KLower "auto") namesAndType))
+    :: mapP (mk Implicit) (braces namesAndType)
+    :: Nil)) e i n
+
+piTelescope : P Term
+piTelescope e i n = (via (both (left (many1 domain) (just KRArrow)) comp) (\p -> case p of { (groups, body) -> foldPis groups body })) e i n
+
+foldPis : (groups : List (List Param, Icit)) -> (body : Term) -> Term
+foldPis Nil body = body
+foldPis ((ps, icit) :: rest) body = foldGroup ps icit (foldPis rest body)
+
+foldGroup : (ps : List Param) -> (icit : Icit) -> (body : Term) -> Term
+foldGroup Nil icit body = body
+foldGroup (Param x u g ty :: rest) icit body = TPi (Just x) icit g (case ty of { Just t -> t; Nothing -> THole }) (foldGroup rest icit body)
+
+-- `a -> b`, and `C a => b`, an auto binder with no name.
+arrow : P Term
+arrow e i n =
+  let arrowKind = orElse (via (just KRArrow) (\t -> Explicit)) (via (just KRFatArrow) (\t -> Auto)) in
+  (via (both ann (optional (both arrowKind comp))) (\p -> case p of { (lhs, r) -> case r of { Just (icit, rhs) -> TPi Nothing icit Nothing lhs rhs; Nothing -> lhs } })) e i n
+
+lambda : P Term
+lambda e i n = (via (both (right (just KBackSlash) (many1 lambdaBinder)) (right (just KRArrow) term)) (\p -> case p of { (groups, body) -> lambdaOf (concatList groups) body })) e i n
+
+isImplicitPat : (p : Pat) -> Bool
+isImplicitPat (PImplicit i q) = True
+isImplicitPat _ = False
+
+-- `\{a} x -> e` names an implicit argument, which only an equation's
+-- patterns can: such a lambda is one equation.
+lambdaOf : (pats : List Pat) -> (body : Term) -> Term
+lambdaOf pats body = if anyList isImplicitPat pats then TEquations ((pats, Plain body) :: Nil) else lams pats body
+
+lams : (pats : List Pat) -> (body : Term) -> Term
+lams Nil body = body
+lams (PBind p :: rest) body = TLam p (lams rest body)
+lams (other :: rest) body = lams rest body
+
+-- `let` and its declarations, written out, laid out, or neither.
+letExpr : P Term
+letExpr e i n =
+  let semiSep = sepBy True True decl semi in
+  let decls = choice (braces semiSep :: laidOut semiSep :: semiSep :: Nil) in
+  (via (both (right (just KLet) (left decls (just KIn))) term) (\p -> case p of { (ds, body) -> TLet ds body })) e i n
+
+-- `let [x] = e in body`.
+letBox : P Term
+letBox e i n =
+  let unboxBind = left (both (left (brackets lower) (just KEq)) term) (optional semi) in
+  (via (both (right (just KLet) (left (choice (braces unboxBind :: laidOut unboxBind :: unboxBind :: Nil)) (just KIn))) term) (\p -> case p of { ((x, boxed), body) -> TLetBox x boxed body })) e i n
+
+-- A `case`'s alternative: a pattern and `-> e`, guards, or `impossible`.
+alt : P Alt
+alt e i n =
+  let guard = both (right (just KBar) range) (right (just KRArrow) term) in
+  let altRhs = orElse (mapP Plain (right (just KRArrow) term)) (mapP Guarded (many1 guard)) in
+  let noRhs = via (orElse (mapP (\t -> ()) (ahead (noneOf (KRArrow :: KBar :: Nil)))) end) (\x -> Nothing) in
+  (bind (both pattern (orElse (mapP Just altRhs) noRhs)) (\p -> case p of
+    (q, r) -> case r of
+      Just rhs -> pure (Alt q rhs)
+      Nothing -> case q of
+        PCon c args -> (case impossible args of { Just rest -> pure (Alt (PCon c rest) Impossible); Nothing -> refuse })
+        _ -> refuse)) e i n
+
+caseExpr : P Term
+caseExpr e i n =
+  let alts = sepBy True True alt semi in
+  (via (both (right (just KCase) (left term (just KOf))) (orElse (braces alts) (laidOut alts))) (\p -> case p of { (s, as) -> TCase s as })) e i n
+
+-- `if c then a else b`: a `case` on a `Bool`.
+conditional : P Term
+conditional e i n = (via (both (both (right (just KIf) term) (right (just KThen) term)) (right (just KElse) term)) (\p -> case p of { ((c, a), b) -> TCase c (Alt (PLit (LBool True)) (Plain a) :: Alt (PLit (LBool False)) (Plain b) :: Nil) })) e i n
+
+handler : P Term
+handler e i n =
+  let clause = via (both (both lower (many binderName)) (right (just KRArrow) term)) (\p -> case p of { ((op, ps), body) -> Clause op ps body }) in
+  let clauses = sepBy True True clause semi in
+  (via (both (right (just KHandle) (left term (just KWith))) (orElse (braces clauses) (laidOut clauses))) (\p -> case p of { (body, cs) -> THandle body cs })) e i n
+
+-- A term.
+@pub
+term : P Term
+term e i n = (choice (lambda :: letBox :: letExpr :: caseExpr :: conditional :: handler :: orElse piTelescope arrow :: Nil)) e i n

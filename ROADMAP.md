@@ -1699,8 +1699,14 @@ native code. `boot/README.md` has it pass by pass.
   lexer reads them, and `idyllic-layout` as it is. Every program agrees,
   token for token: the corpus, boot/'s own sources and the corners of the
   lexical grammar (1893).
-- [ ] **Parsing**, to a dump that agrees with `idyllic-parser`'s, the
-  ones that parse and the ones that do not.
+- [x] **Parsing** (`Parse.idl`, `Items.idl`; 2026-12-19): chumsky's
+  combinators written again with the same meaning (backtracking
+  alternatives, `validate`'s errors counted and given up with the
+  alternative they were found in), and the grammar and its desugarings
+  rule for rule. Every program agrees with `idyllic-parser`, the 593 it
+  refuses among them, and 78 corners of attributes, separators, traits,
+  instances and `@derive`. Two of Std's floats (30 and 17 digits) are
+  left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
 - [ ] **Renaming** and **dependency order**.
 - [ ] **Types**: the checker.

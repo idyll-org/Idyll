@@ -28,8 +28,10 @@
 --     Rust lexer reads it, and the text of each hole lexed again.
 --
 -- Nothing fails: what no rule starts with is an error token of one
--- character, and lexing goes on after it. What went wrong is not said yet;
--- the dumps the tests compare are of the tokens alone.
+-- character, and lexing goes on after it. What went wrong is counted, not
+-- said yet: an error token, and a string with a hole that never closes or
+-- whose hole never does (`errors`). What a literal's escapes say is
+-- `Literal`'s to check.
 
 use Token (Kind, Tok)
 use Token.Kind.*
@@ -300,38 +302,58 @@ isBlankText s i end =
 
 -- A string read by hand, as its pieces and the tokens of its holes, each
 -- hole's text lexed again on its own.
-pieces : (s : String) -> (base : Int) -> (start : Int) -> (read : Read) -> (out : Vector Tok) -> Vector Tok ! Div
-pieces s base start (Read.Read end closed holes) out = piecesFrom s base end holes 0 start out
+pieces : (s : String) -> (base : Int) -> (start : Int) -> (read : Read) -> (out : Lexed) -> Lexed ! Div
+pieces s base start (Read.Read end closed holes) out = piecesFrom s base end closed holes 0 start out
 
-piecesFrom : (s : String) -> (base : Int) -> (end : Int) -> (holes : Vector (Int, Int)) -> (k : Int) -> (from : Int) -> (out : Vector Tok) -> Vector Tok ! Div
-piecesFrom s base end holes k from out = case V.get holes k of
-  Nothing -> V.pushBack out (Tok { kind = KInterpEnd, start = base + from, stop = base + end })
+piecesFrom : (s : String) -> (base : Int) -> (end : Int) -> (closed : Bool) -> (holes : Vector (Int, Int)) -> (k : Int) -> (from : Int) -> (out : Lexed) -> Lexed ! Div
+piecesFrom s base end closed holes k from out = case V.get holes k of
+  Nothing ->
+    let last = push out (Tok { kind = KInterpEnd, start = base + from, stop = base + end }) in
+    if closed then last else wrong last
   Just (open, close) ->
     let piece = Tok { kind = (if k == 0 then KInterpStart else KInterpMid), start = base + from, stop = base + open } in
-    let out2 = V.pushBack out piece in
+    let out2 = push out piece in
     let hole = Tok { kind = KError, start = base + open, stop = base + close } in
-    let out3 = if isBlankText s open close then V.pushBack out2 hole else lexFrom (stringSlice s open close) (base + open) 0 out2 in
-    if k + 1 == V.len holes and close >= stringByteLength s then out3
-    else piecesFrom s base end holes (k + 1) close out3
+    let out3 = if isBlankText s open close then push out2 hole else lexFrom (stringSlice s open close) (base + open) 0 out2 in
+    -- a `${` never closed: the string ends with it
+    if k + 1 == V.len holes and close >= stringByteLength s then wrong out3
+    else piecesFrom s base end closed holes (k + 1) close out3
 
 -- ---------------------------------------------------------------------------
 -- The lexer
 -- ---------------------------------------------------------------------------
 
+-- The tokens, and how many things were wrong with them.
+@pub
+record Lexed = { toks : Vector Tok, errors : Int }
+
+-- A token after the others; an error token is something wrong.
+push : (out : Lexed) -> (t : Tok) -> Lexed
+push out t = Lexed { toks = V.pushBack out.toks t, errors = (if t.kind == KError then out.errors + 1 else out.errors) }
+
+-- Something wrong that is no token.
+wrong : (out : Lexed) -> Lexed
+wrong out = { out | errors = out.errors + 1 }
+
 -- Every token of `src`, newlines among them.
 @pub
 lex : (src : String) -> Vector Tok ! Div
-lex src = lexFrom src 0 0 V.empty
+lex src = (lexed src).toks
+
+-- The same, with what was wrong.
+@pub
+lexed : (src : String) -> Lexed ! Div
+lexed src = lexFrom src 0 0 (Lexed { toks = V.empty, errors = 0 })
 
 -- The tokens of `s` from byte `i`, after `out`; `s` starts at byte `base`
 -- of the source, as a hole's text does.
-lexFrom : (s : String) -> (base : Int) -> (i : Int) -> (out : Vector Tok) -> Vector Tok ! Div
+lexFrom : (s : String) -> (base : Int) -> (i : Int) -> (out : Lexed) -> Lexed ! Div
 lexFrom s base i out =
   let b = byte s i in
   if b < 0 then out
   else if isBlank b then lexFrom s base (while isBlank s i) out
-  else if b == 13 and byte s (i + 1) == 10 then lexFrom s base (i + 2) (V.pushBack out (Tok { kind = KNewline, start = base + i, stop = base + i + 2 }))
-  else if b == 10 or b == 13 or b == 12 then lexFrom s base (i + 1) (V.pushBack out (Tok { kind = KNewline, start = base + i, stop = base + i + 1 }))
+  else if b == 13 and byte s (i + 1) == 10 then lexFrom s base (i + 2) (push out (Tok { kind = KNewline, start = base + i, stop = base + i + 2 }))
+  else if b == 10 or b == 13 or b == 12 then lexFrom s base (i + 1) (push out (Tok { kind = KNewline, start = base + i, stop = base + i + 1 }))
   else if b == 34 then
     let plain = plainString s i in
     case interpolated s i of
@@ -343,8 +365,8 @@ lexFrom s base i out =
   else taken s base (tokenAt s i b) out
 
 -- A token, put after `out`, and lexing on from its end.
-taken : (s : String) -> (base : Int) -> (t : Tok) -> (out : Vector Tok) -> Vector Tok ! Div
-taken s base t out = lexFrom s base t.stop (V.pushBack out (Tok { kind = t.kind, start = base + t.start, stop = base + t.stop }))
+taken : (s : String) -> (base : Int) -> (t : Tok) -> (out : Lexed) -> Lexed ! Div
+taken s base t out = lexFrom s base t.stop (push out (Tok { kind = t.kind, start = base + t.start, stop = base + t.stop }))
 
 -- The token at `i`, whose first byte `b` is no space, newline, quote or
 -- comment.

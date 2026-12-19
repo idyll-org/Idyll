@@ -1,0 +1,178 @@
+-- What a literal's text holds, as the Rust lexer and parser read it: an
+-- integer in any of its bases, a float as it prints, and a string's or a
+-- character's escapes resolved. `Nothing` is what the Rust compiler
+-- reports: a malformed escape, a character literal of other than one
+-- character, an integer past 64 bits.
+
+use Lex (byte)
+use Std.String as S
+
+-- ---------------------------------------------------------------------------
+-- Numbers
+-- ---------------------------------------------------------------------------
+
+-- The largest `Int`.
+maxInt : Int
+maxInt = 9223372036854775807
+
+digitValue : (b : Int) -> Int
+digitValue b =
+  if b >= 48 and b <= 57 then b - 48
+  else if b >= 97 and b <= 102 then b - 87
+  else if b >= 65 and b <= 70 then b - 55
+  else 0
+
+-- An integer's text, `42`, `0x2A`, `0o52`, `0b101010`: its value, if it
+-- fits in 64 bits.
+@pub
+integer : (text : String) -> Maybe Int ! Div
+integer text =
+  let second = byte text 1 in
+  if second == 120 then digitsFrom text 16 2 0
+  else if second == 111 then digitsFrom text 8 2 0
+  else if second == 98 then digitsFrom text 2 2 0
+  else digitsFrom text 10 0 0
+
+digitsFrom : (text : String) -> (radix : Int) -> (i : Int) -> (acc : Int) -> Maybe Int ! Div
+digitsFrom text radix i acc =
+  if i >= stringByteLength text then Just acc
+  else
+    let d = digitValue (stringByteAt text i) in
+    if acc > (maxInt - d) / radix then Nothing else digitsFrom text radix (i + 1) (acc * radix + d)
+
+-- A float's text, `1.50`, as Rust prints the double it reads as: `1.5`,
+-- and `3.0` for a whole number. The double is made exactly where it can
+-- be: its digits, an integer of no more than 2^53, divided by a power of
+-- ten no more than 10^22, both exact as doubles, so that the one division
+-- rounds as reading the text would. Past that, `Nothing`: reading it
+-- needs arithmetic on numbers larger than an `Int`.
+@pub
+float : (text : String) -> Maybe String ! Div
+float text =
+  let point = case S.indexOf "." text of { Just p -> p; Nothing -> stringByteLength text } in
+  let whole = stripLeadingZeros (stringSlice text 0 point) in
+  let frac = stripTrailingZeros (stringSlice text (point + 1) (stringByteLength text)) in
+  let digits = stripLeadingZeros (whole ++ frac) in
+  if stringByteLength digits > 16 or stringByteLength frac > 22 then Nothing
+  else case integer digits of
+    Nothing -> Nothing
+    Just m ->
+      if m > 9007199254740992 then Nothing
+      else Just (floatShow (floatDiv (intToFloat m) (powerOfTen (stringByteLength frac))))
+
+-- `10^k`, exactly, for `k` up to 22.
+powerOfTen : (k : Int) -> Float
+powerOfTen k = if k > 18 then floatMul (intToFloat (tens 18)) (intToFloat (tens (k - 18))) else intToFloat (tens k)
+
+tens : (k : Int) -> Int
+tens k = if k <= 0 then 1 else 10 * tens (k - 1)
+
+stripLeadingZeros : (s : String) -> String ! Div
+stripLeadingZeros s =
+  if stringByteLength s > 1 and stringByteAt s 0 == 48 then stripLeadingZeros (stringSlice s 1 (stringByteLength s))
+  else if stringByteLength s == 0 then "0"
+  else s
+
+stripTrailingZeros : (s : String) -> String ! Div
+stripTrailingZeros s =
+  let n = stringByteLength s in
+  if n > 0 and stringByteAt s (n - 1) == 48 then stripTrailingZeros (stringSlice s 0 (n - 1)) else s
+
+-- ---------------------------------------------------------------------------
+-- Escapes
+-- ---------------------------------------------------------------------------
+
+-- A character's code as UTF-8.
+@pub
+encode : (c : Int) -> String
+encode c = charString (charFromCode c)
+
+-- The bytes of the character whose first byte is `b`.
+widthOf : (b : Int) -> Int
+widthOf b = if b < 128 then 1 else if b < 224 then 2 else if b < 240 then 3 else 4
+
+-- The code of the character at `i`.
+@pub
+codeAt : (s : String) -> (i : Int) -> Int
+codeAt s i =
+  let b = byte s i in
+  let more = \(k : Int) -> byte s (i + k) - 128 in
+  if b < 128 then b
+  else if b < 224 then (b - 192) * 64 + more 1
+  else if b < 240 then ((b - 224) * 64 + more 1) * 64 + more 2
+  else (((b - 240) * 64 + more 1) * 64 + more 2) * 64 + more 3
+
+-- Whether `c` is a character: not a surrogate, and no more than U+10FFFF.
+isScalarValue : (c : Int) -> Bool
+isScalarValue c = c >= 0 and c <= 1114111 and (c < 55296 or c > 57343)
+
+-- What a literal's text says, its escapes resolved; `Nothing` if one of
+-- them is malformed. `\n \t \r \\ \' \" \$ \0 \a \b \f \v`, and `\x`, `\u`
+-- and `\U` with up to 2, 4 and 8 hexadecimal digits.
+@pub
+unescape : (s : String) -> Maybe String ! Div
+unescape s = case unescapeFrom s 0 0 of
+  Just parts -> Just (S.concatAll parts)
+  Nothing -> Nothing
+
+-- The pieces from `run`, the text from `run` to `i` not yet taken.
+unescapeFrom : (s : String) -> (run : Int) -> (i : Int) -> Maybe (List String) ! Div
+unescapeFrom s run i =
+  if i >= stringByteLength s then Just (stringSlice s run i :: Nil)
+  else if stringByteAt s i != 92 then unescapeFrom s run (i + 1)
+  else
+    let before = stringSlice s run i in
+    let e = byte s (i + 1) in
+    if e < 0 then Nothing
+    else if e == 120 or e == 117 or e == 85 then
+      let most = if e == 120 then 2 else if e == 117 then 4 else 8 in
+      hexEscape s before (i + 2) most 0 0
+    else case simpleEscape e of
+      Just c -> rest s before (encode c) (i + 2)
+      Nothing -> Nothing
+
+rest : (s : String) -> (before : String) -> (c : String) -> (next : Int) -> Maybe (List String) ! Div
+rest s before c next = case unescapeFrom s next next of
+  Just parts -> Just (before :: c :: parts)
+  Nothing -> Nothing
+
+-- Up to `most` hexadecimal digits from `j`, `n` of them read so far.
+hexEscape : (s : String) -> (before : String) -> (j : Int) -> (most : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
+hexEscape s before j most n value =
+  let d = byte s j in
+  if n < most and isHex d then hexEscape s before (j + 1) most (n + 1) (value * 16 + digitValue d)
+  else if n == 0 then Nothing
+  else if isScalarValue value then rest s before (encode value) j
+  else Nothing
+
+isHex : (b : Int) -> Bool
+isHex b = (b >= 48 and b <= 57) or (b >= 97 and b <= 102) or (b >= 65 and b <= 70)
+
+simpleEscape : (e : Int) -> Maybe Int
+simpleEscape e =
+  if e == 110 then Just 10
+  else if e == 116 then Just 9
+  else if e == 114 then Just 13
+  else if e == 92 then Just 92
+  else if e == 39 then Just 39
+  else if e == 34 then Just 34
+  else if e == 36 then Just 36
+  else if e == 48 then Just 0
+  else if e == 97 then Just 7
+  else if e == 98 then Just 8
+  else if e == 102 then Just 12
+  else if e == 118 then Just 11
+  else Nothing
+
+-- A string literal's text, with its quotes: what it says.
+@pub
+string : (text : String) -> Maybe String ! Div
+string text = unescape (stringSlice text 1 (stringByteLength text - 1))
+
+-- A character literal's text, with its quotes: its character's code, if it
+-- says exactly one.
+@pub
+character : (text : String) -> Maybe Int ! Div
+character text = case string text of
+  Just c -> if stringByteLength c > 0 and widthOf (stringByteAt c 0) == stringByteLength c then Just (codeAt c 0) else Nothing
+  Nothing -> Nothing

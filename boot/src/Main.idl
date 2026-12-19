@@ -4,11 +4,17 @@
 -- (`compiler/idyllic/tests/boot.rs`):
 --
 --   IdyllBoot tokens FILES...    each file's tokens, laid out
+--   IdyllBoot parse FILES...     each file's program, as the parser reads it
 
-use Lex (lex)
-use Layout (layout)
-use Token (Tok)
+use Lex (lex, lexed, Lexed)
+use Layout (layout, laidOut, St)
+use Token (Kind, Tok)
 use Token.Kind.*
+use Parse (Env, declared)
+use Parse.Res.*
+use Items (top, build)
+use Literal as L
+use Dump as D
 use Std.Collections.Vector as V
 use Std.String as S
 
@@ -25,6 +31,45 @@ shown src t =
 tokensDump : (src : String) -> String ! Div
 tokensDump src = S.join " " (V.toList (V.map (shown src) (layout src (lex src))))
 
+-- What a token's literal says is well formed: a string's and a
+-- character's escapes, a string piece's.
+literalOk : (src : String) -> (t : Tok) -> Bool ! Div
+literalOk src t =
+  let text = stringSlice src t.start t.stop in
+  if t.kind == KStr then isJust (L.string text)
+  else if t.kind == KChar then isJust (L.character text)
+  else if t.kind == KInterpStart or t.kind == KInterpMid then isJust (L.unescape (stringSlice text 1 (stringByteLength text - 2)))
+  else if t.kind == KInterpEnd then isJust (L.unescape (stringSlice text 1 (if S.endsWith "\"" text then stringByteLength text - 1 else stringByteLength text)))
+  else True
+
+-- A float this compiler cannot yet print as Rust does.
+floatUnsure : (src : String) -> (t : Tok) -> Bool ! Div
+floatUnsure src t = t.kind == KFloat and isNothing (L.float (stringSlice src t.start t.stop))
+
+isJust : {a : Type} -> (m : Maybe a) -> Bool
+isJust (Just x) = True
+isJust Nothing = False
+
+isNothing : {a : Type} -> (m : Maybe a) -> Bool
+isNothing m = if isJust m then False else True
+
+-- `src` parsed, written out; `(error)` if the lexer, the layout or the
+-- parser has anything to say, as the tests write a program the Rust parser
+-- refuses.
+@pub
+parseDump : (src : String) -> String ! Div
+parseDump src =
+  let lx = lexed src in
+  let laid = laidOut src (Lexed.toks lx) in
+  if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then "(error)"
+  else if V.any (floatUnsure src) (Lexed.toks lx) then "(unsupported float)"
+  else
+    let toks = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
+    let env = Env { src = src, toks = toks, fixities = declared src toks } in
+    case top env 0 0 of
+      No -> "(error)"
+      Yes ats j n -> if n > 0 then "(error)" else (case build ats False of { Just p -> D.program p; Nothing -> "(error)" })
+
 -- Each file's dump, after a line naming it.
 dumpAll : (dump : (src : String) -> String ! Div) -> (files : List String) -> () ! Eff
 dumpAll dump Nil = ()
@@ -38,9 +83,10 @@ dumpOne dump f (Ok src) = putStrLn (dump src)
 dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
-usage = "usage: IdyllBoot tokens FILES..."
+usage = "usage: IdyllBoot (tokens | parse) FILES..."
 
 main : () -> () ! Eff
 main () = case args () of
   "tokens" :: files -> dumpAll tokensDump files
+  "parse" :: files -> dumpAll parseDump files
   _ -> let _ = putErr (usage ++ "\n") in exit 2
