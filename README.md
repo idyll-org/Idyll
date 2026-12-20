@@ -99,6 +99,7 @@ installs Meadow too, since Idyll's programs run on Meadow's runtimes:
 ```sh
 meadowup install idyll            # the stable build
 meadowup install idyll nightly    # or the nightly one
+meadowup install idyll edge       # or master as of its last merge
 meadowup default idyll nightly    # switch between them
 meadowup list                     # what is installed, and the defaults
 meadowup update idyll             # move the default to the newest of its channel
@@ -126,12 +127,20 @@ as `idyll-fmt`. A copy or a hard link of `idyll` under that name works, but
 a symbolic link does not, since the program is told the name of the file the
 link points to.
 
-**Stable and nightly.** The stable build is a rolling release, the tag
-`v0.1.0-alpha` and the release under it, replaced when the tag moves
+**Stable, nightly and edge.** The stable build is a rolling release, the
+tag `v0.1.0-alpha` and the release under it, replaced when the tag moves
 (`.github/workflows/release.yml`). The nightly is `master`, built daily when
-it has moved, under the tag `nightly` (`nightly.yml`). `idyll --version`
-says which: `0.1.0-alpha (day commit)` or `0.1.0-alpha-nightly (day
+it has moved, under the tag `nightly` (`nightly.yml`). Edge is `master` too,
+built each time it moves, under the tag `edge` (`edge.yml`), with Meadow's
+edge build where there is one. `idyll --version` says which: `0.1.0-alpha
+(day commit)`, `0.1.0-alpha-nightly (day commit)` or `0.1.0-alpha-edge (day
 commit)`. What meadow a build needs is in `release/requires`.
+
+**On a phone.** The releases are built for Android too
+(`aarch64-linux-android`), which is what Termux runs: in Termux,
+`meadowup install idyll nightly` (or `edge`) installs it, and
+`meadowup install idyll` will once the stable tag next moves. It is experimental until it has been run on a phone
+(docs/MOBILE.md).
 
 **Working on it.** The compiler written in Meadow, `front/`, needs Meadow:
 `meadow test` runs its tests, `meadow build --release` builds it. The Rust
