@@ -808,7 +808,8 @@ where
 }
 
 /// `data List a = Nil | Cons a (List a)`.  A constructor's fields are atoms,
-/// so a compound type is parenthesised, as in Haskell.
+/// so a compound type is parenthesised, as in Haskell; a tuple's type,
+/// `W (Int, Bool)`, and `()` are atoms already.
 fn data<'t, I>(term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't) -> Boxed<'t, 't, I, LData, Extra<'t>>
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
@@ -830,7 +831,14 @@ where
             Token::LowerIdent(s) = e => Spanned::new(Term::Var(Spanned::new(s, span_of(e.span()))), span_of(e.span())),
         },
         just(Token::Type).map_with(|_, e| Spanned::new(Term::Type, span_of(e.span()))),
-        term.clone().delimited_by(just(Token::LParen), just(Token::RParen)),
+        just(Token::LParen).then(just(Token::RParen)).map_with(|_, e| Spanned::new(Term::Lit(Lit::Unit), span_of(e.span()))),
+        // `(t)`, or a tuple's type, `(a, b)`, as the term grammar reads them
+        term.clone()
+            .separated_by(just(Token::Comma))
+            .at_least(1)
+            .collect::<Vec<LTerm>>()
+            .delimited_by(just(Token::LParen), just(Token::RParen))
+            .map_with(|items, e| tuple_term(items, span_of(e.span()))),
     ));
     let name = choice((upper, constructor().delimited_by(just(Token::LParen), just(Token::RParen))));
     let ctor = name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields));

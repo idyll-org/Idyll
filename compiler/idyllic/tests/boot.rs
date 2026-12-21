@@ -174,6 +174,8 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
 ];
 
 #[test]
