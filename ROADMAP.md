@@ -20,7 +20,7 @@ the list constructor). The layout rule stays as it is. Top-level values and
 functions are defined by equations with no keyword, with their signature on
 a line of its own:
 
-```
+```idris
 double : Int [2] -> Int
 double [n] = n + n
 ```
@@ -829,7 +829,7 @@ from what `idyll.lock` pinned.
   instance is the primitives, and `Nat`'s is `plus` and `times`. This is
   Idris's `Num`. Then a length is written as it is said:
 
-  ```
+  ```idris
   append : {n m : Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (n + m) a
   append Nil ys = ys
   append (Cons x xs) ys = Cons x (append xs ys)
@@ -1808,7 +1808,7 @@ Not in Meadow, but they will come up along the way:
   gives the function `map` takes the grade `[n]`, since it is called once
   for each element:
 
-  ```
+  ```idris
   map : {n : Nat} -> {a b : Type} -> (f : [n] (a -> b)) -> (v : [1] Vec n a) -> Vec n b
   ```
 

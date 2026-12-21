@@ -10,7 +10,7 @@ the tutorial). `src/Mira.idl` is the bindings; `src/Main.idl` is mira's
 counter, the plugin mira checks a language's bindings with
 (`docs/BINDINGS.md` in mira), which is also the smallest example:
 
-```idyll
+```idris
 @export
 mira_plugin_load : (api : Int) -> (app : Int) -> Int32 ! Process
 mira_plugin_load api app = M.load api app (\p ->

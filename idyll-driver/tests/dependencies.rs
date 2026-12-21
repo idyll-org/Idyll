@@ -100,6 +100,34 @@ fn a_git_dependency_is_fetched_built_against_and_pinned() {
     assert!(!pinned.tree.is_empty(), "a tree hash");
 }
 
+/// The lockfile is `Idyll.lock`, beside `Idyll.toml`; one by the name it had
+/// before, `idyll.lock`, is what a build reads where there is no other, and
+/// it takes the new name when the lock is next written.
+#[test]
+fn the_lockfile_is_idyll_lock_and_an_old_one_is_taken_over() {
+    let Some(repo) = dependency_repo("repo-name", "named") else {
+        eprintln!("skipped: no usable git");
+        return;
+    };
+    let app = app_using("app-name", &repo);
+    let out = build_in(&app, "name", |_| {});
+    assert!(said(&out).is_empty(), "{:?}", said(&out));
+    let names = |dir: &Path| -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".lock")).collect();
+        v.sort();
+        v
+    };
+    assert_eq!(names(&app), ["Idyll.lock"]);
+
+    // as an install before this one left it
+    let pinned = Lock::load(&app);
+    std::fs::rename(app.join("Idyll.lock"), app.join("idyll.lock")).unwrap();
+    assert_eq!(Lock::load(&app), pinned, "the old name is read");
+    pinned.save(&app).unwrap();
+    assert_eq!(names(&app), ["Idyll.lock"], "and renamed when the lock is written");
+    assert_eq!(Lock::load(&app), pinned);
+}
+
 #[test]
 fn a_second_build_needs_no_network() {
     let Some(repo) = dependency_repo("repo2", "cached") else {
@@ -209,7 +237,7 @@ fn a_locked_build_refuses_a_dependency_that_is_not_pinned() {
     resolver.cache = scratch("cache-three");
     resolver.locked = true;
     let err = PackageGraph::build_all_with(&[&app], &mut resolver).expect_err("`--locked` with nothing pinned");
-    assert!(err.msg.contains("idyll.lock"), "{}", err.msg);
+    assert!(err.msg.contains("Idyll.lock"), "{}", err.msg);
 }
 
 #[test]
@@ -263,7 +291,7 @@ fn a_path_dependency_is_not_pinned() {
     let out = build_in(&app, "paths", |_| {});
     assert!(said(&out).is_empty(), "{:?}", said(&out));
     assert_eq!(value(&out), "42");
-    assert!(!app.join("idyll.lock").exists(), "a path dependency should not write a lockfile");
+    assert!(!app.join("Idyll.lock").exists(), "a path dependency should not write a lockfile");
 }
 
 #[test]

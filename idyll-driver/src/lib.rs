@@ -1,6 +1,6 @@
 //! The Idyll **build system**, as Meadow's: filesystem package discovery
 //! ([`package`], [`workspace`]), dependencies fetched from git and pinned in
-//! `idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
+//! `Idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
 //! order with each unchanged package read back from the last build
 //! ([`pipeline`], [`incremental`]), and programs lowered to Cut and run on
 //! Meadow's runtimes: Glade, or Silo for native code ([`native`]).
