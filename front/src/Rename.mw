@@ -953,10 +953,13 @@ pass! {
     | Alt { later pat, later rhs } ->
         scoped r (\u -> (let p = (pat r) () in Clause { pats = [p], rhs = rhs r }))
     | Handle { body, clauses } -> Handle { body, clauses }
-    -- `op x k -> e`: `return` is not a name
+    -- `op x k -> e`: `return` is not a name. An operation not in scope is
+    -- wrong at its name, as the Rust renamer has it; with no place of its
+    -- own, an editor would show it at the top of every module of the package
     | Clause { raw op, params, later body } ->
         (let name = surfaceNameText src op in
-         let op2 = if name != "return" then Just (idNode out (metaSurfaceName src op) (useName r name)) else None in
+         let at = metaSurfaceName src op in
+         let op2 = if name != "return" then Just (idNode out at (atNode r at (\u -> useName r name))) else None in
          scoped r (\u ->
            (let xs = V.map (\x -> idNode out here (bindName r x)) params in
             HandleClause { op = op2, params = xs, body = body r })))

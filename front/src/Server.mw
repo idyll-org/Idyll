@@ -942,6 +942,21 @@ fun colourAt (tokens : [(Int, Int, Int)]) (line : Int) (col : Int) : Maybe Int =
   let hovered = told [opening uri "use Helper (double)\n\nx : Int\nx = double 2\n", hovering 1 uri 3 4] serveServer in
   assertEq (M.andThen (J.path ["result", "contents", "value"]) (V.get hovered 1)) (Just (J.jString "```idyll\ndouble : Int -> Int\n```")) "Helper's double, on hover: its signature"
 
+-- A handler naming an operation that is not in scope is wrong at that name,
+-- in its own module: not at the top of every other module of the package,
+-- as a problem with no place was shown (Std's modules, opened with a server
+-- whose prelude predates `Std.Stm`'s `retrySignal`).
+@test fun aHandlersUnknownOperationIsInItsOwnFile () =
+  let dir = "target/lsp-handler-op" in
+  let a = createDirAll (dir ++ "/src") in
+  let b = writeString (dir ++ "/Idyll.toml", "[package]\nname = \"lsphandler\"\nversion = \"0.1.0\"\n") in
+  let helper = "@pub\nsafe : Int -> Int\nsafe n = handle n with\n  return x -> x\n  nope u k -> 0\n" in
+  let c = writeString (dir ++ "/src/Helper.idl", helper) in
+  let main = told [opening ("file://" ++ dir ++ "/src/Main.idl") "use Helper (safe)\n\nx : Int\nx = safe 2\n"] serveServer in
+  let own = told [opening ("file://" ++ dir ++ "/src/Helper.idl") helper] serveServer in
+  let d = assertEq (published main) (Just 0) "nothing wrong in Main.idl" in
+  assertEq (firstAt own) (Just (J.jInt 4, J.jInt 2)) "at nope, in Helper.idl"
+
 -- Where a reply to `textDocument/definition` goes: the file (the end of
 -- its uri) and the line and column it starts at.
 fun wentTo (reply : Maybe Json) : Maybe (String, Json, Json) =
