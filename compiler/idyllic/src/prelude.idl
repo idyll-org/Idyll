@@ -468,9 +468,9 @@ trait Floating (a : Type) where
 -- `Element` is what its elements are. Std's `Vector` has an instance, so
 -- `(#[1, 2, 3] : Vector Int)` is a vector. The list is taken at any grade,
 -- as a literal's elements are constants.
-trait Sequence (s : Type) where
+trait Sequence (t : Type) where
   Element : Type
-  fromList : (xs : [] List Element) -> s
+  fromList : (items : [] List Element) -> t
 
 instance Integer Int where
   toInt n = n

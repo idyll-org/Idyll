@@ -89,7 +89,7 @@ impl Checker {
         };
         let x = hir::Ident { unique: self.prelude.get("fromList").copied(), text: "fromList".into() };
         let Some((f, f_ty, _)) = ctx.lookup(&x) else { return failed(self) };
-        // `{s : Type} -> {auto self : Sequence s} -> List (Element s self) -> s`
+        // `{t : Type} -> {auto self : Sequence t} -> List (Element t self) -> t`
         let forced = self.force(f_ty);
         let Value::Pi { icit: Icit::Implicit, grade, cod, .. } = &*forced else { return failed(self) };
         let s = self.quote(ctx.lvl, expected.clone());
