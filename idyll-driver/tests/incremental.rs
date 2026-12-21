@@ -312,3 +312,26 @@ fn a_package_of_several_parts_keeps_each_and_rebuilds_from_them() {
     assert_eq!(run(), "True two\n");
     assert_eq!(files_with(&root.join("target"), ".part-").len(), 2);
 }
+
+#[test]
+fn a_package_with_warnings_is_kept_and_its_warnings_said_again() {
+    let root = scratch("warned").join("app");
+    write(&root.join("Idyll.toml"), "[package]\nname = \"App\"\n\n[dependencies]\nUtil = { path = \"../util\" }\n");
+    write(&root.join("src/Main.idl"), "use Util (pick)\n\nmain : () -> () ! Eff\nmain () = printInt (pick 0)\n");
+    let util = root.parent().unwrap().join("util");
+    write(&util.join("Idyll.toml"), "[package]\nname = \"Util\"\n");
+    write(&util.join("src/Lib.idl"), "@pub pick : Int -> Int\npick x = case x of\n  _ -> 1\n  0 -> 2\n");
+    let build = || pipeline::build(&root, Profile::Debug, &common::OPTS);
+    let first = build();
+    assert_eq!(first.compiled, ["Util", "App"]);
+    let said = common::said(&first);
+    assert!(said.len() == 1 && said[0].starts_with("unreachable"), "{said:?}");
+    let again = build();
+    assert!(again.compiled.is_empty(), "nothing compiled again: {:?}", again.compiled);
+    assert_eq!(common::said(&again), said, "and the warning said again");
+    let shown = |out: &BuildOutput| {
+        out.reported.iter().map(|r| idyllic_diagnostics::render_map(&r.diagnostics, &r.sources, idyllic_diagnostics::OutputStyle::PLAIN)).collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&again), shown(&first), "where it was");
+    assert_eq!(common::printed(&again), "1\n");
+}

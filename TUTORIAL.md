@@ -3410,8 +3410,9 @@ Hello, world!
 
 `idyll run` runs the root module's `main`, or prints the value of its
 trailing expression, as the REPL would. With no command, `idyll` is the
-REPL. A package that compiled with no diagnostics is kept, compiled, under
-`target/`; the next build reads it back instead of compiling it again, as
+REPL. A package that compiled with no errors is kept, compiled, under
+`target/` (with its warnings, which are said again when it is read back);
+the next build reads it back instead of compiling it again, as
 long as nothing it was compiled from has changed (its sources, the
 packages it depends on, the compiler). Editing a dependency recompiles it
 and what depends on it, and nothing else. So is the program, lowered to
