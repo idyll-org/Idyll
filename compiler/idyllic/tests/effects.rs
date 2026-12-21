@@ -460,7 +460,7 @@ fn an_operation_takes_arguments() {
 
 #[test]
 fn a_producer_can_go_on_for_ever_if_its_consumer_stops() {
-    // Meadow's streams, in small: `from` yields for ever, and the handler
+    // streams, in small: `from` yields for ever, and the handler
     // stops resuming it after five
     let src = "effect Yield where\n  \
                yield : (x : [] Int) -> ()\n\
@@ -691,7 +691,7 @@ fn exit_and_a_failed_test_end_the_program() {
     let out = accepts("main () = let u = putStrLn \"bye\" in exit 3\n");
     assert_eq!((out.printed.as_str(), &out.evaluation), ("bye\n", &Some(Evaluation::Exited(3))));
     // a program that says why on standard error and exits 1 itself is not
-    // stopped by its runtime, though Meadow says a stop the same way
+    // stopped by its runtime, though a stop is said the same way
     let out = accepts("main () = let u = putErr \"usage: it\\n\" in exit 1\n");
     assert_eq!((&out.evaluation, out.errors.as_str()), (&Some(Evaluation::Exited(1)), "usage: it\n"));
     // a U+001F of the program's own is kept, and is not taken for an exit
