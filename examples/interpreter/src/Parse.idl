@@ -19,6 +19,8 @@ use Std.String (chars, fromChars, equal, contains)
 use Std.Exn (Exn, throw)
 use Syntax (Expr)
 use Syntax.Expr.*
+use Std.Collections.List as L
+use Std.Char as C
 
 data Token = Number Int | Name String | Symbol String
 
@@ -44,15 +46,15 @@ number (c :: rest) acc = if isDigit c then number rest (acc * 10 + (charCode c -
 
 -- A word's letters, read onto `acc` backwards, then the tokens after it.
 word : (cs : List Char) -> (acc : List Char) -> List Token ! {Exn String, Div}
-word Nil acc = Name (fromChars (Std.Collections.List.reverse acc)) :: Nil
-word (c :: rest) acc = if isAlpha c then word rest (c :: acc) else Name (fromChars (Std.Collections.List.reverse acc)) :: tokens (c :: rest)
+word Nil acc = Name (fromChars (L.reverse acc)) :: Nil
+word (c :: rest) acc = if isAlpha c then word rest (c :: acc) else Name (fromChars (L.reverse acc)) :: tokens (c :: rest)
 
 -- A symbol: `->`, or one of `+ - * / ( ) = \`.
 symbol : (c : Char) -> (rest : List Char) -> List Token ! {Exn String, Div}
 symbol '-' ('>' :: rest) = Symbol "->" :: tokens rest
 symbol c rest =
-  let s = Std.Char.toString c in
-  if contains s "+-*/()=\\" then Symbol s :: tokens rest else throw ("unexpected " ++ Std.Char.show c)
+  let s = C.toString c in
+  if contains s "+-*/()=\\" then Symbol s :: tokens rest else throw ("unexpected " ++ C.show c)
 
 -- Whether a token is this word or symbol.
 is : (s : String) -> (t : Token) -> Bool
@@ -61,7 +63,7 @@ is s (Name n) = equal s n
 is s (Symbol n) = equal s n
 
 keyword : (n : String) -> Bool
-keyword n = Std.Collections.List.any (equal n) #["let", "in", "rec", "ifz", "then", "else"]
+keyword n = L.any (equal n) #["let", "in", "rec", "ifz", "then", "else"]
 
 -- What is left after `s`, which must come next.
 expect : (s : String) -> (ts : List Token) -> List Token ! {Exn String, Div}

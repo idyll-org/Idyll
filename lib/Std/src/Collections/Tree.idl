@@ -1,4 +1,4 @@
--- An unbalanced binary search tree, as Meadow's `Std.Collections.Tree`.
+-- An unbalanced binary search tree.
 -- Reach these as `Tree.insert` etc.
 --
 -- `insert`, `member` and `delete` order elements with `<`, so they work on

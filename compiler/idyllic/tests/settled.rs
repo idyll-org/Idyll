@@ -1,8 +1,8 @@
 //! What the Rust compiler does to every program of the corpus, by itself: the
 //! formatter sets each out as the same program, and a node's error is placed
 //! at the bytes it was written in. (These were in `tests/front.rs` beside the
-//! comparisons with front/, the compiler written in Meadow, and stayed when
-//! front/ was removed.)
+//! comparisons with front/, the old compiler, and stayed when front/ was
+//! removed.)
 
 #[path = "support/tutorial_examples.rs"]
 #[allow(dead_code)]

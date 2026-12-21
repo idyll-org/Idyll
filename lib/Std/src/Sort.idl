@@ -5,6 +5,10 @@
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Collections.List as L
+use Std.Num.Int as I
+use Std.Cmp (reversed, comparing)
 
 -- The list in order, as `cmp` compares; equal elements in the order they
 -- were.
@@ -18,17 +22,17 @@ sortBy cmp (x :: y :: rest) = merge cmp (sortBy cmp (front (x :: y :: rest))) (s
 -- The integers, smallest first.
 @pub
 sort : (xs : List Int) -> List Int
-sort xs = sortBy Std.Num.Int.compare xs
+sort xs = sortBy I.compare xs
 
 -- The integers, largest first.
 @pub
 sortDesc : (xs : List Int) -> List Int
-sortDesc xs = sortBy (Std.Cmp.reversed Std.Num.Int.compare) xs
+sortDesc xs = sortBy (reversed I.compare) xs
 
 -- In order of a key, as `cmp` compares keys.
 @pub
 sortOn : {a b : Type} -> (key : ((x : a) -> b)) -> (cmp : ((x : b) -> (y : b) -> Ordering)) -> (xs : List a) -> List a
-sortOn key cmp xs = sortBy (Std.Cmp.comparing key cmp) xs
+sortOn key cmp xs = sortBy (comparing key cmp) xs
 
 @pub
 sortArrayBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (xs : Array a) -> Array a
@@ -36,15 +40,15 @@ sortArrayBy cmp xs = arrayFromList (sortBy cmp (arrayToList xs))
 
 @pub
 sortArray : (xs : Array Int) -> Array Int
-sortArray xs = sortArrayBy Std.Num.Int.compare xs
+sortArray xs = sortArrayBy I.compare xs
 
 @pub
 sortVectorBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (v : Vector a) -> Vector a
-sortVectorBy cmp v = Std.Collections.Vector.fromList (sortBy cmp (Std.Collections.Vector.toList v))
+sortVectorBy cmp v = V.fromList (sortBy cmp (V.toList v))
 
 @pub
 sortVector : (v : Vector Int) -> Vector Int
-sortVector v = sortVectorBy Std.Num.Int.compare v
+sortVector v = sortVectorBy I.compare v
 
 -- Whether the list is in order, as `cmp` compares.
 @pub
@@ -62,7 +66,7 @@ sortedAfter cmp x (y :: rest) = case cmp x y of
 
 @pub
 isSorted : (xs : List Int) -> Bool
-isSorted xs = isSortedBy Std.Num.Int.compare xs
+isSorted xs = isSortedBy I.compare xs
 
 -- Two lists in order, as one; on a tie, the first list's first. (Each
 -- round takes an element off one list or the other, which the checker does
@@ -78,11 +82,11 @@ merge cmp (x :: xs) (y :: ys) = case cmp y x of
 
 -- The first half, the longer when there is a middle element.
 front : {a : Type} -> (xs : List a) -> List a
-front xs = takeN ((Std.Collections.List.length xs + 1) / 2) xs
+front xs = takeN ((L.length xs + 1) / 2) xs
 
 -- The rest.
 back : {a : Type} -> (xs : List a) -> List a
-back xs = dropN ((Std.Collections.List.length xs + 1) / 2) xs
+back xs = dropN ((L.length xs + 1) / 2) xs
 
 takeN : {a : Type} -> (n : Int) -> (xs : List a) -> List a
 takeN n Nil = Nil

@@ -236,6 +236,26 @@ fn a_program_runs_from_compiled_packages_alone() {
 }
 
 #[test]
+fn what_c_may_call_is_kept_when_linked_from_compiled_packages() {
+    // a library of bindings that exports, and a plugin over it that exports
+    // too, read back compiled and linked, as a build links them: both are
+    // what C may call, though nothing in the program calls either
+    let bindings = library("Bindings", "@export\nversion : (u : ()) -> Int32\nversion u = 3\n", &[], &[], 1);
+    let root = "@export\ntwice : (n : Int32) -> Int32\ntwice n = n * 2\n";
+    let deps = Deps { all: &[&bindings], direct: &[("Bindings", &bindings)], first_unique: slot_start(2), parts: None, tests: None, extracting: false };
+    let out = pipeline::check_package_with(&package("Plugin", root), deps, &OPTIONS, true);
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    let plugin = out.checked.and_then(|c| c.compiled).expect("compiled");
+    let out = pipeline::link_compiled(&[&bindings, &plugin], &OPTIONS);
+    assert!(out.not_lowered.is_empty(), "{:#?}", out.not_lowered);
+    let cut = out.cut.expect("lowered");
+    let exports: Vec<&str> = cut.lines().filter(|l| l.starts_with("export ")).collect();
+    assert_eq!(exports.len(), 2, "{cut}");
+    assert!(exports.iter().any(|l| l.starts_with("export \"twice\"")) && exports.iter().any(|l| l.starts_with("export \"version\"")), "{exports:?}");
+    assert!(idyllic::runtime::is_library(&cut));
+}
+
+#[test]
 fn a_compiled_package_survives_being_saved() {
     // a build keeps compiled packages on disk between runs
     let util = library("Util", UTIL, &[], &[], 1);

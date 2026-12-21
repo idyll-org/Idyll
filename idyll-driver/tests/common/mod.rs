@@ -116,7 +116,7 @@ pub fn exact_case(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// The packages Meadow's tests keep as fixtures, written out afresh under
+/// The packages the tests keep as fixtures, written out afresh under
 /// `dir` -- rather than checked in, since building one writes its `target`
 /// beside it.
 pub fn fixtures(dir: &Path) {

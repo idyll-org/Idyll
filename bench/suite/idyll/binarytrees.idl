@@ -1,6 +1,6 @@
--- Meadow's benchmarks/tasks/binarytrees/binarytrees.mw: build a small tree,
--- walk it, drop it, 67 million nodes over, one long-lived tree kept alive.
--- Each tip carries the iteration it was built in.
+-- Build a small tree, walk it, drop it, 67 million nodes over, one
+-- long-lived tree kept alive. Each tip carries the iteration it was built
+-- in.
 use Std.Console (println)
 
 data Tree = Tip Int | Fork Tree Tree

@@ -1,4 +1,4 @@
--- Green threads and channels between them, as Meadow's `Std.Thread`.
+-- Green threads and channels between them.
 --
 --   use Std.Thread as Thread
 --
@@ -8,7 +8,7 @@
 --     let b = Thread.spawn (\u -> fib 31) in
 --     putStr (showInt (Thread.await a + Thread.await b) ++ "\n")
 --
--- A thread is cheap, a small heap of its own, and Meadow's runtimes run
+-- A thread is cheap, a small heap of its own, and the runtimes run
 -- them on every core. Threads share nothing mutable: what reaches another
 -- thread -- the function it was started with and what that captures, a
 -- message, an answer -- is a copy. So what is sent is unrestricted (`[]`):
@@ -21,9 +21,8 @@
 -- Any other effect it uses it handles itself, and one of the spawning
 -- thread's own handlers it cannot reach: that is a type error.
 --
--- Threads run only on Meadow's runtimes, Glade and Silo; the reference
--- interpreter and front/'s CEK machine stop at the first operation of
--- one, saying so.
+-- Threads run only on Idyll's runtimes, Glade and Silo; the reference
+-- interpreter stops at the first operation of one, saying so.
 
 -- Start running `body ()` on a thread of its own.
 @pub

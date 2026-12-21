@@ -2,15 +2,17 @@
 -- `writeString`, `listDir`, `readDir`, `exists`, ...): the shapes a program
 -- usually wants.
 
+use Std.Result (withDefault)
+
 -- The file's text, or `fallback` if it cannot be read.
 @pub
 readToStringOr : (fallback : String) -> (path : String) -> String ! Fs
-readToStringOr fallback path = Std.Result.withDefault fallback (readToString path)
+readToStringOr fallback path = withDefault fallback (readToString path)
 
 -- The names in a directory, or none if it cannot be read.
 @pub
 tryReadDir : (path : String) -> List String ! Fs
-tryReadDir path = Std.Result.withDefault Nil (readDir path)
+tryReadDir path = withDefault Nil (readDir path)
 
 -- The lines, each followed by a newline, as the file's text.
 @pub

@@ -1,4 +1,4 @@
--- The console, as Meadow's `Std.Console`: writing, reading, and running a
+-- The console: writing, reading, and running a
 -- program with the console handled by its own code rather than the
 -- runtime's. The prelude has the `Console` effect itself (`putStr`,
 -- `putErr`, `readLine`), and `putStrLn` and `printInt`.

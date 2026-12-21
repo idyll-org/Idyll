@@ -67,7 +67,7 @@ terminals that report it) and **Ctrl-J** always start a new line: that is
 how to begin a definition of several equations without a signature, since
 its first equation is whole on its own.
 
-```
+```idris
 > let x = 1
     y = 2
  in y
@@ -85,7 +85,7 @@ Only a program with no errors is run.
 An entry can also be [declarations](#declarations). Those are remembered:
 later entries can use them, until you `:reset` or leave.
 
-```
+```idris
 > double : Int [2] -> Int
 double [n] = n + n
 
@@ -128,7 +128,7 @@ has an arrow in it or starts with `:`, a type, matched the way
 arguments in another order, an argument more, or a type more general than
 asked for still match, just further down:
 
-```
+```idris
 :find Int -> String
 fun    showInt : (n : Int) -> String  (prelude)
 ```
@@ -141,7 +141,7 @@ proof, if you read the type as a proposition. **Enter** searches, and
 **Enter** again puts the term selected on the prompt; `:prove` prints what
 it finds:
 
-```
+```idris
 :prove {a : Type} -> a -> a
 \x -> x
 ```
@@ -167,9 +167,9 @@ scroll, and **Esc** closes it. The stages are:
 | `ast`     | the parser's syntax tree                                       |
 | `hir`     | names resolved (`n#91`), definitions grouped by what they use  |
 | `core`    | the checker's elaborated Core: implicit arguments, boxes and grades explicit |
-| `cut`     | Cut, what Meadow's runtimes run (see [How programs run](#how-programs-run)) |
-| `inlined` | the same, inlined by Meadow: small definitions at known calls, and a value matched or called where it is made never made |
-| `axcut`   | AxCut, the sequent-calculus IR Meadow lowers the inlined Cut to, which Glade and Silo compile |
+| `cut`     | Cut, what Idyll's runtimes run (see [How programs run](#how-programs-run)) |
+| `inlined` | the same, inlined by the runtimes: small definitions at known calls, and a value matched or called where it is made never made |
+| `axcut`   | AxCut, the sequent-calculus IR the inlined Cut is lowered to, which Glade and Silo compile |
 | `llvm`    | LLVM IR, Silo's, from the AxCut                                |
 
 `:ir <code>` shows every stage, `:ir core,cut <code>` just those, and `:ir`
@@ -177,16 +177,16 @@ alone the last entry. The code can take several lines: start them with
 **Alt-Enter**, and end with an empty line. The declarations made so far
 are in scope, and the stages from Cut on show what the block makes
 together with whatever of the session and the prelude it uses. The stages
-after Cut are Meadow's: `meadow cut --emit` makes them. A block of
+after Cut are the runtimes': `glade emit` and `silo emit` make them. A block of
 declarations alone is shown lowered with its definitions kept, though
 nothing calls them yet. When the output isn't a terminal, the stages are
 printed one after another instead.
 
 ### Where entries run
 
-Each entry is lowered to Cut and run on Glade, Meadow's bytecode, as every
+Each entry is lowered to Cut and run on Glade, Idyll's bytecode VM, as every
 Idyll program is (see [How programs run](#how-programs-run)): the REPL needs
-`meadow` installed. An entry that is still running after 20 seconds is
+`glade` installed. An entry that is still running after 20 seconds is
 stopped, and the prompt comes back (`IDYLL_TIMEOUT` sets how many). `:time`
 reports how long each entry took, from checking to answer.
 
@@ -212,7 +212,7 @@ language does: each feature gets a step when it lands.
 ### The course
 
 `:learn`, a course on dependent types in twenty lessons, was in the
-`idyll` built from `front/`, the compiler written in Meadow, which has been
+`idyll` built from `front/`, an earlier compiler, which has been
 removed; the Rust REPL in `idyll-driver/` hasn't got it. It comes back with
 the REPL of the compiler being written in Idyll (`boot/`).
 
@@ -267,7 +267,7 @@ all have type `Int`, which is 64 bits: from `-9223372036854775808` to
 the REPL, in types and in compiled code, because an `Int` is the runtime's
 own machine integer. A literal too big for one is an error.
 
-```
+```idris
 > 42
 42 : Int
 > 0xFF
@@ -282,7 +282,7 @@ Integers can be added with `+`. It associates to the left and binds
 looser than application but tighter than `:` and `->`, so `f 1 + g 2`
 means `(f 1) + (g 2)`.
 
-```
+```idris
 > 1 + 2
 3 : Int
 > \(n : Int) -> n + 1
@@ -295,7 +295,7 @@ Error: type mismatch
 `-` and `*` are the same, and `/` and `%` divide, rounding toward zero.
 Dividing by zero stops the program.
 
-```
+```idris
 > 17 / 5
 3 : Int
 > 17 % 5
@@ -308,7 +308,7 @@ accepted at type `f 4` because `f (2 + 2)` is the same type. (The `0`
 marks `f` as used only in types; see
 [Grades](#grades).)
 
-```
+```idris
 > \(f : [0] Int -> Type) (x : f (2 + 2)) -> (x : f 4)
 : (f : [0] Int -> Type) -> (x : f 4) -> f 4
 ```
@@ -317,7 +317,7 @@ A sum only computes once both sides are known numbers. `n + 1` stays as
 it is, and sums are compared as written — no laws of arithmetic are
 applied, so `f (n + 1)` and `f (1 + n)` are different types:
 
-```
+```idris
 > \(f : [0] Int -> Type) (n : [0] Int) (x : f (n + 1)) -> (x : f (1 + n))
 Error: type mismatch
    │ ╰── expected f (1 + n), but this has type f (n + 1)
@@ -325,7 +325,7 @@ Error: type mismatch
 
 ### Sized integers and floats
 
-As in Meadow, there are integers of other sizes, which wrap at their
+There are integers of other sizes, which wrap at their
 width: `Int8`, `Int16`, `Int32`, and unsigned `UInt8`, `UInt16`,
 `UInt32` and `UInt64` (`Int64` is another name for `Int`). A number with a
 point in it, `1.5`, is a `Float`, an IEEE double, or a `Float32`, a
@@ -333,7 +333,7 @@ single (`Float64` is `Float`). A literal is read at the type wanted, so
 `200` is a `UInt8` where one is wanted; with nothing to say which, an
 integer is an `Int` and a number with a point a `Float`.
 
-```
+```idris
 > (200 : UInt8)
 200 : UInt8
 > (127 : Int8) + 1
@@ -347,22 +347,21 @@ integer is an `Int` and a number with a point a `Float`.
 What is wanted can come after the literal: in `1 + x`, the `1` waits for
 `x` to say what `+` is at.
 
-```
+```idris
 > \(x : Int8) -> 1 + x
 : (x : Int8) -> Int8
 ```
 
 `+`, `-`, `*` and `/` work on each (`%` on the integers), and so do the
 comparisons; division of an integer rounds toward zero, and dividing one
-by zero stops the program, as an `Int`'s does. (Meadow writes a float's
-arithmetic `+.`; here `+` is a trait's method, and a float has an
-instance of it.) Two types never mix: a conversion says which is meant.
+by zero stops the program, as an `Int`'s does. (`+` is a trait's
+method, and a float has an instance of it.) Two types never mix: a conversion says which is meant.
 `toInt` and `toFloat` take any integer, `toInt8` … `toUInt64` (and
 `toInt64`) any integer too, keeping the low bits of what they narrow;
 `toFloat64` and `toFloat32` take a float, and `floor` rounds one down to
 an `Int`.
 
-```
+```idris
 > (1 : Int8) + (2 : Int16)
 Error: type mismatch
    │ ╰── expected Int8, but this has type Int16
@@ -377,14 +376,14 @@ Error: 300 does not fit in an Int8
    │ ╰── an Int8 is from -128 to 127
 ```
 
-A float is shown with a fraction, always, `2.0`; that is Meadow's text for
-one, the same in the REPL and on every runtime.
+A float is shown with a fraction, always, `2.0`, the same in the REPL and
+on every runtime.
 
 ### Strings
 
 Strings use double quotes and have type `String`.
 
-```
+```idris
 > "hello\tworld\n"
 "hello\tworld\n" : String
 ```
@@ -401,7 +400,7 @@ Supported escapes:
 | `\uNNNN`      | code point, 1–4 hex digits               |
 | `\UNNNNNNNN`  | code point, 1–8 hex digits               |
 
-```
+```idris
 > "café \x41"
 "café A" : String
 ```
@@ -413,7 +412,7 @@ kept as-is so checking can continue.
 loosely than arithmetic. The prelude's `showInt` writes an `Int` in
 decimal, which is how a number becomes something to print:
 
-```
+```idris
 > "forty" ++ "-" ++ "two"
 "forty-two" : String
 > "n = " ++ showInt (40 + 2)
@@ -425,7 +424,7 @@ A string can have *holes*: `${e}` puts `e` in, written as its type's
 the way source writes it. A hole holds any expression, a string of its own
 included:
 
-```
+```idris
 > "n = ${40 + 2}"
 "n = 42" : String
 > "${(1, "one")} or ${(1, "one"):?}"
@@ -441,7 +440,7 @@ A character, `'a'`, has type `Char`: one Unicode scalar value, not one
 byte. It takes the same escapes a string does, and `'\''` is a single
 quote.
 
-```
+```idris
 > 'a'
 'a' : Char
 > charCode 'A'
@@ -450,15 +449,14 @@ quote.
 'λ' : Char
 ```
 
-A string is UTF-8, and the prelude takes it apart two ways, as Meadow's
-does. By its *bytes*, in constant time: `stringByteLength`,
+A string is UTF-8, and the prelude takes it apart two ways. By its *bytes*, in constant time: `stringByteLength`,
 `stringByteAt` (a byte, as an `Int`), `stringSlice` (the bytes from one
 index up to another), `stringIndexOf` (where one string is found in
 another, from a byte on, or `-1`) and `stringCompare` (`-1`, `0` or `1`).
 And by its *characters*: `stringToChars` gives them as an array, and
 `charsToString` makes a string of some.
 
-```
+```idris
 > stringByteLength "héllo"
 6 : Int
 > stringToChars "héllo"
@@ -474,7 +472,7 @@ number, classifying characters.
 
 A character pattern is matched as a number is:
 
-```
+```idris
 > kind : Char -> String
 kind 'a' = "the first letter"
 kind c = "another"
@@ -486,7 +484,7 @@ kind : (_ : [1] Char) -> String
 
 ### Booleans and unit
 
-```
+```idris
 > True
 True : Bool
 > ()
@@ -502,7 +500,7 @@ one is computed only if it has to be. `and` binds tighter than `or`, and
 both looser than a comparison. `not` is an ordinary function, in
 `Std.Bool`.
 
-```
+```idris
 > 1 < 2 and 2 < 3
 True : Bool
 > True or False and False
@@ -517,7 +515,7 @@ type `Type` itself: that would let a program express Girard's paradox, a
 term that runs forever with no recursion in it. Instead there is a tower
 of *universes*, each one living in the next:
 
-```
+```idris
 > Int
 : Type
 > Type
@@ -529,7 +527,7 @@ of *universes*, each one living in the next:
 `Type` is short for `Type 0`. A type in one universe is in every larger
 one too, so an `Int` will do wherever a `Type 1` is wanted:
 
-```
+```idris
 > (Int : Type 1)
 : Type 1
 ```
@@ -542,7 +540,7 @@ So a name for a type is a definition like any other, and there is no
 `type` keyword for it. An alias is what it stands for wherever it is used,
 and a type is shown with it worked out:
 
-```
+```idris
 Point : Type
 Point = (Int, Int)
 
@@ -557,7 +555,7 @@ Pair a = (a, a)
 A lambda is written `\x -> body`. Give the parameter a type with
 parentheses:
 
-```
+```idris
 > \(x : Int) -> x
 : (x : Int) -> Int
 ```
@@ -565,7 +563,7 @@ parentheses:
 Several parameters can be listed at once, and parameters that share a
 type can share an annotation:
 
-```
+```idris
 > \(x y : Int) -> x + y
 : (x : Int) -> (y : Int) -> Int
 ```
@@ -582,7 +580,7 @@ Apply a function by writing its argument after it, separated by a space.
 Application binds tighter than anything else and associates to the left,
 so `f x y` means `(f x) y`.
 
-```
+```idris
 > (\(x : Int) -> x) 5
 5 : Int
 ```
@@ -592,7 +590,7 @@ so `f x y` means `(f x) y`.
 The type of a function from `a` to `b` is `a -> b`. The arrow associates
 to the right, so `Int -> Int -> Bool` means `Int -> (Int -> Bool)`.
 
-```
+```idris
 > Int -> Bool
 : Type
 ```
@@ -604,7 +602,7 @@ its two arguments. It is defined like any function, with its name in
 parentheses in the signature and between its parameters in the equation.
 How it groups with other operators is its **fixity**:
 
-```
+```idris
 > infixl 6 <+>
 (<+>) : Int -> Int -> Int
 a <+> b = a * 10 + b
@@ -646,7 +644,7 @@ A name in backticks is written between its arguments as an operator is,
 as in Haskell: ``a `plus` b`` is `plus a b`. It can be given a fixity,
 defined between its parameters, and made a section:
 
-```
+```idris
 > infixl 7 `times`
 times : Int -> Int -> Int
 a `times` b = a * b
@@ -659,7 +657,7 @@ times : (_ : [1] Int) -> (_ : [1] Int) -> Int
 `x |> f` is `f x`, so that a pipeline reads in the order it runs. `f <| x`
 is `f x` too, and saves a pair of parentheses:
 
-```
+```idris
 > 3 |> (\(n : Int) -> n * 2) |> (\(n : Int) -> n + 1)
 7 : Int
 ```
@@ -669,7 +667,7 @@ A **section** is an operator waiting for one of its operands: `(+ 1)` is
 is everything on its side of the operator, so `(* 2 + 3)` is `\x -> x *
 (2 + 3)`:
 
-```
+```idris
 > ((+ 1) 2, (10 -) 3, (* 2 + 3) 4, (:: Nil) 7)
 (3, 7, 20, 7 :: Nil) : (Int, Int, Int, List Int)
 ```
@@ -679,7 +677,7 @@ is everything on its side of the operator, so `(* 2 + 3)` is `\x -> x *
 `e : t` checks `e` against the type `t`. Annotations bind more loosely
 than application, so `f x : t` annotates `f x`.
 
-```
+```idris
 > 1 : Int
 1 : Int
 > (\x -> x) : Int -> Int
@@ -697,7 +695,7 @@ nothing has grade `[]`, *any number of times*, so an ordinary function is
 written as in any functional language (a definition's parameters have
 theirs worked out instead: see [Worked-out grades](#worked-out-grades)):
 
-```
+```idris
 > \(x : Int) -> 5
 : (x : Int) -> Int
 > \(x : Int) -> x + x
@@ -709,7 +707,7 @@ often a value is used is what lets types describe resources — a file
 handle that must be closed exactly once, memory freed exactly once — and
 not just data. A bare number is an exact count:
 
-```
+```idris
 > \(x : [0] Int) -> 5
 : (x : [0] Int) -> Int
 > \(x : [2] Int) -> x + x
@@ -721,7 +719,7 @@ Error: usage mismatch
 
 Exact means exact — grade `2` is not "up to twice":
 
-```
+```idris
 > \(x : [2] Int) -> x
 Error: usage mismatch
    │ ╰── x has grade 2, but is used once
@@ -733,7 +731,7 @@ When an exact count is too strict, give a **range**, `lo..hi`. The upper
 end can be `∞` (or `inf`, if you can't type it). `0..1` is "at most once",
 which is what a function that may ignore its argument needs:
 
-```
+```idris
 > \(x : [0..1] Int) -> 7
 : (x : [0..1] Int) -> Int
 > \(x : [0..1] Int) -> x
@@ -747,7 +745,7 @@ Error: usage mismatch
 one is what a binder has when it says nothing, and can be written with
 nothing in the brackets:
 
-```
+```idris
 > \(x : [1..∞] Int) -> 7
 Error: usage mismatch
    │ ╰── x has grade 1..∞, but is used never
@@ -769,7 +767,7 @@ A usage fits a grade when every count it might be is one the grade allows:
 can be ranges themselves — calling a function that *may* use `y` uses `y`
 `0..1` times:
 
-```
+```idris
 > let opt (n : [0..1] Int) : Int = 1 in \(y : [1] Int) -> opt y
 Error: usage mismatch
    │ ╰── y has grade 1, but is used 0..1 times
@@ -779,7 +777,7 @@ The grade is part of the function's **type**, so `(x : [2] Int) -> Int` and
 `Int -> Int` are different types, and a lambda checked against a function
 type gets its grade from it:
 
-```
+```idris
 > (\x -> x + x) : (x : [2] Int) -> Int
 : (x : [2] Int) -> Int
 ```
@@ -791,7 +789,7 @@ body allows, of the grades used every day: `1` if it is used exactly
 once, `0..1` if at most once, and `[]` otherwise. Never `0`, which would
 erase it: say `[0]` for that.
 
-```
+```idris
 > inc : Int -> Int
 inc n = n + 1
 
@@ -829,7 +827,7 @@ A module that is mostly about resources can make `1` the default instead:
 says nothing linear. (`idyllic --linear` does the same for every module of
 a package.) In the REPL, an entry may start with it:
 
-```
+```idris
 > @linear
 \(x : Int) -> 5
 Error: usage mismatch
@@ -856,7 +854,7 @@ that is a type variable, it is read through the variable's `Integer`
 instance, `fromInt` (`Floating`'s `fromFloat`, for one with a point), so
 code written once for every integer type may still say `0`:
 
-```
+```idris
 > factorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n ! Div
 factorial k = if k == 0 then 1 else k * factorial (k - 1)
 
@@ -887,7 +885,7 @@ is a data type with a field of a linear type, or applied to one (`Pair
 A value of a linear type is copied out of only for its fields of linear
 types; the rest of them, an `Int` beside an array, as often as wanted.
 
-```
+```idris
 > use Std.Collections.MArray (MArray, new, write, freeze)
 > twice : (m : MArray Int) -> (Array Int, Array Int)
 twice m = (freeze (write m 0 1), freeze m)
@@ -903,7 +901,7 @@ Error: a linear value used more than once
 If a function uses its argument twice, then everything *in* that argument
 is used twice. Here `y` is used once in the text, but `dup` uses it twice:
 
-```
+```idris
 > let dup (n : [2] Int) : Int = n + n in \(y : [1] Int) -> dup y
 Error: usage mismatch
    │ ╰── y has grade 1, but is used 2 times
@@ -915,7 +913,7 @@ This applies to function arguments too. Applying `f` twice needs `f`
 twice, and the inner `f x` is handed to a function that may use its
 argument any number of times, so it needs `x` (and that `f`) as often:
 
-```
+```idris
 > \(f : [2] Int -> Int) (x : Int) -> f (f x)
 Error: usage mismatch
    │ ╰── f has grade 2, but is used 1..∞ times
@@ -931,7 +929,7 @@ A variable mentioned in a *signature or annotation* is not used by the
 term it describes. Types are erased before a program runs, so that is what
 grade `0` is for: a variable the program never computes with.
 
-```
+```idris
 > \(a : [0] Type) (x : a) -> (x : a)
 : (a : [0] Type) -> (x : a) -> a
 ```
@@ -940,7 +938,7 @@ grade `0` is for: a variable the program never computes with.
 it is different — a type is a value like any other, and returning one is a
 use:
 
-```
+```idris
 > \(a : [0] Type) -> a
 Error: usage mismatch
    │ ╰── a has grade 0, but is used once
@@ -956,7 +954,7 @@ Likewise, passing something to a grade-`0` parameter doesn't use it.
 In a *dependent* function type the result type can mention the argument.
 Write it by naming the argument:
 
-```
+```idris
 (x : a) -> b      -- b may refer to x
 a -> b            -- shorthand when b doesn't mention the argument
 ```
@@ -966,7 +964,7 @@ is how polymorphism works in Idyll — the polymorphic identity function
 takes the type first, then a value of that type. The type is only ever
 used in other types, so it gets grade `0`:
 
-```
+```idris
 > (a : [0] Type) -> a -> a
 : Type 1
 > (\a x -> x) : (a : [0] Type) -> a -> a
@@ -977,14 +975,14 @@ Its type takes a `Type` as an argument, so it lives in `Type 1`.
 
 Applying it to a type specialises the rest of the type:
 
-```
+```idris
 > let id : (a : [0] Type) -> a -> a = \a x -> x in id Int 3
 3 : Int
 ```
 
 Several named arguments can share parentheses, and a grade:
 
-```
+```idris
 > (a b : [0] Type) -> a -> (y : [0] b) -> a
 : Type 1
 ```
@@ -997,7 +995,7 @@ checker works it out from how the function is used. Nothing else about the
 function type changes, except that an implicit argument is erased (grade
 `0`) unless you give it a grade:
 
-```
+```idris
 > let id : {a : Type} -> a -> a = \x -> x in id 3
 3 : Int
 > let id : {a : Type} -> a -> a = \x -> x in id
@@ -1013,7 +1011,7 @@ instantiated after all, at a type nothing determines unless something
 else does (in `id id 1`, the `1` does). And giving `id` an argument of
 too large a type is an error of its own:
 
-```
+```idris
 > id : {a : Type} -> a -> a
 id x = x
 
@@ -1033,14 +1031,14 @@ Error: universe too large
 Braces and parentheses mix freely in one telescope, and several names can
 share a pair, just as with explicit arguments:
 
-```
+```idris
 > {a b : Type} {r : Grade} (f : a [r] -> b) -> a [r] -> b
 : Type 1
 ```
 
 If nothing determines an implicit argument, that is an error:
 
-```
+```idris
 > let phantom : {a : Type} -> Int -> Int = \n -> n in phantom 1
 Error: unsolved metavariable
    │ ╰── could not infer the implicit argument a
@@ -1050,7 +1048,7 @@ Then say it yourself: an argument in braces is the implicit one the
 function's type binds next, as Agda writes it. Those you leave out are
 still worked out.
 
-```
+```idris
 > let phantom : {a : Type} -> Int -> Int = \n -> n in phantom {Bool} 1
 1 : Int
 > let pair : {a b : Type} -> a -> b -> (a, b) = \x y -> (x, y) in pair {Int} 1 True
@@ -1062,7 +1060,7 @@ The same braces in a pattern name an implicit argument where it is bound:
 or among an equation's patterns. It is still erased unless its binder
 gives it a grade, so returning one needs `[]`:
 
-```
+```idris
 > let twice : {n : [] Int} -> Int = \{n} -> n * 2 in twice {21}
 42 : Int
 ```
@@ -1071,7 +1069,7 @@ In an equation, `{p}` is a pattern like any other, matched against the
 argument: here the length a vector's type carries, which is only there at
 run time because its binder says `[]`.
 
-```
+```idris
 len : {n : [] Nat} -> {a : Type} -> Vec n a -> Nat
 len {n} _ = n
 
@@ -1093,7 +1091,7 @@ looks first at the auto binders in scope, innermost first, and then at the
 *hints*: the definitions marked `@hint`. This is what traits will be made
 of, a record of functions found by its type:
 
-```
+```idris
 record Describe (a : Type) = { describe : a -> String }
 
 @hint
@@ -1129,7 +1127,7 @@ grade is `[]` unless it says otherwise.
 `@{d}` in a pattern names the auto argument the type binds next, as `{n}`
 names an implicit one:
 
-```
+```idris
 shout : {a : Type} -> {auto d : Describe a} -> a -> String
 shout @{e} x = e.describe x ++ "!"
 ```
@@ -1139,7 +1137,7 @@ by an `Ord` is only sorted by *that* `Ord`, so the instance can be one of
 its type's arguments, and a definition that names it by `@{o}` finds it
 for you:
 
-```
+```idris
 > data Sorted (a : Type) (o : Ord a) = Sorted (List a)
 use Std.Cmp (Ord)
 SortedBy : (a : Type) -> {auto o : Ord a} -> Type
@@ -1160,7 +1158,7 @@ Two `Sorted Int`s made with different orders have different types.
 A *trait* is that record written as what it means: a set of methods, some
 with a default, and *instances* that give them for a type.
 
-```
+```idris
 trait Describe (a : Type) where
   describe : a -> String
   twice : a -> String
@@ -1194,7 +1192,7 @@ A trait may have *superclasses*, written as constraints before its name.
 They are fields of its record, found for each instance, and what wants the
 trait has them too:
 
-```
+```idris
 trait Describe a => Loud (a : Type) where
   shout : a -> String
   shout x = describe x ++ "!"
@@ -1213,7 +1211,7 @@ loud : Describe Int where ..`, is the exception: it may live anywhere and
 overlap anything, because it is never searched for. It is only given by
 hand, with `@{..}`, which gives a function its next auto argument:
 
-```
+```idris
 instance loud : Describe Int where
   describe n = showInt n ++ "!"
 
@@ -1229,7 +1227,7 @@ primitives do, which is how a grade counts `x + x` as two uses of `x`.
 Std gives `Nat` an `Add`, `plus`, so a length is written as it is said,
 and `Z + m` is `m` in a type:
 
-```
+```idris
 use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 
@@ -1248,8 +1246,8 @@ append (Cons 1 Nil) (Cons 2 Nil)
 ```
 
 So are comparisons: `==` and `!=` are `PartialEq`'s, and `<`, `>`, `<=`
-and `>=` are `PartialOrd`'s (whose superclass is `PartialEq`), as Meadow
-and Rust name them. The prelude gives them for `Int` (the primitives),
+and `>=` are `PartialOrd`'s (whose superclass is `PartialEq`), as Rust
+names them. The prelude gives them for `Int` (the primitives),
 `Char`, `String`, `Bool` and `()`, and for pairs, lists and `Maybe` of
 types that have them. A comparison looks at its operands as often as it
 likes, as Rust's borrow theirs, so what it compares is unrestricted.
@@ -1258,7 +1256,7 @@ Std's `Cmp` has `Ord`, for types whose every two values are ordered:
 `max` and `clamp` want it. A type of your own needs only `==` and `<`; the
 rest are defaults:
 
-```
+```idris
 data Size = Small | Large
 
 use Size.*
@@ -1278,14 +1276,14 @@ instance PartialOrd Size where
 ```
 
 An instance that only follows the type's shape can be written for you,
-with `@derive`, as Meadow writes it. `Display` and `Debug` render a
+with `@derive`. `Display` and `Debug` render a
 constructor and its fields, each by its own instance, `Box(a, b)`;
 `PartialEq` says two values are the same constructor with equal fields;
 `PartialOrd` orders them by constructor, in the order they are declared,
 then by their fields, left to right. Each parameter of the type that is a
 type wants the trait too. The prelude's `Maybe` and `Result` are derived:
 
-```
+```idris
 @derive(Display, Debug, PartialEq, PartialOrd)
 data Shape a = Dot | Circle Int | Box a a
 
@@ -1300,7 +1298,7 @@ type: so a trait may have one, which each instance gives. That is how a
 type that is a function of another is said, rather than with functional
 dependencies. A container's elements are its instance's business:
 
-```
+```idris
 trait Container (c : Type) where
   Elem : Type
   empty : c
@@ -1330,7 +1328,7 @@ The result type can depend on an argument in more interesting ways. Here
 `b` is a *function* from values to types, so the type of `f y` depends on
 the value `y`:
 
-```
+```idris
 > let apply (a : [0] Type) (b : [0] (x : [0] a) -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
     in apply Int (\n -> Int) (\n -> n) 3
 3 : Int
@@ -1351,7 +1349,7 @@ A program is a list of **declarations**, as in Granule or Haskell: a
 *signature* `name : type`, and an *equation* `name patterns = body`. It
 can end with an expression to check against them.
 
-```
+```idris
 > id : {a : Type} -> a -> a
 id x = x
 
@@ -1366,7 +1364,7 @@ flip : {a : Type} -> {b : Type} -> {c : Type} -> (_ : [1] a -> b -> c) -> b -> a
 
 In a file, that looks like this (`cargo run -- program.idl`, in `compiler/`):
 
-```
+```idris
 -- program.idl
 id : {a : Type} -> a -> a
 id x = x
@@ -1382,7 +1380,7 @@ Things to know:
 - The signature is optional when the type can be inferred, and can be
   written inline for a plain value: `one : Int = 1`.
 
-  ```
+  ```idris
   > one = 1
   succ (n : Int) = n + one
 
@@ -1396,7 +1394,7 @@ Things to know:
   `(x : [2] Int)`; or `[x]`, which [opens a box](#boxes).
 - A signature needs an equation, and a name can only be defined once:
 
-  ```
+  ```idris
   > f : Int -> Int
 
   Error: the signature for f has no definition
@@ -1410,10 +1408,9 @@ effect or an operation. The editor shows it on hover, and the REPL's
 finder shows it beside the declaration's type. It is Markdown. Attributes
 (`@pub`) and a definition's signature, all of its lines, may come between
 the comment and the equation. A blank line ends it, so a comment separated
-from a declaration by one belongs to no declaration. Meadow reads its doc
-comments the same way.
+from a declaration by one belongs to no declaration.
 
-```
+```idris
 -- shapes.idl
 
 -- The area of a shape, rounded down.
@@ -1440,14 +1437,14 @@ has its own words for them.
 A `let` holds the same declarations, local to one expression.
 `let name = value in body` binds a name for use in `body`:
 
-```
+```idris
 > let x = 1 in x
 1 : Int
 ```
 
 Add a type signature between the name and `=`:
 
-```
+```idris
 > let x : Int = 1 in x
 1 : Int
 ```
@@ -1457,12 +1454,12 @@ Add a type signature between the name and `=`:
 Parameters can go before the `=`, and the type after the parameters is
 the **result** type. These two are equivalent:
 
-```
+```idris
 let id : (a : [0] Type) -> a -> a = \a x -> x in ...
 let id (a : [0] Type) (x : a) : a = x in ...
 ```
 
-```
+```idris
 > let id (a : [0] Type) (x : a) : a = x in id Bool True
 True : Bool
 ```
@@ -1475,12 +1472,12 @@ Parameters in the list can mention earlier ones — `(x : a)` above uses
 Separate bindings with `;`, or put each on its own line lined up in the
 same column (see [Layout](#layout)):
 
-```
+```idris
 > let x = 1; y = True in y
 True : Bool
 ```
 
-```
+```idris
 > let x = 1
     y = 2
  in y
@@ -1491,7 +1488,7 @@ True : Bool
 Bindings in one `let` can refer to each other, in any order. A signature
 can go on a line of its own, as at the top level:
 
-```
+```idris
 > let twice : {a : Type} -> (a -> a) -> a -> a
     twice f x = f (f x)
  in twice (\n -> n + 1) 0
@@ -1505,7 +1502,7 @@ can go on a line of its own, as at the top level:
 nothing. That is how one effect follows another. There is no `do`: an
 effect is not a monad, so there is nothing to bind through.
 
-```
+```idris
 > let _ = putStrLn "one"
     _ = putStrLn "two"
  in putStrLn "three"
@@ -1525,7 +1522,7 @@ column of the first binding sets the column for the whole block:
 - a line starting **further right** continues the previous binding;
 - a line starting **further left** ends the block.
 
-```
+```idris
 let x = 1
     y = 2      -- same column as x: a new binding
  in y          -- further left: the block ends
@@ -1535,7 +1532,7 @@ Unlike Haskell, `in` always closes the nearest open `let`, wherever it
 appears — so it can go on the same line as the bindings, on its own line,
 or even in column 1:
 
-```
+```idris
 let const (a b : [0] Type) (x : a) (y : [0] b) : a = x
 in const Int String 1 "one"
 ```
@@ -1544,7 +1541,7 @@ in const Int String 1 "one"
 read as the start of a new item, so if you break a line after `in`, indent
 what follows:
 
-```
+```idris
 let x = 1 in
   x              -- fine
 ```
@@ -1554,7 +1551,7 @@ let x = 1 in
 You can opt out of layout with braces and semicolons. Inside braces,
 indentation doesn't matter:
 
-```
+```idris
 > let { x = 1; y = 2 } in x
 1 : Int
 ```
@@ -1565,7 +1562,7 @@ A binding can refer to itself — but a recursive binding **must have a
 type signature**, because its type can't be worked out from a definition
 that uses it:
 
-```
+```idris
 > fib : Int -> Int ! Div
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
 
@@ -1587,7 +1584,7 @@ hasn't ended after 20 seconds — which is also what happens to one that
 which waits as long as it takes, or
 [compile it to native code](#compiling-to-native-code).
 
-```
+```idris
 > let loop : Int -> Int ! Div = \n -> loop n in loop 0
 : Int
 (still running after 20 seconds; stopped)
@@ -1596,7 +1593,7 @@ which waits as long as it takes, or
 Mutually recursive bindings work too, as long as each one has a
 signature:
 
-```
+```idris
 > let even : Int -> Bool ! Div = \n -> odd n
     odd : Int -> Bool ! Div = \n -> even n
  in even 10
@@ -1613,7 +1610,7 @@ can leave theirs off.
 A `let` doesn't have a grade of its own: it costs whatever it is used
 for. Each use of `y` below is a use of `x`, so `x` is needed twice:
 
-```
+```idris
 > \(x : [2] Int) -> let y = x in y + y
 : (x : [2] Int) -> Int
 ```
@@ -1623,7 +1620,7 @@ used, which is why `id` and friends can be called freely. A *recursive*
 definition might run any number of times, so anything it mentions from
 outside is used without restriction:
 
-```
+```idris
 > \(x : [1] Int) -> let loop : Int -> Int ! Div = \n -> loop (n + x) in loop 1
 Error: usage mismatch
    │ ╰── x has grade 1, but is used an unrestricted number of times
@@ -1633,7 +1630,7 @@ Error: usage mismatch
 
 `if c then a else b` chooses on a `Bool`, and `<` and `==` compare `Int`s:
 
-```
+```idris
 > if 1 < 2 then "yes" else "no"
 "yes" : String
 > 2 + 2 == 4
@@ -1644,7 +1641,7 @@ Only one branch runs, so a variable is used as *either* branch uses it.
 Once in each is once; once in one and not in the other is `0..1`, which a
 linear variable doesn't allow:
 
-```
+```idris
 > \(b : Bool) (x : Int) -> if b then x else x + 1
 : (b : Bool) -> (x : Int) -> Int
 > \(b : Bool) (x : [1] Int) -> if b then x else 0
@@ -1655,7 +1652,7 @@ Error: usage mismatch
 Declare your own types with `data`, as in Haskell or Granule: the type's
 parameters, then its constructors with the types of their fields.
 
-```
+```idris
 > data Maybe a = Nothing | Just a
 use Maybe.*
 
@@ -1677,7 +1674,7 @@ and `use Maybe (Just)` just the ones named; without either, write them in
 full. So two types may have constructors of the same name, and a type may
 have one with its own name, `data Box a = Box a`, written `Box.Box`.
 
-```
+```idris
 > data Shape = Circle Int | Square Int
 
 Shape : Type
@@ -1699,7 +1696,7 @@ binder that says nothing takes its argument (see [Fields keep their
 grade](#fields-keep-their-grade)). Take a value apart with `case`, one alternative per constructor,
 each naming the fields:
 
-```
+```idris
 > data Maybe a = Nothing | Just a
 use Maybe.*
 
@@ -1736,7 +1733,7 @@ A data type lives in `Type`, so its fields have to be types in `Type` as
 well. A type with a field of type `Type` would be a type of all types —
 the same paradox as `Type : Type`:
 
-```
+```idris
 > data U = U Type
 Error: field too large for its data type
    │ ╰── this field's type lives in Type 1, but U lives in Type
@@ -1745,7 +1742,7 @@ Error: field too large for its data type
 And a type may appear in its own fields only to the right of every arrow.
 This is called being *strictly positive*:
 
-```
+```idris
 > data Bad = Bad (Bad -> Int)
 Error: Bad is not strictly positive
    │ ╰── it appears to the left of an arrow in this field of Bad
@@ -1757,7 +1754,7 @@ the constructor `Bad`, and it runs forever with no recursion anywhere. To the ri
 an arrow is fine, and so is inside another type that is itself positive in its
 parameter, as `List` is:
 
-```
+```idris
 > data Rose a = Node a (List (Rose a))
 use Rose.*
 
@@ -1776,7 +1773,7 @@ operations give back (see [The world and `main`](#the-world-and-main)):
 and pairs, `data Pair a b = Pair a b`, which are written as
 [tuples](#tuples).
 
-```
+```idris
 > 1 :: 2 :: 3 :: Nil
 1 :: 2 :: 3 :: Nil : List Int
 > sum : List Int -> Int
@@ -1795,7 +1792,7 @@ nothing else holds a cell, so a runtime can free each as it is matched.
 A list can also be written out: `#[1, 2, 3]` is `1 :: 2 :: 3 :: Nil`. (The
 `#` is there because bare brackets are the grades'.)
 
-```
+```idris
 > #[1, 2, 3]
 1 :: 2 :: 3 :: Nil : List Int
 > #[#[1], #[]]
@@ -1813,7 +1810,7 @@ it in, the bare name stands for both: the type where a type is written —
 a signature, an annotation, a field — and the constructor anywhere else,
 in an expression or a pattern:
 
-```
+```idris
 > data Point = Point Int Int
 use Point.*
 
@@ -1838,7 +1835,7 @@ tuple in a term, a pattern and a type alike. A longer tuple is pairs
 nested to the right, `(a, b, c)` being `(a, (b, c))`, so whatever works on
 a pair works on all of them:
 
-```
+```idris
 > swap : (Int, Bool) -> (Bool, Int)
 swap (n, b) = (b, n)
 
@@ -1863,7 +1860,7 @@ third : {a : Type} -> {b : Type} -> {c : Type} -> (t : [0..1] (a, b, c)) -> c
 A record is a type with one constructor whose fields have names. It is
 built with them, in any order, read with `.`, and matched by them:
 
-```
+```idris
 > record Point = { x : Int, y : Int }
 
 Point : Type
@@ -1897,7 +1894,7 @@ pattern is matched by anything.
 The old `x` is dropped, so `p` has to be something that may be: `[0..1]` or
 `[]`, as `moved`'s is.
 
-```
+```idris
 > record Point = { x : Int, y : Int }
 
 Point : Type
@@ -1918,7 +1915,7 @@ name alone: `Point { x, y }` is `Point { x = x, y = y }`, the pattern
 x, y = 2 }`. The one place this does not reach is an update of one field,
 `{ p | x }`, which is a row, as `{Log | e}` is; write it `{ p | x = x }`.
 
-```
+```idris
 > record Point = { x : Int, y : Int }
 
 Point : Type
@@ -1936,7 +1933,7 @@ flipped : (_ : [1] Point) -> Point
 A field's type may mention the fields before it, which makes a record a
 dependent pair with names, and keeps its fields consistent by its type:
 
-```
+```idris
 > use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 use Std.Collections.Vec (Vec)
@@ -1958,7 +1955,7 @@ Error: type mismatch
 in memory, any one of them read in constant time. `#[x;]` is an array of
 one, and `#[;]` the empty array.
 
-```
+```idris
 > #[10; 20; 30]
 #[10; 20; 30] : Array Int
 > arrayGet #[10; 20; 30] 1
@@ -1975,7 +1972,7 @@ it is not one of the array's, it performs `Abort` (see [The world and
 `main`](#the-world-and-main)), whose message, `arrayGet: index 5 out of
 bounds (len 3)`, goes to standard error. Its type says so:
 
-```
+```idris
 arrayGet : {a : Type} -> (xs : [] Array a) -> (i : [] Int) -> a ! Abort
 ```
 
@@ -1986,7 +1983,7 @@ range, at grade `0`; `arrayIndex xs i` is the test a program would make
 anyway, `0 <= i` and `i < arrayLen xs`, and gives that proof (an
 `InBounds i (arrayLen xs)`) in the branch where it holds:
 
-```
+```idris
 > get : Array Int -> Int -> Int
 get xs i = case arrayIndex xs i of
   Just ok -> arrayAt xs i ok
@@ -2026,7 +2023,7 @@ have it: an array nothing else refers to is changed in place, which the
 runtime tells by its reference count. Reading an element drops the rest,
 so the array is taken with `[0..1]`, and one used twice is a `[]` value:
 
-```
+```idris
 > sumTo : Array Int -> Int
 sumTo xs = arrayLen xs + arrayGetOr 0 xs 0
 
@@ -2058,7 +2055,7 @@ variable, `_` for anything, a literal, or a constructor with patterns for
 its fields; an argument pattern with fields of its own is parenthesised,
 as in Haskell.
 
-```
+```idris
 > fact : Int -> Int ! Div
 fact 0 = 1
 fact n = n * fact (n - 1)
@@ -2072,7 +2069,7 @@ Any literal is a pattern: a string, a character or a float, as well as a
 number. There are more of these than equations can list, so a match on one
 ends with a case for the rest.
 
-```
+```idris
 > greeting : String -> String
 greeting "en" = "hello"
 greeting "fr" = "bonjour"
@@ -2090,7 +2087,7 @@ whether it is `0` and then twice more, which `n`, saying nothing, allows. (And i
 Constructor patterns nest as deep as you like, and `::` works in patterns
 as it does in expressions:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2124,7 +2121,7 @@ for the rest of the program: there are no type classes yet.)
 `otherwise` always holds. If none does, matching goes on to the next
 equation:
 
-```
+```idris
 > sign : Int -> Int
 sign n
   | n < 0 = 0 - 1
@@ -2138,7 +2135,7 @@ sign : Int -> Int
 
 A `case` takes the same patterns, and guards written with `->`:
 
-```
+```idris
 > classify : List Int -> Int
 classify xs = case xs of
   Nil -> 0
@@ -2156,7 +2153,7 @@ classify : List Int -> Int
 `let` does, but after it rather than before. With guards, what it
 defines is in scope in each guard and in what the guard chooses:
 
-```
+```idris
 > sign : Int -> Int
 sign n
   | m < 0 = 0 - 1
@@ -2175,7 +2172,7 @@ Every case has to be covered. What is missing is said as the patterns you
 would write for it, and an equation that nothing can reach is pointed out
 as well:
 
-```
+```idris
 > both : Bool -> Bool -> Int
 both True True = 1
 both False _ = 0
@@ -2194,7 +2191,7 @@ it can be used as often as the value itself can. A field of a value used
 freely, as a binder that says nothing is, is used freely; a linear `Nat`
 has a linear field, and a linear field has to be used:
 
-```
+```idris
 > @linear
 data Nat = Z | S Nat
 use Nat.*
@@ -2225,7 +2222,7 @@ looked at.
 `data T : kind where` gives each constructor its whole type, so each one
 can say which `T` it builds. A vector's length is part of its type:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2302,7 +2299,7 @@ in front; `List` is declared that way, and with nothing else to go on a
 literal is a `List`. A vector can say so too, and then a literal gets its
 length into its type for nothing:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2368,7 +2365,7 @@ Matching on a vector is also learning about its length. In `head` below,
 the vector's length is `S n`, which `Nil` (of length `Z`) can never have:
 so there is no `Nil` case to write, and none is missing.
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2404,7 +2401,7 @@ the checker can see will always finish can run inside a type; `plus`
 takes a smaller `Nat` each time round, so appending two vectors gives one
 as long as both:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2448,7 +2445,7 @@ both sides are the same. Matching on `Refl` teaches the checker that they
 are; a function returning an equality is a proof, and a recursive one is
 a proof by induction:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2485,7 +2482,7 @@ plusZero : (n : [1] Nat) -> Eq (plus n Z) n
 A case that can't happen can be left out, or said with `impossible`,
 which the checker holds you to:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2536,7 +2533,7 @@ b ! e` is a function from `a` to `b` that may have the effects in the
 `Div`; `{}` is none, and so is leaving it off. A function type with no row
 is a promise that calling it does nothing but compute:
 
-```
+```idris
 > Int -> Int ! Div
 : Type
 > Int -> Int ! {}
@@ -2553,7 +2550,7 @@ termination checker can't see ending (see [Computing in
 types](#computing-in-types)) has to say so, on the arrow its recursion
 goes round:
 
-```
+```idris
 > count : Int -> Int
 count n = if n == 0 then 0 else count (n - 1)
 
@@ -2576,7 +2573,7 @@ number, as `n <= 0` does for the branch after it; counting up, a call on
 `i + 1` ends where a test says `i` is below a number, or below another
 parameter passed on as it is:
 
-```
+```idris
 > countdown : Int -> Int
 countdown n = if n <= 0 then 0 else countdown (n - 1)
 
@@ -2599,7 +2596,7 @@ may never have a value, so what uses it has its effects too, as if it were
 called there: a pure definition can't be made of one. With no signature
 its type shows what it was found to do:
 
-```
+```idris
 > half = if 1 == 1 then 2 else (abort "odd" : Int)
 
 half : Int ! Abort
@@ -2617,7 +2614,7 @@ A function is held to the same: one that says it is pure can't use a
 definition with effects, so it declares them, or the definition is one of
 no effects after all.
 
-```
+```idris
 > limit : Int ! Abort
 limit = 10
 
@@ -2640,7 +2637,7 @@ been done. `handle config with ...` below would never run, the program
 having stopped at `config`. Where the effect is to be handled, make the
 definition a function of `()`, which does nothing until it is called:
 
-```
+```idris
 > config : () -> String ! Abort
 config () = abort "no file"
 
@@ -2653,7 +2650,7 @@ config : () -> String ! Abort
 When a definition does end, for a reason the checker can't see, the
 attribute `@terminating` says so, on the line before its signature:
 
-```
+```idris
 > @terminating
 halve : Int -> Int
 halve n = if n <= 1 then 0 else 1 + halve (n / 2)
@@ -2673,7 +2670,7 @@ Nothing with effects gets into a type. A type is checked by computing
 it, so a type with `Div` in it might never finish being checked, and a
 type with any other effect would not be the same type twice:
 
-```
+```idris
 > count : Int -> Int ! Div
 count n = if n == 0 then 0 else count (n - 1)
 
@@ -2700,7 +2697,7 @@ erased argument of type `Eq n m` is certainly `Refl`, because only total
 code can make one, and so a function can match on it without the proof
 being there at run time:
 
-```
+```idris
 > data Nat = Z | S Nat
 use Nat.*
 
@@ -2740,7 +2737,7 @@ fail at run time, giving a value of any type, has an effect that says
 so, as `arrayGet` has `Abort`; or it takes a proof that it won't, as
 `arrayAt` does (see [Arrays](#arrays)):
 
-```
+```idris
 > data Void
 
 Void : Type
@@ -2760,7 +2757,7 @@ so stopping instead proves nothing that was not so.)
 `effect` declares an effect and its *operations*, each with the type of
 what it takes and what it gives:
 
-```
+```idris
 > effect Ask where
   ask : () -> Int
 
@@ -2777,7 +2774,7 @@ Error: unhandled effects
 
 Calling an operation *performs* it. `handle` says what that does:
 
-```
+```idris
 > effect Ask where
   ask : () -> Int
 
@@ -2808,7 +2805,7 @@ its clause names them both, `store key n k -> ..`.
 What an operation takes may be something that performs the same effect, such
 as a task for a scheduler to start:
 
-```
+```idris
 > data Task = Task (() -> () ! Sched)
 effect Sched where
   fork : Task -> ()
@@ -2825,7 +2822,7 @@ the left of an arrow, as far as being [strictly
 positive](#what-a-data-type-may-hold) goes. A handler could otherwise
 answer a computation with itself:
 
-```
+```idris
 > data Later (e : Effect) = Later (() -> Int ! e)
 effect Next where
   next : () -> Later Next
@@ -2840,7 +2837,7 @@ Error: Next is not strictly positive
 `handle`'s — an exception. A `return` clause says what becomes of the
 value when the computation finishes instead:
 
-```
+```idris
 > effect Fail where
   fail : () -> Int
 
@@ -2860,7 +2857,7 @@ safeDiv : (_ : [0..1] Int) -> Int -> Int ! Fail
 Or it can be called more than once, if the operation allows it. Here it
 tries both answers:
 
-```
+```idris
 > effect Choose where
   @many flip : () -> Bool
 
@@ -2882,7 +2879,7 @@ worked out from the clause, not written. An operation says how often its
 handlers may resume it: unmarked, at most once, and `@many` for more. A
 clause that resumes an unmarked operation twice is an error:
 
-```
+```idris
 > effect Coin where
   toss : () -> Bool
 
@@ -2916,7 +2913,7 @@ A row can end in a variable, which stands for whatever else there is.
 It is bound for you, like any lower-case name a signature doesn't bind,
 so a function can take whatever effects its argument has:
 
-```
+```idris
 > effect Ask where
   ask : () -> Int
 
@@ -2943,7 +2940,7 @@ a stack: its kind is `Effect`. An effect with an `@many` operation, like
 and is not taken by such a variable. A function that takes them says so,
 and binds its row variable at `Effect []`, which takes the others too:
 
-```
+```idris
 > effect Choose where
   @many flip : () -> Bool
 
@@ -2980,7 +2977,7 @@ is that row wherever it is used. A function with fewer effects fits where
 more are allowed, so `compose` takes a function that logs and one that
 asks, and is then at `{Ask, Log}`:
 
-```
+```idris
 > effect Ask where
   ask : () -> Int
 
@@ -3024,7 +3021,7 @@ names has an operation declared `@many`), and what it names is what is
 shown. It may have parameters, `effect Stateful s = {State s, Div}`, as
 a type can.
 
-```
+```idris
 > effect Ask where
   ask : () -> Int
 
@@ -3044,7 +3041,7 @@ sum3 : () -> Int ! {Div, Ask}
 The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
-```
+```idris
 effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
@@ -3060,7 +3057,7 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
 | `Test` | `fail : String -> ()`, which stops the program (`Std.Test` has the assertions) |
 | `Abort` | `abort : {a : Type} -> String -> a`, which gives up: unhandled, it writes its message to standard error and exits with status 1 |
-| `Log` | `logAt : Int -> String -> ()`, a line at a level from 0 (debug) to 3 (error): unhandled, it goes to standard error with the time and level, if `MEADOW_LOG` lets it (`Std.Log` has `info` and the rest, and handlers that capture or silence it) |
+| `Log` | `logAt : Int -> String -> ()`, a line at a level from 0 (debug) to 3 (error): unhandled, it goes to standard error with the time and level, if `IDYLL_LOG` lets it (`Std.Log` has `info` and the rest, and handlers that capture or silence it) |
 | `Mut` | no operations a handler could take: `newRef : {a : Type} -> a -> Ref a ! Mut`, `getRef : {a : Type} -> Ref a -> a ! Mut` and `setRef : {a : Type} -> Ref a -> a -> () ! Mut` are the runtime's own, on cells (`Ref a`) that may be shared, held in many places and changed through any of them (`Std.Ref` has the rest: `modify`, `swap`, `bump`, ...) |
 | `Thread` | no operations a handler could take: starting a green thread, waiting for one, and a channel's sending and receiving are the runtime's own (see [Threads](#threads)) |
 
@@ -3071,7 +3068,7 @@ Result String (List String)` and `args : () -> List String` are prelude
 functions over `listDir` and `argv`, giving lists of what they give as
 arrays:
 
-```
+```idris
 putStrLn : String -> () ! Console
 putStrLn s = putStr (s ++ "\n")
 
@@ -3086,7 +3083,7 @@ use that freely: a literal, or a variable graded `[]` itself.
 An operation of one of them that no handler of the program's own takes
 is done by the runtime:
 
-```
+```idris
 > putStrLn "hello"
 
 hello
@@ -3101,7 +3098,7 @@ They are effects like any other, so a handler of your own can take one
 instead: to test code that rolls dice, say, with dice that always land
 in the middle.
 
-```
+```idris
 > dice : () -> Int ! Random
 dice () = intBetween 1 7
 
@@ -3119,7 +3116,7 @@ function that may give up says so in its type, and code that would rather
 carry on can handle it. Its message is a `String`, and so linear: a
 handler does something with it.
 
-```
+```idris
 > half : Int -> Int ! Abort
 half n = if n % 2 == 0 then n / 2 else abort "odd"
 
@@ -3143,7 +3140,7 @@ out (`main : (() -> () ! Eff) ! Abort`, an `if` that gives a function or
 aborts) is an error, so do that work inside it. Anything else is an error
 too, found before the program runs:
 
-```
+```idris
 > effect Ask where
   ask : () -> Int
 
@@ -3162,7 +3159,7 @@ becomes its exit code. It compiles the same way as any other program
 (see [Compiling to native code](#compiling-to-native-code)), and the
 compiled program does what `main` does, and prints nothing more.
 
-```
+```idris
 main : () -> () ! Eff
 main () = case readLine () of
   Just name -> let u = putStr "hello, " in putStrLn name
@@ -3173,11 +3170,12 @@ In the REPL, defining `main` doesn't run it; `main ()` does.
 
 ### Threads
 
-`Std.Thread` has Meadow's green threads, and `Std.Stm` its transactions.
+`Std.Thread` has the runtimes' green threads, and `Std.Stm` their
+transactions.
 A thread is cheap, a small heap of its own, and the runtime runs them on
 every core:
 
-```
+```idris
 use Std.Thread as Thread
 use Std.Stm as Stm
 
@@ -3210,7 +3208,7 @@ print or spawn, and so it can be run again when it collides with
 another, without anyone telling. `retry` waits for what it read to
 change, and `orElse` tries another transaction instead.
 
-Threads run only on Meadow's runtimes, Glade and Silo. The reference
+Threads run only on Idyll's runtimes, Glade and Silo. The reference
 interpreter stops at a thread's first operation, saying it runs no
 threads.
 
@@ -3262,13 +3260,13 @@ unchanged reads it back rather than checking it again. An instance of a
 trait is found wherever its module is imported, directly or through
 others.
 
-```
+```idris
 -- src/Syntax.idl
 @pub(pkg)
 data Expr = Lit Int | Add Expr Expr
 ```
 
-```
+```idris
 -- src/Eval.idl
 use App.Syntax (Expr)
 
@@ -3278,7 +3276,7 @@ eval (Expr.Lit n) = n
 eval (Expr.Add a b) = eval a + eval b
 ```
 
-```
+```idris
 -- src/Main.idl
 use App.Syntax (Expr)
 use Eval (eval)
@@ -3297,7 +3295,7 @@ A module can also be written inside another's file, indented under
 `src/Outer/M.idl`, inside `src/Outer.idl`), so it is a namespace of its own
 too, and may have modules inside it in turn:
 
-```
+```idris
 module Shapes where
   use Shape.*
 
@@ -3343,7 +3341,7 @@ A module's own names and the names its `use`s bring are one layer. Two
 things of one name there are not a clash: the name is *overloaded*, and
 which one it means is chosen by type, wherever it is used.
 
-```
+```idris
 use Maybe.*
 use Box.*
 use Std.Collections.List (length)
@@ -3404,7 +3402,7 @@ moment one declaration is marked, the rules apply to all of them.
 `@pub use` gives a name on to whoever uses this module, which is how a
 library's root gathers its surface from its modules:
 
-```
+```idris
 -- src/Lib.idl
 @pub
 use App.Syntax (Expr)
@@ -3420,8 +3418,7 @@ A plain `use` keeps what it brings to itself.
 
 ### Building and running: `idyll`
 
-The `idyll` command builds packages the way cargo builds crates (and the
-way Meadow's `meadow` does; Idyll's build system is a port of Meadow's):
+The `idyll` command builds packages the way cargo builds crates:
 
 ```sh
 idyll init hello          # Idyll.toml and src/Main.idl, which runs
@@ -3451,8 +3448,8 @@ nothing and fails if one is not set out, which is what CI wants).
 ### Profiles: Glade and Silo
 
 A build has a *profile*: `--debug` (the default) or `--release`. Either
-way the program is lowered to Cut and handed to Meadow's runtimes. Debug
-runs it on Glade, Meadow's bytecode, which starts at once. Release builds
+way the program is lowered to Cut and handed to Idyll's runtimes. Debug
+runs it on Glade, the bytecode VM, which starts at once. Release builds
 it with Silo into an executable under `target/release/native/`, and runs
 that. A lone file, which has no `target/` to put an executable in, runs on
 Glade instead, with a warning. A package's `Idyll.toml` can change what a
@@ -3487,7 +3484,7 @@ different types. `idyll add owner/name` (or a URL, or a directory) fetches
 a package and writes the line for you, with `--tag`, `--branch`, `--rev`
 or `--rename`.
 
-```
+```idris
 use Json (parse)
 use Util as U
 ```
@@ -3503,7 +3500,9 @@ package's function computes in your types as your own would.
 ### The lockfile
 
 The first build resolves each git dependency to a commit and writes it to
-`idyll.lock`, beside the manifest. Every build after that uses those
+`Idyll.lock`, beside the manifest (a package with none has no lockfile,
+there being nothing to pin; an `idyll.lock` from before is read, and
+renamed the next time it is written). Every build after that uses those
 commits, whatever the branch or tag has moved to since, and needs no
 network for them; commit the file, and a build on another machine is the
 build you tested. `idyll update` moves dependencies forward to what their
@@ -3543,7 +3542,7 @@ most the effects the runtime handles, as `main` is. A test fails by
 performing `Test`'s `fail`, which `Std.Test`'s assertions do, so a failure
 five calls down still stops it and still says what it was:
 
-```
+```idris
 use Std.Test (assertEq)
 
 @test
@@ -3577,7 +3576,7 @@ Every package has Idyll's standard library, `Std`, with no
 in scope until a `use` brings it, so a program's own `map` or `Nat` never
 clashes with its; or a name can be written in full,
 `Std.Collections.List.map`. Its source is in `lib/Std/src/`, one module
-to a file, laid out as Meadow's is, and the compiler carries it, so there
+to a file, and the compiler carries it, so there
 is nothing to install.
 
 | Module | What it has |
@@ -3588,8 +3587,8 @@ is nothing to install.
 | `Std.Cmp` | `Ord` (for `Int`, `Char`, `String` and each integer width), `min`, `max`, `clamp`; comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
 | `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
 | `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
-| `Std.Num.Bits` | `Bits a`, the bit operations at each integer width, as Meadow's: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
-| `Std.Hash` | `Hash a`, `hash : a -> Int` as Meadow's runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, pairs), and `combine` |
+| `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
+| `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, pairs), and `combine` |
 | `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `min`, `max`, `last`, `fromNat`, `enumerate` |
 | `Std.Eq` | `Eq x y` with its one proof `Refl`; `sym`, `trans`, `cong`, `cong2`, `subst` |
 | `Std.Void` | `Void`, `absurd`, and `neg p`, which is `p -> Void` |
@@ -3597,47 +3596,47 @@ is nothing to install.
 | `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `forEach`, `toList`, `toResult`, `toMaybe`, ... |
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
 | `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
-| `Std.Num.Float` | as Meadow's, from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
+| `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `forEach`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
 | `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
 | `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
-| `Std.Collections.Vector` | `Vector a`, Meadow's persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
+| `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
 | `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
-| `Std.Collections.HashMap` | `HashMap k v`, Meadow's hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
+| `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
 | `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `forEach`, `toList`, `fromList`, ... |
-| `Std.Collections.HashTable` | `HashTable k v`, Meadow's table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
-| `Std.Collections.Tree` | `Tree a`, Meadow's unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
+| `Std.Collections.HashTable` | `HashTable k v`, a table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
+| `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
-| `Std.String` | as Meadow's, by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
-| `Std.Bytes` | byte arrays, `Array UInt8`, as Meadow's: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
-| `Std.Json` | JSON, as Meadow's: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
-| `Std.String.Parse` | parser combinators, as Meadow's after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
+| `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
+| `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
+| `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
+| `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
 | `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digitChar`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
-| `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only, as Meadow's are) |
-| `Std.Console` | as Meadow's: `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there |
+| `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
+| `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there |
 | `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ... |
-| `Std.Path` | paths as strings, as Meadow's, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
-| `Std.Log` | the prelude's `Log`, as Meadow's: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
+| `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
+| `Std.Log` | the prelude's `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |
-| `Std.Ref` | shared mutable cells, as Meadow's: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
-| `Std.St` | state threaded through, as Meadow's but a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
+| `Std.Ref` | shared mutable cells: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
+| `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.State` | an effect: `get`, `put`, `modify`, and `runState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Stream` | consumers and transformers of what is yielded: `toVec`, `toList`, `forEach`, `fold`, `sum`, `count`, `take`, `takeWhile`, `first`, `any`, `all`, `find`, `map`, `filter`; and producers, `range`, `repeat`, `iterate`, `ofList`, `ofVec` |
-| `Std.Random` | as Meadow's, SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat` |
-| `Std.Time` | as Meadow's: `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
-| `Std.Bench` | as Meadow's, after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
+| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat` |
+| `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
+| `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
 | `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
-| `Std.Test.Property` | as Meadow's: properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
-| `Std.Test.Fuzz` | as Meadow's `fuzz`: a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
+| `Std.Test.Property` | properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
+| `Std.Test.Fuzz` | a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
 
 A module and its type share a name, so its constructors are
 `Std.Num.Nat.Nat.Z`, or bare after `use Std.Num.Nat.Nat.*`.
 
-```
+```idris
 > use Std.Collections.List (map, sum, reverse, length)
 > sum (map (\(x : Int) -> x * 2) (reverse #[1, 2, 3]))
 12 : Int
@@ -3661,7 +3660,7 @@ Where a type can say more, it does. A vector's length is in its type, so
 indexing it with a `Fin` of that length cannot fail, and two vectors
 zipped must be as long as each other:
 
-```
+```idris
 > use Std.Collections.Vec (Vec, zip, fromList, index)
 use Std.Collections.Vec.Vec.*
 use Std.Num.Fin.Fin.*
@@ -3679,7 +3678,7 @@ in its type, but an index can be checked once and then carry the proof
 (see [Arrays](#arrays)): `checkIndex xs i` gives an `Index (arrayLen xs)`,
 which `at` takes and cannot fail with.
 
-```
+```idris
 > use Std.Collections.Array (checkIndex, at)
 > xs : Array Int
 xs = #[10; 20; 30]
@@ -3695,7 +3694,7 @@ xs : Array Int
 The proofs about `Nat` are functions to an equality, and a decision says
 why, either way:
 
-```
+```idris
 > use Std.Num.Nat (Nat, plus, plusComm, decEq, fromInt)
 use Std.Num.Nat.Nat.*
 use Std.Eq (Eq)
@@ -3718,7 +3717,7 @@ with `[]`, and so does what they hand a function: an element, or a fold's
 accumulator. A vector is built by folding `pushBack` over a range, and
 grows a tree of 32-element chunks underneath:
 
-```
+```idris
 > use Std.Collections.Vector (Vector, pushBack, empty, range, foldl, get, len)
 > grow : Vector Int -> Int -> Vector Int
 grow v x = pushBack v (x * x)
@@ -3731,7 +3730,7 @@ Just 9801 : Maybe Int
 Exceptions, state and generators are effects with handlers, as in
 [Effects](#effects), and the handlers are ordinary functions:
 
-```
+```idris
 > use Std.Exn (Exn, throw, toResult)
 > safeDiv : Int -> Int -> Int ! Exn String
 safeDiv a b = if b == 0 then throw "divide by zero" else a / b
@@ -3753,7 +3752,7 @@ wrap it in a box. `a [r]` is the type of an `a` that can be used `r`
 times. This is Granule's graded modality, written after the type as
 Granule writes it; `a []` means `a [0..∞]`.
 
-```
+```idris
 > Int [3]
 : Type
 > (Int -> Int) [0..1]
@@ -3763,7 +3762,7 @@ Granule writes it; `a []` means `a [0..∞]`.
 Make a box with square brackets — *promotion*. The expected type says what
 grade it must provide:
 
-```
+```idris
 > [3] : Int [7]
 [3] : Int [7]
 ```
@@ -3773,7 +3772,7 @@ the box `[x]`. Only after a type are they a grade.)
 
 Open one with `let [x] = box in body`. Inside, `x` has the box's grade:
 
-```
+```idris
 > \(b : Int [2]) -> let [x] = b in x + x
 : (b : Int [2]) -> Int
 > \(b : Int [2]) -> let [x] = b in x
@@ -3786,7 +3785,7 @@ opened. A parameter can be opened on the spot with the pattern `[x]`, in a
 lambda or an equation. So a function that ignores its argument, or
 duplicates it, can be written honestly by asking for a box:
 
-```
+```idris
 > drop : {a : Type} -> a [0] -> ()
 drop [x] = ()
 
@@ -3802,7 +3801,7 @@ copy : (_ : [1] Int [2]) -> Int
 `a []` is a value you may use as often as you like (the `!a` of linear
 logic):
 
-```
+```idris
 > \(b : Int []) -> let [x] = b in x + x + x
 : (b : Int []) -> Int
 ```
@@ -3813,7 +3812,7 @@ To build something usable `r` times, you need everything inside it `r`
 times over. Here the result must be usable 3 times, and it mentions `x`
 once and `y` twice — so it needs `x` 3 times and `y` 6 times:
 
-```
+```idris
 > foo : Int [3] -> Int [6] -> Int [3]
 foo [x] [y] = [x + y + y]
 
@@ -3823,7 +3822,7 @@ foo : (_ : [1] Int [3]) -> Int [6] -> Int [3]
 Give it an `Int [5]` for `y` instead and the arithmetic no longer works
 out:
 
-```
+```idris
 > foo : Int [3] -> Int [5] -> Int [3]
 foo [x] [y] = [x + y + y]
 
@@ -3834,7 +3833,7 @@ Error: usage mismatch
 With no expected type, a box's grade is worked out from how it is used —
 and if it isn't used, there is nothing to go on:
 
-```
+```idris
 > let [x] = [3] in x + x
 6 : Int
 > [3]
@@ -3852,7 +3851,7 @@ Grades are ordinary terms, of type `Grade`: `2`, `0..1`, `∞`, and `+` and
 `*` on them. (Numerals and operators only mean grades where a grade is
 expected; `1 + 1` is otherwise an `Int`.)
 
-```
+```idris
 > let two : Grade = 1 + 1 in \(x : [two] Int) -> x + x
 : (x : [2] Int) -> Int
 ```
@@ -3864,7 +3863,7 @@ function that takes it once, which is what a [linear
 module](#linear-modules) says when nothing else is said: these sessions
 start with `@linear`.)
 
-```
+```idris
 > @linear
 app : {a b : Type} -> {r : Grade} -> (a [r] -> b) -> a [r] -> b
 app f [x] = f [x]
@@ -3884,7 +3883,7 @@ Error: usage mismatch
 Usage is counted symbolically. Calling `f` twice on `[x]` uses `x` `2 * r`
 times, and `r + r` is the same grade:
 
-```
+```idris
 > @linear
 twice : {r : Grade} -> (Int [r] -> Int) [2] -> Int [r + r] -> Int
 twice [f] [x] = f [x] + f [x]
@@ -3924,7 +3923,7 @@ find by writing down what each use demands of it and solving.
 
 ### `map`
 
-```
+```idris
 map f Nil = Nil
 map f (x :: xs) = f x :: map f xs
 ```
@@ -3936,7 +3935,7 @@ times (rule 5). Both are fields of the list (rule 4), so both have its
 grade `g`: it must allow `r`, and `g`, and `g = r` is the smallest that
 does. `f` is called once for each element, of a list of any length: `[]`.
 
-```
+```idris
 > map : {a b : Type} -> {r : Grade} -> (f : [] ((x : [r] a) -> b)) -> (xs : [r] List a) -> List b
 map f Nil = Nil
 map f (x :: xs) = f x :: map f xs
@@ -3956,7 +3955,7 @@ uses its `r` times. `g x` is handed to `f`, so it is used `s` times (rule
 2): `g` is used `s` times, and `x`, which `g` uses `r` times each time, is
 used `s * r` times.
 
-```
+```idris
 > compose : {a b c : Type} -> {r s : Grade} -> (f : (y : [s] b) -> c) -> (g : [s] ((x : [r] a) -> b)) -> (x : [s * r] a) -> c
 compose f g x = f (g x)
 
@@ -3968,7 +3967,7 @@ compose : {a : Type} -> {b : Type} -> {c : Type} -> {r : Grade} -> {s : Grade} -
 `[2]` for `f`, as the text has it twice, and the checker says what it
 counted:
 
-```
+```idris
 > twice : {a : Type} -> {r : Grade} -> (f : [2] ((x : [r] a) -> a)) -> (x : [r * r] a) -> a
 twice f x = f (f x)
 
@@ -3985,7 +3984,7 @@ twice : {a : Type} -> {r : Grade} -> (f : [1 + r] (x : [r] a) -> a) -> (x : [r *
 
 ### `foldr`
 
-```
+```idris
 foldr f z Nil = z
 foldr f z (x :: xs) = f x (foldr f z xs)
 ```
@@ -4010,7 +4009,7 @@ times, and the rest of the list is handed to `foldr` (`h`) inside the
 accumulator (`s`); both are fields (rule 4), so `h` must allow `r` and
 `s * h`, and the smallest that does is `r * s*`. `f` is `[]`. So:
 
-```
+```idris
 foldr : (f : [] ((x : [r] a) -> (acc : [s] b) -> b)) -> (z : [s*] b) -> (xs : [r * s*] List a) -> b
 ```
 
@@ -4025,7 +4024,7 @@ foldr : (f : [] ((x : [r] a) -> (acc : [s] b) -> b)) -> (z : [s*] b) -> (xs : [r
 Idyll can't write `s*`, so a fold picks an `s`. With `1`, a linear
 accumulator, the start is used once and the list `r` times:
 
-```
+```idris
 > foldr : {a b : Type} -> {r : Grade} -> (f : [] ((x : [r] a) -> (acc : [1] b) -> b)) -> (z : [1] b) -> (xs : [r] List a) -> b
 foldr f z Nil = z
 foldr f z (x :: xs) = f x (foldr f z xs)
@@ -4038,7 +4037,7 @@ foldr : {a : Type} -> {b : Type} -> {r : Grade} -> (f : (x : [r] a) -> (acc : [1
 Guess the start's grade to be the accumulator's, and the list's to be the
 element's, and the checker counts what two levels of fold need of each:
 
-```
+```idris
 > foldr2 : {a b : Type} -> {r : Grade} -> (f : [] ((x : [r] a) -> (acc : [2] b) -> b)) -> (z : [2] b) -> (xs : [r] List a) -> b
 foldr2 f z Nil = z
 foldr2 f z (x :: xs) = f x (foldr2 f z xs)
@@ -4055,7 +4054,7 @@ it, and then everything is `[]`.
 
 ### `all`
 
-```
+```idris
 all p Nil = True
 all p (x :: xs) = if p x then all p xs else False
 ```
@@ -4067,7 +4066,7 @@ which the `if` looks at once.) The rest of the list is handed to `all`
 first element that fails. So `h` must allow `r`, `h` and `0`, and the
 smallest that does is `(0..1) * r`, anything from none up to `r`.
 
-```
+```idris
 > all : {a : Type} -> {r : Grade} -> (p : [] ((x : [r] a) -> Bool)) -> (xs : [(0..1) * r] List a) -> Bool
 all p Nil = True
 all p (x :: xs) = if p x then all p xs else False
@@ -4110,7 +4109,7 @@ is used `s` times by the function and mentioned `r` times by `b`. The
 second one defaults to `0..∞`, which is why you haven't needed it; `[s]`
 is short for `(s, 0..∞)`.
 
-```
+```idris
 > (a : (0, 2) Type) -> (x : a) -> a
 : Type 1
 > (a : (0, 1) Type) -> (x : a) -> a
@@ -4122,7 +4121,7 @@ Error: usage mismatch
 Mentions are scaled by what they pass through, exactly as uses are: if `f`
 uses its argument twice, then `f n` mentions `n` twice.
 
-```
+```idris
 > \(f : (m : [2] Int) -> Type) -> (n : (0, 2) Int) -> f n
 : (f : (m : [2] Int) -> Type) -> Type
 ```
@@ -4139,7 +4138,7 @@ You don't always need to write types down. The checker fills in what it
 can from how things are used. Here the type of `x` is worked out from the
 argument `5`:
 
-```
+```idris
 > (\x -> x) 5
 5 : Int
 ```
@@ -4147,7 +4146,7 @@ argument `5`:
 If nothing pins a type down, you get an error. Unresolved types show up
 as `?0`, `?1`, …:
 
-```
+```idris
 > \x -> x
 Error: unsolved metavariable
  1 │ \x -> x
@@ -4166,7 +4165,7 @@ argument, as in [Dependent types](#implicit-arguments).
 Write `_` anywhere a term is expected to ask the checker to work it out.
 It reports what it found as a warning:
 
-```
+```idris
 > let id (a : [0] Type) (x : a) : a = x in id _ 3
 Warning: found hole
    │ ╰── _ : Type  =  Int
@@ -4177,7 +4176,7 @@ Warning: found hole
 Holes are handy for leaving out type arguments the checker can deduce,
 and for asking "what type goes here?" Solutions can be functions:
 
-```
+```idris
 > let apply (a : [0] Type) (b : [0] (x : [0] a) -> Type) (f : (x : a) -> b x) (y : a) : b y = f y
     in apply _ _ (\(n : Int) -> n) 3
 Warning: found hole
@@ -4191,7 +4190,7 @@ Warning: found hole
 If nothing determines a hole, it's an error, and you're told the type the
 hole needs to have:
 
-```
+```idris
 > let n : Int = _ in n
 Error: unsolved hole
    │ ╰── _ : Int, and nothing determines it
@@ -4207,7 +4206,7 @@ Agda have them. The checker tells you the type wanted there and what is
 in scope, each variable with its type and grade, as a warning, and the
 rest of the program still checks, so you can work around it:
 
-```
+```idris
 > pick : (b : Bool) -> (x : Int) -> Int
 pick b x = if b then x else ?other
 
@@ -4224,14 +4223,17 @@ over one. A program that reaches a goal stops there, saying `reached the goal
 
 ## How programs run
 
-A program that checks is lowered to **Cut**, the intermediate language
-Idyll shares with [Meadow](https://github.com/meadow-lang/meadow), and
-handed to Meadow's runtimes to run (`meadow cut`): **Glade**, its
-bytecode, which starts at once and runs the REPL and debug builds, and
-**Silo**, which compiles to native code, for release builds. Idyll has no
-runtime of its own; what a program does with memory and with the world is
-Meadow's. So running a program needs `meadow` installed (`meadowup`
-installs it; `IDYLL_MEADOW` names another).
+A program that checks is lowered to **Cut**, Idyll's intermediate
+language, and handed as text to one of Idyll's two runtimes, each a
+program of its own: **Glade** (`glade`), a bytecode VM with a JIT, which
+starts at once and runs the REPL and debug builds, and **Silo** (`silo`),
+which compiles to native code through LLVM, for release builds. Both are
+written in Rust, in their own repositories
+([Glade](https://github.com/idyll-org/Glade),
+[Silo](https://github.com/idyll-org/Silo)). What a program does with memory
+and with the world is the runtime's. So running a program needs `glade`
+installed, and a release build `silo` (`idyllup` installs both beside
+`idyll`; `IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 Cut is based on the sequent calculus, as AxCut is (Schuster, Müller,
 Ostermann & Brachthäuser, *Compiling Classical Sequent Calculus to Stock
@@ -4256,7 +4258,7 @@ box, whose grade has done its work by then, is only a heap object.
 A top-level definition with no parameters is a `val`, computed once,
 before the program starts; one with parameters is a `def`. A program's
 effects are Cut effects: an operation no handler of the program's own
-takes is done by the runtime, as the Meadow operation it is declared to
+takes is done by the runtime, as the runtime operation it is declared to
 be (`Console.writeOutput`, `Process.argv`, ...).
 
 ### Erasure
@@ -4270,7 +4272,7 @@ Nothing erased reaches Cut at all. A function still waits for an erased
 argument, though: `\(p : [0] So (y != 0)) -> x / y` divides once it is
 given its proof, and not before.
 
-```
+```idris
 > (\(n : [0] Int) -> 5) (6 * 7)
 5 : Int
 ```
@@ -4278,7 +4280,7 @@ given its proof, and not before.
 A constructor may have an erased field too. There is nothing of it to
 show, so it is shown as `_`:
 
-```
+```idris
 > data Checked : Type where
   Checked : (n : Int) -> (ok : [0] So (intLt 0 n)) -> Checked
 
@@ -4493,9 +4495,8 @@ These aren't implemented yet. This section shrinks as they land.
   types: one defined in a `let` inside a function stays put.
 - **More of effects.** Natively, a program with a handler keeps every
   continuation on the heap, even where its grade says it is resumed once
-  or not at all (Meadow's fast paths for those, and for tail-resumptive
-  clauses, aren't here yet). Of Meadow's world there are no
-  subprocesses yet, nor threads' releases (`bracket`, `defer`), `race` or
+  or not at all (fast paths for those, and for tail-resumptive clauses,
+  aren't here yet). Of the world there are no subprocesses yet, nor threads' releases (`bracket`, `defer`), `race` or
   `timeout`, nor bytes or file metadata, and a `String`
   can only be printed, written or passed on, not built or taken apart. Rows
   are sets, so a handler can't handle one `State Int` and leave another,
@@ -4511,7 +4512,7 @@ These aren't implemented yet. This section shrinks as they land.
 - **Higher-order inference.** An unannotated parameter that is used as a
   function can't be inferred. Annotate it:
 
-  ```
+  ```idris
   > (\(f : Int -> Int) -> f 1) (\n -> n)
   1 : Int
   ```
@@ -4530,9 +4531,8 @@ These aren't implemented yet. This section shrinks as they land.
 - **Holes, implicit arguments and usage.** What a `_` or an implicit
   argument ends up being filled with isn't counted towards any variable's
   usage.
-- **More of the standard library.** Meadow's has maps, sets, sorting
-  by trait, string operations and records; `Std` waits for traits, records
-  and characters. Its equality is for values in `Type` only (two types can't
+- **More of the standard library.** `Std`'s equality is for values in
+  `Type` only (two types can't
   be said equal). Where one grade covers what a function hands on (the
   elements `map` gives its function) it is generic in it; where none does
   (what a fold gives back to its function), it takes `[]`, so there is no

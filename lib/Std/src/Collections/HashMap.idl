@@ -1,5 +1,5 @@
--- A persistent hash map, keyed by any type with a `Hash`, as Meadow's
--- `Std.Collections.HashMap` is. Reach these as `HashMap.insert` etc.
+-- A persistent hash map, keyed by any type with a `Hash`.
+-- Reach these as `HashMap.insert` etc.
 --
 -- The structure is a hash array mapped trie, as in Rust's `im::HashMap` or
 -- Clojure's maps: each level takes five bits of the key's hash, and a node

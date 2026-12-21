@@ -9,6 +9,8 @@ use Std.Collections.List as L
 use Kernels as K
 use KernelsC (Library)
 use KernelsC as C
+use Std.Console (print)
+use Std.String as S
 
 -- The two answers, if they are one.
 agree : (what : String) -> (m : Result Fault UInt32) -> (c : Result String UInt32) -> Result String UInt32
@@ -31,7 +33,7 @@ each lib (n :: rest) =
 verdict : (rs : List (Result String UInt32)) -> String
 verdict rs = case L.filter (\(r : Result String UInt32) -> case r of { Ok x -> False; Err e -> True }) rs of
   Nil -> "agreed " ++ showInt (L.length rs)
-  bad -> Std.String.join "; " (L.map (\(r : Result String UInt32) -> case r of { Ok x -> ""; Err e -> e }) bad)
+  bad -> S.join "; " (L.map (\(r : Result String UInt32) -> case r of { Ok x -> ""; Err e -> e }) bad)
 
 -- Buffers made here, in C's memory, handed to the C.
 buffers : (lib : Library) -> Result String (UInt32, List UInt8, Result String ()) ! Process
@@ -50,11 +52,11 @@ buffers lib = case Host.fromList 4 ((1 : UInt32) :: 2 :: 3 :: 4000000000 :: Nil)
 
 main : () -> () ! Eff
 main () = case C.load "LIBRARY" of
-  Err why -> Std.Console.print ("cannot load: " ++ why)
+  Err why -> print ("cannot load: " ++ why)
   Ok lib ->
-    let u = Std.Console.print (verdict (each lib (0 :: 1 :: 2 :: 15 :: 16 :: 17 :: 100 :: 1000 :: Nil))) in
-    Std.Console.print (case buffers lib of
+    let u = print (verdict (each lib (0 :: 1 :: 2 :: 15 :: 16 :: 17 :: 100 :: 1000 :: Nil))) in
+    print (case buffers lib of
       Err why -> why
       Ok (s, back, sched) ->
-        showInt (toInt s) ++ " " ++ Std.String.unwords (L.map (\(c : UInt8) -> showInt (toInt c)) back) ++ " "
+        showInt (toInt s) ++ " " ++ S.unwords (L.map (\(c : UInt8) -> showInt (toInt c)) back) ++ " "
           ++ (case sched of { Ok u -> "scheduled"; Err why -> why }))

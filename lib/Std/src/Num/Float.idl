@@ -1,5 +1,5 @@
--- The functions of a `Float` a program draws or simulates with, as Meadow's
--- `Std.Num.Float`: square roots, sines and cosines, angles, exponentials and
+-- The functions of a `Float` a program draws or simulates with:
+-- square roots, sines and cosines, angles, exponentials and
 -- logarithms, written in Idyll from the four operations, so every runtime
 -- answers the same.
 --

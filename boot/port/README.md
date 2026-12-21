@@ -131,3 +131,14 @@ apart and linked), `Project.mw` (`new`, `init`, `add`, `clean`),
 `Workspace.mw`, `Find.mw`, `Prove.mw`, `Format.mw`, `Messages.mw`: boot/'s
 driver ports them from `idyll-driver/` and `compiler/`, with these beside
 it.
+
+One thing not to port: front/'s `Compiled.compiledOf` exported a
+definition's value as its normal form, every callee unfolded into it, where
+it meant the right-hand side as written (and `M.unwrapOr` worked the normal
+form out even where the written one was there). A package whose functions
+call each other a few levels deep took memory exponential in the depth to
+build (eight levels went past 7 GB; reported from the port of genera), and
+a large top-level value ran the checker out of memory. The Rust driver
+exports what `packages.rs` does and builds the same package in a third of
+a second at ten levels: boot/'s interfaces follow the Rust driver's.
+

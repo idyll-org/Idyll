@@ -1,12 +1,12 @@
--- Comparing: `Ord`, as Meadow's `Std.Cmp` has it, and comparing by a
+-- Comparing: `Ord`, and comparing by a
 -- function passed along, to an `Ordering`, as `Std.Num.Int.compare` is.
 --
 -- `==` and `<` are the prelude's `PartialEq` and `PartialOrd`. `Ord` says
 -- every two values are ordered, and `compare` says how: a type with a
--- `PartialOrd` has it from its `<` unless it says better. (Meadow's `Eq`,
--- a promise with no methods, is not here: `Eq` is propositional equality.)
+-- `PartialOrd` has it from its `<` unless it says better. (There is no
+-- `Eq` trait here: `Eq` is propositional equality.)
 
-use Std.Ordering (Ordering)
+use Std.Ordering (Ordering, isEqual, isLess)
 use Std.Ordering.Ordering.*
 
 @pub
@@ -94,12 +94,12 @@ thenBy first second x y = case first x y of
 -- Whether `cmp` finds them equal.
 @pub
 equalBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> Bool
-equalBy cmp x y = Std.Ordering.isEqual (cmp x y)
+equalBy cmp x y = isEqual (cmp x y)
 
 -- Whether `x` comes before `y`.
 @pub
 lessBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (x : a) -> (y : a) -> Bool
-lessBy cmp x y = Std.Ordering.isLess (cmp x y)
+lessBy cmp x y = isLess (cmp x y)
 
 -- Two lists, element by element: the first that differs decides, and a
 -- list that runs out first is the smaller.

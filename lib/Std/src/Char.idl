@@ -3,7 +3,7 @@
 -- `Std.String.chars` decodes the UTF-8 into `Char`s, `Std.String.fromChars`
 -- encodes them back.
 --
--- As Meadow's `Std.Char` is, the classification is ASCII-only, on purpose:
+-- The classification is ASCII-only, on purpose:
 -- doing it properly means shipping the Unicode character database. Every
 -- predicate here answers `False` for a character outside ASCII rather than
 -- guess, and `toUpper` and `toLower` leave it alone.

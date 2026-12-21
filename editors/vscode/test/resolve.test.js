@@ -9,7 +9,6 @@ const { candidates, pick, pickDriver } = require("../src/resolve");
 const HOME = "/home/u";
 const names = ["idyll", "idyll-front", "Idyll"];
 const inDir = (dir) => names.map((n) => path.join(dir, n));
-const meadowup = path.join(HOME, ".meadow", "bin", "idyll");
 const installed = path.join(HOME, ".idyll", "bin", "idyll");
 const onPath = path.join("/usr/local/bin", "idyll");
 const oldOnPath = path.join("/usr/local/bin", "idyll-front");
@@ -28,7 +27,6 @@ test("PATH comes first, then where installers put it, then a checkout's build", 
   assert.deepEqual(c, [
     ...inDir("/usr/local/bin"),
     ...inDir("/usr/bin"),
-    ...inDir(path.join(HOME, ".meadow", "bin")),
     ...inDir(path.join(HOME, ".idyll", "bin")),
     checkout,
   ]);
@@ -37,15 +35,9 @@ test("PATH comes first, then where installers put it, then a checkout's build", 
   assert.deepEqual(candidates("Idyll", opts({ folders: ["/src/idyll"] })), c);
 });
 
-test("what meadowup installs is found before what install.sh does", () => {
-  const c = candidates("idyll", opts());
-  assert.ok(c.indexOf(meadowup) < c.indexOf(installed));
-});
-
-test("MEADOW_HOME and IDYLL_HOME say where installers put it", () => {
-  const c = candidates("idyll", opts({ env: env({ MEADOW_HOME: "/opt/mdw", IDYLL_HOME: "/opt/idl" }) }));
-  assert.ok(c.includes(path.join("/opt/mdw", "bin", "idyll")), c.join(","));
-  assert.ok(!c.includes(meadowup), c.join(","));
+test("IDYLL_HOME says where installers put it, and is tried before ~/.idyll", () => {
+  const c = candidates("idyll", opts({ env: env({ IDYLL_HOME: "/opt/idl" }) }));
+  assert.ok(c.includes(path.join("/opt/idl", "bin", "idyll")), c.join(","));
   assert.ok(c.indexOf(path.join("/opt/idl", "bin", "idyll")) < c.indexOf(installed));
 });
 
@@ -58,7 +50,7 @@ test("windows looks for .exe, splits PATH on ;, and Idyll is idyll", () => {
   const c = candidates("idyll", { home: "C:\\Users\\u", platform: "win32", env: { PATH: "C:\\bin;C:\\other" } });
   assert.ok(c.every((p) => p.endsWith("idyll.exe") || p.endsWith("idyll-front.exe")), c.join(","));
   assert.ok(c.includes(path.join("C:\\bin", "idyll.exe")), c.join(","));
-  assert.ok(c.includes(path.join("C:\\Users\\u", ".meadow", "bin", "idyll.exe")), c.join(","));
+  assert.ok(c.includes(path.join("C:\\Users\\u", ".idyll", "bin", "idyll.exe")), c.join(","));
 });
 
 test("a build without the server is passed over for one with it", () => {

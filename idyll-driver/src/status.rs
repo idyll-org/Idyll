@@ -36,6 +36,12 @@ pub fn enable() {
     ENABLED.store(true, Ordering::Relaxed);
 }
 
+/// Stop saying things again: for a command whose output a program reads,
+/// an editor's, to which a status line is only in the way.
+pub fn disable() {
+    ENABLED.store(false, Ordering::Relaxed);
+}
+
 pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }

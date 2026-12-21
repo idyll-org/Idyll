@@ -92,6 +92,11 @@ fn unexpected_characters_become_error_tokens_and_lexing_continues() {
     let out = tokenize("x \u{2714} y");
     assert_eq!(kinds("x \u{2714} y"), [lower("x"), Error, lower("y")]);
     assert_eq!(out.diagnostics[0].message, "unexpected character '\u{2714}'");
+    assert_eq!(out.diagnostics[0].primary_span(), Span::new(2, 5));
+    // in a string's hole too, where it is
+    let out = tokenize("s = \"a ${x \u{2714}}\"");
+    assert_eq!(out.diagnostics.len(), 1);
+    assert_eq!(out.diagnostics[0].primary_span(), Span::new(11, 14));
 }
 
 #[test]

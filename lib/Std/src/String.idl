@@ -1,11 +1,10 @@
--- Strings: UTF-8 text. As Meadow's `Std.String` has it, offsets and lengths
--- are counted in *bytes*, not characters: exact for ASCII, byte-oriented
--- above U+007F. The prelude's natives underneath, `stringByteLength`,
--- `stringByteAt`, `stringSlice`, `stringIndexOf` and `stringCompare`, read a
--- string where it is, so a length or a byte costs nothing and a slice what
--- it takes. A slice through the middle of a character comes out with U+FFFD
--- in its place, so `slice` and the rest want offsets from `indexOf`, or from
--- a parser, not ones guessed.
+-- Strings: UTF-8 text. Offsets and lengths are counted in *bytes*, not
+-- characters: exact for ASCII, byte-oriented above U+007F. The prelude's
+-- natives underneath, `stringByteLength`, `stringByteAt`, `stringSlice`,
+-- `stringIndexOf` and `stringCompare`, read a string where it is, so a length
+-- or a byte costs nothing and a slice what it takes. A slice through the
+-- middle of a character comes out with U+FFFD in its place, so `slice` and the
+-- rest want offsets from `indexOf`, or from a parser, not ones guessed.
 --
 -- The characters, `Char`s (see `Std.Char`), are the bridge: `chars` decodes
 -- the UTF-8, `fromChars` encodes it, `charAt` reads one.
@@ -17,6 +16,8 @@ use Std.Num.Nat (Nat)
 use Std.Num.Nat.Nat.*
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
+use Std.Collections.List as L
+use Std.Char as C
 
 -- ---------------------------------------------------------------------------
 -- Measuring
@@ -245,7 +246,7 @@ words s = nonEmpty (split " " (trim (spaced s)))
 
 -- Every whitespace byte made a space.
 spaced : String -> String
-spaced s = fromChars (Std.Collections.List.map (\(c : Char) -> if isSpaceByte (charCode c) then ' ' else c) (chars s))
+spaced s = fromChars (L.map (\(c : Char) -> if isSpaceByte (charCode c) then ' ' else c) (chars s))
 
 nonEmpty : List String -> List String
 nonEmpty Nil = Nil
@@ -258,11 +259,11 @@ nonEmpty (w :: rest) = if isEmpty w then nonEmpty rest else w :: nonEmpty rest
 -- ASCII letters only; anything else is left alone.
 @pub
 toUpper : String -> String
-toUpper s = fromChars (Std.Collections.List.map Std.Char.toUpper (chars s))
+toUpper s = fromChars (L.map C.toUpper (chars s))
 
 @pub
 toLower : String -> String
-toLower s = fromChars (Std.Collections.List.map Std.Char.toLower (chars s))
+toLower s = fromChars (L.map C.toLower (chars s))
 
 -- ---------------------------------------------------------------------------
 -- Numbers

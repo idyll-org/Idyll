@@ -20,6 +20,7 @@
 -- `indices` gives every one of them.
 
 use Std.Num.Nat (Nat)
+use Std.Maybe (isJust, isNothing)
 
 @pub
 empty : {a : Type} -> Array a
@@ -184,11 +185,11 @@ find keep xs = case findIndex keep xs of
 
 @pub
 any : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Bool ! e
-any keep xs = Std.Maybe.isJust (findIndex keep xs)
+any keep xs = isJust (findIndex keep xs)
 
 @pub
 all : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (xs : Array a) -> Bool ! e
-all keep xs = Std.Maybe.isNothing (findIndex (\(x : a) -> if keep x then False else True) xs)
+all keep xs = isNothing (findIndex (\(x : a) -> if keep x then False else True) xs)
 
 -- Whether some element is `x`, as `eq` says.
 @pub

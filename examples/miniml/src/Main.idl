@@ -1,4 +1,4 @@
--- mini-ml: a toy ML, after Meadow's `examples/MiniML`.
+-- mini-ml: a toy ML.
 --
 --   idyll run                -- a REPL
 --   idyll run -- --demo      -- a session played through `withInput`
@@ -80,8 +80,8 @@ demoAsked Nil = False
 
 -- --- tests -------------------------------------------------------------------
 --
--- Meadow's: the parser, the checker and the evaluator each have their own,
--- and the REPL one that drives the whole thing through `Console`, with no
+-- The parser, the checker and the evaluator each have their own, and the
+-- REPL one that drives the whole thing through `Console`, with no
 -- terminal: the same `loop` that `main` calls.
 
 typeOfSource : (src : String) -> Result String String ! {Mut, Div}
