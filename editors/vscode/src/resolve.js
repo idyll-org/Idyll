@@ -11,16 +11,16 @@
 //     the shell's `PATH`. So the places an `idyll` is put are searched too:
 //     `$MEADOW_HOME/bin` (`~/.meadow/bin`), where `meadowup` puts it;
 //     `$IDYLL_HOME/bin` and `~/.idyll/bin`, where scripts/install.sh does;
-//     and a checkout of the repository open in the editor, whose front/
-//     builds it at `front/target/release/native/silo/Idyll`.
+//     and a checkout of the repository open in the editor, whose driver
+//     cargo builds at `target/release/idyll`.
 //
-//  2. **Finding the wrong one.** The Rust driver is an `idyll` too where
-//     front/ was not built, and has no `lsp`; neither has an `idyll` older
-//     than the server. Started, either fails as a server that silently never
-//     answers. So `PATH` is searched first, a program put there being the one
-//     meant, and each candidate is asked whether it serves before it is
-//     chosen. In a directory, `idyll-front` (what install.sh once called
-//     front/'s) and `Idyll` (what a build calls it) are tried after `idyll`.
+//  2. **Finding the wrong one.** An `idyll` with no `lsp` -- every one, until
+//     the compiler written in Idyll (boot/) has a language server; front/,
+//     the compiler in Meadow that had one, is gone -- fails as a server that
+//     silently never answers. So `PATH` is searched first, a program put
+//     there being the one meant, and each candidate is asked whether it
+//     serves before it is chosen. In a directory, `idyll-front` (what
+//     install.sh once called front/'s) and `Idyll` are tried after `idyll`.
 
 const cp = require("child_process");
 const fs = require("fs");
@@ -57,9 +57,9 @@ function candidates(configured, opts = {}) {
   for (const dir of dirs) {
     for (const name of names) out.push(path.join(dir, name));
   }
-  // Then a checkout's own, built in front/ (`meadow build --release`).
+  // Then a checkout's own driver, built by cargo.
   for (const folder of folders) {
-    out.push(path.join(folder, "front", "target", "release", "native", "silo", "Idyll" + suffix));
+    out.push(path.join(folder, "target", "release", "idyll" + suffix));
   }
 
   // where names are not told apart by case, `Idyll` is `idyll` again

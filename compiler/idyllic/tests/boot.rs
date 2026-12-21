@@ -1,6 +1,6 @@
 //! The compiler written in Idyll, `boot/`, checked against this one, pass by
-//! pass, as `front/` is (`tests/front.rs`): each pass of `boot/` writes what
-//! it made as text, a dump after a line `== <file>`, and the same pass here
+//! pass (the harness is `support/differential.rs`): each pass of `boot/`
+//! writes what it made as text, a dump after a line `== <file>`, and the same pass here
 //! is written the same way, over every program of the corpora and
 //! `boot/`'s own sources.
 //!
@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 #[allow(dead_code)]
 mod tutorial_examples;
 
-#[path = "support/front.rs"]
+#[path = "support/differential.rs"]
 #[allow(dead_code)]
 mod harness;
 use harness::*;

@@ -1,10 +1,12 @@
 # boot/: Idyll's compiler, in Idyll
 
 The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
-builds itself. It is the same compiler as the Rust one (`compiler/`) and
-front/'s (in Meadow), written a pass at a time, and each pass is held to
-the Rust compiler's on the same programs before the next is begun, as
-front/ was and as MeadowBoot is to Meadow's.
+builds itself. It is the same compiler as the Rust one (`compiler/`),
+written a pass at a time, and each pass is held to the Rust compiler's on
+the same programs before the next is begun, as MeadowBoot was to Meadow's.
+It takes over from front/, the compiler written in Meadow, which was
+removed with Meadow; what front/ had and the Rust compiler has not is to
+come here (*front/'s features, to port*, below).
 
 ## Where it is
 
@@ -19,7 +21,7 @@ front/ was and as MeadowBoot is to Meadow's.
 | Cut | | |
 | The driver: packages, builds | | |
 
-"Every program" is front/'s corpus (`compiler/idyllic/tests/corpus/`, the
+"Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser and of the renamer that the corpus has few of: 1899
@@ -28,12 +30,11 @@ programs, 78 corners of lexing and parsing, and 71 of renaming.
 ## How it is checked
 
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
-`== <file>`, as front/ writes its own. `compiler/idyllic/tests/boot.rs`
+`== <file>`. `compiler/idyllic/tests/boot.rs`
 builds boot/ with the Rust compiler, as native code on Silo (`idyllic boot
 -o ..`, which needs `meadow` on the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
-written the same way. It shares front/'s harness
-(`tests/support/front.rs`).
+written the same way, with the harness in `tests/support/differential.rs`.
 
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
@@ -42,8 +43,7 @@ cd boot && idyll run -- parse ../examples/hello/src/Main.idl
 cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 ```
 
-Each pass ports the Rust pass, not front/'s: the Rust compiler is the
-reference both are held to.
+Each pass ports the Rust pass: the Rust compiler is the reference.
 
 ## The lexer
 
@@ -82,7 +82,8 @@ patterns and declarations in `Parse.idl`, a program's items in `Items.idl`,
 records, traits, instances and `@derive` desugared there as the Rust parser
 desugars them. Operator chains are grouped by fixity as they are read, the
 fixities read off the file's tokens first (`declared`). The tree
-(`Syntax.idl`) is written out as `tests/front.rs`'s `w::program` writes the
+(`Syntax.idl`) is written out as `tests/support/differential.rs`'s
+`w::program` writes the
 Rust one (`Dump.idl`).
 
 What the lexer or the layout reports makes the dump `(error)`, as the
@@ -127,6 +128,38 @@ cells it leaves (the maps in them are persistent, so a copy is a cell
 each). What is wrong is counted, not said: a program with anything wrong
 is `(error)`, as on the Rust side. The one program with a float the parser
 cannot yet print (above) that renames is counted `(unsupported)`.
+
+## front/'s features, to port
+
+front/, the compiler written in Meadow, was the `idyll` that shipped, and
+had these, which the Rust compiler has not. They were removed with it, and
+come here once the passes they stand on are (most need the checker). Each
+is at its path in front/ as of commit `e7a603a`, the last of `master` with
+front/ in it (`git show e7a603a:front/src/Server.mw`):
+
+- **The language server**, `idyll lsp` (`Server.mw`, `Session.mw`, ~2400
+  lines): diagnostics checked in the file's package, hover with doc
+  comments, definitions across files, references and rename, completion,
+  outline, semantic colouring, formatting, inlay hints, a code lens per
+  `@test`, and an `idyll/ir` request. The VS Code extension
+  (`editors/vscode`) starts one wherever an `idyll` serves it, and
+  highlights until then.
+- **The agent server**, `idyll agent` (`Agent.mw`, `Harness.mw`): the
+  Model Context Protocol, with `check`, `goals`, `typeAt`, `search`,
+  `prove`, `tactic` and `fill`.
+- **Tactic mode** in the REPL (`Tactic.mw`, `Items.mw`, `Spelled.mw`):
+  `:tactic ?g`, `:by` with intro, exact, refine, apply, cases, induction,
+  rewrite, search and undo, `:qed`, `:abandon`.
+- **The course**, `:learn` (`Course.mw`, `Trust.mw`, `Paint.mw`, ~1600
+  lines): twenty lessons on dependent types, with `:hint`, `:check`,
+  `:answer`, `:solution`, `:edit`, and a check that refuses proofs resting
+  on goals, natives or `@terminating`.
+- **The REPL's smaller ones** (`Prompt.mw`): `:prove ?goal` with the goal's
+  context, `:declarations`, `:theme`, the session checked as one program,
+  and entries run on the CEK machine (`Cek.mw`) where no runtime is.
+- **Commands**: `check`, `replay` (the tour and the course as a self-test),
+  and the runtime found through its installer as well as `PATH`. (`new`
+  and `idyll-fmt` were taken into the Rust driver when front/ went.)
 
 ## The bootstrap
 

@@ -1,6 +1,6 @@
 -- IdyllBoot: Idyll's compiler, written in Idyll. For now its passes'
--- dumps, each after a line `== <file>`, as front/ writes them, for the
--- tests that hold each pass to the Rust compiler's
+-- dumps, each after a line `== <file>`, for the tests that hold each pass
+-- to the Rust compiler's
 -- (`compiler/idyllic/tests/boot.rs`):
 --
 --   IdyllBoot tokens FILES...    each file's tokens, laid out

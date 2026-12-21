@@ -1,7 +1,8 @@
 -- The renamed program, as the Rust compiler's `idyllic-hir` has it: every
 -- name resolved to the unique its binder was given, signatures paired
 -- with their equations, records and sequences taken apart. And the way
--- `compiler/idyllic/tests/support/front.rs`'s `h::module` writes it out.
+-- `compiler/idyllic/tests/support/differential.rs`'s `h::module` writes it
+-- out.
 --
 -- The Rust HIR keeps where each node was written, and the names with more
 -- than one meaning, in tables beside the tree, by node; here a name keeps

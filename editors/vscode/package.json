@@ -1,12 +1,12 @@
 {
 	"name": "idyll",
 	"displayName": "Idyll",
-	"description": "Language support for Idyll: syntax highlighting, and, from front/'s language server (`Idyll lsp`), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save, a test runner and an IR view.",
+	"description": "Language support for Idyll: syntax highlighting and a test runner; and, from a language server (`idyll lsp`, which no idyll has until the compiler written in Idyll does), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
 	"version": "0.1.0",
 	"publisher": "ChrisMcDearman",
 	"repository": {
 		"type": "git",
-		"url": "https://github.com/meadow-lang/idyll"
+		"url": "https://github.com/idyll-org/Idyll"
 	},
 	"categories": [
 		"Programming Languages"
@@ -49,7 +49,7 @@
 				"idyll.server.path": {
 					"type": "string",
 					"default": "idyll",
-					"description": "Path to `idyll`, whose `idyll lsp` is the language server. Left at `idyll`, it is looked for on your PATH, in $MEADOW_HOME/bin (~/.meadow/bin, where `meadowup` installs it), in $IDYLL_HOME/bin and ~/.idyll/bin, and, in a trusted workspace, at front/target/release/native/silo/Idyll in an open folder."
+					"description": "Path to `idyll`, whose `idyll lsp` is the language server. Left at `idyll`, it is looked for on your PATH, in $MEADOW_HOME/bin (~/.meadow/bin, where `meadowup` installs it), in $IDYLL_HOME/bin and ~/.idyll/bin, and, in a trusted workspace, at target/release/idyll in an open folder."
 				},
 				"idyll.driver.path": {
 					"type": "string",

@@ -55,5 +55,5 @@ the editor. Each is a call or two over the table, as in the Meadow bindings.
 
 mira builds a game's Meadow scripts with MeadowBoot. For `.idl` scripts it
 would run Idyll's compiler the same way: the script and these bindings as one
-package, built into a library with `idyllic -o lib<name>.so <dir>` (or front/'s
+package, built into a library with `idyllic -o lib<name>.so <dir>` (or
 `idyll build`, once it builds libraries too), then loaded as any plugin is.

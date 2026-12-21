@@ -1485,6 +1485,15 @@ passes its tests against the separated back end.
 
 ## The compiler in Meadow: `front/`
 
+**Removed 2026-12-21** (Chris), as Meadow is retired: front/ is gone from
+the repository, the Rust driver (`idyll-driver/`) is the `idyll` released
+and installed, and the compiler written in Idyll (`boot/`, below) takes
+over from front/ as the second compiler held to the Rust one. What front/
+had and the Rust compiler has not (the language server, the agent server,
+tactic mode, the course, a few REPL commands) is listed in boot/'s section,
+to be ported there; front/'s source is at commit `e7a603a`. What follows is
+the record of front/ as it was.
+
 **Decided 2026-10-15** (Chris): Idyll's compiler is written again in Meadow,
 with [Lingua](https://github.com/meadow-lang/Lingua), as the package
 `front/`. It lowers to Cut (`docs/CUT.md` in the Meadow repository) and
@@ -1691,7 +1700,7 @@ written in Idyll, the runtimes matching the Rust ones exactly in the
 low-level fragment). Idyll's compiler written again in Idyll, so that Idyll
 builds itself: the package `boot/` (`IdyllBoot`), ported from the Rust
 compiler pass by pass and held to it by `compiler/idyllic/tests/boot.rs`,
-on front/'s harness and corpus, with boot/ built by the Rust compiler as
+on the corpus front/ was held to, with boot/ built by the Rust compiler as
 native code. `boot/README.md` has it pass by pass.
 
 - [x] **Tokens and layout** (`Lex.idl`, `Layout.idl`): logos's longest
@@ -1722,6 +1731,18 @@ native code. `boot/README.md` has it pass by pass.
 - [ ] **Types**: the checker.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
+- [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had
+  and the Rust compiler has not, ported from front/ as of `e7a603a` once
+  the passes they stand on are here (`boot/README.md`, *front/'s features,
+  to port*):
+  - [ ] the language server, `idyll lsp`, which the VS Code extension
+    starts wherever an `idyll` serves it (it highlights until then);
+  - [ ] the agent server, `idyll agent` (MCP);
+  - [ ] the REPL's tactic mode (`:tactic`, `:by`, `:qed`);
+  - [ ] the course, `:learn`, with its check of what a proof rests on;
+  - [ ] `:prove ?goal`, `:declarations`, `:theme`, the session checked as
+    one program, entries run on the CEK machine where no runtime is;
+  - [ ] `check` and `replay`.
 - [ ] **Self-hosting**: boot/ built by the Rust compiler (stage 1) builds
   boot/ (stage 2), and stage 2's Cut of boot/ is stage 1's, byte for byte.
   The Rust compiler stays stage 0 until a release built without it has

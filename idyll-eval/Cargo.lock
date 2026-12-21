@@ -283,13 +283,6 @@ dependencies = [
  "idyllic-builtins",
  "idyllic-cut",
  "idyllic-diagnostics",
- "idyllic-hir",
- "idyllic-layout",
- "idyllic-lexer",
- "idyllic-parser",
- "idyllic-rename",
- "idyllic-scc",
- "idyllic-span",
  "idyllic-typecheck",
  "idyllic-world",
 ]
