@@ -225,7 +225,9 @@ fieldTypes ((c, Fields ts) :: rest) = appendList ts (fieldTypes rest)
 fieldTypes ((c, CSig ty) :: rest) = appendList (domains ty) (fieldTypes rest)
 
 -- Whether `t` mentions `name` where nothing binds it again, as `substitute`
--- would replace it.
+-- would replace it. (Each round is on a part of `t`; `or` hides that from
+-- the termination checker.)
+@terminating
 mentions : (t : Term) -> (name : String) -> Bool
 mentions (TVar x) name = x == name
 mentions (TPi x icit g dom cod) name =
@@ -242,13 +244,19 @@ mentions (TEff a b) name = mentions a name or mentions b name
 mentions (TRow ls tl) name = mentionsAny ls name or (case tl of { Just t -> mentions t name; Nothing -> False })
 mentions (TSeq es) name = mentionsAny es name
 mentions (TArray es) name = mentionsAny es name
-mentions (TRecord r fs) name = mentionsAny (mapList (\(f : (String, Term)) -> case f of { (x, t) -> t }) fs) name
+mentions (TRecord r fs) name = mentionsFields fs name
 mentions (TProj e f) name = mentions e name
 mentions other name = False
 
+@terminating
 mentionsAny : (ts : List Term) -> (name : String) -> Bool
 mentionsAny Nil name = False
 mentionsAny (t :: rest) name = mentions t name or mentionsAny rest name
+
+@terminating
+mentionsFields : (fs : List (String, Term)) -> (name : String) -> Bool
+mentionsFields Nil name = False
+mentionsFields ((f, t) :: rest) name = mentions t name or mentionsFields rest name
 
 lengthOf : {a : Type} -> (xs : List a) -> Int
 lengthOf Nil = 0
