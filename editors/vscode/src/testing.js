@@ -1,5 +1,5 @@
 // Running one test: the "Test" lens above a `@test`, and "Idyll: Run Test" on
-// the one under the cursor, as Meadow's extension runs one.
+// the one under the cursor.
 //
 // It runs `idyll test` itself, as a task, rather than anything of its own. So
 // a test run from here is the same build and the same output as the command
@@ -66,7 +66,7 @@ async function testFunction(target) {
   if (command && !tests) {
     return vscode.window.showErrorMessage(
       `\`${command}\` cannot run a single test: it has no \`idyll test --exact\`. ` +
-        "Install a newer one (`meadowup install idyll`), or set `idyll.driver.path` to it."
+        "Install a newer one (`idyllup install idyll`), or set `idyll.driver.path` to it."
     );
   }
 

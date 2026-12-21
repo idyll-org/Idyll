@@ -49,7 +49,7 @@
 				"idyll.server.path": {
 					"type": "string",
 					"default": "idyll",
-					"description": "Path to `idyll`, whose `idyll lsp` is the language server. Left at `idyll`, it is looked for on your PATH, in $MEADOW_HOME/bin (~/.meadow/bin, where `meadowup` installs it), in $IDYLL_HOME/bin and ~/.idyll/bin, and, in a trusted workspace, at target/release/idyll in an open folder."
+					"description": "Path to `idyll`, whose `idyll lsp` is the language server. Left at `idyll`, it is looked for on your PATH, in $IDYLL_HOME/bin and ~/.idyll/bin (where `idyllup` installs it), and, in a trusted workspace, at target/release/idyll in an open folder."
 				},
 				"idyll.driver.path": {
 					"type": "string",
