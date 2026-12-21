@@ -1244,10 +1244,16 @@ shows a type.
   what crosses to a thread is unrestricted. `examples/threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
-  first operation. Not yet: a thread's releases (`bracket`, `finally`,
-  `defer`, over `threadDefer` and `threadTake`), `race` and `timeout`;
-  `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
-  than handle there.
+  first operation. A thread's releases, `race`, `timeout` and an `abort`
+  in a thread are done too (2026-12-21): `bracket`, `finally` and `defer`
+  over the runtimes' release stack (the natives `threadDefer` and
+  `threadTake`), run newest first where their bracket ends or on the
+  thread's way out, however it ends; `race` and `timeout` over them, as
+  Meadow had them; and `spawn` takes `Eff`, handling `abort` in the thread
+  by failing it (the native `threadFail`, the runtime's `abort`), so its
+  releases run and `await` fails with the message. In the first thread, a
+  program that uses releases stops by the runtime's `abort` too, after
+  them. Not yet: `Compact`.
 - [ ] **Macros**.
 - [ ] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
   writes with positions and names, started by `idyll dap` and VS Code's F5

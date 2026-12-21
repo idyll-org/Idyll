@@ -1236,9 +1236,10 @@ effect Stm where
   retrySignal : {a : Type} -> () -> a
   conflictSignal : {a : Type} -> () -> a
 
--- What a thread may do: only what the runtime answers itself, since it
--- starts with no handlers. Another effect it uses it handles itself.
--- (`Abort`, which the program's entry handles, is not here.)
+-- What the runtime answers itself, which is what a thread starts with, having
+-- no handlers. Another effect a thread uses it handles itself. (`Abort`,
+-- which the program's entry handles, is not here: `Std.Thread.spawn`
+-- handles it in a thread, by failing the thread.)
 effect Runtime = {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}
 
 @native
@@ -1268,6 +1269,25 @@ threadCancel : {a : Type} -> Task a -> () ! Thread
 
 @native
 threadCancelled : () -> Bool ! Thread
+
+-- Push `release` on this thread's release stack, and answer its key. It
+-- runs when a `threadTake` takes it back, or when the thread ends, however
+-- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
+-- these two).
+@native
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+
+-- Take back the newest release whose key is at least `key`, if there is
+-- one, to run in place; a cancel is held off while it runs, until a
+-- `threadTake` says (`True`) that the one it took has run.
+@native
+threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}) ! Thread
+
+-- Fail this thread with `message`, as a division by zero fails it, its
+-- releases run on its way out: how `Std.Thread` ends a thread that
+-- performs `abort`. (In the program's first thread, the program stops.)
+@native
+threadFail : {a : Type} -> (message : String) -> a ! Thread
 
 @native
 channelNew : {a : Type} -> () -> Channel a ! Thread

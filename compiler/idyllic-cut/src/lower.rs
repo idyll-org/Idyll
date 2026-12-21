@@ -277,6 +277,9 @@ struct Lower<'t> {
     /// what C may call: each definition, the name C calls it by, and how
     /// what it answers is held
     c_exports: Vec<(usize, String, Rep)>,
+    /// whether the program may put a release on a thread's release stack
+    /// (see [`Lower::abort_handler`])
+    releases: bool,
     /// the natives with no primitive whose `def`s have been made
     natives_made: std::collections::HashSet<Native>,
     /// The lambda that is the body of the closure being made, if that is
@@ -462,8 +465,10 @@ fn lower_once(
         c_exports,
         show_defs: Vec::new(),
         show_int: None,
+        releases: false,
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
+    l.releases = l.uses_releases(program);
     // the context every program starts in: the builtins, then the primitives
     let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
@@ -697,6 +702,17 @@ impl Lower<'_> {
             return body;
         };
         let (message, line, r, kc, u, w) = (self.name("message"), self.name("line"), self.name("r"), self.name("k"), self.name("u"), self.name("u"));
+        // A program that puts releases on its thread's release stack
+        // (`Std.Thread`'s `bracket`) has them run when it aborts, as a
+        // thread's are when it fails: the runtime's `abort` stops it, with
+        // the message on standard error and status 1, once they have.
+        if self.releases {
+            let clause_body = Statement::Prim("abort".into(), vec![Producer::Var(message.clone())], vec![Consumer::Var(kc.clone())]);
+            let clause = Clause { op: abort_s, params: vec![Binder { name: message, rep: Rep::Str }], resumption: r, cont: kc, body: clause_body };
+            let (x, kr) = (self.name("x"), self.name("k"));
+            let ret = (Binder { name: x.clone(), rep }, kr.clone(), Statement::Cut(Producer::Var(x), Consumer::Var(kr)));
+            return Statement::Handle(Box::new(Handle { clauses: vec![clause], ret, body_cont: b, body, cont: k }));
+        }
         let then_exit = Statement::Perform(
             exit_s,
             vec![Producer::Int(1)],
@@ -1143,6 +1159,13 @@ impl Lower<'_> {
             self.vals.push(Val { symbol: symbol.clone(), rep, body });
             Slot::Val(symbol.clone())
         }
+    }
+
+    /// Whether the program may put a release on a thread's release stack:
+    /// whether one of its definitions mentions `threadDefer`.
+    fn uses_releases(&self, program: &Core) -> bool {
+        let Some(u) = self.natives.iter().find(|(_, n)| n.native == Native::ThreadDefer).map(|(u, _)| *u) else { return false };
+        mentions(program, u) || self.recs.values().any(|d| mentions(&d.core, u))
     }
 
     /// The prelude's `abort`, if computing `c` may perform it.
@@ -3629,7 +3652,9 @@ impl Lower<'_> {
             Native::SetRef => &[Rep::Ptr, Rep::Any],
             // a thread's, a channel's and a transaction's (`threadSpawn` is
             // a `def`, which says how the thread's answer is held)
-            Native::ThreadAwait | Native::ThreadCancel | Native::ChannelReceive | Native::StmRead => &[Rep::Ptr],
+            Native::ThreadAwait | Native::ThreadCancel | Native::ChannelReceive | Native::StmRead | Native::ThreadDefer => &[Rep::Ptr],
+            Native::ThreadTake => &[Rep::I64, Rep::Bool],
+            Native::ThreadFail => &[Rep::Str],
             Native::ThreadYield
             | Native::ThreadCancelled
             | Native::ChannelNew
