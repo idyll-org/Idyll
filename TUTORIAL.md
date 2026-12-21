@@ -396,14 +396,22 @@ Supported escapes:
 | `\0` `\a` `\b` `\f` `\v` | NUL, bell, backspace, form feed, vertical tab |
 | `\\` `\"` `\'` | backslash, double quote, single quote   |
 | `\$`          | a dollar, where `${` would start a hole  |
-| `\xNN`        | code point, 1–2 hex digits               |
-| `\uNNNN`      | code point, 1–4 hex digits               |
-| `\UNNNNNNNN`  | code point, 1–8 hex digits               |
+| `\xNN`        | code point, exactly 2 hex digits         |
+| `\uNNNN`      | code point, exactly 4 hex digits         |
+| `\u{N}`       | code point, 1–6 hex digits in braces     |
+| `\UNNNNNNNN`  | code point, exactly 8 hex digits         |
 
 ```idris
 > "café \x41"
 "café A" : String
+> "\u00e9a \u{1F600}abc \U0001F600!"
+"éa 😀abc 😀!" : String
 ```
+
+An escape with digits takes exactly as many as it says and no more, so the
+text after it is never read as part of it: `"\u00e9a"` is `éa`. Fewer
+digits are an error saying how many are wanted; the braced form is the one
+for writing a code point without leading zeros.
 
 An unknown escape is reported, and the character after the backslash is
 kept as-is so checking can continue.
@@ -4519,9 +4527,17 @@ input can still be checked.
 letters, digits, `_` or `'` (so `x'` and `go_2` are fine). Names you bind
 must be lower-case.
 
-**Reserved words.** `let`, `in`, `data`, `where`, `case`, `of`, `if`,
-`then`, `else`, `effect`, `handle`, `with`, `use`, `module`, `and`, `or`,
+**Reserved words.** `let`, `in`, `data`, `where`, `case`, `if`,
+`then`, `else`, `effect`, `with`, `use`, `module`, `and`, `or`,
 `inf` and `Type` are used today. `mod` is reserved and can't be used as a name.
+`of` and `handle` are keywords only where they do a keyword's work, and
+names everywhere else (a function `handle`, a field `of`): `of` where it
+ends a `case`'s scrutinee, and `handle` where it starts a handler,
+`handle e with ..`. In a scrutinee, an `of` that is a name goes first
+(`case of x of`), after a `.` (`case r.of of`), or in parentheses; and
+`handle x` with no `with` after it is the function `handle` applied to `x`.
+A handler written directly inside another's expression goes in
+parentheses: `handle (handle e with ..) with ..`.
 `type` and `do` are ordinary names: an alias is a definition, and one
 effect follows another with `let _ =`.
 `impossible` and `otherwise` mean something only where an equation's

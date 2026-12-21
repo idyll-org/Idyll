@@ -22,7 +22,7 @@ pub enum Token {
     /// been reported for it.  Malformed literals are recognised here so they
     /// can be reported precisely rather than as stray characters.
     #[regex(r#""([^"\\\n\r\x0c]|\\[^\n\r\x0c])*"#, crate::unterminated_string)]
-    #[regex(r"'([^'\\\n\r\x0c]|\\[^\n\r\x0c])", crate::unterminated_char)]
+    #[regex(r"'([^'\\\n\r\x0c]|\\[^\n\r\x0c]|\\[xuU][0-9A-Fa-f{}]+)", crate::unterminated_char)]
     #[token("'", crate::unterminated_char)]
     #[token("''", crate::empty_char)]
     Error,
@@ -83,7 +83,11 @@ pub enum Token {
     InterpStart(String),
     InterpMid(String),
     InterpEnd(String),
-    #[regex(r"'([^'\\\n\r\x0c]|\\[^\n\r\x0c])'", crate::character)]
+    /// One character, or one escape: `'a'`, `'\n'`, and the escapes with
+    /// digits, `'\x41'`, `'\u00E9'`, `'\u{1F600}'`, `'\U0001F600'`, whose
+    /// digits (and braces) are read to the closing quote and checked by the
+    /// callback.
+    #[regex(r"'([^'\\\n\r\x0c]|\\[^\n\r\x0c]|\\[xuU][0-9A-Fa-f{}]+)'", crate::character)]
     Char(char),
 
     #[token("(")]

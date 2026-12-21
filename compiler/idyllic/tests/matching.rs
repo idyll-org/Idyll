@@ -572,3 +572,26 @@ fn an_implicit_pattern_where_none_is_to_match_is_an_error() {
     rejects("f : Int -> Int\nf {x} = x\n", &[misplaced]);
     rejects("f : Int -> Int -> Int\nf x {y} = x\n", &[misplaced]);
 }
+
+// `of` is a keyword only where it ends a `case`'s scrutinee, and a name
+// everywhere else. In a scrutinee, an `of` straight after the `case` or
+// after a `.` is a name, and one anywhere else goes in parentheses.
+#[test]
+fn of_is_a_name_where_it_ends_no_scrutinee() {
+    let of_fn = "of : Int -> Int\nof n = n * 2\n\n";
+    assert_eq!(result(&format!("{of_fn}of 4")), "8 : Int");
+    assert_eq!(result(&format!("{of_fn}case of 2 of\n  4 -> of 10\n  _ -> 0\n")), "20 : Int");
+    assert_eq!(result(&format!("{of_fn}case 1 + (of 2) of\n  5 -> 1\n  _ -> 0\n")), "1 : Int");
+    // a parameter named `of` opens no block
+    assert_eq!(result("g : Int -> Int\ng of = of + 1\n\nh : Int\nh = 2\n\ng h"), "3 : Int");
+    // a field, read in a scrutinee
+    assert_eq!(
+        result("record Span = { of : Int, to : Int }\n\ns : Span\ns = Span { of = 1, to = 3 }\n\ncase s.of of\n  1 -> s.to\n  _ -> 0\n"),
+        "3 : Int"
+    );
+    // nested cases, each with its own `of`
+    assert_eq!(
+        result(&format!("{of_fn}case (case of 1 of\n  2 -> 3\n  _ -> 4) of\n  3 -> case 5 of\n    of -> of\n  _ -> 0\n")),
+        "5 : Int"
+    );
+}

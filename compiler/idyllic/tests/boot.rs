@@ -101,6 +101,12 @@ const LEXICAL_CORNERS: &[&str] = &[
     "a `div` b `M.f` `M.` `x y` ` `1",
     // characters no token starts with, and spaces of every kind
     "x ¬ y ∞ → z\x0cw\x05v\x0bu\r\nt\rs",
+    // escapes with digits, in strings, characters and holes, and an
+    // escape's digits read only as far as it takes them
+    "\"\\u{1F600}abc \\U0001F600x \\u00e9a \\x41B\" '\\x41' '\\u{7d}' '\\U0001F600' '\\u12' '\\u00e9 x\n\"a${f '\\u{7d}'}b\"",
+    // `of` and `handle` where they are names, and where they are keywords
+    "of = 1\nf of = case of of\n  of -> of\ng = case r.of of\n  A -> M.of\nh = case f (of x) of { y -> y }",
+    "handle = 1\nf handle = handle\ng = handle x with\n  handle k -> handle k\nh = (handle 1, handle (handle 2) with\n  op k -> k)\ni = handle handle 1 + handle with { op k -> k }\nj = handle\n  handle\nk = \\handle -> handle . handle",
     // layout around all of it
     "f = let x = 1\n        y = 2\n  in x\ng = case x of\n  A -> (case y of\n    B -> 1)\n  C -> #[1;\n 2]\nh = { a = 1 }\n",
     "data V where\nx = 1\nf = let { a = 1 }\n in a\ng = do\n  }\n",
@@ -174,6 +180,14 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    "x = \"\\u00e9a\\U0001F600b\\u{1F600}c\\x41d\\u{0}\"\ny = '\\u{7d}'\nz = '\\x41'\nw = \"${'\\u{7b}'}\"",
+    "x = \"\\u12\"",
+    "x = \"\\u{}\"",
+    "x = '\\u{110000}'",
+    "x = \"\\u{1234567}\"",
+    "x = \"\\U1F600\"",
+    "x = \"\\u{12\"",
+    "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
 ];
 
 #[test]
@@ -298,6 +312,9 @@ const RENAME_CORNERS: &[&str] = &[
     "x = #[1; 2; 3]\ny = [1, 2]\nz = case x of\n  #[a] -> a\n  _ -> 0",
     "f x = let [y] = x in y\ng = let (a, b) = (1, 2) in a",
     "data T = T Int\nf : T -> Int\nf (T n) = n\nv = T 3",
+    // `of` and `handle` as names: functions, parameters, fields, an operation
+    "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
+    "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
 ];
 
 #[test]
