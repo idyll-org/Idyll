@@ -106,7 +106,7 @@ fn looked_at(p: &Program, certain: bool) -> Vec<String> {
         c.enter(d);
         let mut env = Scope::of(d);
         env.conts.insert(d.conts[0].clone(), Dest::Result);
-        c.quiet(|c| c.statement(&d.body, &env, &mut flows));
+        c.quiet(|c| c.statement(&d.body, &mut env, &mut flows));
         c.gives.insert(&d.symbol, flows);
     }
     for d in &p.defs {
@@ -118,13 +118,13 @@ fn looked_at(p: &Program, certain: bool) -> Vec<String> {
             _ => Dest::Result,
         };
         env.conts.insert(d.conts[0].clone(), dest);
-        c.statement(&d.body, &env, &mut Vec::new());
+        c.statement(&d.body, &mut env, &mut Vec::new());
     }
     for v in &p.vals {
         c.at = Some(v.symbol.clone());
         c.descs.clear();
-        let env = Scope { halt: Some(v.rep.clone()), ..Scope::default() };
-        c.statement(&v.body, &env, &mut Vec::new());
+        let mut env = Scope { halt: Some(v.rep.clone()), ..Scope::default() };
+        c.statement(&v.body, &mut env, &mut Vec::new());
     }
     c.errors
 }
@@ -164,16 +164,37 @@ impl Scope {
         Scope { vars: d.params.iter().map(|b| (b.name.clone(), b.rep.clone())).collect(), ..Scope::default() }
     }
 
-    fn with(&self, binders: &[Binder]) -> Scope {
-        let mut s = self.clone();
-        s.vars.extend(binders.iter().map(|b| (b.name.clone(), b.rep.clone())));
-        s
+    /// `f`, with `vars` and `conts` bound as well: each put in place, and
+    /// what it hid put back once `f` is done.  The scope is not copied for
+    /// it: binders nest as deep as a list literal is long, `μ̃ x.` in `μ̃ y.`
+    /// for each element, and a copy at each made checking one quadratic.
+    fn within<R>(&mut self, vars: Vec<(String, Rep)>, conts: Vec<(String, Dest)>, f: impl FnOnce(&mut Scope) -> R) -> R {
+        let vars: Vec<(String, Option<Rep>)> = vars.into_iter().map(|(x, r)| (x.clone(), self.vars.insert(x, r))).collect();
+        let conts: Vec<(String, Option<Dest>)> = conts.into_iter().map(|(k, d)| (k.clone(), self.conts.insert(k, d))).collect();
+        let out = f(self);
+        for (x, hid) in vars.into_iter().rev() {
+            match hid {
+                Some(r) => _ = self.vars.insert(x, r),
+                None => _ = self.vars.remove(&x),
+            }
+        }
+        for (k, hid) in conts.into_iter().rev() {
+            match hid {
+                Some(d) => _ = self.conts.insert(k, d),
+                None => _ = self.conts.remove(&k),
+            }
+        }
+        out
     }
 
-    fn jumping(&self, k: &str, to: Dest) -> Scope {
-        let mut s = self.clone();
-        s.conts.insert(k.into(), to);
-        s
+    /// `f`, with `binders` bound as well.
+    fn with<R>(&mut self, binders: &[Binder], f: impl FnOnce(&mut Scope) -> R) -> R {
+        self.within(binders.iter().map(|b| (b.name.clone(), b.rep.clone())).collect(), Vec::new(), f)
+    }
+
+    /// `f`, with the continuation `k` taking what it is given as `to` says.
+    fn jumping<R>(&mut self, k: &str, to: Dest, f: impl FnOnce(&mut Scope) -> R) -> R {
+        self.within(Vec::new(), vec![(k.into(), to)], f)
     }
 }
 
@@ -237,7 +258,7 @@ impl<'p> Checker<'p> {
     }
 
     /// How the value `p` makes is held.
-    fn producer(&mut self, p: &Producer, env: &Scope) -> Held {
+    fn producer(&mut self, p: &Producer, env: &mut Scope) -> Held {
         Some(match p {
             Producer::Var(x) => match env.vars.get(x) {
                 Some(r) => r.clone(),
@@ -301,11 +322,9 @@ impl<'p> Checker<'p> {
             }
             Producer::Cocase(methods) => {
                 for m in methods {
-                    let mut inner = env.with(&m.params);
-                    for k in &m.conts {
-                        inner.conts.insert(k.clone(), Dest::Elsewhere);
-                    }
-                    self.statement(&m.body, &inner, &mut Vec::new());
+                    let vars = m.params.iter().map(|b| (b.name.clone(), b.rep.clone())).collect();
+                    let conts = m.conts.iter().map(|k| (k.clone(), Dest::Elsewhere)).collect();
+                    env.within(vars, conts, |env| self.statement(&m.body, env, &mut Vec::new()));
                 }
                 Rep::Ptr
             }
@@ -336,7 +355,7 @@ impl<'p> Checker<'p> {
 
     /// The values `args` given to `params`: what each representation
     /// variable of theirs is, by the descriptors among them.
-    fn given(&mut self, to: &str, args: &[Producer], params: &[Binder], rep_vars: &[(String, String)], env: &Scope) -> HashMap<String, Rep> {
+    fn given(&mut self, to: &str, args: &[Producer], params: &[Binder], rep_vars: &[(String, String)], env: &mut Scope) -> HashMap<String, Rep> {
         if args.len() != params.len() {
             self.wrong(format!("{to} takes {}, and is given {}", params.len(), args.len()));
         }
@@ -358,7 +377,7 @@ impl<'p> Checker<'p> {
     }
 
     /// A value held as `held` given to `k`.
-    fn give(&mut self, p: Option<&Producer>, held: Held, k: &Consumer, env: &Scope, flows: &mut Vec<Flow>) {
+    fn give(&mut self, p: Option<&Producer>, held: Held, k: &Consumer, env: &mut Scope, flows: &mut Vec<Flow>) {
         let unit = matches!(p, Some(Producer::Unit));
         if let (Some(p), Consumer::MuTilde(Binder { rep, .. }, _)) = (p, k) {
             self.seen_as_any(Some(p), held.as_ref(), rep, "what is bound");
@@ -400,7 +419,7 @@ impl<'p> Checker<'p> {
                 if !again || opened && !matches!(x.rep, Rep::Var(_)) {
                     check(self, &x.rep, &format!("`{}`", x.name));
                 }
-                self.statement(s, &env.with(std::slice::from_ref(x)), flows);
+                env.with(std::slice::from_ref(x), |env| self.statement(s, env, flows));
             }
             Consumer::Case(arms) => {
                 check(self, &Rep::Ptr, "what is matched on");
@@ -427,7 +446,7 @@ impl<'p> Checker<'p> {
                             }
                         }
                     }
-                    self.statement(&arm.body, &env.with(&arm.fields), flows);
+                    env.with(&arm.fields, |env| self.statement(&arm.body, env, flows));
                 }
             }
             Consumer::Method(_, args, conts) => {
@@ -467,7 +486,7 @@ impl<'p> Checker<'p> {
         out
     }
 
-    fn statement(&mut self, s: &Statement, env: &Scope, flows: &mut Vec<Flow>) {
+    fn statement(&mut self, s: &Statement, env: &mut Scope, flows: &mut Vec<Flow>) {
         match s {
             Statement::Cut(Producer::Mu(k, body), c) => {
                 // where what it gives goes: straight to the one that binds it
@@ -477,7 +496,7 @@ impl<'p> Checker<'p> {
                     Consumer::Halt => env.halt.clone().map_or(Dest::Elsewhere, Dest::Known),
                     Consumer::Var(j) => env.conts.get(j).cloned().unwrap_or(Dest::Elsewhere),
                 };
-                self.statement(body, &env.jumping(k, dest), flows);
+                env.jumping(k, dest, |env| self.statement(body, env, flows));
                 self.give(None, None, c, env, flows);
             }
             Statement::Cut(p, c) => {
@@ -487,7 +506,7 @@ impl<'p> Checker<'p> {
             Statement::Let(x, p, body) => {
                 let held = self.producer(p, env);
                 self.fits(p, held, &x.rep, &format!("`{}`", x.name));
-                self.statement(body, &env.with(std::slice::from_ref(x)), flows);
+                env.with(std::slice::from_ref(x), |env| self.statement(body, env, flows));
             }
             Statement::Call(f, args, conts) => {
                 let Some(d) = self.defs.get(f).copied() else {
@@ -580,13 +599,12 @@ impl<'p> Checker<'p> {
                             }
                         }
                     }
-                    let mut inner = env.with(&c.params).jumping(&c.cont, dest.clone());
-                    inner.vars.insert(c.resumption.clone(), Rep::Ptr);
-                    self.statement(&c.body, &inner, flows);
+                    let vars = c.params.iter().map(|b| (b.name.clone(), b.rep.clone())).chain([(c.resumption.clone(), Rep::Ptr)]).collect();
+                    env.within(vars, vec![(c.cont.clone(), dest.clone())], |env| self.statement(&c.body, env, flows));
                 }
                 let (x, k, s) = &h.ret;
-                self.statement(s, &env.with(std::slice::from_ref(x)).jumping(k, dest), flows);
-                self.statement(&h.body, &env.jumping(&h.body_cont, Dest::Known(x.rep.clone())), flows);
+                env.within(vec![(x.name.clone(), x.rep.clone())], vec![(k.clone(), dest)], |env| self.statement(s, env, flows));
+                env.jumping(&h.body_cont, Dest::Known(x.rep.clone()), |env| self.statement(&h.body, env, flows));
                 self.give(None, None, &h.cont, env, flows);
             }
             Statement::Error(_) => {}

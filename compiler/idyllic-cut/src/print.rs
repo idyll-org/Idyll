@@ -82,6 +82,14 @@ fn string(s: &str) -> String {
     out
 }
 
+/// How many levels a line is indented at most: what nests deeper is written
+/// at this depth, as the parser reads it all the same.  A list literal nests
+/// a binder for each element, `μ̃ x.` in `μ̃ y.`, and a line for each,
+/// indented one level more than the last, would make the text of one of
+/// thousands quadratic in its length.  (No program of the Cut corpus nests
+/// this deep.)
+pub const DEEPEST: usize = 64;
+
 struct Printer {
     out: String,
 }
@@ -209,9 +217,13 @@ impl Printer {
         self.statement(s, indent);
     }
 
+    /// A new line, indented `indent` levels, or [`DEEPEST`] if that is
+    /// fewer.
     fn line(&mut self, indent: usize) {
         self.out.push('\n');
-        self.out.push_str(&"  ".repeat(indent));
+        for _ in 0..indent.min(DEEPEST) {
+            self.out.push_str("  ");
+        }
     }
 
     fn statement(&mut self, s: &Statement, indent: usize) {
