@@ -1394,7 +1394,7 @@ impl Checker {
     pub(super) fn abandon(&mut self, ty: &VTy) {
         if let Value::Flex(m, _) = &*self.force(ty.clone()) {
             if let super::MetaEntry::Unsolved(info) = &self.metas[*m] {
-                self.metas[*m] = super::MetaEntry::Solved(Rc::new(Value::Error), info.clone());
+                self.set_solved(*m, Rc::new(Value::Error), info.clone());
             }
         }
     }
@@ -1446,9 +1446,9 @@ impl Checker {
                     continue;
                 }
                 new_env = new_env.push(self.substitute(l, env, v));
-                next.binders[k].ty = self.substitute(l, env, ctx.binders[k].ty.clone());
+                next.binder_mut(k).ty = self.substitute(l, env, ctx.binders[k].ty.clone());
                 if sigma.contains_key(&k) {
-                    next.binders[k].info = BinderInfo::Defined;
+                    next.binder_mut(k).info = BinderInfo::Defined;
                 }
             }
         });

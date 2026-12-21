@@ -162,3 +162,56 @@ fn a_comparison_on_shared_arithmetic_is_checked_at_once() {
     ok(src, "Int");
     assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
 }
+
+/// How long checking and running `src` takes, at the least of a few
+/// times: no diagnostics wanted.
+fn least_time(src: &str) -> std::time::Duration {
+    (0..3)
+        .map(|_| {
+            let started = std::time::Instant::now();
+            let (_, diags) = run(src);
+            assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
+            started.elapsed()
+        })
+        .min()
+        .expect("timed")
+}
+
+/// Whether `program(n)` takes time near linear in `n`, from `n` terms to
+/// four times as many: less than eight times as long, where time quadratic
+/// in them takes sixteen.
+fn near_linear(n: usize, program: impl Fn(usize) -> String) {
+    // (the library read in first, as every test has to)
+    run("()\n");
+    let (few, many) = (least_time(&program(n)), least_time(&program(4 * n)));
+    assert!(many < few * 8, "{n} terms took {few:?}, and {} took {many:?}", 4 * n);
+}
+
+// A long arithmetic expression, as Mira's game scripts and the libraries
+// ported to Idyll write them, is checked in time linear in its length.
+// Each `+`, `-`, `*` and `/` searches for its instance once what it is at
+// is known: those of the operators the expression is still inside wait
+// for what they add to be checked, and each application inside it looked
+// at every one of them again, quoting its type, and each search at every
+// instance there is. A thousand terms took eleven seconds.
+#[test]
+fn a_long_arithmetic_expression_is_checked_in_time_linear_in_its_length() {
+    near_linear(250, |n| {
+        let terms: Vec<String> = (0..n).map(|i| format!("x * {i}.5 * y - {i}.25 / (z + 1.0)")).collect();
+        format!("f : Float -> Float -> Float -> Float\nf x y z = {}\n\nfloor (f 1.0 2.0 3.0)\n", terms.join(" + "))
+    });
+}
+
+// And one in code for any type of number, where what is found is the auto
+// binders in scope: each was tried on a copy of the checker, which is as
+// large as what has been checked. A thousand terms took two minutes.
+#[test]
+fn a_long_arithmetic_expression_on_any_number_is_checked_in_time_linear_in_its_length() {
+    near_linear(100, |n| {
+        let terms: Vec<String> = (0..n).map(|i| format!("x * {i}.5 * y - {i}.25 / (x + 1.0)")).collect();
+        format!(
+            "f : {{a : Type}} -> Add a => Sub a => Mul a => Divide a => Floating a => a -> a -> a\nf x y = {}\n\nfloor (f 1.0 2.0)\n",
+            terms.join(" + ")
+        )
+    });
+}

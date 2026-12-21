@@ -81,7 +81,7 @@ impl Checker {
     /// the context, and return the Core term standing for it.
     /// The meta's type is `ty` where that is known: see [`MetaTy`].
     pub(super) fn fresh_meta_with(&mut self, ctx: &Ctx, node: NodeId, origin: MetaOrigin, ty: Option<VTy>) -> Rc<Core> {
-        let ty = ty.map(|ty| MetaTy { types: Rc::new(ctx.types()), spine: ctx.bound_levels().collect(), ty });
+        let ty = ty.map(|ty| MetaTy { types: ctx.types(), spine: ctx.bound_levels().collect(), ty });
         let m = self.new_meta(node, origin, ty, ctx.bound_levels().collect());
         ctx.bound_var_cores().fold(Rc::new(Core::Meta(m)), |acc, v| Rc::new(Core::App(acc, v)))
     }
@@ -331,9 +331,13 @@ impl Checker {
             c.deferred_literals.splice(0..0, l);
             c.postponed.splice(0..0, p);
         };
+        self.autos_waiting.forget();
+        self.literals_waiting.forget();
         self.settle_deferred();
         self.retry_postponed(last);
         put(self, deferred, autos, literals, postponed);
+        self.autos_waiting.forget();
+        self.literals_waiting.forget();
     }
 
     /// Whether `m` is a grade being worked out from a definition's uses, or
@@ -354,7 +358,7 @@ impl Checker {
     /// Solve `m` with `value`, if nothing has yet.
     fn fill(&mut self, m: MetaVar, value: Rc<Value>) {
         if let MetaEntry::Unsolved(info) = &self.metas[m] {
-            self.metas[m] = MetaEntry::Solved(value, info.clone());
+            self.set_solved(m, value, info.clone());
         }
     }
 
@@ -880,7 +884,7 @@ impl Checker {
         let super::MetaEntry::Unsolved(info) = &self.metas[m] else { return true };
         let Some(mt) = &info.ty else { return true };
         let Value::Type(allowed) = *self.force(mt.ty.clone()) else { return true };
-        self.sort_of(&mut ctx.types(), ty.clone()).is_none_or(|actual| actual <= allowed)
+        self.sort_of(&ctx.types(), &mut Vec::new(), ty.clone()).is_none_or(|actual| actual <= allowed)
     }
 
     /// As [`Self::insert`], but only the implicit arguments: up to an auto
@@ -1093,7 +1097,7 @@ impl Checker {
                 if let MetaEntry::Unsolved(info) = &self.metas[j] {
                     let info = info.clone();
                     let value = self.eval(&Default::default(), &Rc::new(Core::GradeLit(g)));
-                    self.metas[j] = MetaEntry::Solved(value, info);
+                    self.set_solved(j, value, info);
                 }
             }
         }
@@ -1194,7 +1198,7 @@ impl Checker {
             let info = info.clone();
             let body = (0..inferred.args).fold(Rc::new(Core::GradeLit(g)), |body, _| Rc::new(Core::Lam("_".into(), body)));
             let value = self.eval(&Default::default(), &body);
-            self.metas[m] = MetaEntry::Solved(value, info);
+            self.set_solved(m, value, info);
         }
         self.solve_joins();
         for w in inferred.waiting {
@@ -2810,7 +2814,7 @@ impl Checker {
             nodes.push(dom.id);
             t = cod;
         }
-        let mut types = params.types();
+        let mut types = params.types().to_vec();
         let (mut binders, mut names) = (Vec::new(), Vec::new());
         let mut ty = sig_v;
         loop {
@@ -2856,9 +2860,9 @@ impl Checker {
         if !erased || binders[implicit..].iter().any(|b| b.1 == Icit::Implicit) {
             self.error(sig.id, TypeErrorKind::CtorImplicit(c.name.text.clone()));
         }
-        for (i, (lvl, icit, _, dom, mut types)) in binders.iter().cloned().enumerate() {
+        for (i, (lvl, icit, _, dom, types)) in binders.iter().cloned().enumerate() {
             let node = nodes.get(i).copied().unwrap_or(sig.id);
-            let level = self.sort_of(&mut types, dom.clone());
+            let level = self.sort_of(&types, &mut Vec::new(), dom.clone());
             if let Some(level) = level.filter(|l| *l > self.data_level(d)) {
                 if icit == Icit::Explicit || !forced.contains(&lvl) {
                     self.error(node, TypeErrorKind::LargeField { data: d.name.text.clone(), level });

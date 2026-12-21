@@ -1097,9 +1097,17 @@ pub struct Ctx {
     lvl: Lvl,
     env: Env,
     /// outermost first, so the index is the level
-    binders: Vec<Binder>,
+    ///
+    /// (This and `names` are shared by the copies of a context, which are
+    /// many, a search or a number waiting for its type keeping one; only
+    /// one extended has them copied.)
+    binders: Rc<Vec<Binder>>,
     /// by name unique
-    names: HashMap<usize, Entry>,
+    names: Rc<HashMap<usize, Entry>>,
+    /// the name and type of every slot, by level, once asked for (see
+    /// [`Ctx::types`]): what a meta made here is given, shared by all of
+    /// them
+    types: std::cell::OnceCell<Rc<Vec<(String, VTy)>>>,
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
@@ -1112,10 +1120,9 @@ impl Ctx {
         if lvl >= self.lvl {
             return self.clone();
         }
-        let mut binders = self.binders.clone();
-        binders.truncate(lvl);
+        let binders = Rc::new(self.binders[..lvl].to_vec());
         let splits = self.splits.iter().filter(|(l, _)| **l < lvl).map(|(l, s)| (*l, s.clone())).collect();
-        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits }
+        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), types: Default::default(), splits }
     }
 
     /// The context every module starts in: the primitive type constants (each
@@ -1124,7 +1131,7 @@ impl Ctx {
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
         let mut ctx =
-            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new() };
+            Ctx { lvl: 0, env: Env::empty(), binders: Default::default(), names: Default::default(), types: Default::default(), splits: HashMap::new() };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {
@@ -1157,8 +1164,8 @@ impl Ctx {
         let mut next = self.clone();
         next.grow(hint, ty, info, value);
         if let Some(u) = unique {
-            next.binders[self.lvl].key = unique;
-            next.names.insert(u, Entry::Local(self.lvl));
+            next.binder_mut(self.lvl).key = unique;
+            Rc::make_mut(&mut next.names).insert(u, Entry::Local(self.lvl));
         }
         next
     }
@@ -1167,7 +1174,26 @@ impl Ctx {
     fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
         self.lvl += 1;
         self.env = self.env.push(value);
-        self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
+        self.types = Default::default();
+        let b = Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false };
+        match Rc::get_mut(&mut self.binders) {
+            Some(binders) => binders.push(b),
+            // (copied at the size it is to be: what is copied is kept, by
+            // whoever keeps the context, as a scope is kept for each
+            // definition lowered)
+            None => {
+                let mut binders = Vec::with_capacity(self.binders.len() + 1);
+                binders.extend_from_slice(&self.binders);
+                binders.push(b);
+                self.binders = Rc::new(binders);
+            }
+        }
+    }
+
+    /// The slot at `lvl`, to change.
+    pub(crate) fn binder_mut(&mut self, lvl: Lvl) -> &mut Binder {
+        self.types = Default::default();
+        &mut Rc::make_mut(&mut self.binders)[lvl]
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
@@ -1181,23 +1207,24 @@ impl Ctx {
     /// `key`.
     fn bind_keyed(&self, key: usize, hint: &str, ty: VTy, grade: Option<Rc<Value>>) -> Ctx {
         let mut next = self.extend(None, hint, ty, BinderInfo::Bound, vvar(self.lvl, hint));
-        next.binders[self.lvl].key = Some(key);
-        next.binders[self.lvl].grade = grade;
+        let b = next.binder_mut(self.lvl);
+        b.key = Some(key);
+        b.grade = grade;
         next
     }
 
     /// Record the grade of the innermost slot.
     fn graded(mut self, grade: &Rc<Value>) -> Ctx {
-        if let Some(b) = self.binders.last_mut() {
-            b.grade = Some(grade.clone());
+        if let Some(last) = self.lvl.checked_sub(1) {
+            self.binder_mut(last).grade = Some(grade.clone());
         }
         self
     }
 
     /// The last binder, as an auto binder: what a search may find.
     fn auto_bound(mut self) -> Ctx {
-        if let Some(b) = self.binders.last_mut() {
-            b.auto = true;
+        if let Some(last) = self.lvl.checked_sub(1) {
+            self.binder_mut(last).auto = true;
         }
         self
     }
@@ -1217,7 +1244,7 @@ impl Ctx {
     fn declare_opaque(&self, x: &hir::Ident, unique: usize, ty: VTy) -> Ctx {
         let mut next = self.clone();
         if let Some(u) = x.unique {
-            next.names.insert(u, Entry::Opaque(unique, ty));
+            Rc::make_mut(&mut next.names).insert(u, Entry::Opaque(unique, ty));
         }
         next
     }
@@ -1225,7 +1252,7 @@ impl Ctx {
     /// Let `x` name the slot at `lvl`.
     fn alias(&mut self, x: &hir::Ident, lvl: Lvl) {
         if let Some(u) = x.unique {
-            self.names.insert(u, Entry::Local(lvl));
+            Rc::make_mut(&mut self.names).insert(u, Entry::Local(lvl));
         }
     }
 
@@ -1266,9 +1293,9 @@ impl Ctx {
         }
     }
 
-    /// The name and type of every slot, by level.
-    fn types(&self) -> Vec<(String, VTy)> {
-        self.binders.iter().map(|b| (b.name.clone(), b.ty.clone())).collect()
+    /// The name and type of every slot, by level: read once, and shared.
+    fn types(&self) -> Rc<Vec<(String, VTy)>> {
+        self.types.get_or_init(|| Rc::new(self.binders.iter().map(|b| (b.name.clone(), b.ty.clone())).collect())).clone()
     }
 }
 
@@ -1326,6 +1353,9 @@ pub struct Checker {
     /// the recursive definitions that are known to terminate, and so unfold
     /// (see [`termination`])
     transparent: HashMap<usize, termination::Unfold>,
+    /// How many times what is in `transparent` has changed: what a type
+    /// reads back as may change with it (see [`auto::DeferredAuto`]).
+    unfoldings: usize,
     /// the program's effects and their operations, by unique
     effects: HashMap<usize, handlers::EffectInfo>,
     ops: HashMap<usize, handlers::OpInfo>,
@@ -1408,7 +1438,16 @@ pub struct Checker {
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
     hint_names: HashMap<usize, String>,
+    /// What a search looks at of each hint, kept from one search to the
+    /// next (see [`auto::HintHeads`]): shared by the copies a search or an
+    /// overloaded name is tried on, as what it keeps is the same for all.
+    hint_heads: Rc<std::cell::RefCell<auto::HintHeads>>,
     deferred_autos: Vec<auto::DeferredAuto>,
+    /// how many of those at the front are known to wait still (see
+    /// [`auto::Waiting`])
+    autos_waiting: auto::Waiting,
+    /// and of the literals (see [`literals`])
+    literals_waiting: auto::Waiting,
     /// the number literals waiting for their types (see [`literals`])
     deferred_literals: Vec<literals::DeferredLiteral>,
     /// the traits' records, this package's and those it depends on
@@ -1649,6 +1688,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         linear_wants: Vec::new(),
         next_key: usize::MAX,
         transparent: HashMap::new(),
+        unfoldings: 0,
         effects: HashMap::new(),
         ops: HashMap::new(),
         seqs: HashMap::new(),
@@ -1679,7 +1719,10 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new(),
+        hint_heads: Default::default(),
         deferred_autos: Vec::new(),
+        autos_waiting: Default::default(),
+        literals_waiting: Default::default(),
         deferred_literals: Vec::new(),
         traits: m.datas.iter().filter(|d| d.is_trait).filter_map(|d| d.name.unique).collect(),
         supers: m.supers.clone(),
@@ -2145,6 +2188,14 @@ impl Checker {
         self.next_key
     }
 
+    /// Solve the metavariable `m` as `value`: what waited on it is to be
+    /// looked at again.
+    fn set_solved(&mut self, m: MetaVar, value: Rc<Value>, info: MetaInfo) {
+        self.metas[m] = MetaEntry::Solved(value, info);
+        self.autos_waiting.woken(m);
+        self.literals_waiting.woken(m);
+    }
+
     fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>, spine: Rc<[Lvl]>) -> MetaVar {
         self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
         self.metas.len() - 1
@@ -2239,7 +2290,7 @@ impl Checker {
         let info = info.clone();
         let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
         let solution = self.eval(&Default::default(), &none);
-        self.metas[m] = MetaEntry::Solved(solution, info);
+        self.set_solved(m, solution, info);
     }
 
     fn close_rows(&mut self) {
@@ -2283,7 +2334,7 @@ impl Checker {
                     self.error(info.node, TypeErrorKind::UnsolvedMeta(desc.clone()));
                 }
             }
-            self.metas[m] = MetaEntry::Solved(Rc::new(Value::Error), info);
+            self.set_solved(m, Rc::new(Value::Error), info);
         }
     }
 }

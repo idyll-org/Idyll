@@ -25,6 +25,76 @@ use crate::value::Elim;
 /// search that loops, a hint for `Show a` wanting `Show a`, ends here.
 const DEPTH: usize = 16;
 
+/// What a type comes to, roughly, for a search (see [`Checker::head_of`]).
+type Head = (Option<usize>, Option<usize>);
+
+/// What a search keeps of the hints from one search to the next: their
+/// order, and each one's head where it is settled (see
+/// [`Checker::hint_head`]).
+#[derive(Default)]
+pub(super) struct HintHeads {
+    order: Rc<[usize]>,
+    heads: HashMap<usize, HintHead>,
+}
+
+/// A hint's head, and the type, as the context has it, and the state of
+/// what unfolds, it was read from.
+struct HintHead {
+    ty: VTy,
+    unfoldings: usize,
+    head: Head,
+    in_error: bool,
+}
+
+/// The searches at the front of [`Checker::deferred_autos`] known to wait
+/// as they did when last looked at, in the middle of a definition: so that
+/// those waiting behind a long expression, as each `+` of `a + b + .. + z`
+/// waits for what it adds to be checked, are not looked at again at each
+/// application inside it, which would make checking it take time quadratic
+/// in its length. One of them is looked at again once a meta it waits on is
+/// solved ([`Waiting::woken`]), or one before it goes; all of them, once
+/// something unfolds that did not, or the list is changed some other way.
+#[derive(Clone, Default)]
+pub(super) struct Waiting {
+    /// how many at the front wait still
+    pub(super) upto: usize,
+    /// how far the unfolding of definitions had got when they were looked
+    /// at (see [`Checker::unfoldings`])
+    unfoldings: usize,
+    /// for each meta one of them waits on, the first that does (or one
+    /// before it: one at or past `upto` is no longer to be gone by)
+    watched: HashMap<MetaVar, usize>,
+}
+
+impl Waiting {
+    /// The meta `m` is solved: what waited on it waits no more.
+    pub(super) fn woken(&mut self, m: MetaVar) {
+        if let Some(&i) = self.watched.get(&m) {
+            self.upto = self.upto.min(i);
+        }
+    }
+
+    /// The `i`th search is gone, and those after it moved up.
+    pub(super) fn removed(&mut self, i: usize) {
+        self.upto = self.upto.min(i);
+    }
+
+    /// The `i`th is known to wait on the metas `on`.
+    pub(super) fn waits(&mut self, i: usize, on: &[MetaVar]) {
+        for &m in on {
+            if self.watched.get(&m).is_none_or(|&j| j >= i) {
+                self.watched.insert(m, i);
+            }
+        }
+    }
+
+    /// Nothing is known to wait still.
+    pub(super) fn forget(&mut self) {
+        self.upto = 0;
+        self.watched.clear();
+    }
+}
+
 /// An auto argument whose type was not known yet.
 #[derive(Clone)]
 pub(super) struct DeferredAuto {
@@ -34,6 +104,14 @@ pub(super) struct DeferredAuto {
     wanted: VTy,
     /// put off till the end of the definition (see `auto_argument_in`)
     later: bool,
+    /// The unsolved metas its type was last read back with, and how far the
+    /// unfolding of definitions had got then (see [`Checker::unfoldings`]).
+    /// Until one of them is solved or something more unfolds, it reads back
+    /// the same, and is no more known than it was: so a search waiting
+    /// behind a long expression, `a + (b * c - ..)`'s `+`, is not read back
+    /// again at each application inside it. Empty to read it back anyway.
+    waits_on: Vec<MetaVar>,
+    unfoldings: usize,
 }
 
 impl Checker {
@@ -51,7 +129,8 @@ impl Checker {
         if later || !self.known(ctx, &wanted) {
             let meta = self.new_meta(node, MetaOrigin::Inferred("an auto argument".into()), None, Rc::new([]));
             self.placeholders.insert(meta);
-            self.deferred_autos.push(DeferredAuto { meta, node, ctx: ctx.clone(), wanted, later });
+            let unfoldings = self.unfoldings;
+            self.deferred_autos.push(DeferredAuto { meta, node, ctx: ctx.clone(), wanted, later, waits_on: Vec::new(), unfoldings });
             return Rc::new(Core::Meta(meta));
         }
         match self.search(ctx, node, &wanted, 0) {
@@ -65,17 +144,31 @@ impl Checker {
 
     /// Whether a type is known enough to search for: no meta left in it.
     fn known(&self, ctx: &Ctx, ty: &VTy) -> bool {
+        self.unknowns(ctx, ty).is_empty()
+    }
+
+    /// The metas a type still has in it, unsolved, each once.
+    fn unknowns(&self, ctx: &Ctx, ty: &VTy) -> Vec<MetaVar> {
         let quoted = self.quote(ctx.lvl, ty.clone());
-        let open = std::cell::Cell::new(false);
+        let open = std::cell::RefCell::new(Vec::new());
         quoted.rewrite(0, &|c, _| {
             if let Core::Meta(m) = c {
-                if matches!(self.metas[*m], MetaEntry::Unsolved(_)) {
-                    open.set(true);
+                if matches!(self.metas[*m], MetaEntry::Unsolved(_)) && !open.borrow().contains(m) {
+                    open.borrow_mut().push(*m);
                 }
             }
             None
         });
-        !open.get()
+        open.into_inner()
+    }
+
+    /// Whether a deferred search's type is as unknown as when it was last
+    /// read back: none of the metas it was waiting on solved, and nothing
+    /// more unfolding, so that it would read back the same again.
+    fn still_waiting(&self, d: &DeferredAuto) -> bool {
+        !d.waits_on.is_empty()
+            && d.unfoldings == self.unfoldings
+            && d.waits_on.iter().all(|&m| matches!(self.metas.get(m), Some(MetaEntry::Unsolved(_))))
     }
 
     /// The searches that waited for their types, tried again; with `last`,
@@ -112,12 +205,37 @@ impl Checker {
     /// and with `last` the rest too (reported as unknown).
     fn search_autos(&mut self, last: bool, mid: bool) -> bool {
         let mut progress = false;
-        for d in std::mem::take(&mut self.deferred_autos) {
-            if (!self.known(&d.ctx, &d.wanted) && !last) || (mid && d.later) {
+        // (those at the front that wait as they did are left where they
+        // are: they are most of them, the searches of the applications a
+        // long expression is still inside, and the newest, at the end, are
+        // what an application settles; and of them, those known to wait
+        // still from the last time are not looked at again)
+        let known = mid && !last && self.autos_waiting.unfoldings == self.unfoldings;
+        if !known {
+            self.autos_waiting.forget();
+            self.autos_waiting.unfoldings = self.unfoldings;
+        }
+        let start = self.autos_waiting.upto.min(self.deferred_autos.len());
+        let waiting = if last { 0 } else { start + self.deferred_autos[start..].iter().take_while(|d| mid && d.later || self.still_waiting(d)).count() };
+        if known {
+            for (i, d) in self.deferred_autos.iter().enumerate().take(waiting).skip(start) {
+                self.autos_waiting.waits(i, &d.waits_on);
+            }
+            self.autos_waiting.upto = waiting;
+        }
+        for mut d in self.deferred_autos.split_off(waiting) {
+            if mid && d.later || !last && self.still_waiting(&d) {
                 self.deferred_autos.push(d);
                 continue;
             }
-            let found = if self.known(&d.ctx, &d.wanted) {
+            let unknowns = self.unknowns(&d.ctx, &d.wanted);
+            if !unknowns.is_empty() && !last {
+                d.waits_on = unknowns;
+                d.unfoldings = self.unfoldings;
+                self.deferred_autos.push(d);
+                continue;
+            }
+            let found = if unknowns.is_empty() {
                 match self.search(&d.ctx, d.node, &d.wanted, 0) {
                     Ok(found) => found,
                     Err(why) => {
@@ -133,7 +251,7 @@ impl Checker {
             let value = self.eval(&d.ctx.env, &found);
             if let MetaEntry::Unsolved(info) = &self.metas[d.meta] {
                 let info = info.clone();
-                self.metas[d.meta] = MetaEntry::Solved(value, info);
+                self.set_solved(d.meta, value, info);
             }
             self.chosen.insert(d.meta, (found, d.ctx.lvl));
             progress = true;
@@ -156,6 +274,7 @@ impl Checker {
         }
         // the auto binders in scope, innermost first, and what each has
         // inside it of its trait's superclasses
+        let goal = self.settled_head(ctx.lvl, wanted);
         let locals: Vec<Lvl> = (0..ctx.lvl).rev().filter(|&l| ctx.binders[l].auto).collect();
         for lvl in locals {
             let core = Rc::new(Core::Var(ctx.lvl - lvl - 1, ctx.binders[lvl].name.clone()));
@@ -164,7 +283,31 @@ impl Checker {
             if let Value::Opaque(t, _, _) = &*self.force(ty.clone()) {
                 paths.extend(self.super_paths(ctx, *t, 0));
             }
+            // (each tried on a copy of the checker, which is as large as
+            // what has been checked: so first a cheap look, as at the
+            // hints, by what it comes to; and one that has no meta in it,
+            // for what has none, tried for real, as a hint is, all that
+            // trying it can change being what it makes itself)
+            let closed = || !self.has_unsolved(&quoted) && !self.has_unsolved(&self.quote(ctx.lvl, ty.clone()));
+            let closed = closed();
             for path in paths {
+                if !compatible(&self.path_head(ctx, &ty, &path), &goal) {
+                    continue;
+                }
+                if closed {
+                    let mark = self.mark();
+                    let found = match self.through(ctx, node, core.clone(), ty.clone(), &path) {
+                        Some((c, t)) => self.apply_candidate(ctx, node, c, t, wanted, depth),
+                        None => None,
+                    };
+                    match found {
+                        Some(found) if self.errors.len() == mark.errors => return Ok(found),
+                        _ => {
+                            self.roll_back(mark);
+                            continue;
+                        }
+                    }
+                }
                 let found = {
                     let saved = self.clone();
                     let before = self.errors.len();
@@ -185,16 +328,14 @@ impl Checker {
         // wanted, by what their types and it come to (a cheap look first,
         // since a search is made for every method a program calls)
         let goal = self.head_of(ctx.lvl, wanted);
-        let mut hints: Vec<usize> = self.hints.iter().copied().collect();
-        hints.sort_unstable();
         let mut candidates = Vec::new();
-        for u in hints {
+        for &u in self.hint_order().iter() {
             let x = hir::Ident { unique: Some(u), text: String::new() };
             let Some((core, ty, _)) = ctx.lookup(&x) else { continue };
-            let head = self.head_of(ctx.lvl, &ty);
+            let (head, in_error) = self.hint_head(ctx, u, &ty);
             // a hint whose own type is in error was reported there: it has
             // no head, so it would fit every goal, and make each ambiguous
-            if head.0.is_none() && self.quote(ctx.lvl, ty.clone()).mentions_error() {
+            if in_error {
                 continue;
             }
             if compatible(&head, &goal) {
@@ -335,6 +476,7 @@ impl Checker {
             deferred: self.deferred.len(),
             deferred_autos: self.deferred_autos.len(),
             deferred_literals: self.deferred_literals.len(),
+            linear_wants: self.linear_wants.len(),
         }
     }
 
@@ -349,6 +491,23 @@ impl Checker {
         self.deferred.truncate(mark.deferred);
         self.deferred_autos.truncate(mark.deferred_autos);
         self.deferred_literals.truncate(mark.deferred_literals);
+        self.linear_wants.truncate(mark.linear_wants);
+        // (what those left were waiting on, if it was made since, is
+        // forgotten, its number to be another's: they are looked at again)
+        self.autos_waiting.removed(mark.deferred_autos);
+        for (i, d) in self.deferred_autos.iter_mut().enumerate() {
+            if d.waits_on.iter().any(|&m| m >= mark.metas) {
+                d.waits_on.clear();
+                self.autos_waiting.removed(i);
+            }
+        }
+        self.literals_waiting.removed(mark.deferred_literals);
+        for (i, d) in self.deferred_literals.iter_mut().enumerate() {
+            if d.made_since(mark.metas) {
+                d.forget();
+                self.literals_waiting.removed(i);
+            }
+        }
         self.chosen.retain(|m, _| *m < mark.metas);
         self.placeholders.retain(|m| *m < mark.metas);
         self.inferred.retain(|m, _| *m < mark.metas);
@@ -362,30 +521,127 @@ impl Checker {
         let Value::Opaque(head, _, _) = &*self.force(ty.clone()) else { return false };
         self.hints.iter().any(|&u| {
             let x = hir::Ident { unique: Some(u), text: String::new() };
-            ctx.lookup(&x).is_some_and(|(_, hint, _)| self.head_of(ctx.lvl, &hint) == (Some(t), Some(*head)))
+            ctx.lookup(&x).is_some_and(|(_, hint, _)| self.hint_head(ctx, u, &hint).0 == (Some(t), Some(*head)))
         })
+    }
+
+    /// The hints, in the order a search tries them: by unique.
+    fn hint_order(&self) -> Rc<[usize]> {
+        let mut heads = self.hint_heads.borrow_mut();
+        if heads.order.len() != self.hints.len() {
+            let mut hints: Vec<usize> = self.hints.iter().copied().collect();
+            hints.sort_unstable();
+            heads.order = hints.into();
+        }
+        heads.order.clone()
+    }
+
+    /// What a hint's type `ty` comes to, as [`Checker::head_of`] reads it,
+    /// and whether it has no head for being in error. Read once and kept,
+    /// where nothing it was read from can change: a search is made for each
+    /// method a program calls, and each looks at every hint.
+    fn hint_head(&self, ctx: &Ctx, u: usize, ty: &VTy) -> (Head, bool) {
+        if let Some(kept) = self.hint_heads.borrow().heads.get(&u) {
+            if Rc::ptr_eq(&kept.ty, ty) && kept.unfoldings == self.unfoldings {
+                return (kept.head, kept.in_error);
+            }
+        }
+        let (head, settled) = self.head_settled(ctx.lvl, ty);
+        let (in_error, settled) = if head.0.is_none() {
+            let quoted = self.quote(ctx.lvl, ty.clone());
+            (quoted.mentions_error(), settled && !self.has_unsolved(&quoted))
+        } else {
+            (false, settled)
+        };
+        if settled {
+            let kept = HintHead { ty: ty.clone(), unfoldings: self.unfoldings, head, in_error };
+            self.hint_heads.borrow_mut().heads.insert(u, kept);
+        }
+        (head, in_error)
+    }
+
+    /// Whether a term read back has an unsolved meta in it.
+    fn has_unsolved(&self, core: &Rc<Core>) -> bool {
+        let open = std::cell::Cell::new(false);
+        core.rewrite(0, &|c, _| {
+            if let Core::Meta(m) = c {
+                if matches!(self.metas[*m], MetaEntry::Unsolved(_)) {
+                    open.set(true);
+                }
+            }
+            None
+        });
+        open.get()
     }
 
     /// What a type comes to past its binders, roughly: the constant at its
     /// head, and that of its first argument, where they are constants.
-    fn head_of(&self, lvl: Lvl, ty: &VTy) -> (Option<usize>, Option<usize>) {
+    fn head_of(&self, lvl: Lvl, ty: &VTy) -> Head {
+        self.head_settled(lvl, ty).0
+    }
+
+    /// The same, and whether it is settled: whether what it was read from
+    /// is all there, nothing in it waiting on a meta or able to unfold
+    /// further, so that it will read the same while what unfolds does not
+    /// change.
+    fn head_settled(&self, lvl: Lvl, ty: &VTy) -> (Head, bool) {
+        // (whether a value forced is as far as it will go)
+        let settled = |v: &Value| match v {
+            Value::Opaque(u, _, _) => !self.transparent.contains_key(u),
+            Value::Pi { .. } | Value::LitTy(_) | Value::Rigid(..) | Value::Type(_) => true,
+            _ => false,
+        };
         let mut ty = self.force(ty.clone());
         let mut l = lvl;
         while let Value::Pi { name, icit: Icit::Implicit | Icit::Auto, cod, .. } = &*ty {
             ty = self.force(self.split_comp(self.apply(cod, vvar(l, name.clone()))).0);
             l += 1;
         }
-        let Value::Opaque(t, _, spine) = &*ty else { return (None, None) };
+        let Value::Opaque(t, _, spine) = &*ty else { return ((None, None), settled(&ty)) };
         let first = spine.iter().find_map(|e| match e {
             Elim::App(a) => Some(a.clone()),
             _ => None,
         });
-        let first = first.and_then(|a| match &*self.force(a) {
+        let Some(first) = first.map(|a| self.force(a)) else { return ((Some(*t), None), settled(&ty)) };
+        let head = match &*first {
             Value::Opaque(u, _, _) => Some(*u),
             Value::LitTy(b) => Some(usize::MAX - *b as usize),
             _ => None,
-        });
-        (Some(*t), first)
+        };
+        ((Some(*t), head), settled(&ty) && settled(&first))
+    }
+
+    /// What an auto binder of type `ty` comes to, roughly, as
+    /// [`Checker::head_of`] reads it, taken through the superclass
+    /// projections of `path`: the trait the last one gives, what it is for
+    /// not looked at. Where that is not plainly a trait's record, nothing
+    /// (which fits every goal).
+    fn path_head(&self, ctx: &Ctx, ty: &VTy, path: &[usize]) -> Head {
+        let Some(&p) = path.last() else { return self.settled_head(ctx.lvl, ty) };
+        let x = hir::Ident { unique: Some(p), text: String::new() };
+        let Some((_, p_ty, _)) = ctx.lookup(&x) else { return (None, None) };
+        // (past its implicit binders, and the record it projects)
+        let mut ty = self.force(p_ty);
+        let mut l = ctx.lvl;
+        while let Value::Pi { name, icit: Icit::Implicit, cod, .. } = &*ty {
+            ty = self.force(self.split_comp(self.apply(cod, vvar(l, name.clone()))).0);
+            l += 1;
+        }
+        let Value::Pi { name, icit: Icit::Explicit, cod, .. } = &*ty else { return (None, None) };
+        let result = self.split_comp(self.apply(cod, vvar(l, name.clone()))).0;
+        match self.settled_head(l + 1, &result) {
+            (Some(t), _) if self.traits.contains(&t) => (Some(t), None),
+            _ => (None, None),
+        }
+    }
+
+    /// What a type comes to, as [`Checker::head_of`] reads it, where that
+    /// is settled; otherwise nothing, which fits everything.
+    fn settled_head(&self, lvl: Lvl, ty: &VTy) -> Head {
+        match self.head_settled(lvl, ty) {
+            (head, true) => head,
+            _ => (None, None),
+        }
     }
 
     /// The ways to the superclasses inside a record of trait `t`: each a
@@ -492,7 +748,7 @@ impl Checker {
             let value = self.eval(&ctx.env, &found);
             if let MetaEntry::Unsolved(info) = &self.metas[meta] {
                 let info = info.clone();
-                self.metas[meta] = MetaEntry::Solved(value, info);
+                self.set_solved(meta, value, info);
             }
             self.chosen.insert(meta, (found, ctx.lvl));
         }
@@ -657,6 +913,7 @@ struct Mark {
     deferred: usize,
     deferred_autos: usize,
     deferred_literals: usize,
+    linear_wants: usize,
 }
 
 /// Whether a hint whose type comes to `hint` could give what comes to
