@@ -1,0 +1,132 @@
+-- Grades: how many times a variable may be used, as the Rust checker's
+-- `compiler/idyllic-typecheck/src/grade.rs` has them. A grade is an
+-- interval `lo..hi` of use counts, each end a natural number or infinity
+-- (Granule's `Interval (Ext Nat)`): `1` is exactly once, `0..1` at most
+-- once, `0..∞` (`[]`) as often as wanted. Arithmetic is interval
+-- arithmetic, and one grade fits another when it lies within it.
+
+-- A count, or infinity.
+@pub
+@derive(PartialEq)
+data Ext = Fin Int | Inf
+
+use Ext.*
+
+-- `lo..hi`, with `lo <= hi`.
+@pub
+@derive(PartialEq)
+data Grade = Grade Ext Ext
+
+use Grade.*
+
+-- Past this a count is infinity, as the Rust one's `u64` saturates.
+big : Int
+big = 4611686018427387904
+
+@pub
+extLe : (a : Ext) -> (b : Ext) -> Bool
+extLe (Fin x) (Fin y) = x <= y
+extLe (Fin x) Inf = True
+extLe Inf (Fin y) = False
+extLe Inf Inf = True
+
+extMin : (a : Ext) -> (b : Ext) -> Ext
+extMin a b = if extLe a b then a else b
+
+extMax : (a : Ext) -> (b : Ext) -> Ext
+extMax a b = if extLe a b then b else a
+
+extAdd : (a : Ext) -> (b : Ext) -> Ext
+extAdd (Fin x) (Fin y) = if x >= big - y then Inf else Fin (x + y)
+extAdd a b = Inf
+
+-- `0 · ∞ = 0`: an erased position erases everything in it.
+extMul : (a : Ext) -> (b : Ext) -> Ext
+extMul (Fin x) (Fin y) =
+  if x == 0 or y == 0 then Fin 0
+  else if x >= big / y then Inf
+  else Fin (x * y)
+extMul (Fin x) Inf = if x == 0 then Fin 0 else Inf
+extMul Inf (Fin y) = if y == 0 then Fin 0 else Inf
+extMul Inf Inf = Inf
+
+extShow : (a : Ext) -> String
+extShow (Fin n) = showInt n
+extShow Inf = "∞"
+
+@pub
+exact : (n : Int) -> Grade
+exact n = Grade (Fin n) (Fin n)
+
+@pub
+zero : Grade
+zero = exact 0
+
+@pub
+one : Grade
+one = exact 1
+
+@pub
+infinite : Grade
+infinite = Grade Inf Inf
+
+-- Unrestricted, `0..∞`: what an omitted grade means, and `[]`.
+@pub
+any : Grade
+any = Grade (Fin 0) Inf
+
+-- At most once.
+@pub
+affine : Grade
+affine = Grade (Fin 0) (Fin 1)
+
+-- `lo..hi`, from the lower end of one to the upper end of the other; none
+-- if that is empty.
+@pub
+range : (lo : Grade) -> (hi : Grade) -> Maybe Grade
+range (Grade a b) (Grade c d) = if extLe a d then Just (Grade a d) else Nothing
+
+@pub
+isZero : (g : Grade) -> Bool
+isZero g = g == zero
+
+@pub
+isExact : (g : Grade) -> Bool
+isExact (Grade a b) = a == b
+
+@pub
+join : (g : Grade) -> (h : Grade) -> Grade
+join (Grade a b) (Grade c d) = Grade (extMin a c) (extMax b d)
+
+@pub
+atLeastOnce : (g : Grade) -> Grade
+atLeastOnce (Grade a b) = Grade (extMax a (Fin 1)) (extMax b (Fin 1))
+
+-- `g ⊑ allowed`.
+@pub
+fits : (g : Grade) -> (allowed : Grade) -> Bool
+fits (Grade a b) (Grade c d) = extLe c a and extLe b d
+
+@pub
+add : (g : Grade) -> (h : Grade) -> Grade
+add (Grade a b) (Grade c d) = Grade (extAdd a c) (extAdd b d)
+
+@pub
+mul : (g : Grade) -> (h : Grade) -> Grade
+mul (Grade a b) (Grade c d) = Grade (extMul a c) (extMul b d)
+
+@pub
+show : (g : Grade) -> String
+show (Grade a b) = if a == b then extShow a else extShow a ++ ".." ++ extShow b
+
+-- An order on grades, as the Rust one derives it: by `lo`, then `hi`.
+@pub
+less : (g : Grade) -> (h : Grade) -> Bool
+less (Grade a b) (Grade c d) = if a == c then extLess b d else extLess a c
+
+extLess : (a : Ext) -> (b : Ext) -> Bool
+extLess a b = if a == b then False else extLe a b
+
+@pub
+eq : (g : Grade) -> (h : Grade) -> Bool
+eq g h = g == h

@@ -1,4 +1,4 @@
--- Streams, as Meadow's `Std.Stream`: generators built on `Std.Yield`. A
+-- Streams: generators built on `Std.Yield`. A
 -- producer performs `yield x` whenever it has a value, and a consumer, a
 -- handler, says what that means; the producer is written as a plain loop
 -- and never knows who is listening.

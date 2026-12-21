@@ -1,5 +1,5 @@
--- The functions of a `Float` a program draws or simulates with, as Meadow's
--- `Std.Num.Float`: square roots, sines and cosines, angles, exponentials and
+-- The functions of a `Float` a program draws or simulates with:
+-- square roots, sines and cosines, angles, exponentials and
 -- logarithms, written in Idyll from the four operations, so every runtime
 -- answers the same.
 --
@@ -285,3 +285,227 @@ pow x y =
   else if toFloat (floor y) == y and abs y < 9007199254740992.0 then
     let p = exp (y * ln (0.0 - x)) in if floor y % 2 == 0 then p else 0.0 - p
   else 0.0 / 0.0
+
+-- ---------------------------------------------------------------------------
+-- Reading a decimal
+-- ---------------------------------------------------------------------------
+
+-- The `Float` nearest the number `digits` × 10^`e`, ties to the even one, as
+-- IEEE 754 has it: what comes out is the float that text stands for, to the
+-- last bit, for every text. `digits` is decimal digits and nothing else.
+--
+--   fromDecimal "15" (0 - 1)     -- 1.5
+--   fromDecimal "5" (0 - 324)    -- the least float above zero
+--
+-- A number past the largest float is infinite and one nearer zero than half
+-- the smallest is zero, as `str::parse` and C's `strtod` have them. No text
+-- is too long: past `mostDigits` digits only whether any are left matters.
+-- Most text is read by one multiplication or division (`oneStep`); the rest
+-- by whole numbers as long as they need to be (`rounded`), lists of 32-bit
+-- limbs, since there is no `BigInt`.
+@pub
+fromDecimal : (digits : String) -> (e : Int) -> Float
+fromDecimal digits e =
+  let n = stringByteLength digits in
+  let start = pastZeros digits 0 n in
+  let count = n - start in
+  if count == 0 then 0.0
+  else if count > mostDigits then
+    let rest = pastZeros digits (start + mostDigits) n == n in
+    let tail = if rest then "" else "1" in
+    nearestOf (stringSlice digits start (start + mostDigits) ++ tail) (e + count - mostDigits - stringByteLength tail) (count + e)
+  else
+    let stop = zerosFrom digits n in
+    nearestOf (stringSlice digits start stop) (e + n - stop) (count + e)
+
+-- More than the 768 digits the farthest tie between two floats can need, so
+-- what comes after them can only say which side of a tie this is.
+mostDigits : Int
+mostDigits = 800
+
+digitAt : (s : String) -> (i : Int) -> Int
+digitAt s i = stringByteAt s i - 48
+
+@terminating
+pastZeros : (s : String) -> (i : Int) -> (n : Int) -> Int
+pastZeros s i n = if i < n and digitAt s i == 0 then pastZeros s (i + 1) n else i
+
+-- Where the zeros that end `s` (its first `n` bytes) start; `s` has a digit
+-- that is not one.
+@terminating
+zerosFrom : (s : String) -> (n : Int) -> Int
+zerosFrom s n = if digitAt s (n - 1) == 0 then zerosFrom s (n - 1) else n
+
+-- `digits`, which neither start nor end with a zero, × 10^`e`; `point` says
+-- how long its whole part is, so 10^(`point` - 1) <= it < 10^`point`. 1e309
+-- is past every float and 1e-324 under half the least of them, so neither end
+-- needs a number that long worked out.
+nearestOf : (digits : String) -> (e : Int) -> (point : Int) -> Float
+nearestOf digits e point =
+  if point > 309 then 1.0 / 0.0
+  else if point < 0 - 323 then 0.0
+  else if oneStep digits e then atOneStep digits e
+  else rounded (bigDigits digits 0 Nil) e
+
+-- What one operation gets right by itself: digits a float holds exactly and
+-- a power of ten it holds exactly (the largest is 10^22), so that dividing or
+-- multiplying rounds once, and that is the rounding asked for.
+oneStep : (digits : String) -> (e : Int) -> Bool
+oneStep digits e =
+  stringByteLength digits <= 18 and e <= 22 and e >= 0 - 22 and smallDigits digits 0 0 <= 9007199254740992
+
+atOneStep : (digits : String) -> (e : Int) -> Float
+atOneStep digits e =
+  let m = toFloat (smallDigits digits 0 0) in
+  if e < 0 then m / tenTo (0 - e) else m * tenTo e
+
+@terminating
+tenTo : (k : Int) -> Float
+tenTo k = if k <= 0 then 1.0 else 10.0 * tenTo (k - 1)
+
+@terminating
+smallDigits : (s : String) -> (i : Int) -> (acc : Int) -> Int
+smallDigits s i acc = if i >= stringByteLength s then acc else smallDigits s (i + 1) (acc * 10 + digitAt s i)
+
+-- The number as a fraction, whole numbers over each other, and the division
+-- that gives a float's worth of its bits and a few more: a power of two
+-- brings the quotient to between 2^54 and 2^56, whatever the number's size.
+-- Past that it is rounding, by hand, with `inexact` for what the division
+-- left.
+rounded : (m : List Int) -> (e : Int) -> Float
+rounded m e =
+  let top = if e > 0 then bigTimesTenTo m e else m in
+  let over = if e < 0 then bigTimesTenTo (1 :: Nil) (0 - e) else 1 :: Nil in
+  let shift = 55 - bigBits top + bigBits over in
+  let num = if shift > 0 then bigShl top shift else top in
+  let den = if shift < 0 then bigShl over (0 - shift) else over in
+  case quotientOf num den 57 0 of
+    (q, inexact) -> ofQuotient q inexact (0 - shift)
+
+-- The nearest float to `q` (a little more if `inexact`) × 2^`at`. A float has
+-- 53 bits, or fewer below 2^-1022, where its last bit is 2^-1074 at the least.
+ofQuotient : (q : Int) -> (inexact : Bool) -> (at : Int) -> Float
+ofQuotient q inexact at =
+  let whole = bitsOf q 0 - 53 + at in
+  let last = if whole < 0 - 1074 then 0 - 1074 else whole in
+  let drop = last - at in
+  if drop > 61 then 0.0
+  else
+    let unit = twoTo drop in
+    let kept = q / unit in
+    let rest = q - kept * unit in
+    let half = unit / 2 in
+    let up = rest > half or (rest == half and (inexact or kept % 2 == 1)) in
+    scaledBy (toFloat (if up then kept + 1 else kept)) last
+
+@terminating
+bitsOf : (q : Int) -> (n : Int) -> Int
+bitsOf q n = if q == 0 then n else bitsOf (q / 2) (n + 1)
+
+@terminating
+twoTo : (k : Int) -> Int
+twoTo k = if k <= 0 then 1 else 2 * twoTo (k - 1)
+
+-- `x` × 2^`k`, where that is a float. `ofQuotient` has seen to it that it is,
+-- so no step here rounds: going down, every step's answer is coarser than
+-- the end's; going up, the steps can only overflow, and so does the end.
+@terminating
+scaledBy : (x : Float) -> (k : Int) -> Float
+scaledBy x k =
+  if k >= 30 then scaledBy (x * 1073741824.0) (k - 30)
+  else if k <= 0 - 30 then scaledBy (x / 1073741824.0) (k + 30)
+  else if k > 0 then scaledBy (x * 2.0) (k - 1)
+  else if k < 0 then scaledBy (x * 0.5) (k + 1)
+  else x
+
+-- --- whole numbers past an Int -------------------------------------------------
+
+-- What `rounded` needs of a whole number of any size, and no more: one is a
+-- list of 32-bit limbs, the least first, with no zero last (zero is `Nil`).
+
+limb : Int
+limb = 4294967296
+
+-- `n` × `m` + `c`, where `m` and `c` are under 2^31, so no step overflows.
+@terminating
+bigMulAdd : (n : List Int) -> (m : Int) -> (c : Int) -> List Int
+bigMulAdd Nil m c = if c == 0 then Nil else c :: Nil
+bigMulAdd (d :: ds) m c = let t = d * m + c in (t % limb) :: bigMulAdd ds m (t / limb)
+
+@terminating
+bigDigits : (s : String) -> (i : Int) -> (acc : List Int) -> List Int
+bigDigits s i acc = if i >= stringByteLength s then acc else bigDigits s (i + 1) (bigMulAdd acc 10 (digitAt s i))
+
+-- `n` × 10^`k`, nine digits at a time.
+@terminating
+bigTimesTenTo : (n : List Int) -> (k : Int) -> List Int
+bigTimesTenTo n k =
+  if k >= 9 then bigTimesTenTo (bigMulAdd n 1000000000 0) (k - 9)
+  else if k > 0 then bigMulAdd n (smallTenTo k) 0
+  else n
+
+@terminating
+smallTenTo : (k : Int) -> Int
+smallTenTo k = if k <= 0 then 1 else 10 * smallTenTo (k - 1)
+
+-- `n` × 2^`k`: whole limbs of zeros, then the bits left over.
+bigShl : (n : List Int) -> (k : Int) -> List Int
+bigShl n k = case n of
+  Nil -> Nil
+  other -> zerosBefore (k / 32) (bigMulAdd n (twoTo (k % 32)) 0)
+
+@terminating
+zerosBefore : (k : Int) -> (n : List Int) -> List Int
+zerosBefore k n = if k <= 0 then n else zerosBefore (k - 1) (0 :: n)
+
+-- How many bits `n` takes.
+@terminating
+bigBits : (n : List Int) -> Int
+bigBits Nil = 0
+bigBits (d :: Nil) = bitsOf d 0
+bigBits (d :: ds) = 32 + bigBits ds
+
+-- Below, the same or above: -1, 0 or 1.
+@terminating
+bigCompare : (a : List Int) -> (b : List Int) -> Int
+bigCompare Nil Nil = 0
+bigCompare Nil (y :: ys) = 0 - 1
+bigCompare (x :: xs) Nil = 1
+bigCompare (x :: xs) (y :: ys) =
+  let above = bigCompare xs ys in
+  if above != 0 then above else if x < y then 0 - 1 else if x > y then 1 else 0
+
+-- `a` - `b`, where `b` is no more than `a`.
+bigSub : (a : List Int) -> (b : List Int) -> List Int
+bigSub a b = trimmed (subFrom a b 0)
+
+@terminating
+subFrom : (a : List Int) -> (b : List Int) -> (borrow : Int) -> List Int
+subFrom Nil b borrow = Nil
+subFrom (x :: xs) Nil borrow =
+  let t = x - borrow in if t < 0 then (t + limb) :: subFrom xs Nil 1 else t :: subFrom xs Nil 0
+subFrom (x :: xs) (y :: ys) borrow =
+  let t = x - y - borrow in if t < 0 then (t + limb) :: subFrom xs ys 1 else t :: subFrom xs ys 0
+
+-- Without the zeros last.
+@terminating
+trimmed : (n : List Int) -> List Int
+trimmed Nil = Nil
+trimmed (d :: ds) = case trimmed ds of
+  Nil -> if d == 0 then Nil else d :: Nil
+  rest -> d :: rest
+
+-- `num` / `den` and whether anything is left, from bit `i` of the quotient
+-- down, where it has none above that bit.
+@terminating
+quotientOf : (num : List Int) -> (den : List Int) -> (i : Int) -> (q : Int) -> (Int, Bool)
+quotientOf num den i q =
+  if i < 0 then (q, isNonZero num)
+  else
+    let part = bigShl den i in
+    if bigCompare num part >= 0 then quotientOf (bigSub num part) den (i - 1) (q * 2 + 1)
+    else quotientOf num den (i - 1) (q * 2)
+
+isNonZero : (n : List Int) -> Bool
+isNonZero Nil = False
+isNonZero (d :: ds) = True

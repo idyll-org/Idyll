@@ -34,23 +34,24 @@ the language as it works today. Where it is going is in the
   unrestricted; linearity is asked for, by a grade or by `@linear` for a
   whole module. Values used at grade `0` are erased.
 - **Algebraic effects** in direct style with effect rows, `a -> b ! e`, as
-  in Koka and Meadow. A handler's continuation is graded: an effect whose
+  in Koka. A handler's continuation is graded: an effect whose
   handlers resume at most once runs on the stack, and one marked `@many`
   can be resumed any number of times.
 - **Syntax that stays Haskell-ish**: equations with signatures on their own
   line, layout with braces when you want them, `:` for types.
-- **One runtime with Meadow.** Idyll compiles to Cut, the textual IR of
-  [Meadow](https://github.com/meadow-lang/meadow)'s back end. Programs then
-  run on Meadow's runtimes: Glade, a JIT for development, and Silo, native
-  code for release.
-- **A compiler written in Meadow**, with
-  [Lingua](https://github.com/meadow-lang/Lingua). A CEK machine on Idyll's
-  core language is the reference it is checked against.
+- **Two runtimes.** Idyll compiles to Cut, a textual IR, and programs run
+  on Idyll's runtimes: [Glade](https://github.com/idyll-org/Glade), a
+  bytecode VM and JIT for development, and
+  [Silo](https://github.com/idyll-org/Silo), native code through LLVM for
+  release.
+- **A compiler written in Idyll**, `boot/`, built by the Rust compiler and
+  held to it pass by pass. A CEK machine on Idyll's core language is the
+  reference both are checked against.
 - **Interactive programming**: a REPL that type-checks and runs what you
   type, with a guided tour that grows with the language.
 - **Fast builds**: packages compiled separately against each other's
   interfaces, and rebuilt only when they change.
-- **Tooling ported from Meadow**: a test runner, a formatter, a language
+- **Tooling**: a test runner, a formatter, a language
   server and editor support, then a debugger.
 
 Further off: concurrency on the shared runtimes, hygienic macros, omniscient
@@ -70,17 +71,19 @@ the whole tutorial:
   it writes ([docs/ELAB.md](docs/ELAB.md));
 - a standard library (`lib/Std`).
 
-It lowers every program to Cut, the IR it shares with Meadow, and runs it
-on Meadow's runtimes: Glade, Meadow's bytecode, for the REPL and debug
-builds, and Silo, native code, for release builds. Idyll has no runtime
-of its own, so running a program needs `meadow` installed.
+It lowers every program to Cut and runs it on Idyll's runtimes, each a
+program of its own: `glade`, the bytecode VM, for the REPL and debug
+builds, and `silo`, native code, for release builds. `idyll` looks for each
+beside itself, then on `PATH` (`IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 The Rust implementation is the `idyll` you install: it builds, runs and
-tests packages, and has the REPL and its tour and a formatter. Idyll's
+tests packages, and has the REPL and its tour, a formatter, and a
+language server (`idyll lsp`, which the VS Code extension in
+`editors/vscode` starts). Idyll's
 compiler is being written again in Idyll (`boot/`), held to the Rust one
-pass by pass, so that Idyll builds itself. (A compiler written in Meadow,
-`front/`, had the language server and the REPL's tactics and course; it was
-removed when Meadow was retired, and those come back through boot/.)
+pass by pass, so that Idyll builds itself. (An earlier compiler,
+`front/`, had the REPL's tactics and course; it has been removed, and those
+come back through boot/.)
 
 The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
@@ -98,35 +101,33 @@ The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
 ## Getting started
 
-Install Idyll with [meadowup](https://github.com/meadow-lang/meadow), which
-installs Meadow too, since Idyll's programs run on Meadow's runtimes:
+Install Idyll with [idyllup](https://github.com/idyll-org/idyllup), which
+installs Glade and Silo too, since Idyll's programs run on them:
 
 ```sh
-meadowup install idyll            # the stable build
-meadowup install idyll nightly    # or the nightly one
-meadowup install idyll edge       # or master as of its last merge
-meadowup default idyll nightly    # switch between them
-meadowup list                     # what is installed, and the defaults
-meadowup update idyll             # move the default to the newest of its channel
-meadowup tui                      # or do all of it in a terminal UI
+idyllup install              # the stable build
+idyllup install nightly      # or the nightly one
+idyllup install edge         # or master as of its last merge
+idyllup default nightly      # switch between them
+idyllup update               # move each default to the newest of its channel
 ```
 
 Each build is a toolchain, named from its release:
 `nightly-<day>-<commit>` or `stable-0.1.0-alpha-<day>-<commit>`.
 `install` keeps the builds already there, side by side, and
-`meadowup default idyll <toolchain>` picks one; `update` replaces the default
-with the newest build of its channel. When a build needs a newer Meadow than
-any installed, meadowup fetches one beside the others. Idyll's own caches
+`idyllup default <toolchain>` picks one; `update` replaces the default
+with the newest build of its channel. When a build needs a newer Glade or
+Silo than any installed, idyllup fetches one beside the others. Idyll's own caches
 (compiled Std, fetched git dependencies) live in `~/.idyll`, or
 `$IDYLL_HOME`, shared by every toolchain.
 
 Then `idyll` starts the REPL; type `:tour` for the guided tour, or `:help`.
 `idyll new Hello` makes a package, and `idyll run`, `test`, `build`,
-`check`, `add`, `clean` and `fmt` work in it, as Meadow's commands do.
+`check`, `add`, `clean` and `fmt` work in it.
 `idyll help` says the rest.
 
 Each release also has the formatter on its own, `idyll-fmt FILES...
-[--check]`, for meadowup to install as a tool by itself. It is the same as
+[--check]`, for idyllup to install as a tool by itself. It is the same as
 `idyll fmt`: the `idyll` executable, which acts as `idyll fmt` when started
 as `idyll-fmt`. A copy or a hard link of `idyll` under that name works, but
 a symbolic link does not, since the program is told the name of the file the
@@ -136,19 +137,18 @@ link points to.
 tag `v0.1.0-alpha` and the release under it, replaced when the tag moves
 (`.github/workflows/release.yml`). The nightly is `master`, built daily when
 it has moved, under the tag `nightly` (`nightly.yml`). Edge is `master` too,
-built each time it moves, under the tag `edge` (`edge.yml`), with Meadow's
-edge build where there is one. `idyll --version` says which: `0.1.0-alpha
+built each time it moves, under the tag `edge` (`edge.yml`), tested on
+Glade's and Silo's edge builds. `idyll --version` says which: `0.1.0-alpha
 (day commit)`, `0.1.0-alpha-nightly (day commit)` or `0.1.0-alpha-edge (day
-commit)`. What meadow a build needs is in `release/requires`.
+commit)`. Which Glade and Silo a build needs is in `release/requires`.
 
 **On a phone.** The releases are built for Android too
-(`aarch64-linux-android`), which is what Termux runs: in Termux,
-`meadowup install idyll nightly` (or `edge`) installs it, and
-`meadowup install idyll` will once the stable tag next moves. It is experimental until it has been run on a phone
-(docs/MOBILE.md).
+(`aarch64-linux-android`), which is what Termux runs. It is experimental
+until it has been run on a phone; docs/MOBILE.md says what works there now
+and what is left.
 
 **For a phone's app.** `idyll build --release --target <triple>` builds a
-package for another system with Silo, as `meadow cut --target` does: for
+package for another system with Silo, as `silo build --target` does: for
 Android (`aarch64-linux-android`, `x86_64-linux-android`, with the NDK in
 `ANDROID_NDK_HOME`), for iOS on a Mac with Xcode (`aarch64-apple-ios`,
 `aarch64-apple-ios-sim`, `x86_64-apple-ios`), or for another desktop. A
@@ -160,7 +160,7 @@ program becomes an executable; a package that exports functions to C
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
 builds and tests all three (`make test`), and running programs needs
-`meadow`. boot/, the compiler written in Idyll, is built by the Rust one;
+`glade` and `silo` (`scripts/install.sh --runtimes-only` installs them). boot/, the compiler written in Idyll, is built by the Rust one;
 [boot/README.md](boot/README.md) says how, and how it is checked.
 
 **Paths and `use`.** In the Idyll code here (lib/Std, examples, bench,
@@ -176,8 +176,10 @@ overload, chosen by type, so `all` inside `Std.Collections.Vector` calls
 
 **Building from source.** `scripts/install.sh` builds the checkout it is in
 and installs it in `~/.idyll/bin`: `idyll`, the driver, and `idyllic`, the
-compiler. You need a Rust toolchain, and Meadow on your `PATH` to run
-programs. It runs on macOS, Linux, and Windows from Git Bash.
+compiler, and beside them the runtimes, `glade` and `silo`, from their
+nightly releases (or built with cargo where none is built for your system).
+You need a Rust toolchain, and clang for Silo to link with. It runs on
+macOS, Linux, and Windows from Git Bash.
 
 ```sh
 git clone https://github.com/idyll-org/Idyll && cd Idyll
@@ -186,10 +188,12 @@ scripts/install.sh --with-extension    # ...and the VS Code extension
 scripts/install.sh --version <tag>     # fetch that tag into ~/.idyll/src and build it
 scripts/install.sh --local <path>      # build the checkout at <path> instead
 scripts/install.sh --no-modify-path    # leave shell profiles and PATH alone
+scripts/install.sh --runtimes-only     # install only glade and silo
+scripts/install.sh --no-runtimes       # install only idyll and idyllic
 scripts/install.sh --uninstall
 ```
 
-The `PATH` is edited as Meadow's installer edits it: `~/.idyll/env` adds
+The `PATH` is edited as idyllup edits it: `~/.idyll/env` adds
 `~/.idyll/bin`, and each shell profile that exists (`~/.profile`,
 `~/.bashrc`, `~/.zshrc`, `~/.bash_profile`) gets a line that sources it, under
 a marker comment, so running the script again adds nothing. On Windows the

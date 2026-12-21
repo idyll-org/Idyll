@@ -1,10 +1,9 @@
 // The VS Code client: it starts `idyll lsp`, where an `idyll` serves one, and
 // lets the server do the work.
 //
-// No `idyll` serves one today. front/, the compiler written in Meadow, had the
-// language server, and is gone; the compiler written in Idyll (boot/) will
-// have one again. Until an `idyll` answers `idyll lsp`, nothing is started and
-// nothing is said: the extension highlights.
+// The Rust driver serves it (idyll-driver/src/lsp, docs/EDITOR.md). Where the
+// `idyll` found is older than that and does not answer `idyll lsp`, nothing
+// is started and nothing is said: the extension highlights.
 //
 // The test runner (`testing.js`) and the IR view (`ir.js`) are beside it.
 // Everything else the extension contributes is declarative -- the language
@@ -59,7 +58,7 @@ function start() {
     window
       .showErrorMessage(
         `Could not start the Idyll language server (\`${command} lsp\`): ${err.message}. ` +
-          "Install it (`meadowup install idyll`) or set `idyll.server.path` to it. Syntax highlighting " +
+          "Install it (`idyllup install`) or set `idyll.server.path` to it. Syntax highlighting " +
           "works without it.",
         "Open Settings"
       )

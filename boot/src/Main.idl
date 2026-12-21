@@ -10,6 +10,13 @@
 --   IdyllBoot scc --prelude PRELUDE FILES...
 --                                each file's program renamed, after the
 --                                prelude, and put in dependency order
+--   IdyllBoot types --prelude PRELUDE FILES...
+--                                each file's program checked, after the
+--                                prelude: its declarations' types, its
+--                                expression's, and its errors by kind
+--   IdyllBoot prelude-log --prelude PRELUDE
+--                                what of the prelude the checker leaves
+--                                unavailable, and any errors it finds there
 
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
@@ -24,6 +31,8 @@ use Syntax (Program)
 use Rename (Rn, withPrelude, renameModule)
 use Hir (moduleDump, orderedDump)
 use Scc (PreludeOrder, Ordered, preludeOrder, sccModule)
+use Check (Base, checkPrelude, checkProgram, preludeErrors, preludeLog)
+use Std.Collections.Map as M
 use Std.Collections.Vector as V
 use Std.String as S
 
@@ -132,7 +141,7 @@ dumpOne dump f (Ok src) = putStrLn (dump src)
 dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
-usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc) --prelude PRELUDE FILES..."
+usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc | types) --prelude PRELUDE FILES..."
 
 main : () -> () ! Eff
 main () = case args () of
@@ -140,6 +149,8 @@ main () = case args () of
   "parse" :: files -> dumpAll parseDump files
   "rename" :: "--prelude" :: prelude :: files -> renameAll prelude files
   "scc" :: "--prelude" :: prelude :: files -> sccAll prelude files
+  "types" :: "--prelude" :: prelude :: files -> typesAll prelude files
+  "prelude-log" :: "--prelude" :: prelude :: files -> preludeLogged prelude
   _ -> let _ = putErr (usage ++ "\n") in exit 2
 
 -- Each file renamed after the prelude, which is renamed once.
@@ -163,3 +174,57 @@ sccAll prelude files = case readToString prelude of
         Just own -> dumpAll (sccDump base (preludeOrder base own)) files
         Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
     _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+
+-- `src` renamed after the prelude, put in dependency order and checked,
+-- written out; `(error)` if it does not parse or rename.
+typesDump : (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (src : String) -> String ! {Mut, Div}
+typesDump base pre checked src = case parsedOf src of
+  Refused -> "(error)"
+  Unsure -> "(unsupported float)"
+  Parsed p unsure -> (case renameModule base p of
+    Nothing -> "(error)"
+    Just m ->
+      if unsure then "(unsupported float)"
+      else (case p.modules of
+        Nil -> checkProgram checked (getRef base.rNext) (sccModule pre m)
+        _ -> "(unsupported modules)"))
+
+-- Each file checked after the prelude, which is checked once, as a
+-- program of its own.
+typesAll : (prelude : String) -> (files : List String) -> () ! Eff
+typesAll prelude files = case readToString prelude of
+  Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
+  Ok src -> (case (parsedOf src, parsedOf "") of
+    (Parsed p unsure, Parsed none u2) ->
+      let base = withPrelude p in
+      (case renameModule (asPrelude none) p of
+        Just own ->
+          let checked = checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own) in
+          let _ = (case preludeErrors checked of { Nil -> (); es -> putErr ("the prelude checks with errors: " ++ S.join ", " es ++ "\n") }) in
+          dumpAll (typesDump base (preludeOrder base own) checked) files
+        Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
+    _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+
+-- What checking the prelude leaves unavailable, and the errors it finds
+-- there, for whoever is working on the checker.
+preludeLogged : (prelude : String) -> () ! Eff
+preludeLogged prelude = case readToString prelude of
+  Err e -> let _ = putErr ("cannot read " ++ prelude ++ "\n") in exit 2
+  Ok src -> (case (parsedOf src, parsedOf "") of
+    (Parsed p unsure, Parsed none u2) ->
+      (case renameModule (asPrelude none) p of
+        Just own ->
+          let checked = checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own) in
+          putStrLn (S.join "\n" (preludeLog checked))
+        Nothing -> exit 2)
+    _ -> exit 2)
+
+-- A renamer to rename the prelude with as a program of its own, as the
+-- Rust renamer renames the prelude itself: with no prelude under it, so
+-- that what derived instances compare with (`#eq`) is the prelude's own
+-- `==`, not the primitive.
+asPrelude : (none : Program) -> Rn ! {Mut, Div}
+asPrelude none =
+  let r = withPrelude none in
+  let _ = setRef r.rBase Nil in
+  r

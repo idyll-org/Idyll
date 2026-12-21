@@ -5,7 +5,7 @@
 # Needs node and npm. The extension bundles `vscode-languageclient`, so
 # `node_modules` has to be present when it is packaged. `vsce` is a pinned
 # devDependency, run from `node_modules` rather than `npx`, which would fetch
-# whatever is newest (as Meadow's extension's build explains).
+# whatever is newest.
 
 set -euo pipefail
 cd "$(dirname "$0")"

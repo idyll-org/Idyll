@@ -429,7 +429,7 @@ charCode : Char -> Int
 @native
 charFromCode : Int -> Char
 
--- Sized integers and floats, as Meadow has them: each wraps at its width,
+-- Sized integers and floats: each wraps at its width,
 -- or is an IEEE float, and its operations are natives (one for each type:
 -- `int8Add`) that the instances below are made of. A number literal is read
 -- at the type wanted, an `Int` or a `Float` if nothing says which. Mixing
@@ -1099,7 +1099,7 @@ putStrLn s = putStr (s ++ "\n")
 
 -- `x |> f` is `f x`, so that a pipeline reads in the order it runs; `f <| x`
 -- is `f x` too, and saves a pair of parentheses. Both are looser than every
--- other operator, as Meadow's are.
+-- other operator.
 infixl 1 |>
 infixr 0 <|
 
@@ -1191,12 +1191,12 @@ effect Abort where
 
 -- A line a program says it is doing, at a level from 0 (debug) to 3
 -- (error). Unhandled, the runtime writes it to standard error with when
--- and at what level, if `MEADOW_LOG` lets it. `Std.Log` has the levels,
+-- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
 -- `info` and the rest, and the handlers.
 effect Log where
   logAt : (level : [] Int) -> (message : [0..1] String) -> ()
 
--- Mutable cells, as Meadow's: a `Ref` is a cell that may be shared, held
+-- Mutable cells: a `Ref` is a cell that may be shared, held
 -- in many places at once, and what is put in it is seen through every one
 -- of them. Making, reading and writing one is the effect `Mut`, which the
 -- runtime does itself: it has no operations a handler could take, its
@@ -1219,7 +1219,7 @@ getRef : {a : Type} -> Ref a -> a ! Mut
 @native
 setRef : {a : Type} -> Ref a -> (x : [] a) -> () ! Mut
 
--- Green threads, as Meadow's (`Std.Thread` is written over these): each
+-- Green threads (`Std.Thread` is written over these): each
 -- with a heap of its own, run on every core by the runtime. Starting one,
 -- waiting for one and a channel's sending and receiving are the effect
 -- `Thread`, which the runtime does itself, as it does `Mut`'s. Threads
@@ -1236,9 +1236,10 @@ effect Stm where
   retrySignal : {a : Type} -> () -> a
   conflictSignal : {a : Type} -> () -> a
 
--- What a thread may do: only what the runtime answers itself, since it
--- starts with no handlers. Another effect it uses it handles itself.
--- (`Abort`, which the program's entry handles, is not here.)
+-- What the runtime answers itself, which is what a thread starts with, having
+-- no handlers. Another effect a thread uses it handles itself. (`Abort`,
+-- which the program's entry handles, is not here: `Std.Thread.spawn`
+-- handles it in a thread, by failing the thread.)
 effect Runtime = {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}
 
 @native
@@ -1268,6 +1269,25 @@ threadCancel : {a : Type} -> Task a -> () ! Thread
 
 @native
 threadCancelled : () -> Bool ! Thread
+
+-- Push `release` on this thread's release stack, and answer its key. It
+-- runs when a `threadTake` takes it back, or when the thread ends, however
+-- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
+-- these two).
+@native
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+
+-- Take back the newest release whose key is at least `key`, if there is
+-- one, to run in place; a cancel is held off while it runs, until a
+-- `threadTake` says (`True`) that the one it took has run.
+@native
+threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}) ! Thread
+
+-- Fail this thread with `message`, as a division by zero fails it, its
+-- releases run on its way out: how `Std.Thread` ends a thread that
+-- performs `abort`. (In the program's first thread, the program stops.)
+@native
+threadFail : {a : Type} -> (message : String) -> a ! Thread
 
 @native
 channelNew : {a : Type} -> () -> Channel a ! Thread

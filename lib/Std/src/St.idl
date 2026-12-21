@@ -1,13 +1,11 @@
--- State threaded through a computation, as Meadow's `Std.St`, but as a
--- value rather than an effect:
+-- State threaded through a computation, as a value rather than an effect:
 --
 --   use Std.St as St
 --
 --   sumTo : (n : Int) -> Int
 --   sumTo n = St.value (St.forRange 1 (n + 1) (\(i : [] Int) (r : St.StRef Int) -> St.modifyRef r (\(t : [] Int) -> t + i)) (St.newRef 0))
 --
--- `sumTo` changes a cell, and its type says nothing about it. Meadow's
--- `runSt` sees to that with a state type no result may mention; here each
+-- `sumTo` changes a cell, and its type says nothing about it. Here each
 -- operation takes the cell or array there is and gives back the one to go
 -- on with. An array (`StArray`, the mutable array of
 -- `Std.Collections.MArray`) is linear: nothing else ever holds it, so it is

@@ -1,5 +1,5 @@
--- Calling C, as Meadow's `Std.Ffi` does it, over the prelude's `Process`
--- operations that Meadow's runtimes do (`ffiOpen`, `ffiCall`, ...):
+-- Calling C, over the prelude's `Process` operations that Glade and Silo
+-- do (`ffiOpen`, `ffiCall`, ...):
 --
 --   use Std.Ffi (Arg, open, function, callFloat)
 --
@@ -43,9 +43,9 @@
 -- the runtime. Memory C is to fill is `alloc`ed and `free`d by hand, or lent
 -- for the length of a function by `withBuffer`.
 --
--- Only Meadow's runtimes call C, Glade and Silo, on Unix and on Windows on
--- x86-64. The reference interpreter and front/'s CEK machine do not: there
--- no library is found, and `alloc` answers `null`.
+-- Only Idyll's runtimes call C, Glade and Silo, on Unix and on Windows on
+-- x86-64. The reference interpreter does not: there no library is found, and
+-- `alloc` answers `null`.
 
 use Std.Collections.List as L
 use Std.Bytes (stringToBytes)

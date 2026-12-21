@@ -44,17 +44,17 @@ pub fn tests_exe_path(root: &Path, profile: Profile, name: &str) -> PathBuf {
 }
 
 /// Where a build for another system, `triple` (one of
-/// [`idyllic::meadow::TARGETS`]), goes: `<root>/target/<profile>/<triple>`.
+/// [`idyllic::runtime::TARGETS`]), goes: `<root>/target/<profile>/<triple>`.
 pub fn target_dir(root: &Path, profile: Profile, triple: &str) -> PathBuf {
     profile_dir(root, profile).join(triple)
 }
 
 /// Where package `name`'s build for `triple` goes: its executable, or the
 /// library of what it exports (`library`), named as that system names one
-/// (see [`idyllic::meadow::built_name`]) -- `libName.so` for Android,
+/// (see [`idyllic::runtime::built_name`]) -- `libName.so` for Android,
 /// `libName.a` for iOS.
 pub fn built_for_path(root: &Path, profile: Profile, triple: &str, name: &str, library: bool) -> PathBuf {
-    target_dir(root, profile, triple).join(idyllic::meadow::built_name(triple, name, library))
+    target_dir(root, profile, triple).join(idyllic::runtime::built_name(triple, name, library))
 }
 
 /// Where package `name`'s Cut goes as text -- `--emit cut`.

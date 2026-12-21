@@ -1,9 +1,9 @@
 -- Hashing: `Hash`, a type whose values have an `Int` that equal ones share,
--- which a `HashMap` keys by. The primitive types hash as Meadow's `hash`
+-- which a `HashMap` keys by. The primitive types hash as the runtimes' `hash`
 -- primitive does (each by a native of its own), so that every engine gives
 -- the same number for the same value; a list, a `Maybe` or a pair combines
--- its parts' hashes, `combine` folding one into another as Meadow's hasher
--- does a word.
+-- its parts' hashes, `combine` folding one into another as the runtimes'
+-- hasher does a word.
 
 use Std.Num.Bits (Bits, bitXor, bitOr, shl, ushr)
 

@@ -120,7 +120,9 @@ fn threads_share_work_a_channel_and_accounts() {
     assert_eq!(
         printed("threads"),
         "fib, on three threads: 6765, 10946, 17711\n1 to 1000, from two threads: 500500\n\
-         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n"
+         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n\
+         a thread that answered 610: returned\na thread that aborted: failed\n\
+         the race went to fib 10, 55; the sleeper was cancelled\nan hour's sleep timed out after 20 ms\n"
     );
 }
 
@@ -143,7 +145,7 @@ fn the_interpreter_runs_its_programs() {
 }
 
 #[test]
-fn the_tour_runs_as_meadows_does() {
+fn the_tour_runs() {
     let out = printed("tour");
     for line in [
         "a triangle with area 6.0",
@@ -208,8 +210,7 @@ fn miniml_types_and_runs_its_programs() {
 
 #[test]
 fn the_examples_own_tests_pass() {
-    // their `@test` definitions, Meadow's for the ones ported from Meadow, as
-    // `idyll test` runs them
+    // their `@test` definitions, as `idyll test` runs them
     for (name, count) in [("tour", 4), ("rps", 4), ("miniml", 23), ("buffers", 5)] {
         let dir = example(name, "test");
         let printed = common::on_big_stack(|| {
