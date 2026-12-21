@@ -1,6 +1,5 @@
--- Meadow's benchmarks/tasks/pipeline/pipeline.mw: four producer threads each
--- send fifty thousand numbers into one channel, and the main thread receives
--- all two hundred thousand and adds them up.
+-- Four producer threads each send fifty thousand numbers into one channel,
+-- and the main thread receives all two hundred thousand and adds them up.
 use Std.Console (println)
 use Std.Thread as Thread
 

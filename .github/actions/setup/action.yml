@@ -1,8 +1,8 @@
 name: setup
-description: Rust, its build cache, and (unless told not to) Meadow's nightly
+description: Rust, its build cache, and (unless told not to) Idyll's runtimes, Glade and Silo
 inputs:
-  meadow:
-    description: whether to install Meadow
+  runtimes:
+    description: whether to install the runtimes, glade and silo
     default: "true"
   token:
     description: a token for GitHub's API, so the installer is not held to the unauthenticated limit
@@ -21,18 +21,19 @@ runs:
           idyll-driver -> ../target
           idyll-eval -> ../target
 
-    - name: Install Meadow (nightly)
-      if: inputs.meadow == 'true'
+    - name: Install the runtimes (nightly)
+      if: inputs.runtimes == 'true'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.token }}
       run: |
-        curl -fsSL https://raw.githubusercontent.com/meadow-lang/meadow/master/scripts/meadowup-init.sh | sh -s -- --version nightly
-        echo "$HOME/.meadow/bin" >> "$GITHUB_PATH"
+        sh scripts/install.sh --runtimes-only
+        echo "$HOME/.idyll/bin" >> "$GITHUB_PATH"
 
     - name: Versions
       shell: bash
       run: |
         rustc --version
-        if command -v meadow >/dev/null; then meadow --version; fi
+        if command -v glade >/dev/null; then glade --version; fi
+        if command -v silo >/dev/null; then silo --version; fi
         clang --version

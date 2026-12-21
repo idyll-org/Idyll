@@ -371,7 +371,7 @@ pub fn lower(tc: &mut TypeCheckResult, package: &str) -> Result<Program, Vec<Str
 
 /// The same, with `mark` written in front of the answer, so that whoever
 /// runs it can tell the answer from what the program printed before it:
-/// Meadow writes the answer right after.
+/// the runtimes write the answer right after.
 pub fn lower_marked(tc: &mut TypeCheckResult, package: &str, mark: &str) -> Result<Program, Vec<String>> {
     lower_with(tc, package, Some(mark))
 }
@@ -618,9 +618,9 @@ fn lower_once(
 /// What takes a value into `x` for `rest`: `μ̃ x. rest`, but where all
 /// `rest` does is take `x` apart, and its arms do not name it, the `case`
 /// itself. A pair a function gives back is then taken apart where it is
-/// made, once Meadow has put the function where it is called: its inliner
-/// moves a constructor of variables into a `case` it is given to, and into
-/// a variable used once only where that is not in a method.
+/// made, once the Cut back end has put the function where it is called: its
+/// inliner moves a constructor of variables into a `case` it is given to, and
+/// into a variable used once only where that is not in a method.
 fn taken_apart(x: Binder, rest: Statement) -> Consumer {
     match rest {
         Statement::Cut(Producer::Var(v), Consumer::Case(arms)) if v == x.name && x.rep == Rep::Ptr && !arms.iter().any(|a| names_stmt(&a.body, &x.name)) => {
@@ -752,8 +752,8 @@ impl Lower<'_> {
     /// `body`, sending its value to `b`, run so that an `exit` of the
     /// program's own -- one it performs, or `abort`'s or a goal's -- first
     /// writes [`EXIT_MARK`] on standard output. Whoever runs it can then tell
-    /// a program that exits from one its runtime stops: Meadow says both
-    /// bare on standard error, with status 1. A program that never exits
+    /// a program that exits from one its runtime stops: the runtimes say
+    /// both bare on standard error, with status 1. A program that never exits
     /// gets no handler: `b` is bound around `body`, as `μb. body`.
     fn exit_marked(&mut self, b: String, body: Statement, rep: Rep, k: Consumer) -> Statement {
         let prelude_op = |l: &Self, name: &str| {
@@ -1797,14 +1797,15 @@ impl Lower<'_> {
     /// `p`, a pointer or a string as `rep` says, as `any`: as it is, but by a
     /// call that no optimiser sees through (`#any`).
     ///
-    /// Meadow makes a copy of a function generic in `a` for each way an `a` is
-    /// held, and puts a variable for another bound to it. In the alternative
-    /// where a `Rep a` is `RS`, an `x : a` is bound again as a string; in the
-    /// copy for an `Int` that alternative is never reached, but it is there,
-    /// and has the number wherever the string was. Nothing minds that but
-    /// `any`, where Meadow refuses a word it can see (`docs/CUT.md`, open
-    /// question 2). Where the variable came from is no help: it may have been
-    /// given to a small function, whose body is put where it was called.
+    /// The Cut back end makes a copy of a function generic in `a` for each way
+    /// an `a` is held, and puts a variable for another bound to it. In the
+    /// alternative where a `Rep a` is `RS`, an `x : a` is bound again as a
+    /// string; in the copy for an `Int` that alternative is never reached, but
+    /// it is there, and has the number wherever the string was. Nothing minds
+    /// that but `any`, where the back end refuses a word it can see
+    /// (`docs/CUT.md` in the Cut repository, open question 2). Where the
+    /// variable came from is no help: it may have been given to a small
+    /// function, whose body is put where it was called.
     fn kept(&mut self, p: Producer, rep: &Rep, bound: &mut Bound) -> Producer {
         if !matches!(p, Producer::Var(_)) || *rep == Rep::Any {
             return p;
@@ -2013,7 +2014,7 @@ impl Lower<'_> {
             }
             // what it does, a `def` of its own that it calls: what is
             // bound there, and taken apart, is so in no method, where
-            // Meadow's inliner moves nothing that it binds
+            // the Cut back end's inliner moves nothing that it binds
             None if last => self.opened(&inner, &body, None, Consumer::Var(k.clone())),
             None => self.term(&inner, &body, Consumer::Var(k.clone())),
         };
@@ -3589,8 +3590,8 @@ impl Lower<'_> {
     /// One of the prelude's comparisons of `Int`s that is no primitive of
     /// Idyll's (`intGe x y`, written `if intLt x y then False else True`),
     /// given both its arguments: the runtime's primitive of the same test.
-    /// Called as itself, it left a join point that Meadow's inliner does not
-    /// fold, and every loop that tested so ran twice the calls.
+    /// Called as itself, it left a join point that the Cut back end's inliner
+    /// does not fold, and every loop that tested so ran twice the calls.
     fn compared(&mut self, env: &Env, op: &str, args: &[Rc<Core>], k: Consumer) -> Statement {
         let op = op.to_string();
         self.atoms(env, args, Box::new(move |_, ps| Statement::Prim(op, ps, vec![k])))

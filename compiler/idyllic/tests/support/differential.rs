@@ -26,10 +26,6 @@ pub fn repo() -> PathBuf {
     }
 }
 
-pub fn meadow() -> PathBuf {
-    std::env::var_os("IDYLL_FRONT_MEADOW").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("meadow"))
-}
-
 
 /// Every program of the corpora, with a name for it; the prelude; and every
 /// `.idl` file of the repository (the standard library, the examples, the
@@ -198,7 +194,12 @@ pub fn agree_on(
     let pass = args[0];
     let theirs = match dumps_of(exe, args, extra, programs) {
         Ok(d) => d,
-        Err(why) if why.starts_with("no meadow") => {
+        // On CI the runtimes are installed, so their absence is a failure,
+        // not a reason to compare nothing and pass
+        Err(why)
+            if why.starts_with("no runtime")
+                && (std::env::var_os("CI").is_none() || std::env::var_os("IDYLL_BOOT_SKIP").is_some()) =>
+        {
             eprintln!("{why}: nothing was compared");
             return;
         }
@@ -557,6 +558,54 @@ pub fn renamed(prelude: &idyllic_ast::Program, src: &str) -> String {
     h::module(&result.module)
 }
 
+/// What this compiler makes of `src` after the prelude, renamed and then put
+/// in dependency order (`idyllic-scc`), written out with its groups.
+pub fn scced(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let result = idyllic_rename::rename_module(&p, prelude);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    h::ordered(&idyllic_scc::scc_module(result.module))
+}
+
+// --- the types, written out ---------------------------------------------------
+//
+// As front/'s `Check.mw` wrote them, and boot/'s `Check.idl` does: a line
+// each, sorted, for each of the program's declarations with its type (`name :
+// type`), the type of its expression (`body : type`), and each error, by the
+// name of its kind (`error: Mismatch`). Metavariables are numbered by first
+// appearance on both sides (`renumbered_by(d, '?')`).
+
+/// What this compiler's checker makes of `src`, after the prelude, written
+/// out. Against the prelude only: a program that names `Std` does not
+/// rename here, and boot/ counts it `(unsupported std)`.
+pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let result = idyllic_rename::rename_module(&p, prelude);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    let module = idyllic_scc::scc_module(result.module);
+    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]);
+    checked_dump(&checked)
+}
+
+/// A checked module written out: its own declarations with their types, its
+/// expression's type, and its errors by kind, a line each, sorted.
+pub fn checked_dump(checked: &idyllic_typecheck::TypeCheckResult) -> String {
+    let mut lines: Vec<String> =
+        checked.catalog.iter().filter(|d| !d.prelude).map(|d| format!("{} : {}", d.name, d.ty)).collect();
+    lines.extend(checked.body_type.iter().map(|ty| format!("body : {ty}")));
+    for e in &checked.errors {
+        let kind = format!("{:?}", e.kind);
+        let name = kind.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
+        lines.push(format!("error: {name}"));
+    }
+    lines.sort();
+    lines.join("\n")
+}
+
 pub mod h {
     use idyllic_hir::*;
 
@@ -742,15 +791,44 @@ pub mod h {
     /// The program's own part of a module, a line each: data types, effects,
     /// natives, bindings, then the body, `main` and whether it is linear.
     pub fn module(m: &Module) -> String {
+        lines(m, false)
+    }
+
+    /// The same, after dependency order: each data type with how many of
+    /// the program's groups come before it, and the bindings a line per
+    /// group, in their order.
+    pub fn ordered(m: &Module) -> String {
+        lines(m, true)
+    }
+
+    fn lines(m: &Module, grouped: bool) -> String {
         OVERLOADS.with(|o| *o.borrow_mut() = m.overloads.clone());
         let own = |x: &Ident| x.unique.is_some_and(|u| u >= m.uniques.0);
+        let own_group = |g: &BindGroup| g.binds().iter().any(|b| own(&b.name));
         let mut lines: Vec<String> = Vec::new();
-        lines.extend(m.datas.iter().filter(|d| own(&d.name)).map(data));
+        for (i, d) in m.datas.iter().enumerate().filter(|(_, d)| own(&d.name)) {
+            if grouped {
+                let after = m.data_after.get(i).copied().unwrap_or(0);
+                let before = m.groups[..after.min(m.groups.len())].iter().filter(|g| own_group(g)).count();
+                let line = data(d);
+                lines.push(format!("{} (after {before}))", &line[..line.len() - 1]));
+            } else {
+                lines.push(data(d));
+            }
+        }
         lines.extend(m.datas.iter().filter(|d| own(&d.name) && d.is_trait).map(|d| trait_line(m, d)));
         lines.extend(m.effects.iter().filter(|e| own(&e.name)).map(effect));
         lines.extend(m.natives.iter().filter(|n| own(&n.name)).map(|n| sx(["native".into(), ident(&n.name), term(&n.ty)])));
-        let binds = m.groups.iter().flat_map(|g| g.binds());
-        lines.extend(binds.filter(|b| own(&b.name)).map(|b| bind(b, &m.terminating, &m.hints)));
+        if grouped {
+            let line = |g: &BindGroup| match g {
+                BindGroup::NonRec(b) => sx(["nonrec".into(), bind(b, &m.terminating, &m.hints)]),
+                BindGroup::Rec(bs) => with(["rec"], bs.iter().map(|b| bind(b, &m.terminating, &m.hints)).collect()),
+            };
+            lines.extend(m.groups.iter().filter(|g| own_group(g)).map(line));
+        } else {
+            let binds = m.groups.iter().flat_map(|g| g.binds());
+            lines.extend(binds.filter(|b| own(&b.name)).map(|b| bind(b, &m.terminating, &m.hints)));
+        }
         lines.extend(m.body.iter().map(|e| sx(["body".into(), term(e)])));
         lines.extend(m.main.iter().map(|u| sx(["main".to_string(), format!("main@{u}")])));
         lines.push(sx(["linear", if m.linear_body { "true" } else { "false" }]));

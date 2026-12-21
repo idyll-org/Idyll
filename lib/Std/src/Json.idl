@@ -1,4 +1,4 @@
--- JSON, as Meadow's `Std.Json`: parsed and written out.
+-- JSON: parsed and written out.
 --
 --   use Std.Json as J
 --
@@ -529,7 +529,7 @@ escapeOf c =
 hexDigit : (d : Int) -> String
 hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
 
--- As Meadow's: the whole part and six digits of fraction, enough for what
+-- The whole part and six digits of fraction, enough for what
 -- this module's own parser reads back.
 showFloat : (x : Float) -> String
 showFloat x =

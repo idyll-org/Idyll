@@ -1,4 +1,4 @@
--- The shared mutable cell, as Meadow's `Std.Ref`:
+-- The shared mutable cell:
 --
 --   use Std.Ref (modify)
 --

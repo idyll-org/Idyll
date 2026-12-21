@@ -1,5 +1,4 @@
--- A hash table written in place, as Meadow's `Std.Collections.HashTable`,
--- made linear as `Std.St` is:
+-- A hash table written in place, made linear as `Std.St` is:
 --
 --   use Std.Collections.HashTable as HT
 --
@@ -9,9 +8,8 @@
 -- Where `Std.Collections.HashMap` is a value (every insert answers a new map
 -- and leaves the old one as it was), this is a place: `insert` writes into
 -- it. That is the whole difference, and it is the difference between
--- copying a path of the trie per insert and writing one slot. Meadow's
--- table belongs to the `runSt` it was made in; here a table is linear
--- instead, as `St`'s cells and arrays are: each operation takes the one
+-- copying a path of the trie per insert and writing one slot. A table is
+-- linear, as `St`'s cells and arrays are: each operation takes the one
 -- there is and gives it back, a read beside what it read, boxed (`case
 -- HT.lookup k t of (b, t2) -> let [found] = b in ..`), and `entries`,
 -- `keys`, `values` or `done` end it. A table is linear by its type, since

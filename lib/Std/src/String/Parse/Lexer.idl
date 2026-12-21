@@ -1,4 +1,4 @@
--- Lexemes, as Meadow's `Std.String.Parse.Lexer`, after megaparsec's: a
+-- Lexemes, after megaparsec's: a
 -- space consumer with line and block comments, lexemes and symbols that
 -- skip the space after them, numbers in each base, floats, signs,
 -- character literals with their escapes, and indentation: `indentGuard`,

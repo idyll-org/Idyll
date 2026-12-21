@@ -60,7 +60,7 @@ fn params(values: &[Binder], conts: &[String]) -> String {
     format!("({}; {})", commas(values), conts.join(", "))
 }
 
-/// A character as Cut's text reads it back, and as Meadow's Cut package
+/// A character as Cut's text reads it back, and as the Cut back end
 /// writes one: its code point, `'\u{61}'`.
 fn character(c: char) -> String {
     format!("'\\u{{{:x}}}'", c as u32)

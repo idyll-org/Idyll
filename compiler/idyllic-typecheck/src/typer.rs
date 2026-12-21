@@ -24,7 +24,7 @@ use idyllic_hir::NodeId;
 use std::rc::Rc;
 
 /// How a value is represented at run time, as the shared back end's IRs
-/// have it (`docs/CUT.md` in the Meadow repository).
+/// have it (`docs/CUT.md` in the Glade repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rep {
     /// a 64-bit integer, untagged: `Int`
@@ -91,7 +91,7 @@ pub enum Shown {
     Str,
     /// `'a'`, from its code point
     Char,
-    /// a sized integer or a float, as Meadow's `display` writes it
+    /// a sized integer or a float, as the runtimes' `display` writes it
     Number,
     /// a box, `[v]`, of what is inside
     Box(Rc<Value>),

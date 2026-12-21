@@ -1,4 +1,4 @@
--- Persistent vectors: Meadow's RRB vector, in the style of Rust's `im`.
+-- Persistent vectors: an RRB vector, in the style of Rust's `im`.
 -- Any element in time logarithmic in the length (in practice, a few steps:
 -- each level of the tree has 32 children), and pushing or popping at
 -- either end in constant time, amortised. A vector, once made, never

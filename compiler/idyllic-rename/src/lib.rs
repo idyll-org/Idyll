@@ -130,6 +130,23 @@ pub struct RenameResult {
     pub module: hir::Module,
     pub spans: SpanTable,
     pub errors: Vec<RenameError>,
+    /// Every name written that the renamer bound or resolved, where it is
+    /// written: what an editor shows of a name's definition and uses, and
+    /// renames (`idyll names`, `idyll rename`). The passes after this one
+    /// do not read it.
+    pub occurrences: Vec<Occurrence>,
+}
+
+/// A name as it is written, and what it was resolved to: its binding, where
+/// `binds` is set, or a use of it. A use written with its path, `M.f`, is
+/// where the whole path is; a name the parser made up for something it
+/// desugared is where whatever it was made from is, and may not say the
+/// name at all, which is for whoever reads these to tell from the text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Occurrence {
+    pub span: Span,
+    pub unique: usize,
+    pub binds: bool,
 }
 
 /// One lexical scope: surface spelling to the unique it was bound with, and
@@ -227,7 +244,7 @@ struct Renamer {
     base: Vec<Scope>,
     /// Whether any declaration of the package says how visible it is.  A
     /// package that never does has no visibility at all: every module sees
-    /// all of every other, as Meadow has it for small programs.
+    /// all of every other, which suits small programs.
     visibility_mentioned: bool,
     /// the module each top-level name of a module other than the root is in,
     /// as written before it from outside (`Math` for `Math.double`)
@@ -238,6 +255,12 @@ struct Renamer {
     /// what the last name [`Renamer::use_name`] looked up may mean, when it
     /// is more than one thing: for its caller to give the node it makes
     meanings: Option<Vec<usize>>,
+    /// every name bound or resolved, where it is written (see
+    /// [`RenameResult::occurrences`])
+    occurrences: Vec<Occurrence>,
+    /// the record type [`Renamer::record_named`] last found, for its fields
+    /// as they are written
+    last_record: Option<usize>,
 }
 
 /// What binding a module's names leaves to do once every module's are bound.
@@ -399,6 +422,7 @@ pub fn rename_part(
     // what another module's `use` brings it; only the second time reports.
     for quiet in [true, false] {
         let mark = r.errors.len();
+        let said = r.occurrences.len();
         for (i, m) in modules.iter().enumerate() {
             r.enter(i);
             for u in &m.program.uses {
@@ -408,6 +432,7 @@ pub fn rename_part(
         }
         if quiet {
             r.errors.truncate(mark);
+            r.occurrences.truncate(said);
         }
     }
     // 3. what each of them says
@@ -496,7 +521,7 @@ pub fn rename_part(
         version: None,
         linear_body: linear || modules.first().is_some_and(|m| m.program.linear),
     };
-    RenameResult { module, spans: r.spans, errors: r.errors }
+    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences }
 }
 
 /// Every module of a package, and each module written inside one of their
@@ -580,6 +605,8 @@ impl Renamer {
             qualifiers: HashMap::new(),
             overloads: HashMap::new(),
             meanings: None,
+            occurrences: Vec::new(),
+            last_record: None,
         }
     }
 
@@ -939,7 +966,26 @@ impl Renamer {
             });
         }
         scope.insert(name.node.clone(), (u, name.span));
+        self.occurrences.push(Occurrence { span: name.span, unique: u, binds: true });
         Ident { unique: Some(u), text: name.node.clone() }
+    }
+
+    /// Note a name written at `span` that means `unique`.
+    fn written(&mut self, span: Span, unique: Option<usize>) {
+        if let Some(unique) = unique {
+            self.occurrences.push(Occurrence { span, unique, binds: false });
+        }
+    }
+
+    /// Note the fields named, as a record of type `record` is built, matched
+    /// or updated, as uses of their projections.
+    fn fields_written<'f>(&mut self, record: Option<usize>, given: impl Iterator<Item = &'f ast::Ident>) {
+        let Some(fields) = record.and_then(|u| self.fields.get(&u)).cloned() else { return };
+        for f in given {
+            if let Some(&(_, p)) = fields.iter().find(|(x, _)| *x == f.node) {
+                self.written(f.span, Some(p));
+            }
+        }
     }
 
     /// Resolve a use of `name`.  On failure, log an error and return an
@@ -990,6 +1036,15 @@ impl Renamer {
     }
 
     fn use_name(&mut self, name: &ast::Ident) -> Ident {
+        let found = self.resolve_name(name);
+        if !name.node.starts_with('#') && name.node != ast::TUPLE {
+            self.written(name.span, found.unique);
+        }
+        found
+    }
+
+    /// What [`Renamer::use_name`] finds a name to be.
+    fn resolve_name(&mut self, name: &ast::Ident) -> Ident {
         self.meanings = None;
         if name.node == ast::TUPLE {
             return self.tuple(name.span);
@@ -1039,6 +1094,7 @@ impl Renamer {
                 match found {
                     Some(u) => {
                         let i = Ident { unique: Some(self.as_written(u)), text: x.node.clone() };
+                        self.written(x.span, i.unique);
                         self.node(sp, hir::TermKind::Var(i))
                     }
                     None => self.rename_term(t),
@@ -1205,11 +1261,15 @@ impl Renamer {
                 } else {
                     Vec::new()
                 };
+                let listing = u.node.names.is_some();
                 for (name, span) in wanted {
                     match self.modules[m].exports.get(&name).copied() {
                         Some((v, vis)) => {
                             if !self.visible(m, vis) {
                                 self.errors.push(RenameError::NotVisible { name: name.clone(), module: path.clone(), span });
+                            }
+                            if listing {
+                                self.written(span, Some(v));
                             }
                             self.import(name, v, span, public);
                         }
@@ -1218,6 +1278,10 @@ impl Renamer {
                 }
             }
             Target::Name(t) => {
+                // the path's last segment names it: `use M.f`, `use M.T (C)`
+                if let Some(last) = u.node.path.last() {
+                    self.written(last.span, Some(t));
+                }
                 let Some(ctors) = self.ctors.get(&t).cloned() else {
                     // `use M.x`: the one name
                     if u.node.glob || u.node.names.is_some() {
@@ -1244,9 +1308,15 @@ impl Renamer {
                         Vec::new()
                     }
                 };
+                let listing = u.node.names.is_some() && !u.node.glob;
                 for (name, span) in wanted {
                     match ctors.iter().find(|(c, _)| *c == name) {
-                        Some(&(_, c)) => self.import(name, c, span, public),
+                        Some(&(_, c)) => {
+                            if listing {
+                                self.written(span, Some(c));
+                            }
+                            self.import(name, c, span, public)
+                        }
                         None => self.errors.push(RenameError::NoSuchConstructor { ty: path.clone(), name, span }),
                     }
                 }
@@ -1258,6 +1328,7 @@ impl Renamer {
     /// in order: `None` (and an error) if it is no record.
     fn record_named(&mut self, name: &ast::Ident, report: bool) -> Option<Vec<String>> {
         let ty = self.as_type(|r| r.use_name(name));
+        self.last_record = ty.unique;
         let fields = ty.unique.and_then(|u| self.fields.get(&u)).map(|fs| fs.iter().map(|(f, _)| f.clone()).collect());
         if fields.is_none() && report && ty.unique.is_some() {
             self.errors.push(RenameError::Record {
@@ -1318,6 +1389,8 @@ impl Renamer {
     /// for a method left out is given it, `Describe.#twice @{instance}`.
     fn record_built(&mut self, name: &ast::Ident, values: &[(ast::Ident, LTerm)], instance: Option<&ast::Ident>, span: Span) -> Option<LTerm> {
         let fields = self.record_named(name, true)?;
+        let record = self.last_record;
+        self.fields_written(record, values.iter().map(|(f, _)| f));
         let ordered = self.in_field_order(&name.node, &fields, values, true);
         // a trait's method left out is its default, if it has one
         let defaults = self.as_type(|r| r.use_name(name)).unique.and_then(|u| self.defaults.get(&u)).cloned().unwrap_or_default();
@@ -1343,7 +1416,7 @@ impl Renamer {
                     }
                     // `\x -> default x`: under a lambda, so that the instance
                     // it is given (the one being built) is not needed to
-                    // make itself, as Meadow has it
+                    // make itself
                     let x = Spanned::new("#d".to_string(), span);
                     let var = Spanned::new(ast::Term::Var(x.clone()), span);
                     let call = Spanned::new(ast::Term::App(Box::new(default), Box::new(var)), span);
@@ -1373,6 +1446,10 @@ impl Renamer {
     /// named.
     fn record_pattern(&mut self, name: &ast::Ident, given: &[(ast::Ident, ast::LPat)], span: Span, report: bool) -> Option<ast::LPat> {
         let fields = self.record_named(name, report)?;
+        if report {
+            let record = self.last_record;
+            self.fields_written(record, given.iter().map(|(f, _)| f));
+        }
         let ordered = self.in_field_order(&name.node, &fields, given, report);
         let pats = ordered.into_iter().map(|p| p.cloned().unwrap_or_else(|| Spanned::new(ast::Pat::Wild, span))).collect();
         Some(Spanned::new(ast::Pat::Con(name.clone(), pats), span))
@@ -1432,6 +1509,8 @@ impl Renamer {
     fn record_update(&mut self, e: &LTerm, values: &[(ast::Ident, LTerm)], span: Span) -> Option<LTerm> {
         let wanted: Vec<&str> = values.iter().map(|(f, _)| f.node.as_str()).collect();
         let (record, fields) = self.the_record_with(&wanted, span, "updates")?;
+        let ty = self.lookup(&record);
+        self.fields_written(ty, values.iter().map(|(f, _)| f));
         let ordered = self.in_field_order(&record, &fields, values, true);
         let at = |t: ast::Term| Spanned::new(t, span);
         let name = Spanned::new(record.clone(), span);
@@ -1776,6 +1855,7 @@ impl Renamer {
                         }
                         spans.insert(&c.node, c.span);
                         let u = self.fresh_unique();
+                        self.occurrences.push(Occurrence { span: c.span, unique: u, binds: true });
                         ctors.push((c.node.clone(), u));
                         Ident { unique: Some(u), text: c.node.clone() }
                     })
@@ -1947,8 +2027,27 @@ impl Renamer {
             .map(|eqs| {
                 let ast::Decl::Def(name, ..) = &eqs[0].node else { unreachable!("only equations") };
                 let ident = self.bind_name(name);
-                let sig = sigs.remove(ident.text.as_str()).map(|(_, ty)| ty);
-                (eqs, ident, sig)
+                let sig = sigs.remove(ident.text.as_str());
+                // the name again, in its signature and its other equations
+                let u = ident.unique;
+                if let Some((written, _)) = sig {
+                    self.written(written.span, u);
+                }
+                for eq in &eqs[1..] {
+                    if let ast::Decl::Def(again, ..) = &eq.node {
+                        self.written(again.span, u);
+                    }
+                }
+                // a trait's default (`Describe.#describe`) is named where its
+                // method is declared; its equations, written in the trait, each
+                // start with the method's name
+                if let Some((_, method)) = name.node.split_once(".#") {
+                    for eq in &eqs {
+                        let start = eq.span.start;
+                        self.written(Span::new(start, start + method.len()), u);
+                    }
+                }
+                (eqs, ident, sig.map(|(_, ty)| ty))
             })
             .collect();
         let mut orphans: Vec<&ast::Ident> = sigs.into_values().map(|(name, _)| name).collect();

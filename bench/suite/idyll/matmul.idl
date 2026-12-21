@@ -1,9 +1,7 @@
--- Meadow's benchmarks/tasks/matmul/matmul.mw: a 256x256 multiply of flat
--- arrays of doubles, `i k j` order, every value a small whole number.
--- Meadow's `runSt` arrays are Idyll's linear `St` arrays, each operation
+-- A 256x256 multiply of flat arrays of doubles, `i k j` order, every value
+-- a small whole number. The arrays are linear `St` arrays, each operation
 -- giving the array back, so the loops thread the arrays through `forRange`.
--- A read is `getOr 0.0`, since `forRange`'s body may not abort; Meadow's `get`
--- checks its index too.
+-- A read is `getOr 0.0`, since `forRange`'s body may not abort.
 use Std.Console (println)
 use Std.St as St
 use Std.St (StArray)
@@ -11,7 +9,7 @@ use Std.St (StArray)
 n : Int
 n = 256
 
--- a and b filled in one loop, as Meadow's does
+-- a and b filled in one loop
 fill : (i : [] Int) -> (ab : (StArray Float, StArray Float)) -> (StArray Float, StArray Float)
 fill i ab = St.forRange 0 n (\(j : [] Int) (st : (StArray Float, StArray Float)) -> case st of
   (a, b) -> (St.set a (i * n + j) (toFloat ((i + j) % 10)), St.set b (i * n + j) (toFloat ((i * j) % 10)))) ab

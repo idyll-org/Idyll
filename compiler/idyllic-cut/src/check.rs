@@ -3,8 +3,8 @@
 //!
 //! Cut is typed by representations (`docs/CUT.md`), and a program where an
 //! `i64` is given to a `str` is no program: the runtimes take it at its word,
-//! and answer wrongly or crash.  Meadow refuses a word given to `any` where
-//! it sees one, and checks nothing else.  This looks at every call, jump,
+//! and answer wrongly or crash.  The Cut back end refuses a word given to `any`
+//! where it sees one, and checks nothing else.  This looks at every call, jump,
 //! constructor, `case`, primitive and performed operation, with the
 //! descriptors a call passes put for the representation variables they are
 //! for.
@@ -344,8 +344,8 @@ impl<'p> Checker<'p> {
 
     /// A variable that is a pointer or a string, or (`p` being `None`) what a
     /// call gives that is one, given as `any` as it is. It may be a word in a
-    /// copy Meadow makes, where it is not reached, and then it is refused: so
-    /// it goes by a call of `#any` (see `Lower::kept`).
+    /// copy the back end makes, where it is not reached, and then it is
+    /// refused: so it goes by a call of `#any` (see `Lower::kept`).
     fn seen_as_any(&mut self, p: Option<&Producer>, held: Option<&Rep>, want: &Rep, what: &str) {
         let seen = !self.certain && *want == Rep::Any && matches!(held, Some(Rep::Ptr | Rep::Str)) && matches!(p, None | Some(Producer::Var(_)));
         if seen && !self.at.as_ref().is_some_and(keeps) {

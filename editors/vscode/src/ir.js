@@ -1,7 +1,6 @@
 // "Idyll: Show IR": the definition under the cursor in one of the compiler's
 // IRs -- the HIR or Cut -- in an editor beside the source, with the name the
-// cursor is on marked wherever it is in the IR, as Meadow's extension shows
-// its own.
+// cursor is on marked wherever it is in the IR.
 //
 // The server does the work (`idyll/ir`): it answers the IR's text and where
 // the name at a position is in it. This keeps a read-only document of that
@@ -13,7 +12,7 @@ const vscode = require("vscode");
 const SCHEME = "idyll-ir";
 const IRS = [
   { label: "hir", description: "names resolved, each to its unique" },
-  { label: "cut", description: "what Meadow's runtimes, Glade and Silo, are handed" },
+  { label: "cut", description: "what Idyll's runtimes, Glade and Silo, are handed" },
 ];
 
 function registerIr(context, running) {

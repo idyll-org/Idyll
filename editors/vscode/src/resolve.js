@@ -1,6 +1,4 @@
-// Finding an `idyll` that can run the language server and a test, as
-// Meadow's extension finds a `meadow` (its `src/resolve.js`, which this
-// follows).
+// Finding an `idyll` that can run the language server and a test.
 //
 // Kept apart from `extension.js` because that file cannot be loaded outside VS
 // Code (it requires the `vscode` module), and this is the part worth testing.
@@ -9,14 +7,13 @@
 //
 //  1. **Not finding it.** A VS Code started from a desktop does not inherit
 //     the shell's `PATH`. So the places an `idyll` is put are searched too:
-//     `$MEADOW_HOME/bin` (`~/.meadow/bin`), where `meadowup` puts it;
-//     `$IDYLL_HOME/bin` and `~/.idyll/bin`, where scripts/install.sh does;
-//     and a checkout of the repository open in the editor, whose driver
-//     cargo builds at `target/release/idyll`.
+//     `$IDYLL_HOME/bin` and `~/.idyll/bin`, where `idyllup` and
+//     scripts/install.sh put it; and a checkout of the repository open in the
+//     editor, whose driver cargo builds at `target/release/idyll`.
 //
 //  2. **Finding the wrong one.** An `idyll` with no `lsp` -- every one, until
 //     the compiler written in Idyll (boot/) has a language server; front/,
-//     the compiler in Meadow that had one, is gone -- fails as a server that
+//     the old compiler that had one, is gone -- fails as a server that
 //     silently never answers. So `PATH` is searched first, a program put
 //     there being the one meant, and each candidate is asked whether it
 //     serves before it is chosen. In a directory, `idyll-front` (what
@@ -48,8 +45,7 @@ function candidates(configured, opts = {}) {
     if (dir) dirs.push(dir);
   }
   // Then where an installer puts it, which a desktop editor's `PATH` may not
-  // mention; `MEADOW_HOME` and `IDYLL_HOME` say where, if set.
-  dirs.push(path.join(env.MEADOW_HOME || path.join(home, ".meadow"), "bin"));
+  // mention; `IDYLL_HOME` says where, if set.
   if (env.IDYLL_HOME) dirs.push(path.join(env.IDYLL_HOME, "bin"));
   dirs.push(path.join(home, ".idyll", "bin"));
 

@@ -2193,7 +2193,7 @@ impl Checker {
     }
 
     /// For an error that shows two types: each name in them that stands for
-    /// two different types, and where each is from, as Meadow says it.
+    /// two different types, and where each is from.
     fn homes_of(&self, kind: &TypeErrorKind) -> Vec<String> {
         let (a, b) = match kind {
             TypeErrorKind::Mismatch { expected, actual } => (expected, actual),

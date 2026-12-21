@@ -2,9 +2,9 @@
 
 *Written 2026-12-16. This report proposes a design. Nothing in it is built.
 Claims marked **[ran]** were checked by running programs with
-`target/debug/idyllic` or `meadow cut`. The programs are in
-`/tmp/claude-0/s/911750812195/scratchpad/codata/` (`tN_*.idl`, `pN_*.idl`,
-`tree.cut`). Claims marked **[read]** come from reading the code, and the
+`target/debug/idyllic` or by running their Cut on Glade and Silo. The
+programs are in `/tmp/claude-0/s/911750812195/scratchpad/codata/`
+(`tN_*.idl`, `pN_*.idl`, `tree.cut`). Claims marked **[read]** come from reading the code, and the
 others are inference or proposal.*
 
 ## Summary
@@ -234,8 +234,8 @@ to `Lower.mw`.
   This is a possible later simplification, not a requirement.
 - **Effects and handlers are codata in Cut.** A resumption is an object
   with `apply` and `resume` methods (`idyllic-cut/src/lower.rs:2660-2673`).
-  Handlers, closures and continuations are the same kind of heap object, "codata with
-  a method table and captured values" (Meadow `docs/RUNTIME.md:98-101`).
+  In the runtimes, handlers, closures and continuations are the same kind
+  of heap object: codata with a method table and captured values.
   Codata in the language does not interact with handlers semantically. A
   destructor's type may carry a row like any arrow's.
 - **Streams.** `Std.Stream` is push-based. A producer `yield`s, and the
@@ -244,14 +244,10 @@ to `Lower.mw`.
   dual, a lazy list. It is useful for proofs about infinite objects, and is
   not a replacement. Today the pull form needs `@terminating` or `Div`
   (t8-t10).
-- **Meadow has no surface codata.** Its traits are dictionaries
-  (`RUNTIME.md:228`), and its front end, like Idyll's, emits only one-method
-  `cocase { apply … }` objects (`meadow-seq/src/cut.rs:341`). The one
-  exception is a hand-written Cut test with a method named `twice`
-  (`meadow-cut/tests/programs.rs:485-508`).
 - **Cut is ready.** It has `cocase { m(x; k) => s; … }` and method calls
-  `m(p; c)` with arbitrary names (Meadow `docs/CUT.md:411-458`). Idyll's
-  Cut AST has `Producer::Cocase(Vec<Method>)` (`idyllic-cut/src/lib.rs:166-180`).
+  `m(p; c)` with arbitrary names (Glade's `docs/CUT.md`, "Cut: the upper
+  IR"). Idyll's Cut AST has `Producer::Cocase(Vec<Method>)`
+  (`idyllic-cut/src/lib.rs:166-180`).
   Its checker, flow analysis, copy checker and reference interpreter are
   agnostic about method names: no `"apply"` appears outside `lower.rs`
   **[read]**. A hand-written Cut program with the example's two codata

@@ -6,7 +6,7 @@ the cursor with the `idyll` you have.
 
 Everything else comes from a language server, `idyll lsp`, and **no `idyll`
 has one today**. The one these features were written for was front/'s, the
-compiler written in Meadow, which is gone from the repository; the compiler
+old compiler, which is gone from the repository; the compiler
 written in Idyll (`boot/`) will have one again (ROADMAP.md, *The compiler in
 Idyll*). Until then the extension highlights, and starts no server. With one
 running, it gives:
@@ -33,7 +33,7 @@ running, it gives:
 - **Testing**: a **▶ Test** link above each `@test` runs that one test with
   `idyll test --exact`, as a task, exactly as the command line would. **Idyll: Run Test** runs the one under the cursor.
 - **IRs**: **Idyll: Show IR** opens the definition under the cursor as HIR
-  (names resolved) or as Cut (what Meadow's runtimes are handed) beside the
+  (names resolved) or as Cut (what Idyll's runtimes are handed) beside the
   source. It follows the cursor, and marks in the IR the name the cursor is
   on.
 
@@ -61,10 +61,9 @@ Code's own settings, so they are turned off as any other is:
 The extension runs `idyll lsp`, where an `idyll` serves one: none does
 today (above).
 
-The extension looks for it, as Meadow's looks for `meadow`
-(`src/resolve.js`): on your `PATH` first, then in `$MEADOW_HOME/bin`
-(`~/.meadow/bin`), `$IDYLL_HOME/bin` and `~/.idyll/bin`, then, in a
-workspace you trust, a checkout's own build at `target/release/idyll` in a
+The extension looks for it (`src/resolve.js`): on your `PATH` first, then
+in `$IDYLL_HOME/bin` and `~/.idyll/bin`, where `idyllup` installs it, then,
+in a workspace you trust, a checkout's own build at `target/release/idyll` in a
 folder you opened. Each it finds is started as the editor starts it, `idyll
 lsp --stdio`, with nothing to read, and must take that and stop before it is
 chosen, so an `idyll` with no `lsp` is passed over. `idyll.server.path` names

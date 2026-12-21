@@ -151,8 +151,8 @@ impl Lower<'_> {
             // a read gives back the array, with what it read boxed: the
             // prelude's `Pair`, the box the IR's one-element tuple. The box
             // is bound before the pair is made of it, so that the pair is of
-            // variables, and is taken apart where it is given, once Meadow
-            // has put this where it is called.
+            // variables, and is taken apart where it is given, once the Cut
+            // back end has put this where it is called.
             Native::MArrayLen => {
                 let pair = self.prelude_ctor("Pair")?;
                 let (m, len) = (self.name("m"), self.name("n"));

@@ -1,10 +1,15 @@
-//! Running a program. Idyll has no runtime of its own: a program is lowered
-//! to Cut (`idyllic-cut`, `docs/CUT.md` in the Meadow repository), and
-//! Meadow runs that, through `meadow cut`: on Glade, its bytecode, which is
-//! what the REPL and a debug build run on; or on Silo, as native code, which
-//! is what a release build makes.
+//! Running a program. A program is lowered to Cut (`idyllic-cut`, and
+//! `docs/CUT.md` in Glade's repository), and a runtime runs that, each an
+//! executable of its own: Glade (`glade`, idyll-org/Glade), on its bytecode,
+//! which is what the REPL and a debug build run on; or Silo (`silo`,
+//! idyll-org/Silo), as native code, which is what a release build makes.
 //!
-//! Meadow writes a program's answer right after what the program printed,
+//! Each is found as [`executable`] says: named by `IDYLL_GLADE` or
+//! `IDYLL_SILO`; or by the file idyllup writes beside `idyll`,
+//! `idyll.glade` or `idyll.silo`, whose first line is its path; or beside
+//! `idyll` itself, where Idyll's install script puts it; or on the path.
+//!
+//! A runtime writes a program's answer right after what the program printed,
 //! so the Cut that is run puts [`ANSWER_MARK`] in front of its answer (see
 //! `idyllic_cut::lower::lower_marked`), and what comes after the last mark
 //! is the answer.
@@ -20,7 +25,7 @@ use idyllic_cut::lower::EXIT_MARK;
 /// What a program's answer is written after.
 pub const ANSWER_MARK: char = '\u{1e}';
 
-/// Which of Meadow's runtimes runs a program.
+/// Which runtime runs a program.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Runtime {
     /// its bytecode, at once: the REPL's, and a debug build's
@@ -41,8 +46,8 @@ impl Runtime {
 
 /// How a program is run. It runs in the directory `idyll` was started in,
 /// as any program its user starts would, so that a path it opens is the
-/// path its user named: its Cut is written elsewhere, and given to Meadow
-/// whole.
+/// path its user named: its Cut is written elsewhere, and given to the
+/// runtime whole.
 #[derive(Clone, Debug, Default)]
 pub struct Running {
     pub runtime: Runtime,
@@ -67,7 +72,7 @@ pub enum Outcome {
     Stopped(String),
     /// It was still running when its time was up.
     TimedOut(Duration),
-    /// Meadow could not run it: not a fault of the program's.
+    /// The runtime could not run it: not a fault of the program's.
     Failed(String),
 }
 
@@ -80,13 +85,58 @@ pub struct Ran {
     pub errors: String,
 }
 
-/// The `meadow` to run: `IDYLL_MEADOW`, or the one on the path.
-pub fn meadow() -> PathBuf {
-    std::env::var_os("IDYLL_MEADOW").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("meadow"))
+impl Runtime {
+    /// What names this runtime's executable in the environment.
+    pub fn variable(self) -> &'static str {
+        match self {
+            Runtime::Glade => "IDYLL_GLADE",
+            Runtime::Silo => "IDYLL_SILO",
+        }
+    }
+}
+
+/// The executable that is `runtime`: the one its variable names
+/// (`IDYLL_GLADE`, `IDYLL_SILO`); else the one the file beside this `idyll`
+/// names, `idyll.glade` or `idyll.silo`, which idyllup writes, its first
+/// line a path; else the one beside this `idyll`, where Idyll's install
+/// script puts it; else the one on the path.
+pub fn executable(runtime: Runtime) -> PathBuf {
+    if let Some(named) = std::env::var_os(runtime.variable()).filter(|v| !v.is_empty()) {
+        return PathBuf::from(named);
+    }
+    let name = runtime.name();
+    let here = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    if let Some(dir) = &here {
+        let linked = std::fs::read_to_string(dir.join(format!("idyll.{name}")))
+            .ok()
+            .and_then(|text| text.lines().next().map(|l| PathBuf::from(l.trim())))
+            .filter(|p| p.is_file());
+        if let Some(path) = linked {
+            return path;
+        }
+        let beside = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if beside.is_file() {
+            return beside;
+        }
+    }
+    PathBuf::from(name)
+}
+
+/// Why `runtime` could not be started, `e` having been why.
+fn missing(runtime: Runtime, e: std::io::Error) -> String {
+    let name = runtime.name();
+    let what = match runtime {
+        Runtime::Glade => "Idyll runs programs on Glade",
+        Runtime::Silo => "Idyll builds release programs with Silo",
+    };
+    format!(
+        "{what}, so it needs `{name}` (Idyll's install script and idyllup install it beside `idyll`; or name one with {}) ({e})",
+        runtime.variable()
+    )
 }
 
 /// A directory of its own for one program, from the root: a program does
-/// not run in it, so it is named whole. Meadow keeps what it builds of the
+/// not run in it, so it is named whole. A runtime keeps what it builds of the
 /// Cut (Glade's image, Silo's objects) beside the file it was given, in
 /// here, and never in the directory it runs in.
 fn scratch() -> PathBuf {
@@ -100,23 +150,25 @@ fn absolute(path: PathBuf) -> PathBuf {
     std::path::absolute(&path).unwrap_or(path)
 }
 
-const NO_MEADOW: &str = "Idyll runs programs on Meadow's runtimes, so it needs `meadow` (install it with meadowup, or name one with IDYLL_MEADOW)";
-
-/// What Meadow said of the Cut it was given, and, when it could not read it,
-/// why that likely is: Cut grows with Idyll, and a `meadow` older than this
-/// Idyll does not know what is new in it (as an effect row's `!` once was).
-fn refused(why: &str) -> String {
+/// What `runtime` said of the Cut it was given, and, when it could not read
+/// it, why that likely is: Cut grows with Idyll, and a runtime older than
+/// this Idyll does not know what is new in it (as an effect row's `!` once
+/// was).
+fn refused(runtime: Runtime, why: &str) -> String {
     let unread = why.lines().any(|l| l.contains(".cut:") && (l.contains("expected ") || l.contains("unknown ")));
     if !unread {
         return why.to_string();
     }
     format!(
-        "{why}\nnote: Meadow could not read the Cut this Idyll wrote, so `{}` is likely older than this Idyll; bring it up to date with `meadowup update`, or name a newer one with IDYLL_MEADOW",
-        meadow().display()
+        "{why}\nnote: {} could not read the Cut this Idyll wrote, so `{}` is likely older than this Idyll; install it again with Idyll's install script or `idyllup update {}`, or name a newer one with {}",
+        if runtime == Runtime::Glade { "Glade" } else { "Silo" },
+        executable(runtime).display(),
+        runtime.name(),
+        runtime.variable()
     )
 }
 
-/// Whether a line Meadow writes to standard error is its own account of a
+/// Whether a line a runtime writes to standard error is its own account of a
 /// build (Silo's `Lowering ..`, `Linking ..`), not the program's.
 fn build_line(line: &str) -> bool {
     let t = line.trim_start();
@@ -136,18 +188,14 @@ pub fn run(cut: &str, how: &Running) -> Ran {
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)) {
         return failed(format!("could not write the program's Cut: {e}"));
     }
-    let mut cmd = Command::new(meadow());
-    cmd.arg("cut");
-    if how.runtime == Runtime::Silo {
-        cmd.args(["--runtime", "silo"]);
-    }
-    cmd.arg(&file);
+    let mut cmd = Command::new(executable(how.runtime));
+    cmd.arg("run").arg(&file);
     if !how.args.is_empty() {
         cmd.arg("--").args(&how.args);
     }
     let ran = match spawned(cmd, how) {
         Ok(child) => watched(child, how),
-        Err(e) => failed(format!("{NO_MEADOW} ({e})")),
+        Err(e) => failed(missing(how.runtime, e)),
     };
     let _ = std::fs::remove_dir_all(&dir);
     ran
@@ -155,8 +203,8 @@ pub fn run(cut: &str, how: &Running) -> Ran {
 
 /// Run an executable Silo built of a program of Cut (see [`build`]), as
 /// [`run`] runs the program: with `how`'s arguments, in the directory
-/// `idyll` runs in, and what it came to told as Meadow's runs are, since
-/// an executable says an error of the program's own as `meadow cut` does.
+/// `idyll` runs in, and what it came to told as a runtime's runs are, since
+/// an executable says an error of the program's own as `silo run` does.
 /// `how.runtime` is not asked.
 pub fn run_executable(exe: &Path, how: &Running) -> Ran {
     let mut cmd = Command::new(absolute(exe.to_path_buf()));
@@ -258,28 +306,27 @@ fn watched(mut child: std::process::Child, how: &Running) -> Ran {
         Some(before) => before.to_string(),
         None => printed,
     };
-    // standard error without Meadow's account of a build
+    // standard error without the runtime's account of a build
     let mut lines: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
     let outcome = match status {
         None if how.timeout.is_some_and(|t| started.elapsed() >= t) => Outcome::TimedOut(how.timeout.expect("checked")),
-        None => Outcome::Failed("meadow did not finish".into()),
+        None => Outcome::Failed(format!("{} did not finish", how.runtime.name())),
         Some(s) if s.success() => Outcome::Answered(answer),
         Some(s) if exited => Outcome::Exited(s.code().unwrap_or(-1)),
         Some(s) => {
             let code = s.code().unwrap_or(-1);
-            // The runtime's own account of an error is its last line. Meadow
+            // The runtime's own account of an error is its last line. It
             // says one about the Cut as `error: ` and naming the file; a
             // program's own failure (an abort, a division by zero) it says
-            // bare with status 1, as `meadow run` and Silo's executables do
-            // (since Meadow 6334409, 2026-12-07; `error: ` before that). A
-            // program that exits itself, after saying why or not, marked its
+            // bare with status 1, as Silo's executables do. A program that
+            // exits itself, after saying why or not, marked its
             // exit, and is not here.
             // (the last line that says anything: blank ones after it are
             // the runtime's too, and go with it)
             let at = lines.iter().rposition(|l| !l.trim().is_empty());
             let last = at.map_or("", |i| lines[i]);
             match last.strip_prefix("error: ") {
-                Some(why) if why.contains("program.cut") => Outcome::Failed(refused(why)),
+                Some(why) if why.contains("program.cut") => Outcome::Failed(refused(how.runtime, why)),
                 Some(why) if code == 1 => {
                     let why = why.to_string();
                     lines.truncate(at.unwrap_or(0));
@@ -315,7 +362,7 @@ pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<Path
 
 /// [`build`], for the system `target` names, one of [`TARGETS`]: Silo's
 /// executable or library for it, as that system names one ([`built_name`]),
-/// where Meadow puts a build for another system, under its triple. Only
+/// where Silo puts a build for another system, under its triple. Only
 /// Silo builds for another system. With no target, or this system's, it is
 /// [`build`].
 pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Option<&str>) -> Result<PathBuf, String> {
@@ -332,24 +379,20 @@ pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Op
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{name}.cut"));
     std::fs::write(&file, cut).map_err(|e| e.to_string())?;
-    let mut cmd = Command::new(meadow());
-    cmd.arg("cut");
-    if runtime == Runtime::Silo {
-        cmd.args(["--runtime", "silo"]);
-    }
-    cmd.arg("--no-run");
+    let mut cmd = Command::new(executable(runtime));
+    cmd.arg("build");
     if let Some(t) = target {
         cmd.args(["--target", t]);
     }
-    let out = cmd.arg(&file).current_dir(&dir).output().map_err(|e| format!("{NO_MEADOW} ({e})"))?;
+    let out = cmd.arg(&file).current_dir(&dir).output().map_err(|e| missing(runtime, e))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let why: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
-        return Err(refused(&why.join("\n")));
+        return Err(refused(runtime, &why.join("\n")));
     }
     if let Some(t) = target {
         // Silo's own place for a build for another system, as
-        // `meadow cut --target` names it: under the triple, then the runtime
+        // `silo build --target` names it: under the triple, then the runtime
         return Ok(dir.join("target/release/native").join(t).join("silo").join(built_name(t, name, is_library(cut))));
     }
     let library = format!("{}{name}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
@@ -362,8 +405,8 @@ pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Op
     Ok(made)
 }
 
-/// The systems Silo builds for, by their triples (Rust's, which Meadow's
-/// `--target` takes): phones, Android's and iOS's (its simulator's too), as
+/// The systems Silo builds for, by their triples (Rust's, which `silo
+/// build --target` takes): phones, Android's and iOS's (its simulator's too), as
 /// an app carries a program or a library of its exports, and desktops.
 pub const TARGETS: &[&str] = &[
     "aarch64-linux-android",
@@ -418,37 +461,38 @@ pub fn built_name(target: &str, name: &str, library: bool) -> String {
 }
 
 /// Whether a program of Cut exports functions to C, and so is built as a
-/// library of them rather than run: as Meadow tells, by a line of it that
-/// starts `export`.
+/// library of them rather than run: as the runtimes tell, by a line of it
+/// that starts `export`.
 pub fn is_library(cut: &str) -> bool {
     cut.lines().any(|l| l.starts_with("export "))
 }
 
-/// What `meadow cut --emit what` prints of a program of Cut: a form of it
-/// to read, which nothing here parses (`docs/CUT.md`: the printed form is
-/// not a contract).
+/// What `glade emit what` -- or for `llvm`, `silo emit llvm` -- prints of a
+/// program of Cut: a form of it to read, which nothing here parses
+/// (`docs/CUT.md`: the printed form is not a contract).
 fn emitted(cut: &str, what: &str) -> Result<String, String> {
+    let runtime = if what == "llvm" { Runtime::Silo } else { Runtime::Glade };
     let dir = scratch();
     let file = dir.join("program.cut");
     std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)).map_err(|e| e.to_string())?;
-    let out = Command::new(meadow())
-        .args(["cut", "--emit", what])
+    let out = Command::new(executable(runtime))
+        .args(["emit", what])
         .arg(&file)
         .output()
-        .map_err(|e| format!("{NO_MEADOW} ({e})"));
+        .map_err(|e| missing(runtime, e));
     let _ = std::fs::remove_dir_all(&dir);
     let out = out?;
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        Err(refused(&err.lines().filter(|l| !build_line(l)).collect::<Vec<_>>().join("\n")))
+        Err(refused(runtime, &err.lines().filter(|l| !build_line(l)).collect::<Vec<_>>().join("\n")))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{TARGETS, built_name, host_target, refused, unknown_target};
+    use super::{Runtime, TARGETS, built_name, host_target, refused, unknown_target};
 
     #[test]
     fn what_is_built_is_named_as_its_system_names_it() {
@@ -475,27 +519,27 @@ mod tests {
     }
 
     #[test]
-    fn cut_meadow_cannot_read_says_meadow_may_be_old() {
-        let said = refused("C:\\t\\program.cut:67:77: expected `=`, found `!`");
-        assert!(said.starts_with("C:\\t\\program.cut:67:77: expected `=`, found `!`\nnote: "), "{said}");
-        assert!(said.contains("meadowup update"), "{said}");
+    fn cut_a_runtime_cannot_read_says_it_may_be_old() {
+        let said = refused(Runtime::Glade, "C:\\t\\program.cut:67:77: expected `=`, found `!`");
+        assert!(said.starts_with("C:\\t\\program.cut:67:77: expected `=`, found `!`\nnote: Glade "), "{said}");
+        assert!(said.contains("idyllup update glade"), "{said}");
     }
 
     #[test]
-    fn any_other_refusal_is_as_meadow_said() {
-        assert_eq!(refused("program.cut: `main` is not defined"), "program.cut: `main` is not defined");
-        assert_eq!(refused("linking failed"), "linking failed");
+    fn any_other_refusal_is_as_the_runtime_said() {
+        assert_eq!(refused(Runtime::Silo, "program.cut: `main` is not defined"), "program.cut: `main` is not defined");
+        assert_eq!(refused(Runtime::Silo, "linking failed"), "linking failed");
     }
 }
 
-/// A program of Cut after Meadow's inliner, which runs before it is lowered:
+/// A program of Cut after the back end's inliner, which runs before it is lowered:
 /// small definitions inlined at known calls, a constructor matched where it
 /// is made never built, a cocase called where it is made never made.
 pub fn inlined(cut: &str) -> Result<String, String> {
     emitted(cut, "inlined")
 }
 
-/// The AxCut Meadow lowers a program of Cut to, inlined: what Glade's
+/// The AxCut the back end lowers a program of Cut to, inlined: what Glade's
 /// bytecode and Silo's native code are made from, each definition under its
 /// name.
 pub fn axcut(cut: &str) -> Result<String, String> {
