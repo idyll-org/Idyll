@@ -1467,9 +1467,8 @@ repository.
   compute that way now (`Prim::on_ints` in `idyllic-builtins`); a literal
   that does not fit is a parse error. `BigInt` is a type of its own,
   `Std.Num.BigInt` (2026-12-21), written in Idyll over arrays of 31-bit
-  limbs; the runtimes have big integers of their own (Glade's and Silo's,
-  from Meadow), which it could be lowered to later, and Karatsuba's
-  multiplication is for then too.
+  limbs; Glade and Silo have big integers of their own, which it could be
+  lowered to later, and Karatsuba's multiplication is for then too.
 
 *Done when:* Idyll's corpus and tutorial run on Glade and on Silo with the
 same answers as the back end's reference interpreter (`cut-corpus/`,
