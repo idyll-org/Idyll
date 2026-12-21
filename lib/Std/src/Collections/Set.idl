@@ -1,5 +1,5 @@
--- Sets of values in order, backed by a binary search tree, as Meadow's
--- `Std.Collections.Set` is; but of any type with an `Ord`, not only `Int`.
+-- Sets of values in order, backed by a binary search tree, of
+-- any type with an `Ord`.
 -- Reach these as `Set.insert` etc.
 --
 -- As a `Map` is, a set is only in order by the `Ord` it was built with,

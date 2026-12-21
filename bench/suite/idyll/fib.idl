@@ -1,4 +1,4 @@
--- fib 32, the naive way: Meadow's benchmarks/tasks/fib/fib.mw.
+-- fib 32, the naive way.
 use Std.Console (println)
 
 fib : (n : [] Int) -> Int ! Div

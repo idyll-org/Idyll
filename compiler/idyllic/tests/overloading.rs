@@ -1,5 +1,4 @@
-//! One spelling, several meanings, and the types to tell them apart, as
-//! Meadow has it (its `buildtools/meadow/tests/overloading.rs`).
+//! One spelling, several meanings, and the types to tell them apart.
 //!
 //! A module's own top-level names and the names its `use`s bring in live in
 //! one layer, where a clash is not settled by which came last but by type:

@@ -1,16 +1,16 @@
-//! The hash of Meadow's `hash` primitive, for the values Idyll hashes with
-//! it: `meadow_rt::hash`'s, word for word, so that the reference interpreter
-//! and Meadow's runtimes give the same `Int` for the same value -- which a
+//! The hash of the `hash` primitive, for the values Idyll hashes with it:
+//! Glade's and Silo's, word for word, so that the reference interpreter and
+//! the runtimes give the same `Int` for the same value -- which a
 //! `HashMap`'s order depends on.
 //!
 //! FxHash's mixing step per word, splitmix64's finalizer at the end, and a
 //! tag before each kind of value, so that `0`, `""` and `'\0'` do not collide
 //! by construction. Equal numbers hash alike whatever their type, as
-//! `meadow_rt::num::hash_into` has them.
+//! the runtimes have them.
 
 use crate::num::Number;
 
-/// What kind of value comes next: `meadow_rt::hash::Tag`'s numbers.
+/// What kind of value comes next: the runtimes' numbers for each.
 #[derive(Clone, Copy)]
 enum Tag {
     Int = 1,

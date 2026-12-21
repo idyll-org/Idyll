@@ -1,5 +1,5 @@
 //! **Finding a declaration, by name or by type**: what the REPL's `Ctrl-F`
-//! finder and `:find` search.  Ported from Meadow's `meadow-find`.
+//! finder and `:find` search.
 //!
 //! A query is read one of two ways, and [`Query::parse`] decides which:
 //!

@@ -1,9 +1,8 @@
--- Parsers of characters, as Meadow's `Std.String.Parse.Char`: single
--- characters and classes of them, strings, white space and line ends.
+-- Parsers of characters: single characters and classes of them, strings, white
+-- space and line ends.
 --
--- Meadow's are for any stream whose tokens are `Char`s; these are for a
--- `String`, the stream of `Char`s there is (a type whose token is a `Char`
--- is not a constraint Idyll's traits say).
+-- These are for a `String`, the stream of `Char`s there is (a type whose token
+-- is a `Char` is not a constraint Idyll's traits say).
 
 use Std.String.Parse as P
 use Std.String.Parse (Parser)

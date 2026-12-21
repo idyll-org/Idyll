@@ -1,4 +1,4 @@
--- A function run on text nobody would write, as Meadow's `Std.Test.Fuzz`.
+-- A function run on text nobody would write.
 --
 --   use Std.Test (assertTrue)
 --   use Std.Test.Fuzz as F
@@ -29,8 +29,8 @@
 --
 -- What it does not do: it sees a failure only as a test does, an assertion
 -- that fails. A program that stops the process is not caught here; the run
--- ends with it. (Meadow's `fuzzGuided`, steered by how much of the program
--- an input reached, is not here: it needs the runtime's `Process.covered`,
+-- ends with it. (A guided fuzzer, steered by how much of the program an
+-- input reached, is not here: it needs the runtime's `Process.covered`,
 -- which Idyll does not bind yet.)
 
 use Std.Test (failWith, failure)

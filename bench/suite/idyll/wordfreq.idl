@@ -1,9 +1,8 @@
--- Meadow's benchmarks/tasks/wordfreq/wordfreq.mw: count the words of a 3MB
--- file in a mutable hash table, and print the ten commonest, count first and
--- then the word. Meadow's table lives in a `runSt`; Idyll's is linear, each
--- insert giving it back, so the loops are recursions that thread it (a fold
--- may not carry a linear value). `lines` and `split` give lists here, vectors
--- in Meadow.
+-- Count the words of a 3MB file (work/corpus.txt) in a mutable hash table,
+-- and print the ten commonest, count first and then the word. The table is
+-- linear, each insert giving it back, so the loops are recursions that
+-- thread it (a fold may not carry a linear value). `lines` and `split` give
+-- lists.
 use Std.Console (println)
 use Std.Fs as Fs
 use Std.String as Str
