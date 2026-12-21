@@ -149,6 +149,17 @@ implementation it is checked against, in `compiler/`, `idyll-eval/` and
 and tests all three (`make test`). [front/README.md](front/README.md)
 explains front/ pass by pass.
 
+**Paths and `use`.** In the Idyll code here (lib/Std, examples, bench,
+bindings, tests), a module path written more than once in a file is brought
+in with `use` rather than spelled out each time. Import the names, as in
+`use Std.Console (println)`, when none of them is also a name of the file's
+own; otherwise give the module a short name, as in
+`use Std.Collections.Array as A` and then `A.all`, the short names the rest
+of Std uses (`A` Array, `L` List, `V` Vector, `S` String, `C` Char, `I` Int,
+`N` Nat, `R` Result). A name the file brings in and also defines is an
+overload, chosen by type, so `all` inside `Std.Collections.Vector` calls
+`A.all`, never a bare imported `all`. A path written once can stay as it is.
+
 **Building from source.** `scripts/install.sh` builds the checkout it is in
 and installs it in `~/.idyll/bin`: `idyll`, front/'s compiler; `idyll-rust`,
 the Rust driver; and `idyllic`, the Rust compiler. You need a Rust

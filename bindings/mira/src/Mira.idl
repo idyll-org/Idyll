@@ -26,6 +26,7 @@ use Std.Ffi (Arg, Ptr, Function, CType, Library)
 use Std.Ffi as Ffi
 use Std.Collections.List as L
 use Std.Num.Float as F
+use Std.Num.Int as I
 
 -- --- handles ------------------------------------------------------------------
 
@@ -114,7 +115,7 @@ system s user =
 @pub
 keep : Plugin -> List Int -> () ! Process
 keep (Plugin.Plugin api app mine) numbers =
-  let room = Ffi.alloc (8 * Std.Num.Int.max 1 (L.length numbers)) in
+  let room = Ffi.alloc (8 * I.max 1 (L.length numbers)) in
   let u1 = Ffi.writeInts room 8 numbers in
   let u2 = Ffi.writePtr (Ffi.field mine block 1) room in
   ()
@@ -278,7 +279,7 @@ addSystem (Plugin.Plugin api app mine) name stage run terms = case lasting name 
 describedSystem : Ptr -> Int -> Ptr -> Ptr -> Int -> Stage -> String -> List Term -> Int ! Process
 describedSystem api app mine text n stage run terms =
   let count = L.length terms in
-  let listed = Ffi.alloc (8 * Std.Num.Int.max 1 count) in
+  let listed = Ffi.alloc (8 * I.max 1 count) in
   let u0 = Ffi.writeInts listed 4 (termsWritten terms) in
   Ffi.withBuffer (Ffi.sizeOf (CType.StructOf systemDesc)) (\d ->
     let u1 = Ffi.writePtr (Ffi.field d systemDesc 0) text in
@@ -311,7 +312,7 @@ addQueries p name (terms :: rest) = let status = addQuery p name terms in if sta
 addQuery : Plugin -> String -> List Term -> Int ! Process
 addQuery (Plugin.Plugin api app mine) name terms =
   let count = L.length terms in
-  let listed = Ffi.alloc (8 * Std.Num.Int.max 1 count) in
+  let listed = Ffi.alloc (8 * I.max 1 count) in
   let u = Ffi.writeInts listed 4 (termsWritten terms) in
   let q = Ffi.withText name (\t n -> ok (Ffi.callInt (slot api 13) (Arg.Int app :: Arg.Ptr t :: Arg.Int n :: Arg.Ptr listed :: Arg.Int count :: Nil)) % 4294967296) in
   if q > 0 then (if q < 2147483648 then 0 else 0 - 4) else 0 - 4
@@ -416,7 +417,7 @@ insertFloat32 sys entity component x = Ffi.withBuffer 4 (\v -> let u = Ffi.write
 @pub
 insertFloats : System -> Entity -> Component -> List Float -> () ! Process
 insertFloats sys entity component xs =
-  Ffi.withBuffer (4 * Std.Num.Int.max 1 (L.length xs)) (\v -> let u = Ffi.writeFloats v 4 xs in insert sys entity component v)
+  Ffi.withBuffer (4 * I.max 1 (L.length xs)) (\v -> let u = Ffi.writeFloats v 4 xs in insert sys entity component v)
 
 @pub
 remove : System -> Entity -> Component -> () ! Process
@@ -426,7 +427,7 @@ remove sys entity component = callUnit sys 12 (Arg.Int (entityId entity) :: Arg.
 -- for 32, so that a count smaller than the query has cannot have it write past
 -- the end.
 pointerRoom : Int -> Int
-pointerRoom count = 8 * Std.Num.Int.max 32 count
+pointerRoom count = 8 * I.max 32 count
 
 -- The pointer to the `i`th component the engine wrote for an entity.
 pointerAt : Ptr -> Int -> Ptr ! Process

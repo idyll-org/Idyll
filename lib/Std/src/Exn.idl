@@ -6,6 +6,8 @@
 -- A computation that may throw is a function of `()`, as a handler runs
 -- one: `toResult (\(u : ()) -> safeDiv 7 0)`.
 
+use Std.Result as R
+
 @pub
 effect Exn (e : Type) where
   throw : {a : Type} -> e -> a
@@ -27,17 +29,17 @@ catch recover body = handle body () with
 -- What `body` gives, or `fallback` if it threw.
 @pub
 withDefault : {a b : Type} -> (fallback : b) -> (body : ((u : ()) -> b ! {Exn a | e})) -> b ! e
-withDefault fallback body = Std.Result.withDefault fallback (toResult body)
+withDefault fallback body = R.withDefault fallback (toResult body)
 
 -- `Just` what `body` gives, or `Nothing` if it threw.
 @pub
 toMaybe : {a b : Type} -> (body : ((u : ()) -> b ! {Exn a | e})) -> Maybe b ! e
-toMaybe body = Std.Result.toMaybe (toResult body)
+toMaybe body = R.toMaybe (toResult body)
 
 -- Whether `body` threw.
 @pub
 threw : {a b : Type} -> (body : ((u : ()) -> b ! {Exn a | e})) -> Bool ! e
-threw body = Std.Result.isErr (toResult body)
+threw body = R.isErr (toResult body)
 
 -- The value of a `Result`, or its error, thrown.
 @pub

@@ -1,9 +1,10 @@
 -- The extracted FNV-1a, called once from Idyll through its binding.
 use LowC as C
+use Std.Console (println)
 
 main : () -> () ! Eff
 main () = case C.load "LIBRARY" of
-  Err why -> Std.Console.println why
+  Err why -> println why
   Ok lib -> case C.fnvBench lib 1000000 50 of
-    Err why -> Std.Console.println why
-    Ok h -> Std.Console.println (showInt (toInt h))
+    Err why -> println why
+    Ok h -> println (showInt (toInt h))
