@@ -9,6 +9,8 @@
 //! - the compiler itself (this binary, by version, size and modification time,
 //!   which also covers the prelude embedded in it);
 //! - the package's name and every module: its path, its file and its text;
+//! - every file it embedded with `includeStr`, by a digest of what was
+//!   read: checked when it is read back, rather than hashed in;
 //! - the first unique it may name things with (see below);
 //! - its dependencies: the names it calls them, and their fingerprints, in
 //!   order.
@@ -179,7 +181,12 @@ fn read(path: &Path, fingerprint: u64) -> Option<CompiledPackage> {
     if u64::from_le_bytes(*saved) != fingerprint {
         return None;
     }
-    postcard::from_bytes(payload).ok()
+    let package: CompiledPackage = postcard::from_bytes(payload).ok()?;
+    // A file embedded with `includeStr` is an input the fingerprint could
+    // not have known about: which files a module embeds is only clear once
+    // it has been renamed. They are checked here instead, so that editing
+    // one is a rebuild, as editing the module itself is.
+    idyllic::pipeline::embedded_unchanged(&package).then_some(package)
 }
 
 fn write(path: &Path, package: &CompiledPackage, fingerprint: u64) {
@@ -223,6 +230,24 @@ pub fn fingerprint(package: &Package, deps: &[u64], floor: usize) -> u64 {
     for (d, name) in deps.iter().zip(&package.dep_names) {
         h.write_u64(*d);
         text(&mut h, name);
+    }
+    h.finish()
+}
+
+/// `fingerprint`, a package's, with the files it embedded with `includeStr`
+/// and what each read: what its dependents and its executable are keyed by,
+/// so that editing such a file is a change to them as it is to the package
+/// (whose own cache [`read`] checks the files of). The same `fingerprint`
+/// for a package that embeds nothing.
+pub fn with_embedded(fingerprint: u64, package: &CompiledPackage) -> u64 {
+    if package.embedded.is_empty() {
+        return fingerprint;
+    }
+    let mut h = hasher();
+    h.write_u64(fingerprint);
+    for (file, digest) in &package.embedded {
+        text(&mut h, file);
+        h.write_u64(*digest);
     }
     h.finish()
 }

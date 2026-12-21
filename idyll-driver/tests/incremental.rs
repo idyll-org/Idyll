@@ -312,3 +312,52 @@ fn a_package_of_several_parts_keeps_each_and_rebuilds_from_them() {
     assert_eq!(run(), "True two\n");
     assert_eq!(files_with(&root.join("target"), ".part-").len(), 2);
 }
+
+/// A file embedded with `includeStr` is an input of the package that embeds
+/// it: editing it compiles that package again, and what depends on it,
+/// though no `.idl` file changed; a file gone is an error, every build.
+#[test]
+fn an_embedded_file_edited_is_a_change() {
+    let root = scratch("embedded").join("ws");
+    write(&root.join("Idyll.toml"), "[workspace]\nmembers = [\"App\", \"Util\"]\n");
+    write(&root.join("Util/Idyll.toml"), "[package]\nname = \"Util\"\n");
+    write(&root.join("Util/src/Lib.idl"), "@pub greeting : String\ngreeting = includeStr \"greeting.txt\"\n");
+    write(&root.join("Util/src/greeting.txt"), "hello");
+    write(&root.join("App/Idyll.toml"), "[package]\nname = \"App\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
+    write(
+        &root.join("App/src/Main.idl"),
+        "use Util (greeting)\n\nmain : () -> () ! Eff\nmain () = let u = putStrLn greeting in putStrLn (includeStr \"own.txt\")\n",
+    );
+    write(&root.join("App/src/own.txt"), "mine");
+    let app = root.join("App");
+    let build = || {
+        let out = pipeline::build_each(&[app.as_path()], Profile::Debug, &common::OPTS);
+        let said: Vec<String> =
+            out.problem.iter().map(|p| p.msg.clone()).chain(out.reported.iter().flat_map(common::messages)).collect();
+        (out.compiled.clone(), said, out)
+    };
+    let (compiled, said, out) = build();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(compiled, ["Util", "App"]);
+    assert_eq!(common::printed(&out.each[0]), "hello\nmine\n");
+    assert!(build().0.is_empty(), "nothing changed");
+    // the dependency's file: it, and what uses it
+    write(&root.join("Util/src/greeting.txt"), "goodbye");
+    let (compiled, said, out) = build();
+    assert!(said.is_empty(), "{said:?}");
+    assert_eq!(compiled, ["Util", "App"]);
+    assert_eq!(common::printed(&out.each[0]), "goodbye\nmine\n");
+    // the package's own
+    write(&root.join("App/src/own.txt"), "still mine");
+    let (compiled, _, out) = build();
+    assert_eq!(compiled, ["App"]);
+    assert_eq!(common::printed(&out.each[0]), "goodbye\nstill mine\n");
+    assert!(build().0.is_empty(), "and kept");
+    // gone: an error, which is not kept
+    std::fs::remove_file(root.join("Util/src/greeting.txt")).unwrap();
+    for _ in 0..2 {
+        let (compiled, said, _) = build();
+        assert_eq!(compiled, ["Util"]);
+        assert!(said.iter().any(|s| s.starts_with("cannot embed ") && s.contains("greeting.txt")), "{said:?}");
+    }
+}

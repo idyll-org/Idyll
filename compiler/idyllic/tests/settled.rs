@@ -110,7 +110,7 @@ fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
     let std = idyllic::stdlib::compiled();
     let uses_std = src.contains("Std");
     let result = if uses_std {
-        let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p }];
+        let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None }];
         let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
         idyllic_rename::rename_package("Main", &modules, prelude, &[("Std", &std.names)], first, false)
     } else {

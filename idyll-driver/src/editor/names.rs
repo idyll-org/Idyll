@@ -144,6 +144,7 @@ impl Read {
                     text: texts.map_or_else(|| m.text.clone(), |t| t[i].clone()),
                 })
                 .collect(),
+            root: None,
         };
         match &self.deps {
             None => compiler::analyse_package(&source, Deps::default(), check),

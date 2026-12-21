@@ -458,6 +458,13 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   executable. Left: a debugger, in the Rust driver. The language server is
   there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
   (`idyll-driver/tests/`)
+  `includeStr "path"` (2026-12-21, from Meadow): a file's text, read by
+  the renamer, beside the module's own file, into a string literal; a
+  compiled package (and each part of one) records the files it embedded
+  and a digest of each, a cache of it is read back only while they read
+  the same, and its dependents' and its executable's fingerprints take
+  them in, so that editing one rebuilds what it reaches
+  (`compiler/idyllic/tests/embed.rs`, `idyll-driver/tests/incremental.rs`).
 
 - [x] **The standard library**, `lib/Std/`: a
   package embedded in the compiler (`compiler/idyllic/src/stdlib.rs`),
@@ -1720,6 +1727,14 @@ native code. `boot/README.md` has it pass by pass.
   `idyllic-rename`, the 805 it refuses among them, and 71 corners of
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
+- [ ] **`includeStr`** in the renamer (the Rust one's since 2026-12-21):
+  `includeStr "path"`, with nothing of that name in scope, is the text of
+  the file beside the module's own (an absolute path as it is), read
+  while renaming, a string literal from then on; any other use of the
+  bare name is an error (`includeStr takes a path written out in full`),
+  and so is a file that cannot be read (`cannot embed <path>: ..`, `no
+  such file`). boot/'s renamer reports it unbound until then, and no
+  program of the corpora uses it.
 - [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
   Tarjan's components over free uniques in the Rust one's order, groups
   made non-recursive as it makes them, superclass projections and hints

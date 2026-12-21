@@ -115,7 +115,7 @@ pub fn source() -> PackageSource {
             }
         })
         .collect();
-    PackageSource { name: NAME.to_string(), version: None, linear: false, modules }
+    PackageSource { name: NAME.to_string(), version: None, linear: false, modules, root: None }
 }
 
 /// Std, compiled: once a process, and read back once a thread; or, where

@@ -242,6 +242,7 @@ impl Package {
                     text: m.text.clone(),
                 })
                 .collect(),
+            root: None,
         }
     }
 }
