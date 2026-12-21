@@ -65,7 +65,7 @@ field name among the records in scope (`idyllic-rename/src/lib.rs:1407-1411`,
 `front/src/Rename.mw:1000`) **[read]**, and codata destructors can join
 that table. The example becomes:
 
-```
+```idris
 codata TreeVisitor (a : Type) where
   visitLeaf   : TreeVisitor a -> Int -> a
   visitBranch : TreeVisitor a -> a -> a -> a
@@ -91,7 +91,7 @@ afterwards (`front/src/Syntax.mw:24-25`) **[read]**. The roadmap fixed
 is a function type. *Proposal:* use a keyword with a layout block, as
 `case … of` has, and name it for Cut's form:
 
-```
+```idris
 leaf x = cocase
   walk v -> v.visitLeaf x
 ```
@@ -289,7 +289,7 @@ definitions. Concretely:
 **Dependent copatterns** come almost for free from the "`self` is an
 explicit argument" convention:
 
-```
+```idris
 codata Sigma (a : Type) (b : a -> Type) where
   fst : Sigma a b -> a
   snd : (s : Sigma a b) -> b s.fst
@@ -306,7 +306,7 @@ be pure.** Idyll relies on "only total code can make" a value of grade `0`.
 An erased `Eq n m` is trusted to be `Refl` (TUTORIAL "Types are total").
 Suppose this definition were pure:
 
-```
+```idris
 box.unbox = box.unbox     -- box : Box, unbox : Box -> Void
 ```
 
@@ -408,7 +408,7 @@ unit-like object, `cocase {}`.
 
 **Surface (proposed).**
 
-```
+```idris
 codata Stream (a : Type) where
   head : Stream a -> a
   tail : Stream a -> Stream a

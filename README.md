@@ -8,7 +8,7 @@ them. Every variable has a grade that says how many times it is used.
 Effects are tracked in types as rows and handled by handlers. The syntax
 looks like Haskell, or like Agda wherever something is dependent:
 
-```
+```idris
 data Vec : Nat -> Type -> Type where
   Nil : Vec Z a
   Cons : a -> Vec n a -> Vec (S n) a

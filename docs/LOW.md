@@ -54,7 +54,7 @@ it. This is the sense in which C's memory model is a monad.
 
 ## The vocabulary
 
-```idyll
+```idris
 -- Std.Low: what an @extract module may use
 @native U8  : Type
 @native U32 : Type
@@ -73,7 +73,7 @@ effect Mem where
 
 The ghost vocabulary is grade `0` throughout and erased:
 
-```idyll
+```idris
 Heap      : Type                                   -- the model of memory
 contents  : (h : Heap) -> Buffer a len -> List a
 live      : (h : Heap) -> Buffer a len -> Bool
@@ -109,7 +109,7 @@ Low\* types each memory computation with a precondition on the heap before,
 and a postcondition relating the heaps before and after (its `Stack` and
 `ST` effects). In Idyll it might read:
 
-```idyll
+```idris
 @extract
 module Sum
 
@@ -139,7 +139,7 @@ go b i acc = if i < len then go b (i + 1) (acc +% index b i) else acc
 A function that allocates scratch space opens a frame, which the C makes a
 block, so nothing outlives it:
 
-```idyll
+```idris
 reverseInto : {len : U32} -> (src : Buffer U8 len) -> (dst : Buffer U8 len) -> ()
             ! Mem
               requires live src and live dst and disjoint src dst
@@ -259,7 +259,7 @@ runs. `examples/buffers/` is the worked program: the sum above, held to
 `spec`, a reverse through scratch space in a frame, and the faults caught.
 It runs on the reference machine and on Glade, with no C compiler.
 
-```idyll
+```idris
 use Std.Low (Mem, Buffer, index, malloc, free, runMem)
 
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
@@ -367,7 +367,7 @@ built of it by `cc -O2` (or `$CC`); and `<Name>C.idl`, an Idyll module
 binding the library at the functions' types. The crate is
 `compiler/idyllic-extract`; the tests are `compiler/idyllic/tests/low.rs`.
 
-```idyll
+```idris
 @extract                       -- or @extract(c_name)
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
 sum b = go b 0 0
@@ -464,7 +464,7 @@ functions found, `load path` to open the library and find them, and a
 function for each marked one, at its types, which calls the C through
 `Std.Ffi`:
 
-```idyll
+```idris
 -- sum, in C: sum.
 @pub
 sum : (lib : Library) -> (b1 : CBuffer UInt32) -> Result String UInt32 ! Process
@@ -528,7 +528,7 @@ them:
   the extracted C checks nothing for them. The loop's own test gives the
   proof:
 
-  ```idyll
+  ```idris
   go b i acc = case holds (i < len) of
     Just ok -> go b (i + 1) (acc + index b i ok)
     Nothing -> acc
@@ -555,7 +555,7 @@ type, and so a proof of anything (`arrayGet #[;] 0 : Void` checked), so
 the pure read now takes a proof and the read that checks says it may
 abort:
 
-```idyll
+```idris
 data So : Bool -> Type where              -- that a test came out True
   Oh : So True
 
@@ -588,7 +588,7 @@ How `Std.Low` carries it over:
   never below `0`, so one `So` is the whole bound. The loop of the
   worked example gets it from the test it makes anyway:
 
-  ```idyll
+  ```idris
   go b i acc = case holds (i < len) of
     Just ok -> go b (i + 1) (acc + index b i ok)
     Nothing -> acc
