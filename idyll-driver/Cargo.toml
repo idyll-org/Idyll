@@ -22,9 +22,12 @@ path = "src/main.rs"
 [dependencies]
 idyllic = { path = "../compiler/idyllic" }
 idyllic-ast = { path = "../compiler/idyllic-ast" }
+idyllic-builtins = { path = "../compiler/idyllic-builtins" }
+idyllic-hir = { path = "../compiler/idyllic-hir" }
 idyllic-layout = { path = "../compiler/idyllic-layout" }
 idyllic-lexer = { path = "../compiler/idyllic-lexer" }
 idyllic-parser = { path = "../compiler/idyllic-parser" }
+idyllic-rename = { path = "../compiler/idyllic-rename" }
 idyllic-typecheck = { path = "../compiler/idyllic-typecheck" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }
 idyllic-format = { path = "../compiler/idyllic-format" }
