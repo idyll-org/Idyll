@@ -310,6 +310,55 @@ fn a_long_list_literal_is_lowered_in_time_and_text_that_grow_as_it_does() {
     assert!(long < 30 * short, "{long:?}, and {short:?} for a tenth as many");
 }
 
+/// A program of `n` groups of top-level definitions, each a data type, a
+/// record and four functions, the last of them calling the group before's:
+/// its answer is what the last gives.
+fn definitions(n: usize) -> String {
+    let mut src = String::new();
+    for i in 0..n {
+        let before = if i == 0 { "0".to_string() } else { format!("f{} (n - 1)", i - 1) };
+        src += &format!(
+            "data T{i} = A{i} Int | B{i} Int Int | C{i}\n\n\
+             record R{i} = {{ a{i} : Int, b{i} : Int }}\n\n\
+             mk{i} : (n : Int) -> T{i}\n\
+             mk{i} n = if n > 3 then T{i}.A{i} n else if n > 1 then T{i}.B{i} n (n + 1) else T{i}.C{i}\n\n\
+             score{i} : (t : T{i}) -> Int\n\
+             score{i} (T{i}.A{i} k) = k * 2\n\
+             score{i} (T{i}.B{i} a b) = a + b\n\
+             score{i} T{i}.C{i} = {i}\n\n\
+             rec{i} : (n : Int) -> R{i}\n\
+             rec{i} n = R{i} {{ a{i} = n, b{i} = n * 2 }}\n\n\
+             f{i} : (n : Int) -> Int\n\
+             f{i} n =\n  let t = mk{i} n in\n  let r = rec{i} n in\n  if n < 0 then r.b{i} else score{i} t + r.a{i} + {before}\n\n"
+        );
+    }
+    src + &format!("f{} 20\n", n - 1)
+}
+
+#[test]
+fn many_top_level_definitions_are_lowered_in_time_and_text_that_grow_as_they_do() {
+    // Lowering keeps the scope at each level the top-level definitions
+    // reach, and each kept a copy of every one before it, as each scope
+    // entered while checking or lowering a definition copied them all: a
+    // program of thousands took gigabytes, and time, in the square of how
+    // many it had. Ten times the definitions is now about ten times the text
+    // and the time, and not a hundred.
+    let timed = |n: usize| {
+        let src = definitions(n);
+        let start = std::time::Instant::now();
+        let text = cut(&src).unwrap_or_else(|e| panic!("{e:#?}"));
+        (start.elapsed(), text)
+    };
+    let (short, short_text) = timed(40);
+    let (again, _) = timed(40);
+    let (long, long_text) = timed(400);
+    has(&long_text, "def idyll:Main/f399 ");
+    assert!(long_text.len() < 15 * short_text.len(), "{} bytes, and {} for a tenth as many", long_text.len(), short_text.len());
+    // (it was 36 times; it is 8)
+    let short = short.min(again).max(std::time::Duration::from_millis(100));
+    assert!(long < 20 * short, "{long:?}, and {short:?} for a tenth as many");
+}
+
 #[test]
 fn every_program_in_the_corpora_lowers() {
     // or says why not, which is only ever something not lowered yet
