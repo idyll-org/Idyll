@@ -1,6 +1,5 @@
--- Meadow's benchmarks/tasks/mandelbrot/mandelbrot.mw, on one thread: Idyll
--- has no threads yet (ROADMAP, phase 7), so the eight bands Meadow hands to
--- `Thread.parMap` are run one after another. Same grid, same answer.
+-- The Mandelbrot set on a 2000x2000 grid, cut into eight bands, on one
+-- thread: the bands are run one after another.
 use Std.Console (println)
 
 side : Int
