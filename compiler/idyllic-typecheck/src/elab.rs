@@ -1385,6 +1385,9 @@ impl Checker {
                 continue;
             }
             let mark = self.mark();
+            // (and what a signature's checking leaves besides, which a
+            // search's does not)
+            let (holes, goals, wants) = (self.holes.len(), self.goals.len(), self.linear_wants.len());
             self.infer_spine = parameters(&b.rhs);
             let before = self.before_sig();
             let sig_c = self.check_type(&ctx, sig).0;
@@ -1393,6 +1396,9 @@ impl Checker {
             let open = self.metas[mark.metas..].iter().any(|e| matches!(e, MetaEntry::Unsolved(_)));
             if self.errors.len() > mark.errors || open || signature.core.mentions_error() {
                 self.roll_back(mark);
+                self.holes.truncate(holes);
+                self.goals.truncate(goals);
+                self.linear_wants.truncate(wants);
                 continue;
             }
             ctx = self.declare_constant(&ctx, &b.name, signature.value);

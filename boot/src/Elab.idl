@@ -2320,6 +2320,8 @@ declareHintsAhead t ctx ((HBind x sigM rhs linear, hinted) :: rest) =
       _ ->
         let mark = markOf t in
         let unsup = getRef t.unsup in
+        let holes = getRef t.holes in
+        let goals = getRef t.goals in
         let _ = setRef t.inferSpine (parameters rhs) in
         let before = beforeSig t in
         (case checkType t ctx sig of
@@ -2331,6 +2333,8 @@ declareHintsAhead t ctx ((HBind x sigM rhs linear, hinted) :: rest) =
                 let wrong = errorCount t > markErrors mark or open or mentionsError core or (case (unsup, getRef t.unsup) of { (Nothing, Just w) -> True; _ -> False }) in
                 if wrong then
                   let _ = setRef t.unsup unsup in
+                  let _ = setRef t.holes holes in
+                  let _ = setRef t.goals goals in
                   let _ = rollBack t mark in
                   declareHintsAhead t ctx rest
                 else
