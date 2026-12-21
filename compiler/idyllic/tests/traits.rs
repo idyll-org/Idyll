@@ -154,6 +154,11 @@ fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     // a parameter's instance is wanted for the type's
     let tree = "@derive(PartialEq)\ndata Pair a = Two a a\n\nuse Pair.*\n\ndata Color = Red\n\nuse Color.*\n\n";
     assert_eq!(rejected(&format!("{tree}Two Red Red == Two Red Red\n")), ["nothing in scope gives a PartialEq (Pair Color)"]);
+    // but not a parameter no field mentions: a proxy is equal to itself
+    // whatever it is a proxy for
+    let proxy = "@derive(Display, PartialEq, PartialOrd)\ndata Proxy a = Proxy | Tagged Int\n\nuse Proxy.*\n\ndata Color = Red\n\n";
+    assert_eq!(value(&format!("{proxy}p : Proxy Color\np = Tagged 1\n\n(p == p, p == Proxy, Proxy < p, display p)\n")), "(True, False, True, \"Tagged(1)\")");
+    assert_eq!(value("@derive(PartialEq)\ndata Tag a = Tag Int\n\nt : Tag (Int -> Int)\nt = Tag.Tag 1\n\nt == t\n"), "True");
     // the prelude's Maybe and Result are derived
     assert_eq!(value("let x = Just 3 in (\"${x}\", x == Just 3, x < Just 4)\n"), "(\"Just(3)\", True, True)");
     // and only the four can be
@@ -162,6 +167,20 @@ fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     // of it is not looked for (every instance would fit, and its wants be
     // looked for in turn, which had taken as long as it liked)
     assert_eq!(rejected("@derive(Debug, PartialEq)\ndata J = N | O (Maybe Foo) | P (List (Foo, Int))\n\n1\n"), ["name not in scope: Foo", "name not in scope: Foo"]);
+}
+
+#[test]
+fn derive_writes_a_records_instances_by_its_constructor() {
+    // a record is derived as its constructor
+    let point = "@derive(Display, Debug, PartialEq, PartialOrd)\nrecord Point a = { x : a, y : Int }\n\n";
+    assert_eq!(
+        value(&format!("{point}let p = Point {{ x = \"a\", y = 2 }} in (display p, debug p, p == p, p == {{ p | y = 3 }}, p < {{ p | y = 3 }}, p.y)\n")),
+        r#"("Point(a, 2)", "Point(\"a\", 2)", True, False, True, 2)"#
+    );
+    // its parameters want the trait as a data type's do
+    assert_eq!(rejected(&format!("{point}data Color = Red\n\nuse Color.*\n\nPoint {{ x = Red, y = 1 }} == Point {{ x = Red, y = 1 }}\n")), ["nothing in scope gives a PartialEq (Point Color)"]);
+    // and a trait is not derived
+    assert!(rejected("@derive(PartialEq)\ntrait C (a : Type) where\n  m : a -> Int\n\n1\n").iter().any(|m| m.contains("parse error")));
 }
 
 /// A trait with an associated type, and two instances.

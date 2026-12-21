@@ -34,13 +34,14 @@ use Std.Either.Either.*
 -- ---------------------------------------------------------------------------
 
 -- An item: a data type (and where its `data` is), a record and its
--- fields' projections, an effect, a declaration, a `use`, an expression, a
--- module and its items, an instance (its definitions, its name, whether
--- that was given), a data type with the instances `@derive` writes, or a
--- fixity declaration, which is nothing to the program.
+-- fields' projections (and where its `record` is), an effect, a
+-- declaration, a `use`, an expression, a module and its items, an instance
+-- (its definitions, its name, whether that was given), a data type or a
+-- record with the instances `@derive` writes (after a record's
+-- projections), or a fixity declaration, which is nothing to the program.
 data Item
   = IData Data Int
-  | IRecord Data (List Decl)
+  | IRecord Data (List Decl) Int
   | IEffect Effect
   | IDecl Decl
   | IUse Use
@@ -139,7 +140,7 @@ visible s item =
       if isSome s.sseq then Nothing
       else case item of
         IEffect ef -> Just (IEffect { ef | evis = v })
-        IRecord d ps -> Just (IRecord { d | dvis = v } ps)
+        IRecord d ps at -> Just (IRecord { d | dvis = v } ps at)
         IUse (Use p path glob alias names) -> (case s.svis of
           Nothing -> Just (IUse (Use False path glob alias names))
           Just Public -> Just (IUse (Use True path glob alias names))
@@ -153,6 +154,12 @@ derivedOf Nothing item = Just item
 derivedOf (Just ts) (IData d at) = case derivedAll d at ts 0 of
   Just instances -> Just (IDerived d instances)
   Nothing -> Nothing
+-- a record's, by its constructor, after its fields' projections
+derivedOf (Just ts) (IRecord d ps at) =
+  if d.isTrait then Nothing
+  else case derivedAll d at ts 0 of
+    Just instances -> Just (IDerived d (appendList (mapList IDecl ps) instances))
+    Nothing -> Nothing
 derivedOf (Just ts) other = Nothing
 
 derivedAll : (d : Data) -> (at : Int) -> (ts : List String) -> (k : Int) -> Maybe (List Item)
@@ -194,13 +201,54 @@ eqn : (f : String) -> (ps : List Pat) -> (body : Term) -> Decl
 eqn f ps body = Def f ps Nothing (Plain body)
 
 -- The constructors' names and how many fields each has, if each is given
--- by its fields.
-fieldCounts : (cs : List (String, Ctor)) -> Maybe (List (String, Int))
-fieldCounts Nil = Just Nil
-fieldCounts ((c, Fields ts) :: rest) = case fieldCounts rest of
+-- by its fields (or is a record's, `record` says).
+fieldCounts : (record : Bool) -> (cs : List (String, Ctor)) -> Maybe (List (String, Int))
+fieldCounts record Nil = Just Nil
+fieldCounts record ((c, Fields ts) :: rest) = case fieldCounts record rest of
   Just more -> Just ((c, lengthOf ts) :: more)
   Nothing -> Nothing
-fieldCounts ((c, CSig ty) :: rest) = Nothing
+fieldCounts record ((c, CSig ty) :: rest) =
+  if not record then Nothing
+  else case fieldCounts record rest of
+    Just more -> Just ((c, lengthOf (domains ty)) :: more)
+    Nothing -> Nothing
+
+-- A record's constructor's fields' types: its arrows' domains.
+domains : (t : Term) -> List Term
+domains (TPi x icit g dom cod) = dom :: domains cod
+domains other = Nil
+
+-- The types of the constructors' fields.
+fieldTypes : (cs : List (String, Ctor)) -> List Term
+fieldTypes Nil = Nil
+fieldTypes ((c, Fields ts) :: rest) = appendList ts (fieldTypes rest)
+fieldTypes ((c, CSig ty) :: rest) = appendList (domains ty) (fieldTypes rest)
+
+-- Whether `t` mentions `name` where nothing binds it again, as `substitute`
+-- would replace it.
+mentions : (t : Term) -> (name : String) -> Bool
+mentions (TVar x) name = x == name
+mentions (TPi x icit g dom cod) name =
+  mentions dom name or (case x of { Just y -> (if y == name then False else mentions cod name); Nothing -> mentions cod name })
+mentions (TLam (Param x u g ty) body) name =
+  (case ty of { Just t -> mentions t name; Nothing -> False }) or (if x == name then False else mentions body name)
+mentions (TApp f a) name = mentions f name or mentions a name
+mentions (TIApp f a) name = mentions f name or mentions a name
+mentions (TAApp f a) name = mentions f name or mentions a name
+mentions (TAnn e ty) name = mentions e name or mentions ty name
+mentions (TBox e) name = mentions e name
+mentions (TRange a b) name = mentions a name or mentions b name
+mentions (TEff a b) name = mentions a name or mentions b name
+mentions (TRow ls tl) name = mentionsAny ls name or (case tl of { Just t -> mentions t name; Nothing -> False })
+mentions (TSeq es) name = mentionsAny es name
+mentions (TArray es) name = mentionsAny es name
+mentions (TRecord r fs) name = mentionsAny (mapList (\(f : (String, Term)) -> case f of { (x, t) -> t }) fs) name
+mentions (TProj e f) name = mentions e name
+mentions other name = False
+
+mentionsAny : (ts : List Term) -> (name : String) -> Bool
+mentionsAny Nil name = False
+mentionsAny (t :: rest) name = mentions t name or mentionsAny rest name
 
 lengthOf : {a : Type} -> (xs : List a) -> Int
 lengthOf Nil = 0
@@ -209,7 +257,7 @@ lengthOf (x :: rest) = 1 + lengthOf rest
 -- The instance of trait `t` that `@derive` writes for `d`, the `k`th it
 -- derives, `d` written at `at`: `derived` of the Rust parser.
 derived : (d : Data) -> (at : Int) -> (t : String) -> (k : Int) -> Maybe Item
-derived d at t k = case fieldCounts d.ctors of
+derived d at t k = case fieldCounts (isSome d.fields) d.ctors of
   Nothing -> Nothing
   Just cs ->
     let con = \(c : String) (ps : List Pat) -> PCon (d.dname ++ "." ++ c) ps in
@@ -218,7 +266,7 @@ derived d at t k = case fieldCounts d.ctors of
       Nothing -> Nothing
       Just es ->
         let whole = foldApps (var d.dname) (mapList (\(p : (String, Maybe Term)) -> case p of { (x, kd) -> var x }) d.dparams) in
-        let types = filterTypes d.dparams in
+        let types = mentioned (fieldTypes d.ctors) (filterTypes d.dparams) in
         let head = foldAuto t types (app (var t) whole) in
         instanceParts Nothing head es (at + k)
 
@@ -232,6 +280,12 @@ filterTypes Nil = Nil
 filterTypes ((x, Nothing) :: rest) = x :: filterTypes rest
 filterTypes ((x, Just TType) :: rest) = x :: filterTypes rest
 filterTypes ((x, Just other) :: rest) = filterTypes rest
+
+-- The parameters a field's type mentions: one no field mentions, `Proxy
+-- a`'s, has no value to be shown or compared.
+mentioned : (fields : List Term) -> (ps : List String) -> List String
+mentioned fields Nil = Nil
+mentioned fields (p :: rest) = if mentionsAny fields p then p :: mentioned fields rest else mentioned fields rest
 
 -- `C a => C b => C (T a b)`.
 foldAuto : (t : String) -> (ps : List String) -> (body : Term) -> Term
@@ -527,8 +581,8 @@ dataItem e i n =
 recordItem : P Item
 recordItem e i n =
   let field = both (left lower (just KColon)) term in
-  (via (both (both (right (word KLower "record") upper) (left (many typeParam) (just KEq))) (braces (sepBy False True field (just KComma)))) (\p -> case p of
-    ((name, params), fields) -> case recordParts name params fields of { (d, ps) -> IRecord d ps })) e i n
+  (via (both (both (both here (right (word KLower "record") upper)) (left (many typeParam) (just KEq))) (braces (sepBy False True field (just KComma)))) (\p -> case p of
+    (((at, name), params), fields) -> case recordParts name params fields of { (d, ps) -> IRecord d ps at })) e i n
 
 -- `trait Describe (a : Type) where` and its methods.
 traitItem : P Item
@@ -541,7 +595,7 @@ traitItem e i n =
       let sigs = sigsOf entries2 in
       let defaults = defsOf entries2 in
       case traitParts name params supers sigs defaults of
-        (d, ps) -> if allDefaultsMethods defaults sigs then pure (IRecord d ps) else complain (IRecord d ps))) e i n
+        (d, ps) -> if allDefaultsMethods defaults sigs then pure (IRecord d ps 0) else complain (IRecord d ps 0))) e i n
 
 sigsOf : (ds : List Decl) -> List (String, Term)
 sigsOf Nil = Nil
@@ -698,7 +752,7 @@ buildFrom (a :: rest) nested p0 =
   case a.item of
     IData d at -> buildFrom rest nested { p | datas = snoc p.datas d }
     IDerived d instances -> buildFrom rest nested (withDerived d instances p)
-    IRecord d ps -> buildFrom rest nested (withRecord d ps p)
+    IRecord d ps at -> buildFrom rest nested (withRecord d ps p)
     IEffect ef -> buildFrom rest nested { p | effects = snoc p.effects ef }
     IDecl d ->
       let f = definedBy d in
@@ -730,6 +784,10 @@ derivedInstances d Nil p = p
 derivedInstances d (IInstance ds name named :: rest) p =
   let p2 = { p | hints = snoc p.hints name, terminating = snoc p.terminating name, vis = (case d.dvis of { Private -> p.vis; v -> snoc p.vis (name, v) }), decls = appendList p.decls ds } in
   derivedInstances d rest p2
+-- a record's field's projection, as visible as it
+derivedInstances d (IDecl x :: rest) p =
+  let p2 = (case (d.dvis, x) of { (Private, y) -> p; (v, Sig f ty) -> { p | vis = snoc p.vis (f, v) }; (v, y) -> p }) in
+  derivedInstances d rest { p2 | decls = snoc p2.decls x }
 derivedInstances d (other :: rest) p = derivedInstances d rest p
 
 -- A record, its projections as visible as it.

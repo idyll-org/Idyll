@@ -1281,7 +1281,10 @@ constructor and its fields, each by its own instance, `Box(a, b)`;
 `PartialEq` says two values are the same constructor with equal fields;
 `PartialOrd` orders them by constructor, in the order they are declared,
 then by their fields, left to right. Each parameter of the type that is a
-type wants the trait too. The prelude's `Maybe` and `Result` are derived:
+type, and that a field's type mentions, wants the trait too (`Proxy a`,
+whose `a` no field mentions, is equal to itself whatever `a` is). A record
+is derived as its constructor, `Point(1, 2)`. The prelude's `Maybe` and
+`Result` are derived:
 
 ```idris
 @derive(Display, Debug, PartialEq, PartialOrd)
