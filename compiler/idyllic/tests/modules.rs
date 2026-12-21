@@ -278,3 +278,16 @@ fn only_std_is_called_std() {
     assert!(out.diagnostics.is_empty(), "{:?}", diags(&out));
     let _ = std::fs::remove_dir_all(&top);
 }
+
+#[test]
+fn an_instance_is_found_whatever_order_the_modules_come_in() {
+    // modules that use each other, checked as one, whose instances want
+    // each other's, either way round
+    let shapes = "use Shown (Wrap)\nuse Shown.Wrap.*\n\n@pub data Shape = Dot | Around Wrap\n\nuse Shape.*\n\n\
+                  instance Display Shape where\n  display Dot = \"dot\"\n  display (Around w) = \"around \" ++ display w\n";
+    let shown = "use Shapes (Shape)\nuse Shapes.Shape.*\n\n@pub data Wrap = Wrap Int | Inside Shape\n\nuse Wrap.*\n\n\
+                 instance Display Wrap where\n  display (Wrap n) = display n\n  display (Inside s) = \"(\" ++ display s ++ \")\"\n";
+    let root = "use Shapes (Shape)\nuse Shapes.Shape.*\nuse Shown.Wrap.*\n\nmain () = putStrLn (display (Around (Inside (Around (Wrap 3)))))\n";
+    assert_eq!(printed(root, &[("Shapes", shapes), ("Shown", shown)]), "around (around 3)\n");
+    assert_eq!(printed(root, &[("Shown", shown), ("Shapes", shapes)]), "around (around 3)\n");
+}

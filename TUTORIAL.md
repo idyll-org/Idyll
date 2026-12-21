@@ -1203,12 +1203,22 @@ louder : {a : Type} -> Loud a => a -> String
 louder x = shout x ++ " (" ++ describe x ++ ")"
 ```
 
+An instance may be written anywhere in its module, before or after what
+wants it: one for a type whose fields are of a type written later finds
+that type's, and two types that mention each other may have instances that
+want each other's. And an instance is seen in its own module and in every
+module that uses its module, directly or through others, whatever the
+modules are called, under `idyll build`, `idyll run` and `idyll test` alike.
+
 Instances are *coherent*: two of one trait whose types unify are an error,
 so a search never has two to choose from. And an instance lives with its
 trait or with its type, the package that declares one of them, so that two
 packages cannot each give the same one. A *named* instance, `instance
 loud : Describe Int where ..`, is the exception: it may live anywhere and
-overlap anything, because it is never searched for. It is only given by
+overlap anything, because it is never searched for. (The prelude's types,
+`Int`, `List`, `Array` and the rest, are the prelude's, so only it gives
+their instances of its traits: a package wanting another `Debug (Array a)`
+names it.) It is only given by
 hand, with `@{..}`, which gives a function its next auto argument:
 
 ```idris
@@ -1966,6 +1976,10 @@ one, and `#[;]` the empty array.
 : Int
 (exited with 1)
 ```
+
+Arrays are compared with `==`, element by element, and `debug` shows one
+as it is written, `#[10; 20; 30]`, when their elements can be; `Std.Hash`
+hashes one, so an array can be a key.
 
 An index outside the array aborts: `arrayGet` checks the index, and if
 it is not one of the array's, it performs `Abort` (see [The world and

@@ -561,6 +561,14 @@ const HASHED: &str = "use Std.Collections.HashMap (HashMap, HashMapBy)\nuse Std.
                       sample : HashMap String Int\nsample = HashMap.fromList ((\"one\", 1) :: (\"two\", 2) :: (\"three\", 3) :: Nil)\n\n";
 
 #[test]
+fn an_array_is_a_key_as_a_list_is() {
+    let src = "use Std.Collections.HashMap as HashMap\nuse Std.Hash (hash)\n\n\
+               (hash #[1; 2] == hash (arrayFromList (1 :: 2 :: Nil)), hash #[1; 2] == hash #[2; 1], \
+               HashMap.lookup #[\"a\"; \"b\"] (HashMap.fromList ((#[\"a\"; \"b\"], 1) :: (#[\"b\"; \"a\"], 2) :: Nil)))\n";
+    assert_eq!(value(src), "(True, False, Just 1)");
+}
+
+#[test]
 fn hash_maps_find_what_was_put_in() {
     assert_eq!(
         value(&format!(

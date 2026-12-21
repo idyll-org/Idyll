@@ -112,6 +112,10 @@ instance PartialEq a => PartialEq (List a) where
   (x :: xs) == (y :: ys) = if x == y then xs == ys else False
   xs == ys = False
 
+-- (two arrays of different lengths differ before any element is looked at)
+instance PartialEq a => PartialEq (Array a) where
+  xs == ys = if intEq (arrayLen xs) (arrayLen ys) then arrayToList xs == arrayToList ys else False
+
 intNe : (x : [] Int) -> (y : [] Int) -> Bool
 intNe x y = if intEq x y then False else True
 
@@ -272,6 +276,15 @@ instance Debug a => Debug b => Debug (a, b) where
 -- a list as its literal is written, `#[1, 2]`
 instance Debug a => Debug (List a) where
   debug xs = "#[" ++ debugItems xs ++ "]"
+
+-- and an array as its literal is written, `#[1; 2]`
+instance Debug a => Debug (Array a) where
+  debug xs = "#[" ++ debugElements (arrayToList xs) ++ "]"
+
+debugElements : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
+debugElements Nil = ""
+debugElements (x :: Nil) = debug x
+debugElements (x :: rest@(y :: more)) = debug x ++ "; " ++ debugElements rest
 
 debugItems : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
 debugItems Nil = ""

@@ -586,8 +586,11 @@ pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
     if !result.errors.is_empty() {
         return "(error)".to_string();
     }
-    let module = idyllic_scc::scc_module(result.module);
-    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]);
+    // (put in order again if a search took a hint before it was checked,
+    // as the pipeline does)
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
     checked_dump(&checked)
 }
 

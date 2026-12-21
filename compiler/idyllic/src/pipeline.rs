@@ -820,15 +820,18 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
             .iter()
             .map(rename::RenameError::to_diagnostic),
     );
-    let mut module = scc::scc_module(renamed.module);
-    module.extracting = deps.extracting;
-    // `idyll test`: the tests asked for are the program
-    if let Some(selection) = deps.tests {
-        module.testing = true;
-        let chosen: Vec<usize> = module.tests.iter().copied().filter(|&u| selection.selects(&test_name(&module, u))).collect();
-        module.tests = chosen;
-    }
-    let mut checked = typecheck::check_module(&module, renamed.spans.len(), entry, deps.all);
+    let prepare = |module: &mut idyllic_hir::Module| {
+        module.extracting = deps.extracting;
+        // `idyll test`: the tests asked for are the program
+        if let Some(selection) = deps.tests {
+            module.testing = true;
+            let chosen: Vec<usize> = module.tests.iter().copied().filter(|&u| selection.selects(&test_name(module, u))).collect();
+            module.tests = chosen;
+        }
+    };
+    let node_count = renamed.spans.len();
+    let (module, mut checked) =
+        ordered_and_checked(renamed.module, prepare, |module| typecheck::check_module(module, node_count, entry, deps.all));
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.fixities = own_fixities;
     }
@@ -841,6 +844,33 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
     let declarations = declarations(&checked, &renamed.spans, &sources);
     Ok(Front { diagnostics, sources, module, spans: renamed.spans, checked, decls, declarations, parted: false })
+}
+
+/// A renamed module put in dependency order, given what `prepare` says of
+/// it, and checked with `check`. If a search there took one of the
+/// package's hints before that hint was checked (see the checker's
+/// `TypeCheckResult::ahead`), the order missed a dependency, which a search
+/// finds where nothing names it: the module is put in order again with
+/// those as dependencies, each hint before what needs it (or with it, if
+/// they need each other), and checked again, as what was checked first
+/// cannot be trusted to end or to run. Only a module whose hints are
+/// written after what needs them is checked twice.
+pub fn ordered_and_checked(
+    renamed: idyllic_hir::Module,
+    prepare: impl Fn(&mut idyllic_hir::Module),
+    check: impl Fn(&idyllic_hir::Module) -> typecheck::TypeCheckResult,
+) -> (idyllic_hir::Module, typecheck::TypeCheckResult) {
+    let again = renamed.clone();
+    let mut module = scc::scc_module(renamed);
+    prepare(&mut module);
+    let checked = check(&module);
+    if checked.ahead.is_empty() {
+        return (module, checked);
+    }
+    let mut module = scc::scc_module_with(again, &checked.ahead);
+    prepare(&mut module);
+    let checked = check(&module);
+    (module, checked)
 }
 
 /// A package as an editor reads it: every module renamed together, in one
@@ -914,12 +944,15 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysi
     let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
     renamed.module.version = package.version.clone();
     diagnostics.extend(renamed.errors.iter().map(rename::RenameError::to_diagnostic));
-    let module = scc::scc_module(renamed.module);
-    let checked = check.then(|| {
-        let checked = typecheck::check_module(&module, renamed.spans.len(), false, deps.all);
-        diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
-        checked
-    });
+    let node_count = renamed.spans.len();
+    let (module, checked) = match check {
+        true => {
+            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module(module, node_count, false, deps.all));
+            diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
+            (module, Some(checked))
+        }
+        false => (scc::scc_module(renamed.module), None),
+    };
     Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences: renamed.occurrences, checked }
 }
 
@@ -1011,9 +1044,10 @@ fn parted(
         let mut renamed = rename::rename_part(&package.name, &modules, prelude, &direct, next, package.linear, at);
         renamed.module.version = package.version.clone();
         let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
-        let module = scc::scc_module(renamed.module);
         let all: Vec<&CompiledPackage> = deps.all.iter().copied().chain(imported.iter().copied()).collect();
-        let checked = typecheck::check_module(&module, renamed.spans.len(), entry && part.root, &all);
+        let node_count = renamed.spans.len();
+        let (module, checked) =
+            ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module(module, node_count, entry && part.root, &all));
         said.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
         // (checking may have made more: see `Checker::declare_recursive`)
         let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);

@@ -34,7 +34,7 @@ use State.Info.*
 use State.Entry.*
 use State as T
 use Eval (force, eval, quote, splitComp)
-use Elab (Usage, Pending, checkInstances, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
+use Elab (Usage, Pending, declareHintsAhead, checkInstances, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Elab.Pending.*
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity)
@@ -284,7 +284,14 @@ declarations t ctx0 o prelude =
     (first, rest) ->
       let ctx3 = datasIn t ctx2 first in
       let ctx4 = (if prelude then declareNatives t ctx3 m.mnatives False else ctx3) in
-      groupsAndDatas t ctx4 prelude o.oGroups rest 0 Nil
+      -- the hints, by their signatures, for a search to find whatever order
+      -- they are checked in
+      let ctx5 = declareHintsAhead t ctx4 (hintMarks (allBinds o.oGroups)) in
+      groupsAndDatas t ctx5 prelude o.oGroups rest 0 Nil
+
+hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
+hintMarks Nil = Nil
+hintMarks ((b, v, h) :: rest) = (b, h) :: hintMarks rest
 
 -- ---------------------------------------------------------------------------
 -- The prelude
@@ -339,9 +346,13 @@ namesTo ((b, v, h) :: rest) acc = namesTo rest (M.insert (bindText b) (bindUniqu
 -- A program
 -- ---------------------------------------------------------------------------
 
--- A program checked after the prelude, written out as the tests compare it.
+-- A program checked after the prelude, written out as the tests compare it;
+-- with each search that took a hint before it was checked, the
+-- definition it was made in and the hint (the Rust checker's
+-- `TypeCheckResult::ahead`), for the program to be put in order again with
+-- them and checked again.
 @pub
-checkProgram : (b : Base) -> (firstOwn : Int) -> (o : Ordered) -> String ! Checks
+checkProgram : (b : Base) -> (firstOwn : Int) -> (o : Ordered) -> (String, List (Int, Int)) ! Checks
 checkProgram (Base base ctx0) firstOwn o =
   let t = T.copyTc base in
   let _ = setRef t.errors Nil in
@@ -365,9 +376,10 @@ checkProgram (Base base ctx0) firstOwn o =
         Nothing -> Nothing) in
       let _ = checkInstances t ctx firstOwn in
       let _ = closeDefinition t ctx in
+      let ahead = V.reverseL (getRef t.aheadUses) in
       (case getRef t.unsup of
-        Just why -> "(unsupported " ++ why ++ ")"
-        Nothing -> dump t o bodyType)
+        Just why -> ("(unsupported " ++ why ++ ")", ahead)
+        Nothing -> (dump t o bodyType, ahead))
 
 anyHinted : (bs : List (HBind, Bool, Bool)) -> Bool
 anyHinted Nil = False
