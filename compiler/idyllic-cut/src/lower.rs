@@ -196,6 +196,16 @@ struct Env {
 
 type Key = (typer::Rep, String, String);
 
+/// What is done with a value once it is worked out (see [`Lower::atom`]),
+/// with the lowering it is part of (`L`): called once, after which nothing
+/// else is done with it.  That it is called once is what lets it move what
+/// it holds, the continuation above all, into the statement it makes rather
+/// than copy it; and that continuation may be a long one.  The rest of a list
+/// literal, `#[a, b, ..]`, is computed with the `cons` of each element before
+/// it as where it goes, and a copy of that at each element made lowering one
+/// quadratic in its length.
+type Then<'a, L, T> = Box<dyn FnOnce(&mut L, T) -> Statement + 'a>;
+
 /// What a `def` made of part of another is of: a recursive definition
 /// inside another, by its unique, or anything else, by its symbol.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -1005,7 +1015,7 @@ impl Lower<'_> {
             }
             if let Core::Opaque(u, _) = &*head {
                 if let Some((symbol, params)) = self.family(*u).filter(|f| f.1.len() == args.len()) {
-                    return self.arguments(env, &params, &args, &[], &mut |_, ps| Statement::Call(symbol.clone(), ps, vec![k.clone()]));
+                    return self.arguments(env, &params, &args, &[], Box::new(move |_, ps| Statement::Call(symbol, ps, vec![k])));
                 }
             }
         }
@@ -1677,7 +1687,7 @@ impl Lower<'_> {
                 self.bound_to(env, rhs, binder, as_any, rest)
             }
             Core::Case(scrutinee, alts) => self.case(env, c, scrutinee, alts, k),
-            Core::BoxIntro(e) => self.atom(env, e, &mut |_, p| Statement::Cut(Producer::Tuple(vec![p]), k.clone())),
+            Core::BoxIntro(e) => self.atom(env, e, Box::new(move |_, p| Statement::Cut(Producer::Tuple(vec![p]), k))),
             Core::Unbox(e) => self.unbox(env, c, e, k),
             Core::Handle(body, ret, clauses) => self.handle(env, body, ret, clauses, k),
             // a type, a grade or an effect is nothing at run time
@@ -1709,7 +1719,7 @@ impl Lower<'_> {
 
     /// `c`'s value as a producer, for `rest` to use: as it is if it is a
     /// value already, or computed into a variable first.
-    fn atom(&mut self, env: &Env, c: &Rc<Core>, rest: &mut dyn FnMut(&mut Self, Producer) -> Statement) -> Statement {
+    fn atom(&mut self, env: &Env, c: &Rc<Core>, rest: Then<'_, Self, Producer>) -> Statement {
         if let Some(p) = self.value(env, c) {
             return rest(self, p);
         }
@@ -1829,19 +1839,18 @@ impl Lower<'_> {
     }
 
     /// `c`'s value as a producer that is `any`, for `rest` to use.
-    fn atom_as_any(&mut self, env: &Env, c: &Rc<Core>, rest: &mut dyn FnMut(&mut Self, Producer) -> Statement) -> Statement {
+    fn atom_as_any(&mut self, env: &Env, c: &Rc<Core>, rest: Then<'_, Self, Producer>) -> Statement {
         if let Some(v) = self.held(env, c) {
             return rest(self, Producer::Var(v));
         }
         let r = self.typer.rep_of(&env.scope, c);
         if let Some(rep) = self.settled(env, r) {
-            let env2 = env.clone();
-            return self.atom(env, c, &mut |this, p| {
+            return self.atom(env, c, Box::new(move |this, p| {
                 let mut bound = Vec::new();
-                let p = this.to_any(&env2, p, &rep, &mut bound);
+                let p = this.to_any(env, p, &rep, &mut bound);
                 let s = rest(this, p);
                 binding(bound, s)
-            });
+            }));
         }
         let v = self.name("v");
         let body = rest(self, Producer::Var(v.clone()));
@@ -1897,25 +1906,23 @@ impl Lower<'_> {
         &mut self,
         env: &Env,
         cs: &[(Rc<Core>, bool)],
-        done: Vec<Producer>,
-        rest: &mut dyn FnMut(&mut Self, Vec<Producer>) -> Statement,
+        mut done: Vec<Producer>,
+        rest: Then<'_, Self, Vec<Producer>>,
     ) -> Statement {
         let Some(((first, as_any), others)) = cs.split_first() else { return rest(self, done) };
-        let env2 = env.clone();
-        let mut next = |this: &mut Self, p| {
-            let mut done = done.clone();
+        let next: Then<'_, Self, Producer> = Box::new(move |this, p| {
             done.push(p);
-            this.gathered(&env2, others, done, rest)
-        };
+            this.gathered(env, others, done, rest)
+        });
         if *as_any {
-            self.atom_as_any(env, first, &mut next)
+            self.atom_as_any(env, first, next)
         } else {
-            self.atom(env, first, &mut next)
+            self.atom(env, first, next)
         }
     }
 
     /// Several terms' values, in order.
-    fn atoms(&mut self, env: &Env, cs: &[Rc<Core>], rest: &mut dyn FnMut(&mut Self, Vec<Producer>) -> Statement) -> Statement {
+    fn atoms(&mut self, env: &Env, cs: &[Rc<Core>], rest: Then<'_, Self, Vec<Producer>>) -> Statement {
         let cs: Vec<(Rc<Core>, bool)> = cs.iter().map(|c| (c.clone(), false)).collect();
         self.gathered(env, &cs, Vec::new(), rest)
     }
@@ -2412,25 +2419,28 @@ impl Lower<'_> {
         // one of `any` that does the same, bound first, after what is
         // computed before it
         if let Some((i, from, to)) = walk.as_ref().and_then(|w| w.wraps.first().cloned()) {
-            let env2 = env.clone();
             if let Some(j) = args[..i].iter().position(|a| self.computed(env, a)) {
                 return self.bound_first(env, &head, &args, j, false, k);
             }
             let c2 = self.typer.with_argument(&head, &args, i);
-            return self.atom(env, &args[i], &mut |this, p| match this.converted(&env2, p, &from, &to) {
-                Some(q) => {
-                    let v = this.name("f");
-                    this.converted.insert(v.clone());
-                    let takes = this.takes_of(&env2, &to);
-                    this.converted_takes.insert(v.clone(), takes);
-                    let mut inner = env2.clone();
-                    inner.scope = this.typer.bind_value(&env2.scope, "given", &from);
-                    inner.slots.push(Slot::Var(v.clone(), Rep::Ptr));
-                    let s = this.application(&inner, &c2, k.clone());
-                    Statement::Cut(q, Consumer::MuTilde(Binder { name: v, rep: Rep::Ptr }, Box::new(s)))
-                }
-                None => Statement::Error("not lowered".into()),
-            });
+            return self.atom(
+                env,
+                &args[i],
+                Box::new(move |this, p| match this.converted(env, p, &from, &to) {
+                    Some(q) => {
+                        let v = this.name("f");
+                        this.converted.insert(v.clone());
+                        let takes = this.takes_of(env, &to);
+                        this.converted_takes.insert(v.clone(), takes);
+                        let mut inner = env.clone();
+                        inner.scope = this.typer.bind_value(&env.scope, "given", &from);
+                        inner.slots.push(Slot::Var(v.clone(), Rep::Ptr));
+                        let s = this.application(&inner, &c2, k);
+                        Statement::Cut(q, Consumer::MuTilde(Binder { name: v, rep: Rep::Ptr }, Box::new(s)))
+                    }
+                    None => Statement::Error("not lowered".into()),
+                }),
+            );
         }
         if self.gives_any(env, &head, &args, walk.as_ref()) != self.takes_any(&k) {
             let r = self.typer.rep_of(&env.scope, c);
@@ -2860,19 +2870,26 @@ impl Lower<'_> {
                     // giving back a function: what it is resumed with is
                     // boxed all the same)
                     Some(Slot::Resume(r)) if args.len() > 1 && self.boxed_resumes.contains(&r) => {
-                        let (rest, env2) = (args[1..].to_vec(), env.clone());
-                        return self.atom_as_any(env, &args[0], &mut |this, v| {
-                            let g = this.name("g");
-                            let then = this.apply_args(&env2, Producer::Var(g.clone()), &rest, &[], k.clone());
-                            let after = Consumer::MuTilde(Binder { name: g, rep: Rep::Ptr }, Box::new(then));
-                            Statement::Cut(Producer::Var(r.clone()), Consumer::Method("apply".into(), vec![v], vec![after]))
-                        });
+                        let rest = args[1..].to_vec();
+                        return self.atom_as_any(
+                            env,
+                            &args[0],
+                            Box::new(move |this, v| {
+                                let g = this.name("g");
+                                let then = this.apply_args(env, Producer::Var(g.clone()), &rest, &[], k);
+                                let after = Consumer::MuTilde(Binder { name: g, rep: Rep::Ptr }, Box::new(then));
+                                Statement::Cut(Producer::Var(r), Consumer::Method("apply".into(), vec![v], vec![after]))
+                            }),
+                        );
                     }
                     Some(Slot::Resume(r)) if args.len() == 1 => {
                         let boxed = self.boxed_resumes.contains(&r);
-                        return self.gathered(env, &[(args[0].clone(), boxed)], Vec::new(), &mut |_, vs| {
-                            Statement::Cut(Producer::Var(r.clone()), Consumer::Method("resume".into(), vs, vec![k.clone()]))
-                        });
+                        return self.gathered(
+                            env,
+                            &[(args[0].clone(), boxed)],
+                            Vec::new(),
+                            Box::new(move |_, vs| Statement::Cut(Producer::Var(r), Consumer::Method("resume".into(), vs, vec![k]))),
+                        );
                     }
                     _ => {}
                 }
@@ -3035,13 +3052,11 @@ impl Lower<'_> {
         if erased {
             return self.apply_one(env, f, vec![Producer::Unit], rest, wants, k);
         }
-        let env2 = env.clone();
-        let rest: Vec<Rc<Core>> = rest.to_vec();
-        let mut then = |this: &mut Self, a| this.apply_one(&env2, f.clone(), vec![a], &rest, wants, k.clone());
+        let then: Then<'_, Self, Producer> = Box::new(move |this, a| this.apply_one(env, f, vec![a], rest, wants, k));
         if as_any {
-            return self.atom_as_any(env, first, &mut then);
+            return self.atom_as_any(env, first, then);
         }
-        self.atom(env, first, &mut then)
+        self.atom(env, first, then)
     }
 
     fn apply_one(&mut self, env: &Env, f: Producer, given: Vec<Producer>, rest: &[Rc<Core>], wants: &[bool], k: Consumer) -> Statement {
@@ -3211,7 +3226,7 @@ impl Lower<'_> {
 
     /// A known function's arguments, as its parameters take them: each as
     /// `any` that `wants` says is wanted as that.
-    fn arguments(&mut self, env: &Env, params: &[Param], args: &[Rc<Core>], wants: &[bool], rest: &mut dyn FnMut(&mut Self, Vec<Producer>) -> Statement) -> Statement {
+    fn arguments(&mut self, env: &Env, params: &[Param], args: &[Rc<Core>], wants: &[bool], rest: Then<'_, Self, Vec<Producer>>) -> Statement {
         let mut values: Vec<(usize, (Rc<Core>, bool))> = Vec::new();
         let mut bound = Vec::new();
         let mut descs: HashMap<usize, Vec<Producer>> = HashMap::new();
@@ -3295,20 +3310,25 @@ impl Lower<'_> {
         let n = params.len().min(args.len());
         // (the descriptors last: what a type is told by may stop, and the
         // arguments may do something first)
-        self.gathered(env, &cores, Vec::new(), &mut |this, ps| {
-            let mut by_position: HashMap<usize, Producer> = positions.iter().copied().zip(ps).collect();
-            let mut ordered = Vec::new();
-            for i in 0..n {
-                ordered.extend(descs.get(&i).cloned().unwrap_or_default());
-                ordered.extend(by_position.remove(&i).map(|p| match paired.get(&i) {
-                    Some((x, y)) => this.pair_of(p, x.clone(), y.clone()),
-                    None => p,
-                }));
-                ordered.extend(after.get(&i).cloned().unwrap_or_default());
-            }
-            let s = rest(this, ordered);
-            binding(bound.clone(), s)
-        })
+        self.gathered(
+            env,
+            &cores,
+            Vec::new(),
+            Box::new(move |this, ps| {
+                let mut by_position: HashMap<usize, Producer> = positions.iter().copied().zip(ps).collect();
+                let mut ordered = Vec::new();
+                for i in 0..n {
+                    ordered.extend(descs.remove(&i).unwrap_or_default());
+                    ordered.extend(by_position.remove(&i).map(|p| match paired.remove(&i) {
+                        Some((x, y)) => this.pair_of(p, x, y),
+                        None => p,
+                    }));
+                    ordered.extend(after.remove(&i).unwrap_or_default());
+                }
+                let s = rest(this, ordered);
+                binding(bound, s)
+            }),
+        )
     }
 
     /// The variable `c` is, if it is one of the `def`'s functions given two
@@ -3329,7 +3349,7 @@ impl Lower<'_> {
             return Statement::Error("apply2".into());
         }
         let cores: Vec<(Rc<Core>, bool)> = args.iter().enumerate().map(|(i, a)| (a.clone(), wants.get(i) == Some(&true))).collect();
-        self.gathered(env, &cores, Vec::new(), &mut |_, ps| Statement::Cut(f.clone(), Consumer::Method("apply2".into(), ps, vec![k.clone()])))
+        self.gathered(env, &cores, Vec::new(), Box::new(move |_, ps| Statement::Cut(f, Consumer::Method("apply2".into(), ps, vec![k]))))
     }
 
     /// A lambda of two values, `\x y -> body`, as an object whose one
@@ -3401,17 +3421,22 @@ impl Lower<'_> {
         let (now, later) = args.split_at(params.len());
         let later = later.to_vec();
         let after: Vec<bool> = wants.iter().copied().skip(params.len()).collect();
-        let env2 = env.clone();
         let params = params.clone();
-        self.arguments(env, &params, now, wants, &mut |this, ps| {
-            if later.is_empty() {
-                Statement::Call(s.clone(), ps, vec![k.clone()])
-            } else {
-                let r = this.name("r");
-                let then = this.apply_args(&env2, Producer::Var(r.clone()), &later, &after, k.clone());
-                Statement::Call(s.clone(), ps, vec![Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then))])
-            }
-        })
+        self.arguments(
+            env,
+            &params,
+            now,
+            wants,
+            Box::new(move |this, ps| {
+                if later.is_empty() {
+                    Statement::Call(s, ps, vec![k])
+                } else {
+                    let r = this.name("r");
+                    let then = this.apply_args(env, Producer::Var(r.clone()), &later, &after, k);
+                    Statement::Call(s, ps, vec![Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then))])
+                }
+            }),
+        )
     }
 
     /// A partial application: its arguments computed, then an object that
@@ -3421,11 +3446,16 @@ impl Lower<'_> {
     fn partial(&mut self, env: &Env, whole: &Rc<Core>, head: Head2, params: &[Param], (args, wants): (&[Rc<Core>], &[bool]), k: Consumer) -> Statement {
         let (given, rest) = params.split_at(args.len());
         let (remaining, result) = self.typer.function_params(&env.scope, whole, rest.len());
-        let env2 = env.clone();
-        self.arguments(env, given, args, wants, &mut |this, given| {
-            let obj = this.waiting(&env2, &head, given, rest, &remaining, result);
-            Statement::Cut(obj, k.clone())
-        })
+        self.arguments(
+            env,
+            given,
+            args,
+            wants,
+            Box::new(move |this, given| {
+                let obj = this.waiting(env, &head, given, rest, &remaining, result);
+                Statement::Cut(obj, k)
+            }),
+        )
     }
 
     /// The object a partial application is: one `apply` for each parameter
@@ -3536,7 +3566,7 @@ impl Lower<'_> {
     /// fold, and every loop that tested so ran twice the calls.
     fn compared(&mut self, env: &Env, op: &str, args: &[Rc<Core>], k: Consumer) -> Statement {
         let op = op.to_string();
-        self.atoms(env, args, &mut |_, ps| Statement::Prim(op.clone(), ps, vec![k.clone()]))
+        self.atoms(env, args, Box::new(move |_, ps| Statement::Prim(op, ps, vec![k])))
     }
 
     fn prim(&mut self, env: &Env, whole: &Rc<Core>, p: Prim, args: &[Rc<Core>], k: Consumer) -> Statement {
@@ -3556,7 +3586,7 @@ impl Lower<'_> {
         if args.len() < 2 {
             return self.partial(env, whole, Head2::Prim(op.into(), false), &params, (args, &[]), k);
         }
-        self.atoms(env, &args[..2], &mut |_, ps| Statement::Prim(op.into(), prim_args(op, ps), vec![k.clone()]))
+        self.atoms(env, &args[..2], Box::new(move |_, ps| Statement::Prim(op.into(), prim_args(op, ps), vec![k])))
     }
 
     /// A native: an array's operation is the runtime's primitive of the
@@ -3565,7 +3595,7 @@ impl Lower<'_> {
     fn native(&mut self, env: &Env, whole: &Rc<Core>, info: NativeInfo, args: &[Rc<Core>], wants: &[bool], k: Consumer) -> Statement {
         let n = info.native;
         if let Some(items) = self.array_written(info, args) {
-            return self.atoms(env, &items, &mut |_, ps| Statement::Cut(Producer::Array(ps), k.clone()));
+            return self.atoms(env, &items, Box::new(move |_, ps| Statement::Cut(Producer::Array(ps), k)));
         }
         // one the runtime has no primitive for: a `def` of the program's
         // own (see [`natives`]), generic in the element as its type is
@@ -3655,26 +3685,29 @@ impl Lower<'_> {
         }
         let values = args[info.params..info.params + n.arity()].to_vec();
         let later = args[all..].to_vec();
-        let env2 = env.clone();
         // What an array or a cell holds comes out as whatever was stored,
         // which only a binder can say how it is represented: given straight
         // to a continuation, it would be taken for a pointer (`docs/CUT.md`).
         let stored = reads_stored(n) && later.is_empty() && !matches!(k, Consumer::MuTilde(..));
         let stored = if stored { Some(self.rep_of(env, whole)).filter(|r| *r != Rep::Ptr) } else { None };
-        self.atoms(env, &values, &mut |this, ps| {
-            if let Some(rep) = &stored {
-                let x = this.name("x");
-                let give = Statement::Cut(Producer::Var(x.clone()), k.clone());
-                return this.read_stored(&op, ps, Consumer::MuTilde(Binder { name: x, rep: rep.clone() }, Box::new(give)));
-            }
-            if later.is_empty() {
-                return this.read_stored(&op, ps, k.clone());
-            }
-            let r = this.name("r");
-            let then = this.apply_args(&env2, Producer::Var(r.clone()), &later, &[], k.clone());
-            // (a function, as it is applied)
-            this.read_stored(&op, ps, Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then)))
-        })
+        self.atoms(
+            env,
+            &values,
+            Box::new(move |this, ps| {
+                if let Some(rep) = stored {
+                    let x = this.name("x");
+                    let give = Statement::Cut(Producer::Var(x.clone()), k);
+                    return this.read_stored(&op, ps, Consumer::MuTilde(Binder { name: x, rep }, Box::new(give)));
+                }
+                if later.is_empty() {
+                    return this.read_stored(&op, ps, k);
+                }
+                let r = this.name("r");
+                let then = this.apply_args(env, Producer::Var(r.clone()), &later, &[], k);
+                // (a function, as it is applied)
+                this.read_stored(&op, ps, Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then)))
+            }),
+        )
     }
 
     /// The runtime's primitive `op` of `ps`, given to `k`.  Its `arrayGetOr`
@@ -3782,7 +3815,7 @@ impl Lower<'_> {
         if args.len() < params.len() {
             return self.partial(env, whole, Head2::Con(s), &params, (args, wants), k);
         }
-        self.arguments(env, &params, &args[..params.len()], wants, &mut |_, ps| Statement::Cut(Producer::Con(s.clone(), ps), k.clone()))
+        self.arguments(env, &params, &args[..params.len()], wants, Box::new(move |_, ps| Statement::Cut(Producer::Con(s, ps), k)))
     }
 
     /// Which of constructor `u`'s fields are declared `any`: those of a type
@@ -3814,17 +3847,22 @@ impl Lower<'_> {
             return self.partial(env, whole, Head2::Perform(s, result), &params, (args, wants), k);
         }
         let later = args[n..].to_vec();
-        let env2 = env.clone();
-        self.arguments(env, &params, &args[..n], wants, &mut |this, ps| {
-            let k = if later.is_empty() {
-                k.clone()
-            } else {
-                let r = this.name("r");
-                let then = this.apply_args(&env2, Producer::Var(r.clone()), &later, &[], k.clone());
-                Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then))
-            };
-            Statement::Perform(s.clone(), ps, k)
-        })
+        self.arguments(
+            env,
+            &params,
+            &args[..n],
+            wants,
+            Box::new(move |this, ps| {
+                let k = if later.is_empty() {
+                    k
+                } else {
+                    let r = this.name("r");
+                    let then = this.apply_args(env, Producer::Var(r.clone()), &later, &[], k);
+                    Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then))
+                };
+                Statement::Perform(s, ps, k)
+            }),
+        )
     }
 
     /// Which of operation `u`'s arguments go in a box, and whether what it
@@ -3879,16 +3917,17 @@ impl Lower<'_> {
             };
             let (f, t) = (arm(self, false), arm(self, true));
             let (xf, xt) = (self.name("u"), self.name("u"));
-            return self.atom(env, scrutinee, &mut |_, b| {
-                Statement::Prim(
-                    "if".into(),
-                    vec![b],
-                    vec![
-                        Consumer::MuTilde(Binder { name: xf.clone(), rep: Rep::Unit }, Box::new(f.clone())),
-                        Consumer::MuTilde(Binder { name: xt.clone(), rep: Rep::Unit }, Box::new(t.clone())),
-                    ],
-                )
-            });
+            return self.atom(
+                env,
+                scrutinee,
+                Box::new(move |_, b| {
+                    Statement::Prim(
+                        "if".into(),
+                        vec![b],
+                        vec![Consumer::MuTilde(Binder { name: xf, rep: Rep::Unit }, Box::new(f)), Consumer::MuTilde(Binder { name: xt, rep: Rep::Unit }, Box::new(t))],
+                    )
+                }),
+            );
         }
         let mut arms = Vec::new();
         // each alternative's scope, and how its variables are represented

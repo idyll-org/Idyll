@@ -1710,9 +1710,10 @@ impl Checker {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
-                // A right-hand side with effects is run, once, whether its
-                // value is used or not: `let u = putStr s in ..` uses `s`.
-                if !rhs.effects.is_empty() {
+                // A right-hand side that calls something is run, once,
+                // whether its value is used or not: `let u = putStr s in ..`
+                // uses `s`.
+                if rhs.calls() {
                     if let Some(g) = n.as_constant() {
                         n = Poly::constant(g.at_least_once());
                     }
@@ -2140,7 +2141,15 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
-                let mut a_v = self.eval(&ctx.env, &a_c);
+                // (its value is worked out only where something looks at it:
+                // where it is a type, or the result's type depends on it. A
+                // long term, a list literal of thousands, is an application
+                // of `cons` to the rest of it, and evaluating that whole at
+                // each made checking one quadratic in its length)
+                let mut a_v = match is_type || self.depends(ctx.lvl, &cod) {
+                    true => self.eval(&ctx.env, &a_c),
+                    false => Rc::new(Value::Error),
+                };
                 self.note_linear_want(ctx, a.id, &param, &dom, &cod, a_v.clone());
                 // A computation with effects never reaches a type: not
                 // as an argument the result type mentions, and not as
