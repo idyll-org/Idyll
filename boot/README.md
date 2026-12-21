@@ -3,9 +3,9 @@
 The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
 builds itself. It is the same compiler as the Rust one (`compiler/`),
 written a pass at a time, and each pass is held to the Rust compiler's on
-the same programs before the next is begun, as MeadowBoot was to Meadow's.
-It takes over from front/, the compiler written in Meadow, which was
-removed with Meadow; what front/ had and the Rust compiler has not is to
+the same programs before the next is begun. It takes over from front/,
+the compiler that shipped as `idyll` before it, which was removed from
+the repository; what front/ had and the Rust compiler has not is to
 come here (*front/'s features, to port*, below).
 
 ## Where it is
@@ -34,7 +34,7 @@ with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
 `== <file>`. `compiler/idyllic/tests/boot.rs`
 builds boot/ with the Rust compiler, as native code on Silo (`idyllic boot
--o ..`, which needs `meadow` on the `PATH`), runs it over every program,
+-o ..`, which needs `silo` on the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
 written the same way, with the harness in `tests/support/differential.rs`.
 
@@ -239,7 +239,7 @@ What the next slices are, in order of what the corpus wants:
 
 ## front/'s features, to port
 
-front/, the compiler written in Meadow, was the `idyll` that shipped, and
+front/, the earlier compiler, was the `idyll` that shipped, and
 had these, which the Rust compiler has not. They were removed with it, and
 come here once the passes they stand on are (most need the checker). front/
 itself is in `port/front/`, unbuilt, the source they are ported from;
@@ -285,10 +285,9 @@ The order, each step checked before the next:
    with the Rust compiler as stage 0 until a release built without it has
    passed everything once.
 
-After that, and not before: Meadow's compiler in Idyll (Meadow's
-`docs/MEADOW-IN-IDYLL.md`, ported from MeadowBoot), and both runtimes,
-Glade and Silo, in Idyll's low-level fragment (`docs/LOW.md`), matching
-the Rust runtimes exactly, behind the C interface they have now.
+After that, and not before: both runtimes, Glade and Silo, in Idyll's
+low-level fragment (`docs/LOW.md`), matching the Rust runtimes exactly,
+behind the C interface they have now.
 
 ## Writing it
 

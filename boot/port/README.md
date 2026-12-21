@@ -3,6 +3,8 @@
 `front/` is front/, the compiler written in Meadow (with Lingua and
 Strata), as it was when it was removed from the repository with Meadow
 (`master` at `e7a603a`; its own account of itself is `front/README.md`).
+It is Meadow source (`.mw`); it goes once each module is ported or
+settled as not to be.
 It is here unbuilt, as the source the features it had and the Rust
 compiler has not are ported from into boot/, in Idyll. Nothing here is
 compiled or run: boot/'s build reads `src/` only.
