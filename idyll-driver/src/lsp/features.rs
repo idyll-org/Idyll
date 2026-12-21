@@ -610,7 +610,9 @@ fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
             None => continue,
         };
         let mut item = offer.item();
-        item["sortText"] = Value::String(format!("{rank}{}", offer.label));
+        // within one fit, what is nearer comes first: this file's names and
+        // what it uses before the prelude's
+        item["sortText"] = Value::String(format!("{rank}{}{}", offer.rank, offer.label));
         ranked.push((rank, item));
     }
     ranked.sort_by_key(|r| r.0);
