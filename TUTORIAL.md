@@ -3434,6 +3434,50 @@ backend = "glade"        # or "silo"
 
 `idyll build --emit cut` writes the program as Cut under `target/`.
 
+### Profiling: where a program spends itself
+
+`idyll run --profile-to FILE` runs the program on Glade, which samples
+where it is as it runs, and writes **folded stacks**: one line for each
+stack it saw, outermost frame first, frames separated by `;`, then how
+often. `flamegraph.pl` and speedscope both draw them, and they read well
+enough on their own:
+
+```sh
+idyll run --profile-to out.folded
+flamegraph.pl out.folded > out.svg
+```
+
+```text
+(halt);idyll:Main/"#entry";idyll:App@0.1.0/longest 278
+(halt);idyll:Main/"#entry";idyll:App@0.1.0/fib;idyll:App@0.1.0/fib 4
+```
+
+It samples time, 1000 times a second; `--sample-hz` says how often, and
+`--sample-every N` samples every `N` block entries instead, a profile of
+work that is the same from run to run. Silo's executables have no sampler,
+so a release build is profiled on Glade too, and says so. A package can ask
+for every run to be sampled, into `target/<profile>/profile.folded`:
+
+```toml
+[profile.debug]
+profile = true
+```
+
+### Profile-guided release builds
+
+A release build is compiled before anything has run, so it cannot know
+which way a branch goes most or which calls are made most; a run can.
+`idyll run --release --train` builds the program counted, runs it (with
+any arguments after `--`, so give it a run like the ones that matter), and
+keeps what it did in `target/release/pgo.profdata`. Every release build of
+the package after that is guided by it -- clang lays out, inlines and splits
+hot code from cold by the counts -- and says so (`Guided by …`). Train again
+after the program changes: a profile of an older build still guides the
+functions that have not changed, and leaves the rest unguided. Delete the
+file to build unguided again. How much it gains depends on the program: a
+tight numeric loop has little to guide, a large program full of branches
+more. Silo's `docs/SILO.md` says how it works.
+
 ### Dependencies
 
 A package names what it depends on in `[dependencies]`, by the name its
