@@ -181,7 +181,7 @@ impl Checker {
     /// polarities for the types that mention it.
     pub(super) fn check_positivity(&mut self, shapes: &[DataShape]) {
         for d in shapes {
-            self.positive_params.insert(d.unique, vec![true; d.params]);
+            Rc::make_mut(&mut self.positive_params).insert(d.unique, vec![true; d.params]);
         }
         let index_of: HashMap<usize, usize> = shapes.iter().enumerate().map(|(i, d)| (d.unique, i)).collect();
         // which of the others each has in it: the one its fields have first,
@@ -240,7 +240,7 @@ impl Checker {
                     }
                     let target = Target::Param(d.params_at + p);
                     if d.fields.iter().any(|f| self.part_holds(f, &target).is_err()) {
-                        self.positive_params.get_mut(&d.unique).expect("inserted above")[p] = false;
+                        Rc::make_mut(&mut self.positive_params).get_mut(&d.unique).expect("inserted above")[p] = false;
                         changed = true;
                     }
                 }

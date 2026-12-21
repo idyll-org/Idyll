@@ -332,14 +332,14 @@ impl Checker {
         for d in &m.datas {
             for c in &d.ctors {
                 let Some(u) = c.name.unique else { continue };
-                self.written_as.insert(u, format!("{}.{}", d.name.text, c.name.text));
+                Rc::make_mut(&mut self.written_as).insert(u, format!("{}.{}", d.name.text, c.name.text));
                 let q = d.name.unique.and_then(|t| m.qualifiers.get(&t));
-                self.origin.insert(u, from(u, q));
+                Rc::make_mut(&mut self.origin).insert(u, from(u, q));
             }
         }
         for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
             let Some(u) = b.name.unique else { continue };
-            self.origin.insert(u, from(u, m.qualifiers.get(&u)));
+            Rc::make_mut(&mut self.origin).insert(u, from(u, m.qualifiers.get(&u)));
         }
         // another package's, by the paths its symbols give: `Maybe.Maybe.Just`
         for p in deps {
@@ -351,7 +351,7 @@ impl Checker {
                     n if n >= 1 => (&parts[..n - 1], parts[n - 1].to_string()),
                     _ => continue,
                 };
-                self.written_as.insert(*u, written);
+                Rc::make_mut(&mut self.written_as).insert(*u, written);
                 // (an earlier part of this package's is one of its modules)
                 let module = if module.is_empty() {
                     package.clone()
@@ -360,7 +360,7 @@ impl Checker {
                 } else {
                     format!("{package}.{}", module.join("."))
                 };
-                self.origin.insert(*u, format!("`{module}`"));
+                Rc::make_mut(&mut self.origin).insert(*u, format!("`{module}`"));
             }
         }
     }

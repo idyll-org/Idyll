@@ -94,7 +94,7 @@ impl Checker {
     /// definition.
     pub(super) fn declare_constant(&mut self, ctx: &Ctx, x: &hir::Ident, ty: VTy) -> Ctx {
         if let Some(u) = x.unique {
-            self.constants.insert(u, ty.clone());
+            Rc::make_mut(&mut self.constants).insert(u, ty.clone());
         }
         ctx.declare_opaque(x, x.unique.unwrap_or(usize::MAX), ty)
     }
@@ -117,7 +117,7 @@ impl Checker {
         if self.terminating.contains(&u) {
             self.terminating.insert(copy);
         }
-        self.constants.insert(copy, ty.clone());
+        Rc::make_mut(&mut self.constants).insert(copy, ty.clone());
         (ctx.declare_opaque(x, copy, ty), Some(copy))
     }
 
@@ -1299,7 +1299,7 @@ impl Checker {
                 let ctx2 = ctx.bind_keyed(key, name, dom.clone(), Some(grade.clone()));
                 let applied = self.apply(cod, vvar(ctx.lvl, name.clone()));
                 let (ty, rest) = (self.quote(ctx.lvl, dom.clone()), self.quote(ctx2.lvl, applied.clone()));
-                self.generalised.insert(key, generalised_note(name, &ty, sig, &rest, bound - 1));
+                Rc::make_mut(&mut self.generalised).insert(key, generalised_note(name, &ty, sig, &rest, bound - 1));
                 let (cod_v, allowed) = self.split_comp(applied);
                 let (body, mut usage) = self.check_against_sig(&ctx2, rhs, sig, cod_v, bound - 1);
                 self.close_effects(&ctx2, rhs.id, &mut usage, allowed);
@@ -1625,7 +1625,7 @@ impl Checker {
                     if let Some(super::Entry::Local(level)) = b.name.unique.and_then(|u| ctx.names.get(&u)) {
                         if ctx.binders[*level].info == BinderInfo::Defined {
                             let value = ctx.value(*level);
-                            self.globals.entry(b.name.unique.expect("found by it")).or_insert(value);
+                            Rc::make_mut(&mut self.globals).entry(b.name.unique.expect("found by it")).or_insert(value);
                         }
                     }
                 }
@@ -2584,7 +2584,7 @@ impl Checker {
             let ty = self.eval(&ctx.env, &ty);
             ctx = self.declare_constant(&ctx, &d.name, ty);
             if let Some(u) = d.name.unique {
-                self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                Rc::make_mut(&mut self.datas).insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
             }
             kinds.push((ks, indices));
         }
@@ -2634,7 +2634,7 @@ impl Checker {
                 if let (Some(u), Some(data)) = (c.name.unique, d.name.unique) {
                     let opens = self.field_opens(&shape, c, fields);
                     let info = CtorInfo { name: c.name.text.clone(), data, tag, params: n + implicit, fields, opens };
-                    self.ctors.insert(u, info);
+                    Rc::make_mut(&mut self.ctors).insert(u, info);
                 }
             }
             shapes.push(shape);

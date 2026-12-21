@@ -932,7 +932,7 @@ impl Typer {
     pub fn declare_local(&mut self, u: usize, at: Lvl, ty: &Rc<Core>, moved: impl Fn(Lvl) -> Lvl) {
         let env = (0..at).fold(super::value::Env::empty(), |env, l| env.push(vvar(moved(l), "x")));
         let ty = self.chk.eval(&env, ty);
-        self.chk.constants.insert(u, ty);
+        Rc::make_mut(&mut self.chk.constants).insert(u, ty);
     }
 
     /// Declare `copy`, the recursive definition `u` inside another again, with
