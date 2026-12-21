@@ -376,21 +376,24 @@ fromStringRadix radix s =
   let negative = if 0 < n then stringByteAt s 0 == 45 else False in
   let from = if negative then 1 else 0 in
   if radix < 2 or 36 < radix or n < from + 1 then Nothing
-  else case readFrom radix (chunkDigits radix) s from n 0 0 #[;] of
-    Nothing -> Nothing
-    Just mag -> Just (signed (if negative then 0 - 1 else 1) mag)
+  else
+    let k = chunkDigits radix in
+    case readFrom radix k (power radix k) s from n 0 0 #[;] of
+      Nothing -> Nothing
+      Just mag -> Just (signed (if negative then 0 - 1 else 1) mag)
 
 -- The digits from byte `i` on, onto `mag`: `chunk` is the value of the
--- last `count` digits, not yet in `mag`, which they join `k` at a time.
+-- last `count` digits, not yet in `mag`, which they join `k` at a time
+-- (`big` is `r^k`).
 @terminating
-readFrom : (r : Int) -> (k : Int) -> (s : String) -> (i : Int) -> (n : Int) -> (chunk : Int) -> (count : Int) -> (mag : Array Int) -> Maybe (Array Int)
-readFrom r k s i n chunk count mag =
+readFrom : (r : Int) -> (k : Int) -> (big : Int) -> (s : String) -> (i : Int) -> (n : Int) -> (chunk : Int) -> (count : Int) -> (mag : Array Int) -> Maybe (Array Int)
+readFrom r k big s i n chunk count mag =
   if n < i + 1 then Just (magMulSmall mag (power r count) chunk)
   else
     let d = digitValue (stringByteAt s i) in
     if d < 0 or r < d + 1 then Nothing
-    else if count + 1 == k then readFrom r k s (i + 1) n 0 0 (magMulSmall mag (power r k) (chunk * r + d))
-    else readFrom r k s (i + 1) n (chunk * r + d) (count + 1) mag
+    else if count + 1 == k then readFrom r k big s (i + 1) n 0 0 (magMulSmall mag big (chunk * r + d))
+    else readFrom r k big s (i + 1) n (chunk * r + d) (count + 1) mag
 
 -- What a byte is as a digit, of any base up to 36: `-1` if it is none.
 digitValue : (c : Int) -> Int
