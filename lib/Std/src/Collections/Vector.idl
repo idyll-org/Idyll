@@ -588,6 +588,12 @@ reverse v = fromArray (A.reverse (toArray v))
 range : (lo : Int) -> (hi : Int) -> Vector Int
 range lo hi = fromArray (A.range lo hi)
 
+-- The integers from `lo` up to and including `hi`: none if `hi` is below
+-- `lo`.
+@pub
+rangeInclusive : (lo : Int) -> (hi : Int) -> Vector Int
+rangeInclusive lo hi = fromArray (A.rangeInclusive lo hi)
+
 -- `n` copies of `x`.
 @pub
 replicate : {a : Type} -> (n : Int) -> (x : a) -> Vector a
