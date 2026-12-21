@@ -173,6 +173,21 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    // negative numbers: a `-` right before a number, and not right after an
+    // operand, is its sign
+    "x = -1\ny = f -1\nz = a-1\nw = a - 1\nv = (-1)\nu = (- 1)\nt = #[1, -2]\ns = x - -1\nr = 1 .. -1\nq = 1..-1",
+    "x = -0x10\ny = -0.0\nz = -1.5\nw = -9223372036854775808\nv = -0b101",
+    "x = -9223372036854775809",
+    "f -1 = 0\nf n = case n of\n  -2 -> 1\n  _ -> -3",
+    "x = (a)-1\ny = f(-1)\nz = [-1]\nw = g {-1}\nv = \"s\"-1\nt = 1-1\ns = 1.0-1\nq = p.x-1\no = if c then-1 else -2",
+    "x = let\n  y = 1\n-1",
+    // patterns bound by `let`, `where` and lambdas
+    "x = let (a, b) = p in a\ny = let ((a, b), c) = p in c\nz = let\n  q = 1\n  (a, _) : (Int, Int) = p\n  r = a\nin r",
+    "f = \\(a, b) -> a\ng = \\(x, _) y -> y\nh = \\{t} (a, b) -> a\nk = \\Point { x, y } (Just z) -> x\nm = \\(x : Int) (y) () -> x",
+    "f p = a where\n  (a, b) = p\n  c = 1\ng x | x > 0 = a\n    | True = b\n  where (a, b) = x",
+    "x = let Point { x = a } = p in a\ny = let (Just z) = m in z\nz = let { (a, b) = p; c = a } in c\nw = let (+) a b = a in 1 + 2",
+    "x =\n  let (a, b) = p\n      c = b\n  in a",
+    "y = let (a, b) = 1 = 2 in a",
 ];
 
 #[test]
@@ -297,6 +312,12 @@ const RENAME_CORNERS: &[&str] = &[
     "x = #[1; 2; 3]\ny = [1, 2]\nz = case x of\n  #[a] -> a\n  _ -> 0",
     "f x = let [y] = x in y\ng = let (a, b) = (1, 2) in a",
     "data T = T Int\nf : T -> Int\nf (T n) = n\nv = T 3",
+    // patterns bound by lambdas, `let` and `where`; negative numbers
+    "f = \\(a, b) -> a\ng p = let (x, y) = p in x\nh p = a where\n  (a, b) = p\nk = \\(a, (b, _)) c -> a",
+    "record Point = { x : Int, y : Int }\nf = \\Point { x, y } -> x\ng p = let Point { x = a } = p in a",
+    "x = let\n  y = a\n  (a, b) = (1, 2)\nin y",
+    "x = let\n  (a, b) = (1, 2)\n  y = a\n  (c, d) = (y, b)\nin c + d",
+    "v = (-1, f -2)\nf n = n\ng -1 = 0\ng n = n",
 ];
 
 #[test]

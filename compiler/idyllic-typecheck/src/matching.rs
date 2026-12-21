@@ -253,6 +253,14 @@ impl Checker {
                 return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
             }
         }
+        // `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say
+        // what is matched, it is of the data type of the constructor its
+        // patterns start with, its parameters to be worked out
+        if let Value::Flex(..) = &*self.force(s_ty.clone()) {
+            if let Some(first) = clauses.iter().find_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
+                self.refine_to_pattern(ctx, nid, &s_ty, first);
+            }
+        }
         // (a top-level definition with effects is no variable to refine: to
         // look at it has them)
         let variable = match &scrutinee.kind {
@@ -297,6 +305,79 @@ impl Checker {
                     n = self.renormalise(&n);
                 }
                 (Rc::new(Core::Let("_".into(), s_c, core)), goal, usage + s_usage.scale(&n))
+            }
+        }
+    }
+
+    /// What is matched against `pat`, of type `ty`, where nothing else has
+    /// said what that is (`\(a, (b, c)) -> ..`): of the data type of the
+    /// constructor the pattern is, its parameters to be worked out, and so
+    /// on into its fields' patterns. Only for a data type with no indices,
+    /// whose every value any of its constructors may be, and a constructor
+    /// that is not one of several meanings of its name; anything else is
+    /// left for matching to say.
+    fn refine_to_pattern(&mut self, ctx: &Ctx, nid: NodeId, ty: &VTy, pat: &hir::Pattern) {
+        let pat = peel(pat);
+        let PatKind::Con(c, args) = &pat.kind else { return };
+        if self.overloads.contains_key(&pat.id) {
+            return;
+        }
+        let Some(info) = c.unique.and_then(|u| self.ctors.get(&u)).cloned() else { return };
+        let Some(ctor_ty) = c.unique.and_then(|u| self.constants.get(&u)).cloned() else { return };
+        // the data type's kind: its parameters, and then `Type`
+        let Some(mut kind) = self.constants.get(&info.data).cloned() else { return };
+        for _ in 0..info.params {
+            let Value::Pi { cod, .. } = &*self.force(kind.clone()) else { return };
+            kind = self.apply(cod, Rc::new(Value::Error));
+        }
+        if !matches!(&*self.force(kind), Value::Type(_)) {
+            return;
+        }
+        // its parameters: new metavariables where nothing says what is
+        // matched, which its type is then; otherwise what that type says
+        let params: Vec<Rc<Value>> = match &*self.force(ty.clone()) {
+            Value::Flex(..) => (0..info.params)
+                .map(|_| {
+                    let m = self.fresh_meta(ctx, nid, "a parameter of the type matched");
+                    self.eval(&ctx.env, &m)
+                })
+                .collect(),
+            Value::Opaque(d, _, sp) if *d == info.data && sp.len() == info.params => {
+                let mut params = Vec::new();
+                for e in sp.iter() {
+                    let Elim::App(v) = e else { return };
+                    params.push(v.clone());
+                }
+                params
+            }
+            _ => return,
+        };
+        // the constructor's type at those: its fields' types, and its result,
+        // which, with no indices, mentions no field
+        let mut at = ctor_ty;
+        for p in &params {
+            let Value::Pi { cod, .. } = &*self.force(at.clone()) else { return };
+            at = self.apply(cod, p.clone());
+        }
+        let mut fields = Vec::new();
+        for _ in 0..info.fields {
+            let Value::Pi { dom, cod, .. } = &*self.force(at.clone()) else { return };
+            fields.push(dom.clone());
+            at = self.apply(cod, Rc::new(Value::Error));
+        }
+        let result = match &*self.force(at.clone()) {
+            Value::Comp(b, _) => b.clone(),
+            _ => at,
+        };
+        if !matches!(&*self.force(result.clone()), Value::Opaque(d, _, _) if *d == info.data) {
+            return;
+        }
+        if matches!(&*self.force(ty.clone()), Value::Flex(..)) && !self.unify(ctx.lvl, ty.clone(), result) {
+            return;
+        }
+        if args.len() == fields.len() {
+            for (arg, field) in args.iter().zip(fields) {
+                self.refine_to_pattern(ctx, nid, &field, arg);
             }
         }
     }

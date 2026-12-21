@@ -19,7 +19,7 @@
 //! never charged for its *types*: signatures, annotations and grades are
 //! elaborated for their meaning and their usage dropped.
 
-use super::core::{lit_builtin, Core, Level, Lvl, MetaVar, Note};
+use super::core::{self, lit_builtin, Core, Level, Lvl, MetaVar, Note};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -1982,7 +1982,11 @@ impl Checker {
                 let dom = match ty_ann {
                     Some(ty_ann) => self.check_type(ctx, ty_ann).1,
                     None => {
-                        let c = self.fresh_meta(ctx, nid, format!("the type of the binder {name}"));
+                        let c = if core::made_up(&name) {
+                            self.fresh_meta(ctx, nid, "the type of this argument")
+                        } else {
+                            self.fresh_meta(ctx, nid, format!("the type of the binder {name}"))
+                        };
                         self.eval(&ctx.env, &c)
                     }
                 };
@@ -2347,10 +2351,17 @@ impl Checker {
             }
             // and at a type of its own with an instance, `Nat`
             (TermKind::Lit(l @ (Lit::Int(_) | Lit::Float(_))), Value::Opaque(..)) if self.has_instance_at(ctx, literals::trait_of(l), &expected) => {
+                if self.negative_count(ctx, nid, l, &expected) {
+                    return (Rc::new(Core::Error), Usage::unknown());
+                }
                 (self.literal_through(ctx, nid, l, expected.clone()), Usage::none())
             }
             (TermKind::Lit(Lit::Int(n)), Value::LitTy(Builtin::Grade)) => match u64::try_from(*n) {
                 Ok(n) => (Core::grade(Grade::exact(n)), Usage::none()),
+                Err(_) if *n < 0 => {
+                    self.error(nid, TypeErrorKind::NegativeNumber { number: n.to_string(), ty: "grade".into() });
+                    (Rc::new(Core::Error), Usage::unknown())
+                }
                 Err(_) => {
                     self.error(nid, TypeErrorKind::GradeTooLarge);
                     (Rc::new(Core::Error), Usage::unknown())
