@@ -958,6 +958,21 @@ one `Ord` is rejected when used with another (`std.rs`).
   does; `fromInt` takes its `Int` unrestricted, `[]`, as counting one out
   uses it more than once. `5` where a `List Int` is wanted, a type with no
   instance, stays a mismatch.
+- [x] **Sequence literals at a type without constructors** (2026-12-21):
+  the prelude's `Sequence` trait (`Element`, and `fromList` of a list) is
+  what `#[a, b, c]` is read through at a type with no `@seq`, as a number
+  is through `Integer`; Std's `Vector` has an instance, so `#[1, 2] :
+  Vector Int` is a vector, and a program's own type may have one. The
+  instance is found by the type's head before the elements are checked, so
+  `V.len #[1, 2]` works out its elements' type from them. Such a literal
+  is no pattern. (`compiler/idyllic-typecheck/src/sequences.rs`,
+  `compiler/idyllic/tests/sequences.rs`)
+- [x] **What porting to Idyll found missing** (2026-12-21): `forEach` on
+  `List`, `Maybe`, `Vec`, `Tree`, `Set`, `Map` and `HashMap` (`Array`,
+  `Vector` and `Stream` had it), in each one's order, with any effects;
+  `Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber` and
+  `maximumNumber`; `Fin`'s; and `Cmp`'s `Ord` for each integer width, so
+  `min`, `max` and `clamp` work on an `Int8`.
 
 *Done when:* `examples/tour`, `examples/miniml` and
 `examples/rps` run, the last tested by feeding it input.

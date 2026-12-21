@@ -389,6 +389,59 @@ fn a_mutable_array_is_written_in_place() {
     assert_eq!(value(&format!("{m}arrayGet (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
 }
 
+/// `forEach` over each of Std's containers: `f` of every element, for what
+/// it does, in the container's order (a map's, by key).
+#[test]
+fn for_each_does_what_it_is_given_to_each_element_in_order() {
+    let y = "use Std.Yield (Yield, yield, collect)\n\
+             use Std.Collections.List as L\nuse Std.Collections.Vector (Vector)\nuse Std.Collections.Vector as V\n\
+             use Std.Collections.Array as A\nuse Std.Collections.Vec (Vec)\nuse Std.Collections.Vec as Vec\n\
+             use Std.Collections.Tree as T\nuse Std.Collections.Set as Set\nuse Std.Collections.Map as Map\n\
+             use Std.Collections.HashMap as H\nuse Std.Maybe as M\nuse Std.Num.Nat.Nat.*\n\n";
+    let got = |e: &str| value(&format!("{y}collect (\\(u : ()) -> {e})\n"));
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield (x * 10)) #[1, 2, 3]"), "10 :: 20 :: 30 :: Nil");
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield x) (Nil : List Int)"), "Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Just 4)"), "4 :: Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Nothing : Maybe Int)"), "Nil");
+    assert_eq!(got("V.forEach (\\(x : Int) -> yield x) (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(got("A.forEach (\\(x : Int) -> yield x) #[1; 2]"), "1 :: 2 :: Nil");
+    assert_eq!(got("Vec.forEach (\\(x : Int) -> yield x) (#[1, 2] : Vec (S (S Z)) Int)"), "1 :: 2 :: Nil");
+    assert_eq!(got("T.forEach (\\(x : Int) -> yield x) (T.fromList (5 :: 3 :: 8 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(got("Set.forEach (\\(x : Int) -> yield x) (Set.fromList (5 :: 3 :: 8 :: 3 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(
+        got("Map.forEach (\\(k : Int) (v : String) -> yield (k, v)) (Map.fromList ((2, \"b\") :: (1, \"a\") :: Nil))"),
+        "(1, \"a\") :: (2, \"b\") :: Nil"
+    );
+    // a hash map's order is its hashes', so only what is visited is checked
+    assert_eq!(
+        value(&format!("{y}L.length (collect (\\(u : ()) -> H.forEach (\\(k : Int) (v : Int) -> yield (k + v)) (H.fromList ((1, 10) :: (2, 20) :: (3, 30) :: Nil))))\n")),
+        "3"
+    );
+}
+
+/// `Std.Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber`
+/// and `maximumNumber`: a number over a NaN, and `-0.0` below `0.0`.
+#[test]
+fn float_min_and_max_prefer_a_number_and_order_the_zeros() {
+    let f = "use Std.Num.Float as F\n\nnan : Float\nnan = 0.0 / 0.0\n\nnegZero : Float\nnegZero = 0.0 * (0.0 - 1.0)\n\n";
+    let all = |e: &str| value(&format!("{f}{e}\n"));
+    assert_eq!(all("(F.min 1.0 2.0 == 1.0, F.min 2.0 1.0 == 1.0, F.max 1.0 2.0 == 2.0, F.max (0.0 - 3.0) 2.5 == 2.5)"), "(True, True, True, True)");
+    assert_eq!(all("(F.min nan 1.0 == 1.0, F.min 1.0 nan == 1.0, F.max nan 1.0 == 1.0, F.max 1.0 nan == 1.0)"), "(True, True, True, True)");
+    assert_eq!(all("(F.isNaN (F.min nan nan), F.isNaN (F.max nan nan))"), "(True, True)");
+    // the sign of a zero, by which infinity one over it is
+    assert_eq!(all("(1.0 / F.min 0.0 negZero < 0.0, 1.0 / F.min negZero 0.0 < 0.0, 1.0 / F.max 0.0 negZero > 0.0, 1.0 / F.max negZero 0.0 > 0.0)"), "(True, True, True, True)");
+}
+
+/// `min` and `max` for the integers of each width, through `Std.Cmp`'s
+/// `Ord`, and for `Fin n`, whose answer is below `n` still.
+#[test]
+fn every_integer_type_has_min_and_max() {
+    let c = "use Std.Cmp (min, max, clamp)\nuse Std.Num.Fin (Fin, toInt)\nuse Std.Num.Fin.Fin.*\nuse Std.Num.Fin as Fin\n\n";
+    let all = |e: &str| value(&format!("{c}{e}\n"));
+    assert_eq!(all("(min (3 : Int8) 4, max (200 : UInt8) 7, clamp (0 : Int32) 10 42, min (5 : UInt64) 6)"), "(3, 200, 10, 5)");
+    assert_eq!(all("(toInt (Fin.min (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.max (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.min (FZ : Fin 3) FZ))"), "(1, 2, 0)");
+}
+
 #[test]
 fn rrb_vectors() {
     let v = "use Std.Collections.Vector (Vector, fromList, toList, len, get, set, pushBack, pushFront, popBack, popFront, append, take, drop, map, filter, foldl, reverse, range, sum, maximum, empty, isEmpty, splitAt, zip, concat, takeWhile)\n\n\

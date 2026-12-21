@@ -2331,6 +2331,34 @@ Layout is suspended inside the brackets, so a long literal can run over as
 many lines as it likes. With semicolons, `#[a; b]`, it is an array
 instead, whatever is wanted: see [Arrays](#arrays).
 
+A type with no constructors for a literal to name, as Std's persistent
+`Vector` has none, can still be built by one: with an instance of the
+prelude's trait `Sequence`, the literal is read as `fromList` of the list it
+would otherwise be, as an integer literal is read through `Integer`. Its
+`Element` is what the elements are. `Vector` has one, so a literal is a
+vector wherever a vector is wanted, its elements' type worked out from them
+if the type wanted doesn't say:
+
+```
+> use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+> V.toList (#[1, 2, 3] : Vector Int)
+1 :: 2 :: 3 :: Nil : List Int
+> V.len (V.append #[1] #[2, 3])
+3 : Int
+```
+
+A type of a program's own may have an instance too:
+
+```
+instance Sequence Bag where
+  Element = Int
+  fromList xs = Bag xs
+```
+
+Such a literal builds, but is no pattern: there are no constructors for
+`#[x, y]` to take a vector apart with.
+
 ### Matching teaches the types
 
 Matching on a vector is also learning about its length. In `head` below,
@@ -3631,30 +3659,30 @@ is nothing to install.
 | `Std.Function` | `id`, `const`, `flip`, `compose`, `apply`, `twice`, `iterate` |
 | `Std.Bool` | `not`, `and`, `or`, `xor`, `implies`, `show` |
 | `Std.Ordering` | `Ordering` (`Less`, `Equal`, `Greater`), `invert`, `andThen` |
-| `Std.Cmp` | comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
-| `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... |
+| `Std.Cmp` | `Ord` (for `Int`, `Char`, `String` and each integer width), `min`, `max`, `clamp`; comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
+| `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
 | `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
 | `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
 | `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, pairs), and `combine` |
-| `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `last`, `fromNat`, `enumerate` |
+| `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `min`, `max`, `last`, `fromNat`, `enumerate` |
 | `Std.Eq` | `Eq x y` with its one proof `Refl`; `sym`, `trans`, `cong`, `cong2`, `subst` |
 | `Std.Void` | `Void`, `absurd`, and `neg p`, which is `p -> Void` |
 | `Std.Dec` | `Dec p`: `Yes` with a proof of `p`, or `No` with a proof there is none |
-| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `toList`, `toResult`, `toMaybe`, ... |
+| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `forEach`, `toList`, `toResult`, `toMaybe`, ... |
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
 | `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
-| `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
+| `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
-| `Std.Collections.List` | `map`, `foldr`, `foldl`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
-| `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `append`, `zip`, `splitAt`, `fromList`, ... |
-| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
+| `Std.Collections.List` | `map`, `foldr`, `foldl`, `forEach`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
+| `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
+| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
 | `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
-| `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, ... |
-| `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
-| `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
-| `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `toList`, `fromList`, ... |
+| `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
+| `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
+| `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
+| `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `forEach`, `toList`, `fromList`, ... |
 | `Std.Collections.HashTable` | `HashTable k v`, a table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
-| `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `map`, `toStream`; compared by its elements in order, not its shape |
+| `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
 | `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
 | `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
@@ -4393,7 +4421,7 @@ carries on after an error, so one input can report several problems.
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
-| `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq`, or an `@seq` that names the wrong constructors |
+| `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq` and no `Sequence` instance (or, as a pattern, no `@seq`), or an `@seq` that names the wrong constructors |
 | `the handler does not handle every operation`, `one handler, one effect`, `f is not an operation`, `op is handled twice` | a handler that can't be right |
 | `universe too large` | an implicit argument (or hole) filled with a type from a larger universe than it allows |
 | `C does not build a T`, `unsupported implicit argument of C`, `a data type's kind ends in Type`, `T has indices, so its constructors need types` | a `data .. where` declaration that isn't well-formed |
@@ -4453,7 +4481,7 @@ input can still be checked.
 | `a and b`, `a or b` | short-circuiting: `if a then b else False`, `if a then True else b` |
 | `x \|> f`, `f <\| x` | `f x`, in a pipeline |
 | `x :: xs`, `Nil` | lists: `::` is an infix constructor, in expressions and patterns |
-| `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted; also a pattern |
+| `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted, also as a pattern; or a type with a `Sequence` instance, a `Vector` |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
@@ -4529,10 +4557,10 @@ These aren't implemented yet. This section shrinks as they land.
   scope in its equations, which covers most uses. A `case` with no
   annotation to check it against has a result type that doesn't depend on
   what it matched.
-- **More of sequences.** A sequence literal can only build a type with
-  constructors: `#[a, b]` can't build an `Array` or a `Std.Collections.Vector`
-  (an array is `#[a; b]`, and a vector `fromList` of a list). There are no
-  array patterns. A value is shown with its constructors, `1 :: 2 :: Nil`,
+- **More of sequences.** A sequence literal builds a type with `@seq`
+  constructors, or one with a `Sequence` instance (Std's `Vector`), but only
+  the first can be matched: there are no vector patterns, and no array
+  patterns. `#[a, b]` doesn't build an `Array` (an array is `#[a; b]`). A value is shown with its constructors, `1 :: 2 :: Nil`,
   not as the literal that built it. Natively, an array or a vector as a
   program's answer is shown as `<value>`, as any structure is.
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only

@@ -461,6 +461,17 @@ trait Floating (a : Type) where
   floor : a -> Int
   fromFloat : Float -> a
 
+-- A type a sequence literal can build without constructors of its own to
+-- name in an `@seq`: the literal, `#[a, b, c]`, is read as `fromList` of
+-- the `List` it would otherwise be, `a :: b :: c :: Nil`, wherever this
+-- type is wanted, as an integer literal is read through `Integer`.
+-- `Element` is what its elements are. Std's `Vector` has an instance, so
+-- `(#[1, 2, 3] : Vector Int)` is a vector. The list is taken at any grade,
+-- as a literal's elements are constants.
+trait Sequence (t : Type) where
+  Element : Type
+  fromList : (items : [] List Element) -> t
+
 instance Integer Int where
   toInt n = n
   toFloat = intToFloat

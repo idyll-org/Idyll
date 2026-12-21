@@ -979,7 +979,7 @@ impl TypeError {
                 .help("at the top of a program, only the effects in Eff are handled, by the runtime"),
             TypeErrorKind::NotASequence(ty) => Diagnostic::error("a sequence literal needs a sequence type")
                 .label(here, format!("the type wanted here is {ty}, which #[..] cannot build"))
-                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is"),
+                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is, and can be matched with #[..] too; or has an instance of Sequence, as Std's Vector has, which builds one but is no pattern"),
             TypeErrorKind::BadSeq { data, why } => {
                 Diagnostic::error(format!("{data} cannot be built with #[..]")).label(here, why.clone())
             }
