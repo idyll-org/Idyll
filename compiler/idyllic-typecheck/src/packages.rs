@@ -134,6 +134,7 @@ impl Checker {
                 }
                 if let Some((arity, body)) = &c.unfold {
                     Rc::make_mut(&mut self.transparent).insert(c.unique, Unfold::closed(*arity, body.clone(), c.unfold_on_case));
+                    self.unfoldings += 1;
                 }
             }
             Rc::make_mut(&mut self.ctors).extend(p.ctors.iter().cloned());
