@@ -92,6 +92,7 @@ const NATIVE: &[(&str, &str)] = &[
     ("nextInt", "Random.nextInt"),
     ("intBetween", "Random.intBetween"),
     ("nextSeed", "Random.nextSeed"),
+    ("secureBytes", "Entropy.secureBytes"),
     ("now", "Time.now"),
     ("monotonic", "Time.monotonic"),
     ("sleep", "Time.sleep"),
