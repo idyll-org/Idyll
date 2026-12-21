@@ -438,6 +438,11 @@ pub fn link(root: &mut TypeCheckResult, deps: &[&CompiledPackage]) {
     root.body_type = Some(zonk(&own, ty));
     root.meta_solutions = Vec::new();
     root.ran_main = own.main;
+    // what C may call: the root's own, and every package's it is linked
+    // with, as a program checked whole has them, kept whether it uses them
+    // or not
+    root.exports = own.exports.iter().chain(deps.iter().flat_map(|p| p.exports.iter())).cloned().collect();
+    root.roots.extend(root.exports.iter().map(|(u, _, _)| *u));
 }
 
 /// A package compiled a part at a time (see `idyllic::parts`), as one
