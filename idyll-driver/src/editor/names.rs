@@ -66,7 +66,16 @@ pub struct Module {
 /// Read `file`, and find the package it is a module of, with its
 /// dependencies compiled. Fails only when the file cannot be read.
 pub fn read(file: &Path) -> Result<Read, String> {
-    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    read_as(file, None)
+}
+
+/// Read `file` as [`read`] does, but as `text` says it is, where that is
+/// given: an editor's buffer, not yet saved.
+pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
+    let text = match text {
+        Some(text) => text,
+        None => std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?,
+    };
     let disk = file.canonicalize().map_err(|e| format!("cannot read {}: {e}", file.display()))?;
     let shown = file.display().to_string();
     let alone = |problems: Vec<String>| Read {
@@ -149,7 +158,7 @@ impl Read {
 
     /// The packages it depends on, compiled, Std among them, each by the
     /// name it calls it.
-    fn compiled(&self) -> Vec<(&str, &CompiledPackage)> {
+    pub fn compiled(&self) -> Vec<(&str, &CompiledPackage)> {
         let mut all: Vec<(&str, &CompiledPackage)> = match &self.deps {
             None => Vec::new(),
             Some(d) => d
@@ -687,10 +696,24 @@ pub struct Names {
 pub fn names(read: &Read) -> Names {
     let analysis = read.analyse(None, true);
     let index = Index::new(read, &analysis);
+    names_in(read, &analysis, &index, read.this)
+}
+
+/// The type of the name `u`, as the checker worked it out, or as the package
+/// that gives it compiled it.
+pub fn type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -> Option<String> {
+    match index.info.get(&u) {
+        Some(i) => analysis.checked.as_ref().and_then(|c| shown(c, i.at)),
+        None => imported_type(&read.compiled(), u),
+    }
+}
+
+/// Every name module `this` of `read`'s package binds and uses, from the
+/// package as `analysis` read it.
+pub fn names_in(read: &Read, analysis: &Analysis, index: &Index, this: usize) -> Names {
     let compiled = read.compiled();
     let module = &analysis.module;
-    let this = read.this;
-    let text = &read.modules[this].text;
+    let text = &analysis.sources.file(this).text;
     let base = analysis.sources.file(this).base;
     let checked = analysis.checked.as_ref();
     let type_of = |u: usize| -> Option<String> {
@@ -701,7 +724,8 @@ pub fn names(read: &Read) -> Names {
     };
 
     // the file's errors
-    let mut errors: Vec<((usize, usize), String)> = read.problems.iter().map(|p| ((0, 0), p.clone())).collect();
+    let mut errors: Vec<((usize, usize), String)> =
+        if this == read.this { read.problems.iter().map(|p| ((0, 0), p.clone())).collect() } else { Vec::new() };
     for d in analysis.diagnostics.iter().filter(|d| d.is_error()) {
         let here = |s: &idyllic_span::Span| s.start >= base && s.end <= base + text.len();
         match d.labels.iter().find(|l| here(&l.span)) {
@@ -805,7 +829,8 @@ pub fn names(read: &Read) -> Names {
         }
     }
     let references = kept;
-    Names { file: read.file.clone(), errors, definitions, references }
+    let file = if this == read.this { read.file.clone() } else { read.modules[this].disk.display().to_string() };
+    Names { file, errors, definitions, references }
 }
 
 /// Whether two references say the same.
