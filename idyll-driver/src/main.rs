@@ -210,6 +210,18 @@ enum Cmd {
         #[arg(long)]
         dry_run: bool,
     },
+    /// The lossless tree of an `.idl` file, for an editor: its every token,
+    /// space and comment, in the nodes of the grammar, after what is wrong
+    /// with it. Only the file is read: nothing is built or checked.
+    Tree {
+        /// The `.idl` file.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Write it as JSON (`idyll-tree/1`, docs/EDITOR.md), with the
+        /// file's declarations.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 /// `-p`, `--workspace` and `--exclude` -- which members of a workspace a
@@ -445,6 +457,18 @@ fn command() -> ExitCode {
             }
             if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
+        Some(Cmd::Tree { file, json }) => match idyll::editor::tree::show(&file, json) {
+            Ok(out) => {
+                use std::io::Write;
+                // (a reader that has gone, as `| head` goes, wants no more)
+                let _ = std::io::stdout().lock().write_all(out.as_bytes());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                status::error(e);
+                ExitCode::FAILURE
+            }
+        },
         Some(Cmd::Update { only, path, dry_run }) => {
             match idyll::update::run(&idyll::update::Options { dir: path, only, dry_run }) {
                 Ok(()) => ExitCode::SUCCESS,
