@@ -163,13 +163,15 @@ fn a_comparison_on_shared_arithmetic_is_checked_at_once() {
     assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
 }
 
-/// How long checking and running `src` takes, at the least of a few
-/// times: no diagnostics wanted.
+/// How long checking `src` takes, at the least of a few times: no
+/// diagnostics wanted.  Only checked, not run: where the runtimes are
+/// installed, as on CI, running the program would time Glade too.
 fn least_time(src: &str) -> std::time::Duration {
     (0..3)
         .map(|_| {
             let started = std::time::Instant::now();
-            let (_, diags) = run(src);
+            let out = pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+            let diags: Vec<&String> = out.diagnostics.iter().map(|d| &d.message).collect();
             assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
             started.elapsed()
         })
