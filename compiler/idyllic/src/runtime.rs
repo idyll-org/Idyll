@@ -188,17 +188,26 @@ pub fn run(cut: &str, how: &Running) -> Ran {
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)) {
         return failed(format!("could not write the program's Cut: {e}"));
     }
+    let ran = run_file(&file, how);
+    let _ = std::fs::remove_dir_all(&dir);
+    ran
+}
+
+/// [`run`], of a program of Cut already written to `file`, which is left
+/// where it is: a runtime keeps what it builds of it beside it (Glade's
+/// image, under `target/cut/`), and a later run of the same file reuses that
+/// instead of building it again. `file` is named whole, since the program
+/// runs in the directory `idyll` runs in.
+pub fn run_file(file: &Path, how: &Running) -> Ran {
     let mut cmd = Command::new(executable(how.runtime));
-    cmd.arg("run").arg(&file);
+    cmd.arg("run").arg(absolute(file.to_path_buf()));
     if !how.args.is_empty() {
         cmd.arg("--").args(&how.args);
     }
-    let ran = match spawned(cmd, how) {
+    match spawned(cmd, how) {
         Ok(child) => watched(child, how),
         Err(e) => failed(missing(how.runtime, e)),
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    ran
+    }
 }
 
 /// Run an executable Silo built of a program of Cut (see [`build`]), as

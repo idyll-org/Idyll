@@ -7,7 +7,9 @@ mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
-    Backend, Profile, Resolved, artifacts, init, native,
+    Backend, Profile, Resolved, artifacts, init,
+    lowered::{self, Program, Purpose},
+    native,
     package::ProfileConfig,
     pipeline::{self, BuildOutput},
     status,
@@ -692,20 +694,22 @@ fn write_artifacts(
             _ => Err(format!("`{name}`: {why}")),
         };
     };
-    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-    if !linked.not_lowered.is_empty() {
-        return Err(format!("`{name}` could not be lowered to Cut -- this is a bug in idyll: {}", linked.not_lowered.join("; ")));
-    }
+    let cut = match built_cut(out, profile.profile, opts) {
+        Ok(cut) => cut,
+        Err(linked) if !linked.not_lowered.is_empty() => {
+            return Err(format!("`{name}` could not be lowered to Cut -- this is a bug in idyll: {}", linked.not_lowered.join("; ")));
+        }
+        Err(linked) => return Err(unbuilt(&linked).to_string()),
+    };
     if wants("cut") {
-        let program = native::cut(&linked).map_err(|e| e.to_string())?;
         let file = artifacts::cut_path(root, profile.profile, name);
-        artifacts::write_text(&file, program)?;
+        artifacts::write_text(&file, &cut)?;
         status::status("Emitted", idyll::workspace::shown(&file));
     }
     if !exe {
         return Ok(profile);
     }
-    match executable_for(out, &linked, root, name, profile, target) {
+    match executable_for(out, &cut, root, name, profile, target) {
         Ok(made) => {
             if target.is_some() {
                 println!("{}", idyll::workspace::shown(&made));
@@ -720,16 +724,74 @@ fn write_artifacts(
     }
 }
 
-/// The executable of a linked program, compiled unless the one there was
-/// made from this very package.
-fn executable(
-    out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
-    root: &Path,
-    name: &str,
-    profile: Resolved,
-) -> Result<PathBuf, native::Failure> {
-    executable_for(out, linked, root, name, profile, None)
+/// The Cut the program `out` built is made into native code from, or
+/// emitted as: kept from the last build of the same program where it was
+/// (see [`idyll::lowered`]), else lowered now. `Err` is the program as it
+/// was linked, where it was not lowered.
+fn built_cut(out: &BuildOutput, profile: Profile, opts: &Options) -> Result<String, idyllic::pipeline::Output> {
+    let linked = match lowered::kept(out, Purpose::Build, profile, opts) {
+        Some(Program::Kept(kept)) => match kept.cut() {
+            Ok(cut) => return Ok(cut),
+            Err(_) => idyllic::pipeline::link_compiled(&out.packages(), opts),
+        },
+        Some(Program::Linked(linked)) => linked,
+        None => idyllic::pipeline::link_compiled(&out.packages(), opts),
+    };
+    match &linked.cut {
+        Some(cut) => Ok(cut.clone()),
+        None => Err(linked),
+    }
+}
+
+/// Why a program that was not lowered cannot be built.
+fn unbuilt(linked: &idyllic::pipeline::Output) -> native::Failure {
+    native::cut(linked).err().unwrap_or_else(|| native::Failure::Failed("there is nothing to build".into()))
+}
+
+/// Run on Glade the program `out` built, lowered as the last run of the
+/// same program kept it, if one did (see [`idyll::lowered`]): Glade then
+/// reuses what it compiled that to as well. With `cut`, the Cut is printed
+/// first.
+fn run_on_glade(out: &BuildOutput, profile: Profile, opts: &Options, cut: bool, args: &[String]) -> idyllic::pipeline::Output {
+    let show = |text: &str| {
+        if cut {
+            println!("{text}");
+        }
+    };
+    match lowered::kept(out, Purpose::Run, profile, opts) {
+        Some(Program::Kept(kept)) => {
+            if cut && let Ok(text) = kept.cut() {
+                show(&text);
+            }
+            idyllic::pipeline::run_lowered(&kept.file, kept.body_type, kept.ran_main, opts, args.to_vec())
+        }
+        Some(Program::Linked(mut linked)) => match linked.cut.take() {
+            Some(text) => {
+                show(&text);
+                idyllic::pipeline::run_lowered_text(&text, linked.body_type, linked.ran_main, opts, args.to_vec())
+            }
+            // (as running it would have said)
+            None => {
+                if !linked.not_lowered.is_empty() {
+                    linked.evaluation = Some(Evaluation::Failed(format!("not lowered to Cut: {}", linked.not_lowered.join("; "))));
+                }
+                linked
+            }
+        },
+        None => {
+            let ran = idyllic::pipeline::run_compiled(&out.packages(), opts, args.to_vec());
+            if let Some(report) = ran.cut_report().filter(|_| cut) {
+                print!("{report}");
+            }
+            ran
+        }
+    }
+}
+
+/// The executable of a program, compiled from its Cut unless the one there
+/// was made from this very package.
+fn executable(out: &BuildOutput, cut: &str, root: &Path, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
+    executable_for(out, cut, root, name, profile, None)
 }
 
 /// [`executable`], for the system `target` names, or this one: for another,
@@ -737,7 +799,7 @@ fn executable(
 /// the triple together.
 fn executable_for(
     out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
+    cut: &str,
     root: &Path,
     name: &str,
     profile: Resolved,
@@ -745,7 +807,7 @@ fn executable_for(
 ) -> Result<PathBuf, native::Failure> {
     let exe = match target {
         Some(triple) => {
-            let library = idyllic::runtime::is_library(native::cut(linked)?);
+            let library = idyllic::runtime::is_library(cut);
             artifacts::built_for_path(root, profile.profile, triple, name, library)
         }
         None => artifacts::exe_path(root, profile.profile, name),
@@ -754,7 +816,6 @@ fn executable_for(
     if fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
         return Ok(exe);
     }
-    let cut = native::cut(linked)?;
     let to = idyll::workspace::shown(&exe);
     match target {
         Some(triple) => status::status("Building", format!("{name} with Silo for {triple} ({to})")),
@@ -846,10 +907,10 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String
     let mut profile = profile;
     if profile.backend == Backend::Silo {
         let made = match &out.package {
-            Some((root, _)) => {
-                let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-                executable(&out, &linked, root, &name, profile)
-            }
+            Some((root, _)) => match built_cut(&out, profile.profile, opts) {
+                Ok(cut) => executable(&out, &cut, root, &name, profile),
+                Err(linked) => Err(unbuilt(&linked)),
+            },
             None => Err(native::Failure::Unavailable("a file of its own has no `target` to put an executable in".into())),
         };
         match made {
@@ -876,10 +937,7 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String
     }
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = idyllic::pipeline::run_compiled(&out.packages(), opts, args.to_vec());
-    if let Some(report) = ran.cut_report().filter(|_| cut) {
-        print!("{report}");
-    }
+    let ran = run_on_glade(&out, profile.profile, opts, cut, args);
     let shown = ran.display("", "", opts.style);
     if !shown.is_empty() {
         println!("{shown}");

@@ -1,11 +1,14 @@
 //! Incremental compilation: a package is compiled again exactly when
 //! something it was compiled from changed, and what is read back is what
-//! compiling would have made.
+//! compiling would have made. So with a program lowered to Cut (see
+//! `idyll::lowered`): it is lowered again exactly when a package it is made
+//! of changed, and what is run is what lowering it afresh would have made.
 
 mod common;
 
 use common::write;
 use idyll::Profile;
+use idyll::lowered::{Program, Purpose};
 use idyll::pipeline::{self, BuildOutput};
 use std::path::{Path, PathBuf};
 
@@ -268,13 +271,17 @@ fn the_cache_can_be_turned_off() {
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n")
     };
     let dir = root.join("target/debug/incremental");
-    assert!(run("0").contains(RAN));
+    let lowered = root.join("target/debug/lowered");
+    let clean = run("0");
+    assert!(clean.contains(RAN));
     assert!(!dir.exists(), "nothing is written");
-    assert!(run("1").contains(RAN));
+    assert!(!lowered.exists(), "nor the program lowered");
+    assert_eq!(run("1"), clean);
+    assert!(lowered.join("App.cut").is_file(), "the program lowered, to be run again");
     // `Util`, `Text` and `App`: the prelude is checked with every package,
     // and is not kept.
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 3);
-    assert!(run("1").contains(RAN), "and read back");
+    assert_eq!(run("1"), clean, "and read back");
 }
 
 /// Every file under `dir` whose name has `part` in it.
@@ -311,4 +318,104 @@ fn a_package_of_several_parts_keeps_each_and_rebuilds_from_them() {
     write(&root.join("src/Words.idl"), "@pub\nword : String\nword = \"two\"\n");
     assert_eq!(run(), "True two\n");
     assert_eq!(files_with(&root.join("target"), ".part-").len(), 2);
+}
+
+/// The program `out` built, lowered to be run, kept: whether it was read
+/// back, and what running it from there shows.
+fn run_kept(out: &BuildOutput) -> (bool, String) {
+    match idyll::lowered::kept(out, Purpose::Run, Profile::Debug, &common::OPTS) {
+        Some(Program::Kept(kept)) => {
+            let ran = idyllic::pipeline::run_lowered(&kept.file, kept.body_type, kept.ran_main, &common::OPTS, Vec::new());
+            (kept.reused, ran.display("", "", common::OPTS.style))
+        }
+        Some(Program::Linked(linked)) => panic!("not kept: {:?}", linked.not_lowered),
+        None => panic!("nowhere to keep it"),
+    }
+}
+
+/// What running `out`'s program lowered afresh shows.
+fn run_fresh(out: &BuildOutput) -> String {
+    common::run(out).display("", "", common::OPTS.style)
+}
+
+#[test]
+fn an_unchanged_program_is_lowered_once_and_runs_as_lowering_it_afresh_would() {
+    let root = workspace("lowered");
+    let (_, first) = build(&root, Profile::Debug);
+    let app = &first.each[0];
+    assert_eq!(run_kept(app), (false, RAN.trim_end().to_string()));
+    assert_eq!(run_fresh(app), RAN.trim_end());
+    let file = idyll::lowered::path(&root, Profile::Debug, "App", Purpose::Run);
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    // nothing changed: nothing compiled, and the program read back
+    let (compiled, again) = build(&root, Profile::Debug);
+    assert!(compiled.is_empty(), "{compiled:?}");
+    assert_eq!(run_kept(&again.each[0]), (true, RAN.trim_end().to_string()));
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written, "and not written again");
+    // what was kept is what lowering it again makes, Cut for Cut
+    let kept = std::fs::read_to_string(&file).unwrap();
+    let afresh = idyllic::pipeline::prepare_compiled(&again.each[0].packages(), &common::OPTS);
+    assert_eq!(afresh.cut.as_deref(), Some(kept.as_str()));
+}
+
+#[test]
+fn an_edit_lowers_again_the_programs_it_reaches_and_no_others() {
+    let root = workspace("relowered");
+    // (`Other` with a program of its own)
+    let other = root.join("libs/Other/src/Lib.idl");
+    let text = std::fs::read_to_string(&other).unwrap();
+    std::fs::write(&other, text + "\nmain : () -> () ! Eff\nmain () = printInt (triple 3)\n").unwrap();
+    let (_, first) = build(&root, Profile::Debug);
+    let (app, other) = (&first.each[0], &first.each[1]);
+    assert!(!run_kept(app).0 && !run_kept(other).0);
+    // `Util` doubles by three now: `App` uses it, and `Other` does not
+    let util = root.join("libs/Util/src/Lib.idl");
+    let text = std::fs::read_to_string(&util).unwrap();
+    std::fs::write(&util, text.replace("double x = x * 2", "double x = x * 3")).unwrap();
+    let (compiled, second) = build(&root, Profile::Debug);
+    assert_eq!(compiled, ["Util", "Text", "App"]);
+    let (app, other) = (&second.each[0], &second.each[1]);
+    let now = "63\n53";
+    assert_eq!(run_kept(app), (false, now.to_string()), "lowered again");
+    assert_eq!(run_fresh(app), now);
+    assert!(run_kept(other).0, "kept");
+    // and as it was, to the program it was before
+    std::fs::write(&util, text).unwrap();
+    let (_, third) = build(&root, Profile::Debug);
+    assert_eq!(run_kept(&third.each[0]), (false, RAN.trim_end().to_string()));
+}
+
+#[test]
+fn a_kept_program_shows_its_answer_with_its_type() {
+    let root = scratch("answer").join("Shown");
+    write(&root.join("Idyll.toml"), "[package]\nname = \"Shown\"\n");
+    write(&root.join("src/Main.idl"), "some : Maybe Int\nsome = Maybe.Just 3\n\nsome\n");
+    let out = || {
+        let out = pipeline::build_each(&[root.as_path()], Profile::Debug, &common::OPTS);
+        let said: Vec<String> = out.reported.iter().flat_map(common::messages).collect();
+        assert!(said.is_empty(), "{said:?}");
+        out.each.into_iter().next().unwrap()
+    };
+    let first = out();
+    let fresh = run_fresh(&first);
+    assert_eq!(fresh, "Just 3 : Maybe Int");
+    assert_eq!(run_kept(&first), (false, fresh.clone()));
+    assert_eq!(run_kept(&out()), (true, fresh));
+}
+
+#[test]
+fn a_program_is_kept_lowered_for_a_build_apart_from_a_run() {
+    let root = workspace("built");
+    let (_, first) = build(&root, Profile::Debug);
+    let app = &first.each[0];
+    let built = |out: &BuildOutput| match idyll::lowered::kept(out, Purpose::Build, Profile::Debug, &common::OPTS) {
+        Some(Program::Kept(kept)) => (kept.reused, kept.cut().unwrap()),
+        _ => panic!("not kept"),
+    };
+    let linked = idyllic::pipeline::link_compiled(&app.packages(), &common::OPTS).cut.unwrap();
+    assert_eq!(built(app), (false, linked.clone()));
+    assert_eq!(built(app), (true, linked.clone()));
+    // (a run's has its answer marked, and is another file)
+    assert!(!run_kept(app).0);
+    assert_eq!(built(app), (true, linked));
 }

@@ -154,14 +154,54 @@ fn a_program_runs_where_idyll_was_started() {
     let out = idyll(&caller, &dir, &["run", root.to_str().unwrap()]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(logged(&dir, "cwd"), [caller.display().to_string()]);
-    // the Cut, named whole, from somewhere that is neither
+    // the Cut, named whole, kept in the package's `target` (where Glade
+    // keeps what it compiles it to) and not where it runs
     let argv = logged(&dir, "argv");
     assert_eq!(argv.len(), 1, "{argv:?}");
     let file = PathBuf::from(argv[0].split(' ').next_back().unwrap());
-    assert!(file.is_absolute() && file.ends_with("program.cut"), "{argv:?}");
-    assert!(!file.starts_with(&caller) && !file.starts_with(&root), "{argv:?}");
+    assert!(file.is_absolute() && file.ends_with("Hello.cut"), "{argv:?}");
+    assert!(file.starts_with(root.join("target/debug/lowered")), "{argv:?}");
     // and nothing a run of the program keeps is left where it ran
     assert_eq!(std::fs::read_dir(&caller).unwrap().count(), 0);
+}
+
+#[test]
+fn a_program_run_again_unchanged_gives_glade_the_cut_it_kept() {
+    let dir = scratch("again");
+    let root = package(&dir, "Hello", HELLO);
+    let run = || {
+        let out = idyll(&root, &dir, &["run"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "ran\n");
+    };
+    run();
+    let argv = logged(&dir, "argv");
+    let file = PathBuf::from(argv[0].split(' ').next_back().unwrap());
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    run();
+    let argv = logged(&dir, "argv");
+    assert_eq!(argv.len(), 2, "{argv:?}");
+    assert_eq!(argv[0], argv[1], "the same file");
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written, "not written again");
+    // a change is lowered again, into the same file
+    write(&root.join("src/Main.idl"), &HELLO.replace("main u =", "main v ="));
+    run();
+    let argv = logged(&dir, "argv");
+    assert_eq!(argv[2], argv[0]);
+}
+
+#[test]
+fn a_release_run_again_unchanged_builds_nothing() {
+    let dir = scratch("again-silo");
+    let root = package(&dir, "Hello", HELLO);
+    for _ in 0..2 {
+        let out = idyll(&root, &dir, &["run", "--release"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+    }
+    let argv = logged(&dir, "argv");
+    assert_eq!(argv.len(), 1, "built once: {argv:?}");
+    assert!(argv[0].starts_with("silo build /"), "{argv:?}");
+    assert_eq!(logged(&dir, "exe-argv").len(), 2, "and ran twice");
 }
 
 #[test]

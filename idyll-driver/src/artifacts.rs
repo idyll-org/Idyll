@@ -9,6 +9,8 @@
 //!   <package>/target/release/<triple>/<file>       a build for another system
 //!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`)
 //!   <package>/target/debug/incremental/            compiled packages, to reuse
+//!   <package>/target/debug/lowered/<name>.cut      the program lowered, to reuse
+//!   <package>/target/debug/lowered/target/cut/     what Glade compiled it to
 //!   <package>/target/release/...
 //! ```
 //!
@@ -66,6 +68,12 @@ pub fn cut_path(root: &Path, profile: Profile, name: &str) -> PathBuf {
 /// [`crate::incremental`].
 pub fn incremental_dir(root: &Path, profile: Profile) -> PathBuf {
     profile_dir(root, profile).join("incremental")
+}
+
+/// Where programs lowered to Cut are kept for the next build to reuse --
+/// see [`crate::lowered`].
+pub fn lowered_dir(root: &Path, profile: Profile) -> PathBuf {
+    profile_dir(root, profile).join("lowered")
 }
 
 /// Write `text` to `path`, making the directories it needs.

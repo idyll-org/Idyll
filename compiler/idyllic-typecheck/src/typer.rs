@@ -180,6 +180,11 @@ pub enum ShownField {
 /// A program's types after checking: see the module docs.
 pub struct Typer {
     chk: Checker,
+    /// the environments in which each variable is itself, by how many
+    /// variables there are, each sharing the shorter ones: made once, since
+    /// what is matched on is put in one of these as long as the whole
+    /// program, at every type a `case` asks of
+    plain: std::cell::RefCell<Vec<super::value::Env>>,
     /// what each [`Rep::Of`] is of: the family, by its variable's level,
     /// and how each type it is applied to is represented
     applied: std::cell::RefCell<Vec<(Lvl, Vec<Rep>)>>,
@@ -246,7 +251,7 @@ impl Scope {
     /// The scope as it was when it had `lvl` variables, with `known` known of
     /// them.
     pub fn prefix_knowing(&self, lvl: usize, known: &Known, typer: &Typer) -> Scope {
-        let env = (0..lvl).fold(super::value::Env::empty(), |env, k| env.push(vvar(k, "x")));
+        let env = typer.plain(lvl);
         let here = |c: &Rc<Core>| {
             let c = c.transform(0, &|c, d| match &**c {
                 Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var((lvl + *i).wrapping_sub(TOP), x.clone()))),
@@ -270,7 +275,7 @@ impl Scope {
 
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
-        Typer { chk, applied: Default::default(), stuck: Default::default() }
+        Typer { chk, plain: Default::default(), applied: Default::default(), stuck: Default::default() }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -438,6 +443,20 @@ impl Typer {
         }))
     }
 
+    /// The environment of `n` variables in which each is itself.
+    fn plain(&self, n: Lvl) -> super::value::Env {
+        let mut plain = self.plain.borrow_mut();
+        if plain.is_empty() {
+            plain.push(super::value::Env::empty());
+        }
+        while plain.len() <= n {
+            let k = plain.len() - 1;
+            let longer = plain[k].push(vvar(k, "x"));
+            plain.push(longer);
+        }
+        plain[n].clone()
+    }
+
     /// `ty` (in `s`), with each variable matched on what it turned out to
     /// be.
     fn matched_in(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
@@ -445,7 +464,12 @@ impl Typer {
         // (a variable one turned out to have in it may be matched on too)
         for (l, is) in &s.matched {
             let c = self.chk.quote(s.ctx.lvl, ty);
-            let env = (0..s.ctx.lvl).fold(super::value::Env::empty(), |env, k| env.push(if k == *l { is.clone() } else { vvar(k, "x") }));
+            // (each variable itself but `l`: the variables before it shared,
+            // and only those after it, which are few, made here)
+            let env = match *l < s.ctx.lvl {
+                true => (*l + 1..s.ctx.lvl).fold(self.plain(*l).push(is.clone()), |env, k| env.push(vvar(k, "x"))),
+                false => self.plain(s.ctx.lvl),
+            };
             ty = self.chk.eval(&env, &c);
         }
         ty

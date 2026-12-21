@@ -2,8 +2,9 @@
 //! ([`package`], [`workspace`]), dependencies fetched from git and pinned in
 //! `Idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
 //! order with each unchanged package read back from the last build
-//! ([`pipeline`], [`incremental`]), and programs lowered to Cut and run on
-//! Idyll's runtimes: Glade, or Silo for native code ([`native`]).
+//! ([`pipeline`], [`incremental`]), and programs lowered to Cut -- kept, for
+//! the next build of the same program ([`lowered`]) -- and run on Idyll's
+//! runtimes: Glade, or Silo for native code ([`native`]).
 //!
 //! The REPL's searching is here too: [`find`] (by name, or by type, as
 //! Hoogle does), [`prove`] (a term of a type), and the pop-ups that show
@@ -25,6 +26,7 @@ pub mod git;
 pub mod incremental;
 pub mod init;
 pub mod lock;
+pub mod lowered;
 pub mod native;
 pub mod package;
 pub mod pipeline;
