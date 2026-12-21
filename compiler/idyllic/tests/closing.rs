@@ -5,7 +5,7 @@
 use idyllic::pipeline::{self, Options};
 use idyllic_diagnostics::{OutputStyle, Severity};
 
-#[path = "support/front.rs"]
+#[path = "support/differential.rs"]
 #[allow(dead_code)]
 mod harness;
 #[path = "support/tutorial_examples.rs"]

@@ -1,9 +1,10 @@
-# Build `idyll` -- front/'s compiler, written in Meadow -- for every platform
-# it runs on, as the archives `meadowup` installs:
+# Build `idyll` -- the Rust driver (idyll-driver/), with the compiler, the
+# prelude and Std in it -- for every platform it runs on, as the archives
+# `meadowup` installs:
 #
 #   idyll-<target>.tar.gz   (.zip on Windows), holding
-#     idyll                 a native executable, the prelude and Std in it
-#     requires              the meadow it needs (release/requires)
+#     idyll                 a native executable
+#     requires              the meadow it runs programs on (release/requires)
 #   idyll-fmt-<target>.tar.gz   (.zip on Windows), holding
 #     idyll-fmt             the same executable, which started under this
 #                           name is `idyll fmt`: `idyll-fmt FILES... [--check]`.
@@ -77,7 +78,7 @@ jobs:
             os: ubuntu-24.04-arm
             experimental: true
           # Android, which is what Termux on a phone is, as Meadow ships it:
-          # built here with the runner's NDK (`meadow build --target`), and so
+          # built here with the runner's NDK (`cargo build --target`), and so
           # not run here. Experimental until it has run on a phone
           # (docs/MOBILE.md).
           - target: aarch64-linux-android
@@ -106,8 +107,10 @@ jobs:
         shell: bash
         run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
 
-      # An edge build is made with Meadow's own edge build, where there is one.
-      - name: Which Meadow to build with
+      # Programs run on Meadow's runtimes, which the smoke test runs one on;
+      # an edge build is tested with Meadow's own edge build, where there is
+      # one.
+      - name: Which Meadow to test with
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -116,7 +119,7 @@ jobs:
           if [ "$CHANNEL" = edge ] && gh release view edge --repo meadow-lang/meadow > /dev/null 2>&1; then
             release=edge
           fi
-          echo "building with Meadow's $release"
+          echo "testing with Meadow's $release"
           echo "MEADOW_RELEASE=$release" >> "$GITHUB_ENV"
 
       - name: Install Meadow
@@ -140,6 +143,12 @@ jobs:
           "$RUNNER_TEMP/meadowup-x86_64.exe" install "$MEADOW_RELEASE" --no-modify-path
           echo "$USERPROFILE\\.meadow\\bin" >> "$GITHUB_PATH"
 
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.cross && matrix.target || '' }}
+
+      # What `idyll --version` says (`VERSION` in idyll-driver/src/main.rs).
       - name: Say which build it is
         shell: bash
         env:
@@ -155,33 +164,33 @@ jobs:
             edge) version="0.1.0-alpha-edge ($day $commit)" ;;
             *) version="0.1.0-alpha-dev ($day $commit)" ;;
           esac
-          grep -q 'version "0.1.0-alpha (dev)"' front/src/Main.mw
-          sed -i.orig "s/version \"0.1.0-alpha (dev)\"/version \"$version\"/" front/src/Main.mw
-          rm front/src/Main.mw.orig
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IDYLL_VERSION=$version" >> "$GITHUB_ENV"
 
+      # Linked with the NDK's clang for the oldest Android Termux runs on.
       - name: Use the Android NDK
         if: matrix.cross
-        run: echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
 
       - name: Build
         if: ${{ !matrix.cross }}
-        working-directory: front
-        run: meadow build --release
+        shell: bash
+        run: cargo build --release --manifest-path idyll-driver/Cargo.toml
 
       # For another system: what it is built into, checked to be that, with
       # its version in it, but not run.
       - name: Build (for another system)
         if: matrix.cross
-        working-directory: front
         run: |
-          meadow build --release --target ${{ matrix.target }}
-          built="target/release/native/${{ matrix.target }}/silo/Idyll"
+          cargo build --release --manifest-path idyll-driver/Cargo.toml --target ${{ matrix.target }}
+          built="target/${{ matrix.target }}/release/idyll"
           file "$built" | tee /dev/stderr | grep -q 'ARM aarch64'
           grep -aqF "$VERSION" "$built"
           mkdir -p "$RUNNER_TEMP/idyll" "$RUNNER_TEMP/idyll-fmt"
           cp "$built" "$RUNNER_TEMP/idyll/idyll"
-          cp ../release/requires "$RUNNER_TEMP/idyll/requires"
+          cp release/requires "$RUNNER_TEMP/idyll/requires"
           cp "$built" "$RUNNER_TEMP/idyll-fmt/idyll-fmt"
 
       # The executable as it will be installed: a package made, run and
@@ -194,7 +203,7 @@ jobs:
           [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
           dir="$RUNNER_TEMP/idyll"
           mkdir -p "$dir"
-          cp "front/target/release/native/silo/Idyll$exe" "$dir/idyll$exe"
+          cp "target/release/idyll$exe" "$dir/idyll$exe"
           cp release/requires "$dir/requires"
           export IDYLL_HOME="$RUNNER_TEMP/idyll-home"
           "$dir/idyll$exe" --version | grep -F "$VERSION"
@@ -215,7 +224,7 @@ jobs:
           [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
           fmt="$RUNNER_TEMP/idyll-fmt"
           mkdir -p "$fmt"
-          cp "front/target/release/native/silo/Idyll$exe" "$fmt/idyll-fmt$exe"
+          cp "target/release/idyll$exe" "$fmt/idyll-fmt$exe"
           cd "$RUNNER_TEMP"
           printf 'x  =   1\n' > untidy.idl
           if "$fmt/idyll-fmt$exe" --check untidy.idl; then echo "--check passed a file not set out"; exit 1; fi

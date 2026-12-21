@@ -97,6 +97,12 @@ cross builds of Silo programs and libraries for Android (any desktop) and iOS
 
 ### Form (a): `idyll` in Termux
 
+*2026-12-21: front/ was removed with Meadow. The Android leg of
+`release.yml` now cross-builds the Rust driver (`idyll-driver/`) with
+`cargo build --target aarch64-linux-android`, linked by the NDK's clang,
+and still skips the smoke tests; the rows below about a front/ build
+describe what it replaced.*
+
 | Piece | Today | Needed |
 |---|---|---|
 | A front/ build for Android | none | `meadow build --release --target aarch64-linux-android` in `front/`, with an NDK. **Tried here, result in §4** |

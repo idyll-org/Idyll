@@ -1,7 +1,8 @@
 # What `master` has to pass: the Rust compiler's tests (compiler/, the
-# driver's and the reference interpreter's), front/'s own tests, and the
-# comparisons between the two, and every program of the Cut corpus, on each
-# of Meadow's runtimes.
+# driver's and the reference interpreter's), boot/'s comparisons with the
+# Rust compiler (boot/, the compiler written in Idyll, built by the Rust
+# compiler), and every program of the Cut corpus, on each of Meadow's
+# runtimes.
 #
 # It runs on every pull request, and on the merge queue's own commit -- the
 # branch as it will be once it is on `master` -- so nothing reaches `master`
@@ -9,14 +10,10 @@
 # requests only, and the job `check`, which passes only if every other job
 # did, is required of them.
 #
-# The jobs run side by side, each on a runner of its own: together, one after
-# another, they outgrew a job's time. Meadow is the nightly build: front/ and
-# the runtimes are what `master` of Meadow has. The front/ comparisons build
-# front/ with it, and so do the reference interpreter's, which also run
-# front/'s Cut on Glade and Silo. The Rust compiler's own tests run programs
-# on Meadow's runtimes too, and boot/'s comparisons (boot/, the compiler
-# written in Idyll, built by the Rust compiler), and leave front/'s
-# comparisons (IDYLL_FRONT_SKIP) to the jobs of their own.
+# The jobs run side by side, each on a runner of its own. Meadow is the
+# nightly build: the runtimes are what `master` of Meadow has, and the
+# compiler's tests, the reference interpreter's and boot/'s run programs on
+# them.
 
 name: ci
 
@@ -35,18 +32,6 @@ permissions:
   contents: read
 
 jobs:
-  front:
-    name: front/ (its own tests)
-    runs-on: ubuntu-latest
-    timeout-minutes: 50
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          token: ${{ github.token }}
-      - working-directory: front
-        run: meadow test
-
   compiler:
     name: The compiler
     runs-on: ubuntu-latest
@@ -56,51 +41,11 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           token: ${{ github.token }}
-      # front/'s comparisons are jobs of their own; boot/'s, a few minutes,
-      # run here
       - working-directory: compiler
-        env:
-          IDYLL_FRONT_SKIP: "1"
         run: cargo test --workspace --no-fail-fast
-
-  differentials:
-    name: front/ against the compiler
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          token: ${{ github.token }}
-      - working-directory: compiler
-        run: cargo test --release -p idyllic --test front --no-fail-fast -- --skip front_ --skip the_types_agree --skip the_messages_agree --skip the_error_places_agree
 
   # (these two apart from that one: together they outlast what the merge queue
   # waits for a check, an hour)
-  front-checker:
-    name: front/'s checker against the compiler
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          token: ${{ github.token }}
-      - working-directory: compiler
-        run: cargo test --release -p idyllic --test front --no-fail-fast -- the_types_agree the_messages_agree the_error_places_agree
-
-  front-builds:
-    name: front/'s builds against the compiler
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
-        with:
-          token: ${{ github.token }}
-      - working-directory: compiler
-        run: cargo test --release -p idyllic --test front --no-fail-fast front_
-
   driver:
     name: The driver
     runs-on: ubuntu-latest
@@ -114,7 +59,7 @@ jobs:
         run: cargo test --no-fail-fast
 
   eval:
-    name: The reference interpreter (and front/'s Cut on Glade and Silo)
+    name: The reference interpreter
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -151,7 +96,7 @@ jobs:
   check:
     name: check
     if: always()
-    needs: [front, compiler, differentials, front-checker, front-builds, driver, eval, cut-corpus, editor]
+    needs: [compiler, driver, eval, cut-corpus, editor]
     runs-on: ubuntu-latest
     steps:
       - name: Every job passed

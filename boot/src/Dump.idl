@@ -1,6 +1,6 @@
 -- A program written out as the tests compare it: S-expressions, a line
--- for each part, as `compiler/idyllic/tests/front.rs`'s `w::program`
--- writes the Rust parser's tree.
+-- for each part, as `compiler/idyllic/tests/support/differential.rs`'s
+-- `w::program` writes the Rust parser's tree.
 
 use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program)
 use Syntax.Lit.*
@@ -164,6 +164,8 @@ term (TArray es) = sx ("array" :: terms es)
 term (TRecord r fs) = sx ("record" :: r :: termFields fs)
 term (TProj e f) = sx ("proj" :: term e :: f :: Nil)
 term (TUpdate e fs) = sx ("update" :: term e :: termFields fs)
+term TSearch = "search"
+term (TResolved u x) = x ++ "@" ++ showInt u
 
 equations : (eqs : List (List Pat, Rhs)) -> List String ! Div
 equations Nil = Nil

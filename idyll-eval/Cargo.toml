@@ -20,10 +20,3 @@ idyllic-world = { path = "../compiler/idyllic-world" }
 idyllic = { path = "../compiler/idyllic" }
 idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-diagnostics = { path = "../compiler/idyllic-diagnostics" }
-# for the differential with front/'s machine (tests/front.rs)
-idyllic-lexer = { path = "../compiler/idyllic-lexer" }
-idyllic-layout = { path = "../compiler/idyllic-layout" }
-idyllic-parser = { path = "../compiler/idyllic-parser" }
-idyllic-span = { path = "../compiler/idyllic-span" }
-idyllic-rename = { path = "../compiler/idyllic-rename" }
-idyllic-scc = { path = "../compiler/idyllic-scc" }

@@ -6,18 +6,18 @@
 #
 # Released builds are installed with meadowup (`meadowup install idyll`); this
 # builds the toolchain from source and puts it on your PATH. It needs a Rust
-# toolchain, and Meadow (https://github.com/meadow-lang/meadow), which builds
-# Idyll and runs Idyll's programs.
+# toolchain; Idyll's programs run on Meadow's runtimes, so running them needs
+# Meadow (https://github.com/meadow-lang/meadow) as well.
 #
-# Three binaries are built, and installed in ~/.idyll/bin:
+# Two binaries are built, and installed in ~/.idyll/bin:
 #
-#   idyll        front/'s compiler, written in Meadow: the REPL, the build
-#                system, and the language server (`idyll lsp`)
-#   idyll-rust   the Rust driver (idyll-driver/), which front/ is checked
-#                against
-#   idyllic      the Rust compiler (compiler/), which checks a single file
+#   idyll        the driver (idyll-driver/): the REPL, the build system,
+#                the formatter
+#   idyllic      the compiler (compiler/), which checks a single file
 #
-# Without `meadow` on PATH front/ is not built, and `idyll` is the Rust driver.
+# Installs before this one also had `idyll-rust` and `idyll-front`, from when
+# the shipped `idyll` was front/, the compiler written in Meadow; they are
+# removed.
 #
 # The source is the checkout this script is in, when it is in one. Otherwise --
 # piped from curl, or asked for a `--version` -- it is cloned into
@@ -37,7 +37,7 @@
 
 set -eu
 
-REPO="meadow-lang/idyll"
+REPO="idyll-org/Idyll"
 IDYLL_HOME="${IDYLL_HOME:-$HOME/.idyll}"
 
 VERSION="latest"
@@ -108,14 +108,13 @@ Builds the Idyll toolchain from source and installs it.
     --no-modify-path   do not touch your shell profiles or PATH
     --uninstall        remove Idyll's binaries and undo the PATH entry
 
-Three binaries are built and installed in ~/.idyll/bin:
+Two binaries are built and installed in ~/.idyll/bin:
 
-    idyll          the REPL, the build system and the language server
-    idyll-rust     the Rust driver
-    idyllic        the Rust compiler
+    idyll          the REPL, the build system and the formatter
+    idyllic        the compiler, on a single file
 
-Building needs a Rust toolchain and takes a few minutes; idyll also needs
-`meadow` on PATH, without which `idyll` is the Rust driver. CARGO_TARGET_DIR,
+Building needs a Rust toolchain and takes a few minutes; running Idyll's
+programs needs `meadow` on PATH, for Meadow's runtimes. CARGO_TARGET_DIR,
 if set, is where cargo builds.
 
 IDYLL_HOME overrides where everything goes (default ~/.idyll).
@@ -124,7 +123,7 @@ EOF
 
 # --- building ---------------------------------------------------------------
 
-# Build the three binaries, install them, and put them on the PATH.
+# Build the two binaries, install them, and put them on the PATH.
 #
 # Everything is built before anything is installed, so a build that fails
 # leaves what was installed before as it was.
@@ -137,7 +136,7 @@ build_everything() {
     # three Rust workspaces build into the one target/ there, and the tests'
     # stack size is set there too. `--manifest-path` alone would not find it,
     # since cargo looks for its configuration from where it is run.
-    say "building idyll-rust, the Rust driver (this takes a few minutes)"
+    say "building idyll, the driver (this takes a few minutes)"
     (cd "$src" && cargo build --release --manifest-path idyll-driver/Cargo.toml --bin idyll) \
         || err "could not build idyll"
 
@@ -150,31 +149,22 @@ build_everything() {
     compiler="$(built "$target/release/idyllic")" \
         || err "idyllic built, but is not in $target/release"
 
-    front=""
-    if command -v meadow >/dev/null 2>&1; then
-        say "building front/'s compiler"
-        (cd "$src/front" && meadow build --release) || err "could not build front/"
-        front="$(built "$src/front/target/release/native/silo/Idyll")" \
-            || err "front/ built, but there is no front/target/release/native/silo/Idyll"
-    else
+    if ! command -v meadow >/dev/null 2>&1; then
         say ""
-        say "\`meadow\` is not on PATH, so front/'s compiler is not built, and"
-        say "\`idyll\` is the Rust driver, with no language server. Install Meadow"
-        say "and run this again: https://github.com/meadow-lang/meadow"
+        say "\`meadow\` is not on PATH: idyll checks and builds packages without it,"
+        say "but runs their programs on Meadow's runtimes. Install it to run them:"
+        say "https://github.com/meadow-lang/meadow"
         say ""
     fi
 
     mkdir -p "$BIN_DIR"
-    install_bin "$driver" idyll-rust
+    install_bin "$driver" idyll
     install_bin "$compiler" idyllic
-    if [ -n "$front" ]; then
-        install_bin "$front" idyll
-        # what an install before this one called front/'s, which the editor
-        # would still find, and take for this one
-        rm -f "$BIN_DIR/idyll-front" "$BIN_DIR/idyll-front.exe" "$BIN_DIR/idyll-front.old.exe" 2>/dev/null || true
-    else
-        install_bin "$driver" idyll
-    fi
+    # what installs before this one had beside them: the Rust driver under
+    # another name, and front/'s compiler, which an editor would still find
+    for old in idyll-rust idyll-front; do
+        rm -f "$BIN_DIR/$old" "$BIN_DIR/$old.exe" "$BIN_DIR/$old.old.exe" 2>/dev/null || true
+    done
 
     if [ "$MODIFY_PATH" -eq 1 ]; then
         add_to_path
@@ -270,13 +260,8 @@ install_extension() {
         code --install-extension "$vsix" --force >/dev/null \
             || err "could not install $(basename "$vsix")"
         say ""
-        if [ -n "$front" ]; then
-            say "Reload the editor window (Developer: Reload Window) so the language"
-            say "server restarts on the idyll just built."
-        else
-            say "Without front/'s compiler the extension only highlights; build it"
-            say "(with \`meadow\` on PATH) for the language server."
-        fi
+        say "The extension highlights Idyll; it has no language server until the"
+        say "compiler written in Idyll (boot/) has one."
     else
         say ""
         say "\`code\` is not on PATH, so it was built but not installed:"
@@ -341,7 +326,7 @@ toolchain_source() {
 
 # --- uninstalling -----------------------------------------------------------
 
-# Remove the three binaries and undo the PATH edits. IDYLL_HOME itself stays:
+# Remove the binaries and undo the PATH edits. IDYLL_HOME itself stays:
 # besides bin/ it holds what projects share (git/, the compiled Std in
 # cache/), which `idyll` put there and may still want.
 uninstall() {

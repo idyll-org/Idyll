@@ -18,10 +18,18 @@ use idyllic_diagnostics::OutputStyle;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// What `idyll --version` says: a release build is given its channel, day and
+/// commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`), as
+/// `0.1.0-alpha-nightly (2026-12-21 1a2b3c4)`; any other build is `(dev)`.
+const VERSION: &str = match option_env!("IDYLL_VERSION") {
+    Some(v) => v,
+    None => "0.1.0-alpha (dev)",
+};
+
 /// The Idyll tool: builds and runs packages. With no command, starts the
 /// REPL.
 #[derive(Parser)]
-#[command(name = "idyll", version, about)]
+#[command(name = "idyll", version = VERSION, about)]
 struct Cli {
     #[command(subcommand)]
     cmd: Option<Cmd>,
@@ -101,8 +109,10 @@ enum Cmd {
         profile: ProfileArgs,
     },
     /// Create a package: an `Idyll.toml` and a `src/Main.idl` that runs.
+    /// `idyll new DIR` is the same, in a new directory.
     ///
     /// Inside a workspace, the new package is added to its `members`.
+    #[command(alias = "new")]
     Init {
         /// Where to put it, created if it does not exist.
         #[arg(default_value = ".")]
@@ -279,6 +289,18 @@ impl ProfileArgs {
     }
 }
 
+/// The command line, as `idyll` reads it. Started as `idyll-fmt` (a copy of
+/// this executable under that name, which a release ships as a tool of its
+/// own), it is `idyll fmt`: `idyll-fmt FILES... [--check]`.
+fn arguments() -> Vec<std::ffi::OsString> {
+    let mut args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let started_as = args.first().and_then(|a| std::path::Path::new(a).file_stem()).map(|s| s.to_string_lossy().into_owned());
+    if started_as.as_deref() == Some("idyll-fmt") {
+        args.insert(1, "fmt".into());
+    }
+    args
+}
+
 /// The stack the whole command runs on: the compiler walks a program's
 /// structure recursively, and a main thread's stack is 1 MB on Windows.
 const STACK: usize = 256 << 20;
@@ -290,7 +312,7 @@ fn main() -> ExitCode {
 }
 
 fn command() -> ExitCode {
-    let cli = Cli::parse();
+    let cli = Cli::parse_from(arguments());
     if let Some(home) = idyll::git::home() {
         idyllic::stdlib::keep_in(&home.join("cache"));
     }

@@ -1,10 +1,12 @@
 -- IdyllBoot: Idyll's compiler, written in Idyll. For now its passes'
--- dumps, each after a line `== <file>`, as front/ writes them, for the
--- tests that hold each pass to the Rust compiler's
+-- dumps, each after a line `== <file>`, for the tests that hold each pass
+-- to the Rust compiler's
 -- (`compiler/idyllic/tests/boot.rs`):
 --
 --   IdyllBoot tokens FILES...    each file's tokens, laid out
 --   IdyllBoot parse FILES...     each file's program, as the parser reads it
+--   IdyllBoot rename --prelude PRELUDE FILES...
+--                                each file's program renamed, after the prelude
 
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
@@ -15,6 +17,9 @@ use Parse.Res.*
 use Items (top, build)
 use Literal as L
 use Dump as D
+use Syntax (Program)
+use Rename (Rn, withPrelude, renameModule)
+use Hir (moduleDump)
 use Std.Collections.Vector as V
 use Std.String as S
 
@@ -53,40 +58,75 @@ isJust Nothing = False
 isNothing : {a : Type} -> (m : Maybe a) -> Bool
 isNothing m = if isJust m then False else True
 
+-- What the front of the pipeline makes of a source: nothing, if the
+-- lexer, the layout or the parser has anything to say; or the program, and
+-- whether it has a float this compiler cannot yet print as Rust does
+-- (`Unsure` when it has one and does not parse).
+data Parsed = Refused | Unsure | Parsed Program Bool
+
+use Parsed.*
+
+parsedOf : (src : String) -> Parsed ! Div
+parsedOf src =
+  let lx = lexed src in
+  let laid = laidOut src (Lexed.toks lx) in
+  if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then Refused
+  else
+    let unsure = V.any (floatUnsure src) (Lexed.toks lx) in
+    let toks = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
+    let env = Env { src = src, toks = toks, fixities = declared src toks } in
+    case top env 0 0 of
+      No -> if unsure then Unsure else Refused
+      Yes ats j n ->
+        if n > 0 then (if unsure then Unsure else Refused)
+        else (case build ats False of { Just p -> Parsed p unsure; Nothing -> if unsure then Unsure else Refused })
+
 -- `src` parsed, written out; `(error)` if the lexer, the layout or the
 -- parser has anything to say, as the tests write a program the Rust parser
 -- refuses.
 @pub
 parseDump : (src : String) -> String ! Div
-parseDump src =
-  let lx = lexed src in
-  let laid = laidOut src (Lexed.toks lx) in
-  if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then "(error)"
-  else if V.any (floatUnsure src) (Lexed.toks lx) then "(unsupported float)"
-  else
-    let toks = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
-    let env = Env { src = src, toks = toks, fixities = declared src toks } in
-    case top env 0 0 of
-      No -> "(error)"
-      Yes ats j n -> if n > 0 then "(error)" else (case build ats False of { Just p -> D.program p; Nothing -> "(error)" })
+parseDump src = case parsedOf src of
+  Refused -> "(error)"
+  Unsure -> "(unsupported float)"
+  Parsed p unsure -> if unsure then "(unsupported float)" else D.program p
+
+-- `src` renamed after the prelude, written out; `(error)` if it does not
+-- parse or the renamer finds anything wrong.
+renameDump : (base : Rn) -> (src : String) -> String ! {Mut, Div}
+renameDump base src = case parsedOf src of
+  Refused -> "(error)"
+  Unsure -> "(unsupported float)"
+  Parsed p unsure -> (case renameModule base p of
+    Nothing -> "(error)"
+    Just m -> if unsure then "(unsupported float)" else moduleDump m)
 
 -- Each file's dump, after a line naming it.
-dumpAll : (dump : (src : String) -> String ! Div) -> (files : List String) -> () ! Eff
+dumpAll : (dump : (src : String) -> String ! {Mut, Div}) -> (files : List String) -> () ! Eff
 dumpAll dump Nil = ()
 dumpAll dump (f :: rest) =
   let _ = putStrLn ("== " ++ f) in
   let _ = dumpOne dump f (readToString f) in
   dumpAll dump rest
 
-dumpOne : (dump : (src : String) -> String ! Div) -> (f : String) -> (read : Result String String) -> () ! Eff
+dumpOne : (dump : (src : String) -> String ! {Mut, Div}) -> (f : String) -> (read : Result String String) -> () ! Eff
 dumpOne dump f (Ok src) = putStrLn (dump src)
 dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
-usage = "usage: IdyllBoot (tokens | parse) FILES..."
+usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot rename --prelude PRELUDE FILES..."
 
 main : () -> () ! Eff
 main () = case args () of
   "tokens" :: files -> dumpAll tokensDump files
   "parse" :: files -> dumpAll parseDump files
+  "rename" :: "--prelude" :: prelude :: files -> renameAll prelude files
   _ -> let _ = putErr (usage ++ "\n") in exit 2
+
+-- Each file renamed after the prelude, which is renamed once.
+renameAll : (prelude : String) -> (files : List String) -> () ! Eff
+renameAll prelude files = case readToString prelude of
+  Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
+  Ok src -> (case parsedOf src of
+    Parsed p unsure -> dumpAll (renameDump (withPrelude p)) files
+    _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)

@@ -72,9 +72,12 @@ on Meadow's runtimes: Glade, Meadow's bytecode, for the REPL and debug
 builds, and Silo, native code, for release builds. Idyll has no runtime
 of its own, so running a program needs `meadow` installed.
 
-The compiler in Meadow (`front/`) is the `idyll` you install: it builds,
-runs and tests packages, has the REPL and its tour, a formatter and a
-language server, and is checked against the Rust compiler pass by pass.
+The Rust implementation is the `idyll` you install: it builds, runs and
+tests packages, and has the REPL and its tour and a formatter. Idyll's
+compiler is being written again in Idyll (`boot/`), held to the Rust one
+pass by pass, so that Idyll builds itself. (A compiler written in Meadow,
+`front/`, had the language server and the REPL's tactics and course; it was
+removed when Meadow was retired, and those come back through boot/.)
 
 The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
@@ -84,9 +87,8 @@ The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 | -------------- | ----------------------------------------------------------------------------------- |
 | `compiler/`    | The Rust compiler, `idyllic`, a crate per pass: lexer, layout, parser, renamer, type checker, the Cut lowering |
 | `idyll-eval/`  | The reference interpreter the Rust compiler is tested against                       |
-| `idyll-driver/`| The Rust driver: the REPL, its tour, and the build system, which front/ follows     |
-| `front/`       | `idyll`: the compiler in Meadow, with Lingua ([front/README.md](front/README.md))   |
-| `boot/`        | The compiler in Idyll, the bootstrap, begun: tokens, layout and the parser ([boot/README.md](boot/README.md)) |
+| `idyll-driver/`| `idyll`: the REPL, its tour, the build system and the formatter                    |
+| `boot/`        | The compiler in Idyll, the bootstrap, begun: tokens, layout, the parser and the renamer ([boot/README.md](boot/README.md)) |
 | `lib/Std/`     | The standard library                                                                |
 | `cut-corpus/`  | Every runnable test program, as Cut, with its expected output                       |
 | `examples/`, `bench/` | Example packages, each run with `idyll run` ([examples/README.md](examples/README.md)), and benchmarks |
@@ -142,21 +144,19 @@ commit)`. What meadow a build needs is in `release/requires`.
 `meadowup install idyll` will once the stable tag next moves. It is experimental until it has been run on a phone
 (docs/MOBILE.md).
 
-**Working on it.** The compiler written in Meadow, `front/`, needs Meadow:
-`meadow test` runs its tests, `meadow build --release` builds it. The Rust
-implementation it is checked against, in `compiler/`, `idyll-eval/` and
-`idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root builds
-and tests all three (`make test`). [front/README.md](front/README.md)
-explains front/ pass by pass.
+**Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
+and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
+builds and tests all three (`make test`), and running programs needs
+`meadow`. boot/, the compiler written in Idyll, is built by the Rust one;
+[boot/README.md](boot/README.md) says how, and how it is checked.
 
 **Building from source.** `scripts/install.sh` builds the checkout it is in
-and installs it in `~/.idyll/bin`: `idyll`, front/'s compiler; `idyll-rust`,
-the Rust driver; and `idyllic`, the Rust compiler. You need a Rust
-toolchain, and Meadow on your `PATH`, without which `idyll` is the Rust
-driver. It runs on macOS, Linux, and Windows from Git Bash.
+and installs it in `~/.idyll/bin`: `idyll`, the driver, and `idyllic`, the
+compiler. You need a Rust toolchain, and Meadow on your `PATH` to run
+programs. It runs on macOS, Linux, and Windows from Git Bash.
 
 ```sh
-git clone https://github.com/meadow-lang/idyll && cd idyll
+git clone https://github.com/idyll-org/Idyll && cd Idyll
 scripts/install.sh                     # build and install this checkout
 scripts/install.sh --with-extension    # ...and the VS Code extension
 scripts/install.sh --version <tag>     # fetch that tag into ~/.idyll/src and build it
