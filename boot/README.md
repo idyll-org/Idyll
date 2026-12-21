@@ -15,8 +15,8 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 71 corners; one float left (below) |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 72 corners; one float left (below) |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
 | Types | | next |
 | Cut | | |
 | The driver: packages, builds | | |
@@ -25,8 +25,8 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer and of dependency order that the
-corpus has few of: 1900 programs, 78 corners of lexing and parsing, 71 of
-renaming, and those 71 with 22 more of dependency order.
+corpus has few of: 1900 programs, 81 corners of lexing and parsing, 72 of
+renaming, and those 72 with 22 more of dependency order.
 
 ## How it is checked
 
