@@ -619,7 +619,7 @@ pub fn check(src: &str, opts: &Options) -> Output {
 /// as [`timeout`] allows.
 pub fn running(opts: &Options, args: Vec<String>) -> Running {
     let timeout = (!opts.live).then(timeout);
-    Running { runtime: runtime::Runtime::Glade, args, live: opts.live, timeout }
+    Running { runtime: runtime::Runtime::Glade, args, live: opts.live, timeout, flags: Vec::new() }
 }
 
 /// A package checked against what it depends on, and no more: neither
@@ -635,7 +635,13 @@ pub fn check_package_with(package: &PackageSource, deps: Deps<'_>, opts: &Option
 /// follows those it depends on, the program's own last.  What a build runs
 /// when nothing needed compiling.
 pub fn run_compiled(packages: &[&CompiledPackage], opts: &Options, args: Vec<String>) -> Output {
-    linked(packages, opts, Stage::Run(running(opts, args)))
+    run_compiled_with(packages, opts, args, Vec::new())
+}
+
+/// [`run_compiled`], with `flags` for the runtime besides (see
+/// [`Running::flags`]): what `idyll run --profile-to` asks Glade for.
+pub fn run_compiled_with(packages: &[&CompiledPackage], opts: &Options, args: Vec<String>, flags: Vec<String>) -> Output {
+    linked(packages, opts, Stage::Run(Running { flags, ..running(opts, args) }))
 }
 
 /// The same, everything short of running it: what native code is made from.
@@ -656,13 +662,14 @@ pub fn prepare_compiled(packages: &[&CompiledPackage], opts: &Options) -> Output
 /// whether what runs is its `main`, `ran_main`. What this answers is what
 /// [`run_compiled`] would have of the packages it was lowered from, short
 /// of the program itself (`checked`, `cut`), which is not read again.
-pub fn run_lowered(file: &std::path::Path, body_type: Option<String>, ran_main: bool, opts: &Options, args: Vec<String>) -> Output {
-    lowered_ran(runtime::run_file(file, &running(opts, args)), body_type, ran_main)
+/// `flags` are for Glade besides (see [`Running::flags`]).
+pub fn run_lowered(file: &std::path::Path, body_type: Option<String>, ran_main: bool, opts: &Options, flags: Vec<String>, args: Vec<String>) -> Output {
+    lowered_ran(runtime::run_file(file, &Running { flags, ..running(opts, args) }), body_type, ran_main)
 }
 
 /// [`run_lowered`], of the Cut `cut` itself, written nowhere it is kept.
-pub fn run_lowered_text(cut: &str, body_type: Option<String>, ran_main: bool, opts: &Options, args: Vec<String>) -> Output {
-    lowered_ran(runtime::run(cut, &running(opts, args)), body_type, ran_main)
+pub fn run_lowered_text(cut: &str, body_type: Option<String>, ran_main: bool, opts: &Options, flags: Vec<String>, args: Vec<String>) -> Output {
+    lowered_ran(runtime::run(cut, &Running { flags, ..running(opts, args) }), body_type, ran_main)
 }
 
 /// What running a program lowered earlier came to, as an [`Output`].

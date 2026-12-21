@@ -325,7 +325,7 @@ fn a_package_of_several_parts_keeps_each_and_rebuilds_from_them() {
 fn run_kept(out: &BuildOutput) -> (bool, String) {
     match idyll::lowered::kept(out, Purpose::Run, Profile::Debug, &common::OPTS) {
         Some(Program::Kept(kept)) => {
-            let ran = idyllic::pipeline::run_lowered(&kept.file, kept.body_type, kept.ran_main, &common::OPTS, Vec::new());
+            let ran = idyllic::pipeline::run_lowered(&kept.file, kept.body_type, kept.ran_main, &common::OPTS, Vec::new(), Vec::new());
             (kept.reused, ran.display("", "", common::OPTS.style))
         }
         Some(Program::Linked(linked)) => panic!("not kept: {:?}", linked.not_lowered),

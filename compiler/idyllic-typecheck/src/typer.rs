@@ -191,6 +191,10 @@ pub struct Typer {
     /// what each [`Rep::Stuck`] is of: the type, read back where [`TOP`]
     /// variables are in scope, so that it is the same one wherever it is met
     stuck: std::cell::RefCell<Vec<Rc<Core>>>,
+    /// the scope every module starts in ([`Self::scope`]), made once: what
+    /// asks of a constructor starts from it, once for each one a long term
+    /// applies, each element of a list literal of thousands
+    top: Scope,
 }
 
 /// What is known at some point of the variables before it: see
@@ -275,7 +279,8 @@ impl Scope {
 
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
-        Typer { chk, plain: Default::default(), applied: Default::default(), stuck: Default::default() }
+        let top = Scope { ctx: Ctx::initial(&chk), matched: Vec::new() };
+        Typer { chk, plain: Default::default(), applied: Default::default(), stuck: Default::default(), top }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -293,7 +298,7 @@ impl Typer {
     /// Where an elaborated program starts: the builtins, then the
     /// primitives.
     pub fn scope(&self) -> Scope {
-        Scope { ctx: Ctx::initial(&self.chk), matched: Vec::new() }
+        self.top.clone()
     }
 
     /// `s` with a variable of type `ty` (a term in `s`) bound.
@@ -751,14 +756,15 @@ impl Typer {
     /// The same, of the type former `v`, of kind `kind`.
     fn rep_of_kind(&self, s: &Scope, mut v: Rc<Value>, kind: Rc<Value>) -> (Rep, Vec<Lvl>) {
         let mut kind = self.chk.force(kind);
-        let (mut inner, mut types) = (s.clone(), Vec::new());
+        // (copied only to bind something in it: it is the whole scope)
+        let (mut inner, mut types) = (std::borrow::Cow::Borrowed(s), Vec::new());
         while let Value::Pi { name, dom, cod, .. } = &*kind.clone() {
             let lvl = inner.ctx.lvl;
             if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
                 types.push(lvl);
             }
             let x = vvar(lvl, name.clone());
-            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
+            inner = std::borrow::Cow::Owned(inner.with(inner.ctx.bind(None, name, dom.clone())));
             v = self.chk.vapp(v, x.clone());
             kind = self.chk.force(self.chk.apply(cod, x));
         }
