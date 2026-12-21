@@ -1,6 +1,5 @@
--- Maps from keys in order to values, backed by a binary search tree, as
--- Meadow's `Std.Collections.Map` is; but keyed by any type with an `Ord`,
--- not only `Int`. Reach these as `Map.insert` etc.
+-- Maps from keys in order to values, backed by a binary search tree,
+-- keyed by any type with an `Ord`. Reach these as `Map.insert` etc.
 --
 -- A map is only in order by the `Ord` it was built with, so that `Ord` is
 -- part of its type: `MapBy k o v` is a map keyed by `k`, ordered by `o`.

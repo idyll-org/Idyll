@@ -143,7 +143,7 @@ fn the_interpreter_runs_its_programs() {
 }
 
 #[test]
-fn the_tour_runs_as_meadows_does() {
+fn the_tour_runs() {
     let out = printed("tour");
     for line in [
         "a triangle with area 6.0",
@@ -208,8 +208,7 @@ fn miniml_types_and_runs_its_programs() {
 
 #[test]
 fn the_examples_own_tests_pass() {
-    // their `@test` definitions, Meadow's for the ones ported from Meadow, as
-    // `idyll test` runs them
+    // their `@test` definitions, as `idyll test` runs them
     for (name, count) in [("tour", 4), ("rps", 4), ("miniml", 23), ("buffers", 5)] {
         let dir = example(name, "test");
         let printed = common::on_big_stack(|| {

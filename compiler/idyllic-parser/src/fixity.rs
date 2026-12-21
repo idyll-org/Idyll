@@ -1,4 +1,4 @@
-//! How operators group: `infixl 6 <+>`, as in Haskell and Meadow.
+//! How operators group: `infixl 6 <+>`, as in Haskell.
 //!
 //! A fixity belongs to an operator's spelling, not to one definition of it.
 //! The language's own operators have theirs ([`builtin`]), the prelude's

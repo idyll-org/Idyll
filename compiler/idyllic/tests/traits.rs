@@ -147,7 +147,7 @@ fn comparisons_are_the_preludes_partial_eq_and_partial_ord() {
 fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     let shape = "@derive(Display, Debug, PartialEq, PartialOrd)\ndata Shape a = Dot | Circle Int | Box a a\n\nuse Shape.*\n\n\
                  dot : Shape Int\ndot = Dot\n\n";
-    // a constructor and its fields, each by its own instance, as Meadow's
+    // a constructor and its fields, each by its own instance
     assert_eq!(value(&format!("{shape}(display (Box \"a\" \"b\"), debug (Box \"a\" \"b\"), display dot)\n")), r#"("Box(a, b)", "Box(\"a\", \"b\")", "Dot")"#);
     // the same constructor with equal fields; by constructor, then fields
     assert_eq!(value(&format!("{shape}(dot == dot, (Circle 1 : Shape Int) == Circle 2, dot < Circle 0, Box 2 1 < Box 1 2, Box 1 2 < Box 1 3)\n")), "(True, False, True, False, True)");

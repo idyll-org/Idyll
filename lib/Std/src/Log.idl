@@ -1,4 +1,4 @@
--- What a program says it is doing, at a level, as Meadow's `Std.Log`: the
+-- What a program says it is doing, at a level: the
 -- prelude's `Log` effect, and the levels and handlers that go with it.
 --
 --   use Std.Log as Log

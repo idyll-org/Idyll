@@ -1,15 +1,14 @@
-//! Cut, the upper IR of the back end Idyll shares with Meadow, and Idyll's
-//! lowering to it.
+//! Cut, the textual IR that Idyll compiles to and Glade and Silo run, and
+//! Idyll's lowering to it.
 //!
-//! The contract is `docs/CUT.md` in the Meadow repository: a program as text,
-//! typed by representations, which the back end's reference interpreter runs
-//! and Glade and Silo compile.  This crate holds Cut as data ([`Program`] and
-//! what it is made of), prints it as that text ([`print`]), and lowers a
-//! checked Idyll program to it ([`lower`]).  The printer, and the parser
-//! that reads back what it and front/'s write ([`parse`]), are the only
+//! The contract is `docs/CUT.md` in the Cut repository (idyll-org/Cut): a
+//! program as text, typed by representations, which the back end's reference
+//! interpreter runs and Glade and Silo compile.  This crate holds Cut as data
+//! ([`Program`] and what it is made of), prints it as that text ([`print`]),
+//! and lowers a checked Idyll program to it ([`lower`]).  The printer, and the
+//! parser that reads back what it and front/'s write ([`parse`]), are the only
 //! places that know the concrete syntax.  Two checkers hold a program to the
-//! representations it declares: [`check`] by its text, and [`run`] as it
-//! runs.
+//! representations it declares: [`check`] by its text, and [`run`] as it runs.
 
 pub mod check;
 pub mod copies;
@@ -180,8 +179,8 @@ pub struct Method {
 
 /// What a definition or a method may perform once it has its parameters,
 /// other than what it handles itself: `! {E1, E2 | e}`, declared effects
-/// and its own effect variables.  Without one, anything: Meadow keeps its
-/// continuations on the heap if the program has an `@many` operation, and
+/// and its own effect variables.  Without one, anything: the back end keeps
+/// its continuations on the heap if the program has an `@many` operation, and
 /// on a stack it is given only if the row says no such operation can be
 /// performed while it runs.
 #[derive(Clone, Debug, Default, PartialEq)]

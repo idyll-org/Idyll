@@ -1,9 +1,9 @@
-//! **Sized integers and floats**, as Meadow has them: `Int8`, `Int16`,
+//! **Sized integers and floats**: `Int8`, `Int16`,
 //! `Int32`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `Float` (an IEEE double)
-//! and `Float32`. What each operation does on them is `meadow_rt::num`'s, so
-//! that the reference interpreter and the runtimes agree: a sized integer
-//! wraps at its width, its division rounds toward zero, and dividing by
-//! zero is an error; a conversion to a sized integer keeps the low bits.
+//! and `Float32`. What each operation does on them is what Glade and Silo do,
+//! so that the reference interpreter and the runtimes agree: a sized integer
+//! wraps at its width, its division rounds toward zero, and dividing by zero
+//! is an error; a conversion to a sized integer keeps the low bits.
 //!
 //! A sized integer is held as its bits, zero-extended into a `u64`; what it
 //! stands for is [`Width::value`].
@@ -106,7 +106,7 @@ pub enum NumOp {
     Mod,
     Eq,
     Lt,
-    /// as text, as Meadow's `display` writes it: `-3`, `1.5`, `2.0`
+    /// as text, as the runtimes' `display` writes it: `-3`, `1.5`, `2.0`
     Show,
     /// an integer as an `Int`, keeping its low 64 bits
     ToInt,
@@ -118,7 +118,7 @@ pub enum NumOp {
     ToFloat32,
     /// a float, rounded toward negative infinity, as an `Int`
     Floor,
-    /// an integer's bits, as Meadow's `bitAnd`, `bitOr`, `bitXor` and
+    /// an integer's bits, as the runtimes' `bitAnd`, `bitOr`, `bitXor` and
     /// `bitNot` have them
     BitAnd,
     BitOr,
@@ -132,7 +132,7 @@ pub enum NumOp {
     Ushr,
     /// how many bits are set, as an `Int`
     PopCount,
-    /// its hash, Meadow's `hash` primitive (see [`crate::hash`])
+    /// its hash, the runtimes' `hash` primitive (see [`crate::hash`])
     Hash,
 }
 
@@ -225,7 +225,7 @@ impl NumOp {
         format!("{}{}", ty.name().to_lowercase(), self.suffix())
     }
 
-    /// The primitive of Meadow's runtimes it is, at `ty`.
+    /// The primitive of the runtimes it is, at `ty`.
     pub fn prim(self, ty: NumTy) -> String {
         let float = ty.is_float();
         match self {
@@ -316,7 +316,7 @@ pub enum Answer {
     Text(String),
 }
 
-/// A `Float` as Meadow writes one: always with a fraction, `2.0`.
+/// A `Float` as the runtimes write one: always with a fraction, `2.0`.
 pub fn fmt_float(x: f64) -> String {
     if x.is_finite() && x == x.trunc() { format!("{x:.1}") } else { format!("{x}") }
 }
@@ -429,8 +429,8 @@ pub fn apply(op: NumOp, ty: NumTy, args: &[Number]) -> Result<Answer, String> {
     }
 }
 
-/// A bitwise native, as `meadow_rt::num::int_bits`, `int_not` and
-/// `pop_count` compute it; `None` if it was given the wrong numbers.
+/// A bitwise native, as the runtimes compute it; `None` if it was given the
+/// wrong numbers.
 fn bits(op: NumOp, ty: NumTy, args: &[Number]) -> Option<Number> {
     let amount = |n: &Number| match n {
         Number::Int(y) => Some(*y),
@@ -470,7 +470,7 @@ fn bits(op: NumOp, ty: NumTy, args: &[Number]) -> Option<Number> {
                 _ => None,
             };
             let y = word(y)?;
-            // (a shift amount is taken modulo the width, as Meadow's is)
+            // (a shift amount is taken modulo the width, as the runtimes do)
             let s = (w.value(y) as u64 % u64::from(w.bits())) as u32;
             Some(Number::Word(
                 w,

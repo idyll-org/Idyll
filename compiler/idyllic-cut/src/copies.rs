@@ -1,8 +1,8 @@
-//! What Meadow would refuse of the Cut the lowering makes, once it has made of
-//! it what it runs.
+//! What the Cut back end would refuse of the Cut the lowering makes, once it
+//! has made of it what it runs.
 //!
-//! Meadow copies a `def` generic in a representation for each it is called at
-//! (`meadow-cut`'s `specialize`), puts a small one where it is called, and a
+//! The back end copies a `def` generic in a representation for each it is
+//! called at (`specialize`), puts a small one where it is called, and a
 //! variable for another bound to it (`inline`), and only then looks for a word
 //! given to `any` (`any`): a value of `any` is taken for an address. So Cut
 //! that is right as it is written may be refused as it is run. In `f RS x =

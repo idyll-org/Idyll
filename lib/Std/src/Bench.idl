@@ -1,5 +1,4 @@
--- Timing small pieces of code, in the manner of Rust's Criterion, as
--- Meadow's `Std.Bench`.
+-- Timing small pieces of code, in the manner of Rust's Criterion.
 --
 --   use Std.Bench as B
 --

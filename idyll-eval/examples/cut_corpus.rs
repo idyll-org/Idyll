@@ -1,7 +1,7 @@
 //! Write every program of the test corpora that runs, as the Cut it is
-//! lowered to, with what running it gives: the corpus Meadow's `meadow-cut`
-//! reference interpreter, and Glade and Silo, check themselves against (the
-//! shared back end's steps 3 and 4).
+//! lowered to, with what running it gives: the corpus the Cut
+//! repository's reference interpreter, and Glade and Silo, check themselves
+//! against (the back end's steps 3 and 4).
 //!
 //! ```sh
 //! cargo run --release --example cut_corpus -- <directory>

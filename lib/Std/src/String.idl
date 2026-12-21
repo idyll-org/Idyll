@@ -1,11 +1,10 @@
--- Strings: UTF-8 text. As Meadow's `Std.String` has it, offsets and lengths
--- are counted in *bytes*, not characters: exact for ASCII, byte-oriented
--- above U+007F. The prelude's natives underneath, `stringByteLength`,
--- `stringByteAt`, `stringSlice`, `stringIndexOf` and `stringCompare`, read a
--- string where it is, so a length or a byte costs nothing and a slice what
--- it takes. A slice through the middle of a character comes out with U+FFFD
--- in its place, so `slice` and the rest want offsets from `indexOf`, or from
--- a parser, not ones guessed.
+-- Strings: UTF-8 text. Offsets and lengths are counted in *bytes*, not
+-- characters: exact for ASCII, byte-oriented above U+007F. The prelude's
+-- natives underneath, `stringByteLength`, `stringByteAt`, `stringSlice`,
+-- `stringIndexOf` and `stringCompare`, read a string where it is, so a length
+-- or a byte costs nothing and a slice what it takes. A slice through the
+-- middle of a character comes out with U+FFFD in its place, so `slice` and the
+-- rest want offsets from `indexOf`, or from a parser, not ones guessed.
 --
 -- The characters, `Char`s (see `Std.Char`), are the bridge: `chars` decodes
 -- the UTF-8, `fromChars` encodes it, `charAt` reads one.

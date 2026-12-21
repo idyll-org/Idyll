@@ -186,7 +186,6 @@ fn a_package_growing_does_not_recompile_the_packages_beside_it() {
     assert_eq!(ran, RAN);
 }
 
-/// Meadow keeps a package per set of options (a `cfg` flag is a change).
 /// Idyll's checking depends on nothing but the sources, so what is kept
 /// apart is the profile's: each has a `target/<profile>` of its own.
 #[test]
@@ -211,9 +210,8 @@ fn a_package_with_errors_is_compiled_every_time() {
     for _ in 0..2 {
         let out = pipeline::build_each(&refs, profile, &common::OPTS);
         assert!(out.errors() > 0, "the error is reported again");
-        // (Meadow compiles `App` against the broken `Text` too; Idyll does not
-        // compile what depends on a package that failed, since it has nothing
-        // to check it against.)
+        // (Idyll does not compile what depends on a package that failed,
+        // since it has nothing to check it against.)
         assert_eq!(out.compiled, ["Text"]);
         assert!(out.each[0].program.is_empty(), "nothing of `App` to run");
         assert!(!out.each[1].program.is_empty(), "but `Other` is untouched");
