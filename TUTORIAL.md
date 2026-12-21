@@ -3175,7 +3175,61 @@ What a spawned function may do is in its type: it starts with no
 handlers, so it has at most `Runtime`, the effects the runtime answers
 itself (`Eff` without `Abort`). One of the spawning thread's own handlers
 it cannot reach, and that is a type error; an effect it handles itself it
-may use. A transaction, `atomically`'s argument, has only `Stm`: it cannot
+may use.
+
+A handler cannot go to another thread (its clauses are code over its own
+thread's heap, and a continuation is a piece of the thread that captured
+it), but a thread can ask the one that started it to do the work. Started
+with `spawnHosted`, it is a *guest* of a *host*, and what it asks for with
+`remote` the host performs, with the handlers around it where it waits in
+`awaitHosted` (`parMapHosted` does both, for each element of a list).
+`Log.forward`, `State.forward` and `Yield.forward` are
+handlers that turn a guest's operations into such requests, and one for an
+effect of your own is a clause per operation:
+
+```idris
+use Std.Thread as Thread
+use Std.Thread (Remote, With)
+use Std.Log as Log
+use Std.Collections.List (sum, length)
+
+effect Ask where
+  ask : () -> Int
+
+forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}
+forwardAsk p body = handle body () with
+  ask u k -> k (Thread.remote p (\v -> ask ()))
+
+work : Int -> Int ! {Ask, Log}
+work n = let u = Log.info ("asked for " ++ showInt n) in n * ask ()
+
+-- each element on a guest of this thread, which answers its asks and
+-- says its lines
+asked : () -> List Int ! {Log, Thread}
+asked u = handle Thread.parMapHosted (\p n -> Log.forward p (\v -> forwardAsk p (\w -> work n))) (1 :: 2 :: 3 :: Nil) with
+  ask v k -> k 2
+
+main : () -> () ! Eff
+main () = case Log.captured asked of
+  (xs, said) -> printInt (sum xs + length said)
+```
+
+`Remote (With Ask e)` is what may perform `Ask`, and maybe more (a row in
+braces is written only after `!`, so `With` names one where a type takes
+it as an argument), so forwarders for different effects are used together
+on one guest. A host performs requests one at a time, in the order they
+come, and a guest waits for each answer, so its own operations happen in
+its order. A state is the host's, one for every guest; a `get` and a `put`
+are two requests, and another guest's may come between them, so a change
+that must not be split is asked for whole: `Thread.remote p (\u -> State.modify f)`.
+What is asked and answered crosses threads, so it is unrestricted, as
+anything sent is: an operation whose handler may use its argument only
+once, as the prelude's are (`putStr`'s string), is not forwarded (`Log`'s
+message is unrestricted, so that it can be). A guest goes on once from
+where it asked, so an effect with an `@many` operation, kind `Effect []`,
+has no host. If the host's handler does not resume, as an exception's does
+not, the guest waits for good: handle such an effect in the guest. A guest
+that fails fails `awaitHosted` with the same message. A transaction, `atomically`'s argument, has only `Stm`: it cannot
 print or spawn, and so it can be run again when it collides with
 another, without anyone telling. `retry` waits for what it read to
 change, and `orElse` tries another transaction instead.

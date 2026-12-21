@@ -394,6 +394,9 @@ pub enum Native {
     ThreadCancel,
     /// `() -> Bool ! Thread`
     ThreadCancelled,
+    /// `(() -> () ! Runtime) -> Int ! Thread`: a release, run when this
+    /// thread ends, however it ends, and its key
+    ThreadDefer,
     /// `{a : Type} -> () -> Channel a ! Thread`
     ChannelNew,
     /// `{a : Type} -> Channel a -> a -> () ! Thread`
@@ -430,7 +433,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 66] = [
+    pub const NAMED: [Native; 67] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -484,6 +487,7 @@ impl Native {
         Native::ThreadYield,
         Native::ThreadCancel,
         Native::ThreadCancelled,
+        Native::ThreadDefer,
         Native::ChannelNew,
         Native::ChannelSend,
         Native::ChannelReceive,
@@ -562,6 +566,7 @@ impl Native {
             Native::ThreadYield => "threadYield",
             Native::ThreadCancel => "threadCancel",
             Native::ThreadCancelled => "threadCancelled",
+            Native::ThreadDefer => "threadDefer",
             Native::ChannelNew => "channelNew",
             Native::ChannelSend => "channelSend",
             Native::ChannelReceive => "channelReceive",
@@ -605,6 +610,7 @@ impl Native {
             | Native::ThreadYield
             | Native::ThreadCancel
             | Native::ThreadCancelled
+            | Native::ThreadDefer
             | Native::ChannelNew
             | Native::ChannelSend
             | Native::ChannelReceive
@@ -654,6 +660,7 @@ impl Native {
             | Native::ThreadYield
             | Native::ThreadCancel
             | Native::ThreadCancelled
+            | Native::ThreadDefer
             | Native::ChannelNew
             | Native::ChannelReceive
             | Native::StmNew

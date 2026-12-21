@@ -3629,7 +3629,7 @@ impl Lower<'_> {
             Native::SetRef => &[Rep::Ptr, Rep::Any],
             // a thread's, a channel's and a transaction's (`threadSpawn` is
             // a `def`, which says how the thread's answer is held)
-            Native::ThreadAwait | Native::ThreadCancel | Native::ChannelReceive | Native::StmRead => &[Rep::Ptr],
+            Native::ThreadAwait | Native::ThreadCancel | Native::ThreadDefer | Native::ChannelReceive | Native::StmRead => &[Rep::Ptr],
             Native::ThreadYield
             | Native::ThreadCancelled
             | Native::ChannelNew

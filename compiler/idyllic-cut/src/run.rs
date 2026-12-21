@@ -647,7 +647,7 @@ impl<'p> Machine<'p> {
             // threads, channels and transactions take `()` where they take
             // nothing, as the runtimes' prims do; this machine runs none
             (
-                "threadSpawn" | "threadAwait" | "threadYield" | "threadCancel" | "threadCancelled" | "channelNew" | "channelSend"
+                "threadSpawn" | "threadAwait" | "threadYield" | "threadCancel" | "threadCancelled" | "threadDefer" | "channelNew" | "channelSend"
                 | "channelReceive" | "stmNew" | "stmRead" | "stmWrite" | "stmBegin" | "stmCommit" | "stmWait" | "stmNest"
                 | "stmMerge" | "stmRollback",
                 _,

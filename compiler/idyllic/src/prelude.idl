@@ -1192,9 +1192,11 @@ effect Abort where
 -- A line a program says it is doing, at a level from 0 (debug) to 3
 -- (error). Unhandled, the runtime writes it to standard error with when
 -- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
--- `info` and the rest, and the handlers.
+-- `info` and the rest, and the handlers. Its message is unrestricted, as
+-- its level is, so that a handler may look at it as often as it likes,
+-- and a thread may send a copy of it to another (`Std.Log.forward`).
 effect Log where
-  logAt : (level : [] Int) -> (message : [0..1] String) -> ()
+  logAt : (level : [] Int) -> (message : [] String) -> ()
 
 -- Mutable cells: a `Ref` is a cell that may be shared, held
 -- in many places at once, and what is put in it is seen through every one
@@ -1268,6 +1270,12 @@ threadCancel : {a : Type} -> Task a -> () ! Thread
 
 @native
 threadCancelled : () -> Bool ! Thread
+
+-- Run `release ()` when this thread ends, however it ends: returning,
+-- failing or cancelled; newest first, under no handlers. The answer is its
+-- key, which nothing takes yet.
+@native
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
 
 @native
 channelNew : {a : Type} -> () -> Channel a ! Thread

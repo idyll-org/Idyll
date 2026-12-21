@@ -1244,10 +1244,18 @@ shows a type.
   what crosses to a thread is unrestricted. `examples/threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
-  first operation. Not yet: a thread's releases (`bracket`, `finally`,
-  `defer`, over `threadDefer` and `threadTake`), `race` and `timeout`;
-  `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
-  than handle there.
+  first operation. A thread may use its parent's handlers as a *guest*
+  (2026-12-21): `Thread.spawnHosted` starts it, it asks its host with
+  `Thread.remote` (or a handler that forwards, `Log.forward`,
+  `State.forward`, `Yield.forward`), and the host performs what it asks
+  while it waits in `awaitHosted`, under the handlers around it there;
+  the prelude has `threadDefer` for a guest to say it has ended, however it
+  ends. Not yet: a thread's other releases (`bracket`, `finally`, `defer`,
+  over `threadDefer` and `threadTake`), `race` and `timeout`; `Compact`;
+  an `Abort` in a thread, which `Runtime` leaves out rather than handle
+  there; and forwarding an operation whose arguments its handler may use
+  only once, as the prelude's are (`putStr`'s string), which would need a
+  way to copy an immutable value out of a linear binding.
 - [ ] **Macros**.
 - [ ] **A debugger**.
 - [x] **An installer**, `idyllup` (idyll-org/idyllup): `idyllup install`

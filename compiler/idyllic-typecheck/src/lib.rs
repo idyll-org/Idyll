@@ -864,6 +864,16 @@ impl TypeError {
                     if labels.is_empty() && tails.is_empty() {
                         return d.help(format!("a type with no row means none; say so with ! {effects}"));
                     }
+                    // What the runtime answers, and nothing the program
+                    // handles: a thread's body, which starts with no
+                    // handlers (`Runtime`, `Std.Thread.spawn`).
+                    let names: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
+                    let has = |n: &str| names.iter().any(|x| x == n);
+                    if tails.is_empty() && has("Thread") && has("Console") && !has("Abort") {
+                        return d.help(format!(
+                            "a thread starts with no handlers, so it may do only what the runtime answers: handle {effects} inside it, or start it with Std.Thread.spawnHosted, so that the thread that spawns it performs them for it"
+                        ));
+                    }
                 }
                 d
             }
