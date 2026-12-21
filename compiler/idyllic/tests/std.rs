@@ -1606,6 +1606,107 @@ fn threads_channels_and_transactions() {
     );
 }
 
+/// How a program ran on Silo, as native code.
+fn evaluation_on_silo(src: &str) -> Option<Evaluation> {
+    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    out.evaluation
+}
+
+/// How a program ran on Glade and on Silo, which must be the same.
+fn evaluation_on_both(src: &str) -> Option<Evaluation> {
+    let out = pipeline::run(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    assert_eq!(evaluation_on_silo(src), out.evaluation, "{src}");
+    out.evaluation
+}
+
+/// A thread's releases (`bracket`, `finally`, `defer`): run newest first
+/// where their bracket ends, or on the thread's way out, however it ends:
+/// returning, failing, an `abort`, cancelled at a wait or in a pure loop.
+/// One a handler dropped is released by the bracket around it.
+#[test]
+fn a_threads_releases_run_however_it_ends() {
+    let uses = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
+                note : (log : [] Ref Int) -> (n : [] Int) -> () ! Mut\n\
+                note log n = setRef log (getRef log * 10 + n)\n\n\
+                spin : (n : [] Int) -> Int ! Div\nspin n = spin (n + 1)\n\n\
+                dropped : (log : [] Ref Int) -> Result String () ! Runtime\n\
+                dropped log = toResult (\\w -> Thread.bracket (\\x -> ()) (\\x -> note log 2) (\\x -> throw \"dropped\"))\n\n";
+    // in place, newest first, the deferred one before both
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, getRef log)")),
+        "(3, 321)"
+    );
+    // a handler that drops the rest of a bracket: released by the one around it
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in getRef log")),
+        "321"
+    );
+    // a thread that fails: both, newest first
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"first\") (\\w -> Thread.finally (\\x -> Thread.send told \"second\") (\\x -> 1 / 0))) in let a = Thread.receive told in (a, Thread.receive told)")),
+        "(\"second\", \"first\")"
+    );
+    // an abort, cancelled waiting, cancelled in a pure loop
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"aborted\") (\\w -> abort \"no\" + 1)) in Thread.receive told")),
+        "\"aborted\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let never = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"cancelled\") (\\w -> Thread.receive never + 1)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"cancelled\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"stopped\") (\\w -> spin 0)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"stopped\""
+    );
+}
+
+/// An `abort` in a thread fails it, and `await` of it fails with the
+/// message; in the program's first thread, with releases on its stack, the
+/// program stops once they have run.
+#[test]
+fn an_abort_fails_its_thread() {
+    let uses = "use Std.Thread as Thread\n\n";
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}Thread.await (Thread.spawn (\\u -> abort \"gave up\" + 1))")),
+        Some(Evaluation::Stopped("gave up".into()))
+    );
+    // a thread that handles its own aborts carries on
+    let caught = "use Std.Thread as Thread\n\n\
+                  caught : {a : Type} -> (body : (u : ()) -> a ! {Abort | e}) -> Result String a ! e\n\
+                  caught body = handle body () with\n  return x -> Ok x\n  abort m k -> Err m\n\n\
+                  Thread.await (Thread.spawn (\\u -> caught (\\v -> abort \"kept\" + 1)))";
+    assert_eq!(value_on_both(caught), "Err \"kept\"");
+    let main = "use Std.Thread as Thread\n\nmain : () -> () ! Eff\n\
+                main u = Thread.finally (\\w -> putStrLn \"released\") (\\w -> let x = putStrLn \"body\" in abort \"main gave up\")\n";
+    assert_eq!(evaluation_on_both(main), Some(Evaluation::Stopped("main gave up".into())));
+    assert_eq!(printed(main), "body\nreleased\n");
+}
+
+/// `race`: the first to end decides, the other is cancelled; and `timeout`
+/// over it, which wakes a sleeper it gave up on.
+#[test]
+fn race_and_timeout() {
+    let uses = "use Std.Thread as Thread\nuse Std.Either (Either)\nuse Std.Either.Either.*\n\n\
+                which : (r : Either Int String) -> String\nwhich (Left n) = \"left\"\nwhich (Right s) = s\n\n";
+    assert_eq!(
+        value_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> \"quick\"))")),
+        "\"quick\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}(Thread.timeout 60000 (\\v -> 55), Thread.timeout 20 (\\v -> let w = sleep 3600000 in 1))")),
+        "(Just 55, Nothing)"
+    );
+    // the winner's failure is the race's
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> abort \"lost\"))")),
+        Some(Evaluation::Stopped("lost".into()))
+    );
+}
+
 /// What a thread may do is in its type: what the runtime answers, and not
 /// an effect the spawning thread handles; and what crosses to it is
 /// copied, so a linear value never does.
