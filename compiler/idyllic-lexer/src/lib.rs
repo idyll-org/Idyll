@@ -54,9 +54,11 @@ fn lex_into(text: &str, base: usize, out: &mut LexOutput) {
         }
         // the only way logos fails is on input no pattern matches
         let token = result.unwrap_or_else(|()| {
+            // where it is in `text`: the diagnostics are moved to the source
+            // with the rest, below
             lex.extras.push(
                 Diagnostic::error(format!("unexpected character '{}'", lex.slice()))
-                    .label(span, "not valid at the start of a token"),
+                    .label(Span::from(local.clone()), "not valid at the start of a token"),
             );
             Token::Error
         });

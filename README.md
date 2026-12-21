@@ -147,6 +147,16 @@ commit)`. What meadow a build needs is in `release/requires`.
 `meadowup install idyll` will once the stable tag next moves. It is experimental until it has been run on a phone
 (docs/MOBILE.md).
 
+**For a phone's app.** `idyll build --release --target <triple>` builds a
+package for another system with Silo, as `meadow cut --target` does: for
+Android (`aarch64-linux-android`, `x86_64-linux-android`, with the NDK in
+`ANDROID_NDK_HOME`), for iOS on a Mac with Xcode (`aarch64-apple-ios`,
+`aarch64-apple-ios-sim`, `x86_64-apple-ios`), or for another desktop. A
+program becomes an executable; a package that exports functions to C
+(`@export`) becomes a library of them, `libName.so` for Android and a static
+`libName.a` for iOS, which an app carries. It goes in
+`target/release/<triple>/`, and its path is printed on standard output.
+
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
 builds and tests all three (`make test`), and running programs needs

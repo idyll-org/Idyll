@@ -133,6 +133,19 @@ to phones.
 
 ### Form (b): Idyll programs inside apps (as Mira does with Meadow)
 
+*2026-12-21: done in the Rust driver. `idyll build --target <triple>` (a
+target implies Silo; `--glade` with one is refused, and so is `idyll run
+--target` for any triple but this system's) passes `--target` to `meadow
+cut --runtime silo --no-run`, takes what Silo built from
+`target/release/native/<triple>/silo/`, and copies it to the package's
+`target/<profile>/<triple>/`, named for the target's system: `lib<Name>.so`
+on Android, a static `lib<Name>.a` on iOS, `.dylib` on macOS, `<Name>.dll`
+on Windows, and an executable `.exe` on Windows only. It prints that path
+on standard output. The executable's fingerprint includes the triple. A
+package's `@export`s also now survive a build that links compiled packages,
+which is how the driver links, so such a package builds into a library. The
+rows below are what was planned before.*
+
 - Idyll has **no `--target`**. Its builds go through `meadow cut … --no-run`
   in `out/silo` (`Driver.mw:897-951`), so they are always for the host.
 - To match Meadow:
@@ -183,7 +196,7 @@ results in this file, as Mira's ANDROID.md records phones. Drop
 `experimental` once this passes on at least one device.
 
 **Phase 4: cross targets for apps (form b).** Add `--target` to
-`idyll build`, `.a` for iOS, an `ios.yml` on `macos-latest` mirroring
+`idyll build`, `.a` for iOS (both done, 2026-12-21; see form (b) above), an `ios.yml` on `macos-latest` mirroring
 Meadow's, and an Idyll `@export` library loaded by a C host on both emulators.
 Do this only if someone (Mira?) wants Idyll scripts in an app.
 
