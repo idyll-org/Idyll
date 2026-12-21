@@ -312,7 +312,7 @@ impl Checker {
         args: Vec<Lvl>,
         failed: bool,
     ) -> (Rc<Core>, Usage) {
-        let arg_types = args.iter().map(|&k| ctx.binders[k].ty.clone()).collect();
+        let arg_types = args.iter().map(|&k| ctx.slot_ty(k).clone()).collect();
         let mut m = Matcher {
             node: nid,
             used: vec![false; clauses.len()],
@@ -689,7 +689,7 @@ impl Checker {
 
     fn target_type(&self, ctx: &Ctx, t: &Target) -> VTy {
         match t {
-            Target::Slot(k) => ctx.binders[*k].ty.clone(),
+            Target::Slot(k) => ctx.slot_ty(*k).clone(),
             Target::Value(_, ty) => ty.clone(),
         }
     }
@@ -777,7 +777,7 @@ impl Checker {
                 Value::Opaque(c2, _, _) if self.ctors.contains_key(c2) && *c2 != u => return false,
                 Value::Opaque(c2, _, sp) if *c2 == u => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
                 Value::Rigid(k, _, sp) if sp.is_empty() => {
-                    let of = self.force(ctx.binders[*k].ty.clone());
+                    let of = self.force(ctx.slot_ty(*k).clone());
                     if !matches!(&*of, Value::Opaque(d, _, _) if *d == info.data) {
                         continue;
                     }
@@ -840,7 +840,7 @@ impl Checker {
         k: Lvl,
         how: Split,
     ) -> (Rc<Core>, Usage) {
-        let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
+        let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.slot_name(k).clone()));
         let used = self.split_use(ctx, k);
         let mut forced = false;
         let mut differs = false;
@@ -912,7 +912,7 @@ impl Checker {
                 return (self.case_at(ctx, Rc::new(Core::Case(test, Rc::new(alts))), differs.then_some(whole)), used + both);
             }
             Split::Con => {
-                let ty = self.force(ctx.binders[k].ty.clone());
+                let ty = self.force(ctx.slot_ty(k).clone());
                 match &*ty {
                     Value::LitTy(Builtin::Bool) => {
                         for b in [true, false] {
@@ -967,12 +967,12 @@ impl Checker {
                                     if m.failed {
                                         u = Usage::unknown();
                                     }
-                                    let whole = (!m.unnamed.contains(&k)).then(|| ctx.binders[k].name.clone());
+                                    let whole = (!m.unnamed.contains(&k)).then(|| ctx.slot_name(k).clone());
                                     for (lvl, key, hint, grade) in delta.iter().rev().filter(|_| !absurd) {
                                         // a field that is a type (an associated type) is
                                         // read off as often as wanted: a type has nothing at
                                         // run time but its descriptor, kept all the same
-                                        if matches!(*self.force(ctx2.binders[*lvl].ty.clone()), Value::Type(_)) {
+                                        if matches!(*self.force(ctx2.slot_ty(*lvl).clone()), Value::Type(_)) {
                                             u.take(Some(*key));
                                             continue;
                                         }
@@ -1065,7 +1065,7 @@ impl Checker {
         if let Some(g) = &ctx.binders[k].grade {
             return g.clone();
         }
-        let ty = ctx.binders[k].ty.clone();
+        let ty = ctx.slot_ty(k).clone();
         let g = if self.is_linear(&ty) { Grade::ONE } else { self.default_grade() };
         Poly::constant(g).into_value()
     }
@@ -1120,7 +1120,7 @@ impl Checker {
         // is used once only for its fields of linear types, the rest being
         // copied out of it as often as wanted (see [`super::linear`])
         let whole = self.slot_grade(ctx, k);
-        let slot_ty = ctx.binders[k].ty.clone();
+        let slot_ty = ctx.slot_ty(k).clone();
         let linear_slot = self.is_linear(&slot_ty) && self.constant(&whole).is_some_and(|g| !g.is_zero());
         let mut inner = ctx.clone();
         let mut delta = Vec::new();
@@ -1137,7 +1137,7 @@ impl Checker {
             delta.push((lvl, key, hint.clone(), grade));
             cty = self.apply(cod, vvar(lvl, hint));
         }
-        let ty = self.force(ctx.binders[k].ty.clone());
+        let ty = self.force(ctx.slot_ty(k).clone());
         let (Value::Opaque(_, _, indices), Value::Opaque(_, _, result)) = (&*ty, &*self.force(cty)) else {
             return (inner, delta, Unified::Absurd);
         };
@@ -1196,14 +1196,14 @@ impl Checker {
             if !ctx.binders[k].info.unknown() {
                 continue;
             }
-            let Value::Opaque(d, _, _) = &*self.force(ctx.binders[k].ty.clone()) else { continue };
+            let Value::Opaque(d, _, _) = &*self.force(ctx.slot_ty(k).clone()) else { continue };
             let Some(ctors) = self.whole_data(*d) else { continue };
             let empty = ctors.into_iter().all(|c| {
                 let hints = vec![None; self.ctor_arity(c)];
                 matches!(self.instantiate(ctx, k, c, &hints).2, Unified::Absurd)
             });
             if empty {
-                let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
+                let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.slot_name(k).clone()));
                 let case = Rc::new(Core::Case(scrutinee, Rc::new(Vec::new())));
                 // on an erased value, not even looked at (see `split`)
                 return Some(match self.erased_slot(ctx, k) {
@@ -1363,8 +1363,10 @@ impl Checker {
     /// A substitution as an environment: each solved variable's solution,
     /// every other variable itself.
     fn sigma_env(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>) -> Env {
-        (0..ctx.lvl).fold(Env::empty(), |env, k| {
-            env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.binders[k].name.clone())))
+        // (the variables before the first solved one are themselves)
+        let first = sigma.keys().copied().min().unwrap_or(ctx.lvl).min(ctx.lvl);
+        (first..ctx.lvl).fold(ctx.vars.outer(ctx.lvl - first), |env, k| {
+            env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.slot_name(k).clone())))
         })
     }
 
@@ -1430,24 +1432,28 @@ impl Checker {
     /// its solution, and every value and type that could mention one
     /// brought up to date.  A slot's value and type can only mention the
     /// slots before it, so those before the first solved one stay as they
-    /// are — which spares the (closed) top-level definitions.
+    /// are — which spares the (closed) top-level definitions: the new
+    /// environment shares them as they are, not even forced (the checker
+    /// pushes no [`Env::push_later`] slot, whose forcing would only fill its
+    /// memo anyway). What changes of a slot here, its type and whether it
+    /// is defined, is kept in step in the context's indexes (`types`,
+    /// `bound`: see [`Ctx`]).
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
-        let old: Vec<Rc<Value>> = ctx.env.iter(self).collect::<Vec<_>>().into_iter().rev().collect();
+        let first = first.min(l);
+        let old: Vec<Rc<Value>> = ctx.env.iter(self).take(l - first).collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
-        let mut new_env = Env::empty();
-        for (k, v) in old.into_iter().enumerate() {
-            if k < first {
-                new_env = new_env.push(v);
-                continue;
-            }
+        let mut new_env = ctx.env.outer(l - first);
+        for (k, v) in (first..).zip(old) {
             new_env = new_env.push(self.eval(env, &self.quote(l, v)));
-            next.binders[k].ty = self.eval(env, &self.quote(l, ctx.binders[k].ty.clone()));
+            let ty = self.eval(env, &self.quote(l, ctx.slot_ty(k).clone()));
+            next.types[k].1 = ty;
             if sigma.contains_key(&k) {
                 next.binders[k].info = BinderInfo::Defined;
             }
         }
+        next.bound.retain(|k| !sigma.contains_key(k));
         next.env = new_env;
         next
     }
