@@ -389,10 +389,8 @@ impl World {
             // Running a program (`Std.Process`), as the runtimes do: its
             // output kept, or written where this program's is
             ("spawnCaptured", [program, args, dir, vars]) => {
+                // (its input is empty, as `output` leaves it)
                 let mut command = command(program, args, dir, vars)?;
-                if !self.live {
-                    command.stdin(std::process::Stdio::null());
-                }
                 Answer::result(command.output(), |out| {
                     Answer::Array(vec![
                         Answer::Int(out.status.code().map_or(-1, i64::from)),

@@ -13,18 +13,18 @@
 -- that are not UTF-8 become U+FFFD). `Err` is only for a program that could
 -- not be started, one not found say; one that started and failed is `Ok`
 -- with a status other than 0. The program is looked for on `PATH` unless
--- its name has a `/` in it, and it reads no input: it is given this
--- program's standard input, which it should not read while this one does.
+-- its name has a `/` in it, and its standard input is empty: it reads
+-- nothing.
 --
 -- A `Command` says more: the directory it runs in, and variables set for it
 -- on top of this program's environment.
 --
 --   command "make" |> withArgs #["-j", "4"] |> withDir "build" |> withEnv "CC" "clang" |> runCommand
 --
--- `runInherit` and `runCommandInherit` let the program write where this one
--- does, to a terminal say, and answer only its status. There is no way yet
--- to write to a program's input as it runs, or read its output a piece at a
--- time: each waits for the program to end.
+-- `runInherit` and `runCommandInherit` let the program read and write where
+-- this one does, a terminal say, and answer only its status. There is no
+-- way yet to write to a program's input as it runs, or read its output a
+-- piece at a time: each waits for the program to end.
 
 use Std.Maybe (withDefault, isJust)
 use Std.Collections.List as L
