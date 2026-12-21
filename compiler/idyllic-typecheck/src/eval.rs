@@ -29,20 +29,18 @@ impl Checker {
     /// time. So a value whose parts are shared, `doe` four times in `yoe` and
     /// `yoe` three times in `doy` (`Std.Time.utc`), was forced as the tree it
     /// spells out, exponentially. Within one `force` nothing can change what
-    /// a value forces to (it takes `&self`), so what each value forced to is
-    /// kept until the outermost one returns, and each shared part is forced
-    /// once.
+    /// a value forces to (it takes `&self`) but the instances being opened,
+    /// so what each value forced to with those is kept until the outermost
+    /// one returns (or [`Checker::quote_shared`] does), and each shared part
+    /// is forced once.
     pub fn force(&self, v: Rc<Value>) -> Rc<Value> {
         if !matches!(&*v, Value::Prim(..) | Value::Stuck(..) | Value::Opaque(..)) {
             return self.force_head(v, true);
         }
-        let key = Rc::as_ptr(&v);
-        let outermost = FORCED.with(|f| {
-            let mut f = f.borrow_mut();
-            let outermost = f.is_none();
-            f.get_or_insert_with(Default::default);
-            outermost
-        });
+        // (and by the instances being opened, which an instance does not
+        // open inside itself: see `Checker::opened`)
+        let key = (Rc::as_ptr(&v), self.opening.borrow().clone());
+        let outermost = begin(&FORCED);
         let known = FORCED.with(|f| f.borrow().as_ref().and_then(|m| m.get(&key).map(|(_, r)| r.clone())));
         let forced = known.unwrap_or_else(|| {
             let r = self.force_head(v.clone(), true);
@@ -246,11 +244,52 @@ impl Checker {
         }
     }
 
+    /// `quote`, with what is shared in the value shared in the term: each
+    /// value is read back once at each level, so the term is a graph no
+    /// bigger than the value, where `quote` would spell it out as a tree.
+    /// A definition that uses its argument twice, applied to one that does
+    /// too, and so on, is a tree exponentially bigger at each step (the
+    /// termination check normalises the bodies of a recursive group, every
+    /// call of a definition inlined). Only what walks a term once for each
+    /// node, however many times it is shared, should be given one.
+    ///
+    /// Nothing changes what a value quotes to while this runs (it takes
+    /// `&self`, and no instance is being opened where one is quoted, as
+    /// `Checker::opened` quotes nothing), and each value is kept,
+    /// so that its address is not another's while this lasts; what each
+    /// value forces to is kept as long, as each node of the graph forcing
+    /// what is under it again would take time quadratic in it.
+    pub fn quote_shared(&self, l: Lvl, v: Rc<Value>) -> Rc<Core> {
+        let (quoted, forced) = (begin(&QUOTED), begin(&FORCED));
+        let r = self.quote(l, v);
+        if quoted {
+            QUOTED.with(|q| *q.borrow_mut() = None);
+        }
+        if forced {
+            FORCED.with(|f| *f.borrow_mut() = None);
+        }
+        r
+    }
+
     /// Read a value back into Core.  `l` is the size of the context the
     /// result will live in.  Solved metas are expanded on the way, so quoting
     /// doubles as zonking: what comes out mentions only genuinely unsolved
     /// metas.
     pub fn quote(&self, l: Lvl, v: Rc<Value>) -> Rc<Core> {
+        // (within a `quote_shared`, each value once at each level)
+        let key = (Rc::as_ptr(&v), l);
+        if let Some(known) = QUOTED.with(|q| q.borrow().as_ref().and_then(|m| m.get(&key).map(|(_, c)| c.clone()))) {
+            return known;
+        }
+        let kept = QUOTED.with(|q| q.borrow().is_some()).then(|| v.clone());
+        let quoted = self.quote_once(l, v);
+        if let Some(kept) = kept {
+            QUOTED.with(|q| q.borrow_mut().as_mut().map(|m| m.insert(key, (kept, quoted.clone()))));
+        }
+        quoted
+    }
+
+    fn quote_once(&self, l: Lvl, v: Rc<Value>) -> Rc<Core> {
         let v = self.force(v);
         Rc::new(match &*v {
             Value::Type(n) => Core::Type(*n),
@@ -515,7 +554,25 @@ impl Checker {
     }
 }
 
+/// What a value came to, by its address and `K`, while a memo is kept: the
+/// value kept with it, so that its address is not another's meanwhile.
+type Memo<K, T> = std::cell::RefCell<Option<std::collections::HashMap<(*const Value, K), (Rc<Value>, T)>>>;
+
+/// Start keeping what a memo below keeps, unless it is already: whether this
+/// is the outermost, which is to stop it.
+fn begin<K, T>(memo: &'static std::thread::LocalKey<Memo<K, T>>) -> bool {
+    memo.with(|m| {
+        let mut m = m.borrow_mut();
+        let outermost = m.is_none();
+        m.get_or_insert_with(Default::default);
+        outermost
+    })
+}
+
 thread_local! {
-    /// What each value forced to, while a `force` runs (see [`Checker::force`]).
-    static FORCED: std::cell::RefCell<Option<std::collections::HashMap<*const Value, (Rc<Value>, Rc<Value>)>>> = const { std::cell::RefCell::new(None) };
+    /// What each value forced to with the instances being opened, while a
+    /// `force` runs (see [`Checker::force`]).
+    static FORCED: Memo<Vec<usize>, Rc<Value>> = const { std::cell::RefCell::new(None) };
+    /// What each value quoted to at each level, while a `quote_shared` runs.
+    static QUOTED: Memo<Lvl, Rc<Core>> = const { std::cell::RefCell::new(None) };
 }
