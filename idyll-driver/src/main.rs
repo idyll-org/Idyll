@@ -222,6 +222,35 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// Every name a file binds and uses, with each one's type: what an
+    /// editor shows of a name, its definition and uses (see docs/EDITOR.md).
+    /// The file is read as a module of its package, offline.
+    Names {
+        /// The `.idl` file.
+        file: PathBuf,
+        /// Write JSON, for an editor to read.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rename the name written at a byte of a file, wherever it is meant: in
+    /// the file, and for a `@pub` name in the rest of its package. Says the
+    /// edits; `--write` makes them.
+    Rename {
+        /// The `.idl` file.
+        file: PathBuf,
+        /// The byte, from 0, of the name in the file.
+        #[arg(long, value_name = "BYTE")]
+        at: usize,
+        /// Its new name.
+        #[arg(long, value_name = "NEW")]
+        to: String,
+        /// Write JSON, for an editor to read.
+        #[arg(long)]
+        json: bool,
+        /// Make the edits, in place.
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 /// `-p`, `--workspace` and `--exclude` -- which members of a workspace a
@@ -478,7 +507,56 @@ fn command() -> ExitCode {
                 }
             }
         }
+        Some(Cmd::Names { file, json }) => names(&file, json),
+        Some(Cmd::Rename { file, at, to, json, write }) => rename(&file, at, &to, json, write),
     }
+}
+
+/// `idyll names`: what the editor reads is all that is written.
+fn names(file: &Path, json: bool) -> ExitCode {
+    use idyll::editor::names;
+    status::disable();
+    match names::read(file) {
+        Ok(read) => {
+            let found = names::names(&read);
+            if json {
+                print!("{}", found.json());
+            } else {
+                print!("{}", found.text(&read.modules[read.this].text));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `idyll rename`: the edits, or why there are none.
+fn rename(file: &Path, at: usize, to: &str, json: bool, write: bool) -> ExitCode {
+    use idyll::editor::{names, rename};
+    status::disable();
+    let refused = |why: String| {
+        if json {
+            print!("{}", rename::json_error(&why));
+        }
+        eprintln!("error: {why}");
+        ExitCode::FAILURE
+    };
+    let read = match names::read(file) {
+        Ok(read) => read,
+        Err(why) => return refused(why),
+    };
+    let edits = match rename::rename(&read, at, to) {
+        Ok(edits) => edits,
+        Err(why) => return refused(why),
+    };
+    if write && let Err(why) = rename::write(&edits) {
+        return refused(why);
+    }
+    print!("{}", if json { rename::json(&edits) } else { rename::text(&edits) });
+    ExitCode::SUCCESS
 }
 
 /// `result`'s value, or its error said and the process ended.
