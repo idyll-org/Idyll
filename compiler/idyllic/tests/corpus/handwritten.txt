@@ -677,6 +677,12 @@ area r = 3.25 * r * r
 
 (1.5 + 2.25, half * 3.0, area 2.0, 1.0 / 4.0, 2.5 < 2.0, floor (0.0 - 2.5), "${0.1 + 0.2} ${half:?}", 2.0 == 2.0)
 %%%
+-- NaN: every ordered comparison with it is false, and only != is true; through PartialOrd's defaults too
+nan : Float
+nan = 0.0 / 0.0
+
+(nan < 1.0, nan <= 1.0, nan > 1.0, nan >= 1.0, 1.0 <= nan, nan == nan, nan != nan, toFloat32 nan <= 1.0, Just nan <= Just 1.0, 1.0 <= 1.0, Just 2.0 >= Just 1.0)
+%%%
 -- conversions between number types, each keeping the low bits of what it narrows
 (toInt8 300, toUInt8 (0 - 1), toInt (toInt8 200), toFloat 3, toFloat32 (toFloat 7), toFloat64 (1.5 : Float32), toInt64 (5 : Int16), toUInt16 (toInt8 (0 - 1)), toFloat (toUInt64 (0 - 1)))
 %%%

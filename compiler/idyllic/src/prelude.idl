@@ -63,10 +63,12 @@ trait PartialEq a => PartialOrd (a : Type) where
   (<) : (x : [] a) -> (y : [] a) -> Bool
   (>) : (x : [] a) -> (y : [] a) -> Bool
   (>) x y = y < x
+  -- `<` or `==`, and not `not (>)`: in a partial order two values may be
+  -- neither, as a float is with NaN, and then `<=` and `>=` are false.
   (<=) : (x : [] a) -> (y : [] a) -> Bool
-  (<=) x y = if y < x then False else True
+  (<=) x y = if x < y then True else x == y
   (>=) : (x : [] a) -> (y : [] a) -> Bool
-  (>=) x y = if x < y then False else True
+  (>=) x y = if y < x then True else x == y
 
 instance PartialEq Int where
   (==) = intEq
@@ -193,20 +195,23 @@ uint64Ge x y = if uint64Lt x y then False else True
 floatGt : (x : [] Float) -> (y : [] Float) -> Bool
 floatGt x y = floatLt y x
 
+-- A float's `<=` is `<` or `==`, and not `not (>)`: where either side is
+-- NaN, IEEE has every ordered comparison false (and only `!=` true), and
+-- `not (y < x)` would be true there.
 floatLe : (x : [] Float) -> (y : [] Float) -> Bool
-floatLe x y = if floatLt y x then False else True
+floatLe x y = if floatLt x y then True else floatEq x y
 
 floatGe : (x : [] Float) -> (y : [] Float) -> Bool
-floatGe x y = if floatLt x y then False else True
+floatGe x y = if floatLt y x then True else floatEq x y
 
 float32Gt : (x : [] Float32) -> (y : [] Float32) -> Bool
 float32Gt x y = float32Lt y x
 
 float32Le : (x : [] Float32) -> (y : [] Float32) -> Bool
-float32Le x y = if float32Lt y x then False else True
+float32Le x y = if float32Lt x y then True else float32Eq x y
 
 float32Ge : (x : [] Float32) -> (y : [] Float32) -> Bool
-float32Ge x y = if float32Lt x y then False else True
+float32Ge x y = if float32Lt y x then True else float32Eq x y
 
 charLt : (x : [] Char) -> (y : [] Char) -> Bool
 charLt x y = intLt (charCode x) (charCode y)
@@ -1103,10 +1108,10 @@ putStrLn s = putStr (s ++ "\n")
 infixl 1 |>
 infixr 0 <|
 
-(|>) : {a b : Type} -> (x : a) -> (f : a -> b ! e) -> b ! e
+(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e
 x |> f = f x
 
-(<|) : {a b : Type} -> (f : a -> b ! e) -> (x : a) -> b ! e
+(<|) : {a b : Type} -> {r : Grade} -> (f : (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
 f <| x = f x
 
 printInt : (n : [] Int) -> () ! Console

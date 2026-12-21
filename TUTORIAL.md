@@ -655,7 +655,10 @@ times : (_ : [1] Int) -> (_ : [1] Int) -> Int
 ```
 
 `x |> f` is `f x`, so that a pipeline reads in the order it runs. `f <| x`
-is `f x` too, and saves a pair of parentheses:
+is `f x` too, and saves a pair of parentheses. Both take `x` at the grade
+`f` takes it at, whatever that is, so a function that uses its argument
+twice, or a builder that may leave it unused (`{ o | width = w }`), goes
+through them as a linear one does:
 
 ```idris
 > 3 |> (\(n : Int) -> n * 2) |> (\(n : Int) -> n + 1)
@@ -1254,7 +1257,8 @@ likes, as Rust's borrow theirs, so what it compares is unrestricted.
 Std's `Cmp` has `Ord`, for types whose every two values are ordered:
 `compare` says how (from `<`, unless an instance says better), and `min`,
 `max` and `clamp` want it. A type of your own needs only `==` and `<`; the
-rest are defaults:
+rest are defaults, `x <= y` being `x < y` or `x == y`, so that two values
+that are neither (a `Float` and NaN) are not `<=` either way:
 
 ```idris
 data Size = Small | Large

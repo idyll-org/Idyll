@@ -129,3 +129,29 @@ fn a_literal_at_a_type_with_an_instance_is_read_through_it() {
     // and a type that is no number, with no instance, still wants one of its own
     assert!(rejected(&format!("{nat}wrong : Vec 2 Int\nwrong = Vec.Cons 1 Vec.Nil\n\n1\n")).iter().any(|e| e.starts_with("type mismatch")));
 }
+
+/// Every ordered comparison with NaN is false, as IEEE has it, and only `!=`
+/// is true: `<=` is `<` or `==`, not `not (>)`. The same on Glade, which
+/// the REPL runs, and on Silo, as native code; and through `PartialOrd`'s
+/// defaults, which a derived instance (`Maybe`'s) and a generic function use.
+#[test]
+fn a_comparison_with_nan_is_false_and_only_not_equal_is_true() {
+    let src = "nan : Float\nnan = 0.0 / 0.0\n\n\
+               nan32 : Float32\nnan32 = toFloat32 nan\n\n\
+               atMost : {a : Type} -> PartialOrd a => (x : [] a) -> (y : [] a) -> Bool\natMost x y = x <= y\n\n\
+               ((nan < 1.0, nan <= 1.0, nan > 1.0, nan >= 1.0, 1.0 <= nan, 1.0 >= nan, nan == nan, nan != nan), \
+               (nan32 <= 1.0, nan32 >= 1.0, 1.0 <= nan32, nan32 != nan32), \
+               (Just nan <= Just 1.0, Just 1.0 >= Just nan, atMost nan 1.0, atMost 1.0 nan), \
+               (1.0 <= 1.0, 1.0 >= 1.0, 1.0 <= 2.0, 2.0 >= 1.0, 2.0 <= 1.0, (1.5 : Float32) <= 1.5, Just 1.0 <= Just 1.0, atMost 1 2))\n";
+    // (a tuple is pairs nested to the right, so the last group is shown flat)
+    let want = "((False, False, False, False, False, False, False, True), \
+                (False, False, False, True), \
+                (False, False, False, False), \
+                True, True, True, True, False, True, True, True)";
+    assert_eq!(value(src).0, want);
+    let package = pipeline::PackageSource::single("Main", "src/Main.idl", src);
+    for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
+        let out = pipeline::run_package_on(&package, &OPTIONS, Vec::new(), runtime);
+        assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v == want), "on {runtime:?}: {:?}", out.evaluation);
+    }
+}
