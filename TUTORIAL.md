@@ -3014,7 +3014,7 @@ The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
 ```idris
-effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
 with these operations (and `Maybe` and `Result` declared alongside,
@@ -3023,8 +3023,9 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | Effect | Operations |
 | --- | --- |
 | `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
+| `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
 | `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool` |
-| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool` |
+| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
 | `Test` | `fail : String -> ()`, which stops the program (`Std.Test` has the assertions) |
@@ -3587,8 +3588,8 @@ is nothing to install.
 | `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
 | `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digitChar`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
 | `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
-| `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there |
-| `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ... |
+| `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `readText`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there; `withStdin` (the bytes `readExact` reads given) |
+| `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ...; `run "git" #["status"]`, another program run to its end, its `Output`'s `status`, `stdout` and `stderr` kept, `runOk`, `runInherit`, and a `Command` built with `command`, `withArgs`, `withDir` and `withEnv` and run with `runCommand` |
 | `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
 | `Std.Log` | the prelude's `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |

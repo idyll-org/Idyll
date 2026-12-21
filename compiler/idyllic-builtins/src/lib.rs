@@ -375,6 +375,18 @@ pub enum Native {
     FfiAnswerInt,
     FfiAnswerFloat,
     FfiAnswerText,
+    /// `EnvVar : Type`: a variable set for a program run, as the runtime's
+    /// `(name, value)` (`Process`'s `spawnCaptured`, `Std.Process`)
+    EnvVar,
+    /// `String -> String -> EnvVar`
+    EnvVarOf,
+    /// `ProcessOutput : Type`: what a program run with its output kept
+    /// answered, `(status, stdout, stderr)`
+    ProcessOutput,
+    /// `ProcessOutput -> Int`, `ProcessOutput -> String` (twice)
+    ProcessStatus,
+    ProcessStdout,
+    ProcessStderr,
     /// `Task : Type -> Type`: a green thread, which answers an `a` (see
     /// `Std.Thread`)
     Task,
@@ -430,7 +442,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 66] = [
+    pub const NAMED: [Native; 72] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -476,6 +488,12 @@ impl Native {
         Native::FfiAnswerInt,
         Native::FfiAnswerFloat,
         Native::FfiAnswerText,
+        Native::EnvVar,
+        Native::EnvVarOf,
+        Native::ProcessOutput,
+        Native::ProcessStatus,
+        Native::ProcessStdout,
+        Native::ProcessStderr,
         Native::Task,
         Native::Channel,
         Native::TVar,
@@ -554,6 +572,12 @@ impl Native {
             Native::FfiAnswerInt => "ffiAnswerInt",
             Native::FfiAnswerFloat => "ffiAnswerFloat",
             Native::FfiAnswerText => "ffiAnswerText",
+            Native::EnvVar => "EnvVar",
+            Native::EnvVarOf => "envVar",
+            Native::ProcessOutput => "ProcessOutput",
+            Native::ProcessStatus => "processStatus",
+            Native::ProcessStdout => "processStdout",
+            Native::ProcessStderr => "processStderr",
             Native::Task => "Task",
             Native::Channel => "Channel",
             Native::TVar => "TVar",
@@ -584,7 +608,7 @@ impl Native {
 
     /// A type constructor, rather than an operation: erased at run time.
     pub fn is_type(self) -> bool {
-        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar)
+        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar)
     }
 
     /// A type whose values are linear: never shared, so changed in place
@@ -648,7 +672,7 @@ impl Native {
     pub fn arity(self) -> usize {
         match self {
             Native::Num(op, _) => op.arity(),
-            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar => 0,
+            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar => 0,
             Native::ThreadSpawn
             | Native::ThreadAwait
             | Native::ThreadYield
@@ -689,7 +713,10 @@ impl Native {
             | Native::BytesFromHex
             | Native::FfiAnswerInt
             | Native::FfiAnswerFloat
-            | Native::FfiAnswerText => 1,
+            | Native::FfiAnswerText
+            | Native::ProcessStatus
+            | Native::ProcessStdout
+            | Native::ProcessStderr => 1,
             Native::ArrayAt
             | Native::ArrayPush
             | Native::ArrayConcat
@@ -697,7 +724,8 @@ impl Native {
             | Native::MArrayGet
             | Native::SetRef
             | Native::StringByteAt
-            | Native::StringCompare => 2,
+            | Native::StringCompare
+            | Native::EnvVarOf => 2,
             Native::ArrayGetOr
             | Native::ArraySet
             | Native::ArraySlice

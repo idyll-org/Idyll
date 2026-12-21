@@ -1,7 +1,33 @@
 -- The running program, beyond the prelude's `Process` effect (`exit`,
--- `argv`, `args`, `getEnv`, ...).
+-- `argv`, `args`, `getEnv`, ...), and other programs run from it.
+--
+--   use Std.Process (Output, run)
+--
+--   main : () -> () ! Eff
+--   main () = case run "git" #["rev-parse", "HEAD"] of
+--     Ok out -> if out.status == 0 then putStr out.stdout else putErr out.stderr
+--     Err why -> putErr ("git did not start: " ++ why ++ "\n")
+--
+-- `run` waits for the program to end and keeps what it wrote: its exit
+-- status, its standard output and its standard error, each as text (bytes
+-- that are not UTF-8 become U+FFFD). `Err` is only for a program that could
+-- not be started, one not found say; one that started and failed is `Ok`
+-- with a status other than 0. The program is looked for on `PATH` unless
+-- its name has a `/` in it, and it reads no input: it is given this
+-- program's standard input, which it should not read while this one does.
+--
+-- A `Command` says more: the directory it runs in, and variables set for it
+-- on top of this program's environment.
+--
+--   command "make" |> withArgs #["-j", "4"] |> withDir "build" |> withEnv "CC" "clang" |> runCommand
+--
+-- `runInherit` and `runCommandInherit` let the program write where this one
+-- does, to a terminal say, and answer only its status. There is no way yet
+-- to write to a program's input as it runs, or read its output a piece at a
+-- time: each waits for the program to end.
 
 use Std.Maybe (withDefault, isJust)
+use Std.Collections.List as L
 
 -- How many arguments the program was given.
 @pub
@@ -37,3 +63,103 @@ exitSuccess u = exit 0
 @pub
 exitFailure : () -> () ! Process
 exitFailure u = exit 1
+
+-- --- other programs ----------------------------------------------------------
+
+-- A program to run: its name or path, its arguments, the directory it runs
+-- in (this program's, if `Nothing`), and variables set for it on top of
+-- this program's environment, the later of two with one name winning. Its
+-- fields are boxes, so that `withDir` can drop the directory it had and
+-- each `with..` still take a command once, as `|>` gives it.
+@pub
+record Command = {
+  program : String [],
+  args : (List String) [],
+  dir : (Maybe String) [],
+  env : (List (String, String)) []
+}
+
+-- What a program run to its end answered: its exit status, -1 where a
+-- signal ended it, and what it wrote to standard output and standard error.
+@pub
+record Output = {
+  status : Int,
+  stdout : String,
+  stderr : String
+}
+
+-- `program`, with no arguments, here, in this program's environment.
+@pub
+command : String -> Command
+command program = Command { program = [program], args = [Nil], dir = [Nothing], env = [Nil] }
+
+-- One more argument, after those it has.
+@pub
+withArg : String -> (c : [1] Command) -> Command
+withArg a (Command { program = p, args = bxs, dir = d, env = vs }) =
+  let [xs] = bxs in Command { program = p, args = [L.append xs (a :: Nil)], dir = d, env = vs }
+
+-- More arguments, after those it has.
+@pub
+withArgs : List String -> (c : [1] Command) -> Command
+withArgs more (Command { program = p, args = bxs, dir = d, env = vs }) =
+  let [xs] = bxs in Command { program = p, args = [L.append xs more], dir = d, env = vs }
+
+-- Run it in `dir`, which a relative path is from this program's.
+@pub
+withDir : String -> (c : [1] Command) -> Command
+withDir dir (Command { program = p, args = xs, dir = bd, env = vs }) =
+  let [d] = bd in Command { program = p, args = xs, dir = [Just dir], env = vs }
+
+-- Set the variable `name` to `value` for it.
+@pub
+withEnv : String -> String -> (c : [1] Command) -> Command
+withEnv name value (Command { program = p, args = xs, dir = d, env = bvs }) =
+  let [vs] = bvs in Command { program = p, args = xs, dir = d, env = [L.append vs ((name, value) :: Nil)] }
+
+-- Run it to its end, keeping what it wrote: `Err` if it could not be
+-- started.
+@pub
+runCommand : (c : [1] Command) -> Result String Output ! Process
+runCommand (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
+  let [p] = bp in let [xs] = bxs in let [d] = bd in let [vs] = bvs in
+  case spawnCaptured p (arrayFromList xs) d (envOf vs) of
+  Ok out -> Ok (Output { status = processStatus out, stdout = processStdout out, stderr = processStderr out })
+  Err why -> Err why
+
+-- Run it to its end, writing where this program does: its exit status, or
+-- `Err` if it could not be started.
+@pub
+runCommandInherit : (c : [1] Command) -> Result String Int ! Process
+runCommandInherit (Command { program = bp, args = bxs, dir = bd, env = bvs }) =
+  let [p] = bp in let [xs] = bxs in let [d] = bd in let [vs] = bvs in
+  spawnInherited p (arrayFromList xs) d (envOf vs)
+
+-- Run `program` with `args` to its end, keeping what it wrote.
+@pub
+run : String -> List String -> Result String Output ! Process
+run program args = runCommand (withArgs args (command program))
+
+-- Run `program` with `args` to its end, writing where this program does:
+-- its exit status.
+@pub
+runInherit : String -> List String -> Result String Int ! Process
+runInherit program args = runCommandInherit (withArgs args (command program))
+
+-- What `program` wrote to standard output, if it started and ended with
+-- status 0; otherwise `Err` with why it did not start, or with its status
+-- and what it wrote to standard error.
+@pub
+runOk : String -> List String -> Result String String ! Process
+runOk program args = case run program args of
+  Err why -> Err why
+  Ok out -> if out.status == 0 then Ok out.stdout
+    else Err (program ++ " exited with status " ++ showInt out.status ++ ": " ++ out.stderr)
+
+-- Whether it ended with status 0.
+@pub
+succeeded : Output -> Bool
+succeeded out = out.status == 0
+
+envOf : List (String, String) -> Array EnvVar
+envOf vars = arrayFromList (L.map (\(v : (String, String)) -> case v of (name, value) -> envVar name value) vars)
