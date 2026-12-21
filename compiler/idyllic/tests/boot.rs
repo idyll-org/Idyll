@@ -401,3 +401,68 @@ fn boot_orders_the_corners_as_this_compiler_does() {
         renumbered,
     );
 }
+
+#[test]
+fn boot_checks_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    agree_on(
+        boot(),
+        &["types", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs(),
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// What the corpus has few of, of what boot/'s checker does so far: grades
+/// worked out from uses, generalised signatures, holes and goals, implicit
+/// and auto arguments, matching and its errors, termination, positivity,
+/// literals at their types.
+const TYPE_CORNERS: &[&str] = &[
+    // grades worked out from uses
+    "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
+    "pair : {a : Type} -> a -> (a, a)\npair x = (x, x)\nfirst : {a b : Type} -> (a, b) -> a\nfirst p = case p of\n  (x, y) -> x",
+    // signatures generalised over what they leave out
+    "data Vec : Int -> Type -> Type where\n  VNil : Vec 0 a\nlen : Vec n a -> Int\nlen v = 0",
+    "id2 : a -> a\nid2 x = x\nk : a -> b -> a\nk x y = x",
+    // holes and goals
+    "f : Int -> Int\nf x = _\ng : Int\ng = ?todo\nh : Bool\nh = _ ",
+    // implicit arguments, given and worked out
+    "id3 : {a : Type} -> a -> a\nid3 x = x\nn : Int\nn = id3 {Int} 3\nm = id3 True",
+    // auto arguments and instances
+    "trait Sized (a : Type) where\n  size : a -> Int\ninstance Sized Bool where\n  size b = 1\ninstance Sized Int where\n  size n = n\ntotal : {a : Type} -> Sized a => a -> a -> Int\ntotal x y = size x + size y\nz = total True False",
+    "trait Def (a : Type) where\n  def : a\ninstance Def Int where\n  def = 0\ninstance Def Int where\n  def = 1\nx : Int\nx = def",
+    "w : Int\nw = display 3 == \"3\"",
+    // matching: missing, unreachable, impossible, wrong fields
+    "data T = A | B | C\nuse T.*\nf : T -> Int\nf A = 1\nf B = 2\ng : T -> Int\ng A = 1\ng x = 2\ng B = 3\nh : T -> Int\nh (A x) = 1\nh y = 0",
+    "data N = Z | S N\nuse N.*\ndata LTE : N -> N -> Type where\n  LZ : LTE Z n\n  LS : LTE m n -> LTE (S m) (S n)\nnope : LTE (S n) Z -> Int\nnope p impossible\nback : LTE (S m) (S n) -> LTE m n\nback (LS p) = p",
+    // termination: structural, lexicographic, counting, and not
+    "data N = Z | S N\nuse N.*\nplus : N -> N -> N\nplus Z m = m\nplus (S n) m = S (plus n m)\nack : N -> N -> N\nack Z n = S n\nack (S m) Z = ack m (S Z)\nack (S m) (S n) = ack m (ack (S m) n)\nloop : N -> N\nloop n = loop n",
+    "down : Int -> Int\ndown n = if n <= 0 then 0 else down (n - 1)\nup : Int -> Int -> Int\nup i n = if i < n then up (i + 1) n else i\nbad : Int -> Int\nbad n = bad (n - 1)",
+    // what computes in types
+    "data N = Z | S N\nuse N.*\nplus : N -> N -> N\nplus Z m = m\nplus (S n) m = S (plus n m)\ndata V : N -> Type where\n  VN : V Z\n  VC : Int -> V n -> V (S n)\nappend : V n -> V m -> V (plus n m)\nappend VN ys = ys\nappend (VC x xs) ys = VC x (append xs ys)",
+    // positivity
+    "data Bad = Bad (Bad -> Int)\ndata Good = Good (Int -> Good)\ndata Rose = Rose (List Rose)",
+    // literals at their types, and at a type variable
+    "f : {a : Type} -> Integer a => a\nf = 3\ng : Int\ng = 2 + 3 * 4\nh = 5",
+    // universes
+    "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\nbad : Int\nbad = case (P.MkP {Type} {Int}) of\n  _ -> 1",
+];
+
+#[test]
+fn boot_checks_the_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs: Vec<(String, String)> =
+        TYPE_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
