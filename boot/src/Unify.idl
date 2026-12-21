@@ -500,6 +500,79 @@ keptApps acc (k :: rest) i len = keptApps (if k then CApp acc (CVar (len - 1 - i
 lamsX : (i : Int) -> (len : Int) -> (body : Core) -> Core ! Div
 lamsX i len body = if i >= len then body else CLam ("x" ++ showInt i) (lamsX (i + 1) len body)
 
+-- A lambda whose type is inferred, of the binder at level `binder` of type
+-- `dom`, and `cod` what its body is, at level `l`: every row variable still
+-- to be found in `cod` that is applied to the binder pruned of it, so that
+-- an application does not put its argument in the row (`?e xs 3`), where
+-- nothing could solve it. Not for a binder a row might mention, an effect
+-- or a type (or a function to one).
+@pub
+detachRows : (t : Tc) -> (binder : Int) -> (dom : Value) -> (l : Int) -> (cod : Value) -> () ! Checks
+detachRows t binder dom l cod = if mayBeInARow t l dom then () else detachRowsIn t binder l cod
+
+-- Whether something of this type might be, or be in, an effect of a row.
+mayBeInARow : (t : Tc) -> (l : Int) -> (ty : Value) -> Bool ! Checks
+mayBeInARow t l ty = case force t ty of
+  VType n -> True
+  VPi name i g it d c -> mayBeInARow t (l + 1) (apply t c (V.vvar l name))
+  v -> (case rowKind t v of { Just k -> True; Nothing -> False })
+
+detachRowsIn : (t : Tc) -> (binder : Int) -> (l : Int) -> (v : Value) -> () ! Checks
+detachRowsIn t binder l v = case force t v of
+  VFlex m sp -> (case patternLevels t sp Nil of
+    Just ks -> if isRowMeta t m and T.member binder ks then (let _ = prune t m (allBut binder ks) in ()) else detachSpine t binder l sp
+    Nothing -> detachSpine t binder l sp)
+  VRigid k n sp -> detachSpine t binder l sp
+  VOpaque u n sp -> detachSpine t binder l sp
+  VStuck h sp ->
+    let _ = detachRowsIn t binder l h in
+    detachSpine t binder l sp
+  VPi name i g it d c ->
+    let _ = detachRowsIn t binder l g in
+    let _ = detachRowsIn t binder l it in
+    let _ = detachRowsIn t binder l d in
+    detachRowsIn t binder (l + 1) (apply t c (V.vvar l name))
+  VComp a e ->
+    let _ = detachRowsIn t binder l a in
+    detachRowsIn t binder l e
+  VRow r -> detachAll t binder l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r)))
+  VBoxTy g a ->
+    let _ = detachRowsIn t binder l g in
+    detachRowsIn t binder l a
+  _ -> ()
+
+detachSpine : (t : Tc) -> (binder : Int) -> (l : Int) -> (sp : List Elim) -> () ! Checks
+detachSpine t binder l Nil = ()
+detachSpine t binder l (EApp a :: rest) =
+  let _ = detachRowsIn t binder l a in
+  detachSpine t binder l rest
+detachSpine t binder l (e :: rest) = detachSpine t binder l rest
+
+detachAll : (t : Tc) -> (binder : Int) -> (l : Int) -> (vs : List Value) -> () ! Checks
+detachAll t binder l Nil = ()
+detachAll t binder l (v :: rest) =
+  let _ = detachRowsIn t binder l v in
+  detachAll t binder l rest
+
+-- A spine's arguments, in order, if they are distinct variables.
+patternLevels : (t : Tc) -> (sp : List Elim) -> (seen : List Int) -> Maybe (List Int) ! Checks
+patternLevels t Nil seen = Just Nil
+patternLevels t (EApp v :: rest) seen = case force t v of
+  VRigid k n Nil -> if T.member k seen then Nothing else (case patternLevels t rest (k :: seen) of
+    Just more -> Just (k :: more)
+    Nothing -> Nothing)
+  _ -> Nothing
+patternLevels t (e :: rest) seen = Nothing
+
+isRowMeta : (t : Tc) -> (m : Int) -> Bool ! Checks
+isRowMeta t m = case T.metaEntry t m of
+  Unsolved (MetaInfo o (Just (MetaTy ts s ty)) sp) -> (case rowKind t ty of { Just k -> True; Nothing -> False })
+  _ -> False
+
+allBut : (k : Int) -> (ks : List Int) -> List Bool
+allBut k Nil = Nil
+allBut k (x :: rest) = (if x == k then False else True) :: allBut k rest
+
 -- Whether a solution for a meta that must be a type in `Type n` is larger.
 @pub
 universeViolation : (t : Tc) -> (info : MetaInfo) -> (solution : Value) -> Maybe String ! Checks
