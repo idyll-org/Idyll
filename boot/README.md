@@ -3,9 +3,9 @@
 The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
 builds itself. It is the same compiler as the Rust one (`compiler/`),
 written a pass at a time, and each pass is held to the Rust compiler's on
-the same programs before the next is begun, as MeadowBoot was to Meadow's.
-It takes over from front/, the compiler written in Meadow, which was
-removed with Meadow; what front/ had and the Rust compiler has not is to
+the same programs before the next is begun. It takes over from front/,
+the compiler that shipped as `idyll` before it, which was removed from
+the repository; what front/ had and the Rust compiler has not is to
 come here (*front/'s features, to port*, below).
 
 ## Where it is
@@ -17,7 +17,7 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 71 corners; one float left (below) |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Check.idl` | begun: the first slice (below) agrees with `idyllic-typecheck` on every program it checks, 850 of them and the 815 refused before it, and 17 corners; 246 left `(unsupported ..)`, nearly all for effects |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Check.idl` | begun: the first slice (below) agrees with `idyllic-typecheck` on every program it checks, 850 of them and the 815 refused before it, and 19 corners; 246 left `(unsupported ..)`, nearly all for effects |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -27,14 +27,14 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1911 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
-22 more of dependency order, and 17 of checking.
+22 more of dependency order, and 19 of checking.
 
 ## How it is checked
 
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
 `== <file>`. `compiler/idyllic/tests/boot.rs`
 builds boot/ with the Rust compiler, as native code on Silo (`idyllic boot
--o ..`, which needs `meadow` on the `PATH`), runs it over every program,
+-o ..`, which needs `silo` on the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
 written the same way, with the harness in `tests/support/differential.rs`.
 
@@ -239,7 +239,7 @@ What the next slices are, in order of what the corpus wants:
 
 ## front/'s features, to port
 
-front/, the compiler written in Meadow, was the `idyll` that shipped, and
+front/, the earlier compiler, was the `idyll` that shipped, and
 had these, which the Rust compiler has not. They were removed with it, and
 come here once the passes they stand on are (most need the checker). front/
 itself is in `port/front/`, unbuilt, the source they are ported from;
@@ -285,10 +285,9 @@ The order, each step checked before the next:
    with the Rust compiler as stage 0 until a release built without it has
    passed everything once.
 
-After that, and not before: Meadow's compiler in Idyll (Meadow's
-`docs/MEADOW-IN-IDYLL.md`, ported from MeadowBoot), and both runtimes,
-Glade and Silo, in Idyll's low-level fragment (`docs/LOW.md`), matching
-the Rust runtimes exactly, behind the C interface they have now.
+After that, and not before: both runtimes, Glade and Silo, in Idyll's
+low-level fragment (`docs/LOW.md`), matching the Rust runtimes exactly,
+behind the C interface they have now.
 
 ## Writing it
 

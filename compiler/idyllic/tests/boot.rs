@@ -419,7 +419,7 @@ fn boot_checks_as_this_compiler_does() {
 /// What the corpus has few of, of what boot/'s checker does so far: grades
 /// worked out from uses, generalised signatures, holes and goals, implicit
 /// and auto arguments, matching and its errors, termination, positivity,
-/// literals at their types.
+/// literals at their types, a local lambda's row.
 const TYPE_CORNERS: &[&str] = &[
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
@@ -449,6 +449,9 @@ const TYPE_CORNERS: &[&str] = &[
     "f : {a : Type} -> Integer a => a\nf = 3\ng : Int\ng = 2 + 3 * 4\nh = 5",
     // universes
     "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\nbad : Int\nbad = case (P.MkP {Type} {Int}) of\n  _ -> 1",
+    // a local lambda's row, still to be found, is not one for each argument
+    "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3",
+    "h : Int -> (Int, Int)\nh k =\n  let f = \\(m : Int) -> \\(n : Int) -> (\\x -> x + m) <| n in\n  (f 1 2, f k k)",
 ];
 
 #[test]
