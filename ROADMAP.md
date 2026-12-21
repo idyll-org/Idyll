@@ -1249,7 +1249,9 @@ shows a type.
   `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
   than handle there.
 - [ ] **Macros**.
-- [ ] **A debugger**.
+- [ ] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
+  writes with positions and names, started by `idyll dap` and VS Code's F5
+  (design: `docs/DEBUGGER.md`).
 - [x] **An installer**, `idyllup` (idyll-org/idyllup): `idyllup install`
   (the stable build), `idyllup install nightly` or `edge`, `idyllup
   default` and `idyllup update`, each build a toolchain of its own, with
