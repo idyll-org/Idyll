@@ -66,7 +66,7 @@ async function testFunction(target) {
   if (command && !tests) {
     return vscode.window.showErrorMessage(
       `\`${command}\` cannot run a single test: it has no \`idyll test --exact\`. ` +
-        "Install a newer one (`idyllup install idyll`), or set `idyll.driver.path` to it."
+        "Install a newer one (`idyllup install`), or set `idyll.driver.path` to it."
     );
   }
 

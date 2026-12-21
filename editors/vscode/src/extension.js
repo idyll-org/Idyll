@@ -59,7 +59,7 @@ function start() {
     window
       .showErrorMessage(
         `Could not start the Idyll language server (\`${command} lsp\`): ${err.message}. ` +
-          "Install it (`idyllup install idyll`) or set `idyll.server.path` to it. Syntax highlighting " +
+          "Install it (`idyllup install`) or set `idyll.server.path` to it. Syntax highlighting " +
           "works without it.",
         "Open Settings"
       )
