@@ -128,8 +128,9 @@ impl Checker {
     /// value, which stops the program if it is reached.
     fn elab_goal(&mut self, ctx: &Ctx, node: NodeId, name: &str, ty: VTy) -> Rc<Core> {
         let from = self.local_from.min(ctx.lvl);
-        let context = ctx.binders[from..]
-            .iter()
+        let context = ctx
+            .binders
+            .iter_from(from)
             .enumerate()
             .filter(|(_, b)| !b.name.starts_with('#') && b.name != "_")
             .map(|(i, b)| (b.name.clone(), b.ty.clone(), b.grade.clone(), from + i))

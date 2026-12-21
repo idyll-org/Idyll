@@ -115,6 +115,7 @@ mod matching;
 pub mod natives;
 mod overloads;
 pub mod packages;
+pub mod persistent;
 pub mod prune;
 mod positivity;
 mod sequences;
@@ -126,6 +127,7 @@ pub mod value;
 
 use self::core::{Core, Lvl, MetaVar};
 use self::value::{vvar, Env, Poly, VTy, Value};
+use self::persistent::{PMap, PVec};
 use idyllic_ast::Icit;
 use idyllic_builtins::{Builtin, Prim};
 use idyllic_diagnostics::Diagnostic;
@@ -1096,10 +1098,11 @@ enum Entry {
 pub struct Ctx {
     lvl: Lvl,
     env: Env,
-    /// outermost first, so the index is the level
-    binders: Vec<Binder>,
+    /// outermost first, so the index is the level (shared with the
+    /// contexts this one was made from and into: see [`persistent`])
+    binders: PVec<Binder>,
     /// by name unique
-    names: HashMap<usize, Entry>,
+    names: PMap<Entry>,
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
@@ -1124,7 +1127,7 @@ impl Ctx {
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
         let mut ctx =
-            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new() };
+            Ctx { lvl: 0, env: Env::empty(), binders: PVec::new(), names: PMap::new(), splits: HashMap::new() };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {

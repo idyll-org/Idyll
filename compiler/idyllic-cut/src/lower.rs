@@ -39,6 +39,7 @@ use idyllic_typecheck::grade::Grade;
 use idyllic_typecheck::typer::{self, Scope, Typer};
 use idyllic_typecheck::value::Value;
 use idyllic_typecheck::{RecDef, TypeCheckResult};
+use idyllic_typecheck::persistent::PVec;
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -172,7 +173,7 @@ enum Slot {
 
 #[derive(Clone)]
 struct Env {
-    slots: Vec<Slot>,
+    slots: PVec<Slot>,
     scope: Scope,
     /// the fields that are types of the records bound at these levels: the
     /// variable at that level, the field's place, and the descriptor
@@ -267,7 +268,10 @@ struct Lower<'t> {
     package: String,
     /// the unique of each top-level `let`
     toplevel: Vec<usize>,
-    /// the scope at each level the top-level `let`s reach
+    /// the scope at each level the top-level `let`s reach, from the first,
+    /// where there are only the builtins and the primitives: one for each
+    /// definition, which is why what an [`Env`] holds is shared with the
+    /// ones it was made from (see [`Lower::level`])
     levels: Vec<Env>,
     fresh: usize,
     defs: Vec<Def>,
@@ -475,7 +479,7 @@ fn lower_once(
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
     // the context every program starts in: the builtins, then the primitives
-    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
+    let mut env = Env { slots: PVec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
     env.slots.extend(Prim::ALL.iter().map(|p| Slot::Prim(*p)));
     // the top-level definitions, and the scope at each level they reach,
@@ -523,10 +527,10 @@ fn lower_once(
         }
         // (a type family is nothing at run time, but for what it makes of
         // what is told then: see `Lower::family`)
-        if l.levels.iter().find(|e| e.slots.len() == d.lvl).cloned().is_some_and(|at| l.typer.is_type_former(&at.scope, &d.core)) {
+        if l.level(d.lvl).cloned().is_some_and(|at| l.typer.is_type_former(&at.scope, &d.core)) {
             continue;
         }
-        let Some(at) = l.levels.iter().find(|e| e.slots.len() == d.lvl).cloned() else {
+        let Some(at) = l.level(d.lvl).cloned() else {
             l.errors.push(format!("{} is a recursive definition the lowering cannot place", d.name));
             continue;
         };
@@ -689,6 +693,14 @@ fn program_lets_mention(program: &Rc<Core>, n: usize, u: usize) -> bool {
 }
 
 impl Lower<'_> {
+    /// The scope where there are `lvl` variables, if the top-level `let`s
+    /// reach it: the first of [`Lower::levels`] has the builtins and the
+    /// primitives alone, and each after it one more.
+    fn level(&self, lvl: usize) -> Option<&Env> {
+        let at = self.levels.get(lvl.checked_sub(self.levels.first()?.slots.len())?)?;
+        (at.slots.len() == lvl).then_some(at)
+    }
+
     /// `body`, sending its value to `b`, run under a handler for the
     /// prelude's `Abort` that does what Idyll's world does: the message on
     /// standard error, then exit status 1.
@@ -1265,7 +1277,7 @@ impl Lower<'_> {
             return Some(p.clone());
         }
         let d = self.recs.get(&u)?.clone();
-        let at = self.levels.iter().find(|e| e.slots.len() == d.lvl)?.clone();
+        let at = self.level(d.lvl)?.clone();
         let me = self.symbol(u);
         let params = Rc::new(self.params_of(&at, &d.core, me.as_ref()));
         self.rec_params.insert(u, params.clone());
@@ -1297,7 +1309,7 @@ impl Lower<'_> {
         let known = self.learned.known.get(&u).map_or_else(|| here.clone(), |k| k.both(&here));
         self.seen.insert(u, (known.clone(), known.clone()));
         let (top, uses) = self.local.get(&u)?.clone();
-        let Some(base) = self.levels.iter().find(|e| e.slots.len() == top).cloned() else {
+        let Some(base) = self.level(top).cloned() else {
             self.errors.push(format!("{} is defined where the lowering cannot place it", d.name));
             return None;
         };
@@ -1384,7 +1396,7 @@ impl Lower<'_> {
             };
             at.slots.push(slot);
         }
-        let enclosing = match self.levels.iter().position(|e| e.slots.len() == top).and_then(|i| self.toplevel.get(i)) {
+        let enclosing = match top.checked_sub(self.levels[0].slots.len()).filter(|i| *i < self.levels.len()).and_then(|i| self.toplevel.get(i)) {
             Some(t) => self.symbol(*t).unwrap_or_else(|| Symbol::idyll(&self.package, "#entry")),
             None => Symbol::idyll(&self.package, "#entry"),
         };
@@ -2246,7 +2258,7 @@ impl Lower<'_> {
     /// out here for it.
     fn enclosed(&mut self, env: &Env, uses: Uses, symbol: &Symbol, of: Option<typer::Rep>) -> Enclosed {
         let uses = self.told(&env.scope, uses, env.slots.len());
-        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
+        let at = Env { slots: PVec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
         let mut to = Enclosed { env: at, params: Vec::new(), rep_vars: Vec::new(), given: Vec::new(), bound: Vec::new(), rep_names: HashMap::new() };
         for (r, d, a) in &env.keys {
             let (dv, av) = self.carried(&mut to, d, a);
