@@ -194,7 +194,12 @@ pub fn agree_on(
     let pass = args[0];
     let theirs = match dumps_of(exe, args, extra, programs) {
         Ok(d) => d,
-        Err(why) if why.starts_with("no runtime") => {
+        // On CI the runtimes are installed, so their absence is a failure,
+        // not a reason to compare nothing and pass
+        Err(why)
+            if why.starts_with("no runtime")
+                && (std::env::var_os("CI").is_none() || std::env::var_os("IDYLL_BOOT_SKIP").is_some()) =>
+        {
             eprintln!("{why}: nothing was compared");
             return;
         }

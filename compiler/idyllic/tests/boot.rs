@@ -6,7 +6,8 @@
 //!
 //! `boot/` is built once a run, as native code, by this compiler
 //! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
-//! none, the tests say so and pass. `IDYLL_BOOT_SKIP` says not to try.
+//! none, the tests say so and pass, except on CI (`CI` set), where they fail.
+//! `IDYLL_BOOT_SKIP` says not to try.
 
 use std::path::PathBuf;
 use std::process::Command;
