@@ -3095,14 +3095,10 @@ pub(super) fn writable(c: &Rc<Core>) -> bool {
 
 /// Whether there is something still to be found in `c`.
 pub(super) fn unknown_in(c: &Rc<Core>) -> bool {
-    let found = std::cell::Cell::new(false);
-    c.transform(0, &|c, _| {
-        if matches!(**c, Core::Meta(_)) {
-            found.set(true);
-        }
-        found.get().then(|| c.clone())
-    });
-    found.get()
+    // (each part once, as it may be shared: see `Checker::quote_shared`)
+    let mut found = false;
+    c.each_node(&mut |c| found |= matches!(**c, Core::Meta(_)));
+    found
 }
 
 /// Whether the universe of the type (or family of types) `c` is at least the

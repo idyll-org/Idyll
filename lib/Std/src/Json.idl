@@ -10,13 +10,16 @@
 -- one gap noted at `stringLit`; it says what is wrong with text that is not
 -- JSON. Text is read first by a scanner over its bytes, written as loops,
 -- which answers only what the grammar would and gives up wherever it is not
--- sure, to the grammar. Writing a value out is the inverse of reading it.
+-- sure, to the grammar. Writing a value out is the inverse of reading it,
+-- to the last bit of every finite float (`-0.0` too); a float that is not
+-- finite has no JSON, and is written `null`.
 
 use Std.String as S
 use Std.String.Parse as P
 use Std.String.Parse (Parser)
 use Std.String.Parse.Char as C
 use Std.String.Parse.Lexer as L
+use Std.Num.Float as F
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Tuple (fst, snd)
@@ -25,6 +28,7 @@ use Std.Tuple (fst, snd)
 
 -- Numbers are `Int` and `Float` apart, rather than JSON's one number type:
 -- widening every integer to a float would lose what no one asked to lose.
+-- An integer past what an `Int` holds is the nearest `Float`.
 @pub
 @derive(Debug, PartialEq)
 data Json = Null | Bool Bool | Int Int | Float Float | String String | Array (Vector Json) | Object (Vector (String, Json))
@@ -296,7 +300,8 @@ numberEnd s n i =
   else i
 
 -- An integer of at most eighteen digits is added up here; anything else that
--- starts as a number goes to the grammar's `number`, by itself.
+-- starts as a number goes to the grammar's `number`, by itself (where one an
+-- `Int` cannot hold is a `Float`).
 scanNumber : (s : String) -> (n : Int) -> (i : Int) -> Scan
 scanNumber s n i =
   let negative = stringByteAt s i == 45 in
@@ -406,17 +411,51 @@ member u = P.defer (\(w : ()) -> P.keep (value ()) (P.skip (symbol ":") (P.keep 
 -- --- lexical -------------------------------------------------------------------
 
 -- A number: a minus maybe, digits, and a fraction and an exponent maybe. One
--- with neither is an `Int`, one with either a `Float`.
+-- with neither is an `Int`, one with either a `Float`; and so is one with
+-- neither that an `Int` cannot hold.
 number : (u : ()) -> Parser String Json
 number u =
   let minus = P.option False (P.mapTo True (C.char '-')) in
   P.label "a number" (P.bind minus (\(negative : Bool) -> P.alt (floatOf negative) (integerOf negative)))
 
+-- Negated by multiplying: `0.0 - x` is `0.0`, not `-0.0`, where `x` is
+-- `0.0`, so `-0.0` would not read back as it was written.
 floatOf : (negative : Bool) -> Parser String Json
-floatOf negative = P.map (\(x : Float) -> Json.Float (if negative then 0.0 - x else x)) L.float
+floatOf negative = P.map (\(x : Float) -> Json.Float (if negative then x * (0.0 - 1.0) else x)) L.float
 
 integerOf : (negative : Bool) -> Parser String Json
-integerOf negative = P.map (\(k : Int) -> Json.Int (if negative then 0 - k else k)) L.decimal
+integerOf negative =
+  let digits = P.takeWhile1P "a digit" (\(c : Char) -> isDigitByte (charCode c)) in
+  P.label "an integer" (P.map (whole negative) digits)
+
+-- What an `Int` holds at most, and how far below zero it goes, as digits, to
+-- compare digits of the same length with.
+mostInt : String
+mostInt = "9223372036854775807"
+
+leastInt : String
+leastInt = "9223372036854775808"
+
+-- Whether an `Int` holds these digits, which do not start with a zero.
+fitsInt : (negative : Bool) -> (digits : String) -> Bool
+fitsInt negative digits =
+  let n = S.byteLength digits in
+  n < 19 or (n == 19 and stringCompare digits (if negative then leastInt else mostInt) <= 0)
+
+-- Digits an `Int` cannot hold are the nearest `Float`, as they are to most
+-- things that read JSON, rather than whatever they wrap round to.
+whole : (negative : Bool) -> (digits : String) -> Json
+whole negative digits =
+  let n = S.byteLength digits in
+  let start = pastZeros digits 0 n in
+  if fitsInt negative (stringSlice digits start n) then
+    let k = digitsValue digits start n 0 in Json.Int (if negative then 0 - k else k)
+  else
+    let x = F.fromDecimal digits 0 in Json.Float (if negative then x * (0.0 - 1.0) else x)
+
+@terminating
+pastZeros : (s : String) -> (i : Int) -> (n : Int) -> Int
+pastZeros s i n = if i < n and stringByteAt s i == 48 then pastZeros s (i + 1) n else i
 
 -- A string. `\uXXXX` is read by the scanner (`scanText`); this, which a
 -- string reaches only when the scanner could not read it, has no rule for
@@ -529,15 +568,9 @@ escapeOf c =
 hexDigit : (d : Int) -> String
 hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
 
--- The whole part and six digits of fraction, enough for what
--- this module's own parser reads back.
+-- `floatShow`'s text: the fewest digits that read back as the float, and
+-- always a point, so that it is a float again when read; never an exponent,
+-- so JSON however long. What is not finite has no JSON, and is written
+-- `null`, as JavaScript, serde_json and aeson write it.
 showFloat : (x : Float) -> String
-showFloat x =
-  let whole = floor x in
-  let frac = x - toFloat whole in
-  let scaled = floor ((if frac < 0.0 then 0.0 - frac else frac) * 1000000.0) in
-  S.fromInt whole ++ "." ++ padLeft 6 (S.fromInt scaled)
-
-@terminating
-padLeft : (width : Int) -> (s : String) -> String
-padLeft width s = if S.byteLength s >= width then s else padLeft width ("0" ++ s)
+showFloat x = if x - x == 0.0 then floatShow x else "null"
