@@ -18,7 +18,7 @@ fn slot_start(slot: usize) -> usize {
 
 fn package(name: &str, root: &str) -> PackageSource {
     let file = format!("{name}/src/Lib.idl");
-    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }] }
+    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], cfg: Default::default() }
 }
 
 fn diags(out: &pipeline::Output) -> Vec<String> {
@@ -211,6 +211,28 @@ fn what_a_derive_writes_is_checked_in_a_file_of_its_own() {
     let error = out.diagnostics.iter().find(|d| d.is_error()).expect("an error");
     let (file, _) = out.sources.locate(error.primary_span().start).expect("located");
     assert_eq!(out.sources.file(file).name, "<derived Broken for T>");
+}
+
+#[test]
+fn a_constructors_cfg_and_its_attributes_for_a_derive_go_together() {
+    // `@cfg` before or after the attributes a derive reads; a constructor
+    // `@cfg` leaves out takes its attributes with it (`fast` is not on)
+    let src = "use Derives (deriveNames)\n\n\
+               @derive(Names)\n\
+               data T = @label(\"a\") A | @cfg(fast) @label(\"t\") Turbo | @label(\"b\") @cfg(not(fast)) B\n\n\
+               (countT, nameOfT T.A, nameOfT T.B)\n";
+    assert_eq!(value(src), "(2, \"a\", \"b\")");
+    let sigs = "use Derives (deriveNames)\n\n\
+                @derive(Names)\n\
+                data T : Type where\n  @label(\"a\") A : T\n  @cfg(fast)\n  @label(\"t\") Turbo : T\n  @label(\"b\") @cfg(any(not(fast), test)) B : T\n\n\
+                (countT, nameOfT T.B)\n";
+    assert_eq!(value(sigs), "(2, \"b\")");
+    // nor is `@cfg` ever an attribute only a derive reads
+    let plain = errors("data T = A | @cfg(fast) B\n\n@cfg(fast)\nf : Int\nf = 1\n\n1\n");
+    assert!(plain.is_empty(), "{plain:#?}");
+    // and what a constructor left out had is not reported
+    let gone = errors("data T = A | @cfg(fast) @label(\"x\") B\n\n1\n");
+    assert!(gone.is_empty(), "{gone:#?}");
 }
 
 #[test]

@@ -458,6 +458,19 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   executable. Left: a debugger, in the Rust driver. The language server is
   there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
   (`idyll-driver/tests/`)
+- [x] **Conditional compilation, `@cfg(..)`, and package features**
+  (2026-12-21, Meadow's, ported): a declaration, a `module M where`, a
+  record's field, a constructor or an operation is compiled only where its
+  condition holds, and is gone in the parser, before anything else reads
+  it (`idyllic-parser/src/cfg.rs`): `os`, `arch`, `family`/`unix`/
+  `windows`, `profile`/`debug`/`release`, `backend`, `test`, flags and
+  `feature = ".."`, with `all`, `any` and `not`. Flags by `--cfg` or a
+  profile's `cfg = ".."`; `[features]` with `default`, features turning
+  others on, `--features`, `--no-default-features`, `--all-features` and a
+  dependency's `features`/`default-features`, a feature on wherever the
+  build asks for it. A package's flags and features are part of its
+  fingerprint, so a changed flag compiles it again; Std sees only the
+  platform. (`compiler/idyllic/tests/cfg.rs`, `idyll-driver/tests/cfg.rs`)
 
 - [x] **The standard library**, `lib/Std/`: a
   package embedded in the compiler (`compiler/idyllic/src/stdlib.rs`),
@@ -1735,6 +1748,10 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
+- [ ] `@cfg(..)` (2026-12-21): read and evaluated as `idyllic-parser`
+  does (`src/cfg.rs`), against a configuration given to boot/. Until then
+  no corpus program and no REPL example of TUTORIAL.md has one (the
+  tutorial's are file listings, which the harness does not read).
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with
