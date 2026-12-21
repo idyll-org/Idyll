@@ -312,9 +312,9 @@ def idyll:Main/\"#entry\" (; k_3: ptr) =
     assert_eq!(certain(&wrong), ["in idyll:Main/\"#entry\": `s_1` of idyll:Main/f is `str`, and is given `i64`"]);
 }
 
-/// A string a match says an `a` is, given to `any` as it is: Meadow's copy for
-/// an `Int` has the number there, in the alternative for a string, and refuses
-/// the program.
+/// A string a match says an `a` is, given to `any` as it is: the back end's
+/// copy for an `Int` has the number there, in the alternative for a string,
+/// and refuses the program.
 #[test]
 fn what_a_match_says_is_a_string_is_not_given_to_any_as_it_is() {
     let program = |throw: &str| {

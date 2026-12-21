@@ -1,17 +1,17 @@
 # The nightly channel: `master`, built for every platform and published under
-# the tag `nightly`, once a day when `master` has moved, as Meadow's is.
+# the tag `nightly`, once a day when `master` has moved.
 #
 # The builds are `release.yml`'s, called with `channel: nightly`, so a nightly
 # is made exactly as a stable release is; `idyll --version` says
 # `0.1.0-alpha-nightly (<day> <commit>)`. The `nightly` tag moves and its
 # release is replaced each time; it is a pre-release, so `/releases/latest`
-# never names it. `meadowup default idyll nightly` is how a machine follows it.
+# never names it. `idyllup default nightly` is how a machine follows it.
 
 name: nightly
 
 on:
   schedule:
-    # 08:00 UTC: an hour after Meadow's own, so that its nightly is there.
+    # 08:00 UTC: after Glade's and Silo's own (04:30), so that theirs are there.
     - cron: "0 8 * * *"
   workflow_dispatch:
 
@@ -76,4 +76,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --title "$NAME" \
-            --notes "\`master\` as of ${{ needs.changed.outputs.commit }}, built ${{ needs.changed.outputs.date }}. Install it with \`meadowup install idyll nightly\`; \`meadowup default idyll stable\` goes back."
+            --notes "\`master\` as of ${{ needs.changed.outputs.commit }}, built ${{ needs.changed.outputs.date }}. Install it with \`idyllup install nightly\`; \`idyllup default stable\` goes back."

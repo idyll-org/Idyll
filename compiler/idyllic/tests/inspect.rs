@@ -22,8 +22,8 @@ fn every_stage_is_shown_in_order() {
 }
 
 #[test]
-fn the_stages_after_cut_are_meadows() {
-    // the Cut inlined, what Meadow lowers that to, and what Silo compiles
+fn the_stages_after_cut_are_the_runtimes() {
+    // the Cut inlined, what the runtimes lower that to, and what Silo compiles
     // that to
     let block = "double : Int -> Int\ndouble n = n * 2\n\ndouble 21";
     // `double` is small, and its call known: inlined, the entry multiplies

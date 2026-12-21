@@ -14,16 +14,16 @@ fn library(src: &str, name: &str) -> std::path::PathBuf {
     let out = pipeline::compile_package(&package, &OPTS);
     assert!(!out.has_errors(), "{src}\n{:#?}", out.diagnostics);
     let cut = out.cut.expect("lowered");
-    assert!(idyllic::meadow::is_library(&cut), "{cut}");
+    assert!(idyllic::runtime::is_library(&cut), "{cut}");
     let dir = std::env::temp_dir().join(format!("idyll-exports-{}-{name}", std::process::id()));
-    idyllic::meadow::build(&cut, idyllic::meadow::Runtime::Silo, &dir, name).unwrap_or_else(|why| panic!("{why}"))
+    idyllic::runtime::build(&cut, idyllic::runtime::Runtime::Silo, &dir, name).unwrap_or_else(|why| panic!("{why}"))
 }
 
 /// A program's value on Glade and on Silo, which must be the one value.
 fn value_on_both(src: &str) -> String {
     let package = PackageSource::single("Main", "main.idl", src);
     let mut seen = Vec::new();
-    for runtime in [idyllic::meadow::Runtime::Glade, idyllic::meadow::Runtime::Silo] {
+    for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
         let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), runtime);
         assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
         match out.evaluation {

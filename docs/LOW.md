@@ -54,7 +54,7 @@ it. This is the sense in which C's memory model is a monad.
 
 ## The vocabulary
 
-```idyll
+```idris
 -- Std.Low: what an @extract module may use
 @native U8  : Type
 @native U32 : Type
@@ -73,7 +73,7 @@ effect Mem where
 
 The ghost vocabulary is grade `0` throughout and erased:
 
-```idyll
+```idris
 Heap      : Type                                   -- the model of memory
 contents  : (h : Heap) -> Buffer a len -> List a
 live      : (h : Heap) -> Buffer a len -> Bool
@@ -109,7 +109,7 @@ Low\* types each memory computation with a precondition on the heap before,
 and a postcondition relating the heaps before and after (its `Stack` and
 `ST` effects). In Idyll it might read:
 
-```idyll
+```idris
 @extract
 module Sum
 
@@ -139,7 +139,7 @@ go b i acc = if i < len then go b (i + 1) (acc +% index b i) else acc
 A function that allocates scratch space opens a frame, which the C makes a
 block, so nothing outlives it:
 
-```idyll
+```idris
 reverseInto : {len : U32} -> (src : Buffer U8 len) -> (dst : Buffer U8 len) -> ()
             ! Mem
               requires live src and live dst and disjoint src dst
@@ -242,14 +242,13 @@ end.
    built](#step-4-as-built).
 5. **A real library in it**: a hash (SHA-256, say) checked against its pure
    specification and against a known C implementation.
-6. **What Meadow's runtime needs**, to be written in this fragment (Chris,
-   2026-10-26; Meadow's `docs/MEADOW-IN-IDYLL.md`): words with tagged
-   immediates, blocks typed by their headers, interior pointers, C function
-   pointers, C-layout structs, globals and a thread-local, C11 atomics,
-   trusted primitives (the stack switch, system calls, the instruction-cache
-   flush), a static library with LTO, and 128-bit and overflow-checked
-   arithmetic. ROADMAP.md lists them under *Low-level code*, in the order
-   the runtime uses them.
+6. **What a runtime needs**, to be written in this fragment (Chris,
+   2026-10-26): words with tagged immediates, blocks typed by their
+   headers, interior pointers, C function pointers, C-layout structs,
+   globals and a thread-local, C11 atomics, trusted primitives (the stack
+   switch, system calls, the instruction-cache flush), a static library with
+   LTO, and 128-bit and overflow-checked arithmetic. ROADMAP.md lists them
+   under *Low-level code*, in the order a runtime uses them.
 
 ## Step 1, as built
 
@@ -259,7 +258,7 @@ runs. `examples/buffers/` is the worked program: the sum above, held to
 `spec`, a reverse through scratch space in a frame, and the faults caught.
 It runs on the reference machine and on Glade, with no C compiler.
 
-```idyll
+```idris
 use Std.Low (Mem, Buffer, index, malloc, free, runMem)
 
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
@@ -367,7 +366,7 @@ built of it by `cc -O2` (or `$CC`); and `<Name>C.idl`, an Idyll module
 binding the library at the functions' types. The crate is
 `compiler/idyllic-extract`; the tests are `compiler/idyllic/tests/low.rs`.
 
-```idyll
+```idris
 @extract                       -- or @extract(c_name)
 sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
 sum b = go b 0 0
@@ -464,7 +463,7 @@ functions found, `load path` to open the library and find them, and a
 function for each marked one, at its types, which calls the C through
 `Std.Ffi`:
 
-```idyll
+```idris
 -- sum, in C: sum.
 @pub
 sum : (lib : Library) -> (b1 : CBuffer UInt32) -> Result String UInt32 ! Process
@@ -494,7 +493,6 @@ included, milliseconds.
 | --- | ---: | ---: |
 | extracted C, called once from Idyll on Silo | 177 | **82** |
 | ordinary Idyll, an `Array UInt8`, on Silo | 29 682 | 19 895 |
-| Meadow, on Silo | 18 437 | 13 694 |
 | C written by hand | 116 | 82 |
 
 (The two columns are two runs, the machine less loaded in the second.)
@@ -528,7 +526,7 @@ them:
   the extracted C checks nothing for them. The loop's own test gives the
   proof:
 
-  ```idyll
+  ```idris
   go b i acc = case holds (i < len) of
     Just ok -> go b (i + 1) (acc + index b i ok)
     Nothing -> acc
@@ -555,7 +553,7 @@ type, and so a proof of anything (`arrayGet #[;] 0 : Void` checked), so
 the pure read now takes a proof and the read that checks says it may
 abort:
 
-```idyll
+```idris
 data So : Bool -> Type where              -- that a test came out True
   Oh : So True
 
@@ -588,7 +586,7 @@ How `Std.Low` carries it over:
   never below `0`, so one `So` is the whole bound. The loop of the
   worked example gets it from the test it makes anyway:
 
-  ```idyll
+  ```idris
   go b i acc = case holds (i < len) of
     Just ok -> go b (i + 1) (acc + index b i ok)
     Nothing -> acc

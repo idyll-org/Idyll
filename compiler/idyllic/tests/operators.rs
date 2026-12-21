@@ -1,5 +1,5 @@
 //! Operators: any can be written infix, grouped by its fixity (`infixl 6
-//! <+>`, as in Haskell and Meadow; `infixl 9` if nothing says); the
+//! <+>`, as in Haskell; `infixl 9` if nothing says); the
 //! prelude's pipes, `|>` and `<|`; and sections, `(+ 1)` and `(1 +)`.
 
 use idyllic::pipeline::{self, Evaluation, Options};

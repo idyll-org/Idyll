@@ -253,7 +253,7 @@ fn a_constructor_named_as_a_type_hides_it() {
 }
 
 /// A field whose type is what a field before it says, as a dependent pair's
-/// second: the value is made, matched and shown on Meadow's runtimes as the
+/// second: the value is made, matched and shown on Idyll's runtimes as the
 /// reference interpreter shows it, whether the second field is a word or a
 /// value whose type's index is the first field.
 #[test]

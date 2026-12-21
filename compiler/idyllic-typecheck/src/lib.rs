@@ -1368,6 +1368,9 @@ pub struct Checker {
     forced: HashMap<NodeId, usize>,
     /// The constructor chosen for each overloaded pattern.
     pattern_choice: HashMap<NodeId, usize>,
+    /// The record chosen for each update of one of several records, by
+    /// the update's node (see [`hir::TermKind::Update`]).
+    update_choice: HashMap<NodeId, usize>,
     /// The terms put off until their definition has been checked (see
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
@@ -1567,6 +1570,10 @@ pub struct TypeCheckResult {
     pub natives: HashMap<usize, natives::NativeInfo>,
     /// Side table: node id to type, for every node the checker visited.
     pub node_types: Vec<Option<Rc<Core>>>,
+    /// What was chosen where the renamer left a choice: the meaning of each
+    /// overloaded name (by the node it is written at), and the record of
+    /// each update of one of several records (by the update's node).
+    pub choices: HashMap<NodeId, usize>,
     /// The final metacontext, so callers can inspect what was solved.
     pub metas: Vec<MetaEntry>,
     pub errors: Vec<TypeError>,
@@ -1651,6 +1658,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         infer_spine: 0,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
+        update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
         chosen: HashMap::new(),
@@ -1962,6 +1970,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let ctors = tc.ctors.clone();
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
+    let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
     let metas = tc.metas.clone();
     let mut errors = std::mem::take(&mut tc.errors);
     for e in &mut errors {
@@ -1984,6 +1993,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         type_constructors,
         natives,
         node_types,
+        choices,
         metas,
         errors,
         symbols,

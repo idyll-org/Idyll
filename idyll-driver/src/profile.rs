@@ -20,11 +20,11 @@
 use crate::package::{Manifest, ProfileConfig};
 use std::path::Path;
 
-/// Which of Meadow's runtimes runs a built program: Idyll lowers it to Cut
-/// and hands it to `meadow cut`.
+/// Which of Idyll's runtimes runs a built program: Idyll lowers it to Cut
+/// and hands it to `glade` or `silo`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Backend {
-    /// Glade, Meadow's bytecode: starts at once.
+    /// Glade, Idyll's bytecode VM: starts at once.
     #[default]
     Glade,
     /// Silo, native code, built into an executable first.
@@ -48,10 +48,10 @@ impl Backend {
     }
 
     /// The runtime, as the compiler names it.
-    pub const fn runtime(self) -> idyllic::meadow::Runtime {
+    pub const fn runtime(self) -> idyllic::runtime::Runtime {
         match self {
-            Backend::Glade => idyllic::meadow::Runtime::Glade,
-            Backend::Silo => idyllic::meadow::Runtime::Silo,
+            Backend::Glade => idyllic::runtime::Runtime::Glade,
+            Backend::Silo => idyllic::runtime::Runtime::Silo,
         }
     }
 }

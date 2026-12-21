@@ -1,6 +1,6 @@
 //! The compiler pipeline: lex → layout → parse → rename → SCC → type check,
 //! and then — for a program that checks — lower to Cut, and run it on
-//! Meadow's runtimes ([`crate::meadow`]).
+//! Idyll's runtimes, Glade and Silo ([`crate::runtime`]).
 //!
 //! Every pass reports plain [`Diagnostic`]s, collected here in pass order.  A
 //! parse failure does not short-circuit the report: whatever the lexer and
@@ -8,7 +8,7 @@
 
 use idyllic_diagnostics::{self as diagnostics, Diagnostic, OutputStyle};
 use idyllic_span::{LineIndex, SourceMap, Span, Spanned};
-use crate::meadow::{self, Outcome, Running};
+use crate::runtime::{self, Outcome, Running};
 use {
     idyllic_layout as layout, idyllic_lexer as lexer, idyllic_parser as parser,
     idyllic_rename as rename, idyllic_scc as scc, idyllic_typecheck as typecheck,
@@ -35,7 +35,7 @@ pub struct Output {
     pub decls: Vec<(String, String)>,
     /// The HIR dump, when [`Options::debug`] is set.
     pub hir: Option<String>,
-    /// The program as Cut, which Meadow's runtimes run, if it checked and
+    /// The program as Cut, which Idyll's runtimes run, if it checked and
     /// was lowered.
     pub cut: Option<String>,
     /// What lowering it said, if it could not be lowered.
@@ -291,11 +291,11 @@ fn collect_modules(
 /// `Ok` in every program's scope bare.
 ///
 /// `Eff` is the effects the runtime handles, which are what a program's top
-/// level, and so its `main`, may have: Meadow's, less the ones Idyll has no
-/// means for yet (`Mut`'s references and `Thread`'s threads).  An operation
+/// level, and so its `main`, may have: the runtimes', less the ones Idyll has
+/// no means for yet (`Mut`'s references and `Thread`'s threads).  An operation
 /// of one of them that no handler of the program's own takes is done by
-/// Meadow's runtime, as the operation of its own it is declared `native` to
-/// be (`docs/CUT.md` in Meadow).
+/// the runtime, as the operation of its own it is declared `native` to be
+/// (`docs/CUT.md` in Glade).
 pub const PRELUDE: &str = include_str!("prelude.idl");
 
 /// One file lexed and laid out, added to `map`, so that its spans are where
@@ -421,8 +421,8 @@ pub enum Evaluation {
     Stopped(String),
     /// Ended by the program itself, with `exit`, and this exit code.
     Exited(i32),
-    /// The program could not be run: the compiler made Cut Meadow would not
-    /// take, or there is no `meadow` to run it. Never the program's fault.
+    /// The program could not be run: the compiler made Cut the runtime would not
+    /// take, or there is no runtime to run it. Never the program's fault.
     Failed(String),
 }
 
@@ -441,7 +441,7 @@ struct Ran {
 fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>) -> Ran {
     let lowered = match running {
         // (run, the answer is marked, to be told from what was printed)
-        Some(_) => idyllic_cut::lower::lower_marked(checked, "Main", &meadow::ANSWER_MARK.to_string()),
+        Some(_) => idyllic_cut::lower::lower_marked(checked, "Main", &runtime::ANSWER_MARK.to_string()),
         None => idyllic_cut::lower::lower(checked, "Main"),
     };
     let cut = match lowered {
@@ -454,7 +454,7 @@ fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>)
     let Some(running) = running else {
         return Ran { cut: Some(cut), not_lowered: Vec::new(), evaluation: None, printed: String::new(), errors: String::new() };
     };
-    let ran = meadow::run(&cut, running);
+    let ran = runtime::run(&cut, running);
     let evaluation = match ran.outcome {
         Outcome::Answered(Some(answer)) => Evaluation::Value(answer),
         Outcome::Answered(None) => Evaluation::Opaque,
@@ -568,7 +568,7 @@ pub fn run_package(package: &PackageSource, opts: &Options, args: Vec<String>) -
 }
 
 /// The same, on `runtime`: Silo, for native code.
-pub fn run_package_on(package: &PackageSource, opts: &Options, args: Vec<String>, runtime: meadow::Runtime) -> Output {
+pub fn run_package_on(package: &PackageSource, opts: &Options, args: Vec<String>, runtime: runtime::Runtime) -> Output {
     let running = Running { runtime, ..running(opts, args) };
     build(package, Deps::default(), opts, true, Stage::Run(running))
 }
@@ -615,7 +615,7 @@ pub fn check(src: &str, opts: &Options) -> Output {
 /// as [`timeout`] allows.
 pub fn running(opts: &Options, args: Vec<String>) -> Running {
     let timeout = (!opts.live).then(timeout);
-    Running { runtime: meadow::Runtime::Glade, args, live: opts.live, timeout }
+    Running { runtime: runtime::Runtime::Glade, args, live: opts.live, timeout }
 }
 
 /// A package checked against what it depends on, and no more: neither
@@ -841,6 +841,92 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
     let declarations = declarations(&checked, &renamed.spans, &sources);
     Ok(Front { diagnostics, sources, module, spans: renamed.spans, checked, decls, declarations, parted: false })
+}
+
+/// A package as an editor reads it: every module renamed together, in one
+/// batch, whatever its parts (see [`crate::parts`]), so that every name
+/// written anywhere in it is resolved against one table; and, if asked,
+/// checked. A module that does not parse is read as if it were empty, so
+/// that the others still say what they can.
+pub struct Analysis {
+    /// Every diagnostic, in pass order.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Every file read, the package's modules first and the prelude's last.
+    pub sources: SourceMap,
+    pub module: idyllic_hir::Module,
+    pub spans: idyllic_hir::SpanTable,
+    /// Every name written, bound or used, where it is (see
+    /// [`rename::Occurrence`]).
+    pub occurrences: Vec<rename::Occurrence>,
+    /// The package checked, if that was asked for.
+    pub checked: Option<typecheck::TypeCheckResult>,
+}
+
+/// Read and rename a package whole, against `deps` and Std, and with
+/// `check`, type check it: see [`Analysis`]. Nothing is lowered or run.
+pub fn analyse_package(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
+    with_std(&package.name, deps, |deps| analyse_with(package, deps, check))
+}
+
+fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
+    let mut diagnostics = Vec::new();
+    let mut sources = SourceMap::default();
+    let files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
+    let prelude_file = lex(&mut sources, "<prelude>", PRELUDE, &mut diagnostics);
+    let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
+    let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
+    let parts = crate::parts::parts(&package.name, &paths, &texts);
+    let fixity = fixities(deps.all, &prelude_file, &files, &parts, &mut diagnostics);
+    // every module with every module's fixities, as a package read whole is
+    let asts: Vec<idyllic_ast::Program> = files
+        .iter()
+        .map(|f| match parse(f, &fixity.whole, &mut diagnostics) {
+            Some(program) => program,
+            None => idyllic_ast::Program {
+                datas: Vec::new(),
+                effects: Vec::new(),
+                decls: Vec::new(),
+                uses: Vec::new(),
+                visibility: Vec::new(),
+                terminating: Vec::new(),
+                tests: Vec::new(),
+                exports: Vec::new(),
+                extracts: Vec::new(),
+                hints: Vec::new(),
+                linear: false,
+                body: None,
+                modules: Vec::new(),
+            },
+        })
+        .collect();
+    let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
+        panic!("the prelude does not parse: {diagnostics:#?}")
+    };
+    // the root first, then each module after those it uses, as the parts
+    // come
+    let mut order: Vec<usize> = parts.iter().flat_map(|p| p.modules.iter().copied()).collect();
+    order.retain(|&i| i != 0);
+    order.insert(0, 0);
+    let modules: Vec<rename::ModuleSource<'_>> =
+        order.iter().map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i] }).collect();
+    let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
+    let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
+    let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
+    renamed.module.version = package.version.clone();
+    diagnostics.extend(renamed.errors.iter().map(rename::RenameError::to_diagnostic));
+    let module = scc::scc_module(renamed.module);
+    let checked = check.then(|| {
+        let checked = typecheck::check_module(&module, renamed.spans.len(), false, deps.all);
+        diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
+        checked
+    });
+    // of the things a field read or updated may be, the one the checker
+    // took; all of them, where it took none or was not asked
+    let mut occurrences = renamed.occurrences;
+    if let Some(checked) = &checked {
+        occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
+    }
+    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked }
 }
 
 /// What a part is known by, its modules' paths, and a fingerprint of what it

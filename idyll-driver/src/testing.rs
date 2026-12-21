@@ -4,8 +4,51 @@
 //! run once a test with that test's number for its argument, several at a
 //! time. A test stopped by an error of its own (dividing by zero) fails
 //! alone, and what a test printed is shown only if it failed.
+//!
+//! On Glade each run is `glade run` of the program's Cut; on Silo the
+//! program is built into an executable once ([`executable`]), and each run
+//! is that executable's, as `idyll run --release` runs a program.
 
-use idyllic::meadow::{self, Outcome, Running};
+use crate::native;
+use idyllic::runtime::{self, Outcome, Running};
+use std::path::Path;
+
+/// What runs a program of tests.
+#[derive(Clone, Copy, Debug)]
+pub enum Runner<'a> {
+    /// Glade, given the program's Cut.
+    Glade(&'a str),
+    /// The executable Silo built of it.
+    Silo(&'a Path),
+}
+
+impl Runner<'_> {
+    /// The program run as `how` says.
+    fn run(self, how: &Running) -> runtime::Ran {
+        match self {
+            Runner::Glade(cut) => runtime::run(cut, how),
+            Runner::Silo(exe) => runtime::run_executable(exe, how),
+        }
+    }
+}
+
+/// Build `cut`, a program of tests, into the executable `exe` with Silo,
+/// unless the one there was made of this very Cut: a filter makes another
+/// program of the same package, so the Cut, not the package, is what it is
+/// known by. `building` is called first when it is built.
+pub fn executable(cut: &str, exe: &Path, building: impl FnOnce()) -> Result<(), native::Failure> {
+    // FNV-1a, over the Cut
+    let mut print: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in cut.bytes() {
+        print ^= u64::from(b);
+        print = print.wrapping_mul(0x0100_0000_01b3);
+    }
+    if native::fresh(exe, print) {
+        return Ok(());
+    }
+    building();
+    native::compile(cut, exe, Some(print))
+}
 
 /// How one test went.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +66,13 @@ pub struct Told {
 /// time: how each went, in the order they were written, or why they could
 /// not be run.
 pub fn run_each(cut: &str, threads: usize) -> Result<Vec<Told>, String> {
-    let listed = meadow::run(cut, &asked("names"));
+    run_each_on(Runner::Glade(cut), threads)
+}
+
+/// [`run_each`], each test run by `runner`: on Glade, or as the executable
+/// Silo built of the program.
+pub fn run_each_on(runner: Runner<'_>, threads: usize) -> Result<Vec<Told>, String> {
+    let listed = runner.run(&asked("names"));
     match listed.outcome {
         Outcome::Answered(_) => {}
         other => return Err(format!("the tests could not be listed: {}", account(&other, &listed.errors))),
@@ -36,7 +85,7 @@ pub fn run_each(cut: &str, threads: usize) -> Result<Vec<Told>, String> {
             scope.spawn(|| loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(name) = names.get(i) else { return };
-                let ran = meadow::run(cut, &asked(&i.to_string()));
+                let ran = runner.run(&asked(&i.to_string()));
                 let passed = matches!(ran.outcome, Outcome::Answered(_));
                 let said = if passed { String::new() } else { account(&ran.outcome, &ran.errors) };
                 let told = Told { name: name.clone(), passed, printed: ran.printed, said };

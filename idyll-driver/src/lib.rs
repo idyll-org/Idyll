@@ -1,9 +1,9 @@
 //! The Idyll **build system**, as Meadow's: filesystem package discovery
 //! ([`package`], [`workspace`]), dependencies fetched from git and pinned in
-//! `idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
+//! `Idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
 //! order with each unchanged package read back from the last build
 //! ([`pipeline`], [`incremental`]), and programs lowered to Cut and run on
-//! Meadow's runtimes: Glade, or Silo for native code ([`native`]).
+//! Idyll's runtimes: Glade, or Silo for native code ([`native`]).
 //!
 //! The REPL's searching is here too: [`find`] (by name, or by type, as
 //! Hoogle does), [`prove`] (a term of a type), and the pop-ups that show
@@ -17,6 +17,7 @@ pub mod add;
 pub mod artifacts;
 pub mod clean;
 pub mod complete;
+pub mod editor;
 pub mod find;
 pub mod finder;
 pub mod fmt;
@@ -31,6 +32,7 @@ pub mod profile;
 pub mod prove;
 pub mod semver;
 pub mod status;
+pub mod target;
 pub mod testing;
 pub mod update;
 pub mod viewer;

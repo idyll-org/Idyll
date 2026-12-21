@@ -1,0 +1,937 @@
+//! `idyll names FILE`: every name a file binds, every name it uses, and the
+//! type of each, for an editor: Mira's Script panel shows a definition's
+//! uses, and types the wires between its boxes by what they carry.
+//!
+//! The file is read as a module of its package (the package whose
+//! `Idyll.toml` is above it), against the package's other modules and its
+//! dependencies, compiled, as a build has them, never fetched; a file in no
+//! package is read alone, with Std. The package is renamed whole, in one
+//! batch, and checked, but nothing is lowered or run. What the renamer
+//! resolved is said of the file even where it, or the checker, found
+//! errors: those go in `errors`, and a type the checker could not work out
+//! is `null`.
+//!
+//! The renamer says where each name it bound or resolved was written
+//! (`idyllic_rename::Occurrence`). Some of those are names the parser made
+//! for what it desugared -- a record's projections, a trait's methods and
+//! defaults, an instance -- written where what they were made from is; only
+//! those whose text there is the name they bind or mean are kept. Where
+//! several things are bound at one place, as a trait's method and the
+//! projection of its record are, they are one definition, the one an
+//! editor would call it: the method.
+
+use crate::pipeline::Dependencies;
+use idyllic::pipeline::{self as compiler, Analysis, CompiledPackage, Deps, ModuleFile, PackageSource};
+use idyllic_hir::{self as hir, NodeId};
+use idyllic_lexer::token::Token;
+use idyllic_typecheck::core::Core;
+use idyllic_typecheck::TypeCheckResult;
+use std::collections::{HashMap, HashSet};
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+/// What `idyll names --json` writes: its `format`.
+pub const FORMAT: &str = "idyll-names/1";
+
+/// A file, and the package it is read as a module of.
+pub struct Read {
+    /// the file, as it was named
+    pub file: String,
+    /// the package's name: `Main` for a file read alone
+    pub package: String,
+    pub version: Option<String>,
+    /// the package's modules, the root first; the file alone, if it is in
+    /// no package
+    pub modules: Vec<Module>,
+    /// which of them the file is
+    pub this: usize,
+    /// what the package depends on, compiled; none for a file read alone
+    deps: Option<Dependencies>,
+    /// why the file is read alone when it is in a package
+    pub problems: Vec<String>,
+    /// the standard library, which every package has
+    std: Rc<CompiledPackage>,
+}
+
+/// One module of the package read.
+pub struct Module {
+    /// where it is in the package: empty for the root
+    pub path: Vec<String>,
+    /// its file, as a path from the root of the file system
+    pub disk: PathBuf,
+    pub text: String,
+}
+
+/// Read `file`, and find the package it is a module of, with its
+/// dependencies compiled. Fails only when the file cannot be read.
+pub fn read(file: &Path) -> Result<Read, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let disk = file.canonicalize().map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let shown = file.display().to_string();
+    let alone = |problems: Vec<String>| Read {
+        file: shown.clone(),
+        package: "Main".into(),
+        version: None,
+        modules: vec![Module { path: Vec::new(), disk: disk.clone(), text: text.clone() }],
+        this: 0,
+        deps: None,
+        problems,
+        std: idyllic::stdlib::compiled(),
+    };
+    let Some(root) = crate::package::enclosing_root(&disk) else { return Ok(alone(Vec::new())) };
+    let deps = match crate::pipeline::dependencies(&root, crate::Profile::Debug) {
+        Ok(deps) => deps,
+        Err(d) => {
+            let problem = format!("{}: {}; the file is read on its own, with Std", d.filename, d.msg);
+            return Ok(alone(vec![problem]));
+        }
+    };
+    let mut modules: Vec<Module> = deps
+        .package
+        .modules
+        .iter()
+        .map(|m| {
+            let path = Path::new(&m.file);
+            Module { path: m.path.clone(), disk: path.canonicalize().unwrap_or_else(|_| path.to_path_buf()), text: m.text.clone() }
+        })
+        .collect();
+    // the root first, as the compiler takes them
+    modules.sort_by_key(|m| !m.path.is_empty());
+    let Some(this) = modules.iter().position(|m| m.disk == disk) else {
+        // (a file under the package that is none of its modules: a script
+        // beside it, say)
+        return Ok(alone(Vec::new()));
+    };
+    // the file as it is now, which is what the spans are in
+    modules[this].text = text;
+    Ok(Read {
+        file: shown,
+        package: deps.package.name.clone(),
+        version: deps.package.version.clone(),
+        modules,
+        this,
+        deps: Some(deps),
+        problems: Vec::new(),
+        std: idyllic::stdlib::compiled(),
+    })
+}
+
+impl Read {
+    /// The package renamed whole, and with `check`, checked: its modules'
+    /// texts as read, or `texts` in their place.
+    pub fn analyse(&self, texts: Option<&[String]>, check: bool) -> Analysis {
+        let source = PackageSource {
+            name: self.package.clone(),
+            version: self.version.clone(),
+            linear: false,
+            modules: self
+                .modules
+                .iter()
+                .enumerate()
+                .map(|(i, m)| ModuleFile {
+                    path: m.path.clone(),
+                    file: m.disk.display().to_string(),
+                    text: texts.map_or_else(|| m.text.clone(), |t| t[i].clone()),
+                })
+                .collect(),
+        };
+        match &self.deps {
+            None => compiler::analyse_package(&source, Deps::default(), check),
+            Some(d) => {
+                let all: Vec<&CompiledPackage> = d.all.iter().collect();
+                let direct: Vec<(&str, &CompiledPackage)> = d.direct.iter().map(|(n, i)| (n.as_str(), &d.all[*i])).collect();
+                let deps = Deps { all: &all, direct: &direct, first_unique: d.first_unique, ..Deps::default() };
+                compiler::analyse_package(&source, deps, check)
+            }
+        }
+    }
+
+    /// The packages it depends on, compiled, Std among them, each by the
+    /// name it calls it.
+    fn compiled(&self) -> Vec<(&str, &CompiledPackage)> {
+        let mut all: Vec<(&str, &CompiledPackage)> = match &self.deps {
+            None => Vec::new(),
+            Some(d) => d
+                .all
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (d.direct.iter().find(|(_, j)| *j == i).map_or(p.name.as_str(), |(n, _)| n.as_str()), p))
+                .collect(),
+        };
+        if !all.iter().any(|(_, p)| p.name == idyllic::stdlib::NAME) {
+            all.insert(0, (idyllic::stdlib::NAME, &*self.std));
+        }
+        all
+    }
+}
+
+/// What a name is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Kind {
+    Parameter,
+    Pattern,
+    Let,
+    Value,
+    Instance,
+    Operation,
+    Constructor,
+    Field,
+    Method,
+    Effect,
+    Type,
+    Trait,
+}
+
+impl Kind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Kind::Parameter => "parameter",
+            Kind::Pattern => "pattern",
+            Kind::Let => "let",
+            Kind::Value => "value",
+            Kind::Instance => "instance",
+            Kind::Operation => "operation",
+            Kind::Constructor => "constructor",
+            Kind::Field => "field",
+            Kind::Method => "method",
+            Kind::Effect => "effect",
+            Kind::Type => "type",
+            Kind::Trait => "trait",
+        }
+    }
+
+    /// Whether it is bound inside a definition, rather than at the top.
+    pub fn local(self) -> bool {
+        matches!(self, Kind::Parameter | Kind::Pattern | Kind::Let)
+    }
+}
+
+/// Where the checker keeps a binder's type: the node it is bound at, or the
+/// domain of the function type of a lambda that binds it.
+#[derive(Clone, Copy, Debug)]
+enum TypeAt {
+    Node(NodeId),
+    Domain(NodeId),
+    Nowhere,
+}
+
+/// What the HIR says of a name it binds.
+#[derive(Clone, Debug)]
+pub struct Info {
+    pub kind: Kind,
+    /// as it is bound: `area`, `Shape`, the parser's `Point.x`
+    pub text: String,
+    at: TypeAt,
+    /// the type, effect or trait a member is of
+    pub parent: Option<usize>,
+}
+
+/// A name written in one of the package's modules, as the renamer found
+/// it: just the name, its path and any parentheses left out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Occ {
+    /// which module
+    pub module: usize,
+    /// where in its file
+    pub span: (usize, usize),
+    pub unique: usize,
+    pub binds: bool,
+}
+
+/// Every name of a package, bound and used, in every module: what both
+/// commands work from.
+pub struct Index {
+    /// in order of module, then of where they are
+    pub occs: Vec<Occ>,
+    /// every name the package and the prelude bind, by unique
+    pub info: HashMap<usize, Info>,
+    /// where each name is bound in the package: its first binding
+    /// occurrence
+    pub binder: HashMap<usize, (usize, (usize, usize))>,
+    /// the uniques the package named its own things with
+    pub own: std::ops::Range<usize>,
+    /// the names other packages give, by unique: the module, as a `use`
+    /// writes it, the name, and what it is
+    pub external: HashMap<usize, (String, String, Kind)>,
+    /// what is bound at each place: see [`Index::defined_at`]
+    first: HashMap<(usize, (usize, usize)), usize>,
+}
+
+impl Index {
+    pub fn new(read: &Read, analysis: &Analysis) -> Index {
+        let module = &analysis.module;
+        let own = module.uniques.0..module.uniques.1;
+        let compiled = read.compiled();
+        let info = infos(module, &compiled);
+        let external = externals(&compiled);
+        let expected = |u: usize| info.get(&u).map(|i| i.text.as_str()).or_else(|| external.get(&u).map(|e| e.1.as_str()));
+        let files = analysis.sources.files();
+        let mut occs = Vec::new();
+        for o in &analysis.occurrences {
+            let Some((file, start)) = analysis.sources.locate(o.span.start) else { continue };
+            if file >= read.modules.len() {
+                continue;
+            }
+            let text = &files[file].text;
+            let end = o.span.end.saturating_sub(files[file].base);
+            if end > text.len() || start > end {
+                continue;
+            }
+            // an instance with no name of its own is known by its head
+            let unnamed = info.get(&o.unique).is_some_and(|i| i.kind == Kind::Instance && i.text.starts_with('#'));
+            let span = if unnamed {
+                (start, end)
+            } else {
+                let Some((a, b)) = name_part(&text[start..end]) else { continue };
+                let span = (start + a, start + b);
+                if expected(o.unique).is_some_and(|x| short(x) != &text[span.0..span.1]) {
+                    continue;
+                }
+                span
+            };
+            occs.push(Occ { module: file, span, unique: o.unique, binds: o.binds });
+        }
+        occs.sort();
+        occs.dedup();
+        // a use where something is bound is the parser's, made for what it
+        // desugared
+        let bound: HashSet<(usize, (usize, usize))> = occs.iter().filter(|o| o.binds).map(|o| (o.module, o.span)).collect();
+        occs.retain(|o| o.binds || !bound.contains(&(o.module, o.span)));
+        let mut binder = HashMap::new();
+        let mut first: HashMap<(usize, (usize, usize)), usize> = HashMap::new();
+        let rank = |u: usize| (info.get(&u).map(|i| i.kind), std::cmp::Reverse(u));
+        for o in occs.iter().filter(|o| o.binds) {
+            binder.entry(o.unique).or_insert((o.module, o.span));
+            let best = first.entry((o.module, o.span)).or_insert(o.unique);
+            if rank(o.unique) > rank(*best) {
+                *best = o.unique;
+            }
+        }
+        Index { occs, info, binder, own, external, first }
+    }
+
+    /// The occurrences in module `m`.
+    pub fn in_module(&self, m: usize) -> impl Iterator<Item = &Occ> {
+        self.occs.iter().filter(move |o| o.module == m)
+    }
+
+    /// What is bound at a place, the one an editor would call it first: the
+    /// method, rather than the projection of its trait's record.
+    pub fn defined_at(&self, module: usize, span: (usize, usize)) -> Option<usize> {
+        self.first.get(&(module, span)).copied()
+    }
+}
+
+/// Where the name is in what was written for it: `double` of `M.double`,
+/// `+` of `(+)`, `div` of `` `div` ``; or nothing, if it is no name.
+pub fn name_part(written: &str) -> Option<(usize, usize)> {
+    let lexed = idyllic_lexer::tokenize(written);
+    let tokens: Vec<_> = lexed.tokens.iter().filter(|t| t.node != Token::Newline).collect();
+    match &tokens[..] {
+        [t] => match &t.node {
+            Token::LowerIdent(_) | Token::UpperIdent(_) | Token::OpIdent(_) | Token::ConOpIdent(_) => {
+                (t.span.start == 0 && t.span.end == written.len()).then_some((0, written.len()))
+            }
+            Token::QualUpper(_) | Token::QualLower(_) => written.rfind('.').map(|i| (i + 1, written.len())),
+            Token::BacktickIdent(_) => {
+                let inner = &written[1..written.len() - 1];
+                Some((inner.rfind('.').map_or(1, |i| i + 2), written.len() - 1))
+            }
+            _ => None,
+        },
+        [l, op, r] if l.node == Token::LParen && r.node == Token::RParen => match &op.node {
+            Token::OpIdent(_) | Token::ConOpIdent(_) => Some((op.span.start, op.span.end)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// A name without the path the parser gave it: `x` of a record's
+/// projection `Point.x`, `describe` of a trait's default `Describe.#describe`.
+pub fn short(text: &str) -> &str {
+    let last = match text.chars().next() {
+        Some(c) if c.is_uppercase() => text.rfind('.').map_or(text, |i| &text[i + 1..]),
+        _ => text,
+    };
+    if last.len() > 1 { last.trim_start_matches('#') } else { last }
+}
+
+/// What the HIR binds, the prelude's as well as the package's, with what
+/// each is and where its type is kept.
+fn infos(module: &hir::Module, compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, Info> {
+    let mut info = HashMap::new();
+    let traits: HashSet<usize> = module
+        .datas
+        .iter()
+        .filter(|d| d.is_trait)
+        .filter_map(|d| d.name.unique)
+        .chain(compiled.iter().flat_map(|(_, p)| p.traits.iter().copied()))
+        .collect();
+    let put = |info: &mut HashMap<usize, Info>, x: &hir::Ident, kind: Kind, at: TypeAt, parent: Option<usize>| {
+        if let Some(u) = x.unique {
+            info.entry(u).or_insert(Info { kind, text: x.text.clone(), at, parent });
+        }
+    };
+    // each record's projections, by the projection
+    let mut fields: HashMap<usize, usize> = HashMap::new();
+    for (ty, members) in &module.names.fields {
+        for (_, p) in members {
+            fields.insert(*p, *ty);
+        }
+    }
+    let names: HashMap<&str, usize> = module.datas.iter().filter_map(|d| Some((d.name.text.as_str(), d.name.unique?))).collect();
+    for d in &module.datas {
+        let kind = if d.is_trait { Kind::Trait } else { Kind::Type };
+        put(&mut info, &d.name, kind, TypeAt::Node(d.id), None);
+        for c in &d.ctors {
+            put(&mut info, &c.name, Kind::Constructor, TypeAt::Node(c.id), d.name.unique);
+        }
+    }
+    for e in &module.effects {
+        put(&mut info, &e.name, Kind::Effect, TypeAt::Node(e.id), None);
+        for op in &e.ops {
+            put(&mut info, &op.name, Kind::Operation, TypeAt::Node(op.id), e.name.unique);
+        }
+    }
+    for n in &module.natives {
+        put(&mut info, &n.name, Kind::Value, TypeAt::Node(n.id), None);
+    }
+    for b in module.groups.iter().flat_map(hir::BindGroup::binds) {
+        let Some(u) = b.name.unique else { continue };
+        let (kind, parent) = if let Some(&(record, ..)) = module.methods.get(&u) {
+            (Kind::Method, Some(record))
+        } else if let Some((ty, _)) = b.name.text.split_once(".#") {
+            (Kind::Method, names.get(ty).copied())
+        } else if let Some(&record) = fields.get(&u) {
+            (Kind::Field, Some(record))
+        } else if b.name.text.starts_with("#instance@") || b.ty.as_ref().and_then(head).is_some_and(|h| traits.contains(&h)) {
+            (Kind::Instance, None)
+        } else {
+            (Kind::Value, None)
+        };
+        put(&mut info, &b.name, kind, TypeAt::Node(b.id), parent);
+    }
+    // what is bound inside them
+    let mut walker = Walker { info: &mut info };
+    for d in &module.datas {
+        for (x, k) in &d.params {
+            walker.bind(x, Kind::Parameter, TypeAt::Nowhere);
+            if let Some(k) = k {
+                walker.term(k);
+            }
+        }
+        if let Some(k) = &d.kind {
+            walker.term(k);
+        }
+        for c in &d.ctors {
+            match &c.shape {
+                hir::CtorShape::Fields(ts) => ts.iter().for_each(|t| walker.term(t)),
+                hir::CtorShape::Sig(t) => walker.term(t),
+            }
+        }
+    }
+    for e in &module.effects {
+        for (x, k) in &e.params {
+            walker.bind(x, Kind::Parameter, TypeAt::Nowhere);
+            if let Some(k) = k {
+                walker.term(k);
+            }
+        }
+        for op in &e.ops {
+            walker.term(&op.ty);
+        }
+    }
+    for n in &module.natives {
+        walker.term(&n.ty);
+    }
+    for b in module.groups.iter().flat_map(hir::BindGroup::binds) {
+        if let Some(t) = &b.ty {
+            walker.term(t);
+        }
+        walker.term(&b.rhs);
+    }
+    if let Some(body) = &module.body {
+        walker.term(body);
+    }
+    info
+}
+
+/// What a type's result is made of: the unique at its head, past its
+/// binders, `Describe` of `{auto d : Describe a} -> Describe (List a)`.
+fn head(t: &hir::Term) -> Option<usize> {
+    match &t.kind {
+        hir::TermKind::Pi(_, _, _, _, cod) => head(cod),
+        hir::TermKind::App(f, _) | hir::TermKind::ImplicitApp(f, _) => head(f),
+        hir::TermKind::Var(x) => x.unique,
+        _ => None,
+    }
+}
+
+/// Every name bound inside a term.
+struct Walker<'a> {
+    info: &'a mut HashMap<usize, Info>,
+}
+
+impl Walker<'_> {
+    fn bind(&mut self, x: &hir::Ident, kind: Kind, at: TypeAt) {
+        if let Some(u) = x.unique {
+            self.info.entry(u).or_insert(Info { kind, text: x.text.clone(), at, parent: None });
+        }
+    }
+
+    fn grade(&mut self, g: &Option<hir::GradeAnn>) {
+        if let Some(g) = g {
+            self.term(&g.subject);
+            if let Some(t) = &g.in_type {
+                self.term(t);
+            }
+        }
+    }
+
+    fn term(&mut self, t: &hir::Term) {
+        use hir::TermKind as T;
+        match &t.kind {
+            T::Type | T::Var(_) | T::Lit(_) | T::Search | T::Hole | T::Goal(_) | T::Inf | T::Omitted | T::SeqNil => {}
+            T::Pi(x, _, g, dom, cod) => {
+                if let Some(x) = x {
+                    self.bind(x, Kind::Parameter, TypeAt::Nowhere);
+                }
+                self.grade(g);
+                self.term(dom);
+                self.term(cod);
+            }
+            T::Lam(x, g, ann, body) => {
+                self.bind(x, Kind::Parameter, TypeAt::Domain(t.id));
+                self.grade(g);
+                if let Some(a) = ann {
+                    self.term(a);
+                }
+                self.term(body);
+            }
+            T::App(a, b)
+            | T::ImplicitApp(a, b)
+            | T::AutoApp(a, b)
+            | T::Ann(a, b)
+            | T::Range(a, b)
+            | T::Eff(a, b)
+            | T::SeqCons(a, b) => {
+                self.term(a);
+                self.term(b);
+            }
+            T::BoxIntro(e) => self.term(e),
+            T::LetBox(x, e, body) => {
+                self.bind(x, Kind::Let, TypeAt::Nowhere);
+                self.term(e);
+                self.term(body);
+            }
+            T::Let(groups, body) => {
+                for b in groups.iter().flat_map(hir::BindGroup::binds) {
+                    self.bind(&b.name, Kind::Let, TypeAt::Node(b.id));
+                    if let Some(ty) = &b.ty {
+                        self.term(ty);
+                    }
+                    self.term(&b.rhs);
+                }
+                self.term(body);
+            }
+            T::Case(e, clauses) => {
+                self.term(e);
+                clauses.iter().for_each(|c| self.clause(c));
+            }
+            T::Match(clauses) => clauses.iter().for_each(|c| self.clause(c)),
+            T::Row(labels, tail) => {
+                labels.iter().for_each(|l| self.term(l));
+                if let Some(t) = tail {
+                    self.term(t);
+                }
+            }
+            T::Handle(body, clauses) => {
+                self.term(body);
+                for c in clauses {
+                    for x in &c.params {
+                        self.bind(x, Kind::Parameter, TypeAt::Nowhere);
+                    }
+                    self.term(&c.body);
+                }
+            }
+            T::ArrayLit(items) => items.iter().for_each(|e| self.term(e)),
+        }
+    }
+
+    fn clause(&mut self, c: &hir::Clause) {
+        c.pats.iter().for_each(|p| self.pattern(p));
+        match &c.rhs {
+            hir::Rhs::Plain(e) => self.term(e),
+            hir::Rhs::Guarded(gs) => {
+                for (g, e) in gs {
+                    self.term(g);
+                    self.term(e);
+                }
+            }
+            hir::Rhs::Impossible => {}
+        }
+    }
+
+    fn pattern(&mut self, p: &hir::Pattern) {
+        use hir::PatKind as P;
+        match &p.kind {
+            P::Var(x) => self.bind(x, Kind::Pattern, TypeAt::Node(p.id)),
+            P::As(x, q) => {
+                self.bind(x, Kind::Pattern, TypeAt::Node(p.id));
+                self.pattern(q);
+            }
+            P::Con(_, ps) | P::SeqCons(ps) => ps.iter().for_each(|q| self.pattern(q)),
+            P::Implicit(_, q) => self.pattern(q),
+            P::Dot(t) => self.term(t),
+            P::Wild | P::Lit(_) | P::SeqNil => {}
+        }
+    }
+}
+
+/// What the packages depended on give, by unique: the module each name is
+/// in, as a `use` writes it, its name, and what it is.
+fn externals(compiled: &[(&str, &CompiledPackage)]) -> HashMap<usize, (String, String, Kind)> {
+    let mut out = HashMap::new();
+    for (alias, p) in compiled {
+        let module = |path: &[String]| if path.is_empty() { alias.to_string() } else { format!("{alias}.{}", path.join(".")) };
+        let types: HashSet<usize> = p.names.types.iter().map(|(u, ..)| *u).collect();
+        let traits: HashSet<usize> = p.traits.iter().copied().collect();
+        let effects: HashSet<usize> = p.names.effect_ops.iter().map(|(u, _)| *u).collect();
+        let methods: HashSet<usize> = p.names.methods.iter().map(|(u, _)| *u).collect();
+        let mut home: HashMap<usize, String> = HashMap::new();
+        for (path, name, u, _) in &p.names.exports {
+            let kind = if traits.contains(u) {
+                Kind::Trait
+            } else if types.contains(u) {
+                Kind::Type
+            } else if effects.contains(u) {
+                Kind::Effect
+            } else if methods.contains(u) {
+                Kind::Method
+            } else {
+                Kind::Value
+            };
+            // (a `@pub use` gives on what another module has: the first is
+            // where it is declared, which comes first)
+            if !out.contains_key(u) {
+                home.insert(*u, module(path));
+                out.insert(*u, (module(path), name.clone(), kind));
+            }
+        }
+        let members = [(&p.names.types.iter().map(|(u, _, m)| (*u, m.clone())).collect::<Vec<_>>(), Kind::Constructor), (&p.names.effect_ops, Kind::Operation), (&p.names.fields, Kind::Field)];
+        for (owners, kind) in members {
+            for (owner, ms) in owners {
+                let at = home.get(owner).cloned().unwrap_or_else(|| alias.to_string());
+                for (name, u) in ms {
+                    out.entry(*u).or_insert((at.clone(), name.clone(), kind));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The type of what `at` names, as the compiler's diagnostics print one;
+/// none where the checker could not work it out.
+fn shown(checked: &TypeCheckResult, at: TypeAt) -> Option<String> {
+    let ty = match at {
+        TypeAt::Node(id) => checked.node_types.get(id.0)?.clone()?,
+        TypeAt::Domain(id) => match &*checked.node_types.get(id.0)?.clone()? {
+            Core::Pi { dom, .. } => dom.clone(),
+            _ => return None,
+        },
+        TypeAt::Nowhere => return None,
+    };
+    let ty = ty.zonked(&checked.meta_solutions);
+    (!ty.mentions_error()).then(|| ty.to_string())
+}
+
+/// The type of a name another package gives, from what it compiled.
+fn imported_type(compiled: &[(&str, &CompiledPackage)], u: usize) -> Option<String> {
+    compiled.iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.to_string())
+}
+
+/// One name the file binds.
+pub struct Definition {
+    pub name: String,
+    pub kind: Kind,
+    pub span: (usize, usize),
+    /// Mira's id for a top-level one
+    pub declaration: Option<String>,
+    pub ty: Option<String>,
+}
+
+/// One use of a name in the file: of a definition of its own, by index, or
+/// of a name from another module.
+pub enum Target {
+    Here(usize),
+    External { module: String, name: String, kind: Kind, ty: Option<String> },
+}
+
+pub struct Reference {
+    pub span: (usize, usize),
+    pub target: Target,
+}
+
+/// What `idyll names` says of a file.
+pub struct Names {
+    pub file: String,
+    pub errors: Vec<((usize, usize), String)>,
+    pub definitions: Vec<Definition>,
+    pub references: Vec<Reference>,
+}
+
+/// Every name `read`'s file binds and uses.
+pub fn names(read: &Read) -> Names {
+    let analysis = read.analyse(None, true);
+    let index = Index::new(read, &analysis);
+    let compiled = read.compiled();
+    let module = &analysis.module;
+    let this = read.this;
+    let text = &read.modules[this].text;
+    let base = analysis.sources.file(this).base;
+    let checked = analysis.checked.as_ref();
+    let type_of = |u: usize| -> Option<String> {
+        match index.info.get(&u) {
+            Some(i) => checked.and_then(|c| shown(c, i.at)),
+            None => imported_type(&compiled, u),
+        }
+    };
+
+    // the file's errors
+    let mut errors: Vec<((usize, usize), String)> = read.problems.iter().map(|p| ((0, 0), p.clone())).collect();
+    for d in analysis.diagnostics.iter().filter(|d| d.is_error()) {
+        let here = |s: &idyllic_span::Span| s.start >= base && s.end <= base + text.len();
+        match d.labels.iter().find(|l| here(&l.span)) {
+            Some(l) => {
+                // (what the label says, where it says more than where)
+                let message = match l.message.as_str() {
+                    "" | "used here" => d.message.clone(),
+                    label => format!("{}: {label}", d.message),
+                };
+                errors.push(((l.span.start - base, l.span.end - base), message));
+            }
+            None if d.labels.is_empty() => errors.push(((0, 0), d.message.clone())),
+            None => {}
+        }
+    }
+
+    // its definitions: one for each place something is bound
+    let mut definitions = Vec::new();
+    let mut at: HashMap<(usize, usize), usize> = HashMap::new();
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mine = |q: &str| -> String {
+        // a name of a module written inside this file is under that module
+        let own = read.modules[this].path.join(".");
+        let q = if own.is_empty() { q } else { q.strip_prefix(&own).map_or(q, |r| r.trim_start_matches('.')) };
+        q.to_string()
+    };
+    for o in index.in_module(this).filter(|o| o.binds) {
+        if at.contains_key(&o.span) {
+            continue;
+        }
+        let Some(u) = index.defined_at(this, o.span) else { continue };
+        let Some(info) = index.info.get(&u) else { continue };
+        let name = text[o.span.0..o.span.1].split_whitespace().collect::<Vec<_>>().join(" ");
+        let declaration = (!info.kind.local()).then(|| {
+            let qualifier = |u: usize| module.qualifiers.get(&u).map(|q| mine(q)).filter(|q| !q.is_empty());
+            let under = |u: usize, x: &str| match qualifier(u) {
+                Some(q) => format!("{q}.{x}"),
+                None => x.to_string(),
+            };
+            let shown = |x: &str| if is_operator(x) { format!("({x})") } else { x.to_string() };
+            let parent = info.parent.and_then(|p| index.info.get(&p).map(|i| (p, i)));
+            let id = match (info.kind, parent) {
+                (Kind::Constructor | Kind::Field, Some((p, pi))) if pi.kind == Kind::Trait => format!("trait:{}/{}", under(p, short(&pi.text)), shown(&name)),
+                (Kind::Constructor | Kind::Field, Some((p, pi))) => format!("type:{}/{}", under(p, short(&pi.text)), shown(&name)),
+                (Kind::Method, Some((p, pi))) => format!("trait:{}/{}", under(p, short(&pi.text)), shown(&name)),
+                (Kind::Operation, Some((p, pi))) => format!("effect:{}/{}", under(p, short(&pi.text)), shown(&name)),
+                (Kind::Type, _) => format!("type:{}", under(u, &name)),
+                (Kind::Trait, _) => format!("trait:{}", under(u, &name)),
+                (Kind::Effect, _) => format!("effect:{}", under(u, &name)),
+                (Kind::Instance, _) => format!("instance:{}", under(u, &name)),
+                _ => format!("value:{}", under(u, &shown(&name))),
+            };
+            let n = seen.entry(id.clone()).or_insert(0);
+            *n += 1;
+            if *n > 1 { format!("{id}#{n}") } else { id }
+        });
+        at.insert(o.span, definitions.len());
+        definitions.push(Definition { name, kind: info.kind, span: o.span, declaration, ty: type_of(u) });
+    }
+
+    // its references
+    let mut references = Vec::new();
+    for o in index.in_module(this).filter(|o| !o.binds) {
+        let target = match index.binder.get(&o.unique) {
+            Some(&(m, span)) if m == this => match at.get(&span) {
+                Some(&d) => Target::Here(d),
+                None => continue,
+            },
+            Some(&(m, _)) => {
+                let Some(info) = index.info.get(&o.unique) else { continue };
+                let path = &read.modules[m].path;
+                let home = if path.is_empty() { read.package.clone() } else { path.join(".") };
+                let home = match module.qualifiers.get(&o.unique) {
+                    Some(q) if !q.is_empty() => q.clone(),
+                    _ => home,
+                };
+                Target::External { module: home, name: short(&info.text).to_string(), kind: info.kind, ty: type_of(o.unique) }
+            }
+            None => {
+                let (module_name, name, kind) = match (index.external.get(&o.unique), index.info.get(&o.unique)) {
+                    (Some((m, x, k)), _) => (m.clone(), x.clone(), *k),
+                    (None, Some(i)) if !index.own.contains(&o.unique) => ("Prelude".to_string(), short(&i.text).to_string(), i.kind),
+                    // (bound nowhere it is written: the parser's)
+                    (None, Some(_)) => continue,
+                    (None, None) => match builtin(o.unique) {
+                        Some((x, k)) => ("Prelude".to_string(), x, k),
+                        None => continue,
+                    },
+                };
+                Target::External { module: module_name, name, kind, ty: type_of(o.unique) }
+            }
+        };
+        references.push(Reference { span: o.span, target });
+    }
+    // (one for each thing a place means: a record's name is its type and
+    // its constructor, which are one definition)
+    let mut kept: Vec<Reference> = Vec::new();
+    for r in references {
+        if !kept.iter().rev().take_while(|k| k.span == r.span).any(|k| same(&k.target, &r.target)) {
+            kept.push(r);
+        }
+    }
+    let references = kept;
+    Names { file: read.file.clone(), errors, definitions, references }
+}
+
+/// Whether two references say the same.
+fn same(a: &Target, b: &Target) -> bool {
+    match (a, b) {
+        (Target::Here(x), Target::Here(y)) => x == y,
+        (Target::External { module: m, name: x, .. }, Target::External { module: n, name: y, .. }) => m == n && x == y,
+        _ => false,
+    }
+}
+
+/// A builtin type or primitive, by its unique.
+fn builtin(u: usize) -> Option<(String, Kind)> {
+    use idyllic_builtins::{Builtin, Prim};
+    if let Some(b) = Builtin::ALL.iter().find(|b| b.unique() == u) {
+        return Some((b.name().to_string(), Kind::Type));
+    }
+    Prim::ALL.iter().find(|p| p.unique() == u).map(|p| (p.name().to_string(), Kind::Value))
+}
+
+/// Whether a name is an operator: written between its arguments, and in
+/// parentheses on its own.
+pub fn is_operator(x: &str) -> bool {
+    x.chars().next().is_some_and(|c| !(c.is_alphanumeric() || c == '_' || c == '#'))
+}
+
+/// `s` as a JSON string, quoted.
+pub fn json_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn json_span((s, e): (usize, usize)) -> String {
+    format!("[{s}, {e}]")
+}
+
+fn json_opt(s: &Option<String>) -> String {
+    s.as_deref().map_or_else(|| "null".to_string(), json_string)
+}
+
+impl Names {
+    /// As JSON: see docs/EDITOR.md.
+    pub fn json(&self) -> String {
+        let mut out = String::new();
+        let _ = write!(out, "{{\"format\": {}, \"file\": {},\n \"errors\": [", json_string(FORMAT), json_string(&self.file));
+        for (i, (span, message)) in self.errors.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            let _ = write!(out, "{sep}\n  {{\"span\": {}, \"message\": {}}}", json_span(*span), json_string(message));
+        }
+        out.push_str("],\n \"definitions\": [");
+        for (i, d) in self.definitions.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            let _ = write!(
+                out,
+                "{sep}\n  {{\"id\": {i}, \"name\": {}, \"kind\": {}, \"span\": {}, \"declaration\": {}, \"type\": {}, \"local\": {}}}",
+                json_string(&d.name),
+                json_string(d.kind.as_str()),
+                json_span(d.span),
+                json_opt(&d.declaration),
+                json_opt(&d.ty),
+                d.kind.local()
+            );
+        }
+        out.push_str("],\n \"references\": [");
+        for (i, r) in self.references.iter().enumerate() {
+            let sep = if i == 0 { "" } else { "," };
+            match &r.target {
+                Target::Here(d) => {
+                    let _ = write!(out, "{sep}\n  {{\"span\": {}, \"definition\": {d}}}", json_span(r.span));
+                }
+                Target::External { module, name, kind, ty } => {
+                    let _ = write!(
+                        out,
+                        "{sep}\n  {{\"span\": {}, \"external\": {{\"module\": {}, \"name\": {}, \"kind\": {}, \"type\": {}}}}}",
+                        json_span(r.span),
+                        json_string(module),
+                        json_string(name),
+                        json_string(kind.as_str()),
+                        json_opt(ty)
+                    );
+                }
+            }
+        }
+        out.push_str("]}\n");
+        out
+    }
+
+    /// As a person reads it: a line each, by where it is in the file.
+    pub fn text(&self, source: &str) -> String {
+        let lines = idyllic_span::LineIndex::new(source);
+        let place = |at: usize| {
+            let (l, c) = lines.line_col(at);
+            format!("{l}:{c}")
+        };
+        let mut out = format!("== {}\n", self.file);
+        for (span, message) in &self.errors {
+            let _ = writeln!(out, "error at {}: {message}", place(span.0));
+        }
+        for d in &self.definitions {
+            let ty = d.ty.as_deref().map(|t| format!(" : {t}")).unwrap_or_default();
+            let decl = d.declaration.as_deref().map(|x| format!("  [{x}]")).unwrap_or_default();
+            let uses = self.references.iter().filter(|r| matches!(r.target, Target::Here(x) if std::ptr::eq(&self.definitions[x], d))).count();
+            let uses = if uses == 1 { "1 use".to_string() } else { format!("{uses} uses") };
+            let _ = writeln!(out, "{} {} {}{ty}{decl}, {uses}", place(d.span.0), d.kind.as_str(), d.name);
+        }
+        for r in &self.references {
+            if let Target::External { module, name, kind, ty } = &r.target {
+                let ty = ty.as_deref().map(|t| format!(" : {t}")).unwrap_or_default();
+                let _ = writeln!(out, "{} uses {kind} {module}.{name}{ty}", place(r.span.0), kind = kind.as_str());
+            }
+        }
+        out
+    }
+}

@@ -47,6 +47,8 @@ data HTerm
   -- the bindings of a `let`, one recursive group until dependency order
   -- splits it
   | HLet (List HBind) HTerm
+  -- and once it has: its groups, in order
+  | HLets (List (HGroup HBind)) HTerm
   | HCase HTerm (List HClause)
   | HMatch (List HClause)
   | HOmitted
@@ -89,6 +91,11 @@ data HPat
 @pub
 data HBind = HBind Id (Maybe HTerm) HTerm Bool
 
+-- A group of bindings, as dependency order makes them: one that does not
+-- mention itself, or several that need each other (or one that does).
+@pub
+data HGroup b = HNonRec b | HRec (List b)
+
 -- A constructor: its fields, or its whole type.
 @pub
 data HCtor = HFields (List HTerm) | HSig HTerm
@@ -121,6 +128,7 @@ use HClause.*
 use HRhs.*
 use HPat.*
 use HBind.*
+use HGroup.*
 use HCtor.*
 use HOp.*
 use HEffect.*
@@ -192,6 +200,7 @@ term HInf = "inf"
 term (HRange a b) = sx ("range" :: term a :: term b :: Nil)
 term (HLetBox x e body) = sx ("letbox" :: ident x :: term e :: term body :: Nil)
 term (HLet bs body) = sx ("let" :: sx (sx ("rec" :: letBinds bs) :: Nil) :: term body :: Nil)
+term (HLets gs body) = sx ("let" :: sx (letGroups gs) :: term body :: Nil)
 term (HCase e cs) = sx ("case" :: term e :: clauses cs)
 term (HMatch cs) = sx ("match" :: clauses cs)
 term HOmitted = "?"
@@ -248,6 +257,11 @@ bind (HBind x ty r linear) vouched hinted =
 letBinds : (bs : List HBind) -> List String ! Div
 letBinds Nil = Nil
 letBinds (b :: rest) = bind b False False :: letBinds rest
+
+letGroups : (gs : List (HGroup HBind)) -> List String ! Div
+letGroups Nil = Nil
+letGroups (HNonRec b :: rest) = sx ("nonrec" :: bind b False False :: Nil) :: letGroups rest
+letGroups (HRec bs :: rest) = sx ("rec" :: letBinds bs) :: letGroups rest
 
 typeParams : (ps : List (Id, Maybe HTerm)) -> List String ! Div
 typeParams Nil = Nil
@@ -311,3 +325,24 @@ moduleDump m =
   let mainLine = (case m.mmain of { Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil }) in
   let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil in
   S.join "\n" (concatL (linesOf dataLine m.mdatas :: linesOf (\(t : (Id, List Int, List (Int, Int, Int))) -> traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf bindLine m.mbinds :: body :: mainLine :: linear :: Nil))
+
+-- The same, after dependency order: each data type with how many of the
+-- program's groups come before it, and a line for each group of bindings,
+-- in their order, as `h::ordered` writes them.
+@pub
+orderedDump : (m : HModule) -> (after : List Int) -> (groups : List (HGroup (HBind, Bool, Bool))) -> String ! Div
+orderedDump m after groups =
+  let body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil }) in
+  let mainLine = (case m.mmain of { Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil }) in
+  let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil in
+  S.join "\n" (concatL (dataAfterLines m.mdatas after :: linesOf (\(t : (Id, List Int, List (Int, Int, Int))) -> traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf groupLine groups :: body :: mainLine :: linear :: Nil))
+
+dataAfterLines : (ds : List HData) -> (after : List Int) -> List String ! Div
+dataAfterLines (d :: ds) (n :: ns) =
+  let line = dataLine d in
+  (stringSlice line 0 (stringByteLength line - 1) ++ " (after " ++ showInt n ++ "))") :: dataAfterLines ds ns
+dataAfterLines ds ns = Nil
+
+groupLine : (g : HGroup (HBind, Bool, Bool)) -> String ! Div
+groupLine (HNonRec b) = sx ("nonrec" :: bindLine b :: Nil)
+groupLine (HRec bs) = sx ("rec" :: linesOf bindLine bs)

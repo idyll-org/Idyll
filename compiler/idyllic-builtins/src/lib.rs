@@ -350,7 +350,7 @@ pub enum Native {
     /// `Int -> Char`: the character of a code point (one that is no
     /// character, no Unicode scalar value, is an error at run time)
     CharFromCode,
-    /// `String -> Int`, `Char -> Int`, `Bool -> Int`: Meadow's `hash`
+    /// `String -> Int`, `Char -> Int`, `Bool -> Int`: the runtimes' `hash`
     /// primitive at each (see [`hash`])
     StringHash,
     CharHash,
@@ -618,7 +618,7 @@ impl Native {
     }
 
     /// Whether it is an operation of a thread, a channel or a transaction,
-    /// which only Meadow's runtimes do.
+    /// which only the runtimes, Glade and Silo, do.
     pub fn is_thread_op(self) -> bool {
         matches!(self.effect(), Some("Thread" | "Stm"))
     }

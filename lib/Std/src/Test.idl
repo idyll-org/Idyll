@@ -1,4 +1,4 @@
--- Assertions for tests, as Meadow's `Std.Test`. A failure is the prelude's
+-- Assertions for tests. A failure is the prelude's
 -- `Test` effect, not a value given back, so an assertion in a helper five
 -- calls down still stops the test and still says what it was. With no
 -- handler in the way the runtime takes `fail` as the program failing; a
@@ -69,8 +69,8 @@ assertFails act msg = let failed = didFail act in assert failed ("expected a fai
 -- --- running tests ------------------------------------------------------------
 --
 -- What `idyll test` runs a package's `@test` definitions with, in order: how
--- many there are, then each, then how they went, in Meadow's `meadow test`
--- lines (a failure's message under its line, rather than at the end).
+-- many there are, then each, then how they went, one line each (a failure's
+-- message under its line, rather than at the end).
 
 @pub
 testsStart : (total : Int) -> () ! Console
@@ -85,10 +85,10 @@ testCase name body = handle body () with
   fail message k -> let u = putStrLn ("test " ++ name ++ " ... FAILED") in let v = putStrLn ("    " ++ message) in 0
 
 -- Which test a program of tests is asked to run, by its first argument.
--- `idyll test` runs each in a process of its own, as Meadow's native tests
--- are run, so that a test stopped by an error of its own (dividing by zero)
--- stops no other: a number is that test's; `names`, `-2`, asks for their
--- names, one a line; none, `-1`, runs them all in turn.
+-- `idyll test` runs each in a process of its own, so that a test stopped by an
+-- error of its own (dividing by zero) stops no other: a number is that test's;
+-- `names`, `-2`, asks for their names, one a line; none, `-1`, runs them all
+-- in turn.
 @pub
 testWanted : (u : ()) -> Int ! Eff
 testWanted u = case Std.Process.arg 0 of

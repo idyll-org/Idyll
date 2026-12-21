@@ -130,8 +130,7 @@ fn private_names_do_not_cross_package_boundaries() {
 }
 
 /// A package that never mentions visibility has none: every module sees all
-/// of every other. Unlike Meadow, where such a package also exports every
-/// binding, that is as far as it goes in Idyll: another package sees only
+/// of every other. That is as far as it goes: another package sees only
 /// what is `@pub`.
 #[test]
 fn without_pub_everything_is_visible_inside_the_package() {
@@ -383,7 +382,7 @@ fn two_packages_may_each_declare_a_type_of_one_name() {
     let crossed =
         two_shapes("crossed", "use Shapes (shapesArea)\nuse Figures (figuresUnit)\n\nshapesArea figuresUnit\n");
     // Both are printed `Shape`, and the message says which is from where,
-    // by package and version, as Meadow's does.
+    // by package and version.
     let got = run_app(&crossed);
     assert!(got.contains("type mismatch: expected Shape, but this has type Shape"), "{got}");
     let out = pipeline::build(&crossed, Profile::Debug, &common::OPTS);

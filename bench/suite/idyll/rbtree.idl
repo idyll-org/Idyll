@@ -1,6 +1,6 @@
--- Meadow's benchmarks/tasks/rbtree/rbtree.mw (Koka's rbtree.kk): insert 4.2
--- million keys, in descending order, into a persistent red-black tree held
--- once, and count the tenth whose value is set.
+-- After Koka's rbtree.kk: insert 4.2 million keys, in descending order,
+-- into a persistent red-black tree held once, and count the tenth whose
+-- value is set.
 use Std.Console (println)
 
 data Color = Red | Black

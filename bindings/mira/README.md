@@ -1,16 +1,16 @@
 # mira's plugin interface, in Idyll
 
 Bindings for writing [mira](https://github.com/mcdearman/mira) plugins and
-scripts in Idyll: a port of mira's Meadow bindings (`bindings/meadow` in mira),
-call for call, over `Std.Ffi`. They are kept here until mira has them as
-`bindings/idyll`, beside its Meadow and Haskell ones.
+scripts in Idyll, over `Std.Ffi`: each call is one slot of mira's table of
+the engine's functions. They are kept here until mira has them as
+`bindings/idyll`, beside its other languages' bindings.
 
 A plugin is a library of `@export` functions (see `Std.Ffi` and `@export` in
 the tutorial). `src/Mira.idl` is the bindings; `src/Main.idl` is mira's
 counter, the plugin mira checks a language's bindings with
 (`docs/BINDINGS.md` in mira), which is also the smallest example:
 
-```idyll
+```idris
 @export
 mira_plugin_load : (api : Int) -> (app : Int) -> Int32 ! Process
 mira_plugin_load api app = M.load api app (\p ->
@@ -33,9 +33,8 @@ idyllic -o libcounter.so bindings/mira
 
 The library has what mira looks for: `mira_plugin_abi_version`,
 `mira_plugin_load`, the plugin's systems, and the runners the bindings export
-with every plugin, `mira_idyll_run` and `mira_idyll_hook` (Meadow's are
-`mira_meadow_run` and `mira_meadow_hook`): a dependency's exports are a
-plugin's too.
+with every plugin, `mira_idyll_run` and `mira_idyll_hook`: a dependency's
+exports are a plugin's too.
 
 ## What is ported
 
@@ -44,16 +43,16 @@ keep), components, systems and queries (`forEach0` to `forEach3`, `foldIn`,
 several queries), hooks, time, entities, inserting and removing components,
 `mira.Transform`, vectors and rotations, logging and the window title.
 
-Handles are typed where Meadow's are numbers: a `Component`, an `Entity`, a
+Handles are typed rather than bare numbers: a `Component`, an `Entity`, a
 `Stage` and a query's `Term` are their own types, and a position is a `Vec3`.
 
 Not yet: meshes and materials, cameras and lights, models and prefabs,
 physics, signals, sound, voxels, input, events, and describing components for
-the editor. Each is a call or two over the table, as in the Meadow bindings.
+the editor. Each is a call or two over the table.
 
 ## What mira needs to build Idyll scripts
 
-mira builds a game's Meadow scripts with MeadowBoot. For `.idl` scripts it
-would run Idyll's compiler the same way: the script and these bindings as one
-package, built into a library with `idyllic -o lib<name>.so <dir>` (or
-`idyll build`, once it builds libraries too), then loaded as any plugin is.
+mira does not build `.idl` scripts yet. To build one it would run Idyll's
+compiler on the script and these bindings as one package, built into a
+library with `idyllic -o lib<name>.so <dir>` (or `idyll build`, once it
+builds libraries too), then loaded as any plugin is.

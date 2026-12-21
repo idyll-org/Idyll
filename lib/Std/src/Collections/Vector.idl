@@ -1,4 +1,4 @@
--- Persistent vectors: Meadow's RRB vector, in the style of Rust's `im`.
+-- Persistent vectors: an RRB vector, in the style of Rust's `im`.
 -- Any element in time logarithmic in the length (in practice, a few steps:
 -- each level of the tree has 32 children), and pushing or popping at
 -- either end in constant time, amortised. A vector, once made, never
@@ -33,10 +33,12 @@
 -- Where the structure's own invariants say an index is in range, what is
 -- done if it were not is still written out, and never happens.
 
-use Std.Ordering (Ordering)
+use Std.Ordering (Ordering, isLess, isGreater)
 use Std.Ordering.Ordering.*
 use Std.Yield (Yield)
 use Std.Collections.Array as A
+use Std.Tuple (fst, snd)
+use Std.Num.Int as I
 
 -- Tuning.
 
@@ -545,13 +547,13 @@ slice v from to = fromArray (arraySlice (toArray v) from to)
 @pub
 map : {a b : Type} -> (f : ((x : a) -> b ! e)) -> (v : Vector a) -> Vector b ! e
 map f Empty = Empty
-map f (Single xs) = Single (Std.Collections.Array.map f xs)
+map f (Single xs) = Single (A.map f xs)
 map f (Full n sh oF iF mid iB oB) =
-  Full n sh (Std.Collections.Array.map f oF) (Std.Collections.Array.map f iF) (mapNode f mid) (Std.Collections.Array.map f iB) (Std.Collections.Array.map f oB)
+  Full n sh (A.map f oF) (A.map f iF) (mapNode f mid) (A.map f iB) (A.map f oB)
 
 @terminating
 mapNode : {a b : Type} -> (f : ((x : a) -> b ! e)) -> (node : VNode a) -> VNode b ! e
-mapNode f (Leaf xs) = Leaf (Std.Collections.Array.map f xs)
+mapNode f (Leaf xs) = Leaf (A.map f xs)
 mapNode f (Branch sizes kids) = Branch sizes (mapNodes f kids 0 #[;])
 
 @terminating
@@ -562,41 +564,41 @@ mapNodes f kids i acc = case arrayIndex kids i of
 
 @pub
 foldl : {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (v : Vector a) -> b ! e
-foldl f z v = Std.Collections.Array.foldl f z (toArray v)
+foldl f z v = A.foldl f z (toArray v)
 
 @pub
 foldr : {a b : Type} -> (f : ((x : a) -> (acc : b) -> b ! e)) -> (z : b) -> (v : Vector a) -> b ! e
-foldr f z v = Std.Collections.Array.foldr f z (toArray v)
+foldr f z v = A.foldr f z (toArray v)
 
 -- `f` of each element, for what it does.
 @pub
 forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (v : Vector a) -> () ! e
-forEach f v = Std.Collections.Array.forEach f (toArray v)
+forEach f v = A.forEach f (toArray v)
 
 @pub
 filter : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Vector a ! e
-filter keep v = fromArray (Std.Collections.Array.filter keep (toArray v))
+filter keep v = fromArray (A.filter keep (toArray v))
 
 @pub
 reverse : {a : Type} -> (v : Vector a) -> Vector a
-reverse v = fromArray (Std.Collections.Array.reverse (toArray v))
+reverse v = fromArray (A.reverse (toArray v))
 
 -- The integers from `lo` up to but not including `hi`.
 @pub
 range : (lo : Int) -> (hi : Int) -> Vector Int
-range lo hi = fromArray (Std.Collections.Array.range lo hi)
+range lo hi = fromArray (A.range lo hi)
 
 -- `n` copies of `x`.
 @pub
 replicate : {a : Type} -> (n : Int) -> (x : a) -> Vector a
-replicate n x = fromArray (Std.Collections.Array.replicate n x)
+replicate n x = fromArray (A.replicate n x)
 
 -- Asking about the elements.
 
 -- Whether `x` is an element, as `eq` says.
 @pub
 elemBy : {a : Type} -> (eq : ((x : a) -> (y : a) -> Bool)) -> (x : a) -> (v : Vector a) -> Bool
-elemBy eq x v = Std.Collections.Array.containsBy eq x (toArray v)
+elemBy eq x v = A.containsBy eq x (toArray v)
 
 @pub
 elem : (x : Int) -> (v : Vector Int) -> Bool
@@ -608,11 +610,11 @@ notElem x v = if elem x v then False else True
 
 @pub
 sum : (v : Vector Int) -> Int
-sum v = Std.Collections.Array.sum (toArray v)
+sum v = A.sum (toArray v)
 
 @pub
 product : (v : Vector Int) -> Int
-product v = Std.Collections.Array.product (toArray v)
+product v = A.product (toArray v)
 
 @pub
 sumBy : {a : Type} -> (f : ((x : a) -> Int ! e)) -> (v : Vector a) -> Int ! e
@@ -620,21 +622,21 @@ sumBy f v = foldl (\(acc : Int) (x : a) -> acc + f x) 0 v
 
 @pub
 all : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Bool ! e
-all keep v = Std.Collections.Array.all keep (toArray v)
+all keep v = A.all keep (toArray v)
 
 @pub
 any : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Bool ! e
-any keep v = Std.Collections.Array.any keep (toArray v)
+any keep v = A.any keep (toArray v)
 
 -- The first element that passes the test.
 @pub
 find : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Maybe a ! e
-find keep v = Std.Collections.Array.find keep (toArray v)
+find keep v = A.find keep (toArray v)
 
 -- Where the first element that passes the test is.
 @pub
 findIndex : {a : Type} -> (keep : ((x : a) -> Bool ! e)) -> (v : Vector a) -> Maybe Int ! e
-findIndex keep v = Std.Collections.Array.findIndex keep (toArray v)
+findIndex keep v = A.findIndex keep (toArray v)
 
 -- The vectors, one after another.
 @pub
@@ -681,7 +683,7 @@ partition keep v = (filter keep v, filter (\(x : a) -> if keep x then False else
 -- `f` of the elements in the same places, as many as the shorter has.
 @pub
 zipWith : {a b c : Type} -> (f : ((x : a) -> (y : b) -> c ! e)) -> (l : Vector a) -> (r : Vector b) -> Vector c ! e
-zipWith f l r = fromArray (Std.Collections.Array.zipWith f (toArray l) (toArray r))
+zipWith f l r = fromArray (A.zipWith f (toArray l) (toArray r))
 
 @pub
 zip : {a b : Type} -> (l : Vector a) -> (r : Vector b) -> Vector (a, b)
@@ -689,25 +691,25 @@ zip l r = zipWith (\(x : a) (y : b) -> (x, y)) l r
 
 @pub
 unzip : {a b : Type} -> (v : Vector (a, b)) -> (Vector a, Vector b)
-unzip v = (map (\(p : (a, b)) -> Std.Tuple.fst p) v, map (\(p : (a, b)) -> Std.Tuple.snd p) v)
+unzip v = (map (\(p : (a, b)) -> fst p) v, map (\(p : (a, b)) -> snd p) v)
 
 -- The largest, as `cmp` compares; the first of equals.
 @pub
 maximumBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (v : Vector a) -> Maybe a
-maximumBy cmp v = bestOf (\(x : a) (y : a) -> Std.Ordering.isLess (cmp x y)) (toArray v)
+maximumBy cmp v = bestOf (\(x : a) (y : a) -> isLess (cmp x y)) (toArray v)
 
 -- The smallest, as `cmp` compares; the first of equals.
 @pub
 minimumBy : {a : Type} -> (cmp : ((x : a) -> (y : a) -> Ordering)) -> (v : Vector a) -> Maybe a
-minimumBy cmp v = bestOf (\(x : a) (y : a) -> Std.Ordering.isGreater (cmp x y)) (toArray v)
+minimumBy cmp v = bestOf (\(x : a) (y : a) -> isGreater (cmp x y)) (toArray v)
 
 @pub
 maximum : (v : Vector Int) -> Maybe Int
-maximum v = maximumBy Std.Num.Int.compare v
+maximum v = maximumBy I.compare v
 
 @pub
 minimum : (v : Vector Int) -> Maybe Int
-minimum v = minimumBy Std.Num.Int.compare v
+minimum v = minimumBy I.compare v
 
 -- The element nothing after it is `better` than, if there is one.
 bestOf : {a : Type} -> (better : ((x : a) -> (y : a) -> Bool)) -> (xs : Array a) -> Maybe a

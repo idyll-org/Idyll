@@ -1,18 +1,19 @@
-"""Run every program of the Cut corpus on one of Meadow's runtimes.
+"""Run every program of the Cut corpus on one of Idyll's runtimes.
 
     python scripts/cut-corpus.py cut-corpus glade
     python scripts/cut-corpus.py cut-corpus silo
 
-Each `.cut` is run with `meadow cut` (`--runtime silo` for Silo), and what it
-prints, its answer and its exit status are held to its `.expect`, which the
-reference interpreter wrote (see cut-corpus/README.md). A program marked
-nondeterministic is held to its exit status alone. Silo's build writes lines
-of its own before the program's, so there the output need only end with what
-is expected. Says how many passed in each group, the first failures, and
+Each `.cut` is run with `glade run` or `silo run` (the runtime IDYLL_GLADE or
+IDYLL_SILO names, or the one on the path), and what it prints, its answer and
+its exit status are held to its `.expect`, which the reference interpreter
+wrote (see cut-corpus/README.md). A program marked nondeterministic is held to
+its exit status alone. On Silo the output need only end with what is
+expected, in case its build writes lines of its own before the program's. Says how many passed in each group, the first failures, and
 exits non-zero if any failed.
 """
 
 import collections
+import os
 import pathlib
 import shutil
 import subprocess
@@ -30,15 +31,15 @@ def expected(text):
 def main():
     root = pathlib.Path(sys.argv[1])
     runtime = sys.argv[2] if len(sys.argv) > 2 else "glade"
-    meadow = shutil.which("meadow")
-    if meadow is None:
-        sys.exit("no `meadow` on the path")
+    exe = os.environ.get(f"IDYLL_{runtime.upper()}") or shutil.which(runtime)
+    if exe is None:
+        sys.exit(f"no `{runtime}` on the path, and IDYLL_{runtime.upper()} names none")
     results = collections.Counter()
     failures = []
     for group in ["pure", "world", "handlers"]:
         for cut in sorted((root / group).glob("*.cut")):
             want, code, nondet = expected(cut.with_suffix(".expect").read_text(encoding="utf-8"))
-            args = [meadow, "cut"] + (["--runtime", runtime] if runtime != "glade" else []) + [str(cut)]
+            args = [exe, "run", str(cut)]
             try:
                 r = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL)
                 got = r.stdout.replace("\r\n", "\n")

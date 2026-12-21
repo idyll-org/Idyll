@@ -1,4 +1,4 @@
-//! **The declaration finder**: `Ctrl-F` in the REPL.  Ported from Meadow's.
+//! **The declaration finder**: `Ctrl-F` in the REPL.
 //!
 //! A pop-up in the manner of Helix's pickers: a query at the top, what it
 //! matches below, and on the right everything known about the one selected

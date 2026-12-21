@@ -36,15 +36,17 @@ pub fn scc_module(m: Module) -> Module {
     let early: HashSet<usize> = hints.iter().copied().chain(m.supers.values().flatten().copied()).collect();
     // (a name with more than one meaning mentions every one of them: any
     // may be the one the checker takes, so each comes before it)
+    // (wherever it is written: in a definition, a type, or the body)
     MEANINGS.with(|ms| *ms.borrow_mut() = m.overloads.clone());
     let groups = m.groups.into_iter().flat_map(|g| scc_groups_with(vec![g], &hints, &early)).collect();
-    MEANINGS.with(|ms| ms.borrow_mut().clear());
     // (and a `let` in a type is put in order as one anywhere is)
     let datas = order_datas(m.datas.into_iter().map(scc_data).collect());
     let effects = m.effects.into_iter().map(scc_effect).collect();
     let natives = m.natives.into_iter().map(|n| NativeDecl { ty: scc_term(n.ty), ..n }).collect();
+    let body = m.body.map(scc_term);
+    MEANINGS.with(|ms| ms.borrow_mut().clear());
     let (datas, data_after, groups) = interleave(datas, groups);
-    Module { groups, datas, effects, natives, data_after, body: m.body.map(scc_term), ..m }
+    Module { groups, datas, effects, natives, data_after, body, ..m }
 }
 
 /// Parameters, their kinds' `let`s in order.
