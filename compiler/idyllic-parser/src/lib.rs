@@ -149,9 +149,17 @@ enum Attribute {
     /// an auto argument
     Hint,
     /// `@derive(Display, PartialEq)`, on a data type: the traits whose
-    /// instances are written for it
+    /// instances are written for it, and the derives (functions, run by the
+    /// pipeline) that write the rest
     Derive(Vec<Ident>),
+    /// any other, `@skip("--")`: on a data type that has a derive, for the
+    /// derive to read (docs/ELAB.md)
+    Other(LAttr),
 }
+
+/// The traits `@derive` writes instances of itself; any other name in it is
+/// a derive function's (docs/ELAB.md).
+pub const BUILTIN_DERIVES: &[&str] = &["Display", "Debug", "PartialEq", "PartialOrd"];
 
 /// The item with its attributes, or what is wrong with them.
 /// An item, how visible it is, whether `@terminating` is on it, whether
@@ -170,8 +178,10 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let mut linear = false;
     let mut derive = None;
     let mut export = None;
+    let mut others: Vec<LAttr> = Vec::new();
     for (attr, at) in attrs {
         match attr {
+            Attribute::Other(a) => others.push(a),
             Attribute::Derive(ts) if derive.is_none() => derive = Some((ts, at)),
             Attribute::Seq(s) if seq.is_none() => seq = Some(s),
             Attribute::Vis(v) if vis.is_none() => vis = Some(v),
@@ -255,18 +265,45 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     if seq.is_some() {
         return Err((Span::at(0), "@seq goes on a data type".into()));
     }
-    // the instances `@derive` writes, beside the data type
+    // the instances `@derive` writes, beside the data type; the names it
+    // does not write are derives, which the pipeline runs
     let item = match (derive, item) {
         (None, item) => item,
-        (Some((traits, at)), Item::Data(d)) => {
+        (Some((traits, at)), Item::Data(mut d)) => {
+            let (builtin, derives): (Vec<Ident>, Vec<Ident>) =
+                traits.into_iter().partition(|t| BUILTIN_DERIVES.contains(&t.node.as_str()));
             let mut instances = Vec::new();
-            for (k, t) in traits.iter().enumerate() {
+            for (k, t) in builtin.iter().enumerate() {
                 instances.push(derived(&d, t, k)?);
             }
             let _ = at;
+            d.node.derives = derives;
             Item::Derived(d, instances)
         }
         (Some((_, at)), _) => return Err((at, "@derive goes on a data type".into())),
+    };
+    // attributes the compiler does not read are a derive's, and only where
+    // there is one to read them: anywhere else one is a mistake
+    let item = match item {
+        Item::Derived(mut d, instances) if !d.node.derives.is_empty() => {
+            d.node.attrs = others;
+            Item::Derived(d, instances)
+        }
+        item => {
+            let ctor_attr = match &item {
+                Item::Data(d) | Item::Derived(d, _) => d.node.ctor_attrs.iter().flatten().next().cloned(),
+                _ => None,
+            };
+            if let Some(a) = others.first().or(ctor_attr.as_ref()) {
+                let why = if matches!(item, Item::Data(_) | Item::Derived(..)) {
+                    format!("@{} is not an attribute Idyll reads; on a data type, one is for a derive to read, and this one has none (`@derive(Name)`, from a package it depends on)", a.node.name.node)
+                } else {
+                    format!("@{} is not an attribute Idyll knows", a.node.name.node)
+                };
+                return Err((a.span, why));
+            }
+            item
+        }
     };
     Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name)))
 }
@@ -676,7 +713,7 @@ where
         .ignore_then(select! { Token::LowerIdent(s) if s == "extract" => () })
         .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
         .map(Attribute::Extract);
-    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, export, extract, hint, linear, derive))
+    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, export, extract, hint, linear, derive, other_attribute().map(Attribute::Other)))
         .map_with(|a, e| (a, span_of(e.span())))
         .then_ignore(semi.clone().or_not());
     let item = recursive(|item| {
@@ -833,11 +870,13 @@ where
         term.clone().delimited_by(just(Token::LParen), just(Token::RParen)),
     ));
     let name = choice((upper, constructor().delimited_by(just(Token::LParen), just(Token::RParen))));
-    let ctor = name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields));
+    // a constructor's attributes, `@token("+") Plus`, are for a derive to read
+    let attrs = other_attribute().repeated().collect::<Vec<LAttr>>();
+    let ctor = attrs.clone().then(name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields)));
     let ctors = just(Token::Eq).ignore_then(ctor.separated_by(just(Token::Bar)).at_least(1).collect::<Vec<_>>());
     // `where` opens a layout block of constructor signatures
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let sig = name.then_ignore(just(Token::Colon)).then(term.clone().map(Ctor::Sig));
+    let sig = attrs.then(name.then_ignore(just(Token::Colon)).then(term.clone().map(Ctor::Sig)));
     let sigs = semi.clone().repeated().ignore_then(sig.separated_by(semi).allow_trailing().collect::<Vec<_>>());
     let block = choice((
         sigs.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
@@ -851,7 +890,11 @@ where
         .then(body)
         .map_with(|(((name, params), kind), ctors), e| {
             let visibility = Visibility::Private;
-            Spanned::new(Data { name, params, kind, ctors, seq: None, visibility, fields: None, defaults: Vec::new(), is_trait: false }, span_of(e.span()))
+            let ctor_attrs: Vec<Vec<LAttr>> = ctors.iter().map(|(a, _): &(Vec<LAttr>, _)| a.clone()).collect();
+            let ctor_attrs = if ctor_attrs.iter().all(Vec::is_empty) { Vec::new() } else { ctor_attrs };
+            let ctors = ctors.into_iter().map(|(_, c)| c).collect();
+            let data = Data { name, params, kind, ctors, seq: None, visibility, fields: None, defaults: Vec::new(), is_trait: false, attrs: Vec::new(), ctor_attrs, derives: Vec::new() };
+            Spanned::new(data, span_of(e.span()))
         })
         .labelled("data declaration")
         .boxed()
@@ -1216,6 +1259,9 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
             fields: Some(fields.iter().map(|(f, _)| f.clone()).collect()),
             defaults: Vec::new(),
             is_trait: false,
+            attrs: Vec::new(),
+            ctor_attrs: Vec::new(),
+            derives: Vec::new(),
         },
         span,
     );
@@ -1258,6 +1304,20 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
         ));
     }
     (data, decls)
+}
+
+/// An attribute the compiler does not read, `@skip` or `@token("+")`: kept, on
+/// a data type and its constructors, for a derive to read (docs/ELAB.md).
+fn other_attribute<'t, I>() -> impl Parser<'t, I, LAttr, Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    let args = literal().separated_by(just(Token::Comma)).collect::<Vec<Lit>>().delimited_by(just(Token::LParen), just(Token::RParen));
+    just(Token::At)
+        .ignore_then(lower())
+        .then(args.or_not())
+        .map_with(|(name, args), e| Spanned::new(Attr { name, args: args.unwrap_or_default() }, span_of(e.span())))
+        .labelled("attribute")
 }
 
 /// `@seq(nil = Nil, cons = (::))`, in front of a data type: what a sequence

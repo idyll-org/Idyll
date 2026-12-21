@@ -40,6 +40,8 @@ pub enum Kind {
     DataKind,
     Ctors,
     Ctor,
+    /// an attribute on a constructor, `@token("+")`, for a derive to read
+    CtorAttr,
     PlainCtor,
     ParenCtor,
     CtorSigs,
@@ -531,7 +533,10 @@ impl Reader {
 
     fn attr_arg(&mut self) -> Read {
         self.node(Kind::AttrArg, |r| {
-            if !r.nth_lower(0) && !r.nth_upper(0) {
+            // a word (`@pub(pkg)`, `@seq(nil = ..)`), or a literal, which a
+            // derive reads (`@token("+")`)
+            let literal = matches!(r.nth(0), Some(Token::Str(_) | Token::Int(_) | Token::Char(_) | Token::Float(_)));
+            if !r.nth_lower(0) && !r.nth_upper(0) && !literal {
                 return Err(r.stuck());
             }
             r.advance();
@@ -642,9 +647,25 @@ impl Reader {
 
     fn ctor(&mut self) -> Read {
         self.node(Kind::Ctor, |r| {
+            r.ctor_attrs()?;
             r.ctor_name()?;
             r.atoms()
         })
+    }
+
+    /// `@token("+") @skip`, in front of a constructor
+    fn ctor_attrs(&mut self) -> Read {
+        while self.at(Token::At) && self.nth_lower(1) {
+            self.node(Kind::CtorAttr, |r| {
+                r.advance();
+                r.advance();
+                if r.at(Token::LParen) {
+                    r.attr_args()?;
+                }
+                Ok(())
+            })?;
+        }
+        Ok(())
     }
 
     fn ctor_name(&mut self) -> Read {
@@ -664,6 +685,7 @@ impl Reader {
 
     fn ctor_sig(&mut self) -> Read {
         self.node(Kind::CtorSig, |r| {
+            r.ctor_attrs()?;
             r.ctor_name()?;
             r.expect(Token::Colon)?;
             r.term()

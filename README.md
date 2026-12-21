@@ -65,6 +65,9 @@ the whole tutorial:
 - grades, including grade polymorphism and grades in types;
 - effects and handlers, with `@many` operations;
 - records, modules and packages;
+- derives written in Idyll: `@derive(Lexer)` runs an ordinary Idyll
+  function from a package it depends on while compiling, and checks what
+  it writes ([docs/ELAB.md](docs/ELAB.md));
 - a standard library (`lib/Std`).
 
 It lowers every program to Cut, the IR it shares with Meadow, and runs it
