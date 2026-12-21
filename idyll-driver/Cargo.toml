@@ -35,9 +35,9 @@ idyllic-span = { path = "../compiler/idyllic-span" }
 postcard = { version = "1.1.3", features = ["use-std"] }
 clap = { version = "4.6.7", features = ["derive"] }
 rustyline = { version = "18.0.1", features = ["derive", "custom-bindings"] }
-# The pop-ups: the `Ctrl-F` finder and `:ir`'s viewer, as Meadow's finder.
+# The pop-ups: the `Ctrl-F` finder and `:ir`'s viewer.
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
-# Fuzzy matching of names, as Helix's pickers (and Meadow's finder) do.
+# Fuzzy matching of names, as Helix's pickers do.
 nucleo-matcher = "0.3"
 
 # Every test binary compiles Std, once a process, and unoptimised that alone
