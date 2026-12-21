@@ -34,7 +34,7 @@ the language as it works today. Where it is going is in the
   unrestricted; linearity is asked for, by a grade or by `@linear` for a
   whole module. Values used at grade `0` are erased.
 - **Algebraic effects** in direct style with effect rows, `a -> b ! e`, as
-  in Koka and Meadow. A handler's continuation is graded: an effect whose
+  in Koka. A handler's continuation is graded: an effect whose
   handlers resume at most once runs on the stack, and one marked `@many`
   can be resumed any number of times.
 - **Syntax that stays Haskell-ish**: equations with signatures on their own
@@ -44,14 +44,14 @@ the language as it works today. Where it is going is in the
   bytecode VM and JIT for development, and
   [Silo](https://github.com/idyll-org/Silo), native code through LLVM for
   release.
-- **A compiler written in Meadow**, with
-  [Lingua](https://github.com/meadow-lang/Lingua). A CEK machine on Idyll's
-  core language is the reference it is checked against.
+- **A compiler written in Idyll**, `boot/`, built by the Rust compiler and
+  held to it pass by pass. A CEK machine on Idyll's core language is the
+  reference both are checked against.
 - **Interactive programming**: a REPL that type-checks and runs what you
   type, with a guided tour that grows with the language.
 - **Fast builds**: packages compiled separately against each other's
   interfaces, and rebuilt only when they change.
-- **Tooling ported from Meadow**: a test runner, a formatter, a language
+- **Tooling**: a test runner, a formatter, a language
   server and editor support, then a debugger.
 
 Further off: concurrency on the shared runtimes, hygienic macros, omniscient
@@ -76,9 +76,9 @@ beside itself, then on `PATH` (`IDYLL_GLADE` and `IDYLL_SILO` name others).
 The Rust implementation is the `idyll` you install: it builds, runs and
 tests packages, and has the REPL and its tour and a formatter. Idyll's
 compiler is being written again in Idyll (`boot/`), held to the Rust one
-pass by pass, so that Idyll builds itself. (A compiler written in Meadow,
-`front/`, had the language server and the REPL's tactics and course; it was
-removed when Meadow was retired, and those come back through boot/.)
+pass by pass, so that Idyll builds itself. (An earlier compiler,
+`front/`, had the language server and the REPL's tactics and course; it has
+been removed, and those come back through boot/.)
 
 The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
@@ -138,10 +138,9 @@ Glade's and Silo's edge builds. `idyll --version` says which: `0.1.0-alpha
 commit)`. Which Glade and Silo a build needs is in `release/requires`.
 
 **On a phone.** The releases are built for Android too
-(`aarch64-linux-android`), which is what Termux runs: in Termux,
-`idyllup install nightly` (or `edge`) installs it, and
-`idyllup install` will once the stable tag next moves. It is experimental until it has been run on a phone
-(docs/MOBILE.md).
+(`aarch64-linux-android`), which is what Termux runs. It is experimental
+until it has been run on a phone; docs/MOBILE.md says what works there now
+and what is left.
 
 **For a phone's app.** `idyll build --release --target <triple>` builds a
 package for another system with Silo, as `silo build --target` does: for

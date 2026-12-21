@@ -242,7 +242,7 @@ struct Renamer {
     base: Vec<Scope>,
     /// Whether any declaration of the package says how visible it is.  A
     /// package that never does has no visibility at all: every module sees
-    /// all of every other, as Meadow has it for small programs.
+    /// all of every other, which suits small programs.
     visibility_mentioned: bool,
     /// the module each top-level name of a module other than the root is in,
     /// as written before it from outside (`Math` for `Math.double`)
@@ -1408,7 +1408,7 @@ impl Renamer {
                     }
                     // `\x -> default x`: under a lambda, so that the instance
                     // it is given (the one being built) is not needed to
-                    // make itself, as Meadow has it
+                    // make itself
                     let x = Spanned::new("#d".to_string(), span);
                     let var = Spanned::new(ast::Term::Var(x.clone()), span);
                     let call = Spanned::new(ast::Term::App(Box::new(default), Box::new(var)), span);
