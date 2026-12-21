@@ -439,13 +439,8 @@ struct Ran {
 /// Lower to Cut, and run it as `running` says; with nothing to say, only
 /// lower.
 fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>) -> Ran {
-    let lowered = match running {
-        // (run, the answer is marked, to be told from what was printed)
-        Some(_) => idyllic_cut::lower::lower_marked(checked, "Main", &runtime::ANSWER_MARK.to_string()),
-        None => idyllic_cut::lower::lower(checked, "Main"),
-    };
-    let cut = match lowered {
-        Ok(program) => program.to_string(),
+    let cut = match lower_checked(checked, running.is_some()) {
+        Ok(cut) => cut,
         Err(why) => {
             let evaluation = running.map(|_| Evaluation::Failed(format!("not lowered to Cut: {}", why.join("; "))));
             return Ran { cut: None, not_lowered: why, evaluation, printed: String::new(), errors: String::new() };
@@ -454,7 +449,25 @@ fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>)
     let Some(running) = running else {
         return Ran { cut: Some(cut), not_lowered: Vec::new(), evaluation: None, printed: String::new(), errors: String::new() };
     };
-    let ran = runtime::run(&cut, running);
+    let (evaluation, printed, errors) = run_lowered(&cut, running);
+    Ran { cut: Some(cut), not_lowered: Vec::new(), evaluation: Some(evaluation), printed, errors }
+}
+
+/// A checked program as Cut; `marked` for a run, its answer marked to be
+/// told from what it printed. `Err` is what lowering said.
+fn lower_checked(checked: &mut typecheck::TypeCheckResult, marked: bool) -> Result<String, Vec<String>> {
+    let lowered = if marked {
+        idyllic_cut::lower::lower_marked(checked, "Main", &runtime::ANSWER_MARK.to_string())
+    } else {
+        idyllic_cut::lower::lower(checked, "Main")
+    };
+    lowered.map(|program| program.to_string())
+}
+
+/// Run a program of Cut lowered marked (see [`lower_checked`]): what it came
+/// to, what it printed and what it wrote as errors.
+fn run_lowered(cut: &str, running: &Running) -> (Evaluation, String, String) {
+    let ran = runtime::run(cut, running);
     let evaluation = match ran.outcome {
         Outcome::Answered(Some(answer)) => Evaluation::Value(answer),
         Outcome::Answered(None) => Evaluation::Opaque,
@@ -463,7 +476,7 @@ fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>)
         Outcome::TimedOut(after) => Evaluation::TimedOut(after),
         Outcome::Failed(why) => Evaluation::Failed(why),
     };
-    Ran { cut: Some(cut), not_lowered: Vec::new(), evaluation: Some(evaluation), printed: ran.printed, errors: ran.errors }
+    (evaluation, ran.printed, ran.errors)
 }
 
 impl Output {
@@ -645,6 +658,43 @@ pub fn link_compiled(packages: &[&CompiledPackage], opts: &Options) -> Output {
     linked(packages, opts, Stage::Lower)
 }
 
+/// [`link_compiled`], and with `marked`, lowered as [`run_compiled`] would
+/// lower it to run on Glade: what [`run_cut`] takes. A build keeps this, with
+/// the output's `ran_main` and `body_type`, to run the program again without
+/// linking or lowering it.
+pub fn lower_compiled(packages: &[&CompiledPackage], opts: &Options, marked: bool) -> Output {
+    linked(packages, opts, if marked { Stage::LowerMarked } else { Stage::Lower })
+}
+
+/// Run the Cut [`lower_compiled`] made, marked, on Glade (with these
+/// arguments for its `main`): what [`run_compiled`] would have come to, given
+/// what that lowering said of the program -- whether it runs `main`, and the
+/// type of its expression -- for [`Output::display`] to show the answer as.
+pub fn run_cut(cut: &str, opts: &Options, args: Vec<String>, ran_main: bool, body_type: Option<String>) -> Output {
+    run_cut_with(cut, opts, args, Vec::new(), ran_main, body_type)
+}
+
+/// [`run_cut`], with `flags` for the runtime besides (see
+/// [`Running::flags`]): what `idyll run --profile-to` asks Glade for.
+pub fn run_cut_with(cut: &str, opts: &Options, args: Vec<String>, flags: Vec<String>, ran_main: bool, body_type: Option<String>) -> Output {
+    let (evaluation, printed, errors) = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    Output {
+        diagnostics: Vec::new(),
+        body_type,
+        decls: Vec::new(),
+        hir: None,
+        cut: Some(cut.to_string()),
+        not_lowered: Vec::new(),
+        evaluation: Some(evaluation),
+        printed,
+        errors,
+        ran_main,
+        checked: None,
+        sources: SourceMap::default(),
+        declarations: Vec::new(),
+    }
+}
+
 fn linked(packages: &[&CompiledPackage], opts: &Options, stage: Stage) -> Output {
     let (root, deps) = packages.split_last().expect("a program has a package of its own");
     // Std, which every package has, first, unless it is among them already
@@ -673,6 +723,8 @@ pub(crate) enum Stage {
     Link,
     /// and lower it, to Cut
     Lower,
+    /// the same, marked as a run is (see [`lower_compiled`])
+    LowerMarked,
     /// and run it, as this says
     Run(Running),
 }
@@ -1208,6 +1260,10 @@ pub(crate) fn finish(
         _ if !runs => None,
         Stage::Check | Stage::Link => None,
         Stage::Lower => Some(evaluate(&mut checked, None)),
+        Stage::LowerMarked => Some(match lower_checked(&mut checked, true) {
+            Ok(cut) => Ran { cut: Some(cut), not_lowered: Vec::new(), evaluation: None, printed: String::new(), errors: String::new() },
+            Err(why) => Ran { cut: None, not_lowered: why, evaluation: None, printed: String::new(), errors: String::new() },
+        }),
         Stage::Run(running) => Some(evaluate(&mut checked, Some(&running))),
     };
     let (cut, not_lowered, evaluation, printed, errors) = match ran {

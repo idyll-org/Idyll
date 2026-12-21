@@ -7,7 +7,8 @@
 //!   <package>/target/release/native/<name>(.exe)   the executable
 //!   <package>/target/release/native/<name>-tests   its tests, as Silo runs them
 //!   <package>/target/release/<triple>/<file>       a build for another system
-//!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`)
+//!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`), kept
+//!   <package>/target/debug/cut/<name>.run.cut      the Cut a run runs, kept
 //!   <package>/target/debug/incremental/            compiled packages, to reuse
 //!   <package>/target/release/...
 //! ```

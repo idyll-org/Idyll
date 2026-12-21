@@ -3473,6 +3473,7 @@ idyll run -- a b          # with arguments, for args ()
 
 ```
    Compiling Hello v0.1.0 (/home/me/hello)
+    Lowering Hello to Cut
     Finished `debug` profile [glade] in 0.02s
      Running `Hello`
 Hello, world!
@@ -3480,11 +3481,14 @@ Hello, world!
 
 `idyll run` runs the root module's `main`, or prints the value of its
 trailing expression, as the REPL would. With no command, `idyll` is the
-REPL. A package that compiled with no diagnostics is kept, compiled, under
-`target/`; the next build reads it back instead of compiling it again, as
+REPL. A package that compiled with no errors is kept, compiled, under
+`target/` (with its warnings, which are said again when it is read back);
+the next build reads it back instead of compiling it again, as
 long as nothing it was compiled from has changed (its sources, the
 packages it depends on, the compiler). Editing a dependency recompiles it
-and what depends on it, and nothing else. `idyll clean` removes `target/`,
+and what depends on it, and nothing else. So is the program, lowered to
+Cut: a run of a program nothing of which has changed runs that, without
+lowering it again. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants).
 

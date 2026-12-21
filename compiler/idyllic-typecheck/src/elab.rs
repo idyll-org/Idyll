@@ -1623,7 +1623,7 @@ impl Checker {
                 if let hir::BindGroup::NonRec(b) = g {
                     if let Some(super::Entry::Local(level)) = b.name.unique.and_then(|u| ctx.names.get(&u)) {
                         if ctx.binders[*level].info == BinderInfo::Defined {
-                            let value = ctx.value(*level);
+                            let value = ctx.value(self, *level);
                             self.globals.entry(b.name.unique.expect("found by it")).or_insert(value);
                         }
                     }
