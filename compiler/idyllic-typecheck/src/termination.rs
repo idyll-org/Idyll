@@ -206,14 +206,14 @@ fn place(s: Slot, n: usize) -> Option<usize> {
 }
 
 /// A variable, or a number, in a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Atom {
     Var(Lvl),
     Lit,
 }
 
 /// What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Fact {
     lo: Atom,
     hi: Atom,
@@ -552,7 +552,7 @@ struct Walk<'a> {
     /// constructor applied to those variables is the variable again, so
     /// `ack (S m) n` passes `ack`'s own first argument back.
     splits: Vec<(usize, Vec<Lvl>, Origin)>,
-    /// what the tests around here say
+    /// what the tests around here say, each once
     facts: Vec<Fact>,
     /// whether a call counts with no test to stop it
     counted: Counted,
@@ -799,11 +799,19 @@ impl Walk<'_> {
     /// gone into, and no term is walked twice with the same known of it: it
     /// would find the same calls, and count as it did (`counted` moves only
     /// away from `No`, and to `Down` from anything).
+    ///
+    /// What the tests around a term say is known of it whatever order they
+    /// came in, and however many times one said it (only whether one did is
+    /// asked): a part held by each branch of a test of a parameter, a test
+    /// inside another, would otherwise be walked again for each way down,
+    /// exponentially many times.
     fn term(&mut self, c: &Core, lvl: Lvl) {
         if !self.mentions_member(c) {
             return;
         }
-        let known = (self.origin.clone(), self.splits.clone(), self.facts.clone());
+        let mut facts = self.facts.clone();
+        facts.sort_unstable();
+        let known = (self.origin.clone(), self.splits.clone(), facts);
         if !self.walked.insert((c, lvl, known)) {
             return;
         }
@@ -842,7 +850,8 @@ impl Walk<'_> {
                         (super::core::Head::Bool(true), Some((yes, _))) => Some(yes),
                         (super::core::Head::Bool(false), Some((_, no))) => Some(no),
                         _ => None,
-                    };
+                    }
+                    .filter(|f| !self.facts.contains(f));
                     self.facts.extend(fact);
                     self.under(alt.vars.len(), o, &alt.body, lvl);
                     if fact.is_some() {

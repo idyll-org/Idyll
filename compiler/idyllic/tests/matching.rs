@@ -582,6 +582,57 @@ fn data_made_of_literals_is_not_computed_to_judge_a_recursion() {
     assert_eq!(checked_within_bounds(format!("{table}{up}{down}{never}{ieq}{t}")), Vec::<String>::new());
 }
 
+// A recursion's calls are looked for once in each part of its body that a
+// value shares, for each thing known where it is held (see the tests above).
+// A part held by both branches of an `if` and by its test, an `if` inside
+// another, is not looked at again in each where the branches know nothing
+// new of it: 3^14 times here, or 2^21 where each test is of a parameter and
+// says what the one around it said.
+#[test]
+fn a_call_held_by_each_branch_of_a_test_after_another_is_looked_at_once() {
+    let h = "h : Int -> Int\nh x = if x > 0 then x * 2 else x + 3\n\n";
+    let src = format!("{h}f : (n : Int) -> Int\nf n = if n <= 0 then 0 else {}\n", nested("h", 14, "f (n - 1)"));
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(5)), Vec::<String>::new());
+    // nor in each branch of a split of a parameter: what they bind is not in
+    // the part they share, so which constructor it is says nothing of it
+    let p = "data P = A Int Int | B Int Int\n\nh : P -> Int -> Int\nh s x =\n  case s of\n    P.A a b -> if x > a then x * 2 else x + b\n    P.B a b -> if x < b then x - a else x\n\n";
+    let src = format!("{p}f : P -> (n : Int) -> Int\nf s n = if n <= 0 then 0 else {}\n", nested("h s", 8, "f s (n - 1)"));
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(5)), Vec::<String>::new());
+    // nor where a test of a parameter says again what one around it said
+    let h = "h : Int -> Int -> Int\nh n x = if n > 0 then x * 2 else x + n\n\n";
+    let src = format!("{h}f : (n : Int) -> Int\nf n = if n <= 0 then 0 else {}\n", nested("h n", 21, "f (n - 1)"));
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(5)), Vec::<String>::new());
+}
+
+// A group like Lingua's formatter's, a tuple carried through it, whose bodies
+// hold such a part: nothing in it gets smaller -- what it goes into comes out
+// of a `Vector`, by an index counted up with no test of it -- so it is not
+// seen to end, and that is said at once, where the walk looking for its calls
+// used to run out of memory.
+#[test]
+fn a_group_not_seen_to_end_whose_calls_are_held_in_many_places_is_judged_at_once() {
+    let held = (0..14).fold("leafIn (enclosed all V.empty (leafIn acc) level inner (level + 2))".to_string(), |t, _| format!("step acc ({t})"));
+    let src = format!(
+        "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\n\n\
+         data Elem = Tok Int | Indent (Vector Elem) | Group (Vector Elem) | Mark Int | NoGroup\n\n\
+         leafIn : (Vector Int, Int, Int) -> Int\nleafIn t =\n  case t of\n    (out, at, done) -> at\n\n\
+         step : (Vector Int, Int, Int) -> Int -> Int\nstep acc x =\n  case acc of\n    (out, at, done) -> if x > at then x * 2 else x + done\n\n\
+         enclosed : Vector Int -> Vector Int -> Int -> Int -> Vector Elem -> Int -> (Vector Int, Int, Int)\n\
+         enclosed all out at done inner columns =\n  case itemsOf all inner columns at done of\n    \
+         (items, at2, done2) -> if V.isEmpty items then (out, at2, done2) else (V.append out items, at2, done2)\n\n\
+         itemStep : Vector Int -> Int -> (Vector Int, Int, Int) -> Elem -> (Vector Int, Int, Int)\nitemStep all level acc e =\n  case e of\n    \
+         Elem.Mark n -> (V.empty, n, level)\n    Elem.NoGroup -> acc\n    Elem.Indent inner -> (V.empty, {held}, level)\n    \
+         Elem.Group inner -> enclosed all V.empty level level inner (level + 1)\n    _ -> acc\n\n\
+         itemsOf : Vector Int -> Vector Elem -> Int -> Int -> Int -> (Vector Int, Int, Int)\n\
+         itemsOf all es level leaf taken = itemsFrom all es level 0 (V.empty, leaf, taken)\n\n\
+         itemsFrom : Vector Int -> Vector Elem -> Int -> Int -> (Vector Int, Int, Int) -> (Vector Int, Int, Int)\n\
+         itemsFrom all es level i acc =\n  case V.get es i of\n    Nothing -> acc\n    Just e -> itemsFrom all es level (i + 1) (itemStep all level acc e)\n"
+    );
+    let got = checked_within(src, std::time::Duration::from_secs(5));
+    let kinds: Vec<&str> = got.iter().map(|e| e.split(':').next().unwrap()).collect();
+    assert_eq!(kinds, ["enclosed may not terminate", "itemStep may not terminate", "itemsOf may not terminate", "itemsFrom may not terminate"], "{got:#?}");
+}
+
 #[test]
 fn a_case_on_a_stuck_comparison_is_stuck_not_anything() {
     // it used to evaluate to the error value, which unifies with anything
