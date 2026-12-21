@@ -10,7 +10,9 @@
 -- one gap noted at `stringLit`; it says what is wrong with text that is not
 -- JSON. Text is read first by a scanner over its bytes, written as loops,
 -- which answers only what the grammar would and gives up wherever it is not
--- sure, to the grammar. Writing a value out is the inverse of reading it.
+-- sure, to the grammar. Writing a value out is the inverse of reading it,
+-- to the last bit of every finite float (`-0.0` too); a float that is not
+-- finite has no JSON, and is written `null`.
 
 use Std.String as S
 use Std.String.Parse as P
@@ -412,8 +414,10 @@ number u =
   let minus = P.option False (P.mapTo True (C.char '-')) in
   P.label "a number" (P.bind minus (\(negative : Bool) -> P.alt (floatOf negative) (integerOf negative)))
 
+-- Negated by multiplying: `0.0 - x` is `0.0`, not `-0.0`, where `x` is
+-- `0.0`, so `-0.0` would not read back as it was written.
 floatOf : (negative : Bool) -> Parser String Json
-floatOf negative = P.map (\(x : Float) -> Json.Float (if negative then 0.0 - x else x)) L.float
+floatOf negative = P.map (\(x : Float) -> Json.Float (if negative then x * (0.0 - 1.0) else x)) L.float
 
 integerOf : (negative : Bool) -> Parser String Json
 integerOf negative = P.map (\(k : Int) -> Json.Int (if negative then 0 - k else k)) L.decimal
@@ -529,15 +533,9 @@ escapeOf c =
 hexDigit : (d : Int) -> String
 hexDigit d = stringSlice "0123456789abcdef" d (d + 1)
 
--- The whole part and six digits of fraction, enough for what
--- this module's own parser reads back.
+-- `floatShow`'s text: the fewest digits that read back as the float, and
+-- always a point, so that it is a float again when read; never an exponent,
+-- so JSON however long. What is not finite has no JSON, and is written
+-- `null`, as JavaScript, serde_json and aeson write it.
 showFloat : (x : Float) -> String
-showFloat x =
-  let whole = floor x in
-  let frac = x - toFloat whole in
-  let scaled = floor ((if frac < 0.0 then 0.0 - frac else frac) * 1000000.0) in
-  S.fromInt whole ++ "." ++ padLeft 6 (S.fromInt scaled)
-
-@terminating
-padLeft : (width : Int) -> (s : String) -> String
-padLeft width s = if S.byteLength s >= width then s else padLeft width ("0" ++ s)
+showFloat x = if x - x == 0.0 then floatShow x else "null"
