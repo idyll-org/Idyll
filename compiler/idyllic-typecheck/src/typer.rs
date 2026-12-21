@@ -1086,7 +1086,7 @@ impl Typer {
     /// variables there are when the program runs, which may tell what the
     /// type is (see [`Rep::Stuck`]). `wrapped` is which arguments are
     /// functions that have been made ones of `any`.
-    pub fn walk(&mut self, s: &Scope, told: &[bool], wrapped: &[bool], head: &Rc<Core>, args: &[Rc<Core>]) -> Option<Walk> {
+    pub fn walk(&mut self, s: &Scope, told: &dyn Fn(Lvl) -> bool, wrapped: &[bool], head: &Rc<Core>, args: &[Rc<Core>]) -> Option<Walk> {
         let mut t = self.ty(s, head)?;
         let constructor = matches!(&**head, Core::Opaque(u, _) if self.chk.ctors.contains_key(u));
         let operation = matches!(&**head, Core::Opaque(u, _) if self.chk.ops.contains_key(u));
@@ -1946,7 +1946,7 @@ impl Typer {
 
     /// Whether the type `c` (in `s`) is one that computes, as far as is
     /// known here, and cannot be told by the variables that are (`told`).
-    pub fn computes(&mut self, s: &Scope, c: &Rc<Core>, told: &[bool]) -> bool {
+    pub fn computes(&mut self, s: &Scope, c: &Rc<Core>, told: &dyn Fn(Lvl) -> bool) -> bool {
         let rep = self.rep_of_former(s, c).0;
         rep.is_unknown() && !self.can_tell(rep, told)
     }
@@ -1954,8 +1954,8 @@ impl Typer {
     /// Whether what a [`Rep::Stuck`] is of can be worked out when the
     /// program runs: whether all it is told by is there, `told` saying
     /// which variables are.
-    pub fn can_tell(&self, rep: Rep, told: &[bool]) -> bool {
-        matches!(rep, Rep::Stuck(_)) && self.told_by(rep).iter().all(|l| told.get(*l) == Some(&true))
+    pub fn can_tell(&self, rep: Rep, told: &dyn Fn(Lvl) -> bool) -> bool {
+        matches!(rep, Rep::Stuck(_)) && self.told_by(rep).iter().all(|l| told(*l))
     }
 
     /// The constants a type mentions, by their uniques: two types written

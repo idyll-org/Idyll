@@ -309,7 +309,7 @@ pub struct MetaInfo {
 #[derive(Clone, Debug)]
 pub struct MetaTy {
     /// the name and type of every slot of the context, by level
-    pub types: Rc<Vec<(String, VTy)>>,
+    pub types: Types,
     /// the levels of the bound variables the meta was applied to
     pub spine: Vec<Lvl>,
     pub ty: VTy,
@@ -1103,6 +1103,16 @@ pub struct Ctx {
     binders: PVec<Binder>,
     /// by name unique
     names: PMap<Entry>,
+    /// each slot's own variable, by level, as `env` has it, innermost
+    /// first: what a substitution leaves each slot it does not solve (see
+    /// [`Checker::sigma_env`])
+    idents: Env,
+    /// the levels of the slots whose values the types do not know, in
+    /// order: what a fresh meta is applied to (see [`Ctx::bound_levels`])
+    unknown: PVec<Lvl>,
+    /// the levels of the auto binders, in order: what a search looks at
+    /// first (see [`auto`])
+    autos: PVec<Lvl>,
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
@@ -1118,7 +1128,21 @@ impl Ctx {
         let mut binders = self.binders.clone();
         binders.truncate(lvl);
         let splits = self.splits.iter().filter(|(l, _)| **l < lvl).map(|(l, s)| (*l, s.clone())).collect();
-        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits }
+        let below = |levels: &PVec<Lvl>| {
+            let mut levels = levels.clone();
+            levels.truncate(before(&levels, lvl));
+            levels
+        };
+        Ctx {
+            lvl,
+            env: self.env.outer(self.lvl - lvl),
+            binders,
+            names: self.names.clone(),
+            idents: self.idents.outer(self.lvl - lvl),
+            unknown: below(&self.unknown),
+            autos: below(&self.autos),
+            splits,
+        }
     }
 
     /// The context every module starts in: the primitive type constants (each
@@ -1126,8 +1150,16 @@ impl Ctx {
     /// (each a transparent definition at its function type), at the uniques
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
-        let mut ctx =
-            Ctx { lvl: 0, env: Env::empty(), binders: PVec::new(), names: PMap::new(), splits: HashMap::new() };
+        let mut ctx = Ctx {
+            lvl: 0,
+            env: Env::empty(),
+            binders: PVec::new(),
+            names: PMap::new(),
+            idents: Env::empty(),
+            unknown: PVec::new(),
+            autos: PVec::new(),
+            splits: HashMap::new(),
+        };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {
@@ -1168,6 +1200,10 @@ impl Ctx {
 
     /// The same, with no name, and this context itself.
     fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
+        if info.unknown() {
+            self.unknown.push(self.lvl);
+        }
+        self.idents = self.idents.push(vvar(self.lvl, hint));
         self.lvl += 1;
         self.env = self.env.push(value);
         self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
@@ -1200,6 +1236,9 @@ impl Ctx {
     /// The last binder, as an auto binder: what a search may find.
     fn auto_bound(mut self) -> Ctx {
         if let Some(b) = self.binders.last_mut() {
+            if !b.auto {
+                self.autos.push(self.lvl - 1);
+            }
             b.auto = true;
         }
         self
@@ -1246,9 +1285,31 @@ impl Ctx {
     }
 
     /// The `Bound` slots of the context, by level.  A freshly created meta
-    /// is applied to these, which is what keeps metas closed.
+    /// is applied to these, which is what keeps metas closed.  (Kept as
+    /// they are made: going through every slot for each meta, the program's
+    /// top-level definitions and Std's among them, took time in the square
+    /// of how many there are.)
     fn bound_levels(&self) -> impl Iterator<Item = Lvl> + '_ {
-        self.binders.iter().enumerate().filter(|(_, b)| b.info.unknown()).map(|(lvl, _)| lvl)
+        self.unknown.iter().copied()
+    }
+
+    /// The levels of the auto binders in scope, innermost first.
+    fn auto_levels(&self) -> impl Iterator<Item = Lvl> + '_ {
+        self.autos.iter().rev().copied()
+    }
+
+    /// The slot at `lvl`, its type changed to `ty`, and, if `defined`, its
+    /// value now known: what matching learns of it.
+    fn refine_slot(&mut self, lvl: Lvl, ty: VTy, defined: bool) {
+        let b = &mut self.binders[lvl];
+        b.ty = ty;
+        if defined && b.info.unknown() {
+            b.info = BinderInfo::Defined;
+            let at = before(&self.unknown, lvl);
+            let rest: Vec<Lvl> = self.unknown.iter_from(at + 1).copied().collect();
+            self.unknown.truncate(at);
+            self.unknown.extend(rest);
+        }
     }
 
     /// The `Bound` slots of the context as Core variables, in level order.
@@ -1270,8 +1331,69 @@ impl Ctx {
     }
 
     /// The name and type of every slot, by level.
-    fn types(&self) -> Vec<(String, VTy)> {
-        self.binders.iter().map(|b| (b.name.clone(), b.ty.clone())).collect()
+    fn types(&self) -> Types {
+        Types(self.binders.clone())
+    }
+}
+
+/// How many of `levels`, which are in order, are below `lvl`.
+fn before(levels: &PVec<Lvl>, lvl: Lvl) -> usize {
+    let (mut lo, mut hi) = (0, levels.len());
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        if levels[mid] < lvl {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// The name and type of each slot of a context, by level, and of any
+/// pushed after it: what a meta keeps of the context it was made in. It
+/// shares the context's slots, so that keeping it costs nothing however
+/// many there are; each meta copied them all once, and a program of
+/// thousands of definitions took time in the square of how many it had.
+#[derive(Clone)]
+pub struct Types(PVec<Binder>);
+
+impl Types {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The name and type of the slot at `lvl`.
+    pub fn get(&self, lvl: Lvl) -> Option<(&str, &VTy)> {
+        self.0.get(lvl).map(|b| (b.name.as_str(), &b.ty))
+    }
+
+    pub fn name(&self, lvl: Lvl) -> &str {
+        &self.0[lvl].name
+    }
+
+    pub fn ty(&self, lvl: Lvl) -> &VTy {
+        &self.0[lvl].ty
+    }
+
+    /// One more, bound.
+    fn push(&mut self, name: String, ty: VTy) {
+        self.0.push(Binder { info: BinderInfo::Bound, name, ty, key: None, grade: None, auto: false });
+    }
+
+    /// The last one gone.
+    fn pop(&mut self) {
+        self.0.truncate(self.0.len().saturating_sub(1));
+    }
+}
+
+impl std::fmt::Debug for Types {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.0.iter().map(|b| &b.name)).finish()
     }
 }
 

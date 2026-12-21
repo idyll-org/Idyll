@@ -199,6 +199,8 @@ struct Renamer {
     /// term).  Written with a path, it is whichever the path leads to:
     /// `Pair.Pair` the constructor, `Std.Tuple.Pair` the type
     twins: HashMap<usize, usize>,
+    /// the same, the other way round: each such constructor's type
+    twin_types: HashMap<usize, usize>,
     /// each record's fields, in order, by the record type's unique: each
     /// one's name and its projection's unique (`Point.x`)
     fields: HashMap<usize, Vec<(String, usize)>>,
@@ -580,6 +582,7 @@ impl Renamer {
             ctors: HashMap::new(),
             type_names: HashMap::new(),
             twins: HashMap::new(),
+            twin_types: HashMap::new(),
             fields: HashMap::new(),
             terminating: Default::default(),
             tests: Vec::new(),
@@ -1135,7 +1138,10 @@ impl Renamer {
     fn note_twin(&mut self, ty: usize) {
         let name = &self.type_names[&ty];
         if let Some(&(_, c)) = self.ctors[&ty].iter().find(|(c, _)| c == name) {
-            self.twins.insert(ty, c);
+            if let Some(was) = self.twins.insert(ty, c) {
+                self.twin_types.remove(&was);
+            }
+            self.twin_types.insert(c, ty);
         }
     }
 
@@ -1145,7 +1151,9 @@ impl Renamer {
     fn as_written(&self, u: usize) -> usize {
         let pair = match self.twins.get(&u) {
             Some(&c) => Some((u, c)),
-            None => self.twins.iter().find(|(_, &c)| c == u).map(|(&t, &c)| (t, c)),
+            // (by a map of its own: looking through them all, at each name a
+            // program uses, took time in the square of how many records it has)
+            None => self.twin_types.get(&u).map(|&t| (t, u)),
         };
         match pair {
             Some((t, _)) if self.in_type => t,
