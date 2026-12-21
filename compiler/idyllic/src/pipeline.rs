@@ -300,13 +300,13 @@ pub const PRELUDE: &str = include_str!("prelude.idl");
 
 /// One file lexed and laid out, added to `map`, so that its spans are where
 /// it is there: what is parsed once every file's fixities are known.
-struct Lexed {
+pub(crate) struct Lexed {
     base: usize,
     end: usize,
     tokens: Vec<Spanned<idyllic_lexer::token::Token>>,
 }
 
-fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
+pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
     let file = map.add(name, text);
     let base = map.file(file).base;
     let lexed = lexer::tokenize(text);
@@ -322,7 +322,7 @@ fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagno
 }
 
 /// Parse a file lexed, its operators grouped by `fixities`.
-fn parse(lexed: &Lexed, fixities: &parser::Fixities, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
     match parser::parse_file_with(lexed.base, lexed.end, &lexed.tokens, fixities) {
         Ok(program) => Some(program),
         Err(errs) => {
@@ -730,7 +730,7 @@ fn run_with(src: &str, opts: &Options, entry: bool, stage: Stage) -> Output {
     build(&PackageSource::single("Main", "<input>", src), Deps::default(), opts, entry, stage)
 }
 
-fn build(package: &PackageSource, deps: Deps<'_>, opts: &Options, entry: bool, stage: Stage) -> Output {
+pub(crate) fn build(package: &PackageSource, deps: Deps<'_>, opts: &Options, entry: bool, stage: Stage) -> Output {
     with_std(&package.name, deps, |deps| build_with(package, deps, opts, entry, stage))
 }
 
@@ -817,7 +817,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     let programs: Vec<Option<idyllic_ast::Program>> =
         files.iter().enumerate().map(|(i, f)| parse(f, fixity.parts.get(part_of[i]).unwrap_or(&fixity.whole), &mut diagnostics)).collect();
     let programs: Option<Vec<idyllic_ast::Program>> = if fixities_wrong { None } else { programs.into_iter().collect() };
-    let asts = match programs {
+    let mut asts = match programs {
         Some(asts) => asts,
         None => {
             return Err(Output {
@@ -845,18 +845,23 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     // (a module written inside a file whose path another module has is
     // the renamer's to report, which it can only with both in one part)
     if parts.len() > 1 && deps.tests.is_none() && !deps.extracting && !crate::parts::clash(&paths, &asts) {
+        // the derives written in Idyll, run, and what they wrote added to
+        // their modules (docs/ELAB.md)
+        crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
         let salts = fixity.parts.iter().map(fixity_salt).collect();
         return Ok(parted(package, deps, &asts, &prelude, &parts, entry, diagnostics, sources, (salts, fixity.own)));
     }
     // read whole: every module with every module's fixities
     let asts: Vec<idyllic_ast::Program> = if parts.len() > 1 {
         match files.iter().map(|f| parse(f, &fixity.whole, &mut diagnostics)).collect::<Option<Vec<_>>>() {
-            Some(asts) => asts,
+            Some(whole) => whole,
             None => asts,
         }
     } else {
         asts
     };
+    let mut asts = asts;
+    crate::derive::expand(package, deps, opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let own_fixities = fixity.own;
     // (in the one part's order: each module after those it uses)
     let order: Vec<usize> = match &parts[..] {
@@ -954,6 +959,11 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysi
             },
         })
         .collect();
+    // what derives write, as the package is compiled with it (docs/ELAB.md):
+    // its names are bound in files of their own, never in the package's
+    let mut asts = asts;
+    let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
+    crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };

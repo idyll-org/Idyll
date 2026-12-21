@@ -135,6 +135,15 @@ mod tests {
     }
 
     #[test]
+    fn a_constructors_attributes_stay_in_front_of_it() {
+        // what a derive reads (docs/ELAB.md)
+        let fields = "@derive(Lexer)\n@skip(\"--\")\ndata T = @token(\"+\") Plus | @regex(\"[0-9]+\") @skip Number String\n";
+        assert_eq!(once(fields), "@derive(Lexer)\n@skip(\"--\")\ndata T = @token(\"+\") Plus | @regex(\"[0-9]+\") @skip Number String\n");
+        let sigs = "@derive(Lexer)\ndata T : Type where\n  @token(\"x\")   A : T\n  @skip B : T\n";
+        assert_eq!(once(sigs), "@derive(Lexer)\ndata T : Type where\n  @token(\"x\") A : T\n  @skip B : T\n");
+    }
+
+    #[test]
     fn a_sequence_fits_or_is_an_item_a_line() {
         assert_eq!(once("x = #[\n  1,\n  2\n]\n"), "x = #[1, 2]\n");
         assert_eq!(once("x = #[]\n"), "x = #[]\n");
