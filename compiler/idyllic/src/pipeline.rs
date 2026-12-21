@@ -904,6 +904,11 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysi
             },
         })
         .collect();
+    // what derives write, as the package is compiled with it (docs/ELAB.md):
+    // its names are bound in files of their own, never in the package's
+    let mut asts = asts;
+    let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
+    crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
     let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
