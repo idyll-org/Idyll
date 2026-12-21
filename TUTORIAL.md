@@ -3123,7 +3123,7 @@ ask : () -> Int ! Ask
 main () = printInt (ask ())
 
 Error: effects not allowed
-   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Thread}
+   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Thread}
 ```
 
 A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
