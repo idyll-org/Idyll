@@ -1,11 +1,13 @@
-//! How `idyll` hands a program to Meadow's runtimes: the directory a
-//! program runs in, `idyll test` on Silo, and `idyll build --target`.
+//! How `idyll` hands a program to its runtimes, Glade and Silo: the
+//! directory a program runs in, `idyll test` on Silo, and `idyll build
+//! --target`.
 //!
-//! Most of these run `idyll` with a fake `meadow` (`IDYLL_MEADOW`): a shell
-//! script that writes down how it was started -- its arguments, and the
-//! directory it was started in -- and makes what a build would, so that what
-//! is checked is what `idyll` asked of Meadow, with no Meadow. The one test
-//! that needs the real Meadow says so in its name.
+//! Most of these run `idyll` with fake runtimes (`IDYLL_GLADE`,
+//! `IDYLL_SILO`): a shell script that writes down how it was started -- its
+//! name and arguments, and the directory it was started in -- and makes what
+//! a build would, so that what is checked is what `idyll` asked of each
+//! runtime, with neither installed. The one test that needs the real
+//! runtimes says so in its name.
 
 #![cfg(unix)]
 
@@ -31,35 +33,33 @@ fn package(dir: &Path, name: &str, main: &str) -> PathBuf {
     root
 }
 
-/// The fake `meadow`, in `dir`. Each start of it adds a line to `argv` (its
-/// arguments, after `cut`) and to `cwd` (where it was started), beside it.
-/// A run of a program of Cut prints `ran`. A build (`--no-run`) makes, where
-/// Silo would, under `--target`'s triple if it was given one, an executable
-/// that is a program of two tests -- or, for a program that exports
-/// functions, a library named as the triple names one -- and the executable
-/// writes down how it was started too, to `exe-argv` and `exe-cwd`.
-fn fake_meadow(dir: &Path) -> PathBuf {
-    let meadow = dir.join("meadow");
+/// The fake runtimes, `glade` and `silo`, in `dir`: one script by two
+/// names. Each start of either adds a line to `argv` (its name, then its
+/// arguments) and to `cwd` (where it was started), beside it. A `run` of a
+/// program of Cut prints `ran`. A `build` makes, where Silo would, under
+/// `--target`'s triple if it was given one, an executable that is a
+/// program of two tests -- or, for a program that exports functions, a
+/// library named as the triple names one -- and the executable writes down
+/// how it was started too, to `exe-argv` and `exe-cwd`.
+fn fake_runtimes(dir: &Path) -> (PathBuf, PathBuf) {
     let log = dir.display();
     let script = format!(
         r#"#!/bin/sh
-shift
-echo "$*" >> "{log}/argv"
+echo "$(basename "$0") $*" >> "{log}/argv"
 pwd >> "{log}/cwd"
+what="$1"
+shift
 target=""
-build=""
 file=""
 while [ $# -gt 0 ]; do
     case "$1" in
-        --no-run) build=1 ;;
         --target) shift; target="$1" ;;
-        --runtime) shift ;;
         --) break ;;
         *) file="$1" ;;
     esac
     shift
 done
-if [ -z "$build" ]; then
+if [ "$what" = run ]; then
     echo ran
     exit 0
 fi
@@ -99,18 +99,24 @@ PROGRAM
 chmod +x "$out/$made"
 "#
     );
-    std::fs::write(&meadow, script).unwrap();
     use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&meadow, std::fs::Permissions::from_mode(0o755)).unwrap();
-    meadow
+    let made = |name: &str| {
+        let path = dir.join(name);
+        std::fs::write(&path, &script).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    };
+    (made("glade"), made("silo"))
 }
 
-/// `idyll args`, started in `cwd`, with the fake `meadow` in `fake`.
+/// `idyll args`, started in `cwd`, with the fake runtimes in `fake`.
 fn idyll(cwd: &Path, fake: &Path, args: &[&str]) -> Output {
+    let (glade, silo) = fake_runtimes(fake);
     Command::new(env!("CARGO_BIN_EXE_idyll"))
         .current_dir(cwd)
         .args(args)
-        .env("IDYLL_MEADOW", fake_meadow(fake))
+        .env("IDYLL_GLADE", glade)
+        .env("IDYLL_SILO", silo)
         .env("NO_COLOR", "1")
         .output()
         .expect("the idyll binary runs")
@@ -121,7 +127,7 @@ fn text(stream: &[u8]) -> String {
     String::from_utf8_lossy(stream).replace("\r\n", "\n")
 }
 
-/// The lines of the file `name` the fake `meadow` (or what it built) wrote
+/// The lines of the file `name` the fake runtimes (or what they built) wrote
 /// in `dir`.
 fn logged(dir: &Path, name: &str) -> Vec<String> {
     std::fs::read_to_string(dir.join(name)).unwrap_or_default().lines().map(str::to_string).collect()
@@ -167,7 +173,7 @@ fn tests_run_where_idyll_was_started() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let cwd = logged(&dir, "cwd");
     assert!(!cwd.is_empty() && cwd.iter().all(|c| *c == root.display().to_string()), "{cwd:?}");
-    assert!(logged(&dir, "argv").iter().all(|a| !a.contains("--runtime")), "Glade");
+    assert!(logged(&dir, "argv").iter().all(|a| a.starts_with("glade run /")), "Glade");
 }
 
 #[test]
@@ -183,10 +189,10 @@ fn a_release_test_builds_once_with_silo_and_runs_the_executable() {
         text(&out.stderr)
     );
     assert!(!out.status.success());
-    // built once, by Silo, and never run by `meadow`
+    // built once, by Silo, and never run by a runtime
     let argv = logged(&dir, "argv");
     assert_eq!(argv.len(), 1, "{argv:?}");
-    assert!(argv[0].starts_with("--runtime silo --no-run /"), "{argv:?}");
+    assert!(argv[0].starts_with("silo build /"), "{argv:?}");
     let exe = root.join("target/release/native/Tested-tests");
     assert!(exe.is_file());
     // the executable, asked for the names, then each test by its number,
@@ -208,7 +214,8 @@ fn a_release_test_with_no_silo_runs_on_glade_unless_silo_was_asked_for() {
     let nowhere = Command::new(env!("CARGO_BIN_EXE_idyll"))
         .current_dir(&root)
         .args(["test", "--release"])
-        .env("IDYLL_MEADOW", dir.join("no-meadow-here"))
+        .env("IDYLL_GLADE", fake_runtimes(&dir).0)
+        .env("IDYLL_SILO", dir.join("no-silo-here"))
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
@@ -217,13 +224,14 @@ fn a_release_test_with_no_silo_runs_on_glade_unless_silo_was_asked_for() {
     let asked = Command::new(env!("CARGO_BIN_EXE_idyll"))
         .current_dir(&root)
         .args(["test", "--release", "--silo"])
-        .env("IDYLL_MEADOW", dir.join("no-meadow-here"))
+        .env("IDYLL_GLADE", fake_runtimes(&dir).0)
+        .env("IDYLL_SILO", dir.join("no-silo-here"))
         .env("NO_COLOR", "1")
         .output()
         .unwrap();
     let said = text(&asked.stderr);
     assert!(!asked.status.success());
-    assert!(!said.contains("running them on Glade") && said.contains("needs `meadow`"), "{said}");
+    assert!(!said.contains("running them on Glade") && said.contains("needs `silo`"), "{said}");
 }
 
 #[test]
@@ -234,7 +242,7 @@ fn a_build_for_a_phone_passes_the_target_and_puts_the_library_under_it() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     let argv = logged(&dir, "argv");
     assert_eq!(argv.len(), 1, "{argv:?}");
-    assert!(argv[0].starts_with("--runtime silo --no-run --target aarch64-linux-android /"), "{argv:?}");
+    assert!(argv[0].starts_with("silo build --target aarch64-linux-android /"), "{argv:?}");
     let lib = root.join("target/release/aarch64-linux-android/libDunk.so");
     assert_eq!(std::fs::read_to_string(&lib).unwrap(), "a library for aarch64-linux-android\n");
     // where it went, alone on standard output, for a script to take
@@ -259,7 +267,7 @@ fn a_build_for_another_system_names_its_executable_as_that_system_does() {
     assert!(out.status.success(), "{}", text(&out.stderr));
     // a target is Silo's, whatever the profile
     let argv = logged(&dir, "argv");
-    assert!(argv[0].starts_with("--runtime silo --no-run --target x86_64-pc-windows-msvc /"), "{argv:?}");
+    assert!(argv[0].starts_with("silo build --target x86_64-pc-windows-msvc /"), "{argv:?}");
     let exe = root.join("target/debug/x86_64-pc-windows-msvc/Hello.exe");
     assert!(exe.is_file());
     assert_eq!(text(&out.stdout), format!("{}\n", exe.display()));
@@ -281,13 +289,13 @@ fn a_target_is_refused_where_it_cannot_be_had() {
     let said = text(&run.stderr);
     assert!(!run.status.success());
     assert!(said.contains("cannot run on this system"), "{said}");
-    // none of which asked anything of Meadow
+    // none of which asked anything of a runtime
     assert!(logged(&dir, "argv").is_empty());
 }
 
 #[test]
 fn a_run_for_this_system_is_a_run() {
-    let Some(here) = idyllic::meadow::host_target() else { return };
+    let Some(here) = idyllic::runtime::host_target() else { return };
     let dir = scratch("run-here");
     let root = package(&dir, "Hello", HELLO);
     let out = idyll(&root, &dir, &["run", "--target", here]);
@@ -295,10 +303,10 @@ fn a_run_for_this_system_is_a_run() {
     assert!(text(&out.stdout).contains("ran"));
 }
 
-/// The real Meadow (CI installs it): a program opens a file by a path
+/// The real runtimes (CI installs them): a program opens a file by a path
 /// relative to where `idyll` was started, not to where its Cut was written.
 #[test]
-fn needs_meadow_a_program_opens_a_relative_path_where_it_was_started() {
+fn needs_runtimes_a_program_opens_a_relative_path_where_it_was_started() {
     let dir = scratch("relative");
     let root = package(
         &dir,

@@ -2,7 +2,7 @@
 //! termination checker behind it, the rule that nothing with effects gets
 //! into a type, and matching on erased values their types decide.
 
-use idyllic::meadow::Runtime;
+use idyllic::runtime::Runtime;
 use idyllic::pipeline::{self, Evaluation, Options};
 use idyllic_diagnostics::OutputStyle;
 
@@ -279,7 +279,7 @@ fn a_handler_answers_its_operations() {
 }
 
 // A handler answering millions of operations keeps to the stack it began
-// with, on both of Meadow's runtimes: each `ask` is answered and the body
+// with, on both of Idyll's runtimes: each `ask` is answered and the body
 // resumed, and nothing either leaves behind piles up. (On Silo a frame was
 // left behind each time, and the stack ran out between 400 thousand
 // operations and a million.)

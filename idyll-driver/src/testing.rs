@@ -5,12 +5,12 @@
 //! time. A test stopped by an error of its own (dividing by zero) fails
 //! alone, and what a test printed is shown only if it failed.
 //!
-//! On Glade each run is `meadow cut` of the program's Cut; on Silo the
+//! On Glade each run is `glade run` of the program's Cut; on Silo the
 //! program is built into an executable once ([`executable`]), and each run
 //! is that executable's, as `idyll run --release` runs a program.
 
 use crate::native;
-use idyllic::meadow::{self, Outcome, Running};
+use idyllic::runtime::{self, Outcome, Running};
 use std::path::Path;
 
 /// What runs a program of tests.
@@ -24,10 +24,10 @@ pub enum Runner<'a> {
 
 impl Runner<'_> {
     /// The program run as `how` says.
-    fn run(self, how: &Running) -> meadow::Ran {
+    fn run(self, how: &Running) -> runtime::Ran {
         match self {
-            Runner::Glade(cut) => meadow::run(cut, how),
-            Runner::Silo(exe) => meadow::run_executable(exe, how),
+            Runner::Glade(cut) => runtime::run(cut, how),
+            Runner::Silo(exe) => runtime::run_executable(exe, how),
         }
     }
 }

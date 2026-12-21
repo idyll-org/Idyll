@@ -628,7 +628,7 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         ))
         .expect("lowers");
         let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
-        let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
+        let exe = idyllic::runtime::build(&text, idyllic::runtime::Runtime::Silo, &dir, "loop").expect("native code");
         let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
         let status = format!("/proc/{}/status", running.id());
         let mut most = 0;

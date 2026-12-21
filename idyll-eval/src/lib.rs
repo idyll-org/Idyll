@@ -2,7 +2,7 @@
 //!
 //! This is the specification of what an Idyll program *computes*.  It is
 //! meant to be read, and to be obviously right, rather than to be fast: the
-//! compiler lowers the same Core to Cut, which Meadow's runtimes run --
+//! compiler lowers the same Core to Cut, which Idyll's runtimes run --
 //! Glade, its bytecode, and Silo, native code -- and what they compute has
 //! to agree with what happens here.  `tests/spec.rs` holds Glade to that.
 //!

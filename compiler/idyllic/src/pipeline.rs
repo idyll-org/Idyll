@@ -1,6 +1,6 @@
 //! The compiler pipeline: lex → layout → parse → rename → SCC → type check,
 //! and then — for a program that checks — lower to Cut, and run it on
-//! Meadow's runtimes ([`crate::meadow`]).
+//! Idyll's runtimes, Glade and Silo ([`crate::runtime`]).
 //!
 //! Every pass reports plain [`Diagnostic`]s, collected here in pass order.  A
 //! parse failure does not short-circuit the report: whatever the lexer and
@@ -8,7 +8,7 @@
 
 use idyllic_diagnostics::{self as diagnostics, Diagnostic, OutputStyle};
 use idyllic_span::{LineIndex, SourceMap, Span, Spanned};
-use crate::meadow::{self, Outcome, Running};
+use crate::runtime::{self, Outcome, Running};
 use {
     idyllic_layout as layout, idyllic_lexer as lexer, idyllic_parser as parser,
     idyllic_rename as rename, idyllic_scc as scc, idyllic_typecheck as typecheck,
@@ -35,7 +35,7 @@ pub struct Output {
     pub decls: Vec<(String, String)>,
     /// The HIR dump, when [`Options::debug`] is set.
     pub hir: Option<String>,
-    /// The program as Cut, which Meadow's runtimes run, if it checked and
+    /// The program as Cut, which Idyll's runtimes run, if it checked and
     /// was lowered.
     pub cut: Option<String>,
     /// What lowering it said, if it could not be lowered.
@@ -291,11 +291,11 @@ fn collect_modules(
 /// `Ok` in every program's scope bare.
 ///
 /// `Eff` is the effects the runtime handles, which are what a program's top
-/// level, and so its `main`, may have: Meadow's, less the ones Idyll has no
-/// means for yet (`Mut`'s references and `Thread`'s threads).  An operation
+/// level, and so its `main`, may have: the runtimes', less the ones Idyll has
+/// no means for yet (`Mut`'s references and `Thread`'s threads).  An operation
 /// of one of them that no handler of the program's own takes is done by
-/// Meadow's runtime, as the operation of its own it is declared `native` to
-/// be (`docs/CUT.md` in Meadow).
+/// the runtime, as the operation of its own it is declared `native` to be
+/// (`docs/CUT.md` in Glade).
 pub const PRELUDE: &str = include_str!("prelude.idl");
 
 /// One file lexed and laid out, added to `map`, so that its spans are where
@@ -421,8 +421,8 @@ pub enum Evaluation {
     Stopped(String),
     /// Ended by the program itself, with `exit`, and this exit code.
     Exited(i32),
-    /// The program could not be run: the compiler made Cut Meadow would not
-    /// take, or there is no `meadow` to run it. Never the program's fault.
+    /// The program could not be run: the compiler made Cut the runtime would not
+    /// take, or there is no runtime to run it. Never the program's fault.
     Failed(String),
 }
 
@@ -441,7 +441,7 @@ struct Ran {
 fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>) -> Ran {
     let lowered = match running {
         // (run, the answer is marked, to be told from what was printed)
-        Some(_) => idyllic_cut::lower::lower_marked(checked, "Main", &meadow::ANSWER_MARK.to_string()),
+        Some(_) => idyllic_cut::lower::lower_marked(checked, "Main", &runtime::ANSWER_MARK.to_string()),
         None => idyllic_cut::lower::lower(checked, "Main"),
     };
     let cut = match lowered {
@@ -454,7 +454,7 @@ fn evaluate(checked: &mut typecheck::TypeCheckResult, running: Option<&Running>)
     let Some(running) = running else {
         return Ran { cut: Some(cut), not_lowered: Vec::new(), evaluation: None, printed: String::new(), errors: String::new() };
     };
-    let ran = meadow::run(&cut, running);
+    let ran = runtime::run(&cut, running);
     let evaluation = match ran.outcome {
         Outcome::Answered(Some(answer)) => Evaluation::Value(answer),
         Outcome::Answered(None) => Evaluation::Opaque,
@@ -568,7 +568,7 @@ pub fn run_package(package: &PackageSource, opts: &Options, args: Vec<String>) -
 }
 
 /// The same, on `runtime`: Silo, for native code.
-pub fn run_package_on(package: &PackageSource, opts: &Options, args: Vec<String>, runtime: meadow::Runtime) -> Output {
+pub fn run_package_on(package: &PackageSource, opts: &Options, args: Vec<String>, runtime: runtime::Runtime) -> Output {
     let running = Running { runtime, ..running(opts, args) };
     build(package, Deps::default(), opts, true, Stage::Run(running))
 }
@@ -615,7 +615,7 @@ pub fn check(src: &str, opts: &Options) -> Output {
 /// as [`timeout`] allows.
 pub fn running(opts: &Options, args: Vec<String>) -> Running {
     let timeout = (!opts.live).then(timeout);
-    Running { runtime: meadow::Runtime::Glade, args, live: opts.live, timeout }
+    Running { runtime: runtime::Runtime::Glade, args, live: opts.live, timeout }
 }
 
 /// A package checked against what it depends on, and no more: neither

@@ -26,10 +26,6 @@ pub fn repo() -> PathBuf {
     }
 }
 
-pub fn meadow() -> PathBuf {
-    std::env::var_os("IDYLL_FRONT_MEADOW").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("meadow"))
-}
-
 
 /// Every program of the corpora, with a name for it; the prelude; and every
 /// `.idl` file of the repository (the standard library, the examples, the
@@ -198,7 +194,7 @@ pub fn agree_on(
     let pass = args[0];
     let theirs = match dumps_of(exe, args, extra, programs) {
         Ok(d) => d,
-        Err(why) if why.starts_with("no meadow") => {
+        Err(why) if why.starts_with("no runtime") => {
             eprintln!("{why}: nothing was compared");
             return;
         }

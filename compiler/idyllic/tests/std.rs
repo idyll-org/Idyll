@@ -21,7 +21,7 @@ fn value(src: &str) -> String {
 /// The same, on Silo, as native code.
 fn value_on_silo(src: &str) -> String {
     let package = pipeline::PackageSource::single("Main", "main.idl", src);
-    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::meadow::Runtime::Silo);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
     match out.evaluation {
         Some(Evaluation::Value(v)) => v,
