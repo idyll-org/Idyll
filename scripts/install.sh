@@ -23,7 +23,7 @@
 # `--runtimes-only` installs just these two; `--no-runtimes` leaves them out.
 #
 # Installs before this one also had `idyll-rust` and `idyll-front`, from when
-# the shipped `idyll` was front/, the compiler written in Meadow; they are
+# the shipped `idyll` was front/, an earlier compiler; they are
 # removed.
 #
 # The source is the checkout this script is in, when it is in one. Otherwise --

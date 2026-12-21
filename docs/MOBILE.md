@@ -1,251 +1,206 @@
 # Idyll on phones
 
-What "Meadow on mobile" is today, what Idyll needs to match it, and a plan
-with first steps. Written 2026-12-16 against Meadow `master` 8d8dc28 and Idyll
-`master` 7a4bb0f8. **[V]** = verified by reading the source, running it, or
-fetching the release; **[I]** = inferred, not tried.
+Idyll reaches a phone in two ways: the whole toolchain in Termux, on an
+Android phone, and Idyll programs built on a desktop into a library or an
+executable that an app carries. This is where each stands, and what is left.
 
-## 1. What Meadow on mobile is
+Checked 2026-12-21 against Idyll `master` 3de33fd, Glade d8307c2, Silo
+9aa6a17 and idyllup 6bfeab3, and against the releases published that day.
+**[V]** = verified by reading the source, running it, or looking at the
+release or CI run; **[I]** = inferred, not tried.
 
-Meadow on a phone takes two separate forms:
+**In one sentence:** Termux on arm64 Android is the target
+`aarch64-linux-android`, which `idyll`, `glade` and `silo` are each built for
+by their release workflows, experimentally and without being run; and
+`idyll build --release --target <triple>` builds a package with Silo for
+Android or iOS, for an app to carry. Neither has run on a phone yet.
 
-### a. Android: the whole toolchain in Termux, on the phone
+## 1. Idyll in Termux, on the phone
 
-- **Install** [V]. `curl … meadowup-init.sh | sh` run in Termux. The
-  script checks `uname -o` = `Android` and picks `aarch64-linux-android`
-  (`scripts/meadowup-init.sh:155-162`); `meadowup` itself maps
-  `("android","aarch64")` to the same triple (`installer/src/lib.rs:660-663`).
-  README:31-40 tells users to do this. The release notes say
-  "macOS / Linux / Android (Termux)" (`release.yml:447`).
-- **Artifacts** [V]. `meadow-aarch64-linux-android.tar.gz` and
-  `meadowup-aarch64-linux-android` are on both `releases/latest` and
-  `nightly` (HTTP 200, checked today). They come from one `release.yml` matrix
-  leg: `aarch64-linux-android`, `ubuntu-latest`, `ndk: true`,
-  `experimental: true` (`release.yml:134-144`). The leg cross-compiles the
-  Rust `meadow` with the runner's NDK (`ANDROID_NDK_LATEST_HOME`, clang for
-  API 24 = Android 7, `release.yml:171-182`). It is the Bionic build, because
-  a glibc Linux binary does not load on Android (`release.yml:134-140`).
-- **Which compiler** [V]. On Android, `meadow` is the **Rust compiler**, not
-  MeadowBoot, because MeadowBoot is not built for Android
-  (README:46-48, CHANGELOG Unreleased:84-87, `release.yml:387-396`). Its
-  release build embeds both runtime libraries, Glade's and Silo's, built for
-  its own target (`buildtools/meadow/build.rs:1-18`).
-- **What runs on the device** [V, from the README]. "The REPL and `meadow
-  run` need nothing else; a `--release` build links a native executable,
-  which wants a C compiler: `pkg install clang`" (README:37-40). Glade's JIT
-  has Android-specific code: a raw `memfd_create` syscall for Android 7-10
-  and a hand-written ARM64 cache flush (`glade/src/jit.rs:707-770`).
-  - **Glade**: bytecode and JIT, on the device, needing nothing else.
-  - **Silo**: native code, on the device, needing Termux's `clang` to link.
-- **Status** [V]. "Experimental until it has run on a phone"
-  (`release.yml:140`). No CI job runs the Termux toolchain itself.
+Termux on an arm64 phone is `aarch64-linux-android`: Linux's kernel, but
+Android's C library (Bionic), so a glibc Linux build does not load there.
+Every program in the toolchain needs a build of its own for it: `idyll`, and
+the two runtimes it runs programs on, `glade` and `silo`.
 
-### b. Android and iOS as cross targets, for apps (no toolchain on the phone)
+### Install
 
-- Meadow 0.4.0 (CHANGELOG:1485-1519) added these [V]:
-  - `--target aarch64-linux-android | x86_64-linux-android` from any desktop,
-    with the NDK (`ANDROID_NDK_HOME` and its aliases, `MEADOW_ANDROID_API`,
-    default 24).
-  - `--target aarch64-apple-ios | aarch64-apple-ios-sim | x86_64-apple-ios`,
-    on a Mac only, with Xcode (`MEADOW_IOS_MIN`, default 15.0).
-  - What Silo can build for these targets: an executable, or an `@export`
-    library, which is `libName.so` on Android and **static** `libName.a` on
-    iOS ("an app loads no code from outside itself").
-  - `Std.Ffi.own ()`, which finds a library's exports in a stripped app.
-- The MeadowBoot archives carry `lib/aarch64-linux-android/`,
-  `lib/x86_64-linux-android/` and, on macOS, the iOS runtimes. The local
-  install has the two Android ones in `~/.meadow/bin/lib/` [V].
-- **CI** [V]. `.github/workflows/android.yml` runs on ubuntu with KVM and
-  the runner's NDK. It builds an x86_64-android `Hello` and a `libLib.so`,
-  then runs both with `reactivecircus/android-emulator-runner@v2` (API 30,
-  x86_64), using `adb push` to `/data/local/tmp` and `adb shell`.
-  `ios.yml` builds the simulator and device targets on `macos-latest` and
-  runs them through `xcrun simctl spawn`. Both workflows run only on PRs that
-  touch the back end.
-- **There is no iOS toolchain on the phone** [V]. No iOS asset exists,
-  `meadowup` has no iOS triple, and there is no iOS or Android playground or
-  REPL app. No `.gradle`, `.swift`, `.kt`, `AndroidManifest.xml` or
-  `.xcodeproj` is in the repo, and ROADMAP.md never mentions phones.
-- **Mira** (docs/ANDROID.md, docs/IOS.md) [V] is the real user of form (b).
-  A Meadow game script is built ahead of time on a desktop:
-  - `scripts/meadow-for.sh … aarch64-linux-android` produces `libDunk.so`,
-    loaded with `app.load_bundled_plugin`.
-  - On iOS it produces a static `libDunk.a`, linked in through
-    `load_linked_plugin`.
-  - The apps are packaged with `cargo apk` or `ios/package.sh`. "A phone
-    cannot" build scripts while it runs.
+- **idyllup** [V]. `scripts/idyllup-init.sh` picks `aarch64-linux-android`
+  when `uname -o` says `Android` (lines 151-157), and `idyllup` itself maps
+  `("android", "aarch64")` to the same triple (`src/lib.rs:581-584`). Its
+  `src/lang.rs` lists that triple for Idyll as `Experimental` (a release may
+  lack it, and idyllup says so), gives the runtimes the same targets, and
+  builds idyllup itself for it. `idyllup install nightly` in Termux installs
+  `idyll`, reads the `requires` file in its archive (`release/requires`:
+  `glade nightly <day>`, `silo nightly <day>`), installs those runtimes from
+  idyll-org/Glade and idyll-org/Silo, and writes `idyll.glade` and
+  `idyll.silo` beside `idyll`, which is where `idyll` looks for them first.
+- **idyllup has no release yet** [V, 2026-12-21]. idyll-org/idyllup has
+  published none, so the init script has nothing to download, on a phone or
+  anywhere. Until it does, idyllup is built from a checkout with cargo.
+- **From source, on the phone** [I, not tried]. `scripts/install.sh`
+  recognises Termux in the same way (`host_triple`): with
+  `pkg install rust git clang`, it builds `idyll` and `idyllic` with cargo and
+  downloads the Android `glade` and `silo` from their nightly releases into
+  `~/.idyll/bin`. Building the compiler on a phone will be slow.
 
-### c. Idyll's current place in this
+### The builds
 
-- Meadow's `meadowup` lists Idyll as **`Missing("Android")`**
-  (`installer/src/lang.rs:122-130`), and a test pins it
-  (`installer/src/toolchains/tests.rs:914`, `lang.rs:496`). The README says so
-  at lines 82-87 [V].
-- Idyll's releases have no Android asset [V]:
-  - `release.yml:64-77` builds x86_64 Linux, x86_64 Windows and arm64 macOS,
-    plus experimental x86_64 macOS and arm64 Linux.
-  - `gh api` lists the same five triples on `v0.1.0-alpha`, `nightly` and
-    `edge`.
+- **Glade and Silo** [V]. Each one's `.github/workflows/release.yml` has an
+  `aarch64-linux-android` leg on `ubuntu-latest`, marked experimental. It
+  sets the NDK's clang for API 24 (Android 7, the oldest Termux runs on) as
+  the linker, and as `CC_aarch64_linux_android` with the NDK's `llvm-ar` as
+  `AR_aarch64_linux_android`, for the C that some dependencies build. The
+  smoke test is skipped, because the runner cannot run the binary. Both
+  `nightly` releases carry `glade-aarch64-linux-android.tar.gz` and
+  `silo-aarch64-linux-android.tar.gz`, and Silo's `edge` does too.
+- **`idyll`** [V]. Idyll's `release.yml` has the same leg: `cargo build
+  --release --target aarch64-linux-android` of `idyll-driver/`, checked with
+  `file` to be an aarch64 binary and to carry its version, packaged as
+  `idyll` with `requires`, and as `idyll-fmt`, with the smoke tests skipped.
+  **It fails.** It sets only the linker, and `psm` (through `stacker`,
+  through `chumsky`, which `idyllic-parser` uses) compiles C with `cc`, which
+  then looks for an `aarch64-linux-android-clang` that is not on the path.
+  That is why the `edge` release of 7ef51fa has no Android archive. Setting
+  `CC_aarch64_linux_android` and `AR_aarch64_linux_android` as Glade's and
+  Silo's legs do should be enough [I].
+- **The Android archive on `nightly`** [V] is from 2026-12-20 (e7a603a),
+  before programs ran on Glade and Silo, and its `requires` names neither.
+  It is not the `idyll` this document describes. The first nightly built
+  after the leg is fixed replaces it.
 
-**In one sentence:** "Meadow on mobile" is (a) the Rust `meadow`, built
-for Bionic and installed by `meadowup` in Termux on arm64 Android, which runs
-the REPL and Glade there and Silo with `pkg install clang`, and (b) `--target`
-cross builds of Silo programs and libraries for Android (any desktop) and iOS
-(a Mac) that apps such as Mira embed.
+### What runs on the device
 
-## 2. What Idyll needs for the same
+All read from the source; none of it has run on a phone.
 
-### Form (a): `idyll` in Termux
+- **`idyll`** [V, read]: the REPL, `new`, `build`, `run`, `test`, `fmt` and
+  the rest, in one executable. It finds each runtime by
+  `IDYLL_GLADE`/`IDYLL_SILO`, then `idyll.glade`/`idyll.silo` beside it,
+  then the executable beside it, then `PATH`. It keeps shared files in
+  `$IDYLL_HOME` or `~/.idyll`, and temporary ones in the system's temporary
+  directory; Termux sets both `HOME` and `TMPDIR`. Git dependencies need
+  `pkg install git` [I].
+- **`glade`** [V, read]: `idyll run`, debug builds, tests and the REPL run
+  on it, and it needs nothing else installed. Its JIT has Android code of its
+  own (`crates/glade/src/jit.rs`): `memfd_create` by a raw system call, since
+  Bionic has the function only from Android 11 (API 30), and a hand-written
+  ARM64 instruction-cache flush. Its object output links Android's own
+  system libraries (`crates/glade/src/codegen/object.rs`).
+- **`silo`** [V, read]: `--release` builds, compiled with LLVM and linked by
+  clang against the runtime library built into `silo`. A `silo` built for
+  Android takes every build it makes to be for Android, and for Android it
+  uses the clang that `SILO_CLANG` names or the NDK's, never the `clang` on
+  the path (`clang_for` in `crates/silo-cli/src/aot.rs`). Termux has no NDK,
+  so a release build there needs `pkg install clang` and `export
+  SILO_CLANG=clang`. Whether Termux's clang links with Silo's
+  `--target=aarch64-linux-android24` and its runtime library is not known
+  [I].
 
-*2026-12-21: front/ was removed with Meadow. The Android leg of
-`release.yml` now cross-builds the Rust driver (`idyll-driver/`) with
-`cargo build --target aarch64-linux-android`, linked by the NDK's clang,
-and still skips the smoke tests; the rows below about a front/ build
-describe what it replaced.*
+### Status
 
-| Piece | Today | Needed |
-|---|---|---|
-| A front/ build for Android | none | `meadow build --release --target aarch64-linux-android` in `front/`, with an NDK. **Tried here, result in §4** |
-| Release leg | `release.yml:64-77` | A leg on `ubuntu-latest`: `target: aarch64-linux-android`, `experimental: true`. It installs nightly meadow as the other legs do, sets `ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME`, builds with `--target`, copies `front/target/release/native/aarch64-linux-android/silo/Idyll` (the path android.yml uses) to `idyll`, and skips the smoke tests, which cannot run on the runner. It packages `idyll`+`requires` and `idyll-fmt` |
-| `requires` | `meadow nightly 2026-11-27` | Must be met by the **Rust** `meadow` that `meadowup` installs on Android. Its version string has the same form, so the same line should work [I]. Bump it once the first Android nightly is out, if the Rust compiler there lags |
-| meadowup | `Missing("Android")` | In **meadow-lang/meadow**: `("aarch64-linux-android", Support::Experimental)` in `IDYLL_TARGETS`, update the two tests, and the README:82-87 sentence. This is a cross-repo PR, and Idyll cannot ship Android alone |
-| `meadow` on the device | Rust meadow, Glade + Silo embedded | Nothing more. `idyll run` (debug) runs `meadow cut <file>` on Glade (`Driver.mw:184`). MeadowBoot itself hands `cut` to the Rust back end (`bootstrap/src/Main.mw:1219-1222`), so the Android Rust `meadow cut` is the same code that runs Idyll's Cut on desktops [I, strongly] |
-| `--release` / Silo programs | `meadow cut --runtime silo --no-run` (`Driver.mw:907`) | Termux `pkg install clang`, as for Meadow. When no backend was named, Idyll already falls back to Glade with a warning (`Driver.mw:908-914`) |
-| REPL | `repl!` from Lingua, LineEditor, `isTerminal` (`Prompt.mw:453,525`) | Termux is a real pty, so raw mode should work [I]. Each entry runs `meadow cut` on Glade, and falls back to the CEK machine if meadow cannot run (`Prompt.mw:216-226`), so the REPL works even with no meadow |
-| Git dependencies | Scythe resolver, `~/.idyll/git` | `pkg install git` in Termux [I] |
+Experimental in all three repositories, and in idyllup [V]. Nothing has run
+on a phone, and no CI job runs any of the three programs on Android, on an
+emulator or otherwise [V].
 
-Desktop assumptions in front/ I checked [V]. None of them blocks Termux:
+## 2. Idyll programs inside apps
 
-- `meadowExe` (`Driver.mw:199-217`) uses `IDYLL_MEADOW`, then `idyll.meadow`
-  beside `currentExe()`, then `$MEADOW_HOME|$HOME/.meadow/bin/meadow`, then
-  `PATH`. Termux sets `HOME`, and `/proc/self/exe` works.
-- `idyllHome` (`Driver.mw:384-392`) is `$IDYLL_HOME` or `$HOME/.idyll`.
-  It falls back to `.` when neither `HOME` nor `USERPROFILE` is set, which
-  happens in an app but not in Termux.
-- The REPL's temporary `.cut` file goes in `$TMP`/`$TMPDIR`, else `.`
-  (`Prompt.mw:221`). Termux sets `TMPDIR`; an app would not.
-- `executableNames`/`libraryNames` (`Driver.mw:341-345`) know `.so`, `.dylib`
-  and `.dll`, but not `.a`.
+`idyll build --release --target <triple>` builds a package for another system
+than the one `idyll` runs on, for an app to carry [V, read from
+`idyll-driver/src/target.rs`, `native.rs` and `compiler/idyllic/src/runtime.rs`]:
 
-`idyll-driver` (Rust: rustyline, ratatui/crossterm) is the reference driver
-and is not what releases ship. Leave it alone. `editors/vscode` does not apply
-to phones.
+- **Targets**: `aarch64-linux-android` and `x86_64-linux-android`;
+  `aarch64-apple-ios`, `aarch64-apple-ios-sim` and `x86_64-apple-ios`; and
+  the desktops (`runtime::TARGETS`). Any other triple is refused with that
+  list.
+- **Silo only.** A target makes the build Silo's; one asked to be Glade's
+  (`--glade`, `--backend glade`, or `backend = "glade"` in `Idyll.toml`) is
+  refused, because Glade runs on this system only. `idyll run --target` is
+  refused for any triple but this system's.
+- **What it does.** The driver writes the package's Cut and runs `silo build
+  --target <triple>` on it, takes what Silo made from
+  `target/release/native/<triple>/silo/`, and copies it to the package's
+  `target/<profile>/<triple>/`. It prints that path on standard output. The
+  executable's fingerprint includes the triple, so a build for one system
+  does not stand in for another's.
+- **What it makes.** A program becomes an executable (`.exe` on Windows
+  only). A package that exports functions to C (`@export`) becomes a library
+  of them: `lib<Name>.so` on Android and Linux, a static `lib<Name>.a` on
+  iOS, where an app loads no code from outside itself, `lib<Name>.dylib` on
+  macOS and `<Name>.dll` on Windows.
+- **What Silo needs** [V, read from Silo's `aot.rs`]. For Android, the NDK:
+  `ANDROID_NDK_HOME`, `ANDROID_NDK_ROOT`, `ANDROID_NDK_LATEST_HOME` or
+  `ANDROID_NDK`, or its clang in `SILO_CLANG`; the API level is
+  `SILO_ANDROID_API`, 24 by default. For iOS, a Mac with Xcode (`xcrun`
+  finds the SDK); the oldest iOS is `SILO_IOS_MIN`, 15.0 by default.
+- **The runtime library for the target** [V, read]. A `silo` release carries
+  the runtime library for its own system only, built into it. For another
+  target, Silo looks in `lib/<triple>/` beside `silo`, at `SILO_RUNTIME`, or
+  in a Silo checkout's `target/<triple>/release/`, and otherwise stops with
+  "no Silo runtime library for <triple>". The library has to be built from
+  the same sources as that `silo`, or the program does not link. So today a
+  build for a phone needs `cargo build --release -p silo --target <triple>`
+  in a Silo checkout at the commit of the installed `silo`, and
+  `SILO_RUNTIME` naming what that made.
+- **Tested** [V]: `idyll-driver/tests/runtime.rs` runs the driver against a
+  stand-in `silo`, and checks what it is asked and where the library goes.
+  No real build of an Idyll package for Android or iOS has run in CI.
 
-### Form (b): Idyll programs inside apps (as Mira does with Meadow)
+The use this is for is a plugin for Mira: a library of `@export` functions,
+as `bindings/mira` is, loaded by the app as a `.so` on Android and linked in
+as a static `.a` on iOS.
 
-*2026-12-21: done in the Rust driver. `idyll build --target <triple>` (a
-target implies Silo; `--glade` with one is refused, and so is `idyll run
---target` for any triple but this system's) passes `--target` to `meadow
-cut --runtime silo --no-run`, takes what Silo built from
-`target/release/native/<triple>/silo/`, and copies it to the package's
-`target/<profile>/<triple>/`, named for the target's system: `lib<Name>.so`
-on Android, a static `lib<Name>.a` on iOS, `.dylib` on macOS, `<Name>.dll`
-on Windows, and an executable `.exe` on Windows only. It prints that path
-on standard output. The executable's fingerprint includes the triple. A
-package's `@export`s also now survive a build that links compiled packages,
-which is how the driver links, so such a package builds into a library. The
-rows below are what was planned before.*
+## 3. What is left
 
-- Idyll has **no `--target`**. Its builds go through `meadow cut … --no-run`
-  in `out/silo` (`Driver.mw:897-951`), so they are always for the host.
-- To match Meadow:
-  - `idyll build --release --target <triple>` passes `--target` to that
-    `meadow cut`, and copies from `target/release/native/<triple>/silo/`.
-  - `libraryNames` learns `lib<Name>.a` for iOS.
-  - `os = "android"`/`"ios"` reach whatever `@cfg` Idyll has.
-- iOS needs a Mac with Xcode, and the static runtime comes from MeadowBoot's
-  macOS archive. There is no on-device Idyll for iOS, just as there is none
-  for Meadow.
+1. **Fix the Android leg of Idyll's release build.** Set
+   `CC_aarch64_linux_android` and `AR_aarch64_linux_android` from the NDK, as
+   Glade and Silo do. Then `nightly` and `edge` carry
+   `idyll-aarch64-linux-android.tar.gz`, and `idyllup install nightly` in
+   Termux has all three programs to install.
+2. **Publish idyllup** (idyll-org/idyllup), so that its init script works,
+   in Termux as elsewhere.
+3. **Silo's clang in Termux.** On an Android host with no NDK and no
+   `SILO_CLANG`, Silo could take the `clang` on the path, which is Termux's.
+   Until it does, `export SILO_CLANG=clang` belongs in the install steps.
+4. **Runtime libraries for the phone targets.** Ship Silo's runtime library
+   for each Android and iOS target in Silo's releases, where an installed
+   `silo` finds it (`lib/<triple>/` beside it), so that `idyll build
+   --target` works from an install without a Silo checkout.
+5. **An Android emulator job** in Idyll's CI, on `ubuntu-latest` with KVM
+   and `reactivecircus/android-emulator-runner` (API 30, x86_64). No
+   x86_64-Android `idyll`, `glade` or `silo` is published, so the job builds
+   all three for `x86_64-linux-android` with the runner's NDK. It
+   `adb push`es them to `/data/local/tmp` and runs `idyll --version`, then
+   `idyll new`, `idyll run` (Glade) and `idyll test` on a new package. It
+   also builds an `@export` package with `idyll build --release --target
+   x86_64-linux-android` and loads the `.so` from a small C host on the
+   emulator. It runs on PRs that touch the driver's runtime or target code,
+   or `release.yml`, and by hand.
+6. **An iOS job** on `macos-latest`: `idyll build --release --target
+   aarch64-apple-ios-sim` of a program, run with `xcrun simctl spawn`, and of
+   an `@export` package, linked into a C host. The device triple is built
+   but not run.
+7. **A real phone.** In Termux: install idyllup, `idyllup install nightly`,
+   `pkg install clang git` (and `export SILO_CLANG=clang` until 3 is done),
+   then `idyll new Hello && cd Hello && idyll run`, `idyll` (the REPL),
+   `idyll test` and `idyll run --release`. Record the phone, its Android
+   version and what passed in this file. Once that passes on one phone, drop
+   `experimental` from the Android legs of the three release workflows and
+   make the triple `Built` in idyllup.
 
-## 3. Plan
+There is no plan for the toolchain on an iPhone: iOS allows no JIT for
+Glade, and no app may start another program such as `silo`. iOS is for apps
+only, as in §2.
 
-**Phase 0: prove the cross build (no repo changes).** Run
-`meadow build --release --target aarch64-linux-android` in a worktree of
-front/ with an NDK, then check the binary with `file`/`readelf`. See §4.
+## 4. Risks and unknowns
 
-**Phase 1: an Android nightly asset, experimental (Idyll PR).**
-1. Add the `aarch64-linux-android` leg to `release.yml` as in §2. Gate the
-   smoke tests on `matrix.cross != true`, and take the executable from the
-   `native/<triple>/silo/` path.
-2. Add `.github/workflows/android.yml`, modelled on Meadow's. The emulator
-   is x86_64, so also build front with `--target x86_64-linux-android`, then
-   in `android-emulator-runner` (API 30):
-   - `adb push idyll /data/local/tmp/`;
-   - run `idyll --version`;
-   - run `idyll check` on a pushed example package;
-   - run `IDYLL_REPL_CEK=1 idyll` with input on stdin, or the CEK path of
-     `idyll run`, so that no meadow is needed;
-   - the full `idyll run` needs an x86_64-android `meadow`, which Meadow does
-     not publish. Build the Rust `meadow` from a Meadow checkout with
-     `cargo build --release --target x86_64-linux-android` and the NDK, as
-     Meadow's release leg does for aarch64. Push it and set `IDYLL_MEADOW`.
-   Trigger it on PRs touching `front/src/Driver.mw`, `Prompt.mw`,
-   `release.yml` and the workflow file, plus `workflow_dispatch`.
-3. README: add Android (Termux, experimental) to the platform sentence.
-
-**Phase 2: meadowup (meadow-lang/meadow PR).** Make the `IDYLL_TARGETS`
-entry `Experimental`, update the tests and the README sentence. After that,
-`meadowup install idyll` in Termux installs `idyll` with an `idyll.meadow`
-that points at the Rust meadow.
-
-**Phase 3: on a real phone.** In Termux:
-`curl … meadowup-init.sh | sh`, `pkg install clang git`,
-`meadowup install idyll nightly`, then `idyll new Hello && cd Hello && idyll
-run`, `idyll` (REPL), `idyll test`, and `idyll run --release`. Record the
-results in this file, as Mira's ANDROID.md records phones. Drop
-`experimental` once this passes on at least one device.
-
-**Phase 4: cross targets for apps (form b).** Add `--target` to
-`idyll build`, `.a` for iOS (both done, 2026-12-21; see form (b) above), an `ios.yml` on `macos-latest` mirroring
-Meadow's, and an Idyll `@export` library loaded by a C host on both emulators.
-Do this only if someone (Mira?) wants Idyll scripts in an app.
-
-**Smallest first step that runs something on a phone:** the Phase 0 binary,
-`adb push`ed or copied into Termux, running `idyll --version` and then the REPL
-with `IDYLL_REPL_CEK=1`. That needs no meadow and no meadowup change. Next, add
-`meadowup install` (Meadow) in Termux and `IDYLL_MEADOW=~/.meadow/bin/meadow
-idyll run`.
-
-## 4. Testing from this container
-
-- There is **no NDK on the image** [V]. r27c downloads from
-  `dl.google.com` (≈660 MB) and unpacks in seconds.
-- The **local meadow** is MeadowBoot 0.5.0-nightly 2026-12-07, with the
-  Android runtimes in `~/.meadow/bin/lib/` [V].
-- **Phase 0, tried** in `/tmp/claude-0/s/911750812195/scratchpad/mobile/wt`:
-  **it builds** [V]. With
-  `ANDROID_NDK_HOME=<ndk r27c>`, `meadow build --release --target
-  aarch64-linux-android` in front/ compiled all 13 packages, lowered Idyll for
-  Silo and linked it in about 6½ minutes on 4 cores. The binary is
-  `target/release/native/aarch64-linux-android/silo/Idyll`: a 123 MB
-  aarch64 PIE with debug info, interpreter `/system/bin/linker64`, NEEDED
-  only `libdl`/`liblog`/`libm`/`libc`, an Android ident note for API 24, and
-  no `GLIBC_` symbols. **No source change was needed** for the cross build.
-  It has not been run yet, and stripping it is worth trying.
-- **Nothing Android can run here** [V]. There is no `/dev/kvm`, so no
-  emulator at usable speed, and no qemu-user. qemu-user would not help
-  anyway: a Bionic binary needs `/system/bin/linker64` and Android's libraries.
-  Running belongs in GitHub Actions (KVM on `ubuntu-latest`, as Meadow's
-  `android.yml` does) or on a phone.
-
-## 5. Risks and unknowns
-
-- **The Rust meadow on Android runs Idyll's Cut** [I]. MeadowBoot uses the
-  same Rust back end for `cut`, but this has not been tried. Idyll's Cut
-  (rev 13d0d8a) must be what that nightly's `meadow_cut` parses, which
-  `requires` already ties together.
-- **Silo for Android is "experimental until it has run on a phone"** on
-  Meadow's side too. The emulator covers x86_64 only, and no CI runs arm64.
-  Whether GitHub's arm runners give KVM to an arm64 emulator is unknown.
-- **Size and memory.** front's Silo binary is 123 MB unstripped, and the
-  build takes about 6½ min on 4 cores. An old phone may struggle with the
-  in-process compile [I].
-- **Termux's `clang`** must link against the runtime that Meadow embeds, for
-  `--release` [I; README asserts it for Meadow].
-- **Glade's JIT** needs `memfd_create` or fallback pages. Android's W^X
-  rules apply to apps, not to Termux, so Termux should be fine [I]. An app
-  embedding Glade is a different matter, which is why form (b) is Silo only.
-- **Cross-repo coupling.** The meadowup change lands in meadow-lang/meadow.
-  Until it does, Termux users need `IDYLL_MEADOW` or a manual install.
-- **iOS** can never have an on-device toolchain (no JIT, no spawning
-  `meadow`), so only form (b) applies there.
+- **Bionic.** All three programs build for Android, but none has run on it.
+  Failures that only show at run time, such as a missing system call or a
+  different C library behaviour, are untested [I].
+- **arm64 in CI.** The emulator job covers x86_64 Android only. Whether
+  GitHub's arm runners give KVM to an arm64 emulator is not known.
+- **Termux's clang with Silo's runtime library**, for `--release` on the
+  phone [I].
+- **Memory and time** on an older phone, for the compiler, and for building
+  from source if that is how it is installed [I].
+- **Glade in an app.** Android's W^X rules apply to apps, not to Termux, so
+  Glade's JIT should be fine in Termux [I]. Embedding Glade in an app is
+  another matter, which is why builds for apps are Silo's only.

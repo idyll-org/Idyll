@@ -1,4 +1,4 @@
-//! The Idyll **build system**, as Meadow's: filesystem package discovery
+//! The Idyll **build system**: filesystem package discovery
 //! ([`package`], [`workspace`]), dependencies fetched from git and pinned in
 //! `Idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
 //! order with each unchanged package read back from the last build

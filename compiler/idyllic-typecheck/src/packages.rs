@@ -1,4 +1,4 @@
-//! Packages compiled apart, as Meadow compiles them: a package is checked
+//! Packages compiled apart: a package is checked
 //! against the *compiled* packages it depends on, never their source, and
 //! what checking it makes is a [`CompiledPackage`] of its own, which is what
 //! its dependents are checked against, what a build saves to reuse, and what
@@ -7,7 +7,7 @@
 //! A compiled package has two halves.
 //!
 //! **Its interface**, for checking a dependent: what it calls everything it
-//! gives (for `use`), the types of its constants, and, unlike Meadow's, the
+//! gives (for `use`), the types of its constants, and the
 //! *bodies* of its transparent definitions, since a dependent may compute
 //! with them in its types (`plus n Z` must be `n` in someone else's package
 //! too).  Everything there is closed: where the package's own definitions
