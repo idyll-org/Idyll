@@ -90,6 +90,14 @@ mod tests {
     }
 
     #[test]
+    fn of_and_handle_as_names_open_no_block() {
+        let src = "handle : Int -> Int\nhandle of = of\n\ny = case of x of\n  z -> handle z\n\nw = handle (handle 1) with\n  op k -> k 1\n";
+        let out = "handle : Int -> Int\nhandle of = of\n\ny = case of x of z -> handle z\n\nw = handle (handle 1) with op k -> k 1\n";
+        assert_eq!(once(src), out);
+        assert_eq!(once(out), out);
+    }
+
+    #[test]
     fn a_declaration_block_is_under_what_opens_it() {
         assert_eq!(once("effect Ask where ask : Int\n"), "effect Ask where\n  ask : Int\n");
     }

@@ -137,3 +137,47 @@ fn a_string_with_holes_is_its_pieces_and_the_holes_tokens() {
     assert!(!tokenize(r#""${}""#).diagnostics.is_empty());
     assert!(!tokenize(r#""a ${x"#).diagnostics.is_empty());
 }
+
+#[test]
+fn hex_escapes_take_exactly_their_digits() {
+    // the text after an escape is never taken for more digits
+    let out = tokenize(r#""\U0001F600abc \u00e9a \x41BC \u{1F600}def \u{e9}""#);
+    assert_eq!(out.tokens[0].node, Str("\u{1F600}abc \u{e9}a ABC \u{1F600}def \u{e9}".into()));
+    assert!(out.diagnostics.is_empty(), "{:?}", out.diagnostics);
+    // characters take the same escapes
+    assert_eq!(
+        kinds(r"'\x41' '\u00e9' '\u{1F600}' '\U0001F600' '\u{7d}'"),
+        [Char('A'), Char('\u{e9}'), Char('\u{1F600}'), Char('\u{1F600}'), Char('}')]
+    );
+}
+
+#[test]
+fn too_few_hex_digits_say_how_many_are_wanted() {
+    for (src, msg, span) in [
+        (r#""\x4""#, "'\\x' escape needs exactly 2 hexadecimal digits", Span::new(1, 4)),
+        (r#""\u00e""#, "'\\u' escape needs exactly 4 hexadecimal digits", Span::new(1, 6)),
+        (r#""a\U1F600z""#, "'\\U' escape needs exactly 8 hexadecimal digits", Span::new(2, 9)),
+        (r#""\u{}""#, "'\\u{}' escape needs at least one hexadecimal digit", Span::new(1, 5)),
+        (r#""\u{1F600""#, "unterminated '\\u{' escape", Span::new(1, 9)),
+        (r#""\u{1F6x}""#, "unterminated '\\u{' escape", Span::new(1, 7)),
+        (r#""\u{0001F600}""#, "'\\u{..}' escape takes at most six hexadecimal digits", Span::new(1, 13)),
+        (r#""\u{110000}""#, "invalid Unicode scalar value U+110000", Span::new(1, 11)),
+        (r#""\UFFFFFFFF""#, "invalid Unicode scalar value U+FFFFFFFF", Span::new(1, 11)),
+        (r"'\u12'", "'\\u' escape needs exactly 4 hexadecimal digits", Span::new(1, 5)),
+    ] {
+        let out = tokenize(src);
+        assert_eq!(out.diagnostics.len(), 1, "{src}: {:?}", out.diagnostics);
+        assert_eq!(out.diagnostics[0].message, msg, "{src}");
+        assert_eq!(out.diagnostics[0].labels[0].span, span, "{src}");
+    }
+    // a character whose escape never closes is one error, not a run of tokens
+    assert_eq!(kinds(r"'\u00e9 x"), [Error, lower("x")]);
+}
+
+#[test]
+fn a_character_with_a_hex_escape_sits_in_a_hole() {
+    assert_eq!(
+        kinds(r#""a${f '\u{7d}'}b""#),
+        [InterpStart("a".into()), lower("f"), Char('}'), InterpEnd("b".into())]
+    );
+}

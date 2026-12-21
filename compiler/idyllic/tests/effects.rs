@@ -273,6 +273,36 @@ fn let_underscore_runs_an_operation_for_what_it_does() {
     assert_eq!(value(&format!("{tick}{three}{run}")), "123 : Int");
 }
 
+// `handle` is a keyword only where it starts a handler, `handle e with ..`,
+// and a name everywhere else: a function, a parameter, a field, an
+// operation, a qualified name. `handle x` alone is the function `handle`
+// applied to `x`.
+#[test]
+fn handle_is_a_name_where_it_starts_no_handler() {
+    let handle_fn = "handle : Int -> Int\nhandle n = n + 1\n\n";
+    assert_eq!(value(&format!("{handle_fn}handle 2")), "3 : Int");
+    assert_eq!(value(&format!("{handle_fn}let x = handle 2\n    y = handle (handle x)\nin x + y")), "8 : Int");
+    // a handler whose expression and clauses call the function `handle`
+    assert_eq!(
+        value(&format!("{ASK}{SUM3}{handle_fn}handle (handle (sum3 ())) with\n  ask _ k -> k (handle 9)\n")),
+        "31 : Int"
+    );
+    assert_eq!(value(&format!("{ASK}{SUM3}{handle_fn}handle handle 1 + sum3 () with\n  ask _ k -> k 1\n")), "5 : Int");
+    // a parameter, a `let`, and an argument after an operator
+    assert_eq!(value("apply : (Int -> Int) -> Int -> Int\napply handle x = handle x\n\napply (\\n -> n * 2) 5"), "10 : Int");
+    assert_eq!(value("let handle = 3 in handle + 1"), "4 : Int");
+    // a field
+    assert_eq!(
+        value("record Conn = { handle : Int, port : Int }\n\nc : Conn\nc = Conn { handle = 3, port = 4 }\n\nc.handle * c.port"),
+        "12 : Int"
+    );
+    // a qualified name
+    assert_eq!(value("module M where\n  @pub\n  handle : Int -> Int\n  handle n = n * 3\n\nM.handle 2"), "6 : Int");
+    // an operation, handled by a clause of its name
+    let port = "effect Port where\n  handle : Int -> Int\n\n";
+    assert_eq!(value(&format!("{port}handle handle 5 + handle 1 with\n  handle n k -> k (n * 2)\n")), "12 : Int");
+}
+
 #[test]
 fn a_handler_answers_its_operations() {
     assert_eq!(value(&format!("{ASK}{SUM3}handle sum3 () with\n  ask _ k -> k 10\n")), "30 : Int");

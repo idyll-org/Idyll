@@ -107,8 +107,9 @@ isScalarValue : (c : Int) -> Bool
 isScalarValue c = c >= 0 and c <= 1114111 and (c < 55296 or c > 57343)
 
 -- What a literal's text says, its escapes resolved; `Nothing` if one of
--- them is malformed. `\n \t \r \\ \' \" \$ \0 \a \b \f \v`, and `\x`, `\u`
--- and `\U` with up to 2, 4 and 8 hexadecimal digits.
+-- them is malformed. `\n \t \r \\ \' \" \$ \0 \a \b \f \v`; `\x`, `\u`
+-- and `\U` with exactly 2, 4 and 8 hexadecimal digits; and `\u{..}` with
+-- one to six.
 @pub
 unescape : (s : String) -> Maybe String ! Div
 unescape s = case unescapeFrom s 0 0 of
@@ -124,9 +125,10 @@ unescapeFrom s run i =
     let before = stringSlice s run i in
     let e = byte s (i + 1) in
     if e < 0 then Nothing
+    else if e == 117 and byte s (i + 2) == 123 then bracedEscape s before (i + 3) 0 0
     else if e == 120 or e == 117 or e == 85 then
-      let most = if e == 120 then 2 else if e == 117 then 4 else 8 in
-      hexEscape s before (i + 2) most 0 0
+      let wanted = if e == 120 then 2 else if e == 117 then 4 else 8 in
+      hexEscape s before (i + 2) wanted 0 0
     else case simpleEscape e of
       Just c -> rest s before (encode c) (i + 2)
       Nothing -> Nothing
@@ -136,13 +138,21 @@ rest s before c next = case unescapeFrom s next next of
   Just parts -> Just (before :: c :: parts)
   Nothing -> Nothing
 
--- Up to `most` hexadecimal digits from `j`, `n` of them read so far.
-hexEscape : (s : String) -> (before : String) -> (j : Int) -> (most : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
-hexEscape s before j most n value =
+-- Exactly `wanted` hexadecimal digits from `j`, `n` of them read so far.
+hexEscape : (s : String) -> (before : String) -> (j : Int) -> (wanted : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
+hexEscape s before j wanted n value =
+  if n == wanted then (if isScalarValue value then rest s before (encode value) j else Nothing)
+  else
+    let d = byte s j in
+    if isHex d then hexEscape s before (j + 1) wanted (n + 1) (value * 16 + digitValue d) else Nothing
+
+-- One to six hexadecimal digits from `j`, then `}`, `n` of them read so
+-- far.
+bracedEscape : (s : String) -> (before : String) -> (j : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
+bracedEscape s before j n value =
   let d = byte s j in
-  if n < most and isHex d then hexEscape s before (j + 1) most (n + 1) (value * 16 + digitValue d)
-  else if n == 0 then Nothing
-  else if isScalarValue value then rest s before (encode value) j
+  if isHex d then (if n == 6 then Nothing else bracedEscape s before (j + 1) (n + 1) (value * 16 + digitValue d))
+  else if d == 125 and n > 0 and isScalarValue value then rest s before (encode value) (j + 1)
   else Nothing
 
 isHex : (b : Int) -> Bool
