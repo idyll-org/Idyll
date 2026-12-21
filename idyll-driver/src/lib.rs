@@ -25,6 +25,7 @@ pub mod git;
 pub mod incremental;
 pub mod init;
 pub mod lock;
+pub mod lsp;
 pub mod native;
 pub mod package;
 pub mod pipeline;

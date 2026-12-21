@@ -222,6 +222,15 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The language server: an editor's, on standard input and output
+    /// (docs/EDITOR.md). Each file is read as a module of its package,
+    /// offline.
+    Lsp {
+        /// What an editor's client adds for a server it talks to on its
+        /// standard streams, which is the only way this one talks.
+        #[arg(long)]
+        stdio: bool,
+    },
     /// Every name a file binds and uses, with each one's type: what an
     /// editor shows of a name, its definition and uses (see docs/EDITOR.md).
     /// The file is read as a module of its package, offline.
@@ -508,6 +517,16 @@ fn command() -> ExitCode {
             }
         }
         Some(Cmd::Names { file, json }) => names(&file, json),
+        Some(Cmd::Lsp { stdio: _ }) => {
+            status::disable();
+            match idyll::lsp::serve() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
         Some(Cmd::Rename { file, at, to, json, write }) => rename(&file, at, &to, json, write),
     }
 }

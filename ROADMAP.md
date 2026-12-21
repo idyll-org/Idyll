@@ -455,7 +455,8 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   rebuilt only when its package's fingerprint changes. Idyll hands the
   program's Cut to `glade` or `silo`, each found by `IDYLL_GLADE` or
   `IDYLL_SILO`, beside `idyll`, or on the path, and Silo links the
-  executable. Left: a language server and a debugger, in the Rust driver.
+  executable. Left: a debugger, in the Rust driver. The language server is
+  there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
   (`idyll-driver/tests/`)
 
 - [x] **The standard library**, `lib/Std/`: a
@@ -1043,8 +1044,8 @@ accepted when what it does fits within what resuming was found to.
   it (`idyll-<version>.vsix`). It finds the server
   (`src/resolve.js`, 2026-11-03): `PATH`, then `$IDYLL_HOME/bin`
   and `~/.idyll/bin`, then a checkout's own
-  build, each asked whether it serves before it is chosen (front/'s did;
-  none does again until boot/ has a language server). Still to come: a
+  build, each asked whether it serves before it is chosen (front/'s did,
+  and the Rust driver's does, since 2026-12-21). Still to come: a
   release that ships the `.vsix`.
 - [x] **Named holes, for type-driven development** (Chris, 2026-10-16), as
   Idris and Agda have them. Done, in both compilers (the differentials
