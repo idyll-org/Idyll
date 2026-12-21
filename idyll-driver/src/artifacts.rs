@@ -5,6 +5,8 @@
 //!
 //! ```text
 //!   <package>/target/release/native/<name>(.exe)   the executable
+//!   <package>/target/release/native/<name>-tests   its tests, as Silo runs them
+//!   <package>/target/release/<triple>/<file>       a build for another system
 //!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`)
 //!   <package>/target/debug/incremental/            compiled packages, to reuse
 //!   <package>/target/release/...
@@ -33,6 +35,26 @@ pub fn native_dir(root: &Path, profile: Profile) -> PathBuf {
 /// Where package `name`'s executable goes.
 pub fn exe_path(root: &Path, profile: Profile, name: &str) -> PathBuf {
     native_dir(root, profile).join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+}
+
+/// Where the executable of package `name`'s tests goes, when Silo runs
+/// them -- see [`crate::testing`].
+pub fn tests_exe_path(root: &Path, profile: Profile, name: &str) -> PathBuf {
+    exe_path(root, profile, &format!("{name}-tests"))
+}
+
+/// Where a build for another system, `triple` (one of
+/// [`idyllic::meadow::TARGETS`]), goes: `<root>/target/<profile>/<triple>`.
+pub fn target_dir(root: &Path, profile: Profile, triple: &str) -> PathBuf {
+    profile_dir(root, profile).join(triple)
+}
+
+/// Where package `name`'s build for `triple` goes: its executable, or the
+/// library of what it exports (`library`), named as that system names one
+/// (see [`idyllic::meadow::built_name`]) -- `libName.so` for Android,
+/// `libName.a` for iOS.
+pub fn built_for_path(root: &Path, profile: Profile, triple: &str, name: &str, library: bool) -> PathBuf {
+    target_dir(root, profile, triple).join(idyllic::meadow::built_name(triple, name, library))
 }
 
 /// Where package `name`'s Cut goes as text -- `--emit cut`.

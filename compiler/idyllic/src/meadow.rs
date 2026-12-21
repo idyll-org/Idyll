@@ -39,7 +39,10 @@ impl Runtime {
     }
 }
 
-/// How a program is run.
+/// How a program is run. It runs in the directory `idyll` was started in,
+/// as any program its user starts would, so that a path it opens is the
+/// path its user named: its Cut is written elsewhere, and given to Meadow
+/// whole.
 #[derive(Clone, Debug, Default)]
 pub struct Running {
     pub runtime: Runtime,
@@ -82,11 +85,19 @@ pub fn meadow() -> PathBuf {
     std::env::var_os("IDYLL_MEADOW").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("meadow"))
 }
 
-/// A directory of its own for one program.
+/// A directory of its own for one program, from the root: a program does
+/// not run in it, so it is named whole. Meadow keeps what it builds of the
+/// Cut (Glade's image, Silo's objects) beside the file it was given, in
+/// here, and never in the directory it runs in.
 fn scratch() -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!("idyll-cut-{}-{n}", std::process::id()))
+    absolute(std::env::temp_dir().join(format!("idyll-cut-{}-{n}", std::process::id())))
+}
+
+/// `path` from the root, as the directory `idyll` runs in sees it.
+fn absolute(path: PathBuf) -> PathBuf {
+    std::path::absolute(&path).unwrap_or(path)
 }
 
 const NO_MEADOW: &str = "Idyll runs programs on Meadow's runtimes, so it needs `meadow` (install it with meadowup, or name one with IDYLL_MEADOW)";
@@ -113,9 +124,13 @@ fn build_line(line: &str) -> bool {
         && ["Lowering ", "Linking ", "Reusing ", "Compiling ", "Finished ", "Building "].iter().any(|w| t.starts_with(w))
 }
 
-/// Run a program of Cut.
+/// What a run that never started came to.
+fn failed(why: String) -> Ran {
+    Ran { outcome: Outcome::Failed(why), printed: String::new(), errors: String::new() }
+}
+
+/// Run a program of Cut, in the directory `idyll` runs in.
 pub fn run(cut: &str, how: &Running) -> Ran {
-    let failed = |why: String| Ran { outcome: Outcome::Failed(why), printed: String::new(), errors: String::new() };
     let dir = scratch();
     let file = dir.join("program.cut");
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)) {
@@ -130,16 +145,39 @@ pub fn run(cut: &str, how: &Running) -> Ran {
     if !how.args.is_empty() {
         cmd.arg("--").args(&how.args);
     }
-    cmd.current_dir(&dir);
+    let ran = match spawned(cmd, how) {
+        Ok(child) => watched(child, how),
+        Err(e) => failed(format!("{NO_MEADOW} ({e})")),
+    };
+    let _ = std::fs::remove_dir_all(&dir);
+    ran
+}
+
+/// Run an executable Silo built of a program of Cut (see [`build`]), as
+/// [`run`] runs the program: with `how`'s arguments, in the directory
+/// `idyll` runs in, and what it came to told as Meadow's runs are, since
+/// an executable says an error of the program's own as `meadow cut` does.
+/// `how.runtime` is not asked.
+pub fn run_executable(exe: &Path, how: &Running) -> Ran {
+    let mut cmd = Command::new(absolute(exe.to_path_buf()));
+    cmd.args(&how.args);
+    match spawned(cmd, how) {
+        Ok(child) => watched(child, how),
+        Err(e) => failed(format!("could not run {}: {e}", exe.display())),
+    }
+}
+
+/// `cmd` started as `how` runs a program: its input the terminal's or
+/// none, and what it writes read here.
+fn spawned(mut cmd: Command, how: &Running) -> std::io::Result<std::process::Child> {
     cmd.stdin(if how.live { Stdio::inherit() } else { Stdio::null() });
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(e) => {
-            let _ = std::fs::remove_dir_all(&dir);
-            return failed(format!("{NO_MEADOW} ({e})"));
-        }
-    };
+    cmd.spawn()
+}
+
+/// A program started by [`spawned`], watched to its end: what it printed
+/// shown as it comes, when `how` is live, and what it came to.
+fn watched(mut child: std::process::Child, how: &Running) -> Ran {
     // what it prints goes on as it comes, live, up to the answer's mark
     let mut stdout = child.stdout.take().expect("piped");
     let live = how.live;
@@ -208,7 +246,6 @@ pub fn run(cut: &str, how: &Running) -> Ran {
     };
     let out = out_reader.join().unwrap_or_default();
     let err = err_reader.join().unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&dir);
     // what it wrote, and its answer after the last mark
     let (printed, answer) = match out.rfind(ANSWER_MARK) {
         Some(at) => (out[..at].to_string(), Some(out[at + ANSWER_MARK.len_utf8()..].to_string())),
@@ -273,7 +310,26 @@ pub fn run(cut: &str, how: &Running) -> Ran {
 /// program that exports functions to C (`@export`), the library of them,
 /// named as this system names one. What a front end's `build` asks for.
 pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<PathBuf, String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    build_for(cut, runtime, dir, name, None)
+}
+
+/// [`build`], for the system `target` names, one of [`TARGETS`]: Silo's
+/// executable or library for it, as that system names one ([`built_name`]),
+/// where Meadow puts a build for another system, under its triple. Only
+/// Silo builds for another system. With no target, or this system's, it is
+/// [`build`].
+pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Option<&str>) -> Result<PathBuf, String> {
+    let dir = absolute(dir.to_path_buf());
+    let target = target.filter(|t| Some(*t) != host_target());
+    if let Some(t) = target {
+        if !TARGETS.contains(&t) {
+            return Err(unknown_target(t));
+        }
+        if runtime == Runtime::Glade {
+            return Err(format!("Glade runs on this system only: a build for `{t}` is Silo's"));
+        }
+    }
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{name}.cut"));
     std::fs::write(&file, cut).map_err(|e| e.to_string())?;
     let mut cmd = Command::new(meadow());
@@ -281,11 +337,20 @@ pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<Path
     if runtime == Runtime::Silo {
         cmd.args(["--runtime", "silo"]);
     }
-    let out = cmd.arg("--no-run").arg(&file).current_dir(dir).output().map_err(|e| format!("{NO_MEADOW} ({e})"))?;
+    cmd.arg("--no-run");
+    if let Some(t) = target {
+        cmd.args(["--target", t]);
+    }
+    let out = cmd.arg(&file).current_dir(&dir).output().map_err(|e| format!("{NO_MEADOW} ({e})"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let why: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
         return Err(refused(&why.join("\n")));
+    }
+    if let Some(t) = target {
+        // Silo's own place for a build for another system, as
+        // `meadow cut --target` names it: under the triple, then the runtime
+        return Ok(dir.join("target/release/native").join(t).join("silo").join(built_name(t, name, is_library(cut))));
     }
     let library = format!("{}{name}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX);
     let made = match runtime {
@@ -295,6 +360,61 @@ pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<Path
         Runtime::Glade => dir.join(format!("{name}.cut")),
     };
     Ok(made)
+}
+
+/// The systems Silo builds for, by their triples (Rust's, which Meadow's
+/// `--target` takes): phones, Android's and iOS's (its simulator's too), as
+/// an app carries a program or a library of its exports, and desktops.
+pub const TARGETS: &[&str] = &[
+    "aarch64-linux-android",
+    "x86_64-linux-android",
+    "aarch64-apple-ios",
+    "aarch64-apple-ios-sim",
+    "x86_64-apple-ios",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "aarch64-pc-windows-msvc",
+    "x86_64-pc-windows-msvc",
+];
+
+/// This system's triple, as [`TARGETS`] names it, if it is one of them.
+pub fn host_target() -> Option<&'static str> {
+    let triple = match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("aarch64", "android") => "aarch64-linux-android",
+        ("x86_64", "android") => "x86_64-linux-android",
+        ("aarch64", "linux") => "aarch64-unknown-linux-gnu",
+        ("x86_64", "linux") => "x86_64-unknown-linux-gnu",
+        ("aarch64", "macos") => "aarch64-apple-darwin",
+        ("x86_64", "macos") => "x86_64-apple-darwin",
+        ("aarch64", "windows") => "aarch64-pc-windows-msvc",
+        ("x86_64", "windows") => "x86_64-pc-windows-msvc",
+        _ => return None,
+    };
+    Some(triple)
+}
+
+/// Why `target` is not built for: it is not one of [`TARGETS`].
+pub fn unknown_target(target: &str) -> String {
+    format!("no target `{target}`: Silo builds for {}", TARGETS.iter().map(|t| format!("`{t}`")).collect::<Vec<_>>().join(", "))
+}
+
+/// What `target` (one of [`TARGETS`]) calls what Silo builds of a program
+/// named `name`: an executable, `.exe` on Windows only; or, for a library of
+/// what it exports, a static `lib<name>.a` on iOS, which loads no code from
+/// outside an app, and the system's shared library elsewhere -- `.so` on
+/// Android and Linux, `.dylib` on macOS, `.dll` on Windows.
+pub fn built_name(target: &str, name: &str, library: bool) -> String {
+    let windows = target.contains("-windows-");
+    match library {
+        false if windows => format!("{name}.exe"),
+        false => name.to_string(),
+        true if windows => format!("{name}.dll"),
+        true if target.contains("-apple-ios") => format!("lib{name}.a"),
+        true if target.contains("-apple-darwin") => format!("lib{name}.dylib"),
+        true => format!("lib{name}.so"),
+    }
 }
 
 /// Whether a program of Cut exports functions to C, and so is built as a
@@ -314,7 +434,6 @@ fn emitted(cut: &str, what: &str) -> Result<String, String> {
     let out = Command::new(meadow())
         .args(["cut", "--emit", what])
         .arg(&file)
-        .current_dir(&dir)
         .output()
         .map_err(|e| format!("{NO_MEADOW} ({e})"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -329,7 +448,31 @@ fn emitted(cut: &str, what: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::refused;
+    use super::{TARGETS, built_name, host_target, refused, unknown_target};
+
+    #[test]
+    fn what_is_built_is_named_as_its_system_names_it() {
+        assert_eq!(built_name("aarch64-linux-android", "Dunk", true), "libDunk.so");
+        assert_eq!(built_name("aarch64-apple-ios", "Dunk", true), "libDunk.a");
+        assert_eq!(built_name("aarch64-apple-ios-sim", "Dunk", true), "libDunk.a");
+        assert_eq!(built_name("x86_64-apple-ios", "Dunk", true), "libDunk.a");
+        assert_eq!(built_name("x86_64-unknown-linux-gnu", "Dunk", true), "libDunk.so");
+        assert_eq!(built_name("aarch64-apple-darwin", "Dunk", true), "libDunk.dylib");
+        assert_eq!(built_name("x86_64-pc-windows-msvc", "Dunk", true), "Dunk.dll");
+        assert_eq!(built_name("x86_64-pc-windows-msvc", "Dunk", false), "Dunk.exe");
+        assert_eq!(built_name("aarch64-linux-android", "Dunk", false), "Dunk");
+        assert_eq!(built_name("aarch64-apple-ios", "Dunk", false), "Dunk");
+    }
+
+    #[test]
+    fn this_system_is_one_of_the_targets() {
+        if let Some(here) = host_target() {
+            assert!(TARGETS.contains(&here), "{here}");
+        }
+        let said = unknown_target("riscv64-linux-android");
+        assert!(said.starts_with("no target `riscv64-linux-android`: Silo builds for `aarch64-linux-android`, "), "{said}");
+        assert!(TARGETS.iter().all(|t| said.contains(&format!("`{t}`"))), "{said}");
+    }
 
     #[test]
     fn cut_meadow_cannot_read_says_meadow_may_be_old() {
