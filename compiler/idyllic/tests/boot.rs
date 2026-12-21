@@ -314,3 +314,89 @@ fn boot_renames_the_corners_as_this_compiler_does() {
         renumbered,
     );
 }
+
+#[test]
+fn boot_orders_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    agree_on(
+        boot(),
+        &["scc", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs(),
+        |src| scced(&prelude, src),
+        renumbered,
+    );
+}
+
+/// What the corpus has few of: the ways dependency order groups bindings
+/// (alone, recursive by matching, by a hint, mutually), where the early ones
+/// go (superclass projections, hints), `let`s wherever they are, and data
+/// types placed among the groups by the definitions they mention, the
+/// prelude's among them.
+const SCC_CORNERS: &[&str] = &[
+    // mutual recursion, and a binding alone
+    "f x = g x\ng x = f x\nh = 1",
+    // a chain, a binding that uses itself, a pair
+    "a = b\nb = c\nc = 1\nd = d\ne = f\nf = e",
+    // definitions by matching with a signature are recursive; others are not
+    "f : Int -> Int\nf 0 = 1\nf n = n\ng : Int -> Int\ng x = x\nh x = case x of\n  0 -> 1\n  _ -> 2\nk : Int -> Int\nk = \\x -> x",
+    // traits: superclass projections and instances first
+    "trait Eq2 (a : Type) where\n  eq : a -> a -> Bool\ntrait Eq2 a => Ord2 (a : Type) where\n  lt : a -> a -> Bool\ninstance Eq2 Int where\n  eq a b = a == b\ninstance Ord2 Int where\n  lt a b = a < b\nuse1 = lt 1 2\nuse0 = eq 1 2",
+    // hints before what does not lead to them
+    "@hint\ntwo : Int\ntwo = one + 1\none : Int\none = 1\n@hint\nthree : Int\nthree = 3\nx = two",
+    // a data type that mentions a definition comes after its group
+    "Span : Type\nSpan = (Int, Int)\ndata T = T Span\nf : T -> Int\nf (T s) = 1\ndata U = U Int\ng : U -> Int\ng (U n) = n",
+    // natives in a data type are not definitions
+    "data Cell = Cell (Ref Int)\ndata Plain = Plain Int\nf : Plain -> Int\nf (Plain n) = n\ndata Both = Both (Array Int) Cell",
+    // data types after those their kinds mention
+    "data V : Nat2 -> Type where\n  VNil : V Z2\ndata Nat2 = Z2 | S2 Nat2\nuse Nat2.*\ndata W (n : Nat2) (v : V n) = W",
+    // a data type after one that comes after a definition
+    "Elem : Type\nElem = Int\ndata A = A B Elem\ndata B = B A\nx : A -> Int\nx a = 1",
+    // a data type and a definition that need each other
+    "Alias : Type\nAlias = Rec\ndata Rec = Rec Alias",
+    // `let`s, and `let`s in `let`s
+    "f = let a = b\n        b = c\n        c = a\n        d = 1\n    in d\ng = let p = q\n        q = 2\n    in let r = p\n           s = r in s",
+    // `let`s in a `case`, a signature, a guard
+    "f : Int -> Int\nf x = let y : Int\n          y = case x of\n            0 -> let z = 1 in z\n            _ -> 2\n      in y\ng x | (let a = 1 in a) == x = 1\n    | otherwise = 0",
+    // `let`s in types: a data type's, an operation's, a native's; in handlers, `main`
+    "effect Ask where\n  ask : (let t = Int in t) -> Int\n@native\nfoo : (let t = Int in t) -> Int\ndata T = T (let t = Int in t)\nv = handle ask 1 with\n  return y -> let a = y in a\n  ask u k -> let b = k 3 in b\nmain = let m = 1 in m",
+    // a root that is a `let`
+    "let f x = g x\n    g x = h x\n    h x = x\n    k = f 1\nin k",
+    // a cycle, written backwards
+    "z = y\ny = x\nx = w\nw = z\nv = u\nu = 1",
+    // modules
+    "module M where\n  a = b\n  b = 1\nc = M.a\nd = e\ne = d",
+    // mutual recursion through a constructor
+    "data T = A | B\nuse T.*\nf : T -> Int\nf A = g B\nf B = 0\ng : T -> Int\ng t = f t",
+    // a type function, and a data type that mentions one that mentions it
+    "Pairish : Type -> Type\nPairish a = (a, a)\ndata P = P (Pairish Int)\ndata Q = Q P\nmk : Int -> Q\nmk n = Q (P (n, n))\ntwice : Q -> Q\ntwice q = q\n",
+    // data types that mention the prelude's definitions, placed by the prelude's groups
+    "data Late = Late (So (holds 1 2))\ndata Early = Early (So (intNe 1 2))\ndata Plain = Plain Int\ndata Mid = Mid (So (escaped 3 == \"\"))",
+    // the prelude's definitions and the program's
+    "data Late = Late (So (holds 1 2))\ndata Own = Own (So (own 1))\nown : Int -> Bool\nown x = intNe x 0\ndata Early = Early (So (intNe 1 2)) Own\ng : Early -> Int\ng e = 1",
+    // two data types that need each other, mentioning the prelude's
+    "data A = A (So (intGt 1 2)) B\ndata B = B (So (intNe 1 2)) A\nsize : A -> Int\nsize a = 1",
+    // a data type that mentions a constant
+    "k = 1\ndata D = D (So (intNe k 2))\nf : D -> Int\nf d = k",
+];
+
+#[test]
+fn boot_orders_the_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs: Vec<(String, String)> = RENAME_CORNERS
+        .iter()
+        .chain(SCC_CORNERS)
+        .enumerate()
+        .map(|(i, src)| (format!("corner-{i:02}"), src.to_string()))
+        .collect();
+    agree_on(
+        boot(),
+        &["scc", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| scced(&prelude, src),
+        renumbered,
+    );
+}

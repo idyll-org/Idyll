@@ -7,6 +7,9 @@
 --   IdyllBoot parse FILES...     each file's program, as the parser reads it
 --   IdyllBoot rename --prelude PRELUDE FILES...
 --                                each file's program renamed, after the prelude
+--   IdyllBoot scc --prelude PRELUDE FILES...
+--                                each file's program renamed, after the
+--                                prelude, and put in dependency order
 
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
@@ -19,7 +22,8 @@ use Literal as L
 use Dump as D
 use Syntax (Program)
 use Rename (Rn, withPrelude, renameModule)
-use Hir (moduleDump)
+use Hir (moduleDump, orderedDump)
+use Scc (PreludeOrder, Ordered, preludeOrder, sccModule)
 use Std.Collections.Vector as V
 use Std.String as S
 
@@ -101,6 +105,20 @@ renameDump base src = case parsedOf src of
     Nothing -> "(error)"
     Just m -> if unsure then "(unsupported float)" else moduleDump m)
 
+-- `src` renamed after the prelude and put in dependency order, written
+-- out; `(error)` if it does not parse or the renamer finds anything wrong.
+sccDump : (base : Rn) -> (pre : PreludeOrder) -> (src : String) -> String ! {Mut, Div}
+sccDump base pre src = case parsedOf src of
+  Refused -> "(error)"
+  Unsure -> "(unsupported float)"
+  Parsed p unsure -> (case renameModule base p of
+    Nothing -> "(error)"
+    Just m ->
+      if unsure then "(unsupported float)"
+      else
+        let o = sccModule pre m in
+        orderedDump o.oModule o.oAfter o.oGroups)
+
 -- Each file's dump, after a line naming it.
 dumpAll : (dump : (src : String) -> String ! {Mut, Div}) -> (files : List String) -> () ! Eff
 dumpAll dump Nil = ()
@@ -114,13 +132,14 @@ dumpOne dump f (Ok src) = putStrLn (dump src)
 dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
-usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot rename --prelude PRELUDE FILES..."
+usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc) --prelude PRELUDE FILES..."
 
 main : () -> () ! Eff
 main () = case args () of
   "tokens" :: files -> dumpAll tokensDump files
   "parse" :: files -> dumpAll parseDump files
   "rename" :: "--prelude" :: prelude :: files -> renameAll prelude files
+  "scc" :: "--prelude" :: prelude :: files -> sccAll prelude files
   _ -> let _ = putErr (usage ++ "\n") in exit 2
 
 -- Each file renamed after the prelude, which is renamed once.
@@ -129,4 +148,18 @@ renameAll prelude files = case readToString prelude of
   Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
   Ok src -> (case parsedOf src of
     Parsed p unsure -> dumpAll (renameDump (withPrelude p)) files
+    _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+
+-- Each file renamed after the prelude and put in dependency order. What
+-- the program's order wants of the prelude's is worked out once, from the
+-- prelude renamed as a program of its own, after an empty one.
+sccAll : (prelude : String) -> (files : List String) -> () ! Eff
+sccAll prelude files = case readToString prelude of
+  Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
+  Ok src -> (case (parsedOf src, parsedOf "") of
+    (Parsed p unsure, Parsed none u2) ->
+      let base = withPrelude p in
+      (case renameModule (withPrelude none) p of
+        Just own -> dumpAll (sccDump base (preludeOrder base own)) files
+        Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
     _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)

@@ -1723,11 +1723,19 @@ native code. `boot/README.md` has it pass by pass.
   their `use`s, aliases and visibility, signatures paired and their free
   names bound, records, traits' defaults and sequences desugared, a name
   two `use`s give kept with both meanings. Every program agrees with
-  `idyllic-rename`, the 804 it refuses among them, and 71 corners of
+  `idyllic-rename`, the 805 it refuses among them, and 71 corners of
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
-- [ ] **Dependency order** (`idyllic-scc`), which `rename_module` leaves
-  for later: a program's bindings are one recursive group until then.
+- [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
+  Tarjan's components over free uniques in the Rust one's order, groups
+  made non-recursive as it makes them, superclass projections and hints
+  first, nested `let`s everywhere, and data types ordered by their kinds
+  and placed among the groups by the definitions they mention, the
+  prelude's (whose groups are found from the prelude renamed on its own)
+  among them. Its dump shows each `let`'s and the program's groups and
+  where each data type goes. Every program agrees with `idyllic-scc`, and
+  93 corners (the renamer's, and 22 of grouping, hints, superclasses and
+  data types among definitions).
 - [ ] **Types**: the checker.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
