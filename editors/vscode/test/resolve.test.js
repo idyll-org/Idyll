@@ -13,7 +13,7 @@ const meadowup = path.join(HOME, ".meadow", "bin", "idyll");
 const installed = path.join(HOME, ".idyll", "bin", "idyll");
 const onPath = path.join("/usr/local/bin", "idyll");
 const oldOnPath = path.join("/usr/local/bin", "idyll-front");
-const checkout = path.join("/src/idyll", "front", "target", "release", "native", "silo", "Idyll");
+const checkout = path.join("/src/idyll", "target", "release", "idyll");
 
 /// A fixed environment, so the tests do not depend on the machine.
 const env = (extra = {}) => ({ PATH: "/usr/local/bin:/usr/bin", ...extra });
@@ -51,7 +51,7 @@ test("MEADOW_HOME and IDYLL_HOME say where installers put it", () => {
 
 test("no folder is searched unless one is given", () => {
   // the extension gives the workspace's folders only when it is trusted
-  assert.ok(!candidates("idyll", opts()).some((p) => p.includes(path.join("front", "target"))));
+  assert.ok(!candidates("idyll", opts()).some((p) => p.includes(path.join("target", "release"))));
 });
 
 test("windows looks for .exe, splits PATH on ;, and Idyll is idyll", () => {

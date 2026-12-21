@@ -1,8 +1,15 @@
 # Idyll for VS Code
 
 Language support for Idyll (`.idl`). Syntax highlighting is a TextMate
-grammar, there from the start. Everything else comes from front/'s language
-server (`idyll lsp`, front/README.md, "The editor"), once it is running:
+grammar, there from the start, and **Idyll: Run Test** runs the `@test` under
+the cursor with the `idyll` you have.
+
+Everything else comes from a language server, `idyll lsp`, and **no `idyll`
+has one today**. The one these features were written for was front/'s, the
+compiler written in Meadow, which is gone from the repository; the compiler
+written in Idyll (`boot/`) will have one again (ROADMAP.md, *The compiler in
+Idyll*). Until then the extension highlights, and starts no server. With one
+running, it gives:
 
 - **Semantic highlighting**: the server colours each name by what it
   resolved to, which tells a type from a constructor (`Maybe` and `Just` are
@@ -51,19 +58,17 @@ Code's own settings, so they are turned off as any other is:
 
 ## The server
 
-The extension runs `idyll lsp`. `meadowup install idyll` installs it, or
-build it from a checkout with `scripts/install.sh`, which puts it in
-`~/.idyll/bin`.
+The extension runs `idyll lsp`, where an `idyll` serves one: none does
+today (above).
 
 The extension looks for it, as Meadow's looks for `meadow`
 (`src/resolve.js`): on your `PATH` first, then in `$MEADOW_HOME/bin`
 (`~/.meadow/bin`), `$IDYLL_HOME/bin` and `~/.idyll/bin`, then, in a
-workspace you trust, a checkout's own build at
-`front/target/release/native/silo/Idyll` in a folder you opened. Each it
-finds is started as the editor starts it, `idyll lsp --stdio`, with nothing
-to read, and must take that and stop before it is chosen, so the Rust
-driver, which has no `lsp`, is passed over. `idyll.server.path` names one
-instead. Without one, the extension highlights and does nothing else.
+workspace you trust, a checkout's own build at `target/release/idyll` in a
+folder you opened. Each it finds is started as the editor starts it, `idyll
+lsp --stdio`, with nothing to read, and must take that and stop before it is
+chosen, so an `idyll` with no `lsp` is passed over. `idyll.server.path` names
+one instead. Without one, the extension highlights, and says nothing.
 
 The test runner looks for `idyll` in the same places, and asks each it
 finds whether it has `idyll test --exact`.

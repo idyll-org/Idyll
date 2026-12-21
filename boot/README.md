@@ -1,10 +1,12 @@
 # boot/: Idyll's compiler, in Idyll
 
 The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
-builds itself. It is the same compiler as the Rust one (`compiler/`) and
-front/'s (in Meadow), written a pass at a time, and each pass is held to
-the Rust compiler's on the same programs before the next is begun, as
-front/ was and as MeadowBoot is to Meadow's.
+builds itself. It is the same compiler as the Rust one (`compiler/`),
+written a pass at a time, and each pass is held to the Rust compiler's on
+the same programs before the next is begun, as MeadowBoot was to Meadow's.
+It takes over from front/, the compiler written in Meadow, which was
+removed with Meadow; what front/ had and the Rust compiler has not is to
+come here (*front/'s features, to port*, below).
 
 ## Where it is
 
@@ -13,35 +15,35 @@ front/ was and as MeadowBoot is to Meadow's.
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
-| Renaming, dependency order | | next |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 804 it refuses among them, and 71 corners; one float left (below) |
+| Dependency order | | next |
 | Types | | |
 | Cut | | |
 | The driver: packages, builds | | |
 
-"Every program" is front/'s corpus (`compiler/idyllic/tests/corpus/`, the
+"Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
-grammar and of the parser that the corpus has few of: 1897 programs, and
-78 corners.
+grammar, of the parser and of the renamer that the corpus has few of: 1899
+programs, 78 corners of lexing and parsing, and 71 of renaming.
 
 ## How it is checked
 
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
-`== <file>`, as front/ writes its own. `compiler/idyllic/tests/boot.rs`
+`== <file>`. `compiler/idyllic/tests/boot.rs`
 builds boot/ with the Rust compiler, as native code on Silo (`idyllic boot
 -o ..`, which needs `meadow` on the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
-written the same way. It shares front/'s harness
-(`tests/support/front.rs`).
+written the same way, with the harness in `tests/support/differential.rs`.
 
 ```sh
 cd compiler && cargo test --release --test boot   # the comparisons
 cd boot && idyll run -- tokens ../examples/hello/src/Main.idl
 cd boot && idyll run -- parse ../examples/hello/src/Main.idl
+cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 ```
 
-Each pass ports the Rust pass, not front/'s: the Rust compiler is the
-reference both are held to.
+Each pass ports the Rust pass: the Rust compiler is the reference.
 
 ## The lexer
 
@@ -80,7 +82,8 @@ patterns and declarations in `Parse.idl`, a program's items in `Items.idl`,
 records, traits, instances and `@derive` desugared there as the Rust parser
 desugars them. Operator chains are grouped by fixity as they are read, the
 fixities read off the file's tokens first (`declared`). The tree
-(`Syntax.idl`) is written out as `tests/front.rs`'s `w::program` writes the
+(`Syntax.idl`) is written out as `tests/support/differential.rs`'s
+`w::program` writes the
 Rust one (`Dump.idl`).
 
 What the lexer or the layout reports makes the dump `(error)`, as the
@@ -92,13 +95,80 @@ where its digits fit below 2^53 and its power of ten in 10^22; two of the
 corpus's floats do not (30 and 17 digits), and their programs are counted
 `(unsupported)` until there is arithmetic on larger numbers.
 
+## The renamer
+
+`idyllic-rename`'s `rename_module`, as the tests call it: the prelude
+renamed first, into scopes of its own under the program's, then the
+program, a package of one module and the modules written inside it
+(`module M where`), each a namespace of its own with `use`, aliases, `@pub
+use` and visibility as `rename_package` has them. Its three passes over the
+modules are the Rust ones: every module's names bound, then what their
+`use`s bring (twice, the first time quietly), then what each says.
+Signatures are paired with their equations, a signature's free names bound
+in front of it, records built, read, updated and matched as constructors and
+`case`s, sequences taken apart; a name that two `use`s (or a `use` and the
+module itself) give keeps every meaning, for the checker to choose by type.
+
+The tree it makes is `Hir.idl`, `idyllic-hir`'s, with what the Rust one
+keeps in tables by node beside it (a name's several meanings) kept on the
+node instead, and nothing of where anything was written, which no pass here
+has wanted yet. It is written out as the tests' `h::module` writes the Rust
+one: the program's own data types, traits, effects, natives and bindings, a
+line each, and the uniques numbered by where they first appear on both
+sides, so that what is compared is which use is of which binder.
+
+`rename_module` leaves a program's bindings, and each `let`'s, as one
+recursive group, in the order written; splitting them into dependency order
+is `idyllic-scc`'s, the next pass, and the dump shows them so.
+
+The renamer's tables are cells (`Ref`s) in a record (`Rn`), changed as the
+Rust renamer changes its fields, so that each function is the Rust one's;
+the prelude is renamed once, and each program starts from a copy of the
+cells it leaves (the maps in them are persistent, so a copy is a cell
+each). What is wrong is counted, not said: a program with anything wrong
+is `(error)`, as on the Rust side. The one program with a float the parser
+cannot yet print (above) that renames is counted `(unsupported)`.
+
+## front/'s features, to port
+
+front/, the compiler written in Meadow, was the `idyll` that shipped, and
+had these, which the Rust compiler has not. They were removed with it, and
+come here once the passes they stand on are (most need the checker). front/
+itself is in `port/front/`, unbuilt, the source they are ported from;
+`port/README.md` says what each of its modules becomes here and what it
+waits on:
+
+- **The language server**, `idyll lsp` (`Server.mw`, `Session.mw`, ~2400
+  lines): diagnostics checked in the file's package, hover with doc
+  comments, definitions across files, references and rename, completion,
+  outline, semantic colouring, formatting, inlay hints, a code lens per
+  `@test`, and an `idyll/ir` request. The VS Code extension
+  (`editors/vscode`) starts one wherever an `idyll` serves it, and
+  highlights until then.
+- **The agent server**, `idyll agent` (`Agent.mw`, `Harness.mw`): the
+  Model Context Protocol, with `check`, `goals`, `typeAt`, `search`,
+  `prove`, `tactic` and `fill`.
+- **Tactic mode** in the REPL (`Tactic.mw`, `Items.mw`, `Spelled.mw`):
+  `:tactic ?g`, `:by` with intro, exact, refine, apply, cases, induction,
+  rewrite, search and undo, `:qed`, `:abandon`.
+- **The course**, `:learn` (`Course.mw`, `Trust.mw`, `Paint.mw`, ~1600
+  lines): twenty lessons on dependent types, with `:hint`, `:check`,
+  `:answer`, `:solution`, `:edit`, and a check that refuses proofs resting
+  on goals, natives or `@terminating`.
+- **The REPL's smaller ones** (`Prompt.mw`): `:prove ?goal` with the goal's
+  context, `:declarations`, `:theme`, the session checked as one program,
+  and entries run on the CEK machine (`Cek.mw`) where no runtime is.
+- **Commands**: `check`, `replay` (the tour and the course as a self-test),
+  and the runtime found through its installer as well as `PATH`. (`new`
+  and `idyll-fmt` were taken into the Rust driver when front/ went.)
+
 ## The bootstrap
 
 The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
-   layout (done), the parser (done), the renamer and dependency order, the
-   checker, the lowering to Cut.
+   layout (done), the parser (done), the renamer (done), dependency order,
+   the checker, the lowering to Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -123,8 +193,8 @@ the language's roadmap. So far:
 - Every loop over an index is `! Div` (or `@terminating`): the checker sees
   a count up to a bound end only when the bound is tested in the same
   definition, and a lexer's bound is "the byte there is not one of these".
-- A native build of boot/ takes two minutes; it then parses all 1897
-  programs in eight seconds.
+- A native build of boot/ takes two minutes; it then parses all 1899
+  programs in eight seconds, and renames them in fifteen.
 - A `case` inside a `let` binding needs parentheses or braces: the `in`
   closes only the innermost block, which is the `case`'s.
 - A field is found by its name, not by the type of the record it is read
@@ -134,3 +204,9 @@ the language's roadmap. So far:
   `via parser (\p -> ..)` works.
 - A constructor's field cannot be a tuple type written bare: `C (A, B)`.
 - `++.` cannot be an operator's name.
+- `record` cannot be a name, and there is no `not`: `if b then False else
+  True`, or a function of one's own.
+- State that is changed all over, as a renamer's tables are, reads best as
+  a record of `Ref`s and `effect Renames = {Mut, Div}`: each function is
+  then the Rust one's, line for line. A function that is only `! Div` is
+  taken where one `! {Mut, Div}` is wanted.

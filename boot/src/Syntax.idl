@@ -57,6 +57,10 @@ data Term
   | TRecord String (List (String, Term))
   | TProj Term String
   | TUpdate Term (List (String, Term))
+  -- what only the renamer writes, as it fills in a record: what a search
+  -- for an auto argument finds, and a name already resolved
+  | TSearch
+  | TResolved Int String
 
 @pub
 data Pat

@@ -1,6 +1,6 @@
 //! The compiler written in Idyll, `boot/`, checked against this one, pass by
-//! pass, as `front/` is (`tests/front.rs`): each pass of `boot/` writes what
-//! it made as text, a dump after a line `== <file>`, and the same pass here
+//! pass (the harness is `support/differential.rs`): each pass of `boot/`
+//! writes what it made as text, a dump after a line `== <file>`, and the same pass here
 //! is written the same way, over every program of the corpora and
 //! `boot/`'s own sources.
 //!
@@ -16,7 +16,7 @@ use std::sync::OnceLock;
 #[allow(dead_code)]
 mod tutorial_examples;
 
-#[path = "support/front.rs"]
+#[path = "support/differential.rs"]
 #[allow(dead_code)]
 mod harness;
 use harness::*;
@@ -196,4 +196,121 @@ fn boot_parses_the_corners_as_this_compiler_does() {
 #[test]
 fn boot_parses_as_this_compiler_does() {
     agree_on(boot(), &["parse"], &[], &programs(), parsed, |d| d.to_string());
+}
+
+#[test]
+fn boot_renames_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    agree_on(
+        boot(),
+        &["rename", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs(),
+        |src| renamed(&prelude, src),
+        renumbered,
+    );
+}
+
+/// What the corpus has few of: the renamer's corners (overloads, records,
+/// traits, modules and visibility, binders, rows) and the ways it refuses a
+/// program.
+const RENAME_CORNERS: &[&str] = &[
+    // names with more than one meaning, in a term and in a pattern
+    "module M where\n  x = 1\nuse M (x)\nx = 2\ny = x",
+    "module A where\n  f = 1\nmodule B where\n  f = 2\nuse A (f)\nuse B (f)\ng = f",
+    "data T = C Int\nuse T.*\nmodule M where\n  data U = C Int\nuse M.U.*\nf (C x) = x",
+    // records built, read, updated and matched, and done wrongly
+    "record Point = { x : Int, y : Int }\np = Point { x = 1, y = 2 }\nq = p.x\nr = { p | y = 3 }\nf (Point { x = a }) = a\ng : Point -> Int\ng pt = pt.y",
+    "record P = { x : Int }\nrecord Q = { x : Int }\nf p = p.x",
+    "record P = { x : Int }\nv = P { x = 1, x = 2 }",
+    "record P = { x : Int, y : Int }\nv = P { x = 1 }",
+    "record P = { x : Int }\nv = P { z = 1 }",
+    "record Box a = { item : a }\nb = Box { item = 1 }\nc = Box.item b",
+    // traits: defaults filled in, superclasses
+    "trait Describe (a : Type) where\n  describe : a -> String\n  twice : a -> String\n  twice x = describe x ++ describe x\ninstance Describe Int where\n  describe n = \"int\"\nv = twice 3",
+    "trait Eq2 a => Ord2 (a : Type) where\n  lt : a -> a -> Bool\ntrait Eq2 (a : Type) where\n  eq : a -> a -> Bool\ninstance Eq2 Int where\n  eq a b = a == b\ninstance Ord2 Int where\n  lt a b = a < b",
+    // binders: unboxing, grades, a linear module
+    "f [x] = x\ng = \\[y] -> y\nh (z : [1] Int) = z\nk : (a : [0] Type) -> (x : a) -> a\nk a x = x",
+    "@linear\nf : Int -> Int\nf x = x\ng : {a : Type} -> a -> a\ng x = x",
+    "f x = let [y] = x in y",
+    // sequences, effects, handlers, rows that name a constructor's name
+    "@seq(nil = N, cons = K)\ndata L a = N | K a (L a)\nxs : L Int\nxs = #[1, 2, 3]\nf : L Int -> Int\nf #[a, b] = a\nf _ = 0",
+    "effect Ask where\n  ask : () -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\ng = handle f () with\n  return y -> y\n  ask u k -> k 3",
+    "data Op = Div | Log\nuse Op.*\nf : Int -> Int ! {Div}\nf x = x\ng : Int -> Int ! Div\ng x = x\nh = Div",
+    "effect E = {Div}\nf : Int -> Int ! E\nf x = x",
+    "x = #[1, 2, 3]\nz = case x of\n  #[a] -> a\n  _ -> 0",
+    // modules: visibility, aliases, `@pub use`, paths, types' constructors
+    "module M where\n  @pub\n  x = 1\n  y = 2\nuse M (x)\nz = x",
+    "module M where\n  @pub\n  x = 1\n  y = 2\nuse M (y)\nz = y",
+    "module M where\n  @pub\n  x = 1\n  y = 2\nz = M.y",
+    "module M where\n  x = 1\nuse M as C\nz = C.x\nw = M.x",
+    "module M where\n  x = 1\nmodule N where\n  @pub use M (x)\nuse N (x)\nz = x",
+    "module A where\n  module B where\n    x = 1\nuse A.B (x)\ny = A.B.x\nz = x",
+    "module M where\n  data T = A | B\nuse M.T.*\nuse M (T)\nf : T -> Int\nf A = 0\nf B = 1",
+    "module M where\n  data T = A | B\nuse M.T\nf : T -> Int\nf x = 0",
+    "module M where\n  data T = A | B\nuse M.*\nf : T -> Int\nf x = 0",
+    "@pub(pkg)\nf = 1\nmodule M where\n  g = f",
+    "module M where\n  @pub(super)\n  f = 1\n  h = 2\nmodule N where\n  g = M.f\n  k = M.h",
+    "use M.x\nmodule M where\n  x = 1\ny = x",
+    "x = Main.y\ny = 1",
+    "module M where\n  @pub\n  x = 1\nmodule N where\n  @pub use M (x)\nuse N (x)\nz = x",
+    "@pub(pkg)\nf = 1\nmodule M where\n  use Main (f)\n  g = f",
+    "module M where\n  @pub(super)\n  f = 1\nmodule N where\n  g = M.f",
+    "module M where\n  x = 1\nuse M.x\ny = x",
+    "module M where\n  module Inner where\n    @pub\n    v = 1\n  w = Inner.v\nu = M.Inner.v",
+    "data T = A | B\nuse T.*\nmodule M where\n  use Main.T.*\n  f A = 1\n  f B = 2",
+    // inline signatures and result types, types defined by functions
+    "x : Int = 1\nf y : Int = y\ng : Int -> Int\ng y : Int = y",
+    "pairOf : Type -> Type\npairOf a = (a, a)\np : pairOf Int\np = (1, 2)",
+    "g x = x\n  where y = x",
+    // what the renamer refuses
+    "x = 1\nx = 2",
+    "f : Int -> Int\ng = 1",
+    "y = nope",
+    "data T = A\nv = A",
+    "data T = A\nv = T.B",
+    "use Nope",
+    "data T = A\nuse T as Q",
+    "module M where\n  x = 1\nmodule M where\n  y = 2",
+    "data T = A | B\nuse T (A, C)",
+    "module M where\n  x = 1\nuse M (z)",
+    "data T where\n  A : Int -> T\n  A : T",
+    "f : Int -> Int\nf : Int -> Int\nf x = x",
+    // `otherwise`, patterns, strings' holes, `@derive`, `main`, attributes
+    "otherwise = False\nf x | otherwise = 1\n    | True = 2",
+    "f x | otherwise = 1\n    | True = 2",
+    "data N = Z | S N\nuse N.*\ndata V : N -> Type where\n  VN : V Z\n  VC : {n : N} -> Int -> V n -> V (S n)\nuse V.*\nlen : {n : N} -> V n -> N\nlen {n} v = n\nf : (n : N) -> V n -> Int\nf .(Z) VN = 0\nf m (VC x rest) = x\ng all@(S k) = all\ng Z = Z",
+    "x = 3\ns = \"a ${x} b ${x :?}\"",
+    "@derive(Display, Debug, PartialEq, PartialOrd)\ndata T a = A | B a Int\nv = A == B 1 2",
+    "main : () -> () ! Eff\nmain u = putStrLn \"hi\"",
+    "@terminating\nf : Int -> Int\nf x = f x\n@hint\ng : Int\ng = 1",
+    "@native\nfoo : Int -> Int\nv = foo 1",
+    "f : {a : Type} -> a -> a\nf {a} x = (x : a)\ng : forall a. a -> a\ng x = x",
+    "f = \\{a} @{b} x -> x\ng x = f {Int} @{3} x",
+    "data T = A | B\nuse T.*\nf : Int -> Int\nf A = 1\nf x = 2",
+    // a root that is a `let`, twins, tuples, signatures' free names
+    "let f x = x\n    g = f 2\nin g",
+    "data Pair2 = Pair2 Int Int\np = Pair2 1 2\nq : Pair2\nq = Pair2.Pair2 1 2\nt : (Int, Int)\nt = Pair 1 2\nu : Pair Int Int\nu = (1, 2)",
+    "data T = A Int | B\nf (T.A x) = x\nf T.B = 0",
+    "f : Vec n a -> Vec m a -> Vec (n + m) a\nf xs ys = xs",
+    "x = #[1; 2; 3]\ny = [1, 2]\nz = case x of\n  #[a] -> a\n  _ -> 0",
+    "f x = let [y] = x in y\ng = let (a, b) = (1, 2) in a",
+    "data T = T Int\nf : T -> Int\nf (T n) = n\nv = T 3",
+];
+
+#[test]
+fn boot_renames_the_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs: Vec<(String, String)> =
+        RENAME_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["rename", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| renamed(&prelude, src),
+        renumbered,
+    );
 }

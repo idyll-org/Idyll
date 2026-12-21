@@ -1,0 +1,151 @@
+//! What the Rust compiler does to every program of the corpus, by itself: the
+//! formatter sets each out as the same program, and a node's error is placed
+//! at the bytes it was written in. (These were in `tests/front.rs` beside the
+//! comparisons with front/, the compiler written in Meadow, and stayed when
+//! front/ was removed.)
+
+#[path = "support/tutorial_examples.rs"]
+#[allow(dead_code)]
+mod tutorial_examples;
+
+#[path = "support/differential.rs"]
+#[allow(dead_code)]
+mod harness;
+use harness::*;
+
+/// A parse dump with what is named after where it is in the text -- an
+/// instance with no name of its own, `#instance@<offset>` -- named alike.
+fn unplaced(dump: &str) -> String {
+    let mut out = String::with_capacity(dump.len());
+    let mut rest = dump;
+    // a name made up from where something is written: an instance with no
+    // name of its own, `_ = e`'s, a section's parameter
+    let marks = ["#instance@", "#_@", "#section@"];
+    while let Some((at, mark)) = marks.iter().filter_map(|m| rest.find(m).map(|at| (at, m))).min() {
+        let (head, tail) = rest.split_at(at + mark.len());
+        out.push_str(head);
+        rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `idyllic_format::format`, on a stack that holds a program's nesting.
+fn on_a_stack(src: &str) -> Result<String, usize> {
+    let src = src.to_string();
+    let run = std::thread::Builder::new().stack_size(64 << 20).spawn(move || idyllic_format::format(&src).map_err(|e| e.len()));
+    run.expect("a thread").join().expect("the formatter does not panic")
+}
+
+/// This compiler's formatter sets every program out as the same program, and
+/// formatting it again changes nothing.
+#[test]
+fn every_program_is_set_out_as_the_same_program() {
+    let mut differ = Vec::new();
+    let programs: Vec<(String, String)> = corpus().into_iter().filter(|(_, src)| parsed(src) != "(error)").collect();
+    for (name, src) in &programs {
+        match on_a_stack(src) {
+            Err(_) => differ.push(format!("{name}: not set out")),
+            Ok(once) => {
+                let (before, after) = (unplaced(&parsed(src)), unplaced(&parsed(&once)));
+                if before != after {
+                    differ.push(format!("{name}: read as another program, {}", first_difference(&before, &after)));
+                } else if on_a_stack(&once).as_ref() != Ok(&once) {
+                    differ.push(format!("{name}: set out again, it changes"));
+                }
+            }
+        }
+    }
+    assert!(
+        differ.is_empty(),
+        "{} of {} programs are not set out as the same program:\n{}",
+        differ.len(),
+        programs.len(),
+        differ.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+    );
+}
+
+/// An application takes in a closing parenthesis, and an instance, a trait and
+/// a definition that ends in a block end with the last thing in it, not at
+/// what comes after the blank lines after it.
+#[test]
+fn a_node_ends_where_it_is_written() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let positive = "data Bad a = Bad (Bad (Bad a))\n";
+    assert!(messages(&prelude, positive).starts_with("18-29 "), "{}", messages(&prelude, positive));
+    for f in ["f n = h n where\n  h : Int -> Int\n  h x = f x", "f n = case n of\n  0 -> 1\n  _ -> f n"] {
+        let sig = "f : Int -> Int\n";
+        let said = messages(&prelude, &format!("{sig}{f}\n\n-- a comment\ng : Int\ng = 1\n"));
+        assert!(said.lines().any(|l| l.starts_with(&format!("{}-{} f may not terminate", sig.len(), sig.len() + f.len()))), "{said}");
+    }
+    let trait_ = "trait T (a : Type) where\n  t : a\n";
+    let first = "instance T Int where\n  t = 1\n";
+    let second = "instance T Int where\n  t = 2\n\n\n";
+    let start = trait_.len() + first.len();
+    let end = start + second.trim_end().len();
+    let overlapping = format!("{trait_}{first}{second}1\n");
+    let said = messages(&prelude, &overlapping);
+    assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
+    // (a method's type and the type of reading it off the record)
+    let of = "data P : {a : Type} -> a -> Type where\n  MkP : P x\n\n";
+    let hidden = "trait U (a : Type) where\n  u : P x -> a";
+    let said = messages(&prelude, &format!("{of}{hidden}\n\n\n1\n"));
+    let (start, end) = (of.len(), of.len() + hidden.len());
+    assert!(said.lines().any(|l| l.starts_with(&format!("{start}-{end} "))), "{said}");
+}
+
+/// The bytes a diagnostic is about, as they start its line: where its first
+/// label points.
+fn place_of(d: &idyllic_diagnostics::Diagnostic) -> String {
+    let span = d.labels.first().map_or(idyllic_span::Span::at(0), |l| l.span);
+    format!("{}-{} ", span.start, span.end)
+}
+
+/// A program's errors, said in words: each diagnostic's place, headline and
+/// label (and an overloaded name's candidates), a line each; `(error)` if it
+/// does not parse or rename.
+fn messages(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let std = idyllic::stdlib::compiled();
+    let uses_std = src.contains("Std");
+    let result = if uses_std {
+        let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p }];
+        let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
+        idyllic_rename::rename_package("Main", &modules, prelude, &[("Std", &std.names)], first, false)
+    } else {
+        idyllic_rename::rename_module(&p, prelude)
+    };
+    // what renaming found, each said as it says it
+    if !result.errors.is_empty() {
+        let said = |d: idyllic_diagnostics::Diagnostic| format!("{}rename: {}", place_of(&d), d.message);
+        return result.errors.iter().map(|e| said(e.to_diagnostic())).collect::<Vec<_>>().join("\n");
+    }
+    let spans = result.spans.clone();
+    let module = idyllic_scc::scc_module(result.module);
+    let deps: Vec<&idyllic_typecheck::packages::CompiledPackage> = if uses_std { vec![&*std] } else { Vec::new() };
+    let checked = idyllic_typecheck::check_module(&module, spans.len(), false, &deps);
+    idyllic_typecheck::diagnostics(&checked.errors, &spans)
+        .into_iter()
+        .map(|d| {
+            let place = place_of(&d);
+            let line = match d.labels.first() {
+                Some(l) => format!("{place}{}: {}", d.message, l.message),
+                None => format!("{place}{}", d.message),
+            };
+            // (a name's candidates are what its message is for)
+            if d.message.starts_with("no `") || d.message.starts_with("ambiguous `") {
+                format!("{line} | {}", d.help.join("\n").replace('\n', " | "))
+            } else if d.message == "the signature leaves something out" {
+                // (and what a signature leaves out, how to say it)
+                format!("{line} | {}", d.help.join(" | "))
+            } else {
+                // (and where a type that is any type came from is what that
+                // is for)
+                let said: Vec<&str> = d.help.iter().map(String::as_str).filter(|h| h.starts_with("nothing in the signature says")).collect();
+                if said.is_empty() { line } else { format!("{line} | {}", said.join(" | ")) }
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}

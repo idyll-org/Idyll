@@ -1,12 +1,16 @@
-// The VS Code client: it starts front/'s `Idyll lsp` and lets the server do
-// the work.
+// The VS Code client: it starts `idyll lsp`, where an `idyll` serves one, and
+// lets the server do the work.
+//
+// No `idyll` serves one today. front/, the compiler written in Meadow, had the
+// language server, and is gone; the compiler written in Idyll (boot/) will
+// have one again. Until an `idyll` answers `idyll lsp`, nothing is started and
+// nothing is said: the extension highlights.
 //
 // The test runner (`testing.js`) and the IR view (`ir.js`) are beside it.
 // Everything else the extension contributes is declarative -- the language
 // id, the TextMate grammar and the indentation rules in `package.json` and
 // `language-configuration.json`. Those apply as soon as a `.idl` file opens,
-// with or without the server, so a missing `Idyll` leaves plain syntax
-// highlighting rather than a broken editor.
+// with or without the server.
 
 const { workspace, window, commands } = require("vscode");
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
@@ -18,27 +22,12 @@ let client;
 
 function start() {
   const configured = workspace.getConfiguration("idyll").get("server.path");
-  // (a checkout's own front/ build is a program of the folder's, and asking
+  // (a checkout's own build is a program of the folder's, and asking
   // whether it serves runs it: only in a workspace that is trusted)
   const folders = workspace.isTrusted ? (workspace.workspaceFolders || []).map((f) => f.uri.fsPath) : [];
-  const { command: found, lsp } = pick(configured, { folders });
-  // A bare name is still worth trying when nothing was found on disk: `PATH`
-  // may find it through a shim that joining directory names does not.
-  const command = found || configured || "idyll";
-  if (found && !lsp) {
-    window
-      .showWarningMessage(
-        `\`${found}\` does not serve \`idyll lsp\`: it is the Rust driver, or older than the ` +
-          "language server. Install it (`meadowup install idyll`) or set `idyll.server.path` for diagnostics, hover " +
-          "and completion; syntax highlighting works without it.",
-        "Open Settings"
-      )
-      .then((choice) => {
-        if (choice === "Open Settings") {
-          commands.executeCommand("workbench.action.openSettings", "idyll.server.path");
-        }
-      });
-  }
+  const { command, lsp } = pick(configured, { folders });
+  // (no `idyll` that serves: highlighting only, and nothing to warn of)
+  if (!command || !lsp) return Promise.resolve();
   const serverOptions = {
     run: { command, args: ["lsp"], transport: TransportKind.stdio },
     debug: { command, args: ["lsp"], transport: TransportKind.stdio },
