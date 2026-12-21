@@ -452,6 +452,92 @@ fn counting_up_and_then_down_again_may_not_end() {
     );
 }
 
+/// The diagnostics of checking and running `src`, which must take hardly
+/// longer than a program of nothing does: three times as long and a second
+/// more at most. On a thread of its own, which is left to finish or not.
+fn at_once(src: &str) -> Vec<String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let src = src.to_string();
+    std::thread::spawn(move || {
+        // (the library read in, as every thread has to; and then how long
+        // nothing takes)
+        run("()\n");
+        let started = std::time::Instant::now();
+        run("()\n");
+        let _ = send.send(Err(started.elapsed()));
+        let _ = send.send(Ok(diags(&run(&src))));
+    });
+    let Ok(Err(nothing)) = receive.recv() else { panic!("the thread runs") };
+    let most = nothing * 3 + std::time::Duration::from_secs(1);
+    match receive.recv_timeout(most) {
+        Ok(Ok(found)) => found,
+        _ => panic!("not done in {most:?}, where a program of nothing takes {nothing:?}"),
+    }
+}
+
+/// `h (h (.. (h t)))`, `h` `depth` times.
+fn nested(h: &str, depth: usize, t: &str) -> String {
+    (0..depth).fold(t.to_string(), |inner, _| format!("{h} ({inner})"))
+}
+
+// A recursion's calls are looked for in its body with every definition in
+// it put in place. A definition's value shares what it is given wherever it
+// uses it, but read back as a tree, `h (h (h t))` with `h x = x * x + x`
+// spells `t` out three times for each `h`: 3^11 times here, in each of
+// eight, which took three seconds; and more memory than a machine has in
+// Mira's games, which had the sine of a sine. Read back with its parts
+// shared, it is judged at once.
+#[test]
+fn a_recursion_through_a_definition_that_uses_its_argument_often_is_judged_at_once() {
+    let f = |k: usize| {
+        format!("f{k} : (n : Int) -> Float\nf{k} n = if n <= 0 then 0.0 else {} + f{k} (n - 1)\n\n", nested("h", 11, "toFloat n"))
+    };
+    let src = format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (f0 0)\n", (0..8).map(f).collect::<String>());
+    assert_eq!(at_once(&src), Vec::<String>::new());
+}
+
+// And so is matching on a value made of one: a solution found for the
+// pattern's variables used to be read back and evaluated again, and every
+// definition after it with it.
+#[test]
+fn matching_on_a_definition_that_uses_its_argument_often_is_done_at_once() {
+    let g = |k: usize| {
+        format!(
+            "g{k} : (p : Bool) -> (t : Float) -> Float\ng{k} p t =\n  let a = {} in\n  let goal = if p then (a, t) else (t, a) in\n  \
+             case goal of\n    (x, y) -> x + y\n\n",
+            nested("h", 11, "t")
+        )
+    };
+    let src = format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (g0 False 0.0)\n", (0..8).map(g).collect::<String>());
+    assert_eq!(at_once(&src), Vec::<String>::new());
+}
+
+// A recursion that ends is not unfolded on data made of literals alone, to
+// judge another: what it computes from them calls nothing of the other's,
+// and it may be a picture a pixel at a time (Mira's RetroDunk), or a count
+// to a billion, as here.
+#[test]
+fn data_made_of_literals_is_not_computed_to_judge_a_recursion() {
+    let src = "counting : (i : Int) -> (n : Int) -> List Int\n\
+               counting i n = if i < n then i :: counting (i + 1) n else Nil\n\n\
+               spin : (n : Int) -> Int\nspin n = if n <= 0 then 0 else spin (n - 1)\n\n\
+               len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+               f : (n : Int) -> Int\nf n = if n <= 0 then 0 else spin 1000000000 + len (counting 0 13440) + f (n - 1)\n\n\
+               f 0\n";
+    assert_eq!(at_once(src), Vec::<String>::new());
+    // where a number it computes says how far a recursion goes, or which
+    // way a test goes, it is worked out after all
+    let table = "len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+                 table : List Int\ntable = #[3, 1, 4, 1, 5]\n\n";
+    let up = "up : (i : Int) -> Int\nup i = if i < len table then up (i + 1) else i\n\n";
+    let down = "down : (n : Int) -> Int\ndown n = if n <= len table then n else down (n - len table)\n\n";
+    let never = "never : (n : Int) -> Int\nnever n = if len table == 0 then never (n + 1) else n\n\n";
+    // (seen to end, they compute in types)
+    let ieq = "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\n";
+    let t = "a : IEq (up 0) 5\na = IRefl\n\nb : IEq (down 12) 2\nb = IRefl\n\nc : IEq (never 7) 7\nc = IRefl\n";
+    accepts(&format!("{table}{up}{down}{never}{ieq}{t}"));
+}
+
 #[test]
 fn a_case_on_a_stuck_comparison_is_stuck_not_anything() {
     // it used to evaluate to the error value, which unifies with anything

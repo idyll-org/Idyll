@@ -30,7 +30,7 @@ use super::termination::Counted;
 use super::value::{vvar, VTy, Value};
 use super::{Checker, Ctx, MetaEntry, MetaOrigin, TypeErrorKind};
 use idyllic_hir::NodeId;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 /// A member of a recursive group inside another definition: what is said of
@@ -235,33 +235,32 @@ impl Checker {
         // (what one is given it may call: a function around it, say, which is
         // given it as everything around it is)
         let place: HashMap<usize, usize> = lifted.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
-        let named = |c: &Rc<Core>| -> Vec<usize> {
-            let found = std::cell::RefCell::new(Vec::new());
-            c.transform(0, &|c, _| {
-                if let Core::Opaque(u, _) = &**c {
-                    found.borrow_mut().extend(place.get(u).copied());
-                }
-                None
-            });
-            found.into_inner()
-        };
-        let calls = std::cell::RefCell::new(vec![Vec::new(); lifted.len()]);
-        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect();
+        // (the bodies share their parts, as `Checker::sharing` reads them
+        // back, so each part is looked at once, and what it names is kept)
+        let mut naming: HashMap<*const Core, Rc<BTreeSet<usize>>> = HashMap::new();
+        let mut calls = vec![BTreeSet::new(); lifted.len()];
+        let bodies: Vec<Rc<Core>> = self.judging(|| {
+            self.sharing(|| lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect())
+        });
         for (i, body) in bodies.iter().enumerate() {
-            calls.borrow_mut()[i].extend(named(body));
-            body.transform(0, &|c, _| {
-                if let Core::App(_, given) = &**c {
-                    if let Core::Opaque(u, _) = &**super::elab::head_of(c) {
-                        if let Some(&to) = place.get(u) {
-                            let given = named(given);
-                            calls.borrow_mut()[to].extend(given);
-                        }
+            calls[i].extend(named(body, &place, &mut naming).iter());
+        }
+        let mut seen = HashSet::new();
+        let mut todo: Vec<&Rc<Core>> = bodies.iter().collect();
+        while let Some(c) = todo.pop() {
+            if !seen.insert(Rc::as_ptr(c)) {
+                continue;
+            }
+            if let Core::App(_, given) = &**c {
+                if let Core::Opaque(u, _) = &**super::elab::head_of(c) {
+                    if let Some(&to) = place.get(u) {
+                        calls[to].extend(named(given, &place, &mut naming).iter());
                     }
                 }
-                None
-            });
+            }
+            todo.extend(c.parts());
         }
-        let calls = calls.into_inner();
+        let calls: Vec<Vec<usize>> = calls.into_iter().map(|c| c.into_iter().collect()).collect();
         let mut opaque: HashSet<usize> = HashSet::new();
         for round in super::positivity::strongly_connected(&calls) {
             let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();
@@ -324,4 +323,22 @@ impl Checker {
             _ => None,
         })
     }
+}
+
+/// The definitions of `place` that a term names, each part's kept in
+/// `known` by its address (the term may share its parts).
+fn named(c: &Rc<Core>, place: &HashMap<usize, usize>, known: &mut HashMap<*const Core, Rc<BTreeSet<usize>>>) -> Rc<BTreeSet<usize>> {
+    if let Some(found) = known.get(&Rc::as_ptr(c)) {
+        return found.clone();
+    }
+    let mut found: BTreeSet<usize> = match &**c {
+        Core::Opaque(u, _) => place.get(u).copied().into_iter().collect(),
+        _ => BTreeSet::new(),
+    };
+    for part in c.parts() {
+        found.extend(named(part, place, known).iter());
+    }
+    let found = Rc::new(found);
+    known.insert(Rc::as_ptr(c), found.clone());
+    found
 }

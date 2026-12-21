@@ -555,6 +555,46 @@ impl Core {
         found.get()
     }
 
+    /// The terms directly in this one, a note's type among them.
+    pub fn parts(&self) -> Vec<&Rc<Core>> {
+        match self {
+            Core::Var(..) | Core::Opaque(..) | Core::Meta(_) => Vec::new(),
+            Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::GradeLit(_) | Core::Error => Vec::new(),
+            Core::Pi { grade, in_type, dom, cod, .. } => vec![grade, in_type, dom, cod],
+            Core::Lam(_, b) | Core::BoxIntro(b) | Core::Unbox(b) => vec![b],
+            Core::App(a, b)
+            | Core::BoxTy(a, b)
+            | Core::Let(_, a, b)
+            | Core::GradeAdd(a, b)
+            | Core::GradeMul(a, b)
+            | Core::GradeRange(a, b)
+            | Core::Comp(a, b) => vec![a, b],
+            Core::Case(s, alts) => std::iter::once(s).chain(alts.iter().map(|a| &a.body)).collect(),
+            Core::Runtime(n, a) => match n {
+                Note::Binds { ty: Some(t), .. } | Note::Has(t) => vec![t, a],
+                _ => vec![a],
+            },
+            Core::Row(labels, tails) => labels.iter().chain(tails).collect(),
+            Core::Handle(b, r, ops) => [b, r].into_iter().chain(ops.iter().map(|op| &op.body)).collect(),
+        }
+    }
+
+    /// Whether `found` is true of the term or of some term in it, each
+    /// answer kept in `known` by the term's address.  A part the term holds
+    /// in more than one place is looked at once: a term read back with its
+    /// parts shared (`Checker::sharing`) is looked through in the time its
+    /// graph takes, not the tree it spells.  `known` must be for this
+    /// `found`, and the terms it answers for must outlive it.
+    pub fn reaches(&self, known: &mut std::collections::HashMap<*const Core, bool>, found: &dyn Fn(&Core) -> bool) -> bool {
+        let at = self as *const Core;
+        if let Some(&answer) = known.get(&at) {
+            return answer;
+        }
+        let answer = found(self) || self.parts().into_iter().any(|p| p.reaches(known, found));
+        known.insert(at, answer);
+        answer
+    }
+
     pub fn transform(self: &Rc<Core>, depth: usize, f: &dyn Fn(&Rc<Core>, usize) -> Option<Rc<Core>>) -> Rc<Core> {
         if let Some(replaced) = f(self, depth) {
             return replaced;

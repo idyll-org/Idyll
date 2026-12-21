@@ -29,7 +29,7 @@ use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
 use crate::grade::Grade;
 use idyllic_hir::{self as hir, NodeId, TermKind};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 /// What a binding group still owes once its scope has been checked: the
@@ -3040,14 +3040,8 @@ pub(super) fn writable(c: &Rc<Core>) -> bool {
 
 /// Whether there is something still to be found in `c`.
 pub(super) fn unknown_in(c: &Rc<Core>) -> bool {
-    let found = std::cell::Cell::new(false);
-    c.transform(0, &|c, _| {
-        if matches!(**c, Core::Meta(_)) {
-            found.set(true);
-        }
-        found.get().then(|| c.clone())
-    });
-    found.get()
+    // (each part once: a normal form's are shared)
+    c.reaches(&mut HashMap::new(), &|c| matches!(c, Core::Meta(_)))
 }
 
 /// Whether the universe of the type (or family of types) `c` is at least the

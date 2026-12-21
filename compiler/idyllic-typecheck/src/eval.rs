@@ -91,7 +91,7 @@ impl Checker {
                 },
                 // a recursive definition that terminates, applied to enough
                 // to choose a right-hand side
-                Value::Opaque(u, _, sp) if unfold && self.transparent.contains_key(u) => match self.unfold(*u, sp) {
+                Value::Opaque(u, _, sp) if unfold && self.transparent.contains_key(u) && self.may_unfold(sp) => match self.unfold(*u, sp) {
                     Some(unfolded) => unfolded,
                     None => return v,
                 },
@@ -214,36 +214,66 @@ impl Checker {
             Core::Pi { name, icit, grade, in_type, dom, cod } => Rc::new(Value::Pi {
                 name: name.clone(),
                 icit: *icit,
-                grade: self.eval(env, grade),
-                in_type: self.eval(env, in_type),
-                dom: self.eval(env, dom),
+                grade: self.eval_part(env, grade),
+                in_type: self.eval_part(env, in_type),
+                dom: self.eval_part(env, dom),
                 cod: Closure { env: env.clone(), body: cod.clone() },
             }),
             Core::Lam(x, b) => {
                 Rc::new(Value::Lam(x.clone(), Closure { env: env.clone(), body: b.clone() }))
             }
             Core::App(f, a) => {
-                let f = self.eval(env, f);
-                let a = self.eval(env, a);
+                let f = self.eval_part(env, f);
+                let a = self.eval_part(env, a);
                 self.vapp(f, a)
             }
-            Core::BoxTy(g, a) => Rc::new(Value::BoxTy(self.eval(env, g), self.eval(env, a))),
+            Core::BoxTy(g, a) => Rc::new(Value::BoxTy(self.eval_part(env, g), self.eval_part(env, a))),
             Core::GradeLit(g) => Poly::constant(*g).into_value(),
-            Core::GradeAdd(a, b) => (self.to_poly(self.eval(env, a)) + self.to_poly(self.eval(env, b))).into_value(),
-            Core::GradeMul(a, b) => (&self.to_poly(self.eval(env, a)) * &self.to_poly(self.eval(env, b))).into_value(),
-            Core::GradeRange(a, b) => self.grade_range(self.eval(env, a), self.eval(env, b)),
-            Core::BoxIntro(e) => Rc::new(Value::BoxIntro(self.eval(env, e))),
-            Core::Unbox(e) => self.vunbox(self.eval(env, e)),
-            Core::Runtime(_, inner) => self.eval(env, inner),
-            Core::Comp(t, e) => self.comp(self.eval(env, t), self.eval(env, e)),
-            Core::Row(labels, tails) => self.row(labels.iter().chain(tails).map(|c| self.eval(env, c))),
+            Core::GradeAdd(a, b) => (self.to_poly(self.eval_part(env, a)) + self.to_poly(self.eval_part(env, b))).into_value(),
+            Core::GradeMul(a, b) => (&self.to_poly(self.eval_part(env, a)) * &self.to_poly(self.eval_part(env, b))).into_value(),
+            Core::GradeRange(a, b) => self.grade_range(self.eval_part(env, a), self.eval_part(env, b)),
+            Core::BoxIntro(e) => Rc::new(Value::BoxIntro(self.eval_part(env, e))),
+            Core::Unbox(e) => self.vunbox(self.eval_part(env, e)),
+            Core::Runtime(_, inner) => self.eval_part(env, inner),
+            Core::Comp(t, e) => self.comp(self.eval_part(env, t), self.eval_part(env, e)),
+            Core::Row(labels, tails) => self.row(labels.iter().chain(tails).map(|c| self.eval_part(env, c))),
             Core::Handle(..) => Rc::new(Value::Handle(env.clone(), Rc::new(c.clone()))),
-            Core::Case(scrutinee, alts) => self.vcase(self.eval(env, scrutinee), env, alts),
+            Core::Case(scrutinee, alts) => self.vcase(self.eval_part(env, scrutinee), env, alts),
             Core::Let(_, e, body) => {
-                let e = self.eval(env, e);
-                self.eval(&env.push(e), body)
+                let e = self.eval_part(env, e);
+                self.eval_part(&env.push(e), body)
             }
         }
+    }
+
+    /// `eval` of a part of a term: with its value kept, while
+    /// [`Checker::sharing`] runs, if the part is one a term holds in more
+    /// than one place, so that it is evaluated once in each environment.
+    fn eval_part(&self, env: &Env, c: &Rc<Core>) -> Rc<Value> {
+        if Rc::strong_count(c) == 1 {
+            return self.eval(env, c);
+        }
+        let key = (Rc::as_ptr(c), env.addr());
+        let known = EVALUATED.with(|e| e.borrow().as_ref().map(|m| m.get(&key).map(|(.., v)| v.clone())));
+        match known {
+            // (not sharing)
+            None => self.eval(env, c),
+            Some(Some(v)) => v,
+            Some(None) => {
+                let v = self.eval(env, c);
+                // (the term and the environment are kept with it, so that
+                // their addresses are not another's while this lasts)
+                EVALUATED.with(|e| e.borrow_mut().as_mut().map(|m| m.insert(key, (c.clone(), env.clone(), v.clone()))));
+                v
+            }
+        }
+    }
+
+    /// `v`, with each of the variables of a context of `l` that `env` gives
+    /// a value for in its place: read back, and evaluated again in `env`,
+    /// its shared parts kept shared (see [`Checker::sharing`]).
+    pub(super) fn substitute(&self, l: Lvl, env: &Env, v: Rc<Value>) -> Rc<Value> {
+        self.sharing(|| self.eval(env, &self.quote(l, v)))
     }
 
     /// Read a value back into Core.  `l` is the size of the context the
@@ -251,6 +281,54 @@ impl Checker {
     /// doubles as zonking: what comes out mentions only genuinely unsolved
     /// metas.
     pub fn quote(&self, l: Lvl, v: Rc<Value>) -> Rc<Core> {
+        let key = (Rc::as_ptr(&v), l);
+        let known = QUOTED.with(|q| q.borrow().as_ref().and_then(|m| m.get(&key).map(|(_, c)| c.clone())));
+        if let Some(core) = known {
+            return core;
+        }
+        let core = self.quote_part(l, v.clone());
+        // (the value is kept with what it was read back as, so that its
+        // address is not another's while this lasts)
+        QUOTED.with(|q| q.borrow_mut().as_mut().map(|m| m.insert(key, (v, core.clone()))));
+        core
+    }
+
+    /// `quote`, with each part of a value that it holds more than once read
+    /// back once, and the same Core given for it wherever it is: while `go`
+    /// runs, and for the values it quotes.  And `eval`, with each part of a
+    /// term that it holds more than once evaluated once in an environment.
+    ///
+    /// A value shares what its definitions are given: `sin x` evaluated
+    /// with `x` the value of `sin y` holds that value where the body of
+    /// `sin` uses `x`, once however many times that is.  Read back as a tree,
+    /// each use is a copy, and a few such definitions one inside another
+    /// spell out a term exponentially larger than the value.  Read back with
+    /// its parts shared, the term is a graph of the value's size; whoever
+    /// looks through it has to look at each part once (`Core::reaches`), and
+    /// not walk it as the tree it spells, as evaluating it again does here.
+    /// Nothing can change what a value means while this lasts, as long as
+    /// `go` solves no metavariable, which reading back and evaluating never
+    /// do.
+    pub(super) fn sharing<T>(&self, go: impl FnOnce() -> T) -> T {
+        let outermost = QUOTED.with(|q| {
+            let mut q = q.borrow_mut();
+            let outermost = q.is_none();
+            q.get_or_insert_with(Default::default);
+            outermost
+        });
+        if outermost {
+            EVALUATED.with(|e| *e.borrow_mut() = Some(Default::default()));
+        }
+        let out = go();
+        if outermost {
+            QUOTED.with(|q| *q.borrow_mut() = None);
+            EVALUATED.with(|e| *e.borrow_mut() = None);
+        }
+        out
+    }
+
+    /// One part of `quote`: the value read back, its parts by `quote`.
+    fn quote_part(&self, l: Lvl, v: Rc<Value>) -> Rc<Core> {
         let v = self.force(v);
         Rc::new(match &*v {
             Value::Type(n) => Core::Type(*n),
@@ -518,4 +596,10 @@ impl Checker {
 thread_local! {
     /// What each value forced to, while a `force` runs (see [`Checker::force`]).
     static FORCED: std::cell::RefCell<Option<std::collections::HashMap<*const Value, (Rc<Value>, Rc<Value>)>>> = const { std::cell::RefCell::new(None) };
+    /// What each value was read back as, in a context of each size, while
+    /// [`Checker::sharing`] runs.
+    static QUOTED: std::cell::RefCell<Option<std::collections::HashMap<(*const Value, Lvl), (Rc<Value>, Rc<Core>)>>> = const { std::cell::RefCell::new(None) };
+    /// What each shared part of a term evaluated to, in each environment,
+    /// likewise.
+    static EVALUATED: std::cell::RefCell<Option<std::collections::HashMap<(*const Core, *const ()), (Rc<Core>, Env, Rc<Value>)>>> = const { std::cell::RefCell::new(None) };
 }
