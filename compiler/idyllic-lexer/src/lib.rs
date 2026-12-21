@@ -34,7 +34,7 @@ pub fn tokenize(src: &str) -> LexOutput {
 
 /// Lex `text`, whose first byte is at `base` in the source: the whole
 /// source, and again what is inside each `${..}` of a string, so that a
-/// hole holds any expression the language has (as Meadow's lexer does).
+/// hole holds any expression the language has.
 fn lex_into(text: &str, base: usize, out: &mut LexOutput) {
     let mut lex = Token::lexer(text);
     loop {

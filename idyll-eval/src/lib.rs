@@ -761,7 +761,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar => {
             Value::Erased
         }
-        // threads, channels and transactions are Meadow's runtimes' alone
+        // threads, channels and transactions are Glade's and Silo's alone
         Native::ThreadSpawn
         | Native::ThreadAwait
         | Native::ThreadYield
@@ -779,7 +779,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::StmWait
         | Native::StmNest
         | Native::StmMerge
-        | Native::StmRollback => return Err(EvalError::Stopped("threads run only on Meadow's runtimes".into())),
+        | Native::StmRollback => return Err(EvalError::Stopped("threads run only on Glade and Silo".into())),
         // (an argument for C is its parts; no call of C is made here, so
         // nothing ever answers one)
         Native::FfiArgOf => Value::Array(args.to_vec()),

@@ -1,6 +1,5 @@
 //! `idyll test`'s running: a package's tests, built into one program by
-//! `Std.Test`'s runner, each run in a process of its own, as Meadow runs its
-//! native tests. The program is asked for its tests' names (`names`), then
+//! `Std.Test`'s runner, each run in a process of its own. The program is asked for its tests' names (`names`), then
 //! run once a test with that test's number for its argument, several at a
 //! time. A test stopped by an error of its own (dividing by zero) fails
 //! alone, and what a test printed is shown only if it failed.
@@ -116,8 +115,7 @@ fn account(outcome: &Outcome, errors: &str) -> String {
     }
 }
 
-/// What `idyll test` prints of how the tests went, as `meadow test` says
-/// it: a line a test, then each failure with what its test printed, then
+/// What `idyll test` prints of how the tests went: a line a test, then each failure with what its test printed, then
 /// the total.
 pub fn report(told: &[Told]) -> String {
     let n = told.len();
