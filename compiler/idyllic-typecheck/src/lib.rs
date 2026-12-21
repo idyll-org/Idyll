@@ -1139,6 +1139,16 @@ impl Ctx {
         self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
     }
 
+    /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
+    /// when something asks for it: a `let` the [`typer::Typer`] goes under.
+    /// Only the Typer may use it, see [`Env::push_later`] for why; the
+    /// elaborator binds a value it has evaluated.
+    pub(crate) fn grow_later(&mut self, hint: &str, ty: VTy, rhs: Rc<Core>) {
+        self.lvl += 1;
+        self.env = self.env.push_later(rhs);
+        self.binders.push(Binder { info: BinderInfo::Defined, name: hint.to_string(), ty, key: None, grade: None, auto: false });
+    }
+
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
     /// non-dependent arrow: it still occupies a slot so that indices line up,
     /// it just is not nameable.
@@ -1223,8 +1233,8 @@ impl Ctx {
     }
 
     /// The value in a slot.
-    fn value(&self, lvl: Lvl) -> Rc<Value> {
-        self.env.get(self.lvl - lvl - 1).expect("a slot of this context")
+    fn value(&self, chk: &Checker, lvl: Lvl) -> Rc<Value> {
+        self.env.get(self.lvl - lvl - 1, chk).expect("a slot of this context")
     }
 
     /// The slot a name refers to, if it is a variable nothing has defined.
