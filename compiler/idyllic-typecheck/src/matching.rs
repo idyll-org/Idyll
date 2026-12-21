@@ -48,7 +48,7 @@
 
 use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
-use super::{BinderInfo, Checker, Ctx, TypeErrorKind, Usage};
+use super::{Checker, Ctx, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
@@ -1363,7 +1363,12 @@ impl Checker {
     /// A substitution as an environment: each solved variable's solution,
     /// every other variable itself.
     fn sigma_env(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>) -> Env {
-        (0..ctx.lvl).fold(Env::empty(), |env, k| {
+        // (those before the first solved are the context's own variables,
+        // kept: made again for each substitution, the program's top-level
+        // definitions and Std's among them, they took time in the square of
+        // how many there are)
+        let first = sigma.keys().copied().min().unwrap_or(ctx.lvl).min(ctx.lvl);
+        (first..ctx.lvl).fold(ctx.idents.outer(ctx.lvl - first), |env, k| {
             env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.binders[k].name.clone())))
         })
     }
@@ -1432,24 +1437,21 @@ impl Checker {
     /// slots before it, so those before the first solved one stay as they
     /// are — which spares the (closed) top-level definitions.
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
-        let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
-        let old: Vec<Rc<Value>> = ctx.env.iter().collect::<Vec<_>>().into_iter().rev().collect();
+        let first = sigma.keys().copied().min().unwrap_or(l).min(l);
+        // (those before it are the context's own, shared and not gone
+        // through: going through them at each match, the program's top-level
+        // definitions and Std's among them, took time in the square of how
+        // many there are)
+        let old: Vec<Rc<Value>> = ctx.env.iter().take(l - first).collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
-        let mut new_env = Env::empty();
+        let mut new_env = ctx.env.outer(l - first);
         // (each value shares parts with those before it, which are read back
         // once for them all)
         self.sharing(|| {
-            for (k, v) in old.into_iter().enumerate() {
-                if k < first {
-                    new_env = new_env.push(v);
-                    continue;
-                }
+            for (k, v) in old.into_iter().enumerate().map(|(i, v)| (first + i, v)) {
                 new_env = new_env.push(self.substitute(l, env, v));
-                next.binders[k].ty = self.substitute(l, env, ctx.binders[k].ty.clone());
-                if sigma.contains_key(&k) {
-                    next.binders[k].info = BinderInfo::Defined;
-                }
+                next.refine_slot(k, self.substitute(l, env, ctx.binders[k].ty.clone()), sigma.contains_key(&k));
             }
         });
         next.env = new_env;

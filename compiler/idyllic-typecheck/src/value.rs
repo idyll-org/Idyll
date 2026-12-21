@@ -42,13 +42,30 @@ pub type VTy = Rc<Value>;
 /// index is a direct offset into the list.  Persistent: extending one
 /// environment shares its tail with every other environment built from it,
 /// which is what makes closures cheap.
+///
+/// Each node also points further out, by Myers's jumps ("An applicative
+/// random-access stack", 1983): to one a node's tail points to as well, or
+/// past it, the jumps lengthening as a skew binary number's digits do. So a
+/// variable far out is found in time in the logarithm of how far, and not
+/// in how far: a definition's body names the program's top-level
+/// definitions, and Std's, thousands of variables out, and walking to each
+/// took time in the square of how many a program has.
 #[derive(Clone, Debug, Default)]
 pub struct Env(Option<Rc<EnvNode>>);
 
-#[derive(Debug)]
 struct EnvNode {
     head: Rc<Value>,
     tail: Env,
+    /// how many values the environment this is the head of holds
+    len: usize,
+    /// one further out, `tail` or past it (see [`Env::push`])
+    jump: Env,
+}
+
+impl std::fmt::Debug for EnvNode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EnvNode").field("head", &self.head).field("tail", &self.tail).finish()
+    }
 }
 
 impl Env {
@@ -57,7 +74,16 @@ impl Env {
     }
 
     pub fn push(&self, v: Rc<Value>) -> Env {
-        Env(Some(Rc::new(EnvNode { head: v, tail: self.clone() })))
+        // a jump as long as the two the tail's makes, where those two are as
+        // long as each other, and otherwise to the tail
+        let jump = match self.0.as_deref() {
+            Some(t) => match t.jump.0.as_deref() {
+                Some(j) if t.len - j.len == j.len - j.jump.len() => j.jump.clone(),
+                _ => self.clone(),
+            },
+            None => Env(None),
+        };
+        Env(Some(Rc::new(EnvNode { head: v, tail: self.clone(), len: self.len() + 1, jump })))
     }
 
     /// The values, innermost first.
@@ -67,7 +93,12 @@ impl Env {
 
     /// How many values it holds: the level of whatever is pushed next.
     pub fn len(&self) -> usize {
-        self.iter().count()
+        self.0.as_ref().map_or(0, |n| n.len)
+    }
+
+    #[cfg(test)]
+    fn iter_nodes(&self) -> impl Iterator<Item = &EnvNode> {
+        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -85,25 +116,28 @@ impl Env {
         self.0.as_ref().map_or(std::ptr::null(), |n| Rc::as_ptr(n) as *const ())
     }
 
-    /// The environment without its `n` innermost values: what it was `n`
-    /// pushes ago.
-    pub fn outer(&self, n: usize) -> Env {
-        let mut cur = self.clone();
-        for _ in 0..n {
-            cur = match &cur.0 {
-                Some(node) => node.tail.clone(),
-                None => break,
-            };
+    /// The environment that holds `len` values of which this is made, by
+    /// jumps where they do not go past it.
+    fn holding(&self, len: usize) -> &Env {
+        let mut cur = self;
+        while let Some(n) = cur.0.as_deref() {
+            if n.len <= len {
+                break;
+            }
+            cur = if n.jump.len() >= len { &n.jump } else { &n.tail };
         }
         cur
     }
 
+    /// The environment without its `n` innermost values: what it was `n`
+    /// pushes ago.
+    pub fn outer(&self, n: usize) -> Env {
+        self.holding(self.len().saturating_sub(n)).clone()
+    }
+
     pub fn get(&self, idx: usize) -> Option<Rc<Value>> {
-        let mut cur = self.0.as_ref();
-        for _ in 0..idx {
-            cur = cur?.tail.0.as_ref();
-        }
-        cur.map(|n| n.head.clone())
+        let len = self.len().checked_sub(idx)?;
+        self.holding(len).0.as_ref().filter(|n| n.len == len).map(|n| n.head.clone())
     }
 }
 
@@ -411,5 +445,37 @@ pub fn atom_key(v: &Value) -> String {
             format!("{{{}}}", keys.join(","))
         }
         Value::Pi { .. } | Value::Lam(..) | Value::Handle(..) => format!("@{:p}", v as *const Value),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_environment_finds_what_is_far_out_as_a_list_would() {
+        let mut env = Env::empty();
+        let mut kept = Vec::new();
+        for i in 0..3000 {
+            env = env.push(vvar(i, "x"));
+            if i % 97 == 0 {
+                kept.push(env.clone());
+            }
+        }
+        let level = |v: Option<Rc<Value>>| match v.as_deref() {
+            Some(Value::Rigid(l, _, _)) => Some(*l),
+            _ => None,
+        };
+        for e in kept.iter().chain([&env]) {
+            let n = e.len();
+            assert_eq!(n, e.iter().count());
+            for idx in (0..n).step_by(13).chain([n - 1, n]) {
+                assert_eq!(level(e.get(idx)), n.checked_sub(idx + 1), "{idx} in {n}");
+                let outer = e.outer(idx);
+                assert_eq!(outer.len(), n - idx);
+                // (the very one that was pushed, and not a copy)
+                assert_eq!(outer.addr(), e.iter_nodes().nth(idx).map_or(std::ptr::null(), |n| n as *const EnvNode as *const ()));
+            }
+        }
     }
 }

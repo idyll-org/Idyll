@@ -174,6 +174,11 @@ enum Slot {
 #[derive(Clone)]
 struct Env {
     slots: PVec<Slot>,
+    /// how many of the slots, from the first, are the builtins', the
+    /// primitives' and the top-level definitions': the same in every scope
+    /// that reaches them, and kept as they are by what is made a `def` of
+    /// its own (see [`Lower::enclosed`])
+    top: usize,
     scope: Scope,
     /// the fields that are types of the records bound at these levels: the
     /// variable at that level, the field's place, and the descriptor
@@ -479,9 +484,10 @@ fn lower_once(
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
     // the context every program starts in: the builtins, then the primitives
-    let mut env = Env { slots: PVec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
+    let mut env = Env { slots: PVec::new(), top: 0, scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
     env.slots.extend(Prim::ALL.iter().map(|p| Slot::Prim(*p)));
+    env.top = env.slots.len();
     // the top-level definitions, and the scope at each level they reach,
     // which is where recursive definitions are; the ones defined inside
     // another are lifted, where they are first used
@@ -512,6 +518,7 @@ fn lower_once(
         };
         env.scope = l.typer.define(&env.scope, x, &told);
         env.slots.push(slot);
+        env.top = env.slots.len();
         l.levels.push(env.clone());
         c = body.clone();
         i += 1;
@@ -1320,7 +1327,7 @@ impl Lower<'_> {
         let scope = env.scope.prefix_knowing(d.lvl, &known, self.typer);
         let uses = self.told(&scope, uses, d.lvl);
         // where it was defined, with only what it uses of it
-        let mut at = Env { slots: base.slots.clone(), scope, fields: base.fields.clone(), effect_vars: Vec::new(), keys: Vec::new(), made: env.made.iter().filter(|m| m.0 < d.lvl).cloned().collect(), erased: env.erased.iter().filter(|l| **l < d.lvl).copied().collect() };
+        let mut at = Env { slots: base.slots.clone(), top: base.top, scope, fields: base.fields.clone(), effect_vars: Vec::new(), keys: Vec::new(), made: env.made.iter().filter(|m| m.0 < d.lvl).cloned().collect(), erased: env.erased.iter().filter(|l| **l < d.lvl).copied().collect() };
         let (mut binders, mut rep_vars, mut params, mut captured) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for lvl in top..d.lvl {
             let used = match &env.slots[lvl] {
@@ -2258,14 +2265,21 @@ impl Lower<'_> {
     /// out here for it.
     fn enclosed(&mut self, env: &Env, uses: Uses, symbol: &Symbol, of: Option<typer::Rep>) -> Enclosed {
         let uses = self.told(&env.scope, uses, env.slots.len());
-        let at = Env { slots: PVec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
+        let at = Env { slots: PVec::new(), top: 0, scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
         let mut to = Enclosed { env: at, params: Vec::new(), rep_vars: Vec::new(), given: Vec::new(), bound: Vec::new(), rep_names: HashMap::new() };
         for (r, d, a) in &env.keys {
             let (dv, av) = self.carried(&mut to, d, a);
             to.env.keys.push((*r, dv, av));
         }
         let part = Owner::Part(Rc::new(symbol.clone()));
-        for (lvl, slot) in env.slots.iter().enumerate() {
+        // the top-level definitions' slots are what they are here, and
+        // shared: going through them all for each `def` made took time in
+        // the square of how many a program has
+        let kept = env.top.min(env.slots.len());
+        to.env.slots = env.slots.clone();
+        to.env.slots.truncate(kept);
+        to.env.top = kept;
+        for (lvl, slot) in env.slots.iter_from(kept).enumerate().map(|(i, s)| (kept + i, s)) {
             let slot = match slot {
                 // a type matched on, or that a clause is told: a type
                 // parameter from here
@@ -2604,7 +2618,7 @@ impl Lower<'_> {
     /// What `head` is given and gives back (see [`Typer::walk`]).
     fn walk(&mut self, env: &Env, head: &Rc<Core>, args: &[Rc<Core>]) -> Option<typer::Walk> {
         let converted: Vec<bool> = args.iter().map(|a| matches!(value_var(env, a), Some(v) if self.converted.contains(&v))).collect();
-        self.typer.walk(&env.scope, &there(env), &converted, head, args)
+        self.typer.walk(&env.scope, &|l| there(env, l), &converted, head, args)
     }
 
     /// The function `p`, of type `from` (in `env`), as one of type `to`,
@@ -2633,7 +2647,7 @@ impl Lower<'_> {
         let symbol = self.generic_symbol();
         let mut uses = Uses::default();
         for ty in [from, to] {
-            uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env).get(*l) == Some(&true)));
+            uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env, *l)));
         }
         uses.values.extend(self.learned.wants.get(&Owner::Part(Rc::new(symbol.clone()))).into_iter().flatten());
         let mut inside = self.enclosed(env, uses, &symbol, None);
@@ -3030,7 +3044,8 @@ impl Lower<'_> {
 
     /// The descriptor of the representation variable `a`, where it has one.
     fn descriptor_named(&self, env: &Env, a: &str) -> Option<Producer> {
-        let of_slot = env.slots.iter().find_map(|s| match s {
+        // (a top-level definition's slot is never one)
+        let of_slot = env.slots.iter_from(env.top).find_map(|s| match s {
             Slot::TypeVar(Some(d), b) if b == a => Some(d.clone()),
             _ => None,
         });
@@ -3819,7 +3834,7 @@ impl Lower<'_> {
                 Core::Runtime(Note::Erased, t) => t,
                 _ => a,
             };
-            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &there(env)) {
+            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &|l| there(env, l)) {
                 let ty = self.typer.text(&env.scope, a);
                 self.not_lowered(&holds(&info.name, &ty, None));
             }
@@ -4169,10 +4184,14 @@ impl Lower<'_> {
     /// The table: data types, roles, effects and native operations.
     fn declarations(&mut self, entry: Option<Symbol>, answer: Answer) -> Program {
         let mut datas = Vec::new();
+        // each type's constructors, found once for all of them
+        let mut of: HashMap<usize, Vec<(usize, idyllic_typecheck::CtorInfo)>> = HashMap::new();
+        for (u, c) in self.ctors.iter().filter(|(_, c)| self.datas.contains(&c.data)) {
+            of.entry(c.data).or_default().push((*u, c.clone()));
+        }
         for d in self.datas.clone() {
             let Some(symbol) = self.symbol(d) else { continue };
-            let mut ctors: Vec<(usize, idyllic_typecheck::CtorInfo)> =
-                self.ctors.iter().filter(|(_, c)| c.data == d).map(|(u, c)| (*u, c.clone())).collect();
+            let mut ctors = of.remove(&d).unwrap_or_default();
             ctors.sort_by_key(|(_, c)| c.tag);
             let mut rep_vars: Vec<String> = Vec::new();
             let mut out = Vec::new();
@@ -4403,10 +4422,12 @@ fn erased_as(rep: Rep) -> Rep {
     }
 }
 
-/// Which of `env`'s variables are there when the program runs: one not
-/// passed to what is being lowered is, once that asks for it.
-fn there(env: &Env) -> Vec<bool> {
-    env.slots.iter().map(|s| !matches!(s, Slot::Erased | Slot::TypeVar(None, _) | Slot::Resume(_))).collect()
+/// Whether `env`'s variable at `lvl` is there when the program runs: one not
+/// passed to what is being lowered is, once that asks for it. (Asked of
+/// one variable at a time: a list of them all, made at each application,
+/// was as long as the program has definitions.)
+fn there(env: &Env, lvl: usize) -> bool {
+    env.slots.get(lvl).is_some_and(|s| !matches!(s, Slot::Erased | Slot::TypeVar(None, _) | Slot::Resume(_)))
 }
 
 /// A variable's name without its number: what another like it is named for.

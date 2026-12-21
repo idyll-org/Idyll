@@ -81,7 +81,7 @@ impl Checker {
     /// the context, and return the Core term standing for it.
     /// The meta's type is `ty` where that is known: see [`MetaTy`].
     pub(super) fn fresh_meta_with(&mut self, ctx: &Ctx, node: NodeId, origin: MetaOrigin, ty: Option<VTy>) -> Rc<Core> {
-        let ty = ty.map(|ty| MetaTy { types: Rc::new(ctx.types()), spine: ctx.bound_levels().collect(), ty });
+        let ty = ty.map(|ty| MetaTy { types: ctx.types(), spine: ctx.bound_levels().collect(), ty });
         let m = self.new_meta(node, origin, ty, ctx.bound_levels().collect());
         ctx.bound_var_cores().fold(Rc::new(Core::Meta(m)), |acc, v| Rc::new(Core::App(acc, v)))
     }
@@ -582,7 +582,7 @@ impl Checker {
         // (what its type is of first, the `n` of `Fin n`)
         self.narrow_in(mt.types.len(), &mt.ty, &kept);
         let within = |l: Lvl, ty: &VTy| !mentions_level(&self.quote(l, ty.clone()), l, &|i| !kept.contains(&i));
-        if !within(mt.types.len(), &mt.ty) || !kept.iter().all(|l| within(*l, &mt.types[*l].1)) {
+        if !within(mt.types.len(), &mt.ty) || !kept.iter().all(|l| within(*l, mt.types.ty(*l))) {
             return false;
         }
         self.prune_to(m, keep);
@@ -2823,7 +2823,7 @@ impl Checker {
             let lvl = types.len();
             binders.push((lvl, *icit, grade.clone(), dom.clone(), types.clone()));
             names.push(name.clone());
-            types.push((name.clone(), dom.clone()));
+            types.push(name.clone(), dom.clone());
             ty = self.apply(cod, vvar(lvl, name.clone()));
         }
         // the result: this type, at its parameters, then at any indices

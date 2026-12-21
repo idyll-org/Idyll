@@ -156,7 +156,7 @@ impl Checker {
         }
         // the auto binders in scope, innermost first, and what each has
         // inside it of its trait's superclasses
-        let locals: Vec<Lvl> = (0..ctx.lvl).rev().filter(|&l| ctx.binders[l].auto).collect();
+        let locals: Vec<Lvl> = ctx.auto_levels().collect();
         for lvl in locals {
             let core = Rc::new(Core::Var(ctx.lvl - lvl - 1, ctx.binders[lvl].name.clone()));
             let ty = ctx.binders[lvl].ty.clone();
