@@ -28,12 +28,12 @@ one that is rejected. What **(v1)** marks is what is built first.
 
 ## What is built
 
-The first change builds procedural macros: calls where declarations and
-expressions go, the tokens (laid-out blocks included), the `Expand` effect,
-the package's bindings with calls set aside until what they look up is
-defined, expansion in the compiler and the editor, and the errors below
-(`compiler/idyllic/tests/macros.rs`). `quote!`, pattern macros,
-`@derive(Reflect)` and notation come after it, in that order.
+Built: procedural macros, called where declarations, expressions and
+patterns go; the tokens (laid-out blocks included); the `Expand` effect; the
+package's bindings, with calls set aside until what they look up is defined;
+`quote!`; expansion in the compiler and the editor; and the errors below
+(`compiler/idyllic/tests/macros.rs`). Pattern macros, `@derive(Reflect)` and
+notation come next, in that order.
 
 ## Calls
 
@@ -44,8 +44,9 @@ from an effect annotation, `a ! e`, which is written with spaces.
 
 A call may stand where a declaration does, and then answers declarations
 **(v1)**, or where an expression does, and then answers one expression,
-parenthesised when it is put in **(v1)**. A call in a pattern or a type comes
-later.
+parenthesised when it is put in **(v1)**. A call at the start of a `case`
+alternative is put in as written; one inside a pattern is parenthesised, as
+in an expression. A call in a type comes later.
 
 ## Procedural macros
 
@@ -158,7 +159,10 @@ packages that depend on it, and scoped by the module's visibility.
 A macro writes tokens with the constructors, as text with `Code`, or with
 `quote! { … }` **(v1)**, a macro in `Std.Macro` itself: `quote! { $name : Int
 -> Int }` is a list of tokens with `name`'s tokens spliced in, through
-`ToTokens`. `$( … )` splices an expression.
+`ToTokens`. `$( … )` splices an expression. Layout is off inside explicit
+brackets, as everywhere in Idyll, so declarations in a quote are separated
+with `;`: `quote! { @pub; $g : Int; $g = $(value) }`. The tokens a quote
+writes have no place in the caller's file, so they are given none.
 
 Text is fine for what a macro makes up: `Code "x = 1"` is read where it
 lands. Tokens passed through keep their places; text does not have any.

@@ -187,7 +187,10 @@ impl Expander<'_, '_> {
     /// The text of the module's `use`s of other packages, which is what the
     /// program that runs a macro can see.
     fn uses_in(&self, tokens: &[Tok]) -> String {
+        // (the standard library's macros, `quote!` among them, are every
+        // package's to call)
         let mut heads: Vec<String> = self.deps.direct.iter().map(|(n, _)| n.to_string()).collect();
+        heads.push("Std".into());
         let mut out = String::new();
         let mut i = 0;
         while i < tokens.len() {
@@ -311,6 +314,14 @@ impl Expander<'_, '_> {
     fn write(&mut self, trees: &[Tree], call: &Call, uses: &str, settled: bool, depth: usize) -> Ran {
         let mut out = Rendered::default();
         out.trees(trees, call.item);
+        // a place counts only if it is a place in what is being compiled:
+        // one a macro made up, or kept from the file it was compiled in,
+        // is no place here
+        let sources = &*self.sources;
+        out.places.retain(|(_, span)| match (sources.locate(span.start), sources.locate(span.end)) {
+            (Some((a, _)), Some((b, _))) => a == b,
+            _ => false,
+        });
         let (line, _) = self
             .sources
             .locate(call.at.start)
@@ -746,6 +757,8 @@ impl Rendered {
         let after_name = self.text.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '\'');
         match t {
             Tree::Punct(p, _) => p == "!" && after_name,
+            // an attribute's name, after its `@`
+            Tree::Word(..) => self.text.ends_with('@'),
             Tree::Group(..) => self.text.ends_with('!') && self.text[..self.text.len() - 1].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '\''),
             _ => false,
         }

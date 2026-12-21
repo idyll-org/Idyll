@@ -67,7 +67,7 @@ fn errors(root: &str) -> Vec<String> {
 }
 
 const MACROS: &str = r#"
-use Std.Macro (TokenTree, Expand, Loc)
+use Std.Macro (TokenTree, Expand, Loc, quote)
 use Std.Macro.TokenTree.*
 use Std.Macro.Datum.*
 use Std.Macro.Loc.*
@@ -135,6 +135,25 @@ items : List TokenTree -> List TokenTree ! Expand
 items (Laid xs at :: Nil) = Num (L.length xs) at :: Nil
 items (t :: rest) = items rest
 items Nil = M.fail "expected a laid-out block"
+
+-- `square!(e)`: `e * e`, written with `quote!`
+@pub
+square : List TokenTree -> List TokenTree ! Expand
+square ts = quote! { ($ts) * ($ts) }
+
+-- `getter! { name = 3 }`: `get_name : Int` returning it, from a quote with a
+-- name made up and one passed through
+@pub
+getter : List TokenTree -> List TokenTree ! Expand
+getter (Word n at :: Punct "=" eq :: value) = let g = Word ("get_" ++ n) at in quote! { @pub; $g : Int; $g = $(value) }
+getter ts = M.fail "expected name = value"
+
+-- `pair!(a, b)`: the pattern or expression `(a, b)`
+@pub
+pair : List TokenTree -> List TokenTree ! Expand
+pair ts = case M.splitOn "," ts of
+  (a :: b :: Nil) -> quote! { ($a, $b) }
+  _ -> M.fail "expected two"
 
 @pub
 notAMacro : Int
@@ -208,4 +227,18 @@ fn what_a_macro_writes_must_be_idyll() {
 fn a_name_touching_bang_without_a_bracket_is_not_a_call() {
     // an effect row written tight against its type is not a macro call
     assert_eq!(value("f : Int -> Int\nf x = x + 1\n\nf 1\n"), "2");
+}
+
+#[test]
+fn quote_writes_tokens_with_pieces_put_in() {
+    assert_eq!(value("use Macros (square)\n\nsquare!(2 + 1)\n"), "9");
+    assert_eq!(value("use Macros (getter)\n\ngetter! { answer = 6 * 7 }\n\nget_answer\n"), "42");
+}
+
+#[test]
+fn a_macro_writes_a_pattern() {
+    let root = "use Macros (pair)\n\nf : (Int, Int) -> Int\nf p = case p of\n  pair!(a, b) -> a - b\n\nf (10, 3)\n";
+    assert_eq!(value(root), "7");
+    let root = "use Macros (pair)\n\ng : Maybe (Int, Int) -> Int\ng m = case m of\n  Just pair!(a, b) -> a + b\n  Nothing -> 0\n\ng (Just (1, 2))\n";
+    assert_eq!(value(root), "3");
 }

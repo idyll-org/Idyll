@@ -209,6 +209,45 @@ instance ToTokens String where
 quoted : List (List TokenTree) -> List TokenTree
 quoted parts = L.concat parts
 
+-- `quote! { f $x (1 + $(n * 2)) }`: the tokens written, as the list of
+-- tokens that builds them, with `$x` and `$( … )` put in through `ToTokens`.
+-- Tokens written in a quote have no place in the caller's file, so they are
+-- given none.
+@pub
+quote : List TokenTree -> List TokenTree ! Expand
+quote ts = Code ("Std.Macro.quoted " ++ quoting ts) :: Nil
+
+-- What `$x` puts in a quote.
+@pub
+tokensOf : {a : Type} -> {auto r : ToTokens a} -> a -> List TokenTree
+tokensOf x = toTokens x
+
+@terminating
+quoting : List TokenTree -> String
+quoting Nil = "Nil"
+quoting (Punct "$" at :: Word w wat :: rest) = "(Std.Macro.tokensOf " ++ w ++ " :: " ++ quoting rest ++ ")"
+quoting (Punct "$" at :: Group Paren inner gat :: rest) = "(Std.Macro.tokensOf (" ++ spaced inner ++ ") :: " ++ quoting rest ++ ")"
+quoting (t :: rest) = "((" ++ quotedTree t ++ " :: Nil) :: " ++ quoting rest ++ ")"
+
+@terminating
+quotedTree : TokenTree -> String
+quotedTree (Group d inner at) = "(Std.Macro.TokenTree.Group " ++ delimSource d ++ " (Std.Macro.quoted " ++ quoting inner ++ ") Std.Macro.Loc.Nowhere)"
+quotedTree (Laid items at) = "(Std.Macro.TokenTree.Laid " ++ listSource (L.map (\(item : List TokenTree) -> "(Std.Macro.quoted " ++ quoting item ++ ")") items) ++ " Std.Macro.Loc.Nowhere)"
+quotedTree t = tokenSource (placeless t)
+
+-- A token with no place.
+placeless : TokenTree -> TokenTree
+placeless (Word w at) = Word w Nowhere
+placeless (Punct p at) = Punct p Nowhere
+placeless (Str s at) = Str s Nowhere
+placeless (Chr c at) = Chr c Nowhere
+placeless (Num n at) = Num n Nowhere
+placeless (Real x at) = Real x Nowhere
+placeless (Group d ts at) = Group d ts Nowhere
+placeless (Laid items at) = Laid items Nowhere
+placeless (Code s) = Code s
+placeless (Fail why at) = Fail why at
+
 -- A name, as a token a macro makes up.
 @pub
 name : String -> TokenTree
