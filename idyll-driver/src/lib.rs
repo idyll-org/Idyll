@@ -2,7 +2,8 @@
 //! ([`package`], [`workspace`]), dependencies fetched from git and pinned in
 //! `Idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
 //! order with each unchanged package read back from the last build
-//! ([`pipeline`], [`incremental`]), and programs lowered to Cut and run on
+//! ([`pipeline`], [`incremental`]), and programs lowered to Cut -- kept for
+//! the next build of an unchanged program ([`cut_cache`]) -- and run on
 //! Idyll's runtimes: Glade, or Silo for native code ([`native`]).
 //!
 //! The REPL's searching is here too: [`find`] (by name, or by type, as
@@ -17,6 +18,7 @@ pub mod add;
 pub mod artifacts;
 pub mod clean;
 pub mod complete;
+pub mod cut_cache;
 pub mod editor;
 pub mod find;
 pub mod finder;
