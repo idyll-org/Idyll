@@ -429,7 +429,7 @@ impl Checker {
     /// Solve `?n` as `\x1 .. xk. ?n' (the xi `keep` says)`, with a new `?n'`.
     /// Not if the type `?n` must have mentions its context, which the new
     /// meta might then lack.
-    fn prune(&mut self, n: MetaVar, keep: &[bool]) -> bool {
+    pub(super) fn prune(&mut self, n: MetaVar, keep: &[bool]) -> bool {
         let info = match &self.metas[n] {
             MetaEntry::Unsolved(info) => info,
             // pruned already, by an earlier occurrence
@@ -472,6 +472,93 @@ impl Checker {
         let solution = (0..len).rev().fold(body, |acc, i| Rc::new(Core::Lam(format!("x{i}"), acc)));
         let value = self.eval(&Default::default(), &solution);
         self.metas[n] = MetaEntry::Solved(value, info);
+    }
+
+    /// A lambda whose type is inferred, of the binder at level `binder` of
+    /// type `dom`, and `cod` what its body is, at level `l`: every row
+    /// variable still to be found in `cod` that is applied to the binder
+    /// pruned of it.  Otherwise each application substitutes its argument
+    /// into the row (`?e xs 3`, `?e xs (\z -> z + 1)`), and a row applied
+    /// to anything but distinct variables can never be solved, nor merged
+    /// with another application's.  Pruned, the row is the lambda's alone,
+    /// the same at every application, as a row variable made outside it
+    /// is.  Not for a binder a row might mention, an effect or a type (or
+    /// a function to one): `\(r : Effect) -> ..` may yet have the row `{r}`.
+    pub(super) fn detach_rows(&mut self, binder: Lvl, dom: &Rc<Value>, l: Lvl, cod: Rc<Value>) {
+        if !self.may_be_in_a_row(l, dom.clone()) {
+            self.detach_rows_in(binder, l, cod);
+        }
+    }
+
+    /// Whether something of type `ty` might be, or be in, an effect of a
+    /// row: if it is an effect, a row or a type, or a function to one.
+    fn may_be_in_a_row(&self, l: Lvl, ty: Rc<Value>) -> bool {
+        let ty = self.force(ty);
+        match &*ty {
+            Value::Type(_) => true,
+            Value::Pi { name, cod, .. } => self.may_be_in_a_row(l + 1, self.apply(cod, vvar(l, name.clone()))),
+            _ => self.row_kind(&ty).is_some(),
+        }
+    }
+
+    fn detach_rows_in(&mut self, binder: Lvl, l: Lvl, v: Rc<Value>) {
+        let v = self.force(v);
+        let spine = |c: &mut Self, sp: &Spine, l: Lvl| {
+            for e in sp.iter() {
+                if let Elim::App(a) = e {
+                    c.detach_rows_in(binder, l, a.clone());
+                }
+            }
+        };
+        match &*v {
+            Value::Flex(m, sp) => {
+                let is_row = match &self.metas[*m] {
+                    MetaEntry::Unsolved(info) => info.ty.as_ref().is_some_and(|mt| self.row_kind(&mt.ty).is_some()),
+                    MetaEntry::Solved(..) => false,
+                };
+                // its arguments, if they are distinct variables
+                let mut levels = Vec::new();
+                for e in sp.iter() {
+                    let Elim::App(a) = e else { break };
+                    match &*self.force(a.clone()) {
+                        Value::Rigid(k, _, args) if args.is_empty() && !levels.contains(k) => levels.push(*k),
+                        _ => break,
+                    }
+                }
+                if is_row && levels.len() == sp.len() && levels.contains(&binder) {
+                    let keep: Vec<bool> = levels.iter().map(|k| *k != binder).collect();
+                    self.prune(*m, &keep);
+                } else {
+                    spine(self, sp, l);
+                }
+            }
+            Value::Rigid(_, _, sp) | Value::Opaque(_, _, sp) => spine(self, sp, l),
+            Value::Stuck(h, sp) => {
+                self.detach_rows_in(binder, l, h.clone());
+                spine(self, sp, l);
+            }
+            Value::Pi { grade, in_type, dom, cod, name, .. } => {
+                self.detach_rows_in(binder, l, grade.clone());
+                self.detach_rows_in(binder, l, in_type.clone());
+                self.detach_rows_in(binder, l, dom.clone());
+                let body = self.apply(cod, vvar(l, name.clone()));
+                self.detach_rows_in(binder, l + 1, body);
+            }
+            Value::Comp(t, e) => {
+                self.detach_rows_in(binder, l, t.clone());
+                self.detach_rows_in(binder, l, e.clone());
+            }
+            Value::Row(r) => {
+                for (_, a) in r.labels.iter().chain(&r.tails) {
+                    self.detach_rows_in(binder, l, a.clone());
+                }
+            }
+            Value::BoxTy(g, a) => {
+                self.detach_rows_in(binder, l, g.clone());
+                self.detach_rows_in(binder, l, a.clone());
+            }
+            _ => {}
+        }
     }
 
     /// Whether a solution for a meta that must be a type in `Type n` is a

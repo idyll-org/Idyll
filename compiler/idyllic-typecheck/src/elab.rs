@@ -2002,6 +2002,9 @@ impl Checker {
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 let body_ty = self.comp(body_ty, effects);
+                // a row still to be found is what calling it does, whatever
+                // it is called with: not one for each argument
+                self.detach_rows(ctx.lvl, &dom, ctx2.lvl, body_ty.clone());
                 self.leave_binder(&ctx2, nid, x, grade.clone(), &mut usage, false);
                 // the codomain may mention the binder, so quote it one level
                 // in and close it over the *outer* environment
