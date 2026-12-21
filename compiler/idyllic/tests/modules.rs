@@ -278,3 +278,68 @@ fn only_std_is_called_std() {
     assert!(out.diagnostics.is_empty(), "{:?}", diags(&out));
     let _ = std::fs::remove_dir_all(&top);
 }
+
+// ---------------------------------------------------------------------------
+// A module named as the type it gives
+// ---------------------------------------------------------------------------
+
+/// A module `Options` that gives a record `Options`, and one `Shape` that
+/// gives a data type `Shape`: each is named as its type.
+const NAMESAKES: &[(&str, &str)] = &[
+    ("Options", "@pub\nrecord Options = { width : Int, height : Int }\n\n@pub\ndefault : Options\ndefault = Options { width = 80, height = 24 }\n"),
+    ("Shape", "@pub\ndata Shape = Circle Int | Square Int\n"),
+];
+
+#[test]
+fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
+    // `Options.width`: the module has no `width`, its type has
+    for using in ["use Options\nuse Shape\n\n", "use Options (Options)\nuse Shape (Shape)\n\n", ""] {
+        let root = format!(
+            "{using}wide : (o : Options.Options) -> Options.Options\nwide o = {{ o | width = Options.width o * 2 }}\n\n\
+             side : (s : Shape.Shape) -> Int\nside (Shape.Circle r) = r\nside (Shape.Square n) = n\n\n\
+             main () = printInt (Options.height Options.default + Options.width (wide Options.default) + side (Shape.Square 3))\n"
+        );
+        assert_eq!(printed(&root, NAMESAKES), "187\n", "{using}");
+    }
+    // in another package's module, named in full or brought in
+    let lib = PackageSource {
+        name: "Baler".into(),
+        version: None,
+        linear: false,
+        modules: NAMESAKES
+            .iter()
+            .map(|(path, text)| ModuleFile { path: vec![path.to_string()], file: format!("Baler/src/{path}.idl"), text: (*text).into() })
+            .chain(std::iter::once(ModuleFile { path: Vec::new(), file: "Baler/src/Lib.idl".into(), text: "@pub\nanswer : Int\nanswer = 42\n".into() }))
+            .collect(),
+    };
+    let deps = pipeline::Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false };
+    let compiled = pipeline::compile_package_with(&lib, deps, &OPTIONS);
+    assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
+    let baler = compiled.checked.and_then(|c| c.compiled).expect("compiled");
+    for root in [
+        "use Baler.Options\nuse Baler.Shape (Shape)\n\nmain () = printInt (Options.width default + (case Shape.Circle 2 of\n  Shape.Circle r -> r\n  Shape.Square n -> n))\n",
+        "main () = printInt (Baler.Options.width Baler.Options.default + (case Baler.Shape.Circle 2 of\n  Baler.Shape.Circle r -> r\n  Baler.Shape.Square n -> n))\n",
+    ] {
+        let app = PackageSource {
+            name: "App".into(),
+            version: None,
+            linear: false,
+            modules: vec![ModuleFile { path: Vec::new(), file: "App/src/Main.idl".into(), text: root.into() }],
+        };
+        let deps = pipeline::Deps { all: &[&baler], direct: &[("Baler", &baler)], first_unique: 2 << 20, parts: None, tests: None, extracting: false };
+        let out = pipeline::run_package_with(&app, deps, &OPTIONS, Vec::new());
+        assert!(out.diagnostics.is_empty(), "{root}\n{:#?}", diags(&out));
+        assert_eq!(out.printed, "82\n", "{root}");
+    }
+}
+
+#[test]
+fn what_a_module_gives_comes_before_its_namesakes_members() {
+    // the module's own `width`, not the field
+    let options = "@pub\nrecord Options = { width : Int }\n\n@pub\nwidth : Int\nwidth = 7\n";
+    assert_eq!(printed("use Options (Options)\n\nmain () = printInt Options.width\n", &[("Options", options)]), "7\n");
+    // and a type the module keeps to itself lends it nothing
+    let hidden = "record Options = { width : Int }\n\n@pub\nmake : Int -> Int\nmake n = n\n";
+    let out = run("use Options (make)\n\nmain () = printInt (Options.width 1)\n", &[("Options", hidden)]);
+    assert_eq!(diags(&out), ["Options has no width: used here"]);
+}

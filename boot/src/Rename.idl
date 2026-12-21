@@ -589,7 +589,9 @@ stepPath r seg (ToModule m) =
       Just (u, vis) ->
         let _ = (if visible r m vis then () else complain r) in
         Just (ToName u)
-      Nothing -> let _ = complain r in Nothing))
+      Nothing -> (case memberOfNamesake r m seg of
+        Just u -> Just (ToName u)
+        Nothing -> let _ = complain r in Nothing)))
 stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
   Nothing -> let _ = complain r in Nothing
   Just cs -> (case findNamed seg cs of
@@ -600,6 +602,27 @@ stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
         Just p -> Just (ToName p)
         Nothing -> let _ = complain r in Nothing)
       Nothing -> let _ = complain r in Nothing))
+
+-- A constructor or field of the type a module gives that is named as the
+-- module is, `Options.width` of the module `Options`'s `record Options`,
+-- where the module gives nothing of that name itself:
+-- `member_of_namesake`.
+memberOfNamesake : (r : Rn) -> (m : Int) -> (x : String) -> Maybe Int ! Renames
+memberOfNamesake r m x =
+  let mo = getMod r m in
+  let name = lastOr "Main" mo.moPath in
+  case M.lookup name mo.moExports of
+    Just (t, vis) ->
+      if visible r m vis then
+        (case M.lookup t (getRef r.rCtors) of
+          Just cs -> (case findNamed x cs of
+            Just c -> Just c
+            Nothing -> (case M.lookup t (getRef r.rFields) of
+              Just fs -> findNamed x fs
+              Nothing -> Nothing))
+          Nothing -> Nothing)
+      else Nothing
+    Nothing -> Nothing
 
 -- Bring names into the current module's scope from elsewhere, and, with
 -- `@pub use`, give them on: `import`. Naming an effect brings its

@@ -3318,6 +3318,18 @@ A constructor lives under its type in every module, including the one
 that declares it (see [Data types](#data-types)), which is why a
 single-file program says `use T.*` after declaring `T`.
 
+A module is often named for the type it gives: `src/Options.idl` with
+`record Options = { width : Int, height : Int }`. There `Options.x` is
+what the module gives by the name `x`, as any path through a module is;
+and where the module gives nothing by that name, it is the constructor or
+field `x` of its type `Options`. So after `use Options`, or `use Options
+(Options)`, `Options.width o` reads the field and `Shape.Circle 2` (of a
+module `Shape` giving `data Shape = Circle Int | ..`) is the constructor,
+as they would be through the type; `Baler.Options.width`, from a package
+`Baler`, too. `Options.Options` is the module's `Options`, the type: the
+record's constructor, of the same name, is `Options { .. }` or the bare
+`Options`.
+
 ### One name, several meanings
 
 A module's own names and the names its `use`s bring are one layer. Two

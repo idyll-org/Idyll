@@ -899,6 +899,8 @@ impl Renamer {
                             self.errors.push(RenameError::NotVisible { name: seg.to_string(), module: here, span });
                         }
                         Target::Name(u)
+                    } else if let Some(u) = self.member_of_namesake(m, seg) {
+                        Target::Name(u)
                     } else {
                         self.errors.push(RenameError::NotInModule { module: here, name: seg.to_string(), span });
                         return None;
@@ -924,6 +926,26 @@ impl Renamer {
             };
         }
         Some(at)
+    }
+
+    /// A constructor or field, `x`, of the type a module gives that is
+    /// named as the module is: `Options.width`, where the module `Options`
+    /// gives `record Options = { width : Int }` and nothing named `width`
+    /// itself. What the module gives comes first; this is what a path
+    /// through it finds when it gives nothing of that name.
+    fn member_of_namesake(&self, m: usize, x: &str) -> Option<usize> {
+        let module = &self.modules[m];
+        let name = match module.path.last() {
+            Some(last) => last.as_str(),
+            None if module.package == 0 => self.package.as_str(),
+            None => self.deps[module.package - 1].as_str(),
+        };
+        let &(t, vis) = module.exports.get(name)?;
+        if !self.visible(m, vis) {
+            return None;
+        }
+        let ctor = self.ctors.get(&t)?.iter().find(|(c, _)| c == x).map(|&(_, c)| c);
+        ctor.or_else(|| self.fields.get(&t)?.iter().find(|(f, _)| f == x).map(|&(_, p)| p))
     }
 
     fn fresh_unique(&mut self) -> usize {
