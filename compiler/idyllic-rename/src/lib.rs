@@ -1246,19 +1246,34 @@ impl Renamer {
         }
     }
 
-    /// The record type a name written as a record's names, and its fields,
-    /// in order: `None` (and an error) if it is no record.
-    fn record_named(&mut self, name: &ast::Ident, report: bool) -> Option<Vec<String>> {
+    /// The record a name written as a record's names: its type's unique,
+    /// its constructor (as written, and its unique), and its fields, in
+    /// order: `None` (and an error) if it is no record.  The constructor is
+    /// the record's own, found through its type: a path to the type, as
+    /// `Geometry.Point { x = 1 }` has, builds and matches it too.
+    fn record_named(&mut self, name: &ast::Ident, report: bool) -> Option<(usize, Ident, Vec<String>)> {
         let ty = self.as_type(|r| r.use_name(name));
-        let fields = ty.unique.and_then(|u| self.fields.get(&u)).map(|fs| fs.iter().map(|(f, _)| f.clone()).collect());
-        if fields.is_none() && report && ty.unique.is_some() {
-            self.errors.push(RenameError::Record {
-                message: format!("{} is not a record", name.node),
-                label: "fields, `{ x = .. }`, are for a type declared with `record`".into(),
-                span: name.span,
-            });
+        let u = ty.unique?;
+        let Some(fields) = self.fields.get(&u) else {
+            if report {
+                self.errors.push(RenameError::Record {
+                    message: format!("{} is not a record", name.node),
+                    label: "fields, `{ x = .. }`, are for a type declared with `record`".into(),
+                    span: name.span,
+                });
+            }
+            return None;
+        };
+        let fields = fields.iter().map(|(f, _)| f.clone()).collect();
+        Some((u, self.record_ctor(u), fields))
+    }
+
+    /// A record's constructor, the one its type has.
+    fn record_ctor(&self, record: usize) -> Ident {
+        match self.ctors.get(&record).and_then(|cs| cs.first()) {
+            Some((c, u)) => Ident { unique: Some(*u), text: c.clone() },
+            None => Ident { unique: None, text: self.type_names.get(&record).cloned().unwrap_or_default() },
         }
-        fields
     }
 
     /// The values (or patterns) given for a record's fields, in the order
@@ -1309,10 +1324,10 @@ impl Renamer {
     /// The same, as the body of `instance`, if it is one: a trait's default
     /// for a method left out is given it, `Describe.#twice @{instance}`.
     fn record_built(&mut self, name: &ast::Ident, values: &[(ast::Ident, LTerm)], instance: Option<&ast::Ident>, span: Span) -> Option<LTerm> {
-        let fields = self.record_named(name, true)?;
+        let (record, ctor, fields) = self.record_named(name, true)?;
         let ordered = self.in_field_order(&name.node, &fields, values, true);
         // a trait's method left out is its default, if it has one
-        let defaults = self.as_type(|r| r.use_name(name)).unique.and_then(|u| self.defaults.get(&u)).cloned().unwrap_or_default();
+        let defaults = self.defaults.get(&record).cloned().unwrap_or_default();
         let filled: Vec<Option<LTerm>> = fields
             .iter()
             .zip(&ordered)
@@ -1355,97 +1370,140 @@ impl Renamer {
             });
             return None;
         }
-        let ctor = Spanned::new(ast::Term::Var(name.clone()), name.span);
+        let ctor = Spanned::new(ast::Term::Resolved(ctor.unique?, ctor.text), name.span);
         Some(ordered.into_iter().flatten().fold(ctor, |f, v| {
             Spanned::new(ast::Term::App(Box::new(f), Box::new(v.clone())), span)
         }))
     }
 
-    /// `Point { x = p }`: the constructor's pattern, `_` for a field not
-    /// named.
-    fn record_pattern(&mut self, name: &ast::Ident, given: &[(ast::Ident, ast::LPat)], span: Span, report: bool) -> Option<ast::LPat> {
-        let fields = self.record_named(name, report)?;
+    /// `Point { x = p }`: the constructor, and a pattern for each of its
+    /// fields, in order, `_` for a field not named.
+    fn record_pattern(&mut self, name: &ast::Ident, given: &[(ast::Ident, ast::LPat)], span: Span, report: bool) -> Option<(Ident, Vec<ast::LPat>)> {
+        let (_, ctor, fields) = self.record_named(name, report)?;
         let ordered = self.in_field_order(&name.node, &fields, given, report);
         let pats = ordered.into_iter().map(|p| p.cloned().unwrap_or_else(|| Spanned::new(ast::Pat::Wild, span))).collect();
-        Some(Spanned::new(ast::Pat::Con(name.clone(), pats), span))
+        Some((ctor, pats))
     }
 
-    /// The records in scope, by their type's name as it is written here, that
-    /// have every one of `wanted`'s fields.
-    fn records_with(&self, wanted: &[&str]) -> Vec<(String, Vec<String>)> {
-        let mut found: Vec<(String, Vec<String>)> = self
-            .fields
-            .iter()
-            .filter(|(_, fs)| wanted.iter().all(|w| fs.iter().any(|(f, _)| f == w)))
-            .filter_map(|(t, fs)| {
-                let name = self.type_names.get(t).filter(|n| self.lookup(n) == Some(*t))?;
-                Some((name.clone(), fs.iter().map(|(f, _)| f.clone()).collect()))
-            })
-            .collect();
-        found.sort();
-        found
-    }
-
-    /// The one record in scope with these fields, or the error of there
-    /// being none, or several.
-    fn the_record_with(&mut self, wanted: &[&str], span: Span, what: &str) -> Option<(String, Vec<String>)> {
-        let mut found = self.records_with(wanted);
-        match found.len() {
-            1 => found.pop(),
-            0 => {
-                self.errors.push(RenameError::Record {
-                    message: format!("no record in scope has the field{} {}", if wanted.len() == 1 { "" } else { "s" }, wanted.join(", ")),
-                    label: format!("{what} a record's fields, which this does not name"),
-                    span,
-                });
-                None
-            }
-            _ => {
-                let names: Vec<String> = found.into_iter().map(|(n, _)| n).collect();
-                self.errors.push(RenameError::Record {
-                    message: format!("{} records have {}: {}", names.len(), wanted.join(", "), names.join(", ")),
-                    label: format!("say which: write {}.{} e", names[0], wanted[0]),
-                    span,
-                });
-                None
-            }
+    /// The records that have every one of `wanted`'s fields, by their type's
+    /// unique, with their fields: of the records whose names are in scope,
+    /// those that do, and if none does, of every record this module may see
+    /// (one whose type it could name with a path, as `Geometry.Point`, or
+    /// that another package makes `@pub`).  A trait is a record too, but
+    /// its fields are methods, read by their names: it counts only in scope.
+    fn records_with(&self, wanted: &[&str]) -> Vec<(usize, Vec<(String, usize)>)> {
+        let has = |fs: &Vec<(String, usize)>| wanted.iter().all(|w| fs.iter().any(|(f, _)| f == w));
+        let in_scope = |t: usize| self.type_names.get(&t).is_some_and(|n| self.lookup(n) == Some(t));
+        let pick = |keep: &dyn Fn(usize) -> bool| {
+            let mut found: Vec<(usize, Vec<(String, usize)>)> =
+                self.fields.iter().filter(|(t, fs)| has(fs) && keep(**t)).map(|(t, fs)| (*t, fs.clone())).collect();
+            found.sort_by_key(|(t, _)| *t);
+            found
+        };
+        let found = pick(&in_scope);
+        if !found.is_empty() {
+            return found;
         }
+        let traits: std::collections::HashSet<usize> = self.methods.values().map(|&(t, ..)| t).collect();
+        pick(&|t| !traits.contains(&t) && self.record_seen(t))
     }
 
-    /// `e.x`: the projection of the one record in scope with a field `x`,
-    /// applied to `e`.
-    fn projection(&mut self, e: &LTerm, field: &ast::Ident, span: Span) -> Option<LTerm> {
-        let (record, _) = self.the_record_with(&[field.node.as_str()], field.span, "reads")?;
-        let projection = Spanned::new(ast::Term::Var(Spanned::new(format!("{record}.{}", field.node), field.span)), field.span);
-        Some(Spanned::new(ast::Term::App(Box::new(projection), Box::new(e.clone())), span))
+    /// Whether some module this one may see gives the record type `t`.
+    fn record_seen(&self, t: usize) -> bool {
+        let Some(name) = self.type_names.get(&t) else { return false };
+        self.modules
+            .iter()
+            .enumerate()
+            .any(|(m, module)| module.exports.get(name).is_some_and(|&(u, vis)| u == t && self.visible(m, vis)))
+    }
+
+    /// The records with these fields (see [`Self::records_with`]), or the
+    /// error of there being none.
+    fn the_records_with(&mut self, wanted: &[&str], span: Span, what: &str) -> Option<Vec<(usize, Vec<(String, usize)>)>> {
+        let found = self.records_with(wanted);
+        if found.is_empty() {
+            self.errors.push(RenameError::Record {
+                message: format!("no record in scope has the field{} {}", if wanted.len() == 1 { "" } else { "s" }, wanted.join(", ")),
+                label: format!("{what} a record's fields, which this does not name"),
+                span,
+            });
+            return None;
+        }
+        Some(found)
+    }
+
+    /// `e.x`: the projection of the record with a field `x`, applied to
+    /// `e`.  Of several records with one, the projection is each of theirs,
+    /// as an overloaded name is: the checker takes the one `e`'s type is
+    /// the record of.
+    fn projection(&mut self, e: &LTerm, field: &ast::Ident, span: Span) -> Option<hir::Term> {
+        let found = self.the_records_with(&[field.node.as_str()], field.span, "reads")?;
+        let projections: Vec<usize> =
+            found.iter().filter_map(|(_, fs)| fs.iter().find(|(f, _)| *f == field.node).map(|&(_, p)| p)).collect();
+        let head = self.node(field.span, hir::TermKind::Var(Ident { unique: projections.first().copied(), text: field.node.clone() }));
+        if projections.len() > 1 {
+            self.overloads.insert(head.id, projections);
+        }
+        let e = self.rename_term(e);
+        Some(self.node(span, hir::TermKind::App(Box::new(head), Box::new(e))))
     }
 
     /// `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`.
-    fn record_update(&mut self, e: &LTerm, values: &[(ast::Ident, LTerm)], span: Span) -> Option<LTerm> {
+    /// Of several records with every field named, the update as it is for
+    /// each of them, for the checker to take the one `e`'s type is the
+    /// record of: `e`, and each value, are renamed once, and are in each.
+    fn record_update(&mut self, e: &LTerm, values: &[(ast::Ident, LTerm)], span: Span) -> Option<hir::Term> {
         let wanted: Vec<&str> = values.iter().map(|(f, _)| f.node.as_str()).collect();
-        let (record, fields) = self.the_record_with(&wanted, span, "updates")?;
-        let ordered = self.in_field_order(&record, &fields, values, true);
-        let at = |t: ast::Term| Spanned::new(t, span);
-        let name = Spanned::new(record.clone(), span);
-        // what is kept is bound under a name nothing else can have
-        let kept = |f: &str| format!("#{f}");
-        let pats = fields
+        let found = self.the_records_with(&wanted, span, "updates")?;
+        // (a field given twice is said once, of the first record)
+        let first: Vec<String> = found[0].1.iter().map(|(f, _)| f.clone()).collect();
+        let record = self.type_names.get(&found[0].0).cloned().unwrap_or_default();
+        self.in_field_order(&record, &first, values, true);
+        let subject = self.rename_term(e);
+        // each field's value, the first given for it
+        let mut given: Vec<(String, hir::Term)> = Vec::new();
+        for (f, v) in values {
+            if !given.iter().any(|(g, _)| *g == f.node) {
+                let v = self.rename_term(v);
+                given.push((f.node.clone(), v));
+            }
+        }
+        let mut updates: Vec<(Ident, hir::Term)> = found
             .iter()
-            .zip(&ordered)
-            .map(|(f, v)| match v {
-                Some(_) => Spanned::new(ast::Pat::Wild, span),
-                None => Spanned::new(ast::Pat::Bind(ast::Param { name: Spanned::new(kept(f), span), unbox: false, grade: None, ty: None }), span),
+            .map(|(t, fields)| {
+                let update = self.update_of(*t, fields, &subject, &given, span);
+                (Ident { unique: Some(*t), text: self.type_names.get(t).cloned().unwrap_or_default() }, update)
             })
             .collect();
-        let rebuilt = fields.iter().zip(&ordered).fold(at(ast::Term::Var(name.clone())), |acc, (f, v)| {
-            let value = match v {
-                Some(v) => (*v).clone(),
-                None => at(ast::Term::Var(Spanned::new(kept(f), span))),
+        Some(match updates.len() {
+            1 => updates.pop().expect("one").1,
+            _ => self.node(span, hir::TermKind::Update(Box::new(subject), updates)),
+        })
+    }
+
+    /// The update of the record `t`, with these fields: `case e of C _ #y ->
+    /// C v #y`, what is kept bound under a name nothing else can have.
+    fn update_of(&mut self, t: usize, fields: &[(String, usize)], e: &hir::Term, given: &[(String, hir::Term)], span: Span) -> hir::Term {
+        let ctor = self.record_ctor(t);
+        let mut pats = Vec::new();
+        let mut rebuilt = self.node(span, hir::TermKind::Var(ctor.clone()));
+        for (f, _) in fields {
+            let value = match given.iter().find(|(g, _)| g == f) {
+                Some((_, v)) => {
+                    pats.push(hir::Pattern { id: self.fresh_node(span), kind: hir::PatKind::Wild });
+                    v.clone()
+                }
+                None => {
+                    let kept = Ident { unique: Some(self.fresh_unique()), text: format!("#{f}") };
+                    pats.push(hir::Pattern { id: self.fresh_node(span), kind: hir::PatKind::Var(kept.clone()) });
+                    self.node(span, hir::TermKind::Var(kept))
+                }
             };
-            at(ast::Term::App(Box::new(acc), Box::new(value)))
-        });
-        let alt = ast::Alt { pat: Spanned::new(ast::Pat::Con(name, pats), span), rhs: ast::Rhs::Plain(rebuilt) };
-        Some(at(ast::Term::Case(Box::new(e.clone()), vec![alt])))
+            rebuilt = self.node(span, hir::TermKind::App(Box::new(rebuilt), Box::new(value)));
+        }
+        let pat = hir::Pattern { id: self.fresh_node(span), kind: hir::PatKind::Con(ctor, pats) };
+        let clause = hir::Clause { id: self.fresh_node(span), pats: vec![pat], rhs: hir::Rhs::Plain(rebuilt) };
+        self.node(span, hir::TermKind::Case(Box::new(e.clone()), vec![clause]))
     }
 
     /// `[1]`, written where nothing was.
@@ -1598,12 +1656,12 @@ impl Renamer {
                 None => self.node(sp, H::Var(Ident { unique: None, text: "_".into() })),
             },
             A::Proj(e, field) => match self.projection(e, field, sp) {
-                Some(read) => self.rename_term(&read),
+                Some(read) => read,
                 // (reported; nothing to say about it after)
                 None => self.node(sp, H::Var(Ident { unique: None, text: "_".into() })),
             },
             A::Update(e, values) => match self.record_update(e, values, sp) {
-                Some(rebuilt) => self.rename_term(&rebuilt),
+                Some(rebuilt) => rebuilt,
                 // (reported; nothing to say about it after)
                 None => self.node(sp, H::Var(Ident { unique: None, text: "_".into() })),
             },
@@ -1696,8 +1754,8 @@ impl Renamer {
             // in the order the fields are declared, which is the order
             // `rename_pattern` takes the names in
             ast::Pat::Record(r, fs) => {
-                if let Some(desugared) = self.record_pattern(r, fs, p.span, false) {
-                    self.bind_pattern(&desugared, names);
+                if let Some((_, pats)) = self.record_pattern(r, fs, p.span, false) {
+                    pats.iter().for_each(|q| self.bind_pattern(q, names));
                 }
             }
             ast::Pat::Implicit(_, q) => self.bind_pattern(q, names),
@@ -1729,7 +1787,7 @@ impl Renamer {
                 return hir::Pattern { id, kind: hir::PatKind::Con(c, ps) };
             }
             ast::Pat::Record(r, fs) => match self.record_pattern(r, fs, p.span, true) {
-                Some(desugared) => return self.rename_pattern(&desugared, names),
+                Some((ctor, pats)) => hir::PatKind::Con(ctor, pats.iter().map(|q| self.rename_pattern(q, names)).collect()),
                 None => hir::PatKind::Wild,
             },
             ast::Pat::Implicit(icit, q) => hir::PatKind::Implicit(*icit, Box::new(self.rename_pattern(q, names))),

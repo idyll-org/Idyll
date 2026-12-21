@@ -1660,7 +1660,7 @@ impl Checker {
     /// domain of a function type (`Elem ?c ?d -> Bool`) or an argument of a
     /// data type (`Box c (Elem ?c ?d)`) as much as on its own.  So does a
     /// primitive given one: `So.Oh` is a `So (-1 < ?i)` once `?i` is `0`.
-    fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
+    pub(super) fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
         match &*self.force(v.clone()) {
             Value::Flex(_, spine) => !spine.is_empty(),
             Value::Prim(_, args) => args.iter().any(|a| matches!(&*self.force(a.clone()), Value::Flex(..)) || self.stuck_within(lvl, a, depth)),
@@ -2076,6 +2076,7 @@ impl Checker {
             TermKind::Match(clauses) => self.infer_match(ctx, nid, clauses),
             TermKind::SeqNil | TermKind::SeqCons(..) => self.infer_seq(ctx, t),
             TermKind::ArrayLit(items) => self.array_literal(ctx, t, items, None),
+            TermKind::Update(subject, updates) => self.update_by_type(ctx, nid, subject, updates, None),
             TermKind::Omitted => {
                 let ty_c = self.fresh_meta(ctx, nid, "the type of this");
                 let ty = self.eval(&ctx.env, &ty_c);
@@ -2388,6 +2389,10 @@ impl Checker {
             (TermKind::ArrayLit(items), _) if self.array_element(&expected).is_some() => {
                 let elem = self.array_element(&expected);
                 let (core, _, usage) = self.array_literal(ctx, t, items, elem);
+                (core, usage)
+            }
+            (TermKind::Update(subject, updates), _) => {
+                let (core, _, usage) = self.update_by_type(ctx, nid, subject, updates, Some(&expected));
                 (core, usage)
             }
             (TermKind::Omitted, _) => {

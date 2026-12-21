@@ -367,6 +367,11 @@ pub enum TypeErrorKind {
     /// more than one meaning of an overloaded name still fits once its
     /// definition is checked
     AmbiguousName { name: String, wanted: Option<Rc<Core>>, fitting: usize, candidates: Vec<String>, example: String },
+    /// `{ e | x = v }` of several records with the fields named, where
+    /// what `e`'s type is is not known: the records
+    UnknownRecord { records: Vec<String> },
+    /// the same, where `e`'s type is none of them: it, and the records
+    NotOneOfTheRecords { ty: Rc<Core>, records: Vec<String> },
     /// an explicit `_` that unification filled in
     HoleSolved { ty: Rc<Core>, solution: Rc<Core> },
     /// an explicit `_` that nothing determined
@@ -657,6 +662,15 @@ impl TypeError {
                         "candidates in scope:\n  {}\nsay which with a type annotation, or write it in full, as `{example}`",
                         candidates.join("\n  ")
                     ))
+            }
+            TypeErrorKind::UnknownRecord { records } => {
+                Diagnostic::error(format!("which record this updates is not known here: {} have the fields it names", records.join(", ")))
+                    .label(here, "the type of what is updated is not worked out yet")
+                    .help(format!("say which with a type annotation, as in `{{ (e : {}) | .. }}`", records[0]))
+            }
+            TypeErrorKind::NotOneOfTheRecords { ty, records } => {
+                Diagnostic::error(format!("`{ty}` is not a record with the fields this updates"))
+                    .label(here, format!("updates a field that {} have", records.join(", ")))
             }
             TypeErrorKind::NoInstance { wanted, deep } => {
                 let wanted = wanted.to_string();
