@@ -691,9 +691,9 @@ const RANDOM: &str = "use Std.Random (withSeed, withSeedFrom, between, step, see
                       use Std.Collections.Vector as V\nuse Std.Tuple (snd)\n\n";
 
 #[test]
-fn a_seed_gives_the_same_numbers_as_meadows() {
-    // what Meadow's `Std.Random` gives for the same seeds, the same
-    // SplitMix64 on every engine
+fn a_seed_gives_the_same_numbers_on_every_engine() {
+    // the same seeds give the same numbers: the same SplitMix64 on every
+    // engine
     assert_eq!(
         value(&format!(
             "{RANDOM}(withSeed 42 (\\u -> between 1 7), step (seed 42), V.toList (withSeed 11 (\\u -> shuffle (V.range 1 6))), \
@@ -719,8 +719,8 @@ fn random_numbers_keep_to_their_ranges_and_runs_repeat() {
 }
 
 #[test]
-fn durations_and_dates_read_as_meadows_do() {
-    // what Meadow's `Std.Time` writes for the same numbers
+fn durations_and_dates_are_read_and_written() {
+    // what `Std.Time` writes for these numbers
     let src = "use Std.Time (formatNanos, formatMillis, formatTimestamp, formatReadable, formatAgo, formatDuration, utc, DateTime)\n\n\
                (formatNanos 742, formatNanos 1234, formatNanos 999600, formatNanos 125300000000, formatNanos 3723000000000, \
                formatMillis 273600000, formatTimestamp 1789405445123, formatReadable 1789405445123, formatTimestamp (0 - 86400001), \
@@ -742,7 +742,7 @@ fn a_clock_of_ones_own_answers_the_time() {
 }
 
 #[test]
-fn bytes_are_read_and_written_as_meadows_are() {
+fn bytes_are_read_and_written() {
     let src = "use Std.Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
                (bytesToHex (stringToBytes \"hé!\"), bytesToString (stringToBytes \"hé\"), bytesFromHex \"0aFf\", bytesFromHex \"abc\", \
                bytesGetU16LE b 0, bytesGetU16BE b 0, bytesToHex (bytesSetU32BE (stringToBytes \"abcd\") 0 305419896), \
@@ -761,7 +761,7 @@ const PARSE: &str = "use Std.String.Parse as P\nuse Std.String.Parse (Parser, Pa
                      errorOf (Ok x) = \"no error\"\nerrorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)\n\n";
 
 #[test]
-fn parsers_say_what_they_found_and_wanted_as_meadows_do() {
+fn parsers_say_what_they_found_and_wanted() {
     let src = format!(
         "{PARSE}digit : Parser String Char\ndigit = P.label \"a digit\" (P.satisfy isDigit)\n\n\
          (P.take1 \"héllo\" 1, P.takeN \"héllo\" 2 0, P.runParser (P.chunk \"ab\") \"abc\", P.runParser (P.takeWhile1P \"a digit\" isDigit) \"123x\", \
@@ -848,7 +848,7 @@ vec xs = V.fromList xs
 "#;
 
 #[test]
-fn json_values_are_read_as_meadows_are() {
+fn json_values_are_read() {
     // the atoms, numbers as `Int` or `Float`, containers, white space and
     // escapes (two layers of them: the Idyll literal, and the JSON in it)
     let src = format!(
@@ -912,7 +912,7 @@ fn json_trees_are_looked_into() {
 }
 
 #[test]
-fn cells_are_shared_and_changed_as_meadows_are() {
+fn cells_are_shared_and_changed() {
     let src = "use Std.Ref (modify, swap, bump, repeatN, getAndModify, modifyAndGet)\nuse Std.Tuple (fst)\n\n\
                countUp : (n : Int) -> Int ! Mut\ncountUp n =\n  let r = newRef 0 in\n  let ignored = repeatN n (\\(u : ()) -> modify r (\\(x : Int) -> x + 1)) in\n  getRef r\n\n\
                check : () -> (Int, Int, Int, Int, String, Int) ! Mut\ncheck u =\n  let r = newRef 10 in\n  let s = newRef \"a\" in\n  let old = swap r 20 in\n  let b = bump r 5 in\n  \
@@ -949,9 +949,8 @@ fn a_cell_is_seen_in_a_type() {
 const ST: &str = "use Std.St as St\nuse Std.St (StRef, StArray)\nuse Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\n\n";
 
 #[test]
-fn st_cells_and_arrays_are_changed_in_place_as_meadows_are() {
-    // Meadow's own tests of Std.St, with the state given back by each step
-    // rather than kept in a runSt
+fn st_cells_and_arrays_are_changed_in_place() {
+    // the state given back by each step rather than kept in a runSt
     let src = format!(
         "{ST}sumTo : (n : Int) -> Int\nsumTo n = St.value (St.forRange 1 (n + 1) (\\(i : [] Int) (r : StRef Int) -> St.modifyRef r (\\(t : [] Int) -> t + i)) (St.newRef 0))\n\n\
          reversed : (v : Vector Int) -> Vector Int\nreversed v = case St.length (St.fromVec v) of\n  (bn, a) -> let [n] = bn in let [v] = St.toVec (St.forRange 0 (n / 2) (\\(i : [] Int) (m : StArray Int) -> St.swap m i (n - 1 - i)) a) in v\n\n\
@@ -1029,8 +1028,8 @@ fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
 }
 
 #[test]
-fn the_console_is_read_and_written_by_handlers_as_meadows_is() {
-    // Meadow's tests of Std.Console: what is written kept by `withOutput`,
+fn the_console_is_read_and_written_by_handlers() {
+    // what is written kept by `withOutput`,
     // what is read given by `withInput`, each passing the rest on
     let src = "use Std.Console (print, println, prompt, readLineOr, readWord, promptUntil, readAll, withInput, withOutput)\nuse Std.Collections.Vector as V\n\n\
                yes : (s : String) -> Maybe Bool\nyes s = if s == \"yes\" then Just True else Nothing\n\n\
@@ -1051,7 +1050,7 @@ fn the_console_is_read_and_written_by_handlers_as_meadows_is() {
     );
 }
 
-/// `Std.Path`, Meadow's: paths as strings, the disk never touched.
+/// `Std.Path`: paths as strings, the disk never touched.
 #[test]
 fn paths() {
     let run = |e: &str| value(&format!("use Std.Path as P\n\n{e}\n"));
@@ -1074,7 +1073,7 @@ fn paths() {
     assert_eq!(run("P.normalize \"C:\\\\Users\\\\me\\\\..\\\\you\""), "\"C:/Users/you\"", "a drive stays first");
 }
 
-/// `Std.Log`, Meadow's: lines at levels, captured, silenced or filtered by a
+/// `Std.Log`: lines at levels, captured, silenced or filtered by a
 /// handler, and written to standard error by the world otherwise.
 #[test]
 fn logs() {
@@ -1092,7 +1091,7 @@ fn logs() {
     assert_eq!(run("Log.rank (Log.levelOf 9)"), "3", "the nearest level");
 }
 
-/// `Std.Num.Float`, Meadow's: roots, sines, angles, exponentials and
+/// `Std.Num.Float`: roots, sines, angles, exponentials and
 /// logarithms from the four operations, each within a part in 10^15 (10^13
 /// for `pow`, made through `exp` and `ln`) of the true value.
 #[test]
@@ -1119,7 +1118,7 @@ fn floats() {
     assert_eq!(value("use Std.Num.Float as F\n\n(F.ceil 1.2, F.ceil (0.0 - 1.2), F.round 2.5, F.round (0.0 - 2.5), F.round 2.4)\n"), "(2, -1, 3, -3, 2)");
 }
 
-/// `Std.Collections.Tree`, Meadow's unbalanced search tree: in order
+/// `Std.Collections.Tree`, an unbalanced search tree: in order
 /// whatever order it was built in, and compared by its elements, not its
 /// shape.
 #[test]
@@ -1138,7 +1137,7 @@ fn trees() {
     assert_eq!(run("(sample == T.fromList (8 :: 1 :: 3 :: 5 :: Nil), sample < T.insert 9 sample)"), "(True, True)", "by elements, not shape");
 }
 
-/// `Std.Test.Property`, Meadow's: a property checked on a hundred generated
+/// `Std.Test.Property`: a property checked on a hundred generated
 /// cases, the same every run, and a failing one shrunk by its draws to the
 /// smallest that still fails, named with its draws for `replay`.
 #[test]
@@ -1167,7 +1166,7 @@ fn properties() {
     assert_eq!(run("V.len (P.sample 7 (\\(u : ()) -> P.vector 3 (\\(w : ()) -> P.bool ()))) <= 3"), "True");
 }
 
-/// `Std.Test.Fuzz`, Meadow's `fuzz`: inputs made by changing examples, and
+/// `Std.Test.Fuzz`, `fuzz`: inputs made by changing examples, and
 /// the one that fails shrunk to the fewest changes of the earliest example.
 #[test]
 fn fuzzing() {
@@ -1193,7 +1192,7 @@ fn fuzzing() {
     );
 }
 
-/// `Std.Bench`, Meadow's: its statistics and its report. Nothing here times
+/// `Std.Bench`: its statistics and its report. Nothing here times
 /// anything, which would make a test as flaky as the module is there to
 /// keep benchmarks from being.
 #[test]
@@ -1212,7 +1211,7 @@ fn benchmarks() {
     assert_eq!(run("(B.throughput units, B.throughput r)"), "(1000000000, 1000000)", "units win where there are units");
 }
 
-/// `Std.Collections.HashTable`, Meadow's table written in place, made
+/// `Std.Collections.HashTable`, a table written in place, made
 /// linear: each operation takes the table and gives it back, a read beside
 /// what it read, and `entries` ends it.
 #[test]

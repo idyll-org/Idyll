@@ -119,7 +119,7 @@ fn comments_and_whitespace_are_skipped() {
 
 #[test]
 fn a_string_with_holes_is_its_pieces_and_the_holes_tokens() {
-    // as Meadow's lexer reads one: the text before each hole, between them
+    // the text before each hole, between them
     // and after the last, each unescaped, and each hole lexed as code
     assert_eq!(kinds(r#""a ${x + 1} b ${f "c"} d""#), [
         InterpStart("a ".into()),

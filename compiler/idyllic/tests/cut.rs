@@ -1,5 +1,5 @@
-//! Lowering to Cut, the shared back end's upper IR (`docs/CUT.md` in the
-//! Meadow repository).  Until the back end's parser and reference
+//! Lowering to Cut, the runtimes' upper IR (`docs/CUT.md` in the
+//! Glade repository).  Until the back end's parser and reference
 //! interpreter run it, what is checked is the text: that each construct
 //! lowers to what the spec says it is.  Fresh names are numbered; the tests
 //! read them with the numbers left out (`n_1` as `n_N`).
