@@ -301,10 +301,14 @@ pub const PRELUDE: &str = include_str!("prelude.idl");
 /// One file lexed and laid out, added to `map`, so that its spans are where
 /// it is there: what is parsed once every file's fixities are known.
 pub(crate) struct Lexed {
-    base: usize,
+    pub(crate) base: usize,
     end: usize,
-    tokens: Vec<Spanned<idyllic_lexer::token::Token>>,
+    pub(crate) tokens: Vec<Spanned<idyllic_lexer::token::Token>>,
 }
+
+/// How a macro's program is checked: quietly, its errors read by the macro
+/// pass rather than printed.
+const MACRO_OPTIONS: Options = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
 
 pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut Vec<Diagnostic>) -> Lexed {
     let file = map.add(name, text);
@@ -748,8 +752,11 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     let _ = opts;
     let mut diagnostics = Vec::new();
     let mut sources = SourceMap::default();
-    let files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
+    let mut files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
     let prelude_file = lex(&mut sources, "<prelude>", PRELUDE, &mut diagnostics);
+    // the macros written in Idyll, run, and what they wrote put in their
+    // calls' places (docs/MACROS.md)
+    crate::macros::expand(package, deps, &MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
     let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
     let parts = crate::parts::parts(&package.name, &paths, &texts);
@@ -876,8 +883,11 @@ pub fn analyse_package(package: &PackageSource, deps: Deps<'_>, check: bool) -> 
 fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
     let mut diagnostics = Vec::new();
     let mut sources = SourceMap::default();
-    let files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
+    let mut files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
     let prelude_file = lex(&mut sources, "<prelude>", PRELUDE, &mut diagnostics);
+    // the macros written in Idyll, run, and what they wrote put in their
+    // calls' places (docs/MACROS.md)
+    crate::macros::expand(package, deps, &MACRO_OPTIONS, &mut files, &mut sources, &mut diagnostics);
     let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
     let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
     let parts = crate::parts::parts(&package.name, &paths, &texts);

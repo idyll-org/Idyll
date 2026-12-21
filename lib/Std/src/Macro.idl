@@ -1,0 +1,451 @@
+-- Macros: Idyll programs that read tokens and write Idyll, run by the
+-- compiler while it compiles (docs/MACROS.md).
+--
+-- A procedural macro is an ordinary function,
+--
+--     pass : List TokenTree -> List TokenTree ! Expand
+--
+-- and `pass! { … }` runs it on the tokens between the braces, found by that
+-- name from the calling module's `use`s, and puts what it answers in the
+-- call's place, to be parsed and checked like anything written by hand. The
+-- function must come from a package the calling one depends on.
+--
+-- A token is what the lexer read, not what it meant. `Word` is any name or
+-- keyword, `Punct` everything else by the text it is written with, and a
+-- bracketed run is a `Group` of what was inside. A block that indentation
+-- lays out -- after `where`, `of`, `let`, `with` -- is a `Laid` of its items,
+-- and is written back as `{ a; b }`, which means the same. Each token keeps
+-- the `Loc` it was written at through whatever a macro does with it, so an
+-- error in code a macro passed through is reported where the caller wrote it.
+
+use Std.String as S
+use Std.Collections.List as L
+
+-- Where a token was written: from one byte of the program to another, in the
+-- compiler's one address space for all its files. A token a macro makes up
+-- was written nowhere, and stands where the call is.
+@pub
+@derive(PartialEq, Debug)
+data Loc = At Int Int | Nowhere
+
+@pub
+@derive(PartialEq, Debug)
+data Delim = Paren | Bracket | Brace
+
+@pub
+data TokenTree
+  = Word String Loc
+  | Punct String Loc
+  | Str String Loc
+  | Chr Char Loc
+  | Num Int Loc
+  | Real Float Loc
+  | Group Delim (List TokenTree) Loc
+  -- a block laid out by indentation: its items, each a run of tokens
+  | Laid (List (List TokenTree)) Loc
+  -- source text, read where it lands
+  | Code String
+  -- not a token: what is wrong, and where. Reported, as `failAt` is.
+  | Fail String Loc
+
+use Loc.*
+use Delim.*
+use TokenTree.*
+
+-- --- reading tokens ----------------------------------------------------------
+
+@pub
+spanOf : TokenTree -> Loc
+spanOf (Word w at) = at
+spanOf (Punct p at) = at
+spanOf (Str s at) = at
+spanOf (Chr c at) = at
+spanOf (Num n at) = at
+spanOf (Real x at) = at
+spanOf (Group d ts at) = at
+spanOf (Laid items at) = at
+spanOf (Code text) = Nowhere
+spanOf (Fail why at) = at
+
+@pub
+isWord : String -> TokenTree -> Bool
+isWord w (Word x at) = w == x
+isWord w t = False
+
+@pub
+isPunct : String -> TokenTree -> Bool
+isPunct p (Punct x at) = p == x
+isPunct p t = False
+
+@pub
+word : TokenTree -> Maybe String
+word (Word w at) = Just w
+word t = Nothing
+
+@pub
+string : TokenTree -> Maybe String
+string (Str s at) = Just s
+string t = Nothing
+
+-- What is inside a bracketed group, or a laid-out block's items run together
+-- with a `;` between.
+@pub
+inside : TokenTree -> Maybe (List TokenTree)
+inside (Group d ts at) = Just ts
+inside (Laid items at) = Just (joinItems items)
+inside t = Nothing
+
+@terminating
+joinItems : List (List TokenTree) -> List TokenTree
+joinItems Nil = Nil
+joinItems (item :: Nil) = item
+joinItems (item :: rest) = L.append item (Punct ";" Nowhere :: joinItems rest)
+
+-- The tokens with every laid-out block opened up into its items' tokens, for
+-- a macro whose language has no blocks of its own: `where`, `of`, `let` and
+-- `with` are words there like any other.
+@pub
+@terminating
+unlaid : List TokenTree -> List TokenTree
+unlaid Nil = Nil
+unlaid (Laid items at :: rest) = L.append (unlaid (L.concat items)) (unlaid rest)
+unlaid (Group d ts at :: rest) = Group d (unlaid ts) at :: unlaid rest
+unlaid (t :: rest) = t :: unlaid rest
+
+-- `ts` cut at every `p` at its top level.
+@pub
+@terminating
+splitOn : String -> List TokenTree -> List (List TokenTree)
+splitOn p ts = splitting p ts Nil
+
+@terminating
+splitting : String -> List TokenTree -> List TokenTree -> List (List TokenTree)
+splitting p Nil current = L.reverse current :: Nil
+splitting p (t :: rest) current = if isPunct p t then L.reverse current :: splitting p rest Nil else splitting p rest (t :: current)
+
+-- A token as it is written.
+@pub
+@terminating
+text : TokenTree -> String
+text (Word w at) = w
+text (Punct p at) = p
+text (Str s at) = renderString s
+text (Chr c at) = "'" ++ escapeChar 39 c ++ "'"
+text (Num n at) = showInt n
+text (Real x at) = display x
+text (Group d ts at) = opening d ++ spaced ts ++ closing d
+text (Laid items at) = "{ " ++ S.join "; " (L.map spaced items) ++ " }"
+text (Code s) = s
+text (Fail why at) = ""
+
+-- Tokens as they are written, a space between each two.
+@pub
+@terminating
+spaced : List TokenTree -> String
+spaced ts = S.join " " (L.map text ts)
+
+@pub
+opening : Delim -> String
+opening Paren = "("
+opening Bracket = "["
+opening Brace = "{"
+
+@pub
+closing : Delim -> String
+closing Paren = ")"
+closing Bracket = "]"
+closing Brace = "}"
+
+-- A string literal as Idyll reads it.
+@pub
+renderString : String -> String
+renderString s = "\"" ++ escapeChars (S.chars s) ++ "\""
+
+@terminating
+escapeChars : List Char -> String
+escapeChars Nil = ""
+escapeChars (c :: rest) = escapeChar 34 c ++ escapeChars rest
+
+escapeChar : Int -> Char -> String
+escapeChar q c =
+  let
+    k = charCode c
+  in if k == q or k == 92
+    then "\\" ++ charString c
+    else if k == 10
+      then "\\n"
+      else if k == 9
+        then "\\t"
+        else if k < 32 or k == 127 then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16) else charString c
+
+hexDigit : Int -> String
+hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
+
+-- --- writing tokens ----------------------------------------------------------
+
+-- What can be put among tokens a macro writes, as the tokens that write it.
+@pub
+trait ToTokens (a : Type) where
+  toTokens : a -> List TokenTree
+
+instance ToTokens TokenTree where
+  toTokens t = t :: Nil
+
+instance ToTokens a => ToTokens (List a) where
+  toTokens xs = L.concat (L.map toTokens xs)
+
+instance ToTokens Int where
+  toTokens n = Num n Nowhere :: Nil
+
+instance ToTokens Bool where
+  toTokens b = Word (if b then "True" else "False") Nowhere :: Nil
+
+-- A string is put in as a string literal; a name is a `Word`.
+instance ToTokens String where
+  toTokens s = Str s Nowhere :: Nil
+
+-- Runs of tokens, joined: what `quote!` writes.
+@pub
+quoted : List (List TokenTree) -> List TokenTree
+quoted parts = L.concat parts
+
+-- A name, as a token a macro makes up.
+@pub
+name : String -> TokenTree
+name w = Word w Nowhere
+
+@pub
+punct : String -> TokenTree
+punct p = Punct p Nowhere
+
+@pub
+code : String -> TokenTree
+code s = Code s
+
+@pub
+braces : List TokenTree -> TokenTree
+braces ts = Group Brace ts Nowhere
+
+@pub
+parens : List TokenTree -> TokenTree
+parens ts = Group Paren ts Nowhere
+
+-- --- compile-time bindings ---------------------------------------------------
+--
+-- Tokens in and tokens out is enough for `vec!`. It is not enough for an
+-- embedded language, where one macro defines a grammar and a later one writes
+-- a pass over it: the second has to know what the first defined. So a macro
+-- can leave a value under a name, `define`, and a later one can ask for it,
+-- `lookup`. What is left is a `Datum`: data with a shape any macro can read.
+
+@pub
+data Datum
+  = Sym String
+  | DStr String
+  | DInt Int
+  | DBool Bool
+  | DList (List Datum)
+  -- named fields, in the order they were written
+  | Rec (List (String, Datum))
+  -- a constructor and what it was applied to
+  | Tag String (List Datum)
+  -- source, as tokens: what a macro that writes code later puts in
+  | DCode (List TokenTree)
+
+use Datum.*
+
+-- What a macro may ask of the compiler while it runs.
+--
+-- `lookup` answers what a name was defined as by any call in the package.
+-- A name nothing has defined yet is not answered `Nothing`: the call is set
+-- aside, the rest are expanded, and it is run again once something has. Only
+-- when nothing more can be defined is `Nothing` the answer.
+@pub
+effect Expand where
+  -- give up: reported at the call
+  fail : {a : Type} -> String -> a
+  -- give up: reported at a token's place
+  failAt : {a : Type} -> Loc -> String -> a
+  -- a warning at the call, and carry on
+  @many warn : String -> ()
+  -- a name no other expansion in the package has: `fresh "go"`
+  @many fresh : String -> String
+  @many lookup : String -> Maybe Datum
+  @many define : String -> Datum -> ()
+
+-- A type a macro can leave behind and read back.
+@pub
+trait Reflect (a : Type) where
+  toDatum : a -> Datum
+  fromDatum : Datum -> Result String a
+
+instance Reflect Datum where
+  toDatum d = d
+  fromDatum d = Ok d
+
+instance Reflect Int where
+  toDatum n = DInt n
+  fromDatum (DInt n) = Ok n
+  fromDatum d = Err ("expected an Int, not " ++ describe d)
+
+instance Reflect String where
+  toDatum s = DStr s
+  fromDatum (DStr s) = Ok s
+  fromDatum d = Err ("expected a String, not " ++ describe d)
+
+instance Reflect Bool where
+  toDatum b = DBool b
+  fromDatum (DBool b) = Ok b
+  fromDatum d = Err ("expected a Bool, not " ++ describe d)
+
+-- What a datum is, to say what was expected instead.
+@pub
+describe : Datum -> String
+describe (Sym s) = "the symbol " ++ s
+describe (DStr s) = "a String"
+describe (DInt n) = "an Int"
+describe (DBool b) = "a Bool"
+describe (DList ds) = "a list"
+describe (Rec fs) = "a record"
+describe (Tag t ds) = t
+describe (DCode ts) = "code"
+
+-- `lookup`, as a value of the macro's own type: an error if nothing is
+-- defined by that name, or what is is not one.
+@pub
+lookupAs : {a : Type} -> {auto r : Reflect a} -> String -> Result String a ! Expand
+lookupAs n = case lookup n of
+  Nothing -> Err ("nothing is defined as " ++ n)
+  Just d -> fromDatum d
+
+@pub
+defineAs : {a : Type} -> {auto r : Reflect a} -> String -> a -> () ! Expand
+defineAs n x = define n (toDatum x)
+
+-- A field of a record datum.
+@pub
+field : String -> List (String, Datum) -> Result String Datum
+field n Nil = Err ("no field " ++ n)
+field n ((m, d) :: rest) = if n == m then Ok d else field n rest
+
+-- --- running a macro ---------------------------------------------------------
+--
+-- What the compiler runs, and how what a macro did gets back to it.
+
+-- How a run ended: the tokens it answered, what it defined (each datum
+-- written as the Idyll that builds it), its warnings and the next fresh
+-- number; or the name it is waiting on; or how it gave up.
+@pub
+data Expansion
+  = Answered (List TokenTree) (List (String, String)) (List String) Int
+  | Waiting String
+  | Failed Loc String
+
+use Expansion.*
+
+-- Run the macro `run` on `input`, answering its `lookup`s from `scope`. Until
+-- `settled`, a name not in `scope` sets the run aside; after, it is answered
+-- `Nothing`.
+@pub
+expanding
+   : (settled : Bool)
+  -> (scope : List (String, Datum))
+  -> (first : Int)
+  -> (run : List TokenTree -> List TokenTree ! Expand)
+  -> (input : List TokenTree)
+  -> Expansion
+expanding settled scope first run input = case ran settled scope (\(u : ()) -> run input) first of
+  Ran ts ds ws n -> (case failIn ts of
+    Just (why, at) -> Failed at why
+    Nothing -> Answered ts ds ws n)
+  RanWaiting x -> Waiting x
+  RanFailed at why -> Failed at why
+
+-- How a run of `body` under `Expand` ended: what it gave, what it defined,
+-- its warnings and the next fresh number; the name it waits on; or how it
+-- gave up.
+@pub
+data Ran (a : Type) = Ran a (List (String, String)) (List String) Int | RanWaiting String | RanFailed Loc String
+
+use Ran.*
+
+-- `body`, run under `Expand`, with `fresh` names numbered from `first`: what
+-- a macro's own tests can run it with, as the compiler does.
+@pub
+ran : {a : Type} -> (settled : Bool) -> (scope : List (String, Datum)) -> (body : (u : ()) -> a ! Expand) -> (first : Int) -> Ran a
+ran settled scope body first = (handle body () with
+  return x -> \(n : Int) -> Ran x Nil Nil n
+  fail why k -> \(n : Int) -> RanFailed Nowhere why
+  failAt at why k -> \(n : Int) -> RanFailed at why
+  warn w k -> \(n : Int) -> warned w (k () n)
+  fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)
+  lookup x k -> \(n : Int) -> (case find x scope of
+    Just d -> k (Just d) n
+    Nothing -> if settled then k Nothing n else RanWaiting x)
+  define x d k -> \(n : Int) -> defined x d (k () n)) first
+
+@terminating
+failIn : List TokenTree -> Maybe (String, Loc)
+failIn Nil = Nothing
+failIn (Fail why at :: rest) = Just (why, at)
+failIn (t :: rest) = failIn rest
+
+warned : {a : Type} -> String -> Ran a -> Ran a
+warned w (Ran x ds ws n) = Ran x ds (w :: ws) n
+warned w other = other
+
+defined : {a : Type} -> String -> Datum -> Ran a -> Ran a
+defined x d (Ran y ds ws n) = Ran y ((x, datumSource d) :: ds) ws n
+defined x d other = other
+
+find : String -> List (String, Datum) -> Maybe Datum
+find n Nil = Nothing
+find n ((m, d) :: rest) = if n == m then Just d else find n rest
+
+-- A datum as the Idyll that builds it, which the compiler gives the next
+-- macros that ask for it.
+@pub
+@terminating
+datumSource : Datum -> String
+datumSource (Sym s) = "(Std.Macro.Datum.Sym " ++ renderString s ++ ")"
+datumSource (DStr s) = "(Std.Macro.Datum.DStr " ++ renderString s ++ ")"
+datumSource (DInt n) = "(Std.Macro.Datum.DInt (" ++ intSource n ++ "))"
+datumSource (DBool b) = "(Std.Macro.Datum.DBool " ++ (if b then "True" else "False") ++ ")"
+datumSource (DList ds) = "(Std.Macro.Datum.DList " ++ listSource (L.map datumSource ds) ++ ")"
+datumSource (Rec fs) = "(Std.Macro.Datum.Rec " ++ listSource (L.map fieldSource fs) ++ ")"
+datumSource (Tag t ds) = "(Std.Macro.Datum.Tag " ++ renderString t ++ " " ++ listSource (L.map datumSource ds) ++ ")"
+datumSource (DCode ts) = "(Std.Macro.Datum.DCode " ++ listSource (L.map tokenSource ts) ++ ")"
+
+@terminating
+fieldSource : (String, Datum) -> String
+fieldSource (n, d) = "(" ++ renderString n ++ ", " ++ datumSource d ++ ")"
+
+listSource : List String -> String
+listSource xs = "(" ++ S.join " :: " (L.append xs ("Nil" :: Nil)) ++ ")"
+
+intSource : Int -> String
+intSource n = if n < 0 then "0 - " ++ showInt (0 - n) else showInt n
+
+-- A token as the Idyll that builds it.
+@pub
+@terminating
+tokenSource : TokenTree -> String
+tokenSource (Word w at) = "(Std.Macro.TokenTree.Word " ++ renderString w ++ " " ++ locSource at ++ ")"
+tokenSource (Punct p at) = "(Std.Macro.TokenTree.Punct " ++ renderString p ++ " " ++ locSource at ++ ")"
+tokenSource (Str s at) = "(Std.Macro.TokenTree.Str " ++ renderString s ++ " " ++ locSource at ++ ")"
+tokenSource (Chr c at) = "(Std.Macro.TokenTree.Chr '" ++ escapeChar 39 c ++ "' " ++ locSource at ++ ")"
+tokenSource (Num n at) = "(Std.Macro.TokenTree.Num (" ++ intSource n ++ ") " ++ locSource at ++ ")"
+tokenSource (Real x at) = "(Std.Macro.TokenTree.Real (" ++ display x ++ ") " ++ locSource at ++ ")"
+tokenSource (Group d ts at) = "(Std.Macro.TokenTree.Group " ++ delimSource d ++ " " ++ listSource (L.map tokenSource ts) ++ " " ++ locSource at ++ ")"
+tokenSource (Laid items at) = "(Std.Macro.TokenTree.Laid " ++ listSource (L.map (\(item : List TokenTree) -> listSource (L.map tokenSource item)) items) ++ " " ++ locSource at ++ ")"
+tokenSource (Code s) = "(Std.Macro.TokenTree.Code " ++ renderString s ++ ")"
+tokenSource (Fail why at) = "(Std.Macro.TokenTree.Fail " ++ renderString why ++ " " ++ locSource at ++ ")"
+
+locSource : Loc -> String
+locSource (At a b) = "(Std.Macro.Loc.At " ++ showInt a ++ " " ++ showInt b ++ ")"
+locSource Nowhere = "Std.Macro.Loc.Nowhere"
+
+delimSource : Delim -> String
+delimSource Paren = "Std.Macro.Delim.Paren"
+delimSource Bracket = "Std.Macro.Delim.Bracket"
+delimSource Brace = "Std.Macro.Delim.Brace"

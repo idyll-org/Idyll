@@ -1,0 +1,211 @@
+//! Macros written in Idyll (docs/MACROS.md): `name!(..)` runs `name`, a
+//! function of a package the program depends on, on the tokens between the
+//! brackets while the program is compiled, and what it answers takes the
+//! call's place.
+//!
+//! What the programs compute is found with the reference interpreter, which
+//! needs no runtime.
+
+use idyllic::pipeline::{self, CompiledPackage, Deps, ModuleFile, Options, PackageSource};
+use idyllic_diagnostics::OutputStyle;
+
+const OPTIONS: Options = Options { debug: false, style: OutputStyle::PLAIN, live: false };
+
+const CHUNK: usize = 1 << 16;
+
+fn slot_start(slot: usize) -> usize {
+    idyllic::stdlib::compiled().uniques.end.div_ceil(CHUNK) * CHUNK + slot * CHUNK
+}
+
+fn package(name: &str, root: &str) -> PackageSource {
+    let file = format!("{name}/src/Lib.idl");
+    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }] }
+}
+
+fn diags(out: &pipeline::Output) -> Vec<String> {
+    out.diagnostics
+        .iter()
+        .map(|d| match d.labels.first() {
+            Some(l) => format!("{}: {}", d.message, l.message),
+            None => d.message.clone(),
+        })
+        .collect()
+}
+
+/// The package of macros these programs use.
+fn macros() -> CompiledPackage {
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false };
+    let out = pipeline::compile_package_with(&package("Macros", MACROS), deps, &OPTIONS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    out.checked.and_then(|c| c.compiled).expect("a package that checks is compiled")
+}
+
+/// `root`, compiled against the macros: what was said, and the package if it
+/// checked.
+fn compile(root: &str) -> (pipeline::Output, Option<CompiledPackage>, CompiledPackage) {
+    let lib = macros();
+    let deps = Deps { all: &[&lib], direct: &[("Macros", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false };
+    let mut out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
+    let compiled = out.checked.take().and_then(|c| c.compiled);
+    (out, compiled, lib)
+}
+
+/// What `root`'s expression computes, as the REPL shows it.
+fn value(root: &str) -> String {
+    let (out, app, lib) = compile(root);
+    assert!(!out.diagnostics.iter().any(|d| d.is_error()), "{:#?}", diags(&out));
+    let app = app.expect("compiled");
+    let linked = pipeline::link_compiled(&[&lib, &app], &OPTIONS);
+    let checked = linked.checked.expect("linked");
+    let outcome = idyll_eval::evaluate(&checked, 100_000_000).expect("an expression").expect("it runs");
+    outcome.answer.expect("plain data")
+}
+
+fn errors(root: &str) -> Vec<String> {
+    let (out, _, _) = compile(root);
+    out.diagnostics.iter().filter(|d| d.is_error()).map(|d| d.labels.first().map_or(d.message.clone(), |l| format!("{}: {}", d.message, l.message))).collect()
+}
+
+const MACROS: &str = r#"
+use Std.Macro (TokenTree, Expand, Loc)
+use Std.Macro.TokenTree.*
+use Std.Macro.Datum.*
+use Std.Macro.Loc.*
+use Std.Macro as M
+use Std.Collections.List as L
+
+-- `vec![a, b, c]`: the list of them
+@pub
+vec : List TokenTree -> List TokenTree ! Expand
+vec ts = consed (M.splitOn "," ts)
+
+consed : List (List TokenTree) -> List TokenTree
+consed Nil = M.name "Nil" :: Nil
+consed (Nil :: Nil) = M.name "Nil" :: Nil
+consed (x :: rest) = M.parens x :: M.punct "::" :: consed rest
+
+-- `twice!(e)`: `vec![e, e]`, which is expanded in turn
+@pub
+twice : List TokenTree -> List TokenTree ! Expand
+twice ts = M.name "vec" :: M.punct "!" :: Group M.Delim.Bracket (L.append ts (M.punct "," :: ts)) Nowhere :: Nil
+
+-- `consts! { a = 1; b = 2 }`: `a : Int` and `a = 1`, and so on, each
+-- declared where the call is
+@pub
+consts : List TokenTree -> List TokenTree ! Expand
+consts ts = declaredAll (M.splitOn ";" ts)
+
+declaredAll : List (List TokenTree) -> List TokenTree ! Expand
+declaredAll Nil = Nil
+declaredAll (d :: rest) = L.append (declared d) (declaredAll rest)
+
+declared : List TokenTree -> List TokenTree ! Expand
+declared (Word n at :: Punct "=" eq :: value) = M.punct "@pub" :: M.punct ";" :: Word n at :: M.punct ":" :: M.name "Int" :: M.punct ";" :: Word n at :: Punct "=" eq :: L.append value (M.punct ";" :: Nil)
+declared Nil = Nil
+declared (t :: rest) = M.failAt (M.spanOf t) "expected name = value"
+
+-- `remember! { x = 5 }` leaves `x` defined; `recall!(x)` is what it was
+-- defined as, wherever in the package the two are
+@pub
+remember : List TokenTree -> List TokenTree ! Expand
+remember (Word n at :: Punct "=" eq :: Num v nat :: Nil) = let u = M.defineAs n v in Nil
+remember ts = M.fail "expected name = number"
+
+@pub
+recall : List TokenTree -> List TokenTree ! Expand
+recall (Word n at :: Nil) = case M.lookupAs n of
+  Ok v -> Num v at :: Nil
+  Err why -> M.failAt at why
+recall ts = M.fail "expected a name"
+
+-- `named!(go)`: a name no other expansion has, as a string
+@pub
+named : List TokenTree -> List TokenTree ! Expand
+named (Word n at :: Nil) = Str (M.fresh n) Nowhere :: Nil
+named ts = M.fail "expected a name"
+
+-- `noisy!(e)`: `e`, with a warning
+@pub
+noisy : List TokenTree -> List TokenTree ! Expand
+noisy ts = let u = M.warn "noisy" in ts
+
+-- what a block laid out by indentation comes to: how many items it has
+@pub
+items : List TokenTree -> List TokenTree ! Expand
+items (Laid xs at :: Nil) = Num (L.length xs) at :: Nil
+items (t :: rest) = items rest
+items Nil = M.fail "expected a laid-out block"
+
+@pub
+notAMacro : Int
+notAMacro = 3
+"#;
+
+#[test]
+fn a_macro_writes_an_expression() {
+    assert_eq!(value("use Macros (vec)\n\nvec![1, 2 + 3, 4]\n"), "1 :: 5 :: 4 :: Nil");
+    assert_eq!(value("use Macros (vec)\n\n(vec![] : List Int)\n"), "Nil");
+}
+
+#[test]
+fn what_a_macro_writes_is_expanded_in_turn() {
+    assert_eq!(value("use Macros (twice, vec)\n\ntwice!(7)\n"), "7 :: 7 :: Nil");
+}
+
+#[test]
+fn a_macro_writes_declarations() {
+    let root = "use Macros (consts)\n\nconsts! { a = 1; b = a + 1 }\n\na + b\n";
+    assert_eq!(value(root), "3");
+}
+
+#[test]
+fn a_binding_is_found_wherever_it_is_defined() {
+    // `recall!` comes first, so it waits until `remember!` has run
+    let root = "use Macros (remember, recall)\n\nrecall!(x) + 1\n\nremember! { x = 41 }\n";
+    assert_eq!(value(root), "42");
+}
+
+#[test]
+fn a_binding_never_defined_is_an_error() {
+    let errs = errors("use Macros (recall)\n\nrecall!(y)\n");
+    assert!(errs.iter().any(|e| e.contains("recall!: nothing is defined as y")), "{errs:#?}");
+}
+
+#[test]
+fn fresh_names_differ() {
+    assert_eq!(value("use Macros (named)\n\n(named!(go), named!(go))\n"), "(\"go'0\", \"go'1\")");
+}
+
+#[test]
+fn a_laid_out_block_is_one_token() {
+    let root = "use Macros (items)\n\nitems!(\n  case 1 of\n    1 -> 2\n    _ -> 3\n  )\n";
+    assert_eq!(value(root), "2");
+}
+
+#[test]
+fn warnings_and_failures_are_at_the_call() {
+    let (out, _, _) = compile("use Macros (noisy)\n\nnoisy!(1)\n");
+    assert!(out.diagnostics.iter().any(|d| !d.is_error() && d.message.contains("noisy!: noisy")), "{:#?}", diags(&out));
+    let errs = errors("use Macros (consts)\n\nconsts! { a = 1; 2 }\n\na\n");
+    assert!(errs.iter().any(|e| e.contains("consts!: expected name = value")), "{errs:#?}");
+}
+
+#[test]
+fn a_macro_must_be_in_scope_and_be_one() {
+    let errs = errors("main = vec![1]\n");
+    assert!(errs.iter().any(|e| e.contains("no macro vec in scope")), "{errs:#?}");
+    let errs = errors("use Macros (notAMacro)\n\nnotAMacro!(1)\n");
+    assert!(errs.iter().any(|e| e.contains("notAMacro! could not be run")), "{errs:#?}");
+}
+
+#[test]
+fn what_a_macro_writes_must_be_idyll() {
+    let errs = errors("use Macros (vec)\n\nvec![)]\n");
+    assert!(!errs.is_empty());
+}
+
+#[test]
+fn a_name_touching_bang_without_a_bracket_is_not_a_call() {
+    // an effect row written tight against its type is not a macro call
+    assert_eq!(value("f : Int -> Int\nf x = x + 1\n\nf 1\n"), "2");
+}
