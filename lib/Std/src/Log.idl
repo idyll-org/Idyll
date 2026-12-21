@@ -7,7 +7,7 @@
 --
 -- Where nothing handles it, the runtime writes each line to standard error
 -- with when it was said and its level, if the level is at or above the one
--- `MEADOW_LOG` names: `debug`, `info`, `warn`, `error` or `off`, and `info`
+-- `IDYLL_LOG` names: `debug`, `info`, `warn`, `error` or `off`, and `info`
 -- where it is unset.
 --
 --   2026-10-17T19:12:04.512Z INFO  listening on 8080

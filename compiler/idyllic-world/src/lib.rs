@@ -182,7 +182,7 @@ impl World {
     }
 
     /// `Log`'s line at `level`, as the runtimes write it: a live world
-    /// writes it to standard error with the time, if `MEADOW_LOG` lets it;
+    /// writes it to standard error with the time, if `IDYLL_LOG` lets it;
     /// a captured one keeps it without the time, at `info` and above, so
     /// that a run is the same every time.
     fn log(&mut self, level: i64, message: &str) {
@@ -388,11 +388,11 @@ fn monotonic_nanos() -> u128 {
 /// `Log`'s level names, by rank, padded to one width so messages line up.
 const LOG_LEVELS: [&str; 4] = ["DEBUG", "INFO ", "WARN ", "ERROR"];
 
-/// The least level a live world writes, as `MEADOW_LOG` names it (`debug`,
+/// The least level a live world writes, as `IDYLL_LOG` names it (`debug`,
 /// `info`, `warn`, `error` or `off`), `info` otherwise; read once.
 fn log_threshold() -> i64 {
     static AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| match std::env::var("MEADOW_LOG").ok().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    *AT.get_or_init(|| match std::env::var("IDYLL_LOG").ok().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("debug" | "trace" | "all") => 0,
         Some("warn" | "warning") => 2,
         Some("error") => 3,

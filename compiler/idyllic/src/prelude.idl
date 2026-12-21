@@ -1191,7 +1191,7 @@ effect Abort where
 
 -- A line a program says it is doing, at a level from 0 (debug) to 3
 -- (error). Unhandled, the runtime writes it to standard error with when
--- and at what level, if `MEADOW_LOG` lets it. `Std.Log` has the levels,
+-- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
 -- `info` and the rest, and the handlers.
 effect Log where
   logAt : (level : [] Int) -> (message : [0..1] String) -> ()
