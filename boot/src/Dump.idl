@@ -164,6 +164,8 @@ term (TArray es) = sx ("array" :: terms es)
 term (TRecord r fs) = sx ("record" :: r :: termFields fs)
 term (TProj e f) = sx ("proj" :: term e :: f :: Nil)
 term (TUpdate e fs) = sx ("update" :: term e :: termFields fs)
+term TSearch = "search"
+term (TResolved u x) = x ++ "@" ++ showInt u
 
 equations : (eqs : List (List Pat, Rhs)) -> List String ! Div
 equations Nil = Nil

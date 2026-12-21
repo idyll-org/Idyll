@@ -1708,7 +1708,17 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
-- [ ] **Renaming** and **dependency order**.
+- [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
+  ported function for function, its tables a record of `Ref`s: the
+  prelude's scopes under the program's, modules written inside a file with
+  their `use`s, aliases and visibility, signatures paired and their free
+  names bound, records, traits' defaults and sequences desugared, a name
+  two `use`s give kept with both meanings. Every program agrees with
+  `idyllic-rename`, the 804 it refuses among them, and 71 corners of
+  overloads, records, modules and refusals; the one renamed program with a
+  float the parser cannot yet print is left `(unsupported)`.
+- [ ] **Dependency order** (`idyllic-scc`), which `rename_module` leaves
+  for later: a program's bindings are one recursive group until then.
 - [ ] **Types**: the checker.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.

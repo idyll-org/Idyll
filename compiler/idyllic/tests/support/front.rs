@@ -600,3 +600,223 @@ pub mod w {
         lines.join("\n")
     }
 }
+
+// --- the rename, written out --------------------------------------------------
+//
+// As `Strata.Hir` writes it (the kernel front/ shares with Meadow, from
+// meadow's `Strata/src/Hir.mw`): the program's own part of the module, a line
+// for each declaration, every name `text@unique`. `renumbered` then numbers
+// the uniques in the order they first appear, on both sides, so that what is
+// compared is which use is of which binder, not how each renamer counts.
+
+/// What this compiler's renamer makes of `src`, after the prelude, written
+/// out.
+pub fn renamed(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let result = idyllic_rename::rename_module(&p, prelude);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    h::module(&result.module)
+}
+
+pub mod h {
+    use idyllic_hir::*;
+
+    std::thread_local! {
+        /// the module's overloaded names, by node, while it is written out:
+        /// each as front/'s HIR has it, `(overload x@u x@v)`
+        static OVERLOADS: std::cell::RefCell<std::collections::HashMap<NodeId, Vec<usize>>> = Default::default();
+    }
+
+    /// The name at `node`, with every meaning it has there.
+    fn ident_at(node: NodeId, x: &Ident) -> String {
+        match OVERLOADS.with(|o| o.borrow().get(&node).cloned()) {
+            Some(us) => sx(std::iter::once("overload".to_string()).chain(us.iter().map(|u| format!("{}@{u}", x.text)))),
+            None => ident(x),
+        }
+    }
+
+    fn sx<S: AsRef<str>>(parts: impl IntoIterator<Item = S>) -> String {
+        let parts: Vec<String> = parts.into_iter().map(|s| s.as_ref().to_string()).collect();
+        format!("({})", parts.join(" "))
+    }
+
+    fn opt<T>(m: &Option<T>, f: impl Fn(&T) -> String) -> String {
+        m.as_ref().map_or("-".to_string(), f)
+    }
+
+    fn flag(yes: &str, b: bool) -> String {
+        if b { yes } else { "-" }.to_string()
+    }
+
+    fn with<S: Into<String>>(head: impl IntoIterator<Item = S>, rest: Vec<String>) -> String {
+        sx(head.into_iter().map(Into::into).chain(rest))
+    }
+
+    fn ident(x: &Ident) -> String {
+        match x.unique {
+            Some(u) => format!("{}@{u}", x.text),
+            None => format!("{}@?", x.text),
+        }
+    }
+
+    fn grade(g: &GradeAnn) -> String {
+        sx(["grade".into(), term(&g.subject), opt(&g.in_type, |t| term(t))])
+    }
+
+    fn term(t: &Term) -> String {
+        match &t.kind {
+            TermKind::Type => "Type".into(),
+            TermKind::Var(x) => ident_at(t.id, x),
+            TermKind::Lit(l) => super::w::literal(l),
+            TermKind::Pi(x, icit, g, dom, cod) => sx([
+                "pi".into(),
+                opt(x, ident),
+                match icit {
+                    Icit::Explicit => "e",
+                    Icit::Implicit => "i",
+                    Icit::Auto => "a",
+                }
+                .into(),
+                opt(g, grade),
+                term(dom),
+                term(cod),
+            ]),
+            TermKind::Lam(x, g, ty, body) => sx(["lam".into(), ident(x), opt(g, grade), opt(ty, |t| term(t)), term(body)]),
+            TermKind::App(f, a) => sx(["app".into(), term(f), term(a)]),
+            TermKind::ImplicitApp(f, a) => sx(["iapp".into(), term(f), term(a)]),
+            TermKind::AutoApp(f, a) => sx(["aapp".into(), term(f), term(a)]),
+            TermKind::Search => "search".into(),
+            TermKind::Ann(e, ty) => sx(["ann".into(), term(e), term(ty)]),
+            TermKind::Hole => "_".into(),
+            TermKind::Goal(n) => format!("?{n}"),
+            TermKind::BoxIntro(e) => sx(["box".into(), term(e)]),
+            TermKind::Inf => "inf".into(),
+            TermKind::Range(a, b) => sx(["range".into(), term(a), term(b)]),
+            TermKind::LetBox(x, e, body) => sx(["letbox".into(), ident(x), term(e), term(body)]),
+            TermKind::Let(gs, body) => sx(["let".into(), sx(gs.iter().map(group)), term(body)]),
+            TermKind::Case(e, cs) => with(["case".to_string(), term(e)], cs.iter().map(clause).collect()),
+            TermKind::Match(cs) => with(["match"], cs.iter().map(clause).collect()),
+            TermKind::Omitted => "?".into(),
+            TermKind::Eff(b, e) => sx(["eff".into(), term(b), term(e)]),
+            TermKind::Row(ls, tail) => sx(["row".into(), sx(ls.iter().map(term)), opt(tail, |t| term(t))]),
+            TermKind::Handle(e, cs) => with(["handle".to_string(), term(e)], cs.iter().map(handle_clause).collect()),
+            TermKind::SeqNil => "nil".into(),
+            TermKind::SeqCons(h, tl) => sx(["cons".into(), term(h), term(tl)]),
+            TermKind::ArrayLit(es) => with(["array"], es.iter().map(term).collect()),
+        }
+    }
+
+    fn handle_clause(c: &HandleClause) -> String {
+        sx(["clause".into(), opt(&c.op, ident), sx(c.params.iter().map(ident)), term(&c.body)])
+    }
+
+    fn clause(c: &Clause) -> String {
+        sx(["clause".into(), sx(c.pats.iter().map(pattern)), rhs(&c.rhs)])
+    }
+
+    fn rhs(r: &Rhs) -> String {
+        match r {
+            Rhs::Plain(e) => sx(["=".into(), term(e)]),
+            Rhs::Guarded(gs) => with(["guards"], gs.iter().map(|(c, e)| sx([term(c), term(e)])).collect()),
+            Rhs::Impossible => "impossible".into(),
+        }
+    }
+
+    fn pattern(p: &Pattern) -> String {
+        match &p.kind {
+            PatKind::Var(x) => ident(x),
+            PatKind::Wild => "_".into(),
+            PatKind::Lit(l) => super::w::literal(l),
+            PatKind::Con(c, ps) => with(["con".to_string(), ident_at(p.id, c)], ps.iter().map(pattern).collect()),
+            PatKind::As(x, q) => sx(["as".into(), ident(x), pattern(q)]),
+            PatKind::Dot(e) => sx(["dot".into(), term(e)]),
+            PatKind::SeqNil => "pnil".into(),
+            PatKind::SeqCons(ps) => with(["pcons"], ps.iter().map(pattern).collect()),
+            PatKind::Implicit(icit, q) => sx(["pimplicit".into(), super::w::icit(*icit).into(), pattern(q)]),
+        }
+    }
+
+    fn bind(b: &Bind, terminating: &std::collections::HashSet<usize>, hints: &std::collections::HashSet<usize>) -> String {
+        let vouched = b.name.unique.is_some_and(|u| terminating.contains(&u));
+        let hinted = b.name.unique.is_some_and(|u| hints.contains(&u));
+        sx([
+            "bind".into(),
+            ident(&b.name),
+            opt(&b.ty, term),
+            term(&b.rhs),
+            flag("linear", b.linear),
+            flag("terminating", vouched),
+            flag("hint", hinted),
+        ])
+    }
+
+    fn group(g: &BindGroup) -> String {
+        let none = Default::default();
+        match g {
+            BindGroup::NonRec(b) => sx(["nonrec".into(), bind(b, &none, &none)]),
+            BindGroup::Rec(bs) => with(["rec"], bs.iter().map(|b| bind(b, &none, &none)).collect()),
+        }
+    }
+
+    fn type_param((x, k): &(Ident, Option<Term>)) -> String {
+        sx([ident(x), opt(k, term)])
+    }
+
+    fn data(d: &DataDecl) -> String {
+        let ctor = |c: &CtorDecl| match &c.shape {
+            CtorShape::Fields(ts) => sx([ident(&c.name), with(["fields"], ts.iter().map(term).collect())]),
+            CtorShape::Sig(ty) => sx([ident(&c.name), sx(["sig".into(), term(ty)])]),
+        };
+        sx([
+            "data".into(),
+            ident(&d.name),
+            sx(d.params.iter().map(type_param)),
+            opt(&d.kind, term),
+            sx(d.ctors.iter().map(ctor)),
+            opt(&d.seq, |(n, c)| sx(["seq".into(), ident(n), ident(c)])),
+            flag("linear", d.linear),
+            flag("trait", d.is_trait),
+        ])
+    }
+
+    /// A trait's superclass projections and its methods, in their fields'
+    /// order: each method with its field and how many parameters the trait
+    /// has.
+    fn trait_line(m: &Module, d: &DataDecl) -> String {
+        let u = d.name.unique.unwrap_or(usize::MAX);
+        let supers = m.supers.get(&u).cloned().unwrap_or_default();
+        let mut methods: Vec<(usize, (usize, usize, usize))> = m.methods.iter().filter(|(_, (t, ..))| *t == u).map(|(m, i)| (*m, *i)).collect();
+        methods.sort_by_key(|(_, (_, i, _))| *i);
+        sx([
+            "trait".into(),
+            ident(&d.name),
+            sx(supers.iter().map(|p| format!("super@{p}"))),
+            sx(methods.iter().map(|(mu, (_, i, n))| sx([format!("method@{mu}"), i.to_string(), n.to_string()]))),
+        ])
+    }
+
+    fn effect(e: &EffectDecl) -> String {
+        let op = |o: &OpDecl| sx(["op".into(), ident(&o.name), flag("many", o.many), term(&o.ty)]);
+        sx(["effect".into(), ident(&e.name), sx(e.params.iter().map(type_param)), sx(e.ops.iter().map(op))])
+    }
+
+    /// The program's own part of a module, a line each: data types, effects,
+    /// natives, bindings, then the body, `main` and whether it is linear.
+    pub fn module(m: &Module) -> String {
+        OVERLOADS.with(|o| *o.borrow_mut() = m.overloads.clone());
+        let own = |x: &Ident| x.unique.is_some_and(|u| u >= m.uniques.0);
+        let mut lines: Vec<String> = Vec::new();
+        lines.extend(m.datas.iter().filter(|d| own(&d.name)).map(data));
+        lines.extend(m.datas.iter().filter(|d| own(&d.name) && d.is_trait).map(|d| trait_line(m, d)));
+        lines.extend(m.effects.iter().filter(|e| own(&e.name)).map(effect));
+        lines.extend(m.natives.iter().filter(|n| own(&n.name)).map(|n| sx(["native".into(), ident(&n.name), term(&n.ty)])));
+        let binds = m.groups.iter().flat_map(|g| g.binds());
+        lines.extend(binds.filter(|b| own(&b.name)).map(|b| bind(b, &m.terminating, &m.hints)));
+        lines.extend(m.body.iter().map(|e| sx(["body".into(), term(e)])));
+        lines.extend(m.main.iter().map(|u| sx(["main".to_string(), format!("main@{u}")])));
+        lines.push(sx(["linear", if m.linear_body { "true" } else { "false" }]));
+        lines.join("\n")
+    }
+}

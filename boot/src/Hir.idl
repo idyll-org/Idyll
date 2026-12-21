@@ -1,0 +1,304 @@
+-- The renamed program, as the Rust compiler's `idyllic-hir` has it: every
+-- name resolved to the unique its binder was given, signatures paired
+-- with their equations, records and sequences taken apart. And the way
+-- `compiler/idyllic/tests/support/front.rs`'s `h::module` writes it out.
+--
+-- The Rust HIR keeps where each node was written, and the names with more
+-- than one meaning, in tables beside the tree, by node; here a name keeps
+-- its meanings itself, and nothing keeps where it was written, which no
+-- later pass of boot/ has wanted yet.
+
+use Syntax (Lit, Icit)
+use Syntax.Icit.*
+use Dump (literal)
+use Std.String as S
+
+-- A name resolved: its text, and the unique of what it names; `-1` for a
+-- use nothing in scope could resolve, which has been reported.
+@pub
+data Id = Id String Int
+
+-- A grade, and what a binder's type is charged for mentioning it.
+@pub
+data HGrade = HGrade HTerm (Maybe HTerm)
+
+-- A term. A name (`HVar`, and a constructor in a pattern) has the uniques
+-- it may stand for where it is written, when that is more than one, for the
+-- checker to choose between by type; otherwise none.
+@pub
+data HTerm
+  = HType
+  | HVar Id (List Int)
+  | HLit Lit
+  | HPi (Maybe Id) Icit (Maybe HGrade) HTerm HTerm
+  | HLam Id (Maybe HGrade) (Maybe HTerm) HTerm
+  | HApp HTerm HTerm
+  | HIApp HTerm HTerm
+  | HAApp HTerm HTerm
+  | HSearch
+  | HAnn HTerm HTerm
+  | HHole
+  | HGoal String
+  | HBox HTerm
+  | HInf
+  | HRange HTerm HTerm
+  | HLetBox Id HTerm HTerm
+  -- the bindings of a `let`, one recursive group until dependency order
+  -- splits it
+  | HLet (List HBind) HTerm
+  | HCase HTerm (List HClause)
+  | HMatch (List HClause)
+  | HOmitted
+  | HEff HTerm HTerm
+  | HRow (List HTerm) (Maybe HTerm)
+  | HHandle HTerm (List HHandler)
+  | HSeqNil
+  | HSeqCons HTerm HTerm
+  | HArray (List HTerm)
+
+-- A handler's clause: the operation (none for `return`), its parameters,
+-- and what it does.
+@pub
+data HHandler = HHandler (Maybe Id) (List Id) HTerm
+
+-- An equation, or an alternative of a `case`.
+@pub
+data HClause = HClause (List HPat) HRhs
+
+@pub
+data HRhs = HPlain HTerm | HGuarded (List (HTerm, HTerm)) | HImpossible
+
+@pub
+data HPat
+  = HPVar Id
+  | HPWild
+  | HPLit Lit
+  | HPCon Id (List Int) (List HPat)
+  | HPAs Id HPat
+  | HPDot HTerm
+  | HPSeqNil
+  | HPSeqCons HPat HPat
+  | HPImplicit Icit HPat
+
+-- A binding: its name, its signature, what it is, and whether it was
+-- written in a linear module.
+@pub
+data HBind = HBind Id (Maybe HTerm) HTerm Bool
+
+-- A constructor: its fields, or its whole type.
+@pub
+data HCtor = HFields (List HTerm) | HSig HTerm
+
+-- A data type: its name, parameters, kind, constructors, `@seq`'s two,
+-- whether linear, whether a trait's record.
+@pub
+record HData = { hname : Id, hparams : List (Id, Maybe HTerm), hkind : Maybe HTerm, hctors : List (Id, HCtor), hseq : Maybe (Id, Id), hlinear : Bool, htrait : Bool }
+
+-- An operation: its name, whether `@many`, its type.
+@pub
+data HOp = HOp Id Bool HTerm
+
+@pub
+data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
+
+-- A renamed program's own part, what the dump writes: its data types (with
+-- each trait's superclass projections and methods, each method's field and
+-- how many parameters the trait has), effects, natives, bindings (each
+-- with whether `@terminating` and `@hint`), body, `main`, and whether the
+-- root module is linear.
+@pub
+record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool }
+
+use Id.*
+use HGrade.*
+use HTerm.*
+use HHandler.*
+use HClause.*
+use HRhs.*
+use HPat.*
+use HBind.*
+use HCtor.*
+use HOp.*
+use HEffect.*
+
+-- ---------------------------------------------------------------------------
+-- Written out, as `h::module` writes it
+-- ---------------------------------------------------------------------------
+
+sx : (parts : List String) -> String
+sx parts = "(" ++ S.join " " parts ++ ")"
+
+flag : (yes : String) -> (b : Bool) -> String
+flag yes b = if b then yes else "-"
+
+@pub
+ident : (x : Id) -> String
+ident (Id text u) = if u < 0 then text ++ "@?" else text ++ "@" ++ showInt u
+
+-- A name with every meaning it has where it is written.
+identAt : (x : Id) -> (us : List Int) -> String
+identAt x Nil = ident x
+identAt (Id text u) us = sx ("overload" :: meaningsOf text us)
+
+meaningsOf : (text : String) -> (us : List Int) -> List String
+meaningsOf text Nil = Nil
+meaningsOf text (u :: rest) = (text ++ "@" ++ showInt u) :: meaningsOf text rest
+
+optIdent : (x : Maybe Id) -> String
+optIdent Nothing = "-"
+optIdent (Just x) = ident x
+
+optTerm : (t : Maybe HTerm) -> String ! Div
+optTerm Nothing = "-"
+optTerm (Just t) = term t
+
+optGrade : (g : Maybe HGrade) -> String ! Div
+optGrade Nothing = "-"
+optGrade (Just (HGrade s r)) = sx ("grade" :: term s :: optTerm r :: Nil)
+
+icitOf : (i : Icit) -> String
+icitOf Explicit = "e"
+icitOf Implicit = "i"
+icitOf Auto = "a"
+
+terms : (ts : List HTerm) -> List String ! Div
+terms Nil = Nil
+terms (t :: rest) = term t :: terms rest
+
+idents : (xs : List Id) -> List String
+idents Nil = Nil
+idents (x :: rest) = ident x :: idents rest
+
+@pub
+term : (t : HTerm) -> String ! Div
+term HType = "Type"
+term (HVar x us) = identAt x us
+term (HLit l) = literal l
+term (HPi x i g dom cod) = sx ("pi" :: optIdent x :: icitOf i :: optGrade g :: term dom :: term cod :: Nil)
+term (HLam x g ty body) = sx ("lam" :: ident x :: optGrade g :: optTerm ty :: term body :: Nil)
+term (HApp f a) = sx ("app" :: term f :: term a :: Nil)
+term (HIApp f a) = sx ("iapp" :: term f :: term a :: Nil)
+term (HAApp f a) = sx ("aapp" :: term f :: term a :: Nil)
+term HSearch = "search"
+term (HAnn e ty) = sx ("ann" :: term e :: term ty :: Nil)
+term HHole = "_"
+term (HGoal n) = "?" ++ n
+term (HBox e) = sx ("box" :: term e :: Nil)
+term HInf = "inf"
+term (HRange a b) = sx ("range" :: term a :: term b :: Nil)
+term (HLetBox x e body) = sx ("letbox" :: ident x :: term e :: term body :: Nil)
+term (HLet bs body) = sx ("let" :: sx (sx ("rec" :: letBinds bs) :: Nil) :: term body :: Nil)
+term (HCase e cs) = sx ("case" :: term e :: clauses cs)
+term (HMatch cs) = sx ("match" :: clauses cs)
+term HOmitted = "?"
+term (HEff b e) = sx ("eff" :: term b :: term e :: Nil)
+term (HRow ls tl) = sx ("row" :: sx (terms ls) :: optTerm tl :: Nil)
+term (HHandle e hs) = sx ("handle" :: term e :: handlers hs)
+term HSeqNil = "nil"
+term (HSeqCons h tl) = sx ("cons" :: term h :: term tl :: Nil)
+term (HArray es) = sx ("array" :: terms es)
+
+handlers : (hs : List HHandler) -> List String ! Div
+handlers Nil = Nil
+handlers (HHandler op ps body :: rest) = sx ("clause" :: optIdent op :: sx (idents ps) :: term body :: Nil) :: handlers rest
+
+clauses : (cs : List HClause) -> List String ! Div
+clauses Nil = Nil
+clauses (HClause ps r :: rest) = sx ("clause" :: sx (pats ps) :: rhs r :: Nil) :: clauses rest
+
+guards : (gs : List (HTerm, HTerm)) -> List String ! Div
+guards Nil = Nil
+guards ((c, e) :: rest) = sx (term c :: term e :: Nil) :: guards rest
+
+rhs : (r : HRhs) -> String ! Div
+rhs (HPlain e) = sx ("=" :: term e :: Nil)
+rhs (HGuarded gs) = sx ("guards" :: guards gs)
+rhs HImpossible = "impossible"
+
+pats : (ps : List HPat) -> List String ! Div
+pats Nil = Nil
+pats (p :: rest) = pat p :: pats rest
+
+pat : (p : HPat) -> String ! Div
+pat (HPVar x) = ident x
+pat HPWild = "_"
+pat (HPLit l) = literal l
+pat (HPCon c us ps) = sx ("con" :: identAt c us :: pats ps)
+pat (HPAs x q) = sx ("as" :: ident x :: pat q :: Nil)
+pat (HPDot e) = sx ("dot" :: term e :: Nil)
+pat HPSeqNil = "pnil"
+pat (HPSeqCons h tl) = sx ("pcons" :: pat h :: pat tl :: Nil)
+pat (HPImplicit i q) = sx ("pimplicit" :: icitOf i :: pat q :: Nil)
+
+-- A binding, and whether `@terminating` vouches for it and `@hint` offers
+-- it.
+bind : (b : HBind) -> (vouched : Bool) -> (hinted : Bool) -> String ! Div
+bind (HBind x ty r linear) vouched hinted =
+  sx ("bind" :: ident x :: optTerm ty :: term r :: flag "linear" linear :: flag "terminating" vouched :: flag "hint" hinted :: Nil)
+
+letBinds : (bs : List HBind) -> List String ! Div
+letBinds Nil = Nil
+letBinds (b :: rest) = bind b False False :: letBinds rest
+
+typeParams : (ps : List (Id, Maybe HTerm)) -> List String ! Div
+typeParams Nil = Nil
+typeParams ((x, k) :: rest) = sx (ident x :: optTerm k :: Nil) :: typeParams rest
+
+ctors : (cs : List (Id, HCtor)) -> List String ! Div
+ctors Nil = Nil
+ctors ((c, HFields ts) :: rest) = sx (ident c :: sx ("fields" :: terms ts) :: Nil) :: ctors rest
+ctors ((c, HSig ty) :: rest) = sx (ident c :: sx ("sig" :: term ty :: Nil) :: Nil) :: ctors rest
+
+seqOf : (s : Maybe (Id, Id)) -> String
+seqOf Nothing = "-"
+seqOf (Just (n, c)) = sx ("seq" :: ident n :: ident c :: Nil)
+
+dataLine : (d : HData) -> String ! Div
+dataLine d =
+  sx ("data" :: ident d.hname :: sx (typeParams d.hparams) :: optTerm d.hkind :: sx (ctors d.hctors) :: seqOf d.hseq :: flag "linear" d.hlinear :: flag "trait" d.htrait :: Nil)
+
+traitLine : (t : (Id, List Int, List (Int, Int, Int))) -> String
+traitLine (name, supers, methods) = sx ("trait" :: ident name :: sx (superNames supers) :: sx (methodLines methods) :: Nil)
+
+superNames : (ps : List Int) -> List String
+superNames Nil = Nil
+superNames (p :: rest) = ("super@" ++ showInt p) :: superNames rest
+
+methodLines : (ms : List (Int, Int, Int)) -> List String
+methodLines Nil = Nil
+methodLines ((m, i, n) :: rest) = sx (("method@" ++ showInt m) :: showInt i :: showInt n :: Nil) :: methodLines rest
+
+ops : (os : List HOp) -> List String ! Div
+ops Nil = Nil
+ops (HOp x many ty :: rest) = sx ("op" :: ident x :: flag "many" many :: term ty :: Nil) :: ops rest
+
+effectLine : (e : HEffect) -> String ! Div
+effectLine (HEffect x ps os) = sx ("effect" :: ident x :: sx (typeParams ps) :: sx (ops os) :: Nil)
+
+nativeLine : (n : (Id, HTerm)) -> String ! Div
+nativeLine (x, ty) = sx ("native" :: ident x :: term ty :: Nil)
+
+bindLine : (b : (HBind, Bool, Bool)) -> String ! Div
+bindLine (b, vouched, hinted) = bind b vouched hinted
+
+linesOf : {a : Type} -> (f : (x : a) -> String ! Div) -> (xs : List a) -> List String ! Div
+linesOf f Nil = Nil
+linesOf f (x :: rest) = f x :: linesOf f rest
+
+appendL : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
+appendL Nil ys = ys
+appendL (x :: rest) ys = x :: appendL rest ys
+
+concatL : {a : Type} -> (xss : List (List a)) -> List a
+concatL Nil = Nil
+concatL (xs :: rest) = appendL xs (concatL rest)
+
+-- A line each: data types, traits, effects, natives, bindings, then the
+-- body, `main`, and whether the root module is linear.
+@pub
+moduleDump : (m : HModule) -> String ! Div
+moduleDump m =
+  let body = (case m.mbody of { Just e -> sx ("body" :: term e :: Nil) :: Nil; Nothing -> Nil }) in
+  let mainLine = (case m.mmain of { Just u -> sx ("main" :: ("main@" ++ showInt u) :: Nil) :: Nil; Nothing -> Nil }) in
+  let linear = sx ("linear" :: (if m.mlinear then "true" else "false") :: Nil) :: Nil in
+  S.join "\n" (concatL (linesOf dataLine m.mdatas :: linesOf (\(t : (Id, List Int, List (Int, Int, Int))) -> traitLine t) m.mtraits :: linesOf effectLine m.meffects :: linesOf nativeLine m.mnatives :: linesOf bindLine m.mbinds :: body :: mainLine :: linear :: Nil))
