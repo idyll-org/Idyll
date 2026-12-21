@@ -21,7 +21,9 @@
 
 mod doc;
 mod style;
-mod tree;
+/// The tree is the formatter's, and an editor's too: `idyll tree` shows it
+/// (with [`tree::read_lossy`], which reads a file being written).
+pub mod tree;
 
 use idyllic_diagnostics::Diagnostic;
 use idyllic_span::{LineIndex, Span};

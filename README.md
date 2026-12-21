@@ -8,7 +8,7 @@ them. Every variable has a grade that says how many times it is used.
 Effects are tracked in types as rows and handled by handlers. The syntax
 looks like Haskell, or like Agda wherever something is dependent:
 
-```
+```idris
 data Vec : Nat -> Type -> Type where
   Nil : Vec Z a
   Cons : a -> Vec n a -> Vec (S n) a
@@ -144,11 +144,32 @@ commit)`. What meadow a build needs is in `release/requires`.
 `meadowup install idyll` will once the stable tag next moves. It is experimental until it has been run on a phone
 (docs/MOBILE.md).
 
+**For a phone's app.** `idyll build --release --target <triple>` builds a
+package for another system with Silo, as `meadow cut --target` does: for
+Android (`aarch64-linux-android`, `x86_64-linux-android`, with the NDK in
+`ANDROID_NDK_HOME`), for iOS on a Mac with Xcode (`aarch64-apple-ios`,
+`aarch64-apple-ios-sim`, `x86_64-apple-ios`), or for another desktop. A
+program becomes an executable; a package that exports functions to C
+(`@export`) becomes a library of them, `libName.so` for Android and a static
+`libName.a` for iOS, which an app carries. It goes in
+`target/release/<triple>/`, and its path is printed on standard output.
+
 **Working on it.** The Rust implementation, in `compiler/`, `idyll-eval/`
 and `idyll-driver/`, needs a Rust toolchain; the `Makefile` at the root
 builds and tests all three (`make test`), and running programs needs
 `meadow`. boot/, the compiler written in Idyll, is built by the Rust one;
 [boot/README.md](boot/README.md) says how, and how it is checked.
+
+**Paths and `use`.** In the Idyll code here (lib/Std, examples, bench,
+bindings, tests), a module path written more than once in a file is brought
+in with `use` rather than spelled out each time. Import the names, as in
+`use Std.Console (println)`, when none of them is also a name of the file's
+own; otherwise give the module a short name, as in
+`use Std.Collections.Array as A` and then `A.all`, the short names the rest
+of Std uses (`A` Array, `L` List, `V` Vector, `S` String, `C` Char, `I` Int,
+`N` Nat, `R` Result). A name the file brings in and also defines is an
+overload, chosen by type, so `all` inside `Std.Collections.Vector` calls
+`A.all`, never a bare imported `all`. A path written once can stay as it is.
 
 **Building from source.** `scripts/install.sh` builds the checkout it is in
 and installs it in `~/.idyll/bin`: `idyll`, the driver, and `idyllic`, the

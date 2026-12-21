@@ -10,6 +10,8 @@ use Std.Exn (Exn, throw, toResult)
 use Std.Yield (Yield, yield, collect)
 use Logging (collatz, kept, quiet, printed)
 use Backtracking (triangle, all)
+use Std.String (unwords)
+use Std.Collections.List as L
 
 -- State: each line numbered, the next number kept in the state.
 numbered : (lines : List String) -> List String ! State Int
@@ -22,7 +24,7 @@ numbered (line :: rest) =
 -- Exceptions: the mean of some numbers, which there must be some of.
 mean : (xs : [] List Int) -> Int ! Exn String
 mean Nil = throw "the mean of no numbers"
-mean xs = Std.Collections.List.sum xs / Std.Collections.List.length xs
+mean xs = L.sum xs / L.length xs
 
 -- Generators: the Fibonacci numbers below `limit`, yielded one at a time.
 fibs : (a : [] Int) -> (b : [] Int) -> (limit : [] Int) -> () ! {Yield Int, Div}
@@ -37,7 +39,7 @@ showTriangle (a, b, c) = showInt a ++ "-" ++ showInt b ++ "-" ++ showInt c
 
 -- What a run with the log kept found.
 keptReport : (run : (Int, List String)) -> String
-keptReport (n, ms) = showInt n ++ " steps, " ++ showInt (Std.Collections.List.length ms) ++ " messages"
+keptReport (n, ms) = showInt n ++ " steps, " ++ showInt (L.length ms) ++ " messages"
 
 main : () -> () ! Eff
 main () =
@@ -51,5 +53,5 @@ main () =
     "mean of 1 2 3 4: " ++ showResult (toResult (\() -> mean #[1, 2, 3, 4])),
     "mean of nothing: " ++ showResult (toResult (\() -> mean Nil))
   ] in
-  let u7 = putStrLn ("Fibonacci below 100: " ++ Std.String.unwords (Std.Collections.List.map showInt (collect (\() -> fibs 0 1 100)))) in
-  putStrLn ("Right triangles with sides up to 20: " ++ Std.String.unwords (Std.Collections.List.map showTriangle (all (\() -> triangle 20))))
+  let u7 = putStrLn ("Fibonacci below 100: " ++ unwords (L.map showInt (collect (\() -> fibs 0 1 100)))) in
+  putStrLn ("Right triangles with sides up to 20: " ++ unwords (L.map showTriangle (all (\() -> triangle 20))))

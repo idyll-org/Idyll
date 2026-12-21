@@ -15,17 +15,18 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 804 it refuses among them, and 71 corners; one float left (below) |
-| Dependency order | | next |
-| Types | | |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 71 corners; one float left (below) |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
+| Types | | next |
 | Cut | | |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
-grammar, of the parser and of the renamer that the corpus has few of: 1899
-programs, 78 corners of lexing and parsing, and 71 of renaming.
+grammar, of the parser, of the renamer and of dependency order that the
+corpus has few of: 1900 programs, 78 corners of lexing and parsing, 71 of
+renaming, and those 71 with 22 more of dependency order.
 
 ## How it is checked
 
@@ -41,6 +42,7 @@ cd compiler && cargo test --release --test boot   # the comparisons
 cd boot && idyll run -- tokens ../examples/hello/src/Main.idl
 cd boot && idyll run -- parse ../examples/hello/src/Main.idl
 cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd boot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 ```
 
 Each pass ports the Rust pass: the Rust compiler is the reference.
@@ -121,6 +123,36 @@ sides, so that what is compared is which use is of which binder.
 recursive group, in the order written; splitting them into dependency order
 is `idyllic-scc`'s, the next pass, and the dump shows them so.
 
+## Dependency order
+
+`idyllic-scc`'s `scc_module` (`Scc.idl`): each group the renamer left, the
+program's and every `let`'s wherever it is (in a type, a pattern's dot, a
+guard, a handler), split into its strongly connected components by
+Tarjan's algorithm over each binding's free uniques, its edges in order, so
+the components come out as the Rust ones do, dependencies first; a binding
+alone is non-recursive unless it uses itself, is defined by matching with a
+signature, or is a hint with one. Superclass projections, then hints, and
+what they need are moved as far forward as they go (`early_first`). Data
+types are put after those their kinds mention, and, when one mentions a
+definition (`Span = (Int, Int)`, `data T = T Span`), among the groups:
+each after what it mentions, the order `interleave` takes.
+
+The Rust pass orders the whole module, the prelude's group with the
+program's; boot/'s renamer gives the program's part alone. All the
+program's order wants of the prelude's is where its groups are, for a data
+type that mentions one of its definitions (`So (intNe 1 2)`): that is
+worked out once, from the prelude renamed as a program of its own after an
+empty one (`preludeOrder`), its definitions found again by name in the
+scope the prelude left. The prelude's data types mention none of its
+definitions and none of each other in a cycle, so they all come first, and
+its groups in a row, as the order shows them standing in for them.
+
+The dump is the rename dump with what the pass decides: a `let`'s groups
+`(nonrec ..)` and `(rec ..)` in their order, the program's bindings a line
+per group in their order, and each data type with how many of the
+program's groups come before it (`(after n)`); `h::ordered` writes the
+Rust module so, and `rename`'s dump is as it was.
+
 The renamer's tables are cells (`Ref`s) in a record (`Rn`), changed as the
 Rust renamer changes its fields, so that each function is the Rust one's;
 the prelude is renamed once, and each program starts from a copy of the
@@ -167,8 +199,8 @@ waits on:
 The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
-   layout (done), the parser (done), the renamer (done), dependency order,
-   the checker, the lowering to Cut.
+   layout (done), the parser (done), the renamer (done), dependency order
+   (done), the checker, the lowering to Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -193,7 +225,7 @@ the language's roadmap. So far:
 - Every loop over an index is `! Div` (or `@terminating`): the checker sees
   a count up to a bound end only when the bound is tested in the same
   definition, and a lexer's bound is "the byte there is not one of these".
-- A native build of boot/ takes two minutes; it then parses all 1899
+- A native build of boot/ takes two minutes; it then parses all 1900
   programs in eight seconds, and renames them in fifteen.
 - A `case` inside a `let` binding needs parentheses or braces: the `in`
   closes only the innermost block, which is the `case`'s.
@@ -210,6 +242,13 @@ the language's roadmap. So far:
 - `++.` cannot be an operator's name.
 - `record` cannot be a name, and there is no `not`: `if b then False else
   True`, or a function of one's own.
+- A pass that wants part of what an earlier one made, which that one does
+  not hand on, may get it by running the earlier one again on other input
+  (here the prelude renamed as a program), so as not to touch a module
+  another hand is changing; the two are then held together by name.
+- A graph algorithm (Tarjan's, a topological sort) reads well as cells of
+  `Map Int ..` in a record, the Rust one's vectors indexed by place, and
+  `Map Int Bool` serves as a set of uniques.
 - State that is changed all over, as a renamer's tables are, reads best as
   a record of `Ref`s and `effect Renames = {Mut, Div}`: each function is
   then the Rust one's, line for line. A function that is only `! Div` is

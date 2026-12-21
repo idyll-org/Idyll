@@ -18,6 +18,8 @@
 use Std.Console (printLines)
 use Std.Low (Mem, Buffer, Fault, alloca, malloc, free, index, update, read, toList, pushFrame, popFrame, withFrame, runMem, runMemFrom, emptyHeap, leaked, describe)
 use Std.Test (assertEq)
+use Std.String (unwords)
+use Std.Collections.List as L
 
 -- The specification: a list's sum, wrapping at 2^32, as `UInt32`'s `+` does.
 spec : List UInt32 -> UInt32
@@ -136,7 +138,7 @@ checked : (p : (UInt32, Bool)) -> String
 checked (s, ok) = word s ++ (if ok then ", as the specification says" else ", not as the specification says")
 
 bytes : (xs : List UInt8) -> String
-bytes xs = Std.String.unwords (Std.Collections.List.map (\(c : UInt8) -> showInt (toInt c)) xs)
+bytes xs = unwords (L.map (\(c : UInt8) -> showInt (toInt c)) xs)
 
 main : () -> () ! Eff
 main () = printLines #[
@@ -145,7 +147,7 @@ main () = printLines #[
   "reversed: " ++ shown bytes (runMem reversed),
   "read after free: " ++ shown word (runMem afterFree),
   "past the end: " ++ shown word (runMem pastTheEnd),
-  "leaked: " ++ Std.String.unwords (Std.Collections.List.map showInt (leakedBy leaky))
+  "leaked: " ++ unwords (L.map showInt (leakedBy leaky))
 ]
 
 @test

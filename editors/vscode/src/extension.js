@@ -37,7 +37,7 @@ function start() {
     // A sibling module, a manifest or the lockfile a build writes: told to
     // the server when one changes on disk.
     synchronize: {
-      fileEvents: workspace.createFileSystemWatcher("**/{*.idl,Idyll.toml,idyll.lock}"),
+      fileEvents: workspace.createFileSystemWatcher("**/{*.idl,Idyll.toml,Idyll.lock,idyll.lock}"),
     },
     outputChannelName: "Idyll Language Server",
     middleware: {

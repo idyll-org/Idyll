@@ -20,7 +20,7 @@ the list constructor). The layout rule stays as it is. Top-level values and
 functions are defined by equations with no keyword, with their signature on
 a line of its own:
 
-```
+```idris
 double : Int [2] -> Int
 double [n] = n + n
 ```
@@ -829,7 +829,7 @@ from what `idyll.lock` pinned.
   instance is the primitives, and `Nat`'s is `plus` and `times`. This is
   Idris's `Num`. Then a length is written as it is said:
 
-  ```
+  ```idris
   append : {n m : Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (n + m) a
   append Nil ys = ys
   append (Cons x xs) ys = Cons x (append xs ys)
@@ -1723,11 +1723,19 @@ native code. `boot/README.md` has it pass by pass.
   their `use`s, aliases and visibility, signatures paired and their free
   names bound, records, traits' defaults and sequences desugared, a name
   two `use`s give kept with both meanings. Every program agrees with
-  `idyllic-rename`, the 804 it refuses among them, and 71 corners of
+  `idyllic-rename`, the 805 it refuses among them, and 71 corners of
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
-- [ ] **Dependency order** (`idyllic-scc`), which `rename_module` leaves
-  for later: a program's bindings are one recursive group until then.
+- [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
+  Tarjan's components over free uniques in the Rust one's order, groups
+  made non-recursive as it makes them, superclass projections and hints
+  first, nested `let`s everywhere, and data types ordered by their kinds
+  and placed among the groups by the definitions they mention, the
+  prelude's (whose groups are found from the prelude renamed on its own)
+  among them. Its dump shows each `let`'s and the program's groups and
+  where each data type goes. Every program agrees with `idyllic-scc`, and
+  93 corners (the renamer's, and 22 of grouping, hints, superclasses and
+  data types among definitions).
 - [ ] **Types**: the checker.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
@@ -1808,7 +1816,7 @@ Not in Meadow, but they will come up along the way:
   gives the function `map` takes the grade `[n]`, since it is called once
   for each element:
 
-  ```
+  ```idris
   map : {n : Nat} -> {a b : Type} -> (f : [n] (a -> b)) -> (v : [1] Vec n a) -> Vec n b
   ```
 

@@ -37,7 +37,7 @@ struct Cli {
     /// else is an error saying what would have had to be fetched.
     #[arg(long, global = true)]
     offline: bool,
-    /// Refuse anything that would change `idyll.lock`. What CI wants: a build
+    /// Refuse anything that would change `Idyll.lock`. What CI wants: a build
     /// that quietly re-pins a dependency is a build of something nobody
     /// reviewed.
     #[arg(long, global = true)]
@@ -75,6 +75,16 @@ enum Cmd {
         packages: PackageArgs,
         #[command(flatten)]
         profile: ProfileArgs,
+        /// Build for another system, by its triple: a phone's
+        /// (`aarch64-linux-android`, `x86_64-linux-android`,
+        /// `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`)
+        /// or a desktop's (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`,
+        /// ...). Silo builds it, into `target/<profile>/<triple>/`: an
+        /// executable, or the library of what the program exports
+        /// (`libName.so` for Android, a static `libName.a` for iOS). Its path
+        /// is printed on standard output.
+        #[arg(long, value_name = "TRIPLE")]
+        target: Option<String>,
     },
     /// Build a package, then run it: its `main`, or its expression.
     Run {
@@ -86,6 +96,10 @@ enum Cmd {
         package: Option<String>,
         #[command(flatten)]
         profile: ProfileArgs,
+        /// This system's triple, which is all a program can run on here: a
+        /// build for another is `idyll build --target`'s.
+        #[arg(long, value_name = "TRIPLE")]
+        target: Option<String>,
         /// Arguments for the program, after `--`: what `args ()` gives it.
         /// `idyll run -- in.txt -o out` passes `in.txt -o out`.
         #[arg(last = true, value_name = "ARGS")]
@@ -153,7 +167,7 @@ enum Cmd {
     /// Remove what a build wrote: the package's `target` directory, with the
     /// executables and incremental cache in it.
     ///
-    /// Sources, `Idyll.toml` and `idyll.lock` are not touched, and neither is
+    /// Sources, `Idyll.toml` and `Idyll.lock` are not touched, and neither is
     /// anything fetched into the dependency cache, which other packages share.
     Clean {
         /// The package, or a workspace, whose `target` to remove.
@@ -181,7 +195,7 @@ enum Cmd {
         stdout: bool,
     },
     /// Bring a package's dependencies forward to what their branches and tags
-    /// now name, rewriting `idyll.lock`.
+    /// now name, rewriting `Idyll.lock`.
     ///
     /// The manifest is not touched: a dependency keeps the branch or tag it
     /// follows.
@@ -195,6 +209,18 @@ enum Cmd {
         /// Say what would change without changing it.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// The lossless tree of an `.idl` file, for an editor: its every token,
+    /// space and comment, in the nodes of the grammar, after what is wrong
+    /// with it. Only the file is read: nothing is built or checked.
+    Tree {
+        /// The `.idl` file.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+        /// Write it as JSON (`idyll-tree/1`, docs/EDITOR.md), with the
+        /// file's declarations.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -339,15 +365,22 @@ fn command() -> ExitCode {
     match cli.cmd {
         // No subcommand → interactive REPL.
         None => repl::run(&opts, cli.cut),
-        Some(Cmd::Build { path, emit, packages, profile }) => {
+        Some(Cmd::Build { path, emit, packages, profile, target }) => {
             let selected = select(&packages.selection(), &path);
-            let profile = profile.resolve(&path);
+            let mut profile = profile.resolve(&path);
+            if let Some(triple) = &target {
+                profile = exit_on_error(idyll::target::for_build(profile, triple));
+            }
+            let target = target.as_deref();
             match &selected.paths[..] {
-                [one] => build(one, &emit, profile, &opts),
-                many => build_many(many, &emit, profile, &opts),
+                [one] => build(one, &emit, profile, target, &opts),
+                many => build_many(many, &emit, profile, target, &opts),
             }
         }
-        Some(Cmd::Run { path, package, profile, args }) => {
+        Some(Cmd::Run { path, package, profile, target, args }) => {
+            if let Some(triple) = &target {
+                exit_on_error(idyll::target::for_run(triple));
+            }
             let resolved = profile.resolve(&path);
             let selection = Selection { packages: package.into_iter().collect(), ..Selection::default() };
             let selected = select(&selection, &path);
@@ -424,6 +457,18 @@ fn command() -> ExitCode {
             }
             if out.ok() { ExitCode::SUCCESS } else { ExitCode::FAILURE }
         }
+        Some(Cmd::Tree { file, json }) => match idyll::editor::tree::show(&file, json) {
+            Ok(out) => {
+                use std::io::Write;
+                // (a reader that has gone, as `| head` goes, wants no more)
+                let _ = std::io::stdout().lock().write_all(out.as_bytes());
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                status::error(e);
+                ExitCode::FAILURE
+            }
+        },
         Some(Cmd::Update { only, path, dry_run }) => {
             match idyll::update::run(&idyll::update::Options { dir: path, only, dry_run }) {
                 Ok(()) => ExitCode::SUCCESS,
@@ -490,7 +535,7 @@ fn could_not_compile(name: &str, errors: usize) -> ExitCode {
 
 /// Discover and compile the package at `path`, and write what its profile
 /// (or `emit`) asks for.
-fn build(path: &Path, emit: &[String], profile: Resolved, opts: &Options) -> ExitCode {
+fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options) -> ExitCode {
     let started = std::time::Instant::now();
     let out = pipeline::build(path, profile.profile, opts);
     report(&out.problem, &out.reported);
@@ -498,7 +543,7 @@ fn build(path: &Path, emit: &[String], profile: Resolved, opts: &Options) -> Exi
     if out.errors() > 0 {
         return could_not_compile(&name, out.errors());
     }
-    match write_artifacts(&out, &name, emit, profile, opts) {
+    match write_artifacts(&out, &name, emit, profile, target, opts) {
         Ok(profile) => {
             finished(&profile, started);
             ExitCode::SUCCESS
@@ -512,7 +557,7 @@ fn build(path: &Path, emit: &[String], profile: Resolved, opts: &Options) -> Exi
 
 /// [`build`] for several packages of a workspace, sharing what they have in
 /// common. Nothing runs: `run` takes one package.
-fn build_many(paths: &[PathBuf], emit: &[String], profile: Resolved, opts: &Options) -> ExitCode {
+fn build_many(paths: &[PathBuf], emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options) -> ExitCode {
     let started = std::time::Instant::now();
     let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
     let out = pipeline::build_each(&paths, profile.profile, opts);
@@ -522,7 +567,7 @@ fn build_many(paths: &[PathBuf], emit: &[String], profile: Resolved, opts: &Opti
     }
     let mut used = profile;
     for (built, path) in out.each.iter().zip(&paths) {
-        match write_artifacts(built, &name_of(built, path), emit, profile, opts) {
+        match write_artifacts(built, &name_of(built, path), emit, profile, target, opts) {
             Ok(p) => used = p,
             Err(e) => {
                 status::error(e);
@@ -537,8 +582,17 @@ fn build_many(paths: &[PathBuf], emit: &[String], profile: Resolved, opts: &Opti
 /// Write what a build of a program makes: an executable, for a Silo build
 /// -- or what `emit` asks for instead. A package with nothing to run is
 /// only checked. Answers the profile as it turned out: a Silo build nobody
-/// asked for gives way to Glade when it cannot be had.
-fn write_artifacts(out: &BuildOutput, name: &str, emit: &[String], profile: Resolved, opts: &Options) -> Result<Resolved, String> {
+/// asked for gives way to Glade when it cannot be had. For a `target`, the
+/// executable (or library) is built for that system, and where it went is
+/// printed on standard output, for a script to take.
+fn write_artifacts(
+    out: &BuildOutput,
+    name: &str,
+    emit: &[String],
+    profile: Resolved,
+    target: Option<&str>,
+    opts: &Options,
+) -> Result<Resolved, String> {
     if !out.runnable() {
         if !emit.is_empty() {
             status::warning(format!("`{name}` has nothing to run, so nothing to emit: give it a `main`, or an expression"));
@@ -573,8 +627,13 @@ fn write_artifacts(out: &BuildOutput, name: &str, emit: &[String], profile: Reso
     if !exe {
         return Ok(profile);
     }
-    match executable(out, &linked, root, name, profile) {
-        Ok(_) => Ok(profile),
+    match executable_for(out, &linked, root, name, profile, target) {
+        Ok(made) => {
+            if target.is_some() {
+                println!("{}", idyll::workspace::shown(&made));
+            }
+            Ok(profile)
+        }
         Err(native::Failure::Unavailable(why)) if !wants("exe") && profile.fallback().is_some() => {
             status::warning(format!("`{name}` was not built into native code: {why}; it runs on Glade"));
             Ok(profile.fallback().expect("checked"))
@@ -592,19 +651,44 @@ fn executable(
     name: &str,
     profile: Resolved,
 ) -> Result<PathBuf, native::Failure> {
-    let exe = artifacts::exe_path(root, profile.profile, name);
-    if out.fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
+    executable_for(out, linked, root, name, profile, None)
+}
+
+/// [`executable`], for the system `target` names, or this one: for another,
+/// what Silo builds for it, under its triple, and known by the package and
+/// the triple together.
+fn executable_for(
+    out: &BuildOutput,
+    linked: &idyllic::pipeline::Output,
+    root: &Path,
+    name: &str,
+    profile: Resolved,
+    target: Option<&str>,
+) -> Result<PathBuf, native::Failure> {
+    let exe = match target {
+        Some(triple) => {
+            let library = idyllic::meadow::is_library(native::cut(linked)?);
+            artifacts::built_for_path(root, profile.profile, triple, name, library)
+        }
+        None => artifacts::exe_path(root, profile.profile, name),
+    };
+    let fingerprint = out.fingerprint.map(|f| native::keyed(f, target));
+    if fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
         return Ok(exe);
     }
     let cut = native::cut(linked)?;
-    status::status("Building", format!("{name} with Silo ({})", idyll::workspace::shown(&exe)));
-    native::compile(cut, &exe, out.fingerprint)?;
+    let to = idyll::workspace::shown(&exe);
+    match target {
+        Some(triple) => status::status("Building", format!("{name} with Silo for {triple} ({to})")),
+        None => status::status("Building", format!("{name} with Silo ({to})")),
+    }
+    native::compile_for(cut, &exe, name, fingerprint, target)?;
     Ok(exe)
 }
 
-/// Build the package at `path` and run it.
 /// `idyll test`: the package built with its tests for its program, and each
-/// test run on Glade in a process of its own (`idyll::testing`); it fails if
+/// test run in a process of its own (`idyll::testing`), on the profile's
+/// runtime: Glade, or an executable Silo builds of the tests; it fails if
 /// any did.
 fn test(path: &Path, profile: Resolved, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
     let started = std::time::Instant::now();
@@ -619,10 +703,29 @@ fn test(path: &Path, profile: Resolved, opts: &Options, selection: &idyllic::pip
         status::error(format!("`{name}`'s tests were not lowered to Cut: {}", linked.not_lowered.join("; ")));
         return ExitCode::FAILURE;
     };
+    let mut profile = profile;
+    let mut exe = None;
+    if profile.backend == Backend::Silo {
+        match tests_executable(&out, cut, &name, profile) {
+            Ok(made) => exe = Some(made),
+            Err(native::Failure::Unavailable(why)) if profile.fallback().is_some() => {
+                status::warning(format!("`{name}`'s tests were not built into native code: {why}; running them on Glade"));
+                profile = profile.fallback().expect("checked");
+            }
+            Err(e) => {
+                status::error(e.to_string());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let runner = match &exe {
+        Some(exe) => idyll::testing::Runner::Silo(exe),
+        None => idyll::testing::Runner::Glade(cut),
+    };
     finished(&profile, started);
     status::status("Running", format!("`{name}`'s tests"));
     let threads = std::thread::available_parallelism().map_or(1, usize::from);
-    match idyll::testing::run_each(cut, threads) {
+    match idyll::testing::run_each_on(runner, threads) {
         Ok(told) => {
             print!("{}", idyll::testing::report(&told));
             if told.iter().all(|t| t.passed) { ExitCode::SUCCESS } else { ExitCode::FAILURE }
@@ -634,6 +737,22 @@ fn test(path: &Path, profile: Resolved, opts: &Options, selection: &idyllic::pip
     }
 }
 
+/// The executable Silo builds of a package's tests, `cut`, in its `target`
+/// for the profile: what `idyll test` runs each test with on Silo.
+fn tests_executable(out: &BuildOutput, cut: &str, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
+    let Some((root, _)) = &out.package else {
+        return Err(native::Failure::Unavailable("a file of its own has no `target` to put an executable in".into()));
+    };
+    let exe = artifacts::tests_exe_path(root, profile.profile, name);
+    let shown = idyll::workspace::shown(&exe);
+    if idyllic::meadow::is_library(cut) {
+        return Err(native::Failure::Failed(format!("`{name}`'s tests export functions to C, so Silo builds them into a library, not a program to run ({shown})")));
+    }
+    idyll::testing::executable(cut, &exe, || status::status("Building", format!("{name}'s tests with Silo ({shown})")))?;
+    Ok(exe)
+}
+
+/// Build the package at `path` and run it.
 fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String]) -> ExitCode {
     let started = std::time::Instant::now();
     let out = pipeline::build(path, profile.profile, opts);

@@ -109,6 +109,10 @@ pub enum Kind {
     InterpRest,
     InterpHole,
     EmptyRow,
+    /// What [`read_lossy`] could not read as an item: its tokens as they
+    /// are, up to the `;` (written or the layout's) or the block's close
+    /// after it.
+    Error,
 
     // tokens
     OpenBrace,
@@ -337,7 +341,131 @@ pub fn read(src: &str, lexed: &LexOutput, laid: &LayoutOutput) -> Result<Syntax,
     Ok(Syntax::Branch(r.open.pop().expect("the file's node stays open")))
 }
 
+/// `src` as a tree whatever is in it, and where reading stopped in each item
+/// that could not be read: what `idyll tree` shows an editor of a file being
+/// written. An item the grammar has no rule for is an [`Kind::Error`] node of
+/// its tokens, up to the `;` or the close of the file's block after it, and
+/// what comes after it is read on; so every byte of the source is still in
+/// the tree, in order, however broken the program is. A program the parser
+/// accepts is read as [`read`] reads it.
+///
+/// The layout leaves out a `}` that closes nothing, which is put back here as
+/// an error token. And an item is also ended by a line that starts at the
+/// column of the file's items, whatever brackets are open: a `(` not closed
+/// takes no more than its own item with it.
+pub fn read_lossy(src: &str, lexed: &LexOutput, laid: &LayoutOutput) -> (Syntax, Vec<usize>) {
+    let is_virtual = |t: &Token| matches!(t, Token::VLBrace | Token::VRBrace | Token::VSemi);
+    let kept: std::collections::HashSet<(usize, usize)> =
+        laid.tokens.iter().filter(|t| !is_virtual(&t.node)).map(|t| (t.span.start, t.span.end)).collect();
+    let mut left_out =
+        lexed.tokens.iter().filter(|t| t.node != Token::Newline && !kept.contains(&(t.span.start, t.span.end))).peekable();
+    let mut tokens = Vec::with_capacity(laid.tokens.len());
+    for t in &laid.tokens {
+        if !is_virtual(&t.node) {
+            while let Some(gone) = left_out.next_if(|g| g.span.start < t.span.start) {
+                tokens.push(idyllic_span::Spanned::new(Token::Error, gone.span));
+            }
+        }
+        tokens.push(t.clone());
+    }
+    // what is left out after the last token goes before the virtual tokens
+    // that end the file
+    let mut at = tokens.len();
+    while at > 0 && is_virtual(&tokens[at - 1].node) {
+        at -= 1;
+    }
+    let rest: Vec<_> = left_out.map(|g| idyllic_span::Spanned::new(Token::Error, g.span)).collect();
+    tokens.splice(at..at, rest);
+    // where a line starts at the column of the file's items
+    let mut starts = Vec::new();
+    let (mut column, mut end) = (None, 0);
+    for t in tokens.iter().filter(|t| !is_virtual(&t.node)) {
+        let before = &src[end..t.span.start];
+        if end == 0 || before.contains(['\n', '\r', '\x0c']) {
+            let line = src[..t.span.start].rfind(['\n', '\r', '\x0c']).map_or(0, |i| i + 1);
+            let col = t.span.start - line;
+            if *column.get_or_insert(col) == col {
+                starts.push(t.span.start);
+            }
+        }
+        end = t.span.end;
+    }
+    let laid = LayoutOutput { tokens, errors: Vec::new() };
+    let lexemes = lexemes(src, trivia_of(src, lexed), &laid);
+    let tokens: Vec<usize> = (0..lexemes.len()).filter(|&i| lexemes[i].token.is_some()).collect();
+    let mut r = Reader { lexemes, tokens, pos: 0, cursor: 0, open: Vec::new(), offset: 0 };
+    let mut stuck = Vec::new();
+    r.open.push(Branch { kind: Kind::File, from: 0, kids: Vec::new() });
+    if r.at(Token::VLBrace) {
+        r.advance();
+    }
+    loop {
+        let read = match r.nth(0) {
+            None => break,
+            Some(Token::Semi) => r.node(Kind::WrittenSemi, |r| Ok(r.advance())),
+            Some(Token::VSemi) => r.node(Kind::LaidSemi, |r| Ok(r.advance())),
+            // the file's own close: the last token there is
+            Some(Token::VRBrace) if r.pos + 1 == r.tokens.len() => {
+                r.advance();
+                break;
+            }
+            _ => {
+                let (pos, cursor, offset, kids) = (r.pos, r.cursor, r.offset, r.open[0].kids.len());
+                match r.item() {
+                    Ok(()) => Ok(()),
+                    Err(at) => {
+                        // read again, as tokens: what was read of it is
+                        // taken back, the kinds it gave its tokens too
+                        stuck.push(at);
+                        r.open.truncate(1);
+                        r.open[0].kids.truncate(kids);
+                        for l in &mut r.lexemes[cursor..r.cursor] {
+                            if let Some(t) = &l.token {
+                                l.kind = kind_of(t);
+                            }
+                        }
+                        (r.pos, r.cursor, r.offset) = (pos, cursor, offset);
+                        r.node(Kind::Error, |r| Ok(r.skip_item(&starts)))
+                    }
+                }
+            }
+        };
+        read.expect("a separator, or an error node, is always read");
+    }
+    // what is left, trailing space and comments, is the file's
+    while r.cursor < r.lexemes.len() {
+        r.take();
+    }
+    (Syntax::Branch(r.open.pop().expect("the file's node stays open")), stuck)
+}
+
+fn is_virtual(t: &Token) -> bool {
+    matches!(t, Token::VLBrace | Token::VRBrace | Token::VSemi)
+}
+
 impl Reader {
+    /// The tokens of an item that cannot be read: at least one, and on up to
+    /// the `;` or the block's close that ends it, past any brackets opened in
+    /// it, or up to a line starting at one of `starts`.
+    fn skip_item(&mut self, starts: &[usize]) {
+        let mut depth = 0usize;
+        let mut first = true;
+        while let Some(t) = self.nth(0) {
+            let from = self.lexemes[self.tokens[self.pos]].from;
+            if !first && starts.binary_search(&from).is_ok() && !is_virtual(t) {
+                break;
+            }
+            match t {
+                Token::Semi | Token::VSemi | Token::RBrace | Token::VRBrace if depth == 0 && !first => break,
+                Token::LBrace | Token::VLBrace | Token::LParen | Token::LBracket => depth += 1,
+                Token::RBrace | Token::VRBrace | Token::RParen | Token::RBracket => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+            self.advance();
+            first = false;
+        }
+    }
+
     fn nth(&self, n: usize) -> Option<&Token> {
         self.tokens.get(self.pos + n).and_then(|&i| self.lexemes[i].token.as_ref())
     }

@@ -1,6 +1,8 @@
 -- The running program, beyond the prelude's `Process` effect (`exit`,
 -- `argv`, `args`, `getEnv`, ...).
 
+use Std.Maybe (withDefault, isJust)
+
 -- How many arguments the program was given.
 @pub
 argCount : () -> Int ! Process
@@ -19,12 +21,12 @@ argIn xs i = case arrayIndex xs i of
 -- The environment variable, or `fallback` if it is not set.
 @pub
 envOr : (fallback : String) -> (name : String) -> String ! Process
-envOr fallback name = Std.Maybe.withDefault fallback (getEnv name)
+envOr fallback name = withDefault fallback (getEnv name)
 
 -- Whether the environment variable is set.
 @pub
 hasEnv : (name : String) -> Bool ! Process
-hasEnv name = Std.Maybe.isJust (getEnv name)
+hasEnv name = isJust (getEnv name)
 
 -- End the program, successfully.
 @pub
