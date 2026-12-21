@@ -1,5 +1,4 @@
--- Rock paper scissors, at the terminal, after Meadow's
--- `examples/RockPaperScissors`.
+-- Rock paper scissors, at the terminal.
 --
 -- The point of the example is the two effects. `Console` reads what you
 -- type and `Random` picks for the machine, and neither is a special case:

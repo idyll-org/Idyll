@@ -1,4 +1,4 @@
--- The clock, as Meadow's `Std.Time`: the prelude's `Time` effect, which
+-- The clock: the prelude's `Time` effect, which
 -- with no handler the runtime answers from the real clock; and with
 -- `withClock`, from whatever time you say, which is the point: code that
 -- looks at the time is usually the hardest to test, and here it is a
@@ -11,8 +11,7 @@
 -- dates are written the way a person reads them (`formatNanos`,
 -- `formatTimestamp`).
 --
--- Meadow's `utc` gives an anonymous record; Idyll's records are declared, so
--- here it is a `DateTime`.
+-- `utc` gives a `DateTime`, a declared record.
 
 use Std.String as S
 use Std.Num.Int (abs)

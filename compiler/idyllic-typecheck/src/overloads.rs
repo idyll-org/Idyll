@@ -1,5 +1,4 @@
-//! **Names with more than one meaning**, chosen by type, as Meadow chooses
-//! them (after Idris).
+//! **Names with more than one meaning**, chosen by type (after Idris).
 //!
 //! A module's own top-level names and what its `use`s bring are one layer,
 //! where a clash is an overload: the renamer keeps every meaning a name may

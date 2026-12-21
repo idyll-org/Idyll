@@ -1,5 +1,5 @@
-//! Lowering to Cut, the shared back end's upper IR (`docs/CUT.md` in the
-//! Meadow repository).  Until the back end's parser and reference
+//! Lowering to Cut, the runtimes' upper IR (`docs/CUT.md` in the
+//! Glade repository).  Until the back end's parser and reference
 //! interpreter run it, what is checked is the text: that each construct
 //! lowers to what the spec says it is.  Fresh names are numbered; the tests
 //! read them with the numbers left out (`n_1` as `n_N`).
@@ -628,7 +628,7 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         ))
         .expect("lowers");
         let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
-        let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
+        let exe = idyllic::runtime::build(&text, idyllic::runtime::Runtime::Silo, &dir, "loop").expect("native code");
         let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
         let status = format!("/proc/{}/status", running.id());
         let mut most = 0;

@@ -1,9 +1,9 @@
-//! The Idyll **build system**, as Meadow's: filesystem package discovery
+//! The Idyll **build system**: filesystem package discovery
 //! ([`package`], [`workspace`]), dependencies fetched from git and pinned in
 //! `Idyll.lock` ([`git`], [`lock`], [`semver`]), the package graph compiled in
 //! order with each unchanged package read back from the last build
 //! ([`pipeline`], [`incremental`]), and programs lowered to Cut and run on
-//! Meadow's runtimes: Glade, or Silo for native code ([`native`]).
+//! Idyll's runtimes: Glade, or Silo for native code ([`native`]).
 //!
 //! The REPL's searching is here too: [`find`] (by name, or by type, as
 //! Hoogle does), [`prove`] (a term of a type), and the pop-ups that show

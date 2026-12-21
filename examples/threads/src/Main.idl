@@ -1,7 +1,7 @@
--- Green threads (`Std.Thread`) and transactions (`Std.Stm`), as Meadow's:
--- work handed to threads and answered through `await`, a channel that
--- several threads feed and one drains, and accounts that transactions move
--- money between, which no thread ever sees half moved.
+-- Green threads (`Std.Thread`) and transactions (`Std.Stm`): work handed to
+-- threads and answered through `await`, a channel that several threads feed
+-- and one drains, and accounts that transactions move money between, which
+-- no thread ever sees half moved.
 use Std.Thread as Thread
 use Std.Stm as Stm
 

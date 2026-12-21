@@ -1,5 +1,4 @@
--- A tour of the language in one runnable program, after Meadow's
--- `examples/Tour`:
+-- A tour of the language in one runnable program:
 --
 --   idyll run
 --

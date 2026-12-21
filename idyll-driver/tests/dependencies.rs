@@ -612,9 +612,9 @@ fn two_copies_of_a_package_declare_two_types() {
     std::fs::write(dir.join("src/Main.idl"), "use Maker (aTag)\nuse Taker (takeTag)\n\ntakeTag aTag\n").unwrap();
     let out = build_in(&dir, "rel-types", |_| {});
     let said = format!("{:?}", said(&out));
-    // One package's `Tag` is not the other's. (Meadow's message also says
-    // which is which by version -- `Tag (from Widget@0.1.0)` -- which Idyll's
-    // does not yet: both are printed `Tag`.)
+    // One package's `Tag` is not the other's. (The message does not yet say
+    // which is which by version, as `Tag (from Widget@0.1.0)` would: both are
+    // printed `Tag`.)
     assert!(said.contains("type mismatch: expected Tag, but this has type Tag"), "{said}");
 }
 

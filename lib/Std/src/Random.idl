@@ -1,4 +1,4 @@
--- Random numbers, as Meadow's `Std.Random`: the prelude's `Random` effect,
+-- Random numbers: the prelude's `Random` effect,
 -- which with no handler the runtime answers with real entropy, and a pure
 -- generator to handle it with when the same numbers are wanted twice:
 -- `withSeed 42 (\u -> between 1 7)` is the same roll every time, which is
@@ -102,12 +102,12 @@ seededFrom act = handle act () with
 
 -- --- derived -----------------------------------------------------------------
 
--- From `lo` up to but not including `hi`: `intBetween`, by Meadow's name.
+-- From `lo` up to but not including `hi`: `intBetween`, by a shorter name.
 @pub
 between : (lo : Int) -> (hi : Int) -> Int ! Random
 between lo hi = intBetween lo hi
 
--- From 0 up to 1. Meadow's runtimes give its own operation this way, from
+-- From 0 up to 1. Glade and Silo give its own operation this way, from
 -- the top 53 bits of a number, so it is the same number whether they or
 -- `withSeed` answer.
 @pub

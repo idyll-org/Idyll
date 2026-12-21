@@ -252,7 +252,7 @@ fn what_c_may_call_is_kept_when_linked_from_compiled_packages() {
     let exports: Vec<&str> = cut.lines().filter(|l| l.starts_with("export ")).collect();
     assert_eq!(exports.len(), 2, "{cut}");
     assert!(exports.iter().any(|l| l.starts_with("export \"twice\"")) && exports.iter().any(|l| l.starts_with("export \"version\"")), "{exports:?}");
-    assert!(idyllic::meadow::is_library(&cut));
+    assert!(idyllic::runtime::is_library(&cut));
 }
 
 #[test]

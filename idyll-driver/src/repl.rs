@@ -1,10 +1,10 @@
 //! The REPL.  What an entry *means* — checking it with the declarations made
 //! so far in scope — is the compiler's business ([`Session`]); this module is
-//! the line editing, history, commands and the tour around it.  Much of it
-//! follows Meadow's REPL: Tab completion, the `Ctrl-F` finder, an entry that
+//! the line editing, history, commands and the tour around it.  It has
+//! Tab completion, the `Ctrl-F` finder, an entry that
 //! submits itself once it is whole, `:t`, `:module` and `:time`.  An entry
-//! runs on Glade, Meadow's bytecode, as every Idyll program does: it is
-//! lowered to Cut and handed to `meadow cut`.  Idyll adds proof search (`:prove`, and `?` in the finder) and
+//! runs on Glade, Idyll's bytecode VM, as every Idyll program does: it is
+//! lowered to Cut and handed to `glade run`.  Idyll adds proof search (`:prove`, and `?` in the finder) and
 //! `:ir`, a pop-up of what a block of code is at each stage of the compiler.
 
 use idyll::complete;
@@ -219,9 +219,9 @@ fn join_continuations(input: &str) -> String {
 /// indentation, and two more after something that opens a block or a body
 /// (`where`, `of`, `=`, ...).  In the source's columns, which are what
 /// layout reads: continuation lines show two columns left of where they sit
-/// in the source, having no prompt.  (Meadow pads them by the prompt's width
-/// and takes it off again; Idyll's layout would be broken by that when a
-/// line is pasted, or read from a pipe, without the padding.)
+/// in the source, having no prompt.  (Padding them by the prompt's width and
+/// taking it off again would break layout when a line is pasted, or read
+/// from a pipe, without the padding.)
 fn auto_indent(before: &str) -> String {
     let own = before.rsplit('\n').next().unwrap_or("");
     let indent = own.len() - own.trim_start().len();

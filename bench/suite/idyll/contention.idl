@@ -1,6 +1,6 @@
--- Meadow's benchmarks/tasks/contention/contention.mw: eight threads moving
--- money between sixteen accounts, a hundred and fifty thousand transfers in
--- all, each reading two accounts and writing two as one transaction.
+-- Eight threads moving money between sixteen accounts, a hundred and fifty
+-- thousand transfers in all, each reading two accounts and writing two as
+-- one transaction.
 use Std.Console (println)
 use Std.Thread as Thread
 use Std.Stm as Stm

@@ -310,7 +310,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
 
 /// The instance of trait `t` that `@derive` writes for the data type `d`,
 /// the `k`th it derives: each of its parameters given the trait too, and
-/// its methods by the constructors, as Meadow's derived instances are.
+/// its methods by the constructors.
 /// `Display` and `Debug` render a constructor and its fields, `Just(5)`;
 /// `PartialEq` says two values are the same constructor with equal fields;
 /// `PartialOrd` orders them by constructor, in the order they are

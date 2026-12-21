@@ -32,7 +32,7 @@
 //! backend = "glade"
 //! ```
 //!
-//! `backend` says which of Meadow's runtimes runs the program: Glade, its
+//! `backend` says which of Idyll's runtimes runs the program: Glade, its
 //! bytecode (`"glade"`, debug's), or Silo, which builds an executable
 //! (`"silo"`, release's).
 //!

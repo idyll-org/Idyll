@@ -3,9 +3,9 @@
 The bootstrap: Idyll's compiler written again in Idyll, so that Idyll
 builds itself. It is the same compiler as the Rust one (`compiler/`),
 written a pass at a time, and each pass is held to the Rust compiler's on
-the same programs before the next is begun, as MeadowBoot was to Meadow's.
-It takes over from front/, the compiler written in Meadow, which was
-removed with Meadow; what front/ had and the Rust compiler has not is to
+the same programs before the next is begun. It takes over from front/,
+the compiler that shipped as `idyll` before it, which was removed from
+the repository; what front/ had and the Rust compiler has not is to
 come here (*front/'s features, to port*, below).
 
 ## Where it is
@@ -17,23 +17,24 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 71 corners; one float left (below) |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | | next |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Check.idl` | begun: the first slice (below) agrees with `idyllic-typecheck` on every program it checks, 850 of them and the 815 refused before it, and 19 corners; 246 left `(unsupported ..)`, nearly all for effects |
 | Cut | | |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
-grammar, of the parser, of the renamer and of dependency order that the
-corpus has few of: 1900 programs, 78 corners of lexing and parsing, 71 of
-renaming, and those 71 with 22 more of dependency order.
+grammar, of the parser, of the renamer, of dependency order and of the
+checker that the corpus has few of: 1911 programs (boot/'s sources grow
+with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
+22 more of dependency order, and 19 of checking.
 
 ## How it is checked
 
 `IdyllBoot <pass> FILES...` writes each file's dump after a line
 `== <file>`. `compiler/idyllic/tests/boot.rs`
 builds boot/ with the Rust compiler, as native code on Silo (`idyllic boot
--o ..`, which needs `meadow` on the `PATH`), runs it over every program,
+-o ..`, which needs `silo` on the `PATH`), runs it over every program,
 and compares each dump with what the Rust pass makes of the same program,
 written the same way, with the harness in `tests/support/differential.rs`.
 
@@ -43,7 +44,10 @@ cd boot && idyll run -- tokens ../examples/hello/src/Main.idl
 cd boot && idyll run -- parse ../examples/hello/src/Main.idl
 cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 cd boot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
+cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 ```
+
+(`idyll run` runs it where it builds it, so `types` wants its paths whole.)
 
 Each pass ports the Rust pass: the Rust compiler is the reference.
 
@@ -161,9 +165,81 @@ each). What is wrong is counted, not said: a program with anything wrong
 is `(error)`, as on the Rust side. The one program with a float the parser
 cannot yet print (above) that renames is counted `(unsupported)`.
 
+## The checker
+
+`idyllic-typecheck`'s `check_module`, ported in slices: what a slice
+cannot check yet makes the program `(unsupported <what>)`, which the tests
+count apart, and every program it does check must come out as the Rust
+checker's, errors and all. The dump (`tests/support/differential.rs`'s
+`typed`, front/'s as it was) is each of the program's declarations with
+its type, the type of its expression, and each error by its kind, a line
+each, sorted; metavariables numbered by where they first appear
+(`renumbered_by(d, '?')`).
+
+The modules are the Rust checker's: Core and its printing (`Core.idl`,
+`core.rs`), grades (`Grades.idl`), values (`Value.idl`), normalisation by
+evaluation and unfolding (`Eval.idl`, `eval.rs` with `termination.rs`'s
+`unfold`), unification with pattern unification and pruning
+(`Unify.idl`), the elaborator with grades worked out from uses, generalised
+signatures, closing a declaration, number literals, dependent matching
+after Cockx & Abel, auto arguments and instances, and what is local and
+recursive (`Elab.idl`: `elab.rs`, `closing.rs`, `literals.rs`,
+`matching.rs`, `auto.rs`, `overloads.rs`'s `resolve`), data types
+(`Datas.idl`), strict positivity (`Positivity.idl`), the size-change
+termination checker (`Termination.idl`), and the module (`Check.idl`).
+The state is a record of `Ref`s (`State.idl`'s `Tc`), changed in place as
+the Rust `Checker`'s fields are; a trial on a copy (`*self = saved`) is
+`copyTc` and `restoreTc`.
+
+What a value is that the Rust checker keeps by address (an atom of a grade
+under a binder, a stuck `case` in a key) is written with a `\u{1}` here,
+and makes the program unsupported if it is ever compared or printed.
+
+**The prelude.** The Rust checker checks the prelude as part of each
+module. Here it is checked once, as a program of its own: renamed after an
+empty one, but with no prelude under it (`Main.asPrelude`), as the Rust
+renamer renames the prelude itself (so what derived instances compare with
+is the prelude's own `==`); and each program is checked from a copy of the
+checker and the context it leaves. Its uniques are the ones the program's
+renamer gives the prelude's names. What of it this slice cannot check (the
+effects, their operations and what uses them) is left *unavailable*: a
+name with no meaning here, which a program that uses it, or a search that
+meets it, says is unsupported. `IdyllBoot prelude-log` lists what is left
+so, and any error found there, which there should be none of.
+
+**The first slice** (`types1`): the core language (Core, values,
+evaluation, quoting, unification, metavariables and pruning, universes),
+grades and usage with parameters' grades worked out from their uses,
+definitions with and without signatures, signatures generalised over what
+they leave out, lambdas, Pi types, `let` and `let [x]`, boxes, holes and
+goals, literals (numbers read at the type wanted, deferred while it is not
+known, through `Integer`'s `fromInt` at a type variable), implicit and
+auto arguments (the search, superclasses, instances checked for orphans
+and overlaps, methods of known instances specialized), data types with
+kinds, indices and constructor signatures, strict positivity, dependent
+pattern matching with its errors (missing, unreachable, impossible
+clauses, absurd cases), `if` and `case`, guards, termination by size
+change with its measures on `Int`, local recursive groups judged when
+their definition closes, unfolding in types, array literals.
+
+What the next slices are, in order of what the corpus wants:
+
+1. **Effects and handlers** (`handlers.rs`, `lib.rs`'s `world`,
+   `unhandled` and `check_main`): the prelude's effects and operations,
+   `effect` declarations, rows of a program's own, `handle`, `main`.
+   About 200 programs.
+2. **Sized numbers and floats**: `Lit::Word` and `Float32` (literals read
+   at `Int8` .. `UInt64` and `Float32`, `NumberTooLarge`), floats printed
+   as the Rust checker prints them.
+3. **Sequences** (`sequences.rs`): `#[a, b]` and its patterns, `@seq`.
+4. **Overloaded names** (`overloads.rs`): a name two `use`s give, chosen
+   by type; and modules written inside a file (qualified names in the dump).
+5. **Linear types** (`linear.rs`): inert without `MArray`, so for Std.
+6. **Std**: packages compiled apart, `packages.rs`.
+
 ## front/'s features, to port
 
-front/, the compiler written in Meadow, was the `idyll` that shipped, and
+front/, the earlier compiler, was the `idyll` that shipped, and
 had these, which the Rust compiler has not. They were removed with it, and
 come here once the passes they stand on are (most need the checker). front/
 itself is in `port/front/`, unbuilt, the source they are ported from;
@@ -200,7 +276,7 @@ The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
    layout (done), the parser (done), the renamer (done), dependency order
-   (done), the checker, the lowering to Cut.
+   (done), the checker (its first slice done), the lowering to Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -209,10 +285,9 @@ The order, each step checked before the next:
    with the Rust compiler as stage 0 until a release built without it has
    passed everything once.
 
-After that, and not before: Meadow's compiler in Idyll (Meadow's
-`docs/MEADOW-IN-IDYLL.md`, ported from MeadowBoot), and both runtimes,
-Glade and Silo, in Idyll's low-level fragment (`docs/LOW.md`), matching
-the Rust runtimes exactly, behind the C interface they have now.
+After that, and not before: both runtimes, Glade and Silo, in Idyll's
+low-level fragment (`docs/LOW.md`), matching the Rust runtimes exactly,
+behind the C interface they have now.
 
 ## Writing it
 
@@ -249,3 +324,24 @@ the language's roadmap. So far:
   a record of `Ref`s and `effect Renames = {Mut, Div}`: each function is
   then the Rust one's, line for line. A function that is only `! Div` is
   taken where one `! {Mut, Div}` is wanted.
+- A module cannot share its name with a type it declares (`Grade` in
+  `Grade.idl`): `use Grade (Grade)` and `G.x` then mean the type. The
+  grades are `Grades.idl`.
+- `inf` is a keyword (the grade `∞`), and so is `data`: neither can name a
+  variable.
+- A `let` cannot take a tuple apart, `let (a, b) = e in ..`: write `case e
+  of` with the rest of the block under its one alternative.
+- A `case` inside explicit braces needs braces of its own, or the `}` that
+  closes the outer ones closes nothing.
+- A string has no `\u{..}` escape: `charString (charFromCode 1)`.
+- A derived `PartialEq` is not seen by the modules that `use` the type:
+  give it a function of its own (`Grades.eq`).
+- A function that takes a function of `{Mut, Div}` takes a lambda that is
+  only `Div`, but not the other way round: a walk over a tree that
+  callbacks write cells in (`Core.transform`) is `{Mut, Div}` throughout.
+- A trial on a copy of a checker whose state is cells is a copy of every
+  cell and a putting back of every one (`State.copyTc`, `restoreTc`), but
+  for the flag that says the program is beyond the checker, which a trial
+  must not lose.
+- A native build of boot/ with the checker takes six to eight minutes;
+  checking all 1911 programs then takes about two.

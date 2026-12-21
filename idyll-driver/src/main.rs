@@ -49,7 +49,7 @@ struct Cli {
     #[arg(long, global = true)]
     ascii: bool,
     /// Print the Cut each program is lowered to before its result: what
-    /// Meadow's runtimes are given.
+    /// Idyll's runtimes are given.
     #[arg(long, global = true)]
     cut: bool,
     /// In the REPL: dump the HIR (after renaming and the SCC pass) for each
@@ -68,7 +68,7 @@ enum Cmd {
         path: PathBuf,
         /// What to write, in place of what a build writes by default -- an
         /// executable, for a release build: `cut` (the program as Cut, which
-        /// Meadow's runtimes run) or `exe`. Comma-separated, or repeated.
+        /// Idyll's runtimes run) or `exe`. Comma-separated, or repeated.
         #[arg(long, value_name = "KIND", value_delimiter = ',', value_parser = ["cut", "exe"])]
         emit: Vec<String>,
         #[command(flatten)]
@@ -294,7 +294,7 @@ fn select(selection: &Selection, path: &Path) -> Selected {
 /// `--release` / `--debug` — the build profile — plus the backend, which
 /// overrides whatever the profile chose.
 ///
-/// Debug is the default: the program runs on Glade, Meadow's bytecode.
+/// Debug is the default: the program runs on Glade, Idyll's bytecode VM.
 /// Release builds it into native code with Silo. Either can be overridden,
 /// here or in the package's `Idyll.toml`.
 #[derive(clap::Args)]
@@ -305,7 +305,7 @@ struct ProfileArgs {
     /// Build with the debug profile (the default).
     #[arg(long)]
     debug: bool,
-    /// Which of Meadow's runtimes runs the program: `glade` (its bytecode)
+    /// Which of Idyll's runtimes runs the program: `glade` (its bytecode)
     /// or `silo` (native code, an executable built first). Debug builds
     /// default to `glade` and release builds to `silo`; `backend = "..."` in
     /// a `[profile.<name>]` of `Idyll.toml` overrides that, and this
@@ -745,7 +745,7 @@ fn executable_for(
 ) -> Result<PathBuf, native::Failure> {
     let exe = match target {
         Some(triple) => {
-            let library = idyllic::meadow::is_library(native::cut(linked)?);
+            let library = idyllic::runtime::is_library(native::cut(linked)?);
             artifacts::built_for_path(root, profile.profile, triple, name, library)
         }
         None => artifacts::exe_path(root, profile.profile, name),
@@ -823,7 +823,7 @@ fn tests_executable(out: &BuildOutput, cut: &str, name: &str, profile: Resolved)
     };
     let exe = artifacts::tests_exe_path(root, profile.profile, name);
     let shown = idyll::workspace::shown(&exe);
-    if idyllic::meadow::is_library(cut) {
+    if idyllic::runtime::is_library(cut) {
         return Err(native::Failure::Failed(format!("`{name}`'s tests export functions to C, so Silo builds them into a library, not a program to run ({shown})")));
     }
     idyll::testing::executable(cut, &exe, || status::status("Building", format!("{name}'s tests with Silo ({shown})")))?;

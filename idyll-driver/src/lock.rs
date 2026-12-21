@@ -1,5 +1,4 @@
-//! `Idyll.lock` — exactly what a build used, beside `Idyll.toml`, as
-//! Meadow's `Meadow.lock` is beside `Meadow.toml`.
+//! `Idyll.lock` — exactly what a build used, beside `Idyll.toml`.
 //!
 //! A manifest says what is wanted: `{ git = "…", branch = "main" }`. That is not
 //! enough to build the same program twice, because a branch moves and a tag can
