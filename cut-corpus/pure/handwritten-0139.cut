@@ -70,20 +70,20 @@ val idyll:Std/Collections.Vector.width : i64 =
 val idyll:Std/Collections.Vector.bits : i64 =
   <5 | halt>
 
-val idyll:Std/String.Parse.Char.space1 : ptr =
-  idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2346: ptr.
-    <cocase {
-      apply(a_2348: char; k_2349: ptr) =>
-        idyll:Std/Char.isSpace(a_2348; k_2349)
-    } | μ̃ v_2347: ptr.
-      idyll:Std/String.Parse.takeWhile1P(desc(str), v_2346, desc(char), "white space", v_2347; μ̃ v_2345: ptr.
-        idyll:Std/String.Parse.void(desc(str), desc(str), v_2345; halt))>)
-
 val idyll:Std/Num.Float.mostDigits : i64 =
   <800 | halt>
 
 val idyll:Std/Num.Float.limb : i64 =
   <4294967296 | halt>
+
+val idyll:Std/String.Parse.Char.space1 : ptr =
+  idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2570: ptr.
+    <cocase {
+      apply(a_2572: char; k_2573: ptr) =>
+        idyll:Std/Char.isSpace(a_2572; k_2573)
+    } | μ̃ v_2571: ptr.
+      idyll:Std/String.Parse.takeWhile1P(desc(str), v_2570, desc(char), "white space", v_2571; μ̃ v_2569: ptr.
+        idyll:Std/String.Parse.void(desc(str), desc(str), v_2569; halt))>)
 
 val idyll:Std/String.Parse.Lexer.digits : ptr =
   idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2659: ptr.
@@ -687,939 +687,939 @@ def idyll:Std/Collections.Vector.any <'a_861 = d_a_860; e_859: Effect> (d_a_860:
   idyll:Std/Collections.Vector.toArray(d_a_860, v_863; μ̃ v_865: ptr.
     idyll:Std/Collections.Array.any(d_a_860, keep_862, v_865; k_864))
 
-def idyll:Std/String.Parse.Stream."#sourceSpan" <'s_875 = d_s_874, 'self_Token_878 = d_self_Token_877> (d_s_874: desc, self_876: ptr, d_self_Token_877: desc, input_879: 's_875, from_880: i64, to_881: i64; k_882: ptr) ! {} =
-  <idyll:Prelude/Pair.Pair(from_880, to_881) | k_882>
+def idyll:Main/"#stringByteAt" (s_876: str, i_877: i64; k_875: ptr) ! {} =
+  prim stringByteAt(s_876, i_877; μ̃ b_878: u8.
+    prim toInt(b_878; k_875))
 
-def idyll:Main/"#stringByteAt" (s_892: str, i_893: i64; k_891: ptr) ! {} =
-  prim stringByteAt(s_892, i_893; μ̃ b_894: u8.
-    prim toInt(b_894; k_891))
+def idyll:Std/Num.Float.digitAt (s_868: str, i_869: i64; k_870: ptr) ! {} =
+  idyll:Main/"#stringByteAt"(s_868, i_869; μ̃ v_871: i64.
+    prim sub(v_871, 48; k_870))
 
-def idyll:Std/String.Parse.byteAt (s_885: str, i_886: i64; k_887: ptr) ! {} =
-  idyll:Main/"#stringByteAt"(s_885, i_886; k_887)
+def idyll:Std/Num.Float.oneStep (digits_881: str, e_882: i64; k_883: ptr) ! {} =
+  prim stringByteLength(digits_881; μ̃ v_898: i64.
+    prim le(v_898, 18; μ̃ v__884: bool.
+      prim if(v__884; μ̃ u_896: unit.
+        <false | k_883>, μ̃ u_897: unit.
+        prim le(e_882, 22; μ̃ v__885: bool.
+          prim if(v__885; μ̃ u_894: unit.
+            <false | k_883>, μ̃ u_895: unit.
+            prim sub(0, 22; μ̃ v_893: i64.
+              prim ge(e_882, v_893; μ̃ v__886: bool.
+                prim if(v__886; μ̃ u_891: unit.
+                  <false | k_883>, μ̃ u_892: unit.
+                  idyll:Std/Num.Float.smallDigits(digits_881, 0, 0; μ̃ v_887: i64.
+                    prim le(v_887, 9007199254740992; k_883))))))))))
 
-def idyll:Std/String.Parse.contAt (s_897: str, i_898: i64; k_899: ptr) ! {} =
-  idyll:Std/String.Parse.byteAt(s_897, i_898; μ̃ v_900: i64.
-    prim bitAnd(v_900, 63; k_899))
+def idyll:Std/Num.Float.atOneStep (digits_901: str, e_902: i64; k_903: ptr) ! {} =
+  idyll:Std/Num.Float.smallDigits(digits_901, 0, 0; μ̃ v_912: i64.
+    prim toFloat(v_912; μ̃ m_904: f64.
+      prim lt(e_902, 0; μ̃ v__905: bool.
+        prim if(v__905; μ̃ u_910: unit.
+          idyll:Std/Num.Float.tenTo(e_902; μ̃ v_906: f64.
+            prim mulF(m_904, v_906; k_903)), μ̃ u_911: unit.
+          prim sub(0, e_902; μ̃ v_909: i64.
+            idyll:Std/Num.Float.tenTo(v_909; μ̃ v_908: f64.
+              prim divF(m_904, v_908; k_903)))))))
 
-def idyll:Std/String.Parse.decodeAt (s_903: str, i_904: i64; k_905: ptr) ! {} =
-  prim stringByteLength(s_903; μ̃ n_906: i64.
-    idyll:Std/String.Parse.byteAt(s_903, i_904; μ̃ b_907: i64.
-      prim lt(b_907, 128; μ̃ v__908: bool.
-        prim if(v__908; μ̃ u_973: unit.
-          prim ge(b_907, 192; μ̃ v__909: bool.
-            prim if(v__909; μ̃ u_969: unit.
-              prim charFromCode(65533; μ̃ v_910: char.
-                prim add(i_904, 1; μ̃ v_911: i64.
-                  <idyll:Prelude/Pair.Pair(v_910, v_911) | k_905>)), μ̃ u_970: unit.
-              prim lt(b_907, 224; μ̃ v__912: bool.
-                prim if(v__912; μ̃ u_967: unit.
-                  prim lt(b_907, 240; μ̃ v__913: bool.
-                    prim if(v__913; μ̃ u_952: unit.
-                      prim add(i_904, 3; μ̃ v_934: i64.
-                        prim lt(v_934, n_906; μ̃ v__914: bool.
-                          prim if(v__914; μ̃ u_932: unit.
-                            prim charFromCode(65533; μ̃ v_915: char.
-                              prim add(i_904, 1; μ̃ v_916: i64.
-                                <idyll:Prelude/Pair.Pair(v_915, v_916) | k_905>)), μ̃ u_933: unit.
-                            prim bitAnd(b_907, 7; μ̃ v_931: i64.
-                              prim shl(v_931, 18; μ̃ v_927: i64.
-                                prim add(i_904, 1; μ̃ v_930: i64.
-                                  idyll:Std/String.Parse.contAt(s_903, v_930; μ̃ v_929: i64.
-                                    prim shl(v_929, 12; μ̃ v_928: i64.
-                                      prim add(v_927, v_928; μ̃ v_923: i64.
-                                        prim add(i_904, 2; μ̃ v_926: i64.
-                                          idyll:Std/String.Parse.contAt(s_903, v_926; μ̃ v_925: i64.
-                                            prim shl(v_925, 6; μ̃ v_924: i64.
-                                              prim add(v_923, v_924; μ̃ v_920: i64.
-                                                prim add(i_904, 3; μ̃ v_922: i64.
-                                                  idyll:Std/String.Parse.contAt(s_903, v_922; μ̃ v_921: i64.
-                                                    prim add(v_920, v_921; μ̃ v_919: i64.
-                                                      prim charFromCode(v_919; μ̃ v_917: char.
-                                                        prim add(i_904, 4; μ̃ v_918: i64.
-                                                          <idyll:Prelude/Pair.Pair(v_917, v_918) | k_905>)))))))))))))))))), μ̃ u_953: unit.
-                      prim add(i_904, 2; μ̃ v_951: i64.
-                        prim lt(v_951, n_906; μ̃ v__935: bool.
-                          prim if(v__935; μ̃ u_949: unit.
-                            prim charFromCode(65533; μ̃ v_936: char.
-                              prim add(i_904, 1; μ̃ v_937: i64.
-                                <idyll:Prelude/Pair.Pair(v_936, v_937) | k_905>)), μ̃ u_950: unit.
-                            prim bitAnd(b_907, 15; μ̃ v_948: i64.
-                              prim shl(v_948, 12; μ̃ v_944: i64.
-                                prim add(i_904, 1; μ̃ v_947: i64.
-                                  idyll:Std/String.Parse.contAt(s_903, v_947; μ̃ v_946: i64.
-                                    prim shl(v_946, 6; μ̃ v_945: i64.
-                                      prim add(v_944, v_945; μ̃ v_941: i64.
-                                        prim add(i_904, 2; μ̃ v_943: i64.
-                                          idyll:Std/String.Parse.contAt(s_903, v_943; μ̃ v_942: i64.
-                                            prim add(v_941, v_942; μ̃ v_940: i64.
-                                              prim charFromCode(v_940; μ̃ v_938: char.
-                                                prim add(i_904, 3; μ̃ v_939: i64.
-                                                  <idyll:Prelude/Pair.Pair(v_938, v_939) | k_905>)))))))))))))))), μ̃ u_968: unit.
-                  prim add(i_904, 1; μ̃ v_966: i64.
-                    prim lt(v_966, n_906; μ̃ v__954: bool.
-                      prim if(v__954; μ̃ u_964: unit.
-                        prim charFromCode(65533; μ̃ v_955: char.
-                          prim add(i_904, 1; μ̃ v_956: i64.
-                            <idyll:Prelude/Pair.Pair(v_955, v_956) | k_905>)), μ̃ u_965: unit.
-                        prim bitAnd(b_907, 31; μ̃ v_963: i64.
-                          prim shl(v_963, 6; μ̃ v_960: i64.
-                            prim add(i_904, 1; μ̃ v_962: i64.
-                              idyll:Std/String.Parse.contAt(s_903, v_962; μ̃ v_961: i64.
-                                prim add(v_960, v_961; μ̃ v_959: i64.
-                                  prim charFromCode(v_959; μ̃ v_957: char.
-                                    prim add(i_904, 2; μ̃ v_958: i64.
-                                      <idyll:Prelude/Pair.Pair(v_957, v_958) | k_905>)))))))))))))), μ̃ u_974: unit.
-          prim charFromCode(b_907; μ̃ v_971: char.
-            prim add(i_904, 1; μ̃ v_972: i64.
-              <idyll:Prelude/Pair.Pair(v_971, v_972) | k_905>))))))
+def idyll:Std/Num.Float.ofQuotient (q_916: i64, inexact_917: bool, at_918: i64; k_919: ptr) ! {} =
+  idyll:Std/Num.Float.bitsOf(q_916, 0; μ̃ v_957: i64.
+    prim sub(v_957, 53; μ̃ v_956: i64.
+      prim add(v_956, at_918; μ̃ whole_920: i64.
+        prim sub(0, 1074; μ̃ v_955: i64.
+          prim lt(whole_920, v_955; μ̃ v__951: bool.
+            <μ j_952.
+              prim if(v__951; μ̃ u_953: unit.
+                <whole_920 | j_952>, μ̃ u_954: unit.
+                prim sub(0, 1074; j_952)) | μ̃ last_921: i64.
+              prim sub(last_921, at_918; μ̃ drop_922: i64.
+                idyll:Prelude/intGt(drop_922, 61; μ̃ v__923: bool.
+                  prim if(v__923; μ̃ u_949: unit.
+                    idyll:Std/Num.Float.twoTo(drop_922; μ̃ unit_924: i64.
+                      prim div(q_916, unit_924; μ̃ kept_925: i64.
+                        prim mul(kept_925, unit_924; μ̃ v_947: i64.
+                          prim sub(q_916, v_947; μ̃ rest_926: i64.
+                            prim div(unit_924, 2; μ̃ half_927: i64.
+                              idyll:Prelude/intGt(rest_926, half_927; μ̃ v__937: bool.
+                                <μ j_938.
+                                  prim if(v__937; μ̃ u_945: unit.
+                                    prim eq(rest_926, half_927; μ̃ v__939: bool.
+                                      prim if(v__939; μ̃ u_943: unit.
+                                        <false | j_938>, μ̃ u_944: unit.
+                                        prim if(inexact_917; μ̃ u_941: unit.
+                                          prim mod(kept_925, 2; μ̃ v_940: i64.
+                                            prim eq(v_940, 1; j_938)), μ̃ u_942: unit.
+                                          <true | j_938>))), μ̃ u_946: unit.
+                                    <true | j_938>) | μ̃ up_928: bool.
+                                  <up_928 | μ̃ v__933: bool.
+                                    <μ j_934.
+                                      prim if(v__933; μ̃ u_935: unit.
+                                        <kept_925 | j_934>, μ̃ u_936: unit.
+                                        prim add(kept_925, 1; j_934)) | μ̃ v_932: i64.
+                                      prim toFloat(v_932; μ̃ v_931: f64.
+                                        idyll:Std/Num.Float.scaledBy(v_931, last_921; k_919))>>>)))))), μ̃ u_950: unit.
+                    <0.0 | k_919>)))>)))))
 
-def idyll:Std/String.Parse.showChar (c_976: char; k_977: ptr) ! {} =
-  prim charCode(c_976; μ̃ n_978: i64.
-    prim eq(n_978, 10; μ̃ v__979: bool.
-      prim if(v__979; μ̃ u_994: unit.
-        prim eq(n_978, 13; μ̃ v__980: bool.
-          prim if(v__980; μ̃ u_992: unit.
-            prim eq(n_978, 9; μ̃ v__981: bool.
-              prim if(v__981; μ̃ u_990: unit.
-                prim eq(n_978, 32; μ̃ v__982: bool.
-                  prim if(v__982; μ̃ u_988: unit.
-                    prim eq(n_978, 0; μ̃ v__983: bool.
-                      prim if(v__983; μ̃ u_986: unit.
-                        idyll:Prelude/"#instance@7349"(; μ̃ v_984: ptr.
-                          idyll:Prelude/debug(desc(char), v_984; μ̃ r_985: ptr.
-                            <r_985 | apply(c_976; k_977)>)), μ̃ u_987: unit.
-                        <"null" | k_977>)), μ̃ u_989: unit.
-                    <"space" | k_977>)), μ̃ u_991: unit.
-                <"tab" | k_977>)), μ̃ u_993: unit.
-            <"carriage return" | k_977>)), μ̃ u_995: unit.
-        <"newline" | k_977>)))
+def idyll:Std/Num.Float.bigShl (n_962: ptr, k_963: i64; k_964: ptr) ! {} =
+  <n_962 | case {
+    idyll:Prelude/List.Nil =>
+      <idyll:Prelude/List.Nil | k_964>;
+    idyll:Prelude/List."::"(x_966: i64, x_968: ptr) =>
+      prim div(k_963, 32; μ̃ v_971: i64.
+        prim mod(k_963, 32; μ̃ v_977: i64.
+          idyll:Std/Num.Float.twoTo(v_977; μ̃ v_976: i64.
+            idyll:Std/Num.Float.bigMulAdd(n_962, v_976, 0; μ̃ v_972: ptr.
+              idyll:Std/Num.Float.zerosBefore(v_971, v_972; k_964)))))
+  }>
 
-def idyll:Std/String.Parse.chunkLength <'s_1002 = d_s_1001, 'self_Token_1005 = d_self_Token_1004> (d_s_1001: desc, self_1003: ptr, d_self_Token_1004: desc; k_1006: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.chunkLength(d_s_1001, self_1003, d_self_Token_1004; k_1006)
+def idyll:Std/Num.Float.bigSub (a_980: ptr, b_981: ptr; k_982: ptr) ! {} =
+  idyll:Std/Num.Float.subFrom(a_980, b_981, 0; μ̃ v_984: ptr.
+    idyll:Std/Num.Float.trimmed(v_984; k_982))
 
-def idyll:Std/String.Parse.take1 <'s_1018 = d_s_1017, 'self_Token_1021 = d_self_Token_1020> (d_s_1017: desc, self_1019: ptr, d_self_Token_1020: desc; k_1022: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.take1(d_s_1017, self_1019, d_self_Token_1020; k_1022)
+def idyll:Std/Num.Float.rounded (m_990: ptr, e_991: i64; k_992: ptr) ! {} =
+  idyll:Prelude/intGt(e_991, 0; μ̃ v__1031: bool.
+    <μ j_1032.
+      prim if(v__1031; μ̃ u_1033: unit.
+        <m_990 | j_1032>, μ̃ u_1034: unit.
+        idyll:Std/Num.Float.bigTimesTenTo(m_990, e_991; j_1032)) | μ̃ top_993: ptr.
+      prim lt(e_991, 0; μ̃ v__1021: bool.
+        <μ j_1022.
+          prim if(v__1021; μ̃ u_1029: unit.
+            <idyll:Prelude/List.Nil | μ̃ v_1023: ptr.
+              <idyll:Prelude/List."::"(1, v_1023) | j_1022>>, μ̃ u_1030: unit.
+            <idyll:Prelude/List.Nil | μ̃ v_1028: ptr.
+              <idyll:Prelude/List."::"(1, v_1028) | μ̃ v_1026: ptr.
+                prim sub(0, e_991; μ̃ v_1027: i64.
+                  idyll:Std/Num.Float.bigTimesTenTo(v_1026, v_1027; j_1022))>>) | μ̃ over_994: ptr.
+          idyll:Std/Num.Float.bigBits(top_993; μ̃ v_1020: i64.
+            prim sub(55, v_1020; μ̃ v_1017: i64.
+              idyll:Std/Num.Float.bigBits(over_994; μ̃ v_1018: i64.
+                prim add(v_1017, v_1018; μ̃ shift_995: i64.
+                  idyll:Prelude/intGt(shift_995, 0; μ̃ v__1013: bool.
+                    <μ j_1014.
+                      prim if(v__1013; μ̃ u_1015: unit.
+                        <top_993 | j_1014>, μ̃ u_1016: unit.
+                        idyll:Std/Num.Float.bigShl(top_993, shift_995; j_1014)) | μ̃ num_996: ptr.
+                      prim lt(shift_995, 0; μ̃ v__1008: bool.
+                        <μ j_1009.
+                          prim if(v__1008; μ̃ u_1011: unit.
+                            <over_994 | j_1009>, μ̃ u_1012: unit.
+                            prim sub(0, shift_995; μ̃ v_1010: i64.
+                              idyll:Std/Num.Float.bigShl(over_994, v_1010; j_1009))) | μ̃ den_997: ptr.
+                          idyll:Std/Num.Float.quotientOf(num_996, den_997, 57, 0; case {
+                            idyll:Prelude/Pair.Pair(q_1000: i64, inexact_1002: bool) =>
+                              prim sub(0, shift_995; μ̃ v_1003: i64.
+                                idyll:Std/Num.Float.ofQuotient(q_1000, inexact_1002, v_1003; k_992))
+                          })>)>)))))>)>)
 
-def idyll:Std/String.Parse.takeN <'s_1034 = d_s_1033, 'self_Token_1037 = d_self_Token_1036> (d_s_1033: desc, self_1035: ptr, d_self_Token_1036: desc; k_1038: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.takeN(d_s_1033, self_1035, d_self_Token_1036; k_1038)
+def idyll:Std/Num.Float.nearestOf (digits_1038: str, e_1039: i64, point_1040: i64; k_1041: ptr) ! {} =
+  idyll:Prelude/intGt(point_1040, 309; μ̃ v__1042: bool.
+    prim if(v__1042; μ̃ u_1055: unit.
+      prim sub(0, 323; μ̃ v_1054: i64.
+        prim lt(point_1040, v_1054; μ̃ v__1043: bool.
+          prim if(v__1043; μ̃ u_1052: unit.
+            idyll:Std/Num.Float.oneStep(digits_1038, e_1039; μ̃ v__1044: bool.
+              prim if(v__1044; μ̃ u_1050: unit.
+                <idyll:Prelude/List.Nil | μ̃ v_1049: ptr.
+                  idyll:Std/Num.Float.bigDigits(digits_1038, 0, v_1049; μ̃ v_1045: ptr.
+                    idyll:Std/Num.Float.rounded(v_1045, e_1039; k_1041))>, μ̃ u_1051: unit.
+                idyll:Std/Num.Float.atOneStep(digits_1038, e_1039; k_1041))), μ̃ u_1053: unit.
+            <0.0 | k_1041>))), μ̃ u_1056: unit.
+      prim divF(1.0, 0.0; k_1041)))
 
-def idyll:Std/String.Parse.takeWhile <'s_1050 = d_s_1049, 'self_Token_1053 = d_self_Token_1052> (d_s_1049: desc, self_1051: ptr, d_self_Token_1052: desc; k_1054: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.takeWhile(d_s_1049, self_1051, d_self_Token_1052; k_1054)
+def idyll:Std/Num.Float.fromDecimal (digits_1059: str, e_1060: i64; k_1061: ptr) ! {} =
+  prim stringByteLength(digits_1059; μ̃ n_1062: i64.
+    idyll:Std/Num.Float.pastZeros(digits_1059, 0, n_1062; μ̃ start_1063: i64.
+      prim sub(n_1062, start_1063; μ̃ count_1064: i64.
+        prim eq(count_1064, 0; μ̃ v__1065: bool.
+          prim if(v__1065; μ̃ u_1095: unit.
+            idyll:Prelude/intGt(count_1064, idyll:Std/Num.Float.mostDigits; μ̃ v__1066: bool.
+              prim if(v__1066; μ̃ u_1093: unit.
+                idyll:Std/Num.Float.zerosFrom(digits_1059, n_1062; μ̃ stop_1067: i64.
+                  prim stringSlice(digits_1059, start_1063, stop_1067; μ̃ v_1068: str.
+                    prim add(e_1060, n_1062; μ̃ v_1071: i64.
+                      prim sub(v_1071, stop_1067; μ̃ v_1069: i64.
+                        prim add(count_1064, e_1060; μ̃ v_1070: i64.
+                          idyll:Std/Num.Float.nearestOf(v_1068, v_1069, v_1070; k_1061)))))), μ̃ u_1094: unit.
+                prim add(start_1063, idyll:Std/Num.Float.mostDigits; μ̃ v_1092: i64.
+                  idyll:Std/Num.Float.pastZeros(digits_1059, v_1092, n_1062; μ̃ v_1088: i64.
+                    prim eq(v_1088, n_1062; μ̃ rest_1074: bool.
+                      <rest_1074 | μ̃ v__1084: bool.
+                        <μ j_1085.
+                          prim if(v__1084; μ̃ u_1086: unit.
+                            <"1" | j_1085>, μ̃ u_1087: unit.
+                            <"" | j_1085>) | μ̃ tail_1075: str.
+                          prim add(start_1063, idyll:Std/Num.Float.mostDigits; μ̃ v_1083: i64.
+                            prim stringSlice(digits_1059, start_1063, v_1083; μ̃ v_1082: str.
+                              prim concatStrings([v_1082, tail_1075]; μ̃ v_1076: str.
+                                prim add(e_1060, count_1064; μ̃ v_1081: i64.
+                                  prim sub(v_1081, idyll:Std/Num.Float.mostDigits; μ̃ v_1079: i64.
+                                    prim stringByteLength(tail_1075; μ̃ v_1080: i64.
+                                      prim sub(v_1079, v_1080; μ̃ v_1077: i64.
+                                        prim add(count_1064, e_1060; μ̃ v_1078: i64.
+                                          idyll:Std/Num.Float.nearestOf(v_1076, v_1077, v_1078; k_1061)))))))))>>))))), μ̃ u_1096: unit.
+            <0.0 | k_1061>)))))
 
-def idyll:Std/String.Parse.tokenToChunk <'s_1066 = d_s_1065, 'self_Token_1069 = d_self_Token_1068> (d_s_1065: desc, self_1067: ptr, d_self_Token_1068: desc; k_1070: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.tokenToChunk(d_s_1065, self_1067, d_self_Token_1068; k_1070)
+def idyll:Std/String.Parse.Stream."#sourceSpan" <'s_1106 = d_s_1105, 'self_Token_1109 = d_self_Token_1108> (d_s_1105: desc, self_1107: ptr, d_self_Token_1108: desc, input_1110: 's_1106, from_1111: i64, to_1112: i64; k_1113: ptr) ! {} =
+  <idyll:Prelude/Pair.Pair(from_1111, to_1112) | k_1113>
 
-def idyll:Std/String.Parse.chunkToTokens <'s_1082 = d_s_1081, 'self_Token_1085 = d_self_Token_1084> (d_s_1081: desc, self_1083: ptr, d_self_Token_1084: desc; k_1086: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.chunkToTokens(d_s_1081, self_1083, d_self_Token_1084; k_1086)
+def idyll:Std/String.Parse.byteAt (s_1116: str, i_1117: i64; k_1118: ptr) ! {} =
+  idyll:Main/"#stringByteAt"(s_1116, i_1117; k_1118)
 
-def idyll:Std/String.Parse.chunkEmpty <'s_1098 = d_s_1097, 'self_Token_1101 = d_self_Token_1100> (d_s_1097: desc, self_1099: ptr, d_self_Token_1100: desc; k_1102: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.chunkEmpty(d_s_1097, self_1099, d_self_Token_1100; k_1102)
+def idyll:Std/String.Parse.contAt (s_1121: str, i_1122: i64; k_1123: ptr) ! {} =
+  idyll:Std/String.Parse.byteAt(s_1121, i_1122; μ̃ v_1124: i64.
+    prim bitAnd(v_1124, 63; k_1123))
 
-def idyll:Std/String.Parse.showTokens <'s_1114 = d_s_1113, 'self_Token_1117 = d_self_Token_1116> (d_s_1113: desc, self_1115: ptr, d_self_Token_1116: desc; k_1118: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.showTokens(d_s_1113, self_1115, d_self_Token_1116; k_1118)
+def idyll:Std/String.Parse.decodeAt (s_1127: str, i_1128: i64; k_1129: ptr) ! {} =
+  prim stringByteLength(s_1127; μ̃ n_1130: i64.
+    idyll:Std/String.Parse.byteAt(s_1127, i_1128; μ̃ b_1131: i64.
+      prim lt(b_1131, 128; μ̃ v__1132: bool.
+        prim if(v__1132; μ̃ u_1197: unit.
+          prim ge(b_1131, 192; μ̃ v__1133: bool.
+            prim if(v__1133; μ̃ u_1193: unit.
+              prim charFromCode(65533; μ̃ v_1134: char.
+                prim add(i_1128, 1; μ̃ v_1135: i64.
+                  <idyll:Prelude/Pair.Pair(v_1134, v_1135) | k_1129>)), μ̃ u_1194: unit.
+              prim lt(b_1131, 224; μ̃ v__1136: bool.
+                prim if(v__1136; μ̃ u_1191: unit.
+                  prim lt(b_1131, 240; μ̃ v__1137: bool.
+                    prim if(v__1137; μ̃ u_1176: unit.
+                      prim add(i_1128, 3; μ̃ v_1158: i64.
+                        prim lt(v_1158, n_1130; μ̃ v__1138: bool.
+                          prim if(v__1138; μ̃ u_1156: unit.
+                            prim charFromCode(65533; μ̃ v_1139: char.
+                              prim add(i_1128, 1; μ̃ v_1140: i64.
+                                <idyll:Prelude/Pair.Pair(v_1139, v_1140) | k_1129>)), μ̃ u_1157: unit.
+                            prim bitAnd(b_1131, 7; μ̃ v_1155: i64.
+                              prim shl(v_1155, 18; μ̃ v_1151: i64.
+                                prim add(i_1128, 1; μ̃ v_1154: i64.
+                                  idyll:Std/String.Parse.contAt(s_1127, v_1154; μ̃ v_1153: i64.
+                                    prim shl(v_1153, 12; μ̃ v_1152: i64.
+                                      prim add(v_1151, v_1152; μ̃ v_1147: i64.
+                                        prim add(i_1128, 2; μ̃ v_1150: i64.
+                                          idyll:Std/String.Parse.contAt(s_1127, v_1150; μ̃ v_1149: i64.
+                                            prim shl(v_1149, 6; μ̃ v_1148: i64.
+                                              prim add(v_1147, v_1148; μ̃ v_1144: i64.
+                                                prim add(i_1128, 3; μ̃ v_1146: i64.
+                                                  idyll:Std/String.Parse.contAt(s_1127, v_1146; μ̃ v_1145: i64.
+                                                    prim add(v_1144, v_1145; μ̃ v_1143: i64.
+                                                      prim charFromCode(v_1143; μ̃ v_1141: char.
+                                                        prim add(i_1128, 4; μ̃ v_1142: i64.
+                                                          <idyll:Prelude/Pair.Pair(v_1141, v_1142) | k_1129>)))))))))))))))))), μ̃ u_1177: unit.
+                      prim add(i_1128, 2; μ̃ v_1175: i64.
+                        prim lt(v_1175, n_1130; μ̃ v__1159: bool.
+                          prim if(v__1159; μ̃ u_1173: unit.
+                            prim charFromCode(65533; μ̃ v_1160: char.
+                              prim add(i_1128, 1; μ̃ v_1161: i64.
+                                <idyll:Prelude/Pair.Pair(v_1160, v_1161) | k_1129>)), μ̃ u_1174: unit.
+                            prim bitAnd(b_1131, 15; μ̃ v_1172: i64.
+                              prim shl(v_1172, 12; μ̃ v_1168: i64.
+                                prim add(i_1128, 1; μ̃ v_1171: i64.
+                                  idyll:Std/String.Parse.contAt(s_1127, v_1171; μ̃ v_1170: i64.
+                                    prim shl(v_1170, 6; μ̃ v_1169: i64.
+                                      prim add(v_1168, v_1169; μ̃ v_1165: i64.
+                                        prim add(i_1128, 2; μ̃ v_1167: i64.
+                                          idyll:Std/String.Parse.contAt(s_1127, v_1167; μ̃ v_1166: i64.
+                                            prim add(v_1165, v_1166; μ̃ v_1164: i64.
+                                              prim charFromCode(v_1164; μ̃ v_1162: char.
+                                                prim add(i_1128, 3; μ̃ v_1163: i64.
+                                                  <idyll:Prelude/Pair.Pair(v_1162, v_1163) | k_1129>)))))))))))))))), μ̃ u_1192: unit.
+                  prim add(i_1128, 1; μ̃ v_1190: i64.
+                    prim lt(v_1190, n_1130; μ̃ v__1178: bool.
+                      prim if(v__1178; μ̃ u_1188: unit.
+                        prim charFromCode(65533; μ̃ v_1179: char.
+                          prim add(i_1128, 1; μ̃ v_1180: i64.
+                            <idyll:Prelude/Pair.Pair(v_1179, v_1180) | k_1129>)), μ̃ u_1189: unit.
+                        prim bitAnd(b_1131, 31; μ̃ v_1187: i64.
+                          prim shl(v_1187, 6; μ̃ v_1184: i64.
+                            prim add(i_1128, 1; μ̃ v_1186: i64.
+                              idyll:Std/String.Parse.contAt(s_1127, v_1186; μ̃ v_1185: i64.
+                                prim add(v_1184, v_1185; μ̃ v_1183: i64.
+                                  prim charFromCode(v_1183; μ̃ v_1181: char.
+                                    prim add(i_1128, 2; μ̃ v_1182: i64.
+                                      <idyll:Prelude/Pair.Pair(v_1181, v_1182) | k_1129>)))))))))))))), μ̃ u_1198: unit.
+          prim charFromCode(b_1131; μ̃ v_1195: char.
+            prim add(i_1128, 1; μ̃ v_1196: i64.
+              <idyll:Prelude/Pair.Pair(v_1195, v_1196) | k_1129>))))))
 
-def idyll:Std/String.Parse.sourceSpan <'s_1130 = d_s_1129, 'self_Token_1133 = d_self_Token_1132> (d_s_1129: desc, self_1131: ptr, d_self_Token_1132: desc; k_1134: ptr) ! {} =
-  idyll:Std/String.Parse.Stream.sourceSpan(d_s_1129, self_1131, d_self_Token_1132; k_1134)
+def idyll:Std/String.Parse.showChar (c_1200: char; k_1201: ptr) ! {} =
+  prim charCode(c_1200; μ̃ n_1202: i64.
+    prim eq(n_1202, 10; μ̃ v__1203: bool.
+      prim if(v__1203; μ̃ u_1218: unit.
+        prim eq(n_1202, 13; μ̃ v__1204: bool.
+          prim if(v__1204; μ̃ u_1216: unit.
+            prim eq(n_1202, 9; μ̃ v__1205: bool.
+              prim if(v__1205; μ̃ u_1214: unit.
+                prim eq(n_1202, 32; μ̃ v__1206: bool.
+                  prim if(v__1206; μ̃ u_1212: unit.
+                    prim eq(n_1202, 0; μ̃ v__1207: bool.
+                      prim if(v__1207; μ̃ u_1210: unit.
+                        idyll:Prelude/"#instance@7349"(; μ̃ v_1208: ptr.
+                          idyll:Prelude/debug(desc(char), v_1208; μ̃ r_1209: ptr.
+                            <r_1209 | apply(c_1200; k_1201)>)), μ̃ u_1211: unit.
+                        <"null" | k_1201>)), μ̃ u_1213: unit.
+                    <"space" | k_1201>)), μ̃ u_1215: unit.
+                <"tab" | k_1201>)), μ̃ u_1217: unit.
+            <"carriage return" | k_1201>)), μ̃ u_1219: unit.
+        <"newline" | k_1201>)))
 
-def idyll:Std/String.Parse.mergeError <'s_1145 = d_s_1144> (d_s_1144: desc, a_1146: ptr, b_1147: ptr; k_1148: ptr) ! {} =
-  idyll:Std/String.Parse.errorOffset(d_s_1144, a_1146; μ̃ oa_1149: i64.
-    idyll:Std/String.Parse.errorOffset(d_s_1144, b_1147; μ̃ ob_1150: i64.
-      idyll:Prelude/intGt(oa_1149, ob_1150; μ̃ v__1151: bool.
-        prim if(v__1151; μ̃ u_1197: unit.
-          idyll:Prelude/intGt(ob_1150, oa_1149; μ̃ v__1152: bool.
-            prim if(v__1152; μ̃ u_1195: unit.
-              <idyll:Prelude/Pair.Pair(a_1146, b_1147) | case {
-                idyll:Prelude/Pair.Pair(other_1155: ptr, other_1157: ptr) =>
-                  <other_1155 | case {
-                    idyll:Std/String.Parse.ParseError.Trivial(o_1159: i64, u1_1161: ptr, e1_1163: ptr) =>
-                      <other_1157 | case {
-                        idyll:Std/String.Parse.ParseError.Trivial(o2_1165: i64, u2_1167: ptr, e2_1169: ptr) =>
-                          idyll:Std/String.Parse.orElse(desc(ptr), u1_1161, u2_1167; μ̃ v_1170: ptr.
-                            idyll:Std/Collections.Vector.append(desc(ptr), e1_1163, e2_1169; μ̃ v_1171: ptr.
-                              <idyll:Std/String.Parse.ParseError.Trivial(o_1159, v_1170, v_1171) | k_1148>));
-                        idyll:Std/String.Parse.ParseError.Fancy(x_1177: i64, x_1179: ptr) =>
-                          <b_1147 | k_1148>
+def idyll:Std/String.Parse.chunkLength <'s_1226 = d_s_1225, 'self_Token_1229 = d_self_Token_1228> (d_s_1225: desc, self_1227: ptr, d_self_Token_1228: desc; k_1230: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.chunkLength(d_s_1225, self_1227, d_self_Token_1228; k_1230)
+
+def idyll:Std/String.Parse.take1 <'s_1242 = d_s_1241, 'self_Token_1245 = d_self_Token_1244> (d_s_1241: desc, self_1243: ptr, d_self_Token_1244: desc; k_1246: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.take1(d_s_1241, self_1243, d_self_Token_1244; k_1246)
+
+def idyll:Std/String.Parse.takeN <'s_1258 = d_s_1257, 'self_Token_1261 = d_self_Token_1260> (d_s_1257: desc, self_1259: ptr, d_self_Token_1260: desc; k_1262: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.takeN(d_s_1257, self_1259, d_self_Token_1260; k_1262)
+
+def idyll:Std/String.Parse.takeWhile <'s_1274 = d_s_1273, 'self_Token_1277 = d_self_Token_1276> (d_s_1273: desc, self_1275: ptr, d_self_Token_1276: desc; k_1278: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.takeWhile(d_s_1273, self_1275, d_self_Token_1276; k_1278)
+
+def idyll:Std/String.Parse.tokenToChunk <'s_1290 = d_s_1289, 'self_Token_1293 = d_self_Token_1292> (d_s_1289: desc, self_1291: ptr, d_self_Token_1292: desc; k_1294: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.tokenToChunk(d_s_1289, self_1291, d_self_Token_1292; k_1294)
+
+def idyll:Std/String.Parse.chunkToTokens <'s_1306 = d_s_1305, 'self_Token_1309 = d_self_Token_1308> (d_s_1305: desc, self_1307: ptr, d_self_Token_1308: desc; k_1310: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.chunkToTokens(d_s_1305, self_1307, d_self_Token_1308; k_1310)
+
+def idyll:Std/String.Parse.chunkEmpty <'s_1322 = d_s_1321, 'self_Token_1325 = d_self_Token_1324> (d_s_1321: desc, self_1323: ptr, d_self_Token_1324: desc; k_1326: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.chunkEmpty(d_s_1321, self_1323, d_self_Token_1324; k_1326)
+
+def idyll:Std/String.Parse.showTokens <'s_1338 = d_s_1337, 'self_Token_1341 = d_self_Token_1340> (d_s_1337: desc, self_1339: ptr, d_self_Token_1340: desc; k_1342: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.showTokens(d_s_1337, self_1339, d_self_Token_1340; k_1342)
+
+def idyll:Std/String.Parse.sourceSpan <'s_1354 = d_s_1353, 'self_Token_1357 = d_self_Token_1356> (d_s_1353: desc, self_1355: ptr, d_self_Token_1356: desc; k_1358: ptr) ! {} =
+  idyll:Std/String.Parse.Stream.sourceSpan(d_s_1353, self_1355, d_self_Token_1356; k_1358)
+
+def idyll:Std/String.Parse.mergeError <'s_1369 = d_s_1368> (d_s_1368: desc, a_1370: ptr, b_1371: ptr; k_1372: ptr) ! {} =
+  idyll:Std/String.Parse.errorOffset(d_s_1368, a_1370; μ̃ oa_1373: i64.
+    idyll:Std/String.Parse.errorOffset(d_s_1368, b_1371; μ̃ ob_1374: i64.
+      idyll:Prelude/intGt(oa_1373, ob_1374; μ̃ v__1375: bool.
+        prim if(v__1375; μ̃ u_1421: unit.
+          idyll:Prelude/intGt(ob_1374, oa_1373; μ̃ v__1376: bool.
+            prim if(v__1376; μ̃ u_1419: unit.
+              <idyll:Prelude/Pair.Pair(a_1370, b_1371) | case {
+                idyll:Prelude/Pair.Pair(other_1379: ptr, other_1381: ptr) =>
+                  <other_1379 | case {
+                    idyll:Std/String.Parse.ParseError.Trivial(o_1383: i64, u1_1385: ptr, e1_1387: ptr) =>
+                      <other_1381 | case {
+                        idyll:Std/String.Parse.ParseError.Trivial(o2_1389: i64, u2_1391: ptr, e2_1393: ptr) =>
+                          idyll:Std/String.Parse.orElse(desc(ptr), u1_1385, u2_1391; μ̃ v_1394: ptr.
+                            idyll:Std/Collections.Vector.append(desc(ptr), e1_1387, e2_1393; μ̃ v_1395: ptr.
+                              <idyll:Std/String.Parse.ParseError.Trivial(o_1383, v_1394, v_1395) | k_1372>));
+                        idyll:Std/String.Parse.ParseError.Fancy(x_1401: i64, x_1403: ptr) =>
+                          <b_1371 | k_1372>
                       }>;
-                    idyll:Std/String.Parse.ParseError.Fancy(x_1181: i64, x_1183: ptr) =>
-                      <other_1157 | case {
-                        idyll:Std/String.Parse.ParseError.Trivial(x_1185: i64, x_1187: ptr, x_1189: ptr) =>
-                          <a_1146 | k_1148>;
-                        idyll:Std/String.Parse.ParseError.Fancy(o2_1191: i64, m2_1193: ptr) =>
-                          idyll:Std/Collections.Vector.append(desc(str), x_1183, m2_1193; μ̃ v_1194: ptr.
-                            <idyll:Std/String.Parse.ParseError.Fancy(x_1181, v_1194) | k_1148>)
+                    idyll:Std/String.Parse.ParseError.Fancy(x_1405: i64, x_1407: ptr) =>
+                      <other_1381 | case {
+                        idyll:Std/String.Parse.ParseError.Trivial(x_1409: i64, x_1411: ptr, x_1413: ptr) =>
+                          <a_1370 | k_1372>;
+                        idyll:Std/String.Parse.ParseError.Fancy(o2_1415: i64, m2_1417: ptr) =>
+                          idyll:Std/Collections.Vector.append(desc(str), x_1407, m2_1417; μ̃ v_1418: ptr.
+                            <idyll:Std/String.Parse.ParseError.Fancy(x_1405, v_1418) | k_1372>)
                       }>
                   }>
-              }>, μ̃ u_1196: unit.
-              <b_1147 | k_1148>)), μ̃ u_1198: unit.
-          <a_1146 | k_1148>))))
+              }>, μ̃ u_1420: unit.
+              <b_1371 | k_1372>)), μ̃ u_1422: unit.
+          <a_1370 | k_1372>))))
 
-def idyll:Std/String.Parse.withHints <'s_1208 = d_s_1207> (d_s_1207: desc, off_1209: i64, hints_1210: ptr, e_1211: ptr; k_1212: ptr) ! {} =
-  idyll:Std/Collections.Vector.isEmpty(desc(ptr), hints_1210; μ̃ v__1213: bool.
-    prim if(v__1213; μ̃ u_1228: unit.
-      <e_1211 | case {
-        idyll:Std/String.Parse.ParseError.Trivial(o_1215: i64, u_1217: ptr, xs_1219: ptr) =>
-          prim eq(o_1215, off_1209; μ̃ v__1220: bool.
-            prim if(v__1220; μ̃ u_1222: unit.
-              <e_1211 | k_1212>, μ̃ u_1223: unit.
-              idyll:Std/Collections.Vector.append(desc(ptr), xs_1219, hints_1210; μ̃ v_1221: ptr.
-                <idyll:Std/String.Parse.ParseError.Trivial(o_1215, u_1217, v_1221) | k_1212>)));
-        idyll:Std/String.Parse.ParseError.Fancy(o_1225: i64, ms_1227: ptr) =>
-          <e_1211 | k_1212>
-      }>, μ̃ u_1229: unit.
-      <e_1211 | k_1212>))
+def idyll:Std/String.Parse.withHints <'s_1432 = d_s_1431> (d_s_1431: desc, off_1433: i64, hints_1434: ptr, e_1435: ptr; k_1436: ptr) ! {} =
+  idyll:Std/Collections.Vector.isEmpty(desc(ptr), hints_1434; μ̃ v__1437: bool.
+    prim if(v__1437; μ̃ u_1452: unit.
+      <e_1435 | case {
+        idyll:Std/String.Parse.ParseError.Trivial(o_1439: i64, u_1441: ptr, xs_1443: ptr) =>
+          prim eq(o_1439, off_1433; μ̃ v__1444: bool.
+            prim if(v__1444; μ̃ u_1446: unit.
+              <e_1435 | k_1436>, μ̃ u_1447: unit.
+              idyll:Std/Collections.Vector.append(desc(ptr), xs_1443, hints_1434; μ̃ v_1445: ptr.
+                <idyll:Std/String.Parse.ParseError.Trivial(o_1439, u_1441, v_1445) | k_1436>)));
+        idyll:Std/String.Parse.ParseError.Fancy(o_1449: i64, ms_1451: ptr) =>
+          <e_1435 | k_1436>
+      }>, μ̃ u_1453: unit.
+      <e_1435 | k_1436>))
 
-def idyll:Std/String.Parse.pure."#generic1" <'s_1246 = d_s_1245, 'a_1248 = d_a_1247> (d_s_1245: desc, d_a_1247: desc, x_1249: 'a_1248, off_1250: i64; k_1251: ptr) ! {} =
-  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_1252: ptr.
-    <idyll:Std/String.Parse.Reply.Done(false, x_1249, off_1250, v_1252) | k_1251>)
+def idyll:Std/String.Parse.pure."#generic1" <'s_1470 = d_s_1469, 'a_1472 = d_a_1471> (d_s_1469: desc, d_a_1471: desc, x_1473: 'a_1472, off_1474: i64; k_1475: ptr) ! {} =
+  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_1476: ptr.
+    <idyll:Std/String.Parse.Reply.Done(false, x_1473, off_1474, v_1476) | k_1475>)
 
-def idyll:Std/String.Parse.pure <'s_1236 = d_s_1235, 'a_1238 = d_a_1237> (d_s_1235: desc, d_a_1237: desc, x_1239: 'a_1238; k_1240: ptr) ! {} =
+def idyll:Std/String.Parse.pure <'s_1460 = d_s_1459, 'a_1462 = d_a_1461> (d_s_1459: desc, d_a_1461: desc, x_1463: 'a_1462; k_1464: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1241: 's_1236; k_1242: ptr) ! {} =>
+    apply(input_1465: 's_1460; k_1466: ptr) ! {} =>
       <cocase {
-        apply(off_1243: i64; k_1244: ptr) ! {} =>
-          idyll:Std/String.Parse.pure."#generic1"(d_s_1235, d_a_1237, x_1239, off_1243; k_1244)
-      } | k_1242>
-  }) | k_1240>
+        apply(off_1467: i64; k_1468: ptr) ! {} =>
+          idyll:Std/String.Parse.pure."#generic1"(d_s_1459, d_a_1461, x_1463, off_1467; k_1468)
+      } | k_1466>
+  }) | k_1464>
 
-def idyll:Std/String.Parse.empty."#generic1" <'s_1267 = d_s_1266, 'a_1269 = d_a_1268> (d_s_1266: desc, d_a_1268: desc, off_1270: i64; k_1271: ptr) ! {} =
-  <idyll:Prelude/Maybe.Nothing | μ̃ v_1273: ptr.
-    idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_1274: ptr.
-      <idyll:Std/String.Parse.ParseError.Trivial(off_1270, v_1273, v_1274) | μ̃ v_1272: ptr.
-        <idyll:Std/String.Parse.Reply.Failed(false, v_1272) | k_1271>>)>
+def idyll:Std/String.Parse.empty."#generic1" <'s_1491 = d_s_1490, 'a_1493 = d_a_1492> (d_s_1490: desc, d_a_1492: desc, off_1494: i64; k_1495: ptr) ! {} =
+  <idyll:Prelude/Maybe.Nothing | μ̃ v_1497: ptr.
+    idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_1498: ptr.
+      <idyll:Std/String.Parse.ParseError.Trivial(off_1494, v_1497, v_1498) | μ̃ v_1496: ptr.
+        <idyll:Std/String.Parse.Reply.Failed(false, v_1496) | k_1495>>)>
 
-def idyll:Std/String.Parse.empty <'s_1258 = d_s_1257, 'a_1260 = d_a_1259> (d_s_1257: desc, d_a_1259: desc; k_1261: ptr) ! {} =
+def idyll:Std/String.Parse.empty <'s_1482 = d_s_1481, 'a_1484 = d_a_1483> (d_s_1481: desc, d_a_1483: desc; k_1485: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1262: 's_1258; k_1263: ptr) ! {} =>
+    apply(input_1486: 's_1482; k_1487: ptr) ! {} =>
       <cocase {
-        apply(off_1264: i64; k_1265: ptr) ! {} =>
-          idyll:Std/String.Parse.empty."#generic1"(d_s_1257, d_a_1259, off_1264; k_1265)
-      } | k_1263>
-  }) | k_1261>
+        apply(off_1488: i64; k_1489: ptr) ! {} =>
+          idyll:Std/String.Parse.empty."#generic1"(d_s_1481, d_a_1483, off_1488; k_1489)
+      } | k_1487>
+  }) | k_1485>
 
-def idyll:Std/String.Parse.map."#generic1" <'s_1297 = d_s_1296, 'a_1299 = d_a_1298, 'b_1301 = d_b_1300> (d_s_1296: desc, d_a_1298: desc, d_b_1300: desc, f_1302: ptr, p_1303: ptr, input_1304: 's_1297, off_1305: i64; k_1306: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1296, d_a_1298, p_1303, input_1304, off_1305; case {
-    idyll:Std/String.Parse.Reply.Done(c_1309: bool, x_1311: 'a_1299, off2_1313: i64, hs_1315: ptr) =>
-      <f_1302 | apply(x_1311; μ̃ v_1316: 'b_1301.
-        <idyll:Std/String.Parse.Reply.Done(c_1309, v_1316, off2_1313, hs_1315) | k_1306>)>;
-    idyll:Std/String.Parse.Reply.Failed(c_1318: bool, e_1320: ptr) =>
-      <idyll:Std/String.Parse.Reply.Failed(c_1318, e_1320) | k_1306>
+def idyll:Std/String.Parse.map."#generic1" <'s_1521 = d_s_1520, 'a_1523 = d_a_1522, 'b_1525 = d_b_1524> (d_s_1520: desc, d_a_1522: desc, d_b_1524: desc, f_1526: ptr, p_1527: ptr, input_1528: 's_1521, off_1529: i64; k_1530: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_1520, d_a_1522, p_1527, input_1528, off_1529; case {
+    idyll:Std/String.Parse.Reply.Done(c_1533: bool, x_1535: 'a_1523, off2_1537: i64, hs_1539: ptr) =>
+      <f_1526 | apply(x_1535; μ̃ v_1540: 'b_1525.
+        <idyll:Std/String.Parse.Reply.Done(c_1533, v_1540, off2_1537, hs_1539) | k_1530>)>;
+    idyll:Std/String.Parse.Reply.Failed(c_1542: bool, e_1544: ptr) =>
+      <idyll:Std/String.Parse.Reply.Failed(c_1542, e_1544) | k_1530>
   })
 
-def idyll:Std/String.Parse.map <'s_1284 = d_s_1283, 'a_1286 = d_a_1285, 'b_1288 = d_b_1287> (d_s_1283: desc, d_a_1285: desc, d_b_1287: desc, f_1289: ptr, p_1290: ptr; k_1291: ptr) ! {} =
+def idyll:Std/String.Parse.map <'s_1508 = d_s_1507, 'a_1510 = d_a_1509, 'b_1512 = d_b_1511> (d_s_1507: desc, d_a_1509: desc, d_b_1511: desc, f_1513: ptr, p_1514: ptr; k_1515: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1292: 's_1284; k_1293: ptr) ! {} =>
+    apply(input_1516: 's_1508; k_1517: ptr) ! {} =>
       <cocase {
-        apply(off_1294: i64; k_1295: ptr) ! {} =>
-          idyll:Std/String.Parse.map."#generic1"(d_s_1283, d_a_1285, d_b_1287, f_1289, p_1290, input_1292, off_1294; k_1295)
-      } | k_1293>
-  }) | k_1291>
+        apply(off_1518: i64; k_1519: ptr) ! {} =>
+          idyll:Std/String.Parse.map."#generic1"(d_s_1507, d_a_1509, d_b_1511, f_1513, p_1514, input_1516, off_1518; k_1519)
+      } | k_1517>
+  }) | k_1515>
 
-def idyll:Std/String.Parse.bind."#generic1" <'s_1350 = d_s_1349, 'a_1352 = d_a_1351, 'b_1354 = d_b_1353> (d_s_1349: desc, d_a_1351: desc, d_b_1353: desc, p_1355: ptr, f_1356: ptr, input_1357: 's_1350, off_1358: i64; k_1359: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1349, d_a_1351, p_1355, input_1357, off_1358; case {
-    idyll:Std/String.Parse.Reply.Done(c_1362: bool, x_1364: 'a_1352, off2_1366: i64, hs_1368: ptr) =>
-      <f_1356 | apply(x_1364; μ̃ v_1378: ptr.
-        idyll:Std/String.Parse.runP(d_s_1349, d_b_1353, v_1378, input_1357, off2_1366; μ̃ v_1377: ptr.
-          idyll:Std/String.Parse.andThen(d_s_1349, d_b_1353, c_1362, off2_1366, hs_1368, v_1377; k_1359)))>;
-    idyll:Std/String.Parse.Reply.Failed(c_1380: bool, e_1382: ptr) =>
-      <idyll:Std/String.Parse.Reply.Failed(c_1380, e_1382) | k_1359>
+def idyll:Std/String.Parse.bind."#generic1" <'s_1574 = d_s_1573, 'a_1576 = d_a_1575, 'b_1578 = d_b_1577> (d_s_1573: desc, d_a_1575: desc, d_b_1577: desc, p_1579: ptr, f_1580: ptr, input_1581: 's_1574, off_1582: i64; k_1583: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_1573, d_a_1575, p_1579, input_1581, off_1582; case {
+    idyll:Std/String.Parse.Reply.Done(c_1586: bool, x_1588: 'a_1576, off2_1590: i64, hs_1592: ptr) =>
+      <f_1580 | apply(x_1588; μ̃ v_1602: ptr.
+        idyll:Std/String.Parse.runP(d_s_1573, d_b_1577, v_1602, input_1581, off2_1590; μ̃ v_1601: ptr.
+          idyll:Std/String.Parse.andThen(d_s_1573, d_b_1577, c_1586, off2_1590, hs_1592, v_1601; k_1583)))>;
+    idyll:Std/String.Parse.Reply.Failed(c_1604: bool, e_1606: ptr) =>
+      <idyll:Std/String.Parse.Reply.Failed(c_1604, e_1606) | k_1583>
   })
 
-def idyll:Std/String.Parse.bind <'s_1337 = d_s_1336, 'a_1339 = d_a_1338, 'b_1341 = d_b_1340> (d_s_1336: desc, d_a_1338: desc, d_b_1340: desc, p_1342: ptr, f_1343: ptr; k_1344: ptr) ! {} =
+def idyll:Std/String.Parse.bind <'s_1561 = d_s_1560, 'a_1563 = d_a_1562, 'b_1565 = d_b_1564> (d_s_1560: desc, d_a_1562: desc, d_b_1564: desc, p_1566: ptr, f_1567: ptr; k_1568: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1345: 's_1337; k_1346: ptr) ! {} =>
+    apply(input_1569: 's_1561; k_1570: ptr) ! {} =>
       <cocase {
-        apply(off_1347: i64; k_1348: ptr) ! {} =>
-          idyll:Std/String.Parse.bind."#generic1"(d_s_1336, d_a_1338, d_b_1340, p_1342, f_1343, input_1345, off_1347; k_1348)
-      } | k_1346>
-  }) | k_1344>
+        apply(off_1571: i64; k_1572: ptr) ! {} =>
+          idyll:Std/String.Parse.bind."#generic1"(d_s_1560, d_a_1562, d_b_1564, p_1566, f_1567, input_1569, off_1571; k_1572)
+      } | k_1570>
+  }) | k_1568>
 
-def idyll:Std/String.Parse.skipThen <'s_1392 = d_s_1391, 'a_1394 = d_a_1393, 'b_1396 = d_b_1395> (d_s_1391: desc, d_a_1393: desc, d_b_1395: desc, p_1397: ptr, q_1398: ptr; k_1399: ptr) ! {} =
-  idyll:Std/String.Parse.bind(d_s_1391, d_a_1393, d_b_1395, p_1397, cocase {
-    apply(x_1400: 'a_1394; k_1401: ptr) ! {} =>
-      <q_1398 | k_1401>
-  }; k_1399)
+def idyll:Std/String.Parse.skipThen <'s_1616 = d_s_1615, 'a_1618 = d_a_1617, 'b_1620 = d_b_1619> (d_s_1615: desc, d_a_1617: desc, d_b_1619: desc, p_1621: ptr, q_1622: ptr; k_1623: ptr) ! {} =
+  idyll:Std/String.Parse.bind(d_s_1615, d_a_1617, d_b_1619, p_1621, cocase {
+    apply(x_1624: 'a_1618; k_1625: ptr) ! {} =>
+      <q_1622 | k_1625>
+  }; k_1623)
 
-def idyll:Std/String.Parse.thenSkip <'s_1411 = d_s_1410, 'a_1413 = d_a_1412, 'b_1415 = d_b_1414> (d_s_1410: desc, d_a_1412: desc, d_b_1414: desc, p_1416: ptr, q_1417: ptr; k_1418: ptr) ! {} =
-  idyll:Std/String.Parse.bind(d_s_1410, d_a_1412, d_a_1412, p_1416, cocase {
-    apply(x_1419: 'a_1413; k_1420: ptr) ! {} =>
-      idyll:Std/String.Parse.map(d_s_1410, d_b_1414, d_a_1412, cocase {
-        apply(y_1421: 'b_1415; k_1422: ptr) ! {} =>
-          <x_1419 | k_1422>
-      }, q_1417; k_1420)
-  }; k_1418)
+def idyll:Std/String.Parse.thenSkip <'s_1635 = d_s_1634, 'a_1637 = d_a_1636, 'b_1639 = d_b_1638> (d_s_1634: desc, d_a_1636: desc, d_b_1638: desc, p_1640: ptr, q_1641: ptr; k_1642: ptr) ! {} =
+  idyll:Std/String.Parse.bind(d_s_1634, d_a_1636, d_a_1636, p_1640, cocase {
+    apply(x_1643: 'a_1637; k_1644: ptr) ! {} =>
+      idyll:Std/String.Parse.map(d_s_1634, d_b_1638, d_a_1636, cocase {
+        apply(y_1645: 'b_1639; k_1646: ptr) ! {} =>
+          <x_1643 | k_1646>
+      }, q_1641; k_1644)
+  }; k_1642)
 
-def idyll:Std/String.Parse.lift2 <'s_1435 = d_s_1434, 'a_1437 = d_a_1436, 'b_1439 = d_b_1438, 'c_1441 = d_c_1440> (d_s_1434: desc, d_a_1436: desc, d_b_1438: desc, d_c_1440: desc, f_1442: ptr, p_1443: ptr, q_1444: ptr; k_1445: ptr) ! {} =
-  idyll:Std/String.Parse.bind(d_s_1434, d_a_1436, d_c_1440, p_1443, cocase {
-    apply(x_1446: 'a_1437; k_1447: ptr) ! {} =>
-      idyll:Std/String.Parse.map(d_s_1434, d_b_1438, d_c_1440, cocase {
-        apply(y_1448: 'b_1439; k_1449: ptr) ! {} =>
-          <f_1442 | apply2(x_1446, y_1448; k_1449)>
-      }, q_1444; k_1447)
-  }; k_1445)
+def idyll:Std/String.Parse.lift2 <'s_1659 = d_s_1658, 'a_1661 = d_a_1660, 'b_1663 = d_b_1662, 'c_1665 = d_c_1664> (d_s_1658: desc, d_a_1660: desc, d_b_1662: desc, d_c_1664: desc, f_1666: ptr, p_1667: ptr, q_1668: ptr; k_1669: ptr) ! {} =
+  idyll:Std/String.Parse.bind(d_s_1658, d_a_1660, d_c_1664, p_1667, cocase {
+    apply(x_1670: 'a_1661; k_1671: ptr) ! {} =>
+      idyll:Std/String.Parse.map(d_s_1658, d_b_1662, d_c_1664, cocase {
+        apply(y_1672: 'b_1663; k_1673: ptr) ! {} =>
+          <f_1666 | apply2(x_1670, y_1672; k_1673)>
+      }, q_1668; k_1671)
+  }; k_1669)
 
-def idyll:Std/String.Parse.mapTo <'s_1459 = d_s_1458, 'a_1461 = d_a_1460, 'b_1463 = d_b_1462> (d_s_1458: desc, d_a_1460: desc, d_b_1462: desc, x_1464: 'a_1461, p_1465: ptr; k_1466: ptr) ! {} =
-  idyll:Std/String.Parse.map(d_s_1458, d_b_1462, d_a_1460, cocase {
-    apply(y_1467: 'b_1463; k_1468: ptr) ! {} =>
-      <x_1464 | k_1468>
-  }, p_1465; k_1466)
+def idyll:Std/String.Parse.mapTo <'s_1683 = d_s_1682, 'a_1685 = d_a_1684, 'b_1687 = d_b_1686> (d_s_1682: desc, d_a_1684: desc, d_b_1686: desc, x_1688: 'a_1685, p_1689: ptr; k_1690: ptr) ! {} =
+  idyll:Std/String.Parse.map(d_s_1682, d_b_1686, d_a_1684, cocase {
+    apply(y_1691: 'b_1687; k_1692: ptr) ! {} =>
+      <x_1688 | k_1692>
+  }, p_1689; k_1690)
 
-def idyll:Std/String.Parse.void <'s_1475 = d_s_1474, 'a_1477 = d_a_1476> (d_s_1474: desc, d_a_1476: desc, p_1478: ptr; k_1479: ptr) ! {} =
-  idyll:Std/String.Parse.map(d_s_1474, d_a_1476, desc(unit), cocase {
-    apply(y_1480: 'a_1477; k_1481: ptr) ! {} =>
-      <unit | k_1481>
-  }, p_1478; k_1479)
+def idyll:Std/String.Parse.void <'s_1699 = d_s_1698, 'a_1701 = d_a_1700> (d_s_1698: desc, d_a_1700: desc, p_1702: ptr; k_1703: ptr) ! {} =
+  idyll:Std/String.Parse.map(d_s_1698, d_a_1700, desc(unit), cocase {
+    apply(y_1704: 'a_1701; k_1705: ptr) ! {} =>
+      <unit | k_1705>
+  }, p_1702; k_1703)
 
-def idyll:Std/String.Parse.runParser <'s_1489 = d_s_1488, 'a_1491 = d_a_1490> (d_s_1488: desc, d_a_1490: desc, p_1492: ptr, input_1493: 's_1489; k_1494: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1488, d_a_1490, p_1492, input_1493, 0; case {
-    idyll:Std/String.Parse.Reply.Done(c_1497: bool, x_1499: 'a_1491, off_1501: i64, hs_1503: ptr) =>
-      <idyll:Prelude/Result.Ok(x_1499) | k_1494>;
-    idyll:Std/String.Parse.Reply.Failed(c_1505: bool, e_1507: ptr) =>
-      <idyll:Prelude/Result.Err(e_1507) | k_1494>
+def idyll:Std/String.Parse.runParser <'s_1713 = d_s_1712, 'a_1715 = d_a_1714> (d_s_1712: desc, d_a_1714: desc, p_1716: ptr, input_1717: 's_1713; k_1718: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_1712, d_a_1714, p_1716, input_1717, 0; case {
+    idyll:Std/String.Parse.Reply.Done(c_1721: bool, x_1723: 'a_1715, off_1725: i64, hs_1727: ptr) =>
+      <idyll:Prelude/Result.Ok(x_1723) | k_1718>;
+    idyll:Std/String.Parse.Reply.Failed(c_1729: bool, e_1731: ptr) =>
+      <idyll:Prelude/Result.Err(e_1731) | k_1718>
   })
 
-def idyll:Std/String.Parse.elemOf <'a_1514 = d_a_1513> (d_a_1513: desc, e_1515: ptr, x_1516: 'a_1514, xs_1517: ptr; k_1518: ptr) ! {} =
-  idyll:Std/Collections.Vector.any(d_a_1513, cocase {
-    apply(y_1519: 'a_1514; k_1520: ptr) ! {} =>
-      idyll:Prelude/"=="(d_a_1513, e_1515; μ̃ r_1521: ptr.
-        <r_1521 | apply(y_1519; μ̃ g_1522: ptr.
-          <g_1522 | apply(x_1516; k_1520)>)>)
-  }, xs_1517; k_1518)
+def idyll:Std/String.Parse.elemOf <'a_1738 = d_a_1737> (d_a_1737: desc, e_1739: ptr, x_1740: 'a_1738, xs_1741: ptr; k_1742: ptr) ! {} =
+  idyll:Std/Collections.Vector.any(d_a_1737, cocase {
+    apply(y_1743: 'a_1738; k_1744: ptr) ! {} =>
+      idyll:Prelude/"=="(d_a_1737, e_1739; μ̃ r_1745: ptr.
+        <r_1745 | apply(y_1743; μ̃ g_1746: ptr.
+          <g_1746 | apply(x_1740; k_1744)>)>)
+  }, xs_1741; k_1742)
 
-def idyll:Std/String.Parse.dedupe."#generic1" (acc_1530: ptr, x_1531: str; k_1532: ptr) ! {} =
-  idyll:Prelude/"#instance@2173"(; μ̃ v_1540: ptr.
-    idyll:Std/String.Parse.elemOf(desc(str), v_1540, x_1531, acc_1530; μ̃ v__1533: bool.
-      prim if(v__1533; μ̃ u_1538: unit.
-        idyll:Std/Collections.Vector.pushBack(desc(str), acc_1530, x_1531; k_1532), μ̃ u_1539: unit.
-        <acc_1530 | k_1532>)))
+def idyll:Std/String.Parse.dedupe."#generic1" (acc_1754: ptr, x_1755: str; k_1756: ptr) ! {} =
+  idyll:Prelude/"#instance@2173"(; μ̃ v_1764: ptr.
+    idyll:Std/String.Parse.elemOf(desc(str), v_1764, x_1755, acc_1754; μ̃ v__1757: bool.
+      prim if(v__1757; μ̃ u_1762: unit.
+        idyll:Std/Collections.Vector.pushBack(desc(str), acc_1754, x_1755; k_1756), μ̃ u_1763: unit.
+        <acc_1754 | k_1756>)))
 
-def idyll:Std/String.Parse.dedupe (xs_1524: ptr; k_1525: ptr) ! {} =
-  idyll:Std/Collections.Vector.empty(desc(str); μ̃ v_1541: ptr.
+def idyll:Std/String.Parse.dedupe (xs_1748: ptr; k_1749: ptr) ! {} =
+  idyll:Std/Collections.Vector.empty(desc(str); μ̃ v_1765: ptr.
     idyll:Std/Collections.Vector.foldl(desc(str), desc(ptr), cocase {
-      apply(acc_1526: ptr; k_1527: ptr) ! {} =>
+      apply(acc_1750: ptr; k_1751: ptr) ! {} =>
         <cocase {
-          apply(x_1528: str; k_1529: ptr) ! {} =>
-            idyll:Std/String.Parse.dedupe."#generic1"(acc_1526, x_1528; k_1529)
-        } | k_1527>
-    }, v_1541, xs_1524; k_1525))
+          apply(x_1752: str; k_1753: ptr) ! {} =>
+            idyll:Std/String.Parse.dedupe."#generic1"(acc_1750, x_1752; k_1753)
+        } | k_1751>
+    }, v_1765, xs_1748; k_1749))
 
-def idyll:Std/String.Parse.orList (xs_1543: ptr; k_1544: ptr) ! {} =
-  idyll:Std/Collections.Vector.len(desc(str), xs_1543; μ̃ n_1545: i64.
-    prim eq(n_1545, 0; μ̃ v__1546: bool.
-      prim if(v__1546; μ̃ u_1565: unit.
-        prim eq(n_1545, 1; μ̃ v__1547: bool.
-          prim if(v__1547; μ̃ u_1563: unit.
-            prim eq(n_1545, 2; μ̃ v__1548: bool.
-              prim if(v__1548; μ̃ u_1561: unit.
-                prim sub(n_1545, 1; μ̃ v_1557: i64.
-                  idyll:Std/Collections.Vector.take(desc(str), xs_1543, v_1557; μ̃ v_1556: ptr.
-                    idyll:Std/Collections.Vector.toList(desc(str), v_1556; μ̃ v_1555: ptr.
-                      idyll:Std/String.join(", ", v_1555; μ̃ v_1549: str.
-                        prim sub(n_1545, 1; μ̃ v_1552: i64.
-                          idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1543, v_1552; μ̃ v_1551: str.
-                            prim concatStrings([", or ", v_1551]; μ̃ v_1550: str.
-                              prim concatStrings([v_1549, v_1550]; k_1544)))))))), μ̃ u_1562: unit.
-                idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1543, 0; μ̃ v_1558: str.
-                  idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1543, 1; μ̃ v_1560: str.
-                    prim concatStrings([" or ", v_1560]; μ̃ v_1559: str.
-                      prim concatStrings([v_1558, v_1559]; k_1544)))))), μ̃ u_1564: unit.
-            idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1543, 0; k_1544))), μ̃ u_1566: unit.
-        <"" | k_1544>)))
+def idyll:Std/String.Parse.orList (xs_1767: ptr; k_1768: ptr) ! {} =
+  idyll:Std/Collections.Vector.len(desc(str), xs_1767; μ̃ n_1769: i64.
+    prim eq(n_1769, 0; μ̃ v__1770: bool.
+      prim if(v__1770; μ̃ u_1789: unit.
+        prim eq(n_1769, 1; μ̃ v__1771: bool.
+          prim if(v__1771; μ̃ u_1787: unit.
+            prim eq(n_1769, 2; μ̃ v__1772: bool.
+              prim if(v__1772; μ̃ u_1785: unit.
+                prim sub(n_1769, 1; μ̃ v_1781: i64.
+                  idyll:Std/Collections.Vector.take(desc(str), xs_1767, v_1781; μ̃ v_1780: ptr.
+                    idyll:Std/Collections.Vector.toList(desc(str), v_1780; μ̃ v_1779: ptr.
+                      idyll:Std/String.join(", ", v_1779; μ̃ v_1773: str.
+                        prim sub(n_1769, 1; μ̃ v_1776: i64.
+                          idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1767, v_1776; μ̃ v_1775: str.
+                            prim concatStrings([", or ", v_1775]; μ̃ v_1774: str.
+                              prim concatStrings([v_1773, v_1774]; k_1768)))))))), μ̃ u_1786: unit.
+                idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1767, 0; μ̃ v_1782: str.
+                  idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1767, 1; μ̃ v_1784: str.
+                    prim concatStrings([" or ", v_1784]; μ̃ v_1783: str.
+                      prim concatStrings([v_1782, v_1783]; k_1768)))))), μ̃ u_1788: unit.
+            idyll:Std/Collections.Vector.getOr(desc(str), "", xs_1767, 0; k_1768))), μ̃ u_1790: unit.
+        <"" | k_1768>)))
 
-def idyll:Std/String.Parse.stopAfter <'s_1576 = d_s_1575, 'st_Token_1579 = d_st_Token_1578> (d_s_1575: desc, st_1577: ptr, d_st_Token_1578: desc, input_1580: 's_1576, width_1581: i64, off_1582: i64; k_1583: ptr) ! {} =
-  idyll:Std/String.Parse.takeN(d_s_1575, st_1577, d_st_Token_1578; μ̃ r_1591: ptr.
-    <r_1591 | apply(input_1580; μ̃ g_1592: ptr.
-      <g_1592 | apply(width_1581; μ̃ g_1593: ptr.
-        <g_1593 | apply(off_1582; case {
+def idyll:Std/String.Parse.stopAfter <'s_1800 = d_s_1799, 'st_Token_1803 = d_st_Token_1802> (d_s_1799: desc, st_1801: ptr, d_st_Token_1802: desc, input_1804: 's_1800, width_1805: i64, off_1806: i64; k_1807: ptr) ! {} =
+  idyll:Std/String.Parse.takeN(d_s_1799, st_1801, d_st_Token_1802; μ̃ r_1815: ptr.
+    <r_1815 | apply(input_1804; μ̃ g_1816: ptr.
+      <g_1816 | apply(width_1805; μ̃ g_1817: ptr.
+        <g_1817 | apply(off_1806; case {
           idyll:Prelude/Maybe.Nothing =>
-            <off_1582 | k_1583>;
-          idyll:Prelude/Maybe.Just(x_1586: ptr) =>
-            <x_1586 | case {
-              idyll:Prelude/Pair.Pair(got_1588: 's_1576, next_1590: i64) =>
-                <next_1590 | k_1583>
+            <off_1806 | k_1807>;
+          idyll:Prelude/Maybe.Just(x_1810: ptr) =>
+            <x_1810 | case {
+              idyll:Prelude/Pair.Pair(got_1812: 's_1800, next_1814: i64) =>
+                <next_1814 | k_1807>
             }>
         })>)>)>)
 
-def idyll:Std/String.Parse.errorSpan <'s_1602 = d_s_1601, 'st_Token_1605 = d_st_Token_1604> (d_s_1601: desc, st_1603: ptr, d_st_Token_1604: desc, input_1606: 's_1602, e_1607: ptr; k_1608: ptr) ! {} =
-  idyll:Std/String.Parse.errorOffset(d_s_1601, e_1607; μ̃ off_1609: i64.
-    idyll:Std/String.Parse.sourceSpan(d_s_1601, st_1603, d_st_Token_1604; μ̃ r_1610: ptr.
-      <r_1610 | apply(input_1606; μ̃ g_1611: ptr.
-        <g_1611 | apply(off_1609; μ̃ g_1612: ptr.
-          idyll:Std/String.Parse.foundWidth(d_s_1601, st_1603, d_st_Token_1604, e_1607; μ̃ v_1614: i64.
-            idyll:Std/String.Parse.stopAfter(d_s_1601, st_1603, d_st_Token_1604, input_1606, v_1614, off_1609; μ̃ v_1613: i64.
-              <g_1612 | apply(v_1613; k_1608)>)))>)>))
+def idyll:Std/String.Parse.errorSpan <'s_1826 = d_s_1825, 'st_Token_1829 = d_st_Token_1828> (d_s_1825: desc, st_1827: ptr, d_st_Token_1828: desc, input_1830: 's_1826, e_1831: ptr; k_1832: ptr) ! {} =
+  idyll:Std/String.Parse.errorOffset(d_s_1825, e_1831; μ̃ off_1833: i64.
+    idyll:Std/String.Parse.sourceSpan(d_s_1825, st_1827, d_st_Token_1828; μ̃ r_1834: ptr.
+      <r_1834 | apply(input_1830; μ̃ g_1835: ptr.
+        <g_1835 | apply(off_1833; μ̃ g_1836: ptr.
+          idyll:Std/String.Parse.foundWidth(d_s_1825, st_1827, d_st_Token_1828, e_1831; μ̃ v_1838: i64.
+            idyll:Std/String.Parse.stopAfter(d_s_1825, st_1827, d_st_Token_1828, input_1830, v_1838, off_1833; μ̃ v_1837: i64.
+              <g_1836 | apply(v_1837; k_1832)>)))>)>))
 
-def idyll:Std/String.Parse.parse <'s_1631 = d_s_1630, 'a_1633 = d_a_1632, 'st_Token_1636 = d_st_Token_1635> (d_s_1630: desc, d_a_1632: desc, st_1634: ptr, d_st_Token_1635: desc, p_1637: ptr, input_1638: 's_1631; k_1639: ptr) ! {} =
-  idyll:Std/String.Parse.runParser(d_s_1630, d_a_1632, p_1637, input_1638; case {
-    idyll:Prelude/Result.Err(e_1642: ptr) =>
-      idyll:Std/String.Parse.errorSpan(d_s_1630, st_1634, d_st_Token_1635, input_1638, e_1642; μ̃ v_1644: ptr.
-        idyll:Std/String.Parse.parseErrorTextPretty(d_s_1630, st_1634, d_st_Token_1635, e_1642; μ̃ v_1645: str.
-          <idyll:Prelude/Pair.Pair(v_1644, v_1645) | μ̃ v_1643: ptr.
-            <idyll:Prelude/Result.Err(v_1643) | k_1639>>));
-    idyll:Prelude/Result.Ok(x_1653: 'a_1633) =>
-      <idyll:Prelude/Result.Ok(x_1653) | k_1639>
+def idyll:Std/String.Parse.parse <'s_1855 = d_s_1854, 'a_1857 = d_a_1856, 'st_Token_1860 = d_st_Token_1859> (d_s_1854: desc, d_a_1856: desc, st_1858: ptr, d_st_Token_1859: desc, p_1861: ptr, input_1862: 's_1855; k_1863: ptr) ! {} =
+  idyll:Std/String.Parse.runParser(d_s_1854, d_a_1856, p_1861, input_1862; case {
+    idyll:Prelude/Result.Err(e_1866: ptr) =>
+      idyll:Std/String.Parse.errorSpan(d_s_1854, st_1858, d_st_Token_1859, input_1862, e_1866; μ̃ v_1868: ptr.
+        idyll:Std/String.Parse.parseErrorTextPretty(d_s_1854, st_1858, d_st_Token_1859, e_1866; μ̃ v_1869: str.
+          <idyll:Prelude/Pair.Pair(v_1868, v_1869) | μ̃ v_1867: ptr.
+            <idyll:Prelude/Result.Err(v_1867) | k_1863>>));
+    idyll:Prelude/Result.Ok(x_1877: 'a_1857) =>
+      <idyll:Prelude/Result.Ok(x_1877) | k_1863>
   })
 
-def idyll:Std/String.Parse.alt."#generic1" <'s_1672 = d_s_1671, 'a_1674 = d_a_1673> (d_s_1671: desc, d_a_1673: desc, p_1675: ptr, q_1676: ptr, input_1677: 's_1672, off_1678: i64; k_1679: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1671, d_a_1673, p_1675, input_1677, off_1678; case {
-    idyll:Std/String.Parse.Reply.Done(c_1682: bool, x_1684: 'a_1674, off2_1686: i64, hs_1688: ptr) =>
-      <idyll:Std/String.Parse.Reply.Done(c_1682, x_1684, off2_1686, hs_1688) | k_1679>;
-    idyll:Std/String.Parse.Reply.Failed(x_1690: bool, e_1692: ptr) =>
-      prim if(x_1690; μ̃ u_1717: unit.
-        idyll:Std/String.Parse.runP(d_s_1671, d_a_1673, q_1676, input_1677, off_1678; μ̃ v__1693: ptr.
-          <v__1693 | case {
-            idyll:Std/String.Parse.Reply.Done(x_1695: bool, y_1697: 'a_1674, off2_1699: i64, hs_1701: ptr) =>
-              prim if(x_1695; μ̃ u_1708: unit.
-                idyll:Std/String.Parse.hintsOf(d_s_1671, off_1678, e_1692; μ̃ v_1703: ptr.
-                  idyll:Std/Collections.Vector.append(desc(ptr), v_1703, hs_1701; μ̃ v_1702: ptr.
-                    <idyll:Std/String.Parse.Reply.Done(false, y_1697, off2_1699, v_1702) | k_1679>)), μ̃ u_1709: unit.
-                <v__1693 | k_1679>);
-            idyll:Std/String.Parse.Reply.Failed(x_1711: bool, e2_1713: ptr) =>
-              prim if(x_1711; μ̃ u_1715: unit.
-                idyll:Std/String.Parse.mergeError(d_s_1671, e_1692, e2_1713; μ̃ v_1714: ptr.
-                  <idyll:Std/String.Parse.Reply.Failed(false, v_1714) | k_1679>), μ̃ u_1716: unit.
-                <v__1693 | k_1679>)
-          }>), μ̃ u_1718: unit.
-        <idyll:Std/String.Parse.Reply.Failed(true, e_1692) | k_1679>)
+def idyll:Std/String.Parse.alt."#generic1" <'s_1896 = d_s_1895, 'a_1898 = d_a_1897> (d_s_1895: desc, d_a_1897: desc, p_1899: ptr, q_1900: ptr, input_1901: 's_1896, off_1902: i64; k_1903: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_1895, d_a_1897, p_1899, input_1901, off_1902; case {
+    idyll:Std/String.Parse.Reply.Done(c_1906: bool, x_1908: 'a_1898, off2_1910: i64, hs_1912: ptr) =>
+      <idyll:Std/String.Parse.Reply.Done(c_1906, x_1908, off2_1910, hs_1912) | k_1903>;
+    idyll:Std/String.Parse.Reply.Failed(x_1914: bool, e_1916: ptr) =>
+      prim if(x_1914; μ̃ u_1941: unit.
+        idyll:Std/String.Parse.runP(d_s_1895, d_a_1897, q_1900, input_1901, off_1902; μ̃ v__1917: ptr.
+          <v__1917 | case {
+            idyll:Std/String.Parse.Reply.Done(x_1919: bool, y_1921: 'a_1898, off2_1923: i64, hs_1925: ptr) =>
+              prim if(x_1919; μ̃ u_1932: unit.
+                idyll:Std/String.Parse.hintsOf(d_s_1895, off_1902, e_1916; μ̃ v_1927: ptr.
+                  idyll:Std/Collections.Vector.append(desc(ptr), v_1927, hs_1925; μ̃ v_1926: ptr.
+                    <idyll:Std/String.Parse.Reply.Done(false, y_1921, off2_1923, v_1926) | k_1903>)), μ̃ u_1933: unit.
+                <v__1917 | k_1903>);
+            idyll:Std/String.Parse.Reply.Failed(x_1935: bool, e2_1937: ptr) =>
+              prim if(x_1935; μ̃ u_1939: unit.
+                idyll:Std/String.Parse.mergeError(d_s_1895, e_1916, e2_1937; μ̃ v_1938: ptr.
+                  <idyll:Std/String.Parse.Reply.Failed(false, v_1938) | k_1903>), μ̃ u_1940: unit.
+                <v__1917 | k_1903>)
+          }>), μ̃ u_1942: unit.
+        <idyll:Std/String.Parse.Reply.Failed(true, e_1916) | k_1903>)
   })
 
-def idyll:Std/String.Parse.alt <'s_1661 = d_s_1660, 'a_1663 = d_a_1662> (d_s_1660: desc, d_a_1662: desc, p_1664: ptr, q_1665: ptr; k_1666: ptr) ! {} =
+def idyll:Std/String.Parse.alt <'s_1885 = d_s_1884, 'a_1887 = d_a_1886> (d_s_1884: desc, d_a_1886: desc, p_1888: ptr, q_1889: ptr; k_1890: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1667: 's_1661; k_1668: ptr) ! {} =>
+    apply(input_1891: 's_1885; k_1892: ptr) ! {} =>
       <cocase {
-        apply(off_1669: i64; k_1670: ptr) ! {} =>
-          idyll:Std/String.Parse.alt."#generic1"(d_s_1660, d_a_1662, p_1664, q_1665, input_1667, off_1669; k_1670)
-      } | k_1668>
-  }) | k_1666>
+        apply(off_1893: i64; k_1894: ptr) ! {} =>
+          idyll:Std/String.Parse.alt."#generic1"(d_s_1884, d_a_1886, p_1888, q_1889, input_1891, off_1893; k_1894)
+      } | k_1892>
+  }) | k_1890>
 
-def idyll:Std/String.Parse.choice."#generic1" <'s_1735 = d_s_1734, 'a_1737 = d_a_1736> (d_s_1734: desc, d_a_1736: desc, acc_1738: ptr, p_1739: ptr; k_1740: ptr) ! {} =
-  idyll:Std/String.Parse.alt(d_s_1734, d_a_1736, acc_1738, p_1739; k_1740)
+def idyll:Std/String.Parse.choice."#generic1" <'s_1959 = d_s_1958, 'a_1961 = d_a_1960> (d_s_1958: desc, d_a_1960: desc, acc_1962: ptr, p_1963: ptr; k_1964: ptr) ! {} =
+  idyll:Std/String.Parse.alt(d_s_1958, d_a_1960, acc_1962, p_1963; k_1964)
 
-def idyll:Std/String.Parse.choice <'s_1725 = d_s_1724, 'a_1727 = d_a_1726> (d_s_1724: desc, d_a_1726: desc, ps_1728: ptr; k_1729: ptr) ! {} =
-  idyll:Std/String.Parse.empty(d_s_1724, d_a_1726; μ̃ v_1741: ptr.
+def idyll:Std/String.Parse.choice <'s_1949 = d_s_1948, 'a_1951 = d_a_1950> (d_s_1948: desc, d_a_1950: desc, ps_1952: ptr; k_1953: ptr) ! {} =
+  idyll:Std/String.Parse.empty(d_s_1948, d_a_1950; μ̃ v_1965: ptr.
     idyll:Std/Collections.Vector.foldl(desc(ptr), desc(ptr), cocase {
-      apply(acc_1730: ptr; k_1731: ptr) ! {} =>
+      apply(acc_1954: ptr; k_1955: ptr) ! {} =>
         <cocase {
-          apply(p_1732: ptr; k_1733: ptr) ! {} =>
-            idyll:Std/String.Parse.choice."#generic1"(d_s_1724, d_a_1726, acc_1730, p_1732; k_1733)
-        } | k_1731>
-    }, v_1741, ps_1728; k_1729))
+          apply(p_1956: ptr; k_1957: ptr) ! {} =>
+            idyll:Std/String.Parse.choice."#generic1"(d_s_1948, d_a_1950, acc_1954, p_1956; k_1957)
+        } | k_1955>
+    }, v_1965, ps_1952; k_1953))
 
-def idyll:Std/String.Parse.try."#generic1" <'s_1758 = d_s_1757, 'a_1760 = d_a_1759> (d_s_1757: desc, d_a_1759: desc, p_1761: ptr, input_1762: 's_1758, off_1763: i64; k_1764: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1757, d_a_1759, p_1761, input_1762, off_1763; case {
-    idyll:Std/String.Parse.Reply.Done(c_1767: bool, x_1769: 'a_1760, off2_1771: i64, hs_1773: ptr) =>
-      <idyll:Std/String.Parse.Reply.Done(c_1767, x_1769, off2_1771, hs_1773) | k_1764>;
-    idyll:Std/String.Parse.Reply.Failed(c_1775: bool, e_1777: ptr) =>
-      <idyll:Std/String.Parse.Reply.Failed(false, e_1777) | k_1764>
+def idyll:Std/String.Parse.try."#generic1" <'s_1982 = d_s_1981, 'a_1984 = d_a_1983> (d_s_1981: desc, d_a_1983: desc, p_1985: ptr, input_1986: 's_1982, off_1987: i64; k_1988: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_1981, d_a_1983, p_1985, input_1986, off_1987; case {
+    idyll:Std/String.Parse.Reply.Done(c_1991: bool, x_1993: 'a_1984, off2_1995: i64, hs_1997: ptr) =>
+      <idyll:Std/String.Parse.Reply.Done(c_1991, x_1993, off2_1995, hs_1997) | k_1988>;
+    idyll:Std/String.Parse.Reply.Failed(c_1999: bool, e_2001: ptr) =>
+      <idyll:Std/String.Parse.Reply.Failed(false, e_2001) | k_1988>
   })
 
-def idyll:Std/String.Parse.try <'s_1748 = d_s_1747, 'a_1750 = d_a_1749> (d_s_1747: desc, d_a_1749: desc, p_1751: ptr; k_1752: ptr) ! {} =
+def idyll:Std/String.Parse.try <'s_1972 = d_s_1971, 'a_1974 = d_a_1973> (d_s_1971: desc, d_a_1973: desc, p_1975: ptr; k_1976: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1753: 's_1748; k_1754: ptr) ! {} =>
+    apply(input_1977: 's_1972; k_1978: ptr) ! {} =>
       <cocase {
-        apply(off_1755: i64; k_1756: ptr) ! {} =>
-          idyll:Std/String.Parse.try."#generic1"(d_s_1747, d_a_1749, p_1751, input_1753, off_1755; k_1756)
-      } | k_1754>
-  }) | k_1752>
+        apply(off_1979: i64; k_1980: ptr) ! {} =>
+          idyll:Std/String.Parse.try."#generic1"(d_s_1971, d_a_1973, p_1975, input_1977, off_1979; k_1980)
+      } | k_1978>
+  }) | k_1976>
 
-def idyll:Std/String.Parse.found <'s_1786 = d_s_1785, 'st_Token_1789 = d_st_Token_1788> (d_s_1785: desc, st_1787: ptr, d_st_Token_1788: desc, input_1790: 's_1786, off_1791: i64; k_1792: ptr) ! {} =
-  idyll:Std/String.Parse.take1(d_s_1785, st_1787, d_st_Token_1788; μ̃ r_1802: ptr.
-    <r_1802 | apply(input_1790; μ̃ g_1803: ptr.
-      <g_1803 | apply(off_1791; case {
+def idyll:Std/String.Parse.found <'s_2010 = d_s_2009, 'st_Token_2013 = d_st_Token_2012> (d_s_2009: desc, st_2011: ptr, d_st_Token_2012: desc, input_2014: 's_2010, off_2015: i64; k_2016: ptr) ! {} =
+  idyll:Std/String.Parse.take1(d_s_2009, st_2011, d_st_Token_2012; μ̃ r_2026: ptr.
+    <r_2026 | apply(input_2014; μ̃ g_2027: ptr.
+      <g_2027 | apply(off_2015; case {
         idyll:Prelude/Maybe.Nothing =>
-          <idyll:Std/String.Parse.ErrorItem.EndOfInput | k_1792>;
-        idyll:Prelude/Maybe.Just(x_1795: ptr) =>
-          <x_1795 | case {
-            idyll:Prelude/Pair.Pair(t_1797: 'st_Token_1789, next_1799: i64) =>
-              idyll:Std/String.Parse.tokenToChunk(d_s_1785, st_1787, d_st_Token_1788; μ̃ r_1801: ptr.
-                <r_1801 | apply(t_1797; μ̃ v_1800: 's_1786.
-                  <idyll:Std/String.Parse.ErrorItem.Tokens(v_1800) | k_1792>)>)
+          <idyll:Std/String.Parse.ErrorItem.EndOfInput | k_2016>;
+        idyll:Prelude/Maybe.Just(x_2019: ptr) =>
+          <x_2019 | case {
+            idyll:Prelude/Pair.Pair(t_2021: 'st_Token_2013, next_2023: i64) =>
+              idyll:Std/String.Parse.tokenToChunk(d_s_2009, st_2011, d_st_Token_2012; μ̃ r_2025: ptr.
+                <r_2025 | apply(t_2021; μ̃ v_2024: 's_2010.
+                  <idyll:Std/String.Parse.ErrorItem.Tokens(v_2024) | k_2016>)>)
           }>
       })>)>)
 
-def idyll:Std/String.Parse.label."#generic1" <'s_1822 = d_s_1821, 'a_1824 = d_a_1823> (d_s_1821: desc, d_a_1823: desc, what_1825: str, p_1826: ptr, input_1827: 's_1822, off_1828: i64; k_1829: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1821, d_a_1823, p_1826, input_1827, off_1828; μ̃ v__1830: ptr.
-    <v__1830 | case {
-      idyll:Std/String.Parse.Reply.Done(x_1832: bool, x_1834: 'a_1824, off2_1836: i64, hs_1838: ptr) =>
-        prim if(x_1832; μ̃ u_1845: unit.
-          idyll:Std/Collections.Vector.isEmpty(desc(ptr), hs_1838; μ̃ v__1840: bool.
-            <μ j_1841.
-              prim if(v__1840; μ̃ u_1843: unit.
-                <idyll:Std/String.Parse.ErrorItem.Label(what_1825) | μ̃ v_1842: ptr.
-                  idyll:Std/Collections.Vector.singleton(desc(ptr), v_1842; j_1841)>, μ̃ u_1844: unit.
-                <hs_1838 | j_1841>) | μ̃ v_1839: ptr.
-              <idyll:Std/String.Parse.Reply.Done(false, x_1834, off2_1836, v_1839) | k_1829>>), μ̃ u_1846: unit.
-          <v__1830 | k_1829>);
-      idyll:Std/String.Parse.Reply.Failed(x_1848: bool, x_1850: ptr) =>
-        prim if(x_1848; μ̃ u_1868: unit.
-          <x_1850 | case {
-            idyll:Std/String.Parse.ParseError.Trivial(o_1852: i64, u_1854: ptr, xs_1856: ptr) =>
-              prim eq(o_1852, off_1828; μ̃ v__1857: bool.
-                prim if(v__1857; μ̃ u_1862: unit.
-                  <idyll:Std/String.Parse.ParseError.Trivial(o_1852, u_1854, xs_1856) | μ̃ v_1858: ptr.
-                    <idyll:Std/String.Parse.Reply.Failed(false, v_1858) | k_1829>>, μ̃ u_1863: unit.
-                  <idyll:Std/String.Parse.ErrorItem.Label(what_1825) | μ̃ v_1861: ptr.
-                    idyll:Std/Collections.Vector.singleton(desc(ptr), v_1861; μ̃ v_1860: ptr.
-                      <idyll:Std/String.Parse.ParseError.Trivial(o_1852, u_1854, v_1860) | μ̃ v_1859: ptr.
-                        <idyll:Std/String.Parse.Reply.Failed(false, v_1859) | k_1829>>)>));
-            idyll:Std/String.Parse.ParseError.Fancy(x_1865: i64, x_1867: ptr) =>
-              <v__1830 | k_1829>
-          }>, μ̃ u_1869: unit.
-          <v__1830 | k_1829>)
+def idyll:Std/String.Parse.label."#generic1" <'s_2046 = d_s_2045, 'a_2048 = d_a_2047> (d_s_2045: desc, d_a_2047: desc, what_2049: str, p_2050: ptr, input_2051: 's_2046, off_2052: i64; k_2053: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_2045, d_a_2047, p_2050, input_2051, off_2052; μ̃ v__2054: ptr.
+    <v__2054 | case {
+      idyll:Std/String.Parse.Reply.Done(x_2056: bool, x_2058: 'a_2048, off2_2060: i64, hs_2062: ptr) =>
+        prim if(x_2056; μ̃ u_2069: unit.
+          idyll:Std/Collections.Vector.isEmpty(desc(ptr), hs_2062; μ̃ v__2064: bool.
+            <μ j_2065.
+              prim if(v__2064; μ̃ u_2067: unit.
+                <idyll:Std/String.Parse.ErrorItem.Label(what_2049) | μ̃ v_2066: ptr.
+                  idyll:Std/Collections.Vector.singleton(desc(ptr), v_2066; j_2065)>, μ̃ u_2068: unit.
+                <hs_2062 | j_2065>) | μ̃ v_2063: ptr.
+              <idyll:Std/String.Parse.Reply.Done(false, x_2058, off2_2060, v_2063) | k_2053>>), μ̃ u_2070: unit.
+          <v__2054 | k_2053>);
+      idyll:Std/String.Parse.Reply.Failed(x_2072: bool, x_2074: ptr) =>
+        prim if(x_2072; μ̃ u_2092: unit.
+          <x_2074 | case {
+            idyll:Std/String.Parse.ParseError.Trivial(o_2076: i64, u_2078: ptr, xs_2080: ptr) =>
+              prim eq(o_2076, off_2052; μ̃ v__2081: bool.
+                prim if(v__2081; μ̃ u_2086: unit.
+                  <idyll:Std/String.Parse.ParseError.Trivial(o_2076, u_2078, xs_2080) | μ̃ v_2082: ptr.
+                    <idyll:Std/String.Parse.Reply.Failed(false, v_2082) | k_2053>>, μ̃ u_2087: unit.
+                  <idyll:Std/String.Parse.ErrorItem.Label(what_2049) | μ̃ v_2085: ptr.
+                    idyll:Std/Collections.Vector.singleton(desc(ptr), v_2085; μ̃ v_2084: ptr.
+                      <idyll:Std/String.Parse.ParseError.Trivial(o_2076, u_2078, v_2084) | μ̃ v_2083: ptr.
+                        <idyll:Std/String.Parse.Reply.Failed(false, v_2083) | k_2053>>)>));
+            idyll:Std/String.Parse.ParseError.Fancy(x_2089: i64, x_2091: ptr) =>
+              <v__2054 | k_2053>
+          }>, μ̃ u_2093: unit.
+          <v__2054 | k_2053>)
     }>)
 
-def idyll:Std/String.Parse.label <'s_1811 = d_s_1810, 'a_1813 = d_a_1812> (d_s_1810: desc, d_a_1812: desc, what_1814: str, p_1815: ptr; k_1816: ptr) ! {} =
+def idyll:Std/String.Parse.label <'s_2035 = d_s_2034, 'a_2037 = d_a_2036> (d_s_2034: desc, d_a_2036: desc, what_2038: str, p_2039: ptr; k_2040: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1817: 's_1811; k_1818: ptr) ! {} =>
+    apply(input_2041: 's_2035; k_2042: ptr) ! {} =>
       <cocase {
-        apply(off_1819: i64; k_1820: ptr) ! {} =>
-          idyll:Std/String.Parse.label."#generic1"(d_s_1810, d_a_1812, what_1814, p_1815, input_1817, off_1819; k_1820)
-      } | k_1818>
-  }) | k_1816>
+        apply(off_2043: i64; k_2044: ptr) ! {} =>
+          idyll:Std/String.Parse.label."#generic1"(d_s_2034, d_a_2036, what_2038, p_2039, input_2041, off_2043; k_2044)
+      } | k_2042>
+  }) | k_2040>
 
-def idyll:Std/String.Parse.hidden."#generic1" <'s_1886 = d_s_1885, 'a_1888 = d_a_1887> (d_s_1885: desc, d_a_1887: desc, p_1889: ptr, input_1890: 's_1886, off_1891: i64; k_1892: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_1885, d_a_1887, p_1889, input_1890, off_1891; μ̃ v__1893: ptr.
-    <v__1893 | case {
-      idyll:Std/String.Parse.Reply.Done(c_1895: bool, x_1897: 'a_1888, off2_1899: i64, hs_1901: ptr) =>
-        idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_1902: ptr.
-          <idyll:Std/String.Parse.Reply.Done(c_1895, x_1897, off2_1899, v_1902) | k_1892>);
-      idyll:Std/String.Parse.Reply.Failed(x_1904: bool, x_1906: ptr) =>
-        prim if(x_1904; μ̃ u_1923: unit.
-          <x_1906 | case {
-            idyll:Std/String.Parse.ParseError.Trivial(o_1908: i64, u_1910: ptr, xs_1912: ptr) =>
-              prim eq(o_1908, off_1891; μ̃ v__1913: bool.
-                prim if(v__1913; μ̃ u_1917: unit.
-                  <idyll:Std/String.Parse.ParseError.Trivial(o_1908, u_1910, xs_1912) | μ̃ v_1914: ptr.
-                    <idyll:Std/String.Parse.Reply.Failed(false, v_1914) | k_1892>>, μ̃ u_1918: unit.
-                  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_1916: ptr.
-                    <idyll:Std/String.Parse.ParseError.Trivial(o_1908, u_1910, v_1916) | μ̃ v_1915: ptr.
-                      <idyll:Std/String.Parse.Reply.Failed(false, v_1915) | k_1892>>)));
-            idyll:Std/String.Parse.ParseError.Fancy(x_1920: i64, x_1922: ptr) =>
-              <v__1893 | k_1892>
-          }>, μ̃ u_1924: unit.
-          <v__1893 | k_1892>)
+def idyll:Std/String.Parse.hidden."#generic1" <'s_2110 = d_s_2109, 'a_2112 = d_a_2111> (d_s_2109: desc, d_a_2111: desc, p_2113: ptr, input_2114: 's_2110, off_2115: i64; k_2116: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_2109, d_a_2111, p_2113, input_2114, off_2115; μ̃ v__2117: ptr.
+    <v__2117 | case {
+      idyll:Std/String.Parse.Reply.Done(c_2119: bool, x_2121: 'a_2112, off2_2123: i64, hs_2125: ptr) =>
+        idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2126: ptr.
+          <idyll:Std/String.Parse.Reply.Done(c_2119, x_2121, off2_2123, v_2126) | k_2116>);
+      idyll:Std/String.Parse.Reply.Failed(x_2128: bool, x_2130: ptr) =>
+        prim if(x_2128; μ̃ u_2147: unit.
+          <x_2130 | case {
+            idyll:Std/String.Parse.ParseError.Trivial(o_2132: i64, u_2134: ptr, xs_2136: ptr) =>
+              prim eq(o_2132, off_2115; μ̃ v__2137: bool.
+                prim if(v__2137; μ̃ u_2141: unit.
+                  <idyll:Std/String.Parse.ParseError.Trivial(o_2132, u_2134, xs_2136) | μ̃ v_2138: ptr.
+                    <idyll:Std/String.Parse.Reply.Failed(false, v_2138) | k_2116>>, μ̃ u_2142: unit.
+                  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2140: ptr.
+                    <idyll:Std/String.Parse.ParseError.Trivial(o_2132, u_2134, v_2140) | μ̃ v_2139: ptr.
+                      <idyll:Std/String.Parse.Reply.Failed(false, v_2139) | k_2116>>)));
+            idyll:Std/String.Parse.ParseError.Fancy(x_2144: i64, x_2146: ptr) =>
+              <v__2117 | k_2116>
+          }>, μ̃ u_2148: unit.
+          <v__2117 | k_2116>)
     }>)
 
-def idyll:Std/String.Parse.hidden <'s_1876 = d_s_1875, 'a_1878 = d_a_1877> (d_s_1875: desc, d_a_1877: desc, p_1879: ptr; k_1880: ptr) ! {} =
+def idyll:Std/String.Parse.hidden <'s_2100 = d_s_2099, 'a_2102 = d_a_2101> (d_s_2099: desc, d_a_2101: desc, p_2103: ptr; k_2104: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1881: 's_1876; k_1882: ptr) ! {} =>
+    apply(input_2105: 's_2100; k_2106: ptr) ! {} =>
       <cocase {
-        apply(off_1883: i64; k_1884: ptr) ! {} =>
-          idyll:Std/String.Parse.hidden."#generic1"(d_s_1875, d_a_1877, p_1879, input_1881, off_1883; k_1884)
-      } | k_1882>
-  }) | k_1880>
+        apply(off_2107: i64; k_2108: ptr) ! {} =>
+          idyll:Std/String.Parse.hidden."#generic1"(d_s_2099, d_a_2101, p_2103, input_2105, off_2107; k_2108)
+      } | k_2106>
+  }) | k_2104>
 
-def idyll:Std/String.Parse.optional <'s_1931 = d_s_1930, 'a_1933 = d_a_1932> (d_s_1930: desc, d_a_1932: desc, p_1934: ptr; k_1935: ptr) ! {} =
-  idyll:Std/String.Parse.map(d_s_1930, d_a_1932, desc(ptr), cocase {
-    apply(x_1939: 'a_1933; k_1940: ptr) ! {} =>
-      <idyll:Prelude/Maybe.Just(x_1939) | k_1940>
-  }, p_1934; μ̃ v_1936: ptr.
-    <idyll:Prelude/Maybe.Nothing | μ̃ v_1938: ptr.
-      idyll:Std/String.Parse.pure(d_s_1930, desc(ptr), v_1938; μ̃ v_1937: ptr.
-        idyll:Std/String.Parse.alt(d_s_1930, desc(ptr), v_1936, v_1937; k_1935))>)
+def idyll:Std/String.Parse.optional <'s_2155 = d_s_2154, 'a_2157 = d_a_2156> (d_s_2154: desc, d_a_2156: desc, p_2158: ptr; k_2159: ptr) ! {} =
+  idyll:Std/String.Parse.map(d_s_2154, d_a_2156, desc(ptr), cocase {
+    apply(x_2163: 'a_2157; k_2164: ptr) ! {} =>
+      <idyll:Prelude/Maybe.Just(x_2163) | k_2164>
+  }, p_2158; μ̃ v_2160: ptr.
+    <idyll:Prelude/Maybe.Nothing | μ̃ v_2162: ptr.
+      idyll:Std/String.Parse.pure(d_s_2154, desc(ptr), v_2162; μ̃ v_2161: ptr.
+        idyll:Std/String.Parse.alt(d_s_2154, desc(ptr), v_2160, v_2161; k_2159))>)
 
-def idyll:Std/String.Parse.option <'s_1948 = d_s_1947, 'a_1950 = d_a_1949> (d_s_1947: desc, d_a_1949: desc, x_1951: 'a_1950, p_1952: ptr; k_1953: ptr) ! {} =
-  idyll:Std/String.Parse.pure(d_s_1947, d_a_1949, x_1951; μ̃ v_1954: ptr.
-    idyll:Std/String.Parse.alt(d_s_1947, d_a_1949, p_1952, v_1954; k_1953))
+def idyll:Std/String.Parse.option <'s_2172 = d_s_2171, 'a_2174 = d_a_2173> (d_s_2171: desc, d_a_2173: desc, x_2175: 'a_2174, p_2176: ptr; k_2177: ptr) ! {} =
+  idyll:Std/String.Parse.pure(d_s_2171, d_a_2173, x_2175; μ̃ v_2178: ptr.
+    idyll:Std/String.Parse.alt(d_s_2171, d_a_2173, p_2176, v_2178; k_2177))
 
-def idyll:Std/String.Parse.token."#generic1" <'s_1979 = d_s_1978, 'a_1981 = d_a_1980, 'st_Token_1983 = d_st_Token_1982> (d_s_1978: desc, d_a_1980: desc, d_st_Token_1982: desc, st_1984: ptr, f_1985: ptr, expected_1986: ptr, input_1987: 's_1979, off_1988: i64; k_1989: ptr) ! {} =
-  idyll:Std/String.Parse.take1(d_s_1978, st_1984, d_st_Token_1982; μ̃ r_2009: ptr.
-    <r_2009 | apply(input_1987; μ̃ g_2010: ptr.
-      <g_2010 | apply(off_1988; case {
+def idyll:Std/String.Parse.token."#generic1" <'s_2203 = d_s_2202, 'a_2205 = d_a_2204, 'st_Token_2207 = d_st_Token_2206> (d_s_2202: desc, d_a_2204: desc, d_st_Token_2206: desc, st_2208: ptr, f_2209: ptr, expected_2210: ptr, input_2211: 's_2203, off_2212: i64; k_2213: ptr) ! {} =
+  idyll:Std/String.Parse.take1(d_s_2202, st_2208, d_st_Token_2206; μ̃ r_2233: ptr.
+    <r_2233 | apply(input_2211; μ̃ g_2234: ptr.
+      <g_2234 | apply(off_2212; case {
         idyll:Prelude/Maybe.Nothing =>
-          <idyll:Std/String.Parse.ErrorItem.EndOfInput | μ̃ v_1993: ptr.
-            <idyll:Prelude/Maybe.Just(v_1993) | μ̃ v_1992: ptr.
-              <idyll:Std/String.Parse.ParseError.Trivial(off_1988, v_1992, expected_1986) | μ̃ v_1991: ptr.
-                <idyll:Std/String.Parse.Reply.Failed(false, v_1991) | k_1989>>>>;
-        idyll:Prelude/Maybe.Just(x_1995: ptr) =>
-          <x_1995 | case {
-            idyll:Prelude/Pair.Pair(t_1997: 'st_Token_1983, next_1999: i64) =>
-              <f_1985 | apply(t_1997; case {
+          <idyll:Std/String.Parse.ErrorItem.EndOfInput | μ̃ v_2217: ptr.
+            <idyll:Prelude/Maybe.Just(v_2217) | μ̃ v_2216: ptr.
+              <idyll:Std/String.Parse.ParseError.Trivial(off_2212, v_2216, expected_2210) | μ̃ v_2215: ptr.
+                <idyll:Std/String.Parse.Reply.Failed(false, v_2215) | k_2213>>>>;
+        idyll:Prelude/Maybe.Just(x_2219: ptr) =>
+          <x_2219 | case {
+            idyll:Prelude/Pair.Pair(t_2221: 'st_Token_2207, next_2223: i64) =>
+              <f_2209 | apply(t_2221; case {
                 idyll:Prelude/Maybe.Nothing =>
-                  idyll:Std/String.Parse.tokenToChunk(d_s_1978, st_1984, d_st_Token_1982; μ̃ r_2005: ptr.
-                    <r_2005 | apply(t_1997; μ̃ v_2004: 's_1979.
-                      <idyll:Std/String.Parse.ErrorItem.Tokens(v_2004) | μ̃ v_2003: ptr.
-                        <idyll:Prelude/Maybe.Just(v_2003) | μ̃ v_2002: ptr.
-                          <idyll:Std/String.Parse.ParseError.Trivial(off_1988, v_2002, expected_1986) | μ̃ v_2001: ptr.
-                            <idyll:Std/String.Parse.Reply.Failed(false, v_2001) | k_1989>>>>)>);
-                idyll:Prelude/Maybe.Just(x_2007: 'a_1981) =>
-                  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2008: ptr.
-                    <idyll:Std/String.Parse.Reply.Done(true, x_2007, next_1999, v_2008) | k_1989>)
+                  idyll:Std/String.Parse.tokenToChunk(d_s_2202, st_2208, d_st_Token_2206; μ̃ r_2229: ptr.
+                    <r_2229 | apply(t_2221; μ̃ v_2228: 's_2203.
+                      <idyll:Std/String.Parse.ErrorItem.Tokens(v_2228) | μ̃ v_2227: ptr.
+                        <idyll:Prelude/Maybe.Just(v_2227) | μ̃ v_2226: ptr.
+                          <idyll:Std/String.Parse.ParseError.Trivial(off_2212, v_2226, expected_2210) | μ̃ v_2225: ptr.
+                            <idyll:Std/String.Parse.Reply.Failed(false, v_2225) | k_2213>>>>)>);
+                idyll:Prelude/Maybe.Just(x_2231: 'a_2205) =>
+                  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2232: ptr.
+                    <idyll:Std/String.Parse.Reply.Done(true, x_2231, next_2223, v_2232) | k_2213>)
               })>
           }>
       })>)>)
 
-def idyll:Std/String.Parse.token <'s_1965 = d_s_1964, 'a_1967 = d_a_1966, 'st_Token_1970 = d_st_Token_1969> (d_s_1964: desc, d_a_1966: desc, st_1968: ptr, d_st_Token_1969: desc, f_1971: ptr, expected_1972: ptr; k_1973: ptr) ! {} =
+def idyll:Std/String.Parse.token <'s_2189 = d_s_2188, 'a_2191 = d_a_2190, 'st_Token_2194 = d_st_Token_2193> (d_s_2188: desc, d_a_2190: desc, st_2192: ptr, d_st_Token_2193: desc, f_2195: ptr, expected_2196: ptr; k_2197: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_1974: 's_1965; k_1975: ptr) ! {} =>
-      <cocase {
-        apply(off_1976: i64; k_1977: ptr) ! {} =>
-          idyll:Std/String.Parse.token."#generic1"(d_s_1964, d_a_1966, d_st_Token_1969, st_1968, f_1971, expected_1972, input_1974, off_1976; k_1977)
-      } | k_1975>
-  }) | k_1973>
-
-def idyll:Std/String.Parse.satisfy <'s_2018 = d_s_2017, 'st_Token_2021 = d_st_Token_2020> (d_s_2017: desc, st_2019: ptr, d_st_Token_2020: desc, f_2022: ptr; k_2023: ptr) ! {} =
-  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2029: ptr.
-    idyll:Std/String.Parse.token(d_s_2017, d_st_Token_2020, st_2019, d_st_Token_2020, cocase {
-      apply(t_2024: 'st_Token_2021; k_2025: ptr) ! {} =>
-        <f_2022 | apply(t_2024; μ̃ v__2026: bool.
-          prim if(v__2026; μ̃ u_2027: unit.
-            <idyll:Prelude/Maybe.Nothing | k_2025>, μ̃ u_2028: unit.
-            <idyll:Prelude/Maybe.Just(t_2024) | k_2025>))>
-    }, v_2029; k_2023))
-
-def idyll:Std/String.Parse.single <'s_2038 = d_s_2037, 'st_Token_2041 = d_st_Token_2040> (d_s_2037: desc, st_2039: ptr, d_st_Token_2040: desc, e_2042: ptr, x_2043: 'st_Token_2041; k_2044: ptr) ! {} =
-  idyll:Std/String.Parse.tokenToChunk(d_s_2037, st_2039, d_st_Token_2040; μ̃ r_2055: ptr.
-    <r_2055 | apply(x_2043; μ̃ v_2054: 's_2038.
-      <idyll:Std/String.Parse.ErrorItem.Tokens(v_2054) | μ̃ v_2053: ptr.
-        idyll:Std/Collections.Vector.singleton(desc(ptr), v_2053; μ̃ v_2052: ptr.
-          idyll:Std/String.Parse.token(d_s_2037, d_st_Token_2040, st_2039, d_st_Token_2040, cocase {
-            apply(t_2045: 'st_Token_2041; k_2046: ptr) ! {} =>
-              idyll:Prelude/"=="(d_st_Token_2040, e_2042; μ̃ r_2050: ptr.
-                <r_2050 | apply(t_2045; μ̃ g_2051: ptr.
-                  <g_2051 | apply(x_2043; μ̃ v__2047: bool.
-                    prim if(v__2047; μ̃ u_2048: unit.
-                      <idyll:Prelude/Maybe.Nothing | k_2046>, μ̃ u_2049: unit.
-                      <idyll:Prelude/Maybe.Just(t_2045) | k_2046>))>)>)
-          }, v_2052; k_2044))>)>)
-
-def idyll:Std/String.Parse.rest <'s_2064 = d_s_2063, 'st_Token_2067 = d_st_Token_2066> (d_s_2063: desc, st_2065: ptr, d_st_Token_2066: desc, input_2068: 's_2064, off_2069: i64; k_2070: ptr) ! {} =
-  idyll:Std/String.Parse.takeWhile(d_s_2063, st_2065, d_st_Token_2066; μ̃ r_2076: ptr.
-    <r_2076 | apply(input_2068; μ̃ g_2077: ptr.
-      <g_2077 | apply(cocase {
-        apply(t_2078: 'st_Token_2067; k_2079: ptr) ! {} =>
-          <true | k_2079>
-      }; μ̃ g_2080: ptr.
-        <g_2080 | apply(off_2069; case {
-          idyll:Prelude/Pair.Pair(got_2073: 's_2064, next_2075: i64) =>
-            <got_2073 | k_2070>
-        })>)>)>)
-
-def idyll:Std/String.Parse.chunk."#generic1" <'s_2101 = d_s_2100, 'st_Token_2103 = d_st_Token_2102> (d_s_2100: desc, d_st_Token_2102: desc, st_2104: ptr, e_2105: ptr, want_2106: 's_2101, input_2107: 's_2101, off_2108: i64; k_2109: ptr) ! {} =
-  idyll:Std/String.Parse.takeN(d_s_2100, st_2104, d_st_Token_2102; μ̃ r_2140: ptr.
-    <r_2140 | apply(input_2107; μ̃ g_2141: ptr.
-      idyll:Std/String.Parse.chunkLength(d_s_2100, st_2104, d_st_Token_2102; μ̃ r_2144: ptr.
-        <r_2144 | apply(want_2106; μ̃ v_2142: i64.
-          <g_2141 | apply(v_2142; μ̃ g_2143: ptr.
-            <g_2143 | apply(off_2108; case {
-              idyll:Prelude/Maybe.Nothing =>
-                idyll:Std/String.Parse.rest(d_s_2100, st_2104, d_st_Token_2102, input_2107, off_2108; μ̃ left_2111: 's_2101.
-                  idyll:Std/String.Parse.chunkEmpty(d_s_2100, st_2104, d_st_Token_2102; μ̃ r_2121: ptr.
-                    <r_2121 | apply(left_2111; μ̃ v__2117: bool.
-                      <μ j_2118.
-                        prim if(v__2117; μ̃ u_2119: unit.
-                          <idyll:Std/String.Parse.ErrorItem.Tokens(left_2111) | j_2118>, μ̃ u_2120: unit.
-                          <idyll:Std/String.Parse.ErrorItem.EndOfInput | j_2118>) | μ̃ v_2116: ptr.
-                        <idyll:Prelude/Maybe.Just(v_2116) | μ̃ v_2113: ptr.
-                          <idyll:Std/String.Parse.ErrorItem.Tokens(want_2106) | μ̃ v_2115: ptr.
-                            idyll:Std/Collections.Vector.singleton(desc(ptr), v_2115; μ̃ v_2114: ptr.
-                              <idyll:Std/String.Parse.ParseError.Trivial(off_2108, v_2113, v_2114) | μ̃ v_2112: ptr.
-                                <idyll:Std/String.Parse.Reply.Failed(false, v_2112) | k_2109>>)>>>)>));
-              idyll:Prelude/Maybe.Just(x_2123: ptr) =>
-                <x_2123 | case {
-                  idyll:Prelude/Pair.Pair(got_2125: 's_2101, next_2127: i64) =>
-                    idyll:Prelude/"=="(d_s_2100, e_2105; μ̃ r_2138: ptr.
-                      <r_2138 | apply(got_2125; μ̃ g_2139: ptr.
-                        <g_2139 | apply(want_2106; μ̃ v__2128: bool.
-                          prim if(v__2128; μ̃ u_2136: unit.
-                            <idyll:Std/String.Parse.ErrorItem.Tokens(got_2125) | μ̃ v_2133: ptr.
-                              <idyll:Prelude/Maybe.Just(v_2133) | μ̃ v_2130: ptr.
-                                <idyll:Std/String.Parse.ErrorItem.Tokens(want_2106) | μ̃ v_2132: ptr.
-                                  idyll:Std/Collections.Vector.singleton(desc(ptr), v_2132; μ̃ v_2131: ptr.
-                                    <idyll:Std/String.Parse.ParseError.Trivial(off_2108, v_2130, v_2131) | μ̃ v_2129: ptr.
-                                      <idyll:Std/String.Parse.Reply.Failed(false, v_2129) | k_2109>>)>>>, μ̃ u_2137: unit.
-                            idyll:Prelude/intGt(next_2127, off_2108; μ̃ v_2134: bool.
-                              idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2135: ptr.
-                                <idyll:Std/String.Parse.Reply.Done(v_2134, got_2125, next_2127, v_2135) | k_2109>))))>)>)
-                }>
-            })>)>)>))>)
-
-def idyll:Std/String.Parse.chunk <'s_2089 = d_s_2088, 'st_Token_2092 = d_st_Token_2091> (d_s_2088: desc, st_2090: ptr, d_st_Token_2091: desc, e_2093: ptr, want_2094: 's_2089; k_2095: ptr) ! {} =
-  <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_2096: 's_2089; k_2097: ptr) ! {} =>
-      <cocase {
-        apply(off_2098: i64; k_2099: ptr) ! {} =>
-          idyll:Std/String.Parse.chunk."#generic1"(d_s_2088, d_st_Token_2091, st_2090, e_2093, want_2094, input_2096, off_2098; k_2099)
-      } | k_2097>
-  }) | k_2095>
-
-def idyll:Std/String.Parse.eof."#generic1" <'s_2161 = d_s_2160, 'st_Token_2163 = d_st_Token_2162> (d_s_2160: desc, d_st_Token_2162: desc, st_2164: ptr, input_2165: 's_2161, off_2166: i64; k_2167: ptr) ! {} =
-  idyll:Std/String.Parse.take1(d_s_2160, st_2164, d_st_Token_2162; μ̃ r_2183: ptr.
-    <r_2183 | apply(input_2165; μ̃ g_2184: ptr.
-      <g_2184 | apply(off_2166; case {
-        idyll:Prelude/Maybe.Nothing =>
-          idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2169: ptr.
-            <idyll:Std/String.Parse.Reply.Done(false, unit, off_2166, v_2169) | k_2167>);
-        idyll:Prelude/Maybe.Just(x_2171: ptr) =>
-          <x_2171 | case {
-            idyll:Prelude/Pair.Pair(t_2173: 'st_Token_2163, next_2175: i64) =>
-              idyll:Std/String.Parse.tokenToChunk(d_s_2160, st_2164, d_st_Token_2162; μ̃ r_2182: ptr.
-                <r_2182 | apply(t_2173; μ̃ v_2181: 's_2161.
-                  <idyll:Std/String.Parse.ErrorItem.Tokens(v_2181) | μ̃ v_2180: ptr.
-                    <idyll:Prelude/Maybe.Just(v_2180) | μ̃ v_2177: ptr.
-                      <idyll:Std/String.Parse.ErrorItem.EndOfInput | μ̃ v_2179: ptr.
-                        idyll:Std/Collections.Vector.singleton(desc(ptr), v_2179; μ̃ v_2178: ptr.
-                          <idyll:Std/String.Parse.ParseError.Trivial(off_2166, v_2177, v_2178) | μ̃ v_2176: ptr.
-                            <idyll:Std/String.Parse.Reply.Failed(false, v_2176) | k_2167>>)>>>)>)
-          }>
-      })>)>)
-
-def idyll:Std/String.Parse.eof <'s_2151 = d_s_2150, 'st_Token_2154 = d_st_Token_2153> (d_s_2150: desc, st_2152: ptr, d_st_Token_2153: desc; k_2155: ptr) ! {} =
-  <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_2156: 's_2151; k_2157: ptr) ! {} =>
-      <cocase {
-        apply(off_2158: i64; k_2159: ptr) ! {} =>
-          idyll:Std/String.Parse.eof."#generic1"(d_s_2150, d_st_Token_2153, st_2152, input_2156, off_2158; k_2159)
-      } | k_2157>
-  }) | k_2155>
-
-def idyll:Std/String.Parse.takeWhileP."#generic1" <'s_2203 = d_s_2202, 'st_Token_2205 = d_st_Token_2204> (d_s_2202: desc, d_st_Token_2204: desc, st_2206: ptr, f_2207: ptr, input_2208: 's_2203, off_2209: i64; k_2210: ptr) ! {} =
-  idyll:Std/String.Parse.takeWhile(d_s_2202, st_2206, d_st_Token_2204; μ̃ r_2218: ptr.
-    <r_2218 | apply(input_2208; μ̃ g_2219: ptr.
-      <g_2219 | apply(f_2207; μ̃ g_2220: ptr.
-        <g_2220 | apply(off_2209; case {
-          idyll:Prelude/Pair.Pair(got_2213: 's_2203, next_2215: i64) =>
-            idyll:Prelude/intGt(next_2215, off_2209; μ̃ v_2216: bool.
-              idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2217: ptr.
-                <idyll:Std/String.Parse.Reply.Done(v_2216, got_2213, next_2215, v_2217) | k_2210>))
-        })>)>)>)
-
-def idyll:Std/String.Parse.takeWhileP <'s_2192 = d_s_2191, 'st_Token_2195 = d_st_Token_2194> (d_s_2191: desc, st_2193: ptr, d_st_Token_2194: desc, f_2196: ptr; k_2197: ptr) ! {} =
-  <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_2198: 's_2192; k_2199: ptr) ! {} =>
+    apply(input_2198: 's_2189; k_2199: ptr) ! {} =>
       <cocase {
         apply(off_2200: i64; k_2201: ptr) ! {} =>
-          idyll:Std/String.Parse.takeWhileP."#generic1"(d_s_2191, d_st_Token_2194, st_2193, f_2196, input_2198, off_2200; k_2201)
+          idyll:Std/String.Parse.token."#generic1"(d_s_2188, d_a_2190, d_st_Token_2193, st_2192, f_2195, expected_2196, input_2198, off_2200; k_2201)
       } | k_2199>
   }) | k_2197>
 
-def idyll:Std/String.Parse.takeWhile1P."#generic1" <'s_2241 = d_s_2240, 'st_Token_2243 = d_st_Token_2242> (d_s_2240: desc, d_st_Token_2242: desc, st_2244: ptr, what_2245: str, f_2246: ptr, input_2247: 's_2241, off_2248: i64; k_2249: ptr) ! {} =
-  idyll:Std/String.Parse.takeWhile(d_s_2240, st_2244, d_st_Token_2242; μ̃ r_2265: ptr.
-    <r_2265 | apply(input_2247; μ̃ g_2266: ptr.
-      <g_2266 | apply(f_2246; μ̃ g_2267: ptr.
-        <g_2267 | apply(off_2248; case {
-          idyll:Prelude/Pair.Pair(got_2252: 's_2241, next_2254: i64) =>
-            idyll:Prelude/intGt(next_2254, off_2248; μ̃ v__2255: bool.
-              prim if(v__2255; μ̃ u_2263: unit.
-                idyll:Std/String.Parse.found(d_s_2240, st_2244, d_st_Token_2242, input_2247, off_2248; μ̃ v_2260: ptr.
-                  <idyll:Prelude/Maybe.Just(v_2260) | μ̃ v_2257: ptr.
-                    <idyll:Std/String.Parse.ErrorItem.Label(what_2245) | μ̃ v_2259: ptr.
-                      idyll:Std/Collections.Vector.singleton(desc(ptr), v_2259; μ̃ v_2258: ptr.
-                        <idyll:Std/String.Parse.ParseError.Trivial(off_2248, v_2257, v_2258) | μ̃ v_2256: ptr.
-                          <idyll:Std/String.Parse.Reply.Failed(false, v_2256) | k_2249>>)>>), μ̃ u_2264: unit.
-                <idyll:Std/String.Parse.ErrorItem.Label(what_2245) | μ̃ v_2262: ptr.
-                  idyll:Std/Collections.Vector.singleton(desc(ptr), v_2262; μ̃ v_2261: ptr.
-                    <idyll:Std/String.Parse.Reply.Done(true, got_2252, next_2254, v_2261) | k_2249>)>))
+def idyll:Std/String.Parse.satisfy <'s_2242 = d_s_2241, 'st_Token_2245 = d_st_Token_2244> (d_s_2241: desc, st_2243: ptr, d_st_Token_2244: desc, f_2246: ptr; k_2247: ptr) ! {} =
+  idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2253: ptr.
+    idyll:Std/String.Parse.token(d_s_2241, d_st_Token_2244, st_2243, d_st_Token_2244, cocase {
+      apply(t_2248: 'st_Token_2245; k_2249: ptr) ! {} =>
+        <f_2246 | apply(t_2248; μ̃ v__2250: bool.
+          prim if(v__2250; μ̃ u_2251: unit.
+            <idyll:Prelude/Maybe.Nothing | k_2249>, μ̃ u_2252: unit.
+            <idyll:Prelude/Maybe.Just(t_2248) | k_2249>))>
+    }, v_2253; k_2247))
+
+def idyll:Std/String.Parse.single <'s_2262 = d_s_2261, 'st_Token_2265 = d_st_Token_2264> (d_s_2261: desc, st_2263: ptr, d_st_Token_2264: desc, e_2266: ptr, x_2267: 'st_Token_2265; k_2268: ptr) ! {} =
+  idyll:Std/String.Parse.tokenToChunk(d_s_2261, st_2263, d_st_Token_2264; μ̃ r_2279: ptr.
+    <r_2279 | apply(x_2267; μ̃ v_2278: 's_2262.
+      <idyll:Std/String.Parse.ErrorItem.Tokens(v_2278) | μ̃ v_2277: ptr.
+        idyll:Std/Collections.Vector.singleton(desc(ptr), v_2277; μ̃ v_2276: ptr.
+          idyll:Std/String.Parse.token(d_s_2261, d_st_Token_2264, st_2263, d_st_Token_2264, cocase {
+            apply(t_2269: 'st_Token_2265; k_2270: ptr) ! {} =>
+              idyll:Prelude/"=="(d_st_Token_2264, e_2266; μ̃ r_2274: ptr.
+                <r_2274 | apply(t_2269; μ̃ g_2275: ptr.
+                  <g_2275 | apply(x_2267; μ̃ v__2271: bool.
+                    prim if(v__2271; μ̃ u_2272: unit.
+                      <idyll:Prelude/Maybe.Nothing | k_2270>, μ̃ u_2273: unit.
+                      <idyll:Prelude/Maybe.Just(t_2269) | k_2270>))>)>)
+          }, v_2276; k_2268))>)>)
+
+def idyll:Std/String.Parse.rest <'s_2288 = d_s_2287, 'st_Token_2291 = d_st_Token_2290> (d_s_2287: desc, st_2289: ptr, d_st_Token_2290: desc, input_2292: 's_2288, off_2293: i64; k_2294: ptr) ! {} =
+  idyll:Std/String.Parse.takeWhile(d_s_2287, st_2289, d_st_Token_2290; μ̃ r_2300: ptr.
+    <r_2300 | apply(input_2292; μ̃ g_2301: ptr.
+      <g_2301 | apply(cocase {
+        apply(t_2302: 'st_Token_2291; k_2303: ptr) ! {} =>
+          <true | k_2303>
+      }; μ̃ g_2304: ptr.
+        <g_2304 | apply(off_2293; case {
+          idyll:Prelude/Pair.Pair(got_2297: 's_2288, next_2299: i64) =>
+            <got_2297 | k_2294>
         })>)>)>)
 
-def idyll:Std/String.Parse.takeWhile1P <'s_2229 = d_s_2228, 'st_Token_2232 = d_st_Token_2231> (d_s_2228: desc, st_2230: ptr, d_st_Token_2231: desc, what_2233: str, f_2234: ptr; k_2235: ptr) ! {} =
+def idyll:Std/String.Parse.chunk."#generic1" <'s_2325 = d_s_2324, 'st_Token_2327 = d_st_Token_2326> (d_s_2324: desc, d_st_Token_2326: desc, st_2328: ptr, e_2329: ptr, want_2330: 's_2325, input_2331: 's_2325, off_2332: i64; k_2333: ptr) ! {} =
+  idyll:Std/String.Parse.takeN(d_s_2324, st_2328, d_st_Token_2326; μ̃ r_2364: ptr.
+    <r_2364 | apply(input_2331; μ̃ g_2365: ptr.
+      idyll:Std/String.Parse.chunkLength(d_s_2324, st_2328, d_st_Token_2326; μ̃ r_2368: ptr.
+        <r_2368 | apply(want_2330; μ̃ v_2366: i64.
+          <g_2365 | apply(v_2366; μ̃ g_2367: ptr.
+            <g_2367 | apply(off_2332; case {
+              idyll:Prelude/Maybe.Nothing =>
+                idyll:Std/String.Parse.rest(d_s_2324, st_2328, d_st_Token_2326, input_2331, off_2332; μ̃ left_2335: 's_2325.
+                  idyll:Std/String.Parse.chunkEmpty(d_s_2324, st_2328, d_st_Token_2326; μ̃ r_2345: ptr.
+                    <r_2345 | apply(left_2335; μ̃ v__2341: bool.
+                      <μ j_2342.
+                        prim if(v__2341; μ̃ u_2343: unit.
+                          <idyll:Std/String.Parse.ErrorItem.Tokens(left_2335) | j_2342>, μ̃ u_2344: unit.
+                          <idyll:Std/String.Parse.ErrorItem.EndOfInput | j_2342>) | μ̃ v_2340: ptr.
+                        <idyll:Prelude/Maybe.Just(v_2340) | μ̃ v_2337: ptr.
+                          <idyll:Std/String.Parse.ErrorItem.Tokens(want_2330) | μ̃ v_2339: ptr.
+                            idyll:Std/Collections.Vector.singleton(desc(ptr), v_2339; μ̃ v_2338: ptr.
+                              <idyll:Std/String.Parse.ParseError.Trivial(off_2332, v_2337, v_2338) | μ̃ v_2336: ptr.
+                                <idyll:Std/String.Parse.Reply.Failed(false, v_2336) | k_2333>>)>>>)>));
+              idyll:Prelude/Maybe.Just(x_2347: ptr) =>
+                <x_2347 | case {
+                  idyll:Prelude/Pair.Pair(got_2349: 's_2325, next_2351: i64) =>
+                    idyll:Prelude/"=="(d_s_2324, e_2329; μ̃ r_2362: ptr.
+                      <r_2362 | apply(got_2349; μ̃ g_2363: ptr.
+                        <g_2363 | apply(want_2330; μ̃ v__2352: bool.
+                          prim if(v__2352; μ̃ u_2360: unit.
+                            <idyll:Std/String.Parse.ErrorItem.Tokens(got_2349) | μ̃ v_2357: ptr.
+                              <idyll:Prelude/Maybe.Just(v_2357) | μ̃ v_2354: ptr.
+                                <idyll:Std/String.Parse.ErrorItem.Tokens(want_2330) | μ̃ v_2356: ptr.
+                                  idyll:Std/Collections.Vector.singleton(desc(ptr), v_2356; μ̃ v_2355: ptr.
+                                    <idyll:Std/String.Parse.ParseError.Trivial(off_2332, v_2354, v_2355) | μ̃ v_2353: ptr.
+                                      <idyll:Std/String.Parse.Reply.Failed(false, v_2353) | k_2333>>)>>>, μ̃ u_2361: unit.
+                            idyll:Prelude/intGt(next_2351, off_2332; μ̃ v_2358: bool.
+                              idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2359: ptr.
+                                <idyll:Std/String.Parse.Reply.Done(v_2358, got_2349, next_2351, v_2359) | k_2333>))))>)>)
+                }>
+            })>)>)>))>)
+
+def idyll:Std/String.Parse.chunk <'s_2313 = d_s_2312, 'st_Token_2316 = d_st_Token_2315> (d_s_2312: desc, st_2314: ptr, d_st_Token_2315: desc, e_2317: ptr, want_2318: 's_2313; k_2319: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_2236: 's_2229; k_2237: ptr) ! {} =>
+    apply(input_2320: 's_2313; k_2321: ptr) ! {} =>
       <cocase {
-        apply(off_2238: i64; k_2239: ptr) ! {} =>
-          idyll:Std/String.Parse.takeWhile1P."#generic1"(d_s_2228, d_st_Token_2231, st_2230, what_2233, f_2234, input_2236, off_2238; k_2239)
-      } | k_2237>
-  }) | k_2235>
+        apply(off_2322: i64; k_2323: ptr) ! {} =>
+          idyll:Std/String.Parse.chunk."#generic1"(d_s_2312, d_st_Token_2315, st_2314, e_2317, want_2318, input_2320, off_2322; k_2323)
+      } | k_2321>
+  }) | k_2319>
 
-def idyll:Std/String.Parse.many."#generic1" <'s_2284 = d_s_2283, 'a_2286 = d_a_2285> (d_s_2283: desc, d_a_2285: desc, p_2287: ptr, input_2288: 's_2284, off_2289: i64; k_2290: ptr) ! {} =
-  idyll:Std/Collections.Vector.empty(d_a_2285; μ̃ v_2300: ptr.
-    idyll:Std/String.Parse.manyLoop(d_s_2283, d_a_2285, p_2287, input_2288, v_2300, off_2289, false; k_2290))
+def idyll:Std/String.Parse.eof."#generic1" <'s_2385 = d_s_2384, 'st_Token_2387 = d_st_Token_2386> (d_s_2384: desc, d_st_Token_2386: desc, st_2388: ptr, input_2389: 's_2385, off_2390: i64; k_2391: ptr) ! {} =
+  idyll:Std/String.Parse.take1(d_s_2384, st_2388, d_st_Token_2386; μ̃ r_2407: ptr.
+    <r_2407 | apply(input_2389; μ̃ g_2408: ptr.
+      <g_2408 | apply(off_2390; case {
+        idyll:Prelude/Maybe.Nothing =>
+          idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2393: ptr.
+            <idyll:Std/String.Parse.Reply.Done(false, unit, off_2390, v_2393) | k_2391>);
+        idyll:Prelude/Maybe.Just(x_2395: ptr) =>
+          <x_2395 | case {
+            idyll:Prelude/Pair.Pair(t_2397: 'st_Token_2387, next_2399: i64) =>
+              idyll:Std/String.Parse.tokenToChunk(d_s_2384, st_2388, d_st_Token_2386; μ̃ r_2406: ptr.
+                <r_2406 | apply(t_2397; μ̃ v_2405: 's_2385.
+                  <idyll:Std/String.Parse.ErrorItem.Tokens(v_2405) | μ̃ v_2404: ptr.
+                    <idyll:Prelude/Maybe.Just(v_2404) | μ̃ v_2401: ptr.
+                      <idyll:Std/String.Parse.ErrorItem.EndOfInput | μ̃ v_2403: ptr.
+                        idyll:Std/Collections.Vector.singleton(desc(ptr), v_2403; μ̃ v_2402: ptr.
+                          <idyll:Std/String.Parse.ParseError.Trivial(off_2390, v_2401, v_2402) | μ̃ v_2400: ptr.
+                            <idyll:Std/String.Parse.Reply.Failed(false, v_2400) | k_2391>>)>>>)>)
+          }>
+      })>)>)
 
-def idyll:Std/String.Parse.many <'s_2274 = d_s_2273, 'a_2276 = d_a_2275> (d_s_2273: desc, d_a_2275: desc, p_2277: ptr; k_2278: ptr) ! {} =
+def idyll:Std/String.Parse.eof <'s_2375 = d_s_2374, 'st_Token_2378 = d_st_Token_2377> (d_s_2374: desc, st_2376: ptr, d_st_Token_2377: desc; k_2379: ptr) ! {} =
   <idyll:Std/String.Parse.Parser.Parser(cocase {
-    apply(input_2279: 's_2274; k_2280: ptr) ! {} =>
+    apply(input_2380: 's_2375; k_2381: ptr) ! {} =>
       <cocase {
-        apply(off_2281: i64; k_2282: ptr) ! {} =>
-          idyll:Std/String.Parse.many."#generic1"(d_s_2273, d_a_2275, p_2277, input_2279, off_2281; k_2282)
-      } | k_2280>
-  }) | k_2278>
+        apply(off_2382: i64; k_2383: ptr) ! {} =>
+          idyll:Std/String.Parse.eof."#generic1"(d_s_2374, d_st_Token_2377, st_2376, input_2380, off_2382; k_2383)
+      } | k_2381>
+  }) | k_2379>
 
-def idyll:Std/String.Parse.skipMany <'s_2307 = d_s_2306, 'a_2309 = d_a_2308> (d_s_2306: desc, d_a_2308: desc, p_2310: ptr; k_2311: ptr) ! {} =
-  idyll:Std/String.Parse.many(d_s_2306, d_a_2308, p_2310; μ̃ v_2312: ptr.
-    idyll:Std/String.Parse.void(d_s_2306, desc(ptr), v_2312; k_2311))
+def idyll:Std/String.Parse.takeWhileP."#generic1" <'s_2427 = d_s_2426, 'st_Token_2429 = d_st_Token_2428> (d_s_2426: desc, d_st_Token_2428: desc, st_2430: ptr, f_2431: ptr, input_2432: 's_2427, off_2433: i64; k_2434: ptr) ! {} =
+  idyll:Std/String.Parse.takeWhile(d_s_2426, st_2430, d_st_Token_2428; μ̃ r_2442: ptr.
+    <r_2442 | apply(input_2432; μ̃ g_2443: ptr.
+      <g_2443 | apply(f_2431; μ̃ g_2444: ptr.
+        <g_2444 | apply(off_2433; case {
+          idyll:Prelude/Pair.Pair(got_2437: 's_2427, next_2439: i64) =>
+            idyll:Prelude/intGt(next_2439, off_2433; μ̃ v_2440: bool.
+              idyll:Std/Collections.Vector.empty(desc(ptr); μ̃ v_2441: ptr.
+                <idyll:Std/String.Parse.Reply.Done(v_2440, got_2437, next_2439, v_2441) | k_2434>))
+        })>)>)>)
 
-def idyll:Std/String.Parse.chainl1 <'s_2320 = d_s_2319, 'a_2322 = d_a_2321> (d_s_2319: desc, d_a_2321: desc, p_2323: ptr, op_2324: ptr; k_2325: ptr) ! {} =
-  idyll:Std/String.Parse.bind(d_s_2319, d_a_2321, d_a_2321, p_2323, cocase {
-    apply(x_2326: 'a_2322; k_2327: ptr) ! {} =>
-      idyll:Std/String.Parse.restL(d_s_2319, d_a_2321, p_2323, op_2324, x_2326; k_2327)
-  }; k_2325)
+def idyll:Std/String.Parse.takeWhileP <'s_2416 = d_s_2415, 'st_Token_2419 = d_st_Token_2418> (d_s_2415: desc, st_2417: ptr, d_st_Token_2418: desc, f_2420: ptr; k_2421: ptr) ! {} =
+  <idyll:Std/String.Parse.Parser.Parser(cocase {
+    apply(input_2422: 's_2416; k_2423: ptr) ! {} =>
+      <cocase {
+        apply(off_2424: i64; k_2425: ptr) ! {} =>
+          idyll:Std/String.Parse.takeWhileP."#generic1"(d_s_2415, d_st_Token_2418, st_2417, f_2420, input_2422, off_2424; k_2425)
+      } | k_2423>
+  }) | k_2421>
 
-def idyll:Std/String.Parse.Char.char (c_2336: char; k_2337: ptr) ! {} =
-  idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2338: ptr.
-    idyll:Prelude/"#instance@2005"(; μ̃ v_2339: ptr.
-      idyll:Std/String.Parse.single(desc(str), v_2338, desc(char), v_2339, c_2336; k_2337)))
+def idyll:Std/String.Parse.takeWhile1P."#generic1" <'s_2465 = d_s_2464, 'st_Token_2467 = d_st_Token_2466> (d_s_2464: desc, d_st_Token_2466: desc, st_2468: ptr, what_2469: str, f_2470: ptr, input_2471: 's_2465, off_2472: i64; k_2473: ptr) ! {} =
+  idyll:Std/String.Parse.takeWhile(d_s_2464, st_2468, d_st_Token_2466; μ̃ r_2489: ptr.
+    <r_2489 | apply(input_2471; μ̃ g_2490: ptr.
+      <g_2490 | apply(f_2470; μ̃ g_2491: ptr.
+        <g_2491 | apply(off_2472; case {
+          idyll:Prelude/Pair.Pair(got_2476: 's_2465, next_2478: i64) =>
+            idyll:Prelude/intGt(next_2478, off_2472; μ̃ v__2479: bool.
+              prim if(v__2479; μ̃ u_2487: unit.
+                idyll:Std/String.Parse.found(d_s_2464, st_2468, d_st_Token_2466, input_2471, off_2472; μ̃ v_2484: ptr.
+                  <idyll:Prelude/Maybe.Just(v_2484) | μ̃ v_2481: ptr.
+                    <idyll:Std/String.Parse.ErrorItem.Label(what_2469) | μ̃ v_2483: ptr.
+                      idyll:Std/Collections.Vector.singleton(desc(ptr), v_2483; μ̃ v_2482: ptr.
+                        <idyll:Std/String.Parse.ParseError.Trivial(off_2472, v_2481, v_2482) | μ̃ v_2480: ptr.
+                          <idyll:Std/String.Parse.Reply.Failed(false, v_2480) | k_2473>>)>>), μ̃ u_2488: unit.
+                <idyll:Std/String.Parse.ErrorItem.Label(what_2469) | μ̃ v_2486: ptr.
+                  idyll:Std/Collections.Vector.singleton(desc(ptr), v_2486; μ̃ v_2485: ptr.
+                    <idyll:Std/String.Parse.Reply.Done(true, got_2476, next_2478, v_2485) | k_2473>)>))
+        })>)>)>)
 
-def idyll:Std/String.Parse.Char.string (text_2341: str; k_2342: ptr) ! {} =
-  idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2343: ptr.
-    idyll:Prelude/"#instance@2173"(; μ̃ v_2344: ptr.
-      idyll:Std/String.Parse.chunk(desc(str), v_2343, desc(char), v_2344, text_2341; k_2342)))
+def idyll:Std/String.Parse.takeWhile1P <'s_2453 = d_s_2452, 'st_Token_2456 = d_st_Token_2455> (d_s_2452: desc, st_2454: ptr, d_st_Token_2455: desc, what_2457: str, f_2458: ptr; k_2459: ptr) ! {} =
+  <idyll:Std/String.Parse.Parser.Parser(cocase {
+    apply(input_2460: 's_2453; k_2461: ptr) ! {} =>
+      <cocase {
+        apply(off_2462: i64; k_2463: ptr) ! {} =>
+          idyll:Std/String.Parse.takeWhile1P."#generic1"(d_s_2452, d_st_Token_2455, st_2454, what_2457, f_2458, input_2460, off_2462; k_2463)
+      } | k_2461>
+  }) | k_2459>
 
-def idyll:Std/Num.Float.digitAt (s_2352: str, i_2353: i64; k_2354: ptr) ! {} =
-  idyll:Main/"#stringByteAt"(s_2352, i_2353; μ̃ v_2355: i64.
-    prim sub(v_2355, 48; k_2354))
+def idyll:Std/String.Parse.many."#generic1" <'s_2508 = d_s_2507, 'a_2510 = d_a_2509> (d_s_2507: desc, d_a_2509: desc, p_2511: ptr, input_2512: 's_2508, off_2513: i64; k_2514: ptr) ! {} =
+  idyll:Std/Collections.Vector.empty(d_a_2509; μ̃ v_2524: ptr.
+    idyll:Std/String.Parse.manyLoop(d_s_2507, d_a_2509, p_2511, input_2512, v_2524, off_2513, false; k_2514))
 
-def idyll:Std/Num.Float.oneStep (digits_2358: str, e_2359: i64; k_2360: ptr) ! {} =
-  prim stringByteLength(digits_2358; μ̃ v_2375: i64.
-    prim le(v_2375, 18; μ̃ v__2361: bool.
-      prim if(v__2361; μ̃ u_2373: unit.
-        <false | k_2360>, μ̃ u_2374: unit.
-        prim le(e_2359, 22; μ̃ v__2362: bool.
-          prim if(v__2362; μ̃ u_2371: unit.
-            <false | k_2360>, μ̃ u_2372: unit.
-            prim sub(0, 22; μ̃ v_2370: i64.
-              prim ge(e_2359, v_2370; μ̃ v__2363: bool.
-                prim if(v__2363; μ̃ u_2368: unit.
-                  <false | k_2360>, μ̃ u_2369: unit.
-                  idyll:Std/Num.Float.smallDigits(digits_2358, 0, 0; μ̃ v_2364: i64.
-                    prim le(v_2364, 9007199254740992; k_2360))))))))))
+def idyll:Std/String.Parse.many <'s_2498 = d_s_2497, 'a_2500 = d_a_2499> (d_s_2497: desc, d_a_2499: desc, p_2501: ptr; k_2502: ptr) ! {} =
+  <idyll:Std/String.Parse.Parser.Parser(cocase {
+    apply(input_2503: 's_2498; k_2504: ptr) ! {} =>
+      <cocase {
+        apply(off_2505: i64; k_2506: ptr) ! {} =>
+          idyll:Std/String.Parse.many."#generic1"(d_s_2497, d_a_2499, p_2501, input_2503, off_2505; k_2506)
+      } | k_2504>
+  }) | k_2502>
 
-def idyll:Std/Num.Float.atOneStep (digits_2378: str, e_2379: i64; k_2380: ptr) ! {} =
-  idyll:Std/Num.Float.smallDigits(digits_2378, 0, 0; μ̃ v_2389: i64.
-    prim toFloat(v_2389; μ̃ m_2381: f64.
-      prim lt(e_2379, 0; μ̃ v__2382: bool.
-        prim if(v__2382; μ̃ u_2387: unit.
-          idyll:Std/Num.Float.tenTo(e_2379; μ̃ v_2383: f64.
-            prim mulF(m_2381, v_2383; k_2380)), μ̃ u_2388: unit.
-          prim sub(0, e_2379; μ̃ v_2386: i64.
-            idyll:Std/Num.Float.tenTo(v_2386; μ̃ v_2385: f64.
-              prim divF(m_2381, v_2385; k_2380)))))))
+def idyll:Std/String.Parse.skipMany <'s_2531 = d_s_2530, 'a_2533 = d_a_2532> (d_s_2530: desc, d_a_2532: desc, p_2534: ptr; k_2535: ptr) ! {} =
+  idyll:Std/String.Parse.many(d_s_2530, d_a_2532, p_2534; μ̃ v_2536: ptr.
+    idyll:Std/String.Parse.void(d_s_2530, desc(ptr), v_2536; k_2535))
 
-def idyll:Std/Num.Float.ofQuotient (q_2393: i64, inexact_2394: bool, at_2395: i64; k_2396: ptr) ! {} =
-  idyll:Std/Num.Float.bitsOf(q_2393, 0; μ̃ v_2434: i64.
-    prim sub(v_2434, 53; μ̃ v_2433: i64.
-      prim add(v_2433, at_2395; μ̃ whole_2397: i64.
-        prim sub(0, 1074; μ̃ v_2432: i64.
-          prim lt(whole_2397, v_2432; μ̃ v__2428: bool.
-            <μ j_2429.
-              prim if(v__2428; μ̃ u_2430: unit.
-                <whole_2397 | j_2429>, μ̃ u_2431: unit.
-                prim sub(0, 1074; j_2429)) | μ̃ last_2398: i64.
-              prim sub(last_2398, at_2395; μ̃ drop_2399: i64.
-                idyll:Prelude/intGt(drop_2399, 61; μ̃ v__2400: bool.
-                  prim if(v__2400; μ̃ u_2426: unit.
-                    idyll:Std/Num.Float.twoTo(drop_2399; μ̃ unit_2401: i64.
-                      prim div(q_2393, unit_2401; μ̃ kept_2402: i64.
-                        prim mul(kept_2402, unit_2401; μ̃ v_2424: i64.
-                          prim sub(q_2393, v_2424; μ̃ rest_2403: i64.
-                            prim div(unit_2401, 2; μ̃ half_2404: i64.
-                              idyll:Prelude/intGt(rest_2403, half_2404; μ̃ v__2414: bool.
-                                <μ j_2415.
-                                  prim if(v__2414; μ̃ u_2422: unit.
-                                    prim eq(rest_2403, half_2404; μ̃ v__2416: bool.
-                                      prim if(v__2416; μ̃ u_2420: unit.
-                                        <false | j_2415>, μ̃ u_2421: unit.
-                                        prim if(inexact_2394; μ̃ u_2418: unit.
-                                          prim mod(kept_2402, 2; μ̃ v_2417: i64.
-                                            prim eq(v_2417, 1; j_2415)), μ̃ u_2419: unit.
-                                          <true | j_2415>))), μ̃ u_2423: unit.
-                                    <true | j_2415>) | μ̃ up_2405: bool.
-                                  <up_2405 | μ̃ v__2410: bool.
-                                    <μ j_2411.
-                                      prim if(v__2410; μ̃ u_2412: unit.
-                                        <kept_2402 | j_2411>, μ̃ u_2413: unit.
-                                        prim add(kept_2402, 1; j_2411)) | μ̃ v_2409: i64.
-                                      prim toFloat(v_2409; μ̃ v_2408: f64.
-                                        idyll:Std/Num.Float.scaledBy(v_2408, last_2398; k_2396))>>>)))))), μ̃ u_2427: unit.
-                    <0.0 | k_2396>)))>)))))
+def idyll:Std/String.Parse.chainl1 <'s_2544 = d_s_2543, 'a_2546 = d_a_2545> (d_s_2543: desc, d_a_2545: desc, p_2547: ptr, op_2548: ptr; k_2549: ptr) ! {} =
+  idyll:Std/String.Parse.bind(d_s_2543, d_a_2545, d_a_2545, p_2547, cocase {
+    apply(x_2550: 'a_2546; k_2551: ptr) ! {} =>
+      idyll:Std/String.Parse.restL(d_s_2543, d_a_2545, p_2547, op_2548, x_2550; k_2551)
+  }; k_2549)
 
-def idyll:Std/Num.Float.bigShl (n_2439: ptr, k_2440: i64; k_2441: ptr) ! {} =
-  <n_2439 | case {
-    idyll:Prelude/List.Nil =>
-      <idyll:Prelude/List.Nil | k_2441>;
-    idyll:Prelude/List."::"(x_2443: i64, x_2445: ptr) =>
-      prim div(k_2440, 32; μ̃ v_2448: i64.
-        prim mod(k_2440, 32; μ̃ v_2454: i64.
-          idyll:Std/Num.Float.twoTo(v_2454; μ̃ v_2453: i64.
-            idyll:Std/Num.Float.bigMulAdd(n_2439, v_2453, 0; μ̃ v_2449: ptr.
-              idyll:Std/Num.Float.zerosBefore(v_2448, v_2449; k_2441)))))
-  }>
+def idyll:Std/String.Parse.Char.char (c_2560: char; k_2561: ptr) ! {} =
+  idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2562: ptr.
+    idyll:Prelude/"#instance@2005"(; μ̃ v_2563: ptr.
+      idyll:Std/String.Parse.single(desc(str), v_2562, desc(char), v_2563, c_2560; k_2561)))
 
-def idyll:Std/Num.Float.bigSub (a_2457: ptr, b_2458: ptr; k_2459: ptr) ! {} =
-  idyll:Std/Num.Float.subFrom(a_2457, b_2458, 0; μ̃ v_2461: ptr.
-    idyll:Std/Num.Float.trimmed(v_2461; k_2459))
-
-def idyll:Std/Num.Float.rounded (m_2467: ptr, e_2468: i64; k_2469: ptr) ! {} =
-  idyll:Prelude/intGt(e_2468, 0; μ̃ v__2508: bool.
-    <μ j_2509.
-      prim if(v__2508; μ̃ u_2510: unit.
-        <m_2467 | j_2509>, μ̃ u_2511: unit.
-        idyll:Std/Num.Float.bigTimesTenTo(m_2467, e_2468; j_2509)) | μ̃ top_2470: ptr.
-      prim lt(e_2468, 0; μ̃ v__2498: bool.
-        <μ j_2499.
-          prim if(v__2498; μ̃ u_2506: unit.
-            <idyll:Prelude/List.Nil | μ̃ v_2500: ptr.
-              <idyll:Prelude/List."::"(1, v_2500) | j_2499>>, μ̃ u_2507: unit.
-            <idyll:Prelude/List.Nil | μ̃ v_2505: ptr.
-              <idyll:Prelude/List."::"(1, v_2505) | μ̃ v_2503: ptr.
-                prim sub(0, e_2468; μ̃ v_2504: i64.
-                  idyll:Std/Num.Float.bigTimesTenTo(v_2503, v_2504; j_2499))>>) | μ̃ over_2471: ptr.
-          idyll:Std/Num.Float.bigBits(top_2470; μ̃ v_2497: i64.
-            prim sub(55, v_2497; μ̃ v_2494: i64.
-              idyll:Std/Num.Float.bigBits(over_2471; μ̃ v_2495: i64.
-                prim add(v_2494, v_2495; μ̃ shift_2472: i64.
-                  idyll:Prelude/intGt(shift_2472, 0; μ̃ v__2490: bool.
-                    <μ j_2491.
-                      prim if(v__2490; μ̃ u_2492: unit.
-                        <top_2470 | j_2491>, μ̃ u_2493: unit.
-                        idyll:Std/Num.Float.bigShl(top_2470, shift_2472; j_2491)) | μ̃ num_2473: ptr.
-                      prim lt(shift_2472, 0; μ̃ v__2485: bool.
-                        <μ j_2486.
-                          prim if(v__2485; μ̃ u_2488: unit.
-                            <over_2471 | j_2486>, μ̃ u_2489: unit.
-                            prim sub(0, shift_2472; μ̃ v_2487: i64.
-                              idyll:Std/Num.Float.bigShl(over_2471, v_2487; j_2486))) | μ̃ den_2474: ptr.
-                          idyll:Std/Num.Float.quotientOf(num_2473, den_2474, 57, 0; case {
-                            idyll:Prelude/Pair.Pair(q_2477: i64, inexact_2479: bool) =>
-                              prim sub(0, shift_2472; μ̃ v_2480: i64.
-                                idyll:Std/Num.Float.ofQuotient(q_2477, inexact_2479, v_2480; k_2469))
-                          })>)>)))))>)>)
-
-def idyll:Std/Num.Float.nearestOf (digits_2515: str, e_2516: i64, point_2517: i64; k_2518: ptr) ! {} =
-  idyll:Prelude/intGt(point_2517, 309; μ̃ v__2519: bool.
-    prim if(v__2519; μ̃ u_2532: unit.
-      prim sub(0, 323; μ̃ v_2531: i64.
-        prim lt(point_2517, v_2531; μ̃ v__2520: bool.
-          prim if(v__2520; μ̃ u_2529: unit.
-            idyll:Std/Num.Float.oneStep(digits_2515, e_2516; μ̃ v__2521: bool.
-              prim if(v__2521; μ̃ u_2527: unit.
-                <idyll:Prelude/List.Nil | μ̃ v_2526: ptr.
-                  idyll:Std/Num.Float.bigDigits(digits_2515, 0, v_2526; μ̃ v_2522: ptr.
-                    idyll:Std/Num.Float.rounded(v_2522, e_2516; k_2518))>, μ̃ u_2528: unit.
-                idyll:Std/Num.Float.atOneStep(digits_2515, e_2516; k_2518))), μ̃ u_2530: unit.
-            <0.0 | k_2518>))), μ̃ u_2533: unit.
-      prim divF(1.0, 0.0; k_2518)))
-
-def idyll:Std/Num.Float.fromDecimal (digits_2536: str, e_2537: i64; k_2538: ptr) ! {} =
-  prim stringByteLength(digits_2536; μ̃ n_2539: i64.
-    idyll:Std/Num.Float.pastZeros(digits_2536, 0, n_2539; μ̃ start_2540: i64.
-      prim sub(n_2539, start_2540; μ̃ count_2541: i64.
-        prim eq(count_2541, 0; μ̃ v__2542: bool.
-          prim if(v__2542; μ̃ u_2572: unit.
-            idyll:Prelude/intGt(count_2541, idyll:Std/Num.Float.mostDigits; μ̃ v__2543: bool.
-              prim if(v__2543; μ̃ u_2570: unit.
-                idyll:Std/Num.Float.zerosFrom(digits_2536, n_2539; μ̃ stop_2544: i64.
-                  prim stringSlice(digits_2536, start_2540, stop_2544; μ̃ v_2545: str.
-                    prim add(e_2537, n_2539; μ̃ v_2548: i64.
-                      prim sub(v_2548, stop_2544; μ̃ v_2546: i64.
-                        prim add(count_2541, e_2537; μ̃ v_2547: i64.
-                          idyll:Std/Num.Float.nearestOf(v_2545, v_2546, v_2547; k_2538)))))), μ̃ u_2571: unit.
-                prim add(start_2540, idyll:Std/Num.Float.mostDigits; μ̃ v_2569: i64.
-                  idyll:Std/Num.Float.pastZeros(digits_2536, v_2569, n_2539; μ̃ v_2565: i64.
-                    prim eq(v_2565, n_2539; μ̃ rest_2551: bool.
-                      <rest_2551 | μ̃ v__2561: bool.
-                        <μ j_2562.
-                          prim if(v__2561; μ̃ u_2563: unit.
-                            <"1" | j_2562>, μ̃ u_2564: unit.
-                            <"" | j_2562>) | μ̃ tail_2552: str.
-                          prim add(start_2540, idyll:Std/Num.Float.mostDigits; μ̃ v_2560: i64.
-                            prim stringSlice(digits_2536, start_2540, v_2560; μ̃ v_2559: str.
-                              prim concatStrings([v_2559, tail_2552]; μ̃ v_2553: str.
-                                prim add(e_2537, count_2541; μ̃ v_2558: i64.
-                                  prim sub(v_2558, idyll:Std/Num.Float.mostDigits; μ̃ v_2556: i64.
-                                    prim stringByteLength(tail_2552; μ̃ v_2557: i64.
-                                      prim sub(v_2556, v_2557; μ̃ v_2554: i64.
-                                        prim add(count_2541, e_2537; μ̃ v_2555: i64.
-                                          idyll:Std/Num.Float.nearestOf(v_2553, v_2554, v_2555; k_2538)))))))))>>))))), μ̃ u_2573: unit.
-            <0.0 | k_2538>)))))
+def idyll:Std/String.Parse.Char.string (text_2565: str; k_2566: ptr) ! {} =
+  idyll:Std/String.Parse."#instance@5604"(; μ̃ v_2567: ptr.
+    idyll:Prelude/"#instance@2173"(; μ̃ v_2568: ptr.
+      idyll:Std/String.Parse.chunk(desc(str), v_2567, desc(char), v_2568, text_2565; k_2566)))
 
 def idyll:Std/String.Parse.Lexer.space <'a_2584 = d_a_2583, 'b_2586 = d_b_2585, 'c_2588 = d_c_2587> (d_a_2583: desc, d_b_2585: desc, d_c_2587: desc, sp_2589: ptr, lineComment_2590: ptr, blockComment_2591: ptr; k_2592: ptr) ! {} =
   idyll:Std/String.Parse.void(desc(str), d_a_2583, sp_2589; μ̃ v_2597: ptr.
@@ -2224,602 +2224,602 @@ def idyll:Std/Collections.Vector.mapNodes <'a_3381 = d_a_3380, 'b_3383 = d_b_338
               idyll:Std/Collections.Vector.mapNodes(d_a_3380, d_b_3382, f_3384, kids_3385, v_3392, v_3393; k_3388)))))
   })
 
-def idyll:Std/String.Parse.Stream.take1 <'s_3397 = d_s_3396, 'self_Token_3400 = d_self_Token_3399> (d_s_3396: desc, self_3398: ptr, d_self_Token_3399: desc; k_3401: ptr) ! {} =
-  <self_3398 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3402: desc, take1_3404: ptr, takeN_3406: ptr, takeWhile_3408: ptr, tokenToChunk_3410: ptr, tokensToChunk_3412: ptr, chunkToTokens_3414: ptr, chunkLength_3416: ptr, chunkEmpty_3418: ptr, showToken_3420: ptr, showTokens_3422: ptr, sourceSpan_3424: ptr) =>
-      <take1_3404 | k_3401>
+def idyll:Std/Num.Float.pastZeros (s_3396: str, i_3397: i64, n_3398: i64; k_3399: ptr) ! {} =
+  prim lt(i_3397, n_3398; μ̃ v__3404: bool.
+    <μ j_3405.
+      prim if(v__3404; μ̃ u_3407: unit.
+        <false | j_3405>, μ̃ u_3408: unit.
+        idyll:Std/Num.Float.digitAt(s_3396, i_3397; μ̃ v_3406: i64.
+          prim eq(v_3406, 0; j_3405))) | μ̃ v__3400: bool.
+      prim if(v__3400; μ̃ u_3402: unit.
+        <i_3397 | k_3399>, μ̃ u_3403: unit.
+        prim add(i_3397, 1; μ̃ v_3401: i64.
+          idyll:Std/Num.Float.pastZeros(s_3396, v_3401, n_3398; k_3399)))>)
+
+def idyll:Std/Num.Float.zerosFrom (s_3409: str, n_3410: i64; k_3411: ptr) ! {} =
+  prim sub(n_3410, 1; μ̃ v_3417: i64.
+    idyll:Std/Num.Float.digitAt(s_3409, v_3417; μ̃ v_3416: i64.
+      prim eq(v_3416, 0; μ̃ v__3412: bool.
+        prim if(v__3412; μ̃ u_3414: unit.
+          <n_3410 | k_3411>, μ̃ u_3415: unit.
+          prim sub(n_3410, 1; μ̃ v_3413: i64.
+            idyll:Std/Num.Float.zerosFrom(s_3409, v_3413; k_3411))))))
+
+def idyll:Std/Num.Float.tenTo (k_3418: i64; k_3419: ptr) ! {} =
+  prim le(k_3418, 0; μ̃ v__3420: bool.
+    prim if(v__3420; μ̃ u_3423: unit.
+      prim sub(k_3418, 1; μ̃ v_3422: i64.
+        idyll:Std/Num.Float.tenTo(v_3422; μ̃ v_3421: f64.
+          prim mulF(10.0, v_3421; k_3419))), μ̃ u_3424: unit.
+      <1.0 | k_3419>))
+
+def idyll:Std/Num.Float.smallDigits (s_3425: str, i_3426: i64, acc_3427: i64; k_3428: ptr) ! {} =
+  prim stringByteLength(s_3425; μ̃ v_3436: i64.
+    prim ge(i_3426, v_3436; μ̃ v__3429: bool.
+      prim if(v__3429; μ̃ u_3434: unit.
+        prim add(i_3426, 1; μ̃ v_3430: i64.
+          prim mul(acc_3427, 10; μ̃ v_3432: i64.
+            idyll:Std/Num.Float.digitAt(s_3425, i_3426; μ̃ v_3433: i64.
+              prim add(v_3432, v_3433; μ̃ v_3431: i64.
+                idyll:Std/Num.Float.smallDigits(s_3425, v_3430, v_3431; k_3428))))), μ̃ u_3435: unit.
+        <acc_3427 | k_3428>)))
+
+def idyll:Std/Num.Float.bitsOf (q_3437: i64, n_3438: i64; k_3439: ptr) ! {} =
+  prim eq(q_3437, 0; μ̃ v__3440: bool.
+    prim if(v__3440; μ̃ u_3443: unit.
+      prim div(q_3437, 2; μ̃ v_3441: i64.
+        prim add(n_3438, 1; μ̃ v_3442: i64.
+          idyll:Std/Num.Float.bitsOf(v_3441, v_3442; k_3439))), μ̃ u_3444: unit.
+      <n_3438 | k_3439>))
+
+def idyll:Std/Num.Float.twoTo (k_3445: i64; k_3446: ptr) ! {} =
+  prim le(k_3445, 0; μ̃ v__3447: bool.
+    prim if(v__3447; μ̃ u_3450: unit.
+      prim sub(k_3445, 1; μ̃ v_3449: i64.
+        idyll:Std/Num.Float.twoTo(v_3449; μ̃ v_3448: i64.
+          prim mul(2, v_3448; k_3446))), μ̃ u_3451: unit.
+      <1 | k_3446>))
+
+def idyll:Std/Num.Float.scaledBy (x_3452: f64, k_3453: i64; k_3454: ptr) ! {} =
+  prim ge(k_3453, 30; μ̃ v__3455: bool.
+    prim if(v__3455; μ̃ u_3474: unit.
+      prim sub(0, 30; μ̃ v_3471: i64.
+        prim le(k_3453, v_3471; μ̃ v__3456: bool.
+          prim if(v__3456; μ̃ u_3469: unit.
+            idyll:Prelude/intGt(k_3453, 0; μ̃ v__3457: bool.
+              prim if(v__3457; μ̃ u_3465: unit.
+                prim lt(k_3453, 0; μ̃ v__3458: bool.
+                  prim if(v__3458; μ̃ u_3461: unit.
+                    <x_3452 | k_3454>, μ̃ u_3462: unit.
+                    prim mulF(x_3452, 0.5; μ̃ v_3459: f64.
+                      prim add(k_3453, 1; μ̃ v_3460: i64.
+                        idyll:Std/Num.Float.scaledBy(v_3459, v_3460; k_3454))))), μ̃ u_3466: unit.
+                prim mulF(x_3452, 2.0; μ̃ v_3463: f64.
+                  prim sub(k_3453, 1; μ̃ v_3464: i64.
+                    idyll:Std/Num.Float.scaledBy(v_3463, v_3464; k_3454))))), μ̃ u_3470: unit.
+            prim divF(x_3452, 1073741824.0; μ̃ v_3467: f64.
+              prim add(k_3453, 30; μ̃ v_3468: i64.
+                idyll:Std/Num.Float.scaledBy(v_3467, v_3468; k_3454)))))), μ̃ u_3475: unit.
+      prim mulF(x_3452, 1073741824.0; μ̃ v_3472: f64.
+        prim sub(k_3453, 30; μ̃ v_3473: i64.
+          idyll:Std/Num.Float.scaledBy(v_3472, v_3473; k_3454)))))
+
+def idyll:Std/Num.Float.bigMulAdd (n_3476: ptr, m_3477: i64, c_3478: i64; k_3479: ptr) ! {} =
+  <n_3476 | case {
+    idyll:Prelude/List.Nil =>
+      prim eq(c_3478, 0; μ̃ v__3480: bool.
+        prim if(v__3480; μ̃ u_3482: unit.
+          <idyll:Prelude/List.Nil | μ̃ v_3481: ptr.
+            <idyll:Prelude/List."::"(c_3478, v_3481) | k_3479>>, μ̃ u_3483: unit.
+          <idyll:Prelude/List.Nil | k_3479>));
+    idyll:Prelude/List."::"(d_3485: i64, ds_3487: ptr) =>
+      prim mul(d_3485, m_3477; μ̃ v_3492: i64.
+        prim add(v_3492, c_3478; μ̃ t_3488: i64.
+          prim mod(t_3488, idyll:Std/Num.Float.limb; μ̃ v_3489: i64.
+            prim div(t_3488, idyll:Std/Num.Float.limb; μ̃ v_3491: i64.
+              idyll:Std/Num.Float.bigMulAdd(ds_3487, m_3477, v_3491; μ̃ v_3490: ptr.
+                <idyll:Prelude/List."::"(v_3489, v_3490) | k_3479>)))))
   }>
 
-def idyll:Std/String.Parse.Stream.takeN <'s_3426 = d_s_3425, 'self_Token_3429 = d_self_Token_3428> (d_s_3425: desc, self_3427: ptr, d_self_Token_3428: desc; k_3430: ptr) ! {} =
-  <self_3427 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3431: desc, take1_3433: ptr, takeN_3435: ptr, takeWhile_3437: ptr, tokenToChunk_3439: ptr, tokensToChunk_3441: ptr, chunkToTokens_3443: ptr, chunkLength_3445: ptr, chunkEmpty_3447: ptr, showToken_3449: ptr, showTokens_3451: ptr, sourceSpan_3453: ptr) =>
-      <takeN_3435 | k_3430>
+def idyll:Std/Num.Float.bigDigits (s_3493: str, i_3494: i64, acc_3495: ptr; k_3496: ptr) ! {} =
+  prim stringByteLength(s_3493; μ̃ v_3503: i64.
+    prim ge(i_3494, v_3503; μ̃ v__3497: bool.
+      prim if(v__3497; μ̃ u_3501: unit.
+        prim add(i_3494, 1; μ̃ v_3498: i64.
+          idyll:Std/Num.Float.digitAt(s_3493, i_3494; μ̃ v_3500: i64.
+            idyll:Std/Num.Float.bigMulAdd(acc_3495, 10, v_3500; μ̃ v_3499: ptr.
+              idyll:Std/Num.Float.bigDigits(s_3493, v_3498, v_3499; k_3496)))), μ̃ u_3502: unit.
+        <acc_3495 | k_3496>)))
+
+def idyll:Std/Num.Float.bigTimesTenTo (n_3504: ptr, k_3505: i64; k_3506: ptr) ! {} =
+  prim ge(k_3505, 9; μ̃ v__3507: bool.
+    prim if(v__3507; μ̃ u_3515: unit.
+      idyll:Prelude/intGt(k_3505, 0; μ̃ v__3508: bool.
+        prim if(v__3508; μ̃ u_3511: unit.
+          <n_3504 | k_3506>, μ̃ u_3512: unit.
+          idyll:Std/Num.Float.smallTenTo(k_3505; μ̃ v_3509: i64.
+            idyll:Std/Num.Float.bigMulAdd(n_3504, v_3509, 0; k_3506)))), μ̃ u_3516: unit.
+      idyll:Std/Num.Float.bigMulAdd(n_3504, 1000000000, 0; μ̃ v_3513: ptr.
+        prim sub(k_3505, 9; μ̃ v_3514: i64.
+          idyll:Std/Num.Float.bigTimesTenTo(v_3513, v_3514; k_3506)))))
+
+def idyll:Std/Num.Float.smallTenTo (k_3517: i64; k_3518: ptr) ! {} =
+  prim le(k_3517, 0; μ̃ v__3519: bool.
+    prim if(v__3519; μ̃ u_3522: unit.
+      prim sub(k_3517, 1; μ̃ v_3521: i64.
+        idyll:Std/Num.Float.smallTenTo(v_3521; μ̃ v_3520: i64.
+          prim mul(10, v_3520; k_3518))), μ̃ u_3523: unit.
+      <1 | k_3518>))
+
+def idyll:Std/Num.Float.zerosBefore (k_3524: i64, n_3525: ptr; k_3526: ptr) ! {} =
+  prim le(k_3524, 0; μ̃ v__3527: bool.
+    prim if(v__3527; μ̃ u_3530: unit.
+      prim sub(k_3524, 1; μ̃ v_3528: i64.
+        <idyll:Prelude/List."::"(0, n_3525) | μ̃ v_3529: ptr.
+          idyll:Std/Num.Float.zerosBefore(v_3528, v_3529; k_3526)>), μ̃ u_3531: unit.
+      <n_3525 | k_3526>))
+
+def idyll:Std/Num.Float.bigBits (n_3532: ptr; k_3533: ptr) ! {} =
+  <n_3532 | case {
+    idyll:Prelude/List.Nil =>
+      <0 | k_3533>;
+    idyll:Prelude/List."::"(d_3535: i64, ds_3537: ptr) =>
+      <ds_3537 | case {
+        idyll:Prelude/List.Nil =>
+          idyll:Std/Num.Float.bitsOf(d_3535, 0; k_3533);
+        idyll:Prelude/List."::"(x_3539: i64, x_3541: ptr) =>
+          idyll:Std/Num.Float.bigBits(ds_3537; μ̃ v_3542: i64.
+            prim add(32, v_3542; k_3533))
+      }>
   }>
 
-def idyll:Std/String.Parse.Stream.takeWhile <'s_3455 = d_s_3454, 'self_Token_3458 = d_self_Token_3457> (d_s_3454: desc, self_3456: ptr, d_self_Token_3457: desc; k_3459: ptr) ! {} =
-  <self_3456 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3460: desc, take1_3462: ptr, takeN_3464: ptr, takeWhile_3466: ptr, tokenToChunk_3468: ptr, tokensToChunk_3470: ptr, chunkToTokens_3472: ptr, chunkLength_3474: ptr, chunkEmpty_3476: ptr, showToken_3478: ptr, showTokens_3480: ptr, sourceSpan_3482: ptr) =>
-      <takeWhile_3466 | k_3459>
-  }>
-
-def idyll:Std/String.Parse.Stream.tokenToChunk <'s_3484 = d_s_3483, 'self_Token_3487 = d_self_Token_3486> (d_s_3483: desc, self_3485: ptr, d_self_Token_3486: desc; k_3488: ptr) ! {} =
-  <self_3485 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3489: desc, take1_3491: ptr, takeN_3493: ptr, takeWhile_3495: ptr, tokenToChunk_3497: ptr, tokensToChunk_3499: ptr, chunkToTokens_3501: ptr, chunkLength_3503: ptr, chunkEmpty_3505: ptr, showToken_3507: ptr, showTokens_3509: ptr, sourceSpan_3511: ptr) =>
-      <tokenToChunk_3497 | k_3488>
-  }>
-
-def idyll:Std/String.Parse.Stream.chunkToTokens <'s_3513 = d_s_3512, 'self_Token_3516 = d_self_Token_3515> (d_s_3512: desc, self_3514: ptr, d_self_Token_3515: desc; k_3517: ptr) ! {} =
-  <self_3514 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3518: desc, take1_3520: ptr, takeN_3522: ptr, takeWhile_3524: ptr, tokenToChunk_3526: ptr, tokensToChunk_3528: ptr, chunkToTokens_3530: ptr, chunkLength_3532: ptr, chunkEmpty_3534: ptr, showToken_3536: ptr, showTokens_3538: ptr, sourceSpan_3540: ptr) =>
-      <chunkToTokens_3530 | k_3517>
-  }>
-
-def idyll:Std/String.Parse.Stream.chunkLength <'s_3542 = d_s_3541, 'self_Token_3545 = d_self_Token_3544> (d_s_3541: desc, self_3543: ptr, d_self_Token_3544: desc; k_3546: ptr) ! {} =
-  <self_3543 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3547: desc, take1_3549: ptr, takeN_3551: ptr, takeWhile_3553: ptr, tokenToChunk_3555: ptr, tokensToChunk_3557: ptr, chunkToTokens_3559: ptr, chunkLength_3561: ptr, chunkEmpty_3563: ptr, showToken_3565: ptr, showTokens_3567: ptr, sourceSpan_3569: ptr) =>
-      <chunkLength_3561 | k_3546>
-  }>
-
-def idyll:Std/String.Parse.Stream.chunkEmpty <'s_3571 = d_s_3570, 'self_Token_3574 = d_self_Token_3573> (d_s_3570: desc, self_3572: ptr, d_self_Token_3573: desc; k_3575: ptr) ! {} =
-  <self_3572 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3576: desc, take1_3578: ptr, takeN_3580: ptr, takeWhile_3582: ptr, tokenToChunk_3584: ptr, tokensToChunk_3586: ptr, chunkToTokens_3588: ptr, chunkLength_3590: ptr, chunkEmpty_3592: ptr, showToken_3594: ptr, showTokens_3596: ptr, sourceSpan_3598: ptr) =>
-      <chunkEmpty_3592 | k_3575>
-  }>
-
-def idyll:Std/String.Parse.Stream.showTokens <'s_3600 = d_s_3599, 'self_Token_3603 = d_self_Token_3602> (d_s_3599: desc, self_3601: ptr, d_self_Token_3602: desc; k_3604: ptr) ! {} =
-  <self_3601 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3605: desc, take1_3607: ptr, takeN_3609: ptr, takeWhile_3611: ptr, tokenToChunk_3613: ptr, tokensToChunk_3615: ptr, chunkToTokens_3617: ptr, chunkLength_3619: ptr, chunkEmpty_3621: ptr, showToken_3623: ptr, showTokens_3625: ptr, sourceSpan_3627: ptr) =>
-      <showTokens_3625 | k_3604>
-  }>
-
-def idyll:Std/String.Parse.Stream.sourceSpan <'s_3629 = d_s_3628, 'self_Token_3632 = d_self_Token_3631> (d_s_3628: desc, self_3630: ptr, d_self_Token_3631: desc; k_3633: ptr) ! {} =
-  <self_3630 | case {
-    idyll:Std/String.Parse.Stream.Stream(Token_3634: desc, take1_3636: ptr, takeN_3638: ptr, takeWhile_3640: ptr, tokenToChunk_3642: ptr, tokensToChunk_3644: ptr, chunkToTokens_3646: ptr, chunkLength_3648: ptr, chunkEmpty_3650: ptr, showToken_3652: ptr, showTokens_3654: ptr, sourceSpan_3656: ptr) =>
-      <sourceSpan_3656 | k_3633>
-  }>
-
-def idyll:Std/String.Parse.stringWhile (s_3657: str, f_3658: ptr, i_3659: i64; k_3660: ptr) ! {} =
-  prim stringByteLength(s_3657; μ̃ v_3675: i64.
-    prim ge(i_3659, v_3675; μ̃ v__3661: bool.
-      prim if(v__3661; μ̃ u_3673: unit.
-        idyll:Std/String.Parse.decodeAt(s_3657, i_3659; case {
-          idyll:Prelude/Pair.Pair(c_3664: char, j_3666: i64) =>
-            <f_3658 | apply(c_3664; μ̃ v__3667: bool.
-              prim if(v__3667; μ̃ u_3671: unit.
-                <i_3659 | k_3660>, μ̃ u_3672: unit.
-                idyll:Std/String.Parse.stringWhile(s_3657, f_3658, j_3666; k_3660)))>
-        }), μ̃ u_3674: unit.
-        <i_3659 | k_3660>)))
-
-def idyll:Std/String.Parse.stringSkip (s_3676: str, n_3677: i64, i_3678: i64; k_3679: ptr) ! {} =
-  prim le(n_3677, 0; μ̃ v__3680: bool.
-    prim if(v__3680; μ̃ u_3694: unit.
-      prim stringByteLength(s_3676; μ̃ v_3693: i64.
-        prim ge(i_3678, v_3693; μ̃ v__3681: bool.
-          prim if(v__3681; μ̃ u_3691: unit.
-            idyll:Std/String.Parse.decodeAt(s_3676, i_3678; case {
-              idyll:Prelude/Pair.Pair(c_3684: char, j_3686: i64) =>
-                prim sub(n_3677, 1; μ̃ v_3690: i64.
-                  idyll:Std/String.Parse.stringSkip(s_3676, v_3690, j_3686; k_3679))
-            }), μ̃ u_3692: unit.
-            <idyll:Prelude/Maybe.Nothing | k_3679>))), μ̃ u_3695: unit.
-      <idyll:Prelude/Maybe.Just(i_3678) | k_3679>))
-
-def idyll:Std/String.Parse."#instance@5604"."#generic1" (s_3701: str, off_3702: i64; k_3703: ptr) ! {} =
-  prim stringByteLength(s_3701; μ̃ v_3708: i64.
-    prim ge(off_3702, v_3708; μ̃ v__3704: bool.
-      prim if(v__3704; μ̃ u_3706: unit.
-        idyll:Std/String.Parse.decodeAt(s_3701, off_3702; μ̃ v_3705: ptr.
-          <idyll:Prelude/Maybe.Just(v_3705) | k_3703>), μ̃ u_3707: unit.
-        <idyll:Prelude/Maybe.Nothing | k_3703>)))
-
-def idyll:Std/String.Parse."#instance@5604"."#generic2" (s_3715: str, n_3716: i64, off_3717: i64; k_3718: ptr) ! {} =
-  idyll:Std/String.Parse.stringSkip(s_3715, n_3716, off_3717; case {
-    idyll:Prelude/Maybe.Nothing =>
-      <idyll:Prelude/Maybe.Nothing | k_3718>;
-    idyll:Prelude/Maybe.Just(stop_3721: i64) =>
-      prim stringSlice(s_3715, off_3717, stop_3721; μ̃ v_3723: str.
-        <idyll:Prelude/Pair.Pair(v_3723, stop_3721) | μ̃ v_3722: ptr.
-          <idyll:Prelude/Maybe.Just(v_3722) | k_3718>>)
-  })
-
-def idyll:Std/String.Parse."#instance@5604"."#generic3" (s_3730: str, f_3731: ptr, off_3732: i64; k_3733: ptr) ! {} =
-  idyll:Std/String.Parse.stringWhile(s_3730, f_3731, off_3732; μ̃ stop_3734: i64.
-    prim stringSlice(s_3730, off_3732, stop_3734; μ̃ v_3735: str.
-      <idyll:Prelude/Pair.Pair(v_3735, stop_3734) | k_3733>))
-
-def idyll:Std/String.Parse."#instance@5604"."#generic4" (c_3754: char; k_3755: ptr) ! {} =
-  idyll:Std/String.Parse.showChar(c_3754; k_3755)
-
-def idyll:Std/String.Parse."#instance@5604"."#generic5" (cs_3760: ptr; k_3761: ptr) ! {} =
-  idyll:Std/Collections.Vector.len(desc(char), cs_3760; μ̃ v_3770: i64.
-    prim eq(v_3770, 1; μ̃ v__3762: bool.
-      prim if(v__3762; μ̃ u_3768: unit.
-        idyll:Prelude/"#instance@7247"(; μ̃ v_3763: ptr.
-          idyll:Prelude/debug(desc(str), v_3763; μ̃ r_3764: ptr.
-            idyll:Std/Collections.Vector.toArray(desc(char), cs_3760; μ̃ v_3766: ptr.
-              prim charsToString(v_3766; μ̃ v_3765: str.
-                <r_3764 | apply(v_3765; k_3761)>)))), μ̃ u_3769: unit.
-        idyll:Std/Collections.Vector.getOr(desc(char), '\u{20}', cs_3760, 0; μ̃ v_3767: char.
-          idyll:Std/String.Parse.showChar(v_3767; k_3761)))))
-
-def idyll:Std/String.Parse."#instance@5604" (; k_3696: ptr) ! {} =
-  <idyll:Std/String.Parse.Stream.Stream(desc(char), cocase {
-    apply(s_3697: str; k_3698: ptr) ! {} =>
-      <cocase {
-        apply(off_3699: i64; k_3700: ptr) ! {} =>
-          idyll:Std/String.Parse."#instance@5604"."#generic1"(s_3697, off_3699; k_3700)
-      } | k_3698>
-  }, cocase {
-    apply(s_3709: str; k_3710: ptr) ! {} =>
-      <cocase {
-        apply(n_3711: i64; k_3712: ptr) ! {} =>
-          <cocase {
-            apply(off_3713: i64; k_3714: ptr) ! {} =>
-              idyll:Std/String.Parse."#instance@5604"."#generic2"(s_3709, n_3711, off_3713; k_3714)
-          } | k_3712>
-      } | k_3710>
-  }, cocase {
-    apply(s_3724: str; k_3725: ptr) ! {} =>
-      <cocase {
-        apply(f_3726: ptr; k_3727: ptr) ! {} =>
-          <cocase {
-            apply(off_3728: i64; k_3729: ptr) ! {} =>
-              idyll:Std/String.Parse."#instance@5604"."#generic3"(s_3724, f_3726, off_3728; k_3729)
-          } | k_3727>
-      } | k_3725>
-  }, cocase {
-    apply(c_3736: char; k_3737: ptr) ! {} =>
-      <[c_3736] | μ̃ v_3738: ptr.
-        prim charsToString(v_3738; k_3737)>
-  }, cocase {
-    apply(cs_3739: ptr; k_3740: ptr) ! {} =>
-      idyll:Std/Collections.Vector.toArray(desc(char), cs_3739; μ̃ v_3741: ptr.
-        prim charsToString(v_3741; k_3740))
-  }, cocase {
-    apply(s_3742: str; k_3743: ptr) ! {} =>
-      prim stringToChars(s_3742; μ̃ v_3744: ptr.
-        idyll:Std/Collections.Vector.fromArray(desc(char), v_3744; k_3743))
-  }, cocase {
-    apply(s_3745: str; k_3746: ptr) ! {} =>
-      idyll:Std/String.charLength(s_3745; k_3746)
-  }, cocase {
-    apply(s_3747: str; k_3748: ptr) ! {} =>
-      prim stringByteLength(s_3747; μ̃ v_3749: i64.
-        prim eq(v_3749, 0; k_3748))
-  }, cocase {
-    apply(input_3750: str; k_3751: ptr) ! {} =>
-      <cocase {
-        apply(c_3752: char; k_3753: ptr) ! {} =>
-          idyll:Std/String.Parse."#instance@5604"."#generic4"(c_3752; k_3753)
-      } | k_3751>
-  }, cocase {
-    apply(input_3756: str; k_3757: ptr) ! {} =>
-      <cocase {
-        apply(cs_3758: ptr; k_3759: ptr) ! {} =>
-          idyll:Std/String.Parse."#instance@5604"."#generic5"(cs_3758; k_3759)
-      } | k_3757>
-  }, cocase {
-    apply(v_d_3771: str; k_3772: ptr) ! {} =>
-      idyll:Std/String.Parse."#instance@5604"(; μ̃ v_3773: ptr.
-        <cocase {
-          apply(a_3774: i64; k_3777: ptr) ! {} =>
-            <cocase {
-              apply(a_3775: i64; k_3776: ptr) =>
-                idyll:Std/String.Parse.Stream."#sourceSpan"(desc(str), v_3773, desc(char), v_d_3771, a_3774, a_3775; k_3776)
-            } | k_3777>
-        } | k_3772>)
-  }) | k_3696>
-
-def idyll:Std/String.Parse.errorOffset <'s_3779 = d_s_3778> (d_s_3778: desc, e_3780: ptr; k_3781: ptr) ! {} =
-  <e_3780 | case {
-    idyll:Std/String.Parse.ParseError.Trivial(o_3783: i64, u_3785: ptr, xs_3787: ptr) =>
-      <o_3783 | k_3781>;
-    idyll:Std/String.Parse.ParseError.Fancy(o_3789: i64, ms_3791: ptr) =>
-      <o_3789 | k_3781>
-  }>
-
-def idyll:Std/String.Parse.orElse <'a_3793 = d_a_3792> (d_a_3792: desc, x_3794: ptr, y_3795: ptr; k_3796: ptr) ! {} =
-  <x_3794 | case {
-    idyll:Prelude/Maybe.Nothing =>
-      <y_3795 | k_3796>;
-    idyll:Prelude/Maybe.Just(v_3798: 'a_3793) =>
-      <idyll:Prelude/Maybe.Just(v_3798) | k_3796>
-  }>
-
-def idyll:Std/String.Parse.hintsOf <'s_3800 = d_s_3799> (d_s_3799: desc, off_3801: i64, e_3802: ptr; k_3803: ptr) ! {} =
-  <e_3802 | case {
-    idyll:Std/String.Parse.ParseError.Trivial(o_3805: i64, u_3807: ptr, xs_3809: ptr) =>
-      prim eq(o_3805, off_3801; μ̃ v__3810: bool.
-        prim if(v__3810; μ̃ u_3811: unit.
-          idyll:Std/Collections.Vector.empty(desc(ptr); k_3803), μ̃ u_3812: unit.
-          <xs_3809 | k_3803>));
-    idyll:Std/String.Parse.ParseError.Fancy(o_3814: i64, ms_3816: ptr) =>
-      idyll:Std/Collections.Vector.empty(desc(ptr); k_3803)
-  }>
-
-def idyll:Std/String.Parse.runP <'s_3818 = d_s_3817, 'a_3820 = d_a_3819> (d_s_3817: desc, d_a_3819: desc, p_3821: ptr, input_3822: 's_3818, off_3823: i64; k_3824: ptr) ! {} =
-  <p_3821 | case {
-    idyll:Std/String.Parse.Parser.Parser(f_3826: ptr) =>
-      <f_3826 | apply(input_3822; μ̃ g_3827: ptr.
-        <g_3827 | apply(off_3823; k_3824)>)>
-  }>
-
-def idyll:Std/String.Parse.andThen <'s_3829 = d_s_3828, 'b_3831 = d_b_3830> (d_s_3828: desc, d_b_3830: desc, c_3832: bool, off2_3833: i64, hs_3834: ptr, reply_3835: ptr; k_3836: ptr) ! {} =
-  <reply_3835 | case {
-    idyll:Std/String.Parse.Reply.Done(c2_3838: bool, y_3840: 'b_3831, off3_3842: i64, hs2_3844: ptr) =>
-      <μ j_3850.
-        prim if(c2_3838; μ̃ u_3851: unit.
-          idyll:Std/Collections.Vector.append(desc(ptr), hs_3834, hs2_3844; j_3850), μ̃ u_3852: unit.
-          <hs2_3844 | j_3850>) | μ̃ hints_3845: ptr.
-        <μ j_3847.
-          prim if(c_3832; μ̃ u_3848: unit.
-            <c2_3838 | j_3847>, μ̃ u_3849: unit.
-            <true | j_3847>) | μ̃ v_3846: bool.
-          <idyll:Std/String.Parse.Reply.Done(v_3846, y_3840, off3_3842, hints_3845) | k_3836>>>;
-    idyll:Std/String.Parse.Reply.Failed(c2_3854: bool, e_3856: ptr) =>
-      <μ j_3862.
-        prim if(c2_3854; μ̃ u_3863: unit.
-          idyll:Std/String.Parse.withHints(d_s_3828, off2_3833, hs_3834, e_3856; j_3862), μ̃ u_3864: unit.
-          <e_3856 | j_3862>) | μ̃ e2_3857: ptr.
-        <μ j_3859.
-          prim if(c_3832; μ̃ u_3860: unit.
-            <c2_3854 | j_3859>, μ̃ u_3861: unit.
-            <true | j_3859>) | μ̃ v_3858: bool.
-          <idyll:Std/String.Parse.Reply.Failed(v_3858, e2_3857) | k_3836>>>
-  }>
-
-def idyll:Std/String.Parse.manyLoop <'s_3866 = d_s_3865, 'a_3868 = d_a_3867> (d_s_3865: desc, d_a_3867: desc, p_3869: ptr, input_3870: 's_3866, acc_3871: ptr, off_3872: i64, consumed_3873: bool; k_3874: ptr) ! {} =
-  idyll:Std/String.Parse.runP(d_s_3865, d_a_3867, p_3869, input_3870, off_3872; case {
-    idyll:Std/String.Parse.Reply.Done(x_3877: bool, x_3879: 'a_3868, off2_3881: i64, hs_3883: ptr) =>
-      prim if(x_3877; μ̃ u_3887: unit.
-        idyll:Std/Collections.Vector.singleton(desc(str), "a repeated parser that consumes nothing"; μ̃ v_3885: ptr.
-          <idyll:Std/String.Parse.ParseError.Fancy(off_3872, v_3885) | μ̃ v_3884: ptr.
-            <idyll:Std/String.Parse.Reply.Failed(consumed_3873, v_3884) | k_3874>>), μ̃ u_3888: unit.
-        idyll:Std/Collections.Vector.pushBack(d_a_3867, acc_3871, x_3879; μ̃ v_3886: ptr.
-          idyll:Std/String.Parse.manyLoop(d_s_3865, d_a_3867, p_3869, input_3870, v_3886, off2_3881, true; k_3874)));
-    idyll:Std/String.Parse.Reply.Failed(x_3890: bool, e_3892: ptr) =>
-      prim if(x_3890; μ̃ u_3894: unit.
-        idyll:Std/String.Parse.hintsOf(d_s_3865, off_3872, e_3892; μ̃ v_3893: ptr.
-          <idyll:Std/String.Parse.Reply.Done(consumed_3873, acc_3871, off_3872, v_3893) | k_3874>), μ̃ u_3895: unit.
-        <idyll:Std/String.Parse.Reply.Failed(true, e_3892) | k_3874>)
-  })
-
-def idyll:Std/String.Parse.restL <'s_3897 = d_s_3896, 'a_3899 = d_a_3898> (d_s_3896: desc, d_a_3898: desc, p_3900: ptr, op_3901: ptr, acc_3902: 'a_3899; k_3903: ptr) ! {} =
-  idyll:Std/String.Parse.bind(d_s_3896, desc(ptr), d_a_3898, op_3901, cocase {
-    apply(f_3906: ptr; k_3907: ptr) ! {} =>
-      idyll:Std/String.Parse.bind(d_s_3896, d_a_3898, d_a_3898, p_3900, cocase {
-        apply(y_3908: 'a_3899; k_3909: ptr) ! {} =>
-          <f_3906 | apply(acc_3902; μ̃ g_3911: ptr.
-            <g_3911 | apply(y_3908; μ̃ v_3910: 'a_3899.
-              idyll:Std/String.Parse.restL(d_s_3896, d_a_3898, p_3900, op_3901, v_3910; k_3909))>)>
-      }; k_3907)
-  }; μ̃ v_3904: ptr.
-    idyll:Std/String.Parse.pure(d_s_3896, d_a_3898, acc_3902; μ̃ v_3905: ptr.
-      idyll:Std/String.Parse.alt(d_s_3896, d_a_3898, v_3904, v_3905; k_3903)))
-
-def idyll:Std/String.Parse.showItem <'s_3913 = d_s_3912, 'st_Token_3916 = d_st_Token_3915> (d_s_3912: desc, st_3914: ptr, d_st_Token_3915: desc, item_3917: ptr; k_3918: ptr) ! {} =
-  <item_3917 | case {
-    idyll:Std/String.Parse.ErrorItem.Tokens(c_3920: 's_3913) =>
-      idyll:Std/String.Parse.showTokens(d_s_3912, st_3914, d_st_Token_3915; μ̃ r_3921: ptr.
-        <r_3921 | apply(c_3920; μ̃ g_3922: ptr.
-          idyll:Std/String.Parse.chunkToTokens(d_s_3912, st_3914, d_st_Token_3915; μ̃ r_3924: ptr.
-            <r_3924 | apply(c_3920; μ̃ v_3923: ptr.
-              <g_3922 | apply(v_3923; k_3918)>)>))>);
-    idyll:Std/String.Parse.ErrorItem.Label(l_3926: str) =>
-      <l_3926 | k_3918>;
-    idyll:Std/String.Parse.ErrorItem.EndOfInput =>
-      <"end of input" | k_3918>
-  }>
-
-def idyll:Std/String.Parse.parseErrorTextPretty <'s_3928 = d_s_3927, 'st_Token_3931 = d_st_Token_3930> (d_s_3927: desc, st_3929: ptr, d_st_Token_3930: desc, e_3932: ptr; k_3933: ptr) ! {} =
-  <e_3932 | case {
-    idyll:Std/String.Parse.ParseError.Trivial(o_3935: i64, unexpected_3937: ptr, expected_3939: ptr) =>
-      idyll:Std/String.Parse.unexpectedLine(d_s_3927, st_3929, d_st_Token_3930, unexpected_3937; μ̃ u_3940: str.
-        idyll:Std/Collections.Vector.map(desc(ptr), desc(str), cocase {
-          apply(i_3960: ptr; k_3961: ptr) ! {} =>
-            idyll:Std/String.Parse.showItem(d_s_3927, st_3929, d_st_Token_3930, i_3960; k_3961)
-        }, expected_3939; μ̃ v_3953: ptr.
-          idyll:Std/String.Parse.dedupe(v_3953; μ̃ wants_3941: ptr.
-            idyll:Std/Collections.Vector.isEmpty(desc(str), wants_3941; μ̃ v__3947: bool.
-              <μ j_3948.
-                prim if(v__3947; μ̃ u_3951: unit.
-                  idyll:Std/String.Parse.orList(wants_3941; μ̃ v_3950: str.
-                    prim concatStrings([v_3950, "\n"]; μ̃ v_3949: str.
-                      prim concatStrings(["expecting ", v_3949]; j_3948))), μ̃ u_3952: unit.
-                  <"" | j_3948>) | μ̃ x_3942: str.
-                prim concatStrings([u_3940, x_3942]; μ̃ text_3943: str.
-                  idyll:Std/String.isEmpty(text_3943; μ̃ v__3944: bool.
-                    prim if(v__3944; μ̃ u_3945: unit.
-                      <text_3943 | k_3933>, μ̃ u_3946: unit.
-                      <"unknown parse error\n" | k_3933>)))>))));
-    idyll:Std/String.Parse.ParseError.Fancy(o_3975: i64, messages_3977: ptr) =>
-      idyll:Std/String.Parse.dedupe(messages_3977; μ̃ v_3980: ptr.
-        idyll:Std/Collections.Vector.toList(desc(str), v_3980; μ̃ v_3979: ptr.
-          idyll:Std/String.join("\n", v_3979; μ̃ v_3978: str.
-            prim concatStrings([v_3978, "\n"]; k_3933))))
-  }>
-
-def idyll:Std/String.Parse.unexpectedLine <'s_3982 = d_s_3981, 'st_Token_3985 = d_st_Token_3984> (d_s_3981: desc, st_3983: ptr, d_st_Token_3984: desc, item_3986: ptr; k_3987: ptr) ! {} =
-  <item_3986 | case {
-    idyll:Prelude/Maybe.Nothing =>
-      <"" | k_3987>;
-    idyll:Prelude/Maybe.Just(item_3989: ptr) =>
-      idyll:Std/String.Parse.showItem(d_s_3981, st_3983, d_st_Token_3984, item_3989; μ̃ v_3991: str.
-        prim concatStrings([v_3991, "\n"]; μ̃ v_3990: str.
-          prim concatStrings(["unexpected ", v_3990]; k_3987)))
-  }>
-
-def idyll:Std/String.Parse.foundWidth <'s_3993 = d_s_3992, 'st_Token_3996 = d_st_Token_3995> (d_s_3992: desc, st_3994: ptr, d_st_Token_3995: desc, other_3997: ptr; k_3998: ptr) ! {} =
-  <other_3997 | case {
-    idyll:Std/String.Parse.ParseError.Trivial(o_4000: i64, x_4002: ptr, xs_4004: ptr) =>
-      <x_4002 | case {
-        idyll:Prelude/Maybe.Nothing =>
-          <0 | k_3998>;
-        idyll:Prelude/Maybe.Just(x_4006: ptr) =>
-          <x_4006 | case {
-            idyll:Std/String.Parse.ErrorItem.Tokens(c_4008: 's_3993) =>
-              idyll:Std/String.Parse.chunkLength(d_s_3992, st_3994, d_st_Token_3995; μ̃ r_4009: ptr.
-                <r_4009 | apply(c_4008; k_3998)>);
-            idyll:Std/String.Parse.ErrorItem.Label(x_4011: str) =>
-              <0 | k_3998>;
-            idyll:Std/String.Parse.ErrorItem.EndOfInput =>
-              <0 | k_3998>
-          }>
+def idyll:Std/Num.Float.bigCompare (a_3543: ptr, b_3544: ptr; k_3545: ptr) ! {} =
+  <a_3543 | case {
+    idyll:Prelude/List.Nil =>
+      <b_3544 | case {
+        idyll:Prelude/List.Nil =>
+          <0 | k_3545>;
+        idyll:Prelude/List."::"(y_3547: i64, ys_3549: ptr) =>
+          prim sub(0, 1; k_3545)
       }>;
-    idyll:Std/String.Parse.ParseError.Fancy(x_4013: i64, x_4015: ptr) =>
-      <0 | k_3998>
-  }>
-
-def idyll:Std/Num.Float.pastZeros (s_4016: str, i_4017: i64, n_4018: i64; k_4019: ptr) ! {} =
-  prim lt(i_4017, n_4018; μ̃ v__4024: bool.
-    <μ j_4025.
-      prim if(v__4024; μ̃ u_4027: unit.
-        <false | j_4025>, μ̃ u_4028: unit.
-        idyll:Std/Num.Float.digitAt(s_4016, i_4017; μ̃ v_4026: i64.
-          prim eq(v_4026, 0; j_4025))) | μ̃ v__4020: bool.
-      prim if(v__4020; μ̃ u_4022: unit.
-        <i_4017 | k_4019>, μ̃ u_4023: unit.
-        prim add(i_4017, 1; μ̃ v_4021: i64.
-          idyll:Std/Num.Float.pastZeros(s_4016, v_4021, n_4018; k_4019)))>)
-
-def idyll:Std/Num.Float.zerosFrom (s_4029: str, n_4030: i64; k_4031: ptr) ! {} =
-  prim sub(n_4030, 1; μ̃ v_4037: i64.
-    idyll:Std/Num.Float.digitAt(s_4029, v_4037; μ̃ v_4036: i64.
-      prim eq(v_4036, 0; μ̃ v__4032: bool.
-        prim if(v__4032; μ̃ u_4034: unit.
-          <n_4030 | k_4031>, μ̃ u_4035: unit.
-          prim sub(n_4030, 1; μ̃ v_4033: i64.
-            idyll:Std/Num.Float.zerosFrom(s_4029, v_4033; k_4031))))))
-
-def idyll:Std/Num.Float.tenTo (k_4038: i64; k_4039: ptr) ! {} =
-  prim le(k_4038, 0; μ̃ v__4040: bool.
-    prim if(v__4040; μ̃ u_4043: unit.
-      prim sub(k_4038, 1; μ̃ v_4042: i64.
-        idyll:Std/Num.Float.tenTo(v_4042; μ̃ v_4041: f64.
-          prim mulF(10.0, v_4041; k_4039))), μ̃ u_4044: unit.
-      <1.0 | k_4039>))
-
-def idyll:Std/Num.Float.smallDigits (s_4045: str, i_4046: i64, acc_4047: i64; k_4048: ptr) ! {} =
-  prim stringByteLength(s_4045; μ̃ v_4056: i64.
-    prim ge(i_4046, v_4056; μ̃ v__4049: bool.
-      prim if(v__4049; μ̃ u_4054: unit.
-        prim add(i_4046, 1; μ̃ v_4050: i64.
-          prim mul(acc_4047, 10; μ̃ v_4052: i64.
-            idyll:Std/Num.Float.digitAt(s_4045, i_4046; μ̃ v_4053: i64.
-              prim add(v_4052, v_4053; μ̃ v_4051: i64.
-                idyll:Std/Num.Float.smallDigits(s_4045, v_4050, v_4051; k_4048))))), μ̃ u_4055: unit.
-        <acc_4047 | k_4048>)))
-
-def idyll:Std/Num.Float.bitsOf (q_4057: i64, n_4058: i64; k_4059: ptr) ! {} =
-  prim eq(q_4057, 0; μ̃ v__4060: bool.
-    prim if(v__4060; μ̃ u_4063: unit.
-      prim div(q_4057, 2; μ̃ v_4061: i64.
-        prim add(n_4058, 1; μ̃ v_4062: i64.
-          idyll:Std/Num.Float.bitsOf(v_4061, v_4062; k_4059))), μ̃ u_4064: unit.
-      <n_4058 | k_4059>))
-
-def idyll:Std/Num.Float.twoTo (k_4065: i64; k_4066: ptr) ! {} =
-  prim le(k_4065, 0; μ̃ v__4067: bool.
-    prim if(v__4067; μ̃ u_4070: unit.
-      prim sub(k_4065, 1; μ̃ v_4069: i64.
-        idyll:Std/Num.Float.twoTo(v_4069; μ̃ v_4068: i64.
-          prim mul(2, v_4068; k_4066))), μ̃ u_4071: unit.
-      <1 | k_4066>))
-
-def idyll:Std/Num.Float.scaledBy (x_4072: f64, k_4073: i64; k_4074: ptr) ! {} =
-  prim ge(k_4073, 30; μ̃ v__4075: bool.
-    prim if(v__4075; μ̃ u_4094: unit.
-      prim sub(0, 30; μ̃ v_4091: i64.
-        prim le(k_4073, v_4091; μ̃ v__4076: bool.
-          prim if(v__4076; μ̃ u_4089: unit.
-            idyll:Prelude/intGt(k_4073, 0; μ̃ v__4077: bool.
-              prim if(v__4077; μ̃ u_4085: unit.
-                prim lt(k_4073, 0; μ̃ v__4078: bool.
-                  prim if(v__4078; μ̃ u_4081: unit.
-                    <x_4072 | k_4074>, μ̃ u_4082: unit.
-                    prim mulF(x_4072, 0.5; μ̃ v_4079: f64.
-                      prim add(k_4073, 1; μ̃ v_4080: i64.
-                        idyll:Std/Num.Float.scaledBy(v_4079, v_4080; k_4074))))), μ̃ u_4086: unit.
-                prim mulF(x_4072, 2.0; μ̃ v_4083: f64.
-                  prim sub(k_4073, 1; μ̃ v_4084: i64.
-                    idyll:Std/Num.Float.scaledBy(v_4083, v_4084; k_4074))))), μ̃ u_4090: unit.
-            prim divF(x_4072, 1073741824.0; μ̃ v_4087: f64.
-              prim add(k_4073, 30; μ̃ v_4088: i64.
-                idyll:Std/Num.Float.scaledBy(v_4087, v_4088; k_4074)))))), μ̃ u_4095: unit.
-      prim mulF(x_4072, 1073741824.0; μ̃ v_4092: f64.
-        prim sub(k_4073, 30; μ̃ v_4093: i64.
-          idyll:Std/Num.Float.scaledBy(v_4092, v_4093; k_4074)))))
-
-def idyll:Std/Num.Float.bigMulAdd (n_4096: ptr, m_4097: i64, c_4098: i64; k_4099: ptr) ! {} =
-  <n_4096 | case {
-    idyll:Prelude/List.Nil =>
-      prim eq(c_4098, 0; μ̃ v__4100: bool.
-        prim if(v__4100; μ̃ u_4102: unit.
-          <idyll:Prelude/List.Nil | μ̃ v_4101: ptr.
-            <idyll:Prelude/List."::"(c_4098, v_4101) | k_4099>>, μ̃ u_4103: unit.
-          <idyll:Prelude/List.Nil | k_4099>));
-    idyll:Prelude/List."::"(d_4105: i64, ds_4107: ptr) =>
-      prim mul(d_4105, m_4097; μ̃ v_4112: i64.
-        prim add(v_4112, c_4098; μ̃ t_4108: i64.
-          prim mod(t_4108, idyll:Std/Num.Float.limb; μ̃ v_4109: i64.
-            prim div(t_4108, idyll:Std/Num.Float.limb; μ̃ v_4111: i64.
-              idyll:Std/Num.Float.bigMulAdd(ds_4107, m_4097, v_4111; μ̃ v_4110: ptr.
-                <idyll:Prelude/List."::"(v_4109, v_4110) | k_4099>)))))
-  }>
-
-def idyll:Std/Num.Float.bigDigits (s_4113: str, i_4114: i64, acc_4115: ptr; k_4116: ptr) ! {} =
-  prim stringByteLength(s_4113; μ̃ v_4123: i64.
-    prim ge(i_4114, v_4123; μ̃ v__4117: bool.
-      prim if(v__4117; μ̃ u_4121: unit.
-        prim add(i_4114, 1; μ̃ v_4118: i64.
-          idyll:Std/Num.Float.digitAt(s_4113, i_4114; μ̃ v_4120: i64.
-            idyll:Std/Num.Float.bigMulAdd(acc_4115, 10, v_4120; μ̃ v_4119: ptr.
-              idyll:Std/Num.Float.bigDigits(s_4113, v_4118, v_4119; k_4116)))), μ̃ u_4122: unit.
-        <acc_4115 | k_4116>)))
-
-def idyll:Std/Num.Float.bigTimesTenTo (n_4124: ptr, k_4125: i64; k_4126: ptr) ! {} =
-  prim ge(k_4125, 9; μ̃ v__4127: bool.
-    prim if(v__4127; μ̃ u_4135: unit.
-      idyll:Prelude/intGt(k_4125, 0; μ̃ v__4128: bool.
-        prim if(v__4128; μ̃ u_4131: unit.
-          <n_4124 | k_4126>, μ̃ u_4132: unit.
-          idyll:Std/Num.Float.smallTenTo(k_4125; μ̃ v_4129: i64.
-            idyll:Std/Num.Float.bigMulAdd(n_4124, v_4129, 0; k_4126)))), μ̃ u_4136: unit.
-      idyll:Std/Num.Float.bigMulAdd(n_4124, 1000000000, 0; μ̃ v_4133: ptr.
-        prim sub(k_4125, 9; μ̃ v_4134: i64.
-          idyll:Std/Num.Float.bigTimesTenTo(v_4133, v_4134; k_4126)))))
-
-def idyll:Std/Num.Float.smallTenTo (k_4137: i64; k_4138: ptr) ! {} =
-  prim le(k_4137, 0; μ̃ v__4139: bool.
-    prim if(v__4139; μ̃ u_4142: unit.
-      prim sub(k_4137, 1; μ̃ v_4141: i64.
-        idyll:Std/Num.Float.smallTenTo(v_4141; μ̃ v_4140: i64.
-          prim mul(10, v_4140; k_4138))), μ̃ u_4143: unit.
-      <1 | k_4138>))
-
-def idyll:Std/Num.Float.zerosBefore (k_4144: i64, n_4145: ptr; k_4146: ptr) ! {} =
-  prim le(k_4144, 0; μ̃ v__4147: bool.
-    prim if(v__4147; μ̃ u_4150: unit.
-      prim sub(k_4144, 1; μ̃ v_4148: i64.
-        <idyll:Prelude/List."::"(0, n_4145) | μ̃ v_4149: ptr.
-          idyll:Std/Num.Float.zerosBefore(v_4148, v_4149; k_4146)>), μ̃ u_4151: unit.
-      <n_4145 | k_4146>))
-
-def idyll:Std/Num.Float.bigBits (n_4152: ptr; k_4153: ptr) ! {} =
-  <n_4152 | case {
-    idyll:Prelude/List.Nil =>
-      <0 | k_4153>;
-    idyll:Prelude/List."::"(d_4155: i64, ds_4157: ptr) =>
-      <ds_4157 | case {
+    idyll:Prelude/List."::"(x_3551: i64, xs_3553: ptr) =>
+      <b_3544 | case {
         idyll:Prelude/List.Nil =>
-          idyll:Std/Num.Float.bitsOf(d_4155, 0; k_4153);
-        idyll:Prelude/List."::"(x_4159: i64, x_4161: ptr) =>
-          idyll:Std/Num.Float.bigBits(ds_4157; μ̃ v_4162: i64.
-            prim add(32, v_4162; k_4153))
+          <1 | k_3545>;
+        idyll:Prelude/List."::"(y_3555: i64, ys_3557: ptr) =>
+          idyll:Std/Num.Float.bigCompare(xs_3553, ys_3557; μ̃ above_3558: i64.
+            prim ne(above_3558, 0; μ̃ v__3559: bool.
+              prim if(v__3559; μ̃ u_3566: unit.
+                prim lt(x_3551, y_3555; μ̃ v__3560: bool.
+                  prim if(v__3560; μ̃ u_3564: unit.
+                    idyll:Prelude/intGt(x_3551, y_3555; μ̃ v__3561: bool.
+                      prim if(v__3561; μ̃ u_3562: unit.
+                        <0 | k_3545>, μ̃ u_3563: unit.
+                        <1 | k_3545>)), μ̃ u_3565: unit.
+                    prim sub(0, 1; k_3545))), μ̃ u_3567: unit.
+                <above_3558 | k_3545>)))
       }>
   }>
 
-def idyll:Std/Num.Float.bigCompare (a_4163: ptr, b_4164: ptr; k_4165: ptr) ! {} =
-  <a_4163 | case {
+def idyll:Std/Num.Float.subFrom (a_3570: ptr, b_3571: ptr, borrow_3572: i64; k_3573: ptr) ! {} =
+  <a_3570 | case {
     idyll:Prelude/List.Nil =>
-      <b_4164 | case {
+      <idyll:Prelude/List.Nil | k_3573>;
+    idyll:Prelude/List."::"(x_3575: i64, xs_3577: ptr) =>
+      <b_3571 | case {
         idyll:Prelude/List.Nil =>
-          <0 | k_4165>;
-        idyll:Prelude/List."::"(y_4167: i64, ys_4169: ptr) =>
-          prim sub(0, 1; k_4165)
-      }>;
-    idyll:Prelude/List."::"(x_4171: i64, xs_4173: ptr) =>
-      <b_4164 | case {
-        idyll:Prelude/List.Nil =>
-          <1 | k_4165>;
-        idyll:Prelude/List."::"(y_4175: i64, ys_4177: ptr) =>
-          idyll:Std/Num.Float.bigCompare(xs_4173, ys_4177; μ̃ above_4178: i64.
-            prim ne(above_4178, 0; μ̃ v__4179: bool.
-              prim if(v__4179; μ̃ u_4186: unit.
-                prim lt(x_4171, y_4175; μ̃ v__4180: bool.
-                  prim if(v__4180; μ̃ u_4184: unit.
-                    idyll:Prelude/intGt(x_4171, y_4175; μ̃ v__4181: bool.
-                      prim if(v__4181; μ̃ u_4182: unit.
-                        <0 | k_4165>, μ̃ u_4183: unit.
-                        <1 | k_4165>)), μ̃ u_4185: unit.
-                    prim sub(0, 1; k_4165))), μ̃ u_4187: unit.
-                <above_4178 | k_4165>)))
+          prim sub(x_3575, borrow_3572; μ̃ t_3578: i64.
+            prim lt(t_3578, 0; μ̃ v__3579: bool.
+              prim if(v__3579; μ̃ u_3585: unit.
+                <idyll:Prelude/List.Nil | μ̃ v_3581: ptr.
+                  idyll:Std/Num.Float.subFrom(xs_3577, v_3581, 0; μ̃ v_3580: ptr.
+                    <idyll:Prelude/List."::"(t_3578, v_3580) | k_3573>)>, μ̃ u_3586: unit.
+                prim add(t_3578, idyll:Std/Num.Float.limb; μ̃ v_3582: i64.
+                  <idyll:Prelude/List.Nil | μ̃ v_3584: ptr.
+                    idyll:Std/Num.Float.subFrom(xs_3577, v_3584, 1; μ̃ v_3583: ptr.
+                      <idyll:Prelude/List."::"(v_3582, v_3583) | k_3573>)>))));
+        idyll:Prelude/List."::"(y_3588: i64, ys_3590: ptr) =>
+          prim sub(x_3575, y_3588; μ̃ v_3598: i64.
+            prim sub(v_3598, borrow_3572; μ̃ t_3591: i64.
+              prim lt(t_3591, 0; μ̃ v__3592: bool.
+                prim if(v__3592; μ̃ u_3596: unit.
+                  idyll:Std/Num.Float.subFrom(xs_3577, ys_3590, 0; μ̃ v_3593: ptr.
+                    <idyll:Prelude/List."::"(t_3591, v_3593) | k_3573>), μ̃ u_3597: unit.
+                  prim add(t_3591, idyll:Std/Num.Float.limb; μ̃ v_3594: i64.
+                    idyll:Std/Num.Float.subFrom(xs_3577, ys_3590, 1; μ̃ v_3595: ptr.
+                      <idyll:Prelude/List."::"(v_3594, v_3595) | k_3573>))))))
       }>
   }>
 
-def idyll:Std/Num.Float.subFrom (a_4190: ptr, b_4191: ptr, borrow_4192: i64; k_4193: ptr) ! {} =
-  <a_4190 | case {
+def idyll:Std/Num.Float.trimmed (n_3599: ptr; k_3600: ptr) ! {} =
+  <n_3599 | case {
     idyll:Prelude/List.Nil =>
-      <idyll:Prelude/List.Nil | k_4193>;
-    idyll:Prelude/List."::"(x_4195: i64, xs_4197: ptr) =>
-      <b_4191 | case {
-        idyll:Prelude/List.Nil =>
-          prim sub(x_4195, borrow_4192; μ̃ t_4198: i64.
-            prim lt(t_4198, 0; μ̃ v__4199: bool.
-              prim if(v__4199; μ̃ u_4205: unit.
-                <idyll:Prelude/List.Nil | μ̃ v_4201: ptr.
-                  idyll:Std/Num.Float.subFrom(xs_4197, v_4201, 0; μ̃ v_4200: ptr.
-                    <idyll:Prelude/List."::"(t_4198, v_4200) | k_4193>)>, μ̃ u_4206: unit.
-                prim add(t_4198, idyll:Std/Num.Float.limb; μ̃ v_4202: i64.
-                  <idyll:Prelude/List.Nil | μ̃ v_4204: ptr.
-                    idyll:Std/Num.Float.subFrom(xs_4197, v_4204, 1; μ̃ v_4203: ptr.
-                      <idyll:Prelude/List."::"(v_4202, v_4203) | k_4193>)>))));
-        idyll:Prelude/List."::"(y_4208: i64, ys_4210: ptr) =>
-          prim sub(x_4195, y_4208; μ̃ v_4218: i64.
-            prim sub(v_4218, borrow_4192; μ̃ t_4211: i64.
-              prim lt(t_4211, 0; μ̃ v__4212: bool.
-                prim if(v__4212; μ̃ u_4216: unit.
-                  idyll:Std/Num.Float.subFrom(xs_4197, ys_4210, 0; μ̃ v_4213: ptr.
-                    <idyll:Prelude/List."::"(t_4211, v_4213) | k_4193>), μ̃ u_4217: unit.
-                  prim add(t_4211, idyll:Std/Num.Float.limb; μ̃ v_4214: i64.
-                    idyll:Std/Num.Float.subFrom(xs_4197, ys_4210, 1; μ̃ v_4215: ptr.
-                      <idyll:Prelude/List."::"(v_4214, v_4215) | k_4193>))))))
-      }>
-  }>
-
-def idyll:Std/Num.Float.trimmed (n_4219: ptr; k_4220: ptr) ! {} =
-  <n_4219 | case {
-    idyll:Prelude/List.Nil =>
-      <idyll:Prelude/List.Nil | k_4220>;
-    idyll:Prelude/List."::"(d_4222: i64, ds_4224: ptr) =>
-      idyll:Std/Num.Float.trimmed(ds_4224; μ̃ v__4225: ptr.
-        <v__4225 | case {
+      <idyll:Prelude/List.Nil | k_3600>;
+    idyll:Prelude/List."::"(d_3602: i64, ds_3604: ptr) =>
+      idyll:Std/Num.Float.trimmed(ds_3604; μ̃ v__3605: ptr.
+        <v__3605 | case {
           idyll:Prelude/List.Nil =>
-            prim eq(d_4222, 0; μ̃ v__4226: bool.
-              prim if(v__4226; μ̃ u_4228: unit.
-                <idyll:Prelude/List.Nil | μ̃ v_4227: ptr.
-                  <idyll:Prelude/List."::"(d_4222, v_4227) | k_4220>>, μ̃ u_4229: unit.
-                <idyll:Prelude/List.Nil | k_4220>));
-          idyll:Prelude/List."::"(x_4231: i64, x_4233: ptr) =>
-            <idyll:Prelude/List."::"(d_4222, v__4225) | k_4220>
+            prim eq(d_3602, 0; μ̃ v__3606: bool.
+              prim if(v__3606; μ̃ u_3608: unit.
+                <idyll:Prelude/List.Nil | μ̃ v_3607: ptr.
+                  <idyll:Prelude/List."::"(d_3602, v_3607) | k_3600>>, μ̃ u_3609: unit.
+                <idyll:Prelude/List.Nil | k_3600>));
+          idyll:Prelude/List."::"(x_3611: i64, x_3613: ptr) =>
+            <idyll:Prelude/List."::"(d_3602, v__3605) | k_3600>
         }>)
   }>
 
-def idyll:Std/Num.Float.quotientOf (num_4234: ptr, den_4235: ptr, i_4236: i64, q_4237: i64; k_4238: ptr) ! {} =
-  prim lt(i_4236, 0; μ̃ v__4239: bool.
-    prim if(v__4239; μ̃ u_4253: unit.
-      idyll:Std/Num.Float.bigShl(den_4235, i_4236; μ̃ part_4240: ptr.
-        idyll:Std/Num.Float.bigCompare(num_4234, part_4240; μ̃ v_4250: i64.
-          prim ge(v_4250, 0; μ̃ v__4241: bool.
-            prim if(v__4241; μ̃ u_4248: unit.
-              prim sub(i_4236, 1; μ̃ v_4242: i64.
-                prim mul(q_4237, 2; μ̃ v_4243: i64.
-                  idyll:Std/Num.Float.quotientOf(num_4234, den_4235, v_4242, v_4243; k_4238))), μ̃ u_4249: unit.
-              idyll:Std/Num.Float.bigSub(num_4234, part_4240; μ̃ v_4244: ptr.
-                prim sub(i_4236, 1; μ̃ v_4245: i64.
-                  prim mul(q_4237, 2; μ̃ v_4247: i64.
-                    prim add(v_4247, 1; μ̃ v_4246: i64.
-                      idyll:Std/Num.Float.quotientOf(v_4244, den_4235, v_4245, v_4246; k_4238))))))))), μ̃ u_4254: unit.
-      idyll:Std/Num.Float.isNonZero(num_4234; μ̃ v_4251: bool.
-        <idyll:Prelude/Pair.Pair(q_4237, v_4251) | k_4238>)))
+def idyll:Std/Num.Float.quotientOf (num_3614: ptr, den_3615: ptr, i_3616: i64, q_3617: i64; k_3618: ptr) ! {} =
+  prim lt(i_3616, 0; μ̃ v__3619: bool.
+    prim if(v__3619; μ̃ u_3633: unit.
+      idyll:Std/Num.Float.bigShl(den_3615, i_3616; μ̃ part_3620: ptr.
+        idyll:Std/Num.Float.bigCompare(num_3614, part_3620; μ̃ v_3630: i64.
+          prim ge(v_3630, 0; μ̃ v__3621: bool.
+            prim if(v__3621; μ̃ u_3628: unit.
+              prim sub(i_3616, 1; μ̃ v_3622: i64.
+                prim mul(q_3617, 2; μ̃ v_3623: i64.
+                  idyll:Std/Num.Float.quotientOf(num_3614, den_3615, v_3622, v_3623; k_3618))), μ̃ u_3629: unit.
+              idyll:Std/Num.Float.bigSub(num_3614, part_3620; μ̃ v_3624: ptr.
+                prim sub(i_3616, 1; μ̃ v_3625: i64.
+                  prim mul(q_3617, 2; μ̃ v_3627: i64.
+                    prim add(v_3627, 1; μ̃ v_3626: i64.
+                      idyll:Std/Num.Float.quotientOf(v_3624, den_3615, v_3625, v_3626; k_3618))))))))), μ̃ u_3634: unit.
+      idyll:Std/Num.Float.isNonZero(num_3614; μ̃ v_3631: bool.
+        <idyll:Prelude/Pair.Pair(q_3617, v_3631) | k_3618>)))
 
-def idyll:Std/Num.Float.isNonZero (n_4255: ptr; k_4256: ptr) ! {} =
-  <n_4255 | case {
+def idyll:Std/Num.Float.isNonZero (n_3635: ptr; k_3636: ptr) ! {} =
+  <n_3635 | case {
     idyll:Prelude/List.Nil =>
-      <false | k_4256>;
-    idyll:Prelude/List."::"(d_4258: i64, ds_4260: ptr) =>
-      <true | k_4256>
+      <false | k_3636>;
+    idyll:Prelude/List."::"(d_3638: i64, ds_3640: ptr) =>
+      <true | k_3636>
+  }>
+
+def idyll:Std/String.Parse.Stream.take1 <'s_3642 = d_s_3641, 'self_Token_3645 = d_self_Token_3644> (d_s_3641: desc, self_3643: ptr, d_self_Token_3644: desc; k_3646: ptr) ! {} =
+  <self_3643 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3647: desc, take1_3649: ptr, takeN_3651: ptr, takeWhile_3653: ptr, tokenToChunk_3655: ptr, tokensToChunk_3657: ptr, chunkToTokens_3659: ptr, chunkLength_3661: ptr, chunkEmpty_3663: ptr, showToken_3665: ptr, showTokens_3667: ptr, sourceSpan_3669: ptr) =>
+      <take1_3649 | k_3646>
+  }>
+
+def idyll:Std/String.Parse.Stream.takeN <'s_3671 = d_s_3670, 'self_Token_3674 = d_self_Token_3673> (d_s_3670: desc, self_3672: ptr, d_self_Token_3673: desc; k_3675: ptr) ! {} =
+  <self_3672 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3676: desc, take1_3678: ptr, takeN_3680: ptr, takeWhile_3682: ptr, tokenToChunk_3684: ptr, tokensToChunk_3686: ptr, chunkToTokens_3688: ptr, chunkLength_3690: ptr, chunkEmpty_3692: ptr, showToken_3694: ptr, showTokens_3696: ptr, sourceSpan_3698: ptr) =>
+      <takeN_3680 | k_3675>
+  }>
+
+def idyll:Std/String.Parse.Stream.takeWhile <'s_3700 = d_s_3699, 'self_Token_3703 = d_self_Token_3702> (d_s_3699: desc, self_3701: ptr, d_self_Token_3702: desc; k_3704: ptr) ! {} =
+  <self_3701 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3705: desc, take1_3707: ptr, takeN_3709: ptr, takeWhile_3711: ptr, tokenToChunk_3713: ptr, tokensToChunk_3715: ptr, chunkToTokens_3717: ptr, chunkLength_3719: ptr, chunkEmpty_3721: ptr, showToken_3723: ptr, showTokens_3725: ptr, sourceSpan_3727: ptr) =>
+      <takeWhile_3711 | k_3704>
+  }>
+
+def idyll:Std/String.Parse.Stream.tokenToChunk <'s_3729 = d_s_3728, 'self_Token_3732 = d_self_Token_3731> (d_s_3728: desc, self_3730: ptr, d_self_Token_3731: desc; k_3733: ptr) ! {} =
+  <self_3730 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3734: desc, take1_3736: ptr, takeN_3738: ptr, takeWhile_3740: ptr, tokenToChunk_3742: ptr, tokensToChunk_3744: ptr, chunkToTokens_3746: ptr, chunkLength_3748: ptr, chunkEmpty_3750: ptr, showToken_3752: ptr, showTokens_3754: ptr, sourceSpan_3756: ptr) =>
+      <tokenToChunk_3742 | k_3733>
+  }>
+
+def idyll:Std/String.Parse.Stream.chunkToTokens <'s_3758 = d_s_3757, 'self_Token_3761 = d_self_Token_3760> (d_s_3757: desc, self_3759: ptr, d_self_Token_3760: desc; k_3762: ptr) ! {} =
+  <self_3759 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3763: desc, take1_3765: ptr, takeN_3767: ptr, takeWhile_3769: ptr, tokenToChunk_3771: ptr, tokensToChunk_3773: ptr, chunkToTokens_3775: ptr, chunkLength_3777: ptr, chunkEmpty_3779: ptr, showToken_3781: ptr, showTokens_3783: ptr, sourceSpan_3785: ptr) =>
+      <chunkToTokens_3775 | k_3762>
+  }>
+
+def idyll:Std/String.Parse.Stream.chunkLength <'s_3787 = d_s_3786, 'self_Token_3790 = d_self_Token_3789> (d_s_3786: desc, self_3788: ptr, d_self_Token_3789: desc; k_3791: ptr) ! {} =
+  <self_3788 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3792: desc, take1_3794: ptr, takeN_3796: ptr, takeWhile_3798: ptr, tokenToChunk_3800: ptr, tokensToChunk_3802: ptr, chunkToTokens_3804: ptr, chunkLength_3806: ptr, chunkEmpty_3808: ptr, showToken_3810: ptr, showTokens_3812: ptr, sourceSpan_3814: ptr) =>
+      <chunkLength_3806 | k_3791>
+  }>
+
+def idyll:Std/String.Parse.Stream.chunkEmpty <'s_3816 = d_s_3815, 'self_Token_3819 = d_self_Token_3818> (d_s_3815: desc, self_3817: ptr, d_self_Token_3818: desc; k_3820: ptr) ! {} =
+  <self_3817 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3821: desc, take1_3823: ptr, takeN_3825: ptr, takeWhile_3827: ptr, tokenToChunk_3829: ptr, tokensToChunk_3831: ptr, chunkToTokens_3833: ptr, chunkLength_3835: ptr, chunkEmpty_3837: ptr, showToken_3839: ptr, showTokens_3841: ptr, sourceSpan_3843: ptr) =>
+      <chunkEmpty_3837 | k_3820>
+  }>
+
+def idyll:Std/String.Parse.Stream.showTokens <'s_3845 = d_s_3844, 'self_Token_3848 = d_self_Token_3847> (d_s_3844: desc, self_3846: ptr, d_self_Token_3847: desc; k_3849: ptr) ! {} =
+  <self_3846 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3850: desc, take1_3852: ptr, takeN_3854: ptr, takeWhile_3856: ptr, tokenToChunk_3858: ptr, tokensToChunk_3860: ptr, chunkToTokens_3862: ptr, chunkLength_3864: ptr, chunkEmpty_3866: ptr, showToken_3868: ptr, showTokens_3870: ptr, sourceSpan_3872: ptr) =>
+      <showTokens_3870 | k_3849>
+  }>
+
+def idyll:Std/String.Parse.Stream.sourceSpan <'s_3874 = d_s_3873, 'self_Token_3877 = d_self_Token_3876> (d_s_3873: desc, self_3875: ptr, d_self_Token_3876: desc; k_3878: ptr) ! {} =
+  <self_3875 | case {
+    idyll:Std/String.Parse.Stream.Stream(Token_3879: desc, take1_3881: ptr, takeN_3883: ptr, takeWhile_3885: ptr, tokenToChunk_3887: ptr, tokensToChunk_3889: ptr, chunkToTokens_3891: ptr, chunkLength_3893: ptr, chunkEmpty_3895: ptr, showToken_3897: ptr, showTokens_3899: ptr, sourceSpan_3901: ptr) =>
+      <sourceSpan_3901 | k_3878>
+  }>
+
+def idyll:Std/String.Parse.stringWhile (s_3902: str, f_3903: ptr, i_3904: i64; k_3905: ptr) ! {} =
+  prim stringByteLength(s_3902; μ̃ v_3920: i64.
+    prim ge(i_3904, v_3920; μ̃ v__3906: bool.
+      prim if(v__3906; μ̃ u_3918: unit.
+        idyll:Std/String.Parse.decodeAt(s_3902, i_3904; case {
+          idyll:Prelude/Pair.Pair(c_3909: char, j_3911: i64) =>
+            <f_3903 | apply(c_3909; μ̃ v__3912: bool.
+              prim if(v__3912; μ̃ u_3916: unit.
+                <i_3904 | k_3905>, μ̃ u_3917: unit.
+                idyll:Std/String.Parse.stringWhile(s_3902, f_3903, j_3911; k_3905)))>
+        }), μ̃ u_3919: unit.
+        <i_3904 | k_3905>)))
+
+def idyll:Std/String.Parse.stringSkip (s_3921: str, n_3922: i64, i_3923: i64; k_3924: ptr) ! {} =
+  prim le(n_3922, 0; μ̃ v__3925: bool.
+    prim if(v__3925; μ̃ u_3939: unit.
+      prim stringByteLength(s_3921; μ̃ v_3938: i64.
+        prim ge(i_3923, v_3938; μ̃ v__3926: bool.
+          prim if(v__3926; μ̃ u_3936: unit.
+            idyll:Std/String.Parse.decodeAt(s_3921, i_3923; case {
+              idyll:Prelude/Pair.Pair(c_3929: char, j_3931: i64) =>
+                prim sub(n_3922, 1; μ̃ v_3935: i64.
+                  idyll:Std/String.Parse.stringSkip(s_3921, v_3935, j_3931; k_3924))
+            }), μ̃ u_3937: unit.
+            <idyll:Prelude/Maybe.Nothing | k_3924>))), μ̃ u_3940: unit.
+      <idyll:Prelude/Maybe.Just(i_3923) | k_3924>))
+
+def idyll:Std/String.Parse."#instance@5604"."#generic1" (s_3946: str, off_3947: i64; k_3948: ptr) ! {} =
+  prim stringByteLength(s_3946; μ̃ v_3953: i64.
+    prim ge(off_3947, v_3953; μ̃ v__3949: bool.
+      prim if(v__3949; μ̃ u_3951: unit.
+        idyll:Std/String.Parse.decodeAt(s_3946, off_3947; μ̃ v_3950: ptr.
+          <idyll:Prelude/Maybe.Just(v_3950) | k_3948>), μ̃ u_3952: unit.
+        <idyll:Prelude/Maybe.Nothing | k_3948>)))
+
+def idyll:Std/String.Parse."#instance@5604"."#generic2" (s_3960: str, n_3961: i64, off_3962: i64; k_3963: ptr) ! {} =
+  idyll:Std/String.Parse.stringSkip(s_3960, n_3961, off_3962; case {
+    idyll:Prelude/Maybe.Nothing =>
+      <idyll:Prelude/Maybe.Nothing | k_3963>;
+    idyll:Prelude/Maybe.Just(stop_3966: i64) =>
+      prim stringSlice(s_3960, off_3962, stop_3966; μ̃ v_3968: str.
+        <idyll:Prelude/Pair.Pair(v_3968, stop_3966) | μ̃ v_3967: ptr.
+          <idyll:Prelude/Maybe.Just(v_3967) | k_3963>>)
+  })
+
+def idyll:Std/String.Parse."#instance@5604"."#generic3" (s_3975: str, f_3976: ptr, off_3977: i64; k_3978: ptr) ! {} =
+  idyll:Std/String.Parse.stringWhile(s_3975, f_3976, off_3977; μ̃ stop_3979: i64.
+    prim stringSlice(s_3975, off_3977, stop_3979; μ̃ v_3980: str.
+      <idyll:Prelude/Pair.Pair(v_3980, stop_3979) | k_3978>))
+
+def idyll:Std/String.Parse."#instance@5604"."#generic4" (c_3999: char; k_4000: ptr) ! {} =
+  idyll:Std/String.Parse.showChar(c_3999; k_4000)
+
+def idyll:Std/String.Parse."#instance@5604"."#generic5" (cs_4005: ptr; k_4006: ptr) ! {} =
+  idyll:Std/Collections.Vector.len(desc(char), cs_4005; μ̃ v_4015: i64.
+    prim eq(v_4015, 1; μ̃ v__4007: bool.
+      prim if(v__4007; μ̃ u_4013: unit.
+        idyll:Prelude/"#instance@7247"(; μ̃ v_4008: ptr.
+          idyll:Prelude/debug(desc(str), v_4008; μ̃ r_4009: ptr.
+            idyll:Std/Collections.Vector.toArray(desc(char), cs_4005; μ̃ v_4011: ptr.
+              prim charsToString(v_4011; μ̃ v_4010: str.
+                <r_4009 | apply(v_4010; k_4006)>)))), μ̃ u_4014: unit.
+        idyll:Std/Collections.Vector.getOr(desc(char), '\u{20}', cs_4005, 0; μ̃ v_4012: char.
+          idyll:Std/String.Parse.showChar(v_4012; k_4006)))))
+
+def idyll:Std/String.Parse."#instance@5604" (; k_3941: ptr) ! {} =
+  <idyll:Std/String.Parse.Stream.Stream(desc(char), cocase {
+    apply(s_3942: str; k_3943: ptr) ! {} =>
+      <cocase {
+        apply(off_3944: i64; k_3945: ptr) ! {} =>
+          idyll:Std/String.Parse."#instance@5604"."#generic1"(s_3942, off_3944; k_3945)
+      } | k_3943>
+  }, cocase {
+    apply(s_3954: str; k_3955: ptr) ! {} =>
+      <cocase {
+        apply(n_3956: i64; k_3957: ptr) ! {} =>
+          <cocase {
+            apply(off_3958: i64; k_3959: ptr) ! {} =>
+              idyll:Std/String.Parse."#instance@5604"."#generic2"(s_3954, n_3956, off_3958; k_3959)
+          } | k_3957>
+      } | k_3955>
+  }, cocase {
+    apply(s_3969: str; k_3970: ptr) ! {} =>
+      <cocase {
+        apply(f_3971: ptr; k_3972: ptr) ! {} =>
+          <cocase {
+            apply(off_3973: i64; k_3974: ptr) ! {} =>
+              idyll:Std/String.Parse."#instance@5604"."#generic3"(s_3969, f_3971, off_3973; k_3974)
+          } | k_3972>
+      } | k_3970>
+  }, cocase {
+    apply(c_3981: char; k_3982: ptr) ! {} =>
+      <[c_3981] | μ̃ v_3983: ptr.
+        prim charsToString(v_3983; k_3982)>
+  }, cocase {
+    apply(cs_3984: ptr; k_3985: ptr) ! {} =>
+      idyll:Std/Collections.Vector.toArray(desc(char), cs_3984; μ̃ v_3986: ptr.
+        prim charsToString(v_3986; k_3985))
+  }, cocase {
+    apply(s_3987: str; k_3988: ptr) ! {} =>
+      prim stringToChars(s_3987; μ̃ v_3989: ptr.
+        idyll:Std/Collections.Vector.fromArray(desc(char), v_3989; k_3988))
+  }, cocase {
+    apply(s_3990: str; k_3991: ptr) ! {} =>
+      idyll:Std/String.charLength(s_3990; k_3991)
+  }, cocase {
+    apply(s_3992: str; k_3993: ptr) ! {} =>
+      prim stringByteLength(s_3992; μ̃ v_3994: i64.
+        prim eq(v_3994, 0; k_3993))
+  }, cocase {
+    apply(input_3995: str; k_3996: ptr) ! {} =>
+      <cocase {
+        apply(c_3997: char; k_3998: ptr) ! {} =>
+          idyll:Std/String.Parse."#instance@5604"."#generic4"(c_3997; k_3998)
+      } | k_3996>
+  }, cocase {
+    apply(input_4001: str; k_4002: ptr) ! {} =>
+      <cocase {
+        apply(cs_4003: ptr; k_4004: ptr) ! {} =>
+          idyll:Std/String.Parse."#instance@5604"."#generic5"(cs_4003; k_4004)
+      } | k_4002>
+  }, cocase {
+    apply(v_d_4016: str; k_4017: ptr) ! {} =>
+      idyll:Std/String.Parse."#instance@5604"(; μ̃ v_4018: ptr.
+        <cocase {
+          apply(a_4019: i64; k_4022: ptr) ! {} =>
+            <cocase {
+              apply(a_4020: i64; k_4021: ptr) =>
+                idyll:Std/String.Parse.Stream."#sourceSpan"(desc(str), v_4018, desc(char), v_d_4016, a_4019, a_4020; k_4021)
+            } | k_4022>
+        } | k_4017>)
+  }) | k_3941>
+
+def idyll:Std/String.Parse.errorOffset <'s_4024 = d_s_4023> (d_s_4023: desc, e_4025: ptr; k_4026: ptr) ! {} =
+  <e_4025 | case {
+    idyll:Std/String.Parse.ParseError.Trivial(o_4028: i64, u_4030: ptr, xs_4032: ptr) =>
+      <o_4028 | k_4026>;
+    idyll:Std/String.Parse.ParseError.Fancy(o_4034: i64, ms_4036: ptr) =>
+      <o_4034 | k_4026>
+  }>
+
+def idyll:Std/String.Parse.orElse <'a_4038 = d_a_4037> (d_a_4037: desc, x_4039: ptr, y_4040: ptr; k_4041: ptr) ! {} =
+  <x_4039 | case {
+    idyll:Prelude/Maybe.Nothing =>
+      <y_4040 | k_4041>;
+    idyll:Prelude/Maybe.Just(v_4043: 'a_4038) =>
+      <idyll:Prelude/Maybe.Just(v_4043) | k_4041>
+  }>
+
+def idyll:Std/String.Parse.hintsOf <'s_4045 = d_s_4044> (d_s_4044: desc, off_4046: i64, e_4047: ptr; k_4048: ptr) ! {} =
+  <e_4047 | case {
+    idyll:Std/String.Parse.ParseError.Trivial(o_4050: i64, u_4052: ptr, xs_4054: ptr) =>
+      prim eq(o_4050, off_4046; μ̃ v__4055: bool.
+        prim if(v__4055; μ̃ u_4056: unit.
+          idyll:Std/Collections.Vector.empty(desc(ptr); k_4048), μ̃ u_4057: unit.
+          <xs_4054 | k_4048>));
+    idyll:Std/String.Parse.ParseError.Fancy(o_4059: i64, ms_4061: ptr) =>
+      idyll:Std/Collections.Vector.empty(desc(ptr); k_4048)
+  }>
+
+def idyll:Std/String.Parse.runP <'s_4063 = d_s_4062, 'a_4065 = d_a_4064> (d_s_4062: desc, d_a_4064: desc, p_4066: ptr, input_4067: 's_4063, off_4068: i64; k_4069: ptr) ! {} =
+  <p_4066 | case {
+    idyll:Std/String.Parse.Parser.Parser(f_4071: ptr) =>
+      <f_4071 | apply(input_4067; μ̃ g_4072: ptr.
+        <g_4072 | apply(off_4068; k_4069)>)>
+  }>
+
+def idyll:Std/String.Parse.andThen <'s_4074 = d_s_4073, 'b_4076 = d_b_4075> (d_s_4073: desc, d_b_4075: desc, c_4077: bool, off2_4078: i64, hs_4079: ptr, reply_4080: ptr; k_4081: ptr) ! {} =
+  <reply_4080 | case {
+    idyll:Std/String.Parse.Reply.Done(c2_4083: bool, y_4085: 'b_4076, off3_4087: i64, hs2_4089: ptr) =>
+      <μ j_4095.
+        prim if(c2_4083; μ̃ u_4096: unit.
+          idyll:Std/Collections.Vector.append(desc(ptr), hs_4079, hs2_4089; j_4095), μ̃ u_4097: unit.
+          <hs2_4089 | j_4095>) | μ̃ hints_4090: ptr.
+        <μ j_4092.
+          prim if(c_4077; μ̃ u_4093: unit.
+            <c2_4083 | j_4092>, μ̃ u_4094: unit.
+            <true | j_4092>) | μ̃ v_4091: bool.
+          <idyll:Std/String.Parse.Reply.Done(v_4091, y_4085, off3_4087, hints_4090) | k_4081>>>;
+    idyll:Std/String.Parse.Reply.Failed(c2_4099: bool, e_4101: ptr) =>
+      <μ j_4107.
+        prim if(c2_4099; μ̃ u_4108: unit.
+          idyll:Std/String.Parse.withHints(d_s_4073, off2_4078, hs_4079, e_4101; j_4107), μ̃ u_4109: unit.
+          <e_4101 | j_4107>) | μ̃ e2_4102: ptr.
+        <μ j_4104.
+          prim if(c_4077; μ̃ u_4105: unit.
+            <c2_4099 | j_4104>, μ̃ u_4106: unit.
+            <true | j_4104>) | μ̃ v_4103: bool.
+          <idyll:Std/String.Parse.Reply.Failed(v_4103, e2_4102) | k_4081>>>
+  }>
+
+def idyll:Std/String.Parse.manyLoop <'s_4111 = d_s_4110, 'a_4113 = d_a_4112> (d_s_4110: desc, d_a_4112: desc, p_4114: ptr, input_4115: 's_4111, acc_4116: ptr, off_4117: i64, consumed_4118: bool; k_4119: ptr) ! {} =
+  idyll:Std/String.Parse.runP(d_s_4110, d_a_4112, p_4114, input_4115, off_4117; case {
+    idyll:Std/String.Parse.Reply.Done(x_4122: bool, x_4124: 'a_4113, off2_4126: i64, hs_4128: ptr) =>
+      prim if(x_4122; μ̃ u_4132: unit.
+        idyll:Std/Collections.Vector.singleton(desc(str), "a repeated parser that consumes nothing"; μ̃ v_4130: ptr.
+          <idyll:Std/String.Parse.ParseError.Fancy(off_4117, v_4130) | μ̃ v_4129: ptr.
+            <idyll:Std/String.Parse.Reply.Failed(consumed_4118, v_4129) | k_4119>>), μ̃ u_4133: unit.
+        idyll:Std/Collections.Vector.pushBack(d_a_4112, acc_4116, x_4124; μ̃ v_4131: ptr.
+          idyll:Std/String.Parse.manyLoop(d_s_4110, d_a_4112, p_4114, input_4115, v_4131, off2_4126, true; k_4119)));
+    idyll:Std/String.Parse.Reply.Failed(x_4135: bool, e_4137: ptr) =>
+      prim if(x_4135; μ̃ u_4139: unit.
+        idyll:Std/String.Parse.hintsOf(d_s_4110, off_4117, e_4137; μ̃ v_4138: ptr.
+          <idyll:Std/String.Parse.Reply.Done(consumed_4118, acc_4116, off_4117, v_4138) | k_4119>), μ̃ u_4140: unit.
+        <idyll:Std/String.Parse.Reply.Failed(true, e_4137) | k_4119>)
+  })
+
+def idyll:Std/String.Parse.restL <'s_4142 = d_s_4141, 'a_4144 = d_a_4143> (d_s_4141: desc, d_a_4143: desc, p_4145: ptr, op_4146: ptr, acc_4147: 'a_4144; k_4148: ptr) ! {} =
+  idyll:Std/String.Parse.bind(d_s_4141, desc(ptr), d_a_4143, op_4146, cocase {
+    apply(f_4151: ptr; k_4152: ptr) ! {} =>
+      idyll:Std/String.Parse.bind(d_s_4141, d_a_4143, d_a_4143, p_4145, cocase {
+        apply(y_4153: 'a_4144; k_4154: ptr) ! {} =>
+          <f_4151 | apply(acc_4147; μ̃ g_4156: ptr.
+            <g_4156 | apply(y_4153; μ̃ v_4155: 'a_4144.
+              idyll:Std/String.Parse.restL(d_s_4141, d_a_4143, p_4145, op_4146, v_4155; k_4154))>)>
+      }; k_4152)
+  }; μ̃ v_4149: ptr.
+    idyll:Std/String.Parse.pure(d_s_4141, d_a_4143, acc_4147; μ̃ v_4150: ptr.
+      idyll:Std/String.Parse.alt(d_s_4141, d_a_4143, v_4149, v_4150; k_4148)))
+
+def idyll:Std/String.Parse.showItem <'s_4158 = d_s_4157, 'st_Token_4161 = d_st_Token_4160> (d_s_4157: desc, st_4159: ptr, d_st_Token_4160: desc, item_4162: ptr; k_4163: ptr) ! {} =
+  <item_4162 | case {
+    idyll:Std/String.Parse.ErrorItem.Tokens(c_4165: 's_4158) =>
+      idyll:Std/String.Parse.showTokens(d_s_4157, st_4159, d_st_Token_4160; μ̃ r_4166: ptr.
+        <r_4166 | apply(c_4165; μ̃ g_4167: ptr.
+          idyll:Std/String.Parse.chunkToTokens(d_s_4157, st_4159, d_st_Token_4160; μ̃ r_4169: ptr.
+            <r_4169 | apply(c_4165; μ̃ v_4168: ptr.
+              <g_4167 | apply(v_4168; k_4163)>)>))>);
+    idyll:Std/String.Parse.ErrorItem.Label(l_4171: str) =>
+      <l_4171 | k_4163>;
+    idyll:Std/String.Parse.ErrorItem.EndOfInput =>
+      <"end of input" | k_4163>
+  }>
+
+def idyll:Std/String.Parse.parseErrorTextPretty <'s_4173 = d_s_4172, 'st_Token_4176 = d_st_Token_4175> (d_s_4172: desc, st_4174: ptr, d_st_Token_4175: desc, e_4177: ptr; k_4178: ptr) ! {} =
+  <e_4177 | case {
+    idyll:Std/String.Parse.ParseError.Trivial(o_4180: i64, unexpected_4182: ptr, expected_4184: ptr) =>
+      idyll:Std/String.Parse.unexpectedLine(d_s_4172, st_4174, d_st_Token_4175, unexpected_4182; μ̃ u_4185: str.
+        idyll:Std/Collections.Vector.map(desc(ptr), desc(str), cocase {
+          apply(i_4205: ptr; k_4206: ptr) ! {} =>
+            idyll:Std/String.Parse.showItem(d_s_4172, st_4174, d_st_Token_4175, i_4205; k_4206)
+        }, expected_4184; μ̃ v_4198: ptr.
+          idyll:Std/String.Parse.dedupe(v_4198; μ̃ wants_4186: ptr.
+            idyll:Std/Collections.Vector.isEmpty(desc(str), wants_4186; μ̃ v__4192: bool.
+              <μ j_4193.
+                prim if(v__4192; μ̃ u_4196: unit.
+                  idyll:Std/String.Parse.orList(wants_4186; μ̃ v_4195: str.
+                    prim concatStrings([v_4195, "\n"]; μ̃ v_4194: str.
+                      prim concatStrings(["expecting ", v_4194]; j_4193))), μ̃ u_4197: unit.
+                  <"" | j_4193>) | μ̃ x_4187: str.
+                prim concatStrings([u_4185, x_4187]; μ̃ text_4188: str.
+                  idyll:Std/String.isEmpty(text_4188; μ̃ v__4189: bool.
+                    prim if(v__4189; μ̃ u_4190: unit.
+                      <text_4188 | k_4178>, μ̃ u_4191: unit.
+                      <"unknown parse error\n" | k_4178>)))>))));
+    idyll:Std/String.Parse.ParseError.Fancy(o_4220: i64, messages_4222: ptr) =>
+      idyll:Std/String.Parse.dedupe(messages_4222; μ̃ v_4225: ptr.
+        idyll:Std/Collections.Vector.toList(desc(str), v_4225; μ̃ v_4224: ptr.
+          idyll:Std/String.join("\n", v_4224; μ̃ v_4223: str.
+            prim concatStrings([v_4223, "\n"]; k_4178))))
+  }>
+
+def idyll:Std/String.Parse.unexpectedLine <'s_4227 = d_s_4226, 'st_Token_4230 = d_st_Token_4229> (d_s_4226: desc, st_4228: ptr, d_st_Token_4229: desc, item_4231: ptr; k_4232: ptr) ! {} =
+  <item_4231 | case {
+    idyll:Prelude/Maybe.Nothing =>
+      <"" | k_4232>;
+    idyll:Prelude/Maybe.Just(item_4234: ptr) =>
+      idyll:Std/String.Parse.showItem(d_s_4226, st_4228, d_st_Token_4229, item_4234; μ̃ v_4236: str.
+        prim concatStrings([v_4236, "\n"]; μ̃ v_4235: str.
+          prim concatStrings(["unexpected ", v_4235]; k_4232)))
+  }>
+
+def idyll:Std/String.Parse.foundWidth <'s_4238 = d_s_4237, 'st_Token_4241 = d_st_Token_4240> (d_s_4237: desc, st_4239: ptr, d_st_Token_4240: desc, other_4242: ptr; k_4243: ptr) ! {} =
+  <other_4242 | case {
+    idyll:Std/String.Parse.ParseError.Trivial(o_4245: i64, x_4247: ptr, xs_4249: ptr) =>
+      <x_4247 | case {
+        idyll:Prelude/Maybe.Nothing =>
+          <0 | k_4243>;
+        idyll:Prelude/Maybe.Just(x_4251: ptr) =>
+          <x_4251 | case {
+            idyll:Std/String.Parse.ErrorItem.Tokens(c_4253: 's_4238) =>
+              idyll:Std/String.Parse.chunkLength(d_s_4237, st_4239, d_st_Token_4240; μ̃ r_4254: ptr.
+                <r_4254 | apply(c_4253; k_4243)>);
+            idyll:Std/String.Parse.ErrorItem.Label(x_4256: str) =>
+              <0 | k_4243>;
+            idyll:Std/String.Parse.ErrorItem.EndOfInput =>
+              <0 | k_4243>
+          }>
+      }>;
+    idyll:Std/String.Parse.ParseError.Fancy(x_4258: i64, x_4260: ptr) =>
+      <0 | k_4243>
   }>
 
 def idyll:Std/String.Parse.Lexer.decimalsOf (frac_4261: ptr; k_4262: ptr) ! {} =

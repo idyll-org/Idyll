@@ -1018,6 +1018,24 @@ lost n s lo span bad =
 }
 
 #[test]
+fn json_integers_past_an_int_are_the_nearest_float() {
+    // the most and the least an `Int` holds are `Int`s, and one past either,
+    // rather than what it wraps round to, the nearest `Float`
+    let src = [
+        JSON,
+        r#"(parsed "9223372036854775807", parsed "-9223372036854775808", parsed "9223372036854775808", parsed "-9223372036854775809",
+ parsed "100000000000000000000000", J.index 0 (parsed "[1234567890123456789012]"), parsed "-0", J.render (parsed "18446744073709551616"))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(Int 9223372036854775807, Int -9223372036854775808, Float 9223372036854775808.0, Float -9223372036854775808.0, \
+         Float 99999999999999991611392.0, Just (Float 1234567890123456774144.0), Int 0, \"18446744073709551616.0\")"
+    );
+}
+
+#[test]
 fn from_decimal_reads_the_nearest_float() {
     // `F.fromDecimal`: the one-step path and the long one, the ends of the
     // range, ties to the even float, and digits past the ones kept
