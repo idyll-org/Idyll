@@ -22,7 +22,7 @@
 -- dependency order (`idyllic-scc`) is the next pass, as it is in the Rust
 -- compiler, whose renamer leaves them so too.
 --
--- The renamer's tables are cells (`Ref`s) in a rec (`Rn`), changed in
+-- The renamer's tables are cells (`Ref`s) in a record (`Rn`), changed in
 -- place as the Rust renamer's fields are, so that each function here is the
 -- Rust one's, line for line. What is wrong is counted, not said: the tests
 -- compare only whether there was anything.
