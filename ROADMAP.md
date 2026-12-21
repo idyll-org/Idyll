@@ -455,7 +455,8 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   rebuilt only when its package's fingerprint changes. Idyll hands the
   program's Cut to `glade` or `silo`, each found by `IDYLL_GLADE` or
   `IDYLL_SILO`, beside `idyll`, or on the path, and Silo links the
-  executable. Left: a language server and a debugger, in the Rust driver.
+  executable. Left: a debugger, in the Rust driver. The language server is
+  there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
   (`idyll-driver/tests/`)
 
 - [x] **The standard library**, `lib/Std/`: a
@@ -964,6 +965,21 @@ one `Ord` is rejected when used with another (`std.rs`).
   does; `fromInt` takes its `Int` unrestricted, `[]`, as counting one out
   uses it more than once. `5` where a `List Int` is wanted, a type with no
   instance, stays a mismatch.
+- [x] **Sequence literals at a type without constructors** (2026-12-21):
+  the prelude's `Sequence` trait (`Element`, and `fromList` of a list) is
+  what `#[a, b, c]` is read through at a type with no `@seq`, as a number
+  is through `Integer`; Std's `Vector` has an instance, so `#[1, 2] :
+  Vector Int` is a vector, and a program's own type may have one. The
+  instance is found by the type's head before the elements are checked, so
+  `V.len #[1, 2]` works out its elements' type from them. Such a literal
+  is no pattern. (`compiler/idyllic-typecheck/src/sequences.rs`,
+  `compiler/idyllic/tests/sequences.rs`)
+- [x] **What porting to Idyll found missing** (2026-12-21): `forEach` on
+  `List`, `Maybe`, `Vec`, `Tree`, `Set`, `Map` and `HashMap` (`Array`,
+  `Vector` and `Stream` had it), in each one's order, with any effects;
+  `Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber` and
+  `maximumNumber`; `Fin`'s; and `Cmp`'s `Ord` for each integer width, so
+  `min`, `max` and `clamp` work on an `Int8`.
 
 *Done when:* `examples/tour`, `examples/miniml` and
 `examples/rps` run, the last tested by feeding it input.
@@ -1050,8 +1066,8 @@ accepted when what it does fits within what resuming was found to.
   it (`idyll-<version>.vsix`). It finds the server
   (`src/resolve.js`, 2026-11-03): `PATH`, then `$IDYLL_HOME/bin`
   and `~/.idyll/bin`, then a checkout's own
-  build, each asked whether it serves before it is chosen (front/'s did;
-  none does again until boot/ has a language server). Still to come: a
+  build, each asked whether it serves before it is chosen (front/'s did,
+  and the Rust driver's does, since 2026-12-21). Still to come: a
   release that ships the `.vsix`.
 - [x] **Named holes, for type-driven development** (Chris, 2026-10-16), as
   Idris and Agda have them. Done, in both compilers (the differentials
@@ -1251,12 +1267,20 @@ shows a type.
   what crosses to a thread is unrestricted. `examples/threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
-  first operation. Not yet: a thread's releases (`bracket`, `finally`,
-  `defer`, over `threadDefer` and `threadTake`), `race` and `timeout`;
-  `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
-  than handle there.
+  first operation. A thread's releases, `race`, `timeout` and an `abort`
+  in a thread are done too (2026-12-21): `bracket`, `finally` and `defer`
+  over the runtimes' release stack (the natives `threadDefer` and
+  `threadTake`), run newest first where their bracket ends or on the
+  thread's way out, however it ends; `race` and `timeout` over them, as
+  Meadow had them; and `spawn` takes `Eff`, handling `abort` in the thread
+  by failing it (the native `threadFail`, the runtime's `abort`), so its
+  releases run and `await` fails with the message. In the first thread, a
+  program that uses releases stops by the runtime's `abort` too, after
+  them. Not yet: `Compact`.
 - [ ] **Macros**.
-- [ ] **A debugger**.
+- [ ] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
+  writes with positions and names, started by `idyll dap` and VS Code's F5
+  (design: `docs/DEBUGGER.md`).
 - [x] **An installer**, `idyllup` (idyll-org/idyllup): `idyllup install`
   (the stable build), `idyllup install nightly` or `edge`, `idyllup
   default` and `idyllup update`, each build a toolchain of its own, with
@@ -1728,7 +1752,22 @@ native code. `boot/README.md` has it pass by pass.
   where each data type goes. Every program agrees with `idyllic-scc`, and
   93 corners (the renamer's, and 22 of grouping, hints, superclasses and
   data types among definitions).
-- [ ] **Types**: the checker.
+- [ ] **Types**: the checker, ported in slices, a program a slice cannot
+  check yet counted `(unsupported ..)`.
+  - [x] The first slice (`Grades.idl` .. `Check.idl`; 2026-12-21): the
+    core language, values and normalisation by evaluation, unification
+    with pattern unification and pruning, grades and usage with grades
+    worked out from uses, generalised signatures, literals at their types,
+    implicit and auto arguments with instances, data types, strict
+    positivity, dependent matching, termination by size change (local
+    recursion too), unfolding in types, the prelude checked once as a
+    program of its own (what it cannot check, its effects, left
+    unavailable). Every program it checks agrees with
+    `idyllic-typecheck`'s types and errors: 850 of the corpus (and the 815
+    refused before it) and 17 corners; 246 left unsupported, nearly all
+    for effects.
+  - [ ] Effects and handlers, `main`; sized numbers and floats;
+    sequences; overloaded names and modules; linear types; Std.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
 - [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had

@@ -569,6 +569,43 @@ pub fn scced(prelude: &idyllic_ast::Program, src: &str) -> String {
     h::ordered(&idyllic_scc::scc_module(result.module))
 }
 
+// --- the types, written out ---------------------------------------------------
+//
+// As front/'s `Check.mw` wrote them, and boot/'s `Check.idl` does: a line
+// each, sorted, for each of the program's declarations with its type (`name :
+// type`), the type of its expression (`body : type`), and each error, by the
+// name of its kind (`error: Mismatch`). Metavariables are numbered by first
+// appearance on both sides (`renumbered_by(d, '?')`).
+
+/// What this compiler's checker makes of `src`, after the prelude, written
+/// out. Against the prelude only: a program that names `Std` does not
+/// rename here, and boot/ counts it `(unsupported std)`.
+pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let result = idyllic_rename::rename_module(&p, prelude);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    let module = idyllic_scc::scc_module(result.module);
+    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]);
+    checked_dump(&checked)
+}
+
+/// A checked module written out: its own declarations with their types, its
+/// expression's type, and its errors by kind, a line each, sorted.
+pub fn checked_dump(checked: &idyllic_typecheck::TypeCheckResult) -> String {
+    let mut lines: Vec<String> =
+        checked.catalog.iter().filter(|d| !d.prelude).map(|d| format!("{} : {}", d.name, d.ty)).collect();
+    lines.extend(checked.body_type.iter().map(|ty| format!("body : {ty}")));
+    for e in &checked.errors {
+        let kind = format!("{:?}", e.kind);
+        let name = kind.split(|c: char| !c.is_alphanumeric()).next().unwrap_or("").to_string();
+        lines.push(format!("error: {name}"));
+    }
+    lines.sort();
+    lines.join("\n")
+}
+
 pub mod h {
     use idyllic_hir::*;
 
