@@ -7,9 +7,11 @@
 -- uses must fit its grade. A parameter that says no grade has its grade
 -- worked out from its uses (`settleGrade`).
 --
--- This is the checker's first slice: what is beyond it (pattern matching,
--- auto arguments, handlers, sequences, overloaded names, ...) says so
--- (`T.unsupported`), and the program is counted `(unsupported ..)`.
+-- This is the checker's first slice, with dependent pattern matching, auto
+-- arguments and instances in it: what is beyond it (effects and handlers,
+-- numbers at sized types, sequences, overloaded constructors, modules
+-- inside a file, ...) says so (`T.unsupported`), and the program is counted
+-- `(unsupported ..)`.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
