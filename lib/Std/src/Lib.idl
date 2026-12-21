@@ -7,11 +7,12 @@
 --   Function          id, const, flip, compose, ...
 --   Bool              not, and, or, xor, implies
 --   Ordering          Less, Equal, Greater, and comparing in turn
---   Cmp               comparing by a function passed along: minBy, maxBy,
---                     comparing, lexicographic, ...
+--   Cmp               Ord, min, max and clamp (Int, Char, String and each
+--                     integer width); and comparing by a function passed
+--                     along: minBy, maxBy, comparing, lexicographic, ...
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
---   Num.Float         sqrt, sin, cos, atan2, exp, ln, pow, ...: in Idyll,
---                     from the four operations, as Meadow's
+--   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
+--                     in Idyll, from the four operations, as Meadow's
 --   Num.Nat           the natural numbers, which types compute with, and
 --                     proofs about them
 --   Num.Fin           Fin n, the naturals below n: safe indices
@@ -35,7 +36,11 @@
 --   Collections.MArray
 --                     arrays used linearly, so always changed in place
 --   Collections.Vector
---                     Meadow's persistent RRB vector
+--                     Meadow's persistent RRB vector, which `#[..]`
+--                     builds where one is wanted
+--
+-- Each collection, and Maybe, has `forEach f xs`: `f` of each element in
+-- turn, in the collection's order, for what it does.
 --   Sort              a stable merge sort, of lists, arrays and vectors
 --   String            strings: building, slicing, searching, splitting,
 --                     comparing, parsing a number, and their characters

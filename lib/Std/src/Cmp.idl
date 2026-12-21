@@ -20,6 +20,22 @@ instance Ord Char where
 
 instance Ord String where
 
+-- The integers of each width are in order too, so `min`, `max` and `clamp`
+-- below are theirs. (A `Float` is not: see `Std.Num.Float.min`.)
+instance Ord Int8 where
+
+instance Ord Int16 where
+
+instance Ord Int32 where
+
+instance Ord UInt8 where
+
+instance Ord UInt16 where
+
+instance Ord UInt32 where
+
+instance Ord UInt64 where
+
 -- The smaller of two; the first, if they are equal.
 @pub
 min : {a : Type} -> Ord a => (x : [] a) -> (y : [] a) -> a

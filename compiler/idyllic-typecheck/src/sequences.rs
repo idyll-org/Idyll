@@ -7,6 +7,12 @@
 //! pattern, matched with the same constructors.  With nothing to say which
 //! type, a sequence is a `List`, the prelude's.
 //!
+//! A type with no constructors to build it with, as Std's `Vector` has none
+//! that a literal could use, may have an instance of the prelude's
+//! `Sequence` instead: then a literal is read through it, as a number is
+//! through `Integer` (see [`literals`](super::literals)), `fromList` of the
+//! `List` it would otherwise be.  Such a literal is no pattern.
+//!
 //! The renamer has already taken a literal apart into a `SeqCons` for each
 //! element and a `SeqNil` at the end, so building one is applying `cons` to
 //! an element and the rest, which is checked against `cons`'s second field:
@@ -14,7 +20,7 @@
 
 use super::core::Core;
 use super::value::{VTy, Value};
-use super::{Checker, Ctx, TypeErrorKind, Usage};
+use super::{Checker, Ctx, Icit, TypeErrorKind, Usage};
 use idyllic_hir::{self as hir, NodeId, TermKind};
 use std::rc::Rc;
 
@@ -54,11 +60,52 @@ impl Checker {
     /// A literal checked against `expected`, which is not a metavariable.
     pub(super) fn check_seq(&mut self, ctx: &Ctx, t: &hir::Term, expected: VTy) -> (Rc<Core>, Usage) {
         let Some(ctors) = self.seq_ctors(&expected) else {
+            if self.has_instance_at(ctx, "Sequence", &expected) {
+                return self.seq_through(ctx, t, expected);
+            }
             let ty = self.quote(ctx.lvl, expected);
             self.error(t.id, TypeErrorKind::NotASequence(ty));
             return (Rc::new(Core::Error), Usage::unknown());
         };
         let (core, actual, mut usage) = self.build_seq(ctx, t, ctors, Some(&expected));
+        let (core, actual) = self.insert(ctx, t.id, core, actual, &mut usage);
+        if self.subtype(ctx.lvl, actual.clone(), expected.clone()) {
+            return (core, usage);
+        }
+        let (expected, actual) = (self.quote(ctx.lvl, expected), self.quote(ctx.lvl, actual));
+        self.error_in(ctx, t.id, TypeErrorKind::Mismatch { expected, actual });
+        (Rc::new(Core::Error), usage)
+    }
+
+    /// A literal at a type with an instance of `Sequence`, `Vector Int`:
+    /// `fromList` of it as a `List`, at that type.  The type is given to
+    /// `fromList` by hand, and its instance found at once, so that what the
+    /// elements must be (its `Element`) is known before they are checked.
+    fn seq_through(&mut self, ctx: &Ctx, t: &hir::Term, expected: VTy) -> (Rc<Core>, Usage) {
+        let failed = |this: &mut Self| {
+            let ty = this.quote(ctx.lvl, expected.clone());
+            this.error(t.id, TypeErrorKind::NotASequence(ty));
+            (Rc::new(Core::Error), Usage::unknown())
+        };
+        let x = hir::Ident { unique: self.prelude.get("fromList").copied(), text: "fromList".into() };
+        let Some((f, f_ty, _)) = ctx.lookup(&x) else { return failed(self) };
+        // `{s : Type} -> {auto self : Sequence s} -> List (Element s self) -> s`
+        let forced = self.force(f_ty);
+        let Value::Pi { icit: Icit::Implicit, grade, cod, .. } = &*forced else { return failed(self) };
+        let s = self.quote(ctx.lvl, expected.clone());
+        let f = Rc::new(Core::App(f, self.argument(grade, s)));
+        let f_ty = self.split_comp(self.apply(cod, expected.clone())).0;
+        // its instance there, found at once (by `Vector`, if the elements
+        // are not known yet), so that `Element` is known before they are
+        // checked against it
+        let forced = self.force(f_ty);
+        let Value::Pi { icit: Icit::Auto, grade, dom, cod, .. } = &*forced else { return failed(self) };
+        let instance = self.auto_argument_by_head(ctx, t.id, dom.clone());
+        let instance_v = self.eval(&ctx.env, &instance);
+        let f = Rc::new(Core::App(f, self.argument(grade, instance)));
+        let f_ty = self.split_comp(self.apply(cod, instance_v)).0;
+        // (a method of a trait, and so pure)
+        let (core, actual, mut usage) = self.apply_to(ctx, t.id, (f, f_ty, Usage::none()), t);
         let (core, actual) = self.insert(ctx, t.id, core, actual, &mut usage);
         if self.subtype(ctx.lvl, actual.clone(), expected.clone()) {
             return (core, usage);
