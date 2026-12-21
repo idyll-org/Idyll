@@ -1,15 +1,13 @@
 # Roadmap
 
-Where Idyll is going next, and in what order. Most of it is bringing over
-features from [Meadow](https://github.com/meadow-lang/meadow), rethought for a
-dependently typed, graded language: Meadow is an ML with Hindley–Milner
-inference, row-polymorphic records, algebraic effects and a full toolchain,
-and most of what makes it pleasant to use carries over.
+Where Idyll is going next, and in what order, and a record of what has
+been done. Most of it is what makes a language pleasant to use (records,
+traits, effects and handlers, a standard library, a full toolchain),
+rethought for a dependently typed, graded language.
 
 The phases are ordered by what depends on what, so each one only builds on
-phases before it. Each ends with a **done when**: where Meadow has an example
-program exercising the phase, the phase is done when that program runs in
-Idyll.
+phases before it. Each ends with a **done when**: the programs or tests
+that show the phase working, often an example package in `examples/`.
 
 Progress is marked `[x]` done, `[~]` in progress, `[ ]` not started.
 
@@ -25,31 +23,29 @@ double : Int [2] -> Int
 double [n] = n + n
 ```
 
-Where Meadow's syntax differs (`fun`, `def`, `match … with`), Idyll keeps its
-own. Where a new construct needs syntax, it should look like Haskell (or
+Where a new construct needs syntax, it should look like Haskell (or
 Agda, for anything dependent) before it looks like anything else.
 
 **The REPL tour grows with the language.** Every feature that lands gets a
-step in the tour (`:tour`, written in `idyll-driver/src/tour.rs` and written
-out from there into `front/src/Tour.mw`), in the section it belongs to, with
-a new section for each phase that adds a new kind of thing. The tour's tests
-replay every example through each REPL's session, so the tour always matches the language; examples meant to be
+step in the tour (`:tour`, written in `idyll-driver/src/tour.rs`), in the
+section it belongs to, with a new section for each phase that adds a new
+kind of thing. The tour's tests
+replay every example through the REPL's session, so the tour always matches the language; examples meant to be
 rejected are pinned to their error. So each phase's *done when* includes:
 and the tour has steps for it.
 
 **Decisions already made**, which later work has to stay consistent with:
 
-- **Effects are direct style with effect rows**, as in Meadow and Koka:
+- **Effects are direct style with effect rows**, as in Koka:
   `(x : a) -> b ! e`. Types may depend only on terms whose row is empty.
   That rule is enforced where terms enter types (dependent application and
   `let`), not only in the evaluator: an effectful term must never be
   *substituted into* a type, even if conversion would never run it, because
   two occurrences of the same call can return different values at run time.
 - **The continuation in a handler is graded**: `[0]` never resumed
-  (exceptions), `[0..1]` at most once (Meadow's semantics, but checked
-  statically rather than by a run-time flag), `[0..∞]` any number of times
-  (backtracking, which Meadow cannot do). The grade chooses the
-  implementation.
+  (exceptions), `[0..1]` at most once (checked statically rather than by
+  a run-time flag), `[0..∞]` any number of times (backtracking). The grade
+  chooses the implementation.
 - **Divergence is an effect**, `Div`, backed by a termination checker. A
   signature with no row means *total*. Anything at grade `0` must have an
   empty row, because erased terms are never run, so a diverging erased proof
@@ -96,24 +92,21 @@ and the tour has steps for it.
     one-element array is `#[x;]` and the empty one `#[;]`; `#[x]` is the
     general literal. As a pattern, `#[x; y]` matches an array of exactly two.
   - Layout is suspended inside `#[ … ]`, so a `;` there is always the array's.
-  - This is the reverse of Meadow's reading, where `;` marks a list
-    (`[a; b]`) and `#[a, b]` is an array.
-- **The back ends are Glade and Silo**, which stay Meadow's (as BEAM is
-  Elixir's) and become a back end Idyll compiles to through Cut; see *Back
+- **The back ends are Glade and Silo**, Idyll's runtimes (idyll-org/Glade
+  and idyll-org/Silo), which Idyll compiles to through Cut; see *Back
   ends* below. Idyll's own `rts/` and `idyllic-llvm` stayed until Idyll's
   corpus ran on both (decided with Chris, 2026-10-02); they, and the AxCut
   machine, were retired on 2026-10-19 (step 5).
-- **A constructor may share its type's name** (Meadow's `Pair`, made by
+- **A constructor may share its type's name** (`Pair`, made by
   `Pair`), and the `Mk` prefix is gone from Idyll's code. The bare name is
   the type where a type is written (a signature, an annotation, a function
   type, a constructor's fields) and the constructor in a term or a
   pattern; a path is whichever it leads to, `Pair.Pair` the constructor and
   `Std.Tuple.Pair` the type. Decided with Chris, 2026-10-02.
-- **Constructors are namespaced under their types, and not prefixed**, as
-  in Meadow: `data Term = Var Ident | App Term Term`, written `Term.Var`
+- **Constructors are namespaced under their types, and not prefixed**:
+  `data Term = Var Ident | App Term Term`, written `Term.Var`
   (or `Var`, after `use Term.*`), never `TermVar` or `MkTerm`. The type's
-  name is the prefix the namespace already gives. The same style holds for
-  Idyll's own code in Meadow (`front/`). Chris, 2026-10-16.
+  name is the prefix the namespace already gives. Chris, 2026-10-16.
 - **Attributes go on a line of their own**, above what they are on, as a
   matter of style (`@pub` then `data T ..`); the inline form still parses.
 - **A long signature is set out an entry a line** (Chris, 2026-10-16), as
@@ -179,9 +172,8 @@ neither does a negative data type. **Done** (`compiler/idyllic/tests/universes.r
 - [x] **Dot patterns** for positions forced by unification, and **absurd
   patterns** for cases unification rules out, written Idris's way:
   `noFin i impossible`.
-- [x] **Coverage checking** from case-tree splitting. Meadow's
-  `meadow-exhaust` does not know about indices, but its missing-case messages
-  are worth copying.
+- [x] **Coverage checking** from case-tree splitting, indices included; a
+  missing case is reported as a pattern (`missing: G R, G G, B _`).
 - [x] **The everyday features**: definitions by several equations; nested,
   literal and wildcard patterns; `\_ ->`; guards; as-patterns. Also
   operator definitions (`Z + m = m`), `/` and `%`, and `(+)` as a value.
@@ -255,9 +247,9 @@ Two decisions for this phase:
   erased is total.)
 
 *Done when:* `append : Vec n a -> Vec m a -> Vec (n + m) a` checks with a
-user-defined `+`, `head : Vec (S n) a -> a` needs no `Nil` case, and Meadow's
-`examples/Euler` runs. **Done** (`compiler/idyllic/tests/matching.rs`; Euler
-is the package `examples/euler`, Project Euler's first ten problems, and
+user-defined `+`, `head : Vec (S n) a -> a` needs no `Nil` case, and
+`examples/euler`, Project Euler's first ten problems, runs. **Done**
+(`compiler/idyllic/tests/matching.rs`, `idyll-driver/tests/examples.rs`;
 `head` takes its vector at `[0..1]`, since it drops the tail), and so are
 sequence literals.
 
@@ -298,8 +290,8 @@ sequence literals.
     still to be found on one side are made one first.
 
   (`compiler/idyllic/tests/effects.rs`, TUTORIAL.md's *Functions with
-  different effects*, a tour step.) It costs nothing at run time, as
-  the Meadow session confirmed from `docs/CUT.md`'s *Evidence*. Evidence
+  different effects*, a tour step.) It costs nothing at run time, by
+  `docs/CUT.md`'s *Evidence* (in Glade's repository). Evidence
   is one hidden list of the handlers in scope, searched by an operation's
   key, so a function lowered for `{Log}` runs under `{Ask, Log}` as it is.
   And the lowering, not Idyll, builds evidence. What Idyll must keep
@@ -321,20 +313,20 @@ sequence literals.
   (`idyllic-llvm` and `rts/idyll_rt.c`, retired 2026-10-19). Programs without a handler
   keep stack continuations. An operation says how often its handlers may
   resume it: unmarked, at most once, and `@many` for more, which a clause is
-  checked against (decided with Chris, for the shared back end, which needs
-  it where the operation is performed). Left: using the grade natively.
-  Port Meadow's evidence passing and its fast path for tail-resumptive
-  clauses (`meadow-seq/src/lower.rs`). `[0]` and `[0..1]` take Meadow's
+  checked against (decided with Chris, for the back end, which needs
+  it where the operation is performed). Left: using the grade natively,
+  with evidence passing and a fast path for tail-resumptive
+  clauses. `[0]` and `[0..1]` take the runtimes'
   one-shot paths; `[0..∞]` needs a continuation that can be resumed twice,
   which Silo's stack segments cannot be, so it is a heap-allocated consumer,
-  as Idyll's AxCut machine has them. Under way with Meadow (2026-11-07):
+  as Idyll's AxCut machine has them. Under way in the runtimes (2026-11-07):
   every `def` and closure method says in its Cut what it may perform, a
   row (`! {Choose | e}`), worked out from its body's calls by both
-  compilers (`Typer::performs`), so that Meadow can keep on the heap only
+  compilers (`Typer::performs`), so that the runtimes can keep on the heap only
   the continuations a `@many` operation may be performed under, and give
   everything else stack frames, where today one `@many` anywhere puts every
-  continuation of the program on the heap. Emitted once Meadow's reader
-  for rows is in a nightly; Meadow's grading from them follows.
+  continuation of the program on the heap. Emitted once the runtimes'
+  reader for rows is in a nightly; their grading from them follows.
 - [x] **`Div`**, wired to the termination checker: a recursive group it
   cannot prove must declare `! Div` on the arrow its recursion goes round.
   (A case on a stuck comparison used to evaluate to the error value, which
@@ -342,61 +334,61 @@ sequence literals.
 - [x] **Matching on erased values forced by their indices**, which needs
   every erased value to be total: `cast : (p : [0] Eq n m) -> Vec n a ->
   Vec m a` matches `Refl` with nothing looked at at run time.
-- [x] **Effect aliases**, as Meadow has them: `effect App = {Log, Ask}`
+- [x] **Effect aliases**: `effect App = {Log, Ask}`
   names a row, and may take parameters (`effect St s = {State s, Div}`). It
   is sugar for a definition of a term of type `Effect`; rows flatten the
   rows they contain.
 - [x] **Operations of several arguments**: an operation takes as many
   arguments as its type has arrows (`writeString : String -> String ->
   Result String ()`), is performed once it has them all, and its clause
-  names each (`writeString path text k -> ..`). This is what Meadow's
-  tuple-taking operations become.
+  names each (`writeString path text k -> ..`).
 - [x] **`main`'s allowed effects** checked statically, so an unhandled effect
-  is a compile-time error rather than Meadow's run-time one. The prelude
-  declares the effects the runtime handles, as Meadow's `Std.Eff` does:
+  is a compile-time error rather than a run-time one. The prelude
+  declares the effects the runtime handles:
   `effect Eff = {Console, Fs, Process, Random, Time, Test, Div}`, with
-  Meadow's operations (less `readExact`, `readBytes`/`writeBytes`,
+  the runtimes' operations (less `readExact`, `readBytes`/`writeBytes`,
   `metadata`, `spawn`/`status`, `currentExe` and `nextFloat`, which need
   bytes, records, vectors or floats), and `Maybe` and `Result` for them to
   give back. A program's top level may have those effects and no others. A
   program with a `main` and no expression of its own runs `main ()`, and
   `main` must be `() -> () ! Eff` (or fewer effects), inferred or written.
   An operation of the world's that no handler of the program's own takes
-  is done by the runtime: Meadow's, as the operation of its own the
+  is done by the runtime, as the operation of its own the
   prelude's `native` table binds it to (and, for the reference
   interpreter, `compiler/idyllic-world/`). The REPL and `idyllic file.idl -- args` talk to
   the real world; tests to a captured one, whose output is kept, input
   empty and randomness seeded. `exit n` is the process's exit code. Giving
   up with a message is the prelude's `Abort` effect (`abort : {a : Type} ->
   String -> a`), in `Eff`: unhandled, its message goes to standard error
-  (`Console.putErr`) and the exit status is 1 (decided with Chris: on the
-  shared back end the runtime adds only `Console.writeError`, and Idyll's
+  (`Console.putErr`) and the exit status is 1 (decided with Chris: on
+  Glade and Silo the runtime adds only `Console.writeError`, and Idyll's
   front end handles `Abort` itself over it and `exit`). `Mut`
   is not an effect here (see phase 5), and `Thread` waits for phase 7.
 
-*Done when:* Meadow's `examples/Effects` and `examples/Streams` run (with
-`Yield` defined locally), and a multi-shot backtracking example runs. The
-multi-shot example runs (`compiler/idyllic/tests/effects.rs`); Meadow's
-examples need strings to take apart first (`Std.Yield` is the generators).
+*Done when:* programs that declare and handle effects of their own run,
+generators and streams among them, and a multi-shot backtracking example
+runs. They do: `examples/effects` (a log kept, printed or thrown away,
+backtracking with an `@many` operation, and Std's `State`, `Exn` and
+`Yield`; `idyll-driver/tests/examples.rs`), `Std.Yield` and `Std.Stream`
+(`compiler/idyllic/tests/std.rs`), and `compiler/idyllic/tests/effects.rs`.
 
 ## Phase 3: Modules, packages and the build system
 
 - [x] **Modules in the language**: `module`, `use`, and visibility (`@pub`,
-  `@pub(pkg)`, `@pub(super)`). Unlike Meadow, **an interface must carry the
+  `@pub(pkg)`, `@pub(super)`). **An interface must carry the
   bodies of transparent definitions**, not just their types, because
-  importers may compute with them in types. Port `meadow-intern` and
-  `meadow-source` once there are several files. Done within a package, as
-  Meadow has it: a file is a module (`src/Main.idl` or `src/Lib.idl` the
+  importers may compute with them in types. Done within a package: a file
+  is a module (`src/Main.idl` or `src/Lib.idl` the
   root, `src/Geometry/Shapes.idl` the module `Geometry.Shapes`), a package
   is checked as a whole so its modules may be mutually recursive, and each
   module is its own namespace. Every form of `use` (`use M`, `as`, lists,
   `use T.*`, `@pub use`), names written in full (`App.Math.double`), the
   three visibilities and the escape hatch for a package that never
-  mentions any. Constructors live under their types, as in Meadow, even in
+  mentions any. Constructors live under their types, even in
   their own module (`Nat.Z`, or `use Nat.*`); the prelude's `use`s put
   `Nil`, `::`, `Nothing`, `Just`, `Err` and `Ok` in scope. Spans are global
   offsets into a `SourceMap` (`idyllic-span`), so diagnostics name their
-  file. Packages compiled apart, as Meadow compiles them: a package is
+  file. Packages compiled apart: a package is
   checked against the *compiled* packages it depends on (their interfaces:
   names for `use`, closed types, and the bodies of transparent definitions
   and case trees of terminating recursive ones, so another package's
@@ -405,15 +397,15 @@ examples need strings to take apart first (`Std.Yield` is the generators).
   definitions in dependency order, as OCaml initialises modules. A module
   may be written inside another's file, `module M where` and an indented
   block (or braces): it is the module `M` under the file's, lifted out by
-  the renamer as Meadow lifts its `mod M { .. }`, in front/ too (done
+  the renamer, in front/ too (done
   2026-10-20). Two types of one name in an error say which package each is
-  from, as Meadow's do: "`Shape` is two types here: the one expected is
+  from: "`Shape` is two types here: the one expected is
   from `Shapes@0.1.0`, this one from `Figures@0.1.0`" (2026-10-20).
   (`compiler/idyllic/tests/modules.rs`, `packages.rs`)
-- [x] **One name from several `use`s, chosen by type**, as Meadow does
-  it, after Idris (Chris, 2026-10-16). Done 2026-10-20, in the Rust
+- [x] **One name from several `use`s, chosen by type**, after Idris
+  (Chris, 2026-10-16). Done 2026-10-20, in the Rust
   compiler (`idyllic-typecheck/src/overloads.rs`,
-  `compiler/idyllic/tests/overloading.rs`, Meadow's cases): the renamer
+  `compiler/idyllic/tests/overloading.rs`): the renamer
   keeps every meaning of a name in a side table by node
   (`hir::Module::overloads`); a term headed by an overloaded name is
   elaborated once per meaning, as a trial on a copy of the checker, and
@@ -425,8 +417,7 @@ examples need strings to take apart first (`Std.Yield` is the generators).
   replaced an earlier one. Instead, a module's own top-level
   names and what its `use`s bring in are one layer, where a clash is an
   *overload*: the renamer keeps every candidate, and the elaborator takes
-  the one whose type fits where the name is used. Meadow's rules
-  (`buildtools/meadow/tests/overloading.rs`) carry over:
+  the one whose type fits where the name is used. The rules:
   - a value or a constructor is chosen by what is wanted where it is used,
     a pattern by its scrutinee's type, and names whose choices hang on
     each other are chosen together;
@@ -444,8 +435,8 @@ examples need strings to take apart first (`Std.Yield` is the generators).
   constraint is. A name in a type is chosen before that type is computed
   with, so conversion never meets an undecided name. The renamer in
   `front/` keeps candidates from the start.
-- [~] **The build system in `idyll-driver/`**, ported from Meadow's
-  `buildtools/meadow`, same design: `Idyll.toml` (packages, `[dependencies]`,
+- [~] **The build system in `idyll-driver/`**: `Idyll.toml` (packages,
+  `[dependencies]`,
   `[profile.*]`, `[workspace]` with patterns, `exclude`, `default-members`,
   inherited versions and dependencies), `idyll init`, `build`, `run`, `add`,
   `update`, `clean`, `idyll.lock`, git dependencies by branch, tag, rev or
@@ -461,11 +452,13 @@ examples need strings to take apart first (`Std.Yield` is the generators).
   runs on Glade, release builds an executable with Silo into
   `target/release/native/` (falling back to Glade where there is no
   executable to be had, unless Silo was asked for), and an executable is
-  rebuilt only when its package's fingerprint changes. Choosing and linking
-  a runtime is Meadow's: Idyll hands `meadow cut` the program's Cut. Left:
-  Meadow's LSP and debugger, in the Rust driver. (`idyll-driver/tests/`)
+  rebuilt only when its package's fingerprint changes. Idyll hands the
+  program's Cut to `glade` or `silo`, each found by `IDYLL_GLADE` or
+  `IDYLL_SILO`, beside `idyll`, or on the path, and Silo links the
+  executable. Left: a language server and a debugger, in the Rust driver.
+  (`idyll-driver/tests/`)
 
-- [x] **The standard library**, `lib/Std/`, laid out as Meadow's `lib/Std` is: a
+- [x] **The standard library**, `lib/Std/`: a
   package embedded in the compiler (`compiler/idyllic/src/stdlib.rs`),
   compiled once a process and given to every package, lone file and REPL as
   an implicit dependency called `Std`, linked only into programs that use
@@ -473,35 +466,35 @@ examples need strings to take apart first (`Std.Yield` is the generators).
   Bool, Ordering, Cmp, Num.{Int, Nat, Fin}, Eq, Void, Dec, Maybe, Result,
   Either, Tuple, Sigma, Collections.{List, Vec, Array, MArray, Vector}, Sort,
   String, Console, Fs, Process, Exn, State, Yield. `Collections.Vector` is
-  Meadow's RRB vector with every one of its operations (two-level buffers at
+  an RRB vector (two-level buffers at
   each end, balanced and relaxed branches; `append` and `splitAt` rebuild),
-  checked against it at 100,000 elements natively; `Collections.Array`
-  indexes with a `Fin (size xs)` that `checkIndex` gives. Meadow's as the model, with
-  dependent types where they say more: vectors indexed by length (`zip` of
+  tested at 100,000 elements natively; `Collections.Array`
+  indexes with a `Fin (size xs)` that `checkIndex` gives. Dependent types
+  where they say more: vectors indexed by length (`zip` of
   equal lengths, `append` into `plus n m`, `splitAt`, `fromList` into the
   list's `size`), `Fin` indices (`Vec.index`, and `List.nth` on a
   `Fin (size xs)`), propositional equality with proofs about `Nat`
   (`plusComm`, `plusAssoc`, ...), `Dec` and `Nat.decEq`, dependent pairs. (Its signatures gave grades
   throughout until 2026-10-17, when Std became unrestricted: see the
-  principles.) Meadow's traits, records, maps and string
-  operations wait for those features. Writing it found and fixed, in the
+  principles.) Its traits, records, maps and string
+  operations came with those features (phases 4 and 5). Writing it found and fixed, in the
   checker: data types ordered by their kinds across modules; constraints on a
   meta applied to something postponed until the definition is checked (so
   `Sigma Z Nil` infers its family); rows and effect fitting pairing
   effects by head (`Throw String` against `Throw ?e`); unconstrained effect
   rows closed to the empty row; a row's effects ordered by number.
   (`compiler/idyllic/tests/std.rs`)
-- [x] **Meadow's REPL**, in `idyll-driver/src/repl.rs`: Tab completion; an
+- [x] **The REPL**, in `idyll-driver/src/repl.rs`: Tab completion; an
   entry that submits itself once it is whole, with continuation lines
-  indented; the `Ctrl-F` finder (ratatui, as Meadow's), searching by name
-  with nucleo and by type as Hoogle does (`find.rs`, from `meadow-find`);
+  indented; the `Ctrl-F` finder (ratatui), searching by name
+  with nucleo and by type as Hoogle does (`find.rs`);
   `:t`, `:module`, `:time` and `:find`; entries run on Glade. Idyll's own:
   proof search (`:prove T`, and `?` in the finder), which proposes terms
   from the goal's shape and shows only what the checker accepts
   (`prove.rs`); and `:ir`, a pop-up with every stage of the compiler for a
-  block of code: tokens, AST, HIR, Core, Cut, and what Meadow makes of the
-  Cut, through `meadow cut --emit`: the Cut inlined, its AxCut, and Silo's
-  LLVM IR (`compiler/idyllic/src/inspect.rs`).
+  block of code: tokens, AST, HIR, Core, Cut, and what the runtimes make of
+  the Cut, through `glade emit` and `silo emit llvm`: the Cut inlined, its
+  AxCut, and Silo's LLVM IR (`compiler/idyllic/src/inspect.rs`).
 
 - [x] **A package is checked a module SCC at a time** (2026-10-21).
   Packages are the unit of the build, with a batch compiler inside, for
@@ -532,7 +525,7 @@ from what `idyll.lock` pinned.
   it, which is the machinery of dependent pairs, and that also removes phase
   2's escaping-`let` restriction. Record update. Row-polymorphic records can
   come later: combining rows with dependent fields is harder than it looks.
-  - [x] Nominal records, as Meadow writes them: `record Point = { x : Int,
+  - [x] Nominal records: `record Point = { x : Int,
     y : Int }`, built `Point { y = 2, x = 1 }` (fields in any order),
     read `p.x`, updated `{ p | x = 3 }`, matched `Point { x = a }` (a
     field not named matched by anything). A record is a data type of one
@@ -544,8 +537,8 @@ from what `idyll.lock` pinned.
     projections of `self`. The parser and renamer desugar it all, so the
     checker and every back end see ordinary data and functions. A field is
     found by its name among the records in scope (where two have one of
-    that name, `Point.x p` says which); type-directed selection, as
-    Meadow's, can come later. (`compiler/idyllic/tests/records.rs`)
+    that name, `Point.x p` says which); type-directed selection
+    can come later. (`compiler/idyllic/tests/records.rs`)
   - [ ] The escaping-`let` restriction lifted; anonymous, row-polymorphic
     records.
   - **Decided (Chris, 2026-10-02): braces before `->` are an implicit
@@ -586,7 +579,7 @@ from what `idyll.lock` pinned.
   is the record with the trait's arguments given, so that its fields are
   checked against known types: each method's equations one lambda over a
   `case`, a method left out the default applied to the instance itself
-  (under a lambda when the method is a function, as Meadow has it, so the
+  (under a lambda when the method is a function, so the
   instance is not needed to make itself), a superclass found by search.
   A search goes through an auto binder's superclasses too, and hints and
   superclass projections are checked before what does not lead to them.
@@ -720,7 +713,7 @@ from what `idyll.lock` pinned.
     the way well-typed evaluators, dynamic values, typed printf and stack
     machines are written (`corpus/idioms.txt`, 99 programs).
   - what is `any` as it is, a pointer or a string, is given so by a call that
-    Meadow sees nothing through (`#any`): in the copy of a generic function
+    the runtimes see nothing through (`#any`): in the copy of a generic function
     for an `Int`, the alternative for a string has a number where the string
     was, and a word may not be given to `any`. The tests look at each copy
     (`copies.rs`).
@@ -779,34 +772,34 @@ from what `idyll.lock` pinned.
   for pairs). In record terms, a field whose value must be a data type
   declared in the instance.
 - [x] **Integer types, floating point, `Show`/`Eq`/`Ord`, and string
-  interpolation**, which all wait on traits. `Display` and `Debug` (Meadow's
-  `Show`), and interpolation, done 2026-10-21 in both compilers: the
+  interpolation**, which all wait on traits. `Display` and `Debug`,
+  and interpolation, done 2026-10-21 in both compilers: the
   prelude's two traits, with instances for its own types; `"a ${e} b"`
   joins its pieces and `display e` (`${e:?}` `debug e`), the prelude's
-  whatever is in scope, a hole lexed as code as Meadow's lexer does (a
+  whatever is in scope, a hole lexed as code (a
   string with a hole is read by hand, so a hole may hold strings).
   Comparisons done 2026-10-21 in both compilers: the prelude's `PartialEq`
   (`==`, `!=`) and `PartialOrd` (`<`, `>`, `<=`, `>=`, the last three
-  defaults), Meadow's names; `Int`'s instances are the primitives (and
+  defaults), Rust's names; `Int`'s instances are the primitives (and
   `intGt` and the like, which a call is made a direct call of), and the
   prelude's types have theirs. Their operands are unrestricted, as Rust's
   comparisons borrow, since comparing a pair looks at its second only if
   the first are equal; so a linear `Int` cannot be compared (say `[]`).
-  Meadow's `Eq`, a promise with no methods, is left out: `Eq` is
-  propositional equality here. An instance's methods are now a match, as a
+  There is no `Eq` trait, a promise with no methods: `Eq` is
+  propositional equality. An instance's methods are now a match, as a
   definition's equations are (`Term::Equations`, a `Match` in the HIR),
   rather than a lambda over a `case` of a tuple, whose fields were linear
   in a linear module. `@derive(Display, Debug, PartialEq, PartialOrd)` on a
-  data type done the same day, in both compilers' parsers: Meadow's derived
+  data type done the same day, in both compilers' parsers: derived
   instances (`C(f1, f2)`; equal constructor and fields; by constructor,
   then fields), each type parameter constrained; the prelude's `Maybe` and
   `Result` are derived. (Superclass projections are now checked before
   hints, so that an instance early in a module can find a superclass
-  through one.) `Ord` done the same day: Std's `Cmp` has it, as Meadow's,
+  through one.) `Ord` done the same day: Std's `Cmp` has it,
   `compare` a default from `<`, with `min`, `max` and `clamp`; `Int`,
   `Char` and `String` are `Ord`, and Std's `Nat` has `PartialEq`,
   `PartialOrd` and `Ord` of its own (`equal`, `lessThan`, `compare`).
-  Integer types and floats done 2026-10-21 in both compilers, as Meadow's:
+  Integer types and floats done 2026-10-21 in both compilers:
   `Int8` to `UInt64` (`Int64` is `Int`), `Float` (`Float64`) and
   `Float32`, builtins after `Char`. A number literal is read at the type
   wanted (`Lit::Word`, `Lit::Float32`), an `Int` or a `Float` if nothing
@@ -814,7 +807,7 @@ from what `idyll.lock` pinned.
   placeholder as an auto argument does (`literals.rs`, front/'s
   `Literals`), so `1 + x` at `Int8` checks; a literal too big for its
   type is an error. Each type's operations are natives, one a type
-  (`int8Add`, `floatLt`, `uint64FromInt`: `Native::Num`), each Meadow's
+  (`int8Add`, `floatLt`, `uint64FromInt`: `Native::Num`), each a runtime
   primitive (`add` at the width, `addF`, `toUInt64`, `display`), and the
   prelude's instances of `Add` .. `Rem`, `PartialEq`, `PartialOrd`,
   `Display` and `Debug` are made of them; `Integer` (`toInt`, `toFloat`)
@@ -822,8 +815,8 @@ from what `idyll.lock` pinned.
   `toInt8` .. `toUInt64` and `toInt64` go through `toInt`. Cut writes a
   sized or `Float32` literal as an `Int` or `Float` converted; a number
   is shown by the runtime's `display`. The reference interpreter computes
-  as `meadow_rt::num` (`idyllic_builtins::num`; front/'s `Num`). Meadow's
-  `+.` is not here: `+` is a trait's method, which a float has.
+  as the runtimes do (`idyllic_builtins::num`; front/'s `Num`). There is
+  no `+.`: `+` is a trait's method, which a float has.
 - [x] **Arithmetic is a trait, so it works on `Nat` in types** (Chris,
   2026-10-16). `+`, `*` and the rest become a trait's methods: `Int`'s
   instance is the primitives, and `Nat`'s is `plus` and `times`. This is
@@ -854,8 +847,8 @@ from what `idyll.lock` pinned.
   with `+`, and `Int` arithmetic costs what it does today.
 
   Done 2026-10-21, in both compilers. The prelude declares `Add`, `Sub`,
-  `Mul`, `Divide` (not Meadow's `Div`, which is the divergence effect
-  here) and `Rem`, with `Int`'s instances the primitives; Std gives `Nat`
+  `Mul`, `Divide` (not `Div`, which is the divergence
+  effect) and `Rem`, with `Int`'s instances the primitives; Std gives `Nat`
   `Add`, `plus`. Each method takes its operands once, as the primitive it
   stands for, so grades still count `x + x` as two uses of `x`, and Int's
   instances fit exactly. That is why `Nat` has no `Mul`: `times` uses its
@@ -868,58 +861,56 @@ from what `idyll.lock` pinned.
   checks in 311 ms, from 290. Grade arithmetic reads the methods as it
   read the primitives. Literals are read through the trait at `Nat` too
   (2026-11-04: below, "Literals in generic code"). Left: comparisons,
-  which are still the primitives, as Meadow has them until `Cmp`.
+  which are still the primitives until `Cmp`.
 
-Meadow's `RUNTIME.md` section *Traits are dictionaries, and then they are
-not* is worth reading when the optimiser gets to removing dictionary passing.
-
-*Done when:* the programs in Meadow's `tests/traits.rs` and
-`tests/user_operators.rs` port, a named instance works when given explicitly,
-and a `Map` built with one `Ord` is rejected when used with another.
+*Done when:* traits, instances and user-defined operators work as
+`compiler/idyllic/tests/traits.rs` and `operators.rs` check them, a named
+instance works when given explicitly (`traits.rs`), and a `Map` built with
+one `Ord` is rejected when used with another (`std.rs`).
 
 ## Phase 5: Standard library
 
 - [~] **Port `lib/Std` in dependency order**: `Bool`, `Maybe`, `Either`,
   `Result`, `Tuple`, `Function`, `Ordering`, `Cmp` (done, without traits:
-  comparisons are passed along); then `String` and `Char` (done, as
-  Meadow's, on the prelude's string natives and a builtin `Char`), `Bytes`
-  (done, on Meadow's four byte primitives as natives) and the parsers
+  comparisons are passed along); then `String` and `Char` (done, on the
+  prelude's string natives and a builtin `Char`), `Bytes`
+  (done, on the runtimes' four byte primitives as natives) and the parsers
   (`String.Parse`, megaparsec's combinators, with `String.Parse.Char` and
-  `String.Parse.Lexer`, done: the same messages, hints and spans as
-  Meadow's; Meadow's three stream traits are one `Stream` here, its
+  `String.Parse.Lexer`, done, with megaparsec's messages, hints and spans;
+  one `Stream` trait for what is parsed, its
   `Token` an associated type, and the character and lexeme parsers are for
   `String` streams, Idyll's traits saying no "token is a `Char`"); then collections (`List`, `Array`, `Vector`, `Map`, `Set` done;
-  `Hash`, Meadow's hashes, and `Num.Bits`, the bit operations at each
-  width that it combines with, and `HashMap`, Meadow's hash array mapped
+  `Hash`, and `Num.Bits`, the bit operations at each
+  width that it combines with, and `HashMap`, a hash array mapped
   trie, done); then the effect modules (`Exn`, `State`,
   `Yield`, `Fs`, `Process`, and `Stream`, `Random`, `Time`, `Test` done,
-  Meadow's, giving the same numbers and text for the same seeds and
+  giving the same numbers and text for the same seeds and
   times; a stream's producer gives back `()`, as `Yield`'s `collect`
   takes one, and `nextFloat` is a function of `nextInt`, as the runtimes
   compute it);
-  then `Json` (done, as Meadow's: its byte scanner first, its grammar
-  where the scanner gives up, and the same errors; its constructors named
+  then `Json` (done: a byte scanner first, a grammar
+  where the scanner gives up; its constructors named
   as types are, `Json.Int`, are written qualified, a type and a
   constructor sharing Idyll's one namespace). (The prelude already
   declares `Maybe`, `Result` and the world's effects themselves; what is
   left of those modules is their functions, and the operations phase 2
   left out.)
-  `Path`, Meadow's paths as strings, is done too (2026-10-29), and `Log`
+  `Path`, paths as strings, is done too (2026-10-29), and `Log`
   (2026-10-29): the prelude declares the effect, `logAt`, which both
   lowerings map to the runtimes' `Log.logAt` (a line on standard error,
-  with the time and level, as `MEADOW_LOG` lets it), and `Std.Log` has the
-  levels and Meadow's handlers, `captured`, `silenced` and `atLeast`.
-  Meadow's `Ops` and `Eff` are the prelude's own: its operator traits, and
-  its `effect Eff` (which has `Log` as Meadow's does, `Thread` since
+  with the time and level, as `IDYLL_LOG` lets it), and `Std.Log` has the
+  levels and the handlers `captured`, `silenced` and `atLeast`.
+  The operator traits and `effect Eff` are the prelude's own, not Std
+  modules (`Eff` has `Log`, `Thread` since
   phase 7's threads, and not yet `Net`, whose runtime's natives are not bound).
   `Num.Float`, `Collections.Tree`, `Test.Property` and `Test.Fuzz` are
-  done as well (2026-10-29), each with what Meadow's own tests check of it;
+  done as well (2026-10-29), each with tests of it (`std.rs`);
   of `Test.Fuzz`, `fuzz` only, since `fuzzGuided` steers by the runtime's
   `Process.covered`, which Idyll does not bind yet.
   So are `Bench` and `Collections.HashTable`, the table written in place:
-  in Meadow a place inside `runSt`, here linear, as `St` is, each operation
+  linear, as `St` is, each operation
   taking the table and giving it back.
-  Meadow's other modules are not placed yet: `Terminal`, whose raw mode,
+  Std's other modules are not placed yet: `Terminal`, whose raw mode,
   keys and size are Console operations Cut does not offer yet, and those
   on the runtimes' larger natives (`Net`, `Http`, `Tls`, `Macro`; `Ffi`,
   `Thread` and `Stm` are placed since, the last two in phase 7).
@@ -927,19 +918,19 @@ and a `Map` built with one `Ord` is rejected when used with another.
   and arrays (`MArray`, and a cell beside it) rather than an effect: a
   linear value is never shared, so changing it in place is never seen, and
   no `runSt` is needed to keep it from escaping. `Ref` and `Mut` stay as
-  Meadow has them as well (Chris, 2026-10-28), for cells that are shared:
+  well (Chris, 2026-10-28), for cells that are shared:
   MiniML's type variables are `Ref`s held all over the type tree, a
   union-find, and its `let rec` ties the knot through a `Ref` closures
   hold, which no linear reference can be. `Ref` and `Mut` are done: the
-  prelude's `Ref`, `newRef`, `getRef` and `setRef` are natives, Meadow's
+  prelude's `Ref`, `newRef`, `getRef` and `setRef` are natives, the runtimes'
   primitives, the only ones whose types end in an effect, `Mut`, which has
-  no operations and so no handler; `Std.Ref` has Meadow's helpers.
+  no operations and so no handler; `Std.Ref` has helpers over them.
   `Std.St` is done too, linear: an array (`StArray`, `MArray`) and a cell
   (`StRef`, a one-place mutable array at first; a box, and no longer
   linear, since 2026-12-10, so that reading one cannot fail), each
-  operation giving it back, and `forRange` and `while` threading it through; Meadow's tests of
-  it pass, rewritten to thread the state. `Compact` is specific to
-  Meadow's garbage collector and is not ported.
+  operation giving it back, and `forRange` and `while` threading it through
+  (`std.rs` holds it to what it should do). `Compact` is specific to the
+  runtimes' garbage collector and is not in Std.
 - [x] **Linear types** (Chris, 2026-10-28): `MArray` was linear only on
   the binders of its own `@linear` module, so code elsewhere may alias one
   and see it written in place: `let m = new 2 0 in (freeze (write m 0
@@ -959,7 +950,7 @@ and a `Map` built with one `Ord` is rejected when used with another.
   read through its `Integer` instance (`Floating`'s, for one with a
   point): `0` at `n` is `fromInt 0`, the instance searched for as any auto
   argument is, so `factorial : {n : Type} -> Integer n => .. -> n` says
-  `0` and `1`, as Meadow's generic code does. So it is at a type of a
+  `0` and `1`. So it is at a type of a
   program's own with an `Integer` instance (2026-11-04, both compilers):
   Std's `Nat` has one, so `n + 1` at `Nat` says what it means, and `Vec
   (0 + 2) a` is `Vec (S (S Z)) a`, the literal computing as `fromInt`
@@ -967,19 +958,19 @@ and a `Map` built with one `Ord` is rejected when used with another.
   uses it more than once. `5` where a `List Int` is wanted, a type with no
   instance, stays a mismatch.
 
-*Done when:* Meadow's `examples/Tour`, `examples/MiniML` and
-`examples/RockPaperScissors` run, the last tested by feeding it input.
+*Done when:* `examples/tour`, `examples/miniml` and
+`examples/rps` run, the last tested by feeding it input.
 All three run (2026-10-28), in `examples/`; their tests, until `@test`,
 are what `idyll-driver/tests/examples.rs` expects each to print:
 - `tour`, but for its `BigInt` line, which waits on `BigInt`; its sieve is
   written in a linear array, threaded through, rather than in a `runSt`.
 - `rps`, fed its moves both by `Std.Console.withInput` (`--demo`, the
   machine's moves seeded) and on its standard input.
-- `miniml`, its four passes as Meadow's, type variables `Ref`s; two unbound
+- `miniml`, in four passes, type variables `Ref`s; two unbound
   variables are the same cell when their ids are, as Idyll's `Ref` has no
-  `==`. Its `--demo` session gives every answer Meadow's tests expect.
+  `==`. Its `--demo` session gives every answer its tests expect.
 
-On the way: Meadow's `Std.Console` (`print`, `println`, `prompt`,
+On the way: `Std.Console` (`print`, `println`, `prompt`,
 `promptUntil`, `readAll`, `withInput`, `withOutput`), whose handlers take
 part of the console and pass the rest on, performing it again from inside
 the function each clause gives back. That had been refused (`which
@@ -989,24 +980,24 @@ accepted when what it does fits within what resuming was found to.
 
 ## Phase 6: Testing and tooling
 
-- [x] **`@test` functions and `idyll test`**, with Meadow's name filtering,
+- [x] **`@test` functions and `idyll test`**, with name filtering,
   built on the `Test` effect. A test is checked as `main` is, `() -> ()`
   with the runtime's effects; `idyll test [FILTER] [--exact]` builds the
   package whole (not in parts, so every module's tests are found, and not
   kept, its program being the tests) with `Std.Test`'s runner for its
   program: `testsStart`, then `testCase` over each test (its `Test`
   handled, a line said), then `testsDone`, which exits with status 1 if
-  any failed. The examples carry Meadow's tests of them (MiniML's 23 among
+  any failed. The examples carry tests of their own (MiniML's 23 among
   them). front/ reads `@test` and checks where it is; running tests is the
-  Rust driver's. Each test runs in a process of its own, as Meadow's native
-  tests do (2026-11-03, `idyll-driver/src/testing.rs`): the program is asked
+  Rust driver's. Each test runs in a process of its own
+  (2026-11-03, `idyll-driver/src/testing.rs`): the program is asked
   for its tests' names, then run once a test with its number, several at a
   time, so a test stopped by an error of its own (dividing by zero) fails
   alone, and what a test printed is shown with its failure. With no
   argument the program still runs them all in turn.
 - [~] **The formatter**, written with Lingua's `format!` over front/'s
   grammar (Chris, 2026-10-28: the build tools are Lingua's eDSLs, and so
-  is this), as `meadow fmt` is over Meadow's. `Idyll fmt [--check]
+  is this). `Idyll fmt [--check]
   files` (front/'s driver) sets files out in place, within 100 columns, a
   level two spaces. A block's items each start a line at its column, after
   what opens it or under it a level in. A body that does not fit after its
@@ -1046,13 +1037,14 @@ accepted when what it does fits within what resuming was found to.
   to come:
   - hover, definitions and completion kept in the session, rather than
     the file checked again for each.
-- [~] **The VS Code extension** (`editors/vscode`), as Meadow's is: a
-  client that starts front/'s `Idyll lsp`, with a TextMate grammar and
+- [~] **The VS Code extension** (`editors/vscode`): a
+  client that starts `idyll lsp`, with a TextMate grammar and
   indentation rules for `.idl` that work without it. `build.sh` packages
-  it (`idyll-<version>.vsix`). It finds the server as Meadow's finds
-  `meadow` (`src/resolve.js`, 2026-11-03): `PATH`, then `$IDYLL_HOME/bin`
-  and `~/.idyll/bin`, then, in a trusted workspace, a checkout's front/
-  build, each asked whether it serves before it is chosen. Still to come: a
+  it (`idyll-<version>.vsix`). It finds the server
+  (`src/resolve.js`, 2026-11-03): `PATH`, then `$IDYLL_HOME/bin`
+  and `~/.idyll/bin`, then a checkout's own
+  build, each asked whether it serves before it is chosen (front/'s did;
+  none does again until boot/ has a language server). Still to come: a
   release that ships the `.vsix`.
 - [x] **Named holes, for type-driven development** (Chris, 2026-10-16), as
   Idris and Agda have them. Done, in both compilers (the differentials
@@ -1119,7 +1111,7 @@ accepted when what it does fits within what resuming was found to.
   tokens, parse, rename, types and Cut, in a pane of a page a stage
   (Lingua's `Reply.Pages`, pinned 07cbed8, with Cut e2e4bd1). It runs
   expressions on Glade (2026-10-30), as a program runs, the CEK machine
-  where Meadow cannot be run.
+  where Glade cannot be run.
   - [x] `:learn` (2026-12-10), a course on dependent types in twenty
     lessons (`Course.mw`). The tour shows what is there; the course has the
     learner work it out, from types as values to a well-typed
@@ -1165,8 +1157,7 @@ accepted when what it does fits within what resuming was found to.
     search, above), and `undo`.
 
   What Lingua's `repl!` needs for these, as the Lingua session would build
-  it (2026-10-16; none of it started, and Meadow's REPL wants the first
-  three too):
+  it (2026-10-16; none of it started then):
   - **`search`**: the finder calls `db -> Int -> String -> [Found]` on
     every keystroke, and shows what the language ranks. `Found` holds a
     name, a signature, where it is from, a doc, the text to put in, and
@@ -1239,7 +1230,7 @@ shows a type.
 ## Phase 7: Later
 
 - [ ] **Concurrency**: green threads, channels, STM, parallelism. The APIs
-  are effects and handlers, so they port, and the shared runtimes already
+  are effects and handlers, and the runtimes already
   schedule green threads (Glade's per-thread heaps and work stealing, Silo's
   coroutines); what is left is the language's side of it.
   Threads, channels and STM are done (2026-12-17), in both compilers:
@@ -1250,17 +1241,19 @@ shows a type.
   effect with no operations as `Mut` is, or `Stm`, whose two operations,
   never resumed, `atomically` and `orElse` handle. A spawned function has
   at most `Runtime`, what the runtime answers (`Eff` without `Abort`), and
-  what crosses to a thread is unrestricted. Meadow's `pipeline` and
-  `contention` benchmarks run, with Meadow's answers. Glade and Silo only:
+  what crosses to a thread is unrestricted. `examples/threads` and
+  `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
   first operation. Not yet: a thread's releases (`bracket`, `finally`,
   `defer`, over `threadDefer` and `threadTake`), `race` and `timeout`;
   `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
   than handle there.
-- [ ] **Macros** (Meadow's `docs/MACROS.md`).
-- [ ] **A debugger** (Meadow's `dap/`).
-- [ ] **An installer**, `idyllup`, after Meadow's `meadowup`, once there is
-  something to release.
+- [ ] **Macros**.
+- [ ] **A debugger**.
+- [x] **An installer**, `idyllup` (idyll-org/idyllup): `idyllup install`
+  (the stable build), `idyllup install nightly` or `edge`, `idyllup
+  default` and `idyllup update`, each build a toolchain of its own, with
+  the Glade and Silo it needs.
 - [ ] **Low-level code: C's memory model as an effect, with its own
   compiler** (Chris, 2026-10-17), as F*'s Low\* has it, compiled to C by
   KaRaMeL, which HACL\* and EverCrypt are written in. Idyll stays high level:
@@ -1300,16 +1293,13 @@ shows a type.
     it is called from the rest through a foreign interface; everything else
     stays on Cut, Glade and Silo.
 
-  **For Meadow's runtime written in Idyll** (2026-10-26). Why: Meadow, its
-  runtime included, is to be written in Idyll, so that the runtime has the
-  performance of low-level code and proofs of its safety beside it. Meadow's
-  plan is `docs/MEADOW-IN-IDYLL.md` in the Meadow repository (meadow PR #32): the
-  runtime in this fragment, compiled to C and proved memory-safe, then
-  sound, replacing the Rust runtime a module at a time behind its C
-  interface, the layout and the allocator first; the compiler in high-level
-  Idyll, ported from MeadowBoot. Beyond `docs/LOW.md`'s steps 1 to 5 it
-  needs these, in the order it uses them (its *What Idyll must have first*
-  gives the reason for each; how each is designed is Idyll's to decide):
+  **For Glade and Silo written in Idyll** (2026-10-26). Why: the runtimes
+  are to be written in Idyll, so that they have the performance of
+  low-level code and proofs of their safety beside it: in this fragment,
+  compiled to C and proved memory-safe, then sound, replacing the Rust
+  runtime a module at a time behind its C interface, the layout and the
+  allocator first. Beyond `docs/LOW.md`'s steps 1 to 5 that needs these,
+  in the order it uses them:
 
   - [ ] **Words**: a `Word` type with tagged immediates, and a pointer read
     as a word and back, with proofs.
@@ -1333,39 +1323,42 @@ shows a type.
   2026-10-16) is shelved behind this. It is still possible later, for
   memory control in high-level code, if this proves not to be enough.
 
-## Back ends: Glade and Silo, shared with Meadow
+## Back ends: Glade and Silo
 
-Not a phase, since it changes nothing in the language. **Revised
-2026-10-01**, with Chris and the Meadow session: the back end stays in the
-Meadow repository, as Meadow's runtime the way BEAM is Elixir's, and becomes
-an API that Idyll (and later other languages) compiles to. The full plan,
-with its reasoning, is the shared back-end proposal (version 3), worked out
-between the two sessions; in short:
+Not a phase, since it changes nothing in the language. Idyll compiles to
+Cut, and its two runtimes run Cut, each a program of its own, written in
+Rust: Glade (`glade`, a bytecode VM and JIT, for the REPL and debug
+builds; idyll-org/Glade) and Silo (`silo`, native code through LLVM, for
+release builds; idyll-org/Silo). **Decided 2026-10-01**, with Chris: the
+back end is an API that Idyll (and later other languages) compiles to. In
+short:
 
 - **Two IRs, both typed by representations**, not source types: an upper
   typed sequent IR, which front ends target and the back end's reference
   interpreter defines, lowered to AxCut, which keeps only representations.
   Polymorphism is representation variables bound by descriptors, plus a
   boxed `Unknown` representation for types computed from erased data.
-- **A textual, versioned IR is the contract** (`docs/CUT.md` in the Meadow
-  repository), with a declaration table (which constructors play the
+- **A textual, versioned IR is the contract** (Cut: `docs/CUT.md` in
+  Glade's repository, and the Cut package, idyll-org/Cut), with a
+  declaration table (which constructors play the
   runtime's roles, runtime-built records, native operations, which are also
   the ones allowed to go unhandled), symbols, and the evidence encoding.
 - **Effects:** `handle`/`perform` in the upper IR, with each operation's
   declared multiplicity choosing the lowering: single resumption (the
-  unannotated default) on Meadow's stack-segment path, `@many` on heap
+  unannotated default) on the stack-segment path, `@many` on heap
   continuations. Analysis may tighten that, never decide it.
 - **`Int`** is the runtime's untagged 64-bit integer, in registers.
 - **Languages call each other** through exported symbols (public top-level
   declarations, module paths flattened into globally unique names) and the
   IR's runtime primitives; there are no shared data types.
 
-Work split: each session changes only its own repository.
+Work split: Idyll's side and the runtimes' each change only their own
+repository.
 
-- [x] **Meadow, step 1**: `axcut` and runtime-interface crates with no front
-  end in them; `meadow-codegen` and `meadow-llvm` cut loose; the runtimes
-  read the declaration table instead of names. (`meadow-rt`,
-  `meadow-axcut`; landed in Meadow's working tree, 2026-10-01.)
+- [x] **The runtimes, step 1**: AxCut and runtime-interface crates with
+  no front end in them, and code generation cut loose from any one
+  language; the runtimes read the declaration table instead of names
+  (2026-10-01).
 - [x] **Idyll, step 1**:
   - [x] `Int` 64-bit and wrapping everywhere (see below);
   - [x] `@many` operations, with clauses checked against them;
@@ -1381,15 +1374,15 @@ Work split: each session changes only its own repository.
     a symbol, `idyll:Pkg/Mod.name`);
   - [x] Idyll's corpus as AxCut for the back end to test against
     (`axcut-corpus/`).
-- [~] **Step 2, Meadow, reviewed by Idyll**: the upper IR's text format spec,
-  `docs/CUT.md` in the Meadow repository: draft v0, revised with Idyll's
+- [~] **Step 2**: the upper IR's text format spec,
+  `docs/CUT.md` in Glade's repository: draft v0, revised with Idyll's
   review (data declarations, entry and answer, top-level `val`s, handler
   clauses binding `r` and `k`, a native table binding a language's
   operations to the runtime's, `/` ending the package in a symbol, quoted
   segments, `prim if`, the `i64` semantics). Frozen once the primitive and
-  runtime-operation tables are generated from `meadow_rt` and the parser's
+  runtime-operation tables are generated from the runtimes' and the parser's
   concrete syntax is quoted.
-- [x] **Step 3**: the upper IR (Meadow); Idyll lowers to its text and runs
+- [x] **Step 3**: the upper IR; Idyll lowers to its text and runs
   its corpus through the reference interpreter, keeping `idyllic-llvm`.
   Idyll's side, so far: program lambdas carry their binder's type
   (`Note::Binds`), the checker is kept as a type oracle (`typer.rs`: the
@@ -1406,8 +1399,8 @@ Work split: each session changes only its own repository.
   out in Cut as the REPL writes it, and answered as a string
   (`idyllic-cut/src/lower/show.rs`: monomorphic show `def`s per type, the
   prelude's `showInt`, tuples, lists, arrays, boxes; strings quoted but
-  not escaped). Meadow's `meadow-cut` parser and reference interpreter run
-  Idyll's Cut (2026-10-02, not yet pushed). Also done: effect variables
+  not escaped). The back end's Cut parser and reference interpreter run
+  Idyll's Cut (2026-10-02). Also done: effect variables
   on `def`s (`<e: Effect>`, `<e: ManyEffect>`); a package's version in its
   symbols (`idyll:Util@0.1.0/double`, from the manifest); the natives with
   no runtime primitive (`arrayToList`, `arrayFromList`, the mutable arrays)
@@ -1417,16 +1410,11 @@ Work split: each session changes only its own repository.
   corpora and the tutorial's sessions that runs (188 of them, every one
   lowering) as Cut, with what it prints, its answer and its exit status
   (`idyll-eval/examples/cut_corpus.rs`, the reference interpreter's
-  answers). Run through `meadow-cut`
-  (meadow f46bb2a, 2026-10-02), 185 of 188 agreed; Idyll then escaped
-  strings in answers as its REPL does and marked programs using `Random`
-  or the clock `nondeterministic`, after which 186 agree, the other two
-  waiting on Meadow's change letting a resumption be applied as a
-  function. Meadow then added `stringByteAt` and that change: **all 188
-  agree** (meadow 5b1b279 against idyll 88df3ed, 2026-10-02), and
-  `meadow-cut`'s corpus test runs them
-  (`CUT_CORPUS=<idyll>/cut-corpus cargo test --release -p meadow-cut --test corpus`
-  from meadow's `compiler/`).
+  answers). Run through the back end's reference interpreter, **all 188
+  agree** (2026-10-02), once Idyll escaped strings in answers as its REPL
+  does and marked programs using `Random` or the clock `nondeterministic`,
+  and the back end let a resumption be applied as a function and added
+  `stringByteAt`.
   - [x] Local recursion is lifted, since Cut has none: a recursive
     definition inside another becomes a `def` of its own, named under the
     one it was in (`Main/rev.go`), whose first parameters are what it uses
@@ -1445,15 +1433,17 @@ Work split: each session changes only its own repository.
   Glade and Silo agree in CI. `cut-corpus/` is it (241 programs: 216 pure,
   6 with the world's effects, 19 with handlers), its answers the reference
   interpreter's (`idyll-eval/examples/cut_corpus.rs`). Glade and Silo agree
-  with all 241 on each (2026-10-19, meadow `idyll-dev` 98daaba; 221 of them
-  since 2026-10-18, after Meadow's Cut lowering, its handler fix PR 11, and
-  Idyll's own fixes to representation variables and array elements).
+  with all 241 on each (2026-10-19; 221 of them
+  since 2026-10-18, after the runtimes' lowering of Cut and its fix to
+  handlers, and Idyll's own fixes to representation variables and array
+  elements).
   `idyll-eval/tests/spec.rs` holds Glade to the interpreter on the whole
   test corpus and tutorial too. Both run in CI: the corpus in a job of its
   own on Glade and Silo, and `spec.rs` in the reference interpreter's.
 - [x] **Step 5**: Idyll's build tool on Glade (debug) and Silo (release),
-  done 2026-10-19. Every program is lowered to Cut and handed to `meadow
-  cut` (`compiler/idyllic/src/meadow.rs`): the REPL, `idyll run` and the
+  done 2026-10-19. Every program is lowered to Cut and handed to a
+  runtime (`compiler/idyllic/src/runtime.rs`; since 2026-12-21 `glade`
+  and `silo` themselves): the REPL, `idyll run` and the
   compiler run on Glade, a release build is an executable Silo builds
   (`idyll-driver/src/native.rs`), and the profiles' backends are `glade`
   and `silo`. Idyll's own runtimes are gone: the AxCut machine and its
@@ -1462,30 +1452,29 @@ Work split: each session changes only its own repository.
   the specification, which `idyll-eval/tests/spec.rs` now holds Glade to.
   Found on the way, and fixed: a program linked from its compiled package
   alone lowered what its recursive definitions answer as `any`; a mutable
-  array was Cut's persistent array, which a write copies, and is Meadow's
-  `st` array now, written in place; and, in Meadow, `Process.argv` gave a
-  vector to a program without vector roles, and a val that performs was
+  array was Cut's persistent array, which a write copies, and is the
+  runtimes' `st` array now, written in place; and, in the runtimes,
+  `Process.argv` gave a vector to a program without vector roles, and a val that performs was
   never run unless read. The benchmarks, rerun on Silo (2026-11-03,
-  `bench/README.md`): Idyll runs a little ahead of Meadow on Silo, and
-  `fib` in 1.6× C's time, where the LLVM back end had it in C's.
+  `bench/README.md`): on Silo, `fib` runs in 1.6× C's time, where the LLVM back end had it in C's.
 - [ ] **Step 6**: calling between languages.
 - [~] **Arrays**: `Array a` and `#[a; b]` literals are done (see phase 1),
   natively and in Cut. Left: array patterns, and an `Array n a` sized in
   its type.
 - [x] **One integer semantics.** Decided with Chris: `Int` is the runtime's
-  primitive 64-bit integer, untagged, wrapping, in registers, as Meadow's is.
+  primitive 64-bit integer, untagged, wrapping, in registers.
   Idyll's REPL, AxCut machine (since retired), reference interpreter and type checker all
   compute that way now (`Prim::on_ints` in `idyllic-builtins`); a literal
   that does not fit is a parse error. `BigInt` comes later, as a type of
   its own.
 
 *Done when:* Idyll's corpus and tutorial run on Glade and on Silo with the
-same answers as the back end's reference interpreter, and Meadow builds and
-passes its tests against the separated back end.
+same answers as the back end's reference interpreter (`cut-corpus/`,
+`idyll-eval/tests/spec.rs`).
 
-## The compiler in Meadow: `front/`
+## The earlier compiler: `front/`
 
-**Removed 2026-12-21** (Chris), as Meadow is retired: front/ is gone from
+**Removed 2026-12-21** (Chris): front/ is gone from
 the repository, the Rust driver (`idyll-driver/`) is the `idyll` released
 and installed, and the compiler written in Idyll (`boot/`, below) takes
 over from front/ as the second compiler held to the Rust one. What front/
@@ -1494,18 +1483,15 @@ tactic mode, the course, a few REPL commands) is listed in boot/'s section,
 to be ported there, from front/'s source, moved unbuilt to `boot/port/front/`
 (`boot/port/README.md`). What follows is the record of front/ as it was.
 
-**Decided 2026-10-15** (Chris): Idyll's compiler is written again in Meadow,
-with [Lingua](https://github.com/meadow-lang/Lingua), as the package
-`front/`. It lowers to Cut (`docs/CUT.md` in the Meadow repository) and
-emits it, so that Meadow's Glade and Silo run what it makes. A CEK machine on
-Idyll's Core, written in Meadow, is the reference the compiler is checked
-against: what a program means is what it does there. The plan was worked
-out with the Meadow session, after MeadowBoot (Meadow's own compiler, in
-Meadow): a thin slice end to end first, then wider.
+**Decided 2026-10-15** (Chris): Idyll's compiler is written again, with
+[Lingua](https://github.com/idyll-org/Lingua), as the package `front/`. It
+lowers to Cut and emits it, so that Glade and Silo run what it makes. A
+CEK machine on Idyll's Core is the reference the compiler is checked
+against: what a program means is what it does there. The plan: a thin
+slice end to end first, then wider.
 
-Each pass is checked against the Rust compiler's on the same programs, as
-MeadowBoot's are against the Rust Meadow compiler: `front/` writes what a
-pass made as text, the Rust compiler the same, and
+Each pass is checked against the Rust compiler's on the same programs:
+`front/` writes what a pass made as text, the Rust compiler the same, and
 `compiler/idyllic/tests/front.rs` compares them on every program of the
 corpora (`compiler/idyllic/tests/corpus/`), the prelude, every `.idl` file
 of the repository, and every entry of the tutorial's REPL sessions: 1082
@@ -1575,16 +1561,15 @@ do yet `(unsupported)`, and the tests count those apart.
   ported. All 211 programs that run come to the same answer, in the same
   number of steps, printing the same.
 - [x] **Cut** (`Lower`, with `Typer` and `Prune`; `CutAst`, built and written
-  by `Emit` with [`meadow-lang/Cut`](https://github.com/meadow-lang/Cut),
-  the package MeadowBoot uses too): `idyllic-cut` ported. All 212 programs
+  by `Emit` with the [Cut](https://github.com/idyll-org/Cut) package):
+  `idyllic-cut` ported. All 212 programs
   that lower give the same Cut (canonical: whitespace, fresh names and
   declaration order aside). The Cut package grew what Idyll needs (roles,
   natives, effect variables, `@many`) in its PR 2.
-- [x] Run front/'s Cut with `meadow cut` on Glade against the reference
+- [x] Run front/'s Cut on Glade against the reference
   interpreter's answers, in a test (`idyll-eval/tests/front.rs`): all 200
-  as the reference says, handlers included, on meadow built from its
-  `idyll-dev` branch (which has the handler fix, meadow PR 11). The Cut
-  corpus passes on Glade likewise, all 221.
+  as the reference says, handlers included, once the runtimes had their
+  fix to handlers. The Cut corpus passes on Glade likewise, all 221.
 - [x] The same on Silo: front/'s Cut 200/200, the Cut corpus 221/221 (once
   an array's element is bound at its representation, not given to a
   continuation as if it were a pointer).
@@ -1624,7 +1609,7 @@ do yet `(unsupported)`, and the tests count those apart.
   `includeStr`, the prelude now one file, `compiler/idyllic/src/
   prelude.idl`, that the Rust compiler includes too). A unit is compiled
   again only when its sources or a dependency's changed; the link lowers the
-  root to Cut and `run` hands it to `meadow cut`. Every example runs through
+  root to Cut and `run` hands it to Glade or Silo. Every example runs through
   it as the Rust driver runs it. Since 2026-10-21 a package is built a part
   at a time on Lingua's `make!` parts (Lingua 67ed9c3, Cut 8af8329): the
   module SCCs, the parts that do not import each other at once, each again
@@ -1635,8 +1620,8 @@ do yet `(unsupported)`, and the tests count those apart.
   them (`Link`); Std is a unit of its own. front/'s compiled Std, whole and
   part by part, agrees with Rust's line for line, and the corpus types,
   lowers and runs alike against it. Git dependencies and the lockfile done
-  2026-10-24, on Lingua's shared resolver (`Lingua.Resolve`, shared with
-  MeadowBoot; Lingua d3b76b8, Cut 3d96fa0): `version`/`tag`/`branch`/`rev`,
+  2026-10-24, on Lingua's resolver (`Lingua.Resolve`;
+  Lingua d3b76b8, Cut 3d96fa0): `version`/`tag`/`branch`/`rev`,
   `idyll.lock` in the Rust driver's format (the Rust driver builds `--locked`
   from front/'s), `--offline`, `--locked`, `Idyll update [--dry-run]`; Std
   written under `~/.idyll/std/<hash>` (`front_builds_with_a_git_dependency`).
@@ -1660,9 +1645,9 @@ do yet `(unsupported)`, and the tests count those apart.
   front/'s queries. For them the passes keep their state in `St`, not
   `Mut` (2026-10-29).
 - [x] CI: front/'s own tests and its comparisons with the Rust compiler,
-  each a job of its own, on Meadow's nightly.
-- [x] **The rest of the passes on Lingua's eDSLs**, as MeadowBoot's are
-  (2026-10-18; Chris, 2026-10-28: wherever they fit):
+  each a job of its own.
+- [x] **The rest of the passes on Lingua's eDSLs** (2026-10-18; Chris,
+  2026-10-28: wherever they fit):
   - `Surface`, `Hir` and `Elaborated` are languages;
   - the parser's lowering, the renamer, `Scc`, the checker (`elab : Hir ->
     Elaborated`) and `Prune` are passes;
@@ -1695,7 +1680,7 @@ driver (`idyll run` as front/), its REPL, and error messages compared.
 
 ## The compiler in Idyll: `boot/`
 
-**Begun 2026-12-16** (Chris: eventually Meadow, Idyll and both runtimes
+**Begun 2026-12-16** (Chris: eventually Idyll and both runtimes
 written in Idyll, the runtimes matching the Rust ones exactly in the
 low-level fragment). Idyll's compiler written again in Idyll, so that Idyll
 builds itself: the package `boot/` (`IdyllBoot`), ported from the Rust
@@ -1759,21 +1744,20 @@ native code. `boot/README.md` has it pass by pass.
   The Rust compiler stays stage 0 until a release built without it has
   passed everything once.
 
-Then, in this order: Meadow's compiler in Idyll (Meadow's
-`docs/MEADOW-IN-IDYLL.md`, MI-8), and Glade and Silo in the low-level
-fragment (MI-1 to MI-7, on *Low-level code* in Phase 7).
+Then Glade and Silo in the low-level fragment (*Low-level code* in
+Phase 7).
 
-## Not porting
+## Left out
 
-- **`meadow-infer`**: Idyll's bidirectional elaborator replaces Hindley–Milner
-  inference. Only its row unification is worth mining, for phase 2.
-- **Meadow's run-time one-shot check** (the `Once` flag): the grade on the
-  continuation makes it static.
+- **Hindley–Milner inference**: Idyll's bidirectional elaborator takes its
+  place. Only its row unification was worth taking, for phase 2.
+- **A run-time one-shot check** (a `Once` flag on a resumption): the grade
+  on the continuation makes it static.
 - **The `Mut`, `St` and `Compact` effects**.
 
 ## Alongside: Idyll's own work
 
-Not in Meadow, but they will come up along the way:
+They will come up along the way:
 
 - **Termination measures** (Chris, 2026-10-16). The termination checker
   accepts a recursive call only when an argument is a piece matched out of
@@ -1883,7 +1867,7 @@ Not in Meadow, but they will come up along the way:
     second pass over the `use`s took the path for the type.
   - a package's `@native` types were not given to its dependents.
   - a string could not be looked inside: `Char`, the prelude's string
-    natives, and `Std.String` and `Std.Char` as Meadow has them.
+    natives, and `Std.String` and `Std.Char`.
 
   One is left, and is a question of design rather than a bug: in a module
   that says nothing about grades, a binder is unrestricted, so a Std
