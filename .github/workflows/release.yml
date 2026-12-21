@@ -1,17 +1,18 @@
 # Build `idyll` -- the Rust driver (idyll-driver/), with the compiler, the
 # prelude and Std in it -- for every platform it runs on, as the archives
-# `meadowup` installs:
+# `idyllup` installs:
 #
 #   idyll-<target>.tar.gz   (.zip on Windows), holding
 #     idyll                 a native executable
-#     requires              the meadow it runs programs on (release/requires)
+#     requires              the runtimes it runs programs on, Glade and Silo
+#                           (release/requires)
 #   idyll-fmt-<target>.tar.gz   (.zip on Windows), holding
 #     idyll-fmt             the same executable, which started under this
 #                           name is `idyll fmt`: `idyll-fmt FILES... [--check]`.
 #                           A copy, not a link: a link in a .zip is no use on
 #                           Windows, and a symbolic link would tell the program
 #                           its target's name. No `requires`: formatting runs
-#                           no meadow. For meadowup to install as a tool of
+#                           no runtime. For idyllup to install as a tool of
 #                           its own.
 #
 # Asset names carry no version, so an installer finds them by the release's
@@ -77,8 +78,7 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-24.04-arm
             experimental: true
-          # Android, which is what Termux on a phone is, as Meadow ships it:
-          # built here with the runner's NDK (`cargo build --target`), and so
+          # Android, which is what Termux on a phone is: built here with the runner's NDK (`cargo build --target`), and so
           # not run here. Experimental until it has run on a phone
           # (docs/MOBILE.md).
           - target: aarch64-linux-android
@@ -89,7 +89,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # As Meadow's own release does: the macos-26 image's Command Line Tools
+      # The macos-26 image's Command Line Tools
       # link against an SDK they cannot read, and Xcode's is one they can.
       - name: Use Xcode's SDK
         if: runner.os == 'macOS'
@@ -107,41 +107,20 @@ jobs:
         shell: bash
         run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
 
-      # Programs run on Meadow's runtimes, which the smoke test runs one on;
-      # an edge build is tested with Meadow's own edge build, where there is
-      # one.
-      - name: Which Meadow to test with
+      # Programs run on Idyll's runtimes, Glade and Silo, which the smoke
+      # test runs one on: their nightly builds, or for an edge build their
+      # edge builds.
+      - name: Install the runtimes
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           release=nightly
-          if [ "$CHANNEL" = edge ] && gh release view edge --repo meadow-lang/meadow > /dev/null 2>&1; then
-            release=edge
-          fi
-          echo "testing with Meadow's $release"
-          echo "MEADOW_RELEASE=$release" >> "$GITHUB_ENV"
-
-      - name: Install Meadow
-        if: runner.os != 'Windows'
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/meadow-lang/meadow/master/scripts/meadowup-init.sh | sh -s -- --version "$MEADOW_RELEASE"
-          echo "$HOME/.meadow/bin" >> "$GITHUB_PATH"
-
-      # (meadowup-init.sh has no Windows build to fetch: meadowup's own)
-      - name: Install Meadow
-        if: runner.os == 'Windows'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          gh release download "$MEADOW_RELEASE" --repo meadow-lang/meadow --pattern meadowup-x86_64.exe --dir "$RUNNER_TEMP"
-          "$RUNNER_TEMP/meadowup-x86_64.exe" install "$MEADOW_RELEASE" --no-modify-path
-          echo "$USERPROFILE\\.meadow\\bin" >> "$GITHUB_PATH"
+          [ "$CHANNEL" = edge ] && release=edge
+          IDYLL_RUNTIME_RELEASE=$release sh scripts/install.sh --runtimes-only
+          bin="$HOME/.idyll/bin"
+          [ "$RUNNER_OS" = Windows ] && bin="$(cygpath -w "$bin")"
+          echo "$bin" >> "$GITHUB_PATH"
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -155,7 +134,8 @@ jobs:
           DAY: ${{ inputs.date }}
           COMMIT: ${{ inputs.commit }}
         run: |
-          meadow --version
+          glade --version
+          silo --version
           day="${DAY:-$(date -u +%Y-%m-%d)}"
           commit="${COMMIT:-$(git rev-parse --short=7 HEAD)}"
           case "$CHANNEL" in
@@ -194,7 +174,7 @@ jobs:
           cp "$built" "$RUNNER_TEMP/idyll-fmt/idyll-fmt"
 
       # The executable as it will be installed: a package made, run and
-      # tested by it, on the meadow it was built with.
+      # tested by it, on the runtimes it was built with.
       - name: Smoke test
         if: ${{ !matrix.cross }}
         shell: bash
@@ -312,4 +292,4 @@ jobs:
             --verify-tag \
             --latest \
             --title "$name" \
-            --notes "Idyll ${TAG#v} as of $(git rev-parse --short=7 HEAD). A rolling release: this tag moves. Install it with \`meadowup install idyll\`."
+            --notes "Idyll ${TAG#v} as of $(git rev-parse --short=7 HEAD). A rolling release: this tag moves. Install it with \`idyllup install\`."

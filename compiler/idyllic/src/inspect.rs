@@ -3,7 +3,7 @@
 //! The block is compiled as an entry of a session would be, with the
 //! session's declarations in scope, and each stage's form of it is rendered
 //! as text: the tokens as layout leaves them, the syntax tree, the HIR, the
-//! checker's Core, Cut, the IR Meadow's runtimes run, and what Meadow makes
+//! checker's Core, Cut, the IR Idyll's runtimes run, and what they make
 //! of it: the Cut inlined, its AxCut, and Silo's LLVM IR.  The early stages show the block alone;
 //! Core shows the block's definitions and expression; the IRs from Cut on
 //! show the whole program the block makes, which is what is lowered: the
@@ -29,9 +29,9 @@ pub const STAGES: &[(&str, &str)] = &[
     ("ast", "the parser's syntax tree"),
     ("hir", "names resolved to uniques, definitions grouped by what they use"),
     ("core", "the checker's elaborated Core: implicit arguments, boxes and grades explicit"),
-    ("cut", "Cut, the IR Meadow's runtimes, Glade and Silo, run (docs/CUT.md in Meadow)"),
-    ("inlined", "the same, inlined by Meadow: what it lowers to AxCut"),
-    ("axcut", "AxCut, the sequent-calculus IR Meadow lowers the inlined Cut to, which Glade and Silo compile"),
+    ("cut", "Cut, the IR Idyll's runtimes, Glade and Silo, run (docs/CUT.md in Glade)"),
+    ("inlined", "the same, inlined by the runtimes: what they lower to AxCut"),
+    ("axcut", "AxCut, the sequent-calculus IR the runtimes lower the inlined Cut to, which Glade and Silo compile"),
     ("llvm", "LLVM IR, Silo's, from the AxCut"),
 ];
 
@@ -139,19 +139,19 @@ pub fn inspect(earlier: &str, entry: &str, opts: &Options, wanted: &[&str]) -> I
         idyllic_typecheck::packages::link(&mut checked, &linking);
     }
     let cut = idyllic_cut::lower::lower(&mut checked, "Main").map(|p| p.to_string()).map_err(|why| why.join("\n"));
-    // what Meadow makes of the Cut: its lowering, and Silo's
+    // what the runtimes make of the Cut: their lowering, and Silo's
     let after = |made: fn(&str) -> Result<String, String>| match &cut {
         Ok(cut) => made(cut),
         Err(_) => Err("it is not lowered to Cut".to_string()),
     };
     if wants("axcut") {
-        put("axcut", after(crate::meadow::axcut));
+        put("axcut", after(crate::runtime::axcut));
     }
     if wants("inlined") {
-        put("inlined", after(crate::meadow::inlined));
+        put("inlined", after(crate::runtime::inlined));
     }
     if wants("llvm") {
-        put("llvm", after(crate::meadow::llvm));
+        put("llvm", after(crate::runtime::llvm));
     }
     if wants("cut") {
         put("cut", cut);

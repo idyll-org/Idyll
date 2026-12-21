@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 /// The Idyll compiler: checks a program, lowers it to Cut, and runs that on
-/// Meadow's runtimes (`meadow cut`): Glade, or Silo for native code.  The
+/// Idyll's runtimes (`glade`, `silo`): Glade, or Silo for native code.  The
 /// REPL is the `idyll` command, in idyll-driver/.
 #[derive(Parser, Debug)]
 #[command(name = "idyllic", version, about)]
@@ -157,7 +157,7 @@ fn compile_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
     let Some(exe) = &cli.output else { return ExitCode::SUCCESS };
     let dir = std::env::temp_dir().join(format!("idyllic-{}", std::process::id()));
     let name = exe.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
-    let built = idyllic::meadow::build(cut, idyllic::meadow::Runtime::Silo, &dir, &name)
+    let built = idyllic::runtime::build(cut, idyllic::runtime::Runtime::Silo, &dir, &name)
         .and_then(|made| std::fs::copy(&made, exe).map(|_| ()).map_err(|e| format!("cannot write {}: {e}", exe.display())));
     let _ = std::fs::remove_dir_all(&dir);
     match built {
@@ -174,7 +174,7 @@ fn check_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let runtime = if cli.release { idyllic::meadow::Runtime::Silo } else { idyllic::meadow::Runtime::Glade };
+    let runtime = if cli.release { idyllic::runtime::Runtime::Silo } else { idyllic::runtime::Runtime::Glade };
     let out = pipeline::run_package_on(&package, opts, cli.args.clone(), runtime);
     if let Some(report) = out.cut_report().filter(|_| cli.cut) {
         print!("{report}");

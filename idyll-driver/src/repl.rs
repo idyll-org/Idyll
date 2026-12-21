@@ -3,8 +3,8 @@
 //! the line editing, history, commands and the tour around it.  Much of it
 //! follows Meadow's REPL: Tab completion, the `Ctrl-F` finder, an entry that
 //! submits itself once it is whole, `:t`, `:module` and `:time`.  An entry
-//! runs on Glade, Meadow's bytecode, as every Idyll program does: it is
-//! lowered to Cut and handed to `meadow cut`.  Idyll adds proof search (`:prove`, and `?` in the finder) and
+//! runs on Glade, Idyll's bytecode VM, as every Idyll program does: it is
+//! lowered to Cut and handed to `glade run`.  Idyll adds proof search (`:prove`, and `?` in the finder) and
 //! `:ir`, a pop-up of what a block of code is at each stage of the compiler.
 
 use idyll::complete;

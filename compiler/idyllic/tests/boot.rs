@@ -5,8 +5,9 @@
 //! `boot/`'s own sources.
 //!
 //! `boot/` is built once a run, as native code, by this compiler
-//! (`idyllic boot -o ..`), which needs the `meadow` on the path for Silo;
-//! with none, the tests say so and pass. `IDYLL_BOOT_SKIP` says not to try.
+//! (`idyllic boot -o ..`), which needs `silo` (see `idyllic::runtime`); with
+//! none, the tests say so and pass, except on CI (`CI` set), where they fail.
+//! `IDYLL_BOOT_SKIP` says not to try.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -28,12 +29,12 @@ fn boot() -> Result<PathBuf, String> {
     BUILT
         .get_or_init(|| {
             if std::env::var_os("IDYLL_BOOT_SKIP").is_some() {
-                return Err("no meadow wanted here (IDYLL_BOOT_SKIP): boot/ was not built".to_string());
+                return Err("no runtime wanted here (IDYLL_BOOT_SKIP): boot/ was not built".to_string());
             }
-            Command::new(meadow())
+            Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Silo))
                 .arg("--version")
                 .output()
-                .map_err(|e| format!("no meadow to build boot/ with ({e})"))?;
+                .map_err(|e| format!("no runtime to build boot/ with: no `silo` ({e})"))?;
             let dir = repo().join("boot");
             let target = dir.join("target");
             std::fs::create_dir_all(&target).map_err(|e| format!("no {} for boot/ ({e})", target.display()))?;

@@ -1,4 +1,4 @@
-//! A guided tour of the language, taken at the prompt, after Meadow's.
+//! A guided tour of the language, taken at the prompt.
 //!
 //! `:tour` shows a step and then gets out of the way: the prompt afterwards
 //! is the ordinary one, so anything can be typed, run and changed before
@@ -126,7 +126,7 @@ pub const STEPS: &[Step] = &[
             "accepts: `:prove {a : Type} -> a -> a` finds `\\x -> x`.",
             "",
             "`:ir` shows what a block of code is at every stage of the compiler,",
-            "from tokens to Cut, which Meadow's runtimes run. Run one of",
+            "from tokens to Cut, which Idyll's runtimes run. Run one of",
             "these, then `:ir`.",
         ],
         examples: &[ok("showInt (6 * 7)"), ok("\\(x : Int) -> x + 1")],
@@ -1032,7 +1032,7 @@ sum6 u = sum3 () + sum3 ()"),
         title: "The world",
         section: Section::Effects,
         text: &[
-            "The runtime handles the effects in `Eff`, as Meadow's does:",
+            "The runtime handles the effects in `Eff`:",
             "`Console`, `Fs`, `Process`, `Random`, `Time`, `Test` and `Div`.",
             "An operation of theirs nothing else handles, it does. (The",
             "tutorial lists them all.)",
@@ -1183,14 +1183,13 @@ main () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)"),
         text: &[
             "Every package has `Std`, the standard library, and needs no line in",
             "`Idyll.toml` for it; nothing of it is in scope until a `use` brings",
-            "it. Laid out as Meadow's is: `Std.Collections` has lists, `Vec`s",
-            "whose length is in their type, arrays, mutable arrays, Meadow's",
-            "RRB `Vector`, and maps and sets, in order (`Map`, `Set`) or hashed",
-            "(`HashMap`); `Std.Num` has integers, naturals with proofs about",
-            "them, and `Fin` indices; and there are equality, `Maybe`, `Result`,",
-            "`Either`, pairs and dependent pairs, sorting, strings, files, and",
-            "effects for exceptions, state and generators. `:find Std.` lists it",
-            "all.",
+            "it. `Std.Collections` has lists, `Vec`s whose length is in their",
+            "type, arrays, mutable arrays, an RRB `Vector`, and maps and sets, in",
+            "order (`Map`, `Set`) or hashed (`HashMap`); `Std.Num` has integers,",
+            "naturals with proofs about them, and `Fin` indices; and there are",
+            "equality, `Maybe`, `Result`, `Either`, pairs and dependent pairs,",
+            "sorting, strings, files, and effects for exceptions, state and",
+            "generators. `:find Std.` lists it all.",
         ],
         examples: &[
             ok("use Std.Collections.List (map, reverse)"),

@@ -1,5 +1,5 @@
-//! **Native code**: a linked program, built by Silo, Meadow's native
-//! runtime, into an executable. The program's Cut is handed to `meadow cut
+//! **Native code**: a linked program, built by Silo, Idyll's native
+//! runtime, into an executable. The program's Cut is handed to `silo build
 //! --runtime silo --no-run`, in a directory beside the executable that
 //! Silo keeps its objects in, so that a build after a small change reuses
 //! most of them. An executable is known by the fingerprint of the package
@@ -13,8 +13,8 @@ use std::process::Command;
 /// Why there is no executable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// There is no `meadow` to build it with: Glade can still run it, if
-    /// `meadow` is found then.
+    /// There is no `silo` to build it with: Glade can still run it, if
+    /// `glade` is found then.
     Unavailable(String),
     /// Building it failed.
     Failed(String),
@@ -46,7 +46,7 @@ fn stamp(exe: &Path) -> PathBuf {
 }
 
 /// The fingerprint of a build for `target` (one of
-/// [`idyllic::meadow::TARGETS`]) of the package with `fingerprint`: the
+/// [`idyllic::runtime::TARGETS`]) of the package with `fingerprint`: the
 /// same package built for another system is another executable, and one
 /// built for this system is known by the package's alone.
 pub fn keyed(fingerprint: u64, target: Option<&str>) -> u64 {
@@ -68,7 +68,7 @@ pub fn compile(cut: &str, exe: &Path, fingerprint: Option<u64>) -> Result<(), Fa
 }
 
 /// [`compile`], for the system `target` names (one of
-/// [`idyllic::meadow::TARGETS`]), or this one: `exe` is where what Silo
+/// [`idyllic::runtime::TARGETS`]), or this one: `exe` is where what Silo
 /// makes of the program `name` goes, an executable or a library of its
 /// exports, and `fingerprint` is [`keyed`] by the target already.
 pub fn compile_for(cut: &str, exe: &Path, name: &str, fingerprint: Option<u64>, target: Option<&str>) -> Result<(), Failure> {
@@ -76,9 +76,9 @@ pub fn compile_for(cut: &str, exe: &Path, name: &str, fingerprint: Option<u64>, 
     let _ = std::fs::remove_file(stamp(exe));
     // Silo's own directory, kept between builds
     let work = dir.join("silo");
-    let runtime = idyllic::meadow::Runtime::Silo;
-    let made = idyllic::meadow::build_for(cut, runtime, &work, name, target).map_err(|why| {
-        if why.contains("needs `meadow`") { Failure::Unavailable(why) } else { Failure::Failed(why) }
+    let runtime = idyllic::runtime::Runtime::Silo;
+    let made = idyllic::runtime::build_for(cut, runtime, &work, name, target).map_err(|why| {
+        if why.contains("so it needs `silo`") { Failure::Unavailable(why) } else { Failure::Failed(why) }
     })?;
     std::fs::copy(&made, exe).map_err(|e| Failure::Failed(format!("could not write {}: {e}", exe.display())))?;
     if let Some(print) = fingerprint {
