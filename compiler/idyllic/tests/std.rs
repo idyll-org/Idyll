@@ -270,6 +270,26 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
 }
 
 #[test]
+fn an_array_is_made_of_a_list_in_one_pass_over_it() {
+    // a list that is not written out: counted, then each element written
+    // into place once, whatever the elements are held as
+    let made = "made : {a : Type} -> List a -> Array a\nmade xs = arrayFromList xs\n\n";
+    assert_eq!(value_on_both(&format!("{made}arrayLen (made (Nil : List Int))")), "0");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (7 :: Nil))")), "7 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (1 :: 2 :: 3 :: Nil))")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (0.5 :: 1.5 :: Nil))")), "0.5 :: 1.5 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (\"a\" :: \"b\" :: Nil))")), "\"a\" :: \"b\" :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made ((1 :: Nil) :: Nil :: Nil))")), "(1 :: Nil) :: Nil :: Nil");
+    // and a long one in a moment: pushed one element at a time onto a
+    // persistent array, which Glade copies on each push, 300000 elements
+    // took minutes
+    let long = "build : (i : [] Int) -> (acc : List Int) -> List Int ! Div\n\
+                build i acc = if i >= 300000 then acc else build (i + 1) (i :: acc)\n\n\
+                let xs = arrayFromList (build 0 Nil) in arrayGet xs 0 + arrayGet xs 299999 + arrayLen xs\n";
+    assert_eq!(value_on_both(long), "599999");
+}
+
+#[test]
 fn a_bounds_proof_is_written_out_where_the_numbers_are() {
     let two = "two : (ok : [0] InBounds 1 3) -> Int\ntwo ok = 5\n\n";
     assert_eq!(value(&format!("{two}two (InBounds.InBounds So.Oh So.Oh)")), "5");

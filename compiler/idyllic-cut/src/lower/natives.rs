@@ -118,29 +118,72 @@ impl Lower<'_> {
                 let params = vec![Binder { name: xs, rep: Rep::Ptr }, Binder { name: i, rep: Rep::I64 }, Binder { name: acc, rep: Rep::Ptr }];
                 self.defs.push(def(&go, params, &k2, body));
             }
-            // each element pushed in turn onto what has been made so far
+            // The list counted, then written into a mutable array of that
+            // length, made full of its first element, and frozen: each
+            // element written once and the array copied once. (Pushed onto
+            // a persistent array instead, each push would copy everything
+            // before it, on a runtime that does not grow an array in place,
+            // which made a long list's conversion quadratic.)
             Native::ArrayFromList => {
                 let (nil, cons) = (self.prelude_ctor("Nil")?, self.prelude_ctor("::")?);
-                let go = symbol.child("go");
-                let list = self.name("list");
-                let body = Statement::Call(go.clone(), vec![var(&d), var(&list), Producer::Array(Vec::new())], vec![kv()]);
-                self.defs.push(def(symbol, vec![Binder { name: list, rep: Rep::Ptr }], &k, body));
-                let (k2, l, acc, h, t, pushed) = (self.name("k"), self.name("l"), self.name("acc"), self.name("h"), self.name("t"), self.name("a"));
+                let (count, fill) = (symbol.child("count"), symbol.child("fill"));
+                let (list, h, t, len, m) = (self.name("list"), self.name("h"), self.name("t"), self.name("n"), self.name("m"));
+                // `[]` for `Nil`; otherwise the array of the length counted,
+                // its first element in every place, the rest written from 1
+                let start = Statement::Call(
+                    count.clone(),
+                    vec![var(&d), var(&t), Producer::Int(1)],
+                    vec![bind(&len, Rep::I64, Statement::Prim(
+                        "stNewArray".into(),
+                        vec![var(&len), var(&h)],
+                        vec![bind(&m, Rep::Ptr, Statement::Call(fill.clone(), vec![var(&d), var(&m), var(&t), Producer::Int(1)], vec![kv()]))],
+                    ))],
+                );
                 let arms = vec![
-                    Arm { ctor: Some(nil), fields: Vec::new(), body: Statement::Cut(var(&acc), Consumer::Var(k2.clone())) },
+                    Arm { ctor: Some(nil.clone()), fields: Vec::new(), body: Statement::Cut(Producer::Array(Vec::new()), kv()) },
                     Arm {
-                        ctor: Some(cons),
-                        fields: vec![Binder { name: h.clone(), rep: elem.clone() }, Binder { name: t.clone(), rep: Rep::Ptr }],
+                        ctor: Some(cons.clone()),
+                        fields: vec![Binder { name: h, rep: elem.clone() }, Binder { name: t, rep: Rep::Ptr }],
+                        body: start,
+                    },
+                ];
+                let body = Statement::Cut(var(&list), Consumer::Case(arms));
+                self.defs.push(def(symbol, vec![Binder { name: list, rep: Rep::Ptr }], &k, body));
+                // how many elements the list has, added to `n`
+                let (k2, l, n2, h, t, more) = (self.name("k"), self.name("l"), self.name("n"), self.name("h"), self.name("t"), self.name("n"));
+                let arms = vec![
+                    Arm { ctor: Some(nil.clone()), fields: Vec::new(), body: Statement::Cut(var(&n2), Consumer::Var(k2.clone())) },
+                    Arm {
+                        ctor: Some(cons.clone()),
+                        fields: vec![Binder { name: h, rep: elem.clone() }, Binder { name: t.clone(), rep: Rep::Ptr }],
                         body: Statement::Prim(
-                            "arrayPush".into(),
-                            vec![var(&acc), var(&h)],
-                            vec![bind(&pushed, Rep::Ptr, Statement::Call(go.clone(), vec![var(&d), var(&t), var(&pushed)], vec![Consumer::Var(k2.clone())]))],
+                            "add".into(),
+                            vec![var(&n2), Producer::Int(1)],
+                            vec![bind(&more, Rep::I64, Statement::Call(count.clone(), vec![var(&d), var(&t), var(&more)], vec![Consumer::Var(k2.clone())]))],
                         ),
                     },
                 ];
-                let body = Statement::Cut(var(&l), Consumer::Case(arms));
-                let params = vec![Binder { name: l, rep: Rep::Ptr }, Binder { name: acc, rep: Rep::Ptr }];
-                self.defs.push(def(&go, params, &k2, body));
+                let params = vec![Binder { name: l.clone(), rep: Rep::Ptr }, Binder { name: n2, rep: Rep::I64 }];
+                self.defs.push(def(&count, params, &k2, Statement::Cut(var(&l), Consumer::Case(arms))));
+                // the list written into `m` from place `i` on, and `m` frozen
+                // once it is all written
+                let (k3, m, l, i, h, t, u, j) =
+                    (self.name("k"), self.name("m"), self.name("l"), self.name("i"), self.name("h"), self.name("t"), self.name("u"), self.name("j"));
+                let next = Statement::Prim(
+                    "add".into(),
+                    vec![var(&i), Producer::Int(1)],
+                    vec![bind(&j, Rep::I64, Statement::Call(fill.clone(), vec![var(&d), var(&m), var(&t), var(&j)], vec![Consumer::Var(k3.clone())]))],
+                );
+                let arms = vec![
+                    Arm { ctor: Some(nil), fields: Vec::new(), body: Statement::Prim("stFreeze".into(), vec![var(&m)], vec![Consumer::Var(k3.clone())]) },
+                    Arm {
+                        ctor: Some(cons),
+                        fields: vec![Binder { name: h.clone(), rep: elem.clone() }, Binder { name: t.clone(), rep: Rep::Ptr }],
+                        body: Statement::Prim("stSetArray".into(), vec![var(&m), var(&i), var(&h)], vec![bind(&u, Rep::Unit, next)]),
+                    },
+                ];
+                let params = vec![Binder { name: m, rep: Rep::Ptr }, Binder { name: l.clone(), rep: Rep::Ptr }, Binder { name: i, rep: Rep::I64 }];
+                self.defs.push(def(&fill, params, &k3, Statement::Cut(var(&l), Consumer::Case(arms))));
             }
             // `n` copies of `x`
             Native::MArrayNew => {
