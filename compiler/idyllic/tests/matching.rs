@@ -472,12 +472,18 @@ fn chain(depth: usize) -> String {
 /// memory that a tree of 3^64 nodes is far beyond. A check that is not
 /// stops the tests here, rather than go on taking memory.
 fn checked_within_bounds(src: String) -> Vec<String> {
+    checked_within(src, std::time::Duration::from_secs(20))
+}
+
+/// The same, within `most_time` and a gigabyte more memory than the
+/// standard library takes.
+fn checked_within(src: String, most_time: std::time::Duration) -> Vec<String> {
     use std::time::{Duration, Instant};
     let check = |src: &str| diags(&pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false }));
     // (the standard library compiled first, so as not to count it)
     check("x = 1\n");
     let rss = || std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).map(|pages| pages * 4096);
-    let (most_time, most_memory) = (Duration::from_secs(20), rss().unwrap_or(0) + (1 << 30));
+    let most_memory = rss().unwrap_or(0) + (1 << 30);
     let (done, finished) = std::sync::mpsc::channel();
     let shown = src.clone();
     std::thread::Builder::new().stack_size(64 << 20).spawn(move || done.send(check(&src))).expect("a thread");
@@ -513,6 +519,67 @@ fn a_recursion_through_a_chain_of_definitions_is_checked_without_spelling_it_out
     // ...and a recursion local to another definition (judged as nested)
     let local = "main : () -> () ! Eff\nmain () =\n  let go : Int -> Int -> Int ! {Console, Fs} = \\n acc -> if n <= 0 then acc else go (n - 1) (f6 acc) in\n  printInt (go 2 1)\n";
     assert_eq!(checked_within_bounds(format!("{}{local}", chain(6))), Vec::<String>::new());
+}
+
+/// `h (h (.. (h t)))`, `h` `depth` times.
+fn nested(h: &str, depth: usize, t: &str) -> String {
+    (0..depth).fold(t.to_string(), |inner, _| format!("{h} ({inner})"))
+}
+
+// The same with one definition, `h x = x * x + x`, inside itself: read back
+// as a tree, `h (h (h t))` spells `t` out three times for each `h`, 3^11 times
+// here, in each of eight; it took three seconds, and more memory than a
+// machine has in Mira's games, which had the sine of a sine.
+#[test]
+fn a_recursion_through_a_definition_that_uses_its_argument_often_is_judged_at_once() {
+    let f = |k: usize| {
+        format!("f{k} : (n : Int) -> Float\nf{k} n = if n <= 0 then 0.0 else {} + f{k} (n - 1)\n\n", nested("h", 11, "toFloat n"))
+    };
+    let src = format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (f0 0)\n", (0..8).map(f).collect::<String>());
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(2)), Vec::<String>::new());
+}
+
+// And so is matching on a value made of one: a solution found for the
+// pattern's variables was read back and evaluated again, as a tree, and so
+// was every definition after it with it (Mira's Nine Greens, its tuples of
+// sums of sines).
+#[test]
+fn matching_on_a_definition_that_uses_its_argument_often_is_done_at_once() {
+    let g = |k: usize| {
+        format!(
+            "g{k} : (p : Bool) -> (t : Float) -> Float\ng{k} p t =\n  let a = {} in\n  let goal = if p then (a, t) else (t, a) in\n  \
+             case goal of\n    (x, y) -> x + y\n\n",
+            nested("h", 11, "t")
+        )
+    };
+    let src = format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (g0 False 0.0)\n", (0..8).map(g).collect::<String>());
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(2)), Vec::<String>::new());
+}
+
+// A recursion that ends is not unfolded on data made of literals alone, to
+// judge another: what it computes from them calls nothing of the other's,
+// and it may be a picture a pixel at a time (Mira's RetroDunk), or a count
+// to a billion, as here.
+#[test]
+fn data_made_of_literals_is_not_computed_to_judge_a_recursion() {
+    let src = "counting : (i : Int) -> (n : Int) -> List Int\n\
+               counting i n = if i < n then i :: counting (i + 1) n else Nil\n\n\
+               spin : (n : Int) -> Int\nspin n = if n <= 0 then 0 else spin (n - 1)\n\n\
+               len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+               f : (n : Int) -> Int\nf n = if n <= 0 then 0 else spin 1000000000 + len (counting 0 13440) + f (n - 1)\n\n\
+               f 0\n";
+    assert_eq!(checked_within(src.to_string(), std::time::Duration::from_secs(2)), Vec::<String>::new());
+    // where a number it computes says how far a recursion goes, or which
+    // way a test goes, it is worked out after all
+    let table = "len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+                 table : List Int\ntable = #[3, 1, 4, 1, 5]\n\n";
+    let up = "up : (i : Int) -> Int\nup i = if i < len table then up (i + 1) else i\n\n";
+    let down = "down : (n : Int) -> Int\ndown n = if n <= len table then n else down (n - len table)\n\n";
+    let never = "never : (n : Int) -> Int\nnever n = if len table == 0 then never (n + 1) else n\n\n";
+    // (seen to end, they compute in types)
+    let ieq = "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\n";
+    let t = "a : IEq (up 0) 5\na = IRefl\n\nb : IEq (down 12) 2\nb = IRefl\n\nc : IEq (never 7) 7\nc = IRefl\n";
+    assert_eq!(checked_within_bounds(format!("{table}{up}{down}{never}{ieq}{t}")), Vec::<String>::new());
 }
 
 #[test]

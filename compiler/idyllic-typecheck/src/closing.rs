@@ -246,7 +246,11 @@ impl Checker {
             found
         };
         let mut calls = vec![Vec::new(); lifted.len()];
-        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote_shared(base, self.eval(&ctx.env, core))).collect();
+        // (with what is shared kept so, and no data of literals computed:
+        // see `Checker::judging`)
+        let bodies: Vec<Rc<Core>> = self.judging(|| {
+            self.sharing(|| lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect())
+        });
         for (i, body) in bodies.iter().enumerate() {
             calls[i].extend(named(body));
             body.each_node(&mut |c| {
