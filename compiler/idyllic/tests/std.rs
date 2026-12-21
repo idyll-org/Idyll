@@ -840,8 +840,256 @@ fn json_is_written_and_read_back() {
     );
     assert_eq!(
         value(&src),
-        "(\"null\", \"-7\", \"2.500000\", \"[1,false]\", \"{\\\"a\\\":1}\", \"{\\\"a\\\":[1,2,3],\\\"b\\\":null,\\\"c\\\":\\\"x\\\"}\", \"\\\"tricky \\\\\\\" \\\\\\\\ \\\\n\\\\t\\\\u001b\\\"\", True, \"\\\"say \\\\\\\"hi\\\\\\\"\\\"\", \"[]\", \"{}\", \"[\\n  1\\n]\", \"{\\n  \\\"a\\\": 1,\\n  \\\"b\\\": [\\n    true,\\n    {}\\n  ]\\n}\")"
+        "(\"null\", \"-7\", \"2.5\", \"[1,false]\", \"{\\\"a\\\":1}\", \"{\\\"a\\\":[1,2,3],\\\"b\\\":null,\\\"c\\\":\\\"x\\\"}\", \"\\\"tricky \\\\\\\" \\\\\\\\ \\\\n\\\\t\\\\u001b\\\"\", True, \"\\\"say \\\\\\\"hi\\\\\\\"\\\"\", \"[]\", \"{}\", \"[\\n  1\\n]\", \"{\\n  \\\"a\\\": 1,\\n  \\\"b\\\": [\\n    true,\\n    {}\\n  ]\\n}\")"
     );
+}
+
+/// What `FLOATS` uses, which goes before `JSON`'s uses as `FLOATS` goes after.
+const FLOAT_USES: &str = "use Std.String as S\nuse Std.Num.Float as F\nuse Std.Num.Bits (ushr)\n";
+
+/// Floats for the tests of writing and reading them: the two infinities and
+/// what is not a number, which no literal spells, and a float of each size,
+/// drawn from a generator's bits.
+const FLOATS: &str = r#"zero : Float
+zero = 0.0
+
+infinity : Float
+infinity = 1.0 / zero
+
+notANumber : Float
+notANumber = zero / zero
+
+-- `x` × 2^`k`, exactly where that is a float.
+@terminating
+timesTwoTo : (x : Float) -> (k : Int) -> Float
+timesTwoTo x k = if k > 0 then timesTwoTo (x * 2.0) (k - 1) else if k < 0 then timesTwoTo (x * 0.5) (k + 1) else x
+
+drawn : (s : Int) -> (lo : Int) -> (span : Int) -> Float
+drawn s lo span =
+  let x = timesTwoTo (toFloat (ushr s 11 : Int)) (lo + (ushr s 1 : Int) % span) in
+  if s < 0 then 0.0 - x else x
+
+stirred : (s : Int) -> Int
+stirred s = s * 6364136223846793005 + 1442695040888963407
+
+"#;
+
+/// Whether a float is written and read back as itself, to the last bit and
+/// the sign of a zero (which `==` does not see, and `floatShow` does).
+const COMES_BACK: &str = r#"comesBack : (x : Float) -> Bool
+comesBack x = case J.parse (J.render (Json.Float x)) of
+  Ok (Json.Float y) -> floatShow y == floatShow x
+  Ok other -> False
+  Err e -> False
+
+"#;
+
+/// `JSON` without its parser, for what only writes: Silo builds it sooner.
+const RENDER: &str = r#"use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+vec : {a : Type} -> (xs : List a) -> Vector a
+vec xs = V.fromList xs
+
+"#;
+
+#[test]
+fn json_negative_floats_are_written_right() {
+    // the whole part was `floor`'s, one too low below zero, and the fraction
+    // was what lay above that: -0.25 was written -1.750000; on both runtimes
+    let src = [
+        FLOAT_USES,
+        RENDER,
+        FLOATS,
+        r#"(J.render (Json.Float (0.0 - 0.25)), J.render (Json.Float (0.0 - 0.8)), J.render (Json.Float (0.0 - 2.5)), J.render (Json.Float (0.0 - 1.5)),
+ J.render (Json.Float (0.0 - 0.5)), J.render (Json.Float (0.0 - 4.0)), J.render (Json.Float (0.0 - 0.0000001)))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"-0.25\", \"-0.8\", \"-2.5\", \"-1.5\", \"-0.5\", \"-4.0\", \"-0.0000001\")");
+}
+
+#[test]
+fn json_floats_are_written_in_full() {
+    // the fewest digits that read back as the float, and never an exponent;
+    // a whole float keeps its point, so it is a `Float` when read back; what
+    // is not finite is written `null`, and is no float when read
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        r#"(J.render (Json.Float 3.141592653589793), J.render (Json.Float 0.1), J.render (Json.Float 3.0), parsed (J.render (Json.Float 3.0)),
+ J.render (Json.Float (0.1 + 0.2)), J.render (Json.Float 0.0000001), J.render (Json.Float (timesTwoTo 1.0 70)),
+ J.renderIndented (Json.Object (vec (("x", Json.Float 0.1) :: Nil))), parsed (J.render (Json.Float (0.0 - 0.8))), J.asFloat (parsed (J.render (Json.Float infinity))))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(\"3.141592653589793\", \"0.1\", \"3.0\", Float 3.0, \"0.30000000000000004\", \"0.0000001\", \"1180591620717411303424.0\", \"{\\n  \\\"x\\\": 0.1\\n}\", Float -0.8, Nothing)"
+    );
+}
+
+#[test]
+fn json_writes_what_is_not_finite_as_null() {
+    // JSON has no infinity and no NaN; `floor` of one stopped the program.
+    // On both runtimes
+    let src = [
+        FLOAT_USES,
+        RENDER,
+        FLOATS,
+        r#"(J.render (Json.Float notANumber), J.render (Json.Float infinity), J.render (Json.Float (0.0 - infinity)),
+ J.render (Json.Array (vec (Json.Float infinity :: Json.Float 1.5 :: Nil))), J.renderIndented (Json.Float notANumber))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"null\", \"null\", \"null\", \"[null,1.5]\", \"null\")");
+}
+
+#[test]
+fn json_floats_that_are_hard_to_read_come_back() {
+    // past an `Int`, past 10^22, at the ends of the range and below 2^-1022,
+    // either side of half the least float, and the zero with a sign: each
+    // read to the nearest float, and written and read back the same (on
+    // Glade: Silo takes most of the time a test has to build the parser)
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        COMES_BACK,
+        r#"texts : List String
+texts = "0.1" :: "1e21" :: "1e23" :: "1e-7" :: "5e-324" :: "1.7976931348623157e308" :: "-0.0" :: "9007199254740994.0" :: "3.141592653589793"
+  :: "0.30000000000000004" :: "2.2250738585072014e-308" :: "-1.5e-300" :: "1E+2" :: "9223372036854775808.0" :: "12345678901234567890.5"
+  :: "4.9406564584124654e-324" :: "2.4703282292062328e-324" :: Nil
+
+stable : (t : String) -> Bool
+stable t = case parsed t of
+  Json.Float x -> comesBack x and J.render (parsed (J.render (Json.Float x))) == J.render (Json.Float x)
+  other -> False
+
+-- Read as this float, to the last bit.
+readAs : (tx : (String, Float)) -> Bool
+readAs (t, x) = case parsed t of
+  Json.Float y -> floatShow y == floatShow x
+  other -> False
+
+exact : List (String, Float)
+exact = ("5e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062328e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062327e-324", 0.0)
+  :: ("1.7976931348623157e308", timesTwoTo (toFloat 9007199254740991) 971) :: ("2.2250738585072014e-308", timesTwoTo 1.0 (0 - 1022))
+  :: ("1e400", infinity) :: ("-1e400", 0.0 - infinity) :: ("1e-400", 0.0) :: ("-1e-400", 0.0 * (0.0 - 1.0))
+  :: ("0.000000000000000000000000000000000000000000000000000000000000000000000000000000001e81", 1.0) :: Nil
+
+(V.all stable (vec texts), V.all readAs (vec exact),
+ V.toList (V.map (\(t : String) -> J.render (parsed t)) (vec ("1e21" :: "1e23" :: "-0.0" :: "9007199254740994.0" :: "1E+2" :: "9223372036854775808.0" :: "12345678901234567890.5" :: Nil))))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(True, True, \"1000000000000000000000.0\" :: \"99999999999999991611392.0\" :: \"-0.0\" :: \"9007199254740994.0\" :: \"100.0\" :: \
+         \"9223372036854775808.0\" :: \"12345678901234567168.0\" :: Nil)"
+    );
+}
+
+#[test]
+fn json_floats_of_every_size_come_back() {
+    // a 53-bit mantissa and a power of two from the least float's to the
+    // largest's, each written and read back
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        COMES_BACK,
+        r#"@terminating
+lost : (n : Int) -> (s : Int) -> (lo : Int) -> (span : Int) -> (bad : List String) -> List String
+lost n s lo span bad =
+  if n == 0 then bad
+  else
+    let x = drawn s lo span in
+    lost (n - 1) (stirred s) lo span (if comesBack x then bad else floatShow x :: bad)
+
+(lost 300 88172645463325252 (0 - 1074) 2045 Nil, lost 100 7 (0 - 80) 30 Nil, lost 100 11 (0 - 52) 10 Nil, lost 100 13 11 960 Nil)
+"#,
+    ]
+    .concat();
+    assert_eq!(value(&src), "(Nil, Nil, Nil, Nil)");
+}
+
+#[test]
+fn json_integers_past_an_int_are_the_nearest_float() {
+    // the most and the least an `Int` holds are `Int`s, and one past either,
+    // rather than what it wraps round to, the nearest `Float`
+    let src = [
+        JSON,
+        r#"(parsed "9223372036854775807", parsed "-9223372036854775808", parsed "9223372036854775808", parsed "-9223372036854775809",
+ parsed "100000000000000000000000", J.index 0 (parsed "[1234567890123456789012]"), parsed "-0", J.render (parsed "18446744073709551616"))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(Int 9223372036854775807, Int -9223372036854775808, Float 9223372036854775808.0, Float -9223372036854775808.0, \
+         Float 99999999999999991611392.0, Just (Float 1234567890123456774144.0), Int 0, \"18446744073709551616.0\")"
+    );
+}
+
+#[test]
+fn from_decimal_reads_the_nearest_float() {
+    // `F.fromDecimal`: the one-step path and the long one, the ends of the
+    // range, ties to the even float, and digits past the ones kept
+    let src = [
+        FLOAT_USES,
+        FLOATS,
+        r#"most : Float
+most = timesTwoTo (toFloat 9007199254740991) 971
+
+least : Float
+least = timesTwoTo 1.0 (0 - 1074)
+
+-- 1 + 2^-53, halfway from 1 to the float after it, and 1 + 3 × 2^-53, from
+-- the float after that to the one after
+tieDown : String
+tieDown = "100000000000000011102230246251565404236316680908203125"
+
+tieUp : String
+tieUp = "100000000000000033306690738754696212708950042724609375"
+
+(F.fromDecimal "15" (0 - 1) == 1.5, F.fromDecimal "1" (0 - 1) == 0.1, F.fromDecimal "0000015" (0 - 1) == 1.5, F.fromDecimal "000" 7 == 0.0,
+ F.fromDecimal "17976931348623157" 292 == most, F.fromDecimal "5" (0 - 324) == least, F.fromDecimal "49" (0 - 325) == least,
+ F.fromDecimal "22250738585072014" (0 - 324) == timesTwoTo 1.0 (0 - 1022),
+ F.fromDecimal "2225073858507201" (0 - 323) == timesTwoTo (toFloat 4503599627370495) (0 - 1074), floatShow (F.fromDecimal "1" 23),
+ F.fromDecimal "9007199254740993" 0 == toFloat 9007199254740992, F.fromDecimal "9007199254740995" 0 == toFloat 9007199254740996,
+ F.fromDecimal "90071992547409930000000000000000000001" (0 - 22) == toFloat 9007199254740994,
+ F.fromDecimal tieDown (0 - 53) == 1.0, F.fromDecimal (tieDown ++ "1") (0 - 54) == 1.0 + timesTwoTo 1.0 (0 - 52),
+ F.fromDecimal tieUp (0 - 53) == 1.0 + timesTwoTo 1.0 (0 - 51),
+ F.fromDecimal (tieDown ++ S.repeat "0" 900) (0 - 953) == 1.0, F.fromDecimal (tieDown ++ S.repeat "0" 900 ++ "1") (0 - 954) == 1.0 + timesTwoTo 1.0 (0 - 52),
+ F.fromDecimal "17976931348623158" 292 == most, F.fromDecimal "17976931348623159" 292, F.fromDecimal "1" 1000000000000,
+ F.fromDecimal "0" 1000000000000, F.fromDecimal "1" (0 - 1000000000000), floatShow (F.fromDecimal "123456789012345678901234567890" (0 - 30)))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(True, True, True, True, True, True, True, True, True, \"99999999999999991611392.0\", True, True, True, True, True, True, True, True, True, \
+         inf, inf, 0.0, 0.0, \"0.12345678901234568\")"
+    );
+}
+
+#[test]
+fn from_decimal_reads_alike_on_both_runtimes() {
+    // a few of those, each way through: Silo takes most of the time a test
+    // has to build the long list
+    let src = [
+        FLOAT_USES,
+        FLOATS,
+        r#"(floatShow (F.fromDecimal "15" (0 - 1)), floatShow (F.fromDecimal "1" 23), floatShow (F.fromDecimal "9007199254740993" 0),
+ F.fromDecimal "5" (0 - 324) == timesTwoTo 1.0 (0 - 1074), floatShow (F.fromDecimal "17976931348623159" 292))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"1.5\", \"99999999999999991611392.0\", \"9007199254740992.0\", True, \"inf\")");
 }
 
 #[test]
@@ -1358,6 +1606,107 @@ fn threads_channels_and_transactions() {
     );
 }
 
+/// How a program ran on Silo, as native code.
+fn evaluation_on_silo(src: &str) -> Option<Evaluation> {
+    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    out.evaluation
+}
+
+/// How a program ran on Glade and on Silo, which must be the same.
+fn evaluation_on_both(src: &str) -> Option<Evaluation> {
+    let out = pipeline::run(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    assert_eq!(evaluation_on_silo(src), out.evaluation, "{src}");
+    out.evaluation
+}
+
+/// A thread's releases (`bracket`, `finally`, `defer`): run newest first
+/// where their bracket ends, or on the thread's way out, however it ends:
+/// returning, failing, an `abort`, cancelled at a wait or in a pure loop.
+/// One a handler dropped is released by the bracket around it.
+#[test]
+fn a_threads_releases_run_however_it_ends() {
+    let uses = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
+                note : (log : [] Ref Int) -> (n : [] Int) -> () ! Mut\n\
+                note log n = setRef log (getRef log * 10 + n)\n\n\
+                spin : (n : [] Int) -> Int ! Div\nspin n = spin (n + 1)\n\n\
+                dropped : (log : [] Ref Int) -> Result String () ! Runtime\n\
+                dropped log = toResult (\\w -> Thread.bracket (\\x -> ()) (\\x -> note log 2) (\\x -> throw \"dropped\"))\n\n";
+    // in place, newest first, the deferred one before both
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, getRef log)")),
+        "(3, 321)"
+    );
+    // a handler that drops the rest of a bracket: released by the one around it
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in getRef log")),
+        "321"
+    );
+    // a thread that fails: both, newest first
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"first\") (\\w -> Thread.finally (\\x -> Thread.send told \"second\") (\\x -> 1 / 0))) in let a = Thread.receive told in (a, Thread.receive told)")),
+        "(\"second\", \"first\")"
+    );
+    // an abort, cancelled waiting, cancelled in a pure loop
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"aborted\") (\\w -> abort \"no\" + 1)) in Thread.receive told")),
+        "\"aborted\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let never = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"cancelled\") (\\w -> Thread.receive never + 1)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"cancelled\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"stopped\") (\\w -> spin 0)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"stopped\""
+    );
+}
+
+/// An `abort` in a thread fails it, and `await` of it fails with the
+/// message; in the program's first thread, with releases on its stack, the
+/// program stops once they have run.
+#[test]
+fn an_abort_fails_its_thread() {
+    let uses = "use Std.Thread as Thread\n\n";
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}Thread.await (Thread.spawn (\\u -> abort \"gave up\" + 1))")),
+        Some(Evaluation::Stopped("gave up".into()))
+    );
+    // a thread that handles its own aborts carries on
+    let caught = "use Std.Thread as Thread\n\n\
+                  caught : {a : Type} -> (body : (u : ()) -> a ! {Abort | e}) -> Result String a ! e\n\
+                  caught body = handle body () with\n  return x -> Ok x\n  abort m k -> Err m\n\n\
+                  Thread.await (Thread.spawn (\\u -> caught (\\v -> abort \"kept\" + 1)))";
+    assert_eq!(value_on_both(caught), "Err \"kept\"");
+    let main = "use Std.Thread as Thread\n\nmain : () -> () ! Eff\n\
+                main u = Thread.finally (\\w -> putStrLn \"released\") (\\w -> let x = putStrLn \"body\" in abort \"main gave up\")\n";
+    assert_eq!(evaluation_on_both(main), Some(Evaluation::Stopped("main gave up".into())));
+    assert_eq!(printed(main), "body\nreleased\n");
+}
+
+/// `race`: the first to end decides, the other is cancelled; and `timeout`
+/// over it, which wakes a sleeper it gave up on.
+#[test]
+fn race_and_timeout() {
+    let uses = "use Std.Thread as Thread\nuse Std.Either (Either)\nuse Std.Either.Either.*\n\n\
+                which : (r : Either Int String) -> String\nwhich (Left n) = \"left\"\nwhich (Right s) = s\n\n";
+    assert_eq!(
+        value_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> \"quick\"))")),
+        "\"quick\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}(Thread.timeout 60000 (\\v -> 55), Thread.timeout 20 (\\v -> let w = sleep 3600000 in 1))")),
+        "(Just 55, Nothing)"
+    );
+    // the winner's failure is the race's
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> abort \"lost\"))")),
+        Some(Evaluation::Stopped("lost".into()))
+    );
+}
+
 /// What a thread may do is in its type: what the runtime answers, and not
 /// an effect the spawning thread handles; and what crosses to it is
 /// copied, so a linear value never does.
@@ -1388,7 +1737,7 @@ fn a_guest_uses_its_hosts_handlers() {
                 forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}\n\
                 forwardAsk p body = handle body () with\n  ask u k -> k (Thread.remote p (\\v -> ask ()))\n\n\
                 work : Int -> Int ! Log\nwork n = let u = Log.info (\"working on \" ++ showInt n) in let w = Log.warn \"done\" in n * 2\n\n\
-                hosted : (body : [] ((p : [] Remote e) -> a ! Runtime)) -> a ! {e | Thread}\n\
+                hosted : (body : [] ((p : [] Remote e) -> a ! Eff)) -> a ! {e | Thread}\n\
                 hosted body = let h = Thread.host () in Thread.awaitHosted (Thread.spawnHosted h body)\n\n";
     // the lines a guest says are the host's handler's to capture, in order
     assert_eq!(
@@ -1438,6 +1787,17 @@ fn a_guest_uses_its_hosts_handlers() {
         assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
         assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("division by zero")), "{:?}", out.evaluation);
     }
+    // an `abort` in a guest fails it, after what it asked for was done, and
+    // its host with the message; one guest of several failing so fails them
+    // all, rather than leaving the host waiting
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}hosted (\\p -> Log.forward p (\\v -> let n = work 1 in abort \"guest gave up\" + n))")),
+        Some(Evaluation::Stopped("guest gave up".into()))
+    );
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}Thread.parMapHosted (\\p n -> if n == 2 then abort \"two\" else n) (1 :: 2 :: 3 :: Nil)")),
+        Some(Evaluation::Stopped("two".into()))
+    );
 }
 
 /// What forwarding cannot do soundly is refused: a thread started plainly

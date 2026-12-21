@@ -17,21 +17,45 @@
 --
 -- What a thread may do is in its type: it starts with no handlers, so it
 -- does only what the runtime answers, `Runtime` (the console, files, the
--- process, randomness, time, tests, the log, cells, divergence and threads).
+-- process, randomness, time, tests, the log, cells, divergence and
+-- threads), and `abort`, which fails the thread: `Eff`, as `main` has.
 -- Any other effect it uses it handles itself, and one of the spawning
 -- thread's own handlers it cannot reach: that is a type error. A thread
 -- started by `spawnHosted` asks the one that started it to perform such an
 -- effect for it instead (see "Threads that use this one's handlers").
 --
+-- A thread that fails -- an `abort`, a division by zero, a cancel -- ends
+-- there, and `await` of it fails with the same message. Nothing else is
+-- affected, and no handler in the thread can catch the failure and carry
+-- on. What it said to do on the way out still runs: see "Releases" below.
+--
+-- A thread can be asked to stop, with `cancel`. It fails with "cancelled"
+-- at its next operation the runtime answers (one of this module's, the
+-- wait of a transaction's `retry`, or one of the console's, the files',
+-- time's and the rest), at once if it is waiting in one; one that performs
+-- none, a pure loop, is ended a little later, where the runtime would have
+-- let another thread run. A thread that asks (`cancelled`) and is told yes
+-- has taken the cancel on itself, and stops where it chooses.
+--
 -- Threads run only on Idyll's runtimes, Glade and Silo; the reference
 -- interpreter stops at the first operation of one, saying so.
 
+use Std.Either (Either)
+use Std.Either.Either.*
 use Std.Stm as Stm
 
--- Start running `body ()` on a thread of its own.
+-- Start running `body ()` on a thread of its own. An `abort` in it fails
+-- the thread, with its message.
 @pub
-spawn : {a : Type} -> (body : [] ((u : ()) -> a ! Runtime)) -> Task a ! Thread
-spawn body = threadSpawn body
+spawn : {a : Type} -> (body : [] ((u : ()) -> a ! Eff)) -> Task a ! Thread
+spawn body = threadSpawn (\u -> failing body)
+
+-- `body ()`, an `abort` in it failing this thread: its releases run, and
+-- `await` of it fails with the message.
+failing : {a : Type} -> (body : [] ((u : ()) -> a ! Eff)) -> a ! Runtime
+failing body = handle body () with
+  return x -> x
+  abort message k -> threadFail message
 
 -- Wait for a thread to end, and take a copy of what it answered. If it
 -- failed, so does this, with the same message. A thread may be awaited any
@@ -75,7 +99,7 @@ cancelled u = threadCancelled ()
 
 -- Both at once, and both answers.
 @pub
-both : {a b : Type} -> (f : [] ((u : ()) -> a ! Runtime)) -> (g : [] ((u : ()) -> b ! Runtime)) -> (a, b) ! Thread
+both : {a b : Type} -> (f : [] ((u : ()) -> a ! Eff)) -> (g : [] ((u : ()) -> b ! Eff)) -> (a, b) ! Thread
 both f g = let x = spawn f in let y = spawn g in let first = await x in (first, await y)
 
 -- Wait for every thread, in order.
@@ -86,16 +110,104 @@ awaitAll (t :: ts) = let x = await t in x :: awaitAll ts
 
 -- `map`, each element on a thread of its own.
 @pub
-parMap : {a b : Type} -> (f : [] (a -> b ! Runtime)) -> (xs : [] List a) -> List b ! Thread
+parMap : {a b : Type} -> (f : [] (a -> b ! Eff)) -> (xs : [] List a) -> List b ! Thread
 parMap f xs = awaitAll (spawnEach f xs)
 
-spawnEach : {a b : Type} -> (f : [] (a -> b ! Runtime)) -> (xs : [] List a) -> List (Task b) ! Thread
+spawnEach : {a b : Type} -> (f : [] (a -> b ! Eff)) -> (xs : [] List a) -> List (Task b) ! Thread
 spawnEach f Nil = Nil
 spawnEach f (x :: xs) = let t = spawn (\u -> f x) in t :: spawnEach f xs
 
--- ---------------------------------------------------------------------------
--- Threads that use this one's handlers
--- ---------------------------------------------------------------------------
+-- Releases ------------------------------------------------------------------
+--
+-- What a thread acquires, it can say how to release: a temporary file to
+-- remove, a peer to tell, a lock file to delete. Each thread has a stack of
+-- releases, and one runs at the first of:
+--
+-- * the `bracket` (or `finally`) that put it there ends, which also takes
+--   back whatever was put there inside it and is still there;
+-- * the thread ends, however it ends -- returning, failing, an `abort`,
+--   cancelled -- when the runtime runs every release still on the stack
+--   before `await` sees the end.
+--
+-- Always the newest first. A release does only what the runtime answers
+-- (`Runtime`), as a thread does: on the way out of a failure no handler is
+-- left to answer anything else. Run in place, at the end of its bracket, it
+-- sees the handlers around it; on the way out, the runtime answers it.
+--
+-- A cancel waits for a release: its operations answer, and its waits are
+-- not broken into, so cleanup is not cut short. In a cancelled thread a
+-- release that runs on and on is still ended, a while later than other
+-- code, and the next one runs. A release that fails ends only itself; a
+-- thread that had succeeded then fails with what its release failed with.
+--
+-- A handler that drops the rest of a computation -- `Std.Exn`'s
+-- `toResult`, when something is thrown -- leaves the brackets inside it
+-- unfinished: what they put on the stack is released when the bracket
+-- around them ends, or the thread does. So nothing outlives the bracket it
+-- was acquired in. Threads still running when `main` returns stop with the
+-- program, and are not unwound; to have theirs run, cancel and await them
+-- first.
+
+-- `act` on what `acquire` gives, and `release` of it afterwards: when `act`
+-- returns, or when the thread ends without its having.
+@pub
+bracket : {r a : Type} -> (acquire : [] ((u : ()) -> r ! {Runtime | e})) -> (release : [] ((x : [] r) -> () ! Runtime)) -> (act : [] ((x : [] r) -> a ! {Runtime | e})) -> a ! {Runtime | e}
+bracket acquire release act =
+  let it = acquire () in
+  let key = threadDefer (\u -> release it) in
+  let out = act it in
+  let done = releaseFrom key False in
+  out
+
+-- `act`, and `release` afterwards, however `act` ends.
+@pub
+finally : {a : Type} -> (release : [] ((u : ()) -> () ! Runtime)) -> (act : [] ((u : ()) -> a ! {Runtime | e})) -> a ! {Runtime | e}
+finally release act = bracket (\u -> ()) (\x -> release ()) (\x -> act ())
+
+-- `release` at the end of the innermost `bracket` or `finally` around this,
+-- or of the thread if there is none.
+@pub
+defer : (release : [] ((u : ()) -> () ! Runtime)) -> () ! Thread
+defer release = let key = threadDefer release in ()
+
+-- Take back, newest first, the releases put on the stack since `key` that
+-- are still there, and run each in place; `ran` says one taken back has
+-- run, which lets a cancel through again.
+releaseFrom : (key : [] Int) -> (ran : Bool) -> () ! Runtime
+releaseFrom key ran = case threadTake key ran of
+  Just release -> let u = release () in releaseFrom key True
+  Nothing -> ()
+
+-- Racing --------------------------------------------------------------------
+
+-- `f` and `g`, each on a thread of its own: whichever ends first decides,
+-- its answer as `Left` or `Right`, or, if it failed, `race` fails as it
+-- did. The other is cancelled, and `race` returns once it has run its
+-- releases. Since they run on threads of their own, `f` and `g` do only
+-- what a spawned function may.
+@pub
+race : {a b : Type} -> (f : [] ((u : ()) -> a ! Eff)) -> (g : [] ((u : ()) -> b ! Eff)) -> Either a b ! Runtime
+race f g = finally (\u -> ()) (\u ->
+  let ended = newChannel () in
+  let left = spawn (\v -> finally (\w -> send ended True) f) in
+  let d = defer (\v -> cancel left) in
+  let right = spawn (\v -> finally (\w -> send ended False) g) in
+  let e = defer (\v -> cancel right) in
+  let first = receive ended in
+  let c = if first then cancel right else cancel left in
+  let second = receive ended in
+  if first then Left (await left) else Right (await right))
+
+-- `Just` what `act` answers, or `Nothing` if it has not answered within
+-- `ms` milliseconds, when it is cancelled. As in `race`, `act` runs on a
+-- thread of its own.
+@pub
+timeout : {a : Type} -> (ms : [] Int) -> (act : [] ((u : ()) -> a ! Eff)) -> Maybe a ! Runtime
+timeout ms act = case race act (\u -> sleep ms) of
+  Left x -> Just x
+  Right u -> Nothing
+
+-- Threads that use this one's handlers -------------------------------------
 --
 -- A thread starts with no handlers, and a handler cannot go with it: a
 -- clause is code over its own thread's heap, and a continuation is a piece
@@ -146,8 +258,10 @@ spawnEach f (x :: xs) = let t = spawn (\u -> f x) in t :: spawnEach f xs
 --   guest waits for good: it is the rest of the computation that the
 --   handler dropped. Handle such an effect in the guest (`toResult`), and
 --   act on what it gives once it has been awaited.
--- * **Failing.** A guest that fails, or is cancelled, still says that it
---   has ended, and `awaitHosted` fails with its message, as `await` does.
+-- * **Failing.** A guest that fails -- an `abort`, a division by zero --
+--   or is cancelled still says that it has ended, a release of its own
+--   (see "Releases") that runs on its way out, and `awaitHosted` fails with
+--   its message, as `await` does.
 
 -- What a guest asks of its host: to perform an operation for it, whose
 -- answer the request sends back itself; or nothing, only that a guest has
@@ -182,16 +296,18 @@ host u = Host (channelNew ())
 
 -- Start running `body` on a thread of its own, as a guest of `h`. What it
 -- asks for with `remote`, or through a handler that forwards (such as
--- `Std.Log.forward`), `h`'s thread performs for it.
+-- `Std.Log.forward`), `h`'s thread performs for it. An `abort` in it fails
+-- the guest, with its message, as one in a thread `spawn` starts does.
 @pub
-spawnHosted : {a : Type} -> {e : Effect} -> (h : [] Host e) -> (body : [] ((p : [] Remote e) -> a ! Runtime)) -> Guest e a ! Thread
+spawnHosted : {a : Type} -> {e : Effect} -> (h : [] Host e) -> (body : [] ((p : [] Remote e) -> a ! Eff)) -> Guest e a ! Thread
 spawnHosted (Host ch) body =
   let done = stmNewIO False in
-  let t = spawn (\u -> let key = threadDefer (\v -> ended ch done) in body (Remote ch)) in
+  let t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch)) in
   Guest t done ch
 
--- What a guest does on its way out, however it ends: says so, first where
--- its host looks, then on the channel its host may be waiting on.
+-- What a guest does on its way out, however it ends (a release of its
+-- thread's, which runs last of all): says so, first where its host looks,
+-- then on the channel its host may be waiting on.
 ended : {e : Effect} -> (ch : [] Channel (Request e)) -> (done : [] TVar Bool) -> () ! {Thread, Div}
 ended ch done = let w = Stm.atomically (\u -> Stm.writeTVar done True) in channelSend ch Ended
 
@@ -246,9 +362,9 @@ awaitAllHosted (g :: gs) = let x = awaitHosted g in x :: awaitAllHosted gs
 -- `parMap`, with each element's thread a guest of this one: `f` is given
 -- the way to ask this thread to perform `e`.
 @pub
-parMapHosted : {a b : Type} -> {e : Effect} -> (f : [] ((p : [] Remote e) -> a -> b ! Runtime)) -> (xs : [] List a) -> List b ! {e | Thread}
+parMapHosted : {a b : Type} -> {e : Effect} -> (f : [] ((p : [] Remote e) -> a -> b ! Eff)) -> (xs : [] List a) -> List b ! {e | Thread}
 parMapHosted f xs = let h = host () in awaitAllHosted (spawnEachHosted h f xs)
 
-spawnEachHosted : {a b : Type} -> {e : Effect} -> (h : [] Host e) -> (f : [] ((p : [] Remote e) -> a -> b ! Runtime)) -> (xs : [] List a) -> List (Guest e b) ! Thread
+spawnEachHosted : {a b : Type} -> {e : Effect} -> (h : [] Host e) -> (f : [] ((p : [] Remote e) -> a -> b ! Eff)) -> (xs : [] List a) -> List (Guest e b) ! Thread
 spawnEachHosted h f Nil = Nil
 spawnEachHosted h f (x :: xs) = let g = spawnHosted h (\p -> f p x) in g :: spawnEachHosted h f xs

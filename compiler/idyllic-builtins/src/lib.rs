@@ -394,9 +394,17 @@ pub enum Native {
     ThreadCancel,
     /// `() -> Bool ! Thread`
     ThreadCancelled,
-    /// `(() -> () ! Runtime) -> Int ! Thread`: a release, run when this
-    /// thread ends, however it ends, and its key
+    /// `((u : ()) -> () ! Runtime) -> Int ! Thread`: a release pushed on
+    /// this thread's release stack, and its key (`Std.Thread`'s `bracket`)
     ThreadDefer,
+    /// `Int -> Bool -> Maybe ((u : ()) -> () ! Runtime) ! Thread`: the
+    /// newest release whose key is at least the one given, taken back to
+    /// run in place; `True` says the one taken before has run
+    ThreadTake,
+    /// `{a : Type} -> String -> a ! Thread`: this thread failed, with the
+    /// message, as a division by zero fails it: the runtime's `abort`,
+    /// which is how an `Abort` in a thread ends it
+    ThreadFail,
     /// `{a : Type} -> () -> Channel a ! Thread`
     ChannelNew,
     /// `{a : Type} -> Channel a -> a -> () ! Thread`
@@ -433,7 +441,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 67] = [
+    pub const NAMED: [Native; 69] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -488,6 +496,8 @@ impl Native {
         Native::ThreadCancel,
         Native::ThreadCancelled,
         Native::ThreadDefer,
+        Native::ThreadTake,
+        Native::ThreadFail,
         Native::ChannelNew,
         Native::ChannelSend,
         Native::ChannelReceive,
@@ -567,6 +577,8 @@ impl Native {
             Native::ThreadCancel => "threadCancel",
             Native::ThreadCancelled => "threadCancelled",
             Native::ThreadDefer => "threadDefer",
+            Native::ThreadTake => "threadTake",
+            Native::ThreadFail => "threadFail",
             Native::ChannelNew => "channelNew",
             Native::ChannelSend => "channelSend",
             Native::ChannelReceive => "channelReceive",
@@ -611,6 +623,8 @@ impl Native {
             | Native::ThreadCancel
             | Native::ThreadCancelled
             | Native::ThreadDefer
+            | Native::ThreadTake
+            | Native::ThreadFail
             | Native::ChannelNew
             | Native::ChannelSend
             | Native::ChannelReceive
@@ -645,6 +659,7 @@ impl Native {
         match self {
             Native::ArrayAt => "arrayGet",
             Native::StmNewIO => "stmNew",
+            Native::ThreadFail => "abort",
             n => n.name(),
         }
     }
@@ -661,6 +676,7 @@ impl Native {
             | Native::ThreadCancel
             | Native::ThreadCancelled
             | Native::ThreadDefer
+            | Native::ThreadFail
             | Native::ChannelNew
             | Native::ChannelReceive
             | Native::StmNew
@@ -672,7 +688,7 @@ impl Native {
             | Native::StmNest
             | Native::StmMerge
             | Native::StmRollback => 1,
-            Native::ChannelSend | Native::StmWrite => 2,
+            Native::ChannelSend | Native::StmWrite | Native::ThreadTake => 2,
             Native::ArrayLen
             | Native::ArrayPop
             | Native::ArrayFromList

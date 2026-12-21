@@ -768,6 +768,8 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::ThreadCancel
         | Native::ThreadCancelled
         | Native::ThreadDefer
+        | Native::ThreadTake
+        | Native::ThreadFail
         | Native::ChannelNew
         | Native::ChannelSend
         | Native::ChannelReceive

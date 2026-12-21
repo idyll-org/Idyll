@@ -54,6 +54,9 @@
 --   Exn               exceptions, as an effect: throw, toResult, catch
 --   State             a state, as an effect: get, put, and running with one
 --   Yield             generators, as an effect: yield, and collecting a list
+--   Elab              derives written in Idyll: the reflected syntax a
+--                     derive is given and answers, and the `Elab` effect
+--                     the compiler runs it with (docs/ELAB.md)
 --   Low               C's memory, as an effect: buffers whose lengths are in
 --                     their types, alloca, malloc and free, run on a model
 --                     of the heap (docs/LOW.md)

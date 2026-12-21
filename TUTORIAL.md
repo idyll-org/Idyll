@@ -3172,10 +3172,44 @@ program runs. A `Task a`, a `Channel a` and a `TVar a` are the runtime's
 handles, and may be shared freely.
 
 What a spawned function may do is in its type: it starts with no
-handlers, so it has at most `Runtime`, the effects the runtime answers
-itself (`Eff` without `Abort`). One of the spawning thread's own handlers
-it cannot reach, and that is a type error; an effect it handles itself it
-may use.
+handlers, so it has at most `Eff`, the effects the runtime answers itself
+(`Runtime`) and `abort`, which fails the thread. One of the spawning
+thread's own handlers it cannot reach, and that is a type error; an effect
+it handles itself it may use. A transaction, `atomically`'s argument, has
+only `Stm`: it cannot print or spawn, and so it can be run again when it
+collides with another, without anyone telling. `retry` waits for what it
+read to change, and `orElse` tries another transaction instead.
+
+A thread that fails (an `abort`, a division by zero) ends there, and
+`await` of it fails with the same message. `cancel` asks a thread to stop:
+it fails with `"cancelled"` at its next operation the runtime answers, at
+once if it is waiting in one, and a pure loop is ended a little later.
+What a thread said to do on the way out still runs. `bracket acquire
+release act` puts `release` on the thread's release stack, and runs it
+when `act` returns, or when the thread ends without its having, however it
+ends; `finally` is the same with nothing acquired, and `defer` puts one
+there until the bracket around it ends. Releases run newest first, and do
+only what the runtime answers. `race f g` runs both on threads of their
+own, answers `Left` or `Right` of whichever ends first and cancels the
+other, and `timeout ms act` gives up on `act` after `ms` milliseconds:
+
+```idris
+use Std.Thread as Thread
+
+-- the log file is removed however the work ends: done, failed or cancelled
+work : (path : [] String) -> Int ! Runtime
+work path = Thread.bracket (\u -> writeString path "started") (\r -> let x = removeFile path in ()) (\r -> 6 * 7)
+
+main : () -> () ! Eff
+main () =
+  let t = Thread.spawn (\u -> work "work.log") in
+  case Thread.timeout 1000 (\u -> Thread.await t) of
+    Just n -> printInt n
+    Nothing -> putStrLn "too slow"
+```
+
+An `abort` in the program's first thread runs its releases too, before
+the program stops.
 
 A handler cannot go to another thread (its clauses are code over its own
 thread's heap, and a continuation is a piece of the thread that captured
@@ -3229,10 +3263,8 @@ message is unrestricted, so that it can be). A guest goes on once from
 where it asked, so an effect with an `@many` operation, kind `Effect []`,
 has no host. If the host's handler does not resume, as an exception's does
 not, the guest waits for good: handle such an effect in the guest. A guest
-that fails fails `awaitHosted` with the same message. A transaction, `atomically`'s argument, has only `Stm`: it cannot
-print or spawn, and so it can be run again when it collides with
-another, without anyone telling. `retry` waits for what it read to
-change, and `orElse` tries another transaction instead.
+that fails, an `abort` in it too, fails `awaitHosted` with the same
+message.
 
 Threads run only on Idyll's runtimes, Glade and Silo. The reference
 interpreter stops at a thread's first operation, saying it runs no
@@ -3487,6 +3519,50 @@ backend = "glade"        # or "silo"
 ```
 
 `idyll build --emit cut` writes the program as Cut under `target/`.
+
+### Profiling: where a program spends itself
+
+`idyll run --profile-to FILE` runs the program on Glade, which samples
+where it is as it runs, and writes **folded stacks**: one line for each
+stack it saw, outermost frame first, frames separated by `;`, then how
+often. `flamegraph.pl` and speedscope both draw them, and they read well
+enough on their own:
+
+```sh
+idyll run --profile-to out.folded
+flamegraph.pl out.folded > out.svg
+```
+
+```text
+(halt);idyll:Main/"#entry";idyll:App@0.1.0/longest 278
+(halt);idyll:Main/"#entry";idyll:App@0.1.0/fib;idyll:App@0.1.0/fib 4
+```
+
+It samples time, 1000 times a second; `--sample-hz` says how often, and
+`--sample-every N` samples every `N` block entries instead, a profile of
+work that is the same from run to run. Silo's executables have no sampler,
+so a release build is profiled on Glade too, and says so. A package can ask
+for every run to be sampled, into `target/<profile>/profile.folded`:
+
+```toml
+[profile.debug]
+profile = true
+```
+
+### Profile-guided release builds
+
+A release build is compiled before anything has run, so it cannot know
+which way a branch goes most or which calls are made most; a run can.
+`idyll run --release --train` builds the program counted, runs it (with
+any arguments after `--`, so give it a run like the ones that matter), and
+keeps what it did in `target/release/pgo.profdata`. Every release build of
+the package after that is guided by it -- clang lays out, inlines and splits
+hot code from cold by the counts -- and says so (`Guided by …`). Train again
+after the program changes: a profile of an older build still guides the
+functions that have not changed, and leaves the rest unguided. Delete the
+file to build unguided again. How much it gains depends on the program: a
+tight numeric loop has little to guide, a large program full of branches
+more. Silo's `docs/SILO.md` says how it works.
 
 ### Dependencies
 
@@ -4522,8 +4598,7 @@ These aren't implemented yet. This section shrinks as they land.
 - **More of effects.** Natively, a program with a handler keeps every
   continuation on the heap, even where its grade says it is resumed once
   or not at all (fast paths for those, and for tail-resumptive clauses,
-  aren't here yet). Of the world there are no subprocesses yet, nor threads' releases (`bracket`, `defer`), `race` or
-  `timeout`, nor bytes or file metadata, and a `String`
+  aren't here yet). Of the world there are no subprocesses yet, nor bytes or file metadata, and a `String`
   can only be printed, written or passed on, not built or taken apart. Rows
   are sets, so a handler can't handle one `State Int` and leave another,
   and a function type with a smaller row isn't accepted where one with a
