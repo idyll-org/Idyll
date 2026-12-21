@@ -156,8 +156,9 @@ fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     assert_eq!(rejected(&format!("{tree}Two Red Red == Two Red Red\n")), ["nothing in scope gives a PartialEq (Pair Color)"]);
     // the prelude's Maybe and Result are derived
     assert_eq!(value("let x = Just 3 in (\"${x}\", x == Just 3, x < Just 4)\n"), "(\"Just(3)\", True, True)");
-    // and only the four can be
-    assert!(rejected("@derive(Ord)\ndata T = A\n\n1\n").iter().any(|m| m.contains("parse error")));
+    // the compiler writes only the four; any other is a derive written in
+    // Idyll, which has to be in scope (docs/ELAB.md)
+    assert!(rejected("@derive(Ord)\ndata T = A\n\n1\n").iter().any(|m| m.contains("no derive deriveOrd in scope")));
     // a field of a type with an error in it says so, once: what is wanted
     // of it is not looked for (every instance would fit, and its wants be
     // looked for in turn, which had taken as long as it liked)
