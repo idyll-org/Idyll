@@ -62,6 +62,12 @@ foldl : {n : Nat} -> {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z
 foldl f z Nil = z
 foldl f z (Cons x xs) = foldl f (f z x) xs
 
+-- `f` of each element, first to last, for what it does.
+@pub
+forEach : {n : Nat} -> {a : Type} -> (f : ((x : a) -> () ! e)) -> (v : Vec n a) -> () ! e
+forEach f Nil = ()
+forEach f (Cons x xs) = let u = f x in forEach f xs
+
 -- Two vectors, one after the other: as long as both.
 @pub
 append : {n m : Nat} -> {a : Type} -> Vec n a -> Vec m a -> Vec (n + m) a
