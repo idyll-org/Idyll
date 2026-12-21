@@ -150,6 +150,7 @@ fn the_tour_runs() {
         "degenerate: #[Just(\"a rectangle\")]",
         "distance from (0, 0) to (3, 4): 5.0",
         "factorial 30 as an Int, wrapping: -8764578968847253504",
+        "factorial 30 as a BigInt, exact: 265252859812191058636308480000000",
         "factorial 5 as a UInt8: 120",
         "200 + 100 as a UInt8: 44",
         "primes below 50: #[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]",

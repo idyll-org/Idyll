@@ -3569,6 +3569,7 @@ is nothing to install.
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
 | `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
 | `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
+| `Std.Num.BigInt` | `BigInt`, an integer as large as memory allows, which never wraps: `fromInt`, `fromString`, `fromHex`, `fromStringRadix`, `show`, `toHex`, `toStringRadix`, `toIntExact`, `toFloat`; `+ - * / %` (rounding toward zero, as `Int`'s), `divMod`, `floorDiv`, `floorMod`, `negate`, `abs`, `signum`, `pow`, `gcd`, `lcm`, `sqrt`; `==`, `<`, `compare`, `hash`, `Std.Num.Bits`'s operations in two's complement, and `Integer`, so a literal is one where a `BigInt` is wanted |
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `append`, `zip`, `splitAt`, `fromList`, ... |
@@ -4434,8 +4435,9 @@ These aren't implemented yet. This section shrinks as they land.
   other holders, even in code the types show to be entirely linear.
 - **Much of an optimiser.** Known functions are inlined, and that is all:
   a function passed as an argument is called through a pointer, nothing
-  is specialised, and an `Int` still takes two words. There is no `BigInt`
-  yet, for integers bigger than 64 bits.
+  is specialised, and an `Int` still takes two words. `Std.Num.BigInt`'s
+  integers are written in Idyll, over arrays of limbs, not the runtimes'
+  own, and multiply and divide in quadratic time.
 - **Arithmetic and operators.** `+`, `-`, `*`, `/`, `%`, `<` and `==` on
   `Int`, `++` on `String`, and `and` and `or` on `Bool`, are the only
   built-in operations. No arithmetic laws are applied when comparing types that mention
