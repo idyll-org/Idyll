@@ -50,11 +50,10 @@ pub fn serve() -> Result<(), String> {
         "capabilities": capabilities(encoding),
         "serverInfo": { "name": "idyll", "version": env!("CARGO_PKG_VERSION") },
     });
-    if connection.initialize_finish(id, result).is_err() {
-        drop(connection);
-        let _ = io.join();
-        return Ok(());
-    }
+    // (and on to serving: what comes before the editor says it is
+    // `initialized` -- a request, `$/setTrace` -- is answered as anything
+    // after it is, rather than taken for a broken handshake)
+    let _ = connection.sender.send(Message::Response(Response::new_ok(id, result)));
     let mut server = Server { state: State::default(), encoding, connection: &connection };
     let outcome = server.run();
     drop(server);
@@ -79,8 +78,9 @@ fn capabilities(encoding: Encoding) -> Value {
         "referencesProvider": true,
         "documentHighlightProvider": true,
         "renameProvider": { "prepareProvider": true },
-        "completionProvider": { "triggerCharacters": ["."], "resolveProvider": false },
+        "completionProvider": { "triggerCharacters": [".", ">", " "], "resolveProvider": false },
         "documentSymbolProvider": true,
+        "workspaceSymbolProvider": true,
         "documentFormattingProvider": true,
         "inlayHintProvider": true,
         "codeLensProvider": { "resolveProvider": false },
@@ -223,6 +223,7 @@ impl Server<'_> {
         let method = req.method.clone();
         match guarded(|| self.answer(&req)) {
             Ok(Ok(value)) => Response::new_ok(id, value),
+            Ok(Err(why)) if why == UNKNOWN => Response::new_err(id, -32601, format!("{method}: {why}")),
             Ok(Err(why)) => error(id, &why),
             Err(panic) => error(id, &format!("{method}: the compiler stopped: {panic}")),
         }
@@ -232,16 +233,27 @@ impl Server<'_> {
         let p = &req.params;
         let uri = p.pointer("/textDocument/uri").and_then(Value::as_str).unwrap_or("").to_string();
         let encoding = self.encoding;
+        if !SERVED.contains(&req.method.as_str()) {
+            return Err(UNKNOWN.to_string());
+        }
         // what needs only the text
         let doc_text = self.state.docs.get(&uri).map(|d| d.text.clone());
         match req.method.as_str() {
             "textDocument/formatting" => return Ok(doc_text.map_or(json!([]), |t| features::formatting(&t, encoding))),
             "textDocument/documentSymbol" => return Ok(doc_text.map_or(json!([]), |t| features::document_symbols(&t, encoding))),
-            "idyll/ir" => {
-                let Some(text) = doc_text else { return Ok(Value::Null) };
-                let at = p.get("position").map_or(0, |pos| Lines::new(&text, encoding).offset_of(pos));
-                let ir = p.get("ir").and_then(Value::as_str).unwrap_or("cut");
-                return Ok(features::ir(&text, at, ir, encoding));
+            "workspace/symbol" => {
+                let query = p.get("query").and_then(Value::as_str).unwrap_or("").to_string();
+                let open = self.open_uris();
+                let ids: Vec<usize> = (0..self.state.packages.len()).collect();
+                let mut analysed: Vec<(usize, Rc<Facts>)> = Vec::new();
+                for i in ids {
+                    if let Some((_, f)) = self.state.analysed(i) {
+                        analysed.push((i, f));
+                    }
+                }
+                let pairs: Vec<(&state::Package, &Facts)> =
+                    analysed.iter().filter_map(|(i, f)| self.state.packages[*i].as_ref().map(|p| (p, &**f))).collect();
+                return Ok(features::workspace_symbols(&pairs, &query, encoding, &open));
             }
             _ => {}
         }
@@ -295,20 +307,39 @@ impl Server<'_> {
             }
             "textDocument/completion" => {
                 let at = At { pkg, facts: &facts, module, text: &text, offset, encoding };
-                features::completion(&at)
+                // (`>` and a space ask only after a pipe: elsewhere they are
+                // typing, not asking)
+                let trigger = p.pointer("/context/triggerCharacter").and_then(Value::as_str);
+                let piping = text[..offset].trim_end().ends_with("|>");
+                if matches!(trigger, Some(">" | " ")) && !piping {
+                    json!({ "isIncomplete": false, "items": [] })
+                } else {
+                    features::completion(&at)
+                }
             }
             "textDocument/inlayHint" => {
                 let range = p.get("range").map_or((0, text.len()), |r| {
                     (r.get("start").map_or(0, |s| new_lines.offset_of(s)), r.get("end").map_or(text.len(), |e| new_lines.offset_of(e)))
                 });
-                features::inlay_hints(&at_old(0), &text, shift.as_ref(), range)
+                features::inlay_hints(&at_old(0), &text, shift.as_ref(), range, &open)
             }
             "textDocument/semanticTokens/full" => features::semantic_tokens(pkg, &facts, module, &text, shift.as_ref(), encoding),
-            "textDocument/codeLens" => features::code_lenses(&uri, &pkg.read.modules[module].path, &text, encoding),
-            _ => nothing,
+            "idyll/ir" => {
+                let ir = p.get("ir").and_then(Value::as_str).unwrap_or("cut");
+                features::ir(pkg, module, &text, offset, ir, encoding)
+            }
+            "textDocument/codeLens" => {
+                let at = At { pkg, facts: &facts, module, text: &text, offset, encoding };
+                features::code_lenses(&uri, &pkg.read.modules[module].path, &text, shift.is_none().then_some(&at), encoding)
+            }
+            _ => return Err(UNKNOWN.to_string()),
         })
     }
 }
+
+/// What a request the server does not serve is answered with: the
+/// protocol's MethodNotFound, rather than nothing.
+const UNKNOWN: &str = "the Idyll language server does not serve this request";
 
 /// `v`, an answer about the old text of a file, about the new: each place
 /// in that file (a `range`, `selectionRange` or `position`, but in a
@@ -350,6 +381,24 @@ fn remap(v: &mut Value, uri: &str, old: &Lines, new: &Lines, shift: &Shift) {
         _ => {}
     }
 }
+
+/// Every request the server answers.
+const SERVED: &[&str] = &[
+    "textDocument/hover",
+    "textDocument/definition",
+    "textDocument/references",
+    "textDocument/documentHighlight",
+    "textDocument/prepareRename",
+    "textDocument/rename",
+    "textDocument/completion",
+    "textDocument/documentSymbol",
+    "textDocument/formatting",
+    "textDocument/inlayHint",
+    "textDocument/codeLens",
+    "textDocument/semanticTokens/full",
+    "workspace/symbol",
+    "idyll/ir",
+];
 
 /// What a request gets when there is nothing to say: what the protocol says
 /// an answer of nothing is for it.
@@ -443,6 +492,25 @@ fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(
             diag["relatedInformation"] = Value::Array(related);
         }
         by[module].push(diag);
+    }
+    // a test that is not `() -> ()`, which `idyll test` refuses, though
+    // checking a package as a library does not look
+    for &u in &analysis.module.tests {
+        let Some(&(m, span)) = facts.index.binder.get(&u) else { continue };
+        let Some(ty) = names::core_type_of(&pkg.read, analysis, &facts.index, u) else { continue };
+        let sig = crate::find::shape::Sig::of_core(&ty);
+        let unit = crate::find::shape::Ty::Con("()".into(), Vec::new());
+        if sig.args == [unit.clone()] && sig.result == unit {
+            continue;
+        }
+        let file = analysis.sources.file(m);
+        let name = &file.text[span.0..span.1];
+        by[m].push(json!({
+            "range": Lines::new(&file.text, encoding).range(span),
+            "severity": 1,
+            "source": "idyll",
+            "message": format!("a test has the wrong type: {name} is {ty}\na test takes () and gives (), with at most the effects the runtime handles, as main does: t : () -> () ! Eff"),
+        }));
     }
     // what kept the package from being read whole, in the file opened
     for problem in &pkg.read.problems {
