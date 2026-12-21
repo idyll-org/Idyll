@@ -1,0 +1,1195 @@
+-- `:tour`'s steps, for front/'s REPL (`Prompt`): the Rust REPL's
+-- (`idyll-driver/src/tour.rs`), written out by `cargo test --bin idyll
+-- write_tour -- --ignored` whenever the tour changes, so that both take the
+-- same one. `the_tour_is_written_out` fails while this file is behind it.
+
+-- A step: its title, which part of the tour it is in (an index into
+-- `sections`), what it says, a line each, and what to type, in order, each
+-- with the headline of the error it is there to show, or "".
+@pub record Step = {
+  title : String,
+  section : Int,
+  text : [String],
+  examples : [(String, String)]
+}
+
+-- Each part of the tour: its title, and the words `:tour` takes for it.
+@pub def sections : [(String, [String])] =
+  [
+    ("the basics", ["basics", "basic"]),
+    ("grades", ["grades", "grade", "linearity"]),
+    ("dependent types", ["dependent", "types"]),
+    ("pattern matching", ["matching", "patterns", "match"]),
+    ("effects", ["effects", "effect", "handlers"]),
+    ("modules", ["modules", "module", "use", "packages"])
+  ]
+
+@pub def steps : [Step] =
+  [
+    Step {
+      title = "Expressions",
+      section = 0,
+      text =
+        [
+          "The prompt checks what you type, runs it, and answers with its",
+          "value and its type, as `value : type`.",
+          "",
+          "An entry can span several lines, so Enter starts a new line; an",
+          "empty line submits the entry."
+        ],
+      examples =
+        [
+          ("1 + 2 * 3", ""),
+          ("\"hello\"", ""),
+          ("10 - 3 < 5", "")
+        ]
+    },
+    Step {
+      title = "Asking the REPL",
+      section = 0,
+      text =
+        [
+          "`:t` checks an entry without running it. `:find` looks for a",
+          "declaration by name, or by a type as Hoogle does: `:find Int -> String`",
+          "finds `showInt`. Ctrl-F opens the same search over the prompt.",
+          "",
+          "`:prove` looks for a term of a type, and shows only what the checker",
+          "accepts: `:prove {a : Type} -> a -> a` finds `\\x -> x`.",
+          "",
+          "`:ir` shows what a block of code is at every stage of the compiler,",
+          "from tokens to Cut, which Meadow's runtimes run. Run one of",
+          "these, then `:ir`."
+        ],
+      examples =
+        [
+          ("showInt (6 * 7)", ""),
+          ("\\(x : Int) -> x + 1", "")
+        ]
+    },
+    Step {
+      title = "Strings",
+      section = 0,
+      text =
+        [
+          "`++` joins strings, and `showInt` writes an `Int` as one: the",
+          "runtime prints only strings, so a number is shown by the",
+          "program before it is printed."
+        ],
+      examples =
+        [
+          ("\"forty\" ++ \"-\" ++ \"two\"", ""),
+          ("\"n = \" ++ showInt (40 + 2)", "")
+        ]
+    },
+    Step {
+      title = "Characters",
+      section = 0,
+      text =
+        [
+          "A `Char`, `'a'`, is one Unicode character. A string is UTF-8:",
+          "`stringByteLength` and `stringSlice` count its bytes, and",
+          "`stringToChars` gives its characters. `Std.String` and",
+          "`Std.Char` have the rest: splitting, trimming, `toInt`, `isDigit`."
+        ],
+      examples =
+        [
+          ("charCode 'A'", ""),
+          ("stringToChars \"héllo\"", ""),
+          ("stringSlice \"hello\" 1 3", "")
+        ]
+    },
+    Step {
+      title = "Sized numbers and floats",
+      section = 0,
+      text =
+        [
+          "Besides `Int` there are `Int8` .. `Int32` and `UInt8` .. `UInt64`,",
+          "which wrap at their width, and `Float` and `Float32`. A literal",
+          "is read at the type wanted: an `Int`, or with a point a `Float`,",
+          "if nothing says. Types never mix; `toInt`, `toFloat`, `toInt8`",
+          "and `floor` convert."
+        ],
+      examples =
+        [
+          ("(127 : Int8) + 1", ""),
+          ("1.5 * 2.0", ""),
+          ("toUInt8 300", ""),
+          ("floor 2.75", "")
+        ]
+    },
+    Step {
+      title = "Functions",
+      section = 0,
+      text =
+        [
+          "A function is written `\\x -> body`, with the parameter's type in",
+          "parentheses. Application is juxtaposition: `f x`, no brackets.",
+          "",
+          "A function has no value worth printing, so the prompt shows just",
+          "its type."
+        ],
+      examples =
+        [
+          ("(\\(x : Int) -> x * 2) 21", ""),
+          ("\\(x : Int) (y : Int) -> x + y", "")
+        ]
+    },
+    Step {
+      title = "Definitions",
+      section = 0,
+      text =
+        [
+          "At the top level, a definition is an equation with no keyword,",
+          "as in Haskell, and its signature goes on a line of its own. A",
+          "definition stays in scope for the entries after it, until",
+          "`:reset`."
+        ],
+      examples =
+        [
+          ("inc : Int -> Int\ninc n = n + 1", ""),
+          ("add : Int -> Int -> Int\nadd x y = x + y", ""),
+          ("add (inc 1) 40", "")
+        ]
+    },
+    Step {
+      title = "Operators and sections",
+      section = 0,
+      text =
+        [
+          "An operator is defined as a function is, written between its",
+          "arguments, and `infixl 6 <+>` says how it groups: to the left,",
+          "as tightly as `+`. A name in backticks is an operator too.",
+          "",
+          "A section is an operator waiting for one of its operands: `(+ 1)`",
+          "adds one, and `(10 -)` takes from ten."
+        ],
+      examples =
+        [
+          ("infixl 6 <+>\n(<+>) : Int -> Int -> Int\na <+> b = a * 10 + b", ""),
+          ("(1 <+> 2 <+> 3, 1 <+> 2 * 3)", ""),
+          ("((+ 1) 2, (10 -) 3)", ""),
+          ("3 |> (* 2) |> (+ 1)", "")
+        ]
+    },
+    Step {
+      title = "Let and layout",
+      section = 0,
+      text =
+        [
+          "`let` binds local names. Layout is significant, as in Haskell:",
+          "the bindings of a `let` line up in a column, and `in` ends them.",
+          "",
+          "Only the first line shows the prompt, so a continuation line",
+          "looks two columns further left than it is."
+        ],
+      examples =
+        [
+          ("let x = 5 in x * 2", ""),
+          ("let x = 1\n    y = 2\n in x + y", "")
+        ]
+    },
+    Step {
+      title = "Data types",
+      section = 0,
+      text =
+        [
+          "`data` declares a type and its constructors, and `case` takes a",
+          "value apart, one alternative per constructor. The alternatives",
+          "line up, like a `let`'s bindings.",
+          "",
+          "A constructor lives under its type, `Op.Add`; `use Op.*` brings",
+          "them all into scope bare."
+        ],
+      examples =
+        [
+          ("data Op = Add | Sub\nuse Op.*", ""),
+          ("apply : Op -> Int -> Int -> Int\napply op x y = case op of\n  Add -> x + y\n  Sub -> x - y", ""),
+          ("apply Sub 10 3", ""),
+          ("if apply Add 1 1 == 2 then \"yes\" else \"no\"", "")
+        ]
+    },
+    Step {
+      title = "A constructor named for its type",
+      section = 0,
+      text =
+        [
+          "A type with one constructor gives it the type's name. The bare",
+          "name is then the type where a type is written, and the",
+          "constructor in an expression or a pattern; `Point.Point` is always",
+          "the constructor."
+        ],
+      examples =
+        [
+          ("data Point = Point Int Int\nuse Point.*", ""),
+          ("mirror : Point -> Point\nmirror (Point x y) = Point y x", ""),
+          ("mirror (Point 1 2)", "")
+        ]
+    },
+    Step {
+      title = "Lists and recursion",
+      section = 0,
+      text =
+        [
+          "Lists are an ordinary data type; only the spelling is built in.",
+          "`::` is infix, in expressions and in patterns.",
+          "",
+          "A recursive definition needs its signature, since there is",
+          "nothing else to check its recursive calls against."
+        ],
+      examples =
+        [
+          ("1 :: 2 :: 3 :: Nil", ""),
+          ("sum : List Int -> Int\nsum xs = case xs of\n  Nil -> 0\n  y :: ys -> y + sum ys", ""),
+          ("sum (1 :: 2 :: 3 :: Nil)", "")
+        ]
+    },
+    Step {
+      title = "Tuples",
+      section = 0,
+      text =
+        [
+          "`(1, True)` is a pair, the prelude's `Pair`, in a term, a pattern",
+          "or a type. A longer tuple nests to the right: `(a, b, c)` is",
+          "`(a, (b, c))`."
+        ],
+      examples =
+        [
+          ("swap : (Int, Bool) -> (Bool, Int)\nswap (n, b) = (b, n)", ""),
+          ("swap (1, True)", "")
+        ]
+    },
+    Step {
+      title = "Records",
+      section = 0,
+      text =
+        [
+          "`record` declares a type with named fields: built with them in any",
+          "order, read with `.`, updated with `{ p | x = .. }`, and matched by",
+          "name. A field's type may mention the fields before it."
+        ],
+      examples =
+        [
+          ("record Size = { width : Int, height : Int }", ""),
+          ("area : (s : [] Size) -> Int\narea s = s.width * s.height", ""),
+          ("taller : (s : [] Size) -> Size\ntaller s = { s | height = s.height * 2 }", ""),
+          ("area (taller (Size { width = 3, height = 4 }))", "")
+        ]
+    },
+    Step {
+      title = "Field puns",
+      section = 0,
+      text =
+        [
+          "A field set to a variable of its own name can be written as the",
+          "name alone: the pattern `Size { width, height }` binds both, and",
+          "`Size { width, height }` builds one from them."
+        ],
+      examples =
+        [
+          ("turned : Size -> Size\nturned (Size { width, height }) = Size { width = height, height = width }", ""),
+          ("(turned (Size { width = 3, height = 4 })).width", "")
+        ]
+    },
+    Step {
+      title = "Arrays",
+      section = 0,
+      text =
+        [
+          "`#[10; 20; 30]`, with semicolons, is an array: any element in",
+          "constant time. `arrayLen`, `arraySet`, `arrayPush` and the rest",
+          "are the prelude's natives. An array is persistent, setting an",
+          "element gives a new one, and is changed in place when nothing",
+          "else holds it. `arrayGet` aborts on an index outside it;",
+          "`arrayAt` cannot fail, given `arrayIndex`'s proof it is inside."
+        ],
+      examples =
+        [
+          ("#[10; 20; 30]", ""),
+          ("arraySet #[10; 20; 30] 1 99", ""),
+          ("arrayLen (arrayPush #[1; 2] 3)", "")
+        ]
+    },
+    Step {
+      title = "Grades",
+      section = 1,
+      text =
+        [
+          "Every binder has a grade: how many times it is used. One that",
+          "says nothing may be used any number of times. A grade, in",
+          "brackets before the type, says how many uses to expect instead:",
+          "`[1]` is exactly once, linear, which is what lets a type describe",
+          "a resource, such as memory that must be freed, and not just data.",
+          "",
+          "A module that starts with `@linear` makes `1` the default."
+        ],
+      examples =
+        [
+          ("\\(x : Int) -> x + x", ""),
+          ("\\(x : [1] Int) -> x + x", "usage mismatch"),
+          ("\\(x : [2] Int) -> x + x", ""),
+          ("\\(x : [0] Int) -> 5", ""),
+          ("@linear\n\\(x : Int) -> x + x", "usage mismatch")
+        ]
+    },
+    Step {
+      title = "Ranges",
+      section = 1,
+      text =
+        [
+          "A grade can be a range. `0..1` is \"at most once\", `1..inf` is",
+          "\"at least once\", and empty brackets mean any number of times,",
+          "which is what a binder that says nothing has.",
+          "A usage fits a grade when every count it might be is allowed."
+        ],
+      examples =
+        [
+          ("\\(x : [0..1] Int) -> 7", ""),
+          ("\\(x : [0..1] Int) -> x + x", "usage mismatch"),
+          ("\\(x : [] Int) -> x + x + x", "")
+        ]
+    },
+    Step {
+      title = "Boxes",
+      section = 1,
+      text =
+        [
+          "A grade on a parameter says how a function uses it. A box puts",
+          "a grade on a value: `Int [2]` is an `Int` you may use twice.",
+          "`[e]` makes one, and the pattern `[x]` opens one.",
+          "",
+          "`fromMaybe` only uses its default on one path, so it asks for a",
+          "box it may leave unopened."
+        ],
+      examples =
+        [
+          ("copy : Int [2] -> Int\ncopy [x] = x + x", ""),
+          ("copy [21]", ""),
+          ("data Maybe a = Nothing | Just a\nuse Maybe.*", ""),
+          ("fromMaybe : Int [0..1] -> Maybe Int -> Int\nfromMaybe [d] m = case m of\n  Nothing -> d\n  Just x -> x", ""),
+          ("fromMaybe [0] (Just 42)", ""),
+          ("fromMaybe [0] Nothing", "")
+        ]
+    },
+    Step {
+      title = "Linear types",
+      section = 1,
+      text =
+        [
+          "Some values must never be shared, whatever binder holds them:",
+          "a mutable array is written in place, and would be seen changing",
+          "through another name. So `MArray` is a linear type, as is any",
+          "data type holding one: a value of it is used at most once, in",
+          "every module, never boxed, and never given to something that",
+          "might use it twice. Each write gives the array back."
+        ],
+      examples =
+        [
+          ("use Std.Collections.MArray (MArray, new, write, freeze)", ""),
+          ("twice : (m : MArray Int) -> (Array Int, Array Int)\ntwice m = (freeze (write m 0 1), freeze m)", "a linear value used more than once"),
+          ("freeze (write (write (new 3 0) 0 7) 2 9)", "")
+        ]
+    },
+    Step {
+      title = "Grade polymorphism",
+      section = 1,
+      text =
+        [
+          "Grades are terms of type `Grade`, so a function can take one as",
+          "an argument, in braces (the next section explains those). `app`",
+          "works for a function of any grade, handed a box to match. It",
+          "hands the box on once, which is what `@linear` says."
+        ],
+      examples =
+        [
+          ("@linear\napp : {a b : Type} {r : Grade} (f : a [r] -> b) -> a [r] -> b\napp f [x] = f [x]", ""),
+          ("app copy [4]", ""),
+          ("\\(y : [1] Int) -> app copy [y]", "usage mismatch")
+        ]
+    },
+    Step {
+      title = "Types are values",
+      section = 2,
+      text =
+        [
+          "Types are ordinary terms, so they have types too. `Int` is a",
+          "`Type`, but `Type` can't be one: that would let a program loop",
+          "with no recursion in it (Girard's paradox). So universes form",
+          "a tower, each in the next, and a type in one universe fits in",
+          "every larger one."
+        ],
+      examples =
+        [
+          ("Int", ""),
+          ("Type", ""),
+          ("(Int : Type 1)", ""),
+          ("(Type : Type)", "type mismatch")
+        ]
+    },
+    Step {
+      title = "Polymorphism",
+      section = 2,
+      text =
+        [
+          "Since types are values, a function can take one. The type is",
+          "only used in other types, never computed with, so its grade is",
+          "`0` and it is erased before the program runs.",
+          "",
+          "A function type over `Type` lives a universe up, in `Type 1`."
+        ],
+      examples =
+        [
+          ("(a : [0] Type) -> a -> a", ""),
+          ("identity : (a : [0] Type) -> a -> a\nidentity a x = x", ""),
+          ("identity Int 3", ""),
+          ("identity Bool True", "")
+        ]
+    },
+    Step {
+      title = "Implicit arguments",
+      section = 2,
+      text =
+        [
+          "An argument in braces is implicit: it is worked out from the",
+          "others, so it isn't written at the call. Implicit arguments are",
+          "erased unless they say otherwise. To say one yourself, write it",
+          "in braces at the call: `id {Int} 3`."
+        ],
+      examples =
+        [
+          ("id : {a : Type} -> a -> a\nid x = x", ""),
+          ("id 3", ""),
+          ("id \"implicitly a String\"", ""),
+          ("id {Int} 3", "")
+        ]
+    },
+    Step {
+      title = "Auto arguments",
+      section = 2,
+      text =
+        [
+          "`{auto d : t}` is an argument found by searching for something of",
+          "type `t`: the auto binders in scope, then the definitions marked",
+          "`@hint`. `t => ..` is one with no name. A record of functions,",
+          "found by its type, is what traits will be made of."
+        ],
+      examples =
+        [
+          ("record Describe (a : Type) = { describe : (x : [] a) -> String }", ""),
+          ("@hint\ndescribeInt : Describe Int\ndescribeInt = Describe { describe = showInt }", ""),
+          ("say : {a : Type} -> {auto d : Describe a} -> (x : [] a) -> String\nsay x = d.describe x", ""),
+          ("say 42", "")
+        ]
+    },
+    Step {
+      title = "Traits",
+      section = 2,
+      text =
+        [
+          "A trait is that record, written as what it means: methods, some",
+          "with defaults, and instances that give them for a type. Each",
+          "method is found by the type it is used at, and an instance may",
+          "want instances of its own, `Measure a => Measure (List a)`. Two of one",
+          "trait for types that unify are an error, so a search never has",
+          "two to choose from; a named one, `instance big : ..`, is only",
+          "ever given by hand, `measure @{big} 3`."
+        ],
+      examples =
+        [
+          ("trait Measure (a : Type) where\n  measure : (x : [] a) -> Int\n  big : (x : [] a) -> Bool\n  big x = 10 < measure x", ""),
+          ("instance Measure Int where\n  measure n = n", ""),
+          ("instance Measure a => Measure (List a) where\n  measure Nil = 0\n  measure (x :: xs) = measure x + measure xs", ""),
+          ("(measure (3 :: 4 :: Nil), big 12)", "")
+        ]
+    },
+    Step {
+      title = "Literals in generic code",
+      section = 2,
+      text =
+        [
+          "A number literal takes the type wanted. Where that is a type",
+          "variable, it is read through the variable's `Integer` instance,",
+          "`fromInt` (`Floating`'s `fromFloat`, for one with a point), so",
+          "code written once for every integer type may still say `2`."
+        ],
+      examples =
+        [
+          ("double : {n : Type} -> Integer n => Mul n => (k : [] n) -> n\ndouble k = 2 * k", ""),
+          ("(double 21, double (toUInt8 200), double (toInt16 4))", "")
+        ]
+    },
+    Step {
+      title = "Naming what was implicit",
+      section = 2,
+      text =
+        [
+          "In a pattern, `{n}` names the implicit argument the type binds",
+          "next, and `@{d}` the auto one: as a lambda's binder or among an",
+          "equation's patterns, where `{p}` may match it too. It is still",
+          "erased unless its binder gives it a grade. A type can keep the",
+          "instance it was made with this way: `SortedBy a @{o} = Sorted a o`."
+        ],
+      examples =
+        [
+          ("doubled : {n : [] Int} -> Int\ndoubled = \\{n} -> n * 2", ""),
+          ("doubled {21}", ""),
+          ("loud : {auto d : Measure Int} -> (x : [] Int) -> Int\nloud @{m} x = m.measure x * 10", ""),
+          ("loud 4", "")
+        ]
+    },
+    Step {
+      title = "Associated types",
+      section = 2,
+      text =
+        [
+          "A trait's field may be a type, `Elem : Type`, as a record's may:",
+          "each instance says what it is, `Elem = Int`, and `Elem c` is the",
+          "one of the instance found for `c`. A type that is a function of",
+          "another is said that way, rather than with functional",
+          "dependencies."
+        ],
+      examples =
+        [
+          ("trait Collection (c : Type) where\n  Elem : Type\n  none : c\n  put : Elem -> c -> c\n  elems : c -> List Elem", ""),
+          ("instance Collection (List Int) where\n  Elem = Int\n  none = Nil\n  put x xs = x :: xs\n  elems xs = xs", ""),
+          ("elems (put 1 (put 2 (none : List Int)))", ""),
+          ("(7 : Elem (List Int))", "")
+        ]
+    },
+    Step {
+      title = "Holes",
+      section = 2,
+      text =
+        [
+          "Write `_` to have the checker work something out. It says what",
+          "it found, as a warning; if nothing determines a hole, that is",
+          "an error, and it tells you the type the hole needs."
+        ],
+      examples =
+        [
+          ("identity _ 3", ""),
+          ("let n : Int = _ in n", "unsolved hole")
+        ]
+    },
+    Step {
+      title = "Goals",
+      section = 2,
+      text =
+        [
+          "Write `?name` for a goal you mean to come back to. The checker",
+          "says the type wanted there and what is in scope, as a warning,",
+          "and the rest of the program still checks and runs; reaching the",
+          "goal stops the program, saying so."
+        ],
+      examples =
+        [
+          ("triple : Int -> Int\ntriple n = ?todo", ""),
+          ("1 + 2", "")
+        ]
+    },
+    Step {
+      title = "Grades in types",
+      section = 2,
+      text =
+        [
+          "A result type that mentions an argument is using it too, so a",
+          "binder has two grades, `(x : (s, r) a)`: `s` for the function,",
+          "`r` for the type. The second defaults to any number."
+        ],
+      examples =
+        [
+          ("(a : (0, 2) Type) -> (x : a) -> a", ""),
+          ("(a : (0, 1) Type) -> (x : a) -> a", "usage mismatch")
+        ]
+    },
+    Step {
+      title = "What a data type may hold",
+      section = 2,
+      text =
+        [
+          "A data type lives in `Type`, so its fields must be types in",
+          "`Type`: one holding a `Type` would be a type of all types.",
+          "",
+          "And a type may appear in its own fields only to the right of",
+          "every arrow. With `Bad (Bad -> Int)` you could apply what is",
+          "inside a `Bad` to the `Bad` itself, and loop with no recursion",
+          "anywhere. Inside another positive type, such as `List`, is fine."
+        ],
+      examples =
+        [
+          ("data U = U Type", "field too large for its data type"),
+          ("data Bad = Bad (Bad -> Int)", "Bad is not strictly positive"),
+          ("data Rose a = Node a (List (Rose a))\nuse Rose.*", ""),
+          ("Node 1 (Node 2 Nil :: Nil)", "")
+        ]
+    },
+    Step {
+      title = "Equations",
+      section = 3,
+      text =
+        [
+          "A function can be defined by several equations, tried in order.",
+          "A pattern can be a literal, a variable, or `_` for anything.",
+          "",
+          "Matching on `n` looks at it, once for each literal it is tried",
+          "against: `[]` lets `name` do that as often as it likes."
+        ],
+      examples =
+        [
+          ("name : (n : [] Int) -> String\nname 0 = \"none\"\nname 1 = \"one\"\nname _ = \"many\"", ""),
+          ("name 1", "")
+        ]
+    },
+    Step {
+      title = "Constructors, nested",
+      section = 3,
+      text =
+        [
+          "Constructor patterns nest, and take their fields apart as deep",
+          "as you like. An argument pattern with fields is parenthesised,",
+          "as in Haskell."
+        ],
+      examples =
+        [
+          ("data Nat = Z | S Nat\nuse Nat.*", ""),
+          ("half : (n : [] Nat) -> Nat\nhalf (S (S n)) = S (half n)\nhalf _ = Z", ""),
+          ("half (S (S (S (S (S Z)))))", "")
+        ]
+    },
+    Step {
+      title = "Guards",
+      section = 3,
+      text =
+        [
+          "`| condition = result` picks the first condition that holds;",
+          "`otherwise` always does. If none holds, matching goes on to",
+          "the next equation."
+        ],
+      examples =
+        [
+          ("sign : (n : [] Int) -> Int\nsign n\n  | n < 0 = 0 - 1\n  | n == 0 = 0\n  | otherwise = 1", ""),
+          ("sign (0 - 5) + 10 * sign 7", "")
+        ]
+    },
+    Step {
+      title = "Where",
+      section = 3,
+      text =
+        [
+          "`where` after an equation defines what its right-hand side uses,",
+          "as a `let` does, but after it. With guards, what it defines is in",
+          "scope in each guard and in what the guard chooses."
+        ],
+      examples =
+        [
+          ("thrice : (n : [] Int) -> Int\nthrice n\n  | tripled < 0 = 0 - 1\n  | tripled == 0 = 0\n  | otherwise = 1\n  where tripled = n * 3", ""),
+          ("thrice (0 - 2) + 10 * thrice 5", "")
+        ]
+    },
+    Step {
+      title = "Coverage",
+      section = 3,
+      text =
+        [
+          "Every case must be covered. What is missing is said as the",
+          "patterns you would write for it; an equation nothing can reach",
+          "is pointed out too."
+        ],
+      examples =
+        [
+          ("both : Bool -> Bool -> Int\nboth True True = 1\nboth False _ = 0", "the patterns do not cover every case")
+        ]
+    },
+    Step {
+      title = "Fields keep their grade",
+      section = 3,
+      text =
+        [
+          "What comes out of a value has its grade. A linear `Nat` gives a",
+          "linear field, which may not be dropped; one you may use at most",
+          "once, `[0..1]`, gives fields you need not use."
+        ],
+      examples =
+        [
+          ("isZero : Nat -> Bool\nisZero Z = True\nisZero (S n) = False", "usage mismatch"),
+          ("isZero : (m : [0..1] Nat) -> Bool\nisZero Z = True\nisZero (S n) = False", ""),
+          ("isZero (S Z)", "")
+        ]
+    },
+    Step {
+      title = "Sequences",
+      section = 3,
+      text =
+        [
+          "`#[1, 2, 3]` is a list written out: `1 :: 2 :: 3 :: Nil`. (The",
+          "`#` is because bare brackets are the grades'.) The same form is",
+          "a pattern, of exactly that many elements."
+        ],
+      examples =
+        [
+          ("#[1, 2, 3]", ""),
+          ("second : (xs : [] List Int) -> Int\nsecond #[_, y] = y\nsecond _ = 0", ""),
+          ("second #[10, 20]", "")
+        ]
+    },
+    Step {
+      title = "Indexed families",
+      section = 3,
+      text =
+        [
+          "`data T : kind where` gives each constructor its whole type, so",
+          "each can say which `T` it builds: a vector's length is in its",
+          "type. A variable a signature mentions but does not bind, like",
+          "`n` and `a`, is bound for you, implicitly.",
+          "",
+          "`@seq` names the constructors a literal `#[..]` of the type is",
+          "built with, so a literal gets its length into its type too."
+        ],
+      examples =
+        [
+          ("@seq(nil = VNil, cons = VCons)\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*", ""),
+          ("VCons 1 (VCons 2 VNil)", ""),
+          ("(#[1, 2, 3] : Vec (S (S (S Z))) Int)", "")
+        ]
+    },
+    Step {
+      title = "Matching teaches the types",
+      section = 3,
+      text =
+        [
+          "Matching a vector of length `S n` against `VNil` would need",
+          "`S n` to be `Z`, which it cannot be: so there is no `VNil` case",
+          "to write. In the `VCons` case, the checker knows the length."
+        ],
+      examples =
+        [
+          ("vhead : (v : [0..1] Vec (S n) a) -> a\nvhead (VCons x xs) = x", ""),
+          ("vhead (VCons 7 VNil)", "")
+        ]
+    },
+    Step {
+      title = "Computing in types",
+      section = 3,
+      text =
+        [
+          "A recursive function that is sure to finish can compute in a",
+          "type. `plus` recurs on a smaller `Nat` each time, so appending",
+          "gives a vector as long as both."
+        ],
+      examples =
+        [
+          ("plus : Nat -> Nat -> Nat\nplus Z m = m\nplus (S n) m = S (plus n m)", ""),
+          ("append : Vec n a -> Vec m a -> Vec (plus n m) a\nappend VNil ys = ys\nappend (VCons x xs) ys = VCons x (append xs ys)", ""),
+          ("append (VCons 1 VNil) (VCons 2 (VCons 3 VNil))", "")
+        ]
+    },
+    Step {
+      title = "Proofs",
+      section = 3,
+      text =
+        [
+          "An equality is a data type with one constructor, `Refl`, that",
+          "only fits when both sides are the same. Matching on it teaches",
+          "the checker they are, and a recursive function over proofs is",
+          "a proof by induction."
+        ],
+      examples =
+        [
+          ("data Eq : Nat -> Nat -> Type where\n  Refl : Eq x x\nuse Eq.*", ""),
+          ("cong : Eq x y -> Eq (S x) (S y)\ncong Refl = Refl", ""),
+          ("plusZero : (n : Nat) -> Eq (plus n Z) n\nplusZero Z = Refl\nplusZero (S k) = cong (plusZero k)", ""),
+          ("(Refl : Eq (plus (S Z) (S Z)) (S (S Z)))", "")
+        ]
+    },
+    Step {
+      title = "Erased proofs",
+      section = 3,
+      text =
+        [
+          "A proof is usually only there for the checker: given at grade",
+          "`0`, it is erased. It can still be matched on when its type",
+          "leaves it one constructor, since then there is nothing to look",
+          "at. (That it really is `Refl` is safe to assume because erased",
+          "code must be total: see the effects section.)"
+        ],
+      examples =
+        [
+          ("cast : (p : [0] Eq n m) -> Vec n a -> Vec m a\ncast Refl v = v", ""),
+          ("cast Refl (VCons 1 VNil)", "")
+        ]
+    },
+    Step {
+      title = "Impossible",
+      section = 3,
+      text =
+        [
+          "`Fin n` is the numbers below `n`, so there is no `Fin Z`. An",
+          "equation can say a case cannot happen with `impossible`, and",
+          "the checker makes sure it is right."
+        ],
+      examples =
+        [
+          ("data Fin : Nat -> Type where\n  FZ : Fin (S n)\n  FS : Fin n -> Fin (S n)\nuse Fin.*", ""),
+          ("noFin : Fin Z -> Int\nnoFin i impossible", ""),
+          ("nope : Nat -> Int\nnope n impossible", "not impossible")
+        ]
+    },
+    Step {
+      title = "Rows",
+      section = 4,
+      text =
+        [
+          "What a function does besides give a result goes after its type:",
+          "`a -> b ! e`. The row `e` lists its effects; with none there is",
+          "none, and the function is total."
+        ],
+      examples =
+        [
+          ("Int -> Int ! Div", ""),
+          ("{e : Effect} -> (Int -> Int ! e) -> Int ! e", "")
+        ]
+    },
+    Step {
+      title = "Div",
+      section = 4,
+      text =
+        [
+          "`Div` is the effect of maybe never finishing. A recursion whose",
+          "argument does not get smaller each time round, as the checker",
+          "sees it, has to say `! Div`. It runs all the same.",
+          "",
+          "Or `@terminating`, on the line before the signature, vouches that",
+          "it ends: a promise nothing checks."
+        ],
+      examples =
+        [
+          ("count : (n : [] Int) -> Int\ncount n = if n == 0 then 0 else count (n - 1)", "count may not terminate"),
+          ("count : (n : [] Int) -> Int ! Div\ncount n = if n == 0 then 0 else count (n - 1)", ""),
+          ("count 3", ""),
+          ("@terminating\ncountdown : (n : [] Int) -> Int\ncountdown n = if n < 1 then 0 else countdown (n - 1)", ""),
+          ("countdown 3", "")
+        ]
+    },
+    Step {
+      title = "Types are total",
+      section = 4,
+      text =
+        [
+          "Nothing with effects gets into a type, where it could not keep",
+          "its promise: a `count 1` in a type might never be finished.",
+          "Nor into an erased argument, which is never run."
+        ],
+      examples =
+        [
+          ("data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\nuse IEq.*", ""),
+          ("(IRefl : IEq (count 1) 0)", "a type must be pure"),
+          ("(\\(n : [0] Int) -> 1) (count 5)", "an erased argument must be pure")
+        ]
+    },
+    Step {
+      title = "Your own effects",
+      section = 4,
+      text =
+        [
+          "`effect` declares an effect and its operations. Calling one",
+          "performs it; `handle` says what that does, and `k` in a clause",
+          "is the rest of the computation, to go on with."
+        ],
+      examples =
+        [
+          ("effect Ask where\n  ask : () -> Int", ""),
+          ("sum3 : () -> Int ! Ask\nsum3 u = ask () + ask () + ask ()", ""),
+          ("handle sum3 () with\n  ask _ k -> k 10", "")
+        ]
+    },
+    Step {
+      title = "Not going on",
+      section = 4,
+      text =
+        [
+          "A clause that never uses `k` is an exception: what it gives is",
+          "what the whole `handle` gives. `return` says what becomes of",
+          "the value when there is no exception."
+        ],
+      examples =
+        [
+          ("effect Fail where\n  fail : () -> Int", ""),
+          ("safeDiv : (a : [] Int) -> (b : [] Int) -> Int ! Fail\nsafeDiv a b = if b == 0 then fail () else a / b", ""),
+          ("handle safeDiv 7 0 with\n  return x -> x\n  fail _ k -> 0", "")
+        ]
+    },
+    Step {
+      title = "Going on twice",
+      section = 4,
+      text =
+        [
+          "`k` can be used more than once: here, to try both answers. How",
+          "often a clause resumes is `k`'s grade, worked out from the",
+          "clause itself. More than once needs the operation to allow it,",
+          "with `@many`. Unmarked, an operation is resumed at most once,",
+          "which is what lets it run on a stack."
+        ],
+      examples =
+        [
+          ("effect Choose where\n  @many flip : () -> Bool", ""),
+          ("pick : () -> Int ! Choose\npick u = if flip () then 1 else 10", ""),
+          ("handle pick () with\n  flip _ k -> k True + k False", "")
+        ]
+    },
+    Step {
+      title = "Polymorphic effects",
+      section = 4,
+      text =
+        [
+          "A row variable, bound for you like any other, lets a function",
+          "take whatever effects the functions it is given have."
+        ],
+      examples =
+        [
+          ("twice : (f : [] (() -> Int ! e)) -> Int ! e\ntwice f = f () + f ()", ""),
+          ("handle twice sum3 with\n  ask _ k -> k 1", "")
+        ]
+    },
+    Step {
+      title = "Different effects, one row",
+      section = 4,
+      text =
+        [
+          "One row variable is enough for a function that runs two others:",
+          "`compose f g` does what each does, and a function with fewer",
+          "effects fits where more are allowed. `sum3` asks and `noisy`",
+          "logs, so composing them is at `{Ask, Log}`."
+        ],
+      examples =
+        [
+          ("effect Log where\n  log : () -> ()", ""),
+          ("noisy : Int -> Int ! Log\nnoisy n = let u = log () in n", ""),
+          ("compose : (f : b -> c ! e) -> (g : a -> b ! e) -> (x : a) -> c ! e\ncompose f g x = f (g x)", ""),
+          ("both u = compose noisy sum3 u", ""),
+          ("handle (handle both () with { ask _ k -> k 1 }) with { log _ k -> k () }", "")
+        ]
+    },
+    Step {
+      title = "Resumed more than once",
+      section = 4,
+      text =
+        [
+          "A row variable's kind is `Effect`: effects resumed at most once,",
+          "which lets code polymorphic in it keep its continuations on a",
+          "stack. `Choose`, with an `@many` operation, is `Effect []`, so",
+          "`twice` refuses it. A function that takes such effects binds",
+          "its row variable at `Effect []`, and takes the others too."
+        ],
+      examples =
+        [
+          ("handle twice pick with\n  flip _ k -> k True + k False", "these effects may be resumed more than once"),
+          ("twiceM : {e : Effect []} -> (f : [] (() -> Int ! e)) -> Int ! e\ntwiceM f = f () + f ()", ""),
+          ("handle twiceM pick with\n  flip _ k -> k True + k False", "")
+        ]
+    },
+    Step {
+      title = "Naming a row",
+      section = 4,
+      text =
+        [
+          "`effect Asking = {Ask, Div}` names a row, to use wherever an",
+          "effect goes. It is a definition like any other, of a term of",
+          "type `Effect`."
+        ],
+      examples =
+        [
+          ("effect Asking = {Ask, Div}", ""),
+          ("sum6 : () -> Int ! Asking\nsum6 u = sum3 () + sum3 ()", ""),
+          ("handle sum6 () with\n  ask _ k -> k 2", "")
+        ]
+    },
+    Step {
+      title = "The world",
+      section = 4,
+      text =
+        [
+          "The runtime handles the effects in `Eff`, as Meadow's does:",
+          "`Console`, `Fs`, `Process`, `Random`, `Time`, `Test` and `Div`.",
+          "An operation of theirs nothing else handles, it does. (The",
+          "tutorial lists them all.)",
+          "",
+          "`Console` only writes strings, with `putStr`; `putStrLn` and",
+          "`printInt` are prelude functions over it."
+        ],
+      examples =
+        [
+          ("putStrLn \"hello\"", ""),
+          ("intBetween 1 7", ""),
+          ("exists \"README.md\"", "")
+        ]
+    },
+    Step {
+      title = "Loaded dice",
+      section = 4,
+      text =
+        [
+          "The world's effects are effects like any other, so a handler of",
+          "your own can take one: here, to test code that rolls dice with",
+          "dice that always land in the middle. An operation takes as many",
+          "arguments as its type has arrows, and `intBetween` takes two."
+        ],
+      examples =
+        [
+          ("dice : () -> Int ! Random\ndice () = intBetween 1 7", ""),
+          ("handle dice () + dice () with\n  nextInt _ k -> k 4\n  intBetween lo hi k -> k ((lo + hi) / 2)\n  nextSeed _ k -> k 0", "")
+        ]
+    },
+    Step {
+      title = "Giving up",
+      section = 4,
+      text =
+        [
+          "`abort` gives up, with a message. It is an effect, `Abort`, so",
+          "a function that may give up says so, and a handler can carry",
+          "on instead. Unhandled, it writes the message to standard error",
+          "and exits with status 1."
+        ],
+      examples =
+        [
+          ("halve : (n : [] Int) -> Int ! Abort\nhalve n = if n % 2 == 0 then n / 2 else abort \"odd\"", ""),
+          ("handle halve 7 with\n  abort m k -> let u = putErr m in 0", "")
+        ]
+    },
+    Step {
+      title = "Cells",
+      section = 4,
+      text =
+        [
+          "A `Ref` is a cell that may be shared: held in many places, and",
+          "changed through any of them. Making, reading and writing one is",
+          "the effect `Mut`, which the runtime does itself, with no",
+          "operations a handler could take. A union-find of type",
+          "variables, or a function tied to itself through a cell, wants",
+          "one; `Std.Ref` has `modify`, `swap` and the rest."
+        ],
+      examples =
+        [
+          ("counter : () -> Int ! Mut\ncounter u = let r = newRef 0 in let w = setRef r 41 in getRef r + 1", ""),
+          ("counter ()", "")
+        ]
+    },
+    Step {
+      title = "main",
+      section = 4,
+      text =
+        [
+          "A program with a `main` runs it: `main : () -> () ! Eff` may do",
+          "what the runtime handles, and nothing else, which is checked",
+          "before it runs. Defining one here doesn't run it; `main ()`",
+          "does."
+        ],
+      examples =
+        [
+          ("main : () -> () ! Eff\nmain () = let u = putStrLn \"Hello, Idyll!\" in printInt (6 * 7)", ""),
+          ("main ()", "")
+        ]
+    },
+    Step {
+      title = "Under their types",
+      section = 5,
+      text =
+        [
+          "A constructor lives under its type, `Suit.Hearts`, even in the",
+          "module that declares it, so two types may share a constructor's",
+          "name. `use Suit.*` brings them all into scope bare, and",
+          "`use Suit (Spades)` just the ones named."
+        ],
+      examples =
+        [
+          ("data Suit = Hearts | Spades", ""),
+          ("Hearts", "name not in scope: Hearts"),
+          ("Suit.Hearts", ""),
+          ("use Suit (Spades)", ""),
+          ("Spades", "")
+        ]
+    },
+    Step {
+      title = "One name, several meanings",
+      section = 5,
+      text =
+        [
+          "What a module defines and what its `use`s bring are one layer, so",
+          "two things of one name there are no clash: the name is overloaded,",
+          "and the type wanted where it is used says which is meant. A local",
+          "name shadows instead, and so does your own name the prelude also",
+          "has. When nothing settles it, the error lists every meaning."
+        ],
+      examples =
+        [
+          ("use Std.Collections.List (length)", ""),
+          ("use Std.Collections.Array (length)", ""),
+          ("(length (1 :: 2 :: Nil), length #[4; 5])", "")
+        ]
+    },
+    Step {
+      title = "Packages",
+      section = 5,
+      text =
+        [
+          "A package is a directory with `src/`: `src/Main.idl` is its root,",
+          "and `src/Math.idl` is the module `Math`, which another module",
+          "reaches with `use App.Math (double)`, `use Math as M` (then",
+          "`M.double`), or `App.Math.double` written in full. A name is",
+          "private to its module until it says `@pub(pkg)`, or `@pub` for",
+          "other packages too. The REPL is one module; `idyll run dir`",
+          "builds and runs a package. Here, the prelude's own `List`, in full:"
+        ],
+      examples =
+        [
+          ("List.Nil : List Int", ""),
+          ("Maybe.Just (List.Nil : List Int)", "")
+        ]
+    },
+    Step {
+      title = "Dependencies",
+      section = 5,
+      text =
+        [
+          "`idyll init` makes a package and `idyll run` runs it, as cargo",
+          "does. Its `Idyll.toml` names what it depends on, `Util = { path =",
+          "\"../util\" }` or `Json = { git = \"...\", version = \"1.2.0\" }`,",
+          "and `idyll.lock` pins each git dependency's commit until",
+          "`idyll update`. A package is checked against the compiled ones it",
+          "uses, and only what they make `@pub` crosses, bodies and all: a",
+          "library's function computes in your types as your own would.",
+          "Unchanged packages are not compiled again. A library offers:"
+        ],
+      examples =
+        [
+          ("@pub\nquadruple : Int -> Int\nquadruple n = n * 4", ""),
+          ("quadruple 10", "")
+        ]
+    },
+    Step {
+      title = "The standard library",
+      section = 5,
+      text =
+        [
+          "Every package has `Std`, the standard library, and needs no line in",
+          "`Idyll.toml` for it; nothing of it is in scope until a `use` brings",
+          "it. Laid out as Meadow's is: `Std.Collections` has lists, `Vec`s",
+          "whose length is in their type, arrays, mutable arrays, Meadow's",
+          "RRB `Vector`, and maps and sets, in order (`Map`, `Set`) or hashed",
+          "(`HashMap`); `Std.Num` has integers, naturals with proofs about",
+          "them, and `Fin` indices; and there are equality, `Maybe`, `Result`,",
+          "`Either`, pairs and dependent pairs, sorting, strings, files, and",
+          "effects for exceptions, state and generators. `:find Std.` lists it",
+          "all."
+        ],
+      examples =
+        [
+          ("use Std.Collections.List (map, reverse)", ""),
+          ("reverse (map (\\(x : Int) -> x * 2) #[1, 2, 3])", ""),
+          ("use Std.Collections.Vec as Indexed\nuse Std.Num.Fin.Fin.*", ""),
+          ("Indexed.index (FS FZ) (Indexed.fromList #[10, 20, 30])", ""),
+          ("use Std.Collections.Vector (Vector, pushBack, pushFront, empty, toList)", ""),
+          ("toList (pushFront (pushBack (pushBack empty 2) 3) 1)", ""),
+          ("use Std.Collections.HashMap as HashMap", ""),
+          ("HashMap.lookup \"ada\" (HashMap.insert \"ada\" 36 HashMap.empty)", "")
+        ]
+    }
+  ]

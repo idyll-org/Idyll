@@ -1,0 +1,134 @@
+-- Recheck: what this compiler elaborates, checked again by Strata's own
+-- checker of Core (`Strata.Check`), which is not the elaborator that made
+-- it. Why: a check of the elaborator's output that does not share its
+-- bugs. The elaborator and Strata.Check share the kernel's evaluator and
+-- unifier, but not the rules: what one lets through for a reason of its
+-- own, the other has to accept for its own reason.
+--
+-- Each declaration of the program's own (not the prelude's, which every
+-- program has) is checked where the elaborator left it:
+--
+-- - a top-level `let`, its right-hand side against the type its binder
+--   has, in the context of the definitions before it;
+-- - a recursive definition, its body against its constant's type, in the
+--   context it was checked in, which for one inside another definition has
+--   that one's variables;
+-- - the program's expression (or `main ()`), against its type, in the
+--   context of every definition.
+--
+-- Strata.Check is blind to grades (it checks every binder as if of grade
+-- ω), so this says nothing of how often a variable is used: that is
+-- `Usage`'s.
+
+use Std.St (getRef, setRef, runSt)
+use Strata.Core (Core, Note)
+use Strata.Core as C
+use Strata.Tc (Meta)
+use Strata.Ctx (Ctx, Binder)
+use Strata.Ctx as X
+use Idyll.Elab (solutionOf)
+use Strata.Eval (quote, splitComp)
+use Strata.Check as Ch
+use Strata.Check (Verdict)
+use Idyll.Check (Checked, checkedAgainst)
+use Idyll.Rename
+use Idyll.Interface
+use Std.Collections.HashMap as Hm
+use Std.Collections.Vector as V
+use Std.String as S
+use Std.Maybe as M
+use Std.Maybe.Maybe.*
+
+-- A module checked against the packages it depends on, then each of its
+-- declarations checked again: a line each, `name: verdict`. `(errors)` if
+-- checking it found something wrong, as there is nothing sound to check
+-- again then.
+@pub fun recheck (m : Renamed) (deps : [Compiled]) : String =
+  runSt (\() ->
+    let c = checkedAgainst m False deps in
+    if not (V.isEmpty (getRef c.tc.errors)) then "(errors)"
+    else S.join "\n" (V.map (\l -> fst l ++ ": " ++ Ch.verdictText (snd l)) (verdicts c m.first)))
+
+-- Whether a term has an error in it, but for a goal's, `?name`, which stands
+-- for a term not written yet and is said to be one.
+fun hasError (c : Core) : Bool =
+  let written = C.transform c 0 (\x d -> match x with | Core.Runtime (Note.Goal _) _ -> Just (Core.Type 0) | _ -> None) in
+  C.anyNode written (\x -> match x with | Core.Error -> True | _ -> False)
+
+-- Each of the program's own declarations, by name, and what Strata.Check
+-- said of it.
+fun verdicts (c : Checked s) (first : Int) : [(String, Verdict)] ! { St s | e } =
+  let tc = c.tc in
+  let cx = Ch.checker tc (Ch.ctorsFromTc tc) in
+  -- Strata.Check is handed Core with every solved metavariable its
+  -- solution, as a compiled package keeps it (`Core.zonked`)
+  let metas = getRef tc.metas in
+  let solutions = V.map (\i -> match V.get metas i with | Just (Meta.Solved v _) -> Just (solutionOf tc i v) | _ -> None) (V.range 0 (V.len metas)) in
+  -- a recursive definition is a function, performing nothing as it is
+  -- defined (`decl`); a top-level `let` and the program's expression run
+  -- as the program starts, so may perform what the runtime handles
+  -- (`run`), the prelude's `Eff`
+  --
+  -- `Core.Error` stands for what is wrong, which has been reported, and is
+  -- of every type to the kernel: a declaration with one in it, where nothing
+  -- was, says something nobody checked, so it is refused here
+  let sound = \ty term verdict -> if hasError ty or hasError term then Verdict.Rejected "error" "it has an error in it that was not reported" else verdict () in
+  let declAllowing = \ctx ty0 term0 allowed ->
+    let ty = C.zonked ty0 solutions in
+    let term = C.zonked term0 solutions in
+    sound ty term (\() -> Ch.definitionAllowing cx ctx ty (Just term) allowed)
+  in
+  let decl = \ctx ty0 term0 ->
+    let ty = C.zonked ty0 solutions in
+    let term = C.zonked term0 solutions in
+    sound ty term (\() -> Ch.definition cx ctx ty (Just term))
+  in
+  let run = \ctx ty term -> declAllowing ctx ty term c.world in
+  -- A top-level `let` with effects has them in its type (`boom : Void !
+  -- Abort`), for what uses it to have too (`Elab`). That is the
+  -- elaborator's to hold it to: to Strata.Check it is a variable of what
+  -- it gives, as the `let` it is in the program performed them already.
+  let gives = \ty -> fst (splitComp tc ty) in
+  let wc = setRef tc.constants (Hm.map gives (getRef tc.constants)) in
+  let ofValue = \b -> match b with | Binder.Binder i n ty k g -> Binder.Binder i n (gives ty) k g in
+  let top = { c.top | binders = V.map ofValue c.top.binders } in
+  -- the `let`s are the innermost binders of the top-level context, one
+  -- each, in the order the program wraps them (`Elab.wrapLets`)
+  let rhss = V.concatMap (\w -> match w with | Just (x, rhs) -> [(x, rhs)] | None -> []) c.lets in
+  let base = top.lvl - V.len rhss in
+  let lets =
+    V.concatMap
+      (\i ->
+        let l = base + i in
+        match (V.get rhss i, X.keyAt top l) with
+        | (Just (x, rhs), Just u) ->
+            if u < first then []
+            else
+              let ctx = X.prefix top l in
+              [(x, run ctx (quote tc l (X.typeAt top l)) rhs)]
+        | _ -> [])
+      (V.range 0 (V.len rhss))
+  in
+  let names = getRef tc.recNames in
+  -- (one inside a definition has that one's variables too)
+  let within = getRef tc.front.within in
+  let recs =
+    V.concatMap
+      (\d ->
+        match d with
+        | (u, l, body) ->
+            if u < first then []
+            else
+              (match Hm.lookup u (getRef tc.constants) with
+               | Just ty ->
+                   let ctx = match Hm.lookup u within with | Just (cx : Ctx) -> { cx | binders = V.map ofValue cx.binders } | None -> X.prefix top l in
+                   [(Hm.getOr "?" u names, decl ctx (quote tc l ty) body)]
+               | None -> []))
+      (getRef tc.recDefs)
+  in
+  let body =
+    match c.answer with
+    | Just (core, ty) -> [("(expression)", run top ty core)]
+    | None -> []
+  in
+  V.concat [lets, recs, body]

@@ -1,0 +1,758 @@
+-- Declarations: data types, effects and their operations, and natives,
+-- each a constant of the type it is declared with. Ported from
+-- `compiler/idyllic-typecheck/src/elab.rs` (data types), `handlers.rs`
+-- (effects) and `natives.rs`; and the context every module starts in.
+--
+-- `data T (a : k) .. = C t .. | ..` declares
+--
+--     T : (a : k) -> .. -> Type
+--     C : {a : k} -> .. -> t -> .. -> T a ..
+--
+-- a constructor taking the type's parameters implicitly and erased, and its
+-- fields once each. `data T .. : kind where C : ty` gives the constructors'
+-- types in full, which may choose the type's indices.
+--
+-- `effect E (a : k) where op : a -> b` declares `E : (a : k) -> Effect`,
+-- and `op : {a : k} -> a -> b ! E a`: the effect on its last arrow.
+
+use Std.St (StRef, newRef, getRef, setRef)
+use Strata.Hir (Icit, Literal)
+use Strata.Core (Core, Builtin, Prim)
+use Strata.Core as C
+use Idyll.Num as N
+use Strata.Value (Value, Elim)
+use Strata.Value as Va
+use Strata.Grade (Grade)
+use Strata.Grade as G
+use Strata.Tc (Tc, CtorInfo, EffectInfo, OpInfo)
+use Idyll.Elab (Checker)
+use Strata.Tc as T
+use Strata.Eval (force, apply, eval, quote, toPoly)
+use Strata.Unify (sortOf)
+use Strata.Ctx (Ctx, Info)
+use Strata.Ctx as X
+use Idyll.Elab (checkType, generalise, beforeSig, generalisedNote, anyTypeMark, inferType, declareConstant, manyEffectKind, keyOf, hirOf)
+use Strata.Hir (Ident)
+use Strata.Hir as H
+use Idyll.Rename
+use Lingua.Lang (Meta)
+use Idyll.Positivity (Shape, Part, effectShape)
+use Idyll.Closing (closeType, knownCore)
+use Std.Collections.Vector as V
+use Std.Collections.HashMap as Hm
+use Std.Collections.HashMap (HashMap)
+use Std.Maybe as M
+use Std.Maybe.Maybe.*
+use Std.String as S
+
+-- --- the declarations, read off the renamed program's tables -----------------
+
+record DataDecl = {
+  at : Meta,
+  name : Ident,
+  params : [(Ident, Maybe HirExpr)],
+  kind : Maybe HirExpr,
+  ctors : [CtorDecl],
+  seq : Maybe (Ident, Ident)
+}
+
+data CtorShape = Fields [HirExpr] | Sig HirExpr
+
+data CtorDecl = CtorDecl Meta Ident CtorShape
+
+record EffectDecl = {
+  name : Ident,
+  params : [(Ident, Maybe HirExpr)],
+  ops : [OpDecl]
+}
+
+data OpDecl = OpDecl Meta Ident HirExpr Bool
+
+data NativeDecl = NativeDecl Meta Ident HirExpr
+
+fun paramsOf (h : HirArena) (ps : [HirTypeParam]) : [(Ident, Maybe HirExpr)] =
+  V.map (\p -> (identOf h (hirTypeParamName h p), hirTypeParamKindSig h p)) ps
+
+fun dataOf (h : HirArena) (d : HirData) : DataDecl =
+  DataDecl {
+    at = metaHirData h d,
+    name = identOf h (hirDataName h d),
+    params = paramsOf h (hirDataParams h d),
+    kind = hirDataKindSig h d,
+    ctors =
+      V.map
+        (\c ->
+          match (h, c) with
+          | HirCtorFields n ts -> CtorDecl.CtorDecl (metaHirCtor h c) (identOf h n) (CtorShape.Fields ts)
+          | HirCtorSig n ty -> CtorDecl.CtorDecl (metaHirCtor h c) (identOf h n) (CtorShape.Sig ty))
+        (hirDataCtors h d),
+    seq = M.map (\q -> (identOf h (hirSeqPairNil h q), identOf h (hirSeqPairCons h q))) (hirDataSeq h d)
+  }
+
+fun effectOf (h : HirArena) (e : HirEffect) : EffectDecl =
+  EffectDecl {
+    name = identOf h (hirEffectName h e),
+    params = paramsOf h (hirEffectParams h e),
+    ops = V.map (\o -> OpDecl.OpDecl (metaHirOp h o) (identOf h (hirOpName h o)) (hirOpTy h o) (hirOpMany h o)) (hirEffectOps h e)
+  }
+
+fun nativeOf (h : HirArena) (n : HirNative) : NativeDecl = NativeDecl.NativeDecl (metaHirNative h n) (identOf h (hirNativeName h n)) (hirNativeTy h n)
+
+fun pi (name : String) (grade : Grade) (icit : Icit) (dom : Core) (cod : Core) : Core =
+  Core.Pi name icit (C.grade grade) (C.grade G.defaultInType) dom cod
+
+fun declare (tc : Checker s) (x : Ident) (name : String) (ty : Core) =
+  setRef tc.declared (V.pushBack (getRef tc.declared) (H.uniqueOf x, name, ty))
+
+-- The parameters `(a : k) ..` checked, each under the ones before: their
+-- kinds, and the context with them bound.
+fun paramKinds (tc : Checker s) (ctx : Ctx) (params : [(Ident, Maybe HirExpr)]) : ([Core], Ctx) ! { St s | e } =
+  V.foldl
+    (\acc p ->
+      match (acc, p) with
+      | ((ks, under), (x, kind)) ->
+          let (kC, kV) =
+            match kind with
+            | Just k -> checkType tc under k
+            | None -> (Core.Type 0, Value.Type 0)
+          in
+          let w = closeType tc under False in
+          (V.pushBack ks (knownCore tc under.lvl kC kV), X.bind under (Just x) (H.textOf x) kV))
+    ([], ctx)
+    params
+
+-- The parameters bound again, from their kinds.
+fun bindParams (tc : Checker s) (ctx : Ctx) (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) : Ctx ! { St s | e } =
+  V.foldl
+    (\c pk -> match pk with | ((x, _), k) -> X.bind c (Just x) (H.textOf x) (eval tc c.env k))
+    ctx
+    (V.zip params ks)
+
+-- `{a : k} -> .. -> ty`, the parameters implicit and erased.
+fun underParams (params : [(Ident, Maybe HirExpr)]) (ks : [Core]) (ty : Core) (grade : Grade) (icit : Icit) : Core =
+  V.foldl (\acc pk -> match pk with | ((x, _), k) -> pi (H.textOf x) grade icit k acc) ty (V.reverse (V.zip params ks))
+
+-- --- data types ----------------------------------------------------------------------
+
+-- The module's data types: all their kinds first, then all the
+-- constructors, so that a constructor may mention any of them.
+-- And their shapes, for positivity, which is checked once every effect's
+-- operations are declared.
+@pub fun declareDatas (tc : Checker s) (ctx : Ctx) (rows : [HirData]) : (Ctx, [Shape]) ! { St s | e } =
+  let datas = V.map (\d -> dataOf (hirOf tc) d) rows in
+  let inherited = inheritedLevels tc (hirOf tc) datas in
+  let (ctx1, kinds) =
+    V.foldl
+      (\acc (d : DataDecl) ->
+        match acc with
+        | (c, kinds) ->
+            let (ks, under) = paramKinds tc c d.params in
+            let (kind, indices) =
+              match d.kind with
+              -- one with a field that is a large record lives where it does
+              | None ->
+                  (match Hm.lookup (H.uniqueOf d.name) inherited with
+                   | Just n ->
+                       let w = setRef tc.large (Hm.insert (H.uniqueOf d.name) n (getRef tc.large)) in
+                       (Core.Type n, 0)
+                   | None -> (Core.Type 0, 0))
+              | Just k ->
+                  let (kC0, kV) = checkType tc under k in
+                  let wk = closeType tc under False in
+                  let kC = knownCore tc under.lvl kC0 kV in
+                  let (indices, last) = telescopeEnd tc under.lvl kV in
+                  (match last with
+                   | Value.Type 0 -> (kC, indices)
+                   | Value.Error -> (kC, indices)
+                   -- a large data type, one with a type among its fields (a
+                   -- trait with an associated type): its fields may be as
+                   -- large as it is
+                   | Value.Type n ->
+                       let w = setRef tc.large (Hm.insert (H.uniqueOf d.name) n (getRef tc.large)) in
+                       (kC, indices)
+                   | _ ->
+                       let w = T.errorAt tc (kindAt tc d) "DataKindNotType" [quote tc (under.lvl + indices) last] [] in
+                       (Core.Type 0, 0))
+            in
+            let ty = underParams d.params ks kind G.default Icit.Explicit in
+            let w = declare tc d.name (H.textOf d.name) ty in
+            let ctors = V.map (\ct -> match ct with | CtorDecl.CtorDecl _ x _ -> H.uniqueOf x) d.ctors in
+            let w2 = setRef tc.datas (Hm.insert (H.uniqueOf d.name) ctors (getRef tc.datas)) in
+            (declareConstant tc c d.name (eval tc c.env ty), V.pushBack kinds (ks, indices)))
+      (ctx, [])
+      datas
+  in
+  let (ctx2, shapes) =
+    V.foldl
+      (\acc dk ->
+        match (acc, dk) with
+        | ((c, shapes), (d, (ks, indices))) ->
+            let (c2, fields) = declareCtors tc c d ks indices in
+            let w = declareSeq tc d in
+            (c2, V.pushBack shapes (Shape.Shape (H.uniqueOf d.name) (H.textOf d.name) c.lvl (V.len d.params) fields)))
+      (ctx1, [])
+      (V.zip datas kinds)
+  in
+  (ctx2, shapes)
+
+-- The data types among `datas` whose kind is not written and that have a
+-- field of a large data type (a trait whose superclass has an associated
+-- type, a record holding such a trait's record): the universe each lives
+-- in, as large as the largest such field's (`Checker::inherited_levels`).
+fun inheritedLevels (tc : Checker s) (h : HirArena) (datas : [DataDecl]) : HashMap Int Int ! { St s | e } =
+  let written =
+    V.foldl
+      (\acc (d : DataDecl) ->
+        match M.andThen (\k -> writtenLevel h k) d.kind with
+        | Just n -> Hm.insert (H.uniqueOf d.name) n acc
+        | None -> acc)
+      (getRef tc.large)
+      datas
+  in
+  inheritRound h datas written Hm.empty
+
+fun inheritRound (h : HirArena) (datas : [DataDecl]) (levels : HashMap Int Int) (out : HashMap Int Int) : HashMap Int Int =
+  let (levels2, out2, changed) =
+    V.foldl
+      (\acc (d : DataDecl) ->
+        match acc with
+        | (lv, o, ch) ->
+            if M.isSome d.kind then acc
+            else
+              let u = H.uniqueOf d.name in
+              let n = V.foldl (\m f -> match M.andThen (\x -> Hm.lookup x lv) (headUnique h f) with | Just k -> if k > m then k else m | None -> m) 0 (fieldTypes h d) in
+              if n > 0 and Hm.getOr 0 u lv < n then (Hm.insert u n lv, Hm.insert u n o, True) else acc)
+      (levels, out, False)
+      datas
+  in
+  if changed then inheritRound h datas levels2 out2 else out2
+
+-- A data type's fields' types: its constructors' fields, or the domains of
+-- their signatures.
+fun fieldTypes (h : HirArena) (d : DataDecl) : [HirExpr] =
+  V.concatMap
+    (\c ->
+      match c with
+      | CtorDecl.CtorDecl _ x (CtorShape.Fields ts) -> ts
+      | CtorDecl.CtorDecl _ x (CtorShape.Sig ty) -> domains h ty [])
+    d.ctors
+
+fun domains (h : HirArena) (t : HirExpr) (acc : [HirExpr]) : [HirExpr] =
+  match (h, t) with
+  | HirExprPi x icit g dom cod -> domains h cod (V.pushBack acc dom)
+  | _ -> acc
+
+fun headUnique (h : HirArena) (t : HirExpr) : Maybe Int =
+  match (h, t) with
+  | HirExprVar x -> V.get (hirIdentUniques h x) 0
+  | HirExprApp f a -> headUnique h f
+  | _ -> None
+
+-- `Type n`, as a kind is written.
+fun writtenLevel (h : HirArena) (k : HirExpr) : Maybe Int =
+  match (h, k) with
+  | HirExprApp f n ->
+      (match ((h, f), (h, n)) with
+       | (HirExprType, HirExprLit (Literal.Int m)) -> Just m
+       | _ -> None)
+  | _ -> None
+
+-- The constructors of a data type, and all their fields, for positivity:
+-- each with the size of the context it is in, its type, its constructor and
+-- where it is written.
+fun declareCtors (tc : Checker s) (ctx : Ctx) (d : DataDecl) (ks : [Core]) (indices : Int) : (Ctx, [(Part, Int, Value, String, Meta)]) ! { St s | e } =
+  -- the parameters again, now that the type itself is in scope
+  let params = bindParams tc ctx d.params ks in
+  let n = V.len d.params in
+  V.foldl
+    (\acc tagged ->
+      match (acc, tagged) with
+      | ((c, fieldsSoFar), (tag, CtorDecl.CtorDecl at x shape)) ->
+          let declared =
+            match shape with
+            | CtorShape.Fields fields ->
+                if indices == 0 then Just (ctorFields tc d params fields)
+                else
+                  let w = T.errorAt tc at "IndexedNeedsSignatures" [] [H.textOf d.name] in
+                  None
+            | CtorShape.Sig sig -> Just (ctorSig tc d params ctx.lvl (H.textOf x) sig indices)
+          in
+          (match declared with
+           | None -> (declareConstant tc c x Value.Error, fieldsSoFar)
+           | Just (ty0, implicit, fields, found) ->
+               let ty = eval tc c.env (underParams d.params ks ty0 G.zero Icit.Implicit) in
+               let w = declare tc d.name (H.textOf d.name ++ "." ++ H.textOf x) (quote tc c.lvl ty) in
+               let info = CtorInfo.CtorInfo (H.textOf x) (H.uniqueOf d.name) tag (n + implicit) fields in
+               let w2 = setRef tc.ctors (Hm.insert (H.uniqueOf x) info (getRef tc.ctors)) in
+               let w3 = setRef tc.opens (Hm.insert (H.uniqueOf x) (fieldOpens tc shape (V.concatMap (\f -> match f with | (Part.Field, l, v, _) -> [(l, v)] | _ -> []) found) fields) (getRef tc.opens)) in
+               (declareConstant tc c x ty, V.append fieldsSoFar (V.map (\f -> match f with | (part, l, v, place) -> (part, l, v, H.textOf x, place)) found))))
+    (ctx, [])
+    (V.zip (V.range 0 (V.len d.ctors)) d.ctors)
+
+-- A data type's `@seq`, noted once its constructors are declared: `nil`
+-- has to be one of them with no fields, and `cons` one with two, an element
+-- and the rest.
+fun declareSeq (tc : Checker s) (d : DataDecl) =
+  match d.seq with
+  | None -> ()
+  | Just (nil, cons) ->
+      let (n, c) = (H.uniqueOf nil, H.uniqueOf cons) in
+      -- an unknown name, which the renamer reported
+      if n < 0 or c < 0 then ()
+      else
+        -- what is wrong with `x` for its place, if anything
+        let unfit =
+          \x u fields what ->
+            let name = H.textOf x in
+            match T.ctorInfo tc u with
+            | Just (CtorInfo.CtorInfo _ dt _ _ fs) if dt == H.uniqueOf d.name ->
+                if fs == fields then None else Just "${name} is ${what}, so it has ${show fields} fields; ${name} has ${show fs}"
+            | _ -> Just "${name} is not a constructor of ${H.textOf d.name}"
+        in
+        match M.orElse (unfit cons c 2 "an element in front of a sequence") (unfit nil n 0 "the empty sequence") with
+        | None -> setRef tc.seqs (Hm.insert (H.uniqueOf d.name) (n, c) (getRef tc.seqs))
+        | Just why -> T.errorAt tc d.at "BadSeq" [] [H.textOf d.name, why]
+
+-- Which of a constructor's `count` fields a type may read off a known
+-- instance: those that are types, and a trait's superclasses.
+fun fieldOpens (tc : Checker s) (shape : CtorShape) (found : [(Int, Value)]) (count : Int) : [Bool] ! { St s | e } =
+  let h = hirOf tc in
+  let names =
+    match shape with
+    | CtorShape.Sig sig -> piNames h sig
+    | _ -> []
+  in
+  let fields = V.drop found (V.len found - count) in
+  let names2 = V.drop names (V.len names - count) in
+  V.map
+    (\i ->
+      match V.get fields i with
+      | Just (lvl, ty) ->
+          (match telescopeEnd tc lvl ty with
+           | (_, Value.Type _) -> True
+           | _ -> S.startsWith "#super" (V.getOr "" names2 i))
+      | None -> False)
+    (V.range 0 count)
+
+-- The names of a signature's explicit binders.
+fun piNames (h : HirArena) (t : HirExpr) : [String] =
+  match (h, t) with
+  | HirExprPi x icit _ _ cod ->
+      let rest = piNames h cod in
+      if icit == Icit.Explicit then V.append [match x with | Just i -> hirIdentText h i | None -> ""] rest else rest
+  | _ -> []
+
+-- The universe a data type lives in: `Type`, unless its kind says more.
+fun dataLevel (tc : Checker s) (d : DataDecl) : Int ! { St s | e } = Hm.getOr 0 (H.uniqueOf d.name) (getRef tc.large)
+
+-- How many function types a type starts with, and what it ends in.
+fun telescopeEnd (tc : Checker s) (lvl : Int) (ty : Value) : (Int, Value) ! { St s | e } =
+  match force tc ty with
+  | Value.Pi name _ _ _ _ cod ->
+      let (n, last) = telescopeEnd tc (lvl + 1) (apply tc cod (Va.vvar lvl name)) in
+      (n + 1, last)
+  | fty -> (0, fty)
+
+-- Where a data type's kind is written, or the type if it is not.
+fun kindAt (tc : Checker s) (d : DataDecl) : Meta ! { St s | e } =
+  match d.kind with
+  | Just k -> metaHirExpr (hirOf tc) k
+  | None -> d.at
+
+-- `C t ..`: the constructor's type under the parameters, `t -> .. -> T a ..`,
+-- each field linear.
+fun ctorFields (tc : Checker s) (d : DataDecl) (params : Ctx) (fields : [HirExpr]) : (Core, Int, Int, [(Part, Int, Value, Meta)]) ! { St s | e } =
+  let (elaborated, under, found) =
+    V.foldl
+      (\acc f ->
+        match acc with
+        | (es, u, fs) ->
+            let (fC, fV, level, _) = inferType tc u f in
+            let w = if level > dataLevel tc d then T.errorAt tc (metaHirExpr (hirOf tc) f) "LargeField" [] [H.textOf d.name, show level] else () in
+            let wc = closeType tc u False in
+            (V.pushBack es (knownCore tc u.lvl fC fV), X.bind u None "_" fV, V.pushBack fs (Part.Field, u.lvl, fV, metaHirExpr (hirOf tc) f)))
+      ([], params, [])
+      fields
+  in
+  let n = V.len d.params in
+  let m = V.len elaborated in
+  let head = Core.Opaque (H.uniqueOf d.name) (H.textOf d.name) in
+  let result =
+    V.foldl
+      (\acc j -> Core.App acc (Core.Var (n + m - j - 1) (H.textOf (fst (V.getOr (d.name, None) d.params j)))))
+      head
+      (V.range 0 n)
+  in
+  let ty = V.foldl (\acc f -> pi "_" G.one Icit.Explicit f acc) result (V.reverse elaborated) in
+  (ty, 0, m, found)
+
+-- Where a signature's domains are written, each in turn.
+fun domPlaces (h : HirArena) (t : HirExpr) : [Meta] =
+  match (h, t) with
+  | HirExprPi _ _ _ dom cod -> V.append [metaHirExpr h dom] (domPlaces h cod)
+  | _ -> []
+
+-- And where what it ends in is.
+fun endPlace (h : HirArena) (t : HirExpr) : Meta =
+  match (h, t) with
+  | HirExprPi _ _ _ _ cod -> endPlace h cod
+  | _ -> metaHirExpr h t
+
+-- `C : ty`: the constructor's type under the parameters, checked to end in
+-- the type at its parameters and then at indices, and how many implicit
+-- arguments and fields it has.
+fun ctorSig (tc : Checker s) (d : DataDecl) (params : Ctx) (paramsAt : Int) (ctor : String) (sig : HirExpr) (indices : Int) : (Core, Int, Int, [(Part, Int, Value, Meta)]) ! { St s | e } =
+  let before = beforeSig tc in
+  let (sigC0, _) = checkType tc params sig in
+  let whole = metaHirExpr (hirOf tc) sig in
+  -- the fields it gives no grade are linear, as a list of fields is
+  let sigC1 = linearFields (hirOf tc) sig sigC0 in
+  let (sigC, sigV, bound) = generalise tc params sig sigC1 before in
+  let wc = closeType tc params True in
+  -- (a type it was generalised over is written nowhere but the signature)
+  let extra = V.replicate bound whole in
+  let (binders, last) = walk tc (X.types params) [] sigV in
+  let n = V.len d.params in
+  let rigidAt = \e l -> match e with | Elim.App (Value.Rigid k _ []) -> k == l | _ -> False in
+  let atParams = \sp -> V.all (\j -> rigidAt (V.getOr Elim.Unbox sp j) (paramsAt + j)) (V.range 0 n) in
+  let forced =
+    match last with
+    | Value.Opaque u _ sp ->
+        if u == H.uniqueOf d.name and V.len sp == n + indices and atParams sp then
+          V.concatMap (\e -> match e with | Elim.App (Value.Rigid l _ []) -> [l] | _ -> []) (V.drop sp n)
+        else
+          let w = T.errorAt tc whole "CtorResult" [] [ctor, H.textOf d.name] in
+          []
+    | Value.Error -> []
+    | _ ->
+        let w = T.errorAt tc whole "CtorResult" [] [ctor, H.textOf d.name] in
+        []
+  in
+  let implicit = V.len (V.takeWhile (\b -> match b with | (_, icit, _, _, _) -> icit == Icit.Implicit) binders) in
+  let erased =
+    V.all
+      (\b -> match b with | (_, _, g, _, _) -> Va.asConstant (toPoly tc g) == Just G.zero)
+      (V.take binders implicit)
+  in
+  let laterImplicit = V.any (\b -> match b with | (_, icit, _, _, _) -> icit == Icit.Implicit) (V.drop binders implicit) in
+  let w = if not erased or laterImplicit then T.errorAt tc whole "CtorImplicit" [] [ctor] else () in
+  let places = V.append extra (domPlaces (hirOf tc) sig) in
+  let w2 =
+    V.foldl
+      (\acc bi ->
+        match bi with
+        | ((lvl, icit, _, dom, types), i) ->
+            (match sortOf tc types dom with
+             | Just level -> if level > dataLevel tc d and (icit == Icit.Explicit or not (V.elem lvl forced)) then
+                   -- (one the signature was generalised over says so)
+                   let notes =
+                     match (if i < V.len extra then afterBinders sigC i else Core.Error) with
+                     | Core.Pi x _ _ _ d cod -> [anyTypeMark ++ generalisedNote tc x d sig cod (bound - i - 1)]
+                     | _ -> []
+                   in
+                   T.errorAt tc (V.getOr whole places i) "LargeField" [] (V.append [H.textOf d.name, show level] notes)
+                 else ()
+             | None -> ()))
+      ()
+      (V.zip binders (V.range 0 (V.len binders)))
+  in
+  let fields = V.map (\ib -> match ib with | (i, (lvl, _, _, dom, _)) -> (Part.Field, lvl, dom, V.getOr whole places i)) (V.zip (V.range 0 (V.len binders)) binders) in
+  -- (what matching on it finds out)
+  let given =
+    match last with
+    | Value.Opaque u _ sp if u == H.uniqueOf d.name ->
+        V.concatMap (\e -> match e with | Elim.App a -> [(Part.Index, paramsAt + n + V.len binders, a, endPlace (hirOf tc) sig)] | _ -> []) (V.drop sp n)
+    | _ -> []
+  in
+  (sigC, implicit, V.len binders - implicit, V.append fields given)
+
+-- A type's binders, each with its level, icit, grade, domain and the types
+-- of the slots before it; and what it ends in.
+fun walk (tc : Checker s) (types : [(String, Value)]) (acc : [(Int, Icit, Value, Value, [(String, Value)])]) (ty : Value) : ([(Int, Icit, Value, Value, [(String, Value)])], Value) ! { St s | e } =
+  match force tc ty with
+  | Value.Pi name icit grade _ dom cod ->
+      let lvl = V.len types in
+      walk tc (V.pushBack types (name, dom)) (V.pushBack acc (lvl, icit, grade, dom, types)) (apply tc cod (Va.vvar lvl name))
+  | fty -> (acc, fty)
+
+-- A constructor's signature with each of its own arrows that says no grade
+-- linear, as a field written `C a` is.
+fun linearFields (h : HirArena) (sig : HirExpr) (core : Core) : Core =
+  match ((h, sig), core) with
+  | (HirExprPi _ icit ann _ cod, Core.Pi name i grade inType dom c) ->
+      let g = if M.isNone ann and icit == Icit.Explicit then C.grade G.one else grade in
+      Core.Pi name i g inType dom (linearFields h cod c)
+  | _ -> core
+
+-- What is left of a type after its first `n` binders.
+fun afterBinders (c : Core) (n : Int) : Core =
+  match c with
+  | Core.Pi _ _ _ _ _ cod if n > 0 -> afterBinders cod (n - 1)
+  | _ -> c
+
+-- How many binders a type starts with.
+fun piCount (c : Core) : Int =
+  match c with
+  | Core.Pi _ _ _ _ _ cod -> 1 + piCount cod
+  | _ -> 0
+
+-- --- effects -------------------------------------------------------------------------
+
+-- Each effect: `E : (a : k) -> .. -> Effect`, or `Effect []` if a handler
+-- may resume one of its operations more than once.
+@pub fun declareEffects (tc : Checker s) (ctx : Ctx) (rows : [HirEffect]) : Ctx ! { St s | e } =
+  let effects = V.map (\e -> effectOf (hirOf tc) e) rows in
+  V.foldl
+    (\c (e : EffectDecl) ->
+      let (ks, _) = paramKinds tc c e.params in
+      let many = V.any (\o -> match o with | OpDecl.OpDecl _ _ _ m -> m) e.ops in
+      let kind = if many then manyEffectKind () else Core.LitTy Builtin.Effect in
+      let ty = underParams e.params ks kind G.default Icit.Explicit in
+      let w = declare tc e.name (H.textOf e.name) ty in
+      let ops = V.map (\o -> match o with | OpDecl.OpDecl _ x _ _ -> H.uniqueOf x) e.ops in
+      let w2 = setRef tc.effects (Hm.insert (H.uniqueOf e.name) (EffectInfo.EffectInfo (H.textOf e.name) ks ops) (getRef tc.effects)) in
+      declareConstant tc c e.name (eval tc c.env ty))
+    ctx
+    effects
+
+-- Then their operations, once the data types they mention are declared.
+@pub fun declareOps (tc : Checker s) (ctx : Ctx) (rows : [HirEffect]) : Ctx ! { St s | e } =
+  let effects = V.map (\e -> effectOf (hirOf tc) e) rows in
+  V.foldl
+    (\c (e : EffectDecl) ->
+      match Hm.lookup (H.uniqueOf e.name) (getRef tc.effects) with
+      | None -> c
+      | Just (EffectInfo.EffectInfo _ ks _) ->
+          let n = V.len e.params in
+          let params = bindParams tc c e.params ks in
+          -- the effect at its parameters, under `depth` binders of the
+          -- operation's own
+          let label =
+            \depth ->
+              let head = Core.Opaque (H.uniqueOf e.name) (H.textOf e.name) in
+              let applied =
+                V.foldl
+                  (\acc j -> Core.App acc (Core.Var (depth + n - j - 1) (H.textOf (fst (V.getOr (e.name, None) e.params j)))))
+                  head
+                  (V.range 0 n)
+              in
+              Core.Row [applied] []
+          in
+          V.foldl
+            (\c2 io ->
+              match io with
+              | (index, OpDecl.OpDecl at x opTy many) ->
+                  let before = beforeSig tc in
+                  let (sigC0, _) = checkType tc params opTy in
+                  let (sigC, _, _) = generalise tc params opTy sigC0 before in
+                  let wc = closeType tc params True in
+                  (match withRow sigC 0 label with
+                   | None ->
+                       let w = match sigC with | Core.Error -> () | _ -> T.errorAt tc at "OpSignature" [] [H.textOf x] in
+                       declareConstant tc c2 x Value.Error
+                   | Just (ty0, implicit, arity) ->
+                       let ty = eval tc c2.env (underParams e.params ks ty0 G.zero Icit.Implicit) in
+                       let w = declare tc x (H.textOf x) (quote tc c2.lvl ty) in
+                       let info = OpInfo.OpInfo (H.textOf x) (H.uniqueOf e.name) index (n + implicit) arity many in
+                       let w2 = setRef tc.ops (Hm.insert (H.uniqueOf x) info (getRef tc.ops)) in
+                       declareConstant tc c2 x ty))
+            c
+            (V.zip (V.range 0 (V.len e.ops)) e.ops))
+    ctx
+    effects
+
+-- An operation's type with the effect's row on its last arrow; how many
+-- implicit arguments come first and how many explicit ones follow. None if
+-- it is not a function of one explicit argument at least, with a pure
+-- result.
+fun withRow (c : Core) (depth : Int) label : Maybe (Core, Int, Int) =
+  match c with
+  | Core.Pi name Icit.Implicit g r dom cod ->
+      M.map (\x -> match x with | (cod2, n, arity) -> (Core.Pi name Icit.Implicit g r dom cod2, n + 1, arity)) (withRow cod (depth + 1) label)
+  | Core.Pi _ Icit.Explicit _ _ _ _ -> M.map (\x -> match x with | (ty, arity) -> (ty, 0, arity)) (arguments c depth label)
+  | _ -> None
+
+fun arguments (c : Core) (depth : Int) label : Maybe (Core, Int) =
+  match c with
+  | Core.Pi name Icit.Explicit g r dom cod ->
+      M.map (\x -> match x with | (cod2, arity) -> (Core.Pi name Icit.Explicit g r dom cod2, arity + 1)) (arguments cod (depth + 1) label)
+  | Core.Comp _ _ -> None
+  | _ -> Just (Core.Comp c (label depth), 0)
+
+-- --- natives -------------------------------------------------------------------------
+
+-- What each native is: whether a type, and how many arguments it takes at
+-- run time (before its proofs: see `proofsOf`).
+fun native (name : String) : Maybe (Bool, Int) =
+  let table =
+    [
+      ("Array", True, 0), ("arrayLen", False, 1), ("arrayAt", False, 2), ("arrayGetOr", False, 3),
+      ("arraySet", False, 3), ("arrayPush", False, 2), ("arrayPop", False, 1), ("arraySlice", False, 3),
+      ("arrayConcat", False, 2), ("arrayFromList", False, 1), ("arrayToList", False, 1), ("MArray", True, 0),
+      ("marrayNew", False, 2), ("marrayLen", False, 1), ("marrayGet", False, 2), ("marrayGetOr", False, 3), ("marraySet", False, 3),
+      ("marrayFreeze", False, 1), ("marrayThaw", False, 1), ("Ref", True, 0), ("newRef", False, 1), ("getRef", False, 1),
+      ("setRef", False, 2), ("stringByteLength", False, 1), ("stringByteAt", False, 2),
+      ("stringSlice", False, 3), ("stringCompare", False, 2), ("stringIndexOf", False, 3), ("stringToChars", False, 1),
+      ("charsToString", False, 1), ("charCode", False, 1), ("charFromCode", False, 1),
+      ("stringHash", False, 1), ("charHash", False, 1), ("boolHash", False, 1),
+      ("stringToBytes", False, 1), ("bytesToString", False, 1), ("bytesToHex", False, 1), ("bytesFromHex", False, 1),
+      ("FfiArg", True, 0), ("ffiArg", False, 4), ("FfiAnswer", True, 0), ("ffiAnswerInt", False, 1),
+      ("ffiAnswerFloat", False, 1), ("ffiAnswerText", False, 1),
+      ("Task", True, 0), ("Channel", True, 0), ("TVar", True, 0),
+      ("threadSpawn", False, 1), ("threadAwait", False, 1), ("threadYield", False, 1), ("threadCancel", False, 1), ("threadCancelled", False, 1),
+      ("channelNew", False, 1), ("channelReceive", False, 1), ("stmNew", False, 1), ("stmNewIO", False, 1), ("stmRead", False, 1),
+      ("stmBegin", False, 1), ("stmCommit", False, 1), ("stmWait", False, 1), ("stmNest", False, 1), ("stmMerge", False, 1),
+      ("stmRollback", False, 1), ("channelSend", False, 2), ("stmWrite", False, 2)
+    ]
+  in
+  match V.find (\t -> match t with | (x, _, _) -> x == name) table with
+  | Just (_, ty, n) -> Just (ty, n)
+  -- an operation on numbers of one type (see `Num`)
+  | None -> M.map (\p -> (False, N.arity (fst p))) (N.ofName name)
+
+-- The effect a native operation ends in, which the runtime does itself: a
+-- cell's, `Mut`; a thread's or a channel's, `Thread`; a transaction's,
+-- `Stm`.
+fun nativeEffect (name : String) : Maybe String =
+  if V.elem name ["newRef", "getRef", "setRef"] then Just "Mut"
+  else if V.elem name ["stmNew", "stmRead", "stmWrite", "stmNest", "stmMerge", "stmRollback"] then Just "Stm"
+  else if V.elem name ["threadSpawn", "threadAwait", "threadYield", "threadCancel", "threadCancelled", "channelNew", "channelReceive", "stmNew", "stmNewIO", "stmRead", "stmBegin", "stmCommit", "stmWait", "stmNest", "stmMerge", "stmRollback", "channelSend", "stmWrite"] then Just "Thread"
+  else None
+
+-- The natives a program declares itself, which only the prelude and Std
+-- may: each is an error, and a name of no type that is known.
+@pub fun foreignNatives (tc : Checker s) (ctx : Ctx) (rows : [HirNative]) : Ctx ! { St s | e } =
+  V.foldl
+    (\c row ->
+      match nativeOf (hirOf tc) row with
+      | NativeDecl.NativeDecl at x _ ->
+          let w = T.errorAt tc at "NativeOutsideStd" [] [H.textOf x] in
+          declareConstant tc c x Value.Error)
+    ctx
+    rows
+
+-- The natives of one kind: the types, or the operations. A name that is
+-- no native is reported with the operations.
+@pub fun declareNatives (tc : Checker s) (ctx : Ctx) (rows : [HirNative]) (types : Bool) : Ctx ! { St s | e } =
+  let natives = V.map (\n -> nativeOf (hirOf tc) n) rows in
+  V.foldl
+    (\c nd ->
+      match nd with
+      | NativeDecl.NativeDecl at x ty ->
+          (match native (H.textOf x) with
+           | None ->
+               if types then c
+               else
+                 let w = T.errorAt tc at "UnknownNative" [] [H.textOf x] in
+                 declareConstant tc c x Value.Error
+           | Just (isType, arity) ->
+               if isType != types then c
+               else
+                 let (sig0, sigV) = checkType tc c ty in
+                 let wc = closeType tc c True in
+                 let sig = knownCore tc c.lvl sig0 sigV in
+                 let (params, ar) = shape sig 0 0 in
+                 -- (a cell's operations end in `Mut`, a thread's in `Thread`, a
+                 -- transaction's in `Stm`, and only they)
+                 let endsIn = nativeEffect (H.textOf x) in
+                 let mutation = M.isSome endsIn in
+                 -- (and a proof, `arrayAt`'s, is an argument at grade 0)
+                 let proofs = proofsOf (H.textOf x) in
+                 let fits = if isType then endsInUniverse sig else ar == arity + proofs and erasedLast sig proofs and endsInEffects sig == mutation in
+                 let provided = if proofs == 0 then "" else if proofs == 1 then " then a proof at grade 0," else " then ${show proofs} proofs at grade 0," in
+                 let why =
+                   if isType then "a native type's kind ends in Type, as in Type -> Type"
+                   else "it takes ${show arity} argument${if arity == 1 then "" else "s"} at run time, after any implicit ones,${provided} and ${match endsIn with | Just e -> "ends in the effect " ++ e | None -> "has no effects"}"
+                 in
+                 let w = match sig with | Core.Error -> () | _ -> if fits then () else T.errorAt tc at "NativeSignature" [] [H.textOf x, why] in
+                 let u = H.uniqueOf x in
+                 let w2 = setRef tc.natives (Hm.insert u True (getRef tc.natives)) in
+                 let w4 = setRef tc.nativeNames (Hm.insert (H.textOf x) u (getRef tc.nativeNames)) in
+                 let w5 = setRef tc.nativeInfo (Hm.insert u (H.textOf x, params) (getRef tc.nativeInfo)) in
+                 -- an array holds its elements, so mentions them only
+                 -- positively: a data type may have itself in one
+                 let w3 = if isType then setRef tc.positive (Hm.insert u (V.replicate ar True) (getRef tc.positive)) else () in
+                 declareConstant tc c x (eval tc c.env sig)))
+    ctx
+    natives
+
+-- How many proofs a native takes after its arguments: explicit, at grade
+-- 0, and so erased, as its implicit arguments are. `arrayAt`'s, that its
+-- index is in range.
+@pub fun proofsOf (name : String) : Int = if name == "arrayAt" then 1 else 0
+
+-- Whether a type's last `n` binders are explicit and at grade 0.
+fun erasedLast (c : Core) (n : Int) : Bool =
+  let binders = pis c [] in
+  V.len binders >= n and V.all (\b -> match b with | (icit, g) -> icit == Icit.Explicit and isZeroGrade g) (V.drop binders (V.len binders - n))
+
+fun pis (c : Core) (acc : [(Icit, Core)]) : [(Icit, Core)] =
+  match c with
+  | Core.Pi _ icit g _ _ cod -> pis cod (V.pushBack acc (icit, g))
+  | _ -> acc
+
+fun isZeroGrade (g : Core) : Bool =
+  match g with
+  | Core.GradeLit gr -> G.isZero gr
+  | _ -> False
+
+-- How many implicit binders a type starts with, and how many follow.
+fun shape (c : Core) (params : Int) (arity : Int) : (Int, Int) =
+  match c with
+  | Core.Pi _ icit _ _ _ cod -> if icit == Icit.Implicit and arity == 0 then shape cod (params + 1) arity else shape cod params (arity + 1)
+  | _ -> (params, arity)
+
+fun endsInUniverse (c : Core) : Bool =
+  match c with
+  | Core.Pi _ _ _ _ _ cod -> endsInUniverse cod
+  | Core.Type _ -> True
+  | _ -> False
+
+fun endsInEffects (c : Core) : Bool =
+  match c with
+  | Core.Pi _ _ _ _ _ cod -> endsInEffects cod
+  | Core.Comp _ _ -> True
+  | _ -> False
+
+-- --- where every module starts ----------------------------------------------------
+
+-- The primitive types (each a definition of sort `Type`, but `Div`, an
+-- effect) and the primitive operations (each at its function type), at the
+-- uniques the renamer reserves for them.
+@pub fun initial (tc : Checker s) : Ctx ! { St s | e } =
+  let builtins = C.builtins in
+  let withTypes =
+    V.foldl
+      (\c i ->
+        let b = V.getOr Builtin.Unit builtins i in
+        let ty = if b == Builtin.Div then Value.LitTy Builtin.Effect else Value.Type 0 in
+        X.extend c (Just i) (C.builtinName b) ty Info.Defined (Value.LitTy b))
+      (X.empty ())
+      (V.range 0 (V.len builtins))
+  in
+  let prims = [Prim.IntAdd, Prim.IntMul, Prim.IntSub, Prim.IntLt, Prim.IntEq, Prim.IntDiv, Prim.IntMod, Prim.StrAppend] in
+  V.foldl
+    (\c i ->
+      let p = V.getOr Prim.IntAdd prims i in
+      let (arg, ret) =
+        match p with
+        | Prim.IntLt -> (Builtin.Int, Builtin.Bool)
+        | Prim.IntEq -> (Builtin.Int, Builtin.Bool)
+        | Prim.StrAppend -> (Builtin.Str, Builtin.Str)
+        | _ -> (Builtin.Int, Builtin.Int)
+      in
+      -- a primitive consumes each argument once
+      let ty = pi "_" G.one Icit.Explicit (Core.LitTy arg) (pi "_" G.one Icit.Explicit (Core.LitTy arg) (Core.LitTy ret)) in
+      X.extend c (Just (V.len builtins + i)) (C.primName p) (eval tc (Va.emptyEnv ()) ty) Info.Defined (Value.Prim p []))
+    withTypes
+    (V.range 0 8)
+
+-- The module's effects, declared in `ctx`, for `checkPositivity`.
+@pub fun effectShapes (tc : Checker s) (ctx : Ctx) (rows : [HirEffect]) : [Shape] ! { St s | e } =
+  V.map
+    (\row ->
+      let h = hirOf tc in
+      let e = effectOf h row in
+      let named = \o -> let x = identOf h (hirOpName h o) in (metaHirExpr h (hirOpTy h o), H.uniqueOf x, H.textOf x) in
+      effectShape tc (H.uniqueOf e.name) (H.textOf e.name) ctx.lvl (V.len e.params) (V.map named (hirEffectOps h row)))
+    rows

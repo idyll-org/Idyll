@@ -133,9 +133,10 @@ cannot yet print (above) that renames is counted `(unsupported)`.
 
 front/, the compiler written in Meadow, was the `idyll` that shipped, and
 had these, which the Rust compiler has not. They were removed with it, and
-come here once the passes they stand on are (most need the checker). Each
-is at its path in front/ as of commit `e7a603a`, the last of `master` with
-front/ in it (`git show e7a603a:front/src/Server.mw`):
+come here once the passes they stand on are (most need the checker). front/
+itself is in `port/front/`, unbuilt, the source they are ported from;
+`port/README.md` says what each of its modules becomes here and what it
+waits on:
 
 - **The language server**, `idyll lsp` (`Server.mw`, `Session.mw`, ~2400
   lines): diagnostics checked in the file's package, hover with doc

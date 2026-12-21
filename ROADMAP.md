@@ -1491,8 +1491,8 @@ and installed, and the compiler written in Idyll (`boot/`, below) takes
 over from front/ as the second compiler held to the Rust one. What front/
 had and the Rust compiler has not (the language server, the agent server,
 tactic mode, the course, a few REPL commands) is listed in boot/'s section,
-to be ported there; front/'s source is at commit `e7a603a`. What follows is
-the record of front/ as it was.
+to be ported there, from front/'s source, moved unbuilt to `boot/port/front/`
+(`boot/port/README.md`). What follows is the record of front/ as it was.
 
 **Decided 2026-10-15** (Chris): Idyll's compiler is written again in Meadow,
 with [Lingua](https://github.com/meadow-lang/Lingua), as the package
@@ -1732,11 +1732,14 @@ native code. `boot/README.md` has it pass by pass.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
 - [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had
-  and the Rust compiler has not, ported from front/ as of `e7a603a` once
-  the passes they stand on are here (`boot/README.md`, *front/'s features,
-  to port*):
+  and the Rust compiler has not, ported from front/'s source (moved to
+  `boot/port/front/`, `boot/port/README.md`) once the passes they stand on
+  are here; what stands on none, first:
   - [ ] the language server, `idyll lsp`, which the VS Code extension
-    starts wherever an `idyll` serves it (it highlights until then);
+    starts wherever an `idyll` serves it (it highlights until then): its
+    protocol and the errors of the passes there are first, an error with
+    no place of its own put on the name it is about (what idyll-org/Idyll's
+    PR 77 was to do in front/);
   - [ ] the agent server, `idyll agent` (MCP);
   - [ ] the REPL's tactic mode (`:tactic`, `:by`, `:qed`);
   - [ ] the course, `:learn`, with its check of what a proof rests on;

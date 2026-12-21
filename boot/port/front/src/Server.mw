@@ -1,0 +1,1044 @@
+-- Idyll's language server (`lsp!`), `Idyll lsp`: on standard input and
+-- output, over a session of the compiler's queries (`Session`), which
+-- works out again only what an edit changed. It publishes what is wrong
+-- with each open file, colours a file from its tree and from what each
+-- name resolved to, and sets a file out as `Idyll fmt` does. Of its own it
+-- answers a lens above each `@test`, to run it, and `idyll/ir`, a
+-- definition in one of the compiler's IRs.
+
+use Lingua (lsp!)
+use Idyll.Session
+use Idyll.Syntax (parseIdyll)
+use Std.Exn (toResult)
+use Std.Result.Result.*
+use Lingua.Lsp (pathOf, Asked, rangeIn, rangeJson, lineStarts, uriOf, positionIn, locationIn)
+use Idyll.Surface as Surface
+use Idyll.Rename as Rename
+use Lingua.Lang (Meta)
+use Std.String as S
+use Idyll.Driver as D
+use Idyll.Workspace as Ws
+use Std.Path as Path
+use Std.Fs (exists, readToString, readToStringOr, createDirAll, writeString, removeFile, tryReadDir)
+use Std.Console (eprintln)
+use Std.Maybe as M
+use Std.Collections.Vector as V
+use Std.Char as Ch
+use Std.Json as J
+
+lsp! {
+  pub Server "idyll" for Session
+    | text = setSessionSource
+    | diagnostics = diagnosticsOf
+    | tree = treeOf
+    | format = formatOf
+    | hover = hoverAt
+    | definition = definitionAt
+    | references = referencesAt
+    | completion = completionAt
+    | symbols = symbolsOf
+    | opened = openedIn
+    | resolved = resolvedOf
+    | requests = serverRequests
+}
+
+-- A file the editor opened: the package it is a module of found (an
+-- `Idyll.toml` in a directory above it, its modules under `src`), and its
+-- other modules read, so that what is wrong with it is what is wrong with
+-- it in its package. A file in no package is a lone program.
+fun openedIn db file (uri : String) =
+  let path = pathOf uri in
+  setSessionPackage db file (M.andThen (\root -> contextOf root path) (packageRoot (Path.parent path)))
+
+-- Std compiled, as an earlier run of this server kept it (`D.editorStdFile`),
+-- read back the first time a file that names it is checked; or, if no run
+-- did, compiled then and kept. Compiling it is half a minute, which is
+-- otherwise what every start of the server waited before it could say
+-- anything of such a file. (Meadow's server compiles its library once a
+-- process too, but in milliseconds; this one keeps it across processes.)
+fun stdKept db file =
+  if answered False (\() -> sessionStdRead db 0) then ()
+  else if not (namesStd db file) then ()
+  -- (kept only under a home that is a place of its own: with no home set,
+  -- or a relative one, it would be the workspace's, where the server would
+  -- write a dozen megabytes, read back whatever was put there and remove
+  -- the workspace's `editor-*.json`s; Std is compiled for this run alone)
+  else if Path.isRelative (D.editorStdFile ()) then ()
+  else
+    let file = D.editorStdFile () in
+    let kept = match answered (Ok 0) (\() -> loadSession db file) with | Ok n -> n | Err _ -> 0 in
+    let w = setSessionStdRead db 0 True in
+    if kept > 0 then ()
+    else
+      let s = answered (Err "") (\() -> sessionStd db 0) in
+      -- (its directory made first: a compiler whose Std no build has
+      -- written out yet has none, and a save there would fail unsaid,
+      -- leaving every start of the server to compile Std again)
+      let made = match Path.parent file with | Just dir -> createDirAll dir | None -> Ok () in
+      let saved = answered (Err "the session could not be saved") (\() -> saveSession db file) in
+      let told = match saved with | Ok _ -> () | Err _ -> eprintln "idyll lsp: Std compiled, but it could not be kept in ${file}" in
+      -- (what a compiler built from other sources kept is no use to this
+      -- one, and is a dozen megabytes)
+      match Path.parent file with
+      | Just dir ->
+          V.foldl
+            (\acc f -> if S.startsWith "editor-" f and S.endsWith ".json" f and Path.join dir f != file then (match removeFile (Path.join dir f) with | _ -> ()) else acc)
+            ()
+            (tryReadDir dir)
+      | None -> ()
+
+-- Whether a file is checked with Std: it names Std, or its package does
+-- (`Session.stdNamed`), and it is not of Std itself.
+fun namesStd db file =
+  answered False (\() ->
+    match sessionPackage db file with
+    | Just pc -> pc.name != "Std" and (stdNamed pc or S.contains "Std" (sessionSource db file))
+    | None -> S.contains "Std" (sessionSource db file))
+
+-- The nearest directory from `dir` up with an `Idyll.toml` in it.
+fun packageRoot (dir : Maybe String) : Maybe String ! { Fs | e } =
+  match dir with
+  | None -> None
+  | Just d -> if exists (Path.join d "Idyll.toml") then Just d else (match Path.parent d with | Just up -> if up == d then None else packageRoot (Just up) | None -> None)
+
+-- The package at `root`, as the file at `path` sees it: its name, the
+-- file's module path, every other module, read, and every package it
+-- reaches, read, by the same paths and lock file a build goes by.
+fun contextOf (root : String) (path : String) : Maybe PackageContext ! { Fs, Process | e } =
+  let own = D.modulePathIn path in
+  -- (a module of Std as this compiler holds it, where going to a definition
+  -- Std gives lands: checked alone, against Std compiled, which an earlier
+  -- run kept, rather than with all of Std's modules, checked again each
+  -- time, a minute. Its package is not called Std, so that its `use Std.`s
+  -- are of Std compiled: it gives nothing that is not `@pub`, and Std's
+  -- modules use nothing of each other's that is not)
+  if D.isStdDir root then Just (PackageContext { name = "Std#", own, others = [], uses = [], needs = [] })
+  else
+    let manifest = readToStringOr "" (Path.join root "Idyll.toml") in
+    let called = M.unwrapOr "Main" (Ws.manifestField "name" manifest) in
+    -- (one that may not be called Std is not taken for it: a build says so)
+    let name = if M.isSome (D.misnamedStd root root called) then "Std#" else called in
+    let others = V.filter (\m -> fst m != own) (modulesAt root) in
+    let dirs = D.dependencyDirs root root manifest in
+    let found = V.foldl (\acc d -> packagesFrom root [root] acc d) [] dirs in
+    Just (PackageContext { name, own, others, uses = namesIn dirs found, needs = V.map snd found })
+
+-- A package's modules, read.
+fun modulesAt (dir : String) : [([String], String)] ! { Fs | e } =
+  let src = Path.join dir "src" in
+  V.concatMap
+    (\rel ->
+      match readToString (Path.join src rel) with
+      | Ok t -> [(D.modulePathIn (Path.join src rel), t)]
+      | Err _ -> [])
+    (D.idlFiles src [])
+
+-- `done`, with the package at `dir` and what it reaches, each after those it
+-- depends on. (`from`, the packages on the way here: a circle is a build's
+-- to refuse, and must not stop the server.)
+fun packagesFrom (root : String) (from : [String]) (done : [(String, Needed)]) (dir : String) =
+  if V.any (\d -> fst d == dir) done or V.elem dir from then done
+  else
+    let manifest = readToStringOr "" (Path.join dir "Idyll.toml") in
+    let dirs = D.dependencyDirs root dir manifest in
+    let after = V.foldl (\acc d -> packagesFrom root (V.pushBack from dir) acc d) done dirs in
+    let name = D.plainName (D.nameOfManifest dir manifest) in
+    V.pushBack after (dir, Needed { name, modules = modulesAt dir, uses = namesIn dirs after })
+
+-- The names of the packages at `dirs`, among those found.
+fun namesIn (dirs : [String]) (found : [(String, Needed)]) : [String] =
+  V.map (\(n : Needed) -> n.name) (V.map snd (V.filter (\f -> V.elem (fst f) dirs) found))
+
+-- A query's answer, or `fallback` if it has none (an input never set).
+fun answered fallback act = match toResult act with | Ok x -> x | Err _ -> fallback
+
+-- The package a file is a module of, if the editor said where it is.
+fun packageIn db file = answered None (\() -> M.map (\pc -> (pc, \u -> sessionDependencies db file)) (sessionPackage db file))
+
+fun diagnosticsOf db file =
+  let w = stdKept db file in
+  answered [] (\() -> sessionProblems db file)
+
+fun treeOf db file = answered (fst (parseIdyll "")) (\() -> fst (sessionParsed db file))
+
+-- What the term at a place is: its type, as the checker found it, and the
+-- doc comment of the name, wherever it is declared (`docFor`). A binder (a
+-- parameter, a `let`) is no term: on one, it is the type the binder got, as
+-- its inlay hint says. A name with no type to show (a built-in type, say)
+-- that has a doc shows its name and the doc. All of it looked up in the
+-- file's analysis, worked out once an edit (`Session.Analysis`).
+fun hoverAt db file at =
+  answered None (\() ->
+    let text = sessionSource db file in
+    let a = sessionAnalysis db file in
+    let named = namedFrom a text at in
+    let bound =
+      match named with
+      | Just (Meta.Meta d e, _) ->
+          if d <= at and at <= e then M.map (\h -> (Meta.Meta d e, snd h)) (V.find (\h -> fst h == e) (answered [] (\() -> sessionHints db file)))
+          else None
+      | None -> None
+    in
+    -- a name the program or the prelude declares: its signature, as the file
+    -- writes it if it does, else as the checker has it; a signature's own
+    -- name, which is no occurrence, too
+    let word = wordAt text at in
+    let written = signatureIn text word in
+    let declared =
+      match bound with
+      | Just _ -> None
+      | None ->
+          if S.isEmpty word then None
+          else
+            (match declaredFrom a text at word with
+             | Just (place, shown) -> Just (place, M.unwrapOr shown written)
+             | None ->
+                 (match (written, wordStart text at) with
+                  | (Just sig, Just from) -> if startsLine text from then Just (Meta.Meta from (from + S.byteLength word), sig) else None
+                  | _ -> None))
+    in
+    let typed =
+      match (bound, declared) with
+      | (Just b, _) -> Just b
+      | (_, Just d) -> Just d
+      | _ -> typeFrom a at
+    in
+    let doc = docFor db file a text at word named in
+    match typed with
+    | Just (place, ty) -> Just (place, "```idyll\n${ty}\n```" ++ (if S.isEmpty doc then "" else "\n\n" ++ doc))
+    | None ->
+        if S.isEmpty doc then None
+        else M.map (\from -> (Meta.Meta from (from + S.byteLength word), "```idyll\n${word}\n```\n\n${doc}")) (wordStart text at))
+
+-- The doc comment of the name at byte `at` (see `docAbove`), wherever it is
+-- declared, read from the texts the session holds (never from disk, which
+-- may have moved on): this file's; another module's of the package; another
+-- package's, or Std's as this compiler has it; the prelude's; or, of a type
+-- the kernel has built in, what `builtinDocs` says of it. Std is asked for
+-- only if the file names it, as it is checked against it only then. A local
+-- name has none, nor has what names nothing (a word in a string).
+fun docFor db file (a : Analysis) (text : String) (at : Int) (word : String) named =
+  let declared = \u -> if S.isEmpty word then [] else (match Surface.parsed text with | Ok p -> Rename.declarationsNamed p word | Err _ -> []) in
+  match named with
+  | Just (_, places) ->
+      -- (a name of the program's own: its declaration is the one among its
+      -- places, as a binder's place holds its whole declaration; if none
+      -- here, another module of the package declares it)
+      let decls = declared () in
+      (match V.find (\d -> V.any (\p -> holds p d) places) decls with
+       | Just (Meta.Meta d _) -> docAt text d
+       | None ->
+           -- (only a declaration is looked for elsewhere: a local is not one,
+           -- and looking would parse the module again for each of its places)
+           let isDeclared = match clickedUnique a text at with | Just u -> V.any (\x -> match x with | (du, _, _) -> du == u) a.declared | None -> False in
+           if not isDeclared then ""
+           else
+             -- (a constructor's place is its type's, which holds no
+             -- declaration of it: a declaration this file makes of the
+             -- name is it, as a module declares a name once)
+             (match V.head decls with
+              | Just (Meta.Meta d _) -> docAt text d
+              | None ->
+                  (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> []) at) with
+                   | Just (Defined.InModule path (Meta.Meta d _)) -> M.unwrapOr "" (M.map (\t -> docAt t d) (moduleText db file path))
+                   | _ -> "")))
+  | None ->
+      if M.isNone (clickedUnique a text at) then
+        -- (a signature's own name is no occurrence: its declaration is here)
+        (match V.find (\d -> holds d (Meta.Meta at at)) (declared ()) with
+         | Just (Meta.Meta d _) -> docAt text d
+         | None -> "")
+      else
+        (match answered None (\() -> definedFrom a text (packageIn db file) (\u -> checkedWith db file) at) with
+         | Just (Defined.InPackage package path name) -> M.unwrapOr "" (M.map (\t -> declaredDoc t name) (packageText db file package path))
+         | Just _ -> ""
+         | None ->
+             -- the prelude's, or built in
+             let fromPrelude = answered "" (\() -> match sessionPrelude db 0 with | Ok p -> M.unwrapOr "" (M.map (\m -> match m with | Meta.Meta d _ -> docAt D.prelude d) (Rename.declarationNamed p word)) | Err _ -> "") in
+             if S.isEmpty fromPrelude then builtinDoc word else fromPrelude)
+
+-- Whether `outer` holds `inner`.
+fun holds (outer : Meta) (inner : Meta) : Bool =
+  match (outer, inner) with | (Meta.Meta a b, Meta.Meta c d) -> a <= c and d <= b
+
+-- The packages a name another package gives is looked up in: those the file
+-- is checked against, Std among them only if the file names it (`namesStd`),
+-- so that a hover never compiles Std for a file that does without it.
+fun checkedWith db file =
+  if namesStd db file then reachedBy db file
+  else answered [] (\() -> V.map (\d -> match d with | (_, _, c) -> c) (sessionDependencies db file))
+
+-- The text of the module `path` of the file's package, as the session read
+-- it (what the places of its analysis are in).
+fun moduleText db file (path : [String]) =
+  answered None (\() ->
+    match sessionPackage db file with
+    | Just pc -> if path == pc.own then Just (sessionSource db file) else M.map snd (V.find (\m -> fst m == path) pc.others)
+    | None -> None)
+
+-- The text of the module `path` of the package `package`: Std's as this
+-- compiler has it built in, another's as the session read it. (A path may
+-- name its package first.)
+fun packageText db file (package : String) (path : [String]) =
+  let tail = if V.getOr "" path 0 == package then V.drop path 1 else path in
+  if package == "Std" then M.map snd (V.find (\m -> fst m == S.join "." tail) D.stdModules)
+  else
+    answered None (\() ->
+      match sessionPackage db file with
+      | Just pc ->
+          M.andThen
+            (\(n : Needed) -> M.map snd (V.find (\m -> fst m == tail or fst m == path) n.modules))
+            (V.find (\(n : Needed) -> n.name == package) pc.needs)
+      | None -> None)
+
+-- The doc comment of the declaration of `name` at the top of a module's
+-- text.
+fun declaredDoc (text : String) (name : String) : String =
+  match Surface.parsed text with
+  | Ok p -> M.unwrapOr "" (M.map (\m -> match m with | Meta.Meta d _ -> docAt text d) (Rename.declarationNamed p name))
+  | Err _ -> ""
+
+-- The doc comment of whatever is declared on the line byte `at` is on.
+fun docAt (text : String) (at : Int) : String = docAbove text (lineStart text (min at (S.byteLength text)))
+
+-- Where the line byte `at` of `text` is on starts.
+fun lineStart (text : String) (at : Int) : Int =
+  if at <= 0 then 0
+  else if toInt (stringByteAt text (at - 1)) == 10 then at
+  else lineStart text (at - 1)
+
+-- What a type the language has built in is, as hover says it: the types the
+-- kernel has (`Strata.Core.builtins`) and `Type`. Every other type is
+-- declared somewhere, the prelude or Std, with its doc comment above it.
+def builtinDocs : [(String, String)] =
+  [
+    ("Int", "A 64-bit signed integer, the runtime's own machine integer: from `-9223372036854775808` to `9223372036854775807`. Arithmetic wraps around at the ends. An integer literal is an `Int` when nothing says otherwise. `Int64` is another name for it."),
+    ("Int64", "Another name for `Int`, a 64-bit signed integer."),
+    ("Int8", "An 8-bit signed integer, from `-128` to `127`. Arithmetic wraps at its width; `toInt8` converts any integer, keeping the low bits."),
+    ("Int16", "A 16-bit signed integer, from `-32768` to `32767`. Arithmetic wraps at its width; `toInt16` converts any integer, keeping the low bits."),
+    ("Int32", "A 32-bit signed integer, from `-2147483648` to `2147483647`. Arithmetic wraps at its width; `toInt32` converts any integer, keeping the low bits."),
+    ("UInt8", "An 8-bit unsigned integer, from `0` to `255`. Arithmetic wraps at its width; `toUInt8` converts any integer, keeping the low bits."),
+    ("UInt16", "A 16-bit unsigned integer, from `0` to `65535`. Arithmetic wraps at its width; `toUInt16` converts any integer, keeping the low bits."),
+    ("UInt32", "A 32-bit unsigned integer, from `0` to `4294967295`. Arithmetic wraps at its width; `toUInt32` converts any integer, keeping the low bits."),
+    ("UInt64", "A 64-bit unsigned integer, from `0` to `18446744073709551615`. Arithmetic wraps at its width; `toUInt64` converts any integer, keeping the low bits."),
+    ("Float", "A 64-bit IEEE 754 floating-point number (a double). A number literal with a point in it is a `Float` when nothing says otherwise. `Float64` is another name for it; `toFloat` converts an integer, `floor` rounds down."),
+    ("Float64", "Another name for `Float`, a 64-bit IEEE 754 floating-point number."),
+    ("Float32", "A 32-bit IEEE 754 floating-point number (a single). `toFloat32` converts a float."),
+    ("Bool", "`True` or `False`. `and` and `or` are built in and short-circuit; `not` is in `Std.Bool`."),
+    ("String", "Text: a sequence of Unicode characters, written in double quotes, `\"hello\"`, kept as UTF-8. `++` joins two; `Std.String` has the rest."),
+    ("Char", "One Unicode scalar value (not one byte), written in single quotes, `'a'`. `charCode` and `charFromCode` convert to and from its code point; `Std.Char` has the rest."),
+    ("Unit", "The type of `()`, its only value; also written `()`. What a function that is run only for what it does gives back."),
+    ("Type", "The type of types: `Int : Type`. Types are ordinary terms, so they have types too; `Type` is not its own type but lives in the next universe up."),
+    ("Grade", "The type of grades: how many times a value may be used, written in a type as `a [r]`: `0`, `1`, a range `0..1`, `∞`, or `r + s`, `r * s`."),
+    ("Effect", "The type of effects, which a function's type lists after `!`: `Int -> Int ! { Console }`."),
+    ("Div", "The effect of maybe never finishing. A recursive definition the checker cannot show terminates has it, and so does anything that calls it.")
+  ]
+
+fun builtinDoc (name : String) : String = M.unwrapOr "" (M.map snd (V.find (\b -> fst b == name) builtinDocs))
+
+-- The signature `text` gives `name`, as it is written: its line, and the
+-- lines after it that go on with it (indented).
+fun signatureIn (text : String) (name : String) : Maybe String =
+  if S.isEmpty name then None
+  else
+    let lines = V.map (\l -> S.trimEnd l) (S.split "\n" text) in
+    match V.find (\i -> S.startsWith "${name} :" (V.getOr "" lines i)) (V.range 0 (V.len lines)) with
+    | Just i ->
+        let more = V.takeWhile (\l -> S.startsWith " " l or S.startsWith "\t" l) (V.drop lines (i + 1)) in
+        Just (S.join "\n" (V.pushFront more (V.getOr "" lines i)))
+    | None -> None
+
+-- Where the name byte `at` of `text` is in starts, if it is in one.
+fun wordStart (text : String) (at : Int) : Maybe Int =
+  let left = V.takeWhile isWordChar (V.reverse (S.chars (S.take text at))) in
+  if S.isEmpty (wordAt text at) then None else Just (at - S.byteLength (S.fromChars left))
+
+-- Whether byte `at` of `text` starts a line: where a declaration is.
+fun startsLine (text : String) (at : Int) : Bool = at == 0 or S.drop (S.take text at) (at - 1) == "\n"
+
+-- The doc comment of what is declared on the line byte `at` is on: the run
+-- of `--` lines just above it, their markers taken off (Markdown, as an
+-- editor shows it). Attributes (`@pub`, `@test`) between the comment and the
+-- declaration are passed over, and so is a definition's signature, all its
+-- lines, above its equation. A blank line ends the run: a comment above one
+-- is not the declaration's. As Meadow's server reads its doc comments.
+fun docAbove (text : String) (at : Int) : String =
+  let lines = V.map (\l -> S.trimEnd l) (S.split "\n" (S.take text at)) in
+  let above0 = V.reverse (V.take lines (V.len lines - 1)) in
+  -- (a definition is bound at its equation: its signature is passed over,
+  -- and the indented lines it goes on with)
+  let going = V.takeWhile (\l -> (S.startsWith " " l or S.startsWith "\t" l) and not (S.startsWith "--" (S.trim l))) above0 in
+  let past = V.drop above0 (V.len going) in
+  -- (the signature of what this line declares, not of another declaration
+  -- just above it)
+  let declaring = V.getOr "" (S.split " " (V.getOr "" (S.split "\n" (S.drop text at)) 0)) 0 in
+  let sig = V.getOr "" past 0 in
+  let above = if isSignature sig and V.getOr "" (S.split " " sig) 0 == declaring then V.drop past 1 else above0 in
+  let kept =
+    V.foldl
+      (\acc l ->
+        match acc with
+        | (ks, going) ->
+            let t = S.trim l in
+            if not going then acc
+            else if S.startsWith "--" t then (V.pushBack ks (S.trim (S.drop t 2)), True)
+            else if S.startsWith "@" t then acc
+            else (ks, False))
+      ([], True)
+      above
+  in S.join "\n" (V.reverse (fst kept))
+
+-- Where the name at a place is defined: where the program first binds it,
+-- its equation or its binder.
+fun definitionAt db file at =
+  answered [] (\() ->
+    match namedFrom (sessionAnalysis db file) (sessionSource db file) at with
+    | Just (d, _) -> [(file, d)]
+    | None -> [])
+
+-- Every place the name at a place is named.
+fun referencesAt db file at =
+  answered [] (\() ->
+    match namedFrom (sessionAnalysis db file) (sessionSource db file) at with
+    | Just (_, places) -> V.map (\p -> (file, p)) places
+    | None -> [])
+
+-- What a name being written may be: the program's own names and the
+-- prelude's, each with its type.
+fun completionAt db file at =
+  let known = answered [] (\() -> (\(a : Analysis) -> a.everything) (sessionAnalysis db file)) in
+  answered [] (\() -> completionsKnowing known (sessionSource db file) (packageIn db file) (sessionPrelude db 0) (\u -> sessionStd db 0) at)
+
+-- The file's own declarations, for an outline.
+fun symbolsOf db file =
+  answered [] (\() -> sessionSymbols db file)
+
+-- Whether a line is a signature, `name : type`.
+fun isSignature (line : String) : Bool =
+  let words = S.split " " line in
+  not (S.startsWith " " line) and V.len words > 1 and V.getOr "" words 1 == ":"
+
+-- The file set out; as it is, if it cannot be.
+fun formatOf db file = answered (answered "" (\() -> sessionSource db file)) (\() -> sessionFormatted db file)
+
+-- What each name in the file resolved to, for its colours.
+fun resolvedOf db file = answered [] (\() -> sessionResolved db file)
+
+-- What Idyll's server answers itself: a lens above each `@test`, and a
+-- definition in one of the compiler's IRs.
+def serverRequests =
+  [
+    ("textDocument/definition", definitionAsked),
+    ("textDocument/codeLens", lensesOf),
+    ("textDocument/inlayHint", hintsOf),
+    ("idyll/ir", irAsked)
+  ]
+
+-- `textDocument/definition`, answered here rather than by Lingua, which
+-- knows only the files the editor has open: a name another module of the
+-- package defines goes to that module's file, and one another package
+-- gives (Std too) to the declaration that binds it in the module that gives
+-- it, or that module's top if none there does (a name it passes on).
+fun definitionAsked db (a : Asked) =
+  let target = answered None (\() -> definedFrom (sessionAnalysis db a.file) (sessionSource db a.file) (packageIn db a.file) (\u -> reachedBy db a.file) a.offset) in
+  let here = pathOf (uriOf a.docs a.file) in
+  let at = \found m -> match found with | Just (file, text) -> [locationAt file text m] | None -> [] in
+  J.jArray
+    (match target with
+     | None -> []
+     | Just (Defined.Here m) -> [locationIn a (a.file, m)]
+     | Just (Defined.InModule path m) ->
+         at (M.map (\file -> (file, readToStringOr "" file)) (M.andThen (\root -> moduleFileIn root path) (packageRoot (Path.parent here)))) m
+     | Just (Defined.InPackage package path name) ->
+         (match packageModule here package path with
+          | Just (file, text) ->
+              let m = match Surface.parsed text with | Ok p -> M.unwrapOr (Meta.Meta 0 0) (Rename.declarationNamed p name) | Err _ -> Meta.Meta 0 0 in
+              [locationAt file text m]
+          | None -> []))
+
+-- The packages a file is checked with, compiled: Std, and those its
+-- package depends on. What a name another package gives is looked up in.
+fun reachedBy db file =
+  V.append
+    (answered [] (\() -> match sessionStd db 0 with | Ok (_, c) -> [c] | Err _ -> []))
+    (answered [] (\() -> V.map (\d -> match d with | (_, _, c) -> c) (sessionDependencies db file)))
+
+-- A place in a file on disk, as the protocol says a location.
+fun locationAt (file : String) (text : String) (m : Meta) =
+  J.jObject [("uri", J.jString (fileUri file)), ("range", rangeJson text (lineStarts text) m)]
+
+-- The `file:` uri of a path on disk, as an editor opens it.
+@pub fun fileUri (path : String) : String =
+  let p = S.join "/" (S.split "\\" path) in
+  let escaped = S.join "%20" (S.split " " (S.join "%25" (S.split "%" p))) in
+  if S.startsWith "/" escaped then "file://" ++ escaped else "file:///" ++ escaped
+
+-- The file of the module `path` among the package's under `dir`.
+fun moduleFileIn (dir : String) (path : [String]) : Maybe String ! { Fs | e } =
+  let src = Path.join dir "src" in
+  M.map (\rel -> Path.join src rel) (V.find (\rel -> D.modulePathIn (Path.join src rel) == path) (D.idlFiles src []))
+
+-- The file, and its text, of the module `path` of the package `package`,
+-- which the package of the file at `here` reaches: Std as it is written
+-- out, another by the paths and lock file a build goes by. (A path may name
+-- its package first.)
+fun packageModule (here : String) (package : String) (path : [String]) : Maybe (String, String) ! { Fs, Process | e } =
+  if package == "Std" then D.stdModuleFile path
+  else
+    match packageRoot (Path.parent here) with
+    | None -> None
+    | Just root ->
+        let manifest = readToStringOr "" (Path.join root "Idyll.toml") in
+        let found = V.foldl (\acc d -> packagesFrom root [root] acc d) [] (D.dependencyDirs root root manifest) in
+        (match V.find (\f -> match f with | (_, (n : Needed)) -> n.name == package) found with
+         | Just (dir, _) ->
+             let file = match moduleFileIn dir path with | Just f -> Just f | None -> moduleFileIn dir (V.drop path 1) in
+             M.map (\f -> (f, readToStringOr "" f)) file
+         | None -> None)
+
+-- The type each parameter and `let` with none written got, after its
+-- name.
+fun hintsOf db (a : Asked) =
+  J.jArray
+    (V.map
+      (\h ->
+        match h with
+        | (at, shown) ->
+            J.jObject [
+              ("position", positionIn a at),
+              ("label", J.jString ": ${shown}"),
+              ("kind", J.jInt 1),
+              ("paddingLeft", J.jBool False)
+            ])
+      (answered [] (\() -> sessionHints db a.file)))
+
+-- A "Test" lens above each `@test`, which runs that one test, by its whole
+-- name (`Module.test`, a bare name in the package's root module), as
+-- `idyll test --exact` takes it.
+fun lensesOf db (a : Asked) =
+  let own = answered [] (\() -> M.unwrapOr [] (M.map (\(pc : PackageContext) -> pc.own) (sessionPackage db a.file))) in
+  J.jArray
+    (V.map
+      (\t ->
+        match t with
+        | (name, from, upto) ->
+            let whole = if V.isEmpty own then name else S.join "." (V.pushBack own name) in
+            J.jObject [
+              ("range", rangeIn a (Meta.Meta from upto)),
+              ("command", J.jObject [
+                ("title", J.jString "\u{25B6} Test"),
+                ("command", J.jString "idyll.testFunction"),
+                ("arguments", J.jArray [J.jObject [("uri", J.jString (uriOf a.docs a.file)), ("test", J.jString whole)]])
+              ])
+            ])
+      (testsIn a.text))
+
+-- Each `@test` of a file: the name the definition after it binds, and the
+-- bytes of that definition's first line.
+@pub fun testsIn (text : String) : [(String, Int, Int)] =
+  let lines = S.split "\n" text in
+  let starts = V.foldl (\acc l -> V.pushBack acc (M.unwrapOr 0 (V.last acc) + S.byteLength l + 1)) [0] lines in
+  V.concatMap
+    (\i ->
+      let l = S.trim (V.getOr "" lines i) in
+      if l == "@test" or S.startsWith "@test " l then
+        (match declarationAfter lines (i + 1) with
+         | Just j ->
+             let line = V.getOr "" lines j in
+             let name = V.getOr "" (S.split ":" (V.getOr "" (S.split " " (S.trim line)) 0)) 0 in
+             if S.isEmpty name then [] else [(name, V.getOr 0 starts j, V.getOr 0 starts j + S.byteLength line)]
+         | None -> [])
+      else [])
+    (V.range 0 (V.len lines))
+
+-- The first line from `i` that is neither blank, nor a comment, nor an
+-- attribute.
+fun declarationAfter (lines : [String]) (i : Int) : Maybe Int =
+  if i >= V.len lines then None
+  else
+    let t = S.trim (V.getOr "" lines i) in
+    if S.isEmpty t or S.startsWith "--" t or S.startsWith "@" t then declarationAfter lines (i + 1) else Just i
+
+-- `idyll/ir`: the definition the cursor is in, as `ir` (`hir` or `cut`)
+-- makes it, and where the name the cursor is on is in that text -- what an
+-- editor shows beside the source, and marks.
+fun irAsked db (a : Asked) =
+  let ir = M.unwrapOr "cut" (M.andThen J.asString (J.get "ir" a.params)) in
+  let defs = symbolsOf db a.file in
+  let around = V.foldl (\best d -> match d with | (n, _, Meta.Meta s _) -> if s <= a.offset then Just n else best) None defs in
+  match around with
+  | None -> J.jNull ()
+  | Just name ->
+      let whole = answered "(error)" (\() -> if ir == "hir" then sessionHirShown db a.file else sessionCutShown db a.file) in
+      let shown = definitionIn ir name whole in
+      let word = wordAt a.text a.offset in
+      let starts = lineStarts shown in
+      J.jObject [
+        ("text", J.jString shown),
+        ("focus", J.jArray (V.map (\m -> rangeJson shown starts m) (if S.isEmpty word then [] else namedIn shown word)))
+      ]
+
+-- What of `whole`, the file as one IR, is the top-level definition `name`:
+-- in Cut, each `def` of it (a function lifted out of it among them), in
+-- the HIR its `bind`. All of it if it says nothing of `name`.
+@pub fun definitionIn (ir : String) (name : String) (whole : String) : String =
+  -- (the HIR is a line a declaration, Cut a paragraph a def)
+  let sep = if ir == "hir" then "\n" else "\n\n" in
+  let mine =
+    V.filter
+      (\b ->
+        if ir == "hir" then S.startsWith "(bind ${name}@" b or S.contains "(bind ${name}@" b
+        else V.any (\l -> S.startsWith "def " l and (S.contains "/${name} " l or S.contains "/${name}." l)) (S.split "\n" b))
+      (S.split sep whole)
+  in
+  if V.isEmpty mine then whole else S.join sep mine
+
+-- The name the byte `at` of `text` is in, if it is in one.
+fun wordAt (text : String) (at : Int) : String =
+  let before = V.reverse (S.chars (S.take text at)) in
+  let after = S.chars (S.drop text at) in
+  let left = V.reverse (V.takeWhile isWordChar before) in
+  let right = V.takeWhile isWordChar after in
+  S.fromChars (V.append left right)
+
+fun isWordChar (c : Char) : Bool = Ch.isAlphaNum c or c == '_' or c == '\''
+
+-- Where `word` is named in an IR's text: on its own, or as Cut and the HIR
+-- write a variable, `word_12` and `word@12`.
+@pub fun namedIn (text : String) (word : String) : [Meta] =
+  let n = S.byteLength word in
+  V.concatMap
+    (\at ->
+      let before = V.last (S.chars (S.take text at)) in
+      let next = V.head (S.chars (S.drop text (at + n))) in
+      let startsHere = match before with | Just c -> not (isWordChar c) | None -> True in
+      let endsHere = match next with | Just c -> not (isWordChar c) or c == '_' | None -> True in
+      if startsHere and endsHere then [Meta.Meta at (at + n)] else [])
+    (indicesOf word text 0)
+
+-- Every byte of `text` from `from` that `word` starts at.
+fun indicesOf (word : String) (text : String) (from : Int) : [Int] =
+  match S.indexOfFrom word text from with
+  | Just at -> V.pushFront (indicesOf word text (at + 1)) at
+  | None -> []
+
+-- --- the server, told what an editor would tell it --------------------------------
+
+use Lingua.Lsp (told)
+use Std.Json (Json)
+use Std.Json as J
+use Std.Collections.Vector as V
+use Std.Maybe as M
+use Std.Test (assertEq)
+
+fun message (fields : [(String, Json)]) : Json = J.jObject (V.pushFront fields ("jsonrpc", J.jString "2.0"))
+
+fun asking (id : Int) (method : String) (params : Json) : Json =
+  message [("id", J.jInt id), ("method", J.jString method), ("params", params)]
+
+fun inFile (uri : String) : Json = J.jObject [("textDocument", J.jObject [("uri", J.jString uri)])]
+
+fun opening (uri : String) (text : String) : Json =
+  message [
+    ("method", J.jString "textDocument/didOpen"),
+    ("params", J.jObject [("textDocument", J.jObject [("uri", J.jString uri), ("text", J.jString text)])])
+  ]
+
+-- How many diagnostics the first thing the server said, after an edit,
+-- published.
+fun published (said : [Json]) : Maybe Int =
+  M.andThen (\d -> match d with | J.Json.Array xs -> Just (V.len xs) | _ -> None) (M.andThen (J.path ["params", "diagnostics"]) (V.get said 0))
+
+@test fun aProgramThatChecksHasNothingWrong () =
+  assertEq (published (told [opening "file:///a.idl" "x : Int\nx = 1\n"] serveServer)) (Just 0) "nothing to say"
+
+@test fun aSyntaxErrorIsPublished () =
+  assertEq (M.map (\n -> n > 0) (published (told [opening "file:///a.idl" "x = (1 +\n"] serveServer))) (Just True) "what the parser said"
+
+-- Where the first diagnostic published starts: its line and column.
+fun firstAt (said : [Json]) : Maybe (Json, Json) =
+  match V.get said 0 with
+  | Just m ->
+      (match (J.path ["params", "diagnostics"] m) with
+       | Just (J.Json.Array ds) ->
+           (match V.get ds 0 with
+            | Just d ->
+                (match (J.path ["range", "start", "line"] d, J.path ["range", "start", "character"] d) with
+                 | (Just l, Just c) -> Just (l, c)
+                 | _ -> None)
+            | None -> None)
+       | _ -> None)
+  | None -> None
+
+@test fun aTypeErrorIsWhereItWasFound () =
+  assertEq (firstAt (told [opening "file:///a.idl" "x : Bool\nx = 1\n"] serveServer)) (Just (J.jInt 1, J.jInt 4)) "at the 1, not the start of the file"
+
+fun hovering (id : Int) (uri : String) (line : Int) (column : Int) : Json =
+  asking id "textDocument/hover" (J.jObject [
+    ("textDocument", J.jObject [("uri", J.jString uri)]),
+    ("position", J.jObject [("line", J.jInt line), ("character", J.jInt column)])
+  ])
+
+@test fun hoverSaysWhatATermIs () =
+  let said = told [opening "file:///a.idl" "x : Int\nx = 1\n", hovering 1 "file:///a.idl" 1 4] serveServer in
+  assertEq
+    (M.andThen (J.path ["result", "contents", "value"]) (V.get said 1))
+    (Just (J.jString "```idyll\nInt\n```"))
+    "the 1 is an Int"
+
+@test fun aNameNotInScopeIsWhereItIsWritten () =
+  assertEq (firstAt (told [opening "file:///a.idl" "x : Int\nx = nope\n"] serveServer)) (Just (J.jInt 1, J.jInt 4)) "at nope"
+
+fun asked (id : Int) (method : String) (uri : String) (line : Int) (column : Int) : Json =
+  asking id method (J.jObject [
+    ("textDocument", J.jObject [("uri", J.jString uri)]),
+    ("position", J.jObject [("line", J.jInt line), ("character", J.jInt column)])
+  ])
+
+@test fun aDefinitionIsWhereANameIsBound () =
+  let said = told [opening "file:///a.idl" "f : Int -> Int\nf n = n\nx = f 1\n", asked 1 "textDocument/definition" "file:///a.idl" 2 4] serveServer in
+  let result = M.andThen (J.get "result") (V.get said 1) in
+  let first = M.andThen (\r -> match r with | J.Json.Array xs -> V.get xs 0 | other -> Just other) result in
+  assertEq
+    (M.andThen (J.path ["range", "start", "line"]) first, M.andThen (J.path ["range", "start", "character"]) first)
+    (Just (J.jInt 1), Just (J.jInt 0))
+    "f's equation, which the renamer binds it at"
+
+@test fun aNamesReferencesAreEveryPlaceItIsNamed () =
+  let said = told [opening "file:///a.idl" "f : Int -> Int\nf n = n\nx = f (f 1)\n", asked 1 "textDocument/references" "file:///a.idl" 2 4] serveServer in
+  assertEq
+    (M.map (\r -> match r with | J.Json.Array xs -> V.len xs >= 3 | _ -> False) (M.andThen (J.get "result") (V.get said 1)))
+    (Just True)
+    "its signature and both uses, at least"
+
+-- The labels of what a reply's result lists, each its `field`.
+fun listed (field : String) (reply : Maybe Json) : [Json] =
+  match M.andThen (J.get "result") reply with
+  | Just (J.Json.Array xs) -> V.concatMap (\x -> match J.get field x with | Just l -> [l] | None -> []) xs
+  | Just other ->
+      (match J.get "items" other with
+       | Just (J.Json.Array xs) -> V.concatMap (\x -> match J.get field x with | Just l -> [l] | None -> []) xs
+       | _ -> [])
+  | None -> []
+
+@test fun completionOffersTheProgramsNamesAndThePreludes () =
+  let said = told [opening "file:///a.idl" "double : Int -> Int\ndouble n = n + n\nx = do\n", asked 1 "textDocument/completion" "file:///a.idl" 2 6] serveServer in
+  let labels = listed "label" (V.get said 1) in
+  assertEq (V.elem (J.jString "double") labels, V.elem (J.jString "putStrLn") labels) (True, True) "double, and the prelude's putStrLn"
+
+@test fun completionOffersTheVariablesInScope () =
+  let begun = told [opening "file:///a.idl" "f : Int -> Int\nf count = let total = count + 1 in to\n", asked 1 "textDocument/completion" "file:///a.idl" 1 37] serveServer in
+  let labels = listed "label" (V.get begun 1) in
+  let a = assertEq (V.elem (J.jString "count") labels, V.elem (J.jString "total") labels) (True, True) "f's parameter, and the let's" in
+  let unfinished = told [opening "file:///a.idl" "f : Int -> Int\nf count = count + \n", asked 1 "textDocument/completion" "file:///a.idl" 1 18] serveServer in
+  assertEq (V.elem (J.jString "count") (listed "label" (V.get unfinished 1))) True "where the line stops"
+
+@test fun completionAfterAModuleOffersWhatItGives () =
+  let aliased = told [opening "file:///a.idl" "use Std.Collections.List as L\n\nxs : List Int\nxs = L.\n", asked 1 "textDocument/completion" "file:///a.idl" 3 7] serveServer in
+  let labels = listed "label" (V.get aliased 1) in
+  let a = assertEq (V.elem (J.jString "map") labels, V.elem (J.jString "xs") labels, V.elem (J.jString "putStrLn") labels) (True, False, False) "List's map, and nothing of the program's or the prelude's" in
+  let b = assertEq (V.any (\d -> d != J.jString "") (listed "detail" (V.get aliased 1))) True "with their types" in
+  let pathed = told [opening "file:///a.idl" "xs : List Int\nxs = Std.Collections.List.\n", asked 1 "textDocument/completion" "file:///a.idl" 1 26] serveServer in
+  assertEq (V.elem (J.jString "map") (listed "label" (V.get pathed 1))) True "the module at that path in Std"
+
+@test fun theOutlineIsTheProgramsOwnDeclarations () =
+  let said = told [opening "file:///a.idl" "double : Int -> Int\ndouble n = n + n\n", asking 1 "textDocument/documentSymbol" (inFile "file:///a.idl")] serveServer in
+  assertEq (listed "name" (V.get said 1)) [J.jString "double"] "double, and nothing of the prelude's"
+
+@test fun hoverSaysWhatADefinitionSaysOfItself () =
+  let text = "-- Twice n.\ndouble : Int -> Int\ndouble n = n + n\n\nx = double 1\n" in
+  let said = told [opening "file:///a.idl" text, hovering 1 "file:///a.idl" 4 5] serveServer in
+  assertEq
+    (M.andThen (J.path ["result", "contents", "value"]) (V.get said 1))
+    (Just (J.jString "```idyll\ndouble : Int -> Int\n```\n\nTwice n."))
+    "its type, then its comment"
+
+@test fun aParameterIsTheTypeItGot () =
+  let text = "-- Twice n.\ndouble : Int -> Int\ndouble n = n + n\n" in
+  let said = told [opening "file:///a.idl" text, hovering 1 "file:///a.idl" 2 7] serveServer in
+  assertEq
+    (M.andThen (J.path ["result", "contents", "value"]) (V.get said 1), M.andThen (J.path ["result", "range", "start", "character"]) (V.get said 1))
+    (Just (J.jString "```idyll\nInt\n```"), Just (J.jInt 7))
+    "n is an Int, and says nothing of double's comment"
+
+@test fun aDefinedNameIsWhatItsSignatureSays () =
+  let text = "f : (n : Int) -> Int\nf n = n + 1\n\nx : Int\nx = f 2\n" in
+  let said = told [opening "file:///a.idl" text, hovering 1 "file:///a.idl" 4 4, hovering 2 "file:///a.idl" 0 0] serveServer in
+  assertEq
+    (M.andThen (J.path ["result", "contents", "value"]) (V.get said 1), M.andThen (J.path ["result", "contents", "value"]) (V.get said 2))
+    (Just (J.jString "```idyll\nf : (n : Int) -> Int\n```"), Just (J.jString "```idyll\nf : (n : Int) -> Int\n```"))
+    "f where it is used and where it is declared"
+
+@test fun everyLineOfADefinitionColoursItsName () =
+  let text = "o : Bool -> Int\no True = 1\no False = 0\n" in
+  let said = told [opening "file:///a.idl" text, asking 1 "textDocument/semanticTokens/full" (inFile "file:///a.idl")] serveServer in
+  -- (each line's first token, deltaLine 1 or the first: its class)
+  let firsts =
+    match M.andThen (J.path ["result", "data"]) (V.get said 1) with
+    | Just (J.Json.Array xs) ->
+        V.concatMap
+          (\i -> if i % 5 == 0 and (i == 0 or J.asInt (V.getOr (J.jInt 0) xs i) == Just 1) then M.unwrapOr [] (M.map (\c -> [c]) (M.andThen J.asInt (V.get xs (i + 3)))) else [])
+          (V.range 0 (V.len xs))
+    | _ -> []
+  in
+  assertEq firsts [3, 3, 3] "o a function on each line"
+
+@test fun aCommentIsTheDefinitionsOwn () =
+  assertEq
+    (docAbove "-- a\n\n-- Twice n.\n-- (or more)\n@test\ndouble : Int -> Int\ndouble n = n + n\n" 50)
+    "Twice n.\n(or more)"
+    "the comment above, past the attribute and the signature, not the one before the blank line"
+
+@test fun aDocIsFoundPastASignatureOfSeveralLines () =
+  let text = "-- Twice n.\ndouble : Int\n  -> Int\ndouble n = n + n\n\ndata Shape\n  -- round\n  = Circle Int\n  | Square Int\n" in
+  let a = assertEq (docAbove text 34) "Twice n." "past the signature's lines" in
+  let b = assertEq (docAt text 78) "round" "a constructor of its own line" in
+  let c = assertEq (docAt text 93) "" "and one with none" in
+  let d = assertEq (docAbove "@native\nfoo : Int\n  -> Int\nbar x = x\n" 27) "" "a signature of another name is no doc of bar's" in
+  assertEq (docAt "x" 40) "" "past the end of the text: none"
+
+@test fun aParameterSaysTheTypeItGot () =
+  let text = "f : Int -> Int\nf n = let m = n + 1 in m\n" in
+  let said = told [opening "file:///a.idl" text, asking 1 "textDocument/inlayHint" (inFile "file:///a.idl")] serveServer in
+  assertEq (listed "label" (V.get said 1)) [J.jString ": Int", J.jString ": Int"] "n and m are Ints"
+
+@test fun aTestHasALensToRunIt () =
+  let text = "x : Int\nx = 1\n\n@test\nones : () -> ()\nones u = ()\n" in
+  let said = told [opening "file:///a.idl" text, asking 1 "textDocument/codeLens" (inFile "file:///a.idl")] serveServer in
+  let lens = M.andThen (\r -> match r with | J.Json.Array xs -> V.get xs 0 | _ -> None) (M.andThen (J.get "result") (V.get said 1)) in
+  assertEq
+    (M.andThen (J.path ["command", "arguments"]) lens, M.andThen (J.path ["range", "start", "line"]) lens)
+    (Just (J.jArray [J.jObject [("uri", J.jString "file:///a.idl"), ("test", J.jString "ones")]]), Just (J.jInt 4))
+    "above the definition after the @test, by its whole name"
+
+@test fun theTestsOfAFileAreTheDefinitionsAfterTest () =
+  assertEq
+    (V.map (\t -> match t with | (n, _, _) -> n) (testsIn "@test\na : () -> ()\na u = ()\n\n@test\n-- why\nb : () -> ()\nb u = ()\nc = 1\n"))
+    ["a", "b"]
+    "a and b, not c"
+
+fun irAt (id : Int) (uri : String) (line : Int) (column : Int) (ir : String) : Json =
+  asking id "idyll/ir" (J.jObject [
+    ("textDocument", J.jObject [("uri", J.jString uri)]),
+    ("position", J.jObject [("line", J.jInt line), ("character", J.jInt column)]),
+    ("ir", J.jString ir)
+  ])
+
+@test fun aDefinitionIsShownInCut () =
+  let text = "double : Int -> Int\ndouble n = n + n\n\nx : Int\nx = double 21\n" in
+  let said = told [opening "file:///a.idl" text, irAt 1 "file:///a.idl" 1 7 "cut"] serveServer in
+  let shown = M.unwrapOr "" (M.andThen J.asString (M.andThen (J.path ["result", "text"]) (V.get said 1))) in
+  let focus = M.andThen (J.path ["result", "focus"]) (V.get said 1) in
+  assertEq
+    (S.startsWith "def " shown and S.contains "/double " shown and not (S.contains "/x " shown), M.map (\f -> match f with | J.Json.Array xs -> V.len xs > 0 | _ -> False) focus)
+    (True, Just True)
+    "double's def and not x's, with n marked in it"
+
+@test fun aNameIsFoundInAnIrAsItIsWritten () =
+  assertEq
+    (namedIn "def a/f (n_75: i64; k_76: ptr) = <n_75 | k_76> nn n" "n")
+    [Meta.Meta 9 10, Meta.Meta 34 35, Meta.Meta 50 51]
+    "n_75 twice and n alone, not nn"
+
+-- Each token's class in what the server says to colour, as the protocol
+-- encodes them: five numbers a token, its class the fourth.
+fun classes (reply : Maybe Json) : [Int] =
+  match M.andThen (J.path ["result", "data"]) reply with
+  | Just (J.Json.Array xs) ->
+      V.concatMap
+        (\i -> if i % 5 == 3 then (match V.get xs i with | Just j -> M.unwrapOr [] (M.map (\n -> [n]) (J.asInt j)) | None -> []) else [])
+        (V.range 0 (V.len xs))
+  | _ -> []
+
+-- Each token the server coloured, where it is: its line, its column, and
+-- its class (`keyword` 0, `type` 1, `enumMember` 2, `function` 3,
+-- `variable` 4, `namespace` 8, `comment` 9).
+fun tokensOf (reply : Maybe Json) : [(Int, Int, Int)] =
+  match M.andThen (J.path ["result", "data"]) reply with
+  | Just (J.Json.Array xs) ->
+      let n = \i -> M.unwrapOr 0 (M.andThen J.asInt (V.get xs i)) in
+      (match V.foldl
+         (\acc k ->
+           match acc with
+           | (out, line, col) ->
+               let dl = n (k * 5) in
+               let l = line + dl in
+               let c = if dl == 0 then col + n (k * 5 + 1) else n (k * 5 + 1) in
+               (V.pushBack out (l, c, n (k * 5 + 3)), l, c))
+         ([], 0, 0)
+         (V.range 0 (V.len xs / 5)) with
+       | (out, _, _) -> out)
+  | _ -> []
+
+fun colourAt (tokens : [(Int, Int, Int)]) (line : Int) (col : Int) : Maybe Int =
+  M.map (\t -> match t with | (_, _, c) -> c) (V.find (\t -> match t with | (l, c, _) -> l == line and c == col) tokens)
+
+@test fun aDataTypeIsATypeWhereverItIsNamed () =
+  let text = "-- one\n\ndata Choice = Rock | Paper\n\nf : (c : Choice) -> Choice\nf c = Rock\n" in
+  let ts = tokensOf (V.get (told [opening "file:///a.idl" text, asking 1 "textDocument/semanticTokens/full" (inFile "file:///a.idl")] serveServer) 1) in
+  -- (the prelude's names, renamed with the file, colour nothing of it: `c`
+  -- is where one of them would have been)
+  assertEq
+    (V.map (\p -> match p with | (l, c) -> colourAt ts l c) [(0, 0), (2, 0), (2, 5), (2, 14), (2, 21), (4, 5), (4, 9), (4, 20), (5, 6)])
+    [Just 9, Just 0, Just 1, Just 2, Just 2, Just 4, Just 1, Just 1, Just 2]
+    "a comment, data, Choice a type, Rock and Paper constructors, c a variable, Choice, Choice, Rock"
+
+@test fun aUseColoursItsModuleItsAliasAndWhatItBringsIn () =
+  let text = "use Std.String as S\nuse Std.Console (println)\n\nmain = println (S.trim \" x \")\n" in
+  let ts = tokensOf (V.get (told [opening "file:///a.idl" text, asking 1 "textDocument/semanticTokens/full" (inFile "file:///a.idl")] serveServer) 1) in
+  assertEq
+    (V.map (\p -> match p with | (l, c) -> colourAt ts l c) [(0, 4), (0, 15), (0, 18), (1, 4), (1, 17), (3, 16)])
+    [Just 8, Just 0, Just 8, Just 8, Just 3, Just 3]
+    "Std.String, as, S, Std.Console, println, S.trim"
+
+@test fun aTypeAndAConstructorAreColouredApart () =
+  let text = "f : Maybe Int -> Int\nf m = case m of\n  Just x -> x\n  Nothing -> 0\n" in
+  let said = told [opening "file:///a.idl" text, asking 1 "textDocument/semanticTokens/full" (inFile "file:///a.idl")] serveServer in
+  let cs = classes (V.get said 1) in
+  -- (`type` is the protocol's class 1, `enumMember` 2, `function` 3)
+  assertEq (V.elem 1 cs, V.elem 2 cs, V.elem 3 cs) (True, True, True) "Maybe a type, Just a constructor, f a function"
+
+@test fun aTypeErrorIsPublished () =
+  assertEq (M.map (\n -> n > 0) (published (told [opening "file:///a.idl" "x : Bool\nx = 1\n"] serveServer))) (Just True) "what the checker said"
+
+-- A package with path dependencies, one of them reached through another:
+-- each is compiled, and the file's `use`s name those it depends on directly.
+@test fun aFileIsCheckedAgainstItsDependencies () =
+  let dir = "target/lsp-deps" in
+  let a = createDirAll (dir ++ "/app/src") in
+  let b = createDirAll (dir ++ "/util/src") in
+  let c = createDirAll (dir ++ "/base/src") in
+  let d = writeString (dir ++ "/base/Idyll.toml", "[package]\nname = \"Base\"\nversion = \"0.1.0\"\n") in
+  let e = writeString (dir ++ "/base/src/Lib.idl", "@pub\none : Int\none = 1\n") in
+  let f = writeString (dir ++ "/util/Idyll.toml", "[package]\nname = \"Util\"\n\n[dependencies]\nBase = { path = \"../base\" }\n") in
+  let g = writeString (dir ++ "/util/src/Lib.idl", "use Base (one)\n\n@pub\nnext : Int -> Int\nnext n = n + one\n") in
+  let h = writeString (dir ++ "/app/Idyll.toml", "[package]\nname = \"app\"\n\n[dependencies]\nUtil = { path = \"../util\" }\n") in
+  let uri = "file://" ++ dir ++ "/app/src/Main.idl" in
+  let fine = told [opening uri "use Util (next)\n\nx : Int\nx = next 2\n"] serveServer in
+  let wrong = told [opening uri "use Util (next)\n\nx : Bool\nx = next 2\n"] serveServer in
+  let reached = told [opening uri "use Base (one)\n\nx : Int\nx = one\n"] serveServer in
+  let i = assertEq (published fine) (Just 0) "Util is a dependency of the package" in
+  let j = assertEq (firstAt wrong) (Just (J.jInt 3, J.jInt 4)) "where it is in Main.idl" in
+  let hovered = told [opening uri "use Util (next)\n\nx : Int\nx = next 2\n", hovering 1 uri 3 4] serveServer in
+  let k = assertEq (M.andThen (J.path ["result", "contents", "value"]) (V.get hovered 1)) (Just (J.jString "```idyll\n(_ : [1] Int) -> Int\n```")) "Util's next, on hover" in
+  -- (Std, named by this text alone: what it depends on is compiled after it)
+  let withStd = told [opening uri "use Util (next)\nuse Std.Maybe (withDefault)\n\nx : Int\nx = withDefault (next 2) Nothing\n"] serveServer in
+  let l = assertEq (published withStd) (Just 0) "Std and Util both" in
+  assertEq (M.map (\n -> n > 0) (published reached)) (Just True) "Base is not one of its own dependencies"
+
+-- A package on disk, its root module using another: checked alone, `Helper`
+-- is no module; checked in its package, as the server checks a file the
+-- editor opens, it is, and an error is where it is in the root's text.
+@test fun aFileIsCheckedInItsPackage () =
+  let dir = "target/lsp-package" in
+  let a = createDirAll (dir ++ "/src") in
+  let b = writeString (dir ++ "/Idyll.toml", "[package]\nname = \"lspcheck\"\nversion = \"0.1.0\"\n") in
+  let c = writeString (dir ++ "/src/Helper.idl", "@pub\ndouble : Int -> Int\ndouble n = n + n\n") in
+  let uri = "file://" ++ dir ++ "/src/Main.idl" in
+  let fine = told [opening uri "use Helper (double)\n\nx : Int\nx = double 2\n"] serveServer in
+  let wrong = told [opening uri "use Helper (double)\n\nx : Bool\nx = double 2\n"] serveServer in
+  let d = assertEq (published fine) (Just 0) "Helper is a module of the package" in
+  let e = assertEq (firstAt wrong) (Just (J.jInt 3, J.jInt 4)) "where it is in Main.idl" in
+  let hovered = told [opening uri "use Helper (double)\n\nx : Int\nx = double 2\n", hovering 1 uri 3 4] serveServer in
+  assertEq (M.andThen (J.path ["result", "contents", "value"]) (V.get hovered 1)) (Just (J.jString "```idyll\ndouble : Int -> Int\n```")) "Helper's double, on hover: its signature"
+
+-- Where a reply to `textDocument/definition` goes: the file (the end of
+-- its uri) and the line and column it starts at.
+fun wentTo (reply : Maybe Json) : Maybe (String, Json, Json) =
+  let first = M.andThen (\r -> match r with | J.Json.Array xs -> V.get xs 0 | other -> Just other) (M.andThen (J.get "result") reply) in
+  match (M.andThen (J.get "uri") first, M.andThen (J.path ["range", "start", "line"]) first, M.andThen (J.path ["range", "start", "character"]) first) with
+  | (Just (J.Json.String uri), Just line, Just column) -> Just (M.unwrapOr uri (V.last (S.split "/" uri)), line, column)
+  | _ -> None
+
+-- A name another module of the package defines goes to that module's file:
+-- a definition to its equation, a constructor to where its type declares
+-- it. (The package's root module is renamed first, its places from 0.)
+@test fun aDefinitionInAnotherModuleIsInItsFile () =
+  let dir = "target/lsp-definition" in
+  let a = createDirAll (dir ++ "/src") in
+  let b = writeString (dir ++ "/Idyll.toml", "[package]\nname = \"lspdef\"\nversion = \"0.1.0\"\n") in
+  let c = writeString (dir ++ "/src/Helper.idl", "@pub\ndouble : Int -> Int\ndouble n = n + n\n\n@pub\ndata Shape = Circle Int | Square Int\n") in
+  let uri = "file://" ++ dir ++ "/src/Main.idl" in
+  let text = "use Helper (double, Shape)\n\nx : Int\nx = double 2\n\ny : Shape\ny = Shape.Square 3\n" in
+  let said = told [opening uri text, asked 1 "textDocument/definition" uri 3 5, asked 2 "textDocument/definition" uri 6 11] serveServer in
+  let d = assertEq (wentTo (V.get said 1)) (Just ("Helper.idl", J.jInt 2, J.jInt 0)) "double, at its equation in Helper.idl" in
+  assertEq (wentTo (V.get said 2)) (Just ("Helper.idl", J.jInt 5, J.jInt 26)) "Square, where Shape declares it"
+
+-- A name Std gives goes to the module of Std that gives it, as Std is
+-- written out (`Driver.stdModuleFile`).
+@test fun aNameStdGivesIsInStdsFile () =
+  let uri = "file:///std-definition.idl" in
+  let said = told [opening uri "use Std.Maybe (withDefault)\n\nx : Int\nx = withDefault 1 Nothing\n", asked 1 "textDocument/definition" uri 3 6] serveServer in
+  assertEq (M.map (\w -> match w with | (file, _, _) -> file) (wentTo (V.get said 1))) (Just "Maybe.idl") "Std's Maybe.idl"
+
+-- A module of Std, as this compiler writes it out (where going to a
+-- definition Std gives lands), is checked alone, against Std compiled, not
+-- with all of Std's modules checked again: nothing is wrong with it, and its
+-- names have their types.
+@test fun aModuleOfStdIsCheckedAlone () =
+  match D.stdModuleFile ["Maybe"] with
+  | None -> assertEq "no Maybe.idl" "Maybe.idl" "Std written out"
+  | Just (file, text) ->
+      let slashed = S.join "/" (S.split "\\" file) in
+      let uri = if S.startsWith "/" slashed then "file://" ++ slashed else "file:///" ++ slashed in
+      let ls = S.lines text in
+      let line = M.unwrapOr 0 (V.find (\i -> S.startsWith "withDefault :" (V.getOr "" ls i)) (V.range 0 (V.len ls))) in
+      let said = told [opening uri text, asked 1 "textDocument/hover" uri line 2] serveServer in
+      let p = assertEq (published said) (Just 0) "Std's own module checks" in
+      let shown = M.andThen (J.path ["result", "contents", "value"]) (V.get said 1) in
+      assertEq (M.map (\v -> match v with | J.Json.String s -> S.contains "withDefault : " s | _ -> False) shown) (Just True) "withDefault's type"
+
+-- What a hover said, as Markdown; "" if it said nothing.
+fun hoverShown (reply : Maybe Json) : String =
+  match M.andThen (J.path ["result", "contents", "value"]) reply with
+  | Just (J.Json.String s) -> s
+  | _ -> ""
+
+-- A name shows its doc comment wherever it is declared: Std, the prelude
+-- (a type, and a constructor, which its type's line declares), another
+-- module of the package, or, of a type the language has built in, what the
+-- server says of it. A parameter shows none: the comment above its line is
+-- the definition's.
+@test fun aNameShowsItsDocWhereverItIsDeclared () =
+  let uri = "file:///hover-docs.idl" in
+  let text = "use Std.Maybe (withDefault)\n\n-- The answer.\nx : Maybe Int\nx = Nothing\n\nf : Int -> Int\nf n = withDefault n x\n" in
+  let said = told [opening uri text, hovering 1 uri 7 8, hovering 2 uri 3 5, hovering 3 uri 4 5, hovering 4 uri 3 11, hovering 5 uri 7 2, hovering 6 uri 7 20] serveServer in
+  let shown = \i -> hoverShown (V.get said i) in
+  let a = assertEq (S.contains "What is there, or `default`." (shown 1)) True "Std's withDefault: Maybe.idl's comment" in
+  let b = assertEq (S.contains "may not be there" (shown 2), S.contains "may not be there" (shown 3)) (True, True) "the prelude's Maybe, and its Nothing" in
+  let c = assertEq (S.contains "64-bit signed integer" (shown 4)) True "Int, built in" in
+  let d = assertEq (S.contains "The answer." (shown 5)) False "f's parameter: no doc" in
+  let e = assertEq (S.contains "The answer." (shown 6)) True "x, declared in the file" in
+  let dir = "target/lsp-hover-docs" in
+  let m = createDirAll (dir ++ "/src") in
+  let t = writeString (dir ++ "/Idyll.toml", "[package]\nname = \"hoverdocs\"\nversion = \"0.1.0\"\n") in
+  let h = writeString (dir ++ "/src/Helper.idl", "-- Helper's own.\n\n-- Twice `n`.\n@pub\ndouble : Int\n  -> Int\ndouble n = n + n\n") in
+  let mine = "file://" ++ dir ++ "/src/Main.idl" in
+  let other = told [opening mine "use Helper (double)\n\nx : Int\nx = double 2\n", hovering 1 mine 3 4] serveServer in
+  assertEq (hoverShown (V.get other 1)) "```idyll\ndouble : Int -> Int\n```\n\nTwice `n`." "Helper's double: its type and, past all its signature, its doc"
+
+-- A data type the file declares, and a constructor on its line, show the
+-- type's doc; a signature's own name, the definition's; a word in a string
+-- names nothing, and shows none.
+@test fun aTypeTheFileDeclaresShowsItsDoc () =
+  let uri = "file:///hover-types.idl" in
+  let text = "-- A shape.\ndata Shape = Circle Int | Square Int\n\n-- The area.\narea : Shape -> Int\narea s = case s of\n  Circle r -> r\n  Square w -> w\n\nlabel : String\nlabel = \"Maybe\"\n" in
+  let said = told [opening uri text, hovering 1 uri 4 8, hovering 2 uri 6 3, hovering 3 uri 4 1, hovering 4 uri 10 10] serveServer in
+  let shown = \i -> hoverShown (V.get said i) in
+  let a = assertEq (S.contains "A shape." (shown 1), S.contains "A shape." (shown 2)) (True, True) "Shape, and its Circle" in
+  let b = assertEq (S.contains "The area." (shown 3)) True "area's signature's own name" in
+  assertEq (S.contains "may not be there" (shown 4)) False "\"Maybe\", a string"
+
+-- Std's directory is found however a path to it is spelled; but a path
+-- with no drive keeps its case, as a Linux one is told apart by it.
+@test fun stdsDirectoryIsFoundHoweverSpelled () =
+  let a = assertEq (D.sameDir "C:\\Users\\me\\.idyll\\std\\1" "c:/users/me/.idyll/std/1/") True "case, slashes, a slash at the end" in
+  let b = assertEq (D.sameDir "D:/tmp//h/./x/../std" "D:\\tmp\\h\\std") True "//, . and .." in
+  let c = assertEq (D.sameDir "/home/me/.IDYLL/std/1" "/home/me/.idyll/std/1") False "case, with no drive" in
+  assertEq (D.sameDir "/home/me/.idyll/std/1" "/home/me/.idyll/std/12") False "another directory"
+
+-- A name the program takes from elsewhere is not the definition around
+-- it: on it, there are no references of the program's own to find.
+@test fun aNameFromElsewhereIsNotTheDefinitionAroundIt () =
+  let said = told [opening "file:///a.idl" "f : Int -> Bool\nf n = intGe n 0\n", asked 1 "textDocument/references" "file:///a.idl" 1 7] serveServer in
+  assertEq (M.andThen (J.get "result") (V.get said 1)) (Just (J.jArray [])) "intGe is the prelude's, not f's equation"

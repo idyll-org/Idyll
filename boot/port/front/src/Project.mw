@@ -1,0 +1,452 @@
+-- The commands that make and keep a package: `idyll init`, `new`, `add` and
+-- `clean`, as the Rust driver (`idyll-driver`'s `init.rs`, `add.rs` and
+-- `clean.rs`) has them.
+
+use Lingua.Resolve as R
+use Lingua.Resolve (Dep, GitRef, Version)
+use Idyll.Workspace (Workspace, Member, manifestField, sectionOf, quotedAfter)
+use Idyll.Workspace as Ws
+use Std.Collections.Vector as V
+use Std.String as S
+use Std.Char as C
+use Std.Maybe as M
+use Std.Path as Path
+use Std.Fs (writeString, readDir, isDir, isFile, exists, readToString, readToStringOr, createDirAll, removeDirAll, metadata)
+use Std.Maybe.Maybe.*
+use Std.Result.Result.*
+
+-- --- init and new ---------------------------------------------------------------
+
+-- `idyll init`: the smallest thing the tools take as a package, at `path`
+-- (`.` if left out): an `Idyll.toml`, a `src/Main.idl` that runs, and a
+-- `.gitignore` of `target`. Inside a workspace the package joins it; with
+-- `workspace`, a workspace is made instead.
+@pub fun initCommand (path : String) (name : Maybe String) (workspace : Bool) =
+  match made path name workspace with
+  | Err why -> failed why
+  | Ok (what, root, files, joined) ->
+      let w =
+        if workspace then writeOutput "created a workspace at ${root}\n"
+        else writeOutput "created package `${what}` at ${root}\n"
+      in
+      let w2 = V.foldl (\u f -> writeOutput "  ${shownNearby f}\n") () files in
+      match joined with
+      | Just ws -> writeOutput "added `${what}` to the members of ${shownNearby (Path.join ws "Idyll.toml")}\n"
+      | None -> ()
+
+-- `idyll new`: `idyll init` in a directory there is not yet.
+@pub fun newCommand (path : String) (name : Maybe String) =
+  if exists path then failed "${path} already exists; `idyll init ${path}` makes a package of it"
+  else initCommand path name False
+
+-- What was made: the package's name, its root, the files written, and the
+-- root of the workspace it was added to.
+fun made (root : String) (name : Maybe String) (workspace : Bool) =
+  if exists (Path.join root "Idyll.toml") then Err "${Path.join root "Idyll.toml"} already exists — this is already a package"
+  else
+    let absolute = Ws.absolutePath root in
+    -- the workspace this lands in, which the new package joins
+    match (if workspace then Ok None else workspaceOverDir (M.unwrapOr "" (Path.parent absolute))) with
+    | Err why -> Err why
+    | Ok enclosing ->
+        match createDirAll root with
+        | Err why -> Err "could not create ${root}: ${why}"
+        | Ok _ ->
+            if workspace then
+              (match workspaceOverDir (M.unwrapOr "" (Path.parent absolute)) with
+               | Err why -> Err why
+               | Ok (Just ws) -> Err "${root} is inside the workspace at ${ws}, and workspaces do not nest"
+               | Ok None ->
+                   match writeAll [(Path.join root "Idyll.toml", "[workspace]\nmembers = []\n")] with
+                   | Err why -> Err why
+                   | Ok files ->
+                       match ignoreTarget (Path.join root ".gitignore") with
+                       | Err why -> Err why
+                       | Ok more -> Ok (Path.fileName absolute, root, V.append files more, None))
+            else
+              let what =
+                match name with
+                | Just n -> n
+                | None -> packageNameOf (Path.fileName absolute)
+              in
+              if S.isEmpty what then Err "cannot tell what to call a package at ${root} — pass --name"
+              else
+                match nameProblem what with
+                | Just why -> Err "`${what}` is not a usable package name: ${why}"
+                | None -> package root what enclosing
+
+fun package (root : String) (what : String) (enclosing : Maybe String) =
+  let src = Path.join root "src" in
+  match createDirAll src with
+  | Err why -> Err "could not create ${src}: ${why}"
+  | Ok _ ->
+      let manifest = (Path.join root "Idyll.toml", "[package]\nname = \"${what}\"\nversion = \"0.1.0\"\n") in
+      -- `Main` left alone if it is there: whoever has sources wants the
+      -- manifest, not a new `main`
+      let main = Path.join src "Main.idl" in
+      let wanted = if exists main then [manifest] else [manifest, (main, "main : () -> () ! Eff\nmain () = putStrLn \"Hello, world!\"\n")] in
+      match writeAll wanted with
+      | Err why -> Err why
+      | Ok files ->
+          match enclosing with
+          | None ->
+              (match ignoreTarget (Path.join root ".gitignore") with
+               | Err why -> Err why
+               | Ok more -> Ok (what, root, V.append files more, None))
+          | Just ws ->
+              match join ws root with
+              | Err why -> Err why
+              | Ok added -> Ok (what, root, (if added then V.pushBack files (Path.join ws "Idyll.toml") else files), (if added then Just ws else None))
+
+-- The root of the workspace at or above `dir`, if there is one: a package
+-- being made is no member yet, so this looks for `[workspace]` itself.
+fun workspaceOverDir (dir : String) : Result String (Maybe String) ! { Fs | e } =
+  if S.isEmpty dir then Ok None
+  else
+    let manifest = readToStringOr "" (Path.join dir "Idyll.toml") in
+    if V.any (\l -> S.trim l == "[workspace]") (S.lines manifest) then Ok (Just dir)
+    else
+      match Path.parent dir with
+      | Just up -> if up == dir then Ok None else workspaceOverDir up
+      | None -> Ok None
+
+-- Make the package at `root` a member of the workspace at `ws`, if nothing
+-- makes it one already: whether it had to be added.
+fun join (ws : String) (root : String) =
+  let dir = Ws.absolutePath root in
+  match Ws.workspaceAt ws with
+  | Err why -> Err why
+  | Ok found ->
+      if V.any (\(m : Member) -> Path.normalize m.dir == Path.normalize dir) found.members then Ok False
+      else
+        let rel = slashed (S.drop dir (S.byteLength ws + 1)) in
+        let manifest = Path.join ws "Idyll.toml" in
+        match readToString manifest with
+        | Err why -> Err "could not read ${manifest}: ${why}"
+        | Ok text ->
+            match writeString (manifest, addMember text rel) with
+            | Err why -> Err "could not write ${manifest}: ${why}"
+            | Ok _ -> Ok True
+
+-- `text`, a workspace's manifest, with `member` in its `members`.
+fun addMember (text : String) (member : String) : String =
+  let quoted = "\"${member}\"" in
+  let lines = S.lines text in
+  let isSection = \l -> S.startsWith "[" (S.trim l) in
+  match V.find (\i -> S.trim (V.getOr "" lines i) == "[workspace]") (V.range 0 (V.len lines)) with
+  | None -> "${text}${if S.isEmpty text or S.endsWith "\n" text then "" else "\n"}\n[workspace]\nmembers = [${quoted}]\n"
+  | Just header ->
+      let after = V.range (header + 1) (V.len lines) in
+      let end = M.unwrapOr (V.len lines) (V.find (\i -> isSection (V.getOr "" lines i)) after) in
+      let section = V.range (header + 1) end in
+      let members = V.find (\i -> S.startsWith "members" (S.trim (V.getOr "" lines i))) section in
+      let out =
+        match members with
+        | None -> inserted lines (header + 1) "members = [${quoted}]"
+        | Just start ->
+            let close = M.unwrapOr start (V.find (\i -> S.contains "]" (V.getOr "" lines i)) (V.range start end)) in
+            let closing = V.getOr "" lines close in
+            if close == start then
+              -- `members = ["a"]`, on one line
+              let at = M.unwrapOr (S.byteLength closing) (lastIndexOf closing "]") in
+              let before = S.trimEnd (S.slice closing 0 at) in
+              let sep = if S.endsWith "[" before then "" else if S.endsWith "," before then " " else ", " in
+              V.set lines close (before ++ sep ++ quoted ++ S.slice closing at (S.byteLength closing))
+            else
+              -- one a line: the last given a comma, the new one after it
+              let last = V.getOr "" lines (close - 1) in
+              let trimmed = S.trimEnd last in
+              let comma = if S.endsWith "," trimmed or S.endsWith "[" trimmed then trimmed else trimmed ++ "," in
+              inserted (V.set lines (close - 1) comma) close "    ${quoted},"
+      in
+      S.join "\n" out ++ "\n"
+
+fun lastIndexOf (s : String) (c : String) : Maybe Int =
+  V.last (V.filter (\i -> S.slice s i (i + S.byteLength c) == c) (V.range 0 (S.byteLength s)))
+
+fun inserted (lines : [String]) (at : Int) (line : String) : [String] =
+  V.concat [V.take lines at, [line], V.drop lines at]
+
+-- Write each of these, answering the files written.
+fun writeAll (files : [(String, String)]) =
+  V.foldl
+    (\acc f ->
+      match acc with
+      | Err why -> Err why
+      | Ok done ->
+          (match writeString f with
+           | Ok _ -> Ok (V.pushBack done (fst f))
+           | Err why -> Err "could not write ${fst f}: ${why}"))
+    (Ok [])
+    files
+
+-- Make `.gitignore` ignore `target`: a new one saying only that, or the line
+-- added to the end of one already there, unless it ignores it.
+fun ignoreTarget (path : String) =
+  if not (exists path) then writeAll [(path, "/target/\n")]
+  else
+    match readToString path with
+    | Err why -> Err "could not read ${path}: ${why}"
+    | Ok had ->
+        if V.any (\l -> V.elem (S.trim l) ["target", "target/", "/target", "/target/"]) (S.lines had) then Ok []
+        else writeAll [(path, "${had}${if S.isEmpty had or S.endsWith "\n" had then "" else "\n"}/target/\n")]
+
+-- A directory's name as a package's: what is not a letter or digit dropped,
+-- and each run after it capitalised (`my-app` is `MyApp`).
+fun packageNameOf (name : String) : String =
+  let (out, _) =
+    V.foldl
+      (\acc c ->
+        match acc with
+        | (done, starting) ->
+            if not (C.isAlphaNum c) then (done, True)
+            else ("${done}${if starting then C.toString (C.toUpper c) else C.toString c}", False))
+      ("", True)
+      (S.chars name)
+  in
+  out
+
+-- Why `name` cannot be a package's: it is the first segment of a `use` path,
+-- written as every other is.
+fun nameProblem (name : String) : Maybe String =
+  let chars = S.chars name in
+  match V.head chars with
+  | None -> Just "it is empty"
+  | Just first ->
+      if not (C.isUpper first) then Just "a package is named where a module is, so it starts with a capital — `${packageNameOf name}`"
+      else
+        match V.find (\c -> not (C.isAlphaNum c)) chars with
+        | None -> None
+        | Just c ->
+            let hint = if C.toString c == "-" or C.toString c == "_" then " — run the words together instead" else "" in
+            Just "`${C.toString c}` cannot appear in one, and the name is the first segment of a `use` path${hint}"
+
+-- --- add ------------------------------------------------------------------------
+
+-- `idyll add WHAT`: a git URL, a GitHub `owner/name` or a directory written
+-- into `[dependencies]` of the package at `dir`, and locked. Its own
+-- manifest says what it is called.
+@pub fun addCommand (offline : Bool) (what : String) (branch : Maybe String) (tag : Maybe String) (rev : Maybe String) (rename : Maybe String) (dir : String) =
+  if V.len (V.filter M.isSome [branch, tag, rev]) > 1 then failed "--branch, --tag and --rev do not go together"
+  else
+    let ref =
+      match (branch, tag, rev) with
+      | (Just b, _, _) -> GitRef.Branch b
+      | (_, Just t, _) -> GitRef.Tag t
+      | (_, _, Just r) -> GitRef.Rev r
+      | _ -> GitRef.Default
+    in
+    match added offline what ref rename dir with
+    | Err why -> failed why
+    | Ok said -> writeOutput said
+
+fun added (offline : Bool) (what : String) (ref : GitRef) (rename : Maybe String) (dir : String) =
+  let manifestPath = Path.join dir "Idyll.toml" in
+  if not (isFile manifestPath) then Err "${dir} has no Idyll.toml"
+  else
+    let cache = R.cacheDir "~/.idyll/git" "IDYLL_HOME" in
+    match sourceOf cache offline what ref dir with
+    | Err why -> Err why
+    | Ok source ->
+        let lock = Path.join dir "idyll.lock" in
+        -- found once to read its name, which is what it is locked under
+        match R.resolve (R.resolver cache lock offline False False []) dir source with
+        | Err why -> Err why
+        | Ok at ->
+            let theirs = readToStringOr "" (Path.join at "Idyll.toml") in
+            if S.isEmpty theirs then Err "${what} has no Idyll.toml, so it is not an Idyll package"
+            else
+              let name = M.unwrapOr (M.unwrapOr (packageNameOf (Path.fileName at)) (manifestField "name" theirs)) rename in
+              let version = M.unwrapOr "0.0.0" (manifestField "version" theirs) in
+              let text = readToStringOr "" manifestPath in
+              let line = "${name} = ${written source}" in
+              match V.find (\l -> keyOf l == name) (sectionOf "[dependencies]" text) with
+              | Just had ->
+                  if S.trim had == line then Ok "${name} is already a dependency\n"
+                  else Err "`${name}` is already a dependency, of something else:\n  it is ${S.trim had}\n  you asked for ${line}\nRemove it first, or use `--rename` to have both."
+              | None ->
+                  match writeString (manifestPath, insertDependency text line) with
+                  | Err why -> Err "could not write ${manifestPath}: ${why}"
+                  | Ok _ ->
+                      -- (a build that did not reach the rest keeps them)
+                      let locked =
+                        match source with
+                        | Dep.Git _ url chosen ->
+                            let resolver = R.resolver cache lock offline False False [] in
+                            (match R.resolve resolver dir (Dep.Git name url chosen) with
+                             | Err why -> Err why
+                             -- (a build of some of what the lock covers keeps the rest)
+                             | Ok _ -> R.settleSome resolver "idyll")
+                        | Dep.Path _ -> Ok ()
+                      in
+                      let warned = match locked with | Ok _ -> "" | Err why -> "warning: could not write idyll.lock: ${why}\n" in
+                      Ok "${warned}Adding ${name} v${version} to dependencies\n"
+
+-- What `what` names: a directory beside `from`, or a repository; one given
+-- no reference follows its newest release, if it has one.
+fun sourceOf (cache : String) (offline : Bool) (what : String) (ref : GitRef) (from : String) =
+  if isDir (Path.join from what) or isDir what then
+    (match ref with
+     | GitRef.Default -> Ok (Dep.Path what)
+     | _ -> Err "`${what}` is a directory, so there is no branch, tag or revision to take.\nTo use it as a repository rather than as a directory, give it as a URL: `file://${Ws.absolutePath what}`")
+  else
+    match urlOf what with
+    | Err why -> Err why
+    | Ok url ->
+        match ref with
+        | GitRef.Default ->
+            (match R.releasesOf cache url offline with
+             | Err why -> Err why
+             | Ok have ->
+                 match newestRelease (V.map fst have) with
+                 | Just v -> Ok (Dep.Git "" url (GitRef.Release (R.Req.Req v)))
+                 | None ->
+                     let w = writeOutput "note: ${url} has tagged no releases, so this follows its default branch\n" in
+                     Ok (Dep.Git "" url GitRef.Default))
+        | chosen -> Ok (Dep.Git "" url chosen)
+
+-- The newest release that is no pre-release, or failing that the newest.
+fun newestRelease (versions : [Version]) : Maybe Version =
+  let newest =
+    \vs ->
+      V.foldl
+        (\best v ->
+          match best with
+          | Just b -> if R.compareVersions v b > 0 then Just v else best
+          | None -> Just v)
+        None
+        vs
+  in
+  let full = V.filter (\v -> match v with | Version.Version _ _ _ pre -> S.isEmpty pre) versions in
+  if V.isEmpty full then newest versions else newest full
+
+fun urlOf (what : String) : Result String String =
+  if S.contains "://" what or S.startsWith "git@" what then Ok what
+  else
+    let parts = S.split "/" what in
+    let word = \p -> not (S.isEmpty p) and V.all (\c -> C.isAlphaNum c or V.elem (C.toString c) [".", "_", "-"]) (S.chars p) in
+    if V.len parts == 2 and V.all word parts then Ok "https://github.com/${what}"
+    else Err "`${what}` is not a directory, a URL, or a GitHub `owner/name`"
+
+-- A dependency, as a manifest writes it.
+fun written (source : Dep) : String =
+  match source with
+  | Dep.Path p -> "{ path = \"${slashed p}\" }"
+  | Dep.Git _ url ref ->
+      match ref with
+      | GitRef.Default -> "{ git = \"${url}\" }"
+      | GitRef.Branch b -> "{ git = \"${url}\", branch = \"${b}\" }"
+      | GitRef.Tag t -> "{ git = \"${url}\", tag = \"${t}\" }"
+      | GitRef.Rev r -> "{ git = \"${url}\", rev = \"${r}\" }"
+      | GitRef.Release (R.Req.Req v) -> "{ git = \"${url}\", version = \"${R.showVersion v}\" }"
+
+fun keyOf (line : String) : String = S.trim (V.getOr "" (S.split "=" line) 0)
+
+-- `text` with `line` at the end of its `[dependencies]`, made if there is
+-- none; comments and spacing left as they were.
+@pub fun insertDependency (text : String) (line : String) : String =
+  let lines = S.lines text in
+  let n = V.len lines in
+  match V.find (\i -> S.trim (V.getOr "" lines i) == "[dependencies]") (V.range 0 n) with
+  | None ->
+      let kept = V.take lines (lastWritten lines n) in
+      let spaced = if V.isEmpty kept then kept else V.pushBack kept "" in
+      S.join "\n" (V.append spaced ["[dependencies]", line]) ++ "\n"
+  | Just start ->
+      let section = M.unwrapOr n (V.find (\i -> S.startsWith "[" (S.trim (V.getOr "" lines i))) (V.range (start + 1) n)) in
+      let end = M.unwrapOr (start + 1) (M.map (\i -> i + 1) (V.last (V.filter (\i -> not (S.isEmpty (S.trim (V.getOr "" lines i)))) (V.range start section)))) in
+      S.join "\n" (inserted lines end line) ++ "\n"
+
+-- How many of the first `n` lines are left once blank ones at the end go.
+fun lastWritten (lines : [String]) (n : Int) : Int =
+  if n > 0 and S.isEmpty (S.trim (V.getOr "" lines (n - 1))) then lastWritten lines (n - 1) else n
+
+-- --- clean ----------------------------------------------------------------------
+
+-- `idyll clean`: the `target` directory a build wrote, at the package's (or
+-- its workspace's) root, or one profile's; `dryRun` only says.
+@pub fun cleanCommand (path : String) (profile : Maybe String) (dryRun : Bool) =
+  let start = Ws.absolutePath path in
+  let root = M.unwrapOr (M.unwrapOr start (packageOver start)) (Ws.workspaceRootOver start) in
+  let target = Path.join root "target" in
+  let dir = match profile with | Just p -> Path.join target p | None -> target in
+  if not (isDir dir) then writeOutput "Clean nothing to remove\n"
+  else
+    let bytes = sizeOf dir in
+    if dryRun then writeOutput "Would remove ${dir} (${shownBytes bytes})\n"
+    else
+      match removeDirAll dir with
+      | Ok _ -> writeOutput "Removed ${dir} (${shownBytes bytes})\n"
+      | Err why -> failed "${dir}: ${why}"
+
+-- The root of the package at or above `dir`.
+fun packageOver (dir : String) : Maybe String ! { Fs | e } =
+  if isFile (Path.join dir "Idyll.toml") then Just dir
+  else
+    match Path.parent dir with
+    | Just up -> if up == dir or S.isEmpty up then None else packageOver up
+    | None -> None
+
+-- Every byte under `dir`; what cannot be read is not counted.
+fun sizeOf (dir : String) : Int ! { Fs | e } =
+  match readDir dir with
+  | Err _ -> 0
+  | Ok names ->
+      V.foldl
+        (\total name ->
+          let file = Path.join dir name in
+          match metadata file with
+          | Ok m -> total + (if m.isDir then sizeOf file else m.len)
+          | Err _ -> total)
+        0
+        names
+
+-- Bytes, as a person reads them.
+fun shownBytes (n : Int) : String =
+  if n < 1024 then "${show n} B"
+  else
+    let (size, unit) =
+      if n < 1048576 then (n * 10 / 1024, "KiB")
+      else if n < 1073741824 then (n * 10 / 1048576, "MiB")
+      else (n * 10 / 1073741824, "GiB")
+    in
+    "${show (size / 10)}.${show (size % 10)} ${unit}"
+
+-- --- saying ---------------------------------------------------------------------
+
+fun failed (why : String) =
+  let w = writeError "error: ${why}\n" in
+  exit 1
+
+fun slashed (path : String) : String = S.join "/" (S.split "\\" path)
+
+-- A path as it is said: `.\` and the working directory's own left off.
+fun shownNearby (path : String) : String =
+  if S.startsWith "./" path or S.startsWith ".\\" path then S.drop path 2 else path
+
+-- --- tests ----------------------------------------------------------------------
+
+use Std.Test (assertEq)
+
+@test fun aDependencyJoinsTheSectionThatIsThere () =
+  assertEq
+    (insertDependency "[package]\nname = \"app\"\n\n[dependencies]\nutil = { path = \"../util\" }\n\n[profile.release]\n" "json = { path = \"../json\" }")
+    "[package]\nname = \"app\"\n\n[dependencies]\nutil = { path = \"../util\" }\njson = { path = \"../json\" }\n\n[profile.release]\n"
+    "after util, before the next section"
+
+@test fun aSectionIsMadeWhenThereIsNone () =
+  assertEq
+    (insertDependency "[package]\nname = \"app\"\n\n" "json = { git = \"https://e.com/j\" }")
+    "[package]\nname = \"app\"\n\n[dependencies]\njson = { git = \"https://e.com/j\" }\n"
+    "made at the end"
+
+@test fun aMemberJoinsTheOnesThereAre () =
+  let one = addMember "[workspace]\nmembers = [\"a\"]\n" "b" in
+  let many = addMember "[workspace]\nmembers = [\n    \"a\"\n]\n" "b" in
+  assertEq (one, many) ("[workspace]\nmembers = [\"a\", \"b\"]\n", "[workspace]\nmembers = [\n    \"a\",\n    \"b\",\n]\n") "on one line, and one a line"
+
+@test fun aDirectoryNameIsMadeAPackageName () =
+  assertEq (V.map packageNameOf ["my-app", "hello", "Tool2"]) ["MyApp", "Hello", "Tool2"] "capitalised, separators gone"
+
+@test fun aNameThatCannotBeUsedSaysWhy () =
+  assertEq (M.isSome (nameProblem "my-app"), M.isSome (nameProblem "A_b"), M.isSome (nameProblem "App")) (True, True, False) "a capital, letters and digits"
