@@ -3,9 +3,10 @@
 -- them.
 
 use Std.Num.Nat (Nat)
-use Std.Num.Nat.Nat.*
+use N.Nat.*
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
+use Std.Num.Nat as N
 
 @pub
 negate : Int -> Int
@@ -66,7 +67,7 @@ euclid Z a b = a
 euclid (S fuel) a b = if b == 0 then a else euclid fuel b (a % b)
 
 oneTwentyEight : Nat
-oneTwentyEight = Std.Num.Nat.fromInt 128
+oneTwentyEight = N.fromInt 128
 
 -- How `n` is written in decimal.
 @pub
@@ -76,4 +77,4 @@ show n = showInt n
 -- The natural number an `Int` counts, or `Z` for a negative one.
 @pub
 toNat : (n : Int) -> Nat
-toNat n = Std.Num.Nat.fromInt n
+toNat n = N.fromInt n
