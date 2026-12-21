@@ -39,6 +39,9 @@ rustyline = { version = "18.0.1", features = ["derive", "custom-bindings"] }
 ratatui = { version = "0.30", default-features = false, features = ["crossterm"] }
 # Fuzzy matching of names, as Helix's pickers do.
 nucleo-matcher = "0.3"
+lsp-server = "0.7"
+serde_json = "1"
+crossbeam-channel = "0.5"
 
 # Every test binary compiles Std, once a process, and unoptimised that alone
 # took most of each one's time: a third of it at this level, and still with

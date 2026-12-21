@@ -3172,13 +3172,44 @@ program runs. A `Task a`, a `Channel a` and a `TVar a` are the runtime's
 handles, and may be shared freely.
 
 What a spawned function may do is in its type: it starts with no
-handlers, so it has at most `Runtime`, the effects the runtime answers
-itself (`Eff` without `Abort`). One of the spawning thread's own handlers
-it cannot reach, and that is a type error; an effect it handles itself it
-may use. A transaction, `atomically`'s argument, has only `Stm`: it cannot
-print or spawn, and so it can be run again when it collides with
-another, without anyone telling. `retry` waits for what it read to
-change, and `orElse` tries another transaction instead.
+handlers, so it has at most `Eff`, the effects the runtime answers itself
+(`Runtime`) and `abort`, which fails the thread. One of the spawning
+thread's own handlers it cannot reach, and that is a type error; an effect
+it handles itself it may use. A transaction, `atomically`'s argument, has
+only `Stm`: it cannot print or spawn, and so it can be run again when it
+collides with another, without anyone telling. `retry` waits for what it
+read to change, and `orElse` tries another transaction instead.
+
+A thread that fails (an `abort`, a division by zero) ends there, and
+`await` of it fails with the same message. `cancel` asks a thread to stop:
+it fails with `"cancelled"` at its next operation the runtime answers, at
+once if it is waiting in one, and a pure loop is ended a little later.
+What a thread said to do on the way out still runs. `bracket acquire
+release act` puts `release` on the thread's release stack, and runs it
+when `act` returns, or when the thread ends without its having, however it
+ends; `finally` is the same with nothing acquired, and `defer` puts one
+there until the bracket around it ends. Releases run newest first, and do
+only what the runtime answers. `race f g` runs both on threads of their
+own, answers `Left` or `Right` of whichever ends first and cancels the
+other, and `timeout ms act` gives up on `act` after `ms` milliseconds:
+
+```idris
+use Std.Thread as Thread
+
+-- the log file is removed however the work ends: done, failed or cancelled
+work : (path : [] String) -> Int ! Runtime
+work path = Thread.bracket (\u -> writeString path "started") (\r -> let x = removeFile path in ()) (\r -> 6 * 7)
+
+main : () -> () ! Eff
+main () =
+  let t = Thread.spawn (\u -> work "work.log") in
+  case Thread.timeout 1000 (\u -> Thread.await t) of
+    Just n -> printInt n
+    Nothing -> putStrLn "too slow"
+```
+
+An `abort` in the program's first thread runs its releases too, before
+the program stops.
 
 Threads run only on Idyll's runtimes, Glade and Silo. The reference
 interpreter stops at a thread's first operation, saying it runs no
@@ -4472,8 +4503,7 @@ These aren't implemented yet. This section shrinks as they land.
 - **More of effects.** Natively, a program with a handler keeps every
   continuation on the heap, even where its grade says it is resumed once
   or not at all (fast paths for those, and for tail-resumptive clauses,
-  aren't here yet). Of the world there are no subprocesses yet, nor threads' releases (`bracket`, `defer`), `race` or
-  `timeout`, nor bytes or file metadata, and a `String`
+  aren't here yet). Of the world there are no subprocesses yet, nor bytes or file metadata, and a `String`
   can only be printed, written or passed on, not built or taken apart. Rows
   are sets, so a handler can't handle one `State Int` and leave another,
   and a function type with a smaller row isn't accepted where one with a

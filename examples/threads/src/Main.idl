@@ -1,9 +1,12 @@
 -- Green threads (`Std.Thread`) and transactions (`Std.Stm`): work handed to
 -- threads and answered through `await`, a channel that several threads feed
--- and one drains, and accounts that transactions move money between, which
--- no thread ever sees half moved.
+-- and one drains, accounts that transactions move money between, which no
+-- thread ever sees half moved, and a thread's releases, which run however
+-- it ends: returning, failing, or cancelled by a race it lost.
 use Std.Thread as Thread
 use Std.Stm as Stm
+use Std.Either (Either)
+use Std.Either.Either.*
 
 fib : Int -> Int
 fib n = if n < 2 then n else fib (n - 1) + fib (n - 2)
@@ -44,7 +47,23 @@ main () =
   let x = putStrLn ("after 8000 transfers: " ++ showInt (Stm.readTVarIO a) ++ " and " ++ showInt (Stm.readTVarIO b) ++ ", " ++ showInt total ++ " in all") in
   -- `orElse`: the first would wait for an account to hold 1000
   let which = Stm.atomically (\v -> Stm.orElse (\y -> let c = Stm.check (Stm.readTVar a >= 1000) in "the first") (\y -> "the second")) in
-  putStrLn ("orElse took " ++ which)
+  let y = putStrLn ("orElse took " ++ which) in
+  -- releases: told on a channel as each thread ends
+  let told = Thread.newChannel () in
+  let ok = Thread.spawn (\v -> Thread.finally (\w -> Thread.send told "returned") (\w -> fib 15)) in
+  let r1 = putStrLn ("a thread that answered " ++ showInt (Thread.await ok) ++ ": " ++ Thread.receive told) in
+  let bad = Thread.spawn (\v -> Thread.finally (\w -> Thread.send told "failed") (\w -> abort "no" + 1)) in
+  let r2 = putStrLn ("a thread that aborted: " ++ Thread.receive told) in
+  -- the slow one loses the race, and is cancelled in its sleep
+  let r = Thread.race (\v -> Thread.finally (\w -> Thread.send told "cancelled") (\w -> let z = sleep 3600000 in 0)) (\v -> fib 10) in
+  let r3 = putStrLn ("the race went to " ++ winner r ++ "; the sleeper was " ++ Thread.receive told) in
+  case Thread.timeout 20 (\v -> let z = sleep 3600000 in 1) of
+    Just n -> putStrLn "the timeout waited an hour"
+    Nothing -> putStrLn "an hour's sleep timed out after 20 ms"
+
+winner : (r : [] Either Int Int) -> String
+winner (Left n) = "the sleeper"
+winner (Right n) = "fib 10, " ++ showInt n
 
 showList : (xs : [] List Int) -> String
 showList Nil = ""

@@ -1,7 +1,7 @@
 {
 	"name": "idyll",
 	"displayName": "Idyll",
-	"description": "Language support for Idyll: syntax highlighting and a test runner; and, from a language server (`idyll lsp`, which no idyll has until the compiler written in Idyll does), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
+	"description": "Language support for Idyll: syntax highlighting and a test runner; and, from the language server (`idyll lsp`), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
 	"version": "0.1.0",
 	"publisher": "ChrisMcDearman",
 	"repository": {

@@ -27,6 +27,7 @@ pub mod incremental;
 pub mod init;
 pub mod lock;
 pub mod lowered;
+pub mod lsp;
 pub mod native;
 pub mod package;
 pub mod pipeline;
