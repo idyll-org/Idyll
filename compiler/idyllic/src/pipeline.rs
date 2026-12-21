@@ -843,6 +843,86 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     Ok(Front { diagnostics, sources, module, spans: renamed.spans, checked, decls, declarations, parted: false })
 }
 
+/// A package as an editor reads it: every module renamed together, in one
+/// batch, whatever its parts (see [`crate::parts`]), so that every name
+/// written anywhere in it is resolved against one table; and, if asked,
+/// checked. A module that does not parse is read as if it were empty, so
+/// that the others still say what they can.
+pub struct Analysis {
+    /// Every diagnostic, in pass order.
+    pub diagnostics: Vec<Diagnostic>,
+    /// Every file read, the package's modules first and the prelude's last.
+    pub sources: SourceMap,
+    pub module: idyllic_hir::Module,
+    pub spans: idyllic_hir::SpanTable,
+    /// Every name written, bound or used, where it is (see
+    /// [`rename::Occurrence`]).
+    pub occurrences: Vec<rename::Occurrence>,
+    /// The package checked, if that was asked for.
+    pub checked: Option<typecheck::TypeCheckResult>,
+}
+
+/// Read and rename a package whole, against `deps` and Std, and with
+/// `check`, type check it: see [`Analysis`]. Nothing is lowered or run.
+pub fn analyse_package(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
+    with_std(&package.name, deps, |deps| analyse_with(package, deps, check))
+}
+
+fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
+    let mut diagnostics = Vec::new();
+    let mut sources = SourceMap::default();
+    let files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
+    let prelude_file = lex(&mut sources, "<prelude>", PRELUDE, &mut diagnostics);
+    let paths: Vec<Vec<String>> = package.modules.iter().map(|m| m.path.clone()).collect();
+    let texts: Vec<&str> = package.modules.iter().map(|m| m.text.as_str()).collect();
+    let parts = crate::parts::parts(&package.name, &paths, &texts);
+    let fixity = fixities(deps.all, &prelude_file, &files, &parts, &mut diagnostics);
+    // every module with every module's fixities, as a package read whole is
+    let asts: Vec<idyllic_ast::Program> = files
+        .iter()
+        .map(|f| match parse(f, &fixity.whole, &mut diagnostics) {
+            Some(program) => program,
+            None => idyllic_ast::Program {
+                datas: Vec::new(),
+                effects: Vec::new(),
+                decls: Vec::new(),
+                uses: Vec::new(),
+                visibility: Vec::new(),
+                terminating: Vec::new(),
+                tests: Vec::new(),
+                exports: Vec::new(),
+                extracts: Vec::new(),
+                hints: Vec::new(),
+                linear: false,
+                body: None,
+                modules: Vec::new(),
+            },
+        })
+        .collect();
+    let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
+        panic!("the prelude does not parse: {diagnostics:#?}")
+    };
+    // the root first, then each module after those it uses, as the parts
+    // come
+    let mut order: Vec<usize> = parts.iter().flat_map(|p| p.modules.iter().copied()).collect();
+    order.retain(|&i| i != 0);
+    order.insert(0, 0);
+    let modules: Vec<rename::ModuleSource<'_>> =
+        order.iter().map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i] }).collect();
+    let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
+    let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
+    let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
+    renamed.module.version = package.version.clone();
+    diagnostics.extend(renamed.errors.iter().map(rename::RenameError::to_diagnostic));
+    let module = scc::scc_module(renamed.module);
+    let checked = check.then(|| {
+        let checked = typecheck::check_module(&module, renamed.spans.len(), false, deps.all);
+        diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
+        checked
+    });
+    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences: renamed.occurrences, checked }
+}
+
 /// What a part is known by, its modules' paths, and a fingerprint of what it
 /// is compiled from (see [`PartStore`]): `imported` are the keys of the
 /// parts before it, of which it imports those its [`crate::parts::Part`]
