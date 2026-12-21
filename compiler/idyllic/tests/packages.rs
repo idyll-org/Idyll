@@ -284,3 +284,26 @@ fn a_packages_fixities_hold_in_the_packages_that_depend_on_it() {
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "16\n");
 }
+
+/// A definition's value crosses to the packages that depend on it as it was
+/// written, not as what it computes to: `debug xs` of thirty `Float`s, whose
+/// `floatShow`s cannot compute while checking, would otherwise be read back
+/// as every string it joins, a read-back that front/'s port (eager where
+/// this is lazy) took tens of seconds over a dozen of them.
+#[test]
+fn a_definitions_value_crosses_as_written() {
+    let floats = (1..=30).map(|i| format!("{i}.0")).collect::<Vec<_>>().join(", ");
+    let src = format!(
+        "use Std.Test (assertEq)\n\n\
+         @pub\nxs : List Float = #[{floats}]\n\n\
+         @pub\nshown : String\nshown = debug xs\n\n\
+         @pub\nsame : () -> () ! Test\nsame () = assertEq xs xs \"the same list\"\n"
+    );
+    let _ = idyllic::stdlib::compiled();
+    let started = std::time::Instant::now();
+    let floaty = library("Floaty", &src, &[], &[], 1);
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "took {:?}", started.elapsed());
+    let shown = floaty.constants.iter().find(|k| k.name == "shown").expect("`shown` is exported");
+    let value = format!("{:?}", shown.value.as_ref().expect("`shown` has a value"));
+    assert!(value.len() < 500, "`shown` crossed as what it computes to: {value}");
+}
