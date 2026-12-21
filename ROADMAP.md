@@ -1721,7 +1721,22 @@ native code. `boot/README.md` has it pass by pass.
   where each data type goes. Every program agrees with `idyllic-scc`, and
   93 corners (the renamer's, and 22 of grouping, hints, superclasses and
   data types among definitions).
-- [ ] **Types**: the checker.
+- [ ] **Types**: the checker, ported in slices, a program a slice cannot
+  check yet counted `(unsupported ..)`.
+  - [x] The first slice (`Grades.idl` .. `Check.idl`; 2026-12-21): the
+    core language, values and normalisation by evaluation, unification
+    with pattern unification and pruning, grades and usage with grades
+    worked out from uses, generalised signatures, literals at their types,
+    implicit and auto arguments with instances, data types, strict
+    positivity, dependent matching, termination by size change (local
+    recursion too), unfolding in types, the prelude checked once as a
+    program of its own (what it cannot check, its effects, left
+    unavailable). Every program it checks agrees with
+    `idyllic-typecheck`'s types and errors: 850 of the corpus (and the 815
+    refused before it) and 17 corners; 246 left unsupported, nearly all
+    for effects.
+  - [ ] Effects and handlers, `main`; sized numbers and floats;
+    sequences; overloaded names and modules; linear types; Std.
 - [ ] **Cut**: the lowering, its output run on Glade and Silo.
 - [ ] **The driver**: packages, dependencies, Std, `build` and `run`.
 - [ ] **front/'s features** (2026-12-21, front/ removed): what front/ had
