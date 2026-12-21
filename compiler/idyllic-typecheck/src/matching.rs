@@ -741,7 +741,10 @@ impl Checker {
             }
         }
         let (body, mut usage) = match &p.clause.rhs {
-            hir::Rhs::Plain(e) => self.check(&inner, e, goal),
+            hir::Rhs::Plain(e) => {
+                let (body, usage) = self.check(&inner, e, goal.clone());
+                (self.placed(inner.lvl, e.id, body, &goal), usage)
+            }
             hir::Rhs::Guarded(gs) => self.guards(m, &inner, gs, problems, goal),
             hir::Rhs::Impossible => unreachable!("handled above"),
         };
@@ -816,6 +819,7 @@ impl Checker {
         let Some(((g, e), more)) = gs.split_first() else { return self.tree(m, ctx, rest, goal) };
         let (g_c, g_usage) = self.check(ctx, g, Rc::new(Value::LitTy(Builtin::Bool)));
         let (e_c, e_usage) = self.check(ctx, e, goal.clone());
+        let e_c = self.placed(ctx.lvl, e.id, e_c, &goal);
         // `otherwise`: nothing after it is needed
         if matches!(*self.force(self.eval(&ctx.env, &g_c)), Value::Lit(Lit::Bool(true))) {
             return (e_c, g_usage + e_usage);

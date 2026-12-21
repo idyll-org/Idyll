@@ -223,6 +223,53 @@ pub enum Statement {
     /// `perform E.op(p, ..; c)`
     Perform(Symbol, Vec<Producer>, Consumer),
     Error(String),
+    /// `@S:a-b s`: `s`, written at bytes `a` to `b` of a source file of the
+    /// program's (see [`Program::sources`]). It does nothing: it says where
+    /// a debugger stops.
+    At(Pos, Box<Statement>),
+}
+
+/// Bytes `start` to `end` of the file at [`Program::sources`]`[source]`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Pos {
+    pub source: u32,
+    pub start: u32,
+    pub end: u32,
+}
+
+/// A file a program's positions are in: `source S = "path"`, the symbol
+/// they name it by, and where it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub symbol: Symbol,
+    pub path: String,
+}
+
+/// What the source calls a binder, `x: rep @"name" "type"`: its name, and
+/// its type as the front end writes types (empty if not said).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub name: String,
+    pub ty: String,
+}
+
+/// What the source calls what a program binds and declares, for a debugger
+/// to show it by. A name the lowering binds is bound once in a program, so
+/// a binder is known by its name; a method by its first continuation's,
+/// which is its own.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Names {
+    pub binders: std::collections::HashMap<String, Shown>,
+    /// a `def`'s or a `val`'s, `def S @"name"`
+    pub decls: std::collections::HashMap<Symbol, String>,
+    /// a method's, `apply @"name"(..)`
+    pub methods: std::collections::HashMap<String, String>,
+}
+
+impl Names {
+    pub fn is_empty(&self) -> bool {
+        self.binders.is_empty() && self.decls.is_empty() && self.methods.is_empty()
+    }
 }
 
 /// `handle { clauses; return(..) } in μ b. body ; cont`
@@ -322,6 +369,71 @@ pub struct Program {
     /// what C may call: each a definition, the name C calls it by, and how
     /// what it answers is held (`export "c_name" = S -> rep`)
     pub exports: Vec<Export>,
+    /// the files its positions are in, for a program to debug (see
+    /// [`Statement::At`]); none for any other
+    pub sources: Vec<Source>,
+    /// what the source calls its names, likewise
+    pub names: Names,
+}
+
+impl Program {
+    /// The program without its positions and names: what it is when not
+    /// built to be debugged.
+    pub fn stripped(&self) -> Program {
+        let mut p = self.clone();
+        p.sources.clear();
+        p.names = Names::default();
+        for v in &mut p.vals {
+            v.body = strip(&v.body);
+        }
+        for d in &mut p.defs {
+            d.body = strip(&d.body);
+        }
+        p
+    }
+}
+
+/// `s` without the positions in it.
+pub fn strip(s: &Statement) -> Statement {
+    let p = |p: &Producer| strip_producer(p);
+    let ps = |ps: &[Producer]| ps.iter().map(strip_producer).collect::<Vec<_>>();
+    let cs = |cs: &[Consumer]| cs.iter().map(strip_consumer).collect::<Vec<_>>();
+    match s {
+        Statement::At(_, s) => strip(s),
+        Statement::Cut(a, c) => Statement::Cut(p(a), strip_consumer(c)),
+        Statement::Call(f, a, c) => Statement::Call(f.clone(), ps(a), cs(c)),
+        Statement::Prim(op, a, c) => Statement::Prim(op.clone(), ps(a), cs(c)),
+        Statement::Let(x, a, body) => Statement::Let(x.clone(), p(a), Box::new(strip(body))),
+        Statement::Handle(h) => Statement::Handle(Box::new(Handle {
+            clauses: h.clauses.iter().map(|c| Clause { body: strip(&c.body), ..c.clone() }).collect(),
+            ret: (h.ret.0.clone(), h.ret.1.clone(), strip(&h.ret.2)),
+            body_cont: h.body_cont.clone(),
+            body: strip(&h.body),
+            cont: strip_consumer(&h.cont),
+        })),
+        Statement::Perform(op, a, c) => Statement::Perform(op.clone(), ps(a), strip_consumer(c)),
+        Statement::Error(why) => Statement::Error(why.clone()),
+    }
+}
+
+fn strip_producer(p: &Producer) -> Producer {
+    match p {
+        Producer::Con(k, ps) => Producer::Con(k.clone(), ps.iter().map(strip_producer).collect()),
+        Producer::Tuple(ps) => Producer::Tuple(ps.iter().map(strip_producer).collect()),
+        Producer::Array(ps) => Producer::Array(ps.iter().map(strip_producer).collect()),
+        Producer::Mu(k, s) => Producer::Mu(k.clone(), Box::new(strip(s))),
+        Producer::Cocase(ms) => Producer::Cocase(ms.iter().map(|m| Method { body: strip(&m.body), ..m.clone() }).collect()),
+        other => other.clone(),
+    }
+}
+
+fn strip_consumer(c: &Consumer) -> Consumer {
+    match c {
+        Consumer::MuTilde(x, s) => Consumer::MuTilde(x.clone(), Box::new(strip(s))),
+        Consumer::Case(arms) => Consumer::Case(arms.iter().map(|a| Arm { body: strip(&a.body), ..a.clone() }).collect()),
+        Consumer::Method(m, ps, cs) => Consumer::Method(m.clone(), ps.iter().map(strip_producer).collect(), cs.iter().map(strip_consumer).collect()),
+        other => other.clone(),
+    }
 }
 
 /// `export "c_name" = S -> rep`: definition `S` is a function C can call as

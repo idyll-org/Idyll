@@ -153,6 +153,35 @@ pub enum Note {
     /// n; RS => 0 }`, an `Int`, with an `n : a` that is one as `r : Rep a` is
     /// `RI`.
     Has(Rc<Core>),
+    /// Where a person wrote the term, for a debugger: put where a step
+    /// stops (a function's body, a call, a branch, a `let` that computes),
+    /// and only in a program built to be debugged (see
+    /// [`crate::Places`]). Every pass looks through it.
+    At(Rc<Place>),
+}
+
+/// A file a program was written in, as a debugger names and finds it.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub struct SourceFile {
+    /// the package it is part of, as the symbols a back end is given name
+    /// it: `App`, `Json@1.2.0`
+    pub package: String,
+    /// the file in the package: `src/Main.idl`
+    pub name: String,
+    /// the file on disk, absolute
+    pub path: String,
+}
+
+/// Bytes `start` to `end` of a file.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Place {
+    pub file: Rc<SourceFile>,
+    pub start: u32,
+    pub end: u32,
+    /// whether it is a call's: which is no step where what is called turns
+    /// out to be a primitive the lowering opens up (`x + 1` on `Int`, a
+    /// method its instance gives a primitive for)
+    pub call: bool,
 }
 
 impl Core {
@@ -187,6 +216,15 @@ impl Core {
         Rc::new(Core::GradeLit(g))
     }
 
+    /// The term, without the positions on it (see [`Note::At`]).
+    pub fn unplaced(self: &Rc<Core>) -> &Rc<Core> {
+        let mut c = self;
+        while let Core::Runtime(Note::At(_), inner) = &**c {
+            c = inner;
+        }
+        c
+    }
+
     fn is_grade(&self, g: Grade) -> bool {
         matches!(self, Core::GradeLit(h) if *h == g)
     }
@@ -197,6 +235,9 @@ impl PartialEq for Core {
     fn eq(&self, other: &Self) -> bool {
         use Core::*;
         match (self, other) {
+            // (where a term was written is no part of what it is)
+            (Runtime(Note::At(_), a), b) => **a == *b,
+            (a, Runtime(Note::At(_), b)) => *a == **b,
             (Error, Error) => true,
             (Type(a), Type(b)) => a == b,
             (LitTy(a), LitTy(b)) => a == b,
