@@ -101,6 +101,12 @@ const LEXICAL_CORNERS: &[&str] = &[
     "a `div` b `M.f` `M.` `x y` ` `1",
     // characters no token starts with, and spaces of every kind
     "x ¬ y ∞ → z\x0cw\x05v\x0bu\r\nt\rs",
+    // escapes with digits, in strings, characters and holes, and an
+    // escape's digits read only as far as it takes them
+    "\"\\u{1F600}abc \\U0001F600x \\u00e9a \\x41B\" '\\x41' '\\u{7d}' '\\U0001F600' '\\u12' '\\u00e9 x\n\"a${f '\\u{7d}'}b\"",
+    // `of` and `handle` where they are names, and where they are keywords
+    "of = 1\nf of = case of of\n  of -> of\ng = case r.of of\n  A -> M.of\nh = case f (of x) of { y -> y }",
+    "handle = 1\nf handle = handle\ng = handle x with\n  handle k -> handle k\nh = (handle 1, handle (handle 2) with\n  op k -> k)\ni = handle handle 1 + handle with { op k -> k }\nj = handle\n  handle\nk = \\handle -> handle . handle",
     // layout around all of it
     "f = let x = 1\n        y = 2\n  in x\ng = case x of\n  A -> (case y of\n    B -> 1)\n  C -> #[1;\n 2]\nh = { a = 1 }\n",
     "data V where\nx = 1\nf = let { a = 1 }\n in a\ng = do\n  }\n",
@@ -174,6 +180,14 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    "x = \"\\u00e9a\\U0001F600b\\u{1F600}c\\x41d\\u{0}\"\ny = '\\u{7d}'\nz = '\\x41'\nw = \"${'\\u{7b}'}\"",
+    "x = \"\\u12\"",
+    "x = \"\\u{}\"",
+    "x = '\\u{110000}'",
+    "x = \"\\u{1234567}\"",
+    "x = \"\\U1F600\"",
+    "x = \"\\u{12\"",
+    "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
 ];
 
 #[test]
@@ -298,6 +312,9 @@ const RENAME_CORNERS: &[&str] = &[
     "x = #[1; 2; 3]\ny = [1, 2]\nz = case x of\n  #[a] -> a\n  _ -> 0",
     "f x = let [y] = x in y\ng = let (a, b) = (1, 2) in a",
     "data T = T Int\nf : T -> Int\nf (T n) = n\nv = T 3",
+    // `of` and `handle` as names: functions, parameters, fields, an operation
+    "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
+    "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
 ];
 
 #[test]
@@ -399,5 +416,73 @@ fn boot_orders_the_corners_as_this_compiler_does() {
         &programs,
         |src| scced(&prelude, src),
         renumbered,
+    );
+}
+
+#[test]
+fn boot_checks_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    agree_on(
+        boot(),
+        &["types", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs(),
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// What the corpus has few of, of what boot/'s checker does so far: grades
+/// worked out from uses, generalised signatures, holes and goals, implicit
+/// and auto arguments, matching and its errors, termination, positivity,
+/// literals at their types, a local lambda's row.
+const TYPE_CORNERS: &[&str] = &[
+    // grades worked out from uses
+    "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
+    "pair : {a : Type} -> a -> (a, a)\npair x = (x, x)\nfirst : {a b : Type} -> (a, b) -> a\nfirst p = case p of\n  (x, y) -> x",
+    // signatures generalised over what they leave out
+    "data Vec : Int -> Type -> Type where\n  VNil : Vec 0 a\nlen : Vec n a -> Int\nlen v = 0",
+    "id2 : a -> a\nid2 x = x\nk : a -> b -> a\nk x y = x",
+    // holes and goals
+    "f : Int -> Int\nf x = _\ng : Int\ng = ?todo\nh : Bool\nh = _ ",
+    // implicit arguments, given and worked out
+    "id3 : {a : Type} -> a -> a\nid3 x = x\nn : Int\nn = id3 {Int} 3\nm = id3 True",
+    // auto arguments and instances
+    "trait Sized (a : Type) where\n  size : a -> Int\ninstance Sized Bool where\n  size b = 1\ninstance Sized Int where\n  size n = n\ntotal : {a : Type} -> Sized a => a -> a -> Int\ntotal x y = size x + size y\nz = total True False",
+    "trait Def (a : Type) where\n  def : a\ninstance Def Int where\n  def = 0\ninstance Def Int where\n  def = 1\nx : Int\nx = def",
+    "w : Int\nw = display 3 == \"3\"",
+    // matching: missing, unreachable, impossible, wrong fields
+    "data T = A | B | C\nuse T.*\nf : T -> Int\nf A = 1\nf B = 2\ng : T -> Int\ng A = 1\ng x = 2\ng B = 3\nh : T -> Int\nh (A x) = 1\nh y = 0",
+    "data N = Z | S N\nuse N.*\ndata LTE : N -> N -> Type where\n  LZ : LTE Z n\n  LS : LTE m n -> LTE (S m) (S n)\nnope : LTE (S n) Z -> Int\nnope p impossible\nback : LTE (S m) (S n) -> LTE m n\nback (LS p) = p",
+    // termination: structural, lexicographic, counting, and not
+    "data N = Z | S N\nuse N.*\nplus : N -> N -> N\nplus Z m = m\nplus (S n) m = S (plus n m)\nack : N -> N -> N\nack Z n = S n\nack (S m) Z = ack m (S Z)\nack (S m) (S n) = ack m (ack (S m) n)\nloop : N -> N\nloop n = loop n",
+    "down : Int -> Int\ndown n = if n <= 0 then 0 else down (n - 1)\nup : Int -> Int -> Int\nup i n = if i < n then up (i + 1) n else i\nbad : Int -> Int\nbad n = bad (n - 1)",
+    // what computes in types
+    "data N = Z | S N\nuse N.*\nplus : N -> N -> N\nplus Z m = m\nplus (S n) m = S (plus n m)\ndata V : N -> Type where\n  VN : V Z\n  VC : Int -> V n -> V (S n)\nappend : V n -> V m -> V (plus n m)\nappend VN ys = ys\nappend (VC x xs) ys = VC x (append xs ys)",
+    // positivity
+    "data Bad = Bad (Bad -> Int)\ndata Good = Good (Int -> Good)\ndata Rose = Rose (List Rose)",
+    // literals at their types, and at a type variable
+    "f : {a : Type} -> Integer a => a\nf = 3\ng : Int\ng = 2 + 3 * 4\nh = 5",
+    // universes
+    "data P : {a : Type} -> a -> Type where\n  MkP : {a : Type} -> {x : a} -> P x\nbad : Int\nbad = case (P.MkP {Type} {Int}) of\n  _ -> 1",
+    // a local lambda's row, still to be found, is not one for each argument
+    "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3",
+    "h : Int -> (Int, Int)\nh k =\n  let f = \\(m : Int) -> \\(n : Int) -> (\\x -> x + m) <| n in\n  (f 1 2, f k k)",
+];
+
+#[test]
+fn boot_checks_the_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs: Vec<(String, String)> =
+        TYPE_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
     );
 }

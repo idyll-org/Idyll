@@ -1,7 +1,9 @@
 # What `idyll` tells an editor
 
 An editor that shows an Idyll file as more than text (Mira's Script panel is
-the first) asks `idyll` about it with the commands here. Each reads one
+the first) asks `idyll` about it with the commands here; one that speaks the
+Language Server Protocol starts `idyll lsp` (section 4), which answers from
+the same. Each reads one
 `.idl` file and writes what it found, as text or, with `--json`, as one JSON
 object. What is wrong with the file never makes a command fail: it is said in
 the output (`"errors"` in the JSON), and the rest is still written, as far as
@@ -429,6 +431,111 @@ when:
 
 Nothing is written when it refuses. A package that depends on this one is not
 looked at: a `@pub` name renamed in a library is renamed in the library.
+
+## 4. `idyll lsp`
+
+Idyll's language server, on standard input and output: the
+[Language Server Protocol](https://microsoft.github.io/language-server-protocol/),
+3.17, its messages framed by `Content-Length` headers. `--stdio` (which
+editors' clients add) is taken and changes nothing. Started with nothing to
+read, it exits at once, with status 0: that is how the VS Code extension
+asks an `idyll` whether it serves (`editors/vscode/src/resolve.js`).
+
+It answers from the same reading of a file the three commands above make,
+so that they never disagree: each file the editor opens is read as a module
+of its package as `idyll names` reads it (the package's other modules with
+it, its dependencies compiled, nothing fetched), the package renamed and
+checked whole. The editor's text counts, saved or not, for every module of
+the package it has open. A package is analysed again only once one of its
+modules has changed, and its problems published only once the editor has
+been quiet for 150 milliseconds. The compiler stopping on a file half
+written is answered as an error of that request, and the server goes on.
+
+Positions are in UTF-16 code units along a line, as the protocol has them,
+or in bytes where the editor offers `utf-8` in
+`general.positionEncodings`.
+
+### A file that does not parse
+
+What the server knows of a module is what the compiler made of it the last
+time it parsed. While it does not, the places outside what has changed since
+are where they were, moved by the edit, and requests about them are answered
+as before: hover, definitions, references, highlights, hints and colours.
+A place inside the change is known by nothing. Rename is refused until the
+module parses again.
+
+### What it does
+
+- **Diagnostics** (`textDocument/publishDiagnostics`): each error and
+  warning of the package, in the module of its first label, with its other
+  labels as related places and its help after its message. A diagnostic
+  with no place of its own is put on the name it is about (the one it
+  quotes in backticks, or the one its message ends with), where that name
+  is bound in the package, or else used; one about no name (a dependency
+  that is not there) is at the top of the package's root module. One about
+  the prelude alone is not said. Each module of the package is told, open
+  or not, and each open file is told, if only that nothing is wrong. An
+  error in one module is never drawn in another.
+- **Hover**: on a name, its type as the checker worked it out (or as the
+  package that gives it compiled it), what it is (`value`, `type`,
+  `constructor`, ... as `idyll names` has kinds), the module it is from if
+  it is not this one, and the `--` comment just above its declaration (above
+  its signature, for a value with one), in the package or in Std; a local's
+  comment is not looked for. Off a name, the type of the innermost term
+  over the cursor the checker gave one.
+- **Definition**: where the name is bound: in the file, in another module
+  of the package, or, for one from Std or the prelude, in its source,
+  written out (once, unchanged after) to a directory of the system's
+  temporary one named for those sources, `idyll-std-<hash>`. A name another
+  package gives has no definition yet.
+- **References** and **document highlights**: every place the package names
+  what the name at the cursor means (and what is bound at the same place:
+  a trait's method and its record's field), with or without its binding, as
+  `context.includeDeclaration` says; highlights in the file alone, a
+  binding as a write.
+- **Rename** (and `prepareRename`): `idyll rename`'s edits, by file; its
+  refusals are the request's error, said as it says them.
+- **Completion** (`.` triggers it): with the cursor after a module's path
+  or its `use ... as` alias and a `.`, what that module gives. Otherwise the
+  locals of the definition the cursor is in, then the file's own
+  definitions, then the names it uses from elsewhere (what it imports), then
+  the prelude's, and the keywords, each with its type as `detail`, ordered by
+  `sortText` in that order. In a definition half written, which does not
+  parse, what it binds as written (its name and parameters before its `=`,
+  each `let`'s, each lambda's, each alternative's) is first.
+- **Document symbols**: the declarations of `idyll tree`, one for each id (a
+  value's signature and equations together), a type's constructors and
+  fields, an effect's operations and a trait's methods under it; `use`s and
+  fixities left out.
+- **Semantic tokens** (`full`): keywords, comments, strings, numbers,
+  operators and attributes (`decorator`) from the tree; each name by what it
+  resolved to: `parameter`, `variable` (a `let`, a pattern's, a value that is
+  no function), `function`, `method`, `property` (a field), `enumMember` (a
+  constructor), `event` (an effect's operation), `type`, `interface` (a
+  trait, an effect), and a qualified name's path as `namespace`. Modifiers:
+  `declaration` where the name is bound, `defaultLibrary` for Std's and the
+  prelude's.
+- **Inlay hints**: after each parameter and `let` that has no type written
+  after it, the type the checker gave it, `: T` (cut at 60 characters, the
+  whole in its tooltip).
+- **Code lenses**: "▶ Test" above the first line of the declaration after
+  each `@test`, running the editor's command `idyll.testFunction` with
+  `{uri, test}`, `test` the test's whole name as `idyll test --exact` takes
+  it (`Module.name`, or the bare name in the root module).
+- **Formatting**: `idyll fmt` of the editor's text, as one edit of the
+  whole; none if it is set out already or does not parse.
+- **`idyll/ir`** (the server's own request): `{textDocument, position, ir}`,
+  `ir` being `hir` or `cut`, answered with `{text, focus}`: the top-level
+  definition the cursor is in, as that IR has it (the IR of the whole file
+  if it says nothing of that definition), and the ranges in `text` where the
+  word at the cursor is named (alone, or as `word_12`, `word@12`). The file
+  is compiled alone, as the REPL's `:ir` compiles a block: a module that
+  uses others of its package says what it cannot find instead.
+
+The server watches nothing itself: the editor tells it (as the VS Code
+extension does) when a `.idl` file, an `Idyll.toml` or a lock file changes
+on disk. A module not open is read again; a manifest, a lock, or a module
+made or removed has every package read again.
 
 ## Speed
 

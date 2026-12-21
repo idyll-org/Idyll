@@ -1710,9 +1710,10 @@ impl Checker {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
-                // A right-hand side with effects is run, once, whether its
-                // value is used or not: `let u = putStr s in ..` uses `s`.
-                if !rhs.effects.is_empty() {
+                // A right-hand side that calls something is run, once,
+                // whether its value is used or not: `let u = putStr s in ..`
+                // uses `s`.
+                if rhs.calls() {
                     if let Some(g) = n.as_constant() {
                         n = Poly::constant(g.at_least_once());
                     }
@@ -2002,6 +2003,9 @@ impl Checker {
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 let body_ty = self.comp(body_ty, effects);
+                // a row still to be found is what calling it does, whatever
+                // it is called with: not one for each argument
+                self.detach_rows(ctx.lvl, &dom, ctx2.lvl, body_ty.clone());
                 self.leave_binder(&ctx2, nid, x, grade.clone(), &mut usage, false);
                 // the codomain may mention the binder, so quote it one level
                 // in and close it over the *outer* environment
@@ -2140,7 +2144,15 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
-                let mut a_v = self.eval(&ctx.env, &a_c);
+                // (its value is worked out only where something looks at it:
+                // where it is a type, or the result's type depends on it. A
+                // long term, a list literal of thousands, is an application
+                // of `cons` to the rest of it, and evaluating that whole at
+                // each made checking one quadratic in its length)
+                let mut a_v = match is_type || self.depends(ctx.lvl, &cod) {
+                    true => self.eval(&ctx.env, &a_c),
+                    false => Rc::new(Value::Error),
+                };
                 self.note_linear_want(ctx, a.id, &param, &dom, &cod, a_v.clone());
                 // A computation with effects never reaches a type: not
                 // as an argument the result type mentions, and not as
@@ -3040,14 +3052,10 @@ pub(super) fn writable(c: &Rc<Core>) -> bool {
 
 /// Whether there is something still to be found in `c`.
 pub(super) fn unknown_in(c: &Rc<Core>) -> bool {
-    let found = std::cell::Cell::new(false);
-    c.transform(0, &|c, _| {
-        if matches!(**c, Core::Meta(_)) {
-            found.set(true);
-        }
-        found.get().then(|| c.clone())
-    });
-    found.get()
+    // (each part once, as it may be shared: see `Checker::quote_shared`)
+    let mut found = false;
+    c.each_node(&mut |c| found |= matches!(**c, Core::Meta(_)));
+    found
 }
 
 /// Whether the universe of the type (or family of types) `c` is at least the

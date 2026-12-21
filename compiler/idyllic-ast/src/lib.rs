@@ -414,7 +414,27 @@ pub struct Data {
     pub defaults: Vec<(Ident, String, bool)>,
     /// whether it is a trait's record, which instances are of
     pub is_trait: bool,
+    /// the attributes on it the compiler does not read itself, `@skip("--")`,
+    /// kept for its derives (docs/ELAB.md)
+    pub attrs: Vec<LAttr>,
+    /// the same of each constructor, `@token("+") Plus`, in their order (or
+    /// empty, when no constructor has any)
+    pub ctor_attrs: Vec<Vec<LAttr>>,
+    /// the derives in `@derive(..)` that are functions rather than the
+    /// compiler's own (`Lexer` is `deriveLexer`): run before renaming, by the
+    /// pipeline, which adds what they write (docs/ELAB.md)
+    pub derives: Vec<Ident>,
 }
+
+/// An attribute the compiler keeps for a derive to read, `@token("+")`: its
+/// name and its literal arguments.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attr {
+    pub name: Ident,
+    pub args: Vec<Lit>,
+}
+
+pub type LAttr = Spanned<Attr>;
 
 /// The empty sequence and adding an element to the front of one.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -273,6 +273,36 @@ fn let_underscore_runs_an_operation_for_what_it_does() {
     assert_eq!(value(&format!("{tick}{three}{run}")), "123 : Int");
 }
 
+// `handle` is a keyword only where it starts a handler, `handle e with ..`,
+// and a name everywhere else: a function, a parameter, a field, an
+// operation, a qualified name. `handle x` alone is the function `handle`
+// applied to `x`.
+#[test]
+fn handle_is_a_name_where_it_starts_no_handler() {
+    let handle_fn = "handle : Int -> Int\nhandle n = n + 1\n\n";
+    assert_eq!(value(&format!("{handle_fn}handle 2")), "3 : Int");
+    assert_eq!(value(&format!("{handle_fn}let x = handle 2\n    y = handle (handle x)\nin x + y")), "8 : Int");
+    // a handler whose expression and clauses call the function `handle`
+    assert_eq!(
+        value(&format!("{ASK}{SUM3}{handle_fn}handle (handle (sum3 ())) with\n  ask _ k -> k (handle 9)\n")),
+        "31 : Int"
+    );
+    assert_eq!(value(&format!("{ASK}{SUM3}{handle_fn}handle handle 1 + sum3 () with\n  ask _ k -> k 1\n")), "5 : Int");
+    // a parameter, a `let`, and an argument after an operator
+    assert_eq!(value("apply : (Int -> Int) -> Int -> Int\napply handle x = handle x\n\napply (\\n -> n * 2) 5"), "10 : Int");
+    assert_eq!(value("let handle = 3 in handle + 1"), "4 : Int");
+    // a field
+    assert_eq!(
+        value("record Conn = { handle : Int, port : Int }\n\nc : Conn\nc = Conn { handle = 3, port = 4 }\n\nc.handle * c.port"),
+        "12 : Int"
+    );
+    // a qualified name
+    assert_eq!(value("module M where\n  @pub\n  handle : Int -> Int\n  handle n = n * 3\n\nM.handle 2"), "6 : Int");
+    // an operation, handled by a clause of its name
+    let port = "effect Port where\n  handle : Int -> Int\n\n";
+    assert_eq!(value(&format!("{port}handle handle 5 + handle 1 with\n  handle n k -> k (n * 2)\n")), "12 : Int");
+}
+
 #[test]
 fn a_handler_answers_its_operations() {
     assert_eq!(value(&format!("{ASK}{SUM3}handle sum3 () with\n  ask _ k -> k 10\n")), "30 : Int");
@@ -748,6 +778,113 @@ fn a_row_variable_made_inside_a_lambda_meets_one_made_outside() {
     assert_eq!(accepts(search).evaluation, Some(Evaluation::Value("(1, 1) :: (1, 2) :: (2, 2) :: Nil".into())));
     // which also lets an argument's type be found from how it is used
     assert_eq!(ty("(\\f -> f 1) (\\n -> True)"), "Bool");
+}
+
+/// Two effects, a handler of one, a function polymorphic in its row, and
+/// two functions with an effect each.
+const PARTS: &str = "effect E where\n  op : Int -> Int\n\n\
+                     effect F where\n  scoped : () -> ()\n\n\
+                     scope : (body : () -> a ! {F | e}) -> a ! e\n\
+                     scope body = handle body () with\n  scoped u k -> k ()\n\n\
+                     mapL : {a b : Type} -> (f : (a -> b ! e)) -> (xs : List a) -> List b ! e\n\
+                     mapL f Nil = Nil\nmapL f (x :: xs) = f x :: mapL f xs\n\n\
+                     cat : List Int -> Int ! E\ncat xs = op 0\n\n\
+                     keep : Int -> Int ! F\nkeep x = x\n\n";
+
+/// A local lambda whose body calls a function polymorphic in its row, with
+/// a pure function for it, leaves that row to be found: it was a
+/// metavariable applied to the lambda's own binder, and each application
+/// put its argument there (`?0 k 3`), which nothing could then solve, nor
+/// merge with another application's ("this has the effects ?0 k 3, but its
+/// type allows none"). The row is the lambda's, whatever it is applied to.
+#[test]
+fn a_local_lambdas_row_is_not_one_for_each_argument() {
+    // the prelude's `|>`, applied once to a literal
+    let pipe = "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3\n\ng 1";
+    assert_eq!(value(pipe), "4 : Int");
+    // to a variable already in scope (`?0 parts k k` was not a pattern)
+    accepts(&format!("{PARTS}poly : List Int -> Int -> List Int\npoly parts k =\n  let f = \\(n : Int) -> mapL (\\z -> z + n) parts in\n  f k\n"));
+    // to a function, without a `let`, and twice
+    accepts(&format!("{PARTS}poly : List Int -> List Int\npoly parts = (\\(pick : Int -> Int) -> mapL pick parts) (\\z -> z + 1)\n"));
+    accepts(&format!(
+        "{PARTS}poly : List Int -> (List Int, List Int)\npoly parts =\n  let all = \\(pick : Int -> Int) -> mapL pick parts in\n  (all (\\z -> z + 1), all (\\z -> z + 2))\n"
+    ));
+    // curried: neither binder is in the row
+    accepts(&format!(
+        "{PARTS}poly : List Int -> Int -> List Int\npoly parts k =\n  let f = \\(pick : Int -> Int) -> \\(n : Int) -> mapL (\\z -> pick z + n) parts in\n  let a = f (\\z -> z * 2) 3 in\n  f (\\z -> z) (k + 1)\n"
+    ));
+    // the row found from what it does, where it is used, still (said as it
+    // is without the lambda)
+    accepts(&format!(
+        "{PARTS}poly : List Int -> Int ! E\npoly parts =\n  let all = \\(pick : Int -> Int) -> cat (mapL pick parts) in\n  all (\\z -> z + 1) + all (\\z -> z + 2)\n"
+    ));
+    rejects(
+        &format!("{PARTS}poly : List Int -> Int\npoly parts =\n  let all = \\(pick : Int -> Int) -> cat (mapL pick parts) in\n  all (\\z -> z + 1)\n"),
+        &["effects not allowed: this has the effects {E | ?0 parts}, but its type allows none"],
+    );
+    // but a binder that is an effect may be in the row
+    let effect = "g : List Int -> List Int ! Div\ng xs =\n  let f = \\(r : Effect) -> \\(h : Int -> Int) -> mapL h xs in\n  \
+                  let f2 : (r : Effect) -> (Int -> Int) -> List Int ! r = f in\n  f2 Div (\\z -> z + 1)\n";
+    accepts(&format!("{PARTS}{effect}"));
+}
+
+/// A handler's body that applies such a lambda again and again, and puts
+/// what it gets in a record: the lambda's row meets the handler's.
+#[test]
+fn a_local_lambda_applied_in_a_handlers_body_has_one_row() {
+    let fields = ["a", "b", "c", "d", "e", "f", "g", "h"];
+    let record = format!("record R = {{ {} }}\n\n", fields.iter().map(|x| format!("{x}2 : Int")).collect::<Vec<_>>().join(", "));
+    let lets: String = fields.iter().enumerate().map(|(i, x)| format!("    let {x} = all (\\z -> z + {i}) in\n")).collect();
+    let made = fields.iter().map(|x| format!("{x}2 = {x}")).collect::<Vec<_>>().join(", ");
+    let top = format!(
+        "top : List Int -> R ! {{E, Abort}}\ntop parts =\n  scope (\\(u : ()) ->\n    \
+         let all = \\(pick : Int -> Int) -> keep (cat (mapL pick parts)) in\n{lets}    R {{ {made} }})\n"
+    );
+    accepts(&format!("{PARTS}{record}{top}"));
+}
+
+/// The diagnostics of checking `src`, if it is done within a time and a
+/// memory far beyond what it takes. A check that is not stops the tests
+/// here, rather than go on taking memory.
+fn checked_within_bounds(src: String) -> Vec<String> {
+    use std::time::{Duration, Instant};
+    let check = |src: &str| diags(&pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false }));
+    // (the standard library compiled first, so as not to count it)
+    check("x = 1\n");
+    let rss = || std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).map(|pages| pages * 4096);
+    let (most_time, most_memory) = (Duration::from_secs(20), rss().unwrap_or(0) + (1 << 30));
+    let (done, finished) = std::sync::mpsc::channel();
+    let shown = src.clone();
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || done.send(check(&src))).expect("a thread");
+    let start = Instant::now();
+    loop {
+        match finished.recv_timeout(Duration::from_millis(50)) {
+            Ok(diagnostics) => return diagnostics,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{shown}\nthe check panicked"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if start.elapsed() > most_time || rss().is_some_and(|now| now > most_memory) {
+            eprintln!("{shown}\nchecking this took more than {most_time:?}, or 1 GB more memory: stopping");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Such a row, applied to a function defined by a chain of local ones,
+/// each calling the one before twice, was written out with the argument
+/// unfolded in it, every time a row was built: 2^15 calls deep here, more
+/// than a minute. Now it is not in the row at all.
+#[test]
+fn a_local_lambdas_row_does_not_spell_out_its_argument() {
+    let mut chain = String::from("    let p0 = \\(z : Int) -> z + 1 in\n");
+    for i in 1..16 {
+        chain += &format!("    let p{i} = \\(z : Int) -> p{} (p{} z) in\n", i - 1, i - 1);
+    }
+    let src = format!(
+        "{PARTS}top : List Int -> Int ! E\ntop parts =\n  scope (\\(u : ()) ->\n{chain}    \
+         let all = \\(pick : Int -> Int) -> keep (cat (mapL pick parts)) in\n    all p15)\n"
+    );
+    assert_eq!(checked_within_bounds(src), Vec::<String>::new());
 }
 
 /// A match on what a resumption answers resumes it once, however many

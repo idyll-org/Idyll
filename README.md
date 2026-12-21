@@ -66,6 +66,9 @@ the whole tutorial:
 - grades, including grade polymorphism and grades in types;
 - effects and handlers, with `@many` operations;
 - records, modules and packages;
+- derives written in Idyll: `@derive(Lexer)` runs an ordinary Idyll
+  function from a package it depends on while compiling, and checks what
+  it writes ([docs/ELAB.md](docs/ELAB.md));
 - a standard library (`lib/Std`).
 
 It lowers every program to Cut and runs it on Idyll's runtimes, each a
@@ -74,11 +77,13 @@ builds, and `silo`, native code, for release builds. `idyll` looks for each
 beside itself, then on `PATH` (`IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 The Rust implementation is the `idyll` you install: it builds, runs and
-tests packages, and has the REPL and its tour and a formatter. Idyll's
+tests packages, and has the REPL and its tour, a formatter, and a
+language server (`idyll lsp`, which the VS Code extension in
+`editors/vscode` starts). Idyll's
 compiler is being written again in Idyll (`boot/`), held to the Rust one
 pass by pass, so that Idyll builds itself. (An earlier compiler,
-`front/`, had the language server and the REPL's tactics and course; it has
-been removed, and those come back through boot/.)
+`front/`, had the REPL's tactics and course; it has been removed, and those
+come back through boot/.)
 
 The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 

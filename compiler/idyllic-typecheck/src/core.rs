@@ -555,6 +555,56 @@ impl Core {
         found.get()
     }
 
+    /// Each of a term's immediate subterms, in the order `transform` goes
+    /// into them (the types its notes hold among them).
+    pub fn each_child(&self, f: &mut dyn FnMut(&Rc<Core>)) {
+        match self {
+            Core::Var(..) | Core::Opaque(..) | Core::Meta(_) => {}
+            Core::Type(_) | Core::LitTy(_) | Core::Lit(_) | Core::Prim(_) | Core::GradeLit(_) | Core::Error => {}
+            Core::Pi { grade, in_type, dom, cod, .. } => [grade, in_type, dom, cod].into_iter().for_each(f),
+            Core::Lam(_, a) | Core::BoxIntro(a) | Core::Unbox(a) => f(a),
+            Core::App(a, b)
+            | Core::BoxTy(a, b)
+            | Core::Let(_, a, b)
+            | Core::GradeAdd(a, b)
+            | Core::GradeMul(a, b)
+            | Core::GradeRange(a, b)
+            | Core::Comp(a, b) => {
+                f(a);
+                f(b);
+            }
+            Core::Case(s, alts) => {
+                f(s);
+                alts.iter().for_each(|a| f(&a.body));
+            }
+            Core::Runtime(n, a) => {
+                if let Note::Binds { ty: Some(t), .. } | Note::Has(t) = n {
+                    f(t);
+                }
+                f(a);
+            }
+            Core::Row(labels, tails) => labels.iter().chain(tails).for_each(f),
+            Core::Handle(b, r, ops) => {
+                f(b);
+                f(r);
+                ops.iter().for_each(|op| f(&op.body));
+            }
+        }
+    }
+
+    /// Each node of a term once, outermost first, however many times it is
+    /// shared (see [`super::Checker::quote_shared`]): the first time
+    /// `transform` would come to it.
+    pub fn each_node(self: &Rc<Core>, f: &mut dyn FnMut(&Rc<Core>)) {
+        fn go(c: &Rc<Core>, seen: &mut std::collections::HashSet<*const Core>, f: &mut dyn FnMut(&Rc<Core>)) {
+            if seen.insert(Rc::as_ptr(c)) {
+                f(c);
+                c.each_child(&mut |k| go(k, seen, f));
+            }
+        }
+        go(self, &mut std::collections::HashSet::new(), f)
+    }
+
     pub fn transform(self: &Rc<Core>, depth: usize, f: &dyn Fn(&Rc<Core>, usize) -> Option<Rc<Core>>) -> Rc<Core> {
         if let Some(replaced) = f(self, depth) {
             return replaced;

@@ -120,7 +120,9 @@ fn threads_share_work_a_channel_and_accounts() {
     assert_eq!(
         printed("threads"),
         "fib, on three threads: 6765, 10946, 17711\n1 to 1000, from two threads: 500500\n\
-         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n"
+         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n\
+         a thread that answered 610: returned\na thread that aborted: failed\n\
+         the race went to fib 10, 55; the sleeper was cancelled\nan hour's sleep timed out after 20 ms\n"
     );
 }
 

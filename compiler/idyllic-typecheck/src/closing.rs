@@ -235,33 +235,30 @@ impl Checker {
         // (what one is given it may call: a function around it, say, which is
         // given it as everything around it is)
         let place: HashMap<usize, usize> = lifted.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
+        // (each part once, as the bodies share theirs: see `quote_shared`)
         let named = |c: &Rc<Core>| -> Vec<usize> {
-            let found = std::cell::RefCell::new(Vec::new());
-            c.transform(0, &|c, _| {
+            let mut found = Vec::new();
+            c.each_node(&mut |c| {
                 if let Core::Opaque(u, _) = &**c {
-                    found.borrow_mut().extend(place.get(u).copied());
+                    found.extend(place.get(u).copied());
                 }
-                None
             });
-            found.into_inner()
+            found
         };
-        let calls = std::cell::RefCell::new(vec![Vec::new(); lifted.len()]);
-        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect();
+        let mut calls = vec![Vec::new(); lifted.len()];
+        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote_shared(base, self.eval(&ctx.env, core))).collect();
         for (i, body) in bodies.iter().enumerate() {
-            calls.borrow_mut()[i].extend(named(body));
-            body.transform(0, &|c, _| {
+            calls[i].extend(named(body));
+            body.each_node(&mut |c| {
                 if let Core::App(_, given) = &**c {
                     if let Core::Opaque(u, _) = &**super::elab::head_of(c) {
                         if let Some(&to) = place.get(u) {
-                            let given = named(given);
-                            calls.borrow_mut()[to].extend(given);
+                            calls[to].extend(named(given));
                         }
                     }
                 }
-                None
             });
         }
-        let calls = calls.into_inner();
         let mut opaque: HashSet<usize> = HashSet::new();
         for round in super::positivity::strongly_connected(&calls) {
             let members: Vec<usize> = round.iter().map(|&i| lifted[i].0).collect();

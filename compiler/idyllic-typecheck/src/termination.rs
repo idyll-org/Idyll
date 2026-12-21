@@ -154,14 +154,14 @@ fn place(s: Slot, n: usize) -> Option<usize> {
 }
 
 /// A variable, or a number, in a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Atom {
     Var(Lvl),
     Lit,
 }
 
 /// What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 struct Fact {
     lo: Atom,
     hi: Atom,
@@ -225,9 +225,10 @@ impl Checker {
     /// something smaller.
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
         // with metavariables solved and definitions inlined, so that calls
-        // made through them are seen
+        // made through them are seen; what is shared kept so, as inlined
+        // it may be exponentially many times over
         let bodies: Vec<Rc<Core>> =
-            members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect();
+            members.iter().map(|(_, core)| self.quote_shared(ctx.lvl, self.eval(&ctx.env, core))).collect();
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =
             members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
@@ -235,12 +236,14 @@ impl Checker {
     }
 
     /// The same of their bodies, normal in a context of `base`, each with how
-    /// many arguments it takes.
+    /// many arguments it takes. They may share their parts (see
+    /// [`Checker::quote_shared`]).
     pub(super) fn all_end(&self, base: Lvl, group: &[(usize, &Rc<Core>, usize)]) -> Ends {
         let index: HashMap<usize, usize> = group.iter().enumerate().map(|(i, (u, ..))| (*u, i)).collect();
         let arities: Vec<usize> = group.iter().map(|(.., n)| *n).collect();
         let mut calls: HashSet<Call> = HashSet::new();
         let mut counted = Counted::No;
+        let mut mentions = HashMap::new();
         for (f, (_, body, _)) in group.iter().enumerate() {
             let (n, inner) = lambdas(body, arities[f]);
             let mut walk = Walk {
@@ -253,6 +256,8 @@ impl Checker {
                 arities: &arities,
                 from: f,
                 calls: &mut calls,
+                mentions: &mut mentions,
+                walked: HashSet::new(),
             };
             walk.term(inner, base + n);
             counted = walk.counted;
@@ -444,7 +449,17 @@ struct Walk<'a> {
     arities: &'a [usize],
     from: usize,
     calls: &'a mut HashSet<Call>,
+    /// whether a term mentions a member of the group, by its address: one
+    /// that does not has no call in it to walk to
+    mentions: &'a mut HashMap<*const Core, bool>,
+    /// the terms walked already, each with what was known there: a term
+    /// walked again where the same is known finds the same calls
+    walked: HashSet<(*const Core, Lvl, Known)>,
 }
+
+/// What a walk knows at a term, besides the term: its `origin`, `splits` and
+/// `facts`.
+type Known = (Vec<Origin>, Vec<(usize, Vec<Lvl>, Origin)>, Vec<Fact>);
 
 impl Walk<'_> {
     fn origin_of(&self, c: &Core, lvl: Lvl) -> Origin {
@@ -618,7 +633,38 @@ impl Walk<'_> {
         self.origin.truncate(self.origin.len() - n);
     }
 
+    /// Whether a term mentions a member of the group, as only such a term
+    /// can have a call of one in it.
+    fn mentions_member(&mut self, c: &Core) -> bool {
+        if let Some(&known) = self.mentions.get(&(c as *const Core)) {
+            return known;
+        }
+        let mentions = match c {
+            Core::Opaque(u, _) => self.index.contains_key(u),
+            _ => {
+                let mut any = false;
+                c.each_child(&mut |k| any = any || self.mentions_member(k));
+                any
+            }
+        };
+        self.mentions.insert(c, mentions);
+        mentions
+    }
+
+    /// The calls in a term, at `lvl`. Its parts may be shared, a term of
+    /// a graph exponentially smaller than the tree it spells out (see
+    /// [`Checker::quote_shared`]), so what cannot have a call in it is not
+    /// gone into, and no term is walked twice with the same known of it: it
+    /// would find the same calls, and count as it did (`counted` moves only
+    /// away from `No`, and to `Down` from anything).
     fn term(&mut self, c: &Core, lvl: Lvl) {
+        if !self.mentions_member(c) {
+            return;
+        }
+        let known = (self.origin.clone(), self.splits.clone(), self.facts.clone());
+        if !self.walked.insert((c, lvl, known)) {
+            return;
+        }
         match c {
             Core::Lam(_, body) => self.under(1, None, body, lvl),
             Core::Pi { grade, in_type, dom, cod, .. } => {

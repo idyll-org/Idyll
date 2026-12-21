@@ -45,6 +45,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Console", include_str!("../../../lib/Std/src/Console.idl")),
     ("Dec", include_str!("../../../lib/Std/src/Dec.idl")),
     ("Either", include_str!("../../../lib/Std/src/Either.idl")),
+    ("Elab", include_str!("../../../lib/Std/src/Elab.idl")),
     ("Eq", include_str!("../../../lib/Std/src/Eq.idl")),
     ("Exn", include_str!("../../../lib/Std/src/Exn.idl")),
     ("Fs", include_str!("../../../lib/Std/src/Fs.idl")),

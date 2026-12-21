@@ -1,0 +1,282 @@
+# Elaborator reflection: derives written in Idyll
+
+`@derive(Lexer)` on a data type runs an ordinary Idyll function while the
+program is compiled. The function is given the declaration, reflected as
+Idyll data, and answers the declarations to add beside it; those are then
+renamed and type checked like any code written by hand. This is the
+mechanism of Idris 2's `Elab` and Lean's metaprogramming, applied first to
+derives: there is no second language, nothing a derive writes escapes the
+checker, and a derive is a function you can test like any other.
+
+This document is the design. What is built so far is marked **(v1)**; the
+rest is where it goes next.
+
+## What a derive is
+
+```idris
+use Std.Elab
+
+-- a derive: the declaration in, the declarations to add out
+deriveLexer : Data -> List Decl ! Elab
+```
+
+`@derive(Lexer)` on a data type names the derive `deriveLexer`. The name is
+looked up as an ordinary name in the scope of the module the data type is
+in, so a derive is brought in with a `use`, exactly like a function:
+
+```idris
+use Scythe.Derive (deriveLexer)
+
+@derive(Lexer, PartialEq, Debug)
+@pub data Token
+  = @regex("[ \t\r\n]+") @skip Whitespace
+  | @token("+") Plus
+  | @regex("[0-9]+") Number String
+```
+
+`Display`, `Debug`, `PartialEq` and `PartialOrd` are written by the compiler
+itself, as they are today; any other name in `@derive(..)` is a derive
+function. **(v1)** The four built in ones move to `Std` as `Elab` derives once
+compile-time evaluation is fast enough that every `@derive(PartialEq)` in Std
+can afford it.
+
+**Staging (v1).** A derive must come from a package the current one depends
+on (Std included): it has been checked and compiled before the package that
+uses it is read. This is the rule Rust's procedural macros and Lean's
+`initialize` have, and it is what keeps compilation a straight line: a
+package never has to check part of itself, run it, and go back. Scythe's
+derive lives in Scythe, and is used by Scythe's examples and by anyone
+depending on Scythe. A derive used in its own package is reported as such.
+
+## Reflected syntax: `Std.Elab`
+
+A derive sees the declaration as it was written, after parsing and before
+names are resolved: the same stage Idris 2's derives see (`TTImp`). It
+answers syntax of the same kind, which the compiler then renames and checks.
+The types, in `lib/Std/src/Elab.idl`:
+
+```idris
+-- A name. `Local` is a name as the module the declaration is in sees it:
+-- the data type, its constructors, the names a derive defines. `Global` is
+-- a path from a package's root, `Global ("Std" :: "Num" :: "Bits" ::
+-- "bitAnd" :: Nil)`, which means that definition wherever the code lands,
+-- whatever the module around it has brought into scope (see Hygiene).
+data Name = Local String | Global (List String)
+
+data Icit = Explicit | Implicit | Auto
+
+data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Char
+
+-- `@token("+")`, `@skip`: an attribute's name and its literal arguments
+data Attr = Attr String (List Lit)
+
+data Visibility = Private | Super | Package | Public
+
+data Term
+  = Universe                       -- Type
+  | Var Name
+  | Lit Lit
+  -- `(x : [g] a) -> b`: binder, plicity, grade, domain, codomain
+  | Pi (Maybe String) Icit (Maybe Term) Term Term
+  | Lam String (Maybe Term) Term
+  | App Term Term
+  | ImplicitApp Term Term          -- f {a}
+  | Ann Term Term                  -- (e : t)
+  | Hole                           -- _
+  | Boxed Term                     -- [e], a promoted value
+  | Inf                            -- the grade ∞
+  | Range Term Term                -- the grade r..s
+  | Eff Term Term                  -- a ! e
+  | Row (List Term) (Maybe Term)   -- {E, F | e}
+  | Let (List Decl) Term
+  | Case Term (List Alt)
+  | If Term Term Term
+  | Tuple (List Term)
+  | Array (List Term)              -- #[a, b]
+  | Raw String                     -- source text, read as an expression
+
+data Pat = PVar String | PWild | PLit Lit | PCon Name (List Pat) | PTuple (List Pat)
+
+data Alt = Alt Pat Term            -- p -> e
+data Clause = Clause (List Pat) Term   -- f p.. = e
+
+data Param = Param String (Maybe Term)      -- a type parameter, and its kind
+
+-- a constructor: its attributes, its name, and its fields (`C a b`), or its
+-- full type (`C : a -> T a`)
+data Ctor = Ctor (List Attr) String (List Term) | CtorSig (List Attr) String Term
+
+-- the declaration a derive is given (and one it can answer)
+data Data = Data (List Attr) Visibility String (List Param) (List Ctor)
+
+-- what a derive answers
+data Decl
+  = Sig (List Attr) String Term     -- @pub @terminating f : a
+  | Def String (List Clause)        -- f p.. = e, an equation per clause
+  | DataDecl Data
+  | Source String                   -- declarations as source text
+```
+
+Grades and effects are part of the reflected types because they are part of
+the syntax: a binder's grade is the third field of `Pi`, `a ! e` is `Eff`,
+and rows are `Row`. A derive that writes a function over a linear value
+writes its grade, and the checker holds the result to it. The `Data` a
+derive receives keeps the attributes on the type and on each constructor —
+`@regex`, `@token`, `@skip` above — which the compiler otherwise ignores:
+attributes it does not know are allowed on a data type and its constructors
+only when the type has a derive to read them, so a misspelt attribute is
+still an error everywhere else.
+
+`Raw` and `Source` are the escape hatches: text the compiler reads with its
+own parser, where it stands. They are there so that a derive can be written
+before every corner of the syntax is reflected, and so that a generator that
+already writes source (Scythe's) can become a derive without being
+rewritten. Reflected terms are preferred: they cannot be misparsed.
+
+Helpers in `Std.Elab` cover what nearly every derive does: reading the
+declaration (`dataName`, `dataCtors`, `ctorName`, `ctorFields`, `ctorAttrs`,
+`attrsNamed "token" (ctorAttrs c)`), the data type applied to its parameters
+(`dataType`), building terms (`apps`, `arrow`, `global "Std.Num.Bits.bitAnd"`,
+`local`, `str`, `int`), a signature and its equations at once (`fun`), the
+`@pub` that makes a declaration as visible as the type (`visibilityAttrs`),
+and rendering terms and literals as source (`renderTerm`, `renderLit`).
+
+**(v1)** A binder's grade is reflected as the grade of its uses; Gerty's
+second grade, `(x : (s, r) a)`, is not yet. Syntax with no constructor of
+its own (records, handlers, sequence literals, auto applications) reaches a
+derive as `Raw` text. The mutually recursive types (`Term`, `Decl`, ..) do
+not derive `PartialEq` yet, since `@derive` cannot write instances that
+depend on each other; `Name`, `Lit`, `Attr`, `Pat` and the rest do.
+
+## The `Elab` effect
+
+```idris
+@pub
+effect Elab where
+  -- give up: the derive's error, reported at the @derive
+  fail : {a : Type} -> String -> a
+  -- give up, reported at the named constructor (or the type)
+  failAt : {a : Type} -> String -> String -> a
+  -- a warning at the @derive, and carry on
+  warn : String -> ()
+  -- a name no other derive's output in this package has: `fresh "go"`
+  -- answers `go'0`, then `go'1`, ...
+  fresh : String -> String
+```
+
+`Elab` is an algebraic effect like any other, so a derive is a direct-style
+function, `Data -> List Decl ! Elab`, that can call helpers with more
+effects of its own (`Exn`, `State`) handled inside it. The compiler runs it
+under `Std.Elab.runDerive`, a handler written in Idyll (`Std.Elab.elab`),
+which turns failures, warnings and fresh names into the result the compiler
+reads. The same handler runs a derive in a test, with no compiler:
+`elab (\(u : ()) -> deriveLexer d) 0` is what it answered, its warnings,
+and the next fresh number.
+
+**Later.** Operations that need the compiler rather than a handler:
+`lookupType : Name -> Term` (the type of a definition in a dependency,
+quoted back as a reflected term), `lookupData : Name -> Data` (so a derive
+for `T` can look at the field types' own declarations, as a structural
+`Hash` derive must), `currentModule`, and `check : Term -> Term -> Elab ()`
+to ask the checker about a term before answering it. They are answered the
+way the reference interpreter answers the world's effects today
+(`idyllic_world`): the machine stops at the operation, the compiler answers
+it, and it carries on. At that point derives can see checked types, not
+only syntax, and `Elab` can run in places other than `@derive`: a
+`%runElab`-style top-level splice, and tactics in holes.
+
+## How the compiler runs a derive (v1)
+
+All of it is in the pipeline's front, between parsing and renaming
+(`compiler/idyllic/src/derive.rs`):
+
+1. **Find the derives.** The parser keeps, on each data type, the names in
+   `@derive(..)` it does not write itself, the type's own attributes and its
+   constructors' attributes.
+2. **Reflect the declaration.** The data type is written as an Idyll
+   expression that builds its `Std.Elab.Data` value.
+3. **Check the call.** A small program is made of the module's `use`s of
+   other packages and the expression `Std.Elab.runDerive deriveLexer (..)`,
+   and checked against the package's dependencies. If `deriveLexer` is not
+   in scope, or does not have the type `Data -> List Decl ! Elab`, that is
+   reported at the `@derive`, in those words.
+4. **Run it.** The program is linked and run on the reference interpreter
+   (`idyll-eval`, the CEK machine over Core), with a budget of steps. Its
+   answer is a string: the declarations, rendered as source by
+   `Std.Elab.render`, which parenthesises everything and writes every
+   `Global` name as its full path.
+5. **Read the result.** The text is parsed with the module's fixities and
+   its declarations added to the module, right after the data type, as if
+   written there. It is registered in the source map as a file of its own,
+   `<derived Lexer for Token>`, so an error in what a derive wrote points at
+   the line of derived code it is in.
+6. **Check everything.** Renaming and type checking then see one module, and
+   hold the derived code to every rule hand-written code is held to:
+   grades, effects, totality and visibility.
+
+Running a derive costs a link and an interpretation of the derive. Both are
+measured on Scythe's lexer derive: linking against Scythe and Std takes
+about 3 s and running the automaton construction about 2 s. That is why
+compile-time evaluation speed matters, and the next steps are: link once per
+package rather than once per derive; keep a derive's output in the
+incremental store, keyed by the declaration's text and the hash of the
+package the derive comes from, so an unchanged module does not run its
+derives again; and run derives on Glade's successor rather than the
+reference interpreter once there is one in process.
+
+## Hygiene
+
+What a derive writes is spliced into the user's module, so two kinds of
+capture are possible.
+
+* **Its references** must mean what the derive's author meant. A reference
+  is written `Global ["Scythe", "Scan", "found"]` and rendered as the full
+  path `Scythe.Scan.found`, which resolves from the package root whatever
+  the user's module has `use`d, so a user's own `found` cannot capture it.
+  The package named must be one the user's package depends on directly;
+  derives should reach their own helpers through their own package's path.
+  (A path whose head is a local module of the user's package of the same
+  name would still capture it; the fix is a root-anchored path form in the
+  renamer, planned with `lookupType`.)
+* **Its definitions** must not clash with the user's or with another
+  derive's. Names a user is meant to call (`lexToken`) are `Local` and
+  chosen by convention from the type's name, as Rust derives do; helper
+  names come from `fresh`, which answers names with a `'` and a number that
+  no other derive's output in the package has.
+
+## Errors
+
+* `fail msg` / `failAt ctor msg`: an error at the `@derive(Lexer)` or at the
+  constructor, "derive Lexer: msg".
+* The derive running out of steps or getting stuck (a bug in it): an error
+  at the `@derive`, saying which.
+* What a derive writes failing to parse: reported in the derived file, and
+  at the `@derive` that wrote it. Failing to check: reported in the derived
+  file, `<derived Lexer for Token>`.
+* No derive of that name in scope, or one of the wrong type: an error at the
+  `@derive`, saying what was looked for.
+
+## Bootstrap
+
+`boot/` follows the same design once its type checker exists: the
+reflected types and `runDerive` are Std's, so they are shared, and what
+boot/ needs is the expansion step between its parser and renamer, and an
+evaluator for Core to run derives on. Until then, boot/ compiles programs
+whose derives are only the four built in ones.
+
+## Tooling
+
+`idyll fmt` keeps a constructor's attributes in front of it, on its line.
+A data type's own attributes are lines of their own, as every attribute is.
+
+## Scythe
+
+`Scythe.Derive.deriveLexer` reads `@token`, `@regex` and `@skip` off the
+reflected constructors and the type's own `@skip(..)`, builds the automaton
+with the code the generator already uses, and answers the lexer functions
+the generator writes today (`lexToken`, `lexTokenAll`, `foldToken`,
+`nextToken`, `reachToken` and the state functions), as `Source` with every
+reference global. The behaviour to match is the generator's, which matched
+Meadow's derive on 59,442 tokens; the derived functions are compared with
+the generator's output on the same declaration. The generator stays for
+grammars kept outside the program.

@@ -24,6 +24,12 @@
 //! their `]` or `)` closes it if it is still open, as Haskell's parse-error
 //! rule would: `(case m of` with its alternatives on the lines after, then
 //! `)`, is one expression.
+//!
+//! Before it, an `of` that is a name rather than a `case`'s is made one, and
+//! after it a `handle` that is a name rather than a handler's (see
+//! [`contextual`]).
+
+mod contextual;
 
 use idyllic_diagnostics::Diagnostic;
 use idyllic_span::{LineIndex, Span, Spanned};
@@ -268,6 +274,8 @@ struct Layouter {
 }
 
 pub fn layout(li: &LineIndex, input: &[Spanned<Token>]) -> LayoutOutput {
+    // only an `of` that ends a scrutinee opens a block
+    let input = &contextual::names_of(input)[..];
     let markers = mark(li, input);
     let mut st = Layouter {
         stack: vec![LayoutCtx { column: 1, closer: None, kind: Kind::Layout }],
@@ -276,6 +284,7 @@ pub fn layout(li: &LineIndex, input: &[Spanned<Token>]) -> LayoutOutput {
         end_span: input.last().map_or(Span::at(0), |t| t.span),
     };
     st.run(&markers);
+    contextual::names_handle(&mut st.out);
     LayoutOutput { tokens: st.out, errors: st.errors }
 }
 

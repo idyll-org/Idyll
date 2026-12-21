@@ -92,6 +92,14 @@ mod tests {
     }
 
     #[test]
+    fn of_and_handle_as_names_open_no_block() {
+        let src = "handle : Int -> Int\nhandle of = of\n\ny = case of x of\n  z -> handle z\n\nw = handle (handle 1) with\n  op k -> k 1\n";
+        let out = "handle : Int -> Int\nhandle of = of\n\ny = case of x of z -> handle z\n\nw = handle (handle 1) with op k -> k 1\n";
+        assert_eq!(once(src), out);
+        assert_eq!(once(out), out);
+    }
+
+    #[test]
     fn a_declaration_block_is_under_what_opens_it() {
         assert_eq!(once("effect Ask where ask : Int\n"), "effect Ask where\n  ask : Int\n");
     }
@@ -132,6 +140,15 @@ mod tests {
         assert_eq!(once("@pub\nx = 1\n"), "@pub\nx = 1\n");
         assert_eq!(once("@pub x = 1\n"), "@pub\nx = 1\n");
         assert_eq!(once("@pub(pkg)\n@terminating\nx : Int\nx = 1\n"), "@pub(pkg)\n@terminating\nx : Int\nx = 1\n");
+    }
+
+    #[test]
+    fn a_constructors_attributes_stay_in_front_of_it() {
+        // what a derive reads (docs/ELAB.md)
+        let fields = "@derive(Lexer)\n@skip(\"--\")\ndata T = @token(\"+\") Plus | @regex(\"[0-9]+\") @skip Number String\n";
+        assert_eq!(once(fields), "@derive(Lexer)\n@skip(\"--\")\ndata T = @token(\"+\") Plus | @regex(\"[0-9]+\") @skip Number String\n");
+        let sigs = "@derive(Lexer)\ndata T : Type where\n  @token(\"x\")   A : T\n  @skip B : T\n";
+        assert_eq!(once(sigs), "@derive(Lexer)\ndata T : Type where\n  @token(\"x\") A : T\n  @skip B : T\n");
     }
 
     #[test]
