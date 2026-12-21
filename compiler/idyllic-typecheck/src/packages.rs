@@ -120,7 +120,7 @@ impl Checker {
         // names them by (the prelude's are as they are entered)
         for (level, b) in ctx.binders.iter().enumerate() {
             if let (Some(key), BinderInfo::Defined) = (b.key, b.info) {
-                self.globals.entry(key).or_insert_with(|| ctx.value(level));
+                Rc::make_mut(&mut self.globals).entry(key).or_insert_with(|| ctx.value(level));
             }
         }
         for p in deps {
@@ -130,15 +130,15 @@ impl Checker {
                 ctx = self.declare_constant(&ctx, &x, ty);
                 if let Some(v) = &c.value {
                     let v = self.eval(&empty, v);
-                    self.globals.insert(c.unique, v);
+                    Rc::make_mut(&mut self.globals).insert(c.unique, v);
                 }
                 if let Some((arity, body)) = &c.unfold {
-                    self.transparent.insert(c.unique, Unfold::closed(*arity, body.clone(), c.unfold_on_case));
+                    Rc::make_mut(&mut self.transparent).insert(c.unique, Unfold::closed(*arity, body.clone(), c.unfold_on_case));
                 }
             }
-            self.ctors.extend(p.ctors.iter().cloned());
-            self.datas.extend(p.datas.iter().cloned());
-            self.positive_params.extend(p.positive_params.iter().cloned());
+            Rc::make_mut(&mut self.ctors).extend(p.ctors.iter().cloned());
+            Rc::make_mut(&mut self.datas).extend(p.datas.iter().cloned());
+            Rc::make_mut(&mut self.positive_params).extend(p.positive_params.iter().cloned());
             self.seqs.extend(p.seqs.iter().cloned());
             self.effects.extend(p.effects.iter().cloned());
             self.ops.extend(p.ops.iter().cloned());

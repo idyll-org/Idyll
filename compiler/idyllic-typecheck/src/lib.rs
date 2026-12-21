@@ -1404,7 +1404,12 @@ impl std::fmt::Debug for Types {
 /// All of the checker's mutable state.  The metacontext is the important
 /// one: solving a meta must be visible immediately to every value that
 /// already mentions it, which `&mut self` gives us for free.  It is cloned
-/// to try what an overloaded name means (see [`overloads`]).
+/// to try what an overloaded name means (see [`overloads`]), and each
+/// instance a search could take (see [`auto`]).  So the tables that hold
+/// what every package a program depends on declares, and Std, are shared
+/// (`Rc`), and copied only where one is changed: copied at each try, they
+/// made checking a program of many packages take time in the square of
+/// how many definitions they have.
 #[derive(Clone)]
 pub struct Checker {
     metas: Vec<MetaEntry>,
@@ -1422,13 +1427,13 @@ pub struct Checker {
     /// [`Checker::declare_recursive`])
     next_unique: usize,
     /// every declared constructor, by the unique of its name
-    ctors: HashMap<usize, CtorInfo>,
+    ctors: Rc<HashMap<usize, CtorInfo>>,
     /// every declared data type, by the unique of its name: its
     /// constructors, in order
-    datas: HashMap<usize, Vec<usize>>,
+    datas: Rc<HashMap<usize, Vec<usize>>>,
     /// for each data type, which of its parameters it uses strictly
     /// positively (see [`positivity`]); and for each native type, all
-    positive_params: HashMap<usize, Vec<bool>>,
+    positive_params: Rc<HashMap<usize, Vec<bool>>>,
     /// every declared native, by its unique
     natives: HashMap<usize, natives::NativeInfo>,
     /// the definitions `@terminating` vouches for
@@ -1438,7 +1443,7 @@ pub struct Checker {
     linear: bool,
     /// the type of every constant (data type, constructor, recursive
     /// definition), by its unique
-    constants: HashMap<usize, VTy>,
+    constants: Rc<HashMap<usize, VTy>>,
     /// which data types are linear, as far as worked out (see [`linear`])
     linear_datas: HashMap<usize, bool>,
     /// the type parameters given what may be a linear type, to check once
@@ -1450,7 +1455,7 @@ pub struct Checker {
     next_key: usize,
     /// the recursive definitions that are known to terminate, and so unfold
     /// (see [`termination`])
-    transparent: HashMap<usize, termination::Unfold>,
+    transparent: Rc<HashMap<usize, termination::Unfold>>,
     /// the program's effects and their operations, by unique
     effects: HashMap<usize, handlers::EffectInfo>,
     ops: HashMap<usize, handlers::OpInfo>,
@@ -1461,7 +1466,7 @@ pub struct Checker {
     prelude: HashMap<String, usize>,
     /// what other packages' transparent definitions are, by unique: a
     /// constant of theirs evaluates to its value (see [`packages`])
-    globals: HashMap<usize, Rc<Value>>,
+    globals: Rc<HashMap<usize, Rc<Value>>>,
     /// how many `let`s in the checker is, which makes a recursive group
     /// defined there local (see [`RecDef::local`])
     lets: usize,
@@ -1520,11 +1525,11 @@ pub struct Checker {
     /// For messages about an overloaded name: how it is written, by node;
     /// and each meaning, how it is written in full and where it is from.
     overload_names: HashMap<NodeId, String>,
-    written_as: HashMap<usize, String>,
-    origin: HashMap<usize, String>,
+    written_as: Rc<HashMap<usize, String>>,
+    origin: Rc<HashMap<usize, String>>,
     /// where each type and constructor is from, by unique: its package, for
     /// a message about two of one name
-    homes: HashMap<usize, String>,
+    homes: Rc<HashMap<usize, String>>,
     /// the uniques of this package's earlier parts (see `idyllic::parts`),
     /// which are its own as much as the module's are
     kin: Vec<std::ops::Range<usize>>,
@@ -1532,7 +1537,7 @@ pub struct Checker {
     /// package's and those it depends on, with their names for messages;
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
-    hint_names: HashMap<usize, String>,
+    hint_names: Rc<HashMap<usize, String>>,
     deferred_autos: Vec<auto::DeferredAuto>,
     /// the number literals waiting for their types (see [`literals`])
     deferred_literals: Vec<literals::DeferredLiteral>,
@@ -1550,7 +1555,7 @@ pub struct Checker {
     quantified: Vec<hir::Ident>,
     /// what signatures were generalised over, each by its binder's key (see
     /// [`Binder::key`]), with what an error that shows it is to say
-    generalised: HashMap<usize, String>,
+    generalised: Rc<HashMap<usize, String>>,
     /// the instances being unfolded (see `Checker::opened`): one whose
     /// default reads another of its fields reads it once it is there
     opening: std::cell::RefCell<Vec<usize>>,
@@ -1763,22 +1768,22 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         local_from: 0,
         rec_defs: Vec::new(),
         next_unique: m.uniques.1,
-        ctors: HashMap::new(),
-        datas: HashMap::new(),
-        positive_params: HashMap::new(),
+        ctors: Default::default(),
+        datas: Default::default(),
+        positive_params: Default::default(),
         natives: HashMap::new(),
         terminating: m.terminating.clone(),
         linear: false,
-        constants: HashMap::new(),
+        constants: Default::default(),
         linear_datas: HashMap::new(),
         linear_wants: Vec::new(),
         next_key: usize::MAX,
-        transparent: HashMap::new(),
+        transparent: Default::default(),
         effects: HashMap::new(),
         ops: HashMap::new(),
         seqs: HashMap::new(),
         prelude: m.prelude.clone(),
-        globals: HashMap::new(),
+        globals: Default::default(),
         lets: 0,
         postponed: Vec::new(),
         closed: 0,
@@ -1798,12 +1803,12 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         chosen: HashMap::new(),
         placeholders: HashSet::new(),
         overload_names: HashMap::new(),
-        written_as: HashMap::new(),
-        origin: HashMap::new(),
-        homes: HashMap::new(),
+        written_as: Default::default(),
+        origin: Default::default(),
+        homes: Default::default(),
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
-        hint_names: HashMap::new(),
+        hint_names: Default::default(),
         deferred_autos: Vec::new(),
         deferred_literals: Vec::new(),
         traits: m.datas.iter().filter(|d| d.is_trait).filter_map(|d| d.name.unique).collect(),
@@ -1811,7 +1816,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         methods: m.methods.clone(),
         instance_fields: HashMap::new(),
         quantified: Vec::new(),
-        generalised: HashMap::new(),
+        generalised: Default::default(),
         opening: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
@@ -1823,7 +1828,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
                 Some(q) => format!("{q}.{}", b.name.text),
                 None => b.name.text.clone(),
             };
-            tc.hint_names.insert(u, name);
+            Rc::make_mut(&mut tc.hint_names).insert(u, name);
         }
     }
     for p in deps {
@@ -1832,7 +1837,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         tc.instance_fields.extend(p.instance_fields.iter().cloned());
         for (u, package, path) in &p.symbols {
             if p.hints.contains(u) {
-                tc.hint_names.insert(*u, format!("{path}, from `{package}`"));
+                Rc::make_mut(&mut tc.hint_names).insert(*u, format!("{path}, from `{package}`"));
             }
         }
     }
@@ -1845,12 +1850,12 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     for d in &m.datas {
         for u in std::iter::once(&d.name).chain(d.ctors.iter().map(|c| &c.name)).filter_map(|x| x.unique) {
             let home = if in_prelude.contains(&u) { "the prelude".to_string() } else { this.clone() };
-            tc.homes.insert(u, home);
+            Rc::make_mut(&mut tc.homes).insert(u, home);
         }
     }
     for p in deps {
         for (u, package, _) in &p.symbols {
-            tc.homes.insert(*u, format!("`{package}`"));
+            Rc::make_mut(&mut tc.homes).insert(*u, format!("`{package}`"));
         }
     }
     if !m.overloads.is_empty() {
@@ -2101,7 +2106,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .chain(tc.natives.iter().filter(|(_, n)| n.native.is_type()).map(|(u, _)| *u))
         .collect();
     let natives = tc.natives.clone();
-    let ctors = tc.ctors.clone();
+    let ctors = (*tc.ctors).clone();
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
     let metas = tc.metas.clone();
