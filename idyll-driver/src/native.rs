@@ -45,15 +45,39 @@ fn stamp(exe: &Path) -> PathBuf {
     exe.with_extension("fingerprint")
 }
 
+/// The fingerprint of a build for `target` (one of
+/// [`idyllic::meadow::TARGETS`]) of the package with `fingerprint`: the
+/// same package built for another system is another executable, and one
+/// built for this system is known by the package's alone.
+pub fn keyed(fingerprint: u64, target: Option<&str>) -> u64 {
+    let Some(triple) = target else { return fingerprint };
+    // FNV-1a, over the package's and the triple's bytes
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in fingerprint.to_le_bytes().into_iter().chain(triple.bytes()) {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
 /// Build `cut` into the executable `exe`, and note that it was made from
 /// the package with `fingerprint`.
 pub fn compile(cut: &str, exe: &Path, fingerprint: Option<u64>) -> Result<(), Failure> {
-    let dir = exe.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let stem = exe.file_stem().map_or("program".into(), |s| s.to_string_lossy().into_owned());
+    compile_for(cut, exe, &stem, fingerprint, None)
+}
+
+/// [`compile`], for the system `target` names (one of
+/// [`idyllic::meadow::TARGETS`]), or this one: `exe` is where what Silo
+/// makes of the program `name` goes, an executable or a library of its
+/// exports, and `fingerprint` is [`keyed`] by the target already.
+pub fn compile_for(cut: &str, exe: &Path, name: &str, fingerprint: Option<u64>, target: Option<&str>) -> Result<(), Failure> {
+    let dir = exe.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let _ = std::fs::remove_file(stamp(exe));
     // Silo's own directory, kept between builds
     let work = dir.join("silo");
-    let made = idyllic::meadow::build(cut, idyllic::meadow::Runtime::Silo, &work, &stem).map_err(|why| {
+    let runtime = idyllic::meadow::Runtime::Silo;
+    let made = idyllic::meadow::build_for(cut, runtime, &work, name, target).map_err(|why| {
         if why.contains("needs `meadow`") { Failure::Unavailable(why) } else { Failure::Failed(why) }
     })?;
     std::fs::copy(&made, exe).map_err(|e| Failure::Failed(format!("could not write {}: {e}", exe.display())))?;
@@ -63,8 +87,10 @@ pub fn compile(cut: &str, exe: &Path, fingerprint: Option<u64>) -> Result<(), Fa
     Ok(())
 }
 
-/// Run the executable `exe` with `args`, answering its exit code.
+/// Run the executable `exe` with `args`, in the directory `idyll` runs in,
+/// answering its exit code.
 pub fn run(exe: &Path, args: &[String]) -> Result<i32, String> {
-    let status = Command::new(exe).args(args).status().map_err(|e| format!("could not run {}: {e}", exe.display()))?;
+    let whole = std::path::absolute(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let status = Command::new(whole).args(args).status().map_err(|e| format!("could not run {}: {e}", exe.display()))?;
     Ok(status.code().unwrap_or(1))
 }
