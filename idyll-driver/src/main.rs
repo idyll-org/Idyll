@@ -18,12 +18,14 @@ use idyllic_diagnostics::OutputStyle;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// What `idyll --version` says: a release build is given its channel, day and
-/// commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`), as
-/// `0.1.0-alpha-nightly (2026-12-21 1a2b3c4)`; any other build is `(dev)`.
+/// What `idyll --version` says: a release build is given its version, channel,
+/// day and commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`
+/// from this crate's version), as `0.1.0 (2026-12-21 1a2b3c4)` or
+/// `0.1.0-nightly (2026-12-21 1a2b3c4)`; any other build is this crate's
+/// version and `(dev)`.
 const VERSION: &str = match option_env!("IDYLL_VERSION") {
     Some(v) => v,
-    None => "0.1.0-alpha (dev)",
+    None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
 /// The Idyll tool: builds and runs packages. With no command, starts the
