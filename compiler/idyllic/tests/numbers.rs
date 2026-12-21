@@ -129,3 +129,26 @@ fn a_literal_at_a_type_with_an_instance_is_read_through_it() {
     // and a type that is no number, with no instance, still wants one of its own
     assert!(rejected(&format!("{nat}wrong : Vec 2 Int\nwrong = Vec.Cons 1 Vec.Nil\n\n1\n")).iter().any(|e| e.starts_with("type mismatch")));
 }
+
+/// `debug` of a list of thirty `Float`s, read back while checking (here, as
+/// the type it gives), comes out at once. Each `floatShow` is stuck, so the
+/// whole is a tree of joins over `debugItems`, which unfolds on every look:
+/// forcing it as the tree it spells out, with nothing kept from one look to
+/// the next, took over a minute at twelve and multiplied by about three
+/// with each one more. front/'s kernel did, and its `idyll check` crawled.
+#[test]
+fn many_floats_shown_are_read_back_at_once() {
+    let floats = (1..=30).map(|i| format!("{i}.0")).collect::<Vec<_>>().join(", ");
+    let src = format!(
+        "data Same : String -> String -> Type where\n  Refl : Same s s\n\nuse Same.*\n\n\
+         xs : List Float = #[{floats}]\n\n\
+         (Refl : Same (debug xs) (debug xs))\n"
+    );
+    // (Std, which every program is checked after, compiled first: not what is timed)
+    let _ = idyllic::stdlib::compiled();
+    let started = std::time::Instant::now();
+    let out = pipeline::run(&src, &OPTIONS);
+    let said: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
+    assert!(said.is_empty(), "{said:#?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(20), "took {:?}", started.elapsed());
+}
