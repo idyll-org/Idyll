@@ -1094,6 +1094,20 @@ effect Console where
   putErr : String -> ()
   readLine : () -> Maybe String
 
+-- The terminal a key at a time, what `Std.Terminal` is written over (look
+-- there for how to use them): raw mode on or off, whether it took; the next
+-- event, as its code, its text and what was held; and the columns and rows.
+-- The runtime's `Console` does them; an effect of their own, so that a
+-- handler of `Console` need not take them.
+effect Terminal where
+  rawMode : (on : [] Bool) -> Bool
+  readKey : () -> TerminalEvent
+  terminalSize : () -> (Int, Int)
+
+-- An event as the runtime gives it to `Std.Terminal`: a code, the text
+-- with it, and the keys held, as bits.
+data TerminalEvent = TerminalEvent Int String Int
+
 putStrLn : String -> () ! Console
 putStrLn s = putStr (s ++ "\n")
 
@@ -1173,6 +1187,22 @@ readDir path = case listDir path of
 args : () -> List String ! Process
 args () = arrayToList (argv ())
 
+-- TCP sockets and TLS sessions, what `Std.Net` and `Std.Tls` are written
+-- over (look there for how to use them): a socket is the runtime's handle,
+-- an `Int`, and an operation that fails answers why.
+effect Net where
+  tcpListen : String -> Int -> Result String Int
+  tcpAccept : Int -> Result String (Int, String)
+  tcpConnect : String -> Int -> Result String Int
+  tcpRead : Int -> Int -> Result String (Array UInt8)
+  tcpWrite : Int -> Array UInt8 -> Result String Int
+  tcpClose : Int -> ()
+  tcpTimeout : Int -> Int -> Result String ()
+  tcpLocalPort : Int -> Result String Int
+  netResolve : String -> Result String (Array String)
+  tlsConnect : Int -> String -> String -> Result String Int
+  tlsAccept : Int -> String -> String -> Result String Int
+
 effect Random where
   nextInt : () -> Int
   intBetween : (lo : [] Int) -> (hi : [] Int) -> Int
@@ -1239,7 +1269,7 @@ effect Stm where
 -- What a thread may do: only what the runtime answers itself, since it
 -- starts with no handlers. Another effect it uses it handles itself.
 -- (`Abort`, which the program's entry handles, is not here.)
-effect Runtime = {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}
+effect Runtime = {Console, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread}
 
 @native
 Task : Type -> Type
@@ -1254,7 +1284,7 @@ TVar : Type -> Type
 -- runtime answers (`Runtime`, written out: a native comes before the
 -- names of rows).
 @native
-threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
 
 -- Wait for a thread to end, and take a copy of what it answered.
 @native
@@ -1310,4 +1340,4 @@ stmMerge : () -> () ! Stm
 @native
 stmRollback : () -> () ! Stm
 
-effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Terminal, Fs, Process, Net, Random, Time, Test, Abort, Log, Mut, Div, Thread}

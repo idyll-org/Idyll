@@ -45,6 +45,10 @@
 --                     prelude's effects
 --   Bench             timing code, as Meadow's: calibrated, warmed up,
 --                     sampled, and reported as a table
+--   Terminal          the terminal a key at a time: raw mode, keys, pastes,
+--                     its size, as Meadow's
+--   Net, Tls          TCP sockets, and TLS sessions over them, as Meadow's
+--   Http              HTTP/1.1, a server and a client, as Meadow's
 --   Path              paths as strings: joining, splitting, normalising
 --   Log               what a program says it is doing, at a level: the
 --                     prelude's `Log`, captured, silenced or filtered
