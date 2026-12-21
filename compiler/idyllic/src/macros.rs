@@ -45,10 +45,15 @@ pub(crate) fn expand(
     sources: &mut SourceMap,
     diagnostics: &mut Vec<Diagnostic>,
 ) {
-    if !files.iter().any(|f| !calls_in(&f.tokens).is_empty()) {
+    if !files.iter().any(|f| !calls_in(&f.tokens).is_empty() || f.tokens.iter().any(|t| matches!(&t.node, Token::LowerIdent(m) if m == "macro"))) {
         return;
     }
-    let mut run = Expander { package, deps, opts, sources, diagnostics, fresh: 0, scope: Vec::new() };
+    let mut run = Expander { package, deps, opts, sources, diagnostics, fresh: 0, scope: Vec::new(), patterns: Vec::new() };
+    // the package's pattern macros, each taken out of its module: a call to
+    // one is answered by its rules, wherever in the package it is
+    for f in files.iter_mut() {
+        run.take_patterns(&mut f.tokens);
+    }
     // every call of every module, run in rounds until none waits on a name
     // that could still be defined
     let uses: Vec<String> = files.iter().map(|f| run.uses_in(&f.tokens)).collect();
@@ -181,9 +186,70 @@ struct Expander<'a, 'd> {
     /// the package's compile-time bindings so far: each name, and the Idyll
     /// that builds its datum
     scope: Vec<(String, String)>,
+    /// the package's pattern macros: each name, and the Idyll that builds
+    /// its rules as tokens
+    patterns: Vec<(String, String)>,
 }
 
 impl Expander<'_, '_> {
+    /// Take each `macro name where …` declaration out of `tokens`, keeping
+    /// its rules.
+    fn take_patterns(&mut self, tokens: &mut Vec<Tok>) {
+        let mut i = 0;
+        while i + 3 < tokens.len() {
+            let starts = i == 0 || matches!(tokens[i - 1].node, Token::VSemi | Token::VLBrace | Token::Semi);
+            let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == "macro");
+            let name = match &tokens[i + 1].node {
+                Token::LowerIdent(n) => Some(n.clone()),
+                _ => None,
+            };
+            let (true, true, Some(name)) = (starts, is_macro, name) else {
+                i += 1;
+                continue;
+            };
+            if tokens[i + 2].node != Token::Where || tokens[i + 3].node != Token::VLBrace {
+                self.diagnostics.push(
+                    Diagnostic::error(format!("macro {name} is written `macro {name} where` and its rules, one to a line"))
+                        .label(Span::new(tokens[i].span.start, tokens[i + 1].span.end), "this macro"),
+                );
+                i += 1;
+                continue;
+            }
+            // the block, to its closing brace
+            let mut depth = 0usize;
+            let mut end = i + 3;
+            while end < tokens.len() {
+                match tokens[end].node {
+                    Token::VLBrace => depth += 1,
+                    Token::VRBrace => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                end += 1;
+            }
+            let end = end.min(tokens.len() - 1);
+            match self.reflect(&tokens[i + 3..=end]) {
+                Ok(block) => {
+                    if self.patterns.iter().any(|(n, _)| *n == name) {
+                        self.diagnostics.push(Diagnostic::error(format!("macro {name} is declared twice")).label(tokens[i + 1].span, "again here"));
+                    }
+                    self.patterns.push((name, block));
+                }
+                Err((span, why)) => self.diagnostics.push(Diagnostic::error(why.clone()).label(span, why)),
+            }
+            // and the `;` that ended it, so no empty declaration is left
+            let mut cut = end + 1;
+            if matches!(tokens.get(cut).map(|t| &t.node), Some(Token::VSemi | Token::Semi)) {
+                cut += 1;
+            }
+            tokens.drain(i..cut.min(tokens.len()));
+        }
+    }
+
     /// The text of the module's `use`s of other packages, which is what the
     /// program that runs a macro can see.
     fn uses_in(&self, tokens: &[Tok]) -> String {
@@ -248,11 +314,16 @@ impl Expander<'_, '_> {
             }
         };
         let scope = list(self.scope.iter().map(|(n, d)| format!("({}, {d})", crate::derive::quote(n))).collect());
+        // a pattern macro of the package is its rules; anything else, a
+        // function its `use`s bring in
+        let run = match self.patterns.iter().find(|(n, _)| *n == call.name) {
+            Some((n, block)) => format!("Std.Macro.rules {} {block}", crate::derive::quote(n)),
+            None => call.name.clone(),
+        };
         let text = format!(
-            "{uses}\nStd.Macro.expanding {} {scope} {} ({}) {input}\n",
+            "{uses}\nStd.Macro.expanding {} {scope} {} ({run}) {input}\n",
             if settled { "True" } else { "False" },
             self.fresh,
-            call.name
         );
         let source = PackageSource::single(&format!("{}'macro", self.package.name), "<macro>", &text);
         let checked = pipeline::build(&source, self.deps, self.opts, false, Stage::Link);

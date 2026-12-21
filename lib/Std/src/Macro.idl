@@ -488,3 +488,239 @@ delimSource : Delim -> String
 delimSource Paren = "Std.Macro.Delim.Paren"
 delimSource Bracket = "Std.Macro.Delim.Bracket"
 delimSource Brace = "Std.Macro.Delim.Brace"
+
+-- --- pattern macros ----------------------------------------------------------
+--
+--     macro vec where
+--       () => Nil
+--       ($x:term) => $x :: Nil
+--       ($x:term, $($rest:term),*) => $x :: vec!($($rest),*)
+--
+-- A pattern macro is its rules, tried in order. The compiler runs
+-- `rules "vec" block` on a call's tokens, `block` the rules as written.
+
+-- A piece of a rule's pattern.
+@pub
+data Piece
+  -- a token, which must be there as written
+  = Exact TokenTree
+  -- `$x:kind`
+  | Var String String Loc
+  -- a bracketed run of pieces
+  | Within Delim (List Piece)
+  -- `$( … ) sep op`: the pieces again and again, `op` one of `*`, `+`, `?`
+  | Again (List Piece) (Maybe TokenTree) String
+
+use Piece.*
+
+-- What a piece took: tokens, or each time a repetition matched, what its
+-- pieces took that time.
+@pub
+data Took = Once (List TokenTree) | Times (List (List (String, Took)))
+
+use Took.*
+
+-- The macro `name`, as its rules say.
+@pub
+rules : String -> List TokenTree -> List TokenTree -> List TokenTree ! Expand
+rules name block input = case block of
+  Laid items at :: Nil -> trying name (ruleList items) input
+  _ -> fail ("the rules of " ++ name ++ " are not a block")
+
+@terminating
+ruleList : List (List TokenTree) -> List (List TokenTree, List TokenTree, Loc)
+ruleList Nil = Nil
+ruleList ((Group Paren pat at :: Punct "=>" arrow :: written) :: rest) = (pat, written, at) :: ruleList rest
+ruleList (bad :: rest) = (Nil, Fail "a rule is (pattern) => what it writes" (firstLoc bad) :: Nil, Nowhere) :: ruleList rest
+
+firstLoc : List TokenTree -> Loc
+firstLoc Nil = Nowhere
+firstLoc (t :: rest) = spanOf t
+
+@terminating
+trying : String -> List (List TokenTree, List TokenTree, Loc) -> List TokenTree -> List TokenTree ! Expand
+trying name Nil input = fail ("no rule of " ++ name ++ " matches " ++ spaced input)
+trying name ((pat, written, at) :: rest) input = case matched (pieces pat) input of
+  Just (took, Nil) -> filled took written
+  _ -> trying name rest input
+
+-- A pattern's tokens, read as pieces.
+@pub
+@terminating
+pieces : List TokenTree -> List Piece
+pieces Nil = Nil
+pieces (Punct "$" d :: Word x at :: Punct ":" c :: Word kind k :: rest) = Var x kind at :: pieces rest
+pieces (Punct "$" d :: Word x at :: rest) = Var x "tt" at :: pieces rest
+pieces (Punct "$" d :: Group Paren inner at :: rest) = case rest of
+  Punct op o :: more -> if isOp op then Again (pieces inner) Nothing op :: pieces more else (case more of
+    Punct op2 o2 :: after -> if isOp op2 then Again (pieces inner) (Just (Punct op o)) op2 :: pieces after else Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest)
+    _ -> Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest))
+  _ -> Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest)
+pieces (Group d inner at :: rest) = Within d (pieces inner) :: pieces rest
+pieces (t :: rest) = Exact t :: pieces rest
+
+isOp : String -> Bool
+isOp op = (op == "*") or ((op == "+") or (op == "?"))
+
+-- Whether `ps` match the start of `ts`: what each piece took, and the tokens
+-- left over.
+@pub
+@terminating
+matched : List Piece -> List TokenTree -> Maybe (List (String, Took), List TokenTree)
+matched Nil ts = Just (Nil, ts)
+matched (Exact p :: ps) (t :: ts) = if same p t then matched ps ts else Nothing
+matched (Exact p :: ps) Nil = Nothing
+matched (Within d inner :: ps) (Group e its at :: ts) = if sameDelim d e then (case matched inner its of
+  Just (took, Nil) -> joined took (matched ps ts)
+  _ -> Nothing) else Nothing
+matched (Within d inner :: ps) ts = Nothing
+matched (Var x kind at :: ps) ts = case taken kind (stopAt ps) ts of
+  Just (these, rest) -> joined ((x, Once these) :: Nil) (matched ps rest)
+  Nothing -> Nothing
+matched (Again inner sep op :: ps) ts = case again inner sep ts Nil of
+  (times, rest) -> if ((op == "+") and (L.length times == 0)) or ((op == "?") and (L.length times > 1)) then Nothing else joined (L.map (\(x : String) -> (x, Times (L.reverse times))) (varsOf inner)) (matched ps rest)
+
+-- The bindings of `inner`, matched as many times as they go.
+@terminating
+again : List Piece -> Maybe TokenTree -> List TokenTree -> List (List (String, Took)) -> (List (List (String, Took)), List TokenTree)
+again inner sep ts done = case matched inner ts of
+  Just (took, rest) -> if L.length rest == L.length ts then (done, ts) else (case sep of
+    Nothing -> again inner sep rest (took :: done)
+    Just s -> (case rest of
+      t :: more -> if same s t then again inner sep more (took :: done) else (took :: done, rest)
+      Nil -> (took :: done, rest)))
+  Nothing -> (done, ts)
+
+joined : List (String, Took) -> Maybe (List (String, Took), List TokenTree) -> Maybe (List (String, Took), List TokenTree)
+joined took Nothing = Nothing
+joined took (Just (more, rest)) = Just (L.append took more, rest)
+
+-- What a `$x:kind` takes: one token tree for `tt`, a name for `ident`, a
+-- literal for `lit`; for `term`, `type`, `pat` and the rest, every token up
+-- to a `,` or `;` or what the pattern wants next.
+@terminating
+taken : String -> Maybe TokenTree -> List TokenTree -> Maybe (List TokenTree, List TokenTree)
+taken kind stop Nil = Nothing
+taken kind stop (t :: rest) = if kind == "tt" then Just (t :: Nil, rest)
+  else if kind == "ident" then (case t of
+    Word w at -> Just (t :: Nil, rest)
+    _ -> Nothing)
+  else if kind == "lit" then (if isLit t then Just (t :: Nil, rest) else Nothing)
+  else (case upTo stop (t :: rest) Nil of
+    (Nil, more) -> Nothing
+    (these, more) -> Just (these, more))
+
+isLit : TokenTree -> Bool
+isLit (Str s at) = True
+isLit (Num n at) = True
+isLit (Chr c at) = True
+isLit (Real x at) = True
+isLit t = False
+
+@terminating
+upTo : Maybe TokenTree -> List TokenTree -> List TokenTree -> (List TokenTree, List TokenTree)
+upTo stop Nil acc = (L.reverse acc, Nil)
+upTo stop (t :: rest) acc = if ends stop t then (L.reverse acc, t :: rest) else upTo stop rest (t :: acc)
+
+ends : Maybe TokenTree -> TokenTree -> Bool
+ends (Just s) t = same s t or (isPunct "," t or isPunct ";" t)
+ends Nothing t = isPunct "," t or isPunct ";" t
+
+stopAt : List Piece -> Maybe TokenTree
+stopAt (Exact t :: rest) = Just t
+stopAt (Again (Exact t :: inner) sep op :: rest) = Just t
+stopAt ps = Nothing
+
+@terminating
+varsOf : List Piece -> List String
+varsOf Nil = Nil
+varsOf (Var x kind at :: rest) = x :: varsOf rest
+varsOf (Within d inner :: rest) = L.append (varsOf inner) (varsOf rest)
+varsOf (Again inner sep op :: rest) = L.append (varsOf inner) (varsOf rest)
+varsOf (Exact t :: rest) = varsOf rest
+
+-- Two tokens written the same.
+@pub
+same : TokenTree -> TokenTree -> Bool
+same a b = text a == text b
+
+sameDelim : Delim -> Delim -> Bool
+sameDelim Paren Paren = True
+sameDelim Bracket Bracket = True
+sameDelim Brace Brace = True
+sameDelim a b = False
+
+-- What a rule writes, with what its pattern took put in.
+@pub
+@terminating
+filled : List (String, Took) -> List TokenTree -> List TokenTree ! Expand
+filled took Nil = Nil
+filled took (Punct "$" d :: Word x at :: rest) = case findTook x took of
+  Just (Once ts) -> L.append ts (filled took rest)
+  Just (Times ts) -> failAt at ("$" ++ x ++ " was matched again and again: write it inside $( … )*")
+  Nothing -> L.append (Punct "$" d :: Word x at :: Nil) (filled took rest)
+filled took (Punct "$" d :: Group Paren inner at :: rest) = case rest of
+  Punct op o :: more -> if isOp op then L.append (repeated took inner Nothing at) (filled took more) else (case more of
+    Punct op2 o2 :: after -> if isOp op2 then L.append (repeated took inner (Just (Punct op o)) at) (filled took after) else Punct "$" d :: filled took (Group Paren inner at :: rest)
+    _ -> Punct "$" d :: filled took (Group Paren inner at :: rest))
+  _ -> Punct "$" d :: filled took (Group Paren inner at :: rest)
+filled took (Group d inner at :: rest) = Group d (filled took inner) at :: filled took rest
+filled took (Laid items at :: rest) = Laid (filledItems took items) at :: filled took rest
+filled took (t :: rest) = t :: filled took rest
+
+@terminating
+filledItems : List (String, Took) -> List (List TokenTree) -> List (List TokenTree) ! Expand
+filledItems took Nil = Nil
+filledItems took (item :: rest) = filled took item :: filledItems took rest
+
+-- `$( … ) sep *` written out once for each time its names were matched.
+@terminating
+repeated : List (String, Took) -> List TokenTree -> Maybe TokenTree -> Loc -> List TokenTree ! Expand
+repeated took inner sep at = case timesIn took (namesIn inner) of
+  Nothing -> failAt at "nothing inside this $( … ) was matched again and again"
+  Just n -> written took inner sep 0 n
+
+@terminating
+written : List (String, Took) -> List TokenTree -> Maybe TokenTree -> Int -> Int -> List TokenTree ! Expand
+written took inner sep i n = if i >= n then Nil else
+  let
+    once = filled (L.append (nth took i) took) inner
+    more = written took inner sep (i + 1) n
+  in if i + 1 < n then (case sep of
+    Just s -> L.append once (s :: more)
+    Nothing -> L.append once more) else L.append once more
+
+-- The names written after a `$` in `ts`.
+@terminating
+namesIn : List TokenTree -> List String
+namesIn Nil = Nil
+namesIn (Punct "$" d :: Word x at :: rest) = x :: namesIn rest
+namesIn (Group d inner at :: rest) = L.append (namesIn inner) (namesIn rest)
+namesIn (t :: rest) = namesIn rest
+
+-- How many times the first of `names` that was matched again and again was.
+@terminating
+timesIn : List (String, Took) -> List String -> Maybe Int
+timesIn took Nil = Nothing
+timesIn took (x :: rest) = case findTook x took of
+  Just (Times ts) -> Just (L.length ts)
+  _ -> timesIn took rest
+
+-- What each name matched again and again took the `i`th time.
+@terminating
+nth : List (String, Took) -> Int -> List (String, Took)
+nth Nil i = Nil
+nth ((x, Times ts) :: rest) i = case itemAt i ts of
+  Just these -> L.append these (nth rest i)
+  Nothing -> nth rest i
+nth (other :: rest) i = nth rest i
+
+@terminating
+findTook : String -> List (String, Took) -> Maybe Took
+findTook x Nil = Nothing
+findTook x ((y, t) :: rest) = if x == y then Just t else findTook x rest
+
+@terminating
+itemAt : {a : Type} -> Int -> List a -> Maybe a
+itemAt i Nil = Nothing
+itemAt i (x :: rest) = if i == 0 then Just x else itemAt (i - 1) rest

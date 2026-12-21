@@ -242,3 +242,21 @@ fn a_macro_writes_a_pattern() {
     let root = "use Macros (pair)\n\ng : Maybe (Int, Int) -> Int\ng m = case m of\n  Just pair!(a, b) -> a + b\n  Nothing -> 0\n\ng (Just (1, 2))\n";
     assert_eq!(value(root), "3");
 }
+
+#[test]
+fn a_pattern_macro_is_its_rules() {
+    let root = "macro list where\n  () => Nil\n  ($x:term) => $x :: Nil\n  ($x:term, $($rest:term),*) => $x :: list!($($rest),*)\n\n(list![1, 2 + 3, 4] : List Int)\n";
+    assert_eq!(value(root), "1 :: 5 :: 4 :: Nil");
+}
+
+#[test]
+fn a_pattern_macro_writes_declarations_and_repeats() {
+    let root = "macro numbers where\n  ($($n:ident = $v:lit);*) => $(@pub; $n : Int; $n = $v);*\n\nnumbers! { one = 1; two = 2 }\n\none + two\n";
+    assert_eq!(value(root), "3");
+}
+
+#[test]
+fn a_pattern_macro_says_when_no_rule_matches() {
+    let errs = errors("macro two where\n  ($a:tt $b:tt) => $a + $b\n\ntwo!(1)\n");
+    assert!(errs.iter().any(|e| e.contains("no rule of two matches 1")), "{errs:#?}");
+}

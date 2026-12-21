@@ -31,9 +31,9 @@ one that is rejected. What **(v1)** marks is what is built first.
 Built: procedural macros, called where declarations, expressions and
 patterns go; the tokens (laid-out blocks included); the `Expand` effect; the
 package's bindings, with calls set aside until what they look up is defined;
-`quote!`; expansion in the compiler and the editor; and the errors below
-(`compiler/idyllic/tests/macros.rs`). Pattern macros, `@derive(Reflect)` and
-notation come next, in that order.
+`quote!`; pattern macros; expansion in the compiler and the editor; and the
+errors below (`compiler/idyllic/tests/macros.rs`). `@derive(Reflect)` and
+notation come next.
 
 ## Calls
 
@@ -173,15 +173,16 @@ lands. Tokens passed through keep their places; text does not have any.
 macro vec where
   () => Nil
   ($x:term) => $x :: Nil
-  ($x:term, $(rest:term),*) => $x :: vec!($(rest),*)
+  ($x:term, $($rest:term),*) => $x :: vec!($($rest),*)
 ```
 
-A pattern macro is rules, tried in order: a pattern of tokens, with `$x:kind`
-for a piece — `term`, `type`, `pat`, `ident`, `lit`, `tt` (one token tree),
+A pattern macro is rules, one to a line, tried in order: a pattern of tokens
+in parentheses, `=>`, and what it writes. `$x:kind` stands for a piece
+(`$x` alone is a `tt`): `term`, `type`, `pat`, `ident`, `lit`, `tt` (one token tree),
 and `$( … )sep*` / `+` / `?` for repetition — and the tokens to write, with
 the pieces put in. It needs no compiled code of its own, only the rules, so
 unlike a procedural macro it can be used in the package that declares it,
-after the declaration **(v1)**. The matcher is Idyll (`Std.Macro.Rules`), run
+in any of its modules **(v1)**. The matcher is Idyll (`Std.Macro.rules`), run
 on the same evaluator, so the rules are data to it. A piece of kind `term`
 is matched by reading one term's worth of tokens (to the next `,` or `;` at
 its depth, or the group's end), and checked when the answer is parsed.
