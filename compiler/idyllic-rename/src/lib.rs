@@ -1428,7 +1428,14 @@ impl Renamer {
             });
             return None;
         }
-        let ctor = Spanned::new(ast::Term::Var(name.clone()), name.span);
+        // (a record's constructor has its type's name; written with a path,
+        // `Std.Macro.Reflect`, the name is the type's, and its constructor
+        // is under it)
+        let ctor_name = match name.node.rsplit_once('.') {
+            Some((_, last)) => Spanned::new(format!("{}.{last}", name.node), name.span),
+            None => name.clone(),
+        };
+        let ctor = Spanned::new(ast::Term::Var(ctor_name), name.span);
         Some(ordered.into_iter().flatten().fold(ctor, |f, v| {
             Spanned::new(ast::Term::App(Box::new(f), Box::new(v.clone())), span)
         }))
