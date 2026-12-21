@@ -1,4 +1,5 @@
-//! `idyll.lock` — exactly what a build used.
+//! `Idyll.lock` — exactly what a build used, beside `Idyll.toml`, as
+//! Meadow's `Meadow.lock` is beside `Meadow.toml`.
 //!
 //! A manifest says what is wanted: `{ git = "…", branch = "main" }`. That is not
 //! enough to build the same program twice, because a branch moves and a tag can
@@ -28,7 +29,11 @@ use crate::package::DepSource;
 use std::path::{Path, PathBuf};
 
 /// The file, as a name a manifest sits beside.
-pub const FILE: &str = "idyll.lock";
+pub const FILE: &str = "Idyll.lock";
+
+/// What the file was called before (2026-12-21): read where there is no
+/// `Idyll.lock`, and renamed to it the next time the lock is written.
+pub const OLD_FILE: &str = "idyll.lock";
 
 /// The format's version, so a later one can be recognised rather than
 /// misread. A lockfile from the future is regenerated, not guessed at.
@@ -60,7 +65,8 @@ impl Lock {
     /// Read the lockfile beside `dir`, or an empty one when there is none --
     /// which is what a first build sees.
     pub fn load(dir: &Path) -> Lock {
-        let Ok(text) = std::fs::read_to_string(dir.join(FILE)) else {
+        let text = std::fs::read_to_string(dir.join(FILE)).or_else(|_| std::fs::read_to_string(dir.join(OLD_FILE)));
+        let Ok(text) = text else {
             return Lock::default();
         };
         Lock::parse(&text)
@@ -172,6 +178,15 @@ impl Lock {
     /// untouched file keeps its timestamp, and nothing rebuilds for nothing.
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         let path: PathBuf = dir.join(FILE);
+        // a lockfile by its old name takes the new one first: moved where the
+        // two are two files, its case changed where they are one (macOS and
+        // Windows)
+        let old_there = std::fs::read_dir(dir)
+            .map(|entries| entries.flatten().any(|e| e.file_name() == OLD_FILE))
+            .unwrap_or(false);
+        if old_there {
+            std::fs::rename(dir.join(OLD_FILE), &path)?;
+        }
         let text = self.render();
         if std::fs::read_to_string(&path).is_ok_and(|had| had == text) {
             return Ok(());
@@ -235,7 +250,7 @@ fn unquote(s: &str) -> String {
 /// A dependency that the lockfile pinned but the manifest no longer matches.
 pub fn changed(what: &str) -> String {
     format!(
-        "{what} is not what idyll.lock pins, and `--locked` was given.\n\
+        "{what} is not what Idyll.lock pins, and `--locked` was given.\n\
          Run `idyll update` to change the lockfile deliberately."
     )
 }

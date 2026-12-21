@@ -37,7 +37,7 @@ struct Cli {
     /// else is an error saying what would have had to be fetched.
     #[arg(long, global = true)]
     offline: bool,
-    /// Refuse anything that would change `idyll.lock`. What CI wants: a build
+    /// Refuse anything that would change `Idyll.lock`. What CI wants: a build
     /// that quietly re-pins a dependency is a build of something nobody
     /// reviewed.
     #[arg(long, global = true)]
@@ -153,7 +153,7 @@ enum Cmd {
     /// Remove what a build wrote: the package's `target` directory, with the
     /// executables and incremental cache in it.
     ///
-    /// Sources, `Idyll.toml` and `idyll.lock` are not touched, and neither is
+    /// Sources, `Idyll.toml` and `Idyll.lock` are not touched, and neither is
     /// anything fetched into the dependency cache, which other packages share.
     Clean {
         /// The package, or a workspace, whose `target` to remove.
@@ -181,7 +181,7 @@ enum Cmd {
         stdout: bool,
     },
     /// Bring a package's dependencies forward to what their branches and tags
-    /// now name, rewriting `idyll.lock`.
+    /// now name, rewriting `Idyll.lock`.
     ///
     /// The manifest is not touched: a dependency keeps the branch or tag it
     /// follows.

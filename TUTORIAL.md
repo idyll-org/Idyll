@@ -3475,7 +3475,9 @@ package's function computes in your types as your own would.
 ### The lockfile
 
 The first build resolves each git dependency to a commit and writes it to
-`idyll.lock`, beside the manifest. Every build after that uses those
+`Idyll.lock`, beside the manifest (a package with none has no lockfile,
+there being nothing to pin; an `idyll.lock` from before is read, and
+renamed the next time it is written). Every build after that uses those
 commits, whatever the branch or tag has moved to since, and needs no
 network for them; commit the file, and a build on another machine is the
 build you tested. `idyll update` moves dependencies forward to what their
