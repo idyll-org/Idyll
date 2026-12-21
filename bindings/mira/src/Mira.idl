@@ -1,5 +1,4 @@
--- mira's plugin interface, for plugins and scripts written in Idyll: a port of
--- mira's Meadow bindings (`bindings/meadow` in mira), call for call, over
+-- mira's plugin interface, for plugins and scripts written in Idyll, over
 -- `Std.Ffi`.
 --
 -- A plugin is a package that uses this one and exports, with `@export`, the
@@ -18,7 +17,7 @@
 -- here is one of its slots. A slot's number is its place after the table's two
 -- header words.
 --
--- Handles are typed here where Meadow's are numbers: a `Component`, an
+-- Handles are typed here rather than bare numbers: a `Component`, an
 -- `Entity` and a `Mesh` are told apart by their types, and a position, a
 -- direction and a scale are a `Vec3`.
 

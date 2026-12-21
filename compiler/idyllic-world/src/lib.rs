@@ -5,8 +5,8 @@
 //!
 //! The reference interpreter (`idyll-eval`) does the world's operations
 //! through this crate, turning [`Answer`]s into values of its own. A
-//! compiled program does them on Meadow's runtimes, as the operations of
-//! Meadow's own each is declared to be.
+//! compiled program does them on Idyll's runtimes, Glade and Silo, each as
+//! the runtime operation it is declared to be.
 //!
 //! A [`World`] is *live*, reading and writing the real standard streams as
 //! the program goes, or *captured*: its output kept to be looked at later,
@@ -181,8 +181,8 @@ impl World {
         (self.output, self.errors)
     }
 
-    /// `Log`'s line at `level`, as Meadow's runtime writes it: a live world
-    /// writes it to standard error with the time, if `MEADOW_LOG` lets it;
+    /// `Log`'s line at `level`, as the runtimes write it: a live world
+    /// writes it to standard error with the time, if `IDYLL_LOG` lets it;
     /// a captured one keeps it without the time, at `info` and above, so
     /// that a run is the same every time.
     fn log(&mut self, level: i64, message: &str) {
@@ -235,7 +235,7 @@ impl World {
         }
     }
 
-    /// SplitMix64, as Meadow's `Random` has it.
+    /// SplitMix64, as the runtimes' `Random` has it.
     fn next_random(&mut self) -> u64 {
         self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.seed;
@@ -323,7 +323,7 @@ impl World {
                     _ => false,
                 })
             }
-            // Calling C (`Std.Ffi`), which only Meadow's runtimes do: here a
+            // Calling C (`Std.Ffi`), which only Glade and Silo do: here a
             // library is never found, and memory never had
             ("ffiOpen" | "ffiSymbol" | "ffiWriteInts" | "ffiReadInts" | "ffiWriteFloats" | "ffiReadFloats" | "ffiCall", _) => {
                 Answer::Con("Err", 0, vec![Answer::str("the reference interpreter calls no C")])
@@ -388,11 +388,11 @@ fn monotonic_nanos() -> u128 {
 /// `Log`'s level names, by rank, padded to one width so messages line up.
 const LOG_LEVELS: [&str; 4] = ["DEBUG", "INFO ", "WARN ", "ERROR"];
 
-/// The least level a live world writes, as `MEADOW_LOG` names it (`debug`,
+/// The least level a live world writes, as `IDYLL_LOG` names it (`debug`,
 /// `info`, `warn`, `error` or `off`), `info` otherwise; read once.
 fn log_threshold() -> i64 {
     static AT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
-    *AT.get_or_init(|| match std::env::var("MEADOW_LOG").ok().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+    *AT.get_or_init(|| match std::env::var("IDYLL_LOG").ok().map(|s| s.trim().to_ascii_lowercase()).as_deref() {
         Some("debug" | "trace" | "all") => 0,
         Some("warn" | "warning") => 2,
         Some("error") => 3,
@@ -401,8 +401,8 @@ fn log_threshold() -> i64 {
     })
 }
 
-/// `when` in UTC as RFC 3339, to the millisecond, as Meadow's runtime
-/// writes it: `2026-10-17T19:12:04.512Z`.
+/// `when` in UTC as RFC 3339, to the millisecond, as the runtimes
+/// write it: `2026-10-17T19:12:04.512Z`.
 fn rfc3339(when: std::time::SystemTime) -> String {
     let since = when.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     let secs = since.as_secs() as i64;

@@ -19,26 +19,7 @@ build() { # benchmark
   have rustc && rustc -C opt-level=3 -o build/$b-rust.exe $b/rust.rs 2>build/$b-rust.log
   have go && go build -o build/$b-go.exe $b/go.go 2>build/$b-go.log
   have ghc && ghc -O2 -outputdir build/$b-hs -o build/$b-haskell.exe $b/haskell.hs >build/$b-haskell.log 2>&1
-  have meadow && meadow_build $b glade && meadow_build $b silo
   true
-}
-
-meadow_build() { # benchmark runtime: Meadow on the runtime Idyll runs on
-  local b=$1 rt=$2 out native
-  out=build/$b-meadow-$rt
-  # (an executable needs a package: the file is its `src/Main.mw`)
-  mkdir -p $out/src
-  printf '[package]\nname = "Bench"\nversion = "0.1.0"\n' >$out/Meadow.toml
-  cp $b/meadow.mw $out/src/Main.mw
-  native=$out/target/release/native/Bench.exe
-  if [ $rt = silo ]; then
-    meadow build --release --emit exe --runtime silo $out >build/$b-meadow_silo.log 2>&1
-    native=$out/target/release/native/silo/Bench.exe
-    cp $native build/$b-meadow_silo.exe
-  else
-    meadow build --release --emit exe $out >build/$b-meadow.log 2>&1
-    cp $native build/$b-meadow.exe
-  fi
 }
 
 time_ms() { # command... -> "best median" over RUNS runs
@@ -54,10 +35,10 @@ time_ms() { # command... -> "best median" over RUNS runs
 printf '%-6s %-11s %10s %10s   %s\n' bench language best_ms median_ms answer
 for b in fib list map ask state triples mixed; do
   build $b
-  for lang in idyll meadow_silo meadow c c_pool rust go haskell python js; do
+  for lang in idyll c c_pool rust go haskell python js; do
     case $lang in
-      python) have py || continue; cmd=(py $b/python.py) ;;
-      js) have node || continue; cmd=(node --stack-size=4000 $b/js.js) ;;
+      python) have py && [ -f $b/python.py ] || continue; cmd=(py $b/python.py) ;;
+      js) have node && [ -f $b/js.js ] || continue; cmd=(node --stack-size=4000 $b/js.js) ;;
       *) [ -x build/$b-$lang.exe ] || continue; cmd=(build/$b-$lang.exe) ;;
     esac
     answer=$("${cmd[@]}" 2>&1 | tr -d '\r' | tail -1)

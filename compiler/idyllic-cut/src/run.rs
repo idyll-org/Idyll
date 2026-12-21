@@ -647,11 +647,11 @@ impl<'p> Machine<'p> {
             // threads, channels and transactions take `()` where they take
             // nothing, as the runtimes' prims do; this machine runs none
             (
-                "threadSpawn" | "threadAwait" | "threadYield" | "threadCancel" | "threadCancelled" | "channelNew" | "channelSend"
+                "threadSpawn" | "threadAwait" | "threadYield" | "threadCancel" | "threadCancelled" | "threadDefer" | "threadTake" | "channelNew" | "channelSend"
                 | "channelReceive" | "stmNew" | "stmRead" | "stmWrite" | "stmBegin" | "stmCommit" | "stmWait" | "stmNest"
                 | "stmMerge" | "stmRollback",
                 _,
-            ) => Err(Outcome::Unsupported(format!("`{op}`: threads run only on Meadow's runtimes"))),
+            ) => Err(Outcome::Unsupported(format!("`{op}`: threads run only on Glade and Silo"))),
             _ if args.iter().any(|a| matches!(a, Unit)) || arithmetic.is_some() => Err(bad()),
             _ => Err(Outcome::Unsupported(format!("`{op}` of {}", given()))),
         }

@@ -1,12 +1,12 @@
 # The edge builds: `master`, built for every platform and published under the
 # tag `edge` each time it moves, so that what has just merged can be tried on
 # any machine (a phone too) the same hour, not the next morning as the
-# nightly is. Install it with `meadowup install idyll edge`, and again for a
-# newer one; `meadowup install idyll nightly` goes back.
+# nightly is. Install it with `idyllup install edge`, and again for a
+# newer one; `idyllup install nightly` goes back.
 #
-# The builds are `release.yml`'s, as a nightly's are, made with Meadow's own
-# edge build. `idyll --version` says `0.1.0-alpha-edge (<day> <commit>)`. The
-# release is named `nightly <day> <commit>`, as `meadowup` tells one build of a
+# The builds are `release.yml`'s, as a nightly's are, tested on Glade's and
+# Silo's own edge builds. `idyll --version` says `0.1.0-alpha-edge (<day>
+# <commit>)`. The release is named `nightly <day> <commit>`, as `idyllup` tells one build of a
 # moving tag from the next by a name of that shape.
 
 name: edge
@@ -69,4 +69,4 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --prerelease \
             --title "$NAME" \
-            --notes "\`master\` as of $COMMIT, built when it moved. Install it, or a newer one, with \`meadowup install idyll edge\`; \`meadowup install idyll nightly\` goes back."
+            --notes "\`master\` as of $COMMIT, built when it moved. Install it, or a newer one, with \`idyllup install edge\`; \`idyllup install nightly\` goes back."

@@ -1,8 +1,8 @@
-//! What Meadow would refuse of the Cut the lowering makes, once it has made of
-//! it what it runs.
+//! What the Cut back end would refuse of the Cut the lowering makes, once it
+//! has made of it what it runs.
 //!
-//! Meadow copies a `def` generic in a representation for each it is called at
-//! (`meadow-cut`'s `specialize`), puts a small one where it is called, and a
+//! The back end copies a `def` generic in a representation for each it is
+//! called at (`specialize`), puts a small one where it is called, and a
 //! variable for another bound to it (`inline`), and only then looks for a word
 //! given to `any` (`any`): a value of `any` is taken for an address. So Cut
 //! that is right as it is written may be refused as it is run. In `f RS x =
@@ -40,7 +40,7 @@ pub fn check(p: &Program) -> Vec<String> {
     };
     for v in &p.vals {
         c.at = Some(v.symbol.clone());
-        c.statement(&v.body, &Known::default());
+        c.statement(&v.body, &mut Known::default());
     }
     for d in &p.defs {
         let n = d.rep_vars.len();
@@ -58,12 +58,12 @@ pub fn check(p: &Program) -> Vec<String> {
     while let Some((symbol, reps, given)) = c.todo.pop_front() {
         let d = c.defs[&symbol];
         c.at = Some(symbol.clone());
-        let known = Known {
+        let mut known = Known {
             reps: d.rep_vars.iter().map(|(a, _)| a.clone()).zip(reps.iter().cloned()).collect(),
             descs: d.rep_vars.iter().map(|(_, d)| d.clone()).zip(reps).collect(),
             held: d.params.iter().map(|b| b.name.clone()).zip(given).collect(),
         };
-        c.statement(&d.body, &known);
+        c.statement(&d.body, &mut known);
     }
     c.wrong
 }
@@ -85,10 +85,26 @@ impl Known {
         }
     }
 
-    fn with(&self, binders: &[Binder]) -> Known {
-        let mut out = self.clone();
-        out.held.extend(binders.iter().map(|b| (b.name.clone(), self.rep(&b.rep))));
+    /// `f`, with each of `held` held as it says as well: put in place, and
+    /// what it hid put back once `f` is done.  What is known is not copied
+    /// for it, as binders nest as deep as a list literal is long (see
+    /// `check::Scope::within`).
+    fn within<R>(&mut self, held: Vec<(String, Rep)>, f: impl FnOnce(&mut Known) -> R) -> R {
+        let hid: Vec<(String, Option<Rep>)> = held.into_iter().map(|(x, r)| (x.clone(), self.held.insert(x, r))).collect();
+        let out = f(self);
+        for (x, was) in hid.into_iter().rev() {
+            match was {
+                Some(r) => _ = self.held.insert(x, r),
+                None => _ = self.held.remove(&x),
+            }
+        }
         out
+    }
+
+    /// `f`, with `binders` held as they say as well.
+    fn with<R>(&mut self, binders: &[Binder], f: impl FnOnce(&mut Known) -> R) -> R {
+        let held = binders.iter().map(|b| (b.name.clone(), self.rep(&b.rep))).collect();
+        self.within(held, f)
     }
 }
 
@@ -150,7 +166,7 @@ impl Copies<'_> {
         }
     }
 
-    fn producer(&mut self, p: &Producer, known: &Known) {
+    fn producer(&mut self, p: &Producer, known: &mut Known) {
         match p {
             Producer::Con(k, args) => {
                 if let Some(fields) = self.fields.get(k).copied() {
@@ -164,7 +180,7 @@ impl Copies<'_> {
             Producer::Mu(_, s) => self.statement(s, known),
             Producer::Cocase(methods) => {
                 for m in methods {
-                    self.statement(&m.body, &known.with(&m.params));
+                    known.with(&m.params, |known| self.statement(&m.body, known));
                 }
             }
             _ => {}
@@ -172,22 +188,13 @@ impl Copies<'_> {
     }
 
     /// `k`, given `p` if that is known.
-    fn consumer(&mut self, p: Option<&Producer>, k: &Consumer, known: &Known) {
+    fn consumer(&mut self, p: Option<&Producer>, k: &Consumer, known: &mut Known) {
         match k {
             Consumer::Var(_) | Consumer::Halt => {}
-            Consumer::MuTilde(x, s) => {
-                let mut inner = known.with(std::slice::from_ref(x));
-                // (a variable or a literal is put for it)
-                if let Some(p @ (Producer::Var(_) | Producer::Int(_) | Producer::Float(_) | Producer::Char(_) | Producer::Bool(_) | Producer::Unit)) = p {
-                    if let Some(r) = self.held(p, known) {
-                        inner.held.insert(x.name.clone(), r);
-                    }
-                }
-                self.statement(s, &inner);
-            }
+            Consumer::MuTilde(x, s) => self.bound(p, x, s, known),
             Consumer::Case(arms) => {
                 for a in arms {
-                    self.statement(&a.body, &known.with(&a.fields));
+                    known.with(&a.fields, |known| self.statement(&a.body, known));
                 }
             }
             Consumer::Method(_, args, conts) => {
@@ -197,7 +204,18 @@ impl Copies<'_> {
         }
     }
 
-    fn statement(&mut self, s: &Statement, known: &Known) {
+    /// `s`, with `x` bound to `p` if that is known.
+    fn bound(&mut self, p: Option<&Producer>, x: &Binder, s: &Statement, known: &mut Known) {
+        // (a variable or a literal is put for it)
+        let put = match p {
+            Some(p @ (Producer::Var(_) | Producer::Int(_) | Producer::Float(_) | Producer::Char(_) | Producer::Bool(_) | Producer::Unit)) => self.held(p, known),
+            _ => None,
+        };
+        let held = put.unwrap_or_else(|| known.rep(&x.rep));
+        known.within(vec![(x.name.clone(), held)], |known| self.statement(s, known));
+    }
+
+    fn statement(&mut self, s: &Statement, known: &mut Known) {
         match s {
             Statement::Cut(p, k) => {
                 self.producer(p, known);
@@ -205,7 +223,7 @@ impl Copies<'_> {
             }
             Statement::Let(x, p, rest) => {
                 self.producer(p, known);
-                self.consumer(Some(p), &Consumer::MuTilde(x.clone(), rest.clone()), known);
+                self.bound(Some(p), x, rest, known);
             }
             Statement::Call(f, args, conts) => {
                 args.iter().for_each(|a| self.producer(a, known));
@@ -249,9 +267,9 @@ impl Copies<'_> {
             }
             Statement::Handle(h) => {
                 for c in &h.clauses {
-                    self.statement(&c.body, &known.with(&c.params));
+                    known.with(&c.params, |known| self.statement(&c.body, known));
                 }
-                self.statement(&h.ret.2, &known.with(std::slice::from_ref(&h.ret.0)));
+                known.with(std::slice::from_ref(&h.ret.0), |known| self.statement(&h.ret.2, known));
                 self.statement(&h.body, known);
                 self.consumer(None, &h.cont, known);
             }

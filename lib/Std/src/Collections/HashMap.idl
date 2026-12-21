@@ -1,5 +1,5 @@
--- A persistent hash map, keyed by any type with a `Hash`, as Meadow's
--- `Std.Collections.HashMap` is. Reach these as `HashMap.insert` etc.
+-- A persistent hash map, keyed by any type with a `Hash`.
+-- Reach these as `HashMap.insert` etc.
 --
 -- The structure is a hash array mapped trie, as in Rust's `im::HashMap` or
 -- Clojure's maps: each level takes five bits of the key's hash, and a node
@@ -289,6 +289,11 @@ foldSlot f z (Child sub) = foldNode f z sub
 @pub
 toVec : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Vector (k, v)
 toVec m = foldl (\(acc : Vector (k, v)) (key : k) (val : v) -> V.pushBack acc (key, val)) V.empty m
+
+-- `f key val` of each entry, in the fold's order, for what it does.
+@pub
+forEach : {k v : Type} -> {auto h : Hash k} -> (f : ((key : k) -> (val : v) -> () ! e)) -> (m : HashMap k v) -> () ! e
+forEach f m = foldl (\(u : ()) (key : k) (val : v) -> f key val) () m
 
 @pub
 keys : {k v : Type} -> {auto h : Hash k} -> (m : HashMap k v) -> Vector k

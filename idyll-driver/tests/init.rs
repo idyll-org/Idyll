@@ -146,8 +146,8 @@ fn a_generated_package_can_be_used_as_a_dependency() {
     init_at(&app, None).expect("app");
 
     std::fs::write(util.join("src").join("Main.idl"), "@pub double : Int -> Int\ndouble x = x * 2\n").unwrap();
-    // (Meadow's test calls it `util` here. A `use` path is PascalCase from its
-    // first segment in Idyll, so the key has to be the name `init` wrote.)
+    // (Not `util`: a `use` path is PascalCase from its first segment, so the
+    // key has to be the name `init` wrote.)
     std::fs::write(
         app.join("Idyll.toml"),
         "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n\

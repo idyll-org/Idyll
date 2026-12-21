@@ -209,8 +209,6 @@ fn members_build_together_into_one_target() {
     assert!(out.errors() == 0 && out.reported.is_empty(), "{:?}", out.problem);
     assert_eq!(out.each.len(), 2);
 
-    // (Meadow's root also set a `cfg` flag here, and saw it reach `util`,
-    // which only `app` asked for; Idyll has no `cfg`.)
     assert_eq!(common::printed(&out.each[0]), RAN);
     for (built, name) in out.each.iter().zip(["App", "Text"]) {
         let (dir, pkg) = built.package.clone().unwrap();
@@ -323,7 +321,7 @@ fn packages_beside_each_other_keep_their_own_definitions() {
         );
         write(&dir.join(name).join("src/Lib.idl"), body);
     }
-    // (`A` and `B` rather than Meadow's `a` and `b`: a `use` path is
+    // (`A` and `B`, not `a` and `b`: a `use` path is
     // PascalCase from its first segment.)
     write(
         &dir.join("app/Idyll.toml"),

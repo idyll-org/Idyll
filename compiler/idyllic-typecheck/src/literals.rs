@@ -1,4 +1,4 @@
-//! **Number literals take the type wanted**, as Meadow's do: `5` is an
+//! **Number literals take the type wanted**: `5` is an
 //! `Int8` where an `Int8` is wanted, and `1.5` a `Float32` where a `Float32`
 //! is; with nothing to say, an integer is an `Int` and a number with a point
 //! a `Float`.

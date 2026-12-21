@@ -1,4 +1,4 @@
-//! Sized integers and floats, as Meadow has them: `Int8` to `UInt64`,
+//! Sized integers and floats: `Int8` to `UInt64`,
 //! `Float` and `Float32`. A number literal is read at the type wanted, with
 //! an `Int` or a `Float` the default; each type's arithmetic, comparisons
 //! and text are the prelude's instances, made of natives; mixing two types

@@ -24,7 +24,7 @@ use idyllic_hir::NodeId;
 use std::rc::Rc;
 
 /// How a value is represented at run time, as the shared back end's IRs
-/// have it (`docs/CUT.md` in the Meadow repository).
+/// have it (`docs/CUT.md` in the Glade repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rep {
     /// a 64-bit integer, untagged: `Int`
@@ -91,7 +91,7 @@ pub enum Shown {
     Str,
     /// `'a'`, from its code point
     Char,
-    /// a sized integer or a float, as Meadow's `display` writes it
+    /// a sized integer or a float, as the runtimes' `display` writes it
     Number,
     /// a box, `[v]`, of what is inside
     Box(Rc<Value>),
@@ -186,6 +186,10 @@ pub struct Typer {
     /// what each [`Rep::Stuck`] is of: the type, read back where [`TOP`]
     /// variables are in scope, so that it is the same one wherever it is met
     stuck: std::cell::RefCell<Vec<Rc<Core>>>,
+    /// the scope every module starts in ([`Self::scope`]), made once: what
+    /// asks of a constructor starts from it, once for each one a long term
+    /// applies, each element of a list literal of thousands
+    top: Scope,
 }
 
 /// What is known at some point of the variables before it: see
@@ -270,7 +274,8 @@ impl Scope {
 
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
-        Typer { chk, applied: Default::default(), stuck: Default::default() }
+        let top = Scope { ctx: Ctx::initial(&chk), matched: Vec::new() };
+        Typer { chk, applied: Default::default(), stuck: Default::default(), top }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -288,7 +293,7 @@ impl Typer {
     /// Where an elaborated program starts: the builtins, then the
     /// primitives.
     pub fn scope(&self) -> Scope {
-        Scope { ctx: Ctx::initial(&self.chk), matched: Vec::new() }
+        self.top.clone()
     }
 
     /// `s` with a variable of type `ty` (a term in `s`) bound.
@@ -727,14 +732,15 @@ impl Typer {
     /// The same, of the type former `v`, of kind `kind`.
     fn rep_of_kind(&self, s: &Scope, mut v: Rc<Value>, kind: Rc<Value>) -> (Rep, Vec<Lvl>) {
         let mut kind = self.chk.force(kind);
-        let (mut inner, mut types) = (s.clone(), Vec::new());
+        // (copied only to bind something in it: it is the whole scope)
+        let (mut inner, mut types) = (std::borrow::Cow::Borrowed(s), Vec::new());
         while let Value::Pi { name, dom, cod, .. } = &*kind.clone() {
             let lvl = inner.ctx.lvl;
             if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
                 types.push(lvl);
             }
             let x = vvar(lvl, name.clone());
-            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
+            inner = std::borrow::Cow::Owned(inner.with(inner.ctx.bind(None, name, dom.clone())));
             v = self.chk.vapp(v, x.clone());
             kind = self.chk.force(self.chk.apply(cod, x));
         }

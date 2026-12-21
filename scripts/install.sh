@@ -4,10 +4,9 @@
 #
 #   scripts/install.sh
 #
-# Released builds are installed with meadowup (`meadowup install idyll`); this
+# Released builds are installed with idyllup (`idyllup install`); this
 # builds the toolchain from source and puts it on your PATH. It needs a Rust
-# toolchain; Idyll's programs run on Meadow's runtimes, so running them needs
-# Meadow (https://github.com/meadow-lang/meadow) as well.
+# toolchain.
 #
 # Two binaries are built, and installed in ~/.idyll/bin:
 #
@@ -15,8 +14,16 @@
 #                the formatter
 #   idyllic      the compiler (compiler/), which checks a single file
 #
+# Beside them go Idyll's runtimes, which run its programs: `glade` (the
+# bytecode VM, https://github.com/idyll-org/Glade) and `silo` (native code
+# through LLVM, https://github.com/idyll-org/Silo). Each is downloaded, built
+# already, from its repository's nightly release for this system (its edge
+# release when there is no nightly yet), or built with cargo where there is no
+# release for this system. Silo links with clang, which it looks for on PATH.
+# `--runtimes-only` installs just these two; `--no-runtimes` leaves them out.
+#
 # Installs before this one also had `idyll-rust` and `idyll-front`, from when
-# the shipped `idyll` was front/, the compiler written in Meadow; they are
+# the shipped `idyll` was front/, an earlier compiler; they are
 # removed.
 #
 # The source is the checkout this script is in, when it is in one. Otherwise --
@@ -24,7 +31,7 @@
 # ~/.idyll/src, and that is all that is downloaded. `--local <path>` builds a
 # checkout somewhere else.
 #
-# The PATH is edited as meadowup edits it for Meadow: a file, ~/.idyll/env,
+# The PATH is edited as idyllup edits it: a file, ~/.idyll/env,
 # adds the bin directory, and each shell profile that exists gets one line that
 # sources it, under a marker comment, so a rerun finds the line and leaves it.
 # On Windows the directory is also added to the user PATH in the registry, which
@@ -45,6 +52,10 @@ LOCAL=""
 UNINSTALL=0
 EXTENSION=0
 MODIFY_PATH=1
+RUNTIMES=1
+RUNTIMES_ONLY=0
+# The release of each runtime to fetch: `nightly`, `edge`, or a tag.
+RUNTIME_RELEASE="${IDYLL_RUNTIME_RELEASE:-nightly}"
 
 # What a profile carries above the line that sources the env file. The line
 # itself, which names the env file, is what a rerun and the removal look for.
@@ -69,6 +80,12 @@ main() {
         exit 0
     fi
 
+    if [ "$RUNTIMES_ONLY" -eq 1 ]; then
+        mkdir -p "$BIN_DIR"
+        install_runtimes
+        exit 0
+    fi
+
     build_everything
 }
 
@@ -89,6 +106,8 @@ parse_args() {
                 ;;
             --with-extension) EXTENSION=1; shift ;;
             --no-modify-path) MODIFY_PATH=0; shift ;;
+            --no-runtimes) RUNTIMES=0; shift ;;
+            --runtimes-only) RUNTIMES_ONLY=1; MODIFY_PATH=0; shift ;;
             --uninstall) UNINSTALL=1; shift ;;
             --help|-h) usage; exit 0 ;;
             *) err "unknown option: $1 (try --help)" ;;
@@ -106,6 +125,8 @@ Builds the Idyll toolchain from source and installs it.
     --local <PATH>     build the checkout at PATH, rather than this one
     --with-extension   also build and install the VS Code extension
     --no-modify-path   do not touch your shell profiles or PATH
+    --no-runtimes      do not install the runtimes, glade and silo
+    --runtimes-only    install only the runtimes, glade and silo
     --uninstall        remove Idyll's binaries and undo the PATH entry
 
 Two binaries are built and installed in ~/.idyll/bin:
@@ -113,8 +134,11 @@ Two binaries are built and installed in ~/.idyll/bin:
     idyll          the REPL, the build system and the formatter
     idyllic        the compiler, on a single file
 
-Building needs a Rust toolchain and takes a few minutes; running Idyll's
-programs needs `meadow` on PATH, for Meadow's runtimes. CARGO_TARGET_DIR,
+Beside them go Idyll's runtimes, `glade` and `silo`, downloaded from their
+nightly releases (IDYLL_RUNTIME_RELEASE names another: edge, or a tag), or
+built with cargo where none is built for this system. Silo links with clang.
+
+Building needs a Rust toolchain and takes a few minutes. CARGO_TARGET_DIR,
 if set, is where cargo builds.
 
 IDYLL_HOME overrides where everything goes (default ~/.idyll).
@@ -149,17 +173,12 @@ build_everything() {
     compiler="$(built "$target/release/idyllic")" \
         || err "idyllic built, but is not in $target/release"
 
-    if ! command -v meadow >/dev/null 2>&1; then
-        say ""
-        say "\`meadow\` is not on PATH: idyll checks and builds packages without it,"
-        say "but runs their programs on Meadow's runtimes. Install it to run them:"
-        say "https://github.com/meadow-lang/meadow"
-        say ""
-    fi
-
     mkdir -p "$BIN_DIR"
     install_bin "$driver" idyll
     install_bin "$compiler" idyllic
+    if [ "$RUNTIMES" -eq 1 ]; then
+        install_runtimes
+    fi
     # what installs before this one had beside them: the Rust driver under
     # another name, and front/'s compiler, which an editor would still find
     for old in idyll-rust idyll-front; do
@@ -174,6 +193,117 @@ build_everything() {
     if [ "$EXTENSION" -eq 1 ]; then
         install_extension "$src"
     fi
+    return 0
+}
+
+# --- the runtimes -----------------------------------------------------------
+
+# Install `glade` and `silo` in the bin directory, where `idyll` looks for
+# them first (beside itself).
+install_runtimes() {
+    triple="$(host_triple)"
+    for runtime in glade silo; do
+        install_runtime "$runtime" "$triple"
+    done
+    if ! command -v clang >/dev/null 2>&1; then
+        say ""
+        say "\`clang\` is not on PATH: Silo, which builds release programs, links"
+        say "with it. Glade runs programs without it."
+    fi
+}
+
+# Install the runtime `$1` (glade or silo) built for the triple `$2`: from its
+# repository's release, or, with no build there for this system, with cargo.
+install_runtime() {
+    name="$1"
+    triple="$2"
+    case "$name" in
+        glade) repo=idyll-org/Glade ;;
+        silo) repo=idyll-org/Silo ;;
+    esac
+    tmp="$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/idyll-$name-$$")"
+    mkdir -p "$tmp"
+    if [ -n "$triple" ] && fetch_runtime "$name" "$repo" "$triple" "$tmp"; then
+        install_bin "$(built "$tmp/$name")" "$name"
+        rm -rf "$tmp"
+        return 0
+    fi
+    rm -rf "$tmp"
+    command -v cargo >/dev/null 2>&1 \
+        || err "no $name built for ${triple:-this system}, and no cargo to build it with"
+    say "building $name with cargo (there is no release of it for ${triple:-this system})"
+    cargo install --locked --git "https://github.com/$repo" --root "$tmp" "$name-cli" \
+        || err "could not build $name"
+    install_bin "$(built "$tmp/bin/$name")" "$name"
+    rm -rf "$tmp"
+}
+
+# Download and unpack the runtime `$1`'s archive for the triple `$3`, from
+# the repository `$2`, into the directory `$4`: from the release
+# RUNTIME_RELEASE names, or, for `nightly`, from `edge` if there is no
+# nightly yet. Fails if there is none to be had.
+fetch_runtime() {
+    name="$1"
+    repo="$2"
+    triple="$3"
+    into="$4"
+    case "$triple" in
+        *-windows-*) archive="$name-$triple.zip" ;;
+        *) archive="$name-$triple.tar.gz" ;;
+    esac
+    releases="$RUNTIME_RELEASE"
+    [ "$RUNTIME_RELEASE" = nightly ] && releases="nightly edge"
+    for release in $releases; do
+        url="https://github.com/$repo/releases/download/$release/$archive"
+        if download "$url" "$into/$archive"; then
+            say "fetched $name ($release) for $triple"
+            case "$archive" in
+                *.zip) (cd "$into" && unzip -q -o "$archive") || return 1 ;;
+                *) tar -xzf "$into/$archive" -C "$into" || return 1 ;;
+            esac
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Download `$1` to `$2`, with curl or wget. Fails quietly if it is not there.
+download() {
+    if command -v curl >/dev/null 2>&1; then
+        curl -fsSL --retry 3 -o "$2" "$1" 2>/dev/null
+    elif command -v wget >/dev/null 2>&1; then
+        wget -q -O "$2" "$1"
+    else
+        err "neither curl nor wget is installed, to download the runtimes"
+    fi
+}
+
+# This system's triple, as the runtimes' releases name their archives, or
+# nothing if they build none for it.
+host_triple() {
+    arch="$(uname -m)"
+    case "$arch" in
+        x86_64|amd64) arch=x86_64 ;;
+        aarch64|arm64) arch=aarch64 ;;
+        *) return 0 ;;
+    esac
+    case "$(uname -s)" in
+        Linux)
+            if [ "$(uname -o 2>/dev/null)" = Android ]; then
+                [ "$arch" = aarch64 ] && echo aarch64-linux-android
+            else
+                echo "$arch-unknown-linux-gnu"
+            fi
+            ;;
+        Darwin)
+            # a shell under Rosetta says x86_64 on an Apple chip
+            if [ "$arch" = x86_64 ] && [ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" = 1 ]; then
+                arch=aarch64
+            fi
+            echo "$arch-apple-darwin"
+            ;;
+        MINGW*|MSYS*|CYGWIN*) [ "$arch" = x86_64 ] && echo x86_64-pc-windows-msvc ;;
+    esac
     return 0
 }
 
@@ -331,7 +461,7 @@ toolchain_source() {
 # cache/), which `idyll` put there and may still want.
 uninstall() {
     removed=0
-    for name in idyll idyll-rust idyllic idyll-front; do
+    for name in idyll idyll-rust idyllic idyll-front glade silo; do
         # `.exe` first, for the reason `built` gives.
         for exe in .exe ""; do
             f="$BIN_DIR/$name$exe"
@@ -454,7 +584,7 @@ on_windows() {
 # there: `$1` is `add` or `remove`. Git Bash reads the profiles, but cmd,
 # PowerShell, and a VS Code started from the Start menu read only this.
 #
-# The value is read raw, as meadowup reads it: PATH is often a REG_EXPAND_SZ
+# The value is read raw, as idyllup reads it: PATH is often a REG_EXPAND_SZ
 # holding entries like `%JAVA_HOME%\bin`, and reading it expanded would write
 # the expansion back for good. An entry is the same directory whatever its case
 # and however many slashes end it. Nothing is written when the directory is

@@ -1,5 +1,5 @@
-//! Lowering to Cut, the shared back end's upper IR (`docs/CUT.md` in the
-//! Meadow repository).  Until the back end's parser and reference
+//! Lowering to Cut, the runtimes' upper IR (`docs/CUT.md` in the
+//! Glade repository).  Until the back end's parser and reference
 //! interpreter run it, what is checked is the text: that each construct
 //! lowers to what the spec says it is.  Fresh names are numbered; the tests
 //! read them with the numbers left out (`n_1` as `n_N`).
@@ -270,6 +270,44 @@ fn what_is_refused_says_the_type_the_function_and_what_to_write() {
     ] {
         assert_eq!(refused(body), "");
     }
+}
+
+/// A program whose answer is how long a list literal of `n` strings is.
+fn listing(n: usize) -> String {
+    let items: Vec<String> = (0..n).map(|i| format!("\"word{i}\"")).collect();
+    format!(
+        "words : List String\nwords = #[{}]\n\ncount : List String -> Int\ncount Nil = 0\ncount (_ :: rest) = 1 + count rest\n\ncount words\n",
+        items.join(", ")
+    )
+}
+
+#[test]
+fn a_long_list_literal_is_lowered_in_time_and_text_that_grow_as_it_does() {
+    // Each element of a literal is a `cons` given the rest of it, so what
+    // it lowers to nests as deep as it is long. The checker once evaluated
+    // the rest at each element, the lowering copied what came after it, the
+    // checker of Cut its scope, and the printer indented each a level more:
+    // a few thousand strings took gigabytes. Ten times the elements is now
+    // about ten times the text and the time, and not a hundred.
+    let timed = |n: usize| {
+        let src = listing(n);
+        let start = std::time::Instant::now();
+        // (on a stack as deep as the nest, as the driver's is)
+        let text = std::thread::scope(|s| {
+            let run = std::thread::Builder::new().stack_size(1 << 30).spawn_scoped(s, || cut(&src)).expect("a thread");
+            run.join().unwrap_or_else(|why| std::panic::resume_unwind(why))
+        });
+        let text = text.unwrap_or_else(|e| panic!("{e:#?}"));
+        (start.elapsed(), text)
+    };
+    let (short, short_text) = timed(2_000);
+    let (again, _) = timed(2_000);
+    let (long, long_text) = timed(20_000);
+    has(&long_text, "(\"word19999\", ");
+    has(&long_text, "(\"word0\", ");
+    assert!(long_text.len() < 15 * short_text.len(), "{} bytes, and {} for a tenth as many", long_text.len(), short_text.len());
+    let short = short.min(again).max(std::time::Duration::from_millis(100));
+    assert!(long < 30 * short, "{long:?}, and {short:?} for a tenth as many");
 }
 
 #[test]
@@ -628,7 +666,7 @@ fn a_loop_of_a_generic_operation_takes_no_more_the_longer_it_is() {
         ))
         .expect("lowers");
         let dir = std::env::temp_dir().join(format!("idyllic-memory-{}", std::process::id()));
-        let exe = idyllic::meadow::build(&text, idyllic::meadow::Runtime::Silo, &dir, "loop").expect("native code");
+        let exe = idyllic::runtime::build(&text, idyllic::runtime::Runtime::Silo, &dir, "loop").expect("native code");
         let mut running = std::process::Command::new(exe).stdout(std::process::Stdio::piped()).spawn().expect("it runs");
         let status = format!("/proc/{}/status", running.id());
         let mut most = 0;

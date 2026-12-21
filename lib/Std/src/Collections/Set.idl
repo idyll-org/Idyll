@@ -1,5 +1,5 @@
--- Sets of values in order, backed by a binary search tree, as Meadow's
--- `Std.Collections.Set` is; but of any type with an `Ord`, not only `Int`.
+-- Sets of values in order, backed by a binary search tree, of
+-- any type with an `Ord`.
 -- Reach these as `Set.insert` etc.
 --
 -- As a `Map` is, a set is only in order by the `Ord` it was built with,
@@ -107,6 +107,12 @@ toList s = consInOrder Nil s
 consInOrder : {a : Type} -> {auto o : Ord a} -> (acc : List a) -> (s : Set a) -> List a
 consInOrder acc Leaf = acc
 consInOrder acc (Node l x r) = consInOrder (x :: consInOrder acc r) l
+
+-- `f` of each element, ascending, for what it does.
+@pub
+forEach : {a : Type} -> {auto o : Ord a} -> (f : ((x : a) -> () ! e)) -> (s : Set a) -> () ! e
+forEach f Leaf = ()
+forEach f (Node l x r) = let u = forEach f l in let w = f x in forEach f r
 
 @pub
 fromList : {a : Type} -> {auto o : Ord a} -> (xs : List a) -> Set a

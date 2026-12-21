@@ -155,8 +155,13 @@ pub struct Usage {
     /// makes, as they came, made into one row where it is needed (see
     /// [`elab`]).  Effects happen once, where the term is evaluated, so they
     /// are not scaled by a grade: using a result twice does not run the
-    /// computation twice.
+    /// computation twice.  A row with nothing in it is not kept, as there
+    /// may be one for each application in the term, and a long one, a list
+    /// literal of thousands, would carry them all.
     effects: Vec<Rc<Value>>,
+    /// Whether the term calls something, whatever its row (see
+    /// [`Self::calls`]).
+    calls: bool,
 }
 
 impl Usage {
@@ -174,9 +179,11 @@ impl Usage {
         Usage { unknown: true, ..Usage::default() }
     }
 
-    /// Having the effects in a row.
+    /// A call's: having the effects in its row, if it has any.
     pub fn effect(row: Rc<Value>) -> Usage {
-        Usage { effects: vec![row], ..Usage::default() }
+        let mut usage = Usage { calls: true, ..Usage::default() };
+        usage.add_effect(row);
+        usage
     }
 
     /// Having the effects in `row` as well, if it has any.
@@ -188,7 +195,16 @@ impl Usage {
 
     /// Remove the effects, where a lambda (or a definition) ends.
     pub fn take_effects(&mut self) -> Vec<Rc<Value>> {
+        self.calls = false;
         std::mem::take(&mut self.effects)
+    }
+
+    /// Whether the term calls something, or has effects: a `let` runs such
+    /// a right-hand side whether its value is used or not (see
+    /// `Checker::leave_groups`), as it did when every call kept its row in
+    /// [`Self::effects`], an empty one too.
+    pub fn calls(&self) -> bool {
+        self.calls || !self.effects.is_empty()
     }
 
     pub fn is_unknown(&self) -> bool {
@@ -215,6 +231,7 @@ impl Usage {
             self.counts.insert(k, a.join(b));
         }
         self.unknown |= other.unknown;
+        self.calls |= other.calls;
         // either alternative's effects may happen
         self.effects.extend(other.effects);
         self
@@ -230,13 +247,27 @@ impl Usage {
 impl std::ops::Add for Usage {
     type Output = Usage;
 
-    fn add(mut self, other: Usage) -> Usage {
+    /// The smaller of the two is added to the larger, counts and effects
+    /// each: a long term, a list literal of thousands, adds up its uses an
+    /// application at a time, each its own and those of all after it, and
+    /// walking the larger each time would make that quadratic.  (Counts add
+    /// either way round; the effects stay in the order they came.)
+    fn add(mut self, mut other: Usage) -> Usage {
+        if self.counts.len() < other.counts.len() {
+            std::mem::swap(&mut self.counts, &mut other.counts);
+        }
         for (k, g) in other.counts {
             let slot = self.counts.entry(k).or_default();
             *slot = std::mem::take(slot) + g;
         }
         self.unknown |= other.unknown;
-        self.effects.extend(other.effects);
+        self.calls |= other.calls;
+        if self.effects.len() < other.effects.len() {
+            other.effects.splice(0..0, std::mem::take(&mut self.effects));
+            self.effects = other.effects;
+        } else {
+            self.effects.extend(other.effects);
+        }
         self
     }
 }
@@ -953,7 +984,7 @@ impl TypeError {
                 .help("at the top of a program, only the effects in Eff are handled, by the runtime"),
             TypeErrorKind::NotASequence(ty) => Diagnostic::error("a sequence literal needs a sequence type")
                 .label(here, format!("the type wanted here is {ty}, which #[..] cannot build"))
-                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is"),
+                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is, and can be matched with #[..] too; or has an instance of Sequence, as Std's Vector has, which builds one but is no pattern"),
             TypeErrorKind::BadSeq { data, why } => {
                 Diagnostic::error(format!("{data} cannot be built with #[..]")).label(here, why.clone())
             }
@@ -2021,7 +2052,7 @@ impl Checker {
     }
 
     /// For an error that shows two types: each name in them that stands for
-    /// two different types, and where each is from, as Meadow says it.
+    /// two different types, and where each is from.
     fn homes_of(&self, kind: &TypeErrorKind) -> Vec<String> {
         let (a, b) = match kind {
             TypeErrorKind::Mismatch { expected, actual } => (expected, actual),

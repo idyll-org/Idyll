@@ -1,13 +1,16 @@
 # What `idyll` tells an editor
 
 An editor that shows an Idyll file as more than text (Mira's Script panel is
-the first) asks `idyll` about it with the commands here. Each reads one
+the first) asks `idyll` about it with the commands here; one that speaks the
+Language Server Protocol starts `idyll lsp` (section 4), which answers from
+the same. Each reads one
 `.idl` file and writes what it found, as text or, with `--json`, as one JSON
 object. What is wrong with the file never makes a command fail: it is said in
 the output (`"errors"` in the JSON), and the rest is still written, as far as
 it can be. The exit status is non-zero only when the file cannot be read or
 the arguments are wrong, and then the reason is on stderr and nothing is on
-stdout.
+stdout (but for a refused `idyll rename --json`, which says why on stdout,
+as JSON).
 
 Places in a file are byte offsets into it as it is on disk (its UTF-8
 bytes), counted from 0, a span being `[start, end)`: the end not included.
@@ -246,7 +249,297 @@ but not the comments before it, which are trivia of what it is in; or, for a
 member, the member's node (`y : Int`, `Circle Float`). An equation of a value
 with a signature is an entry of its own, with the same id.
 
+## 2. `idyll names FILE [--json]`
+
+Every name the file binds, every name it uses, and the type of each: what an
+editor needs to show a definition's uses, go from a use to its definition, and
+say what a value is -- Mira types a wire between two boxes by the type of
+what it carries.
+
+The file is read as a module of its package: the package whose `Idyll.toml`
+is above it (or, with none, the directory its `src/` is in). The package's
+other modules are read with it, and the packages it depends on are compiled as
+a build compiles them, each read back from the build's cache (`target/`) when
+it has not changed. Nothing is fetched: a dependency that is not on disk
+already is said in `errors`, and the file is then read on its own. A file in
+no package, or one that is none of its package's modules, is read on its own,
+with Std, as `idyll run FILE` reads it. The package is renamed and type
+checked, all its modules at once; nothing is lowered or run, and nothing is
+written.
+
+```
+$ idyll names Main.idl
+== Main.idl
+4:1 value double : (_ : [1] Int) -> Int  [value:double], 2 uses
+4:8 parameter n : Int, 1 use
+7:1 value all : List Int  [value:all], 1 use
+1:27 uses value Std.Collections.List.map : {e : Effect} -> {a : Type} -> {b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e
+3:10 uses type Prelude.Int
+...
+```
+
+That is of this file:
+
+```
+use Std.Collections.List (map)
+
+double : Int -> Int
+double n = n * 2
+
+all : List Int
+all = map double #[1, 2]
+```
+
+The text is for a person: a line `== <FILE>`; a line `error at <line>:<column>:
+<message>` for each error; each definition, where it is (line and column,
+from 1), what it is, its name, its type and its declaration's id if it has
+them, and how many uses it has in the file; then each use of a name from
+elsewhere.
+
+### The JSON
+
+```json
+{"format": "idyll-names/1", "file": "Main.idl",
+ "errors": [],
+ "definitions": [
+  {"id": 0, "name": "double", "kind": "value", "span": [52, 58], "declaration": "value:double", "type": "(_ : [1] Int) -> Int", "local": false},
+  {"id": 1, "name": "n", "kind": "parameter", "span": [59, 60], "declaration": null, "type": "Int", "local": true},
+  {"id": 2, "name": "all", "kind": "value", "span": [85, 88], "declaration": "value:all", "type": "List Int", "local": false}],
+ "references": [
+  {"span": [26, 29], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e"}},
+  {"span": [32, 38], "definition": 0},
+  {"span": [41, 44], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": null}},
+  {"span": [48, 51], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": null}},
+  {"span": [63, 64], "definition": 1},
+  {"span": [65, 66], "external": {"module": "Prelude", "name": "*", "kind": "method", "type": "{a : Type} -> {auto self : Mul a} -> (_ : [1] a) -> (_ : [1] a) -> a"}},
+  {"span": [70, 73], "definition": 2},
+  {"span": [76, 80], "external": {"module": "Prelude", "name": "List", "kind": "type", "type": "(a : Type) -> Type"}},
+  {"span": [81, 84], "external": {"module": "Prelude", "name": "Int", "kind": "type", "type": null}},
+  {"span": [91, 94], "external": {"module": "Std.Collections.List", "name": "map", "kind": "value", "type": "{e : Effect} -> {a : Type} -> {b : Type} -> (f : a -> b ! e) -> (xs : List a) -> List b ! e"}},
+  {"span": [95, 101], "definition": 0}]}
+```
+
+- `format`: `"idyll-names/1"`. `file`: the file, as it was named.
+- `errors`: each error the lexer, the parser, the renamer or the checker found
+  in this file, `{"span": [s, e], "message": "..."}`, in the order they were
+  found. One that is about no place in the file (a dependency that is not
+  there) has the span `[0, 0]`.
+- `definitions`: one for each place in the file a name is bound, in the order
+  of the file:
+  - `id`: its index here, which `references` point at.
+  - `name`: as it is written there; an operator without its parentheses.
+  - `kind`: at the top level `value`, `type` (a data type or a record),
+    `constructor`, `field` (a record's), `effect`, `operation` (an effect's),
+    `trait`, `method` (a trait's) or `instance`; inside a definition
+    `parameter` (a lambda's, an equation's, a function type's, a handler
+    clause's), `let` or `pattern` (a variable a pattern binds).
+  - `span`: where the name is bound: a definition's first equation, a
+    constructor's or a field's name in its type's declaration, a method's in
+    its trait. A definition's signature and its other equations are among
+    its `references`.
+  - `declaration`: a top-level one's id in Mira's scheme (that of `idyll
+    tree`'s `declarations`): `value:<name>` (an operator in parentheses,
+    `value:(<+>)`), `type:<Name>`, `type:<Name>/<Constructor>`,
+    `type:<Name>/<field>`, `effect:<Name>`, `effect:<Name>/<op>`,
+    `trait:<Name>`, `trait:<Name>/<method>`, `instance:<its name, or its
+    head>`; under the module's name for a module written inside the file
+    (`value:Inner.f`); `#2`, `#3` after a second and a third of one id. A
+    local's is `null`.
+  - `type`: its type as the checker worked it out, printed as the compiler's
+    diagnostics print one (a data type's or an effect's is its kind, a
+    record's field's is its projection's, `(self : Point) -> Float`); `null`
+    where the checker could not work it out (an error there), and for a
+    function type's parameter, a `let [x]`'s and a handler clause's.
+  - `local`: whether it is bound inside a definition.
+- `references`: each use of a name in the file, in the order of the file:
+  `{"span", "definition": <id>}` for a name bound in the file, or
+  `{"span", "external": {"module", "name", "kind", "type"}}` for one bound
+  elsewhere: another module of the package (`"module": "Geometry"`, the root
+  module by the package's name), a package it depends on (`"Std.Exn"`), or
+  the prelude and the builtins (`"Prelude"`). Its `kind` and `type` are as a
+  definition's. A use written with its path, `Geometry.area`, spans only its
+  name, `area`. A name in a `use`'s list is a use; so is a definition's name
+  in its signature, and in each of its equations after the first. One place
+  may mean two things -- `Point { x = 1.0 }` is the record's type and its
+  constructor -- and is then there once for each.
+
+Some of what the renamer resolves is not written in the file at all, but
+made by the parser from what is: a record's projections, a trait's methods,
+its record and its defaults, an instance. Those are said where what they were
+made from is, and only where that is written as their name: a trait's method
+is one definition, of kind `method`, though the trait's record has a field of
+that name too. An instance with no name of its own is the definition of its
+head, `instance:Describe Shape`.
+
+A file that does not parse has its parse errors and nothing else: no name of
+it is resolved. A module of its package that does not parse is read as if it
+were empty, so the names of it the file uses are not in scope.
+
+## 3. `idyll rename FILE --at BYTE --to NEW [--json] [--write]`
+
+Renames the name written at byte `BYTE` of the file (the name whose span holds
+it, or ends at it) to `NEW`, wherever it is meant: its definition, its
+signature and every equation, every use of it in the file, and, for a name
+another module may see (`@pub`, `@pub(pkg)`), every use of it in the other
+modules of the package -- in a `use`'s list, unqualified, and with its path
+(`Geometry.area` becomes `Geometry.size`). What is bound at one place is
+renamed together: a trait's method with its record's field and its default,
+and its equations in each instance; a record's field with its projection; a
+data type with the constructor of the same name (a record's). A fixity
+declaration of the package, `infixl 6 <+>`, is renamed with the operator.
+
+The package is read as `idyll names` reads it, and renamed, but not checked.
+The edits are said, sorted by file and then by place, each file as a path from
+the current directory if it is under it; with `--write` they are made too.
+
+```
+$ idyll rename Main.idl --at 33 --to twice --json
+{"format": "idyll-rename/1", "edits": [
+  {"file": "Main.idl", "span": [32, 38], "text": "twice"},
+  {"file": "Main.idl", "span": [52, 58], "text": "twice"},
+  {"file": "Main.idl", "span": [95, 101], "text": "twice"}]}
+```
+
+Without `--json`, an edit a line: `Main.idl 32..38 -> twice`.
+
+It refuses, with exit status 1, the reason on stderr and with `--json` on
+stdout as
+
+```json
+{"format": "idyll-rename/1", "error": "renaming `double` to `all` would clash: duplicate binding of all"}
+```
+
+when:
+
+- there is no name at `BYTE` (or only an instance with no name of its own);
+- `NEW` is not a name of the same class as the old one: a lower-case name,
+  an upper-case name, an operator, or a constructor operator (one starting
+  with `:`);
+- `NEW` is a keyword, or punctuation the language has a use for (`->`), or a
+  word the parser reads as a keyword where a declaration starts (`trait`,
+  `instance`, `record`, `infixl`, `infixr`, `infix`, `return`);
+- the name is defined outside the package: in Std, the prelude, or a package
+  it depends on;
+- the package would not mean what it did. The package is renamed again with
+  the edits made, and every use of every name compared with what it was:
+  a new error is a clash (`would clash: duplicate binding of all`, two names
+  in one scope); a use of the renamed name that would mean something else is
+  the new name shadowed there (`would change what `s` means at Main.idl:8:20:
+  another `s` is in scope there`); a use of another name that would now mean
+  the renamed one is a capture (`would capture the use of `map` at
+  Main.idl:7:7`).
+
+Nothing is written when it refuses. A package that depends on this one is not
+looked at: a `@pub` name renamed in a library is renamed in the library.
+
+## 4. `idyll lsp`
+
+Idyll's language server, on standard input and output: the
+[Language Server Protocol](https://microsoft.github.io/language-server-protocol/),
+3.17, its messages framed by `Content-Length` headers. `--stdio` (which
+editors' clients add) is taken and changes nothing. Started with nothing to
+read, it exits at once, with status 0: that is how the VS Code extension
+asks an `idyll` whether it serves (`editors/vscode/src/resolve.js`).
+
+It answers from the same reading of a file the three commands above make,
+so that they never disagree: each file the editor opens is read as a module
+of its package as `idyll names` reads it (the package's other modules with
+it, its dependencies compiled, nothing fetched), the package renamed and
+checked whole. The editor's text counts, saved or not, for every module of
+the package it has open. A package is analysed again only once one of its
+modules has changed, and its problems published only once the editor has
+been quiet for 150 milliseconds. The compiler stopping on a file half
+written is answered as an error of that request, and the server goes on.
+
+Positions are in UTF-16 code units along a line, as the protocol has them,
+or in bytes where the editor offers `utf-8` in
+`general.positionEncodings`.
+
+### A file that does not parse
+
+What the server knows of a module is what the compiler made of it the last
+time it parsed. While it does not, the places outside what has changed since
+are where they were, moved by the edit, and requests about them are answered
+as before: hover, definitions, references, highlights, hints and colours.
+A place inside the change is known by nothing. Rename is refused until the
+module parses again.
+
+### What it does
+
+- **Diagnostics** (`textDocument/publishDiagnostics`): each error and
+  warning of the package, in the module of its first label, with its other
+  labels as related places and its help after its message. A diagnostic
+  with no place of its own is put on the name it is about (the one it
+  quotes in backticks, or the one its message ends with), where that name
+  is bound in the package, or else used; one about no name (a dependency
+  that is not there) is at the top of the package's root module. One about
+  the prelude alone is not said. Each module of the package is told, open
+  or not, and each open file is told, if only that nothing is wrong. An
+  error in one module is never drawn in another.
+- **Hover**: on a name, its type as the checker worked it out (or as the
+  package that gives it compiled it), what it is (`value`, `type`,
+  `constructor`, ... as `idyll names` has kinds), the module it is from if
+  it is not this one, and the `--` comment just above its declaration (above
+  its signature, for a value with one), in the package or in Std; a local's
+  comment is not looked for. Off a name, the type of the innermost term
+  over the cursor the checker gave one.
+- **Definition**: where the name is bound: in the file, in another module
+  of the package, or, for one from Std or the prelude, in its source,
+  written out (once, unchanged after) to a directory of the system's
+  temporary one named for those sources, `idyll-std-<hash>`. A name another
+  package gives has no definition yet.
+- **References** and **document highlights**: every place the package names
+  what the name at the cursor means (and what is bound at the same place:
+  a trait's method and its record's field), with or without its binding, as
+  `context.includeDeclaration` says; highlights in the file alone, a
+  binding as a write.
+- **Rename** (and `prepareRename`): `idyll rename`'s edits, by file; its
+  refusals are the request's error, said as it says them.
+- **Completion** (`.` triggers it): with the cursor after a module's path
+  or its `use ... as` alias and a `.`, what that module gives. Otherwise the
+  locals of the definition the cursor is in, then the file's own
+  definitions, then the names it uses from elsewhere (what it imports), then
+  the prelude's, and the keywords, each with its type as `detail`, ordered by
+  `sortText` in that order. In a definition half written, which does not
+  parse, what it binds as written (its name and parameters before its `=`,
+  each `let`'s, each lambda's, each alternative's) is first.
+- **Document symbols**: the declarations of `idyll tree`, one for each id (a
+  value's signature and equations together), a type's constructors and
+  fields, an effect's operations and a trait's methods under it; `use`s and
+  fixities left out.
+- **Semantic tokens** (`full`): keywords, comments, strings, numbers,
+  operators and attributes (`decorator`) from the tree; each name by what it
+  resolved to: `parameter`, `variable` (a `let`, a pattern's, a value that is
+  no function), `function`, `method`, `property` (a field), `enumMember` (a
+  constructor), `event` (an effect's operation), `type`, `interface` (a
+  trait, an effect), and a qualified name's path as `namespace`. Modifiers:
+  `declaration` where the name is bound, `defaultLibrary` for Std's and the
+  prelude's.
+- **Inlay hints**: after each parameter and `let` that has no type written
+  after it, the type the checker gave it, `: T` (cut at 60 characters, the
+  whole in its tooltip).
+- **Code lenses**: "▶ Test" above the first line of the declaration after
+  each `@test`, running the editor's command `idyll.testFunction` with
+  `{uri, test}`, `test` the test's whole name as `idyll test --exact` takes
+  it (`Module.name`, or the bare name in the root module).
+- **Formatting**: `idyll fmt` of the editor's text, as one edit of the
+  whole; none if it is set out already or does not parse.
+- **`idyll/ir`** (the server's own request): `{textDocument, position, ir}`,
+  `ir` being `hir` or `cut`, answered with `{text, focus}`: the top-level
+  definition the cursor is in, as that IR has it (the IR of the whole file
+  if it says nothing of that definition), and the ranges in `text` where the
+  word at the cursor is named (alone, or as `word_12`, `word@12`). The file
+  is compiled alone, as the REPL's `:ir` compiles a block: a module that
+  uses others of its package says what it cannot find instead.
+
+The server watches nothing itself: the editor tells it (as the VS Code
+extension does) when a `.idl` file, an `Idyll.toml` or a lock file changes
+on disk. A module not open is read again; a manifest, a lock, or a module
+made or removed has every package read again.
+
 ## Speed
+
+### `idyll tree`
 
 `idyll tree` reads the file, lexes it, lays it out, parses it once for its
 errors and reads it into the tree, and nothing else. Measured on a 4-core
@@ -262,3 +555,11 @@ mean of ten runs:
 
 Of the 32 KB file's, the parser (for its errors) is 10 ms, the tree 4 ms,
 lexing and the layout 1.5 ms, and writing the text 2 ms (the JSON 3 ms).
+
+### `idyll names` and `idyll rename`
+
+Both take as long as checking the package does, less what is read back from
+the cache: about half a second for a module of `examples/miniml` (200 lines,
+of five modules), in a debug build. The first run anywhere compiles Std,
+which takes some seconds, and keeps it (in `$IDYLL_HOME/cache`) for every
+run after it.

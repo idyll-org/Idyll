@@ -21,7 +21,7 @@ fn value(src: &str) -> String {
 /// The same, on Silo, as native code.
 fn value_on_silo(src: &str) -> String {
     let package = pipeline::PackageSource::single("Main", "main.idl", src);
-    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::meadow::Runtime::Silo);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
     assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
     match out.evaluation {
         Some(Evaluation::Value(v)) => v,
@@ -389,6 +389,59 @@ fn a_mutable_array_is_written_in_place() {
     assert_eq!(value(&format!("{m}arrayGet (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
 }
 
+/// `forEach` over each of Std's containers: `f` of every element, for what
+/// it does, in the container's order (a map's, by key).
+#[test]
+fn for_each_does_what_it_is_given_to_each_element_in_order() {
+    let y = "use Std.Yield (Yield, yield, collect)\n\
+             use Std.Collections.List as L\nuse Std.Collections.Vector (Vector)\nuse Std.Collections.Vector as V\n\
+             use Std.Collections.Array as A\nuse Std.Collections.Vec (Vec)\nuse Std.Collections.Vec as Vec\n\
+             use Std.Collections.Tree as T\nuse Std.Collections.Set as Set\nuse Std.Collections.Map as Map\n\
+             use Std.Collections.HashMap as H\nuse Std.Maybe as M\nuse Std.Num.Nat.Nat.*\n\n";
+    let got = |e: &str| value(&format!("{y}collect (\\(u : ()) -> {e})\n"));
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield (x * 10)) #[1, 2, 3]"), "10 :: 20 :: 30 :: Nil");
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield x) (Nil : List Int)"), "Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Just 4)"), "4 :: Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Nothing : Maybe Int)"), "Nil");
+    assert_eq!(got("V.forEach (\\(x : Int) -> yield x) (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(got("A.forEach (\\(x : Int) -> yield x) #[1; 2]"), "1 :: 2 :: Nil");
+    assert_eq!(got("Vec.forEach (\\(x : Int) -> yield x) (#[1, 2] : Vec (S (S Z)) Int)"), "1 :: 2 :: Nil");
+    assert_eq!(got("T.forEach (\\(x : Int) -> yield x) (T.fromList (5 :: 3 :: 8 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(got("Set.forEach (\\(x : Int) -> yield x) (Set.fromList (5 :: 3 :: 8 :: 3 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(
+        got("Map.forEach (\\(k : Int) (v : String) -> yield (k, v)) (Map.fromList ((2, \"b\") :: (1, \"a\") :: Nil))"),
+        "(1, \"a\") :: (2, \"b\") :: Nil"
+    );
+    // a hash map's order is its hashes', so only what is visited is checked
+    assert_eq!(
+        value(&format!("{y}L.length (collect (\\(u : ()) -> H.forEach (\\(k : Int) (v : Int) -> yield (k + v)) (H.fromList ((1, 10) :: (2, 20) :: (3, 30) :: Nil))))\n")),
+        "3"
+    );
+}
+
+/// `Std.Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber`
+/// and `maximumNumber`: a number over a NaN, and `-0.0` below `0.0`.
+#[test]
+fn float_min_and_max_prefer_a_number_and_order_the_zeros() {
+    let f = "use Std.Num.Float as F\n\nnan : Float\nnan = 0.0 / 0.0\n\nnegZero : Float\nnegZero = 0.0 * (0.0 - 1.0)\n\n";
+    let all = |e: &str| value(&format!("{f}{e}\n"));
+    assert_eq!(all("(F.min 1.0 2.0 == 1.0, F.min 2.0 1.0 == 1.0, F.max 1.0 2.0 == 2.0, F.max (0.0 - 3.0) 2.5 == 2.5)"), "(True, True, True, True)");
+    assert_eq!(all("(F.min nan 1.0 == 1.0, F.min 1.0 nan == 1.0, F.max nan 1.0 == 1.0, F.max 1.0 nan == 1.0)"), "(True, True, True, True)");
+    assert_eq!(all("(F.isNaN (F.min nan nan), F.isNaN (F.max nan nan))"), "(True, True)");
+    // the sign of a zero, by which infinity one over it is
+    assert_eq!(all("(1.0 / F.min 0.0 negZero < 0.0, 1.0 / F.min negZero 0.0 < 0.0, 1.0 / F.max 0.0 negZero > 0.0, 1.0 / F.max negZero 0.0 > 0.0)"), "(True, True, True, True)");
+}
+
+/// `min` and `max` for the integers of each width, through `Std.Cmp`'s
+/// `Ord`, and for `Fin n`, whose answer is below `n` still.
+#[test]
+fn every_integer_type_has_min_and_max() {
+    let c = "use Std.Cmp (min, max, clamp)\nuse Std.Num.Fin (Fin, toInt)\nuse Std.Num.Fin.Fin.*\nuse Std.Num.Fin as Fin\n\n";
+    let all = |e: &str| value(&format!("{c}{e}\n"));
+    assert_eq!(all("(min (3 : Int8) 4, max (200 : UInt8) 7, clamp (0 : Int32) 10 42, min (5 : UInt64) 6)"), "(3, 200, 10, 5)");
+    assert_eq!(all("(toInt (Fin.min (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.max (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.min (FZ : Fin 3) FZ))"), "(1, 2, 0)");
+}
+
 #[test]
 fn rrb_vectors() {
     let v = "use Std.Collections.Vector (Vector, fromList, toList, len, get, set, pushBack, pushFront, popBack, popFront, append, take, drop, map, filter, foldl, reverse, range, sum, maximum, empty, isEmpty, splitAt, zip, concat, takeWhile)\n\n\
@@ -638,9 +691,9 @@ const RANDOM: &str = "use Std.Random (withSeed, withSeedFrom, between, step, see
                       use Std.Collections.Vector as V\nuse Std.Tuple (snd)\n\n";
 
 #[test]
-fn a_seed_gives_the_same_numbers_as_meadows() {
-    // what Meadow's `Std.Random` gives for the same seeds, the same
-    // SplitMix64 on every engine
+fn a_seed_gives_the_same_numbers_on_every_engine() {
+    // the same seeds give the same numbers: the same SplitMix64 on every
+    // engine
     assert_eq!(
         value(&format!(
             "{RANDOM}(withSeed 42 (\\u -> between 1 7), step (seed 42), V.toList (withSeed 11 (\\u -> shuffle (V.range 1 6))), \
@@ -666,8 +719,8 @@ fn random_numbers_keep_to_their_ranges_and_runs_repeat() {
 }
 
 #[test]
-fn durations_and_dates_read_as_meadows_do() {
-    // what Meadow's `Std.Time` writes for the same numbers
+fn durations_and_dates_are_read_and_written() {
+    // what `Std.Time` writes for these numbers
     let src = "use Std.Time (formatNanos, formatMillis, formatTimestamp, formatReadable, formatAgo, formatDuration, utc, DateTime)\n\n\
                (formatNanos 742, formatNanos 1234, formatNanos 999600, formatNanos 125300000000, formatNanos 3723000000000, \
                formatMillis 273600000, formatTimestamp 1789405445123, formatReadable 1789405445123, formatTimestamp (0 - 86400001), \
@@ -689,7 +742,7 @@ fn a_clock_of_ones_own_answers_the_time() {
 }
 
 #[test]
-fn bytes_are_read_and_written_as_meadows_are() {
+fn bytes_are_read_and_written() {
     let src = "use Std.Bytes\n\nb : Array UInt8\nb = #[0x34; 0x12; 0xff]\n\n\
                (bytesToHex (stringToBytes \"hé!\"), bytesToString (stringToBytes \"hé\"), bytesFromHex \"0aFf\", bytesFromHex \"abc\", \
                bytesGetU16LE b 0, bytesGetU16BE b 0, bytesToHex (bytesSetU32BE (stringToBytes \"abcd\") 0 305419896), \
@@ -708,7 +761,7 @@ const PARSE: &str = "use Std.String.Parse as P\nuse Std.String.Parse (Parser, Pa
                      errorOf (Ok x) = \"no error\"\nerrorOf (Err e) = S.trimEnd (P.parseErrorTextPretty e)\n\n";
 
 #[test]
-fn parsers_say_what_they_found_and_wanted_as_meadows_do() {
+fn parsers_say_what_they_found_and_wanted() {
     let src = format!(
         "{PARSE}digit : Parser String Char\ndigit = P.label \"a digit\" (P.satisfy isDigit)\n\n\
          (P.take1 \"héllo\" 1, P.takeN \"héllo\" 2 0, P.runParser (P.chunk \"ab\") \"abc\", P.runParser (P.takeWhile1P \"a digit\" isDigit) \"123x\", \
@@ -795,7 +848,7 @@ vec xs = V.fromList xs
 "#;
 
 #[test]
-fn json_values_are_read_as_meadows_are() {
+fn json_values_are_read() {
     // the atoms, numbers as `Int` or `Float`, containers, white space and
     // escapes (two layers of them: the Idyll literal, and the JSON in it)
     let src = format!(
@@ -840,8 +893,256 @@ fn json_is_written_and_read_back() {
     );
     assert_eq!(
         value(&src),
-        "(\"null\", \"-7\", \"2.500000\", \"[1,false]\", \"{\\\"a\\\":1}\", \"{\\\"a\\\":[1,2,3],\\\"b\\\":null,\\\"c\\\":\\\"x\\\"}\", \"\\\"tricky \\\\\\\" \\\\\\\\ \\\\n\\\\t\\\\u001b\\\"\", True, \"\\\"say \\\\\\\"hi\\\\\\\"\\\"\", \"[]\", \"{}\", \"[\\n  1\\n]\", \"{\\n  \\\"a\\\": 1,\\n  \\\"b\\\": [\\n    true,\\n    {}\\n  ]\\n}\")"
+        "(\"null\", \"-7\", \"2.5\", \"[1,false]\", \"{\\\"a\\\":1}\", \"{\\\"a\\\":[1,2,3],\\\"b\\\":null,\\\"c\\\":\\\"x\\\"}\", \"\\\"tricky \\\\\\\" \\\\\\\\ \\\\n\\\\t\\\\u001b\\\"\", True, \"\\\"say \\\\\\\"hi\\\\\\\"\\\"\", \"[]\", \"{}\", \"[\\n  1\\n]\", \"{\\n  \\\"a\\\": 1,\\n  \\\"b\\\": [\\n    true,\\n    {}\\n  ]\\n}\")"
     );
+}
+
+/// What `FLOATS` uses, which goes before `JSON`'s uses as `FLOATS` goes after.
+const FLOAT_USES: &str = "use Std.String as S\nuse Std.Num.Float as F\nuse Std.Num.Bits (ushr)\n";
+
+/// Floats for the tests of writing and reading them: the two infinities and
+/// what is not a number, which no literal spells, and a float of each size,
+/// drawn from a generator's bits.
+const FLOATS: &str = r#"zero : Float
+zero = 0.0
+
+infinity : Float
+infinity = 1.0 / zero
+
+notANumber : Float
+notANumber = zero / zero
+
+-- `x` × 2^`k`, exactly where that is a float.
+@terminating
+timesTwoTo : (x : Float) -> (k : Int) -> Float
+timesTwoTo x k = if k > 0 then timesTwoTo (x * 2.0) (k - 1) else if k < 0 then timesTwoTo (x * 0.5) (k + 1) else x
+
+drawn : (s : Int) -> (lo : Int) -> (span : Int) -> Float
+drawn s lo span =
+  let x = timesTwoTo (toFloat (ushr s 11 : Int)) (lo + (ushr s 1 : Int) % span) in
+  if s < 0 then 0.0 - x else x
+
+stirred : (s : Int) -> Int
+stirred s = s * 6364136223846793005 + 1442695040888963407
+
+"#;
+
+/// Whether a float is written and read back as itself, to the last bit and
+/// the sign of a zero (which `==` does not see, and `floatShow` does).
+const COMES_BACK: &str = r#"comesBack : (x : Float) -> Bool
+comesBack x = case J.parse (J.render (Json.Float x)) of
+  Ok (Json.Float y) -> floatShow y == floatShow x
+  Ok other -> False
+  Err e -> False
+
+"#;
+
+/// `JSON` without its parser, for what only writes: Silo builds it sooner.
+const RENDER: &str = r#"use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+vec : {a : Type} -> (xs : List a) -> Vector a
+vec xs = V.fromList xs
+
+"#;
+
+#[test]
+fn json_negative_floats_are_written_right() {
+    // the whole part was `floor`'s, one too low below zero, and the fraction
+    // was what lay above that: -0.25 was written -1.750000; on both runtimes
+    let src = [
+        FLOAT_USES,
+        RENDER,
+        FLOATS,
+        r#"(J.render (Json.Float (0.0 - 0.25)), J.render (Json.Float (0.0 - 0.8)), J.render (Json.Float (0.0 - 2.5)), J.render (Json.Float (0.0 - 1.5)),
+ J.render (Json.Float (0.0 - 0.5)), J.render (Json.Float (0.0 - 4.0)), J.render (Json.Float (0.0 - 0.0000001)))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"-0.25\", \"-0.8\", \"-2.5\", \"-1.5\", \"-0.5\", \"-4.0\", \"-0.0000001\")");
+}
+
+#[test]
+fn json_floats_are_written_in_full() {
+    // the fewest digits that read back as the float, and never an exponent;
+    // a whole float keeps its point, so it is a `Float` when read back; what
+    // is not finite is written `null`, and is no float when read
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        r#"(J.render (Json.Float 3.141592653589793), J.render (Json.Float 0.1), J.render (Json.Float 3.0), parsed (J.render (Json.Float 3.0)),
+ J.render (Json.Float (0.1 + 0.2)), J.render (Json.Float 0.0000001), J.render (Json.Float (timesTwoTo 1.0 70)),
+ J.renderIndented (Json.Object (vec (("x", Json.Float 0.1) :: Nil))), parsed (J.render (Json.Float (0.0 - 0.8))), J.asFloat (parsed (J.render (Json.Float infinity))))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(\"3.141592653589793\", \"0.1\", \"3.0\", Float 3.0, \"0.30000000000000004\", \"0.0000001\", \"1180591620717411303424.0\", \"{\\n  \\\"x\\\": 0.1\\n}\", Float -0.8, Nothing)"
+    );
+}
+
+#[test]
+fn json_writes_what_is_not_finite_as_null() {
+    // JSON has no infinity and no NaN; `floor` of one stopped the program.
+    // On both runtimes
+    let src = [
+        FLOAT_USES,
+        RENDER,
+        FLOATS,
+        r#"(J.render (Json.Float notANumber), J.render (Json.Float infinity), J.render (Json.Float (0.0 - infinity)),
+ J.render (Json.Array (vec (Json.Float infinity :: Json.Float 1.5 :: Nil))), J.renderIndented (Json.Float notANumber))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"null\", \"null\", \"null\", \"[null,1.5]\", \"null\")");
+}
+
+#[test]
+fn json_floats_that_are_hard_to_read_come_back() {
+    // past an `Int`, past 10^22, at the ends of the range and below 2^-1022,
+    // either side of half the least float, and the zero with a sign: each
+    // read to the nearest float, and written and read back the same (on
+    // Glade: Silo takes most of the time a test has to build the parser)
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        COMES_BACK,
+        r#"texts : List String
+texts = "0.1" :: "1e21" :: "1e23" :: "1e-7" :: "5e-324" :: "1.7976931348623157e308" :: "-0.0" :: "9007199254740994.0" :: "3.141592653589793"
+  :: "0.30000000000000004" :: "2.2250738585072014e-308" :: "-1.5e-300" :: "1E+2" :: "9223372036854775808.0" :: "12345678901234567890.5"
+  :: "4.9406564584124654e-324" :: "2.4703282292062328e-324" :: Nil
+
+stable : (t : String) -> Bool
+stable t = case parsed t of
+  Json.Float x -> comesBack x and J.render (parsed (J.render (Json.Float x))) == J.render (Json.Float x)
+  other -> False
+
+-- Read as this float, to the last bit.
+readAs : (tx : (String, Float)) -> Bool
+readAs (t, x) = case parsed t of
+  Json.Float y -> floatShow y == floatShow x
+  other -> False
+
+exact : List (String, Float)
+exact = ("5e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062328e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062327e-324", 0.0)
+  :: ("1.7976931348623157e308", timesTwoTo (toFloat 9007199254740991) 971) :: ("2.2250738585072014e-308", timesTwoTo 1.0 (0 - 1022))
+  :: ("1e400", infinity) :: ("-1e400", 0.0 - infinity) :: ("1e-400", 0.0) :: ("-1e-400", 0.0 * (0.0 - 1.0))
+  :: ("0.000000000000000000000000000000000000000000000000000000000000000000000000000000001e81", 1.0) :: Nil
+
+(V.all stable (vec texts), V.all readAs (vec exact),
+ V.toList (V.map (\(t : String) -> J.render (parsed t)) (vec ("1e21" :: "1e23" :: "-0.0" :: "9007199254740994.0" :: "1E+2" :: "9223372036854775808.0" :: "12345678901234567890.5" :: Nil))))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(True, True, \"1000000000000000000000.0\" :: \"99999999999999991611392.0\" :: \"-0.0\" :: \"9007199254740994.0\" :: \"100.0\" :: \
+         \"9223372036854775808.0\" :: \"12345678901234567168.0\" :: Nil)"
+    );
+}
+
+#[test]
+fn json_floats_of_every_size_come_back() {
+    // a 53-bit mantissa and a power of two from the least float's to the
+    // largest's, each written and read back
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        COMES_BACK,
+        r#"@terminating
+lost : (n : Int) -> (s : Int) -> (lo : Int) -> (span : Int) -> (bad : List String) -> List String
+lost n s lo span bad =
+  if n == 0 then bad
+  else
+    let x = drawn s lo span in
+    lost (n - 1) (stirred s) lo span (if comesBack x then bad else floatShow x :: bad)
+
+(lost 300 88172645463325252 (0 - 1074) 2045 Nil, lost 100 7 (0 - 80) 30 Nil, lost 100 11 (0 - 52) 10 Nil, lost 100 13 11 960 Nil)
+"#,
+    ]
+    .concat();
+    assert_eq!(value(&src), "(Nil, Nil, Nil, Nil)");
+}
+
+#[test]
+fn json_integers_past_an_int_are_the_nearest_float() {
+    // the most and the least an `Int` holds are `Int`s, and one past either,
+    // rather than what it wraps round to, the nearest `Float`
+    let src = [
+        JSON,
+        r#"(parsed "9223372036854775807", parsed "-9223372036854775808", parsed "9223372036854775808", parsed "-9223372036854775809",
+ parsed "100000000000000000000000", J.index 0 (parsed "[1234567890123456789012]"), parsed "-0", J.render (parsed "18446744073709551616"))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(Int 9223372036854775807, Int -9223372036854775808, Float 9223372036854775808.0, Float -9223372036854775808.0, \
+         Float 99999999999999991611392.0, Just (Float 1234567890123456774144.0), Int 0, \"18446744073709551616.0\")"
+    );
+}
+
+#[test]
+fn from_decimal_reads_the_nearest_float() {
+    // `F.fromDecimal`: the one-step path and the long one, the ends of the
+    // range, ties to the even float, and digits past the ones kept
+    let src = [
+        FLOAT_USES,
+        FLOATS,
+        r#"most : Float
+most = timesTwoTo (toFloat 9007199254740991) 971
+
+least : Float
+least = timesTwoTo 1.0 (0 - 1074)
+
+-- 1 + 2^-53, halfway from 1 to the float after it, and 1 + 3 × 2^-53, from
+-- the float after that to the one after
+tieDown : String
+tieDown = "100000000000000011102230246251565404236316680908203125"
+
+tieUp : String
+tieUp = "100000000000000033306690738754696212708950042724609375"
+
+(F.fromDecimal "15" (0 - 1) == 1.5, F.fromDecimal "1" (0 - 1) == 0.1, F.fromDecimal "0000015" (0 - 1) == 1.5, F.fromDecimal "000" 7 == 0.0,
+ F.fromDecimal "17976931348623157" 292 == most, F.fromDecimal "5" (0 - 324) == least, F.fromDecimal "49" (0 - 325) == least,
+ F.fromDecimal "22250738585072014" (0 - 324) == timesTwoTo 1.0 (0 - 1022),
+ F.fromDecimal "2225073858507201" (0 - 323) == timesTwoTo (toFloat 4503599627370495) (0 - 1074), floatShow (F.fromDecimal "1" 23),
+ F.fromDecimal "9007199254740993" 0 == toFloat 9007199254740992, F.fromDecimal "9007199254740995" 0 == toFloat 9007199254740996,
+ F.fromDecimal "90071992547409930000000000000000000001" (0 - 22) == toFloat 9007199254740994,
+ F.fromDecimal tieDown (0 - 53) == 1.0, F.fromDecimal (tieDown ++ "1") (0 - 54) == 1.0 + timesTwoTo 1.0 (0 - 52),
+ F.fromDecimal tieUp (0 - 53) == 1.0 + timesTwoTo 1.0 (0 - 51),
+ F.fromDecimal (tieDown ++ S.repeat "0" 900) (0 - 953) == 1.0, F.fromDecimal (tieDown ++ S.repeat "0" 900 ++ "1") (0 - 954) == 1.0 + timesTwoTo 1.0 (0 - 52),
+ F.fromDecimal "17976931348623158" 292 == most, F.fromDecimal "17976931348623159" 292, F.fromDecimal "1" 1000000000000,
+ F.fromDecimal "0" 1000000000000, F.fromDecimal "1" (0 - 1000000000000), floatShow (F.fromDecimal "123456789012345678901234567890" (0 - 30)))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(True, True, True, True, True, True, True, True, True, \"99999999999999991611392.0\", True, True, True, True, True, True, True, True, True, \
+         inf, inf, 0.0, 0.0, \"0.12345678901234568\")"
+    );
+}
+
+#[test]
+fn from_decimal_reads_alike_on_both_runtimes() {
+    // a few of those, each way through: Silo takes most of the time a test
+    // has to build the long list
+    let src = [
+        FLOAT_USES,
+        FLOATS,
+        r#"(floatShow (F.fromDecimal "15" (0 - 1)), floatShow (F.fromDecimal "1" 23), floatShow (F.fromDecimal "9007199254740993" 0),
+ F.fromDecimal "5" (0 - 324) == timesTwoTo 1.0 (0 - 1074), floatShow (F.fromDecimal "17976931348623159" 292))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"1.5\", \"99999999999999991611392.0\", \"9007199254740992.0\", True, \"inf\")");
 }
 
 #[test]
@@ -859,7 +1160,7 @@ fn json_trees_are_looked_into() {
 }
 
 #[test]
-fn cells_are_shared_and_changed_as_meadows_are() {
+fn cells_are_shared_and_changed() {
     let src = "use Std.Ref (modify, swap, bump, repeatN, getAndModify, modifyAndGet)\nuse Std.Tuple (fst)\n\n\
                countUp : (n : Int) -> Int ! Mut\ncountUp n =\n  let r = newRef 0 in\n  let ignored = repeatN n (\\(u : ()) -> modify r (\\(x : Int) -> x + 1)) in\n  getRef r\n\n\
                check : () -> (Int, Int, Int, Int, String, Int) ! Mut\ncheck u =\n  let r = newRef 10 in\n  let s = newRef \"a\" in\n  let old = swap r 20 in\n  let b = bump r 5 in\n  \
@@ -896,9 +1197,8 @@ fn a_cell_is_seen_in_a_type() {
 const ST: &str = "use Std.St as St\nuse Std.St (StRef, StArray)\nuse Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\n\n";
 
 #[test]
-fn st_cells_and_arrays_are_changed_in_place_as_meadows_are() {
-    // Meadow's own tests of Std.St, with the state given back by each step
-    // rather than kept in a runSt
+fn st_cells_and_arrays_are_changed_in_place() {
+    // the state given back by each step rather than kept in a runSt
     let src = format!(
         "{ST}sumTo : (n : Int) -> Int\nsumTo n = St.value (St.forRange 1 (n + 1) (\\(i : [] Int) (r : StRef Int) -> St.modifyRef r (\\(t : [] Int) -> t + i)) (St.newRef 0))\n\n\
          reversed : (v : Vector Int) -> Vector Int\nreversed v = case St.length (St.fromVec v) of\n  (bn, a) -> let [n] = bn in let [v] = St.toVec (St.forRange 0 (n / 2) (\\(i : [] Int) (m : StArray Int) -> St.swap m i (n - 1 - i)) a) in v\n\n\
@@ -976,8 +1276,8 @@ fn what_is_erased_is_passed_shown_and_freed_alike_on_both_runtimes() {
 }
 
 #[test]
-fn the_console_is_read_and_written_by_handlers_as_meadows_is() {
-    // Meadow's tests of Std.Console: what is written kept by `withOutput`,
+fn the_console_is_read_and_written_by_handlers() {
+    // what is written kept by `withOutput`,
     // what is read given by `withInput`, each passing the rest on
     let src = "use Std.Console (print, println, prompt, readLineOr, readWord, promptUntil, readAll, withInput, withOutput)\nuse Std.Collections.Vector as V\n\n\
                yes : (s : String) -> Maybe Bool\nyes s = if s == \"yes\" then Just True else Nothing\n\n\
@@ -998,7 +1298,7 @@ fn the_console_is_read_and_written_by_handlers_as_meadows_is() {
     );
 }
 
-/// `Std.Path`, Meadow's: paths as strings, the disk never touched.
+/// `Std.Path`: paths as strings, the disk never touched.
 #[test]
 fn paths() {
     let run = |e: &str| value(&format!("use Std.Path as P\n\n{e}\n"));
@@ -1021,7 +1321,7 @@ fn paths() {
     assert_eq!(run("P.normalize \"C:\\\\Users\\\\me\\\\..\\\\you\""), "\"C:/Users/you\"", "a drive stays first");
 }
 
-/// `Std.Log`, Meadow's: lines at levels, captured, silenced or filtered by a
+/// `Std.Log`: lines at levels, captured, silenced or filtered by a
 /// handler, and written to standard error by the world otherwise.
 #[test]
 fn logs() {
@@ -1039,7 +1339,7 @@ fn logs() {
     assert_eq!(run("Log.rank (Log.levelOf 9)"), "3", "the nearest level");
 }
 
-/// `Std.Num.Float`, Meadow's: roots, sines, angles, exponentials and
+/// `Std.Num.Float`: roots, sines, angles, exponentials and
 /// logarithms from the four operations, each within a part in 10^15 (10^13
 /// for `pow`, made through `exp` and `ln`) of the true value.
 #[test]
@@ -1066,7 +1366,7 @@ fn floats() {
     assert_eq!(value("use Std.Num.Float as F\n\n(F.ceil 1.2, F.ceil (0.0 - 1.2), F.round 2.5, F.round (0.0 - 2.5), F.round 2.4)\n"), "(2, -1, 3, -3, 2)");
 }
 
-/// `Std.Collections.Tree`, Meadow's unbalanced search tree: in order
+/// `Std.Collections.Tree`, an unbalanced search tree: in order
 /// whatever order it was built in, and compared by its elements, not its
 /// shape.
 #[test]
@@ -1085,7 +1385,7 @@ fn trees() {
     assert_eq!(run("(sample == T.fromList (8 :: 1 :: 3 :: 5 :: Nil), sample < T.insert 9 sample)"), "(True, True)", "by elements, not shape");
 }
 
-/// `Std.Test.Property`, Meadow's: a property checked on a hundred generated
+/// `Std.Test.Property`: a property checked on a hundred generated
 /// cases, the same every run, and a failing one shrunk by its draws to the
 /// smallest that still fails, named with its draws for `replay`.
 #[test]
@@ -1114,7 +1414,7 @@ fn properties() {
     assert_eq!(run("V.len (P.sample 7 (\\(u : ()) -> P.vector 3 (\\(w : ()) -> P.bool ()))) <= 3"), "True");
 }
 
-/// `Std.Test.Fuzz`, Meadow's `fuzz`: inputs made by changing examples, and
+/// `Std.Test.Fuzz`, `fuzz`: inputs made by changing examples, and
 /// the one that fails shrunk to the fewest changes of the earliest example.
 #[test]
 fn fuzzing() {
@@ -1140,7 +1440,7 @@ fn fuzzing() {
     );
 }
 
-/// `Std.Bench`, Meadow's: its statistics and its report. Nothing here times
+/// `Std.Bench`: its statistics and its report. Nothing here times
 /// anything, which would make a test as flaky as the module is there to
 /// keep benchmarks from being.
 #[test]
@@ -1159,7 +1459,7 @@ fn benchmarks() {
     assert_eq!(run("(B.throughput units, B.throughput r)"), "(1000000000, 1000000)", "units win where there are units");
 }
 
-/// `Std.Collections.HashTable`, Meadow's table written in place, made
+/// `Std.Collections.HashTable`, a table written in place, made
 /// linear: each operation takes the table and gives it back, a read beside
 /// what it read, and `entries` ends it.
 #[test]
@@ -1356,6 +1656,107 @@ fn threads_channels_and_transactions() {
     assert_eq!(
         value_on_both(&format!("{uses}let tv = Stm.newTVarIO 3 in Stm.atomically (\\u -> Stm.orElse (\\v -> let c = Stm.check (Stm.readTVar tv > 5) in 1) (\\v -> let w = Stm.writeTVar tv 9 in 2)) + Stm.readTVarIO tv")),
         "11"
+    );
+}
+
+/// How a program ran on Silo, as native code.
+fn evaluation_on_silo(src: &str) -> Option<Evaluation> {
+    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    out.evaluation
+}
+
+/// How a program ran on Glade and on Silo, which must be the same.
+fn evaluation_on_both(src: &str) -> Option<Evaluation> {
+    let out = pipeline::run(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    assert_eq!(evaluation_on_silo(src), out.evaluation, "{src}");
+    out.evaluation
+}
+
+/// A thread's releases (`bracket`, `finally`, `defer`): run newest first
+/// where their bracket ends, or on the thread's way out, however it ends:
+/// returning, failing, an `abort`, cancelled at a wait or in a pure loop.
+/// One a handler dropped is released by the bracket around it.
+#[test]
+fn a_threads_releases_run_however_it_ends() {
+    let uses = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
+                note : (log : [] Ref Int) -> (n : [] Int) -> () ! Mut\n\
+                note log n = setRef log (getRef log * 10 + n)\n\n\
+                spin : (n : [] Int) -> Int ! Div\nspin n = spin (n + 1)\n\n\
+                dropped : (log : [] Ref Int) -> Result String () ! Runtime\n\
+                dropped log = toResult (\\w -> Thread.bracket (\\x -> ()) (\\x -> note log 2) (\\x -> throw \"dropped\"))\n\n";
+    // in place, newest first, the deferred one before both
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, getRef log)")),
+        "(3, 321)"
+    );
+    // a handler that drops the rest of a bracket: released by the one around it
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in getRef log")),
+        "321"
+    );
+    // a thread that fails: both, newest first
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"first\") (\\w -> Thread.finally (\\x -> Thread.send told \"second\") (\\x -> 1 / 0))) in let a = Thread.receive told in (a, Thread.receive told)")),
+        "(\"second\", \"first\")"
+    );
+    // an abort, cancelled waiting, cancelled in a pure loop
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"aborted\") (\\w -> abort \"no\" + 1)) in Thread.receive told")),
+        "\"aborted\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let never = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"cancelled\") (\\w -> Thread.receive never + 1)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"cancelled\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"stopped\") (\\w -> spin 0)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"stopped\""
+    );
+}
+
+/// An `abort` in a thread fails it, and `await` of it fails with the
+/// message; in the program's first thread, with releases on its stack, the
+/// program stops once they have run.
+#[test]
+fn an_abort_fails_its_thread() {
+    let uses = "use Std.Thread as Thread\n\n";
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}Thread.await (Thread.spawn (\\u -> abort \"gave up\" + 1))")),
+        Some(Evaluation::Stopped("gave up".into()))
+    );
+    // a thread that handles its own aborts carries on
+    let caught = "use Std.Thread as Thread\n\n\
+                  caught : {a : Type} -> (body : (u : ()) -> a ! {Abort | e}) -> Result String a ! e\n\
+                  caught body = handle body () with\n  return x -> Ok x\n  abort m k -> Err m\n\n\
+                  Thread.await (Thread.spawn (\\u -> caught (\\v -> abort \"kept\" + 1)))";
+    assert_eq!(value_on_both(caught), "Err \"kept\"");
+    let main = "use Std.Thread as Thread\n\nmain : () -> () ! Eff\n\
+                main u = Thread.finally (\\w -> putStrLn \"released\") (\\w -> let x = putStrLn \"body\" in abort \"main gave up\")\n";
+    assert_eq!(evaluation_on_both(main), Some(Evaluation::Stopped("main gave up".into())));
+    assert_eq!(printed(main), "body\nreleased\n");
+}
+
+/// `race`: the first to end decides, the other is cancelled; and `timeout`
+/// over it, which wakes a sleeper it gave up on.
+#[test]
+fn race_and_timeout() {
+    let uses = "use Std.Thread as Thread\nuse Std.Either (Either)\nuse Std.Either.Either.*\n\n\
+                which : (r : Either Int String) -> String\nwhich (Left n) = \"left\"\nwhich (Right s) = s\n\n";
+    assert_eq!(
+        value_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> \"quick\"))")),
+        "\"quick\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}(Thread.timeout 60000 (\\v -> 55), Thread.timeout 20 (\\v -> let w = sleep 3600000 in 1))")),
+        "(Just 55, Nothing)"
+    );
+    // the winner's failure is the race's
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> abort \"lost\"))")),
+        Some(Evaluation::Stopped("lost".into()))
     );
 }
 

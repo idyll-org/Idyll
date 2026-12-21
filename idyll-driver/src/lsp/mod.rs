@@ -1,0 +1,458 @@
+//! `idyll lsp`: Idyll's language server, on standard input and output.
+//!
+//! It holds the files the editor has open as the editor has them, reads each
+//! as a module of its package (as `idyll names` does: the package's other
+//! modules with it, its dependencies compiled, nothing fetched), and answers
+//! from the package analysed as it is now, analysing it again only once
+//! something in it has changed, and only once the editor has been quiet for
+//! a moment. What is wrong with a package is published for each of its
+//! modules, at the place it is about.
+//!
+//! What it serves, and what each answer is made from, is in docs/EDITOR.md
+//! (`idyll lsp`). Of its own, beside the protocol, it answers `idyll/ir`:
+//! the definition under the cursor in one of the compiler's IRs.
+
+mod features;
+mod state;
+pub mod text;
+
+use crate::editor::names;
+use features::At;
+use lsp_server::{Connection, Message, Notification, Request, RequestId, Response};
+use serde_json::{json, Value};
+use state::{guarded, Facts, State};
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+use text::{path_of, uri_of, Encoding, Lines, Shift};
+
+/// How long the editor is to be quiet before a changed package is analysed
+/// again and what is wrong with it published.
+const QUIET: Duration = Duration::from_millis(150);
+
+/// Serve the protocol on standard input and output until the editor says to
+/// stop, or goes. An editor that goes before it starts the server (as the
+/// VS Code extension's probe does: `idyll lsp --stdio`, with nothing to read)
+/// is no failure.
+pub fn serve() -> Result<(), String> {
+    let (connection, io) = Connection::stdio();
+    let (id, params) = match connection.initialize_start() {
+        Ok(started) => started,
+        Err(_) => {
+            drop(connection);
+            let _ = io.join();
+            return Ok(());
+        }
+    };
+    let encoding = negotiated(&params);
+    let result = json!({
+        "capabilities": capabilities(encoding),
+        "serverInfo": { "name": "idyll", "version": env!("CARGO_PKG_VERSION") },
+    });
+    if connection.initialize_finish(id, result).is_err() {
+        drop(connection);
+        let _ = io.join();
+        return Ok(());
+    }
+    let mut server = Server { state: State::default(), encoding, connection: &connection };
+    let outcome = server.run();
+    drop(server);
+    drop(connection);
+    let _ = io.join();
+    outcome
+}
+
+/// UTF-8 positions where the editor can take them; UTF-16, the protocol's
+/// own, otherwise.
+fn negotiated(params: &Value) -> Encoding {
+    let offered = params.pointer("/capabilities/general/positionEncodings").and_then(Value::as_array);
+    if offered.is_some_and(|o| o.iter().any(|e| e == "utf-8")) { Encoding::Utf8 } else { Encoding::Utf16 }
+}
+
+fn capabilities(encoding: Encoding) -> Value {
+    json!({
+        "positionEncoding": encoding.name(),
+        "textDocumentSync": { "openClose": true, "change": 1, "save": { "includeText": false } },
+        "hoverProvider": true,
+        "definitionProvider": true,
+        "referencesProvider": true,
+        "documentHighlightProvider": true,
+        "renameProvider": { "prepareProvider": true },
+        "completionProvider": { "triggerCharacters": ["."], "resolveProvider": false },
+        "documentSymbolProvider": true,
+        "documentFormattingProvider": true,
+        "inlayHintProvider": true,
+        "codeLensProvider": { "resolveProvider": false },
+        "semanticTokensProvider": {
+            "legend": { "tokenTypes": features::TOKEN_TYPES, "tokenModifiers": features::TOKEN_MODIFIERS },
+            "full": true,
+        },
+    })
+}
+
+struct Server<'c> {
+    state: State,
+    encoding: Encoding,
+    connection: &'c Connection,
+}
+
+impl Server<'_> {
+    fn run(&mut self) -> Result<(), String> {
+        let receiver = self.connection.receiver.clone();
+        loop {
+            let message = if self.state.stale.is_empty() && self.state.cleared.is_empty() {
+                match receiver.recv() {
+                    Ok(m) => m,
+                    Err(_) => return Ok(()),
+                }
+            } else {
+                match receiver.recv_timeout(QUIET) {
+                    Ok(m) => m,
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                        self.publish();
+                        continue;
+                    }
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => return Ok(()),
+                }
+            };
+            match message {
+                Message::Request(req) => {
+                    if self.connection.handle_shutdown(&req).map_err(|e| e.to_string())? {
+                        return Ok(());
+                    }
+                    let response = self.request(req);
+                    self.send(Message::Response(response));
+                }
+                Message::Notification(n) => {
+                    if n.method == "exit" {
+                        return Ok(());
+                    }
+                    self.notification(n);
+                }
+                Message::Response(_) => {}
+            }
+        }
+    }
+
+    fn send(&self, message: Message) {
+        let _ = self.connection.sender.send(message);
+    }
+
+    fn notification(&mut self, n: Notification) {
+        let p = &n.params;
+        let uri = p.pointer("/textDocument/uri").and_then(Value::as_str).unwrap_or("").to_string();
+        match n.method.as_str() {
+            "textDocument/didOpen" => {
+                let Some(path) = path_of(&uri) else { return };
+                let text = p.pointer("/textDocument/text").and_then(Value::as_str).unwrap_or("").to_string();
+                self.state.open(&uri, path.clone(), text);
+                let path = state::canonical(&path);
+                self.state.package_of(&path);
+            }
+            "textDocument/didChange" => {
+                // (the whole text, as the server asked for it)
+                if let Some(text) = p.get("contentChanges").and_then(Value::as_array).and_then(|c| c.last()).and_then(|c| c.get("text")).and_then(Value::as_str) {
+                    self.state.edit(&uri, text.to_string());
+                }
+            }
+            "textDocument/didClose" => self.state.close(&uri),
+            "workspace/didChangeWatchedFiles" => {
+                let changes = p.get("changes").and_then(Value::as_array).cloned().unwrap_or_default();
+                for c in changes {
+                    if let Some(path) = c.get("uri").and_then(Value::as_str).and_then(path_of) {
+                        self.state.disk_changed(&path);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Publish what is wrong with each package that changed, for each of its
+    /// modules, and clear what was published for a file that no longer has
+    /// anything wrong (or that no package holds).
+    fn publish(&mut self) {
+        let stale: Vec<usize> = self.state.stale.drain().collect();
+        let mut cleared: HashSet<PathBuf> = self.state.cleared.drain().collect();
+        let open: HashMap<PathBuf, String> = self.open_uris();
+        for p in stale {
+            let encoding = self.encoding;
+            let Some((pkg, facts)) = self.state.analysed(p) else { continue };
+            let mut found = diagnostics(pkg, &facts, encoding);
+            // (each open file is told, if only that nothing is wrong)
+            for m in &pkg.read.modules {
+                if open.contains_key(&m.disk) && !found.iter().any(|(p, _)| *p == m.disk) {
+                    found.push((m.disk.clone(), Vec::new()));
+                }
+            }
+            let mut now: HashSet<PathBuf> = HashSet::new();
+            let mut messages = Vec::new();
+            for (path, list) in found {
+                if !list.is_empty() {
+                    now.insert(path.clone());
+                }
+                let uri = open.get(&path).cloned().unwrap_or_else(|| uri_of(&path));
+                messages.push(publish_message(&uri, list));
+            }
+            let pkg = self.state.packages[p].as_mut().expect("analysed");
+            for gone in pkg.published.difference(&now) {
+                cleared.insert(gone.clone());
+            }
+            for path in &now {
+                cleared.remove(path);
+            }
+            pkg.published = now;
+            for m in messages {
+                self.send(m);
+            }
+        }
+        for path in cleared {
+            let uri = open.get(&path).cloned().unwrap_or_else(|| uri_of(&path));
+            self.send(publish_message(&uri, Vec::new()));
+        }
+    }
+
+    /// The URI each open file is known by in the editor, by its path.
+    fn open_uris(&self) -> HashMap<PathBuf, String> {
+        self.state.docs.values().map(|d| (d.path.clone(), d.uri.clone())).collect()
+    }
+
+    fn request(&mut self, req: Request) -> Response {
+        let id = req.id.clone();
+        let method = req.method.clone();
+        match guarded(|| self.answer(&req)) {
+            Ok(Ok(value)) => Response::new_ok(id, value),
+            Ok(Err(why)) => error(id, &why),
+            Err(panic) => error(id, &format!("{method}: the compiler stopped: {panic}")),
+        }
+    }
+
+    fn answer(&mut self, req: &Request) -> Result<Value, String> {
+        let p = &req.params;
+        let uri = p.pointer("/textDocument/uri").and_then(Value::as_str).unwrap_or("").to_string();
+        let encoding = self.encoding;
+        // what needs only the text
+        let doc_text = self.state.docs.get(&uri).map(|d| d.text.clone());
+        match req.method.as_str() {
+            "textDocument/formatting" => return Ok(doc_text.map_or(json!([]), |t| features::formatting(&t, encoding))),
+            "textDocument/documentSymbol" => return Ok(doc_text.map_or(json!([]), |t| features::document_symbols(&t, encoding))),
+            "idyll/ir" => {
+                let Some(text) = doc_text else { return Ok(Value::Null) };
+                let at = p.get("position").map_or(0, |pos| Lines::new(&text, encoding).offset_of(pos));
+                let ir = p.get("ir").and_then(Value::as_str).unwrap_or("cut");
+                return Ok(features::ir(&text, at, ir, encoding));
+            }
+            _ => {}
+        }
+        let Some(text) = doc_text else { return Ok(empty(&req.method)) };
+        let Some(path) = self.state.docs.get(&uri).map(|d| d.path.clone()) else { return Ok(empty(&req.method)) };
+        let Some((p_ix, module)) = self.state.package_of(&path) else { return Ok(empty(&req.method)) };
+        let open: HashMap<PathBuf, String> = self.open_uris();
+        let Some((pkg, facts)) = self.state.analysed(p_ix) else { return Ok(empty(&req.method)) };
+        let new_lines = Lines::new(&text, encoding);
+        let offset = p.get("position").map_or(0, |pos| new_lines.offset_of(pos));
+        // A file that does not parse is known as it was when it last did:
+        // what is outside the edit since is where it was, moved by it.
+        let (facts, shift): (Rc<Facts>, Option<Shift>) = match pkg.parsed.get(&module) {
+            Some(then) if !features::current(pkg, &facts, module) || !state::parses(&text) => {
+                let old = &then.analysis.sources.file(module).text;
+                if *old == text { (then.clone(), None) } else { (then.clone(), Some(Shift::between(old, &text))) }
+            }
+            _ => (facts, None),
+        };
+        let old_text = facts.analysis.sources.file(module).text.clone();
+        let old_lines = Lines::new(&old_text, encoding);
+        // the cursor in the text analysed
+        let old_offset = match &shift {
+            None => Some(offset),
+            Some(s) => s.to_old(offset),
+        };
+        let at_old = |o: usize| At { pkg, facts: &facts, module, text: &old_text, offset: o, encoding };
+        // an answer about the text analysed, about the text as it is now
+        let moved = |mut v: Value| -> Value {
+            if let Some(s) = &shift {
+                remap(&mut v, &uri, &old_lines, &new_lines, s);
+            }
+            v
+        };
+        let nothing = empty(&req.method);
+        Ok(match req.method.as_str() {
+            "textDocument/hover" => old_offset.map_or(nothing, |o| moved(features::hover(&at_old(o)))),
+            "textDocument/definition" => old_offset.map_or(nothing, |o| moved(features::definition(&at_old(o), &open))),
+            "textDocument/references" => {
+                let declaration = p.pointer("/context/includeDeclaration").and_then(Value::as_bool).unwrap_or(true);
+                old_offset.map_or(nothing, |o| moved(features::references(&at_old(o), declaration, &open)))
+            }
+            "textDocument/documentHighlight" => old_offset.map_or(nothing, |o| moved(features::highlights(&at_old(o)))),
+            "textDocument/prepareRename" | "textDocument/rename" if shift.is_some() => {
+                return Err("the file does not parse as it is: rename once it does".into());
+            }
+            "textDocument/prepareRename" => features::prepare_rename(&at_old(offset))?,
+            "textDocument/rename" => {
+                let to = p.get("newName").and_then(Value::as_str).unwrap_or("");
+                features::rename(&at_old(offset), to, &open)?
+            }
+            "textDocument/completion" => {
+                let at = At { pkg, facts: &facts, module, text: &text, offset, encoding };
+                features::completion(&at)
+            }
+            "textDocument/inlayHint" => {
+                let range = p.get("range").map_or((0, text.len()), |r| {
+                    (r.get("start").map_or(0, |s| new_lines.offset_of(s)), r.get("end").map_or(text.len(), |e| new_lines.offset_of(e)))
+                });
+                features::inlay_hints(&at_old(0), &text, shift.as_ref(), range)
+            }
+            "textDocument/semanticTokens/full" => features::semantic_tokens(pkg, &facts, module, &text, shift.as_ref(), encoding),
+            "textDocument/codeLens" => features::code_lenses(&uri, &pkg.read.modules[module].path, &text, encoding),
+            _ => nothing,
+        })
+    }
+}
+
+/// `v`, an answer about the old text of a file, about the new: each place
+/// in that file (a `range`, `selectionRange` or `position`, but in a
+/// location of another file) moved by `shift`, and one inside what
+/// changed to where the change starts.
+fn remap(v: &mut Value, uri: &str, old: &Lines, new: &Lines, shift: &Shift) {
+    let place = |p: &mut Value| {
+        let at = old.offset_of(p);
+        let to = shift.to_new(at).unwrap_or(shift.start());
+        *p = new.position(to);
+    };
+    match v {
+        Value::Object(map) => {
+            if let Some(other) = map.get("uri").and_then(Value::as_str)
+                && other != uri
+            {
+                return;
+            }
+            for (k, x) in map.iter_mut() {
+                match k.as_str() {
+                    "range" | "selectionRange" => {
+                        if let Some(s) = x.get_mut("start") {
+                            place(s);
+                        }
+                        if let Some(e) = x.get_mut("end") {
+                            place(e);
+                        }
+                    }
+                    "position" => place(x),
+                    _ => remap(x, uri, old, new, shift),
+                }
+            }
+        }
+        Value::Array(items) => {
+            for x in items {
+                remap(x, uri, old, new, shift);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What a request gets when there is nothing to say: what the protocol says
+/// an answer of nothing is for it.
+fn empty(method: &str) -> Value {
+    match method {
+        "textDocument/completion" => json!({ "isIncomplete": false, "items": [] }),
+        "textDocument/semanticTokens/full" => json!({ "data": [] }),
+        "textDocument/references" | "textDocument/documentHighlight" | "textDocument/inlayHint" | "textDocument/codeLens"
+        | "textDocument/documentSymbol" | "textDocument/formatting" => json!([]),
+        _ => Value::Null,
+    }
+}
+
+fn error(id: RequestId, why: &str) -> Response {
+    // (RequestFailed: the editor says it to the person)
+    Response::new_err(id, -32803, why.to_string())
+}
+
+fn publish_message(uri: &str, list: Vec<Value>) -> Message {
+    Message::Notification(Notification::new("textDocument/publishDiagnostics".into(), json!({ "uri": uri, "diagnostics": list })))
+}
+
+/// The name a diagnostic with no place of its own is about, where it is
+/// written in the package: the name it quotes (`` `x` ``), or the one it ends
+/// with (`name not in scope: x`); bound there, if it is bound in the
+/// package, or else used.
+fn named_in_message(facts: &Facts, message: &str) -> Option<(usize, (usize, usize))> {
+    let quoted = message.split('`').nth(1).filter(|_| message.matches('`').count() >= 2);
+    let last = message.rsplit(": ").next().filter(|w| !w.is_empty() && !w.contains(char::is_whitespace));
+    let name = quoted.or(last)?;
+    let index = &facts.index;
+    let text_of = |o: &names::Occ| &facts.analysis.sources.file(o.module).text[o.span.0..o.span.1];
+    let found = index.occs.iter().find(|o| o.binds && text_of(o) == name).or_else(|| index.occs.iter().find(|o| text_of(o) == name))?;
+    Some((found.module, found.span))
+}
+
+/// What is wrong with the package, by the file it is in: each diagnostic at
+/// its first label in a module of the package, the rest of its labels there
+/// as related places. One with no place of its own is put on the name it
+/// is about, where it can be told; one about the package and no name in it
+/// (a dependency that is not there) is at the top of its root module; and
+/// one about a place outside the package (the prelude's) is not said.
+fn diagnostics(pkg: &state::Package, facts: &Facts, encoding: Encoding) -> Vec<(PathBuf, Vec<Value>)> {
+    let analysis = &facts.analysis;
+    let modules = pkg.read.modules.len();
+    let mut by: Vec<Vec<Value>> = vec![Vec::new(); modules];
+    let place = |offset: usize| analysis.sources.locate(offset).filter(|(m, _)| *m < modules);
+    for d in &analysis.diagnostics {
+        let severity = match d.severity {
+            idyllic_diagnostics::Severity::Error => 1,
+            idyllic_diagnostics::Severity::Warning => 2,
+        };
+        let mut message = d.message.clone();
+        let primary = d.labels.iter().find(|l| place(l.span.start).is_some());
+        let (module, range) = match primary {
+            Some(l) => {
+                let (m, s) = place(l.span.start).expect("found");
+                let file = analysis.sources.file(m);
+                let e = l.span.end.saturating_sub(file.base).clamp(s, file.text.len());
+                if !matches!(l.message.as_str(), "" | "used here") {
+                    message = format!("{message}: {}", l.message);
+                }
+                (m, Lines::new(&file.text, encoding).range((s, e)))
+            }
+            None if d.labels.is_empty() => match named_in_message(facts, &d.message) {
+                Some((m, span)) => (m, Lines::new(&analysis.sources.file(m).text, encoding).range(span)),
+                None => (0, Lines::new(&analysis.sources.file(0).text, encoding).range((0, 0))),
+            },
+            None => continue,
+        };
+        for h in &d.help {
+            message.push('\n');
+            message.push_str(h);
+        }
+        let related: Vec<Value> = d
+            .labels
+            .iter()
+            .filter(|l| !std::ptr::eq(*l, primary.expect("a primary label")) && !l.message.is_empty())
+            .filter_map(|l| {
+                let (m, s) = place(l.span.start)?;
+                let file = analysis.sources.file(m);
+                let e = l.span.end.saturating_sub(file.base).clamp(s, file.text.len());
+                Some(json!({
+                    "location": { "uri": uri_of(&pkg.read.modules[m].disk), "range": Lines::new(&file.text, encoding).range((s, e)) },
+                    "message": l.message,
+                }))
+            })
+            .collect();
+        let mut diag = json!({ "range": range, "severity": severity, "source": "idyll", "message": message });
+        if !related.is_empty() {
+            diag["relatedInformation"] = Value::Array(related);
+        }
+        by[module].push(diag);
+    }
+    // what kept the package from being read whole, in the file opened
+    for problem in &pkg.read.problems {
+        let this = &analysis.sources.file(pkg.read.this).text;
+        by[pkg.read.this].push(json!({
+            "range": Lines::new(this, encoding).range((0, 0)),
+            "severity": 2,
+            "source": "idyll",
+            "message": problem,
+        }));
+    }
+    by.into_iter().enumerate().filter(|(_, l)| !l.is_empty()).map(|(m, l)| (pkg.read.modules[m].disk.clone(), l)).collect()
+}

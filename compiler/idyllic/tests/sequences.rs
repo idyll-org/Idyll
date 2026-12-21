@@ -1,6 +1,8 @@
 //! Sequence literals, `#[a, b, c]` (the last of phase 1): built with the
 //! constructors of whatever `@seq` type is expected, a `List` when nothing
-//! says which, and the same form as a pattern.
+//! says which, and the same form as a pattern; or, at a type with an
+//! instance of the prelude's `Sequence` (Std's `Vector`), `fromList` of the
+//! list, which is no pattern.
 
 use idyllic::pipeline::{self, Evaluation, Options};
 use idyllic_diagnostics::OutputStyle;
@@ -126,4 +128,60 @@ fn an_array_is_not_a_sequence() {
     assert_eq!(result("#[1;]\n"), "#[1;] : Array Int");
     assert_eq!(result("(#[;] : Array Int)\n"), "#[;] : Array Int");
     rejects("#[1, 2,]\n", &["parse error: a sequence's elements are separated by single commas"]);
+}
+
+const VECTOR: &str = "use Std.Collections.Vector (Vector, toList)\nuse Std.Collections.Vector as V\n\n";
+
+#[test]
+fn a_vector_is_built_through_its_sequence_instance() {
+    let list = |e: &str| result(&format!("{VECTOR}{e}\n"));
+    assert_eq!(list("toList (#[] : Vector Int)"), "Nil : List Int");
+    assert_eq!(list("toList (#[7] : Vector Int)"), "7 :: Nil : List Int");
+    assert_eq!(list("toList (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil : List Int");
+    // past a chunk of 32, so into the tree
+    let forty = (1..=40).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    assert_eq!(list(&format!("(V.len (#[{forty}] : Vector Int), V.get (#[{forty}] : Vector Int) 39)")), "(40, Just 40) : (Int, Maybe Int)");
+    // the elements are read at the element type
+    assert_eq!(list("toList (#[1, 200] : Vector UInt8)"), "1 :: 200 :: Nil : List UInt8");
+}
+
+#[test]
+fn vector_literals_nest_with_each_other_and_with_lists() {
+    let list = |e: &str| result(&format!("{VECTOR}{e}\n"));
+    assert_eq!(
+        list("toList (V.map toList (#[#[1], #[], #[2, 3]] : Vector (Vector Int)))"),
+        "(1 :: Nil) :: Nil :: (2 :: 3 :: Nil) :: Nil : List (List Int)"
+    );
+    assert_eq!(list("V.len (#[#[1, 2], #[3]] : Vector (List Int))"), "2 : Int");
+    assert_eq!(list("Std.Collections.List.map V.len (#[#[1, 2], #[3]] : List (Vector Int))"), "2 :: 1 :: Nil : List Int");
+}
+
+#[test]
+fn a_vector_literal_takes_its_element_type_from_what_it_is_given_to() {
+    // `Vector ?a`: the instance is found by `Vector` alone, and says that
+    // the elements are `?a`, which they then say is `Int`
+    let list = |e: &str| result(&format!("{VECTOR}{e}\n"));
+    assert_eq!(list("V.len #[1, 2]"), "2 : Int");
+    assert_eq!(list("toList (V.append #[1] #[2, 3])"), "1 :: 2 :: 3 :: Nil : List Int");
+    assert_eq!(list("toList (V.map (\\x -> x + 1) #[1, 2])"), "2 :: 3 :: Nil : List Int");
+    assert_eq!(list("V.len #[\\(x : Int) -> x, \\x -> x + 1]"), "2 : Int");
+    let src = format!("{VECTOR}pair : (n : Int) -> Vector Int\npair n = #[n, n * 10]\n\ntoList (pair 4)\n");
+    assert_eq!(result(&src), "4 :: 40 :: Nil : List Int");
+}
+
+#[test]
+fn a_type_of_ones_own_can_be_built_through_an_instance() {
+    let src = "data Bag = Bag Int (List Int)\n\nuse Bag.*\n\n\
+               instance Sequence Bag where\n  Element = Int\n  fromList xs = Bag (Std.Collections.List.length xs) xs\n\n\
+               count : Bag -> Int\ncount (Bag n xs) = n\n\n\
+               count #[5, 6, 7]\n";
+    assert_eq!(result(src), "3 : Int");
+}
+
+#[test]
+fn a_vector_literal_is_no_pattern() {
+    let not = "a sequence literal needs a sequence type: the type wanted here is Vector Int, which #[..] cannot build";
+    rejects(&format!("{VECTOR}f : Vector Int -> Int\nf #[] = 0\nf _ = 1\n\nf #[1]\n"), &[not]);
+    // and a type with neither `@seq` nor an instance is built by neither
+    rejects("data Bag = Bag (List Int)\n\n(#[1] : Bag)\n", &["a sequence literal needs a sequence type: the type wanted here is Bag, which #[..] cannot build"]);
 }
