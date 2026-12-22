@@ -1452,3 +1452,73 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What each program is lowered from, as this compiler checks one to run
+/// (`harness::linked_core`): checked as the program to run, linked with
+/// Std where it uses it, its metavariables solved and what it never uses
+/// left out, and written out as Core, whole.
+#[test]
+fn boot_links_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    agree_on(
+        boot(),
+        &["link", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs(),
+        |src| linked_core(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// What each program is lowered to, as Cut's text (`harness::lowered`):
+/// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
+/// as `pipeline` lowers a program it runs, unmarked, and printed. What
+/// boot/ does not lower yet is `(unsupported ..)`, counted; where this
+/// compiler refuses one, boot/ says it is beyond it too.
+#[test]
+fn boot_lowers_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    agree_on(
+        boot(),
+        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs(),
+        |src| lowered(&prelude, src),
+        |d| d.to_string(),
+    );
+}
+
+#[test]
+#[ignore]
+fn lowering_stats() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let dir = std::path::PathBuf::from(std::env::var("STATS_DIR").unwrap_or("/tmp/lowstats".into()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for (name, text) in prelude_and_std() {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    std::fs::write(dir.join("_cfg_key"), cfg_key()).unwrap();
+    let only = std::env::var("STATS_ONLY").ok();
+    for (name, src) in programs() {
+        if only.as_ref().is_some_and(|o| !name.starts_with(o.as_str())) {
+            continue;
+        }
+        std::fs::write(dir.join(format!("{name}.idl")), &src).unwrap();
+        let t = std::time::Instant::now();
+        let core = linked_core(&prelude, &src);
+        let cut = lowered(&prelude, &src);
+        let kind = cut.lines().next().unwrap_or("").to_string();
+        let kind = if kind.starts_with('(') { kind } else { "cut".to_string() };
+        *counts.entry(kind).or_default() += 1;
+        std::fs::write(dir.join(format!("{name}.core")), &core).unwrap();
+        std::fs::write(dir.join(format!("{name}.cut")), &cut).unwrap();
+        let ms = t.elapsed().as_millis();
+        if ms > 2000 {
+            eprintln!("slow: {name} {ms}ms");
+        }
+    }
+    eprintln!("{counts:?}");
+}

@@ -2141,10 +2141,11 @@ checkGroupIn t ctx g =
 checkNonRec : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (sigM : Maybe HTerm) -> (rhs : HTerm) -> (Ctx, Pending, Maybe (String, Core)) ! Checks
 checkNonRec t ctx x sigM rhs =
   let top = getRef t.lets == 0 in
+  let mark = V.lengthL (getRef t.recDefs) in
   let checked = (case sigM of { Nothing -> inferNonRec t ctx x rhs top; Just sig0 -> checkSigNonRec t ctx rhs sig0 }) in
   case checked of
     (rhsC0, ty0, usage, declared) ->
-      let rhsC = (if top then (let _ = settleDeferred t in specialize t ctx (resolve t rhsC0 ctx.lvl) ctx.lvl) else rhsC0) in
+      let rhsC = (if top then (let _ = settleDeferred t in let _ = resolveRecDefs t mark in let _ = specializeRecDefs t ctx mark in specialize t ctx (resolve t rhsC0 ctx.lvl) ctx.lvl) else rhsC0) in
       let _ = (if top then settleDefinition t else ()) in
       let does = (case effectsOf t usage of
         Just effects -> Just effects
@@ -2196,13 +2197,14 @@ checkSigNonRec t ctx rhs sig0 =
 
 checkRec : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> (Ctx, Pending, Maybe (String, Core)) ! Checks
 checkRec t ctx bs =
+  let mark = V.lengthL (getRef t.recDefs) in
   let sigs = recSigs t ctx bs in
   case declareAll t ctx bs sigs Nil of
     (ctxRec, own) ->
       case checkMembers t ctxRec bs sigs own Nil uNone of
         (members0, rhs) ->
           let top = getRef t.lets == 0 in
-          let members = (if top then (let _ = settleDeferred t in resolveMembers t ctxRec members0) else members0) in
+          let members = (if top then (let _ = settleDeferred t in let _ = resolveRecDefs t mark in let _ = specializeRecDefs t ctxRec mark in resolveMembers t ctxRec members0) else members0) in
           let sound = (if top then closeDefinitionOf t ctxRec (namedMembers own sigs) else True) in
           let _ = (if top then noteInstances t ctxRec members else ()) in
           let vouched = allVouched t own in
@@ -2315,7 +2317,7 @@ checkMembers t ctx (HBind x sigM r linear :: bs) (s :: ss) (u :: us) members rhs
       let _ = (if getRef t.lets == 0 then (case effectsOf t usage of { Just e -> err t "EffectNotAllowed"; Nothing -> () }) else ()) in
       let members2 = (case u of
         Just un ->
-          let _ = setRef t.recDefs (V.snoc (getRef t.recDefs) (RecDef { rdUnique = un, rdName = idText x, rdLvl = ctx.lvl, rdCore = core, rdLocal = getRef t.lets > 0, rdFrom = getRef t.localFrom })) in
+          let _ = setRef t.recDefs (V.snoc (getRef t.recDefs) (RecDef { rdUnique = un, rdName = idText x, rdLvl = ctx.lvl, rdCore = core, rdLocal = getRef t.lets > 0, rdFrom = getRef t.localFrom, rdTy = Nothing })) in
           V.snoc members (un, core)
         Nothing -> members) in
       checkMembers t ctx bs ss us members2 (uAdd rhs usage)
@@ -4483,6 +4485,25 @@ namedAt ctx kept base depth = case kept of
     Just (Const c ty) -> Just kept
     _ -> Nothing)
   _ -> Just kept
+
+-- The recursive definitions recorded since `mark`, their placeholders
+-- written over (`resolve_rec_defs`).
+@pub
+resolveRecDefs : (t : Tc) -> (mark : Int) -> () ! Checks
+resolveRecDefs t mark =
+  if M.null (getRef t.chosen) then ()
+  else setRef t.recDefs (recDefsFrom mark 0 (getRef t.recDefs) (\(d : RecDef) -> { d | rdCore = resolve t d.rdCore d.rdLvl }))
+
+-- The same, specialized (`specialize_rec_defs`).
+@pub
+specializeRecDefs : (t : Tc) -> (ctx : Ctx) -> (mark : Int) -> () ! Checks
+specializeRecDefs t ctx mark =
+  if M.null (getRef t.methods) or M.null (getRef t.instanceFields) then ()
+  else setRef t.recDefs (recDefsFrom mark 0 (getRef t.recDefs) (\(d : RecDef) -> { d | rdCore = specialize t ctx d.rdCore d.rdLvl }))
+
+recDefsFrom : (mark : Int) -> (i : Int) -> (ds : List RecDef) -> (f : (d : RecDef) -> RecDef ! Checks) -> List RecDef ! Checks
+recDefsFrom mark i Nil f = Nil
+recDefsFrom mark i (d :: rest) f = (if i >= mark then f d else d) :: recDefsFrom mark (i + 1) rest f
 
 @pub
 specialize : (t : Tc) -> (ctx : Ctx) -> (core : Core) -> (base : Int) -> Core ! Checks

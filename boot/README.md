@@ -18,7 +18,8 @@ come here (*front/'s features, to port*, below).
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 832 it refuses among them, and 100 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 125 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
-| Cut | | |
+| Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
+| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl` | first slice: agrees with `idyllic-cut`'s `lower` byte for byte on 635 of the 827 programs it lowers, and on the 1090 it does not (an error, or nothing to run); 192 are left `(unsupported ..)`, with the 21 it refuses |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
@@ -65,6 +66,8 @@ cd boot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.i
 cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
 cd boot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast' $PWD/f.idl
 cd boot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd boot && idyll run -- link --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd boot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
 ```
 
 A package is named by a manifest: its name on the first line, then each
@@ -481,8 +484,69 @@ uniques) made it a list: boot/ uses `OrdMap`, the same functions on an AVL
 tree. Std checks in boot/ in about half a minute (in Rust, in twelve
 seconds), and the corpus with it in a minute and a quarter.
 
-What is next: the checker is done; then the lowering to Cut
-(`idyllic-cut`), and then the driver.
+What is next: the checker is done, and the lowering to Cut begun (below);
+then the driver.
+
+## Linking
+
+What a program is lowered from (`idyllic::pipeline`'s `finish`): the
+program checked as the one to run (`Check.checkEntry`, `check_module`'s
+`entry`: a module with a `main` and no expression runs `main ()`), its
+elaborated Core kept as the Rust checker keeps it (`Packages.Checked`, the
+Rust `TypeCheckResult`: the prelude's top-level definitions and the
+program's as `let`s round its expression, the recursive ones apart, the
+uniques of the `let`s, which are pure, every name's symbol), what each
+placeholder stood for written over and each method of a known instance
+specialized in the recursive definitions too (`Elab.resolveRecDefs`,
+`specializeRecDefs`), and, where it uses Std (`Link.uses`), linked with
+it (`Packages.link`: each package's code, `Packages.Code`, put in the
+slots after those before it, its variables renumbered and its constants
+for others' definitions made the variables they are). Then, as the
+lowering starts: `showInt` kept where the answer is shown, the holes
+solved away, and what nothing uses left out (`Link.prune`, `prune.rs`).
+`IdyllBoot link` writes that Core out whole, every note and name in it,
+as `tests/support/differential.rs`'s `linked_core` does
+(`boot_links_as_this_compiler_does`). A local definition's copy is named
+after the program's own uniques, as the Rust checker names it.
+
+## Cut
+
+`IdyllBoot lower` lowers that program to Cut and writes its text as
+`idyllic-cut`'s `print.rs` does (`Cut.idl`), compared with what
+`idyllic_cut::lower::lower` makes of the same program, unmarked
+(`boot_lowers_as_this_compiler_does`, `harness::lowered`).
+
+`Typer.idl` is `typer.rs`, whole: the type of a term worked out again
+from the notes the elaborator left and the checker's tables, and how a
+value of it is represented (`TRep`), what a head is given and gives back
+(`walk`), the scope inside an alternative with what matching says of the
+variables (`altScope`, `indices`), what a term performs, what an answer
+looks like written out (`shown`). One thing it does not as Rust does: a
+`let`'s value is worked out where it is bound, not when a type first asks
+(boot/ has no lazy slot).
+
+`Lower.idl` is `lower.rs` with `lower/show.rs`, function for function, in
+the order of their names (every fresh name is numbered as the Rust one
+numbers it): definitions as `def`s and `val`s, terms in continuation-
+passing style, descriptors for type parameters, closures and closures
+generic in a type, local recursive definitions lifted, the rounds that
+learn what a part made a `def` of its own wants, `def`s made of what is
+under a constructor that holds a type, functions given two values at once,
+partial applications, constructors, `case`, handlers and the resumptions
+of operations with types of their own, values put in and taken out of
+`any`, the natives that are the runtime's primitives, the answer shown
+(data, tuples, strings escaped, arrays), and the table.
+
+What it leaves `(unsupported ..)` for the next slices, with how many of
+the corpus each holds: types that compute (`Of b`, `Rep::Stuck`/`Of`/
+`Field`: a descriptor worked out of a type at run time, 99 + 13 + 13);
+functions made ones of `any` (`converted`, 28); records with fields that
+are types (dictionaries with associated types, 23); natives the runtime
+has no primitive for (`lower/natives.rs`: `arrayToList`, the mutable
+arrays, `stringByteAt`, `threadSpawn`, 19); `Float32` literals (7); and
+what the Rust lowering refuses itself (21: boot/ does not say why yet).
+`check::certain`, which holds the Cut made to its representations, is
+not ported: no program of the corpus fails it.
 
 ## front/'s features, to port
 
@@ -621,3 +685,11 @@ the language's roadmap. So far:
   a native added or changed in Rust is written out again by
   `IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table`,
   from `compiler/`.
+- `then`, `with` and `of` are keywords: none can name a variable (`thenS`,
+  `by`, `ofv`).
+- Two definitions of one name in a module (`applyArgs` twice in
+  `Lower.idl`) made the Rust compiler run past 8 GB checking the module,
+  rather than say so: when a build of boot/ eats memory, look for one.
+- A lowering's continuations are closures, `(p : Producer) -> Statement !
+  Checks`, as the Rust lowering's `Then`s are: each moves into the
+  statement it makes, and the fresh names come out in the Rust order.
