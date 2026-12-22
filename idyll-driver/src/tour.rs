@@ -847,6 +847,59 @@ noFin i impossible"),
 nope n impossible", "not impossible"),
         ],
     },
+    Step {
+        title: "Views and with",
+        section: Section::Matching,
+        text: &[
+            "A view says something about a value in a type: `Parity n` says",
+            "`n` is twice some `k`, or one more. `f n with e` matches on what",
+            "`e` is, in equations of its own; `...` is the equation's own",
+            "patterns again. Matching `Even k` teaches the checker that `n`",
+            "is `dbl k`, as matching a vector teaches it the length.",
+        ],
+        examples: &[
+            ok("dbl : Nat -> Nat
+dbl Z = Z
+dbl (S k) = S (S (dbl k))"),
+            ok("data Parity : Nat -> Type where
+  Even : (k : Nat) -> Parity (dbl k)
+  Odd : (k : Nat) -> Parity (S (dbl k))
+use Parity.*"),
+            ok("parity : (n : Nat) -> Parity n
+parity Z = Even Z
+parity (S Z) = Odd Z
+parity (S (S n)) with parity n
+  ... | Even k = Even (S k)
+  ... | Odd k = Odd (S k)"),
+            ok("halveNat : Nat -> Nat
+halveNat n with parity n
+  ... | Even k = k
+  ... | Odd k = k"),
+            ok("halveNat (S (S (S (S (S Z)))))"),
+        ],
+    },
+    Step {
+        title: "Patterns by name",
+        section: Section::Matching,
+        text: &[
+            "A definition marked `@match_pattern` can be named in a pattern:",
+            "matching unfolds it to its constructors, so the pattern is",
+            "checked, and covers its cases, as if it were written out.",
+        ],
+        examples: &[
+            ok("@match_pattern
+two : Nat
+two = S (S Z)"),
+            rejected("label : (n : [0..1] Nat) -> String
+label Z = \"zero\"
+label two = \"two\"", "the patterns do not cover every case"),
+            ok("label : (n : [0..1] Nat) -> String
+label Z = \"zero\"
+label two = \"two\"
+label _ = \"some\""),
+            ok("label (S (S Z))"),
+        ],
+    },
     // -----------------------------------------------------------------------
     // Effects
     // -----------------------------------------------------------------------

@@ -1,7 +1,8 @@
 //! Conditional compilation, `@cfg(..)`: what a declaration's condition
 //! leaves out under a package's [`Cfg`] is gone before anything else reads
-//! it (see `idyllic_parser::cfg`). Not part of the corpora boot/ is
-//! compared over, since boot/ does not read `@cfg` yet.
+//! it (see `idyllic_parser::cfg`). boot/ reads `@cfg` too, and is compared
+//! with this compiler on its own corners of it (`tests/boot.rs`'s
+//! `CFG_CORNERS`), each under several configurations.
 
 use idyllic::pipeline::{self, ModuleFile, Options, PackageSource};
 use idyllic_diagnostics::OutputStyle;

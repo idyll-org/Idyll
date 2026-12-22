@@ -94,6 +94,8 @@ const WHOLE: Elem = Child(TERM, false);
 const GROUPED: Elem = Group(&[WHOLE]);
 /// A body after its `=` or `->`, or under it a level in.
 const BODY: Elem = IndentBy(UNIT, &[LINE, GROUPED]);
+/// What an equation gives.
+const RHS: Elem = Child(&[Kind::Plain, Kind::Guards, Kind::WithRhs], false);
 
 /// The rule of a node of this kind.
 fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
@@ -104,7 +106,18 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         Kind::WrittenSemi => &[TIGHT, Tok(";")],
         Kind::Plain => &[Tok("="), BODY],
         // guards a line each, a level in
-        Kind::Line => &[WHOLE, EFFECTS, Child(&[Kind::Plain, Kind::Guards], false), Child(&[Kind::WhereClause], false)],
+        Kind::Line => &[WHOLE, EFFECTS, RHS, Child(&[Kind::WhereClause], false)],
+        // `with e`, and its equations under it a level in, a line each
+        Kind::WithRhs => &[
+            Tok("with"),
+            GROUPED,
+            OPENS,
+            IndentBy(UNIT, &[NEWLINE, Child(&[Kind::WithClause, Kind::WrittenSemi, Kind::LaidSemi], true)]),
+            CLOSES,
+        ],
+        Kind::WithClause => &[Child(&[Kind::Ellipsis, Kind::Lam, Kind::LetE, Kind::CaseE, Kind::IfE, Kind::HandleE, Kind::Op], false), Child(&[Kind::WithPat], true), RHS, Child(&[Kind::WhereClause], false)],
+        Kind::Ellipsis => &[Tok("...")],
+        Kind::WithPat => &[Tok("|"), Group(&[Child(&[Kind::Chain], false)])],
         // a `where` under its equation, a level in, and its declarations a
         // level further
         Kind::WhereClause => &[IndentBy(UNIT, &[NEWLINE, Tok("where"), OPENS, DECLARATIONS, CLOSES])],

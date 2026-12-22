@@ -445,6 +445,18 @@ pub enum Native {
     /// `String -> Maybe (Array UInt8)`: hex digits, two a byte, either
     /// case; `Nothing` for an odd count or anything else
     BytesFromHex,
+    /// `Compact : Type -> Type`: a value in a compact region, memory the
+    /// collector treats as one object (see `Std.Compact`)
+    Compact,
+    /// `{a : Type} -> (x : [] a) -> Compact a`: `x` copied into a new region
+    CompactMake,
+    /// `{a : Type} -> Compact a -> a`: the value in a region, not copied
+    CompactGet,
+    /// `{a b : Type} -> Compact a -> (x : [] b) -> Compact b`: `x` copied
+    /// into `a`'s region, sharing what of it is there already
+    CompactAdd,
+    /// `{a : Type} -> Compact a -> Int`: the bytes the region holds
+    CompactSize,
     /// An operation on numbers of one type, `int8Add : Int8 -> Int8 ->
     /// Int8`: what the prelude's instances for the sized integers and
     /// the floats are made of (see [`num`]).
@@ -453,7 +465,7 @@ pub enum Native {
 
 impl Native {
     /// The natives with a name of their own, which are not [`Native::Num`].
-    pub const NAMED: [Native; 75] = [
+    pub const NAMED: [Native; 80] = [
         Native::Array,
         Native::ArrayLen,
         Native::ArrayAt,
@@ -529,6 +541,11 @@ impl Native {
         Native::StmNest,
         Native::StmMerge,
         Native::StmRollback,
+        Native::Compact,
+        Native::CompactMake,
+        Native::CompactGet,
+        Native::CompactAdd,
+        Native::CompactSize,
     ];
 
     /// Every native there is.
@@ -616,6 +633,11 @@ impl Native {
             Native::StmNest => "stmNest",
             Native::StmMerge => "stmMerge",
             Native::StmRollback => "stmRollback",
+            Native::Compact => "Compact",
+            Native::CompactMake => "compact",
+            Native::CompactGet => "getCompact",
+            Native::CompactAdd => "compactAdd",
+            Native::CompactSize => "compactSize",
         }
     }
 
@@ -625,7 +647,7 @@ impl Native {
 
     /// A type constructor, rather than an operation: erased at run time.
     pub fn is_type(self) -> bool {
-        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar)
+        matches!(self, Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact)
     }
 
     /// A type whose values are linear: never shared, so changed in place
@@ -693,7 +715,7 @@ impl Native {
     pub fn arity(self) -> usize {
         match self {
             Native::Num(op, _) => op.arity(),
-            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar => 0,
+            Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact => 0,
             Native::ThreadSpawn
             | Native::ThreadAwait
             | Native::ThreadYield
@@ -739,7 +761,10 @@ impl Native {
             | Native::FfiAnswerText
             | Native::ProcessStatus
             | Native::ProcessStdout
-            | Native::ProcessStderr => 1,
+            | Native::ProcessStderr
+            | Native::CompactMake
+            | Native::CompactGet
+            | Native::CompactSize => 1,
             Native::ArrayAt
             | Native::ArrayPush
             | Native::ArrayConcat
@@ -748,7 +773,8 @@ impl Native {
             | Native::SetRef
             | Native::StringByteAt
             | Native::StringCompare
-            | Native::EnvVarOf => 2,
+            | Native::EnvVarOf
+            | Native::CompactAdd => 2,
             Native::ArrayGetOr
             | Native::ArraySet
             | Native::ArraySlice

@@ -40,6 +40,9 @@ pub(super) struct LinearWant {
     pub lvl: Lvl,
     pub given: Rc<Value>,
     pub param: String,
+    /// what is wanted of it: that it be no linear type, or (the same check,
+    /// made at the same places) one a compact region may hold
+    pub want: crate::compact::Want,
 }
 
 /// A use of something whose type is not all known yet: of a variable, as
@@ -170,20 +173,41 @@ impl Checker {
     /// function type whose body is `cod`, a type: if the function may share
     /// a value of that type, the argument is to be no linear type, which is
     /// checked once what it is is known.
+    ///
+    /// And if the function answers a `Compact` of values of that type, the
+    /// argument is to be a type a compact region may hold (see
+    /// [`compact`](super::compact)).
     pub(super) fn note_linear_want(&mut self, ctx: &Ctx, node: NodeId, name: &str, dom: &VTy, cod: &super::value::Closure, given: Rc<Value>) {
-        if !matches!(*self.force(dom.clone()), Value::Type(_)) || !self.shares(ctx.lvl, name, cod) {
+        use crate::compact::Want;
+        if !matches!(*self.force(dom.clone()), Value::Type(_)) {
             return;
         }
-        self.linear_wants.push(LinearWant { node, lvl: ctx.lvl, given, param: name.to_string() });
+        if self.shares(ctx.lvl, name, cod) {
+            self.linear_wants.push(LinearWant { node, lvl: ctx.lvl, given: given.clone(), param: name.to_string(), want: Want::Unshared });
+        }
+        if self.compacts(ctx.lvl, name, cod) {
+            self.linear_wants.push(LinearWant { node, lvl: ctx.lvl, given, param: name.to_string(), want: Want::Compactable });
+        }
     }
 
     /// The type parameters given what may be linear types: each that is one
-    /// is an error.
+    /// is an error. And those given what a compact region is to hold: each
+    /// that could hold what changes or runs.
     pub(super) fn check_linear_wants(&mut self) {
         for w in std::mem::take(&mut self.linear_wants) {
-            if self.is_linear(&w.given) {
-                let ty = self.quote(w.lvl, w.given.clone());
-                self.error(w.node, TypeErrorKind::LinearInstance { ty, param: w.param });
+            match w.want {
+                crate::compact::Want::Unshared => {
+                    if self.is_linear(&w.given) {
+                        let ty = self.quote(w.lvl, w.given.clone());
+                        self.error(w.node, TypeErrorKind::LinearInstance { ty, param: w.param });
+                    }
+                }
+                crate::compact::Want::Compactable => {
+                    if let Some(what) = self.uncompactable(&w.given) {
+                        let ty = self.quote(w.lvl, w.given.clone());
+                        self.error(w.node, TypeErrorKind::Uncompactable { ty, what });
+                    }
+                }
             }
         }
     }
