@@ -109,6 +109,19 @@ record CtorInfo = { ciName : String, ciData : Int, ciTag : Int, ciParams : Int, 
 @pub
 record RecDef = { rdUnique : Int, rdName : String, rdLvl : Int, rdCore : Core, rdLocal : Bool, rdFrom : Int }
 
+-- What is known of a declared effect: its name, the kinds of its
+-- parameters (each under the ones before), its operations in order.
+@pub
+record EffectInfo = { eiName : String, eiKinds : List Core, eiOps : List Int }
+
+-- What is known of an operation: its name, its effect's unique, its place
+-- among the effect's operations, how many erased arguments come before the
+-- ones it takes (the effect's parameters, then its own implicit ones), how
+-- many it takes after those, and whether a handler may resume it more than
+-- once (`@many`).
+@pub
+record OpInfo = { oiName : String, oiEffect : Int, oiIndex : Int, oiErased : Int, oiArity : Int, oiMany : Bool }
+
 @pub
 record Tc = {
   metas : Ref (Map Int MetaEntry),
@@ -165,8 +178,9 @@ record Tc = {
   methodNames : Ref (Map Int String),
   -- which of each data type's parameters it uses strictly positively
   positiveParams : Ref (Map Int (List Bool)),
-  -- the effects (the prelude's), which this checker does not declare
-  effectNames : Ref (Map Int Bool),
+  -- the effects declared, and their operations, by unique
+  effectInfos : Ref (Map Int EffectInfo),
+  opInfos : Ref (Map Int OpInfo),
   -- the recursive definitions known to terminate, which unfold
   transparent : Ref (Map Int Unfold),
   -- the auto arguments waiting for their types: the placeholder, the
@@ -207,7 +221,7 @@ newTc prelude firstUnique = Tc {
   hints = newRef M.empty, traits = newRef M.empty, methods = newRef M.empty, quantified = newRef Nil,
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
-  natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectNames = newRef M.empty, transparent = newRef M.empty,
+  natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
   deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty }
 
 -- A checker that starts where `t` is, with cells of its own.
@@ -228,7 +242,7 @@ copyTc t = Tc {
   placeholders = newRef (getRef t.placeholders), recorded = newRef M.empty, printLinear = newRef (getRef t.printLinear),
   natives = newRef (getRef t.natives), seqs = newRef (getRef t.seqs), unsaidWhat = newRef (getRef t.unsaidWhat),
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
-  positiveParams = newRef (getRef t.positiveParams), effectNames = newRef (getRef t.effectNames), transparent = newRef (getRef t.transparent),
+  positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
   instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy) }
 
@@ -278,7 +292,8 @@ restoreTc t s =
   let _ = setRef t.inPrelude (getRef s.inPrelude) in
   let _ = setRef t.methodNames (getRef s.methodNames) in
   let _ = setRef t.positiveParams (getRef s.positiveParams) in
-  let _ = setRef t.effectNames (getRef s.effectNames) in
+  let _ = setRef t.effectInfos (getRef s.effectInfos) in
+  let _ = setRef t.opInfos (getRef s.opInfos) in
   let _ = setRef t.transparent (getRef s.transparent) in
   let _ = setRef t.deferredAutos (getRef s.deferredAutos) in
   let _ = setRef t.chosen (getRef s.chosen) in
