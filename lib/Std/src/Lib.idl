@@ -53,6 +53,10 @@
 --                     prelude's effects; other programs run
 --   Bench             timing code: calibrated, warmed up,
 --                     sampled, and reported as a table
+--   Terminal          the terminal a key at a time: raw mode, keys, pastes,
+--                     its size
+--   Net, Tls          TCP sockets, and TLS sessions over them
+--   Http              HTTP/1.1, a server and a client
 --   Path              paths as strings: joining, splitting, normalising
 --   Log               what a program says it is doing, at a level: the
 --                     prelude's `Log`, captured, silenced or filtered

@@ -1,0 +1,235 @@
+-- The terminal a key at a time -- what a line editor, a REPL or anything
+-- drawn on the screen is written over.
+--
+--   use Std.Terminal as Term
+--   use Std.Terminal (Event, Code, Key)
+--
+--   echoKeys : () -> () ! Eff
+--   echoKeys u = case Term.nextEvent () of
+--     Event.Closed -> ()
+--     Event.Pressed k ->
+--       if k.ctrl and k.code == Code.Character "c" then ()
+--       else let p = putStrLn (debug k) in echoKeys ()
+--     other -> echoKeys ()
+--
+--   main : () -> () ! Eff
+--   main u = Term.withRawMode echoKeys
+--
+-- Ordinarily a terminal hands a program whole lines, echoes what is typed
+-- and turns Ctrl-C into a signal. In **raw mode** it does none of that:
+-- each key arrives as it is pressed, unechoed, and Ctrl-C is a key like any
+-- other. `withRawMode` runs a function that way and puts the terminal back
+-- after; the runtime puts it back too when the program ends, however it
+-- ends, so a failure does not leave a shell nobody can type into. Output is
+-- as it always is: `putStrLn` still starts a new line.
+--
+-- `nextEvent` waits for what happens next: a key, with what was held; text
+-- pasted, all of it at once, so that its newlines are text and not Enter;
+-- the terminal changing size; or the input closing. Enter and Ctrl-J are
+-- told apart, as are Tab and Shift-Tab, and Alt with a key is that key with
+-- `alt`. A character arrives whole however many bytes it is.
+--
+-- All of it is the prelude's `Terminal` effect (`rawMode`, `readKey`,
+-- `terminalSize`), which the runtime answers and `Eff` includes, so it is
+-- handled like any other: `withEvents` runs a function with a list of
+-- events for its input and no terminal at all, which is how a program that
+-- reads keys is tested.
+--
+-- Unix only, so far. On Windows `enterRaw` answers `False`, and a program
+-- that asks first can fall back to `readLine`.
+
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.Num.Bits (testBit)
+
+-- What was pressed. A character is its text: one letter, or one emoji.
+@pub
+@derive(Debug, PartialEq)
+data Code
+  = Character String
+  | Enter
+  | Tab
+  | Backspace
+  | Delete
+  | Escape
+  | Up
+  | Down
+  | Left
+  | Right
+  | Home
+  | End
+  | PageUp
+  | PageDown
+  | Insert
+  | Function Int
+
+-- A key, and what was held with it.
+@pub
+record Key = { code : Code, ctrl : Bool, alt : Bool, shift : Bool }
+
+instance PartialEq Key where
+  a == b = keyCode a == keyCode b and keyCtrl a == keyCtrl b and keyAlt a == keyAlt b and keyShift a == keyShift b
+
+instance Debug Key where
+  debug k = "Key { code = " ++ debug (keyCode k) ++ ", ctrl = " ++ debug (keyCtrl k) ++ ", alt = " ++ debug (keyAlt k) ++ ", shift = " ++ debug (keyShift k) ++ " }"
+
+-- What was pressed.
+@pub
+keyCode : (k : Key) -> Code
+keyCode k = k.code
+
+-- Whether Ctrl was held.
+@pub
+keyCtrl : (k : Key) -> Bool
+keyCtrl k = k.ctrl
+
+-- Whether Alt was held.
+@pub
+keyAlt : (k : Key) -> Bool
+keyAlt k = k.alt
+
+-- Whether Shift was held.
+@pub
+keyShift : (k : Key) -> Bool
+keyShift k = k.shift
+
+-- What `nextEvent` answers. After `Resized`, `size` says what to.
+@pub
+@derive(Debug, PartialEq)
+data Event = Pressed Key | Pasted String | Resized | Closed
+
+-- `code` with nothing held.
+@pub
+key : (code : Code) -> Key
+key code = Key { code = code, ctrl = False, alt = False, shift = False }
+
+-- Ctrl with a letter: `ctrl "f"`.
+@pub
+ctrl : (letter : String) -> Key
+ctrl letter = Key { code = Code.Character letter, ctrl = True, alt = False, shift = False }
+
+-- Alt with a key.
+@pub
+alt : (code : Code) -> Key
+alt code = Key { code = code, ctrl = False, alt = True, shift = False }
+
+-- Enter raw mode: whether the terminal took it. `False` when standard
+-- input is not a terminal -- a file, a pipe -- or cannot be driven this way.
+@pub
+enterRaw : () -> Bool ! {Terminal | e}
+enterRaw u = rawMode True
+
+-- Put the terminal back as it was.
+@pub
+leaveRaw : () -> () ! {Terminal | e}
+leaveRaw u = let b = rawMode False in ()
+
+-- Run `body` in raw mode, and put the terminal back after.
+@pub
+withRawMode : {a : Type} -> (body : (u : ()) -> a ! {Terminal | e}) -> a ! {Terminal | e}
+withRawMode body =
+  let on = rawMode True in
+  let answer = body () in
+  let off = rawMode False in
+  answer
+
+-- Columns and rows, or `(0, 0)` where there is no terminal to ask.
+@pub
+size : () -> (Int, Int) ! {Terminal | e}
+size u = terminalSize ()
+
+-- Wait for the next key, paste or change of size.
+@pub
+nextEvent : () -> Event ! {Terminal | e}
+nextEvent u = decode (readKey ())
+
+-- Wait for the next key, passing over anything else. `Nothing` once the
+-- input has closed.
+@pub
+@terminating
+nextKey : () -> Maybe Key ! {Terminal | e}
+nextKey u = case nextEvent () of
+  Event.Pressed k -> Just k
+  Event.Closed -> Nothing
+  other -> nextKey ()
+
+-- Run `body` with `events` for its input and no terminal: once they are
+-- used up every `nextEvent` answers `Closed`. Raw mode is taken to succeed,
+-- and the terminal to be 80 by 24.
+@pub
+withEvents : {a : Type} -> (events : Vector Event) -> (body : (u : ()) -> a ! {Terminal | e}) -> a ! e
+withEvents events body = fed events body 0
+
+-- (each clause a function of the next event's place, as `State`'s are of
+-- the state)
+fed : {a : Type} -> (events : Vector Event) -> (body : (u : ()) -> a ! {Terminal | e}) -> ((next : Int) -> a ! e) ! e
+fed events body = handle body () with
+  return x -> \(next : Int) -> x
+  readKey u k -> \(next : Int) -> k (encode (V.get events next)) (next + 1)
+  rawMode on k -> \(next : Int) -> k True next
+  terminalSize u k -> \(next : Int) -> k (80, 24) next
+
+-- --- what crosses to the runtime ---------------------------------------------
+--
+-- An event is `(code, text, modifiers)` there, the prelude's
+-- `TerminalEvent`: the runtime's numbers.
+
+decode : (raw : TerminalEvent) -> Event
+decode (TerminalEvent.TerminalEvent n text held) =
+  if n == 0 then Event.Closed
+  else if n == 20 then Event.Resized
+  else if n == 21 then Event.Pasted text
+  else Event.Pressed (Key { code = codeOf n text, shift = testBit held 0, alt = testBit held 1, ctrl = testBit held 2 })
+
+codeOf : (n : Int) -> (text : String) -> Code
+codeOf n text =
+  if n == 1 then Code.Character text
+  else if n == 2 then Code.Enter
+  else if n == 3 then Code.Tab
+  else if n == 4 then Code.Backspace
+  else if n == 5 then Code.Delete
+  else if n == 7 then Code.Up
+  else if n == 8 then Code.Down
+  else if n == 9 then Code.Left
+  else if n == 10 then Code.Right
+  else if n == 11 then Code.Home
+  else if n == 12 then Code.End
+  else if n == 13 then Code.PageUp
+  else if n == 14 then Code.PageDown
+  else if n == 15 then Code.Insert
+  else if n >= 100 then Code.Function (n - 100)
+  else Code.Escape
+
+encode : (event : Maybe Event) -> TerminalEvent
+encode Nothing = TerminalEvent.TerminalEvent 0 "" 0
+encode (Just Event.Closed) = TerminalEvent.TerminalEvent 0 "" 0
+encode (Just Event.Resized) = TerminalEvent.TerminalEvent 20 "" 0
+encode (Just (Event.Pasted text)) = TerminalEvent.TerminalEvent 21 text 0
+encode (Just (Event.Pressed k)) =
+  let held = (if keyShift k then 1 else 0) + (if keyAlt k then 2 else 0) + (if keyCtrl k then 4 else 0) in
+  let pair = codeNumber (keyCode k) in
+  TerminalEvent.TerminalEvent (numberOf pair) (textOf pair) held
+
+numberOf : (p : (Int, String)) -> Int
+numberOf (n, t) = n
+
+textOf : (p : (Int, String)) -> String
+textOf (n, t) = t
+
+codeNumber : (c : Code) -> (Int, String)
+codeNumber (Code.Character text) = (1, text)
+codeNumber Code.Enter = (2, "")
+codeNumber Code.Tab = (3, "")
+codeNumber Code.Backspace = (4, "")
+codeNumber Code.Delete = (5, "")
+codeNumber Code.Escape = (6, "")
+codeNumber Code.Up = (7, "")
+codeNumber Code.Down = (8, "")
+codeNumber Code.Left = (9, "")
+codeNumber Code.Right = (10, "")
+codeNumber Code.Home = (11, "")
+codeNumber Code.End = (12, "")
+codeNumber Code.PageUp = (13, "")
+codeNumber Code.PageDown = (14, "")
+codeNumber Code.Insert = (15, "")
+codeNumber (Code.Function f) = (100 + f, "")
