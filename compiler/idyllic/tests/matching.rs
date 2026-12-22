@@ -531,6 +531,61 @@ fn a_recursion_through_a_chain_of_definitions_is_checked_without_spelling_it_out
     assert_eq!(checked_within_bounds(format!("{}{local}", chain(6))), Vec::<String>::new());
 }
 
+/// `h0` to `h{depth}`, each calling the one before at two different
+/// arguments, `hk x = h(k-1) x + h(k-1) (x + 1)`: a normal form of `2^depth`
+/// parts, of which `depth^2` are different.
+fn calls_twice(depth: usize) -> String {
+    let mut src = String::from("h0 : Int -> Int\nh0 x = x + 1\n\n");
+    for k in 1..=depth {
+        src += &format!("h{k} : Int -> Int\nh{k} x = h{} x + h{} (x + 1)\n\n", k - 1, k - 1);
+    }
+    src
+}
+
+/// A recursion through `step` that calls [`calls_twice`]'s chain.
+fn looping(depth: usize) -> String {
+    format!("{}loop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h{depth} acc)\n\n", calls_twice(depth))
+}
+
+// A definition left in twice, an older version above the newer, each with
+// its signature, in a recursion that says it may diverge: the two were one
+// definition, of the first's equations and the second's, checked against
+// the second's signature; with one parameter fewer than the arrows before
+// its `! Div` the group was not seen to say so, and was normalised, the
+// chain's 2^20 parts and all: 2 GB, and a `step may not terminate`.
+#[test]
+fn a_definition_left_in_twice_is_said_so_without_checking_more() {
+    let old = "step : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n\n";
+    let new = "step : Int -> Int -> Int ! Div\nstep n acc = loop (n - 1) acc\n\n";
+    let diagnostics = checked_within_bounds(format!("{}{old}{new}1\n", looping(20)));
+    assert_eq!(diagnostics, ["duplicate binding of step: bound again here"]);
+}
+
+// The older one alone: it says `! Div` with a parameter left to its body.
+#[test]
+fn a_recursion_that_says_div_with_a_parameter_left_to_its_body_is_not_normalised() {
+    let src = format!("{}step : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n\n1\n", looping(20));
+    assert_eq!(checked_within_bounds(src), Vec::<String>::new());
+}
+
+// A recursion that ends, and calls the chain: its body is normalised, each
+// call of the chain's evaluated once for each argument made the same way
+// (`Checker::consing`), not once for each of the 2^20 ways down it.
+#[test]
+fn a_recursion_through_a_chain_that_never_calls_back_is_checked_without_spelling_it_out() {
+    let src = format!(
+        "{}loop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop (n - 1) (h20 acc)\n\n1\n",
+        calls_twice(20)
+    );
+    assert_eq!(checked_within_bounds(src), Vec::<String>::new());
+    // and one that does not end is still said to
+    let src = format!("{}loop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop n (h20 acc)\n\n1\n", calls_twice(20));
+    assert_eq!(
+        checked_within_bounds(src),
+        ["loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"]
+    );
+}
+
 /// `h (h (.. (h t)))`, `h` `depth` times.
 fn nested(h: &str, depth: usize, t: &str) -> String {
     (0..depth).fold(t.to_string(), |inner, _| format!("{h} ({inner})"))

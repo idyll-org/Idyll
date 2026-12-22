@@ -114,6 +114,36 @@ fn recursion_needs_a_signature() {
     );
 }
 
+// A definition written with fewer parameters than the arrows before its
+// `! Div` says what its signature says: a call of it may not end, and nothing
+// need be said of it. It was said to be one that may not terminate.
+#[test]
+fn a_recursion_that_says_div_with_a_parameter_left_to_its_body() {
+    ok(
+        "loop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n acc\n\
+         step : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n",
+        &["loop : Int -> Int -> Int ! Div", "step : Int -> Int -> Int ! Div"],
+        None,
+    );
+    // and one that does not say it still is
+    rejects(
+        "loop : Int -> Int -> Int\nloop n acc = step n acc\nstep : Int -> Int -> Int\nstep n = loop n\n",
+        &[
+            "loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div",
+            "step may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div",
+        ],
+    );
+}
+
+// Nothing is said of whether a recursion found wrong ends.
+#[test]
+fn a_recursion_found_wrong_is_not_also_said_to_go_on() {
+    rejects(
+        "loop : Int -> Int\nloop n = loop (n + True)\n",
+        &["type mismatch: expected Int, but this has type Bool"],
+    );
+}
+
 #[test]
 fn mutual_recursion() {
     ok(
@@ -380,6 +410,31 @@ fn a_signature_needs_a_definition() {
 fn duplicates_are_reported() {
     rejects("x = 1\nx = 2\n", &["duplicate binding of x: bound again here"]);
     rejects("x : Int\nx : Int\nx = 1\n", &["duplicate binding of x: bound again here"]);
+    rejects("x : Int\nx = 1\nx : Int\n", &["duplicate binding of x: bound again here"]);
+}
+
+// A definition left in twice, an older one above a newer, each with its
+// signature: two definitions, each checked against its own, and one error
+// that says so, where the second starts. They were one definition, of the
+// first's equations and then the second's, checked against the second's
+// signature: equations with different numbers of arguments.
+#[test]
+fn a_signature_again_starts_another_definition() {
+    let src = "f : Int -> Int\nf x = x\n\nf : Int -> Int -> Int\nf x y = x + y\n";
+    let out = pipeline::run(src, &OPTS);
+    assert_eq!(diags(&out), ["duplicate binding of f: bound again here"], "{src}");
+    let labels: Vec<(usize, &str)> = out.diagnostics[0].labels.iter().map(|l| (l.span.start, l.message.as_str())).collect();
+    let (first, again) = (src.find("f x =").unwrap(), src.find("f x y").unwrap());
+    assert_eq!(labels, [(again, "bound again here"), (first, "first bound here")], "{src}");
+    // the same of equations by matching
+    rejects(
+        "f : Int -> Int\nf 0 = 1\nf n = n\nf : Int -> Int -> Int\nf 0 m = m\nf n m = n\n",
+        &["duplicate binding of f: bound again here"],
+    );
+    // a signature of another name between them does not end one
+    ok("f : Int -> Int\nf 0 = 1\ng : Int\nf n = n\ng = 2\n", &["f : Int -> Int", "g : Int"], None);
+    // and one after its only definition is its
+    ok("f x = x + 1\nf : Int -> Int\n", &["f : (_ : [1] Int) -> Int"], None);
 }
 
 #[test]

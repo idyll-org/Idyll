@@ -530,7 +530,7 @@ bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
 emptyPackage : Package
 emptyPackage = Package {
   pkName = "", pkFirst = 0, pkNext = 0,
-  pkNames = PackageNames { pnModules = Nil, pnExports = Nil, pnTypes = Nil, pnEffectOps = Nil, pnFields = Nil, pnDefaults = Nil, pnSupers = Nil, pnMethods = Nil },
+  pkNames = PackageNames { pnModules = Nil, pnExports = Nil, pnTypes = Nil, pnEffectOps = Nil, pnFields = Nil, pnDefaults = Nil, pnSupers = Nil, pnMethods = Nil, pnMatchPatterns = Nil },
   pkConstants = Nil,
   pkTables = Tables { tCtors = Nil, tDatas = Nil, tPositive = Nil, tSeqs = Nil, tEffects = Nil, tOps = Nil, tNatives = Nil },
   pkHints = Nil, pkTraits = Nil, pkInstanceFields = Nil, pkSupers = Nil, pkMethods = Nil, pkCode = noCode }

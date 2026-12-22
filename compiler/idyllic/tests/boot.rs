@@ -120,6 +120,22 @@ const LEXICAL_CORNERS: &[&str] = &[
     "f x = let\n",
     "where",
     "",
+    // views (docs/VIEWS.md): an equation's `with`, its scrutinee to the end of the line and its block from the next; spelt out, braced, at the end, nested
+    "f n with g n\n  ... | True = 1\n  ... | False = 2",
+    "half n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    "f n with g n { ... | True = 1; ... | False = 2 }",
+    "f n with g n",
+    // and where a `with` is not an equation's: in brackets, after `->`, after a `handle` (counted till the margin)
+    "x = (f with y)",
+    "f = \\x -> x with",
+    "g = handle\n  e\n  with\n    return v -> v",
+    "handle = 1\nf n with g n\n  ... | True = 1",
+    "f a b with p a\n  f a b | True with q b\n    f a b | True | True = 1\n    ... | False = 2\n  ... | False = 3",
+    // a keyword on the scrutinee's line opens nothing; handlers' `with`s beside an equation's; a `with` at the end of a line
+    "f n with case n of\n  ... | x = 1\ng n with let y = n in y\n  ... | 0 = 1\n  ... | _ = 2",
+    "x = handle ask () + 1 with\n  return v -> v\ny = handle\n      ask ()\n    with\n      return v -> v\nz = [f n with g]\nw = f n with g n\n  ... | True = 1",
+    "f n with\n  g n\n  ... | True = 1",
+    "effect Ask where\n  ask : () -> Int\n\nx : Int\nx = handle ask () + 1 with\n  return v -> v\n  ask u k -> k 41\n\ny : Int\ny = handle\n      ask ()\n    with\n      return v -> v\n      ask u k -> k 1\n\nz = x",
 ];
 
 /// What the corpus has few of: the ways a program is refused (attributes
@@ -217,6 +233,37 @@ const PARSE_CORNERS: &[&str] = &[
     "x = \"\\U1F600\"",
     "x = \"\\u{12\"",
     "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
+    // views: guards and `where` under a `with`; `impossible` after the last pattern; a guard after `| p`
+    "g a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2",
+    "f n with g n\n  ... | False impossible\n  ... | x impossible\n  ... | Even k impossible\n  ... | M.x impossible",
+    "f n with g n\n  ... | True impossible\n  ... | Just impossible\n  ... | (x :: impossible)\n  ... | _x impossible",
+    "f n b with g n\n  ... | False | x = 3",
+    // `with`s nested four deep, and five (refused); spelt out at each depth, a guard after the patterns
+    "f a with p a\n  ... | A with p a\n    ... | B with p a\n      ... | C with p a\n        ... | D = 1",
+    "f a with p a\n  ... | A with p a\n    ... | B with p a\n      ... | C with p a\n        ... | D with p a\n          ... | E = 1",
+    "f a with p a\n  f a | A with p a\n    f a | A | B with p a\n      f a | A | B | C with p a\n        f a | A | B | C | D = 1\n        f a | A | B | C | E | x = 2",
+    // an equation under a `with` naming another function
+    "f : Nat -> Int\nf n with isZero n\n  g n | True = 0\n  ... | False = 1",
+    "f n with p n\n  ... | True with q n\n    g n | True | True = 0\n  ... | False = 1",
+    // `@match_pattern`: on a signature, and not elsewhere, or twice
+    "@match_pattern\ntwo : Nat\ntwo = S (S Z)",
+    "@match_pattern\ndata T = T",
+    "@match_pattern\n@match_pattern\nf : Int",
+    "@match_pattern\nmodule M where\n  f = 1",
+    "@match_pattern\nf x = x",
+    "@match_pattern\nTwo : Nat\n@pub\n@match_pattern\n@hint\nthree : Nat",
+    // a lower-case or qualified name applied to patterns, `M.two` alone, `x impossible` as an alternative
+    "f (succ2 n) = 1\nf M.two = 2\nf (M.succ2 n) = 3\ng = case x of\n  succ2 two -> 1\n  h x -> 2\n  x impossible",
+    "f (g x) = 1\nf (M.g x y) = 2\nh = case x of\n  x impossible\n  g y impossible\n  M.g impossible",
+    "data Nat = Z | S Nat\nuse Nat.*\nh : Nat -> Int\nh n = case n of\n  Z -> 1\n  x impossible",
+    "f : Int -> Int\nf x = x\nh = case 1 of\n  x impossible",
+    "data Nat = Z | S Nat\nuse Nat.*\nf : Nat -> Int\nf n = case n of\n  g x -> 1\n  _ -> 2",
+    // an operator's equation, a type on the equation, a clause with no right-hand side, patterns of every kind after `|`
+    "a <+> b with g a\n  ... | True = 1\n  (<+>) a b | False = 2",
+    "f n : Int with g n\n  ... | True = 1",
+    "f n with g n\n  ... | True = 1\n  f n | False\n  ... | x",
+    "f n with g n\n  f | True = 1",
+    "f n with g n\n  ... | (Just x) = 1\n  ... | Just x :: rest = 2\n  ... | #[a, b] = 3\n  ... | {y} = 4",
 ];
 
 #[test]
@@ -369,6 +416,25 @@ const RENAME_CORNERS: &[&str] = &[
     // `of` and `handle` as names: functions, parameters, fields, an operation
     "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
+    // a signature again starts another definition (a duplicate); one of another name between equations does not; one after its definition is its
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\nstep : Int -> Int -> Int ! Div\nstep n acc = loop (n - 1) acc\n1",
+    "f : Int -> Int\nf 0 = 1\nf n = n\nf : Int -> Int -> Int\nf 0 m = m\nf n m = n",
+    "f : Int -> Int\nf 0 = 1\ng : Int\nf n = n\ng = 2",
+    "f x = x + 1\nf : Int -> Int\ng : Int\ng = 1\ng : Int",
+    "f x = x + 1\ng = f 1\nf : Int -> Int",
+    // views: `...` renamed again, the equation's names beneath
+    "g : Int -> Bool\ng n = True\nf : Int -> Int\nf n with g n\n  ... | True = n\n  f m | False = n",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  half .(S (double k)) | Odd k = k",
+    // `@match_pattern`: a name that is not one, one hidden by a local variable, under a `with`, across a module, unbound
+    "two = 1\nf two = two",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf two = 1\ng = \\two -> case Z of\n  two -> two",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : Nat -> Bool -> Int\nf n b with b\n  f two b | True = 1\n  ... | _ = 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N, two)\nf : N -> Int\nf two = 2\nf M.two = 3\nf _ = 0",
+    "f n = case n of\n  g x -> 1",
+    // a name meaning one where an as-pattern, an annotation, unboxing or braces are; applied, and alone
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : (Nat, Nat) -> Int\nf (two, y) = 1\nf (x@two, _) = 2\nf _ = 3\ng (two : Nat) = two\nh [two] = two\nk {two} = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\nf : Nat -> Nat\nf (succ2 n) = n\nf succ2 = Z\nf n = n",
 ];
 
 #[test]
@@ -451,6 +517,12 @@ const SCC_CORNERS: &[&str] = &[
     "data A = A (So (intGt 1 2)) B\ndata B = B (So (intNe 1 2)) A\nsize : A -> Int\nsize a = 1",
     // a data type that mentions a constant
     "k = 1\ndata D = D (So (intNe k 2))\nf : D -> Int\nf d = k",
+    // a recursion through one with a parameter left to its body, which calls a chain
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
+    // a `with`'s scrutinee defined after it; a match pattern used before it is defined; a `with` in a recursive group
+    "f : Int -> Int\nf n with g n\n  ... | True = 1\n  ... | False = 2\ng : Int -> Bool\ng n = n == 0",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nname : Nat -> Int\nname two = 1\nname _ = 0\n@match_pattern\ntwo : Nat\ntwo = S (S Z)",
+    "f : Int -> Int\nf n with g n\n  ... | True = h n\n  ... | False = 2\ng : Int -> Bool\ng n = f n == 0\nh : Int -> Int\nh n = n",
 ];
 
 #[test]
@@ -672,6 +744,65 @@ const TYPE_CORNERS: &[&str] = &[
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
     // matching after `let`s, each defined by the one before: evaluated again from their terms
     "look : String -> Result String () ! Fs\nlook s = if exists s then Ok () else Err s\nchain : String -> Bool -> Result String () ! Fs\nchain d0 quick =\n  let\n    d1 = if quick then d0 ++ d0 else d0\n    r1 = look d1\n    d2 = if quick then d1 ++ d1 else d1\n    r2 = look d2\n  in case r1 of\n    Err e -> Err e\n    Ok _ -> case r2 of\n      Err e -> Err (e ++ d2)\n      Ok u -> Ok u",
+    // a recursion that says `! Div`, one of it with a parameter left to its body
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
+    // a recursion through a chain that never calls back, ending and not
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop (n - 1) (h3 acc)\n1",
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop n (h3 acc)\n1",
+    // a recursion found wrong is not also said to go on; one that says
+    // nothing, with a parameter left to its body, is
+    "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
+];
+
+/// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
+/// which the corpus has none of yet: checked as [`TYPE_CORNERS`] are, after
+/// them; and lowered with the corpus (`boot_lowers_as_this_compiler_does`).
+const VIEW_CORNERS: &[&str] = &[
+    // parity and half (docs/VIEWS.md), and half spelt out with dot patterns
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k\n\n(half (S (S (S (S (S Z))))), half (S (S (S (S Z)))))",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  half .(S (double k)) | Odd k = k\n\nhalf (S (S (S Z)))",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    "data Nat = Z | S Nat\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    // what is matched abstracted from the goal; a variable matched where it is
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\ndata So : Bool -> Type where\n  Oh : So True\n\nuse So.*\n\ndata Dec : Bool -> Type where\n  Yes : So b -> Dec b\n  No : Dec b\n\nuse Dec.*\n\ndecide : (n : Nat) -> Dec (isZero n)\ndecide n with isZero n\n  ... | True = Yes Oh\n  ... | False = No\n\ncase decide Z of\n  Yes _ -> 1\n  No -> 0",
+    "data Eq : Bool -> Bool -> Type where\n  Refl : Eq x x\n\nuse Eq.*\n\ndata So : Bool -> Type where\n  Oh : So True\n\nuse So.*\n\ncheck : (b : Bool) -> Eq b True -> So b\ncheck b p with b\n  ... | True = Oh\n  ... | False impossible\n\ncase check True Refl of\n  Oh -> 1",
+    "data Nat = Z | S Nat\nuse Nat.*\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S n) = False\ndata So : Bool -> Type where\n  Oh : So True\nuse So.*\ndata Dec : Bool -> Type where\n  Yes : So b -> Dec b\n  No : Dec b\nuse Dec.*\ndecide : (n : Nat) -> Dec (isZero n)\ndecide n with isZero n\n  ... | True = Yes Oh\n  ... | False = No\n\ndata Eq : Bool -> Bool -> Type where\n  Refl : Eq x x\nuse Eq.*\ncheck : (b : Bool) -> Eq b True -> So b\ncheck b p with b\n  ... | True = Oh\n  ... | False impossible\n\ncover : Nat -> Int\ncover n with isZero n\n  ... | True = 0\ncover _ = 1",
+    // guards, `where` and nested `with`s; a `with` in a local definition
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nclassify : Nat -> Int\nclassify n with isZero n\n  ... | True = 0\n  ... | False\n    | m > 3 = 1\n    | otherwise = 2\n    where m = 5\n\nboth : Nat -> Nat -> Int\nboth a b with isZero a\n  ... | True with isZero b\n    both a b | True | True = 1\n    ... | False = 2\n  ... | False = 3\n\n(classify Z, classify (S Z), both Z Z, both Z (S Z), both (S Z) Z)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n = go n\n  where\n    go : Nat -> Int\n    go x with isZero x\n      ... | True = 10\n      ... | False = 20\n\nf (S Z)",
+    "isZero : Int -> Bool\nisZero n = n == 0\n\nf : Int -> Bool -> Int\nf n b with isZero n\n  f n b | True with b\n    f n b | True | True = 1\n    ... | False = 2\n  ... | False = 3\n\ng : Bool -> Bool -> Int\ng a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2\n\nh : Int -> Int\nh n = go n\n  where\n    go : Int -> Int\n    go x with isZero x\n      ... | True = 10\n      ... | False = 20",
+    // cases covered among the equations under a `with`; one no case reaches; too few patterns, too many
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  ... | True = 0\nf _ = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf n m with isZero n\n  f n m | True = 0\n  f n m | False = 1\n  f n m | True = 2",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf n m with isZero n\n  f n | True = 0\n  ... | False = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  f n m | True = 0\n  ... | False = 1",
+    "isZero : Int -> Bool\nisZero n = n == 0\nf : Int -> Int -> Int\nf n m with isZero n\n  f n | True = 0\n  ... | False = 1",
+    "isZero : Int -> Bool\nisZero n = n == 0\nf : Int -> Int\nf n with isZero n\n  g n | True = 0\n  ... | False = 1",
+    // an implicit parent pattern, left out; a misplaced one
+    "f : {a : Type} -> a -> Bool -> Int\nf {a} x b with b\n  f {a} x b | True = 1\n  f x b | False = 2\ng : Int -> Bool -> Int\ng x b with b\n  g {x} b | True = 1\n  ... | False = 2",
+    // a linear scrutinee also used on the right; an effectful scrutinee, and a definition with effects
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : (n : [1] Nat) -> Nat\nf n with isZero n\n  ... | True = n\n  ... | False = n\ng : (n : [1] Nat) -> Int\ng n with isZero n\n  ... | True = 1\n  ... | False = 0",
+    "effect Ask where\n  ask : () -> Bool\n\nf : Int -> Int ! Ask\nf n with ask ()\n  ... | True = 1\n  ... | False = 2\nhere : Bool ! Ask\nhere = ask ()\ng : Int -> Int ! Ask\ng n with here\n  ... | True = n\n  ... | False = 0",
+    // `@match_pattern`: names, a literal, an implicit argument; in a `case`; covering its cases; a local variable hiding one
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\nonly : List Int -> Int\nonly (single x) = x\nonly _ = 0\n\nisTen : Int -> Bool\nisTen ten = True\nisTen _ = False\n\n(name two, name (succ2 (succ2 Z)), only #[7], isTen 10)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\npick : Nat -> Nat\npick n = case n of\n  succ2 two -> two\n  _ -> succ2 Z\n\n(pick (S (S (S (S Z)))), pick Z)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nname : Nat -> String\nname Z = \"zero\"\nname two = \"two\"",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nf : Nat -> Nat\nf = \\two -> case Z of\n  two -> S two\n\nf Z",
+    "data Nat = Z | S Nat\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"",
+    // the three that do not unfold
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\n@match_pattern\nbump : Int -> Int\nbump n = n + 1\n\n@match_pattern\nfirst : a -> a -> a\nfirst x y = x\n\nb : Int -> Int\nb (bump n) = n\nb _ = 0\n\nc : Int -> Int\nc (first x y) = x\nc _ = 0\n\nd : Nat -> Int\nd (two Z) = 1\nd _ = 0",
+    "data Nat = Z | S Nat\nuse Nat.*\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n@match_pattern\nbump : Int -> Int\nbump n = n + 1\n@match_pattern\nfirst : a -> a -> a\nfirst x y = x\nb : Int -> Int\nb (bump n) = n\nb _ = 0\nc : Int -> Int\nc (first x y) = x\nc _ = 0\nd : Nat -> Int\nd (two Z) = 1\nd _ = 0\ne : Nat -> String\ne Z = \"zero\"\ne two = \"two\"",
+    // under a `with`; Bool-valued; qualified; an argument twice, swapped, nested
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  ... | True = 0\n  f two | False = 2\n  f (succ2 m) | False = 3\n  ... | False = 1\ng : Nat -> Int\ng n with n\n  ... | two = 2\n  ... | succ2 m = 3\n  ... | _ = 0",
+    "@match_pattern\nyes : Bool\nyes = True\nf : Bool -> Int\nf yes = 1\nf False = 0\ng : Bool -> Int\ng b = case b of\n  yes -> 1\n  _ -> 0\nh : Int -> Int\nh n = case n of\n  yes -> 1\n  _ -> 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N)\nf : N -> Int\nf M.two = 2\nf _ = 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N)\nf : N -> Int\nf M.two = 2\nf _ = 0",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwice : Nat -> Nat\ntwice n = S n\n@match_pattern\nboth : Nat -> Nat -> (Nat, Nat)\nboth a b = (b, a)\n@match_pattern\ndup : Nat -> (Nat, Nat)\ndup a = (a, a)\n@match_pattern\nlen : {a : Type} -> List a -> Int\nlen xs = 3\nf : (Nat, Nat) -> Nat\nf (both x y) = x\nf (dup x) = x\ng : Nat -> Nat\ng (twice (twice n)) = n\ng _ = Z",
+    // a scrutinee that does not check; patterns before the `|` that split further; a `with` on an implicit argument, and on the argument itself; on a pair
+    "f : Int -> Int\nf n with 1 + True\n  ... | x = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf Z m = 0\nf (S n) m with isZero m\n  f (S n) m | True = 1\n  f (S Z) m | False = 2\n  f (S (S k)) m | False = 3",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*\nlen : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} xs with n\n  ... | Z = Z\n  ... | S m = S m\nhd : {a : Type} -> {n : Nat} -> Vec (S n) a -> a\nhd xs with xs\n  ... | VCons y ys = y",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with (isZero n, n)\n  ... | (True, _) = 0\n  ... | (False, Z) = 1\n  ... | (False, S _) = 2",
 ];
 
 /// The natives of mutable arrays, as `Std.Collections.MArray` declares
@@ -720,6 +851,36 @@ const NATIVE_CORNERS: &[&str] = &[
     "@native\nfoo : Int\n@native\nmarrayGet : Int -> Int\n@native\nnewRef : {a : Type} -> a -> Ref a\n@native\nTVar : Int\n@native\nWhat : Type -> Type\nx : Int\nx = 1",
 ];
 
+/// Compact regions' natives, as Std.Compact declares them, and `make`.
+const COMPACT: &str = "@native\nCompact : Type -> Type\n@native\ncompact : {a : Type} -> (x : [] a) -> Compact a\n@native\ngetCompact : {a : Type} -> (c : Compact a) -> a\n@native\ncompactAdd : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b\n@native\ncompactSize : {a : Type} -> (c : Compact a) -> Int\nmake : {a : Type} -> (x : [] a) -> Compact a\nmake x = compact x\n";
+
+/// Compact regions (`compact.rs`), checked as a module of Std: each corner
+/// after [`COMPACT`] (two bring `MArray`'s natives of their own). What a
+/// region may hold, given directly or for the type parameter of a function
+/// that compacts one; what is not checked (`getCompact`, `compactSize`).
+const COMPACT_CORNERS: &[&str] = &[
+    // s00_natives_ok: 0 Uncompactable
+    "x : Int\nx = compactSize (compact (1 :: Nil))\ny : Compact Int\ny = compactAdd (compact True) 2\nz : Int\nz = getCompact (compact 3)",
+    // s01_fun: 2 Uncompactable
+    "x : Compact (Int -> Int)\nx = compact (\\y -> y)\nw : Compact (Int -> Int)\nw = compactAdd (compact 1) (\\y -> y)",
+    // s02_marray: 1 Uncompactable
+    "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nx : () -> Compact (MArray Int)\nx u = make (marrayNew 1 0)",
+    // s03_marray_in_data: 1 Uncompactable
+    "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\ndata G = G (MArray Int)\nx : (g : [] G) -> Compact G\nx g = make g",
+    // s04_ref_task_chan_tvar: 4 Uncompactable
+    "a : (r : [] Ref Int) -> Compact (Ref Int)\na r = make r\nb : (t : [] Task Int) -> Compact (Task Int)\nb t = make t\nc : (ch : [] Channel Int) -> Compact (Channel Int)\nc ch = make ch\nd : (v : [] TVar Int) -> Compact (TVar Int)\nd v = make v",
+    // s05_generic_wrap: 1 Uncompactable
+    "data Box a = Box a\nboxed : {a : Type} -> (x : [] a) -> Compact (Box a)\nboxed x = make (Box x)\nbad : Compact (Box (Int -> Int))\nbad = boxed (\\y -> y)\nok : Compact (Box Int)\nok = boxed 1",
+    // s06_rec_and_index: 2 Uncompactable
+    "data T a = Leaf | Node a (T a)\nuse T.*\nok : Compact (T Int)\nok = make Leaf\nbad : Compact (T (Int -> Int))\nbad = make Leaf\ndata U = U0 | U1 (Int -> Int) U\nuse U.*\nbad2 : Compact U\nbad2 = make U0",
+    // s07_get_add_no_check: 0 Uncompactable
+    "g : (c : Compact (Int -> Int)) -> Int -> Int\ng c = getCompact c\ns : (c : Compact (Int -> Int)) -> Int\ns c = compactSize c\na : (c : Compact (Int -> Int)) -> Compact Int\na c = compactAdd c 1",
+    // s08_nested_compact_result: 1 Uncompactable
+    "twice : {a : Type} -> (x : [] a) -> Compact (Compact a)\ntwice x = make (make x)\nbad : Compact (Compact (Int -> Int))\nbad = twice (\\y -> y)",
+    // s09_pair_result: 1 Uncompactable
+    "both : {a : Type} -> (x : [] a) -> (Compact a, Compact a)\nboth x = (make x, make x)\nbad : (Compact (Int -> Int), Compact (Int -> Int))\nbad = both (\\y -> y)",
+];
+
 #[test]
 fn boot_checks_linear_types_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
@@ -727,6 +888,7 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     let mut programs: Vec<(String, String)> =
         STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
     programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
+    programs.extend(COMPACT_CORNERS.iter().enumerate().map(|(i, src)| (format!("compact-corner-{i:02}"), format!("{COMPACT}{src}"))));
     // and Std's own modules, each as if alone (those that use another
     // module of Std's are an error to both)
     let repo = repo();
@@ -753,7 +915,7 @@ fn boot_checks_the_corners_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> =
-        TYPE_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+        TYPE_CORNERS.iter().chain(VIEW_CORNERS).enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
         &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
@@ -796,6 +958,77 @@ const PACKAGE_CORNERS: &[&str] = &[
     "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
     // its definitions with effects at the top, and `main` with its effects
     "use Std.State (State, get, runState)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
+    // compact regions (`Std.Compact`): what one may hold, given directly, through a
+    // function that compacts what it is given, through a data type's fields (Std's
+    // own, an indexed one, a recursive one); and what is fine
+    // w00_ok_list: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nx : Int\nx = size (make (1 :: 2 :: Nil))\ny : List Int\ny = get (make (1 :: Nil))",
+    // w01_fun: 1 Uncompactable
+    "Std.Compact.make (\\(x : Int) -> x + 1)",
+    // w02_just_fun: 1 Uncompactable
+    "Std.Compact.make (Just (\\(x : Int) -> x))",
+    // w03_ref: 1 Uncompactable
+    "f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()",
+    // w04_add_fun: 1 Uncompactable
+    "Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)",
+    // w05_box_caller: 1 Uncompactable
+    "data Box a = Box a\n\nboxed : {a : Type} -> (x : [] a) -> Std.Compact.Compact (Box a)\nboxed x = Std.Compact.make (Box x)\n\nboxed (\\(y : Int) -> y)",
+    // w06_hashmap_fun: 1 Uncompactable
+    "use Std.Collections.HashMap as HashMap\n\nStd.Compact.make (HashMap.insert 1 (\\(x : Int) -> x) HashMap.empty)",
+    // w07_ok_tuple: 0 Uncompactable
+    "Std.Compact.get (Std.Compact.make (#[1; 2], \"x\", 'c', 1.5))",
+    // w08_sized_generic: 0 Uncompactable
+    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()",
+    // w09_nested_ok: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ninner : Compact (List Int)\ninner = make (1 :: Nil)\nouter : Compact (Compact (List Int), String)\nouter = make (inner, \"l\")",
+    // w10_rec_data: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata T = Leaf | Node (Int -> Int) T\nuse T.*\nx : Compact T\nx = make Leaf",
+    // w11_phantom: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata Ph a = Ph Int\nuse Ph.*\nx : Compact (Ph (Int -> Int))\nx = make (Ph 1)",
+    // w12_array_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nx : Compact (Array (Int -> Int))\nx = make #[\\y -> y;]",
+    // w13_tuple_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\npairUp : {a : Type} -> (x : [] a) -> (Compact a, Int)\npairUp x = (make x, 1)\nz : (Compact (Int -> Int), Int)\nz = pairUp (\\y -> y)",
+    // w14_list_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmany : {a : Type} -> (x : [] a) -> List (Compact a)\nmany x = make x :: Nil\nz : List (Compact (Int -> Int))\nz = many (\\y -> y)",
+    // w15_curried: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmk : {a : Type} -> Int -> (x : [] a) -> Compact a\nmk n x = make x\nz : Compact (Int -> Int)\nz = mk 1 (\\y -> y)",
+    // w16_compact_of_list_a: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nwrap : {a : Type} -> (x : [] a) -> Compact (List a)\nwrap x = make (x :: Nil)\nz : Compact (List (Int -> Int))\nz = wrap (\\y -> y)",
+    // w17_indexed: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata V : Int -> Type -> Type where\n  VNil : V 0 a\n  VCons : a -> V n a -> V (n + 1) a\nuse V.*\nz : Compact (V 1 (Int -> Int))\nz = make (VCons (\\y -> y) VNil)",
+    // w18_record_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nrecord R = { f : Int -> Int, n : Int }\nz : Compact R\nz = make (R { f = \\y -> y, n = 1 })",
+    // w19_effect_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmkE : {a : Type} -> (x : [] a) -> Compact a ! Console\nmkE x = let _ = putStrLn \"x\" in make x\nmain : () -> () ! Console\nmain u = let c = mkE (\\(y : Int) -> y) in ()",
+    // w20_task: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (t : [] Task Int) -> Compact (Task Int)\nf t = make t",
+    // w21_alias: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nF : Type\nF = Int -> Int\nz : Compact F\nz = make (\\y -> y)",
+    // w22_meta_nil: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Int\nz = size (make Nil)",
+    // w23_maybe_compact: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Maybe (Compact Int))\nz = make (Just (make 1))",
+    // w24_explicit_type: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int)\nz = make {Int -> Int} (\\y -> y)",
+    // w25_hash_eq: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nuse Std.Hash (hash)\nz : (Bool, Int)\nz = (make 1 == make 1, hash (make 2))",
+    // w26_two_errors: 2 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : (Compact (Int -> Int), Compact (Int -> Int))\nz = (make (\\y -> y), make (\\y -> y + 1))",
+    // w27_local_let: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Int\nz = let c = make (\\(y : Int) -> y) in size c",
+    // w28_implicit_field: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata E where\n  E1 : {f : Int -> Int} -> Int -> E\nuse E.*\nz : Compact E\nz = make (E1 {\\y -> y} 3)",
+    // w29_erased_fun_field: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata G where\n  G1 : (f : [0] (Int -> Int)) -> Int -> G\nuse G.*\nz : Compact G\nz = make (G1 (\\y -> y) 1)",
+    // w30_channel_tvar: 2 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (c : [] Channel Int) -> Compact (Channel Int)\nf c = make c\ng : (v : [] TVar Int) -> Compact (Maybe (TVar Int))\ng v = make (Just v)",
+    // w31_ref_param: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (r : [] Ref Int) -> Int\nf r = size (make r)",
+    // w32_unrelated_param: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nk : {a : Type} -> (x : [] a) -> Compact Int\nk x = make 1\nz : Compact Int\nz = k (\\(y : Int) -> y)",
+    // w33_box_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int) []\nz = [make (\\y -> y)]",
 ];
 
 #[test]
@@ -811,6 +1044,44 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         &borrowed(&files),
         &programs,
         |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// A package with definitions `@match_pattern` lets a pattern name
+/// (`tests/views.rs`'s `a_package_may_match_on_another_packages_match_patterns`):
+/// what [`MATCH_PATTERN_PROGRAMS`] are checked with.
+const MATCH_PATTERN_PACKAGE: &str = "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nthree : Nat\nthree = S two\n";
+
+/// Programs matching on [`MATCH_PATTERN_PACKAGE`]'s match patterns from
+/// outside it: by name, covering the cases or not, under a `with`,
+/// qualified; one it does not make `@pub`; and one that does not use it.
+const MATCH_PATTERN_PROGRAMS: &[&str] = &[
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\n(name two, name (S (S (S Z))))\n",
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\nname : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\n",
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\nf : Nat -> Bool -> Int\nf n b with n\n  ... | two = 2\n  ... | succ2 m = 3\n  ... | _ = 0",
+    "use Util (Nat)\nuse Util.Nat.*\nf : Nat -> Int\nf Util.two = 2\nf (Util.succ2 n) = 1\nf _ = 0",
+    "use Util (Nat, three)\nf : Nat -> Int\nf three = 3\nf _ = 0",
+    "f : Int -> Int\nf two = two",
+];
+
+#[test]
+fn boot_matches_on_another_packages_match_patterns_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let modules = vec![(Vec::new(), MATCH_PATTERN_PACKAGE.to_string())];
+    let dep = package_compiled(&prelude, "Util", &modules).expect("the package checks");
+    let (manifest, files) = manifest("Util", &modules);
+    let mut extra = vec![("_prelude.txt".to_string(), source.to_string()), ("_Util.txt".to_string(), manifest)];
+    extra.extend(files);
+    let programs: Vec<(String, String)> =
+        MATCH_PATTERN_PROGRAMS.iter().enumerate().map(|(i, src)| (format!("match-pattern-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Util.txt"],
+        &borrowed(&extra),
+        &programs,
+        |src| typed_with(&prelude, "Util", &dep, src),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -1221,17 +1492,48 @@ fn boot_links_as_this_compiler_does() {
 /// What each program is lowered to, as Cut's text (`harness::lowered`):
 /// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
 /// as `pipeline` lowers a program it runs, unmarked, and printed. What
-/// boot/ does not lower yet is `(unsupported ..)`, counted; where this
-/// compiler refuses one, boot/ says it is beyond it too.
+/// boot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
+/// corpus is); where this compiler refuses one, boot/ refuses it in the
+/// same words. With them, [`VIEW_CORNERS`], which the corpus has none of
+/// yet ([`MATCH_PATTERN_PROGRAMS`] are not: they need a package besides
+/// Std, and this lowers with Std alone).
 #[test]
 fn boot_lowers_as_this_compiler_does() {
     let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
     let files = prelude_and_std();
+    let mut programs = programs();
+    programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
         &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
         &borrowed(&files),
-        &programs(),
+        &programs,
+        |src| lowered(&prelude, src),
+        |d| d.to_string(),
+    );
+}
+
+/// What the corpus has none of, lowered: the natives with no primitive
+/// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
+/// `make_ffi`), the runtime's tuples made and taken apart.
+const LOWER_CORNERS: &[&str] = &[
+    // a command run with a variable of its own: `envVar`, `processStatus`, `processStdout`, `processStderr`
+    "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
+    // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`
+    "use Std.Ffi as F\n\nmain : () -> () ! Process\nmain _ = case F.own () of\n  Ok lib -> (case F.function lib \"labs\" of\n    Ok f -> (case F.callInt f (F.Arg.Int 3 :: F.Arg.Float 1.5 :: F.Arg.String \"x\" :: Nil) of\n      Ok n -> (case F.callString f Nil of\n        Ok s -> (case F.callFloat f Nil of { Ok x -> (); Err e -> () })\n        Err e -> ())\n      Err e -> ())\n    Err e -> ())\n  Err e -> ()\n",
+];
+
+#[test]
+fn boot_lowers_the_corners_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    let programs: Vec<(String, String)> =
+        LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
         |src| lowered(&prelude, src),
         |d| d.to_string(),
     );

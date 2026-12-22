@@ -1616,6 +1616,8 @@ impl Checker {
                 (bound, Pending::NonRec { unique: b.name.unique, rhs: usage }, Some((b.name.text.clone(), rhs)))
             }
             hir::BindGroup::Rec(bs) => {
+                // (what was wrong before it)
+                let errors = self.errors.len();
                 // 1. every member of a recursive group needs a signature;
                 //    without one there is nothing to check the recursive
                 //    occurrences against.
@@ -1712,7 +1714,10 @@ impl Checker {
                 let silent = members.iter().all(|(u, core)| {
                     named.iter().any(|(v, _, _, ty)| v == u && self.declares_div(ctx_rec.lvl, ty.clone(), super::termination::arity(core)))
                 });
-                let ended = match vouched || silent {
+                // (nor of one found wrong already: the program is not run,
+                // and its bodies need not be what its types say)
+                let wrong = self.errors.len() > errors;
+                let ended = match vouched || silent || wrong {
                     true => None,
                     false if sound => Some(self.check_termination(&ctx_rec, &members)),
                     false => Some(self.ends(&ctx_rec, &members)),
@@ -1745,18 +1750,29 @@ impl Checker {
     }
 
     /// Whether a type says `! Div` where a call with `arity` arguments gets
-    /// to: on the function type those arguments use up last.
+    /// to, or one with more: on the function type those arguments use up
+    /// last, or on one it gives. A definition by `arity` lambdas may be
+    /// written with fewer parameters than its signature has arrows before
+    /// its `! Div`, `step n = loop (n - 1)` at `Int -> Int -> Int ! Div`:
+    /// what a call of it does is still what the signature says.
     pub(super) fn declares_div(&self, lvl: Lvl, mut ty: VTy, arity: usize) -> bool {
         if matches!(*self.force(ty.clone()), Value::Error) {
             return true;
         }
-        let mut row = super::value::empty_row();
-        for i in 0..arity {
+        if arity == 0 {
+            return false;
+        }
+        let mut given = 0;
+        loop {
             let forced = self.force(ty);
             let Value::Pi { name, cod, .. } = &*forced else { return false };
-            (ty, row) = self.split_comp(self.apply(cod, vvar(lvl + i, name.clone())));
+            let row;
+            (ty, row) = self.split_comp(self.apply(cod, vvar(lvl + given, name.clone())));
+            given += 1;
+            if given >= arity && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div))) {
+                return true;
+            }
         }
-        arity > 0 && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
     }
 
     /// The groups of a `let` block: what is defined there is local.
