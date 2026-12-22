@@ -308,6 +308,11 @@ fn programs_that_run_programs() {
         "use Std.Process (runInherit)\n\nrunInherit \"sh\" #[\"-c\", \"echo inherited; exit 4\"]\n",
         "use Std.Console (withStdin)\n\nwithStdin \"abcdef\" (\\(u : ()) -> (readExact 2, readExact 3, readExact 2))\n",
         "readExact 4\n",
+        // a file's bytes, and what is known of it
+        "let w = writeBytes \"/tmp/idyll-eval-bytes.bin\" (Std.Bytes.stringToBytes \"\\0hi\") in case (readBytes \"/tmp/idyll-eval-bytes.bin\", metadata \"/tmp/idyll-eval-bytes.bin\") of\n  \
+           (Ok b, Ok m) -> (w, Std.Bytes.bytesToHex b, m.isFile, m.isDir, m.len)\n  \
+           _ -> (w, \"\", False, False, 0)\n",
+        "(currentDir () == \"\", currentExe () == \"\")\n",
     ];
     let (mut checked, mut failures) = (0, Vec::new());
     for (i, src) in programs.iter().enumerate() {
