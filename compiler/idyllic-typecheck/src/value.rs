@@ -148,6 +148,12 @@ impl Env {
         self.0.is_none()
     }
 
+    /// Where it is kept: the same for two environments only if they are
+    /// the same one, while it lasts.
+    pub fn addr(&self) -> *const () {
+        self.0.as_ref().map_or(std::ptr::null(), |n| Rc::as_ptr(n) as *const ())
+    }
+
     /// The environment without its `n` innermost values: what it was `n`
     /// pushes ago.
     pub fn outer(&self, n: usize) -> Env {
