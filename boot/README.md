@@ -44,6 +44,9 @@ directory), with two configurations, with the directory written with a
 a package of two files, each reading beside its own, under two.
 A program that does not rename after the prelude alone (it `use`s Std) is
 checked with Std as its dependency, as the driver checks every program.
+And 7 programs that Rust's checker checks in a fraction of a second by
+sharing what it works out (`tests/boot.rs`'s `shared_programs`, see *What
+is shared*), each checked alone within a minute, and then compared.
 
 ## How it is checked
 
@@ -315,12 +318,18 @@ the walk is such data, it is worked out then (`Termination.number`,
 `chosen`). What is decided is the same: the bodies are the same terms,
 only shared.
 
-What this does not have of Rust's: matching substitutes what it learns by
-reading back and evaluating again with nothing kept (`Elab.refineFrom`),
-as Rust's did before its `substitute`, so a value made of a definition
-that uses its argument often, `h (h (.. t))` with `h x = x * x + x`, is
-spelled out each time a match refines past it; what a value of the
-elaborator shares is not numbered, and so not seen (see *Writing it*).
+Matching, which substitutes what it learns into every slot after the
+first it learns of (`Elab.refineFrom`, `matching.rs`'s `refine`), does it
+by reading each value back and evaluating it again, and Rust's keeps what
+the value shares shared by address (`substitute`). A value the elaborator
+made has no numbers (see *Writing it*), so read back it is the tree it
+spells: `let a = h (h (.. t))` with `h x = x * x + x` is `3^k` parts. So a
+local definition's slot is refined by evaluating its right-hand side
+again in the refined context, as noted when it was defined (`State.Aside`'s
+`aLets`, by its unique and level): the same value, made as it was the first
+time, sharing what it did. The other slots, and every slot's type, are read
+back and evaluated as before, and the rest of matching's substitutions
+(`resubst`) too.
 
 **The prelude.** The Rust checker checks the prelude as part of each
 module. Here it is checked once, as a program of its own: renamed after an
