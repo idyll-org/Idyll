@@ -269,7 +269,7 @@ fn a_record_of_another_package_is_read_built_matched_and_updated() {
         linear: false,
         modules: vec![ModuleFile { path: Vec::new(), file: "Geo/src/Lib.idl".into(), text: format!("{GEOMETRY}\n@pub\nrecord City = {{ name : String, size : Int }}\n") }],
     };
-    let compiled = pipeline::compile_package_with(&lib, Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false }, &OPTS);
+    let compiled = pipeline::compile_package_with(&lib, Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false, debug_info: None }, &OPTS);
     assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
     let geo: CompiledPackage = compiled.checked.and_then(|c| c.compiled).expect("compiled");
     let run = |root: &str| {
@@ -279,7 +279,7 @@ fn a_record_of_another_package_is_read_built_matched_and_updated() {
             linear: false,
             modules: vec![ModuleFile { path: Vec::new(), file: "App/src/Main.idl".into(), text: root.into() }],
         };
-        let deps = Deps { all: &[&geo], direct: &[("Geo", &geo)], first_unique: 2 << 20, parts: None, tests: None, extracting: false };
+        let deps = Deps { all: &[&geo], direct: &[("Geo", &geo)], first_unique: 2 << 20, parts: None, tests: None, extracting: false, debug_info: None };
         let out = pipeline::run_package_with(&app, deps, &OPTS, Vec::new());
         assert!(out.diagnostics.is_empty(), "{root}\n{:#?}", diags(&out));
         match &out.evaluation {
