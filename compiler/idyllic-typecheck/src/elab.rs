@@ -1623,7 +1623,7 @@ impl Checker {
                 if let hir::BindGroup::NonRec(b) = g {
                     if let Some(super::Entry::Local(level)) = b.name.unique.and_then(|u| ctx.names.get(&u)) {
                         if ctx.binders[*level].info == BinderInfo::Defined {
-                            let value = ctx.value(*level);
+                            let value = ctx.value(self, *level);
                             self.globals.entry(b.name.unique.expect("found by it")).or_insert(value);
                         }
                     }
@@ -1660,7 +1660,7 @@ impl Checker {
     /// domain of a function type (`Elem ?c ?d -> Bool`) or an argument of a
     /// data type (`Box c (Elem ?c ?d)`) as much as on its own.  So does a
     /// primitive given one: `So.Oh` is a `So (-1 < ?i)` once `?i` is `0`.
-    fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
+    pub(super) fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
         match &*self.force(v.clone()) {
             Value::Flex(_, spine) => !spine.is_empty(),
             Value::Prim(_, args) => args.iter().any(|a| matches!(&*self.force(a.clone()), Value::Flex(..)) || self.stuck_within(lvl, a, depth)),
@@ -1710,9 +1710,10 @@ impl Checker {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
-                // A right-hand side with effects is run, once, whether its
-                // value is used or not: `let u = putStr s in ..` uses `s`.
-                if !rhs.effects.is_empty() {
+                // A right-hand side that calls something is run, once,
+                // whether its value is used or not: `let u = putStr s in ..`
+                // uses `s`.
+                if rhs.calls() {
                     if let Some(g) = n.as_constant() {
                         n = Poly::constant(g.at_least_once());
                     }
@@ -2002,6 +2003,9 @@ impl Checker {
                 // what calling it does is what its body does
                 let effects = self.row(usage.take_effects().into_iter());
                 let body_ty = self.comp(body_ty, effects);
+                // a row still to be found is what calling it does, whatever
+                // it is called with: not one for each argument
+                self.detach_rows(ctx.lvl, &dom, ctx2.lvl, body_ty.clone());
                 self.leave_binder(&ctx2, nid, x, grade.clone(), &mut usage, false);
                 // the codomain may mention the binder, so quote it one level
                 // in and close it over the *outer* environment
@@ -2076,6 +2080,7 @@ impl Checker {
             TermKind::Match(clauses) => self.infer_match(ctx, nid, clauses),
             TermKind::SeqNil | TermKind::SeqCons(..) => self.infer_seq(ctx, t),
             TermKind::ArrayLit(items) => self.array_literal(ctx, t, items, None),
+            TermKind::Update(subject, updates) => self.update_by_type(ctx, nid, subject, updates, None),
             TermKind::Omitted => {
                 let ty_c = self.fresh_meta(ctx, nid, "the type of this");
                 let ty = self.eval(&ctx.env, &ty_c);
@@ -2140,7 +2145,15 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
-                let mut a_v = self.eval(&ctx.env, &a_c);
+                // (its value is worked out only where something looks at it:
+                // where it is a type, or the result's type depends on it. A
+                // long term, a list literal of thousands, is an application
+                // of `cons` to the rest of it, and evaluating that whole at
+                // each made checking one quadratic in its length)
+                let mut a_v = match is_type || self.depends(ctx.lvl, &cod) {
+                    true => self.eval(&ctx.env, &a_c),
+                    false => Rc::new(Value::Error),
+                };
                 self.note_linear_want(ctx, a.id, &param, &dom, &cod, a_v.clone());
                 // A computation with effects never reaches a type: not
                 // as an argument the result type mentions, and not as
@@ -2388,6 +2401,10 @@ impl Checker {
             (TermKind::ArrayLit(items), _) if self.array_element(&expected).is_some() => {
                 let elem = self.array_element(&expected);
                 let (core, _, usage) = self.array_literal(ctx, t, items, elem);
+                (core, usage)
+            }
+            (TermKind::Update(subject, updates), _) => {
+                let (core, _, usage) = self.update_by_type(ctx, nid, subject, updates, Some(&expected));
                 (core, usage)
             }
             (TermKind::Omitted, _) => {

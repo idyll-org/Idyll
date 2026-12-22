@@ -47,8 +47,32 @@ pub struct Env(Option<Rc<EnvNode>>);
 
 #[derive(Debug)]
 struct EnvNode {
-    head: Rc<Value>,
+    head: Slot,
     tail: Env,
+}
+
+/// What an environment holds for a variable: its value, or a term whose
+/// value it is, worked out the first time it is asked for (see
+/// [`Env::push_later`]).
+///
+/// A `Later` slot is shared by every environment and every clone of the
+/// [`super::Checker`] that holds it, and it keeps the value it worked out
+/// once and for all: the value is that of the metavariable solutions there
+/// were when it was first asked for.  That is the same value an eager
+/// evaluation would have given only while solutions are never taken back.
+#[derive(Debug)]
+enum Slot {
+    Now(Rc<Value>),
+    Later { env: Env, body: Rc<Core>, value: std::cell::OnceCell<Rc<Value>> },
+}
+
+impl Slot {
+    fn value(&self, chk: &super::Checker) -> Rc<Value> {
+        match self {
+            Slot::Now(v) => v.clone(),
+            Slot::Later { env, body, value } => value.get_or_init(|| chk.eval(env, body)).clone(),
+        }
+    }
 }
 
 impl Env {
@@ -57,17 +81,39 @@ impl Env {
     }
 
     pub fn push(&self, v: Rc<Value>) -> Env {
-        Env(Some(Rc::new(EnvNode { head: v, tail: self.clone() })))
+        Env(Some(Rc::new(EnvNode { head: Slot::Now(v), tail: self.clone() })))
+    }
+
+    /// This, with the value of `body` (a term in this environment) pushed:
+    /// evaluated only if, and when, something asks for it.
+    ///
+    /// For the [`crate::typer::Typer`] only, and only for a `let`'s value
+    /// (see [`super::Ctx::grow_later`]).  It is safe there because the Typer
+    /// never takes a metavariable solution back: it solves fresh metas for
+    /// good and never snapshots the checker, so whenever a slot is forced it
+    /// sees at least the solutions an eager evaluation would have seen, and
+    /// whoever reads the value `force`s it anyway.  Elaboration is not like
+    /// that: it tries things on a clone of the checker and restores the
+    /// clone when they fail (`auto.rs`, `overloads.rs`), and a slot forced
+    /// under a solution that is then taken back would keep a value made
+    /// from it.  Do not use this there.
+    ///
+    /// (The slot is never asked for its own value while it works it out: a
+    /// `let` is not recursive, so `body`'s environment is this one without
+    /// the slot, and [`std::cell::OnceCell::get_or_init`] is not re-entered.)
+    pub fn push_later(&self, body: Rc<Core>) -> Env {
+        let head = Slot::Later { env: self.clone(), body, value: std::cell::OnceCell::new() };
+        Env(Some(Rc::new(EnvNode { head, tail: self.clone() })))
     }
 
     /// The values, innermost first.
-    pub fn iter(&self) -> impl Iterator<Item = Rc<Value>> + '_ {
-        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref()).map(|n| n.head.clone())
+    pub fn iter<'a>(&'a self, chk: &'a super::Checker) -> impl Iterator<Item = Rc<Value>> + 'a {
+        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref()).map(move |n| n.head.value(chk))
     }
 
     /// How many values it holds: the level of whatever is pushed next.
     pub fn len(&self) -> usize {
-        self.iter().count()
+        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref()).count()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -87,12 +133,12 @@ impl Env {
         cur
     }
 
-    pub fn get(&self, idx: usize) -> Option<Rc<Value>> {
+    pub fn get(&self, idx: usize, chk: &super::Checker) -> Option<Rc<Value>> {
         let mut cur = self.0.as_ref();
         for _ in 0..idx {
             cur = cur?.tail.0.as_ref();
         }
-        cur.map(|n| n.head.clone())
+        cur.map(|n| n.head.value(chk))
     }
 }
 

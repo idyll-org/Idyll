@@ -389,6 +389,59 @@ fn a_mutable_array_is_written_in_place() {
     assert_eq!(value(&format!("{m}arrayGet (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
 }
 
+/// `forEach` over each of Std's containers: `f` of every element, for what
+/// it does, in the container's order (a map's, by key).
+#[test]
+fn for_each_does_what_it_is_given_to_each_element_in_order() {
+    let y = "use Std.Yield (Yield, yield, collect)\n\
+             use Std.Collections.List as L\nuse Std.Collections.Vector (Vector)\nuse Std.Collections.Vector as V\n\
+             use Std.Collections.Array as A\nuse Std.Collections.Vec (Vec)\nuse Std.Collections.Vec as Vec\n\
+             use Std.Collections.Tree as T\nuse Std.Collections.Set as Set\nuse Std.Collections.Map as Map\n\
+             use Std.Collections.HashMap as H\nuse Std.Maybe as M\nuse Std.Num.Nat.Nat.*\n\n";
+    let got = |e: &str| value(&format!("{y}collect (\\(u : ()) -> {e})\n"));
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield (x * 10)) #[1, 2, 3]"), "10 :: 20 :: 30 :: Nil");
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield x) (Nil : List Int)"), "Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Just 4)"), "4 :: Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Nothing : Maybe Int)"), "Nil");
+    assert_eq!(got("V.forEach (\\(x : Int) -> yield x) (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(got("A.forEach (\\(x : Int) -> yield x) #[1; 2]"), "1 :: 2 :: Nil");
+    assert_eq!(got("Vec.forEach (\\(x : Int) -> yield x) (#[1, 2] : Vec (S (S Z)) Int)"), "1 :: 2 :: Nil");
+    assert_eq!(got("T.forEach (\\(x : Int) -> yield x) (T.fromList (5 :: 3 :: 8 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(got("Set.forEach (\\(x : Int) -> yield x) (Set.fromList (5 :: 3 :: 8 :: 3 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(
+        got("Map.forEach (\\(k : Int) (v : String) -> yield (k, v)) (Map.fromList ((2, \"b\") :: (1, \"a\") :: Nil))"),
+        "(1, \"a\") :: (2, \"b\") :: Nil"
+    );
+    // a hash map's order is its hashes', so only what is visited is checked
+    assert_eq!(
+        value(&format!("{y}L.length (collect (\\(u : ()) -> H.forEach (\\(k : Int) (v : Int) -> yield (k + v)) (H.fromList ((1, 10) :: (2, 20) :: (3, 30) :: Nil))))\n")),
+        "3"
+    );
+}
+
+/// `Std.Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber`
+/// and `maximumNumber`: a number over a NaN, and `-0.0` below `0.0`.
+#[test]
+fn float_min_and_max_prefer_a_number_and_order_the_zeros() {
+    let f = "use Std.Num.Float as F\n\nnan : Float\nnan = 0.0 / 0.0\n\nnegZero : Float\nnegZero = 0.0 * (0.0 - 1.0)\n\n";
+    let all = |e: &str| value(&format!("{f}{e}\n"));
+    assert_eq!(all("(F.min 1.0 2.0 == 1.0, F.min 2.0 1.0 == 1.0, F.max 1.0 2.0 == 2.0, F.max (0.0 - 3.0) 2.5 == 2.5)"), "(True, True, True, True)");
+    assert_eq!(all("(F.min nan 1.0 == 1.0, F.min 1.0 nan == 1.0, F.max nan 1.0 == 1.0, F.max 1.0 nan == 1.0)"), "(True, True, True, True)");
+    assert_eq!(all("(F.isNaN (F.min nan nan), F.isNaN (F.max nan nan))"), "(True, True)");
+    // the sign of a zero, by which infinity one over it is
+    assert_eq!(all("(1.0 / F.min 0.0 negZero < 0.0, 1.0 / F.min negZero 0.0 < 0.0, 1.0 / F.max 0.0 negZero > 0.0, 1.0 / F.max negZero 0.0 > 0.0)"), "(True, True, True, True)");
+}
+
+/// `min` and `max` for the integers of each width, through `Std.Cmp`'s
+/// `Ord`, and for `Fin n`, whose answer is below `n` still.
+#[test]
+fn every_integer_type_has_min_and_max() {
+    let c = "use Std.Cmp (min, max, clamp)\nuse Std.Num.Fin (Fin, toInt)\nuse Std.Num.Fin.Fin.*\nuse Std.Num.Fin as Fin\n\n";
+    let all = |e: &str| value(&format!("{c}{e}\n"));
+    assert_eq!(all("(min (3 : Int8) 4, max (200 : UInt8) 7, clamp (0 : Int32) 10 42, min (5 : UInt64) 6)"), "(3, 200, 10, 5)");
+    assert_eq!(all("(toInt (Fin.min (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.max (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.min (FZ : Fin 3) FZ))"), "(1, 2, 0)");
+}
+
 #[test]
 fn rrb_vectors() {
     let v = "use Std.Collections.Vector (Vector, fromList, toList, len, get, set, pushBack, pushFront, popBack, popFront, append, take, drop, map, filter, foldl, reverse, range, sum, maximum, empty, isEmpty, splitAt, zip, concat, takeWhile)\n\n\
@@ -840,8 +893,256 @@ fn json_is_written_and_read_back() {
     );
     assert_eq!(
         value(&src),
-        "(\"null\", \"-7\", \"2.500000\", \"[1,false]\", \"{\\\"a\\\":1}\", \"{\\\"a\\\":[1,2,3],\\\"b\\\":null,\\\"c\\\":\\\"x\\\"}\", \"\\\"tricky \\\\\\\" \\\\\\\\ \\\\n\\\\t\\\\u001b\\\"\", True, \"\\\"say \\\\\\\"hi\\\\\\\"\\\"\", \"[]\", \"{}\", \"[\\n  1\\n]\", \"{\\n  \\\"a\\\": 1,\\n  \\\"b\\\": [\\n    true,\\n    {}\\n  ]\\n}\")"
+        "(\"null\", \"-7\", \"2.5\", \"[1,false]\", \"{\\\"a\\\":1}\", \"{\\\"a\\\":[1,2,3],\\\"b\\\":null,\\\"c\\\":\\\"x\\\"}\", \"\\\"tricky \\\\\\\" \\\\\\\\ \\\\n\\\\t\\\\u001b\\\"\", True, \"\\\"say \\\\\\\"hi\\\\\\\"\\\"\", \"[]\", \"{}\", \"[\\n  1\\n]\", \"{\\n  \\\"a\\\": 1,\\n  \\\"b\\\": [\\n    true,\\n    {}\\n  ]\\n}\")"
     );
+}
+
+/// What `FLOATS` uses, which goes before `JSON`'s uses as `FLOATS` goes after.
+const FLOAT_USES: &str = "use Std.String as S\nuse Std.Num.Float as F\nuse Std.Num.Bits (ushr)\n";
+
+/// Floats for the tests of writing and reading them: the two infinities and
+/// what is not a number, which no literal spells, and a float of each size,
+/// drawn from a generator's bits.
+const FLOATS: &str = r#"zero : Float
+zero = 0.0
+
+infinity : Float
+infinity = 1.0 / zero
+
+notANumber : Float
+notANumber = zero / zero
+
+-- `x` × 2^`k`, exactly where that is a float.
+@terminating
+timesTwoTo : (x : Float) -> (k : Int) -> Float
+timesTwoTo x k = if k > 0 then timesTwoTo (x * 2.0) (k - 1) else if k < 0 then timesTwoTo (x * 0.5) (k + 1) else x
+
+drawn : (s : Int) -> (lo : Int) -> (span : Int) -> Float
+drawn s lo span =
+  let x = timesTwoTo (toFloat (ushr s 11 : Int)) (lo + (ushr s 1 : Int) % span) in
+  if s < 0 then 0.0 - x else x
+
+stirred : (s : Int) -> Int
+stirred s = s * 6364136223846793005 + 1442695040888963407
+
+"#;
+
+/// Whether a float is written and read back as itself, to the last bit and
+/// the sign of a zero (which `==` does not see, and `floatShow` does).
+const COMES_BACK: &str = r#"comesBack : (x : Float) -> Bool
+comesBack x = case J.parse (J.render (Json.Float x)) of
+  Ok (Json.Float y) -> floatShow y == floatShow x
+  Ok other -> False
+  Err e -> False
+
+"#;
+
+/// `JSON` without its parser, for what only writes: Silo builds it sooner.
+const RENDER: &str = r#"use Std.Json as J
+use Std.Json (Json)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+
+vec : {a : Type} -> (xs : List a) -> Vector a
+vec xs = V.fromList xs
+
+"#;
+
+#[test]
+fn json_negative_floats_are_written_right() {
+    // the whole part was `floor`'s, one too low below zero, and the fraction
+    // was what lay above that: -0.25 was written -1.750000; on both runtimes
+    let src = [
+        FLOAT_USES,
+        RENDER,
+        FLOATS,
+        r#"(J.render (Json.Float (0.0 - 0.25)), J.render (Json.Float (0.0 - 0.8)), J.render (Json.Float (0.0 - 2.5)), J.render (Json.Float (0.0 - 1.5)),
+ J.render (Json.Float (0.0 - 0.5)), J.render (Json.Float (0.0 - 4.0)), J.render (Json.Float (0.0 - 0.0000001)))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"-0.25\", \"-0.8\", \"-2.5\", \"-1.5\", \"-0.5\", \"-4.0\", \"-0.0000001\")");
+}
+
+#[test]
+fn json_floats_are_written_in_full() {
+    // the fewest digits that read back as the float, and never an exponent;
+    // a whole float keeps its point, so it is a `Float` when read back; what
+    // is not finite is written `null`, and is no float when read
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        r#"(J.render (Json.Float 3.141592653589793), J.render (Json.Float 0.1), J.render (Json.Float 3.0), parsed (J.render (Json.Float 3.0)),
+ J.render (Json.Float (0.1 + 0.2)), J.render (Json.Float 0.0000001), J.render (Json.Float (timesTwoTo 1.0 70)),
+ J.renderIndented (Json.Object (vec (("x", Json.Float 0.1) :: Nil))), parsed (J.render (Json.Float (0.0 - 0.8))), J.asFloat (parsed (J.render (Json.Float infinity))))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(\"3.141592653589793\", \"0.1\", \"3.0\", Float 3.0, \"0.30000000000000004\", \"0.0000001\", \"1180591620717411303424.0\", \"{\\n  \\\"x\\\": 0.1\\n}\", Float -0.8, Nothing)"
+    );
+}
+
+#[test]
+fn json_writes_what_is_not_finite_as_null() {
+    // JSON has no infinity and no NaN; `floor` of one stopped the program.
+    // On both runtimes
+    let src = [
+        FLOAT_USES,
+        RENDER,
+        FLOATS,
+        r#"(J.render (Json.Float notANumber), J.render (Json.Float infinity), J.render (Json.Float (0.0 - infinity)),
+ J.render (Json.Array (vec (Json.Float infinity :: Json.Float 1.5 :: Nil))), J.renderIndented (Json.Float notANumber))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"null\", \"null\", \"null\", \"[null,1.5]\", \"null\")");
+}
+
+#[test]
+fn json_floats_that_are_hard_to_read_come_back() {
+    // past an `Int`, past 10^22, at the ends of the range and below 2^-1022,
+    // either side of half the least float, and the zero with a sign: each
+    // read to the nearest float, and written and read back the same (on
+    // Glade: Silo takes most of the time a test has to build the parser)
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        COMES_BACK,
+        r#"texts : List String
+texts = "0.1" :: "1e21" :: "1e23" :: "1e-7" :: "5e-324" :: "1.7976931348623157e308" :: "-0.0" :: "9007199254740994.0" :: "3.141592653589793"
+  :: "0.30000000000000004" :: "2.2250738585072014e-308" :: "-1.5e-300" :: "1E+2" :: "9223372036854775808.0" :: "12345678901234567890.5"
+  :: "4.9406564584124654e-324" :: "2.4703282292062328e-324" :: Nil
+
+stable : (t : String) -> Bool
+stable t = case parsed t of
+  Json.Float x -> comesBack x and J.render (parsed (J.render (Json.Float x))) == J.render (Json.Float x)
+  other -> False
+
+-- Read as this float, to the last bit.
+readAs : (tx : (String, Float)) -> Bool
+readAs (t, x) = case parsed t of
+  Json.Float y -> floatShow y == floatShow x
+  other -> False
+
+exact : List (String, Float)
+exact = ("5e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062328e-324", timesTwoTo 1.0 (0 - 1074)) :: ("2.4703282292062327e-324", 0.0)
+  :: ("1.7976931348623157e308", timesTwoTo (toFloat 9007199254740991) 971) :: ("2.2250738585072014e-308", timesTwoTo 1.0 (0 - 1022))
+  :: ("1e400", infinity) :: ("-1e400", 0.0 - infinity) :: ("1e-400", 0.0) :: ("-1e-400", 0.0 * (0.0 - 1.0))
+  :: ("0.000000000000000000000000000000000000000000000000000000000000000000000000000000001e81", 1.0) :: Nil
+
+(V.all stable (vec texts), V.all readAs (vec exact),
+ V.toList (V.map (\(t : String) -> J.render (parsed t)) (vec ("1e21" :: "1e23" :: "-0.0" :: "9007199254740994.0" :: "1E+2" :: "9223372036854775808.0" :: "12345678901234567890.5" :: Nil))))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(True, True, \"1000000000000000000000.0\" :: \"99999999999999991611392.0\" :: \"-0.0\" :: \"9007199254740994.0\" :: \"100.0\" :: \
+         \"9223372036854775808.0\" :: \"12345678901234567168.0\" :: Nil)"
+    );
+}
+
+#[test]
+fn json_floats_of_every_size_come_back() {
+    // a 53-bit mantissa and a power of two from the least float's to the
+    // largest's, each written and read back
+    let src = [
+        FLOAT_USES,
+        JSON,
+        FLOATS,
+        COMES_BACK,
+        r#"@terminating
+lost : (n : Int) -> (s : Int) -> (lo : Int) -> (span : Int) -> (bad : List String) -> List String
+lost n s lo span bad =
+  if n == 0 then bad
+  else
+    let x = drawn s lo span in
+    lost (n - 1) (stirred s) lo span (if comesBack x then bad else floatShow x :: bad)
+
+(lost 300 88172645463325252 (0 - 1074) 2045 Nil, lost 100 7 (0 - 80) 30 Nil, lost 100 11 (0 - 52) 10 Nil, lost 100 13 11 960 Nil)
+"#,
+    ]
+    .concat();
+    assert_eq!(value(&src), "(Nil, Nil, Nil, Nil)");
+}
+
+#[test]
+fn json_integers_past_an_int_are_the_nearest_float() {
+    // the most and the least an `Int` holds are `Int`s, and one past either,
+    // rather than what it wraps round to, the nearest `Float`
+    let src = [
+        JSON,
+        r#"(parsed "9223372036854775807", parsed "-9223372036854775808", parsed "9223372036854775808", parsed "-9223372036854775809",
+ parsed "100000000000000000000000", J.index 0 (parsed "[1234567890123456789012]"), parsed "-0", J.render (parsed "18446744073709551616"))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(Int 9223372036854775807, Int -9223372036854775808, Float 9223372036854775808.0, Float -9223372036854775808.0, \
+         Float 99999999999999991611392.0, Just (Float 1234567890123456774144.0), Int 0, \"18446744073709551616.0\")"
+    );
+}
+
+#[test]
+fn from_decimal_reads_the_nearest_float() {
+    // `F.fromDecimal`: the one-step path and the long one, the ends of the
+    // range, ties to the even float, and digits past the ones kept
+    let src = [
+        FLOAT_USES,
+        FLOATS,
+        r#"most : Float
+most = timesTwoTo (toFloat 9007199254740991) 971
+
+least : Float
+least = timesTwoTo 1.0 (0 - 1074)
+
+-- 1 + 2^-53, halfway from 1 to the float after it, and 1 + 3 × 2^-53, from
+-- the float after that to the one after
+tieDown : String
+tieDown = "100000000000000011102230246251565404236316680908203125"
+
+tieUp : String
+tieUp = "100000000000000033306690738754696212708950042724609375"
+
+(F.fromDecimal "15" (0 - 1) == 1.5, F.fromDecimal "1" (0 - 1) == 0.1, F.fromDecimal "0000015" (0 - 1) == 1.5, F.fromDecimal "000" 7 == 0.0,
+ F.fromDecimal "17976931348623157" 292 == most, F.fromDecimal "5" (0 - 324) == least, F.fromDecimal "49" (0 - 325) == least,
+ F.fromDecimal "22250738585072014" (0 - 324) == timesTwoTo 1.0 (0 - 1022),
+ F.fromDecimal "2225073858507201" (0 - 323) == timesTwoTo (toFloat 4503599627370495) (0 - 1074), floatShow (F.fromDecimal "1" 23),
+ F.fromDecimal "9007199254740993" 0 == toFloat 9007199254740992, F.fromDecimal "9007199254740995" 0 == toFloat 9007199254740996,
+ F.fromDecimal "90071992547409930000000000000000000001" (0 - 22) == toFloat 9007199254740994,
+ F.fromDecimal tieDown (0 - 53) == 1.0, F.fromDecimal (tieDown ++ "1") (0 - 54) == 1.0 + timesTwoTo 1.0 (0 - 52),
+ F.fromDecimal tieUp (0 - 53) == 1.0 + timesTwoTo 1.0 (0 - 51),
+ F.fromDecimal (tieDown ++ S.repeat "0" 900) (0 - 953) == 1.0, F.fromDecimal (tieDown ++ S.repeat "0" 900 ++ "1") (0 - 954) == 1.0 + timesTwoTo 1.0 (0 - 52),
+ F.fromDecimal "17976931348623158" 292 == most, F.fromDecimal "17976931348623159" 292, F.fromDecimal "1" 1000000000000,
+ F.fromDecimal "0" 1000000000000, F.fromDecimal "1" (0 - 1000000000000), floatShow (F.fromDecimal "123456789012345678901234567890" (0 - 30)))
+"#,
+    ]
+    .concat();
+    assert_eq!(
+        value(&src),
+        "(True, True, True, True, True, True, True, True, True, \"99999999999999991611392.0\", True, True, True, True, True, True, True, True, True, \
+         inf, inf, 0.0, 0.0, \"0.12345678901234568\")"
+    );
+}
+
+#[test]
+fn from_decimal_reads_alike_on_both_runtimes() {
+    // a few of those, each way through: Silo takes most of the time a test
+    // has to build the long list
+    let src = [
+        FLOAT_USES,
+        FLOATS,
+        r#"(floatShow (F.fromDecimal "15" (0 - 1)), floatShow (F.fromDecimal "1" 23), floatShow (F.fromDecimal "9007199254740993" 0),
+ F.fromDecimal "5" (0 - 324) == timesTwoTo 1.0 (0 - 1074), floatShow (F.fromDecimal "17976931348623159" 292))
+"#,
+    ]
+    .concat();
+    assert_eq!(value_on_both(&src), "(\"1.5\", \"99999999999999991611392.0\", \"9007199254740992.0\", True, \"inf\")");
 }
 
 #[test]
@@ -1358,6 +1659,107 @@ fn threads_channels_and_transactions() {
     );
 }
 
+/// How a program ran on Silo, as native code.
+fn evaluation_on_silo(src: &str) -> Option<Evaluation> {
+    let package = pipeline::PackageSource::single("Main", "main.idl", src);
+    let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), idyllic::runtime::Runtime::Silo);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    out.evaluation
+}
+
+/// How a program ran on Glade and on Silo, which must be the same.
+fn evaluation_on_both(src: &str) -> Option<Evaluation> {
+    let out = pipeline::run(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{src}\n{:#?}", out.diagnostics);
+    assert_eq!(evaluation_on_silo(src), out.evaluation, "{src}");
+    out.evaluation
+}
+
+/// A thread's releases (`bracket`, `finally`, `defer`): run newest first
+/// where their bracket ends, or on the thread's way out, however it ends:
+/// returning, failing, an `abort`, cancelled at a wait or in a pure loop.
+/// One a handler dropped is released by the bracket around it.
+#[test]
+fn a_threads_releases_run_however_it_ends() {
+    let uses = "use Std.Thread as Thread\nuse Std.Exn (toResult, throw)\n\n\
+                note : (log : [] Ref Int) -> (n : [] Int) -> () ! Mut\n\
+                note log n = setRef log (getRef log * 10 + n)\n\n\
+                spin : (n : [] Int) -> Int ! Div\nspin n = spin (n + 1)\n\n\
+                dropped : (log : [] Ref Int) -> Result String () ! Runtime\n\
+                dropped log = toResult (\\w -> Thread.bracket (\\x -> ()) (\\x -> note log 2) (\\x -> throw \"dropped\"))\n\n";
+    // in place, newest first, the deferred one before both
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let sum = Thread.bracket (\\v -> 1) (\\n -> note log n) (\\a -> Thread.bracket (\\v -> 2) (\\n -> note log n) (\\b -> let d = Thread.defer (\\w -> note log 3) in a + b)) in (sum, getRef log)")),
+        "(3, 321)"
+    );
+    // a handler that drops the rest of a bracket: released by the one around it
+    assert_eq!(
+        value_on_both(&format!("{uses}let log = newRef 0 in let u = Thread.finally (\\v -> note log 1) (\\v -> let r = dropped log in note log 3) in getRef log")),
+        "321"
+    );
+    // a thread that fails: both, newest first
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"first\") (\\w -> Thread.finally (\\x -> Thread.send told \"second\") (\\x -> 1 / 0))) in let a = Thread.receive told in (a, Thread.receive told)")),
+        "(\"second\", \"first\")"
+    );
+    // an abort, cancelled waiting, cancelled in a pure loop
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"aborted\") (\\w -> abort \"no\" + 1)) in Thread.receive told")),
+        "\"aborted\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let never = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"cancelled\") (\\w -> Thread.receive never + 1)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"cancelled\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}let told = Thread.newChannel () in let t = Thread.spawn (\\v -> Thread.finally (\\w -> Thread.send told \"stopped\") (\\w -> spin 0)) in let c = Thread.cancel t in Thread.receive told")),
+        "\"stopped\""
+    );
+}
+
+/// An `abort` in a thread fails it, and `await` of it fails with the
+/// message; in the program's first thread, with releases on its stack, the
+/// program stops once they have run.
+#[test]
+fn an_abort_fails_its_thread() {
+    let uses = "use Std.Thread as Thread\n\n";
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}Thread.await (Thread.spawn (\\u -> abort \"gave up\" + 1))")),
+        Some(Evaluation::Stopped("gave up".into()))
+    );
+    // a thread that handles its own aborts carries on
+    let caught = "use Std.Thread as Thread\n\n\
+                  caught : {a : Type} -> (body : (u : ()) -> a ! {Abort | e}) -> Result String a ! e\n\
+                  caught body = handle body () with\n  return x -> Ok x\n  abort m k -> Err m\n\n\
+                  Thread.await (Thread.spawn (\\u -> caught (\\v -> abort \"kept\" + 1)))";
+    assert_eq!(value_on_both(caught), "Err \"kept\"");
+    let main = "use Std.Thread as Thread\n\nmain : () -> () ! Eff\n\
+                main u = Thread.finally (\\w -> putStrLn \"released\") (\\w -> let x = putStrLn \"body\" in abort \"main gave up\")\n";
+    assert_eq!(evaluation_on_both(main), Some(Evaluation::Stopped("main gave up".into())));
+    assert_eq!(printed(main), "body\nreleased\n");
+}
+
+/// `race`: the first to end decides, the other is cancelled; and `timeout`
+/// over it, which wakes a sleeper it gave up on.
+#[test]
+fn race_and_timeout() {
+    let uses = "use Std.Thread as Thread\nuse Std.Either (Either)\nuse Std.Either.Either.*\n\n\
+                which : (r : Either Int String) -> String\nwhich (Left n) = \"left\"\nwhich (Right s) = s\n\n";
+    assert_eq!(
+        value_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> \"quick\"))")),
+        "\"quick\""
+    );
+    assert_eq!(
+        value_on_both(&format!("{uses}(Thread.timeout 60000 (\\v -> 55), Thread.timeout 20 (\\v -> let w = sleep 3600000 in 1))")),
+        "(Just 55, Nothing)"
+    );
+    // the winner's failure is the race's
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}let gate = Thread.newChannel () in which (Thread.race (\\v -> Thread.receive gate + 0) (\\v -> abort \"lost\"))")),
+        Some(Evaluation::Stopped("lost".into()))
+    );
+}
+
 /// What a thread may do is in its type: what the runtime answers, and not
 /// an effect the spawning thread handles; and what crosses to it is
 /// copied, so a linear value never does.
@@ -1467,4 +1869,205 @@ fn bytes_are_read_exactly_from_standard_input() {
     let exe = idyllic::runtime::build(&cut, idyllic::runtime::Runtime::Silo, &dir, "main").expect("native code");
     assert_eq!(fed(std::process::Command::new(exe)), "hello\nthere\nthen the end\n");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Std.Num.BigInt`, and `big`, which reads one from its decimal digits.
+const BIG: &str = "use Std.Num.BigInt (BigInt, fromInt, fromString, show, pow)\nuse Std.Num.BigInt as B\n\n\
+                   big : String -> BigInt\nbig s = case fromString s of\n  Just x -> x\n  Nothing -> B.zero\n\n";
+
+/// The value of `e` under [`BIG`]'s `use`s, on Glade.
+fn with_big(e: &str) -> String {
+    value(&format!("{BIG}{e}\n"))
+}
+
+/// What `e`, a `BigInt`, is in decimal.
+fn big(e: &str) -> String {
+    with_big(&format!("show ({e})")).trim_matches('"').to_string()
+}
+
+#[test]
+fn big_ints_are_made_from_ints_and_digits_and_shown() {
+    assert_eq!(big("fromInt 0"), "0");
+    assert_eq!(big("fromInt (0 - 42)"), "-42");
+    // `Int`'s ends, the smallest of which has no `Int` negation
+    assert_eq!(big("fromInt 9223372036854775807"), "9223372036854775807");
+    assert_eq!(big("fromInt (0 - 9223372036854775807 - 1)"), "-9223372036854775808");
+    assert_eq!(big("big \"-000123\""), "-123");
+    assert_eq!(big("big \"1606938044258990275541962092341162602522202993782792835301376\""), "1606938044258990275541962092341162602522202993782792835301376");
+    // a literal is one where a `BigInt` is wanted, through `fromInt`
+    assert_eq!(big("(5 : BigInt) + 7"), "12");
+    assert_eq!(with_big("display (fromInt 12) ++ \" \" ++ debug (fromInt (0 - 3))"), "\"12 -3\"");
+}
+
+#[test]
+fn big_ints_read_from_text_only_what_is_digits() {
+    let read = |s: &str| with_big(&format!("case fromString \"{s}\" of\n  Just x -> show x\n  Nothing -> \"none\""));
+    assert_eq!(read("0"), "\"0\"");
+    assert_eq!(read("-0"), "\"0\"");
+    for bad in ["", "-", "12a", "+5", " 1", "1.5", "--1"] {
+        assert_eq!(read(bad), "\"none\"", "{bad:?}");
+    }
+    // hexadecimal and the other bases, letters in either case
+    assert_eq!(with_big("case B.fromHex \"-DEADbeef\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"-3735928559\"");
+    assert_eq!(with_big("B.toHex (fromInt 3735928559)"), "\"deadbeef\"");
+    assert_eq!(with_big("B.toStringRadix 2 (fromInt (0 - 10))"), "\"-1010\"");
+    assert_eq!(with_big("B.toStringRadix 36 (fromInt 1295)"), "\"zz\"");
+    assert_eq!(with_big("case B.fromStringRadix 36 \"ZZ\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"1295\"");
+    assert_eq!(with_big("case B.fromStringRadix 8 \"8\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"none\"");
+    // round trips, through each base, of numbers of many limbs
+    let n = "(pow (fromInt 3) 100 - fromInt 1)";
+    for radix in [2, 7, 10, 16, 36] {
+        assert_eq!(
+            big(&format!("case B.fromStringRadix {radix} (B.toStringRadix {radix} (B.negate {n})) of\n  Just x -> x\n  Nothing -> B.zero")),
+            "-515377520732011331036461129765621272702107522000",
+            "base {radix}"
+        );
+    }
+}
+
+#[test]
+fn big_int_arithmetic_carries_across_limbs() {
+    assert_eq!(big("fromInt 2147483647 + fromInt 1"), "2147483648");
+    assert_eq!(big("pow (fromInt 2) 93 - fromInt 1 + fromInt 1"), "9903520314283042199192993792");
+    assert_eq!(big("pow (fromInt 2) 124 - fromInt 1"), "21267647932558653966460912964485513215");
+    assert_eq!(big("fromInt 4611686018427387903 * fromInt 4611686018427387903"), "21267647932558653957237540927630737409");
+    // past `Int`, where an `Int` would wrap
+    assert_eq!(big("fromInt 9223372036854775807 + fromInt 1"), "9223372036854775808");
+    assert_eq!(big("pow (fromInt 2) 200"), "1606938044258990275541962092341162602522202993782792835301376");
+    // the signs
+    assert_eq!(big("fromInt 5 - big \"100000000000000000000\""), "-99999999999999999995");
+    assert_eq!(big("big \"-100000000000000000000\" + big \"100000000000000000000\""), "0");
+    assert_eq!(big("big \"-100000000000000000000\" * fromInt (0 - 3)"), "300000000000000000000");
+    assert_eq!(big("B.negate (big \"-7\") * fromInt 0"), "0");
+    assert_eq!(big("B.abs (big \"-100000000000000000000\")"), "100000000000000000000");
+    assert_eq!(with_big("(B.sign (fromInt (0 - 9)), B.sign B.zero, B.sign (pow (fromInt 7) 40))"), "(-1, 0, 1)");
+}
+
+#[test]
+fn big_ints_count_a_hundred_factorial() {
+    // written once for every integer type, and run on a `BigInt`
+    let factorial = "@terminating\nfactorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n\n\
+                     factorial k = if k == 0 then 1 else k * factorial (k - 1)\n\n";
+    assert_eq!(
+        with_big(&format!("{factorial}show (factorial (fromInt 100))")).trim_matches('"'),
+        "93326215443944152681699238856266700490715968264381621468592963895217599993229915608941463976156518286253697920827223758251185210916864000000000000000000000000"
+    );
+    assert_eq!(value_on_both(&format!("{BIG}{factorial}show (factorial (fromInt 30))")), "\"265252859812191058636308480000000\"");
+}
+
+#[test]
+fn big_int_division_rounds_as_ints_do() {
+    // `/` and `%` toward zero, as `Int`'s; `divMod` toward negative infinity
+    for (a, b, quot, rem, div, modulo) in
+        [(7, 2, 3, 1, 3, 1), (-7, 2, -3, -1, -4, 1), (7, -2, -3, 1, -4, -1), (-7, -2, 3, -1, 3, -1)]
+    {
+        let x = format!("(fromInt ({a}))").replace("(-", "(0 - ");
+        let y = format!("(fromInt ({b}))").replace("(-", "(0 - ");
+        assert_eq!(
+            with_big(&format!("(toInt ({x} / {y}), toInt ({x} % {y}), toInt (B.floorDiv {x} {y}), toInt (B.floorMod {x} {y}))")),
+            format!("({quot}, {rem}, {div}, {modulo})"),
+            "{a} and {b}"
+        );
+        // and as `Int`'s own
+        assert_eq!(value(&format!("(({a}) / ({b}), ({a}) % ({b}))").replace("(-", "(0 - ")), format!("({quot}, {rem})"));
+    }
+    // many limbs over many
+    let x = "(pow (fromInt 2) 100 + fromInt 12345)";
+    let y = "(B.negate (pow (fromInt 2) 70 + fromInt 3))";
+    assert_eq!(big(&format!("{x} / {y}")), "-1073741823");
+    assert_eq!(big(&format!("{x} % {y}")), "1180591620714190090300");
+    assert_eq!(big(&format!("B.floorDiv {x} {y}")), "-1073741824");
+    assert_eq!(big(&format!("B.floorMod {x} {y}")), "-3221213127");
+    assert_eq!(big(&format!("{x} / ({x} + fromInt 1)")), "0");
+    assert_eq!(big(&format!("({x} * {y}) / {y} - {x}")), "0");
+    // quotient limbs guessed one too large, which algorithm D puts back
+    assert_eq!(
+        big("big \"73827624999109059941659622692462338269401279170252636161\" / big \"10633823986086367607184854863275098111\""),
+        "6942716476754501937"
+    );
+    assert_eq!(
+        big("big \"73827624999109059941659622692462338269401279170252636161\" % big \"10633823986086367607184854863275098111\""),
+        "1045409446618559182240170645638095154"
+    );
+}
+
+#[test]
+fn big_int_division_by_zero_stops_as_an_ints_does() {
+    for e in ["fromInt 5 / B.zero", "pow (fromInt 10) 30 % fromInt 0", "B.floorDiv (fromInt 1) B.zero", "B.sqrt (fromInt (0 - 4))"] {
+        let out = pipeline::run(&format!("{BIG}toInt ({e})\n"), &OPTS);
+        match out.evaluation {
+            Some(Evaluation::Stopped(why)) => assert!(why.contains("by zero"), "{e}: {why}"),
+            other => panic!("{e} ran to {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn big_ints_compare() {
+    assert_eq!(
+        with_big("(fromInt (0 - 1) < fromInt 1, pow (fromInt 2) 64 > pow (fromInt 2) 63, B.negate (pow (fromInt 2) 64) < B.negate (pow (fromInt 2) 63), \
+                  big \"123456789012345678901\" == big \"123456789012345678901\", big \"123456789012345678901\" != big \"123456789012345678900\", \
+                  fromInt 3 <= fromInt 3, fromInt 3 >= fromInt 4)"),
+        "(True, True, True, True, True, True, False)"
+    );
+    assert_eq!(
+        with_big("use Std.Cmp (compare)\n\n(compare (fromInt 1) (fromInt 2), compare B.zero B.zero, compare (pow (fromInt 2) 100) (fromInt (0 - 5)))"),
+        "(Less, Equal, Greater)"
+    );
+    assert_eq!(big("B.max (fromInt (0 - 7)) (fromInt 2) + B.min (pow (fromInt 2) 70) (fromInt 1)"), "3");
+}
+
+#[test]
+fn big_ints_convert_to_ints_and_floats() {
+    let exact = |e: &str| with_big(&format!("B.toIntExact ({e})"));
+    assert_eq!(exact("fromInt 9223372036854775807"), "Just 9223372036854775807");
+    assert_eq!(exact("fromInt 9223372036854775807 + fromInt 1"), "Nothing");
+    assert_eq!(exact("fromInt (0 - 9223372036854775807 - 1)"), "Just -9223372036854775808");
+    assert_eq!(exact("fromInt (0 - 9223372036854775807 - 1) - fromInt 1"), "Nothing");
+    assert_eq!(exact("B.zero"), "Just 0");
+    // `toInt` keeps the low 64 bits, as a conversion to a sized integer does
+    assert_eq!(with_big("(toInt (pow (fromInt 2) 64 + fromInt 5), toInt (fromInt 9223372036854775807 + fromInt 1), toInt (fromInt (0 - 12)))"), "(5, -9223372036854775808, -12)");
+    assert_eq!(with_big("(toFloat (pow (fromInt 2) 100), B.toFloat (fromInt (0 - 3)))"), "(1267650600228229401496703205376.0, -3.0)");
+}
+
+#[test]
+fn big_int_powers_roots_and_divisors() {
+    assert_eq!(big("pow (fromInt 3) 100"), "515377520732011331036461129765621272702107522001");
+    assert_eq!(big("pow (fromInt (0 - 2)) 3"), "-8");
+    assert_eq!(big("pow B.zero 0"), "1");
+    assert_eq!(with_big("(show (pow (fromInt 2) (0 - 1)), show (pow (fromInt (0 - 1)) (0 - 3)))"), "(\"0\", \"-1\")");
+    assert_eq!(big("B.gcd (pow (fromInt 2) 100) (pow (fromInt 6) 50)"), "1125899906842624");
+    assert_eq!(big("B.gcd (fromInt (0 - 12)) (fromInt 18)"), "6");
+    assert_eq!(big("B.gcd B.zero B.zero"), "0");
+    assert_eq!(big("B.lcm (pow (fromInt 2) 40 * fromInt 3) (pow (fromInt 2) 10 * pow (fromInt 5) 20)"), "314572800000000000000000000");
+    assert_eq!(big("B.sqrt (pow (fromInt 10) 40 + fromInt 7)"), "100000000000000000000");
+    assert_eq!(big("B.sqrt (pow (fromInt 2) 201)"), "1792728671193156477399422023278");
+    assert_eq!(with_big("(B.isEven (pow (fromInt 2) 80), B.isOdd (fromInt (0 - 3)), B.bitLength (fromInt (0 - 255)), B.bitLength B.zero)"), "(True, True, 8, 0)");
+}
+
+#[test]
+fn big_int_bits_are_twos_complement() {
+    let bits = "use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, popCount)\n\n";
+    let b = |e: &str| value(&format!("{BIG}{bits}show ({e})\n")).trim_matches('"').to_string();
+    assert_eq!(b("shl (fromInt 1) 100"), "1267650600228229401496703205376");
+    assert_eq!(b("shr (B.negate (pow (fromInt 2) 70)) 3"), "-147573952589676412928");
+    assert_eq!(b("shr (B.negate (pow (fromInt 2) 70) - fromInt 1) 70"), "-2");
+    assert_eq!(b("shr (fromInt (0 - 1)) 1000"), "-1");
+    assert_eq!(b("shl (pow (fromInt 2) 40) (0 - 38)"), "4");
+    assert_eq!(b("bitAnd (fromInt (0 - 5)) (pow (fromInt 2) 65 + fromInt 3)"), "36893488147419103235");
+    assert_eq!(b("bitOr (fromInt (0 - 5)) (pow (fromInt 2) 65)"), "-5");
+    assert_eq!(b("bitXor (B.negate (pow (fromInt 2) 64)) (pow (fromInt 2) 64 - fromInt 1)"), "-1");
+    assert_eq!(b("bitNot (pow (fromInt 2) 64)"), "-18446744073709551617");
+    assert_eq!(value(&format!("{BIG}{bits}(popCount (pow (fromInt 2) 100 - fromInt 1), popCount (fromInt (0 - 5)), B.testBit (fromInt (0 - 2)) 0, B.testBit (fromInt (0 - 2)) 500)\n")), "(100, 2, False, True)");
+}
+
+#[test]
+fn big_ints_hash_by_value() {
+    // equal values made differently hash alike, as a `HashMap` needs
+    assert_eq!(
+        with_big("use Std.Hash (hash)\nuse Std.Collections.HashMap as HashMap\n\n\
+                  (hash (pow (fromInt 2) 100) == hash (big \"1267650600228229401496703205376\"), hash (fromInt 1) == hash (fromInt (0 - 1)), \
+                  HashMap.lookup (pow (fromInt 10) 30) (HashMap.insert (big \"1000000000000000000000000000000\") 7 (HashMap.insert (fromInt 3) 1 HashMap.empty)))"),
+        "(True, False, Just 7)"
+    );
 }

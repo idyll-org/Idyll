@@ -50,7 +50,7 @@ use State.Hole.*
 use State as T
 use Eval (force, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, splitComp, comp, renormalise, secondsOf, blocked)
 use Eval as E
-use Unify (subtype, unify, effectsFit, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo)
+use Unify (subtype, unify, effectsFit, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows)
 use Termination (Ends, checkTermination, lambdasOf, ends, allEnd)
 use Positivity (stronglyConnected)
 use Termination.Ends.*
@@ -1584,6 +1584,7 @@ infer t ctx e =
       HLit (LInt k) -> if k >= 0 then (CType k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
       _ -> let _ = err t "LevelNotANumber" in failed)
     HLit l -> (CLit l, VLitTy (C.litBuiltin l), uNone)
+    HUpdate u us -> beyond t "an update of a field more than one record has"
     HSearch ->
       let tyv = eval t ctx.env (freshMeta t ctx "what to look for") in
       (autoArgument t ctx tyv, tyv, uNone)
@@ -1806,6 +1807,9 @@ inferLam t ctx spine x ann tyAnn body =
           let effects = row t u0.effects in
           let u1 = { u0 | effects = Nil } in
           let bodyTy = comp t bodyTy0 effects in
+          -- a row still to be found is what calling it does, whatever it
+          -- is called with: not one for each argument
+          let _ = detachRows t ctx.lvl dom ctx2.lvl bodyTy in
           let u = leaveBinder t ctx2 x grade u1 False in
           let cod = Closure ctx.env (quote t ctx2.lvl bodyTy) in
           let l = lam t ctx name grade dom bodyC in
