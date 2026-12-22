@@ -253,6 +253,11 @@ enum Cmd {
         #[arg(long)]
         stdio: bool,
     },
+    /// The debugger: an editor's, over the Debug Adapter Protocol on
+    /// standard input and output (docs/DEBUGGER.md). The launch names a
+    /// package or a file, which is built to be debugged and handed to
+    /// Glade's debugger (`glade dap`).
+    Dap,
     /// Every name a file binds and uses, with each one's type: what an
     /// editor shows of a name, its definition and uses (see docs/EDITOR.md).
     /// The file is read as a module of its package, offline.
@@ -616,6 +621,17 @@ fn command() -> ExitCode {
             }
         }
         Some(Cmd::Rename { file, at, to, json, write }) => rename(&file, at, &to, json, write),
+        Some(Cmd::Dap) => {
+            // (standard output is the protocol's)
+            status::disable();
+            match idyll::dap::serve() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
     }
 }
 

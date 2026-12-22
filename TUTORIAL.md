@@ -3707,6 +3707,14 @@ backend = "glade"        # or "silo"
 
 `idyll build --emit cut` writes the program as Cut under `target/`.
 
+A debug build can also be debugged: `idyll dap` is a debugger for an
+editor, which builds the package with `--debug-info` (each step's place in
+its source, and its names) and runs it on Glade's debugger. In VS Code, F5
+debugs the open file's package, with breakpoints, steps, the call stack and
+each local with its Idyll type, and the **▶ Debug** link above a function
+debugs that function alone, with arguments typed in
+(`editors/vscode/README.md`).
+
 ### Profiling: where a program spends itself
 
 `idyll run --profile-to FILE` runs the program on Glade, which samples
