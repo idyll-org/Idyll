@@ -180,6 +180,8 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
     // negative numbers: a `-` right before a number, and not right after an
     // operand, is its sign
     "x = -1\ny = f -1\nz = a-1\nw = a - 1\nv = (-1)\nu = (- 1)\nt = #[1, -2]\ns = x - -1\nr = 1 .. -1\nq = 1..-1",
@@ -616,6 +618,77 @@ const TYPE_CORNERS: &[&str] = &[
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
 ];
+
+/// The natives of mutable arrays, as `Std.Collections.MArray` declares
+/// them, and its functions, for a corner checked as a module of Std.
+const MARRAY: &str = "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayLen : {a : Type} -> MArray a -> (Int [], MArray a)\n@native\nmarraySet : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nnew : {a : Type} -> Int -> (x : [] a) -> MArray a\nnew n x = marrayNew n x\nwrite : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\nwrite m i x = marraySet m i x\nfreeze : {a : Type} -> MArray a -> Array a\nfreeze m = marrayFreeze m\n";
+
+/// Linear types, which only Std can make (`MArray` is a native), checked as
+/// a module of Std: each corner after [`MARRAY`]. A value of one used
+/// twice, given to what may share it, boxed, at the top; a data type
+/// holding one, matched; one used twice only once its type is known.
+const STD_CORNERS: &[&str] = &[
+    // used once each time, threaded through
+    "fill : MArray Int -> Int -> MArray Int\nfill m n = write (write m 0 n) 1 n\nfirst : Array Int\nfirst = freeze (fill (new 2 0) 7)\nlen : MArray Int -> (Int [], MArray Int)\nlen m = marrayLen m",
+    // used twice, directly and through a let
+    "twice : MArray Int -> (Array Int, Array Int)\ntwice m = (freeze m, freeze m)\nlater : () -> (Array Int, Array Int)\nlater u = let m = new 2 0 in (freeze (write m 0 1), freeze m)",
+    // given for a type parameter of something that may share it, or not
+    "dup : {a : Type} -> (x : [] a) -> (a, a)\ndup x = (x, x)\nbad1 : () -> (MArray Int, MArray Int)\nbad1 u = dup (new 2 0)\nbad2 : () -> Ref (MArray Int) ! Mut\nbad2 u = newRef (new 2 0)\nok1 : () -> Maybe (MArray Int)\nok1 u = Just (new 1 0)\nok2 : () -> List (MArray Int)\nok2 u = new 1 0 :: new 2 0 :: Nil\nbad3 : (MArray Int, MArray Int)\nbad3 = dup {MArray Int} (new 1 0)",
+    // a data type holding one, linear itself; matched, its other fields copied
+    "data Grid = Grid (MArray Int) Int\nuse Grid.*\npoke : (g : Grid) -> Grid\npoke (Grid m n) = Grid (write m 0 n) (n + n)\ndone : (g : Grid) -> Array Int\ndone (Grid m n) = freeze m\nshared : () -> Array Int\nshared u = let g = poke (Grid (new 2 0) 7) in let h = g in done h\nbad : () -> (Grid, Grid)\nbad u = let g = Grid (new 1 0) 0 in (g, g)\nboth : Grid -> (Array Int, Array Int)\nboth g = case g of\n  Grid m n -> (freeze m, freeze m)\ndone (poke (poke (Grid (new 2 0) 7)))",
+    // boxed, to be used more often
+    "boxed : MArray Int -> (MArray Int) []\nboxed m = [m]\nlater : () -> Int\nlater u = let b = [new 1 0] in 0",
+    // a definition of a linear type at the top: of a library, and of a program
+    "x : Int\nx = 1\ngrid : MArray Int\ngrid = new 1 0",
+    "grid : MArray Int\ngrid = new 1 0\n(freeze grid, freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\nalso : Array Int\nalso = freeze grid\nfreeze grid",
+    "grid : MArray Int\ngrid = new 1 0\nalso : Array Int\nalso = freeze grid\n(also, freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\nmain : () -> () ! Console\nmain u = let a = freeze grid in putStrLn \"x\"",
+    // used twice, which is found to matter only once its type is known
+    "f : Int -> (Array Int, Array Int)\nf n =\n  let dup = \\x -> (x, x)\n   in case dup (new 2 0) of\n        (a, b) -> (freeze a, freeze b)",
+    "g : Int -> (Array Int, Array Int)\ng n = let p = (\\y -> (y, y)) (new 1 0) in case p of\n  (a, b) -> (freeze a, freeze b)",
+    // an array of linear values is linear
+    "xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\nf : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (arrayLen ys)) -> (Array Int, Array Int)\nf ys ok = (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))",
+    // a pair of one and a number, matched: the number as often as wanted
+    "split : (MArray Int, Int) -> (Array Int, Int)\nsplit p = case p of\n  (m, n) -> (freeze m, n + n)\nagain : (MArray Int, Int) -> (Array Int, Array Int)\nagain p = case p of\n  (m, n) -> (freeze m, freeze m)",
+    // a parameter of a linear type given a grade, and one in a `@linear` module
+    "many : (m : [] MArray Int) -> (Array Int, Array Int)\nmany m = (freeze m, freeze m)\nnone : (m : [0] MArray Int) -> Int\nnone m = 1\nonce : (m : [1] MArray Int) -> Int\nonce m = 1",
+    "@linear\nkeep : (n : Int) -> MArray Int -> MArray Int\nkeep n m = write m n n\ndrop : MArray Int -> Int\ndrop m = 0",
+];
+
+/// Natives in a module that is not Std's, unknown natives, and natives of
+/// the wrong type, in Std.
+const NATIVE_CORNERS: &[&str] = &[
+    "@native\nfoo : Int\n@native\nmarrayGet : Int -> Int\n@native\nnewRef : {a : Type} -> a -> Ref a\n@native\nTVar : Int\n@native\nWhat : Type -> Type\nx : Int\nx = 1",
+];
+
+#[test]
+fn boot_checks_linear_types_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let mut programs: Vec<(String, String)> =
+        STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
+    programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
+    // and Std's own modules, each as if alone (those that use another
+    // module of Std's are an error to both)
+    let repo = repo();
+    let mut files = Vec::new();
+    idl_files(&repo.join("lib/Std"), &mut files);
+    files.sort();
+    for f in files {
+        let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
+        let text = std::fs::read_to_string(&f).unwrap().replace("\r\n", "\n");
+        programs.push((name.trim_end_matches(".idl").to_string(), text));
+    }
+    agree_on(
+        boot(),
+        &["types", "--std", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| typed_std(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
 
 #[test]
 fn boot_checks_the_corners_as_this_compiler_does() {

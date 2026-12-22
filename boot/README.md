@@ -15,9 +15,9 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 823 it refuses among them, and 71 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 824 it refuses among them, and 71 corners |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Check.idl` | begun: the first three slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 823 refused before it, and 75 corners; none is left `(unsupported ..)` |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Check.idl` | begun: the first four slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 824 refused before it, and 75 corners; none is left `(unsupported ..)`; and, checked as modules of Std, on 17 corners of linear types and natives and on Std's 62 modules, the 17 that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -25,9 +25,10 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1928 programs (boot/'s sources grow
+checker that the corpus has few of: 1929 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
-22 more of dependency order, and 75 of checking.
+22 more of dependency order, and 75 of checking; and 17 of checking as
+Std, with Std's 62 modules.
 
 ## How it is checked
 
@@ -45,6 +46,7 @@ cd boot && idyll run -- parse ../examples/hello/src/Main.idl
 cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 cd boot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd boot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 ```
 
 (`idyll run` runs it where it builds it, so `types` wants its paths whole.)
@@ -294,10 +296,43 @@ dump writes a name of a module other than the root under that module's
 (`Shapes.area`, `Shapes.Shape.Circle`): the renamer keeps which module each
 top-level name is of (`HModule.mqualifiers`), as the Rust one does.
 
+**The fourth slice** (`types4`): linear types (`linear.rs`, the section
+at the end of `Elab.idl`), and the natives, so that what only Std can
+declare can be checked. A type is linear if it is `MArray`'s, or a data
+type with a field of a linear type, or applied to one (an `Array` of
+`MArray`s); worked out once for each data type (`Linears.lDatas`). A
+variable of one is used at most once whatever its grade says
+(`LinearUsage`, from `leaveKey`, the grade's own question then not
+asked); a function type's binder of one that says no grade is `[1]` in any
+module; a value of one is never boxed (`LinearBox`); an implicit type
+parameter of something that may hold a value of it more than once (`(x :
+[] a)`, not `Pair`) is never given one (`LinearInstance`, noted where the
+argument is given and asked when the definition closes, with the uses
+whose types were not known yet then, `Linears.lUndecided`); matching a
+value of one gives its fields of other types as often as wanted; and a
+definition of one at the top is used at most once by the program, its
+uses counted back from the expression's or `main`'s through each
+definition's own (`LinearTopLevel` where there is neither). The state is
+one more cell of `Tc`, a record of its own (`State.Linears`), and a trial
+in a search rolls back what it left undecided.
+
+None of it can be seen in a program of the corpus: only Std may declare a
+native, so outside Std nothing is linear, and every program of the
+corpus checks as before. So `IdyllBoot types --std` checks a program as a
+module of Std, as `typed_std` checks it with the Rust renamer told the
+package is Std: its natives are declared as `natives.rs` declares them,
+each looked up among the natives every back end implements (`Natives.idl`,
+written out from `Native::all()`), held to its run-time arguments, proofs
+and effect (`NativeSignature`), or `UnknownNative`. The prelude's are
+declared the same way. `tests/boot.rs` checks 16 corners of linear types
+so, each after `MArray`'s natives and functions, one of natives, and each
+of Std's 62 modules alone: the 17 that use no other module of Std, `MArray`
+(a `@linear` module) among them, check as the Rust checker checks them.
+
 What the next slices are:
 
-1. **Linear types** (`linear.rs`): inert without `MArray`, so for Std.
-2. **Std**: packages compiled apart, `packages.rs`.
+1. **Std**: packages compiled apart, `packages.rs`; then Std checked as
+   the driver checks it, all its modules one package.
 
 ## front/'s features, to port
 
@@ -338,7 +373,7 @@ The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
    layout (done), the parser (done), the renamer (done), dependency order
-   (done), the checker (its first three slices done), the lowering to Cut.
+   (done), the checker (its first four slices done), the lowering to Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -418,4 +453,12 @@ the language's roadmap. So far:
   the new one apart (`effectInfos`).
 - A record of cells grows only so far: Glade runs out of registers
   building one of more than about sixty (`Tc`), so what is new goes in a
-  cell of a record of its own (`Tc.overloads`).
+  cell of a record of its own (`Tc.overloads`, `Tc.linears`; `Tc` has 59).
+- A table of a few hundred entries (the natives) reads well as a few
+  strings of names, each between spaces, with what they have in common:
+  `S.contains (" " ++ name ++ " ")` finds one.
+  The table in `Natives.idl` is generated from `Native::all()` and held
+  to it by `compiler/idyllic/tests/natives_table.rs` (no `silo` needed):
+  a native added or changed in Rust is written out again by
+  `IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table`,
+  from `compiler/`.

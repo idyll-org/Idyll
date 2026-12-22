@@ -1407,6 +1407,9 @@ pub struct Checker {
     /// the recursive definitions that are known to terminate, and so unfold
     /// (see [`termination`])
     transparent: HashMap<usize, termination::Unfold>,
+    /// How many times what is in `transparent` has changed: what a type
+    /// reads back as may change with it (see [`auto::DeferredAuto`]).
+    unfoldings: usize,
     /// the program's effects and their operations, by unique
     effects: HashMap<usize, handlers::EffectInfo>,
     ops: HashMap<usize, handlers::OpInfo>,
@@ -1504,7 +1507,16 @@ pub struct Checker {
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
     hint_names: HashMap<usize, String>,
+    /// What a search looks at of each hint, kept from one search to the
+    /// next (see [`auto::HintHeads`]): shared by the copies a search or an
+    /// overloaded name is tried on, as what it keeps is the same for all.
+    hint_heads: Rc<std::cell::RefCell<auto::HintHeads>>,
     deferred_autos: Vec<auto::DeferredAuto>,
+    /// how many of those at the front are known to wait still (see
+    /// [`auto::Waiting`])
+    autos_waiting: auto::Waiting,
+    /// and of the literals (see [`literals`])
+    literals_waiting: auto::Waiting,
     /// the number literals waiting for their types (see [`literals`])
     deferred_literals: Vec<literals::DeferredLiteral>,
     /// the traits' records, this package's and those it depends on
@@ -1782,6 +1794,7 @@ pub fn check_module_placed(
         linear_wants: Vec::new(),
         next_key: usize::MAX,
         transparent: HashMap::new(),
+        unfoldings: 0,
         effects: HashMap::new(),
         ops: HashMap::new(),
         seqs: HashMap::new(),
@@ -1816,7 +1829,10 @@ pub fn check_module_placed(
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new(),
+        hint_heads: Default::default(),
         deferred_autos: Vec::new(),
+        autos_waiting: Default::default(),
+        literals_waiting: Default::default(),
         deferred_literals: Vec::new(),
         traits: m.datas.iter().filter(|d| d.is_trait).filter_map(|d| d.name.unique).collect(),
         supers: m.supers.clone(),
@@ -2284,6 +2300,14 @@ impl Checker {
         self.next_key
     }
 
+    /// Solve the metavariable `m` as `value`: what waited on it is to be
+    /// looked at again.
+    fn set_solved(&mut self, m: MetaVar, value: Rc<Value>, info: MetaInfo) {
+        self.metas[m] = MetaEntry::Solved(value, info);
+        self.autos_waiting.woken(m);
+        self.literals_waiting.woken(m);
+    }
+
     fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>, spine: Rc<[Lvl]>) -> MetaVar {
         self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
         self.metas.len() - 1
@@ -2378,7 +2402,7 @@ impl Checker {
         let info = info.clone();
         let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
         let solution = self.eval(&Default::default(), &none);
-        self.metas[m] = MetaEntry::Solved(solution, info);
+        self.set_solved(m, solution, info);
     }
 
     fn close_rows(&mut self) {
@@ -2422,7 +2446,7 @@ impl Checker {
                     self.error(info.node, TypeErrorKind::UnsolvedMeta(desc.clone()));
                 }
             }
-            self.metas[m] = MetaEntry::Solved(Rc::new(Value::Error), info);
+            self.set_solved(m, Rc::new(Value::Error), info);
         }
     }
 }
