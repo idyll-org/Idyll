@@ -13,11 +13,11 @@ come here (*front/'s features, to port*, below).
 | Pass | Module | Status |
 | --- | --- | --- |
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
-| Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
-| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 831 it refuses among them, and 72 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1248 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 77 corners, and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
+| Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
+| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 832 it refuses among them, and 100 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 125 corners |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 12 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 64 modules, those that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -25,10 +25,13 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1933 programs (boot/'s sources grow
-with it), 81 corners of lexing and parsing, 72 of renaming, those 72 with
-22 more of dependency order, and 77 of checking; 19 of checking as Std,
-with Std's 63 modules; Std, as a package; and 12 of checking with Std.
+checker that the corpus has few of: 1934 programs (boot/'s sources grow
+with it), 144 corners of lexing and parsing, 100 of renaming, those 100
+with 25 more of dependency order, and 113 of checking; 19 of checking as
+Std, with Std's 64 modules; Std, as a package; 12 of checking with Std;
+and 6 of checking with a package of match patterns. The corpus has no
+views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
+each pass's (`VIEW_CORNERS` the checker's).
 The corpus has no `@cfg` and no `includeStr`: 83 corners of `@cfg` are
 lexed, and parsed, renamed, put in order and checked under each of 6
 configurations (`tests/boot.rs`'s `cfgs`); 6 of a prelude with `@cfg`s,
