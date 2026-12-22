@@ -72,3 +72,21 @@ fn a_file_with_errors_is_left_as_it_is_and_said() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "x = (1 +\n");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_package_that_calls_macros_passes_check() {
+    // a pattern macro's declaration, a call to one in a pattern, a call where
+    // a declaration goes, and a string with holes longer than a line: each
+    // was once an error or set out as something that no longer parsed
+    let dir = scratch("macros");
+    let file = dir.join("a.idl");
+    let long = "a".repeat(60);
+    let src = format!(
+        "macro one where\n  ($x:pat) => Just ($x)\n\nfirstOr : Int -> Maybe Int -> Int\nfirstOr d m =\n  case m of\n    one!{{x}} -> x\n    _ -> d\n\n\
+         lang! {{\n  tokens {{ a }}\n}}\n\nsaid : Int -> String\nsaid n =\n  \"{long} ${{if n > 0 then \"more\" else \"less\"}} {long}\"\n"
+    );
+    std::fs::write(&file, &src).unwrap();
+    let outcome = fmt(&[&file], true);
+    assert!(outcome.ok(), "{outcome:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

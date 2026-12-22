@@ -3246,8 +3246,8 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | --- | --- |
 | `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
-| `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool` |
-| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
+| `Fs` | `readToString : String -> Result String String`; `readBytes : String -> Result String (Array UInt8)` and `writeBytes : String -> Array UInt8 -> Result String ()`, a file's bytes whatever they are; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool`; `metadata : String -> Result String FileMeta`, a record of `isFile`, `isDir`, `len` (in bytes), `readonly` and `modified` (milliseconds since 1970) |
+| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `currentExe : () -> String` (the executable running: the program Silo built, or Glade), `currentDir : () -> String`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
 | `Entropy` | `secureBytes : Int -> Array UInt8`, that many bytes from the operating system's secure generator, for keys, nonces and tokens: never seeded, so no handler of `Random` answers it (`Std.Random` has `secureToken`, `secureInt` and `secureBetween` over it; see [Secure randomness](#secure-randomness)) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
@@ -3789,7 +3789,10 @@ which has changed lowers and compiles nothing, and starts at once.
 `IDYLL_INCREMENTAL=0` keeps nothing, for ruling all of this out when
 something looks wrong. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
-nothing and fails if one is not set out, which is what CI wants).
+nothing and fails if one is not set out, which is what CI wants). It never
+changes what a program means: a string, holes and all, and a macro's call
+are kept as they were written, and what it writes is read again and has to
+be the same tokens; an item it could not set out so is kept as it is.
 
 ### Embedding a file: `includeStr`
 

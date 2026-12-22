@@ -1088,7 +1088,7 @@ where
 
 /// `data List a = Nil | Cons a (List a)`.  A constructor's fields are atoms,
 /// so a compound type is parenthesised, as in Haskell; a tuple's type,
-/// `W (Int, Bool)`, and `()` are atoms already.
+/// `W (Int, Bool)`, `()` and a qualified name, `C M.Loc`, are atoms already.
 fn data<'t, I>(term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't) -> Boxed<'t, 't, I, LData, Extra<'t>>
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
@@ -1108,6 +1108,9 @@ where
         select! {
             Token::UpperIdent(s) = e => Spanned::new(Term::Var(Spanned::new(s, span_of(e.span()))), span_of(e.span())),
             Token::LowerIdent(s) = e => Spanned::new(Term::Var(Spanned::new(s, span_of(e.span()))), span_of(e.span())),
+            // a qualified name, `M.Loc`, is a name like any other
+            Token::QualUpper(s) = e => Spanned::new(Term::Var(Spanned::new(s, span_of(e.span()))), span_of(e.span())),
+            Token::QualLower(s) = e => Spanned::new(Term::Var(Spanned::new(s, span_of(e.span()))), span_of(e.span())),
         },
         just(Token::Type).map_with(|_, e| Spanned::new(Term::Type, span_of(e.span()))),
         just(Token::LParen).then(just(Token::RParen)).map_with(|_, e| Spanned::new(Term::Lit(Lit::Unit), span_of(e.span()))),

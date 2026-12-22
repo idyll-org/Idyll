@@ -2369,6 +2369,36 @@ fn big_ints_hash_by_value() {
     );
 }
 
+/// A file's bytes written and read back as they are, NUL and all; what
+/// `metadata` says of the file, of a directory and of a path that is not
+/// there; and where the program runs and what runs it: on Glade and as a
+/// program Silo built.
+#[test]
+fn bytes_and_what_a_file_is_and_where_the_program_is() {
+    let dir = std::env::temp_dir().join(format!("idyllic-metadata-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let d = dir.display();
+    let src = format!(
+        "use Std.Bytes (stringToBytes, bytesToHex)\n\n\
+         meta : Result String FileMeta -> (Bool, Bool, Int, Bool, Bool)\n\
+         meta (Ok m) = (m.isFile, m.isDir, m.len, m.readonly, m.modified > 0)\n\
+         meta (Err why) = (False, False, -1, False, False)\n\n\
+         hex : Result String (Array UInt8) -> String\n\
+         hex (Ok b) = bytesToHex b\n\
+         hex (Err why) = why\n\n\
+         let w = writeBytes \"{d}/b.bin\" (stringToBytes \"\\0\\x01hi\\xff\") in (w, hex (readBytes \"{d}/b.bin\"), meta (metadata \"{d}/b.bin\"), meta (metadata \"{d}\"), meta (metadata \"{d}/nope\"), currentExe () == \"\")\n"
+    );
+    assert_eq!(
+        value_on_both(&src),
+        "(Ok (), \"00016869c3bf\", (True, False, 6, False, True), (False, True, 4096, False, True), (False, False, -1, False, False), False)"
+            .replace("4096", &std::fs::metadata(&dir).expect("there").len().to_string())
+    );
+    // the directory the program runs in is the one it was started in
+    let here = std::env::current_dir().expect("a directory").display().to_string();
+    assert_eq!(value_on_both("currentDir ()"), format!("{here:?}"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Std.Compact`: a value copied into a compact region comes back as it
 /// went in, is used as the original is, compares and hashes as what it
 /// holds does; a region grows with what is added to it, sharing what is

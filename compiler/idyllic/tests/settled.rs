@@ -32,8 +32,15 @@ fn unplaced(dump: &str) -> String {
 
 /// `idyllic_format::format`, on a stack that holds a program's nesting.
 fn on_a_stack(src: &str) -> Result<String, usize> {
+    keeping_on_a_stack(src).map(|(text, _)| text)
+}
+
+/// `idyllic_format::format_keeping`, on a stack that holds a program's
+/// nesting: the program set out, and where each item it kept as it was
+/// written starts.
+fn keeping_on_a_stack(src: &str) -> Result<(String, Vec<usize>), usize> {
     let src = src.to_string();
-    let run = std::thread::Builder::new().stack_size(64 << 20).spawn(move || idyllic_format::format(&src).map_err(|e| e.len()));
+    let run = std::thread::Builder::new().stack_size(64 << 20).spawn(move || idyllic_format::format_keeping(&src).map_err(|e| e.len()));
     run.expect("a thread").join().expect("the formatter does not panic")
 }
 
@@ -59,6 +66,24 @@ const FORMAT_CORNERS: &[&str] = &[
     "record H = { onKey : Int -> Int, onMouse : String -> Bool, name : String }\n\nh : H\nh = H { onKey = \\k -> k + 1, onMouse = \\s -> s == \"left button pressed\", name = \"a handler with a long name here\" }\n",
     "record H = { onKey : Int -> Int, name : String }\n\nh : H\nh = H { onKey = \\k -> case k of\n    1 -> 2\n    _ -> k, name = \"a\" }\n",
     "data H = MkH (Int -> Int) (String -> Bool)\n\nh : H\nh = MkH (\\k -> k + 100000000000000000) (\\s -> s == \"left button pressed and the mouse moved quite a long way\")\n",
+    // a string with holes is never broken, nor is anything in a hole
+    "f : Bool -> Int -> String\nf c n = \"the number of the thing that was asked for, which is ${if c then \"yes\" else \"no\"}, and its count is ${showInt (n + 1)}\"\n",
+    "g : String -> String\ng s = h \"${s} and some more text after it, long enough that the line is over a hundred columns ${s}\" s\n",
+];
+
+/// Programs that call macros, which only the compiler, with the macros
+/// expanded, can read as a whole: the formatter keeps each call, and each
+/// pattern macro's declaration, as it was written, and sets out the rest
+/// as the same tokens. (Lingua's `cli!`, `pass!` and `same!` are of these
+/// shapes.)
+const MACRO_CORNERS: &[&str] = &[
+    "cli! {\n  pub Tool \"tool\" \"A compiler's command line\"\n  version \"1.2.0\"\n  | build \"Build a package\" { path : Maybe String \"the package\" } with Build\n  | repl \"Read entries and evaluate them\" {}\n}\n\nmain : () -> ()\nmain u = u\n",
+    "test : () -> ()\ntest u = same!(render (parse \"x\"),   \"x\")\n",
+    "macro one where\n  ($x:pat) => Just ($x)\n\nfirstOr : Int -> Maybe Int -> Int\nfirstOr d m =\n  case m of\n    one!{x} -> x\n    _ -> d\n",
+    "pass! {\n  resolve : Surface -> Resolved with env : Env\n    | NameRef { ident } ->\n        (case lookupName ident env of\n           Just id -> NameRef { id }\n           Nothing -> NameRef { id = unbound })\n}\n",
+    "module M where\n    lang! {\n      tokens { a }\n    }\n    x = q![ 1 +   2 ]\n",
+    "f : Int -> Int\nf x =\n      g (h! { a\n        case b of\n          C -> d\n        }) x\n",
+    "s : String\ns = \"${quote!(a + b)} and ${x} and some more text, long enough that the line is over a hundred columns wide\"\n",
 ];
 
 /// The corpus, the formatter's corners, and boot/'s modules, which the
@@ -78,19 +103,28 @@ fn to_set_out() -> Vec<(String, String)> {
 }
 
 /// This compiler's formatter sets every program out as the same program, and
-/// formatting it again changes nothing.
+/// formatting it again changes nothing. A program that calls macros, which
+/// the parser alone cannot read, is the same program if it is the same
+/// tokens, the layout's among them. And no item is kept as it was written
+/// because setting it out changed it (`idyllic_format::format_keeping`).
 #[test]
 fn every_program_is_set_out_as_the_same_program() {
     for corner in FORMAT_CORNERS {
         assert_ne!(parsed(corner), "(error)", "a corner of the formatter's that does not parse:\n{corner}");
     }
     let mut differ = Vec::new();
-    let programs: Vec<(String, String)> = to_set_out().into_iter().filter(|(_, src)| parsed(src) != "(error)").collect();
+    let mut programs: Vec<(String, String)> = to_set_out().into_iter().filter(|(_, src)| parsed(src) != "(error)").collect();
+    programs.extend(MACRO_CORNERS.iter().enumerate().map(|(i, src)| (format!("macro-corner-{i}"), src.to_string())));
     for (name, src) in &programs {
-        match on_a_stack(src) {
+        match keeping_on_a_stack(src) {
             Err(_) => differ.push(format!("{name}: not set out")),
-            Ok(once) => {
-                let (before, after) = (unplaced(&parsed(src)), unplaced(&parsed(&once)));
+            Ok((_, kept)) if !kept.is_empty() => differ.push(format!("{name}: items kept as they were written, at bytes {kept:?}")),
+            Ok((once, _)) => {
+                let (before, after) = if parsed(src) == "(error)" {
+                    (tokens(src), tokens(&once))
+                } else {
+                    (unplaced(&parsed(src)), unplaced(&parsed(&once)))
+                };
                 if before != after {
                     differ.push(format!("{name}: read as another program, {}", first_difference(&before, &after)));
                 } else if on_a_stack(&once).as_ref() != Ok(&once) {

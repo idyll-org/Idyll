@@ -22,6 +22,11 @@ pub enum Node {
     Hardline,
     /// The text, and how many columns it takes.
     Text(String, usize),
+    /// Lines written as they were, after the first line of what they go on
+    /// with: each its text, and how far further in than the line they go on
+    /// from it starts (`None` for an empty line). The rest of the line they
+    /// start after is not theirs, so whether a group fits is not theirs.
+    Lines(Vec<Option<(i64, String)>>),
 }
 
 pub fn nil() -> Doc {
@@ -53,6 +58,17 @@ pub fn text(s: &str) -> Doc {
     }
     let width = if s.is_ascii() { s.len() } else { s.width() };
     Rc::new(Node::Text(s.to_string(), width))
+}
+
+/// Lines after the line being written, each at its offset from how far in
+/// that line starts: what is kept as it was written, its lines' places to
+/// one another kept.
+pub fn lines(ls: Vec<Option<(i64, String)>>) -> Doc {
+    if ls.is_empty() {
+        nil()
+    } else {
+        Rc::new(Node::Lines(ls))
+    }
 }
 
 pub fn append(a: Doc, b: Doc) -> Doc {
@@ -111,6 +127,8 @@ fn fits(d: &Doc, pos: usize, width: usize, stack: &[Command]) -> bool {
                 pending.push(l.clone());
             }
             Node::Hardline => return mode == Mode::Break,
+            // the line ends where they start
+            Node::Lines(_) => return true,
             Node::Text(_, len) => {
                 pos += len;
                 if pos > width {
@@ -127,6 +145,8 @@ fn fits(d: &Doc, pos: usize, width: usize, stack: &[Command]) -> bool {
 pub fn render(width: usize, d: Doc) -> String {
     let mut out = String::new();
     let mut pos = 0;
+    // how far in the line being written starts
+    let mut line_ind = 0;
     let mut stack: Vec<Command> = vec![(0, Mode::Break, d)];
     while let Some((mut ind, mut mode, mut doc)) = stack.pop() {
         loop {
@@ -165,7 +185,23 @@ pub fn render(width: usize, d: Doc) -> String {
                     out.push('\n');
                     out.extend(std::iter::repeat_n(' ', at.max(0) as usize));
                     pos = at.max(0) as usize;
+                    line_ind = at.max(0);
                     then
+                }
+                Node::Lines(ls) => {
+                    let from = line_ind;
+                    for l in ls {
+                        out.push('\n');
+                        pos = 0;
+                        if let Some((offset, t)) = l {
+                            let at = (from + offset).max(0);
+                            out.extend(std::iter::repeat_n(' ', at as usize));
+                            out.push_str(t);
+                            pos = at as usize + if t.is_ascii() { t.len() } else { t.width() };
+                            line_ind = at;
+                        }
+                    }
+                    break;
                 }
                 Node::Text(t, len) => {
                     out.push_str(t);
