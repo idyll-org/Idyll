@@ -12,10 +12,10 @@
 -- type parameter becomes a descriptor parameter. Every binder's
 -- representation comes from its type, by the `Typer`.
 --
--- What this slice does not lower yet makes the program `(unsupported ..)`
--- (`Lw.lwUnsup`): types that compute (`Of b`, families, records with
--- fields that are types), functions made ones of `any`, natives the
--- runtime has no primitive for, and the program built to be debugged.
+-- What is not lowered yet makes the program `(unsupported ..)`
+-- (`Lw.lwUnsup`): what C may call, and a program built to be debugged
+-- (its positions, which boot/'s Core has none of). What the Rust lowering
+-- refuses, this refuses in the same words: `(not lowered)`, and each.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
@@ -54,6 +54,8 @@ use Link (prepared, spineOf, nthL)
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
+use Literal as L
+use Certain (certain)
 
 -- ---------------------------------------------------------------------------
 -- What the lowering keeps
@@ -192,7 +194,14 @@ record Lw = {
   lwShowing : Ref (List (Int, Int)),
   lwTelling : Ref (Maybe String),
   lwErasing : Ref (List (Int, String, String, String)),
-  lwUnsup : Ref (Maybe String)
+  lwUnsup : Ref (Maybe String),
+  -- each type family that computes, as the `def` that gives what its
+  -- types are represented as (`family`); each function only types use
+  -- that working one out calls (`onlyInTypes`); the natives with no
+  -- primitive whose `def`s have been made
+  lwFamilies : Ref (Map Int (Maybe (Symbol, List Param))),
+  lwInTypes : Ref (Map Int (Maybe (Symbol, List Param))),
+  lwNativesMade : Ref (Map String Bool)
 }
 
 -- What this slice cannot lower: the program is `(unsupported ..)`.
@@ -590,13 +599,71 @@ repOf l env c =
       QAny
 
 -- Refuse a program that does more with a value of type `t` than is
--- lowered, `t` being a type that computes.
+-- lowered, `t` being a type that computes: `Of b`, an `Int` or a
+-- `String`, is an `i64` or a `str`. Where it is only that the `b` is
+-- erased, it says to take it as an argument that is not.
 refuse : (l : Lw) -> (env : Env) -> (t : String) -> (r : TRep) -> () ! Checks
-refuse l env t r = unsupported l ("a value of a type that computes (" ++ t ++ ")")
+refuse l env t r =
+  let told = (case r of { RStuck at -> Y.toldBy l.lwTy r; _ -> Nil }) in
+  let instead = (case firstErased env told of
+    Nothing -> ""
+    Just lvl ->
+      let x = Y.nameOf env.eScope lvl in
+      let is = Y.valueText l.lwTy env.eScope (Y.varType env.eScope lvl) in
+      (case lookupMade env.eMade lvl of
+        Just made -> ", `" ++ x ++ "` being erased by `" ++ made ++ "` (give `" ++ made ++ "` one that is there when the program runs, `(" ++ x ++ " : " ++ is ++ ") ->` after its implicit ones)"
+        Nothing ->
+          if Y.memberInt lvl env.eErased then
+            let has = "(`{" ++ x ++ " : [] " ++ is ++ "} ->`" in
+            (case lastErasing (getRef l.lwErasing) lvl x Nothing of
+              Just (to, nm) ->
+                if nm != "_" then ", `" ++ x ++ "` being erased in what `" ++ to ++ "` is given for its `" ++ nm ++ "` " ++ has ++ " in the type of that `" ++ nm ++ "` has it there when the program runs)"
+                else ", `" ++ x ++ "` being erased in a function that `" ++ to ++ "` is given " ++ has ++ " in the type `" ++ to ++ "` has for it has it there when the program runs)"
+              Nothing -> ", `" ++ x ++ "` being erased in a function made there " ++ has ++ " in its type has it there when the program runs)")
+          else ", `" ++ x ++ "` being erased (`{" ++ x ++ " : [] " ++ is ++ "} ->` has it there when the program runs, and leaves what calls this as it is; so does `(" ++ x ++ " : " ++ is ++ ") ->`, where it is written out already)")) in
+  notLowered l ("a value of type " ++ t ++ " is used where what that type computes to, and so how the value is represented, is not known" ++ instead)
+
+firstErased : (env : Env) -> (ls : List Int) -> Maybe Int ! Div
+firstErased env Nil = Nothing
+firstErased env (lvl :: rest) = case slotAt env lvl of
+  Just SlErased -> Just lvl
+  _ -> firstErased env rest
+
+lookupMade : (ms : List (Int, String)) -> (lvl : Int) -> Maybe String
+lookupMade Nil lvl = Nothing
+lookupMade ((k, x) :: rest) lvl = if k == lvl then Just x else lookupMade rest lvl
+
+-- (the last noted, `Lw.lwErasing`, of `x` and made where no more than
+-- `lvl` variables were)
+lastErasing : (es : List (Int, String, String, String)) -> (lvl : Int) -> (x : String) -> (found : Maybe (String, String)) -> Maybe (String, String)
+lastErasing Nil lvl x found = found
+lastErasing ((n, y, to, nm) :: rest) lvl x found = lastErasing rest lvl x (if n <= lvl and y == x then Just (to, nm) else found)
 
 -- Refuse the program for `what`, said once, with the `def` it is in.
 notLowered : (l : Lw) -> (what : String) -> () ! Checks
-notLowered l what = unsupported l ("not lowered: " ++ what)
+notLowered l what =
+  -- (the function as the program has it, and not a part made a `def`)
+  let at = (case getRef l.lwFrames of
+    Nil -> ""
+    fs -> (case lastOf fs of
+      Nothing -> ""
+      Just f ->
+        let g = { f | symPath = framePath f.symPath } in
+        if allHashed g.symPath then "" else "in " ++ symbolText g ++ ", ")) in
+  let said = at ++ what ++ ": this is not lowered yet" in
+  if memberString said (getRef l.lwErrors) then ()
+  else setRef l.lwErrors (V.snoc (getRef l.lwErrors) said)
+
+framePath : (ps : List String) -> List String ! Div
+framePath ps =
+  if V.lengthL ps > 1 then (case lastOf ps of
+    Just s -> if S.startsWith "#" s and s != "#entry" then framePath (Y.dropLast ps) else ps
+    Nothing -> ps)
+  else ps
+
+allHashed : (ps : List String) -> Bool ! Div
+allHashed Nil = True
+allHashed (p :: rest) = S.startsWith "#" p and allHashed rest
 
 -- ---------------------------------------------------------------------------
 -- Definitions
@@ -822,7 +889,7 @@ liftNew l u env d here =
           let scope = Y.prefixKnowing l.lwTy env.eScope d.rdLvl known in
           let uses = told l scope uses0 d.rdLvl in
           let at0 = Env { eSlots = base.eSlots, eCount = base.eCount, eScope = scope, eFields = base.eFields, eEffectVars = Nil, eKeys = Nil, eMade = madeBelow env.eMade d.rdLvl, eErased = belowInts env.eErased d.rdLvl } in
-          (case liftSlots l u env uses top d.rdLvl at0 Nil Nil Nil Nil of
+          (case liftSlots l d.rdName u env uses top d.rdLvl at0 Nil Nil Nil Nil of
             (at1, binders, repVars, params0, captured) ->
               let enclosing = (case levelIndex l top of
                 Just i -> (case nthL l.lwToplevel i of
@@ -871,8 +938,8 @@ liftEffectVars l env lvl end acc =
     Just (e, many) -> liftEffectVars l env (lvl + 1) end (V.snoc acc (lvl, name l e, if many then KManyEffect else KEffect))
     Nothing -> liftEffectVars l env (lvl + 1) end acc)
 
-liftSlots : (l : Lw) -> (u : Int) -> (env : Env) -> (uses : Uses) -> (lvl : Int) -> (end : Int) -> (at : Env) -> (binders : List Bnd) -> (repVars : List (String, String)) -> (params : List Param) -> (captured : List Int) -> (Env, List Bnd, List (String, String), List Param, List Int) ! Checks
-liftSlots l u env uses lvl end at binders repVars params captured =
+liftSlots : (l : Lw) -> (dname : String) -> (u : Int) -> (env : Env) -> (uses : Uses) -> (lvl : Int) -> (end : Int) -> (at : Env) -> (binders : List Bnd) -> (repVars : List (String, String)) -> (params : List Param) -> (captured : List Int) -> (Env, List Bnd, List (String, String), List Param, List Int) ! Checks
+liftSlots l dname u env uses lvl end at binders repVars params captured =
   if lvl >= end then (at, binders, repVars, params, captured)
   else
     let slot = (case slotAt env lvl of { Just s -> s; Nothing -> SlErased }) in
@@ -881,7 +948,7 @@ liftSlots l u env uses lvl end at binders repVars params captured =
       SlMissing owner -> let _ = (if M.member lvl uses.usValues then want l owner lvl else ()) in False
       _ -> M.member lvl uses.usAll) in
     let next = (\(s2 : Slot) (at2 : Env) (b2 : List Bnd) (r2 : List (String, String)) (p2 : List Param) (c2 : List Int) ->
-      liftSlots l u env uses (lvl + 1) end (pushSlot at2 s2) b2 r2 p2 c2) in
+      liftSlots l dname u env uses (lvl + 1) end (pushSlot at2 s2) b2 r2 p2 c2) in
     let missing = (case slot of
       SlVar v q -> True
       SlTypeVar (Just d) a -> True
@@ -897,24 +964,43 @@ liftSlots l u env uses lvl end at binders repVars params captured =
       SlVar x q ->
         let tv = Y.varType at.eScope lvl in
         let r = Y.rep l.lwTy at.eScope tv in
-        (case r of
-          ROf o -> let _ = unsupported l "a value of what a family makes, captured" in next SlErased at binders repVars params captured
-          _ ->
-            let tld = settled l at r in
+        let keyedK = (case r of
+          ROf o -> bindKey l at r binders repVars
+          _ -> (at, binders, repVars, False)) in
+        (case keyedK of
+          (atK, bindersK, repVarsK, keyed) ->
+            let tld = settled l atK r in
             (case holding l (hint x) tld of
               (binder, slot2) ->
                 let _ = (if memberS x (getRef l.lwPairs) then insertS l.lwPairs binder.bnName else ()) in
                 let rep = binder.bnRep in
-                let binders2 = V.snoc binders binder in
+                let binders2 = V.snoc bindersK binder in
+                -- a record with fields that are types: their descriptors too
                 (case Y.recordTypeFields l.lwTy tv of
-                  Just (ctor, f :: fs) -> let _ = unsupported l "a record with fields that are types, captured" in next slot2 at binders2 repVars params (V.snoc captured lvl)
-                  _ -> next slot2 at binders2 repVars (V.snoc params (if K.repEq rep QAny then PmHeld else PmValue rep)) (V.snoc captured lvl))))
-      SlFamily d w -> let _ = unsupported l "a family, captured" in next SlErased at binders repVars params captured
+                  Just (ctor, f :: fs) -> (case liftFields l (hint x) lvl (f :: fs) atK binders2 repVarsK of
+                    (at3, binders3, repVars3) -> next slot2 at3 binders3 repVars3 (V.snoc params (PmDict rep ctor (fieldPlaces (f :: fs)))) (V.snoc captured lvl))
+                  _ -> next slot2 atK binders2 repVarsK (V.snoc params (if keyed then PmKeyed else if K.repEq rep QAny then PmHeld else PmValue rep)) (V.snoc captured lvl))))
+      SlFamily d w ->
+        let dv = name l (hint d) in
+        let wv = name l "which" in
+        next (SlFamily dv wv) at (V.appendL binders (bnd dv QDesc :: bnd wv QI64 :: Nil)) repVars (V.snoc params PmFamily) (V.snoc captured lvl)
       SlResume r -> if M.member lvl uses.usValues then
-          let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) ("uses a handler's resumption, which is not lowered yet")) in
+          let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (dname ++ " uses a handler's resumption, which is not lowered yet")) in
           next SlErased at binders repVars params captured
         else next SlErased at binders repVars params captured
       _ -> next SlErased at binders repVars params captured)
+
+liftFields : (l : Lw) -> (h : String) -> (lvl : Int) -> (fs : List (Int, String)) -> (at : Env) -> (binders : List Bnd) -> (repVars : List (String, String)) -> (Env, List Bnd, List (String, String)) ! Checks
+liftFields l h lvl Nil at binders repVars = (at, binders, repVars)
+liftFields l h lvl ((i, nm) :: rest) at binders repVars =
+  let ofn = h ++ "_" ++ nm in
+  let dv = name l ("d_" ++ ofn) in
+  let av = name l ofn in
+  liftFields l h lvl rest { at | eFields = V.snoc at.eFields (lvl, i, Just dv, av) } (V.snoc binders (bnd dv QDesc)) (V.snoc repVars (av, dv))
+
+fieldPlaces : (fs : List (Int, String)) -> List Int
+fieldPlaces Nil = Nil
+fieldPlaces ((i, nm) :: rest) = i :: fieldPlaces rest
 
 liftType : (l : Lw) -> (x : String) -> (lvl : Int) -> (at : Env) -> (binders : List Bnd) -> (repVars : List (String, String)) -> (params : List Param) -> (captured : List Int) -> (next : (s2 : Slot) -> (at2 : Env) -> (b2 : List Bnd) -> (r2 : List (String, String)) -> (p2 : List Param) -> (c2 : List Int) -> (Env, List Bnd, List (String, String), List Param, List Int) ! Checks) -> (Env, List Bnd, List (String, String), List Param, List Int) ! Checks
 liftType l x lvl at binders repVars params captured next =
@@ -1087,9 +1173,20 @@ bindParam l env x grade t params repVars =
             let env2 = pushSlot env1k slot in
             let params2 = V.snoc paramsK binder in
             let repVars = repVarsK in
+            -- a record with fields that are types, a dictionary with
+            -- associated types: a descriptor for each, which the types of
+            -- what comes after may read (`Elem c`)
             (case Y.recordTypeFields l.lwTy tv of
-              Just (ctor, fields) -> let _ = unsupported l "a record with fields that are types" in (env2, params2, repVars)
+              Just (ctor, fields) -> recordFields l x lvl fields env2 params2 repVars
               Nothing -> (env2, params2, repVars)))
+
+recordFields : (l : Lw) -> (x : String) -> (lvl : Int) -> (fs : List (Int, String)) -> (env : Env) -> (params : List Bnd) -> (repVars : List (String, String)) -> (Env, List Bnd, List (String, String)) ! Checks
+recordFields l x lvl Nil env params repVars = (env, params, repVars)
+recordFields l x lvl ((i, nm) :: rest) env params repVars =
+  let h = x ++ "_" ++ nm in
+  let d = name l ("d_" ++ h) in
+  let a = name l h in
+  recordFields l x lvl rest { env | eFields = V.snoc env.eFields (lvl, i, Just d, a) } (V.snoc params (bnd d QDesc)) (V.snoc repVars (a, d))
 
 -- A method's parameter (a closure's, or a handler clause's), and the same
 -- for one that is erased.
@@ -1166,7 +1263,7 @@ termOf l env c k = case c of
   CBoxIntro e -> atom l env e (\(p : Producer) -> SCut (PTuple (p :: Nil)) k)
   CUnbox e -> unbox l env c e k
   CHandle body ret clauses -> handle l env body ret clauses k
-  CMeta m -> let _ = unsupported l "a hole's solution" in SError "a hole"
+  CMeta m -> let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet") in SError "a hole"
   CError -> SError "this does not type check"
   -- a type, a grade or an effect is nothing at run time
   _ -> SCut PUnit k
@@ -1916,7 +2013,9 @@ application l env c k0 = case c of
   CLit (LWord w bits) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
     SPrim ("to" ++ C.builtinName w) (PInt (wordValue w bits) :: Nil) (k :: Nil)
-  CLit (LFloat32 x) -> let _ = unsupported l "a Float32 literal" in SError "Float32"
+  CLit (LFloat32 x) ->
+    let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
+    SPrim "toFloat32" (PFloat (floatShow (float32ToFloat (floatToFloat32 (L.floatValue x)))) :: Nil) (k :: Nil)
   _ -> (case appliedTo c of
     (head, args0) ->
       -- (a lambda read back from a value, its binders' types from where
@@ -1944,7 +2043,10 @@ applicationWalked l env c head args wk k0 =
   let _ = (if wraps or anyErases args then notedErasing l env head args else ()) in
   case (case wk of { Just w -> w.wkApplied; Nothing -> Nothing }) of
     -- what comes back is a function where this is, and is applied here
-    Just i -> let _ = unsupported l "a function told it gives `any`, applied" in SError "applied"
+    Just i ->
+      let first = appArgs head (takeN i args) in
+      let rest = appArgs (CVar 0 "given") (movedAll l env (dropN i args)) in
+      term l env (CLet "given" first rest) k0
     Nothing ->
       let resumes = (case head of
         CVar i x -> (case slotOfIndex env i of { Just (SlResume r) -> memberS r (getRef l.lwBoxedResumes); _ -> False })
@@ -1952,7 +2054,7 @@ applicationWalked l env c head args wk k0 =
       let on = onArgs l env head args resumes 0 in
       let reps0 = (case wk of { Just w -> repsOff w.wkArgs on; Nothing -> Nil }) in
       let reps1 = (case wk of
-        Just w -> (case w.wkWraps of { Nil -> reps0; _ -> let _ = unsupported l "a function given that takes or gives `any`" in reps0 })
+        Just w -> V.appendL reps0 (wrapsReps l env w.wkWraps)
         Nothing -> reps0) in
       -- (an array written out is made of what is in it)
       let reps2 = (case arrayLiteral l head args of
@@ -1975,8 +2077,298 @@ applicationWalked l env c head args wk k0 =
         Nothing ->
           -- a record whose fields that are types the function is told of
           (case readFirst l env head args of
-            Just i -> let _ = unsupported l "a record with fields that are types, computed" in SError "readFirst"
-            Nothing -> applicationRest l env c head args wk waits k0))
+            Just i ->
+              let j = (case firstComputed l env (takeN i args) 0 of { Just j0 -> j0; Nothing -> i }) in
+              boundFirst l env head args j (j == i) k0
+            Nothing ->
+              -- a function given that takes or gives what `head` is told is
+              -- `any`: one of `any` that does the same, bound first, after
+              -- what is computed before it
+              (case (case wk of { Just w -> w.wkWraps; Nothing -> Nil }) of
+                (i, fromT, toT) :: more -> (case firstComputed l env (takeN i args) 0 of
+                  Just j -> boundFirst l env head args j False k0
+                  Nothing ->
+                    let c2 = Y.withArgument head args i in
+                    (case nthL args i of
+                      Just ai -> atom l env ai (\(p : Producer) -> (case converted l env p fromT toT of
+                        Just q ->
+                          let v = name l "f" in
+                          let _ = insertS l.lwConverted v in
+                          let tk = takesOf l env toT in
+                          let _ = setRef l.lwConvertedTakes (M.insert v tk (getRef l.lwConvertedTakes)) in
+                          let inner = pushSlot { env | eScope = Y.bindValue env.eScope "given" fromT } (SlVar v QPtr) in
+                          let s2 = application l inner c2 k0 in
+                          SCut q (KMuTilde (bnd v QPtr) s2)
+                        Nothing -> SError "not lowered"))
+                      Nothing -> SError "not lowered"))
+                Nil -> applicationRest l env c head args wk waits k0)))
+
+-- How a function of type `ty` takes its first two values, as `converted`
+-- binds them.
+takesOf : (l : Lw) -> (env : Env) -> (ty : Value) -> List Rep ! Checks
+takesOf l env ty = takesLoop l env env.eScope ty Nil
+
+takesLoop : (l : Lw) -> (env : Env) -> (scope : Scope) -> (t : Value) -> (out : List Rep) -> List Rep ! Checks
+takesLoop l env scope t out =
+  if V.lengthL out >= 2 then out
+  else (case Y.arrow l.lwTy scope t of
+    Nothing -> out
+    Just (nm, erased, dom, cod) ->
+      let r = Y.rep l.lwTy scope dom in
+      let q = (case settled l env r of { Just x -> x; Nothing -> QAny }) in
+      takesLoop l env (Y.bindValue scope nm dom) cod (V.snoc out q))
+
+-- What converting a function walks: what it is made in, the scope outside
+-- it, the types still to go, each argument (its variable, what it is of
+-- as the function takes it and as this does), and what binds them, in the
+-- `def` and in the object.
+record Conv = { cvInside : Enclosed, cvOut : Env, cvFrom : Value, cvTo : Value, cvTaken : List (Maybe (String, Value, Value)), cvInner : List Bnd, cvBinders : List Bnd }
+
+-- The function `p`, of type `from` (in `env`), as one of type `to`, which
+-- is the same but that some of what it takes or gives is `any` in one and
+-- not in the other: an object that takes what `to` does, gives `p` what
+-- that is, and the same of what comes back. What it does with them is a
+-- `def`. `Nothing`, with the program refused, where that is not told.
+converted : (l : Lw) -> (env : Env) -> (p : Producer) -> (from0 : Value) -> (to0 : Value) -> Maybe Producer ! Checks
+converted l env p from0 to0 =
+  let sym = genericSymbol l in
+  let vs = V.appendL (thereOnly env (Y.variablesIn l.lwTy from0)) (thereOnly env (Y.variablesIn l.lwTy to0)) in
+  let uses = Uses { usValues = trueKeys (V.appendL vs (wantedOf l (OPart sym))) M.empty, usAll = M.empty } in
+  let inside0 = enclosed l env uses sym Nothing in
+  let f = name l "f" in
+  case convLoop l env (Conv { cvInside = inside0, cvOut = env, cvFrom = from0, cvTo = to0, cvTaken = Nil, cvInner = Nil, cvBinders = Nil }) of
+    Nothing -> Nothing
+    Just cv ->
+      let inside = cv.cvInside in
+      let at = inside.enEnv in
+      let params = V.appendL (V.snoc inside.enParams (bnd f QPtr)) cv.cvInner in
+      let repVars = inside.enRepVars in
+      -- what is to be worked out of what it is given, each in turn
+      let tr = takenReps l at cv.cvTaken in
+      let rf = Y.rep l.lwTy at.eScope cv.cvFrom in
+      let rt = Y.rep l.lwTy at.eScope cv.cvTo in
+      let reps = V.appendL tr (rf :: rt :: Nil) in
+      let keys = convKeys l at reps Nil in
+      let fine = newRef True in
+      let body = (\(at2 : Env) (k : Consumer) -> convBody l at2 f cv fine k) in
+      let df = (case keys of
+        Nil -> finishedWith l sym at params repVars Nothing False False (\(k : Consumer) -> body at k)
+        _ ->
+          -- (a `def` binds how they are held: this one works that out, and
+          -- calls one that is told)
+          let toldS = child sym "#of" in
+          (case bindKeys l at keys params repVars of
+            (at2, params2, repVars2) ->
+              let df2 = finishedWith l toldS at2 params2 repVars2 Nothing False False (\(k : Consumer) -> body at2 k) in
+              let _ = pushDef l df2 in
+              let passed = bndVars params in
+              finishedWith l sym at params repVars Nothing False False (\(k : Consumer) ->
+                let bound = newRef Nil in
+                let all = V.appendL passed (descriptorsEach l at keys bound) in
+                binding (getRef bound) (SCall toldS all (k :: Nil))))) in
+      let _ = pushDef l df in
+      if getRef fine then
+        -- the object: one `apply` for each, the last calling it
+        let all = V.appendL (V.snoc inside.enGiven p) (takenVars cv.cvTaken) in
+        let k = name l "k" in
+        convObject l (V.reverseL cv.cvBinders) (SCall sym all (KVar k :: Nil)) k Nothing Nothing
+      else Nothing
+
+convLoop : (l : Lw) -> (env : Env) -> (cv : Conv) -> Maybe Conv ! Checks
+convLoop l env cv =
+  let a1 = Y.arrow l.lwTy cv.cvOut.eScope cv.cvFrom in
+  let a2 = Y.arrow l.lwTy cv.cvOut.eScope cv.cvTo in
+  case (a1, a2) of
+    (Just (nm, erased, dom, cod), Just (n2, e2, dom2, cod2)) ->
+      let x = name l nm in
+      let out = cv.cvOut in
+      let r = Y.rep l.lwTy out.eScope dom2 in
+      (case settled l out r of
+        Nothing -> let _ = refuse l out (Y.valueText l.lwTy out.eScope dom2) r in Nothing
+        Just given ->
+          let step = (\(inside : Enclosed) (slot : Slot) (cv2 : Conv) ->
+            let out2 = pushSlot { out | eScope = Y.bindValue out.eScope nm dom } SlErased in
+            let inside2 = { inside | enEnv = pushSlot { inside.enEnv | eScope = out2.eScope } slot } in
+            convLoop l env { cv2 | cvInside = inside2, cvOut = out2, cvFrom = cod, cvTo = cod2 }) in
+          if erased then
+            -- (`()`, or one given by what takes this for a function that
+            -- uses it: `()` is passed on)
+            let inside = cv.cvInside in
+            let inside1 = { inside | enEnv = { inside.enEnv | eErased = V.snoc inside.enEnv.eErased inside.enEnv.eCount } } in
+            step inside1 SlErased { cv | cvTaken = V.snoc cv.cvTaken Nothing, cvBinders = V.snoc cv.cvBinders (bnd x (erasedAs given)) }
+          else (case renamed l cv.cvInside env given of
+            (inside1, rep) -> step inside1 (SlVar x rep) { cv | cvTaken = V.snoc cv.cvTaken (Just (x, dom, dom2)), cvInner = V.snoc cv.cvInner (bnd x rep), cvBinders = V.snoc cv.cvBinders (bnd x given) }))
+    _ -> Just cv
+
+takenReps : (l : Lw) -> (at : Env) -> (ts : List (Maybe (String, Value, Value))) -> List TRep ! Checks
+takenReps l at Nil = Nil
+takenReps l at (Nothing :: rest) = takenReps l at rest
+takenReps l at (Just (x, dom, dom2) :: rest) = case Y.arrow l.lwTy at.eScope dom of
+  Nothing ->
+    let a = Y.rep l.lwTy at.eScope dom in
+    let b = Y.rep l.lwTy at.eScope dom2 in
+    a :: b :: takenReps l at rest
+  Just ar -> takenReps l at rest
+
+convKeys : (l : Lw) -> (at : Env) -> (rs : List TRep) -> (keys : List TRep) -> List TRep ! Checks
+convKeys l at Nil keys = keys
+convKeys l at (r :: rest) keys =
+  if anyRep keys r then convKeys l at rest keys
+  else convKeys l at rest (if opens l at r then V.snoc keys r else keys)
+
+anyRep : (rs : List TRep) -> (r : TRep) -> Bool
+anyRep Nil r = False
+anyRep (x :: rest) r = Y.repEq x r or anyRep rest r
+
+bindKeys : (l : Lw) -> (env : Env) -> (keys : List TRep) -> (params : List Bnd) -> (repVars : List (String, String)) -> (Env, List Bnd, List (String, String)) ! Checks
+bindKeys l env Nil params repVars = (env, params, repVars)
+bindKeys l env (r :: rest) params repVars = case bindKey l env r params repVars of
+  (env2, params2, repVars2, b) -> bindKeys l env2 rest params2 repVars2
+
+bndVars : (bs : List Bnd) -> List Producer
+bndVars Nil = Nil
+bndVars (b :: rest) = PVar b.bnName :: bndVars rest
+
+takenVars : (ts : List (Maybe (String, Value, Value))) -> List Producer
+takenVars Nil = Nil
+takenVars (Nothing :: rest) = takenVars rest
+takenVars (Just (x, a, b) :: rest) = PVar x :: takenVars rest
+
+thereOnly : (env : Env) -> (ls : List Int) -> List Int ! Div
+thereOnly env Nil = Nil
+thereOnly env (x :: rest) = if there env x then x :: thereOnly env rest else thereOnly env rest
+
+trueKeys : (ks : List Int) -> (acc : Map Int Bool) -> Map Int Bool
+trueKeys Nil acc = acc
+trueKeys (k :: rest) acc = trueKeys rest (M.insert k True acc)
+
+-- What the `def` a function is converted by does: each argument made what
+-- `p` takes, given to it one at a time, and what comes back made what `k`
+-- takes.
+convBody : (l : Lw) -> (at2 : Env) -> (f : String) -> (cv : Conv) -> (fine : Ref Bool) -> (k : Consumer) -> Statement ! Checks
+convBody l at2 f cv fine k =
+  let bound = newRef Nil in
+  let outOf = newRef Nil in
+  let given = convGiven l at2 cv.cvTaken fine bound outOf in
+  let after = returned l at2 cv.cvFrom cv.cvTo k in
+  let heads = convHeads l (V.lengthL given - 1) in
+  let s0 = convChain (V.reverseL (zipHeads given (f :: heads))) after (SError "a function takes something") in
+  let s1 = binding (getRef bound) s0 in
+  convTakenOut l at2 (V.reverseL (getRef outOf)) s1
+
+convGiven : (l : Lw) -> (at2 : Env) -> (ts : List (Maybe (String, Value, Value))) -> (fine : Ref Bool) -> (bound : Ref (List (String, Rep, Producer))) -> (outOf : Ref (List (String, Bnd))) -> List Producer ! Checks
+convGiven l at2 Nil fine bound outOf = Nil
+convGiven l at2 (Nothing :: rest) fine bound outOf = PUnit :: convGiven l at2 rest fine bound outOf
+convGiven l at2 (Just (x, dom, dom2) :: rest) fine bound outOf =
+  let here = Y.rep l.lwTy at2.eScope dom in
+  let there2 = Y.rep l.lwTy at2.eScope dom2 in
+  let takesAnyH = Y.repEq here RAny in
+  let isAnyT = Y.repEq there2 RAny in
+  let p = (case Y.arrow l.lwTy at2.eScope dom of
+    Just ar -> if Y.same l.lwTy dom dom2 then PVar x
+      else (case converted l at2 (PVar x) dom2 dom of
+        Just (PMu kk ss) ->
+          let g = name l "g" in
+          let _ = setRef bound (V.snoc (getRef bound) (g, QPtr, PMu kk ss)) in
+          PVar g
+        Just q -> q
+        Nothing -> let _ = setRef fine False in PUnit)
+    Nothing ->
+      if takesAnyH == isAnyT then PVar x
+      else if isAnyT then
+        let rep = repTold l at2 here dom in
+        let y = name l "v" in
+        let _ = setRef outOf (V.snoc (getRef outOf) (x, bnd y rep)) in
+        PVar y
+      else
+        let rep = repTold l at2 there2 dom2 in
+        toAny l at2 (PVar x) rep bound) in
+  p :: convGiven l at2 rest fine bound outOf
+
+convHeads : (l : Lw) -> (n : Int) -> List String ! Checks
+convHeads l n = if n <= 0 then Nil else let g = name l "g" in g :: convHeads l (n - 1)
+
+zipHeads : (ys : List Producer) -> (hs : List String) -> List (Producer, String)
+zipHeads (y :: ys) (h :: hs) = (y, h) :: zipHeads ys hs
+zipHeads ys hs = Nil
+
+-- (from the last given back: each its head applied to it, what comes
+-- after it given what that gives)
+convChain : (ps : List (Producer, String)) -> (after : Consumer) -> (last : Statement) -> Statement
+convChain Nil after last = last
+convChain ((y, h) :: rest) after last =
+  let s = SCut (PVar h) (KMethod "apply" (y :: Nil) (after :: Nil)) in
+  convChain rest (KMuTilde (bnd h QPtr) s) s
+
+convTakenOut : (l : Lw) -> (at2 : Env) -> (xs : List (String, Bnd)) -> (s : Statement) -> Statement ! Checks
+convTakenOut l at2 Nil s = s
+convTakenOut l at2 ((x, y) :: rest) s = convTakenOut l at2 rest (takenOut l at2 x y s)
+
+-- The object: one `apply` for each of `binders` (the last first), the last
+-- calling the `def`.
+convObject : (l : Lw) -> (bs : List Bnd) -> (body : Statement) -> (cont : String) -> (r : Maybe EffectRow) -> (object : Maybe Producer) -> Maybe Producer ! Checks
+convObject l Nil body cont r object = object
+convObject l (b :: rest) body cont r object =
+  let next = (case object of
+    Just inner -> let c2 = name l "k" in (SCut inner (KVar c2), c2, Just noEffects)
+    Nothing -> (body, cont, r)) in
+  case next of
+    (body2, cont2, r2) -> convObject l rest body2 cont2 r2 (Just (PCocase (K.Method { mtName = "apply", mtParams = b :: Nil, mtConts = cont2 :: Nil, mtRow = r2, mtBody = body2 } :: Nil)))
+
+-- What gives `k` a value as one of type `to`, given it as one of type
+-- `from`: what a function made another gives back.
+returned : (l : Lw) -> (env : Env) -> (fromT : Value) -> (toT : Value) -> (k : Consumer) -> Consumer ! Checks
+returned l env fromT toT k =
+  let here = Y.rep l.lwTy env.eScope fromT in
+  let there2 = Y.rep l.lwTy env.eScope toT in
+  case (Y.repEq here RAny, Y.repEq there2 RAny) of
+    (False, True) ->
+      let rep = repTold l env here fromT in
+      if K.repEq rep QAny then k
+      else
+        let v = name l "v" in
+        let bound = newRef Nil in
+        let p = toAny l env (PVar v) rep bound in
+        KMuTilde (bnd v rep) (binding (getRef bound) (SCut p k))
+    (True, False) ->
+      let rep = repTold l env there2 toT in
+      fromAny l env rep k
+    _ -> k
+
+movedAll : (l : Lw) -> (env : Env) -> (cs : List Core) -> List Core ! Checks
+movedAll l env Nil = Nil
+movedAll l env (c :: rest) = let m = moved l env c 1 0 in m :: movedAll l env rest
+
+wrapsReps : (l : Lw) -> (env : Env) -> (ws : List (Int, Value, Value)) -> List TRep ! Checks
+wrapsReps l env Nil = Nil
+wrapsReps l env ((i, fromT, toT) :: rest) =
+  let a = Y.arrowReps l.lwTy env.eScope fromT in
+  let b = Y.arrowReps l.lwTy env.eScope toT in
+  V.appendL a (V.appendL b (wrapsReps l env rest))
+
+firstComputed : (l : Lw) -> (env : Env) -> (cs : List Core) -> (i : Int) -> Maybe Int ! Checks
+firstComputed l env Nil i = Nothing
+firstComputed l env (c :: rest) i = if computed l env c then Just i else firstComputed l env rest (i + 1)
+
+-- `head` applied to `args`, the one at `j` computed first into a
+-- variable, which types know nothing of but its own (`plain`), or know as
+-- what it is.
+boundFirst : (l : Lw) -> (env : Env) -> (head : Core) -> (args : List Core) -> (j : Int) -> (plain : Bool) -> (k : Consumer) -> Statement ! Checks
+boundFirst l env head args j plain k =
+  let c = Y.withArgument head args j in
+  let aj = (case nthL args j of { Just x -> x; Nothing -> CError }) in
+  let r = Y.repOf l.lwTy env.eScope aj in
+  let tld = settled l env r in
+  let asAny = (case tld of { Nothing -> True; _ -> False }) in
+  case holding l "v" tld of
+    (binder, slot) ->
+      let tyJ = Y.typeOf l.lwTy env.eScope aj in
+      let scope = (case (tyJ, plain) of
+        (Just t, True) -> Y.bindValue env.eScope "given" t
+        _ -> Y.define l.lwTy env.eScope "given" aj) in
+      let inner = pushSlot { env | eScope = scope } slot in
+      let rest = application l inner c k in
+      boundTo l env aj binder asAny rest
 
 applicationRest : (l : Lw) -> (env : Env) -> (c : Core) -> (head : Core) -> (args : List Core) -> (wk : Maybe Walk) -> (waits : Maybe Int) -> (k0 : Consumer) -> Statement ! Checks
 applicationRest l env c head args wk waits k0 =
@@ -2005,7 +2397,8 @@ applicationRest l env c head args wk waits k0 =
         Nothing ->
           let _ = (case wk of
             Just w -> (case w.wkSpoiled of
-              Just t -> notLowered l ("a type that computes given to " ++ C.showCore False head)
+              Just t -> notLowered l (if (case head of { COpaque u x -> isCtor l u; _ -> False }) then holds (C.showCore False head) t w.wkBy
+                else C.showCore False head ++ " is given the type " ++ t ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told (one that takes a type, `{a : Type} ->`, in place of the family is told, given what `" ++ t ++ "` makes; so is one written for `" ++ t ++ "` itself)")
               Nothing -> ())
             Nothing -> ()) in
           let _ = (case wk of { Just w -> if w.wkWaits then notLowered l "a function that is given a type that computes is given only some of its arguments" else (); Nothing -> () }) in
@@ -2118,6 +2511,15 @@ takesHeld l env head i = case head of
           Nothing -> False)))
   _ -> False
 
+-- What is said of the constructor `nm` given the type `t`, which
+-- computes, and which matching on `by` would tell of.
+holds : (nm : String) -> (t : String) -> (by : Maybe String) -> String
+holds nm t by =
+  let instead = (case by of
+    Just a -> "made in each alternative of a `case` on `" ++ a ++ "`, where what `" ++ t ++ "` makes is known, it is"
+    Nothing -> "one that takes a type, `{a : Type} ->`, in place of the family is told, given what `" ++ t ++ "` makes; so is one written for `" ++ t ++ "` itself") in
+  nm ++ " holds the type " ++ t ++ ", which computes, and how a value of it is represented is not told (" ++ instead ++ ")"
+
 -- Whether an argument has something to compute.
 computed : (l : Lw) -> (env : Env) -> (a : Core) -> Bool ! Checks
 computed l env a = (if Y.isThere a then False else True) and (case Y.typeArgs l.lwTy env.eScope a of { Nothing -> True; _ -> False })
@@ -2213,8 +2615,8 @@ applied l env c head args wants k = case head of
               Just params -> call l env c (symbolOr l u nm) params args wants k
               Nothing ->
                 -- (a function only types use)
-                (case Y.family l.lwTy u of
-                  Just f -> let _ = unsupported l "a function only types use, called" in SError nm
+                (case onlyInTypes l u of
+                  Just (s, params) -> call l env c s params args wants k
                   Nothing -> let _ = notLowered l (nm ++ ", a type, is used as a value") in SError nm))))))
   _ -> appliedValue l env c head args wants k
 
@@ -2396,11 +2798,101 @@ descriptorsOf l env t n bound =
 
 familyDescriptors : (l : Lw) -> (env : Env) -> (t : Core) -> (bound : Ref (List (String, Rep, Producer))) -> List Producer ! Checks
 familyDescriptors l env t bound = case Y.repOfFormer l.lwTy env.eScope t of
-  (RVar lvl, own) -> (case indexOfInt lvl own 0 of
-    Just i -> PDesc QPtr :: PInt i :: Nil
-    Nothing -> descriptorOf l env (RVar lvl) bound :: PInt (0 - 1) :: Nil)
-  (ROf at, own) -> let _ = unsupported l "what a family makes, told" in PDesc QAny :: PInt (0 - 1) :: Nil
-  (r, own) -> descriptorOf l env r bound :: PInt (0 - 1) :: Nil
+  (r, own) -> (case which l env r own bound of
+    (d, w) -> d :: w :: Nil)
+
+-- How something represented as `r` is, where each of `own` is a type not
+-- given yet: a descriptor, and -1; or the place of the one it is as.
+which : (l : Lw) -> (env : Env) -> (r : TRep) -> (own : List Int) -> (bound : Ref (List (String, Rep, Producer))) -> (Producer, Producer) ! Checks
+which l env r own bound =
+  let mine = (case r of
+    RVar lvl -> (case indexOfInt lvl own 0 of
+      Just i -> Just (PDesc QPtr, PInt i)
+      Nothing -> Nothing)
+    _ -> Nothing) in
+  case mine of
+    Just dw -> dw
+    Nothing -> (case r of
+      ROf at ->
+        (case Y.applied l.lwTy at of
+          (lvl, args) ->
+            if anyIn (Y.toldBy l.lwTy r) own then (case slotAt env lvl of
+              Just (SlFamily d w) ->
+                -- `\a -> f (g a)`: as `g a` is, if what `f` makes is as
+                -- what it is given
+                let each = whichEach l env args own bound in
+                let dd = chosen l (PVar w) (PVar d) (firstsP each) QDesc bound in
+                let ww = chosen l (PVar w) (PInt (0 - 1)) (secondsP each) QI64 bound in
+                (dd, ww)
+              _ -> (untold l, PInt (0 - 1)))
+            else (descriptorOf l env r bound, PInt (0 - 1)))
+      _ -> (descriptorOf l env r bound, PInt (0 - 1)))
+
+whichEach : (l : Lw) -> (env : Env) -> (args : List TRep) -> (own : List Int) -> (bound : Ref (List (String, Rep, Producer))) -> List (Producer, Producer) ! Checks
+whichEach l env Nil own bound = Nil
+whichEach l env (a :: rest) own bound = let x = which l env a own bound in x :: whichEach l env rest own bound
+
+firstsP : (ps : List (Producer, Producer)) -> List Producer
+firstsP Nil = Nil
+firstsP ((a, b) :: rest) = a :: firstsP rest
+
+secondsP : (ps : List (Producer, Producer)) -> List Producer
+secondsP Nil = Nil
+secondsP ((a, b) :: rest) = b :: secondsP rest
+
+anyIn : (xs : List Int) -> (ys : List Int) -> Bool
+anyIn Nil ys = False
+anyIn (x :: rest) ys = Y.memberInt x ys or anyIn rest ys
+
+-- The one of `each` whose place `which` is, and `other` if it is none's,
+-- bound to a name of representation `rep`.
+chosen : (l : Lw) -> (whichP : Producer) -> (other : Producer) -> (each : List Producer) -> (r : Rep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
+chosen l whichP other each r bound =
+  let k = name l "k" in
+  let s = chosenFrom l whichP k (V.reverseL (indexed each 0)) (SCut other (KVar k)) in
+  let x = name l "d" in
+  let _ = setRef bound (V.snoc (getRef bound) (x, r, PMu k s)) in
+  PVar x
+
+chosenFrom : (l : Lw) -> (whichP : Producer) -> (k : String) -> (each : List (Int, Producer)) -> (s : Statement) -> Statement ! Checks
+chosenFrom l whichP k Nil s = s
+chosenFrom l whichP k ((i, p) :: rest) s =
+  let b = name l "b" in
+  let u = name l "u" in
+  let v = name l "u" in
+  let found = SCut p (KVar k) in
+  let test = SPrim "if" (PVar b :: Nil) (KMuTilde (bnd u QUnit) s :: KMuTilde (bnd v QUnit) found :: Nil) in
+  let is = KMuTilde (bnd b QBool) test in
+  chosenFrom l whichP k rest (SPrim "eq" (whichP :: PInt i :: Nil) (is :: Nil))
+
+indexed : {a : Type} -> (xs : List a) -> (i : Int) -> List (Int, a)
+indexed Nil i = Nil
+indexed (x :: rest) i = (i, x) :: indexed rest (i + 1)
+
+-- The descriptor of what a family makes of some types, worked out from
+-- its own and theirs.
+madeOf : (l : Lw) -> (env : Env) -> (r : TRep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
+madeOf l env r bound = case r of
+  ROf at -> (case Y.applied l.lwTy at of
+    (lvl, args) -> (case slotAt env lvl of
+      Just (SlFamily d w) ->
+        let each = descriptorsEach l env args bound in
+        chosen l (PVar w) (PVar d) each QDesc bound
+      _ -> untold l))
+  _ -> untold l
+
+descriptorsEach : (l : Lw) -> (env : Env) -> (rs : List TRep) -> (bound : Ref (List (String, Rep, Producer))) -> List Producer ! Checks
+descriptorsEach l env Nil bound = Nil
+descriptorsEach l env (r :: rest) bound = let d = descriptorOf l env r bound in d :: descriptorsEach l env rest bound
+
+-- The descriptor of `r`, how something of type `t` is represented.
+descriptorFor : (l : Lw) -> (env : Env) -> (t : String) -> (r : TRep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
+descriptorFor l env t r bound =
+  let outer = getRef l.lwTelling in
+  let _ = setRef l.lwTelling (Just t) in
+  let d = descriptorOf l env r bound in
+  let _ = setRef l.lwTelling outer in
+  d
 
 indexOfInt : (x : Int) -> (xs : List Int) -> (i : Int) -> Maybe Int
 indexOfInt x Nil i = Nothing
@@ -2408,27 +2900,76 @@ indexOfInt x (y :: rest) i = if x == y then Just i else indexOfInt x rest (i + 1
 
 -- A descriptor that nothing tells: the program is refused.
 untold : (l : Lw) -> Producer ! Checks
-untold l = let _ = notLowered l "how a value of a type is represented is not told" in PDesc QAny
+untold l =
+  let t = (case getRef l.lwTelling of { Just x -> x; Nothing -> "?" }) in
+  let _ = notLowered l ("how a value of the type " ++ t ++ " is represented is not told (given as a type, for an `{a : Type} ->`, and not by a family, it is)") in
+  PDesc QAny
 
--- The descriptor of a representation the typer gave.
+-- The descriptor of the type that the record at `lvl` holds as its field
+-- `i`, read off the record: one that came with no descriptor for it.
+readOff : (l : Lw) -> (env : Env) -> (lvl : Int) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
+readOff l env lvl i bound =
+  let record = CVar (env.eCount - 1 - lvl) (Y.nameOf env.eScope lvl) in
+  let tv = Y.varType env.eScope lvl in
+  let read = (case Y.recordTypeFields l.lwTy tv of
+    Just (ctor, fs) -> Y.fieldOfRecord l.lwTy record ctor i
+    Nothing -> Nothing) in
+  case read of
+    Nothing -> untold l
+    Just rd ->
+      let j = name l "j" in
+      let _ = insertS l.lwAsDesc j in
+      let s = described l env rd (KVar j) in
+      let d = name l "d" in
+      let _ = setRef bound (V.snoc (getRef bound) (d, QDesc, PMu j s)) in
+      PVar d
+
+-- The descriptor of the type `Of b` that `at` is, worked out from what `b`
+-- is as the family's definition says, with what that takes `bound`.
+describe : (l : Lw) -> (env : Env) -> (at : Int) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
+describe l env at bound =
+  let t = Y.stuckType l.lwTy at env.eCount in
+  let j = name l "j" in
+  let _ = insertS l.lwAsDesc j in
+  let s = described l env t (KVar j) in
+  let d = name l "d" in
+  let _ = setRef bound (V.snoc (getRef bound) (d, QDesc, PMu j s)) in
+  PVar d
+
+-- The descriptor of a representation the typer gave, with what has to be
+-- worked out first `bound`.
 descriptorOf : (l : Lw) -> (env : Env) -> (r : TRep) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
 descriptorOf l env r bound = case r of
   RVar lvl -> (case slotAt env lvl of
     -- (a record's field that is a type holds its descriptor)
     Just (SlTypeVar (Just d) a) -> PVar d
     Just (SlVar d QDesc) -> PVar d
-    _ -> let _ = tellable l env r in untold l)
+    _ -> noDescriptor l env r lvl)
   _ -> (case key env r of
     Just (d, a) -> PVar d
     Nothing -> (case r of
       RField lvl i -> (case findField env.eFields lvl i of
         Just (Just d, a) -> PVar d
-        _ -> let _ = unsupported l "a field that is a type, read off" in PDesc QAny)
-      ROf at -> let _ = unsupported l "what a family makes, told" in PDesc QAny
-      RStuck at -> let _ = unsupported l "a type that computes, told" in PDesc QAny
+        _ -> if tellable l env r then readOff l env lvl i bound else noDescriptor l env r lvl)
+      ROf at -> madeOf l env r bound
+      RStuck at -> if tellable l env r then describe l env at bound else untold l
       _ -> (case settled l env r of
         Just q -> PDesc q
         Nothing -> untold l)))
+
+-- The descriptor of a type that the variable at `lvl` says, where nothing
+-- has it: the program is refused.
+noDescriptor : (l : Lw) -> (env : Env) -> (r : TRep) -> (lvl : Int) -> Producer ! Checks
+noDescriptor l env r lvl =
+  -- (there after all, where this was made a `def` of its own?)
+  let _ = tellable l env r in
+  case getRef l.lwTelling of
+    Nothing ->
+      let _ = setRef l.lwTelling (Just (Y.nameOf env.eScope lvl)) in
+      let d = untold l in
+      let _ = setRef l.lwTelling Nothing in
+      d
+    Just t -> untold l
 
 -- The representation `r` of a value of type `t`, which has to be known.
 repTold : (l : Lw) -> (env : Env) -> (r : TRep) -> (t : Value) -> Rep ! Checks
@@ -2436,26 +2977,123 @@ repTold l env r t = case settled l env r of
   Just q -> q
   Nothing -> let _ = refuse l env (Y.valueText l.lwTy env.eScope t) r in QAny
 
--- `k` given the descriptor of the type `c`.
-described : (l : Lw) -> (env : Env) -> (c : Core) -> (k : Consumer) -> Statement ! Checks
-described l env c k =
-  let r0 = Y.repOfType l.lwTy env.eScope (peelNotes c) in
-  let r = (case r0 of { RComputed -> Y.fst (Y.repOfFormer l.lwTy env.eScope (peelNotes c)); _ -> r0 }) in
-  case peelNotes c of
-    CCase s alts -> let _ = unsupported l "a type worked out by a case, described" in SError "described"
-    _ -> (case (r, key env r) of
-      (RStuck at, Nothing) -> let _ = unsupported l "a type that computes, described" in SError "described"
-      _ ->
-        let t = Y.text l.lwTy env.eScope c in
-        let outer = getRef l.lwTelling in
-        let _ = setRef l.lwTelling (Just t) in
-        let bound = newRef Nil in
-        let d = (case (r, key env r) of
-          (r2, Just (dd, a)) -> PVar dd
-          (RComputed, Nothing) -> untold l
-          _ -> descriptorOf l env r bound) in
-        let _ = setRef l.lwTelling outer in
-        binding (getRef bound) (SCut d k))
+-- `k` given the descriptor of the type `c`: the alternatives of a `case`
+-- are each looked at in turn, as the program's own are.
+described : (l : Lw) -> (env : Env) -> (c0 : Core) -> (k : Consumer) -> Statement ! Checks
+described l env c0 k =
+  let c = peelNotes c0 in
+  case c of
+    CCase scrutinee alts -> caseOf l env c scrutinee alts k
+    _ ->
+      -- (a family over values, as a record holds one: what it makes of any)
+      let r = (case Y.repOfType l.lwTy env.eScope c of
+        RComputed -> Y.fst (Y.repOfFormer l.lwTy env.eScope c)
+        r0 -> r0) in
+      let stuck = (case (r, key env r) of
+        (RStuck at, Nothing) ->
+          let t = Y.stuckType l.lwTy at env.eCount in
+          (case appliedTo t of
+            -- (a `case` that gives a family, `(case b of ..) a`: of what
+            -- each alternative gives)
+            (CCase scrutinee alts, args) ->
+              Just (described l env (CCase scrutinee (appliedAlts alts args)) k)
+            (COpaque u x, args) -> (case family l u of
+              Just (sym, params) ->
+                if V.lengthL params == V.lengthL args then
+                  Just (arguments l env params args Nil (\(ps : List Producer) -> SCall sym ps (k :: Nil)))
+                else Nothing
+              Nothing -> Nothing)
+            _ -> Nothing)
+        _ -> Nothing) in
+      (case stuck of
+        Just st -> st
+        Nothing ->
+          let t = Y.text l.lwTy env.eScope c in
+          let outer = getRef l.lwTelling in
+          let _ = setRef l.lwTelling (Just t) in
+          let bound = newRef Nil in
+          -- (one no step of this could make anything else of is told by
+          -- nothing: not asked of itself again)
+          let d = (case (r, key env r) of
+            (r2, Just (dd, a)) -> PVar dd
+            (RStuck at, Nothing) -> untold l
+            (RComputed, Nothing) -> untold l
+            _ -> descriptorOf l env r bound) in
+          let _ = setRef l.lwTelling outer in
+          binding (getRef bound) (SCut d k))
+
+-- Each alternative's body applied to `args`, under its variables.
+appliedAlts : (alts : List CaseAlt) -> (args : List Core) -> List CaseAlt ! Checks
+appliedAlts Nil args = Nil
+appliedAlts (CaseAlt h n vs body :: rest) args =
+  let m = V.lengthL vs in
+  CaseAlt h n vs (appShifted body args m) :: appliedAlts rest args
+
+appShifted : (f : Core) -> (args : List Core) -> (m : Int) -> Core ! Checks
+appShifted f Nil m = f
+appShifted f (a :: rest) m = appShifted (CApp f (shifted a m)) rest m
+
+-- The `def` that gives how a value of a type that the family `u` makes is
+-- represented, given what the family is, and its parameters.
+family : (l : Lw) -> (u : Int) -> Maybe (Symbol, List Param) ! Checks
+family l u = case M.lookup u (getRef l.lwFamilies) of
+  Just known -> known
+  Nothing ->
+    let made = (case (Y.family l.lwTy u, symbol l u) of
+      (Just c, Just sym) -> (case firstLevel l of
+        Just env -> Just (c, env, child sym "#rep", paramsOf l env c Nothing)
+        Nothing -> Nothing)
+      _ -> Nothing) in
+    -- (known before its body is lowered, which may call it)
+    let _ = setRef l.lwFamilies (M.insert u (case made of { Just (c, env, sym, params) -> Just (sym, params); Nothing -> Nothing }) (getRef l.lwFamilies)) in
+    (case made of
+      Nothing -> Nothing
+      Just (c, env, sym, params) ->
+        let outer = getRef l.lwFrames in
+        let _ = setRef l.lwFrames Nil in
+        (case familyParams l env c Nil Nil of
+          (env2, body, binders, repVars) ->
+            let _ = setRef l.lwFrames (sym :: Nil) in
+            let k = name l "k" in
+            let _ = insertS l.lwAsDesc k in
+            let s = described l env2 body (KVar k) in
+            let _ = setRef l.lwFrames outer in
+            let _ = pushDef l (Def { dfSymbol = sym, dfRepVars = repVars, dfEffectVars = Nil, dfParams = binders, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = s }) in
+            Just (sym, params)))
+
+familyParams : (l : Lw) -> (env : Env) -> (c : Core) -> (params : List Bnd) -> (repVars : List (String, String)) -> (Env, Core, List Bnd, List (String, String)) ! Checks
+familyParams l env c params repVars = case lambda c of
+  Nothing -> (env, c, params, repVars)
+  Just (x, grade, t, body) -> (case bindParam l env x grade t params repVars of
+    (env2, params2, repVars2) -> familyParams l env2 body params2 repVars2)
+
+-- The scope every program starts in, the first of the top-level levels.
+firstLevel : (l : Lw) -> Maybe Env ! Checks
+firstLevel l = case M.toList (getRef l.lwLevels) of
+  (n, env) :: rest -> Just env
+  Nil -> Nothing
+
+-- A function that only types use, and so is not kept, which working a
+-- type out when the program runs calls: a `def` of what it does.
+onlyInTypes : (l : Lw) -> (u : Int) -> Maybe (Symbol, List Param) ! Checks
+onlyInTypes l u = case M.lookup u (getRef l.lwInTypes) of
+  Just known -> known
+  Nothing ->
+    let made = (case (Y.family l.lwTy u, symbol l u) of
+      (Just c, Just sym) -> (case firstLevel l of
+        Just env -> Just (c, env, child sym "#told", paramsOf l env c Nothing)
+        Nothing -> Nothing)
+      _ -> Nothing) in
+    let _ = setRef l.lwInTypes (M.insert u (case made of { Just (c, env, sym, params) -> Just (sym, params); Nothing -> Nothing }) (getRef l.lwInTypes)) in
+    (case made of
+      Nothing -> Nothing
+      Just (c, env, sym, params) ->
+        let outer = getRef l.lwFrames in
+        let _ = setRef l.lwFrames Nil in
+        let d = def l sym env c Nothing in
+        let _ = setRef l.lwFrames outer in
+        let _ = pushDef l d in
+        Just (sym, params))
 
 peelNotes : (c : Core) -> Core
 peelNotes (CRuntime n inner) = peelNotes inner
@@ -2465,8 +3103,8 @@ peelNotes c = c
 arguments : (l : Lw) -> (env : Env) -> (params : List Param) -> (args : List Core) -> (wants : List Bool) -> (rest : (ps : List Producer) -> Statement ! Checks) -> Statement ! Checks
 arguments l env params args wants rest =
   let bound = newRef Nil in
-  case argumentsLoop l env params args wants 0 bound Nil M.empty M.empty of
-    (values, descs, paired) ->
+  case argumentsLoop l env params args wants 0 bound Nil M.empty M.empty M.empty of
+    (values, descs, paired, after) ->
       let cores = secondsOf values in
       let positions = firstsOf values in
       let n = (if V.lengthL params < V.lengthL args then V.lengthL params else V.lengthL args) in
@@ -2474,7 +3112,7 @@ arguments l env params args wants rest =
       -- arguments may do something first)
       gathered l env cores Nil (\(ps : List Producer) ->
         let byPosition = M.fromList (zipInts positions ps) in
-        let ordered = orderedArgs l 0 n descs byPosition paired in
+        let ordered = orderedArgs l 0 n descs byPosition paired after in
         let s = rest ordered in
         binding (getRef bound) s)
 
@@ -2490,8 +3128,8 @@ secondsOf : (vs : List (Int, (Core, Bool))) -> List (Core, Bool)
 secondsOf Nil = Nil
 secondsOf ((i, x) :: rest) = x :: secondsOf rest
 
-orderedArgs : (l : Lw) -> (i : Int) -> (n : Int) -> (descs : Map Int (List Producer)) -> (byPosition : Map Int Producer) -> (paired : Map Int (Rep, Rep)) -> List Producer ! Checks
-orderedArgs l i n descs byPosition paired =
+orderedArgs : (l : Lw) -> (i : Int) -> (n : Int) -> (descs : Map Int (List Producer)) -> (byPosition : Map Int Producer) -> (paired : Map Int (Rep, Rep)) -> (after : Map Int (List Producer)) -> List Producer ! Checks
+orderedArgs l i n descs byPosition paired after =
   if i >= n then Nil
   else
     let ds = M.getOr Nil i descs in
@@ -2500,13 +3138,14 @@ orderedArgs l i n descs byPosition paired =
         Just (x, y) -> pairOf l p x y :: Nil
         Nothing -> p :: Nil)
       Nothing -> Nil) in
-    V.appendL ds (V.appendL vs (orderedArgs l (i + 1) n descs byPosition paired))
+    let fs = M.getOr Nil i after in
+    V.appendL ds (V.appendL vs (V.appendL fs (orderedArgs l (i + 1) n descs byPosition paired after)))
 
-argumentsLoop : (l : Lw) -> (env : Env) -> (params : List Param) -> (args : List Core) -> (wants : List Bool) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> (values : List (Int, (Core, Bool))) -> (descs : Map Int (List Producer)) -> (paired : Map Int (Rep, Rep)) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep)) ! Checks
-argumentsLoop l env params args wants i bound values descs paired = case (params, args) of
+argumentsLoop : (l : Lw) -> (env : Env) -> (params : List Param) -> (args : List Core) -> (wants : List Bool) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> (values : List (Int, (Core, Bool))) -> (descs : Map Int (List Producer)) -> (paired : Map Int (Rep, Rep)) -> (after : Map Int (List Producer)) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks
+argumentsLoop l env params args wants i bound values descs paired after = case (params, args) of
   (p :: ps, a :: as) ->
     let wanted = (case nthL wants i of { Just True -> True; _ -> False }) in
-    let next = (\(v2 : List (Int, (Core, Bool))) (d2 : Map Int (List Producer)) (p2 : Map Int (Rep, Rep)) -> argumentsLoop l env ps as wants (i + 1) bound v2 d2 p2) in
+    let next = (\(v2 : List (Int, (Core, Bool))) (d2 : Map Int (List Producer)) (p2 : Map Int (Rep, Rep)) -> argumentsLoop l env ps as wants (i + 1) bound v2 d2 p2 after) in
     (case p of
       PmSkip -> next values descs paired
       -- one of the caller's own, passed on as it is; a lambda of two
@@ -2533,9 +3172,24 @@ argumentsLoop l env params args wants i bound values descs paired = case (params
       PmHeld -> (case a of
         CRuntime NErased x -> next values (M.insert i (toAny l env PUnit QUnit bound :: Nil) descs) paired
         _ -> next (V.snoc values (i, (a, True))) descs paired)
-      PmKeyed -> let _ = unsupported l "a value of what a family makes, given" in next values descs paired
-      PmDict r ctor fields -> let _ = unsupported l "a record with fields that are types, given" in next (V.snoc values (i, (a, False))) descs paired)
-  _ -> (values, descs, paired)
+      -- (its descriptor is of what is given, which the caller knows)
+      PmKeyed ->
+        let r = (if wanted then RAny else Y.repOf l.lwTy env.eScope a) in
+        let t = Y.typeText l.lwTy env.eScope a in
+        let d = descriptorFor l env t r bound in
+        next (V.snoc values (i, (a, wanted))) (M.insert i (d :: Nil) descs) paired
+      PmDict r ctor fields ->
+        let ds = dictDescriptors l env a ctor fields bound in
+        argumentsLoop l env ps as wants (i + 1) bound (V.snoc values (i, (a, False))) descs paired (M.insert i ds after))
+  _ -> (values, descs, paired, after)
+
+dictDescriptors : (l : Lw) -> (env : Env) -> (a : Core) -> (ctor : Int) -> (fs : List Int) -> (bound : Ref (List (String, Rep, Producer))) -> List Producer ! Checks
+dictDescriptors l env a ctor Nil bound = Nil
+dictDescriptors l env a ctor (f :: rest) bound =
+  let r = Y.fieldRep l.lwTy env.eScope a ctor f in
+  let t = Y.typeText l.lwTy env.eScope a in
+  let d = descriptorFor l env t r bound in
+  d :: dictDescriptors l env a ctor rest bound
 
 pairReps : (l : Lw) -> (env : Env) -> (a : Core) -> List Rep ! Checks
 pairReps l env a = case Y.functionParams l.lwTy env.eScope a 2 of
@@ -2545,7 +3199,7 @@ settledOrAny : (l : Lw) -> (env : Env) -> (ps : List (TRep, Maybe Int, Bool, Boo
 settledOrAny l env Nil = Nil
 settledOrAny l env ((r, f, e, d) :: rest) = (case settled l env r of { Just q -> q; Nothing -> QAny }) :: settledOrAny l env rest
 
-descArg : (l : Lw) -> (env : Env) -> (a : Core) -> (wanted : Bool) -> (n : Int) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> (values : List (Int, (Core, Bool))) -> (descs : Map Int (List Producer)) -> (paired : Map Int (Rep, Rep)) -> (next : (v2 : List (Int, (Core, Bool))) -> (d2 : Map Int (List Producer)) -> (p2 : Map Int (Rep, Rep)) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep)) ! Checks) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep)) ! Checks
+descArg : (l : Lw) -> (env : Env) -> (a : Core) -> (wanted : Bool) -> (n : Int) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> (values : List (Int, (Core, Bool))) -> (descs : Map Int (List Producer)) -> (paired : Map Int (Rep, Rep)) -> (next : (v2 : List (Int, (Core, Bool))) -> (d2 : Map Int (List Producer)) -> (p2 : Map Int (Rep, Rep)) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks
 descArg l env a wanted n i bound values descs paired next =
   let t = (case a of { CRuntime NErased x -> x; _ -> a }) in
   let ds = (case (wanted, n) of
@@ -2927,10 +3581,247 @@ nativeReps nn =
   else if nn == "compactAdd" then QPtr :: QAny :: Nil
   else Nil
 
--- The natives the runtime has no primitive for, a `def` of the program's
--- own (`natives.rs`): not lowered yet.
-nativeHelper : (nn : String) -> Bool
-nativeHelper nn = nn == "arrayToList" or nn == "arrayFromList" or nn == "marrayLen" or nn == "marrayFreeze" or nn == "marrayThaw" or nn == "marrayNew" or nn == "marrayGet" or nn == "marrayGetOr" or nn == "marraySet" or nn == "stringByteAt" or nn == "ffiArg" or nn == "ffiAnswerInt" or nn == "ffiAnswerFloat" or nn == "ffiAnswerText" or nn == "envVar" or nn == "processStatus" or nn == "processStdout" or nn == "processStderr" or nn == "threadSpawn"
+-- The natives the runtime has no primitive for (`lower/natives.rs`): what
+-- each takes, and whether it is generic in an element type.
+helperShape : (nn : String) -> Maybe (List Rep, Bool)
+helperShape nn =
+  if nn == "arrayToList" or nn == "arrayFromList" or nn == "marrayLen" or nn == "marrayFreeze" or nn == "marrayThaw" then Just (QPtr :: Nil, True)
+  else if nn == "marrayNew" then Just (QI64 :: QAny :: Nil, True)
+  else if nn == "marrayGet" then Just (QPtr :: QI64 :: Nil, True)
+  else if nn == "marrayGetOr" then Just (QAny :: QPtr :: QI64 :: Nil, True)
+  else if nn == "marraySet" then Just (QPtr :: QI64 :: QAny :: Nil, True)
+  else if nn == "stringByteAt" then Just (QStr :: QI64 :: Nil, False)
+  else if nn == "ffiArg" then Just (QI64 :: QI64 :: QF64 :: QStr :: Nil, False)
+  else if nn == "ffiAnswerInt" or nn == "ffiAnswerFloat" or nn == "ffiAnswerText" then Just (QPtr :: Nil, False)
+  else if nn == "envVar" then Just (QStr :: QStr :: Nil, False)
+  else if nn == "processStatus" or nn == "processStdout" or nn == "processStderr" then Just (QPtr :: Nil, False)
+  else if nn == "threadSpawn" then Just (QPtr :: Nil, True)
+  else Nothing
+
+-- What a native with no primitive is called as, and its parameters (its
+-- type parameter's descriptor, then what it takes): a `def` of the
+-- program's own, made the first time it is used, out of the array
+-- primitives the runtime does have. `Nothing` for one that has a
+-- primitive.
+nativeHelper : (l : Lw) -> (nn : String) -> Maybe (Symbol, List Param) ! Checks
+nativeHelper l nn = case helperShape nn of
+  Nothing -> Nothing
+  Just (values, generic) ->
+    let params = V.appendL (if generic then PmDesc :: Nil else Nil) (valueParams values) in
+    let sym = idyll l.lwPackage ("#" ++ nn) in
+    if memberS nn (getRef l.lwNativesMade) then Just (sym, params)
+    else
+      let _ = insertS l.lwNativesMade nn in
+      (case makeNative l nn sym of
+        Just u -> Just (sym, params)
+        Nothing -> Nothing)
+
+-- `Pair([x], m)` given to `k`, the box bound first.
+readAnswer : (l : Lw) -> (pair : Symbol) -> (x : Producer) -> (m : String) -> (k : Consumer) -> Statement ! Checks
+readAnswer l pair x m k =
+  let b = name l "b" in
+  let answer = SCut (PCon pair (PVar b :: PVar m :: Nil)) k in
+  SCut (PTuple (x :: Nil)) (KMuTilde (bnd b QPtr) answer)
+
+-- (`name : rep`, then `body`)
+bindTo : (x : String) -> (r : Rep) -> (body : Statement) -> Consumer
+bindTo x r body = KMuTilde (bnd x r) body
+
+-- A native's `def`, generic in the element type `a` (`d` its descriptor).
+nativeDef : (sym : Symbol) -> (d : String) -> (a : String) -> (params : List Bnd) -> (k : String) -> (body : Statement) -> Def
+nativeDef sym d a params k body = Def { dfSymbol = sym, dfRepVars = (a, d) :: Nil, dfEffectVars = Nil, dfParams = bnd d QDesc :: params, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }
+
+makeNative : (l : Lw) -> (nn : String) -> (sym : Symbol) -> Maybe () ! Checks
+makeNative l nn sym =
+  let d = name l "d" in
+  let a = name l "a" in
+  let elem = QVar a in
+  let k = name l "k" in
+  let kv = KVar k in
+  let v = (\(x : String) -> PVar x) in
+  -- from the last element back, consing each onto what follows it
+  if nn == "arrayToList" then (case (preludeCtor l "Nil", preludeCtor l "::") of
+    (Just nil, Just cons) ->
+      let go = child sym "go" in
+      let xs = name l "xs" in
+      let len = name l "n" in
+      let i = name l "i" in
+      let body = SPrim "arrayLen" (v xs :: Nil) (bindTo len QI64 (SPrim "sub" (v len :: PInt 1 :: Nil) (bindTo i QI64 (SCall go (v d :: v xs :: v i :: PCon nil Nil :: Nil) (kv :: Nil)) :: Nil)) :: Nil) in
+      let _ = pushDef l (nativeDef sym d a (bnd xs QPtr :: Nil) k body) in
+      let k2 = name l "k" in
+      let xs2 = name l "xs" in
+      let i2 = name l "i" in
+      let acc = name l "acc" in
+      let e = name l "e" in
+      let c = name l "c" in
+      let j = name l "j" in
+      let u = name l "u" in
+      let w = name l "u" in
+      let step = SPrim "arrayGet" (v xs2 :: v i2 :: Nil) (bindTo e elem (SCut (PCon cons (v e :: v acc :: Nil)) (bindTo c QPtr (SPrim "sub" (v i2 :: PInt 1 :: Nil) (bindTo j QI64 (SCall go (v d :: v xs2 :: v j :: v c :: Nil) (KVar k2 :: Nil)) :: Nil)))) :: Nil) in
+      let body2 = SPrim "lt" (v i2 :: PInt 0 :: Nil) (bindTo u QUnit step :: bindTo w QUnit (SCut (v acc) (KVar k2)) :: Nil) in
+      let _ = pushDef l (nativeDef go d a (bnd xs2 QPtr :: bnd i2 QI64 :: bnd acc QPtr :: Nil) k2 body2) in
+      Just ()
+    _ -> Nothing)
+  -- the list counted, then written into a mutable array of that length,
+  -- made full of its first element, and frozen
+  else if nn == "arrayFromList" then (case (preludeCtor l "Nil", preludeCtor l "::") of
+    (Just nil, Just cons) ->
+      let count = child sym "count" in
+      let fill = child sym "fill" in
+      let list = name l "list" in
+      let h = name l "h" in
+      let t = name l "t" in
+      let len = name l "n" in
+      let m = name l "m" in
+      let start = SCall count (v d :: v t :: PInt 1 :: Nil) (bindTo len QI64 (SPrim "stNewArray" (v len :: v h :: Nil) (bindTo m QPtr (SCall fill (v d :: v m :: v t :: PInt 1 :: Nil) (kv :: Nil)) :: Nil)) :: Nil) in
+      let arms = K.Arm { armCtor = Just nil, armFields = Nil, armBody = SCut (PArray Nil) kv } :: K.Arm { armCtor = Just cons, armFields = bnd h elem :: bnd t QPtr :: Nil, armBody = start } :: Nil in
+      let _ = pushDef l (nativeDef sym d a (bnd list QPtr :: Nil) k (SCut (v list) (KCase arms))) in
+      -- how many elements the list has, added to `n`
+      let k2 = name l "k" in
+      let l2 = name l "l" in
+      let n2 = name l "n" in
+      let h2 = name l "h" in
+      let t2 = name l "t" in
+      let more = name l "n" in
+      let arms2 = K.Arm { armCtor = Just nil, armFields = Nil, armBody = SCut (v n2) (KVar k2) } :: K.Arm { armCtor = Just cons, armFields = bnd h2 elem :: bnd t2 QPtr :: Nil, armBody = SPrim "add" (v n2 :: PInt 1 :: Nil) (bindTo more QI64 (SCall count (v d :: v t2 :: v more :: Nil) (KVar k2 :: Nil)) :: Nil) } :: Nil in
+      let _ = pushDef l (nativeDef count d a (bnd l2 QPtr :: bnd n2 QI64 :: Nil) k2 (SCut (v l2) (KCase arms2))) in
+      -- the list written into `m` from place `i` on, and `m` frozen once
+      -- it is all written
+      let k3 = name l "k" in
+      let m3 = name l "m" in
+      let l3 = name l "l" in
+      let i3 = name l "i" in
+      let h3 = name l "h" in
+      let t3 = name l "t" in
+      let u3 = name l "u" in
+      let j3 = name l "j" in
+      let next = SPrim "add" (v i3 :: PInt 1 :: Nil) (bindTo j3 QI64 (SCall fill (v d :: v m3 :: v t3 :: v j3 :: Nil) (KVar k3 :: Nil)) :: Nil) in
+      let arms3 = K.Arm { armCtor = Just nil, armFields = Nil, armBody = SPrim "stFreeze" (v m3 :: Nil) (KVar k3 :: Nil) } :: K.Arm { armCtor = Just cons, armFields = bnd h3 elem :: bnd t3 QPtr :: Nil, armBody = SPrim "stSetArray" (v m3 :: v i3 :: v h3 :: Nil) (bindTo u3 QUnit next :: Nil) } :: Nil in
+      let _ = pushDef l (nativeDef fill d a (bnd m3 QPtr :: bnd l3 QPtr :: bnd i3 QI64 :: Nil) k3 (SCut (v l3) (KCase arms3))) in
+      Just ()
+    _ -> Nothing)
+  -- `n` copies of `x`
+  else if nn == "marrayNew" then
+    let count = name l "n" in
+    let x = name l "x" in
+    let _ = pushDef l (nativeDef sym d a (bnd count QI64 :: bnd x elem :: Nil) k (SPrim "stNewArray" (v count :: v x :: Nil) (kv :: Nil))) in
+    Just ()
+  -- a read gives back the array, with what it read boxed
+  else if nn == "marrayLen" then (case preludeCtor l "Pair" of
+    Just pair ->
+      let m = name l "m" in
+      let len = name l "n" in
+      let answer = readAnswer l pair (v len) m kv in
+      let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: Nil) k (SPrim "stArrayLen" (v m :: Nil) (bindTo len QI64 answer :: Nil))) in
+      Just ()
+    Nothing -> Nothing)
+  else if nn == "marrayGet" then (case preludeCtor l "Pair" of
+    Just pair ->
+      let m = name l "m" in
+      let i = name l "i" in
+      let e = name l "e" in
+      let answer = readAnswer l pair (v e) m kv in
+      let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: bnd i QI64 :: Nil) k (SPrim "stGetArray" (v m :: v i :: Nil) (bindTo e elem answer :: Nil))) in
+      Just ()
+    Nothing -> Nothing)
+  -- the element, or `d` where the index is not one of the array's
+  else if nn == "marrayGetOr" then (case preludeCtor l "Pair" of
+    Just pair ->
+      let x = name l "d" in
+      let m = name l "m" in
+      let i = name l "i" in
+      let j = name l "j" in
+      let len = name l "n" in
+      let below = name l "u" in
+      let at = name l "u" in
+      let over = name l "u" in
+      let e = name l "x" in
+      let under = name l "u" in
+      let joined = (\(p : Producer) -> SCut p (KVar j)) in
+      let read = SPrim "stGetArray" (v m :: v i :: Nil) (bindTo e elem (joined (v e)) :: Nil) in
+      let within = SPrim "lt" (v i :: v len :: Nil) (bindTo over QUnit (joined (v x)) :: bindTo at QUnit read :: Nil) in
+      let test = SPrim "lt" (v i :: PInt 0 :: Nil) (bindTo below QUnit within :: bindTo under QUnit (joined (v x)) :: Nil) in
+      let found = SPrim "stArrayLen" (v m :: Nil) (bindTo len QI64 test :: Nil) in
+      let vv = name l "v" in
+      let answer = readAnswer l pair (v vv) m kv in
+      let body = SCut (PMu j found) (bindTo vv elem answer) in
+      let _ = pushDef l (nativeDef sym d a (bnd x elem :: bnd m QPtr :: bnd i QI64 :: Nil) k body) in
+      Just ()
+    Nothing -> Nothing)
+  -- written in place, and given back
+  else if nn == "marraySet" then
+    let m = name l "m" in
+    let i = name l "i" in
+    let x = name l "x" in
+    let u = name l "u" in
+    let body = SPrim "stSetArray" (v m :: v i :: v x :: Nil) (bindTo u QUnit (SCut (v m) kv) :: Nil) in
+    let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: bnd i QI64 :: bnd x elem :: Nil) k body) in
+    Just ()
+  -- a copy, under the other type
+  else if nn == "marrayFreeze" or nn == "marrayThaw" then
+    let m = name l "m" in
+    let op = (if nn == "marrayFreeze" then "stFreeze" else "stThaw") in
+    let _ = pushDef l (nativeDef sym d a (bnd m QPtr :: Nil) k (SPrim op (v m :: Nil) (kv :: Nil))) in
+    Just ()
+  else if nn == "stringByteAt" then let _ = makeByteAt l sym in Just ()
+  -- the runtime's, told first how what the thread answers is held
+  else if nn == "threadSpawn" then
+    let f = name l "f" in
+    let _ = pushDef l (nativeDef sym d a (bnd f QPtr :: Nil) k (SPrim "threadSpawn" (PDesc elem :: v f :: Nil) (kv :: Nil))) in
+    Just ()
+  else if (case helperShape nn of { Just x -> True; Nothing -> False }) then let _ = makeFfi l nn sym in Just ()
+  else Nothing
+
+-- What `Std.Ffi` and `Std.Process` hand the runtime and are answered with,
+-- which are the runtime's tuples: made of their parts, or one part taken
+-- out.
+makeFfi : (l : Lw) -> (nn : String) -> (sym : Symbol) -> () ! Checks
+makeFfi l nn sym =
+  let k = name l "k" in
+  let shape = (if nn == "ffiArg" then (True, QI64 :: QI64 :: QF64 :: QStr :: Nil, 0)
+    else if nn == "envVar" then (True, QStr :: QStr :: Nil, 0)
+    else if nn == "ffiAnswerInt" then (False, QI64 :: QF64 :: QStr :: Nil, 0)
+    else if nn == "ffiAnswerFloat" then (False, QI64 :: QF64 :: QStr :: Nil, 1)
+    else if nn == "ffiAnswerText" then (False, QI64 :: QF64 :: QStr :: Nil, 2)
+    else if nn == "processStatus" then (False, QI64 :: QStr :: QStr :: Nil, 0)
+    else if nn == "processStdout" then (False, QI64 :: QStr :: QStr :: Nil, 1)
+    else (False, QI64 :: QStr :: QStr :: Nil, 2)) in
+  case shape of
+    (made, reps, part) ->
+      let names = ffiNames l reps in
+      let fields = ffiFields names reps in
+      let pb = (if made then (fields, SCut (PTuple (namesVars names)) (KVar k))
+        else
+          let t = name l "t" in
+          let picked = (case nthL names part of { Just x -> x; Nothing -> "?" }) in
+          let arm = K.Arm { armCtor = Nothing, armFields = fields, armBody = SCut (PVar picked) (KVar k) } in
+          (bnd t QPtr :: Nil, SCut (PVar t) (KCase (arm :: Nil)))) in
+      (case pb of
+        (params, body) -> pushDef l (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = params, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body }))
+
+ffiNames : (l : Lw) -> (reps : List Rep) -> List String ! Checks
+ffiNames l Nil = Nil
+ffiNames l (r :: rest) = let x = name l "x" in x :: ffiNames l rest
+
+ffiFields : (names : List String) -> (reps : List Rep) -> List Bnd
+ffiFields (x :: xs) (r :: rs) = bnd x r :: ffiFields xs rs
+ffiFields xs rs = Nil
+
+namesVars : (names : List String) -> List Producer
+namesVars Nil = Nil
+namesVars (x :: rest) = PVar x :: namesVars rest
+
+-- `stringByteAt`, which takes no type: the runtime's byte is a `u8`, made
+-- an `Int`.
+makeByteAt : (l : Lw) -> (sym : Symbol) -> () ! Checks
+makeByteAt l sym =
+  let k = name l "k" in
+  let s = name l "s" in
+  let i = name l "i" in
+  let b = name l "b" in
+  let thenK = KMuTilde (bnd b (QWord 11)) (SPrim "toInt" (PVar b :: Nil) (KVar k :: Nil)) in
+  let body = SPrim "stringByteAt" (PVar s :: PVar i :: Nil) (thenK :: Nil) in
+  pushDef l (Def { dfSymbol = sym, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd s QStr :: bnd i QI64 :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })
 
 -- A native: an array's operation is the runtime's primitive of the same
 -- name, and a literal, `#[a; b]`, an array.
@@ -2938,8 +3829,11 @@ native : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : String)
 native l env whole u nn args wants k = case arrayWritten l u nn args of
   Just items -> atoms l env items (\(ps : List Producer) -> SCut (PArray ps) k)
   Nothing ->
-    if nativeHelper nn then let _ = unsupported l ("the native " ++ nn) in SError nn
-    else
+    -- one the runtime has no primitive for: a `def` of the program's
+    -- own, generic in the element as its type is
+    case nativeHelper l nn of
+     Just (hs, hparams) -> call l env whole hs hparams args wants k
+     Nothing ->
       let reps = (case numNative nn of { Just (t, op) -> numTakes t op; Nothing -> nativeReps nn }) in
       if (case reps of { Nil -> True; _ -> False }) and nativeArity nn > 0 then
         let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (nn ++ " is not lowered yet")) in SError nn
@@ -3062,7 +3956,7 @@ checkComputes : (l : Lw) -> (env : Env) -> (info : CtorInfo) -> (params : List P
 checkComputes l env info (p :: ps) (a0 :: as) wants i =
   let a = (case a0 of { CRuntime NErased t -> t; _ -> a0 }) in
   let _ = (if paramEq p PmDesc and (case nthL wants i of { Just True -> False; _ -> True }) and Y.computes l.lwTy env.eScope a (\(lvl : Int) -> there env lvl) then
-      notLowered l (info.ciName ++ " holds a type that computes") else ()) in
+      notLowered l (holds info.ciName (Y.text l.lwTy env.eScope a) Nothing) else ()) in
   checkComputes l env info ps as wants (i + 1)
 checkComputes l env info ps as wants i = ()
 
@@ -4342,7 +5236,7 @@ loweredDump ck0 = case prepared ck0 of
 
 roundsFrom : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (i : Int) -> String ! Checks
 roundsFrom ck ty learned program live i =
-  if i >= rounds then "(unsupported what the program's local functions use could not be worked out)"
+  if i >= rounds then "(not lowered)\nwhat the program's local functions use could not be worked out: this is not lowered yet"
   else
     let out = lowerOnce ck ty learned program live in
     if getRef learned.lnAgain then
@@ -4361,7 +5255,8 @@ lowerOnce ck ty learned program live =
     lwCurried = newRef Nothing, lwPairs = newRef M.empty, lwBoxesUsed = newRef False, lwKeepers = newRef Nil, lwBoxedResumes = newRef M.empty,
     lwAtoms = newRef M.empty, lwShowDefs = newRef Nil, lwShowInt = newRef Nothing, lwGenerics = newRef M.empty, lwFrames = newRef Nil,
     lwLearned = learned, lwSeen = newRef M.empty, lwAsAny = newRef M.empty, lwAsDesc = newRef M.empty, lwConverted = newRef M.empty,
-    lwConvertedTakes = newRef M.empty, lwShowing = newRef Nil, lwTelling = newRef Nothing, lwErasing = newRef Nil, lwUnsup = newRef Nothing } in
+    lwConvertedTakes = newRef M.empty, lwShowing = newRef Nil, lwTelling = newRef Nothing, lwErasing = newRef Nil, lwUnsup = newRef Nothing,
+    lwFamilies = newRef M.empty, lwInTypes = newRef M.empty, lwNativesMade = newRef M.empty } in
   let _ = setRef l.lwShowInt (case showIntOf ck of { Just u -> symbol l u; Nothing -> Nothing }) in
   let _ = setRef l.lwReleases (usesReleases l program) in
   -- the context every program starts in: the builtins, then the
@@ -4460,8 +5355,14 @@ entryOf l env c program =
   case getRef l.lwUnsup of
     Just why -> "(unsupported " ++ why ++ ")"
     Nothing -> (case getRef l.lwErrors of
-      Nil -> K.program p
-      es -> "(unsupported refused: " ++ S.join "; " es ++ ")")
+      Nil ->
+        -- (a program where a value is certainly not held as what takes it
+        -- says would answer wrongly or crash, so it is never given to a
+        -- runtime; asked once the lowering is the last)
+        (case (if getRef l.lwLearned.lnAgain then Nil else certain p) of
+          Nil -> K.program p
+          wrongs -> "(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's")
+      es -> "(not lowered)\n" ++ S.join "\n" es)
 
 letsMention : (c : Core) -> (n : Int) -> (u : Int) -> Bool ! Div
 letsMention c n u = if n <= 0 then False else (case c of

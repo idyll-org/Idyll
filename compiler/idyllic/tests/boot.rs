@@ -1219,8 +1219,9 @@ fn boot_links_as_this_compiler_does() {
 /// What each program is lowered to, as Cut's text (`harness::lowered`):
 /// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
 /// as `pipeline` lowers a program it runs, unmarked, and printed. What
-/// boot/ does not lower yet is `(unsupported ..)`, counted; where this
-/// compiler refuses one, boot/ says it is beyond it too.
+/// boot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
+/// corpus is); where this compiler refuses one, boot/ refuses it in the
+/// same words.
 #[test]
 fn boot_lowers_as_this_compiler_does() {
     let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
