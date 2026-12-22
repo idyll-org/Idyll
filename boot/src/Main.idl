@@ -167,9 +167,7 @@ typesDump base pre checked src = case parsedOf src of
   Refused -> "(error)"
   Parsed p -> (case renameModule base p of
     Nothing -> "(error)"
-    Just m -> (case p.modules of
-      Nil -> checkProgram checked (getRef base.rNext) (sccModule pre m)
-      _ -> "(unsupported modules)"))
+    Just m -> checkProgram checked (getRef base.rNext) (sccModule pre m))
 
 -- Each file checked after the prelude, which is checked once, as a
 -- program of its own.
