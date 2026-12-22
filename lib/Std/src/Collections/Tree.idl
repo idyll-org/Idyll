@@ -12,6 +12,7 @@ use Std.Collections.List as L
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.Yield (Yield, yield)
+use Std.Hash (Hash, hash, combine)
 
 @pub
 @derive(Debug, Display)
@@ -138,6 +139,9 @@ toStream (Node l x r) = let u = toStream l in let v = yield x in toStream r
 
 instance PartialEq a => PartialEq (Tree a) where
   (==) x y = toList x == toList y
+
+instance Hash a => Hash (Tree a) where
+  hash t = combine 21 (hash (toList t))
 
 instance PartialOrd a => PartialOrd (Tree a) where
   (<) x y = lessList (toList x) (toList y)

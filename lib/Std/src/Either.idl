@@ -2,9 +2,15 @@
 -- side the error, for when both are answers.
 
 @pub
+@derive(Display, Debug, PartialEq, PartialOrd)
 data Either a b = Left a | Right b
 
 use Either.*
+use Std.Hash (Hash, hash, combine)
+
+instance Hash a => Hash b => Hash (Either a b) where
+  hash (Left x) = combine 22 (hash x)
+  hash (Right y) = combine 23 (hash y)
 
 @pub
 isLeft : {a b : Type} -> (x : Either a b) -> Bool

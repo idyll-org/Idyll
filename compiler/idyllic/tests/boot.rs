@@ -217,6 +217,9 @@ const PARSE_CORNERS: &[&str] = &[
     "x = \"\\U1F600\"",
     "x = \"\\u{12\"",
     "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
+    // a row given to a type: of one effect (an implicit argument to the
+    // parser), of several, with a tail, empty; and a tuple in an effect
+    "a : Box {Fs}\nb : Box {Fs, Console}\nc : Box {Log | e}\nd : T {} Int\ne : Box {Fs} {Console | r}\nf : () -> Int ! St (String, Int)\ng : () -> Int ! {St (Int, Bool), W ()}",
 ];
 
 #[test]
@@ -670,6 +673,9 @@ const TYPE_CORNERS: &[&str] = &[
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
+    // a row given to a type's effect parameter: `{Fs}` taken as a row, not
+    // an implicit argument, and several, a tail and a tuple in an effect
+    "effect Fs where\n  read : () -> Int\neffect St (s : Type) where\n  peek : () -> s\nrecord Box (e : Effect) = { run : () -> Int ! e }\na : Box {Fs}\na = Box { run = \\(u : ()) -> 1 }\neffect Reading = {Fs}\nb : Box Reading\nb = a\nc : Box {Fs, Console}\nc = Box { run = \\(u : ()) -> read () }\nd : {e : Effect} -> Box {St (Int, Bool) | e}\nd = Box { run = \\(u : ()) -> case peek () of\n  (n, _) -> n }\nf : Box {Int}\nf = a",
 ];
 
 /// The natives of mutable arrays, as `Std.Collections.MArray` declares

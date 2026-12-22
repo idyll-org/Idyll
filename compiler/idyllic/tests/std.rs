@@ -784,6 +784,45 @@ fn a_hash_map_grows_and_shrinks_through_its_levels() {
 }
 
 #[test]
+fn collections_hash_compare_and_show_where_their_elements_do() {
+    // a vector, a map, a set, a hash map, a tree, an `Either` and a `Result`
+    // each have a `Hash` (and an `==` and a `debug`) when what they hold
+    // does: equal ones, however they were built, hash alike, as a `HashMap`
+    // keyed by them needs
+    let src = "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\nuse Std.Collections.Map as M\n\
+               use Std.Collections.Set as S\nuse Std.Collections.HashMap as H\nuse Std.Collections.HashMap (HashMap)\n\
+               use Std.Collections.Tree as T\nuse Std.Either (Either)\nuse Std.Either.Either.*\nuse Std.Hash (Hash, hash)\n\n\
+               same : {a : Type} -> {auto h : Hash a} -> a -> a -> (Bool, Bool)\nsame x y = (x == y, hash x == hash y)\n\n\
+               names : HashMap (Vector String) Int\nnames = H.insert (V.fromList #[\"a\", \"b\"]) 1 H.empty\n\n";
+    assert_eq!(
+        value_on_both(&format!(
+            "{src}#[same (V.fromList #[\"a\", \"b\"]) (V.pushBack (V.fromList #[\"a\"]) \"b\"), \
+             same (M.fromList #[(1, \"one\"), (2, \"two\")]) (M.insert 1 \"one\" (M.insert 2 \"two\" M.empty)), \
+             same (S.fromList #[3, 1, 2]) (S.insert 2 (S.fromList #[1, 3])), \
+             same (H.fromList #[(\"x\", 1), (\"y\", 2)]) (H.fromList #[(\"y\", 2), (\"x\", 1)]), \
+             same (T.fromList #[2, 1, 3]) (T.fromList #[1, 2, 3]), \
+             same (Left 3 : Either Int String) (Left 3), same (Ok 1 : Result String Int) (Ok 1)]\n"
+        )),
+        "(True, True) :: (True, True) :: (True, True) :: (True, True) :: (True, True) :: (True, True) :: (True, True) :: Nil"
+    );
+    // unequal ones are told apart, and a vector is a hash map's key
+    assert_eq!(
+        value(&format!(
+            "{src}(M.fromList #[(1, 2)] == M.fromList #[(1, 3)], S.fromList #[1] == S.fromList #[1, 2], \
+             H.fromList #[(\"x\", 1)] == H.fromList #[(\"x\", 2)], H.fromList #[(\"x\", 1)] == H.fromList #[(\"x\", 1), (\"y\", 1)], \
+             (Left 1 : Either Int Int) == Right 1, H.lookup (V.fromList #[\"a\", \"b\"]) names, H.lookup (V.fromList #[\"b\"]) names)\n"
+        )),
+        "(False, False, False, False, False, Just 1, Nothing)"
+    );
+    assert_eq!(
+        value(&format!(
+            "{src}(debug (M.fromList #[(1, \"one\")]), debug (S.fromList #[2, 1]), debug (H.fromList #[(\"x\", 1)]), debug (Right True : Either Int Bool))\n"
+        )),
+        "(\"Map.fromList #[(1, \\\"one\\\")]\", \"Set.fromList #[1, 2]\", \"HashMap.fromList #[(\\\"x\\\", 1)]\", \"Right(True)\")"
+    );
+}
+
+#[test]
 fn keys_whose_hashes_collide_are_told_apart_and_the_hash_is_in_the_type() {
     // every key hashed to one number by an instance of its own: a collision
     // node, searched with `==`, collapsed again as keys go

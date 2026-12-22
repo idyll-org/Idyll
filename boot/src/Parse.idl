@@ -813,14 +813,19 @@ impossible (p :: rest) = case impossible rest of
 comp : P Term
 comp e i n = (via (both term (optional (right (just KBang) row))) (\p -> case p of { (t, r) -> case r of { Just row -> TEff t row; Nothing -> t } })) e i n
 
--- A row of effects in braces, `{Log, Div | e}`, or a single effect.
+-- A row of effects in braces, `{Log, Div | e}`, or a single effect, whose
+-- arguments may be `()` or a tuple's type, `State (String, Int)`.
 @pub
 row : P Term
 row e i n =
-  let rowAtom = orElse (mapP var (namedAny (KUpper :: KQualUpper :: KQualLower :: KLower :: Nil))) (parens term) in
+  let unit = via (both (just KLParen) (just KRParen)) (\x -> TLit LUnit) in
+  let rowAtom = choice (mapP var (namedAny (KUpper :: KQualUpper :: KQualLower :: KLower :: Nil)) :: unit :: mapP tupleTerm (parens (sepBy True False term (just KComma))) :: Nil) in
   let single = via (both rowAtom (many rowAtom)) (\p -> case p of { (f, args) -> foldApps f args }) in
-  let inBraces = via (braces (both (sepBy False False term (just KComma)) (optional (right (just KBar) term)))) (\p -> case p of { (labels, tl) -> TRow labels tl }) in
-  (orElse inBraces single) e i n
+  (orElse bracedRow single) e i n
+
+-- A row in braces, `{Log, Div | e}`, `{Div}` or `{}`.
+bracedRow : P Term
+bracedRow e i n = (via (braces (both (sepBy False False term (just KComma)) (optional (right (just KBar) term)))) (\p -> case p of { (labels, tl) -> TRow labels tl })) e i n
 
 foldApps : (f : Term) -> (args : List Term) -> Term
 foldApps f Nil = f
@@ -976,11 +981,15 @@ foldProj a Nil = a
 foldProj a (f :: rest) = foldProj (TProj a f) rest
 
 -- An argument: an atom, `{e}` given for an implicit one, `@{e}` for an
--- auto one.
+-- auto one; or a row that cannot be an implicit argument, of none or
+-- several effects or with a tail, `Box {Fs, Console}`, as a type's explicit
+-- argument (`Box {Fs}` is an implicit argument here, which the checker
+-- takes as a row when an effect, not an implicit argument, comes next).
 argument : P (Term, Icit)
 argument e i n = (choice (
   via atom (\a -> (a, Explicit))
   :: via (braces term) (\a -> (a, Implicit))
+  :: via bracedRow (\a -> (a, Explicit))
   :: via (right (just KAt) (braces term)) (\a -> (a, Auto))
   :: Nil)) e i n
 

@@ -56,6 +56,43 @@ fn the_local_functions_of_packages_are_linked_with_their_types() {
     }
 }
 
+/// A package has one root, as the compiler's own loader says: `Main.idl`
+/// and `Lib.idl` side by side are refused, where both used to be taken as
+/// the root and one of them lost (`run` found no `main`, `use P.Main` no
+/// module). `Lib.idl` alone may have the `main` that `run` runs.
+#[test]
+fn a_package_has_one_root() {
+    let dir = scratch("roots");
+    let two = dir.join("TwoRoots");
+    common::write(&two.join("Idyll.toml"), "[package]\nname = \"TwoRoots\"\nversion = \"0.1.0\"\n");
+    common::write(&two.join("src/Lib.idl"), "@pub\nuse TwoRoots.Parts\n");
+    common::write(&two.join("src/Main.idl"), "use TwoRoots.Parts (answer)\n\nmain : () -> () ! Console\nmain u = putStrLn \"answer ${answer}\"\n");
+    common::write(&two.join("src/Parts.idl"), "@pub\nanswer : Int\nanswer = 42\n");
+    let out = pipeline::build(&two, Profile::Debug, &common::OPTS);
+    let got = said(&out);
+    assert!(
+        got.len() == 1 && got[0].contains("`TwoRoots` has both src/Lib.idl and src/Main.idl") && got[0].contains("a package has one root"),
+        "{got:?}"
+    );
+    // a module and a directory's `Mod.idl` of the same name, likewise
+    let twice = dir.join("Twice");
+    common::write(&twice.join("src/Main.idl"), "use Twice.Shapes (n)\n\nn\n");
+    common::write(&twice.join("src/Shapes.idl"), "@pub\nn : Int\nn = 1\n");
+    common::write(&twice.join("src/Shapes/Mod.idl"), "@pub\nn : Int\nn = 2\n");
+    let out = pipeline::build(&twice, Profile::Debug, &common::OPTS);
+    let got = said(&out);
+    assert!(got.len() == 1 && got[0].contains("would both be the module `Shapes`"), "{got:?}");
+    // with the command line in `Lib.idl`, it builds and runs
+    std::fs::remove_file(two.join("src/Main.idl")).unwrap();
+    common::write(
+        &two.join("src/Lib.idl"),
+        "@pub\nuse TwoRoots.Parts\n\nmain : () -> () ! Console\nmain u = putStrLn \"answer ${answer}\"\n",
+    );
+    let out = pipeline::build(&two, Profile::Debug, &common::OPTS);
+    assert!(said(&out).is_empty(), "{:?}", said(&out));
+    assert_eq!(common::printed(&out), "answer 42\n");
+}
+
 #[test]
 fn every_package_has_std_without_asking_for_it() {
     // no `[dependencies]` line names it, and the package builds and runs

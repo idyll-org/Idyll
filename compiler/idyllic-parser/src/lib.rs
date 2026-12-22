@@ -2277,20 +2277,33 @@ where
             let span = x.span;
             Spanned::new(Term::Var(x), span)
         }),
-        term.clone().delimited_by(just(Token::LParen), just(Token::RParen)),
+        just(Token::LParen).then(just(Token::RParen)).map_with(|_, e| Spanned::new(Term::Lit(Lit::Unit), span_of(e.span()))),
+        // `(t)`, or a tuple's type, `State (String, Int)`
+        term.clone()
+            .separated_by(just(Token::Comma))
+            .at_least(1)
+            .collect::<Vec<LTerm>>()
+            .delimited_by(just(Token::LParen), just(Token::RParen))
+            .map_with(|items, e| tuple_term(items, span_of(e.span()))),
     ));
     let single = atom.clone().foldl_with(atom.repeated(), |f: LTerm, a: LTerm, e| {
         let span = span_of(e.span());
         Spanned::new(Term::App(Box::new(f), Box::new(a)), span)
     });
-    let braced = term
-        .clone()
+    braced_row(term).or(single)
+}
+
+/// A row in braces, `{Log, Div | e}`, `{Div}` or `{}`.
+fn braced_row<'t, I>(term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't) -> impl Parser<'t, I, LTerm, Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    term.clone()
         .separated_by(just(Token::Comma))
         .collect::<Vec<LTerm>>()
-        .then(just(Token::Bar).ignore_then(term.clone()).or_not())
+        .then(just(Token::Bar).ignore_then(term).or_not())
         .delimited_by(just(Token::LBrace), just(Token::RBrace))
-        .map_with(|(labels, tail), e| Spanned::new(Term::Row(labels, tail.map(Box::new)), span_of(e.span())));
-    braced.or(single)
+        .map_with(|(labels, tail), e| Spanned::new(Term::Row(labels, tail.map(Box::new)), span_of(e.span())))
 }
 
 /// A signature or a defining equation.
@@ -2684,10 +2697,15 @@ where
             })
             .boxed();
         // an argument, or an implicit one given by hand, `{Int}`, or an auto
-        // one, `@{loud}`
+        // one, `@{loud}`; or a row that cannot be an implicit argument, of
+        // none or several effects or with a tail, `Box {Fs, Console}`, as a
+        // type's explicit argument (`Box {Fs}` is an implicit argument to
+        // the parser, which the checker takes as a row when an effect, not
+        // an implicit argument, is what comes next)
         let argument = choice((
             atom.clone().map(|a| (a, Icit::Explicit)),
             term.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)).map(|a| (a, Icit::Implicit)),
+            braced_row(term.clone()).map(|r| (r, Icit::Explicit)),
             just(Token::At)
                 .ignore_then(term.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)))
                 .map(|a| (a, Icit::Auto)),
