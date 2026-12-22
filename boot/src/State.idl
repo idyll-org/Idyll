@@ -240,8 +240,50 @@ record Tc = {
 -- builtins' and the primitives', each top-level definition's as it is
 -- entered, and the transparent definitions of the packages depended on, by
 -- which a dependency's closed terms name them (`Core.COpaque`).
+--
+-- And, while a recursive group's bodies are made normal to look for its
+-- calls, what is kept of them so that what they share is worked out once
+-- (`Eval.consing`); and the top-level definitions whose value is a
+-- function of the context they were defined in, each by its unique with
+-- its level (`Eval.numbered`); and the local definitions' right-hand
+-- sides, each by its unique with its level, which matching evaluates again
+-- in the context it refines (`Elab.refineFrom`).
 @pub
-record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads }
+record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads, aConsing : Maybe Consing, aTops : Map Int Int, aLets : Map Int (Int, Core) }
+
+-- What `Eval.consing` keeps, Idyll having no addresses to key it by as the
+-- Rust one does: each value a number, the same for two made the same way
+-- of the same parts (`shapes`, by a key of their numbers); and by those
+-- numbers, what a numbered function gave applied to a numbered argument,
+-- what a value forced to, what it read back to at each level, and whether
+-- it is data of literals alone (`Termination`'s judging), and whether that
+-- is being judged.
+@pub
+record Consing = { cNext : Int, cShapes : Map String Int, cApplied : Map String Value, cForced : Map Int Value, cQuoted : Map String Core, cData : Map Int Bool, cJudging : Bool }
+
+@pub
+consingOf : (t : Tc) -> Maybe Consing ! Checks
+consingOf t = (getRef t.aside).aConsing
+
+@pub
+setConsing : (t : Tc) -> (c : Maybe Consing) -> () ! Checks
+setConsing t c = let a = getRef t.aside in setRef t.aside { a | aConsing = c }
+
+@pub
+topsOf : (t : Tc) -> Map Int Int ! Checks
+topsOf t = (getRef t.aside).aTops
+
+@pub
+setTops : (t : Tc) -> (m : Map Int Int) -> () ! Checks
+setTops t m = let a = getRef t.aside in setRef t.aside { a | aTops = m }
+
+@pub
+letsOf : (t : Tc) -> Map Int (Int, Core) ! Checks
+letsOf t = (getRef t.aside).aLets
+
+@pub
+setLets : (t : Tc) -> (m : Map Int (Int, Core)) -> () ! Checks
+setLets t m = let a = getRef t.aside in setRef t.aside { a | aLets = m }
 
 @pub
 logLine : (t : Tc) -> (line : String) -> () ! Checks
@@ -394,7 +436,7 @@ newTc prelude firstUnique = Tc {
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil } }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil, oMatchPatterns = M.empty }),
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil }, aConsing = Nothing, aTops = M.empty, aLets = M.empty }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil, oMatchPatterns = M.empty }),
   linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
@@ -417,7 +459,7 @@ copyTc t = Tc {
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
   positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t, aAheads = (getRef t.aside).aAheads }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t, aAheads = (getRef t.aside).aAheads, aConsing = consingOf t, aTops = topsOf t, aLets = letsOf t }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -480,7 +522,7 @@ restoreTc t s =
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
   let _ = setRef t.overloads (getRef s.overloads) in
   let _ = setRef t.linears (getRef s.linears) in
-  let _ = setRef t.aside (Aside { aLog = logOf t, aGlobals = globals s, aAheads = (getRef s.aside).aAheads }) in
+  let _ = setRef t.aside (Aside { aLog = logOf t, aGlobals = globals s, aAheads = (getRef s.aside).aAheads, aConsing = consingOf s, aTops = topsOf s, aLets = letsOf s }) in
   setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------

@@ -924,6 +924,124 @@ fn boot_checks_the_corners_as_this_compiler_does() {
     );
 }
 
+/// Programs Rust's checker handles in a fraction of a second, which boot/'s
+/// took exponentially long over, or for ever, before it shared what it
+/// works out as Rust's does: each a name, and the program.
+///
+/// - `chain-K`: `hk x = h(k-1) x + h(k-1) (x + 1)`, `K` deep, each argument
+///   evaluated where nothing looks at it (`elab.rs`'s `apply_to`);
+/// - `calls-chain-K`: a recursion that calls it, whose body the termination
+///   check makes normal (`consing`: `2^K` parts as a tree, `K^2` shared);
+/// - `nested-D`: eight recursions through `h x = x * x + x` nested `D` deep,
+///   `3^D` as a tree (`sharing`);
+/// - `matching-D`: matching on a pair of one such, which refines the
+///   definitions after what it learns (`matching.rs`'s `refine`);
+/// - `spin`: a recursion that calls a count to a billion and a list of
+///   thousands, data of literals the check leaves uncomputed (`judging`),
+///   and `judged`: recursions whose bounds and steps are such data, worked
+///   out after all (`termination.rs`'s `number`);
+/// - `strings-N`: a list literal of `N` strings, quadratic when each tail
+///   was evaluated (`apply_to`).
+fn shared_programs() -> Vec<(String, String)> {
+    let chain = |k: usize| {
+        (1..=k).fold("h0 : Int -> Int\nh0 x = x + 1\n\n".to_string(), |s, i| {
+            format!("{s}h{i} : Int -> Int\nh{i} x = h{} x + h{} (x + 1)\n\n", i - 1, i - 1)
+        })
+    };
+    let calls = |k: usize| format!("{}loop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop (n - 1) (h{k} acc)\n\n1\n", chain(k));
+    let deep = |depth: usize, t: &str| (0..depth).fold(t.to_string(), |inner, _| format!("h ({inner})"));
+    let nested = |depth: usize| {
+        let h = deep(depth, "toFloat n");
+        let f = |k: usize| format!("f{k} : (n : Int) -> Float\nf{k} n = if n <= 0 then 0.0 else {h} + f{k} (n - 1)\n\n");
+        format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (f0 0)\n", (0..8).map(f).collect::<String>())
+    };
+    let matching = |depth: usize| {
+        let a = deep(depth, "t");
+        let g = |k: usize| {
+            format!(
+                "g{k} : (p : Bool) -> (t : Float) -> Float\ng{k} p t =\n  let a = {a} in\n  let goal = if p then (a, t) else (t, a) in\n  \
+                 case goal of\n    (x, y) -> x + y\n\n"
+            )
+        };
+        format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (g0 False 0.0)\n", (0..8).map(g).collect::<String>())
+    };
+    let spin = "counting : (i : Int) -> (n : Int) -> List Int\ncounting i n = if i < n then i :: counting (i + 1) n else Nil\n\n\
+                spin : (n : Int) -> Int\nspin n = if n <= 0 then 0 else spin (n - 1)\n\n\
+                len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+                f : (n : Int) -> Int\nf n = if n <= 0 then 0 else spin 1000000000 + len (counting 0 13440) + f (n - 1)\n\nf 0\n";
+    let judged = "len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+                  table : List Int\ntable = #[3, 1, 4, 1, 5]\n\n\
+                  up : (i : Int) -> Int\nup i = if i < len table then up (i + 1) else i\n\n\
+                  down : (n : Int) -> Int\ndown n = if n <= len table then n else down (n - len table)\n\n\
+                  never : (n : Int) -> Int\nnever n = if len table == 0 then never (n + 1) else n\n\n\
+                  wrong : (i : Int) -> Int\nwrong i = if len table < i then wrong (i + 1) else i\n\n\
+                  data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\n\
+                  a : IEq (up 0) 5\na = IRefl\n\nb : IEq (down 12) 2\nb = IRefl\n\nc : IEq (never 7) 7\nc = IRefl\n\nd : IEq (wrong 0) 0\nd = IRefl\n";
+    let strings = |n: usize| format!("xs : List String\nxs = #[{}]\n", (0..n).map(|i| format!("\"s{i}\"")).collect::<Vec<_>>().join(", "));
+    vec![
+        ("chain-22".to_string(), format!("{}1\n", chain(22))),
+        ("calls-chain-22".to_string(), calls(22)),
+        ("nested-14".to_string(), nested(14)),
+        ("matching-14".to_string(), matching(14)),
+        ("spin".to_string(), spin.to_string()),
+        ("judged".to_string(), judged.to_string()),
+        ("strings-8000".to_string(), strings(8000)),
+    ]
+}
+
+/// Each of [`shared_programs`] checked by boot/ within a bound far above
+/// what it takes (a second or two, most of it the prelude) and far below
+/// what it took when it spelled them out (minutes, or for ever), on its
+/// own, so that one that regresses is named and stopped; and then as this
+/// compiler checks it.
+#[test]
+fn boot_checks_what_is_shared_in_time_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs = shared_programs();
+    if let Ok(exe) = boot() {
+        let dir = std::env::temp_dir().join(format!("idyll-boot-shared-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a directory for the programs");
+        std::fs::write(dir.join("_prelude.txt"), source).expect("the prelude written");
+        let most = std::time::Duration::from_secs(60);
+        for (name, src) in &programs {
+            let file = format!("{name}.idl");
+            std::fs::write(dir.join(&file), src).expect("a program written");
+            let out = std::fs::File::create(dir.join(format!("{name}.out"))).expect("a file for the dump");
+            let mut child = Command::new(&exe)
+                .args(["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", &file])
+                .current_dir(&dir)
+                .stdout(out)
+                .spawn()
+                .expect("boot/ starts");
+            let start = std::time::Instant::now();
+            let status = loop {
+                if let Some(status) = child.try_wait().expect("boot/ is waited for") {
+                    break status;
+                }
+                if start.elapsed() > most {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = std::fs::remove_dir_all(&dir);
+                    panic!("boot/ took more than {most:?} to check {name}, which it shares as Rust's checker does");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            };
+            assert!(status.success(), "boot/ failed ({status}) on {name}");
+            eprintln!("{name}: {:.2?}", start.elapsed());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    agree_on(
+        boot(),
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
 /// What the corpus has few of, of a program checked with Std as its
 /// dependency: Std's transparent definitions computing in its types, its
 /// instances found by a search, its records built and read, its effects
