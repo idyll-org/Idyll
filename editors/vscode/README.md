@@ -1,8 +1,8 @@
 # Idyll for VS Code
 
 Language support for Idyll (`.idl`). Syntax highlighting is a TextMate
-grammar, there from the start, and **Idyll: Run Test** runs the `@test` under
-the cursor with the `idyll` you have.
+grammar, there from the start, **Idyll: Run Test** runs the `@test` under
+the cursor with the `idyll` you have, and F5 debugs (`idyll dap`, below).
 
 Everything else comes from a language server, `idyll lsp`, which the Rust
 `idyll` serves (docs/EDITOR.md says what it answers and how). An `idyll`
@@ -41,16 +41,57 @@ server. With one running, it gives:
   source. It follows the cursor, and marks in the IR the name the cursor is
   on.
 
-There is no debugger yet: Idyll has no debug adapter.
+## Debugging
+
+`idyll dap` is the debug adapter (docs/DEBUGGER.md): it builds the package
+with positions and names and hands it to Glade's debugger, `glade dap`, so it
+needs a `glade` that has one, found as `idyll run` finds it.
+
+- **F5** with no `launch.json` debugs the package of the open file (or the
+  file alone, where it is in none), from `main`. Breakpoints are set in the
+  gutter of any `.idl` file of it, before or while it runs; function
+  breakpoints take a function's name.
+- It stops at a breakpoint, steps over, into and out, and pauses; the call
+  stack shows each function by its Idyll name, and **Variables** its locals
+  with their Idyll types (a constructor, a record or a list opens up), the
+  effect handlers in force, and, folded away, Glade's registers and heap.
+  What the program prints is on the debug console.
+- **▶ Debug**, a link above each top-level function, asks for its
+  arguments, written as Idyll writes them (`42 "text" True`), and debugs that
+  function alone, stopping as it is entered; what it answers is printed when
+  it returns. **Idyll: Debug Function…** does the same for the one under the
+  cursor.
+- A program that does not compile is not launched: what the compiler said is
+  on the debug console.
+
+A `launch.json` entry takes `program` (a package's directory or a `.idl`
+file), `args`, `stopOnEntry`, `cwd`, `env`, `package` (a workspace's
+member), and `entry` (`function`, `args`, and the `file` it is in) to debug
+one function:
+
+```json
+{
+  "type": "idyll",
+  "request": "launch",
+  "name": "Debug double",
+  "program": "${workspaceFolder}",
+  "entry": { "function": "double", "args": ["21"] }
+}
+```
+
+Not yet: programs that start threads, stepping backwards, conditional
+breakpoints, and positions in Std (its functions are shown by name, with no
+source).
 
 ## Settings
 
 |                            |                                                       |
 | -------------------------- | ----------------------------------------------------- |
 | `idyll.server.path`        | the `idyll` that serves `lsp`                         |
-| `idyll.driver.path`        | the `idyll` that runs a test                          |
+| `idyll.driver.path`        | the `idyll` that runs a test and debugs               |
 | `idyll.inlayHints.enabled` | show the types of parameters and `let`s               |
 | `idyll.test.codeLens`      | show a "Test" link above each `@test`                 |
+| `idyll.debug.codeLens`     | show a "▶ Debug" link above each top-level function   |
 | `idyll.trace.server`       | log the traffic with the server, for debugging        |
 
 Format on save and semantic highlighting are on for Idyll files through VS
@@ -74,6 +115,8 @@ chosen, so an `idyll` with no `lsp` is passed over. `idyll.server.path` names
 one instead. Without one, the extension highlights, and says nothing.
 
 The test runner looks for `idyll` in the same places, and asks each it
-finds whether it has `idyll test --exact`.
+finds whether it has `idyll test --exact`; the debugger, whether it has
+`idyll dap` (started with nothing to read, it ends at once).
 
-`npm test` runs the search's tests (`node --test`, no VS Code needed).
+`npm test` runs the search's tests and those of how the "▶ Debug" link reads
+a file (`node --test`, no VS Code needed).

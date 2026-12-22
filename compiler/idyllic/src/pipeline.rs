@@ -659,10 +659,21 @@ pub fn run_compiled(packages: &[&CompiledPackage], opts: &Options, args: Vec<Str
 
 /// The same, everything short of running it: what native code is made from.
 pub fn link_compiled(packages: &[&CompiledPackage], opts: &Options) -> Output {
-    linked(packages, opts, Stage::Lower)
+    linked_keeping(packages, opts, Stage::Lower, &[])
+}
+
+/// [`link_compiled`], keeping the definitions `keep` names (by unique) in the
+/// Cut whether or not the program uses them: what `idyll dap` builds to
+/// debug one function, which `main` may never call.
+pub fn link_compiled_keeping(packages: &[&CompiledPackage], opts: &Options, keep: &[usize]) -> Output {
+    linked_keeping(packages, opts, Stage::Lower, keep)
 }
 
 fn linked(packages: &[&CompiledPackage], opts: &Options, stage: Stage) -> Output {
+    linked_keeping(packages, opts, stage, &[])
+}
+
+fn linked_keeping(packages: &[&CompiledPackage], opts: &Options, stage: Stage, keep: &[usize]) -> Output {
     let (root, deps) = packages.split_last().expect("a program has a package of its own");
     // Std, which every package has, first, unless it is among them already
     let std_package = crate::stdlib::compiled();
@@ -678,6 +689,7 @@ fn linked(packages: &[&CompiledPackage], opts: &Options, stage: Stage) -> Output
     let Some(mut checked) = out.checked.take() else { return out };
     checked.compiled = Some((*root).clone());
     typecheck::packages::link(&mut checked, deps);
+    checked.roots.extend(keep.iter().copied());
     finish(checked, out.diagnostics, out.sources, Vec::new(), None, stage)
 }
 

@@ -114,11 +114,19 @@ for a position at each boundary above) are what boot/'s should pass as well.
 
 ## Order of work
 
-1. This design.
-2. Glade: `glade-dap` and `glade dap`, tested on Cut written by hand (as
-   Meadow's `dap_cut.rs` was) and with Meadow's protocol tests ported.
-3. Idyll: `Note::At` and the debug-info lowering, tested by the Cut it
-   writes and by the same programs compiling to the same Cut without it.
-4. Idyll: `idyll dap`, the VS Code extension's debug type and its
-   **Debug** link over each definition, and an end-to-end test that sets a
-   breakpoint in an Idyll file, stops there, and reads a local.
+1. ✓ This design.
+2. ✓ Glade: `glade-dap` and `glade dap`, tested on Cut written by hand (as
+   Meadow's `dap_cut.rs` was) and with Meadow's protocol tests ported
+   (Glade #3).
+3. ✓ Idyll: `Note::At` and the debug-info lowering, tested by the Cut it
+   writes and by the same programs compiling to the same Cut without it
+   (#117).
+4. ✓ Idyll: `idyll dap`, the VS Code extension's debug type and its
+   **▶ Debug** link over each top-level function, and an end-to-end test
+   that sets a breakpoint in an Idyll file, stops there, and reads a local
+   (`idyll-driver/tests/dap.rs`). How `idyll dap` hands over is
+   docs/EDITOR.md, section 5.
+
+Next: threads, stepping backwards, and positions in Std and the prelude
+(written as the package's are, at the path of the Std source the toolchain
+ships), each above.

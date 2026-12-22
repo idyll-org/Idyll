@@ -535,6 +535,7 @@ dependencies = [
  "idyllic",
  "idyllic-ast",
  "idyllic-builtins",
+ "idyllic-cut",
  "idyllic-diagnostics",
  "idyllic-format",
  "idyllic-hir",

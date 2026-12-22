@@ -52,7 +52,7 @@ the language as it works today. Where it is going is in the
 - **Fast builds**: packages compiled separately against each other's
   interfaces, and rebuilt only when they change.
 - **Tooling**: a test runner, a formatter, a language
-  server and editor support, then a debugger.
+  server and editor support, and a debugger.
 
 Further off: concurrency on the shared runtimes, hygienic macros, omniscient
 debugging, an IDE with multiple views of the code, visual programming, and
@@ -74,9 +74,10 @@ builds, and `silo`, native code, for release builds. `idyll` looks for each
 beside itself, then on `PATH` (`IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 The Rust implementation is the `idyll` you install: it builds, runs and
-tests packages, and has the REPL and its tour, a formatter, and a
+tests packages, and has the REPL and its tour, a formatter, a
 language server (`idyll lsp`, which the VS Code extension in
-`editors/vscode` starts). Idyll's
+`editors/vscode` starts), and a debugger (`idyll dap`, VS Code's F5, run
+by Glade's `glade dap`). Idyll's
 compiler is being written again in Idyll (`boot/`), held to the Rust one
 pass by pass, so that Idyll builds itself. (An earlier compiler,
 `front/`, had the REPL's tactics and course; it has been removed, and those
