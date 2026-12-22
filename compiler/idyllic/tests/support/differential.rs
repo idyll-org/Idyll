@@ -691,6 +691,9 @@ pub mod h {
             TermKind::SeqNil => "nil".into(),
             TermKind::SeqCons(h, tl) => sx(["cons".into(), term(h), term(tl)]),
             TermKind::ArrayLit(es) => with(["array"], es.iter().map(term).collect()),
+            TermKind::Update(e, alts) => {
+                with(["update".to_string(), term(e)], alts.iter().map(|(r, alt)| sx([ident(r), term(alt)])).collect())
+            }
         }
     }
 

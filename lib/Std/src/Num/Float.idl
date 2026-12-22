@@ -48,6 +48,32 @@ isNaN x = x != x
 isFinite : (x : Float) -> Bool
 isFinite x = x - x == 0.0
 
+-- The smaller of two, and the larger, as IEEE 754-2019's `minimumNumber`
+-- and `maximumNumber` have them (and Rust's `f64::min` and `max`): a
+-- number wins over what is not one, so a NaN is the answer only where both
+-- are NaNs; and `-0.0` counts as below `0.0`, so `min` of the two is
+-- `-0.0` and `max` is `0.0`, in either order. (A `Float` has no `Ord`, a
+-- NaN being below nothing, so `Std.Cmp`'s `min` and `max` are not for it.)
+@pub
+min : (x : Float) -> (y : Float) -> Float
+min x y =
+  if isNaN x then y
+  else if isNaN y then x
+  else if x < y then x
+  else if y < x then y
+  else if 1.0 / x < 0.0 then x
+  else y
+
+@pub
+max : (x : Float) -> (y : Float) -> Float
+max x y =
+  if isNaN x then y
+  else if isNaN y then x
+  else if x < y then y
+  else if y < x then x
+  else if 1.0 / x < 0.0 then y
+  else x
+
 -- ---------------------------------------------------------------------------
 -- Roots
 -- ---------------------------------------------------------------------------

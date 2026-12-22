@@ -39,6 +39,12 @@ maybe : {a b : Type} -> (onNothing : b) -> (onJust : (a -> b ! e)) -> (m : Maybe
 maybe d f Nothing = d
 maybe d f (Just x) = f x
 
+-- `f` of what is there, for what it does; nothing, if nothing is.
+@pub
+forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (m : Maybe a) -> () ! e
+forEach f Nothing = ()
+forEach f (Just x) = f x
+
 @pub
 toList : {a : Type} -> Maybe a -> List a
 toList Nothing = Nil

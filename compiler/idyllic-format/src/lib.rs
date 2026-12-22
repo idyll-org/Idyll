@@ -12,6 +12,17 @@
 //! A signature that fits on one line stays on one; one that does not is set
 //! out an entry a line, its name alone, the colon three spaces in and each
 //! arrow two, so that every type starts in one column (ROADMAP's principles).
+//! A data type's constructors, a constructor's fields, a record's fields and
+//! the fields given a record's or a constructor's value are on one line if
+//! they fit, and a line each if not: what is broken is broken between
+//! fields, and a field, `(Int -> Int)` or `\k -> k + 1`, is broken only if it
+//! does not fit on a line of its own.
+//!
+//! A block laid out by its lines -- a `case`'s alternatives, a `where`'s
+//! declarations -- that something else follows, as `else` follows the
+//! `case` in `if c then case x of Just y -> y else 1`, ends its line: only
+//! the start of a line to its left, or a bracket closing around it, ends it,
+//! and anything else on its line would be read as part of its last item.
 //!
 //! front/'s `Idyll fmt` is the same formatter, written with Lingua's `format!`
 //! over front/'s grammar. This is that, in Rust: a lossless tree ([`tree`]),
@@ -92,6 +103,14 @@ mod tests {
     }
 
     #[test]
+    fn of_and_handle_as_names_open_no_block() {
+        let src = "handle : Int -> Int\nhandle of = of\n\ny = case of x of\n  z -> handle z\n\nw = handle (handle 1) with\n  op k -> k 1\n";
+        let out = "handle : Int -> Int\nhandle of = of\n\ny = case of x of z -> handle z\n\nw = handle (handle 1) with op k -> k 1\n";
+        assert_eq!(once(src), out);
+        assert_eq!(once(out), out);
+    }
+
+    #[test]
     fn a_declaration_block_is_under_what_opens_it() {
         assert_eq!(once("effect Ask where ask : Int\n"), "effect Ask where\n  ask : Int\n");
     }
@@ -150,6 +169,75 @@ mod tests {
         let a = "a".repeat(40);
         let long = format!("x = #[\"{a}\", \"{a}\", \"{a}\"]\n");
         assert_eq!(once(&long), format!("x =\n  #[\n    \"{a}\",\n    \"{a}\",\n    \"{a}\"\n  ]\n"));
+    }
+
+    #[test]
+    fn a_layout_block_ends_its_line_where_more_follows() {
+        // a `case` of one alternative fits, but the `else` after it on its
+        // line would be the alternative's
+        let then = "f : Bool -> Maybe Int -> Int\nf c x = if c then case x of\n    Just y -> y\n  else 1\n";
+        assert_eq!(once(then), "f : Bool -> Maybe Int -> Int\nf c x =\n  if c\n    then case x of Just y -> y\n    else 1\n");
+        let cond = "f : Maybe Bool -> Int\nf x = if case x of\n    Just y -> y\n  then 1 else 2\n";
+        assert_eq!(once(cond), "f : Maybe Bool -> Int\nf x =\n  if case x of Just y -> y\n    then 1\n    else 2\n");
+        // a `let`'s `in` closes the `let`'s block, and not one inside it
+        let bound = "f : Maybe Int -> Int\nf x = let y = case x of\n            Just z -> z\n  in y\n";
+        assert_eq!(once(bound), "f : Maybe Int -> Int\nf x =\n  let\n    y = case x of Just z -> z\n  in y\n");
+        assert_eq!(once("f : Int -> Int\nf x = let y = x in y\n"), "f : Int -> Int\nf x = let y = x in y\n");
+        // a bracket closing around it closes it, and a comma in one
+        assert_eq!(once("f : Maybe Int -> Int\nf x = (case x of\n    Just y -> y) + 1\n"), "f : Maybe Int -> Int\nf x = (case x of Just y -> y) + 1\n");
+        assert_eq!(once("f : Maybe Int -> List Int\nf x = #[case x of\n    Just y -> y, 2]\n"), "f : Maybe Int -> List Int\nf x = #[case x of Just y -> y, 2]\n");
+        let nested = "f : Bool -> Bool -> Maybe Int -> Int\nf b c x = if b then if c then case x of\n      Just y -> y\n    else 2\n  else 3\n";
+        assert_eq!(
+            once(nested),
+            "f : Bool -> Bool -> Maybe Int -> Int\nf b c x =\n  if b\n    then if c\n      then case x of Just y -> y\n      else 2\n    else 3\n"
+        );
+    }
+
+    #[test]
+    fn a_constructors_fields_are_broken_between_them() {
+        // a function field is one field, not a line break where its arrow is
+        assert_eq!(once("data H = MkH (Int -> Int) (String -> Bool)\n"), "data H = MkH (Int -> Int) (String -> Bool)\n");
+        assert_eq!(once("data Dec (p : Type) = Yes p | No (p -> Void)\n"), "data Dec (p : Type) = Yes p | No (p -> Void)\n");
+        let many = format!("data H = MkH (Int -> Int) | Other (String -> Bool) (Int -> Int -> Int) (List (Int -> String)) {}\n", "Int ".repeat(6).trim_end());
+        assert_eq!(
+            once(&many),
+            format!("data H\n  = MkH (Int -> Int)\n  | Other (String -> Bool) (Int -> Int -> Int) (List (Int -> String)) {}\n", "Int ".repeat(6).trim_end())
+        );
+        let long = format!("data H = MkH (Int -> Int) (String -> Bool) (Int -> Int -> Int) (List (Int -> String)) {}\n", "Int ".repeat(14).trim_end());
+        assert_eq!(
+            once(&long),
+            format!("data H\n  = MkH\n    (Int -> Int)\n    (String -> Bool)\n    (Int -> Int -> Int)\n    (List (Int -> String))\n{}", "    Int\n".repeat(14))
+        );
+        // constructors broken in the text stay a line each, a comment among them
+        let written = "data T -- the type\n  = A\n  -- the other\n  | B Int\n";
+        assert_eq!(once(written), written);
+    }
+
+    #[test]
+    fn a_records_fields_are_a_line_each_if_they_do_not_fit() {
+        assert_eq!(once("record P = { x : Int, f : Int -> Int }\n"), "record P = { x : Int, f : Int -> Int }\n");
+        let long = "record H = { onKey : Int -> Int, onMouse : String -> Bool, onSomethingElse : (Int -> Int -> Int) -> List (Int -> String) }\n";
+        assert_eq!(
+            once(long),
+            "record H = {\n  onKey : Int -> Int,\n  onMouse : String -> Bool,\n  onSomethingElse : (Int -> Int -> Int) -> List (Int -> String)\n}\n"
+        );
+        let value = "h = H { onKey = \\k -> k + 1, onMouse = \\s -> s == \"left button pressed\", name = \"a handler with a long name here\" }\n";
+        assert_eq!(
+            once(value),
+            "h =\n  H {\n    onKey = \\k -> k + 1,\n    onMouse = \\s -> s == \"left button pressed\",\n    name = \"a handler with a long name here\"\n  }\n"
+        );
+        assert_eq!(once("p = P { x = 1, f = \\y -> y }\n"), "p = P { x = 1, f = \\y -> y }\n");
+    }
+
+    #[test]
+    fn a_constructors_value_is_broken_between_its_fields() {
+        let long = "h = MkH (\\k -> k + 100000000000000000) (\\s -> s == \"left button pressed and the mouse moved a long way\")\n";
+        assert_eq!(
+            once(long),
+            "h =\n  MkH\n    (\\k -> k + 100000000000000000)\n    (\\s -> s == \"left button pressed and the mouse moved a long way\")\n"
+        );
+        // a field of a field is not a field of the constructor
+        assert_eq!(once("x = Just r.field\n"), "x = Just r.field\n");
     }
 
     #[test]

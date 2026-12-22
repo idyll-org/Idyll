@@ -7,9 +7,9 @@ mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
-    Backend, Profile, Resolved, artifacts, init,
-    lowered::{self, Program, Purpose},
-    native,
+    Backend, Profile, Resolved, artifacts,
+    cut_cache::{CutCache, Lowered, Variant},
+    init, native,
     package::ProfileConfig,
     pipeline::{self, BuildOutput},
     status,
@@ -20,12 +20,14 @@ use idyllic_diagnostics::OutputStyle;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// What `idyll --version` says: a release build is given its channel, day and
-/// commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`), as
-/// `0.1.0-alpha-nightly (2026-12-21 1a2b3c4)`; any other build is `(dev)`.
+/// What `idyll --version` says: a release build is given its version, channel,
+/// day and commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`
+/// from this crate's version), as `0.1.0 (2026-12-21 1a2b3c4)` or
+/// `0.1.0-nightly (2026-12-21 1a2b3c4)`; any other build is this crate's
+/// version and `(dev)`.
 const VERSION: &str = match option_env!("IDYLL_VERSION") {
     Some(v) => v,
-    None => "0.1.0-alpha (dev)",
+    None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
 /// The Idyll tool: builds and runs packages. With no command, starts the
@@ -749,22 +751,20 @@ fn write_artifacts(
             _ => Err(format!("`{name}`: {why}")),
         };
     };
-    let cut = match built_cut(out, profile.profile, opts) {
-        Ok(cut) => cut,
-        Err(linked) if !linked.not_lowered.is_empty() => {
-            return Err(format!("`{name}` could not be lowered to Cut -- this is a bug in idyll: {}", linked.not_lowered.join("; ")));
-        }
-        Err(linked) => return Err(unbuilt(&linked).to_string()),
-    };
+    let lowering = Lowering::new(out, name, profile.profile, opts, Variant::Plain);
     if wants("cut") {
+        let program = lowering.get()?;
         let file = artifacts::cut_path(root, profile.profile, name);
-        artifacts::write_text(&file, &cut)?;
+        // (what is kept is that very file)
+        if !lowering.kept() {
+            artifacts::write_text(&file, &program.cut)?;
+        }
         status::status("Emitted", idyll::workspace::shown(&file));
     }
     if !exe {
         return Ok(profile);
     }
-    match executable_for(out, &cut, root, name, profile, target) {
+    match executable_for(out, &lowering, root, name, profile, target) {
         Ok(made) => {
             if target.is_some() {
                 println!("{}", idyll::workspace::shown(&made));
@@ -776,70 +776,6 @@ fn write_artifacts(
             Ok(profile.fallback().expect("checked"))
         }
         Err(e) => Err(e.to_string()),
-    }
-}
-
-/// The Cut the program `out` built is made into native code from, or
-/// emitted as: kept from the last build of the same program where it was
-/// (see [`idyll::lowered`]), else lowered now. `Err` is the program as it
-/// was linked, where it was not lowered.
-fn built_cut(out: &BuildOutput, profile: Profile, opts: &Options) -> Result<String, idyllic::pipeline::Output> {
-    let linked = match lowered::kept(out, Purpose::Build, profile, opts) {
-        Some(Program::Kept(kept)) => match kept.cut() {
-            Ok(cut) => return Ok(cut),
-            Err(_) => idyllic::pipeline::link_compiled(&out.packages(), opts),
-        },
-        Some(Program::Linked(linked)) => linked,
-        None => idyllic::pipeline::link_compiled(&out.packages(), opts),
-    };
-    match &linked.cut {
-        Some(cut) => Ok(cut.clone()),
-        None => Err(linked),
-    }
-}
-
-/// Why a program that was not lowered cannot be built.
-fn unbuilt(linked: &idyllic::pipeline::Output) -> native::Failure {
-    native::cut(linked).err().unwrap_or_else(|| native::Failure::Failed("there is nothing to build".into()))
-}
-
-/// Run on Glade the program `out` built, lowered as the last run of the
-/// same program kept it, if one did (see [`idyll::lowered`]): Glade then
-/// reuses what it compiled that to as well. With `cut`, the Cut is printed
-/// first; `flags` are for Glade (see `idyllic::runtime::Running::flags`).
-fn run_on_glade(out: &BuildOutput, profile: Profile, opts: &Options, cut: bool, flags: Vec<String>, args: &[String]) -> idyllic::pipeline::Output {
-    let show = |text: &str| {
-        if cut {
-            println!("{text}");
-        }
-    };
-    match lowered::kept(out, Purpose::Run, profile, opts) {
-        Some(Program::Kept(kept)) => {
-            if cut && let Ok(text) = kept.cut() {
-                show(&text);
-            }
-            idyllic::pipeline::run_lowered(&kept.file, kept.body_type, kept.ran_main, opts, flags, args.to_vec())
-        }
-        Some(Program::Linked(mut linked)) => match linked.cut.take() {
-            Some(text) => {
-                show(&text);
-                idyllic::pipeline::run_lowered_text(&text, linked.body_type, linked.ran_main, opts, flags, args.to_vec())
-            }
-            // (as running it would have said)
-            None => {
-                if !linked.not_lowered.is_empty() {
-                    linked.evaluation = Some(Evaluation::Failed(format!("not lowered to Cut: {}", linked.not_lowered.join("; "))));
-                }
-                linked
-            }
-        },
-        None => {
-            let ran = idyllic::pipeline::run_compiled_with(&out.packages(), opts, args.to_vec(), flags);
-            if let Some(report) = ran.cut_report().filter(|_| cut) {
-                print!("{report}");
-            }
-            ran
-        }
     }
 }
 
@@ -859,10 +795,11 @@ fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, start
         status::error("a file of its own has no `target` to keep a profile in: make it a package with `idyll init`");
         return ExitCode::FAILURE;
     };
-    let cut = match built_cut(out, profile.profile, opts) {
+    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
+    let cut = match native::cut(&linked) {
         Ok(cut) => cut,
-        Err(linked) => {
-            status::error(unbuilt(&linked).to_string());
+        Err(e) => {
+            status::error(e.to_string());
             return ExitCode::FAILURE;
         }
     };
@@ -871,7 +808,7 @@ fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, start
     let to = native::guide_path(root, profile.profile);
     finished(&profile, started);
     status::status("Training", format!("`{name}`, into {}", idyll::workspace::shown(&to)));
-    match idyllic::runtime::train(&cut, &work, name, &to, args) {
+    match idyllic::runtime::train(cut, &work, name, &to, args) {
         Ok(code) => ExitCode::from(code as u8),
         Err(e) => {
             status::error(e);
@@ -880,10 +817,71 @@ fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, start
     }
 }
 
-/// The executable of a program, compiled from its Cut unless the one there
-/// was made from this very package.
-fn executable(out: &BuildOutput, cut: &str, root: &Path, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
-    executable_for(out, cut, root, name, profile, None)
+/// The executable of a program, compiled unless the one there was made
+/// from this very package.
+fn executable(out: &BuildOutput, lowering: &Lowering, root: &Path, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
+    executable_for(out, lowering, root, name, profile, None)
+}
+
+/// A built program's Cut, of one [`Variant`]: read back from
+/// [`idyll::cut_cache`] when an earlier build of the very same program kept
+/// it, or else linked and lowered -- which for a large program takes a
+/// while, and is said -- and kept for the next build. Worked out the first
+/// time it is asked for, and only then: an executable that is up to date
+/// needs no Cut at all.
+struct Lowering<'a> {
+    out: &'a BuildOutput,
+    name: &'a str,
+    opts: &'a Options,
+    variant: Variant,
+    cache: Option<CutCache>,
+    made: std::cell::OnceCell<Result<Lowered, String>>,
+    kept: std::cell::Cell<bool>,
+}
+
+impl<'a> Lowering<'a> {
+    fn new(out: &'a BuildOutput, name: &'a str, profile: Profile, opts: &'a Options, variant: Variant) -> Lowering<'a> {
+        let cache = match (&out.package, out.fingerprint) {
+            (Some((root, _)), Some(fingerprint)) => CutCache::new(root, profile, name, fingerprint, variant),
+            _ => None,
+        };
+        Lowering { out, name, opts, variant, cache, made: std::cell::OnceCell::new(), kept: std::cell::Cell::new(false) }
+    }
+
+    fn get(&self) -> Result<&Lowered, String> {
+        self.made.get_or_init(|| self.make()).as_ref().map_err(String::clone)
+    }
+
+    /// Whether what [`Lowering::get`] gave is in the cache's file.
+    fn kept(&self) -> bool {
+        self.kept.get()
+    }
+
+    /// The cache's file, if what [`Lowering::get`] gave is in it.
+    fn kept_at(&self) -> Option<&Path> {
+        self.cache.as_ref().filter(|_| self.kept()).map(CutCache::path)
+    }
+
+    fn make(&self) -> Result<Lowered, String> {
+        if let Some(kept) = self.cache.as_ref().and_then(CutCache::load) {
+            self.kept.set(true);
+            return Ok(kept);
+        }
+        status::status("Lowering", format!("{} to Cut", self.name));
+        let linked = idyllic::pipeline::lower_compiled(&self.out.packages(), self.opts, self.variant.marked());
+        if !linked.not_lowered.is_empty() {
+            return Err(format!("`{}` could not be lowered to Cut -- this is a bug in idyll: {}", self.name, linked.not_lowered.join("; ")));
+        }
+        let cut = native::cut(&linked).map_err(|e| e.to_string())?.to_string();
+        let lowered = Lowered { cut, ran_main: linked.ran_main, body_type: linked.body_type.clone() };
+        // (only a program that compiled without an error is lowered at all)
+        if let Some(cache) = &self.cache
+            && !linked.has_errors()
+        {
+            self.kept.set(cache.store(&lowered));
+        }
+        Ok(lowered)
+    }
 }
 
 /// [`executable`], for the system `target` names, or this one: for another,
@@ -891,15 +889,16 @@ fn executable(out: &BuildOutput, cut: &str, root: &Path, name: &str, profile: Re
 /// the triple together.
 fn executable_for(
     out: &BuildOutput,
-    cut: &str,
+    lowering: &Lowering,
     root: &Path,
     name: &str,
     profile: Resolved,
     target: Option<&str>,
 ) -> Result<PathBuf, native::Failure> {
+    let cut = || lowering.get().map(|l| l.cut.as_str()).map_err(native::Failure::Failed);
     let exe = match target {
         Some(triple) => {
-            let library = idyllic::runtime::is_library(cut);
+            let library = idyllic::runtime::is_library(cut()?);
             artifacts::built_for_path(root, profile.profile, triple, name, library)
         }
         None => artifacts::exe_path(root, profile.profile, name),
@@ -914,6 +913,7 @@ fn executable_for(
     if fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
         return Ok(exe);
     }
+    let cut = cut()?;
     let to = idyll::workspace::shown(&exe);
     match target {
         Some(triple) => status::status("Building", format!("{name} with Silo for {triple} ({to})")),
@@ -1051,10 +1051,10 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, ar
     };
     if profile.backend == Backend::Silo {
         let made = match &out.package {
-            Some((root, _)) => match built_cut(&out, profile.profile, opts) {
-                Ok(cut) => executable(&out, &cut, root, &name, profile),
-                Err(linked) => Err(unbuilt(&linked)),
-            },
+            Some((root, _)) => {
+                let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Plain);
+                executable(&out, &lowering, root, &name, profile)
+            }
             None => Err(native::Failure::Unavailable("a file of its own has no `target` to put an executable in".into())),
         };
         match made {
@@ -1079,9 +1079,25 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, ar
             }
         }
     }
+    let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Run);
+    let lowered = match lowering.get() {
+        Ok(lowered) => lowered,
+        Err(why) => {
+            status::error(why);
+            return ExitCode::FAILURE;
+        }
+    };
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = run_on_glade(&out, profile.profile, opts, cut, flags, args);
+    // (the kept file itself, when there is one, so that Glade reuses what it
+    // compiled it to)
+    let ran = match lowering.kept_at() {
+        Some(file) => idyllic::pipeline::run_cut_file(file, &lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+        None => idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+    };
+    if let Some(report) = ran.cut_report().filter(|_| cut) {
+        print!("{report}");
+    }
     let shown = ran.display("", "", opts.style);
     if !shown.is_empty() {
         println!("{shown}");

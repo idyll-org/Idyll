@@ -7,10 +7,10 @@
 //!   <package>/target/release/native/<name>(.exe)   the executable
 //!   <package>/target/release/native/<name>-tests   its tests, as Silo runs them
 //!   <package>/target/release/<triple>/<file>       a build for another system
-//!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`)
+//!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`), kept
+//!   <package>/target/debug/cut/<name>.run.cut      the Cut a run runs, kept
+//!   <package>/target/debug/cut/target/cut/         what Glade compiled that to
 //!   <package>/target/debug/incremental/            compiled packages, to reuse
-//!   <package>/target/debug/lowered/<name>.cut      the program lowered, to reuse
-//!   <package>/target/debug/lowered/target/cut/     what Glade compiled it to
 //!   <package>/target/release/...
 //! ```
 //!
@@ -68,12 +68,6 @@ pub fn cut_path(root: &Path, profile: Profile, name: &str) -> PathBuf {
 /// [`crate::incremental`].
 pub fn incremental_dir(root: &Path, profile: Profile) -> PathBuf {
     profile_dir(root, profile).join("incremental")
-}
-
-/// Where programs lowered to Cut are kept for the next build to reuse --
-/// see [`crate::lowered`].
-pub fn lowered_dir(root: &Path, profile: Profile) -> PathBuf {
-    profile_dir(root, profile).join("lowered")
 }
 
 /// Write `text` to `path`, making the directories it needs.
