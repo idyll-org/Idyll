@@ -580,6 +580,9 @@ const TYPE_CORNERS: &[&str] = &[
     "data F : Float32 -> Type where\n  F1 : F 0.1\nuse F.*\nh : F 0.1 -> Int\nh F1 = 1\nk : F 16777217.0 -> Int\nk x = 2\ndata G : Float -> Type where\n  G1 : G 123456789012345678901234567890.5\n  G2 : G 0.000000000060771005063039659766",
     // number patterns at sized types and floats, each by its type's equality
     "f : Float32 -> Int\nf 0.1 = 1\nf 16777216.0 = 2\nf 16777217.0 = 3\nf _ = 0\ng : Int8 -> Int\ng 1 = 1\ng 127 = 2\ng _ = 0\nh : UInt16 -> Int\nh 65535 = 1\nh _ = 0\nfl : Float -> Int\nfl 0.5 = 1\nfl 0.50 = 2\nfl _ = 0",
+    // number patterns too big for their type: each said, and its equation set aside (once split on for ever)
+    "g : Int8 -> Int\ng 300 = 1\ng _ = 0\nh : Int8 -> Int\nh 1 = 2\nh 257 = 1\nh _ = 0\nk : Int8 -> Int\nk 257 = 1\nk 1 = 2\nk _ = 0\nu : UInt8 -> Int\nu -1 = 1\nu _ = 0\nv : UInt8 -> Int\nv 256 = 1\nv _ = 0\nw : UInt8 -> Int\nw 255 = 1\nw 0 = 2\nw _ = 0\n(g 44, h 1, u 0)",
+    "m : Maybe Int8 -> Int\nm (Just 300) = 1\nm _ = 0\nc : Int8 -> Int\nc x = case x of\n  300 -> 1\n  _ -> 0\nt : Int8 -> Int8 -> Int\nt 1 300 = 1\nt 2 300 = 2\nt _ _ = 0\ns : Int8 -> Int8 -> Int\ns 1 2 = 1\ns _ 300 = 2\ns _ _ = 0\nn : Int8 -> Int\nn 300 = 1",
     // literals read at sized types, through `Integer` at a type variable
     "x : Float32\nx = 2.5\ny = (1.5 : Float32) + 2.25\nz : UInt64\nz = 3 * 4\nw : {n : Type} -> Integer n => n\nw = 7\nu : Int8\nu = w",
     // sized literals compared in types

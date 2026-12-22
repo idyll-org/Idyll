@@ -2843,7 +2843,11 @@ simplifyLit t ctx p lit0 target rest =
   let ty = targetType ctx target in
   let lit = (case force t ty of { VLitTy b -> if readsAs lit0 b then readNumber t lit0 b else lit0; _ -> lit0 }) in
   let want = VLitTy (C.litBuiltin lit) in
-  if (if unify t ctx.lvl ty want then False else True) then (let _ = err t "Mismatch" in (SFailed, p))
+  -- a number its type cannot hold, `300` at `Int8`: reported (by
+  -- `readNumber`), and the equation set aside, as one of the wrong type is;
+  -- matched as the number it wraps to, it would be split on for ever
+  if (if sameNumber lit0 lit then False else True) then (SFailed, p)
+  else if (if unify t ctx.lvl ty want then False else True) then (let _ = err t "Mismatch" in (SFailed, p))
   else (case lit of
     LUnit -> simplify t ctx { p | pConstraints = rest }
     _ -> (case force t (targetValue ctx target) of

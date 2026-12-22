@@ -17,7 +17,7 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 823 it refuses among them, and 71 corners |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Check.idl` | begun: the first three slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 823 refused before it, and 73 corners; none is left `(unsupported ..)` |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Check.idl` | begun: the first three slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 823 refused before it, and 75 corners; none is left `(unsupported ..)` |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -27,7 +27,7 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1928 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
-22 more of dependency order, and 73 of checking.
+22 more of dependency order, and 75 of checking.
 
 ## How it is checked
 
@@ -293,10 +293,6 @@ a file is checked as the Rust checker checks it, as one module, and the
 dump writes a name of a module other than the root under that module's
 (`Shapes.area`, `Shapes.Shape.Circle`): the renamer keeps which module each
 top-level name is of (`HModule.mqualifiers`), as the Rust one does.
-
-The Rust checker does not stop on a number pattern too big for its type
-(`g 300 = ..` at `Int8`): it wraps to a number another split already tried,
-and the matcher splits on it again, without end; there is no corner for it.
 
 What the next slices are:
 
