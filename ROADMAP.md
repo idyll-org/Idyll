@@ -1838,6 +1838,13 @@ native code. `boot/README.md` has it pass by pass.
   where each data type goes. Every program agrees with `idyllic-scc`, and
   93 corners (the renamer's, and 22 of grouping, hints, superclasses and
   data types among definitions).
+- [x] **Views, `with` and `@match_pattern`** (the Rust compiler's since
+  2026-12-22, #139; boot/'s since 2026-12-22): every pass as
+  docs/VIEWS.md's *For boot/* lists it, the equation `with` in the layout
+  to `abstract_over` and the unfolding of match patterns in the matcher,
+  across packages too. No corpus program uses them yet: 13 corners of
+  layout, 25 of parsing, 10 of renaming, 3 of dependency order, 35 checked
+  and 6 checked with a package of match patterns agree.
 - [ ] **Types**: the checker, ported in slices, a program a slice cannot
   check yet counted `(unsupported ..)`.
   - [x] The first slice (`Grades.idl` .. `Check.idl`; 2026-12-21): the

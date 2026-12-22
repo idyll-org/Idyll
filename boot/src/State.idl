@@ -259,11 +259,18 @@ globals t = (getRef t.aside).aGlobals
 setGlobals : (t : Tc) -> (m : Map Int Value) -> () ! Checks
 setGlobals t m = let a = getRef t.aside in setRef t.aside { a | aGlobals = m }
 
--- A type parameter given a type that may be linear, to something that may
--- hold a value of it more than once (the Rust `LinearWant`): the level, the
--- type given, the parameter.
+-- What a check on a type parameter wants of the type given for it (the
+-- Rust `compact::Want`): no linear type, for something that may hold a
+-- value of it more than once; or a type a compact region may hold, for
+-- something that compacts one.
 @pub
-record LinearWant = { lwLvl : Int, lwGiven : Value, lwParam : String }
+data Want = Unshared | Compactable
+
+-- A type parameter given a type that is to be checked once it is known (the
+-- Rust `LinearWant`): the level, the type given, the parameter, and what is
+-- wanted of the type.
+@pub
+record LinearWant = { lwLvl : Int, lwGiven : Value, lwParam : String, lwWant : Want }
 
 -- A use of something whose type is not all known yet (the Rust
 -- `Undecided`): of a variable, as often as `udUsed` says, or boxed if that
@@ -301,9 +308,25 @@ setUndecided : (t : Tc) -> (us : List Undecided) -> () ! Checks
 setUndecided t us = let l = getRef t.linears in setRef t.linears { l | lUndecided = us }
 
 -- The meaning chosen for each use of a name with several, by its number
--- (`Hir.HTerm`); for one in a pattern; and the terms put off.
+-- (`Hir.HTerm`); for one in a pattern; and the terms put off. And (here,
+-- as what patterns may name, since a cell more in `Tc` is one too many)
+-- the definitions `@match_pattern` lets a pattern name, this package's and
+-- those it depends on (`matchPatterns`).
 @pub
-record Overloads = { oForced : Map Int Int, oPatternChoice : Map Int Int, oDeferred : List Deferred }
+record Overloads = { oForced : Map Int Int, oPatternChoice : Map Int Int, oDeferred : List Deferred, oMatchPatterns : Map Int Bool }
+
+-- The definitions `@match_pattern` lets a pattern name (docs/VIEWS.md).
+@pub
+matchPatterns : (t : Tc) -> Map Int Bool ! Checks
+matchPatterns t = (getRef t.overloads).oMatchPatterns
+
+@pub
+setMatchPatterns : (t : Tc) -> (us : List Int) -> () ! Checks
+setMatchPatterns t us = let o = getRef t.overloads in setRef t.overloads { o | oMatchPatterns = trueKeys us M.empty }
+
+trueKeys : (us : List Int) -> (acc : Map Int Bool) -> Map Int Bool
+trueKeys Nil acc = acc
+trueKeys (u :: rest) acc = trueKeys rest (M.insert u True acc)
 
 @pub
 forced : (t : Tc) -> Map Int Int ! Checks
@@ -371,7 +394,7 @@ newTc prelude firstUnique = Tc {
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil } }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil } }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil, oMatchPatterns = M.empty }),
   linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.

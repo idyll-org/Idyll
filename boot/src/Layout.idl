@@ -60,26 +60,90 @@ skipNewlines toks j = case V.get toks j of
 
 -- A block marked after every keyword that opens one: at the column of its
 -- first token. An explicit `{` opens none; at the end of the text only a
--- `let` does.
-markBlocks : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (out : Vector Marked) -> Vector Marked ! Div
-markBlocks src toks i out = case V.get toks i of
+-- `let` does. `handles` counts the `handle`s since the last line at the
+-- margin still waiting for their `with`; a `with` no `handle` waits for is
+-- an equation's (`equationWith`), and marked as one (`markEquationWith`).
+markBlocks : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (handles : Int) -> (out : Vector Marked) -> Vector Marked ! Div
+markBlocks src toks i handles out = case V.get toks i of
   Nothing -> out
   Just t ->
+    let atMargin = if column src t.start == 1 then (i == 0 or afterNewline toks i) else False in
+    let h = if atMargin then 0 else handles in
+    if t.kind == KHandle then markBlocks src toks (i + 1) (h + 1) (V.pushBack out (MTok t))
+    else if t.kind == KWith and h > 0 then markHerald src toks i t (h - 1) out
+    else if t.kind == KWith and equationWith toks (i - 1) 0 False then markEquationWith src toks i t h out
+    else markHerald src toks i t h out
+
+afterNewline : (toks : Vector Tok) -> (i : Int) -> Bool
+afterNewline toks i = case V.get toks (i - 1) of
+  Just p -> p.kind == KNewline
+  Nothing -> False
+
+-- The token `t` at `i`, and the block it opens if it is a keyword that opens
+-- one.
+markHerald : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (t : Tok) -> (handles : Int) -> (out : Vector Marked) -> Vector Marked ! Div
+markHerald src toks i t handles out =
     let out1 = V.pushBack out (MTok t) in
-    if not (isHerald t.kind) then markBlocks src toks (i + 1) out1
+    if not (isHerald t.kind) then markBlocks src toks (i + 1) handles out1
     else
       let isLet = t.kind == KLet in
       let opens = case V.get toks (i + 1) of { Nothing -> isLet; Just n -> n.kind != KLBrace } in
-      if not opens then markBlocks src toks (i + 1) out1
+      if not opens then markBlocks src toks (i + 1) handles out1
       else
         let j = skipNewlines toks (i + 1) in
         case V.get toks j of
-          Nothing -> markBlocks src toks j (V.pushBack out1 (MOpen 0 isLet t))
+          Nothing -> markBlocks src toks j handles (V.pushBack out1 (MOpen 0 isLet t))
           Just first ->
             let out2 = V.pushBack out1 (MOpen (column src first.start) isLet t) in
             -- a `let` looks at its first token again, which may open a
             -- block itself; `where` and `of` take it as read
-            if isLet then markBlocks src toks j out2 else markBlocks src toks (j + 1) (V.pushBack out2 (MTok first))
+            if isLet then markBlocks src toks j handles out2 else markBlocks src toks (j + 1) handles (V.pushBack out2 (MTok first))
+
+-- Whether the `with` after `j` is an equation's, `half n with parity n`,
+-- rather than a handler's: it is not the first thing on its line, and
+-- nothing before it on the line ends a left-hand side (`=`, `->`, `<-`),
+-- is a `handle`, or leaves a bracket open. Read backwards from `j`, the
+-- brackets' `depth` so far, and whether anything was `seen`.
+equationWith : (toks : Vector Tok) -> (j : Int) -> (depth : Int) -> (seen : Bool) -> Bool ! Div
+equationWith toks j depth seen = case V.get toks j of
+  Nothing -> seen and depth == 0
+  Just t ->
+    let k = t.kind in
+    if k == KNewline then seen and depth == 0
+    else if k == KEq or k == KRArrow or k == KLArrow or k == KHandle then False
+    else if k == KLParen or k == KLBracket or k == KLBrace then equationWith toks (j - 1) (depth - 1) True
+    else if k == KRParen or k == KRBracket or k == KRBrace then equationWith toks (j - 1) (depth + 1) True
+    else equationWith toks (j - 1) depth True
+
+-- An equation's `with` at `i`: its scrutinee runs to the end of the line
+-- (taken as it is: a keyword there opens nothing), and the block of its
+-- equations opens at the first token of the next, as `where`'s would. An
+-- explicit `{` there means the block is written out by hand.
+markEquationWith : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (t : Tok) -> (handles : Int) -> (out : Vector Marked) -> Vector Marked ! Div
+markEquationWith src toks i t handles out =
+  case scrutineeLine toks (i + 1) 0 (V.pushBack out (MTok t)) of
+    (j, out1) ->
+      let k = skipNewlines toks j in
+      case V.get toks k of
+        Just first ->
+          if first.kind == KLBrace then markBlocks src toks j handles out1
+          else markBlocks src toks (k + 1) handles (V.pushBack (V.pushBack out1 (MOpen (column src first.start) False t)) (MTok first))
+        -- nothing more: the newline is left for the indents
+        Nothing -> markBlocks src toks j handles out1
+
+-- The tokens from `j` up to the newline at no bracket's depth, and where
+-- they stop.
+scrutineeLine : (toks : Vector Tok) -> (j : Int) -> (depth : Int) -> (out : Vector Marked) -> (Int, Vector Marked) ! Div
+scrutineeLine toks j depth out = case V.get toks j of
+  Nothing -> (j, out)
+  Just t ->
+    let k = t.kind in
+    if k == KNewline and depth == 0 then (j, out)
+    else
+      let d = if k == KLParen or k == KLBracket or k == KLBrace then depth + 1
+              else if k == KRParen or k == KRBracket or k == KRBrace then (if depth > 0 then depth - 1 else 0)
+              else depth in
+      scrutineeLine toks (j + 1) d (V.pushBack out (MTok t))
 
 isNewline : (m : Marked) -> Bool
 isNewline (MTok t) = t.kind == KNewline
@@ -163,7 +227,7 @@ laidOut : (src : String) -> (lexed : Vector Tok) -> St ! Div
 laidOut src lexed =
   -- only an `of` that ends a scrutinee opens a block
   let toks = namesOf lexed in
-  let ms = markIndents src (markBlocks src toks 0 V.empty) 0 V.empty in
+  let ms = markIndents src (markBlocks src toks 0 0 V.empty) 0 V.empty in
   let end = case V.last toks of { Just t -> t; Nothing -> tokAt KNewline 0 } in
   let st = St { stack = Ctx { col = 1, byIn = False, opened = OLayout } :: Nil, out = V.singleton (tokAt KVLBrace 0), errs = 0 } in
   let done = run ms end 0 st in
