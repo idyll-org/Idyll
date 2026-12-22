@@ -89,6 +89,10 @@ fn an_unchanged_program_runs_the_cut_it_was_lowered_to_before() {
     assert!(!lowered, "the second does not");
     assert_eq!(second, first, "and shows the same");
     assert_eq!(modified(&kept(&root)), at, "the Cut it ran was not written again");
+    // Glade was given that file, and keeps what it compiled it to beside it
+    let images = root.join("target/debug/cut/target/cut");
+    let compiled = std::fs::read_dir(&images).map(|d| d.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".image")).count());
+    assert_eq!(compiled.ok(), Some(1), "{}", images.display());
     // a `main`, whose `()` is not shown
     write(&root.join("src/Main.idl"), "use Util (double)\n\nmain : () -> () ! Eff\nmain u = printInt (double 4)\n");
     let (first, lowered) = run(&root, &[]);

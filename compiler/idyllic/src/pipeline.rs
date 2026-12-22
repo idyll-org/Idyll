@@ -471,7 +471,12 @@ fn lower_checked(checked: &mut typecheck::TypeCheckResult, marked: bool) -> Resu
 /// Run a program of Cut lowered marked (see [`lower_checked`]): what it came
 /// to, what it printed and what it wrote as errors.
 fn run_lowered(cut: &str, running: &Running) -> (Evaluation, String, String) {
-    let ran = runtime::run(cut, running);
+    ran_lowered(runtime::run(cut, running))
+}
+
+/// What a run of a program of Cut came to, what it printed and what it
+/// wrote as errors.
+fn ran_lowered(ran: runtime::Ran) -> (Evaluation, String, String) {
     let evaluation = match ran.outcome {
         Outcome::Answered(Some(answer)) => Evaluation::Value(answer),
         Outcome::Answered(None) => Evaluation::Opaque,
@@ -681,7 +686,28 @@ pub fn run_cut(cut: &str, opts: &Options, args: Vec<String>, ran_main: bool, bod
 /// [`run_cut`], with `flags` for the runtime besides (see
 /// [`Running::flags`]): what `idyll run --profile-to` asks Glade for.
 pub fn run_cut_with(cut: &str, opts: &Options, args: Vec<String>, flags: Vec<String>, ran_main: bool, body_type: Option<String>) -> Output {
-    let (evaluation, printed, errors) = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    let ran = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    cut_ran(cut, ran, ran_main, body_type)
+}
+
+/// [`run_cut_with`], of the Cut `cut` already kept in `file`, which Glade
+/// is given as it is: Glade keeps the bytecode it compiles a file to beside
+/// it, so a run of a file it has run before starts at once.
+pub fn run_cut_file(
+    file: &std::path::Path,
+    cut: &str,
+    opts: &Options,
+    args: Vec<String>,
+    flags: Vec<String>,
+    ran_main: bool,
+    body_type: Option<String>,
+) -> Output {
+    let ran = ran_lowered(runtime::run_file(file, &Running { flags, ..running(opts, args) }));
+    cut_ran(cut, ran, ran_main, body_type)
+}
+
+/// What running `cut` came to, as an [`Output`].
+fn cut_ran(cut: &str, (evaluation, printed, errors): (Evaluation, String, String), ran_main: bool, body_type: Option<String>) -> Output {
     Output {
         diagnostics: Vec::new(),
         body_type,

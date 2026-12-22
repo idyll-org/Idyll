@@ -857,6 +857,11 @@ impl<'a> Lowering<'a> {
         self.kept.get()
     }
 
+    /// The cache's file, if what [`Lowering::get`] gave is in it.
+    fn kept_at(&self) -> Option<&Path> {
+        self.cache.as_ref().filter(|_| self.kept()).map(CutCache::path)
+    }
+
     fn make(&self) -> Result<Lowered, String> {
         if let Some(kept) = self.cache.as_ref().and_then(CutCache::load) {
             self.kept.set(true);
@@ -1084,7 +1089,12 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, ar
     };
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone());
+    // (the kept file itself, when there is one, so that Glade reuses what it
+    // compiled it to)
+    let ran = match lowering.kept_at() {
+        Some(file) => idyllic::pipeline::run_cut_file(file, &lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+        None => idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+    };
     if let Some(report) = ran.cut_report().filter(|_| cut) {
         print!("{report}");
     }
