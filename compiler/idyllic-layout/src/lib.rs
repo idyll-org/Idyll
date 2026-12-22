@@ -135,8 +135,23 @@ fn is_newline(t: &Spanned<Token>) -> bool {
 fn mark_blocks(li: &LineIndex, toks: &[Spanned<Token>]) -> Vec<Marked> {
     let mut out = Vec::with_capacity(toks.len());
     let mut i = 0;
+    // the `handle`s since the last line at the left margin still waiting
+    // for their `with`
+    let mut handles = 0usize;
     while i < toks.len() {
         let t = &toks[i];
+        if li.column(t.span.start) == 1 && (i == 0 || is_newline(&toks[i - 1])) {
+            handles = 0;
+        }
+        match t.node {
+            Token::Handle => handles += 1,
+            Token::With if handles > 0 => handles -= 1,
+            Token::With if equation_with(toks, i) => {
+                i = mark_equation_with(li, toks, i, &mut out);
+                continue;
+            }
+            _ => {}
+        }
         out.push(Marked::Token(t.clone()));
         i += 1;
         let Some(herald) = herald_of(&t.node) else { continue };
@@ -181,6 +196,62 @@ fn mark_blocks(li: &LineIndex, toks: &[Spanned<Token>]) -> Vec<Marked> {
         }
     }
     out
+}
+
+/// Whether the `with` at `i` is an equation's, `half n with parity n`, rather
+/// than a handler's: it is not the first thing on its line, and nothing
+/// before it on the line ends a left-hand side (`=`, `->`, `<-`) or leaves a
+/// bracket open. (A handler's `with` follows a `handle`, which the caller has
+/// already counted.)
+fn equation_with(toks: &[Spanned<Token>], i: usize) -> bool {
+    let mut depth = 0i64;
+    let mut j = i;
+    let mut seen = false;
+    while j > 0 {
+        j -= 1;
+        match &toks[j].node {
+            Token::Newline => break,
+            Token::Eq | Token::RArrow | Token::LArrow | Token::Handle => return false,
+            Token::LParen | Token::LBracket | Token::LBrace => depth -= 1,
+            Token::RParen | Token::RBracket | Token::RBrace => depth += 1,
+            _ => {}
+        }
+        seen = true;
+    }
+    seen && depth == 0
+}
+
+/// An equation's `with`: its scrutinee runs to the end of the line, and the
+/// block of its equations opens at the first token of the next, as `where`'s
+/// would. An explicit `{` there means the block is written out by hand.
+/// Returns where to go on from.
+fn mark_equation_with(li: &LineIndex, toks: &[Spanned<Token>], i: usize, out: &mut Vec<Marked>) -> usize {
+    out.push(Marked::Token(toks[i].clone()));
+    let mut j = i + 1;
+    let mut depth = 0usize;
+    while j < toks.len() {
+        match &toks[j].node {
+            Token::Newline if depth == 0 => break,
+            Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+            Token::RParen | Token::RBracket | Token::RBrace => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        out.push(Marked::Token(toks[j].clone()));
+        j += 1;
+    }
+    let mut k = j;
+    while k < toks.len() && is_newline(&toks[k]) {
+        k += 1;
+    }
+    match toks.get(k) {
+        Some(first) if first.node != Token::LBrace => {
+            out.push(Marked::OpenBlock { column: li.column(first.span.start), closer: None, span: toks[i].span });
+            out.push(Marked::Token(first.clone()));
+            k + 1
+        }
+        // braces, or nothing more: the newline is left for the indents
+        _ => j,
+    }
 }
 
 /// Replace each newline with an `Indent` carrying the column of the token

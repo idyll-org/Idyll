@@ -1,0 +1,159 @@
+-- Conditional compilation, as the Rust parser reads it
+-- (`idyllic-parser/src/cfg.rs`): what a `@cfg(..)` condition is, and
+-- whether it holds under a build's configuration.
+--
+--   cfgAttr ::= '@' 'cfg' '(' cond (',' cond)* ')'      -- exactly one cond
+--   cond    ::= name | name '=' string | name '(' (cond (',' cond)*)? ')'
+--   name    ::= lowerIdent | upperIdent
+--
+-- A condition that cannot be read is an error (and, as there, taken to
+-- hold); boot counts errors and does not word them yet, so each is only
+-- `Nothing`, but each of the Rust module's cases is kept apart, for the
+-- messages to come.
+
+use Std.String as S
+
+-- What `@cfg(..)` conditions are tested against: the platform, the
+-- build's profile and backend, whether it is a test build, and the flags
+-- turned on (`fast`, `feature=gpu`), each as `--cfg` writes it.
+@pub
+record Cfg = { os : String, arch : String, profile : String, backend : String, test : Bool, flags : List String }
+
+-- A condition: a word (`unix`, `fast`), a key and a value (`os =
+-- "linux"`), or a call (`all(..)`, `any(..)`, `not(..)`).
+@pub
+data Cond = CWord String | CValue String String | CCall String (List Cond)
+
+-- One `@cfg(..)`: what is between its parentheses (one condition, but
+-- several are read, to say so).
+@pub
+data CfgAttr = CfgAttr (List Cond)
+
+use Cond.*
+
+-- What boot builds with when it is not told: there is no asking the host
+-- yet, so a fixed one, which is what the tests give the Rust compiler
+-- too: Linux on x86_64, a debug build on Glade, no flags.
+@pub
+fixed : Cfg
+fixed = Cfg { os = "linux", arch = "x86_64", profile = "debug", backend = "glade", test = False, flags = Nil }
+
+-- What the standard library and the prelude are built with: only the
+-- platform (`Cfg::platform`).
+@pub
+platform : (c : Cfg) -> Cfg
+platform c = { fixed | os = c.os, arch = c.arch }
+
+-- `unix` or `windows`.
+family : (c : Cfg) -> String
+family c = if c.os == "windows" then "windows" else "unix"
+
+hasFlag : (c : Cfg) -> (f : String) -> Bool
+hasFlag c f = elemS f c.flags
+
+elemS : (x : String) -> (xs : List String) -> Bool
+elemS x Nil = False
+elemS x (y :: rest) = if x == y then True else elemS x rest
+
+-- The values each key a build knows can have.
+known : (key : String) -> Maybe (List String)
+known "os" = Just ("linux" :: "macos" :: "windows" :: "android" :: "ios" :: Nil)
+known "arch" = Just ("x86_64" :: "aarch64" :: Nil)
+known "family" = Just ("unix" :: "windows" :: Nil)
+known "profile" = Just ("debug" :: "release" :: Nil)
+known "backend" = Just ("glade" :: "silo" :: Nil)
+known _ = Nothing
+
+-- Whether a key's value is what the build has.
+actual : (c : Cfg) -> (key : String) -> String
+actual c "os" = c.os
+actual c "arch" = c.arch
+actual c "family" = family c
+actual c "profile" = c.profile
+actual c _ = c.backend
+
+-- Whether `cond` holds under `c`; `Nothing` if it cannot be read.
+@pub
+@terminating
+holds : (c : Cfg) -> (cond : Cond) -> Maybe Bool
+holds c (CWord w) =
+  if w == "unix" or w == "windows" then Just (family c == w)
+  else if w == "debug" or w == "release" then Just (c.profile == w)
+  else if w == "test" then Just c.test
+  -- a key that is asked about with a value, bare
+  else if w == "os" or w == "arch" or w == "family" or w == "profile" or w == "backend" or w == "feature" then Nothing
+  -- any other word is a flag
+  else Just (hasFlag c w)
+holds c (CValue key v) = case known key of
+  -- a key the build does not know is a flag, `feature=gpu` among them
+  Nothing -> Just (hasFlag c (key ++ "=" ++ v))
+  -- a value the key can never have
+  Just allowed -> if elemS v allowed then Just (actual c key == v) else Nothing
+holds c (CCall f args) =
+  -- (every argument read, so that an error in any is found)
+  if f == "all" then allOf c args True
+  else if f == "any" then anyOf c args False
+  else if f == "not" then (case args of
+    one :: Nil -> (case holds c one of { Just b -> Just (if b then False else True); Nothing -> Nothing })
+    -- `not` takes exactly one
+    _ -> Nothing)
+  -- no such combination
+  else Nothing
+
+@terminating
+allOf : (c : Cfg) -> (args : List Cond) -> (acc : Bool) -> Maybe Bool
+allOf c Nil acc = Just acc
+allOf c (a :: rest) acc = case holds c a of
+  Just b -> allOf c rest (b and acc)
+  Nothing -> Nothing
+
+@terminating
+anyOf : (c : Cfg) -> (args : List Cond) -> (acc : Bool) -> Maybe Bool
+anyOf c Nil acc = Just acc
+anyOf c (a :: rest) acc = case holds c a of
+  Just b -> anyOf c rest (b or acc)
+  Nothing -> Nothing
+
+-- Whether every `@cfg` of `attrs` holds under `c`; `Nothing` if any cannot
+-- be read (one with more than one condition among them). With none, it
+-- holds.
+@pub
+enabled : (c : Cfg) -> (attrs : List CfgAttr) -> Maybe Bool
+enabled c Nil = Just True
+enabled c (CfgAttr conds :: rest) =
+  let one = (case conds of { cond :: Nil -> holds c cond; _ -> Nothing }) in
+  case (one, enabled c rest) of
+    (Just a, Just b) -> Just (a and b)
+    _ -> Nothing
+
+-- A configuration as `Cfg::key()` writes it,
+-- `os=linux;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast,feature=gpu`;
+-- `Nothing` if it is not one.
+@pub
+cfgOfKey : (key : String) -> Maybe Cfg ! Div
+cfgOfKey key = fieldsOf (S.split ";" key) fixed
+
+fieldsOf : (parts : List String) -> (c : Cfg) -> Maybe Cfg ! Div
+fieldsOf Nil c = Just c
+fieldsOf (part :: rest) c = case S.indexOf "=" part of
+  Nothing -> Nothing
+  Just at ->
+    let k = stringSlice part 0 at in
+    let v = stringSlice part (at + 1) (stringByteLength part) in
+    case setField c k v of
+      Just c2 -> fieldsOf rest c2
+      Nothing -> Nothing
+
+setField : (c : Cfg) -> (k : String) -> (v : String) -> Maybe Cfg ! Div
+setField c "os" v = Just { c | os = v }
+setField c "arch" v = Just { c | arch = v }
+setField c "profile" v = Just { c | profile = v }
+setField c "backend" v = Just { c | backend = v }
+setField c "test" "true" = Just { c | test = True }
+setField c "test" "false" = Just { c | test = False }
+setField c "flags" v = Just { c | flags = nonEmpty (S.split "," v) }
+setField c k v = Nothing
+
+nonEmpty : (xs : List String) -> List String
+nonEmpty Nil = Nil
+nonEmpty (x :: rest) = if x == "" then nonEmpty rest else x :: nonEmpty rest

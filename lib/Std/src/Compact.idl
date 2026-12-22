@@ -1,0 +1,95 @@
+-- Compact regions: long-lived data the garbage collector treats as one
+-- object.
+--
+--   use Std.Compact (make, get)
+--
+--   table : Compact (HashMap String Int)
+--   table = make (buildSymbolTable sources)
+--
+--   lookupSymbol : (name : String) -> Maybe Int
+--   lookupSymbol name = HashMap.lookup name (get table)
+--
+-- The runtimes' collectors copy what survives into an older generation, and
+-- look at it again at every collection of that generation, for as long as
+-- the program keeps it. `make` copies a value into a **compact region**
+-- instead: memory outside every heap, which the collector neither copies
+-- nor looks inside. However big the region, a collection pays once for it,
+-- and when nothing refers to the region any more it is freed all at once.
+-- A region belongs to no thread, so a compacted value sent to another
+-- thread is not copied.
+--
+-- The value comes back unchanged: `get (make x) == x`, and a compacted value
+-- can be used anywhere the original could. Only speed and memory differ, so
+-- these are pure functions.
+--
+-- What cannot go in. A region is never looked inside, so nothing in it may
+-- change or point back out: a value that can hold a `Ref`, a mutable array,
+-- a thread, a channel, a `TVar` or a function is refused. Where the type
+-- of what is compacted is known, it is refused when the program is checked
+-- -- at a call of `make` or `add`, or of any function that answers a
+-- `Compact` of what it is given -- and otherwise at run time, as it is
+-- copied. (Silo cannot tell a function that captures nothing from data, so
+-- only a type says so for certain.) Data, arrays, strings, numbers and
+-- other `Compact`s are all fine.
+-- (A linear value, which nothing else holds, never goes in: what goes in is
+-- unrestricted, `[]`.)
+--
+-- When it pays. Compacting costs one copy of the value, so it is for data
+-- built once and then read for a long time -- a parsed input, a lookup
+-- table, a cache that changes rarely -- not for something rebuilt every few
+-- collections. `add` puts more into the same region, sharing whatever of
+-- the new value is there already, which suits a structure that grows by
+-- persistent updates: the parts that did not change are not copied again.
+--
+-- The reference interpreter copies nothing: it checks the value, and counts
+-- what Glade's region would hold.
+
+use Std.Hash (Hash, hash, combine)
+
+-- A value in a compact region.
+@native
+@pub
+Compact : Type -> Type
+
+@native
+compact : {a : Type} -> (x : [] a) -> Compact a
+
+@native
+getCompact : {a : Type} -> (c : Compact a) -> a
+
+@native
+compactAdd : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b
+
+@native
+compactSize : {a : Type} -> (c : Compact a) -> Int
+
+-- `x`, copied into a new compact region.
+@pub
+make : {a : Type} -> (x : [] a) -> Compact a
+make x = compact x
+
+-- The value in the region. Nothing is copied back.
+@pub
+get : {a : Type} -> (c : Compact a) -> a
+get c = getCompact c
+
+-- `x`, copied into `c`'s region, sharing what of it is there already. `c`
+-- is as it was.
+@pub
+add : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b
+add c x = compactAdd c x
+
+-- The bytes the region holds: all of it, so every `Compact` of one region
+-- gives the same. Glade's figure: Silo's is its own, and the reference
+-- interpreter counts what Glade's region would hold.
+@pub
+size : {a : Type} -> (c : Compact a) -> Int
+size c = compactSize c
+
+-- Two compacts are equal when what they hold is.
+instance PartialEq a => PartialEq (Compact a) where
+  x == y = getCompact x == getCompact y
+
+-- And hash as what they hold does, told apart from it.
+instance Hash a => Hash (Compact a) where
+  hash c = combine 17 (hash (getCompact c))

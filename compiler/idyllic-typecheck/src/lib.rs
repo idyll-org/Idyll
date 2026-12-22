@@ -103,6 +103,7 @@
 
 mod auto;
 mod closing;
+mod compact;
 pub mod core;
 pub mod grade;
 mod elab;
@@ -111,6 +112,7 @@ mod exports;
 pub mod handlers;
 mod linear;
 mod literals;
+mod match_patterns;
 mod matching;
 pub mod natives;
 mod overloads;
@@ -426,6 +428,9 @@ pub enum TypeErrorKind {
     /// a linear type given for a type parameter of something that may hold
     /// a value of that type more than once
     LinearInstance { ty: Rc<Core>, param: String },
+    /// a type given for what a compact region is to hold, which could hold
+    /// `what`, something that changes or runs
+    Uncompactable { ty: Rc<Core>, what: &'static str },
     /// a top-level definition of a linear type, which every use would share
     LinearTopLevel { name: String, ty: Rc<Core> },
     /// a field a pattern bound used a different number of times than the
@@ -452,6 +457,9 @@ pub enum TypeErrorKind {
     NotADataType(Rc<Core>),
     /// a pattern naming something that is not a constructor
     NotAConstructor(String),
+    /// a pattern naming a definition `@match_pattern` lets one name, which
+    /// cannot be unfolded into one
+    NotAMatchPattern { name: String, why: String },
     /// a pattern for a constructor of some other type
     NotAConstructorOf { ctor: String, data: Rc<Core> },
     /// a constructor pattern with the wrong number of fields
@@ -806,6 +814,9 @@ impl TypeError {
             TypeErrorKind::LinearInstance { ty, param } => Diagnostic::error("a linear type for a type parameter that is shared")
                 .label(here, format!("{ty} is linear, but this may hold a value of type {param} more than once"))
                 .help(format!("{ty} is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once")),
+            TypeErrorKind::Uncompactable { ty, what } => Diagnostic::error(format!("a compact cannot hold {what}"))
+                .label(here, format!("a value of type {ty} could hold {what}"))
+                .help("a compact region holds only immutable data: nothing in it may change, or be a function"),
             TypeErrorKind::LinearTopLevel { name, ty } => Diagnostic::error("a linear value at the top level")
                 .label(here, format!("{name} is of type {ty}, which is linear, and every use of a top-level definition shares it"))
                 .help("make it a function, so that each call makes one of its own"),
@@ -858,6 +869,9 @@ impl TypeError {
                 .label(here, format!("it has type {ty}, which is not a data type")),
             TypeErrorKind::NotAConstructor(name) => Diagnostic::error(format!("{name} is not a constructor"))
                 .label(here, "only a constructor can be matched on"),
+            TypeErrorKind::NotAMatchPattern { name, why } => Diagnostic::error(format!("{name} cannot be matched on"))
+                .label(here, why.clone())
+                .help("a definition `@match_pattern` lets a pattern name unfolds to constructors, literals and its arguments, each at most once"),
             TypeErrorKind::NotAConstructorOf { ctor, data } => {
                 Diagnostic::error(format!("{ctor} is not a constructor of this type"))
                     .label(here, format!("what is being matched has type {data}"))
@@ -1518,6 +1532,9 @@ pub struct Checker {
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
     hint_names: HashMap<usize, String>,
+    /// the definitions `@match_pattern` lets a pattern name, this package's
+    /// and those it depends on (see [`match_patterns`])
+    match_patterns: HashSet<usize>,
     /// What a search looks at of each hint, kept from one search to the
     /// next (see [`auto::HintHeads`]): shared by the copies a search or an
     /// overloaded name is tried on, as what it keeps is the same for all.
@@ -1861,6 +1878,7 @@ pub fn check_module_placed(
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new(),
+        match_patterns: m.match_patterns.clone(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
         ahead: HashSet::new(),

@@ -43,6 +43,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Collections.UnionFind", include_str!("../../../lib/Std/src/Collections/UnionFind.idl")),
     ("Collections.Vec", include_str!("../../../lib/Std/src/Collections/Vec.idl")),
     ("Collections.Vector", include_str!("../../../lib/Std/src/Collections/Vector.idl")),
+    ("Compact", include_str!("../../../lib/Std/src/Compact.idl")),
     ("Console", include_str!("../../../lib/Std/src/Console.idl")),
     ("Dec", include_str!("../../../lib/Std/src/Dec.idl")),
     ("Either", include_str!("../../../lib/Std/src/Either.idl")),
