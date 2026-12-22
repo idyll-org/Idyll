@@ -23,6 +23,7 @@ path = "src/main.rs"
 idyllic = { path = "../compiler/idyllic" }
 idyllic-ast = { path = "../compiler/idyllic-ast" }
 idyllic-builtins = { path = "../compiler/idyllic-builtins" }
+idyllic-cut = { path = "../compiler/idyllic-cut" }
 idyllic-hir = { path = "../compiler/idyllic-hir" }
 idyllic-layout = { path = "../compiler/idyllic-layout" }
 idyllic-lexer = { path = "../compiler/idyllic-lexer" }
