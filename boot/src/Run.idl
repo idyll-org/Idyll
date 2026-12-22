@@ -54,8 +54,12 @@ made h mark =
 -- Where boot/ keeps what it makes of a build of the package at `root`.
 boxOf : (root : String) -> (profile : String) -> String ! Eff
 boxOf root profile =
-  if isDir root then P.join root ("target/" ++ profile ++ "/boot")
+  if isDir root then P.join (absolute root) ("target/" ++ profile ++ "/boot")
   else "/tmp/idyllboot-" ++ showInt (currentPid ())
+
+-- `path` from the root: Silo is run in a directory of its own.
+absolute : (path : String) -> String ! Eff
+absolute path = if S.startsWith "/" path then path else P.join (currentDir ()) path
 
 writeFile : (file : String) -> (text : String) -> Bool ! Eff
 writeFile file text =
