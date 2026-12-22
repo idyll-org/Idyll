@@ -87,6 +87,23 @@ impl Checker {
         }
     }
 
+    /// Whether `lit` is a negative integer, at `ty`, a type of a program's
+    /// own read through `fromInt`, and said to be wrong there. Such a type
+    /// is a count: Std's `Nat` is the one there is, whose `fromInt` would
+    /// make `-1` zero; `-1` written where one is wanted is a mistake.
+    pub(super) fn negative_count(&mut self, ctx: &Ctx, node: NodeId, lit: &Lit, ty: &VTy) -> bool {
+        let Lit::Int(n) = lit else { return false };
+        if *n >= 0 {
+            return false;
+        }
+        let name = match &*self.force(ty.clone()) {
+            Value::Opaque(_, x, _) => x.clone(),
+            _ => "count".into(),
+        };
+        self.error_in(ctx, node, TypeErrorKind::NegativeNumber { number: n.to_string(), ty: name });
+        true
+    }
+
     /// A number literal at the type variable `ty`: `fromInt` (`fromFloat`)
     /// of it, at that type, its instance searched for.
     pub(super) fn literal_through(&mut self, ctx: &Ctx, node: NodeId, lit: &Lit, ty: VTy) -> Rc<Core> {
@@ -146,7 +163,13 @@ impl Checker {
             let core = match &*ty {
                 Value::LitTy(b) if reads_as(&d.lit, *b) => Rc::new(Core::Lit(self.read_number(d.node, &d.lit, *b))),
                 Value::Rigid(_, _, sp) if sp.is_empty() => self.literal_through(&d.ctx, d.node, &d.lit, ty.clone()),
-                Value::Opaque(..) if self.has_instance_at(&d.ctx, trait_of(&d.lit), &ty) => self.literal_through(&d.ctx, d.node, &d.lit, ty.clone()),
+                Value::Opaque(..) if self.has_instance_at(&d.ctx, trait_of(&d.lit), &ty) => {
+                    if self.negative_count(&d.ctx, d.node, &d.lit, &ty) {
+                        Rc::new(Core::Error)
+                    } else {
+                        self.literal_through(&d.ctx, d.node, &d.lit, ty.clone())
+                    }
+                }
                 _ if !last && self.blocked(&ty) => {
                     self.deferred_literals.push(d);
                     continue;

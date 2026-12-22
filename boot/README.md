@@ -17,7 +17,7 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 71 corners; one float left (below) |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Check.idl` | begun: the first two slices (below) agree with `idyllic-typecheck` on every program they check, 1063 of them and the 821 refused before it, and 49 corners; 33 left `(unsupported ..)`, for sized numbers, sequences, overloaded names and modules |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Check.idl` | begun: the first two slices (below) agree with `idyllic-typecheck` on every program they check, 1063 of them and the 821 refused before it, and 53 corners; 33 left `(unsupported ..)`, for sized numbers, sequences, overloaded names and modules |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -27,7 +27,7 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1917 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
-22 more of dependency order, and 49 of checking.
+22 more of dependency order, and 53 of checking.
 
 ## How it is checked
 
@@ -342,6 +342,10 @@ the language's roadmap. So far:
   checked first, without it: `mapP (\p -> ..) parser` fails where
   `via parser (\p -> ..)` works.
 - A constructor's field cannot be a tuple type written bare: `C (A, B)`.
+- A tuple was taken apart only by a `case` until lambdas and `let` took
+  patterns, `\(a, b) -> ..`, `let (a, b) = e in ..`; boot/ still has
+  `\(s : (Bool, Maybe a)) -> case s of ..` in places. A negative number
+  was `0 - 1` until `-1` was one.
 - `++.` cannot be an operator's name.
 - `record` cannot be a name, and there is no `not`: `if b then False else
   True`, or a function of one's own.

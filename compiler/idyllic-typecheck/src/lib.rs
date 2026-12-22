@@ -441,6 +441,9 @@ pub enum TypeErrorKind {
     GradeTooLarge,
     /// an integer literal that does not fit in the sized type it is read at
     NumberTooLarge { number: String, ty: String },
+    /// a negative literal where only counts are: a grade, or a type of a
+    /// program's own read through `fromInt`, as Std's `Nat` is
+    NegativeNumber { number: String, ty: String },
     /// `lo..hi` with `lo > hi`
     EmptyRange { lo: Grade, hi: Grade },
     /// `let [x] = e` where `e` is not a box
@@ -839,6 +842,8 @@ impl TypeError {
             }
             TypeErrorKind::NumberTooLarge { number, ty } => Diagnostic::error(format!("{number} does not fit in an {ty}"))
                 .label(here, format!("an {ty} is from {}", number_range(ty))),
+            TypeErrorKind::NegativeNumber { number, ty } => Diagnostic::error(format!("{number} is negative, and a {ty} cannot be"))
+                .label(here, format!("a {ty} is a count, from 0 up")),
             TypeErrorKind::GradeTooLarge => {
                 Diagnostic::error("grade is too large").label(here, "grades are counts that fit a machine word")
             }
