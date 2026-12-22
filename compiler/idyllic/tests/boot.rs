@@ -1196,6 +1196,7 @@ fn boot_embeds_in_a_package_as_this_compiler_does() {
         );
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
 
 /// What each program is lowered from, as this compiler checks one to run
 /// (`harness::linked_core`): checked as the program to run, linked with
