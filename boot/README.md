@@ -17,7 +17,7 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 832 it refuses among them, and 100 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 125 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 12 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 64 modules, those that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -27,8 +27,8 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1934 programs (boot/'s sources grow
 with it), 144 corners of lexing and parsing, 100 of renaming, those 100
-with 25 more of dependency order, and 113 of checking; 19 of checking as
-Std, with Std's 64 modules; Std, as a package; 12 of checking with Std;
+with 25 more of dependency order, and 113 of checking; 29 of checking as
+Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
 views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
 each pass's (`VIEW_CORNERS` the checker's).
@@ -397,10 +397,28 @@ package is Std: its natives are declared as `natives.rs` declares them,
 each looked up among the natives every back end implements (`Natives.idl`,
 written out from `Native::all()`), held to its run-time arguments, proofs
 and effect (`NativeSignature`), or `UnknownNative`. The prelude's are
-declared the same way. `tests/boot.rs` checks 16 corners of linear types
+declared the same way. `tests/boot.rs` checks 18 corners of linear types
 so, each after `MArray`'s natives and functions, one of natives, and each
-of Std's 62 modules alone: the 17 that use no other module of Std, `MArray`
+of Std's 64 modules alone: the 17 that use no other module of Std, `MArray`
 (a `@linear` module) among them, check as the Rust checker checks them.
+
+*Compact regions* (`compact.rs`, the section after linear types in
+`Elab.idl`): an implicit type parameter of a function type whose result,
+through its arrows and effects, is or holds a `Compact` of something
+mentioning it (`compacts`: `compact`, `compactAdd`'s second, `Std.Compact.make`,
+and whatever else answers a `Compact` of what it is given) is to be given a
+type a region may hold. That is noted where the argument is given, beside the
+linear-type want (`LinearWant`'s `lwWant`, `Compactable`; a parameter may be
+given both), and asked when the definition closes: a function, `Ref`,
+`MArray`, `Task`, `Channel` or `TVar`, reached through boxes, native types'
+arguments and data types' explicit fields that are there at run time (their
+arguments in place of the binders their constructors' results apply bare; a
+data type already being looked into gives only its arguments), is
+`Uncompactable`. A `Compact` itself, and a variable, are fine: a variable is
+checked where it is known, at the call of the function it is a parameter
+of. `tests/boot.rs` checks 10 corners of it as a module of Std, each after
+the natives as `Std.Compact` declares them, and 34 more among the programs
+with Std as their dependency.
 
 **The fifth slice** (`types5`): packages, and Std.
 

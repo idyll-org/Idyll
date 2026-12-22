@@ -190,6 +190,20 @@ ticked when boot/ has it and agrees, or said what it waits on.
 - [ ] The formatter: `WithRhs`, `WithClause`, `Ellipsis` and `WithPat`,
   each equation on its own line, one level in (a formatter in boot/).
 
+**Compact regions** (PR 141)
+- [x] The checker's part (`compact.rs`): an implicit type parameter of a
+  function that compacts values of it is given only a type a region may
+  hold, noted beside the linear-type want (`State.Want`, `LinearWant`'s
+  `lwWant`) and asked when the definition closes (`Uncompactable`; the
+  section after linear types in `Elab.idl`; `tests/boot.rs`'s
+  `COMPACT_CORNERS`, and the compact regions among `PACKAGE_CORNERS`).
+  `Std.Compact` and its natives check as before (`Natives.idl` was
+  written out again with the PR).
+- [ ] The lowering's part: the natives' representations (`compact` takes
+  what is stored, `getCompact` and `compactSize` a pointer, `compactAdd`
+  both), `getCompact` reading what is stored (`lower.rs`, `flow.rs`), and
+  the Cut machine's regions (the lowering to Cut).
+
 ## What the Rust driver has as well
 
 `Interface.mw`, `Compiled.mw`, `Link.mw`, `Parts.mw` (packages compiled
