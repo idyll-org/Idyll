@@ -120,7 +120,14 @@ record Rn = {
   rVisMentioned : Ref Bool,
   -- what the last name `useName` looked up may mean, when more than one
   -- thing
-  rMeanings : Ref (Maybe (List Int))
+  rMeanings : Ref (Maybe (List Int)),
+  -- how many names with several meanings have been written so far: each
+  -- is numbered, as the Rust renamer's node is, for the checker to keep
+  -- what it chose for it by
+  rOverloads : Ref Int,
+  -- for a top-level name of a module other than the root, that module, as
+  -- written before the name from outside (`Math` for `Math.double`)
+  rQualifiers : Ref (Map Int String)
 }
 
 -- What a dotted path names: a module, a directory of modules with no module
@@ -275,7 +282,7 @@ newRn u = Rn {
   rCtors = newRef M.empty, rCtorType = newRef M.empty, rTypeNames = newRef M.empty, rTwins = newRef M.empty, rTwinOf = newRef M.empty,
   rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
   rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
-  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing }
+  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty }
 
 -- A renamer that starts where `r` is: what renaming the prelude leaves,
 -- for each program to start from.
@@ -288,7 +295,7 @@ copyRn r = Rn {
   rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rDefaults = newRef (getRef r.rDefaults),
   rSupers = newRef (getRef r.rSupers), rMethods = newRef (getRef r.rMethods), rLinear = newRef (getRef r.rLinear),
   rInType = newRef (getRef r.rInType), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
-  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings) }
+  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers) }
 
 fresh : (r : Rn) -> Int ! Renames
 fresh r =
@@ -424,13 +431,17 @@ meaningsOf r x =
           Nothing -> (case impU of { Just u -> addOne first (asWritten r u); Nothing -> first })) in
       if lengthL all > 1 then Just all else Nothing
 
--- The meanings `useName` left, taken.
+-- The meanings `useName` left, taken: behind the number of this use, `-2`
+-- for the first, `-3` for the next (see `Hir.HTerm`).
 takeMeanings : (r : Rn) -> List Int ! Renames
 takeMeanings r =
   let ms = getRef r.rMeanings in
   let _ = setRef r.rMeanings Nothing in
   case ms of
-    Just us -> us
+    Just us ->
+      let n = getRef r.rOverloads in
+      let _ = setRef r.rOverloads (n + 1) in
+      (0 - 2 - n) :: us
     Nothing -> Nil
 
 -- A use of `x`: `use_name`.
@@ -1719,7 +1730,14 @@ exportModule r i p b =
   let defs = defExports p.vis b.bDefs in
   let natives = nativeExports p.vis b.bNatives in
   let m = getMod r i in
-  setMod r i { m | moExports = exportAll (concat4 datas effects defs natives) m.moExports }
+  let all = concat4 datas effects defs natives in
+  let qualifier = S.join "." m.moPath in
+  let _ = (if S.isEmpty qualifier then () else setRef r.rQualifiers (qualifyAll all qualifier (getRef r.rQualifiers))) in
+  setMod r i { m | moExports = exportAll all m.moExports }
+
+qualifyAll : (xs : List (Id, Visibility)) -> (q : String) -> (m : Map Int String) -> Map Int String
+qualifyAll Nil q m = m
+qualifyAll ((Id x u, vis) :: rest) q m = if u >= 0 then qualifyAll rest q (M.insert u q m) else qualifyAll rest q m
 
 concat4 : {a : Type} -> (w : List a) -> (x : List a) -> (y : List a) -> (z : List a) -> List a
 concat4 w x y z = appendL w (appendL x (appendL y z))
@@ -1912,4 +1930,4 @@ renameModule base p =
   let _ = useModules r ms 0 in
   let w = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
   if getRef r.rErrs > 0 then Nothing
-  else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear })
+  else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers })

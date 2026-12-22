@@ -17,6 +17,7 @@ use Value (Value, Elim, Closure, Poly, Row)
 use Value.Value.*
 use Value.Elim.*
 use Value as V
+use Hir (HTerm)
 use Std.Collections.Map as M
 use Std.Collections.Map (Map)
 
@@ -81,6 +82,12 @@ data Postponed = Postponed Int Value Value
 -- context, the type, the literal.
 @pub
 data DeferredLit = DeferredLit Int Ctx Value Lit
+
+-- A term put off because more than one meaning of the name heading it
+-- still fitted (`overloads.rs`'s `Deferred`): its placeholder, the number
+-- of that use of the name, the term, its context, and what it is to be.
+@pub
+data Deferred = Deferred Int Int HTerm Ctx Value
 
 -- A hole: its level, its value (its meta, applied), its type.
 @pub
@@ -206,8 +213,40 @@ record Tc = {
   -- the definitions reported as not seen to end
   reportedEnd : Ref (Map Int Bool),
   -- each copy of a local recursive definition, the unique of its name
-  nodeOfCopy : Ref (Map Int Int)
+  nodeOfCopy : Ref (Map Int Int),
+  -- what has been chosen of the names with several meanings (in one cell:
+  -- Glade runs out of registers building a record of more cells)
+  overloads : Ref Overloads
 }
+
+-- The meaning chosen for each use of a name with several, by its number
+-- (`Hir.HTerm`); for one in a pattern; and the terms put off.
+@pub
+record Overloads = { oForced : Map Int Int, oPatternChoice : Map Int Int, oDeferred : List Deferred }
+
+@pub
+forced : (t : Tc) -> Map Int Int ! Checks
+forced t = (getRef t.overloads).oForced
+
+@pub
+setForced : (t : Tc) -> (m : Map Int Int) -> () ! Checks
+setForced t m = let o = getRef t.overloads in setRef t.overloads { o | oForced = m }
+
+@pub
+patternChoice : (t : Tc) -> Map Int Int ! Checks
+patternChoice t = (getRef t.overloads).oPatternChoice
+
+@pub
+setPatternChoice : (t : Tc) -> (m : Map Int Int) -> () ! Checks
+setPatternChoice t m = let o = getRef t.overloads in setRef t.overloads { o | oPatternChoice = m }
+
+@pub
+deferred : (t : Tc) -> List Deferred ! Checks
+deferred t = (getRef t.overloads).oDeferred
+
+@pub
+setDeferred : (t : Tc) -> (ds : List Deferred) -> () ! Checks
+setDeferred t ds = let o = getRef t.overloads in setRef t.overloads { o | oDeferred = ds }
 
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks
@@ -222,7 +261,7 @@ newTc prelude firstUnique = Tc {
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty }
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
 @pub
@@ -244,7 +283,7 @@ copyTc t = Tc {
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
   positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -305,6 +344,7 @@ restoreTc t s =
   let _ = setRef t.recClosed (getRef s.recClosed) in
   let _ = setRef t.reportedEnd (getRef s.reportedEnd) in
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
+  let _ = setRef t.overloads (getRef s.overloads) in
   setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------
