@@ -1333,8 +1333,8 @@ bindPattern r (PImplicit i q) acc = bindPattern r q acc
 bindPattern r p acc = acc
 
 -- Whether the next of the names `bindPatterns` bound is `x`.
-nextIs : (names : Ref (List Id)) -> (x : String) -> Bool ! Renames
-nextIs names x = case getRef names of
+nextNameIs : (names : Ref (List Id)) -> (x : String) -> Bool ! Renames
+nextNameIs names x = case getRef names of
   Id y u :: rest -> y == x
   Nil -> False
 
@@ -1354,7 +1354,7 @@ renamePatterns r names (p :: rest) =
 renamePattern : (r : Rn) -> (names : Ref (List Id)) -> (p : Pat) -> HPat ! Renames
 renamePattern r names (PBind (Param x unbox g ty)) =
   -- a definition `@match_pattern` lets a pattern name, on its own
-  if namesMatchPattern r x unbox g ty and notB (nextIs names x) then renamePattern r names (PCon x Nil)
+  if namesMatchPattern r x unbox g ty and notB (nextNameIs names x) then renamePattern r names (PCon x Nil)
   else
   -- annotations, grades and unboxing are only for a single equation of
   -- variables

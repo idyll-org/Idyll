@@ -120,6 +120,22 @@ const LEXICAL_CORNERS: &[&str] = &[
     "f x = let\n",
     "where",
     "",
+    // views (docs/VIEWS.md): an equation's `with`, its scrutinee to the end of the line and its block from the next; spelt out, braced, at the end, nested
+    "f n with g n\n  ... | True = 1\n  ... | False = 2",
+    "half n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    "f n with g n { ... | True = 1; ... | False = 2 }",
+    "f n with g n",
+    // and where a `with` is not an equation's: in brackets, after `->`, after a `handle` (counted till the margin)
+    "x = (f with y)",
+    "f = \\x -> x with",
+    "g = handle\n  e\n  with\n    return v -> v",
+    "handle = 1\nf n with g n\n  ... | True = 1",
+    "f a b with p a\n  f a b | True with q b\n    f a b | True | True = 1\n    ... | False = 2\n  ... | False = 3",
+    // a keyword on the scrutinee's line opens nothing; handlers' `with`s beside an equation's; a `with` at the end of a line
+    "f n with case n of\n  ... | x = 1\ng n with let y = n in y\n  ... | 0 = 1\n  ... | _ = 2",
+    "x = handle ask () + 1 with\n  return v -> v\ny = handle\n      ask ()\n    with\n      return v -> v\nz = [f n with g]\nw = f n with g n\n  ... | True = 1",
+    "f n with\n  g n\n  ... | True = 1",
+    "effect Ask where\n  ask : () -> Int\n\nx : Int\nx = handle ask () + 1 with\n  return v -> v\n  ask u k -> k 41\n\ny : Int\ny = handle\n      ask ()\n    with\n      return v -> v\n      ask u k -> k 1\n\nz = x",
 ];
 
 /// What the corpus has few of: the ways a program is refused (attributes
@@ -217,6 +233,37 @@ const PARSE_CORNERS: &[&str] = &[
     "x = \"\\U1F600\"",
     "x = \"\\u{12\"",
     "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
+    // views: guards and `where` under a `with`; `impossible` after the last pattern; a guard after `| p`
+    "g a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2",
+    "f n with g n\n  ... | False impossible\n  ... | x impossible\n  ... | Even k impossible\n  ... | M.x impossible",
+    "f n with g n\n  ... | True impossible\n  ... | Just impossible\n  ... | (x :: impossible)\n  ... | _x impossible",
+    "f n b with g n\n  ... | False | x = 3",
+    // `with`s nested four deep, and five (refused); spelt out at each depth, a guard after the patterns
+    "f a with p a\n  ... | A with p a\n    ... | B with p a\n      ... | C with p a\n        ... | D = 1",
+    "f a with p a\n  ... | A with p a\n    ... | B with p a\n      ... | C with p a\n        ... | D with p a\n          ... | E = 1",
+    "f a with p a\n  f a | A with p a\n    f a | A | B with p a\n      f a | A | B | C with p a\n        f a | A | B | C | D = 1\n        f a | A | B | C | E | x = 2",
+    // an equation under a `with` naming another function
+    "f : Nat -> Int\nf n with isZero n\n  g n | True = 0\n  ... | False = 1",
+    "f n with p n\n  ... | True with q n\n    g n | True | True = 0\n  ... | False = 1",
+    // `@match_pattern`: on a signature, and not elsewhere, or twice
+    "@match_pattern\ntwo : Nat\ntwo = S (S Z)",
+    "@match_pattern\ndata T = T",
+    "@match_pattern\n@match_pattern\nf : Int",
+    "@match_pattern\nmodule M where\n  f = 1",
+    "@match_pattern\nf x = x",
+    "@match_pattern\nTwo : Nat\n@pub\n@match_pattern\n@hint\nthree : Nat",
+    // a lower-case or qualified name applied to patterns, `M.two` alone, `x impossible` as an alternative
+    "f (succ2 n) = 1\nf M.two = 2\nf (M.succ2 n) = 3\ng = case x of\n  succ2 two -> 1\n  h x -> 2\n  x impossible",
+    "f (g x) = 1\nf (M.g x y) = 2\nh = case x of\n  x impossible\n  g y impossible\n  M.g impossible",
+    "data Nat = Z | S Nat\nuse Nat.*\nh : Nat -> Int\nh n = case n of\n  Z -> 1\n  x impossible",
+    "f : Int -> Int\nf x = x\nh = case 1 of\n  x impossible",
+    "data Nat = Z | S Nat\nuse Nat.*\nf : Nat -> Int\nf n = case n of\n  g x -> 1\n  _ -> 2",
+    // an operator's equation, a type on the equation, a clause with no right-hand side, patterns of every kind after `|`
+    "a <+> b with g a\n  ... | True = 1\n  (<+>) a b | False = 2",
+    "f n : Int with g n\n  ... | True = 1",
+    "f n with g n\n  ... | True = 1\n  f n | False\n  ... | x",
+    "f n with g n\n  f | True = 1",
+    "f n with g n\n  ... | (Just x) = 1\n  ... | Just x :: rest = 2\n  ... | #[a, b] = 3\n  ... | {y} = 4",
 ];
 
 #[test]
@@ -369,6 +416,19 @@ const RENAME_CORNERS: &[&str] = &[
     // `of` and `handle` as names: functions, parameters, fields, an operation
     "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
+    // views: `...` renamed again, the equation's names beneath
+    "g : Int -> Bool\ng n = True\nf : Int -> Int\nf n with g n\n  ... | True = n\n  f m | False = n",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  half .(S (double k)) | Odd k = k",
+    // `@match_pattern`: a name that is not one, one hidden by a local variable, under a `with`, across a module, unbound
+    "two = 1\nf two = two",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf two = 1\ng = \\two -> case Z of\n  two -> two",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : Nat -> Bool -> Int\nf n b with b\n  f two b | True = 1\n  ... | _ = 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N, two)\nf : N -> Int\nf two = 2\nf M.two = 3\nf _ = 0",
+    "f n = case n of\n  g x -> 1",
+    // a name meaning one where an as-pattern, an annotation, unboxing or braces are; applied, and alone
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : (Nat, Nat) -> Int\nf (two, y) = 1\nf (x@two, _) = 2\nf _ = 3\ng (two : Nat) = two\nh [two] = two\nk {two} = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\nf : Nat -> Nat\nf (succ2 n) = n\nf succ2 = Z\nf n = n",
 ];
 
 #[test]
@@ -451,6 +511,10 @@ const SCC_CORNERS: &[&str] = &[
     "data A = A (So (intGt 1 2)) B\ndata B = B (So (intNe 1 2)) A\nsize : A -> Int\nsize a = 1",
     // a data type that mentions a constant
     "k = 1\ndata D = D (So (intNe k 2))\nf : D -> Int\nf d = k",
+    // a `with`'s scrutinee defined after it; a match pattern used before it is defined; a `with` in a recursive group
+    "f : Int -> Int\nf n with g n\n  ... | True = 1\n  ... | False = 2\ng : Int -> Bool\ng n = n == 0",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nname : Nat -> Int\nname two = 1\nname _ = 0\n@match_pattern\ntwo : Nat\ntwo = S (S Z)",
+    "f : Int -> Int\nf n with g n\n  ... | True = h n\n  ... | False = 2\ng : Int -> Bool\ng n = f n == 0\nh : Int -> Int\nh n = n",
 ];
 
 #[test]
@@ -672,6 +736,57 @@ const TYPE_CORNERS: &[&str] = &[
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
 ];
 
+/// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
+/// which the corpus has none of yet: checked as [`TYPE_CORNERS`] are, after
+/// them. (Programs for the Cut port to lower too.)
+const VIEW_CORNERS: &[&str] = &[
+    // parity and half (docs/VIEWS.md), and half spelt out with dot patterns
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k\n\n(half (S (S (S (S (S Z))))), half (S (S (S (S Z)))))",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  half .(S (double k)) | Odd k = k\n\nhalf (S (S (S Z)))",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    "data Nat = Z | S Nat\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    // what is matched abstracted from the goal; a variable matched where it is
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\ndata So : Bool -> Type where\n  Oh : So True\n\nuse So.*\n\ndata Dec : Bool -> Type where\n  Yes : So b -> Dec b\n  No : Dec b\n\nuse Dec.*\n\ndecide : (n : Nat) -> Dec (isZero n)\ndecide n with isZero n\n  ... | True = Yes Oh\n  ... | False = No\n\ncase decide Z of\n  Yes _ -> 1\n  No -> 0",
+    "data Eq : Bool -> Bool -> Type where\n  Refl : Eq x x\n\nuse Eq.*\n\ndata So : Bool -> Type where\n  Oh : So True\n\nuse So.*\n\ncheck : (b : Bool) -> Eq b True -> So b\ncheck b p with b\n  ... | True = Oh\n  ... | False impossible\n\ncase check True Refl of\n  Oh -> 1",
+    "data Nat = Z | S Nat\nuse Nat.*\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S n) = False\ndata So : Bool -> Type where\n  Oh : So True\nuse So.*\ndata Dec : Bool -> Type where\n  Yes : So b -> Dec b\n  No : Dec b\nuse Dec.*\ndecide : (n : Nat) -> Dec (isZero n)\ndecide n with isZero n\n  ... | True = Yes Oh\n  ... | False = No\n\ndata Eq : Bool -> Bool -> Type where\n  Refl : Eq x x\nuse Eq.*\ncheck : (b : Bool) -> Eq b True -> So b\ncheck b p with b\n  ... | True = Oh\n  ... | False impossible\n\ncover : Nat -> Int\ncover n with isZero n\n  ... | True = 0\ncover _ = 1",
+    // guards, `where` and nested `with`s; a `with` in a local definition
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nclassify : Nat -> Int\nclassify n with isZero n\n  ... | True = 0\n  ... | False\n    | m > 3 = 1\n    | otherwise = 2\n    where m = 5\n\nboth : Nat -> Nat -> Int\nboth a b with isZero a\n  ... | True with isZero b\n    both a b | True | True = 1\n    ... | False = 2\n  ... | False = 3\n\n(classify Z, classify (S Z), both Z Z, both Z (S Z), both (S Z) Z)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n = go n\n  where\n    go : Nat -> Int\n    go x with isZero x\n      ... | True = 10\n      ... | False = 20\n\nf (S Z)",
+    "isZero : Int -> Bool\nisZero n = n == 0\n\nf : Int -> Bool -> Int\nf n b with isZero n\n  f n b | True with b\n    f n b | True | True = 1\n    ... | False = 2\n  ... | False = 3\n\ng : Bool -> Bool -> Int\ng a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2\n\nh : Int -> Int\nh n = go n\n  where\n    go : Int -> Int\n    go x with isZero x\n      ... | True = 10\n      ... | False = 20",
+    // cases covered among the equations under a `with`; one no case reaches; too few patterns, too many
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  ... | True = 0\nf _ = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf n m with isZero n\n  f n m | True = 0\n  f n m | False = 1\n  f n m | True = 2",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf n m with isZero n\n  f n | True = 0\n  ... | False = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  f n m | True = 0\n  ... | False = 1",
+    "isZero : Int -> Bool\nisZero n = n == 0\nf : Int -> Int -> Int\nf n m with isZero n\n  f n | True = 0\n  ... | False = 1",
+    "isZero : Int -> Bool\nisZero n = n == 0\nf : Int -> Int\nf n with isZero n\n  g n | True = 0\n  ... | False = 1",
+    // an implicit parent pattern, left out; a misplaced one
+    "f : {a : Type} -> a -> Bool -> Int\nf {a} x b with b\n  f {a} x b | True = 1\n  f x b | False = 2\ng : Int -> Bool -> Int\ng x b with b\n  g {x} b | True = 1\n  ... | False = 2",
+    // a linear scrutinee also used on the right; an effectful scrutinee, and a definition with effects
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : (n : [1] Nat) -> Nat\nf n with isZero n\n  ... | True = n\n  ... | False = n\ng : (n : [1] Nat) -> Int\ng n with isZero n\n  ... | True = 1\n  ... | False = 0",
+    "effect Ask where\n  ask : () -> Bool\n\nf : Int -> Int ! Ask\nf n with ask ()\n  ... | True = 1\n  ... | False = 2\nhere : Bool ! Ask\nhere = ask ()\ng : Int -> Int ! Ask\ng n with here\n  ... | True = n\n  ... | False = 0",
+    // `@match_pattern`: names, a literal, an implicit argument; in a `case`; covering its cases; a local variable hiding one
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\nonly : List Int -> Int\nonly (single x) = x\nonly _ = 0\n\nisTen : Int -> Bool\nisTen ten = True\nisTen _ = False\n\n(name two, name (succ2 (succ2 Z)), only #[7], isTen 10)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\npick : Nat -> Nat\npick n = case n of\n  succ2 two -> two\n  _ -> succ2 Z\n\n(pick (S (S (S (S Z)))), pick Z)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nname : Nat -> String\nname Z = \"zero\"\nname two = \"two\"",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nf : Nat -> Nat\nf = \\two -> case Z of\n  two -> S two\n\nf Z",
+    "data Nat = Z | S Nat\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"",
+    // the three that do not unfold
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\n@match_pattern\nbump : Int -> Int\nbump n = n + 1\n\n@match_pattern\nfirst : a -> a -> a\nfirst x y = x\n\nb : Int -> Int\nb (bump n) = n\nb _ = 0\n\nc : Int -> Int\nc (first x y) = x\nc _ = 0\n\nd : Nat -> Int\nd (two Z) = 1\nd _ = 0",
+    "data Nat = Z | S Nat\nuse Nat.*\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n@match_pattern\nbump : Int -> Int\nbump n = n + 1\n@match_pattern\nfirst : a -> a -> a\nfirst x y = x\nb : Int -> Int\nb (bump n) = n\nb _ = 0\nc : Int -> Int\nc (first x y) = x\nc _ = 0\nd : Nat -> Int\nd (two Z) = 1\nd _ = 0\ne : Nat -> String\ne Z = \"zero\"\ne two = \"two\"",
+    // under a `with`; Bool-valued; qualified; an argument twice, swapped, nested
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  ... | True = 0\n  f two | False = 2\n  f (succ2 m) | False = 3\n  ... | False = 1\ng : Nat -> Int\ng n with n\n  ... | two = 2\n  ... | succ2 m = 3\n  ... | _ = 0",
+    "@match_pattern\nyes : Bool\nyes = True\nf : Bool -> Int\nf yes = 1\nf False = 0\ng : Bool -> Int\ng b = case b of\n  yes -> 1\n  _ -> 0\nh : Int -> Int\nh n = case n of\n  yes -> 1\n  _ -> 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N)\nf : N -> Int\nf M.two = 2\nf _ = 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N)\nf : N -> Int\nf M.two = 2\nf _ = 0",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwice : Nat -> Nat\ntwice n = S n\n@match_pattern\nboth : Nat -> Nat -> (Nat, Nat)\nboth a b = (b, a)\n@match_pattern\ndup : Nat -> (Nat, Nat)\ndup a = (a, a)\n@match_pattern\nlen : {a : Type} -> List a -> Int\nlen xs = 3\nf : (Nat, Nat) -> Nat\nf (both x y) = x\nf (dup x) = x\ng : Nat -> Nat\ng (twice (twice n)) = n\ng _ = Z",
+    // a scrutinee that does not check; patterns before the `|` that split further; a `with` on an implicit argument, and on the argument itself; on a pair
+    "f : Int -> Int\nf n with 1 + True\n  ... | x = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf Z m = 0\nf (S n) m with isZero m\n  f (S n) m | True = 1\n  f (S Z) m | False = 2\n  f (S (S k)) m | False = 3",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*\nlen : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} xs with n\n  ... | Z = Z\n  ... | S m = S m\nhd : {a : Type} -> {n : Nat} -> Vec (S n) a -> a\nhd xs with xs\n  ... | VCons y ys = y",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with (isZero n, n)\n  ... | (True, _) = 0\n  ... | (False, Z) = 1\n  ... | (False, S _) = 2",
+];
+
 /// The natives of mutable arrays, as `Std.Collections.MArray` declares
 /// them, and its functions, for a corner checked as a module of Std.
 const MARRAY: &str = "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayLen : {a : Type} -> MArray a -> (Int [], MArray a)\n@native\nmarraySet : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nnew : {a : Type} -> Int -> (x : [] a) -> MArray a\nnew n x = marrayNew n x\nwrite : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\nwrite m i x = marraySet m i x\nfreeze : {a : Type} -> MArray a -> Array a\nfreeze m = marrayFreeze m\n";
@@ -751,7 +866,7 @@ fn boot_checks_the_corners_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> =
-        TYPE_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+        TYPE_CORNERS.iter().chain(VIEW_CORNERS).enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
         &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
@@ -809,6 +924,44 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         &borrowed(&files),
         &programs,
         |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// A package with definitions `@match_pattern` lets a pattern name
+/// (`tests/views.rs`'s `a_package_may_match_on_another_packages_match_patterns`):
+/// what [`MATCH_PATTERN_PROGRAMS`] are checked with.
+const MATCH_PATTERN_PACKAGE: &str = "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nthree : Nat\nthree = S two\n";
+
+/// Programs matching on [`MATCH_PATTERN_PACKAGE`]'s match patterns from
+/// outside it: by name, covering the cases or not, under a `with`,
+/// qualified; one it does not make `@pub`; and one that does not use it.
+const MATCH_PATTERN_PROGRAMS: &[&str] = &[
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\n(name two, name (S (S (S Z))))\n",
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\nname : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\n",
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\nf : Nat -> Bool -> Int\nf n b with n\n  ... | two = 2\n  ... | succ2 m = 3\n  ... | _ = 0",
+    "use Util (Nat)\nuse Util.Nat.*\nf : Nat -> Int\nf Util.two = 2\nf (Util.succ2 n) = 1\nf _ = 0",
+    "use Util (Nat, three)\nf : Nat -> Int\nf three = 3\nf _ = 0",
+    "f : Int -> Int\nf two = two",
+];
+
+#[test]
+fn boot_matches_on_another_packages_match_patterns_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let modules = vec![(Vec::new(), MATCH_PATTERN_PACKAGE.to_string())];
+    let dep = package_compiled(&prelude, "Util", &modules).expect("the package checks");
+    let (manifest, files) = manifest("Util", &modules);
+    let mut extra = vec![("_prelude.txt".to_string(), source.to_string()), ("_Util.txt".to_string(), manifest)];
+    extra.extend(files);
+    let programs: Vec<(String, String)> =
+        MATCH_PATTERN_PROGRAMS.iter().enumerate().map(|(i, src)| (format!("match-pattern-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Util.txt"],
+        &borrowed(&extra),
+        &programs,
+        |src| typed_with(&prelude, "Util", &dep, src),
         |d| renumbered_by(d, '?'),
     );
 }

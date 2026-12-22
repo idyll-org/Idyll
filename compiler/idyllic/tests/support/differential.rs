@@ -562,7 +562,8 @@ pub mod w {
     }
 
     /// A line for each part: whether it is linear, then its uses, data types,
-    /// effects, declarations, visibilities, `@terminating`s and body.
+    /// effects, declarations, visibilities, `@terminating`s, hints,
+    /// `@match_pattern`s and body.
     pub fn program(p: &Program) -> String {
         let mut lines = vec![sx(["linear", if p.linear { "true" } else { "false" }])];
         lines.extend(p.uses.iter().map(|u| use_decl(&u.node)));
@@ -774,6 +775,51 @@ pub fn typed_package(
     let node_count = result.spans.len();
     let (_, checked) =
         idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
+    checked_dump(&checked)
+}
+
+/// A package of `modules` (each with its path in it, the root's empty and
+/// first) called `name`, depending on nothing, renamed together and checked
+/// as [`std_checked`] checks Std, and compiled: its interface, for
+/// [`typed_with`]. `None` if it does not rename. What boot/'s `types
+/// --with` makes of a manifest that names those modules
+/// ([`manifest`]).
+pub fn package_compiled(
+    prelude: &idyllic_ast::Program,
+    name: &str,
+    modules: &[(Vec<String>, String)],
+) -> Option<idyllic_typecheck::packages::CompiledPackage> {
+    let programs: Vec<idyllic_ast::Program> = modules.iter().map(|(_, text)| program(text)).collect::<Option<_>>()?;
+    let sources: Vec<idyllic_rename::ModuleSource<'_>> =
+        modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p, dir: None }).collect();
+    let result = idyllic_rename::rename_package(name, &sources, prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
+    if !result.errors.is_empty() {
+        return None;
+    }
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
+    checked.compiled
+}
+
+/// `src` checked as [`typed`] checks it, but with the package `dep` (as
+/// [`package_compiled`] compiled it, and called `name`), not Std, as its
+/// dependency where it does not rename after the prelude alone.
+pub fn typed_with(prelude: &idyllic_ast::Program, name: &str, dep: &idyllic_typecheck::packages::CompiledPackage, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let result = Reading::default().rename(prelude, &p);
+    if result.errors.is_empty() {
+        return typed(prelude, src);
+    }
+    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
+    let first = dep.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
+    let result = idyllic_rename::rename_package("Main", &[source], prelude, &[(name, &dep.names)], first, false);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[dep]));
     checked_dump(&checked)
 }
 

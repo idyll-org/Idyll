@@ -2517,12 +2517,12 @@ use Target.*
 record Problem = { pClause : HClause, pIndex : Int, pPending : List HPat, pConstraints : List (HPat, Target), pBindings : List (Id, Target), pDots : List (HTerm, Target), pTops : List Int }
 
 newProblem : (c : HClause) -> (i : Int) -> (pending : List HPat) -> (cs : List (HPat, Target)) -> Problem
-newProblem c i pending cs = Problem { pClause = c, pIndex = i, pPending = pending, pConstraints = cs, pBindings = Nil, pDots = Nil, pTops = slotsOf cs }
+newProblem c i pending cs = Problem { pClause = c, pIndex = i, pPending = pending, pConstraints = cs, pBindings = Nil, pDots = Nil, pTops = topSlots cs }
 
-slotsOf : (cs : List (HPat, Target)) -> List Int
-slotsOf Nil = Nil
-slotsOf ((p, TSlot k) :: rest) = k :: slotsOf rest
-slotsOf ((p, TValue v ty) :: rest) = slotsOf rest
+topSlots : (cs : List (HPat, Target)) -> List Int
+topSlots Nil = Nil
+topSlots ((p, TSlot k) :: rest) = k :: topSlots rest
+topSlots ((p, TValue v ty) :: rest) = topSlots rest
 
 -- What one match has found out along the way.
 record Matcher = { mUsed : Ref (Map Int Bool), mShadowed : Ref (Map Int Bool), mMissing : Ref Bool, mArgs : Ref (List Int), mArgTypes : Ref (List Value), mUnnamed : Ref (Map Int Bool), mQuantified : Ref (List (String, Int)), mAbsurd : Ref Bool, mFailed : Ref Bool }
@@ -2557,13 +2557,13 @@ elabMatch t ctx clauses0 goal = case unfoldMatchPatterns t ctx clauses0 of
 matchProblems : (t : Tc) -> (cs : List HClause) -> (aside : List Bool) -> (arity : Int) -> (i : Int) -> List Problem ! Checks
 matchProblems t Nil aside arity i = Nil
 matchProblems t (c :: rest) aside arity i =
-  if headOr False aside then matchProblems t rest (tailOf aside) arity (i + 1)
+  if firstOr False aside then matchProblems t rest (tailOf aside) arity (i + 1)
   else if explicitPatterns (clausePats c) == arity then newProblem c i (clausePats c) Nil :: matchProblems t rest (tailOf aside) arity (i + 1)
   else let _ = err t "ClauseArity" in matchProblems t rest (tailOf aside) arity (i + 1)
 
-headOr : {a : Type} -> (x : a) -> (xs : List a) -> a
-headOr x Nil = x
-headOr x (y :: rest) = y
+firstOr : {a : Type} -> (x : a) -> (xs : List a) -> a
+firstOr x Nil = x
+firstOr x (y :: rest) = y
 
 tailOf : {a : Type} -> (xs : List a) -> List a
 tailOf Nil = Nil
@@ -2729,7 +2729,7 @@ anyBoolPattern (c :: rest) = anyBoolPattern rest
 caseProblems : (cs : List HClause) -> (aside : List Bool) -> (slot : Int) -> (i : Int) -> List Problem
 caseProblems Nil aside slot i = Nil
 caseProblems (c :: rest) aside slot i =
-  if headOr False aside then caseProblems rest (tailOf aside) slot (i + 1)
+  if firstOr False aside then caseProblems rest (tailOf aside) slot (i + 1)
   else newProblem c i Nil (patTargets (clausePats c) slot) :: caseProblems rest (tailOf aside) slot (i + 1)
 
 patTargets : (ps : List HPat) -> (slot : Int) -> List (HPat, Target)
@@ -3145,7 +3145,7 @@ withOf t ctx parent tops args scrutinee clauses0 goal = case unfoldMatchPatterns
 withProblems : (t : Tc) -> (parent : HClause) -> (tops : List Int) -> (w : Int) -> (clauses : List HClause) -> (aside : List Bool) -> (i : Int) -> (List Problem, Bool) ! Checks
 withProblems t parent tops w Nil aside i = (Nil, False)
 withProblems t parent tops w (c :: rest) aside i =
-  if headOr False aside then (case withProblems t parent tops w rest (tailOf aside) (i + 1) of (ps, f) -> (ps, f))
+  if firstOr False aside then (case withProblems t parent tops w rest (tailOf aside) (i + 1) of (ps, f) -> (ps, f))
   else (case withProblem t parent tops w c i of
     (here, bad) -> (case withProblems t parent tops w rest (tailOf aside) (i + 1) of
       (ps, f) -> (V.appendL here ps, if bad then True else f)))
@@ -3292,7 +3292,7 @@ unfoldDefinition t ctx c args = case lookup t ctx c of
         else (case unfoldedOf t ctx.lvl explicit value of
           Nothing -> notAMatchPattern t
           Just shape ->
-            let slots = newRef (justs args) in
+            let slots = newRef (givenSlots args) in
             (case placeUnfolded shape explicit slots of
               Nothing -> notAMatchPattern t
               Just pat ->
@@ -3304,9 +3304,9 @@ unfoldDefinition t ctx c args = case lookup t ctx c of
 notAMatchPattern : (t : Tc) -> Maybe HPat ! Checks
 notAMatchPattern t = let _ = err t "NotAMatchPattern" in Nothing
 
-justs : (ps : List HPat) -> List (Maybe HPat)
-justs Nil = Nil
-justs (p :: rest) = Just p :: justs rest
+givenSlots : (ps : List HPat) -> List (Maybe HPat)
+givenSlots Nil = Nil
+givenSlots (p :: rest) = Just p :: givenSlots rest
 
 leftOverPattern : (slots : List (Maybe HPat)) -> Bool
 leftOverPattern Nil = False

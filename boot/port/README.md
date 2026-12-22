@@ -160,6 +160,36 @@ ticked when boot/ has it and agrees, or said what it waits on.
 - [ ] The formatter: `CtorAttr` and `AttrLine`, and `@cfg` lines before
   fields and operations (a formatter in boot/).
 
+**Views, `with` and `@match_pattern`** (PR 139, docs/VIEWS.md)
+- [x] Layout: an equation's `with`, its scrutinee to the end of the line
+  and its block opened at the next, and the count of `handle`s waiting
+  for their `with`, reset at each line at the margin (`Layout.idl`).
+- [x] Parsing: `with` blocks to depth 4, `...`, exactly one `| p` per depth
+  for an equation spelt out, `impossible` after the last pattern, the error
+  for an equation naming another function (`Parse.idl`, `Syntax.idl`).
+- [x] Parsing: a lower-case or qualified name applied to patterns as a
+  constructor pattern, a qualified one alone, `x impossible` as an
+  alternative; `@match_pattern` on a signature (`Items.idl`), and
+  `(match_pattern x)` in the parse dump, on both sides.
+- [x] Renaming: `with` clauses, `...` renamed again from the equation's
+  syntax; the match patterns in `HModule` and `PackageNames`; a name that
+  means one is a constructor pattern (`Rename.idl`, `Hir.idl`).
+- [x] Dependency order: `with` right-hand sides (`Scc.idl`).
+- [x] Checking: `with_of` (the variable case, the goal abstracted over what
+  is matched, `tops`, its cases covered among its own equations),
+  `with_problems`, `abstract_over` (`Elab.idl`).
+- [x] Checking: `@match_pattern` unfolded where a pattern names one, its
+  three errors, and across packages (`Elab.idl`; the set kept in
+  `State.Overloads`, `Tc` being full).
+- [ ] The tutorial's two sections as sessions (`TUTORIAL.md`, "Views and
+  `with`" and "Patterns by name"): they are plain blocks, and sessions
+  would show the REPL's answers too.
+- [ ] Lowering: nothing new (a `with` is the Core a `case` makes), but
+  `VIEW_CORNERS` and `MATCH_PATTERN_PROGRAMS` (`tests/boot.rs`) to be
+  lowered too, once boot/ lowers to Cut.
+- [ ] The formatter: `WithRhs`, `WithClause`, `Ellipsis` and `WithPat`,
+  each equation on its own line, one level in (a formatter in boot/).
+
 ## What the Rust driver has as well
 
 `Interface.mw`, `Compiled.mw`, `Link.mw`, `Parts.mw` (packages compiled
