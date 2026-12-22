@@ -59,6 +59,7 @@ use Termination.Ends.*
 use Std.Collections.Map as M
 use Std.Collections.Map (Map)
 use Std.String as S
+use Literal as L
 
 -- ---------------------------------------------------------------------------
 -- Usage
@@ -1271,11 +1272,21 @@ readsAs (LInt n) b = b == C.bInt or (b >= 8 and b <= 14)
 readsAs (LFloat f) b = b == C.bFloat or b == C.bFloat32
 readsAs l b = False
 
--- A literal read at `b`; a sized one is beyond this checker.
+-- `l` read at `b`, which `readsAs` says it can be; an integer too big for
+-- its type is reported, and wrapped.
 readNumber : (t : Tc) -> (l : Lit) -> (b : Int) -> Lit ! Checks
-readNumber t l b =
-  if b == C.bInt or b == C.bFloat then l
-  else let _ = T.unsupported t "a number at a sized type" in l
+readNumber t l b = case l of
+  LInt n -> if C.isWord b then (let bits = C.wrapWord b n in let _ = (if C.wordIs b bits n then () else err t "NumberTooLarge") in LWord b bits) else l
+  LFloat f -> if b == C.bFloat32 then LFloat32 (L.float32Text f) else l
+  _ -> l
+
+-- Whether a literal as written, `5`, is the number `read` is, `5` at
+-- `Int8`.
+sameNumber : (written : Lit) -> (read : Lit) -> Bool ! Div
+sameNumber (LInt n) (LWord b bits) = C.wordIs b bits n
+sameNumber (LFloat x) (LFloat32 y) = L.float32Text x == y
+sameNumber written read = C.litSame written read
+
 
 isNumber : (l : Lit) -> Bool
 isNumber (LInt n) = True
@@ -2939,7 +2950,7 @@ mayMatch t ctx p left = case V.reverseL left of
     (case pat of
       HPAs x q -> mayMatch t ctx p (V.snoc more (q, target))
       HPLit lit -> (case force t (targetValue ctx target) of
-        VLit l -> if C.litSame lit l then mayMatch t ctx p more else (case (lit, l) of { (LInt a, LInt b) -> False; (LFloat a, LFloat b) -> let _ = T.unsupported t "floats compared" in False; _ -> False })
+        VLit l -> if sameNumber lit l then mayMatch t ctx p more else False
         _ -> mayMatch t ctx p more)
       HPCon c us args -> (case (if idUnique c < 0 then Nothing else M.lookup (idUnique c) (getRef t.ctors)) of
         Nothing -> mayMatch t ctx p more
@@ -3123,11 +3134,16 @@ splitLit t m ctx problems goal k lit scrutinee used =
     LChar c -> (case nativeNamed t "charCode" of
       Just u -> (CApp (COpaque u "charCode") scrutinee, LInt c)
       Nothing -> (scrutinee, lit))
-    LFloat f -> let _ = T.unsupported t "a float pattern" in (scrutinee, lit)
     _ -> (scrutinee, lit)) in
+  -- a sized integer or a float by its type's own equality
+  let b = C.litBuiltin lit in
+  let eqName = (if C.isWord b or b == C.bFloat or b == C.bFloat32 then Just (S.toLower (C.builtinName b) ++ "Eq") else Nothing) in
+  let eq = (case eqName of
+    Just name -> (case nativeNamed t name of { Just u -> COpaque u name; Nothing -> CPrim 6 })
+    Nothing -> CPrim 6) in
   case sa of
     (scrut2, against) ->
-      let test = CApp (CApp (CPrim 6) scrut2) (CLit against) in
+      let test = CApp (CApp eq scrut2) (CLit against) in
       let yesPart = (case unifyIndices t ctx ((T.valueAt ctx k, VLit lit) :: Nil) of
         Refined ctx2 sigma ->
           let goal2 = refineGoal t ctx.lvl sigma goal in
@@ -3304,7 +3320,7 @@ wantsLiteral t ctx p k lit = anyWants t ctx p.pConstraints k lit
 anyWants : (t : Tc) -> (ctx : Ctx) -> (cs : List (HPat, Target)) -> (k : Int) -> (lit : Lit) -> Bool ! Checks
 anyWants t ctx Nil k lit = False
 anyWants t ctx ((pat, target) :: rest) k lit =
-  (case peel pat of { HPLit l -> C.litSame l lit and targetsSlot t ctx target k; _ -> False }) or anyWants t ctx rest k lit
+  (case peel pat of { HPLit l -> sameNumber l lit and targetsSlot t ctx target k; _ -> False }) or anyWants t ctx rest k lit
 
 -- A variable of a type none of whose constructors it can be, disposed of
 -- with a `case` of no alternatives.
