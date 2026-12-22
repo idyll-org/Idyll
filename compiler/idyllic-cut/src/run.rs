@@ -84,6 +84,70 @@ enum V<'p> {
     Object(&'p [Method], Env<'p>),
     /// a resumption: what it goes on with, and the handlers it was under
     Resume(Rc<(K<'p>, Vec<Handler<'p>>)>),
+    /// a value in a compact region, and the region
+    Compact(Rc<(V<'p>, Rc<RefCell<Region<'p>>>)>),
+}
+
+/// What a compact region holds, as far as sizing it goes: every value put
+/// in (which keeps each node alive, so an address counted is never reused),
+/// the nodes counted, by address, and the slots of Glade's heap they take.
+#[derive(Default)]
+struct Region<'p> {
+    roots: Vec<V<'p>>,
+    seen: std::collections::HashSet<usize>,
+    slots: usize,
+}
+
+/// Slots an object of `len` fields takes on Glade (see `cut_rt::compact`).
+fn object_slots(uniform: bool, len: usize) -> usize {
+    let header = if uniform || len <= 8 { 2 } else { 2 + (len - 8).div_ceil(16) };
+    header + len
+}
+
+impl<'p> V<'p> {
+    /// `self` put in `region`: refused if it can reach what changes or
+    /// runs, and otherwise each node it adds counted once.
+    fn compact_into(&self, region: &RefCell<Region<'p>>) -> Result<(), String> {
+        let mut r = region.borrow_mut();
+        let mut new = std::collections::HashSet::new();
+        let mut slots = 0;
+        let mut stack = vec![self.clone()];
+        while let Some(v) = stack.pop() {
+            let mut first = |p: usize| !r.seen.contains(&p) && new.insert(p);
+            match &v {
+                V::Con(_, fs) | V::Tuple(fs) => {
+                    if first(Rc::as_ptr(fs) as usize) {
+                        slots += object_slots(false, fs.len());
+                        stack.extend(fs.iter().cloned());
+                    }
+                }
+                V::Array(xs) => {
+                    if first(Rc::as_ptr(xs) as usize) {
+                        slots += object_slots(true, xs.len());
+                        stack.extend(xs.iter().cloned());
+                    }
+                }
+                V::Compact(c) => {
+                    if first(Rc::as_ptr(c) as *const () as usize) {
+                        slots += object_slots(false, 1);
+                        stack.push(c.0.clone());
+                    }
+                }
+                V::Cell(_) => return Err(refused("a Ref")),
+                V::Object(..) | V::Resume(_) => return Err(refused("a function")),
+                V::Num(_) | V::Bool(_) | V::Char(_) | V::Unit | V::Str(_) | V::Desc(_) => {}
+            }
+        }
+        r.seen.extend(new);
+        r.slots += slots;
+        r.roots.push(self.clone());
+        Ok(())
+    }
+}
+
+/// Why a value cannot go in a compact region, as the runtimes say it.
+fn refused(what: &str) -> String {
+    format!("compact: cannot compact {what}; a compact region holds only immutable data")
 }
 
 /// What takes a value.
@@ -643,6 +707,17 @@ impl<'p> Machine<'p> {
                 }
                 Ok(Unit)
             }
+            ("compact" | "compactAdd", _) => {
+                let (region, x) = match (op, args.as_slice()) {
+                    ("compact", [x]) => (Rc::new(RefCell::new(Region::default())), x),
+                    ("compactAdd", [V::Compact(c), x]) => (c.1.clone(), x),
+                    _ => return Err(bad()),
+                };
+                x.compact_into(&region).map_err(Outcome::Stopped)?;
+                Ok(V::Compact(Rc::new((x.clone(), region))))
+            }
+            ("getCompact", [V::Compact(c)]) => Ok(c.0.clone()),
+            ("compactSize", [V::Compact(c)]) => Ok(int((c.1.borrow().slots * 8) as i64)),
             ("stFreeze", [Cell(c)]) => Ok(Array(Rc::new(c.borrow().clone()))),
             ("stThaw", [Array(xs)]) => Ok(Cell(Rc::new(RefCell::new((**xs).clone())))),
             // threads, channels and transactions take `()` where they take

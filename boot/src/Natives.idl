@@ -28,31 +28,31 @@ findIn key ((names, k) :: rest) = if S.contains key names then Just k else findI
 -- Generated (see above): not to be edited by hand.
 table : List (String, NativeKind)
 table =
-  (" Array MArray Ref FfiArg FfiAnswer EnvVar ProcessOutput Task Channel TVar ",
+  (" Array MArray Ref FfiArg FfiAnswer EnvVar ProcessOutput Task Channel TVar Compact ",
     NativeKind { nkType = True, nkArity = 0, nkProofs = 0, nkEffect = Nothing }) ::
   (" arrayLen arrayPop arrayFromList arrayToList marrayLen marrayFreeze marrayThaw " ++
     " stringByteLength stringToChars charsToString charCode charFromCode stringHash charHash " ++
     " boolHash stringToBytes bytesToString bytesToHex bytesFromHex ffiAnswerInt ffiAnswerFloat " ++
-    " ffiAnswerText processStatus processStdout processStderr intToFloat intBitNot intPopCount " ++
-    " intHash int8Show int8ToInt int8FromInt int8ToFloat int8BitNot int8PopCount int8Hash " ++
-    " int16Show int16ToInt int16FromInt int16ToFloat int16BitNot int16PopCount int16Hash " ++
-    " int32Show int32ToInt int32FromInt int32ToFloat int32BitNot int32PopCount int32Hash " ++
-    " uint8Show uint8ToInt uint8FromInt uint8ToFloat uint8BitNot uint8PopCount uint8Hash " ++
-    " uint16Show uint16ToInt uint16FromInt uint16ToFloat uint16BitNot uint16PopCount uint16Hash " ++
-    " uint32Show uint32ToInt uint32FromInt uint32ToFloat uint32BitNot uint32PopCount uint32Hash " ++
-    " uint64Show uint64ToInt uint64FromInt uint64ToFloat uint64BitNot uint64PopCount uint64Hash " ++
-    " floatShow floatToFloat32 floatFloor floatHash float32Show float32ToFloat float32Floor " ++
-    " float32Hash ",
+    " ffiAnswerText processStatus processStdout processStderr compact getCompact compactSize " ++
+    " intToFloat intBitNot intPopCount intHash int8Show int8ToInt int8FromInt int8ToFloat " ++
+    " int8BitNot int8PopCount int8Hash int16Show int16ToInt int16FromInt int16ToFloat " ++
+    " int16BitNot int16PopCount int16Hash int32Show int32ToInt int32FromInt int32ToFloat " ++
+    " int32BitNot int32PopCount int32Hash uint8Show uint8ToInt uint8FromInt uint8ToFloat " ++
+    " uint8BitNot uint8PopCount uint8Hash uint16Show uint16ToInt uint16FromInt uint16ToFloat " ++
+    " uint16BitNot uint16PopCount uint16Hash uint32Show uint32ToInt uint32FromInt uint32ToFloat " ++
+    " uint32BitNot uint32PopCount uint32Hash uint64Show uint64ToInt uint64FromInt uint64ToFloat " ++
+    " uint64BitNot uint64PopCount uint64Hash floatShow floatToFloat32 floatFloor floatHash " ++
+    " float32Show float32ToFloat float32Floor float32Hash ",
     NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Nothing }) ::
   (" arrayAt ",
     NativeKind { nkType = False, nkArity = 2, nkProofs = 1, nkEffect = Nothing }) ::
   (" arrayGetOr arraySet arraySlice marrayGetOr marraySet stringSlice stringIndexOf ",
     NativeKind { nkType = False, nkArity = 3, nkProofs = 0, nkEffect = Nothing }) ::
-  (" arrayPush arrayConcat marrayNew marrayGet stringByteAt stringCompare envVar intBitAnd " ++
-    " intBitOr intBitXor intShl intShr intUshr int8Add int8Sub int8Mul int8Div int8Mod int8Eq " ++
-    " int8Lt int8BitAnd int8BitOr int8BitXor int8Shl int8Shr int8Ushr int16Add int16Sub " ++
-    " int16Mul int16Div int16Mod int16Eq int16Lt int16BitAnd int16BitOr int16BitXor int16Shl " ++
-    " int16Shr int16Ushr int32Add int32Sub int32Mul int32Div int32Mod int32Eq int32Lt " ++
+  (" arrayPush arrayConcat marrayNew marrayGet stringByteAt stringCompare envVar compactAdd " ++
+    " intBitAnd intBitOr intBitXor intShl intShr intUshr int8Add int8Sub int8Mul int8Div " ++
+    " int8Mod int8Eq int8Lt int8BitAnd int8BitOr int8BitXor int8Shl int8Shr int8Ushr int16Add " ++
+    " int16Sub int16Mul int16Div int16Mod int16Eq int16Lt int16BitAnd int16BitOr int16BitXor " ++
+    " int16Shl int16Shr int16Ushr int32Add int32Sub int32Mul int32Div int32Mod int32Eq int32Lt " ++
     " int32BitAnd int32BitOr int32BitXor int32Shl int32Shr int32Ushr uint8Add uint8Sub uint8Mul " ++
     " uint8Div uint8Mod uint8Eq uint8Lt uint8BitAnd uint8BitOr uint8BitXor uint8Shl uint8Shr " ++
     " uint8Ushr uint16Add uint16Sub uint16Mul uint16Div uint16Mod uint16Eq uint16Lt " ++
