@@ -37,6 +37,16 @@
 --   IdyllBoot lower --prelude PRELUDE --with MANIFEST FILES...
 --                                the same, lowered to Cut, written as its
 --                                text
+--   IdyllBoot held --prelude PRELUDE --with MANIFEST FILES...
+--                                the same, and what the checks of Cut find
+--                                of it (`check`, `each_place`, `certain`,
+--                                `copies`), each after a line with its
+--                                name and how many
+--   IdyllBoot cutheld FILES...   each file read as Cut, and what the
+--                                checks of Cut find of it; `(not read)`
+--                                if it is not Cut
+--   IdyllBoot cutread FILES...   each file read as Cut, and written out
+--                                again, without its positions and names
 --   IdyllBoot prelude-log --prelude PRELUDE
 --                                what of the prelude the checker leaves
 --                                unavailable, and any errors it finds there
@@ -70,7 +80,12 @@ use Scc (PreludeOrder, Ordered, preludeOrder, sccModule, sccModuleWith)
 use Check (Base, checkPrelude, checkProgram, checkPackage, checkEntry, preludeErrors, preludeLog)
 use Packages (Package, Checked, emptyPackage, checkedErrors)
 use Link (linked, linkedDump)
-use Lower (loweredDump)
+use Lower (loweredDump, loweredProgram, Outcome)
+use Lower.Outcome.*
+use Cut as K
+use Certain (checkCut, eachPlace, certain)
+use Copies (copiesCheck)
+use CutRead (readProgram)
 use OrdMap as M
 use Std.Collections.Vector as V
 use Std.String as S
@@ -203,6 +218,9 @@ run "package" o (Just prelude) manifests = typesAll o False Nothing prelude (pac
 run "prelude-log" o (Just prelude) files = preludeLogged o prelude
 run "link" o (Just prelude) files = (case o.oWith of { Just manifest -> toRunAll o linkDump manifest prelude files; Nothing -> badUsage () })
 run "lower" o (Just prelude) files = (case o.oWith of { Just manifest -> toRunAll o lowerDump manifest prelude files; Nothing -> badUsage () })
+run "held" o (Just prelude) files = (case o.oWith of { Just manifest -> toRunAll o heldDump manifest prelude files; Nothing -> badUsage () })
+run "cutheld" o prelude files = dumpAll cutHeldDump files
+run "cutread" o prelude files = dumpAll cutReadDump files
 run pass o prelude files = badUsage ()
 
 -- Each file renamed after the prelude, which is renamed once.
@@ -343,6 +361,49 @@ lowerDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs}
 lowerDump ck deps = case ck.ckProgram of
   Nothing -> "(no expression)"
   Just p -> loweredDump (linked ck deps)
+
+-- What the checks of Cut find of what a program is lowered to
+-- (`held`), or what `lower` says of it where there is no Cut.
+heldDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs}
+heldDump ck deps = case ck.ckProgram of
+  Nothing -> "(no expression)"
+  Just p -> (case loweredProgram (linked ck deps) of
+    OText s -> s
+    OCut cut -> findings cut)
+
+-- What the checks of Cut find of the Cut `text` is; `(not read)` if it is
+-- none.
+cutHeldDump : (text : String) -> String ! {Mut, Div, Fs}
+cutHeldDump text = case readProgram text of
+  Just p -> findings p
+  Nothing -> "(not read)"
+
+-- The Cut `text` is, read and written out again, without its positions
+-- and names; `(not read)` if it is not Cut.
+cutReadDump : (text : String) -> String ! {Mut, Div, Fs}
+cutReadDump text = case readProgram text of
+  Just p -> K.program p
+  Nothing -> "(not read)"
+
+-- Each check's findings, after a line with its name and how many
+-- (`tests/support/differential.rs`'s `findings`): `check.rs`'s `check`
+-- (each place, then where functions go), `each_place` alone, `certain`,
+-- and `copies.rs`'s `check`.
+findings : (p : K.Program) -> String ! {Mut, Div}
+findings p =
+  let whole = section "check" (checkCut p) ++ "\n" ++ section "each place" (eachPlace p) ++ "\n" ++ section "certain" (certain p) ++ "\n" ++ section "copies" (copiesCheck p) in
+  whole
+
+section : (name : String) -> (found : List String) -> String
+section name found = S.join "\n" ((name ++ ": " ++ showInt (countOf found)) :: indented found)
+
+countOf : (xs : List String) -> Int
+countOf Nil = 0
+countOf (x :: rest) = 1 + countOf rest
+
+indented : (xs : List String) -> List String
+indented Nil = Nil
+indented (x :: rest) = ("  " ++ x) :: indented rest
 
 -- What checking the prelude leaves unavailable, and the errors it finds
 -- there, for whoever is working on the checker.
