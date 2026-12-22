@@ -31,6 +31,8 @@ impl Lower<'_> {
             Native::StringByteAt => (&[Rep::Str, Rep::I64], false),
             Native::FfiArgOf => (&[Rep::I64, Rep::I64, Rep::F64, Rep::Str], false),
             Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => (&[Rep::Ptr], false),
+            Native::EnvVarOf => (&[Rep::Str, Rep::Str], false),
+            Native::ProcessStatus | Native::ProcessStdout | Native::ProcessStderr => (&[Rep::Ptr], false),
             Native::ThreadSpawn => (&[Rep::Ptr], true),
             _ => return None,
         };
@@ -266,37 +268,47 @@ impl Lower<'_> {
                 let body = Statement::Prim("threadSpawn".into(), vec![Producer::Desc(elem.clone()), var(&f)], vec![kv()]);
                 self.defs.push(def(symbol, vec![Binder { name: f, rep: Rep::Ptr }], &k, body));
             }
-            Native::FfiArgOf | Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => self.make_ffi(n, symbol),
+            Native::FfiArgOf
+            | Native::FfiAnswerInt
+            | Native::FfiAnswerFloat
+            | Native::FfiAnswerText
+            | Native::EnvVarOf
+            | Native::ProcessStatus
+            | Native::ProcessStdout
+            | Native::ProcessStderr => self.make_ffi(n, symbol),
             _ => return None,
         }
         Some(())
     }
 
     /// `stringByteAt`, which takes no type, and so no descriptor: the
-    /// What `Std.Ffi` hands `Process.ffiCall` and is answered with, which are
-    /// the runtime's tuples: an argument, `(kind, integer, float, text)`,
-    /// made of its parts; and one part of an answer, `(integer, float,
-    /// text)`, taken out of it.
+    /// What `Std.Ffi` hands `Process.ffiCall` and is answered with, and
+    /// `Std.Process` hands `Process.spawn` and is answered with, which are
+    /// the runtime's tuples: a C argument, `(kind, integer, float, text)`,
+    /// or a variable, `(name, value)`, made of its parts; and one part of a
+    /// C answer, `(integer, float, text)`, or of a program's output,
+    /// `(status, stdout, stderr)`, taken out of it.
     fn make_ffi(&mut self, n: Native, symbol: &Symbol) {
         let k = self.name("k");
-        let (params, body) = if n == Native::FfiArgOf {
-            let names: Vec<String> = ["kind", "n", "x", "s"].iter().map(|x| self.name(x)).collect();
-            let reps = [Rep::I64, Rep::I64, Rep::F64, Rep::Str];
-            let params = names.iter().zip(reps).map(|(name, rep)| Binder { name: name.clone(), rep }).collect();
+        // what is made, or what is taken apart and which part is wanted
+        let (made, reps, part): (bool, &[Rep], usize) = match n {
+            Native::FfiArgOf => (true, &[Rep::I64, Rep::I64, Rep::F64, Rep::Str], 0),
+            Native::EnvVarOf => (true, &[Rep::Str, Rep::Str], 0),
+            Native::FfiAnswerInt => (false, &[Rep::I64, Rep::F64, Rep::Str], 0),
+            Native::FfiAnswerFloat => (false, &[Rep::I64, Rep::F64, Rep::Str], 1),
+            Native::FfiAnswerText => (false, &[Rep::I64, Rep::F64, Rep::Str], 2),
+            Native::ProcessStatus => (false, &[Rep::I64, Rep::Str, Rep::Str], 0),
+            Native::ProcessStdout => (false, &[Rep::I64, Rep::Str, Rep::Str], 1),
+            _ => (false, &[Rep::I64, Rep::Str, Rep::Str], 2),
+        };
+        let names: Vec<String> = reps.iter().map(|_| self.name("x")).collect();
+        let fields: Vec<Binder> = names.iter().zip(reps).map(|(name, rep)| Binder { name: name.clone(), rep: rep.clone() }).collect();
+        let (params, body) = if made {
             let tuple = Producer::Tuple(names.iter().map(|x| Producer::Var(x.clone())).collect());
-            (params, Statement::Cut(tuple, Consumer::Var(k.clone())))
+            (fields, Statement::Cut(tuple, Consumer::Var(k.clone())))
         } else {
-            let (t, i, x, s) = (self.name("t"), self.name("n"), self.name("x"), self.name("s"));
-            let part = match n {
-                Native::FfiAnswerInt => &i,
-                Native::FfiAnswerFloat => &x,
-                _ => &s,
-            };
-            let arm = Arm {
-                ctor: None,
-                fields: vec![Binder { name: i.clone(), rep: Rep::I64 }, Binder { name: x.clone(), rep: Rep::F64 }, Binder { name: s.clone(), rep: Rep::Str }],
-                body: Statement::Cut(Producer::Var(part.clone()), Consumer::Var(k.clone())),
-            };
+            let t = self.name("t");
+            let arm = Arm { ctor: None, fields, body: Statement::Cut(Producer::Var(names[part].clone()), Consumer::Var(k.clone())) };
             (vec![Binder { name: t.clone(), rep: Rep::Ptr }], Statement::Cut(Producer::Var(t), Consumer::Case(vec![arm])))
         };
         self.defs.push(Def {

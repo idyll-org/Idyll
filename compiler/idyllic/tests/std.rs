@@ -1797,6 +1797,100 @@ fn a_thread_does_only_what_the_runtime_answers() {
     assert!(rejected(linear).iter().any(|m| m.contains("linear")), "{:?}", rejected(linear));
 }
 
+/// Another program run to its end, its exit status and what it wrote kept,
+/// on Glade and on Silo: one that writes, one that fails, one that is not
+/// there, and one given a directory and a variable.
+#[test]
+fn a_program_is_run_and_what_it_wrote_kept() {
+    let shown = "use Std.Process (Output, run, runCommand, command, withArgs, withDir, withEnv, runOk)\n\n\
+                 shown : Result String Output -> String\n\
+                 shown (Ok out) = showInt out.status ++ \"|\" ++ out.stdout ++ \"|\" ++ out.stderr\n\
+                 shown (Err why) = \"did not start\"\n\n";
+    assert_eq!(value_on_both(&format!("{shown}shown (run \"echo\" #[\"hello\", \"world\"])")), "\"0|hello world\\n|\"");
+    assert_eq!(
+        value_on_both(&format!("{shown}shown (run \"sh\" #[\"-c\", \"echo out; echo err >&2; exit 3\"])")),
+        "\"3|out\\n|err\\n\""
+    );
+    assert_eq!(value_on_both(&format!("{shown}shown (run \"idyll-no-such-program\" Nil)")), "\"did not start\"");
+    let cmd = "command \"sh\" |> withArgs #[\"-c\", \"pwd; echo $GREETING\"] |> withDir \"/\" |> withEnv \"GREETING\" \"hi\"";
+    assert_eq!(value_on_both(&format!("{shown}shown (runCommand ({cmd}))")), "\"0|/\\nhi\\n|\"");
+    assert_eq!(value_on_both(&format!("{shown}runOk \"printf\" #[\"%s\", \"ok\"]")), "Ok \"ok\"");
+    let failed = value_on_both(&format!("{shown}runOk \"sh\" #[\"-c\", \"echo no >&2; exit 1\"]"));
+    assert_eq!(failed, "Err \"sh exited with status 1: no\\n\"");
+}
+
+/// A program run with what it writes going where this one's does: Glade
+/// passes its standard output on, and only its status is answered.
+#[test]
+fn a_program_run_inheriting_writes_where_this_one_does() {
+    let src = "use Std.Process (runInherit, runCommandInherit, command, withArgs)\n\n\
+               (runInherit \"sh\" #[\"-c\", \"echo inherited; exit 4\"], runCommandInherit (command \"idyll-no-such-program\"))\n";
+    let out = pipeline::run(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(out.printed, "inherited\n");
+    let Some(Evaluation::Value(v)) = out.evaluation else { panic!("ran to {:?}", out.evaluation) };
+    assert!(v.starts_with("(Ok 4, Err \""), "{v}");
+    let silo = value_on_silo(src);
+    assert!(silo.starts_with("(Ok 4, Err \""), "{silo}");
+}
+
+/// `readExact` by a handler of `Stdin`: so many bytes at a time, and
+/// `Nothing` once fewer are left than it asks for. And `readText`, the rest
+/// of the lines as one string.
+#[test]
+fn bytes_are_read_exactly_and_the_rest_as_text() {
+    let src = "use Std.Console (withStdin, withInput, readText)\nuse Std.Collections.Vector as V\n\n\
+               (withStdin \"Content-Length: 5\\r\\n\\r\\nhelloworld\" (\\(u : ()) -> (readExact 21, readExact 5, readExact 9, readExact 5, readExact 0)), \
+               withInput (V.fromList (\"a\" :: \"b\" :: Nil)) (\\(u : ()) -> readText ()))\n";
+    assert_eq!(
+        value_on_both(src),
+        "((Just \"Content-Length: 5\\r\\n\\r\\n\", Just \"hello\", Nothing, Nothing, Just \"\"), \"a\\nb\\n\")"
+    );
+}
+
+/// `readExact` of the real input, on Glade and as a program Silo built: a
+/// message framed by its length, as the Language Server Protocol frames one,
+/// read after its header line, and then the input running out.
+#[test]
+fn bytes_are_read_exactly_from_standard_input() {
+    use std::io::Write;
+    let src = "use Std.Console (println)\nuse Std.String as S\n\n\
+               main : () -> () ! Eff\n\
+               main () = case readLine () of\n  \
+                 Nothing -> println \"no header\"\n  \
+                 Just header -> case S.toInt (S.drop header 16) of\n    \
+                   Nothing -> println \"no length\"\n    \
+                   Just n -> let blank = readLine () in case readExact n of\n      \
+                     Nothing -> println \"short\"\n      \
+                     Just body -> let u = println body in case readExact 100 of\n        \
+                       Nothing -> println \"then the end\"\n        \
+                       Just more -> println more\n";
+    let out = pipeline::compile(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let cut = out.cut.expect("lowered");
+    let input = b"Content-Length: 11\r\n\r\nhello\nthere and a little more";
+    let fed = |mut cmd: std::process::Command| {
+        let mut child = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("it runs");
+        child.stdin.take().expect("piped").write_all(input).expect("written");
+        let out = child.wait_with_output().expect("it runs");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let dir = std::env::temp_dir().join(format!("idyllic-read-exact-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.cut");
+    std::fs::write(&file, &cut).expect("written");
+    let mut glade = std::process::Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Glade));
+    glade.arg("run").arg(&file);
+    assert_eq!(fed(glade), "hello\nthere\nthen the end\n");
+    let exe = idyllic::runtime::build(&cut, idyllic::runtime::Runtime::Silo, &dir, "main").expect("native code");
+    assert_eq!(fed(std::process::Command::new(exe)), "hello\nthere\nthen the end\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `Std.Num.BigInt`, and `big`, which reads one from its decimal digits.
 const BIG: &str = "use Std.Num.BigInt (BigInt, fromInt, fromString, show, pow)\nuse Std.Num.BigInt as B\n\n\
                    big : String -> BigInt\nbig s = case fromString s of\n  Just x -> x\n  Nothing -> B.zero\n\n";

@@ -46,9 +46,9 @@
 --   String            strings: building, slicing, searching, splitting,
 --                     comparing, parsing a number, and their characters
 --   Char              characters: codes, ASCII classes and case, digits
---   Console           printing more than a line
+--   Console           printing more than a line, and reading by the byte
 --   Fs, Process       files, arguments and the environment, beyond the
---                     prelude's effects
+--                     prelude's effects; other programs run
 --   Bench             timing code: calibrated, warmed up,
 --                     sampled, and reported as a table
 --   Path              paths as strings: joining, splitting, normalising
