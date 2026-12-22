@@ -87,6 +87,10 @@ addU u s = if u < 0 then s else M.insert u True s
 addId : (x : Id) -> (s : Uniques) -> Uniques
 addId (Id t u) s = addU u s
 
+addAll : (us : List Int) -> (s : Uniques) -> Uniques
+addAll Nil s = s
+addAll (u :: rest) s = addAll rest (addU u s)
+
 addMaybeId : (x : Maybe Id) -> (s : Uniques) -> Uniques
 addMaybeId Nothing s = s
 addMaybeId (Just x) s = addId x s
@@ -104,7 +108,9 @@ unionU a b = M.foldr (\(k : Int) (v : Bool) (acc : Uniques) -> M.insert k True a
 -- What `t` uses that it does not bind, added to `out`.
 free : (t : HTerm) -> (out : Uniques) -> Uniques ! Div
 free HType out = out
-free (HVar x us) out = addId x out
+-- (a name with more than one meaning mentions every one of them: any may
+-- be the one the checker takes, so each comes before it)
+free (HVar x us) out = addId x (addAll us out)
 free (HLit l) out = out
 free (HPi x i g dom cod) out = unionU (free dom (freeGrade g out)) (dropMaybeId x (free cod M.empty))
 free (HLam x g ty body) out = unionU (freeOpt ty (freeGrade g out)) (dropId x (free body M.empty))
@@ -130,6 +136,12 @@ free (HHandle e hs) out = freeHandlers hs (free e out)
 free HSeqNil out = out
 free (HSeqCons h tl) out = free tl (free h out)
 free (HArray es) out = freeAll es out
+-- (what is updated is in each record's update)
+free (HUpdate e us) out = freeUpdates us out
+
+freeUpdates : (us : List (Id, HTerm)) -> (out : Uniques) -> Uniques ! Div
+freeUpdates Nil out = out
+freeUpdates ((r, u) :: rest) out = freeUpdates rest (free u out)
 
 freeOpt : (t : Maybe HTerm) -> (out : Uniques) -> Uniques ! Div
 freeOpt Nothing out = out
@@ -217,7 +229,12 @@ sccTerm (HRow ls tl) = HRow (sccAll ls) (sccOpt tl)
 sccTerm (HHandle e hs) = HHandle (sccTerm e) (sccHandlers hs)
 sccTerm (HSeqCons h tl) = HSeqCons (sccTerm h) (sccTerm tl)
 sccTerm (HArray es) = HArray (sccAll es)
+sccTerm (HUpdate e us) = HUpdate (sccTerm e) (sccUpdates us)
 sccTerm t = t
+
+sccUpdates : (us : List (Id, HTerm)) -> List (Id, HTerm) ! {Mut, Div}
+sccUpdates Nil = Nil
+sccUpdates ((r, u) :: rest) = (r, sccTerm u) :: sccUpdates rest
 
 sccOpt : (t : Maybe HTerm) -> Maybe HTerm ! {Mut, Div}
 sccOpt Nothing = Nothing

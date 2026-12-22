@@ -409,6 +409,59 @@ fn a_mutable_array_is_written_in_place() {
     assert_eq!(value(&format!("{m}arrayGet (freeze (fill (new 1000000 0) 0)) 999999")), "999999");
 }
 
+/// `forEach` over each of Std's containers: `f` of every element, for what
+/// it does, in the container's order (a map's, by key).
+#[test]
+fn for_each_does_what_it_is_given_to_each_element_in_order() {
+    let y = "use Std.Yield (Yield, yield, collect)\n\
+             use Std.Collections.List as L\nuse Std.Collections.Vector (Vector)\nuse Std.Collections.Vector as V\n\
+             use Std.Collections.Array as A\nuse Std.Collections.Vec (Vec)\nuse Std.Collections.Vec as Vec\n\
+             use Std.Collections.Tree as T\nuse Std.Collections.Set as Set\nuse Std.Collections.Map as Map\n\
+             use Std.Collections.HashMap as H\nuse Std.Maybe as M\nuse Std.Num.Nat.Nat.*\n\n";
+    let got = |e: &str| value(&format!("{y}collect (\\(u : ()) -> {e})\n"));
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield (x * 10)) #[1, 2, 3]"), "10 :: 20 :: 30 :: Nil");
+    assert_eq!(got("L.forEach (\\(x : Int) -> yield x) (Nil : List Int)"), "Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Just 4)"), "4 :: Nil");
+    assert_eq!(got("M.forEach (\\(x : Int) -> yield x) (Nothing : Maybe Int)"), "Nil");
+    assert_eq!(got("V.forEach (\\(x : Int) -> yield x) (#[1, 2, 3] : Vector Int)"), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(got("A.forEach (\\(x : Int) -> yield x) #[1; 2]"), "1 :: 2 :: Nil");
+    assert_eq!(got("Vec.forEach (\\(x : Int) -> yield x) (#[1, 2] : Vec (S (S Z)) Int)"), "1 :: 2 :: Nil");
+    assert_eq!(got("T.forEach (\\(x : Int) -> yield x) (T.fromList (5 :: 3 :: 8 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(got("Set.forEach (\\(x : Int) -> yield x) (Set.fromList (5 :: 3 :: 8 :: 3 :: Nil))"), "3 :: 5 :: 8 :: Nil");
+    assert_eq!(
+        got("Map.forEach (\\(k : Int) (v : String) -> yield (k, v)) (Map.fromList ((2, \"b\") :: (1, \"a\") :: Nil))"),
+        "(1, \"a\") :: (2, \"b\") :: Nil"
+    );
+    // a hash map's order is its hashes', so only what is visited is checked
+    assert_eq!(
+        value(&format!("{y}L.length (collect (\\(u : ()) -> H.forEach (\\(k : Int) (v : Int) -> yield (k + v)) (H.fromList ((1, 10) :: (2, 20) :: (3, 30) :: Nil))))\n")),
+        "3"
+    );
+}
+
+/// `Std.Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber`
+/// and `maximumNumber`: a number over a NaN, and `-0.0` below `0.0`.
+#[test]
+fn float_min_and_max_prefer_a_number_and_order_the_zeros() {
+    let f = "use Std.Num.Float as F\n\nnan : Float\nnan = 0.0 / 0.0\n\nnegZero : Float\nnegZero = 0.0 * (0.0 - 1.0)\n\n";
+    let all = |e: &str| value(&format!("{f}{e}\n"));
+    assert_eq!(all("(F.min 1.0 2.0 == 1.0, F.min 2.0 1.0 == 1.0, F.max 1.0 2.0 == 2.0, F.max (0.0 - 3.0) 2.5 == 2.5)"), "(True, True, True, True)");
+    assert_eq!(all("(F.min nan 1.0 == 1.0, F.min 1.0 nan == 1.0, F.max nan 1.0 == 1.0, F.max 1.0 nan == 1.0)"), "(True, True, True, True)");
+    assert_eq!(all("(F.isNaN (F.min nan nan), F.isNaN (F.max nan nan))"), "(True, True)");
+    // the sign of a zero, by which infinity one over it is
+    assert_eq!(all("(1.0 / F.min 0.0 negZero < 0.0, 1.0 / F.min negZero 0.0 < 0.0, 1.0 / F.max 0.0 negZero > 0.0, 1.0 / F.max negZero 0.0 > 0.0)"), "(True, True, True, True)");
+}
+
+/// `min` and `max` for the integers of each width, through `Std.Cmp`'s
+/// `Ord`, and for `Fin n`, whose answer is below `n` still.
+#[test]
+fn every_integer_type_has_min_and_max() {
+    let c = "use Std.Cmp (min, max, clamp)\nuse Std.Num.Fin (Fin, toInt)\nuse Std.Num.Fin.Fin.*\nuse Std.Num.Fin as Fin\n\n";
+    let all = |e: &str| value(&format!("{c}{e}\n"));
+    assert_eq!(all("(min (3 : Int8) 4, max (200 : UInt8) 7, clamp (0 : Int32) 10 42, min (5 : UInt64) 6)"), "(3, 200, 10, 5)");
+    assert_eq!(all("(toInt (Fin.min (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.max (FS (FS FZ) : Fin 3) (FS FZ)), toInt (Fin.min (FZ : Fin 3) FZ))"), "(1, 2, 0)");
+}
+
 #[test]
 fn rrb_vectors() {
     let v = "use Std.Collections.Vector (Vector, fromList, toList, len, get, set, pushBack, pushFront, popBack, popFront, append, take, drop, map, filter, foldl, reverse, range, sum, maximum, empty, isEmpty, splitAt, zip, concat, takeWhile)\n\n\
@@ -1742,4 +1795,205 @@ fn a_thread_does_only_what_the_runtime_answers() {
     let linear = "use Std.Thread as Thread\nuse Std.Collections.MArray (MArray)\n\n\
                   f : (m : [1] MArray Int) -> () ! Thread\nf m = let ch = Thread.newChannel () in Thread.send ch m\n\n1";
     assert!(rejected(linear).iter().any(|m| m.contains("linear")), "{:?}", rejected(linear));
+}
+
+/// `Std.Num.BigInt`, and `big`, which reads one from its decimal digits.
+const BIG: &str = "use Std.Num.BigInt (BigInt, fromInt, fromString, show, pow)\nuse Std.Num.BigInt as B\n\n\
+                   big : String -> BigInt\nbig s = case fromString s of\n  Just x -> x\n  Nothing -> B.zero\n\n";
+
+/// The value of `e` under [`BIG`]'s `use`s, on Glade.
+fn with_big(e: &str) -> String {
+    value(&format!("{BIG}{e}\n"))
+}
+
+/// What `e`, a `BigInt`, is in decimal.
+fn big(e: &str) -> String {
+    with_big(&format!("show ({e})")).trim_matches('"').to_string()
+}
+
+#[test]
+fn big_ints_are_made_from_ints_and_digits_and_shown() {
+    assert_eq!(big("fromInt 0"), "0");
+    assert_eq!(big("fromInt (0 - 42)"), "-42");
+    // `Int`'s ends, the smallest of which has no `Int` negation
+    assert_eq!(big("fromInt 9223372036854775807"), "9223372036854775807");
+    assert_eq!(big("fromInt (0 - 9223372036854775807 - 1)"), "-9223372036854775808");
+    assert_eq!(big("big \"-000123\""), "-123");
+    assert_eq!(big("big \"1606938044258990275541962092341162602522202993782792835301376\""), "1606938044258990275541962092341162602522202993782792835301376");
+    // a literal is one where a `BigInt` is wanted, through `fromInt`
+    assert_eq!(big("(5 : BigInt) + 7"), "12");
+    assert_eq!(with_big("display (fromInt 12) ++ \" \" ++ debug (fromInt (0 - 3))"), "\"12 -3\"");
+}
+
+#[test]
+fn big_ints_read_from_text_only_what_is_digits() {
+    let read = |s: &str| with_big(&format!("case fromString \"{s}\" of\n  Just x -> show x\n  Nothing -> \"none\""));
+    assert_eq!(read("0"), "\"0\"");
+    assert_eq!(read("-0"), "\"0\"");
+    for bad in ["", "-", "12a", "+5", " 1", "1.5", "--1"] {
+        assert_eq!(read(bad), "\"none\"", "{bad:?}");
+    }
+    // hexadecimal and the other bases, letters in either case
+    assert_eq!(with_big("case B.fromHex \"-DEADbeef\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"-3735928559\"");
+    assert_eq!(with_big("B.toHex (fromInt 3735928559)"), "\"deadbeef\"");
+    assert_eq!(with_big("B.toStringRadix 2 (fromInt (0 - 10))"), "\"-1010\"");
+    assert_eq!(with_big("B.toStringRadix 36 (fromInt 1295)"), "\"zz\"");
+    assert_eq!(with_big("case B.fromStringRadix 36 \"ZZ\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"1295\"");
+    assert_eq!(with_big("case B.fromStringRadix 8 \"8\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"none\"");
+    // round trips, through each base, of numbers of many limbs
+    let n = "(pow (fromInt 3) 100 - fromInt 1)";
+    for radix in [2, 7, 10, 16, 36] {
+        assert_eq!(
+            big(&format!("case B.fromStringRadix {radix} (B.toStringRadix {radix} (B.negate {n})) of\n  Just x -> x\n  Nothing -> B.zero")),
+            "-515377520732011331036461129765621272702107522000",
+            "base {radix}"
+        );
+    }
+}
+
+#[test]
+fn big_int_arithmetic_carries_across_limbs() {
+    assert_eq!(big("fromInt 2147483647 + fromInt 1"), "2147483648");
+    assert_eq!(big("pow (fromInt 2) 93 - fromInt 1 + fromInt 1"), "9903520314283042199192993792");
+    assert_eq!(big("pow (fromInt 2) 124 - fromInt 1"), "21267647932558653966460912964485513215");
+    assert_eq!(big("fromInt 4611686018427387903 * fromInt 4611686018427387903"), "21267647932558653957237540927630737409");
+    // past `Int`, where an `Int` would wrap
+    assert_eq!(big("fromInt 9223372036854775807 + fromInt 1"), "9223372036854775808");
+    assert_eq!(big("pow (fromInt 2) 200"), "1606938044258990275541962092341162602522202993782792835301376");
+    // the signs
+    assert_eq!(big("fromInt 5 - big \"100000000000000000000\""), "-99999999999999999995");
+    assert_eq!(big("big \"-100000000000000000000\" + big \"100000000000000000000\""), "0");
+    assert_eq!(big("big \"-100000000000000000000\" * fromInt (0 - 3)"), "300000000000000000000");
+    assert_eq!(big("B.negate (big \"-7\") * fromInt 0"), "0");
+    assert_eq!(big("B.abs (big \"-100000000000000000000\")"), "100000000000000000000");
+    assert_eq!(with_big("(B.sign (fromInt (0 - 9)), B.sign B.zero, B.sign (pow (fromInt 7) 40))"), "(-1, 0, 1)");
+}
+
+#[test]
+fn big_ints_count_a_hundred_factorial() {
+    // written once for every integer type, and run on a `BigInt`
+    let factorial = "@terminating\nfactorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n\n\
+                     factorial k = if k == 0 then 1 else k * factorial (k - 1)\n\n";
+    assert_eq!(
+        with_big(&format!("{factorial}show (factorial (fromInt 100))")).trim_matches('"'),
+        "93326215443944152681699238856266700490715968264381621468592963895217599993229915608941463976156518286253697920827223758251185210916864000000000000000000000000"
+    );
+    assert_eq!(value_on_both(&format!("{BIG}{factorial}show (factorial (fromInt 30))")), "\"265252859812191058636308480000000\"");
+}
+
+#[test]
+fn big_int_division_rounds_as_ints_do() {
+    // `/` and `%` toward zero, as `Int`'s; `divMod` toward negative infinity
+    for (a, b, quot, rem, div, modulo) in
+        [(7, 2, 3, 1, 3, 1), (-7, 2, -3, -1, -4, 1), (7, -2, -3, 1, -4, -1), (-7, -2, 3, -1, 3, -1)]
+    {
+        let x = format!("(fromInt ({a}))").replace("(-", "(0 - ");
+        let y = format!("(fromInt ({b}))").replace("(-", "(0 - ");
+        assert_eq!(
+            with_big(&format!("(toInt ({x} / {y}), toInt ({x} % {y}), toInt (B.floorDiv {x} {y}), toInt (B.floorMod {x} {y}))")),
+            format!("({quot}, {rem}, {div}, {modulo})"),
+            "{a} and {b}"
+        );
+        // and as `Int`'s own
+        assert_eq!(value(&format!("(({a}) / ({b}), ({a}) % ({b}))").replace("(-", "(0 - ")), format!("({quot}, {rem})"));
+    }
+    // many limbs over many
+    let x = "(pow (fromInt 2) 100 + fromInt 12345)";
+    let y = "(B.negate (pow (fromInt 2) 70 + fromInt 3))";
+    assert_eq!(big(&format!("{x} / {y}")), "-1073741823");
+    assert_eq!(big(&format!("{x} % {y}")), "1180591620714190090300");
+    assert_eq!(big(&format!("B.floorDiv {x} {y}")), "-1073741824");
+    assert_eq!(big(&format!("B.floorMod {x} {y}")), "-3221213127");
+    assert_eq!(big(&format!("{x} / ({x} + fromInt 1)")), "0");
+    assert_eq!(big(&format!("({x} * {y}) / {y} - {x}")), "0");
+    // quotient limbs guessed one too large, which algorithm D puts back
+    assert_eq!(
+        big("big \"73827624999109059941659622692462338269401279170252636161\" / big \"10633823986086367607184854863275098111\""),
+        "6942716476754501937"
+    );
+    assert_eq!(
+        big("big \"73827624999109059941659622692462338269401279170252636161\" % big \"10633823986086367607184854863275098111\""),
+        "1045409446618559182240170645638095154"
+    );
+}
+
+#[test]
+fn big_int_division_by_zero_stops_as_an_ints_does() {
+    for e in ["fromInt 5 / B.zero", "pow (fromInt 10) 30 % fromInt 0", "B.floorDiv (fromInt 1) B.zero", "B.sqrt (fromInt (0 - 4))"] {
+        let out = pipeline::run(&format!("{BIG}toInt ({e})\n"), &OPTS);
+        match out.evaluation {
+            Some(Evaluation::Stopped(why)) => assert!(why.contains("by zero"), "{e}: {why}"),
+            other => panic!("{e} ran to {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn big_ints_compare() {
+    assert_eq!(
+        with_big("(fromInt (0 - 1) < fromInt 1, pow (fromInt 2) 64 > pow (fromInt 2) 63, B.negate (pow (fromInt 2) 64) < B.negate (pow (fromInt 2) 63), \
+                  big \"123456789012345678901\" == big \"123456789012345678901\", big \"123456789012345678901\" != big \"123456789012345678900\", \
+                  fromInt 3 <= fromInt 3, fromInt 3 >= fromInt 4)"),
+        "(True, True, True, True, True, True, False)"
+    );
+    assert_eq!(
+        with_big("use Std.Cmp (compare)\n\n(compare (fromInt 1) (fromInt 2), compare B.zero B.zero, compare (pow (fromInt 2) 100) (fromInt (0 - 5)))"),
+        "(Less, Equal, Greater)"
+    );
+    assert_eq!(big("B.max (fromInt (0 - 7)) (fromInt 2) + B.min (pow (fromInt 2) 70) (fromInt 1)"), "3");
+}
+
+#[test]
+fn big_ints_convert_to_ints_and_floats() {
+    let exact = |e: &str| with_big(&format!("B.toIntExact ({e})"));
+    assert_eq!(exact("fromInt 9223372036854775807"), "Just 9223372036854775807");
+    assert_eq!(exact("fromInt 9223372036854775807 + fromInt 1"), "Nothing");
+    assert_eq!(exact("fromInt (0 - 9223372036854775807 - 1)"), "Just -9223372036854775808");
+    assert_eq!(exact("fromInt (0 - 9223372036854775807 - 1) - fromInt 1"), "Nothing");
+    assert_eq!(exact("B.zero"), "Just 0");
+    // `toInt` keeps the low 64 bits, as a conversion to a sized integer does
+    assert_eq!(with_big("(toInt (pow (fromInt 2) 64 + fromInt 5), toInt (fromInt 9223372036854775807 + fromInt 1), toInt (fromInt (0 - 12)))"), "(5, -9223372036854775808, -12)");
+    assert_eq!(with_big("(toFloat (pow (fromInt 2) 100), B.toFloat (fromInt (0 - 3)))"), "(1267650600228229401496703205376.0, -3.0)");
+}
+
+#[test]
+fn big_int_powers_roots_and_divisors() {
+    assert_eq!(big("pow (fromInt 3) 100"), "515377520732011331036461129765621272702107522001");
+    assert_eq!(big("pow (fromInt (0 - 2)) 3"), "-8");
+    assert_eq!(big("pow B.zero 0"), "1");
+    assert_eq!(with_big("(show (pow (fromInt 2) (0 - 1)), show (pow (fromInt (0 - 1)) (0 - 3)))"), "(\"0\", \"-1\")");
+    assert_eq!(big("B.gcd (pow (fromInt 2) 100) (pow (fromInt 6) 50)"), "1125899906842624");
+    assert_eq!(big("B.gcd (fromInt (0 - 12)) (fromInt 18)"), "6");
+    assert_eq!(big("B.gcd B.zero B.zero"), "0");
+    assert_eq!(big("B.lcm (pow (fromInt 2) 40 * fromInt 3) (pow (fromInt 2) 10 * pow (fromInt 5) 20)"), "314572800000000000000000000");
+    assert_eq!(big("B.sqrt (pow (fromInt 10) 40 + fromInt 7)"), "100000000000000000000");
+    assert_eq!(big("B.sqrt (pow (fromInt 2) 201)"), "1792728671193156477399422023278");
+    assert_eq!(with_big("(B.isEven (pow (fromInt 2) 80), B.isOdd (fromInt (0 - 3)), B.bitLength (fromInt (0 - 255)), B.bitLength B.zero)"), "(True, True, 8, 0)");
+}
+
+#[test]
+fn big_int_bits_are_twos_complement() {
+    let bits = "use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, popCount)\n\n";
+    let b = |e: &str| value(&format!("{BIG}{bits}show ({e})\n")).trim_matches('"').to_string();
+    assert_eq!(b("shl (fromInt 1) 100"), "1267650600228229401496703205376");
+    assert_eq!(b("shr (B.negate (pow (fromInt 2) 70)) 3"), "-147573952589676412928");
+    assert_eq!(b("shr (B.negate (pow (fromInt 2) 70) - fromInt 1) 70"), "-2");
+    assert_eq!(b("shr (fromInt (0 - 1)) 1000"), "-1");
+    assert_eq!(b("shl (pow (fromInt 2) 40) (0 - 38)"), "4");
+    assert_eq!(b("bitAnd (fromInt (0 - 5)) (pow (fromInt 2) 65 + fromInt 3)"), "36893488147419103235");
+    assert_eq!(b("bitOr (fromInt (0 - 5)) (pow (fromInt 2) 65)"), "-5");
+    assert_eq!(b("bitXor (B.negate (pow (fromInt 2) 64)) (pow (fromInt 2) 64 - fromInt 1)"), "-1");
+    assert_eq!(b("bitNot (pow (fromInt 2) 64)"), "-18446744073709551617");
+    assert_eq!(value(&format!("{BIG}{bits}(popCount (pow (fromInt 2) 100 - fromInt 1), popCount (fromInt (0 - 5)), B.testBit (fromInt (0 - 2)) 0, B.testBit (fromInt (0 - 2)) 500)\n")), "(100, 2, False, True)");
+}
+
+#[test]
+fn big_ints_hash_by_value() {
+    // equal values made differently hash alike, as a `HashMap` needs
+    assert_eq!(
+        with_big("use Std.Hash (hash)\nuse Std.Collections.HashMap as HashMap\n\n\
+                  (hash (pow (fromInt 2) 100) == hash (big \"1267650600228229401496703205376\"), hash (fromInt 1) == hash (fromInt (0 - 1)), \
+                  HashMap.lookup (pow (fromInt 10) 30) (HashMap.insert (big \"1000000000000000000000000000000\") 7 (HashMap.insert (fromInt 3) 1 HashMap.empty)))"),
+        "(True, False, Just 7)"
+    );
 }

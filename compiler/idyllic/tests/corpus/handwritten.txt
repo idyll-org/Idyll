@@ -3386,3 +3386,9 @@ g1 {a} x n = hh n
   where hh : Int -> List (K a)
         hh m = if m <= 0 then Nil else (ap (\y -> key y) x) :: hh (m - 1)
 g1 3 2
+%%%
+-- NaN: every ordered comparison with it is false, and only != is true; through PartialOrd's defaults too
+nan : Float
+nan = 0.0 / 0.0
+
+(nan < 1.0, nan <= 1.0, nan > 1.0, nan >= 1.0, 1.0 <= nan, nan == nan, nan != nan, toFloat32 nan <= 1.0, Just nan <= Just 1.0, 1.0 <= 1.0, Just 2.0 >= Just 1.0)

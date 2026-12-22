@@ -238,7 +238,7 @@ fn a_manifest_chooses_the_backend() {
     assert_eq!(release.fallback(), None);
 
     // A flag beats the manifest.
-    let flagged = Resolved::resolve(Profile::Release, &dir, ProfileConfig { backend: Some(Backend::Glade) });
+    let flagged = Resolved::resolve(Profile::Release, &dir, ProfileConfig { backend: Some(Backend::Glade), sample: None });
     assert_eq!(flagged.backend, Backend::Glade);
 
     std::fs::remove_dir_all(&dir).ok();

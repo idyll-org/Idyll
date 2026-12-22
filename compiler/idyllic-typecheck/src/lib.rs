@@ -155,8 +155,13 @@ pub struct Usage {
     /// makes, as they came, made into one row where it is needed (see
     /// [`elab`]).  Effects happen once, where the term is evaluated, so they
     /// are not scaled by a grade: using a result twice does not run the
-    /// computation twice.
+    /// computation twice.  A row with nothing in it is not kept, as there
+    /// may be one for each application in the term, and a long one, a list
+    /// literal of thousands, would carry them all.
     effects: Vec<Rc<Value>>,
+    /// Whether the term calls something, whatever its row (see
+    /// [`Self::calls`]).
+    calls: bool,
 }
 
 impl Usage {
@@ -174,9 +179,11 @@ impl Usage {
         Usage { unknown: true, ..Usage::default() }
     }
 
-    /// Having the effects in a row.
+    /// A call's: having the effects in its row, if it has any.
     pub fn effect(row: Rc<Value>) -> Usage {
-        Usage { effects: vec![row], ..Usage::default() }
+        let mut usage = Usage { calls: true, ..Usage::default() };
+        usage.add_effect(row);
+        usage
     }
 
     /// Having the effects in `row` as well, if it has any.
@@ -188,7 +195,16 @@ impl Usage {
 
     /// Remove the effects, where a lambda (or a definition) ends.
     pub fn take_effects(&mut self) -> Vec<Rc<Value>> {
+        self.calls = false;
         std::mem::take(&mut self.effects)
+    }
+
+    /// Whether the term calls something, or has effects: a `let` runs such
+    /// a right-hand side whether its value is used or not (see
+    /// `Checker::leave_groups`), as it did when every call kept its row in
+    /// [`Self::effects`], an empty one too.
+    pub fn calls(&self) -> bool {
+        self.calls || !self.effects.is_empty()
     }
 
     pub fn is_unknown(&self) -> bool {
@@ -215,6 +231,7 @@ impl Usage {
             self.counts.insert(k, a.join(b));
         }
         self.unknown |= other.unknown;
+        self.calls |= other.calls;
         // either alternative's effects may happen
         self.effects.extend(other.effects);
         self
@@ -230,13 +247,27 @@ impl Usage {
 impl std::ops::Add for Usage {
     type Output = Usage;
 
-    fn add(mut self, other: Usage) -> Usage {
+    /// The smaller of the two is added to the larger, counts and effects
+    /// each: a long term, a list literal of thousands, adds up its uses an
+    /// application at a time, each its own and those of all after it, and
+    /// walking the larger each time would make that quadratic.  (Counts add
+    /// either way round; the effects stay in the order they came.)
+    fn add(mut self, mut other: Usage) -> Usage {
+        if self.counts.len() < other.counts.len() {
+            std::mem::swap(&mut self.counts, &mut other.counts);
+        }
         for (k, g) in other.counts {
             let slot = self.counts.entry(k).or_default();
             *slot = std::mem::take(slot) + g;
         }
         self.unknown |= other.unknown;
-        self.effects.extend(other.effects);
+        self.calls |= other.calls;
+        if self.effects.len() < other.effects.len() {
+            other.effects.splice(0..0, std::mem::take(&mut self.effects));
+            self.effects = other.effects;
+        } else {
+            self.effects.extend(other.effects);
+        }
         self
     }
 }
@@ -367,6 +398,11 @@ pub enum TypeErrorKind {
     /// more than one meaning of an overloaded name still fits once its
     /// definition is checked
     AmbiguousName { name: String, wanted: Option<Rc<Core>>, fitting: usize, candidates: Vec<String>, example: String },
+    /// `{ e | x = v }` of several records with the fields named, where
+    /// what `e`'s type is is not known: the records
+    UnknownRecord { records: Vec<String> },
+    /// the same, where `e`'s type is none of them: it, and the records
+    NotOneOfTheRecords { ty: Rc<Core>, records: Vec<String> },
     /// an explicit `_` that unification filled in
     HoleSolved { ty: Rc<Core>, solution: Rc<Core> },
     /// an explicit `_` that nothing determined
@@ -658,6 +694,15 @@ impl TypeError {
                         candidates.join("\n  ")
                     ))
             }
+            TypeErrorKind::UnknownRecord { records } => {
+                Diagnostic::error(format!("which record this updates is not known here: {} have the fields it names", records.join(", ")))
+                    .label(here, "the type of what is updated is not worked out yet")
+                    .help(format!("say which with a type annotation, as in `{{ (e : {}) | .. }}`", records[0]))
+            }
+            TypeErrorKind::NotOneOfTheRecords { ty, records } => {
+                Diagnostic::error(format!("`{ty}` is not a record with the fields this updates"))
+                    .label(here, format!("updates a field that {} have", records.join(", ")))
+            }
             TypeErrorKind::NoInstance { wanted, deep } => {
                 let wanted = wanted.to_string();
                 let article = if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
@@ -948,7 +993,7 @@ impl TypeError {
                 .help("at the top of a program, only the effects in Eff are handled, by the runtime"),
             TypeErrorKind::NotASequence(ty) => Diagnostic::error("a sequence literal needs a sequence type")
                 .label(here, format!("the type wanted here is {ty}, which #[..] cannot build"))
-                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is"),
+                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is, and can be matched with #[..] too; or has an instance of Sequence, as Std's Vector has, which builds one but is no pattern"),
             TypeErrorKind::BadSeq { data, why } => {
                 Diagnostic::error(format!("{data} cannot be built with #[..]")).label(here, why.clone())
             }
@@ -1139,6 +1184,16 @@ impl Ctx {
         self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
     }
 
+    /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
+    /// when something asks for it: a `let` the [`typer::Typer`] goes under.
+    /// Only the Typer may use it, see [`Env::push_later`] for why; the
+    /// elaborator binds a value it has evaluated.
+    pub(crate) fn grow_later(&mut self, hint: &str, ty: VTy, rhs: Rc<Core>) {
+        self.lvl += 1;
+        self.env = self.env.push_later(rhs);
+        self.binders.push(Binder { info: BinderInfo::Defined, name: hint.to_string(), ty, key: None, grade: None, auto: false });
+    }
+
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
     /// non-dependent arrow: it still occupies a slot so that indices line up,
     /// it just is not nameable.
@@ -1223,8 +1278,8 @@ impl Ctx {
     }
 
     /// The value in a slot.
-    fn value(&self, lvl: Lvl) -> Rc<Value> {
-        self.env.get(self.lvl - lvl - 1).expect("a slot of this context")
+    fn value(&self, chk: &Checker, lvl: Lvl) -> Rc<Value> {
+        self.env.get(self.lvl - lvl - 1, chk).expect("a slot of this context")
     }
 
     /// The slot a name refers to, if it is a variable nothing has defined.
@@ -1354,6 +1409,9 @@ pub struct Checker {
     forced: HashMap<NodeId, usize>,
     /// The constructor chosen for each overloaded pattern.
     pattern_choice: HashMap<NodeId, usize>,
+    /// The record chosen for each update of one of several records, by
+    /// the update's node (see [`hir::TermKind::Update`]).
+    update_choice: HashMap<NodeId, usize>,
     /// The terms put off until their definition has been checked (see
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
@@ -1553,6 +1611,10 @@ pub struct TypeCheckResult {
     pub natives: HashMap<usize, natives::NativeInfo>,
     /// Side table: node id to type, for every node the checker visited.
     pub node_types: Vec<Option<Rc<Core>>>,
+    /// What was chosen where the renamer left a choice: the meaning of each
+    /// overloaded name (by the node it is written at), and the record of
+    /// each update of one of several records (by the update's node).
+    pub choices: HashMap<NodeId, usize>,
     /// The final metacontext, so callers can inspect what was solved.
     pub metas: Vec<MetaEntry>,
     pub errors: Vec<TypeError>,
@@ -1637,6 +1699,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         infer_spine: 0,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
+        update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
         chosen: HashMap::new(),
@@ -1948,6 +2011,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let ctors = tc.ctors.clone();
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
+    let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
     let metas = tc.metas.clone();
     let mut errors = std::mem::take(&mut tc.errors);
     for e in &mut errors {
@@ -1970,6 +2034,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         type_constructors,
         natives,
         node_types,
+        choices,
         metas,
         errors,
         symbols,
