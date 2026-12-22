@@ -210,7 +210,7 @@ impl Checker {
         let value = self.eval(&d.ctx.env, &core);
         if let MetaEntry::Unsolved(info) = &self.metas[d.meta] {
             let info = info.clone();
-            self.metas[d.meta] = MetaEntry::Solved(value, info);
+            self.set_solved(d.meta, value, info);
         }
         self.chosen.insert(d.meta, (core, d.ctx.lvl));
     }

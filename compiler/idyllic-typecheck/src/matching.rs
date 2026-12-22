@@ -1399,7 +1399,7 @@ impl Checker {
     pub(super) fn abandon(&mut self, ty: &VTy) {
         if let Value::Flex(m, _) = &*self.force(ty.clone()) {
             if let super::MetaEntry::Unsolved(info) = &self.metas[*m] {
-                self.metas[*m] = super::MetaEntry::Solved(Rc::new(Value::Error), info.clone());
+                self.set_solved(*m, Rc::new(Value::Error), info.clone());
             }
         }
     }

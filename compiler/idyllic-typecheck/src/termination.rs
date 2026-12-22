@@ -268,6 +268,7 @@ impl Checker {
             for (u, core) in members {
                 let (arity, body) = lambdas_of(core);
                 Rc::make_mut(&mut self.transparent).insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
+                self.unfoldings += 1;
             }
         }
         ended
@@ -363,6 +364,7 @@ impl Checker {
             if self.hints.contains(u) && !self.transparent.contains_key(u) {
                 let (arity, body) = lambdas_of(core);
                 Rc::make_mut(&mut self.transparent).insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: true });
+                self.unfoldings += 1;
             }
         }
     }
