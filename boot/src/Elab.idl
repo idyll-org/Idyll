@@ -40,7 +40,8 @@ use Value.Value.*
 use Value.Elim.*
 use Value.Closure.*
 use Value as V
-use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Undecided)
+use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided)
+use State.Want.*
 use State.Entry.*
 use State.Info.*
 use State.MetaEntry.*
@@ -2513,11 +2514,18 @@ use Target.*
 
 -- One equation on its way: its clause, its place, the patterns for
 -- arguments not bound yet, patterns and what they match not yet settled,
--- names settled, and dot patterns to check.
-record Problem = { pClause : HClause, pIndex : Int, pPending : List HPat, pConstraints : List (HPat, Target), pBindings : List (Id, Target), pDots : List (HTerm, Target) }
+-- names settled, and dot patterns to check; and the slot each of the
+-- clause's own patterns was matched against, in their order, what the
+-- equations under a `with` match theirs against (`pTops`).
+record Problem = { pClause : HClause, pIndex : Int, pPending : List HPat, pConstraints : List (HPat, Target), pBindings : List (Id, Target), pDots : List (HTerm, Target), pTops : List Int }
 
 newProblem : (c : HClause) -> (i : Int) -> (pending : List HPat) -> (cs : List (HPat, Target)) -> Problem
-newProblem c i pending cs = Problem { pClause = c, pIndex = i, pPending = pending, pConstraints = cs, pBindings = Nil, pDots = Nil }
+newProblem c i pending cs = Problem { pClause = c, pIndex = i, pPending = pending, pConstraints = cs, pBindings = Nil, pDots = Nil, pTops = topSlots cs }
+
+topSlots : (cs : List (HPat, Target)) -> List Int
+topSlots Nil = Nil
+topSlots ((p, TSlot k) :: rest) = k :: topSlots rest
+topSlots ((p, TValue v ty) :: rest) = topSlots rest
 
 -- What one match has found out along the way.
 record Matcher = { mUsed : Ref (Map Int Bool), mShadowed : Ref (Map Int Bool), mMissing : Ref Bool, mArgs : Ref (List Int), mArgTypes : Ref (List Value), mUnnamed : Ref (Map Int Bool), mQuantified : Ref (List (String, Int)), mAbsurd : Ref Bool, mFailed : Ref Bool }
@@ -2540,17 +2548,33 @@ clauseRhs (HClause ps r) = r
 
 -- A function defined by equations, against its type.
 elabMatch : (t : Tc) -> (ctx : Ctx) -> (clauses : List HClause) -> (goal : Value) -> (Core, Usage) ! Checks
-elabMatch t ctx clauses goal =
-  let arity = (case clauses of { c :: rest -> explicitPatterns (clausePats c); Nil -> 0 }) in
-  let problems = matchProblems t clauses arity 0 in
-  let failed = V.lengthL problems < V.lengthL clauses in
-  runMatch t ctx clauses problems goal Nil failed
+elabMatch t ctx clauses0 goal = case unfoldMatchPatterns t ctx clauses0 of
+  (clauses, aside) ->
+    let arity = (case clauses of { c :: rest -> explicitPatterns (clausePats c); Nil -> 0 }) in
+    let problems = matchProblems t clauses aside arity 0 in
+    let failed = V.lengthL problems < V.lengthL clauses in
+    runMatch t ctx clauses problems goal Nil failed
 
-matchProblems : (t : Tc) -> (cs : List HClause) -> (arity : Int) -> (i : Int) -> List Problem ! Checks
-matchProblems t Nil arity i = Nil
-matchProblems t (c :: rest) arity i =
-  if explicitPatterns (clausePats c) == arity then newProblem c i (clausePats c) Nil :: matchProblems t rest arity (i + 1)
-  else let _ = err t "ClauseArity" in matchProblems t rest arity (i + 1)
+-- (a clause set aside, `aside`, one of whose patterns names a definition
+-- that does not unfold, is said so already)
+matchProblems : (t : Tc) -> (cs : List HClause) -> (aside : List Bool) -> (arity : Int) -> (i : Int) -> List Problem ! Checks
+matchProblems t Nil aside arity i = Nil
+matchProblems t (c :: rest) aside arity i =
+  if firstOr False aside then matchProblems t rest (tailOf aside) arity (i + 1)
+  else if explicitPatterns (clausePats c) == arity then newProblem c i (clausePats c) Nil :: matchProblems t rest (tailOf aside) arity (i + 1)
+  else let _ = err t "ClauseArity" in matchProblems t rest (tailOf aside) arity (i + 1)
+
+firstOr : {a : Type} -> (x : a) -> (xs : List a) -> a
+firstOr x Nil = x
+firstOr x (y :: rest) = y
+
+tailOf : {a : Type} -> (xs : List a) -> List a
+tailOf Nil = Nil
+tailOf (x :: rest) = rest
+
+anyTrue : (bs : List Bool) -> Bool
+anyTrue Nil = False
+anyTrue (b :: rest) = if b then True else anyTrue rest
 
 -- A function defined by equations with no signature.
 inferMatch : (t : Tc) -> (ctx : Ctx) -> (clauses : List HClause) -> (Core, Value, Usage) ! Checks
@@ -2589,8 +2613,10 @@ boundSlot ctx x = case M.lookup (idUnique x) ctx.names of
 
 -- `case scrutinee of clauses`.
 caseOf : (t : Tc) -> (ctx : Ctx) -> (scrutinee : HTerm) -> (clauses : List HClause) -> (expected : Maybe Value) -> (Core, Value, Usage) ! Checks
-caseOf t ctx scrutinee clauses expected =
-  case infer t ctx scrutinee of
+caseOf t ctx scrutinee clauses0 expected =
+  case unfoldMatchPatterns t ctx clauses0 of
+   (clauses, aside) ->
+    case infer t ctx scrutinee of
     (sc0, sty0, su0) ->
       case insert t ctx sc0 sty0 su0 of
         (sc, sty, su) ->
@@ -2599,7 +2625,7 @@ caseOf t ctx scrutinee clauses expected =
             _ ->
               let goal = (case expected of { Just ty -> ty; Nothing -> eval t ctx.env (freshMeta t ctx "the type of this case") }) in
               let boolOk = (if anyBoolPattern clauses then unify t ctx.lvl sty (VLitTy C.bBool) else True) in
-              if boolOk then (let _ = refineScrutinee t ctx sty clauses in caseOn t ctx scrutinee clauses sc sty su goal)
+              if boolOk then (let _ = refineScrutinee t ctx sty clauses in caseOn t ctx scrutinee clauses aside sc sty su goal)
               else
                 let _ = err t "Mismatch" in
                 let _ = abandon t goal in
@@ -2703,35 +2729,31 @@ anyBoolPattern Nil = False
 anyBoolPattern (HClause (p :: ps) r :: rest) = (case peel p of { HPLit (LBool b) -> True; _ -> False }) or anyBoolPattern rest
 anyBoolPattern (c :: rest) = anyBoolPattern rest
 
-caseProblems : (cs : List HClause) -> (slot : Int) -> (i : Int) -> List Problem
-caseProblems Nil slot i = Nil
-caseProblems (c :: rest) slot i = newProblem c i Nil (patTargets (clausePats c) slot) :: caseProblems rest slot (i + 1)
+caseProblems : (cs : List HClause) -> (aside : List Bool) -> (slot : Int) -> (i : Int) -> List Problem
+caseProblems Nil aside slot i = Nil
+caseProblems (c :: rest) aside slot i =
+  if firstOr False aside then caseProblems rest (tailOf aside) slot (i + 1)
+  else newProblem c i Nil (patTargets (clausePats c) slot) :: caseProblems rest (tailOf aside) slot (i + 1)
 
 patTargets : (ps : List HPat) -> (slot : Int) -> List (HPat, Target)
 patTargets Nil slot = Nil
 patTargets (p :: rest) slot = (p, TSlot slot) :: patTargets rest slot
 
-caseOn : (t : Tc) -> (ctx : Ctx) -> (scrutinee : HTerm) -> (clauses : List HClause) -> (sc : Core) -> (sty : Value) -> (su : Usage) -> (goal : Value) -> (Core, Value, Usage) ! Checks
-caseOn t ctx scrutinee clauses sc sty su goal =
+caseOn : (t : Tc) -> (ctx : Ctx) -> (scrutinee : HTerm) -> (clauses : List HClause) -> (aside : List Bool) -> (sc : Core) -> (sty : Value) -> (su : Usage) -> (goal : Value) -> (Core, Value, Usage) ! Checks
+caseOn t ctx scrutinee clauses aside sc sty su goal =
+  let failed = anyTrue aside in
   let variable = (case scrutinee of
     HVar x us -> (case effectsOf t su of { Nothing -> boundSlot ctx x; Just e -> Nothing })
     _ -> Nothing) in
   case variable of
-    Just k -> (case runMatch t ctx clauses (caseProblems clauses k 0) goal (k :: Nil) False of
+    Just k -> (case runMatch t ctx clauses (caseProblems clauses aside k 0) goal (k :: Nil) failed of
       (core, u) -> (core, goal, u))
     Nothing ->
       let key = T.freshKey t in
-      let isFieldless = fieldless t sty in
-      -- (in a linear module, or of a linear type, the fields have the
-      -- default grade, and say so where they are used too often)
-      let inferredG = (if isFieldless then False else (if G.eq (defaultGrade t) G.any then (if isLinear t sty then False else True) else False)) in
-      let gm = (if isFieldless then (Just (V.polyValue (V.polyConstant G.one)), 0 - 1)
-        else if inferredG then (case inferredGrade t ctx "the matched value" of { (c, v) -> (Just v, metaOfCore c) })
-        else (Nothing, 0 - 1)) in
-      (case gm of
+      (case scrutineeGrade t ctx sty "the matched value" of
         (grade, meta) ->
           let ctx2 = T.bindKeyed ctx key "_" sty grade in
-          (case runMatch t ctx2 clauses (caseProblems clauses ctx.lvl 0) goal (ctx.lvl :: Nil) False of
+          (case runMatch t ctx2 clauses (caseProblems clauses aside ctx.lvl 0) goal (ctx.lvl :: Nil) failed of
             (core, u0) ->
               case uTake u0 (Just key) of
                 (u1, n0) ->
@@ -2741,6 +2763,21 @@ caseOn t ctx scrutinee clauses sc sty su goal =
 metaOfCore : (c : Core) -> Int
 metaOfCore (CMeta m) = m
 metaOfCore c = 0 - 1
+
+-- The grade of the variable a matched value of type `sty` is bound to, and
+-- the metavariable it is (or `-1`), `name` saying what it is the grade
+-- of. A value with nothing inside (a truth value, a number, an
+-- enumeration's) is looked at once, which is all a match does with it;
+-- one with fields has the tightest grade its fields' uses allow. (In a
+-- linear module, or of a linear type, the fields have the default grade,
+-- and say so where they are used too often.)
+scrutineeGrade : (t : Tc) -> (ctx : Ctx) -> (sty : Value) -> (name : String) -> (Maybe Value, Int) ! Checks
+scrutineeGrade t ctx sty name =
+  let isFieldless = fieldless t sty in
+  let inferredG = (if isFieldless then False else (if G.eq (defaultGrade t) G.any then (if isLinear t sty then False else True) else False)) in
+  if isFieldless then (Just (V.polyValue (V.polyConstant G.one)), 0 - 1)
+  else if inferredG then (case inferredGrade t ctx name of { (c, v) -> (Just v, metaOfCore c) })
+  else (Nothing, 0 - 1)
 
 runMatch : (t : Tc) -> (ctx : Ctx) -> (clauses : List HClause) -> (problems : List Problem) -> (goal : Value) -> (args : List Int) -> (failed : Bool) -> (Core, Usage) ! Checks
 runMatch t ctx clauses problems goal args failed0 =
@@ -2865,13 +2902,13 @@ introProblems t m Nil icit lvl = Nil
 introProblems t m (p :: rest) icit lvl = case p.pPending of
   pat :: more ->
     (case takes pat icit of
-      Just q -> { p | pPending = more, pConstraints = V.snoc p.pConstraints (q, TSlot lvl) } :: introProblems t m rest icit lvl
+      Just q -> { p | pPending = more, pConstraints = V.snoc p.pConstraints (q, TSlot lvl), pTops = V.snoc p.pTops lvl } :: introProblems t m rest icit lvl
       Nothing ->
         (if icit == Explicit then
            let _ = err t "MisplacedImplicitPattern" in
            let _ = setRef m.mFailed True in
            let q = (case pat of { HPImplicit i inner -> inner; _ -> pat }) in
-           { p | pPending = more, pConstraints = V.snoc p.pConstraints (q, TSlot lvl) } :: introProblems t m rest icit lvl
+           { p | pPending = more, pConstraints = V.snoc p.pConstraints (q, TSlot lvl), pTops = V.snoc p.pTops lvl } :: introProblems t m rest icit lvl
          else p :: introProblems t m rest icit lvl))
   Nil -> p :: introProblems t m rest icit lvl
 
@@ -2974,7 +3011,10 @@ cannotSplit t v = case v of
 
 -- Whether a clause no case reached at least makes sense.
 plausible : (t : Tc) -> (ctx : Ctx) -> (m : Matcher) -> (c : HClause) -> Bool ! Checks
-plausible t ctx m c = plausibleEach t ctx (clausePats c) (getRef m.mArgTypes)
+plausible t ctx m c =
+  -- (an equation under a `with` has the patterns of the one above it too)
+  if V.lengthL (clausePats c) != V.lengthL (getRef m.mArgTypes) then True
+  else plausibleEach t ctx (clausePats c) (getRef m.mArgTypes)
 
 plausibleEach : (t : Tc) -> (ctx : Ctx) -> (ps : List HPat) -> (tys : List Value) -> Bool ! Checks
 plausibleEach t ctx (p :: ps) (ty :: tys) = case peel p of
@@ -3041,11 +3081,308 @@ leaf t m ctx problems goal = case problems of
             let bu = (case rhs of
               HPlain e -> check t inner e goal
               HGuarded gs -> guards t m inner gs rest goal
+              HWith e cs -> withOf t inner p.pClause p.pTops (keptArgs p.pTops (getRef m.mArgs)) e cs goal
               HImpossible -> (CError, uUnknown)) in
             (case bu of
               (body, u0) ->
                 let u = leaveLets t inner (V.reverseL lets) u0 in
                 (letsAround (V.reverseL lets) body, u))))
+
+elemInt : (x : Int) -> (xs : List Int) -> Bool
+elemInt x Nil = False
+elemInt x (y :: rest) = if x == y then True else elemInt x rest
+
+-- The slots of `tops` that are the matcher's arguments.
+keptArgs : (tops : List Int) -> (args : List Int) -> List Int
+keptArgs Nil args = Nil
+keptArgs (k :: rest) args = if elemInt k args then k :: keptArgs rest args else keptArgs rest args
+
+-- `f ps with e`, and the equations under it (`with_of`): `e` is checked
+-- where `f ps`'s names are bound, and the goal has each occurrence of it
+-- made a new variable, `w`, which those equations match against, each
+-- having matched what `f ps` matched (in `tops`, the slot of each of `ps`)
+-- first. Matching `w` refines the context as matching anything does: a
+-- view, whose indices say what the variables it was made of are, tells the
+-- checker what they are (docs/VIEWS.md). Their cases are covered among
+-- themselves, as a `case`'s are.
+withOf : (t : Tc) -> (ctx : Ctx) -> (parent : HClause) -> (tops : List Int) -> (args : List Int) -> (scrutinee : HTerm) -> (clauses0 : List HClause) -> (goal : Value) -> (Core, Usage) ! Checks
+withOf t ctx parent tops args scrutinee clauses0 goal = case unfoldMatchPatterns t ctx clauses0 of
+  (clauses, aside) -> (case infer t ctx scrutinee of
+    (sc0, sty0, su0) -> (case insert t ctx sc0 sty0 su0 of
+      (sc, sty, su) -> (case force t sty of
+        VError -> let _ = abandon t goal in (CError, uUnknown)
+        _ ->
+          -- a variable is matched where it is, as a `case` matches one:
+          -- what its equations learn of it, everything that mentions it
+          -- learns
+          let variable = (case scrutinee of
+            HVar x us -> (case effectsOf t su of { Nothing -> boundSlot ctx x; Just e -> Nothing })
+            _ -> Nothing) in
+          (case variable of
+            Just k -> (case withProblems t parent tops k clauses aside 0 of
+              (problems, failed) -> runMatch t ctx clauses problems goal (V.snoc args k) (if anyTrue aside then True else failed))
+            Nothing ->
+              -- the goal, with what is matched made the new variable
+              -- wherever it is written
+              let eCore = quote t ctx.lvl (eval t ctx.env sc) in
+              let goalCore = abstractOver (quote t ctx.lvl goal) eCore in
+              let key = T.freshKey t in
+              (case scrutineeGrade t ctx sty "what `with` matches" of
+                (grade, meta) ->
+                  let w = ctx.lvl in
+                  let ctx2 = T.bindKeyed ctx key "_" sty grade in
+                  let goal2 = eval t ctx2.env goalCore in
+                  (case withProblems t parent tops w clauses aside 0 of
+                    (problems, failed) -> (case runMatch t ctx2 clauses problems goal2 (V.snoc args w) (if anyTrue aside then True else failed) of
+                      (core, u0) -> (case uTake u0 (Just key) of
+                        -- what `e` uses, as often as `w` is used
+                        (u1, n0) ->
+                          let n = (if meta >= 0 then (let _ = settleGrade t meta (if u1.unknown then Nothing else Just n0) False in renormalise t n0) else n0) in
+                          (CLet "_" sc core, uAdd u1 (uScale su n))))))))))
+
+-- The equations under a `with`, as problems (`with_problems`): each one's
+-- patterns against those of the equation above, `parent`, in order (an
+-- implicit one, `{p}`, against an implicit pattern of `parent`'s, which it
+-- may leave out), and then its last against what `with` matches, in slot
+-- `w`. And whether one was set aside, for having the wrong number.
+withProblems : (t : Tc) -> (parent : HClause) -> (tops : List Int) -> (w : Int) -> (clauses : List HClause) -> (aside : List Bool) -> (i : Int) -> (List Problem, Bool) ! Checks
+withProblems t parent tops w Nil aside i = (Nil, False)
+withProblems t parent tops w (c :: rest) aside i =
+  if firstOr False aside then (case withProblems t parent tops w rest (tailOf aside) (i + 1) of (ps, f) -> (ps, f))
+  else (case withProblem t parent tops w c i of
+    (here, bad) -> (case withProblems t parent tops w rest (tailOf aside) (i + 1) of
+      (ps, f) -> (V.appendL here ps, if bad then True else f)))
+
+withProblem : (t : Tc) -> (parent : HClause) -> (tops : List Int) -> (w : Int) -> (c : HClause) -> (i : Int) -> (List Problem, Bool) ! Checks
+withProblem t parent tops w c i = case lastAndRest (clausePats c) of
+  Nothing -> (Nil, False)
+  Just (last, own) ->
+    let parentPats = clausePats parent in
+    (case withTargets t parentPats tops own True Nil of
+      (cs, left, ok) ->
+        if (case left of { Nil -> False; _ -> True }) or (if ok then False else True) then
+          let _ = (if ok or V.lengthL own < explicitPatterns parentPats then err t "ClauseArity" else ()) in
+          (Nil, True)
+        else ({ newProblem c i Nil (V.snoc cs (last, TSlot w)) | pTops = V.snoc tops w } :: Nil, False))
+
+-- A list's last element, and the ones before it.
+lastAndRest : {a : Type} -> (xs : List a) -> Maybe (a, List a)
+lastAndRest Nil = Nothing
+lastAndRest (x :: rest) = case lastAndRest rest of
+  Nothing -> Just (x, Nil)
+  Just (l, init) -> Just (l, x :: init)
+
+-- The parent's patterns, each with its slot, against the clause's `given`:
+-- what each of the clause's is matched against, what is left of them, and
+-- whether they fit.
+withTargets : (t : Tc) -> (parentPats : List HPat) -> (tops : List Int) -> (given : List HPat) -> (ok : Bool) -> (acc : List (HPat, Target)) -> (List (HPat, Target), List HPat, Bool) ! Checks
+withTargets t (q :: qs) (k :: ks) given ok acc = case q of
+  HPImplicit icit q0 -> (case given of
+    HPImplicit i2 inner :: more -> if i2 == icit then withTargets t qs ks more ok (V.snoc acc (inner, TSlot k)) else withTargets t qs ks given ok acc
+    _ -> withTargets t qs ks given ok acc)
+  _ -> (case given of
+    HPImplicit i2 inner :: more -> let _ = err t "MisplacedImplicitPattern" in withTargets t qs ks more False acc
+    p :: more -> withTargets t qs ks more ok (V.snoc acc (p, TSlot k))
+    Nil -> withTargets t qs ks Nil False acc)
+withTargets t qs ks given ok acc = (acc, given, ok)
+
+-- `body`, a term of some context, as a term of that context with one more
+-- variable, the last: wherever `body` has `e` (a term of the same
+-- context), it has that variable instead. What a `with` matches is
+-- abstracted from the goal so (`abstract_over`).
+abstractOver : (body : Core) -> (e : Core) -> Core ! {Mut, Div}
+abstractOver body e =
+  let cache = newRef M.empty in
+  C.transform (\c d -> if C.same c (shiftedBy cache e d) then Just (CVar d "w") else (case c of
+      CVar i x -> if i >= d then Just (CVar (i + 1) x) else Nothing
+      _ -> Nothing)) 0 body
+
+-- `e` under `d` binders more, kept in `cache`.
+shiftedBy : (cache : Ref (Map Int Core)) -> (e : Core) -> (d : Int) -> Core ! {Mut, Div}
+shiftedBy cache e d = case M.lookup d (getRef cache) of
+  Just s -> s
+  Nothing ->
+    let s = C.transform (\c dep -> case c of
+      CVar i x -> if i >= dep then Just (CVar (i + d) x) else Nothing
+      _ -> Nothing) 0 e in
+    let _ = setRef cache (M.insert d s (getRef cache)) in
+    s
+
+-- ---------------------------------------------------------------------------
+-- Definitions a pattern may name: `@match_pattern` (`match_patterns.rs`,
+-- docs/VIEWS.md). Where a pattern names one, `f two` or `f (succ2 n)`,
+-- matching unfolds it: its value, under its arguments, must be made of
+-- constructors, literals and those arguments, each explicit one at most
+-- once, and the pattern is that, with the patterns given for the
+-- arguments where they are.
+-- ---------------------------------------------------------------------------
+
+-- `clauses`, with each pattern that names such a definition unfolded, and
+-- for each whether one of its could not be (which has been reported: the
+-- clause is to be set aside, as one with the wrong number of patterns is);
+-- as they are, none set aside, where none names one.
+unfoldMatchPatterns : (t : Tc) -> (ctx : Ctx) -> (clauses : List HClause) -> (List HClause, List Bool) ! Checks
+unfoldMatchPatterns t ctx clauses =
+  let mps = T.matchPatterns t in
+  if M.null mps then (clauses, Nil)
+  else if clausesNameOne mps clauses then unfoldClauses t ctx mps clauses
+  else (clauses, Nil)
+
+clausesNameOne : (mps : Map Int Bool) -> (cs : List HClause) -> Bool
+clausesNameOne mps Nil = False
+clausesNameOne mps (HClause ps r :: rest) = if anyNamesOne mps ps then True else clausesNameOne mps rest
+
+anyNamesOne : (mps : Map Int Bool) -> (ps : List HPat) -> Bool
+anyNamesOne mps Nil = False
+anyNamesOne mps (p :: rest) = if namesOne mps p then True else anyNamesOne mps rest
+
+-- Whether a pattern names a definition `@match_pattern` lets one name,
+-- anywhere inside it.
+namesOne : (mps : Map Int Bool) -> (p : HPat) -> Bool
+namesOne mps (HPCon c us ps) = if M.member (idUnique c) mps then True else anyNamesOne mps ps
+namesOne mps (HPSeqCons h tl) = if namesOne mps h then True else namesOne mps tl
+namesOne mps (HPAs x q) = namesOne mps q
+namesOne mps (HPImplicit i q) = namesOne mps q
+namesOne mps p = False
+
+unfoldClauses : (t : Tc) -> (ctx : Ctx) -> (mps : Map Int Bool) -> (cs : List HClause) -> (List HClause, List Bool) ! Checks
+unfoldClauses t ctx mps Nil = (Nil, Nil)
+unfoldClauses t ctx mps (HClause ps r :: rest) =
+  let bad = newRef False in
+  let ps2 = unfoldPatterns t ctx mps bad ps in
+  let b = getRef bad in
+  case unfoldClauses t ctx mps rest of
+    (cs, bs) -> (HClause ps2 r :: cs, b :: bs)
+
+unfoldPatterns : (t : Tc) -> (ctx : Ctx) -> (mps : Map Int Bool) -> (bad : Ref Bool) -> (ps : List HPat) -> List HPat ! Checks
+unfoldPatterns t ctx mps bad Nil = Nil
+unfoldPatterns t ctx mps bad (p :: rest) =
+  let q = unfoldPattern t ctx mps bad p in
+  q :: unfoldPatterns t ctx mps bad rest
+
+unfoldPattern : (t : Tc) -> (ctx : Ctx) -> (mps : Map Int Bool) -> (bad : Ref Bool) -> (p : HPat) -> HPat ! Checks
+unfoldPattern t ctx mps bad p = case p of
+  HPCon c us ps ->
+    let ps2 = unfoldPatterns t ctx mps bad ps in
+    if M.member (idUnique c) mps then (case unfoldDefinition t ctx c ps2 of
+      Just q -> q
+      Nothing -> let _ = setRef bad True in HPWild)
+    else HPCon c us ps2
+  HPSeqCons h tl ->
+    let h2 = unfoldPattern t ctx mps bad h in
+    HPSeqCons h2 (unfoldPattern t ctx mps bad tl)
+  HPAs x q -> HPAs x (unfoldPattern t ctx mps bad q)
+  HPImplicit i q -> HPImplicit i (unfoldPattern t ctx mps bad q)
+  other -> other
+
+-- What a definition's value is, under its arguments: a constructor with
+-- what is under its fields, a literal, or an argument, by position (and
+-- whether that one is explicit).
+data Unfolded = UCon Int String (List Unfolded) | ULit Lit | UArg Int Bool
+
+use Unfolded.*
+
+-- The pattern `c args` is, `c` a definition `@match_pattern` lets a
+-- pattern name; or nothing, with what is wrong reported.
+unfoldDefinition : (t : Tc) -> (ctx : Ctx) -> (c : Id) -> (args : List HPat) -> Maybe HPat ! Checks
+unfoldDefinition t ctx c args = case lookup t ctx c of
+  Found core ty u ->
+    -- its arguments, as variables past the end of the context
+    (case underArgs t (eval t ctx.env core) ty ctx.lvl 0 Nil of
+      (value, explicit) ->
+        -- (it takes as many as `explicit`, and the pattern gives as many as `args`)
+        if V.lengthL args != V.lengthL explicit then notAMatchPattern t
+        else (case unfoldedOf t ctx.lvl explicit value of
+          Nothing -> notAMatchPattern t
+          Just shape ->
+            let slots = newRef (givenSlots args) in
+            (case placeUnfolded shape explicit slots of
+              Nothing -> notAMatchPattern t
+              Just pat ->
+                -- an argument its value never mentions binds nothing, and
+                -- can only be `_`
+                if leftOverPattern (getRef slots) then notAMatchPattern t else Just pat)))
+  _ -> Nothing
+
+notAMatchPattern : (t : Tc) -> Maybe HPat ! Checks
+notAMatchPattern t = let _ = err t "NotAMatchPattern" in Nothing
+
+givenSlots : (ps : List HPat) -> List (Maybe HPat)
+givenSlots Nil = Nil
+givenSlots (p :: rest) = Just p :: givenSlots rest
+
+leftOverPattern : (slots : List (Maybe HPat)) -> Bool
+leftOverPattern Nil = False
+leftOverPattern (Just HPWild :: rest) = leftOverPattern rest
+leftOverPattern (Just p :: rest) = True
+leftOverPattern (Nothing :: rest) = leftOverPattern rest
+
+-- A definition's value applied to a variable for each of its parameters,
+-- from level `lvl` on: that, and the positions of the explicit ones.
+underArgs : (t : Tc) -> (value : Value) -> (ty : Value) -> (lvl : Int) -> (position : Int) -> (explicit : List Int) -> (Value, List Int) ! Checks
+underArgs t value ty lvl position explicit = case force t ty of
+  VPi name icit g it dom cod ->
+    let x = V.vvar lvl name in
+    let value2 = E.applySpine t value (EApp x :: Nil) in
+    underArgs t value2 (apply t cod x) (lvl + 1) (position + 1) (if icit == Explicit then V.snoc explicit position else explicit)
+  _ -> (value, explicit)
+
+-- What `v`, a definition's value under arguments that are the variables
+-- from `base` on, is made of.
+unfoldedOf : (t : Tc) -> (base : Int) -> (explicit : List Int) -> (v : Value) -> Maybe Unfolded ! Checks
+unfoldedOf t base explicit v = case force t v of
+  VLit l -> Just (ULit l)
+  VRigid l x Nil -> if l >= base then Just (UArg (l - base) (elemInt (l - base) explicit)) else Nothing
+  VOpaque u name sp -> (case M.lookup u (getRef t.ctors) of
+    Just info -> (case unfoldedFields t base explicit (E.dropL info.ciParams sp) of
+      Just fields -> Just (UCon u name fields)
+      Nothing -> Nothing)
+    Nothing -> Nothing)
+  _ -> Nothing
+
+unfoldedFields : (t : Tc) -> (base : Int) -> (explicit : List Int) -> (sp : List Elim) -> Maybe (List Unfolded) ! Checks
+unfoldedFields t base explicit Nil = Just Nil
+unfoldedFields t base explicit (EApp a :: rest) = case unfoldedOf t base explicit a of
+  Just f -> (case unfoldedFields t base explicit rest of
+    Just fs -> Just (f :: fs)
+    Nothing -> Nothing)
+  Nothing -> Nothing
+unfoldedFields t base explicit (e :: rest) = Nothing
+
+-- The pattern an unfolded value is, the patterns `slots` given for the
+-- explicit arguments (each taken once) where those are.
+placeUnfolded : (shape : Unfolded) -> (explicit : List Int) -> (slots : Ref (List (Maybe HPat))) -> Maybe HPat ! Checks
+placeUnfolded (ULit l) explicit slots = Just (HPLit l)
+placeUnfolded (UArg i False) explicit slots = Just HPWild
+placeUnfolded (UArg i True) explicit slots =
+  let k = indexOfInt i explicit 0 in
+  (case takeSlot (getRef slots) k of
+    (Just p, rest) -> let _ = setRef slots rest in Just p
+    -- (it unfolds to one of its arguments twice)
+    (Nothing, rest) -> Nothing)
+placeUnfolded (UCon u name fields) explicit slots = case placeAll fields explicit slots of
+  Just ps -> Just (HPCon (Id name u) Nil ps)
+  Nothing -> Nothing
+
+placeAll : (fs : List Unfolded) -> (explicit : List Int) -> (slots : Ref (List (Maybe HPat))) -> Maybe (List HPat) ! Checks
+placeAll Nil explicit slots = Just Nil
+placeAll (f :: rest) explicit slots = case placeUnfolded f explicit slots of
+  Just p -> (case placeAll rest explicit slots of
+    Just ps -> Just (p :: ps)
+    Nothing -> Nothing)
+  Nothing -> Nothing
+
+indexOfInt : (x : Int) -> (xs : List Int) -> (i : Int) -> Int
+indexOfInt x Nil i = 0 - 1
+indexOfInt x (y :: rest) i = if x == y then i else indexOfInt x rest (i + 1)
+
+-- The `k`th slot, and the slots with it taken.
+takeSlot : (slots : List (Maybe HPat)) -> (k : Int) -> (Maybe HPat, List (Maybe HPat))
+takeSlot Nil k = (Nothing, Nil)
+takeSlot (s :: rest) k =
+  if k == 0 then (s, Nothing :: rest)
+  else (case takeSlot rest (k - 1) of
+    (found, more) -> (found, s :: more))
 
 shadowEach : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (ps : List Problem) -> () ! Checks
 shadowEach t m ctx Nil = ()
@@ -5276,18 +5613,24 @@ sharesFrom t a ty l = case force t ty of
 
 -- An implicit argument `given` inserted for the parameter `name` of a
 -- function type whose body is `cod`, a type: if the function may share a
--- value of that type, the argument is to be no linear type, which is
--- checked once what it is is known.
+-- value of that type, the argument is to be no linear type; if it compacts
+-- one (`compacts`), a type a compact region may hold. Each is checked once
+-- what it is is known.
 @pub
 noteLinearWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (dom : Value) -> (cod : Closure) -> (given : Value) -> () ! Checks
 noteLinearWant t ctx name dom cod given =
   let isType = (case force t dom of { VType n -> True; _ -> False }) in
-  if (if isType then shares t ctx.lvl name cod else False) then
-    T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name }))
+  if isType then
+    let _ = (if shares t ctx.lvl name cod then pushWant t ctx name given Unshared else ()) in
+    (if compacts t ctx.lvl name cod then pushWant t ctx name given Compactable else ())
   else ()
 
--- The type parameters given what may be linear types: each that is one is
--- an error.
+pushWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (given : Value) -> (w : Want) -> () ! Checks
+pushWant t ctx name given w =
+  T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name, lwWant = w }))
+
+-- The type parameters given what may be linear types, or what a compact
+-- region may not hold: each that is one is an error.
 checkLinearWants : (t : Tc) -> () ! Checks
 checkLinearWants t =
   let ws = T.linearWants t in
@@ -5297,7 +5640,11 @@ checkLinearWants t =
 wantsEach : (t : Tc) -> (ws : List LinearWant) -> () ! Checks
 wantsEach t Nil = ()
 wantsEach t (w :: rest) =
-  let _ = (if isLinear t w.lwGiven then err t "LinearInstance" else ()) in
+  let _ = (case w.lwWant of
+    Unshared -> if isLinear t w.lwGiven then err t "LinearInstance" else ()
+    Compactable -> (case uncompactable t w.lwGiven of
+      Just what -> err t "Uncompactable"
+      Nothing -> ())) in
   wantsEach t rest
 
 -- The variables a `let` bound, from level `from` of `ctx` on, used in its
@@ -5396,3 +5743,139 @@ linearUsage t ctx name ty used =
     let once = (case V.polyAsConstant used of { Just g -> G.fits g atMostOnce; Nothing -> False }) in
     let _ = (if (if once then False else undecidedTy t ty) then T.setUndecided t (V.snoc (T.undecided t) (Undecided { udCtx = ctx, udName = name, udTy = ty, udUsed = Just used })) else ()) in
     False
+
+-- ---------------------------------------------------------------------------
+-- Compact regions (`compact.rs`): a compact region is memory the collector
+-- never looks inside, so nothing in it may change or point back out: no
+-- `Ref`, mutable array, thread, channel or `TVar`, and no function. An
+-- implicit type parameter of a function type whose result, through its
+-- arrows and effects, is or holds a `Compact` of something mentioning it
+-- (`compacts`) is to be given a type a region may hold: noted where it is
+-- given, beside the linear-type want (`noteLinearWant`, `Compactable`), and
+-- checked when the definition closes (`uncompactable`). A type still unknown
+-- then, a variable, is taken to be fine: it is checked where it is known.
+-- ---------------------------------------------------------------------------
+
+-- Whether a function type, after its implicit type parameter `name` bound
+-- at `lvl` (its body `cod`), answers a `Compact` that holds values of that
+-- type.
+compacts : (t : Tc) -> (lvl : Int) -> (name : String) -> (cod : Closure) -> Bool ! Checks
+compacts t lvl name cod = compactsFrom t lvl (apply t cod (V.vvar lvl name)) (lvl + 1)
+
+compactsFrom : (t : Tc) -> (a : Int) -> (ty : Value) -> (l : Int) -> Bool ! Checks
+compactsFrom t a ty l = case splitComp t (force t ty) of
+  (body, effects) -> (case force t body of
+    VPi name icit grade it dom cod -> compactsFrom t a (apply t cod (V.vvar l name)) (l + 1)
+    forced -> compactOf t forced a)
+
+-- Whether `ty` is, or holds, a `Compact` of something that mentions the
+-- type variable at `a`.
+compactOf : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
+compactOf t ty a = case force t ty of
+  VOpaque u n spine ->
+    if M.lookup u (getRef t.natives) == Just "Compact" then anyMentionsVar t (appArgs spine) a
+    else anyCompactOf t (appArgs spine) a
+  VBoxTy g inner -> compactOf t inner a
+  VComp inner r -> compactOf t inner a
+  _ -> False
+
+anyCompactOf : (t : Tc) -> (xs : List Value) -> (a : Int) -> Bool ! Checks
+anyCompactOf t Nil a = False
+anyCompactOf t (x :: rest) a = if compactOf t x a then True else anyCompactOf t rest a
+
+-- Whether the type variable at `a` is in `ty`: as a data type's or a native
+-- type's argument, in a box, or itself (applied or not).
+mentionsVar : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
+mentionsVar t ty a = case force t ty of
+  VRigid l n spine -> if l == a then True else anyMentionsVar t (appArgs spine) a
+  VOpaque u n spine -> anyMentionsVar t (appArgs spine) a
+  VBoxTy g inner -> mentionsVar t inner a
+  VComp inner r -> mentionsVar t inner a
+  _ -> False
+
+anyMentionsVar : (t : Tc) -> (xs : List Value) -> (a : Int) -> Bool ! Checks
+anyMentionsVar t Nil a = False
+anyMentionsVar t (x :: rest) a = if mentionsVar t x a then True else anyMentionsVar t rest a
+
+-- What a value of type `ty` could hold that a compact region may not, if
+-- anything: looking through boxes, native types' arguments and the fields
+-- of data types, with their arguments in place. A variable is taken to be
+-- fine; a `Compact` is, having been checked when it was made.
+uncompactable : (t : Tc) -> (ty : Value) -> Maybe String ! Checks
+uncompactable t ty = uncompactableIn t ty Nil
+
+-- The same, `seen` being the data types being looked into, so that a
+-- recursive one is looked into once (its arguments are still looked at).
+uncompactableIn : (t : Tc) -> (ty : Value) -> (seen : List Int) -> Maybe String ! Checks
+uncompactableIn t ty seen = case force t ty of
+  VPi name icit grade it dom cod -> Just "a function"
+  VBoxTy g inner -> uncompactableIn t inner seen
+  VComp inner r -> uncompactableIn t inner seen
+  VOpaque u n spine ->
+    let args = appArgs spine in
+    (case M.lookup u (getRef t.natives) of
+      Just native ->
+        if native == "Ref" then Just "a Ref"
+        else if native == "MArray" then Just "a mutable array"
+        else if native == "Task" then Just "a thread"
+        else if native == "Channel" then Just "a channel"
+        else if native == "TVar" then Just "a TVar"
+        else if native == "Compact" then Nothing
+        else firstUncompactable t args seen
+      Nothing ->
+        if M.member u (getRef t.datas) then
+          (if seenData u seen then firstUncompactable t args seen
+          else firstUncompactable t (compactFields t (M.getOr Nil u (getRef t.datas)) args) (u :: seen))
+        else Nothing)
+  _ -> Nothing
+
+firstUncompactable : (t : Tc) -> (xs : List Value) -> (seen : List Int) -> Maybe String ! Checks
+firstUncompactable t Nil seen = Nothing
+firstUncompactable t (x :: rest) seen = case uncompactableIn t x seen of
+  Just what -> Just what
+  Nothing -> firstUncompactable t rest seen
+
+seenData : (u : Int) -> (seen : List Int) -> Bool
+seenData u Nil = False
+seenData u (s :: rest) = if s == u then True else seenData u rest
+
+-- The types of the fields of the constructors `cs` of a data type, its
+-- arguments `args` in place of its parameters: those there at run time
+-- (explicit, at a grade other than `0`). Each binder a constructor's result
+-- type is applied to as it is, at some place, is given the argument at that
+-- place (`compactGiven`); any other is a variable.
+compactFields : (t : Tc) -> (cs : List Int) -> (args : List Value) -> List Value ! Checks
+compactFields t Nil args = Nil
+compactFields t (c :: rest) args = case M.lookup c (getRef t.constants) of
+  Nothing -> compactFields t rest args
+  Just ty ->
+    let given = compactGiven t ty 0 args in
+    V.appendL (ctorFieldTys t ty 0 given) (compactFields t rest args)
+
+compactGiven : (t : Tc) -> (ty : Value) -> (l : Int) -> (args : List Value) -> Map Int Value ! Checks
+compactGiven t ty l args = case force t ty of
+  VPi name icit grade it dom cod -> compactGiven t (apply t cod (V.vvar l name)) (l + 1) args
+  VOpaque u n spine -> givenAt t (appArgs spine) 0 l args M.empty
+  _ -> M.empty
+
+givenAt : (t : Tc) -> (xs : List Value) -> (at : Int) -> (l : Int) -> (args : List Value) -> (acc : Map Int Value) -> Map Int Value ! Checks
+givenAt t Nil at l args acc = acc
+givenAt t (x :: rest) at l args acc =
+  let acc1 = (case force t x of
+    VRigid b n Nil -> (if b < l then (case argAt args at of
+      Just v -> M.insert b v acc
+      Nothing -> acc) else acc)
+    _ -> acc) in
+  givenAt t rest (at + 1) l args acc1
+
+argAt : (xs : List Value) -> (at : Int) -> Maybe Value
+argAt Nil at = Nothing
+argAt (x :: rest) at = if at == 0 then Just x else argAt rest (at - 1)
+
+ctorFieldTys : (t : Tc) -> (ty : Value) -> (l : Int) -> (given : Map Int Value) -> List Value ! Checks
+ctorFieldTys t ty l given = case force t ty of
+  VPi name icit grade it dom cod ->
+    let erased = (case constantOf t grade of { Just g -> G.isZero g; Nothing -> False }) in
+    let rest = ctorFieldTys t (apply t cod (M.getOr (V.vvar l name) l given)) (l + 1) given in
+    if (if icit == Explicit then (if erased then False else True) else False) then dom :: rest else rest
+  _ -> Nil
