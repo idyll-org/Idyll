@@ -604,7 +604,19 @@ impl Checker {
                     // a number is read at the type of what it is matched
                     // against, as it is anywhere else (see `literals`)
                     let read = match &*self.force(ty.clone()) {
-                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => self.read_number(pat.id, lit, *b),
+                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => {
+                            let read = self.read_number(pat.id, lit, *b);
+                            // a number its type cannot hold, `300` at `Int8`:
+                            // reported (by `read_number`), and the equation
+                            // set aside, as one with a pattern of the wrong
+                            // type is; matched as the number it wraps to, it
+                            // would be split on for ever, no clause ever
+                            // wanting that number as written
+                            if !super::literals::same_number(lit, &read) {
+                                return Step::Failed;
+                            }
+                            read
+                        }
                         _ => lit.clone(),
                     };
                     let lit = &read;
