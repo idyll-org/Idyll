@@ -22,7 +22,7 @@ use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
 use Token (Kind, Tok)
 use Token.Kind.*
-use Parse (Env, declared)
+use Parse (Env, declared, negatives)
 use Parse.Res.*
 use Items (top, build)
 use Literal as L
@@ -86,8 +86,8 @@ parsedOf src =
   if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then Refused
   else
     let unsure = V.any (floatUnsure src) (Lexed.toks lx) in
-    let toks = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
-    let env = Env { src = src, toks = toks, fixities = declared src toks } in
+    let written = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
+    let env = Env { src = src, toks = negatives src written, fixities = declared src written } in
     case top env 0 0 of
       No -> if unsure then Unsure else Refused
       Yes ats j n ->

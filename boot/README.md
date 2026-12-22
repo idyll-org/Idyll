@@ -324,6 +324,10 @@ the language's roadmap. So far:
   checked first, without it: `mapP (\p -> ..) parser` fails where
   `via parser (\p -> ..)` works.
 - A constructor's field cannot be a tuple type written bare: `C (A, B)`.
+- A tuple was taken apart only by a `case` until lambdas and `let` took
+  patterns, `\(a, b) -> ..`, `let (a, b) = e in ..`; boot/ still has
+  `\(s : (Bool, Maybe a)) -> case s of ..` in places. A negative number
+  was `0 - 1` until `-1` was one.
 - `++.` cannot be an operator's name.
 - `record` cannot be a name, and there is no `not`: `if b then False else
   True`, or a function of one's own.
