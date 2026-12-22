@@ -209,6 +209,8 @@ const PARSE_CORNERS: &[&str] = &[
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
     "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    // a qualified name is a field, alone and in a tuple's type
+    "data T = C M.Loc | D (String, M.Loc) M.Loc Int | E M.f (M.Loc)",
     "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
     // negative numbers: a `-` right before a number, and not right after an
     // operand, is its sign
@@ -311,6 +313,8 @@ const RENAME_CORNERS: &[&str] = &[
     "module M where\n  x = 1\nuse M (x)\nx = 2\ny = x",
     "module A where\n  f = 1\nmodule B where\n  f = 2\nuse A (f)\nuse B (f)\ng = f",
     "data T = C Int\nuse T.*\nmodule M where\n  data U = C Int\nuse M.U.*\nf (C x) = x",
+    // a constructor's field named by a qualified name
+    "module M where\n  data Loc = Loc Int\ndata T = C M.Loc | D (Int, M.Loc)\nuse T.*\nf (C (M.Loc.Loc n)) = n",
     // records built, read, updated and matched, and done wrongly
     "record Point = { x : Int, y : Int }\np = Point { x = 1, y = 2 }\nq = p.x\nr = { p | y = 3 }\nf (Point { x = a }) = a\ng : Point -> Int\ng pt = pt.y",
     "record P = { x : Int }\nrecord Q = { x : Int }\nf p = p.x",

@@ -26,7 +26,9 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("readLine", 1),
     ("readExact", 1),
     ("readToString", 1),
+    ("readBytes", 1),
     ("writeString", 2),
+    ("writeBytes", 2),
     ("appendString", 2),
     ("removeFile", 1),
     ("createDir", 1),
@@ -39,8 +41,11 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("exists", 1),
     ("isFile", 1),
     ("isDir", 1),
+    ("metadata", 1),
     ("exit", 1),
     ("currentPid", 1),
+    ("currentExe", 1),
+    ("currentDir", 1),
     ("argv", 1),
     ("getEnv", 1),
     ("setEnv", 2),
@@ -372,6 +377,10 @@ impl World {
                 return Some(Err(Stop::Exit(i32::try_from(*code).unwrap_or(1))));
             }
             ("currentPid", [_]) => Answer::Int(i64::from(std::process::id())),
+            // the reference interpreter's own executable, as Glade answers
+            // its own
+            ("currentExe", [_]) => Answer::str(std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()),
+            ("currentDir", [_]) => Answer::str(std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default()),
             ("argv", [_]) => Answer::Array(self.args.iter().map(|a| Answer::str(a.as_str())).collect()),
             ("getEnv", [Str(name)]) => {
                 std::env::var(&**name).map_or_else(|_| Answer::nothing(), |v| Answer::just(Answer::str(v)))
@@ -440,7 +449,16 @@ impl World {
             ("ffiReadText" | "ffiFailure", _) => Answer::str(""),
             // Fs
             ("readToString", [Str(path)]) => Answer::result(std::fs::read_to_string(&**path), Answer::str),
+            ("readBytes", [Str(path)]) => Answer::result(std::fs::read(&**path), Answer::Bytes),
             ("writeString", [Str(path), Str(text)]) => Answer::result(std::fs::write(&**path, text.as_bytes()), unit),
+            ("writeBytes", [Str(path), Arg::Seq(bytes)]) => {
+                let mut out = Vec::with_capacity(bytes.len());
+                for b in bytes {
+                    let Int(b) = b else { return None };
+                    out.push(*b as u8);
+                }
+                Answer::result(std::fs::write(&**path, out), unit)
+            }
             ("appendString", [Str(path), Str(text)]) => {
                 let appended = std::fs::OpenOptions::new()
                     .append(true)
@@ -470,6 +488,26 @@ impl World {
             ("exists", [Str(path)]) => Answer::Bool(std::path::Path::new(&**path).exists()),
             ("isFile", [Str(path)]) => Answer::Bool(std::path::Path::new(&**path).is_file()),
             ("isDir", [Str(path)]) => Answer::Bool(std::path::Path::new(&**path).is_dir()),
+            // a `FileMeta`, its fields in the order the prelude declares them,
+            // as the runtimes' `file-meta` has them
+            ("metadata", [Str(path)]) => Answer::result(std::fs::metadata(&**path), |md| {
+                let modified = md
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_millis() as i64);
+                Answer::Con(
+                    "FileMeta",
+                    0,
+                    vec![
+                        Answer::Bool(md.is_file()),
+                        Answer::Bool(md.is_dir()),
+                        Answer::Int(md.len() as i64),
+                        Answer::Bool(md.permissions().readonly()),
+                        Answer::Int(modified),
+                    ],
+                )
+            }),
             // Test
             ("fail", [Str(message)]) => return Some(Err(Stop::Failed(message.to_string()))),
             // what the prelude's `Abort` does unhandled: the message, as an

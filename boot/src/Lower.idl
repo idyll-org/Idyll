@@ -4952,10 +4952,12 @@ pushShow l sym x k body =
 nativeOps : List (String, String)
 nativeOps =
   ("putStr", "Console.writeOutput") :: ("putErr", "Console.writeError") :: ("readLine", "Console.readLine") :: ("readExact", "Console.readExact") ::
-  ("readToString", "Fs.readToString") :: ("writeString", "Fs.writeString") :: ("appendString", "Fs.appendString") :: ("removeFile", "Fs.removeFile") ::
+  ("readToString", "Fs.readToString") :: ("readBytes", "Fs.readBytes") :: ("writeString", "Fs.writeString") :: ("writeBytes", "Fs.writeBytes") ::
+  ("appendString", "Fs.appendString") :: ("removeFile", "Fs.removeFile") ::
   ("createDir", "Fs.createDir") :: ("createDirAll", "Fs.createDirAll") :: ("removeDir", "Fs.removeDir") :: ("removeDirAll", "Fs.removeDirAll") ::
   ("rename", "Fs.rename") :: ("copy", "Fs.copy") :: ("listDir", "Fs.readDir") :: ("exists", "Fs.exists") :: ("isFile", "Fs.isFile") :: ("isDir", "Fs.isDir") ::
-  ("exit", "Process.exit") :: ("currentPid", "Process.currentPid") :: ("argv", "Process.argv") :: ("getEnv", "Process.getEnv") :: ("setEnv", "Process.setEnv") ::
+  ("metadata", "Fs.metadata") ::
+  ("exit", "Process.exit") :: ("currentPid", "Process.currentPid") :: ("currentExe", "Process.currentExe") :: ("currentDir", "Process.currentDir") :: ("argv", "Process.argv") :: ("getEnv", "Process.getEnv") :: ("setEnv", "Process.setEnv") ::
   ("removeEnv", "Process.removeEnv") :: ("isTerminal", "Process.isTerminal") :: ("ffiOpen", "Process.ffiOpen") :: ("ffiSymbol", "Process.ffiSymbol") ::
   ("ffiAlloc", "Process.ffiAlloc") :: ("ffiFree", "Process.ffiFree") :: ("ffiWriteInts", "Process.ffiWriteInts") :: ("ffiReadInts", "Process.ffiReadInts") ::
   ("ffiWriteFloats", "Process.ffiWriteFloats") :: ("ffiReadFloats", "Process.ffiReadFloats") :: ("ffiReadText", "Process.ffiReadText") ::
@@ -4969,7 +4971,8 @@ lookupString k ((a, b) :: rest) = if a == k then Just b else lookupString k rest
 
 -- The roles the prelude's types play, by their paths there.
 roles : List (String, String)
-roles = ("none", "Maybe.Nothing") :: ("some", "Maybe.Just") :: ("err", "Result.Err") :: ("ok", "Result.Ok") :: ("nil", "List.Nil") :: ("cons", "List.::") :: Nil
+roles = ("none", "Maybe.Nothing") :: ("some", "Maybe.Just") :: ("err", "Result.Err") :: ("ok", "Result.Ok") :: ("nil", "List.Nil") :: ("cons", "List.::") ::
+  ("file-meta", "FileMeta.FileMeta") :: Nil
 
 -- The table: data types, roles, effects and native operations.
 declarations : (l : Lw) -> (entry : Symbol) -> (answer : Bool) -> Program ! Checks

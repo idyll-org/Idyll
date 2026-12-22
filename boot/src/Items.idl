@@ -618,13 +618,14 @@ block : {a : Type} -> (p : P a) -> P a
 block p = orElse (laidOut p) (braces p)
 
 -- `data List a = Nil | Cons a (List a)`, or with its constructors' types.
--- A field is an atom: a name, `Type`, `()`, or a type in parentheses, a
--- tuple's among them, `W (Int, Bool)`.
+-- A field is an atom: a name, a qualified one among them, `C M.Loc`,
+-- `Type`, `()`, or a type in parentheses, a tuple's among them,
+-- `W (Int, Bool)`.
 dataItem : P Item
 dataItem e i n =
   let unit = via (both (just KLParen) (just KRParen)) (\x -> TLit LUnit) in
   let parenthesised = mapP tupleTerm (parens (sepBy True False term (just KComma))) in
-  let field = choice (via (namedAny (KUpper :: KLower :: Nil)) var :: via (just KType) (\t -> TType) :: unit :: parenthesised :: Nil) in
+  let field = choice (via (namedAny (KUpper :: KLower :: KQualUpper :: KQualLower :: Nil)) var :: via (just KType) (\t -> TType) :: unit :: parenthesised :: Nil) in
   let name = orElse upper (parens constructor) in
   -- a constructor's attributes: its `@cfg`s, which say whether it is one
   -- at all, and any other, for a derive to read, which go with it

@@ -136,6 +136,15 @@ fn a_tuple_type_is_a_field_with_no_more_parentheses() {
 }
 
 #[test]
+fn a_qualified_type_is_a_field_too() {
+    // `M.Loc` is one atom, alone and inside a tuple's type
+    let src = "module M where\n  data Loc = Loc Int\n\ndata T = C M.Loc | D (String, M.Loc) Int\n\nuse T.*\n\nf : T -> Int\nf (C (M.Loc.Loc n)) = n\nf (D (s, M.Loc.Loc n) m) = n + m\n\n";
+    let out = run(src);
+    assert!(out.diagnostics.is_empty(), "{:?}", diags(&out));
+    assert_eq!(result(&format!("{src}f (C (M.Loc.Loc 2)) + f (D (\"x\", M.Loc.Loc 3) 4)")), "9 : Int");
+}
+
+#[test]
 fn a_constructor_is_a_function_too() {
     assert_eq!(result(&format!("{MAYBE}(\\(f : Int -> Maybe Int) -> f 2) Just")), "Just 2 : Maybe Int");
 }
