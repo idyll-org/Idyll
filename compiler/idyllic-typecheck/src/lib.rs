@@ -115,6 +115,7 @@ mod matching;
 pub mod natives;
 mod overloads;
 pub mod packages;
+pub mod persistent;
 pub mod prune;
 mod positivity;
 mod sequences;
@@ -307,11 +308,15 @@ pub struct MetaInfo {
 #[derive(Clone, Debug)]
 pub struct MetaTy {
     /// the name and type of every slot of the context, by level
-    pub types: Rc<Vec<(String, VTy)>>,
+    pub types: Types,
     /// the levels of the bound variables the meta was applied to
     pub spine: Vec<Lvl>,
     pub ty: VTy,
 }
+
+/// The name (for display) and type of every slot of a context, by level:
+/// persistent, so that a meta can keep its context's for nothing.
+pub type Types = persistent::PVec<(String, VTy)>;
 
 #[derive(Clone, Debug)]
 pub enum MetaEntry {
@@ -1068,13 +1073,11 @@ impl BinderInfo {
     }
 }
 
-/// One slot of the context.
+/// One slot of the context, but for its name and type, which are in
+/// [`Ctx::types`].
 #[derive(Clone)]
 struct Binder {
     info: BinderInfo,
-    /// for display
-    name: String,
-    ty: VTy,
     /// The unique a use of this slot is charged to.  Usually that of the
     /// name that bound it; a pattern variable standing for a slot the match
     /// compiler made is charged to that slot's own key instead, so the grade
@@ -1106,14 +1109,35 @@ enum Entry {
 /// and the binding's value for a transparent definition, which then unfolds
 /// during unification.  Matching can turn the one into the other: once a
 /// variable is known to be `S n`, it is defined as that (see [`matching`]).
+///
+/// A context is copied wherever a binder is opened and kept by every meta
+/// made in it, and a linked program's holds every top-level definition it
+/// sees, so everything held per slot is persistent (see [`persistent`]):
+/// copying one is O(1), not O(slots). For the same reason what would take a
+/// walk over every slot is kept as slots are pushed: a slot is its entry in
+/// `binders` and its name and type in `types`, and `bound`, `autos` and
+/// `vars` are indexes of them. Each change to a slot (`grow`, `grow_later`,
+/// `auto_bound`, and `refine` in [`matching`], which sets types and defines
+/// what it solved) keeps them all in step.
 #[derive(Clone)]
 pub struct Ctx {
     lvl: Lvl,
     env: Env,
     /// outermost first, so the index is the level
-    binders: Vec<Binder>,
+    binders: persistent::PVec<Binder>,
     /// by name unique
-    names: HashMap<usize, Entry>,
+    names: persistent::PMap<Entry>,
+    /// the name and type of each slot, by level, as `binders`: kept apart
+    /// for a meta to share (see [`MetaTy::types`])
+    types: Types,
+    /// the levels of the slots whose values the types do not know
+    /// ([`BinderInfo::unknown`]), ascending
+    bound: persistent::PVec<Lvl>,
+    /// the levels of the auto binders ([`Binder::auto`]), ascending
+    autos: persistent::PVec<Lvl>,
+    /// every slot as itself, a variable named as its binder: what a
+    /// substitution of a few of them starts from (see `sigma_env`)
+    vars: Env,
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
@@ -1128,8 +1152,14 @@ impl Ctx {
         }
         let mut binders = self.binders.clone();
         binders.truncate(lvl);
+        let mut types = self.types.clone();
+        types.truncate(lvl);
+        let mut bound = self.bound.clone();
+        bound.truncate(bound.binary_search(&lvl).unwrap_or_else(|i| i));
+        let mut autos = self.autos.clone();
+        autos.truncate(autos.binary_search(&lvl).unwrap_or_else(|i| i));
         let splits = self.splits.iter().filter(|(l, _)| **l < lvl).map(|(l, s)| (*l, s.clone())).collect();
-        Ctx { lvl, env: self.env.outer(self.lvl - lvl), binders, names: self.names.clone(), splits }
+        Ctx { lvl, env: self.env.outer(self.lvl - lvl), vars: self.vars.outer(self.lvl - lvl), binders, names: self.names.clone(), types, bound, autos, splits }
     }
 
     /// The context every module starts in: the primitive type constants (each
@@ -1138,7 +1168,7 @@ impl Ctx {
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
         let mut ctx =
-            Ctx { lvl: 0, env: Env::empty(), binders: Vec::new(), names: HashMap::new(), splits: HashMap::new() };
+            Ctx { lvl: 0, env: Env::empty(), vars: Env::empty(), binders: Default::default(), names: Default::default(), types: Types::new(), bound: Default::default(), autos: Default::default(), splits: HashMap::new() };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {
@@ -1179,9 +1209,14 @@ impl Ctx {
 
     /// The same, with no name, and this context itself.
     fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
+        if info.unknown() {
+            self.bound.push_back(self.lvl);
+        }
+        self.vars = self.vars.push(vvar(self.lvl, hint));
         self.lvl += 1;
         self.env = self.env.push(value);
-        self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
+        self.types.push_back((hint.to_string(), ty));
+        self.binders.push_back(Binder { info, key: None, grade: None, auto: false });
     }
 
     /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
@@ -1189,9 +1224,11 @@ impl Ctx {
     /// Only the Typer may use it, see [`Env::push_later`] for why; the
     /// elaborator binds a value it has evaluated.
     pub(crate) fn grow_later(&mut self, hint: &str, ty: VTy, rhs: Rc<Core>) {
+        self.vars = self.vars.push(vvar(self.lvl, hint));
         self.lvl += 1;
         self.env = self.env.push_later(rhs);
-        self.binders.push(Binder { info: BinderInfo::Defined, name: hint.to_string(), ty, key: None, grade: None, auto: false });
+        self.types.push_back((hint.to_string(), ty));
+        self.binders.push_back(Binder { info: BinderInfo::Defined, key: None, grade: None, auto: false });
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
@@ -1212,7 +1249,7 @@ impl Ctx {
 
     /// Record the grade of the innermost slot.
     fn graded(mut self, grade: &Rc<Value>) -> Ctx {
-        if let Some(b) = self.binders.last_mut() {
+        if let Some(b) = self.binders.back_mut() {
             b.grade = Some(grade.clone());
         }
         self
@@ -1220,7 +1257,10 @@ impl Ctx {
 
     /// The last binder, as an auto binder: what a search may find.
     fn auto_bound(mut self) -> Ctx {
-        if let Some(b) = self.binders.last_mut() {
+        if let Some(b) = self.binders.back_mut() {
+            if !b.auto {
+                self.autos.push_back(self.lvl - 1);
+            }
             b.auto = true;
         }
         self
@@ -1259,8 +1299,7 @@ impl Ctx {
         let unique = x.unique?;
         Some(match self.names.get(&unique)? {
             Entry::Local(lvl) => {
-                let b = &self.binders[*lvl];
-                (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
+                (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), self.slot_ty(*lvl).clone(), self.binders[*lvl].key.unwrap_or(unique))
             }
             Entry::Opaque(constant, ty) => (Rc::new(Core::Opaque(*constant, x.text.clone())), ty.clone(), unique),
         })
@@ -1269,12 +1308,12 @@ impl Ctx {
     /// The `Bound` slots of the context, by level.  A freshly created meta
     /// is applied to these, which is what keeps metas closed.
     fn bound_levels(&self) -> impl Iterator<Item = Lvl> + '_ {
-        self.binders.iter().enumerate().filter(|(_, b)| b.info.unknown()).map(|(lvl, _)| lvl)
+        self.bound.iter().copied()
     }
 
     /// The `Bound` slots of the context as Core variables, in level order.
     fn bound_var_cores(&self) -> impl Iterator<Item = Rc<Core>> + '_ {
-        self.bound_levels().map(|lvl| Rc::new(Core::Var(self.lvl - lvl - 1, self.binders[lvl].name.clone())))
+        self.bound_levels().map(|lvl| Rc::new(Core::Var(self.lvl - lvl - 1, self.slot_name(lvl).clone())))
     }
 
     /// The value in a slot.
@@ -1291,8 +1330,18 @@ impl Ctx {
     }
 
     /// The name and type of every slot, by level.
-    fn types(&self) -> Vec<(String, VTy)> {
-        self.binders.iter().map(|b| (b.name.clone(), b.ty.clone())).collect()
+    fn types(&self) -> Types {
+        self.types.clone()
+    }
+
+    /// The name of the slot at `lvl`, for display.
+    fn slot_name(&self, lvl: Lvl) -> &String {
+        &self.types[lvl].0
+    }
+
+    /// The type of the slot at `lvl`.
+    fn slot_ty(&self, lvl: Lvl) -> &VTy {
+        &self.types[lvl].1
     }
 }
 
@@ -1371,6 +1420,12 @@ pub struct Checker {
     /// How many of the metavariables belong to declarations that have been
     /// closed, and so are solved (see [`closing`]).
     closed: usize,
+    /// How many of the metavariables, from the first, are known to be
+    /// solved: where [`Checker::still_open`] looks from, as a meta solved
+    /// stays solved (nothing sets one back to unsolved; were anything to,
+    /// it would have to lower this, as a roll-back that forgets metas
+    /// does).
+    settled: std::cell::Cell<usize>,
     /// The recursive groups inside the top-level definition being checked,
     /// to be judged again once it is closed.
     nested: Vec<closing::Nested>,
@@ -1688,6 +1743,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         lets: 0,
         postponed: Vec::new(),
         closed: 0,
+        settled: std::cell::Cell::new(0),
         nested: Vec::new(),
         rec_closed: 0,
         main: m.main,

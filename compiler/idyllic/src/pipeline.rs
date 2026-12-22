@@ -1139,18 +1139,21 @@ fn parted(
 
 /// What [`Output::declarations`] lists, from the checker's catalog.
 fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::SpanTable, sources: &SourceMap) -> Vec<Declaration> {
+    // (each file's lines, found once: a file declares many things)
+    let mut indexed: std::collections::HashMap<usize, (LineIndex, Vec<&str>)> = std::collections::HashMap::new();
     checked
         .catalog
         .iter()
         .filter_map(|d| {
             let span = spans.get(d.node)?;
-            let (file, offset) = sources.locate(span.start)?;
-            let file = sources.file(file);
-            let (line, column) = LineIndex::new(&file.text).line_col(offset);
+            let (id, offset) = sources.locate(span.start)?;
+            let file = sources.file(id);
+            let (index, lines) = indexed.entry(id).or_insert_with(|| (LineIndex::new(&file.text), file.text.lines().collect()));
+            let (line, column) = index.line_col(offset);
             // a definition's signature and equations are all its own: it is
             // written where the first of them is, under its comment
             let last = d.name.rsplit('.').next().unwrap_or(&d.name);
-            let line = own_lines_from(&file.text, line, last);
+            let line = own_lines_from(lines, line, last);
             Some(Declaration {
                 name: d.name.clone(),
                 kind: d.kind,
@@ -1161,7 +1164,7 @@ fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::SpanT
                 file: file.name.clone(),
                 line: line + 1,
                 column: column + 1,
-                doc: doc_above(&file.text, line),
+                doc: doc_above(lines, line),
                 package: None,
             })
         })
@@ -1171,8 +1174,7 @@ fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::SpanT
 /// The first of the lines, ending at line `line` (zero-based), that a
 /// definition of `name` is written on: its signature and equations each
 /// start with it.
-fn own_lines_from(text: &str, line: usize, name: &str) -> usize {
-    let lines: Vec<&str> = text.lines().collect();
+fn own_lines_from(lines: &[&str], line: usize, name: &str) -> usize {
     let own = |l: &str| {
         let rest = l.strip_prefix(name).or_else(|| l.strip_prefix(&format!("({name})")));
         rest.is_some_and(|r| r.starts_with([' ', ':']))
@@ -1242,9 +1244,8 @@ fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
 }
 
 /// The `--` comment on the lines just above line `line` (zero-based) of
-/// `text`, without its dashes.
-fn doc_above(text: &str, line: usize) -> Option<String> {
-    let lines: Vec<&str> = text.lines().collect();
+/// `lines`, without its dashes.
+fn doc_above(lines: &[&str], line: usize) -> Option<String> {
     let mut doc: Vec<&str> = lines[..line.min(lines.len())]
         .iter()
         .rev()
