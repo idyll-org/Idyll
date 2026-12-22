@@ -1639,7 +1639,7 @@ impl Checker {
                     Some(_) => ctx.define_opaque(&b.name, ty),
                     None => {
                         let v = self.eval(&ctx.env, &rhs);
-                        ctx.define(&b.name, ty, v)
+                        ctx.define_by(&b.name, ty, v, rhs.clone())
                     }
                 };
                 (bound, Pending::NonRec { unique: b.name.unique, rhs: usage }, Some((b.name.text.clone(), rhs)))

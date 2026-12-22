@@ -36,3 +36,6 @@ idyll-eval = { path = "../../idyll-eval" }
 
 [dev-dependencies]
 idyllic-format.workspace = true
+# The driver's package model (manifests, lockfiles, workspaces, the
+# package graph), which boot/'s is held to (tests/boot.rs)
+idyll-driver = { path = "../../idyll-driver" }

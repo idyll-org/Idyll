@@ -1,0 +1,889 @@
+//! The driver's package model (`idyll-driver`: `package.rs`, `semver.rs`,
+//! `lock.rs`, `workspace.rs`, and `pipeline.rs`'s `discover_with` and
+//! `configure`), written out as boot/'s `Driver.idl` writes it, for
+//! `tests/boot.rs` to compare: each case a file that says what to do, as
+//! `IdyllBoot manifest|semver|lock|workspace|resolve` reads it; and the
+//! packages the cases are about, written afresh under a directory of the
+//! test's own (`tree`), those of the driver's own tests among them.
+
+use idyll::lock::Lock;
+use idyll::package::{DepSource, Dependency, Manifest, ProfileConfig};
+use idyll::semver::{Req, Version};
+use idyll::workspace::{Selection, Workspace};
+use idyll::{Profile, Resolved};
+use std::path::{Path, PathBuf};
+
+/// The lines of `text` that say something, trimmed.
+fn saying(text: &str) -> Vec<&str> {
+    text.lines().map(str::trim).filter(|l| !l.is_empty()).collect()
+}
+
+fn listed(xs: &[String]) -> String {
+    format!("[{}]", xs.join(", "))
+}
+
+fn dep_dump(d: &Dependency) -> String {
+    let source = match &d.source {
+        DepSource::Path(p) => format!("path {}", p.display()),
+        DepSource::Git { url, reference } => format!(
+            "git {url}{} source {}",
+            reference.written().map(|w| format!(" {w}")).unwrap_or_default(),
+            idyll::lock::source_id(&d.source).expect("a git source has an id")
+        ),
+    };
+    format!("{} {source} features {} default-features {}", d.name, listed(&d.features), d.default_features)
+}
+
+/// A manifest, a line a thing (`Manifests.manifestDump`).
+pub fn manifest_dump(m: &Manifest) -> String {
+    let mut out = vec![format!("name {}", m.name), format!("version {}", m.version), format!("package {}", m.is_package)];
+    out.extend(m.deps.iter().map(|d| format!("dep {}", dep_dump(d))));
+    out.extend(m.features.iter().map(|(k, v)| format!("feature {k} {}", listed(v))));
+    let mut profiles: Vec<_> = m.profiles.iter().collect();
+    profiles.sort_by(|a, b| a.0.cmp(b.0));
+    for (k, p) in profiles {
+        out.push(format!(
+            "profile {k} backend {} sample {} cfg {}",
+            p.backend.map_or("-", |b| b.name()),
+            p.sample.map_or("-".to_string(), |s| s.to_string()),
+            listed(&p.cfg)
+        ));
+    }
+    if let Some(w) = &m.workspace {
+        out.push(format!(
+            "workspace members {} exclude {} default-members {} version {}",
+            listed(&w.members),
+            listed(&w.exclude),
+            listed(&w.default_members),
+            w.version.as_deref().unwrap_or("-")
+        ));
+        out.extend(w.deps.iter().map(|d| format!("workspace-dep {}", dep_dump(d))));
+    }
+    out.extend(m.warnings.iter().map(|w| format!("warning {w}")));
+    out.extend(m.problems.iter().map(|p| format!("problem {p}")));
+    out.join("\n")
+}
+
+/// `manifest`: the manifest of the directory the case names.
+pub fn manifest_case(text: &str) -> String {
+    match Manifest::load(Path::new(text.trim())) {
+        Ok(Some(m)) => manifest_dump(&m),
+        Ok(None) => "(none)".to_string(),
+        Err(e) => format!("error {e}"),
+    }
+}
+
+fn or_none<T: std::fmt::Display>(x: Option<T>) -> String {
+    x.map_or("none".to_string(), |x| x.to_string())
+}
+
+/// `semver`: each line read as a version and as a requirement, then how
+/// the versions compare, what each requirement takes of them, and how the
+/// requirements meet.
+pub fn semver_case(text: &str) -> String {
+    let texts = saying(text);
+    let vs: Vec<Version> = texts.iter().filter_map(|t| Version::parse(t)).collect();
+    let rs: Vec<Req> = texts.iter().filter_map(|t| Req::parse(t)).collect();
+    let mut out = Vec::new();
+    for t in &texts {
+        out.push(format!("version {t}: {}", or_none(Version::parse(t))));
+        out.push(format!("req {t}: {}", or_none(Req::parse(t))));
+    }
+    for a in &vs {
+        for b in &vs {
+            out.push(format!("compare {a} {b}: {}", a.cmp(b) as i32));
+        }
+    }
+    for r in &rs {
+        out.push(format!("allows {r}:{}", vs.iter().filter(|v| r.allows(v)).map(|v| format!(" {v}")).collect::<String>()));
+        out.push(format!("best {r}: {}", or_none(r.best(&vs))));
+        let (a, b) = r.least.breaking();
+        out.push(format!("breaking {r}: {a} {b}"));
+    }
+    for a in &rs {
+        for b in &rs {
+            out.push(format!(
+                "meet {a} {b}: {} {}",
+                if a.compatible_with(b) { "compatible" } else { "apart" },
+                a.strictest(b)
+            ));
+        }
+    }
+    out.join("\n")
+}
+
+fn locked_dump(p: &idyll::lock::Locked) -> String {
+    format!("entry {} | {} | {} | {} | {}", p.name, p.source, p.rev, p.tree, p.version.as_deref().unwrap_or("-"))
+}
+
+/// `lock`: a lockfile's entries, what inserting each in turn leaves, how
+/// each source reads in a message, and the file written again.
+pub fn lock_case(text: &str) -> String {
+    let lock = Lock::parse(text);
+    let mut inserted = Lock::default();
+    for p in &lock.packages {
+        inserted.insert(p.clone());
+    }
+    let mut out: Vec<String> = lock.packages.iter().map(locked_dump).collect();
+    out.push(format!("inserted {}", inserted.packages.len()));
+    out.extend(inserted.packages.iter().map(locked_dump));
+    out.extend(lock.packages.iter().map(|p| format!("describes {}: {}", p.source, idyll::lock::describes(&p.source))));
+    out.extend(lock.packages.iter().map(|p| {
+        format!("find {} {}: {}", p.name, p.source, inserted.find(&p.name, &p.source).map_or("none", |q| q.rev.as_str()))
+    }));
+    out.push("rendered".to_string());
+    format!("{}\n{}", out.join("\n"), inserted.render())
+}
+
+fn workspace_dump(ws: &Workspace) -> String {
+    let mut out = vec![format!("workspace {} package {}", ws.root.display(), ws.manifest.is_package)];
+    out.extend(ws.members.iter().map(|m| format!("  member {} {}", m.name, m.dir.display())));
+    out.push(format!("  default {}", ws.default_members.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" ")));
+    out.join("\n")
+}
+
+fn selection(words: &[&str]) -> Selection {
+    let mut sel = Selection::default();
+    let mut i = 0;
+    while i < words.len() {
+        match (words[i], words.get(i + 1)) {
+            ("-p", Some(name)) => {
+                sel.packages.push(name.to_string());
+                i += 1;
+            }
+            ("--workspace", _) => sel.workspace = true,
+            ("--exclude", Some(name)) => {
+                sel.exclude.push(name.to_string());
+                i += 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    sel
+}
+
+/// `workspace`: each line a workspace found, loaded, a selection, or a
+/// member added to a manifest's text.
+pub fn workspace_case(text: &str) -> String {
+    let line = |line: &str| -> String {
+        let words: Vec<&str> = line.split(' ').collect();
+        match words.as_slice() {
+            ["find", path] => format!(
+                "find {path}\n{}",
+                match Workspace::find(Path::new(path)) {
+                    Err(e) => format!("error {e}"),
+                    Ok(None) => "none".to_string(),
+                    Ok(Some(ws)) => workspace_dump(&ws),
+                }
+            ),
+            ["load", path] => format!(
+                "load {path}\n{}",
+                match Workspace::load(Path::new(path)) {
+                    Err(e) => format!("error {e}"),
+                    Ok(ws) => workspace_dump(&ws),
+                }
+            ),
+            ["select", path, rest @ ..] => format!(
+                "select {path} {}\n{}",
+                rest.join(" "),
+                match selection(rest).select(Path::new(path)) {
+                    Err(e) => format!("error {e}"),
+                    Ok(sd) => {
+                        let paths: Vec<String> = sd.paths.iter().map(|p| p.display().to_string()).collect();
+                        let one = match sd.one("run") {
+                            Ok(p) => p.display().to_string(),
+                            Err(e) => format!("error {e}"),
+                        };
+                        let ignored = match &sd.workspace {
+                            Some(ws) => format!(
+                                "\nignored-profiles {}",
+                                ws.ignored_profiles(&sd.paths).iter().map(|m| m.name.clone()).collect::<Vec<_>>().join(" ")
+                            ),
+                            None => String::new(),
+                        };
+                        format!("selected {}\none {one}{ignored}", paths.join(" "))
+                    }
+                }
+            ),
+            ["add-member", file, member] => format!(
+                "add-member {file} {member}\n{}",
+                match std::fs::read_to_string(file) {
+                    Ok(text) => idyll::workspace::add_member(&text, member),
+                    Err(e) => format!("error {e}"),
+                }
+            ),
+            _ => format!("(not a line: {line})"),
+        }
+    };
+    saying(text).into_iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
+fn diag_dump(d: &idyll::package::Diagnostic) -> String {
+    format!("error {}\n  file {}\n  label {}", d.msg, d.filename, d.label)
+}
+
+/// `resolve`: where a build of the entries keeps its lockfile, how its
+/// profile runs, then what stopped it, or its warnings, its packages in
+/// order, the ones asked for and the flags each is built with.
+pub fn resolve_case(text: &str) -> String {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    let mut config = idyll::pipeline::BuildConfig::default();
+    let mut profile = Profile::Debug;
+    for line in saying(text) {
+        match line.split(' ').collect::<Vec<_>>().as_slice() {
+            ["entry", p] => entries.push(PathBuf::from(p)),
+            ["feature", f] => config.features.push(f.to_string()),
+            ["no-default-features"] => config.no_default_features = true,
+            ["all-features"] => config.all_features = true,
+            ["release"] => profile = Profile::Release,
+            ["cfg", f] => config.cfg.push(f.to_string()),
+            _ => {}
+        }
+    }
+    let first = entries.first().cloned().unwrap_or_else(|| PathBuf::from("."));
+    let resolved = Resolved::resolve(profile, &first, ProfileConfig::default());
+    config.profile = resolved;
+    let lock_dir = idyll::lock::dir_for(&first);
+    let head = format!(
+        "lock-dir {}\nbackend {} named {} sample {}",
+        lock_dir.display(),
+        resolved.backend.name(),
+        resolved.backend_named,
+        resolved.sample
+    );
+    let refs: Vec<&Path> = entries.iter().map(PathBuf::as_path).collect();
+    let mut resolver = idyll::package::Resolver::for_entry(&lock_dir);
+    let mut graph = match idyll::pipeline::discover_with(&refs, &mut resolver) {
+        Err(d) => return format!("{head}\n{}", diag_dump(&d)),
+        Ok(g) => g,
+    };
+    let mut out = vec![head];
+    out.extend(graph.warnings().iter().map(|w| format!("warning {w}")));
+    for p in &graph.packages {
+        out.push(format!(
+            "package {} {} version {} origin {}\n  root {}",
+            p.id,
+            p.name,
+            p.version.as_deref().unwrap_or("-"),
+            p.origin,
+            p.root.display()
+        ));
+        for m in &p.modules {
+            let path = if m.path.is_empty() { "-".to_string() } else { m.path.join(".") };
+            out.push(format!("  module {path} {} {} {}", m.name, m.file, m.text.len()));
+        }
+        for ((id, name), ask) in p.deps.iter().zip(&p.dep_names).zip(&p.dep_features) {
+            out.push(format!(
+                "  dep {id} as {name} features {} default-features {}",
+                listed(&ask.features),
+                ask.default_features
+            ));
+        }
+        out.extend(p.features.iter().map(|(k, v)| format!("  feature {k} {}", listed(v))));
+    }
+    out.push(format!("order {}", graph.order().iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" ")));
+    out.push(format!("roots {}", graph.roots().iter().map(|i| i.to_string()).collect::<Vec<_>>().join(" ")));
+    match idyll::pipeline::configure(&mut graph, &config, &first, false) {
+        Ok(()) => {
+            for p in &graph.packages {
+                let flags: Vec<String> = p.cfg.flags.iter().cloned().collect();
+                out.push(format!("flags {} {} test {}", p.id, listed(&flags), p.cfg.test));
+            }
+        }
+        Err(d) => out.push(format!("configure {}", diag_dump(&d))),
+    }
+    out.join("\n")
+}
+
+// --- the packages ---------------------------------------------------------------
+
+/// Write `text` to `path`, making the directories it needs.
+pub fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().expect("a file in a directory")).expect("a directory");
+    std::fs::write(path, text).expect("a file");
+}
+
+/// A package of one module.
+fn package(dir: &Path, manifest: &str, module: &str, text: &str) {
+    write(&dir.join("Idyll.toml"), manifest);
+    write(&dir.join("src").join(module), text);
+}
+
+/// The packages of the driver's tests (`idyll-driver/tests/common`'s
+/// `fixtures`, `packages.rs`, `dependencies.rs`, `workspace.rs`, `cfg.rs`),
+/// and corners of manifests, modules, workspaces and features, written
+/// under `dir`.
+pub fn tree(dir: &Path) {
+    let w = |rel: &str, text: &str| write(&dir.join(rel), text);
+    // common::fixtures
+    w("common/App/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
+    w("common/App/src/Main.idl", "use Util (double, scale, sum)\n\nnums : List Int\nnums = #[1, 2, 3, 4, 5]\n\nsum (scale 3 (Util.map double nums))\n");
+    w("common/Util/Idyll.toml", "[package]\nname = \"Util\"\nversion = \"0.2.0\"\n");
+    w("common/Util/src/Lib.idl", "@pub double : Int -> Int\ndouble x = x * 2\n");
+    w("common/Layers/Idyll.toml", "[package]\nname = \"Layers\"\nversion = \"0.1.0\"\n");
+    w("common/Layers/src/Alpha.idl", "use Layers.Zeta (halve, wrap)\n\ntwentyOne : Int\ntwentyOne = halve 42\n");
+    w("common/Layers/src/Main.idl", "use Layers.Alpha (describe, twentyOne)\n\ndescribe 20 + twentyOne\n");
+    w("common/Layers/src/Zeta.idl", "halve : Int -> Int\nhalve n = n / 2\n");
+    // packages.rs
+    package(&dir.join("two/Util"), "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n", "Lib.idl", "@pub one : Int\none = 1\n");
+    package(&dir.join("two/App"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n", "Main.idl", "Util.one\n");
+    w("plain/Plain/Idyll.toml", "[package]\nname = \"Plain\"\n");
+    w("plain/Plain/src/Helpers.idl", "a : Int -> Int\na x = x\n");
+    w("plain/Plain/src/Lib.idl", "use Helpers (a)\n\nd : Int\nd = a 1\n");
+    package(&dir.join("plain/User"), "[package]\nname = \"User\"\n\n[dependencies]\nPlain = { path = \"../Plain\" }\n", "Main.idl", "use Plain (d)\n\nd\n");
+    package(
+        &dir.join("chosen"),
+        "[package]\nname = \"Chosen\"\n\n[profile.debug]\nbackend = \"glade\"   # what it would be anyway\n\n[profile.release]\nnative = true\n",
+        "Main.idl",
+        "1\n",
+    );
+    w("reexport/shapes/Idyll.toml", "[package]\nname = \"Shapes\"\nversion = \"0.1.0\"\n");
+    w("reexport/shapes/src/Lib.idl", "@pub use Shapes.Kinds (Shape, area)\n");
+    w("reexport/shapes/src/Kinds.idl", "@pub data Shape = Square Int | Rect Int Int\n");
+    package(&dir.join("reexport/app"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nShapes = { path = \"../shapes\" }\n", "Main.idl", "use Shapes (area)\n");
+    package(
+        &dir.join("twoshapes/app"),
+        "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nShapes = { path = \"../shapes\" }\nFigures = { path = \"../figures\" }\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(&dir.join("twoshapes/shapes"), "[package]\nname = \"Shapes\"\nversion = \"0.1.0\"\n", "Lib.idl", "@pub data Shape = Square Int\n");
+    package(&dir.join("twoshapes/figures"), "[package]\nname = \"Figures\"\nversion = \"0.1.0\"\n", "Lib.idl", "@pub data Shape = Circle Int\n");
+    let std_manifest = |name: &str, deps: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{deps}");
+    package(&dir.join("stdname/rogue"), &std_manifest("Std", ""), "Lib.idl", "data Void\n");
+    package(&dir.join("stdname/mid"), &std_manifest("Mid", "Rogue = { path = \"../rogue\" }\n"), "Lib.idl", "@pub\none : Int\none = 1\n");
+    package(&dir.join("stdname/app"), &std_manifest("App", "Mid = { path = \"../mid\" }\n"), "Main.idl", "1\n");
+    package(&dir.join("stdname/other"), &std_manifest("Other", ""), "Lib.idl", "data Void\n");
+    package(&dir.join("stdname/alias"), &std_manifest("Alias", "Std = { path = \"../other\" }\n"), "Main.idl", "1\n");
+    // dependencies.rs
+    package(&dir.join("paths/util"), "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n", "Lib.idl", "@pub answer : Int\nanswer = 42\n");
+    package(&dir.join("paths/app"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../util\" }\n", "Main.idl", "use Util (answer)\n\nanswer\n");
+    w(
+        "git/every/Idyll.toml",
+        "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { git = \"https://e.com/a\" }\nb = { git = \"https://e.com/b\", branch = \"dev\" }\nc = { git = \"https://e.com/c\", tag = \"v1\" }\nd = { git = \"https://e.com/d\", rev = \"abc123\" }\n",
+    );
+    w("git/conflict/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { git = \"https://e.com/a\", branch = \"main\", tag = \"v1\" }\n");
+    w("git/version/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\na = { git = \"https://e.com/a\", version = \"1.2.0\" }\n");
+    package(
+        &dir.join("git/app"),
+        "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nGreet = { git = \"/nowhere/repo\", tag = \"v1.0.0\" }\n",
+        "Main.idl",
+        "use Greet (greeting)\n\ngreeting\n",
+    );
+    package(
+        &dir.join("git/after"),
+        "[package]\nname = \"After\"\n\n[dependencies]\nMissing = { path = \"../nope\" }\nGreet = { git = \"/nowhere/repo\" }\n",
+        "Main.idl",
+        "1\n",
+    );
+    w("git/ws/Idyll.toml", "[workspace]\nmembers = [\"one\", \"two\"]\n");
+    for (member, name) in [("one", "One"), ("two", "Two")] {
+        package(
+            &dir.join("git/ws").join(member),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\nGreet = {{ git = \"/nowhere/{member}\", tag = \"v1.0.0\" }}\n"),
+            "Lib.idl",
+            "@pub said : Int\nsaid = 1\n",
+        );
+    }
+    // workspace.rs
+    for variant in ["shop", "members", "stray", "excluded", "defaults", "profiles", "inherit"] {
+        shop(&dir.join("ws").join(variant));
+    }
+    let ws = dir.join("ws");
+    write(&ws.join("members/vendor/extra/Idyll.toml"), "[package]\nname = \"Extra\"\n");
+    write(&ws.join("members/vendor/extra/src/Lib.idl"), "@pub one : Int\none = 1\n");
+    write(
+        &ws.join("members/app/Idyll.toml"),
+        "[package]\nname = \"App\"\n\n[dependencies]\nUtil = { workspace = true }\nText = { workspace = true }\nExtra = \"../vendor/extra\"\n",
+    );
+    std::fs::create_dir_all(ws.join("members/libs/notes")).expect("a directory");
+    for v in ["stray", "excluded"] {
+        package(&ws.join(v).join("stray"), "[package]\nname = \"Stray\"\n", "Main.idl", "1\n");
+    }
+    let root = std::fs::read_to_string(ws.join("excluded/Idyll.toml")).expect("the root");
+    write(&ws.join("excluded/Idyll.toml"), &root.replace("[workspace.package]", "exclude = [\"stray\"]\n\n[workspace.package]"));
+    write(&ws.join("defaults/Idyll.toml"), &root.replace("[workspace.package]", "default-members = [\"app\"]\n\n[workspace.package]"));
+    write(
+        &ws.join("profiles/app/Idyll.toml"),
+        "[package]\nname = \"App\"\n\n[dependencies]\nUtil = { workspace = true }\nText = { workspace = true }\n\n[profile.release]\nbackend = \"silo\"\n",
+    );
+    write(&ws.join("inherit/app/Idyll.toml"), "[package]\nname = \"App\"\n\n[dependencies]\nhttp = { workspace = true }\n");
+    write(&ws.join("lone/Idyll.toml"), "[package]\nname = \"Lone\"\nversion.workspace = true\n");
+    write(&ws.join("lone/src/Main.idl"), "1\n");
+    write(&ws.join("init/shop/Idyll.toml"), "[workspace]\nmembers = [\"app\", \"libs/*\"]\n");
+    for (rel, name) in [("app", "App"), ("libs/util", "Util"), ("libs/text", "Text")] {
+        package(&ws.join("init/shop").join(rel), &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n"), "Main.idl", "1\n");
+    }
+    for (name, body) in [("a", "@pub fa : Int -> Int\nfa x = x + 1\n"), ("b", "@pub fb : Int -> Int\nfb x = x * 100\n")] {
+        package(&ws.join("siblings").join(name), &format!("[package]\nname = \"{}\"\n", name.to_uppercase()), "Lib.idl", body);
+    }
+    package(&ws.join("siblings/app"), "[package]\nname = \"App\"\n\n[dependencies]\nA = { path = \"../a\" }\nB = { path = \"../b\" }\n", "Main.idl", "1\n");
+    // cfg.rs
+    let features = dir.join("features");
+    let shapes = |at: &Path, manifest: &str| package(at, manifest, "Lib.idl", "@pub\nshape : String\nshape = \"round\"\n");
+    shapes(
+        &features.join("Shapes"),
+        "[package]\nname = \"Shapes\"\nversion = \"0.1.0\"\n\n[features]\ndefault = [\"round\"]\nround = []\nfancy = [\"round\"]   # fancy turns round on too\nloud = []\n",
+    );
+    shapes(&features.join("Rnd"), "[package]\nname = \"Shapes\"\n\n[features]\ndefault = [\"rnd\"]\nround = []\n");
+    for (name, target, dep) in [
+        ("Plain", "Shapes", "{ path = \"../Shapes\" }"),
+        ("Fancy", "Shapes", "{ path = \"../Shapes\", features = [\"fancy\", \"loud\"], default-features = false }"),
+        ("Fancier", "Shapes", "{ path = \"../Shapes\", features = [\"fancy\"], default-features = false }"),
+        ("Square", "Shapes", "{ path = \"../Shapes\", default-features = false }"),
+        ("Typo", "Shapes", "{ path = \"../Shapes\", features = [\"fncy\"] }"),
+        ("Default", "Shapes", "{ path = \"../Shapes\", features = [\"default\"] }"),
+        ("Rounded", "Rnd", "{ path = \"../Rnd\" }"),
+        ("Unrounded", "Rnd", "{ path = \"../Rnd\", default-features = false }"),
+    ] {
+        package(
+            &features.join(name),
+            &format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n{target} = {dep}\n"),
+            "Main.idl",
+            "use Shapes (shape)\n\nshape\n",
+        );
+    }
+    package(
+        &features.join("Loud"),
+        "[package]\nname = \"Loud\"\nversion = \"0.1.0\"\n\n[dependencies]\nShapes = { path = \"../Shapes\", features = [\"loud\"] }\n",
+        "Lib.idl",
+        "@pub x : Int\nx = 1\n",
+    );
+    package(
+        &features.join("Both"),
+        "[package]\nname = \"Both\"\nversion = \"0.1.0\"\n\n[dependencies]\nShapes = { path = \"../Shapes\", default-features = false }\nLoud = { path = \"../Loud\" }\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(&features.join("Solo"), "[package]\nname = \"Solo\"\n\n[features]\ndefault = [\"round\"]\nround = []\nfancy = [\"round\"]\nloud = []\n", "Main.idl", "1\n");
+    package(
+        &features.join("Flags"),
+        "[package]\nname = \"Flags\"\nversion = \"0.1.0\"\n\n[profile.release]\ncfg = \"fast, feature=gpu\"\nbackend = \"glade\"\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(
+        &features.join("Listed"),
+        "[package]\nname = \"Listed\"\n\n[profile.debug]\ncfg = [\"fast\", \"feature = \\\"gpu\\\"\", \"a, b\"]\nprofile = true\n\n[profile.release]\ncfg = \"x\"\ncfg = \"y = \\\"z\\\" ,, w\"\nprofile = maybe\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(&features.join("Helper"), "[package]\nname = \"Helper\"\nversion = \"0.1.0\"\n", "Lib.idl", "@pub place : String\nplace = \"helper\"\n");
+    package(
+        &features.join("Tested"),
+        "[package]\nname = \"Tested\"\nversion = \"0.1.0\"\n\n[dependencies]\nHelper = { path = \"../Helper\" }\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(
+        &features.join("Cycle"),
+        "[package]\nname = \"Cycle\"\n\n[features]\na = [\"b\"]\nb = [\"a\", \"c\"]\nc = []\ndefault = [\"a\"]\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(&features.join("Undeclared"), "[package]\nname = \"Undeclared\"\n\n[features]\na = [\"zz\"]\n", "Main.idl", "1\n");
+    corners(&dir.join("corners"));
+}
+
+/// `shop/`: a virtual workspace of `app`, which uses `text` and `util`,
+/// and `text`, which uses `util` (`idyll-driver/tests/workspace.rs`'s).
+fn shop(root: &Path) {
+    write(
+        &root.join("Idyll.toml"),
+        "[workspace]\nmembers = [\n    \"app\",   # the program\n    \"libs/*\",\n]\n\n[workspace.package]\nversion = \"0.3.0\"\n\n[workspace.dependencies]\nUtil = { path = \"libs/util\" }\nText = { path = \"libs/text\" }\n\n[profile.release]\nbackend = \"glade\"\n",
+    );
+    write(&root.join("libs/util/Idyll.toml"), "[package]\nname = \"Util\"\nversion.workspace = true\n");
+    write(&root.join("libs/util/src/Lib.idl"), "@pub double : Int -> Int\ndouble x = x * 2\n");
+    write(&root.join("libs/text/Idyll.toml"), "[package]\nname = \"Text\"\nversion = { workspace = true }\n\n[dependencies]\nUtil.workspace = true\n");
+    write(&root.join("libs/text/src/Lib.idl"), "use Util (double)\n\n@pub label : Int -> Int\nlabel s = s * 10 + double 1\n");
+    write(
+        &root.join("app/Idyll.toml"),
+        "[package]\nname = \"App\"\nversion.workspace = true\n\n[dependencies]\nUtil = { workspace = true }\nText = { workspace = true }\n",
+    );
+    write(&root.join("app/src/Main.idl"), "use Util (double)\nuse Text (label)\n\nmain : () -> () ! Eff\nmain () = printInt (label 5)\n");
+}
+
+/// Manifests, modules and workspaces as the driver's tests do not write
+/// them: each corner a directory of `dir`, its manifest the text, and a
+/// module unless the text says otherwise.
+pub const MANIFEST_CORNERS: &[&str] = &[
+    // the top level, and what is not a section
+    "name = \"Top\"\nversion = \"1.0.0\"\n",
+    "name = \"Top\"\n[unknown]\nname = \"Not\"\n[package]\nversion = \"2\"\n",
+    "",
+    "# only a comment\n\n   \n",
+    "[package]\nname = Bare\nversion = 3\nedition = \"2024\"\n",
+    "[package]\nname = \"lower-case\"\n",
+    "[package]\nname = \"With Space\"\n",
+    "[package]\nname = \"\"\n",
+    "[package]\nname = \"\"\"Quoted\"\"\"\n",
+    "[package]\n  name   =   \"Spaced\"   # a comment\nversion=\"0.1.0\"#another\n",
+    "[ package ]\nname = \"Padded\"\n",
+    "[package]\nname = \"Hash#Inside\"\n",
+    "[package]\nname = \"A\"\nname = \"B\"\n",
+    "[package]\nname = \"Crlf\"\r\nversion = \"0.1.0\"\r\n\r\n[dependencies]\r\nU = { path = \"../u\" }\r\n",
+    "[package]\nname = \"Ws\"\u{a0}\nversion = \"\u{3000}1.0\"\n",
+    "[package\nname = \"Open\"\n",
+    "[[package]]\nname = \"Doubled\"\n",
+    "[package]\nname = \"Eq\" = \"x\"\n",
+    "[package]\nnoequals\nname = \"Eq\"\n",
+    // dependencies, every spelling
+    "[package]\nname = \"Deps\"\n[dependencies]\nA = \"../a\"\nB = { path = \"../b\" }\nC = { path = \"../c\", features = [\"x\", \"y\"], default-features = false }\nD = { path = \"../d\", default_features = false }\nE = { features = [\"x\"] }\nF = {}\nG = { path = \"../g\" , features = [ \"a\" , \"b\" ] }\nH = 12\nI = [1, 2]\n",
+    "[package]\nname = \"Deps\"\n[dependencies]\nA = { path = \"../a\", path = \"../b\" }\nB = { path = \"a,b\" }\nC = { path = \"../c\", features = [\"x\"\n, \"y\"] }\nD = {path=\"../d\",default-features=true}\nE = { path = '../e' }\n",
+    "[package]\nname = \"Git\"\n[dependencies]\nA = { git = \"u\", version = \"^1.2.0\" }\nB = { git = \"u\", version = \"1.2\" }\nC = { git = \"u\", version = \" 1.2.3 \" }\nD = { git = \"u\", rev = \"r\", version = \"1.0.0\" }\nE = { git = \"u\", branch = \"b\", tag = \"t\", rev = \"r\" }\nF = { git = \"u\", path = \"../f\" }\nG = { git = \"u\", tag = \"\" }\nH = { git = \"\" }\nI = { git = \"u\", version = \"v1.0.0-rc.1+meta\" }\n",
+    "[package]\nname = \"Inherit\"\n[dependencies]\nA.workspace = true\nB = { workspace = true, features = [\"f\"] }\nC.workspace = false\nD = { workspace = false, path = \"../d\" }\n",
+    "[package]\nname = \"Inherit\"\nversion = { workspace = true }\n",
+    "[package]\nname = \"Inherit\"\nversion.workspace = \"true\"\n",
+    // features
+    "[package]\nname = \"Feat\"\n[features]\ndefault = [\"a\"]\na = []\n\"b\" = [\"a\"]\nc = \"a\"\nd = [\"a\",\"\", \"b\" ]\na = [\"x\"]\nZ = []\n",
+    "[package]\nname = \"Feat\"\n[features]\nlong = [\n  \"a\",  # the first\n  \"b\",\n]\nafter = []\n",
+    "[package]\nname = \"Feat\"\n[features]\nopen = [\n  \"a\",\n[package]\nversion = \"9\"\n",
+    "[package]\nname = \"Feat\"\n[features]\nshut = ]\nnext = [\"a\"]\nthen = [\n\"b\"]\n",
+    // profiles
+    "[package]\nname = \"Prof\"\n[profile.debug]\nbackend = \"silo\"\nbackend = \"nope\"\n[profile.release]\nnative = false\nprofile = true\n[profile.bench]\n[profile.custom]\nunknown = 1\n[profile.]\nnative = yes\n",
+    "[package]\nname = \"Prof\"\n[profile.release]\ncfg = \"fast\"\ncfg = [\"slow\"]\ncfg = \"\\\"quoted\\\", x = \\\"y\\\"\"\n",
+    // workspaces
+    "[workspace]\n",
+    "[workspace]\nmembers = [\"a\", \"b\"]\nexclude = [\"c\"]\ndefault_members = [\"a\"]\n[workspace.package]\nversion = \"9.9.9\"\nname = \"Ignored\"\n[workspace.dependencies]\nU = { path = \"u\" }\nV = \"v\"\nW = { git = \"w\", tag = \"t\", features = [\"f\"] }\n",
+    "[package]\nname = \"Both\"\n[workspace]\nmembers = []\n",
+    "name = \"TopWs\"\n[workspace.package]\n",
+];
+
+/// Lockfiles: their entries, versions, comments, and what is passed over.
+pub const LOCK_CORNERS: &[&str] = &[
+    "",
+    "version = 1\n",
+    "# Written by idyll.\nversion = 1\n\n[[package]]\nname = \"json\"\nsource = \"git+https://e.com/json?tag=v1.2.0\"\nversion = \"1.2.0\"\nrev = \"a1b2c3\"\ntree = \"4842b3\"\n",
+    "version = 1\n[[package]]\nname = \"b\"\nsource = \"git+https://e.com/b\"\nrev = \"r1\"\n[[package]]\nname = \"a\"\nsource = \"git+https://e.com/a?branch=main\"\nrev = \"r2\"\ntree = \"\"\n[[package]]\nname = \"a\"\nsource = \"git+https://e.com/a?branch=main\"\nrev = \"r3\"\n[[package]]\nname = \"a\"\nsource = \"git+https://e.com/a?tag=v2\"\nrev = \"r4\"\n",
+    "version = 99\n\n[[package]]\nname = \"json\"\nsource = \"s\"\nrev = \"r\"\n",
+    "version = \"1\"\n[[package]]\nname = \"norev\"\nsource = \"s\"\n[[package]]\nrev = \"noname\"\n[[package]]\nname = \"ok\"\nrev = \"r\"\nversion = 2\nversion = \"3\"\nunknown = \"x\"\n",
+    "[[package]]\nname = \"first\"\nrev = \"r\"\nversion = 2\n",
+    "  [[package]]  \n  name = \"\"\"q\"\"\"\n rev = r \n source = git+git+u?x?y\n",
+    "version = 1\r\n[[package]]\r\nname = \"crlf\"\r\nrev = \"r\"\r\nsource = \"git+u?tag=t\"\r\n",
+    "version = 1\n[package]\nname = \"single\"\nrev = \"r\"\n",
+    "version = 1\nversion = 2\n[[package]]\nname = \"x\"\nrev = \"r\"\n",
+    "version = 1\n[[package]]\nname = \"x\" # comment\nrev = \"r\"\n# whole line\n[[package]] # not a header\nname = \"y\"\nrev = \"s\"\n",
+];
+
+/// Texts read as versions and requirements: `semver.rs`'s tests' and the
+/// corners of what is one and what is not.
+pub const SEMVER_CORNERS: &[&str] = &[
+    "1.2.3\nv1.2.3\nv1.2.3-rc1\n1.2.3+build7",
+    "\nv\n1\n1.2\n1.2.3.4\n1.2.x\nv01.2.3\n1.2.-3\nrelease-1\n1.2.3-",
+    "1.0.0\n1.0.0-rc2\n1.0.0-rc1\n1.0.0-rc.10\n1.0.0-rc.2\n1.0.0-rc10\n1.0.0-alpha\n1.0.0-beta\n1.0.0-1\n0.2.0\n0.1.9",
+    "1.2.0\n1.9.3\n1.1.9\n2.0.0\n^1.2.0",
+    "0.3.1\n0.3.9\n0.4.0\n0.3.0",
+    "1.2.0\n1.3.0-rc1\n1.2.0-rc1\n1.2.0-rc2",
+    "0.9.0\n1.0.0\n1.4.2\n1.4.10\n2.0.0\n3.0.0",
+    "1.4.0\n2.0.0\n0.1.0\n0.2.0\n0.0.1\n0.0.2",
+    "18446744073709551615.0.0\n18446744073709551616.0.0\n9223372036854775808.1.2\n0.0.0\n00.0.0\n0.00.0",
+    "1.0.0-rc.01\n1.0.0-rc.1\n1.0.0-rc..1\n1.0.0-rc.\n1.0.0-.\n1.0.0--\n1.0.0-a-b\n1.0.0-99999999999999999999999\n1.0.0-0",
+    "^ 1.0.0\n^^1.0.0\n vv1.0.0\n1.0.0+\n1.0.0+a+b\n1.0.0-a+b-c\n1.0.0-é\n１.0.0\n v1.0.0 ",
+    "1.0.0-rc.1\n1.0.0-rc.1\n1.0.0\n1.0.0+x\n1.0.1-rc.1\n1.1.0-rc.1",
+];
+
+/// The corners: each of [`MANIFEST_CORNERS`] a package of its own, then
+/// modules, manifests and workspaces laid out as the driver's tests do not.
+fn corners(dir: &Path) {
+    for (i, text) in MANIFEST_CORNERS.iter().enumerate() {
+        package(&dir.join(format!("manifest-{i:02}")), text, "Main.idl", "1\n");
+    }
+    let w = |rel: &str, text: &str| write(&dir.join(rel), text);
+    let manifest = |name: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+    // modules
+    w("modules/nested/Idyll.toml", &manifest("Nested"));
+    for (file, text) in [
+        ("src/Main.idl", "1\n"),
+        ("src/a.txt", "not a module"),
+        ("src/Sub/Deep.idl", "x = 1\n"),
+        ("src/Sub/Main.idl", "x = 2\n"),
+        ("src/Sub/Lib.idl", "x = 3\n"),
+        ("src/Sub/Mod.idl", "x = 4\n"),
+        ("src/Sub.idl", "x = 5\n"),
+        ("src/Sub/Deeper/More.idl", "x = 6\n"),
+        ("src/A.B.idl", "x = 7\n"),
+        ("src/Z9.idl", "é\n"),
+    ] {
+        w(&format!("modules/nested/{file}"), text);
+    }
+    w("modules/lower/Idyll.toml", &manifest("Lower"));
+    w("modules/lower/src/main.idl", "1\n");
+    w("modules/lower/src/my-mod/x_y.idl", "1\n");
+    w("modules/lower/src/Good.idl", "1\n");
+    w("modules/lower/src/bad dir/Ok.idl", "1\n");
+    w("modules/nosrc/Idyll.toml", &manifest("NoSrc"));
+    w("modules/nosrc/Main.idl", "1\n");
+    w("modules/nosrc/Other.idl", "2\n");
+    w("modules/empty/Idyll.toml", &manifest("Empty"));
+    std::fs::create_dir_all(dir.join("modules/empty/src")).expect("a directory");
+    w("modules/empty/src/readme.md", "nothing\n");
+    w("modules/srcfile/Idyll.toml", &manifest("SrcFile"));
+    w("modules/srcfile/src", "a file called src\n");
+    w("modules/srcfile/Main.idl", "1\n");
+    w("modules/dotted/Idyll.toml", &manifest("Dotted"));
+    w("modules/dotted/src/.idl", "1\n");
+    w("modules/dotted/src/Main.IDL", "1\n");
+    w("modules/dotted/src/Main.idl.bak", "1\n");
+    w("modules/dotted/src/Two.idl", "1\n");
+    w("modules/badutf8/Idyll.toml", &manifest("BadUtf8"));
+    write(&dir.join("modules/badutf8/src/Main.idl"), "1\n");
+    std::fs::write(dir.join("modules/badutf8/src/Bad.idl"), [0x66, 0x6f, 0xff, 0xfe]).expect("a file");
+    w("modules/lone/script.idl", "1\n");
+    w("modules/lone/my-tool.idl", "1\n");
+    w("modules/noman/src/Main.idl", "1\n");
+    w("modules/noman/src/Helper.idl", "1\n");
+    // manifests by other names, and none to be read
+    w("names/pkg/Idyll.pkg", &manifest("Pkg"));
+    w("names/pkg/src/Main.idl", "1\n");
+    w("names/lower/idyll.toml", &manifest("Lower"));
+    w("names/lower/src/Main.idl", "1\n");
+    w("names/upper/IDYLL.TOML", &manifest("Upper"));
+    w("names/upper/src/Main.idl", "1\n");
+    w("names/both/Idyll.pkg", &manifest("FromPkg"));
+    w("names/both/Idyll.toml", &manifest("FromToml"));
+    w("names/both/src/Main.idl", "1\n");
+    std::fs::create_dir_all(dir.join("names/dir/Idyll.toml")).expect("a directory");
+    w("names/dir/src/Main.idl", "1\n");
+    w("names/badutf8/src/Main.idl", "1\n");
+    std::fs::write(dir.join("names/badutf8/Idyll.toml"), [0x5b, 0xff, 0x5d]).expect("a file");
+    // dependencies
+    package(&dir.join("deps/cycle/a"), "[package]\nname = \"A\"\n[dependencies]\nB = { path = \"../b\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/cycle/b"), "[package]\nname = \"B\"\n[dependencies]\nC = { path = \"../c\" }\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/cycle/c"), "[package]\nname = \"C\"\n[dependencies]\nA = { path = \"../a\" }\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/self"), "[package]\nname = \"Selfish\"\n[dependencies]\nMe = { path = \".\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/missing"), "[package]\nname = \"Missing\"\n[dependencies]\nGone = { path = \"../gone\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/file"), "[package]\nname = \"File\"\n[dependencies]\nScript = { path = \"../../modules/lone/script.idl\" }\nTool = { path = \"../../modules/lone/my-tool.idl\" }\n", "Main.idl", "1\n");
+    package(
+        &dir.join("deps/diamond/app"),
+        "[package]\nname = \"App\"\n[dependencies]\nL = { path = \"../left\" }\nR = { path = \"../right/\" }\nAgain = { path = \"../left/../left\" }\n",
+        "Main.idl",
+        "1\n",
+    );
+    package(&dir.join("deps/diamond/left"), "[package]\nname = \"Left\"\n[dependencies]\nBase = { path = \"../base\", features = [\"l\"] }\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/diamond/right"), "[package]\nname = \"Right\"\n[dependencies]\nBase = { path = \"./../base\", default-features = false, features = [\"r\"] }\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/diamond/base"), "[package]\nname = \"Base\"\n[features]\nl = [\"shared\"]\nr = []\nshared = []\ndefault = [\"r\"]\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/noman"), "[package]\nname = \"UsesBare\"\n[dependencies]\nBare = { path = \"../../modules/noman\" }\nEmpty = { path = \"../../modules/empty\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/warned"), "[package]\nname = \"Warned\"\n[dependencies]\nU = \"../warned-u\"\nV = \"../warned-u\"\n", "Main.idl", "1\n");
+    package(&dir.join("deps/warned-u"), "[package]\nname = \"U\"\n[dependencies]\nW = \"../warned-w\"\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/warned-w"), "[package]\nname = \"W\"\n", "Lib.idl", "1\n");
+    package(&dir.join("deps/badname"), "[package]\nname = \"bad-name\"\n", "Main.idl", "1\n");
+    package(&dir.join("deps/usesbad"), "[package]\nname = \"UsesBad\"\n[dependencies]\nX = { path = \"../badname\" }\n", "Main.idl", "1\n");
+    package(&dir.join("deps/usesvirtual"), "[package]\nname = \"UsesVirtual\"\n[dependencies]\nV = { path = \"../../../ws/shop\" }\n", "Main.idl", "1\n");
+    // workspaces
+    let ws = dir.join("ws");
+    w("ws/nomatch/Idyll.toml", "[workspace]\nmembers = [\"libs/*\", \"x?\"]\n");
+    w("ws/gone/Idyll.toml", "[workspace]\nmembers = [\"gone\"]\n");
+    w("ws/bare/Idyll.toml", "[workspace]\nmembers = [\"bare\"]\n");
+    std::fs::create_dir_all(ws.join("bare/bare")).expect("a directory");
+    w("ws/twice/Idyll.toml", "[workspace]\nmembers = [\"one\", \"two\", \"one\", \"./one/\"]\n");
+    package(&ws.join("twice/one"), &manifest("Same"), "Lib.idl", "1\n");
+    package(&ws.join("twice/two"), &manifest("Same"), "Lib.idl", "1\n");
+    w("ws/default/Idyll.toml", "[workspace]\nmembers = [\"m*\"]\ndefault-members = [\"m1\", \"m?\", \"other\"]\n");
+    for m in ["m1", "m2"] {
+        package(&ws.join("default").join(m), &manifest(&m.to_uppercase()), "Lib.idl", "1\n");
+    }
+    package(&ws.join("default/other"), &manifest("Other"), "Lib.idl", "1\n");
+    w(
+        "ws/rooted/Idyll.toml",
+        "[package]\nname = \"Rooted\"\nversion = \"1.0.0\"\n\n[dependencies]\nIn = { path = \"inner\" }\nOut = { path = \"../outside\" }\n\n[workspace]\nmembers = [\"m?\", \"../rooted/m1\", \"./nested/../m2\"]\nexclude = [\"m3\", \"inner/*\"]\n\n[profile.debug]\ncfg = \"fast\"\n",
+    );
+    w("ws/rooted/src/Main.idl", "1\n");
+    for m in ["m1", "m2", "m3"] {
+        package(&ws.join("rooted").join(m), &format!("[package]\nname = \"{}\"\n\n[profile.release]\nnative = true\n", m.to_uppercase()), "Lib.idl", "1\n");
+    }
+    std::fs::create_dir_all(ws.join("rooted/nested")).expect("a directory");
+    package(&ws.join("rooted/inner"), "[package]\nname = \"Inner\"\n[dependencies]\nDeep = { path = \"deep\" }\nX = { path = \"../m3\" }\n", "Lib.idl", "1\n");
+    package(&ws.join("rooted/inner/deep"), &manifest("Deep"), "Lib.idl", "1\n");
+    package(&ws.join("outside"), &manifest("Outside"), "Lib.idl", "1\n");
+    w("ws/nested/Idyll.toml", "[workspace]\nmembers = [\"inner\"]\n");
+    w("ws/nested/inner/Idyll.toml", "[workspace]\nmembers = [\"pkg\"]\n");
+    package(&ws.join("nested/inner/pkg"), &manifest("Pkg"), "Lib.idl", "1\n");
+    w("ws/badroot/Idyll.toml", "[package]\nname = \"BadRoot\"\n");
+    package(&ws.join("badroot/sub"), "[package]\nname = \"Sub\"\nversion.workspace = true\n[dependencies]\nX = { workspace = true }\n", "Lib.idl", "1\n");
+    w("ws/wsversion/Idyll.toml", "[workspace]\nmembers = [\"*\"]\n[workspace.dependencies]\nG = { git = \"https://e.com/g\", branch = \"b\", features = [\"one\"] }\nP = { path = \"p\", default-features = false }\n");
+    package(&ws.join("wsversion/a"), "[package]\nname = \"A\"\nversion.workspace = true\n[dependencies]\nG = { workspace = true, features = [\"two\"] }\nP.workspace = true\n", "Lib.idl", "1\n");
+    package(&ws.join("wsversion/p"), &manifest("P"), "Lib.idl", "1\n");
+    w("ws/edits/one.toml", "[workspace]\nmembers = []\n");
+    w("ws/edits/two.toml", "[workspace]\nmembers = [\"a\"] # mine\n");
+    w("ws/edits/three.toml", "[workspace]\nmembers = [\n    \"a\"\n]\n");
+    w("ws/edits/four.toml", "[workspace]\nmembers = [\n  \"a\",\n]\n");
+    w("ws/edits/five.toml", "[workspace]\nexclude = []\n\n[profile.debug]\n");
+    w("ws/edits/six.toml", "[package]\nname = \"P\"");
+    w("ws/edits/seven.toml", "");
+    w("ws/edits/eight.toml", "[workspace]\r\nmembers = [\"a\",\r\n  \"b\" ]\r\n");
+    w("ws/edits/nine.toml", "[workspace]\nmembers = [ # open\n  \"a\" # first\n  ] # closed\n");
+    w("ws/edits/ten.toml", "[workspace]\nmembers = [\"a\", \"b\",]\n[workspace.package]\nmembers = []\n");
+    w("ws/edits/eleven.toml", "[workspace]\nmembers = [\n\t\"a\",\n\t\"b\"\n]");
+}
+
+/// Every directory under `dir`, sorted, `dir` first.
+fn directories(dir: &Path, out: &mut Vec<PathBuf>) {
+    out.push(dir.to_path_buf());
+    let mut subs: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|es| es.flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.ends_with("target")).collect())
+        .unwrap_or_default();
+    subs.sort();
+    for s in subs {
+        directories(&s, out);
+    }
+}
+
+/// A case's name, from where it is.
+fn case_name(kind: &str, dir: &Path, at: &Path) -> String {
+    let rel = at.strip_prefix(dir).unwrap_or(at).to_string_lossy().replace(['/', '\\', ' ', '.'], "-");
+    format!("{kind}-{}", if rel.is_empty() { "root".to_string() } else { rel })
+}
+
+/// The directories of every `Idyll.toml` of the repository.
+pub fn repo_packages(repo: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    directories(repo, &mut all);
+    all.into_iter()
+        .filter(|d| d.join("Idyll.toml").is_file())
+        .filter(|d| !d.components().any(|c| c.as_os_str() == "target" || c.as_os_str() == "node_modules" || c.as_os_str() == ".git"))
+        .collect()
+}
+
+/// `manifest` cases: every directory of the tree, and every package of the
+/// repository.
+pub fn manifest_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
+    let mut dirs = Vec::new();
+    directories(dir, &mut dirs);
+    let mut out: Vec<(String, String)> = dirs.iter().map(|d| (case_name("manifest", dir, d), d.display().to_string())).collect();
+    out.extend(repo.iter().enumerate().map(|(i, d)| (format!("manifest-repo-{i:02}"), d.display().to_string())));
+    out.push(("manifest-nowhere".to_string(), dir.join("no/such/place").display().to_string()));
+    out
+}
+
+/// `resolve` cases: a build of every directory of the tree with a manifest
+/// or modules, every lone file of it, every package of the repository, and
+/// builds asked for more.
+pub fn resolve_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
+    let mut dirs = Vec::new();
+    directories(dir, &mut dirs);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for d in &dirs {
+        let names: Vec<String> = std::fs::read_dir(d).map(|es| es.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect()).unwrap_or_default();
+        let has = names.iter().any(|n| n.eq_ignore_ascii_case("Idyll.toml") || n.eq_ignore_ascii_case("Idyll.pkg") || n == "src");
+        if has && d.file_name().is_some_and(|n| n != "src") {
+            out.push((case_name("resolve", dir, d), format!("entry {}\n", d.display())));
+        }
+    }
+    for f in ["modules/lone/script.idl", "modules/lone/my-tool.idl", "modules/nested/src/Sub/Deep.idl", "features/Plain/src/Main.idl", "ws/shop/app/src/Main.idl"] {
+        out.push((case_name("resolve-file", dir, &dir.join(f)), format!("entry {}\n", dir.join(f).display())));
+    }
+    for (i, d) in repo.iter().enumerate() {
+        out.push((format!("resolve-repo-{i:02}"), format!("entry {}\n", d.display())));
+    }
+    let at = |rel: &str| dir.join(rel).display().to_string();
+    for (name, text) in [
+        ("several", format!("entry {}\nentry {}\nentry {}\n", at("ws/shop/app"), at("ws/shop/libs/text"), at("ws/shop/app"))),
+        ("members", format!("entry {}\nentry {}\nentry {}\n", at("ws/shop/libs/util"), at("ws/shop/libs/text"), at("ws/shop/app"))),
+        ("solo-none", format!("entry {}\nno-default-features\n", at("features/Solo"))),
+        ("solo-fancy", format!("entry {}\nno-default-features\nfeature fancy\n", at("features/Solo"))),
+        ("solo-all", format!("entry {}\nall-features\n", at("features/Solo"))),
+        ("solo-loud", format!("entry {}\nfeature loud\nfeature loud\n", at("features/Solo"))),
+        ("solo-unknown", format!("entry {}\nfeature gpu\n", at("features/Solo"))),
+        ("solo-default", format!("entry {}\nfeature default\n", at("features/Solo"))),
+        ("plain-gpu", format!("entry {}\nfeature gpu\n", at("features/Plain"))),
+        ("flags-debug", format!("entry {}\ncfg fast\n", at("features/Flags"))),
+        ("flags-gpu", format!("entry {}\ncfg feature=gpu\ncfg a, b = \"c\"\n", at("features/Flags"))),
+        ("flags-release", format!("entry {}\nrelease\n", at("features/Flags"))),
+        ("listed-debug", format!("entry {}\n", at("features/Listed"))),
+        ("listed-release", format!("entry {}\nrelease\n", at("features/Listed"))),
+        ("chosen-release", format!("entry {}\nrelease\n", at("chosen"))),
+        ("shop-release", format!("entry {}\nrelease\n", at("ws/shop/app"))),
+        ("profiles-release", format!("entry {}\nrelease\n", at("ws/profiles/app"))),
+        ("rooted-release", format!("entry {}\nrelease\nall-features\n", at("ws/rooted"))),
+        ("diamond-all", format!("entry {}\nall-features\nno-default-features\n", at("corners/deps/diamond/app"))),
+        ("both-entries", format!("entry {}\nentry {}\n", at("features/Loud"), at("features/Both"))),
+        ("cycle-entries", format!("entry {}\nentry {}\n", at("corners/deps/cycle/b"), at("corners/deps/cycle/a"))),
+        ("stray-first", format!("entry {}\nentry {}\n", at("ws/shop/app"), at("ws/stray/stray"))),
+        ("nowhere", format!("entry {}\n", at("no/such/place"))),
+    ] {
+        out.push((format!("resolve-asked-{name}"), text));
+    }
+    out
+}
+
+/// `workspace` cases: each workspace of the tree found from its root, a
+/// member, a file and above; loaded; selections; and `add_member` on each
+/// manifest text written for it, and on every manifest of the tree.
+pub fn workspace_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
+    let mut dirs = Vec::new();
+    directories(dir, &mut dirs);
+    let mut out: Vec<(String, String)> = Vec::new();
+    for d in &dirs {
+        out.push((case_name("workspace-find", dir, d), format!("find {}\nload {}\nselect {}\n", d.display(), d.display(), d.display())));
+    }
+    let at = |rel: &str| dir.join(rel).display().to_string();
+    let shop = at("ws/shop");
+    for (name, lines) in [
+        (
+            "shop",
+            vec![
+                format!("find {}", at("ws/shop/app/src/Main.idl")),
+                format!("find {}", at("ws/shop/app/src")),
+                format!("find {}", at("ws")),
+                format!("find {}", at("ws/shop/nope")),
+                format!("select {shop}"),
+                format!("select {}", at("ws/shop/app")),
+                format!("select {} -p Text", at("ws/shop/app/src")),
+                format!("select {} --workspace --exclude App", at("ws/shop/app")),
+                format!("select {shop} --workspace --exclude Nope"),
+                format!("select {shop} -p nope"),
+                format!("select {shop} -p Util -p Text -p Util"),
+                format!("select {shop} --workspace"),
+                format!("select {shop} --workspace --exclude App --exclude Text --exclude Util"),
+            ],
+        ),
+        (
+            "elsewhere",
+            vec![
+                format!("select {} --workspace", at("paths/app")),
+                format!("select {} -p App", at("paths/app")),
+                format!("select {} -p Util", at("paths/app")),
+                format!("select {} -p App", at("paths/app/src/Main.idl")),
+                format!("select {} -p X", at("modules/lone/script.idl")),
+                format!("select {}", at("modules/lone/script.idl")),
+            ],
+        ),
+        (
+            "profiles",
+            vec![
+                format!("select {} --workspace", at("ws/profiles")),
+                format!("select {} -p App", at("ws/profiles")),
+                format!("select {} --workspace", at("corners/ws/rooted")),
+                format!("select {}", at("corners/ws/rooted")),
+                format!("select {}", at("corners/ws/rooted/m1/src")),
+            ],
+        ),
+        ("defaults", vec![format!("select {}", at("ws/defaults")), format!("select {}", at("corners/ws/default"))]),
+    ] {
+        out.push((format!("workspace-asked-{name}"), lines.join("\n")));
+    }
+    let mut edits: Vec<String> = Vec::new();
+    for d in &dirs {
+        for f in ["Idyll.toml"].iter().map(|f| d.join(f)).filter(|f| f.is_file()) {
+            edits.push(format!("add-member {} libs/new", f.display()));
+        }
+    }
+    let mut texts: Vec<PathBuf> = std::fs::read_dir(dir.join("corners/ws/edits")).expect("the edits").flatten().map(|e| e.path()).collect();
+    texts.sort();
+    for f in texts {
+        edits.push(format!("add-member {} app", f.display()));
+    }
+    for d in repo {
+        edits.push(format!("add-member {} new/member", d.join("Idyll.toml").display()));
+    }
+    for (i, chunk) in edits.chunks(20).enumerate() {
+        out.push((format!("workspace-edits-{i:02}"), chunk.join("\n")));
+    }
+    out
+}
+
+/// `semver` and `lock` cases: the corners.
+pub fn text_cases(kind: &str, texts: &[&str]) -> Vec<(String, String)> {
+    texts.iter().enumerate().map(|(i, t)| (format!("{kind}-{i:02}"), t.to_string())).collect()
+}
