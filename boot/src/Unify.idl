@@ -28,8 +28,8 @@ use State.MetaTy.*
 use State.Origin.*
 use State as T
 use Eval (force, forceNamed, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, polyCore, secondsOf, pushVars)
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 
 -- ---------------------------------------------------------------------------
 -- Subtyping: conversion, and cumulativity at the top
@@ -461,7 +461,7 @@ prune t n keep = case T.metaEntry t n of
   Unsolved (MetaInfo origin mty spine) -> (case mty of
     Nothing -> let _ = pruneTo t n keep in True
     Just (MetaTy types mspine ty) ->
-      let closed = Pren { pdom = 0, pcod = V.lengthL types, pmap = M.empty, pnames = Nil } in
+      let closed = Pren { pdom = 0, pcod = T.typesCount types, pmap = M.empty, pnames = Nil } in
       let isClosed = (case rename t n closed ty of { Just c -> True; Nothing -> False }) in
       let _ = setRef t.prunes Nil in
       if isClosed and V.lengthL mspine == V.lengthL keep then (let _ = pruneTo t n keep in True) else False)
@@ -585,7 +585,7 @@ universeViolation t (MetaInfo origin mty spine) solution = case mty of
         Nothing -> Nothing)
     _ -> Nothing)
 
-applyAt : (t : Tc) -> (f : Value) -> (ks : List Int) -> (types : List (String, Value)) -> Value ! Checks
+applyAt : (t : Tc) -> (f : Value) -> (ks : List Int) -> (types : T.Types) -> Value ! Checks
 applyAt t f Nil types = f
 applyAt t f (k :: rest) types =
   let name = (case T.typeAt types k of { Just (x, ty) -> x; Nothing -> "_" }) in
@@ -602,7 +602,7 @@ rowKindViolation t (MetaInfo origin mty spine) solution = case mty of
 
 -- Whether a row holds an operation that may be resumed more than once.
 @pub
-rowIsMany : (t : Tc) -> (types : List (String, Value)) -> (r : Value) -> Bool ! Checks
+rowIsMany : (t : Tc) -> (types : T.Types) -> (r : Value) -> Bool ! Checks
 rowIsMany t types r = case force t r of
   VRow rr -> anyMany t types (V.appendL (secondsOf (V.rowLabels rr)) (secondsOf (V.rowTails rr)))
   VOpaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralMany t ty sp; Nothing -> False })
@@ -612,7 +612,7 @@ rowIsMany t types r = case force t r of
     _ -> False)
   _ -> False
 
-anyMany : (t : Tc) -> (types : List (String, Value)) -> (vs : List Value) -> Bool ! Checks
+anyMany : (t : Tc) -> (types : T.Types) -> (vs : List Value) -> Bool ! Checks
 anyMany t types Nil = False
 anyMany t types (v :: rest) = rowIsMany t types v or anyMany t types rest
 
@@ -626,7 +626,7 @@ neutralMany t ty (e :: rest) = False
 -- A lower bound on the universe a type lives in, given the types of the
 -- variables in scope by level.
 @pub
-sortOf : (t : Tc) -> (types : List (String, Value)) -> (v0 : Value) -> Maybe Int ! Checks
+sortOf : (t : Tc) -> (types : T.Types) -> (v0 : Value) -> Maybe Int ! Checks
 sortOf t types v0 = case force t v0 of
   VType n -> Just (n + 1)
   VLitTy b -> Just 0
@@ -634,8 +634,8 @@ sortOf t types v0 = case force t v0 of
   VComp a e -> sortOf t types a
   VPi name i g it dom cod ->
     let d = sortOf t types dom in
-    let l = V.lengthL types in
-    let c = sortOf t (V.snoc types (name, dom)) (apply t cod (V.vvar l name)) in
+    let l = T.typesCount types in
+    let c = sortOf t (T.typesPush types name dom) (apply t cod (V.vvar l name)) in
     maxMaybe d c
   VRigid k n sp -> (case T.typeAt types k of { Just (x, ty) -> neutralSort t ty sp; Nothing -> Nothing })
   VOpaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralSort t ty sp; Nothing -> Nothing })

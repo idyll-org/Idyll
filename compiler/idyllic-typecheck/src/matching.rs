@@ -255,11 +255,11 @@ impl Checker {
         }
         // `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say
         // what is matched, it is of the data type of the constructor its
-        // patterns start with, its parameters to be worked out
-        if let Value::Flex(..) = &*self.force(s_ty.clone()) {
-            if let Some(first) = clauses.iter().find_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
-                self.refine_to_pattern(ctx, nid, &s_ty, first);
-            }
+        // patterns start with, its parameters to be worked out; and so is
+        // a part of it that nothing has said, `case (a, b) of (Just x, y)`
+        // where `a` and `b` are a lambda's, each clause saying what it can
+        for first in clauses.iter().filter_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
+            self.refine_to_pattern(ctx, nid, &s_ty, first);
         }
         // (a top-level definition with effects is no variable to refine: to
         // look at it has them)

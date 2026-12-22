@@ -9,6 +9,8 @@
 //! - the compiler itself (this binary, by version, size and modification time,
 //!   which also covers the prelude embedded in it);
 //! - the package's name and every module: its path, its file and its text;
+//! - every file it embedded with `includeStr`, by a digest of what was
+//!   read: checked when it is read back, rather than hashed in;
 //! - what its `@cfg`s are tested against: the platform, profile, backend,
 //!   flags and features (`idyllic_parser::Cfg`), so that a build with
 //!   another flag compiles it again;
@@ -87,7 +89,8 @@ impl Cache {
     /// file each.)
     pub fn load(&self, ident: &str, fingerprint: u64) -> Option<(CompiledPackage, Warnings)> {
         let payload = read(&self.dir.join(format!("{ident}.ipk")), MAGIC, fingerprint)?;
-        postcard::from_bytes(&payload).ok()
+        let (package, warnings): (CompiledPackage, Warnings) = postcard::from_bytes(&payload).ok()?;
+        unchanged(&package).then_some((package, warnings))
     }
 
     /// Save `package` under `fingerprint`, with the warnings compiling it
@@ -122,7 +125,8 @@ impl idyllic::pipeline::PartStore for Parts<'_> {
     }
 
     fn load(&self, id: &str, key: u64) -> Option<CompiledPackage> {
-        postcard::from_bytes(&read(&self.part_file(id), PART_MAGIC, key)?).ok()
+        let part: CompiledPackage = postcard::from_bytes(&read(&self.part_file(id), PART_MAGIC, key)?).ok()?;
+        unchanged(&part).then_some(part)
     }
 
     fn store(&self, id: &str, key: u64, part: &CompiledPackage) {
@@ -196,6 +200,15 @@ fn prune(dir: &Path) {
     }
 }
 
+/// Whether the files `package` embedded with `includeStr` still read as they
+/// did. They are inputs the fingerprint could not have known about: which
+/// files a module embeds is only clear once it has been renamed. They are
+/// checked here instead, so that editing one is a rebuild, as editing the
+/// module itself is.
+fn unchanged(package: &CompiledPackage) -> bool {
+    idyllic::pipeline::embedded_unchanged(package)
+}
+
 /// What was saved at `path`, if it was saved as `magic` says with
 /// `fingerprint`.
 fn read(path: &Path, magic: &[u8; 8], fingerprint: u64) -> Option<Vec<u8>> {
@@ -248,6 +261,24 @@ pub fn fingerprint(package: &Package, deps: &[u64], floor: usize) -> u64 {
     for (d, name) in deps.iter().zip(&package.dep_names) {
         h.write_u64(*d);
         text(&mut h, name);
+    }
+    h.finish()
+}
+
+/// `fingerprint`, a package's, with the files it embedded with `includeStr`
+/// and what each read: what its dependents and its executable are keyed by,
+/// so that editing such a file is a change to them as it is to the package
+/// (whose own cache [`read`] checks the files of). The same `fingerprint`
+/// for a package that embeds nothing.
+pub fn with_embedded(fingerprint: u64, package: &CompiledPackage) -> u64 {
+    if package.embedded.is_empty() {
+        return fingerprint;
+    }
+    let mut h = hasher();
+    h.write_u64(fingerprint);
+    for (file, digest) in &package.embedded {
+        text(&mut h, file);
+        h.write_u64(*digest);
     }
     h.finish()
 }

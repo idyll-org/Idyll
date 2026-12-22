@@ -344,7 +344,7 @@ fn nothing_in_the_corpora_outlives_its_declaration() {
         let Some(p) = harness::program(&src) else { continue };
         let uses_std = src.contains("Std");
         let renamed = if uses_std {
-            let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p }];
+            let modules = [idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None }];
             let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
             idyllic_rename::rename_package("Main", &modules, &prelude, &[("Std", &std.names)], first, false)
         } else {

@@ -106,6 +106,12 @@ pub struct CompiledPackage {
     /// type: a library linked with the package has them
     #[serde(default)]
     pub exports: Vec<(usize, String, Rc<Core>)>,
+    /// the files its modules embedded with `includeStr`, each with the
+    /// digest of what was read (the pipeline's to fill in, from the
+    /// renamer's): inputs its sources do not show, which a cache of it
+    /// checks before reusing it
+    #[serde(default)]
+    pub embedded: Vec<(String, u64)>,
 }
 
 impl Checker {
@@ -298,6 +304,7 @@ impl Checker {
             },
             fixities: Vec::new(),
             exports: Vec::new(),
+            embedded: Vec::new(),
         }
     }
 }
@@ -509,6 +516,7 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         out.traits.extend(p.traits.iter().copied());
         out.instance_fields.extend(instance_fields);
         out.fixities.extend(p.fixities.iter().cloned());
+        out.embedded.extend(p.embedded.iter().cloned());
     }
     out.symbols.sort();
     out

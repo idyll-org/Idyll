@@ -19,7 +19,7 @@ fn slot_start(slot: usize) -> usize {
 
 fn package(name: &str, root: &str) -> PackageSource {
     let file = format!("{name}/src/Lib.idl");
-    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], cfg: Default::default() }
+    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], cfg: Default::default(), root: None }
 }
 
 fn diags(out: &pipeline::Output) -> Vec<String> {
