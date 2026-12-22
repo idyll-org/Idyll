@@ -29,7 +29,7 @@ what does not is ported first.
 | `Cek.mw`, `World.mw` | 814 | the CEK machine on Core, which the REPL ran entries on where no runtime was | the checker (Core) |
 | `Tour.mw` | 1195 | the tour, written out from `idyll-driver/src/tour.rs` | the REPL |
 | `Main.mw` | 720 | the command line (a `cli!`): with the Rust driver's commands, `check`, `lsp`, `agent`, `replay`, and the passes' dumps | each command's pass |
-| `Driver.mw` | 1143 | builds, as the Rust driver's; and the runtime found through its installer as well as `PATH`, Std kept for the editor between runs | the driver |
+| `Driver.mw` | 1143 | builds, as the Rust driver's; and the runtime found through its installer as well as `PATH`, Std kept for the editor between runs | the driver (its package model is in boot/ now, `Graph.idl` and the modules beside it; compiling and running a graph is next) |
 
 A language server on boot/ places an error that has no place of its own on
 the name it is about, not at the top of the file (front/'s did not, which

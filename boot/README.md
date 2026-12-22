@@ -20,7 +20,8 @@ come here (*front/'s features, to port*, below).
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 119 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
-| The driver: packages, builds | | |
+| The driver: packages | `Paths.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 386 directories' manifests (the driver's tests' packages, 35 corners of the reader, manifests by other names, and the repository's 15), 12 cases of versions and requirements, 12 lockfiles, 384 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 220 builds' package graphs and features, words of every message included; 6 builds that reach a git dependency are `(unsupported ..)` |
+| The driver: builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
@@ -71,6 +72,11 @@ cd boot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl
 cd boot && idyll run -- held --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
 cd boot && idyll run -- cutheld $PWD/f.cut
 cd boot && idyll run -- cutread $PWD/f.cut
+cd boot && idyll run -- manifest $PWD/case.txt      # case.txt names a directory
+cd boot && idyll run -- semver $PWD/versions.txt   # a version or requirement a line
+cd boot && idyll run -- lock $PWD/Idyll.lock
+cd boot && idyll run -- workspace $PWD/case.txt     # find|load|select PATH .., add-member FILE M
+cd boot && idyll run -- resolve $PWD/case.txt       # entry PATH, feature F, release, cfg F, ..
 ```
 
 A package is named by a manifest: its name on the first line, then each
@@ -617,6 +623,64 @@ refuses. The natives only Std's `Ffi` and `Process` use, which no program
 of the corpus calls, are held to it in 2 corners (`LOWER_CORNERS`). What
 is left beyond it is what the corpus has none of: a program built to be
 debugged (its positions and names), and what C may call.
+
+## The driver
+
+`idyll-driver` is the `idyll` that ships: it reads packages, resolves what
+they depend on, compiles them in order and runs them. Its first part, the
+package model, is ported (`Driver.idl` writes each piece out for the tests):
+
+- `Manifests.idl` is `package.rs`'s manifest: the driver's own small reader
+  of `Idyll.toml` (a line at a time, comments off, arrays over several
+  lines joined), `[package]`, `[dependencies]` (a bare path, `path`, `git`
+  with `branch`, `tag`, `rev` or `version`, `features`,
+  `default-features`, `workspace = true`), `[features]`, `[profile.*]`
+  (`backend`, `native`, `profile`, `cfg`), `[workspace]` and its
+  `package` and `dependencies`, with its warnings and problems, word for
+  word; `Manifest::load` (the file found by its name or misspelt, what a
+  member takes from its workspace filled in) and `find`.
+- `Semver.idl` is `semver.rs`: versions, kept as their digits so that every
+  `u64` compares and prints as Rust's, pre-releases, requirements, `best`.
+- `Lockfile.idl` is `lock.rs`: `Idyll.lock` read (a version not this one's
+  read as nothing), entries inserted and kept, written sorted.
+- `Workspaces.idl` is `workspace.rs`: members by pattern and by path
+  dependency, `exclude`, `default-members`, `find` from anywhere inside,
+  what `-p`, `--workspace` and `--exclude` select, the profiles a member's
+  own go unread for, and `add_member`'s edit of the text.
+- `Graph.idl` is `package.rs`'s `PackageGraph` and `Builder` (dependencies
+  first, one package however often reached, cycles, `Std` the standard
+  library's name alone), module discovery (`src/` or the directory, the
+  root `Main`, `Lib` or `Mod`, every name PascalCase), `lock::dir_for`,
+  `profile.rs`'s `Resolved`, and `pipeline.rs`'s `discover_with` and
+  `configure` (which features are on, and the flags each package is built
+  with).
+- `Paths.idl` is what they ask of Rust's `str` and `Path`: `trim` as
+  Unicode has white space, `lines`, a path's components, parent, stem and
+  extension, `join`, and paths compared and sorted component by component.
+  A path is made canonical by taking out `.` and `..`, where it exists:
+  symbolic links are not followed, which the tests' directories have none
+  of.
+
+What is left out: fetching a git dependency (`git.rs`), so a build that
+reaches one is `(unsupported git dependency ..)`; and so choosing a release
+of one for a `version` (`Resolver::release_for`), though the semver it
+rests on is here.
+
+`tests/boot.rs` holds each to the driver (`support/driver.rs` writes the
+Rust side, and the packages: those of the driver's own tests, and corners
+of manifests, modules, manifests by other names, dependencies, workspaces
+and features), with every `Idyll.toml` of the repository:
+`boot_reads_manifests_as_the_driver_does`,
+`boot_reads_versions_as_the_driver_does`,
+`boot_reads_lockfiles_as_the_driver_does`,
+`boot_finds_workspaces_as_the_driver_does`,
+`boot_resolves_packages_as_the_driver_does`. Messages are compared word
+for word, those of the file system's errors among them.
+
+What is next (step 2): compiling a graph's packages in order, each against
+the ones it depends on compiled, Std compiled once (`Packages.idl` already
+checks a package against what its dependencies compiled to, and links
+them); then `build` and `run`.
 
 ## front/'s features, to port
 
