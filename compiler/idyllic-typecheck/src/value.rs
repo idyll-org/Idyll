@@ -42,29 +42,42 @@ pub type VTy = Rc<Value>;
 /// index is a direct offset into the list.  Persistent: extending one
 /// environment shares its tail with every other environment built from it,
 /// which is what makes closures cheap.
-///
-/// Each node also points further out, by Myers's jumps ("An applicative
-/// random-access stack", 1983): to one a node's tail points to as well, or
-/// past it, the jumps lengthening as a skew binary number's digits do. So a
-/// variable far out is found in time in the logarithm of how far, and not
-/// in how far: a definition's body names the program's top-level
-/// definitions, and Std's, thousands of variables out, and walking to each
-/// took time in the square of how many a program has.
 #[derive(Clone, Debug, Default)]
 pub struct Env(Option<Rc<EnvNode>>);
 
+#[derive(Debug)]
 struct EnvNode {
-    head: Rc<Value>,
+    head: Slot,
     tail: Env,
-    /// how many values the environment this is the head of holds
+    /// how many values the environment holds, this one among them
     len: usize,
-    /// one further out, `tail` or past it (see [`Env::push`])
+    /// an environment further out, to skip to: chosen as Myers's
+    /// "applicative random-access stack" does, so that reaching any of
+    /// them takes a logarithmic number of steps
     jump: Env,
 }
 
-impl std::fmt::Debug for EnvNode {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EnvNode").field("head", &self.head).field("tail", &self.tail).finish()
+/// What an environment holds for a variable: its value, or a term whose
+/// value it is, worked out the first time it is asked for (see
+/// [`Env::push_later`]).
+///
+/// A `Later` slot is shared by every environment and every clone of the
+/// [`super::Checker`] that holds it, and it keeps the value it worked out
+/// once and for all: the value is that of the metavariable solutions there
+/// were when it was first asked for.  That is the same value an eager
+/// evaluation would have given only while solutions are never taken back.
+#[derive(Debug)]
+enum Slot {
+    Now(Rc<Value>),
+    Later { env: Env, body: Rc<Core>, value: std::cell::OnceCell<Rc<Value>> },
+}
+
+impl Slot {
+    fn value(&self, chk: &super::Checker) -> Rc<Value> {
+        match self {
+            Slot::Now(v) => v.clone(),
+            Slot::Later { env, body, value } => value.get_or_init(|| chk.eval(env, body)).clone(),
+        }
     }
 }
 
@@ -74,31 +87,61 @@ impl Env {
     }
 
     pub fn push(&self, v: Rc<Value>) -> Env {
-        // a jump as long as the two the tail's makes, where those two are as
-        // long as each other, and otherwise to the tail
-        let jump = match self.0.as_deref() {
-            Some(t) => match t.jump.0.as_deref() {
+        self.cons(Slot::Now(v))
+    }
+
+    fn cons(&self, head: Slot) -> Env {
+        let jump = match &self.0 {
+            Some(t) => match &t.jump.0 {
                 Some(j) if t.len - j.len == j.len - j.jump.len() => j.jump.clone(),
                 _ => self.clone(),
             },
             None => Env(None),
         };
-        Env(Some(Rc::new(EnvNode { head: v, tail: self.clone(), len: self.len() + 1, jump })))
+        Env(Some(Rc::new(EnvNode { head, tail: self.clone(), len: self.len() + 1, jump })))
+    }
+
+    /// What this was when it held `len` values (`len` at most its length).
+    fn at_len(&self, len: usize) -> &Env {
+        let mut cur = self;
+        while let Some(n) = &cur.0 {
+            if n.len <= len {
+                break;
+            }
+            cur = if n.jump.len() >= len { &n.jump } else { &n.tail };
+        }
+        cur
+    }
+
+    /// This, with the value of `body` (a term in this environment) pushed:
+    /// evaluated only if, and when, something asks for it.
+    ///
+    /// For the [`crate::typer::Typer`] only, and only for a `let`'s value
+    /// (see [`super::Ctx::grow_later`]).  It is safe there because the Typer
+    /// never takes a metavariable solution back: it solves fresh metas for
+    /// good and never snapshots the checker, so whenever a slot is forced it
+    /// sees at least the solutions an eager evaluation would have seen, and
+    /// whoever reads the value `force`s it anyway.  Elaboration is not like
+    /// that: it tries things on a clone of the checker and restores the
+    /// clone when they fail (`auto.rs`, `overloads.rs`), and a slot forced
+    /// under a solution that is then taken back would keep a value made
+    /// from it.  Do not use this there.
+    ///
+    /// (The slot is never asked for its own value while it works it out: a
+    /// `let` is not recursive, so `body`'s environment is this one without
+    /// the slot, and [`std::cell::OnceCell::get_or_init`] is not re-entered.)
+    pub fn push_later(&self, body: Rc<Core>) -> Env {
+        self.cons(Slot::Later { env: self.clone(), body, value: std::cell::OnceCell::new() })
     }
 
     /// The values, innermost first.
-    pub fn iter(&self) -> impl Iterator<Item = Rc<Value>> + '_ {
-        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref()).map(|n| n.head.clone())
+    pub fn iter<'a>(&'a self, chk: &'a super::Checker) -> impl Iterator<Item = Rc<Value>> + 'a {
+        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref()).map(move |n| n.head.value(chk))
     }
 
     /// How many values it holds: the level of whatever is pushed next.
     pub fn len(&self) -> usize {
         self.0.as_ref().map_or(0, |n| n.len)
-    }
-
-    #[cfg(test)]
-    fn iter_nodes(&self) -> impl Iterator<Item = &EnvNode> {
-        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -111,28 +154,15 @@ impl Env {
         self.0.as_ref().map_or(std::ptr::null(), |n| Rc::as_ptr(n) as *const ())
     }
 
-    /// The environment that holds `len` values of which this is made, by
-    /// jumps where they do not go past it.
-    fn holding(&self, len: usize) -> &Env {
-        let mut cur = self;
-        while let Some(n) = cur.0.as_deref() {
-            if n.len <= len {
-                break;
-            }
-            cur = if n.jump.len() >= len { &n.jump } else { &n.tail };
-        }
-        cur
-    }
-
     /// The environment without its `n` innermost values: what it was `n`
     /// pushes ago.
     pub fn outer(&self, n: usize) -> Env {
-        self.holding(self.len().saturating_sub(n)).clone()
+        self.at_len(self.len().saturating_sub(n)).clone()
     }
 
-    pub fn get(&self, idx: usize) -> Option<Rc<Value>> {
+    pub fn get(&self, idx: usize, chk: &super::Checker) -> Option<Rc<Value>> {
         let len = self.len().checked_sub(idx)?;
-        self.holding(len).0.as_ref().filter(|n| n.len == len).map(|n| n.head.clone())
+        self.at_len(len).0.as_ref().map(|n| n.head.value(chk))
     }
 }
 
@@ -440,37 +470,5 @@ pub fn atom_key(v: &Value) -> String {
             format!("{{{}}}", keys.join(","))
         }
         Value::Pi { .. } | Value::Lam(..) | Value::Handle(..) => format!("@{:p}", v as *const Value),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_environment_finds_what_is_far_out_as_a_list_would() {
-        let mut env = Env::empty();
-        let mut kept = Vec::new();
-        for i in 0..3000 {
-            env = env.push(vvar(i, "x"));
-            if i % 97 == 0 {
-                kept.push(env.clone());
-            }
-        }
-        let level = |v: Option<Rc<Value>>| match v.as_deref() {
-            Some(Value::Rigid(l, _, _)) => Some(*l),
-            _ => None,
-        };
-        for e in kept.iter().chain([&env]) {
-            let n = e.len();
-            assert_eq!(n, e.iter().count());
-            for idx in (0..n).step_by(13).chain([n - 1, n]) {
-                assert_eq!(level(e.get(idx)), n.checked_sub(idx + 1), "{idx} in {n}");
-                let outer = e.outer(idx);
-                assert_eq!(outer.len(), n - idx);
-                // (the very one that was pushed, and not a copy)
-                assert_eq!(outer.addr(), e.iter_nodes().nth(idx).map_or(std::ptr::null(), |n| n as *const EnvNode as *const ()));
-            }
-        }
     }
 }

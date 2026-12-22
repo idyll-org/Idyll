@@ -120,7 +120,9 @@ fn threads_share_work_a_channel_and_accounts() {
     assert_eq!(
         printed("threads"),
         "fib, on three threads: 6765, 10946, 17711\n1 to 1000, from two threads: 500500\n\
-         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n"
+         after 8000 transfers: 100 and 100, 200 in all\norElse took the second\n\
+         a thread that answered 610: returned\na thread that aborted: failed\n\
+         the race went to fib 10, 55; the sleeper was cancelled\nan hour's sleep timed out after 20 ms\n"
     );
 }
 
@@ -150,6 +152,7 @@ fn the_tour_runs() {
         "degenerate: #[Just(\"a rectangle\")]",
         "distance from (0, 0) to (3, 4): 5.0",
         "factorial 30 as an Int, wrapping: -8764578968847253504",
+        "factorial 30 as a BigInt, exact: 265252859812191058636308480000000",
         "factorial 5 as a UInt8: 120",
         "200 + 100 as a UInt8: 44",
         "primes below 50: #[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]",

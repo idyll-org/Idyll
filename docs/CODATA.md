@@ -61,7 +61,8 @@ case.
 
 *Proposal:* destructors are lower case and read exactly as record fields
 are, `t.walk v`, `Tree.walk t v`. The renamer already resolves `p.x` by
-field name among the records in scope (`idyllic-rename/src/lib.rs:1407-1411`,
+field name among the records in scope, leaving the choice to the checker,
+by type, where several share the name (`idyllic-rename/src/lib.rs`, `projection`;
 `front/src/Rename.mw:1000`) **[read]**, and codata destructors can join
 that table. The example becomes:
 

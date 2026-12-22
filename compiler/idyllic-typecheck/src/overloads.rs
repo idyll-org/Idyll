@@ -65,6 +65,7 @@ impl Checker {
     fn fits(&mut self, ctx: &Ctx, t: &hir::Term, head: NodeId, u: usize, wanted: Option<&VTy>) -> bool {
         let saved = self.clone();
         let before = self.errors.len();
+        let mark = self.postponed.len();
         self.forced.insert(head, u);
         match wanted {
             Some(ty) => {
@@ -74,7 +75,15 @@ impl Checker {
                 self.infer(ctx, t);
             }
         }
-        let fits = self.errors.len() == before;
+        // a question the trial put off that can be answered by its end, and
+        // is answered no, is a mismatch as much as one said at once: `Box
+        // Int` is no `Tagged ?a`, once `?a` is `Int`
+        let refused = self.postponed.split_off(mark).into_iter().any(|p| {
+            !self.subtype(p.lvl, p.actual.clone(), p.expected.clone())
+                && !self.stuck_within(p.lvl, &p.actual, 3)
+                && !self.stuck_within(p.lvl, &p.expected, 3)
+        });
+        let fits = self.errors.len() == before && !refused;
         *self = saved;
         fits
     }
@@ -253,6 +262,70 @@ impl Checker {
         }
     }
 
+    /// `{ e | x = v }` where more than one record has the fields named
+    /// ([`hir::TermKind::Update`]): the update of the record `e`'s type is,
+    /// or, that not worked out yet, of the one the type wanted is. The type
+    /// is found on a copy of the checker, as a trial is, so that `e` is
+    /// elaborated once for real, in the update chosen; the others are not.
+    pub(super) fn update_by_type(
+        &mut self,
+        ctx: &Ctx,
+        node: NodeId,
+        subject: &hir::Term,
+        updates: &[(hir::Ident, hir::Term)],
+        wanted: Option<&VTy>,
+    ) -> (Rc<Core>, VTy, Usage) {
+        enum Found {
+            Record(usize, Rc<Core>),
+            Unknown,
+            Other(Rc<Core>),
+            Failed,
+        }
+        let head = |s: &Self, ty: &VTy| match &*s.force(ty.clone()) {
+            Value::Opaque(d, _, _) => Found::Record(*d, s.quote(ctx.lvl, ty.clone())),
+            Value::Flex(..) => Found::Unknown,
+            Value::Error => Found::Failed,
+            _ => Found::Other(s.quote(ctx.lvl, ty.clone())),
+        };
+        let saved = self.clone();
+        let before = self.errors.len();
+        let (_, ty, _) = self.infer(ctx, subject);
+        let found = if self.errors.len() > before { Found::Failed } else { head(self, &ty) };
+        *self = saved;
+        let found = match (found, wanted) {
+            (Found::Unknown, Some(w)) => match head(self, w) {
+                found @ Found::Record(..) => found,
+                _ => Found::Unknown,
+            },
+            (found, _) => found,
+        };
+        let records = || updates.iter().map(|(r, _)| r.text.clone()).collect::<Vec<_>>();
+        let kind = match found {
+            Found::Record(d, ty) => match updates.iter().find(|(r, _)| r.unique == Some(d)) {
+                Some((_, update)) => {
+                    self.update_choice.insert(node, d);
+                    return match wanted {
+                        Some(ty) => {
+                            let (core, usage) = self.check(ctx, update, ty.clone());
+                            (core, ty.clone(), usage)
+                        }
+                        None => self.infer(ctx, update),
+                    };
+                }
+                None => TypeErrorKind::NotOneOfTheRecords { ty, records: records() },
+            },
+            Found::Unknown => TypeErrorKind::UnknownRecord { records: records() },
+            Found::Other(ty) => TypeErrorKind::NotOneOfTheRecords { ty, records: records() },
+            // what is wrong with what is updated is what to say
+            Found::Failed => {
+                self.infer(ctx, subject);
+                return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
+            }
+        };
+        self.error(node, kind);
+        (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown())
+    }
+
     /// The constructor a pattern means, for what it is matched against: of
     /// an overloaded name, the one of the type `ty` has.
     pub(super) fn pattern_ctor(&mut self, ctx: &Ctx, pat: &hir::Pattern, c: &hir::Ident, ty: &VTy) -> Option<usize> {
@@ -332,14 +405,18 @@ impl Checker {
         for d in &m.datas {
             for c in &d.ctors {
                 let Some(u) = c.name.unique else { continue };
-                Rc::make_mut(&mut self.written_as).insert(u, format!("{}.{}", d.name.text, c.name.text));
+                self.written_as.insert(u, format!("{}.{}", d.name.text, c.name.text));
                 let q = d.name.unique.and_then(|t| m.qualifiers.get(&t));
-                Rc::make_mut(&mut self.origin).insert(u, from(u, q));
+                self.origin.insert(u, from(u, q));
             }
         }
         for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
             let Some(u) = b.name.unique else { continue };
-            Rc::make_mut(&mut self.origin).insert(u, from(u, m.qualifiers.get(&u)));
+            self.origin.insert(u, from(u, m.qualifiers.get(&u)));
+            // a record's field's projection lives under its type: `Point.x`
+            if b.name.text.contains('.') {
+                self.written_as.insert(u, b.name.text.clone());
+            }
         }
         // another package's, by the paths its symbols give: `Maybe.Maybe.Just`
         for p in deps {
@@ -351,7 +428,7 @@ impl Checker {
                     n if n >= 1 => (&parts[..n - 1], parts[n - 1].to_string()),
                     _ => continue,
                 };
-                Rc::make_mut(&mut self.written_as).insert(*u, written);
+                self.written_as.insert(*u, written);
                 // (an earlier part of this package's is one of its modules)
                 let module = if module.is_empty() {
                     package.clone()
@@ -360,7 +437,7 @@ impl Checker {
                 } else {
                     format!("{package}.{}", module.join("."))
                 };
-                Rc::make_mut(&mut self.origin).insert(*u, format!("`{module}`"));
+                self.origin.insert(*u, format!("`{module}`"));
             }
         }
     }

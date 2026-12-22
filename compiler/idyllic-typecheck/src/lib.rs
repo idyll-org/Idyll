@@ -127,7 +127,6 @@ pub mod value;
 
 use self::core::{Core, Lvl, MetaVar};
 use self::value::{vvar, Env, Poly, VTy, Value};
-use self::persistent::{PMap, PVec};
 use idyllic_ast::Icit;
 use idyllic_builtins::{Builtin, Prim};
 use idyllic_diagnostics::Diagnostic;
@@ -315,6 +314,10 @@ pub struct MetaTy {
     pub ty: VTy,
 }
 
+/// The name (for display) and type of every slot of a context, by level:
+/// persistent, so that a meta can keep its context's for nothing.
+pub type Types = persistent::PVec<(String, VTy)>;
+
 #[derive(Clone, Debug)]
 pub enum MetaEntry {
     Unsolved(MetaInfo),
@@ -400,6 +403,11 @@ pub enum TypeErrorKind {
     /// more than one meaning of an overloaded name still fits once its
     /// definition is checked
     AmbiguousName { name: String, wanted: Option<Rc<Core>>, fitting: usize, candidates: Vec<String>, example: String },
+    /// `{ e | x = v }` of several records with the fields named, where
+    /// what `e`'s type is is not known: the records
+    UnknownRecord { records: Vec<String> },
+    /// the same, where `e`'s type is none of them: it, and the records
+    NotOneOfTheRecords { ty: Rc<Core>, records: Vec<String> },
     /// an explicit `_` that unification filled in
     HoleSolved { ty: Rc<Core>, solution: Rc<Core> },
     /// an explicit `_` that nothing determined
@@ -433,6 +441,9 @@ pub enum TypeErrorKind {
     GradeTooLarge,
     /// an integer literal that does not fit in the sized type it is read at
     NumberTooLarge { number: String, ty: String },
+    /// a negative literal where only counts are: a grade, or a type of a
+    /// program's own read through `fromInt`, as Std's `Nat` is
+    NegativeNumber { number: String, ty: String },
     /// `lo..hi` with `lo > hi`
     EmptyRange { lo: Grade, hi: Grade },
     /// `let [x] = e` where `e` is not a box
@@ -691,6 +702,15 @@ impl TypeError {
                         candidates.join("\n  ")
                     ))
             }
+            TypeErrorKind::UnknownRecord { records } => {
+                Diagnostic::error(format!("which record this updates is not known here: {} have the fields it names", records.join(", ")))
+                    .label(here, "the type of what is updated is not worked out yet")
+                    .help(format!("say which with a type annotation, as in `{{ (e : {}) | .. }}`", records[0]))
+            }
+            TypeErrorKind::NotOneOfTheRecords { ty, records } => {
+                Diagnostic::error(format!("`{ty}` is not a record with the fields this updates"))
+                    .label(here, format!("updates a field that {} have", records.join(", ")))
+            }
             TypeErrorKind::NoInstance { wanted, deep } => {
                 let wanted = wanted.to_string();
                 let article = if wanted.starts_with(['A', 'E', 'I', 'O', 'U']) { "an" } else { "a" };
@@ -822,6 +842,8 @@ impl TypeError {
             }
             TypeErrorKind::NumberTooLarge { number, ty } => Diagnostic::error(format!("{number} does not fit in an {ty}"))
                 .label(here, format!("an {ty} is from {}", number_range(ty))),
+            TypeErrorKind::NegativeNumber { number, ty } => Diagnostic::error(format!("{number} is negative, and a {ty} cannot be"))
+                .label(here, format!("a {ty} is a count, from 0 up")),
             TypeErrorKind::GradeTooLarge => {
                 Diagnostic::error("grade is too large").label(here, "grades are counts that fit a machine word")
             }
@@ -981,7 +1003,7 @@ impl TypeError {
                 .help("at the top of a program, only the effects in Eff are handled, by the runtime"),
             TypeErrorKind::NotASequence(ty) => Diagnostic::error("a sequence literal needs a sequence type")
                 .label(here, format!("the type wanted here is {ty}, which #[..] cannot build"))
-                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is"),
+                .help("a type #[..] can build is declared with @seq(nil = .., cons = ..), as List is, and can be matched with #[..] too; or has an instance of Sequence, as Std's Vector has, which builds one but is no pattern"),
             TypeErrorKind::BadSeq { data, why } => {
                 Diagnostic::error(format!("{data} cannot be built with #[..]")).label(here, why.clone())
             }
@@ -1056,13 +1078,11 @@ impl BinderInfo {
     }
 }
 
-/// One slot of the context.
+/// One slot of the context, but for its name and type, which are in
+/// [`Ctx::types`].
 #[derive(Clone)]
 struct Binder {
     info: BinderInfo,
-    /// for display
-    name: String,
-    ty: VTy,
     /// The unique a use of this slot is charged to.  Usually that of the
     /// name that bound it; a pattern variable standing for a slot the match
     /// compiler made is charged to that slot's own key instead, so the grade
@@ -1094,25 +1114,35 @@ enum Entry {
 /// and the binding's value for a transparent definition, which then unfolds
 /// during unification.  Matching can turn the one into the other: once a
 /// variable is known to be `S n`, it is defined as that (see [`matching`]).
+///
+/// A context is copied wherever a binder is opened and kept by every meta
+/// made in it, and a linked program's holds every top-level definition it
+/// sees, so everything held per slot is persistent (see [`persistent`]):
+/// copying one is O(1), not O(slots). For the same reason what would take a
+/// walk over every slot is kept as slots are pushed: a slot is its entry in
+/// `binders` and its name and type in `types`, and `bound`, `autos` and
+/// `vars` are indexes of them. Each change to a slot (`grow`, `grow_later`,
+/// `auto_bound`, and `refine` in [`matching`], which sets types and defines
+/// what it solved) keeps them all in step.
 #[derive(Clone)]
 pub struct Ctx {
     lvl: Lvl,
     env: Env,
-    /// outermost first, so the index is the level (shared with the
-    /// contexts this one was made from and into: see [`persistent`])
-    binders: PVec<Binder>,
+    /// outermost first, so the index is the level
+    binders: persistent::PVec<Binder>,
     /// by name unique
-    names: PMap<Entry>,
-    /// each slot's own variable, by level, as `env` has it, innermost
-    /// first: what a substitution leaves each slot it does not solve (see
-    /// [`Checker::sigma_env`])
-    idents: Env,
-    /// the levels of the slots whose values the types do not know, in
-    /// order: what a fresh meta is applied to (see [`Ctx::bound_levels`])
-    unknown: PVec<Lvl>,
-    /// the levels of the auto binders, in order: what a search looks at
-    /// first (see [`auto`])
-    autos: PVec<Lvl>,
+    names: persistent::PMap<Entry>,
+    /// the name and type of each slot, by level, as `binders`: kept apart
+    /// for a meta to share (see [`MetaTy::types`])
+    types: Types,
+    /// the levels of the slots whose values the types do not know
+    /// ([`BinderInfo::unknown`]), ascending
+    bound: persistent::PVec<Lvl>,
+    /// the levels of the auto binders ([`Binder::auto`]), ascending
+    autos: persistent::PVec<Lvl>,
+    /// every slot as itself, a variable named as its binder: what a
+    /// substitution of a few of them starts from (see `sigma_env`)
+    vars: Env,
     /// The slots matching has split, with the constructor each turned out to
     /// be and the slots of that constructor's arguments.
     splits: HashMap<Lvl, (usize, Vec<Lvl>)>,
@@ -1127,22 +1157,14 @@ impl Ctx {
         }
         let mut binders = self.binders.clone();
         binders.truncate(lvl);
+        let mut types = self.types.clone();
+        types.truncate(lvl);
+        let mut bound = self.bound.clone();
+        bound.truncate(bound.binary_search(&lvl).unwrap_or_else(|i| i));
+        let mut autos = self.autos.clone();
+        autos.truncate(autos.binary_search(&lvl).unwrap_or_else(|i| i));
         let splits = self.splits.iter().filter(|(l, _)| **l < lvl).map(|(l, s)| (*l, s.clone())).collect();
-        let below = |levels: &PVec<Lvl>| {
-            let mut levels = levels.clone();
-            levels.truncate(before(&levels, lvl));
-            levels
-        };
-        Ctx {
-            lvl,
-            env: self.env.outer(self.lvl - lvl),
-            binders,
-            names: self.names.clone(),
-            idents: self.idents.outer(self.lvl - lvl),
-            unknown: below(&self.unknown),
-            autos: below(&self.autos),
-            splits,
-        }
+        Ctx { lvl, env: self.env.outer(self.lvl - lvl), vars: self.vars.outer(self.lvl - lvl), binders, names: self.names.clone(), types, bound, autos, splits }
     }
 
     /// The context every module starts in: the primitive type constants (each
@@ -1150,16 +1172,8 @@ impl Ctx {
     /// (each a transparent definition at its function type), at the uniques
     /// the renamer reserved for them.
     fn initial(tc: &Checker) -> Ctx {
-        let mut ctx = Ctx {
-            lvl: 0,
-            env: Env::empty(),
-            binders: PVec::new(),
-            names: PMap::new(),
-            idents: Env::empty(),
-            unknown: PVec::new(),
-            autos: PVec::new(),
-            splits: HashMap::new(),
-        };
+        let mut ctx =
+            Ctx { lvl: 0, env: Env::empty(), vars: Env::empty(), binders: Default::default(), names: Default::default(), types: Types::new(), bound: Default::default(), autos: Default::default(), splits: HashMap::new() };
         for b in Builtin::ALL {
             // `Div` is an effect; the rest are types
             let ty = match b {
@@ -1201,12 +1215,25 @@ impl Ctx {
     /// The same, with no name, and this context itself.
     fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
         if info.unknown() {
-            self.unknown.push(self.lvl);
+            self.bound.push_back(self.lvl);
         }
-        self.idents = self.idents.push(vvar(self.lvl, hint));
+        self.vars = self.vars.push(vvar(self.lvl, hint));
         self.lvl += 1;
         self.env = self.env.push(value);
-        self.binders.push(Binder { info, name: hint.to_string(), ty, key: None, grade: None, auto: false });
+        self.types.push_back((hint.to_string(), ty));
+        self.binders.push_back(Binder { info, key: None, grade: None, auto: false });
+    }
+
+    /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
+    /// when something asks for it: a `let` the [`typer::Typer`] goes under.
+    /// Only the Typer may use it, see [`Env::push_later`] for why; the
+    /// elaborator binds a value it has evaluated.
+    pub(crate) fn grow_later(&mut self, hint: &str, ty: VTy, rhs: Rc<Core>) {
+        self.vars = self.vars.push(vvar(self.lvl, hint));
+        self.lvl += 1;
+        self.env = self.env.push_later(rhs);
+        self.types.push_back((hint.to_string(), ty));
+        self.binders.push_back(Binder { info: BinderInfo::Defined, key: None, grade: None, auto: false });
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
@@ -1227,7 +1254,7 @@ impl Ctx {
 
     /// Record the grade of the innermost slot.
     fn graded(mut self, grade: &Rc<Value>) -> Ctx {
-        if let Some(b) = self.binders.last_mut() {
+        if let Some(b) = self.binders.back_mut() {
             b.grade = Some(grade.clone());
         }
         self
@@ -1235,9 +1262,9 @@ impl Ctx {
 
     /// The last binder, as an auto binder: what a search may find.
     fn auto_bound(mut self) -> Ctx {
-        if let Some(b) = self.binders.last_mut() {
+        if let Some(b) = self.binders.back_mut() {
             if !b.auto {
-                self.autos.push(self.lvl - 1);
+                self.autos.push_back(self.lvl - 1);
             }
             b.auto = true;
         }
@@ -1277,49 +1304,26 @@ impl Ctx {
         let unique = x.unique?;
         Some(match self.names.get(&unique)? {
             Entry::Local(lvl) => {
-                let b = &self.binders[*lvl];
-                (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), b.ty.clone(), b.key.unwrap_or(unique))
+                (Rc::new(Core::Var(self.lvl - lvl - 1, x.text.clone())), self.slot_ty(*lvl).clone(), self.binders[*lvl].key.unwrap_or(unique))
             }
             Entry::Opaque(constant, ty) => (Rc::new(Core::Opaque(*constant, x.text.clone())), ty.clone(), unique),
         })
     }
 
     /// The `Bound` slots of the context, by level.  A freshly created meta
-    /// is applied to these, which is what keeps metas closed.  (Kept as
-    /// they are made: going through every slot for each meta, the program's
-    /// top-level definitions and Std's among them, took time in the square
-    /// of how many there are.)
+    /// is applied to these, which is what keeps metas closed.
     fn bound_levels(&self) -> impl Iterator<Item = Lvl> + '_ {
-        self.unknown.iter().copied()
-    }
-
-    /// The levels of the auto binders in scope, innermost first.
-    fn auto_levels(&self) -> impl Iterator<Item = Lvl> + '_ {
-        self.autos.iter().rev().copied()
-    }
-
-    /// The slot at `lvl`, its type changed to `ty`, and, if `defined`, its
-    /// value now known: what matching learns of it.
-    fn refine_slot(&mut self, lvl: Lvl, ty: VTy, defined: bool) {
-        let b = &mut self.binders[lvl];
-        b.ty = ty;
-        if defined && b.info.unknown() {
-            b.info = BinderInfo::Defined;
-            let at = before(&self.unknown, lvl);
-            let rest: Vec<Lvl> = self.unknown.iter_from(at + 1).copied().collect();
-            self.unknown.truncate(at);
-            self.unknown.extend(rest);
-        }
+        self.bound.iter().copied()
     }
 
     /// The `Bound` slots of the context as Core variables, in level order.
     fn bound_var_cores(&self) -> impl Iterator<Item = Rc<Core>> + '_ {
-        self.bound_levels().map(|lvl| Rc::new(Core::Var(self.lvl - lvl - 1, self.binders[lvl].name.clone())))
+        self.bound_levels().map(|lvl| Rc::new(Core::Var(self.lvl - lvl - 1, self.slot_name(lvl).clone())))
     }
 
     /// The value in a slot.
-    fn value(&self, lvl: Lvl) -> Rc<Value> {
-        self.env.get(self.lvl - lvl - 1).expect("a slot of this context")
+    fn value(&self, chk: &Checker, lvl: Lvl) -> Rc<Value> {
+        self.env.get(self.lvl - lvl - 1, chk).expect("a slot of this context")
     }
 
     /// The slot a name refers to, if it is a variable nothing has defined.
@@ -1332,68 +1336,17 @@ impl Ctx {
 
     /// The name and type of every slot, by level.
     fn types(&self) -> Types {
-        Types(self.binders.clone())
-    }
-}
-
-/// How many of `levels`, which are in order, are below `lvl`.
-fn before(levels: &PVec<Lvl>, lvl: Lvl) -> usize {
-    let (mut lo, mut hi) = (0, levels.len());
-    while lo < hi {
-        let mid = (lo + hi) / 2;
-        if levels[mid] < lvl {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
-}
-
-/// The name and type of each slot of a context, by level, and of any
-/// pushed after it: what a meta keeps of the context it was made in. It
-/// shares the context's slots, so that keeping it costs nothing however
-/// many there are; each meta copied them all once, and a program of
-/// thousands of definitions took time in the square of how many it had.
-#[derive(Clone)]
-pub struct Types(PVec<Binder>);
-
-impl Types {
-    pub fn len(&self) -> usize {
-        self.0.len()
+        self.types.clone()
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    /// The name of the slot at `lvl`, for display.
+    fn slot_name(&self, lvl: Lvl) -> &String {
+        &self.types[lvl].0
     }
 
-    /// The name and type of the slot at `lvl`.
-    pub fn get(&self, lvl: Lvl) -> Option<(&str, &VTy)> {
-        self.0.get(lvl).map(|b| (b.name.as_str(), &b.ty))
-    }
-
-    pub fn name(&self, lvl: Lvl) -> &str {
-        &self.0[lvl].name
-    }
-
-    pub fn ty(&self, lvl: Lvl) -> &VTy {
-        &self.0[lvl].ty
-    }
-
-    /// One more, bound.
-    fn push(&mut self, name: String, ty: VTy) {
-        self.0.push(Binder { info: BinderInfo::Bound, name, ty, key: None, grade: None, auto: false });
-    }
-
-    /// The last one gone.
-    fn pop(&mut self) {
-        self.0.truncate(self.0.len().saturating_sub(1));
-    }
-}
-
-impl std::fmt::Debug for Types {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_list().entries(self.0.iter().map(|b| &b.name)).finish()
+    /// The type of the slot at `lvl`.
+    fn slot_ty(&self, lvl: Lvl) -> &VTy {
+        &self.types[lvl].1
     }
 }
 
@@ -1404,12 +1357,7 @@ impl std::fmt::Debug for Types {
 /// All of the checker's mutable state.  The metacontext is the important
 /// one: solving a meta must be visible immediately to every value that
 /// already mentions it, which `&mut self` gives us for free.  It is cloned
-/// to try what an overloaded name means (see [`overloads`]), and each
-/// instance a search could take (see [`auto`]).  So the tables that hold
-/// what every package a program depends on declares, and Std, are shared
-/// (`Rc`), and copied only where one is changed: copied at each try, they
-/// made checking a program of many packages take time in the square of
-/// how many definitions they have.
+/// to try what an overloaded name means (see [`overloads`]).
 #[derive(Clone)]
 pub struct Checker {
     metas: Vec<MetaEntry>,
@@ -1427,13 +1375,13 @@ pub struct Checker {
     /// [`Checker::declare_recursive`])
     next_unique: usize,
     /// every declared constructor, by the unique of its name
-    ctors: Rc<HashMap<usize, CtorInfo>>,
+    ctors: HashMap<usize, CtorInfo>,
     /// every declared data type, by the unique of its name: its
     /// constructors, in order
-    datas: Rc<HashMap<usize, Vec<usize>>>,
+    datas: HashMap<usize, Vec<usize>>,
     /// for each data type, which of its parameters it uses strictly
     /// positively (see [`positivity`]); and for each native type, all
-    positive_params: Rc<HashMap<usize, Vec<bool>>>,
+    positive_params: HashMap<usize, Vec<bool>>,
     /// every declared native, by its unique
     natives: HashMap<usize, natives::NativeInfo>,
     /// the definitions `@terminating` vouches for
@@ -1443,7 +1391,7 @@ pub struct Checker {
     linear: bool,
     /// the type of every constant (data type, constructor, recursive
     /// definition), by its unique
-    constants: Rc<HashMap<usize, VTy>>,
+    constants: HashMap<usize, VTy>,
     /// which data types are linear, as far as worked out (see [`linear`])
     linear_datas: HashMap<usize, bool>,
     /// the type parameters given what may be a linear type, to check once
@@ -1455,7 +1403,7 @@ pub struct Checker {
     next_key: usize,
     /// the recursive definitions that are known to terminate, and so unfold
     /// (see [`termination`])
-    transparent: Rc<HashMap<usize, termination::Unfold>>,
+    transparent: HashMap<usize, termination::Unfold>,
     /// How many times what is in `transparent` has changed: what a type
     /// reads back as may change with it (see [`auto::DeferredAuto`]).
     unfoldings: usize,
@@ -1469,7 +1417,7 @@ pub struct Checker {
     prelude: HashMap<String, usize>,
     /// what other packages' transparent definitions are, by unique: a
     /// constant of theirs evaluates to its value (see [`packages`])
-    globals: Rc<HashMap<usize, Rc<Value>>>,
+    globals: HashMap<usize, Rc<Value>>,
     /// how many `let`s in the checker is, which makes a recursive group
     /// defined there local (see [`RecDef::local`])
     lets: usize,
@@ -1480,6 +1428,12 @@ pub struct Checker {
     /// How many of the metavariables belong to declarations that have been
     /// closed, and so are solved (see [`closing`]).
     closed: usize,
+    /// How many of the metavariables, from the first, are known to be
+    /// solved: where [`Checker::still_open`] looks from, as a meta solved
+    /// stays solved (nothing sets one back to unsolved; were anything to,
+    /// it would have to lower this, as a roll-back that forgets metas
+    /// does).
+    settled: std::cell::Cell<usize>,
     /// The recursive groups inside the top-level definition being checked,
     /// to be judged again once it is closed.
     nested: Vec<closing::Nested>,
@@ -1518,6 +1472,9 @@ pub struct Checker {
     forced: HashMap<NodeId, usize>,
     /// The constructor chosen for each overloaded pattern.
     pattern_choice: HashMap<NodeId, usize>,
+    /// The record chosen for each update of one of several records, by
+    /// the update's node (see [`hir::TermKind::Update`]).
+    update_choice: HashMap<NodeId, usize>,
     /// The terms put off until their definition has been checked (see
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
@@ -1528,11 +1485,11 @@ pub struct Checker {
     /// For messages about an overloaded name: how it is written, by node;
     /// and each meaning, how it is written in full and where it is from.
     overload_names: HashMap<NodeId, String>,
-    written_as: Rc<HashMap<usize, String>>,
-    origin: Rc<HashMap<usize, String>>,
+    written_as: HashMap<usize, String>,
+    origin: HashMap<usize, String>,
     /// where each type and constructor is from, by unique: its package, for
     /// a message about two of one name
-    homes: Rc<HashMap<usize, String>>,
+    homes: HashMap<usize, String>,
     /// the uniques of this package's earlier parts (see `idyllic::parts`),
     /// which are its own as much as the module's are
     kin: Vec<std::ops::Range<usize>>,
@@ -1540,7 +1497,7 @@ pub struct Checker {
     /// package's and those it depends on, with their names for messages;
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
-    hint_names: Rc<HashMap<usize, String>>,
+    hint_names: HashMap<usize, String>,
     /// What a search looks at of each hint, kept from one search to the
     /// next (see [`auto::HintHeads`]): shared by the copies a search or an
     /// overloaded name is tried on, as what it keeps is the same for all.
@@ -1567,7 +1524,7 @@ pub struct Checker {
     quantified: Vec<hir::Ident>,
     /// what signatures were generalised over, each by its binder's key (see
     /// [`Binder::key`]), with what an error that shows it is to say
-    generalised: Rc<HashMap<usize, String>>,
+    generalised: HashMap<usize, String>,
     /// the instances being unfolded (see `Checker::opened`): one whose
     /// default reads another of its fields reads it once it is there
     opening: std::cell::RefCell<Vec<usize>>,
@@ -1726,6 +1683,10 @@ pub struct TypeCheckResult {
     pub natives: HashMap<usize, natives::NativeInfo>,
     /// Side table: node id to type, for every node the checker visited.
     pub node_types: Vec<Option<Rc<Core>>>,
+    /// What was chosen where the renamer left a choice: the meaning of each
+    /// overloaded name (by the node it is written at), and the record of
+    /// each update of one of several records (by the update's node).
+    pub choices: HashMap<NodeId, usize>,
     /// The final metacontext, so callers can inspect what was solved.
     pub metas: Vec<MetaEntry>,
     pub errors: Vec<TypeError>,
@@ -1780,26 +1741,27 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         local_from: 0,
         rec_defs: Vec::new(),
         next_unique: m.uniques.1,
-        ctors: Default::default(),
-        datas: Default::default(),
-        positive_params: Default::default(),
+        ctors: HashMap::new(),
+        datas: HashMap::new(),
+        positive_params: HashMap::new(),
         natives: HashMap::new(),
         terminating: m.terminating.clone(),
         linear: false,
-        constants: Default::default(),
+        constants: HashMap::new(),
         linear_datas: HashMap::new(),
         linear_wants: Vec::new(),
         next_key: usize::MAX,
-        transparent: Default::default(),
+        transparent: HashMap::new(),
         unfoldings: 0,
         effects: HashMap::new(),
         ops: HashMap::new(),
         seqs: HashMap::new(),
         prelude: m.prelude.clone(),
-        globals: Default::default(),
+        globals: HashMap::new(),
         lets: 0,
         postponed: Vec::new(),
         closed: 0,
+        settled: std::cell::Cell::new(0),
         nested: Vec::new(),
         rec_closed: 0,
         main: m.main,
@@ -1811,17 +1773,18 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         infer_spine: 0,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
+        update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
         chosen: HashMap::new(),
         placeholders: HashSet::new(),
         overload_names: HashMap::new(),
-        written_as: Default::default(),
-        origin: Default::default(),
-        homes: Default::default(),
+        written_as: HashMap::new(),
+        origin: HashMap::new(),
+        homes: HashMap::new(),
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
-        hint_names: Default::default(),
+        hint_names: HashMap::new(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
         autos_waiting: Default::default(),
@@ -1832,7 +1795,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         methods: m.methods.clone(),
         instance_fields: HashMap::new(),
         quantified: Vec::new(),
-        generalised: Default::default(),
+        generalised: HashMap::new(),
         opening: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
@@ -1844,7 +1807,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
                 Some(q) => format!("{q}.{}", b.name.text),
                 None => b.name.text.clone(),
             };
-            Rc::make_mut(&mut tc.hint_names).insert(u, name);
+            tc.hint_names.insert(u, name);
         }
     }
     for p in deps {
@@ -1853,7 +1816,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         tc.instance_fields.extend(p.instance_fields.iter().cloned());
         for (u, package, path) in &p.symbols {
             if p.hints.contains(u) {
-                Rc::make_mut(&mut tc.hint_names).insert(*u, format!("{path}, from `{package}`"));
+                tc.hint_names.insert(*u, format!("{path}, from `{package}`"));
             }
         }
     }
@@ -1866,12 +1829,12 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     for d in &m.datas {
         for u in std::iter::once(&d.name).chain(d.ctors.iter().map(|c| &c.name)).filter_map(|x| x.unique) {
             let home = if in_prelude.contains(&u) { "the prelude".to_string() } else { this.clone() };
-            Rc::make_mut(&mut tc.homes).insert(u, home);
+            tc.homes.insert(u, home);
         }
     }
     for p in deps {
         for (u, package, _) in &p.symbols {
-            Rc::make_mut(&mut tc.homes).insert(*u, format!("`{package}`"));
+            tc.homes.insert(*u, format!("`{package}`"));
         }
     }
     if !m.overloads.is_empty() {
@@ -2122,9 +2085,10 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         .chain(tc.natives.iter().filter(|(_, n)| n.native.is_type()).map(|(u, _)| *u))
         .collect();
     let natives = tc.natives.clone();
-    let ctors = (*tc.ctors).clone();
+    let ctors = tc.ctors.clone();
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
+    let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
     let metas = tc.metas.clone();
     let mut errors = std::mem::take(&mut tc.errors);
     for e in &mut errors {
@@ -2147,6 +2111,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         type_constructors,
         natives,
         node_types,
+        choices,
         metas,
         errors,
         symbols,

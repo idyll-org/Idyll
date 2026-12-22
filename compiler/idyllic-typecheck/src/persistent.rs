@@ -1,83 +1,93 @@
-//! Collections that are cheap to copy: a copy shares what it holds with the
-//! one it was made from, and a change to either copies only the little of it
-//! that changes.
+//! Persistent (structurally shared) collections: a vector ([`PVec`]) and a
+//! map keyed by small integers ([`PMap`]).
 //!
-//! A context is copied wherever a scope is entered, and one copy of it is
-//! kept for every top-level definition while a program is lowered. With a
-//! `Vec` or a `HashMap` each of those copied every variable in scope, the
-//! whole of Std's and the program's top level among them, and a program of
-//! thousands of definitions took time and memory that grew with their
-//! square: gigabytes, for a big one.
+//! A context is copied wherever a binder is opened, kept by every meta made
+//! in it and by every snapshot the lowering takes, and a linked program's
+//! context holds every top-level definition of Std, the dependencies and the
+//! package. Held in a `Vec` or a `HashMap`, each copy costs the size of the
+//! whole scope, and checking or lowering a program of `N` definitions costs
+//! `N²`. These share all but the path they change: cloning is O(1), reading
+//! and writing one element O(log₃₂ n).
 //!
-//! [`PVec`] is a vector, the persistent vector of Clojure: its elements in
-//! leaves of [`WIDTH`] under a tree of nodes of as many, with the last few
-//! apart, in a tail of their own, where a push goes. Getting, pushing and
-//! changing one take time in the tree's height, which is at most four for a
-//! million elements. [`PMap`] is a map from uniques to values, the same kind
-//! of tree, each level of it taking a few bits of the key, mixed first so
-//! that keys made in a row spread.
+//! Both are 32-way tries with path copying ("bitmapped vector tries"): a
+//! change copies the nodes from the root down to the element, sharing every
+//! other node with the original. [`PVec`] holds its elements densely from
+//! index 0; [`PMap`] indexes the same kind of trie by the key itself, which
+//! suits keys handed out by a counter (the renamer's uniques), not arbitrary
+//! large integers (each key costs a path as deep as `log₃₂` of the largest
+//! one).
 
+use std::fmt;
 use std::rc::Rc;
 
-/// How many bits of an index each level of a tree takes.
 const BITS: u32 = 5;
-/// How many elements a leaf holds, and how many children a node has.
 const WIDTH: usize = 1 << BITS;
 const MASK: usize = WIDTH - 1;
 
-/// A vector that is cheap to copy: see the module's docs.
-pub struct PVec<T> {
-    len: usize,
-    /// how far the index is shifted at the root: what each of its children
-    /// holds is `1 << shift` elements (0 when the root is a leaf)
-    shift: u32,
-    /// the first `len - tail.len()` elements, in full leaves
-    root: Option<Rc<Node<T>>>,
-    /// the rest: fewer than [`WIDTH`] of them
-    tail: Rc<Vec<T>>,
-}
-
+/// A node of a [`PVec`]: a leaf holds up to [`WIDTH`] elements, a branch up
+/// to [`WIDTH`] children, all full but the last (the vector is dense).
+/// Elements are behind an `Rc` so that copying a leaf to change one element
+/// costs reference counts, not clones of the others.
 enum Node<T> {
     Branch(Vec<Rc<Node<T>>>),
-    Leaf(Vec<T>),
+    Leaf(Vec<Rc<T>>),
 }
 
-impl<T: Clone> Clone for Node<T> {
+/// Room for one more, as a copy is usually made to push or set one.
+fn copied<E: Clone>(v: &[E]) -> Vec<E> {
+    let mut out = Vec::with_capacity((v.len() + 1).min(WIDTH));
+    out.extend_from_slice(v);
+    out
+}
+
+impl<T> Clone for Node<T> {
     fn clone(&self) -> Self {
         match self {
-            Node::Branch(children) => Node::Branch(children.clone()),
-            Node::Leaf(elems) => Node::Leaf(elems.clone()),
+            Node::Branch(c) => Node::Branch(copied(c)),
+            Node::Leaf(e) => Node::Leaf(copied(e)),
         }
     }
 }
 
+/// A persistent vector: [`Clone`] is O(1), and [`PVec::push_back`],
+/// [`PVec::get`], setting an element and [`PVec::truncate`] are
+/// O(log₃₂ n), sharing everything else with the copies it was cloned from
+/// or to.
+pub struct PVec<T> {
+    len: usize,
+    /// the bits of an index below the root's: the root holds
+    /// `WIDTH << shift` elements when full, and is a leaf at 0
+    shift: u32,
+    root: Option<Rc<Node<T>>>,
+}
+
 impl<T> Clone for PVec<T> {
     fn clone(&self) -> Self {
-        PVec { len: self.len, shift: self.shift, root: self.root.clone(), tail: self.tail.clone() }
+        PVec { len: self.len, shift: self.shift, root: self.root.clone() }
     }
 }
 
 impl<T> Default for PVec<T> {
     fn default() -> Self {
-        PVec { len: 0, shift: 0, root: None, tail: Rc::new(Vec::new()) }
+        PVec::new()
     }
 }
 
-impl<T: std::fmt::Debug> std::fmt::Debug for PVec<T> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<T: fmt::Debug> fmt::Debug for PVec<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_list().entries(self.iter()).finish()
     }
 }
 
 impl<T: PartialEq> PartialEq for PVec<T> {
     fn eq(&self, other: &Self) -> bool {
-        self.len == other.len && self.iter().zip(other.iter()).all(|(a, b)| a == b)
+        self.len == other.len && self.iter().eq(other.iter())
     }
 }
 
 impl<T> PVec<T> {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        PVec { len: 0, shift: 0, root: None }
     }
 
     pub fn len(&self) -> usize {
@@ -88,179 +98,198 @@ impl<T> PVec<T> {
         self.len == 0
     }
 
-    /// How many elements are in the tree, rather than the tail.
-    fn in_tree(&self) -> usize {
-        self.len - self.tail.len()
+    /// The leaf holding index `i` (which is in bounds), and the index of
+    /// its first element.
+    fn leaf(&self, i: usize) -> (&[Rc<T>], usize) {
+        let mut node = self.root.as_deref().expect("in bounds");
+        let mut shift = self.shift;
+        loop {
+            match node {
+                Node::Branch(c) => {
+                    node = &c[(i >> shift) & MASK];
+                    shift -= BITS;
+                }
+                Node::Leaf(e) => return (e, i & !MASK),
+            }
+        }
     }
 
     pub fn get(&self, i: usize) -> Option<&T> {
-        if i >= self.len {
-            return None;
-        }
-        let tree = self.in_tree();
-        if i >= tree {
-            return self.tail.get(i - tree);
-        }
-        let mut node = self.root.as_deref()?;
-        let mut shift = self.shift;
-        loop {
-            match node {
-                Node::Leaf(elems) => return elems.get(i & MASK),
-                Node::Branch(children) => {
-                    node = &children[(i >> shift) & MASK];
-                    shift -= BITS;
-                }
-            }
-        }
+        (i < self.len).then(|| {
+            let (leaf, base) = self.leaf(i);
+            &*leaf[i - base]
+        })
     }
 
     pub fn last(&self) -> Option<&T> {
-        self.len.checked_sub(1).and_then(|i| self.get(i))
+        self.get(self.len.checked_sub(1)?)
     }
 
-    /// The elements, first to last.
-    pub fn iter(&self) -> Iter<'_, T> {
-        Iter { vec: self, front: 0, back: self.len }
+    /// The same as [`PVec::last`].
+    pub fn back(&self) -> Option<&T> {
+        self.last()
     }
 
-    /// The elements from `from` on.
-    pub fn iter_from(&self, from: usize) -> Iter<'_, T> {
-        Iter { vec: self, front: from.min(self.len), back: self.len }
-    }
-}
-
-impl<T: Clone> PVec<T> {
-    pub fn push(&mut self, x: T) {
-        Rc::make_mut(&mut self.tail).push(x);
-        self.len += 1;
-        if self.tail.len() == WIDTH {
-            let full = std::mem::replace(&mut self.tail, Rc::new(Vec::new()));
-            let leaf = Rc::try_unwrap(full).unwrap_or_else(|rc| (*rc).clone());
-            self.push_leaf(leaf);
-        }
+    pub fn push_back(&mut self, v: T) {
+        self.push_rc(Rc::new(v));
     }
 
-    /// Put a full leaf at the end of the tree.
-    fn push_leaf(&mut self, leaf: Vec<T>) {
-        let at = self.len - WIDTH;
-        match &mut self.root {
-            None => {
-                self.root = Some(Rc::new(Node::Leaf(leaf)));
-                self.shift = 0;
+    fn push_rc(&mut self, v: Rc<T>) {
+        fn path<T>(shift: u32, v: Rc<T>) -> Node<T> {
+            if shift == 0 {
+                Node::Leaf(vec![v])
+            } else {
+                Node::Branch(vec![Rc::new(path(shift - BITS, v))])
             }
-            // full: a level more, the old tree its first child
-            Some(root) if at == 1 << (self.shift + BITS) => {
-                let old = root.clone();
-                let path = Self::path(leaf, self.shift);
-                *root = Rc::new(Node::Branch(vec![old, path]));
-                self.shift += BITS;
-            }
-            Some(root) => Self::push_into(root, self.shift, at, leaf),
         }
-    }
-
-    /// A leaf under as many nodes as there are levels below `shift`.
-    fn path(leaf: Vec<T>, shift: u32) -> Rc<Node<T>> {
-        let mut node = Rc::new(Node::Leaf(leaf));
-        let mut s = 0;
-        while s < shift {
-            node = Rc::new(Node::Branch(vec![node]));
-            s += BITS;
-        }
-        node
-    }
-
-    fn push_into(node: &mut Rc<Node<T>>, shift: u32, at: usize, leaf: Vec<T>) {
-        let Node::Branch(children) = Rc::make_mut(node) else { unreachable!("a full leaf has no room") };
-        let i = (at >> shift) & MASK;
-        if i < children.len() {
-            Self::push_into(&mut children[i], shift - BITS, at, leaf);
-        } else {
-            children.push(Self::path(leaf, shift - BITS));
-        }
-    }
-
-    /// The element at `i`, to change: what it is in, and only that, is
-    /// copied first if anything else shares it.
-    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
-        if i >= self.len {
-            return None;
-        }
-        let tree = self.in_tree();
-        if i >= tree {
-            return Rc::make_mut(&mut self.tail).get_mut(i - tree);
-        }
-        let mut node = Rc::make_mut(self.root.as_mut()?);
-        let mut shift = self.shift;
-        loop {
-            match node {
-                Node::Leaf(elems) => return elems.get_mut(i & MASK),
-                Node::Branch(children) => {
-                    node = Rc::make_mut(&mut children[(i >> shift) & MASK]);
-                    shift -= BITS;
+        fn push<T>(node: &mut Rc<Node<T>>, shift: u32, i: usize, v: Rc<T>) {
+            match Rc::make_mut(node) {
+                Node::Leaf(e) => e.push(v),
+                Node::Branch(c) => {
+                    let k = (i >> shift) & MASK;
+                    if k == c.len() {
+                        c.push(Rc::new(path(shift - BITS, v)));
+                    } else {
+                        push(&mut c[k], shift - BITS, i, v);
+                    }
                 }
             }
         }
-    }
-
-    pub fn last_mut(&mut self) -> Option<&mut T> {
-        let i = self.len.checked_sub(1)?;
-        self.get_mut(i)
-    }
-
-    /// Only the first `len` elements.
-    pub fn truncate(&mut self, len: usize) {
-        if len >= self.len {
-            return;
-        }
-        let tree = self.in_tree();
-        if len >= tree {
-            let keep = len - tree;
-            match Rc::get_mut(&mut self.tail) {
-                Some(tail) => tail.truncate(keep),
-                None => self.tail = Rc::new(self.tail[..keep].to_vec()),
+        let i = self.len;
+        match &mut self.root {
+            None => self.root = Some(Rc::new(Node::Leaf(vec![v]))),
+            Some(root) if i == WIDTH << self.shift => {
+                // full: a level more, the old root its first child
+                let old = root.clone();
+                *root = Rc::new(Node::Branch(vec![old, Rc::new(path(self.shift, v))]));
+                self.shift += BITS;
             }
-            self.len = len;
+            Some(root) => push(root, self.shift, i, v),
+        }
+        self.len += 1;
+    }
+
+    /// Keep the first `n` elements.
+    pub fn truncate(&mut self, n: usize) {
+        fn trim<T>(node: &mut Rc<Node<T>>, shift: u32, last: usize) {
+            let k = (last >> shift) & MASK;
+            let fits = match &**node {
+                Node::Leaf(e) => e.len() == k + 1,
+                Node::Branch(c) => c.len() == k + 1 && {
+                    // whether the last child is already as short as wanted
+                    let mut node = &*c[k];
+                    let mut s = shift - BITS;
+                    loop {
+                        match node {
+                            Node::Leaf(e) => break e.len() == (last & MASK) + 1,
+                            Node::Branch(c) => {
+                                let k = (last >> s) & MASK;
+                                if c.len() != k + 1 {
+                                    break false;
+                                }
+                                node = &c[k];
+                                s -= BITS;
+                            }
+                        }
+                    }
+                },
+            };
+            if fits {
+                return;
+            }
+            match Rc::make_mut(node) {
+                Node::Leaf(e) => e.truncate(k + 1),
+                Node::Branch(c) => {
+                    c.truncate(k + 1);
+                    trim(&mut c[k], shift - BITS, last);
+                }
+            }
+        }
+        if n >= self.len {
             return;
         }
-        // the tail is now what the leaf `len` is in holds before it, and the
-        // tree is cut to the leaves before that
-        let kept = len & !MASK;
-        let tail: Vec<T> = (kept..len).map(|i| self.get(i).expect("in the vector").clone()).collect();
-        self.tail = Rc::new(tail);
-        self.len = len;
-        if kept == 0 {
+        self.len = n;
+        if n == 0 {
             self.root = None;
             self.shift = 0;
             return;
         }
-        let root = self.root.take().expect("a tree");
-        let mut root = Self::cut(&root, self.shift, kept);
-        // (a root with one child is a level too many)
-        while self.shift > 0 {
-            let Node::Branch(children) = &*root else { break };
-            if children.len() > 1 {
-                break;
-            }
-            root = children[0].clone();
+        let Some(mut root) = self.root.take() else { unreachable!() };
+        // fewer levels while the first child alone holds them all
+        while self.shift > 0 && n <= WIDTH << (self.shift - BITS) {
+            let Node::Branch(c) = &*root else { unreachable!() };
+            root = c[0].clone();
             self.shift -= BITS;
         }
+        trim(&mut root, self.shift, n - 1);
         self.root = Some(root);
     }
 
-    /// `node` with only its first `keep` elements, a multiple of [`WIDTH`]
-    /// and more than none.
-    fn cut(node: &Rc<Node<T>>, shift: u32, keep: usize) -> Rc<Node<T>> {
-        match &**node {
-            Node::Leaf(_) => node.clone(),
-            Node::Branch(children) => {
-                let each = 1 << shift;
-                let n = keep.div_ceil(each);
-                let mut kept: Vec<Rc<Node<T>>> = children[..n - 1].to_vec();
-                kept.push(Self::cut(&children[n - 1], shift - BITS, keep - (n - 1) * each));
-                Rc::new(Node::Branch(kept))
+    pub fn pop_back(&mut self) {
+        if self.len > 0 {
+            self.truncate(self.len - 1);
+        }
+    }
+
+    /// Keep only the elements `keep` holds of, in order.
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let Some(first) = self.iter().position(|x| !keep(x)) else { return };
+        let rest: Vec<Rc<T>> = (first + 1..self.len)
+            .filter_map(|i| {
+                let (leaf, base) = self.leaf(i);
+                let x = &leaf[i - base];
+                keep(x).then(|| x.clone())
+            })
+            .collect();
+        self.truncate(first);
+        for x in rest {
+            self.push_rc(x);
+        }
+    }
+
+    pub fn iter(&self) -> Iter<'_, T> {
+        Iter { vec: self, front: 0, back: self.len, front_leaf: (&[], 0), back_leaf: (&[], 0) }
+    }
+}
+
+impl<T: Ord> PVec<T> {
+    /// As [`slice::binary_search`], the elements being sorted.
+    pub fn binary_search(&self, x: &T) -> Result<usize, usize> {
+        let (mut lo, mut hi) = (0, self.len);
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            match self[mid].cmp(x) {
+                std::cmp::Ordering::Less => lo = mid + 1,
+                std::cmp::Ordering::Greater => hi = mid,
+                std::cmp::Ordering::Equal => return Ok(mid),
             }
         }
+        Err(lo)
+    }
+}
+
+impl<T: Clone> PVec<T> {
+    /// The element at `i`, to change: the path to it is copied first if it
+    /// is shared, and the element itself if it is.
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut T> {
+        if i >= self.len {
+            return None;
+        }
+        let mut node = self.root.as_mut().expect("in bounds");
+        let mut shift = self.shift;
+        loop {
+            match Rc::make_mut(node) {
+                Node::Branch(c) => {
+                    node = &mut c[(i >> shift) & MASK];
+                    shift -= BITS;
+                }
+                Node::Leaf(e) => return Some(Rc::make_mut(&mut e[i & MASK])),
+            }
+        }
+    }
+
+    pub fn back_mut(&mut self) -> Option<&mut T> {
+        self.get_mut(self.len.checked_sub(1)?)
     }
 }
 
@@ -269,7 +298,7 @@ impl<T> std::ops::Index<usize> for PVec<T> {
     fn index(&self, i: usize) -> &T {
         match self.get(i) {
             Some(x) => x,
-            None => panic!("index {i} out of a vector of {}", self.len),
+            None => panic!("index {i} out of bounds of a vector of {}", self.len),
         }
     }
 }
@@ -279,23 +308,23 @@ impl<T: Clone> std::ops::IndexMut<usize> for PVec<T> {
         let len = self.len;
         match self.get_mut(i) {
             Some(x) => x,
-            None => panic!("index {i} out of a vector of {len}"),
+            None => panic!("index {i} out of bounds of a vector of {len}"),
         }
     }
 }
 
-impl<T: Clone> Extend<T> for PVec<T> {
-    fn extend<I: IntoIterator<Item = T>>(&mut self, xs: I) {
-        for x in xs {
-            self.push(x);
+impl<T> Extend<T> for PVec<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        for x in iter {
+            self.push_back(x);
         }
     }
 }
 
-impl<T: Clone> FromIterator<T> for PVec<T> {
-    fn from_iter<I: IntoIterator<Item = T>>(xs: I) -> Self {
+impl<T> FromIterator<T> for PVec<T> {
+    fn from_iter<I: IntoIterator<Item = T>>(iter: I) -> Self {
         let mut v = PVec::new();
-        v.extend(xs);
+        v.extend(iter);
         v
     }
 }
@@ -308,156 +337,156 @@ impl<'a, T> IntoIterator for &'a PVec<T> {
     }
 }
 
-/// The elements of a [`PVec`], by reference.
+/// The elements of a [`PVec`] in order, from either end: each end reads a
+/// leaf at a time.
 pub struct Iter<'a, T> {
     vec: &'a PVec<T>,
+    /// the next index from the front, and one past the next from the back
     front: usize,
     back: usize,
+    /// the leaf last read from each end, and the index of its first element
+    front_leaf: (&'a [Rc<T>], usize),
+    back_leaf: (&'a [Rc<T>], usize),
+}
+
+impl<'a, T> Iter<'a, T> {
+    fn at(vec: &'a PVec<T>, cached: &mut (&'a [Rc<T>], usize), i: usize) -> &'a T {
+        if !(cached.1..cached.1 + cached.0.len()).contains(&i) {
+            *cached = vec.leaf(i);
+        }
+        &cached.0[i - cached.1]
+    }
 }
 
 impl<'a, T> Iterator for Iter<'a, T> {
     type Item = &'a T;
     fn next(&mut self) -> Option<&'a T> {
-        if self.front == self.back {
+        if self.front >= self.back {
             return None;
         }
+        let x = Self::at(self.vec, &mut self.front_leaf, self.front);
         self.front += 1;
-        self.vec.get(self.front - 1)
+        Some(x)
+    }
+
+    fn nth(&mut self, n: usize) -> Option<&'a T> {
+        self.front = self.front.saturating_add(n).min(self.back);
+        self.next()
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.back - self.front, Some(self.back - self.front))
+        let n = self.back - self.front;
+        (n, Some(n))
     }
 }
 
 impl<T> DoubleEndedIterator for Iter<'_, T> {
     fn next_back(&mut self) -> Option<Self::Item> {
-        if self.front == self.back {
+        if self.front >= self.back {
             return None;
         }
         self.back -= 1;
-        self.vec.get(self.back)
+        Some(Self::at(self.vec, &mut self.back_leaf, self.back))
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.back = self.back.saturating_sub(n).max(self.front);
+        self.next_back()
     }
 }
 
 impl<T> ExactSizeIterator for Iter<'_, T> {}
 
-/// A map from uniques to values that is cheap to copy: see the module's
-/// docs.
+/// A node of a [`PMap`]: [`WIDTH`] places, each a child or a value or
+/// nothing.
+#[derive(Clone)]
+enum MapNode<V> {
+    Branch([Option<Rc<MapNode<V>>>; WIDTH]),
+    Leaf([Option<V>; WIDTH]),
+}
+
+impl<V> MapNode<V> {
+    fn branch() -> Self {
+        MapNode::Branch(std::array::from_fn(|_| None))
+    }
+    fn leaf() -> Self {
+        MapNode::Leaf(std::array::from_fn(|_| None))
+    }
+}
+
+/// A persistent map from small integers (uniques handed out by a counter):
+/// [`Clone`] is O(1), [`PMap::get`] and [`PMap::insert`] O(log₃₂ of the
+/// largest key). It is not iterated: what it holds cannot depend on the
+/// order of anything.
 pub struct PMap<V> {
+    /// the bits of a key below the root's: the root holds the keys below
+    /// `WIDTH << shift`, and is a leaf at 0
+    shift: u32,
     root: Option<Rc<MapNode<V>>>,
-}
-
-/// What a node holds: one entry for each bit set in `bitmap`, in order,
-/// each a key's value or a node for the keys that agree that far.
-struct MapNode<V> {
-    bitmap: u32,
-    entries: Vec<MapEntry<V>>,
-}
-
-enum MapEntry<V> {
-    Leaf(usize, V),
-    Node(Rc<MapNode<V>>),
-}
-
-impl<V: Clone> Clone for MapEntry<V> {
-    fn clone(&self) -> Self {
-        match self {
-            MapEntry::Leaf(k, v) => MapEntry::Leaf(*k, v.clone()),
-            MapEntry::Node(n) => MapEntry::Node(n.clone()),
-        }
-    }
-}
-
-impl<V: Clone> Clone for MapNode<V> {
-    fn clone(&self) -> Self {
-        MapNode { bitmap: self.bitmap, entries: self.entries.clone() }
-    }
 }
 
 impl<V> Clone for PMap<V> {
     fn clone(&self) -> Self {
-        PMap { root: self.root.clone() }
+        PMap { shift: self.shift, root: self.root.clone() }
     }
 }
 
 impl<V> Default for PMap<V> {
     fn default() -> Self {
-        PMap { root: None }
+        PMap::new()
     }
-}
-
-/// A key's bits, mixed (splitmix64's finish, which takes no two keys to the
-/// same bits), so that uniques made in a row go to different places.
-fn mix(k: usize) -> u64 {
-    let mut x = k as u64;
-    x ^= x >> 30;
-    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x ^= x >> 27;
-    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-/// Which entry of a node at `shift` a key with bits `h` would be.
-fn bit(h: u64, shift: u32) -> u32 {
-    1 << ((h >> shift) as u32 & MASK as u32)
 }
 
 impl<V> PMap<V> {
-    pub fn new() -> Self {
-        Self::default()
+    pub const fn new() -> Self {
+        PMap { shift: 0, root: None }
     }
 
     pub fn get(&self, k: &usize) -> Option<&V> {
-        let h = mix(*k);
+        let k = *k;
+        if self.shift < usize::BITS - BITS && k >= WIDTH << self.shift {
+            return None;
+        }
         let mut node = self.root.as_deref()?;
-        let mut shift = 0;
+        let mut shift = self.shift;
         loop {
-            let b = bit(h, shift);
-            if node.bitmap & b == 0 {
-                return None;
-            }
-            match &node.entries[(node.bitmap & (b - 1)).count_ones() as usize] {
-                MapEntry::Leaf(k2, v) => return (k2 == k).then_some(v),
-                MapEntry::Node(n) => {
-                    node = n;
-                    shift += BITS;
+            match node {
+                MapNode::Branch(c) => {
+                    node = c[(k >> shift) & MASK].as_deref()?;
+                    shift -= BITS;
                 }
+                MapNode::Leaf(e) => return e[k & MASK].as_ref(),
             }
         }
-    }
-
-    pub fn contains_key(&self, k: &usize) -> bool {
-        self.get(k).is_some()
     }
 }
 
 impl<V: Clone> PMap<V> {
     pub fn insert(&mut self, k: usize, v: V) {
-        let root = self.root.get_or_insert_with(|| Rc::new(MapNode { bitmap: 0, entries: Vec::new() }));
-        Self::insert_at(Rc::make_mut(root), 0, k, mix(k), v);
-    }
-
-    fn insert_at(node: &mut MapNode<V>, shift: u32, k: usize, h: u64, v: V) {
-        let b = bit(h, shift);
-        let i = (node.bitmap & (b - 1)).count_ones() as usize;
-        if node.bitmap & b == 0 {
-            node.bitmap |= b;
-            node.entries.insert(i, MapEntry::Leaf(k, v));
-            return;
-        }
-        match &mut node.entries[i] {
-            MapEntry::Leaf(k2, v2) if *k2 == k => *v2 = v,
-            MapEntry::Leaf(..) => {
-                // two keys that agree this far: a node for both, a level down
-                let empty = MapEntry::Node(Rc::new(MapNode { bitmap: 0, entries: Vec::new() }));
-                let MapEntry::Leaf(k2, v2) = std::mem::replace(&mut node.entries[i], empty) else { unreachable!() };
-                let mut below = MapNode { bitmap: 0, entries: Vec::new() };
-                Self::insert_at(&mut below, shift + BITS, k2, mix(k2), v2);
-                Self::insert_at(&mut below, shift + BITS, k, h, v);
-                node.entries[i] = MapEntry::Node(Rc::new(below));
+        // more levels until the root holds `k`
+        while self.shift < usize::BITS - BITS && k >= WIDTH << self.shift {
+            if let Some(old) = self.root.take() {
+                let mut b = MapNode::branch();
+                let MapNode::Branch(c) = &mut b else { unreachable!() };
+                c[0] = Some(old);
+                self.root = Some(Rc::new(b));
             }
-            MapEntry::Node(n) => Self::insert_at(Rc::make_mut(n), shift + BITS, k, h, v),
+            self.shift += BITS;
+        }
+        let mut shift = self.shift;
+        let mut node = self.root.get_or_insert_with(|| Rc::new(if shift == 0 { MapNode::leaf() } else { MapNode::branch() }));
+        loop {
+            match Rc::make_mut(node) {
+                MapNode::Branch(c) => {
+                    let below = shift - BITS;
+                    node = c[(k >> shift) & MASK].get_or_insert_with(|| Rc::new(if below == 0 { MapNode::leaf() } else { MapNode::branch() }));
+                    shift = below;
+                }
+                MapNode::Leaf(e) => {
+                    e[k & MASK] = Some(v);
+                    return;
+                }
+            }
         }
     }
 }
@@ -466,62 +495,110 @@ impl<V: Clone> PMap<V> {
 mod tests {
     use super::*;
 
+    /// A small deterministic generator, for the operations to try.
+    fn next(seed: &mut u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        *seed
+    }
+
     #[test]
-    fn a_vector_is_what_a_vec_would_be() {
-        let mut v = PVec::new();
-        let mut w = Vec::new();
-        let mut copies = Vec::new();
-        for i in 0..40_000usize {
-            v.push(i);
-            w.push(i);
-            if i % 997 == 0 {
-                copies.push((v.clone(), w.clone()));
+    fn vector_agrees_with_vec() {
+        let mut seed = 0x9e3779b97f4a7c15;
+        let mut snapshots: Vec<(PVec<usize>, Vec<usize>)> = vec![(PVec::new(), Vec::new())];
+        for step in 0..20_000 {
+            let (mut p, mut v) = snapshots[next(&mut seed) as usize % snapshots.len()].clone();
+            match next(&mut seed) % 10 {
+                0 => {
+                    let n = next(&mut seed) as usize % (v.len() + 1);
+                    p.truncate(n);
+                    v.truncate(n);
+                }
+                1 => {
+                    p.pop_back();
+                    v.pop();
+                }
+                2 if !v.is_empty() => {
+                    let i = next(&mut seed) as usize % v.len();
+                    p[i] = step;
+                    v[i] = step;
+                }
+                3 => {
+                    p.retain(|x| x % 3 != 0);
+                    v.retain(|x| x % 3 != 0);
+                }
+                _ => {
+                    for _ in 0..next(&mut seed) % 100 {
+                        p.push_back(step);
+                        v.push(step);
+                    }
+                }
+            }
+            assert_eq!(p.len(), v.len());
+            assert!(p.iter().eq(v.iter()));
+            assert!(p.iter().rev().eq(v.iter().rev()));
+            if !v.is_empty() {
+                let i = next(&mut seed) as usize % v.len();
+                assert_eq!(p.get(i), v.get(i));
+                assert!(p.iter().skip(i).eq(v.iter().skip(i)));
+                assert_eq!(p.last(), v.last());
+            }
+            assert_eq!(p.get(v.len()), None);
+            snapshots.push((p, v));
+            if snapshots.len() > 50 {
+                snapshots.remove(next(&mut seed) as usize % snapshots.len());
             }
         }
-        assert_eq!(v.len(), w.len());
-        assert!(v.iter().eq(w.iter()));
-        assert!(v.iter().rev().eq(w.iter().rev()));
-        // what was copied before is as it was
-        for (v, w) in &copies {
-            assert!(v.iter().eq(w.iter()));
-        }
-        // a change to one copy is not seen by another
-        let mut u = v.clone();
-        u[5] = 7;
-        u[39_990] = 8;
-        *u.last_mut().unwrap() = 9;
-        assert_eq!((v[5], v[39_990], v[39_999]), (5, 39_990, 39_999));
-        assert_eq!((u[5], u[39_990], u[39_999]), (7, 8, 9));
-    }
-
-    #[test]
-    fn a_vector_cut_short_grows_again() {
-        for len in [0, 1, 31, 32, 33, 64, 1023, 1024, 1025, 1056, 5000] {
-            let mut v: PVec<usize> = (0..5000).collect();
-            let whole = v.clone();
-            v.truncate(len);
-            assert!(v.iter().copied().eq(0..len), "cut to {len}");
-            assert_eq!(v.get(len), None);
-            v.extend(len..6000);
-            assert!(v.iter().copied().eq(0..6000), "cut to {len}, then grown");
-            assert!(whole.iter().copied().eq(0..5000));
+        // the ones kept are unchanged by what was done to their copies
+        for (p, v) in &snapshots {
+            assert!(p.iter().eq(v.iter()));
         }
     }
 
     #[test]
-    fn a_map_is_what_a_hash_map_would_be() {
-        let mut m = PMap::new();
-        let mut h = std::collections::HashMap::new();
-        for k in (0..20_000usize).map(|i| i * 7 % 13_001) {
-            m.insert(k, k * 2);
-            h.insert(k, k * 2);
+    fn vector_shares_on_clone() {
+        let mut a: PVec<usize> = (0..10_000).collect();
+        let b = a.clone();
+        a[5] = 7;
+        a.truncate(100);
+        a.push_back(1);
+        assert_eq!(b[5], 5);
+        assert_eq!(b.len(), 10_000);
+        assert!(b.iter().copied().eq(0..10_000));
+        assert_eq!(a.len(), 101);
+        assert_eq!(a[100], 1);
+        let sorted: PVec<usize> = (0..1000).map(|x| x * 2).collect();
+        assert_eq!(sorted.binary_search(&40), Ok(20));
+        assert_eq!(sorted.binary_search(&41), Err(21));
+        assert_eq!(sorted.binary_search(&5000), Err(1000));
+    }
+
+    #[test]
+    fn map_agrees_with_hashmap() {
+        let mut seed = 0x2545f4914f6cdd1d;
+        let mut snapshots: Vec<(PMap<u64>, std::collections::HashMap<usize, u64>)> = vec![(PMap::new(), Default::default())];
+        for _ in 0..20_000 {
+            let (mut p, mut m) = snapshots[next(&mut seed) as usize % snapshots.len()].clone();
+            let k = match next(&mut seed) % 4 {
+                0 => next(&mut seed) as usize,
+                _ => next(&mut seed) as usize % 5000,
+            };
+            let v = next(&mut seed);
+            p.insert(k, v);
+            m.insert(k, v);
+            for _ in 0..10 {
+                let k = next(&mut seed) as usize % 5000;
+                assert_eq!(p.get(&k), m.get(&k));
+            }
+            for k in m.keys() {
+                assert_eq!(p.get(k), m.get(k));
+            }
+            snapshots.push((p, m));
+            if snapshots.len() > 20 {
+                snapshots.remove(next(&mut seed) as usize % snapshots.len());
+            }
         }
-        let before = m.clone();
-        m.insert(3, 0);
-        for k in 0..30_000 {
-            assert_eq!(before.get(&k), h.get(&k));
-        }
-        assert_eq!(m.get(&3), Some(&0));
-        assert!(!m.contains_key(&20_000));
+        assert_eq!(PMap::<u8>::new().get(&usize::MAX), None);
     }
 }

@@ -121,7 +121,12 @@ impl Checker {
     /// Something left open in what has been closed, if anything is: nothing
     /// ever should be.
     pub(super) fn still_open(&self) -> Option<String> {
-        let unsolved = self.metas[..self.closed].iter().find_map(|e| match e {
+        let mut from = self.settled.get().min(self.closed);
+        while from < self.closed && matches!(self.metas[from], MetaEntry::Solved(..)) {
+            from += 1;
+        }
+        self.settled.set(from);
+        let unsolved = self.metas[from..self.closed].iter().find_map(|e| match e {
             MetaEntry::Unsolved(info) => Some(match &info.origin {
                 MetaOrigin::Hole => "a `_`".to_string(),
                 MetaOrigin::Inferred(desc) => desc.clone(),
@@ -207,7 +212,7 @@ impl Checker {
         // vouched for; with nothing to be said of any, none is looked at)
         if all.iter().all(|(u, lvl, ty)| self.terminating.contains(u) || self.declares_div(*lvl, (*ty).clone(), arity(self, *u))) {
             for n in nested.iter().filter(|n| !self.terminating.contains(&n.unique)) {
-                Rc::make_mut(&mut self.transparent).remove(&n.unique);
+                self.transparent.remove(&n.unique);
                 self.unfoldings += 1;
             }
             return top.iter().all(|(u, ..)| self.terminating.contains(u));
@@ -232,7 +237,7 @@ impl Checker {
         let home = |u: usize| nested.iter().find(|n| n.unique == u).map_or(usize::MAX, |n| n.group[0].0);
         // (none of them unfolding, which would hide a call)
         let unfolding: Vec<(usize, super::termination::Unfold)> =
-            lifted.iter().filter_map(|(u, _)| Some((*u, Rc::make_mut(&mut self.transparent).remove(u)?))).collect();
+            lifted.iter().filter_map(|(u, _)| Some((*u, self.transparent.remove(u)?))).collect();
         self.unfoldings += 1;
         // (what one is given it may call: a function around it, say, which is
         // given it as everything around it is)
@@ -299,7 +304,7 @@ impl Checker {
             }
         }
         // what goes round without being seen to end is never unfolded
-        Rc::make_mut(&mut self.transparent).extend(unfolding.into_iter().filter(|(u, _)| !opaque.contains(u)));
+        self.transparent.extend(unfolding.into_iter().filter(|(u, _)| !opaque.contains(u)));
         self.unfoldings += 1;
         !top.iter().any(|(u, ..)| opaque.contains(u))
     }

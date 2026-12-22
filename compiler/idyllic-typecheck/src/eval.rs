@@ -110,8 +110,18 @@ impl Checker {
         if args.len() != p.arity() {
             return None;
         }
-        let args: Vec<Rc<Value>> = args.iter().map(|a| self.force(a.clone())).collect();
-        let args: Vec<&Value> = args.iter().map(|a| &**a).collect();
+        // every rule below wants every argument a literal: the first that is
+        // not settles it, and those after it are not forced (forcing one
+        // that is itself a stuck primitive forces everything under it)
+        let mut forced = Vec::with_capacity(args.len());
+        for a in args {
+            let a = self.force(a.clone());
+            if !matches!(&*a, Value::Lit(_)) {
+                return None;
+            }
+            forced.push(a);
+        }
+        let args: Vec<&Value> = forced.iter().map(|a| &**a).collect();
         match (p, args.as_slice()) {
             (Prim::StrAppend, [Value::Lit(Lit::Str(a)), Value::Lit(Lit::Str(b))]) => {
                 Some(Rc::new(Value::Lit(Lit::Str(format!("{a}{b}")))))
@@ -199,7 +209,7 @@ impl Checker {
             Core::Lit(l) => Rc::new(Value::Lit(l.clone())),
             Core::Prim(p) => Rc::new(Value::Prim(*p, Vec::new())),
             Core::Error => Rc::new(Value::Error),
-            Core::Var(i, _) => env.get(*i).unwrap_or_else(|| Rc::new(Value::Error)),
+            Core::Var(i, _) => env.get(*i, self).unwrap_or_else(|| Rc::new(Value::Error)),
             // another package's transparent definition is what it is
             Core::Opaque(u, n) => match self.globals.get(u) {
                 Some(v) => v.clone(),

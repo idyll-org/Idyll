@@ -267,7 +267,7 @@ impl Checker {
         if ended.ends && !ended.unknown && !ctx.binders.iter().any(|b| b.info == BinderInfo::Bound) {
             for (u, core) in members {
                 let (arity, body) = lambdas_of(core);
-                Rc::make_mut(&mut self.transparent).insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
+                self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
                 self.unfoldings += 1;
             }
         }
@@ -363,7 +363,7 @@ impl Checker {
         for (u, core) in members {
             if self.hints.contains(u) && !self.transparent.contains_key(u) {
                 let (arity, body) = lambdas_of(core);
-                Rc::make_mut(&mut self.transparent).insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: true });
+                self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: true });
                 self.unfoldings += 1;
             }
         }

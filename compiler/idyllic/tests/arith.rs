@@ -163,6 +163,12 @@ fn a_comparison_on_shared_arithmetic_is_checked_at_once() {
     assert!(started.elapsed() < std::time::Duration::from_secs(30), "took {:?}", started.elapsed());
 }
 
+#[test]
+fn a_negative_literal_is_the_number_in_types_too() {
+    ok("\\(f : [0] Int -> Type) (x : f (0 - 5)) -> (x : f -5)", "(f : [0] Int -> Type) -> (x : f -5) -> f -5");
+    ok("\\(f : [0] Int -> Type) (x : f (3 + -5)) -> (x : f (0 - 2))", "(f : [0] Int -> Type) -> (x : f -2) -> f -2");
+}
+
 /// How long checking `src` takes, at the least of a few times: no
 /// diagnostics wanted.  Only checked, not run: where the runtimes are
 /// installed, as on CI, running the program would time Glade too.

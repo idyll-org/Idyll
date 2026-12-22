@@ -102,7 +102,7 @@ impl Checker {
                 // an array holds its elements, and so mentions them only
                 // positively: a data type may have itself in one
                 if native.is_type() {
-                    Rc::make_mut(&mut self.positive_params).insert(u, vec![true; arity]);
+                    self.positive_params.insert(u, vec![true; arity]);
                 }
             }
         }

@@ -48,7 +48,7 @@
 
 use super::core::{CaseAlt, Core, Head, Lvl, Note};
 use super::value::{vvar, Closure, Elim, Env, Poly, VTy, Value};
-use super::{Checker, Ctx, TypeErrorKind, Usage};
+use super::{BinderInfo, Checker, Ctx, TypeErrorKind, Usage};
 use crate::grade::Grade;
 use idyllic_ast::{Icit, Lit};
 use idyllic_builtins::{Builtin, Prim};
@@ -253,6 +253,14 @@ impl Checker {
                 return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
             }
         }
+        // `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say
+        // what is matched, it is of the data type of the constructor its
+        // patterns start with, its parameters to be worked out
+        if let Value::Flex(..) = &*self.force(s_ty.clone()) {
+            if let Some(first) = clauses.iter().find_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
+                self.refine_to_pattern(ctx, nid, &s_ty, first);
+            }
+        }
         // (a top-level definition with effects is no variable to refine: to
         // look at it has them)
         let variable = match &scrutinee.kind {
@@ -301,6 +309,79 @@ impl Checker {
         }
     }
 
+    /// What is matched against `pat`, of type `ty`, where nothing else has
+    /// said what that is (`\(a, (b, c)) -> ..`): of the data type of the
+    /// constructor the pattern is, its parameters to be worked out, and so
+    /// on into its fields' patterns. Only for a data type with no indices,
+    /// whose every value any of its constructors may be, and a constructor
+    /// that is not one of several meanings of its name; anything else is
+    /// left for matching to say.
+    fn refine_to_pattern(&mut self, ctx: &Ctx, nid: NodeId, ty: &VTy, pat: &hir::Pattern) {
+        let pat = peel(pat);
+        let PatKind::Con(c, args) = &pat.kind else { return };
+        if self.overloads.contains_key(&pat.id) {
+            return;
+        }
+        let Some(info) = c.unique.and_then(|u| self.ctors.get(&u)).cloned() else { return };
+        let Some(ctor_ty) = c.unique.and_then(|u| self.constants.get(&u)).cloned() else { return };
+        // the data type's kind: its parameters, and then `Type`
+        let Some(mut kind) = self.constants.get(&info.data).cloned() else { return };
+        for _ in 0..info.params {
+            let Value::Pi { cod, .. } = &*self.force(kind.clone()) else { return };
+            kind = self.apply(cod, Rc::new(Value::Error));
+        }
+        if !matches!(&*self.force(kind), Value::Type(_)) {
+            return;
+        }
+        // its parameters: new metavariables where nothing says what is
+        // matched, which its type is then; otherwise what that type says
+        let params: Vec<Rc<Value>> = match &*self.force(ty.clone()) {
+            Value::Flex(..) => (0..info.params)
+                .map(|_| {
+                    let m = self.fresh_meta(ctx, nid, "a parameter of the type matched");
+                    self.eval(&ctx.env, &m)
+                })
+                .collect(),
+            Value::Opaque(d, _, sp) if *d == info.data && sp.len() == info.params => {
+                let mut params = Vec::new();
+                for e in sp.iter() {
+                    let Elim::App(v) = e else { return };
+                    params.push(v.clone());
+                }
+                params
+            }
+            _ => return,
+        };
+        // the constructor's type at those: its fields' types, and its result,
+        // which, with no indices, mentions no field
+        let mut at = ctor_ty;
+        for p in &params {
+            let Value::Pi { cod, .. } = &*self.force(at.clone()) else { return };
+            at = self.apply(cod, p.clone());
+        }
+        let mut fields = Vec::new();
+        for _ in 0..info.fields {
+            let Value::Pi { dom, cod, .. } = &*self.force(at.clone()) else { return };
+            fields.push(dom.clone());
+            at = self.apply(cod, Rc::new(Value::Error));
+        }
+        let result = match &*self.force(at.clone()) {
+            Value::Comp(b, _) => b.clone(),
+            _ => at,
+        };
+        if !matches!(&*self.force(result.clone()), Value::Opaque(d, _, _) if *d == info.data) {
+            return;
+        }
+        if matches!(&*self.force(ty.clone()), Value::Flex(..)) && !self.unify(ctx.lvl, ty.clone(), result) {
+            return;
+        }
+        if args.len() == fields.len() {
+            for (arg, field) in args.iter().zip(fields) {
+                self.refine_to_pattern(ctx, nid, &field, arg);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_match(
         &mut self,
@@ -312,7 +393,7 @@ impl Checker {
         args: Vec<Lvl>,
         failed: bool,
     ) -> (Rc<Core>, Usage) {
-        let arg_types = args.iter().map(|&k| ctx.binders[k].ty.clone()).collect();
+        let arg_types = args.iter().map(|&k| ctx.slot_ty(k).clone()).collect();
         let mut m = Matcher {
             node: nid,
             used: vec![false; clauses.len()],
@@ -682,14 +763,14 @@ impl Checker {
 
     fn target_value(&self, ctx: &Ctx, t: &Target) -> Rc<Value> {
         match t {
-            Target::Slot(k) => ctx.value(*k),
+            Target::Slot(k) => ctx.value(self, *k),
             Target::Value(v, _) => v.clone(),
         }
     }
 
     fn target_type(&self, ctx: &Ctx, t: &Target) -> VTy {
         match t {
-            Target::Slot(k) => ctx.binders[*k].ty.clone(),
+            Target::Slot(k) => ctx.slot_ty(*k).clone(),
             Target::Value(_, ty) => ty.clone(),
         }
     }
@@ -777,7 +858,7 @@ impl Checker {
                 Value::Opaque(c2, _, _) if self.ctors.contains_key(c2) && *c2 != u => return false,
                 Value::Opaque(c2, _, sp) if *c2 == u => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
                 Value::Rigid(k, _, sp) if sp.is_empty() => {
-                    let of = self.force(ctx.binders[*k].ty.clone());
+                    let of = self.force(ctx.slot_ty(*k).clone());
                     if !matches!(&*of, Value::Opaque(d, _, _) if *d == info.data) {
                         continue;
                     }
@@ -840,7 +921,7 @@ impl Checker {
         k: Lvl,
         how: Split,
     ) -> (Rc<Core>, Usage) {
-        let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
+        let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.slot_name(k).clone()));
         let used = self.split_use(ctx, k);
         let mut forced = false;
         let mut differs = false;
@@ -886,7 +967,7 @@ impl Checker {
                     Rc::new(Core::Lit(against)),
                 ));
                 let is = Rc::new(Value::Lit(lit.clone()));
-                let (yes, yes_usage) = match self.unify_indices(ctx, vec![(ctx.value(k), is)]) {
+                let (yes, yes_usage) = match self.unify_indices(ctx, vec![(ctx.value(self, k), is)]) {
                     Unified::Refined(ctx2, sigma) => {
                         let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
                         differs = self.refined(ctx.lvl, &goal, &goal2);
@@ -912,12 +993,12 @@ impl Checker {
                 return (self.case_at(ctx, Rc::new(Core::Case(test, Rc::new(alts))), differs.then_some(whole)), used + both);
             }
             Split::Con => {
-                let ty = self.force(ctx.binders[k].ty.clone());
+                let ty = self.force(ctx.slot_ty(k).clone());
                 match &*ty {
                     Value::LitTy(Builtin::Bool) => {
                         for b in [true, false] {
                             let is = Rc::new(Value::Lit(Lit::Bool(b)));
-                            let Unified::Refined(ctx2, sigma) = self.unify_indices(ctx, vec![(ctx.value(k), is)]) else {
+                            let Unified::Refined(ctx2, sigma) = self.unify_indices(ctx, vec![(ctx.value(self, k), is)]) else {
                                 continue;
                             };
                             let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
@@ -967,12 +1048,12 @@ impl Checker {
                                     if m.failed {
                                         u = Usage::unknown();
                                     }
-                                    let whole = (!m.unnamed.contains(&k)).then(|| ctx.binders[k].name.clone());
+                                    let whole = (!m.unnamed.contains(&k)).then(|| ctx.slot_name(k).clone());
                                     for (lvl, key, hint, grade) in delta.iter().rev().filter(|_| !absurd) {
                                         // a field that is a type (an associated type) is
                                         // read off as often as wanted: a type has nothing at
                                         // run time but its descriptor, kept all the same
-                                        if matches!(*self.force(ctx2.binders[*lvl].ty.clone()), Value::Type(_)) {
+                                        if matches!(*self.force(ctx2.slot_ty(*lvl).clone()), Value::Type(_)) {
                                             u.take(Some(*key));
                                             continue;
                                         }
@@ -1024,7 +1105,7 @@ impl Checker {
     /// be an `a` itself.
     fn tells(&self, outer: Lvl, lvl: Lvl, k: Lvl, sigma: &Option<Env>) -> bool {
         let Some(env) = sigma else { return false };
-        let itself = |j: Lvl| matches!(env.get(lvl - j - 1).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
+        let itself = |j: Lvl| matches!(env.get(lvl - j - 1, self).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
         (0..outer).any(|j| j != k && !itself(j))
     }
 
@@ -1065,7 +1146,7 @@ impl Checker {
         if let Some(g) = &ctx.binders[k].grade {
             return g.clone();
         }
-        let ty = ctx.binders[k].ty.clone();
+        let ty = ctx.slot_ty(k).clone();
         let g = if self.is_linear(&ty) { Grade::ONE } else { self.default_grade() };
         Poly::constant(g).into_value()
     }
@@ -1120,7 +1201,7 @@ impl Checker {
         // is used once only for its fields of linear types, the rest being
         // copied out of it as often as wanted (see [`super::linear`])
         let whole = self.slot_grade(ctx, k);
-        let slot_ty = ctx.binders[k].ty.clone();
+        let slot_ty = ctx.slot_ty(k).clone();
         let linear_slot = self.is_linear(&slot_ty) && self.constant(&whole).is_some_and(|g| !g.is_zero());
         let mut inner = ctx.clone();
         let mut delta = Vec::new();
@@ -1137,7 +1218,7 @@ impl Checker {
             delta.push((lvl, key, hint.clone(), grade));
             cty = self.apply(cod, vvar(lvl, hint));
         }
-        let ty = self.force(ctx.binders[k].ty.clone());
+        let ty = self.force(ctx.slot_ty(k).clone());
         let (Value::Opaque(_, _, indices), Value::Opaque(_, _, result)) = (&*ty, &*self.force(cty)) else {
             return (inner, delta, Unified::Absurd);
         };
@@ -1152,7 +1233,7 @@ impl Checker {
         let mut eqs: Vec<(Rc<Value>, Rc<Value>)> = args(indices).into_iter().zip(args(result)).collect();
         let spine = delta.iter().map(|(l, _, hint, _)| Elim::App(vvar(*l, hint.clone()))).collect();
         let name = self.ctors[&c].name.clone();
-        eqs.push((ctx.value(k), Rc::new(Value::Opaque(c, name, spine))));
+        eqs.push((ctx.value(self, k), Rc::new(Value::Opaque(c, name, spine))));
         let unified = self.unify_indices(&inner, eqs);
         (inner, delta, unified)
     }
@@ -1196,14 +1277,14 @@ impl Checker {
             if !ctx.binders[k].info.unknown() {
                 continue;
             }
-            let Value::Opaque(d, _, _) = &*self.force(ctx.binders[k].ty.clone()) else { continue };
+            let Value::Opaque(d, _, _) = &*self.force(ctx.slot_ty(k).clone()) else { continue };
             let Some(ctors) = self.whole_data(*d) else { continue };
             let empty = ctors.into_iter().all(|c| {
                 let hints = vec![None; self.ctor_arity(c)];
                 matches!(self.instantiate(ctx, k, c, &hints).2, Unified::Absurd)
             });
             if empty {
-                let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
+                let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.slot_name(k).clone()));
                 let case = Rc::new(Core::Case(scrutinee, Rc::new(Vec::new())));
                 // on an erased value, not even looked at (see `split`)
                 return Some(match self.erased_slot(ctx, k) {
@@ -1222,7 +1303,7 @@ impl Checker {
     /// A case, as the patterns that would match it.
     fn describe(&self, ctx: &Ctx, args: &[Lvl]) -> String {
         let nested = args.len() > 1;
-        args.iter().map(|&l| self.show_pattern(ctx.value(l), nested)).collect::<Vec<_>>().join(" ")
+        args.iter().map(|&l| self.show_pattern(ctx.value(self, l), nested)).collect::<Vec<_>>().join(" ")
     }
 
     fn show_pattern(&self, v: Rc<Value>, nested: bool) -> String {
@@ -1363,13 +1444,10 @@ impl Checker {
     /// A substitution as an environment: each solved variable's solution,
     /// every other variable itself.
     fn sigma_env(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>) -> Env {
-        // (those before the first solved are the context's own variables,
-        // kept: made again for each substitution, the program's top-level
-        // definitions and Std's among them, they took time in the square of
-        // how many there are)
+        // (the variables before the first solved one are themselves)
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl).min(ctx.lvl);
-        (first..ctx.lvl).fold(ctx.idents.outer(ctx.lvl - first), |env, k| {
-            env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.binders[k].name.clone())))
+        (first..ctx.lvl).fold(ctx.vars.outer(ctx.lvl - first), |env, k| {
+            env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.slot_name(k).clone())))
         })
     }
 
@@ -1435,25 +1513,31 @@ impl Checker {
     /// its solution, and every value and type that could mention one
     /// brought up to date.  A slot's value and type can only mention the
     /// slots before it, so those before the first solved one stay as they
-    /// are — which spares the (closed) top-level definitions.
+    /// are — which spares the (closed) top-level definitions: the new
+    /// environment shares them as they are, not even forced (the checker
+    /// pushes no [`Env::push_later`] slot, whose forcing would only fill its
+    /// memo anyway). What changes of a slot here, its type and whether it
+    /// is defined, is kept in step in the context's indexes (`types`,
+    /// `bound`: see [`Ctx`]).
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
+        let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
-        let first = sigma.keys().copied().min().unwrap_or(l).min(l);
-        // (those before it are the context's own, shared and not gone
-        // through: going through them at each match, the program's top-level
-        // definitions and Std's among them, took time in the square of how
-        // many there are)
-        let old: Vec<Rc<Value>> = ctx.env.iter().take(l - first).collect::<Vec<_>>().into_iter().rev().collect();
+        let first = first.min(l);
+        let old: Vec<Rc<Value>> = ctx.env.iter(self).take(l - first).collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
         let mut new_env = ctx.env.outer(l - first);
         // (each value shares parts with those before it, which are read back
         // once for them all)
         self.sharing(|| {
-            for (k, v) in old.into_iter().enumerate().map(|(i, v)| (first + i, v)) {
+            for (k, v) in (first..).zip(old) {
                 new_env = new_env.push(self.substitute(l, env, v));
-                next.refine_slot(k, self.substitute(l, env, ctx.binders[k].ty.clone()), sigma.contains_key(&k));
+                next.types[k].1 = self.substitute(l, env, ctx.slot_ty(k).clone());
+                if sigma.contains_key(&k) {
+                    next.binders[k].info = BinderInfo::Defined;
+                }
             }
         });
+        next.bound.retain(|k| !sigma.contains_key(k));
         next.env = new_env;
         next
     }

@@ -253,7 +253,7 @@ impl Lower<'_> {
                 }
             };
             // (a word of a type that depends on another field comes in a box)
-            let nowhere = Env { slots: PVec::new(), top: 0, scope: s.clone(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
+            let nowhere = Env { slots: PVec::new(), scope: s.clone(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
             let (mut body, mut held) = (body, Vec::new());
             for (f, any) in fields {
                 if any && !same_as_any(&f.rep) {

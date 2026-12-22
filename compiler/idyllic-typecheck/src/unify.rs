@@ -570,7 +570,7 @@ impl Checker {
         let Value::Type(allowed) = *self.force(mt.ty.clone()) else { return None };
         // the solution, back in the context the meta was made in
         let at = mt.types.len();
-        let inst = mt.spine.iter().fold(solution.clone(), |f, &k| self.vapp(f, vvar(k, mt.types.name(k))));
+        let inst = mt.spine.iter().fold(solution.clone(), |f, &k| self.vapp(f, vvar(k, mt.types[k].0.clone())));
         let actual = self.sort_of(&mut mt.types.clone(), inst.clone())?;
         let what = match &info.origin {
             MetaOrigin::Hole => "this hole".to_string(),
@@ -588,7 +588,7 @@ impl Checker {
             return None;
         }
         let at = mt.types.len();
-        let inst = mt.spine.iter().fold(solution.clone(), |f, &k| self.vapp(f, vvar(k, mt.types.name(k))));
+        let inst = mt.spine.iter().fold(solution.clone(), |f, &k| self.vapp(f, vvar(k, mt.types[k].0.clone())));
         if !self.row_is_many(&mt.types, &inst) {
             return None;
         }
@@ -611,9 +611,9 @@ impl Checker {
             Value::Pi { name, dom, cod, .. } => {
                 let d = self.sort_of(types, dom.clone());
                 let l = types.len();
-                types.push(name.clone(), dom.clone());
+                types.push_back((name.clone(), dom.clone()));
                 let c = self.sort_of(types, self.apply(cod, vvar(l, name.clone())));
-                types.pop();
+                types.pop_back();
                 d.max(c)
             }
             Value::Rigid(k, _, sp) => {

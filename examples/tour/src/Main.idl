@@ -7,8 +7,8 @@
 --
 -- * data types, records and pattern matching, in `Shapes.idl`, a module of
 --   its own;
--- * numbers: `Int` by default, sized integers and floats when you ask, and
---   generic code that works on any of them;
+-- * numbers: `Int` by default, `BigInt`, sized integers and floats when you
+--   ask, and generic code that works on any of them;
 -- * sequences and maps;
 -- * mutation in place that does not leak, through linear values;
 -- * strings, and `++`.
@@ -22,6 +22,7 @@ use Std.Collections.Vector (Vector)
 use Std.Collections.HashMap as H
 use Std.Collections.HashMap (HashMap)
 use Std.String as S
+use Std.Num.BigInt as Big
 use Std.Test (assertEq, assertTrue)
 
 -- --- numbers -----------------------------------------------------------------
@@ -70,6 +71,7 @@ main () =
   let u5 = putStrLn "== numbers" in
   let u6 = putStrLn ("factorial 20 as an Int: " ++ display (factorial 20)) in
   let u7 = putStrLn ("factorial 30 as an Int, wrapping: " ++ display (factorial 30)) in
+  let u7b = putStrLn ("factorial 30 as a BigInt, exact: " ++ display (factorial (Big.fromInt 30))) in
   let u8 = putStrLn ("factorial 5 as a UInt8: " ++ display (factorial (toUInt8 5))) in
   let u9 = putStrLn ("200 + 100 as a UInt8: " ++ display (toUInt8 200 + 100)) in
   let u10 = putStrLn ("a third as a Float32 and a Float: " ++ debug (toFloat32 1.0 / 3.0, 1.0 / 3.0)) in
@@ -91,6 +93,7 @@ areasAreRight u =
 factorialIsGenericOverItsNumberType : () -> () ! Test
 factorialIsGenericOverItsNumberType u =
   let a = assertEq (factorial 20) 2432902008176640000 "an Int" in
+  let b = assertEq (Big.show (factorial (Big.fromInt 25))) "15511210043330985984000000" "exact as a BigInt" in
   assertEq (factorial (toUInt8 5)) (toUInt8 120) "and a UInt8 while it fits"
 
 @test
