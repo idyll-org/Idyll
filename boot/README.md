@@ -15,8 +15,8 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 105 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 131 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 106 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 132 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 118 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`) |
@@ -27,7 +27,7 @@ prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (boot/'s sources grow
-with it), 144 corners of lexing and parsing, 105 of renaming, those 105
+with it), 145 corners of lexing and parsing, 106 of renaming, those 106
 with 26 more of dependency order, and 118 of checking; 29 of checking as
 Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no

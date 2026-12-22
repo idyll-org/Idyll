@@ -1,6 +1,6 @@
 -- The file system, beyond the prelude's `Fs` effect (`readToString`,
--- `writeString`, `listDir`, `readDir`, `exists`, ...): the shapes a program
--- usually wants.
+-- `writeString`, `readBytes`, `writeBytes`, `listDir`, `readDir`, `exists`,
+-- `metadata`, ...): the shapes a program usually wants.
 
 use Std.Result (withDefault)
 

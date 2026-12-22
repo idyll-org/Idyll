@@ -24,6 +24,14 @@
 //! the start of a line to its left, or a bracket closing around it, ends it,
 //! and anything else on its line would be read as part of its last item.
 //!
+//! Some things are kept exactly as they were written: a string with holes
+//! (`"${x}"`), which a break anywhere in would end; and a macro's call
+//! (`name!(..)`) and a pattern macro's declaration (`macro name where`),
+//! whose tokens are the macro's, not a term (docs/MACROS.md). A call's lines
+//! after its first move with the line it starts on. And what is set out is
+//! read again, and has to be laid out into the source's tokens: where it is
+//! not, the item is kept as it was written ([`format_keeping`]).
+//!
 //! front/'s `Idyll fmt` is the same formatter, written with Lingua's `format!`
 //! over front/'s grammar. This is that, in Rust: a lossless tree ([`tree`]),
 //! the rules and what lays them out ([`style`]), and Wadler's printer
@@ -37,11 +45,27 @@ mod style;
 pub mod tree;
 
 use idyllic_diagnostics::Diagnostic;
-use idyllic_span::{LineIndex, Span};
+use idyllic_lexer::token::Token;
+use idyllic_span::{LineIndex, Span, Spanned};
+use std::collections::HashSet;
 
 /// `src` set out, or what is wrong with it: a program with errors is not set
 /// out, as what it means may not be what it says.
 pub fn format(src: &str) -> Result<String, Vec<Diagnostic>> {
+    format_keeping(src).map(|(text, _)| text)
+}
+
+/// `src` set out, and where each item starts that is kept as it was written
+/// because setting it out would have changed what it means.
+///
+/// What is set out is read again, and its tokens, the layout's among them,
+/// have to be the source's, one for one: that is what the parser and the
+/// macros are given, so it is the same program. If they are not, the item
+/// (of the file's) where they first differ is kept as it was written, and the
+/// file set out again; formatting never changes what a program means, and
+/// where the formatter has no safe way to set something out, it leaves it.
+/// (The corpus's tests ask that no item is ever kept.)
+pub fn format_keeping(src: &str) -> Result<(String, Vec<usize>), Vec<Diagnostic>> {
     let lexed = idyllic_lexer::tokenize(src);
     let laid = idyllic_layout::layout(&LineIndex::new(src), &lexed.tokens);
     let mut problems = lexed.diagnostics.clone();
@@ -49,14 +73,185 @@ pub fn format(src: &str) -> Result<String, Vec<Diagnostic>> {
     if !problems.is_empty() {
         return Err(problems);
     }
-    idyllic_parser::parse(src.len(), &laid.tokens)?;
-    match tree::read(src, &lexed, &laid) {
-        Ok(tree) => Ok(style::layout(src, &tree)),
-        Err(at) => Err(vec![Diagnostic::error("this cannot be set out").label(
+    idyllic_parser::parse(src.len(), &without_macros(&laid.tokens))?;
+    let tree = tree::read(src, &lexed, &laid).map_err(|at| {
+        vec![Diagnostic::error("this cannot be set out").label(
             Span::at(at),
             "the parser reads this, but the formatter's grammar has no rule for it",
-        )]),
+        )]
+    })?;
+    let items = items_of(&tree);
+    let mut kept = HashSet::new();
+    loop {
+        let text = style::layout(src, &tree, &kept);
+        let Some(at) = first_change(src, &laid.tokens, &text) else {
+            let mut kept: Vec<usize> = kept.into_iter().collect();
+            kept.sort();
+            return Ok((text, kept));
+        };
+        // the item it is in, or the last before it
+        let item = items.iter().rev().find(|&&from| from <= at).copied().unwrap_or(0);
+        if !kept.insert(item) {
+            return Err(vec![Diagnostic::error("this cannot be set out").label(
+                Span::at(at),
+                "set out, this would be read as something else, and kept as it is written it still is",
+            )]);
+        }
     }
+}
+
+/// Where each of the file's items starts.
+fn items_of(tree: &tree::Syntax) -> Vec<usize> {
+    match tree {
+        tree::Syntax::Branch(file) => file
+            .kids
+            .iter()
+            .filter_map(|k| match k {
+                tree::Syntax::Branch(b) if b.kind == tree::Kind::Item => Some(b.from),
+                _ => None,
+            })
+            .collect(),
+        tree::Syntax::Leaf(_) => Vec::new(),
+    }
+}
+
+/// Where in `src` the program `text` is first another: the first of the
+/// source's laid-out tokens that is not `text`'s, or the last real token
+/// before it if it is one of the layout's. `None` if they are the same.
+fn first_change(src: &str, before: &[Spanned<Token>], text: &str) -> Option<usize> {
+    let lexed = idyllic_lexer::tokenize(text);
+    let after = read_alike(idyllic_layout::layout(&LineIndex::new(text), &lexed.tokens).tokens);
+    let before = &read_alike(before.to_vec());
+    let differ = (0..before.len().max(after.len())).find(|&i| match (before.get(i), after.get(i)) {
+        (Some(a), Some(b)) => a.node != b.node,
+        _ => true,
+    })?;
+    let real = |t: &Spanned<Token>| !matches!(t.node, Token::VLBrace | Token::VSemi | Token::VRBrace);
+    let at = before[..(differ + 1).min(before.len())].iter().rev().find(|t| real(t)).map_or(0, |t| t.span.start);
+    Some(at.min(src.len()))
+}
+
+/// Laid-out tokens without what the parser reads the same with or without:
+/// the layout's `;` after an attribute, which an attribute on a line of its
+/// own has and one on its item's line does not; and the layout's `;` right
+/// before the layout's close of a block, which a block has when what closes
+/// it starts a line (`in` under a `let`) and not when it is on the line.
+fn read_alike(tokens: Vec<Spanned<Token>>) -> Vec<Spanned<Token>> {
+    let mut out: Vec<Spanned<Token>> = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        if tokens[i].node == Token::At && matches!(tokens.get(i + 1).map(|t| &t.node), Some(Token::LowerIdent(_))) {
+            // `@name`, and its arguments
+            let mut end = i + 2;
+            if tokens.get(end).is_some_and(|t| t.node == Token::LParen) {
+                let mut depth = 0usize;
+                while let Some(t) = tokens.get(end) {
+                    match t.node {
+                        Token::LParen => depth += 1,
+                        Token::RParen => depth -= 1,
+                        _ => {}
+                    }
+                    end += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+            }
+            out.extend(tokens[i..end.min(tokens.len())].iter().cloned());
+            i = end;
+            if tokens.get(i).is_some_and(|t| t.node == Token::VSemi) {
+                i += 1;
+            }
+            continue;
+        }
+        if tokens[i].node == Token::VSemi && tokens.get(i + 1).is_some_and(|t| t.node == Token::VRBrace) {
+            i += 1;
+            continue;
+        }
+        out.push(tokens[i].clone());
+        i += 1;
+    }
+    out
+}
+
+/// The laid-out tokens with every macro's call and every pattern macro's
+/// declaration taken out, as the compiler takes them out before it parses
+/// (`compiler/idyllic/src/macros.rs`): what the parser is given to say
+/// whether the rest of a program is one. A call that is the whole of an item
+/// is taken out with the `;` after it, as one that wrote nothing is; and one
+/// elsewhere is `()`, as what a call writes there is put in parentheses.
+fn without_macros(tokens: &[Spanned<Token>]) -> Vec<Spanned<Token>> {
+    let opens = |t: &Token| matches!(t, Token::LParen | Token::LBracket | Token::LBrace);
+    let closes = |t: &Token| matches!(t, Token::RParen | Token::RBracket | Token::RBrace);
+    let lower = |t: Option<&Spanned<Token>>| matches!(t.map(|t| &t.node), Some(Token::LowerIdent(_)));
+    let mut out: Vec<Spanned<Token>> = Vec::with_capacity(tokens.len());
+    let mut i = 0;
+    while i < tokens.len() {
+        let starts = out.last().is_none_or(|t| matches!(t.node, Token::VSemi | Token::Semi | Token::VLBrace));
+        let is_macro = matches!(&tokens[i].node, Token::LowerIdent(m) if m == "macro");
+        let declared = is_macro
+            && lower(tokens.get(i + 1))
+            && tokens.get(i + 2).is_some_and(|t| t.node == Token::Where)
+            && tokens.get(i + 3).is_some_and(|t| t.node == Token::VLBrace);
+        // the declaration, to the close of its block
+        let end = if starts && declared {
+            let mut depth = 0usize;
+            (i + 3..tokens.len()).find(|&j| {
+                match tokens[j].node {
+                    Token::VLBrace => depth += 1,
+                    Token::VRBrace => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            })
+        } else {
+            None
+        };
+        // or a call, to the bracket that closes the one after its `!`
+        let called = matches!(tokens[i].node, Token::LowerIdent(_) | Token::QualLower(_))
+            && tokens.get(i + 1).is_some_and(|t| t.node == Token::Bang && t.span.start == tokens[i].span.end)
+            && tokens.get(i + 2).is_some_and(|t| opens(&t.node));
+        let call_end = if called && end.is_none() {
+            let mut depth = 0usize;
+            (i + 2..tokens.len()).find(|&j| {
+                if opens(&tokens[j].node) {
+                    depth += 1;
+                } else if closes(&tokens[j].node) {
+                    depth -= 1;
+                }
+                depth == 0
+            })
+        } else {
+            None
+        };
+        let whole = |last: usize| {
+            starts && tokens.get(last + 1).is_none_or(|t| matches!(t.node, Token::VSemi | Token::Semi | Token::VRBrace | Token::RBrace))
+        };
+        match (end, call_end) {
+            (Some(last), _) => {
+                i = last + 1;
+                if tokens.get(i).is_some_and(|t| matches!(t.node, Token::VSemi | Token::Semi)) {
+                    i += 1;
+                }
+            }
+            (None, Some(last)) if whole(last) => {
+                i = last + 1;
+                if tokens.get(i).is_some_and(|t| matches!(t.node, Token::VSemi | Token::Semi)) {
+                    i += 1;
+                }
+            }
+            (None, Some(last)) => {
+                out.push(Spanned::new(Token::LParen, Span::at(tokens[i].span.start)));
+                out.push(Spanned::new(Token::RParen, Span::at(tokens[last].span.end)));
+                i = last + 1;
+            }
+            _ => {
+                out.push(tokens[i].clone());
+                i += 1;
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -264,6 +459,70 @@ mod tests {
         assert_eq!(once(mixed), mixed);
         let sigs = "@derive(Lexer)\ndata T : Type where\n  @cfg(fast)\n  @token(\"x\") A : T\n  @token(\"y\")   @cfg(any(windows, feature = \"gpu\")) B : T\n";
         assert_eq!(once(sigs), "@derive(Lexer)\ndata T : Type where\n  @cfg(fast)\n  @token(\"x\") A : T\n  @token(\"y\") @cfg(any(windows, feature = \"gpu\")) B : T\n");
+    }
+
+    #[test]
+    fn a_string_with_holes_is_never_broken() {
+        // a hole's term is written as it was, on the string's line, however
+        // long the line is: a break in a string ends it
+        let a = "a".repeat(40);
+        let src = format!("x = \"{a} ${{if c then \"yes\" else \"no\"}} {a} ${{f (g  y) z}} ${{\\k -> k + 1}}\"\n");
+        let out = format!("x =\n  \"{a} ${{if c then \"yes\" else \"no\"}} {a} ${{f (g  y) z}} ${{\\k -> k + 1}}\"\n");
+        assert_eq!(once(&src), out);
+        // one beside others in an application is one of its operands
+        let call = format!("y = assertEq (render x) \"{a}${{showInt (fst n)}}{a}${{x.name}}\"\n");
+        assert_eq!(once(&call), format!("y =\n  assertEq (render x) \"{a}${{showInt (fst n)}}{a}${{x.name}}\"\n"));
+        assert_eq!(once("z = \"${a}-${b :? }\"\n"), "z = \"${a}-${b :? }\"\n");
+    }
+
+    #[test]
+    fn a_macros_call_is_kept_as_it_was_written() {
+        // its body is the macro's tokens, not a term
+        assert_eq!(once("x = same!(a,   b)\n"), "x = same!(a,   b)\n");
+        assert_eq!(once("x = f (q![ 1 +  2 ]) y\n"), "x = f (q![ 1 +  2 ]) y\n");
+        let item = "cli! {\n  pub Tool \"tool\"   \"A compiler\"\n    | build \"Build\" { path : Maybe String }\n}\n\ny = 1\n";
+        assert_eq!(once(item), item);
+        // its lines after the first keep their places to the line it starts
+        // on, wherever that goes
+        let moved = "x =\n      suite! {\n        case a of\n          B -> c\n      }\n";
+        assert_eq!(once(moved), "x = suite! {\n  case a of\n    B -> c\n}\n");
+        let nested = "module M where\n    pass! {\n      a\n    }\n    y = 1\n";
+        assert_eq!(once(nested), "module M where\n  pass! {\n    a\n  }\n  y = 1\n");
+        // with the rest of its line set out around it
+        let around = "f x =\n    g (h! { a\n      b }) x\n";
+        assert_eq!(once(around), "f x = g (h! { a\n  b }) x\n");
+    }
+
+    #[test]
+    fn a_pattern_macro_is_kept_as_it_was_written() {
+        let src = "macro one where\n  ($x:pat)   => Just ($x)\n\nfirstOr : Int -> Maybe Int -> Int\nfirstOr d m = case m of\n  one!{x} -> x\n  _ -> d\n";
+        let out = "macro one where\n  ($x:pat)   => Just ($x)\n\nfirstOr : Int -> Maybe Int -> Int\nfirstOr d m =\n  case m of\n    one!{x} -> x\n    _ -> d\n";
+        assert_eq!(once(src), out);
+    }
+
+    #[test]
+    fn a_macros_call_is_not_an_effect_row() {
+        // `name!` touching its bracket is a call, as the compiler reads it,
+        // and `t ! {E}` with a space, or an upper name, is a row
+        assert_eq!(once("f : Int ->  Int ! {Ask}\nf x = x\n"), "f : Int -> Int ! {Ask}\nf x = x\n");
+        assert_eq!(once("g = s!{Ask,  x}\n"), "g = s!{Ask,  x}\n");
+    }
+
+    #[test]
+    fn an_item_that_would_be_read_otherwise_is_kept() {
+        // what keeps an item as it is written: here the second, as if setting
+        // it out had changed it
+        let src = "x  =  1\ny  =  case a of\n      B -> c\nz  =  2\n";
+        let lexed = idyllic_lexer::tokenize(src);
+        let laid = idyllic_layout::layout(&idyllic_span::LineIndex::new(src), &lexed.tokens);
+        let tree = crate::tree::read(src, &lexed, &laid).expect("read");
+        let kept = [src.find("y").unwrap()].into_iter().collect();
+        assert_eq!(crate::style::layout(src, &tree, &kept), "x = 1\ny  =  case a of\n      B -> c\nz = 2\n");
+        // and where a text set out is first read as another
+        let at = super::first_change(src, &laid.tokens, "x = 1\ny = case a of\nB -> c\nz = 2\n");
+        assert_eq!(at, Some(src.find("B").unwrap()));
+        assert_eq!(super::first_change(src, &laid.tokens, "x = 1\ny = case a of B -> c\nz = 2\n"), None);
+        assert_eq!(super::format_keeping(src).map(|(_, kept)| kept), Ok(Vec::new()));
     }
 
     #[test]

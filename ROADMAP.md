@@ -1086,6 +1086,11 @@ accepted when what it does fits within what resuming was found to.
   and `lib/` and `examples/` when run by hand. An attribute is a line of its
   own, and a sequence fits on a line or is an item a line. A file's opening
   comment keeps its column (Lingua f51cd9f, and the same in `idyllic-format`).
+  A string with holes, a macro's call and a pattern macro's declaration are
+  kept as they were written, and what is set out is read again: if its
+  tokens, the layout's among them, are not the source's, the item where they
+  first differ is kept as it was written (`format_keeping`; the corpus's
+  tests ask that none is).
 - [~] **The language server**, written with Lingua's `lsp!` over a
   `database!` of front/'s queries (front/README.md, "The editor"), as the
   formatter is written with `format!`. `Idyll lsp`:

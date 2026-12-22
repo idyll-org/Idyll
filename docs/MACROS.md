@@ -256,6 +256,17 @@ what is needed to take such marks off (`set` families).
 * What it wrote does not parse: in the expansion's file, and at the call.
 * Passed-through code that does not check: at the place the caller wrote it.
 
+## Formatting
+
+`idyll fmt` keeps every call, and every pattern macro's declaration, exactly
+as it was written: what is between the brackets is the macro's tokens, not a
+term, and only the macro knows how they are read. What is around a call is
+set out as anything else is, and a call's lines after its first move with the
+line it starts on, as far further in as they were, so that a block laid out
+by its lines inside it is still that block. The formatter cannot expand a
+call, so it checks a program that calls macros by its tokens: what it writes
+has to be laid out into the same tokens as what it read.
+
 ## Cost
 
 A call costs what a derive does: a check of the small program that calls the
