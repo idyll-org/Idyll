@@ -31,6 +31,9 @@ use Syntax.Alt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
 use Literal as L
+use Cfg (Cfg, Cond, CfgAttr)
+use Cfg.Cond.*
+use Cfg.CfgAttr.*
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
@@ -49,10 +52,10 @@ use Assoc.*
 @pub
 data Fixity = Fixity Assoc Int
 
--- What a parse reads: the source, its tokens (laid out, no newlines), and
--- the operators' fixities.
+-- What a parse reads: the source, its tokens (laid out, no newlines), the
+-- operators' fixities, and what its `@cfg` conditions are tested against.
 @pub
-record Env = { src : String, toks : Vector Tok, fixities : List (String, Fixity) }
+record Env = { src : String, toks : Vector Tok, fixities : List (String, Fixity), cfg : Cfg }
 
 -- A parse: nothing, or what it made, where it stopped, and how many errors
 -- it found on the way.
@@ -488,6 +491,55 @@ floatText text =
   let digits = if negative then stringSlice text 1 (stringByteLength text) else text in
   let shown = L.float digits in
   if negative then "-" ++ shown else shown
+
+-- ---------------------------------------------------------------------------
+-- Attributes of the parts of a declaration
+-- ---------------------------------------------------------------------------
+
+-- `@cfg(condition)`: its conditions, one or more (more than one is an
+-- error, found when it is evaluated). A name is lower- or upper-case; a
+-- value is a plain string, its escapes read.
+@pub
+cfgAttr : P CfgAttr
+cfgAttr = via (right (just KAt) (right (word KLower "cfg") (parens (sepBy True False cond (just KComma))))) CfgAttr
+
+@terminating
+cond : P Cond
+cond e i n =
+  let name = namedAny (KLower :: KUpper :: Nil) in
+  let value = bind (named KStr) (\text -> \e2 i2 n2 -> case L.string text of { Just s -> Yes s i2 n2; Nothing -> No }) in
+  let args = parens (sepBy False False cond (just KComma)) in
+  (bind name (\x -> orElse (via (right (just KEq) value) (\v -> CValue x v)) (orElse (via args (\ys -> CCall x ys)) (pure (CWord x))))) e i n
+
+-- `@cfg(..)`s before a part of a declaration (a field, an operation), each
+-- on a line of its own or on the part's line.
+@pub
+cfgAttrs : P (List CfgAttr)
+cfgAttrs = many (left cfgAttr (optional semi))
+
+-- Any other attribute, `@token("+")`, for a derive to read: `@` and a
+-- lower-case name, not `cfg`, with literals in parentheses, or none.
+@pub
+otherAttr : P ()
+otherAttr =
+  let name = satisfy (\e t -> t.kind == KLower and textOf e t != "cfg") in
+  via (right (just KAt) (right name (optional (parens (sepBy False False literal (just KComma)))))) (\x -> ())
+
+-- A constructor's attributes, in any order, each on a line of its own or
+-- on the constructor's: its `@cfg`s, and whether it has any other.
+@pub
+ctorAttrs : P (List CfgAttr, Bool)
+ctorAttrs = via (many (left (orElse (via cfgAttr Just) (via otherAttr (\x -> Nothing))) (optional semi))) (\ys -> (justs ys, hasNothing ys))
+
+justs : {a : Type} -> (xs : List (Maybe a)) -> List a
+justs Nil = Nil
+justs (Just x :: rest) = x :: justs rest
+justs (Nothing :: rest) = justs rest
+
+hasNothing : {a : Type} -> (xs : List (Maybe a)) -> Bool
+hasNothing Nil = False
+hasNothing (Nothing :: rest) = True
+hasNothing (Just x :: rest) = hasNothing rest
 
 -- ---------------------------------------------------------------------------
 -- Negative numbers
