@@ -448,6 +448,7 @@ checkPackage (Base base ctx00) deps o =
   let _ = setRef t.errors Nil in
   let _ = setRef t.mainUnique (case o.oModule.mmain of { Just u -> u; Nothing -> 0 - 1 }) in
   let m = o.oModule in
+  let _ = T.setMatchPatterns t m.mmatchPatterns in
   let ctx0 = importPackages t ctx00 deps in
   -- (only the prelude and Std may declare natives: what one is, its type
   -- included, is taken at its word)

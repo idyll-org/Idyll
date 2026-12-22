@@ -572,6 +572,7 @@ pub mod w {
         lines.extend(p.visibility.iter().map(|(x, v)| sx(["vis".into(), x.node.clone(), visibility(*v)])));
         lines.extend(p.terminating.iter().map(|x| sx(["terminating".into(), x.node.clone()])));
         lines.extend(p.hints.iter().map(|x| sx(["hint".into(), x.node.clone()])));
+        lines.extend(p.match_patterns.iter().map(|x| sx(["match_pattern".into(), x.node.clone()])));
         lines.extend(p.body.iter().map(|e| sx(["body".into(), term(e)])));
         // a module inside the file, its own program indented under it
         for (name, inner) in &p.modules {

@@ -179,6 +179,7 @@ freeRhs : (r : HRhs) -> (out : Uniques) -> Uniques ! Div
 freeRhs (HPlain e) out = free e out
 freeRhs (HGuarded gs) out = freeGuards gs out
 freeRhs HImpossible out = out
+freeRhs (HWith e cs) out = freeClauses cs (free e out)
 
 freeGuards : (gs : List (HTerm, HTerm)) -> (out : Uniques) -> Uniques ! Div
 freeGuards Nil out = out
@@ -260,6 +261,7 @@ sccRhs : (r : HRhs) -> HRhs ! {Mut, Div}
 sccRhs (HPlain e) = HPlain (sccTerm e)
 sccRhs (HGuarded gs) = HGuarded (sccGuards gs)
 sccRhs HImpossible = HImpossible
+sccRhs (HWith e cs) = HWith (sccTerm e) (sccClauses cs)
 
 sccGuards : (gs : List (HTerm, HTerm)) -> List (HTerm, HTerm) ! {Mut, Div}
 sccGuards Nil = Nil
