@@ -196,7 +196,7 @@ pub fn launch(req: &Json) -> Result<Launched, Refused> {
                 .to_string(),
         ));
     }
-    let flags = ProfileConfig { backend: args["backend"].as_str().and_then(Backend::parse), sample: None };
+    let flags = ProfileConfig { backend: args["backend"].as_str().and_then(Backend::parse), ..ProfileConfig::default() };
     let resolved = Resolved::resolve(Profile::Debug, &path, flags);
     if resolved.backend == Backend::Silo {
         return Err(Refused::from(format!(
