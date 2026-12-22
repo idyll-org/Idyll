@@ -998,7 +998,13 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysi
         diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
         checked
     });
-    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences: renamed.occurrences, checked }
+    // of the things a field read or updated may be, the one the checker
+    // took; all of them, where it took none or was not asked
+    let mut occurrences = renamed.occurrences;
+    if let Some(checked) = &checked {
+        occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
+    }
+    Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked }
 }
 
 /// What a part is known by, its modules' paths, and a fingerprint of what it

@@ -398,6 +398,11 @@ pub enum TypeErrorKind {
     /// more than one meaning of an overloaded name still fits once its
     /// definition is checked
     AmbiguousName { name: String, wanted: Option<Rc<Core>>, fitting: usize, candidates: Vec<String>, example: String },
+    /// `{ e | x = v }` of several records with the fields named, where
+    /// what `e`'s type is is not known: the records
+    UnknownRecord { records: Vec<String> },
+    /// the same, where `e`'s type is none of them: it, and the records
+    NotOneOfTheRecords { ty: Rc<Core>, records: Vec<String> },
     /// an explicit `_` that unification filled in
     HoleSolved { ty: Rc<Core>, solution: Rc<Core> },
     /// an explicit `_` that nothing determined
@@ -688,6 +693,15 @@ impl TypeError {
                         "candidates in scope:\n  {}\nsay which with a type annotation, or write it in full, as `{example}`",
                         candidates.join("\n  ")
                     ))
+            }
+            TypeErrorKind::UnknownRecord { records } => {
+                Diagnostic::error(format!("which record this updates is not known here: {} have the fields it names", records.join(", ")))
+                    .label(here, "the type of what is updated is not worked out yet")
+                    .help(format!("say which with a type annotation, as in `{{ (e : {}) | .. }}`", records[0]))
+            }
+            TypeErrorKind::NotOneOfTheRecords { ty, records } => {
+                Diagnostic::error(format!("`{ty}` is not a record with the fields this updates"))
+                    .label(here, format!("updates a field that {} have", records.join(", ")))
             }
             TypeErrorKind::NoInstance { wanted, deep } => {
                 let wanted = wanted.to_string();
@@ -1395,6 +1409,9 @@ pub struct Checker {
     forced: HashMap<NodeId, usize>,
     /// The constructor chosen for each overloaded pattern.
     pattern_choice: HashMap<NodeId, usize>,
+    /// The record chosen for each update of one of several records, by
+    /// the update's node (see [`hir::TermKind::Update`]).
+    update_choice: HashMap<NodeId, usize>,
     /// The terms put off until their definition has been checked (see
     /// [`overloads`]), and each placeholder's meaning once chosen, with the
     /// level it was elaborated at.
@@ -1594,6 +1611,10 @@ pub struct TypeCheckResult {
     pub natives: HashMap<usize, natives::NativeInfo>,
     /// Side table: node id to type, for every node the checker visited.
     pub node_types: Vec<Option<Rc<Core>>>,
+    /// What was chosen where the renamer left a choice: the meaning of each
+    /// overloaded name (by the node it is written at), and the record of
+    /// each update of one of several records (by the update's node).
+    pub choices: HashMap<NodeId, usize>,
     /// The final metacontext, so callers can inspect what was solved.
     pub metas: Vec<MetaEntry>,
     pub errors: Vec<TypeError>,
@@ -1678,6 +1699,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         infer_spine: 0,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
+        update_choice: HashMap::new(),
         pattern_choice: HashMap::new(),
         deferred: Vec::new(),
         chosen: HashMap::new(),
@@ -1989,6 +2011,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let ctors = tc.ctors.clone();
     let ops = tc.ops.clone();
     let node_types = std::mem::take(&mut tc.node_types);
+    let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
     let metas = tc.metas.clone();
     let mut errors = std::mem::take(&mut tc.errors);
     for e in &mut errors {
@@ -2011,6 +2034,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         type_constructors,
         natives,
         node_types,
+        choices,
         metas,
         errors,
         symbols,

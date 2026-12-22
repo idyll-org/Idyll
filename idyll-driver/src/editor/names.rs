@@ -566,6 +566,8 @@ impl Walker<'_> {
                 }
             }
             T::ArrayLit(items) => items.iter().for_each(|e| self.term(e)),
+            // (what is updated is in each record's update)
+            T::Update(_, updates) => updates.iter().for_each(|(_, u)| self.term(u)),
         }
     }
 

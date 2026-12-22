@@ -537,9 +537,16 @@ from what `idyll.lock` pinned.
     Point) -> Int`, a later field's mentioning the earlier ones as their
     projections of `self`. The parser and renamer desugar it all, so the
     checker and every back end see ordinary data and functions. A field is
-    found by its name among the records in scope (where two have one of
-    that name, `Point.x p` says which); type-directed selection
-    can come later. (`compiler/idyllic/tests/records.rs`)
+    found by its name among the records in scope, or, if none of them has
+    it, among every record the module may see (one of another module or
+    package that it names only with a path, or not at all).
+  - [x] Records that share a field name, and type-directed selection:
+    built and matched through the constructor, which says which; read,
+    `p.x`, as an overloaded name is, each record's projection a meaning
+    the checker chooses by `p`'s type; updated, `{ p | x = v }`, by the
+    record `p`'s type is where the update is written (the renamer leaves
+    the update for each record, `hir::TermKind::Update`). A type not known
+    is an error that asks for an annotation. (`compiler/idyllic/tests/records.rs`)
   - [ ] The escaping-`let` restriction lifted; anonymous, row-polymorphic
     records.
   - **Decided (Chris, 2026-10-02): braces before `->` are an implicit

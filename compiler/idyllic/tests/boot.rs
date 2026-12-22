@@ -242,6 +242,24 @@ const RENAME_CORNERS: &[&str] = &[
     "record P = { x : Int, y : Int }\nv = P { x = 1 }",
     "record P = { x : Int }\nv = P { z = 1 }",
     "record Box a = { item : a }\nb = Box { item = 1 }\nc = Box.item b",
+    // records that share a field name: read and updated by type, which the
+    // checker finds; built and matched through the constructor
+    "record A = { name : String }\nrecord B = { name : String, age : Int }\nf : B -> String\nf b = b.name\ng : A -> A\ng a = { a | name = \"x\" }\nh b = { b | age = 1 }\nk (B { age = n }) = n\nv = A { name = \"v\" }",
+    "f b = { b | name = b.name, age = 2 }\nrecord A = { name : String, age : Int }\nrecord B = { name : String, age : Int }",
+    "record P = { x : Int }\nrecord Q = { x : Int }\nf p = { p | x = 1, x = 2 }",
+    // a record of another module: through a path to its type, or not named
+    // at all
+    "module M where\n  @pub\n  record Point = { x : Int, y : Int }\n  @pub\n  make n = Point { x = n, y = n }\nuse M (make)\na = M.Point { x = 1, y = 2 }\nf (M.Point { x = v }) = v\ng p = { p | y = 3 }\nh = (make 1).x",
+    "module M where\n  record Hidden = { secret : Int }\n  @pub\n  hide n = Hidden { secret = n }\nuse M (hide)\nv = (hide 1).secret",
+    "module M where\n  @pub\n  record P = { x : Int }\nrecord Q = { x : Int }\nf q = q.x\nuse M as N\ng = (N.P { x = 1 }).x",
+    // a module named as the type it gives: a path through it finds the
+    // type's fields and constructors where the module gives no such name,
+    // and the module's own names first
+    "module Options where\n  @pub\n  record Options = { width : Int }\n  @pub\n  data Opt = Opt Int\nuse Options (Options)\nw o = Options.width o\nm = Options { width = 1 }\nf (Options { width = v }) = v",
+    "module Shape where\n  @pub\n  data Shape = Circle Int | Square Int\nuse Shape\nc = Shape.Circle 1\nf (Shape.Square n) = n\ng = Shape.Shape",
+    "module Options where\n  @pub\n  record Options = { width : Int }\n  @pub\n  width = 3\nuse Options (Options)\nw = Options.width",
+    "module Options where\n  record Options = { width : Int }\nw = Options.width",
+    "module Baler where\n  module Options where\n    @pub\n    record Options = { width : Int }\nuse Baler.Options\nw = Baler.Options.width\nv = Options.width",
     // traits: defaults filled in, superclasses
     "trait Describe (a : Type) where\n  describe : a -> String\n  twice : a -> String\n  twice x = describe x ++ describe x\ninstance Describe Int where\n  describe n = \"int\"\nv = twice 3",
     "trait Eq2 a => Ord2 (a : Type) where\n  lt : a -> a -> Bool\ntrait Eq2 (a : Type) where\n  eq : a -> a -> Bool\ninstance Eq2 Int where\n  eq a b = a == b\ninstance Ord2 Int where\n  lt a b = a < b",

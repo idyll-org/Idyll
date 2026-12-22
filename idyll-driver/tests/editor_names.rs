@@ -339,6 +339,62 @@ fn a_constructor_a_field_and_a_method_are_renamed_with_what_is_made_of_them() {
     compiles(&dir);
 }
 
+/// Two records with fields of the same names: which is meant where is the
+/// checker's to say, by the type of what is read or updated.
+const SHARED: &str = "\
+record Point = { x : Float, y : Float }
+
+record Point3 = { x : Float, y : Float, z : Float }
+
+flat : (p : Point) -> Float
+flat p = p.x
+
+deep : (q : Point3) -> Float
+deep q = q.x + q.z
+
+moved : (p : Point) -> Point
+moved p = { p | x = 1.0 }
+
+raised : (q : Point3) -> Point3
+raised q = { q | x = 2.0 }
+
+main : () -> () ! Eff
+main u = ()
+";
+
+#[test]
+fn a_field_two_records_have_is_the_one_of_the_record_meant() {
+    let dir = scratch("shared");
+    write(&dir.join("Idyll.toml"), MANIFEST);
+    let main = dir.join("src/Main.idl");
+    write(&main, SHARED);
+    let found = names_of(&main);
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    let index_of = |declaration: &str| found.definitions.iter().position(|d| d.declaration.as_deref() == Some(declaration)).unwrap();
+    let refers = |byte: usize| -> Vec<usize> {
+        found
+            .references
+            .iter()
+            .filter(|r| r.span.0 == byte)
+            .filter_map(|r| match r.target {
+                Target::Here(d) => Some(d),
+                Target::External { .. } => None,
+            })
+            .collect()
+    };
+    let (point, point3) = (index_of("type:Point/x"), index_of("type:Point3/x"));
+    assert_eq!(refers(at(SHARED, "p.x", 0, 2)), [point]);
+    assert_eq!(refers(at(SHARED, "q.x", 0, 2)), [point3]);
+    assert_eq!(refers(at(SHARED, "x = 1.0", 0, 0)), [point]);
+    assert_eq!(refers(at(SHARED, "x = 2.0", 0, 0)), [point3]);
+
+    // renamed in one record, read and updated as that record, and only there
+    let edits = renamed(&main, at(SHARED, "x :", 0, 0), "px").unwrap();
+    assert_eq!(places(&edits), [at(SHARED, "x :", 0, 0), at(SHARED, "p.x", 0, 2), at(SHARED, "x = 1.0", 0, 0)].map(|b| format!("Main.idl:{b}")));
+    rename::write(&edits).unwrap();
+    compiles(&dir);
+}
+
 #[test]
 fn a_rename_that_would_change_the_program_is_refused() {
     let dir = package("refused");

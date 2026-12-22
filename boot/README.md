@@ -113,7 +113,9 @@ modules are the Rust ones: every module's names bound, then what their
 Signatures are paired with their equations, a signature's free names bound
 in front of it, records built, read, updated and matched as constructors and
 `case`s, sequences taken apart; a name that two `use`s (or a `use` and the
-module itself) give keeps every meaning, for the checker to choose by type.
+module itself) give keeps every meaning, for the checker to choose by type,
+as a field that several records have does (and an update of one, as
+`HUpdate`, the update for each record).
 
 The tree it makes is `Hir.idl`, `idyllic-hir`'s, with what the Rust one
 keeps in tables by node beside it (a name's several meanings) kept on the
@@ -304,8 +306,9 @@ the language's roadmap. So far:
   programs in eight seconds, and renames them in fifteen.
 - A `case` inside a `let` binding needs parentheses or braces: the `in`
   closes only the innermost block, which is the `case`'s.
-- A field is found by its name, not by the type of the record it is read
-  off: two records with a `toks` field need `Lexed.toks lx`.
+- Two records with a `toks` field are told apart by the type of what the
+  field is read off, which has to be known by the end of the definition
+  (by where it is written, for an update): `lx.toks` with `lx : Lexed`.
 - A lambda passed before the argument that fixes its parameter's type is
   checked first, without it: `mapP (\p -> ..) parser` fails where
   `via parser (\p -> ..)` works.
