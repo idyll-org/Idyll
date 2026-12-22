@@ -457,3 +457,8 @@ the language's roadmap. So far:
 - A table of a few hundred entries (the natives) reads well as a few
   strings of names, each between spaces, with what they have in common:
   `S.contains (" " ++ name ++ " ")` finds one.
+  The table in `Natives.idl` is generated from `Native::all()` and held
+  to it by `compiler/idyllic/tests/natives_table.rs` (no `silo` needed):
+  a native added or changed in Rust is written out again by
+  `IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table`,
+  from `compiler/`.

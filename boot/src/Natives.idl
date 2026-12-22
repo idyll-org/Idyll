@@ -5,7 +5,10 @@
 -- the prelude and Std may declare one (`Check.declareNatives`); `MArray`'s
 -- values are linear (`is_linear_type`, `Elab.isLinear`).
 --
--- (Written out from `Native::all()`; a native added there is added here.)
+-- (`table` is written out from `Native::all()`, and held to it, by
+-- compiler/idyllic/tests/natives_table.rs: a native added there is added
+-- here by `IDYLL_BLESS=1 cargo test --release -p idyllic --test
+-- natives_table`, from compiler/, which writes `table` again.)
 
 use Std.String as S
 
@@ -22,6 +25,7 @@ findIn key Nil = Nothing
 findIn key ((names, k) :: rest) = if S.contains key names then Just k else findIn key rest
 
 -- The natives, a group of names (each between spaces) to each kind.
+-- Generated (see above): not to be edited by hand.
 table : List (String, NativeKind)
 table =
   (" Array MArray Ref FfiArg FfiAnswer EnvVar ProcessOutput Task Channel TVar ",
