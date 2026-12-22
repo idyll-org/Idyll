@@ -40,7 +40,8 @@ use Value.Value.*
 use Value.Elim.*
 use Value.Closure.*
 use Value as V
-use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Undecided)
+use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Want, Undecided)
+use State.Want.*
 use State.Entry.*
 use State.Info.*
 use State.MetaEntry.*
@@ -5255,18 +5256,24 @@ sharesFrom t a ty l = case force t ty of
 
 -- An implicit argument `given` inserted for the parameter `name` of a
 -- function type whose body is `cod`, a type: if the function may share a
--- value of that type, the argument is to be no linear type, which is
--- checked once what it is is known.
+-- value of that type, the argument is to be no linear type; if it compacts
+-- one (`compacts`), a type a compact region may hold. Each is checked once
+-- what it is is known.
 @pub
 noteLinearWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (dom : Value) -> (cod : Closure) -> (given : Value) -> () ! Checks
 noteLinearWant t ctx name dom cod given =
   let isType = (case force t dom of { VType n -> True; _ -> False }) in
-  if (if isType then shares t ctx.lvl name cod else False) then
-    T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name }))
+  if isType then
+    let _ = (if shares t ctx.lvl name cod then pushWant t ctx name given Unshared else ()) in
+    (if compacts t ctx.lvl name cod then pushWant t ctx name given Compactable else ())
   else ()
 
--- The type parameters given what may be linear types: each that is one is
--- an error.
+pushWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (given : Value) -> (w : Want) -> () ! Checks
+pushWant t ctx name given w =
+  T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name, lwWant = w }))
+
+-- The type parameters given what may be linear types, or what a compact
+-- region may not hold: each that is one is an error.
 checkLinearWants : (t : Tc) -> () ! Checks
 checkLinearWants t =
   let ws = T.linearWants t in
@@ -5276,7 +5283,11 @@ checkLinearWants t =
 wantsEach : (t : Tc) -> (ws : List LinearWant) -> () ! Checks
 wantsEach t Nil = ()
 wantsEach t (w :: rest) =
-  let _ = (if isLinear t w.lwGiven then err t "LinearInstance" else ()) in
+  let _ = (case w.lwWant of
+    Unshared -> if isLinear t w.lwGiven then err t "LinearInstance" else ()
+    Compactable -> (case uncompactable t w.lwGiven of
+      Just what -> err t "Uncompactable"
+      Nothing -> ())) in
   wantsEach t rest
 
 -- The variables a `let` bound, from level `from` of `ctx` on, used in its
@@ -5375,3 +5386,139 @@ linearUsage t ctx name ty used =
     let once = (case V.polyAsConstant used of { Just g -> G.fits g atMostOnce; Nothing -> False }) in
     let _ = (if (if once then False else undecidedTy t ty) then T.setUndecided t (V.snoc (T.undecided t) (Undecided { udCtx = ctx, udName = name, udTy = ty, udUsed = Just used })) else ()) in
     False
+
+-- ---------------------------------------------------------------------------
+-- Compact regions (`compact.rs`): a compact region is memory the collector
+-- never looks inside, so nothing in it may change or point back out: no
+-- `Ref`, mutable array, thread, channel or `TVar`, and no function. An
+-- implicit type parameter of a function type whose result, through its
+-- arrows and effects, is or holds a `Compact` of something mentioning it
+-- (`compacts`) is to be given a type a region may hold: noted where it is
+-- given, beside the linear-type want (`noteLinearWant`, `Compactable`), and
+-- checked when the definition closes (`uncompactable`). A type still unknown
+-- then, a variable, is taken to be fine: it is checked where it is known.
+-- ---------------------------------------------------------------------------
+
+-- Whether a function type, after its implicit type parameter `name` bound
+-- at `lvl` (its body `cod`), answers a `Compact` that holds values of that
+-- type.
+compacts : (t : Tc) -> (lvl : Int) -> (name : String) -> (cod : Closure) -> Bool ! Checks
+compacts t lvl name cod = compactsFrom t lvl (apply t cod (V.vvar lvl name)) (lvl + 1)
+
+compactsFrom : (t : Tc) -> (a : Int) -> (ty : Value) -> (l : Int) -> Bool ! Checks
+compactsFrom t a ty l = case splitComp t (force t ty) of
+  (body, effects) -> (case force t body of
+    VPi name icit grade it dom cod -> compactsFrom t a (apply t cod (V.vvar l name)) (l + 1)
+    forced -> compactOf t forced a)
+
+-- Whether `ty` is, or holds, a `Compact` of something that mentions the
+-- type variable at `a`.
+compactOf : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
+compactOf t ty a = case force t ty of
+  VOpaque u n spine ->
+    if M.lookup u (getRef t.natives) == Just "Compact" then anyMentionsVar t (appArgs spine) a
+    else anyCompactOf t (appArgs spine) a
+  VBoxTy g inner -> compactOf t inner a
+  VComp inner r -> compactOf t inner a
+  _ -> False
+
+anyCompactOf : (t : Tc) -> (xs : List Value) -> (a : Int) -> Bool ! Checks
+anyCompactOf t Nil a = False
+anyCompactOf t (x :: rest) a = if compactOf t x a then True else anyCompactOf t rest a
+
+-- Whether the type variable at `a` is in `ty`: as a data type's or a native
+-- type's argument, in a box, or itself (applied or not).
+mentionsVar : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
+mentionsVar t ty a = case force t ty of
+  VRigid l n spine -> if l == a then True else anyMentionsVar t (appArgs spine) a
+  VOpaque u n spine -> anyMentionsVar t (appArgs spine) a
+  VBoxTy g inner -> mentionsVar t inner a
+  VComp inner r -> mentionsVar t inner a
+  _ -> False
+
+anyMentionsVar : (t : Tc) -> (xs : List Value) -> (a : Int) -> Bool ! Checks
+anyMentionsVar t Nil a = False
+anyMentionsVar t (x :: rest) a = if mentionsVar t x a then True else anyMentionsVar t rest a
+
+-- What a value of type `ty` could hold that a compact region may not, if
+-- anything: looking through boxes, native types' arguments and the fields
+-- of data types, with their arguments in place. A variable is taken to be
+-- fine; a `Compact` is, having been checked when it was made.
+uncompactable : (t : Tc) -> (ty : Value) -> Maybe String ! Checks
+uncompactable t ty = uncompactableIn t ty Nil
+
+-- The same, `seen` being the data types being looked into, so that a
+-- recursive one is looked into once (its arguments are still looked at).
+uncompactableIn : (t : Tc) -> (ty : Value) -> (seen : List Int) -> Maybe String ! Checks
+uncompactableIn t ty seen = case force t ty of
+  VPi name icit grade it dom cod -> Just "a function"
+  VBoxTy g inner -> uncompactableIn t inner seen
+  VComp inner r -> uncompactableIn t inner seen
+  VOpaque u n spine ->
+    let args = appArgs spine in
+    (case M.lookup u (getRef t.natives) of
+      Just native ->
+        if native == "Ref" then Just "a Ref"
+        else if native == "MArray" then Just "a mutable array"
+        else if native == "Task" then Just "a thread"
+        else if native == "Channel" then Just "a channel"
+        else if native == "TVar" then Just "a TVar"
+        else if native == "Compact" then Nothing
+        else firstUncompactable t args seen
+      Nothing ->
+        if M.member u (getRef t.datas) then
+          (if seenData u seen then firstUncompactable t args seen
+          else firstUncompactable t (compactFields t (M.getOr Nil u (getRef t.datas)) args) (u :: seen))
+        else Nothing)
+  _ -> Nothing
+
+firstUncompactable : (t : Tc) -> (xs : List Value) -> (seen : List Int) -> Maybe String ! Checks
+firstUncompactable t Nil seen = Nothing
+firstUncompactable t (x :: rest) seen = case uncompactableIn t x seen of
+  Just what -> Just what
+  Nothing -> firstUncompactable t rest seen
+
+seenData : (u : Int) -> (seen : List Int) -> Bool
+seenData u Nil = False
+seenData u (s :: rest) = if s == u then True else seenData u rest
+
+-- The types of the fields of the constructors `cs` of a data type, its
+-- arguments `args` in place of its parameters: those there at run time
+-- (explicit, at a grade other than `0`). Each binder a constructor's result
+-- type is applied to as it is, at some place, is given the argument at that
+-- place (`compactGiven`); any other is a variable.
+compactFields : (t : Tc) -> (cs : List Int) -> (args : List Value) -> List Value ! Checks
+compactFields t Nil args = Nil
+compactFields t (c :: rest) args = case M.lookup c (getRef t.constants) of
+  Nothing -> compactFields t rest args
+  Just ty ->
+    let given = compactGiven t ty 0 args in
+    V.appendL (ctorFieldTys t ty 0 given) (compactFields t rest args)
+
+compactGiven : (t : Tc) -> (ty : Value) -> (l : Int) -> (args : List Value) -> Map Int Value ! Checks
+compactGiven t ty l args = case force t ty of
+  VPi name icit grade it dom cod -> compactGiven t (apply t cod (V.vvar l name)) (l + 1) args
+  VOpaque u n spine -> givenAt t (appArgs spine) 0 l args M.empty
+  _ -> M.empty
+
+givenAt : (t : Tc) -> (xs : List Value) -> (at : Int) -> (l : Int) -> (args : List Value) -> (acc : Map Int Value) -> Map Int Value ! Checks
+givenAt t Nil at l args acc = acc
+givenAt t (x :: rest) at l args acc =
+  let acc1 = (case force t x of
+    VRigid b n Nil -> (if b < l then (case argAt args at of
+      Just v -> M.insert b v acc
+      Nothing -> acc) else acc)
+    _ -> acc) in
+  givenAt t rest (at + 1) l args acc1
+
+argAt : (xs : List Value) -> (at : Int) -> Maybe Value
+argAt Nil at = Nothing
+argAt (x :: rest) at = if at == 0 then Just x else argAt rest (at - 1)
+
+ctorFieldTys : (t : Tc) -> (ty : Value) -> (l : Int) -> (given : Map Int Value) -> List Value ! Checks
+ctorFieldTys t ty l given = case force t ty of
+  VPi name icit grade it dom cod ->
+    let erased = (case constantOf t grade of { Just g -> G.isZero g; Nothing -> False }) in
+    let rest = ctorFieldTys t (apply t cod (M.getOr (V.vvar l name) l given)) (l + 1) given in
+    if (if icit == Explicit then (if erased then False else True) else False) then dom :: rest else rest
+  _ -> Nil

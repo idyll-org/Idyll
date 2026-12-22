@@ -718,6 +718,36 @@ const NATIVE_CORNERS: &[&str] = &[
     "@native\nfoo : Int\n@native\nmarrayGet : Int -> Int\n@native\nnewRef : {a : Type} -> a -> Ref a\n@native\nTVar : Int\n@native\nWhat : Type -> Type\nx : Int\nx = 1",
 ];
 
+/// Compact regions' natives, as Std.Compact declares them, and `make`.
+const COMPACT: &str = "@native\nCompact : Type -> Type\n@native\ncompact : {a : Type} -> (x : [] a) -> Compact a\n@native\ngetCompact : {a : Type} -> (c : Compact a) -> a\n@native\ncompactAdd : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b\n@native\ncompactSize : {a : Type} -> (c : Compact a) -> Int\nmake : {a : Type} -> (x : [] a) -> Compact a\nmake x = compact x\n";
+
+/// Compact regions (`compact.rs`), checked as a module of Std: each corner
+/// after [`COMPACT`] (two bring `MArray`'s natives of their own). What a
+/// region may hold, given directly or for the type parameter of a function
+/// that compacts one; what is not checked (`getCompact`, `compactSize`).
+const COMPACT_CORNERS: &[&str] = &[
+    // s00_natives_ok: 0 Uncompactable
+    "x : Int\nx = compactSize (compact (1 :: Nil))\ny : Compact Int\ny = compactAdd (compact True) 2\nz : Int\nz = getCompact (compact 3)",
+    // s01_fun: 2 Uncompactable
+    "x : Compact (Int -> Int)\nx = compact (\\y -> y)\nw : Compact (Int -> Int)\nw = compactAdd (compact 1) (\\y -> y)",
+    // s02_marray: 1 Uncompactable
+    "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nx : () -> Compact (MArray Int)\nx u = make (marrayNew 1 0)",
+    // s03_marray_in_data: 1 Uncompactable
+    "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\ndata G = G (MArray Int)\nx : (g : [] G) -> Compact G\nx g = make g",
+    // s04_ref_task_chan_tvar: 4 Uncompactable
+    "a : (r : [] Ref Int) -> Compact (Ref Int)\na r = make r\nb : (t : [] Task Int) -> Compact (Task Int)\nb t = make t\nc : (ch : [] Channel Int) -> Compact (Channel Int)\nc ch = make ch\nd : (v : [] TVar Int) -> Compact (TVar Int)\nd v = make v",
+    // s05_generic_wrap: 1 Uncompactable
+    "data Box a = Box a\nboxed : {a : Type} -> (x : [] a) -> Compact (Box a)\nboxed x = make (Box x)\nbad : Compact (Box (Int -> Int))\nbad = boxed (\\y -> y)\nok : Compact (Box Int)\nok = boxed 1",
+    // s06_rec_and_index: 2 Uncompactable
+    "data T a = Leaf | Node a (T a)\nuse T.*\nok : Compact (T Int)\nok = make Leaf\nbad : Compact (T (Int -> Int))\nbad = make Leaf\ndata U = U0 | U1 (Int -> Int) U\nuse U.*\nbad2 : Compact U\nbad2 = make U0",
+    // s07_get_add_no_check: 0 Uncompactable
+    "g : (c : Compact (Int -> Int)) -> Int -> Int\ng c = getCompact c\ns : (c : Compact (Int -> Int)) -> Int\ns c = compactSize c\na : (c : Compact (Int -> Int)) -> Compact Int\na c = compactAdd c 1",
+    // s08_nested_compact_result: 1 Uncompactable
+    "twice : {a : Type} -> (x : [] a) -> Compact (Compact a)\ntwice x = make (make x)\nbad : Compact (Compact (Int -> Int))\nbad = twice (\\y -> y)",
+    // s09_pair_result: 1 Uncompactable
+    "both : {a : Type} -> (x : [] a) -> (Compact a, Compact a)\nboth x = (make x, make x)\nbad : (Compact (Int -> Int), Compact (Int -> Int))\nbad = both (\\y -> y)",
+];
+
 #[test]
 fn boot_checks_linear_types_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
@@ -725,6 +755,7 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     let mut programs: Vec<(String, String)> =
         STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
     programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
+    programs.extend(COMPACT_CORNERS.iter().enumerate().map(|(i, src)| (format!("compact-corner-{i:02}"), format!("{COMPACT}{src}"))));
     // and Std's own modules, each as if alone (those that use another
     // module of Std's are an error to both)
     let repo = repo();
@@ -794,6 +825,77 @@ const PACKAGE_CORNERS: &[&str] = &[
     "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
     // its definitions with effects at the top, and `main` with its effects
     "use Std.State (State, get, runState)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
+    // compact regions (`Std.Compact`): what one may hold, given directly, through a
+    // function that compacts what it is given, through a data type's fields (Std's
+    // own, an indexed one, a recursive one); and what is fine
+    // w00_ok_list: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nx : Int\nx = size (make (1 :: 2 :: Nil))\ny : List Int\ny = get (make (1 :: Nil))",
+    // w01_fun: 1 Uncompactable
+    "Std.Compact.make (\\(x : Int) -> x + 1)",
+    // w02_just_fun: 1 Uncompactable
+    "Std.Compact.make (Just (\\(x : Int) -> x))",
+    // w03_ref: 1 Uncompactable
+    "f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()",
+    // w04_add_fun: 1 Uncompactable
+    "Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)",
+    // w05_box_caller: 1 Uncompactable
+    "data Box a = Box a\n\nboxed : {a : Type} -> (x : [] a) -> Std.Compact.Compact (Box a)\nboxed x = Std.Compact.make (Box x)\n\nboxed (\\(y : Int) -> y)",
+    // w06_hashmap_fun: 1 Uncompactable
+    "use Std.Collections.HashMap as HashMap\n\nStd.Compact.make (HashMap.insert 1 (\\(x : Int) -> x) HashMap.empty)",
+    // w07_ok_tuple: 0 Uncompactable
+    "Std.Compact.get (Std.Compact.make (#[1; 2], \"x\", 'c', 1.5))",
+    // w08_sized_generic: 0 Uncompactable
+    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()",
+    // w09_nested_ok: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ninner : Compact (List Int)\ninner = make (1 :: Nil)\nouter : Compact (Compact (List Int), String)\nouter = make (inner, \"l\")",
+    // w10_rec_data: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata T = Leaf | Node (Int -> Int) T\nuse T.*\nx : Compact T\nx = make Leaf",
+    // w11_phantom: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata Ph a = Ph Int\nuse Ph.*\nx : Compact (Ph (Int -> Int))\nx = make (Ph 1)",
+    // w12_array_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nx : Compact (Array (Int -> Int))\nx = make #[\\y -> y;]",
+    // w13_tuple_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\npairUp : {a : Type} -> (x : [] a) -> (Compact a, Int)\npairUp x = (make x, 1)\nz : (Compact (Int -> Int), Int)\nz = pairUp (\\y -> y)",
+    // w14_list_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmany : {a : Type} -> (x : [] a) -> List (Compact a)\nmany x = make x :: Nil\nz : List (Compact (Int -> Int))\nz = many (\\y -> y)",
+    // w15_curried: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmk : {a : Type} -> Int -> (x : [] a) -> Compact a\nmk n x = make x\nz : Compact (Int -> Int)\nz = mk 1 (\\y -> y)",
+    // w16_compact_of_list_a: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nwrap : {a : Type} -> (x : [] a) -> Compact (List a)\nwrap x = make (x :: Nil)\nz : Compact (List (Int -> Int))\nz = wrap (\\y -> y)",
+    // w17_indexed: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata V : Int -> Type -> Type where\n  VNil : V 0 a\n  VCons : a -> V n a -> V (n + 1) a\nuse V.*\nz : Compact (V 1 (Int -> Int))\nz = make (VCons (\\y -> y) VNil)",
+    // w18_record_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nrecord R = { f : Int -> Int, n : Int }\nz : Compact R\nz = make (R { f = \\y -> y, n = 1 })",
+    // w19_effect_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmkE : {a : Type} -> (x : [] a) -> Compact a ! Console\nmkE x = let _ = putStrLn \"x\" in make x\nmain : () -> () ! Console\nmain u = let c = mkE (\\(y : Int) -> y) in ()",
+    // w20_task: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (t : [] Task Int) -> Compact (Task Int)\nf t = make t",
+    // w21_alias: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nF : Type\nF = Int -> Int\nz : Compact F\nz = make (\\y -> y)",
+    // w22_meta_nil: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Int\nz = size (make Nil)",
+    // w23_maybe_compact: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Maybe (Compact Int))\nz = make (Just (make 1))",
+    // w24_explicit_type: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int)\nz = make {Int -> Int} (\\y -> y)",
+    // w25_hash_eq: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nuse Std.Hash (hash)\nz : (Bool, Int)\nz = (make 1 == make 1, hash (make 2))",
+    // w26_two_errors: 2 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : (Compact (Int -> Int), Compact (Int -> Int))\nz = (make (\\y -> y), make (\\y -> y + 1))",
+    // w27_local_let: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Int\nz = let c = make (\\(y : Int) -> y) in size c",
+    // w28_implicit_field: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata E where\n  E1 : {f : Int -> Int} -> Int -> E\nuse E.*\nz : Compact E\nz = make (E1 {\\y -> y} 3)",
+    // w29_erased_fun_field: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata G where\n  G1 : (f : [0] (Int -> Int)) -> Int -> G\nuse G.*\nz : Compact G\nz = make (G1 (\\y -> y) 1)",
+    // w30_channel_tvar: 2 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (c : [] Channel Int) -> Compact (Channel Int)\nf c = make c\ng : (v : [] TVar Int) -> Compact (Maybe (TVar Int))\ng v = make (Just v)",
+    // w31_ref_param: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (r : [] Ref Int) -> Int\nf r = size (make r)",
+    // w32_unrelated_param: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nk : {a : Type} -> (x : [] a) -> Compact Int\nk x = make 1\nz : Compact Int\nz = k (\\(y : Int) -> y)",
+    // w33_box_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int) []\nz = [make (\\y -> y)]",
 ];
 
 #[test]
