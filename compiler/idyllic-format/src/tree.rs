@@ -119,6 +119,13 @@ pub enum Kind {
     InterpRest,
     InterpHole,
     EmptyRow,
+    /// A macro's call, `name!(..)`, `name![..]` or `name!{..}`: its body is
+    /// tokens for the macro, not a term, so it is kept as it was written
+    /// (docs/MACROS.md).
+    MacroCall,
+    /// A pattern macro's declaration, `macro name where` and its rules, kept
+    /// as it was written.
+    MacroDecl,
     /// What [`read_lossy`] could not read as an item: its tokens as they
     /// are, up to the `;` (written or the layout's) or the block's close
     /// after it.
@@ -625,11 +632,98 @@ impl Reader {
                 Some(Token::Data) => r.data_decl(),
                 Some(Token::Effect) => r.effect_decl(),
                 Some(Token::Use) => r.use_decl(),
+                _ if r.macro_decl_at() => r.macro_decl(),
+                _ if r.macro_call_at(0) && r.call_is_item() => r.macro_call(),
                 _ if r.fixity_at() => r.fixity_decl(),
                 _ if r.at_word("record") && r.nth_upper(1) => r.record_decl(),
                 _ if r.at_word("trait") && r.nth_upper(1) => r.trait_decl(),
                 _ if r.at_word("instance") && (r.nth_upper(1) || r.nth_lower(1)) => r.instance_decl(),
                 _ => r.line(),
+            }
+        })
+    }
+
+    /// Whether a macro's call starts `n` tokens ahead: a name touching a `!`
+    /// before an opening bracket, as the compiler finds them
+    /// (`compiler/idyllic/src/macros.rs`, `calls_in`).
+    fn macro_call_at(&self, n: usize) -> bool {
+        let touching = match (self.tokens.get(self.pos + n), self.tokens.get(self.pos + n + 1)) {
+            (Some(&a), Some(&b)) => self.lexemes[a].to == self.lexemes[b].from,
+            _ => false,
+        };
+        matches!(self.nth(n), Some(Token::LowerIdent(_) | Token::QualLower(_)))
+            && self.nth_is(n + 1, Token::Bang)
+            && touching
+            && matches!(self.nth(n + 2), Some(Token::LParen | Token::LBracket | Token::LBrace))
+    }
+
+    /// Whether the call that starts here is the whole of its item: what
+    /// follows its closing bracket ends the item.
+    fn call_is_item(&self) -> bool {
+        let mut depth = 0usize;
+        let mut n = 2;
+        while let Some(t) = self.nth(n) {
+            match t {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(self.nth(n + 1), None | Some(Token::Semi | Token::VSemi | Token::RBrace | Token::VRBrace));
+                    }
+                }
+                _ => {}
+            }
+            n += 1;
+        }
+        false
+    }
+
+    /// A macro's call: the name, the `!`, and every token to the bracket that
+    /// closes the one after it, the layout's among them.
+    fn macro_call(&mut self) -> Read {
+        self.node(Kind::MacroCall, |r| {
+            r.advance();
+            r.advance();
+            let mut depth = 0usize;
+            loop {
+                match r.nth(0) {
+                    None => return Err(r.stuck()),
+                    Some(Token::LParen | Token::LBracket | Token::LBrace) => depth += 1,
+                    Some(Token::RParen | Token::RBracket | Token::RBrace) => depth -= 1,
+                    _ => {}
+                }
+                r.advance();
+                if depth == 0 {
+                    return Ok(());
+                }
+            }
+        })
+    }
+
+    /// Whether a pattern macro's declaration starts here: `macro name where`
+    /// and a block laid out by its lines.
+    fn macro_decl_at(&self) -> bool {
+        self.at_word("macro") && self.nth_lower(1) && self.nth_is(2, Token::Where) && self.nth_is(3, Token::VLBrace)
+    }
+
+    /// `macro name where` and its rules, to the layout's close of their block.
+    fn macro_decl(&mut self) -> Read {
+        self.node(Kind::MacroDecl, |r| {
+            r.advance();
+            r.advance();
+            r.advance();
+            let mut depth = 0usize;
+            loop {
+                match r.nth(0) {
+                    None => return Err(r.stuck()),
+                    Some(Token::VLBrace) => depth += 1,
+                    Some(Token::VRBrace) => depth -= 1,
+                    _ => {}
+                }
+                r.advance();
+                if depth == 0 {
+                    return Ok(());
+                }
             }
         })
     }
@@ -1262,6 +1356,7 @@ impl Reader {
 
     fn atom(&mut self) -> Read {
         match self.nth(0) {
+            _ if self.macro_call_at(0) => self.macro_call(),
             Some(Token::LowerIdent(_) | Token::QualLower(_)) => self.name(),
             Some(Token::UpperIdent(_) | Token::QualUpper(_)) => {
                 // `T {}` is a record; `T { x = 1 }` a name and braces, which

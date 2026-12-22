@@ -704,6 +704,8 @@ fn world_arg(v: &Value) -> Arg {
         Value::Int(n) => Arg::Int(*n),
         Value::Str(s) => Arg::Str(s.clone()),
         Value::Array(items) => Arg::Seq(items.iter().map(|x| world_arg(x)).collect()),
+        // a byte, of `writeBytes`'s array
+        Value::Num(Number::Word(_, w)) => Arg::Int(*w as i64),
         Value::Con { name, fields, .. } if &**name == "Nothing" && fields.is_empty() => Arg::Opt(None),
         Value::Con { name, fields, .. } if &**name == "Just" && fields.len() == 1 => Arg::Opt(Some(Box::new(world_arg(&fields[0])))),
         // `()`, and whatever else carries nothing an operation reads
