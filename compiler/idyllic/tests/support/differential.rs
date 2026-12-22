@@ -601,7 +601,7 @@ pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
 /// own uniques after Std's, and checked against Std compiled.
 fn typed_after_std(prelude: &idyllic_ast::Program, p: &idyllic_ast::Program) -> String {
     let Some(std) = std_package(prelude) else { return "(error)".to_string() };
-    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: p };
+    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: p, dir: None };
     let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
     let result = idyllic_rename::rename_package("Main", &[source], prelude, &[("Std", &std.names)], first, false);
     if !result.errors.is_empty() {
@@ -641,7 +641,7 @@ pub fn std_checked(prelude: &idyllic_ast::Program) -> Option<idyllic_typecheck::
     let modules = std_modules();
     let programs: Vec<idyllic_ast::Program> = modules.iter().map(|(_, text)| program(text)).collect::<Option<_>>()?;
     let sources: Vec<idyllic_rename::ModuleSource<'_>> =
-        modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p }).collect();
+        modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p, dir: None }).collect();
     let result = idyllic_rename::rename_package("Std", &sources, prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
     if !result.errors.is_empty() {
         return None;
