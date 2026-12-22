@@ -1,7 +1,7 @@
 {
 	"name": "idyll",
 	"displayName": "Idyll",
-	"description": "Language support for Idyll: syntax highlighting and a test runner; and, from the language server (`idyll lsp`), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
+	"description": "Language support for Idyll: syntax highlighting, a test runner and a debugger (`idyll dap`, with a \"▶ Debug\" link above each function); and, from the language server (`idyll lsp`), semantic highlighting, diagnostics, hover with doc comments, go-to-definition, references, rename, inlay hints, completion, an outline, formatting on save and an IR view.",
 	"version": "0.1.0",
 	"publisher": "ChrisMcDearman",
 	"repository": {
@@ -54,7 +54,7 @@
 				"idyll.driver.path": {
 					"type": "string",
 					"default": "idyll",
-					"description": "Path to the `idyll` that runs a test from the \"Test\" lens (`idyll test --exact`). Left at `idyll`, it is looked for where `idyll.server.path` is."
+					"description": "Path to the `idyll` that runs a test from the \"Test\" lens (`idyll test --exact`) and debugs (`idyll dap`). Left at `idyll`, it is looked for where `idyll.server.path` is."
 				},
 				"idyll.debug.codeLens": {
 					"type": "boolean",
@@ -97,12 +97,22 @@
 				"command": "idyll.showIr",
 				"title": "Idyll: Show IR (HIR, Core, Cut, AxCut)…",
 				"enablement": "editorLangId == idyll"
+			},
+			{
+				"command": "idyll.debugFunction",
+				"title": "Idyll: Debug Function…",
+				"enablement": "editorLangId == idyll"
 			}
 		],
 		"menus": {
 			"editor/context": [
 				{
 					"command": "idyll.testFunction",
+					"when": "editorLangId == idyll",
+					"group": "idyll@0"
+				},
+				{
+					"command": "idyll.debugFunction",
 					"when": "editorLangId == idyll",
 					"group": "idyll@0"
 				},
@@ -126,13 +136,140 @@
 					}
 				}
 			}
+		],
+		"breakpoints": [
+			{
+				"language": "idyll"
+			}
+		],
+		"debuggers": [
+			{
+				"type": "idyll",
+				"label": "Idyll",
+				"languages": [
+					"idyll"
+				],
+				"configurationAttributes": {
+					"launch": {
+						"properties": {
+							"program": {
+								"type": "string",
+								"description": "What to debug: a package's directory (one with an Idyll.toml) or a single .idl file. Left out, the directory `cwd` names, or the workspace's.",
+								"default": "${workspaceFolder}"
+							},
+							"args": {
+								"type": "array",
+								"items": {
+									"type": "string"
+								},
+								"description": "What the program is given as its arguments: what `args ()` answers.",
+								"default": []
+							},
+							"stopOnEntry": {
+								"type": "boolean",
+								"description": "Stop before the first step of `main` (or of `entry`'s function).",
+								"default": false
+							},
+							"cwd": {
+								"type": "string",
+								"description": "The directory the program runs in, which a relative `program` is from.",
+								"default": "${workspaceFolder}"
+							},
+							"env": {
+								"type": "object",
+								"additionalProperties": {
+									"type": "string"
+								},
+								"description": "Environment variables to set for the program.",
+								"default": {}
+							},
+							"package": {
+								"type": "string",
+								"description": "In a workspace: the member to debug, as `idyll run -p` names it."
+							},
+							"backend": {
+								"type": "string",
+								"enum": [
+									"glade"
+								],
+								"description": "Which runtime runs it. Only Glade debugs; this overrides a `backend = \"silo\"` in Idyll.toml's `[profile.debug]`."
+							},
+							"entry": {
+								"type": "object",
+								"description": "Debug one function rather than `main`: what the \"▶ Debug\" link above a function fills in.",
+								"required": [
+									"function"
+								],
+								"properties": {
+									"function": {
+										"type": "string",
+										"description": "The function, by its name (`double`), its path in the package (`Math.double`), or its Cut symbol."
+									},
+									"args": {
+										"type": "array",
+										"items": {
+											"type": "string"
+										},
+										"description": "Its arguments, each written as Idyll writes it (`42`, `\"text\"`, `'c'`, `True`, `()`) or as Cut."
+									},
+									"file": {
+										"type": "string",
+										"description": "The .idl file it is defined in, to tell it from another of the same name in another module."
+									},
+									"result": {
+										"type": "string",
+										"description": "How what it answers is represented, as Cut writes it (`i64`, `str`, `ptr`), where its type does not say simply."
+									}
+								}
+							}
+						}
+					}
+				},
+				"initialConfigurations": [
+					{
+						"type": "idyll",
+						"request": "launch",
+						"name": "Debug Idyll",
+						"program": "${workspaceFolder}"
+					}
+				],
+				"configurationSnippets": [
+					{
+						"label": "Idyll: Launch",
+						"description": "Debug an Idyll package or file.",
+						"body": {
+							"type": "idyll",
+							"request": "launch",
+							"name": "Debug Idyll",
+							"program": "^\"\\${workspaceFolder}\""
+						}
+					},
+					{
+						"label": "Idyll: Debug a function",
+						"description": "Debug one function, with arguments.",
+						"body": {
+							"type": "idyll",
+							"request": "launch",
+							"name": "Debug a function",
+							"program": "^\"\\${workspaceFolder}\"",
+							"stopOnEntry": true,
+							"entry": {
+								"function": "main",
+								"args": [
+									"()"
+								]
+							}
+						}
+					}
+				]
+			}
 		]
 	},
 	"dependencies": {
 		"vscode-languageclient": "^9.0.1"
 	},
 	"scripts": {
-		"test": "node --test test/resolve.test.js",
+		"test": "node --test test/resolve.test.js test/arguments.test.js",
 		"test:e2e": "node test/e2e/run.js"
 	},
 	"devDependencies": {

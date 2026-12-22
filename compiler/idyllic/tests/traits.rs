@@ -70,7 +70,7 @@ fn traits_and_instances_cross_modules() {
         ModuleFile { path: Vec::new(), file: "src/Main.idl".into(), text: main.into() },
         ModuleFile { path: vec!["Shows".into()], file: "src/Shows.idl".into(), text: shows.into() },
     ];
-    let package = PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default() };
+    let package = PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default(), root: None };
     let out = pipeline::run_package(&package, &OPTIONS, Vec::new());
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>());
     assert_eq!(out.evaluation, Some(Evaluation::Value("(\"44\", \"blueblue\")".into())));

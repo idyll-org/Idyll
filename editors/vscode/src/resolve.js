@@ -140,4 +140,16 @@ function pickDriver(configured, opts = {}) {
   return { command: found[0], tests: false, found };
 }
 
-module.exports = { candidates, pick, speaksLsp, pickDriver, speaksExactTest };
+/// Does this `idyll` debug (`idyll dap`)? Started with nothing to read, one
+/// that does ends at once, as a debugger does when its editor has gone, and
+/// one older than it refuses the command.
+function speaksDap(exe) {
+  try {
+    const r = cp.spawnSync(exe, ["dap"], { timeout: 10000, windowsHide: true, input: "", stdio: ["pipe", "ignore", "ignore"] });
+    return r.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+module.exports = { candidates, pick, speaksLsp, pickDriver, speaksExactTest, speaksDap };
