@@ -1343,7 +1343,10 @@ constructor and its fields, each by its own instance, `Box(a, b)`;
 `PartialEq` says two values are the same constructor with equal fields;
 `PartialOrd` orders them by constructor, in the order they are declared,
 then by their fields, left to right. Each parameter of the type that is a
-type wants the trait too. The prelude's `Maybe` and `Result` are derived:
+type, and that a field's type mentions, wants the trait too (`Proxy a`,
+whose `a` no field mentions, is equal to itself whatever `a` is). A record
+is derived as its constructor, `Point(1, 2)`. The prelude's `Maybe` and
+`Result` are derived:
 
 ```idris
 @derive(Display, Debug, PartialEq, PartialOrd)
@@ -3696,8 +3699,8 @@ trailing expression, as the REPL would. With no command, `idyll` is the
 REPL. A package that compiled with no errors is kept, compiled, under
 `target/` (with its warnings, which are said again when it is read back);
 the next build reads it back instead of compiling it again, as
-long as nothing it was compiled from has changed (its sources, the
-packages it depends on, the compiler). Editing a dependency recompiles it
+long as nothing it was compiled from has changed (its sources, the files
+it embeds, the packages it depends on, the compiler). Editing a dependency recompiles it
 and what depends on it, and nothing else. So is the program, lowered to
 Cut, and so is what Glade compiles that to: a run of a program nothing of
 which has changed lowers and compiles nothing, and starts at once.
@@ -3705,6 +3708,40 @@ which has changed lowers and compiles nothing, and starts at once.
 something looks wrong. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants).
+
+### Embedding a file: `includeStr`
+
+`includeStr "path"` is the text of that file, read while the program is
+compiled and left in it as a string. Nothing is read when the program
+runs, so the file need not be anywhere then.
+
+```idris
+licence : String
+licence = includeStr "LICENSE"
+
+grammar : String
+grammar = includeStr "grammar/idyll.ebnf"
+```
+
+The path is taken **beside the file that wrote it**, as an editor would
+read it: `src/Main.idl` saying `"note.txt"` means `src/note.txt`, whatever
+directory the build was started in (an entry of the REPL's, which has no
+file, means the directory the REPL was started in). An absolute path is
+taken as it is.
+
+It is read before the program exists, so the path has to be written out:
+a name, however constant it looks, is a value the program computes, and
+`includeStr place` is an error, as is `includeStr` given nothing. A file
+that is not there is an error too, which says which path it looked for.
+
+The file is an input of the build. Editing it compiles the package again,
+and what depends on it, though no `.idl` file changed: a compiled package
+records what it embedded, and is only read back while those files still
+read the same.
+
+`includeStr` is not a binding, so a definition of your own by that name,
+at the top level or a local one, simply wins, as it would over anything
+else in scope.
 
 ### Profiles: Glade and Silo
 
@@ -3722,6 +3759,14 @@ backend = "glade"        # or "silo"
 ```
 
 `idyll build --emit cut` writes the program as Cut under `target/`.
+
+A debug build can also be debugged: `idyll dap` is a debugger for an
+editor, which builds the package with `--debug-info` (each step's place in
+its source, and its names) and runs it on Glade's debugger. In VS Code, F5
+debugs the open file's package, with breakpoints, steps, the call stack and
+each local with its Idyll type, and the **▶ Debug** link above a function
+debugs that function alone, with arguments typed in
+(`editors/vscode/README.md`).
 
 ### Profiling: where a program spends itself
 
@@ -4844,6 +4889,7 @@ input can still be checked.
 | `use M`, `use M as C`, `use M (a, b)`, `use T.*`, `use T (K)` | names from elsewhere; see [`use`](#use) |
 | `@pub`, `@pub(pkg)`, `@pub(super)` | who outside its module may see a declaration |
 | `main : () -> () ! Eff` | what a program with no expression of its own runs |
+| `includeStr "path"` | a file's text, read while the program is compiled, beside the file that says it; see [Embedding a file](#embedding-a-file-includestr) |
 | `Console`, `Fs`, `Process`, `Random`, `Entropy`, `Time`, `Test`, `Abort` | the world's effects, which the runtime handles; see [The world and `main`](#the-world-and-main) |
 | `Maybe a`, `Result e a` | `Nothing`, `Just x`; `Err e`, `Ok x` |
 | `(a, b)`, `(a, b, c)` | a tuple: the prelude's `Pair a b`, nesting to the right; in a term, a pattern or a type |

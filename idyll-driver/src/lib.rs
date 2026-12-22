@@ -19,6 +19,7 @@ pub mod artifacts;
 pub mod clean;
 pub mod complete;
 pub mod cut_cache;
+pub mod dap;
 pub mod editor;
 pub mod find;
 pub mod finder;

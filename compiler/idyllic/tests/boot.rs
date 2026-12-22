@@ -162,6 +162,11 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Show)\ndata T = A",
     "@derive(Display)\ndata T where\n  A : T",
     "@derive(Display)\nf : Int",
+    // a parameter no field mentions wants nothing; a record is derived by
+    // its constructor, after its projections, and a trait is not
+    "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",
+    "@pub\n@derive(Debug, PartialEq, PartialOrd)\nrecord P a b = { x : a, y : Int, z : List a }\n@derive(PartialEq)\nrecord E = {}",
+    "@derive(PartialEq)\ntrait C (a : Type) where\n  m : a -> Int",
     "effect St s (t : Type) = {State s, Div | e}\neffect E where\n  @many op : Int -> Int\n  other : () -> ()",
     "f x = let [y] = x in y\ng = let { [y] = x } in y",
     "f = \\{a} @{b} x [y] () (z w : [1] Int) (v : (s, r) a) _ -> x",
@@ -333,6 +338,7 @@ const RENAME_CORNERS: &[&str] = &[
     "data N = Z | S N\nuse N.*\ndata V : N -> Type where\n  VN : V Z\n  VC : {n : N} -> Int -> V n -> V (S n)\nuse V.*\nlen : {n : N} -> V n -> N\nlen {n} v = n\nf : (n : N) -> V n -> Int\nf .(Z) VN = 0\nf m (VC x rest) = x\ng all@(S k) = all\ng Z = Z",
     "x = 3\ns = \"a ${x} b ${x :?}\"",
     "@derive(Display, Debug, PartialEq, PartialOrd)\ndata T a = A | B a Int\nv = A == B 1 2",
+    "@pub\n@derive(PartialEq)\nrecord P a = { x : Int, y : Int }\nv = P { x = 1, y = 2 } == P { x = 1, y = 2 }",
     "main : () -> () ! Eff\nmain u = putStrLn \"hi\"",
     "@terminating\nf : Int -> Int\nf x = f x\n@hint\ng : Int\ng = 1",
     "@native\nfoo : Int -> Int\nv = foo 1",
@@ -580,6 +586,8 @@ const TYPE_CORNERS: &[&str] = &[
     // negative numbers: at a count of a program's own, at a grade, matched
     "data Count = Count Int\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = toFloat 0\n  fromInt n = Count n\nc : Count\nc = -1\nd : Count\nd = 2\ns : Int -> Int\ns -1 = 0\ns n = n",
     "f : [-1] Int -> Int\nf x = 5",
+    // a part of what is matched that nothing has said, a lambda's argument
+    "data Shape = Circle Int | Square Int\nuse Shape.*\ng : Shape -> Int\ng s =\n  let area = \\a k -> case (a, k) of { (Circle r, n) -> r * n; (Square w, n) -> w } in\n  area s 2",
     // sized integers: a literal too big for its type, wrapped
     "x : Int8\nx = 300\ny : UInt8\ny = 255\nz : UInt64\nz = 9223372036854775807\nw : Int16\nw = 0 - 40000\nv : UInt32\nv = 4294967296",
     // sized integers in types, printed as the number their bits stand for

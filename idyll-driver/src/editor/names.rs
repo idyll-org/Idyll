@@ -166,6 +166,7 @@ impl Read {
                 })
                 .collect(),
             cfg: self.cfg.clone(),
+            root: None,
         };
         let run = |deps: Deps<'_>| if program { compiler::analyse_program(&source, deps) } else { compiler::analyse_package(&source, deps, check) };
         match &self.deps {

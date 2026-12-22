@@ -15,8 +15,8 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 824 it refuses among them, and 71 corners |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 824 it refuses among them, and 72 corners |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Check.idl` | begun: the first four slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 824 refused before it, and 77 corners; none is left `(unsupported ..)`; and, checked as modules of Std, on 17 corners of linear types and natives and on Std's 62 modules, the 17 that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
@@ -26,7 +26,7 @@ prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1929 programs (boot/'s sources grow
-with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
+with it), 81 corners of lexing and parsing, 72 of renaming, those 72 with
 22 more of dependency order, and 77 of checking; and 17 of checking as
 Std, with Std's 62 modules.
 

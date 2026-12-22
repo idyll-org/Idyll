@@ -746,3 +746,39 @@ fn of_is_a_name_where_it_ends_no_scrutinee() {
         "5 : Int"
     );
 }
+
+// ---------------------------------------------------------------------------
+// A lambda's argument, matched before anything says its type
+// ---------------------------------------------------------------------------
+
+/// `map`'s `a` is worked out from the list after the lambda, so where the
+/// lambda is checked its argument's type is not known yet: a `case` on it is
+/// of the data type its first constructor pattern is of, and so is a part
+/// of what is matched that nothing has said, each clause saying what it can.
+#[test]
+fn a_lambda_matches_its_argument_before_its_type_is_known() {
+    let lists = "use Std.Collections.List as L\n\n\
+                 data Shape = Circle Int | Square Int\n\nuse Shape.*\n\n\
+                 xs : List (Int, Int)\nxs = #[(1, 2), (3, 4)]\n\n\
+                 ms : List (Maybe Int)\nms = #[Just 1, Nothing, Just 3]\n\n\
+                 shs : List Shape\nshs = #[Circle 1, Square 2]\n\n";
+    let cases = [
+        ("L.map (\\p -> case p of (a, b) -> a + b) xs", "3 :: 7 :: Nil : List Int"),
+        ("L.filter (\\m -> case m of Just _ -> True; Nothing -> False) ms", "(Just 1) :: (Just 3) :: Nil : List (Maybe Int)"),
+        ("L.map (\\m -> case m of Nothing -> 0; v@(Just x) -> x) ms", "1 :: 0 :: 3 :: Nil : List Int"),
+        ("L.map (\\s -> case s of Circle r -> r; Square w -> w * w) shs", "1 :: 4 :: Nil : List Int"),
+        ("L.foldl (\\acc p -> case p of (a, b) -> acc + a * b) 0 xs", "14 : Int"),
+        // a tuple of the lambda's arguments: each part of it is worked out
+        ("L.zipWith (\\a b -> case (a, b) of (Just x, Just y) -> x + y; _ -> 0) ms ms", "2 :: 0 :: 6 :: Nil : List Int"),
+        ("L.zipWith (\\a b -> case (a, b) of (_, Nothing) -> 0; (Just x, Just y) -> x * y; (Nothing, Just y) -> y) ms ms", "1 :: 0 :: 9 :: Nil : List Int"),
+        ("L.map (\\s -> case (s, 1) of (Circle r, k) -> r + k; (Square w, k) -> w) shs", "2 :: 2 :: Nil : List Int"),
+    ];
+    for (body, want) in cases {
+        assert_eq!(result(&format!("{lists}{body}\n")), want, "{body}");
+    }
+    // a constructor of another type is still said to be wrong
+    rejects(
+        &format!("{lists}L.map (\\m -> case m of Just x -> x; Ok y -> y) ms\n"),
+        &["Ok is not a constructor of this type: what is being matched has type Maybe ?0"],
+    );
+}
