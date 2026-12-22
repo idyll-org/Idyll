@@ -1687,8 +1687,8 @@ infer t ctx e =
       (CRow ls ts, eval t ctx.env kind, uNone)
     HEff b r -> let _ = err t "EffectOutsideArrow" in failed
     HHandle b hs -> handleOf t ctx b hs Nothing
-    HSeqNil -> beyond t "a sequence"
-    HSeqCons h r -> beyond t "a sequence"
+    HSeqNil -> inferSeq t ctx e
+    HSeqCons h r -> inferSeq t ctx e
     HArray xs -> arrayLiteral t ctx xs Nothing
     HOmitted ->
       let tyv = eval t ctx.env (freshMeta t ctx "the type of this") in
@@ -1903,8 +1903,11 @@ checkIn t ctx e expected = case (e, expected) of
   (HCase s cs, _) -> (case caseOf t ctx s cs (Just expected) of { (c, ty, u) -> (c, u) })
   (HMatch cs, _) -> elabMatch t ctx cs expected
   (HHandle b hs, _) -> (case handleOf t ctx b hs (Just expected) of { (c, ty, u) -> (c, u) })
-  (HSeqNil, _) -> let _ = T.unsupported t "a sequence" in (CError, uUnknown)
-  (HSeqCons h r, _) -> let _ = T.unsupported t "a sequence" in (CError, uUnknown)
+  -- a sequence is built as the type it is expected to be, if that is known
+  (HSeqNil, VFlex m sp) -> fallback t ctx e expected
+  (HSeqNil, _) -> checkSeq t ctx e expected
+  (HSeqCons h r, VFlex m sp) -> fallback t ctx e expected
+  (HSeqCons h r, _) -> checkSeq t ctx e expected
   (HArray xs, _) -> (case arrayElement t expected of
     Just elem -> (case arrayLiteral t ctx xs (Just elem) of { (c, ty, u) -> (c, u) })
     Nothing -> fallback t ctx e expected)
@@ -2786,8 +2789,19 @@ simplify t ctx p = case p.pConstraints of
     HPCon c us args -> (case patternCtor t c us of
       Just cu -> simplifyCon t ctx p pat cu args target rest
       Nothing -> (SFailed, p))
-    HPSeqNil -> let _ = T.unsupported t "a sequence pattern" in (SFailed, p)
-    HPSeqCons h tl -> let _ = T.unsupported t "a sequence pattern" in (SFailed, p))
+    HPSeqNil -> simplifySeq t ctx p pat target rest
+    HPSeqCons h tl -> simplifySeq t ctx p pat target rest)
+
+-- `#[p, q]`: taken apart with the constructors of what it is matched
+-- against.
+simplifySeq : (t : Tc) -> (ctx : Ctx) -> (p : Problem) -> (pat : HPat) -> (target : Target) -> (rest : List (HPat, Target)) -> (Step, Problem) ! Checks
+simplifySeq t ctx p pat target rest =
+  let ty = targetType ctx target in
+  case seqPatternCtors t ctx ty of
+    Nothing -> let _ = (case force t ty of { VError -> (); _ -> err t "NotASequence" }) in (SFailed, p)
+    Just (nil, cons) -> (case pat of
+      HPSeqCons h tl -> simplifyCon t ctx p pat cons (h :: tl :: Nil) target rest
+      _ -> simplifyCon t ctx p pat nil Nil target rest)
 
 simplifyLit : (t : Tc) -> (ctx : Ctx) -> (p : Problem) -> (lit0 : Lit) -> (target : Target) -> (rest : List (HPat, Target)) -> (Step, Problem) ! Checks
 simplifyLit t ctx p lit0 target rest =
@@ -4394,6 +4408,141 @@ noneOpaque : (top : List (Int, Value)) -> (opaque : Map Int Bool) -> Bool
 noneOpaque Nil opaque = True
 noneOpaque ((u, ty) :: rest) opaque = (if M.member u opaque then False else True) and noneOpaque rest opaque
 
+
+-- ---------------------------------------------------------------------------
+-- Sequence literals (`sequences.rs`): `#[a, b, c]`, built with the `@seq`
+-- constructors of the type wanted, `a :: b :: c :: Nil` (a `List` if
+-- nothing says which), or read through the type's `Sequence` instance, and
+-- the same form as a pattern
+-- ---------------------------------------------------------------------------
+
+-- The `nil` and `cons` of a type a literal can build.
+seqCtors : (t : Tc) -> (ty : Value) -> Maybe (Int, Int) ! Checks
+seqCtors t ty = case force t ty of
+  VOpaque d n sp -> M.lookup d (getRef t.seqs)
+  _ -> Nothing
+
+-- A literal checked against `expected`, which is not a metavariable.
+checkSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (expected : Value) -> (Core, Usage) ! Checks
+checkSeq t ctx e expected = case seqCtors t expected of
+  Nothing ->
+    if hasInstanceAt t ctx "Sequence" expected then seqThrough t ctx e expected
+    else let _ = err t "NotASequence" in (CError, uUnknown)
+  Just ctors -> (case buildSeq t ctx e ctors (Just expected) of
+    (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected)
+
+seqFits : (t : Tc) -> (ctx : Ctx) -> (built : (Core, Value, Usage)) -> (expected : Value) -> (Core, Usage) ! Checks
+seqFits t ctx (core, actual, u) expected =
+  if subtype t ctx.lvl actual expected then (core, u)
+  else let _ = err t "Mismatch" in (CError, u)
+
+-- A literal at a type with an instance of `Sequence`: `fromList` of it as
+-- a `List`, at that type, its instance found at once (by the type's head,
+-- if the elements are not known yet), so that what the elements must be is
+-- known before they are checked.
+seqThrough : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (expected : Value) -> (Core, Usage) ! Checks
+seqThrough t ctx e expected =
+  case M.lookup "fromList" t.prelude of
+    Nothing -> notASequence t
+    Just fu -> (case lookup t ctx (Id "fromList" fu) of
+      Found f fty k -> (case force t fty of
+        VPi n Implicit grade it dom cod ->
+          let s = quote t ctx.lvl expected in
+          let f2 = CApp f (argument t grade s) in
+          (case splitComp t (apply t cod expected) of
+            (fty2, e2) -> (case force t fty2 of
+              VPi n2 Auto grade2 it2 dom2 cod2 ->
+                let instance = autoArgumentByHead t ctx dom2 in
+                let instanceV = eval t ctx.env instance in
+                let f3 = CApp f2 (argument t grade2 instance) in
+                (case splitComp t (apply t cod2 instanceV) of
+                  (fty3, e3) -> (case applyTo t ctx f3 fty3 uNone e of
+                    (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected))
+              _ -> notASequence t))
+        _ -> notASequence t)
+      _ -> notASequence t)
+
+notASequence : (t : Tc) -> (Core, Usage) ! Checks
+notASequence t = let _ = err t "NotASequence" in (CError, uUnknown)
+
+-- The auto argument of type `wanted`, searched for at once even if it has
+-- metavariables, on a copy that a search that fails gives back.
+autoArgumentByHead : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> Core ! Checks
+autoArgumentByHead t ctx wanted =
+  if known t ctx wanted then autoArgument t ctx wanted
+  else
+    let saved = T.copyTc t in
+    let before = errorCount t in
+    (case search t ctx wanted 0 of
+      Right found -> if errorCount t == before then found else (let _ = T.restoreTc t saved in autoArgument t ctx wanted)
+      Left kind -> let _ = T.restoreTc t saved in autoArgument t ctx wanted)
+
+-- A literal with nothing to say what it is: a `List`.
+inferSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (Core, Value, Usage) ! Checks
+inferSeq t ctx e = case defaultSeq t of
+  Just ctors -> buildSeq t ctx e ctors Nothing
+  Nothing -> failed
+
+defaultSeq : (t : Tc) -> Maybe (Int, Int) ! Checks
+defaultSeq t = case M.lookup "List" t.prelude of
+  Just d -> M.lookup d (getRef t.seqs)
+  Nothing -> Nothing
+
+-- `#[]` is `nil`, and `#[a, ..]` is `cons a #[..]`, `cons`'s result made
+-- the type expected before its arguments are checked.
+buildSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (ctors : (Int, Int)) -> (expected : Maybe Value) -> (Core, Value, Usage) ! Checks
+buildSeq t ctx e (nil, cons) expected = case e of
+  HSeqCons head rest -> (case seqCtor t ctx cons of
+    (fc0, fty0, fu0) -> (case insert t ctx fc0 fty0 fu0 of
+      (fc, fty, fu) ->
+        let _ = (case expected of { Just ex -> expectResult t ctx fty 2 ex; Nothing -> () }) in
+        (case applyTo t ctx fc fty fu head of
+          (pc, pty, pu) -> applyTo t ctx pc pty pu rest)))
+  _ -> seqCtor t ctx nil
+
+-- A constructor, as a term.
+seqCtor : (t : Tc) -> (ctx : Ctx) -> (c : Int) -> (Core, Value, Usage) ! Checks
+seqCtor t ctx c = case M.lookup c (getRef t.ctors) of
+  Just info -> (case lookup t ctx (Id info.ciName c) of
+    Found core ty key -> (core, ty, uVar key)
+    _ -> failed)
+  Nothing -> failed
+
+-- The result of a function of `arity` arguments unified with `expected`,
+-- if it does not depend on the arguments; a failure is left for checking
+-- the whole to report.
+expectResult : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (arity : Int) -> (expected : Value) -> () ! Checks
+expectResult t ctx ty arity expected =
+  if arity <= 0 then (let _ = unify t ctx.lvl ty expected in ())
+  else (case force t ty of
+    VPi n i g it dom cod ->
+      if depends t ctx.lvl cod then ()
+      else (case splitComp t (apply t cod VError) of { (r, effects) -> expectResult t ctx r (arity - 1) expected })
+    _ -> ())
+
+-- The constructors a sequence pattern is matched with, for what it is
+-- matched against, of type `ty`; with nothing known of that yet, a `List`.
+seqPatternCtors : (t : Tc) -> (ctx : Ctx) -> (ty0 : Value) -> Maybe (Int, Int) ! Checks
+seqPatternCtors t ctx ty0 =
+  let ty = force t ty0 in
+  case ty of
+    VFlex m sp -> (case (defaultSeq t, M.lookup "List" t.prelude) of
+      (Just ctors, Just list) -> (case M.lookup list (getRef t.constants) of
+        Just kind ->
+          let core = listParams t ctx kind (COpaque list "List") in
+          if unify t ctx.lvl ty (eval t ctx.env core) then Just ctors else Nothing
+        Nothing -> Nothing)
+      _ -> Nothing)
+    _ -> seqCtors t ty
+
+-- `List ?a`, a metavariable for each parameter.
+listParams : (t : Tc) -> (ctx : Ctx) -> (kind : Value) -> (core : Core) -> Core ! Checks
+listParams t ctx kind core = case force t kind of
+  VPi n i g it dom cod ->
+    let param = freshMeta t ctx "the type of the elements" in
+    let v = eval t ctx.env param in
+    listParams t ctx (apply t cod v) (CApp core param)
+  _ -> core
 
 -- ---------------------------------------------------------------------------
 -- Array literals (`natives.rs`): `#[a; b]`, the prelude's `arrayFromList`
