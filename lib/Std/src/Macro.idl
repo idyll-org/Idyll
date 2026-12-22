@@ -20,6 +20,10 @@
 
 use Std.String as S
 use Std.Collections.List as L
+use Std.Elab (Data, Decl, Ctor, Param)
+use Std.Elab.Decl.*
+use Std.Elab.Param.*
+use Std.Elab as E
 
 -- Where a token was written: from one byte of the program to another, in the
 -- compiler's one address space for all its files. A token a macro makes up
@@ -336,6 +340,84 @@ instance Reflect Bool where
   toDatum b = DBool b
   fromDatum (DBool b) = Ok b
   fromDatum d = Err ("expected a Bool, not " ++ describe d)
+
+instance Reflect a => Reflect (List a) where
+  toDatum xs = DList (L.map toDatum xs)
+  fromDatum (DList ds) = readAll ds
+  fromDatum d = Err ("expected a list, not " ++ describe d)
+
+instance Reflect a => Reflect (Maybe a) where
+  toDatum Nothing = Tag "Nothing" Nil
+  toDatum (Just x) = Tag "Just" (toDatum x :: Nil)
+  fromDatum (Tag "Nothing" Nil) = Ok Nothing
+  fromDatum (Tag "Just" (d :: Nil)) = case fromDatum d of
+    Ok x -> Ok (Just x)
+    Err e -> Err e
+  fromDatum d = Err ("expected a Maybe, not " ++ describe d)
+
+@terminating
+readAll : {a : Type} -> {auto r : Reflect a} -> List Datum -> Result String (List a)
+readAll Nil = Ok Nil
+readAll (d :: rest) = case fromDatum d of
+  Err e -> Err e
+  Ok x -> (case readAll rest of
+    Err e -> Err e
+    Ok xs -> Ok (x :: xs))
+
+-- A value as a datum, and back: what `@derive(Reflect)` writes uses.
+@pub
+datumOf : {a : Type} -> {auto r : Reflect a} -> a -> Datum
+datumOf x = toDatum x
+
+@pub
+readDatum : {a : Type} -> {auto r : Reflect a} -> Datum -> Result String a
+readDatum d = fromDatum d
+
+-- `@derive(Reflect)`: a type's values as data a macro can leave behind and
+-- read back, each constructor a `Tag` of its name and its fields.
+@pub
+deriveReflect : Data -> List Decl ! E.Elab
+deriveReflect d = Source (reflectInstance (E.dataName d) (paramNames (E.dataParams d)) (E.dataCtors d)) :: Nil
+
+paramNames : List Param -> List String
+paramNames Nil = Nil
+paramNames (Param x k :: rest) = x :: paramNames rest
+
+reflectInstance : String -> List String -> List Ctor -> String
+reflectInstance t ps ctors =
+  let
+    head = case ps of
+      Nil -> t
+      _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
+  in "instance " ++ S.join "" (L.map (\(p : String) -> "Std.Macro.Reflect " ++ p ++ " => ") ps) ++ "Std.Macro.Reflect " ++ head ++ " where\n"
+    ++ S.join "" (L.map (toClause t) ctors)
+    ++ S.join "" (L.map (fromClause t) ctors)
+    ++ "  fromDatum other = Err (\"expected a " ++ t ++ ", not \" ++ Std.Macro.describe other)\n"
+
+fieldNames : String -> Int -> Int -> List String
+fieldNames x i n = if i >= n then Nil else (x ++ showInt i) :: fieldNames x (i + 1) n
+
+toClause : String -> Ctor -> String
+toClause t c =
+  let
+    n = L.length (E.ctorFields c)
+    xs = fieldNames "x" 0 n
+  in "  toDatum (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) -> " " ++ x) xs) ++ ") = Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(x : String) -> "Std.Macro.datumOf " ++ x ++ " :: ") xs) ++ "Nil)\n"
+
+fromClause : String -> Ctor -> String
+fromClause t c =
+  let
+    n = L.length (E.ctorFields c)
+    ds = fieldNames "d" 0 n
+    xs = fieldNames "x" 0 n
+  in "  fromDatum (Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(d : String) -> d ++ " :: ") ds) ++ "Nil)) = "
+    ++ reads ds xs ("Ok (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) -> " " ++ x) xs) ++ ")") ++ "\n"
+
+-- Each datum read in turn, then `done`.
+@terminating
+reads : List String -> List String -> String -> String
+reads (d :: ds) (x :: xs) done = "(case Std.Macro.readDatum " ++ d ++ " of { Err e -> Err e; Ok " ++ x ++ " -> " ++ reads ds xs done ++ " })"
+reads ds xs done = done
 
 -- What a datum is, to say what was expected instead.
 @pub
