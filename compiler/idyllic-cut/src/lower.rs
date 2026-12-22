@@ -58,6 +58,9 @@ const NATIVE: &[(&str, &str)] = &[
     ("putStr", "Console.writeOutput"),
     ("putErr", "Console.writeError"),
     ("readLine", "Console.readLine"),
+    ("rawMode", "Console.rawMode"),
+    ("readKey", "Console.readKey"),
+    ("terminalSize", "Console.terminalSize"),
     ("readExact", "Console.readExact"),
     ("readToString", "Fs.readToString"),
     ("readBytes", "Fs.readBytes"),
@@ -96,6 +99,17 @@ const NATIVE: &[(&str, &str)] = &[
     ("ffiReadText", "Process.ffiReadText"),
     ("ffiFailure", "Process.ffiFailure"),
     ("ffiCall", "Process.ffiCall"),
+    ("tcpListen", "Net.tcpListen"),
+    ("tcpAccept", "Net.tcpAccept"),
+    ("tcpConnect", "Net.tcpConnect"),
+    ("tcpRead", "Net.tcpRead"),
+    ("tcpWrite", "Net.tcpWrite"),
+    ("tcpClose", "Net.tcpClose"),
+    ("tcpTimeout", "Net.tcpTimeout"),
+    ("tcpLocalPort", "Net.tcpLocalPort"),
+    ("netResolve", "Net.resolve"),
+    ("tlsConnect", "Net.tlsConnect"),
+    ("tlsAccept", "Net.tlsAccept"),
     ("spawnCaptured", "Process.spawn"),
     ("spawnInherited", "Process.status"),
     ("nextInt", "Random.nextInt"),
@@ -3656,6 +3670,7 @@ impl Lower<'_> {
                     let rep = self.given_back(env, result);
                     k = self.from_any(env, &rep, k);
                 }
+                let k = self.untupled(s, k);
                 Statement::Perform(s.clone(), all, k)
             }
             // (what was stored, bound as it is represented: see `native_prim`)
@@ -4003,9 +4018,59 @@ impl Lower<'_> {
                     let then = this.apply_args(env, Producer::Var(r.clone()), &later, &[], k);
                     Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(then))
                 };
+                let k = this.untupled(&s, k);
                 Statement::Perform(s, ps, k)
             }),
         )
+    }
+
+    /// `k`, given what a runtime operation answers with the IR's own tuple
+    /// (`docs/CUT.md`) as the prelude's type says it is: `Net.tcpAccept`'s
+    /// `(i64, str)`, inside its `Ok`, as a `Pair`; `Terminal.terminalSize`'s
+    /// `(i64, i64)` as a `Pair`; `Terminal.readKey`'s `(i64, str, i64)` as a
+    /// `TerminalEvent`. What a handler of the program's own answers is that
+    /// already, and goes to `k` as it is. Any other operation's `k` is as it
+    /// was.
+    fn untupled(&mut self, op: &Symbol, k: Consumer) -> Consumer {
+        if op.package != "Prelude" {
+            return k;
+        }
+        let (ctor, reps, in_ok) = match op.path.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+            ["Net", "tcpAccept"] => ("Pair", vec![Rep::I64, Rep::Str], true),
+            ["Terminal", "terminalSize"] => ("Pair", vec![Rep::I64, Rep::I64], false),
+            ["Terminal", "readKey"] => ("TerminalEvent", vec![Rep::I64, Rep::Str, Rep::I64], false),
+            _ => return k,
+        };
+        let Some(con) = self.prelude_ctor(ctor) else { return k };
+        let fields: Vec<Binder> = reps.iter().map(|rep| Binder { name: self.name("f"), rep: rep.clone() }).collect();
+        let kept: Vec<Binder> = reps.into_iter().map(|rep| Binder { name: self.name("g"), rep }).collect();
+        let made = Producer::Con(con.clone(), fields.iter().map(|b| Producer::Var(b.name.clone())).collect());
+        // `whole`, matched: the runtime's tuple made `con`, or `con` given on
+        // (`gives` is what `k` is given either way, `made` in place of the
+        // tuple)
+        let either = |whole: &str, gives: &dyn Fn(Producer) -> Producer, as_is: Producer, k: Consumer| {
+            Statement::Cut(
+                Producer::Var(whole.to_string()),
+                Consumer::Case(vec![
+                    Arm { ctor: None, fields: fields.clone(), body: Statement::Cut(gives(made.clone()), k.clone()) },
+                    Arm { ctor: Some(con.clone()), fields: kept.clone(), body: Statement::Cut(as_is, k) },
+                ]),
+            )
+        };
+        let r = self.name("r");
+        if !in_ok {
+            let body = either(&r, &|p| p, Producer::Var(r.clone()), k);
+            return Consumer::MuTilde(Binder { name: r, rep: Rep::Ptr }, Box::new(body));
+        }
+        let (Some(ok), Some(err)) = (self.prelude_ctor("Ok"), self.prelude_ctor("Err")) else { return k };
+        let (t, e) = (self.name("t"), self.name("e"));
+        let ok2 = ok.clone();
+        let inner = either(&t, &move |p| Producer::Con(ok2.clone(), vec![p]), Producer::Var(r.clone()), k.clone());
+        let arms = vec![
+            Arm { ctor: Some(err), fields: vec![Binder { name: e, rep: Rep::Str }], body: Statement::Cut(Producer::Var(r.clone()), k) },
+            Arm { ctor: Some(ok), fields: vec![Binder { name: t, rep: Rep::Ptr }], body: inner },
+        ];
+        Consumer::MuTilde(Binder { name: r.clone(), rep: Rep::Ptr }, Box::new(Statement::Cut(Producer::Var(r), Consumer::Case(arms))))
     }
 
     /// Which of operation `u`'s arguments go in a box, and whether what it

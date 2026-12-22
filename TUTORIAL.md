@@ -3229,7 +3229,7 @@ The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
 ```idris
-effect Eff = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
 with these operations (and `Maybe` and `Result` declared alongside,
@@ -3239,8 +3239,10 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | --- | --- |
 | `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
+| `Terminal` | `rawMode : Bool -> Bool` (raw mode on or off; whether the terminal took it), `readKey : () -> TerminalEvent` (the next key, paste, change of size or end of input, as numbers: `Std.Terminal` reads them), `terminalSize : () -> (Int, Int)` (columns and rows, `(0, 0)` with no terminal) |
 | `Fs` | `readToString : String -> Result String String`; `readBytes : String -> Result String (Array UInt8)` and `writeBytes : String -> Array UInt8 -> Result String ()`, a file's bytes whatever they are; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool`; `metadata : String -> Result String FileMeta`, a record of `isFile`, `isDir`, `len` (in bytes), `readonly` and `modified` (milliseconds since 1970) |
 | `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `currentExe : () -> String` (the executable running: the program Silo built, or Glade), `currentDir : () -> String`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
+| `Net` | TCP sockets and TLS sessions by the runtime's handles, `Int`s, each operation `Result String _`: `tcpListen`, `tcpConnect : String -> Int -> ..` (a host and a port), `tcpAccept`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpTimeout`, `tcpLocalPort`, `netResolve`, `tlsConnect`, `tlsAccept` (`Std.Net` and `Std.Tls` are written over them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
 | `Entropy` | `secureBytes : Int -> Array UInt8`, that many bytes from the operating system's secure generator, for keys, nonces and tokens: never seeded, so no handler of `Random` answers it (`Std.Random` has `secureToken`, `secureInt` and `secureBetween` over it; see [Secure randomness](#secure-randomness)) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
@@ -3339,7 +3341,7 @@ ask : () -> Int ! Ask
 main () = printInt (ask ())
 
 Error: effects not allowed
-   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
+   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Terminal, Stdin, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
 ```
 
 A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
@@ -4195,6 +4197,9 @@ is nothing to install.
 | `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
 | `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `readText`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there; `withStdin` (the bytes `readExact` reads given) |
 | `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ...; `run "git" #["status"]`, another program run to its end, its `Output`'s `status`, `stdout` and `stderr` kept, `runOk`, `runInherit`, and a `Command` built with `command`, `withArgs`, `withDir` and `withEnv` and run with `runCommand` |
+| `Std.Terminal` | the terminal a key at a time: `Event` (`Pressed`, `Pasted`, `Resized`, `Closed`), `Key` (`code`, `ctrl`, `alt`, `shift`; `keyCode`, ... from other modules), `Code`; `nextEvent`, `nextKey`, `withRawMode`, `enterRaw`, `leaveRaw`, `size`, `key`, `ctrl`, `alt`; and `withEvents` (the events read given, with no terminal) |
+| `Std.Net`, `Std.Tls` | TCP: `Listener`, `Stream`, `listen`, `accept`, `connect`, `read`, `readText`, `write`, `writeText`, `close`, `closeListener`, `setTimeout`, `port`, `lookup`; and a stream made a TLS session, `Tls.connect`, `Tls.connectTrusting`, `Tls.accept` (rustls, from PEM files) |
+| `Std.Http` | HTTP/1.1, over `Std.Net` and `Std.Tls`: `Request` (`method`, `path`, `query`, `headers`, `body`), `Response` (`status`, `headers`, `body`), `text`, `html`, `json`, `response`, `withHeader`, `header`, `bodyText`, `requestText`, `reason`; a server, each connection on a thread of its own, `serve`, `serveWith`, `serveOn`, `serveOne`, `serveTls`, within `Limits` (`defaultLimits`), refusing what is not plainly one request; and a client, `get`, `post`, `request`, `requestWith` (`defaultClientLimits`), `parseUrl` |
 | `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
 | `Std.Log` | the prelude's `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw` (which fits where any type is wanted), and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure`; for a failure nothing recovers from, the prelude's `abort` |
