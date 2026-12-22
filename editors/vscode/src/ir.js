@@ -1,5 +1,5 @@
 // "Idyll: Show IR": the definition under the cursor in one of the compiler's
-// IRs -- the HIR or Cut -- in an editor beside the source, with the name the
+// IRs -- the HIR, Core, Cut or AxCut -- in an editor beside the source, with the name the
 // cursor is on marked wherever it is in the IR.
 //
 // The server does the work (`idyll/ir`): it answers the IR's text and where
@@ -12,7 +12,9 @@ const vscode = require("vscode");
 const SCHEME = "idyll-ir";
 const IRS = [
   { label: "hir", description: "names resolved, each to its unique" },
+  { label: "core", description: "the checker's elaborated Core: implicit arguments, boxes and grades explicit" },
   { label: "cut", description: "what Idyll's runtimes, Glade and Silo, are handed" },
+  { label: "axcut", description: "what the runtimes lower the Cut to, which Glade and Silo compile (needs `glade`)" },
 ];
 
 function registerIr(context, running) {

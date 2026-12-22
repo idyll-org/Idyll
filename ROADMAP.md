@@ -448,7 +448,11 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   and incremental builds by fingerprint: each package that
   compiled cleanly is kept (serde + postcard) under
   `target/<profile>/incremental`, on a slot of uniques of its own so that
-  one package growing changes no other. Profiles choose the back end: debug
+  one package growing changes no other; the program lowered to Cut is kept
+  under `target/<profile>/cut`, by the fingerprint of the package it is
+  of, and Glade keeps the bytecode it compiles it to beside it (2026-12-21:
+  a second run of `boot/` went from two minutes, nearly all of it lowering
+  and Glade compiling, to a quarter of a second). Profiles choose the back end: debug
   runs on Glade, release builds an executable with Silo into
   `target/release/native/` (falling back to Glade where there is no
   executable to be had, unless Silo was asked for), and an executable is

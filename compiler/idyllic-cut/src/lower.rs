@@ -34,7 +34,7 @@ use super::*;
 use idyllic_ast::Lit;
 use idyllic_builtins::{Builtin, Native, NumOp, NumTy, Prim};
 use idyllic_typecheck::natives::NativeInfo;
-use idyllic_typecheck::core::{Core, Head, Note};
+use idyllic_typecheck::core::{Core, Head, Note, Place};
 use idyllic_typecheck::grade::Grade;
 use idyllic_typecheck::typer::{self, Scope, Typer};
 use idyllic_typecheck::value::Value;
@@ -58,6 +58,7 @@ const NATIVE: &[(&str, &str)] = &[
     ("putStr", "Console.writeOutput"),
     ("putErr", "Console.writeError"),
     ("readLine", "Console.readLine"),
+    ("readExact", "Console.readExact"),
     ("readToString", "Fs.readToString"),
     ("writeString", "Fs.writeString"),
     ("appendString", "Fs.appendString"),
@@ -90,6 +91,8 @@ const NATIVE: &[(&str, &str)] = &[
     ("ffiReadText", "Process.ffiReadText"),
     ("ffiFailure", "Process.ffiFailure"),
     ("ffiCall", "Process.ffiCall"),
+    ("spawnCaptured", "Process.spawn"),
+    ("spawnInherited", "Process.status"),
     ("nextInt", "Random.nextInt"),
     ("intBetween", "Random.intBetween"),
     ("nextSeed", "Random.nextSeed"),
@@ -318,6 +321,20 @@ struct Lower<'t> {
     show_defs: Vec<Def>,
     /// the prelude's `showInt`, kept for showing an answer
     show_int: Option<Symbol>,
+    /// whether the program was built to be debugged: then its Cut says
+    /// where each position the elaborator put is (see [`Note::At`]), and what
+    /// the source calls its names
+    debug: bool,
+    /// the package the program is, whose declarations are shown by their
+    /// names alone, if it says
+    own: Option<String>,
+    /// the files the positions are in, by their place in `Program::sources`
+    sources: Vec<Source>,
+    source_places: HashMap<(String, String), u32>,
+    names: Names,
+    /// the local function a lambda about to be made an object is, `(the
+    /// lambda, its name)`: what its method is shown as
+    naming: Option<(*const Core, String)>,
     /// how many closures generic in a type have been made `def`s of their
     /// own (see [`Lower::generic_closure`]), in each `def`
     generics: HashMap<Option<Symbol>, usize>,
@@ -394,10 +411,12 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
         return Err(vec!["there is no program: it only declares".into()]);
     };
     let mut learned = Learned::default();
+    // (a program built to be debugged has positions in it)
+    let debug = placed(&program) || tc.rec_defs.iter().any(|d| live.contains(&d.unique) && placed(&d.core));
     // (each time knows more than the one before: a variable a `def` wants,
     // or less that is known where one is used. Only so many are there)
     for _ in 0..ROUNDS {
-        let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned);
+        let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned, debug);
         if !std::mem::take(&mut learned.again) {
             // (a program where a value is certainly not held as what takes it
             // says would answer wrongly or crash, so it is never given to a
@@ -429,6 +448,7 @@ fn lower_once(
     program: &Rc<Core>,
     live: &std::collections::HashSet<usize>,
     learned: &mut Learned,
+    debug: bool,
 ) -> Result<Program, Vec<String>> {
     let recs: HashMap<usize, RecDef> =
         tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).map(|d| (d.unique, d.clone())).collect();
@@ -482,6 +502,12 @@ fn lower_once(
         show_defs: Vec::new(),
         show_int: None,
         releases: false,
+        debug,
+        own: tc.compiled.as_ref().map(|p| p.name.clone()),
+        sources: Vec::new(),
+        source_places: HashMap::new(),
+        names: Names::default(),
+        naming: None,
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
     l.releases = l.uses_releases(program);
@@ -642,6 +668,7 @@ fn names_stmt(s: &Statement, x: &str) -> bool {
         }
         Statement::Perform(_, ps, c) => ps.iter().any(|p| names_prod(p, x)) || names_cons(c, x),
         Statement::Error(_) => false,
+        Statement::At(_, s) => names_stmt(s, x),
     }
 }
 
@@ -1373,6 +1400,7 @@ impl Lower<'_> {
                     let keyed = matches!(r, typer::Rep::Of(_)) && self.bind_key(&mut at, r, &mut binders, &mut rep_vars);
                     let told = self.settled(&at, r);
                     let (binder, slot) = self.holding(&hint(x), told);
+                    self.name_binder(&binder, &hint(x), &at.scope, lvl);
                     if self.pairs.contains(x) {
                         self.pairs.insert(binder.name.clone());
                     }
@@ -1599,6 +1627,7 @@ impl Lower<'_> {
             // the function is given)
             let told = self.settled(env, r);
             let (binder, slot) = self.holding(x, told);
+            self.name_binder(&binder, x, &env.scope, lvl);
             env.slots.push_back(slot);
             params.push(binder);
             // a record with fields that are types, a dictionary with
@@ -1657,12 +1686,18 @@ impl Lower<'_> {
             told => told,
         };
         let (binder, slot) = self.holding(x, told);
+        self.name_binder(&binder, x, &env.scope, lvl);
         env.slots.push_back(slot);
         binder
     }
 
     /// `c`'s value, given to `k`.
     fn term(&mut self, env: &Env, c: &Rc<Core>, k: Consumer) -> Statement {
+        // (where it was written: a statement of its own, around what it is)
+        if let Core::Runtime(Note::At(place), inner) = &**c {
+            let s = self.term(env, inner, k);
+            return self.positioned(env, place, inner, s);
+        }
         if matches!(&k, Consumer::Var(k) if self.as_desc.contains(k)) {
             return self.described(env, c, k);
         }
@@ -1711,7 +1746,12 @@ impl Lower<'_> {
                 let (binder, slot) = self.holding(x, told);
                 let mut inner = env.clone();
                 inner.scope = self.typer.define(&env.scope, x, rhs);
+                self.name_binder(&binder, x, &inner.scope, inner.slots.len());
                 inner.slots.push_back(slot);
+                // (a local function is shown by its name)
+                if self.debug && lambda(rhs).is_some() {
+                    self.naming = Some((Rc::as_ptr(rhs), x.clone()));
+                }
                 let rest = self.term(&inner, body, k);
                 self.bound_to(env, rhs, binder, as_any, rest)
             }
@@ -1736,6 +1776,53 @@ impl Lower<'_> {
             }
             Core::Error => Statement::Error("this does not type check".into()),
         }
+    }
+
+    /// `s`, which `c` was lowered to, at `place`: unless `c` is what the
+    /// lowering opens up, a primitive applied, which is no step of its own.
+    fn positioned(&mut self, env: &Env, place: &Rc<Place>, c: &Rc<Core>, s: Statement) -> Statement {
+        if !self.debug {
+            return s;
+        }
+        // (a call that is of a primitive after all)
+        let (head, args) = applied_to(c);
+        let primitive = match &*head {
+            Core::Prim(_) => true,
+            Core::Var(i, _) => matches!(env.slots.len().checked_sub(i + 1).and_then(|l| env.slots.get(l)), Some(Slot::Prim(_))),
+            _ => false,
+        };
+        if place.call && primitive && !args.is_empty() {
+            return s;
+        }
+        let key = (place.file.package.clone(), place.file.name.clone());
+        let source = match self.source_places.get(&key) {
+            Some(i) => *i,
+            None => {
+                let symbol = Symbol { lang: "idyll".into(), package: place.file.package.clone(), path: vec![place.file.name.clone()] };
+                self.sources.push(Source { symbol, path: place.file.path.clone() });
+                let i = (self.sources.len() - 1) as u32;
+                self.source_places.insert(key, i);
+                i
+            }
+        };
+        let pos = Pos { source, start: place.start, end: place.end };
+        // (once, where a step and a call are the same, `double x = x + x`)
+        match s {
+            Statement::At(here, _) if here == pos => s,
+            s => Statement::At(pos, Box::new(s)),
+        }
+    }
+
+    /// What the source calls the binder `b` of the variable `x`, at `lvl` in
+    /// `scope`, and its type, if the program is to be debugged and `x` is a
+    /// name the source gave.
+    fn name_binder(&mut self, b: &Binder, x: &str, scope: &Scope, lvl: usize) {
+        if !self.debug || !shown_name(x) || lvl >= scope.len() {
+            return;
+        }
+        let ty = self.typer.var_type(scope, lvl);
+        let ty = self.typer.value_text(scope, &ty);
+        self.names.binders.insert(b.name.clone(), Shown { name: x.to_string(), ty });
     }
 
     /// `[x] = e`: the box's one field.
@@ -1959,6 +2046,8 @@ impl Lower<'_> {
 
     /// A term that is a value without computing anything, as a producer.
     fn value(&mut self, env: &Env, c: &Rc<Core>) -> Option<Producer> {
+        // (a value is no step: where it was written is nothing to it)
+        let c = c.unplaced();
         Some(match &**c {
             Core::Var(i, _) => match env.slots.get(env.slots.len().checked_sub(i + 1)?)? {
                 // one held as a value of its type is known to be here, or,
@@ -2010,14 +2099,23 @@ impl Lower<'_> {
         if let Some(t) = ty.as_ref().filter(|t| self.typer.type_binder(&env.scope, t).is_some()) {
             return self.generic_closure(env, c, &x, grade, t, &body);
         }
+        let named = match self.naming.take() {
+            Some((at, name)) if at == Rc::as_ptr(c) => Some(name),
+            _ => None,
+        };
         let mut inner = env.clone();
         let params = vec![self.bind_method_param(&mut inner, &x, grade, ty.as_ref(), false)];
         let row = self.row(&inner, &body);
         let k = self.name("k");
+        if let Some(name) = &named {
+            self.names.methods.insert(k.clone(), name.clone());
+        }
         self.answered(&inner, &body, &k);
         let s = match lambda(&body) {
             Some(_) => {
                 self.curried = Some(Rc::as_ptr(&body));
+                // (the closures it makes are the same function's)
+                self.naming = named.map(|name| (Rc::as_ptr(&body), name));
                 let s = self.term(&inner, &body, Consumer::Var(k.clone()));
                 self.curried = None;
                 s
@@ -2307,6 +2405,7 @@ impl Lower<'_> {
                     }
                     let rep = self.renamed(&mut to, env, held);
                     let (binder, slot) = self.holding(&hint(v), Some(rep));
+                    self.name_binder(&binder, &hint(v), &env.scope, lvl);
                     if self.converted.contains(v) {
                         self.converted.insert(binder.name.clone());
                     }
@@ -4033,7 +4132,9 @@ impl Lower<'_> {
                     Some(rep) if any && !same_as_any(&rep) => {
                         let b = self.name("b");
                         fields.push(Binder { name: b.clone(), rep: Rep::Any });
-                        out_of.push((b, Binder { name: v.clone(), rep: rep.clone() }));
+                        let bound = Binder { name: v.clone(), rep: rep.clone() };
+                        self.name_binder(&bound, x, &inner.scope, inner.slots.len());
+                        out_of.push((b, bound));
                         inner.slots.push_back(Slot::Var(v, rep));
                     }
                     told => {
@@ -4044,6 +4145,7 @@ impl Lower<'_> {
                             self.refuse(&inner, &ty, r);
                         }
                         let (binder, slot) = self.holding(x, told);
+                        self.name_binder(&binder, x, &inner.scope, inner.slots.len());
                         fields.push(binder);
                         inner.slots.push_back(slot);
                     }
@@ -4291,7 +4393,7 @@ impl Lower<'_> {
             }
             exports.push(Export { name, symbol, result });
         }
-        Program {
+        let mut program = Program {
             entry,
             answer,
             datas,
@@ -4305,7 +4407,20 @@ impl Lower<'_> {
                 self.defs.append(&mut self.keepers);
                 std::mem::take(&mut self.defs)
             },
+            sources: std::mem::take(&mut self.sources),
+            names: std::mem::take(&mut self.names),
+        };
+        // what each declaration is called, `double`, `Std.Collections.List.map`
+        if self.debug {
+            let package = self.own.clone().unwrap_or_else(|| self.package.clone());
+            let symbols: Vec<Symbol> = program.defs.iter().map(|d| d.symbol.clone()).chain(program.vals.iter().map(|v| v.symbol.clone())).collect();
+            for s in symbols {
+                if let Some(shown) = decl_name(&s, &package) {
+                    program.names.decls.insert(s, shown);
+                }
+            }
         }
+        program
     }
 }
 
@@ -4456,10 +4571,11 @@ fn lambda_count(c: &Rc<Core>) -> usize {
 
 fn applied_to(c: &Rc<Core>) -> (Rc<Core>, Vec<Rc<Core>>) {
     let mut args = Vec::new();
-    let mut head = c.clone();
+    // (through where it was written: see `Note::At`)
+    let mut head = c.unplaced().clone();
     while let Core::App(f, a) = &*head {
         args.push(a.clone());
-        head = f.clone();
+        head = f.unplaced().clone();
     }
     args.reverse();
     (head, args)
@@ -4512,6 +4628,43 @@ fn reads_stored(n: Native) -> bool {
 /// A lambda's variable, the variable's grade if a constant, its type if
 /// noted, and the lambda's body.
 type Lambda = (String, Option<Grade>, Option<Rc<Core>>, Rc<Core>);
+
+/// Whether a term has positions in it: whether the program it is of was
+/// built to be debugged.
+fn placed(c: &Rc<Core>) -> bool {
+    let mut found = false;
+    let mut todo = vec![c.clone()];
+    while let Some(c) = todo.pop() {
+        if let Core::Runtime(Note::At(_), _) = &*c {
+            found = true;
+            break;
+        }
+        c.each_child(&mut |k| todo.push(k.clone()));
+    }
+    found
+}
+
+/// What a debugger shows a declaration of the symbol `s` as: its Idyll
+/// name, `double` in the program's own package (`package`) and the
+/// prelude, and with its package's elsewhere, `Std.Collections.List.map`.
+/// None for one the compiler made (`#entry`, a copy, a `#show`).
+fn decl_name(s: &Symbol, package: &str) -> Option<String> {
+    if s.path.iter().any(|seg| seg.starts_with('#')) {
+        return None;
+    }
+    let path = s.path.join(".");
+    let unversioned = |p: &str| p.split('@').next().unwrap_or(p).to_string();
+    Some(match unversioned(&s.package) {
+        p if p == unversioned(package) || p == "Prelude" => path,
+        p => format!("{p}.{path}"),
+    })
+}
+
+/// Whether `x` is a name the source gave a variable, to show it by: not one
+/// the compiler made.
+fn shown_name(x: &str) -> bool {
+    x.starts_with(|c: char| c.is_alphabetic() || c == '_') && x != "_" && !x.contains('#')
+}
 
 /// A lambda, through the note on it.
 fn lambda(c: &Rc<Core>) -> Option<Lambda> {
@@ -4752,6 +4905,7 @@ fn resumed_with(c: &Rc<Core>, d: usize, dom: &Rc<Core>) -> Option<Rc<Core>> {
     };
     match &**c {
         Core::Runtime(Note::Has(_), e) => resumed_with(e, d, dom),
+        Core::Runtime(Note::At(place), e) => resumed_with(e, d, dom).map(|given| Rc::new(Core::Runtime(Note::At(place.clone()), given))),
         // (one whose constructor its type forces has one way through)
         Core::Runtime(Note::Forced, e) => match &**e {
             Core::Case(scrutinee, alts) => {

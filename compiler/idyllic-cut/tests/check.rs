@@ -112,6 +112,46 @@ def idyll:Main/\"#entry\" (; k_1: ptr) =
     assert_eq!(idyllic_cut::parse::program(&program.to_string()).as_ref(), Ok(&program));
 }
 
+/// A program to debug: its positions and names (`source S = "path"`,
+/// `@S:a-b s`, `x: rep @"name" "type"`, `def S @"name"`, `apply @"name"`)
+/// are read back as written, and the checker and the machine look through
+/// them, as the program without them is.
+#[test]
+fn positions_and_names_are_read_back_and_looked_through() {
+    let text = "cut 0\nentry idyll:Main/\"#entry\"\nanswer none
+
+source idyll:App/\"src/Main.idl\" = \"/home/me/App/src/Main.idl\"
+
+val idyll:App/total @\"total\" : i64 =
+  @idyll:App/\"src/Main.idl\":40-45 prim add(1, 2; halt)
+
+def idyll:App/double @\"double\" (x_1: i64 @\"x\" \"Int\"; k_2: ptr) ! {} =
+  @idyll:App/\"src/Main.idl\":15-20 prim add(x_1, x_1; k_2)
+
+def idyll:Main/\"#entry\" (; k_3: ptr) =
+  <cocase {
+    apply @\"twice\"(n_4: i64 @\"n\"; k_5: ptr) =>
+      @idyll:App/\"src/Main.idl\":30-39 idyll:App/double(n_4; k_5)
+  } | μ̃ f_6: ptr.
+    <f_6 | apply(idyll:App/total; μ̃ v_7: i64.
+      prim eq(v_7, 6; μ̃ b_8: bool.
+        prim if(b_8; μ̃ u_9: unit.
+          error \"wrong\", μ̃ u_10: unit.
+          <unit | k_3>)))>>
+";
+    let program = idyllic_cut::parse::program(text).expect("Cut");
+    assert_eq!(program.sources.len(), 1);
+    assert_eq!(program.names.binders["x_1"], idyllic_cut::Shown { name: "x".into(), ty: "Int".into() });
+    assert_eq!(program.names.binders["n_4"].ty, "");
+    assert_eq!(program.names.methods["k_5"], "twice");
+    assert_eq!(program.to_string(), text);
+    assert!(checked(text).is_empty(), "{:?}", checked(text));
+    assert_eq!(run(text), run(&program.stripped().to_string()));
+    assert!(!matches!(run(text), Outcome::Stopped(_)), "{:?}", run(text));
+    // one in a file nothing declares is refused
+    assert!(idyllic_cut::parse::program(&text.replace("source idyll:App/\"src/Main.idl\" = \"/home/me/App/src/Main.idl\"\n", "")).is_err());
+}
+
 /// A function given to an operation whose effect is of a family: whoever
 /// performed it gave one that takes a box, and the clause, knowing the family,
 /// gave it the number. Each place is right by itself, so it is where the

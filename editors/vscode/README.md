@@ -25,23 +25,32 @@ server. With one running, it gives:
   everywhere it is meant, in every module. A name from the prelude, Std or
   another package cannot be renamed from here.
 - **Inlay hints**: the type the checker gave each parameter and `let` that
-  has none written.
+  has none written; each type named in it is a link to its declaration.
 - **Completion**: the names in scope, with their types (the definition's
-  locals first), and what a module gives after its name or its alias and a
-  `.`. A definition half written, which does not parse, is completed from
-  the file as it last parsed, and from what it binds as written.
-- **Outline**: a file's declarations.
+  locals first); after `x |>`, what `x` can be piped into (a function taking
+  it first, then one taking it last); after a module's name or alias and a
+  `.`, what it gives, and after a type's, its constructors; in a `use`, the
+  modules under the path, and in its `( )` what that module gives. A
+  definition half written, which does not parse, is completed from the file
+  as it last parsed, and from what it binds as written.
+- **Outline and symbols**: a file's declarations, and **Go to Symbol in
+  Workspace** (Ctrl+T) over every declaration of the package, the prelude,
+  Std and the dependencies, by name or, for a query such as `Int -> String`,
+  by type, as the REPL's finder searches.
 - **Formatting**: `idyll fmt`, on save by default and on Format Document
   (Shift+Alt+F). It formats what is in the editor, unsaved changes included,
-  and a file that does not parse is left as it is.
+  replacing only the lines that change, and a file that does not parse is
+  left as it is.
 - **Testing**: a **▶ Test** link above each `@test` runs that one test with
   `idyll test --exact`, as a task, exactly as the command line would. **Idyll: Run Test** runs the one under the cursor.
+- **Debugging**: a **▶ Debug** link above each function, which runs that
+  function alone in a debugger, where one for Idyll is installed (the
+  server offers the links; they show only where something answers them).
 - **IRs**: **Idyll: Show IR** opens the definition under the cursor as HIR
-  (names resolved) or as Cut (what Idyll's runtimes are handed) beside the
-  source. It follows the cursor, and marks in the IR the name the cursor is
-  on.
-
-There is no debugger yet: Idyll has no debug adapter.
+  (names resolved), as Core (what the checker elaborated), as Cut (what
+  Idyll's runtimes are handed) or as AxCut (what they lower it to; this one
+  needs `glade`), beside the source, read in its package as a build reads
+  it. It follows the cursor, and marks in the IR the name the cursor is on.
 
 ## Settings
 
@@ -51,6 +60,7 @@ There is no debugger yet: Idyll has no debug adapter.
 | `idyll.driver.path`        | the `idyll` that runs a test                          |
 | `idyll.inlayHints.enabled` | show the types of parameters and `let`s               |
 | `idyll.test.codeLens`      | show a "Test" link above each `@test`                 |
+| `idyll.debug.codeLens`     | show a "Debug" link above each function               |
 | `idyll.trace.server`       | log the traffic with the server, for debugging        |
 
 Format on save and semantic highlighting are on for Idyll files through VS
@@ -77,3 +87,10 @@ The test runner looks for `idyll` in the same places, and asks each it
 finds whether it has `idyll test --exact`.
 
 `npm test` runs the search's tests (`node --test`, no VS Code needed).
+`npm run test:e2e` runs the real VS Code, headless (under `xvfb-run -a` on
+Linux), with this extension, against `idyll lsp` on a small package
+(`test/e2e/fixture`), and asks for each of the server's features through
+VS Code's own commands: `IDYLL_SERVER` names the `idyll` to serve (the
+checkout's `target/debug/idyll` by default), `IDYLL_GLADE` a `glade` to run
+the Test lens with (without one, that test is skipped), and `VSCODE_PATH`
+a VS Code already on disk (otherwise one is downloaded into `.vscode-test/`).

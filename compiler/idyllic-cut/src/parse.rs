@@ -22,12 +22,12 @@ enum Tok {
     End,
 }
 
-const PUNCT: [&str; 23] =
-    ["μ̃", "μ", "=>", "->", "@many", "#tuple", "(", ")", "{", "}", "[", "]", "<", ">", "|", ";", ",", ":", ".", "=", "!", "/", "-"];
+const PUNCT: [&str; 24] =
+    ["μ̃", "μ", "=>", "->", "@many", "@", "#tuple", "(", ")", "{", "}", "[", "]", "<", ">", "|", ";", ",", ":", ".", "=", "!", "/", "-"];
 
 /// The program `text` is, or what is wrong with it and where.
 pub fn program(text: &str) -> Result<Program, String> {
-    let mut p = Parser { toks: tokens(text)?, at: 0 };
+    let mut p = Parser { toks: tokens(text)?, at: 0, names: Names::default(), sources: Vec::new() };
     p.program()
 }
 
@@ -150,6 +150,11 @@ fn symbol(text: &str) -> Option<(Symbol, &str)> {
 struct Parser {
     toks: Vec<(Tok, usize)>,
     at: usize,
+    /// what the source calls the names read so far
+    names: Names,
+    /// each file a position or a `source` has named, by its place, with
+    /// the path a `source` gave it
+    sources: Vec<(Symbol, Option<String>)>,
 }
 
 type Parsed<T> = Result<T, String>;
@@ -272,7 +277,71 @@ impl Parser {
     fn binder(&mut self) -> Parsed<Binder> {
         let name = self.ident()?;
         self.punct(":")?;
-        Ok(Binder { name, rep: self.rep()? })
+        let rep = self.rep()?;
+        // `@"count" "Int"`: what the source calls it, and its type
+        if self.is("@") && matches!(self.toks.get(self.at + 1), Some((Tok::Str(_), _))) {
+            self.next();
+            let Tok::Str(shown) = self.next() else { unreachable!() };
+            let ty = match self.peek().clone() {
+                Tok::Str(ty) => {
+                    self.next();
+                    ty
+                }
+                _ => String::new(),
+            };
+            self.names.binders.insert(name.clone(), Shown { name: shown, ty });
+        }
+        Ok(Binder { name, rep })
+    }
+
+    /// `@"name"` after a declaration's symbol or a method's name: what the
+    /// source calls it.
+    fn title(&mut self) -> Option<String> {
+        if !self.is("@") {
+            return None;
+        }
+        let Some((Tok::Str(name), _)) = self.toks.get(self.at + 1).cloned() else { return None };
+        self.next();
+        self.next();
+        Some(name)
+    }
+
+    /// The place among the program's sources of the file `symbol` names.
+    fn source_index(&mut self, symbol: Symbol) -> u32 {
+        match self.sources.iter().position(|(s, _)| *s == symbol) {
+            Some(i) => i as u32,
+            None => {
+                self.sources.push((symbol, None));
+                (self.sources.len() - 1) as u32
+            }
+        }
+    }
+
+    /// `@S:a-b`: bytes `a` to `b` of the file `S` names.
+    fn position(&mut self) -> Parsed<Pos> {
+        self.punct("@")?;
+        let symbol = self.symbol()?;
+        self.punct(":")?;
+        let offset = |p: &mut Self| match p.next() {
+            Tok::Int(n) if (0..=u32::MAX as i64).contains(&n) => Ok(n as u32),
+            // (`15-20` reads as two numbers, the second negative)
+            _ => {
+                p.at -= 1;
+                p.wrong("a byte offset")
+            }
+        };
+        let start = offset(self)?;
+        let end = match self.peek().clone() {
+            Tok::Int(n) if n < 0 && -n <= u32::MAX as i64 => {
+                self.next();
+                (-n) as u32
+            }
+            _ => {
+                self.punct("-")?;
+                offset(self)?
+            }
+        };
+        Ok(Pos { source: self.source_index(symbol), start, end })
     }
 
     /// `(x: rep, ..; k: ptr, ..)`
@@ -309,6 +378,8 @@ impl Parser {
             vals: Vec::new(),
             defs: Vec::new(),
             exports: Vec::new(),
+            sources: Vec::new(),
+            names: Names::default(),
         };
         while *self.peek() != Tok::End {
             let Tok::Ident(w) = self.peek().clone() else { return self.wrong("a declaration") };
@@ -352,15 +423,34 @@ impl Parser {
                 "effect" => p.effects.push(self.effect()?),
                 "val" => {
                     let symbol = self.symbol()?;
+                    if let Some(shown) = self.title() {
+                        self.names.decls.insert(symbol.clone(), shown);
+                    }
                     self.punct(":")?;
                     let rep = self.rep()?;
                     self.punct("=")?;
                     p.vals.push(Val { symbol, rep, body: self.statement()? });
                 }
                 "def" => p.defs.push(self.def()?),
+                // `source S = "path"`
+                "source" => {
+                    let symbol = self.symbol()?;
+                    self.punct("=")?;
+                    let Tok::Str(path) = self.next() else { return self.wrong("the file's path, in quotes") };
+                    let i = self.source_index(symbol) as usize;
+                    match &self.sources[i].1 {
+                        Some(other) if *other != path => return Err(format!("`{}` is declared the source `{other}` and `{path}`", self.sources[i].0)),
+                        _ => self.sources[i].1 = Some(path),
+                    }
+                }
                 _ => return Err(format!("no declaration: {w}")),
             }
         }
+        for (symbol, path) in std::mem::take(&mut self.sources) {
+            let Some(path) = path else { return Err(format!("a position is in `{symbol}`, which no `source` declares")) };
+            p.sources.push(Source { symbol, path });
+        }
+        p.names = std::mem::take(&mut self.names);
         Ok(p)
     }
 
@@ -408,6 +498,9 @@ impl Parser {
 
     fn def(&mut self) -> Parsed<Def> {
         let symbol = self.symbol()?;
+        if let Some(shown) = self.title() {
+            self.names.decls.insert(symbol.clone(), shown);
+        }
         let (mut rep_vars, mut effect_vars) = (Vec::new(), Vec::new());
         if self.took("<") {
             while !self.took(">") {
@@ -441,6 +534,10 @@ impl Parser {
     }
 
     fn statement(&mut self) -> Parsed<Statement> {
+        if self.is("@") {
+            let at = self.position()?;
+            return Ok(Statement::At(at, Box::new(self.statement()?)));
+        }
         if self.took("<") {
             let p = self.producer()?;
             self.punct("|")?;
@@ -552,7 +649,11 @@ impl Parser {
                     let mut methods = Vec::new();
                     while !self.took("}") {
                         let name = self.ident()?;
+                        let shown = self.title();
                         let (params, conts) = self.params()?;
+                        if let (Some(shown), Some(k)) = (shown, conts.first()) {
+                            self.names.methods.insert(k.clone(), shown);
+                        }
                         let row = self.row()?;
                         self.punct("=>")?;
                         methods.push(Method { name, params, conts, row, body: self.statement()? });
