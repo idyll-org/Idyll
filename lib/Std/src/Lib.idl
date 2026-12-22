@@ -62,6 +62,9 @@
 --   Elab              derives written in Idyll: the reflected syntax a
 --                     derive is given and answers, and the `Elab` effect
 --                     the compiler runs it with (docs/ELAB.md)
+--   Macro             macros written in Idyll: the tokens a macro is given
+--                     and answers, compile-time bindings, and the `Expand`
+--                     effect the compiler runs it with (docs/MACROS.md)
 --   Low               C's memory, as an effect: buffers whose lengths are in
 --                     their types, alloca, malloc and free, run on a model
 --                     of the heap (docs/LOW.md)
