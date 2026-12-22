@@ -554,10 +554,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "idyll-eval"
+version = "0.1.0-alpha"
+dependencies = [
+ "idyllic-ast",
+ "idyllic-builtins",
+ "idyllic-typecheck",
+ "idyllic-world",
+]
+
+[[package]]
 name = "idyllic"
 version = "0.1.0-alpha"
 dependencies = [
  "clap",
+ "idyll-eval",
  "idyllic-ast",
  "idyllic-builtins",
  "idyllic-cut",
@@ -571,6 +582,7 @@ dependencies = [
  "idyllic-scc",
  "idyllic-span",
  "idyllic-typecheck",
+ "idyllic-world",
  "postcard",
 ]
 
@@ -606,6 +618,7 @@ version = "0.1.0-alpha"
 dependencies = [
  "ariadne",
  "idyllic-span",
+ "serde",
 ]
 
 [[package]]
@@ -690,6 +703,9 @@ dependencies = [
 [[package]]
 name = "idyllic-span"
 version = "0.1.0-alpha"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "idyllic-typecheck"
@@ -701,6 +717,13 @@ dependencies = [
  "idyllic-hir",
  "idyllic-span",
  "serde",
+]
+
+[[package]]
+name = "idyllic-world"
+version = "0.1.0-alpha"
+dependencies = [
+ "num-bigint",
 ]
 
 [[package]]

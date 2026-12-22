@@ -63,6 +63,29 @@ impl Checker {
         }
     }
 
+    /// The same, searched for at once even if `wanted` is not known yet,
+    /// when exactly one hint could be it by its head (`Sequence (Vector
+    /// ?a)`, which only `Sequence (Vector a)` could give), so that what
+    /// that hint says is known from here on: what a sequence literal's
+    /// elements are (see [`sequences`](super::sequences)). Otherwise, as
+    /// `auto_argument`.
+    pub(super) fn auto_argument_by_head(&mut self, ctx: &Ctx, node: NodeId, wanted: VTy) -> Rc<Core> {
+        if self.known(ctx, &wanted) {
+            return self.auto_argument(ctx, node, wanted);
+        }
+        // (what is wanted has metas of its own, which a try that fails
+        // could have solved: so it is tried on what a copy can restore)
+        let saved = self.clone();
+        let before = self.errors.len();
+        match self.search(ctx, node, &wanted, 0) {
+            Ok(found) if self.errors.len() == before => found,
+            _ => {
+                *self = saved;
+                self.auto_argument(ctx, node, wanted)
+            }
+        }
+    }
+
     /// Whether a type is known enough to search for: no meta left in it.
     fn known(&self, ctx: &Ctx, ty: &VTy) -> bool {
         let quoted = self.quote(ctx.lvl, ty.clone());
@@ -156,10 +179,10 @@ impl Checker {
         }
         // the auto binders in scope, innermost first, and what each has
         // inside it of its trait's superclasses
-        let locals: Vec<Lvl> = (0..ctx.lvl).rev().filter(|&l| ctx.binders[l].auto).collect();
+        let locals: Vec<Lvl> = ctx.autos.iter().rev().copied().collect();
         for lvl in locals {
-            let core = Rc::new(Core::Var(ctx.lvl - lvl - 1, ctx.binders[lvl].name.clone()));
-            let ty = ctx.binders[lvl].ty.clone();
+            let core = Rc::new(Core::Var(ctx.lvl - lvl - 1, ctx.slot_name(lvl).clone()));
+            let ty = ctx.slot_ty(lvl).clone();
             let mut paths = vec![Vec::new()];
             if let Value::Opaque(t, _, _) = &*self.force(ty.clone()) {
                 paths.extend(self.super_paths(ctx, *t, 0));
@@ -341,6 +364,8 @@ impl Checker {
     /// Back to `mark`: what was made since forgotten.
     fn roll_back(&mut self, mark: Mark) {
         self.metas.truncate(mark.metas);
+        // (what `still_open` knows to be solved is only of metas kept)
+        self.settled.set(self.settled.get().min(mark.metas));
         self.errors.truncate(mark.errors);
         self.postponed.truncate(mark.postponed);
         self.opened.truncate(mark.opened);

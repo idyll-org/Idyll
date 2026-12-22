@@ -93,12 +93,15 @@ pub struct Resolved {
     /// supplying it. A backend nobody asked for gives way when it cannot be
     /// had -- see [`Resolved::fallback`].
     pub backend_named: bool,
+    /// `profile = true` in the manifest's `[profile.<name>]`: every run is
+    /// sampled on Glade, into `target/<profile>/profile.folded`.
+    pub sample: bool,
 }
 
 impl Resolved {
     /// Just the built-in meaning of `profile`.
     pub const fn new(profile: Profile) -> Resolved {
-        Resolved { profile, backend: profile.backend(), backend_named: false }
+        Resolved { profile, backend: profile.backend(), backend_named: false, sample: false }
     }
 
     /// Layer the package manifest at `path` over the profile, then `flags` over
@@ -119,7 +122,12 @@ impl Resolved {
             .map(|m| m.profile(profile.name()))
             .unwrap_or_default();
         let named = flags.backend.or(from_manifest.backend);
-        Resolved { profile, backend: named.unwrap_or(profile.backend()), backend_named: named.is_some() }
+        Resolved {
+            profile,
+            backend: named.unwrap_or(profile.backend()),
+            backend_named: named.is_some(),
+            sample: flags.sample.or(from_manifest.sample).unwrap_or(false),
+        }
     }
 
     /// What runs the program when `backend` cannot -- Silo, where it cannot
@@ -140,6 +148,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_manifest_can_sample_every_run_of_a_profile() {
+        let dir = std::env::temp_dir().join(format!("idyll-profile-sample-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Idyll.toml"), "[package]\nname = \"P\"\n\n[profile.debug]\nprofile = true\n").unwrap();
+        assert!(Resolved::resolve(Profile::Debug, &dir, ProfileConfig::default()).sample);
+        assert!(!Resolved::resolve(Profile::Release, &dir, ProfileConfig::default()).sample);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_flag_beats_the_manifest_beats_the_profile() {
         let dir = std::env::temp_dir().join(format!("idyll-profile-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -148,7 +166,7 @@ mod tests {
         let release = Resolved::resolve(Profile::Release, &dir, ProfileConfig::default());
         assert_eq!(release.backend, Backend::Glade);
         assert!(release.backend_named);
-        let flag = ProfileConfig { backend: Some(Backend::Silo) };
+        let flag = ProfileConfig { backend: Some(Backend::Silo), sample: None };
         assert_eq!(Resolved::resolve(Profile::Release, &dir, flag).backend, Backend::Silo);
         std::fs::remove_dir_all(&dir).unwrap();
     }

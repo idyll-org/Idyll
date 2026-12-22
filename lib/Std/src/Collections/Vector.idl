@@ -24,6 +24,10 @@
 -- A vector shares its parts, so it, and what is read out of it, may be used
 -- as often as wanted, as anything in Std may.
 --
+-- A sequence literal is a vector where one is wanted, `(#[1, 2, 3] : Vector
+-- Int)`, through the instance of the prelude's `Sequence` at the end: it is
+-- `fromList` of the literal's list. It is no pattern.
+--
 -- The loops count an index up to a length, or follow the tree down by an
 -- index, neither of which the checker sees getting smaller: `@terminating`
 -- says they end.
@@ -763,3 +767,8 @@ instance PartialEq a => PartialEq (Vector a) where
 -- A vector as its elements, `#[1, 2]`.
 instance Debug a => Debug (Vector a) where
   debug v = showWith (\(x : a) -> debug x) v
+
+-- A literal is a vector where one is wanted: `(#[1, 2, 3] : Vector Int)`.
+instance Sequence (Vector a) where
+  Element = a
+  fromList xs = fromArray (arrayFromList xs)

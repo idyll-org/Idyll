@@ -411,9 +411,6 @@ fn compile_graph_debugged(
     let mut floors = vec![0usize; n];
     let mut packages: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
     let mut fingerprints = vec![0u64; n];
-    // Compiled without a diagnostic, and so did everything under it: only
-    // such a package is saved.
-    let mut clean = vec![false; n];
     let mut compiled = Vec::new();
     let mut reported = Vec::new();
     // Each package's uniques start above every package compiled before it,
@@ -455,8 +452,11 @@ fn compile_graph_debugged(
         let testing = tests.filter(|_| pid == graph.root());
         let reused = cache.filter(|_| testing.is_none()).and_then(|c| c.load(&idents[pid], fingerprint));
         let cp = match reused {
-            Some(cp) => {
-                clean[pid] = true;
+            Some((cp, (warnings, sources))) => {
+                // what compiling it said, said again
+                if !warnings.is_empty() {
+                    reported.push(Reported { package: pkg.name.clone(), diagnostics: warnings, sources });
+                }
                 cp
             }
             None => {
@@ -494,15 +494,8 @@ fn compile_graph_debugged(
                 let out = pipeline::check_package_with(&pkg.source(), deps, opts, true);
                 compiled.push(pkg.name.clone());
                 let has_errors = out.has_errors();
-                let quiet = out.diagnostics.is_empty();
                 let cp = out.checked.and_then(|c| c.compiled);
-                if !quiet {
-                    reported.push(Reported {
-                        package: pkg.name.clone(),
-                        diagnostics: out.diagnostics,
-                        sources: out.sources,
-                    });
-                }
+                let said = (out.diagnostics, out.sources);
                 let cp = match cp {
                     Some(cp) if !has_errors => cp,
                     // Its slot too: what it would have named its things with,
@@ -510,15 +503,22 @@ fn compile_graph_debugged(
                     failed => {
                         let end = failed.map_or(0, |cp| cp.uniques.end);
                         floor = incremental::align(end.max(floor + 1));
+                        if !said.0.is_empty() {
+                            reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
+                        }
                         continue;
                     }
                 };
-                clean[pid] = quiet && pkg.deps.iter().all(|&d| clean[d]);
-                if clean[pid]
-                    && testing.is_none()
+                // Saved with no error, warnings and all: they are said again
+                // when it is read back. (A dependency with an error is never
+                // read back, nor is this compiled against it.)
+                if testing.is_none()
                     && let Some(cache) = cache
                 {
-                    cache.store(&idents[pid], &cp, fingerprint);
+                    cache.store(&idents[pid], &cp, &said, fingerprint);
+                }
+                if !said.0.is_empty() {
+                    reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
                 }
                 cp
             }

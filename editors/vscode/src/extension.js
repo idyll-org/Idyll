@@ -41,10 +41,19 @@ function start() {
     },
     outputChannelName: "Idyll Language Server",
     middleware: {
-      // The "Test" lens above each `@test`, unless its setting turns it off.
+      // The "Test" lens above each `@test` and the "Debug" lens above each
+      // function, each unless its setting turns it off; and "Debug" only
+      // where something here debugs (the command is the debugger's).
       provideCodeLenses: async (document, token, next) => {
-        if (!workspace.getConfiguration("idyll").get("test.codeLens", true)) return [];
-        return (await next(document, token)) || [];
+        const config = workspace.getConfiguration("idyll");
+        const lenses = (await next(document, token)) || [];
+        const debugs = config.get("debug.codeLens", true) && (await commands.getCommands(true)).includes("idyll.debugFunction");
+        return lenses.filter((lens) => {
+          const command = lens.command && lens.command.command;
+          if (command === "idyll.testFunction") return config.get("test.codeLens", true);
+          if (command === "idyll.debugFunction") return debugs;
+          return true;
+        });
       },
       // The types after parameters and `let`s, unless their setting turns
       // them off.
