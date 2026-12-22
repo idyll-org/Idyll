@@ -33,6 +33,14 @@ pub enum Kind {
     Plain,
     Guards,
     Guard,
+    /// `with e`, and a block of the equations under it (docs/VIEWS.md)
+    WithRhs,
+    /// one of those equations
+    WithClause,
+    /// `...`: the equation above's patterns, again
+    Ellipsis,
+    /// `| p`, a pattern for what a `with` matches
+    WithPat,
     WrittenSemi,
     LaidSemi,
     DataDecl,
@@ -328,13 +336,16 @@ struct Reader {
     /// The nodes open, innermost last.
     open: Vec<Branch>,
     offset: usize,
+    /// How many `with`s deep the equation being read is: how many `| p`
+    /// come after its patterns, before a guard's `|`
+    with_depth: usize,
 }
 
 /// `src` as a tree, or the byte it could not be read past.
 pub fn read(src: &str, lexed: &LexOutput, laid: &LayoutOutput) -> Result<Syntax, usize> {
     let lexemes = lexemes(src, trivia_of(src, lexed), laid);
     let tokens = (0..lexemes.len()).filter(|&i| lexemes[i].token.is_some()).collect();
-    let mut r = Reader { lexemes, tokens, pos: 0, cursor: 0, open: Vec::new(), offset: 0 };
+    let mut r = Reader { lexemes, tokens, pos: 0, cursor: 0, open: Vec::new(), offset: 0, with_depth: 0 };
     r.file()?;
     // what is left, trailing space and comments, is the file's
     while r.cursor < r.lexemes.len() {
@@ -395,7 +406,7 @@ pub fn read_lossy(src: &str, lexed: &LexOutput, laid: &LayoutOutput) -> (Syntax,
     let laid = LayoutOutput { tokens, errors: Vec::new() };
     let lexemes = lexemes(src, trivia_of(src, lexed), &laid);
     let tokens: Vec<usize> = (0..lexemes.len()).filter(|&i| lexemes[i].token.is_some()).collect();
-    let mut r = Reader { lexemes, tokens, pos: 0, cursor: 0, open: Vec::new(), offset: 0 };
+    let mut r = Reader { lexemes, tokens, pos: 0, cursor: 0, open: Vec::new(), offset: 0, with_depth: 0 };
     let mut stuck = Vec::new();
     r.open.push(Branch { kind: Kind::File, from: 0, kids: Vec::new() });
     if r.at(Token::VLBrace) {
@@ -709,7 +720,47 @@ impl Reader {
             if r.at(Token::Bang) {
                 r.effects()?;
             }
-            if r.at(Token::Eq) {
+            r.rhs()
+        })
+    }
+
+    /// An equation under a `with`: `...` or the equation's own patterns,
+    /// a `| p` for each `with` it is under (one, after `...`), and a
+    /// right-hand side.
+    fn with_clause(&mut self) -> Read {
+        self.node(Kind::WithClause, |r| {
+            let bars = if matches!(r.nth(0), Some(Token::OpIdent(s)) if s == "...") {
+                r.node(Kind::Ellipsis, |r| Ok(r.advance()))?;
+                1
+            } else {
+                r.term()?;
+                r.with_depth
+            };
+            for _ in 0..bars {
+                r.node(Kind::WithPat, |r| {
+                    r.expect(Token::Bar)?;
+                    r.chain()
+                })?;
+            }
+            r.rhs()
+        })
+    }
+
+    /// What an equation gives: `= e`, guards, `with e` and its equations, or
+    /// nothing (a signature, or `impossible`); then perhaps a `where`.
+    fn rhs(&mut self) -> Read {
+        let r = self;
+        {
+            if r.at(Token::With) {
+                r.node(Kind::WithRhs, |r| {
+                    r.advance();
+                    r.term()?;
+                    r.with_depth += 1;
+                    let read = r.block(Self::with_clause);
+                    r.with_depth -= 1;
+                    read
+                })
+            } else if r.at(Token::Eq) {
                 r.node(Kind::Plain, |r| {
                     r.advance();
                     r.term()
@@ -737,7 +788,7 @@ impl Reader {
                 })?;
             }
             Ok(())
-        })
+        }
     }
 
     fn effects(&mut self) -> Read {

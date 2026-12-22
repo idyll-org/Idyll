@@ -159,6 +159,9 @@ enum Attribute {
     /// `@hint`, on a signature: the definition is offered to the search for
     /// an auto argument
     Hint,
+    /// `@match_pattern`, on a signature: a pattern may name the definition,
+    /// and matching unfolds it (docs/VIEWS.md)
+    MatchPattern,
     /// `@derive(Display, PartialEq)`, on a data type: the traits whose
     /// instances are written for it, and the derives (functions, run by the
     /// pipeline) that write the rest
@@ -178,10 +181,11 @@ pub const BUILTIN_DERIVES: &[&str] = &["Display", "Debug", "PartialEq", "Partial
 /// The item with its attributes, or what is wrong with them.
 /// An item, how visible it is, whether `@terminating` is on it, whether
 /// `@linear` came before it (which is the module's, not the item's),
-/// whether `@hint` is on it, whether `@test` is, and the name C calls it
+/// whether `@hint` is on it, whether `@test` is, whether `@match_pattern`
+/// is, and the name C calls it
 /// by if `@export` is (or, with `true`, the name its C has if `@extract` is),
 /// and the `@cfg`s on it, which must all hold for it to be compiled.
-type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, Option<(Option<String>, bool)>, Vec<cfg::CfgAttr>);
+type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, bool, Option<(Option<String>, bool)>, Vec<cfg::CfgAttr>);
 
 fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (Span, String)> {
     let mut seq = None;
@@ -190,6 +194,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let mut terminating = None;
     let mut test = None;
     let mut hint = None;
+    let mut match_pattern = None;
     let mut linear = false;
     let mut derive = None;
     let mut export = None;
@@ -206,6 +211,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
             Attribute::Terminating if terminating.is_none() => terminating = Some(at),
             Attribute::Test if test.is_none() => test = Some(at),
             Attribute::Hint if hint.is_none() => hint = Some(at),
+            Attribute::MatchPattern if match_pattern.is_none() => match_pattern = Some(at),
             Attribute::Export(name) if export.is_none() => export = Some(((name, false), at)),
             Attribute::Extract(name) if export.is_none() => export = Some(((name, true), at)),
             Attribute::Linear => linear = true,
@@ -217,7 +223,13 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         // an upper-case signature, which reads as an annotated expression
         // (see `signature_of`), with an attribute on it
         (None, Item::Expr(e))
-            if vis.is_some() || terminating.is_some() || hint.is_some() || test.is_some() || export.is_some() || !cfgs.is_empty() =>
+            if vis.is_some()
+                || terminating.is_some()
+                || hint.is_some()
+                || match_pattern.is_some()
+                || test.is_some()
+                || export.is_some()
+                || !cfgs.is_empty() =>
         {
             match signature_of(e) {
                 Ok(sig) => Item::Decl(sig),
@@ -244,6 +256,11 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     if let Some(at) = hint {
         if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
             return Err((at, "@hint goes on a definition's signature, f : a".into()));
+        }
+    }
+    if let Some(at) = match_pattern {
+        if !matches!(item, Item::Decl(Spanned { node: Decl::Sig(..), .. })) {
+            return Err((at, "@match_pattern goes on a definition's signature, f : a".into()));
         }
     }
     if let Some(at) = test {
@@ -339,7 +356,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Item::Derived(d, instances), Some(projections)) => Item::Derived(d, projections.into_iter().map(Item::Decl).chain(instances).collect()),
         (item, _) => item,
     };
-    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name), cfgs))
+    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), match_pattern.is_some(), test.is_some(), export.map(|(name, _)| name), cfgs))
 }
 
 /// The instance of trait `t` that `@derive` writes for the data type `d`,
@@ -729,6 +746,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
         exports: Vec::new(),
         extracts: Vec::new(),
         hints: Vec::new(),
+        match_patterns: Vec::new(),
         linear: false,
         body: None,
         modules: Vec::new(),
@@ -741,7 +759,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
     let defined = |d: &LDecl| match &d.node {
         Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => x.clone(),
     };
-    while let Some((item, vis, terminating, linear, hint, test, export, cfgs)) = items.next() {
+    while let Some((item, vis, terminating, linear, hint, match_pattern, test, export, cfgs)) = items.next() {
         program.linear |= linear;
         // (gone before anything else looks at it: see [`cfg`]) A `@cfg` is
         // written on a definition's signature, or its first equation, and
@@ -806,6 +824,9 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 if hint {
                     program.hints.push(defined(&d));
                 }
+                if match_pattern {
+                    program.match_patterns.push(defined(&d));
+                }
                 if test {
                     program.tests.push(defined(&d));
                 }
@@ -833,7 +854,7 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 program.decls.extend(decls);
             }
             Item::Module(name, inner) => {
-                if vis.is_some() || terminating || linear || hint || test || export.is_some() {
+                if vis.is_some() || terminating || linear || hint || match_pattern || test || export.is_some() {
                     return Err(vec![Diagnostic::error("parse error")
                         .label(name.span, "a module takes no attribute: what is in it does")]);
                 }
@@ -894,6 +915,8 @@ where
     let terminating =
         just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "terminating" => () }).to(Attribute::Terminating);
     let hint = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "hint" => () }).to(Attribute::Hint);
+    let match_pattern =
+        just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "match_pattern" => () }).to(Attribute::MatchPattern);
     let linear = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "linear" => () }).to(Attribute::Linear);
     // `@derive(Display, PartialEq)`
     let derive = just(Token::At)
@@ -927,6 +950,7 @@ where
         export,
         extract,
         hint,
+        match_pattern,
         linear,
         derive,
         // (after every attribute Idyll reads, `@cfg` among them)
@@ -971,7 +995,7 @@ where
                 let at = if at == Span::at(0) { span_of(e.span()) } else { at };
                 emitter.emit(Rich::custom(SimpleSpan::from(at.range()), why));
                 // (reported; what is left is nothing)
-                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, None, Vec::new())
+                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, false, None, Vec::new())
             }
         })
     });
@@ -2138,6 +2162,9 @@ where
                 )
                 .map(|(r, fields)| Pat::Record(r, fields)),
             upper.map(|c| Pat::Con(c, Vec::new())),
+            // `M.two`: a qualified name binds nothing, so it is a constructor
+            // or a definition `@match_pattern` lets a pattern name
+            select! { Token::QualLower(s) = e => Spanned::new(s, span_of(e.span())) }.map(|c| Pat::Con(c, Vec::new())),
             just(Token::Period).ignore_then(dotted).map(|e| Pat::Dot(Box::new(e))),
             lower()
                 .delimited_by(just(Token::LBracket), just(Token::RBracket))
@@ -2194,11 +2221,15 @@ fn operand<'t, I>(
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
 {
-    let upper = select! {
+    // (a lower-case name applied to patterns is a definition `@match_pattern`
+    // lets a pattern name, which only the renamer can tell: docs/VIEWS.md)
+    let head = select! {
         Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())),
         Token::QualUpper(s) = e => Spanned::new(s, span_of(e.span())),
+        Token::LowerIdent(s) = e => Spanned::new(s, span_of(e.span())),
+        Token::QualLower(s) = e => Spanned::new(s, span_of(e.span())),
     };
-    let applied = upper
+    let applied = head
         .then(apat.clone().repeated().at_least(1).collect::<Vec<LPat>>())
         .map_with(|(c, args), e| Spanned::new(Pat::Con(c, args), span_of(e.span())));
     applied.or(apat)
@@ -2296,7 +2327,92 @@ fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
             Rhs::Guarded(gs.into_iter().map(|(g, e)| (if binds && always(&g) { g } else { within(g) }, within(e))).collect())
         }
         Rhs::Impossible => Rhs::Impossible,
+        // (a `with`'s equations have `where`s of their own)
+        Rhs::With(e, clauses) => Rhs::With(e, clauses),
     }
+}
+
+/// Whether every equation under a `with` (and under those under it) is
+/// for the function the equation above it defines: `f`, or `...`.
+fn with_names_agree(f: &Ident, rhs: &Rhs) -> Result<(), Span> {
+    let Rhs::With(_, clauses) = rhs else { return Ok(()) };
+    for c in clauses {
+        if let Some((g, _)) = &c.node.lhs {
+            if g.node != f.node {
+                return Err(g.span);
+            }
+        }
+        with_names_agree(f, &c.node.rhs)?;
+    }
+    Ok(())
+}
+
+/// `f p | q impossible` parses with the pattern `q impossible`: take the
+/// `impossible` off again.
+fn impossible_with(q: LPat) -> Option<LPat> {
+    let Pat::Con(c, args) = q.node else { return None };
+    let args = impossible(args)?;
+    let lower = c.node.chars().next().is_some_and(|ch| ch.is_lowercase() || ch == '_') && !c.node.contains('.');
+    let node = match c.node.as_str() {
+        "True" | "False" if args.is_empty() => Pat::Lit(Lit::Bool(c.node == "True")),
+        _ if args.is_empty() && lower => Pat::Bind(Param { name: c, unbox: false, grade: None, ty: None }),
+        _ => Pat::Con(c, args),
+    };
+    Some(Spanned::new(node, q.span))
+}
+
+/// How deep `with`s may nest: past it, an equation has no `with` of its
+/// own (write a function of its own).
+const WITH_DEPTH: usize = 4;
+
+/// An equation's right-hand side, at `depth` `with`s deep: `= e`, guards, or
+/// `with e` and a block of equations. Each of those is `... | q` and a
+/// right-hand side, or the equation's name, its patterns, and then a `| q`
+/// for each `with` it is under: as many as `depth` says, so that a guard
+/// after them is never taken for one more.
+fn with_rhs<'t, I>(
+    depth: usize,
+    plain: &Boxed<'t, 't, I, Rhs, Extra<'t>>,
+    lhs: &Boxed<'t, 't, I, (Ident, Vec<LPat>), Extra<'t>>,
+    pat: &Boxed<'t, 't, I, LPat, Extra<'t>>,
+    term: &Boxed<'t, 't, I, LTerm, Extra<'t>>,
+) -> Boxed<'t, 't, I, Rhs, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    if depth > WITH_DEPTH {
+        return plain.clone();
+    }
+    let inner = with_rhs(depth + 1, plain, lhs, pat, term);
+    let bar_pat = just(Token::Bar).ignore_then(pat.clone());
+    let ellipsis = select! { Token::OpIdent(s) if s == "..." => () };
+    let head = choice((
+        ellipsis.ignore_then(bar_pat.clone()).map(|q| (None, q)),
+        lhs.clone().then(bar_pat.repeated().exactly(depth).collect::<Vec<LPat>>()).map(|((f, mut ps), mut qs)| {
+            let q = qs.pop().expect("at least one");
+            ps.extend(qs);
+            (Some((f, ps)), q)
+        }),
+    ));
+    let semi = just(Token::VSemi).or(just(Token::Semi));
+    let clause = head
+        .then(inner.map(Some).or(none_of([Token::Eq, Token::Bar, Token::With]).rewind().ignored().or(end()).to(None)))
+        .try_map(|((lhs, with), rhs), span| {
+            let (with, rhs) = match rhs {
+                Some(rhs) => (with, rhs),
+                None => match impossible_with(with) {
+                    Some(with) => (with, Rhs::Impossible),
+                    None => return Err(Rich::custom(span, "expected '=', a guard or 'with'")),
+                },
+            };
+            Ok(Spanned::new(WithClause { lhs, with, rhs }, span_of(span)))
+        });
+    let clauses = clause.separated_by(semi).allow_trailing().at_least(1).collect::<Vec<Spanned<WithClause>>>();
+    let with = just(Token::With).ignore_then(term.clone()).then(choice((
+        clauses.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
+        clauses.delimited_by(just(Token::LBrace), just(Token::RBrace)),
+    )));
+    choice((with.map(|(e, clauses)| Rhs::With(Box::new(e), clauses)), plain.clone())).boxed()
 }
 
 fn decl_with<'t, I>(
@@ -2322,18 +2438,28 @@ where
     // `where`, and a block of declarations, as a `let` has
     let semi = just(Token::VSemi).or(just(Token::Semi));
     let line = bound_line(term.clone()).or(decl.map(Line::Decl));
-    let local = line.separated_by(semi).allow_trailing().at_least(1).collect::<Vec<Line>>();
+    let local = line.separated_by(semi.clone()).allow_trailing().at_least(1).collect::<Vec<Line>>();
     let where_clause = just(Token::Where).ignore_then(choice((
         local.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
         local.delimited_by(just(Token::LBrace), just(Token::RBrace)),
     )));
-    let rhs = choice((
+    let plain_rhs = choice((
         just(Token::Eq).ignore_then(term.clone()).map(Rhs::Plain),
         guard.repeated().at_least(1).collect::<Vec<(LTerm, LTerm)>>().map(Rhs::Guarded),
     ))
     .then(where_clause.or_not())
     .map(|(rhs, local)| with_where(rhs, local));
     let name = lower().or(operator_name().delimited_by(just(Token::LParen), just(Token::RParen)));
+    // `f n with e`, and a block of equations, `f p | q = ..` or `... | q =
+    // ..`, each perhaps with a `with` of its own (docs/VIEWS.md)
+    let flat_params = params.clone().map(|groups| groups.into_iter().flatten().collect::<Vec<LPat>>());
+    let rhs = with_rhs(
+        1,
+        &plain_rhs.boxed(),
+        &name.clone().then(flat_params.clone()).boxed(),
+        &pattern(apat.clone()).boxed(),
+        &term.clone().boxed(),
+    );
     // an equation may define an upper-case name, a type's, as `Matrix r c =
     // Vec r (Vec c Int)` does (its signature, `Matrix : ..`, reads as an
     // annotated expression, and the program makes it a signature: see
@@ -2343,9 +2469,9 @@ where
     // No right-hand side only where no `=` or `|` comes next: once one does,
     // the equation is committed to, and a mistake in its right-hand side is
     // reported there, not at the `=` that an alternative stopped at.
-    let no_rhs = none_of([Token::Eq, Token::Bar]).rewind().ignored().or(end()).to(None);
+    let no_rhs = none_of([Token::Eq, Token::Bar, Token::With]).rewind().ignored().or(end()).to(None);
     let prefix = def_name
-        .then(params.map(|groups| groups.into_iter().flatten().collect::<Vec<LPat>>()))
+        .then(flat_params)
         .then(just(Token::Colon).ignore_then(comp(term.clone())).or_not())
         .then(rhs.clone().map(Some).or(no_rhs))
         .try_map(|(((f, pats), ty), rhs), span| match rhs {
@@ -2354,6 +2480,15 @@ where
                 Some(pats) if !pats.is_empty() && ty.is_none() => Ok(Decl::Def(f, pats, None, Rhs::Impossible)),
                 _ => Err(Rich::custom(span, "expected '=' or a guard")),
             },
+        })
+        .validate(|d, _, emitter| {
+            if let Decl::Def(f, _, _, rhs) = &d {
+                if let Err(at) = with_names_agree(f, rhs) {
+                    let why = format!("an equation under a `with` defines what the one above it does, `{}`, or says `...`", f.node);
+                    emitter.emit(Rich::custom(SimpleSpan::from(at.start..at.end), why));
+                }
+            }
+            d
         });
     // `Z + m = m`, `S n + m = S (n + m)`, ``a `plus` b = ..``
     let backticked = select! { Token::BacktickIdent(s) = e if !s.contains('.') => Spanned::new(s, span_of(e.span())) };

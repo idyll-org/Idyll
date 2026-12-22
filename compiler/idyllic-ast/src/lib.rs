@@ -198,6 +198,22 @@ pub enum Rhs {
     /// `f Nil impossible`: there is nothing to say, because no value can
     /// match these patterns.
     Impossible,
+    /// `f n with e`, then a block of equations each matching what `f`'s
+    /// equation matched and, after a `|`, `e` (docs/VIEWS.md). Only an
+    /// equation's.
+    With(Box<LTerm>, Vec<Spanned<WithClause>>),
+}
+
+/// One equation under a `with`: `f p1 p2 | q = e`, or `... | q = e`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WithClause {
+    /// the name defined, which is the equation's above, and the patterns for
+    /// what it matched; or `None` for `...`: that equation's own patterns,
+    /// again
+    pub lhs: Option<(Ident, Vec<LPat>)>,
+    /// the pattern for what `with` matches
+    pub with: LPat,
+    pub rhs: Rhs,
 }
 
 /// A lambda or equation pattern: a (lower-case) name with optional grades and
@@ -293,6 +309,9 @@ pub struct Program {
     pub extracts: Vec<(Ident, String)>,
     /// the definitions `@hint` offers to the search for an auto argument
     pub hints: Vec<Ident>,
+    /// the definitions `@match_pattern` lets a pattern name, which matching
+    /// unfolds (docs/VIEWS.md)
+    pub match_patterns: Vec<Ident>,
     /// `@linear`: an unannotated binder here is linear, `[1]`, rather than
     /// unrestricted, `[]`
     pub linear: bool,
