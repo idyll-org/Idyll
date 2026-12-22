@@ -1934,6 +1934,107 @@ fn a_thread_does_only_what_the_runtime_answers() {
     assert!(rejected(linear).iter().any(|m| m.contains("linear")), "{:?}", rejected(linear));
 }
 
+/// A thread may use its parent's handlers by being its guest: what it asks
+/// for, its host performs, under the handlers around the host where it
+/// waits. Logging into a handler that captures the lines, a state there is
+/// one of, values yielded into the host's `collect`, an effect of the
+/// program's own, and two at once; and a guest that fails failing its host.
+#[test]
+fn a_guest_uses_its_hosts_handlers() {
+    let uses = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\nuse Std.Log as Log\nuse Std.State as State\n\
+                use Std.State (get, put, modify, runState, State)\nuse Std.Yield as Yield\nuse Std.Collections.List (sum, length)\n\n\
+                effect Ask where\n  ask : () -> Int\n\n\
+                forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}\n\
+                forwardAsk p body = handle body () with\n  ask u k -> k (Thread.remote p (\\v -> ask ()))\n\n\
+                work : Int -> Int ! Log\nwork n = let u = Log.info (\"working on \" ++ showInt n) in let w = Log.warn \"done\" in n * 2\n\n\
+                hosted : (body : [] ((p : [] Remote e) -> a ! Eff)) -> a ! {e | Thread}\n\
+                hosted body = let h = Thread.host () in Thread.awaitHosted (Thread.spawnHosted h body)\n\n";
+    // the lines a guest says are the host's handler's to capture, in order
+    assert_eq!(
+        value_on_both(&format!("{uses}Log.captured (\\u -> hosted (\\p -> Log.forward p (\\v -> work 4)))")),
+        "(8, (Info, \"working on 4\") :: (Warn, \"done\") :: Nil)"
+    );
+    // and every guest's, each in its own order
+    assert_eq!(
+        value_on_both(&format!("{uses}case Log.captured (\\u -> Thread.parMapHosted (\\p n -> Log.forward p (\\v -> work n)) (1 :: 2 :: 3 :: Nil)) of {{ (xs, said) -> (xs, length said) }}")),
+        "(2 :: 4 :: 6 :: Nil, 6)"
+    );
+    // one state, the host's: a guest's `put` is the host's to see
+    assert_eq!(
+        value_on_both(&format!("{uses}runState 10 (\\u -> let a = hosted (\\p -> State.forward p (\\v -> let w = put (get () + 5) in get ())) in (a, get ()))")),
+        "((15, 15), 15)"
+    );
+    // a change asked for whole is never split by another guest's
+    assert_eq!(
+        value_on_both(&format!("{uses}runState 100 (\\u -> sum (Thread.parMapHosted (\\p n -> let w = Thread.remote p (\\v -> modify (\\s -> s + n)) in n) (1 :: 2 :: 3 :: 4 :: Nil)))")),
+        "(10, 110)"
+    );
+    // what a guest yields, the host's `collect` gathers
+    assert_eq!(
+        value_on_both(&format!("{uses}Yield.collect (\\u -> hosted (\\p -> Yield.forward p (\\v -> Yield.each (1 :: 2 :: 3 :: Nil))))")),
+        "1 :: 2 :: 3 :: Nil"
+    );
+    // an effect of the program's own
+    assert_eq!(
+        value_on_both(&format!("{uses}handle hosted (\\p -> forwardAsk p (\\u -> ask () + ask () * 10)) with {{ ask u k -> k 7 }}")),
+        "77"
+    );
+    // a host of two effects, each forwarded by its own handler
+    assert_eq!(
+        value_on_both(&format!(
+            "{uses}effect Shared = {{Log, State Int}}\n\n\
+             step : Int -> Int ! {{Log, State Int}}\nstep n = let u = Log.info (\"adding \" ++ showInt n) in let v = put (get () + n) in get ()\n\n\
+             both : (p : [] Remote Shared) -> Int -> Int ! Runtime\nboth p n = Log.forward p (\\u -> State.forward p (\\v -> step n))\n\n\
+             runState 10 (\\u -> Log.captured (\\v -> hosted (\\p -> both p 5)))"
+        )),
+        "((15, (Info, \"adding 5\") :: Nil), 15)"
+    );
+    // a guest that fails, here after asking, fails its host with its message
+    for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
+        let src = format!("{uses}handle hosted (\\p -> forwardAsk p (\\u -> 10 / (ask () - 7))) with {{ ask u k -> k 7 }}");
+        let package = pipeline::PackageSource::single("Main", "main.idl", &src);
+        let out = pipeline::run_package_on(&package, &OPTS, Vec::new(), runtime);
+        assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+        assert!(matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("division by zero")), "{:?}", out.evaluation);
+    }
+    // an `abort` in a guest fails it, after what it asked for was done, and
+    // its host with the message; one guest of several failing so fails them
+    // all, rather than leaving the host waiting
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}hosted (\\p -> Log.forward p (\\v -> let n = work 1 in abort \"guest gave up\" + n))")),
+        Some(Evaluation::Stopped("guest gave up".into()))
+    );
+    assert_eq!(
+        evaluation_on_both(&format!("{uses}Thread.parMapHosted (\\p n -> if n == 2 then abort \"two\" else n) (1 :: 2 :: 3 :: Nil)")),
+        Some(Evaluation::Stopped("two".into()))
+    );
+}
+
+/// What forwarding cannot do soundly is refused: a thread started plainly
+/// cannot reach a handler of its parent's (and is told of guests); an
+/// effect whose operation may be resumed more than once has no host, a
+/// guest going on once from where it asked; and a value used once is never
+/// sent, so an operation taking a mutable array is not forwarded.
+#[test]
+fn what_a_guest_cannot_ask_for_is_refused() {
+    let plain = "use Std.Thread as Thread\n\neffect Ask where\n  ask : () -> Int\n\n\
+                 handle Thread.await (Thread.spawn (\\u -> ask ())) with { ask u k -> k 1 }";
+    let out = pipeline::run(plain, &OPTS);
+    let d = out.diagnostics.iter().find(|d| d.message == "effects not allowed").expect("refused");
+    assert!(d.help.iter().any(|h| h.contains("spawnHosted")), "{d:?}");
+    let many = "use Std.Thread as Thread\n\neffect Choose where\n  @many flip : () -> Bool\n\n\
+                f : (h : [] Thread.Host Choose) -> () ! Thread\nf h = ()\n\n1";
+    assert!(rejected(many).iter().any(|m| m.contains("type mismatch")), "{:?}", rejected(many));
+    let many_with = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\n\neffect Choose where\n  @many flip : () -> Bool\n\n\
+                     f : (p : [] Remote (With Choose e)) -> () ! Thread\nf p = ()\n\n1";
+    assert!(rejected(many_with).iter().any(|m| m.contains("type mismatch")), "{:?}", rejected(many_with));
+    let linear = "use Std.Thread as Thread\nuse Std.Thread (Remote, With)\nuse Std.Collections.MArray (MArray)\n\n\
+                  effect Keep where\n  keep : MArray Int -> ()\n\n\
+                  forwardKeep : (p : [] Remote (With Keep e)) -> (body : (u : ()) -> a ! {Keep | r}) -> a ! {Thread | r}\n\
+                  forwardKeep p body = handle body () with\n  keep m k -> k (Thread.remote p (\\v -> keep m))\n\n1";
+    assert!(rejected(linear).iter().any(|m| m == "a linear value used more than once"), "{:?}", rejected(linear));
+}
+
 /// Another program run to its end, its exit status and what it wrote kept,
 /// on Glade and on Silo: one that writes, one that fails, one that is not
 /// there, and one given a directory and a variable.

@@ -7,6 +7,8 @@
 -- A state may be read any number of times, so it is a value that can be
 -- copied and dropped.
 
+use Std.Thread (Remote, With, remote)
+
 @pub
 effect State (s : Type) where
   get : () -> s
@@ -53,3 +55,15 @@ threaded body = handle body () with
   return x -> \(st : s) -> (x, st)
   get u k -> \(st : s) -> k st st
   put new k -> \(st : s) -> k () new
+
+-- `body` on a thread started by `Std.Thread.spawnHosted`, its `get`s and
+-- `put`s done by the host `p` reaches, on the host's state: there is one
+-- state, and a guest sees what the host and the other guests put. A `get`
+-- and a `put` are two requests, and another guest's may come between
+-- them; for a change no other comes into, ask for it whole with
+-- `remote p (\u -> modify f)`.
+@pub
+forward : {s a : Type} -> (p : [] Remote (With (State s) e)) -> (body : (u : ()) -> a ! {State s | r}) -> a ! {Thread | r}
+forward p body = handle body () with
+  get u k -> k (remote p (\v -> get ()))
+  put new k -> k (remote p (\v -> put new))
