@@ -9,6 +9,9 @@
 //! - the compiler itself (this binary, by version, size and modification time,
 //!   which also covers the prelude embedded in it);
 //! - the package's name and every module: its path, its file and its text;
+//! - what its `@cfg`s are tested against: the platform, profile, backend,
+//!   flags and features (`idyllic_parser::Cfg`), so that a build with
+//!   another flag compiles it again;
 //! - the first unique it may name things with (see below);
 //! - its dependencies: the names it calls them, and their fingerprints, in
 //!   order.
@@ -145,6 +148,8 @@ pub fn parts_salt(package: &Package, deps: &[u64], floor: usize) -> u64 {
     h.write_u64(compiler());
     h.write_usize(floor);
     text(&mut h, &package.name);
+    // what its `@cfg`s were tested against: other flags, another build
+    text(&mut h, &package.cfg.key());
     for (d, name) in deps.iter().zip(&package.dep_names) {
         h.write_u64(*d);
         text(&mut h, name);
@@ -227,6 +232,8 @@ pub fn fingerprint(package: &Package, deps: &[u64], floor: usize) -> u64 {
     h.write_u64(compiler());
     h.write_usize(floor);
     text(&mut h, &package.name);
+    // what its `@cfg`s were tested against: other flags, another build
+    text(&mut h, &package.cfg.key());
     h.write_usize(package.modules.len());
     for m in &package.modules {
         h.write_usize(m.path.len());

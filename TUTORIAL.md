@@ -3789,6 +3789,156 @@ A test is named `Module.test` (a bare `test` in the root module), and
 `idyll test doubl` runs those whose name contains `doubl`; `--exact` only
 the one named so. `idyll build` and `idyll run` leave the tests alone.
 
+### Conditional compilation: `@cfg`
+
+`@cfg(condition)` on a declaration compiles it only where the condition
+holds, as `#[cfg]` does in Rust. Where it does not, the declaration is gone
+before the compiler looks at anything else: it is not checked, and nothing
+can name it. So two definitions of one name are fine, as long as no build
+keeps both. Like `@pub`, it goes on the line before a definition's
+signature (or its first equation, for one without), and is the whole
+definition's:
+
+```idris
+@cfg(windows)
+newline : String
+newline = "\r\n"
+
+@cfg(not(windows))
+newline : String
+newline = "\n"
+
+@cfg(feature = "fancy")
+greet : String -> String
+greet name = "** Hello, " ++ name ++ "! **"
+
+@cfg(not(feature = "fancy"))
+greet : String -> String
+greet name = "Hello, " ++ name ++ "."
+
+@cfg(debug)
+log : String -> () ! Console
+log msg = putStrLn ("[debug] " ++ msg)
+
+@cfg(release)
+log : String -> () ! Console
+log msg = ()
+
+main : () -> () ! Console
+main () =
+  let u = log "starting" in
+  putStr (greet "Ann" ++ newline)
+```
+
+`idyll run` prints `[debug] starting` and then `Hello, Ann.`; `idyll run
+--cfg feature=fancy` prints `** Hello, Ann! **` instead; and `idyll run
+--release` leaves the log line out.
+
+The conditions a build knows:
+
+| Condition | Holds when |
+| --- | --- |
+| `os = "linux"`, `"macos"`, `"windows"`, `"android"`, `"ios"` | the program is built for that system (`--target` says which) |
+| `arch = "x86_64"`, `"aarch64"` | ...for that processor |
+| `family = "unix"`, `"windows"`, or bare `unix` / `windows` | ...for that family of systems |
+| `profile = "debug"`, `"release"`, or bare `debug` / `release` | the build's profile |
+| `backend = "glade"`, `"silo"` | which of Idyll's runtimes runs it |
+| bare `test` | `idyll test` is building the package |
+| `feature = "name"` | the package is built with that feature of its own |
+| any other name, or `name = "value"` | the build turned that flag on |
+
+`all(..)`, `any(..)` and `not(..)` combine them, and several `@cfg`s on one
+declaration must all hold: `@cfg(all(unix, not(test)))`.
+
+**Flags** are yours to name. Turn one on with `--cfg fast` or `--cfg
+feature=gpu` (repeat `--cfg` for more), on `idyll build`, `run` and
+`test`, or for a profile in `Idyll.toml`:
+
+```toml
+[profile.release]
+cfg = "fast, feature=gpu"
+```
+
+A flag nobody turned on is simply off. A built-in name given a value it
+can never have, like `os = "linx"`, is an error that says what it can be,
+so a typo there cannot quietly turn code off; so is a built-in name with no
+value, a bare `os`.
+
+**Features** are the flags a package offers those that build it, as
+Cargo's are. `Idyll.toml` names them under `[features]`; each lists the
+other features of the package it turns on with it, and `default` the ones
+that are on unless a build says not:
+
+```toml
+[features]
+default = ["round"]
+round = []
+fancy = ["round"]     # `fancy` turns `round` on too
+```
+
+In the package's source a feature is asked about as `@cfg(feature =
+"fancy")`. The command line turns on features of the package it builds,
+and a package says which of a dependency's it wants:
+
+```sh
+idyll run --features fancy,loud     # these, and the defaults
+idyll run --no-default-features     # nothing but what is named
+idyll run --all-features            # every one the package has
+```
+
+```toml
+[dependencies]
+Shapes = { path = "../shapes", features = ["fancy"], default-features = false }
+```
+
+A feature is on for a package when anything in the build asks for it: two
+packages that depend on `Shapes` get one `Shapes`, built with what both
+asked for. So a feature should add, and never take away. A name the
+package's `[features]` does not have is an error that lists the ones it
+has; `--cfg feature=gpu` still turns a flag on everywhere without declaring
+it. A package's flags and features are part of what its build is known
+by, so changing one compiles the package again.
+
+`@cfg` goes on any top-level declaration (a definition, `data`, `record`,
+`trait`, `instance`, `effect`, `use`, a `@test`), on the fields of a
+record, the constructors of a data type and the operations of an effect:
+
+```idris
+record Settings = {
+  name : String,
+  @cfg(windows)
+  registryKey : String,
+}
+
+data Mode
+  = Plain
+  | @cfg(fast) Turbo
+```
+
+and on a `module M where`, which leaves the whole module out. That is where
+a package's test-only code goes, like Rust's `#[cfg(test)] mod tests`:
+
+```idris
+@cfg(test)
+module Tests where
+  use Std.Test (assertEq)
+
+  @test
+  doubles : () -> () ! Test
+  doubles u = assertEq (2 * 21) 42 "forty-two"
+```
+
+`test` holds only for the package `idyll test` is testing, not for what it
+depends on. The standard library sees only the platform (`os`, `arch`,
+`family`): it is compiled once for every profile and flag.
+
+A constructor's `@cfg` may stand before or after the attributes a derive
+reads (`| @token("+") @cfg(fast) Plus`, docs/ELAB.md), and a constructor
+left out takes them with it. Macros (docs/MACROS.md) are expanded before
+any condition is read: what a macro writes may carry `@cfg`s, but a `@cfg`
+on a `macro name where` is an error, and a macro called inside a
+declaration that is left out still runs.
+
 ## The standard library
 
 Every package has Idyll's standard library, `Std`, with no

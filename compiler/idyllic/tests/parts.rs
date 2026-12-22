@@ -28,7 +28,7 @@ fn package(modules: &[(&str, &str)]) -> PackageSource {
             ModuleFile { path, file, text: text.to_string() }
         })
         .collect();
-    PackageSource { name: "App".into(), version: Some("0.1.0".into()), linear: false, modules }
+    PackageSource { name: "App".into(), version: Some("0.1.0".into()), linear: false, modules, cfg: Default::default() }
 }
 
 fn run(modules: &[(&str, &str)]) -> pipeline::Output {

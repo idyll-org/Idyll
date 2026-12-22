@@ -154,7 +154,7 @@ impl Runner<'_, '_> {
                 let file = format!("<derived {} for {}>", name.node, data.node.name.node);
                 let lexed = pipeline::lex(self.sources, &file, &written, self.diagnostics);
                 let before = self.diagnostics.len();
-                let program = pipeline::parse(&lexed, self.fixities, self.diagnostics);
+                let program = pipeline::parse(&lexed, self.fixities, &self.package.cfg, self.diagnostics);
                 if self.diagnostics.len() > before || program.is_none() {
                     self.diagnostics.push(
                         Diagnostic::error(format!("what @derive({}) wrote is not Idyll", name.node)).label(at, format!("{function} wrote {file}")),
