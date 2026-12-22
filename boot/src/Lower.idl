@@ -47,6 +47,9 @@ use Cut.Statement.*
 use Cut.Kind.*
 use Cut as K
 use Packages (Package, Checked)
+use Natives (NativeKind, nativeNamed)
+use Eval as E
+use Value.Value.*
 use Link (prepared, spineOf, nthL)
 use OrdMap as M
 use OrdMap (Map)
@@ -323,7 +326,7 @@ primArgs op args = if op == concatName then PArray args :: Nil else args
 
 -- Whether a native gives back whatever an array or a cell holds.
 readsStored : (n : String) -> Bool
-readsStored n = n == "arrayAt" or n == "arrayGetOr" or n == "getRef" or n == "threadAwait" or n == "channelReceive"
+readsStored n = n == "arrayAt" or n == "arrayGetOr" or n == "getRef" or n == "getCompact" or n == "threadAwait" or n == "channelReceive"
 
 -- Whether a function takes something erased, and no type it is told of.
 erases : (a : Core) -> Bool ! Div
@@ -1071,13 +1074,19 @@ bindParam l env x grade t params repVars =
         let lvl = Y.scopeLen scope - 1 in
         let tv = Y.varType scope lvl in
         let r = Y.rep l.lwTy scope tv in
-        let _ = (case r of { ROf o -> unsupported l "a value of what a family makes"; _ -> () }) in
+        let keyed = (case r of
+          ROf o -> bindKey l env1 r params repVars
+          _ -> (env1, params, repVars, False)) in
+        let env1k = keyedEnv keyed in
+        let paramsK = keyedParams keyed in
+        let repVarsK = keyedRepVars keyed in
         -- (one of a type that computes comes as `any`)
-        let tld = settled l env1 r in
+        let tld = settled l env1k r in
         (case holding l x tld of
           (binder, slot) ->
-            let env2 = pushSlot env1 slot in
-            let params2 = V.snoc params binder in
+            let env2 = pushSlot env1k slot in
+            let params2 = V.snoc paramsK binder in
+            let repVars = repVarsK in
             (case Y.recordTypeFields l.lwTy tv of
               Just (ctor, fields) -> let _ = unsupported l "a record with fields that are types" in (env2, params2, repVars)
               Nothing -> (env2, params2, repVars)))
@@ -1109,7 +1118,9 @@ bindMethodParam l env x grade t asAny =
 -- `c`'s value, given to `k`.
 term : (l : Lw) -> (env : Env) -> (c : Core) -> (k : Consumer) -> Statement ! Checks
 term l env c k =
-  if (case k of { KVar kv -> memberS kv (getRef l.lwAsDesc); _ -> False }) then described l env c k
+  -- (once the program is beyond this slice, nothing more is lowered)
+  if (case getRef l.lwUnsup of { Just w -> True; Nothing -> False }) then SError "unsupported"
+  else if (case k of { KVar kv -> memberS kv (getRef l.lwAsDesc); _ -> False }) then described l env c k
   else
     let any = takesAny l k in
     case needs l env c any of
@@ -1712,8 +1723,32 @@ enclosed l env uses0 sym ofR =
   case ofR of
     Just r -> (case settled l to2.enEnv r of
       Just q -> to2
-      Nothing -> let _ = unsupported l "how a value of a type that computes is held, worked out" in to2)
+      Nothing ->
+        let bound = newRef to2.enBound in
+        let d = descriptorOf l env r bound in
+        (case bindKey l to2.enEnv r to2.enParams to2.enRepVars of
+          (env3, params3, repVars3, keyed) -> { to2 | enEnv = env3, enParams = params3, enRepVars = repVars3, enBound = getRef bound, enGiven = V.snoc to2.enGiven d }))
     Nothing -> to2
+
+keyedEnv : (k : (Env, List Bnd, List (String, String), Bool)) -> Env
+keyedEnv (e, p, r, b) = e
+
+keyedParams : (k : (Env, List Bnd, List (String, String), Bool)) -> List Bnd
+keyedParams (e, p, r, b) = p
+
+keyedRepVars : (k : (Env, List Bnd, List (String, String), Bool)) -> List (String, String)
+keyedRepVars (e, p, r, b) = r
+
+-- For a value about to be bound as a `def`'s parameter, represented as
+-- `r`: its descriptor bound first, if nothing before it told it. Whether
+-- it was.
+bindKey : (l : Lw) -> (env : Env) -> (r : TRep) -> (params : List Bnd) -> (repVars : List (String, String)) -> (Env, List Bnd, List (String, String), Bool) ! Checks
+bindKey l env r params repVars =
+  if anyKey env.eKeys r then (env, params, repVars, False)
+  else
+    let d = name l "d_of" in
+    let a = name l "of" in
+    ({ env | eKeys = V.snoc env.eKeys (r, d, a) }, V.snoc params (bnd d QDesc), V.snoc repVars (a, d), True)
 
 carriedKeys : (l : Lw) -> (keys : List (TRep, String, String)) -> (to : Enclosed) -> Enclosed ! Checks
 carriedKeys l Nil to = to
@@ -1880,7 +1915,7 @@ application l env c k0 = case c of
   -- Cut writes no literal of a sized integer or a `Float32`
   CLit (LWord w bits) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
-    SPrim (wordPrefix w ++ "FromInt") (PInt (C.wrapWord w bits) :: Nil) (k :: Nil)
+    SPrim ("to" ++ C.builtinName w) (PInt (wordValue w bits) :: Nil) (k :: Nil)
   CLit (LFloat32 x) -> let _ = unsupported l "a Float32 literal" in SError "Float32"
   _ -> (case appliedTo c of
     (head, args0) ->
@@ -1889,6 +1924,15 @@ application l env c k0 = case c of
       let args = Y.annotateArgs l.lwTy env.eScope head args0 in
       let wk = walkOf l env head args in
       applicationWalked l env c head args wk k0)
+
+-- The number bits `bits` of the sized integer type `b` stand for, as an
+-- `Int` holds it (`Width::value`, as `i64`).
+wordValue : (b : Int) -> (bits : Int) -> Int
+wordValue b bits =
+  if b == 8 then (if bits >= 128 then bits - 256 else bits)
+  else if b == 9 then (if bits >= 32768 then bits - 65536 else bits)
+  else if b == 10 then (if bits >= 2147483648 then bits - 4294967296 else bits)
+  else bits
 
 -- The prefix of a sized integer's natives (`int8`, `uint64`).
 wordPrefix : (b : Int) -> String
@@ -2040,7 +2084,7 @@ takes l env head = case head of
     Nothing -> (case M.lookup u (ops l) of
       Just o -> Just (o.oiErased + o.oiArity)
       Nothing -> (case Y.nativeName l.lwTy u of
-        Just nn -> let _ = unsupported l ("the native " ++ nn) in Just 0
+        Just nn -> Just (nativeParams l u + nativeArity nn + nativeProofs nn)
         Nothing -> (case M.lookup u (getRef l.lwRecs) of
           Just d -> Just (lambdaCount d.rdCore)
           Nothing -> Nothing))))
@@ -2153,7 +2197,7 @@ applied l env c head args wants k = case head of
     Nothing -> (case M.lookup u (ops l) of
       Just info -> perform l env c u info args wants k
       Nothing -> (case Y.nativeName l.lwTy u of
-        Just nn -> let _ = unsupported l ("the native " ++ nn) in SError nn
+        Just nn -> native l env c u nn args wants k
         Nothing ->
           if M.member u (getRef l.lwLocal) then
             (case lift l u env of
@@ -2707,18 +2751,253 @@ prim l env whole p args k =
   if V.lengthL args < 2 then partial l env whole (HPrimOp op False) params args Nil k
   else atoms l env (takeN 2 args) (\(ps : List Producer) -> SPrim op (primArgs op ps) (k :: Nil))
 
--- The runtime's primitive `op` of `ps`, given to `k`.
+-- The runtime's primitive `op` of `ps`, given to `k`. Its `arrayGetOr`
+-- gives the default past the end of an array, but stops at an index below
+-- `0`, where Idyll's gives the default too: such an index is made the
+-- greatest there is.
 readStored : (l : Lw) -> (op : String) -> (ps : List Producer) -> (k : Consumer) -> Statement ! Checks
-readStored l op ps k = if op == "arrayGetOr" then let _ = unsupported l "arrayGetOr" in SPrim op ps (k :: Nil) else SPrim op ps (k :: Nil)
+readStored l op ps k =
+  let inPlace = (case nthL ps 2 of { Just (PInt n) -> n >= 0; _ -> False }) in
+  if op != "arrayGetOr" or V.lengthL ps != 3 or inPlace then SPrim op ps (k :: Nil)
+  else
+    let j = name l "j" in
+    let no = name l "u" in
+    let below = name l "u" in
+    let i = name l "i" in
+    let givenP = nthOr ps 2 in
+    let ps2 = V.appendL (takeN 2 ps) (PVar i :: Nil) in
+    let toJ = (\(nm : String) (p : Producer) -> KMuTilde (bnd nm QUnit) (SCut p (KVar j))) in
+    -- (a test's continuations: where it is false, then where it is true)
+    let test = SPrim "lt" (givenP :: PInt 0 :: Nil) (toJ no givenP :: toJ below (PInt 9223372036854775807) :: Nil) in
+    let readS = SPrim op ps2 (k :: Nil) in
+    SCut (PMu j test) (KMuTilde (bnd i QI64) readS)
 
 -- The elements of an array written out, `#[x; y]`, if `head` given `args`
 -- is one.
 arrayLiteral : (l : Lw) -> (head : Core) -> (args : List Core) -> Maybe (List Core) ! Checks
 arrayLiteral l head args = case head of
   COpaque u x -> (case Y.nativeName l.lwTy u of
-    Just "arrayFromList" -> let _ = unsupported l "an array written out" in Nothing
+    Just nn -> arrayWritten l u nn args
     _ -> Nothing)
   _ -> Nothing
+
+-- The same, of the native `u`.
+arrayWritten : (l : Lw) -> (u : Int) -> (nn : String) -> (args : List Core) -> Maybe (List Core) ! Checks
+arrayWritten l u nn args =
+  let params = nativeParams l u in
+  if nn == "arrayFromList" and V.lengthL args == params + nativeArity nn then
+    (case nthL args params of
+      Just c -> listLiteral l c Nil
+      Nothing -> Nothing)
+  else Nothing
+
+-- The elements of a list written out, `x :: y :: Nil`, if `c` is one.
+listLiteral : (l : Lw) -> (c : Core) -> (items : List Core) -> Maybe (List Core) ! Checks
+listLiteral l c items = case spineOf c Nil of
+  (COpaque u x, args) -> (case M.lookup u (ctors l) of
+    Just info ->
+      if info.ciName == "Nil" and V.lengthL args == 1 then Just items
+      else if info.ciName == "::" and V.lengthL args == 3 then
+        (case (nthL args 1, nthL args 2) of
+          (Just hd, Just tl) -> listLiteral l tl (V.snoc items hd)
+          _ -> Nothing)
+      else Nothing
+    Nothing -> Nothing)
+  _ -> Nothing
+
+-- How many erased (implicit) arguments a native takes before the ones it
+-- takes at run time: its type's leading implicit binders.
+nativeParams : (l : Lw) -> (u : Int) -> Int ! Checks
+nativeParams l u = case Y.constantTy l.lwTy u of
+  Just t -> implicitsOf l t
+  Nothing -> 0
+
+implicitsOf : (l : Lw) -> (t : Value) -> Int ! Checks
+implicitsOf l t = case E.force l.lwTy.tyTc t of
+  VPi x ic g it d cod -> (case ic of
+    Implicit -> 1 + implicitsOf l (E.apply l.lwTy.tyTc cod (V.vvar 0 x))
+    _ -> 0)
+  _ -> 0
+
+-- A numeric native's type and operation, by its name: `int8Add` is
+-- `Int8`'s `Add`.
+numNative : (nn : String) -> Maybe (String, String) ! Div
+numNative nn = numFrom nn ("float32" :: "float" :: "uint64" :: "uint32" :: "uint16" :: "uint8" :: "int32" :: "int16" :: "int8" :: "int" :: Nil)
+
+numFrom : (nn : String) -> (tys : List String) -> Maybe (String, String) ! Div
+numFrom nn Nil = Nothing
+numFrom nn (t :: rest) =
+  if S.startsWith t nn then
+    let op = S.drop nn (S.byteLength t) in
+    if memberString op numOps then Just (t, op) else numFrom nn rest
+  else numFrom nn rest
+
+numOps : List String
+numOps = "Add" :: "Sub" :: "Mul" :: "Div" :: "Mod" :: "Eq" :: "Lt" :: "Show" :: "ToInt" :: "FromInt" :: "ToFloat" :: "ToFloat32" :: "Floor" :: "BitAnd" :: "BitOr" :: "BitXor" :: "BitNot" :: "Shl" :: "Shr" :: "Ushr" :: "PopCount" :: "Hash" :: Nil
+
+numArity : (op : String) -> Int
+numArity op = if op == "Add" or op == "Sub" or op == "Mul" or op == "Div" or op == "Mod" or op == "Eq" or op == "Lt" or op == "BitAnd" or op == "BitOr" or op == "BitXor" or op == "Shl" or op == "Shr" or op == "Ushr" then 2 else 1
+
+-- How a number of the type `t` (`int8`, `float`) is held.
+numRep : (t : String) -> Rep
+numRep t =
+  if t == "int" then QI64 else if t == "float" then QF64 else if t == "float32" then QF32
+  else if t == "int8" then QWord 8 else if t == "int16" then QWord 9 else if t == "int32" then QWord 10
+  else if t == "uint8" then QWord 11 else if t == "uint16" then QWord 12 else if t == "uint32" then QWord 13 else QWord 14
+
+numTypeName : (t : String) -> String
+numTypeName t =
+  if t == "int" then "Int" else if t == "float" then "Float" else if t == "float32" then "Float32"
+  else if t == "int8" then "Int8" else if t == "int16" then "Int16" else if t == "int32" then "Int32"
+  else if t == "uint8" then "UInt8" else if t == "uint16" then "UInt16" else if t == "uint32" then "UInt32" else "UInt64"
+
+-- What each argument of a numeric operation is, at `t`.
+numTakes : (t : String) -> (op : String) -> List Rep
+numTakes t op =
+  if op == "Shl" or op == "Shr" or op == "Ushr" then numRep t :: QI64 :: Nil
+  else if op == "FromInt" then repeatRep QI64 (numArity op)
+  else repeatRep (numRep t) (numArity op)
+
+repeatRep : (r : Rep) -> (n : Int) -> List Rep
+repeatRep r n = if n <= 0 then Nil else r :: repeatRep r (n - 1)
+
+-- The runtime's primitive a numeric operation is, at `t`.
+numPrim : (t : String) -> (op : String) -> String ! Div
+numPrim t op =
+  let float = t == "float" or t == "float32" in
+  if float and op == "Add" then "addF" else if float and op == "Sub" then "subF" else if float and op == "Mul" then "mulF"
+  else if float and op == "Div" then "divF" else if float and op == "Lt" then "ltF"
+  else if op == "Show" then "display" else if op == "FromInt" then "to" ++ numTypeName t
+  else if op == "ToFloat32" then "toFloat32" else if op == "BitNot" then "bitNot" else if op == "PopCount" then "popCount"
+  else lowerFirst op
+
+lowerFirst : (s : String) -> String ! Div
+lowerFirst s = S.toLower (S.slice s 0 1) ++ S.drop s 1
+
+nativeArity : (nn : String) -> Int ! Div
+nativeArity nn = case numNative nn of
+  Just (t, op) -> numArity op
+  Nothing -> (case nativeNamed nn of
+    Just k -> k.nkArity
+    Nothing -> 0)
+
+nativeProofs : (nn : String) -> Int
+nativeProofs nn = if nn == "arrayAt" then 1 else 0
+
+-- The runtime's primitive a native is, where that has another name than
+-- its own.
+primName : (nn : String) -> String
+primName nn = if nn == "arrayAt" then "arrayGet" else if nn == "stmNewIO" then "stmNew" else if nn == "threadFail" then "abort" else nn
+
+-- What a native that is the runtime's primitive of its name takes.
+nativeReps : (nn : String) -> List Rep
+nativeReps nn =
+  if nn == "arrayLen" or nn == "arrayPop" then QPtr :: Nil
+  else if nn == "arrayAt" then QPtr :: QI64 :: Nil
+  else if nn == "arrayGetOr" then QAny :: QPtr :: QI64 :: Nil
+  else if nn == "arraySet" then QPtr :: QI64 :: QAny :: Nil
+  else if nn == "arrayPush" then QPtr :: QAny :: Nil
+  else if nn == "arraySlice" then QPtr :: QI64 :: QI64 :: Nil
+  else if nn == "arrayConcat" then QPtr :: QPtr :: Nil
+  else if nn == "stringByteLength" then QStr :: Nil
+  else if nn == "stringSlice" then QStr :: QI64 :: QI64 :: Nil
+  else if nn == "stringCompare" then QStr :: QStr :: Nil
+  else if nn == "stringIndexOf" then QStr :: QStr :: QI64 :: Nil
+  else if nn == "stringToChars" then QStr :: Nil
+  else if nn == "charsToString" then QPtr :: Nil
+  else if nn == "charCode" then QChar :: Nil
+  else if nn == "charFromCode" then QI64 :: Nil
+  else if nn == "stringHash" then QStr :: Nil
+  else if nn == "charHash" then QChar :: Nil
+  else if nn == "boolHash" then QBool :: Nil
+  else if nn == "stringToBytes" or nn == "bytesFromHex" then QStr :: Nil
+  else if nn == "bytesToString" or nn == "bytesToHex" then QPtr :: Nil
+  else if nn == "newRef" then QAny :: Nil
+  else if nn == "getRef" then QPtr :: Nil
+  else if nn == "setRef" then QPtr :: QAny :: Nil
+  else if nn == "threadAwait" or nn == "threadCancel" or nn == "channelReceive" or nn == "stmRead" or nn == "threadDefer" then QPtr :: Nil
+  else if nn == "threadTake" then QI64 :: QBool :: Nil
+  else if nn == "threadFail" then QStr :: Nil
+  else if nn == "threadYield" or nn == "threadCancelled" or nn == "channelNew" or nn == "stmBegin" or nn == "stmCommit" or nn == "stmWait" or nn == "stmNest" or nn == "stmMerge" or nn == "stmRollback" then QUnit :: Nil
+  else if nn == "channelSend" or nn == "stmWrite" then QPtr :: QAny :: Nil
+  else if nn == "stmNew" or nn == "stmNewIO" then QAny :: Nil
+  -- (a compact region's, from master's #141)
+  else if nn == "compact" then QAny :: Nil
+  else if nn == "getCompact" or nn == "compactSize" then QPtr :: Nil
+  else if nn == "compactAdd" then QPtr :: QAny :: Nil
+  else Nil
+
+-- The natives the runtime has no primitive for, a `def` of the program's
+-- own (`natives.rs`): not lowered yet.
+nativeHelper : (nn : String) -> Bool
+nativeHelper nn = nn == "arrayToList" or nn == "arrayFromList" or nn == "marrayLen" or nn == "marrayFreeze" or nn == "marrayThaw" or nn == "marrayNew" or nn == "marrayGet" or nn == "marrayGetOr" or nn == "marraySet" or nn == "stringByteAt" or nn == "ffiArg" or nn == "ffiAnswerInt" or nn == "ffiAnswerFloat" or nn == "ffiAnswerText" or nn == "envVar" or nn == "processStatus" or nn == "processStdout" or nn == "processStderr" or nn == "threadSpawn"
+
+-- A native: an array's operation is the runtime's primitive of the same
+-- name, and a literal, `#[a; b]`, an array.
+native : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : String) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
+native l env whole u nn args wants k = case arrayWritten l u nn args of
+  Just items -> atoms l env items (\(ps : List Producer) -> SCut (PArray ps) k)
+  Nothing ->
+    if nativeHelper nn then let _ = unsupported l ("the native " ++ nn) in SError nn
+    else
+      let reps = (case numNative nn of { Just (t, op) -> numTakes t op; Nothing -> nativeReps nn }) in
+      if (case reps of { Nil -> True; _ -> False }) and nativeArity nn > 0 then
+        let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) (nn ++ " is not lowered yet")) in SError nn
+      else
+        let infoParams = nativeParams l u in
+        -- (its proofs, after what it takes, are erased as its type
+        -- arguments are)
+        let params = V.appendL (skips infoParams) (V.appendL (valueParams reps) (skips (nativeProofs nn))) in
+        let _ = (if nn == "stmRead" then (let _ = preludeCtor l "Just" in ()) else ()) in
+        let op = (case numNative nn of
+          Just (t, o) -> numPrim t o
+          Nothing -> if nn == "stringHash" or nn == "charHash" or nn == "boolHash" then "hash" else primName nn) in
+        nativePrim l env whole u nn args k params op infoParams
+
+skips : (n : Int) -> List Param
+skips n = if n <= 0 then Nil else PmSkip :: skips (n - 1)
+
+valueParams : (rs : List Rep) -> List Param
+valueParams Nil = Nil
+valueParams (r :: rest) = PmValue r :: valueParams rest
+
+-- A constructor of the prelude's, by name: its symbol, its data type
+-- declared for the program.
+preludeCtor : (l : Lw) -> (nm : String) -> Maybe Symbol ! Checks
+preludeCtor l nm = case findPreludeCtor l nm (M.toList (ctors l)) of
+  Just (u, d) -> let _ = setRef l.lwDatas (M.insert d True (getRef l.lwDatas)) in symbol l u
+  Nothing -> Nothing
+
+findPreludeCtor : (l : Lw) -> (nm : String) -> (cs : List (Int, CtorInfo)) -> Maybe (Int, Int)
+findPreludeCtor l nm Nil = Nothing
+findPreludeCtor l nm ((u, c) :: rest) = if c.ciName == nm and isPrelude l u then Just (u, c.ciData) else findPreludeCtor l nm rest
+
+-- The rest of `native`: a native that is the runtime's primitive `op`.
+nativePrim : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : String) -> (args : List Core) -> (k : Consumer) -> (params : List Param) -> (op : String) -> (infoParams : Int) -> Statement ! Checks
+nativePrim l env whole u nn args k params op infoParams =
+  let arity = nativeArity nn in
+  let all = infoParams + arity + nativeProofs nn in
+  if V.lengthL args < all then partial l env whole (HPrimOp op (readsStored nn)) params args Nil k
+  else
+    let values = takeN arity (dropN infoParams args) in
+    let later = dropN all args in
+    -- What an array or a cell holds comes out as whatever was stored,
+    -- which only a binder can say how it is represented
+    let storedQ = readsStored nn and (case later of { Nil -> True; _ -> False }) and (case k of { KMuTilde b s -> False; _ -> True }) in
+    let stored = (if storedQ then (let r = repOf l env whole in if K.repEq r QPtr then Nothing else Just r) else Nothing) in
+    atoms l env values (\(ps : List Producer) ->
+      (case stored of
+        Just r ->
+          let x = name l "x" in
+          let give = SCut (PVar x) k in
+          readStored l op ps (KMuTilde (bnd x r) give)
+        Nothing -> (case later of
+          Nil -> readStored l op ps k
+          _ ->
+            let rv = name l "r" in
+            let thenS = applyArgs l env (PVar rv) later Nil k in
+            -- (a function, as it is applied)
+            readStored l op ps (KMuTilde (bnd rv QPtr) thenS))))
 
 -- How a constructor's field of representation `r` is declared, `kinds`
 -- saying which of its data type's parameters are types.
@@ -3089,7 +3368,104 @@ clauseArgs l env lam i n slots params unboxed =
 -- The body of a clause of an operation with types of its own, whose
 -- resumption, of type `t`, is the last variable of `env`.
 resuming : (l : Lw) -> (env : Env) -> (t : Core) -> (body : Core) -> Core ! Checks
-resuming l env t body = let _ = unsupported l "a clause of an operation with types of its own" in body
+resuming l env t0 body0 = case peelTypeNotes t0 of
+  CPi x ic g it dom cod ->
+    -- (a name for it, `let j = k in j x`, is it: unless that is among what
+    -- a definition after it uses by where it is)
+    let uses = newRef noUses in
+    let mentioned = newRef M.empty in
+    let _ = used body0 env.eCount 0 False uses mentioned in
+    let alone = (if anyLocalAfter l (M.keys (getRef mentioned)) env.eCount then False else True) in
+    let body1 = (if alone then withoutNamesFor body0 0 else body0) in
+    let body = appliedWhereUsed body1 0 dom in
+    (case Y.fst (appliedTo body) of
+      CVar 0 y -> body
+      _ -> (case resumedWith body 0 dom of
+        Just givenC -> CApp (CVar 0 (Y.nameOf env.eScope (env.eCount - 1))) givenC
+        Nothing -> body))
+  _ -> body0
+
+peelTypeNotes : (t : Core) -> Core
+peelTypeNotes t = case t of
+  CRuntime n inner -> peelTypeNotes inner
+  CBoxTy g inner -> peelTypeNotes inner
+  _ -> t
+
+anyLocalAfter : (l : Lw) -> (us : List Int) -> (lvl : Int) -> Bool ! Checks
+anyLocalAfter l Nil lvl = False
+anyLocalAfter l (u :: rest) lvl = (M.member u (getRef l.lwLocal) and (case M.lookup u (getRef l.lwRecs) of { Just d -> d.rdLvl > lvl; Nothing -> False })) or anyLocalAfter l rest lvl
+
+-- `c`, with the variable `d` for each that a `let` in it says is that.
+withoutNamesFor : (c : Core) -> (d0 : Int) -> Core ! Checks
+withoutNamesFor c d0 = C.transform (\(x : Core) (d : Int) -> (case x of
+  CLet y rhs body -> (case rhs of
+    CVar i z -> if i == d then
+        let body2 = C.transform (\(w : Core) (k : Int) -> (case w of
+          CVar j n -> if j == k then Just (CVar (d + k) n) else if j > k then Just (CVar (j - 1) n) else Nothing
+          _ -> Nothing)) 0 body in
+        Just (withoutNamesFor body2 d)
+      else Nothing
+    _ -> Nothing)
+  _ -> Nothing)) d0 c
+
+-- `c`, where the variable `d` is a resumption that takes a `dom`, with
+-- that applied everywhere.
+appliedWhereUsed : (c : Core) -> (d0 : Int) -> (dom : Core) -> Core ! Checks
+appliedWhereUsed c d0 dom = C.transform (\(x : Core) (d : Int) -> (case x of
+  CVar i y -> if i == d then
+      let callC = CApp (CVar (d + 1) y) (CVar 0 "v") in
+      Just (CRuntime (NBinds Nothing (Just (shifted dom (d + 1)))) (CLam "v" callC))
+    else Nothing
+  CApp f a -> (case resumptionOf f of
+    CVar i y -> if i == d then Just (CApp f (appliedWhereUsed a d dom)) else Nothing
+    _ -> Nothing)
+  _ -> Nothing)) d0 c
+
+-- `c`, a resumption there as often as wanted taken out of its box.
+resumptionOf : (c : Core) -> Core
+resumptionOf c = case c of
+  CUnbox e -> resumptionOf e
+  CRuntime n e -> resumptionOf e
+  _ -> c
+
+-- What the resumption `d`, which takes a `dom`, is given by `c`, if each
+-- way through that ends in giving it something, and does nothing else
+-- with it.
+resumedWith : (c : Core) -> (d : Int) -> (dom : Core) -> Maybe Core ! Checks
+resumedWith c d dom = case c of
+  CRuntime (NHas t) e -> resumedWith e d dom
+  -- (one whose constructor its type forces has one way through)
+  CRuntime NForced e -> (case e of
+    CCase scrutinee (CaseAlt h n vs b :: Nil) -> (case resumedWith b (d + V.lengthL vs) dom of
+      Just b2 -> Just (CRuntime NForced (CCase scrutinee (CaseAlt h n vs b2 :: Nil)))
+      Nothing -> Nothing)
+    _ -> Nothing)
+  CApp f givenC -> (case f of
+    CVar i y -> if i == d and (if usesVar givenC d then False else True) then Just givenC else Nothing
+    _ -> Nothing)
+  CLet x rhs body -> if usesVar rhs d then Nothing else (case resumedWith body (d + 1) dom of
+    Just b2 -> Just (CLet x rhs b2)
+    Nothing -> Nothing)
+  CCase scrutinee alts -> (case alts of
+    Nil -> Nothing
+    _ -> if usesVar scrutinee d then Nothing else (case resumedAlts alts d dom Nil of
+      Just alts2 -> Just (CRuntime (NHas (shifted dom (d + 1))) (CCase scrutinee alts2))
+      Nothing -> Nothing))
+  _ -> Nothing
+
+resumedAlts : (alts : List CaseAlt) -> (d : Int) -> (dom : Core) -> (acc : List CaseAlt) -> Maybe (List CaseAlt) ! Checks
+resumedAlts Nil d dom acc = Just acc
+resumedAlts (CaseAlt h n vs b :: rest) d dom acc = case resumedWith b (d + V.lengthL vs) dom of
+  Just b2 -> resumedAlts rest d dom (V.snoc acc (CaseAlt h n vs b2))
+  Nothing -> Nothing
+
+usesVar : (c : Core) -> (d0 : Int) -> Bool ! Checks
+usesVar c d0 =
+  let found = newRef False in
+  let _ = C.transform (\(x : Core) (d : Int) -> (case x of
+    CVar i y -> let _ = (if i == d then setRef found True else ()) in Nothing
+    _ -> Nothing)) d0 c in
+  getRef found
 
 -- A goal, `?name`, reached: the program stops, saying so.
 goalReached : (l : Lw) -> (x : String) -> Statement ! Checks
@@ -3529,7 +3905,57 @@ tupleDefs l s defs pair = case defs.sdItems of
 
 -- `#[1; 2]`, `#[1;]`, `#[;]`.
 arrayShow : (l : Lw) -> (s : Scope) -> (array : Value) -> (elem : Value) -> Maybe Symbol ! Checks
-arrayShow l s array elem = let _ = unsupported l "an array answer" in Nothing
+arrayShow l s array elem = case Y.typeKey l.lwTy s array of
+  Nothing -> Nothing
+  Just key0 ->
+    let key = shownAs l s key0 array in
+    (case M.lookup key (getRef l.lwShows) of
+      Just known -> (case known of { Just d -> Just d.sdShow; Nothing -> Nothing })
+      Nothing ->
+        let showS = named l.lwPackage "show" key in
+        let items = named l.lwPackage "items" key in
+        let _ = setRef l.lwShows (M.insert key (Just (ShowDefs { sdShow = showS, sdAtom = Nothing, sdItems = Just items })) (getRef l.lwShows)) in
+        -- the items from `i` up to `n`, separated by "; "
+        let xs = name l "xs" in
+        let i = name l "i" in
+        let n = name l "n" in
+        let k = name l "k" in
+        let e = name l "e" in
+        let se = name l "s" in
+        let j = name l "j" in
+        let restV = name l "s" in
+        (case flatRep l s elem of
+          Nothing -> Nothing
+          Just r ->
+            let kv = KVar k in
+            let more = SCall items (PVar xs :: PVar j :: PVar n :: Nil) (strBinder restV (concat (PVar se :: PStr "; " :: PVar restV :: Nil) kv) :: Nil) in
+            let lastS = SCut (PVar se) kv in
+            let u1 = name l "u" in
+            let u2 = name l "u" in
+            let next = SPrim "add" (PVar i :: PInt 1 :: Nil) (KMuTilde (bnd j QI64) (SPrim "eq" (PVar j :: PVar n :: Nil) (unitBinder u1 more :: unitBinder u2 lastS :: Nil)) :: Nil) in
+            (case showValue l s elem (PVar e) (strBinder se next) False of
+              Nothing -> let _ = setRef l.lwShows (M.insert key Nothing (getRef l.lwShows)) in Nothing
+              Just shownS ->
+                let body = SPrim "arrayGet" (PVar xs :: PVar i :: Nil) (KMuTilde (bnd e r) shownS :: Nil) in
+                let _ = setRef l.lwShowDefs (V.snoc (getRef l.lwShowDefs) (Def { dfSymbol = items, dfRepVars = Nil, dfEffectVars = Nil, dfParams = bnd xs QPtr :: bnd i QI64 :: bnd n QI64 :: Nil, dfConts = k :: Nil, dfRow = Just noEffects, dfBody = body })) in
+                -- the whole: brackets, and a `;` after one element alone
+                let xs2 = name l "xs" in
+                let n2 = name l "n" in
+                let k2 = name l "k" in
+                let t2 = name l "s" in
+                let kv2 = KVar k2 in
+                let one = concat (PStr "#[" :: PVar t2 :: PStr ";]" :: Nil) kv2 in
+                let many = concat (PStr "#[" :: PVar t2 :: PStr "]" :: Nil) kv2 in
+                let u3 = name l "u" in
+                let u4 = name l "u" in
+                let bracket = SPrim "eq" (PVar n2 :: PInt 1 :: Nil) (unitBinder u3 many :: unitBinder u4 one :: Nil) in
+                let nonempty = SCall items (PVar xs2 :: PInt 0 :: PVar n2 :: Nil) (strBinder t2 bracket :: Nil) in
+                let empty = SCut (PStr "#[;]") kv2 in
+                let u5 = name l "u" in
+                let u6 = name l "u" in
+                let body2 = SPrim "arrayLen" (PVar xs2 :: Nil) (KMuTilde (bnd n2 QI64) (SPrim "eq" (PVar n2 :: PInt 0 :: Nil) (unitBinder u5 nonempty :: unitBinder u6 empty :: Nil)) :: Nil) in
+                let _ = pushShow l showS xs2 k2 body2 in
+                Just showS)))
 
 -- What escapes a string as the REPL shows one, made the first time it is
 -- wanted.
