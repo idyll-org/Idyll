@@ -63,15 +63,17 @@ data Attr
   | ATest
   | AExport (Maybe String) Bool
   | AHint
+  | AMatchPattern
   | ALinear
   | ADerive (List String)
   | ACfg CfgAttr
   | AOther
 
 -- An item with what its attributes say: how visible it is, and whether it
--- is `@terminating`, `@linear` came before it, `@hint`, `@test`, `@export`,
+-- is `@terminating`, `@linear` came before it, `@hint`, `@match_pattern`,
+-- `@test`, `@export`,
 -- and the `@cfg`s on it, which must all hold for it to be compiled.
-record At = { item : Item, avis : Maybe Visibility, aterm : Bool, alin : Bool, ahint : Bool, atest : Bool, aexport : Maybe (Maybe String, Bool), acfg : List CfgAttr }
+record At = { item : Item, avis : Maybe Visibility, aterm : Bool, alin : Bool, ahint : Bool, amatch : Bool, atest : Bool, aexport : Maybe (Maybe String, Bool), acfg : List CfgAttr }
 
 use Item.*
 use Attr.*
@@ -102,7 +104,7 @@ isSome (Just x) = True
 
 -- What the attributes say of the item, or `Nothing` for what is wrong with
 -- them: one given twice, or on an item it does not go on.
-record Seen = { sseq : Maybe (String, String), svis : Maybe Visibility, snative : Bool, sterm : Bool, stest : Bool, shint : Bool, slin : Bool, sderive : Maybe (List String), sexport : Maybe (Maybe String, Bool), scfg : List CfgAttr, sother : Bool }
+record Seen = { sseq : Maybe (String, String), svis : Maybe Visibility, snative : Bool, sterm : Bool, stest : Bool, shint : Bool, smatch : Bool, slin : Bool, sderive : Maybe (List String), sexport : Maybe (Maybe String, Bool), scfg : List CfgAttr, sother : Bool }
 
 seen : (attrs : List Attr) -> (s : Seen) -> Maybe Seen
 seen Nil s = Just s
@@ -112,6 +114,7 @@ seen (ANative :: rest) s = if s.snative then Nothing else seen rest { s | snativ
 seen (ATerminating :: rest) s = if s.sterm then Nothing else seen rest { s | sterm = True }
 seen (ATest :: rest) s = if s.stest then Nothing else seen rest { s | stest = True }
 seen (AHint :: rest) s = if s.shint then Nothing else seen rest { s | shint = True }
+seen (AMatchPattern :: rest) s = if s.smatch then Nothing else seen rest { s | smatch = True }
 seen (AExport name extract :: rest) s = if isSome s.sexport then Nothing else seen rest { s | sexport = Just (name, extract) }
 seen (ALinear :: rest) s = seen rest { s | slin = True }
 seen (ADerive ts :: rest) s = if isSome s.sderive then Nothing else seen rest { s | sderive = Just ts }
@@ -120,12 +123,12 @@ seen (ACfg c :: rest) s = seen rest { s | scfg = snoc s.scfg c }
 seen (AOther :: rest) s = seen rest { s | sother = True }
 
 attributed : (attrs : List Attr) -> (item : Item) -> Maybe At
-attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, snative = False, sterm = False, stest = False, shint = False, slin = False, sderive = Nothing, sexport = Nothing, scfg = Nil, sother = False }) of
+attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, snative = False, sterm = False, stest = False, shint = False, smatch = False, slin = False, sderive = Nothing, sexport = Nothing, scfg = Nil, sother = False }) of
   Nothing -> Nothing
   Just s -> case nativeOf s item of
     Nothing -> Nothing
     Just item2 ->
-      if (s.sterm or s.shint or s.stest or isSome s.sexport) and not (isSig item2) then Nothing
+      if (s.sterm or s.shint or s.smatch or s.stest or isSome s.sexport) and not (isSig item2) then Nothing
       else case visible s item2 of
         Nothing -> Nothing
         Just item3 -> case derivedOf s.sderive item3 of
@@ -134,7 +137,7 @@ attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, 
             -- attributes Idyll does not read are a derive's, and only where
             -- there is one to read them
             if (s.sother or ctorOthers item3) and not (userDerived s.sderive item4) then Nothing
-            else Just (At { item = item4, avis = s.svis, aterm = s.sterm, alin = s.slin, ahint = s.shint, atest = s.stest, aexport = s.sexport, acfg = s.scfg })
+            else Just (At { item = item4, avis = s.svis, aterm = s.sterm, alin = s.slin, ahint = s.shint, amatch = s.smatch, atest = s.stest, aexport = s.sexport, acfg = s.scfg })
 
 -- Whether a constructor kept attributes for a derive to read.
 ctorOthers : (item : Item) -> Bool
@@ -154,7 +157,7 @@ anyUser (t :: rest) = if builtinDerive t then anyUser rest else True
 nativeOf : (s : Seen) -> (item : Item) -> Maybe Item
 nativeOf s item =
   if not s.snative then (case item of
-    IExpr e -> if isSome s.svis or s.sterm or s.shint or s.stest or isSome s.sexport or isCons s.scfg then (case signatureOf e of { Just sig -> Just (IDecl sig); Nothing -> Just item }) else Just item
+    IExpr e -> if isSome s.svis or s.sterm or s.shint or s.smatch or s.stest or isSome s.sexport or isCons s.scfg then (case signatureOf e of { Just sig -> Just (IDecl sig); Nothing -> Just item }) else Just item
     _ -> Just item)
   else case item of
     IDecl (Sig f ty) -> Just (IDecl (Native f ty))
@@ -787,7 +790,7 @@ deriveAttr : P Attr
 deriveAttr = via (right (just KAt) (right (word KLower "derive") (parens (sepBy True False upper (just KComma))))) ADerive
 
 attribute : P Attr
-attribute = left (choice (seqAttr :: visAttr :: via cfgAttr ACfg :: atWord "native" ANative :: atWord "terminating" ATerminating :: atWord "test" ATest :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" AHint :: atWord "linear" ALinear :: deriveAttr :: via otherAttr (\x -> AOther) :: Nil)) (optional semi)
+attribute = left (choice (seqAttr :: visAttr :: via cfgAttr ACfg :: atWord "native" ANative :: atWord "terminating" ATerminating :: atWord "test" ATest :: exportAttr "export" :: exportAttr "extract" :: atWord "hint" AHint :: atWord "match_pattern" AMatchPattern :: atWord "linear" ALinear :: deriveAttr :: via otherAttr (\x -> AOther) :: Nil)) (optional semi)
 
 -- An item, with the attributes before it.
 item : P At
@@ -796,7 +799,7 @@ item e i n =
   (bind (both (many attribute) what) (\p -> case p of
     (attrs, it) -> case attributed attrs it of
       Just a -> pure a
-      Nothing -> complain (At { item = IDecl (Sig "_" THole), avis = Nothing, aterm = False, alin = False, ahint = False, atest = False, aexport = Nothing, acfg = Nil }))) e i n
+      Nothing -> complain (At { item = IDecl (Sig "_" THole), avis = Nothing, aterm = False, alin = False, ahint = False, amatch = False, atest = False, aexport = Nothing, acfg = Nil }))) e i n
 
 -- A program: its items, in the block the layout pass wraps it in.
 @pub
@@ -808,7 +811,7 @@ top e i n = (left (laidOut (items item)) end) e i n
 -- ---------------------------------------------------------------------------
 
 empty : Program
-empty = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil, exports = Nil }
+empty = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, matchPatterns = Nil, body = Nothing, modules = Nil, exports = Nil }
 
 snoc : {a : Type} -> (xs : List a) -> (x : a) -> List a
 snoc xs x = appendList xs (x :: Nil)
@@ -865,7 +868,7 @@ buildKept cfg a rest nested p =
     IEffect ef -> buildFrom cfg Nothing rest nested { p | effects = snoc p.effects ef }
     IDecl d ->
       let f = definedBy d in
-      let p2 = { p | vis = (case a.avis of { Just v -> snoc p.vis (f, v); Nothing -> p.vis }), terminating = (if a.aterm then snoc p.terminating f else p.terminating), hints = (if a.ahint then snoc p.hints f else p.hints), decls = snoc p.decls d } in
+      let p2 = { p | vis = (case a.avis of { Just v -> snoc p.vis (f, v); Nothing -> p.vis }), terminating = (if a.aterm then snoc p.terminating f else p.terminating), hints = (if a.ahint then snoc p.hints f else p.hints), matchPatterns = (if a.amatch then snoc p.matchPatterns f else p.matchPatterns), decls = snoc p.decls d } in
       -- (what C may call, by the name it calls it by; `@extract` is for a
       -- back end of its own)
       let p3 = (case a.aexport of { Just (Just c, False) -> { p2 | exports = snoc p2.exports (f, c) }; Just (Nothing, False) -> { p2 | exports = snoc p2.exports (f, f) }; _ -> p2 }) in
@@ -876,7 +879,7 @@ buildKept cfg a rest nested p =
       let p2 = { p | hints = (if named then p.hints else snoc p.hints name), terminating = snoc p.terminating name, vis = (case a.avis of { Just v -> snoc p.vis (name, v); Nothing -> p.vis }), decls = appendList p.decls ds } in
       buildFrom cfg Nothing rest nested p2
     IModule name inner ->
-      if isSome a.avis or a.aterm or a.alin or a.ahint or a.atest or isSome a.aexport then Nothing
+      if isSome a.avis or a.aterm or a.alin or a.ahint or a.amatch or a.atest or isSome a.aexport then Nothing
       else (case build cfg inner True of
         Just m -> buildFrom cfg Nothing rest nested { p | modules = snoc p.modules (name, m) }
         Nothing -> Nothing)

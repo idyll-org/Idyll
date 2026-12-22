@@ -19,7 +19,8 @@ pattern by its syntax; what they write is checked only once written, and so
 can have no coverage or types of its own.
 
 What is built: both, in the Rust compiler (`compiler/idyllic/tests/views.rs`),
-the formatter, and the tutorial. boot/ has neither yet (see the end).
+the formatter, and the tutorial; and both in boot/, but for a formatter,
+which it has none of yet (see the end).
 
 ## Views and `with`
 
@@ -182,9 +183,13 @@ as one with the wrong number of patterns is, so nothing else is said of it.
 
 ## For boot/
 
-boot/ has to match each of these, pass by pass, before the corpus or the
-tutorial's sessions use them (the tutorial shows both in blocks that are not
-sessions until then):
+boot/ matches each of these, pass by pass (2026-12-22): every dump
+`compiler/idyllic/tests/boot.rs` compares agrees on the corners of
+`LEXICAL_CORNERS`, `PARSE_CORNERS`, `RENAME_CORNERS`, `SCC_CORNERS` and
+`VIEW_CORNERS` that use them, and on `MATCH_PATTERN_PROGRAMS`, checked with
+a package of match patterns as their dependency. The corpus has none of
+them yet, and the tutorial shows both in blocks that are not sessions
+(sessions would show the REPL's answers as well). What boot/ ported:
 
 1. **Layout** (`Layout.idl`): the equation `with` rule above, with the
    pending-`handle` count reset at each line at the margin.
@@ -195,12 +200,14 @@ sessions until then):
    where `False` and `True` stay literals); a lower-case or qualified name
    applied to patterns as a constructor pattern, and a qualified lower-case
    name alone; the error for an equation naming another function; and
-   `@match_pattern` on signatures, in `Program.match_patterns`.
+   `@match_pattern` on signatures, in `Program.match_patterns` (and, on
+   both sides, a `(match_pattern x)` line in the parse dump).
 3. **Renamer** (`Rename.idl`): `...` renamed again from the equation above's
    syntax, its own scope; `Module.match_patterns` and the packages' lists; a
    name bound by no pattern when it means one of them.
-4. **Checker** (`Check.idl`, the matcher): `with_of`, `with_problems`, the
+4. **Checker** (`Elab.idl`, the matcher): `with_of`, `with_problems`, the
    variable case, `abstract_over` (structural equality on Core, as
    `Core`'s own `PartialEq`), `tops` on each problem, and
    `unfold_match_patterns` with its three errors.
-5. **Formatter**, if boot/ gets one: the four nodes.
+5. **Formatter**, if boot/ gets one: the four nodes. Not yet: boot/ has no
+   formatter.

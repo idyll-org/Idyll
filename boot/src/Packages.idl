@@ -28,7 +28,7 @@ use Core.CaseAlt.*
 use Core as C
 use Value (Value)
 use Value as V
-use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, EffectInfo, OpInfo, Unfold, MetaEntry)
+use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, EffectInfo, OpInfo, Unfold, MetaEntry, RecDef)
 use State.Info.*
 use State.Entry.*
 use State.Unfold.*
@@ -67,7 +67,57 @@ record Package = {
   pkTraits : List Int,
   pkInstanceFields : List (Int, List (Maybe Core)),
   pkSupers : List (Int, List Int),
-  pkMethods : List (Int, ((Int, Int, Int), String))
+  pkMethods : List (Int, ((Int, Int, Int), String)),
+  pkCode : Code
+}
+
+-- A package's code, for linking (the Rust `CompiledPackage`'s second
+-- half): where its own definitions start in its context (after the
+-- builtins and the prelude's), those definitions in order (each with its
+-- unique and name), its recursive ones (a local one with its type, closed
+-- over what is before its top-level definition), its trailing expression
+-- with its type, whether that is `main ()`, its names by unique with their
+-- packages and paths, and what its metavariables were solved with.
+@pub
+record Code = {
+  cdBase : Int,
+  cdLets : List (Int, String, Core),
+  cdRecDefs : List RecDef,
+  cdBody : Maybe (Core, Core),
+  cdMain : Bool,
+  cdSymbols : List (Int, (String, String)),
+  cdSolutions : Map Int Core
+}
+
+@pub
+noCode : Code
+noCode = Code { cdBase = 0, cdLets = Nil, cdRecDefs = Nil, cdBody = Nothing, cdMain = False, cdSymbols = Nil, cdSolutions = M.empty }
+
+-- A program checked, for whoever lowers it (the Rust `TypeCheckResult`,
+-- what of it a lowering reads): the checker and its top-level context,
+-- kept to work out the types of the program's terms again; the program,
+-- its trailing expression under the top-level definitions as `let`s (the
+-- prelude's first), with its type and whether it is `main ()`; the
+-- recursive definitions; the unique of each top-level `let`; those whose
+-- values compute with no effects; those kept used or not; every name by
+-- unique, with its package and path; what the metavariables were solved
+-- with; the functions C may call; and what checking it made, as a package.
+@pub
+record Checked = {
+  ckTc : Tc,
+  ckCtx : Ctx,
+  ckProgram : Maybe Core,
+  ckBodyType : Maybe Core,
+  ckRanMain : Bool,
+  ckRecDefs : List RecDef,
+  ckToplevel : List Int,
+  ckPreludeLets : List (String, Core),
+  ckPure : Map Int Bool,
+  ckRoots : Map Int Bool,
+  ckSymbols : Map Int (String, String),
+  ckSolutions : Map Int Core,
+  ckExports : List Int,
+  ckCompiled : Package
 }
 
 -- What is known of a package's constructors, data types, their
@@ -152,6 +202,7 @@ importConstants t ctx (c :: rest) =
       Nothing -> ()) in
   importConstants t ctx2 rest
 
+@pub
 insertAll : {a : Type} -> (ps : List (Int, a)) -> (m : Map Int a) -> Map Int a
 insertAll Nil m = m
 insertAll ((k, v) :: rest) m = insertAll rest (M.insert k v m)
@@ -268,9 +319,75 @@ solutionsFrom t m end acc =
 -- definitions' re-bindings, one per group of `groups`, and `hintNames` the
 -- names a type shows its hints by.
 @pub
-compilePackage : (t : Tc) -> (m : HModule) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (wraps : List (Maybe (String, Core))) -> Package ! Checks
-compilePackage t m ctx groups wraps =
+compilePackage : (t : Tc) -> (m : HModule) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (wraps : List (Maybe (String, Core))) -> (body : Maybe (Core, Core)) -> (main : Bool) -> (symbols : List (Int, (String, String))) -> Package ! Checks
+compilePackage t m ctx groups wraps body main symbols =
   let sols = metaSolutions t in
+  let first = m.mfirst in
+  let next = getRef t.nextUnique in
+  let code = Code {
+    cdBase = (case codeBase ctx first next groups of
+      Just b -> b
+      Nothing -> firstOwnSlot ctx first next 0),
+    cdLets = codeLets first next groups wraps,
+    cdRecDefs = ownRecDefs t ctx first next (getRef t.recDefs),
+    cdBody = body,
+    cdMain = main,
+    cdSymbols = ownSymbols first m.mnext symbols,
+    cdSolutions = sols } in
+  { (compileInterface t m ctx groups wraps sols) | pkCode = code }
+
+-- Where a package's own definitions start: the first slot of one of them.
+codeBase : (ctx : Ctx) -> (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> Maybe Int ! Div
+codeBase ctx first next Nil = Nothing
+codeBase ctx first next (g :: gs) =
+  let binds = (case g of { HNonRec b -> b :: Nil; HRec bs -> bs }) in
+  if anyOwn first next binds then
+    (case firstLocal ctx binds of
+      Just l -> Just l
+      Nothing -> codeBase ctx first next gs)
+  else codeBase ctx first next gs
+
+firstLocal : (ctx : Ctx) -> (bs : List HBind) -> Maybe Int ! Div
+firstLocal ctx Nil = Nothing
+firstLocal ctx (HBind x ty rhs lin :: rest) = case M.lookup (idUnique x) ctx.names of
+  Just (Local l) -> Just l
+  _ -> firstLocal ctx rest
+
+firstOwnSlot : (ctx : Ctx) -> (first : Int) -> (next : Int) -> (l : Int) -> Int ! Div
+firstOwnSlot ctx first next l =
+  if l >= ctx.lvl then ctx.lvl
+  else (case (T.binderAt ctx l).bKey of
+    Just k -> if k >= first and k < next then l else firstOwnSlot ctx first next (l + 1)
+    Nothing -> firstOwnSlot ctx first next (l + 1))
+
+codeLets : (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> (ws : List (Maybe (String, Core))) -> List (Int, String, Core)
+codeLets first next (g :: gs) (w :: ws) =
+  let binds = (case g of { HNonRec b -> b :: Nil; HRec bs -> bs }) in
+  if anyOwn first next binds then
+    (case (g, w) of
+      (HNonRec (HBind x ty rhs lin), Just (name, c)) -> if idUnique x >= 0 then (idUnique x, name, c) :: codeLets first next gs ws else codeLets first next gs ws
+      _ -> codeLets first next gs ws)
+  else codeLets first next gs ws
+codeLets first next gs ws = Nil
+
+-- The package's own recursive definitions, a local one with its type.
+ownRecDefs : (t : Tc) -> (ctx : Ctx) -> (first : Int) -> (next : Int) -> (ds : List RecDef) -> List RecDef ! Checks
+ownRecDefs t ctx first next Nil = Nil
+ownRecDefs t ctx first next (d :: rest) =
+  if d.rdUnique >= first and d.rdUnique < next then
+    let ty = (if d.rdLocal then (case M.lookup d.rdUnique (getRef t.constants) of
+        Just v -> Just (closeAt ctx d.rdLvl d.rdFrom (quote t d.rdLvl v))
+        Nothing -> Nothing)
+      else Nothing) in
+    { d | rdTy = ty } :: ownRecDefs t ctx first next rest
+  else ownRecDefs t ctx first next rest
+
+ownSymbols : (first : Int) -> (next : Int) -> (ss : List (Int, (String, String))) -> List (Int, (String, String))
+ownSymbols first next Nil = Nil
+ownSymbols first next ((u, s) :: rest) = if u >= first and u < next then (u, s) :: ownSymbols first next rest else ownSymbols first next rest
+
+compileInterface : (t : Tc) -> (m : HModule) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (wraps : List (Maybe (String, Core))) -> (sols : Map Int Core) -> Package ! Checks
+compileInterface t m ctx groups wraps sols =
   let first = m.mfirst in
   let next = getRef t.nextUnique in
   let datas = dataConstants t ctx sols first next m.mdatas in
@@ -292,7 +409,8 @@ compilePackage t m ctx groups wraps =
     pkTraits = traitsOf first next m.mdatas,
     pkInstanceFields = ownOf first next (M.toList (getRef t.instanceFields)),
     pkSupers = ownOf first next (M.toList (getRef t.supers)),
-    pkMethods = methodsOf first next (M.toList (getRef t.methods)) (getRef t.methodNames) }
+    pkMethods = methodsOf first next (M.toList (getRef t.methods)) (getRef t.methodNames),
+    pkCode = noCode }
 
 ownOf : {a : Type} -> (first : Int) -> (next : Int) -> (ps : List (Int, a)) -> List (Int, a)
 ownOf first next Nil = Nil
@@ -412,7 +530,171 @@ bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
 emptyPackage : Package
 emptyPackage = Package {
   pkName = "", pkFirst = 0, pkNext = 0,
-  pkNames = PackageNames { pnModules = Nil, pnExports = Nil, pnTypes = Nil, pnEffectOps = Nil, pnFields = Nil, pnDefaults = Nil, pnSupers = Nil, pnMethods = Nil },
+  pkNames = PackageNames { pnModules = Nil, pnExports = Nil, pnTypes = Nil, pnEffectOps = Nil, pnFields = Nil, pnDefaults = Nil, pnSupers = Nil, pnMethods = Nil, pnMatchPatterns = Nil },
   pkConstants = Nil,
   pkTables = Tables { tCtors = Nil, tDatas = Nil, tPositive = Nil, tSeqs = Nil, tEffects = Nil, tOps = Nil, tNatives = Nil },
-  pkHints = Nil, pkTraits = Nil, pkInstanceFields = Nil, pkSupers = Nil, pkMethods = Nil }
+  pkHints = Nil, pkTraits = Nil, pkInstanceFields = Nil, pkSupers = Nil, pkMethods = Nil, pkCode = noCode }
+
+-- ---------------------------------------------------------------------------
+-- Linking
+-- ---------------------------------------------------------------------------
+
+-- A program put together from a root package (checked, with its own code
+-- and the prelude's) and the compiled packages it depends on, directly or
+-- not, in an order where each comes after those it depends on (`link`):
+-- the root's program, recursive definitions and tables replaced with the
+-- whole program's, its metavariables solved away.
+@pub
+link : (ck : Checked) -> (deps : List Package) -> Checked ! Checks
+link ck deps =
+  let own = ck.ckCompiled in
+  let t = ck.ckTc in
+  let base = own.pkCode.cdBase in
+  let packages = V.snoc deps own in
+  -- each package's definitions get the slots after those before it
+  case slotsOf packages base M.empty Nil of
+    (slots, offsets) ->
+      let lets = linkedLets packages offsets slots in
+      let prelude = preludeRecDefs packages ck.ckRecDefs in
+      let recs = V.appendL prelude (linkedRecDefs packages offsets slots) in
+      (case own.pkCode.cdBody of
+        Nothing -> ck
+        Just (body0, ty) ->
+          let at = base + V.lengthL own.pkCode.cdLets in
+          let body = relocate own (lastOf offsets base) slots at body0 in
+          let program = wrapAll body (V.appendL ck.ckPreludeLets lets) in
+          -- a recursive definition inside another has a type that may
+          -- mention the variables of the one it is in, which have moved as
+          -- its body's have
+          let _ = declareLocals t packages offsets in
+          let preludeCount = V.lengthL ck.ckPreludeLets in
+          { ck |
+            ckProgram = Just program,
+            ckRecDefs = recs,
+            ckToplevel = V.appendL (takeL preludeCount ck.ckToplevel) (letUniques packages),
+            ckPure = pureOf packages ck.ckPure,
+            ckSymbols = symbolsOf packages ck.ckSymbols,
+            ckBodyType = Just (zonked own.pkCode.cdSolutions ty),
+            ckSolutions = M.empty,
+            ckRanMain = own.pkCode.cdMain })
+
+slotsOf : (ps : List Package) -> (next : Int) -> (slots : Map Int Int) -> (offsets : List Int) -> (Map Int Int, List Int)
+slotsOf Nil next slots offsets = (slots, V.reverseL offsets)
+slotsOf (p :: rest) next slots offsets = case slotsFor p.pkCode.cdLets next slots of
+  (after, slots2) -> slotsOf rest after slots2 (next :: offsets)
+
+slotsFor : (ls : List (Int, String, Core)) -> (next : Int) -> (slots : Map Int Int) -> (Int, Map Int Int)
+slotsFor Nil next slots = (next, slots)
+slotsFor ((u, x, c) :: rest) next slots = slotsFor rest (next + 1) (M.insert u next slots)
+
+lastOf : (xs : List Int) -> (d : Int) -> Int
+lastOf Nil d = d
+lastOf (x :: Nil) d = x
+lastOf (x :: rest) d = lastOf rest d
+
+takeL : {a : Type} -> (n : Int) -> (xs : List a) -> List a ! Div
+takeL n xs = if n <= 0 then Nil else (case xs of { Nil -> Nil; x :: rest -> x :: takeL (n - 1) rest })
+
+-- A level of package `p`'s, where its definitions are now.
+moved : (p : Package) -> (offset : Int) -> (l : Int) -> Int
+moved p offset l = if l < p.pkCode.cdBase then l else l - p.pkCode.cdBase + offset
+
+-- `core`, made at level `at` of package `p`'s, as it is in the program:
+-- its metavariables solved, its variables renumbered, and its constants
+-- for other packages' definitions the variables they now are.
+relocate : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (at : Int) -> (core : Core) -> Core ! Checks
+relocate p offset slots at core =
+  let placed = moved p offset at in
+  C.transform (\(c : Core) (d : Int) -> relocated p offset slots at placed c d) 0 (zonked p.pkCode.cdSolutions core)
+
+relocated : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (at : Int) -> (placed : Int) -> (c : Core) -> (d : Int) -> Maybe Core
+relocated p offset slots at placed c d = case c of
+  CVar i n -> if i >= d then Just (CVar (placed + d - 1 - moved p offset (at - 1 - (i - d))) n) else Nothing
+  COpaque u n -> (case M.lookup u slots of
+    Just s -> Just (CVar (placed + d - 1 - s) n)
+    Nothing -> Nothing)
+  _ -> Nothing
+
+linkedLets : (ps : List Package) -> (offsets : List Int) -> (slots : Map Int Int) -> List (String, Core) ! Checks
+linkedLets (p :: ps) (o :: os) slots = V.appendL (letsOf p o slots 0 p.pkCode.cdLets) (linkedLets ps os slots)
+linkedLets ps os slots = Nil
+
+letsOf : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (k : Int) -> (ls : List (Int, String, Core)) -> List (String, Core) ! Checks
+letsOf p offset slots k Nil = Nil
+letsOf p offset slots k ((u, name, rhs) :: rest) = (name, relocate p offset slots (p.pkCode.cdBase + k) rhs) :: letsOf p offset slots (k + 1) rest
+
+-- The prelude's recursive definitions, which are the same in every
+-- package and no package's own: the root's, as its prelude `let`s are.
+preludeRecDefs : (ps : List Package) -> (ds : List RecDef) -> List RecDef
+preludeRecDefs ps Nil = Nil
+preludeRecDefs ps (d :: rest) = if anyHas ps d.rdUnique then preludeRecDefs ps rest else d :: preludeRecDefs ps rest
+
+anyHas : (ps : List Package) -> (u : Int) -> Bool
+anyHas Nil u = False
+anyHas (p :: rest) u = (u >= p.pkFirst and u < p.pkNext) or anyHas rest u
+
+linkedRecDefs : (ps : List Package) -> (offsets : List Int) -> (slots : Map Int Int) -> List RecDef ! Checks
+linkedRecDefs (p :: ps) (o :: os) slots = V.appendL (recDefsOf p o slots p.pkCode.cdRecDefs) (linkedRecDefs ps os slots)
+linkedRecDefs ps os slots = Nil
+
+recDefsOf : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (ds : List RecDef) -> List RecDef ! Checks
+recDefsOf p offset slots Nil = Nil
+recDefsOf p offset slots (d :: rest) =
+  { d | rdLvl = moved p offset d.rdLvl, rdCore = relocate p offset slots d.rdLvl d.rdCore } :: recDefsOf p offset slots rest
+
+wrapAll : (body : Core) -> (lets : List (String, Core)) -> Core
+wrapAll body Nil = body
+wrapAll body ((x, rhs) :: rest) = CLet x rhs (wrapAll body rest)
+
+letUniques : (ps : List Package) -> List Int
+letUniques Nil = Nil
+letUniques (p :: rest) = V.appendL (firstsOfLets p.pkCode.cdLets) (letUniques rest)
+
+firstsOfLets : (ls : List (Int, String, Core)) -> List Int
+firstsOfLets Nil = Nil
+firstsOfLets ((u, x, c) :: rest) = u :: firstsOfLets rest
+
+-- (a package's definition has a value exactly when computing it has no
+-- effects)
+pureOf : (ps : List Package) -> (acc : Map Int Bool) -> Map Int Bool
+pureOf Nil acc = acc
+pureOf (p :: rest) acc = pureOf rest (valuedIn p.pkConstants acc)
+
+valuedIn : (cs : List Imported) -> (acc : Map Int Bool) -> Map Int Bool
+valuedIn Nil acc = acc
+valuedIn (c :: rest) acc = valuedIn rest (case c.cValue of { Just v -> M.insert c.cUnique True acc; Nothing -> acc })
+
+symbolsOf : (ps : List Package) -> (acc : Map Int (String, String)) -> Map Int (String, String)
+symbolsOf Nil acc = acc
+symbolsOf (p :: rest) acc = symbolsOf rest (insertAll p.pkCode.cdSymbols acc)
+
+declareLocals : (t : Tc) -> (ps : List Package) -> (offsets : List Int) -> () ! Checks
+declareLocals t (p :: ps) (o :: os) = let _ = declareLocalsOf t p o p.pkCode.cdRecDefs in declareLocals t ps os
+declareLocals t ps os = ()
+
+declareLocalsOf : (t : Tc) -> (p : Package) -> (offset : Int) -> (ds : List RecDef) -> () ! Checks
+declareLocalsOf t p offset Nil = ()
+declareLocalsOf t p offset (d :: rest) =
+  let _ = (case d.rdTy of
+    Just ty -> declareLocal t d.rdUnique d.rdLvl (zonked p.pkCode.cdSolutions ty) (\(l : Int) -> moved p offset l)
+    Nothing -> ()) in
+  declareLocalsOf t p offset rest
+
+-- Declare the recursive definition `u`, inside another, of type `ty`,
+-- said where `at` variables were in scope, as linking has put it: the
+-- variable at each level `l` is now at `movedTo l` (`Typer::declare_local`).
+@pub
+declareLocal : (t : Tc) -> (u : Int) -> (at : Int) -> (ty : Core) -> (movedTo : (l : Int) -> Int) -> () ! Checks
+declareLocal t u at ty movedTo =
+  let env = movedEnv at 0 movedTo Nil in
+  setRef t.constants (M.insert u (eval t env ty) (getRef t.constants))
+
+-- The environment of `at` variables, each the one at its moved level,
+-- innermost first.
+movedEnv : (at : Int) -> (l : Int) -> (movedTo : (l : Int) -> Int) -> (acc : List Value) -> List Value ! Div
+movedEnv at l movedTo acc = if l >= at then acc else movedEnv at (l + 1) movedTo (V.vvar (movedTo l) "x" :: acc)
+
+-- What checking the program found wrong, by kind.
+@pub
+checkedErrors : (ck : Checked) -> List String ! Checks
+checkedErrors ck = getRef ck.ckTc.errors

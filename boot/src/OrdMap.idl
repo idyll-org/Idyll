@@ -137,3 +137,21 @@ delete key (Node h l at x r) = case compare key at of
 foldr : {k v b : Type} -> (f : ((key : k) -> (val : v) -> (acc : b) -> b ! e)) -> (z : b) -> (m : Map k v) -> b ! e
 foldr f z Tip = z
 foldr f z (Node h l key val r) = foldr f (f key val (foldr f z r)) l
+
+-- The keys, in order.
+@pub
+keys : {k v : Type} -> (m : Map k v) -> List k
+keys m = firstsOf (toList m)
+
+firstsOf : {k v : Type} -> (ps : List (k, v)) -> List k
+firstsOf Nil = Nil
+firstsOf ((key, val) :: rest) = key :: firstsOf rest
+
+-- The values, in the order of their keys.
+@pub
+values : {k v : Type} -> (m : Map k v) -> List v
+values m = secondsOf (toList m)
+
+secondsOf : {k v : Type} -> (ps : List (k, v)) -> List v
+secondsOf Nil = Nil
+secondsOf ((key, val) :: rest) = val :: secondsOf rest
