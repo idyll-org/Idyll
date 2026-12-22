@@ -978,8 +978,8 @@ one `Ord` is rejected when used with another (`std.rs`).
 `examples/rps` run, the last tested by feeding it input.
 All three run (2026-10-28), in `examples/`; their tests, until `@test`,
 are what `idyll-driver/tests/examples.rs` expects each to print:
-- `tour`, but for its `BigInt` line, which waits on `BigInt`; its sieve is
-  written in a linear array, threaded through, rather than in a `runSt`.
+- `tour`, its sieve written in a linear array, threaded through, rather
+  than in a `runSt`; its `BigInt` line since `Std.Num.BigInt` (2026-12-21).
 - `rps`, fed its moves both by `Std.Console.withInput` (`--demo`, the
   machine's moves seeded) and on its standard input.
 - `miniml`, in four passes, type variables `Ref`s; two unbound
@@ -1489,8 +1489,10 @@ repository.
   primitive 64-bit integer, untagged, wrapping, in registers.
   Idyll's REPL, AxCut machine (since retired), reference interpreter and type checker all
   compute that way now (`Prim::on_ints` in `idyllic-builtins`); a literal
-  that does not fit is a parse error. `BigInt` comes later, as a type of
-  its own.
+  that does not fit is a parse error. `BigInt` is a type of its own,
+  `Std.Num.BigInt` (2026-12-21), written in Idyll over arrays of 31-bit
+  limbs; Glade and Silo have big integers of their own, which it could be
+  lowered to later, and Karatsuba's multiplication is for then too.
 
 *Done when:* Idyll's corpus and tutorial run on Glade and on Silo with the
 same answers as the back end's reference interpreter (`cut-corpus/`,

@@ -13,6 +13,7 @@
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
 --   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
 --                     in Idyll, from the four operations
+--   Num.BigInt        integers as large as memory allows, which never wrap
 --   Num.Nat           the natural numbers, which types compute with, and
 --                     proofs about them
 --   Num.Fin           Fin n, the naturals below n: safe indices
