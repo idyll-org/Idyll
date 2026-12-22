@@ -392,8 +392,8 @@ Error: type mismatch
 Error: 300 does not fit in an Int8
    │ ╰── an Int8 is from -128 to 127
 > (-1 : UInt8)
-Error: -1 does not fit in an UInt8
-   │ ╰── an UInt8 is from 0 to 255
+Error: -1 does not fit in a UInt8
+   │ ╰── a UInt8 is from 0 to 255
 ```
 
 A float is shown with a fraction, always, `2.0`, the same in the REPL and

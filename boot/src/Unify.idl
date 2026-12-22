@@ -320,7 +320,6 @@ coefficientsSame p q Nil = True
 coefficientsSame p q (k :: rest) = G.eq (V.coefficient p k) (V.coefficient q k) and coefficientsSame p q rest
 
 litUnify : (t : Tc) -> (x : Lit) -> (y : Lit) -> Bool ! Checks
-litUnify t (LFloat a) (LFloat b) = let _ = T.unsupported t "floats compared" in a == b
 litUnify t x y = C.litSame x y
 
 unifyArgs : (t : Tc) -> (l : Int) -> (xs : List Value) -> (ys : List Value) -> Bool ! Checks
