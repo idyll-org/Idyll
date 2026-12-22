@@ -1236,6 +1236,32 @@ fn boot_lowers_as_this_compiler_does() {
     );
 }
 
+/// What the corpus has none of, lowered: the natives with no primitive
+/// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
+/// `make_ffi`), the runtime's tuples made and taken apart.
+const LOWER_CORNERS: &[&str] = &[
+    // a command run with a variable of its own: `envVar`, `processStatus`, `processStdout`, `processStderr`
+    "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
+    // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`
+    "use Std.Ffi as F\n\nmain : () -> () ! Process\nmain _ = case F.own () of\n  Ok lib -> (case F.function lib \"labs\" of\n    Ok f -> (case F.callInt f (F.Arg.Int 3 :: F.Arg.Float 1.5 :: F.Arg.String \"x\" :: Nil) of\n      Ok n -> (case F.callString f Nil of\n        Ok s -> (case F.callFloat f Nil of { Ok x -> (); Err e -> () })\n        Err e -> ())\n      Err e -> ())\n    Err e -> ())\n  Err e -> ()\n",
+];
+
+#[test]
+fn boot_lowers_the_corners_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    let programs: Vec<(String, String)> =
+        LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
+        |src| lowered(&prelude, src),
+        |d| d.to_string(),
+    );
+}
+
 #[test]
 #[ignore]
 fn lowering_stats() {

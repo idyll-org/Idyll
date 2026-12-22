@@ -19,7 +19,7 @@ come here (*front/'s features, to port*, below).
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1248 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 77 corners, and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
-| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1090 it does not (an error, or nothing to run); none is left `(unsupported ..)` |
+| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on 2 corners of the natives only Std uses |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
@@ -557,8 +557,10 @@ it stands on, nor `copies.rs`.
 
 Nothing of the corpus is left `(unsupported ..)`: boot/ agrees with the
 Rust lowering, byte for byte, on all 827 programs it lowers and the 21 it
-refuses. What is left beyond it is what the corpus has none of: a program
-built to be debugged (its positions and names), and what C may call.
+refuses. The natives only Std's `Ffi` and `Process` use, which no program
+of the corpus calls, are held to it in 2 corners (`LOWER_CORNERS`). What
+is left beyond it is what the corpus has none of: a program built to be
+debugged (its positions and names), and what C may call.
 
 ## front/'s features, to port
 
