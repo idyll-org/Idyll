@@ -37,6 +37,7 @@ stdSources =
   ("Fs", includeStr "../../lib/Std/src/Fs.idl") ::
   ("Function", includeStr "../../lib/Std/src/Function.idl") ::
   ("Hash", includeStr "../../lib/Std/src/Hash.idl") ::
+  ("Http", includeStr "../../lib/Std/src/Http.idl") ::
   ("Json", includeStr "../../lib/Std/src/Json.idl") ::
   ("Log", includeStr "../../lib/Std/src/Log.idl") ::
   ("Macro", includeStr "../../lib/Std/src/Macro.idl") ::
@@ -45,6 +46,7 @@ stdSources =
   ("Ffi", includeStr "../../lib/Std/src/Ffi.idl") ::
   ("Maybe", includeStr "../../lib/Std/src/Maybe.idl") ::
   ("Num.BigInt", includeStr "../../lib/Std/src/Num/BigInt.idl") ::
+  ("Net", includeStr "../../lib/Std/src/Net.idl") ::
   ("Num.Bits", includeStr "../../lib/Std/src/Num/Bits.idl") ::
   ("Num.Fin", includeStr "../../lib/Std/src/Num/Fin.idl") ::
   ("Num.Float", includeStr "../../lib/Std/src/Num/Float.idl") ::
@@ -69,8 +71,10 @@ stdSources =
   ("Test", includeStr "../../lib/Std/src/Test.idl") ::
   ("Test.Fuzz", includeStr "../../lib/Std/src/Test/Fuzz.idl") ::
   ("Test.Property", includeStr "../../lib/Std/src/Test/Property.idl") ::
+  ("Terminal", includeStr "../../lib/Std/src/Terminal.idl") ::
   ("Thread", includeStr "../../lib/Std/src/Thread.idl") ::
   ("Time", includeStr "../../lib/Std/src/Time.idl") ::
+  ("Tls", includeStr "../../lib/Std/src/Tls.idl") ::
   ("Tuple", includeStr "../../lib/Std/src/Tuple.idl") ::
   ("Void", includeStr "../../lib/Std/src/Void.idl") ::
   ("Yield", includeStr "../../lib/Std/src/Yield.idl") ::

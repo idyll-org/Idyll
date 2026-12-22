@@ -3325,7 +3325,7 @@ waiting l env head given params remaining result =
     HCon s -> SCut (PCon s all) (KVar k)
     HPerform s any ->
       let kk = (if any then fromAny l env (givenBack l env result) (KVar k) else KVar k) in
-      SPerform s all kk
+      SPerform s all (untupled l s kk)
     HPrimOp op True ->
       let x = name l "x" in
       let r = givenBack l env result in
@@ -3866,6 +3866,51 @@ findPreludeCtor : (l : Lw) -> (nm : String) -> (cs : List (Int, CtorInfo)) -> Ma
 findPreludeCtor l nm Nil = Nothing
 findPreludeCtor l nm ((u, c) :: rest) = if c.ciName == nm and isPrelude l u then Just (u, c.ciData) else findPreludeCtor l nm rest
 
+-- `k`, given what a runtime operation answers with the IR's own tuple
+-- (`docs/CUT.md`) as the prelude's type says it is: `Net.tcpAccept`'s
+-- `(i64, str)`, inside its `Ok`, as a `Pair`; `Terminal.terminalSize`'s
+-- `(i64, i64)` as a `Pair`; `Terminal.readKey`'s `(i64, str, i64)` as a
+-- `TerminalEvent`. What a handler of the program's own answers is that
+-- already, and goes to `k` as it is (`untupled`).
+untupled : (l : Lw) -> (op : Symbol) -> (k : Consumer) -> Consumer ! Checks
+untupled l op k =
+  if op.symPackage != "Prelude" then k
+  else case untupledShape op.symPath of
+    Nothing -> k
+    Just (ctor, reps, inOk) -> (case preludeCtor l ctor of
+      Nothing -> k
+      Just con ->
+        let fields = namedEach l "f" reps in
+        let kept = namedEach l "g" reps in
+        let made = PCon con (bndVars fields) in
+        let r = name l "r" in
+        if inOk then
+          (case (preludeCtor l "Ok", preludeCtor l "Err") of
+            (Just ok, Just err) ->
+              let t = name l "t" in
+              let e = name l "e" in
+              let inner = eitherTupled t fields kept con (PCon ok (made :: Nil)) (PVar r) k in
+              let arms = Arm { armCtor = Just err, armFields = bnd e QStr :: Nil, armBody = SCut (PVar r) k } :: Arm { armCtor = Just ok, armFields = bnd t QPtr :: Nil, armBody = inner } :: Nil in
+              KMuTilde (bnd r QPtr) (SCut (PVar r) (KCase arms))
+            _ -> k)
+        else KMuTilde (bnd r QPtr) (eitherTupled r fields kept con made (PVar r) k))
+
+-- `whole`, matched: the runtime's tuple made `gives` (what `k` is given in
+-- its place), or the constructor given on as it is.
+eitherTupled : (whole : String) -> (fields : List Bnd) -> (kept : List Bnd) -> (con : Symbol) -> (gives : Producer) -> (asIs : Producer) -> (k : Consumer) -> Statement
+eitherTupled whole fields kept con gives asIs k =
+  SCut (PVar whole) (KCase (Arm { armCtor = Nothing, armFields = fields, armBody = SCut gives k } :: Arm { armCtor = Just con, armFields = kept, armBody = SCut asIs k } :: Nil))
+
+untupledShape : (path : List String) -> Maybe (String, List Rep, Bool)
+untupledShape ("Net" :: "tcpAccept" :: Nil) = Just ("Pair", QI64 :: QStr :: Nil, True)
+untupledShape ("Terminal" :: "terminalSize" :: Nil) = Just ("Pair", QI64 :: QI64 :: Nil, False)
+untupledShape ("Terminal" :: "readKey" :: Nil) = Just ("TerminalEvent", QI64 :: QStr :: QI64 :: Nil, False)
+untupledShape path = Nothing
+
+namedEach : (l : Lw) -> (h : String) -> (reps : List Rep) -> List Bnd ! Checks
+namedEach l h Nil = Nil
+namedEach l h (r :: rest) = let x = name l h in bnd x r :: namedEach l h rest
+
 -- The rest of `native`: a native that is the runtime's primitive `op`.
 nativePrim : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : String) -> (args : List Core) -> (k : Consumer) -> (params : List Param) -> (op : String) -> (infoParams : Int) -> Statement ! Checks
 nativePrim l env whole u nn args k params op infoParams =
@@ -3992,7 +4037,7 @@ perform l env whole u info args wants k =
           let r = name l "r" in
           let thenS = applyArgs l env (PVar r) later Nil k in
           KMuTilde (bnd r QPtr) thenS) in
-      SPerform s ps kk)
+      SPerform s ps (untupled l s kk))
 
 opErasedParams : (toldT : List (Int, Int)) -> (i : Int) -> (n : Int) -> List Param
 opErasedParams toldT i n = if i >= n then Nil else (case findTold toldT i of
@@ -4951,7 +4996,8 @@ pushShow l sym x k body =
 -- The prelude's operations that are the runtime's, by name.
 nativeOps : List (String, String)
 nativeOps =
-  ("putStr", "Console.writeOutput") :: ("putErr", "Console.writeError") :: ("readLine", "Console.readLine") :: ("readExact", "Console.readExact") ::
+  ("putStr", "Console.writeOutput") :: ("putErr", "Console.writeError") :: ("readLine", "Console.readLine") ::
+  ("rawMode", "Console.rawMode") :: ("readKey", "Console.readKey") :: ("terminalSize", "Console.terminalSize") :: ("readExact", "Console.readExact") ::
   ("readToString", "Fs.readToString") :: ("readBytes", "Fs.readBytes") :: ("writeString", "Fs.writeString") :: ("writeBytes", "Fs.writeBytes") ::
   ("appendString", "Fs.appendString") :: ("removeFile", "Fs.removeFile") ::
   ("createDir", "Fs.createDir") :: ("createDirAll", "Fs.createDirAll") :: ("removeDir", "Fs.removeDir") :: ("removeDirAll", "Fs.removeDirAll") ::
@@ -4961,7 +5007,11 @@ nativeOps =
   ("removeEnv", "Process.removeEnv") :: ("isTerminal", "Process.isTerminal") :: ("ffiOpen", "Process.ffiOpen") :: ("ffiSymbol", "Process.ffiSymbol") ::
   ("ffiAlloc", "Process.ffiAlloc") :: ("ffiFree", "Process.ffiFree") :: ("ffiWriteInts", "Process.ffiWriteInts") :: ("ffiReadInts", "Process.ffiReadInts") ::
   ("ffiWriteFloats", "Process.ffiWriteFloats") :: ("ffiReadFloats", "Process.ffiReadFloats") :: ("ffiReadText", "Process.ffiReadText") ::
-  ("ffiFailure", "Process.ffiFailure") :: ("ffiCall", "Process.ffiCall") :: ("spawnCaptured", "Process.spawn") :: ("spawnInherited", "Process.status") ::
+  ("ffiFailure", "Process.ffiFailure") :: ("ffiCall", "Process.ffiCall") ::
+  ("tcpListen", "Net.tcpListen") :: ("tcpAccept", "Net.tcpAccept") :: ("tcpConnect", "Net.tcpConnect") :: ("tcpRead", "Net.tcpRead") ::
+  ("tcpWrite", "Net.tcpWrite") :: ("tcpClose", "Net.tcpClose") :: ("tcpTimeout", "Net.tcpTimeout") :: ("tcpLocalPort", "Net.tcpLocalPort") ::
+  ("netResolve", "Net.resolve") :: ("tlsConnect", "Net.tlsConnect") :: ("tlsAccept", "Net.tlsAccept") ::
+  ("spawnCaptured", "Process.spawn") :: ("spawnInherited", "Process.status") ::
   ("nextInt", "Random.nextInt") :: ("intBetween", "Random.intBetween") :: ("nextSeed", "Random.nextSeed") :: ("secureBytes", "Entropy.secureBytes") ::
   ("now", "Time.now") :: ("monotonic", "Time.monotonic") :: ("sleep", "Time.sleep") :: ("fail", "Test.fail") :: ("logAt", "Log.logAt") :: Nil
 
