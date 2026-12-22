@@ -1546,7 +1546,14 @@ impl Checker {
         // once for them all)
         self.sharing(|| {
             for (k, v) in (first..).zip(old) {
-                new_env = new_env.push(self.substitute(l, env, v));
+                // (a slot a `let` defined is its term again, of the values
+                // before it, which share what they have in common: read
+                // back, it would be spelled out whole)
+                let v = match &ctx.binders[k].def {
+                    Some(def) => self.eval(&new_env, def),
+                    None => self.substitute(l, env, v),
+                };
+                new_env = new_env.push(v);
                 next.types[k].1 = self.substitute(l, env, ctx.slot_ty(k).clone());
                 if sigma.contains_key(&k) {
                     next.binders[k].info = BinderInfo::Defined;

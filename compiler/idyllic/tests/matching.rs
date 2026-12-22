@@ -566,6 +566,32 @@ fn matching_on_a_definition_that_uses_its_argument_often_is_done_at_once() {
     assert_eq!(checked_within(src, std::time::Duration::from_secs(2)), Vec::<String>::new());
 }
 
+// A match on a variable sets what it is in everything defined after it, and
+// a definition there was read back and evaluated again: as a tree, which a
+// `let` that uses the one before it twice doubles. A definition is now
+// evaluated again from its term, sharing the values before it. In a
+// function with effects, each `look` is opaque, so each `case` refines the
+// rest: ten of them took about forty minutes, eight a minute and a half
+// (Lingua's resolver, a path worked out of a url and then looked at).
+#[test]
+fn matching_after_definitions_that_use_the_one_before_twice_is_done_at_once() {
+    let depth = 10;
+    let mut src = String::from(
+        "use Std.Path as Path\n\nlook : String -> Result String () ! Fs\nlook s = if exists s then Ok () else Err s\n\n\
+         chain : String -> Bool -> Result String () ! Fs\nchain d0 offline =\n  let\n",
+    );
+    for k in 1..=depth {
+        src += &format!("    d{k} = if offline then Path.join d{p} d{p} else d{p}\n    r{k} = look d{k}\n", p = k - 1);
+    }
+    src += "  in";
+    for k in 1..=depth {
+        let indent = " ".repeat(2 + 4 * (k - 1));
+        src += &format!("\n{indent}case r{k} of\n{indent}  Err e -> Err e\n{indent}  Ok _ ->");
+    }
+    src += " Ok ()\n";
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(10)), Vec::<String>::new());
+}
+
 // A recursion that ends is not unfolded on data made of literals alone, to
 // judge another: what it computes from them calls nothing of the other's,
 // and it may be a picture a pixel at a time (Mira's RetroDunk), or a count

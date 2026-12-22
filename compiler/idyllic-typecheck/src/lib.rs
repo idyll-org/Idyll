@@ -1108,6 +1108,15 @@ struct Binder {
     /// Whether it is an auto binder, which a search for an auto argument
     /// may find (see [`auto`]).
     auto: bool,
+    /// For a slot a `let` defined, the term it was defined by, in the
+    /// context of the slots before it: what matching evaluates again when
+    /// it learns what a variable before it is (see `Checker::refine`), in
+    /// place of reading its value back. A value is the term with every
+    /// definition it uses unfolded, so read back it is as large as all of
+    /// them together, each spelled out once for every use: a `let` whose
+    /// value uses the one before twice, and so on, made matching take time
+    /// exponential in how many there were.
+    def: Option<Rc<Core>>,
 }
 
 /// How a name is referred to.
@@ -1235,7 +1244,7 @@ impl Ctx {
         self.lvl += 1;
         self.env = self.env.push(value);
         self.types.push_back((hint.to_string(), ty));
-        self.binders.push_back(Binder { info, key: None, grade: None, auto: false });
+        self.binders.push_back(Binder { info, key: None, grade: None, auto: false, def: None });
     }
 
     /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
@@ -1247,7 +1256,7 @@ impl Ctx {
         self.lvl += 1;
         self.env = self.env.push_later(rhs);
         self.types.push_back((hint.to_string(), ty));
-        self.binders.push_back(Binder { info: BinderInfo::Defined, key: None, grade: None, auto: false });
+        self.binders.push_back(Binder { info: BinderInfo::Defined, key: None, grade: None, auto: false, def: None });
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
@@ -1288,6 +1297,14 @@ impl Ctx {
     /// Extend with a transparent definition, which unfolds during unification.
     fn define(&self, x: &hir::Ident, ty: VTy, value: Rc<Value>) -> Ctx {
         self.extend(x.unique, &x.text, ty, BinderInfo::Defined, value)
+    }
+
+    /// [`Ctx::define`], by the term `def` (here) that `value` is the value
+    /// of: see [`Binder::def`].
+    fn define_by(&self, x: &hir::Ident, ty: VTy, value: Rc<Value>, def: Rc<Core>) -> Ctx {
+        let mut next = self.define(x, ty, value);
+        next.binders[self.lvl].def = Some(def);
+        next
     }
 
     /// Extend with a definition whose value the types may not know.

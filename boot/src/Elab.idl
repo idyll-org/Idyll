@@ -2158,7 +2158,7 @@ checkNonRec t ctx x sigM rhs =
       let _ = (if top then closeDefinition t ctx else ()) in
       let bound = (case does of
         Just effects -> T.defineOpaque ctx (idUnique x) (idText x) ty
-        Nothing -> T.define ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC)) in
+        Nothing -> T.defineBy ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC) rhsC) in
       (bound, PNonRec (maybeU (idUnique x)) usage, Just (idText x, rhsC))
 
 inferNonRec : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (rhs : HTerm) -> (top : Bool) -> (Core, Value, Usage, Maybe Value) ! Checks
@@ -3623,8 +3623,13 @@ refineFrom t ctx sigma env first Nil k newEnv bs = { ctx | env = newEnv, binders
 refineFrom t ctx sigma env first (v :: rest) k newEnv bs =
   if k < first then refineFrom t ctx sigma env first rest (k + 1) (v :: newEnv) bs
   else
-    let v2 = eval t env (quote t ctx.lvl v) in
     let b = T.binderAt ctx k in
+    -- (a slot a `let` defined is its term again, of the values before it,
+    -- which share what they have in common: read back, it would be spelled
+    -- out whole)
+    let v2 = (case b.bDef of
+      Just def -> eval t newEnv def
+      Nothing -> eval t env (quote t ctx.lvl v)) in
     let ty2 = eval t env (quote t ctx.lvl b.bTy) in
     let b2 = (if M.member k sigma then { b | bTy = ty2, bInfo = Defined } else { b | bTy = ty2 }) in
     refineFrom t ctx sigma env first rest (k + 1) (v2 :: newEnv) (M.insert k b2 bs)
