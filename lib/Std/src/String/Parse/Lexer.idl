@@ -18,6 +18,7 @@ use Std.Char as Ch
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
 use Std.String as S
+use Std.Num.Float as F
 use Std.Ordering (Ordering)
 use Std.Ordering.Ordering.*
 
@@ -92,28 +93,31 @@ octal = P.label "an octal integer" (P.map (digitsIn 8) (P.takeWhile1P "an octal 
 hexadecimal : Parser String Int
 hexadecimal = P.label "a hexadecimal integer" (P.map (digitsIn 16) (P.takeWhile1P "a hexadecimal digit" Ch.isHexDigit))
 
-@terminating
-powTen : (n : Int) -> Float
-powTen n = if n <= 0 then 1.0 else 10.0 * powTen (n - 1)
-
-scale : (x : Float) -> (e : Int) -> Float
-scale x e = if e >= 0 then x * powTen e else x / powTen (0 - e)
-
-fractionOf : (chunk : String) -> Float
-fractionOf chunk = toFloat (digitsIn 10 chunk) / powTen (S.charLength chunk)
-
 sign : Parser String Int
 sign = P.option 1 (P.alt (P.mapTo 1 (C.char '+')) (P.mapTo (0 - 1) (C.char '-')))
 
+-- How large a power of ten is let grow: past every float, and more than any
+-- text has digits to make up for.
+exponentLimit : Int
+exponentLimit = 1000000000000
+
+exponentDigits : Parser String Int
+exponentDigits =
+  let grow = \(acc : Int) (c : Char) -> if acc > exponentLimit then acc else acc * 10 + digitOf c in
+  P.label "an integer" (P.map (\(ds : String) -> V.foldl grow 0 (V.fromArray (stringToChars ds))) digits)
+
+-- `e7`, `E-3`, `e+2`: the power of ten. One too long for an `Int` stops at
+-- `exponentLimit`, rather than wrapping round to a small one.
 exponent : Parser String Int
-exponent = P.skipThen (P.satisfy (\(c : Char) -> if c == 'e' then True else c == 'E')) (P.lift2 (\(s : Int) (n : Int) -> s * n) sign decimal)
+exponent = P.skipThen (P.satisfy (\(c : Char) -> if c == 'e' then True else c == 'E')) (P.lift2 (\(s : Int) (n : Int) -> s * n) sign exponentDigits)
 
+-- The float the text stands for, to the last bit: see `F.fromDecimal`.
 floatOf : (whole : String) -> (frac : Maybe String) -> (e : Int) -> Float
-floatOf whole frac e = scale (toFloat (digitsIn 10 whole) + fractionOr frac) e
+floatOf whole frac e = let decimals = decimalsOf frac in F.fromDecimal (whole ++ decimals) (e - S.byteLength decimals)
 
-fractionOr : (frac : Maybe String) -> Float
-fractionOr (Just ds) = fractionOf ds
-fractionOr Nothing = 0.0
+decimalsOf : (frac : Maybe String) -> String
+decimalsOf (Just ds) = ds
+decimalsOf Nothing = ""
 
 exponentAfter : (frac : Maybe String) -> Parser String Int
 exponentAfter (Just ds) = P.option 0 exponent
@@ -141,7 +145,7 @@ signed sc p =
 @pub
 signedFloat : {a : Type} -> (sc : Parser String a) -> (p : Parser String Float) -> Parser String Float
 signedFloat sc p =
-  let s = P.alt (P.mapTo (\(x : Float) -> x) (C.char '+')) (P.mapTo (\(x : Float) -> 0.0 - x) (C.char '-')) in
+  let s = P.alt (P.mapTo (\(x : Float) -> x) (C.char '+')) (P.mapTo (\(x : Float) -> x * (0.0 - 1.0)) (C.char '-')) in
   P.apply (P.option (\(x : Float) -> x) (lexeme sc s)) p
 
 -- --- characters ----------------------------------------------------------------

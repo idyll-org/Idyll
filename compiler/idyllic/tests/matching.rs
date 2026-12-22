@@ -452,6 +452,97 @@ fn counting_up_and_then_down_again_may_not_end() {
     );
 }
 
+// To see a recursive group's calls, its bodies are normalised, every
+// definition they call inlined. `f1 i = let a = f0 i in let b = f0 (a + i) in
+// a + b` uses its argument many times over, `f2` uses `f1`'s result as many,
+// and so on: spelt out as a tree, `f6 x` has `x` in it 3^64 times. The check
+// shares what is shared, and so takes no longer than checking the chain.
+
+/// `f0` to `f{depth}`, each using its argument twice and the one before's
+/// result twice, and with effects (incidental), as `Std` has them.
+fn chain(depth: usize) -> String {
+    let mut src = String::from("f0 : Int -> Int ! {Console, Fs}\nf0 i = let u = putStrLn \"x\" in if exists \"a\" then i + 1 else i\n\n");
+    for k in 1..=depth {
+        src += &format!("f{k} : Int -> Int ! {{Console, Fs}}\nf{k} i =\n  let a = f{} i in\n  let b = f{} (a + i) in\n  a + b\n\n", k - 1, k - 1);
+    }
+    src
+}
+
+/// The diagnostics of checking `src`, if it is done within a time and a
+/// memory that a tree of 3^64 nodes is far beyond. A check that is not
+/// stops the tests here, rather than go on taking memory.
+fn checked_within_bounds(src: String) -> Vec<String> {
+    within_bounds(src, "checking", |src| diags(&pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false })))
+}
+
+/// What `work` makes of `src`, if it is done within 20 seconds and 1 GB more
+/// memory than there was; the tests stop here if it is not.
+fn within_bounds<T: Send + 'static>(src: String, doing: &str, work: fn(&str) -> T) -> T {
+    use std::time::{Duration, Instant};
+    // (the standard library compiled first, so as not to count it)
+    work("x = 1\n");
+    let rss = || std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).map(|pages| pages * 4096);
+    let (most_time, most_memory) = (Duration::from_secs(20), rss().unwrap_or(0) + (1 << 30));
+    let (done, finished) = std::sync::mpsc::channel();
+    let shown = src.clone();
+    std::thread::Builder::new().stack_size(64 << 20).spawn(move || done.send(work(&src))).expect("a thread");
+    let start = Instant::now();
+    loop {
+        match finished.recv_timeout(Duration::from_millis(50)) {
+            Ok(made) => return made,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("{shown}\n{doing} panicked"),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if start.elapsed() > most_time || rss().is_some_and(|now| now > most_memory) {
+            eprintln!("{shown}\n{doing} this took more than {most_time:?}, or 1 GB more memory: stopping");
+            std::process::exit(1);
+        }
+    }
+}
+
+#[test]
+fn a_recursion_through_a_chain_of_definitions_is_checked_without_spelling_it_out() {
+    let ended = "main : () -> () ! Eff\nmain () = printInt (loop 2 1)\n";
+    // a call of the chain's in a recursive call's argument...
+    let src = format!("{}loop : Int -> Int -> Int ! {{Console, Fs}}\nloop n acc = if n <= 0 then acc else loop (n - 1) (f6 acc)\n\n{ended}", chain(6));
+    assert_eq!(checked_within_bounds(src), Vec::<String>::new());
+    // ...a recursive call in the chain's argument...
+    let src = format!("{}loop : Int -> Int -> Int ! {{Console, Fs}}\nloop n acc = if n <= 0 then acc else f6 (loop (n - 1) acc)\n\n{ended}", chain(6));
+    assert_eq!(checked_within_bounds(src), Vec::<String>::new());
+    // ...one that does not end, said so...
+    let src = format!("{}loop : Int -> Int -> Int ! {{Console, Fs}}\nloop n acc = if n <= 0 then acc else loop n (f6 acc)\n\n{ended}", chain(6));
+    assert_eq!(
+        checked_within_bounds(src),
+        ["loop may not terminate: no argument gets smaller on every round of its recursion, so it has the effect Div"]
+    );
+    // ...and a recursion local to another definition (judged as nested)
+    let local = "main : () -> () ! Eff\nmain () =\n  let go : Int -> Int -> Int ! {Console, Fs} = \\n acc -> if n <= 0 then acc else go (n - 1) (f6 acc) in\n  printInt (go 2 1)\n";
+    assert_eq!(checked_within_bounds(format!("{}{local}", chain(6))), Vec::<String>::new());
+}
+
+#[test]
+fn a_chain_of_definitions_each_calling_the_one_before_twice_is_lowered_without_unfolding_it() {
+    // lowering asks for the type of each `let` (several times over), and
+    // used to evaluate its value too: `f(K-1)`'s body, so `f(K-2)`'s twice,
+    // and so on, 2^K times, into a sum of 2^K stuck `+`s that every `+`
+    // built on it walked again. At these depths that was minutes.
+    let lowered = |src: &str| {
+        let out = pipeline::compile(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+        (diags(&out), out.cut.is_some())
+    };
+    let pure = |depth: usize| {
+        let mut src = String::from("f0 : Int -> Int\nf0 i = i + 1\n\n");
+        for k in 1..=depth {
+            src += &format!("f{k} : Int -> Int\nf{k} i =\n  let a = f{} i in\n  let b = f{} (a + i) in\n  a + b\n\n", k - 1, k - 1);
+        }
+        src + &format!("main : () -> () ! Eff\nmain () = printInt (f{depth} 1)\n")
+    };
+    assert_eq!(within_bounds(pure(11), "lowering", lowered), (Vec::<String>::new(), true));
+    // (with effects, as the check's chain above)
+    let eff = format!("{}main : () -> () ! Eff\nmain () = printInt (f12 1)\n", chain(12));
+    assert_eq!(within_bounds(eff, "lowering", lowered), (Vec::<String>::new(), true));
+}
+
 #[test]
 fn a_case_on_a_stuck_comparison_is_stuck_not_anything() {
     // it used to evaluate to the error value, which unifies with anything
@@ -508,4 +599,27 @@ fn an_implicit_pattern_where_none_is_to_match_is_an_error() {
     let misplaced = "no implicit argument is here to match: `{p}` matches an implicit argument, and `@{p}` an auto one, where the type has one next";
     rejects("f : Int -> Int\nf {x} = x\n", &[misplaced]);
     rejects("f : Int -> Int -> Int\nf x {y} = x\n", &[misplaced]);
+}
+
+// `of` is a keyword only where it ends a `case`'s scrutinee, and a name
+// everywhere else. In a scrutinee, an `of` straight after the `case` or
+// after a `.` is a name, and one anywhere else goes in parentheses.
+#[test]
+fn of_is_a_name_where_it_ends_no_scrutinee() {
+    let of_fn = "of : Int -> Int\nof n = n * 2\n\n";
+    assert_eq!(result(&format!("{of_fn}of 4")), "8 : Int");
+    assert_eq!(result(&format!("{of_fn}case of 2 of\n  4 -> of 10\n  _ -> 0\n")), "20 : Int");
+    assert_eq!(result(&format!("{of_fn}case 1 + (of 2) of\n  5 -> 1\n  _ -> 0\n")), "1 : Int");
+    // a parameter named `of` opens no block
+    assert_eq!(result("g : Int -> Int\ng of = of + 1\n\nh : Int\nh = 2\n\ng h"), "3 : Int");
+    // a field, read in a scrutinee
+    assert_eq!(
+        result("record Span = { of : Int, to : Int }\n\ns : Span\ns = Span { of = 1, to = 3 }\n\ncase s.of of\n  1 -> s.to\n  _ -> 0\n"),
+        "3 : Int"
+    );
+    // nested cases, each with its own `of`
+    assert_eq!(
+        result(&format!("{of_fn}case (case of 1 of\n  2 -> 3\n  _ -> 4) of\n  3 -> case 5 of\n    of -> of\n  _ -> 0\n")),
+        "5 : Int"
+    );
 }

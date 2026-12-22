@@ -11,10 +11,9 @@
 //     scripts/install.sh put it; and a checkout of the repository open in the
 //     editor, whose driver cargo builds at `target/release/idyll`.
 //
-//  2. **Finding the wrong one.** An `idyll` with no `lsp` -- every one, until
-//     the compiler written in Idyll (boot/) has a language server; front/,
-//     the old compiler that had one, is gone -- fails as a server that
-//     silently never answers. So `PATH` is searched first, a program put
+//  2. **Finding the wrong one.** An `idyll` with no `lsp` -- one older than
+//     the Rust driver's server -- fails as a server that silently never
+//     answers. So `PATH` is searched first, a program put
 //     there being the one meant, and each candidate is asked whether it
 //     serves before it is chosen. In a directory, `idyll-front` (what
 //     install.sh once called front/'s) and `Idyll` are tried after `idyll`.

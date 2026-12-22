@@ -412,3 +412,32 @@ fn the_commands_say_json_and_fail_only_on_what_they_cannot_read() {
     assert!(json.contains("\"declaration\": \"value:xs\", \"type\": \"List Int\""), "{json}");
     assert!(json.contains("\"module\": \"Std.Collections.List\", \"name\": \"map\""), "{json}");
 }
+
+/// A package of derives (docs/ELAB.md), and one whose module uses one: what
+/// the derive wrote is bound, in a file of its own, and nothing it wrote is
+/// placed in the module's text.
+#[test]
+fn what_a_derive_writes_is_bound_and_never_in_the_file() {
+    let root = scratch("derived");
+    let derives = root.join("Derives");
+    write(&derives.join("Idyll.toml"), "[package]\nname = \"Derives\"\nversion = \"0.1.0\"\n");
+    write(
+        &derives.join("src/Lib.idl"),
+        "use Std.Elab (Data, Decl, Elab)\nuse Std.Elab.Decl.*\nuse Std.Elab as E\n\n\
+         @pub\nderiveCount : Data -> List Decl ! Elab\n\
+         deriveCount d = Source (\"@pub\\ncount\" ++ E.dataName d ++ \" : Int\\ncount\" ++ E.dataName d ++ \" = 2\") :: Nil\n",
+    );
+    let app = root.join("App");
+    write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDerives = { path = \"../Derives\" }\n");
+    let main = "use Derives (deriveCount)\n\n@derive(Count)\ndata Light = Red | Green\n\ntwice : Int\ntwice = countLight * 2\n";
+    write(&app.join("src/Main.idl"), main);
+    let found = names_of(&app.join("src/Main.idl"));
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    for d in &found.definitions {
+        assert!(d.span.1 <= main.len() && main[d.span.0..d.span.1] == d.name, "{} at {:?} is not written there", d.name, d.span);
+    }
+    for r in &found.references {
+        assert!(r.span.1 <= main.len(), "a reference at {:?} is outside the file", r.span);
+    }
+    assert!(found.definitions.iter().all(|d| d.name != "countLight"), "the derived definition is not the file's");
+}

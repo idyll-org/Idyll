@@ -164,11 +164,20 @@ derivedOf (Just ts) other = Nothing
 
 derivedAll : (d : Data) -> (at : Int) -> (ts : List String) -> (k : Int) -> Maybe (List Item)
 derivedAll d at Nil k = Just Nil
-derivedAll d at (t :: rest) k = case derived d at t k of
-  Nothing -> Nothing
-  Just i -> case derivedAll d at rest (k + 1) of
-    Just is -> Just (i :: is)
-    Nothing -> Nothing
+derivedAll d at (t :: rest) k =
+  if builtinDerive t
+    then (case derived d at t k of
+      Nothing -> Nothing
+      Just i -> case derivedAll d at rest (k + 1) of
+        Just is -> Just (i :: is)
+        Nothing -> Nothing)
+    else derivedAll d at rest k
+
+-- The traits `@derive` writes instances of itself. Any other name is a derive
+-- written in Idyll (docs/ELAB.md), which the pipeline runs after parsing:
+-- the parser leaves it to that.
+builtinDerive : (t : String) -> Bool
+builtinDerive t = t == "Display" or t == "Debug" or t == "PartialEq" or t == "PartialOrd"
 
 -- ---------------------------------------------------------------------------
 -- Derived instances

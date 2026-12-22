@@ -111,10 +111,15 @@ enum Meant {
 /// The renames to make: every place the name at byte `at` of the file is
 /// written, as `to`. Refuses, saying why, as the module docs say.
 pub fn rename(read: &Read, at: usize, to: &str) -> Result<Vec<Edit>, String> {
+    rename_in(read, read.this, at, to)
+}
+
+/// [`rename`], of the name at byte `at` of module `this` of the package.
+pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Edit>, String> {
     let analysis = read.analyse(None, false);
     let index = Index::new(read, &analysis);
-    let this = read.this;
     let text = &read.modules[this].text;
+    let file = if this == read.this { read.file.clone() } else { relative(&read.modules[this].disk) };
 
     // the name there: the innermost written over the byte, or ending at it
     let here = index
@@ -123,7 +128,7 @@ pub fn rename(read: &Read, at: usize, to: &str) -> Result<Vec<Edit>, String> {
         .min_by_key(|o| o.span.1 - o.span.0)
         .or_else(|| index.in_module(this).filter(|o| o.span.1 == at).min_by_key(|o| o.span.1 - o.span.0))
         .copied()
-        .ok_or_else(|| format!("there is no name at byte {at} of {}", read.file))?;
+        .ok_or_else(|| format!("there is no name at byte {at} of {file}"))?;
     let old = &text[here.span.0..here.span.1];
     let unique = if here.binds { index.defined_at(this, here.span).unwrap_or(here.unique) } else { here.unique };
     if !index.own.contains(&unique) {
@@ -134,7 +139,7 @@ pub fn rename(read: &Read, at: usize, to: &str) -> Result<Vec<Edit>, String> {
         return Err(format!("`{old}` is defined outside the package, in {whose}, and cannot be renamed here"));
     }
     if index.info.get(&unique).is_some_and(|i| i.kind == Kind::Instance && i.text.starts_with('#')) {
-        return Err(format!("there is no name at byte {at} of {}: an instance with no name of its own", read.file));
+        return Err(format!("there is no name at byte {at} of {file}: an instance with no name of its own"));
     }
     check_name(old, to)?;
 
