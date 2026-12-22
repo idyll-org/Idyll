@@ -112,7 +112,10 @@ pub fn build_debuggable(entry: &Path, profile: Profile, opts: &Options) -> Build
         reported: compiled.reported,
         package,
         compiled: compiled.compiled,
-        fingerprint: Some(compiled.fingerprints[root]),
+        // None: its Cut has positions and names a plain build's has not, so
+        // the Cut cache, keyed by this, must neither give it a plain build's
+        // Cut nor keep its own for a plain build to take.
+        fingerprint: None,
     }
 }
 
