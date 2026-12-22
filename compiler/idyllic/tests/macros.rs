@@ -73,6 +73,7 @@ use Std.Macro.Datum.*
 use Std.Macro.Loc.*
 use Std.Macro as M
 use Std.Collections.List as L
+use Std.String as S
 
 -- `vec![a, b, c]`: the list of them
 @pub
@@ -154,6 +155,23 @@ pair : List TokenTree -> List TokenTree ! Expand
 pair ts = case M.splitOn "," ts of
   (a :: b :: Nil) -> quote! { ($a, $b) }
   _ -> M.fail "expected two"
+
+-- `labels!(a, b)`: a string of fresh names, one for each, through `L.map`,
+-- whose effects are a variable
+@pub
+labels : List TokenTree -> List TokenTree ! Expand
+labels ts = Str (S.join " " (L.map (\(t : TokenTree) -> M.fresh (M.text t)) (L.filter (\(t : TokenTree) -> M.isPunct "," t == False) ts))) Nowhere :: Nil
+
+-- `doubler! {}`: declares the pattern macro `twice`
+@pub
+doubler : List TokenTree -> List TokenTree ! Expand
+doubler ts = Code "-- written by doubler!\n\nmacro twice where\n  ($x:tt) => $x + $x\n" :: Nil
+
+-- `typed! { k = 7 }`: `k : Int` and `k = 7`, made up and passed through
+@pub
+typed : List TokenTree -> List TokenTree ! Expand
+typed (Word n at :: Punct "=" eq :: value) = Code "@pub" :: M.punct ";" :: Word n at :: Code ": Int" :: M.punct ";" :: Word n at :: Code "=" :: value
+typed ts = M.fail "expected name = value"
 
 @pub
 notAMacro : Int
@@ -259,4 +277,20 @@ fn a_pattern_macro_writes_declarations_and_repeats() {
 fn a_pattern_macro_says_when_no_rule_matches() {
     let errs = errors("macro two where\n  ($a:tt $b:tt) => $a + $b\n\ntwo!(1)\n");
     assert!(errs.iter().any(|e| e.contains("no rule of two matches 1")), "{errs:#?}");
+}
+
+#[test]
+fn a_macro_may_call_functions_whose_effects_are_a_variable() {
+    assert_eq!(value("use Macros (labels)\n\nlabels!(a, b)\n"), "\"a'0 b'1\"");
+}
+
+#[test]
+fn a_macro_may_declare_a_pattern_macro() {
+    let root = "use Macros (doubler)\n\nsix : Int\nsix = twice!(3)\n\ndoubler! {}\n\nsix\n";
+    assert_eq!(value(root), "6");
+}
+
+#[test]
+fn made_up_code_and_passed_tokens_make_one_declaration() {
+    assert_eq!(value("use Macros (typed)\n\ntyped! { k = 7 }\n\nk\n"), "7");
 }
