@@ -617,6 +617,7 @@ version = "0.1.0-alpha"
 dependencies = [
  "ariadne",
  "idyllic-span",
+ "serde",
 ]
 
 [[package]]
@@ -701,6 +702,9 @@ dependencies = [
 [[package]]
 name = "idyllic-span"
 version = "0.1.0-alpha"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "idyllic-typecheck"

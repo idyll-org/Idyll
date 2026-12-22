@@ -682,7 +682,7 @@ impl Checker {
 
     fn target_value(&self, ctx: &Ctx, t: &Target) -> Rc<Value> {
         match t {
-            Target::Slot(k) => ctx.value(*k),
+            Target::Slot(k) => ctx.value(self, *k),
             Target::Value(v, _) => v.clone(),
         }
     }
@@ -886,7 +886,7 @@ impl Checker {
                     Rc::new(Core::Lit(against)),
                 ));
                 let is = Rc::new(Value::Lit(lit.clone()));
-                let (yes, yes_usage) = match self.unify_indices(ctx, vec![(ctx.value(k), is)]) {
+                let (yes, yes_usage) = match self.unify_indices(ctx, vec![(ctx.value(self, k), is)]) {
                     Unified::Refined(ctx2, sigma) => {
                         let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
                         differs = self.refined(ctx.lvl, &goal, &goal2);
@@ -917,7 +917,7 @@ impl Checker {
                     Value::LitTy(Builtin::Bool) => {
                         for b in [true, false] {
                             let is = Rc::new(Value::Lit(Lit::Bool(b)));
-                            let Unified::Refined(ctx2, sigma) = self.unify_indices(ctx, vec![(ctx.value(k), is)]) else {
+                            let Unified::Refined(ctx2, sigma) = self.unify_indices(ctx, vec![(ctx.value(self, k), is)]) else {
                                 continue;
                             };
                             let goal2 = self.refine_goal(ctx.lvl, &sigma, &goal);
@@ -1024,7 +1024,7 @@ impl Checker {
     /// be an `a` itself.
     fn tells(&self, outer: Lvl, lvl: Lvl, k: Lvl, sigma: &Option<Env>) -> bool {
         let Some(env) = sigma else { return false };
-        let itself = |j: Lvl| matches!(env.get(lvl - j - 1).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
+        let itself = |j: Lvl| matches!(env.get(lvl - j - 1, self).as_deref(), Some(Value::Rigid(x, _, sp)) if *x == j && sp.is_empty());
         (0..outer).any(|j| j != k && !itself(j))
     }
 
@@ -1152,7 +1152,7 @@ impl Checker {
         let mut eqs: Vec<(Rc<Value>, Rc<Value>)> = args(indices).into_iter().zip(args(result)).collect();
         let spine = delta.iter().map(|(l, _, hint, _)| Elim::App(vvar(*l, hint.clone()))).collect();
         let name = self.ctors[&c].name.clone();
-        eqs.push((ctx.value(k), Rc::new(Value::Opaque(c, name, spine))));
+        eqs.push((ctx.value(self, k), Rc::new(Value::Opaque(c, name, spine))));
         let unified = self.unify_indices(&inner, eqs);
         (inner, delta, unified)
     }
@@ -1222,7 +1222,7 @@ impl Checker {
     /// A case, as the patterns that would match it.
     fn describe(&self, ctx: &Ctx, args: &[Lvl]) -> String {
         let nested = args.len() > 1;
-        args.iter().map(|&l| self.show_pattern(ctx.value(l), nested)).collect::<Vec<_>>().join(" ")
+        args.iter().map(|&l| self.show_pattern(ctx.value(self, l), nested)).collect::<Vec<_>>().join(" ")
     }
 
     fn show_pattern(&self, v: Rc<Value>, nested: bool) -> String {
@@ -1434,7 +1434,7 @@ impl Checker {
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
-        let old: Vec<Rc<Value>> = ctx.env.iter().collect::<Vec<_>>().into_iter().rev().collect();
+        let old: Vec<Rc<Value>> = ctx.env.iter(self).collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
         let mut new_env = Env::empty();
         for (k, v) in old.into_iter().enumerate() {

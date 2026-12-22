@@ -116,7 +116,12 @@ pub fn rename(read: &Read, at: usize, to: &str) -> Result<Vec<Edit>, String> {
 
 /// [`rename`], of the name at byte `at` of module `this` of the package.
 pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Edit>, String> {
+    // Read without checking, unless some name's meaning is the checker's
+    // to choose (a field more than one record has): then the place is
+    // renamed only where the record renamed is the one meant.
     let analysis = read.analyse(None, false);
+    let check = analysis.occurrences.iter().any(|o| o.choice.is_some());
+    let analysis = if check { read.analyse(None, true) } else { analysis };
     let index = Index::new(read, &analysis);
     let text = &read.modules[this].text;
     let file = if this == read.this { read.file.clone() } else { relative(&read.modules[this].disk) };
@@ -235,7 +240,7 @@ pub fn rename_in(read: &Read, this: usize, at: usize, to: &str) -> Result<Vec<Ed
     }
 
     // the package, read again with them: does it mean what it did?
-    let again = read.analyse(Some(&texts), false);
+    let again = read.analyse(Some(&texts), check);
     let after = Index::new(read, &again);
     let moved = |m: usize, pos: usize| -> usize {
         let spans = by_module.get(&m).map_or(&[][..], Vec::as_slice);
