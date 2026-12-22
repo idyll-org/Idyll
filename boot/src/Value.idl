@@ -18,8 +18,8 @@ use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt)
 use Core as C
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 use Std.String as S
 
 @pub

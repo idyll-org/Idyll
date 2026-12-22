@@ -22,8 +22,8 @@ use State.Unfold.*
 use State as T
 use Eval (eval, quote)
 use Positivity (stronglyConnected)
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 
 -- How a call's argument relates to a parameter: 0 unknown, 1 the same,
 -- 2 smaller.
@@ -150,11 +150,9 @@ lambdasUpTo c most = (0, c)
 checkTermination : (t : Tc) -> (ctx : Ctx) -> (members : List (Int, Core)) -> Ends ! Checks
 checkTermination t ctx members = case ends t ctx members of
   Ends e unknown ->
-    let _ = (if e and (if unknown then False else True) and (if anyBound ctx 0 then False else True) then makeTransparent t ctx members else ()) in
+    let _ = (if e and (if unknown then False else True) and (if T.anyBound ctx then False else True) then makeTransparent t ctx members else ()) in
     Ends e unknown
 
-anyBound : (ctx : Ctx) -> (l : Int) -> Bool ! Div
-anyBound ctx l = if l >= ctx.lvl then False else (T.binderAt ctx l).bInfo == Bound or anyBound ctx (l + 1)
 
 makeTransparent : (t : Tc) -> (ctx : Ctx) -> (ms : List (Int, Core)) -> () ! Checks
 makeTransparent t ctx Nil = ()

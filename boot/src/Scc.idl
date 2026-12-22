@@ -28,8 +28,8 @@ use Hir.HOp.*
 use Hir.HEffect.*
 use Hir.HGroup.*
 use Rename (Rn, Renames, Scope)
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 use Std.Sort (sort)
 
 -- A set of uniques.

@@ -18,8 +18,8 @@ use Value.Value.*
 use Value.Elim.*
 use Value as V
 use Hir (HTerm)
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 
 -- What checking does: change the checker's cells, and walk trees.
 @pub
@@ -33,7 +33,7 @@ data Origin = OHole | OInferred String
 -- The type of a metavariable, in the context it was made in: the name and
 -- type of each slot by level, the levels it was applied to, and the type.
 @pub
-data MetaTy = MetaTy (List (String, Value)) (List Int) Value
+data MetaTy = MetaTy Types (List Int) Value
 
 -- Why it was made, its type if known, and the levels it was applied to.
 @pub
@@ -66,9 +66,18 @@ data Entry = Local Int | Const Int Value | Unavailable String
 use Entry.*
 
 -- The typing context: how many slots, their values innermost first, the
--- slots by level, the names, and the slots matching has split.
+-- slots by level, the names, the slots matching has split, and the levels
+-- of the slots no definition gives a value, innermost first (kept, as the
+-- Rust `Ctx::bound` is, so that a metavariable is made without a walk over
+-- every slot of a package's), and each slot as a variable, innermost first
+-- (what a match's substitution is made from).
 @pub
-record Ctx = { lvl : Int, env : List Value, binders : Map Int Binder, names : Map Int Entry, splits : Map Int (Int, List Int) }
+record Ctx = { lvl : Int, env : List Value, binders : Map Int Binder, names : Map Int Entry, splits : Map Int (Int, List Int), bound : List Int, idEnv : List Value }
+
+-- The name and type of each slot of a context, by level, as a
+-- metavariable keeps them: how many, and the slots.
+@pub
+record Types = { tyCount : Int, tySlots : Map Int Binder }
 
 -- A use that had to fit a grade still being worked out.
 @pub
@@ -206,8 +215,9 @@ record Tc = {
   autoGiven : Ref Bool,
   -- the instances being unfolded (see `Eval.opened`)
   opening : Ref (List Int),
-  -- what checking the prelude found, for whoever is debugging this checker
-  log : Ref (List String),
+  -- what checking the prelude found, for whoever is debugging this checker,
+  -- and the top-level definitions' values (in one cell, as `overloads`)
+  aside : Ref Aside,
   nested : Ref (List Nested),
   recClosed : Ref Int,
   -- the definitions reported as not seen to end
@@ -220,6 +230,30 @@ record Tc = {
   -- what is known and still to be decided of linear types (`linear.rs`)
   linears : Ref Linears
 }
+
+-- What checking the prelude found, latest first; and the values of the
+-- top-level definitions, by unique (the Rust `globals`): the
+-- builtins' and the primitives', each top-level definition's as it is
+-- entered, and the transparent definitions of the packages depended on, by
+-- which a dependency's closed terms name them (`Core.COpaque`).
+@pub
+record Aside = { aLog : List String, aGlobals : Map Int Value }
+
+@pub
+logLine : (t : Tc) -> (line : String) -> () ! Checks
+logLine t line = let a = getRef t.aside in setRef t.aside { a | aLog = line :: a.aLog }
+
+@pub
+logOf : (t : Tc) -> List String ! Checks
+logOf t = (getRef t.aside).aLog
+
+@pub
+globals : (t : Tc) -> Map Int Value ! Checks
+globals t = (getRef t.aside).aGlobals
+
+@pub
+setGlobals : (t : Tc) -> (m : Map Int Value) -> () ! Checks
+setGlobals t m = let a = getRef t.aside in setRef t.aside { a | aGlobals = m }
 
 -- A type parameter given a type that may be linear, to something that may
 -- hold a value of it more than once (the Rust `LinearWant`): the level, the
@@ -304,7 +338,7 @@ newTc prelude firstUnique = Tc {
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
   linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
@@ -327,7 +361,7 @@ copyTc t = Tc {
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
   positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -390,6 +424,7 @@ restoreTc t s =
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
   let _ = setRef t.overloads (getRef s.overloads) in
   let _ = setRef t.linears (getRef s.linears) in
+  let _ = setGlobals t (globals s) in
   setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------
@@ -458,7 +493,7 @@ freshKey t =
 
 @pub
 emptyCtx : Ctx
-emptyCtx = Ctx { lvl = 0, env = Nil, binders = M.empty, names = M.empty, splits = M.empty }
+emptyCtx = Ctx { lvl = 0, env = Nil, binders = M.empty, names = M.empty, splits = M.empty, bound = Nil, idEnv = Nil }
 
 @pub
 unknownInfo : (i : Info) -> Bool
@@ -476,7 +511,8 @@ binderAt ctx l = case M.lookup l ctx.binders of
 @pub
 grow : (ctx : Ctx) -> (hint : String) -> (ty : Value) -> (info : Info) -> (value : Value) -> Ctx
 grow ctx hint ty info value =
-  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ctx.binders, names = ctx.names, splits = ctx.splits }
+  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ctx.binders, names = ctx.names, splits = ctx.splits,
+    bound = if unknownInfo info then ctx.lvl :: ctx.bound else ctx.bound, idEnv = V.vvar ctx.lvl hint :: ctx.idEnv }
 
 @pub
 extend : (ctx : Ctx) -> (unique : Maybe Int) -> (hint : String) -> (ty : Value) -> (info : Info) -> (value : Value) -> Ctx ! Div
@@ -486,7 +522,7 @@ extend ctx unique hint ty info value =
     Nothing -> next
     Just u ->
       let b = binderAt next ctx.lvl in
-      Ctx { lvl = next.lvl, env = next.env, binders = M.insert ctx.lvl { b | bKey = Just u } next.binders, names = M.insert u (Local ctx.lvl) next.names, splits = next.splits }
+      Ctx { lvl = next.lvl, env = next.env, binders = M.insert ctx.lvl { b | bKey = Just u } next.binders, names = M.insert u (Local ctx.lvl) next.names, splits = next.splits, bound = next.bound, idEnv = next.idEnv }
 
 -- An opaque binder, named by the unique `u` if it has one (`-1` for none).
 @pub
@@ -547,13 +583,26 @@ alias ctx u l = if u < 0 then ctx else { ctx | names = M.insert u (Local l) ctx.
 -- The slots no definition gives a value, by level.
 @pub
 boundLevels : (ctx : Ctx) -> List Int ! Div
-boundLevels ctx = boundFrom ctx 0
+boundLevels ctx = V.reverseL ctx.bound
 
-boundFrom : (ctx : Ctx) -> (l : Int) -> List Int ! Div
-boundFrom ctx l =
-  if l >= ctx.lvl then Nil
-  else if unknownInfo (binderAt ctx l).bInfo then l :: boundFrom ctx (l + 1)
-  else boundFrom ctx (l + 1)
+-- Whether a slot is `Bound` (not a definition's, whether its value is
+-- known or not).
+@pub
+anyBound : (ctx : Ctx) -> Bool ! Div
+anyBound ctx = boundAmong ctx ctx.bound
+
+boundAmong : (ctx : Ctx) -> (ls : List Int) -> Bool ! Div
+boundAmong ctx Nil = False
+boundAmong ctx (l :: rest) = if (binderAt ctx l).bInfo == Bound then True else boundAmong ctx rest
+
+-- The slots no definition gives a value, of those of `bs`, innermost
+-- first: what a context whose binders are `bs` has for `bound`.
+@pub
+boundIn : (bs : Map Int Binder) -> (ls : List Int) -> List Int
+boundIn bs Nil = Nil
+boundIn bs (l :: rest) = case M.lookup l bs of
+  Just b -> if unknownInfo b.bInfo then l :: boundIn bs rest else boundIn bs rest
+  Nothing -> l :: boundIn bs rest
 
 -- The value in a slot.
 @pub
@@ -562,8 +611,32 @@ valueAt ctx l = V.envGet ctx.env (ctx.lvl - l - 1)
 
 -- Every slot's name and type, by level.
 @pub
-typesOf : (ctx : Ctx) -> List (String, Value) ! Div
-typesOf ctx = typesFrom ctx 0
+typesOf : (ctx : Ctx) -> Types
+typesOf ctx = Types { tyCount = ctx.lvl, tySlots = ctx.binders }
+
+-- The same, as a list.
+@pub
+typesList : (ctx : Ctx) -> List (String, Value) ! Div
+typesList ctx = typesFrom ctx 0
+
+@pub
+typesCount : (ts : Types) -> Int
+typesCount ts = ts.tyCount
+
+-- A list of slots' names and types, by level, as a metavariable keeps
+-- them.
+@pub
+typesFromList : (xs : List (String, Value)) -> Types
+typesFromList xs = pushAll (Types { tyCount = 0, tySlots = M.empty }) xs
+
+pushAll : (ts : Types) -> (xs : List (String, Value)) -> Types
+pushAll ts Nil = ts
+pushAll ts ((x, ty) :: rest) = pushAll (typesPush ts x ty) rest
+
+-- One more slot, the innermost.
+@pub
+typesPush : (ts : Types) -> (x : String) -> (ty : Value) -> Types
+typesPush ts x ty = Types { tyCount = ts.tyCount + 1, tySlots = M.insert ts.tyCount (Binder { bInfo = Bound, bName = x, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ts.tySlots }
 
 typesFrom : (ctx : Ctx) -> (l : Int) -> List (String, Value) ! Div
 typesFrom ctx l = if l >= ctx.lvl then Nil else (let b = binderAt ctx l in (b.bName, b.bTy) :: typesFrom ctx (l + 1))
@@ -573,7 +646,11 @@ typesFrom ctx l = if l >= ctx.lvl then Nil else (let b = binderAt ctx l in (b.bN
 prefix : (ctx : Ctx) -> (l : Int) -> Ctx ! Div
 prefix ctx l =
   if l >= ctx.lvl then ctx
-  else Ctx { lvl = l, env = V.envOuter ctx.env (ctx.lvl - l), binders = keepBelow l (M.toList ctx.binders) M.empty, names = ctx.names, splits = keepSplits l (M.toList ctx.splits) M.empty }
+  else Ctx { lvl = l, env = V.envOuter ctx.env (ctx.lvl - l), binders = keepBelow l (M.toList ctx.binders) M.empty, names = ctx.names, splits = keepSplits l (M.toList ctx.splits) M.empty, bound = belowL l ctx.bound, idEnv = V.envOuter ctx.idEnv (ctx.lvl - l) }
+
+belowL : (l : Int) -> (ls : List Int) -> List Int
+belowL l Nil = Nil
+belowL l (k :: rest) = if k < l then k :: belowL l rest else belowL l rest
 
 keepBelow : (l : Int) -> (bs : List (Int, Binder)) -> (acc : Map Int Binder) -> Map Int Binder
 keepBelow l Nil acc = acc
@@ -585,9 +662,12 @@ keepSplits l ((k, s) :: rest) acc = keepSplits l rest (if k < l then M.insert k 
 
 -- The `i`th of a list of a context's slots' types.
 @pub
-typeAt : (types : List (String, Value)) -> (k : Int) -> Maybe (String, Value) ! Div
-typeAt Nil k = Nothing
-typeAt (t :: rest) k = if k == 0 then Just t else typeAt rest (k - 1)
+typeAt : (types : Types) -> (k : Int) -> Maybe (String, Value) ! Div
+typeAt types k =
+  if k < 0 or k >= types.tyCount then Nothing
+  else (case M.lookup k types.tySlots of
+    Just b -> Just (b.bName, b.bTy)
+    Nothing -> Nothing)
 
 @pub
 member : (x : Int) -> (xs : List Int) -> Bool

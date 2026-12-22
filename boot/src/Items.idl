@@ -57,14 +57,14 @@ data Attr
   | ANative
   | ATerminating
   | ATest
-  | AExport
+  | AExport (Maybe String) Bool
   | AHint
   | ALinear
   | ADerive (List String)
 
 -- An item with what its attributes say: how visible it is, and whether it
 -- is `@terminating`, `@linear` came before it, `@hint`, `@test`, `@export`.
-record At = { item : Item, avis : Maybe Visibility, aterm : Bool, alin : Bool, ahint : Bool, atest : Bool, aexport : Bool }
+record At = { item : Item, avis : Maybe Visibility, aterm : Bool, alin : Bool, ahint : Bool, atest : Bool, aexport : Maybe (Maybe String, Bool) }
 
 use Item.*
 use Attr.*
@@ -91,7 +91,7 @@ isSome (Just x) = True
 
 -- What the attributes say of the item, or `Nothing` for what is wrong with
 -- them: one given twice, or on an item it does not go on.
-record Seen = { sseq : Maybe (String, String), svis : Maybe Visibility, snative : Bool, sterm : Bool, stest : Bool, shint : Bool, slin : Bool, sderive : Maybe (List String), sexport : Bool }
+record Seen = { sseq : Maybe (String, String), svis : Maybe Visibility, snative : Bool, sterm : Bool, stest : Bool, shint : Bool, slin : Bool, sderive : Maybe (List String), sexport : Maybe (Maybe String, Bool) }
 
 seen : (attrs : List Attr) -> (s : Seen) -> Maybe Seen
 seen Nil s = Just s
@@ -101,17 +101,17 @@ seen (ANative :: rest) s = if s.snative then Nothing else seen rest { s | snativ
 seen (ATerminating :: rest) s = if s.sterm then Nothing else seen rest { s | sterm = True }
 seen (ATest :: rest) s = if s.stest then Nothing else seen rest { s | stest = True }
 seen (AHint :: rest) s = if s.shint then Nothing else seen rest { s | shint = True }
-seen (AExport :: rest) s = if s.sexport then Nothing else seen rest { s | sexport = True }
+seen (AExport name extract :: rest) s = if isSome s.sexport then Nothing else seen rest { s | sexport = Just (name, extract) }
 seen (ALinear :: rest) s = seen rest { s | slin = True }
 seen (ADerive ts :: rest) s = if isSome s.sderive then Nothing else seen rest { s | sderive = Just ts }
 
 attributed : (attrs : List Attr) -> (item : Item) -> Maybe At
-attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, snative = False, sterm = False, stest = False, shint = False, slin = False, sderive = Nothing, sexport = False }) of
+attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, snative = False, sterm = False, stest = False, shint = False, slin = False, sderive = Nothing, sexport = Nothing }) of
   Nothing -> Nothing
   Just s -> case nativeOf s item of
     Nothing -> Nothing
     Just item2 ->
-      if (s.sterm or s.shint or s.stest or s.sexport) and not (isSig item2) then Nothing
+      if (s.sterm or s.shint or s.stest or isSome s.sexport) and not (isSig item2) then Nothing
       else case visible s item2 of
         Nothing -> Nothing
         Just item3 -> case derivedOf s.sderive item3 of
@@ -122,7 +122,7 @@ attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, 
 nativeOf : (s : Seen) -> (item : Item) -> Maybe Item
 nativeOf s item =
   if not s.snative then (case item of
-    IExpr e -> if isSome s.svis or s.sterm or s.shint or s.stest or s.sexport then (case signatureOf e of { Just sig -> Just (IDecl sig); Nothing -> Just item }) else Just item
+    IExpr e -> if isSome s.svis or s.sterm or s.shint or s.stest or isSome s.sexport then (case signatureOf e of { Just sig -> Just (IDecl sig); Nothing -> Just item }) else Just item
     _ -> Just item)
   else case item of
     IDecl (Sig f ty) -> Just (IDecl (Native f ty))
@@ -655,7 +655,7 @@ atWord w a = via (right (just KAt) (word KLower w)) (\x -> a)
 
 -- `@export`, `@export(name)`, and `@extract` likewise.
 exportAttr : (w : String) -> P Attr
-exportAttr w = via (right (just KAt) (right (word KLower w) (optional (parens lower)))) (\x -> AExport)
+exportAttr w = via (right (just KAt) (right (word KLower w) (optional (parens lower)))) (\x -> AExport x (w == "extract"))
 
 deriveAttr : P Attr
 deriveAttr = via (right (just KAt) (right (word KLower "derive") (parens (sepBy True False upper (just KComma))))) ADerive
@@ -670,7 +670,7 @@ item e i n =
   (bind (both (many attribute) what) (\p -> case p of
     (attrs, it) -> case attributed attrs it of
       Just a -> pure a
-      Nothing -> complain (At { item = IDecl (Sig "_" THole), avis = Nothing, aterm = False, alin = False, ahint = False, atest = False, aexport = False }))) e i n
+      Nothing -> complain (At { item = IDecl (Sig "_" THole), avis = Nothing, aterm = False, alin = False, ahint = False, atest = False, aexport = Nothing }))) e i n
 
 -- A program: its items, in the block the layout pass wraps it in.
 @pub
@@ -682,7 +682,7 @@ top e i n = (left (laidOut (items item)) end) e i n
 -- ---------------------------------------------------------------------------
 
 empty : Program
-empty = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil }
+empty = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil, exports = Nil }
 
 snoc : {a : Type} -> (xs : List a) -> (x : a) -> List a
 snoc xs x = appendList xs (x :: Nil)
@@ -712,14 +712,17 @@ buildFrom (a :: rest) nested p0 =
     IDecl d ->
       let f = definedBy d in
       let p2 = { p | vis = (case a.avis of { Just v -> snoc p.vis (f, v); Nothing -> p.vis }), terminating = (if a.aterm then snoc p.terminating f else p.terminating), hints = (if a.ahint then snoc p.hints f else p.hints), decls = snoc p.decls d } in
-      buildFrom rest nested p2
+      -- (what C may call, by the name it calls it by; `@extract` is for a
+      -- back end of its own)
+      let p3 = (case a.aexport of { Just (Just c, False) -> { p2 | exports = snoc p2.exports (f, c) }; Just (Nothing, False) -> { p2 | exports = snoc p2.exports (f, f) }; _ -> p2 }) in
+      buildFrom rest nested p3
     IUse u -> buildFrom rest nested { p | uses = snoc p.uses u }
     IFixity -> buildFrom rest nested p
     IInstance ds name named ->
       let p2 = { p | hints = (if named then p.hints else snoc p.hints name), terminating = snoc p.terminating name, vis = (case a.avis of { Just v -> snoc p.vis (name, v); Nothing -> p.vis }), decls = appendList p.decls ds } in
       buildFrom rest nested p2
     IModule name inner ->
-      if isSome a.avis or a.aterm or a.alin or a.ahint or a.atest or a.aexport then Nothing
+      if isSome a.avis or a.aterm or a.alin or a.ahint or a.atest or isSome a.aexport then Nothing
       else (case build inner True of
         Just m -> buildFrom rest nested { p | modules = snoc p.modules (name, m) }
         Nothing -> Nothing)
