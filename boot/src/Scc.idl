@@ -287,7 +287,7 @@ sccEach (b :: rest) = sccBind b :: sccEach rest
 
 -- A `let`'s bindings, regrouped: `scc_groups`.
 sccLet : (bs : List HBind) -> List (HGroup HBind) ! {Mut, Div}
-sccLet bs = sccBinds M.empty M.empty (sccEach bs)
+sccLet bs = sccBinds M.empty M.empty M.empty (sccEach bs)
 
 -- ---------------------------------------------------------------------------
 -- Tarjan's algorithm
@@ -366,19 +366,23 @@ placesOf (b :: rest) i acc = placesOf rest (i + 1) (if uniqueOf b < 0 then acc e
 placesIn : (index : Map Int Int) -> (s : Uniques) -> List Int
 placesIn index s = sort (M.foldr (\(u : Int) (yes : Bool) (acc : List Int) -> case M.lookup u index of { Just i -> i :: acc; Nothing -> acc }) Nil s)
 
-edgesOf : (index : Map Int Int) -> (bs : List HBind) -> (i : Int) -> (acc : Map Int (List Int)) -> Map Int (List Int) ! Div
-edgesOf index Nil i acc = acc
-edgesOf index (b :: rest) i acc = edgesOf index rest (i + 1) (M.insert i (placesIn index (freeBind b)) acc)
+-- What a binding mentions, and what `needs` says it needs besides.
+edgesOf : (index : Map Int Int) -> (needs : Map Int (List Int)) -> (bs : List HBind) -> (i : Int) -> (acc : Map Int (List Int)) -> Map Int (List Int) ! Div
+edgesOf index needs Nil i acc = acc
+edgesOf index needs (b :: rest) i acc =
+  let mentioned = addAll (at needs (uniqueOf b) Nil) (freeBind b) in
+  edgesOf index needs rest (i + 1) (M.insert i (placesIn index mentioned) acc)
 
 -- Split `bs` into its components, in dependency order, each of `early`
 -- (and what it needs) as far forward as it goes, the projections before
--- the hints.
+-- the hints; each binding needing what `needs` says too (see
+-- `sccModuleWith`).
 @pub
-sccBinds : (hints : Uniques) -> (early : Uniques) -> (bs : List HBind) -> List (HGroup HBind) ! {Mut, Div}
-sccBinds hints early bs =
+sccBinds : (hints : Uniques) -> (early : Uniques) -> (needs : Map Int (List Int)) -> (bs : List HBind) -> List (HGroup HBind) ! {Mut, Div}
+sccBinds hints early needs bs =
   let n = lengthL bs in
   let index = placesOf bs 0 M.empty in
-  let edges = edgesOf index bs 0 M.empty in
+  let edges = edgesOf index needs bs 0 M.empty in
   let byPlace = indexed bs in
   let comps = earlyFirst byPlace edges (tarjan n edges) early hints in
   groupsOf hints byPlace edges comps
@@ -713,11 +717,7 @@ hintsOf ((b, v, h) :: rest) acc = hintsOf rest (if h then addU (uniqueOf b) acc 
 
 supersOf : (ts : List (Id, List Int, List (Int, Int, Int))) -> (acc : Uniques) -> Uniques
 supersOf Nil acc = acc
-supersOf ((t, ps, ms) :: rest) acc = supersOf rest (addAllU ps acc)
-
-addAllU : (us : List Int) -> (acc : Uniques) -> Uniques
-addAllU Nil acc = acc
-addAllU (u :: rest) acc = addAllU rest (addU u acc)
+supersOf ((t, ps, ms) :: rest) acc = supersOf rest (addAll ps acc)
 
 marksOf : (bs : List (HBind, Bool, Bool)) -> (acc : Map Int (Bool, Bool)) -> Map Int (Bool, Bool)
 marksOf Nil acc = acc
@@ -736,11 +736,11 @@ firstOf : (b : (HBind, Bool, Bool)) -> HBind
 firstOf (b, v, h) = b
 
 -- The program's bindings, put in order as one group of the Rust module's.
-topGroups : (m : HModule) -> List (HGroup HBind) ! {Mut, Div}
-topGroups m =
+topGroups : (m : HModule) -> (needs : Map Int (List Int)) -> List (HGroup HBind) ! {Mut, Div}
+topGroups m needs =
   let hints = hintsOf m.mbinds M.empty in
   let early = supersOf m.mtraits hints in
-  sccBinds hints early (mapL (\(b : (HBind, Bool, Bool)) -> sccBind (firstOf b)) m.mbinds)
+  sccBinds hints early needs (mapL (\(b : (HBind, Bool, Bool)) -> sccBind (firstOf b)) m.mbinds)
 
 -- The traits, in the order of their data types.
 traitsIn : (ds : List HData) -> (ts : List (Id, List Int, List (Int, Int, Int))) -> List (Id, List Int, List (Int, Int, Int))
@@ -755,9 +755,16 @@ traitNamed u ((Id x v, ps, ms) :: rest) = if u == v then Just (Id x v, ps, ms) e
 
 @pub
 sccModule : (pre : PreludeOrder) -> (m : HModule) -> Ordered ! {Mut, Div}
-sccModule pre m =
+sccModule pre m = sccModuleWith pre m Nil
+
+-- The same, with each of `extra`, a definition and a hint it needs, as a
+-- dependency of the one on the other, as if it named it: what the checker
+-- found a search to need that nothing names (`scc_module_with`).
+@pub
+sccModuleWith : (pre : PreludeOrder) -> (m : HModule) -> (extra : List (Int, Int)) -> Ordered ! {Mut, Div}
+sccModuleWith pre m extra =
   let marks = marksOf m.mbinds M.empty in
-  let groups = mapL (markGroup marks) (topGroups m) in
+  let groups = mapL (markGroup marks) (topGroups m (needsOf extra M.empty)) in
   let datas = orderDatas (mapL sccData m.mdatas) in
   let effects = mapL sccEffect m.meffects in
   let natives = mapL sccNative m.mnatives in
@@ -767,6 +774,10 @@ sccModule pre m =
       let m2 = { m | mdatas = ds, mtraits = traitsIn ds m.mtraits, meffects = effects, mnatives = natives, mbody = body } in
       Ordered { oModule = m2, oAfter = after, oGroups = gs }
 
+needsOf : (extra : List (Int, Int)) -> (acc : Map Int (List Int)) -> Map Int (List Int)
+needsOf Nil acc = acc
+needsOf ((user, hint) :: rest) acc = needsOf rest (M.insert user (hint :: at acc user Nil) acc)
+
 -- What the program's order wants of the prelude's, from the prelude
 -- renamed as a program (`own`) and the renamer the prelude left
 -- (`base`), whose outermost scope of its own has the uniques the
@@ -774,7 +785,7 @@ sccModule pre m =
 @pub
 preludeOrder : (base : Rn) -> (own : HModule) -> PreludeOrder ! {Mut, Div}
 preludeOrder base own =
-  let gs = topGroups own in
+  let gs = topGroups own M.empty in
   let names = (case getRef base.rOuter of { s :: rest -> s; Nil -> M.empty }) in
   PreludeOrder { poGroups = lengthL gs, poGroupOf = realPlaces names gs 0 M.empty }
 

@@ -357,7 +357,10 @@ impl Checker {
             let Some((core, ty, _)) = ctx.lookup(&x) else { continue };
             let (head, in_error) = self.hint_head(ctx, u, &ty);
             // a hint whose own type is in error was reported there: it has
-            // no head, so it would fit every goal, and make each ambiguous
+            // no head, or is for no type, so it would fit every goal, and
+            // make each ambiguous, or each search go round it as deep as
+            // it goes (an instance for a native outside Std, `PartialEq
+            // (Array a)`, whose `Array` is in error, wanting `PartialEq a`)
             if in_error {
                 continue;
             }
@@ -374,7 +377,10 @@ impl Checker {
             let core = self.called(ctx, u, core);
             let mark = self.mark();
             return match self.apply_candidate(ctx, node, core, ty, wanted, depth) {
-                Some(found) if self.errors.len() == mark.errors => Ok(found),
+                Some(found) if self.errors.len() == mark.errors => {
+                    self.note_ahead(u);
+                    Ok(found)
+                }
                 _ => {
                     self.roll_back(mark);
                     Err(TypeErrorKind::NoInstance { wanted: shown(), deep: false })
@@ -391,7 +397,11 @@ impl Checker {
             1 => {
                 let (u, core, ty) = fitting.pop().expect("one");
                 let core = self.called(ctx, u, core);
-                self.apply_candidate(ctx, node, core, ty, wanted, depth).ok_or_else(|| TypeErrorKind::NoInstance { wanted: shown(), deep: false })
+                let found = self.apply_candidate(ctx, node, core, ty, wanted, depth);
+                if found.is_some() {
+                    self.note_ahead(u);
+                }
+                found.ok_or_else(|| TypeErrorKind::NoInstance { wanted: shown(), deep: false })
             }
             0 => Err(TypeErrorKind::NoInstance { wanted: shown(), deep: false }),
             _ => {
@@ -488,7 +498,7 @@ impl Checker {
     }
 
     /// Where the checker's growing state is, to go back to.
-    fn mark(&self) -> Mark {
+    pub(super) fn mark(&self) -> Mark {
         Mark {
             metas: self.metas.len(),
             errors: self.errors.len(),
@@ -499,12 +509,13 @@ impl Checker {
             deferred: self.deferred.len(),
             deferred_autos: self.deferred_autos.len(),
             deferred_literals: self.deferred_literals.len(),
+            ahead_uses: self.ahead_uses.len(),
             linear_wants: self.linear_wants.len(),
         }
     }
 
     /// Back to `mark`: what was made since forgotten.
-    fn roll_back(&mut self, mark: Mark) {
+    pub(super) fn roll_back(&mut self, mark: Mark) {
         self.metas.truncate(mark.metas);
         // (what `still_open` knows to be solved is only of metas kept)
         self.settled.set(self.settled.get().min(mark.metas));
@@ -516,6 +527,7 @@ impl Checker {
         self.deferred.truncate(mark.deferred);
         self.deferred_autos.truncate(mark.deferred_autos);
         self.deferred_literals.truncate(mark.deferred_literals);
+        self.ahead_uses.truncate(mark.ahead_uses);
         self.linear_wants.truncate(mark.linear_wants);
         // (what those left were waiting on, if it was made since, is
         // forgotten, its number to be another's: they are looked at again)
@@ -562,9 +574,10 @@ impl Checker {
     }
 
     /// What a hint's type `ty` comes to, as [`Checker::head_of`] reads it,
-    /// and whether it has no head for being in error. Read once and kept,
-    /// where nothing it was read from can change: a search is made for each
-    /// method a program calls, and each looks at every hint.
+    /// and whether it has no head, or is for no type, for being in error.
+    /// Read once and kept, where nothing it was read from can change: a
+    /// search is made for each method a program calls, and each looks at
+    /// every hint.
     fn hint_head(&self, ctx: &Ctx, u: usize, ty: &VTy) -> (Head, bool) {
         if let Some(kept) = self.hint_heads.borrow().heads.get(&u) {
             if Rc::ptr_eq(&kept.ty, ty) && kept.unfoldings == self.unfoldings {
@@ -572,7 +585,7 @@ impl Checker {
             }
         }
         let (head, settled) = self.head_settled(ctx.lvl, ty);
-        let (in_error, settled) = if head.0.is_none() {
+        let (in_error, settled) = if head.0.is_none() || head.1.is_none() {
             let quoted = self.quote(ctx.lvl, ty.clone());
             (quoted.mentions_error(), settled && !self.has_unsolved(&quoted))
         } else {
@@ -928,9 +941,9 @@ impl Checker {
 }
 
 /// How far the checker's growing state had grown (see [`Checker::mark`]).
-struct Mark {
-    metas: usize,
-    errors: usize,
+pub(super) struct Mark {
+    pub(super) metas: usize,
+    pub(super) errors: usize,
     postponed: usize,
     opened: usize,
     joins: usize,
@@ -938,6 +951,7 @@ struct Mark {
     deferred: usize,
     deferred_autos: usize,
     deferred_literals: usize,
+    ahead_uses: usize,
     linear_wants: usize,
 }
 
