@@ -268,7 +268,8 @@ fn kind_of(t: &Token) -> Kind {
 /// token, so that what is before that is before the block. A virtual token
 /// comes before trivia that starts where it stands.
 fn lexemes(src: &str, trivia: Vec<Leaf>, laid: &LayoutOutput) -> Vec<Lexeme> {
-    let tokens = &laid.tokens;
+    // a negative number, `-1`, is one token, as the parser reads it
+    let tokens = &idyllic_parser::negative_literals(&laid.tokens);
     let is_virtual = |t: &Token| matches!(t, Token::VLBrace | Token::VRBrace | Token::VSemi);
     // where the next real token starts: where a virtual one stands if it has
     // nothing to move back to
@@ -659,6 +660,8 @@ impl Reader {
         })
     }
 
+    /// A literal (`@token("+")`), `name`, `name = Ctor`, `name = "text"`
+    /// (`@cfg(os = "linux")`), or `name(args)` (`@cfg(all(unix, not(test)))`).
     fn attr_arg(&mut self) -> Read {
         self.node(Kind::AttrArg, |r| {
             // a word (`@pub(pkg)`, `@seq(nil = ..)`), or a literal, which a
@@ -671,11 +674,32 @@ impl Reader {
             if r.at(Token::Eq) {
                 r.node(Kind::AttrValue, |r| {
                     r.advance();
-                    r.ctor_name()
+                    if matches!(r.nth(0), Some(Token::Str(_))) {
+                        r.advance();
+                        Ok(())
+                    } else {
+                        r.ctor_name()
+                    }
                 })?;
+            } else if r.at(Token::LParen) {
+                r.attr_args()?;
             }
             Ok(())
         })
+    }
+
+    /// Whether a `@cfg(..)` starts here: what a field or an operation may
+    /// have before it (a constructor's attributes are [`Self::ctor_attrs`]).
+    fn at_cfg(&self) -> bool {
+        self.at(Token::At) && matches!(self.nth(1), Some(Token::LowerIdent(w)) if w == "cfg")
+    }
+
+    /// `@cfg(..)` on a part of a declaration, on a line of its own.
+    fn cfg_lines(&mut self) -> Read {
+        while self.at_cfg() {
+            self.attr_line()?;
+        }
+        Ok(())
     }
 
     /// An equation, a signature, or the program's expression.
@@ -781,9 +805,15 @@ impl Reader {
         })
     }
 
-    /// `@token("+") @skip`, in front of a constructor
+    /// `@token("+") @skip`, `@cfg(fast)`, in front of a constructor: each a
+    /// `CtorAttr` on the constructor's line, or an `AttrLine` where it is on
+    /// a line of its own in a block of signatures (the layout's `;` after it)
     fn ctor_attrs(&mut self) -> Read {
         while self.at(Token::At) && self.nth_lower(1) {
+            if self.attr_alone() {
+                self.attr_line()?;
+                continue;
+            }
             self.node(Kind::CtorAttr, |r| {
                 r.advance();
                 r.advance();
@@ -794,6 +824,31 @@ impl Reader {
             })?;
         }
         Ok(())
+    }
+
+    /// Whether the attribute that starts here, `@name` or `@name(..)`, has
+    /// a `;` after it, written or the layout's.
+    fn attr_alone(&self) -> bool {
+        let mut i = 2;
+        if self.nth_is(i, Token::LParen) {
+            let mut depth = 0;
+            loop {
+                match self.nth(i) {
+                    Some(Token::LParen) => depth += 1,
+                    Some(Token::RParen) => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    None => return false,
+                    _ => {}
+                }
+                i += 1;
+            }
+            i += 1;
+        }
+        matches!(self.nth(i), Some(Token::Semi | Token::VSemi))
     }
 
     fn ctor_name(&mut self) -> Read {
@@ -827,9 +882,9 @@ impl Reader {
             r.atoms()?;
             r.expect(Token::Eq)?;
             r.expect(Token::LBrace)?;
-            if r.nth_lower(0) {
+            if r.nth_lower(0) || r.at_cfg() {
                 r.field_decl()?;
-                while r.at(Token::Comma) && r.nth_lower(1) {
+                while r.at(Token::Comma) && (r.nth_lower(1) || r.nth_is(1, Token::At)) {
                     r.advance();
                     r.field_decl()?;
                 }
@@ -843,7 +898,8 @@ impl Reader {
 
     fn field_decl(&mut self) -> Read {
         self.node(Kind::FieldDecl, |r| {
-            r.advance();
+            r.cfg_lines()?;
+            r.expect_lower()?;
             r.expect(Token::Colon)?;
             r.term()
         })
@@ -897,6 +953,7 @@ impl Reader {
 
     fn op_sig(&mut self) -> Read {
         self.node(Kind::OpSig, |r| {
+            r.cfg_lines()?;
             if r.at(Token::At) {
                 r.node(Kind::OpAttr, |r| {
                     r.advance();

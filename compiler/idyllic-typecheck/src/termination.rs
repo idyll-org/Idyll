@@ -40,6 +40,16 @@
 //! stuck `case` it would unfold to, which conversion checking could not see
 //! the end of.
 //!
+//! A group's calls are looked for in its bodies normal, with metavariables
+//! solved and definitions put in place, so that a call made through a local
+//! function, or through one given to another, is seen.  Not all the way
+//! normal, though.  A recursive definition already seen to end is not
+//! unfolded there given data made of literals alone ([`Checker::judging`]):
+//! nothing it computes from that can be a call, and what it computes may be
+//! a picture, worked out a pixel at a time.  And a definition put in place
+//! shares what it is given, which a few of them one inside another would
+//! copy exponentially many times ([`Checker::quote_shared`]).
+//!
 //! A group that does not terminate stays opaque, and nothing is reported:
 //! it still runs, it just cannot compute in a type.  (Divergence as an
 //! effect, phase 2 of the roadmap, is what will give that a name.)  Only
@@ -83,6 +93,48 @@ impl Unfold {
     pub(super) fn export(&self, chk: &Checker, ctx: &Ctx, solutions: &[Option<Rc<Core>>]) -> (usize, Rc<Core>) {
         let top = self.env.len();
         (self.arity, chk.close_at(ctx, top + self.arity, top, &self.body.zonked(solutions)))
+    }
+}
+
+thread_local! {
+    /// What has been found to be data, while a group's calls are being
+    /// looked for (see [`Checker::judging`]).
+    static JUDGING: std::cell::RefCell<Option<Judging>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The values found to be data, or not, while a group's calls are looked
+/// for, each kept with its answer, so that its address is not another's
+/// while this lasts.
+#[derive(Default)]
+struct Judging {
+    data: HashMap<*const Value, (Rc<Value>, bool)>,
+}
+
+impl Judging {
+    /// Whether a value is data made of literals alone: a literal or a type
+    /// constant, or a constructor, a primitive, or a recursive definition
+    /// that terminates, applied to such.  What it computes is the same
+    /// wherever it is, and calls nothing but what it names.
+    fn data(&mut self, chk: &Checker, v: &Rc<Value>) -> bool {
+        let at = Rc::as_ptr(v);
+        if let Some((_, answer)) = self.data.get(&at) {
+            return *answer;
+        }
+        let answer = match &**v {
+            Value::Lit(_) | Value::LitTy(_) | Value::Type(_) => true,
+            Value::Opaque(u, _, sp) if chk.ctors.contains_key(u) || chk.transparent.contains_key(u) => {
+                sp.iter().all(|e| matches!(e, Elim::App(a) if self.data(chk, a)))
+            }
+            Value::Prim(_, args) => args.iter().all(|a| self.data(chk, a)),
+            Value::BoxIntro(a) => self.data(chk, a),
+            Value::Flex(m, sp) if sp.is_empty() => match &chk.metas[*m] {
+                super::MetaEntry::Solved(sol, _) => self.data(chk, &sol.clone()),
+                super::MetaEntry::Unsolved(_) => false,
+            },
+            _ => false,
+        };
+        self.data.insert(at, (v.clone(), answer));
+        answer
     }
 }
 
@@ -154,14 +206,14 @@ fn place(s: Slot, n: usize) -> Option<usize> {
 }
 
 /// A variable, or a number, in a comparison.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Atom {
     Var(Lvl),
     Lit,
 }
 
 /// What a branch knows, of a test it is under: `lo < hi`, or `lo <= hi`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 struct Fact {
     lo: Atom,
     hi: Atom,
@@ -216,6 +268,7 @@ impl Checker {
             for (u, core) in members {
                 let (arity, body) = lambdas_of(core);
                 self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: false });
+                self.unfoldings += 1;
             }
         }
         ended
@@ -226,13 +279,41 @@ impl Checker {
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
         // with metavariables solved and definitions inlined, so that calls
         // made through them are seen; what is shared kept so, as inlined
-        // it may be exponentially many times over
-        let bodies: Vec<Rc<Core>> =
-            members.iter().map(|(_, core)| self.quote_shared(ctx.lvl, self.eval(&ctx.env, core))).collect();
+        // it may be exponentially many times over (see the module docs)
+        let bodies: Vec<Rc<Core>> = self.judging(|| {
+            self.sharing(|| members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect())
+        });
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =
             members.iter().zip(&bodies).map(|((u, core), body)| (*u, body, lambdas_of(core).0)).collect();
         Ends { unknown, ..self.all_end(ctx.lvl, &group) }
+    }
+
+    /// While `go` runs, bodies being made normal to look for the calls in
+    /// them: a recursive definition that terminates does not unfold given
+    /// data made of literals alone ([`Judging::data`]).  What it would
+    /// unfold to is data too, the same on every call, and calls nothing but
+    /// what it names, none of which is defined after it; but it may be a
+    /// picture, built a pixel at a time while checking.  So it is left a
+    /// call.  Where a test or a step is a number it computes, which says how
+    /// many times round a recursion goes, it is worked out after all
+    /// ([`Walk::number`]).  What values force to differs here, so nothing
+    /// kept of that around it is used, nor kept after it ([`Checker::apart`]).
+    pub(super) fn judging<T>(&self, go: impl FnOnce() -> T) -> T {
+        let around = JUDGING.with(|j| j.borrow_mut().replace(Judging::default()));
+        let out = self.apart(go);
+        JUDGING.with(|j| *j.borrow_mut() = around);
+        out
+    }
+
+    /// Whether a recursive definition that terminates, given `sp`, may
+    /// unfold: always, but given data (see [`Checker::judging`]).  One that
+    /// is given nothing, an instance, is not data being computed.
+    pub(super) fn may_unfold(&self, sp: &Spine) -> bool {
+        JUDGING.with(|j| match j.borrow_mut().as_mut() {
+            None => true,
+            Some(judging) => sp.is_empty() || !sp.iter().all(|e| matches!(e, Elim::App(a) if judging.data(self, a))),
+        })
     }
 
     /// The same of their bodies, normal in a context of `base`, each with how
@@ -244,6 +325,7 @@ impl Checker {
         let mut calls: HashSet<Call> = HashSet::new();
         let mut counted = Counted::No;
         let mut mentions = HashMap::new();
+        let closed = std::cell::RefCell::new(HashMap::new());
         for (f, (_, body, _)) in group.iter().enumerate() {
             let (n, inner) = lambdas(body, arities[f]);
             let mut walk = Walk {
@@ -258,6 +340,8 @@ impl Checker {
                 calls: &mut calls,
                 mentions: &mut mentions,
                 walked: HashSet::new(),
+                chk: self,
+                closed: &closed,
             };
             walk.term(inner, base + n);
             counted = walk.counted;
@@ -280,6 +364,7 @@ impl Checker {
             if self.hints.contains(u) && !self.transparent.contains_key(u) {
                 let (arity, body) = lambdas_of(core);
                 self.transparent.insert(*u, Unfold { env: ctx.env.clone(), arity, body: body.clone(), on_case: true });
+                self.unfoldings += 1;
             }
         }
     }
@@ -393,6 +478,34 @@ impl Checker {
     }
 }
 
+/// Whether a term under `depth` binders has nothing in it from outside
+/// them, no variable and no metavariable: whether it computes the same
+/// wherever it is.  Each answer is kept in `known`, by the term's address
+/// (it may share its parts).
+fn closed(c: &Core, depth: usize, known: &mut HashMap<(*const Core, usize), bool>) -> bool {
+    let at = (c as *const Core, depth);
+    if let Some(&answer) = known.get(&at) {
+        return answer;
+    }
+    let answer = match c {
+        Core::Var(i, _) => *i < depth,
+        Core::Meta(_) => false,
+        Core::Lam(_, b) => closed(b, depth + 1, known),
+        Core::Let(_, e, b) => closed(e, depth, known) && closed(b, depth + 1, known),
+        Core::Pi { grade, in_type, dom, cod, .. } => {
+            [grade, in_type, dom].into_iter().all(|p| closed(p, depth, known)) && closed(cod, depth + 1, known)
+        }
+        Core::Case(s, alts) => closed(s, depth, known) && alts.iter().all(|a| closed(&a.body, depth + a.vars.len(), known)),
+        _ => {
+            let mut all = true;
+            c.each_child(&mut |p| all = all && closed(p, depth, known));
+            all
+        }
+    };
+    known.insert(at, answer);
+    answer
+}
+
 /// Up to `most` of the lambdas a term starts with: how many, and what is
 /// under them.
 fn lambdas(mut c: &Rc<Core>, most: usize) -> (usize, &Rc<Core>) {
@@ -441,7 +554,7 @@ struct Walk<'a> {
     /// constructor applied to those variables is the variable again, so
     /// `ack (S m) n` passes `ack`'s own first argument back.
     splits: Vec<(usize, Vec<Lvl>, Origin)>,
-    /// what the tests around here say
+    /// what the tests around here say, each once
     facts: Vec<Fact>,
     /// whether a call counts with no test to stop it
     counted: Counted,
@@ -455,6 +568,9 @@ struct Walk<'a> {
     /// the terms walked already, each with what was known there: a term
     /// walked again where the same is known finds the same calls
     walked: HashSet<(*const Core, Lvl, Known)>,
+    chk: &'a Checker,
+    /// which terms have nothing in them from outside (see [`closed`])
+    closed: &'a std::cell::RefCell<HashMap<(*const Core, usize), bool>>,
 }
 
 /// What a walk knows at a term, besides the term: its `origin`, `splits` and
@@ -505,10 +621,7 @@ impl Walk<'_> {
             };
         };
         let Core::App(op, a) = &**f else { return None };
-        let number = |c: &Core| match c {
-            Core::Lit(idyllic_ast::Lit::Int(k)) if *k >= 1 => Some(*k),
-            _ => None,
-        };
+        let number = |c: &Core| self.number(c).filter(|k| *k >= 1);
         match &**op {
             Core::Prim(idyllic_builtins::Prim::IntSub) => Some((self.param(a, lvl)?, -number(b)?)),
             Core::Prim(idyllic_builtins::Prim::IntAdd) => match (self.param(a, lvl), number(b), number(a), self.param(b, lvl)) {
@@ -531,11 +644,42 @@ impl Walk<'_> {
     }
 
     /// A variable or a number, in a comparison.
-    fn atom(c: &Core, lvl: Lvl) -> Option<Atom> {
+    fn atom(&self, c: &Core, lvl: Lvl) -> Option<Atom> {
         match c {
-            Core::Runtime(_, inner) => Self::atom(inner, lvl),
+            Core::Runtime(_, inner) => self.atom(inner, lvl),
             Core::Var(i, _) => Some(Atom::Var(lvl - i - 1)),
-            Core::Lit(idyllic_ast::Lit::Int(_)) => Some(Atom::Lit),
+            _ => self.number(c).map(|_| Atom::Lit),
+        }
+    }
+
+    /// Whether a term has nothing in it from outside: no variable, no
+    /// metavariable (see [`closed`]).
+    fn is_closed(&self, c: &Core) -> bool {
+        closed(c, 0, &mut self.closed.borrow_mut())
+    }
+
+    /// The alternative a `case` on a term with nothing in it from outside
+    /// takes, if it computes to one (see [`Checker::judging`]).
+    fn chosen<'c>(&self, scrutinee: &Core, alts: &'c [CaseAlt]) -> Option<(&'c CaseAlt, Vec<Rc<Value>>)> {
+        if !matches!(scrutinee, Core::App(..)) || !self.is_closed(scrutinee) {
+            return None;
+        }
+        let v = self.chk.sharing(|| self.chk.force(self.chk.eval(&Env::empty(), scrutinee)));
+        self.chk.choose(&v, alts)
+    }
+
+    /// The number a term is: one written, or one that a term with nothing
+    /// in it from outside computes, which was left a call (see
+    /// [`Checker::judging`]).
+    fn number(&self, c: &Core) -> Option<i64> {
+        let computed = match c {
+            Core::Lit(idyllic_ast::Lit::Int(k)) => return Some(*k),
+            Core::Runtime(_, inner) => return self.number(inner),
+            Core::App(..) if self.is_closed(c) => self.chk.sharing(|| self.chk.force(self.chk.eval(&Env::empty(), c))),
+            _ => return None,
+        };
+        match &*computed {
+            Value::Lit(idyllic_ast::Lit::Int(k)) => Some(*k),
             _ => None,
         }
     }
@@ -543,18 +687,18 @@ impl Walk<'_> {
     /// What a test says where it is true, and where it is false: `a < b`,
     /// or else `b <= a`; `not t` (a `case` of `t` giving the other `Bool`)
     /// the other way round.
-    fn condition(c: &Core, lvl: Lvl) -> Option<(Fact, Fact)> {
+    fn condition(&self, c: &Core, lvl: Lvl) -> Option<(Fact, Fact)> {
         match c {
-            Core::Runtime(_, inner) => Self::condition(inner, lvl),
+            Core::Runtime(_, inner) => self.condition(inner, lvl),
             Core::App(f, b) => match &**f {
                 Core::App(op, a) if matches!(**op, Core::Prim(idyllic_builtins::Prim::IntLt)) => {
-                    let (a, b) = (Self::atom(a, lvl)?, Self::atom(b, lvl)?);
+                    let (a, b) = (self.atom(a, lvl)?, self.atom(b, lvl)?);
                     Some((Fact { lo: a, hi: b }, Fact { lo: b, hi: a }))
                 }
                 _ => None,
             },
             Core::Case(scrutinee, alts) => {
-                let (yes, no) = Self::condition(scrutinee, lvl)?;
+                let (yes, no) = self.condition(scrutinee, lvl)?;
                 let gives = |b: bool| {
                     alts.iter().find(|a| a.head == super::core::Head::Bool(b)).and_then(|a| match &*a.body {
                         Core::Lit(idyllic_ast::Lit::Bool(v)) => Some(*v),
@@ -657,11 +801,19 @@ impl Walk<'_> {
     /// gone into, and no term is walked twice with the same known of it: it
     /// would find the same calls, and count as it did (`counted` moves only
     /// away from `No`, and to `Down` from anything).
+    ///
+    /// What the tests around a term say is known of it whatever order they
+    /// came in, and however many times one said it (only whether one did is
+    /// asked): a part held by each branch of a test of a parameter, a test
+    /// inside another, would otherwise be walked again for each way down,
+    /// exponentially many times.
     fn term(&mut self, c: &Core, lvl: Lvl) {
         if !self.mentions_member(c) {
             return;
         }
-        let known = (self.origin.clone(), self.splits.clone(), self.facts.clone());
+        let mut facts = self.facts.clone();
+        facts.sort_unstable();
+        let known = (self.origin.clone(), self.splits.clone(), facts);
         if !self.walked.insert((c, lvl, known)) {
             return;
         }
@@ -681,10 +833,17 @@ impl Walk<'_> {
             // what comes out of a split is smaller than what went in; and a
             // branch of a test knows what the test said
             Core::Case(scrutinee, alts) => {
+                // (one on what is the same wherever it is, left a call, goes
+                // the one way it goes: see `Checker::judging`)
+                if !self.mentions_member(scrutinee) {
+                    if let Some((alt, _)) = self.chosen(scrutinee, alts) {
+                        return self.under(alt.vars.len(), None, &alt.body, lvl);
+                    }
+                }
                 self.term(scrutinee, lvl);
                 let whole = self.origin_of(scrutinee, lvl);
                 let o = whole.map(|(p, _)| (p, Rel::Smaller));
-                let test = Self::condition(scrutinee, lvl);
+                let test = self.condition(scrutinee, lvl);
                 for alt in alts.iter() {
                     if let super::core::Head::Con(c) = alt.head {
                         self.splits.push((c, (lvl..lvl + alt.vars.len()).collect(), whole));
@@ -693,7 +852,8 @@ impl Walk<'_> {
                         (super::core::Head::Bool(true), Some((yes, _))) => Some(yes),
                         (super::core::Head::Bool(false), Some((_, no))) => Some(no),
                         _ => None,
-                    };
+                    }
+                    .filter(|f| !self.facts.contains(f));
                     self.facts.extend(fact);
                     self.under(alt.vars.len(), o, &alt.body, lvl);
                     if fact.is_some() {

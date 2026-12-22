@@ -253,6 +253,14 @@ impl Checker {
                 return (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
             }
         }
+        // `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say
+        // what is matched, it is of the data type of the constructor its
+        // patterns start with, its parameters to be worked out
+        if let Value::Flex(..) = &*self.force(s_ty.clone()) {
+            if let Some(first) = clauses.iter().find_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
+                self.refine_to_pattern(ctx, nid, &s_ty, first);
+            }
+        }
         // (a top-level definition with effects is no variable to refine: to
         // look at it has them)
         let variable = match &scrutinee.kind {
@@ -301,6 +309,79 @@ impl Checker {
         }
     }
 
+    /// What is matched against `pat`, of type `ty`, where nothing else has
+    /// said what that is (`\(a, (b, c)) -> ..`): of the data type of the
+    /// constructor the pattern is, its parameters to be worked out, and so
+    /// on into its fields' patterns. Only for a data type with no indices,
+    /// whose every value any of its constructors may be, and a constructor
+    /// that is not one of several meanings of its name; anything else is
+    /// left for matching to say.
+    fn refine_to_pattern(&mut self, ctx: &Ctx, nid: NodeId, ty: &VTy, pat: &hir::Pattern) {
+        let pat = peel(pat);
+        let PatKind::Con(c, args) = &pat.kind else { return };
+        if self.overloads.contains_key(&pat.id) {
+            return;
+        }
+        let Some(info) = c.unique.and_then(|u| self.ctors.get(&u)).cloned() else { return };
+        let Some(ctor_ty) = c.unique.and_then(|u| self.constants.get(&u)).cloned() else { return };
+        // the data type's kind: its parameters, and then `Type`
+        let Some(mut kind) = self.constants.get(&info.data).cloned() else { return };
+        for _ in 0..info.params {
+            let Value::Pi { cod, .. } = &*self.force(kind.clone()) else { return };
+            kind = self.apply(cod, Rc::new(Value::Error));
+        }
+        if !matches!(&*self.force(kind), Value::Type(_)) {
+            return;
+        }
+        // its parameters: new metavariables where nothing says what is
+        // matched, which its type is then; otherwise what that type says
+        let params: Vec<Rc<Value>> = match &*self.force(ty.clone()) {
+            Value::Flex(..) => (0..info.params)
+                .map(|_| {
+                    let m = self.fresh_meta(ctx, nid, "a parameter of the type matched");
+                    self.eval(&ctx.env, &m)
+                })
+                .collect(),
+            Value::Opaque(d, _, sp) if *d == info.data && sp.len() == info.params => {
+                let mut params = Vec::new();
+                for e in sp.iter() {
+                    let Elim::App(v) = e else { return };
+                    params.push(v.clone());
+                }
+                params
+            }
+            _ => return,
+        };
+        // the constructor's type at those: its fields' types, and its result,
+        // which, with no indices, mentions no field
+        let mut at = ctor_ty;
+        for p in &params {
+            let Value::Pi { cod, .. } = &*self.force(at.clone()) else { return };
+            at = self.apply(cod, p.clone());
+        }
+        let mut fields = Vec::new();
+        for _ in 0..info.fields {
+            let Value::Pi { dom, cod, .. } = &*self.force(at.clone()) else { return };
+            fields.push(dom.clone());
+            at = self.apply(cod, Rc::new(Value::Error));
+        }
+        let result = match &*self.force(at.clone()) {
+            Value::Comp(b, _) => b.clone(),
+            _ => at,
+        };
+        if !matches!(&*self.force(result.clone()), Value::Opaque(d, _, _) if *d == info.data) {
+            return;
+        }
+        if matches!(&*self.force(ty.clone()), Value::Flex(..)) && !self.unify(ctx.lvl, ty.clone(), result) {
+            return;
+        }
+        if args.len() == fields.len() {
+            for (arg, field) in args.iter().zip(fields) {
+                self.refine_to_pattern(ctx, nid, &field, arg);
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn run_match(
         &mut self,
@@ -312,7 +393,7 @@ impl Checker {
         args: Vec<Lvl>,
         failed: bool,
     ) -> (Rc<Core>, Usage) {
-        let arg_types = args.iter().map(|&k| ctx.binders[k].ty.clone()).collect();
+        let arg_types = args.iter().map(|&k| ctx.slot_ty(k).clone()).collect();
         let mut m = Matcher {
             node: nid,
             used: vec![false; clauses.len()],
@@ -523,7 +604,19 @@ impl Checker {
                     // a number is read at the type of what it is matched
                     // against, as it is anywhere else (see `literals`)
                     let read = match &*self.force(ty.clone()) {
-                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => self.read_number(pat.id, lit, *b),
+                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => {
+                            let read = self.read_number(pat.id, lit, *b);
+                            // a number its type cannot hold, `300` at `Int8`:
+                            // reported (by `read_number`), and the equation
+                            // set aside, as one with a pattern of the wrong
+                            // type is; matched as the number it wraps to, it
+                            // would be split on for ever, no clause ever
+                            // wanting that number as written
+                            if !super::literals::same_number(lit, &read) {
+                                return Step::Failed;
+                            }
+                            read
+                        }
                         _ => lit.clone(),
                     };
                     let lit = &read;
@@ -689,7 +782,7 @@ impl Checker {
 
     fn target_type(&self, ctx: &Ctx, t: &Target) -> VTy {
         match t {
-            Target::Slot(k) => ctx.binders[*k].ty.clone(),
+            Target::Slot(k) => ctx.slot_ty(*k).clone(),
             Target::Value(_, ty) => ty.clone(),
         }
     }
@@ -741,7 +834,10 @@ impl Checker {
             }
         }
         let (body, mut usage) = match &p.clause.rhs {
-            hir::Rhs::Plain(e) => self.check(&inner, e, goal),
+            hir::Rhs::Plain(e) => {
+                let (body, usage) = self.check(&inner, e, goal.clone());
+                (self.placed(inner.lvl, e.id, body, &goal), usage)
+            }
             hir::Rhs::Guarded(gs) => self.guards(m, &inner, gs, problems, goal),
             hir::Rhs::Impossible => unreachable!("handled above"),
         };
@@ -777,7 +873,7 @@ impl Checker {
                 Value::Opaque(c2, _, _) if self.ctors.contains_key(c2) && *c2 != u => return false,
                 Value::Opaque(c2, _, sp) if *c2 == u => left.extend(args.iter().zip(self.field_targets(ctx, &target, u, sp))),
                 Value::Rigid(k, _, sp) if sp.is_empty() => {
-                    let of = self.force(ctx.binders[*k].ty.clone());
+                    let of = self.force(ctx.slot_ty(*k).clone());
                     if !matches!(&*of, Value::Opaque(d, _, _) if *d == info.data) {
                         continue;
                     }
@@ -816,6 +912,7 @@ impl Checker {
         let Some(((g, e), more)) = gs.split_first() else { return self.tree(m, ctx, rest, goal) };
         let (g_c, g_usage) = self.check(ctx, g, Rc::new(Value::LitTy(Builtin::Bool)));
         let (e_c, e_usage) = self.check(ctx, e, goal.clone());
+        let e_c = self.placed(ctx.lvl, e.id, e_c, &goal);
         // `otherwise`: nothing after it is needed
         if matches!(*self.force(self.eval(&ctx.env, &g_c)), Value::Lit(Lit::Bool(true))) {
             return (e_c, g_usage + e_usage);
@@ -840,7 +937,7 @@ impl Checker {
         k: Lvl,
         how: Split,
     ) -> (Rc<Core>, Usage) {
-        let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
+        let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.slot_name(k).clone()));
         let used = self.split_use(ctx, k);
         let mut forced = false;
         let mut differs = false;
@@ -912,7 +1009,7 @@ impl Checker {
                 return (self.case_at(ctx, Rc::new(Core::Case(test, Rc::new(alts))), differs.then_some(whole)), used + both);
             }
             Split::Con => {
-                let ty = self.force(ctx.binders[k].ty.clone());
+                let ty = self.force(ctx.slot_ty(k).clone());
                 match &*ty {
                     Value::LitTy(Builtin::Bool) => {
                         for b in [true, false] {
@@ -967,12 +1064,12 @@ impl Checker {
                                     if m.failed {
                                         u = Usage::unknown();
                                     }
-                                    let whole = (!m.unnamed.contains(&k)).then(|| ctx.binders[k].name.clone());
+                                    let whole = (!m.unnamed.contains(&k)).then(|| ctx.slot_name(k).clone());
                                     for (lvl, key, hint, grade) in delta.iter().rev().filter(|_| !absurd) {
                                         // a field that is a type (an associated type) is
                                         // read off as often as wanted: a type has nothing at
                                         // run time but its descriptor, kept all the same
-                                        if matches!(*self.force(ctx2.binders[*lvl].ty.clone()), Value::Type(_)) {
+                                        if matches!(*self.force(ctx2.slot_ty(*lvl).clone()), Value::Type(_)) {
                                             u.take(Some(*key));
                                             continue;
                                         }
@@ -1065,7 +1162,7 @@ impl Checker {
         if let Some(g) = &ctx.binders[k].grade {
             return g.clone();
         }
-        let ty = ctx.binders[k].ty.clone();
+        let ty = ctx.slot_ty(k).clone();
         let g = if self.is_linear(&ty) { Grade::ONE } else { self.default_grade() };
         Poly::constant(g).into_value()
     }
@@ -1120,7 +1217,7 @@ impl Checker {
         // is used once only for its fields of linear types, the rest being
         // copied out of it as often as wanted (see [`super::linear`])
         let whole = self.slot_grade(ctx, k);
-        let slot_ty = ctx.binders[k].ty.clone();
+        let slot_ty = ctx.slot_ty(k).clone();
         let linear_slot = self.is_linear(&slot_ty) && self.constant(&whole).is_some_and(|g| !g.is_zero());
         let mut inner = ctx.clone();
         let mut delta = Vec::new();
@@ -1137,7 +1234,7 @@ impl Checker {
             delta.push((lvl, key, hint.clone(), grade));
             cty = self.apply(cod, vvar(lvl, hint));
         }
-        let ty = self.force(ctx.binders[k].ty.clone());
+        let ty = self.force(ctx.slot_ty(k).clone());
         let (Value::Opaque(_, _, indices), Value::Opaque(_, _, result)) = (&*ty, &*self.force(cty)) else {
             return (inner, delta, Unified::Absurd);
         };
@@ -1196,14 +1293,14 @@ impl Checker {
             if !ctx.binders[k].info.unknown() {
                 continue;
             }
-            let Value::Opaque(d, _, _) = &*self.force(ctx.binders[k].ty.clone()) else { continue };
+            let Value::Opaque(d, _, _) = &*self.force(ctx.slot_ty(k).clone()) else { continue };
             let Some(ctors) = self.whole_data(*d) else { continue };
             let empty = ctors.into_iter().all(|c| {
                 let hints = vec![None; self.ctor_arity(c)];
                 matches!(self.instantiate(ctx, k, c, &hints).2, Unified::Absurd)
             });
             if empty {
-                let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.binders[k].name.clone()));
+                let scrutinee = Rc::new(Core::Var(ctx.lvl - k - 1, ctx.slot_name(k).clone()));
                 let case = Rc::new(Core::Case(scrutinee, Rc::new(Vec::new())));
                 // on an erased value, not even looked at (see `split`)
                 return Some(match self.erased_slot(ctx, k) {
@@ -1334,7 +1431,7 @@ impl Checker {
     /// constructors only (`Some(true)`, so `x = t` has no solution), or
     /// somewhere else (`Some(false)`, so there is no telling).
     fn occurs(&self, l: Lvl, x: Lvl, t: &Rc<Value>) -> Option<bool> {
-        if !mentions(&self.quote(l, t.clone()), l - x - 1) {
+        if !self.sharing(|| mentions(&self.quote(l, t.clone()), l - x - 1)) {
             return None;
         }
         Some(self.rigidly_in(x, t))
@@ -1355,7 +1452,7 @@ impl Checker {
     fn assign(&self, ctx: &Ctx, sigma: &mut HashMap<Lvl, Rc<Value>>, x: Lvl, t: Rc<Value>) {
         let single = self.sigma_env(ctx, &HashMap::from([(x, t.clone())]));
         for s in sigma.values_mut() {
-            *s = self.eval(&single, &self.quote(ctx.lvl, s.clone()));
+            *s = self.substitute(ctx.lvl, &single, s.clone());
         }
         sigma.insert(x, t);
     }
@@ -1363,8 +1460,10 @@ impl Checker {
     /// A substitution as an environment: each solved variable's solution,
     /// every other variable itself.
     fn sigma_env(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>) -> Env {
-        (0..ctx.lvl).fold(Env::empty(), |env, k| {
-            env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.binders[k].name.clone())))
+        // (the variables before the first solved one are themselves)
+        let first = sigma.keys().copied().min().unwrap_or(ctx.lvl).min(ctx.lvl);
+        (first..ctx.lvl).fold(ctx.vars.outer(ctx.lvl - first), |env, k| {
+            env.push(sigma.get(&k).cloned().unwrap_or_else(|| vvar(k, ctx.slot_name(k).clone())))
         })
     }
 
@@ -1372,7 +1471,7 @@ impl Checker {
         if sigma.is_empty() {
             return v;
         }
-        self.eval(&self.sigma_env(ctx, sigma), &self.quote(ctx.lvl, v))
+        self.substitute(ctx.lvl, &self.sigma_env(ctx, sigma), v)
     }
 
     /// The goal, in a case that has learned `sigma`.  A goal that is still a
@@ -1394,7 +1493,7 @@ impl Checker {
     pub(super) fn abandon(&mut self, ty: &VTy) {
         if let Value::Flex(m, _) = &*self.force(ty.clone()) {
             if let super::MetaEntry::Unsolved(info) = &self.metas[*m] {
-                self.metas[*m] = super::MetaEntry::Solved(Rc::new(Value::Error), info.clone());
+                self.set_solved(*m, Rc::new(Value::Error), info.clone());
             }
         }
     }
@@ -1403,7 +1502,7 @@ impl Checker {
     fn resubst(&self, l: Lvl, sigma: &Option<Env>, v: Rc<Value>) -> Rc<Value> {
         match sigma {
             None => v,
-            Some(env) => self.eval(env, &self.quote(l, v)),
+            Some(env) => self.substitute(l, env, v),
         }
     }
 
@@ -1430,24 +1529,31 @@ impl Checker {
     /// its solution, and every value and type that could mention one
     /// brought up to date.  A slot's value and type can only mention the
     /// slots before it, so those before the first solved one stay as they
-    /// are — which spares the (closed) top-level definitions.
+    /// are — which spares the (closed) top-level definitions: the new
+    /// environment shares them as they are, not even forced (the checker
+    /// pushes no [`Env::push_later`] slot, whose forcing would only fill its
+    /// memo anyway). What changes of a slot here, its type and whether it
+    /// is defined, is kept in step in the context's indexes (`types`,
+    /// `bound`: see [`Ctx`]).
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
-        let old: Vec<Rc<Value>> = ctx.env.iter(self).collect::<Vec<_>>().into_iter().rev().collect();
+        let first = first.min(l);
+        let old: Vec<Rc<Value>> = ctx.env.iter(self).take(l - first).collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
-        let mut new_env = Env::empty();
-        for (k, v) in old.into_iter().enumerate() {
-            if k < first {
-                new_env = new_env.push(v);
-                continue;
+        let mut new_env = ctx.env.outer(l - first);
+        // (each value shares parts with those before it, which are read back
+        // once for them all)
+        self.sharing(|| {
+            for (k, v) in (first..).zip(old) {
+                new_env = new_env.push(self.substitute(l, env, v));
+                next.types[k].1 = self.substitute(l, env, ctx.slot_ty(k).clone());
+                if sigma.contains_key(&k) {
+                    next.binders[k].info = BinderInfo::Defined;
+                }
             }
-            new_env = new_env.push(self.eval(env, &self.quote(l, v)));
-            next.binders[k].ty = self.eval(env, &self.quote(l, ctx.binders[k].ty.clone()));
-            if sigma.contains_key(&k) {
-                next.binders[k].info = BinderInfo::Defined;
-            }
-        }
+        });
+        next.bound.retain(|k| !sigma.contains_key(k));
         next.env = new_env;
         next
     }
@@ -1463,6 +1569,26 @@ fn peel(mut p: &hir::Pattern) -> &hir::Pattern {
 
 /// Whether a Core term mentions the variable with de Bruijn index `i`.
 pub(super) fn mentions(c: &Core, i: usize) -> bool {
+    mentions_in(c, i, &mut HashMap::new())
+}
+
+/// `mentions`, each answer for a part the term holds in more than one place
+/// kept in `known`, so that it is looked at once (a term read back with
+/// its parts shared, by `Checker::sharing`, is a graph that spells a far
+/// larger tree).
+fn mentions_in(c: &Core, i: usize, known: &mut HashMap<(*const Core, usize), bool>) -> bool {
+    let mut mentions = |c: &Rc<Core>, i: usize| -> bool {
+        if Rc::strong_count(c) == 1 {
+            return mentions_in(c, i, known);
+        }
+        let key = (Rc::as_ptr(c), i);
+        if let Some(&answer) = known.get(&key) {
+            return answer;
+        }
+        let answer = mentions_in(c, i, known);
+        known.insert(key, answer);
+        answer
+    };
     match c {
         Core::Var(j, _) => *j == i,
         Core::Pi { grade, in_type, dom, cod, .. } => {

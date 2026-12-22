@@ -64,7 +64,7 @@ pub(crate) fn expand(
     let mut done: Vec<(usize, Call, Vec<Tok>)> = Vec::new();
     let mut settled = false;
     loop {
-        let before = run.scope.len();
+        let before = (run.scope.len(), run.patterns.len());
         let mut waiting = Vec::new();
         for (i, call) in pending {
             match run.call(&files[i].tokens, &call, &uses[i], settled, 0) {
@@ -77,7 +77,7 @@ pub(crate) fn expand(
             break;
         }
         // nothing new was defined: what is waited on never will be
-        if run.scope.len() == before {
+        if (run.scope.len(), run.patterns.len()) == before {
             settled = true;
         }
         pending = waiting;
@@ -104,6 +104,47 @@ struct Call {
 
 /// The calls in `tokens`, outermost: one inside another's brackets is the
 /// outer macro's to pass on.
+/// Where the `@cfg(..)`s right before the item at `i` start, a line of their
+/// own each or on its line, if there are any.
+fn cfg_before(tokens: &[Tok], i: usize) -> Option<usize> {
+    let mut start = None;
+    let mut j = i;
+    loop {
+        // past the `;` that ended the attribute's line
+        let mut k = j;
+        if k > 0 && matches!(tokens[k - 1].node, Token::VSemi | Token::Semi) {
+            k -= 1;
+        }
+        if k == 0 || tokens[k - 1].node != Token::RParen {
+            return start;
+        }
+        let mut depth = 0usize;
+        let mut open = k - 1;
+        loop {
+            match tokens[open].node {
+                Token::RParen => depth += 1,
+                Token::LParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            if open == 0 {
+                return start;
+            }
+            open -= 1;
+        }
+        let is_cfg = open >= 2 && tokens[open - 2].node == Token::At && matches!(&tokens[open - 1].node, Token::LowerIdent(w) if w == "cfg");
+        if !is_cfg {
+            return start;
+        }
+        start = Some(open - 2);
+        j = open - 2;
+    }
+}
+
 fn calls_in(tokens: &[Tok]) -> Vec<Call> {
     let mut calls = Vec::new();
     let mut i = 0;
@@ -215,6 +256,16 @@ impl Expander<'_, '_> {
                 i += 1;
                 continue;
             }
+            // a `@cfg` is read by the parser, after every macro is taken
+            // out: on a macro it would be left on what comes next
+            if let Some(at) = cfg_before(tokens, i) {
+                self.diagnostics.push(
+                    Diagnostic::error("@cfg goes on a declaration, not a macro: macros are expanded before any condition is read")
+                        .label(Span::new(tokens[at].span.start, tokens[i + 1].span.end), format!("on macro {name}")),
+                );
+                tokens.drain(at..i);
+                i = at;
+            }
             // the block, to its closing brace
             let mut depth = 0usize;
             let mut end = i + 3;
@@ -233,12 +284,13 @@ impl Expander<'_, '_> {
             }
             let end = end.min(tokens.len() - 1);
             match self.reflect(&tokens[i + 3..=end]) {
-                Ok(block) => {
-                    if self.patterns.iter().any(|(n, _)| *n == name) {
-                        self.diagnostics.push(Diagnostic::error(format!("macro {name} is declared twice")).label(tokens[i + 1].span, "again here"));
-                    }
-                    self.patterns.push((name, block));
-                }
+                Ok(block) => match self.patterns.iter().find(|(n, _)| *n == name) {
+                    // (the same declaration, written again by a call that was
+                    // run again)
+                    Some((_, b)) if *b == block => {}
+                    Some(_) => self.diagnostics.push(Diagnostic::error(format!("macro {name} is declared twice")).label(tokens[i + 1].span, "again here")),
+                    None => self.patterns.push((name, block)),
+                },
                 Err((span, why)) => self.diagnostics.push(Diagnostic::error(why.clone()).label(span, why)),
             }
             // and the `;` that ended it, so no empty declaration is left
@@ -330,6 +382,10 @@ impl Expander<'_, '_> {
         if let Some(problem) = checked.diagnostics.iter().find(|d| d.is_error()) {
             let simple = call.name.rsplit('.').next().unwrap_or(&call.name);
             let not_found = problem.message.contains("not in scope") && problem.message.contains(simple);
+            // a macro's answer may still declare a pattern macro of that name
+            if not_found && !settled {
+                return Ran::Waiting;
+            }
             let report = if not_found {
                 Diagnostic::error(format!("no macro {} in scope", call.name))
                     .label(call.at, format!("this runs {}, which is not in scope here", call.name))
@@ -423,6 +479,20 @@ impl Expander<'_, '_> {
         }
         if matches!(tokens.last().map(|t| &t.node), Some(Token::VRBrace)) {
             tokens.pop();
+        }
+        // no empty declarations: a `;` at either end, or one after another
+        // (comments and blank lines a macro wrote leave nothing between)
+        let semi = |t: &Tok| matches!(t.node, Token::VSemi | Token::Semi);
+        tokens.dedup_by(|b, a| semi(a) && semi(b));
+        while tokens.first().is_some_and(semi) {
+            tokens.remove(0);
+        }
+        while tokens.last().is_some_and(semi) {
+            tokens.pop();
+        }
+        // pattern macros it declared, for every call in the package
+        if call.item {
+            self.take_patterns(&mut tokens);
         }
         // calls in what it wrote, expanded in turn
         let inner = calls_in(&tokens);
@@ -749,6 +819,8 @@ fn read_list(v: &Value) -> Option<Vec<Rc<Value>>> {
 #[derive(Default)]
 struct Rendered {
     text: String,
+    /// whether the last thing written was a piece of code
+    after_code: bool,
     places: Vec<((usize, usize), Span)>,
 }
 
@@ -759,19 +831,29 @@ impl Rendered {
     fn trees(&mut self, trees: &[Tree], items: bool) {
         for t in trees {
             match t {
-                Tree::Punct(p, _) if items && p == ";" => self.text.push('\n'),
+                Tree::Punct(p, _) if items && p == ";" => {
+                    self.text.push('\n');
+                    self.after_code = false;
+                }
+                // a piece of code among declarations: on a line of its own
+                // after another piece of code, and otherwise where it falls,
+                // so that code a macro made up and tokens it passed through
+                // can make one declaration
                 Tree::Code(c) if items => {
-                    if !self.text.is_empty() && !self.text.ends_with('\n') {
+                    if self.after_code && !self.text.ends_with('\n') {
                         self.text.push('\n');
+                    } else if !self.text.is_empty() && !self.text.ends_with(['\n', ' ']) {
+                        self.text.push(' ');
                     }
                     self.text.push_str(c);
-                    self.text.push('\n');
+                    self.after_code = true;
                 }
                 t => {
                     if !self.text.is_empty() && !self.text.ends_with(['\n', ' ']) && !self.tight(t) {
                         self.text.push(' ');
                     }
                     self.tree(t);
+                    self.after_code = false;
                 }
             }
         }

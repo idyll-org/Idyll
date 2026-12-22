@@ -121,7 +121,12 @@ impl Checker {
     /// Something left open in what has been closed, if anything is: nothing
     /// ever should be.
     pub(super) fn still_open(&self) -> Option<String> {
-        let unsolved = self.metas[..self.closed].iter().find_map(|e| match e {
+        let mut from = self.settled.get().min(self.closed);
+        while from < self.closed && matches!(self.metas[from], MetaEntry::Solved(..)) {
+            from += 1;
+        }
+        self.settled.set(from);
+        let unsolved = self.metas[from..self.closed].iter().find_map(|e| match e {
             MetaEntry::Unsolved(info) => Some(match &info.origin {
                 MetaOrigin::Hole => "a `_`".to_string(),
                 MetaOrigin::Inferred(desc) => desc.clone(),
@@ -208,6 +213,7 @@ impl Checker {
         if all.iter().all(|(u, lvl, ty)| self.terminating.contains(u) || self.declares_div(*lvl, (*ty).clone(), arity(self, *u))) {
             for n in nested.iter().filter(|n| !self.terminating.contains(&n.unique)) {
                 self.transparent.remove(&n.unique);
+                self.unfoldings += 1;
             }
             return top.iter().all(|(u, ..)| self.terminating.contains(u));
         }
@@ -232,6 +238,7 @@ impl Checker {
         // (none of them unfolding, which would hide a call)
         let unfolding: Vec<(usize, super::termination::Unfold)> =
             lifted.iter().filter_map(|(u, _)| Some((*u, self.transparent.remove(u)?))).collect();
+        self.unfoldings += 1;
         // (what one is given it may call: a function around it, say, which is
         // given it as everything around it is)
         let place: HashMap<usize, usize> = lifted.iter().enumerate().map(|(i, (u, _))| (*u, i)).collect();
@@ -246,7 +253,11 @@ impl Checker {
             found
         };
         let mut calls = vec![Vec::new(); lifted.len()];
-        let bodies: Vec<Rc<Core>> = lifted.iter().map(|(_, core)| self.quote_shared(base, self.eval(&ctx.env, core))).collect();
+        // (with what is shared kept so, and no data of literals computed:
+        // see `Checker::judging`)
+        let bodies: Vec<Rc<Core>> = self.judging(|| {
+            self.sharing(|| lifted.iter().map(|(_, core)| self.quote(base, self.eval(&ctx.env, core))).collect())
+        });
         for (i, body) in bodies.iter().enumerate() {
             calls[i].extend(named(body));
             body.each_node(&mut |c| {
@@ -294,6 +305,7 @@ impl Checker {
         }
         // what goes round without being seen to end is never unfolded
         self.transparent.extend(unfolding.into_iter().filter(|(u, _)| !opaque.contains(u)));
+        self.unfoldings += 1;
         !top.iter().any(|(u, ..)| opaque.contains(u))
     }
 

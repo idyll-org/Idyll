@@ -7,19 +7,21 @@
 -- uses must fit its grade. A parameter that says no grade has its grade
 -- worked out from its uses (`settleGrade`).
 --
--- This is the checker's first slice, with dependent pattern matching, auto
--- arguments and instances in it: what is beyond it (effects and handlers,
--- numbers at sized types, sequences, overloaded constructors, modules
--- inside a file, ...) says so (`T.unsupported`), and the program is counted
--- `(unsupported ..)`.
+-- This is the checker's first four slices, with dependent pattern
+-- matching, auto arguments and instances, effects and handlers (`handleOf`,
+-- as `handlers.rs` has it), sized numbers, sequences, names with several
+-- meanings and linear types (`linear.rs`, at the end) in them: what is
+-- beyond them (packages) says so (`T.unsupported`), and the program is
+-- counted `(unsupported ..)`.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
 use Syntax.Icit.*
-use Hir (Id, HGrade, HTerm, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
+use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
+use Hir.HHandler.*
 use Hir.HClause.*
 use Hir.HRhs.*
 use Hir.HPat.*
@@ -28,16 +30,17 @@ use Hir.HGroup.*
 use Hir.HCtor.*
 use Grades (Grade)
 use Grades as G
-use Core (Core, CaseAlt, Note)
+use Core (Core, CaseAlt, Note, OpClause)
 use Core.Core.*
 use Core.Note.*
+use Core.OpClause.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
 use Value.Value.*
 use Value.Elim.*
 use Value.Closure.*
 use Value as V
-use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Hole, CtorInfo, RecDef, Nested)
+use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Deferred, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo, LinearWant, Undecided)
 use State.Entry.*
 use State.Info.*
 use State.MetaEntry.*
@@ -46,6 +49,7 @@ use State.MetaTy.*
 use State.Origin.*
 use State.Postponed.*
 use State.DeferredLit.*
+use State.Deferred.*
 use State.Hole.*
 use State as T
 use Eval (force, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, splitComp, comp, renormalise, secondsOf, blocked)
@@ -57,6 +61,7 @@ use Termination.Ends.*
 use Std.Collections.Map as M
 use Std.Collections.Map (Map)
 use Std.String as S
+use Literal as L
 
 -- ---------------------------------------------------------------------------
 -- Usage
@@ -803,6 +808,7 @@ insertImplicit t ctx core ty u = case force t ty of
   VPi name Implicit grade it dom cod ->
     let arg = freshMetaWith t ctx (OInferred (implicitPrefix ++ name)) (Just dom) in
     let argV = eval t ctx.env arg in
+    let _ = noteLinearWant t ctx name dom cod argV in
     case given t cod argV u of
       (ty2, u2) ->
         insertImplicit t ctx (CApp core (argument t grade arg)) ty2 u2
@@ -816,6 +822,7 @@ insert t ctx core ty u = case force t ty of
   VPi name Implicit grade it dom cod ->
     let arg = freshMetaWith t ctx (OInferred (implicitPrefix ++ name)) (Just dom) in
     let argV = eval t ctx.env arg in
+    let _ = noteLinearWant t ctx name dom cod argV in
     case given t cod argV u of
       (ty2, u2) ->
         insert t ctx (CApp core (argument t grade arg)) ty2 u2
@@ -1061,17 +1068,28 @@ leaveKey : (t : Tc) -> (ctx : Ctx) -> (key : Maybe Int) -> (name : String) -> (a
 leaveKey t ctx key name allowed u0 inType =
   case uTake u0 key of
     (u, used) ->
-      let isUnit = (case key of
-        Just k -> (case binderTyByKey ctx k (ctx.lvl - 1) of
-          Just ty -> (case force t ty of { VLitTy b -> b == C.bUnit; _ -> False })
-          Nothing -> False)
+      let slotTy = (case key of
+        Just k -> binderTyByKey ctx k (ctx.lvl - 1)
+        Nothing -> Nothing) in
+      -- a value of a linear type is used at most once, whatever its
+      -- binder's grade (`linear.rs`)
+      let wrong = (case slotTy of
+        Just ty -> if inType or u.unknown then False else linearUsage t ctx name ty used
         Nothing -> False) in
-      let _ = (case unsettled t allowed of
-        Just m -> settleGrade t m (if u.unknown then Nothing else Just used) isUnit
-        Nothing -> ()) in
-      if u.unknown or fitsOrWaits t ctx name used allowed Nothing then u
-      else if isUnit and gradeFits t ctx used (V.polyValue (V.polyJoin (toPoly t allowed) V.polyZero)) then u
-      else let _ = err t "UsageMismatch" in u
+      if wrong then u else leaveFits t ctx name allowed u used slotTy
+
+-- The rest of `leaveKey`: what was used of the slot, held to its grade.
+leaveFits : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (allowed : Value) -> (u : Usage) -> (used : Poly) -> (slotTy : Maybe Value) -> Usage ! Checks
+leaveFits t ctx name allowed u used slotTy =
+  let isUnit = (case slotTy of
+    Just ty -> (case force t ty of { VLitTy b -> b == C.bUnit; _ -> False })
+    Nothing -> False) in
+  let _ = (case unsettled t allowed of
+    Just m -> settleGrade t m (if u.unknown then Nothing else Just used) isUnit
+    Nothing -> ()) in
+  if u.unknown or fitsOrWaits t ctx name used allowed Nothing then u
+  else if isUnit and gradeFits t ctx used (V.polyValue (V.polyJoin (toPoly t allowed) V.polyZero)) then u
+  else let _ = err t "UsageMismatch" in u
 
 binderTyByKey : (ctx : Ctx) -> (k : Int) -> (l : Int) -> Maybe Value ! Div
 binderTyByKey ctx k l =
@@ -1087,19 +1105,53 @@ leaveBinder t ctx x allowed u inType = leaveKey t ctx (maybeU (idUnique x)) (idT
 -- reported at its end, before anything after it is checked
 -- ---------------------------------------------------------------------------
 
--- What was put off, settled: for this slice, the number literals waiting
--- for their types (there are no overloaded names or searches here).
+-- What was put off, settled (`overloads.rs`'s `settle_deferred`): the
+-- number literals and searches waiting for their types, and the terms
+-- headed by a name with several meanings, each tried again against what
+-- its type has come to be. Choosing one can settle another, so round until
+-- nothing changes; what still has several meanings then is ambiguous.
 @pub
 settleDeferred : (t : Tc) -> () ! Checks
 settleDeferred t =
   let _ = settleFirst t in
   let _ = settleAutosIn t True False in
-  ()
+  let ds = T.deferred t in
+  let _ = T.setDeferred t Nil in
+  ambiguousEach t ds
 
 settleFirst : (t : Tc) -> () ! Checks
 settleFirst t =
-  let progress = settleAutosIn t False False in
-  if progress and (case (getRef t.deferredLits, getRef t.deferredAutos) of { (Nil, Nil) -> False; _ -> True }) then settleFirst t else ()
+  -- (a search for an auto argument may wait on an overloaded name, and
+  -- the other way round)
+  let p1 = settleAutosIn t False False in
+  let ds = T.deferred t in
+  let _ = T.setDeferred t Nil in
+  let progress = settleEachDeferred t ds p1 in
+  if progress and (case (T.deferred t, getRef t.deferredLits, getRef t.deferredAutos) of { (Nil, Nil, Nil) -> False; _ -> True }) then settleFirst t else ()
+
+settleEachDeferred : (t : Tc) -> (ds : List Deferred) -> (progress : Bool) -> Bool ! Checks
+settleEachDeferred t Nil progress = progress
+settleEachDeferred t (Deferred m node e ctx ty :: rest) progress =
+  case fitting t ctx e node (headMeanings e) (Just ty) of
+    u :: Nil -> (case elaborateAs t ctx e node u (Just ty) of
+      (core, ty2, usage) ->
+        let _ = chooseDeferred t m ctx core in
+        settleEachDeferred t rest True)
+    Nil ->
+      let _ = err t "NoMeaning" in
+      let _ = giveUp t m ctx ty in
+      settleEachDeferred t rest True
+    _ ->
+      let _ = T.setDeferred t (V.snoc (T.deferred t) (Deferred m node e ctx ty)) in
+      settleEachDeferred t rest progress
+
+ambiguousEach : (t : Tc) -> (ds : List Deferred) -> () ! Checks
+ambiguousEach t Nil = ()
+ambiguousEach t (Deferred m node e ctx ty :: rest) =
+  let fits = fitting t ctx e node (headMeanings e) (Just ty) in
+  let _ = err t "AmbiguousName" in
+  let _ = giveUp t m ctx ty in
+  ambiguousEach t rest
 
 @pub
 settleDefinition : (t : Tc) -> () ! Checks
@@ -1160,6 +1212,8 @@ unknownIn c = case applications c 0 of { Nil -> False; _ -> True }
 judgeClosed : (t : Tc) -> () ! Checks
 judgeClosed t =
   let _ = checkSolutions t (getRef t.closed) (getRef t.metaCount) in
+  let _ = checkLinearWants t in
+  let _ = checkUndecided t in
   setRef t.closed (getRef t.metaCount)
 
 -- What each meta since the last declaration was solved with, held to the
@@ -1269,11 +1323,20 @@ readsAs (LInt n) b = b == C.bInt or (b >= 8 and b <= 14)
 readsAs (LFloat f) b = b == C.bFloat or b == C.bFloat32
 readsAs l b = False
 
--- A literal read at `b`; a sized one is beyond this checker.
+-- `l` read at `b`, which `readsAs` says it can be; an integer too big for
+-- its type is reported, and wrapped.
 readNumber : (t : Tc) -> (l : Lit) -> (b : Int) -> Lit ! Checks
-readNumber t l b =
-  if b == C.bInt or b == C.bFloat then l
-  else let _ = T.unsupported t "a number at a sized type" in l
+readNumber t l b = case l of
+  LInt n -> if C.isWord b then (let bits = C.wrapWord b n in let _ = (if C.wordIs b bits n then () else err t "NumberTooLarge") in LWord b bits) else l
+  LFloat f -> if b == C.bFloat32 then LFloat32 (L.float32Text f) else l
+  _ -> l
+
+-- Whether a literal as written, `5`, is the number `read` is, `5` at
+-- `Int8`.
+sameNumber : (written : Lit) -> (read : Lit) -> Bool ! Div
+sameNumber (LInt n) (LWord b bits) = C.wordIs b bits n
+sameNumber (LFloat x) (LFloat32 y) = L.float32Text x == y
+sameNumber written read = C.litSame written read
 
 isNumber : (l : Lit) -> Bool
 isNumber (LInt n) = True
@@ -1310,6 +1373,14 @@ settleLiterals t last =
   let _ = setRef t.deferredLits Nil in
   settleEachLit t last ds False
 
+-- A number at a type of a program's own read through `fromInt`, which is a
+-- count (Std's `Nat` is the one there is): a negative one there is said to
+-- be wrong.
+throughCount : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
+throughCount t ctx l ty = case l of
+  LInt n -> if n < 0 then (let _ = err t "NegativeNumber" in CError) else literalThrough t ctx l ty
+  _ -> literalThrough t ctx l ty
+
 settleEachLit : (t : Tc) -> (last : Bool) -> (ds : List DeferredLit) -> (progress : Bool) -> Bool ! Checks
 settleEachLit t last Nil progress = progress
 settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
@@ -1317,7 +1388,7 @@ settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
   let core = (case ty of
     VLitTy b -> if readsAs l b then Just (CLit (readNumber t l b)) else Nothing
     VRigid k n Nil -> Just (literalThrough t ctx l ty)
-    VOpaque u n sp -> if hasInstanceAt t ctx (case l of { LFloat f -> "Floating"; _ -> "Integer" }) ty then Just (literalThrough t ctx l ty) else Nothing
+    VOpaque u n sp -> if hasInstanceAt t ctx (case l of { LFloat f -> "Floating"; _ -> "Integer" }) ty then Just (throughCount t ctx l ty) else Nothing
     _ -> Nothing) in
   let core2 = (case core of
     Just c -> Just c
@@ -1574,7 +1645,13 @@ defaultGrade t = if getRef t.linear then G.one else G.any
 -- Synthesise a term's type, elaborating it to Core on the way.
 @pub
 infer : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (Core, Value, Usage) ! Checks
-infer t ctx e =
+infer t ctx e = case overloaded t ctx e Nothing of
+  -- headed by a name with several meanings: the one that fits
+  Just elaborated -> elaborated
+  Nothing -> inferPlain t ctx e
+
+inferPlain : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (Core, Value, Usage) ! Checks
+inferPlain t ctx e =
   let spine = getRef t.inferSpine in
   let _ = setRef t.inferSpine 0 in
   case e of
@@ -1584,6 +1661,7 @@ infer t ctx e =
       HLit (LInt k) -> if k >= 0 then (CType k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
       _ -> let _ = err t "LevelNotANumber" in failed)
     HLit l -> (CLit l, VLitTy (C.litBuiltin l), uNone)
+    HUpdate u us -> beyond t "an update of a field more than one record has"
     HSearch ->
       let tyv = eval t ctx.env (freshMeta t ctx "what to look for") in
       (autoArgument t ctx tyv, tyv, uNone)
@@ -1593,16 +1671,15 @@ infer t ctx e =
     HGoal name ->
       let tyv = eval t ctx.env (freshMeta t ctx "the type of this goal") in
       (elabGoal t ctx name tyv, tyv, uUnknown)
-    HVar x us -> (case us of
-      Nil ->
-        (if idUnique x < 0 then failed
-         else (case lookup t ctx x of
-           Found core ty key ->
-             (case splitComp t ty of
-               (ty2, effects) -> (core, ty2, addEffect (uVar key) effects))
-           NotKnown -> failed
-           NotFound -> let _ = err t "UnknownVariable" in failed))
-      _ -> beyond t "an overloaded name")
+    HVar x0 us ->
+      let x = meaning t x0 us in
+      (if idUnique x < 0 then failed
+       else (case lookup t ctx x of
+         Found core ty key ->
+           (case splitComp t ty of
+             (ty2, effects) -> (core, ty2, addEffect (uVar key) effects))
+         NotKnown -> failed
+         NotFound -> let _ = err t "UnknownVariable" in failed))
     HAnn x sig ->
       (case checkType t ctx sig of
         (sc, vsig) -> (case check t ctx x vsig of
@@ -1639,7 +1716,9 @@ infer t ctx e =
       let grade = eval t ctx.env gradeC in
       (case infer t ctx x of
         (xc0, xty0, u0) -> (case insert t ctx xc0 xty0 u0 of
-          (xc, xty, u) -> (CBoxIntro xc, VBoxTy grade xty, uScale u (toPoly t grade))))
+          (xc, xty, u) ->
+            let _ = linearBox t ctx xty in
+            (CBoxIntro xc, VBoxTy grade xty, uScale u (toPoly t grade))))
     HLetBox x boxed body -> (case unbox t ctx x boxed of
       Just (ctx2, grade, unboxed, bu) ->
         (case infer t ctx2 body of
@@ -1653,6 +1732,7 @@ infer t ctx e =
             let ty2 = (case escapedAt ctx2 ctx.lvl quoted of
               Just k -> let _ = err t "EffectfulLetEscapes" in VError
               Nothing -> ty) in
+            let _ = linearLets t ctx2 ctx.lvl u pending in
             (wrapLets bc wraps, ty2, leaveGroups u pending)))
     HLet bs body -> beyond t "a let not in dependency order"
     HCase s cs -> caseOf t ctx s cs Nothing
@@ -1664,9 +1744,9 @@ infer t ctx e =
       let kind = (if getRef many then CBoxTy (CGradeLit G.any) (CLitTy C.bEffect) else CLitTy C.bEffect) in
       (CRow ls ts, eval t ctx.env kind, uNone)
     HEff b r -> let _ = err t "EffectOutsideArrow" in failed
-    HHandle b hs -> beyond t "a handler"
-    HSeqNil -> beyond t "a sequence"
-    HSeqCons h r -> beyond t "a sequence"
+    HHandle b hs -> handleOf t ctx b hs Nothing
+    HSeqNil -> inferSeq t ctx e
+    HSeqCons h r -> inferSeq t ctx e
     HArray xs -> arrayLiteral t ctx xs Nothing
     HOmitted ->
       let tyv = eval t ctx.env (freshMeta t ctx "the type of this") in
@@ -1713,6 +1793,7 @@ applied t ctx fc fty fu a givenAuto = case applyTo t ctx fc fty fu a of
 -- `f a`, for an `f` elaborated, its implicit arguments inserted.
 applyTo : (t : Tc) -> (ctx : Ctx) -> (fc : Core) -> (fty : Value) -> (fu : Usage) -> (a : HTerm) -> (Core, Value, Usage) ! Checks
 applyTo t ctx fc fty fu a =
+  let param = (case fty of { VPi name i grade it dom cod -> name; _ -> "" }) in
   let pi = (case fty of
     VPi name i grade it dom cod -> Just (grade, dom, cod)
     VError -> Nothing
@@ -1725,6 +1806,7 @@ applyTo t ctx fc fty fu a =
       (case check t ctx a dom of
         (ac, au) ->
           let av0 = eval t ctx.env ac in
+          let _ = noteLinearWant t ctx param dom cod av0 in
           let av = (case effectsOf t au of
             Just effects ->
               let erased = (case constantOf t grade of { Just g -> G.isZero g; Nothing -> False }) in
@@ -1771,7 +1853,10 @@ inferPi t ctx spine mx icit ann dom cod =
         _ -> inferType t ctx dom) in
       (case d of
         (domC, domV, domLevel, domU) ->
-          let grade = (if spine > 0 and icit == Explicit and isNothingG ann and (if getRef t.linear then False else True) then (case inferredGrade t ctx name of { (c, v) -> c }) else grade0) in
+          -- (a binder of a linear type that says no grade is used once,
+          -- whatever the module's default: `linear.rs`)
+          let grade = (if (if icit == Explicit and isNothingG ann then isLinear t domV else False) then CGradeLit G.one
+            else if spine > 0 and icit == Explicit and isNothingG ann and (if getRef t.linear then False else True) then (case inferredGrade t ctx name of { (c, v) -> c }) else grade0) in
           let ctx1 = T.bind ctx (case mx of { Just x -> idUnique x; Nothing -> 0 - 1 }) name domV in
           let ctx2 = (if icit == Auto or S.startsWith "#super" name or name == "self" then T.autoBound ctx1 else ctx1) in
           let _ = setRef t.inferSpine (if icit == Explicit then (if spine > 0 then spine - 1 else 0) else spine) in
@@ -1794,7 +1879,7 @@ inferLam t ctx spine x ann tyAnn body =
   let name = idText x in
   let dom = (case tyAnn of
     Just ty -> (case checkType t ctx ty of { (c, v) -> v })
-    Nothing -> eval t ctx.env (freshMeta t ctx ("the type of the binder " ++ name))) in
+    Nothing -> eval t ctx.env (freshMeta t ctx (if C.madeUp name then "the type of this argument" else "the type of the binder " ++ name))) in
   let _ = (case ann of { Just (HGrade s (Just r)) -> err t "UncheckedInTypeGrade"; _ -> () }) in
   case binderGrades t ctx ann (defaultGrade t) of
     ((gc, grade0), (ic, inType)) ->
@@ -1851,7 +1936,10 @@ check t ctx e expected0 =
     VUnsup why -> let _ = T.unsupported t why in (CError, uUnknown)
     VPi name Implicit grade it dom cod -> if namesImplicit e Implicit then checkIn t ctx e expected else checkUnder t ctx e name Implicit grade dom cod
     VPi name Auto grade it dom cod -> if namesImplicit e Auto then checkIn t ctx e expected else checkUnder t ctx e name Auto grade dom cod
-    _ -> checkIn t ctx e expected
+    -- headed by a name with several meanings: the one that fits
+    _ -> (case overloaded t ctx e (Just expected) of
+      Just (c, ty, u) -> (c, u)
+      Nothing -> checkIn t ctx e expected)
 
 -- An implicit function wanted: its argument bound here.
 checkUnder : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (name : String) -> (icit : Icit) -> (grade : Value) -> (dom : Value) -> (cod : Closure) -> (Core, Usage) ! Checks
@@ -1867,6 +1955,7 @@ checkIn t ctx e expected = case (e, expected) of
   (HLam x ann tyAnn body, VPi pname picit pgrade pinType dom cod) -> checkLam t ctx x ann tyAnn body pgrade pinType dom cod
   (HBox x, VBoxTy grade a) -> (case check t ctx x a of
     (xc, u) ->
+      let _ = linearBox t ctx a in
       let _ = (if constantOf t grade == Just G.zero then (case effectsOf t u of
         Just effects -> if effectsFit t ctx.lvl effects V.emptyRow then () else err t "ImpureArgument"
         Nothing -> ()) else ()) in
@@ -1880,9 +1969,12 @@ checkIn t ctx e expected = case (e, expected) of
       Nothing -> fallback t ctx e expected) else fallback t ctx e expected
   (HCase s cs, _) -> (case caseOf t ctx s cs (Just expected) of { (c, ty, u) -> (c, u) })
   (HMatch cs, _) -> elabMatch t ctx cs expected
-  (HHandle b hs, _) -> let _ = T.unsupported t "a handler" in (CError, uUnknown)
-  (HSeqNil, _) -> let _ = T.unsupported t "a sequence" in (CError, uUnknown)
-  (HSeqCons h r, _) -> let _ = T.unsupported t "a sequence" in (CError, uUnknown)
+  (HHandle b hs, _) -> (case handleOf t ctx b hs (Just expected) of { (c, ty, u) -> (c, u) })
+  -- a sequence is built as the type it is expected to be, if that is known
+  (HSeqNil, VFlex m sp) -> fallback t ctx e expected
+  (HSeqNil, _) -> checkSeq t ctx e expected
+  (HSeqCons h r, VFlex m sp) -> fallback t ctx e expected
+  (HSeqCons h r, _) -> checkSeq t ctx e expected
   (HArray xs, _) -> (case arrayElement t expected of
     Just elem -> (case arrayLiteral t ctx xs (Just elem) of { (c, ty, u) -> (c, u) })
     Nothing -> fallback t ctx e expected)
@@ -1896,7 +1988,9 @@ checkIn t ctx e expected = case (e, expected) of
     Nothing -> (CError, uUnknown))
   (HLets groups body, _) -> (case enterLet t ctx groups of
     (ctx2, pending, wraps) -> (case check t ctx2 body expected of
-      (bc, u) -> (wrapLets bc wraps, leaveGroups u pending)))
+      (bc, u) ->
+        let _ = linearLets t ctx2 ctx.lvl u pending in
+        (wrapLets bc wraps, leaveGroups u pending)))
   _ -> fallback t ctx e expected
 
 checkLit : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (l : Lit) -> (expected : Value) -> (Core, Usage) ! Checks
@@ -1905,9 +1999,9 @@ checkLit t ctx e l expected =
   else (case (l, expected) of
     (LInt n, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
     (LFloat f, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
-    (LInt n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
+    (LInt n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (if n < 0 then (let _ = err t "NegativeNumber" in (CError, uUnknown)) else (literalThrough t ctx l expected, uNone)) else fallback t ctx e expected
     (LFloat f, VOpaque u x sp) -> if hasInstanceAt t ctx "Floating" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
-    (LInt n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "GradeTooLarge" in (CError, uUnknown)) else fallback t ctx e expected
+    (LInt n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "NegativeNumber" in (CError, uUnknown)) else fallback t ctx e expected
     _ -> fallback t ctx e expected)
 
 checkLam : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (ann : Maybe HGrade) -> (tyAnn : Maybe HTerm) -> (body : HTerm) -> (pgrade : Value) -> (pinType : Value) -> (dom : Value) -> (cod : Closure) -> (Core, Usage) ! Checks
@@ -2187,7 +2281,6 @@ recSigs t ctx (HBind x sigM rhs linear :: rest) =
     Nothing -> let _ = err t "RecursiveBindingNeedsSignature" in Signature CError VError 0
     Just sig0 ->
       (case sig0 of
-        HEff ty r -> let _ = T.unsupported t "a recursive definition with effects in its signature" in Signature CError VError 0
         _ ->
           let _ = setRef t.inferSpine (parameters rhs) in
           let before = beforeSig t in
@@ -2213,7 +2306,7 @@ declareAll t ctx bs ss own = (ctx, own)
 checkMembers : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> (sigs : List Signature) -> (own : List (Maybe Int)) -> (members : List (Int, Core)) -> (rhs : Usage) -> (List (Int, Core), Usage) ! Checks
 checkMembers t ctx (HBind x sigM r linear :: bs) (s :: ss) (u :: us) members rhs =
   let cu = (case sigM of
-    Just sig -> (case sig of { HEff ty row -> (CError, uUnknown); _ -> checkAgainstSig t ctx r sig (sigValue s) (sigBound s) })
+    Just sig -> checkAgainstSig t ctx r sig (sigValue s) (sigBound s)
     Nothing -> check t ctx r (sigValue s)) in
   case cu of
     (core, usage) ->
@@ -2441,11 +2534,109 @@ caseOf t ctx scrutinee clauses expected =
             _ ->
               let goal = (case expected of { Just ty -> ty; Nothing -> eval t ctx.env (freshMeta t ctx "the type of this case") }) in
               let boolOk = (if anyBoolPattern clauses then unify t ctx.lvl sty (VLitTy C.bBool) else True) in
-              if boolOk then caseOn t ctx scrutinee clauses sc sty su goal
+              if boolOk then (let _ = refineScrutinee t ctx sty clauses in caseOn t ctx scrutinee clauses sc sty su goal)
               else
                 let _ = err t "Mismatch" in
                 let _ = abandon t goal in
                 failed
+
+-- `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say what
+-- is matched, it is of the data type of the constructor its patterns start
+-- with, its parameters to be worked out.
+refineScrutinee : (t : Tc) -> (ctx : Ctx) -> (sty : Value) -> (clauses : List HClause) -> () ! Checks
+refineScrutinee t ctx sty clauses = case force t sty of
+  VFlex m sp -> (case firstConPattern clauses of
+    Just p -> refineToPattern t ctx sty p
+    Nothing -> ())
+  _ -> ()
+
+-- The first pattern of the first clause whose first pattern is a
+-- constructor's.
+firstConPattern : (cs : List HClause) -> Maybe HPat
+firstConPattern Nil = Nothing
+firstConPattern (c :: rest) = case clausePats c of
+  p :: ps -> (case peel p of { HPCon x us args -> Just p; _ -> firstConPattern rest })
+  Nil -> firstConPattern rest
+
+-- What is matched against `pat`, of type `ty`, where nothing else has said
+-- what that is (`\(a, (b, c)) -> ..`): of the data type of the constructor
+-- the pattern is, its parameters to be worked out, and so on into its
+-- fields' patterns. Only for a data type with no indices, whose every value
+-- any of its constructors may be, and a constructor that is not one of
+-- several meanings of its name; anything else is left for matching to say.
+refineToPattern : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (pat : HPat) -> () ! Checks
+refineToPattern t ctx ty pat = case peel pat of
+  HPCon c Nil args ->
+    (if idUnique c < 0 then ()
+     else (case M.lookup (idUnique c) (getRef t.ctors) of
+       Nothing -> ()
+       Just info -> (case (M.lookup (idUnique c) (getRef t.constants), M.lookup info.ciData (getRef t.constants)) of
+         (Just cty, Just kind) -> if noIndices t kind info.ciParams then refineAt t ctx ty info cty args else ()
+         _ -> ())))
+  _ -> ()
+
+-- Whether a data type's kind, past its `n` parameters, is `Type`.
+noIndices : (t : Tc) -> (kind : Value) -> (n : Int) -> Bool ! Checks
+noIndices t kind n = case force t kind of
+  VPi x i g it dom cod -> if n <= 0 then False else noIndices t (apply t cod VError) (n - 1)
+  VType l -> n <= 0
+  _ -> False
+
+refineAt : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (info : CtorInfo) -> (cty : Value) -> (args : List HPat) -> () ! Checks
+refineAt t ctx ty info cty args =
+  -- its parameters: new metavariables where nothing says what is matched,
+  -- which its type is then; otherwise what that type says
+  let params = (case force t ty of
+    VFlex m sp -> Just (freshParams t ctx info.ciParams)
+    VOpaque d n sp -> if d == info.ciData and V.lengthL sp == info.ciParams then spineArgs sp Nil else Nothing
+    _ -> Nothing) in
+  case params of
+    Nothing -> ()
+    Just ps ->
+      -- the constructor's type at those: its fields' types, and its result,
+      -- which, with no indices, mentions no field
+      (case applyParams t cty ps of
+        Nothing -> ()
+        Just at -> (case fieldTypes t at info.ciFields Nil of
+          Nothing -> ()
+          Just (fields, after) ->
+            let result = (case force t after of { VComp b e -> b; _ -> after }) in
+            let ofData = (case force t result of { VOpaque d n sp -> d == info.ciData; _ -> False }) in
+            let flex = (case force t ty of { VFlex m sp -> True; _ -> False }) in
+            if (if ofData then False else True) then ()
+            else if flex and (if unify t ctx.lvl ty result then False else True) then ()
+            else if V.lengthL args == V.lengthL fields then refineFields t ctx fields args
+            else ()))
+
+freshParams : (t : Tc) -> (ctx : Ctx) -> (n : Int) -> List Value ! Checks
+freshParams t ctx n =
+  if n <= 0 then Nil
+  else
+    let v = eval t ctx.env (freshMeta t ctx "a parameter of the type matched") in
+    v :: freshParams t ctx (n - 1)
+
+spineArgs : (sp : List Elim) -> (acc : List Value) -> Maybe (List Value)
+spineArgs Nil acc = Just (V.reverseL acc)
+spineArgs (EApp v :: rest) acc = spineArgs rest (v :: acc)
+spineArgs (e :: rest) acc = Nothing
+
+applyParams : (t : Tc) -> (cty : Value) -> (ps : List Value) -> Maybe Value ! Checks
+applyParams t cty Nil = Just cty
+applyParams t cty (p :: rest) = case force t cty of
+  VPi x i g it dom cod -> applyParams t (apply t cod p) rest
+  _ -> Nothing
+
+-- The first `n` fields' types of a constructor's type, and what is left.
+fieldTypes : (t : Tc) -> (at : Value) -> (n : Int) -> (acc : List Value) -> Maybe (List Value, Value) ! Checks
+fieldTypes t at n acc =
+  if n <= 0 then Just (V.reverseL acc, at)
+  else (case force t at of
+    VPi x i g it dom cod -> fieldTypes t (apply t cod VError) (n - 1) (dom :: acc)
+    _ -> Nothing)
+
+refineFields : (t : Tc) -> (ctx : Ctx) -> (fields : List Value) -> (args : List HPat) -> () ! Checks
+refineFields t ctx (f :: fs) (a :: rest) = let _ = refineToPattern t ctx f a in refineFields t ctx fs rest
+refineFields t ctx fs rest = ()
 
 anyBoolPattern : (cs : List HClause) -> Bool
 anyBoolPattern Nil = False
@@ -2471,7 +2662,9 @@ caseOn t ctx scrutinee clauses sc sty su goal =
     Nothing ->
       let key = T.freshKey t in
       let isFieldless = fieldless t sty in
-      let inferredG = (if isFieldless then False else G.eq (defaultGrade t) G.any) in
+      -- (in a linear module, or of a linear type, the fields have the
+      -- default grade, and say so where they are used too often)
+      let inferredG = (if isFieldless then False else (if G.eq (defaultGrade t) G.any then (if isLinear t sty then False else True) else False)) in
       let gm = (if isFieldless then (Just (V.polyValue (V.polyConstant G.one)), 0 - 1)
         else if inferredG then (case inferredGrade t ctx "the matched value" of { (c, v) -> (Just v, metaOfCore c) })
         else (Nothing, 0 - 1)) in
@@ -2645,13 +2838,6 @@ targetType : (ctx : Ctx) -> (tg : Target) -> Value ! Div
 targetType ctx (TSlot k) = (T.binderAt ctx k).bTy
 targetType ctx (TValue v ty) = ty
 
--- The constructor a pattern names (one of several meanings is beyond this
--- checker).
-patternCtor : (t : Tc) -> (c : Id) -> (us : List Int) -> Maybe Int ! Checks
-patternCtor t c us = case us of
-  Nil -> if idUnique c < 0 then Nothing else Just (idUnique c)
-  _ -> let _ = T.unsupported t "an overloaded constructor" in Nothing
-
 -- Settle what can be of a problem's patterns, left to right, until one
 -- waits on a variable or disagrees.
 simplify : (t : Tc) -> (ctx : Ctx) -> (p : Problem) -> (Step, Problem) ! Checks
@@ -2664,18 +2850,33 @@ simplify t ctx p = case p.pConstraints of
     HPImplicit i q -> let _ = err t "MisplacedImplicitPattern" in (SFailed, p)
     HPDot e -> simplify t ctx { p | pDots = V.snoc p.pDots (e, target), pConstraints = rest }
     HPLit lit -> simplifyLit t ctx p lit target rest
-    HPCon c us args -> (case patternCtor t c us of
+    HPCon c us args -> (case patternCtor t c us (targetType ctx target) of
       Just cu -> simplifyCon t ctx p pat cu args target rest
       Nothing -> (SFailed, p))
-    HPSeqNil -> let _ = T.unsupported t "a sequence pattern" in (SFailed, p)
-    HPSeqCons h tl -> let _ = T.unsupported t "a sequence pattern" in (SFailed, p))
+    HPSeqNil -> simplifySeq t ctx p pat target rest
+    HPSeqCons h tl -> simplifySeq t ctx p pat target rest)
+
+-- `#[p, q]`: taken apart with the constructors of what it is matched
+-- against.
+simplifySeq : (t : Tc) -> (ctx : Ctx) -> (p : Problem) -> (pat : HPat) -> (target : Target) -> (rest : List (HPat, Target)) -> (Step, Problem) ! Checks
+simplifySeq t ctx p pat target rest =
+  let ty = targetType ctx target in
+  case seqPatternCtors t ctx ty of
+    Nothing -> let _ = (case force t ty of { VError -> (); _ -> err t "NotASequence" }) in (SFailed, p)
+    Just (nil, cons) -> (case pat of
+      HPSeqCons h tl -> simplifyCon t ctx p pat cons (h :: tl :: Nil) target rest
+      _ -> simplifyCon t ctx p pat nil Nil target rest)
 
 simplifyLit : (t : Tc) -> (ctx : Ctx) -> (p : Problem) -> (lit0 : Lit) -> (target : Target) -> (rest : List (HPat, Target)) -> (Step, Problem) ! Checks
 simplifyLit t ctx p lit0 target rest =
   let ty = targetType ctx target in
   let lit = (case force t ty of { VLitTy b -> if readsAs lit0 b then readNumber t lit0 b else lit0; _ -> lit0 }) in
   let want = VLitTy (C.litBuiltin lit) in
-  if (if unify t ctx.lvl ty want then False else True) then (let _ = err t "Mismatch" in (SFailed, p))
+  -- a number its type cannot hold, `300` at `Int8`: reported (by
+  -- `readNumber`), and the equation set aside, as one of the wrong type is;
+  -- matched as the number it wraps to, it would be split on for ever
+  if (if sameNumber lit0 lit then False else True) then (SFailed, p)
+  else if (if unify t ctx.lvl ty want then False else True) then (let _ = err t "Mismatch" in (SFailed, p))
   else (case lit of
     LUnit -> simplify t ctx { p | pConstraints = rest }
     _ -> (case force t (targetValue ctx target) of
@@ -2717,7 +2918,7 @@ plausible t ctx m c = plausibleEach t ctx (clausePats c) (getRef m.mArgTypes)
 
 plausibleEach : (t : Tc) -> (ctx : Ctx) -> (ps : List HPat) -> (tys : List Value) -> Bool ! Checks
 plausibleEach t ctx (p :: ps) (ty :: tys) = case peel p of
-  HPCon c us args -> (case patternCtor t c us of
+  HPCon c us args -> (case patternCtor t c us ty of
     Nothing -> False
     Just u -> (case M.lookup u (getRef t.ctors) of
       Nothing -> let _ = err t "NotAConstructor" in False
@@ -2831,12 +3032,11 @@ mayMatch t ctx p left = case V.reverseL left of
     (case pat of
       HPAs x q -> mayMatch t ctx p (V.snoc more (q, target))
       HPLit lit -> (case force t (targetValue ctx target) of
-        VLit l -> if C.litSame lit l then mayMatch t ctx p more else (case (lit, l) of { (LInt a, LInt b) -> False; (LFloat a, LFloat b) -> let _ = T.unsupported t "floats compared" in False; _ -> False })
+        VLit l -> if sameNumber lit l then mayMatch t ctx p more else False
         _ -> mayMatch t ctx p more)
-      HPCon c us args -> (case (if idUnique c < 0 then Nothing else M.lookup (idUnique c) (getRef t.ctors)) of
+      HPCon c us args -> (case (case patternUnique t c us of { Just u -> (case M.lookup u (getRef t.ctors) of { Just info -> Just (u, info); Nothing -> Nothing }); Nothing -> Nothing }) of
         Nothing -> mayMatch t ctx p more
-        Just info ->
-          let u = idUnique c in
+        Just (u, info) ->
           (case force t (targetValue ctx target) of
             VOpaque c2 n sp ->
               (if M.member c2 (getRef t.ctors) and c2 != u then False
@@ -3015,11 +3215,16 @@ splitLit t m ctx problems goal k lit scrutinee used =
     LChar c -> (case nativeNamed t "charCode" of
       Just u -> (CApp (COpaque u "charCode") scrutinee, LInt c)
       Nothing -> (scrutinee, lit))
-    LFloat f -> let _ = T.unsupported t "a float pattern" in (scrutinee, lit)
     _ -> (scrutinee, lit)) in
+  -- a sized integer or a float by its type's own equality
+  let b = C.litBuiltin lit in
+  let eqName = (if C.isWord b or b == C.bFloat or b == C.bFloat32 then Just (S.toLower (C.builtinName b) ++ "Eq") else Nothing) in
+  let eq = (case eqName of
+    Just name -> (case nativeNamed t name of { Just u -> COpaque u name; Nothing -> CPrim 6 })
+    Nothing -> CPrim 6) in
   case sa of
     (scrut2, against) ->
-      let test = CApp (CApp (CPrim 6) scrut2) (CLit against) in
+      let test = CApp (CApp eq scrut2) (CLit against) in
       let yesPart = (case unifyIndices t ctx ((T.valueAt ctx k, VLit lit) :: Nil) of
         Refined ctx2 sigma ->
           let goal2 = refineGoal t ctx.lvl sigma goal in
@@ -3072,9 +3277,10 @@ caseAt t ctx c goal = case goal of
 
 -- How often a slot may be used.
 slotGrade : (t : Tc) -> (ctx : Ctx) -> (k : Int) -> Value ! Checks
-slotGrade t ctx k = case (T.binderAt ctx k).bGrade of
+slotGrade t ctx k = let b = T.binderAt ctx k in case b.bGrade of
   Just g -> g
-  Nothing -> V.polyValue (V.polyConstant (defaultGrade t))
+  -- (once for a value of a linear type)
+  Nothing -> V.polyValue (V.polyConstant (if isLinear t b.bTy then G.one else defaultGrade t))
 
 -- Whether no value of a type has fields.
 fieldless : (t : Tc) -> (ty : Value) -> Bool ! Checks
@@ -3121,8 +3327,12 @@ ctorArity t c = let info = ctorInfo t c in info.ciParams + info.ciFields
 -- unified with `c` applied to them, indices and all.
 instantiate : (t : Tc) -> (ctx : Ctx) -> (k : Int) -> (c : Int) -> (hints : List (Maybe String)) -> (Ctx, List (Int, Int, String, Value), Unified) ! Checks
 instantiate t ctx k c hints =
+  -- the fields of a value have its grade; but a value of a linear type is
+  -- used once only for its fields of linear types, the rest being copied
+  -- out of it as often as wanted (`linear.rs`)
   let whole = slotGrade t ctx k in
-  case bindArgs t ctx (M.getOr VError c (getRef t.constants)) hints whole Nil of
+  let linearSlot = (if isLinear t (T.binderAt ctx k).bTy then (case constantOf t whole of { Just g -> if G.isZero g then False else True; Nothing -> False }) else False) in
+  case bindArgs t ctx (M.getOr VError c (getRef t.constants)) hints whole linearSlot Nil of
     (inner, delta, cty) ->
       (case (force t (T.binderAt ctx k).bTy, force t cty) of
         (VOpaque d n indices, VOpaque r rn result) ->
@@ -3132,16 +3342,17 @@ instantiate t ctx k c hints =
           (inner, delta, unifyIndices t inner eqs2)
         _ -> (inner, delta, Absurd))
 
-bindArgs : (t : Tc) -> (inner : Ctx) -> (cty : Value) -> (hints : List (Maybe String)) -> (whole : Value) -> (delta : List (Int, Int, String, Value)) -> (Ctx, List (Int, Int, String, Value), Value) ! Checks
-bindArgs t inner cty Nil whole delta = (inner, V.reverseL delta, cty)
-bindArgs t inner cty (h :: hs) whole delta = case force t cty of
+bindArgs : (t : Tc) -> (inner : Ctx) -> (cty : Value) -> (hints : List (Maybe String)) -> (whole : Value) -> (linearSlot : Bool) -> (delta : List (Int, Int, String, Value)) -> (Ctx, List (Int, Int, String, Value), Value) ! Checks
+bindArgs t inner cty Nil whole linearSlot delta = (inner, V.reverseL delta, cty)
+bindArgs t inner cty (h :: hs) whole linearSlot delta = case force t cty of
   VPi name i grade it dom cod ->
     let hint = (case h of { Just x -> x; Nothing -> if name == "_" then "x" else name }) in
     let key = T.freshKey t in
     let lvl = inner.lvl in
-    let g = V.polyValue (V.polyMul (toPoly t grade) (toPoly t whole)) in
+    let whole1 = (if (if linearSlot then (if isLinear t dom then False else True) else False) then V.polyValue (V.polyConstant (defaultGrade t)) else whole) in
+    let g = V.polyValue (V.polyMul (toPoly t grade) (toPoly t whole1)) in
     let inner2 = T.bindKeyed inner key hint dom (Just g) in
-    bindArgs t inner2 (apply t cod (V.vvar lvl hint)) hs whole ((lvl, key, hint, g) :: delta)
+    bindArgs t inner2 (apply t cod (V.vvar lvl hint)) hs whole linearSlot ((lvl, key, hint, g) :: delta)
   other -> (inner, V.reverseL delta, other)
 
 appArgs : (sp : List Elim) -> List Value
@@ -3172,7 +3383,7 @@ hintIn t ctx ((pat, target) :: rest) k c i =
   let found = (if targetsSlot t ctx target k then (case peel pat of
     HPCon c2 us args ->
       let params = (ctorInfo t c).ciParams in
-      if idUnique c2 != c or i < params then Nothing
+      if patternUnique t c2 us != Just c or i < params then Nothing
       else (case nthPat args (i - params) of
         Just q -> (case peel q of { HPVar x -> Just (idText x); _ -> Nothing })
         Nothing -> Nothing)
@@ -3196,7 +3407,7 @@ wantsLiteral t ctx p k lit = anyWants t ctx p.pConstraints k lit
 anyWants : (t : Tc) -> (ctx : Ctx) -> (cs : List (HPat, Target)) -> (k : Int) -> (lit : Lit) -> Bool ! Checks
 anyWants t ctx Nil k lit = False
 anyWants t ctx ((pat, target) :: rest) k lit =
-  (case peel pat of { HPLit l -> C.litSame l lit and targetsSlot t ctx target k; _ -> False }) or anyWants t ctx rest k lit
+  (case peel pat of { HPLit l -> sameNumber l lit and targetsSlot t ctx target k; _ -> False }) or anyWants t ctx rest k lit
 
 -- A variable of a type none of whose constructors it can be, disposed of
 -- with a `case` of no alternatives.
@@ -3686,16 +3897,17 @@ pastImplicit (CPi x Auto g it d cod) = pastImplicit cod
 pastImplicit c = c
 
 -- How far the checker's growing state had grown, to go back to.
-data Mark = Mark Int Int Int Int Int Int Int
+data Mark = Mark Int Int Int Int Int Int Int Int
 
 markOf : (t : Tc) -> Mark ! Checks
-markOf t = Mark (getRef t.metaCount) (errorCount t) (V.lengthL (getRef t.postponed)) (V.lengthL (getRef t.opened)) (V.lengthL (getRef t.joins)) (V.lengthL (getRef t.deferredLits)) (V.lengthL (getRef t.deferredAutos))
+markOf t = Mark (getRef t.metaCount) (errorCount t) (V.lengthL (getRef t.postponed)) (V.lengthL (getRef t.opened)) (V.lengthL (getRef t.joins)) (V.lengthL (getRef t.deferredLits)) (V.lengthL (getRef t.deferredAutos)) (V.lengthL (T.undecided t))
 
 markErrors : (m : Mark) -> Int
-markErrors (Mark metas errors p o j l a) = errors
+markErrors (Mark metas errors p o j l a ud) = errors
 
 rollBack : (t : Tc) -> (mark : Mark) -> () ! Checks
-rollBack t (Mark metas errors p o j l a) =
+rollBack t (Mark metas errors p o j l a ud) =
+  let _ = T.setUndecided t (takeL ud (T.undecided t)) in
   let _ = setRef t.metas (keepMetas (M.toList (getRef t.metas)) metas M.empty) in
   let _ = setRef t.metaCount metas in
   let _ = setRef t.errors (E.dropL (errorCount t - errors) (getRef t.errors)) in
@@ -4272,6 +4484,300 @@ noneOpaque ((u, ty) :: rest) opaque = (if M.member u opaque then False else True
 
 
 -- ---------------------------------------------------------------------------
+-- Names with more than one meaning, chosen by type (`overloads.rs`): a term
+-- headed by one is elaborated once for each meaning, as a trial on a copy
+-- of the checker, against the type wanted if there is one; the meaning
+-- whose trial made no error is elaborated for real. Several put the term
+-- off, behind a placeholder, till the definition is done
+-- (`settleDeferred`). A constructor in a pattern is chosen by the type of
+-- what it is matched against.
+-- ---------------------------------------------------------------------------
+
+-- The number and the meanings of the name with several heading `e` (`f` in
+-- `f a b`), if its meaning has not been chosen.
+overloadedHead : (t : Tc) -> (e : HTerm) -> Maybe (Int, List Int) ! Checks
+overloadedHead t e = case e of
+  HApp f a -> overloadedHead t f
+  HIApp f a -> overloadedHead t f
+  HAApp f a -> overloadedHead t f
+  HVar x (node :: us) -> if M.member node (T.forced t) then Nothing else Just (node, us)
+  _ -> Nothing
+
+-- The meanings of the name heading `e`.
+headMeanings : (e : HTerm) -> List Int
+headMeanings e = case e of
+  HApp f a -> headMeanings f
+  HIApp f a -> headMeanings f
+  HAApp f a -> headMeanings f
+  HVar x (node :: us) -> us
+  _ -> Nil
+
+-- The meaning a name has where it is written: the one chosen for it, if it
+-- has several.
+meaning : (t : Tc) -> (x : Id) -> (us : List Int) -> Id ! Checks
+meaning t x us = case us of
+  node :: rest -> (case M.lookup node (T.forced t) of
+    Just u -> Id (idText x) u
+    Nothing -> x)
+  Nil -> x
+
+-- Whether `e`, headed by the meaning `u` of its name, elaborates with no
+-- error, against `wanted` if it is to have a type. On a copy: the checker
+-- is as it was afterwards.
+fits : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (node : Int) -> (u : Int) -> (wanted : Maybe Value) -> Bool ! Checks
+fits t ctx e node u wanted =
+  let saved = T.copyTc t in
+  let before = errorCount t in
+  let mark = V.lengthL (getRef t.postponed) in
+  let _ = T.setForced t (M.insert node u (T.forced t)) in
+  let _ = (case wanted of
+    Just ty -> (case check t ctx e ty of { (c, us) -> () })
+    Nothing -> (case infer t ctx e of { (c, ty, us) -> () })) in
+  -- a question the trial put off that can be answered by its end, and is
+  -- answered no, is a mismatch as much as one said at once
+  let trialPut = dropPostponed mark (getRef t.postponed) in
+  let _ = setRef t.postponed (takePostponed mark (getRef t.postponed)) in
+  let ok = errorCount t == before and (if refusedAny t trialPut then False else True) in
+  let _ = T.restoreTc t saved in
+  ok
+
+dropPostponed : (n : Int) -> (ps : List Postponed) -> List Postponed
+dropPostponed n Nil = Nil
+dropPostponed n (p :: rest) = if n <= 0 then p :: rest else dropPostponed (n - 1) rest
+
+takePostponed : (n : Int) -> (ps : List Postponed) -> List Postponed
+takePostponed n Nil = Nil
+takePostponed n (p :: rest) = if n <= 0 then Nil else p :: takePostponed (n - 1) rest
+
+refusedAny : (t : Tc) -> (ps : List Postponed) -> Bool ! Checks
+refusedAny t Nil = False
+refusedAny t (Postponed l actual expected :: rest) =
+  ((if subtype t l actual expected then False else True)
+    and (if stuckWithin t l actual 3 then False else True)
+    and (if stuckWithin t l expected 3 then False else True))
+  or refusedAny t rest
+
+-- The meanings of the name heading `e` that fit.
+fitting : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (node : Int) -> (cands : List Int) -> (wanted : Maybe Value) -> List Int ! Checks
+fitting t ctx e node Nil wanted = Nil
+fitting t ctx e node (u :: rest) wanted =
+  let here = fits t ctx e node u wanted in
+  let others = fitting t ctx e node rest wanted in
+  if here then u :: others else others
+
+-- Infer or check a term headed by a name with several meanings, if `e` is
+-- one.
+overloaded : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (wanted : Maybe Value) -> Maybe (Core, Value, Usage) ! Checks
+overloaded t ctx e wanted = case overloadedHead t e of
+  Nothing -> Nothing
+  Just (node, cands) -> Just (case fitting t ctx e node cands wanted of
+    u :: Nil -> elaborateAs t ctx e node u wanted
+    Nil -> let _ = err t "NoMeaning" in failed
+    -- more than one: wait for the rest of the definition to say
+    _ ->
+      let ty = (case wanted of
+        Just w -> w
+        Nothing -> eval t ctx.env (freshMeta t ctx "the type of an overloaded name's use")) in
+      let m = T.newMeta t (OInferred "an overloaded name's meaning") Nothing Nil in
+      let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
+      let _ = T.setDeferred t (V.snoc (T.deferred t) (Deferred m node e ctx ty)) in
+      (CMeta m, ty, uNone))
+
+-- `e` elaborated for real, its name meaning `u`.
+elaborateAs : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (node : Int) -> (u : Int) -> (wanted : Maybe Value) -> (Core, Value, Usage) ! Checks
+elaborateAs t ctx e node u wanted =
+  let _ = T.setForced t (M.insert node u (T.forced t)) in
+  case wanted of
+    Just ty -> (case check t ctx e ty of { (c, us) -> (c, ty, us) })
+    Nothing -> infer t ctx e
+
+-- The term put off behind `m` is `core`: the placeholder solved with what
+-- that is, and written over with it once the definition is done.
+chooseDeferred : (t : Tc) -> (m : Int) -> (ctx : Ctx) -> (core : Core) -> () ! Checks
+chooseDeferred t m ctx core =
+  let value = eval t ctx.env core in
+  let _ = (case T.metaEntry t m of { Unsolved info -> T.setSolved t m value info; Solved v info -> () }) in
+  setRef t.chosen (M.insert m (core, ctx.lvl) (getRef t.chosen))
+
+-- What was reported of a term put off is all there is to say of it: it
+-- stands for an error, of a type that is one.
+giveUp : (t : Tc) -> (m : Int) -> (ctx : Ctx) -> (ty : Value) -> () ! Checks
+giveUp t m ctx ty =
+  let _ = abandon t ty in
+  chooseDeferred t m ctx CError
+
+-- The constructor a pattern means, for what it is matched against, of
+-- type `ty`: of a name with several meanings, the one of `ty`'s type.
+patternCtor : (t : Tc) -> (c : Id) -> (us : List Int) -> (ty : Value) -> Maybe Int ! Checks
+patternCtor t c us ty = case us of
+  Nil -> if idUnique c < 0 then Nothing else Just (idUnique c)
+  node :: cands -> (case M.lookup node (T.patternChoice t) of
+    Just u -> Just u
+    Nothing ->
+      let tyF = force t ty in
+      let fitsL = (case tyF of
+        VOpaque d n sp -> Just (filterL (\(u : Int) -> ctorOf t u == Just d) cands)
+        -- (`Bool`'s `True` is a literal: a builtin type has no constructors)
+        VLitTy b -> Just Nil
+        VError -> Nothing
+        _ -> Just cands) in
+      (case fitsL of
+        Nothing -> Nothing
+        Just (u :: Nil) ->
+          let _ = T.setPatternChoice t (M.insert node u (T.patternChoice t)) in
+          Just u
+        Just Nil -> let _ = err t "NoMeaning" in Nothing
+        Just more -> let _ = err t "AmbiguousName" in Nothing))
+
+ctorOf : (t : Tc) -> (u : Int) -> Maybe Int ! Checks
+ctorOf t u = case M.lookup u (getRef t.ctors) of
+  Just info -> Just info.ciData
+  Nothing -> Nothing
+
+-- The constructor a pattern was found to mean, or the one it names.
+patternUnique : (t : Tc) -> (c : Id) -> (us : List Int) -> Maybe Int ! Checks
+patternUnique t c us =
+  let named = (if idUnique c < 0 then Nothing else Just (idUnique c)) in
+  case us of
+    node :: cands -> (case M.lookup node (T.patternChoice t) of { Just u -> Just u; Nothing -> named })
+    Nil -> named
+
+-- ---------------------------------------------------------------------------
+-- Sequence literals (`sequences.rs`): `#[a, b, c]`, built with the `@seq`
+-- constructors of the type wanted, `a :: b :: c :: Nil` (a `List` if
+-- nothing says which), or read through the type's `Sequence` instance, and
+-- the same form as a pattern
+-- ---------------------------------------------------------------------------
+
+-- The `nil` and `cons` of a type a literal can build.
+seqCtors : (t : Tc) -> (ty : Value) -> Maybe (Int, Int) ! Checks
+seqCtors t ty = case force t ty of
+  VOpaque d n sp -> M.lookup d (getRef t.seqs)
+  _ -> Nothing
+
+-- A literal checked against `expected`, which is not a metavariable.
+checkSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (expected : Value) -> (Core, Usage) ! Checks
+checkSeq t ctx e expected = case seqCtors t expected of
+  Nothing ->
+    if hasInstanceAt t ctx "Sequence" expected then seqThrough t ctx e expected
+    else let _ = err t "NotASequence" in (CError, uUnknown)
+  Just ctors -> (case buildSeq t ctx e ctors (Just expected) of
+    (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected)
+
+seqFits : (t : Tc) -> (ctx : Ctx) -> (built : (Core, Value, Usage)) -> (expected : Value) -> (Core, Usage) ! Checks
+seqFits t ctx (core, actual, u) expected =
+  if subtype t ctx.lvl actual expected then (core, u)
+  else let _ = err t "Mismatch" in (CError, u)
+
+-- A literal at a type with an instance of `Sequence`: `fromList` of it as
+-- a `List`, at that type, its instance found at once (by the type's head,
+-- if the elements are not known yet), so that what the elements must be is
+-- known before they are checked.
+seqThrough : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (expected : Value) -> (Core, Usage) ! Checks
+seqThrough t ctx e expected =
+  case M.lookup "fromList" t.prelude of
+    Nothing -> notASequence t
+    Just fu -> (case lookup t ctx (Id "fromList" fu) of
+      Found f fty k -> (case force t fty of
+        VPi n Implicit grade it dom cod ->
+          let s = quote t ctx.lvl expected in
+          let f2 = CApp f (argument t grade s) in
+          (case splitComp t (apply t cod expected) of
+            (fty2, e2) -> (case force t fty2 of
+              VPi n2 Auto grade2 it2 dom2 cod2 ->
+                let instance = autoArgumentByHead t ctx dom2 in
+                let instanceV = eval t ctx.env instance in
+                let f3 = CApp f2 (argument t grade2 instance) in
+                (case splitComp t (apply t cod2 instanceV) of
+                  (fty3, e3) -> (case applyTo t ctx f3 fty3 uNone e of
+                    (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected))
+              _ -> notASequence t))
+        _ -> notASequence t)
+      _ -> notASequence t)
+
+notASequence : (t : Tc) -> (Core, Usage) ! Checks
+notASequence t = let _ = err t "NotASequence" in (CError, uUnknown)
+
+-- The auto argument of type `wanted`, searched for at once even if it has
+-- metavariables, on a copy that a search that fails gives back.
+autoArgumentByHead : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> Core ! Checks
+autoArgumentByHead t ctx wanted =
+  if known t ctx wanted then autoArgument t ctx wanted
+  else
+    let saved = T.copyTc t in
+    let before = errorCount t in
+    (case search t ctx wanted 0 of
+      Right found -> if errorCount t == before then found else (let _ = T.restoreTc t saved in autoArgument t ctx wanted)
+      Left kind -> let _ = T.restoreTc t saved in autoArgument t ctx wanted)
+
+-- A literal with nothing to say what it is: a `List`.
+inferSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (Core, Value, Usage) ! Checks
+inferSeq t ctx e = case defaultSeq t of
+  Just ctors -> buildSeq t ctx e ctors Nothing
+  Nothing -> failed
+
+defaultSeq : (t : Tc) -> Maybe (Int, Int) ! Checks
+defaultSeq t = case M.lookup "List" t.prelude of
+  Just d -> M.lookup d (getRef t.seqs)
+  Nothing -> Nothing
+
+-- `#[]` is `nil`, and `#[a, ..]` is `cons a #[..]`, `cons`'s result made
+-- the type expected before its arguments are checked.
+buildSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (ctors : (Int, Int)) -> (expected : Maybe Value) -> (Core, Value, Usage) ! Checks
+buildSeq t ctx e (nil, cons) expected = case e of
+  HSeqCons head rest -> (case seqCtor t ctx cons of
+    (fc0, fty0, fu0) -> (case insert t ctx fc0 fty0 fu0 of
+      (fc, fty, fu) ->
+        let _ = (case expected of { Just ex -> expectResult t ctx fty 2 ex; Nothing -> () }) in
+        (case applyTo t ctx fc fty fu head of
+          (pc, pty, pu) -> applyTo t ctx pc pty pu rest)))
+  _ -> seqCtor t ctx nil
+
+-- A constructor, as a term.
+seqCtor : (t : Tc) -> (ctx : Ctx) -> (c : Int) -> (Core, Value, Usage) ! Checks
+seqCtor t ctx c = case M.lookup c (getRef t.ctors) of
+  Just info -> (case lookup t ctx (Id info.ciName c) of
+    Found core ty key -> (core, ty, uVar key)
+    _ -> failed)
+  Nothing -> failed
+
+-- The result of a function of `arity` arguments unified with `expected`,
+-- if it does not depend on the arguments; a failure is left for checking
+-- the whole to report.
+expectResult : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (arity : Int) -> (expected : Value) -> () ! Checks
+expectResult t ctx ty arity expected =
+  if arity <= 0 then (let _ = unify t ctx.lvl ty expected in ())
+  else (case force t ty of
+    VPi n i g it dom cod ->
+      if depends t ctx.lvl cod then ()
+      else (case splitComp t (apply t cod VError) of { (r, effects) -> expectResult t ctx r (arity - 1) expected })
+    _ -> ())
+
+-- The constructors a sequence pattern is matched with, for what it is
+-- matched against, of type `ty`; with nothing known of that yet, a `List`.
+seqPatternCtors : (t : Tc) -> (ctx : Ctx) -> (ty0 : Value) -> Maybe (Int, Int) ! Checks
+seqPatternCtors t ctx ty0 =
+  let ty = force t ty0 in
+  case ty of
+    VFlex m sp -> (case (defaultSeq t, M.lookup "List" t.prelude) of
+      (Just ctors, Just list) -> (case M.lookup list (getRef t.constants) of
+        Just kind ->
+          let core = listParams t ctx kind (COpaque list "List") in
+          if unify t ctx.lvl ty (eval t ctx.env core) then Just ctors else Nothing
+        Nothing -> Nothing)
+      _ -> Nothing)
+    _ -> seqCtors t ty
+
+-- `List ?a`, a metavariable for each parameter.
+listParams : (t : Tc) -> (ctx : Ctx) -> (kind : Value) -> (core : Core) -> Core ! Checks
+listParams t ctx kind core = case force t kind of
+  VPi n i g it dom cod ->
+    let param = freshMeta t ctx "the type of the elements" in
+    let v = eval t ctx.env param in
+    listParams t ctx (apply t cod v) (CApp core param)
+  _ -> core
+
+-- ---------------------------------------------------------------------------
 -- Array literals (`natives.rs`): `#[a; b]`, the prelude's `arrayFromList`
 -- of the list of its elements
 -- ---------------------------------------------------------------------------
@@ -4308,3 +4814,480 @@ arrayElement t ty = case nativeNamed t "Array" of
     VOpaque u n (EApp a :: Nil) -> if u == array then Just a else Nothing
     _ -> Nothing)
   Nothing -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Handlers
+-- ---------------------------------------------------------------------------
+
+-- `handle body with clauses`, against `expected` if there is one, as
+-- `handlers.rs`'s `handle` has it: the effect the clauses' operations
+-- belong to, its parameters read off the body's row, each clause checked
+-- at them, and what resuming does worked out once they are.
+handleOf : (t : Tc) -> (ctx : Ctx) -> (body : HTerm) -> (clauses : List HHandler) -> (expected : Maybe Value) -> (Core, Value, Usage) ! Checks
+handleOf t ctx body clauses expected = case whichEffect t clauses Nothing of
+  Nothing -> failed
+  Just Nothing -> (let _ = err t "HandlerHandlesNothing" in failed)
+  Just (Just eff) -> (case M.lookup eff (getRef t.effectInfos) of
+    Nothing -> failed
+    Just info ->
+      if anyMissing t clauses info.eiOps then (let _ = err t "MissingOperations" in failed)
+      else if anyTwice clauses info.eiOps then (let _ = err t "DuplicateOperation" in failed)
+      else if paramsWrong t clauses then (let _ = err t "ClauseParams" in failed)
+      else handleBody t ctx body clauses expected eff info)
+
+-- The effect the clauses' operations belong to (`Just Nothing` if they
+-- name none); nothing if that is wrong, said.
+whichEffect : (t : Tc) -> (cs : List HHandler) -> (found : Maybe Int) -> Maybe (Maybe Int) ! Checks
+whichEffect t Nil found = Just found
+whichEffect t (HHandler Nothing ps b :: rest) found = whichEffect t rest found
+whichEffect t (HHandler (Just (Id text u)) ps b :: rest) found =
+  if u < 0 then Nothing
+  else (case M.lookup u (getRef t.opInfos) of
+    Nothing -> let _ = err t "NotAnOperation" in Nothing
+    Just info -> (case found of
+      Nothing -> whichEffect t rest (Just info.oiEffect)
+      Just e -> if e != info.oiEffect then (let _ = err t "HandlerMixesEffects" in Nothing) else whichEffect t rest found))
+
+clauseOp : (c : HHandler) -> Int
+clauseOp (HHandler (Just (Id text u)) ps b) = u
+clauseOp (HHandler Nothing ps b) = 0 - 1
+
+clausesFor : (cs : List HHandler) -> (op : Int) -> List HHandler
+clausesFor Nil op = Nil
+clausesFor (c :: rest) op = if clauseOp c == op then c :: clausesFor rest op else clausesFor rest op
+
+anyMissing : (t : Tc) -> (cs : List HHandler) -> (ops : List Int) -> Bool
+anyMissing t cs Nil = False
+anyMissing t cs (op :: rest) = (case clausesFor cs op of { Nil -> True; c :: more -> False }) or anyMissing t cs rest
+
+anyTwice : (cs : List HHandler) -> (ops : List Int) -> Bool
+anyTwice cs Nil = False
+anyTwice cs (op :: rest) = (case clausesFor cs op of { a :: b :: more -> True; _ -> False }) or anyTwice cs rest
+
+-- Whether a clause has other than as many parameters as its operation
+-- takes, and its resumption (`return`: one).
+paramsWrong : (t : Tc) -> (cs : List HHandler) -> Bool ! Checks
+paramsWrong t Nil = False
+paramsWrong t (HHandler op ps b :: rest) =
+  let wanted = (case op of
+    Nothing -> 1
+    Just (Id text u) -> (case M.lookup u (getRef t.opInfos) of { Just info -> info.oiArity + 1; Nothing -> 1 })) in
+  if V.lengthL ps != wanted then True else paramsWrong t rest
+
+-- The labels of a row that are the effect `eff`.
+labelsOf : (t : Tc) -> (eff : Int) -> (ls : List (String, Value)) -> List (String, Value) ! Checks
+labelsOf t eff Nil = Nil
+labelsOf t eff ((k, l) :: rest) = case force t l of
+  VOpaque u n sp -> if u == eff then (k, l) :: labelsOf t eff rest else labelsOf t eff rest
+  _ -> labelsOf t eff rest
+
+appArgsOf : (sp : List Elim) -> List Value
+appArgsOf Nil = Nil
+appArgsOf (EApp a :: rest) = a :: appArgsOf rest
+appArgsOf (e :: rest) = appArgsOf rest
+
+freshEffectParams : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ks : List Core) -> List Value ! Checks
+freshEffectParams t ctx name Nil = Nil
+freshEffectParams t ctx name (k :: rest) =
+  let m = eval t ctx.env (freshMeta t ctx ("a parameter of " ++ name)) in
+  m :: freshEffectParams t ctx name rest
+
+notKey : (ks : List String) -> (ls : List (String, Value)) -> List Value
+notKey ks Nil = Nil
+notKey ks ((k, v) :: rest) = if memberS k ks then notKey ks rest else v :: notKey ks rest
+
+keysOf : (ls : List (String, Value)) -> List String
+keysOf Nil = Nil
+keysOf ((k, v) :: rest) = k :: keysOf rest
+
+oneV : Value
+oneV = V.polyValue (V.polyConstant G.one)
+
+handleBody : (t : Tc) -> (ctx : Ctx) -> (body : HTerm) -> (clauses : List HHandler) -> (expected : Maybe Value) -> (eff : Int) -> (info : EffectInfo) -> (Core, Value, Usage) ! Checks
+handleBody t ctx body clauses expected eff info =
+  -- what is handled: the effect, at the arguments the body has it at
+  case infer t ctx body of
+    (bc0, bty0, bu0) -> (case insert t ctx bc0 bty0 bu0 of
+      (bc, bty, bu1) ->
+        let r = row t bu1.effects in
+        let bu = { bu1 | effects = Nil } in
+        let parts = rowParts t r in
+        let ours = labelsOf t eff (V.rowLabels parts) in
+        let argsM = (case ours of
+          (k, label) :: Nil -> (case force t label of
+            VOpaque u n sp -> Just (appArgsOf sp)
+            _ -> Just Nil)
+          Nil -> Just (freshEffectParams t ctx info.eiName info.eiKinds)
+          _ -> Nothing) in
+        (case argsM of
+          Nothing -> let _ = err t "AmbiguousHandler" in failed
+          Just args ->
+            let handled = keysOf ours in
+            let rest = row t (V.appendL (notKey handled (V.rowLabels parts)) (secondsOf (V.rowTails parts))) in
+            let result = (case expected of
+              Just ty -> ty
+              Nothing -> eval t ctx.env (freshMeta t ctx "the type of this handle")) in
+            -- what resuming does: to be worked out once the clauses are known
+            let resumed = eval t ctx.env (freshMeta t ctx "the effects of resuming") in
+            (case returnClause t ctx clauses bty result body of
+              (retCore, retU) -> (case opClauses t ctx clauses info.eiOps info args result resumed Nil uNone of
+                Nothing -> failed
+                Just (ops, opsU) ->
+                  -- what the handle expression does: the body's other
+                  -- effects, and what the clauses do
+                  let resumedKey = V.atomKey (force t resumed) in
+                  let clauseParts = rowParts t (row t (V.appendL retU.effects opsU.effects)) in
+                  let total = row t (rest :: V.appendL (secondsOf (V.rowLabels clauseParts)) (notKey (resumedKey :: Nil) (V.rowTails clauseParts))) in
+                  let _ = (if unify t ctx.lvl resumed total then ()
+                    else if effectsFit t ctx.lvl total resumed then ()
+                    else err t "ResumedEffects") in
+                  let usage = uAdd (uAdd (uAdd bu { retU | effects = Nil }) { opsU | effects = Nil }) (uEffect total) in
+                  (CHandle bc retCore ops, result, usage)))))
+
+-- `return x -> ..`, or what there is without one.
+returnClause : (t : Tc) -> (ctx : Ctx) -> (cs : List HHandler) -> (bty : Value) -> (result : Value) -> (body : HTerm) -> (Core, Usage) ! Checks
+returnClause t ctx cs bty result body = case findReturn cs of
+  Just (x, rhs) ->
+    let inner = T.graded (T.bind ctx (idUnique x) (idText x) bty) oneV in
+    (case check t inner rhs result of
+      (cb, u0) ->
+        let u = leaveBinder t inner x oneV u0 False in
+        (lam t ctx (idText x) oneV bty cb, u))
+  Nothing ->
+    let _ = (if subtype t ctx.lvl bty result then () else err t "Mismatch") in
+    (lam t ctx "x" oneV bty (CVar 0 "x"), uNone)
+
+findReturn : (cs : List HHandler) -> Maybe (Id, HTerm)
+findReturn Nil = Nothing
+findReturn (HHandler Nothing (x :: Nil) b :: rest) = Just (x, b)
+findReturn (c :: rest) = findReturn rest
+
+-- `op x k -> ..`, for each operation in turn.
+opClauses : (t : Tc) -> (ctx : Ctx) -> (cs : List HHandler) -> (ops : List Int) -> (info : EffectInfo) -> (args : List Value) -> (result : Value) -> (resumed : Value) -> (acc : List OpClause) -> (usage : Usage) -> Maybe (List OpClause, Usage) ! Checks
+opClauses t ctx cs Nil info args result resumed acc usage = Just (V.reverseL acc, usage)
+opClauses t ctx cs (op :: rest) info args result resumed acc usage =
+  case (clausesFor cs op, M.lookup op (getRef t.opInfos), M.lookup op (getRef t.constants)) of
+    (HHandler o ps rhs :: more, Just opInfo, Just opTy) -> (case opClause t ctx op opInfo info ps rhs opTy args result resumed of
+      Just (clause, u) -> opClauses t ctx cs rest info args result resumed (clause :: acc) (uAdd usage (uScale u (V.polyConstant G.any)))
+      Nothing -> Nothing)
+    _ -> Nothing
+
+-- The operation's type at the handled arguments.
+applyArgs : (t : Tc) -> (ty : Value) -> (args : List Value) -> Maybe Value ! Checks
+applyArgs t ty Nil = Just ty
+applyArgs t ty (a :: rest) = case force t ty of
+  VPi n i g it dom cod -> applyArgs t (apply t cod a) rest
+  _ -> Nothing
+
+-- Its own implicit arguments, as variables the clause knows nothing of:
+-- each with the context it is bound in and its type.
+implicitsOf : (t : Tc) -> (inner : Ctx) -> (ty : Value) -> (acc : List (String, Ctx, Value)) -> (List (String, Ctx, Value), Ctx, Value) ! Checks
+implicitsOf t inner ty acc = case force t ty of
+  VPi name Implicit g it dom cod ->
+    implicitsOf t (T.bind inner (0 - 1) name dom) (apply t cod (V.vvar inner.lvl name)) ((name, inner, dom) :: acc)
+  _ -> (V.reverseL acc, inner, ty)
+
+-- Each argument, of the type the operation gives it.
+explicitsOf : (t : Tc) -> (inner : Ctx) -> (xs : List Id) -> (ty : Value) -> (acc : List (Id, Value, Ctx, Value)) -> Maybe (List (Id, Value, Ctx, Value), Ctx, Value) ! Checks
+explicitsOf t inner Nil ty acc = Just (V.reverseL acc, inner, ty)
+explicitsOf t inner (x :: rest) ty acc = case force t ty of
+  VPi n i grade it dom cod ->
+    explicitsOf t (T.graded (T.bind inner (idUnique x) (idText x) dom) grade) rest (apply t cod (V.vvar inner.lvl (idText x))) ((x, grade, inner, dom) :: acc)
+  _ -> Nothing
+
+leaveXs : (t : Tc) -> (ctx : Ctx) -> (xs : List (Id, Value, Ctx, Value)) -> (u : Usage) -> Usage ! Checks
+leaveXs t ctx Nil u = u
+leaveXs t ctx ((x, g, at, dom) :: rest) u = leaveXs t ctx rest (leaveBinder t ctx x g u False)
+
+lamXs : (t : Tc) -> (xs : List (Id, Value, Ctx, Value)) -> (body : Core) -> Core ! Checks
+lamXs t Nil body = body
+lamXs t ((x, g, at, dom) :: rest) body = lamXs t rest (lam t at (idText x) g dom body)
+
+lamErased : (t : Tc) -> (es : List (String, Ctx, Value)) -> (body : Core) -> Core ! Checks
+lamErased t Nil body = body
+lamErased t ((name, at, dom) :: rest) body = lamErased t rest (lam t at name (V.polyValue (V.polyConstant G.zero)) dom body)
+
+splitAtL : {a : Type} -> (n : Int) -> (xs : List a) -> (List a, List a) ! Div
+splitAtL n xs = if n <= 0 then (Nil, xs) else (case xs of
+  Nil -> (Nil, Nil)
+  x :: rest -> (case splitAtL (n - 1) rest of { (as, bs) -> (x :: as, bs) }))
+
+opClause : (t : Tc) -> (ctx : Ctx) -> (op : Int) -> (opInfo : OpInfo) -> (info : EffectInfo) -> (ps : List Id) -> (rhs : HTerm) -> (opTy : Value) -> (args : List Value) -> (result : Value) -> (resumed : Value) -> Maybe (OpClause, Usage) ! Checks
+opClause t ctx op opInfo info ps rhs opTy args result resumed =
+  case splitAtL opInfo.oiArity ps of
+    (xs, k :: more) -> (case applyArgs t opTy args of
+      Nothing -> Nothing
+      Just ty1 -> (case implicitsOf t ctx ty1 Nil of
+        (erased, inner, ty2) -> (case explicitsOf t inner xs ty2 Nil of
+          Nothing -> Nothing
+          Just (bound, innerX, ty3) -> (case splitComp t ty3 of
+            (opResult, opRow) ->
+              -- k : (y : op_result) -> result ! resumed
+              let l = innerX.lvl in
+              let kC = CPi "y" Explicit (CGradeLit G.one) (CGradeLit G.any) (quote t l opResult) (CComp (quote t (l + 1) result) (quote t (l + 1) resumed)) in
+              let kTy = eval t innerX.env kC in
+              let kGrade = eval t innerX.env (freshMeta t innerX ("how often " ++ opInfo.oiName ++ " resumes")) in
+              let innerK = T.graded (T.bind innerX (idUnique k) (idText k) kTy) kGrade in
+              (case check t innerK rhs result of
+                (cb, u0) ->
+                  -- how often it resumes is how often it uses `k`, which
+                  -- is at most once unless the operation says otherwise
+                  let unknown = u0.unknown in
+                  let u1 = leaveBinder t innerK k kGrade u0 False in
+                  let _ = (if opInfo.oiMany or unknown then ()
+                    else (case constantOf t kGrade of
+                      Just g -> if G.fits g G.affine then () else err t "ResumesTooOften"
+                      Nothing -> err t "ResumesTooOften")) in
+                  let u2 = leaveXs t innerX bound u1 in
+                  let b1 = lam t innerX (idText k) kGrade kTy cb in
+                  let b2 = lamXs t (V.reverseL bound) b1 in
+                  let b3 = lamErased t (V.reverseL erased) b2 in
+                  Just (OpClause op opInfo.oiName (V.lengthL erased) b3, u2))))))
+    _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Linear types (`linear.rs`): types whose values are never shared, so that
+-- changing one in place is never seen. `MArray` is one (a native), and so
+-- is a data type with a field of a linear type, or applied to one. A
+-- variable of a linear type is used at most once, whatever its grade says
+-- (`linearUsage`, from `leaveKey`); a function type's binder of a linear
+-- type that says no grade is `[1]`; a value of a linear type is never
+-- boxed; a linear type is given for a type parameter only of something
+-- that holds values of it at most once (`noteLinearWant`, checked when the
+-- definition closes); and no top-level definition is of a linear type.
+-- ---------------------------------------------------------------------------
+
+-- `[0..1]`: at most once.
+atMostOnce : Grade
+atMostOnce = G.affine
+
+-- Whether values of `ty` are linear.
+@pub
+isLinear : (t : Tc) -> (ty : Value) -> Bool ! Checks
+isLinear t ty = case force t ty of
+  VOpaque u n spine ->
+    let native = M.lookup u (getRef t.natives) in
+    if native == Just "MArray" then True
+    else
+      -- (an array is as linear as what it holds, which each read of it
+      -- would give again)
+      let array = native == Just "Array" in
+      if (if array then False else (if M.member u (getRef t.datas) then False else True)) then False
+      else dataIsLinear t u or anyLinearArg t spine
+  VBoxTy g inner -> isLinear t inner
+  VComp inner r -> isLinear t inner
+  _ -> False
+
+anyLinearArg : (t : Tc) -> (spine : List Elim) -> Bool ! Checks
+anyLinearArg t Nil = False
+anyLinearArg t (EApp a :: rest) = if isLinear t a then True else anyLinearArg t rest
+anyLinearArg t (e :: rest) = anyLinearArg t rest
+
+-- Whether something in `ty` that may make it linear is still to be found.
+undecidedTy : (t : Tc) -> (ty : Value) -> Bool ! Checks
+undecidedTy t ty = case force t ty of
+  VFlex m sp -> True
+  VOpaque u n spine -> anyUndecidedArg t spine
+  VBoxTy g inner -> undecidedTy t inner
+  VComp inner r -> undecidedTy t inner
+  _ -> False
+
+anyUndecidedArg : (t : Tc) -> (spine : List Elim) -> Bool ! Checks
+anyUndecidedArg t Nil = False
+anyUndecidedArg t (EApp a :: rest) = if undecidedTy t a then True else anyUndecidedArg t rest
+anyUndecidedArg t (e :: rest) = anyUndecidedArg t rest
+
+-- The uses whose types were not known, now that they are: those of a
+-- linear type held to one.
+checkUndecided : (t : Tc) -> () ! Checks
+checkUndecided t =
+  let us = T.undecided t in
+  let _ = T.setUndecided t Nil in
+  undecidedEach t us
+
+undecidedEach : (t : Tc) -> (us : List Undecided) -> () ! Checks
+undecidedEach t Nil = ()
+undecidedEach t (u :: rest) =
+  let _ = (case u.udUsed of
+    Just used -> let r = linearUsage t u.udCtx u.udName u.udTy used in ()
+    Nothing -> linearBox t u.udCtx u.udTy) in
+  undecidedEach t rest
+
+-- Whether a data type has a field of a linear type, its parameters aside:
+-- worked out once.
+dataIsLinear : (t : Tc) -> (u : Int) -> Bool ! Checks
+dataIsLinear t u = case M.lookup u (T.linearDatas t) of
+  Just known -> known
+  Nothing ->
+    -- (a data type that holds itself is not linear for that)
+    let _ = T.setLinearDatas t (M.insert u False (T.linearDatas t)) in
+    let ctors = M.getOr Nil u (getRef t.datas) in
+    let linear = anyCtorLinear t ctors in
+    let _ = T.setLinearDatas t (M.insert u linear (T.linearDatas t)) in
+    linear
+
+anyCtorLinear : (t : Tc) -> (cs : List Int) -> Bool ! Checks
+anyCtorLinear t Nil = False
+anyCtorLinear t (c :: rest) = case M.lookup c (getRef t.constants) of
+  Nothing -> anyCtorLinear t rest
+  Just ty -> if fieldLinear t ty 0 then True else anyCtorLinear t rest
+
+fieldLinear : (t : Tc) -> (ty : Value) -> (l : Int) -> Bool ! Checks
+fieldLinear t ty l = case force t ty of
+  VPi name icit g it dom cod ->
+    if icit == Explicit and isLinear t dom then True
+    else fieldLinear t (apply t cod (V.vvar l name)) (l + 1)
+  _ -> False
+
+-- Whether `ty` holds a value of the type variable at `a`: is it, or has it
+-- among a data type's arguments or in a box, but not under a function type.
+holds : (t : Tc) -> (ty : Value) -> (a : Int) -> Bool ! Checks
+holds t ty a = case force t ty of
+  VRigid l n spine -> l == a and (case spine of { Nil -> True; _ -> False })
+  VOpaque u n spine -> anyHolds t spine a
+  VBoxTy g inner -> holds t inner a
+  VComp inner r -> holds t inner a
+  _ -> False
+
+anyHolds : (t : Tc) -> (spine : List Elim) -> (a : Int) -> Bool ! Checks
+anyHolds t Nil a = False
+anyHolds t (EApp x :: rest) a = if holds t x a then True else anyHolds t rest a
+anyHolds t (e :: rest) a = anyHolds t rest a
+
+-- Whether a function type, after its implicit type parameter `name` bound
+-- at `lvl` (its body `cod`), takes a value holding one of that type at a
+-- grade that allows more than one use.
+shares : (t : Tc) -> (lvl : Int) -> (name : String) -> (cod : Closure) -> Bool ! Checks
+shares t lvl name cod = sharesFrom t lvl (apply t cod (V.vvar lvl name)) (lvl + 1)
+
+sharesFrom : (t : Tc) -> (a : Int) -> (ty : Value) -> (l : Int) -> Bool ! Checks
+sharesFrom t a ty l = case force t ty of
+  VPi name icit grade it dom cod ->
+    let once = (case constantOf t grade of { Just g -> G.fits g atMostOnce; Nothing -> False }) in
+    if (if once then False else holds t dom a) then True
+    else (case splitComp t (apply t cod (V.vvar l name)) of
+      (next, effects) -> sharesFrom t a next (l + 1))
+  _ -> False
+
+-- An implicit argument `given` inserted for the parameter `name` of a
+-- function type whose body is `cod`, a type: if the function may share a
+-- value of that type, the argument is to be no linear type, which is
+-- checked once what it is is known.
+@pub
+noteLinearWant : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (dom : Value) -> (cod : Closure) -> (given : Value) -> () ! Checks
+noteLinearWant t ctx name dom cod given =
+  let isType = (case force t dom of { VType n -> True; _ -> False }) in
+  if (if isType then shares t ctx.lvl name cod else False) then
+    T.setLinearWants t (V.snoc (T.linearWants t) (LinearWant { lwLvl = ctx.lvl, lwGiven = given, lwParam = name }))
+  else ()
+
+-- The type parameters given what may be linear types: each that is one is
+-- an error.
+checkLinearWants : (t : Tc) -> () ! Checks
+checkLinearWants t =
+  let ws = T.linearWants t in
+  let _ = T.setLinearWants t Nil in
+  wantsEach t ws
+
+wantsEach : (t : Tc) -> (ws : List LinearWant) -> () ! Checks
+wantsEach t Nil = ()
+wantsEach t (w :: rest) =
+  let _ = (if isLinear t w.lwGiven then err t "LinearInstance" else ()) in
+  wantsEach t rest
+
+-- The variables a `let` bound, from level `from` of `ctx` on, used in its
+-- body as `usage` says: those of a linear type at most once.
+@pub
+linearLets : (t : Tc) -> (ctx : Ctx) -> (from : Int) -> (usage : Usage) -> (pending : List Pending) -> () ! Checks
+linearLets t ctx from usage pending =
+  if usage.unknown then () else linearLetsFrom t ctx from usage pending
+
+linearLetsFrom : (t : Tc) -> (ctx : Ctx) -> (l : Int) -> (usage : Usage) -> (pending : List Pending) -> () ! Checks
+linearLetsFrom t ctx l usage pending =
+  if l >= ctx.lvl then ()
+  else
+    let b = T.binderAt ctx l in
+    let _ = (case b.bKey of
+      Just key -> if pendingNonRec key pending then (case uTake usage (Just key) of
+        (rest, used) -> let r = linearUsage t ctx b.bName b.bTy used in ()) else ()
+      Nothing -> ()) in
+    linearLetsFrom t ctx (l + 1) usage pending
+
+pendingNonRec : (key : Int) -> (ps : List Pending) -> Bool
+pendingNonRec key Nil = False
+pendingNonRec key (PNonRec (Just u) rhs :: rest) = if u == key then True else pendingNonRec key rest
+pendingNonRec key (p :: rest) = pendingNonRec key rest
+
+-- A module's top-level definitions of a linear type. In a program (a
+-- module with an expression, or a `main`, which `uses` is the uses of),
+-- each is used at most once: what a definition uses is used once per use
+-- of it, as a `let`'s right-hand side is. Elsewhere, there is to be none.
+-- (`binds` and `owed` are the groups' and what they owe, in order.)
+@pub
+linearTopLevel : (t : Tc) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (owed : List Pending) -> (uses : Maybe Usage) -> () ! Checks
+linearTopLevel t ctx groups owed uses = case uses of
+  Nothing -> topLevelNone t ctx groups
+  Just usage -> topLevelUses t ctx (V.reverseL (zipGroups groups owed)) usage
+
+topLevelNone : (t : Tc) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> () ! Checks
+topLevelNone t ctx Nil = ()
+topLevelNone t ctx (HNonRec b :: rest) =
+  let _ = (case lookupTy ctx (bindName b) of
+    Just ty -> if isLinear t ty then err t "LinearTopLevel" else ()
+    Nothing -> ()) in
+  topLevelNone t ctx rest
+topLevelNone t ctx (g :: rest) = topLevelNone t ctx rest
+
+zipGroups : (gs : List (HGroup HBind)) -> (ps : List Pending) -> List (HGroup HBind, Pending)
+zipGroups (g :: gs) (p :: ps) = (g, p) :: zipGroups gs ps
+zipGroups gs ps = Nil
+
+topLevelUses : (t : Tc) -> (ctx : Ctx) -> (gps : List (HGroup HBind, Pending)) -> (usage : Usage) -> () ! Checks
+topLevelUses t ctx Nil usage = ()
+topLevelUses t ctx ((g, p) :: rest) usage =
+  if usage.unknown then ()
+  else (case p of
+    PNonRec unique rhs -> (case uTake usage unique of
+      (u2, n) ->
+        let _ = (case g of
+          HNonRec b -> (case lookupTy ctx (bindName b) of
+            Just ty -> let r = linearUsage t ctx (idText (bindName b)) ty n in ()
+            Nothing -> ())
+          _ -> ()) in
+        topLevelUses t ctx rest (uAdd u2 (uScale rhs n)))
+    PRec uniques rhs -> (case takeEach usage uniques False of
+      (u2, used) ->
+        let rhs2 = dropEach rhs uniques in
+        topLevelUses t ctx rest (uAdd u2 (uScale rhs2 (V.polyConstant (if used then G.any else G.zero))))))
+
+-- The type of a name in scope, as `Ctx::lookup` gives it.
+lookupTy : (ctx : Ctx) -> (x : Id) -> Maybe Value ! Div
+lookupTy ctx (Id text u) = case M.lookup u ctx.names of
+  Just (Local l) -> Just (T.binderAt ctx l).bTy
+  Just (Const c ty) -> Just ty
+  _ -> Nothing
+
+-- A value of type `ty` boxed, `[e]`: no linear type may be.
+@pub
+linearBox : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> () ! Checks
+linearBox t ctx ty =
+  if isLinear t ty then err t "LinearBox"
+  else if undecidedTy t ty then T.setUndecided t (V.snoc (T.undecided t) (Undecided { udCtx = ctx, udName = "", udTy = ty, udUsed = Nothing }))
+  else ()
+
+-- A variable of a linear type `ty`, used as `used` says: at most once, or
+-- the error is reported (`True`), or waits on a grade being worked out.
+@pub
+linearUsage : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ty : Value) -> (used : Poly) -> Bool ! Checks
+linearUsage t ctx name ty used =
+  if isLinear t ty then
+    let allowed = V.polyValue (V.polyConstant atMostOnce) in
+    if fitsOrWaits t ctx name used allowed Nothing then False
+    else
+      let _ = err t "LinearUsage" in
+      True
+  else
+    -- (one used at most once is as it should be, linear or not)
+    let once = (case V.polyAsConstant used of { Just g -> G.fits g atMostOnce; Nothing -> False }) in
+    let _ = (if (if once then False else undecidedTy t ty) then T.setUndecided t (V.snoc (T.undecided t) (Undecided { udCtx = ctx, udName = name, udTy = ty, udUsed = Just used })) else ()) in
+    False

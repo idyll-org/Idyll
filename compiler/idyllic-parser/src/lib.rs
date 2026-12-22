@@ -12,10 +12,14 @@
 //!             ('=' ctor ('|' ctor)* | 'where' '{' ctorSig (';' ctorSig)* '}')?
 //! seqAttr ::= '@' 'seq' '(' 'nil' '=' ctorName ',' 'cons' '=' ctorName ')' ';'?
 //! tparam  ::= lowerIdent | '(' lowerIdent ':' term ')'
-//! ctor    ::= (upperIdent | '(' conOp ')') field*      -- a field is an atom
-//! ctorSig ::= (upperIdent | '(' conOp ')') ':' term
+//! ctor    ::= ctorAttr* (upperIdent | '(' conOp ')') field*   -- a field is an atom
+//! ctorSig ::= ctorAttr* (upperIdent | '(' conOp ')') ':' term
+//! ctorAttr ::= (cfgAttr | otherAttr) ';'?              -- in any order
+//! otherAttr ::= '@' lowerIdent ('(' literal (',' literal)* ')')?   -- not `cfg`; for a derive
 //! item    ::= attr* (data | effect | use | decl | term)
 //! attr    ::= seqAttr | '@' 'pub' ('(' ('pkg' | 'super') ')')? | '@' 'native'
+//!           | cfgAttr                                -- see [`cfg`]
+//!           | otherAttr                              -- tried last
 //! decl    ::= name ':' comp                            -- signature (native, with @native)
 //!           | name param* (':' comp)? rhs              -- equation
 //!           | operand op operand rhs                   -- operator equation
@@ -26,9 +30,11 @@
 //! term    ::= lambda | letBox | let | case | if | handle | piOrArrow
 //! handle  ::= 'handle' term 'with' '{' clause (';' clause)* '}'
 //! clause  ::= 'return' binder '->' term | lowerIdent binder binder '->' term
-//! lambda  ::= '\' binder+ '->' term
+//! lambda  ::= '\' (binder | bpat)+ '->' term      -- a pattern: a `case` on it
 //! letBox  ::= 'let' '[' lowerIdent ']' '=' term 'in' term
-//! let     ::= 'let' decl (';' decl)* 'in' term
+//! let     ::= 'let' line (';' line)* 'in' term
+//! line    ::= bpat (':' term)? '=' term | decl     -- a pattern: a `case` on it
+//! bpat    ::= '(' pat (',' pat)* ')' | upperIdent '{' .. '}'   -- a tuple's, a record's
 //! case    ::= 'case' term 'of' alt (';' alt)*
 //! alt     ::= pat ('->' term | ('|' term '->' term)+ | 'impossible')
 //! if      ::= 'if' term 'then' term 'else' term    -- a case on a Bool
@@ -78,7 +84,9 @@
 //!
 //! The parser runs over the *post-layout* token stream (see
 //! `idyllic_layout`); the virtual braces and semicolons it inserted are what
-//! delimit declarations and `let` blocks here.
+//! delimit declarations and `let` blocks here. A `-` right before a number,
+//! and not right after an operand, is first made part of the number (see
+//! [`negative_literals`]).
 
 use idyllic_ast::*;
 use idyllic_diagnostics::Diagnostic;
@@ -92,6 +100,8 @@ type Extra<'t> = extra::Err<Rich<'t, Token, SimpleSpan>>;
 
 pub mod fixity;
 pub use fixity::{Assoc, Fixities, Fixity};
+pub mod cfg;
+pub use cfg::Cfg;
 
 /// chumsky's span as ours.
 fn span_of(s: SimpleSpan) -> Span {
@@ -153,6 +163,9 @@ enum Attribute {
     /// instances are written for it, and the derives (functions, run by the
     /// pipeline) that write the rest
     Derive(Vec<Ident>),
+    /// `@cfg(condition)`, on anything but an expression or a fixity: it is
+    /// compiled only where the condition holds (see [`cfg`])
+    Cfg(cfg::CfgAttr),
     /// any other, `@skip("--")`: on a data type that has a derive, for the
     /// derive to read (docs/ELAB.md)
     Other(LAttr),
@@ -166,8 +179,9 @@ pub const BUILTIN_DERIVES: &[&str] = &["Display", "Debug", "PartialEq", "Partial
 /// An item, how visible it is, whether `@terminating` is on it, whether
 /// `@linear` came before it (which is the module's, not the item's),
 /// whether `@hint` is on it, whether `@test` is, and the name C calls it
-/// by if `@export` is (or, with `true`, the name its C has if `@extract` is).
-type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, Option<(Option<String>, bool)>);
+/// by if `@export` is (or, with `true`, the name its C has if `@extract` is),
+/// and the `@cfg`s on it, which must all hold for it to be compiled.
+type Attributed = (Item, Option<Visibility>, bool, bool, bool, bool, Option<(Option<String>, bool)>, Vec<cfg::CfgAttr>);
 
 fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (Span, String)> {
     let mut seq = None;
@@ -180,8 +194,10 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let mut derive = None;
     let mut export = None;
     let mut others: Vec<LAttr> = Vec::new();
+    let mut cfgs = Vec::new();
     for (attr, at) in attrs {
         match attr {
+            Attribute::Cfg(c) => cfgs.push(c),
             Attribute::Other(a) => others.push(a),
             Attribute::Derive(ts) if derive.is_none() => derive = Some((ts, at)),
             Attribute::Seq(s) if seq.is_none() => seq = Some(s),
@@ -200,10 +216,14 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let item = match (native, item) {
         // an upper-case signature, which reads as an annotated expression
         // (see `signature_of`), with an attribute on it
-        (None, Item::Expr(e)) if vis.is_some() || terminating.is_some() || hint.is_some() || test.is_some() || export.is_some() => match signature_of(e) {
-            Ok(sig) => Item::Decl(sig),
-            Err(e) => Item::Expr(e),
-        },
+        (None, Item::Expr(e))
+            if vis.is_some() || terminating.is_some() || hint.is_some() || test.is_some() || export.is_some() || !cfgs.is_empty() =>
+        {
+            match signature_of(e) {
+                Ok(sig) => Item::Decl(sig),
+                Err(e) => Item::Expr(e),
+            }
+        }
         (None, item) => item,
         (Some(_), Item::Decl(Spanned { node: Decl::Sig(name, ty), span })) => {
             Item::Decl(Spanned::new(Decl::Native(name, ty), span))
@@ -258,8 +278,11 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
             }
             Item::Use(u)
         }
-        Item::Expr(e) if vis.is_some() || seq.is_some() => {
+        Item::Expr(e) if vis.is_some() || seq.is_some() || !cfgs.is_empty() => {
             return Err((e.span, "an expression has no attributes; only a declaration can".into()));
+        }
+        Item::Fixity if !cfgs.is_empty() => {
+            return Err((cfgs[0].span, "@cfg goes on a declaration, not a fixity: operators are grouped before any condition is read".into()));
         }
         other => other,
     };
@@ -316,7 +339,7 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         (Item::Derived(d, instances), Some(projections)) => Item::Derived(d, projections.into_iter().map(Item::Decl).chain(instances).collect()),
         (item, _) => item,
     };
-    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name)))
+    Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name), cfgs))
 }
 
 /// The instance of trait `t` that `@derive` writes for the data type `d`,
@@ -502,6 +525,29 @@ std::thread_local! {
     /// The operators' fixities, for the file being parsed: what its
     /// operator chains are grouped by.
     static FIXITIES: std::cell::RefCell<Fixities> = std::cell::RefCell::new(Fixities::new());
+    /// What the file's `@cfg` conditions are tested against.
+    static CFG: std::cell::RefCell<Cfg> = std::cell::RefCell::new(Cfg::host());
+    /// What is wrong with the `@cfg`s read so far, each said once.
+    static CFG_ERRORS: std::cell::RefCell<Vec<Diagnostic>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether every one of `attrs` holds for the file being parsed, a
+/// declaration with none always; what is wrong with one is kept for the
+/// parse to report (and it is taken to hold).
+fn cfg_holds(attrs: &[cfg::CfgAttr]) -> bool {
+    if attrs.is_empty() {
+        return true;
+    }
+    let (on, errors) = CFG.with(|c| cfg::enabled(attrs, &c.borrow()));
+    CFG_ERRORS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        for e in errors {
+            if !kept.contains(&e) {
+                kept.push(e);
+            }
+        }
+    });
+    on
 }
 
 /// Where `at` is in the file being parsed, rather than in the source map:
@@ -523,15 +569,108 @@ pub fn parse_file(base: usize, src_len: usize, tokens: &[Spanned<Token>]) -> Res
 /// package, the prelude and the packages it depends on declare (see
 /// [`fixity::table`]).
 pub fn parse_file_with(base: usize, src_len: usize, tokens: &[Spanned<Token>], fixities: &Fixities) -> Result<Program, Vec<Diagnostic>> {
+    parse_file_cfg(base, src_len, tokens, fixities, &Cfg::host())
+}
+
+/// The same, its `@cfg` conditions tested against `cfg`: what is not
+/// compiled under it is not in the program.
+pub fn parse_file_cfg(base: usize, src_len: usize, tokens: &[Spanned<Token>], fixities: &Fixities, cfg: &Cfg) -> Result<Program, Vec<Diagnostic>> {
     let outer = BASE.with(|b| b.replace(base));
     let outer_fixities = FIXITIES.with(|f| f.replace(fixities.clone()));
+    let outer_cfg = CFG.with(|c| c.replace(cfg.clone()));
+    let outer_errors = CFG_ERRORS.with(|e| e.take());
     let parsed = parse_tokens(src_len, tokens);
+    let cfg_errors = CFG_ERRORS.with(|e| e.replace(outer_errors));
     BASE.with(|b| b.set(outer));
     FIXITIES.with(|f| f.replace(outer_fixities));
-    parsed
+    CFG.with(|c| c.replace(outer_cfg));
+    match parsed {
+        Ok(program) if cfg_errors.is_empty() => Ok(program),
+        Ok(_) => Err(cfg_errors),
+        Err(mut errors) => {
+            errors.extend(cfg_errors);
+            Err(errors)
+        }
+    }
+}
+
+/// Whether a token ends an operand: a name, a literal, a closing bracket.
+/// A `-` written right after one, with no space, is subtraction.
+fn ends_operand(t: &Token) -> bool {
+    matches!(
+        t,
+        Token::UpperIdent(_)
+            | Token::QualUpper(_)
+            | Token::QualLower(_)
+            | Token::LowerIdent(_)
+            | Token::Goal(_)
+            | Token::Int(_)
+            | Token::Float(_)
+            | Token::Str(_)
+            | Token::InterpEnd(_)
+            | Token::Char(_)
+            | Token::RParen
+            | Token::RBrace
+            | Token::RBracket
+            | Token::Underscore
+            | Token::Infinity
+            | Token::Type
+    )
+}
+
+/// The tokens with each negative number made one: a `-` with a number
+/// right after it, no space between, is that number's sign, unless the `-`
+/// is itself right after an operand (Haskell's `NegativeLiterals`, as
+/// `LexicalNegation` refines it). So `-1`, `f -1` (`f (-1)`), `(-1)`,
+/// `#[1, -2]`, `x - -1` and `case n of -1 -> ..` have the number `-1`,
+/// and `x - 1`, `x-1`, `f x-1` and `(- 1)`, a section, are subtraction as
+/// ever. The number is negated as it was read: `-9223372036854775808` is
+/// an `Int`, and `-0.0` is negative zero. The formatter reads the tokens
+/// so too, so that it never puts a space in one.
+pub fn negative_literals(tokens: &[Spanned<Token>]) -> Vec<Spanned<Token>> {
+    let mut out: Vec<Spanned<Token>> = Vec::with_capacity(tokens.len());
+    // the last two tokens written (not laid out), the later last
+    let mut written: [Option<(Token, Span)>; 2] = [None, None];
+    for t in tokens {
+        if matches!(t.node, Token::Newline | Token::VLBrace | Token::VRBrace | Token::VSemi) {
+            out.push(t.clone());
+            continue;
+        }
+        let negated = match (&t.node, &written) {
+            (Token::Int(_) | Token::Float(_), [before, Some((Token::OpIdent(minus), m))])
+                if minus == "-"
+                    && m.end == t.span.start
+                    && !before.as_ref().is_some_and(|(b, at)| at.end == m.start && ends_operand(b)) =>
+            {
+                Some(match &t.node {
+                    Token::Int(n) => Token::Int(-n.clone()),
+                    Token::Float(x) => Token::Float(x ^ (1 << 63)),
+                    _ => unreachable!("a number"),
+                })
+            }
+            _ => None,
+        };
+        match negated {
+            Some(number) => {
+                // the `-` is the last token kept that is not laid out
+                let at = out.iter().rposition(|u| matches!(&u.node, Token::OpIdent(s) if s == "-")).expect("the `-` was kept");
+                let start = out[at].span.start;
+                out.remove(at);
+                let span = Span::new(start, t.span.end);
+                out.push(Spanned::new(number.clone(), span));
+                written = [written[0].clone(), Some((number, span))];
+            }
+            None => {
+                out.push(t.clone());
+                written = [written[1].clone(), Some((t.node.clone(), t.span))];
+            }
+        }
+    }
+    out
 }
 
 fn parse_tokens(src_len: usize, tokens: &[Spanned<Token>]) -> Result<Program, Vec<Diagnostic>> {
+    let tokens = &negative_literals(tokens)[..];
     // Post-layout, bare newlines carry no meaning (the significant ones have
     // become virtual `;`/`{`/`}`), but a few can survive; drop them.
     //
@@ -595,12 +734,31 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
         modules: Vec::new(),
     };
     let mut items = items.into_iter().peekable();
-    while let Some((item, vis, terminating, linear, hint, test, export)) = items.next() {
+    // the name of the definition a `@cfg` just left out, whose equations
+    // after it go with it
+    let mut left_out: Option<String> = None;
+    // the name a definition's visibility is for
+    let defined = |d: &LDecl| match &d.node {
+        Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => x.clone(),
+    };
+    while let Some((item, vis, terminating, linear, hint, test, export, cfgs)) = items.next() {
         program.linear |= linear;
-        // the name a definition's visibility is for
-        let defined = |d: &LDecl| match &d.node {
-            Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => x.clone(),
+        // (gone before anything else looks at it: see [`cfg`]) A `@cfg` is
+        // written on a definition's signature, or its first equation, and
+        // is the whole definition's.
+        let name = match &item {
+            Item::Decl(d) => Some(defined(d).node),
+            _ => None,
         };
+        let equation = matches!(&item, Item::Decl(Spanned { node: Decl::Def(..), .. }));
+        if cfgs.is_empty() && equation && left_out.is_some() && name == left_out {
+            continue;
+        }
+        if !cfg_holds(&cfgs) {
+            left_out = name;
+            continue;
+        }
+        left_out = None;
         match item {
             Item::Data(d) => program.datas.push(d),
             // a data type, and the instances `@derive` wrote: as visible as it
@@ -759,7 +917,21 @@ where
         .ignore_then(select! { Token::LowerIdent(s) if s == "extract" => () })
         .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
         .map(Attribute::Extract);
-    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, export, extract, hint, linear, derive, other_attribute().map(Attribute::Other)))
+    let attribute = choice((
+        seq_attribute().map(Attribute::Seq),
+        visibility().map(Attribute::Vis),
+        cfg_attr().map(Attribute::Cfg),
+        native,
+        terminating,
+        test,
+        export,
+        extract,
+        hint,
+        linear,
+        derive,
+        // (after every attribute Idyll reads, `@cfg` among them)
+        other_attribute().map(Attribute::Other),
+    ))
         .map_with(|a, e| (a, span_of(e.span())))
         .then_ignore(semi.clone().or_not());
     let item = recursive(|item| {
@@ -799,7 +971,7 @@ where
                 let at = if at == Span::at(0) { span_of(e.span()) } else { at };
                 emitter.emit(Rich::custom(SimpleSpan::from(at.range()), why));
                 // (reported; what is left is nothing)
-                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, None)
+                (Item::Decl(Spanned::new(Decl::Sig(Spanned::new("_".into(), at), Spanned::new(Term::Hole, at)), at)), None, false, false, false, false, None, Vec::new())
             }
         })
     });
@@ -891,7 +1063,8 @@ where
 }
 
 /// `data List a = Nil | Cons a (List a)`.  A constructor's fields are atoms,
-/// so a compound type is parenthesised, as in Haskell.
+/// so a compound type is parenthesised, as in Haskell; a tuple's type,
+/// `W (Int, Bool)`, and `()` are atoms already.
 fn data<'t, I>(term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't) -> Boxed<'t, 't, I, LData, Extra<'t>>
 where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
@@ -913,17 +1086,38 @@ where
             Token::LowerIdent(s) = e => Spanned::new(Term::Var(Spanned::new(s, span_of(e.span()))), span_of(e.span())),
         },
         just(Token::Type).map_with(|_, e| Spanned::new(Term::Type, span_of(e.span()))),
-        term.clone().delimited_by(just(Token::LParen), just(Token::RParen)),
+        just(Token::LParen).then(just(Token::RParen)).map_with(|_, e| Spanned::new(Term::Lit(Lit::Unit), span_of(e.span()))),
+        // `(t)`, or a tuple's type, `(a, b)`, as the term grammar reads them
+        term.clone()
+            .separated_by(just(Token::Comma))
+            .at_least(1)
+            .collect::<Vec<LTerm>>()
+            .delimited_by(just(Token::LParen), just(Token::RParen))
+            .map_with(|items, e| tuple_term(items, span_of(e.span()))),
     ));
     let name = choice((upper, constructor().delimited_by(just(Token::LParen), just(Token::RParen))));
-    // a constructor's attributes, `@token("+") Plus`, are for a derive to read
-    let attrs = other_attribute().repeated().collect::<Vec<LAttr>>();
-    let ctor = attrs.clone().then(name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields)));
-    let ctors = just(Token::Eq).ignore_then(ctor.separated_by(just(Token::Bar)).at_least(1).collect::<Vec<_>>());
+    // a constructor's attributes: `@cfg`s, which say whether it is one at
+    // all, and any other, `@token("+") Plus`, for a derive to read; a
+    // constructor whose `@cfg` does not hold is not one, and its other
+    // attributes go with it
+    let attrs = ctor_attrs();
+    let ctor = attrs
+        .clone()
+        .then(name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields)))
+        .map(|((cfgs, attrs), c)| cfg_holds(&cfgs).then_some((attrs, c)));
+    let ctors = just(Token::Eq)
+        .ignore_then(ctor.separated_by(just(Token::Bar)).at_least(1).collect::<Vec<_>>())
+        .map(|cs| cs.into_iter().flatten().collect::<Vec<_>>());
     // `where` opens a layout block of constructor signatures
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let sig = attrs.then(name.then_ignore(just(Token::Colon)).then(term.clone().map(Ctor::Sig)));
-    let sigs = semi.clone().repeated().ignore_then(sig.separated_by(semi).allow_trailing().collect::<Vec<_>>());
+    let sig = attrs
+        .then(name.then_ignore(just(Token::Colon)).then(term.clone().map(Ctor::Sig)))
+        .map(|((cfgs, attrs), c)| cfg_holds(&cfgs).then_some((attrs, c)));
+    let sigs = semi
+        .clone()
+        .repeated()
+        .ignore_then(sig.separated_by(semi).allow_trailing().collect::<Vec<_>>())
+        .map(|cs| cs.into_iter().flatten().collect::<Vec<_>>());
     let block = choice((
         sigs.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
         sigs.delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
@@ -966,12 +1160,16 @@ where
             .delimited_by(just(Token::LParen), just(Token::RParen))
             .map(|(x, kind)| (x, Some(kind))),
     ));
-    let field = lower().then_ignore(just(Token::Colon)).then(term);
+    // (a field whose `@cfg` does not hold is not one)
+    let field = cfg_attrs()
+        .then(lower().then_ignore(just(Token::Colon)).then(term))
+        .map(|(cfgs, f)| cfg_holds(&cfgs).then_some(f));
     let fields = field
         .separated_by(just(Token::Comma))
         .allow_trailing()
-        .collect::<Vec<(Ident, LTerm)>>()
-        .delimited_by(just(Token::LBrace), just(Token::RBrace));
+        .collect::<Vec<Option<(Ident, LTerm)>>>()
+        .delimited_by(just(Token::LBrace), just(Token::RBrace))
+        .map(|fs| fs.into_iter().flatten().collect::<Vec<(Ident, LTerm)>>());
     select! { Token::LowerIdent(s) if s == "record" => () }
         .ignore_then(upper)
         .then(param.repeated().collect::<Vec<_>>())
@@ -1359,8 +1557,9 @@ where
     I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
 {
     let args = literal().separated_by(just(Token::Comma)).collect::<Vec<Lit>>().delimited_by(just(Token::LParen), just(Token::RParen));
+    // (`@cfg` is never one: a malformed one is reported as a `@cfg`)
     just(Token::At)
-        .ignore_then(lower())
+        .ignore_then(lower().filter(|x: &Ident| x.node != "cfg"))
         .then(args.or_not())
         .map_with(|(name, args), e| Spanned::new(Attr { name, args: args.unwrap_or_default() }, span_of(e.span())))
         .labelled("attribute")
@@ -1388,6 +1587,74 @@ where
         )
         .map(|(nil, cons)| SeqCtors { nil, cons })
         .labelled("@seq attribute")
+}
+
+/// `@cfg(condition)`: see [`cfg`].
+fn cfg_attr<'t, I>() -> impl Parser<'t, I, cfg::CfgAttr, Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    enum Tail {
+        Value(Spanned<String>),
+        Args(Vec<cfg::Cond>),
+    }
+    let name = select! {
+        Token::LowerIdent(s) = e => Spanned::new(s, span_of(e.span())),
+        Token::UpperIdent(s) = e => Spanned::new(s, span_of(e.span())),
+    }
+    .labelled("condition");
+    let cond = recursive(|cond| {
+        let value = select! { Token::Str(s) = e => Spanned::new(s, span_of(e.span())) }.labelled("string");
+        let args = cond.separated_by(just(Token::Comma)).collect::<Vec<cfg::Cond>>().delimited_by(just(Token::LParen), just(Token::RParen));
+        name
+            .then(choice((just(Token::Eq).ignore_then(value).map(Tail::Value), args.map(Tail::Args))).or_not())
+            .map(|(name, tail)| match tail {
+                None => cfg::Cond::Word(name),
+                Some(Tail::Value(v)) => cfg::Cond::Value(name, v),
+                Some(Tail::Args(args)) => cfg::Cond::Call(name, args),
+            })
+    });
+    just(Token::At)
+        .ignore_then(select! { Token::LowerIdent(s) if s == "cfg" => () })
+        .ignore_then(
+            cond.separated_by(just(Token::Comma))
+                .at_least(1)
+                .collect::<Vec<cfg::Cond>>()
+                .delimited_by(just(Token::LParen), just(Token::RParen)),
+        )
+        .map_with(|conds, e| cfg::CfgAttr { conds, span: span_of(e.span()) })
+        .labelled("@cfg attribute")
+}
+
+/// `@cfg(..)`s before a part of a declaration (a field, a constructor, an
+/// operation), each on a line of its own or on the part's line.
+fn cfg_attrs<'t, I>() -> impl Parser<'t, I, Vec<cfg::CfgAttr>, Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    cfg_attr().then_ignore(just(Token::VSemi).or(just(Token::Semi)).or_not()).repeated().collect()
+}
+
+/// A constructor's attributes, in any order, each on a line of its own or
+/// on the constructor's: its `@cfg`s, and the others, for a derive to read.
+fn ctor_attrs<'t, I>() -> impl Parser<'t, I, (Vec<cfg::CfgAttr>, Vec<LAttr>), Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    choice((cfg_attr().map(Ok), other_attribute().map(Err)))
+        .then_ignore(just(Token::VSemi).or(just(Token::Semi)).or_not())
+        .repeated()
+        .collect::<Vec<Result<cfg::CfgAttr, LAttr>>>()
+        .map(|attrs| {
+            let (mut cfgs, mut others) = (Vec::new(), Vec::new());
+            for a in attrs {
+                match a {
+                    Ok(c) => cfgs.push(c),
+                    Err(a) => others.push(a),
+                }
+            }
+            (cfgs, others)
+        })
 }
 
 /// `@pub`, `@pub(pkg)`, `@pub(super)`.
@@ -1539,13 +1806,18 @@ where
     ));
     let semi = just(Token::VSemi).or(just(Token::Semi));
     let many = just(Token::At).ignore_then(select! { Token::LowerIdent(s) if s == "many" => () }).labelled("@many");
-    let op = many
-        .or_not()
+    // (an operation whose `@cfg` does not hold is not one)
+    let op = cfg_attrs()
+        .then(many.or_not())
         .then(lower())
         .then_ignore(just(Token::Colon))
         .then(term.clone())
-        .map(|((many, name), ty)| OpSig { name, ty, many: many.is_some() });
-    let ops = semi.clone().repeated().ignore_then(op.separated_by(semi).allow_trailing().collect::<Vec<_>>());
+        .map(|(((cfgs, many), name), ty)| cfg_holds(&cfgs).then_some(OpSig { name, ty, many: many.is_some() }));
+    let ops = semi
+        .clone()
+        .repeated()
+        .ignore_then(op.separated_by(semi).allow_trailing().collect::<Vec<_>>())
+        .map(|ops| ops.into_iter().flatten().collect::<Vec<_>>());
     let block = choice((
         ops.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
         ops.delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
@@ -1692,15 +1964,123 @@ where
         }
     };
     choice((
-        binder(term).map(|ps| ps.into_iter().map(|p| p.map(Pat::Bind)).collect()),
+        binder(term.clone()).map(|ps| ps.into_iter().map(|p| p.map(Pat::Bind)).collect()),
         lower()
             .delimited_by(just(Token::LBrace), just(Token::RBrace))
             .map_with(move |x, e| named(Icit::Implicit)(x, span_of(e.span()))),
         just(Token::At)
             .ignore_then(lower().delimited_by(just(Token::LBrace), just(Token::RBrace)))
             .map_with(move |x, e| named(Icit::Auto)(x, span_of(e.span()))),
+        // (where it starts, the `(`, what it is matched through is named by)
+        bound_pattern(term).map_with(|p, e| vec![Spanned::new(p.node, span_of(e.span()))]),
     ))
     .boxed()
+}
+
+/// A pattern that a lambda's binder or a `let`'s line may be, beside a
+/// name: one in parentheses, `(a, b)`, `((a, b), c)`, `(Pair x _)`, or a
+/// record's, `Point { x, y }`. Any pattern may be written so; one that
+/// can fail to match, `(Just x)`, is the checker's to refuse, as a `case`
+/// that does not cover every value is.
+fn bound_pattern<'t, I>(
+    term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't,
+) -> Boxed<'t, 't, I, LPat, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    let upper = select! { Token::UpperIdent(_) => (), Token::QualUpper(_) => () };
+    let starts = just(Token::LParen).ignored().or(upper.then(just(Token::LBrace)).ignored());
+    starts.rewind().ignore_then(apattern(term)).boxed()
+}
+
+/// The name a pattern bound by a lambda or a `let` is matched through:
+/// one no program can write, from where the pattern is.
+fn matched_name(at: Span) -> Ident {
+    Spanned::new(format!("#match@{}", in_file(at.start)), at)
+}
+
+/// A lambda's patterns and its body: a parameter for each, and a pattern
+/// that is not a name matched by a `case` on its parameter, `\(a, b) -> e`
+/// being `\p -> case p of (a, b) -> e`.
+fn lambda_of(pats: Vec<LPat>, body: LTerm, span: Span) -> LTerm {
+    pats.into_iter().rev().fold(body, |acc, p| {
+        let at = p.span;
+        let param = match p.node {
+            Pat::Bind(param) => param,
+            other => {
+                let x = matched_name(at);
+                let scrutinee = Spanned::new(Term::Var(x.clone()), at);
+                let alt = Alt { pat: Spanned::new(other, at), rhs: Rhs::Plain(acc) };
+                let matched = Spanned::new(Term::Case(Box::new(scrutinee), vec![alt]), span);
+                return Spanned::new(Term::Lam(Box::new(Spanned::new(Param { name: x, unbox: false, grade: None, ty: None }, at)), Box::new(matched)), span);
+            }
+        };
+        Spanned::new(Term::Lam(Box::new(Spanned::new(param, at)), Box::new(acc)), span)
+    })
+}
+
+/// A line of a `let` block or a `where` clause: a declaration, or a
+/// pattern bound to what a term is, `(a, b) = e`.
+#[derive(Clone)]
+enum Line {
+    Decl(LDecl),
+    Bind(LPat, LTerm, Span),
+}
+
+/// A pattern bound in a `let` block or a `where` clause: `(a, b) = e`, or
+/// with a type, `(a, b) : (Int, Int) = e`, which is `e`'s.
+fn bound_line<'t, I>(
+    term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't,
+) -> Boxed<'t, 't, I, Line, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    bound_pattern(term.clone())
+        .then(just(Token::Colon).ignore_then(term.clone()).or_not())
+        .then_ignore(just(Token::Eq))
+        .then(term)
+        .map_with(|((pat, ty), value), e| {
+            let span = span_of(e.span());
+            let value = match ty {
+                None => value,
+                Some(ty) => {
+                    let at = value.span.merge(ty.span);
+                    Spanned::new(Term::Ann(Box::new(value), Box::new(ty)), at)
+                }
+            };
+            Line::Bind(pat, value, span)
+        })
+        .boxed()
+}
+
+/// A `let` block's lines around `body`. Its declarations are one group, as
+/// they always were; a pattern bound is a `case` on what it is bound to,
+/// `let (a, b) = e in body` being `case e of (a, b) -> body`, and splits
+/// the block, so that the lines before it are not in its scope, and it is
+/// in the scope of the lines after it.
+fn let_lines(lines: Vec<Line>, body: LTerm, span: Span) -> LTerm {
+    let mut acc = body;
+    let mut decls: Vec<LDecl> = Vec::new();
+    let wrap = |decls: &mut Vec<LDecl>, acc: LTerm| {
+        if decls.is_empty() {
+            return acc;
+        }
+        decls.reverse();
+        let at = decls[0].span.merge(acc.span);
+        Spanned::new(Term::Let(std::mem::take(decls), Box::new(acc)), at)
+    };
+    for line in lines.into_iter().rev() {
+        match line {
+            Line::Decl(d) => decls.push(d),
+            Line::Bind(pat, value, at) => {
+                acc = wrap(&mut decls, acc);
+                let whole = at.merge(acc.span);
+                acc = Spanned::new(Term::Case(Box::new(value), vec![Alt { pat, rhs: Rhs::Plain(acc) }]), whole);
+            }
+        }
+    }
+    let rest = wrap(&mut decls, acc);
+    Spanned::new(rest.node, span)
 }
 
 /// A pattern that needs no parentheses to be an argument: a variable, `_`,
@@ -1894,15 +2274,27 @@ where
 
 /// An equation's right-hand side, with what its `where` clause defines in
 /// scope: in its body, or in each guard and what the guard chooses.
-fn with_where(rhs: Rhs, local: Option<Vec<LDecl>>) -> Rhs {
+fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
     let Some(local) = local else { return rhs };
     let within = |e: LTerm| {
         let span = e.span;
-        Spanned::new(Term::Let(local.clone(), Box::new(e)), span)
+        let_lines(local.clone(), e, span)
+    };
+    // A guard that always holds, `True` or `otherwise`, needs nothing a
+    // pattern binds, and is left as it is where one does, so that it is
+    // still seen to hold: `case p of (a, b) -> True` holds only once `p` is
+    // known.
+    let binds = local.iter().any(|l| matches!(l, Line::Bind(..)));
+    let always = |g: &LTerm| match &g.node {
+        Term::Lit(Lit::Bool(true)) => true,
+        Term::Var(x) => x.node == "otherwise",
+        _ => false,
     };
     match rhs {
         Rhs::Plain(e) => Rhs::Plain(within(e)),
-        Rhs::Guarded(gs) => Rhs::Guarded(gs.into_iter().map(|(g, e)| (within(g), within(e))).collect()),
+        Rhs::Guarded(gs) => {
+            Rhs::Guarded(gs.into_iter().map(|(g, e)| (if binds && always(&g) { g } else { within(g) }, within(e))).collect())
+        }
         Rhs::Impossible => Rhs::Impossible,
     }
 }
@@ -1929,7 +2321,8 @@ where
     let guard = just(Token::Bar).ignore_then(term.clone()).then_ignore(just(Token::Eq)).then(term.clone());
     // `where`, and a block of declarations, as a `let` has
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let local = decl.separated_by(semi).allow_trailing().at_least(1).collect::<Vec<LDecl>>();
+    let line = bound_line(term.clone()).or(decl.map(Line::Decl));
+    let local = line.separated_by(semi).allow_trailing().at_least(1).collect::<Vec<Line>>();
     let where_clause = just(Token::Where).ignore_then(choice((
         local.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
         local.delimited_by(just(Token::LBrace), just(Token::RBrace)),
@@ -2285,21 +2678,19 @@ where
                 if pats.iter().any(|p| matches!(p.node, Pat::Implicit(..))) {
                     return Spanned::new(Term::Equations(vec![(pats, Rhs::Plain(body))]), span);
                 }
-                pats.into_iter().rev().fold(body, |acc, p| {
-                    let Pat::Bind(param) = p.node else { unreachable!("a lambda's binders are parameters") };
-                    Spanned::new(Term::Lam(Box::new(Spanned::new(param, p.span)), Box::new(acc)), span)
-                })
+                lambda_of(pats, body, span)
             });
 
         // Accept either the layout-inserted virtual ';' or an explicit ';',
         // so a one-line `let a = ..; b = .. in ..` and a laid-out block both
         // work.
         let semi = just(Token::VSemi).or(just(Token::Semi));
-        let semi_sep = decl(term.clone())
+        let semi_sep = bound_line(term.clone())
+            .or(decl(term.clone()).map(Line::Decl))
             .separated_by(semi.clone())
             .allow_trailing()
             .at_least(1)
-            .collect::<Vec<LDecl>>();
+            .collect::<Vec<Line>>();
         let let_decls = choice((
             semi_sep.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
             semi_sep.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
@@ -2310,9 +2701,9 @@ where
             .then(let_decls)
             .then_ignore(just(Token::In))
             .then(term.clone())
-            .map(|((let_span, decls), body)| {
+            .map(|((let_span, lines), body)| {
                 let span = let_span.merge(body.span);
-                Spanned::new(Term::Let(decls, Box::new(body)), span)
+                let_lines(lines, body, span)
             });
 
         // Unboxing, `let [x] = e in body`.  `let` is a layout herald, so the

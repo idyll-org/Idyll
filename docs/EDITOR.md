@@ -157,7 +157,7 @@ is not a choice between rules. These are all there are:
 
 `File`, `Item`, `ModuleDecl`, `AttrLine`, `AttrArgs`, `AttrArg`, `AttrValue`,
 `Line`, `WhereClause`, `Effects`, `Plain`, `Guards`, `Guard`, `WrittenSemi`,
-`LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `PlainCtor`, `ParenCtor`,
+`LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `CtorAttr`, `PlainCtor`, `ParenCtor`,
 `CtorSigs`, `CtorSig`, `RecordDecl`, `FieldDecl`, `TraitDecl`,
 `InstanceDecl`, `InstanceName`, `EffectDecl`, `OpBlock`, `OpSig`, `OpAttr`,
 `EffectAlias`, `UseDecl`, `FixityDecl`, `BareOp`, `ParenOp`, `UseAlias`,
@@ -175,7 +175,14 @@ A few things a reader of the tree wants to know of them:
   or `WrittenSemi` (a `;`) between them. An `Item` is its attributes, an
   `AttrLine` each, then what it declares: a `ModuleDecl` (its items under
   it), `DataDecl`, `RecordDecl`, `TraitDecl`, `InstanceDecl`, `EffectDecl`,
-  `UseDecl`, `FixityDecl`, or a `Line`.
+  `UseDecl`, `FixityDecl`, or a `Line`. A `FieldDecl` or `OpSig` may start
+  with `AttrLine`s of its own (`@cfg(..)` on a line before it). A `Ctor` or
+  `CtorSig` starts with its attributes, `@cfg(..)` and those a derive reads
+  (`@token("+")`) in any order: each a `CtorAttr` where it is on the
+  constructor's line (`| @cfg(fast) Turbo`), or, in a block of signatures,
+  an `AttrLine` where it is on a line of its own. An `AttrArg` is a name or
+  a literal (`"+"`, `1`), then perhaps an `AttrValue` (`= Ctor` or
+  `= "text"`) or its own `AttrArgs` (`all(unix, not(test))`).
 - A `Line` is an equation, a signature, or the program's expression: front/'s
   grammar reads them alike, a term (an `Op`) and then perhaps a `Plain`
   (`= e`) or `Guards`, and perhaps a `WhereClause`. Which it is is told by
@@ -451,6 +458,10 @@ modules has changed, and its problems published only once the editor has
 been quiet for 150 milliseconds. The compiler stopping on a file half
 written is answered as an error of that request, and the server goes on.
 
+Requests may come before the editor says it is `initialized`, and are
+answered as any other; one the server does not serve is answered with the
+protocol's MethodNotFound.
+
 Positions are in UTF-16 code units along a line, as the protocol has them,
 or in bytes where the editor offers `utf-8` in
 `general.positionEncodings`.
@@ -471,7 +482,9 @@ module parses again.
   labels as related places and its help after its message. A diagnostic
   with no place of its own is put on the name it is about (the one it
   quotes in backticks, or the one its message ends with), where that name
-  is bound in the package, or else used; one about no name (a dependency
+  is bound in the package, or else used. A `@test` that is not `() -> ()`
+  is an error at its name, as `idyll test` would say it, though checking a
+  package as a library does not look; one about no name (a dependency
   that is not there) is at the top of the package's root module. One about
   the prelude alone is not said. Each module of the package is told, open
   or not, and each open file is told, if only that nothing is wrong. An
@@ -482,7 +495,7 @@ module parses again.
   it is not this one, and the `--` comment just above its declaration (above
   its signature, for a value with one), in the package or in Std; a local's
   comment is not looked for. Off a name, the type of the innermost term
-  over the cursor the checker gave one.
+  over the cursor the checker gave one; over a space or a comment, nothing.
 - **Definition**: where the name is bound: in the file, in another module
   of the package, or, for one from Std or the prelude, in its source,
   written out (once, unchanged after) to a directory of the system's
@@ -495,18 +508,37 @@ module parses again.
   binding as a write.
 - **Rename** (and `prepareRename`): `idyll rename`'s edits, by file; its
   refusals are the request's error, said as it says them.
-- **Completion** (`.` triggers it): with the cursor after a module's path
-  or its `use ... as` alias and a `.`, what that module gives. Otherwise the
-  locals of the definition the cursor is in, then the file's own
-  definitions, then the names it uses from elsewhere (what it imports), then
-  the prelude's, and the keywords, each with its type as `detail`, ordered by
-  `sortText` in that order. In a definition half written, which does not
-  parse, what it binds as written (its name and parameters before its `=`,
-  each `let`'s, each lambda's, each alternative's) is first.
+- **Completion** (`.`, `>` and a space trigger it): each offer replaces
+  the word being written, from its start to the cursor (a `textEdit`, and
+  its label as `filterText`). Where the cursor is decides what is offered:
+  - after `x |>`: what `x` can be piped into, among the names in scope
+    (operators left out): a function whose first argument takes `x` as its
+    own type, then one whose last does (`xs |> foldl f z`), then one that
+    takes any type first, then last; `isIncomplete`, so that the editor asks
+    again as the name is typed. The file is read with the pipe and the name
+    after it taken out, so that `x` is a term with a type;
+  - in a `use`'s path, the modules one segment under what is written (Std's,
+    the package's, its dependencies'); in its `( )`, what that module gives;
+  - after a module's path or its `use ... as` alias and a `.`, what that
+    module gives; after a type's name and a `.`, its constructors;
+  - anywhere else, the locals of the definition the cursor is in, then the
+    file's own definitions, then the names it uses from elsewhere (what it
+    imports), then the prelude's, and the keywords, each with its type as
+    `detail`, ordered by `sortText` in that order. In a definition half
+    written, which does not parse, what it binds as written (its name and
+    parameters before its `=`, each `let`'s, each lambda's, each
+    alternative's) is first.
 - **Document symbols**: the declarations of `idyll tree`, one for each id (a
   value's signature and equations together), a type's constructors and
   fields, an effect's operations and a trait's methods under it; `use`s and
   fixities left out.
+- **Workspace symbols**: what the REPL's `Ctrl-F` finder finds for the query
+  (`idyll::find`: by name, fuzzily; by type, for a query such as
+  `Int -> String` or `: Bool`), among the declarations of every package
+  open, the prelude's, and those of Std and each dependency: the best 100,
+  each named by its last segment, its module the `containerName`, and its
+  location where it is declared (Std's and the prelude's in their sources,
+  written out as for a definition).
 - **Semantic tokens** (`full`): keywords, comments, strings, numbers,
   operators and attributes (`decorator`) from the tree; each name by what it
   resolved to: `parameter`, `variable` (a `let`, a pattern's, a value that is
@@ -517,20 +549,39 @@ module parses again.
   prelude's.
 - **Inlay hints**: after each parameter and `let` that has no type written
   after it, the type the checker gave it, `: T` (cut at 60 characters, the
-  whole in its tooltip).
+  whole in its tooltip), as label parts: each type named in it that is
+  declared somewhere (in the package, the prelude or Std; not a builtin such
+  as `Int`) a part of its own with its declaration's `location`, which an
+  editor makes a link.
 - **Code lenses**: "▶ Test" above the first line of the declaration after
   each `@test`, running the editor's command `idyll.testFunction` with
   `{uri, test}`, `test` the test's whole name as `idyll test --exact` takes
-  it (`Module.name`, or the bare name in the root module).
+  it (`Module.name`, or the bare name in the root module); and "▶ Debug"
+  above the line naming each top-level function (one whose type is an
+  arrow), running `idyll.debugFunction` with `{uri, name, params, signature,
+  line}`: its parameters' names as its first equation writes them, its type,
+  and that line, from 0. A test's Test lens comes before its Debug lens.
+  While the file does not parse, there are Test lenses only. (The VS Code
+  extension shows Debug lenses only where `idyll.debugFunction` is a
+  command, a debugger's.)
 - **Formatting**: `idyll fmt` of the editor's text, as one edit of the
-  whole; none if it is set out already or does not parse.
+  lines that change, from the first to the last of them; none if it is set
+  out already or does not parse.
 - **`idyll/ir`** (the server's own request): `{textDocument, position, ir}`,
-  `ir` being `hir` or `cut`, answered with `{text, focus}`: the top-level
-  definition the cursor is in, as that IR has it (the IR of the whole file
-  if it says nothing of that definition), and the ranges in `text` where the
-  word at the cursor is named (alone, or as `word_12`, `word@12`). The file
-  is compiled alone, as the REPL's `:ir` compiles a block: a module that
-  uses others of its package says what it cannot find instead.
+  `ir` being `hir`, `core`, `cut` or `axcut`, answered with `{text, focus}`:
+  the top-level definition the cursor is in, as that IR has it (the IR of
+  the whole module if it says nothing of that definition), and the ranges in
+  `text` where the word at the cursor is named (alone, or as `word_12`,
+  `word@12`). The module is compiled in its package, with its other modules
+  and its dependencies, as a build compiles it (`idyllic::inspect::
+  package_stage`); a package of declarations alone is given `()` as its
+  program, as the REPL's `:ir` gives a block. AxCut is the runtime's
+  (`glade`), and says so where there is none. A package with errors gives
+  `-- no <ir>: ...` with the first of them.
+
+Two suites hold it to this: `idyll-driver/tests/lsp.rs` drives the binary
+over its standard streams, and `editors/vscode/test/e2e` (`npm run
+test:e2e`) asks the real VS Code, through the extension, for each feature.
 
 The server watches nothing itself: the editor tells it (as the VS Code
 extension does) when a `.idl` file, an `Idyll.toml` or a lock file changes

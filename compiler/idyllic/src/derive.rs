@@ -154,7 +154,7 @@ impl Runner<'_, '_> {
                 let file = format!("<derived {} for {}>", name.node, data.node.name.node);
                 let lexed = pipeline::lex(self.sources, &file, &written, self.diagnostics);
                 let before = self.diagnostics.len();
-                let program = pipeline::parse(&lexed, self.fixities, self.diagnostics);
+                let program = pipeline::parse(&lexed, self.fixities, &self.package.cfg, self.diagnostics);
                 if self.diagnostics.len() > before || program.is_none() {
                     self.diagnostics.push(
                         Diagnostic::error(format!("what @derive({}) wrote is not Idyll", name.node)).label(at, format!("{function} wrote {file}")),
@@ -170,7 +170,10 @@ impl Runner<'_, '_> {
     /// package this one depends on, or at a name one of those gave (`use
     /// Derives as D` and then `use D (deriveNames)`).
     fn from_dependencies<'u>(&self, uses: &'u [Use]) -> Vec<&'u Use> {
+        // (the standard library's derives, `deriveReflect` among them, are
+        // every package's)
         let mut heads: Vec<String> = self.deps.direct.iter().map(|(n, _)| n.to_string()).collect();
+        heads.push("Std".into());
         let mut kept = Vec::new();
         for u in uses {
             if u.path.first().is_some_and(|head| heads.contains(&head.node)) {

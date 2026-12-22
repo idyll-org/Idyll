@@ -14,6 +14,9 @@
 --                                each file's program checked, after the
 --                                prelude: its declarations' types, its
 --                                expression's, and its errors by kind
+--   IdyllBoot types --std --prelude PRELUDE FILES...
+--                                the same, each file checked as a module of
+--                                Std, which may declare natives
 --   IdyllBoot prelude-log --prelude PRELUDE
 --                                what of the prelude the checker leaves
 --                                unavailable, and any errors it finds there
@@ -22,7 +25,7 @@ use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
 use Token (Kind, Tok)
 use Token.Kind.*
-use Parse (Env, declared)
+use Parse (Env, declared, negatives)
 use Parse.Res.*
 use Items (top, build)
 use Literal as L
@@ -60,22 +63,13 @@ literalOk src t =
   else if t.kind == KInterpEnd then isJust (L.unescape (stringSlice text 1 (if S.endsWith "\"" text then stringByteLength text - 1 else stringByteLength text)))
   else True
 
--- A float this compiler cannot yet print as Rust does.
-floatUnsure : (src : String) -> (t : Tok) -> Bool ! Div
-floatUnsure src t = t.kind == KFloat and isNothing (L.float (stringSlice src t.start t.stop))
-
 isJust : {a : Type} -> (m : Maybe a) -> Bool
 isJust (Just x) = True
 isJust Nothing = False
 
-isNothing : {a : Type} -> (m : Maybe a) -> Bool
-isNothing m = if isJust m then False else True
-
 -- What the front of the pipeline makes of a source: nothing, if the
--- lexer, the layout or the parser has anything to say; or the program, and
--- whether it has a float this compiler cannot yet print as Rust does
--- (`Unsure` when it has one and does not parse).
-data Parsed = Refused | Unsure | Parsed Program Bool
+-- lexer, the layout or the parser has anything to say; or the program.
+data Parsed = Refused | Parsed Program
 
 use Parsed.*
 
@@ -85,14 +79,13 @@ parsedOf src =
   let laid = laidOut src (Lexed.toks lx) in
   if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then Refused
   else
-    let unsure = V.any (floatUnsure src) (Lexed.toks lx) in
-    let toks = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
-    let env = Env { src = src, toks = toks, fixities = declared src toks } in
+    let written = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
+    let env = Env { src = src, toks = negatives src written, fixities = declared src written } in
     case top env 0 0 of
-      No -> if unsure then Unsure else Refused
+      No -> Refused
       Yes ats j n ->
-        if n > 0 then (if unsure then Unsure else Refused)
-        else (case build ats False of { Just p -> Parsed p unsure; Nothing -> if unsure then Unsure else Refused })
+        if n > 0 then Refused
+        else (case build ats False of { Just p -> Parsed p; Nothing -> Refused })
 
 -- `src` parsed, written out; `(error)` if the lexer, the layout or the
 -- parser has anything to say, as the tests write a program the Rust parser
@@ -101,32 +94,27 @@ parsedOf src =
 parseDump : (src : String) -> String ! Div
 parseDump src = case parsedOf src of
   Refused -> "(error)"
-  Unsure -> "(unsupported float)"
-  Parsed p unsure -> if unsure then "(unsupported float)" else D.program p
+  Parsed p -> D.program p
 
 -- `src` renamed after the prelude, written out; `(error)` if it does not
 -- parse or the renamer finds anything wrong.
 renameDump : (base : Rn) -> (src : String) -> String ! {Mut, Div}
 renameDump base src = case parsedOf src of
   Refused -> "(error)"
-  Unsure -> "(unsupported float)"
-  Parsed p unsure -> (case renameModule base p of
+  Parsed p -> (case renameModule base p of
     Nothing -> "(error)"
-    Just m -> if unsure then "(unsupported float)" else moduleDump m)
+    Just m -> moduleDump m)
 
 -- `src` renamed after the prelude and put in dependency order, written
 -- out; `(error)` if it does not parse or the renamer finds anything wrong.
 sccDump : (base : Rn) -> (pre : PreludeOrder) -> (src : String) -> String ! {Mut, Div}
 sccDump base pre src = case parsedOf src of
   Refused -> "(error)"
-  Unsure -> "(unsupported float)"
-  Parsed p unsure -> (case renameModule base p of
+  Parsed p -> (case renameModule base p of
     Nothing -> "(error)"
     Just m ->
-      if unsure then "(unsupported float)"
-      else
-        let o = sccModule pre m in
-        orderedDump o.oModule o.oAfter o.oGroups)
+      let o = sccModule pre m in
+      orderedDump o.oModule o.oAfter o.oGroups)
 
 -- Each file's dump, after a line naming it.
 dumpAll : (dump : (src : String) -> String ! {Mut, Div}) -> (files : List String) -> () ! Eff
@@ -141,7 +129,7 @@ dumpOne dump f (Ok src) = putStrLn (dump src)
 dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
-usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc | types) --prelude PRELUDE FILES..."
+usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc | types) --prelude PRELUDE FILES... | IdyllBoot types --std --prelude PRELUDE FILES..."
 
 main : () -> () ! Eff
 main () = case args () of
@@ -149,7 +137,8 @@ main () = case args () of
   "parse" :: files -> dumpAll parseDump files
   "rename" :: "--prelude" :: prelude :: files -> renameAll prelude files
   "scc" :: "--prelude" :: prelude :: files -> sccAll prelude files
-  "types" :: "--prelude" :: prelude :: files -> typesAll prelude files
+  "types" :: "--prelude" :: prelude :: files -> typesAll False prelude files
+  "types" :: "--std" :: "--prelude" :: prelude :: files -> typesAll True prelude files
   "prelude-log" :: "--prelude" :: prelude :: files -> preludeLogged prelude
   _ -> let _ = putErr (usage ++ "\n") in exit 2
 
@@ -158,7 +147,7 @@ renameAll : (prelude : String) -> (files : List String) -> () ! Eff
 renameAll prelude files = case readToString prelude of
   Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
   Ok src -> (case parsedOf src of
-    Parsed p unsure -> dumpAll (renameDump (withPrelude p)) files
+    Parsed p -> dumpAll (renameDump (withPrelude p)) files
     _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
 
 -- Each file renamed after the prelude and put in dependency order. What
@@ -168,7 +157,7 @@ sccAll : (prelude : String) -> (files : List String) -> () ! Eff
 sccAll prelude files = case readToString prelude of
   Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
   Ok src -> (case (parsedOf src, parsedOf "") of
-    (Parsed p unsure, Parsed none u2) ->
+    (Parsed p, Parsed none) ->
       let base = withPrelude p in
       (case renameModule (withPrelude none) p of
         Just own -> dumpAll (sccDump base (preludeOrder base own)) files
@@ -177,31 +166,27 @@ sccAll prelude files = case readToString prelude of
 
 -- `src` renamed after the prelude, put in dependency order and checked,
 -- written out; `(error)` if it does not parse or rename.
-typesDump : (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (src : String) -> String ! {Mut, Div}
-typesDump base pre checked src = case parsedOf src of
+typesDump : (std : Bool) -> (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (src : String) -> String ! {Mut, Div}
+typesDump std base pre checked src = case parsedOf src of
   Refused -> "(error)"
-  Unsure -> "(unsupported float)"
-  Parsed p unsure -> (case renameModule base p of
+  Parsed p -> (case renameModule base p of
     Nothing -> "(error)"
-    Just m ->
-      if unsure then "(unsupported float)"
-      else (case p.modules of
-        Nil -> checkProgram checked (getRef base.rNext) (sccModule pre m)
-        _ -> "(unsupported modules)"))
+    Just m -> checkProgram checked (getRef base.rNext) std (sccModule pre m))
 
 -- Each file checked after the prelude, which is checked once, as a
--- program of its own.
-typesAll : (prelude : String) -> (files : List String) -> () ! Eff
-typesAll prelude files = case readToString prelude of
+-- program of its own. With `--std`, each is checked as a module of Std,
+-- whose natives are taken at their word.
+typesAll : (std : Bool) -> (prelude : String) -> (files : List String) -> () ! Eff
+typesAll std prelude files = case readToString prelude of
   Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
   Ok src -> (case (parsedOf src, parsedOf "") of
-    (Parsed p unsure, Parsed none u2) ->
+    (Parsed p, Parsed none) ->
       let base = withPrelude p in
       (case renameModule (asPrelude none) p of
         Just own ->
           let checked = checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own) in
           let _ = (case preludeErrors checked of { Nil -> (); es -> putErr ("the prelude checks with errors: " ++ S.join ", " es ++ "\n") }) in
-          dumpAll (typesDump base (preludeOrder base own) checked) files
+          dumpAll (typesDump std base (preludeOrder base own) checked) files
         Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
     _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
 
@@ -211,7 +196,7 @@ preludeLogged : (prelude : String) -> () ! Eff
 preludeLogged prelude = case readToString prelude of
   Err e -> let _ = putErr ("cannot read " ++ prelude ++ "\n") in exit 2
   Ok src -> (case (parsedOf src, parsedOf "") of
-    (Parsed p unsure, Parsed none u2) ->
+    (Parsed p, Parsed none) ->
       (case renameModule (asPrelude none) p of
         Just own ->
           let checked = checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own) in

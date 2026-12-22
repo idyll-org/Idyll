@@ -17,6 +17,7 @@ use Value (Value, Elim, Closure, Poly, Row)
 use Value.Value.*
 use Value.Elim.*
 use Value as V
+use Hir (HTerm)
 use Std.Collections.Map as M
 use Std.Collections.Map (Map)
 
@@ -82,6 +83,12 @@ data Postponed = Postponed Int Value Value
 @pub
 data DeferredLit = DeferredLit Int Ctx Value Lit
 
+-- A term put off because more than one meaning of the name heading it
+-- still fitted (`overloads.rs`'s `Deferred`): its placeholder, the number
+-- of that use of the name, the term, its context, and what it is to be.
+@pub
+data Deferred = Deferred Int Int HTerm Ctx Value
+
 -- A hole: its level, its value (its meta, applied), its type.
 @pub
 data Hole = Hole Int Value Value
@@ -108,6 +115,19 @@ record CtorInfo = { ciName : String, ciData : Int, ciTag : Int, ciParams : Int, 
 -- definition's variables start.
 @pub
 record RecDef = { rdUnique : Int, rdName : String, rdLvl : Int, rdCore : Core, rdLocal : Bool, rdFrom : Int }
+
+-- What is known of a declared effect: its name, the kinds of its
+-- parameters (each under the ones before), its operations in order.
+@pub
+record EffectInfo = { eiName : String, eiKinds : List Core, eiOps : List Int }
+
+-- What is known of an operation: its name, its effect's unique, its place
+-- among the effect's operations, how many erased arguments come before the
+-- ones it takes (the effect's parameters, then its own implicit ones), how
+-- many it takes after those, and whether a handler may resume it more than
+-- once (`@many`).
+@pub
+record OpInfo = { oiName : String, oiEffect : Int, oiIndex : Int, oiErased : Int, oiArity : Int, oiMany : Bool }
 
 @pub
 record Tc = {
@@ -165,8 +185,9 @@ record Tc = {
   methodNames : Ref (Map Int String),
   -- which of each data type's parameters it uses strictly positively
   positiveParams : Ref (Map Int (List Bool)),
-  -- the effects (the prelude's), which this checker does not declare
-  effectNames : Ref (Map Int Bool),
+  -- the effects declared, and their operations, by unique
+  effectInfos : Ref (Map Int EffectInfo),
+  opInfos : Ref (Map Int OpInfo),
   -- the recursive definitions known to terminate, which unfold
   transparent : Ref (Map Int Unfold),
   -- the auto arguments waiting for their types: the placeholder, the
@@ -192,8 +213,83 @@ record Tc = {
   -- the definitions reported as not seen to end
   reportedEnd : Ref (Map Int Bool),
   -- each copy of a local recursive definition, the unique of its name
-  nodeOfCopy : Ref (Map Int Int)
+  nodeOfCopy : Ref (Map Int Int),
+  -- what has been chosen of the names with several meanings (in one cell:
+  -- Glade runs out of registers building a record of more cells)
+  overloads : Ref Overloads,
+  -- what is known and still to be decided of linear types (`linear.rs`)
+  linears : Ref Linears
 }
+
+-- A type parameter given a type that may be linear, to something that may
+-- hold a value of it more than once (the Rust `LinearWant`): the level, the
+-- type given, the parameter.
+@pub
+record LinearWant = { lwLvl : Int, lwGiven : Value, lwParam : String }
+
+-- A use of something whose type is not all known yet (the Rust
+-- `Undecided`): of a variable, as often as `udUsed` says, or boxed if that
+-- is nothing.
+@pub
+record Undecided = { udCtx : Ctx, udName : String, udTy : Value, udUsed : Maybe Poly }
+
+-- Which data types are linear, as far as worked out; the type parameters
+-- given what may be a linear type; the uses waiting on their types.
+@pub
+record Linears = { lDatas : Map Int Bool, lWants : List LinearWant, lUndecided : List Undecided }
+
+@pub
+linearDatas : (t : Tc) -> Map Int Bool ! Checks
+linearDatas t = (getRef t.linears).lDatas
+
+@pub
+setLinearDatas : (t : Tc) -> (m : Map Int Bool) -> () ! Checks
+setLinearDatas t m = let l = getRef t.linears in setRef t.linears { l | lDatas = m }
+
+@pub
+linearWants : (t : Tc) -> List LinearWant ! Checks
+linearWants t = (getRef t.linears).lWants
+
+@pub
+setLinearWants : (t : Tc) -> (ws : List LinearWant) -> () ! Checks
+setLinearWants t ws = let l = getRef t.linears in setRef t.linears { l | lWants = ws }
+
+@pub
+undecided : (t : Tc) -> List Undecided ! Checks
+undecided t = (getRef t.linears).lUndecided
+
+@pub
+setUndecided : (t : Tc) -> (us : List Undecided) -> () ! Checks
+setUndecided t us = let l = getRef t.linears in setRef t.linears { l | lUndecided = us }
+
+-- The meaning chosen for each use of a name with several, by its number
+-- (`Hir.HTerm`); for one in a pattern; and the terms put off.
+@pub
+record Overloads = { oForced : Map Int Int, oPatternChoice : Map Int Int, oDeferred : List Deferred }
+
+@pub
+forced : (t : Tc) -> Map Int Int ! Checks
+forced t = (getRef t.overloads).oForced
+
+@pub
+setForced : (t : Tc) -> (m : Map Int Int) -> () ! Checks
+setForced t m = let o = getRef t.overloads in setRef t.overloads { o | oForced = m }
+
+@pub
+patternChoice : (t : Tc) -> Map Int Int ! Checks
+patternChoice t = (getRef t.overloads).oPatternChoice
+
+@pub
+setPatternChoice : (t : Tc) -> (m : Map Int Int) -> () ! Checks
+setPatternChoice t m = let o = getRef t.overloads in setRef t.overloads { o | oPatternChoice = m }
+
+@pub
+deferred : (t : Tc) -> List Deferred ! Checks
+deferred t = (getRef t.overloads).oDeferred
+
+@pub
+setDeferred : (t : Tc) -> (ds : List Deferred) -> () ! Checks
+setDeferred t ds = let o = getRef t.overloads in setRef t.overloads { o | oDeferred = ds }
 
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks
@@ -207,8 +303,9 @@ newTc prelude firstUnique = Tc {
   hints = newRef M.empty, traits = newRef M.empty, methods = newRef M.empty, quantified = newRef Nil,
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
-  natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectNames = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty }
+  natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
+  linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
 @pub
@@ -228,9 +325,9 @@ copyTc t = Tc {
   placeholders = newRef (getRef t.placeholders), recorded = newRef M.empty, printLinear = newRef (getRef t.printLinear),
   natives = newRef (getRef t.natives), seqs = newRef (getRef t.seqs), unsaidWhat = newRef (getRef t.unsaidWhat),
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
-  positiveParams = newRef (getRef t.positiveParams), effectNames = newRef (getRef t.effectNames), transparent = newRef (getRef t.transparent),
+  positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -278,7 +375,8 @@ restoreTc t s =
   let _ = setRef t.inPrelude (getRef s.inPrelude) in
   let _ = setRef t.methodNames (getRef s.methodNames) in
   let _ = setRef t.positiveParams (getRef s.positiveParams) in
-  let _ = setRef t.effectNames (getRef s.effectNames) in
+  let _ = setRef t.effectInfos (getRef s.effectInfos) in
+  let _ = setRef t.opInfos (getRef s.opInfos) in
   let _ = setRef t.transparent (getRef s.transparent) in
   let _ = setRef t.deferredAutos (getRef s.deferredAutos) in
   let _ = setRef t.chosen (getRef s.chosen) in
@@ -290,6 +388,8 @@ restoreTc t s =
   let _ = setRef t.recClosed (getRef s.recClosed) in
   let _ = setRef t.reportedEnd (getRef s.reportedEnd) in
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
+  let _ = setRef t.overloads (getRef s.overloads) in
+  let _ = setRef t.linears (getRef s.linears) in
   setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------

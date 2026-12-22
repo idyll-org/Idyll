@@ -49,6 +49,12 @@ pub struct Env(Option<Rc<EnvNode>>);
 struct EnvNode {
     head: Slot,
     tail: Env,
+    /// how many values the environment holds, this one among them
+    len: usize,
+    /// an environment further out, to skip to: chosen as Myers's
+    /// "applicative random-access stack" does, so that reaching any of
+    /// them takes a logarithmic number of steps
+    jump: Env,
 }
 
 /// What an environment holds for a variable: its value, or a term whose
@@ -81,7 +87,30 @@ impl Env {
     }
 
     pub fn push(&self, v: Rc<Value>) -> Env {
-        Env(Some(Rc::new(EnvNode { head: Slot::Now(v), tail: self.clone() })))
+        self.cons(Slot::Now(v))
+    }
+
+    fn cons(&self, head: Slot) -> Env {
+        let jump = match &self.0 {
+            Some(t) => match &t.jump.0 {
+                Some(j) if t.len - j.len == j.len - j.jump.len() => j.jump.clone(),
+                _ => self.clone(),
+            },
+            None => Env(None),
+        };
+        Env(Some(Rc::new(EnvNode { head, tail: self.clone(), len: self.len() + 1, jump })))
+    }
+
+    /// What this was when it held `len` values (`len` at most its length).
+    fn at_len(&self, len: usize) -> &Env {
+        let mut cur = self;
+        while let Some(n) = &cur.0 {
+            if n.len <= len {
+                break;
+            }
+            cur = if n.jump.len() >= len { &n.jump } else { &n.tail };
+        }
+        cur
     }
 
     /// This, with the value of `body` (a term in this environment) pushed:
@@ -102,8 +131,7 @@ impl Env {
     /// `let` is not recursive, so `body`'s environment is this one without
     /// the slot, and [`std::cell::OnceCell::get_or_init`] is not re-entered.)
     pub fn push_later(&self, body: Rc<Core>) -> Env {
-        let head = Slot::Later { env: self.clone(), body, value: std::cell::OnceCell::new() };
-        Env(Some(Rc::new(EnvNode { head, tail: self.clone() })))
+        self.cons(Slot::Later { env: self.clone(), body, value: std::cell::OnceCell::new() })
     }
 
     /// The values, innermost first.
@@ -113,32 +141,28 @@ impl Env {
 
     /// How many values it holds: the level of whatever is pushed next.
     pub fn len(&self) -> usize {
-        std::iter::successors(self.0.as_deref(), |n| n.tail.0.as_deref()).count()
+        self.0.as_ref().map_or(0, |n| n.len)
     }
 
     pub fn is_empty(&self) -> bool {
         self.0.is_none()
     }
 
+    /// Where it is kept: the same for two environments only if they are
+    /// the same one, while it lasts.
+    pub fn addr(&self) -> *const () {
+        self.0.as_ref().map_or(std::ptr::null(), |n| Rc::as_ptr(n) as *const ())
+    }
+
     /// The environment without its `n` innermost values: what it was `n`
     /// pushes ago.
     pub fn outer(&self, n: usize) -> Env {
-        let mut cur = self.clone();
-        for _ in 0..n {
-            cur = match &cur.0 {
-                Some(node) => node.tail.clone(),
-                None => break,
-            };
-        }
-        cur
+        self.at_len(self.len().saturating_sub(n)).clone()
     }
 
     pub fn get(&self, idx: usize, chk: &super::Checker) -> Option<Rc<Value>> {
-        let mut cur = self.0.as_ref();
-        for _ in 0..idx {
-            cur = cur?.tail.0.as_ref();
-        }
-        cur.map(|n| n.head.value(chk))
+        let len = self.len().checked_sub(idx)?;
+        self.at_len(len).0.as_ref().map(|n| n.head.value(chk))
     }
 }
 

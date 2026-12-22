@@ -298,6 +298,7 @@ binary lhs "or" rhs = TCase lhs (Alt (PLit (LBool True)) (Plain (TLit (LBool Tru
 binary lhs op rhs = app (app (var op) lhs) rhs
 
 -- `(a, b, c)`: a pair nesting to the right; `(a)` is `a`.
+@pub
 tupleTerm : (items : List Term) -> Term
 tupleTerm (x :: Nil) = x
 tupleTerm (x :: rest) = app (app (var tuple) x) (tupleTerm rest)
@@ -472,12 +473,59 @@ litToken = \e i n -> case V.get e.toks i of
   Nothing -> No
   Just t ->
     let text = textOf e t in
-    if t.kind == KFloat then Yes (LFloat (case L.float text of { Just f -> f; Nothing -> text })) (i + 1) n
+    if t.kind == KFloat then Yes (LFloat (floatText text)) (i + 1) n
     else if t.kind == KStr then Yes (LStr (case L.string text of { Just s -> s; Nothing -> "" })) (i + 1) n
     else if t.kind == KChar then Yes (LChar (case L.character text of { Just c -> c; Nothing -> 65533 })) (i + 1) n
     else if t.kind == KUpper and text == "True" then Yes (LBool True) (i + 1) n
     else if t.kind == KUpper and text == "False" then Yes (LBool False) (i + 1) n
     else No
+
+-- A float's text as Rust prints the double it reads as; a negative one's,
+-- `-` and its digits'.
+floatText : (text : String) -> String ! Div
+floatText text =
+  let negative = stringByteAt text 0 == 45 in
+  let digits = if negative then stringSlice text 1 (stringByteLength text) else text in
+  let shown = L.float digits in
+  if negative then "-" ++ shown else shown
+
+-- ---------------------------------------------------------------------------
+-- Negative numbers
+-- ---------------------------------------------------------------------------
+
+-- Whether a token ends an operand: a name, a literal, a closing bracket.
+-- A `-` written right after one, with no space, is subtraction.
+endsOperand : (k : Kind) -> Bool
+endsOperand k = elemKind k (KUpper :: KQualUpper :: KQualLower :: KLower :: KGoal :: KInt :: KFloat :: KStr :: KInterpEnd :: KChar :: KRParen :: KRBrace :: KRBracket :: KUnderscore :: KInfinity :: KType :: Nil)
+
+isLaidOut : (k : Kind) -> Bool
+isLaidOut k = elemKind k (KNewline :: KVLBrace :: KVRBrace :: KVSemi :: Nil)
+
+-- The tokens with each negative number made one, as `negative_literals`
+-- makes them: a `-` with a number right after it, no space between, is
+-- that number's sign, unless the `-` is itself right after an operand.
+-- The number's token then starts at the `-`, whose text it reads.
+@pub
+negatives : (src : String) -> (toks : Vector Tok) -> Vector Tok ! Div
+negatives src toks = negativesFrom src toks 0 V.empty Nothing Nothing
+
+-- From `i`, `out` made so far, and the last two tokens written (not laid
+-- out), the later last.
+negativesFrom : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (out : Vector Tok) -> (before : Maybe Tok) -> (last : Maybe Tok) -> Vector Tok ! Div
+negativesFrom src toks i out before last = case V.get toks i of
+  Nothing -> out
+  Just t ->
+    if isLaidOut t.kind then negativesFrom src toks (i + 1) (V.pushBack out t) before last
+    else
+      let minus = case last of { Just m -> (if m.kind == KOp and stringSlice src m.start m.stop == "-" and m.stop == t.start then Just m else Nothing); Nothing -> Nothing } in
+      let operandBefore = \(m : Tok) -> case before of { Just b -> b.stop == m.start and endsOperand b.kind; Nothing -> False } in
+      case (if t.kind == KInt or t.kind == KFloat then minus else Nothing) of
+        Just m ->
+          if operandBefore m then negativesFrom src toks (i + 1) (V.pushBack out t) last (Just t)
+          else
+            let number = Tok { kind = t.kind, start = m.start, stop = t.stop } in
+            negativesFrom src toks (i + 1) (V.pushBack (V.popBack out) number) before (Just number)
+        Nothing -> negativesFrom src toks (i + 1) (V.pushBack out t) last (Just t)
 
 -- ---------------------------------------------------------------------------
 -- Names
@@ -550,13 +598,22 @@ binder e i n = (choice (
   :: via (parens (both (many1 binderName) (optional annotation))) (\p -> case p of { (names, ann) -> (case ann of { Just (g, ty) -> params names g (Just ty); Nothing -> params names Nothing Nothing }) })
   :: Nil)) e i n
 
--- A lambda's binder, or `{x}` or `@{x}`: each as a pattern.
-lambdaBinder : P (List Pat)
-lambdaBinder e i n = (choice (
+-- A lambda's binder, or `{x}` or `@{x}`, or a pattern in parentheses or a
+-- record's: each as a pattern, with where it starts.
+lambdaBinder : P (List (Int, Pat))
+lambdaBinder e i n = (bind here (\at -> mapP (mapList (\(p : Pat) -> (at, p))) (choice (
   mapP (mapList PBind) binder
   :: via (braces lower) (\x -> PImplicit Implicit (bindPat x) :: Nil)
   :: via (right (just KAt) (braces lower)) (\x -> PImplicit Auto (bindPat x) :: Nil)
-  :: Nil)) e i n
+  :: via boundPattern (\p -> p :: Nil)
+  :: Nil)))) e i n
+
+-- A pattern a lambda's binder or a `let`'s line may be, beside a name:
+-- one in parentheses, `(a, b)`, or a record's, `Point { x, y }`.
+boundPattern : P Pat
+boundPattern e i n =
+  let starts = orElse (via (just KLParen) (\t -> ())) (via (both upperOrQual (just KLBrace)) (\p -> ())) in
+  (right (ahead starts) apattern) e i n
 
 @pub
 mapList : {a b : Type} -> (f : (x : a) -> b) -> (xs : List a) -> List b
@@ -722,17 +779,30 @@ foldApps f (a :: rest) = foldApps (app f a) rest
 -- ---------------------------------------------------------------------------
 
 -- An equation's right-hand side, with what its `where` defines in scope.
-withWhere : (r : Rhs) -> (local : Maybe (List Decl)) -> Rhs
+withWhere : (r : Rhs) -> (local : Maybe (List Line)) -> Rhs
 withWhere r Nothing = r
-withWhere (Plain e) (Just ds) = Plain (TLet ds e)
-withWhere (Guarded gs) (Just ds) = Guarded (mapList (\(g : (Term, Term)) -> case g of { (c, b) -> (TLet ds c, TLet ds b) }) gs)
-withWhere Impossible (Just ds) = Impossible
+withWhere (Plain e) (Just ls) = Plain (letLines Nil ls e)
+withWhere (Guarded gs) (Just ls) =
+  let binds = anyList isBindLine ls in
+  Guarded (mapList (\(g : (Term, Term)) -> case g of { (c, b) -> (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
+withWhere Impossible (Just ls) = Impossible
+
+isBindLine : (l : Line) -> Bool
+isBindLine (LineBind q v) = True
+isBindLine _ = False
+
+-- A guard that always holds, `True` or `otherwise`: left as it is where a
+-- pattern is bound, so that it is still seen to hold.
+alwaysHolds : (g : Term) -> Bool
+alwaysHolds (TLit (LBool True)) = True
+alwaysHolds (TVar "otherwise") = True
+alwaysHolds _ = False
 
 -- `= e`, or guards, then perhaps `where` and a block.
 rhsP : P Rhs
 rhsP e i n =
   let guard = both (right (just KBar) (left term (just KEq))) term in
-  let local = sepBy True True decl semi in
+  let local = sepBy True True letLine semi in
   let whereClause = right (just KWhere) (orElse (laidOut local) (braces local)) in
   (via (both (orElse (mapP Plain (right (just KEq) term)) (mapP Guarded (many1 guard))) (optional whereClause)) (\p -> case p of { (r, w) -> withWhere r w })) e i n
 
@@ -920,26 +990,55 @@ arrow e i n =
 lambda : P Term
 lambda e i n = (via (both (right (just KBackSlash) (many1 lambdaBinder)) (right (just KRArrow) term)) (\p -> case p of { (groups, body) -> lambdaOf (concatList groups) body })) e i n
 
-isImplicitPat : (p : Pat) -> Bool
-isImplicitPat (PImplicit i q) = True
+isImplicitPat : (p : (Int, Pat)) -> Bool
+isImplicitPat (at, PImplicit i q) = True
 isImplicitPat _ = False
 
 -- `\{a} x -> e` names an implicit argument, which only an equation's
 -- patterns can: such a lambda is one equation.
-lambdaOf : (pats : List Pat) -> (body : Term) -> Term
-lambdaOf pats body = if anyList isImplicitPat pats then TEquations ((pats, Plain body) :: Nil) else lams pats body
+lambdaOf : (pats : List (Int, Pat)) -> (body : Term) -> Term
+lambdaOf pats body = if anyList isImplicitPat pats then TEquations ((mapList (\(p : (Int, Pat)) -> case p of { (at, q) -> q }) pats, Plain body) :: Nil) else lams pats body
 
-lams : (pats : List Pat) -> (body : Term) -> Term
+-- A parameter for each pattern; one that is not a name matched by a
+-- `case` on its parameter, named from where it is.
+lams : (pats : List (Int, Pat)) -> (body : Term) -> Term
 lams Nil body = body
-lams (PBind p :: rest) body = TLam p (lams rest body)
-lams (other :: rest) body = lams rest body
+lams ((at, PBind p) :: rest) body = TLam p (lams rest body)
+lams ((at, other) :: rest) body =
+  let x = "#match@" ++ showInt at in
+  TLam (Param x False Nothing Nothing) (TCase (var x) (Alt other (Plain (lams rest body)) :: Nil))
 
--- `let` and its declarations, written out, laid out, or neither.
+-- A line of a `let` block or a `where` clause: a declaration, or a pattern
+-- bound to what a term is.
+data Line = LineDecl Decl | LineBind Pat Term
+
+use Line.*
+
+-- `(a, b) = e`, or with a type, `(a, b) : t = e`.
+boundLine : P Line
+boundLine e i n = (via (both (both boundPattern (optional (right (just KColon) term))) (right (just KEq) term)) (\p -> case p of
+  ((q, ty), v) -> LineBind q (case ty of { Just t -> TAnn v t; Nothing -> v }))) e i n
+
+letLine : P Line
+letLine e i n = (orElse boundLine (mapP LineDecl decl)) e i n
+
+-- A block's lines around `body`: its declarations one group, and a pattern
+-- bound a `case` on what it is bound to, splitting the block.
+letLines : (pending : List Decl) -> (lines : List Line) -> (body : Term) -> Term
+letLines pending Nil body = letOf pending body
+letLines pending (LineDecl d :: rest) body = letLines (appendList pending (d :: Nil)) rest body
+letLines pending (LineBind q v :: rest) body = letOf pending (TCase v (Alt q (Plain (letLines Nil rest body)) :: Nil))
+
+letOf : (ds : List Decl) -> (body : Term) -> Term
+letOf Nil body = body
+letOf ds body = TLet ds body
+
+-- `let` and its lines, written out, laid out, or neither.
 letExpr : P Term
 letExpr e i n =
-  let semiSep = sepBy True True decl semi in
-  let decls = choice (braces semiSep :: laidOut semiSep :: semiSep :: Nil) in
-  (via (both (right (just KLet) (left decls (just KIn))) term) (\p -> case p of { (ds, body) -> TLet ds body })) e i n
+  let semiSep = sepBy True True letLine semi in
+  let lines = choice (braces semiSep :: laidOut semiSep :: semiSep :: Nil) in
+  (via (both (right (just KLet) (left lines (just KIn))) term) (\p -> case p of { (ls, body) -> letLines Nil ls body })) e i n
 
 -- `let [x] = e in body`.
 letBox : P Term

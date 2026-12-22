@@ -24,6 +24,7 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("putStr", 1),
     ("putErr", 1),
     ("readLine", 1),
+    ("readExact", 1),
     ("readToString", 1),
     ("writeString", 2),
     ("appendString", 2),
@@ -56,9 +57,12 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("ffiReadText", 2),
     ("ffiFailure", 1),
     ("ffiCall", 3),
+    ("spawnCaptured", 4),
+    ("spawnInherited", 4),
     ("nextInt", 1),
     ("intBetween", 2),
     ("nextSeed", 1),
+    ("secureBytes", 1),
     ("now", 1),
     ("monotonic", 1),
     ("sleep", 1),
@@ -72,6 +76,11 @@ pub const OPERATIONS: &[(&str, usize)] = &[
 pub enum Arg {
     Int(i64),
     Str(Rc<str>),
+    /// An array, or a value the runtime has as a tuple (`Process`'s
+    /// `EnvVar`, a name and a value): its parts.
+    Seq(Vec<Arg>),
+    /// A `Maybe`.
+    Opt(Option<Box<Arg>>),
 }
 
 /// What an operation gives back: a value of one of the prelude's types.
@@ -87,6 +96,8 @@ pub enum Answer {
     Con(&'static str, usize, Vec<Answer>),
     /// An array (the prelude's `Array`).
     Array(Vec<Answer>),
+    /// An array of bytes (`Array UInt8`).
+    Bytes(Vec<u8>),
 }
 
 impl Answer {
@@ -111,6 +122,32 @@ impl Answer {
     }
 }
 
+/// The program `Process`'s `spawnCaptured` and `spawnInherited` run: its
+/// name, its arguments, the directory it runs in, if one is given, and the
+/// variables set for it, each a name and a value. `None` (no operation of
+/// the world's) if it is given anything else.
+fn command(program: &Arg, args: &Arg, dir: &Arg, vars: &Arg) -> Option<std::process::Command> {
+    let (Arg::Str(program), Arg::Seq(args), Arg::Opt(dir), Arg::Seq(vars)) = (program, args, dir, vars) else { return None };
+    let mut command = std::process::Command::new(&**program);
+    for a in args {
+        let Arg::Str(a) = a else { return None };
+        command.arg(&**a);
+    }
+    match dir.as_deref() {
+        None => {}
+        Some(Arg::Str(dir)) => {
+            command.current_dir(&**dir);
+        }
+        Some(_) => return None,
+    }
+    for v in vars {
+        let Arg::Seq(kv) = v else { return None };
+        let [Arg::Str(name), Arg::Str(value)] = kv.as_slice() else { return None };
+        command.env(&**name, &**value);
+    }
+    Some(command)
+}
+
 /// An operation that does not give back at all: the program ends.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stop {
@@ -118,6 +155,9 @@ pub enum Stop {
     Exit(i32),
     /// `fail message`, the `Test` effect's
     Failed(String),
+    /// The runtime refused the operation, saying why: as an error of the
+    /// program's own (dividing by zero) stops it.
+    Refused(String),
 }
 
 /// The world's side of a running program.
@@ -235,6 +275,34 @@ impl World {
         }
     }
 
+    /// Exactly `n` bytes of input, or `None` if it ends first (what was read
+    /// of it gone), as the runtimes' `Console.readExact` does. A captured
+    /// world's lines are its input, each with a newline after it.
+    fn read_exact(&mut self, n: i64) -> Option<String> {
+        let n = usize::try_from(n).unwrap_or(0);
+        if self.live {
+            use std::io::Read;
+            let _ = std::io::stdout().flush();
+            let mut bytes = Vec::new();
+            let got = std::io::stdin().lock().take(n as u64).read_to_end(&mut bytes);
+            return (got.is_ok() && bytes.len() == n).then(|| String::from_utf8_lossy(&bytes).into_owned());
+        }
+        let mut all: Vec<u8> = Vec::new();
+        for line in self.input.drain(..) {
+            all.extend_from_slice(line.as_bytes());
+            all.push(b'\n');
+        }
+        if all.len() < n {
+            return None;
+        }
+        let rest = all.split_off(n);
+        let rest = String::from_utf8_lossy(&rest).into_owned();
+        if let Some(rest) = rest.strip_suffix('\n') {
+            self.input = rest.split('\n').map(str::to_string).collect();
+        }
+        Some(String::from_utf8_lossy(&all).into_owned())
+    }
+
     /// SplitMix64, as the runtimes' `Random` has it.
     fn next_random(&mut self) -> u64 {
         self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -261,6 +329,7 @@ impl World {
                 Answer::Unit
             }
             ("readLine", [_]) => self.read_line().map_or_else(Answer::nothing, |l| Answer::just(Answer::str(l))),
+            ("readExact", [Int(n)]) => self.read_exact(*n).map_or_else(Answer::nothing, |l| Answer::just(Answer::str(l))),
             // Log
             ("logAt", [Int(level), Str(message)]) => {
                 self.log(*level, message);
@@ -289,6 +358,12 @@ impl World {
                     Answer::Int((*lo as u64).wrapping_add(self.next_random() % span) as i64)
                 }
             }
+            // Entropy: the operating system's, never the seeded generator's,
+            // in a captured world too
+            ("secureBytes", [Int(n)]) => match secure_bytes(*n) {
+                Ok(bytes) => Answer::Bytes(bytes),
+                Err(why) => return Some(Err(Stop::Refused(why))),
+            },
             // Process
             ("exit", [Int(code)]) => {
                 if self.live {
@@ -322,6 +397,38 @@ impl World {
                     2 => std::io::stderr().is_terminal(),
                     _ => false,
                 })
+            }
+            // Running a program (`Std.Process`), as the runtimes do: its
+            // output kept, or written where this program's is
+            ("spawnCaptured", [program, args, dir, vars]) => {
+                // (its input is empty, as `output` leaves it)
+                let mut command = command(program, args, dir, vars)?;
+                Answer::result(command.output(), |out| {
+                    Answer::Array(vec![
+                        Answer::Int(out.status.code().map_or(-1, i64::from)),
+                        Answer::str(String::from_utf8_lossy(&out.stdout).into_owned()),
+                        Answer::str(String::from_utf8_lossy(&out.stderr).into_owned()),
+                    ])
+                })
+            }
+            ("spawnInherited", [program, args, dir, vars]) => {
+                let mut command = command(program, args, dir, vars)?;
+                if !self.live {
+                    // (a captured world keeps what is written, so the program
+                    // writes it here too, and reads nothing)
+                    command.stdin(std::process::Stdio::null());
+                    match command.output() {
+                        Ok(out) => {
+                            self.print(&String::from_utf8_lossy(&out.stdout));
+                            self.print_error(&String::from_utf8_lossy(&out.stderr));
+                            Answer::Con("Ok", 1, vec![Answer::Int(out.status.code().map_or(-1, i64::from))])
+                        }
+                        Err(e) => Answer::Con("Err", 0, vec![Answer::str(e.to_string())]),
+                    }
+                } else {
+                    let _ = std::io::stdout().flush();
+                    Answer::result(command.status(), |st| Answer::Int(st.code().map_or(-1, i64::from)))
+                }
             }
             // Calling C (`Std.Ffi`), which only Glade and Silo do: here a
             // library is never found, and memory never had
@@ -376,6 +483,28 @@ impl World {
         };
         Some(Ok(answer))
     }
+}
+
+/// The most bytes one `secureBytes` gives, as the runtimes have it: a
+/// mebibyte. A key, a nonce or a token is tens of bytes; a count past this is
+/// a mistake, and refusing it is better than an allocation that aborts.
+pub const SECURE_BYTES_MOST: i64 = 1 << 20;
+
+/// `n` bytes from the operating system's secure generator, or why not, in
+/// the runtimes' words: `n` is negative or past [`SECURE_BYTES_MOST`], or the
+/// system could not answer. Nothing here is seeded or cached, so no two
+/// answers repeat but by chance.
+pub fn secure_bytes(n: i64) -> Result<Vec<u8>, String> {
+    if n < 0 {
+        return Err(format!("Random.secureBytes: a count of bytes cannot be negative, and {n} is"));
+    }
+    if n > SECURE_BYTES_MOST {
+        return Err(format!("Random.secureBytes: {n} bytes is more than one call gives ({SECURE_BYTES_MOST})"));
+    }
+    let mut out = vec![0u8; n as usize];
+    getrandom::getrandom(&mut out)
+        .map_err(|e| format!("Random.secureBytes: the operating system's random source failed: {e}"))?;
+    Ok(out)
 }
 
 /// Nanoseconds since some fixed point in this process's life; only the
@@ -445,6 +574,28 @@ mod tests {
             let Some(Ok(Answer::Int(n))) = a else { panic!("{a:?}") };
             assert!((10..20).contains(&n));
         }
+    }
+
+    #[test]
+    fn secure_bytes_are_the_systems_even_in_a_captured_world() {
+        let draw = |n: i64| match World::captured().perform("secureBytes", &[Arg::Int(n)]) {
+            Some(Ok(Answer::Bytes(b))) => b,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(draw(0).len(), 0);
+        assert_eq!(draw(16).len(), 16);
+        assert_eq!(draw(SECURE_BYTES_MOST).len(), SECURE_BYTES_MOST as usize);
+        // two captured worlds start their `Random` from one seed, but 32
+        // secure bytes agreeing by chance is a 2^-256 event
+        assert_ne!(draw(32), draw(32));
+    }
+
+    #[test]
+    fn a_negative_or_huge_count_of_secure_bytes_is_refused() {
+        let refused = |n: i64| matches!(World::captured().perform("secureBytes", &[Arg::Int(n)]), Some(Err(Stop::Refused(_))));
+        assert!(refused(-1));
+        assert!(refused(i64::MIN));
+        assert!(refused(SECURE_BYTES_MOST + 1));
     }
 
     #[test]

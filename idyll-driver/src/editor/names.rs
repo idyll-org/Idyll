@@ -52,6 +52,9 @@ pub struct Read {
     pub problems: Vec<String>,
     /// the standard library, which every package has
     std: Rc<CompiledPackage>,
+    /// what its `@cfg`s are tested against: a debug build's, with the
+    /// package's default features
+    cfg: idyllic_parser::Cfg,
 }
 
 /// One module of the package read.
@@ -72,11 +75,17 @@ pub fn read(file: &Path) -> Result<Read, String> {
 /// Read `file` as [`read`] does, but as `text` says it is, where that is
 /// given: an editor's buffer, not yet saved.
 pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
+    // (a file an editor has and has not saved yet is read as it says)
+    let given = text.is_some();
     let text = match text {
         Some(text) => text,
         None => std::fs::read_to_string(file).map_err(|e| format!("cannot read {}: {e}", file.display()))?,
     };
-    let disk = file.canonicalize().map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+    let disk = match file.canonicalize() {
+        Ok(d) => d,
+        Err(_) if given => file.to_path_buf(),
+        Err(e) => return Err(format!("cannot read {}: {e}", file.display())),
+    };
     let shown = file.display().to_string();
     let alone = |problems: Vec<String>| Read {
         file: shown.clone(),
@@ -87,6 +96,7 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
         deps: None,
         problems,
         std: idyllic::stdlib::compiled(),
+        cfg: idyllic_parser::Cfg::default(),
     };
     let Some(root) = crate::package::enclosing_root(&disk) else { return Ok(alone(Vec::new())) };
     let deps = match crate::pipeline::dependencies(&root, crate::Profile::Debug) {
@@ -116,6 +126,7 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
     modules[this].text = text;
     Ok(Read {
         file: shown,
+        cfg: deps.package.cfg.clone(),
         package: deps.package.name.clone(),
         version: deps.package.version.clone(),
         modules,
@@ -130,6 +141,16 @@ impl Read {
     /// The package renamed whole, and with `check`, checked: its modules'
     /// texts as read, or `texts` in their place.
     pub fn analyse(&self, texts: Option<&[String]>, check: bool) -> Analysis {
+        self.analysed(texts, check, false)
+    }
+
+    /// The package checked as a program is, so that it can be lowered: see
+    /// [`compiler::analyse_program`].
+    pub fn analyse_program(&self, texts: Option<&[String]>) -> Analysis {
+        self.analysed(texts, true, true)
+    }
+
+    fn analysed(&self, texts: Option<&[String]>, check: bool, program: bool) -> Analysis {
         let source = PackageSource {
             name: self.package.clone(),
             version: self.version.clone(),
@@ -144,14 +165,15 @@ impl Read {
                     text: texts.map_or_else(|| m.text.clone(), |t| t[i].clone()),
                 })
                 .collect(),
+            cfg: self.cfg.clone(),
         };
+        let run = |deps: Deps<'_>| if program { compiler::analyse_program(&source, deps) } else { compiler::analyse_package(&source, deps, check) };
         match &self.deps {
-            None => compiler::analyse_package(&source, Deps::default(), check),
+            None => run(Deps::default()),
             Some(d) => {
                 let all: Vec<&CompiledPackage> = d.all.iter().collect();
                 let direct: Vec<(&str, &CompiledPackage)> = d.direct.iter().map(|(n, i)| (n.as_str(), &d.all[*i])).collect();
-                let deps = Deps { all: &all, direct: &direct, first_unique: d.first_unique, ..Deps::default() };
-                compiler::analyse_package(&source, deps, check)
+                run(Deps { all: &all, direct: &direct, first_unique: d.first_unique, ..Deps::default() })
             }
         }
     }
@@ -566,6 +588,8 @@ impl Walker<'_> {
                 }
             }
             T::ArrayLit(items) => items.iter().for_each(|e| self.term(e)),
+            // (what is updated is in each record's update)
+            T::Update(_, updates) => updates.iter().for_each(|(_, u)| self.term(u)),
         }
     }
 
@@ -705,6 +729,27 @@ pub fn type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -> Opt
     match index.info.get(&u) {
         Some(i) => analysis.checked.as_ref().and_then(|c| shown(c, i.at)),
         None => imported_type(&read.compiled(), u),
+    }
+}
+
+/// The type of the name `u`, as the checker worked it out (for a name the
+/// package binds) or as the package that gives it compiled it.
+pub fn core_type_of(read: &Read, analysis: &Analysis, index: &Index, u: usize) -> Option<Rc<Core>> {
+    match index.info.get(&u) {
+        Some(i) => {
+            let checked = analysis.checked.as_ref()?;
+            let ty = match i.at {
+                TypeAt::Node(id) => checked.node_types.get(id.0)?.clone()?,
+                TypeAt::Domain(id) => match &*checked.node_types.get(id.0)?.clone()? {
+                    Core::Pi { dom, .. } => dom.clone(),
+                    _ => return None,
+                },
+                TypeAt::Nowhere => return None,
+            };
+            let ty = ty.zonked(&checked.meta_solutions);
+            (!ty.mentions_error()).then_some(ty)
+        }
+        None => read.compiled().iter().flat_map(|(_, p)| &p.constants).find(|c| c.unique == u).map(|c| c.ty.clone()),
     }
 }
 

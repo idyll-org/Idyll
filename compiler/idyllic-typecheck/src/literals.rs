@@ -40,6 +40,9 @@ pub(super) struct DeferredLiteral {
     ctx: Ctx,
     ty: VTy,
     lit: Lit,
+    /// the meta its type was when last looked at, unsolved: until that is
+    /// solved, it waits still (see [`Checker::settle_literals`])
+    waits_on: Option<MetaVar>,
 }
 
 /// Whether `lit`, as the parser read it, can be read at the builtin `b`:
@@ -70,6 +73,19 @@ fn default_of(lit: &Lit) -> Builtin {
     }
 }
 
+impl DeferredLiteral {
+    /// What it was waiting on is no longer known.
+    pub(super) fn forget(&mut self) {
+        self.waits_on = None;
+    }
+
+    /// Whether what it was waiting on is a meta made since there were
+    /// `metas` of them.
+    pub(super) fn made_since(&self, metas: usize) -> bool {
+        self.waits_on.is_some_and(|m| m >= metas)
+    }
+}
+
 impl Checker {
     /// `lit` read at `b`, which [`reads_as`] says it can be; an integer too
     /// big for its type is reported, and wrapped.
@@ -85,6 +101,23 @@ impl Checker {
             (Lit::Float(x), Some(NumTy::Float32)) => Lit::Float32((f64::from_bits(*x) as f32).to_bits()),
             _ => lit.clone(),
         }
+    }
+
+    /// Whether `lit` is a negative integer, at `ty`, a type of a program's
+    /// own read through `fromInt`, and said to be wrong there. Such a type
+    /// is a count: Std's `Nat` is the one there is, whose `fromInt` would
+    /// make `-1` zero; `-1` written where one is wanted is a mistake.
+    pub(super) fn negative_count(&mut self, ctx: &Ctx, node: NodeId, lit: &Lit, ty: &VTy) -> bool {
+        let Lit::Int(n) = lit else { return false };
+        if *n >= 0 {
+            return false;
+        }
+        let name = match &*self.force(ty.clone()) {
+            Value::Opaque(_, x, _) => x.clone(),
+            _ => "count".into(),
+        };
+        self.error_in(ctx, node, TypeErrorKind::NegativeNumber { number: n.to_string(), ty: name });
+        true
     }
 
     /// A number literal at the type variable `ty`: `fromInt` (`fromFloat`)
@@ -112,12 +145,34 @@ impl Checker {
         Rc::new(Core::App(f, arg))
     }
 
+    /// Whether a literal waiting for its type waits on: what
+    /// `settle_literals` short of the last would leave as it is. And if
+    /// it does, the meta its type is, if it is one: what it waits on.
+    fn literal_waits(&self, d: &DeferredLiteral) -> (bool, Option<MetaVar>) {
+        // (a type that was an unsolved meta is the same while it is one)
+        if let Some(m) = d.waits_on.filter(|&m| matches!(self.metas.get(m), Some(MetaEntry::Unsolved(_)))) {
+            return (true, Some(m));
+        }
+        let ty = self.force(d.ty.clone());
+        let waits = match &*ty {
+            Value::LitTy(b) if reads_as(&d.lit, *b) => false,
+            Value::Rigid(_, _, sp) if sp.is_empty() => false,
+            Value::Opaque(..) if self.has_instance_at(&d.ctx, trait_of(&d.lit), &ty) => false,
+            _ => self.blocked(&ty),
+        };
+        let on = match &*ty {
+            Value::Flex(m, _) if waits => Some(*m),
+            _ => None,
+        };
+        (waits, on)
+    }
+
     /// A number literal checked against `ty`, a type still to be worked
     /// out: a placeholder, read once it is known.
     pub(super) fn defer_literal(&mut self, ctx: &Ctx, node: NodeId, lit: &Lit, ty: VTy) -> Rc<Core> {
         let meta = self.new_meta(node, MetaOrigin::Inferred("a number".into()), None, Rc::new([]));
         self.placeholders.insert(meta);
-        self.deferred_literals.push(DeferredLiteral { meta, node, ctx: ctx.clone(), ty, lit: lit.clone() });
+        self.deferred_literals.push(DeferredLiteral { meta, node, ctx: ctx.clone(), ty, lit: lit.clone(), waits_on: None });
         Rc::new(Core::Meta(meta))
     }
 
@@ -134,19 +189,48 @@ impl Checker {
             .into_iter()
             .partition(|d| matches!(&*self.force(d.ty.clone()), Value::Flex(_, sp) if sp.is_empty()));
         self.deferred_literals = free;
+        self.literals_waiting.forget();
         let progress = !self.deferred_literals.is_empty() && self.settle_literals(true);
         self.deferred_literals.extend(rest);
+        self.literals_waiting.forget();
         progress
     }
 
     pub(super) fn settle_literals(&mut self, last: bool) -> bool {
         let mut progress = false;
-        for d in std::mem::take(&mut self.deferred_literals) {
+        // (those at the front still waiting are left where they are, as
+        // `search_autos` leaves its searches, and those known to wait still
+        // from the last time are not looked at again)
+        if last {
+            self.literals_waiting.forget();
+        }
+        let start = self.literals_waiting.upto.min(self.deferred_literals.len());
+        let mut waiting = start;
+        while !last && waiting < self.deferred_literals.len() {
+            let (waits, on) = self.literal_waits(&self.deferred_literals[waiting]);
+            if !waits {
+                break;
+            }
+            self.deferred_literals[waiting].waits_on = on;
+            self.literals_waiting.waits(waiting, on.as_slice());
+            waiting += 1;
+        }
+        // (a literal that waits on something other than a meta is looked
+        // at each time: those after it are known to wait no more than it)
+        let unknown = self.deferred_literals[start..waiting].iter().position(|d| d.waits_on.is_none());
+        self.literals_waiting.upto = unknown.map_or(waiting, |i| start + i);
+        for d in self.deferred_literals.split_off(waiting) {
             let ty = self.force(d.ty.clone());
             let core = match &*ty {
                 Value::LitTy(b) if reads_as(&d.lit, *b) => Rc::new(Core::Lit(self.read_number(d.node, &d.lit, *b))),
                 Value::Rigid(_, _, sp) if sp.is_empty() => self.literal_through(&d.ctx, d.node, &d.lit, ty.clone()),
-                Value::Opaque(..) if self.has_instance_at(&d.ctx, trait_of(&d.lit), &ty) => self.literal_through(&d.ctx, d.node, &d.lit, ty.clone()),
+                Value::Opaque(..) if self.has_instance_at(&d.ctx, trait_of(&d.lit), &ty) => {
+                    if self.negative_count(&d.ctx, d.node, &d.lit, &ty) {
+                        Rc::new(Core::Error)
+                    } else {
+                        self.literal_through(&d.ctx, d.node, &d.lit, ty.clone())
+                    }
+                }
                 _ if !last && self.blocked(&ty) => {
                     self.deferred_literals.push(d);
                     continue;
@@ -165,7 +249,7 @@ impl Checker {
             let value = self.eval(&d.ctx.env, &core);
             if let MetaEntry::Unsolved(info) = &self.metas[d.meta] {
                 let info = info.clone();
-                self.metas[d.meta] = MetaEntry::Solved(value, info);
+                self.set_solved(d.meta, value, info);
             }
             self.chosen.insert(d.meta, (core, d.ctx.lvl));
             progress = true;

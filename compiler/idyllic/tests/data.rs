@@ -113,6 +113,29 @@ fn constructors_build_and_case_takes_apart() {
 }
 
 #[test]
+fn a_tuple_type_is_a_field_with_no_more_parentheses() {
+    // `(Int, Bool)` is one atom, as `()` is, as in a type's argument
+    let w = "@derive(Debug, PartialEq)\ndata W = W (Int, Bool) | V () Int | U (Int, (Bool, String))\n\nuse W.*\n\n";
+    let out = run(w);
+    assert!(out.diagnostics.is_empty(), "{:?}", diags(&out));
+    let decls: Vec<String> = out.decls.iter().map(|(x, ty)| format!("{x} : {ty}")).collect();
+    assert!(decls.contains(&"W.W : (_ : [1] (Int, Bool)) -> W".to_string()), "{decls:?}");
+    assert!(decls.contains(&"W.V : (_ : [1] ()) -> (_ : [1] Int) -> W".to_string()), "{decls:?}");
+    // built, taken apart, shown and compared
+    assert_eq!(result(&format!("{w}W (1, True)")), "W (1, True) : W");
+    let f = "f : W -> Int\nf (W (n, b)) = if b then n else 0\nf (V () m) = m\nf (U (n, (b, s))) = n\n\n";
+    assert_eq!(result(&format!("{w}{f}f (W (2, True)) + f (V () 3) + f (U (4, (False, \"x\")))")), "9 : Int");
+    assert_eq!(result(&format!("{w}debug (W (1, True))")), "\"W((1, True))\" : String");
+    assert_eq!(result(&format!("{w}(W (1, True) == W (1, True), W (1, True) == W (1, False))")), "(True, False) : (Bool, Bool)");
+    // the same, generic in what the tuple holds
+    assert_eq!(result("data P a = P (a, List a)\n\nuse P.*\n\ncase P (1, 2 :: Nil) of\n  P (x, ys) -> x :: ys\n"), "1 :: 2 :: Nil : List Int");
+    // and in a record's field, and a constructor's signature, which took
+    // them already
+    assert_eq!(result("record R = { p : (Int, Bool) }\n\nR.p (R { p = (1, True) })"), "(1, True) : (Int, Bool)");
+    assert_eq!(result("data G where\n  G : (Int, Bool) -> G\n\ncase G.G (1, True) of\n  G.G (n, b) -> n\n"), "1 : Int");
+}
+
+#[test]
 fn a_constructor_is_a_function_too() {
     assert_eq!(result(&format!("{MAYBE}(\\(f : Int -> Maybe Int) -> f 2) Just")), "Just 2 : Maybe Int");
 }
