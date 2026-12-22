@@ -15,11 +15,11 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 106 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 132 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 107 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 133 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 119 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
-| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`) |
+| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
@@ -27,7 +27,7 @@ prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (boot/'s sources grow
-with it), 144 corners of lexing and parsing, 106 of renaming, those 106
+with it), 145 corners of lexing and parsing, 107 of renaming, those 107
 with 26 more of dependency order, and 119 of checking; 29 of checking as
 Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
@@ -68,6 +68,9 @@ cd boot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backen
 cd boot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 cd boot && idyll run -- link --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
 cd boot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd boot && idyll run -- held --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd boot && idyll run -- cutheld $PWD/f.cut
+cd boot && idyll run -- cutread $PWD/f.cut
 ```
 
 A package is named by a manifest: its name on the first line, then each
@@ -572,9 +575,41 @@ What the Rust lowering refuses, boot/ refuses in the same words, `(not
 lowered)` and each, with the `def` it is in (`notLowered`, `refuse`,
 `untold`, `holds`). A program it lowers is held to its representations
 before it is given out (`Certain.idl`, `check.rs`'s `certain`): no
-program of the corpus fails that, and none should. `check.rs`'s `check`,
-which asks more and is for the tests, is not ported, nor `flow.rs`, which
-it stands on, nor `copies.rs`.
+program of the corpus fails that, and none should.
+
+*The checks of Cut*, the third slice: the rest of `idyllic-cut` that runs
+after the lowering. `Certain.idl` is `check.rs` whole, `certain` and
+`check` both (`lookedAt`, as Rust's `looked_at` with its flag): `check`
+asks as well what a call gives back, from what each `def` gives its
+continuation (`givesOf`, `results`), that a descriptor is given for every
+representation variable, and that a pointer or a string is not given as
+`any` as it is where it may be a word in a copy (`seenAsAny`). `Flow.idl`
+is `flow.rs`: which objects and resumptions may reach each `apply`,
+through variables, calls, continuations, fields, arrays and what an
+operation is performed with, worked out to the least it can be
+(`settle`), and what each is given and gives held to what they take and
+give. Rust's tables of places and things are cells of maps here, keyed by
+text, and a set is the same whatever order it is filled in. `Copies.idl`
+is `copies.rs`: each `def` followed for each set of descriptors it is
+called with and what it is given there, looking for a word given to
+`any`. And `CutRead.idl` is `parse.rs`, Cut's text read back, so that Cut
+written by hand can be checked as the lowering's is; a program's
+positions and names are read and left out, as boot/'s Cut has none, and
+what is not Cut is `(not read)`, without `parse.rs`'s message (it writes
+tokens as Rust's `Debug` does).
+
+`IdyllBoot held` writes what each check finds of what a program is
+lowered to (`tests/support/differential.rs`'s `findings`: `check`,
+`each_place`, `certain` and `copies`, each after its name and how many),
+compared over the corpus with what `idyllic-cut` finds
+(`boot_holds_cut_as_this_compiler_does`): of the corpus, `check` finds the
+calls that never happen (`support/held.rs`'s `NEVER`), and `certain`
+nothing. `IdyllBoot cutheld` does the same of Cut's text
+(`boot_holds_cut_written_out_as_this_compiler_does`): over corners written
+by hand to be wrong in each way the checks say (`CUT_CORNERS`),
+`idyllic-cut`'s own tests' Cut, every program of `cut-corpus/`, and each
+of those made wrong by writing one representation in it as another
+(`mutations`), which is where `certain` is shown to find what it should.
 
 Nothing of the corpus is left `(unsupported ..)`: boot/ agrees with the
 Rust lowering, byte for byte, on all 827 programs it lowers and the 21 it
@@ -733,3 +768,8 @@ the language's roadmap. So far:
   one: two types read back with different names for one variable were two
   `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
   compares by address, names and all is the nearer.
+- A pass that needs few of boot/'s modules (the checks of Cut need
+  `Cut.idl`, `OrdMap.idl` and what `Value.idl` stands on) is tried in
+  seconds as a package of copies of those alone, with a `Main` of its own
+  run on Glade (`idyllic DIR -- FILES`), and `effect Checks = {Mut, Div}`
+  for `State`'s: a native build of all of boot/ takes ten minutes.

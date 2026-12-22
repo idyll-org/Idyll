@@ -963,7 +963,9 @@ fn a_handler_of_fs_may_look_at_a_path_before_passing_it_on() {
                held readable act = handle act () with\n  \
                  return x -> x\n  \
                  readToString p k -> k (if readable p then readToString p else Err (p ++ \" refused\"))\n  \
+                 readBytes p k -> k (if readable p then readBytes p else Err p)\n  \
                  writeString p t k -> k (writeString p t)\n  \
+                 writeBytes p bs k -> k (if arrayLen bs == 0 then Ok () else writeBytes p bs)\n  \
                  appendString p t k -> k (appendString p t)\n  \
                  removeFile p k -> k (removeFile p)\n  \
                  createDir p k -> k (createDir p)\n  \
@@ -975,7 +977,8 @@ fn a_handler_of_fs_may_look_at_a_path_before_passing_it_on() {
                  listDir p k -> k (listDir p)\n  \
                  exists p k -> k False\n  \
                  isFile p k -> k (isFile p)\n  \
-                 isDir p k -> k (isDir p)\n\n\
+                 isDir p k -> k (isDir p)\n  \
+                 metadata p k -> k (metadata p)\n\n\
                held (\\(p : String) -> False) (\\(u : ()) -> readToString \"/nowhere\")\n";
     assert_eq!(value(src), "Err \"/nowhere refused\" : Result String String");
 }

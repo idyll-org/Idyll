@@ -60,7 +60,9 @@ const NATIVE: &[(&str, &str)] = &[
     ("readLine", "Console.readLine"),
     ("readExact", "Console.readExact"),
     ("readToString", "Fs.readToString"),
+    ("readBytes", "Fs.readBytes"),
     ("writeString", "Fs.writeString"),
+    ("writeBytes", "Fs.writeBytes"),
     ("appendString", "Fs.appendString"),
     ("removeFile", "Fs.removeFile"),
     ("createDir", "Fs.createDir"),
@@ -73,8 +75,11 @@ const NATIVE: &[(&str, &str)] = &[
     ("exists", "Fs.exists"),
     ("isFile", "Fs.isFile"),
     ("isDir", "Fs.isDir"),
+    ("metadata", "Fs.metadata"),
     ("exit", "Process.exit"),
     ("currentPid", "Process.currentPid"),
+    ("currentExe", "Process.currentExe"),
+    ("currentDir", "Process.currentDir"),
     ("argv", "Process.argv"),
     ("getEnv", "Process.getEnv"),
     ("setEnv", "Process.setEnv"),
@@ -112,6 +117,7 @@ const ROLES: &[(&str, &str)] = &[
     ("ok", "Result.Ok"),
     ("nil", "List.Nil"),
     ("cons", "List.::"),
+    ("file-meta", "FileMeta.FileMeta"),
 ];
 
 /// What a parameter of a function becomes.

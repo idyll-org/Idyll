@@ -209,6 +209,8 @@ const PARSE_CORNERS: &[&str] = &[
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
     "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    // a qualified name is a field, alone and in a tuple's type
+    "data T = C M.Loc | D (String, M.Loc) M.Loc Int | E M.f (M.Loc)",
     "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
     // negative numbers: a `-` right before a number, and not right after an
     // operand, is its sign
@@ -311,6 +313,8 @@ const RENAME_CORNERS: &[&str] = &[
     "module M where\n  x = 1\nuse M (x)\nx = 2\ny = x",
     "module A where\n  f = 1\nmodule B where\n  f = 2\nuse A (f)\nuse B (f)\ng = f",
     "data T = C Int\nuse T.*\nmodule M where\n  data U = C Int\nuse M.U.*\nf (C x) = x",
+    // a constructor's field named by a qualified name
+    "module M where\n  data Loc = Loc Int\ndata T = C M.Loc | D (Int, M.Loc)\nuse T.*\nf (C (M.Loc.Loc n)) = n",
     // records built, read, updated and matched, and done wrongly
     "record Point = { x : Int, y : Int }\np = Point { x = 1, y = 2 }\nq = p.x\nr = { p | y = 3 }\nf (Point { x = a }) = a\ng : Point -> Int\ng pt = pt.y",
     "record P = { x : Int }\nrecord Q = { x : Int }\nf p = p.x",
@@ -1545,6 +1549,480 @@ fn boot_lowers_the_corners_as_this_compiler_does() {
         |src| lowered(&prelude, src),
         |d| d.to_string(),
     );
+}
+
+/// What the checks of Cut find of what each program is lowered to
+/// (`harness::held`, `findings`): `idyllic_cut::check`'s `check` (each
+/// place, then where functions go), `each_place`, `certain`, and
+/// `copies::check`; or, where there is no Cut, what `lower` says. Of the
+/// corpus, `check` finds the calls that never happen (`support/held.rs`'s
+/// `NEVER`), and `certain` nothing: [`CUT_CORNERS`] are what it finds
+/// something in.
+#[test]
+fn boot_holds_cut_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    let mut programs = programs();
+    programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
+    programs.extend(LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())));
+    agree_on(
+        boot(),
+        &["held", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
+        |src| held(&prelude, src),
+        |d| d.to_string(),
+    );
+}
+
+/// Cut written by hand, for the checks of Cut (`held`): each wrong in a way
+/// the lowering never is, so that what `check`, `certain`, where functions
+/// go and the back end's copies say of it is said (the corpus's Cut has
+/// nothing for `certain` to say). Some are `idyllic-cut`'s own tests'
+/// (`idyllic-cut/tests/check.rs`); the rest one for each thing said.
+const CUT_CORNERS: &[&str] = &[
+    // a name not bound; a continuation not bound; a value nothing declares
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  <x_9 | μ̃ y_2: i64.
+    <idyll:Main/nothing | μ̃ z_3: ptr.
+      <y_2 | j_4>>>
+"##,
+    // a constructor given nothing that takes two, one given too few, one no data declares
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+data idyll:Main/P { Pair(i64, str); None }
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  <idyll:Main/P.Pair | μ̃ a_2: ptr.
+    <idyll:Main/P.Pair(1) | μ̃ b_3: ptr.
+      <idyll:Main/Q.Q(1) | μ̃ c_4: ptr.
+        <idyll:Main/P.None | k_1>>>>
+"##,
+    // a field given what it is not; two of one representation variable unlike
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+data idyll:Main/P <'a> { Pair(i64, str); Two('a, 'a); One('a) }
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  <idyll:Main/P.Pair("s", 2) | μ̃ a_2: ptr.
+    <idyll:Main/P.Two(1, "s") | μ̃ b_3: ptr.
+      <idyll:Main/P.Two(unit, 2.5) | μ̃ c_4: ptr.
+        <idyll:Main/P.Two(true, '\u{61}') | μ̃ d_5: ptr.
+          <idyll:Main/P.One(idyll:Main/P.One(3)) | k_1>>>>>
+"##,
+    // a field matched out as what it is not; as many bound as it has not;
+    // two of one representation variable bound unlike; a tuple's fields
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+data idyll:Main/P <'a> { Pair(i64, str); Two('a, 'a); Box(any) }
+
+def idyll:Main/"#entry" (p_1: ptr; k_2: ptr) =
+  <p_1 | case {
+    idyll:Main/P.Pair(a_3: str, b_4: str) =>
+      <a_3 | k_2>;
+    idyll:Main/P.Two(c_5: i64, d_6: str) =>
+      <c_5 | k_2>;
+    idyll:Main/P.Box(e_7: i64) =>
+      <e_7 | k_2>;
+    idyll:Main/P.Box(f_8: ptr, g_9: ptr) =>
+      <f_8 | k_2>;
+    idyll:Main/Q.Q =>
+      <0 | k_2>;
+    #tuple(h_10: f64, i_11: char) =>
+      <h_10 | k_2>
+  }>
+"##,
+    // a computation where a value is wanted; a `let` given what it is not
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  let x_2: i64 = μ j_3. <1 | j_3> in
+  let y_4: str = 3 in
+  let z_5: unit = 4 in
+  let w_6: any = 5 in
+  let v_7: ptr = "s" in
+  let u_8: bool = desc(i64) in
+  <x_2 | k_1>
+"##,
+    // a call given too few, a definition that is none, a descriptor not given
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/id <'a_2 = d_1> (d_1: desc, x_3: 'a_2; k_4: ptr) =
+  <x_3 | k_4>
+
+def idyll:Main/two (a_5: i64, b_6: str; k_7: ptr) =
+  <a_5 | k_7>
+
+def idyll:Main/"#entry" (; k_8: ptr) =
+  idyll:Main/two(1; μ̃ x_9: i64.
+    idyll:Main/three(1, 2, 3; μ̃ y_10: i64.
+      idyll:Main/id(3, 4; μ̃ z_11: i64.
+        idyll:Main/id(desc(str), 4; μ̃ w_12: str.
+          idyll:Main/two("s", 4; k_8)))))
+"##,
+    // what a continuation takes, what is matched on and called, and the
+    // entry's answer, given what they are not
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer str
+
+def idyll:Main/f (x_1: i64; k_2: ptr) =
+  <μ j_3.
+    <"s" | j_3> | μ̃ y_4: i64.
+    <y_4 | case {
+      #tuple(a_5: i64) =>
+        <a_5 | apply(1; μ̃ b_6: i64.
+          <b_6 | k_2>)>
+    }>>
+
+def idyll:Main/"#entry" (; k_7: ptr) =
+  idyll:Main/f(1; μ̃ r_8: i64.
+    <r_8 | k_7>)
+"##,
+    // a `val` that is not what it says; an operation that is none, given
+    // too few, a clause that takes too many and as what it is not
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+effect idyll:Main/E { ask(i64, str) -> i64; tell(ptr) -> unit }
+
+val idyll:Main/v : str =
+  <3 | halt>
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  handle {
+    idyll:Main/E.ask(a_2: str, b_3: str, c_4: i64; r_5: ptr, k_6: ptr) =>
+      <r_5 | resume(1; k_6)>;
+    idyll:Main/E.tell(a_7: unit; r_8: ptr, k_9: ptr) =>
+      <r_8 | resume(unit; k_9)>;
+    idyll:Main/F.nope(; r_10: ptr, k_11: ptr) =>
+      <0 | k_11>;
+    return(x_12: i64; k_13: ptr) =>
+      <x_12 | k_13>
+  } in μ b_14.
+    perform idyll:Main/E.ask("s"; μ̃ n_15: str.
+      perform idyll:Main/E.ask(1, 2; μ̃ m_16: i64.
+        perform idyll:Main/F.nope(; b_14)))
+  ; k_1
+"##,
+    // primitives given what they are not
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/"#entry" (; k_1: ptr) =
+  prim stringByteLength(3; μ̃ a_2: i64.
+    prim add(a_2, "s"; μ̃ b_3: i64.
+      prim eq(1.5, 2; μ̃ c_4: bool.
+        prim charCode(1; μ̃ d_6: i64.
+          prim stringSlice("s", "t", 2.0; μ̃ e_7: str.
+            prim concatStrings("s"; μ̃ f_8: str.
+              prim stringCompare(1, 2; μ̃ g_9: i64.
+                prim arrayLen(1; μ̃ h_10: i64.
+                  prim arrayPush(true, 1; μ̃ i_11: ptr.
+                    prim stringToChars(1; μ̃ j_12: i64.
+                      prim if(3; μ̃ u_5: unit.
+                        <j_12 | k_1>, μ̃ u_13: unit.
+                        <0 | k_1>)))))))))))
+"##,
+    // a value at `'a` bound again, `any` taken out as what it is, a word
+    // given at a representation variable a descriptor says
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/f <'a_2 = d_1> (d_1: desc, x_3: 'a_2, y_4: any; k_5: ptr) =
+  <x_3 | μ̃ s_6: str.
+    <y_4 | μ̃ n_7: i64.
+      <y_4 | μ̃ p_8: ptr.
+        <s_6 | μ̃ t_9: 'a_2.
+          <n_7 | μ̃ u_10: any.
+            <y_4 | k_5>>>>>>
+
+def idyll:Main/g <'b_12 = e_11> (e_11: desc, x_13: 'b_12; k_14: ptr) =
+  idyll:Main/f(e_11, x_13, 3; μ̃ r_15: 'b_12.
+    <r_15 | k_14>)
+
+def idyll:Main/"#entry" (; k_16: ptr) =
+  idyll:Main/g(desc(i64), "s"; k_16)
+"##,
+    // what a call gives, wanted as what it is not, by the ways it gives it
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/s (; k_1: ptr) =
+  <"s" | k_1>
+
+def idyll:Main/n (b_2: bool; k_3: ptr) =
+  prim if(b_2; μ̃ u_4: unit.
+    <1 | k_3>, μ̃ u_5: unit.
+    idyll:Main/s(; k_3))
+
+def idyll:Main/m (; k_6: ptr) =
+  <idyll:Main/P.Box(1) | k_6>
+
+def idyll:Main/"#entry" (; k_7: ptr) =
+  idyll:Main/s(; μ̃ a_8: i64.
+    idyll:Main/n(true; μ̃ b_9: f64.
+      idyll:Main/s(; μ̃ c_10: any.
+        idyll:Main/m(; μ̃ d_11: any.
+          idyll:Main/n(false; μ̃ e_12: any.
+            <e_12 | k_7>)))))
+
+data idyll:Main/P { Box(i64) }
+"##,
+    // a program to debug: its positions and names are read and looked
+    // through
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+source idyll:App/"src/Main.idl" = "/home/me/App/src/Main.idl"
+
+val idyll:App/total @"total" : i64 =
+  @idyll:App/"src/Main.idl":40-45 prim add(1, "two"; halt)
+
+def idyll:App/double @"double" (x_1: i64 @"x" "Int"; k_2: ptr) ! {} =
+  @idyll:App/"src/Main.idl":15-20 prim add(x_1, x_1; k_2)
+
+def idyll:Main/"#entry" (; k_3: ptr) =
+  <cocase {
+    apply @"twice"(n_4: i64 @"n"; k_5: ptr) =>
+      @idyll:App/"src/Main.idl":30-39 idyll:App/double(n_4; k_5)
+  } | μ̃ f_6: ptr.
+    <f_6 | apply(idyll:App/total; μ̃ v_7: i64.
+      prim eq(v_7, 6; μ̃ b_8: bool.
+        prim if(b_8; μ̃ u_9: unit.
+          error "wrong", μ̃ u_10: unit.
+          <unit | k_3>)))>>
+"##,
+    // a position in a file no `source` declares
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+def idyll:Main/"#entry" (; k_3: ptr) =
+  @idyll:App/"src/Main.idl":30-39 <1 | k_3>
+"##,
+    // not Cut
+    "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\ndef idyll:Main/\"#entry\" (; k_3: ptr) =\n  <1 | k_3\n",
+    "cut 0\nfoo\n",
+    "cut 0\ndef idyll:Main/f (x: i64; k: ptr) = <x | k> ~\n",
+    // literals of every kind, exports, roles, natives, an effect row and
+    // variables, and arrays and tuples
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer str
+export "c_add" = idyll:Main/add -> i64
+
+data idyll:Main/"T'" { "K'"(i64); L }
+
+roles {
+  list-cons = idyll:Main/"T'"."K'"
+}
+
+native {
+  idyll:Prelude/Console.putStr = Console.putStr
+}
+
+effect idyll:Prelude/Console { @many putStr(str) -> unit }
+
+def idyll:Main/add (a_1: i64, b_2: i64; k_3: ptr) ! {idyll:Prelude/Console | e} =
+  prim add(a_1, b_2; k_3)
+
+def idyll:Main/g <'a_5 = d_4; e: Effect, m: ManyEffect> (d_4: desc, x_6: 'a_5; k_7: ptr) ! {| e, m} =
+  <#tuple(x_6, -3, 1.5e3, -inf, inf, NaN, '\u{1f600}', "a\"b\\c\n\t\r", [1, 2], idyll:Main/"T'"."K'"(9223372036854775807), idyll:Main/"T'".L) | μ̃ t_8: ptr.
+    <t_8 | case {
+      #tuple(a_9: i64, b_10: i64) =>
+        <a_9 | k_7>
+    }>>
+
+def idyll:Main/"#entry" (; k_11: ptr) =
+  idyll:Main/g(desc(u8), 3; μ̃ r_12: u8.
+    <"done" | k_11>)
+"##,
+    // a word in an `any` field of a copy, not of the def as written
+    r##"cut 0
+entry idyll:Main/"#entry"
+answer none
+
+data idyll:Main/B { Box(any) }
+
+def idyll:Main/wrap <'a_2 = d_1> (d_1: desc, x_3: 'a_2; k_4: ptr) =
+  <idyll:Main/B.Box(x_3) | k_4>
+
+def idyll:Main/loop <'a_6 = d_5> (d_5: desc, x_7: 'a_6; k_8: ptr) =
+  idyll:Main/loop(d_5, x_7; k_8)
+
+def idyll:Main/"#entry" (; k_9: ptr) =
+  idyll:Main/wrap(desc(str), "s"; μ̃ b_10: ptr.
+    idyll:Main/loop(desc(i64), 3; k_9))
+"##,
+];
+/// `idyllic-cut`'s own tests' Cut (`idyllic-cut/tests/check.rs`), each
+/// wrong in a way one check finds.
+fn check_tests_cut() -> Vec<String> {
+    let head = "cut 0\nentry idyll:Main/\"#entry\"\nanswer none\n\n";
+    let boxed = "data idyll:Prelude/\"#Box\" <'a0> { Box('a0) }\n\n";
+    let given = |d: &str, v: &str| {
+        format!("{head}def idyll:Main/id <'a_2 = d_1> (d_1: desc, x_3: 'a_2; k_4: ptr) ! {{}} =\n  <x_3 | k_4>\n\ndef idyll:Main/\"#entry\" (; k_5: ptr) =\n  idyll:Main/id(desc({d}), {v}; k_5)\n")
+    };
+    let mut out = vec![given("i64", "3"), given("str", "\"s\""), given("str", "3"), given("any", "3")];
+    out.push(format!(
+        "{head}{boxed}def idyll:Main/f.go (b_1: bool, x_2: str; k_3: ptr) ! {{}} =\n  <x_2 | k_3>\n\n\
+def idyll:Main/f (b_4: bool, x_5: any; k_6: ptr) ! {{}} =\n  prim if(b_4; μ̃ u_7: unit.\n    idyll:Main/f.go(b_4, x_5; k_6), μ̃ u_8: unit.\n    <x_5 | μ̃ b_9: ptr.\n      <b_9 | case {{\n        idyll:Prelude/\"#Box\".Box(v_10: i64) =>\n          idyll:Main/f.go(b_4, v_10; k_6)\n      }}>>)\n\n\
+def idyll:Main/\"#entry\" (; k_11: ptr) =\n  idyll:Main/f(true, idyll:Prelude/\"#Box\".Box(5); k_11)\n"
+    ));
+    out.push(format!(
+        "{head}{boxed}effect idyll:Main/E {{ e1(desc, any) -> any }}\n\n\
+def idyll:Main/\"#generic1\" <'f_2 = d_1> (d_1: desc, x_3: 'f_2, r_4: ptr; k_5: ptr) ! {{}} =\n  <r_4 | resume(x_3; k_5)>\n\n\
+def idyll:Main/\"#entry\" (; k_11: ptr) =\n  <μ b_16.\n    handle {{\n      idyll:Main/E.e1(d_6: desc, x_7: any; r_8: ptr, k_9: ptr) =>\n        idyll:Main/\"#generic1\"(d_6, x_7, r_8; k_9);\n      return(x_10: i64; k_12: ptr) =>\n        <x_10 | k_12>\n    }} in μ b_13.\n      perform idyll:Main/E.e1(desc(i64), idyll:Prelude/\"#Box\".Box(3); μ̃ b_14: ptr.\n        <b_14 | case {{\n          idyll:Prelude/\"#Box\".Box(v_15: i64) =>\n            <v_15 | b_13>\n        }}>)\n    ; b_16 | μ̃ v_17: i64.\n    <v_17 | k_11>>\n"
+    ));
+    out.push(format!(
+        "{head}{boxed}effect idyll:Main/E {{ wi(ptr) -> i64 }}\n\n\
+def idyll:Main/p (f_1: ptr; k_2: ptr) ! {{idyll:Main/E}} =\n  <cocase {{\n    apply(v_3: any; k_4: ptr) =>\n      <v_3 | μ̃ b_5: ptr.\n        <b_5 | case {{\n          idyll:Prelude/\"#Box\".Box(v_6: i64) =>\n            <f_1 | apply(v_6; k_4)>\n        }}>>\n  }} | μ̃ g_7: ptr.\n    perform idyll:Main/E.wi(g_7; k_2)>\n\n\
+def idyll:Main/\"#entry\" (; k_8: ptr) =\n  handle {{\n    idyll:Main/E.wi(g_9: ptr; r_10: ptr, k_11: ptr) =>\n      <g_9 | apply(4; μ̃ v_12: i64.\n        <r_10 | resume(v_12; k_11)>)>;\n    return(r_13: i64; k_14: ptr) =>\n      <r_13 | k_14>\n  }} in μ b_15.\n    <cocase {{\n      apply(n_16: i64; k_17: ptr) =>\n        prim add(n_16, 1; k_17)\n    }} | μ̃ f_18: ptr.\n      idyll:Main/p(f_18; b_15)>\n  ; k_8\n"
+    ));
+    out.push(format!(
+        "{head}{boxed}effect idyll:Main/E {{ wi(ptr) -> i64 }}\n\n\
+def idyll:Main/p (; k_2: ptr) ! {{idyll:Main/E}} =\n  <cocase {{\n    apply(v_3: bool; k_4: ptr) =>\n      <idyll:Prelude/\"#Box\".Box(4) | k_4>\n  }} | μ̃ g_7: ptr.\n    perform idyll:Main/E.wi(g_7; k_2)>\n\n\
+def idyll:Main/\"#entry\" (; k_8: ptr) =\n  handle {{\n    idyll:Main/E.wi(g_9: ptr; r_10: ptr, k_11: ptr) =>\n      <g_9 | apply(false; μ̃ v_12: i64.\n        <r_10 | resume(v_12; k_11)>)>;\n    return(r_13: i64; k_14: ptr) =>\n      <r_13 | k_14>\n  }} in μ b_15.\n    idyll:Main/p(; b_15)\n  ; k_8\n"
+    ));
+    out.push(format!(
+        "{head}{boxed}effect idyll:Main/G {{ gi(any) -> any }}\n\n\
+def idyll:Main/\"#entry\" (; k_8: ptr) =\n  handle {{\n    idyll:Main/G.gi(x_9: any; r_10: ptr, k_11: ptr) =>\n      <r_10 | μ̃ j_12: ptr.\n        <x_9 | case {{\n          idyll:Prelude/\"#Box\".Box(v_13: i64) =>\n            <j_12 | apply(v_13; k_11)>\n        }}>>;\n    return(r_14: i64; k_15: ptr) =>\n      <r_14 | k_15>\n  }} in μ b_16.\n    perform idyll:Main/G.gi(idyll:Prelude/\"#Box\".Box(3); μ̃ b_17: ptr.\n      <b_17 | case {{\n        idyll:Prelude/\"#Box\".Box(v_18: i64) =>\n          <v_18 | b_16>\n      }}>)\n  ; k_8\n"
+    ));
+    out.push(format!(
+        "{head}{boxed}effect idyll:Main/G {{ gi(any) -> any }}\n\n\
+def idyll:Main/give (f_1: ptr; k_2: ptr) =\n  <f_1 | apply(3; k_2)>\n\n\
+def idyll:Main/\"#entry\" (; k_8: ptr) =\n  handle {{\n    idyll:Main/G.gi(x_9: any; r_10: ptr, k_11: ptr) =>\n      <cocase {{\n        apply(n_12: i64; k_13: ptr) =>\n          prim add(n_12, 1; k_13)\n      }} | μ̃ f_14: ptr.\n        idyll:Main/give(f_14; μ̃ n_15: i64.\n          idyll:Main/give(r_10; k_11))>;\n    return(r_16: i64; k_17: ptr) =>\n      <r_16 | k_17>\n  }} in μ b_18.\n    perform idyll:Main/G.gi(idyll:Prelude/\"#Box\".Box(3); μ̃ b_19: ptr.\n      <b_19 | case {{\n        idyll:Prelude/\"#Box\".Box(v_20: i64) =>\n          <v_20 | b_18>\n      }}>)\n  ; k_8\n"
+    ));
+    out.push(format!(
+        "{head}data idyll:Main/M {{ N; J(ptr) }}\n\n\
+def idyll:Main/f (m_1: ptr; k_2: ptr) =\n  <m_1 | case {{\n    idyll:Main/M.N =>\n      <0 | k_2>;\n    idyll:Main/M.J(g_3: ptr) =>\n      <g_3 | apply(1; k_2)>\n  }}>\n\n\
+def idyll:Main/h (m_4: ptr; k_5: ptr) =\n  <m_4 | case {{\n    idyll:Main/M.N =>\n      <0 | k_5>;\n    idyll:Main/M.J(g_6: ptr) =>\n      <g_6 | apply(\"ab\"; k_5)>\n  }}>\n\n\
+def idyll:Main/\"#entry\" (; k_7: ptr) =\n  idyll:Main/f(idyll:Main/M.N; μ̃ n_8: i64.\n    idyll:Main/h(idyll:Main/M.J(cocase {{\n      apply(s_9: str; k_10: ptr) =>\n        prim stringByteLength(s_9; k_10)\n    }}); k_7))\n"
+    ));
+    out.push(format!(
+        "{head}def idyll:Main/f <'a_2 = d_1> (d_1: desc, n_3: 'a_2; k_4: ptr) =\n  prim stringByteLength(n_3; k_4)\n\ndef idyll:Main/\"#entry\" (; k_5: ptr) =\n  idyll:Main/f(desc(str), \"ab\"; k_5)\n"
+    ));
+    out.push(format!(
+        "{head}def idyll:Main/f (s_1: str; k_2: ptr) =\n  prim stringByteLength(s_1; k_2)\n\ndef idyll:Main/\"#entry\" (; k_3: ptr) =\n  idyll:Main/f(3; k_3)\n"
+    ));
+    let throwing = |throw: &str| {
+        format!(
+            "{head}data idyll:Main/Rep {{ RI; RS }}\n\neffect idyll:Main/Exn {{ throw(any) -> i64 }}\n\n\
+def idyll:Prelude/\"#any\".str (x_20: str; k_21: ptr) ! {{}} =\n  prim eq(0, 1; μ̃ b_22: bool.\n    prim if(b_22; μ̃ u_23: unit.\n      <x_20 | k_21>, μ̃ u_24: unit.\n      idyll:Prelude/\"#any\".str(x_20; k_21)))\n\n\
+def idyll:Main/throws (s_30: str; k_31: ptr) =\n  {throw}\n\n\
+def idyll:Main/f <'a_2 = d_1> (d_1: desc, r_3: ptr, x_4: 'a_2; k_5: ptr) =\n  <r_3 | case {{\n    idyll:Main/Rep.RI =>\n      <x_4 | k_5>;\n    idyll:Main/Rep.RS =>\n      <x_4 | μ̃ v_6: str.\n        idyll:Main/throws(v_6; k_5)>\n  }}>\n\n\
+def idyll:Main/\"#entry\" (; k_7: ptr) =\n  handle {{\n    idyll:Main/Exn.throw(e_8: any; r_9: ptr, k_10: ptr) =>\n      <0 | k_10>;\n    return(x_11: i64; k_12: ptr) =>\n      <x_11 | k_12>\n  }} in μ b_13.\n    idyll:Main/f(desc(i64), idyll:Main/Rep.RI, 4; b_13)\n  ; k_7\n"
+        )
+    };
+    out.push(throwing("perform idyll:Main/Exn.throw(s_30; k_31)"));
+    out.push(throwing("idyll:Prelude/\"#any\".str(s_30; μ̃ v_32: any.\n    perform idyll:Main/Exn.throw(v_32; k_31))"));
+    out
+}
+
+/// `text` with one representation written in it made another, each way
+/// at its first place and at the one halfway through: Cut that is wrong,
+/// as the lowering never makes it, for the checks to find.
+fn mutations(text: &str) -> Vec<String> {
+    const WAYS: &[(&str, &str)] = &[
+        (": i64", ": str"),
+        (": ptr", ": i64"),
+        (": str", ": f64"),
+        (": any", ": i64"),
+        (": unit", ": ptr"),
+        (": bool", ": any"),
+        ("desc(i64)", "desc(str)"),
+        ("desc(any)", "desc(i64)"),
+        ("(any", "(i64"),
+        ("-> i64", "-> str"),
+        ("-> any", "-> bool"),
+        (": 'a", ": i64"),
+    ];
+    let mut out: Vec<String> = Vec::new();
+    for (from, to) in WAYS {
+        let at: Vec<usize> = text.match_indices(from).map(|(i, _)| i).collect();
+        let mut places = vec![];
+        if let Some(&first) = at.first() {
+            places.push(first);
+        }
+        if at.len() > 2 {
+            places.push(at[at.len() / 2]);
+        }
+        for i in places {
+            let made = format!("{}{to}{}", &text[..i], &text[i + from.len()..]);
+            if !out.contains(&made) {
+                out.push(made);
+            }
+        }
+    }
+    out
+}
+
+/// Cut for `cutheld`: [`CUT_CORNERS`], `idyllic-cut`'s tests', every
+/// program of `cut-corpus/` (what the lowering makes, read back), and each
+/// of those made wrong ([`mutations`]).
+fn cut_programs() -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = CUT_CORNERS.iter().enumerate().map(|(i, t)| (format!("cut-corner-{i:02}"), t.to_string())).collect();
+    out.extend(check_tests_cut().into_iter().enumerate().map(|(i, t)| (format!("cut-test-{i:02}"), t)));
+    let mut files = Vec::new();
+    for dir in ["pure", "world", "handlers"] {
+        let Ok(entries) = std::fs::read_dir(repo().join("cut-corpus").join(dir)) else { continue };
+        for e in entries.flatten() {
+            if e.path().extension().is_some_and(|x| x == "cut") {
+                files.push(e.path());
+            }
+        }
+    }
+    files.sort();
+    for f in files {
+        let name = format!("cut-corpus-{}", f.file_stem().unwrap_or_default().to_string_lossy());
+        let text = std::fs::read_to_string(&f).expect("a file of Cut").replace("\r\n", "\n");
+        for (j, m) in mutations(&text).into_iter().enumerate() {
+            out.push((format!("{name}-wrong-{j:02}"), m));
+        }
+        out.push((name, text));
+    }
+    out
+}
+
+/// What the checks of Cut find of Cut written out (`harness::cut_held`):
+/// boot/ reads it back (`CutRead.idl`, `parse.rs`) and checks it. Each
+/// check finds something in some of them, `certain` among them, and every
+/// one of [`CUT_CORNERS`] has something found in it, or is no Cut.
+#[test]
+fn boot_holds_cut_written_out_as_this_compiler_does() {
+    let programs = cut_programs();
+    // (what is found here, so that it is known the comparison is of
+    // something)
+    let found: Vec<String> = programs.iter().map(|(_, t)| cut_held(t)).collect();
+    let finds = |check: &str| found.iter().filter(|d| d.lines().any(|l| l.starts_with(check) && !l.ends_with(": 0"))).count();
+    let (check, certain, copies) = (finds("check: "), finds("certain: "), finds("copies: "));
+    let flow = found.iter().filter(|d| d.contains("a function is given") || d.contains("what a function gives") || d.contains("a resumption is given")).count();
+    let unread = found.iter().filter(|d| *d == "(not read)").count();
+    eprintln!("cutheld: {} programs; `check` finds something in {check}, where functions go in {flow}, `certain` in {certain}, `copies` in {copies}; {unread} are no Cut", programs.len());
+    assert!(certain > 50 && check > 50 && copies > 0 && flow > 0, "too little is found to compare");
+    let quiet: Vec<usize> = (0..CUT_CORNERS.len()).filter(|i| found[*i].lines().all(|l| l.starts_with("  ") || l.ends_with(": 0"))).collect();
+    assert!(quiet.is_empty(), "nothing is found of the corners {quiet:?}");
+    agree_on(boot(), &["cutheld"], &[], &programs, cut_held, |d| d.to_string());
 }
 
 #[test]

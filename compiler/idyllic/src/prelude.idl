@@ -1185,13 +1185,23 @@ negativeDigits (DigitFuel.More fuel) n =if (0 - 10) < n then digitString (0 - n)
 digitString : (d : [] Int) -> String
 digitString d = if d == 0 then "0" else if d == 1 then "1" else if d == 2 then "2" else if d == 3 then "3" else if d == 4 then "4" else if d == 5 then "5" else if d == 6 then "6" else if d == 7 then "7" else if d == 8 then "8" else "9"
 
--- The file system. What an operation takes is a path or a text, plain
--- data, so a handler may look at it as often as it likes, or not at all:
--- one that checks a path before passing the operation on, `readToString p k
--- -> k (if allowed p then readToString p else Err p)`, uses `p` twice.
+-- What `metadata` says of a path: whether it is a file, or a directory,
+-- its length in bytes, whether it may not be written, and when it was last
+-- written, in milliseconds since the Unix epoch (0 where the system cannot
+-- say). A symbolic link is followed.
+record FileMeta = { isFile : Bool, isDir : Bool, len : Int, readonly : Bool, modified : Int }
+
+-- The file system. What an operation takes is a path, a text or bytes,
+-- plain data, so a handler may look at it as often as it likes, or not at
+-- all: one that checks a path before passing the operation on,
+-- `readToString p k -> k (if allowed p then readToString p else Err p)`,
+-- uses `p` twice.
 effect Fs where
   readToString : (path : [] String) -> Result String String
+  -- A file's bytes, whatever they are, and bytes written as they are.
+  readBytes : (path : [] String) -> Result String (Array UInt8)
   writeString : (path : [] String) -> (text : [] String) -> Result String ()
+  writeBytes : (path : [] String) -> (bytes : [] Array UInt8) -> Result String ()
   appendString : (path : [] String) -> (text : [] String) -> Result String ()
   removeFile : (path : [] String) -> Result String ()
   createDir : (path : [] String) -> Result String ()
@@ -1204,10 +1214,17 @@ effect Fs where
   exists : (path : [] String) -> Bool
   isFile : (path : [] String) -> Bool
   isDir : (path : [] String) -> Bool
+  metadata : (path : [] String) -> Result String FileMeta
 
 effect Process where
   exit : Int -> ()
   currentPid : () -> Int
+  -- The path of the executable running: the program's own, for one Silo
+  -- built, and Glade's, for one Glade runs; "" where the system cannot say.
+  currentExe : () -> String
+  -- The directory this program runs in; "" where the system cannot say,
+  -- as when the directory has been removed.
+  currentDir : () -> String
   argv : () -> Array String
   getEnv : String -> Maybe String
   setEnv : String -> String -> ()
