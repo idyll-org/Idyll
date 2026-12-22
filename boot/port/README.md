@@ -126,6 +126,86 @@ held to; front/'s are its earlier port, to read beside it.
 checker); `Typer.mw`, `Prune.mw`, `Lower.mw`, `CutAst.mw` (the lowering to
 Cut).
 
+## What the Rust compiler gained since: to port into boot/
+
+What the Rust compiler has had since boot/'s passes were ported, each
+ticked when boot/ has it and agrees, or said what it waits on.
+
+**`@cfg` and `[features]`** (PR 122) **and `includeStr`** (PR 126)
+- [x] `@cfg(..)` in the parser (`Cfg.idl`, `Parse.idl`, `Items.idl`):
+  items, constructors, fields and operations; the equations of a
+  definition left out with it; `--cfg KEY`, the prelude and Std read with
+  the platform alone (`idyllic-parser/src/cfg.rs`; `tests/boot.rs`'s
+  `CFG_CORNERS`, under six configurations).
+- [x] Other attributes (PR 93's) on items and constructors, kept for a
+  derive (an error where no derive but the built-in ones would read them),
+  for `ctorAttr ::= (cfgAttr | otherAttr) ';'?`.
+- [x] `includeStr` in the renamer: `Fs` in `Renames`, each module's
+  directory (a module written inside a file has its file's), `--dir`, a
+  package's modules each beside their file (`EMBED_CORNERS`).
+- [ ] The files embedded, recorded with their paths canonical and a digest
+  of each (FNV-1a, 64 bits), the build's cache invalidated by them (the
+  driver; boot/ keeps the path as read and the text, `membedded`, and has
+  no `canonicalize` yet, which is an operation of `Fs` to add to the
+  prelude and the runtimes).
+- [ ] Features and flags: `[features]`, `default`, `--features`,
+  `--no-default-features`, `--all-features`, `--cfg`, a profile's `cfg`,
+  a dependency's `features` and `default-features`, `--target`'s os and
+  arch, `test` for the root package alone, Std on the platform, and
+  `cfg.key()` in fingerprints and part keys (the driver; and the host's os
+  and arch, which boot/ cannot ask for yet: it takes `Cfg.fixed`).
+- [ ] `@cfg` and macros: an error on `macro … where`, and what a macro
+  writes read with the package's configuration, a derive's output too
+  (macro expansion in boot/).
+- [ ] The formatter: `CtorAttr` and `AttrLine`, and `@cfg` lines before
+  fields and operations (a formatter in boot/).
+
+**Views, `with` and `@match_pattern`** (PR 139, docs/VIEWS.md)
+- [x] Layout: an equation's `with`, its scrutinee to the end of the line
+  and its block opened at the next, and the count of `handle`s waiting
+  for their `with`, reset at each line at the margin (`Layout.idl`).
+- [x] Parsing: `with` blocks to depth 4, `...`, exactly one `| p` per depth
+  for an equation spelt out, `impossible` after the last pattern, the error
+  for an equation naming another function (`Parse.idl`, `Syntax.idl`).
+- [x] Parsing: a lower-case or qualified name applied to patterns as a
+  constructor pattern, a qualified one alone, `x impossible` as an
+  alternative; `@match_pattern` on a signature (`Items.idl`), and
+  `(match_pattern x)` in the parse dump, on both sides.
+- [x] Renaming: `with` clauses, `...` renamed again from the equation's
+  syntax; the match patterns in `HModule` and `PackageNames`; a name that
+  means one is a constructor pattern (`Rename.idl`, `Hir.idl`).
+- [x] Dependency order: `with` right-hand sides (`Scc.idl`).
+- [x] Checking: `with_of` (the variable case, the goal abstracted over what
+  is matched, `tops`, its cases covered among its own equations),
+  `with_problems`, `abstract_over` (`Elab.idl`).
+- [x] Checking: `@match_pattern` unfolded where a pattern names one, its
+  three errors, and across packages (`Elab.idl`; the set kept in
+  `State.Overloads`, `Tc` being full).
+- [ ] The tutorial's two sections as sessions (`TUTORIAL.md`, "Views and
+  `with`" and "Patterns by name"): they are plain blocks, and sessions
+  would show the REPL's answers too.
+- [x] Lowering: nothing new (a `with` is the Core a `case` makes);
+  `VIEW_CORNERS` are lowered with the corpus (`tests/boot.rs`'s
+  `boot_lowers_as_this_compiler_does`), none left `(unsupported ..)`.
+- [ ] Lowering `MATCH_PATTERN_PROGRAMS`: they need a package besides Std,
+  and the lowering differential lowers with Std alone.
+- [ ] The formatter: `WithRhs`, `WithClause`, `Ellipsis` and `WithPat`,
+  each equation on its own line, one level in (a formatter in boot/).
+
+**Compact regions** (PR 141)
+- [x] The checker's part (`compact.rs`): an implicit type parameter of a
+  function that compacts values of it is given only a type a region may
+  hold, noted beside the linear-type want (`State.Want`, `LinearWant`'s
+  `lwWant`) and asked when the definition closes (`Uncompactable`; the
+  section after linear types in `Elab.idl`; `tests/boot.rs`'s
+  `COMPACT_CORNERS`, and the compact regions among `PACKAGE_CORNERS`).
+  `Std.Compact` and its natives check as before (`Natives.idl` was
+  written out again with the PR).
+- [ ] The lowering's part: the natives' representations (`compact` takes
+  what is stored, `getCompact` and `compactSize` a pointer, `compactAdd`
+  both), `getCompact` reading what is stored (`lower.rs`, `flow.rs`), and
+  the Cut machine's regions (the lowering to Cut).
+
 ## What the Rust driver has as well
 
 `Interface.mw`, `Compiled.mw`, `Link.mw`, `Parts.mw` (packages compiled

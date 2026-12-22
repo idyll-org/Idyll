@@ -19,7 +19,7 @@
 
 use Token (Kind, Tok)
 use Token.Kind.*
-use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, Alt, Clause, Decl, tuple)
+use Syntax (Lit, Icit, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, tuple)
 use Syntax.Lit.*
 use Syntax.Icit.*
 use Syntax.Grade.*
@@ -27,10 +27,14 @@ use Syntax.Param.*
 use Syntax.Term.*
 use Syntax.Pat.*
 use Syntax.Rhs.*
+use Syntax.WithClause.*
 use Syntax.Alt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
 use Literal as L
+use Cfg (Cfg, Cond, CfgAttr)
+use Cfg.Cond.*
+use Cfg.CfgAttr.*
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 use Std.String as S
@@ -49,10 +53,10 @@ use Assoc.*
 @pub
 data Fixity = Fixity Assoc Int
 
--- What a parse reads: the source, its tokens (laid out, no newlines), and
--- the operators' fixities.
+-- What a parse reads: the source, its tokens (laid out, no newlines), the
+-- operators' fixities, and what its `@cfg` conditions are tested against.
 @pub
-record Env = { src : String, toks : Vector Tok, fixities : List (String, Fixity) }
+record Env = { src : String, toks : Vector Tok, fixities : List (String, Fixity), cfg : Cfg }
 
 -- A parse: nothing, or what it made, where it stopped, and how many errors
 -- it found on the way.
@@ -490,6 +494,55 @@ floatText text =
   if negative then "-" ++ shown else shown
 
 -- ---------------------------------------------------------------------------
+-- Attributes of the parts of a declaration
+-- ---------------------------------------------------------------------------
+
+-- `@cfg(condition)`: its conditions, one or more (more than one is an
+-- error, found when it is evaluated). A name is lower- or upper-case; a
+-- value is a plain string, its escapes read.
+@pub
+cfgAttr : P CfgAttr
+cfgAttr = via (right (just KAt) (right (word KLower "cfg") (parens (sepBy True False cond (just KComma))))) CfgAttr
+
+@terminating
+cond : P Cond
+cond e i n =
+  let name = namedAny (KLower :: KUpper :: Nil) in
+  let value = bind (named KStr) (\text -> \e2 i2 n2 -> case L.string text of { Just s -> Yes s i2 n2; Nothing -> No }) in
+  let args = parens (sepBy False False cond (just KComma)) in
+  (bind name (\x -> orElse (via (right (just KEq) value) (\v -> CValue x v)) (orElse (via args (\ys -> CCall x ys)) (pure (CWord x))))) e i n
+
+-- `@cfg(..)`s before a part of a declaration (a field, an operation), each
+-- on a line of its own or on the part's line.
+@pub
+cfgAttrs : P (List CfgAttr)
+cfgAttrs = many (left cfgAttr (optional semi))
+
+-- Any other attribute, `@token("+")`, for a derive to read: `@` and a
+-- lower-case name, not `cfg`, with literals in parentheses, or none.
+@pub
+otherAttr : P ()
+otherAttr =
+  let name = satisfy (\e t -> t.kind == KLower and textOf e t != "cfg") in
+  via (right (just KAt) (right name (optional (parens (sepBy False False literal (just KComma)))))) (\x -> ())
+
+-- A constructor's attributes, in any order, each on a line of its own or
+-- on the constructor's: its `@cfg`s, and whether it has any other.
+@pub
+ctorAttrs : P (List CfgAttr, Bool)
+ctorAttrs = via (many (left (orElse (via cfgAttr Just) (via otherAttr (\x -> Nothing))) (optional semi))) (\ys -> (justs ys, hasNothing ys))
+
+justs : {a : Type} -> (xs : List (Maybe a)) -> List a
+justs Nil = Nil
+justs (Just x :: rest) = x :: justs rest
+justs (Nothing :: rest) = justs rest
+
+hasNothing : {a : Type} -> (xs : List (Maybe a)) -> Bool
+hasNothing Nil = False
+hasNothing (Nothing :: rest) = True
+hasNothing (Just x :: rest) = hasNothing rest
+
+-- ---------------------------------------------------------------------------
 -- Negative numbers
 -- ---------------------------------------------------------------------------
 
@@ -710,6 +763,9 @@ apattern e i n = (orElse (choice (
   -- `Point { x = p }`; `Point { x }` is `Point { x = x }`
   :: via (both upperOrQual (braces (sepBy False True fieldPattern (just KComma)))) (\p -> case p of { (r, fs) -> PRecord r fs })
   :: via upperOrQual (\c -> PCon c Nil)
+  -- `M.two`: a qualified name binds nothing, so it is a constructor or a
+  -- definition `@match_pattern` lets a pattern name
+  :: via (named KQualLower) (\c -> PCon c Nil)
   :: mapP PDot (right (just KPeriod) dotted)
   :: via (brackets lower) (\x -> PBind (Param x True Nothing Nothing))
   :: bind (seqItems pattern) (\p -> case p of { (items, array) -> if array then complain (PSeq items) else pure (PSeq items) })
@@ -736,10 +792,12 @@ consRight : (first : Pat) -> (rest : List Pat) -> Pat
 consRight first Nil = first
 consRight first (p :: more) = PCon "::" (first :: consRight p more :: Nil)
 
--- A constructor applied to argument patterns, or an argument pattern.
+-- A constructor applied to argument patterns, or an argument pattern. (A
+-- lower-case name applied to patterns is a definition `@match_pattern` lets
+-- a pattern name, which only the renamer can tell: docs/VIEWS.md.)
 @pub
 operand : P Pat
-operand e i n = (orElse (via (both upperOrQual (many1 apattern)) (\p -> case p of { (c, args) -> PCon c args })) apattern) e i n
+operand e i n = (orElse (via (both (namedAny (KUpper :: KQualUpper :: KLower :: KQualLower :: Nil)) (many1 apattern)) (\p -> case p of { (c, args) -> PCon c args })) apattern) e i n
 
 -- `f Nil impossible` reads as a last pattern named `impossible`: this
 -- takes it off again.
@@ -786,6 +844,8 @@ withWhere (Guarded gs) (Just ls) =
   let binds = anyList isBindLine ls in
   Guarded (mapList (\(g : (Term, Term)) -> case g of { (c, b) -> (if binds and alwaysHolds c then c else letLines Nil ls c, letLines Nil ls b) }) gs)
 withWhere Impossible (Just ls) = Impossible
+-- (a `with`'s equations have `where`s of their own)
+withWhere (With s cs) (Just ls) = With s cs
 
 isBindLine : (l : Line) -> Bool
 isBindLine (LineBind q v) = True
@@ -799,8 +859,8 @@ alwaysHolds (TVar "otherwise") = True
 alwaysHolds _ = False
 
 -- `= e`, or guards, then perhaps `where` and a block.
-rhsP : P Rhs
-rhsP e i n =
+plainRhs : P Rhs
+plainRhs e i n =
   let guard = both (right (just KBar) (left term (just KEq))) term in
   let local = sepBy True True letLine semi in
   let whereClause = right (just KWhere) (orElse (laidOut local) (braces local)) in
@@ -810,17 +870,103 @@ rhsP e i n =
 defName : P String
 defName = orElse lower (parens operatorName)
 
+-- An equation's parameters: patterns, and `(x y : [2] a)`, which gives
+-- each name the annotation.
+equationParams : P (List Pat)
+equationParams e i n =
+  let group = via (parens (both (many1 binderName) annotation)) (\p -> case p of { (names, (g, ty)) -> mapList PBind (params names g (Just ty)) }) in
+  (mapP concatList (many (orElse group (via apattern (\p -> p :: Nil))))) e i n
+
+-- How deep `with`s may nest: past it, an equation has no `with` of its own
+-- (write a function of its own).
+withDepth : Int
+withDepth = 4
+
+-- An equation's right-hand side, at `depth` `with`s deep: `= e`, guards, or
+-- `with e` and a block of equations (docs/VIEWS.md).
+rhsP : P Rhs
+rhsP e i n = withRhs 1 e i n
+
+withRhs : (depth : Int) -> P Rhs
+withRhs depth e i n =
+  if depth > withDepth then plainRhs e i n
+  else
+    let clauses = sepBy True True (withClause depth) semi in
+    let withP = via (both (right (just KWith) term) (orElse (laidOut clauses) (braces clauses))) (\p -> case p of { (s, cs) -> With s cs }) in
+    (orElse withP plainRhs) e i n
+
+-- An equation under a `with` at `depth`: `... | q`, or the equation's name,
+-- its patterns, and then a `| q` for each `with` it is under, as many as
+-- `depth` says, so that a guard after them is never taken for one more
+-- (the last is the `with`'s, the others the equation's); then a
+-- right-hand side, or `impossible` after the last pattern.
+withClause : (depth : Int) -> P WithClause
+withClause depth e i n =
+  let barPat = right (just KBar) pattern in
+  let ellipsis = satisfy (\e t -> t.kind == KOp and textOf e t == "...") in
+  let spelt = bind (both defName equationParams) (\p -> case p of
+        (f, ps) -> via (exactly depth barPat) (\qs -> case lastAndInit PWild qs of
+          (q, rest) -> (Just (f, appendList ps rest), q))) in
+  let head = orElse (via (right ellipsis barPat) (\q -> (Nothing, q))) spelt in
+  let noRhs = via (orElse (mapP (\t -> ()) (ahead (noneOf (KEq :: KBar :: KWith :: Nil)))) end) (\x -> Nothing) in
+  (bind (both head (orElse (mapP Just (withRhs (depth + 1))) noRhs)) (\p -> case p of
+    ((lhs, q), r) -> case r of
+      Just rhs -> pure (WithClause lhs q rhs)
+      Nothing -> case impossibleWith q of
+        Just q2 -> pure (WithClause lhs q2 Impossible)
+        Nothing -> refuse)) e i n
+
+-- `p` exactly `k` times.
+exactly : {a : Type} -> (k : Int) -> (p : P a) -> P (List a)
+exactly k p = if k <= 0 then pure Nil else bind p (\x -> via (exactly (k - 1) p) (\xs -> x :: xs))
+
+-- A list's last element, and the ones before it (`x` for a list empty).
+lastAndInit : {a : Type} -> (x : a) -> (xs : List a) -> (a, List a)
+lastAndInit x Nil = (x, Nil)
+lastAndInit x (y :: Nil) = (y, Nil)
+lastAndInit x (y :: rest) = case lastAndInit x rest of
+  (l, init) -> (l, y :: init)
+
+-- `f p | q impossible` reads with the pattern `q impossible`: this takes the
+-- `impossible` off again (`True` and `False` are then literals, and a
+-- lower-case name alone a variable).
+impossibleWith : (q : Pat) -> Maybe Pat
+impossibleWith (PCon c args) = case impossible args of
+  Just Nil ->
+    if c == "True" then Just (PLit (LBool True))
+    else if c == "False" then Just (PLit (LBool False))
+    else if startsLower (stringByteAt c 0) and (if S.contains "." c then False else True) then Just (PBind (Param c False Nothing Nothing))
+    else Just (PCon c Nil)
+  Just rest -> Just (PCon c rest)
+  Nothing -> Nothing
+impossibleWith _ = Nothing
+
+-- What a lower-case name starts with: a letter or `_`.
+startsLower : (b : Int) -> Bool
+startsLower b = b == 95 or (b >= 97 and b <= 122)
+
+-- Whether every equation under a `with` (and under those under it) is for
+-- `f`, the function the equation above defines, or says `...`.
+namesAgree : (f : String) -> (r : Rhs) -> Bool
+namesAgree f (With s cs) = clausesAgree f cs
+namesAgree f _ = True
+
+clausesAgree : (f : String) -> (cs : List WithClause) -> Bool
+clausesAgree f Nil = True
+clausesAgree f (WithClause lhs q r :: rest) =
+  let named = (case lhs of { Just (g, ps) -> g == f; Nothing -> True }) in
+  if named then (if namesAgree f r then clausesAgree f rest else False) else False
+
 -- A signature or an equation.
 @pub
 decl : P Decl
 decl e i n =
-  let group = via (parens (both (many1 binderName) annotation)) (\p -> case p of { (names, (g, ty)) -> mapList PBind (params names g (Just ty)) }) in
-  let paramsP = mapP concatList (many (orElse group (via apattern (\p -> p :: Nil)))) in
-  -- no right-hand side only where no `=` or `|` comes next
-  let noRhs = via (orElse (mapP (\t -> ()) (ahead (noneOf (KEq :: KBar :: Nil)))) end) (\x -> Nothing) in
-  let prefix = bind (both (both (both (orElse defName upper) paramsP) (optional (right (just KColon) comp))) (orElse (mapP Just rhsP) noRhs)) (\p -> case p of
+  -- no right-hand side only where no `=`, `|` or `with` comes next
+  let noRhs = via (orElse (mapP (\t -> ()) (ahead (noneOf (KEq :: KBar :: KWith :: Nil)))) end) (\x -> Nothing) in
+  let prefix = bind (both (both (both (orElse defName upper) equationParams) (optional (right (just KColon) comp))) (orElse (mapP Just rhsP) noRhs)) (\p -> case p of
         (((f, ps), ty), r) -> case r of
-          Just rhs -> pure (Def f ps ty rhs)
+          -- an equation under a `with` naming another function is an error
+          Just rhs -> if namesAgree f rhs then pure (Def f ps ty rhs) else complain (Def f ps ty rhs)
           Nothing -> case impossible ps of
             Just (q :: qs) -> (case ty of { Nothing -> pure (Def f (q :: qs) Nothing Impossible); Just t -> refuse })
             _ -> refuse) in

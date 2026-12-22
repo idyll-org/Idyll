@@ -1,0 +1,481 @@
+-- What is certainly wrong with the Cut the lowering makes, so that it is
+-- not to be run: `compiler/idyllic-cut/src/check.rs`'s `certain`, which
+-- holds the lowering to its representations. Each value given where one
+-- like it is wanted is asked of, where both sides are written there and
+-- are of one kind that is known: the argument of a `def`, a primitive, an
+-- operation or a constructor, a variable bound, a field matched out, what
+-- a continuation of the same `def` is given; a `def`'s own representation
+-- variables being what the descriptors of the very call say. What is one
+-- way and the other at once, a pointer and `any`, or `()`, is let be
+-- (`goes`); and what is at a representation variable may be anything
+-- (`mayBe`). A name is bound, and as many things are given as are taken.
+--
+-- `check.rs`'s `check`, for the tests, asks more: what a call gives back
+-- and what a value as `any` may be. `certain` asks none of that, and so
+-- what a `def` gives (`gives`, its flows) is not worked out here.
+
+use Cut (Rep, Symbol, Bnd, Method, Producer, Consumer, Arm, Statement, Handler, Clause, DataDecl, OpDecl, EffectDecl, Def, Val, Program, child, symbolText, repText, repEq)
+use Cut.Rep.*
+use Cut.Producer.*
+use Cut.Consumer.*
+use Cut.Statement.*
+use State (Checks)
+use Value as V
+use OrdMap as M
+use OrdMap (Map)
+use Std.String as S
+
+-- Where a continuation takes what it is given: a binder of this
+-- representation, the result of the `def` being looked at, or somewhere
+-- not seen from here (what a method gives back).
+data Dest = DKnown Rep | DResult | DElsewhere
+
+use Dest.*
+
+-- What is in scope: the variables, the continuations, and what `halt`
+-- takes, in a `val`.
+record Scope = { scVars : Map String Rep, scConts : Map String Dest, scHalt : Maybe Rep }
+
+-- The program's `def`s, `val`s, constructors and operations by their
+-- symbols' text, what is said so far, the definition looked at, and the
+-- representation variable each descriptor variable of its is for.
+record Ck = { ccDefs : Map String Def, ccVals : Map String Rep, ccCtors : Map String (List Rep), ccOps : Map String OpDecl, ccErrors : Ref (List String), ccAt : Ref (Maybe Symbol), ccDescs : Ref (Map String String) }
+
+-- What is certainly wrong with `p`: nothing, for what the lowering makes.
+@pub
+certain : (p : Program) -> List String ! Checks
+certain p =
+  let c = Ck {
+    ccDefs = defsBy p.pgDefs M.empty,
+    ccVals = valsBy p.pgVals M.empty,
+    ccCtors = ctorsBy p.pgDatas M.empty,
+    ccOps = opsBy p.pgEffects M.empty,
+    ccErrors = newRef Nil,
+    ccAt = newRef Nothing,
+    ccDescs = newRef M.empty } in
+  let _ = eachDef c p p.pgDefs in
+  let _ = eachVal c p.pgVals in
+  getRef c.ccErrors
+
+defsBy : (ds : List Def) -> (acc : Map String Def) -> Map String Def ! Div
+defsBy Nil acc = acc
+defsBy (d :: rest) acc = defsBy rest (M.insert (symbolText d.dfSymbol) d acc)
+
+valsBy : (vs : List Val) -> (acc : Map String Rep) -> Map String Rep ! Div
+valsBy Nil acc = acc
+valsBy (v :: rest) acc = valsBy rest (M.insert (symbolText v.vlSymbol) v.vlRep acc)
+
+ctorsBy : (ds : List DataDecl) -> (acc : Map String (List Rep)) -> Map String (List Rep) ! Div
+ctorsBy Nil acc = acc
+ctorsBy (d :: rest) acc = ctorsBy rest (ctorsOf d.ddSymbol d.ddCtors acc)
+
+ctorsOf : (s : Symbol) -> (cs : List (String, List Rep)) -> (acc : Map String (List Rep)) -> Map String (List Rep) ! Div
+ctorsOf s Nil acc = acc
+ctorsOf s ((k, fields) :: rest) acc = ctorsOf s rest (M.insert (symbolText (child s k)) fields acc)
+
+opsBy : (es : List EffectDecl) -> (acc : Map String OpDecl) -> Map String OpDecl ! Div
+opsBy Nil acc = acc
+opsBy (e :: rest) acc = opsBy rest (opsOf e.edSymbol e.edOps acc)
+
+opsOf : (s : Symbol) -> (os : List OpDecl) -> (acc : Map String OpDecl) -> Map String OpDecl ! Div
+opsOf s Nil acc = acc
+opsOf s (o :: rest) acc = opsOf s rest (M.insert (symbolText (child s o.odName)) o acc)
+
+eachDef : (c : Ck) -> (p : Program) -> (ds : List Def) -> () ! Checks
+eachDef c p Nil = ()
+eachDef c p (d :: rest) =
+  let _ = setRef c.ccAt (Just d.dfSymbol) in
+  let _ = setRef c.ccDescs (descsOf d.dfRepVars M.empty) in
+  -- (the entry's is what is printed)
+  let entry = (case p.pgEntry of { Just e -> symbolText e == symbolText d.dfSymbol; Nothing -> False }) in
+  let dest = (if entry and p.pgAnswerStr then DKnown QStr else DResult) in
+  let conts = (case d.dfConts of { k :: ks -> M.insert k dest M.empty; Nil -> M.empty }) in
+  let env = Scope { scVars = bndsInto d.dfParams M.empty, scConts = conts, scHalt = Nothing } in
+  let _ = statement c d.dfBody env in
+  eachDef c p rest
+
+descsOf : (rvs : List (String, String)) -> (acc : Map String String) -> Map String String
+descsOf Nil acc = acc
+descsOf ((a, d) :: rest) acc = descsOf rest (M.insert d a acc)
+
+eachVal : (c : Ck) -> (vs : List Val) -> () ! Checks
+eachVal c Nil = ()
+eachVal c (v :: rest) =
+  let _ = setRef c.ccAt (Just v.vlSymbol) in
+  let _ = setRef c.ccDescs M.empty in
+  let _ = statement c v.vlBody (Scope { scVars = M.empty, scConts = M.empty, scHalt = Just v.vlRep }) in
+  eachVal c rest
+
+bndsInto : (bs : List Bnd) -> (acc : Map String Rep) -> Map String Rep
+bndsInto Nil acc = acc
+bndsInto (b :: rest) acc = bndsInto rest (M.insert b.bnName b.bnRep acc)
+
+contsInto : (ks : List String) -> (d : Dest) -> (acc : Map String Dest) -> Map String Dest
+contsInto Nil d acc = acc
+contsInto (k :: rest) d acc = contsInto rest d (M.insert k d acc)
+
+-- Something wrong, said once, with where.
+wrong : (c : Ck) -> (what : String) -> () ! Checks
+wrong c what =
+  let at = (case getRef c.ccAt of { Just s -> "in " ++ symbolText s ++ ": "; Nothing -> "" }) in
+  let said = at ++ what in
+  if anyString said (getRef c.ccErrors) then () else setRef c.ccErrors (V.snoc (getRef c.ccErrors) said)
+
+anyString : (x : String) -> (xs : List String) -> Bool
+anyString x Nil = False
+anyString x (y :: rest) = x == y or anyString x rest
+
+isVarRep : (r : Rep) -> Bool
+isVarRep (QVar a) = True
+isVarRep r = False
+
+-- Whether it may be that a value held one way is held the other: one at a
+-- representation variable.
+mayBe : (a : Rep) -> (b : Rep) -> Bool
+mayBe a b = isVarRep a or isVarRep b
+
+isPointer : (r : Rep) -> Bool
+isPointer QAny = True
+isPointer QPtr = True
+isPointer QStr = True
+isPointer r = False
+
+-- Whether one may be given for the other as it is: a pointer or a string
+-- is `any` as it is, and what is `any` one of those where it is known to
+-- be.
+alike : (a : Rep) -> (b : Rep) -> Bool
+alike a b = (repEq a QAny and isPointer b) or (repEq b QAny and isPointer a)
+
+-- Whether a value held as `held` may go where `want` is.
+goes : (held : Rep) -> (want : Rep) -> Bool
+goes held want = repEq held want or repEq held QUnit or alike held want or (repEq want QUnit and (repEq held QDesc or alike held QAny))
+
+-- Whether two fields of one representation variable may be these.
+sameKind : (a : Rep) -> (b : Rep) -> Bool
+sameKind a b = repEq a b or (isPointer a and isPointer b) or (repEq a QUnit and isPointer b) or (isPointer a and repEq b QUnit)
+
+-- `r`, with each representation variable what `is` says it is.
+put : (r : Rep) -> (is : Map String Rep) -> Rep
+put (QVar a) is = case M.lookup a is of
+  Just q -> q
+  Nothing -> QVar a
+put r is = r
+
+-- The representation a descriptor says: of the one a descriptor
+-- variable is for, or one that nothing here says, told by it.
+described : (c : Ck) -> (p : Producer) -> Maybe Rep ! Checks
+described c p = case p of
+  PDesc r -> Just r
+  PVar d -> (case M.lookup d (getRef c.ccDescs) of
+    Just a -> Just (QVar a)
+    Nothing -> Just (QVar ("=" ++ d)))
+  _ -> Nothing
+
+isUnit : (p : Producer) -> Bool
+isUnit PUnit = True
+isUnit p = False
+
+-- How the value `p` makes is held.
+producer : (c : Ck) -> (p : Producer) -> (env : Scope) -> Maybe Rep ! Checks
+producer c p env = case p of
+  PVar x -> (case M.lookup x env.scVars of
+    Just r -> Just r
+    Nothing -> let _ = wrong c ("`" ++ x ++ "` is not bound") in Nothing)
+  PVal s -> (case (M.lookup (symbolText s) c.ccVals, M.lookup (symbolText s) c.ccCtors) of
+    (Just r, _) -> Just r
+    (Nothing, Just fields) ->
+      let _ = (case fields of { Nil -> (); _ -> wrong c (symbolText s ++ " is given nothing, and takes " ++ showInt (V.lengthL fields)) }) in
+      Just QPtr
+    (Nothing, Nothing) -> let _ = wrong c (symbolText s ++ " is no value of the program's") in Nothing)
+  PInt n -> Just QI64
+  PFloat x -> Just QF64
+  PStr s -> Just QStr
+  PChar ch -> Just QChar
+  PBool b -> Just QBool
+  PUnit -> Just QUnit
+  PDesc r -> Just QDesc
+  PCon k args -> (case M.lookup (symbolText k) c.ccCtors of
+    Nothing -> let _ = wrong c (symbolText k ++ " is no constructor of the program's") in Just QPtr
+    Just fields ->
+      let _ = (if V.lengthL fields != V.lengthL args then wrong c (symbolText k ++ " takes " ++ showInt (V.lengthL fields) ++ ", and is given " ++ showInt (V.lengthL args)) else ()) in
+      let _ = conFields c k args fields 0 M.empty env in
+      Just QPtr)
+  PTuple items -> let _ = producers c items env in Just QPtr
+  PArray items -> let _ = producers c items env in Just QPtr
+  PMu k s -> let _ = wrong c "a computation is where a value is wanted" in Nothing
+  PCocase methods -> let _ = eachMethod c methods env in Just QPtr
+
+producers : (c : Ck) -> (ps : List Producer) -> (env : Scope) -> () ! Checks
+producers c Nil env = ()
+producers c (p :: rest) env = let _ = producer c p env in producers c rest env
+
+eachMethod : (c : Ck) -> (ms : List Method) -> (env : Scope) -> () ! Checks
+eachMethod c Nil env = ()
+eachMethod c (m :: rest) env =
+  let inner = { env | scVars = bndsInto m.mtParams env.scVars, scConts = contsInto m.mtConts DElsewhere env.scConts } in
+  let _ = statement c m.mtBody inner in
+  eachMethod c rest env
+
+-- (a data type's parameter is whatever is put there, the same wherever it
+-- is)
+conFields : (c : Ck) -> (k : Symbol) -> (args : List Producer) -> (fields : List Rep) -> (i : Int) -> (own : Map String Rep) -> (env : Scope) -> () ! Checks
+conFields c k (a :: as) (want :: ws) i own env =
+  let held = producer c a env in
+  let what = "the field " ++ showInt i ++ " of " ++ symbolText k in
+  let own2 = (case (want, held) of
+    (QVar v, Just h) -> if isUnit a then own else (case M.lookup v own of
+      Just was -> if (if sameKind was h then False else True) and (if mayBe was h then False else True)
+        then let _ = wrong c (what ++ " is `" ++ repText h ++ "`, and another of the same is `" ++ repText was ++ "`") in own
+        else M.insert v h own
+      Nothing -> M.insert v h own)
+    (QVar v, Nothing) -> own
+    _ -> let _ = fits c a held want what in own) in
+  conFields c k as ws (i + 1) own2 env
+conFields c k args fields i own env = ()
+
+-- Whether a value of `p`'s, held as `held`, may be given where `want` is.
+fits : (c : Ck) -> (p : Producer) -> (held : Maybe Rep) -> (want : Rep) -> (what : String) -> () ! Checks
+fits c p held want what = case held of
+  Nothing -> ()
+  Just h -> if isUnit p or goes h want or mayBe h want then () else wrong c (what ++ " is `" ++ repText want ++ "`, and is given `" ++ repText h ++ "`")
+
+-- The values `args` given to `params`: what each representation variable
+-- of theirs is, by the descriptors among them.
+given : (c : Ck) -> (to : String) -> (args : List Producer) -> (params : List Bnd) -> (repVars : List (String, String)) -> (env : Scope) -> Map String Rep ! Checks
+given c to args params repVars env =
+  let _ = (if V.lengthL args != V.lengthL params then wrong c (to ++ " takes " ++ showInt (V.lengthL params) ++ ", and is given " ++ showInt (V.lengthL args)) else ()) in
+  let is = givenDescs c args params repVars M.empty in
+  let _ = givenEach c to args params is env in
+  is
+
+givenDescs : (c : Ck) -> (args : List Producer) -> (params : List Bnd) -> (rvs : List (String, String)) -> (is : Map String Rep) -> Map String Rep ! Checks
+givenDescs c args params Nil is = is
+givenDescs c args params ((a, d) :: rest) is =
+  let found = (case paramAt params d 0 of
+    Just i -> (case nthP args i of
+      Just p -> described c p
+      Nothing -> Nothing)
+    Nothing -> Nothing) in
+  givenDescs c args params rest (case found of { Just r -> M.insert a r is; Nothing -> is })
+
+paramAt : (ps : List Bnd) -> (d : String) -> (i : Int) -> Maybe Int
+paramAt Nil d i = Nothing
+paramAt (b :: rest) d i = if b.bnName == d then Just i else paramAt rest d (i + 1)
+
+nthP : (ps : List Producer) -> (i : Int) -> Maybe Producer
+nthP Nil i = Nothing
+nthP (p :: rest) i = if i == 0 then Just p else nthP rest (i - 1)
+
+givenEach : (c : Ck) -> (to : String) -> (args : List Producer) -> (params : List Bnd) -> (is : Map String Rep) -> (env : Scope) -> () ! Checks
+givenEach c to (a :: as) (b :: bs) is env =
+  let held = producer c a env in
+  let _ = fits c a held (put b.bnRep is) ("`" ++ b.bnName ++ "` of " ++ to) in
+  givenEach c to as bs is env
+givenEach c to args params is env = ()
+
+-- Where what a computation gives goes: straight to what takes it.
+destOf : (k : Consumer) -> (env : Scope) -> Dest
+destOf k env = case k of
+  KMuTilde x s -> DKnown x.bnRep
+  KCase arms -> DKnown QPtr
+  KMethod m args conts -> DKnown QPtr
+  KHalt -> (case env.scHalt of { Just r -> DKnown r; Nothing -> DElsewhere })
+  KVar j -> (case M.lookup j env.scConts of { Just d -> d; Nothing -> DElsewhere })
+
+-- A value held as `held` given to `k`.
+give : (c : Ck) -> (p : Maybe Producer) -> (held : Maybe Rep) -> (k : Consumer) -> (env : Scope) -> () ! Checks
+give c p held k env =
+  let unit = (case p of { Just PUnit -> True; _ -> False }) in
+  let check = (\(want : Rep) (what : String) -> (case (held, unit) of
+    (Just h, False) -> if goes h want or mayBe h want then () else wrong c (what ++ " is `" ++ repText want ++ "`, and is given `" ++ repText h ++ "`")
+    _ -> ())) in
+  case k of
+    KVar j -> (case M.lookup j env.scConts of
+      -- (one at a representation variable may be given what that is known
+      -- to be in the alternative it comes from)
+      Just (DKnown want) -> (case (want, held) of
+        (QVar a, Just h) -> if repEq h QAny then check want ("what `" ++ j ++ "` takes") else ()
+        _ -> check want ("what `" ++ j ++ "` takes"))
+      Just DResult -> ()
+      Just DElsewhere -> ()
+      Nothing -> wrong c ("the continuation `" ++ j ++ "` is not bound"))
+    KHalt -> (case env.scHalt of
+      Just want -> check want "the value"
+      Nothing -> ())
+    KMuTilde x s ->
+      -- (a variable bound again as what it is known to be here)
+      let again = (case (p, held) of
+        (Just (PVar v), Just h) -> isVarRep h or isVarRep x.bnRep
+        _ -> False) in
+      let opened = (case held of { Just QAny -> True; _ -> False }) and (if repEq x.bnRep QAny then False else True) and (if alike QAny x.bnRep then False else True) in
+      let _ = (if (if again then False else True) or (opened and (if isVarRep x.bnRep then False else True)) then check x.bnRep ("`" ++ x.bnName ++ "`") else ()) in
+      statement c s { env | scVars = M.insert x.bnName x.bnRep env.scVars }
+    KCase arms ->
+      let _ = check QPtr "what is matched on" in
+      eachArm c arms env
+    KMethod m args conts ->
+      let _ = check QPtr "what is called" in
+      let _ = producers c args env in
+      giveEach c conts env
+
+giveEach : (c : Ck) -> (ks : List Consumer) -> (env : Scope) -> () ! Checks
+giveEach c Nil env = ()
+giveEach c (k :: rest) env = let _ = give c Nothing Nothing k env in giveEach c rest env
+
+eachArm : (c : Ck) -> (arms : List Arm) -> (env : Scope) -> () ! Checks
+eachArm c Nil env = ()
+eachArm c (arm :: rest) env =
+  let _ = (case arm.armCtor of
+    Just k -> (case M.lookup (symbolText k) c.ccCtors of
+      Nothing -> wrong c (symbolText k ++ " is no constructor of the program's")
+      Just fields ->
+        if V.lengthL fields != V.lengthL arm.armFields then wrong c (symbolText k ++ " has " ++ showInt (V.lengthL fields) ++ " fields, and " ++ showInt (V.lengthL arm.armFields) ++ " are bound")
+        else armFields c k arm.armFields fields M.empty)
+    Nothing -> ()) in
+  let _ = statement c arm.armBody { env | scVars = bndsInto arm.armFields env.scVars } in
+  eachArm c rest env
+
+armFields : (c : Ck) -> (k : Symbol) -> (bs : List Bnd) -> (fields : List Rep) -> (own : Map String Rep) -> () ! Checks
+armFields c k (b :: bs) (has :: hs) own = case has of
+  QVar v ->
+    let _ = (case M.lookup v own of
+      Just was -> if (if sameKind was b.bnRep then False else True) and (if mayBe was b.bnRep then False else True) then wrong c ("`" ++ b.bnName ++ "` of " ++ symbolText k ++ " is `" ++ repText b.bnRep ++ "`, and another of the same is not") else ()
+      Nothing -> ()) in
+    armFields c k bs hs (M.insert v b.bnRep own)
+  _ ->
+    let _ = (if repEq has b.bnRep or alike has b.bnRep or mayBe has b.bnRep then () else wrong c ("`" ++ b.bnName ++ "` of " ++ symbolText k ++ " is `" ++ repText b.bnRep ++ "`, and the field is `" ++ repText has ++ "`")) in
+    armFields c k bs hs own
+armFields c k bs hs own = ()
+
+statement : (c : Ck) -> (s : Statement) -> (env : Scope) -> () ! Checks
+statement c s env = case s of
+  SCut (PMu k body) cons ->
+    let _ = statement c body { env | scConts = M.insert k (destOf cons env) env.scConts } in
+    give c Nothing Nothing cons env
+  SCut p cons ->
+    let held = producer c p env in
+    give c (Just p) held cons env
+  SLet x p body ->
+    let held = producer c p env in
+    let _ = fits c p held x.bnRep ("`" ++ x.bnName ++ "`") in
+    statement c body { env | scVars = M.insert x.bnName x.bnRep env.scVars }
+  SCall f args conts -> (case M.lookup (symbolText f) c.ccDefs of
+    Nothing -> wrong c (symbolText f ++ " is not a definition of the program's")
+    Just d ->
+      let is = given c (symbolText f) args d.dfParams d.dfRepVars env in
+      callConts c conts env)
+  SPrim op args conts ->
+    let held = heldAll c args env in
+    -- (a test given where to go either way gives neither anything)
+    let gives = (case prim c op args held of
+      Just r -> Just (if V.lengthL conts > 1 then QUnit else r)
+      Nothing -> Nothing) in
+    giveAll c gives conts env
+  SPerform op args k -> (case M.lookup (symbolText op) c.ccOps of
+    Nothing -> wrong c (symbolText op ++ " is no operation of the program's")
+    Just o ->
+      let _ = (if V.lengthL o.odParams != V.lengthL args then wrong c (symbolText op ++ " takes " ++ showInt (V.lengthL o.odParams) ++ ", and is given " ++ showInt (V.lengthL args)) else ()) in
+      let _ = performArgs c op args o.odParams 0 env in
+      give c Nothing (Just o.odResult) k env)
+  SHandle h ->
+    let dest = destOf h.hdCont env in
+    let _ = eachClause c h.hdClauses dest env in
+    let _ = (case h.hdRet of
+      (x, k, body) -> statement c body { env | scVars = M.insert x.bnName x.bnRep env.scVars, scConts = M.insert k dest env.scConts }) in
+    let _ = (case h.hdRet of
+      (x, k, body) -> statement c h.hdBody { env | scConts = M.insert h.hdBodyCont (DKnown x.bnRep) env.scConts }) in
+    give c Nothing Nothing h.hdCont env
+  SError e -> ()
+
+-- (what a call gives back is not asked of: which of its ways is the one
+-- taken is not known)
+callConts : (c : Ck) -> (ks : List Consumer) -> (env : Scope) -> () ! Checks
+callConts c Nil env = ()
+callConts c (k :: rest) env =
+  let toResult = (case k of
+    KVar j -> (case M.lookup j env.scConts of { Just DResult -> True; _ -> False })
+    _ -> False) in
+  let _ = (if toResult then () else give c Nothing Nothing k env) in
+  callConts c rest env
+
+heldAll : (c : Ck) -> (ps : List Producer) -> (env : Scope) -> List (Maybe Rep) ! Checks
+heldAll c Nil env = Nil
+heldAll c (p :: rest) env = let h = producer c p env in h :: heldAll c rest env
+
+giveAll : (c : Ck) -> (gives : Maybe Rep) -> (ks : List Consumer) -> (env : Scope) -> () ! Checks
+giveAll c gives Nil env = ()
+giveAll c gives (k :: rest) env = let _ = give c Nothing gives k env in giveAll c gives rest env
+
+performArgs : (c : Ck) -> (op : Symbol) -> (args : List Producer) -> (wants : List Rep) -> (i : Int) -> (env : Scope) -> () ! Checks
+performArgs c op (a :: as) (w :: ws) i env =
+  let held = producer c a env in
+  let _ = fits c a held w ("the argument " ++ showInt i ++ " of " ++ symbolText op) in
+  performArgs c op as ws (i + 1) env
+performArgs c op args wants i env = ()
+
+eachClause : (c : Ck) -> (cs : List Clause) -> (dest : Dest) -> (env : Scope) -> () ! Checks
+eachClause c Nil dest env = ()
+eachClause c (cl :: rest) dest env =
+  let _ = (case M.lookup (symbolText cl.clOp) c.ccOps of
+    Nothing -> wrong c (symbolText cl.clOp ++ " is no operation of the program's")
+    Just o ->
+      let _ = (if V.lengthL o.odParams != V.lengthL cl.clParams then wrong c (symbolText cl.clOp ++ " takes " ++ showInt (V.lengthL o.odParams) ++ ", and its clause " ++ showInt (V.lengthL cl.clParams)) else ()) in
+      clauseParams c cl cl.clParams o.odParams) in
+  let vars = M.insert cl.clResumption QPtr (bndsInto cl.clParams env.scVars) in
+  let _ = statement c cl.clBody { env | scVars = vars, scConts = M.insert cl.clCont dest env.scConts } in
+  eachClause c rest dest env
+
+clauseParams : (c : Ck) -> (cl : Clause) -> (bs : List Bnd) -> (hs : List Rep) -> () ! Checks
+clauseParams c cl (b :: bs) (has :: hs) =
+  -- (an erased one is `()` to both)
+  let _ = (if repEq has b.bnRep or repEq b.bnRep QUnit or alike has b.bnRep or mayBe has b.bnRep then ()
+    else wrong c ("`" ++ b.bnName ++ "` of " ++ symbolText cl.clOp ++ " is `" ++ repText b.bnRep ++ "`, and is given `" ++ repText has ++ "`")) in
+  clauseParams c cl bs hs
+clauseParams c cl bs hs = ()
+
+nthH : (hs : List (Maybe Rep)) -> (i : Int) -> Maybe Rep
+nthH Nil i = Nothing
+nthH (h :: rest) i = if i == 0 then h else nthH rest (i - 1)
+
+-- (the argument `i`, if there is one, held as `r`)
+wantArg : (c : Ck) -> (op : String) -> (args : List Producer) -> (held : List (Maybe Rep)) -> (i : Int) -> (r : Rep) -> () ! Checks
+wantArg c op args held i r = case nthP args i of
+  Just p -> if i < V.lengthL held then fits c p (nthH held i) r ("the argument " ++ showInt i ++ " of `" ++ op ++ "`") else ()
+  Nothing -> ()
+
+-- What a primitive of these gives, where that does not depend on what is
+-- stored in something.
+prim : (c : Ck) -> (op : String) -> (args : List Producer) -> (held : List (Maybe Rep)) -> Maybe Rep ! Checks
+prim c op args held =
+  let at = (\(i : Int) -> nthH held i) in
+  let want = (\(i : Int) (r : Rep) -> wantArg c op args held i r) in
+  if op == "if" then let _ = want 0 QBool in Just QUnit
+  else if op == "add" or op == "sub" or op == "mul" or op == "div" or op == "mod" or op == "bitAnd" or op == "bitOr" or op == "bitXor" or op == "addF" or op == "subF" or op == "mulF" or op == "divF" then
+    let _ = (case (at 0, at 1) of
+      (Just a, Just b) -> want 1 a
+      _ -> ()) in
+    at 0
+  else if op == "bitNot" or op == "shl" or op == "shr" or op == "ushr" then at 0
+  else if op == "eq" or op == "lt" or op == "ltF" then
+    let _ = (case at 0 of { Just a -> want 1 a; Nothing -> () }) in
+    Just QBool
+  else if op == "toInt" or op == "floor" or op == "popCount" or op == "hash" then Just QI64
+  else if op == "charCode" then let _ = want 0 QChar in Just QI64
+  else if op == "toFloat" then Just QF64
+  else if op == "toFloat32" then Just QF32
+  else if op == "display" or op == "bytesToString" or op == "bytesToHex" then Just QStr
+  else if op == "concatStrings" or op == "charsToString" then let _ = want 0 QPtr in Just QStr
+  else if op == "stringByteLength" then let _ = want 0 QStr in Just QI64
+  else if op == "stringCompare" or op == "stringIndexOf" then
+    let _ = want 0 QStr in
+    let _ = want 1 QStr in
+    Just QI64
+  else if op == "stringSlice" then
+    let _ = want 0 QStr in
+    let _ = want 1 QI64 in
+    let _ = want 2 QI64 in
+    Just QStr
+  else if op == "stringToChars" or op == "stringToBytes" or op == "bytesFromHex" then let _ = want 0 QStr in Just QPtr
+  else if op == "arrayLen" then let _ = want 0 QPtr in Just QI64
+  else if op == "arraySet" or op == "arrayPush" or op == "arrayPop" or op == "arraySlice" or op == "arrayConcat" then let _ = want 0 QPtr in Just QPtr
+  else Nothing

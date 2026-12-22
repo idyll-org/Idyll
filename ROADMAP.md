@@ -1086,6 +1086,11 @@ accepted when what it does fits within what resuming was found to.
   and `lib/` and `examples/` when run by hand. An attribute is a line of its
   own, and a sequence fits on a line or is an item a line. A file's opening
   comment keeps its column (Lingua f51cd9f, and the same in `idyllic-format`).
+  A string with holes, a macro's call and a pattern macro's declaration are
+  kept as they were written, and what is set out is read again: if its
+  tokens, the layout's among them, are not the source's, the item where they
+  first differ is kept as it was written (`format_keeping`; the corpus's
+  tests ask that none is).
 - [~] **The language server**, written with Lingua's `lsp!` over a
   `database!` of front/'s queries (front/README.md, "The editor"), as the
   formatter is written with `format!`. `Idyll lsp`:
@@ -1800,10 +1805,15 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
-- [ ] `@cfg(..)` (2026-12-21): read and evaluated as `idyllic-parser`
-  does (`src/cfg.rs`), against a configuration given to boot/. Until then
-  no corpus program and no REPL example of TUTORIAL.md has one (the
-  tutorial's are file listings, which the harness does not read).
+- [x] `@cfg(..)` (2026-12-21; in boot/ 2026-12-22): read and evaluated
+  as `idyllic-parser` does (`src/cfg.rs`, `Cfg.idl`), against a
+  configuration given to boot/ (`--cfg KEY`; the harness gives both sides
+  a fixed one, not the machine's), with the attributes for a derive
+  (#93's) on items and constructors. No corpus program and no REPL
+  example of TUTORIAL.md has one (the tutorial's are file listings, which
+  the harness does not read): 83 corners are compared under six
+  configurations. What it waits on in the driver (features, `--target`,
+  fingerprints) is boot/port/README.md's.
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with
@@ -1813,14 +1823,16 @@ native code. `boot/README.md` has it pass by pass.
   `idyllic-rename`, the 805 it refuses among them, and 71 corners of
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
-- [ ] **`includeStr`** in the renamer (the Rust one's since 2026-12-21):
+- [x] **`includeStr`** in the renamer (the Rust one's since 2026-12-21;
+  boot/'s since 2026-12-22, `--dir` naming the files' directory, 31
+  corners and a package compared; what is recorded of the files embedded,
+  for the cache, waits on the driver):
   `includeStr "path"`, with nothing of that name in scope, is the text of
   the file beside the module's own (an absolute path as it is), read
   while renaming, a string literal from then on; any other use of the
   bare name is an error (`includeStr takes a path written out in full`),
   and so is a file that cannot be read (`cannot embed <path>: ..`, `no
-  such file`). boot/'s renamer reports it unbound until then, and no
-  program of the corpora uses it.
+  such file`). No program of the corpora uses it.
 - [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
   Tarjan's components over free uniques in the Rust one's order, groups
   made non-recursive as it makes them, superclass projections and hints
@@ -1831,6 +1843,13 @@ native code. `boot/README.md` has it pass by pass.
   where each data type goes. Every program agrees with `idyllic-scc`, and
   93 corners (the renamer's, and 22 of grouping, hints, superclasses and
   data types among definitions).
+- [x] **Views, `with` and `@match_pattern`** (the Rust compiler's since
+  2026-12-22, #139; boot/'s since 2026-12-22): every pass as
+  docs/VIEWS.md's *For boot/* lists it, the equation `with` in the layout
+  to `abstract_over` and the unfolding of match patterns in the matcher,
+  across packages too. No corpus program uses them yet: 13 corners of
+  layout, 25 of parsing, 10 of renaming, 3 of dependency order, 35 checked
+  and 6 checked with a package of match patterns agree.
 - [ ] **Types**: the checker, ported in slices, a program a slice cannot
   check yet counted `(unsupported ..)`.
   - [x] The first slice (`Grades.idl` .. `Check.idl`; 2026-12-21): the

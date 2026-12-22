@@ -57,6 +57,13 @@ fn boot() -> Result<PathBuf, String> {
         .clone()
 }
 
+/// The harness's `@cfg` configuration (`harness_cfg`), as boot/ is told
+/// it: `--cfg` and its key, after the pass.
+fn cfg_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| harness_cfg().key())
+}
+
 /// Every program of the corpora, and `boot/`'s own sources.
 fn programs() -> Vec<(String, String)> {
     let mut out = corpus();
@@ -113,6 +120,22 @@ const LEXICAL_CORNERS: &[&str] = &[
     "f x = let\n",
     "where",
     "",
+    // views (docs/VIEWS.md): an equation's `with`, its scrutinee to the end of the line and its block from the next; spelt out, braced, at the end, nested
+    "f n with g n\n  ... | True = 1\n  ... | False = 2",
+    "half n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    "f n with g n { ... | True = 1; ... | False = 2 }",
+    "f n with g n",
+    // and where a `with` is not an equation's: in brackets, after `->`, after a `handle` (counted till the margin)
+    "x = (f with y)",
+    "f = \\x -> x with",
+    "g = handle\n  e\n  with\n    return v -> v",
+    "handle = 1\nf n with g n\n  ... | True = 1",
+    "f a b with p a\n  f a b | True with q b\n    f a b | True | True = 1\n    ... | False = 2\n  ... | False = 3",
+    // a keyword on the scrutinee's line opens nothing; handlers' `with`s beside an equation's; a `with` at the end of a line
+    "f n with case n of\n  ... | x = 1\ng n with let y = n in y\n  ... | 0 = 1\n  ... | _ = 2",
+    "x = handle ask () + 1 with\n  return v -> v\ny = handle\n      ask ()\n    with\n      return v -> v\nz = [f n with g]\nw = f n with g n\n  ... | True = 1",
+    "f n with\n  g n\n  ... | True = 1",
+    "effect Ask where\n  ask : () -> Int\n\nx : Int\nx = handle ask () + 1 with\n  return v -> v\n  ask u k -> k 41\n\ny : Int\ny = handle\n      ask ()\n    with\n      return v -> v\n      ask u k -> k 1\n\nz = x",
 ];
 
 /// What the corpus has few of: the ways a program is refused (attributes
@@ -186,6 +209,8 @@ const PARSE_CORNERS: &[&str] = &[
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
     "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    // a qualified name is a field, alone and in a tuple's type
+    "data T = C M.Loc | D (String, M.Loc) M.Loc Int | E M.f (M.Loc)",
     "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
     // negative numbers: a `-` right before a number, and not right after an
     // operand, is its sign
@@ -210,6 +235,37 @@ const PARSE_CORNERS: &[&str] = &[
     "x = \"\\U1F600\"",
     "x = \"\\u{12\"",
     "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
+    // views: guards and `where` under a `with`; `impossible` after the last pattern; a guard after `| p`
+    "g a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2",
+    "f n with g n\n  ... | False impossible\n  ... | x impossible\n  ... | Even k impossible\n  ... | M.x impossible",
+    "f n with g n\n  ... | True impossible\n  ... | Just impossible\n  ... | (x :: impossible)\n  ... | _x impossible",
+    "f n b with g n\n  ... | False | x = 3",
+    // `with`s nested four deep, and five (refused); spelt out at each depth, a guard after the patterns
+    "f a with p a\n  ... | A with p a\n    ... | B with p a\n      ... | C with p a\n        ... | D = 1",
+    "f a with p a\n  ... | A with p a\n    ... | B with p a\n      ... | C with p a\n        ... | D with p a\n          ... | E = 1",
+    "f a with p a\n  f a | A with p a\n    f a | A | B with p a\n      f a | A | B | C with p a\n        f a | A | B | C | D = 1\n        f a | A | B | C | E | x = 2",
+    // an equation under a `with` naming another function
+    "f : Nat -> Int\nf n with isZero n\n  g n | True = 0\n  ... | False = 1",
+    "f n with p n\n  ... | True with q n\n    g n | True | True = 0\n  ... | False = 1",
+    // `@match_pattern`: on a signature, and not elsewhere, or twice
+    "@match_pattern\ntwo : Nat\ntwo = S (S Z)",
+    "@match_pattern\ndata T = T",
+    "@match_pattern\n@match_pattern\nf : Int",
+    "@match_pattern\nmodule M where\n  f = 1",
+    "@match_pattern\nf x = x",
+    "@match_pattern\nTwo : Nat\n@pub\n@match_pattern\n@hint\nthree : Nat",
+    // a lower-case or qualified name applied to patterns, `M.two` alone, `x impossible` as an alternative
+    "f (succ2 n) = 1\nf M.two = 2\nf (M.succ2 n) = 3\ng = case x of\n  succ2 two -> 1\n  h x -> 2\n  x impossible",
+    "f (g x) = 1\nf (M.g x y) = 2\nh = case x of\n  x impossible\n  g y impossible\n  M.g impossible",
+    "data Nat = Z | S Nat\nuse Nat.*\nh : Nat -> Int\nh n = case n of\n  Z -> 1\n  x impossible",
+    "f : Int -> Int\nf x = x\nh = case 1 of\n  x impossible",
+    "data Nat = Z | S Nat\nuse Nat.*\nf : Nat -> Int\nf n = case n of\n  g x -> 1\n  _ -> 2",
+    // an operator's equation, a type on the equation, a clause with no right-hand side, patterns of every kind after `|`
+    "a <+> b with g a\n  ... | True = 1\n  (<+>) a b | False = 2",
+    "f n : Int with g n\n  ... | True = 1",
+    "f n with g n\n  ... | True = 1\n  f n | False\n  ... | x",
+    "f n with g n\n  f | True = 1",
+    "f n with g n\n  ... | (Just x) = 1\n  ... | Just x :: rest = 2\n  ... | #[a, b] = 3\n  ... | {y} = 4",
 ];
 
 #[test]
@@ -227,12 +283,12 @@ fn boot_parses_the_corners_as_this_compiler_does() {
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src.to_string()))
         .collect();
-    agree_on(boot(), &["parse"], &[], &programs, parsed, |d| d.to_string());
+    agree_on(boot(), &["parse", "--cfg", cfg_key()], &[], &programs, parsed, |d| d.to_string());
 }
 
 #[test]
 fn boot_parses_as_this_compiler_does() {
-    agree_on(boot(), &["parse"], &[], &programs(), parsed, |d| d.to_string());
+    agree_on(boot(), &["parse", "--cfg", cfg_key()], &[], &programs(), parsed, |d| d.to_string());
 }
 
 #[test]
@@ -241,7 +297,7 @@ fn boot_renames_as_this_compiler_does() {
     let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["rename", "--prelude", "_prelude.txt"],
+        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs(),
         |src| renamed(&prelude, src),
@@ -257,6 +313,8 @@ const RENAME_CORNERS: &[&str] = &[
     "module M where\n  x = 1\nuse M (x)\nx = 2\ny = x",
     "module A where\n  f = 1\nmodule B where\n  f = 2\nuse A (f)\nuse B (f)\ng = f",
     "data T = C Int\nuse T.*\nmodule M where\n  data U = C Int\nuse M.U.*\nf (C x) = x",
+    // a constructor's field named by a qualified name
+    "module M where\n  data Loc = Loc Int\ndata T = C M.Loc | D (Int, M.Loc)\nuse T.*\nf (C (M.Loc.Loc n)) = n",
     // records built, read, updated and matched, and done wrongly
     "record Point = { x : Int, y : Int }\np = Point { x = 1, y = 2 }\nq = p.x\nr = { p | y = 3 }\nf (Point { x = a }) = a\ng : Point -> Int\ng pt = pt.y",
     "record P = { x : Int }\nrecord Q = { x : Int }\nf p = p.x",
@@ -362,6 +420,25 @@ const RENAME_CORNERS: &[&str] = &[
     // `of` and `handle` as names: functions, parameters, fields, an operation
     "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
+    // a signature again starts another definition (a duplicate); one of another name between equations does not; one after its definition is its
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\nstep : Int -> Int -> Int ! Div\nstep n acc = loop (n - 1) acc\n1",
+    "f : Int -> Int\nf 0 = 1\nf n = n\nf : Int -> Int -> Int\nf 0 m = m\nf n m = n",
+    "f : Int -> Int\nf 0 = 1\ng : Int\nf n = n\ng = 2",
+    "f x = x + 1\nf : Int -> Int\ng : Int\ng = 1\ng : Int",
+    "f x = x + 1\ng = f 1\nf : Int -> Int",
+    // views: `...` renamed again, the equation's names beneath
+    "g : Int -> Bool\ng n = True\nf : Int -> Int\nf n with g n\n  ... | True = n\n  f m | False = n",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  half .(S (double k)) | Odd k = k",
+    // `@match_pattern`: a name that is not one, one hidden by a local variable, under a `with`, across a module, unbound
+    "two = 1\nf two = two",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf two = 1\ng = \\two -> case Z of\n  two -> two",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : Nat -> Bool -> Int\nf n b with b\n  f two b | True = 1\n  ... | _ = 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N, two)\nf : N -> Int\nf two = 2\nf M.two = 3\nf _ = 0",
+    "f n = case n of\n  g x -> 1",
+    // a name meaning one where an as-pattern, an annotation, unboxing or braces are; applied, and alone
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : (Nat, Nat) -> Int\nf (two, y) = 1\nf (x@two, _) = 2\nf _ = 3\ng (two : Nat) = two\nh [two] = two\nk {two} = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\nf : Nat -> Nat\nf (succ2 n) = n\nf succ2 = Z\nf n = n",
 ];
 
 #[test]
@@ -372,7 +449,7 @@ fn boot_renames_the_corners_as_this_compiler_does() {
         RENAME_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["rename", "--prelude", "_prelude.txt"],
+        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| renamed(&prelude, src),
@@ -386,7 +463,7 @@ fn boot_orders_as_this_compiler_does() {
     let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["scc", "--prelude", "_prelude.txt"],
+        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs(),
         |src| scced(&prelude, src),
@@ -444,6 +521,12 @@ const SCC_CORNERS: &[&str] = &[
     "data A = A (So (intGt 1 2)) B\ndata B = B (So (intNe 1 2)) A\nsize : A -> Int\nsize a = 1",
     // a data type that mentions a constant
     "k = 1\ndata D = D (So (intNe k 2))\nf : D -> Int\nf d = k",
+    // a recursion through one with a parameter left to its body, which calls a chain
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
+    // a `with`'s scrutinee defined after it; a match pattern used before it is defined; a `with` in a recursive group
+    "f : Int -> Int\nf n with g n\n  ... | True = 1\n  ... | False = 2\ng : Int -> Bool\ng n = n == 0",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nname : Nat -> Int\nname two = 1\nname _ = 0\n@match_pattern\ntwo : Nat\ntwo = S (S Z)",
+    "f : Int -> Int\nf n with g n\n  ... | True = h n\n  ... | False = 2\ng : Int -> Bool\ng n = f n == 0\nh : Int -> Int\nh n = n",
 ];
 
 #[test]
@@ -458,7 +541,7 @@ fn boot_orders_the_corners_as_this_compiler_does() {
         .collect();
     agree_on(
         boot(),
-        &["scc", "--prelude", "_prelude.txt"],
+        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| scced(&prelude, src),
@@ -489,7 +572,7 @@ fn boot_checks_as_this_compiler_does() {
     let files = prelude_and_std();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
         &borrowed(&files),
         &programs(),
         |src| typed(&prelude, src),
@@ -507,7 +590,7 @@ fn boot_checks_std_as_a_package_as_this_compiler_does() {
     let (manifest, _) = manifest("Std", &std_modules());
     agree_on(
         boot(),
-        &["package", "--prelude", "_prelude.txt"],
+        &["package", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &borrowed(&files),
         &[("Std".to_string(), manifest)],
         |_| typed_std_package(&prelude),
@@ -663,6 +746,65 @@ const TYPE_CORNERS: &[&str] = &[
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
+    // a recursion that says `! Div`, one of it with a parameter left to its body
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
+    // a recursion through a chain that never calls back, ending and not
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop (n - 1) (h3 acc)\n1",
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop n (h3 acc)\n1",
+    // a recursion found wrong is not also said to go on; one that says
+    // nothing, with a parameter left to its body, is
+    "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
+];
+
+/// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
+/// which the corpus has none of yet: checked as [`TYPE_CORNERS`] are, after
+/// them; and lowered with the corpus (`boot_lowers_as_this_compiler_does`).
+const VIEW_CORNERS: &[&str] = &[
+    // parity and half (docs/VIEWS.md), and half spelt out with dot patterns
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k\n\n(half (S (S (S (S (S Z))))), half (S (S (S (S Z)))))",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  half .(S (double k)) | Odd k = k\n\nhalf (S (S (S Z)))",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    "data Nat = Z | S Nat\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  half .(double k) | Even k = k\n  ... | Odd k = k",
+    // what is matched abstracted from the goal; a variable matched where it is
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\ndata So : Bool -> Type where\n  Oh : So True\n\nuse So.*\n\ndata Dec : Bool -> Type where\n  Yes : So b -> Dec b\n  No : Dec b\n\nuse Dec.*\n\ndecide : (n : Nat) -> Dec (isZero n)\ndecide n with isZero n\n  ... | True = Yes Oh\n  ... | False = No\n\ncase decide Z of\n  Yes _ -> 1\n  No -> 0",
+    "data Eq : Bool -> Bool -> Type where\n  Refl : Eq x x\n\nuse Eq.*\n\ndata So : Bool -> Type where\n  Oh : So True\n\nuse So.*\n\ncheck : (b : Bool) -> Eq b True -> So b\ncheck b p with b\n  ... | True = Oh\n  ... | False impossible\n\ncase check True Refl of\n  Oh -> 1",
+    "data Nat = Z | S Nat\nuse Nat.*\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S n) = False\ndata So : Bool -> Type where\n  Oh : So True\nuse So.*\ndata Dec : Bool -> Type where\n  Yes : So b -> Dec b\n  No : Dec b\nuse Dec.*\ndecide : (n : Nat) -> Dec (isZero n)\ndecide n with isZero n\n  ... | True = Yes Oh\n  ... | False = No\n\ndata Eq : Bool -> Bool -> Type where\n  Refl : Eq x x\nuse Eq.*\ncheck : (b : Bool) -> Eq b True -> So b\ncheck b p with b\n  ... | True = Oh\n  ... | False impossible\n\ncover : Nat -> Int\ncover n with isZero n\n  ... | True = 0\ncover _ = 1",
+    // guards, `where` and nested `with`s; a `with` in a local definition
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nclassify : Nat -> Int\nclassify n with isZero n\n  ... | True = 0\n  ... | False\n    | m > 3 = 1\n    | otherwise = 2\n    where m = 5\n\nboth : Nat -> Nat -> Int\nboth a b with isZero a\n  ... | True with isZero b\n    both a b | True | True = 1\n    ... | False = 2\n  ... | False = 3\n\n(classify Z, classify (S Z), both Z Z, both Z (S Z), both (S Z) Z)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n = go n\n  where\n    go : Nat -> Int\n    go x with isZero x\n      ... | True = 10\n      ... | False = 20\n\nf (S Z)",
+    "isZero : Int -> Bool\nisZero n = n == 0\n\nf : Int -> Bool -> Int\nf n b with isZero n\n  f n b | True with b\n    f n b | True | True = 1\n    ... | False = 2\n  ... | False = 3\n\ng : Bool -> Bool -> Int\ng a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2\n\nh : Int -> Int\nh n = go n\n  where\n    go : Int -> Int\n    go x with isZero x\n      ... | True = 10\n      ... | False = 20",
+    // cases covered among the equations under a `with`; one no case reaches; too few patterns, too many
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  ... | True = 0\nf _ = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf n m with isZero n\n  f n m | True = 0\n  f n m | False = 1\n  f n m | True = 2",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf n m with isZero n\n  f n | True = 0\n  ... | False = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  f n m | True = 0\n  ... | False = 1",
+    "isZero : Int -> Bool\nisZero n = n == 0\nf : Int -> Int -> Int\nf n m with isZero n\n  f n | True = 0\n  ... | False = 1",
+    "isZero : Int -> Bool\nisZero n = n == 0\nf : Int -> Int\nf n with isZero n\n  g n | True = 0\n  ... | False = 1",
+    // an implicit parent pattern, left out; a misplaced one
+    "f : {a : Type} -> a -> Bool -> Int\nf {a} x b with b\n  f {a} x b | True = 1\n  f x b | False = 2\ng : Int -> Bool -> Int\ng x b with b\n  g {x} b | True = 1\n  ... | False = 2",
+    // a linear scrutinee also used on the right; an effectful scrutinee, and a definition with effects
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : (n : [1] Nat) -> Nat\nf n with isZero n\n  ... | True = n\n  ... | False = n\ng : (n : [1] Nat) -> Int\ng n with isZero n\n  ... | True = 1\n  ... | False = 0",
+    "effect Ask where\n  ask : () -> Bool\n\nf : Int -> Int ! Ask\nf n with ask ()\n  ... | True = 1\n  ... | False = 2\nhere : Bool ! Ask\nhere = ask ()\ng : Int -> Int ! Ask\ng n with here\n  ... | True = n\n  ... | False = 0",
+    // `@match_pattern`: names, a literal, an implicit argument; in a `case`; covering its cases; a local variable hiding one
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\nonly : List Int -> Int\nonly (single x) = x\nonly _ = 0\n\nisTen : Int -> Bool\nisTen ten = True\nisTen _ = False\n\n(name two, name (succ2 (succ2 Z)), only #[7], isTen 10)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\npick : Nat -> Nat\npick n = case n of\n  succ2 two -> two\n  _ -> succ2 Z\n\n(pick (S (S (S (S Z)))), pick Z)",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nname : Nat -> String\nname Z = \"zero\"\nname two = \"two\"",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nf : Nat -> Nat\nf = \\two -> case Z of\n  two -> S two\n\nf Z",
+    "data Nat = Z | S Nat\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"",
+    // the three that do not unfold
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\n@match_pattern\nbump : Int -> Int\nbump n = n + 1\n\n@match_pattern\nfirst : a -> a -> a\nfirst x y = x\n\nb : Int -> Int\nb (bump n) = n\nb _ = 0\n\nc : Int -> Int\nc (first x y) = x\nc _ = 0\n\nd : Nat -> Int\nd (two Z) = 1\nd _ = 0",
+    "data Nat = Z | S Nat\nuse Nat.*\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n@match_pattern\nbump : Int -> Int\nbump n = n + 1\n@match_pattern\nfirst : a -> a -> a\nfirst x y = x\nb : Int -> Int\nb (bump n) = n\nb _ = 0\nc : Int -> Int\nc (first x y) = x\nc _ = 0\nd : Nat -> Int\nd (two Z) = 1\nd _ = 0\ne : Nat -> String\ne Z = \"zero\"\ne two = \"two\"",
+    // under a `with`; Bool-valued; qualified; an argument twice, swapped, nested
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nsingle : a -> List a\nsingle x = x :: Nil\n\n@match_pattern\nten : Int\nten = 10\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with isZero n\n  ... | True = 0\n  f two | False = 2\n  f (succ2 m) | False = 3\n  ... | False = 1\ng : Nat -> Int\ng n with n\n  ... | two = 2\n  ... | succ2 m = 3\n  ... | _ = 0",
+    "@match_pattern\nyes : Bool\nyes = True\nf : Bool -> Int\nf yes = 1\nf False = 0\ng : Bool -> Int\ng b = case b of\n  yes -> 1\n  _ -> 0\nh : Int -> Int\nh n = case n of\n  yes -> 1\n  _ -> 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N)\nf : N -> Int\nf M.two = 2\nf _ = 0",
+    "module M where\n  @pub\n  data N = Z | S N\n  @pub\n  @match_pattern\n  two : N\n  two = N.S (N.S N.Z)\nuse M (N)\nf : N -> Int\nf M.two = 2\nf _ = 0",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwice : Nat -> Nat\ntwice n = S n\n@match_pattern\nboth : Nat -> Nat -> (Nat, Nat)\nboth a b = (b, a)\n@match_pattern\ndup : Nat -> (Nat, Nat)\ndup a = (a, a)\n@match_pattern\nlen : {a : Type} -> List a -> Int\nlen xs = 3\nf : (Nat, Nat) -> Nat\nf (both x y) = x\nf (dup x) = x\ng : Nat -> Nat\ng (twice (twice n)) = n\ng _ = Z",
+    // a scrutinee that does not check; patterns before the `|` that split further; a `with` on an implicit argument, and on the argument itself; on a pair
+    "f : Int -> Int\nf n with 1 + True\n  ... | x = 1",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Nat -> Int\nf Z m = 0\nf (S n) m with isZero m\n  f (S n) m | True = 1\n  f (S Z) m | False = 2\n  f (S (S k)) m | False = 3",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*\nlen : {n : Nat} -> {a : Type} -> Vec n a -> Nat\nlen {n} xs with n\n  ... | Z = Z\n  ... | S m = S m\nhd : {a : Type} -> {n : Nat} -> Vec (S n) a -> a\nhd xs with xs\n  ... | VCons y ys = y",
+    "data Nat = Z | S Nat\n\nuse Nat.*\n\nisZero : Nat -> Bool\nisZero Z = True\nisZero (S _) = False\n\nf : Nat -> Int\nf n with (isZero n, n)\n  ... | (True, _) = 0\n  ... | (False, Z) = 1\n  ... | (False, S _) = 2",
 ];
 
 /// The natives of mutable arrays, as `Std.Collections.MArray` declares
@@ -711,6 +853,36 @@ const NATIVE_CORNERS: &[&str] = &[
     "@native\nfoo : Int\n@native\nmarrayGet : Int -> Int\n@native\nnewRef : {a : Type} -> a -> Ref a\n@native\nTVar : Int\n@native\nWhat : Type -> Type\nx : Int\nx = 1",
 ];
 
+/// Compact regions' natives, as Std.Compact declares them, and `make`.
+const COMPACT: &str = "@native\nCompact : Type -> Type\n@native\ncompact : {a : Type} -> (x : [] a) -> Compact a\n@native\ngetCompact : {a : Type} -> (c : Compact a) -> a\n@native\ncompactAdd : {a : Type} -> {b : Type} -> (c : Compact a) -> (x : [] b) -> Compact b\n@native\ncompactSize : {a : Type} -> (c : Compact a) -> Int\nmake : {a : Type} -> (x : [] a) -> Compact a\nmake x = compact x\n";
+
+/// Compact regions (`compact.rs`), checked as a module of Std: each corner
+/// after [`COMPACT`] (two bring `MArray`'s natives of their own). What a
+/// region may hold, given directly or for the type parameter of a function
+/// that compacts one; what is not checked (`getCompact`, `compactSize`).
+const COMPACT_CORNERS: &[&str] = &[
+    // s00_natives_ok: 0 Uncompactable
+    "x : Int\nx = compactSize (compact (1 :: Nil))\ny : Compact Int\ny = compactAdd (compact True) 2\nz : Int\nz = getCompact (compact 3)",
+    // s01_fun: 2 Uncompactable
+    "x : Compact (Int -> Int)\nx = compact (\\y -> y)\nw : Compact (Int -> Int)\nw = compactAdd (compact 1) (\\y -> y)",
+    // s02_marray: 1 Uncompactable
+    "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nx : () -> Compact (MArray Int)\nx u = make (marrayNew 1 0)",
+    // s03_marray_in_data: 1 Uncompactable
+    "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\ndata G = G (MArray Int)\nx : (g : [] G) -> Compact G\nx g = make g",
+    // s04_ref_task_chan_tvar: 4 Uncompactable
+    "a : (r : [] Ref Int) -> Compact (Ref Int)\na r = make r\nb : (t : [] Task Int) -> Compact (Task Int)\nb t = make t\nc : (ch : [] Channel Int) -> Compact (Channel Int)\nc ch = make ch\nd : (v : [] TVar Int) -> Compact (TVar Int)\nd v = make v",
+    // s05_generic_wrap: 1 Uncompactable
+    "data Box a = Box a\nboxed : {a : Type} -> (x : [] a) -> Compact (Box a)\nboxed x = make (Box x)\nbad : Compact (Box (Int -> Int))\nbad = boxed (\\y -> y)\nok : Compact (Box Int)\nok = boxed 1",
+    // s06_rec_and_index: 2 Uncompactable
+    "data T a = Leaf | Node a (T a)\nuse T.*\nok : Compact (T Int)\nok = make Leaf\nbad : Compact (T (Int -> Int))\nbad = make Leaf\ndata U = U0 | U1 (Int -> Int) U\nuse U.*\nbad2 : Compact U\nbad2 = make U0",
+    // s07_get_add_no_check: 0 Uncompactable
+    "g : (c : Compact (Int -> Int)) -> Int -> Int\ng c = getCompact c\ns : (c : Compact (Int -> Int)) -> Int\ns c = compactSize c\na : (c : Compact (Int -> Int)) -> Compact Int\na c = compactAdd c 1",
+    // s08_nested_compact_result: 1 Uncompactable
+    "twice : {a : Type} -> (x : [] a) -> Compact (Compact a)\ntwice x = make (make x)\nbad : Compact (Compact (Int -> Int))\nbad = twice (\\y -> y)",
+    // s09_pair_result: 1 Uncompactable
+    "both : {a : Type} -> (x : [] a) -> (Compact a, Compact a)\nboth x = (make x, make x)\nbad : (Compact (Int -> Int), Compact (Int -> Int))\nbad = both (\\y -> y)",
+];
+
 #[test]
 fn boot_checks_linear_types_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
@@ -718,6 +890,7 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     let mut programs: Vec<(String, String)> =
         STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
     programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
+    programs.extend(COMPACT_CORNERS.iter().enumerate().map(|(i, src)| (format!("compact-corner-{i:02}"), format!("{COMPACT}{src}"))));
     // and Std's own modules, each as if alone (those that use another
     // module of Std's are an error to both)
     let repo = repo();
@@ -731,7 +904,7 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     }
     agree_on(
         boot(),
-        &["types", "--std", "--prelude", "_prelude.txt"],
+        &["types", "--cfg", cfg_key(), "--std", "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| typed_std(&prelude, src),
@@ -744,10 +917,10 @@ fn boot_checks_the_corners_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
     let programs: Vec<(String, String)> =
-        TYPE_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
+        TYPE_CORNERS.iter().chain(VIEW_CORNERS).enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt"],
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| typed(&prelude, src),
@@ -787,6 +960,77 @@ const PACKAGE_CORNERS: &[&str] = &[
     "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
     // its definitions with effects at the top, and `main` with its effects
     "use Std.State (State, get, runState)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
+    // compact regions (`Std.Compact`): what one may hold, given directly, through a
+    // function that compacts what it is given, through a data type's fields (Std's
+    // own, an indexed one, a recursive one); and what is fine
+    // w00_ok_list: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nx : Int\nx = size (make (1 :: 2 :: Nil))\ny : List Int\ny = get (make (1 :: Nil))",
+    // w01_fun: 1 Uncompactable
+    "Std.Compact.make (\\(x : Int) -> x + 1)",
+    // w02_just_fun: 1 Uncompactable
+    "Std.Compact.make (Just (\\(x : Int) -> x))",
+    // w03_ref: 1 Uncompactable
+    "f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()",
+    // w04_add_fun: 1 Uncompactable
+    "Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)",
+    // w05_box_caller: 1 Uncompactable
+    "data Box a = Box a\n\nboxed : {a : Type} -> (x : [] a) -> Std.Compact.Compact (Box a)\nboxed x = Std.Compact.make (Box x)\n\nboxed (\\(y : Int) -> y)",
+    // w06_hashmap_fun: 1 Uncompactable
+    "use Std.Collections.HashMap as HashMap\n\nStd.Compact.make (HashMap.insert 1 (\\(x : Int) -> x) HashMap.empty)",
+    // w07_ok_tuple: 0 Uncompactable
+    "Std.Compact.get (Std.Compact.make (#[1; 2], \"x\", 'c', 1.5))",
+    // w08_sized_generic: 0 Uncompactable
+    "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\nf : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()",
+    // w09_nested_ok: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ninner : Compact (List Int)\ninner = make (1 :: Nil)\nouter : Compact (Compact (List Int), String)\nouter = make (inner, \"l\")",
+    // w10_rec_data: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata T = Leaf | Node (Int -> Int) T\nuse T.*\nx : Compact T\nx = make Leaf",
+    // w11_phantom: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata Ph a = Ph Int\nuse Ph.*\nx : Compact (Ph (Int -> Int))\nx = make (Ph 1)",
+    // w12_array_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nx : Compact (Array (Int -> Int))\nx = make #[\\y -> y;]",
+    // w13_tuple_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\npairUp : {a : Type} -> (x : [] a) -> (Compact a, Int)\npairUp x = (make x, 1)\nz : (Compact (Int -> Int), Int)\nz = pairUp (\\y -> y)",
+    // w14_list_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmany : {a : Type} -> (x : [] a) -> List (Compact a)\nmany x = make x :: Nil\nz : List (Compact (Int -> Int))\nz = many (\\y -> y)",
+    // w15_curried: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmk : {a : Type} -> Int -> (x : [] a) -> Compact a\nmk n x = make x\nz : Compact (Int -> Int)\nz = mk 1 (\\y -> y)",
+    // w16_compact_of_list_a: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nwrap : {a : Type} -> (x : [] a) -> Compact (List a)\nwrap x = make (x :: Nil)\nz : Compact (List (Int -> Int))\nz = wrap (\\y -> y)",
+    // w17_indexed: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata V : Int -> Type -> Type where\n  VNil : V 0 a\n  VCons : a -> V n a -> V (n + 1) a\nuse V.*\nz : Compact (V 1 (Int -> Int))\nz = make (VCons (\\y -> y) VNil)",
+    // w18_record_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nrecord R = { f : Int -> Int, n : Int }\nz : Compact R\nz = make (R { f = \\y -> y, n = 1 })",
+    // w19_effect_result: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nmkE : {a : Type} -> (x : [] a) -> Compact a ! Console\nmkE x = let _ = putStrLn \"x\" in make x\nmain : () -> () ! Console\nmain u = let c = mkE (\\(y : Int) -> y) in ()",
+    // w20_task: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (t : [] Task Int) -> Compact (Task Int)\nf t = make t",
+    // w21_alias: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nF : Type\nF = Int -> Int\nz : Compact F\nz = make (\\y -> y)",
+    // w22_meta_nil: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Int\nz = size (make Nil)",
+    // w23_maybe_compact: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Maybe (Compact Int))\nz = make (Just (make 1))",
+    // w24_explicit_type: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int)\nz = make {Int -> Int} (\\y -> y)",
+    // w25_hash_eq: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nuse Std.Hash (hash)\nz : (Bool, Int)\nz = (make 1 == make 1, hash (make 2))",
+    // w26_two_errors: 2 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : (Compact (Int -> Int), Compact (Int -> Int))\nz = (make (\\y -> y), make (\\y -> y + 1))",
+    // w27_local_let: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Int\nz = let c = make (\\(y : Int) -> y) in size c",
+    // w28_implicit_field: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata E where\n  E1 : {f : Int -> Int} -> Int -> E\nuse E.*\nz : Compact E\nz = make (E1 {\\y -> y} 3)",
+    // w29_erased_fun_field: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\ndata G where\n  G1 : (f : [0] (Int -> Int)) -> Int -> G\nuse G.*\nz : Compact G\nz = make (G1 (\\y -> y) 1)",
+    // w30_channel_tvar: 2 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (c : [] Channel Int) -> Compact (Channel Int)\nf c = make c\ng : (v : [] TVar Int) -> Compact (Maybe (TVar Int))\ng v = make (Just v)",
+    // w31_ref_param: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nf : (r : [] Ref Int) -> Int\nf r = size (make r)",
+    // w32_unrelated_param: 0 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nk : {a : Type} -> (x : [] a) -> Compact Int\nk x = make 1\nz : Compact Int\nz = k (\\(y : Int) -> y)",
+    // w33_box_fun: 1 Uncompactable
+    "use Std.Compact (Compact, make, get, add, size)\nz : Compact (Int -> Int) []\nz = [make (\\y -> y)]",
 ];
 
 #[test]
@@ -798,10 +1042,534 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         PACKAGE_CORNERS.iter().enumerate().map(|(i, src)| (format!("package-corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
         |src| typed(&prelude, src),
         |d| renumbered_by(d, '?'),
     );
+}
+
+/// A package with definitions `@match_pattern` lets a pattern name
+/// (`tests/views.rs`'s `a_package_may_match_on_another_packages_match_patterns`):
+/// what [`MATCH_PATTERN_PROGRAMS`] are checked with.
+const MATCH_PATTERN_PACKAGE: &str = "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n\n@pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n\n@match_pattern\nthree : Nat\nthree = S two\n";
+
+/// Programs matching on [`MATCH_PATTERN_PACKAGE`]'s match patterns from
+/// outside it: by name, covering the cases or not, under a `with`,
+/// qualified; one it does not make `@pub`; and one that does not use it.
+const MATCH_PATTERN_PROGRAMS: &[&str] = &[
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\nname : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\n(name two, name (S (S (S Z))))\n",
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\nname : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\n",
+    "use Util (Nat, two, succ2)\nuse Util.Nat.*\nf : Nat -> Bool -> Int\nf n b with n\n  ... | two = 2\n  ... | succ2 m = 3\n  ... | _ = 0",
+    "use Util (Nat)\nuse Util.Nat.*\nf : Nat -> Int\nf Util.two = 2\nf (Util.succ2 n) = 1\nf _ = 0",
+    "use Util (Nat, three)\nf : Nat -> Int\nf three = 3\nf _ = 0",
+    "f : Int -> Int\nf two = two",
+];
+
+#[test]
+fn boot_matches_on_another_packages_match_patterns_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let modules = vec![(Vec::new(), MATCH_PATTERN_PACKAGE.to_string())];
+    let dep = package_compiled(&prelude, "Util", &modules).expect("the package checks");
+    let (manifest, files) = manifest("Util", &modules);
+    let mut extra = vec![("_prelude.txt".to_string(), source.to_string()), ("_Util.txt".to_string(), manifest)];
+    extra.extend(files);
+    let programs: Vec<(String, String)> =
+        MATCH_PATTERN_PROGRAMS.iter().enumerate().map(|(i, src)| (format!("match-pattern-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Util.txt"],
+        &borrowed(&extra),
+        &programs,
+        |src| typed_with(&prelude, "Util", &dep, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// `@cfg` (`idyllic-parser/src/cfg.rs`), which the corpus has none of: on
+/// every kind of item and on each part that takes one, the equations of a
+/// definition left out with it, `@linear` kept from an item left out, what
+/// is wrong inside a module left out (an item's `@cfg`, not read; a part's,
+/// read as it is parsed), attributes wrong on an item left out, every
+/// condition that cannot be read, and the attributes for a derive (#93)
+/// among a constructor's. Each is read under each of [`cfgs`].
+const CFG_CORNERS: &[&str] = &[
+    // items: signatures and their equations, under opposite conditions
+    "@cfg(windows)\nnewline : String\nnewline = \"\\r\\n\"\n\n@cfg(not(windows))\nnewline : String\nnewline = \"\\n\"\n\nnewline",
+    // constructors, both forms, fields, inline and on their own line, operations, both block forms
+    "data Mode = Plain | @cfg(fast) Turbo\n\nx = Mode.Plain",
+    "data Op : Type where\n  Add : Op\n  @cfg(fast)\n  Mul : Op\n\nx = Op.Add",
+    "data E = @cfg(fast)\n  Turbo | Plain\n\nx = E.Plain",
+    "data E = @cfg(not(fast)) A | @cfg(fast) B\nx = 1",
+    "record Settings = {\n  name : String,\n  @cfg(windows)\n  registryKey : String,\n}\n\ns : Settings\ns = Settings { name = \"x\" }",
+    "record R = { @cfg(windows) a : Int, b : Int }\n\nr = R { b = 1 }",
+    "record R = { @cfg(fast); @cfg(test) a : Int, @cfg(release) b : Int }\nr = R {}",
+    "effect Ask where\n  ask : String -> String\n  @cfg(windows)\n  registry : String -> String\n\nx = 1",
+    "effect E where { @cfg(windows) op : Int; @cfg(not(windows)) @many op2 : Int -> Int }\n\nx = 1",
+    "effect E where\n  @cfg(fast) @many op : Int -> Int\n  @cfg(fast)\n  @many\n  other : () -> ()\nx = 1",
+    // a data type, a trait and an instance, an effect, a `use`, a `@test`, a record
+    "@cfg(windows)\ntrait Sh a where\n  sh : a -> String\n\n@cfg(windows)\ninstance Sh Int where\n  sh n = \"i\"\n\nx = 1",
+    "@cfg(test)\ndata T = A\n@cfg(not(test))\ndata T = B\n@cfg(fast)\neffect F where\n  f : Int\n@cfg(feature = \"gpu\")\nrecord G = { g : Int }\nx = T.B",
+    "@cfg(windows)\nuse Nope (x)\n\ny = 1",
+    "@cfg(test)\n@test\nchecks : () -> ()\nchecks u = u\nx = 1",
+    "@test\n@cfg(test)\nchecks : () -> ()\nchecks u = u\nx = 1",
+    "@cfg(windows)\n@derive(PartialEq)\ndata T = A | B\n\nx = 1",
+    "@pub\n@cfg(release)\ndata T = A\n@cfg(debug)\n@pub\ndata T = B\nx = 1",
+    // modules, kept and left out
+    "@cfg(test)\nmodule Tests where\n  checks : Int\n  checks = 1\n\n@cfg(not(test))\nmodule Tests where\n  checks : Int\n  checks = 2\n\nuse Tests (checks)\n\nchecks",
+    "@cfg(windows)\n@pub\nmodule M where\n  f = 1\nx = 1",
+    "module M where\n  @cfg(fast)\n  f : Int\n  f = 1\n  @cfg(not(fast))\n  f : Int\n  f = 2\nx = M.f",
+    // where `@cfg` does not go: an expression, a fixity
+    "@cfg(unix)\ninfixl 6 <+>\n\nx = 1",
+    "x = 1\n\n@cfg(unix)\n2",
+    "@cfg(fast)\n1 + 1",
+    // an upper-case signature, which reads as an expression
+    "@cfg(unix)\nT : Type\nT = Int\n\nx : T\nx = 1",
+    "@cfg(windows)\nT : Type\nT = Int\nx = 1",
+    // the equations of a definition left out go with it; any kept item ends that
+    "@cfg(gpu)\nf : Int -> Int\nf 0 = 1\nf n = n\n\nf : Int -> Int\nf n = 2\n\nf 3",
+    "@cfg(unix)\nf 0 = 1\nf n = n\n\n@cfg(windows)\nf n = 2\n\nf 1",
+    "f : Int -> Int\n@cfg(windows)\nf 0 = 1\nf n = n\n\nf 1",
+    "@cfg(windows)\nf : Int\ng : Int\ng = 1\nf = 2\n\ng",
+    "@cfg(windows)\nf : Int -> Int\nf 0 = 1\n@cfg(unix)\nf n = n\nf 2",
+    "@cfg(windows)\ndata D = D\nf : Int\nf = 1\nf",
+    "@cfg(windows)\nf x = 1\ndata D = D\nf x = 2\nf 1",
+    // `@linear` is the module's, even on an item left out
+    "@cfg(windows)\n@linear\nf : Int\nf = 1\n\nx = 2",
+    // an item's `@cfg` in a module left out is not read; a part's is
+    "@cfg(windows)\nmodule M where\n  @cfg(os = \"linx\")\n  f : Int\n  f = 1\n\nx = 1",
+    "@cfg(windows)\nmodule M where\n  data T = A | @cfg(os = \"linx\") B\n\nx = 1",
+    // attributes wrong on an item left out are still wrong
+    "@cfg(windows)\n@pub\n@pub\nf : Int\nf = 1\n\nx = 1",
+    "1\n@cfg(windows)\nf : Int\nf = 1",
+    // conditions: combinations, words, keys, values
+    "@cfg(all(unix, not(test)))\na : Int\na = 1\n\n@cfg(any(os = \"macos\", arch = \"x86_64\"))\n@cfg(fast)\nb : Int\nb = 10\n\n@cfg(not(all(any(os = \"macos\", arch = \"x86_64\"), fast)))\nb : Int\nb = 20\n\n@cfg(backend = \"glade\")\nc : Int\nc = 200\n\na + b + c",
+    "@cfg(Fast)\na : Int\na = 1\n\n@cfg(mode = \"x\")\nb : Int\nb = 2\n\n@cfg(feature = \"gpu\")\nc : Int\nc = 3\n\n@cfg(gpu)\nd : Int\nd = 4\n\n0",
+    "@cfg(any())\nf : Int\nf = 1\n\n@cfg(all())\ng : Int\ng = 2\n\ng",
+    "@cfg(os = \"lin\\u{75}x\")\nf : Int\nf = 1\n\nf",
+    "@cfg(family = \"unix\")\na = 1\n@cfg(family = \"windows\")\nb = 2\n@cfg(profile = \"release\")\nc = 3\n@cfg(backend = \"silo\")\nd = 4\n@cfg(arch = \"aarch64\")\ne = 5\n@cfg(os = \"ios\")\nf = 6\n@cfg(release)\ng = 7\n@cfg(debug)\nh = 8\n@cfg(Windows)\ni = 9\nx = 0",
+    "@cfg(any(windows, fast, all(test, release)))\nf = 1\nx = 0",
+    "@cfg(unix); x : Int\nx = 1",
+    "@cfg(fast)\n@cfg(test)\nboth = 1\nx = 0",
+    // conditions that cannot be read
+    "@cfg(os = \"linx\")\nx : Int\nx = 1",
+    "data E = Plain | @cfg(arch = \"mips\") Turbo\n\nx = E.Plain",
+    "@cfg(unix, windows)\nx : Int\nx = 1",
+    "@cfg(not())\nf : Int\nf = 1\n\nx = 1",
+    "@cfg(not(unix, windows))\nf = 1\nx = 1",
+    "@cfg(os = linux)\nf : Int\nf = 1\n\nx = 1",
+    "@cfg(os)\nf = 1\nx = 1",
+    "@cfg(feature)\nf = 1\nx = 1",
+    "@cfg(either(unix))\nf = 1\nx = 1",
+    "@cfg(backend = \"jit\")\nf = 1\nx = 1",
+    "@cfg(any(windows, os = \"linx\"))\nf = 1\nx = 1",
+    "@cfg(all(os = \"linx\", windows))\nf = 1\nx = 1",
+    "@cfg(windows)\n@cfg(os = \"linx\")\nf = 1\nx = 1",
+    "@cfg()\nf = 1\nx = 1",
+    "@cfg\nf = 1\nx = 1",
+    "@cfg(os = \"${x}\")\nf = 1\nx = 1",
+    "@cfg(Type)\nf = 1\nx = 1",
+    "record R = { @cfg(os = \"linx\") a : Int }\nx = 1",
+    "effect E where\n  @cfg(arch = \"z\") op : Int\nx = 1",
+    "effect E where { @cfg(windows) op : Int; @cfg(os = \"linx\") op2 : Int }\n\nx = 1",
+    // (a `@cfg` with nothing after it, in a block that then fails)
+    "effect E where { op : Int; @cfg(os = \"linx\") }\nx = 1",
+    "data T = A | @cfg(os = \"linx\")\nx = 1",
+    "@cfg(windows)\nmacro m where\n  x\n\nx = 1",
+    // other attributes, for a derive: on constructors, kept or left out with them, and on items
+    "@derive(Show)\ndata T = @token(\"+\") A | B\n\nx = T.B",
+    "@derive(Show)\ndata T = @token(\"+\") @cfg(fast) A | @cfg(not(fast)) @skip B\n\nx = 1",
+    "data T = @token(\"+\") A | B\n\nx = 1",
+    "data T = @cfg(fast) @token(\"+\") A | B\n\nx = 1",
+    "@derive(PartialEq)\ndata T = @token(\"+\") A | B\nx = 1",
+    "@derive(Show)\ndata T where\n  @token(\"a\", 1, True, 'c', 2.5, ())\n  @cfg(fast)\n  A : T\n  @skip; B : T\nx = 1",
+    "@derive(Show)\n@skip(\"--\")\ndata T = A\nx = 1",
+    "@skip(\"--\")\ndata T = A\nx = 1",
+    "@skip\nf : Int\nf = 1",
+    "@derive(Show, PartialEq)\n@cfg(fast)\n@other()\ndata T = @a @b(1) A\nx = 1",
+    "@derive(Show)\nrecord R = { a : Int }\n@derive(Show)\n@skip\nrecord Q = { b : Int }\nx = 1",
+    "@derive(Show)\n@skip\ntrait C a where\n  m : a -> Int\nx = 1",
+    "@skip\nmodule M where\n  f = 1\nx = 1",
+    "data T = @token(x) A\nx = 1",
+];
+
+/// What [`CFG_CORNERS`] are read under: the harness's configuration, and
+/// others that differ from it in each way a condition asks about.
+fn cfgs() -> Vec<(&'static str, idyllic_parser::Cfg)> {
+    let base = harness_cfg();
+    let other = idyllic_parser::Cfg {
+        os: "windows".to_string(),
+        arch: "aarch64".to_string(),
+        profile: "release".to_string(),
+        backend: "silo".to_string(),
+        ..base.clone()
+    };
+    let mac = idyllic_parser::Cfg { os: "macos".to_string(), ..base.clone() }.with_flags("fast, feature = \"gpu\", mode=x");
+    vec![
+        ("harness", base.clone()),
+        ("fast", base.clone().with_flags("fast")),
+        ("test", idyllic_parser::Cfg { test: true, ..base.clone() }),
+        ("windows", other),
+        ("gpu", base.clone().with_flags("feature=gpu")),
+        ("macos", mac),
+    ]
+}
+
+fn cfg_programs() -> Vec<(String, String)> {
+    CFG_CORNERS.iter().enumerate().map(|(i, src)| (format!("cfg-corner-{i:02}"), src.to_string())).collect()
+}
+
+#[test]
+fn boot_lexes_the_cfg_corners_as_this_compiler_does() {
+    agree_on(boot(), &["tokens"], &[], &cfg_programs(), tokens, |d| d.to_string());
+}
+
+#[test]
+fn boot_parses_the_cfg_corners_as_this_compiler_does() {
+    for (_, cfg) in cfgs() {
+        let key = cfg.key();
+        agree_on(boot(), &["parse", "--cfg", &key], &[], &cfg_programs(), |src| parsed_cfg(src, &cfg), |d| d.to_string());
+    }
+}
+
+#[test]
+fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    for (_, cfg) in cfgs() {
+        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
+        let from = Reading { cfg: cfg.clone(), dir: None };
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &cfg_programs(),
+            |src| renamed_in(&from, &prelude, src),
+            renumbered,
+        );
+        agree_on(
+            boot(),
+            &["scc", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &cfg_programs(),
+            |src| scced_in(&from, &prelude, src),
+            renumbered,
+        );
+    }
+}
+
+#[test]
+fn boot_checks_the_cfg_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    for (_, cfg) in cfgs() {
+        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
+        let from = Reading { cfg: cfg.clone(), dir: None };
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["types", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &cfg_programs(),
+            |src| typed_in(&from, &prelude, src),
+            |d| renumbered_by(d, '?'),
+        );
+    }
+}
+
+/// The prelude is read with the platform alone (`Cfg::platform`): its
+/// `@cfg`s do not see a build's flags, its profile or whether it is a test.
+/// (The prelude has none; this one is given some.)
+#[test]
+fn boot_reads_the_prelude_with_the_platform_as_this_compiler_does() {
+    let source = format!(
+        "{}\n@cfg(fast)\nwhenFast : Int\nwhenFast = 1\n@cfg(not(fast))\nnotFast : Int\nnotFast = 2\n@cfg(any(test, release, feature = \"gpu\"))\nwhenTested : Int\nwhenTested = 3\n@cfg(not(any(test, release, feature = \"gpu\")))\nnotTested : Int\nnotTested = 3\n@cfg(windows)\nonWindows : Int\nonWindows = 4\n@cfg(not(windows))\nnotWindows : Int\nnotWindows = 4\n",
+        idyllic::pipeline::PRELUDE
+    );
+    let programs: Vec<(String, String)> = ["whenFast", "notFast", "whenTested", "notTested", "onWindows", "notWindows"]
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (format!("platform-{i:02}"), format!("x = {x}")))
+        .collect();
+    for (_, cfg) in cfgs() {
+        let prelude = program_cfg(&source, &cfg.platform()).expect("the prelude parses");
+        let from = Reading { cfg: cfg.clone(), dir: None };
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", &source)],
+            &programs,
+            |src| renamed_in(&from, &prelude, src),
+            renumbered,
+        );
+    }
+}
+
+/// A directory of files for `includeStr` to read, made afresh: text with
+/// quotes, a tab, a non-ASCII letter, a CRLF, a NUL and a DEL; a file in a
+/// directory below; an empty one; one that is not UTF-8; and a directory.
+fn embedded_files(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("idyll-boot-embed-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub/deeper")).expect("a scratch directory");
+    std::fs::create_dir_all(dir.join("adir")).expect("a scratch directory");
+    std::fs::write(dir.join("note.txt"), "hello \"there\"\n\tü\r\nnul \0 del \x7f end").unwrap();
+    std::fs::write(dir.join("sub/far.txt"), "far away\n").unwrap();
+    std::fs::write(dir.join("sub/deeper/deep.txt"), "deep down").unwrap();
+    std::fs::write(dir.join("empty.txt"), "").unwrap();
+    std::fs::write(dir.join("bad.bin"), [0x66, 0x6f, 0xff, 0xfe, 0x6f]).unwrap();
+    std::fs::write(dir.join("code.txt"), "${not a hole} \\n {}").unwrap();
+    dir
+}
+
+/// `includeStr` (#126), in the renamer: a file's text read beside the
+/// program's (`--dir`), from a directory below or above, an absolute path,
+/// in a module written inside the file; and where it is not one, a name
+/// in scope by that name, of one's own, a `use`d one, a local, a parameter,
+/// a pattern's; and what is wrong: no path, a path not a literal, a file
+/// that is not there, a directory, one that is not UTF-8. `{DIR}` is the
+/// directory, whole.
+const EMBED_CORNERS: &[&str] = &[
+    "includeStr \"note.txt\"",
+    "note : String\nnote = includeStr (\"note.txt\")\n\nnote",
+    "includeStr \"note.txt\" ++ \"!\"",
+    "x = includeStr \"sub/far.txt\"\ny = includeStr \"./sub/deeper/deep.txt\"\nz = includeStr \"sub/../note.txt\"\nw = includeStr \"empty.txt\"\nv = includeStr \"code.txt\"\nx",
+    "x = includeStr \"{DIR}/sub/far.txt\"\ny = includeStr \"{DIR}/note.txt\"\nx",
+    "module M where\n  @pub\n  t : String\n  t = includeStr \"sub/far.txt\"\n  module N where\n    u = includeStr \"note.txt\"\nM.t",
+    "f : Int -> String\nf n = if n > 0 then includeStr \"note.txt\" else includeStr \"empty.txt\"\ng = \\x -> includeStr \"sub/far.txt\"\nh = let s = includeStr \"empty.txt\" in s\nf 1",
+    "x = case includeStr \"empty.txt\" of\n  \"\" -> 0\n  _ -> 1\nx",
+    // a name of that name in scope wins
+    "includeStr : String -> String\nincludeStr s = s\n\nincludeStr \"note.txt\"",
+    "let includeStr = \\(s : String) -> s in includeStr \"nope.txt\"",
+    "module M where\n  @pub\n  includeStr : String -> String\n  includeStr s = s\n\nuse M (includeStr)\n\nincludeStr \"nope.txt\"",
+    "case \"a\" of\n  includeStr -> includeStr",
+    "f : (includeStr : String -> String) -> String\nf includeStr = includeStr \"nope.txt\"\n\nf (\\s -> s)",
+    "x : includeStr \"note.txt\"\nx = 1\n\nx",
+    "f : () -> () ! {includeStr \"note.txt\"}\nf u = u\n\n1",
+    "M.includeStr \"note.txt\"",
+    "module M where\n  @pub\n  f : Int\n  f = 1\nincludeStr \"note.txt\"",
+    // what is wrong
+    "includeStr",
+    "x = includeStr\nx \"note.txt\"",
+    "place : String\nplace = \"note.txt\"\n\nincludeStr place",
+    "includeStr $ \"note.txt\"",
+    "includeStr \"${\"note\"}.txt\"",
+    "\"note.txt\" |> includeStr",
+    "includeStr \"note.txt\" \"more\"",
+    "includeStr \"nope.txt\"",
+    "includeStr \"adir\"",
+    "includeStr \"bad.bin\"",
+    "includeStr \"sub\"",
+    "includeStr \"{DIR}/nope.txt\"",
+    "includeStr 3",
+    "@cfg(windows)\nx = includeStr \"nope.txt\"\n@cfg(not(windows))\nx = includeStr \"note.txt\"\nx",
+];
+
+/// [`EMBED_CORNERS`], `{DIR}` written as `dir`.
+fn embed_programs(dir: &std::path::Path) -> Vec<(String, String)> {
+    EMBED_CORNERS
+        .iter()
+        .enumerate()
+        .map(|(i, src)| (format!("embed-corner-{i:02}"), src.replace("{DIR}", &dir.to_string_lossy())))
+        .collect()
+}
+
+#[test]
+fn boot_embeds_as_this_compiler_does() {
+    let dir = embedded_files("files");
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs = embed_programs(&dir);
+    let dir_arg = dir.to_string_lossy().into_owned();
+    // beside the files, and (absolute paths alone agreeing) with no directory
+    for from in [Reading { cfg: harness_cfg(), dir: Some(dir.clone()) }, Reading { cfg: harness_cfg().with_flags("fast"), dir: Some(dir.clone()) }] {
+        let key = from.cfg.key();
+        agree_on(
+            boot(),
+            &["rename", "--cfg", &key, "--dir", &dir_arg, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &programs,
+            |src| renamed_in(&from, &prelude, src),
+            renumbered,
+        );
+        agree_on(
+            boot(),
+            &["scc", "--dir", &dir_arg, "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &programs,
+            |src| scced_in(&from, &prelude, src),
+            renumbered,
+        );
+        agree_on(
+            boot(),
+            &["types", "--cfg", &key, "--prelude", "_prelude.txt", "--dir", &dir_arg],
+            &[("_prelude.txt", source)],
+            &programs,
+            |src| typed_in(&from, &prelude, src),
+            |d| renumbered_by(d, '?'),
+        );
+    }
+    // a trailing `/` on the directory is no different
+    let from = Reading { cfg: harness_cfg(), dir: Some(dir.clone()) };
+    let slashed = format!("{dir_arg}/");
+    agree_on(
+        boot(),
+        &["rename", "--cfg", cfg_key(), "--dir", &slashed, "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| renamed_in(&from, &prelude, src),
+        renumbered,
+    );
+    let absolute: Vec<(String, String)> = programs.iter().filter(|(_, src)| src.contains(&dir_arg) || !src.contains(".txt")).cloned().collect();
+    agree_on(
+        boot(),
+        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &absolute,
+        |src| renamed(&prelude, src),
+        renumbered,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A package's modules each read beside their own file, as the manifest
+/// names it (`PackageSource::module_dir`): the root in `src/`, one below it
+/// in `src/Deep/`, and the module written inside that file with it; and,
+/// under `fast`, a path that goes up from `src/`.
+#[test]
+fn boot_embeds_in_a_package_as_this_compiler_does() {
+    let dir = embedded_files("package");
+    let src = dir.join("src");
+    std::fs::create_dir_all(src.join("Deep")).unwrap();
+    // (each file only where its module is, so that one read from anywhere
+    // else is an error)
+    std::fs::write(src.join("root.txt"), "the root's").unwrap();
+    std::fs::write(src.join("Deep/deep.txt"), "the deep one's").unwrap();
+    let modules: Vec<(Vec<String>, PathBuf, String)> = vec![
+        (Vec::new(), src.join("Main.idl"), "use Deep (deep)\n\nroot : String\nroot = includeStr \"root.txt\"\n\nboth : String\nboth = root ++ deep\n\n@cfg(fast)\nfar : String\nfar = includeStr \"../sub/far.txt\"".to_string()),
+        (vec!["Deep".to_string()], src.join("Deep/Deep.idl"), "@pub\ndeep : String\ndeep = includeStr \"deep.txt\"\n\nmodule Inner where\n  inner : String\n  inner = includeStr \"deep.txt\"".to_string()),
+    ];
+    let mut manifest = "Main\n".to_string();
+    for (path, file, text) in &modules {
+        std::fs::write(file, text).unwrap();
+        let shown = if path.is_empty() { "-".to_string() } else { path.join(".") };
+        manifest.push_str(&format!("{shown} {}\n", file.display()));
+    }
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    for cfg in [harness_cfg(), harness_cfg().with_flags("fast")] {
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["package", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &[("Main".to_string(), manifest.clone())],
+            |_| typed_package(&prelude, "Main", &modules, &cfg),
+            |d| renumbered_by(d, '?'),
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What each program is lowered from, as this compiler checks one to run
+/// (`harness::linked_core`): checked as the program to run, linked with
+/// Std where it uses it, its metavariables solved and what it never uses
+/// left out, and written out as Core, whole.
+#[test]
+fn boot_links_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    agree_on(
+        boot(),
+        &["link", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs(),
+        |src| linked_core(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// What each program is lowered to, as Cut's text (`harness::lowered`):
+/// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
+/// as `pipeline` lowers a program it runs, unmarked, and printed. What
+/// boot/ does not lower yet is `(unsupported ..)`, counted (nothing of the
+/// corpus is); where this compiler refuses one, boot/ refuses it in the
+/// same words. With them, [`VIEW_CORNERS`], which the corpus has none of
+/// yet ([`MATCH_PATTERN_PROGRAMS`] are not: they need a package besides
+/// Std, and this lowers with Std alone).
+#[test]
+fn boot_lowers_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    let mut programs = programs();
+    programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
+    agree_on(
+        boot(),
+        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
+        |src| lowered(&prelude, src),
+        |d| d.to_string(),
+    );
+}
+
+/// What the corpus has none of, lowered: the natives with no primitive
+/// that only Std's `Ffi` and `Process` use (`lower/natives.rs`'s
+/// `make_ffi`), the runtime's tuples made and taken apart.
+const LOWER_CORNERS: &[&str] = &[
+    // a command run with a variable of its own: `envVar`, `processStatus`, `processStdout`, `processStderr`
+    "use Std.Process (Output, runCommand, command, withEnv)\n\nmain : () -> () ! Process\nmain _ = case runCommand (withEnv \"A\" \"b\" (command \"true\")) of\n  Ok o -> if o.status == 0 then () else ()\n  Err e -> ()\n",
+    // a C function called: `ffiArg`, `ffiAnswerInt`, `ffiAnswerText`, `ffiAnswerFloat`
+    "use Std.Ffi as F\n\nmain : () -> () ! Process\nmain _ = case F.own () of\n  Ok lib -> (case F.function lib \"labs\" of\n    Ok f -> (case F.callInt f (F.Arg.Int 3 :: F.Arg.Float 1.5 :: F.Arg.String \"x\" :: Nil) of\n      Ok n -> (case F.callString f Nil of\n        Ok s -> (case F.callFloat f Nil of { Ok x -> (); Err e -> () })\n        Err e -> ())\n      Err e -> ())\n    Err e -> ())\n  Err e -> ()\n",
+];
+
+#[test]
+fn boot_lowers_the_corners_as_this_compiler_does() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let files = prelude_and_std();
+    let programs: Vec<(String, String)> =
+        LOWER_CORNERS.iter().enumerate().map(|(i, src)| (format!("lower-corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
+        &programs,
+        |src| lowered(&prelude, src),
+        |d| d.to_string(),
+    );
+}
+
+#[test]
+#[ignore]
+fn lowering_stats() {
+    let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
+    let dir = std::path::PathBuf::from(std::env::var("STATS_DIR").unwrap_or("/tmp/lowstats".into()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+    for (name, text) in prelude_and_std() {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    std::fs::write(dir.join("_cfg_key"), cfg_key()).unwrap();
+    let only = std::env::var("STATS_ONLY").ok();
+    for (name, src) in programs() {
+        if only.as_ref().is_some_and(|o| !name.starts_with(o.as_str())) {
+            continue;
+        }
+        std::fs::write(dir.join(format!("{name}.idl")), &src).unwrap();
+        let t = std::time::Instant::now();
+        let core = linked_core(&prelude, &src);
+        let cut = lowered(&prelude, &src);
+        let kind = cut.lines().next().unwrap_or("").to_string();
+        let kind = if kind.starts_with('(') { kind } else { "cut".to_string() };
+        *counts.entry(kind).or_default() += 1;
+        std::fs::write(dir.join(format!("{name}.core")), &core).unwrap();
+        std::fs::write(dir.join(format!("{name}.cut")), &cut).unwrap();
+        let ms = t.elapsed().as_millis();
+        if ms > 2000 {
+            eprintln!("slow: {name} {ms}ms");
+        }
+    }
+    eprintln!("{counts:?}");
 }

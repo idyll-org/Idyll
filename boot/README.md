@@ -13,22 +13,35 @@ come here (*front/'s features, to port*, below).
 | Pass | Module | Status |
 | --- | --- | --- |
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
-| Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
-| Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 830 it refuses among them, and 72 corners |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1247 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 77 corners; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
-| Cut | | |
+| Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
+| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 100 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 125 corners |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
+| Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
+| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`) |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1932 programs (boot/'s sources grow
-with it), 81 corners of lexing and parsing, 72 of renaming, those 72 with
-22 more of dependency order, and 77 of checking; 19 of checking as Std,
-with Std's 63 modules; Std, as a package; and 12 of checking with Std.
+checker that the corpus has few of: 1938 programs (boot/'s sources grow
+with it), 144 corners of lexing and parsing, 100 of renaming, those 100
+with 25 more of dependency order, and 113 of checking; 29 of checking as
+Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
+and 6 of checking with a package of match patterns. The corpus has no
+views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
+each pass's (`VIEW_CORNERS` the checker's).
+The corpus has no `@cfg` and no `includeStr`: 83 corners of `@cfg` are
+lexed, and parsed, renamed, put in order and checked under each of 6
+configurations (`tests/boot.rs`'s `cfgs`); 6 of a prelude with `@cfg`s,
+read with the platform alone; 31 of `includeStr`, renamed, put in order
+and checked beside a directory of files made for them (text with every
+kind of character, a file below, an empty one, one that is not UTF-8, a
+directory), with two configurations, with the directory written with a
+`/` after it, and, those whose paths are absolute, with no directory; and
+a package of two files, each reading beside its own, under two.
 A program that does not rename after the prelude alone (it `use`s Std) is
 checked with Std as its dependency, as the driver checks every program.
 
@@ -51,11 +64,26 @@ cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl
 cd boot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 cd boot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
 cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd boot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast' $PWD/f.idl
+cd boot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd boot && idyll run -- link --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd boot && idyll run -- lower --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
 ```
 
 A package is named by a manifest: its name on the first line, then each
 module's path in it (`-` for the root, first) and its file, a line each
 (`tests/support/differential.rs`'s `manifest` writes Std's).
+
+The options come after the pass, in any order. `--cfg KEY` is what `@cfg`
+conditions are tested against, written as `Cfg::key()` writes it
+(`os=..;arch=..;profile=..;backend=..;test=..;flags=a,b`); without it, boot/
+takes a fixed one (`Cfg.fixed`: Linux on x86_64, a debug build on Glade, not
+a test, no flags), which is what the tests give the Rust compiler too
+(`harness_cfg`), not the machine's, since boot/ cannot ask the machine yet.
+The prelude, and a package named `Std`, are read with its platform alone
+(`Cfg::platform`). `--dir DIR` is where the files are, which `includeStr`
+reads beside; without it a path is taken as it is. A package's modules are
+each read beside their file, as the manifest names it.
 
 (`idyll run` runs it where it builds it, so `types` wants its paths whole.)
 
@@ -110,6 +138,26 @@ lexer does. A float is printed from the double it reads as, read to the
 last bit however many digits it has by Std's `Num.Float.fromDecimal` (as
 Rust's `str::parse` reads it) and printed by the runtime's `floatShow`,
 which prints a double as Rust does.
+
+`@cfg(..)` (`Cfg.idl`, `idyllic-parser/src/cfg.rs`) is read where the Rust
+parser reads it: before an item, among its other attributes, and before a
+constructor (either form, among the attributes for a derive, in any
+order), a record's field and an effect's operation (before `@many`). A
+part's is evaluated as it is parsed, so one that cannot be read is an
+error even in a module left out, and a constructor left out takes its
+other attributes with it. An item's is evaluated when the program is
+built (`build`), after the whole parse: a definition's equations after one
+left out go with it, `@linear` on an item left out is still the module's,
+and a module left out is not built, so what is wrong with an item's
+`@cfg` inside it is not found. Several on one item must all hold; a
+condition that cannot be read is an error. The one difference from the
+Rust parser: there, what is wrong with a `@cfg` is kept even when the
+alternative it was read in is given up, and here it is given up with it,
+as `validate`'s errors are. No program tells them apart (a part is read in
+an item that, given up, leaves nothing else to read it); the corners pin
+the nearest ones. Attributes Idyll does not read (`@token("+")`, #93's)
+are read, before an item and a constructor, and are an error unless the
+data type has a derive that is not built in, as the Rust parser has them.
 
 ## The renamer
 
@@ -178,6 +226,15 @@ the prelude is renamed once, and each program starts from a copy of the
 cells it leaves (the maps in them are persistent, so a copy is a cell
 each). What is wrong is counted, not said: a program with anything wrong
 is `(error)`, as on the Rust side.
+
+`includeStr "path"`, where nothing of that name is in scope, is the
+file's text, read while renaming (so renaming has `Fs` among its effects,
+`Renames`), a string literal from then on: the path taken beside the
+directory of the module's file (`moDir`, which a module written inside a
+file has too), an absolute one as it is. What it read is kept
+(`membedded`: the path as read, and the text), for the driver to come,
+which is to record it as the Rust one does, its path made canonical and its
+text a digest, and rebuild what embedded a file that changed.
 
 ## The checker
 
@@ -343,10 +400,28 @@ package is Std: its natives are declared as `natives.rs` declares them,
 each looked up among the natives every back end implements (`Natives.idl`,
 written out from `Native::all()`), held to its run-time arguments, proofs
 and effect (`NativeSignature`), or `UnknownNative`. The prelude's are
-declared the same way. `tests/boot.rs` checks 16 corners of linear types
+declared the same way. `tests/boot.rs` checks 18 corners of linear types
 so, each after `MArray`'s natives and functions, one of natives, and each
-of Std's 62 modules alone: the 17 that use no other module of Std, `MArray`
+of Std's 64 modules alone: the 17 that use no other module of Std, `MArray`
 (a `@linear` module) among them, check as the Rust checker checks them.
+
+*Compact regions* (`compact.rs`, the section after linear types in
+`Elab.idl`): an implicit type parameter of a function type whose result,
+through its arrows and effects, is or holds a `Compact` of something
+mentioning it (`compacts`: `compact`, `compactAdd`'s second, `Std.Compact.make`,
+and whatever else answers a `Compact` of what it is given) is to be given a
+type a region may hold. That is noted where the argument is given, beside the
+linear-type want (`LinearWant`'s `lwWant`, `Compactable`; a parameter may be
+given both), and asked when the definition closes: a function, `Ref`,
+`MArray`, `Task`, `Channel` or `TVar`, reached through boxes, native types'
+arguments and data types' explicit fields that are there at run time (their
+arguments in place of the binders their constructors' results apply bare; a
+data type already being looked into gives only its arguments), is
+`Uncompactable`. A `Compact` itself, and a variable, are fine: a variable is
+checked where it is known, at the call of the function it is a parameter
+of. `tests/boot.rs` checks 10 corners of it as a module of Std, each after
+the natives as `Std.Compact` declares them, and 34 more among the programs
+with Std as their dependency.
 
 **The fifth slice** (`types5`): packages, and Std.
 
@@ -409,8 +484,104 @@ uniques) made it a list: boot/ uses `OrdMap`, the same functions on an AVL
 tree. Std checks in boot/ in about half a minute (in Rust, in twelve
 seconds), and the corpus with it in a minute and a quarter.
 
-What is next: the checker is done; then the lowering to Cut
-(`idyllic-cut`), and then the driver.
+What is next: the checker is done, and the lowering to Cut (below); then
+the driver.
+
+## Linking
+
+What a program is lowered from (`idyllic::pipeline`'s `finish`): the
+program checked as the one to run (`Check.checkEntry`, `check_module`'s
+`entry`: a module with a `main` and no expression runs `main ()`), its
+elaborated Core kept as the Rust checker keeps it (`Packages.Checked`, the
+Rust `TypeCheckResult`: the prelude's top-level definitions and the
+program's as `let`s round its expression, the recursive ones apart, the
+uniques of the `let`s, which are pure, every name's symbol), what each
+placeholder stood for written over and each method of a known instance
+specialized in the recursive definitions too (`Elab.resolveRecDefs`,
+`specializeRecDefs`), and, where it uses Std (`Link.uses`), linked with
+it (`Packages.link`: each package's code, `Packages.Code`, put in the
+slots after those before it, its variables renumbered and its constants
+for others' definitions made the variables they are). Then, as the
+lowering starts: `showInt` kept where the answer is shown, the holes
+solved away, and what nothing uses left out (`Link.prune`, `prune.rs`).
+`IdyllBoot link` writes that Core out whole, every note and name in it,
+as `tests/support/differential.rs`'s `linked_core` does
+(`boot_links_as_this_compiler_does`). A local definition's copy is named
+after the program's own uniques, as the Rust checker names it.
+
+## Cut
+
+`IdyllBoot lower` lowers that program to Cut and writes its text as
+`idyllic-cut`'s `print.rs` does (`Cut.idl`), compared with what
+`idyllic_cut::lower::lower` makes of the same program, unmarked
+(`boot_lowers_as_this_compiler_does`, `harness::lowered`).
+
+`Typer.idl` is `typer.rs`, whole: the type of a term worked out again
+from the notes the elaborator left and the checker's tables, and how a
+value of it is represented (`TRep`), what a head is given and gives back
+(`walk`), the scope inside an alternative with what matching says of the
+variables (`altScope`, `indices`), what a term performs, what an answer
+looks like written out (`shown`). One thing it does not as Rust does: a
+`let`'s value is worked out where it is bound, not when a type first asks
+(boot/ has no lazy slot).
+
+`Lower.idl` is `lower.rs` with `lower/show.rs` and `lower/natives.rs`,
+function for function, in the order of their names (every fresh name is
+numbered as the Rust one numbers it): definitions as `def`s and `val`s,
+terms in continuation-passing style, descriptors for type parameters,
+closures and closures generic in a type, local recursive definitions
+lifted, the rounds that learn what a part made a `def` of its own wants,
+`def`s made of what is under a constructor that holds a type, functions
+given two values at once, partial applications, constructors, `case`,
+handlers and the resumptions of operations with types of their own, values
+put in and taken out of `any`, the natives that are the runtime's
+primitives, the answer shown (data, tuples, strings escaped, arrays), and
+the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+converted: a `Float32`'s the shortest text of the `f32`, widened to the
+`f64` it is (`float32ToFloat`) and printed as one.
+
+*Types that compute*, the second slice: a descriptor worked out when the
+program runs, of a type the typer could not settle. A type `Of b` stuck on
+a variable (`Rep::Stuck`) is described by what the family's definition
+makes of `b` (`describe`, `described`): a `case` on it lowered as the
+program's own are, each alternative giving a descriptor, or a call of the
+family's own `def`, `Of.#rep` (`family`), and a function that only types
+use, called while a type is worked out, is a `def` of its own too
+(`onlyInTypes`, `.#told`). What a family given as an argument, `f :
+Type -> Type`, makes of some types (`Rep::Of`) is its descriptor, or the
+one of those it makes what it is given as, chosen as the program runs
+(`which`, `chosen`, `madeOf`). A record with fields that are types (a
+trait's dictionary with associated types) is passed with a descriptor for
+each (`PmDict`, `recordFields`), and a field's is read off the record
+where nothing passed it (`readOff`); a value of what a family makes comes
+after its descriptor (`PmKeyed`, `bindKey`), captured by a local function
+as well as given to one; a record computed for a function that is told
+the types in it is bound first (`boundFirst`). A function given where one
+of `any` is wanted, or the other way, is made one that takes and gives
+what is wanted (`converted`, a `def` that does it, and `.#of` before it
+where how what it is given is held is worked out), and a function told it
+gives one is applied where it is (`walk.applied`).
+
+The natives the runtime has no primitive for (`lower/natives.rs`) are
+`def`s of the program's own, made the first time each is used:
+`arrayToList`, `arrayFromList`, the mutable arrays on the runtime's
+mutable ones, `stringByteAt`, `threadSpawn` told how the thread's answer
+is held, and the tuples `Std.Ffi` and `Std.Process` hand the runtime.
+
+What the Rust lowering refuses, boot/ refuses in the same words, `(not
+lowered)` and each, with the `def` it is in (`notLowered`, `refuse`,
+`untold`, `holds`). A program it lowers is held to its representations
+before it is given out (`Certain.idl`, `check.rs`'s `certain`): no
+program of the corpus fails that, and none should. `check.rs`'s `check`,
+which asks more and is for the tests, is not ported, nor `flow.rs`, which
+it stands on, nor `copies.rs`.
+
+Nothing of the corpus is left `(unsupported ..)`: boot/ agrees with the
+Rust lowering, byte for byte, on all 827 programs it lowers and the 21 it
+refuses. The natives only Std's `Ffi` and `Process` use, which no program
+of the corpus calls, are held to it in 2 corners (`LOWER_CORNERS`). What
+is left beyond it is what the corpus has none of: a program built to be
+debugged (its positions and names), and what C may call.
 
 ## front/'s features, to port
 
@@ -452,7 +623,7 @@ The order, each step checked before the next:
 1. **The front end**, pass by pass against the Rust compiler: tokens and
    layout (done), the parser (done), the renamer (done), dependency order
    (done), the checker (done, packages and Std among it), the lowering to
-   Cut.
+   Cut (done for the corpus).
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -549,3 +720,16 @@ the language's roadmap. So far:
   a native added or changed in Rust is written out again by
   `IDYLL_BLESS=1 cargo test --release -p idyllic --test natives_table`,
   from `compiler/`.
+- `then`, `with` and `of` are keywords: none can name a variable (`thenS`,
+  `by`, `ofv`).
+- Two definitions of one name in a module (`applyArgs` twice in
+  `Lower.idl`) made the Rust compiler run past 8 GB checking the module,
+  rather than say so: when a build of boot/ eats memory, look for one.
+- A lowering's continuations are closures, `(p : Producer) -> Statement !
+  Checks`, as the Rust lowering's `Then`s are: each moves into the
+  statement it makes, and the fresh names come out in the Rust order.
+- The Rust `Core`'s `==` ignores names (`C.same`), and a port that
+  compares them as well (`Typer.exactly`) tells apart what Rust takes for
+  one: two types read back with different names for one variable were two
+  `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
+  compares by address, names and all is the nearer.

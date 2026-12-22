@@ -2,7 +2,7 @@
 -- for each part, as `compiler/idyllic/tests/support/differential.rs`'s
 -- `w::program` writes the Rust parser's tree.
 
-use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program)
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program)
 use Syntax.Lit.*
 use Syntax.Icit.*
 use Syntax.Visibility.*
@@ -11,6 +11,7 @@ use Syntax.Param.*
 use Syntax.Term.*
 use Syntax.Pat.*
 use Syntax.Rhs.*
+use Syntax.WithClause.*
 use Syntax.Alt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
@@ -200,6 +201,14 @@ rhs : (r : Rhs) -> String ! Div
 rhs (Plain e) = sx ("=" :: term e :: Nil)
 rhs (Guarded gs) = sx ("guards" :: guards gs)
 rhs Impossible = "impossible"
+-- `(with e (wclause ... p rhs) (wclause (f ps) p rhs))`
+rhs (With e cs) = sx ("with" :: term e :: wclauses cs)
+
+wclauses : (cs : List WithClause) -> List String ! Div
+wclauses Nil = Nil
+wclauses (WithClause lhs q r :: rest) =
+  let head = (case lhs of { Nothing -> "..."; Just (f, ps) -> sx (f :: sx (pats ps) :: Nil) }) in
+  sx ("wclause" :: head :: pat q :: rhs r :: Nil) :: wclauses rest
 
 altsOf : (alts : List Alt) -> List String ! Div
 altsOf Nil = Nil
@@ -266,14 +275,15 @@ visLine : (p : (String, Visibility)) -> String
 visLine (x, v) = sx ("vis" :: x :: visibility v :: Nil)
 
 -- A line for each part: whether it is linear, then its uses, data types,
--- effects, declarations, visibilities, `@terminating`s, hints and body,
+-- effects, declarations, visibilities, `@terminating`s, hints, match
+-- patterns and body,
 -- then each module inside it, its own lines indented under it.
 @pub
 program : (p : Program) -> String ! Div
 program p = S.join "\n" (programLines p)
 
 programLines : (p : Program) -> List String ! Div
-programLines p = concatL (headLine p :: mapL useOf p.uses :: lines dataOf p.datas :: lines effectOf p.effects :: decls p.decls :: mapL visLine p.vis :: mapL (tagged "terminating") p.terminating :: mapL (tagged "hint") p.hints :: bodyLine p.body :: moduleLines p.modules :: Nil)
+programLines p = concatL (headLine p :: mapL useOf p.uses :: lines dataOf p.datas :: lines effectOf p.effects :: decls p.decls :: mapL visLine p.vis :: mapL (tagged "terminating") p.terminating :: mapL (tagged "hint") p.hints :: mapL (tagged "match_pattern") p.matchPatterns :: bodyLine p.body :: moduleLines p.modules :: Nil)
 
 headLine : (p : Program) -> List String
 headLine p = sx ("linear" :: (if p.linear then "true" else "false") :: Nil) :: Nil
