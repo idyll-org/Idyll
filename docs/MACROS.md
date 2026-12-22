@@ -31,9 +31,9 @@ one that is rejected. What **(v1)** marks is what is built first.
 Built: procedural macros, called where declarations, expressions and
 patterns go; the tokens (laid-out blocks included); the `Expand` effect; the
 package's bindings, with calls set aside until what they look up is defined;
-`quote!`; pattern macros; expansion in the compiler and the editor; and the
-errors below (`compiler/idyllic/tests/macros.rs`). `@derive(Reflect)` and
-notation come next.
+`quote!`; pattern macros; `@derive(Reflect)`; expansion in the compiler and
+the editor; and the errors below (`compiler/idyllic/tests/macros.rs`).
+Notation comes next.
 
 ## Calls
 

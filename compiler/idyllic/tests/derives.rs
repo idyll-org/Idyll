@@ -224,3 +224,13 @@ fn attributes_are_kept_only_for_a_derive() {
     let builtin = errors("@derive(PartialEq)\ndata T = @label(\"a\") A\n\n1\n");
     assert!(builtin[0].contains("@label is not an attribute Idyll reads"), "{builtin:#?}");
 }
+
+#[test]
+fn reflect_is_a_derive_of_the_standard_library() {
+    let src = "use Std.Macro (deriveReflect)\nuse Std.Macro as M\n\n\
+               @derive(Reflect, PartialEq)\n\
+               data Shape a = Dot | Circle Int | Box a (List a)\n\n\
+               (M.readDatum (M.datumOf (Shape.Box \"lid\" (\"a\" :: Nil))) == Ok (Shape.Box \"lid\" (\"a\" :: Nil)), case (M.readDatum (M.Datum.Tag \"Circle\" Nil) : Result String (Shape Int)) of { Ok s -> \"read\"; Err e -> e })\n";
+    assert_eq!(value(src), "(True, \"expected a Shape, not Circle\")");
+}
+
