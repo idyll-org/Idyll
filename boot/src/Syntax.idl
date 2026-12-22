@@ -77,8 +77,18 @@ data Pat
   | PRecord String (List (String, Pat))
   | PImplicit Icit Pat
 
+-- An equation's right-hand side. `With e cs`: `f n with e`, then a block
+-- of equations each matching what `f`'s equation matched and, after a `|`,
+-- `e` (docs/VIEWS.md).
 @pub
-data Rhs = Plain Term | Guarded (List (Term, Term)) | Impossible
+data Rhs = Plain Term | Guarded (List (Term, Term)) | Impossible | With Term (List WithClause)
+
+-- One equation under a `with`: the name defined, which is the equation's
+-- above, and the patterns for what it matched, or `Nothing` for `...`
+-- (that equation's own patterns, again); the pattern for what `with`
+-- matches; and the right-hand side.
+@pub
+data WithClause = WithClause (Maybe (String, List Pat)) Pat Rhs
 
 @pub
 data Alt = Alt Pat Rhs
@@ -113,7 +123,7 @@ record Effect = { ename : String, eparams : List (String, Maybe Term), ops : Lis
 data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
 
 @pub
-record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, body : Maybe Term, modules : List (String, Program), exports : List (String, String) }
+record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, matchPatterns : List String, body : Maybe Term, modules : List (String, Program), exports : List (String, String) }
 
 use Lit.*
 use Icit.*
@@ -123,6 +133,7 @@ use Param.*
 use Term.*
 use Pat.*
 use Rhs.*
+use WithClause.*
 use Alt.*
 use Clause.*
 use Decl.*

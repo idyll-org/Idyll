@@ -29,7 +29,7 @@
 -- Rust one's, line for line. What is wrong is counted, not said: the tests
 -- compare only whether there was anything.
 
-use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program, tuple)
+use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program, tuple)
 use Syntax.Lit.*
 use Syntax.Icit.*
 use Syntax.Visibility.*
@@ -38,6 +38,7 @@ use Syntax.Param.*
 use Syntax.Term.*
 use Syntax.Pat.*
 use Syntax.Rhs.*
+use Syntax.WithClause.*
 use Syntax.Alt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
@@ -109,6 +110,9 @@ record Rn = {
   rFields : Ref (Map Int (List (String, Int))),
   rVouched : Ref (Map Int Bool),
   rHinted : Ref (Map Int Bool),
+  -- the definitions `@match_pattern` lets a pattern name, this package's
+  -- and those of the packages it depends on
+  rMatchPatterns : Ref (Map Int Bool),
   -- each trait's methods with a default: the method, the default, whether
   -- the method is a function; by the trait's rec type
   rDefaults : Ref (Map Int (List (String, Int, Bool))),
@@ -293,7 +297,7 @@ newRn u = Rn {
   rNext = newRef firstUser, rErrs = newRef 0, rOuter = newRef (globalScope :: Nil), rBase = newRef Nil,
   rImports = newRef M.empty, rOwn = newRef M.empty, rLocals = newRef Nil,
   rCtors = newRef M.empty, rCtorType = newRef M.empty, rTypeNames = newRef M.empty, rTwins = newRef M.empty, rTwinOf = newRef M.empty,
-  rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
+  rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rMatchPatterns = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
   rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
   rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty, rPackage = newRef "Main", rDeps = newRef Nil, rExports = newRef Nil, rEmbedded = newRef Nil }
 
@@ -305,7 +309,7 @@ copyRn r = Rn {
   rImports = newRef (getRef r.rImports), rOwn = newRef (getRef r.rOwn), rLocals = newRef (getRef r.rLocals),
   rCtors = newRef (getRef r.rCtors), rCtorType = newRef (getRef r.rCtorType), rTypeNames = newRef (getRef r.rTypeNames),
   rTwins = newRef (getRef r.rTwins), rTwinOf = newRef (getRef r.rTwinOf), rFields = newRef (getRef r.rFields),
-  rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rDefaults = newRef (getRef r.rDefaults),
+  rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rMatchPatterns = newRef (getRef r.rMatchPatterns), rDefaults = newRef (getRef r.rDefaults),
   rSupers = newRef (getRef r.rSupers), rMethods = newRef (getRef r.rMethods), rLinear = newRef (getRef r.rLinear),
   rInType = newRef (getRef r.rInType), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
   rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers), rPackage = newRef (getRef r.rPackage), rDeps = newRef (getRef r.rDeps), rExports = newRef (getRef r.rExports), rEmbedded = newRef (getRef r.rEmbedded) }
@@ -1269,9 +1273,30 @@ renameClause r pats resultTy rhs =
   let rhs2 = (case rhs of
       Plain e -> HPlain (annotated r e resultTy)
       Guarded gs -> HGuarded (renameGuards r gs resultTy)
-      Impossible -> HImpossible) in
+      Impossible -> HImpossible
+      -- each equation under it matches this one's patterns again (`...`
+      -- is this one's own, renamed again), then one for what `with`
+      -- matches
+      With s cs -> let s2 = renameTerm r s in HWith s2 (renameWithClauses r pats resultTy cs)) in
   let _ = pop r in
   HClause ps rhs2
+
+renameWithClauses : (r : Rn) -> (written : List Pat) -> (resultTy : Maybe Term) -> (cs : List WithClause) -> List HClause ! Renames
+renameWithClauses r written resultTy Nil = Nil
+renameWithClauses r written resultTy (WithClause lhs q rhs :: rest) =
+  let all = appendL (case lhs of { Just (f, ps) -> ps; Nothing -> written }) (q :: Nil) in
+  let c = renameClause r all resultTy rhs in
+  c :: renameWithClauses r written resultTy rest
+
+-- Whether a pattern that is a name, `two`, names a definition
+-- `@match_pattern` lets a pattern name, rather than binding a variable:
+-- where that definition is what the name means in scope.
+namesMatchPattern : (r : Rn) -> (x : String) -> (unbox : Bool) -> (g : Maybe Grade) -> (ty : Maybe Term) -> Bool ! Renames
+namesMatchPattern r x unbox g ty =
+  if unbox or isJustM g or isJustM ty then False
+  else case lookup r x of
+    Just u -> M.member u (getRef r.rMatchPatterns)
+    Nothing -> False
 
 annotated : (r : Rn) -> (e : Term) -> (resultTy : Maybe Term) -> HTerm ! Renames
 annotated r e resultTy =
@@ -1293,7 +1318,7 @@ bindPatterns r Nil acc = acc
 bindPatterns r (p :: rest) acc = bindPatterns r rest (bindPattern r p acc)
 
 bindPattern : (r : Rn) -> (p : Pat) -> (acc : List Id) -> List Id ! Renames
-bindPattern r (PBind (Param x unbox g ty)) acc = bindName r x :: acc
+bindPattern r (PBind (Param x unbox g ty)) acc = if namesMatchPattern r x unbox g ty then acc else bindName r x :: acc
 bindPattern r (PAs x q) acc =
   let i = bindName r x in
   bindPattern r q (i :: acc)
@@ -1306,6 +1331,12 @@ bindPattern r (PRecord name fs) acc = case recordPattern r name fs False of
   Nothing -> acc
 bindPattern r (PImplicit i q) acc = bindPattern r q acc
 bindPattern r p acc = acc
+
+-- Whether the next of the names `bindPatterns` bound is `x`.
+nextNameIs : (names : Ref (List Id)) -> (x : String) -> Bool ! Renames
+nextNameIs names x = case getRef names of
+  Id y u :: rest -> y == x
+  Nil -> False
 
 -- The next of the names `bindPatterns` bound.
 nextName : (names : Ref (List Id)) -> Id ! Renames
@@ -1322,6 +1353,9 @@ renamePatterns r names (p :: rest) =
 -- A pattern, taking the names `bindPatterns` bound for it.
 renamePattern : (r : Rn) -> (names : Ref (List Id)) -> (p : Pat) -> HPat ! Renames
 renamePattern r names (PBind (Param x unbox g ty)) =
+  -- a definition `@match_pattern` lets a pattern name, on its own
+  if namesMatchPattern r x unbox g ty and notB (nextNameIs names x) then renamePattern r names (PCon x Nil)
+  else
   -- annotations, grades and unboxing are only for a single equation of
   -- variables
   let _ = (if unbox or isJustM g or isJustM ty then complain r else ()) in
@@ -1755,12 +1789,14 @@ noteRecords r (d :: rest) ((Id x u, cs) :: names) =
   noteRecords r rest names
 noteRecords r ds names = ()
 
--- The definitions `@terminating` vouches for and `@hint` offers.
+-- The definitions `@terminating` vouches for, `@hint` offers and
+-- `@match_pattern` lets a pattern name.
 noteMarks : (r : Rn) -> (p : Program) -> (defs : List Def) -> () ! Renames
 noteMarks r p Nil = ()
 noteMarks r p (Def eqs (Id x u) sig :: rest) =
   let _ = (if elemS x p.terminating then setRef r.rVouched (M.insert u True (getRef r.rVouched)) else ()) in
   let _ = (if elemS x p.hints then setRef r.rHinted (M.insert u True (getRef r.rHinted)) else ()) in
+  let _ = (if elemS x p.matchPatterns then setRef r.rMatchPatterns (M.insert u True (getRef r.rMatchPatterns)) else ()) in
   let _ = (case cNameOf x p.exports of
       Just c -> if u >= 0 and notB (exported u (getRef r.rExports)) then setRef r.rExports (snoc (getRef r.rExports) (u, c)) else ()
       Nothing -> ()) in
@@ -2050,10 +2086,11 @@ renamePackage base name modules deps first =
   let w = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
   if getRef r.rErrs > 0 then Nothing
   else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers,
-    mpackage = name, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports, membedded = getRef r.rEmbedded })
+    mpackage = name, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports, membedded = getRef r.rEmbedded,
+    mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)) })
 
 emptyProgram : Program
-emptyProgram = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil, exports = Nil }
+emptyProgram = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, matchPatterns = Nil, body = Nothing, modules = Nil, exports = Nil }
 
 anyMentionsVisibility : (ms : List (List String, Program)) -> Bool ! Div
 anyMentionsVisibility Nil = False
@@ -2088,6 +2125,7 @@ takeAllNames r ((x, names) :: rest) =
   let _ = setRef r.rDefaults (insertAll names.pnDefaults (getRef r.rDefaults)) in
   let _ = setRef r.rSupers (insertAll names.pnSupers (getRef r.rSupers)) in
   let _ = setRef r.rMethods (insertAll names.pnMethods (getRef r.rMethods)) in
+  let _ = setRef r.rMatchPatterns (insertAll (truePairs names.pnMatchPatterns) (getRef r.rMatchPatterns)) in
   takeAllNames r rest
 
 insertAll : {a : Type} -> (ps : List (Int, a)) -> (m : Map Int a) -> Map Int a
@@ -2113,7 +2151,18 @@ namesGiven r ms own ds es = PackageNames {
   pnFields = ownIn own (dataUniques ds) (getRef r.rFields),
   pnDefaults = ownIn own (dataUniques ds) (getRef r.rDefaults),
   pnSupers = ownIn own (dataUniques ds) (getRef r.rSupers),
-  pnMethods = ownMethods own (M.toList (getRef r.rMethods)) }
+  pnMethods = ownMethods own (M.toList (getRef r.rMethods)),
+  pnMatchPatterns = ownKeys own (M.toList (getRef r.rMatchPatterns)) }
+
+-- Each key, paired with `True`.
+truePairs : (us : List Int) -> List (Int, Bool)
+truePairs Nil = Nil
+truePairs (u :: rest) = (u, True) :: truePairs rest
+
+-- The keys from `own` on, in order.
+ownKeys : (own : Int) -> (ps : List (Int, Bool)) -> List Int
+ownKeys own Nil = Nil
+ownKeys own ((u, b) :: rest) = if u >= own then u :: ownKeys own rest else ownKeys own rest
 
 pathsOf : (ms : List (List String, Program)) -> List (List String)
 pathsOf Nil = Nil

@@ -467,6 +467,7 @@ checkEntry (Base base ctx00 pc) deps o entry =
   let _ = setRef t.nextUnique (o.oModule.mnext + (getRef base.nextUnique - 1099511627776)) in
   let _ = setRef t.mainUnique (case o.oModule.mmain of { Just u -> u; Nothing -> 0 - 1 }) in
   let m = o.oModule in
+  let _ = T.setMatchPatterns t m.mmatchPatterns in
   let ctx0 = importPackages t ctx00 deps in
   -- (only the prelude and Std may declare natives: what one is, its type
   -- included, is taken at its word)
