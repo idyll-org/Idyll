@@ -1,0 +1,16 @@
+use Std.Collections.List as L
+use Geometry (area)
+
+-- Twice a number.
+double : Int -> Int
+double n = n * 2
+
+all : List Int
+all = L.map double #[1, 2]
+
+@test
+squares : () -> ()
+squares u = let fits = area 3 == 9 in ()
+
+main : () -> ()
+main u = let total = area 2 in ()

@@ -1,0 +1,4 @@
+-- The area of a square.
+@pub
+area : Int -> Int
+area s = s * s
