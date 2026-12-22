@@ -126,7 +126,7 @@ record CtorInfo = { ciName : String, ciData : Int, ciTag : Int, ciParams : Int, 
 -- the level it was defined at, its Core, whether local, where its
 -- definition's variables start.
 @pub
-record RecDef = { rdUnique : Int, rdName : String, rdLvl : Int, rdCore : Core, rdLocal : Bool, rdFrom : Int }
+record RecDef = { rdUnique : Int, rdName : String, rdLvl : Int, rdCore : Core, rdLocal : Bool, rdFrom : Int, rdTy : Maybe Core }
 
 -- What is known of a declared effect: its name, the kinds of its
 -- parameters (each under the ones before), its operations in order.
