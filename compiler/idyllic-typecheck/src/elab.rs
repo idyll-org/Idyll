@@ -333,9 +333,13 @@ impl Checker {
             c.deferred_literals.splice(0..0, l);
             c.postponed.splice(0..0, p);
         };
+        self.autos_waiting.forget();
+        self.literals_waiting.forget();
         self.settle_deferred();
         self.retry_postponed(last);
         put(self, deferred, autos, literals, postponed);
+        self.autos_waiting.forget();
+        self.literals_waiting.forget();
     }
 
     /// Whether `m` is a grade being worked out from a definition's uses, or
@@ -356,7 +360,7 @@ impl Checker {
     /// Solve `m` with `value`, if nothing has yet.
     fn fill(&mut self, m: MetaVar, value: Rc<Value>) {
         if let MetaEntry::Unsolved(info) = &self.metas[m] {
-            self.metas[m] = MetaEntry::Solved(value, info.clone());
+            self.set_solved(m, value, info.clone());
         }
     }
 
@@ -1190,7 +1194,7 @@ impl Checker {
                 if let MetaEntry::Unsolved(info) = &self.metas[j] {
                     let info = info.clone();
                     let value = self.eval(&Default::default(), &Rc::new(Core::GradeLit(g)));
-                    self.metas[j] = MetaEntry::Solved(value, info);
+                    self.set_solved(j, value, info);
                 }
             }
         }
@@ -1291,7 +1295,7 @@ impl Checker {
             let info = info.clone();
             let body = (0..inferred.args).fold(Rc::new(Core::GradeLit(g)), |body, _| Rc::new(Core::Lam("_".into(), body)));
             let value = self.eval(&Default::default(), &body);
-            self.metas[m] = MetaEntry::Solved(value, info);
+            self.set_solved(m, value, info);
         }
         self.solve_joins();
         for w in inferred.waiting {

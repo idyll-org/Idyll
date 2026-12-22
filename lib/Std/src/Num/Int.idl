@@ -28,6 +28,22 @@ max a b = if a < b then b else a
 min : (a : Int) -> (b : Int) -> Int
 min a b = if a < b then a else b
 
+-- `n`, but no lower than `lo` and no higher than `hi`: `clamp 0 10 42` is
+-- 10. (Where `hi` is below `lo`, the answer is `lo`.)
+@pub
+clamp : (lo : Int) -> (hi : Int) -> (n : Int) -> Int
+clamp lo hi n = max lo (min hi n)
+
+-- The next integer up, and the next down; they wrap around at the ends,
+-- as `+` and `-` do.
+@pub
+succ : (n : Int) -> Int
+succ n = n + 1
+
+@pub
+pred : (n : Int) -> Int
+pred n = n - 1
+
 @pub
 compare : (a : Int) -> (b : Int) -> Ordering
 compare a b = if a < b then Less else if a == b then Equal else Greater
@@ -61,6 +77,12 @@ pow base (S e) = base * pow base e
 @pub
 gcd : (a : Int) -> (b : Int) -> Int
 gcd a b = euclid oneTwentyEight (abs a) (abs b)
+
+-- The least common multiple, never negative; 0 if either is. It divides
+-- before it multiplies, so it overflows only when the answer does.
+@pub
+lcm : (a : Int) -> (b : Int) -> Int
+lcm a b = if a == 0 then 0 else if b == 0 then 0 else abs (a / gcd a b * b)
 
 euclid : (fuel : Nat) -> (a : Int) -> (b : Int) -> Int
 euclid Z a b = a

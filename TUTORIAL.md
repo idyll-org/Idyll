@@ -3123,7 +3123,7 @@ The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
 ```idris
-effect Eff = {Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
 with these operations (and `Maybe` and `Result` declared alongside,
@@ -3136,6 +3136,7 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool` |
 | `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
+| `Entropy` | `secureBytes : Int -> Array UInt8`, that many bytes from the operating system's secure generator, for keys, nonces and tokens: never seeded, so no handler of `Random` answers it (`Std.Random` has `secureToken`, `secureInt` and `secureBetween` over it; see [Secure randomness](#secure-randomness)) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
 | `Test` | `fail : String -> ()`, which stops the program (`Std.Test` has the assertions) |
 | `Abort` | `abort : {a : Type} -> String -> a`, which gives up: unhandled, it writes its message to standard error and exits with status 1 |
@@ -3232,7 +3233,7 @@ ask : () -> Int ! Ask
 main () = printInt (ask ())
 
 Error: effects not allowed
-   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Thread}
+   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
 ```
 
 A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
@@ -3249,6 +3250,50 @@ main () = case readLine () of
 ```
 
 In the REPL, defining `main` doesn't run it; `main ()` does.
+
+### Secure randomness
+
+`Random` is for dice, shuffles and simulations: a handler can answer it,
+and `Std.Random.withSeed` does, which is what makes code that rolls dice
+testable. Keys, nonces, salts and session tokens want bytes that nothing
+can make repeat, so they come from an effect of their own, `Entropy`,
+whose one operation, `secureBytes n`, is `n` bytes from the operating
+system's secure generator (`getrandom` on Linux and Android,
+`getentropy` on macOS, `BCryptGenRandom` on Windows). No handler of
+`Random` sees it, so `withSeed` leaves it alone. `Std.Random` has
+`secureToken n` (`n` bytes as `2 * n` lower-case hex digits),
+`secureInt ()` (any `Int`) and `secureBetween lo hi` (from `lo` up to but
+not including `hi`, every one equally likely) over it:
+
+```idris
+use Std.Random (secureToken)
+
+main : () -> () ! Eff
+main () =
+  let salt = secureBytes 16 in
+  putStrLn (secureToken 32)
+```
+
+`Entropy` is in `Eff` and in `Runtime`, so `main` and a thread may
+perform it. The runtime stops the program for a negative count, a count
+past a mebibyte (1048576), or a system that cannot answer, rather than go
+on with a guessable secret.
+
+It is an effect like any other, so a handler can still answer it, which
+is how a test of code that makes keys repeats itself. What the handler
+answers is what every secret beneath it is made of, so never handle it
+outside a test.
+
+```idris
+use Std.Random (secureToken)
+use Std.Bytes (stringToBytes)
+
+-- "4142", every time
+fixed : () -> String
+fixed () = handle secureToken 2 with
+  return t -> t
+  secureBytes n k -> k (stringToBytes "AB")
+```
 
 ### Threads
 
@@ -3744,6 +3789,156 @@ A test is named `Module.test` (a bare `test` in the root module), and
 `idyll test doubl` runs those whose name contains `doubl`; `--exact` only
 the one named so. `idyll build` and `idyll run` leave the tests alone.
 
+### Conditional compilation: `@cfg`
+
+`@cfg(condition)` on a declaration compiles it only where the condition
+holds, as `#[cfg]` does in Rust. Where it does not, the declaration is gone
+before the compiler looks at anything else: it is not checked, and nothing
+can name it. So two definitions of one name are fine, as long as no build
+keeps both. Like `@pub`, it goes on the line before a definition's
+signature (or its first equation, for one without), and is the whole
+definition's:
+
+```idris
+@cfg(windows)
+newline : String
+newline = "\r\n"
+
+@cfg(not(windows))
+newline : String
+newline = "\n"
+
+@cfg(feature = "fancy")
+greet : String -> String
+greet name = "** Hello, " ++ name ++ "! **"
+
+@cfg(not(feature = "fancy"))
+greet : String -> String
+greet name = "Hello, " ++ name ++ "."
+
+@cfg(debug)
+log : String -> () ! Console
+log msg = putStrLn ("[debug] " ++ msg)
+
+@cfg(release)
+log : String -> () ! Console
+log msg = ()
+
+main : () -> () ! Console
+main () =
+  let u = log "starting" in
+  putStr (greet "Ann" ++ newline)
+```
+
+`idyll run` prints `[debug] starting` and then `Hello, Ann.`; `idyll run
+--cfg feature=fancy` prints `** Hello, Ann! **` instead; and `idyll run
+--release` leaves the log line out.
+
+The conditions a build knows:
+
+| Condition | Holds when |
+| --- | --- |
+| `os = "linux"`, `"macos"`, `"windows"`, `"android"`, `"ios"` | the program is built for that system (`--target` says which) |
+| `arch = "x86_64"`, `"aarch64"` | ...for that processor |
+| `family = "unix"`, `"windows"`, or bare `unix` / `windows` | ...for that family of systems |
+| `profile = "debug"`, `"release"`, or bare `debug` / `release` | the build's profile |
+| `backend = "glade"`, `"silo"` | which of Idyll's runtimes runs it |
+| bare `test` | `idyll test` is building the package |
+| `feature = "name"` | the package is built with that feature of its own |
+| any other name, or `name = "value"` | the build turned that flag on |
+
+`all(..)`, `any(..)` and `not(..)` combine them, and several `@cfg`s on one
+declaration must all hold: `@cfg(all(unix, not(test)))`.
+
+**Flags** are yours to name. Turn one on with `--cfg fast` or `--cfg
+feature=gpu` (repeat `--cfg` for more), on `idyll build`, `run` and
+`test`, or for a profile in `Idyll.toml`:
+
+```toml
+[profile.release]
+cfg = "fast, feature=gpu"
+```
+
+A flag nobody turned on is simply off. A built-in name given a value it
+can never have, like `os = "linx"`, is an error that says what it can be,
+so a typo there cannot quietly turn code off; so is a built-in name with no
+value, a bare `os`.
+
+**Features** are the flags a package offers those that build it, as
+Cargo's are. `Idyll.toml` names them under `[features]`; each lists the
+other features of the package it turns on with it, and `default` the ones
+that are on unless a build says not:
+
+```toml
+[features]
+default = ["round"]
+round = []
+fancy = ["round"]     # `fancy` turns `round` on too
+```
+
+In the package's source a feature is asked about as `@cfg(feature =
+"fancy")`. The command line turns on features of the package it builds,
+and a package says which of a dependency's it wants:
+
+```sh
+idyll run --features fancy,loud     # these, and the defaults
+idyll run --no-default-features     # nothing but what is named
+idyll run --all-features            # every one the package has
+```
+
+```toml
+[dependencies]
+Shapes = { path = "../shapes", features = ["fancy"], default-features = false }
+```
+
+A feature is on for a package when anything in the build asks for it: two
+packages that depend on `Shapes` get one `Shapes`, built with what both
+asked for. So a feature should add, and never take away. A name the
+package's `[features]` does not have is an error that lists the ones it
+has; `--cfg feature=gpu` still turns a flag on everywhere without declaring
+it. A package's flags and features are part of what its build is known
+by, so changing one compiles the package again.
+
+`@cfg` goes on any top-level declaration (a definition, `data`, `record`,
+`trait`, `instance`, `effect`, `use`, a `@test`), on the fields of a
+record, the constructors of a data type and the operations of an effect:
+
+```idris
+record Settings = {
+  name : String,
+  @cfg(windows)
+  registryKey : String,
+}
+
+data Mode
+  = Plain
+  | @cfg(fast) Turbo
+```
+
+and on a `module M where`, which leaves the whole module out. That is where
+a package's test-only code goes, like Rust's `#[cfg(test)] mod tests`:
+
+```idris
+@cfg(test)
+module Tests where
+  use Std.Test (assertEq)
+
+  @test
+  doubles : () -> () ! Test
+  doubles u = assertEq (2 * 21) 42 "forty-two"
+```
+
+`test` holds only for the package `idyll test` is testing, not for what it
+depends on. The standard library sees only the platform (`os`, `arch`,
+`family`): it is compiled once for every profile and flag.
+
+A constructor's `@cfg` may stand before or after the attributes a derive
+reads (`| @token("+") @cfg(fast) Plus`, docs/ELAB.md), and a constructor
+left out takes them with it. Macros (docs/MACROS.md) are expanded before
+any condition is read: what a macro writes may carry `@cfg`s, but a `@cfg`
+on a `macro name where` is an error, and a macro called inside a
+declaration that is left out still runs.
+
 ## The standard library
 
 Every package has Idyll's standard library, `Std`, with no
@@ -3785,6 +3980,7 @@ is nothing to install.
 | `Std.Collections.HashTable` | `HashTable k v`, a table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
 | `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
+| `Std.Collections.UnionFind` | `UnionFind a`, disjoint sets of `0` to `size - 1`, persistent, each group holding an `a`: `make`, `add`, `find`, `same`, `union`, `unionWith`, `count`, `sizeOf`, `value`, `setValue`, `groups` |
 | `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
 | `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
 | `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
@@ -3795,14 +3991,14 @@ is nothing to install.
 | `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ...; `run "git" #["status"]`, another program run to its end, its `Output`'s `status`, `stdout` and `stderr` kept, `runOk`, `runInherit`, and a `Command` built with `command`, `withArgs`, `withDir` and `withEnv` and run with `runCommand` |
 | `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
 | `Std.Log` | the prelude's `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
-| `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |
+| `Std.Exn` | an effect: `throw` (which fits where any type is wanted), and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure`; for a failure nothing recovers from, the prelude's `abort` |
 | `Std.Ref` | shared mutable cells: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
 | `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
-| `Std.State` | an effect: `get`, `put`, `modify`, and `runState` from a first state |
+| `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Stream` | consumers and transformers of what is yielded: `toVec`, `toList`, `forEach`, `fold`, `sum`, `count`, `take`, `takeWhile`, `first`, `any`, `all`, `find`, `map`, `filter`; and producers, `range`, `repeat`, `iterate`, `ofList`, `ofVec` |
-| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat` |
+| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the prelude's `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
 | `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
 | `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
 | `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
@@ -4562,7 +4758,7 @@ input can still be checked.
 | `use M`, `use M as C`, `use M (a, b)`, `use T.*`, `use T (K)` | names from elsewhere; see [`use`](#use) |
 | `@pub`, `@pub(pkg)`, `@pub(super)` | who outside its module may see a declaration |
 | `main : () -> () ! Eff` | what a program with no expression of its own runs |
-| `Console`, `Fs`, `Process`, `Random`, `Time`, `Test`, `Abort` | the world's effects, which the runtime handles; see [The world and `main`](#the-world-and-main) |
+| `Console`, `Fs`, `Process`, `Random`, `Entropy`, `Time`, `Test`, `Abort` | the world's effects, which the runtime handles; see [The world and `main`](#the-world-and-main) |
 | `Maybe a`, `Result e a` | `Nothing`, `Just x`; `Err e`, `Ok x` |
 | `(a, b)`, `(a, b, c)` | a tuple: the prelude's `Pair a b`, nesting to the right; in a term, a pattern or a type |
 | `record P = { x : Int, y : Int }` | a record: a type of one constructor with named fields, each of which may mention those before it |

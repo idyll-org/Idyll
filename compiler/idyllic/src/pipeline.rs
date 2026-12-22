@@ -174,6 +174,10 @@ pub struct PackageSource {
     /// `idyllic --linear`
     pub linear: bool,
     pub modules: Vec<ModuleFile>,
+    /// What its `@cfg(..)` conditions are tested against: the platform, the
+    /// profile, the flags and the package's features turned on (see
+    /// [`parser::cfg`])
+    pub cfg: parser::Cfg,
 }
 
 /// One module of a package: where it is in the package (the root is the
@@ -189,7 +193,7 @@ impl PackageSource {
     /// A package of one module, the text given.
     pub fn single(name: &str, file: &str, text: &str) -> PackageSource {
         let root = ModuleFile { path: Vec::new(), file: file.to_string(), text: text.to_string() };
-        PackageSource { name: name.to_string(), version: None, linear: false, modules: vec![root] }
+        PackageSource { name: name.to_string(), version: None, linear: false, modules: vec![root], cfg: parser::Cfg::default() }
     }
 }
 
@@ -227,7 +231,7 @@ pub fn load_package(dir: &std::path::Path) -> Result<PackageSource, String> {
         modules.push(ModuleFile { path, file: shown, text });
     }
     modules.swap(0, root);
-    Ok(PackageSource { name, version, linear: false, modules })
+    Ok(PackageSource { name, version, linear: false, modules, cfg: parser::Cfg::default() })
 }
 
 /// `name = "..."` under `[package]`, from an `Idyll.toml`.  (The build system
@@ -333,9 +337,10 @@ pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut
     Lexed { base, end: base + text.len(), tokens }
 }
 
-/// Parse a file lexed, its operators grouped by `fixities`.
-pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
-    match parser::parse_file_with(lexed.base, lexed.end, &lexed.tokens, fixities) {
+/// Parse a file lexed, its operators grouped by `fixities`, and what its
+/// `@cfg`s leave out under `cfg` gone.
+pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cfg, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+    match parser::parse_file_cfg(lexed.base, lexed.end, &lexed.tokens, fixities, cfg) {
         Ok(program) => Some(program),
         Err(errs) => {
             diagnostics.extend(errs);
@@ -882,7 +887,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     // built in parts
     let part_of: Vec<usize> = (0..files.len()).map(|i| parts.iter().position(|p| p.modules.contains(&i)).unwrap_or(0)).collect();
     let programs: Vec<Option<idyllic_ast::Program>> =
-        files.iter().enumerate().map(|(i, f)| parse(f, fixity.parts.get(part_of[i]).unwrap_or(&fixity.whole), &mut diagnostics)).collect();
+        files.iter().enumerate().map(|(i, f)| parse(f, fixity.parts.get(part_of[i]).unwrap_or(&fixity.whole), &package.cfg, &mut diagnostics)).collect();
     let programs: Option<Vec<idyllic_ast::Program>> = if fixities_wrong { None } else { programs.into_iter().collect() };
     let mut asts = match programs {
         Some(asts) => asts,
@@ -906,7 +911,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
 
     // name resolution -> HIR, then SCC / retopologize, then type check
-    let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
+    let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
     // (a module written inside a file whose path another module has is
@@ -920,7 +925,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     }
     // read whole: every module with every module's fixities
     let asts: Vec<idyllic_ast::Program> = if parts.len() > 1 {
-        match files.iter().map(|f| parse(f, &fixity.whole, &mut diagnostics)).collect::<Option<Vec<_>>>() {
+        match files.iter().map(|f| parse(f, &fixity.whole, &package.cfg, &mut diagnostics)).collect::<Option<Vec<_>>>() {
             Some(whole) => whole,
             None => asts,
         }
@@ -1017,7 +1022,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     // every module with every module's fixities, as a package read whole is
     let asts: Vec<idyllic_ast::Program> = files
         .iter()
-        .map(|f| match parse(f, &fixity.whole, &mut diagnostics) {
+        .map(|f| match parse(f, &fixity.whole, &package.cfg, &mut diagnostics) {
             Some(program) => program,
             None => idyllic_ast::Program {
                 datas: Vec::new(),
@@ -1041,7 +1046,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let mut asts = asts;
     let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
     crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
-    let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
+    let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
     // the root first, then each module after those it uses, as the parts
@@ -1118,6 +1123,7 @@ fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, vi
     text(&mut h, &package.name);
     text(&mut h, package.version.as_deref().unwrap_or(""));
     h.write_u8(u8::from(package.linear) | u8::from(visibility) << 1);
+    text(&mut h, &package.cfg.key());
     h.write_usize(first);
     let mut paths = Vec::new();
     for &i in &part.modules {

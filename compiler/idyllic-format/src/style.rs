@@ -188,11 +188,27 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         // elsewhere a type is a group of its own, so that its arrows break
         // only if it does not fit: a level in, as a line at the column of
         // what it is the type of would be the next of its block
-        Kind::OpSig => &[Child(&[Kind::OpAttr], false), Child(&[Kind::Lower], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
-        Kind::CtorSig => &[Child(&[Kind::CtorAttr], true), Child(&[Kind::PlainCtor, Kind::ParenCtor], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
+        Kind::OpSig => &[
+            Child(&[Kind::AttrLine], true),
+            Child(&[Kind::OpAttr], false),
+            Child(&[Kind::Lower], false),
+            Tok(":"),
+            IndentBy(UNIT, &[GROUPED]),
+        ],
+        // a constructor's attributes a line each where they were written so
+        // (`@cfg(fast)` over it), and the rest on its line
+        Kind::CtorSig => &[
+            Child(&[Kind::AttrLine], true),
+            Group(&[
+                Child(&[Kind::CtorAttr], true),
+                Child(&[Kind::PlainCtor, Kind::ParenCtor], false),
+                Tok(":"),
+                IndentBy(UNIT, &[GROUPED]),
+            ]),
+        ],
         Kind::CtorAttr => &[Tok("@"), TIGHT, Child(&[Kind::Lower], false), TIGHT, Child(&[Kind::AttrArgs], false), LINE],
         Kind::DataKind => &[Tok(":"), IndentBy(UNIT, &[GROUPED])],
-        Kind::FieldDecl => &[Child(&[Kind::Lower], false), Tok(":"), GROUPED],
+        Kind::FieldDecl => &[Child(&[Kind::AttrLine], true), Child(&[Kind::Lower], false), Tok(":"), GROUPED],
         // an attribute is a line of its own
         Kind::AttrLine => &[
             Tok("@"),

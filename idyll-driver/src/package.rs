@@ -38,7 +38,27 @@
 //!
 //! Only the keys that are present are overridden; the rest keep the profile's
 //! built-in meaning (see [`crate::Profile`]). A command-line flag wins over
-//! both.
+//! both. A profile's `cfg = "fast, feature=gpu"` turns those `@cfg` flags on
+//! in every package it builds, as `--cfg` does.
+//!
+//! **Features** are the `@cfg` flags a package offers those that build it,
+//! as Cargo's are: `[features]` names each, with the other features of the
+//! package it turns on, and `default` the ones on unless a build says not.
+//! A dependency says which of another's it wants:
+//!
+//! ```toml
+//! [features]
+//! default = ["round"]
+//! round = []
+//! fancy = ["round"]
+//!
+//! [dependencies]
+//! shapes = { path = "../shapes", features = ["fancy"], default-features = false }
+//! ```
+//!
+//! Which are on is worked out over the whole build (see
+//! [`crate::pipeline::configure`]): a feature is on for a package when
+//! anything in the build asks for it.
 //!
 //! Several packages can share one root manifest as a **workspace** -- one
 //! `target`, one set of profiles, versions and dependencies written once. A
@@ -135,6 +155,19 @@ pub enum DepSource {
 pub struct Dependency {
     pub name: String,
     pub source: DepSource,
+    /// `features = ["fancy"]`: the dependency's features this package wants
+    pub features: Vec<String>,
+    /// `default-features = false` says no to its `default` ones
+    pub default_features: bool,
+}
+
+/// Which of a package's features something in the build asks for.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FeatureAsk {
+    pub features: Vec<String>,
+    pub default_features: bool,
+    /// every feature the package has: `--all-features`
+    pub all: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -148,6 +181,9 @@ pub struct Manifest {
     pub warnings: Vec<String>,
     /// `[profile.<name>]` sections, keyed by profile name.
     pub profiles: HashMap<String, ProfileConfig>,
+    /// `[features]`: each feature, with the other features it turns on;
+    /// `default` among them, if the manifest says which are on by default.
+    pub features: std::collections::BTreeMap<String, Vec<String>>,
     /// Whether the manifest describes a package. Only a workspace's root
     /// manifest can say no: one with a `[workspace]` and no `[package]` is
     /// *virtual*, the members' and nobody else's.
@@ -183,7 +219,7 @@ pub struct WorkspaceManifest {
 /// Every field is optional, and absent means "whatever that profile already
 /// meant" — a manifest that only wants a different backend in release builds
 /// says exactly that and inherits the rest.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProfileConfig {
     /// How the program runs -- see [`crate::profile::Backend`].
     pub backend: Option<crate::profile::Backend>,
@@ -191,6 +227,9 @@ pub struct ProfileConfig {
     /// stacks to `target/<profile>/profile.folded` -- what `--profile-to`
     /// asks of one run.
     pub sample: Option<bool>,
+    /// `cfg = "fast, feature=gpu"`: the `@cfg` flags it turns on, in every
+    /// package of the build but the standard library
+    pub cfg: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -210,6 +249,15 @@ pub struct Package {
     /// `[dependencies]`, which is not always what the dependency calls itself.
     /// Parallel to `deps`.
     pub dep_names: Vec<String>,
+    /// Which of each dependency's features this package wants. Parallel to
+    /// `deps`.
+    pub dep_features: Vec<FeatureAsk>,
+    /// Its `[features]`, as its manifest has them.
+    pub features: std::collections::BTreeMap<String, Vec<String>>,
+    /// What its `@cfg`s are tested against, once the build has worked out
+    /// its flags and features (see [`crate::pipeline::configure`]): until
+    /// then, this system's debug build, with no flags.
+    pub cfg: idyllic_parser::Cfg,
 }
 
 impl Package {
@@ -242,6 +290,7 @@ impl Package {
                     text: m.text.clone(),
                 })
                 .collect(),
+            cfg: self.cfg.clone(),
         }
     }
 }
@@ -649,6 +698,7 @@ impl Builder<'_> {
         // resolve dependencies first so `order` ends up topologically sorted
         let mut dep_ids = Vec::new();
         let mut dep_names: Vec<String> = Vec::new();
+        let mut dep_features: Vec<FeatureAsk> = Vec::new();
         if let Some(m) = &manifest {
             for dep in &m.deps {
                 // (nor is a dependency given its name)
@@ -689,6 +739,7 @@ impl Builder<'_> {
                 }
                 dep_ids.push(self.visit(&dep_path)?);
                 dep_names.push(dep.name.clone());
+                dep_features.push(FeatureAsk { features: dep.features.clone(), default_features: dep.default_features, all: false });
             }
         }
 
@@ -712,6 +763,9 @@ impl Builder<'_> {
             modules,
             deps: dep_ids,
             dep_names,
+            dep_features,
+            features: manifest.as_ref().map(|m| m.features.clone()).unwrap_or_default(),
+            cfg: idyllic_parser::Cfg::default(),
         });
         self.by_root.insert(canon, id);
         self.order.push(id);
@@ -856,16 +910,19 @@ impl Manifest {
                 )),
             }
         }
-        for name in inherits.deps {
+        for (name, more) in inherits.deps {
             match ws.deps.iter().find(|d| d.name == name) {
                 // A path is the root's to resolve; a git source means the same
-                // thing wherever it is read from.
+                // thing wherever it is read from. Its features are the
+                // workspace's, and any more the member asks for.
                 Some(dep) => self.deps.push(Dependency {
                     name,
                     source: match &dep.source {
                         DepSource::Path(p) => DepSource::Path(root.join(p)),
                         git => git.clone(),
                     },
+                    features: dep.features.iter().chain(&more).cloned().collect(),
+                    default_features: dep.default_features,
                 }),
                 None => self.problems.push(format!(
                     "`{}` depends on `{name}` from the workspace, but {} has no \
@@ -894,7 +951,7 @@ impl Manifest {
 
     /// The `[profile.<name>]` section, or an empty one.
     pub fn profile(&self, name: &str) -> ProfileConfig {
-        self.profiles.get(name).copied().unwrap_or_default()
+        self.profiles.get(name).cloned().unwrap_or_default()
     }
 }
 
@@ -935,8 +992,9 @@ fn read_manifest(dir: &Path) -> Option<String> {
 struct Inherits {
     /// `version.workspace = true`.
     version: bool,
-    /// `name = { workspace = true }` or `name.workspace = true`.
-    deps: Vec<String>,
+    /// `name = { workspace = true }` or `name.workspace = true`, with the
+    /// features the member asks for beyond the workspace's.
+    deps: Vec<(String, Vec<String>)>,
 }
 
 /// A deliberately small line-based TOML reader — enough for `[package]` /
@@ -953,6 +1011,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
     let mut says_package = false;
     let mut workspace: Option<WorkspaceManifest> = None;
     let mut inherits = Inherits::default();
+    let mut features: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
 
     for line in logical_lines(text) {
         let line = line.as_str();
@@ -984,15 +1043,16 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         match section.as_str() {
             "dependencies" => {
                 if let Some(dep) = from_workspace(key) {
-                    inherits.deps.push(dep);
+                    inherits.deps.push((dep, Vec::new()));
                 } else if inline_flag(value, "workspace") {
-                    inherits.deps.push(key.to_string());
+                    inherits.deps.push((key.to_string(), dep_features(value).0));
                 } else if let Some(source) = dep_source(value, key, &mut |w| warnings.push(w)) {
-                    deps.push(Dependency {
-                        name: key.to_string(),
-                        source,
-                    });
+                    let (features, default_features) = dep_features(value);
+                    deps.push(Dependency { name: key.to_string(), source, features, default_features });
                 }
+            }
+            "features" => {
+                features.insert(unquote(key).to_string(), string_array(value));
             }
             "package" | "" => {
                 if section.is_empty() && matches!(key, "name" | "version") {
@@ -1025,10 +1085,8 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
             }
             "workspace.dependencies" => {
                 if let Some(source) = dep_source(value, key, &mut |w| warnings.push(w)) {
-                    workspace.get_or_insert_default().deps.push(Dependency {
-                        name: key.to_string(),
-                        source,
-                    });
+                    let (features, default_features) = dep_features(value);
+                    workspace.get_or_insert_default().deps.push(Dependency { name: key.to_string(), source, features, default_features });
                 }
             }
             // `[profile.release]`, `[profile.debug]`, or any other name a
@@ -1048,6 +1106,9 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                             _ => None,
                         }
                     }
+                    // `cfg = "fast, feature=gpu"`, or a list of them
+                    "cfg" if value.trim_start().starts_with('[') => p.cfg.extend(string_array(value)),
+                    "cfg" => p.cfg.extend(idyllic_parser::cfg::flags(&unescape(value.trim()))),
                     // `--native`, as a switch
                     "native" => {
                         p.backend = match unquote(value) {
@@ -1069,6 +1130,7 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
         version,
         deps,
         profiles,
+        features,
         // A manifest with no `[workspace]` is a package's whatever it says,
         // as it always was: the name comes from the directory otherwise.
         is_package: says_package || workspace.is_none(),
@@ -1173,12 +1235,50 @@ fn inline_fields(value: &str) -> Option<Vec<(&str, &str)>> {
     let v = value.trim();
     let inner = v.strip_prefix('{').and_then(|s| s.strip_suffix('}'))?;
     Some(
-        inner
-            .split(',')
+        top_level_commas(inner)
+            .into_iter()
             .filter_map(|kv| kv.split_once('='))
             .map(|(k, v)| (k.trim(), unquote(v)))
             .collect(),
     )
+}
+
+/// `text` cut at each comma that is neither in a string nor in brackets:
+/// the fields of an inline table, one of which may be an array.
+fn top_level_commas(text: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut depth, mut in_str, mut start) = (0i32, false, 0);
+    for (i, c) in text.char_indices() {
+        match c {
+            '"' => in_str = !in_str,
+            '[' if !in_str => depth += 1,
+            ']' if !in_str => depth -= 1,
+            ',' if !in_str && depth == 0 => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&text[start..]);
+    out
+}
+
+/// What a dependency's inline table says of its features:
+/// `features = ["a", "b"]`, and whether `default-features = false` turns
+/// its defaults off.
+fn dep_features(value: &str) -> (Vec<String>, bool) {
+    let fields = inline_fields(value).unwrap_or_default();
+    let features = fields.iter().find(|(k, _)| *k == "features").map(|(_, v)| string_array(v)).unwrap_or_default();
+    let defaults = !fields.iter().any(|(k, v)| matches!(*k, "default-features" | "default_features") && *v == "false");
+    (features, defaults)
+}
+
+/// A quoted TOML string's text: `"fast, feature=\"gpu\""` as
+/// `fast, feature="gpu"`.
+fn unescape(value: &str) -> String {
+    let inner = value.strip_prefix('"').and_then(|v| v.strip_suffix('"')).unwrap_or(value);
+    inner.replace("\\\"", "\"")
 }
 
 /// Read one `[dependencies]` value.

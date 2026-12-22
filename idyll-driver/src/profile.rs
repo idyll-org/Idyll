@@ -98,6 +98,18 @@ pub struct Resolved {
     pub sample: bool,
 }
 
+/// What the manifest governing `path` says of `profile`: its
+/// `[profile.<name>]`, or its workspace root's in a workspace.
+pub fn from_manifest(profile: Profile, path: &Path) -> ProfileConfig {
+    crate::workspace::Workspace::find(path)
+        .ok()
+        .flatten()
+        .map(|ws| ws.manifest)
+        .or_else(|| Manifest::find(path))
+        .map(|m| m.profile(profile.name()))
+        .unwrap_or_default()
+}
+
 impl Resolved {
     /// Just the built-in meaning of `profile`.
     pub const fn new(profile: Profile) -> Resolved {
@@ -114,13 +126,7 @@ impl Resolved {
     /// In a workspace the manifest is the workspace root's, whichever member
     /// `path` names: every member builds with the same profiles.
     pub fn resolve(profile: Profile, path: &Path, flags: ProfileConfig) -> Resolved {
-        let from_manifest = crate::workspace::Workspace::find(path)
-            .ok()
-            .flatten()
-            .map(|ws| ws.manifest)
-            .or_else(|| Manifest::find(path))
-            .map(|m| m.profile(profile.name()))
-            .unwrap_or_default();
+        let from_manifest = from_manifest(profile, path);
         let named = flags.backend.or(from_manifest.backend);
         Resolved {
             profile,
@@ -166,7 +172,7 @@ mod tests {
         let release = Resolved::resolve(Profile::Release, &dir, ProfileConfig::default());
         assert_eq!(release.backend, Backend::Glade);
         assert!(release.backend_named);
-        let flag = ProfileConfig { backend: Some(Backend::Silo), sample: None };
+        let flag = ProfileConfig { backend: Some(Backend::Silo), ..ProfileConfig::default() };
         assert_eq!(Resolved::resolve(Profile::Release, &dir, flag).backend, Backend::Silo);
         std::fs::remove_dir_all(&dir).unwrap();
     }
