@@ -9,6 +9,9 @@
 -- A literal. A character is its code; a float, the text it prints as.
 @pub
 data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Int | LFloat String
+  -- (the checker's: a number read at `Float32`, the text it prints as; an
+  -- integer read at a sized type, the type's builtin and its bits)
+  | LFloat32 String | LWord Int Int
 
 -- How an argument is given: written, worked out, or found by search.
 @pub
@@ -110,7 +113,7 @@ record Effect = { ename : String, eparams : List (String, Maybe Term), ops : Lis
 data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
 
 @pub
-record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, body : Maybe Term, modules : List (String, Program) }
+record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, body : Maybe Term, modules : List (String, Program), exports : List (String, String) }
 
 use Lit.*
 use Icit.*

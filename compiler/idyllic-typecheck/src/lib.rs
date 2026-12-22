@@ -840,8 +840,11 @@ impl TypeError {
                     .label(here, format!("the type of this function is inferred, so nothing holds it to {name}'s second grade"))
                     .help("give the function a signature")
             }
-            TypeErrorKind::NumberTooLarge { number, ty } => Diagnostic::error(format!("{number} does not fit in an {ty}"))
-                .label(here, format!("an {ty} is from {}", number_range(ty))),
+            TypeErrorKind::NumberTooLarge { number, ty } => {
+                // "an Int8", but "a UInt8": said as "you-int"
+                let a = if ty.starts_with('I') { "an" } else { "a" };
+                Diagnostic::error(format!("{number} does not fit in {a} {ty}")).label(here, format!("{a} {ty} is from {}", number_range(ty)))
+            }
             TypeErrorKind::NegativeNumber { number, ty } => Diagnostic::error(format!("{number} is negative, and a {ty} cannot be"))
                 .label(here, format!("a {ty} is a count, from 0 up")),
             TypeErrorKind::GradeTooLarge => {
@@ -918,6 +921,17 @@ impl TypeError {
                 if let Core::Row(labels, tails) = &**allowed {
                     if labels.is_empty() && tails.is_empty() {
                         return d.help(format!("a type with no row means none; say so with ! {effects}"));
+                    }
+                    // What the runtime answers, and `abort` maybe, and
+                    // nothing the program handles: what starts with no
+                    // handlers, a thread's body (`Eff`, `Std.Thread.spawn`)
+                    // as `main` does, or a release (`Runtime`).
+                    let names: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
+                    let has = |n: &str| names.iter().any(|x| x == n);
+                    if tails.is_empty() && has("Thread") && has("Console") {
+                        return d.help(format!(
+                            "nothing handles {effects} here: a thread, as `main`, starts with no handlers, so it may do only what the runtime answers; handle {effects} inside it, or start the thread with Std.Thread.spawnHosted, so that the thread that spawns it performs them for it"
+                        ));
                     }
                 }
                 d
@@ -1404,6 +1418,9 @@ pub struct Checker {
     /// the recursive definitions that are known to terminate, and so unfold
     /// (see [`termination`])
     transparent: HashMap<usize, termination::Unfold>,
+    /// How many times what is in `transparent` has changed: what a type
+    /// reads back as may change with it (see [`auto::DeferredAuto`]).
+    unfoldings: usize,
     /// the program's effects and their operations, by unique
     effects: HashMap<usize, handlers::EffectInfo>,
     ops: HashMap<usize, handlers::OpInfo>,
@@ -1462,6 +1479,12 @@ pub struct Checker {
     /// on its signature's spine (or its lambdas, with none): those that say
     /// no grade have theirs worked out.
     infer_spine: usize,
+    /// where a program built to be debugged was written, if it is one: what
+    /// the elaborator puts its positions from (see [`core::Note::At`])
+    places: Option<Rc<Places>>,
+    /// whether the term being inferred is the function of an application,
+    /// which is no call of its own: only the whole application is
+    in_head: bool,
     /// The names with more than one meaning where they are written, by
     /// node (see [`hir::Module::overloads`]), and the meaning chosen for
     /// each so far.
@@ -1495,7 +1518,24 @@ pub struct Checker {
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
     hint_names: HashMap<usize, String>,
+    /// What a search looks at of each hint, kept from one search to the
+    /// next (see [`auto::HintHeads`]): shared by the copies a search or an
+    /// overloaded name is tried on, as what it keeps is the same for all.
+    hint_heads: Rc<std::cell::RefCell<auto::HintHeads>>,
     deferred_autos: Vec<auto::DeferredAuto>,
+    /// The package's hints declared by their signatures before any
+    /// definition is checked, and not yet checked themselves; the
+    /// top-level group being checked; and each time a search there took
+    /// one of them, the group's definitions with it (see
+    /// [`TypeCheckResult::ahead`]).
+    ahead: HashSet<usize>,
+    top_group: Vec<usize>,
+    ahead_uses: Vec<(usize, usize)>,
+    /// how many of those at the front are known to wait still (see
+    /// [`auto::Waiting`])
+    autos_waiting: auto::Waiting,
+    /// and of the literals (see [`literals`])
+    literals_waiting: auto::Waiting,
     /// the number literals waiting for their types (see [`literals`])
     deferred_literals: Vec<literals::DeferredLiteral>,
     /// the traits' records, this package's and those it depends on
@@ -1700,6 +1740,19 @@ pub struct TypeCheckResult {
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
+    /// Each search that took one of the package's hints before that hint
+    /// was checked, as the definition it was made in and the hint: a
+    /// definition and the hint it needs, which the dependency order did not
+    /// see, as a search finds what nothing names. Hints are declared by
+    /// their signatures before anything is checked, so that what wants one
+    /// finds it whatever order they are written in; but what uses a hint
+    /// that has not been checked yet cannot be trusted to end, or to run,
+    /// as the hint may need it in turn. So when this is not empty the
+    /// module is put in order again with these as dependencies (see
+    /// `idyllic_scc::scc_module_with`), every hint before what needs it
+    /// and a hint and what needs each other in one recursive group, and
+    /// checked again: see `idyllic::pipeline`.
+    pub ahead: Vec<(usize, usize)>,
     /// The checker, kept to work out the types of the program's terms
     /// again for whoever lowers it (see [`typer`]).
     pub typer: typer::Typer,
@@ -1717,6 +1770,39 @@ pub struct TypeCheckResult {
 /// The module is checked against the compiled packages it depends on, which
 /// come in an order where each follows those it depends on.
 pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&packages::CompiledPackage]) -> TypeCheckResult {
+    check_module_placed(m, node_count, entry, deps, None)
+}
+
+/// Where a program to be debugged was written: the span of each node, and
+/// the files the spans are in, each with the range of the address space
+/// that is its. A node in a file with none (the prelude's) has no place.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    pub spans: hir::SpanTable,
+    /// each file, with where it starts and ends among the spans
+    pub files: Vec<(usize, usize, Rc<core::SourceFile>)>,
+}
+
+impl Places {
+    /// Where the node `id` was written, if in a file that has a place.
+    pub fn place(&self, id: hir::NodeId) -> Option<Rc<core::Place>> {
+        let span = self.spans.get(id)?;
+        let (base, _, file) = self.files.iter().find(|(start, end, _)| *start <= span.start && span.end <= *end)?;
+        let start = u32::try_from(span.start - base).ok()?;
+        let end = u32::try_from(span.end - base).ok()?;
+        (start < end).then(|| Rc::new(core::Place { file: file.clone(), start, end, call: false }))
+    }
+}
+
+/// [`check_module`], putting positions in the program where a debugger
+/// stops, if `places` says where it was written (see [`core::Note::At`]).
+pub fn check_module_placed(
+    m: &hir::Module,
+    node_count: usize,
+    entry: bool,
+    deps: &[&packages::CompiledPackage],
+    places: Option<Rc<Places>>,
+) -> TypeCheckResult {
     // the types of what is checked, and of the answer, are printed as the
     // root module reads them (a group of another mode says so as it goes)
     core::print_linear(m.linear_body);
@@ -1740,6 +1826,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         linear_wants: Vec::new(),
         next_key: usize::MAX,
         transparent: HashMap::new(),
+        unfoldings: 0,
         effects: HashMap::new(),
         ops: HashMap::new(),
         seqs: HashMap::new(),
@@ -1758,6 +1845,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         inferred: HashMap::new(),
         joins: Vec::new(),
         infer_spine: 0,
+        places,
+        in_head: false,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),
@@ -1772,7 +1861,13 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new(),
+        hint_heads: Default::default(),
         deferred_autos: Vec::new(),
+        ahead: HashSet::new(),
+        top_group: Vec::new(),
+        ahead_uses: Vec::new(),
+        autos_waiting: Default::default(),
+        literals_waiting: Default::default(),
         deferred_literals: Vec::new(),
         traits: m.datas.iter().filter(|d| d.is_trait).filter_map(|d| d.name.unique).collect(),
         supers: m.supers.clone(),
@@ -1846,6 +1941,9 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
     let effects = tc.effect_shapes(&ctx, &m.effects);
     tc.check_positivity(&shapes.into_iter().chain(effects).collect::<Vec<_>>());
     let ctx = tc.declare_natives(&ctx, &natives, false);
+    // the package's hints, by their signatures, for a search to find
+    // whatever order they are checked in (see `TypeCheckResult::ahead`)
+    let ctx = tc.declare_hints_ahead(&ctx, m);
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
     // binder left to hold the final usage to account.
@@ -2105,6 +2203,7 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         extracts: m.extracts.clone(),
         pure,
         catalog,
+        ahead: std::mem::take(&mut tc.ahead_uses),
         typer: typer::Typer::new(tc),
     }
 }
@@ -2240,6 +2339,14 @@ impl Checker {
         self.next_key
     }
 
+    /// Solve the metavariable `m` as `value`: what waited on it is to be
+    /// looked at again.
+    fn set_solved(&mut self, m: MetaVar, value: Rc<Value>, info: MetaInfo) {
+        self.metas[m] = MetaEntry::Solved(value, info);
+        self.autos_waiting.woken(m);
+        self.literals_waiting.woken(m);
+    }
+
     fn new_meta(&mut self, node: NodeId, origin: MetaOrigin, ty: Option<MetaTy>, spine: Rc<[Lvl]>) -> MetaVar {
         self.metas.push(MetaEntry::Unsolved(MetaInfo { node, origin, ty, spine }));
         self.metas.len() - 1
@@ -2334,7 +2441,7 @@ impl Checker {
         let info = info.clone();
         let none = (0..n).fold(Rc::new(Core::Row(Vec::new(), Vec::new())), |body, _| Rc::new(Core::Lam("_".into(), body)));
         let solution = self.eval(&Default::default(), &none);
-        self.metas[m] = MetaEntry::Solved(solution, info);
+        self.set_solved(m, solution, info);
     }
 
     fn close_rows(&mut self) {
@@ -2378,7 +2485,7 @@ impl Checker {
                     self.error(info.node, TypeErrorKind::UnsolvedMeta(desc.clone()));
                 }
             }
-            self.metas[m] = MetaEntry::Solved(Rc::new(Value::Error), info);
+            self.set_solved(m, Rc::new(Value::Error), info);
         }
     }
 }

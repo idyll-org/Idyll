@@ -472,17 +472,28 @@ fn chain(depth: usize) -> String {
 /// memory that a tree of 3^64 nodes is far beyond. A check that is not
 /// stops the tests here, rather than go on taking memory.
 fn checked_within_bounds(src: String) -> Vec<String> {
-    within_bounds(src, "checking", |src| diags(&pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false })))
+    checked_within(src, std::time::Duration::from_secs(20))
+}
+
+/// The same, within `most_time` and a gigabyte more memory than the
+/// standard library takes.
+fn checked_within(src: String, most_time: std::time::Duration) -> Vec<String> {
+    within(src, "checking", most_time, |src| diags(&pipeline::check(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false })))
 }
 
 /// What `work` makes of `src`, if it is done within 20 seconds and 1 GB more
 /// memory than there was; the tests stop here if it is not.
 fn within_bounds<T: Send + 'static>(src: String, doing: &str, work: fn(&str) -> T) -> T {
+    within(src, doing, std::time::Duration::from_secs(20), work)
+}
+
+/// The same, within `most_time`.
+fn within<T: Send + 'static>(src: String, doing: &str, most_time: std::time::Duration, work: fn(&str) -> T) -> T {
     use std::time::{Duration, Instant};
     // (the standard library compiled first, so as not to count it)
     work("x = 1\n");
     let rss = || std::fs::read_to_string("/proc/self/statm").ok().and_then(|s| s.split_whitespace().nth(1)?.parse::<u64>().ok()).map(|pages| pages * 4096);
-    let (most_time, most_memory) = (Duration::from_secs(20), rss().unwrap_or(0) + (1 << 30));
+    let most_memory = rss().unwrap_or(0) + (1 << 30);
     let (done, finished) = std::sync::mpsc::channel();
     let shown = src.clone();
     std::thread::Builder::new().stack_size(64 << 20).spawn(move || done.send(work(&src))).expect("a thread");
@@ -518,6 +529,118 @@ fn a_recursion_through_a_chain_of_definitions_is_checked_without_spelling_it_out
     // ...and a recursion local to another definition (judged as nested)
     let local = "main : () -> () ! Eff\nmain () =\n  let go : Int -> Int -> Int ! {Console, Fs} = \\n acc -> if n <= 0 then acc else go (n - 1) (f6 acc) in\n  printInt (go 2 1)\n";
     assert_eq!(checked_within_bounds(format!("{}{local}", chain(6))), Vec::<String>::new());
+}
+
+/// `h (h (.. (h t)))`, `h` `depth` times.
+fn nested(h: &str, depth: usize, t: &str) -> String {
+    (0..depth).fold(t.to_string(), |inner, _| format!("{h} ({inner})"))
+}
+
+// The same with one definition, `h x = x * x + x`, inside itself: read back
+// as a tree, `h (h (h t))` spells `t` out three times for each `h`, 3^11 times
+// here, in each of eight; it took three seconds, and more memory than a
+// machine has in Mira's games, which had the sine of a sine.
+#[test]
+fn a_recursion_through_a_definition_that_uses_its_argument_often_is_judged_at_once() {
+    let f = |k: usize| {
+        format!("f{k} : (n : Int) -> Float\nf{k} n = if n <= 0 then 0.0 else {} + f{k} (n - 1)\n\n", nested("h", 11, "toFloat n"))
+    };
+    let src = format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (f0 0)\n", (0..8).map(f).collect::<String>());
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(2)), Vec::<String>::new());
+}
+
+// And so is matching on a value made of one: a solution found for the
+// pattern's variables was read back and evaluated again, as a tree, and so
+// was every definition after it with it (Mira's Nine Greens, its tuples of
+// sums of sines).
+#[test]
+fn matching_on_a_definition_that_uses_its_argument_often_is_done_at_once() {
+    let g = |k: usize| {
+        format!(
+            "g{k} : (p : Bool) -> (t : Float) -> Float\ng{k} p t =\n  let a = {} in\n  let goal = if p then (a, t) else (t, a) in\n  \
+             case goal of\n    (x, y) -> x + y\n\n",
+            nested("h", 11, "t")
+        )
+    };
+    let src = format!("h : Float -> Float\nh x = x * x + x\n\n{}floor (g0 False 0.0)\n", (0..8).map(g).collect::<String>());
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(2)), Vec::<String>::new());
+}
+
+// A recursion that ends is not unfolded on data made of literals alone, to
+// judge another: what it computes from them calls nothing of the other's,
+// and it may be a picture a pixel at a time (Mira's RetroDunk), or a count
+// to a billion, as here.
+#[test]
+fn data_made_of_literals_is_not_computed_to_judge_a_recursion() {
+    let src = "counting : (i : Int) -> (n : Int) -> List Int\n\
+               counting i n = if i < n then i :: counting (i + 1) n else Nil\n\n\
+               spin : (n : Int) -> Int\nspin n = if n <= 0 then 0 else spin (n - 1)\n\n\
+               len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+               f : (n : Int) -> Int\nf n = if n <= 0 then 0 else spin 1000000000 + len (counting 0 13440) + f (n - 1)\n\n\
+               f 0\n";
+    assert_eq!(checked_within(src.to_string(), std::time::Duration::from_secs(2)), Vec::<String>::new());
+    // where a number it computes says how far a recursion goes, or which
+    // way a test goes, it is worked out after all
+    let table = "len : List Int -> Int\nlen Nil = 0\nlen (_ :: rest) = 1 + len rest\n\n\
+                 table : List Int\ntable = #[3, 1, 4, 1, 5]\n\n";
+    let up = "up : (i : Int) -> Int\nup i = if i < len table then up (i + 1) else i\n\n";
+    let down = "down : (n : Int) -> Int\ndown n = if n <= len table then n else down (n - len table)\n\n";
+    let never = "never : (n : Int) -> Int\nnever n = if len table == 0 then never (n + 1) else n\n\n";
+    // (seen to end, they compute in types)
+    let ieq = "data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\n";
+    let t = "a : IEq (up 0) 5\na = IRefl\n\nb : IEq (down 12) 2\nb = IRefl\n\nc : IEq (never 7) 7\nc = IRefl\n";
+    assert_eq!(checked_within_bounds(format!("{table}{up}{down}{never}{ieq}{t}")), Vec::<String>::new());
+}
+
+// A recursion's calls are looked for once in each part of its body that a
+// value shares, for each thing known where it is held (see the tests above).
+// A part held by both branches of an `if` and by its test, an `if` inside
+// another, is not looked at again in each where the branches know nothing
+// new of it: 3^14 times here, or 2^21 where each test is of a parameter and
+// says what the one around it said.
+#[test]
+fn a_call_held_by_each_branch_of_a_test_after_another_is_looked_at_once() {
+    let h = "h : Int -> Int\nh x = if x > 0 then x * 2 else x + 3\n\n";
+    let src = format!("{h}f : (n : Int) -> Int\nf n = if n <= 0 then 0 else {}\n", nested("h", 14, "f (n - 1)"));
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(5)), Vec::<String>::new());
+    // nor in each branch of a split of a parameter: what they bind is not in
+    // the part they share, so which constructor it is says nothing of it
+    let p = "data P = A Int Int | B Int Int\n\nh : P -> Int -> Int\nh s x =\n  case s of\n    P.A a b -> if x > a then x * 2 else x + b\n    P.B a b -> if x < b then x - a else x\n\n";
+    let src = format!("{p}f : P -> (n : Int) -> Int\nf s n = if n <= 0 then 0 else {}\n", nested("h s", 8, "f s (n - 1)"));
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(5)), Vec::<String>::new());
+    // nor where a test of a parameter says again what one around it said
+    let h = "h : Int -> Int -> Int\nh n x = if n > 0 then x * 2 else x + n\n\n";
+    let src = format!("{h}f : (n : Int) -> Int\nf n = if n <= 0 then 0 else {}\n", nested("h n", 21, "f (n - 1)"));
+    assert_eq!(checked_within(src, std::time::Duration::from_secs(5)), Vec::<String>::new());
+}
+
+// A group like Lingua's formatter's, a tuple carried through it, whose bodies
+// hold such a part: nothing in it gets smaller -- what it goes into comes out
+// of a `Vector`, by an index counted up with no test of it -- so it is not
+// seen to end, and that is said at once, where the walk looking for its calls
+// used to run out of memory.
+#[test]
+fn a_group_not_seen_to_end_whose_calls_are_held_in_many_places_is_judged_at_once() {
+    let held = (0..14).fold("leafIn (enclosed all V.empty (leafIn acc) level inner (level + 2))".to_string(), |t, _| format!("step acc ({t})"));
+    let src = format!(
+        "use Std.Collections.Vector as V\nuse Std.Collections.Vector (Vector)\n\n\
+         data Elem = Tok Int | Indent (Vector Elem) | Group (Vector Elem) | Mark Int | NoGroup\n\n\
+         leafIn : (Vector Int, Int, Int) -> Int\nleafIn t =\n  case t of\n    (out, at, done) -> at\n\n\
+         step : (Vector Int, Int, Int) -> Int -> Int\nstep acc x =\n  case acc of\n    (out, at, done) -> if x > at then x * 2 else x + done\n\n\
+         enclosed : Vector Int -> Vector Int -> Int -> Int -> Vector Elem -> Int -> (Vector Int, Int, Int)\n\
+         enclosed all out at done inner columns =\n  case itemsOf all inner columns at done of\n    \
+         (items, at2, done2) -> if V.isEmpty items then (out, at2, done2) else (V.append out items, at2, done2)\n\n\
+         itemStep : Vector Int -> Int -> (Vector Int, Int, Int) -> Elem -> (Vector Int, Int, Int)\nitemStep all level acc e =\n  case e of\n    \
+         Elem.Mark n -> (V.empty, n, level)\n    Elem.NoGroup -> acc\n    Elem.Indent inner -> (V.empty, {held}, level)\n    \
+         Elem.Group inner -> enclosed all V.empty level level inner (level + 1)\n    _ -> acc\n\n\
+         itemsOf : Vector Int -> Vector Elem -> Int -> Int -> Int -> (Vector Int, Int, Int)\n\
+         itemsOf all es level leaf taken = itemsFrom all es level 0 (V.empty, leaf, taken)\n\n\
+         itemsFrom : Vector Int -> Vector Elem -> Int -> Int -> (Vector Int, Int, Int) -> (Vector Int, Int, Int)\n\
+         itemsFrom all es level i acc =\n  case V.get es i of\n    Nothing -> acc\n    Just e -> itemsFrom all es level (i + 1) (itemStep all level acc e)\n"
+    );
+    let got = checked_within(src, std::time::Duration::from_secs(5));
+    let kinds: Vec<&str> = got.iter().map(|e| e.split(':').next().unwrap()).collect();
+    assert_eq!(kinds, ["enclosed may not terminate", "itemStep may not terminate", "itemsOf may not terminate", "itemsFrom may not terminate"], "{got:#?}");
 }
 
 #[test]
@@ -621,5 +744,41 @@ fn of_is_a_name_where_it_ends_no_scrutinee() {
     assert_eq!(
         result(&format!("{of_fn}case (case of 1 of\n  2 -> 3\n  _ -> 4) of\n  3 -> case 5 of\n    of -> of\n  _ -> 0\n")),
         "5 : Int"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A lambda's argument, matched before anything says its type
+// ---------------------------------------------------------------------------
+
+/// `map`'s `a` is worked out from the list after the lambda, so where the
+/// lambda is checked its argument's type is not known yet: a `case` on it is
+/// of the data type its first constructor pattern is of, and so is a part
+/// of what is matched that nothing has said, each clause saying what it can.
+#[test]
+fn a_lambda_matches_its_argument_before_its_type_is_known() {
+    let lists = "use Std.Collections.List as L\n\n\
+                 data Shape = Circle Int | Square Int\n\nuse Shape.*\n\n\
+                 xs : List (Int, Int)\nxs = #[(1, 2), (3, 4)]\n\n\
+                 ms : List (Maybe Int)\nms = #[Just 1, Nothing, Just 3]\n\n\
+                 shs : List Shape\nshs = #[Circle 1, Square 2]\n\n";
+    let cases = [
+        ("L.map (\\p -> case p of (a, b) -> a + b) xs", "3 :: 7 :: Nil : List Int"),
+        ("L.filter (\\m -> case m of Just _ -> True; Nothing -> False) ms", "(Just 1) :: (Just 3) :: Nil : List (Maybe Int)"),
+        ("L.map (\\m -> case m of Nothing -> 0; v@(Just x) -> x) ms", "1 :: 0 :: 3 :: Nil : List Int"),
+        ("L.map (\\s -> case s of Circle r -> r; Square w -> w * w) shs", "1 :: 4 :: Nil : List Int"),
+        ("L.foldl (\\acc p -> case p of (a, b) -> acc + a * b) 0 xs", "14 : Int"),
+        // a tuple of the lambda's arguments: each part of it is worked out
+        ("L.zipWith (\\a b -> case (a, b) of (Just x, Just y) -> x + y; _ -> 0) ms ms", "2 :: 0 :: 6 :: Nil : List Int"),
+        ("L.zipWith (\\a b -> case (a, b) of (_, Nothing) -> 0; (Just x, Just y) -> x * y; (Nothing, Just y) -> y) ms ms", "1 :: 0 :: 9 :: Nil : List Int"),
+        ("L.map (\\s -> case (s, 1) of (Circle r, k) -> r + k; (Square w, k) -> w) shs", "2 :: 2 :: Nil : List Int"),
+    ];
+    for (body, want) in cases {
+        assert_eq!(result(&format!("{lists}{body}\n")), want, "{body}");
+    }
+    // a constructor of another type is still said to be wrong
+    rejects(
+        &format!("{lists}L.map (\\m -> case m of Just x -> x; Ok y -> y) ms\n"),
+        &["Ok is not a constructor of this type: what is being matched has type Maybe ?0"],
     );
 }

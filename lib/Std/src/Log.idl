@@ -16,6 +16,8 @@
 -- collects a block's lines, as a test wants them; `silenced` drops them; and
 -- `atLeast` keeps only those at a level or above, the rest going nowhere.
 
+use Std.Thread (Remote, With, remote)
+
 -- How much a line matters, least first. Its constructors are written
 -- `Level.Debug` and so on: `Debug` alone is the trait.
 @pub
@@ -83,3 +85,11 @@ atLeast : {a : Type} -> (least : Level) -> (body : (u : ()) -> a ! {Log | e}) ->
 atLeast least body = handle body () with
   return x -> x
   logAt n message k -> let u = (if n >= rank least then logAt n message else ()) in k ()
+
+-- `body` on a thread started by `Std.Thread.spawnHosted`, its lines said
+-- by the host `p` reaches, with the host's handlers: those a test captures
+-- are captured, and in the order the host is asked.
+@pub
+forward : {a : Type} -> (p : [] Remote (With Log e)) -> (body : (u : ()) -> a ! {Log | r}) -> a ! {Thread | r}
+forward p body = handle body () with
+  logAt n message k -> k (remote p (\u -> logAt n message))

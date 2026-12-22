@@ -25,20 +25,35 @@ use std::collections::{HashMap, HashSet};
 /// Retopologize a whole module: its top-level groups, and every nested `let`
 /// — in the trailing body and inside the declarations themselves.
 pub fn scc_module(m: Module) -> Module {
+    scc_module_with(m, &[])
+}
+
+/// The same, with each of `extra`, a definition and a hint it needs, as a
+/// dependency of the one on the other, as if it named it: what the checker
+/// found a search to need that nothing names (see the checker's
+/// `TypeCheckResult::ahead`). The hint is checked before what needs it, or
+/// in one recursive group with it if it needs that in turn.
+pub fn scc_module_with(m: Module, extra: &[(usize, usize)]) -> Module {
     // (each top-level group apart: the prelude's definitions all come before
     // the program's)
     // (and the hints before what may want them, which is everything that
-    // they do not need themselves: a search for an auto argument finds only
-    // what has been checked)
+    // they do not need themselves: a search for an auto argument finds a
+    // hint that has not been checked yet only by its signature, and that
+    // makes the module be put in order again with the dependency it found:
+    // see `scc_module_with`)
     // (so are a trait's superclass projections, which a search inside a
     // definition may go through without its naming them)
     let hints = m.hints.clone();
     let early: HashSet<usize> = hints.iter().copied().chain(m.supers.values().flatten().copied()).collect();
+    let mut needs: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &(user, hint) in extra {
+        needs.entry(user).or_default().push(hint);
+    }
     // (a name with more than one meaning mentions every one of them: any
     // may be the one the checker takes, so each comes before it)
     // (wherever it is written: in a definition, a type, or the body)
     MEANINGS.with(|ms| *ms.borrow_mut() = m.overloads.clone());
-    let groups = m.groups.into_iter().flat_map(|g| scc_groups_with(vec![g], &hints, &early)).collect();
+    let groups = m.groups.into_iter().flat_map(|g| scc_groups_with(vec![g], &hints, &early, &needs)).collect();
     // (and a `let` in a type is put in order as one anywhere is)
     let datas = order_datas(m.datas.into_iter().map(scc_data).collect());
     let effects = m.effects.into_iter().map(scc_effect).collect();
@@ -209,16 +224,16 @@ fn order_datas(datas: Vec<DataDecl>) -> Vec<DataDecl> {
 /// renamer's conservative recursive group in place, and a plain nested
 /// `let x = 1` is then wrongly told it needs a signature.)
 fn scc_groups(groups: Vec<BindGroup>) -> Vec<BindGroup> {
-    scc_groups_with(groups, &HashSet::new(), &HashSet::new())
+    scc_groups_with(groups, &HashSet::new(), &HashSet::new(), &HashMap::new())
 }
 
-fn scc_groups_with(groups: Vec<BindGroup>, hints: &HashSet<usize>, early: &HashSet<usize>) -> Vec<BindGroup> {
+fn scc_groups_with(groups: Vec<BindGroup>, hints: &HashSet<usize>, early: &HashSet<usize>, needs: &HashMap<usize, Vec<usize>>) -> Vec<BindGroup> {
     let binds = groups
         .into_iter()
         .flat_map(BindGroup::into_binds)
         .map(|b| Bind { ty: b.ty.map(scc_term), rhs: scc_term(b.rhs), ..b })
         .collect();
-    scc_binds_with(binds, hints, early)
+    scc_binds_with(binds, hints, early, needs)
 }
 
 /// Rewrite every `let` in a term so its groups are dependency-ordered SCCs,
@@ -295,12 +310,12 @@ fn scc_grades(g: GradeAnn) -> GradeAnn {
 /// uses, components come out dependencies-first — the order type checking
 /// wants.  Members of a component keep their source order.
 pub fn scc_binds(binds: Vec<Bind>) -> Vec<BindGroup> {
-    scc_binds_with(binds, &HashSet::new(), &HashSet::new())
+    scc_binds_with(binds, &HashSet::new(), &HashSet::new(), &HashMap::new())
 }
 
 /// The same, with each of `hints` before every binding it does not itself
-/// lead to.
-fn scc_binds_with(binds: Vec<Bind>, hints: &HashSet<usize>, early: &HashSet<usize>) -> Vec<BindGroup> {
+/// lead to, and each binding depending on what `needs` says it needs too.
+fn scc_binds_with(binds: Vec<Bind>, hints: &HashSet<usize>, early: &HashSet<usize>, needs: &HashMap<usize, Vec<usize>>) -> Vec<BindGroup> {
     let index_of: HashMap<usize, usize> = binds
         .iter()
         .enumerate()
@@ -309,11 +324,14 @@ fn scc_binds_with(binds: Vec<Bind>, hints: &HashSet<usize>, early: &HashSet<usiz
     let edges: Vec<Vec<usize>> = binds
         .iter()
         .map(|b| {
+            let more = b.name.unique.and_then(|u| needs.get(&u)).into_iter().flatten().copied();
             let mut deps: Vec<usize> = free_uniques_bind(b)
                 .into_iter()
+                .chain(more)
                 .filter_map(|u| index_of.get(&u).copied())
                 .collect();
             deps.sort_unstable();
+            deps.dedup();
             deps
         })
         .collect();

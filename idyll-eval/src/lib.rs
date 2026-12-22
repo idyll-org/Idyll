@@ -498,7 +498,7 @@ impl Program<'_> {
                 },
                 _ => Ok(Control::Eval(inner.clone(), env)),
             },
-            Core::Runtime(Note::Binds { .. } | Note::Has(_), inner) => Ok(Control::Eval(inner.clone(), env)),
+            Core::Runtime(Note::Binds { .. } | Note::Has(_) | Note::At(_), inner) => Ok(Control::Eval(inner.clone(), env)),
             Core::Lam(_, body) => value(Value::Closure { env, body: body.clone() }),
             Core::App(f, a) => {
                 kont.push(Frame::Arg { arg: a.clone(), env: env.clone() });
@@ -541,6 +541,7 @@ impl Program<'_> {
                 None => stuck("an operation with no handler for it"),
                 Some(Err(Stop::Exit(code))) => Err(EvalError::Exited(code)),
                 Some(Err(Stop::Failed(why))) => Err(EvalError::TestFailed(why)),
+                Some(Err(Stop::Refused(why))) => Err(EvalError::Stopped(why)),
                 Some(Ok(answer)) => Ok(Control::Return(Rc::new(answer_value(answer)))),
             };
         };
@@ -644,6 +645,9 @@ fn answer_value(answer: Answer) -> Value {
             Value::Con { name: name.into(), tag, fields: fields.into_iter().map(|f| Rc::new(answer_value(f))).collect() }
         }
         Answer::Array(items) => Value::Array(items.into_iter().map(|x| Rc::new(answer_value(x))).collect()),
+        Answer::Bytes(bytes) => Value::Array(
+            bytes.into_iter().map(|b| Rc::new(Value::Num(Number::Word(idyllic_builtins::Width::U8, u64::from(b))))).collect(),
+        ),
     }
 }
 

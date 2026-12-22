@@ -3,7 +3,8 @@
 An editor that shows an Idyll file as more than text (Mira's Script panel is
 the first) asks `idyll` about it with the commands here; one that speaks the
 Language Server Protocol starts `idyll lsp` (section 4), which answers from
-the same. Each reads one
+the same; one that speaks the Debug Adapter Protocol starts `idyll dap`
+(section 5). Each reads one
 `.idl` file and writes what it found, as text or, with `--json`, as one JSON
 object. What is wrong with the file never makes a command fail: it is said in
 the output (`"errors"` in the JSON), and the rest is still written, as far as
@@ -157,7 +158,7 @@ is not a choice between rules. These are all there are:
 
 `File`, `Item`, `ModuleDecl`, `AttrLine`, `AttrArgs`, `AttrArg`, `AttrValue`,
 `Line`, `WhereClause`, `Effects`, `Plain`, `Guards`, `Guard`, `WrittenSemi`,
-`LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `PlainCtor`, `ParenCtor`,
+`LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `CtorAttr`, `PlainCtor`, `ParenCtor`,
 `CtorSigs`, `CtorSig`, `RecordDecl`, `FieldDecl`, `TraitDecl`,
 `InstanceDecl`, `InstanceName`, `EffectDecl`, `OpBlock`, `OpSig`, `OpAttr`,
 `EffectAlias`, `UseDecl`, `FixityDecl`, `BareOp`, `ParenOp`, `UseAlias`,
@@ -175,7 +176,14 @@ A few things a reader of the tree wants to know of them:
   or `WrittenSemi` (a `;`) between them. An `Item` is its attributes, an
   `AttrLine` each, then what it declares: a `ModuleDecl` (its items under
   it), `DataDecl`, `RecordDecl`, `TraitDecl`, `InstanceDecl`, `EffectDecl`,
-  `UseDecl`, `FixityDecl`, or a `Line`.
+  `UseDecl`, `FixityDecl`, or a `Line`. A `FieldDecl` or `OpSig` may start
+  with `AttrLine`s of its own (`@cfg(..)` on a line before it). A `Ctor` or
+  `CtorSig` starts with its attributes, `@cfg(..)` and those a derive reads
+  (`@token("+")`) in any order: each a `CtorAttr` where it is on the
+  constructor's line (`| @cfg(fast) Turbo`), or, in a block of signatures,
+  an `AttrLine` where it is on a line of its own. An `AttrArg` is a name or
+  a literal (`"+"`, `1`), then perhaps an `AttrValue` (`= Ctor` or
+  `= "text"`) or its own `AttrArgs` (`all(unix, not(test))`).
 - A `Line` is an equation, a signature, or the program's expression: front/'s
   grammar reads them alike, a term (an `Op`) and then perhaps a `Plain`
   (`= e`) or `Guards`, and perhaps a `WhereClause`. Which it is is told by
@@ -580,6 +588,48 @@ The server watches nothing itself: the editor tells it (as the VS Code
 extension does) when a `.idl` file, an `Idyll.toml` or a lock file changes
 on disk. A module not open is read again; a manifest, a lock, or a module
 made or removed has every package read again.
+
+## 5. `idyll dap`
+
+Idyll's debugger, on standard input and output: the
+[Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/),
+its messages framed as the language server's are. Started with nothing to
+read, it exits at once, with status 0, which is how the VS Code extension
+asks an `idyll` whether it debugs. How the debugger works, and what it does
+not do yet, is `docs/DEBUGGER.md`.
+
+It answers `initialize` itself, and keeps what else comes before `launch`.
+The launch names what to debug: `program`, a package's directory or a
+`.idl` file (the directory `cwd` names, or the current one, when left out),
+and `package`, a member of a workspace, as `idyll run -p` does. It is built
+as `idyll build --debug-info` builds it, with the `debug` profile, on Glade:
+a `"release": true` launch, or a package whose `[profile.debug]` runs on
+Silo, is refused, since native code is not debugged (`"backend": "glade"`
+overrides the manifest). Its Cut is written to
+`target/debug/cut/<Name>.cut` (to a directory of the system's temporary one
+for a file in no package), and the session is handed to `glade dap`, found
+as `idyll run` finds `glade` (`IDYLL_GLADE`, `idyll.glade`, beside `idyll`,
+the path): it is told `initialize` again (its answer is not passed on, the
+editor having had one), the launch with `program` naming the Cut, and what
+was kept; from there every message goes through as it is, both ways, until
+either side ends. The program runs in `cwd`, with `env` added to the
+environment, and is given `args`.
+
+A launch's `entry` debugs one function rather than `main`: `function`, by
+its name, its path in the package (`Math.double`) or its Cut symbol, with
+`file`, the `.idl` file it is in, to choose between two of one name; and
+`args`, its arguments. The function is kept in the Cut whether or not
+`main` uses it. Each argument that is a simple Idyll literal -- an integer,
+a float, a string, a character, `True` or `False`, `()` -- of what the
+parameter takes is written as Cut (`"a\n"`, `-1.5`, `true`, `unit`); any
+other is passed as it is, to be read as Cut. Where the function's type
+says plainly how what it answers is represented (`Int`, `String`, a data
+type, a function), `result` is filled in, so that its value is shown when it
+returns.
+
+A build that fails is a `launch` that fails: what the compiler said, as
+`idyll build` says it, is an `output` event on the debug console's error
+stream, and the answer's message.
 
 ## Speed
 

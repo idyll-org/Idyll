@@ -26,7 +26,7 @@ fn package(root: &str, others: &[(&str, &str)]) -> PackageSource {
         let file = format!("src/{}.idl", path.join("/"));
         modules.push(ModuleFile { path, file, text: (*text).into() });
     }
-    PackageSource { name: "App".into(), version: None, linear: false, modules }
+    PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default(), root: None }
 }
 
 fn run(root: &str, others: &[(&str, &str)]) -> pipeline::Output {
@@ -279,6 +279,19 @@ fn only_std_is_called_std() {
     let _ = std::fs::remove_dir_all(&top);
 }
 
+#[test]
+fn an_instance_is_found_whatever_order_the_modules_come_in() {
+    // modules that use each other, checked as one, whose instances want
+    // each other's, either way round
+    let shapes = "use Shown (Wrap)\nuse Shown.Wrap.*\n\n@pub data Shape = Dot | Around Wrap\n\nuse Shape.*\n\n\
+                  instance Display Shape where\n  display Dot = \"dot\"\n  display (Around w) = \"around \" ++ display w\n";
+    let shown = "use Shapes (Shape)\nuse Shapes.Shape.*\n\n@pub data Wrap = Wrap Int | Inside Shape\n\nuse Wrap.*\n\n\
+                 instance Display Wrap where\n  display (Wrap n) = display n\n  display (Inside s) = \"(\" ++ display s ++ \")\"\n";
+    let root = "use Shapes (Shape)\nuse Shapes.Shape.*\nuse Shown.Wrap.*\n\nmain () = putStrLn (display (Around (Inside (Around (Wrap 3)))))\n";
+    assert_eq!(printed(root, &[("Shapes", shapes), ("Shown", shown)]), "around (around 3)\n");
+    assert_eq!(printed(root, &[("Shown", shown), ("Shapes", shapes)]), "around (around 3)\n");
+}
+
 // ---------------------------------------------------------------------------
 // A module named as the type it gives
 // ---------------------------------------------------------------------------
@@ -311,8 +324,10 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
             .map(|(path, text)| ModuleFile { path: vec![path.to_string()], file: format!("Baler/src/{path}.idl"), text: (*text).into() })
             .chain(std::iter::once(ModuleFile { path: Vec::new(), file: "Baler/src/Lib.idl".into(), text: "@pub\nanswer : Int\nanswer = 42\n".into() }))
             .collect(),
+        cfg: Default::default(),
+        root: None,
     };
-    let deps = pipeline::Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false };
+    let deps = pipeline::Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false, debug_info: None };
     let compiled = pipeline::compile_package_with(&lib, deps, &OPTIONS);
     assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
     let baler = compiled.checked.and_then(|c| c.compiled).expect("compiled");
@@ -325,8 +340,10 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
             version: None,
             linear: false,
             modules: vec![ModuleFile { path: Vec::new(), file: "App/src/Main.idl".into(), text: root.into() }],
+            cfg: Default::default(),
+            root: None,
         };
-        let deps = pipeline::Deps { all: &[&baler], direct: &[("Baler", &baler)], first_unique: 2 << 20, parts: None, tests: None, extracting: false };
+        let deps = pipeline::Deps { all: &[&baler], direct: &[("Baler", &baler)], first_unique: 2 << 20, parts: None, tests: None, extracting: false, debug_info: None };
         let out = pipeline::run_package_with(&app, deps, &OPTIONS, Vec::new());
         assert!(out.diagnostics.is_empty(), "{root}\n{:#?}", diags(&out));
         assert_eq!(out.printed, "82\n", "{root}");

@@ -67,6 +67,12 @@ pub enum RenameError {
     Record { message: String, label: String, span: Span },
     /// `module M where` inside a file, for a module the package has already
     DuplicateModule { path: String, span: Span },
+    /// `includeStr` given something other than a path written out: a name,
+    /// an expression, or nothing
+    IncludeStrPath { span: Span },
+    /// `includeStr "path"` where that file cannot be read: the path it
+    /// looked for, and why
+    IncludeStrUnreadable { path: String, why: String, missing: bool, span: Span },
 }
 
 impl RenameError {
@@ -99,6 +105,13 @@ impl RenameError {
                 Diagnostic::error(format!("{module} has no {name}")).label(*span, "used here")
             }
             RenameError::Record { message, label, span } => Diagnostic::error(message.clone()).label(*span, label.clone()),
+            RenameError::IncludeStrPath { span } => Diagnostic::error("includeStr takes a path written out in full")
+                .label(*span, "not a string literal: the file is read while the program is compiled")
+                .help("write the path itself, as in includeStr \"notes.txt\""),
+            RenameError::IncludeStrUnreadable { path, why, missing, span } => {
+                Diagnostic::error(format!("cannot embed {path}: {why}"))
+                    .label(*span, if *missing { "no such file" } else { "this file cannot be read as text" })
+            }
             RenameError::DuplicateModule { path, span } => Diagnostic::error(format!("the package has a module {path} already"))
                 .label(*span, "a second module of this name")
                 .help("a module inside a file is the module under that file's: give it a name of its own"),
@@ -135,6 +148,23 @@ pub struct RenameResult {
     /// renames (`idyll names`, `idyll rename`). The passes after this one
     /// do not read it.
     pub occurrences: Vec<Occurrence>,
+    /// The files `includeStr` embedded, each as it was read (made absolute
+    /// where it could be) with [`embedded_digest`] of its text: inputs of
+    /// the build that its modules' own text does not show, for a build
+    /// cache to check.
+    pub embedded: Vec<(String, u64)>,
+}
+
+/// The digest a file embedded with `includeStr` is recorded with (see
+/// [`RenameResult::embedded`]): FNV-1a of its text, the same in every
+/// process and on every machine.
+pub fn embedded_digest(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h
 }
 
 /// A name as it is written, and what it was resolved to: its binding, where
@@ -162,11 +192,14 @@ pub struct Occurrence {
 type Scope = HashMap<String, (usize, Span)>;
 
 /// One module of a package: where it sits in the package's tree of modules
-/// (the root is the empty path; `src/Math.idl` is `["Math"]`), and what it
-/// says.
+/// (the root is the empty path; `src/Math.idl` is `["Math"]`), what it
+/// says, and the directory of the file it was read from, which a path given
+/// to `includeStr` is taken in (none: the working directory, as for the
+/// REPL's entries).
 pub struct ModuleSource<'a> {
     pub path: Vec<String>,
     pub program: &'a ast::Program,
+    pub dir: Option<&'a std::path::Path>,
 }
 
 /// What the renamer keeps of each module between its passes.
@@ -176,6 +209,8 @@ struct ModuleState {
     /// dependency's in turn
     package: usize,
     path: Vec<String>,
+    /// the directory of its file, for `includeStr` (see [`ModuleSource`])
+    dir: Option<std::path::PathBuf>,
     /// its own declarations' names
     own: Scope,
     /// what its `use`s bring it
@@ -207,6 +242,8 @@ struct Renamer {
     /// term).  Written with a path, it is whichever the path leads to:
     /// `Pair.Pair` the constructor, `Std.Tuple.Pair` the type
     twins: HashMap<usize, usize>,
+    /// the same, the other way round: each such constructor's type
+    twin_types: HashMap<usize, usize>,
     /// each record's fields, in order, by the record type's unique: each
     /// one's name and its projection's unique (`Point.x`)
     fields: HashMap<usize, Vec<(String, usize)>>,
@@ -264,6 +301,8 @@ struct Renamer {
     /// every name bound or resolved, where it is written (see
     /// [`RenameResult::occurrences`])
     occurrences: Vec<Occurrence>,
+    /// see [`RenameResult::embedded`]
+    embedded: Vec<(String, u64)>,
 }
 
 /// What binding a module's names leaves to do once every module's are bound.
@@ -293,7 +332,7 @@ enum Target {
 /// Rename a whole program, one module: its declarations become the
 /// top-level bindings and its trailing expression, if any, the body.
 pub fn rename_module(prog: &ast::Program, prelude: &ast::Program) -> RenameResult {
-    rename_package("Main", &[ModuleSource { path: Vec::new(), program: prog }], prelude, &[], FIRST_USER_UNIQUE, false)
+    rename_package("Main", &[ModuleSource { path: Vec::new(), program: prog, dir: None }], prelude, &[], FIRST_USER_UNIQUE, false)
 }
 
 /// Rename a package: every module of it at once, so that any may mention
@@ -378,7 +417,10 @@ pub fn rename_part(
     let names = r.scopes[n - 2..].iter().flatten().map(|(x, &(u, _))| (x.clone(), u)).collect();
     r.base = std::mem::take(&mut r.scopes);
     r.visibility_mentioned = part.visibility_mentioned;
-    r.modules = modules.iter().map(|m| ModuleState { path: m.path.clone(), ..ModuleState::default() }).collect();
+    r.modules = modules
+        .iter()
+        .map(|m| ModuleState { path: m.path.clone(), dir: m.dir.map(std::path::Path::to_path_buf), ..ModuleState::default() })
+        .collect();
     // the package's earlier parts: modules of its own, renamed already
     for names in part.siblings {
         for path in &names.modules {
@@ -524,7 +566,7 @@ pub fn rename_part(
         version: None,
         linear_body: linear || modules.first().is_some_and(|m| m.program.linear),
     };
-    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences }
+    RenameResult { module, spans: r.spans, errors: r.errors, occurrences: r.occurrences, embedded: r.embedded }
 }
 
 /// Every module of a package, and each module written inside one of their
@@ -532,10 +574,11 @@ pub fn rename_part(
 /// `Outer.Inner`. One whose path a module has already is an error, and is
 /// left out.
 fn lifted<'a>(modules: &[ModuleSource<'a>], errors: &mut Vec<RenameError>) -> Vec<ModuleSource<'a>> {
-    let mut all: Vec<ModuleSource<'a>> = modules.iter().map(|m| ModuleSource { path: m.path.clone(), program: m.program }).collect();
+    let mut all: Vec<ModuleSource<'a>> =
+        modules.iter().map(|m| ModuleSource { path: m.path.clone(), program: m.program, dir: m.dir }).collect();
     let mut i = 0;
     while i < all.len() {
-        let (path, program) = (all[i].path.clone(), all[i].program);
+        let (path, program, dir) = (all[i].path.clone(), all[i].program, all[i].dir);
         for (name, inner) in &program.modules {
             let mut at = path.clone();
             at.push(name.node.clone());
@@ -543,7 +586,7 @@ fn lifted<'a>(modules: &[ModuleSource<'a>], errors: &mut Vec<RenameError>) -> Ve
                 errors.push(RenameError::DuplicateModule { path: at.join("."), span: name.span });
                 continue;
             }
-            all.push(ModuleSource { path: at, program: inner });
+            all.push(ModuleSource { path: at, program: inner, dir });
         }
         i += 1;
     }
@@ -585,6 +628,7 @@ impl Renamer {
             ctors: HashMap::new(),
             type_names: HashMap::new(),
             twins: HashMap::new(),
+            twin_types: HashMap::new(),
             fields: HashMap::new(),
             terminating: Default::default(),
             tests: Vec::new(),
@@ -608,6 +652,7 @@ impl Renamer {
             overloads: HashMap::new(),
             meanings: None,
             occurrences: Vec::new(),
+            embedded: Vec::new(),
         }
     }
 
@@ -1164,7 +1209,10 @@ impl Renamer {
     fn note_twin(&mut self, ty: usize) {
         let name = &self.type_names[&ty];
         if let Some(&(_, c)) = self.ctors[&ty].iter().find(|(c, _)| c == name) {
-            self.twins.insert(ty, c);
+            if let Some(was) = self.twins.insert(ty, c) {
+                self.twin_types.remove(&was);
+            }
+            self.twin_types.insert(c, ty);
         }
     }
 
@@ -1174,7 +1222,9 @@ impl Renamer {
     fn as_written(&self, u: usize) -> usize {
         let pair = match self.twins.get(&u) {
             Some(&c) => Some((u, c)),
-            None => self.twins.iter().find(|(_, &c)| c == u).map(|(&t, &c)| (t, c)),
+            // (by a map of its own: looking through them all, at each name a
+            // program uses, took time in the square of how many records it has)
+            None => self.twin_types.get(&u).map(|&t| (t, u)),
         };
         match pair {
             Some((t, _)) if self.in_type => t,
@@ -1636,6 +1686,46 @@ impl Renamer {
         }
     }
 
+    /// Whether `f` is `includeStr`, nothing of that name being in scope.
+    fn is_include_str(&self, f: &LTerm) -> bool {
+        matches!(&f.node, ast::Term::Var(x) if x.node == "includeStr") && self.lookup("includeStr").is_none()
+    }
+
+    /// `includeStr "path"` as the text of that file, read now: what the
+    /// program has is a string literal, with no trace at run time that it
+    /// came from anywhere. The path is taken beside the file that wrote it
+    /// (see [`ModuleSource::dir`]), and an absolute one as it is.
+    fn include_str(&mut self, sp: Span, arg: &LTerm) -> hir::Term {
+        let empty = |r: &mut Self| r.node(sp, hir::TermKind::Lit(ast::Lit::Str(String::new())));
+        let ast::Term::Lit(ast::Lit::Str(path)) = &arg.node else {
+            self.errors.push(RenameError::IncludeStrPath { span: arg.span });
+            return empty(self);
+        };
+        let given = std::path::Path::new(path);
+        let dir = self.current.and_then(|c| self.modules[c].dir.clone());
+        let at = match dir {
+            Some(dir) if !given.is_absolute() && !dir.as_os_str().is_empty() => dir.join(given),
+            _ => given.to_path_buf(),
+        };
+        match std::fs::read_to_string(&at) {
+            Ok(text) => {
+                let recorded = std::fs::canonicalize(&at).unwrap_or_else(|_| at.clone());
+                self.embedded.push((recorded.to_string_lossy().into_owned(), embedded_digest(&text)));
+                self.node(sp, hir::TermKind::Lit(ast::Lit::Str(text)))
+            }
+            Err(e) => {
+                let missing = e.kind() == std::io::ErrorKind::NotFound;
+                self.errors.push(RenameError::IncludeStrUnreadable {
+                    path: at.display().to_string(),
+                    why: e.to_string(),
+                    missing,
+                    span: arg.span,
+                });
+                empty(self)
+            }
+        }
+    }
+
     fn rename_term(&mut self, t: &LTerm) -> hir::Term {
         use ast::Term as A;
         use hir::TermKind as H;
@@ -1650,6 +1740,14 @@ impl Renamer {
             // something else
             A::Var(x) if x.node == "otherwise" && self.lookup(&x.node).is_none() => {
                 self.node(sp, H::Lit(ast::Lit::Bool(true)))
+            }
+            // `includeStr "path"`: the file's text, read now, as a literal
+            // (unless something of that name is in scope, which wins as
+            // anything of one's own does)
+            A::App(f, a) if self.is_include_str(f) => self.include_str(sp, a),
+            A::Var(x) if x.node == "includeStr" && self.lookup(&x.node).is_none() => {
+                self.errors.push(RenameError::IncludeStrPath { span: sp });
+                self.node(sp, H::Lit(ast::Lit::Str(String::new())))
             }
             A::Var(x) => {
                 let i = self.use_name(x);

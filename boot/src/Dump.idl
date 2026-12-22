@@ -106,6 +106,8 @@ literal (LBool b) = if b then "(lit True)" else "(lit False)"
 literal (LStr s) = "(lit " ++ quoted s ++ ")"
 literal (LChar c) = "(lit " ++ showChar c ++ ")"
 literal (LFloat f) = "(lit " ++ f ++ ")"
+literal (LFloat32 f) = "(lit " ++ f ++ ")"
+literal (LWord b bits) = "(lit " ++ showInt bits ++ ")"
 
 icit : (i : Icit) -> String
 icit Explicit = "e"

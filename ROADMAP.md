@@ -448,16 +448,42 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   and incremental builds by fingerprint: each package that
   compiled cleanly is kept (serde + postcard) under
   `target/<profile>/incremental`, on a slot of uniques of its own so that
-  one package growing changes no other. Profiles choose the back end: debug
+  one package growing changes no other; the program lowered to Cut is kept
+  under `target/<profile>/cut`, by the fingerprint of the package it is
+  of, and Glade keeps the bytecode it compiles it to beside it (2026-12-21:
+  a second run of `boot/` went from two minutes, nearly all of it lowering
+  and Glade compiling, to a quarter of a second). Profiles choose the back end: debug
   runs on Glade, release builds an executable with Silo into
   `target/release/native/` (falling back to Glade where there is no
   executable to be had, unless Silo was asked for), and an executable is
   rebuilt only when its package's fingerprint changes. Idyll hands the
   program's Cut to `glade` or `silo`, each found by `IDYLL_GLADE` or
   `IDYLL_SILO`, beside `idyll`, or on the path, and Silo links the
-  executable. Left: a debugger, in the Rust driver. The language server is
-  there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
+  executable. The language server is there: `idyll lsp` (2026-12-21,
+  docs/EDITOR.md); and the debugger, `idyll dap` (2026-12-22,
+  docs/DEBUGGER.md).
   (`idyll-driver/tests/`)
+  `includeStr "path"` (2026-12-21, from Meadow): a file's text, read by
+  the renamer, beside the module's own file, into a string literal; a
+  compiled package (and each part of one) records the files it embedded
+  and a digest of each, a cache of it is read back only while they read
+  the same, and its dependents' and its executable's fingerprints take
+  them in, so that editing one rebuilds what it reaches
+  (`compiler/idyllic/tests/embed.rs`, `idyll-driver/tests/incremental.rs`).
+
+- [x] **Conditional compilation, `@cfg(..)`, and package features**
+  (2026-12-21, Meadow's, ported): a declaration, a `module M where`, a
+  record's field, a constructor or an operation is compiled only where its
+  condition holds, and is gone in the parser, before anything else reads
+  it (`idyllic-parser/src/cfg.rs`): `os`, `arch`, `family`/`unix`/
+  `windows`, `profile`/`debug`/`release`, `backend`, `test`, flags and
+  `feature = ".."`, with `all`, `any` and `not`. Flags by `--cfg` or a
+  profile's `cfg = ".."`; `[features]` with `default`, features turning
+  others on, `--features`, `--no-default-features`, `--all-features` and a
+  dependency's `features`/`default-features`, a feature on wherever the
+  build asks for it. A package's flags and features are part of its
+  fingerprint, so a changed flag compiles it again; Std sees only the
+  platform. (`compiler/idyllic/tests/cfg.rs`, `idyll-driver/tests/cfg.rs`)
 
 - [x] **The standard library**, `lib/Std/`: a
   package embedded in the compiler (`compiler/idyllic/src/stdlib.rs`),
@@ -908,6 +934,17 @@ one `Ord` is rejected when used with another (`std.rs`).
   lowerings map to the runtimes' `Log.logAt` (a line on standard error,
   with the time and level, as `IDYLL_LOG` lets it), and `Std.Log` has the
   levels and the handlers `captured`, `silenced` and `atLeast`.
+  Secure randomness is done too (2026-12-21, from Meadow): the prelude's
+  `Entropy`, its one operation `secureBytes`, which both lowerings map to
+  the runtimes' `Entropy.secureBytes` (the operating system's generator,
+  which Glade and Silo already had) and the reference interpreter answers
+  the same way, in `Eff` and `Runtime`; and `Std.Random`'s `secureToken`,
+  `secureInt` and `secureBetween` over it, which `withSeed` leaves alone.
+  Meadow's check of a handler of `Entropy` outside a test (a warning in
+  the package being built, an error in a dependency, `@handlesEntropy` to
+  say it is meant) is not ported: it wants a new attribute, which boot/'s
+  parser and renamer would have to match, and a package's place in its
+  workspace in the checker.
   The operator traits and `effect Eff` are the prelude's own, not Std
   modules (`Eff` has `Log`, `Thread` since
   phase 7's threads, and not yet `Net`, whose runtime's natives are not bound).
@@ -1263,7 +1300,7 @@ shows a type.
   `Channel`, `TVar`, `threadSpawn`, `stmRead`, ...) ending in `Thread`, an
   effect with no operations as `Mut` is, or `Stm`, whose two operations,
   never resumed, `atomically` and `orElse` handle. A spawned function has
-  at most `Runtime`, what the runtime answers (`Eff` without `Abort`), and
+  at most `Eff`, what the runtime answers (`Runtime`) and `abort`, and
   what crosses to a thread is unrestricted. `examples/threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
@@ -1276,11 +1313,28 @@ shows a type.
   by failing it (the native `threadFail`, the runtime's `abort`), so its
   releases run and `await` fails with the message. In the first thread, a
   program that uses releases stops by the runtime's `abort` too, after
-  them. Not yet: `Compact`.
+  them. A thread may use its parent's handlers as a *guest*
+  (2026-12-21): `Thread.spawnHosted` starts it, it asks its host with
+  `Thread.remote` (or a handler that forwards, `Log.forward`,
+  `State.forward`, `Yield.forward`), and the host performs what it asks
+  while it waits in `awaitHosted`, under the handlers around it there; a
+  guest takes `Eff` as `spawn`'s body does, and says it has ended with a
+  release of its own, however it ends. Not yet: `Compact`; and forwarding
+  an operation whose arguments its handler may use only once, as the
+  prelude's are (`putStr`'s string), which would need a way to copy an
+  immutable value out of a linear binding.
 - [ ] **Macros**.
-- [ ] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
+- [x] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
   writes with positions and names, started by `idyll dap` and VS Code's F5
-  (design: `docs/DEBUGGER.md`).
+  (design: `docs/DEBUGGER.md`; 2026-12-22). Breakpoints by line and by
+  function, steps, the stack by Idyll's names, locals with their Idyll
+  types, the handlers in force; one function debugged alone, from the
+  "▶ Debug" link above it, with arguments typed as Idyll literals; a build
+  error shown as the launch's. Not yet: a program that starts threads
+  (Glade's debugger runs one machine), stepping backwards (Glade's
+  `journal`), conditional breakpoints and watches beyond a name, and
+  positions in Std and the prelude, whose functions are shown by name with
+  no source. (`idyll-driver/tests/dap.rs`)
 - [x] **An installer**, `idyllup` (idyll-org/idyllup): `idyllup install`
   (the stable build), `idyllup install nightly` or `edge`, `idyllup
   default` and `idyllup update`, each build a toolchain of its own, with
@@ -1735,6 +1789,10 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
+- [ ] `@cfg(..)` (2026-12-21): read and evaluated as `idyllic-parser`
+  does (`src/cfg.rs`), against a configuration given to boot/. Until then
+  no corpus program and no REPL example of TUTORIAL.md has one (the
+  tutorial's are file listings, which the harness does not read).
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with
@@ -1744,6 +1802,14 @@ native code. `boot/README.md` has it pass by pass.
   `idyllic-rename`, the 805 it refuses among them, and 71 corners of
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
+- [ ] **`includeStr`** in the renamer (the Rust one's since 2026-12-21):
+  `includeStr "path"`, with nothing of that name in scope, is the text of
+  the file beside the module's own (an absolute path as it is), read
+  while renaming, a string literal from then on; any other use of the
+  bare name is an error (`includeStr takes a path written out in full`),
+  and so is a file that cannot be read (`cannot embed <path>: ..`, `no
+  such file`). boot/'s renamer reports it unbound until then, and no
+  program of the corpora uses it.
 - [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
   Tarjan's components over free uniques in the Rust one's order, groups
   made non-recursive as it makes them, superclass projections and hints

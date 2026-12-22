@@ -206,6 +206,12 @@ reverse xs = foldr (\(x : a) (acc : Array a) -> arrayPush acc x) #[;] xs
 range : (lo : Int) -> (hi : Int) -> Array Int
 range lo hi = rangeFrom lo hi #[;]
 
+-- The integers from `lo` up to and including `hi`: none if `hi` is below
+-- `lo`. (`hi` may be the largest `Int`: nothing past it is counted to.)
+@pub
+rangeInclusive : (lo : Int) -> (hi : Int) -> Array Int
+rangeInclusive lo hi = if hi < lo then #[;] else arrayPush (range lo hi) hi
+
 @terminating
 rangeFrom : (i : Int) -> (hi : Int) -> Array Int -> Array Int
 rangeFrom i hi acc = if i < hi then rangeFrom (i + 1) hi (arrayPush acc i) else acc

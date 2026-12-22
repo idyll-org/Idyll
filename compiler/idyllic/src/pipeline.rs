@@ -105,6 +105,14 @@ pub struct Deps<'a> {
     /// (`idyllic --extract`): then it is checked whole, and is a program
     /// with nothing of its own to run if it has no `main`
     pub extracting: bool,
+    /// whether the package is built to be debugged, and where its files
+    /// are: the directory its modules' files are named from (a lone file's
+    /// own). Its Cut then says where each step of it was written and what
+    /// its names are (see [`idyllic_typecheck::core::Note::At`]); a build
+    /// with none is the same program, to the byte, without them. The
+    /// packages it depends on keep what they were compiled with: Std, which
+    /// the compiler carries and has no file of, has none.
+    pub debug_info: Option<&'a std::path::Path>,
 }
 
 /// Which of a package's `@test` definitions `idyll test` runs: those whose
@@ -166,6 +174,14 @@ pub struct PackageSource {
     /// `idyllic --linear`
     pub linear: bool,
     pub modules: Vec<ModuleFile>,
+    /// the directory its modules' `file`s are written relative to, where
+    /// that is not the working directory (`load_package` writes them from
+    /// the package's own): where a path `includeStr` is given is looked for
+    pub root: Option<std::path::PathBuf>,
+    /// What its `@cfg(..)` conditions are tested against: the platform, the
+    /// profile, the flags and the package's features turned on (see
+    /// [`parser::cfg`])
+    pub cfg: parser::Cfg,
 }
 
 /// One module of a package: where it is in the package (the root is the
@@ -181,8 +197,31 @@ impl PackageSource {
     /// A package of one module, the text given.
     pub fn single(name: &str, file: &str, text: &str) -> PackageSource {
         let root = ModuleFile { path: Vec::new(), file: file.to_string(), text: text.to_string() };
-        PackageSource { name: name.to_string(), version: None, linear: false, modules: vec![root] }
+        PackageSource { name: name.to_string(), version: None, linear: false, modules: vec![root], cfg: parser::Cfg::default(), root: None }
     }
+
+    /// The directory of module `i`'s file, which a path its `includeStr` is
+    /// given is taken in; none for a file with no directory (the REPL's
+    /// entries, `<input>`), whose paths are the working directory's.
+    pub fn module_dir(&self, i: usize) -> Option<std::path::PathBuf> {
+        let file = std::path::Path::new(&self.modules[i].file);
+        let file = match &self.root {
+            Some(root) => root.join(file),
+            None => file.to_path_buf(),
+        };
+        file.parent().filter(|d| !d.as_os_str().is_empty()).map(std::path::Path::to_path_buf)
+    }
+}
+
+/// Whether every file `package` embedded with `includeStr` still reads as
+/// it did when it was compiled: a cache of it is to be compiled over if not
+/// (a file that cannot be read any more included), as if one of its own
+/// files had changed.
+pub fn embedded_unchanged(package: &CompiledPackage) -> bool {
+    package
+        .embedded
+        .iter()
+        .all(|(file, digest)| std::fs::read_to_string(file).is_ok_and(|text| rename::embedded_digest(&text) == *digest))
 }
 
 /// Read a package from a directory: its name from `Idyll.toml`'s `[package]`
@@ -219,7 +258,7 @@ pub fn load_package(dir: &std::path::Path) -> Result<PackageSource, String> {
         modules.push(ModuleFile { path, file: shown, text });
     }
     modules.swap(0, root);
-    Ok(PackageSource { name, version, linear: false, modules })
+    Ok(PackageSource { name, version, linear: false, modules, cfg: parser::Cfg::default(), root: Some(dir.to_path_buf()) })
 }
 
 /// `name = "..."` under `[package]`, from an `Idyll.toml`.  (The build system
@@ -325,9 +364,10 @@ pub(crate) fn lex(map: &mut SourceMap, name: &str, text: &str, diagnostics: &mut
     Lexed { base, end: base + text.len(), tokens }
 }
 
-/// Parse a file lexed, its operators grouped by `fixities`.
-pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
-    match parser::parse_file_with(lexed.base, lexed.end, &lexed.tokens, fixities) {
+/// Parse a file lexed, its operators grouped by `fixities`, and what its
+/// `@cfg`s leave out under `cfg` gone.
+pub(crate) fn parse(lexed: &Lexed, fixities: &parser::Fixities, cfg: &parser::Cfg, diagnostics: &mut Vec<Diagnostic>) -> Option<idyllic_ast::Program> {
+    match parser::parse_file_cfg(lexed.base, lexed.end, &lexed.tokens, fixities, cfg) {
         Ok(program) => Some(program),
         Err(errs) => {
             diagnostics.extend(errs);
@@ -471,7 +511,12 @@ fn lower_checked(checked: &mut typecheck::TypeCheckResult, marked: bool) -> Resu
 /// Run a program of Cut lowered marked (see [`lower_checked`]): what it came
 /// to, what it printed and what it wrote as errors.
 fn run_lowered(cut: &str, running: &Running) -> (Evaluation, String, String) {
-    let ran = runtime::run(cut, running);
+    ran_lowered(runtime::run(cut, running))
+}
+
+/// What a run of a program of Cut came to, what it printed and what it
+/// wrote as errors.
+fn ran_lowered(ran: runtime::Ran) -> (Evaluation, String, String) {
     let evaluation = match ran.outcome {
         Outcome::Answered(Some(answer)) => Evaluation::Value(answer),
         Outcome::Answered(None) => Evaluation::Opaque,
@@ -595,6 +640,21 @@ pub fn compile_package(package: &PackageSource, opts: &Options) -> Output {
     build(package, Deps::default(), opts, true, Stage::Lower)
 }
 
+/// A package built to be debugged, its files named from `dir` (see
+/// [`Deps::debug_info`]), everything short of running it: what a debugger
+/// is given is [`Output::cut`], which says where each step was written and
+/// what the source calls its names.
+pub fn compile_debuggable(package: &PackageSource, dir: &std::path::Path, opts: &Options) -> Output {
+    build(package, Deps { debug_info: Some(dir), ..Deps::default() }, opts, true, Stage::Lower)
+}
+
+/// The same, run on `runtime` (with these arguments for its `main`): as it
+/// runs without being built to be debugged.
+pub fn run_debuggable(package: &PackageSource, dir: &std::path::Path, opts: &Options, args: Vec<String>, runtime: runtime::Runtime) -> Output {
+    let running = Running { runtime, ..running(opts, args) };
+    build(package, Deps { debug_info: Some(dir), ..Deps::default() }, opts, true, Stage::Run(running))
+}
+
 /// A package compiled against what it depends on, and run (with these
 /// arguments for its `main`): it is linked with them first.
 pub fn run_package_with(package: &PackageSource, deps: Deps<'_>, opts: &Options, args: Vec<String>) -> Output {
@@ -659,7 +719,14 @@ pub fn run_compiled_with(packages: &[&CompiledPackage], opts: &Options, args: Ve
 
 /// The same, everything short of running it: what native code is made from.
 pub fn link_compiled(packages: &[&CompiledPackage], opts: &Options) -> Output {
-    linked(packages, opts, Stage::Lower)
+    linked_keeping(packages, opts, Stage::Lower, &[])
+}
+
+/// [`link_compiled`], keeping the definitions `keep` names (by unique) in the
+/// Cut whether or not the program uses them: what `idyll dap` builds to
+/// debug one function, which `main` may never call.
+pub fn link_compiled_keeping(packages: &[&CompiledPackage], opts: &Options, keep: &[usize]) -> Output {
+    linked_keeping(packages, opts, Stage::Lower, keep)
 }
 
 /// [`link_compiled`], and with `marked`, lowered as [`run_compiled`] would
@@ -681,7 +748,28 @@ pub fn run_cut(cut: &str, opts: &Options, args: Vec<String>, ran_main: bool, bod
 /// [`run_cut`], with `flags` for the runtime besides (see
 /// [`Running::flags`]): what `idyll run --profile-to` asks Glade for.
 pub fn run_cut_with(cut: &str, opts: &Options, args: Vec<String>, flags: Vec<String>, ran_main: bool, body_type: Option<String>) -> Output {
-    let (evaluation, printed, errors) = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    let ran = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    cut_ran(cut, ran, ran_main, body_type)
+}
+
+/// [`run_cut_with`], of the Cut `cut` already kept in `file`, which Glade
+/// is given as it is: Glade keeps the bytecode it compiles a file to beside
+/// it, so a run of a file it has run before starts at once.
+pub fn run_cut_file(
+    file: &std::path::Path,
+    cut: &str,
+    opts: &Options,
+    args: Vec<String>,
+    flags: Vec<String>,
+    ran_main: bool,
+    body_type: Option<String>,
+) -> Output {
+    let ran = ran_lowered(runtime::run_file(file, &Running { flags, ..running(opts, args) }));
+    cut_ran(cut, ran, ran_main, body_type)
+}
+
+/// What running `cut` came to, as an [`Output`].
+fn cut_ran(cut: &str, (evaluation, printed, errors): (Evaluation, String, String), ran_main: bool, body_type: Option<String>) -> Output {
     Output {
         diagnostics: Vec::new(),
         body_type,
@@ -700,6 +788,10 @@ pub fn run_cut_with(cut: &str, opts: &Options, args: Vec<String>, flags: Vec<Str
 }
 
 fn linked(packages: &[&CompiledPackage], opts: &Options, stage: Stage) -> Output {
+    linked_keeping(packages, opts, stage, &[])
+}
+
+fn linked_keeping(packages: &[&CompiledPackage], opts: &Options, stage: Stage, keep: &[usize]) -> Output {
     let (root, deps) = packages.split_last().expect("a program has a package of its own");
     // Std, which every package has, first, unless it is among them already
     let std_package = crate::stdlib::compiled();
@@ -715,6 +807,7 @@ fn linked(packages: &[&CompiledPackage], opts: &Options, stage: Stage) -> Output
     let Some(mut checked) = out.checked.take() else { return out };
     checked.compiled = Some((*root).clone());
     typecheck::packages::link(&mut checked, deps);
+    checked.roots.extend(keep.iter().copied());
     finish(checked, out.diagnostics, out.sources, Vec::new(), None, stage)
 }
 
@@ -753,7 +846,15 @@ pub(crate) fn with_std<R>(package: &str, deps: Deps<'_>, f: impl FnOnce(Deps<'_>
     let std_package = stdlib::compiled();
     let all: Vec<&CompiledPackage> = std::iter::once(&*std_package).chain(deps.all.iter().copied()).collect();
     let direct: Vec<(&str, &CompiledPackage)> = std::iter::once((NAME, &*std_package)).chain(deps.direct.iter().copied()).collect();
-    f(Deps { all: &all, direct: &direct, first_unique: deps.first_unique.max(std_package.uniques.end), parts: deps.parts, tests: deps.tests, extracting: deps.extracting })
+    f(Deps {
+        all: &all,
+        direct: &direct,
+        first_unique: deps.first_unique.max(std_package.uniques.end),
+        parts: deps.parts,
+        tests: deps.tests,
+        extracting: deps.extracting,
+        debug_info: deps.debug_info,
+    })
 }
 
 /// The packages a checked program is to be linked with: all of `deps`,
@@ -825,7 +926,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     // built in parts
     let part_of: Vec<usize> = (0..files.len()).map(|i| parts.iter().position(|p| p.modules.contains(&i)).unwrap_or(0)).collect();
     let programs: Vec<Option<idyllic_ast::Program>> =
-        files.iter().enumerate().map(|(i, f)| parse(f, fixity.parts.get(part_of[i]).unwrap_or(&fixity.whole), &mut diagnostics)).collect();
+        files.iter().enumerate().map(|(i, f)| parse(f, fixity.parts.get(part_of[i]).unwrap_or(&fixity.whole), &package.cfg, &mut diagnostics)).collect();
     let programs: Option<Vec<idyllic_ast::Program>> = if fixities_wrong { None } else { programs.into_iter().collect() };
     let mut asts = match programs {
         Some(asts) => asts,
@@ -849,7 +950,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
 
     // name resolution -> HIR, then SCC / retopologize, then type check
-    let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
+    let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
     // (a module written inside a file whose path another module has is
@@ -863,7 +964,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     }
     // read whole: every module with every module's fixities
     let asts: Vec<idyllic_ast::Program> = if parts.len() > 1 {
-        match files.iter().map(|f| parse(f, &fixity.whole, &mut diagnostics)).collect::<Option<Vec<_>>>() {
+        match files.iter().map(|f| parse(f, &fixity.whole, &package.cfg, &mut diagnostics)).collect::<Option<Vec<_>>>() {
             Some(whole) => whole,
             None => asts,
         }
@@ -878,8 +979,11 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         [one] if one.modules.len() == package.modules.len() => one.modules.clone(),
         _ => (0..package.modules.len()).collect(),
     };
-    let modules: Vec<rename::ModuleSource<'_>> =
-        order.iter().map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i] }).collect();
+    let dirs: Vec<Option<std::path::PathBuf>> = (0..package.modules.len()).map(|i| package.module_dir(i)).collect();
+    let modules: Vec<rename::ModuleSource<'_>> = order
+        .iter()
+        .map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i], dir: dirs[i].as_deref() })
+        .collect();
     let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
     let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
     let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
@@ -890,17 +994,23 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
             .iter()
             .map(rename::RenameError::to_diagnostic),
     );
-    let mut module = scc::scc_module(renamed.module);
-    module.extracting = deps.extracting;
-    // `idyll test`: the tests asked for are the program
-    if let Some(selection) = deps.tests {
-        module.testing = true;
-        let chosen: Vec<usize> = module.tests.iter().copied().filter(|&u| selection.selects(&test_name(&module, u))).collect();
-        module.tests = chosen;
-    }
-    let mut checked = typecheck::check_module(&module, renamed.spans.len(), entry, deps.all);
+    let prepare = |module: &mut idyllic_hir::Module| {
+        module.extracting = deps.extracting;
+        // `idyll test`: the tests asked for are the program
+        if let Some(selection) = deps.tests {
+            module.testing = true;
+            let chosen: Vec<usize> = module.tests.iter().copied().filter(|&u| selection.selects(&test_name(module, u))).collect();
+            module.tests = chosen;
+        }
+    };
+    let node_count = renamed.spans.len();
+    let placed = places(package, deps, &sources, &renamed.spans);
+    let (module, mut checked) = ordered_and_checked(renamed.module, prepare, |module| {
+        typecheck::check_module_placed(module, node_count, entry, deps.all, placed.clone())
+    });
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.fixities = own_fixities;
+        compiled.embedded = renamed.embedded.clone();
     }
     diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
     let decls = {
@@ -911,6 +1021,33 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
     };
     let declarations = declarations(&checked, &renamed.spans, &sources);
     Ok(Front { diagnostics, sources, module, spans: renamed.spans, checked, decls, declarations, parted: false })
+}
+
+/// A renamed module put in dependency order, given what `prepare` says of
+/// it, and checked with `check`. If a search there took one of the
+/// package's hints before that hint was checked (see the checker's
+/// `TypeCheckResult::ahead`), the order missed a dependency, which a search
+/// finds where nothing names it: the module is put in order again with
+/// those as dependencies, each hint before what needs it (or with it, if
+/// they need each other), and checked again, as what was checked first
+/// cannot be trusted to end or to run. Only a module whose hints are
+/// written after what needs them is checked twice.
+pub fn ordered_and_checked(
+    renamed: idyllic_hir::Module,
+    prepare: impl Fn(&mut idyllic_hir::Module),
+    check: impl Fn(&idyllic_hir::Module) -> typecheck::TypeCheckResult,
+) -> (idyllic_hir::Module, typecheck::TypeCheckResult) {
+    let again = renamed.clone();
+    let mut module = scc::scc_module(renamed);
+    prepare(&mut module);
+    let checked = check(&module);
+    if checked.ahead.is_empty() {
+        return (module, checked);
+    }
+    let mut module = scc::scc_module_with(again, &checked.ahead);
+    prepare(&mut module);
+    let checked = check(&module);
+    (module, checked)
 }
 
 /// A package as an editor reads it: every module renamed together, in one
@@ -959,7 +1096,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     // every module with every module's fixities, as a package read whole is
     let asts: Vec<idyllic_ast::Program> = files
         .iter()
-        .map(|f| match parse(f, &fixity.whole, &mut diagnostics) {
+        .map(|f| match parse(f, &fixity.whole, &package.cfg, &mut diagnostics) {
             Some(program) => program,
             None => idyllic_ast::Program {
                 datas: Vec::new(),
@@ -983,7 +1120,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let mut asts = asts;
     let opts = Options { debug: false, style: diagnostics::OutputStyle::PLAIN, live: false };
     crate::derive::expand(package, deps, &opts, &mut asts, &fixity.whole, &mut sources, &mut diagnostics);
-    let Some(prelude) = parse(&prelude_file, &fixity.whole, &mut diagnostics) else {
+    let Some(prelude) = parse(&prelude_file, &fixity.whole, &package.cfg.platform(), &mut diagnostics) else {
         panic!("the prelude does not parse: {diagnostics:#?}")
     };
     // the root first, then each module after those it uses, as the parts
@@ -991,19 +1128,25 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     let mut order: Vec<usize> = parts.iter().flat_map(|p| p.modules.iter().copied()).collect();
     order.retain(|&i| i != 0);
     order.insert(0, 0);
-    let modules: Vec<rename::ModuleSource<'_>> =
-        order.iter().map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i] }).collect();
+    let dirs: Vec<Option<std::path::PathBuf>> = (0..package.modules.len()).map(|i| package.module_dir(i)).collect();
+    let modules: Vec<rename::ModuleSource<'_>> = order
+        .iter()
+        .map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i], dir: dirs[i].as_deref() })
+        .collect();
     let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
     let first_unique = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
     let mut renamed = rename::rename_package(&package.name, &modules, &prelude, &direct, first_unique, package.linear);
     renamed.module.version = package.version.clone();
     diagnostics.extend(renamed.errors.iter().map(rename::RenameError::to_diagnostic));
-    let module = scc::scc_module(renamed.module);
-    let checked = check.then(|| {
-        let checked = typecheck::check_module(&module, renamed.spans.len(), entry, deps.all);
-        diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
-        checked
-    });
+    let node_count = renamed.spans.len();
+    let (module, checked) = match check {
+        true => {
+            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module(module, node_count, entry, deps.all));
+            diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
+            (module, Some(checked))
+        }
+        false => (scc::scc_module(renamed.module), None),
+    };
     // of the things a field read or updated may be, the one the checker
     // took; all of them, where it took none or was not asked
     let mut occurrences = renamed.occurrences;
@@ -1011,6 +1154,38 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
         occurrences.retain(|o| o.choice.is_none_or(|(node, meant)| checked.choices.get(&node).is_none_or(|&c| c == meant)));
     }
     Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked }
+}
+
+/// Where a package built to be debugged was written (see
+/// [`Deps::debug_info`]): each of its modules' files, by where its text is
+/// among `sources` (its modules', in order, come first), and the span of
+/// each node of it. `None` for a build not to be debugged.
+fn places(package: &PackageSource, deps: Deps<'_>, sources: &SourceMap, spans: &idyllic_hir::SpanTable) -> Option<std::rc::Rc<typecheck::Places>> {
+    let dir = deps.debug_info?;
+    let symbol = match &package.version {
+        Some(v) => format!("{}@{v}", package.name),
+        None => package.name.clone(),
+    };
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let files = package
+        .modules
+        .iter()
+        .zip(sources.files())
+        .map(|(m, f)| {
+            let written = std::path::Path::new(&m.file);
+            // (named from the package's directory, or, a lone file, from
+            // where the compiler was asked to read it)
+            let path = match written.is_absolute() {
+                true => written.to_path_buf(),
+                false => [dir.join(written), written.to_path_buf()].into_iter().find(|p| p.is_file()).unwrap_or_else(|| dir.join(written)),
+            };
+            let path = path.canonicalize().unwrap_or(path);
+            let name = path.strip_prefix(&dir).map_or_else(|_| m.file.clone(), |p| p.to_string_lossy().replace('\\', "/"));
+            let file = typecheck::core::SourceFile { package: symbol.clone(), name, path: path.to_string_lossy().into_owned() };
+            (f.base, f.end(), std::rc::Rc::new(file))
+        })
+        .collect();
+    Some(std::rc::Rc::new(typecheck::Places { spans: spans.clone(), files }))
 }
 
 /// What a part is known by, its modules' paths, and a fingerprint of what it
@@ -1028,6 +1203,7 @@ fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, vi
     text(&mut h, &package.name);
     text(&mut h, package.version.as_deref().unwrap_or(""));
     h.write_u8(u8::from(package.linear) | u8::from(visibility) << 1);
+    text(&mut h, &package.cfg.key());
     h.write_usize(first);
     let mut paths = Vec::new();
     for &i in &part.modules {
@@ -1041,6 +1217,25 @@ fn part_key(package: &PackageSource, part: &crate::parts::Part, first: usize, vi
         h.write_u64(imported[j]);
     }
     (paths.join("+"), h.finish())
+}
+
+/// `key`, a part's (see [`part_key`]), with the files it embedded with
+/// `includeStr` and their digests: what the parts that import it are keyed
+/// by, so that a file edited is a change to them too. The same `key` for a
+/// part that embeds nothing.
+fn embedded_key(key: u64, embedded: &[(String, u64)]) -> u64 {
+    use std::hash::Hasher;
+    if embedded.is_empty() {
+        return key;
+    }
+    let mut h = std::hash::DefaultHasher::new();
+    h.write_u64(key);
+    for (file, digest) in embedded {
+        h.write_usize(file.len());
+        h.write(file.as_bytes());
+        h.write_u64(*digest);
+    }
+    h.finish()
 }
 
 /// Where each part of a package starts naming its things: on a boundary of
@@ -1086,24 +1281,45 @@ fn parted(
             continue;
         };
         // one compiled before from just these inputs is read back
-        let (id, key) = part_key(package, part, next, visibility_mentioned, &keys, deps.parts.map_or(0, |s| s.salt()) ^ fixity_salt);
+        // (a part built to be debugged is another part than one that is not)
+        let debugged = deps.debug_info.map_or(0, |d| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            d.hash(&mut h);
+            h.finish() | 1
+        });
+        let (id, key) = part_key(package, part, next, visibility_mentioned, &keys, deps.parts.map_or(0, |s| s.salt()) ^ fixity_salt ^ debugged);
         keys.push(key);
         let kept = if part.root { None } else { deps.parts.and_then(|s| s.load(&id, key)) };
         if let Some(kept) = kept {
             next = kept.uniques.end.div_ceil(PART_CHUNK) * PART_CHUNK;
+            keys[index] = embedded_key(key, &kept.embedded);
             compiled.push(Some(kept));
             continue;
         }
-        let modules: Vec<rename::ModuleSource<'_>> =
-            part.modules.iter().map(|&i| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i] }).collect();
+        let dirs: Vec<Option<std::path::PathBuf>> = part.modules.iter().map(|&i| package.module_dir(i)).collect();
+        let modules: Vec<rename::ModuleSource<'_>> = part
+            .modules
+            .iter()
+            .zip(&dirs)
+            .map(|(&i, dir)| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i], dir: dir.as_deref() })
+            .collect();
         let siblings: Vec<&idyllic_hir::PackageNames> = imported.iter().map(|p| &p.names).collect();
         let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned };
         let mut renamed = rename::rename_part(&package.name, &modules, prelude, &direct, next, package.linear, at);
         renamed.module.version = package.version.clone();
         let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
-        let module = scc::scc_module(renamed.module);
         let all: Vec<&CompiledPackage> = deps.all.iter().copied().chain(imported.iter().copied()).collect();
-        let checked = typecheck::check_module(&module, renamed.spans.len(), entry && part.root, &all);
+        let node_count = renamed.spans.len();
+        let placed = places(package, deps, &sources, &renamed.spans);
+        let (module, mut checked) = ordered_and_checked(renamed.module, |_| (), |module| {
+            typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone())
+        });
+        if let Some(compiled) = checked.compiled.as_mut() {
+            compiled.embedded = renamed.embedded.clone();
+        }
+        // (what imports it is compiled from what it embedded too)
+        keys[index] = embedded_key(key, &renamed.embedded);
         said.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
         // (checking may have made more: see `Checker::declare_recursive`)
         let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);

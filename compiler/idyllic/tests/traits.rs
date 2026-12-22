@@ -70,7 +70,7 @@ fn traits_and_instances_cross_modules() {
         ModuleFile { path: Vec::new(), file: "src/Main.idl".into(), text: main.into() },
         ModuleFile { path: vec!["Shows".into()], file: "src/Shows.idl".into(), text: shows.into() },
     ];
-    let package = PackageSource { name: "App".into(), version: None, linear: false, modules };
+    let package = PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default(), root: None };
     let out = pipeline::run_package(&package, &OPTIONS, Vec::new());
     assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics.iter().map(|d| &d.message).collect::<Vec<_>>());
     assert_eq!(out.evaluation, Some(Evaluation::Value("(\"44\", \"blueblue\")".into())));
@@ -154,6 +154,11 @@ fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     // a parameter's instance is wanted for the type's
     let tree = "@derive(PartialEq)\ndata Pair a = Two a a\n\nuse Pair.*\n\ndata Color = Red\n\nuse Color.*\n\n";
     assert_eq!(rejected(&format!("{tree}Two Red Red == Two Red Red\n")), ["nothing in scope gives a PartialEq (Pair Color)"]);
+    // but not a parameter no field mentions: a proxy is equal to itself
+    // whatever it is a proxy for
+    let proxy = "@derive(Display, PartialEq, PartialOrd)\ndata Proxy a = Proxy | Tagged Int\n\nuse Proxy.*\n\ndata Color = Red\n\n";
+    assert_eq!(value(&format!("{proxy}p : Proxy Color\np = Tagged 1\n\n(p == p, p == Proxy, Proxy < p, display p)\n")), "(True, False, True, \"Tagged(1)\")");
+    assert_eq!(value("@derive(PartialEq)\ndata Tag a = Tag Int\n\nt : Tag (Int -> Int)\nt = Tag.Tag 1\n\nt == t\n"), "True");
     // the prelude's Maybe and Result are derived
     assert_eq!(value("let x = Just 3 in (\"${x}\", x == Just 3, x < Just 4)\n"), "(\"Just(3)\", True, True)");
     // the compiler writes only the four; any other is a derive written in
@@ -163,6 +168,20 @@ fn derive_writes_display_debug_partial_eq_and_partial_ord() {
     // of it is not looked for (every instance would fit, and its wants be
     // looked for in turn, which had taken as long as it liked)
     assert_eq!(rejected("@derive(Debug, PartialEq)\ndata J = N | O (Maybe Foo) | P (List (Foo, Int))\n\n1\n"), ["name not in scope: Foo", "name not in scope: Foo"]);
+}
+
+#[test]
+fn derive_writes_a_records_instances_by_its_constructor() {
+    // a record is derived as its constructor
+    let point = "@derive(Display, Debug, PartialEq, PartialOrd)\nrecord Point a = { x : a, y : Int }\n\n";
+    assert_eq!(
+        value(&format!("{point}let p = Point {{ x = \"a\", y = 2 }} in (display p, debug p, p == p, p == {{ p | y = 3 }}, p < {{ p | y = 3 }}, p.y)\n")),
+        r#"("Point(a, 2)", "Point(\"a\", 2)", True, False, True, 2)"#
+    );
+    // its parameters want the trait as a data type's do
+    assert_eq!(rejected(&format!("{point}data Color = Red\n\nuse Color.*\n\nPoint {{ x = Red, y = 1 }} == Point {{ x = Red, y = 1 }}\n")), ["nothing in scope gives a PartialEq (Point Color)"]);
+    // and a trait is not derived
+    assert!(rejected("@derive(PartialEq)\ntrait C (a : Type) where\n  m : a -> Int\n\n1\n").iter().any(|m| m.contains("parse error")));
 }
 
 /// A trait with an associated type, and two instances.
@@ -260,4 +279,43 @@ fn an_instance_whose_type_is_in_error_is_no_hint() {
     let src = "@derive(Debug)\ndata Level = Debug | Info\n\nuse Level.*\n\nsmall : Int -> Bool\nsmall n = n <= 1\n\nsmall 0\n";
     let said = rejected(src);
     assert!(!said.iter().any(|m| m.starts_with("more than one hint")), "{said:#?}");
+}
+
+#[test]
+fn an_instance_may_want_one_written_after_it() {
+    // derived, and by hand: `A`'s wants `B`'s, which comes later
+    let derived = "@derive(PartialEq, Debug)\ndata A = A B\n\n@derive(PartialEq, Debug)\ndata B = B Int\n\nuse A.*\nuse B.*\n\n";
+    assert_eq!(value(&format!("{derived}(A (B 1) == A (B 1), A (B 1) == A (B 2), debug (A (B 3)))\n")), "(True, False, \"A(B(3))\")");
+    let by_hand = "data A = A B\ndata B = B Int\n\nuse A.*\nuse B.*\n\n\
+                   instance PartialEq A where\n  (A x) == (A y) = x == y\n\n\
+                   instance PartialEq B where\n  (B x) == (B y) = x == y\n\n";
+    assert_eq!(value(&format!("{by_hand}(A (B 1) == A (B 1), A (B 1) == A (B 2))\n")), "(True, False)");
+    // and a definition an instance uses may want a later one too
+    let through = "data A = A B\ndata B = B Int\n\nuse A.*\nuse B.*\n\n\
+                   instance Display A where\n  display a = showA a\n\n\
+                   showA : A -> String\nshowA (A b) = \"A \" ++ display b\n\n\
+                   instance Display B where\n  display (B n) = \"B \" ++ display n\n\n";
+    assert_eq!(value(&format!("{through}display (A (B 3))\n")), "\"A B 3\"");
+}
+
+#[test]
+fn instances_of_types_that_need_each_other_need_each_other() {
+    // each type's instance wants the other's: one recursive group
+    let src = "@derive(PartialEq, Debug)\ndata Tree = Node Int Forest\n\n@derive(PartialEq, Debug)\ndata Forest = Empty | More Tree Forest\n\n\
+               use Tree.*\nuse Forest.*\n\n\
+               (Node 1 (More (Node 2 Empty) Empty) == Node 1 (More (Node 2 Empty) Empty), Node 1 Empty == Node 2 Empty, debug (Node 1 (More (Node 2 Empty) Empty)))\n";
+    assert_eq!(value(src), "(True, False, \"Node(1, More(Node(2, Empty), Empty))\")");
+}
+
+#[test]
+fn arrays_are_compared_and_shown() {
+    assert_eq!(
+        value("(debug #[1; 2], debug (arrayFromList Nil : Array Int), debug #[#[\"a\"; \"b\"]; #[\"c\"; \"d\"]])\n"),
+        "(\"#[1; 2]\", \"#[]\", \"#[#[\\\"a\\\"; \\\"b\\\"]; #[\\\"c\\\"; \\\"d\\\"]]\")"
+    );
+    assert_eq!(value("(#[1; 2] == #[1; 2], #[1; 2] == #[1; 3], arrayFromList (1 :: Nil) == #[1; 2])\n"), "(True, False, False)");
+    // a package cannot give an instance of the prelude's trait for the
+    // prelude's type: the orphan rule, as for any other
+    let orphan = rejected("instance Debug (Array Bool) where\n  debug xs = \"?\"\n\n1\n");
+    assert!(orphan.iter().any(|m| m.contains("cannot be here")), "{orphan:?}");
 }

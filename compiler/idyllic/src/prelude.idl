@@ -114,6 +114,10 @@ instance PartialEq a => PartialEq (List a) where
   (x :: xs) == (y :: ys) = if x == y then xs == ys else False
   xs == ys = False
 
+-- (two arrays of different lengths differ before any element is looked at)
+instance PartialEq a => PartialEq (Array a) where
+  xs == ys = if intEq (arrayLen xs) (arrayLen ys) then arrayToList xs == arrayToList ys else False
+
 intNe : (x : [] Int) -> (y : [] Int) -> Bool
 intNe x y = if intEq x y then False else True
 
@@ -277,6 +281,15 @@ instance Debug a => Debug b => Debug (a, b) where
 -- a list as its literal is written, `#[1, 2]`
 instance Debug a => Debug (List a) where
   debug xs = "#[" ++ debugItems xs ++ "]"
+
+-- and an array as its literal is written, `#[1; 2]`
+instance Debug a => Debug (Array a) where
+  debug xs = "#[" ++ debugElements (arrayToList xs) ++ "]"
+
+debugElements : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
+debugElements Nil = ""
+debugElements (x :: Nil) = debug x
+debugElements (x :: rest@(y :: more)) = debug x ++ "; " ++ debugElements rest
 
 debugItems : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
 debugItems Nil = ""
@@ -1260,6 +1273,17 @@ effect Random where
   intBetween : (lo : [] Int) -> (hi : [] Int) -> Int
   nextSeed : () -> Int
 
+-- Bytes no one can predict, from the operating system's secure generator
+-- (`getrandom` on Linux and Android, `getentropy` on macOS,
+-- `BCryptGenRandom` on Windows): an effect of its own, so that no handler
+-- of `Random` -- `Std.Random.withSeed` among them -- ever answers it.
+-- `secureBytes n` is `n` of them; the runtime stops the program for a
+-- negative `n`, more than a mebibyte (1048576), or a system that cannot
+-- answer. `Std.Random` has `secureToken`, `secureInt` and `secureBetween`
+-- over it.
+effect Entropy where
+  secureBytes : (n : [] Int) -> Array UInt8
+
 effect Time where
   now : () -> Int
   monotonic : () -> Int
@@ -1274,9 +1298,11 @@ effect Abort where
 -- A line a program says it is doing, at a level from 0 (debug) to 3
 -- (error). Unhandled, the runtime writes it to standard error with when
 -- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
--- `info` and the rest, and the handlers.
+-- `info` and the rest, and the handlers. Its message is unrestricted, as
+-- its level is, so that a handler may look at it as often as it likes,
+-- and a thread may send a copy of it to another (`Std.Log.forward`).
 effect Log where
-  logAt : (level : [] Int) -> (message : [0..1] String) -> ()
+  logAt : (level : [] Int) -> (message : [] String) -> ()
 
 -- Mutable cells: a `Ref` is a cell that may be shared, held
 -- in many places at once, and what is put in it is seen through every one
@@ -1322,7 +1348,7 @@ effect Stm where
 -- no handlers. Another effect a thread uses it handles itself. (`Abort`,
 -- which the program's entry handles, is not here: `Std.Thread.spawn`
 -- handles it in a thread, by failing the thread.)
-effect Runtime = {Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread}
+effect Runtime = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread}
 
 @native
 Task : Type -> Type
@@ -1337,7 +1363,7 @@ TVar : Type -> Type
 -- runtime answers (`Runtime`, written out: a native comes before the
 -- names of rows).
 @native
-threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
 
 -- Wait for a thread to end, and take a copy of what it answered.
 @native
@@ -1357,13 +1383,13 @@ threadCancelled : () -> Bool ! Thread
 -- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
 -- these two).
 @native
-threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
 
 -- Take back the newest release whose key is at least `key`, if there is
 -- one, to run in place; a cancel is held off while it runs, until a
 -- `threadTake` says (`True`) that the one it took has run.
 @native
-threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Log, Mut, Div, Thread}) ! Thread
+threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread}) ! Thread
 
 -- Fail this thread with `message`, as a division by zero fails it, its
 -- releases run on its way out: how `Std.Thread` ends a thread that
@@ -1412,4 +1438,4 @@ stmMerge : () -> () ! Stm
 @native
 stmRollback : () -> () ! Stm
 
-effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}

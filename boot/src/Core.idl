@@ -162,6 +162,61 @@ litBuiltin (LBool b) = bBool
 litBuiltin (LStr s) = bStr
 litBuiltin (LChar c) = bChar
 litBuiltin (LFloat f) = bFloat
+litBuiltin (LFloat32 f) = bFloat32
+litBuiltin (LWord b bits) = b
+
+-- ---------------------------------------------------------------------------
+-- Sized integers (`idyllic_builtins::num`'s `Width`): the builtins 8
+-- `Int8` .. 14 `UInt64`, a number of one held as its bits, the low ones of
+-- an `Int` (all 64 of them for a `UInt64`, so that one past `2^63` is a
+-- negative `Int`)
+-- ---------------------------------------------------------------------------
+
+@pub
+isWord : (b : Int) -> Bool
+isWord b = b >= 8 and b <= 14
+
+wordWidth : (b : Int) -> Int
+wordWidth b = if b == 8 or b == 11 then 8 else if b == 9 or b == 12 then 16 else if b == 10 or b == 13 then 32 else 64
+
+wordSigned : (b : Int) -> Bool
+wordSigned b = b >= 8 and b <= 10
+
+twoTo : (k : Int) -> Int
+twoTo k = if k <= 0 then 1 else 2 * twoTo (k - 1)
+
+-- `n` wrapped to the width of `b`: its low bits.
+@pub
+wrapWord : (b : Int) -> (n : Int) -> Int
+wrapWord b n =
+  if wordWidth b == 64 then n
+  else
+    let m = twoTo (wordWidth b) in
+    ((n % m) + m) % m
+
+-- Whether bits `bits` of `b` stand for `n`: sign-extended for a signed
+-- width.
+@pub
+wordIs : (b : Int) -> (bits : Int) -> (n : Int) -> Bool
+wordIs b bits n =
+  if wordWidth b == 64 then bits >= 0 and bits == n
+  else if wordSigned b then (let m = twoTo (wordWidth b) in (if bits >= m / 2 then bits - m else bits) == n)
+  else bits == n
+
+-- The number bits `bits` of `b` stand for, written out.
+@pub
+showWord : (b : Int) -> (bits : Int) -> String
+showWord b bits =
+  if wordWidth b == 64 then
+    (if bits >= 0 then showInt bits
+     else
+       -- `bits + 2^64`, which is `a + 2^63` for `a = bits - minInt`, and
+       -- `2^63` is `922337203685477580 * 10 + 8`
+       let a = bits + 9223372036854775807 + 1 in
+       let low = a % 10 + 8 in
+       showInt (a / 10 + 922337203685477580 + low / 10) ++ showInt (low % 10))
+  else if wordSigned b then (let m = twoTo (wordWidth b) in showInt (if bits >= m / 2 then bits - m else bits))
+  else showInt bits
 
 @pub
 grade : (g : Grade) -> Core
@@ -183,6 +238,8 @@ litSame (LBool x) (LBool y) = x == y
 litSame (LStr x) (LStr y) = x == y
 litSame (LChar x) (LChar y) = x == y
 litSame (LFloat x) (LFloat y) = x == y
+litSame (LFloat32 x) (LFloat32 y) = x == y
+litSame (LWord a x) (LWord b y) = a == b and x == y
 litSame a b = False
 
 noteSame : (a : Note) -> (b : Note) -> Bool ! Div
@@ -389,7 +446,9 @@ showLit (LChar c) =
   if c == 39 then "'\\''"
   else if c == 34 then "'\"'"
   else "'" ++ escapedByte c ++ "'"
-showLit (LFloat f) = unsure
+showLit (LFloat f) = f
+showLit (LFloat32 f) = f
+showLit (LWord b bits) = showWord b bits
 
 -- Whether a binder's name is one the parser made up (a section's
 -- parameter, or the one a lambda's pattern is matched through), which a

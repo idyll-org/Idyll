@@ -52,6 +52,9 @@ pub struct Read {
     pub problems: Vec<String>,
     /// the standard library, which every package has
     std: Rc<CompiledPackage>,
+    /// what its `@cfg`s are tested against: a debug build's, with the
+    /// package's default features
+    cfg: idyllic_parser::Cfg,
 }
 
 /// One module of the package read.
@@ -93,6 +96,7 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
         deps: None,
         problems,
         std: idyllic::stdlib::compiled(),
+        cfg: idyllic_parser::Cfg::default(),
     };
     let Some(root) = crate::package::enclosing_root(&disk) else { return Ok(alone(Vec::new())) };
     let deps = match crate::pipeline::dependencies(&root, crate::Profile::Debug) {
@@ -122,6 +126,7 @@ pub fn read_as(file: &Path, text: Option<String>) -> Result<Read, String> {
     modules[this].text = text;
     Ok(Read {
         file: shown,
+        cfg: deps.package.cfg.clone(),
         package: deps.package.name.clone(),
         version: deps.package.version.clone(),
         modules,
@@ -160,6 +165,8 @@ impl Read {
                     text: texts.map_or_else(|| m.text.clone(), |t| t[i].clone()),
                 })
                 .collect(),
+            cfg: self.cfg.clone(),
+            root: None,
         };
         let run = |deps: Deps<'_>| if program { compiler::analyse_program(&source, deps) } else { compiler::analyse_package(&source, deps, check) };
         match &self.deps {

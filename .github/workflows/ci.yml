@@ -91,7 +91,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - working-directory: editors/vscode
-        run: node --test test/resolve.test.js
+        run: node --test test/resolve.test.js test/arguments.test.js
 
   check:
     name: check

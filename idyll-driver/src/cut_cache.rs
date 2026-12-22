@@ -23,6 +23,10 @@
 //! was written for -- cut short, or written over -- is lowered over rather
 //! than run.
 //!
+//! A Glade run is given the kept file itself, and Glade keeps the bytecode
+//! it compiles it to beside it (under `cut/target/cut/`, which Glade prunes
+//! itself), so a run of an unchanged program compiles nothing either.
+//!
 //! Only a program that compiled without an error and lowered whole is kept.
 //! A key that does not match is never served: the program is lowered again,
 //! and what was kept written over. `IDYLL_INCREMENTAL=0` turns this off
@@ -133,9 +137,13 @@ impl CutCache {
             describe(&lowered.cut),
             lowered.ran_main
         );
-        // (no stamp while the Cut is being replaced)
-        let _ = std::fs::remove_file(&self.stamp);
-        let written = write(&self.cut, &lowered.cut);
+        // An unchanged Cut is left as it is, since Glade may have compiled
+        // it already; otherwise there is no stamp while it is replaced.
+        let same = std::fs::read_to_string(&self.cut).is_ok_and(|old| old == lowered.cut);
+        if !same {
+            let _ = std::fs::remove_file(&self.stamp);
+        }
+        let written = same || write(&self.cut, &lowered.cut);
         if written {
             write(&self.stamp, &stamp);
         }

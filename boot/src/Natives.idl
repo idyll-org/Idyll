@@ -1,0 +1,81 @@
+-- The natives every back end implements, as `idyllic_builtins::Native`
+-- has them: each by its name, with whether it is a type (`is_type`), how
+-- many arguments it takes at run time (`arity`), how many proofs after
+-- them (`proofs`), and the effect the runtime does for it (`effect`). Only
+-- the prelude and Std may declare one (`Check.declareNatives`); `MArray`'s
+-- values are linear (`is_linear_type`, `Elab.isLinear`).
+--
+-- (`table` is written out from `Native::all()`, and held to it, by
+-- compiler/idyllic/tests/natives_table.rs: a native added there is added
+-- here by `IDYLL_BLESS=1 cargo test --release -p idyllic --test
+-- natives_table`, from compiler/, which writes `table` again.)
+
+use Std.String as S
+
+@pub
+record NativeKind = { nkType : Bool, nkArity : Int, nkProofs : Int, nkEffect : Maybe String }
+
+-- The native of that name, if there is one (`Native::from_name`).
+@pub
+nativeNamed : (name : String) -> Maybe NativeKind
+nativeNamed name = findIn (" " ++ name ++ " ") table
+
+findIn : (key : String) -> (groups : List (String, NativeKind)) -> Maybe NativeKind
+findIn key Nil = Nothing
+findIn key ((names, k) :: rest) = if S.contains key names then Just k else findIn key rest
+
+-- The natives, a group of names (each between spaces) to each kind.
+-- Generated (see above): not to be edited by hand.
+table : List (String, NativeKind)
+table =
+  (" Array MArray Ref FfiArg FfiAnswer EnvVar ProcessOutput Task Channel TVar ",
+    NativeKind { nkType = True, nkArity = 0, nkProofs = 0, nkEffect = Nothing }) ::
+  (" arrayLen arrayPop arrayFromList arrayToList marrayLen marrayFreeze marrayThaw " ++
+    " stringByteLength stringToChars charsToString charCode charFromCode stringHash charHash " ++
+    " boolHash stringToBytes bytesToString bytesToHex bytesFromHex ffiAnswerInt ffiAnswerFloat " ++
+    " ffiAnswerText processStatus processStdout processStderr intToFloat intBitNot intPopCount " ++
+    " intHash int8Show int8ToInt int8FromInt int8ToFloat int8BitNot int8PopCount int8Hash " ++
+    " int16Show int16ToInt int16FromInt int16ToFloat int16BitNot int16PopCount int16Hash " ++
+    " int32Show int32ToInt int32FromInt int32ToFloat int32BitNot int32PopCount int32Hash " ++
+    " uint8Show uint8ToInt uint8FromInt uint8ToFloat uint8BitNot uint8PopCount uint8Hash " ++
+    " uint16Show uint16ToInt uint16FromInt uint16ToFloat uint16BitNot uint16PopCount uint16Hash " ++
+    " uint32Show uint32ToInt uint32FromInt uint32ToFloat uint32BitNot uint32PopCount uint32Hash " ++
+    " uint64Show uint64ToInt uint64FromInt uint64ToFloat uint64BitNot uint64PopCount uint64Hash " ++
+    " floatShow floatToFloat32 floatFloor floatHash float32Show float32ToFloat float32Floor " ++
+    " float32Hash ",
+    NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Nothing }) ::
+  (" arrayAt ",
+    NativeKind { nkType = False, nkArity = 2, nkProofs = 1, nkEffect = Nothing }) ::
+  (" arrayGetOr arraySet arraySlice marrayGetOr marraySet stringSlice stringIndexOf ",
+    NativeKind { nkType = False, nkArity = 3, nkProofs = 0, nkEffect = Nothing }) ::
+  (" arrayPush arrayConcat marrayNew marrayGet stringByteAt stringCompare envVar intBitAnd " ++
+    " intBitOr intBitXor intShl intShr intUshr int8Add int8Sub int8Mul int8Div int8Mod int8Eq " ++
+    " int8Lt int8BitAnd int8BitOr int8BitXor int8Shl int8Shr int8Ushr int16Add int16Sub " ++
+    " int16Mul int16Div int16Mod int16Eq int16Lt int16BitAnd int16BitOr int16BitXor int16Shl " ++
+    " int16Shr int16Ushr int32Add int32Sub int32Mul int32Div int32Mod int32Eq int32Lt " ++
+    " int32BitAnd int32BitOr int32BitXor int32Shl int32Shr int32Ushr uint8Add uint8Sub uint8Mul " ++
+    " uint8Div uint8Mod uint8Eq uint8Lt uint8BitAnd uint8BitOr uint8BitXor uint8Shl uint8Shr " ++
+    " uint8Ushr uint16Add uint16Sub uint16Mul uint16Div uint16Mod uint16Eq uint16Lt " ++
+    " uint16BitAnd uint16BitOr uint16BitXor uint16Shl uint16Shr uint16Ushr uint32Add uint32Sub " ++
+    " uint32Mul uint32Div uint32Mod uint32Eq uint32Lt uint32BitAnd uint32BitOr uint32BitXor " ++
+    " uint32Shl uint32Shr uint32Ushr uint64Add uint64Sub uint64Mul uint64Div uint64Mod uint64Eq " ++
+    " uint64Lt uint64BitAnd uint64BitOr uint64BitXor uint64Shl uint64Shr uint64Ushr floatAdd " ++
+    " floatSub floatMul floatDiv floatEq floatLt float32Add float32Sub float32Mul float32Div " ++
+    " float32Eq float32Lt ",
+    NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Nothing }) ::
+  (" newRef getRef ",
+    NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Just "Mut" }) ::
+  (" setRef ",
+    NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Just "Mut" }) ::
+  (" ffiArg ",
+    NativeKind { nkType = False, nkArity = 4, nkProofs = 0, nkEffect = Nothing }) ::
+  (" threadSpawn threadAwait threadYield threadCancel threadCancelled threadDefer threadFail " ++
+    " channelNew channelReceive stmNewIO stmBegin stmCommit stmWait ",
+    NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Just "Thread" }) ::
+  (" threadTake channelSend ",
+    NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Just "Thread" }) ::
+  (" stmNew stmRead stmNest stmMerge stmRollback ",
+    NativeKind { nkType = False, nkArity = 1, nkProofs = 0, nkEffect = Just "Stm" }) ::
+  (" stmWrite ",
+    NativeKind { nkType = False, nkArity = 2, nkProofs = 0, nkEffect = Just "Stm" }) ::
+  Nil

@@ -255,11 +255,11 @@ impl Checker {
         }
         // `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say
         // what is matched, it is of the data type of the constructor its
-        // patterns start with, its parameters to be worked out
-        if let Value::Flex(..) = &*self.force(s_ty.clone()) {
-            if let Some(first) = clauses.iter().find_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
-                self.refine_to_pattern(ctx, nid, &s_ty, first);
-            }
+        // patterns start with, its parameters to be worked out; and so is
+        // a part of it that nothing has said, `case (a, b) of (Just x, y)`
+        // where `a` and `b` are a lambda's, each clause saying what it can
+        for first in clauses.iter().filter_map(|c| c.pats.first().filter(|p| matches!(peel(p).kind, PatKind::Con(..)))) {
+            self.refine_to_pattern(ctx, nid, &s_ty, first);
         }
         // (a top-level definition with effects is no variable to refine: to
         // look at it has them)
@@ -604,7 +604,19 @@ impl Checker {
                     // a number is read at the type of what it is matched
                     // against, as it is anywhere else (see `literals`)
                     let read = match &*self.force(ty.clone()) {
-                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => self.read_number(pat.id, lit, *b),
+                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => {
+                            let read = self.read_number(pat.id, lit, *b);
+                            // a number its type cannot hold, `300` at `Int8`:
+                            // reported (by `read_number`), and the equation
+                            // set aside, as one with a pattern of the wrong
+                            // type is; matched as the number it wraps to, it
+                            // would be split on for ever, no clause ever
+                            // wanting that number as written
+                            if !super::literals::same_number(lit, &read) {
+                                return Step::Failed;
+                            }
+                            read
+                        }
                         _ => lit.clone(),
                     };
                     let lit = &read;
@@ -822,7 +834,10 @@ impl Checker {
             }
         }
         let (body, mut usage) = match &p.clause.rhs {
-            hir::Rhs::Plain(e) => self.check(&inner, e, goal),
+            hir::Rhs::Plain(e) => {
+                let (body, usage) = self.check(&inner, e, goal.clone());
+                (self.placed(inner.lvl, e.id, body, &goal), usage)
+            }
             hir::Rhs::Guarded(gs) => self.guards(m, &inner, gs, problems, goal),
             hir::Rhs::Impossible => unreachable!("handled above"),
         };
@@ -897,6 +912,7 @@ impl Checker {
         let Some(((g, e), more)) = gs.split_first() else { return self.tree(m, ctx, rest, goal) };
         let (g_c, g_usage) = self.check(ctx, g, Rc::new(Value::LitTy(Builtin::Bool)));
         let (e_c, e_usage) = self.check(ctx, e, goal.clone());
+        let e_c = self.placed(ctx.lvl, e.id, e_c, &goal);
         // `otherwise`: nothing after it is needed
         if matches!(*self.force(self.eval(&ctx.env, &g_c)), Value::Lit(Lit::Bool(true))) {
             return (e_c, g_usage + e_usage);
@@ -1415,7 +1431,7 @@ impl Checker {
     /// constructors only (`Some(true)`, so `x = t` has no solution), or
     /// somewhere else (`Some(false)`, so there is no telling).
     fn occurs(&self, l: Lvl, x: Lvl, t: &Rc<Value>) -> Option<bool> {
-        if !mentions(&self.quote(l, t.clone()), l - x - 1) {
+        if !self.sharing(|| mentions(&self.quote(l, t.clone()), l - x - 1)) {
             return None;
         }
         Some(self.rigidly_in(x, t))
@@ -1436,7 +1452,7 @@ impl Checker {
     fn assign(&self, ctx: &Ctx, sigma: &mut HashMap<Lvl, Rc<Value>>, x: Lvl, t: Rc<Value>) {
         let single = self.sigma_env(ctx, &HashMap::from([(x, t.clone())]));
         for s in sigma.values_mut() {
-            *s = self.eval(&single, &self.quote(ctx.lvl, s.clone()));
+            *s = self.substitute(ctx.lvl, &single, s.clone());
         }
         sigma.insert(x, t);
     }
@@ -1455,7 +1471,7 @@ impl Checker {
         if sigma.is_empty() {
             return v;
         }
-        self.eval(&self.sigma_env(ctx, sigma), &self.quote(ctx.lvl, v))
+        self.substitute(ctx.lvl, &self.sigma_env(ctx, sigma), v)
     }
 
     /// The goal, in a case that has learned `sigma`.  A goal that is still a
@@ -1477,7 +1493,7 @@ impl Checker {
     pub(super) fn abandon(&mut self, ty: &VTy) {
         if let Value::Flex(m, _) = &*self.force(ty.clone()) {
             if let super::MetaEntry::Unsolved(info) = &self.metas[*m] {
-                self.metas[*m] = super::MetaEntry::Solved(Rc::new(Value::Error), info.clone());
+                self.set_solved(*m, Rc::new(Value::Error), info.clone());
             }
         }
     }
@@ -1486,7 +1502,7 @@ impl Checker {
     fn resubst(&self, l: Lvl, sigma: &Option<Env>, v: Rc<Value>) -> Rc<Value> {
         match sigma {
             None => v,
-            Some(env) => self.eval(env, &self.quote(l, v)),
+            Some(env) => self.substitute(l, env, v),
         }
     }
 
@@ -1526,14 +1542,17 @@ impl Checker {
         let old: Vec<Rc<Value>> = ctx.env.iter(self).take(l - first).collect::<Vec<_>>().into_iter().rev().collect();
         let mut next = ctx.clone();
         let mut new_env = ctx.env.outer(l - first);
-        for (k, v) in (first..).zip(old) {
-            new_env = new_env.push(self.eval(env, &self.quote(l, v)));
-            let ty = self.eval(env, &self.quote(l, ctx.slot_ty(k).clone()));
-            next.types[k].1 = ty;
-            if sigma.contains_key(&k) {
-                next.binders[k].info = BinderInfo::Defined;
+        // (each value shares parts with those before it, which are read back
+        // once for them all)
+        self.sharing(|| {
+            for (k, v) in (first..).zip(old) {
+                new_env = new_env.push(self.substitute(l, env, v));
+                next.types[k].1 = self.substitute(l, env, ctx.slot_ty(k).clone());
+                if sigma.contains_key(&k) {
+                    next.binders[k].info = BinderInfo::Defined;
+                }
             }
-        }
+        });
         next.bound.retain(|k| !sigma.contains_key(k));
         next.env = new_env;
         next
@@ -1550,6 +1569,26 @@ fn peel(mut p: &hir::Pattern) -> &hir::Pattern {
 
 /// Whether a Core term mentions the variable with de Bruijn index `i`.
 pub(super) fn mentions(c: &Core, i: usize) -> bool {
+    mentions_in(c, i, &mut HashMap::new())
+}
+
+/// `mentions`, each answer for a part the term holds in more than one place
+/// kept in `known`, so that it is looked at once (a term read back with
+/// its parts shared, by `Checker::sharing`, is a graph that spells a far
+/// larger tree).
+fn mentions_in(c: &Core, i: usize, known: &mut HashMap<(*const Core, usize), bool>) -> bool {
+    let mut mentions = |c: &Rc<Core>, i: usize| -> bool {
+        if Rc::strong_count(c) == 1 {
+            return mentions_in(c, i, known);
+        }
+        let key = (Rc::as_ptr(c), i);
+        if let Some(&answer) = known.get(&key) {
+            return answer;
+        }
+        let answer = mentions_in(c, i, known);
+        known.insert(key, answer);
+        answer
+    };
     match c {
         Core::Var(j, _) => *j == i,
         Core::Pi { grade, in_type, dom, cod, .. } => {

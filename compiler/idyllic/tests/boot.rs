@@ -162,6 +162,11 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Show)\ndata T = A",
     "@derive(Display)\ndata T where\n  A : T",
     "@derive(Display)\nf : Int",
+    // a parameter no field mentions wants nothing; a record is derived by
+    // its constructor, after its projections, and a trait is not
+    "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",
+    "@pub\n@derive(Debug, PartialEq, PartialOrd)\nrecord P a b = { x : a, y : Int, z : List a }\n@derive(PartialEq)\nrecord E = {}",
+    "@derive(PartialEq)\ntrait C (a : Type) where\n  m : a -> Int",
     "effect St s (t : Type) = {State s, Div | e}\neffect E where\n  @many op : Int -> Int\n  other : () -> ()",
     "f x = let [y] = x in y\ng = let { [y] = x } in y",
     "f = \\{a} @{b} x [y] () (z w : [1] Int) (v : (s, r) a) _ -> x",
@@ -180,6 +185,8 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
     // negative numbers: a `-` right before a number, and not right after an
     // operand, is its sign
     "x = -1\ny = f -1\nz = a-1\nw = a - 1\nv = (-1)\nu = (- 1)\nt = #[1, -2]\ns = x - -1\nr = 1 .. -1\nq = 1..-1",
@@ -331,6 +338,7 @@ const RENAME_CORNERS: &[&str] = &[
     "data N = Z | S N\nuse N.*\ndata V : N -> Type where\n  VN : V Z\n  VC : {n : N} -> Int -> V n -> V (S n)\nuse V.*\nlen : {n : N} -> V n -> N\nlen {n} v = n\nf : (n : N) -> V n -> Int\nf .(Z) VN = 0\nf m (VC x rest) = x\ng all@(S k) = all\ng Z = Z",
     "x = 3\ns = \"a ${x} b ${x :?}\"",
     "@derive(Display, Debug, PartialEq, PartialOrd)\ndata T a = A | B a Int\nv = A == B 1 2",
+    "@pub\n@derive(PartialEq)\nrecord P a = { x : Int, y : Int }\nv = P { x = 1, y = 2 } == P { x = 1, y = 2 }",
     "main : () -> () ! Eff\nmain u = putStrLn \"hi\"",
     "@terminating\nf : Int -> Int\nf x = f x\n@hint\ng : Int\ng = 1",
     "@native\nfoo : Int -> Int\nv = foo 1",
@@ -458,16 +466,51 @@ fn boot_orders_the_corners_as_this_compiler_does() {
     );
 }
 
+/// The files `types --with _Std.txt` reads, beside the programs: the
+/// prelude, and Std's manifest and modules (see `harness::manifest`), the
+/// package a program that does not rename after the prelude alone is
+/// checked with.
+fn prelude_and_std() -> Vec<(String, String)> {
+    let (manifest, files) = manifest("Std", &std_modules());
+    let mut out = vec![("_prelude.txt".to_string(), idyllic::pipeline::PRELUDE.to_string()), ("_Std.txt".to_string(), manifest)];
+    out.extend(files);
+    out
+}
+
+/// `prelude_and_std`, as `agree_on` takes them.
+fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
+    files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect()
+}
+
 #[test]
 fn boot_checks_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
+    let files = prelude_and_std();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
         &programs(),
         |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// Std itself, its modules renamed and checked together as one package,
+/// as the driver checks it (`harness::std_checked`).
+#[test]
+fn boot_checks_std_as_a_package_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let files = prelude_and_std();
+    let (manifest, _) = manifest("Std", &std_modules());
+    agree_on(
+        boot(),
+        &["package", "--prelude", "_prelude.txt"],
+        &borrowed(&files),
+        &[("Std".to_string(), manifest)],
+        |_| typed_std_package(&prelude),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -476,7 +519,8 @@ fn boot_checks_as_this_compiler_does() {
 /// worked out from uses, generalised signatures, holes and goals, implicit
 /// and auto arguments, matching and its errors, termination, positivity,
 /// literals at their types, a local lambda's row; effects and handlers,
-/// `main`, and what nothing handles.
+/// `main`, and what nothing handles; sized numbers and floats, sequences,
+/// names with several meanings, and modules inside a file.
 const TYPE_CORNERS: &[&str] = &[
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
@@ -492,6 +536,9 @@ const TYPE_CORNERS: &[&str] = &[
     "trait Sized (a : Type) where\n  size : a -> Int\ninstance Sized Bool where\n  size b = 1\ninstance Sized Int where\n  size n = n\ntotal : {a : Type} -> Sized a => a -> a -> Int\ntotal x y = size x + size y\nz = total True False",
     "trait Def (a : Type) where\n  def : a\ninstance Def Int where\n  def = 0\ninstance Def Int where\n  def = 1\nx : Int\nx = def",
     "w : Int\nw = display 3 == \"3\"",
+    // an instance that wants one written after it, and two that want each other's
+    "trait Sized (a : Type) where\n  size : a -> Int\ndata A = A B\ndata B = B Int\nuse A.*\nuse B.*\ninstance Sized A where\n  size (A b) = size b\ninstance Sized B where\n  size (B n) = n\nz = size (A (B 3))",
+    "trait Sized (a : Type) where\n  size : a -> Int\ndata T = Node Int F\ndata F = Empty | More T F\nuse T.*\nuse F.*\ninstance Sized T where\n  size (Node n f) = n + size f\ninstance Sized F where\n  size Empty = 0\n  size (More t f) = size t + size f\nz = size (Node 1 (More (Node 2 Empty) Empty))",
     // matching: missing, unreachable, impossible, wrong fields
     "data T = A | B | C\nuse T.*\nf : T -> Int\nf A = 1\nf B = 2\ng : T -> Int\ng A = 1\ng x = 2\ng B = 3\nh : T -> Int\nh (A x) = 1\nh y = 0",
     "data N = Z | S N\nuse N.*\ndata LTE : N -> N -> Type where\n  LZ : LTE Z n\n  LS : LTE m n -> LTE (S m) (S n)\nnope : LTE (S n) Z -> Int\nnope p impossible\nback : LTE (S m) (S n) -> LTE m n\nback (LS p) = p",
@@ -571,7 +618,126 @@ const TYPE_CORNERS: &[&str] = &[
     // negative numbers: at a count of a program's own, at a grade, matched
     "data Count = Count Int\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = toFloat 0\n  fromInt n = Count n\nc : Count\nc = -1\nd : Count\nd = 2\ns : Int -> Int\ns -1 = 0\ns n = n",
     "f : [-1] Int -> Int\nf x = 5",
+    // a part of what is matched that nothing has said, a lambda's argument
+    "data Shape = Circle Int | Square Int\nuse Shape.*\ng : Shape -> Int\ng s =\n  let area = \\a k -> case (a, k) of { (Circle r, n) -> r * n; (Square w, n) -> w } in\n  area s 2",
+    // sized integers: a literal too big for its type, wrapped
+    "x : Int8\nx = 300\ny : UInt8\ny = 255\nz : UInt64\nz = 9223372036854775807\nw : Int16\nw = 0 - 40000\nv : UInt32\nv = 4294967296",
+    // sized integers in types, printed as the number their bits stand for
+    "data P : UInt8 -> Type where\n  P1 : P 200\nuse P.*\nf : P 200 -> Int\nf P1 = 1\ng : P 456 -> Int\ng p = 0\ndata Q : Int8 -> Type where\n  Q1 : Q 127\n  Q2 : Q 255",
+    // `Float32` in types, and floats with more digits than a double holds
+    "data F : Float32 -> Type where\n  F1 : F 0.1\nuse F.*\nh : F 0.1 -> Int\nh F1 = 1\nk : F 16777217.0 -> Int\nk x = 2\ndata G : Float -> Type where\n  G1 : G 123456789012345678901234567890.5\n  G2 : G 0.000000000060771005063039659766",
+    // number patterns at sized types and floats, each by its type's equality
+    "f : Float32 -> Int\nf 0.1 = 1\nf 16777216.0 = 2\nf 16777217.0 = 3\nf _ = 0\ng : Int8 -> Int\ng 1 = 1\ng 127 = 2\ng _ = 0\nh : UInt16 -> Int\nh 65535 = 1\nh _ = 0\nfl : Float -> Int\nfl 0.5 = 1\nfl 0.50 = 2\nfl _ = 0",
+    // number patterns too big for their type: each said, and its equation set aside (once split on for ever)
+    "g : Int8 -> Int\ng 300 = 1\ng _ = 0\nh : Int8 -> Int\nh 1 = 2\nh 257 = 1\nh _ = 0\nk : Int8 -> Int\nk 257 = 1\nk 1 = 2\nk _ = 0\nu : UInt8 -> Int\nu -1 = 1\nu _ = 0\nv : UInt8 -> Int\nv 256 = 1\nv _ = 0\nw : UInt8 -> Int\nw 255 = 1\nw 0 = 2\nw _ = 0\n(g 44, h 1, u 0)",
+    "m : Maybe Int8 -> Int\nm (Just 300) = 1\nm _ = 0\nc : Int8 -> Int\nc x = case x of\n  300 -> 1\n  _ -> 0\nt : Int8 -> Int8 -> Int\nt 1 300 = 1\nt 2 300 = 2\nt _ _ = 0\ns : Int8 -> Int8 -> Int\ns 1 2 = 1\ns _ 300 = 2\ns _ _ = 0\nn : Int8 -> Int\nn 300 = 1",
+    // literals read at sized types, through `Integer` at a type variable
+    "x : Float32\nx = 2.5\ny = (1.5 : Float32) + 2.25\nz : UInt64\nz = 3 * 4\nw : {n : Type} -> Integer n => n\nw = 7\nu : Int8\nu = w",
+    // sized literals compared in types
+    "data Eq2 : {a : Type} -> a -> a -> Type where\n  Refl : Eq2 x x\nuse Eq2.*\np : Eq2 (300 : UInt8) 44\np = Refl\nq : Eq2 (0.1 : Float32) 0.1\nq = Refl\nr : Eq2 (1.5 : Float) 1.5\nr = Refl\ns : Eq2 (2 : Int16) 3\ns = Refl\nt : Eq2 (16777217.0 : Float32) 16777216.0\nt = Refl",
+    // sequences: with nothing to say, a `List`
+    "#[]",
+    // a sequence where no sequence is wanted
+    "x : Int\nx = #[1, 2]\ny : List Bool\ny = #[True, 3]",
+    // an `@seq` that cannot build its type
+    "@seq(nil = A, cons = B)\ndata T = A Int | B Int T\n@seq(nil = C, cons = D)\ndata U = C | D U",
+    // sequence patterns, of a type not yet known and of a `List`
+    "f = \\xs -> case xs of { #[] -> 0; #[x] -> x; _ -> 1 }\ng : List Int -> Int\ng #[a, b, c] = a + b + c\ng #[] = 0\ng _ = 1",
+    // a sequence's length in its type, built and matched
+    "data Nat = Z | S Nat\nuse Nat.*\n@seq(nil = VNil, cons = VCons)\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*\nok : Vec (S (S Z)) Int\nok = #[1, 2]\nbad : Vec (S Z) Int\nbad = #[1, 2]\nhead2 : Vec (S n) a -> a\nhead2 #[x] = x\nhead2 (VCons x xs) = x",
+    // a sequence read through a `Sequence` instance
+    "data Bag = Bag (List Int)\ninstance Sequence Bag where\n  Element = Int\n  fromList xs = Bag xs\nb : Bag\nb = #[1, 2, 3]\nc : Bag\nc = #[True]\nn : Int\nn = case (#[4, 5] : Bag) of\n  Bag xs -> 0",
+    // sequences of sequences, and of functions
+    "x : List (List Int)\nx = #[#[1], #[], #[2, 3]]\nid2 : {a : Type} -> a -> a\nid2 y = y\nz = #[id2, \\v -> v + 1]",
+    // overloaded names: a constructor two `use`s give, chosen by type, and one left ambiguous
+    "use Maybe.*\nuse Box.*\ndata Box = Just Int | Empty\nsize : Box -> Int\nsize (Just n) = n\nsize Empty = 0\nmaybeSize : Maybe Bool -> Int\nmaybeSize (Just b) = 1\nmaybeSize Nothing = 0\n(size (Just 2), maybeSize (Just True), Just 4)",
+    // a function two modules give, chosen by its argument
+    "module A where\n  @pub\n  size : Int -> Int\n  size n = n\nmodule B where\n  @pub\n  size : Bool -> Int\n  size b = if b then 1 else 0\nuse A (size)\nuse B (size)\n(size 3, size True)",
+    // a function two modules give: none fitting, and one put off
+    "module A where\n  @pub\n  size : Int -> Int\n  size n = n\nmodule B where\n  @pub\n  size : Bool -> Int\n  size b = if b then 1 else 0\nuse A (size)\nuse B (size)\nf = size\ng : String -> Int\ng s = size s\nh x = size x + 1",
+    // overloaded names chosen together, and put off till ambiguous
+    "module A where\n  @pub\n  data Box = Just Int | Empty\n  @pub\n  get : Box -> Int\n  get b = 0\nmodule B where\n  @pub\n  get : Maybe Int -> Int\n  get m = 1\nuse A (get)\nuse B (get)\nuse A.Box.*\nuse Maybe.*\n(get (Just 1), let y = Just 2 in get y, get Nothing)",
+    // an overloaded constructor in a pattern, of a type it fits and one it does not
+    "use Maybe.*\nuse Box.*\ndata Box = Just Int | Empty\nf : Box -> Int\nf x = case x of\n  Just n -> n\n  Nothing -> 0\ng : Int -> Int\ng x = case x of\n  Just n -> n\n  _ -> 0",
+    // modules inside a file: their names qualified, effects and a nested module among them
+    "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
+    // a module's instance and constructors used outside it
+    "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
 ];
+
+/// The natives of mutable arrays, as `Std.Collections.MArray` declares
+/// them, and its functions, for a corner checked as a module of Std.
+const MARRAY: &str = "@native\nMArray : Type -> Type\n@native\nmarrayNew : {a : Type} -> Int -> (x : [] a) -> MArray a\n@native\nmarrayLen : {a : Type} -> MArray a -> (Int [], MArray a)\n@native\nmarraySet : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\n@native\nmarrayFreeze : {a : Type} -> MArray a -> Array a\nnew : {a : Type} -> Int -> (x : [] a) -> MArray a\nnew n x = marrayNew n x\nwrite : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a\nwrite m i x = marraySet m i x\nfreeze : {a : Type} -> MArray a -> Array a\nfreeze m = marrayFreeze m\n";
+
+/// Linear types, which only Std can make (`MArray` is a native), checked as
+/// a module of Std: each corner after [`MARRAY`]. A value of one used
+/// twice, given to what may share it, boxed, at the top; a data type
+/// holding one, matched; one used twice only once its type is known.
+const STD_CORNERS: &[&str] = &[
+    // used once each time, threaded through
+    "fill : MArray Int -> Int -> MArray Int\nfill m n = write (write m 0 n) 1 n\nfirst : Array Int\nfirst = freeze (fill (new 2 0) 7)\nlen : MArray Int -> (Int [], MArray Int)\nlen m = marrayLen m",
+    // used twice, directly and through a let
+    "twice : MArray Int -> (Array Int, Array Int)\ntwice m = (freeze m, freeze m)\nlater : () -> (Array Int, Array Int)\nlater u = let m = new 2 0 in (freeze (write m 0 1), freeze m)",
+    // given for a type parameter of something that may share it, or not
+    "dup : {a : Type} -> (x : [] a) -> (a, a)\ndup x = (x, x)\nbad1 : () -> (MArray Int, MArray Int)\nbad1 u = dup (new 2 0)\nbad2 : () -> Ref (MArray Int) ! Mut\nbad2 u = newRef (new 2 0)\nok1 : () -> Maybe (MArray Int)\nok1 u = Just (new 1 0)\nok2 : () -> List (MArray Int)\nok2 u = new 1 0 :: new 2 0 :: Nil\nbad3 : (MArray Int, MArray Int)\nbad3 = dup {MArray Int} (new 1 0)",
+    // a data type holding one, linear itself; matched, its other fields copied
+    "data Grid = Grid (MArray Int) Int\nuse Grid.*\npoke : (g : Grid) -> Grid\npoke (Grid m n) = Grid (write m 0 n) (n + n)\ndone : (g : Grid) -> Array Int\ndone (Grid m n) = freeze m\nshared : () -> Array Int\nshared u = let g = poke (Grid (new 2 0) 7) in let h = g in done h\nbad : () -> (Grid, Grid)\nbad u = let g = Grid (new 1 0) 0 in (g, g)\nboth : Grid -> (Array Int, Array Int)\nboth g = case g of\n  Grid m n -> (freeze m, freeze m)\ndone (poke (poke (Grid (new 2 0) 7)))",
+    // boxed, to be used more often
+    "boxed : MArray Int -> (MArray Int) []\nboxed m = [m]\nlater : () -> Int\nlater u = let b = [new 1 0] in 0",
+    // a definition of a linear type at the top: of a library, and of a program
+    "x : Int\nx = 1\ngrid : MArray Int\ngrid = new 1 0",
+    "grid : MArray Int\ngrid = new 1 0\n(freeze grid, freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\nalso : Array Int\nalso = freeze grid\nfreeze grid",
+    "grid : MArray Int\ngrid = new 1 0\nalso : Array Int\nalso = freeze grid\n(also, freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\nmain : () -> () ! Console\nmain u = let a = freeze grid in putStrLn \"x\"",
+    // used twice, which is found to matter only once its type is known
+    "f : Int -> (Array Int, Array Int)\nf n =\n  let dup = \\x -> (x, x)\n   in case dup (new 2 0) of\n        (a, b) -> (freeze a, freeze b)",
+    "g : Int -> (Array Int, Array Int)\ng n = let p = (\\y -> (y, y)) (new 1 0) in case p of\n  (a, b) -> (freeze a, freeze b)",
+    // an array of linear values is linear
+    "xs : (n : Int) -> Array (MArray Int)\nxs n = #[new 1 0;]\nf : (ys : [] Array (MArray Int)) -> (ok : [0] InBounds 0 (arrayLen ys)) -> (Array Int, Array Int)\nf ys ok = (freeze (write (arrayAt ys 0 ok) 0 1), freeze (arrayAt ys 0 ok))",
+    // a pair of one and a number, matched: the number as often as wanted
+    "split : (MArray Int, Int) -> (Array Int, Int)\nsplit p = case p of\n  (m, n) -> (freeze m, n + n)\nagain : (MArray Int, Int) -> (Array Int, Array Int)\nagain p = case p of\n  (m, n) -> (freeze m, freeze m)",
+    // a parameter of a linear type given a grade, and one in a `@linear` module
+    "many : (m : [] MArray Int) -> (Array Int, Array Int)\nmany m = (freeze m, freeze m)\nnone : (m : [0] MArray Int) -> Int\nnone m = 1\nonce : (m : [1] MArray Int) -> Int\nonce m = 1",
+    "@linear\nkeep : (n : Int) -> MArray Int -> MArray Int\nkeep n m = write m n n\ndrop : MArray Int -> Int\ndrop m = 0",
+    // what C may call uses what it uses, once, or more often
+    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = arrayLen (freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = arrayLen (freeze grid)\n@export\nagain : Int -> Int\nagain n = arrayLen (freeze grid)",
+];
+
+/// Natives in a module that is not Std's, unknown natives, and natives of
+/// the wrong type, in Std.
+const NATIVE_CORNERS: &[&str] = &[
+    "@native\nfoo : Int\n@native\nmarrayGet : Int -> Int\n@native\nnewRef : {a : Type} -> a -> Ref a\n@native\nTVar : Int\n@native\nWhat : Type -> Type\nx : Int\nx = 1",
+];
+
+#[test]
+fn boot_checks_linear_types_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let mut programs: Vec<(String, String)> =
+        STD_CORNERS.iter().enumerate().map(|(i, src)| (format!("std-corner-{i:02}"), format!("{MARRAY}{src}"))).collect();
+    programs.extend(NATIVE_CORNERS.iter().enumerate().map(|(i, src)| (format!("native-corner-{i:02}"), src.to_string())));
+    // and Std's own modules, each as if alone (those that use another
+    // module of Std's are an error to both)
+    let repo = repo();
+    let mut files = Vec::new();
+    idl_files(&repo.join("lib/Std"), &mut files);
+    files.sort();
+    for f in files {
+        let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
+        let text = std::fs::read_to_string(&f).unwrap().replace("\r\n", "\n");
+        programs.push((name.trim_end_matches(".idl").to_string(), text));
+    }
+    agree_on(
+        boot(),
+        &["types", "--std", "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| typed_std(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
 
 #[test]
 fn boot_checks_the_corners_as_this_compiler_does() {
@@ -583,6 +749,57 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         boot(),
         &["types", "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
+        &programs,
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// What the corpus has few of, of a program checked with Std as its
+/// dependency: Std's transparent definitions computing in its types, its
+/// instances found by a search, its records built and read, its effects
+/// handled, its traits' defaults, its sequences; Std's names with several
+/// meanings, paths into it, aliases, what it does not make `@pub`; instances
+/// of its traits for its types (orphans) or for what it has one for
+/// (overlaps); and `@export`.
+const PACKAGE_CORNERS: &[&str] = &[
+    // transparent definitions of Std's computing in a program's types, its proofs used, one that does not hold
+    "use Std.Num.Nat (Nat, plus, double, plusZero, plusComm)\nuse Std.Num.Nat.Nat.*\nuse Std.Eq (Eq)\nuse Std.Eq.Eq.*\ntwo : Nat\ntwo = S (S Z)\np : Eq (plus two two) (S (S (S (S Z))))\np = Refl\nq : Eq (double two) (plus two two)\nq = Refl\nr : (n : Nat) -> Eq (n + Z) n\nr n = plusZero n\ns : (n : Nat) -> (m : Nat) -> Eq (m + n) (n + m)\ns n m = plusComm m n\nbad : Eq (plus two Z) Z\nbad = Refl",
+    // its instances, found by a search: of its own traits, and of the prelude's for its types; and one there is none of
+    "use Std.Cmp (Ord, compare, min, max, clamp)\nuse Std.Ordering (Ordering)\nuse Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Hash (Hash, hash)\na : Int\na = min 3 4\nb : Nat\nb = max Z (S Z)\nc : Ordering\nc = compare \"a\" \"b\"\nd : Bool\nd = S Z < Z\ne : Nat\ne = S Z + S (S Z)\nf : Int\nf = hash 'x'\ng : Bool\ng = clamp True False True\nh : Nat\nh = 3\nclamp 1 9 (hash 5)",
+    // its records, built, read and updated, and matched
+    "use Std.Bench (BenchConfig)\ncfg : BenchConfig\ncfg = BenchConfig { warmupNanos = 1, sampleNanos = 2, samples = 3 }\nn : Int\nn = cfg.samples + cfg.warmupNanos\nm : BenchConfig\nm = { cfg | samples = 4 }\nk : BenchConfig -> Int\nk (BenchConfig { samples = s }) = s",
+    // its effects: performed, handled by its handlers and by hand, and left unhandled
+    "use Std.State (State, get, put, modify, runState)\nuse Std.Exn (Exn, throw)\ncounter : () -> Int ! State Int\ncounter u = let _ = modify (\\x -> x + 1) in get ()\nrun : (Int, Int)\nrun = runState 0 counter\nby : Int\nby = handle counter () with\n  return x -> x\n  get u k -> k 5\n  put s k -> k ()\nfails : Int -> Int ! Exn String\nfails n = if n < 0 then throw \"negative\" else n\nloose : Int\nloose = fails 3\ncounter ()",
+    // its sequences: a `@seq` type's literal and pattern, and a `Sequence` instance's
+    "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Collections.Vec (Vec, head)\nuse Std.Collections.Vector (Vector)\nthree : Vec (S (S (S Z))) Int\nthree = #[1, 2, 3]\nfirst : Int\nfirst = head three\nsecond : Vec (S (S Z)) Int -> Int\nsecond #[a, b] = b\nv : Vector Int\nv = #[1, 2, 3]\nwrong : Vec (S Z) Int\nwrong = #[1, 2]",
+    // names two of its modules give, chosen by type; paths into it, written in full and through an alias; its constructors brought by a glob
+    "use Std.Collections.List (map)\nuse Std.Maybe (map, withDefault)\nuse Std.Collections.Map as M\nuse Std.Num.Nat.Nat.*\nxs : List Int\nxs = map (\\x -> x + 1) (1 :: 2 :: Nil)\nmx : Maybe Int\nmx = map (\\x -> x + 1) (Just 1)\nboth : Int\nboth = withDefault 0 (map (\\x -> x) Nothing)\ntable : M.Map Int String\ntable = M.insert 1 \"one\" M.empty\nfound : Maybe String\nfound = M.lookup 1 table\nn : Std.Num.Nat.Nat\nn = Std.Num.Nat.plus (S Z) Z\nambiguous = map",
+    // what Std does not make `@pub`
+    "use Std.Hash (intHash)\nx : Int\nx = intHash 1",
+    // a module of Std's named as Std's own root's
+    "use Std (Std)\nx : Int\nx = 1",
+    // instances of Std's traits: for a type of the program's, for one of the prelude's (an orphan), and for one Std has one for
+    "use Std.Cmp (Ord, compare)\nuse Std.Hash (Hash, hash)\nuse Std.Ordering (Ordering)\nuse Std.Ordering.Ordering.*\ndata Colour = Red | Green\nuse Colour.*\neqC : Colour -> Colour -> Bool\neqC a b = True\nltC : Colour -> Colour -> Bool\nltC a b = False\ninstance PartialEq Colour where\n  (==) = eqC\ninstance PartialOrd Colour where\n  (<) = ltC\ninstance Ord Colour where\n  compare = \\a b -> Equal\ninstance Hash Colour where\n  hash = \\c -> 0\ninstance Hash Bool where\n  hash = \\b -> 2\ninstance Hash Int where\n  hash = \\n -> n\nc : Ordering\nc = compare Red Green",
+    // a trait's method given by an instance of the program's with its default left out
+    "use Std.Num.Bits (Bits, bitAnd, popCount)\nx : Int\nx = popCount (bitAnd 12 10)\ny : Int8\ny = bitAnd 3 5",
+    // `@export`: what C may call, and what it may not, beside a program's Std
+    "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
+    // its definitions with effects at the top, and `main` with its effects
+    "use Std.State (State, get, runState)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
+];
+
+#[test]
+fn boot_checks_programs_with_std_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let files = prelude_and_std();
+    let programs: Vec<(String, String)> =
+        PACKAGE_CORNERS.iter().enumerate().map(|(i, src)| (format!("package-corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
         &programs,
         |src| typed(&prelude, src),
         |d| renumbered_by(d, '?'),
