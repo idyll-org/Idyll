@@ -703,10 +703,24 @@ rename t m pren v0 =
     VGradeRange lo hi -> both (rename t m pren lo) (rename t m pren hi) CGradeRange
     VBoxIntro e -> (case rename t m pren e of { Just c -> Just (CBoxIntro c); Nothing -> Nothing })
     VComp ty e -> both (rename t m pren ty) (rename t m pren e) CComp
-    VHandle env c -> let _ = T.unsupported t "a handle in a solution" in Nothing
+    VHandle env c -> (case c of
+      CHandle b r ops -> (case renameOps t m pren env ops of
+        Just ops2 -> (case rename t m pren (eval t env b) of
+          Just bc -> (case rename t m pren (eval t env r) of
+            Just rc -> Just (CHandle bc rc ops2)
+            Nothing -> Nothing)
+          Nothing -> Nothing)
+        Nothing -> Nothing)
+      _ -> Nothing)
     VRow r -> (case (renameAll t m pren (secondsOf (V.rowLabels r)), renameAll t m pren (secondsOf (V.rowTails r))) of
       (Just ls, Just ts) -> Just (CRow ls ts)
       _ -> Nothing)
+
+renameOps : (t : Tc) -> (m : Int) -> (pren : Pren) -> (env : List Value) -> (ops : List OpClause) -> Maybe (List OpClause) ! Checks
+renameOps t m pren env Nil = Just Nil
+renameOps t m pren env (OpClause o n e b :: rest) = case rename t m pren (eval t env b) of
+  Just bc -> (case renameOps t m pren env rest of { Just more -> Just (OpClause o n e bc :: more); Nothing -> Nothing })
+  Nothing -> Nothing
 
 both : (a : Maybe Core) -> (b : Maybe Core) -> (f : (x : Core) -> (y : Core) -> Core) -> Maybe Core
 both (Just x) (Just y) f = Just (f x y)

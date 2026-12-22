@@ -295,6 +295,23 @@ Error: type mismatch
 `-` and `*` are the same, and `/` and `%` divide, rounding toward zero.
 Dividing by zero stops the program.
 
+A `-` written right before a number, with no space between, is the
+number's sign, unless it is right after something it could take the
+number from: `-5`, `f -5` (which is `f (-5)`), `(-5)` and `#[1, -2]`
+have the number `-5` or `-2` in them, as a pattern does, and the smallest
+`Int` can be written. `x-1`, `x - 1` and `(- 1)`, a section, subtract,
+as ever. There is no `-` before anything but a number: `0 - x` negates
+`x`.
+
+```idris
+> -5 + 2
+-3 : Int
+> (-1.5, -0x10, -9223372036854775808)
+(-1.5, -16, -9223372036854775808) : (Float, Int, Int)
+> let x = 5 in (x-1, x - -1)
+(4, 6) : (Int, Int)
+```
+
 ```idris
 > 17 / 5
 3 : Int
@@ -374,6 +391,9 @@ Error: type mismatch
 > (300 : Int8)
 Error: 300 does not fit in an Int8
    │ ╰── an Int8 is from -128 to 127
+> (-1 : UInt8)
+Error: -1 does not fit in an UInt8
+   │ ╰── an UInt8 is from 0 to 255
 ```
 
 A float is shown with a fraction, always, `2.0`, the same in the REPL and
@@ -577,6 +597,21 @@ type can share an annotation:
 ```
 
 `\x y -> e` is shorthand for `\x -> \y -> e`.
+
+A parameter can be a pattern in parentheses, or a record's, which takes
+the argument apart: `\(a, b) -> e` is `\p -> case p of (a, b) -> e`
+(see [Pattern matching](#pattern-matching)). Its type is worked out from
+the pattern, where nothing else says it.
+
+```idris
+> \(a, b) -> a + b + 1
+: (Int, Int) -> Int
+> (\(x, _) y -> x * y) (6, "unused") 7
+42 : Int
+```
+
+A pattern that can fail to match, `\(Just x) -> x`, is refused as a
+`case` that leaves a value out is.
 
 A parameter must be **used exactly once** in the body — that example uses
 both `x` and `y`. [Grades](#grades) explains
@@ -1507,6 +1542,29 @@ can go on a line of its own, as at the top level:
 
 2 : Int
 ```
+
+### Taking a value apart
+
+A line can bind a pattern in parentheses, or a record's, rather than a
+name: `let (a, b) = e in body` is `case e of (a, b) -> body`, and may
+give the type of `e`, `let (a, b) : (Int, Int) = e in ..`. The lines
+after it see what it binds, and the lines before it do not: it splits
+the block there. A `where` clause takes values apart the same way.
+
+```idris
+> let (q, r) = (17 / 5, 17 % 5) in q * 5 + r
+17 : Int
+> let
+    n = 10
+    ((a, b), c) = ((n, 2), 3)
+    m = a * b * c
+ in m
+
+60 : Int
+```
+
+As in a lambda, a pattern that can fail to match, `let (Just x) = e`,
+is refused: match it with a `case`.
 
 ### One thing after another
 
@@ -3065,7 +3123,7 @@ The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
 ```idris
-effect Eff = {Console, Terminal, Fs, Process, Net, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
 with these operations (and `Maybe` and `Result` declared alongside,
@@ -3074,9 +3132,10 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | Effect | Operations |
 | --- | --- |
 | `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
+| `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
 | `Terminal` | `rawMode : Bool -> Bool` (raw mode on or off; whether the terminal took it), `readKey : () -> TerminalEvent` (the next key, paste, change of size or end of input, as numbers: `Std.Terminal` reads them), `terminalSize : () -> (Int, Int)` (columns and rows, `(0, 0)` with no terminal) |
 | `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool` |
-| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool` |
+| `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
 | `Net` | TCP sockets and TLS sessions by the runtime's handles, `Int`s, each operation `Result String _`: `tcpListen`, `tcpConnect : String -> Int -> ..` (a host and a port), `tcpAccept`, `tcpRead`, `tcpWrite`, `tcpClose`, `tcpTimeout`, `tcpLocalPort`, `netResolve`, `tlsConnect`, `tlsAccept` (`Std.Net` and `Std.Tls` are written over them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
@@ -3175,7 +3234,7 @@ ask : () -> Int ! Ask
 main () = printInt (ask ())
 
 Error: effects not allowed
-   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Terminal, Fs, Process, Net, Random, Time, Test, Abort, Log, Mut, Thread}
+   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Terminal, Fs, Process, Net, Random, Time, Test, Abort, Log, Mut, Thread}
 ```
 
 A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
@@ -3732,8 +3791,8 @@ is nothing to install.
 | `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
 | `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digitChar`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
 | `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
-| `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there |
-| `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ... |
+| `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `readText`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there; `withStdin` (the bytes `readExact` reads given) |
+| `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ...; `run "git" #["status"]`, another program run to its end, its `Output`'s `status`, `stdout` and `stderr` kept, `runOk`, `runInherit`, and a `Command` built with `command`, `withArgs`, `withDir` and `withEnv` and run with `runCommand` |
 | `Std.Terminal` | the terminal a key at a time: `Event` (`Pressed`, `Pasted`, `Resized`, `Closed`), `Key` (`code`, `ctrl`, `alt`, `shift`; `keyCode`, ... from other modules), `Code`; `nextEvent`, `nextKey`, `withRawMode`, `enterRaw`, `leaveRaw`, `size`, `key`, `ctrl`, `alt`; and `withEvents` (the events read given, with no terminal) |
 | `Std.Net`, `Std.Tls` | TCP: `Listener`, `Stream`, `listen`, `accept`, `connect`, `read`, `readText`, `write`, `writeText`, `close`, `closeListener`, `setTimeout`, `port`, `lookup`; and a stream made a TLS session, `Tls.connect`, `Tls.connectTrusting`, `Tls.accept` (rustls, from PEM files) |
 | `Std.Http` | HTTP/1.1, over `Std.Net` and `Std.Tls`: `Request` (`method`, `path`, `query`, `headers`, `body`), `Response` (`status`, `headers`, `body`), `text`, `html`, `json`, `response`, `withHeader`, `header`, `bodyText`, `requestText`, `reason`; a server, each connection on a thread of its own, `serve`, `serveWith`, `serveOn`, `serveOne`, `serveTls`, within `Limits` (`defaultLimits`), refusing what is not plainly one request; and a client, `get`, `post`, `request`, `requestWith` (`defaultClientLimits`), `parseUrl` |
@@ -4517,6 +4576,8 @@ input can still be checked.
 | `f (C x) 0 = e` <br> `f _ n = e` | a definition by equations, tried in order |
 | `f x \| g = e \| otherwise = e` | guards |
 | `f x = e where y = ..` | definitions an equation's right-hand side sees |
+| `\(a, b) -> e`, `let (a, b) = e in ..`, `\P { x } -> e` | a tuple or a record taken apart by a lambda, a `let` or a `where` |
+| `-1`, `-1.5`, `f -1` | a negative number: a `-` right before a digit, and not right after an operand; `x-1` subtracts |
 | `C p q`, `x :: xs`, `_`, `3`, `x@p`, `.e` | patterns: constructor, list cell, anything, literal, as-pattern, dot pattern |
 | `f p impossible` | an equation for a case that can't happen |
 | `(+) : t`, `Z + m = m` | defining an operator |

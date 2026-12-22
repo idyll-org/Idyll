@@ -170,7 +170,10 @@ impl Runner<'_, '_> {
     /// package this one depends on, or at a name one of those gave (`use
     /// Derives as D` and then `use D (deriveNames)`).
     fn from_dependencies<'u>(&self, uses: &'u [Use]) -> Vec<&'u Use> {
+        // (the standard library's derives, `deriveReflect` among them, are
+        // every package's)
         let mut heads: Vec<String> = self.deps.direct.iter().map(|(n, _)| n.to_string()).collect();
+        heads.push("Std".into());
         let mut kept = Vec::new();
         for u in uses {
             if u.path.first().is_some_and(|head| heads.contains(&head.node)) {
