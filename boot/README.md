@@ -14,10 +14,10 @@ come here (*front/'s features, to port*, below).
 | --- | --- | --- |
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
-| Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 830 it refuses among them, and 72 corners |
+| Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 831 it refuses among them, and 72 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1247 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 77 corners; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1248 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 77 corners, and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -25,10 +25,19 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1932 programs (boot/'s sources grow
+checker that the corpus has few of: 1933 programs (boot/'s sources grow
 with it), 81 corners of lexing and parsing, 72 of renaming, those 72 with
 22 more of dependency order, and 77 of checking; 19 of checking as Std,
 with Std's 63 modules; Std, as a package; and 12 of checking with Std.
+The corpus has no `@cfg` and no `includeStr`: 83 corners of `@cfg` are
+lexed, and parsed, renamed, put in order and checked under each of 6
+configurations (`tests/boot.rs`'s `cfgs`); 6 of a prelude with `@cfg`s,
+read with the platform alone; 31 of `includeStr`, renamed, put in order
+and checked beside a directory of files made for them (text with every
+kind of character, a file below, an empty one, one that is not UTF-8, a
+directory), with two configurations, with the directory written with a
+`/` after it, and, those whose paths are absolute, with no directory; and
+a package of two files, each reading beside its own, under two.
 A program that does not rename after the prelude alone (it `use`s Std) is
 checked with Std as its dependency, as the driver checks every program.
 
@@ -51,11 +60,24 @@ cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl
 cd boot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 cd boot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
 cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
+cd boot && idyll run -- parse --cfg 'os=windows;arch=x86_64;profile=debug;backend=glade;test=false;flags=fast' $PWD/f.idl
+cd boot && idyll run -- rename --dir $PWD --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 ```
 
 A package is named by a manifest: its name on the first line, then each
 module's path in it (`-` for the root, first) and its file, a line each
 (`tests/support/differential.rs`'s `manifest` writes Std's).
+
+The options come after the pass, in any order. `--cfg KEY` is what `@cfg`
+conditions are tested against, written as `Cfg::key()` writes it
+(`os=..;arch=..;profile=..;backend=..;test=..;flags=a,b`); without it, boot/
+takes a fixed one (`Cfg.fixed`: Linux on x86_64, a debug build on Glade, not
+a test, no flags), which is what the tests give the Rust compiler too
+(`harness_cfg`), not the machine's, since boot/ cannot ask the machine yet.
+The prelude, and a package named `Std`, are read with its platform alone
+(`Cfg::platform`). `--dir DIR` is where the files are, which `includeStr`
+reads beside; without it a path is taken as it is. A package's modules are
+each read beside their file, as the manifest names it.
 
 (`idyll run` runs it where it builds it, so `types` wants its paths whole.)
 
@@ -110,6 +132,26 @@ lexer does. A float is printed from the double it reads as, read to the
 last bit however many digits it has by Std's `Num.Float.fromDecimal` (as
 Rust's `str::parse` reads it) and printed by the runtime's `floatShow`,
 which prints a double as Rust does.
+
+`@cfg(..)` (`Cfg.idl`, `idyllic-parser/src/cfg.rs`) is read where the Rust
+parser reads it: before an item, among its other attributes, and before a
+constructor (either form, among the attributes for a derive, in any
+order), a record's field and an effect's operation (before `@many`). A
+part's is evaluated as it is parsed, so one that cannot be read is an
+error even in a module left out, and a constructor left out takes its
+other attributes with it. An item's is evaluated when the program is
+built (`build`), after the whole parse: a definition's equations after one
+left out go with it, `@linear` on an item left out is still the module's,
+and a module left out is not built, so what is wrong with an item's
+`@cfg` inside it is not found. Several on one item must all hold; a
+condition that cannot be read is an error. The one difference from the
+Rust parser: there, what is wrong with a `@cfg` is kept even when the
+alternative it was read in is given up, and here it is given up with it,
+as `validate`'s errors are. No program tells them apart (a part is read in
+an item that, given up, leaves nothing else to read it); the corners pin
+the nearest ones. Attributes Idyll does not read (`@token("+")`, #93's)
+are read, before an item and a constructor, and are an error unless the
+data type has a derive that is not built in, as the Rust parser has them.
 
 ## The renamer
 
@@ -178,6 +220,15 @@ the prelude is renamed once, and each program starts from a copy of the
 cells it leaves (the maps in them are persistent, so a copy is a cell
 each). What is wrong is counted, not said: a program with anything wrong
 is `(error)`, as on the Rust side.
+
+`includeStr "path"`, where nothing of that name is in scope, is the
+file's text, read while renaming (so renaming has `Fs` among its effects,
+`Renames`), a string literal from then on: the path taken beside the
+directory of the module's file (`moDir`, which a module written inside a
+file has too), an absolute one as it is. What it read is kept
+(`membedded`: the path as read, and the text), for the driver to come,
+which is to record it as the Rust one does, its path made canonical and its
+text a digest, and rebuild what embedded a file that changed.
 
 ## The checker
 

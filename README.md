@@ -62,7 +62,8 @@ runtime monitoring and reflection.
 
 Idyll is early, and it works. The Rust implementation type-checks and runs
 the whole tutorial:
-- dependent pattern matching with termination checking;
+- dependent pattern matching with termination checking, views (`with`)
+  and definitions a pattern may name (`@match_pattern`, docs/VIEWS.md);
 - grades, including grade polymorphism and grades in types;
 - effects and handlers, with `@many` operations;
 - records, modules and packages;

@@ -117,8 +117,82 @@ pub enum Value {
     /// A mutable cell (`newRef`), which may be shared: every value that is
     /// it sees what is put in it.
     Ref(Rc<std::cell::RefCell<Rc<Value>>>),
+    /// A value in a compact region, and the region (`Std.Compact`).
+    /// Nothing is copied here -- a value is shared as it is -- so a region
+    /// is only what makes `compactSize` agree with the runtimes'.
+    Compact(Rc<Value>, Rc<std::cell::RefCell<Region>>),
     /// A type, a grade, or something never used: nothing at run time.
     Erased,
+}
+
+/// What a compact region holds, as far as sizing it goes: every value put
+/// in (which keeps each node alive, so an address counted is never reused
+/// for another), the nodes already counted, and the slots of Glade's heap
+/// they would take.
+#[derive(Debug, Default)]
+pub struct Region {
+    roots: Vec<Rc<Value>>,
+    seen: std::collections::HashSet<*const Value>,
+    slots: usize,
+}
+
+/// Bytes one slot of Glade's heap takes.
+const SLOT_BYTES: usize = 8;
+
+/// Slots an object of `len` fields takes on Glade: a header of two words,
+/// and -- unless its fields share one descriptor (`uniform`: an array) --
+/// a word of descriptors for every 16 fields past the eighth; then the
+/// fields.
+fn object_slots(uniform: bool, len: usize) -> usize {
+    let header = if uniform || len <= 8 { 2 } else { 2 + (len - 8).div_ceil(16) };
+    header + len
+}
+
+/// Put `v` in `region`: check that it can go in, and count the slots it
+/// adds, each node once and nothing the region holds already, as the
+/// runtimes share what is in a region rather than copy it again. What
+/// cannot go in is anything that changes or runs: a cell, or a function.
+/// A refusal leaves the region as it was.
+fn compact_into(region: &std::cell::RefCell<Region>, v: &Rc<Value>) -> Result<(), EvalError> {
+    let refused = |what: &str| EvalError::Stopped(format!("compact: cannot compact {what}; a compact region holds only immutable data"));
+    let mut r = region.borrow_mut();
+    let mut new = std::collections::HashSet::new();
+    let mut slots = 0;
+    let mut stack = vec![v.clone()];
+    while let Some(v) = stack.pop() {
+        let mut first = |p: &Rc<Value>| !r.seen.contains(&Rc::as_ptr(p)) && new.insert(Rc::as_ptr(p));
+        match &*v {
+            Value::Con { fields, .. } => {
+                if first(&v) {
+                    let held: Vec<_> = fields.iter().filter(|f| !matches!(***f, Value::Erased)).cloned().collect();
+                    slots += object_slots(false, held.len());
+                    stack.extend(held);
+                }
+            }
+            Value::Array(items) => {
+                if first(&v) {
+                    slots += object_slots(true, items.len());
+                    stack.extend(items.iter().cloned());
+                }
+            }
+            Value::Compact(inner, _) => {
+                if first(&v) {
+                    slots += object_slots(false, 1);
+                    stack.push(inner.clone());
+                }
+            }
+            Value::Box(inner) => stack.push(inner.clone()),
+            Value::Ref(_) => return Err(refused("a Ref")),
+            Value::Closure { .. } | Value::Prim { .. } | Value::Ctor { .. } | Value::Op { .. } | Value::Native { .. } | Value::Resumption(_) => {
+                return Err(refused("a function"))
+            }
+            Value::Int(_) | Value::Num(_) | Value::Str(_) | Value::Char(_) | Value::Bool(_) | Value::Unit | Value::Erased => {}
+        }
+    }
+    r.seen.extend(new);
+    r.slots += slots;
+    r.roots.push(v.clone());
+    Ok(())
 }
 
 /// An environment: a persistent list of values, innermost first, so that a
@@ -238,6 +312,9 @@ impl Value {
             | Value::Erased
             | Value::Resumption(_)
             | Value::Ref(_) => {}
+            // (a region holds what was put in it, and is dropped with the
+            // last compact of it, the ordinary way)
+            Value::Compact(inner, _) => out.push(Garbage::Value(std::mem::replace(inner, hollow()))),
         }
     }
 }
@@ -712,6 +789,15 @@ fn apply(fun: &Value, arg: Rc<Value>) -> Result<Control, EvalError> {
             if args.len() < info.native.arity() + info.native.proofs() {
                 return value(Value::Native { info: *info, seen: seen + 1, args });
             }
+            // (what a compact holds is given back as itself, not a copy of
+            // it: a region knows what it holds by where it is, as the
+            // runtimes' do, and what is added to it again is not counted
+            // again)
+            if let (Native::CompactGet, [c]) = (info.native, args.as_slice()) {
+                if let Value::Compact(inner, _) = &**c {
+                    return Ok(Control::Return(inner.clone()));
+                }
+            }
             native(info.native, &args).map(|v| Control::Return(Rc::new(v)))
         }
         Value::Resumption(frames) => Ok(Control::Resume(frames.clone(), arg)),
@@ -769,7 +855,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 num::Answer::Text(s) => Value::Str(s.into()),
             }
         }
-        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar => {
+        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar | Native::Compact => {
             Value::Erased
         }
         // threads, channels and transactions are Glade's and Silo's alone
@@ -814,6 +900,28 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 _ => return stuck("a program's output is given something that is not one"),
             }
         }
+        // (nothing is copied: the value is checked, and the region counts
+        // what Glade's would hold)
+        Native::CompactMake => {
+            let region = Rc::new(std::cell::RefCell::new(Region::default()));
+            compact_into(&region, &args[0])?;
+            Value::Compact(args[0].clone(), region)
+        }
+        Native::CompactGet => match &*args[0] {
+            Value::Compact(inner, _) => inner.as_ref().clone(),
+            _ => return stuck("getCompact is given something that is not a compact"),
+        },
+        Native::CompactAdd => match &*args[0] {
+            Value::Compact(_, region) => {
+                compact_into(region, &args[1])?;
+                Value::Compact(args[1].clone(), region.clone())
+            }
+            _ => return stuck("compactAdd is given something that is not a compact"),
+        },
+        Native::CompactSize => match &*args[0] {
+            Value::Compact(_, region) => Value::Int((region.borrow().slots * SLOT_BYTES) as i64),
+            _ => return stuck("compactSize is given something that is not a compact"),
+        },
         Native::NewRef => Value::Ref(Rc::new(std::cell::RefCell::new(args[0].clone()))),
         Native::GetRef => match &*args[0] {
             Value::Ref(cell) => cell.borrow().as_ref().clone(),
@@ -1042,6 +1150,8 @@ pub fn show(v: &Value) -> Option<String> {
         | Value::Native { .. }
         | Value::Resumption(_)
         | Value::Ref(_)
+        // (as a cell is not, a compact is not shown: what it holds is)
+        | Value::Compact(..)
         | Value::Erased => None,
     }
 }

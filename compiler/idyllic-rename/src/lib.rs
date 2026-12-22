@@ -256,6 +256,9 @@ struct Renamer {
     extracts: Vec<(usize, String)>,
     /// the definitions marked `@hint`
     hints: std::collections::HashSet<usize>,
+    /// the definitions marked `@match_pattern`, this package's and those of
+    /// the packages it depends on
+    match_patterns: std::collections::HashSet<usize>,
     /// each trait's methods with a default, the default, and whether the
     /// method is a function, by the trait's record type: what an instance
     /// leaving one out gets
@@ -539,6 +542,11 @@ pub fn rename_part(
             methods.sort_unstable();
             methods
         },
+        match_patterns: {
+            let mut own: Vec<usize> = r.match_patterns.iter().copied().filter(|&u| u >= first).collect();
+            own.sort_unstable();
+            own
+        },
     };
     let module = hir::Module {
         datas,
@@ -560,6 +568,7 @@ pub fn rename_part(
         testing: false,
         extracting: false,
         hints: r.hints,
+        match_patterns: r.match_patterns,
         supers: r.supers,
         methods: r.methods,
         overloads: r.overloads,
@@ -635,6 +644,7 @@ impl Renamer {
             exports: Vec::new(),
             extracts: Vec::new(),
             hints: Default::default(),
+            match_patterns: Default::default(),
             defaults: HashMap::new(),
             supers: HashMap::new(),
             methods: HashMap::new(),
@@ -761,6 +771,9 @@ impl Renamer {
             if let (Some(u), true) = (name.unique, prog.hints.iter().any(|x| x.node == name.text)) {
                 self.hints.insert(u);
             }
+            if let (Some(u), true) = (name.unique, prog.match_patterns.iter().any(|x| x.node == name.text)) {
+                self.match_patterns.insert(u);
+            }
         }
         Bound { datas, data_names, effect_names, defs, natives }
     }
@@ -858,6 +871,7 @@ impl Renamer {
         self.defaults.extend(names.defaults.iter().cloned());
         self.supers.extend(names.supers.iter().cloned());
         self.methods.extend(names.methods.iter().cloned());
+        self.match_patterns.extend(names.match_patterns.iter().copied());
     }
 
     /// May the current module see something of module `owner`'s, that is
@@ -1929,6 +1943,7 @@ impl Renamer {
         rhs: &ast::Rhs,
     ) -> hir::Clause {
         let id = self.fresh_node(span);
+        let written = pats;
         self.scoped(|r| {
             let mut names = std::collections::VecDeque::new();
             for p in pats {
@@ -1952,14 +1967,42 @@ impl Renamer {
                     hir::Rhs::Guarded(gs.iter().map(|(g, e)| (r.rename_term(g), annotate(r, e))).collect())
                 }
                 ast::Rhs::Impossible => hir::Rhs::Impossible,
+                // each equation under it matches this one's patterns again
+                // (`...` is this one's own), then one for what `with` matches
+                ast::Rhs::With(e, clauses) => {
+                    let e = r.rename_term(e);
+                    let clauses = clauses
+                        .iter()
+                        .map(|c| {
+                            let mut all = match &c.node.lhs {
+                                Some((_, ps)) => ps.clone(),
+                                None => written.to_vec(),
+                            };
+                            all.push(c.node.with.clone());
+                            r.rename_clause(c.span, &all, result_ty, &c.node.rhs)
+                        })
+                        .collect();
+                    hir::Rhs::With(Box::new(e), clauses)
+                }
             };
             hir::Clause { id, pats, rhs }
         })
     }
 
+    /// Whether a pattern that is a name, `two`, names a definition
+    /// `@match_pattern` lets a pattern name, rather than binding a variable:
+    /// where that definition is what the name means in scope.
+    fn names_match_pattern(&self, param: &ast::Param) -> bool {
+        !param.unbox
+            && param.grade.is_none()
+            && param.ty.is_none()
+            && self.lookup(&param.name.node).is_some_and(|u| self.match_patterns.contains(&u))
+    }
+
     /// Bind the names in a pattern, in order.
     fn bind_pattern(&mut self, p: &ast::LPat, names: &mut std::collections::VecDeque<Ident>) {
         match &p.node {
+            ast::Pat::Bind(param) if self.names_match_pattern(param) => {}
             ast::Pat::Bind(param) => names.push_back(self.bind_name(&param.name)),
             ast::Pat::As(x, q) => {
                 names.push_back(self.bind_name(x));
@@ -1981,6 +2024,11 @@ impl Renamer {
     /// A pattern, taking the names [`Self::bind_pattern`] bound for it.
     fn rename_pattern(&mut self, p: &ast::LPat, names: &mut std::collections::VecDeque<Ident>) -> hir::Pattern {
         let kind = match &p.node {
+            // a definition `@match_pattern` lets a pattern name, on its own
+            ast::Pat::Bind(param) if self.names_match_pattern(param) && !names.front().is_some_and(|x| x.text == param.name.node) => {
+                let c = self.as_term(|r| r.use_name(&param.name));
+                hir::PatKind::Con(c, Vec::new())
+            }
             ast::Pat::Bind(param) => {
                 if param.unbox || param.grade.is_some() || param.ty.is_some() {
                     self.errors.push(RenameError::PatternNeedsSimpleEquation { span: p.span });
@@ -2378,6 +2426,7 @@ fn rhs_span(rhs: &ast::Rhs) -> Option<Span> {
         ast::Rhs::Plain(e) => Some(e.span),
         ast::Rhs::Guarded(gs) => gs.last().map(|(_, e)| e.span),
         ast::Rhs::Impossible => None,
+        ast::Rhs::With(_, clauses) => clauses.last().and_then(|c| rhs_span(&c.node.rhs)),
     }
 }
 

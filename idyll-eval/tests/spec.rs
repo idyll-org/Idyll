@@ -190,6 +190,32 @@ fn secure_bytes_are_the_systems_and_a_handler_answers_instead() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Compact regions (`Std.Compact`): the interpreter copies nothing, but
+/// checks what goes in and counts what Glade's region would hold, so the
+/// two agree on what comes back, on what a region's size does, and on
+/// refusing a cell where the type did not say.
+#[test]
+fn compact_regions_agree_with_glade() {
+    let uses = "use Std.Compact (make, get, add, size)\nuse Std.Collections.List (range, length)\nuse Std.Num.Nat (fromInt)\n\n";
+    let programs = [
+        "let xs = range 1 (fromInt 300) in let c = make xs in let before = size c in let more = add c (0 :: get c) in \
+         (get c == xs, length (get more), size c > before, size c == size more, size (make 42), before, size more)"
+            .to_string(),
+        "let inner = make (Just \"x\") in case get (make (inner, #[1; 2])) of\n  (i, a) -> (get i, a)".to_string(),
+        "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = size (make (Box x))\n\n\
+         f : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()"
+            .to_string(),
+    ];
+    let mut failures = Vec::new();
+    for (i, p) in programs.iter().enumerate() {
+        let src = format!("{uses}{p}\n");
+        let out = pipeline::run(&src, &OPTIONS);
+        assert!(!out.has_errors(), "{src}\n{:#?}", out.diagnostics);
+        assert!(check(&format!("compact #{i}"), &src, &out, &mut failures), "{src}");
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// What is wrong with the Cut `text`, if anything: each value is held as
 /// what takes it says one is (`idyllic_cut::check`), and is as the program
 /// runs, on a machine that looks at how each is (`idyllic_cut::run`). The

@@ -126,6 +126,40 @@ held to; front/'s are its earlier port, to read beside it.
 checker); `Typer.mw`, `Prune.mw`, `Lower.mw`, `CutAst.mw` (the lowering to
 Cut).
 
+## What the Rust compiler gained since: to port into boot/
+
+What the Rust compiler has had since boot/'s passes were ported, each
+ticked when boot/ has it and agrees, or said what it waits on.
+
+**`@cfg` and `[features]`** (PR 122) **and `includeStr`** (PR 126)
+- [x] `@cfg(..)` in the parser (`Cfg.idl`, `Parse.idl`, `Items.idl`):
+  items, constructors, fields and operations; the equations of a
+  definition left out with it; `--cfg KEY`, the prelude and Std read with
+  the platform alone (`idyllic-parser/src/cfg.rs`; `tests/boot.rs`'s
+  `CFG_CORNERS`, under six configurations).
+- [x] Other attributes (PR 93's) on items and constructors, kept for a
+  derive (an error where no derive but the built-in ones would read them),
+  for `ctorAttr ::= (cfgAttr | otherAttr) ';'?`.
+- [x] `includeStr` in the renamer: `Fs` in `Renames`, each module's
+  directory (a module written inside a file has its file's), `--dir`, a
+  package's modules each beside their file (`EMBED_CORNERS`).
+- [ ] The files embedded, recorded with their paths canonical and a digest
+  of each (FNV-1a, 64 bits), the build's cache invalidated by them (the
+  driver; boot/ keeps the path as read and the text, `membedded`, and has
+  no `canonicalize` yet, which is an operation of `Fs` to add to the
+  prelude and the runtimes).
+- [ ] Features and flags: `[features]`, `default`, `--features`,
+  `--no-default-features`, `--all-features`, `--cfg`, a profile's `cfg`,
+  a dependency's `features` and `default-features`, `--target`'s os and
+  arch, `test` for the root package alone, Std on the platform, and
+  `cfg.key()` in fingerprints and part keys (the driver; and the host's os
+  and arch, which boot/ cannot ask for yet: it takes `Cfg.fixed`).
+- [ ] `@cfg` and macros: an error on `macro … where`, and what a macro
+  writes read with the package's configuration, a derive's output too
+  (macro expansion in boot/).
+- [ ] The formatter: `CtorAttr` and `AttrLine`, and `@cfg` lines before
+  fields and operations (a formatter in boot/).
+
 ## What the Rust driver has as well
 
 `Interface.mw`, `Compiled.mw`, `Link.mw`, `Parts.mw` (packages compiled
