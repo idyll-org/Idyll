@@ -16,6 +16,7 @@ const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
 const { pick } = require("./resolve");
 const { registerTesting } = require("./testing");
 const { registerIr } = require("./ir");
+const { registerDebugger } = require("./debug");
 
 let client;
 
@@ -94,6 +95,7 @@ async function stop() {
 function activate(context) {
   start();
   registerTesting(context);
+  registerDebugger(context);
   registerIr(context, () => (client && client.isRunning && client.isRunning() ? client : undefined));
   context.subscriptions.push(
     commands.registerCommand("idyll.restartServer", async () => {

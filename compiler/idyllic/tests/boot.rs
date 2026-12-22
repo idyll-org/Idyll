@@ -581,6 +581,8 @@ const TYPE_CORNERS: &[&str] = &[
     // negative numbers: at a count of a program's own, at a grade, matched
     "data Count = Count Int\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = toFloat 0\n  fromInt n = Count n\nc : Count\nc = -1\nd : Count\nd = 2\ns : Int -> Int\ns -1 = 0\ns n = n",
     "f : [-1] Int -> Int\nf x = 5",
+    // a part of what is matched that nothing has said, a lambda's argument
+    "data Shape = Circle Int | Square Int\nuse Shape.*\ng : Shape -> Int\ng s =\n  let area = \\a k -> case (a, k) of { (Circle r, n) -> r * n; (Square w, n) -> w } in\n  area s 2",
     // sized integers: a literal too big for its type, wrapped
     "x : Int8\nx = 300\ny : UInt8\ny = 255\nz : UInt64\nz = 9223372036854775807\nw : Int16\nw = 0 - 40000\nv : UInt32\nv = 4294967296",
     // sized integers in types, printed as the number their bits stand for
