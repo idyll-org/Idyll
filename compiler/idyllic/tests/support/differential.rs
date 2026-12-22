@@ -595,7 +595,7 @@ pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
 /// package that may declare natives (`MArray` and its operations, say).
 pub fn typed_std(prelude: &idyllic_ast::Program, src: &str) -> String {
     let Some(p) = program(src) else { return "(error)".to_string() };
-    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p };
+    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
     let result = idyllic_rename::rename_package("Std", &[source], prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
     if !result.errors.is_empty() {
         return "(error)".to_string();
