@@ -6,8 +6,22 @@
 --
 -- The generator is SplitMix64, the runtimes' own: one multiply-xor-shift
 -- chain, no state beyond a single `Int`. Fast, and good enough for
--- shuffling, sampling and tests; not cryptographic.
+-- shuffling, sampling and tests; not cryptographic -- not for keys, tokens
+-- or anything an adversary should not be able to guess.
+--
+-- For those, `secureBytes` (the prelude's), and `secureToken`, `secureInt`
+-- and `secureBetween` here over it: bytes from the operating system's
+-- secure generator, under an effect of their own, `Entropy`, which
+-- `withSeed` does not touch.
+--
+--   use Std.Random (secureToken)
+--
+--   main : () -> () ! Eff
+--   main u =
+--     let key = secureBytes 16 in      -- a salt, a nonce, a WebSocket key
+--     putStrLn (secureToken 32)        -- a session id: 64 hex digits
 
+use Std.Bytes (bytesToHex, bytesGetU64BE)
 use Std.Num.Bits (Bits, bitXor, bitOr, ushr)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
@@ -140,3 +154,66 @@ swapAt : {a : Type} -> (v : Vector a) -> (i : Int) -> (j : Int) -> Vector a
 swapAt v i j = case (V.get v i, V.get v j) of
   (Just x, Just y) -> V.set (V.set v i y) j x
   (p, q) -> v
+
+-- --- secure randomness -------------------------------------------------------
+--
+-- Bytes no one can predict: for keys, nonces, salts, session ids, CSRF
+-- tokens. They come from the operating system's secure generator --
+-- `getrandom` on Linux and Android, `getentropy` on macOS,
+-- `BCryptGenRandom` on Windows -- on Glade, on Silo and in the reference
+-- interpreter, and nothing in a program seeds them.
+--
+-- `Entropy` is an effect of its own, not an operation of `Random`, so that
+-- a handler of `Random` never sees it: `withSeed`, `withSeedFrom`, and any
+-- other handler of `Random` leave `secureBytes` alone, and it goes on
+-- answering fresh bytes from the operating system inside them. With no
+-- handler the runtime answers it, and `Entropy` is in `Eff` and `Runtime`,
+-- so `main` and a thread may perform it.
+--
+-- A program can still handle `Entropy` itself, as it can any effect -- to
+-- make a test of code that makes keys repeatable, say. Whoever installs
+-- such a handler takes over its security: what the handler answers is what
+-- every `secureBytes` under it gets. Never handle it outside a test.
+--
+-- What these give is made of the bytes that come back, however many: a
+-- handler that answers fewer than were asked for makes a shorter token,
+-- and a `secureInt` with zeros for the bytes it did not answer.
+
+-- `n` secure bytes as text: `2 * n` lower-case hexadecimal digits. 16
+-- bytes (128 bits) or more for a session id or a CSRF token.
+@pub
+secureToken : (n : Int) -> String ! Entropy
+secureToken n = bytesToHex (secureBytes n)
+
+-- A secure `Int`, uniformly distributed across the whole 64-bit range.
+@pub
+secureInt : (u : ()) -> Int ! Entropy
+secureInt u = toInt (bytesGetU64BE (secureBytes 8) 0)
+
+-- A secure `Int` from `lo` up to but not including `hi`, every one equally
+-- likely; `lo` if there is nothing between them, as `between` has it. A
+-- draw that would favour the low end of the range -- one of the first
+-- `2^64 mod span` -- is drawn again, as `arc4random_uniform` does, so that
+-- the remainder is fair.
+@pub
+secureBetween : (lo : Int) -> (hi : Int) -> Int ! Entropy
+secureBetween lo hi =
+  if hi <= lo then lo
+  else
+    -- `hi - lo` as an unsigned 64-bit number: right even where an `Int`
+    -- would overflow, as from the least `Int` to the greatest
+    let span = toUInt64 hi - toUInt64 lo in
+    let least = (toUInt64 0 - span) % span in
+    lo + toInt (drawFrom 64 least span)
+
+-- A draw of 64 bits at or above `least`, as a remainder of `span`: each
+-- draw is below `least` less than half the time, so `tries` of them all
+-- failing is a 2^-64 event at worst, and then the last one is kept. (A
+-- handler of `Entropy` that always answers the same bytes ends here too.)
+@terminating
+drawFrom : (tries : Int) -> (least : UInt64) -> (span : UInt64) -> UInt64 ! Entropy
+drawFrom tries least span =
+  let x = bytesGetU64BE (secureBytes 8) 0 in
+  if x >= least then x % span
+  else if tries <= 1 then x % span
+  else drawFrom (tries - 1) least span

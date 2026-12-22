@@ -61,7 +61,7 @@ fn package(root: &str, others: &[(&str, &str)]) -> PackageSource {
         let file = format!("src/{}.idl", path.join("/"));
         modules.push(ModuleFile { path, file, text: (*text).into() });
     }
-    PackageSource { name: "App".into(), version: None, linear: false, modules, root: None }
+    PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default(), root: None }
 }
 
 fn package_value(root: &str, others: &[(&str, &str)]) -> String {

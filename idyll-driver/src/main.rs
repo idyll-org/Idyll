@@ -79,6 +79,8 @@ enum Cmd {
         packages: PackageArgs,
         #[command(flatten)]
         profile: ProfileArgs,
+        #[command(flatten)]
+        cfg: CfgArgs,
         /// Build for another system, by its triple: a phone's
         /// (`aarch64-linux-android`, `x86_64-linux-android`,
         /// `aarch64-apple-ios`, `aarch64-apple-ios-sim`, `x86_64-apple-ios`)
@@ -105,6 +107,8 @@ enum Cmd {
         package: Option<String>,
         #[command(flatten)]
         profile: ProfileArgs,
+        #[command(flatten)]
+        cfg: CfgArgs,
         /// This system's triple, which is all a program can run on here: a
         /// build for another is `idyll build --target`'s.
         #[arg(long, value_name = "TRIPLE")]
@@ -137,6 +141,8 @@ enum Cmd {
         path: PathBuf,
         #[command(flatten)]
         profile: ProfileArgs,
+        #[command(flatten)]
+        cfg: CfgArgs,
     },
     /// Create a package: an `Idyll.toml` and a `src/Main.idl` that runs.
     /// `idyll new DIR` is the same, in a new directory.
@@ -381,6 +387,7 @@ impl ProfileArgs {
     fn overrides(&self) -> ProfileConfig {
         ProfileConfig {
             sample: None,
+            cfg: Vec::new(),
             backend: self
                 .backend
                 .as_deref()
@@ -394,6 +401,40 @@ impl ProfileArgs {
     /// of increasing authority.
     fn resolve(&self, path: &Path) -> Resolved {
         Resolved::resolve(self.profile(), path, self.overrides())
+    }
+}
+
+/// `--cfg`, `--features`, `--no-default-features` and `--all-features`:
+/// what the packages' `@cfg(..)` conditions are tested against.
+#[derive(clap::Args)]
+struct CfgArgs {
+    /// Turn a `@cfg` flag on, in every package built: `--cfg fast`, `--cfg
+    /// feature=gpu`. Repeat it for more.
+    #[arg(long = "cfg", value_name = "FLAG")]
+    cfg: Vec<String>,
+    /// Turn these features of the package on, beside its default ones.
+    /// Comma-separated, or repeated.
+    #[arg(long, value_name = "FEATURES", value_delimiter = ',')]
+    features: Vec<String>,
+    /// Leave the package's default features off.
+    #[arg(long)]
+    no_default_features: bool,
+    /// Turn every feature of the package on.
+    #[arg(long)]
+    all_features: bool,
+}
+
+impl CfgArgs {
+    /// The build these say, with `profile`, for `target` or this system.
+    fn config(&self, profile: Resolved, target: Option<&str>) -> pipeline::BuildConfig {
+        pipeline::BuildConfig {
+            profile,
+            cfg: self.cfg.clone(),
+            features: self.features.iter().map(|f| f.trim().to_string()).filter(|f| !f.is_empty()).collect(),
+            no_default_features: self.no_default_features,
+            all_features: self.all_features,
+            target: target.map(str::to_string),
+        }
     }
 }
 
@@ -447,21 +488,21 @@ fn command() -> ExitCode {
     match cli.cmd {
         // No subcommand → interactive REPL.
         None => repl::run(&opts, cli.cut),
-        Some(Cmd::Build { path, emit, packages, profile, target, debug_info }) => {
+        Some(Cmd::Build { path, emit, packages, profile, cfg, target, debug_info }) => {
             let selected = select(&packages.selection(), &path);
             let mut profile = profile.resolve(&path);
             if let Some(triple) = &target {
                 profile = exit_on_error(idyll::target::for_build(profile, triple));
             }
-            let target = target.as_deref();
+            let config = cfg.config(profile, target.as_deref());
             match &selected.paths[..] {
-                [one] => build(one, &emit, profile, target, &opts, debug_info),
+                [one] => build(one, &emit, &config, &opts, debug_info),
                 // (each to be debugged on its own)
-                many if debug_info => many.iter().map(|one| build(one, &emit, profile, target, &opts, true)).find(|code| *code != ExitCode::SUCCESS).unwrap_or(ExitCode::SUCCESS),
-                many => build_many(many, &emit, profile, target, &opts),
+                many if debug_info => many.iter().map(|one| build(one, &emit, &config, &opts, true)).find(|code| *code != ExitCode::SUCCESS).unwrap_or(ExitCode::SUCCESS),
+                many => build_many(many, &emit, &config, &opts),
             }
         }
-        Some(Cmd::Run { path, package, profile, target, sampling, train, args }) => {
+        Some(Cmd::Run { path, package, profile, cfg, target, sampling, train, args }) => {
             if let Some(triple) = &target {
                 exit_on_error(idyll::target::for_run(triple));
             }
@@ -470,12 +511,12 @@ fn command() -> ExitCode {
             let selected = select(&selection, &path);
             let one = exit_on_error(selected.one("run"));
             let how = Ways { sampling, train };
-            run(one, resolved, &opts, cli.cut, &how, &args)
+            run(one, &cfg.config(resolved, None), &opts, cli.cut, &how, &args)
         }
-        Some(Cmd::Test { filter, exact, path, profile }) => {
+        Some(Cmd::Test { filter, exact, path, profile, cfg }) => {
             let resolved = profile.resolve(&path);
             let selection = idyllic::pipeline::TestSelection { filter, exact };
-            test(&path, resolved, &opts, &selection)
+            test(&path, &cfg.config(resolved, None), &opts, &selection)
         }
         Some(Cmd::Add { what, branch, tag, rev, rename, path }) => {
             let reference = match (branch, tag, rev) {
@@ -679,11 +720,12 @@ fn could_not_compile(name: &str, errors: usize) -> ExitCode {
 
 /// Discover and compile the package at `path`, and write what its profile
 /// (or `emit`) asks for.
-fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options, debug_info: bool) -> ExitCode {
+fn build(path: &Path, emit: &[String], config: &pipeline::BuildConfig, opts: &Options, debug_info: bool) -> ExitCode {
+    let (profile, target) = (config.profile, config.target.as_deref());
     let started = std::time::Instant::now();
     let out = match debug_info {
-        true => pipeline::build_debuggable(path, profile.profile, opts),
-        false => pipeline::build(path, profile.profile, opts),
+        true => pipeline::build_debuggable(path, config.clone(), opts),
+        false => pipeline::build(path, config.clone(), opts),
     };
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
@@ -704,10 +746,11 @@ fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, 
 
 /// [`build`] for several packages of a workspace, sharing what they have in
 /// common. Nothing runs: `run` takes one package.
-fn build_many(paths: &[PathBuf], emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options) -> ExitCode {
+fn build_many(paths: &[PathBuf], emit: &[String], config: &pipeline::BuildConfig, opts: &Options) -> ExitCode {
+    let (profile, target) = (config.profile, config.target.as_deref());
     let started = std::time::Instant::now();
     let paths: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
-    let out = pipeline::build_each(&paths, profile.profile, opts);
+    let out = pipeline::build_each(&paths, config.clone(), opts);
     report(&out.problem, &out.reported);
     if out.errors() > 0 {
         return could_not_compile("the workspace", out.errors());
@@ -940,9 +983,10 @@ fn executable_for(
 /// test run in a process of its own (`idyll::testing`), on the profile's
 /// runtime: Glade, or an executable Silo builds of the tests; it fails if
 /// any did.
-fn test(path: &Path, profile: Resolved, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
+fn test(path: &Path, config: &pipeline::BuildConfig, opts: &Options, selection: &idyllic::pipeline::TestSelection) -> ExitCode {
+    let profile = config.profile;
     let started = std::time::Instant::now();
-    let out = pipeline::build_tests(path, profile.profile, opts, selection);
+    let out = pipeline::build_tests(path, config.clone(), opts, selection);
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
     if out.errors() > 0 {
@@ -1004,9 +1048,10 @@ fn tests_executable(out: &BuildOutput, cut: &str, name: &str, profile: Resolved)
 
 /// Build the package at `path` and run it, as `how` says: sampled, or
 /// counted for a profile-guided build.
-fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, args: &[String]) -> ExitCode {
+fn run(path: &Path, config: &pipeline::BuildConfig, opts: &Options, cut: bool, how: &Ways, args: &[String]) -> ExitCode {
+    let profile = config.profile;
     let started = std::time::Instant::now();
-    let out = pipeline::build(path, profile.profile, opts);
+    let out = pipeline::build(path, config.clone(), opts);
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
     if out.errors() > 0 {

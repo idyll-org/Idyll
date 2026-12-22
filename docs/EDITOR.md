@@ -157,7 +157,7 @@ is not a choice between rules. These are all there are:
 
 `File`, `Item`, `ModuleDecl`, `AttrLine`, `AttrArgs`, `AttrArg`, `AttrValue`,
 `Line`, `WhereClause`, `Effects`, `Plain`, `Guards`, `Guard`, `WrittenSemi`,
-`LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `PlainCtor`, `ParenCtor`,
+`LaidSemi`, `DataDecl`, `Kind`, `Ctors`, `Ctor`, `CtorAttr`, `PlainCtor`, `ParenCtor`,
 `CtorSigs`, `CtorSig`, `RecordDecl`, `FieldDecl`, `TraitDecl`,
 `InstanceDecl`, `InstanceName`, `EffectDecl`, `OpBlock`, `OpSig`, `OpAttr`,
 `EffectAlias`, `UseDecl`, `FixityDecl`, `BareOp`, `ParenOp`, `UseAlias`,
@@ -175,7 +175,14 @@ A few things a reader of the tree wants to know of them:
   or `WrittenSemi` (a `;`) between them. An `Item` is its attributes, an
   `AttrLine` each, then what it declares: a `ModuleDecl` (its items under
   it), `DataDecl`, `RecordDecl`, `TraitDecl`, `InstanceDecl`, `EffectDecl`,
-  `UseDecl`, `FixityDecl`, or a `Line`.
+  `UseDecl`, `FixityDecl`, or a `Line`. A `FieldDecl` or `OpSig` may start
+  with `AttrLine`s of its own (`@cfg(..)` on a line before it). A `Ctor` or
+  `CtorSig` starts with its attributes, `@cfg(..)` and those a derive reads
+  (`@token("+")`) in any order: each a `CtorAttr` where it is on the
+  constructor's line (`| @cfg(fast) Turbo`), or, in a block of signatures,
+  an `AttrLine` where it is on a line of its own. An `AttrArg` is a name or
+  a literal (`"+"`, `1`), then perhaps an `AttrValue` (`= Ctor` or
+  `= "text"`) or its own `AttrArgs` (`all(unix, not(test))`).
 - A `Line` is an equation, a signature, or the program's expression: front/'s
   grammar reads them alike, a term (an `Op`) and then perhaps a `Plain`
   (`= e`) or `Guards`, and perhaps a `WhereClause`. Which it is is told by

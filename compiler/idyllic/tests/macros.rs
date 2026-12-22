@@ -19,7 +19,7 @@ fn slot_start(slot: usize) -> usize {
 
 fn package(name: &str, root: &str) -> PackageSource {
     let file = format!("{name}/src/Lib.idl");
-    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], root: None }
+    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], cfg: Default::default(), root: None }
 }
 
 fn diags(out: &pipeline::Output) -> Vec<String> {
@@ -271,6 +271,18 @@ fn a_pattern_macro_is_its_rules() {
 fn a_pattern_macro_writes_declarations_and_repeats() {
     let root = "macro numbers where\n  ($($n:ident = $v:lit);*) => $(@pub; $n : Int; $n = $v);*\n\nnumbers! { one = 1; two = 2 }\n\none + two\n";
     assert_eq!(value(root), "3");
+}
+
+#[test]
+fn a_macro_writes_cfg_and_takes_none() {
+    // what a macro writes is read with its `@cfg`s (`fast` is not on)
+    let root = "macro numbers where\n  ($($n:ident = $v:lit);*) => $(@cfg(not(fast)); $n : Int; $n = $v);*\n\n\
+                numbers! { one = 1; two = 2 }\n\n@cfg(fast)\none : Int\none = 10\n\none + two\n";
+    assert_eq!(value(root), "3");
+    // a macro is expanded before any condition is read, so none goes on one
+    let errs = errors("@cfg(fast)\nmacro two where\n  ($a:tt $b:tt) => $a + $b\n\nx : Int\nx = 1\n\nx\n");
+    assert!(errs.iter().any(|e| e.contains("@cfg goes on a declaration, not a macro")), "{errs:#?}");
+    assert_eq!(errs.len(), 1, "and it is not left on what comes next: {errs:#?}");
 }
 
 #[test]

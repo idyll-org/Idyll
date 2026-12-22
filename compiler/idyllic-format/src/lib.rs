@@ -241,6 +241,24 @@ mod tests {
     }
 
     #[test]
+    fn a_cfg_is_set_out_where_it_is_written() {
+        let src = "@cfg(all(unix, not(feature = \"gpu\")))\n@pub\nx : Int\nx = 1\n\n\
+                   @cfg(test)\nmodule Tests where\n  y : Int\n  y = 2\n\n\
+                   data Op : Type where\n  Add : Op\n  @cfg(fast)\n  Mul : Op\n\n\
+                   effect Ask where\n  ask : Int\n  @cfg(windows)\n  reg : Int\n\n\
+                   data Mode = Plain | @cfg(fast) Turbo\n";
+        assert_eq!(once(src), src);
+        let record = "record S = {\n  name : String,\n  @cfg(windows)\n  key : String,\n}\n";
+        assert_ne!(set(record), "(error)");
+        // beside the attributes a derive reads, in either order, with
+        // nested conditions and values
+        let mixed = "@derive(Lexer)\ndata T = @cfg(all(unix, not(test))) @token(\"+\") Plus | @token(\"-\") @cfg(os = \"linux\") Minus\n";
+        assert_eq!(once(mixed), mixed);
+        let sigs = "@derive(Lexer)\ndata T : Type where\n  @cfg(fast)\n  @token(\"x\") A : T\n  @token(\"y\")   @cfg(any(windows, feature = \"gpu\")) B : T\n";
+        assert_eq!(once(sigs), "@derive(Lexer)\ndata T : Type where\n  @cfg(fast)\n  @token(\"x\") A : T\n  @token(\"y\") @cfg(any(windows, feature = \"gpu\")) B : T\n");
+    }
+
+    #[test]
     fn a_program_with_errors_is_left_alone() {
         assert_eq!(set("x = (1 +\n"), "(error)");
     }

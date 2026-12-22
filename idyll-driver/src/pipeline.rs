@@ -9,8 +9,8 @@
 //! compiled from changed.
 
 use crate::incremental::{self, Cache};
-use crate::package::{Diagnostic, PackageGraph};
-use crate::profile::Profile;
+use crate::package::{Diagnostic, FeatureAsk, PackageGraph};
+use crate::profile::{Profile, Resolved};
 use crate::status;
 use crate::workspace::Workspace;
 use idyllic::pipeline::{self, CompiledPackage, Deps, Options};
@@ -83,11 +83,121 @@ impl BuildOutput {
     }
 }
 
+/// How a build is set up, beyond which packages it builds: its profile and
+/// backend, and what its packages' `@cfg(..)` conditions are tested against
+/// -- the flags it turns on (`--cfg`, and a profile's `cfg = ".."` in the
+/// manifest), the features asked for of the packages built (`--features`,
+/// `--no-default-features`, `--all-features`), and the system it is for
+/// (`--target`). A `Profile` or a `Resolved` alone is a build with no flags,
+/// the default features and this system.
+#[derive(Debug, Clone, Default)]
+pub struct BuildConfig {
+    pub profile: Resolved,
+    /// `--cfg fast`, `--cfg feature=gpu`: on in every package but Std
+    pub cfg: Vec<String>,
+    /// `--features a,b`: features of the packages asked for
+    pub features: Vec<String>,
+    /// `--no-default-features`
+    pub no_default_features: bool,
+    /// `--all-features`
+    pub all_features: bool,
+    /// `--target`: the triple of the system built for, if not this one
+    pub target: Option<String>,
+}
+
+impl From<Profile> for BuildConfig {
+    fn from(profile: Profile) -> BuildConfig {
+        BuildConfig { profile: Resolved::new(profile), ..BuildConfig::default() }
+    }
+}
+
+impl From<Resolved> for BuildConfig {
+    fn from(profile: Resolved) -> BuildConfig {
+        BuildConfig { profile, ..BuildConfig::default() }
+    }
+}
+
+/// Work out what each package of `graph` is built with, under `config`,
+/// for a build started at `entry` (whose manifest's profile may turn flags
+/// on); with `testing`, the root package is built for `idyll test`. Which
+/// features of a package are on is the union of what everything in the
+/// build asks of it -- the command line of the packages built, a dependent
+/// of what it depends on -- and of what those turn on in turn. A feature
+/// the package does not have is an error, which lists those it has.
+pub fn configure(graph: &mut PackageGraph, config: &BuildConfig, entry: &Path, testing: bool) -> Result<(), Diagnostic> {
+    let mut base = idyllic_parser::Cfg {
+        profile: config.profile.profile.name().to_string(),
+        backend: config.profile.backend.name().to_string(),
+        ..idyllic_parser::Cfg::host()
+    };
+    if let Some(triple) = &config.target {
+        base = base.for_triple(triple);
+    }
+    let from_manifest = crate::profile::from_manifest(config.profile.profile, entry);
+    for flag in from_manifest.cfg.iter().chain(&config.cfg) {
+        base.flags.extend(idyllic_parser::cfg::flags(flag));
+    }
+    // what is asked of each package, and by whom
+    let n = graph.packages.len();
+    let mut asks: Vec<Vec<(FeatureAsk, String)>> = vec![Vec::new(); n];
+    let command_line = FeatureAsk { features: config.features.clone(), default_features: !config.no_default_features, all: config.all_features };
+    for &root in graph.roots() {
+        asks[root].push((command_line.clone(), "the command line (`--features`)".to_string()));
+    }
+    for p in &graph.packages {
+        for (&d, ask) in p.deps.iter().zip(&p.dep_features) {
+            asks[d].push((ask.clone(), format!("`{}`, in its `[dependencies]`", p.name)));
+        }
+    }
+    let root = graph.root();
+    for (id, pkg) in graph.packages.iter_mut().enumerate() {
+        let manifest = crate::workspace::shown(&pkg.root.join("Idyll.toml"));
+        let unknown = |feature: &str, by: &str| {
+            let has: Vec<String> = pkg.features.keys().filter(|f| *f != "default").map(|f| format!("`{f}`")).collect();
+            let has = if has.is_empty() { "it has none".to_string() } else { format!("it has {}", has.join(", ")) };
+            Diagnostic {
+                msg: format!("`{}` has no feature `{feature}`, which {by} asks for: {has}", pkg.name),
+                filename: manifest.clone(),
+                label: "here".to_string(),
+            }
+        };
+        let mut on: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut todo: Vec<String> = Vec::new();
+        for (ask, by) in &asks[id] {
+            for f in &ask.features {
+                if !pkg.features.contains_key(f) || f == "default" {
+                    return Err(unknown(f, by));
+                }
+                todo.push(f.clone());
+            }
+            if ask.default_features {
+                todo.extend(pkg.features.get("default").into_iter().flatten().cloned());
+            }
+            if ask.all {
+                todo.extend(pkg.features.keys().filter(|f| *f != "default").cloned());
+            }
+        }
+        while let Some(f) = todo.pop() {
+            let Some(more) = pkg.features.get(&f).filter(|_| f != "default") else {
+                return Err(unknown(&f, &format!("a feature of `{}` in its `[features]`", pkg.name)));
+            };
+            if on.insert(f.clone()) {
+                todo.extend(more.iter().cloned());
+            }
+        }
+        let mut cfg = base.clone();
+        cfg.flags.extend(on.into_iter().map(|f| format!("feature={f}")));
+        cfg.test = testing && id == root;
+        pkg.cfg = cfg;
+    }
+    Ok(())
+}
+
 /// Discover, compile and link the package rooted at `entry`.
-pub fn build(entry: &Path, profile: Profile, opts: &Options) -> BuildOutput {
+pub fn build(entry: &Path, config: impl Into<BuildConfig>, opts: &Options) -> BuildOutput {
     let lock_dir = crate::lock::dir_for(entry);
     let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
-    build_resolved(entry, profile, opts, &mut resolver)
+    build_resolved(entry, config, opts, &mut resolver)
 }
 
 /// [`build`], to be debugged (`idyll build --debug-info`, and what `idyll
@@ -95,15 +205,18 @@ pub fn build(entry: &Path, profile: Profile, opts: &Options) -> BuildOutput {
 /// where each step was written in, and what the source calls its names
 /// (`docs/DEBUGGER.md`). Nothing is read from or kept in the incremental
 /// cache, which holds what a build not to be debugged compiled.
-pub fn build_debuggable(entry: &Path, profile: Profile, opts: &Options) -> BuildOutput {
+pub fn build_debuggable(entry: &Path, config: impl Into<BuildConfig>, opts: &Options) -> BuildOutput {
+    let config = config.into();
     let lock_dir = crate::lock::dir_for(entry);
     let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
-    let graph = match discover_with(&[entry], &mut resolver) {
+    let mut graph = match discover_with(&[entry], &mut resolver) {
         Ok(g) => g,
         Err(d) => return BuildOutput::failed(d),
     };
+    if let Err(d) = configure(&mut graph, &config, entry, false) {
+        return BuildOutput::failed(d);
+    }
     let package = target_of(&graph, graph.root());
-    let _ = profile;
     let compiled = compile_graph_debugged(&graph, opts, None, None, None, true);
     let root = graph.root();
     BuildOutput {
@@ -121,15 +234,19 @@ pub fn build_debuggable(entry: &Path, profile: Profile, opts: &Options) -> Build
 
 /// The package at `entry` built to run its tests, those `tests` selects
 /// (`idyll test`): what runs is `Std.Test`'s runner over them, in order.
-pub fn build_tests(entry: &Path, profile: Profile, opts: &Options, tests: &pipeline::TestSelection) -> BuildOutput {
+pub fn build_tests(entry: &Path, config: impl Into<BuildConfig>, opts: &Options, tests: &pipeline::TestSelection) -> BuildOutput {
+    let config = config.into();
     let lock_dir = crate::lock::dir_for(entry);
     let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
-    let graph = match discover_with(&[entry], &mut resolver) {
+    let mut graph = match discover_with(&[entry], &mut resolver) {
         Ok(g) => g,
         Err(d) => return BuildOutput::failed(d),
     };
+    if let Err(d) = configure(&mut graph, &config, entry, true) {
+        return BuildOutput::failed(d);
+    }
     let package = target_of(&graph, graph.root());
-    let cache = cache_for(&package, profile);
+    let cache = cache_for(&package, config.profile.profile);
     let compiled = compile_graph_testing(&graph, opts, cache.as_ref(), Some(tests));
     let root = graph.root();
     BuildOutput {
@@ -146,16 +263,20 @@ pub fn build_tests(entry: &Path, profile: Profile, opts: &Options, tests: &pipel
 /// command line set up: how a test fetches into a cache of its own.
 pub fn build_resolved(
     entry: &Path,
-    profile: Profile,
+    config: impl Into<BuildConfig>,
     opts: &Options,
     resolver: &mut crate::package::Resolver,
 ) -> BuildOutput {
-    let graph = match discover_with(&[entry], resolver) {
+    let config = config.into();
+    let mut graph = match discover_with(&[entry], resolver) {
         Ok(g) => g,
         Err(d) => return BuildOutput::failed(d),
     };
+    if let Err(d) = configure(&mut graph, &config, entry, false) {
+        return BuildOutput::failed(d);
+    }
     let package = target_of(&graph, graph.root());
-    let cache = cache_for(&package, profile);
+    let cache = cache_for(&package, config.profile.profile);
     let compiled = compile_graph(&graph, opts, cache.as_ref());
     let root = graph.root();
     BuildOutput {
@@ -190,16 +311,19 @@ impl ManyOutput {
 }
 
 /// Build every package in `entries`, each a program of its own.
-pub fn build_each(entries: &[&Path], profile: Profile, opts: &Options) -> ManyOutput {
-    let lock_dir = crate::lock::dir_for(entries.first().copied().unwrap_or(Path::new(".")));
+pub fn build_each(entries: &[&Path], config: impl Into<BuildConfig>, opts: &Options) -> ManyOutput {
+    let config = config.into();
+    let first = entries.first().copied().unwrap_or(Path::new("."));
+    let lock_dir = crate::lock::dir_for(first);
     let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
-    let graph = match discover_with(entries, &mut resolver) {
+    let configured = discover_with(entries, &mut resolver).and_then(|mut g| configure(&mut g, &config, first, false).map(|()| g));
+    let graph = match configured {
         Ok(g) => g,
         Err(d) => {
             return ManyOutput { each: Vec::new(), problem: Some(d), reported: Vec::new(), compiled: Vec::new() };
         }
     };
-    let cache = cache_for(&target_of(&graph, graph.root()), profile);
+    let cache = cache_for(&target_of(&graph, graph.root()), config.profile.profile);
     let compiled = compile_graph(&graph, opts, cache.as_ref());
     let each = graph
         .roots()
@@ -306,7 +430,8 @@ pub struct Dependencies {
 pub fn dependencies(entry: &Path, profile: Profile) -> Result<Dependencies, Diagnostic> {
     let lock_dir = crate::lock::dir_for(entry);
     let mut resolver = crate::package::Resolver::for_entry(&lock_dir).offline();
-    let graph = PackageGraph::build_all_with(&[entry], &mut resolver)?;
+    let mut graph = PackageGraph::build_all_with(&[entry], &mut resolver)?;
+    configure(&mut graph, &BuildConfig::from(profile), entry, false)?;
     let root = graph.root();
     let cache = cache_for(&target_of(&graph, root), profile);
     let compiled = compile_graph_with(&graph, &Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false }, cache.as_ref(), None, Some(root));
