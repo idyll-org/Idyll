@@ -54,9 +54,12 @@ data Info = Bound | Defined | Hidden
 use Info.*
 
 -- One slot of the context: what it is, its name, type, the unique its uses
--- are charged to, its grade where known, whether a search may find it.
+-- are charged to, its grade where known, whether a search may find it, and
+-- for a slot a `let` defined, the term it was defined by (in the context of
+-- the slots before it), which matching evaluates again rather than read its
+-- value back (see `refine` in Elab.idl).
 @pub
-record Binder = { bInfo : Info, bName : String, bTy : Value, bKey : Maybe Int, bGrade : Maybe Value, bAuto : Bool }
+record Binder = { bInfo : Info, bName : String, bTy : Value, bKey : Maybe Int, bGrade : Maybe Value, bAuto : Bool, bDef : Maybe Core }
 
 -- How a name is referred to: a slot, by level; or a constant (a recursive
 -- definition, a data type, a constructor) with its type.
@@ -245,11 +248,9 @@ record Tc = {
 -- calls, what is kept of them so that what they share is worked out once
 -- (`Eval.consing`); and the top-level definitions whose value is a
 -- function of the context they were defined in, each by its unique with
--- its level (`Eval.numbered`); and the local definitions' right-hand
--- sides, each by its unique with its level, which matching evaluates again
--- in the context it refines (`Elab.refineFrom`).
+-- its level (`Eval.numbered`).
 @pub
-record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads, aConsing : Maybe Consing, aTops : Map Int Int, aLets : Map Int (Int, Core) }
+record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads, aConsing : Maybe Consing, aTops : Map Int Int }
 
 -- What `Eval.consing` keeps, Idyll having no addresses to key it by as the
 -- Rust one does: each value a number, the same for two made the same way
@@ -277,13 +278,6 @@ topsOf t = (getRef t.aside).aTops
 setTops : (t : Tc) -> (m : Map Int Int) -> () ! Checks
 setTops t m = let a = getRef t.aside in setRef t.aside { a | aTops = m }
 
-@pub
-letsOf : (t : Tc) -> Map Int (Int, Core) ! Checks
-letsOf t = (getRef t.aside).aLets
-
-@pub
-setLets : (t : Tc) -> (m : Map Int (Int, Core)) -> () ! Checks
-setLets t m = let a = getRef t.aside in setRef t.aside { a | aLets = m }
 
 @pub
 logLine : (t : Tc) -> (line : String) -> () ! Checks
@@ -436,7 +430,7 @@ newTc prelude firstUnique = Tc {
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil }, aConsing = Nothing, aTops = M.empty, aLets = M.empty }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil, oMatchPatterns = M.empty }),
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil }, aConsing = Nothing, aTops = M.empty }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil, oMatchPatterns = M.empty }),
   linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
@@ -459,7 +453,7 @@ copyTc t = Tc {
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
   positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t, aAheads = (getRef t.aside).aAheads, aConsing = consingOf t, aTops = topsOf t, aLets = letsOf t }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t, aAheads = (getRef t.aside).aAheads, aConsing = consingOf t, aTops = topsOf t }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -522,7 +516,7 @@ restoreTc t s =
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
   let _ = setRef t.overloads (getRef s.overloads) in
   let _ = setRef t.linears (getRef s.linears) in
-  let _ = setRef t.aside (Aside { aLog = logOf t, aGlobals = globals s, aAheads = (getRef s.aside).aAheads, aConsing = consingOf s, aTops = topsOf s, aLets = letsOf s }) in
+  let _ = setRef t.aside (Aside { aLog = logOf t, aGlobals = globals s, aAheads = (getRef s.aside).aAheads, aConsing = consingOf s, aTops = topsOf s }) in
   setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------
@@ -603,13 +597,13 @@ unknownInfo Defined = False
 binderAt : (ctx : Ctx) -> (l : Int) -> Binder ! Div
 binderAt ctx l = case M.lookup l ctx.binders of
   Just b -> b
-  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = VError, bKey = Nothing, bGrade = Nothing, bAuto = False }
+  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = VError, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
 
 -- The same with one slot more, of no name.
 @pub
 grow : (ctx : Ctx) -> (hint : String) -> (ty : Value) -> (info : Info) -> (value : Value) -> Ctx
 grow ctx hint ty info value =
-  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ctx.binders, names = ctx.names, splits = ctx.splits,
+  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }) ctx.binders, names = ctx.names, splits = ctx.splits,
     bound = if unknownInfo info then ctx.lvl :: ctx.bound else ctx.bound, idEnv = V.vvar ctx.lvl hint :: ctx.idEnv }
 
 @pub
@@ -656,6 +650,14 @@ autoBound ctx =
 @pub
 define : (ctx : Ctx) -> (u : Int) -> (text : String) -> (ty : Value) -> (value : Value) -> Ctx ! Div
 define ctx u text ty value = extend ctx (if u < 0 then Nothing else Just u) text ty Defined value
+
+-- The same, by the term `def` (here) that `value` is the value of.
+@pub
+defineBy : (ctx : Ctx) -> (u : Int) -> (text : String) -> (ty : Value) -> (value : Value) -> (def : Core) -> Ctx ! Div
+defineBy ctx u text ty value def =
+  let next = define ctx u text ty value in
+  let b = binderAt next ctx.lvl in
+  { next | binders = M.insert ctx.lvl { b | bDef = Just def } next.binders }
 
 -- A definition whose value the types may not know.
 @pub
@@ -734,7 +736,7 @@ pushAll ts ((x, ty) :: rest) = pushAll (typesPush ts x ty) rest
 -- One more slot, the innermost.
 @pub
 typesPush : (ts : Types) -> (x : String) -> (ty : Value) -> Types
-typesPush ts x ty = Types { tyCount = ts.tyCount + 1, tySlots = M.insert ts.tyCount (Binder { bInfo = Bound, bName = x, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ts.tySlots }
+typesPush ts x ty = Types { tyCount = ts.tyCount + 1, tySlots = M.insert ts.tyCount (Binder { bInfo = Bound, bName = x, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }) ts.tySlots }
 
 typesFrom : (ctx : Ctx) -> (l : Int) -> List (String, Value) ! Div
 typesFrom ctx l = if l >= ctx.lvl then Nil else (let b = binderAt ctx l in (b.bName, b.bTy) :: typesFrom ctx (l + 1))

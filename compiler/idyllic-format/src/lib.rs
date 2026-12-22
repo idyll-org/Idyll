@@ -526,6 +526,27 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_number_keeps_its_sign() {
+        // `-1` is one number wherever the parser reads one, and is set out as
+        // one: never `- 1`, which is a subtraction or a section
+        let src = "a x = if x then -1 else -1\nb = -1\nc = (-1)\nd = f -1\ne n =\n  case n of\n    -1 -> 0\n    _ -> 1\ng x = x - -1\n";
+        assert_eq!(once(src), src);
+        assert_eq!(super::format_keeping(src).map(|(_, kept)| kept), Ok(Vec::new()), "no item is kept as written");
+        // with spaces about it, set out as a positive number is (a term's
+        // spaces are kept as written: `c = ( 1)` stays so)
+        let loose = "a x = if x then  -1 else  -1\nb =  -1\nc = ( -1)\nd = f  -1\ne n = case n of\n  -1 -> 0\n  _ -> 1\ng x = x -  -1\n";
+        assert_eq!(once("c = ( 1)\nd = f  1\ng x = x -  1\n"), "c = ( 1)\nd = f  1\ng x = x -  1\n");
+        assert_eq!(
+            once(loose),
+            "a x = if x then -1 else -1\nb = -1\nc = ( -1)\nd = f  -1\ne n =\n  case n of\n    -1 -> 0\n    _ -> 1\ng x = x -  -1\n"
+        );
+        assert_eq!(super::format_keeping(loose).map(|(_, kept)| kept), Ok(Vec::new()), "no item is kept as written");
+        // and a `-` right after an operand is a subtraction, and one with a
+        // space after it a section, both kept so
+        assert_eq!(once("g x = x-1\nh = (- 1)\n"), "g x = x-1\nh = (- 1)\n");
+    }
+
+    #[test]
     fn a_program_with_errors_is_left_alone() {
         assert_eq!(set("x = (1 +\n"), "(error)");
     }

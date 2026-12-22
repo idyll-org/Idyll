@@ -2165,9 +2165,7 @@ checkNonRec t ctx x sigM rhs =
         Nothing ->
           -- (a function, a closure of this context: see `E.numbered`)
           let _ = (if top and (case peelRuntime rhsC of { CLam y b -> True; _ -> False }) then T.setTops t (M.insert (idUnique x) ctx.lvl (T.topsOf t)) else ()) in
-          -- (a local one, which matching evaluates again: see `refineFrom`)
-          let _ = (if top or idUnique x < 0 then () else T.setLets t (M.insert (idUnique x) (ctx.lvl, rhsC) (T.letsOf t))) in
-          T.define ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC)) in
+          T.defineBy ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC) rhsC) in
       (bound, PNonRec (maybeU (idUnique x)) usage, Just (idText x, rhsC))
 
 inferNonRec : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (rhs : HTerm) -> (top : Bool) -> (Core, Value, Usage, Maybe Value) ! Checks
@@ -3979,30 +3977,17 @@ refine t ctx sigma env =
   let from = ctx.lvl - inner in
   refineFrom t ctx sigma env first (V.reverseL (takeL inner ctx.env)) from (E.dropL inner ctx.env) ctx.binders
 
--- The right-hand side of the local definition at level `k`, if that is
--- what the slot is.
-letAt : (t : Tc) -> (b : T.Binder) -> (k : Int) -> Maybe Core ! Checks
-letAt t b k =
-  if b.bInfo == Defined then (case b.bKey of
-    Just u -> (case M.lookup u (T.letsOf t) of
-      Just (at, core) -> if at == k then Just core else Nothing
-      Nothing -> Nothing)
-    Nothing -> Nothing)
-  else Nothing
-
 refineFrom : (t : Tc) -> (ctx : Ctx) -> (sigma : Map Int Value) -> (env : List Value) -> (first : Int) -> (old : List Value) -> (k : Int) -> (newEnv : List Value) -> (bs : Map Int T.Binder) -> Ctx ! Checks
 refineFrom t ctx sigma env first Nil k newEnv bs = { ctx | env = newEnv, binders = bs, bound = T.boundIn bs ctx.bound }
 refineFrom t ctx sigma env first (v :: rest) k newEnv bs =
   if k < first then refineFrom t ctx sigma env first rest (k + 1) (v :: newEnv) bs
   else
     let b = T.binderAt ctx k in
-    let v2 = (case letAt t b k of
-      -- (a local definition's right-hand side evaluated again where what
-      -- is learned is known, rather than its value read back and evaluated:
-      -- the same value, and what it shares, `h (h (.. t))` with `h x = x * x
-      -- + x`, shared, where read back it is a tree; Rust's `refine` keeps it
-      -- shared by address)
-      Just core -> eval t newEnv core
+    -- (a slot a `let` defined is its term again, of the values before it,
+    -- which share what they have in common: read back, it would be spelled
+    -- out whole)
+    let v2 = (case b.bDef of
+      Just def -> eval t newEnv def
       Nothing -> eval t env (quote t ctx.lvl v)) in
     let ty2 = eval t env (quote t ctx.lvl b.bTy) in
     let b2 = (if M.member k sigma then { b | bTy = ty2, bInfo = Defined } else { b | bTy = ty2 }) in

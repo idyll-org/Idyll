@@ -216,6 +216,45 @@ fn a_file_that_does_not_read_is_still_all_there() {
     }
 }
 
+/// Negative numbers, each where the parser reads one: `-1` is a number, one
+/// leaf, after a keyword, `=`, `(`, an application's head, an operator, and
+/// as a case's pattern.
+const NEGATIVE: &str = "\
+a x = if x then -1 else -1
+b = -1
+c = (-1)
+d = f -1
+e n = case n of
+  -1 -> 0
+  _ -> 1
+g x = x - -1
+h = -0x1f
+";
+
+#[test]
+fn a_negative_number_is_a_number() {
+    let tree = read("negative.idl", NEGATIVE);
+    holds(&tree, NEGATIVE, "negative.idl");
+    assert_eq!(tree.errors, vec![]);
+    let mut numbers = Vec::new();
+    let mut stack = vec![&tree.root];
+    while let Some(node) = stack.pop() {
+        assert_ne!(node.kind, "Error", "at {}: {:?}", node.span.0, tree.text_of(node));
+        if node.leaf && tree.text_of(node).starts_with('-') && !matches!(node.kind.as_str(), "OpIdent" | "RArrow") {
+            numbers.push((node.span.0, node.kind.as_str(), tree.text_of(node)));
+        }
+        stack.extend(&node.children);
+    }
+    numbers.sort();
+    let kinds: Vec<(&str, &str)> = numbers.iter().map(|&(_, k, t)| (k, t)).collect();
+    assert_eq!(kinds, [("Decimal", "-1"); 7].into_iter().chain([("Hexadecimal", "-0x1f")]).collect::<Vec<_>>());
+    // and `x - 1`, with a space, is still a subtraction
+    let tree = read("minus.idl", "g x = x - 1\n");
+    assert_eq!(tree.errors, vec![]);
+    let minus: Vec<&str> = leaves(&tree.root).iter().filter(|l| !l.trivia).map(|l| l.kind.as_str()).collect();
+    assert_eq!(minus, ["LowerIdent", "LowerIdent", "Equals", "LowerIdent", "OpIdent", "Decimal"]);
+}
+
 #[test]
 fn what_is_wrong_is_said_and_the_rest_is_read() {
     let tree = read("broken.idl", "f = 1\ng = (1 +\nh = 2\n");
