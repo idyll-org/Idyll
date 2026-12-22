@@ -31,18 +31,18 @@ use Std.String as S
 -- Whether the program refers to anything `dep` declares: a definition, a
 -- constructor (built, or matched on), an operation. What it computes,
 -- that is: through what its metavariables were solved with, and not into
--- what is erased.
+-- what is erased. What any module of the package computes counts, and
+-- what C may call of a library: the package it was compiled to, too.
 @pub
 uses : (ck : Checked) -> (dep : Package) -> Bool ! Checks
 uses ck dep =
   let first = dep.pkFirst in
   let next = dep.pkNext in
   let sols = ck.ckSolutions in
-  let library = (case ck.ckExports of { Nil -> False; _ -> True }) in
   (case ck.ckProgram of { Just p -> refers first next sols p; Nothing -> False })
-    or (library and anyRecRefers first next sols ck.ckRecDefs)
-    or (library and (anyRecRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdRecDefs or anyLetRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdLets))
     or anyRecRefers first next sols ck.ckRecDefs
+    or anyRecRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdRecDefs
+    or anyLetRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdLets
 
 anyRecRefers : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (ds : List RecDef) -> Bool ! Div
 anyRecRefers first next sols Nil = False

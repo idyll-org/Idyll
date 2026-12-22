@@ -2617,7 +2617,9 @@ applied l env c head args wants k = case head of
                 -- (a function only types use)
                 (case onlyInTypes l u of
                   Just (s, params) -> call l env c s params args wants k
-                  Nothing -> let _ = notLowered l (nm ++ ", a type, is used as a value") in SError nm))))))
+                  -- (nothing here defines it: a type former, or a
+                  -- definition of a package the program was not linked with)
+                  Nothing -> let _ = notLowered l (nm ++ ", a type or a definition not linked, is used as a value") in SError nm))))))
   _ -> appliedValue l env c head args wants k
 
 symbolIntComparison : (l : Lw) -> (u : Int) -> Maybe String ! Div

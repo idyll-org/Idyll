@@ -89,3 +89,41 @@ fn a_block_that_does_not_check_says_why_and_shows_what_it_can() {
     let names: Vec<&str> = inspection.stages.iter().map(|(n, _)| *n).collect();
     assert_eq!(names, vec!["tokens", "ast", "hir"]);
 }
+
+/// A package of these modules, by path (`""` the root, first), as an
+/// editor's IR view reads it: analysed as a program, and checked whole.
+fn analysed(modules: &[(&str, &str)]) -> idyllic::pipeline::Analysis {
+    use idyllic::pipeline::{Deps, ModuleFile, PackageSource};
+    let modules = modules
+        .iter()
+        .map(|(path, text)| {
+            let path: Vec<String> = if path.is_empty() { Vec::new() } else { path.split('.').map(String::from).collect() };
+            let file = if path.is_empty() { "src/Main.idl".to_string() } else { format!("src/{}.idl", path.join("/")) };
+            ModuleFile { path, file, text: text.to_string() }
+        })
+        .collect();
+    let package = PackageSource { name: "App".into(), version: Some("0.1.0".into()), linear: false, modules, cfg: Default::default(), root: None };
+    idyllic::pipeline::analyse_program(&package, Deps::default())
+}
+
+#[test]
+fn a_module_of_a_package_of_several_parts_is_lowered_with_the_others() {
+    // `X` and the root are parts of their own, as a build checks them; the
+    // IR view checks the package whole, so its program has every module's
+    // definitions, linked with Std or not
+    let std = idyllic::stdlib::compiled();
+    for (root, x) in [
+        ("use X (f)\n\nmain : () -> () ! Console\nmain u = putStrLn \"${f 2}\"\n", "@pub\nf : Int -> Int\nf n = n * 2\n"),
+        // what only `X` uses of Std, the root naming nothing of it
+        (
+            "use X (g)\n\nmain : () -> () ! Console\nmain u = putStrLn (g \"abc\")\n",
+            "use Std.String as S\n\n@pub\ng : String -> String\ng s = S.take s 1\n",
+        ),
+    ] {
+        let mut analysis = analysed(&[("", root), ("X", x)]);
+        assert!(analysis.diagnostics.iter().all(|d| !d.is_error()), "{:#?}", analysis.diagnostics);
+        let cut = idyllic::inspect::package_stage(&mut analysis, &[&*std], "App", 1, "cut");
+        let cut = cut.unwrap_or_else(|why| panic!("{x}: {why}"));
+        assert!(cut.contains("X.f") || cut.contains("X.g"), "{cut}");
+    }
+}
