@@ -28,6 +28,15 @@
 --
 -- A manifest names a package: its name on the first line, then each
 -- module's path in it (`-` for the root, first) and its file, a line each.
+--   IdyllBoot link --prelude PRELUDE --with MANIFEST FILES...
+--                                each file checked as the program to run
+--                                (with the package as its dependency where
+--                                it does not rename without it), linked
+--                                with it where it uses it, and written out
+--                                as the Core that is lowered
+--   IdyllBoot lower --prelude PRELUDE --with MANIFEST FILES...
+--                                the same, lowered to Cut, written as its
+--                                text
 --   IdyllBoot prelude-log --prelude PRELUDE
 --                                what of the prelude the checker leaves
 --                                unavailable, and any errors it finds there
@@ -45,8 +54,10 @@ use Syntax (Program)
 use Rename (Rn, withPrelude, renameModule, renamePackage, firstUser)
 use Hir (HModule, moduleDump, orderedDump)
 use Scc (PreludeOrder, Ordered, preludeOrder, sccModule, sccModuleWith)
-use Check (Base, checkPrelude, checkProgram, checkPackage, preludeErrors, preludeLog)
-use Packages (Package, emptyPackage)
+use Check (Base, checkPrelude, checkProgram, checkPackage, checkEntry, preludeErrors, preludeLog)
+use Packages (Package, Checked, emptyPackage, checkedErrors)
+use Link (linked, linkedDump)
+use Lower (loweredDump)
 use OrdMap as M
 use Std.Collections.Vector as V
 use Std.String as S
@@ -153,6 +164,8 @@ main () = case args () of
   "types" :: "--prelude" :: prelude :: files -> typesAll False Nothing prelude (filesIn files)
   "types" :: "--std" :: "--prelude" :: prelude :: files -> typesAll True Nothing prelude (filesIn files)
   "package" :: "--prelude" :: prelude :: manifests -> typesAll False Nothing prelude (packagesIn manifests)
+  "link" :: "--prelude" :: prelude :: "--with" :: manifest :: files -> toRunAll linkDump manifest prelude files
+  "lower" :: "--prelude" :: prelude :: "--with" :: manifest :: files -> toRunAll lowerDump manifest prelude files
   "prelude-log" :: "--prelude" :: prelude :: files -> preludeLogged prelude
   _ -> let _ = putErr (usage ++ "\n") in exit 2
 
@@ -232,6 +245,68 @@ typesAll std manifestOf prelude files = case readToString prelude of
           dumpInputs (typesDump std dep base pre checked) base pre checked files
         Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
     _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+
+-- ---------------------------------------------------------------------------
+-- Programs to run: linked, and lowered
+-- ---------------------------------------------------------------------------
+
+-- Each file checked as the program to run, after the prelude and with the
+-- package a manifest names as its dependency where it does not rename
+-- without it, and what `dump` makes of what it checked to.
+toRunAll : (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div}) -> (manifest : String) -> (prelude : String) -> (files : List String) -> () ! Eff
+toRunAll dump manifest prelude files = case readToString prelude of
+  Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
+  Ok src -> (case (parsedOf src, parsedOf "") of
+    (Parsed p, Parsed none) ->
+      let base = withPrelude p in
+      (case renameModule (asPrelude none) p of
+        Just own ->
+          let checked = checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own) in
+          let pre = preludeOrder base own in
+          (case packageOf base pre checked manifest of
+            Just (d, pk) -> dumpInputs (toRunDump dump pk base pre checked) base pre checked (filesIn files)
+            Nothing -> let _ = putErr ("the package " ++ manifest ++ " does not read\n") in exit 2)
+        Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
+    _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
+
+-- `src` checked as the program to run, and what `dump` makes of it, with
+-- the package it may depend on: `(error)` if it does not parse, rename or
+-- check.
+toRunDump : (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div}) -> (dep : Package) -> (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (src : String) -> String ! {Mut, Div}
+toRunDump dump dep base pre checked src = case parsedOf src of
+  Refused -> "(error)"
+  Parsed p -> (case renameModule base p of
+    Just m -> checkedToRun dump checked Nil pre m
+    Nothing -> (case renamePackage base "Main" ((Nil, p) :: Nil) ((dep.pkName, dep.pkNames) :: Nil) dep.pkNext of
+      Just m -> checkedToRun dump checked (dep :: Nil) pre m
+      Nothing -> "(error)"))
+
+-- A program put in order and checked as the program to run, as
+-- `checkOrdered` checks one, and what `dump` makes of it.
+checkedToRun : (dump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div}) -> (checked : Base) -> (deps : List Package) -> (pre : PreludeOrder) -> (m : HModule) -> String ! {Mut, Div}
+checkedToRun dump checked deps pre m =
+  let first = checkEntry checked deps (sccModule pre m) True in
+  let again = (case first of
+    (d, ck, Nil) -> first
+    (d, ck, ahead) -> checkEntry checked deps (sccModuleWith pre m ahead) True) in
+  case again of
+    (d, ck, ahead) ->
+      if S.startsWith "(unsupported" d then d
+      else (case checkedErrors ck of
+        Nil -> dump ck deps
+        es -> "(error)")
+
+-- The Core a program is lowered from (`linked_core`).
+linkDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div}
+linkDump ck deps = case ck.ckProgram of
+  Nothing -> "(no expression)"
+  Just p -> linkedDump (linked ck deps)
+
+-- What a program is lowered to, as Cut's text (`lowered`).
+lowerDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div}
+lowerDump ck deps = case ck.ckProgram of
+  Nothing -> "(no expression)"
+  Just p -> loweredDump (linked ck deps)
 
 -- What checking the prelude leaves unavailable, and the errors it finds
 -- there, for whoever is working on the checker.
