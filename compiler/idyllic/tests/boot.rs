@@ -490,6 +490,13 @@ const TYPE_CORNERS: &[&str] = &[
     // a local lambda's row, still to be found, is not one for each argument
     "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3",
     "h : Int -> (Int, Int)\nh k =\n  let f = \\(m : Int) -> \\(n : Int) -> (\\x -> x + m) <| n in\n  (f 1 2, f k k)",
+    // what a lambda's or a let's pattern is matched against, worked out from
+    // the pattern where nothing else says it
+    "swap = \\(a, b) -> (b, a)\nsum3 = \\(a, (b, c)) -> a + b + c\nk : (Int, Int) -> Int\nk = \\(a, b) -> a - b\nm = sum3 (1, (2, -3))",
+    "f : Int -> Int\nf n = let (a, b) = (n, -1) in a * b\ng : Int -> Int\ng n =\n  let body = \\(x, y) -> x + y in\n  let (p, q) = (body (n, 1), n) in\n  p - q",
+    // negative numbers: at a count of a program's own, at a grade, matched
+    "data Count = Count Int\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = toFloat 0\n  fromInt n = Count n\nc : Count\nc = -1\nd : Count\nd = 2\ns : Int -> Int\ns -1 = 0\ns n = n",
+    "f : [-1] Int -> Int\nf x = 5",
 ];
 
 #[test]
