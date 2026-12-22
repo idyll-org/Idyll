@@ -24,6 +24,7 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("putStr", 1),
     ("putErr", 1),
     ("readLine", 1),
+    ("readExact", 1),
     ("readToString", 1),
     ("writeString", 2),
     ("appendString", 2),
@@ -56,6 +57,8 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("ffiReadText", 2),
     ("ffiFailure", 1),
     ("ffiCall", 3),
+    ("spawnCaptured", 4),
+    ("spawnInherited", 4),
     ("nextInt", 1),
     ("intBetween", 2),
     ("nextSeed", 1),
@@ -72,6 +75,11 @@ pub const OPERATIONS: &[(&str, usize)] = &[
 pub enum Arg {
     Int(i64),
     Str(Rc<str>),
+    /// An array, or a value the runtime has as a tuple (`Process`'s
+    /// `EnvVar`, a name and a value): its parts.
+    Seq(Vec<Arg>),
+    /// A `Maybe`.
+    Opt(Option<Box<Arg>>),
 }
 
 /// What an operation gives back: a value of one of the prelude's types.
@@ -109,6 +117,32 @@ impl Answer {
             Err(e) => Answer::Con("Err", 0, vec![Answer::str(e.to_string())]),
         }
     }
+}
+
+/// The program `Process`'s `spawnCaptured` and `spawnInherited` run: its
+/// name, its arguments, the directory it runs in, if one is given, and the
+/// variables set for it, each a name and a value. `None` (no operation of
+/// the world's) if it is given anything else.
+fn command(program: &Arg, args: &Arg, dir: &Arg, vars: &Arg) -> Option<std::process::Command> {
+    let (Arg::Str(program), Arg::Seq(args), Arg::Opt(dir), Arg::Seq(vars)) = (program, args, dir, vars) else { return None };
+    let mut command = std::process::Command::new(&**program);
+    for a in args {
+        let Arg::Str(a) = a else { return None };
+        command.arg(&**a);
+    }
+    match dir.as_deref() {
+        None => {}
+        Some(Arg::Str(dir)) => {
+            command.current_dir(&**dir);
+        }
+        Some(_) => return None,
+    }
+    for v in vars {
+        let Arg::Seq(kv) = v else { return None };
+        let [Arg::Str(name), Arg::Str(value)] = kv.as_slice() else { return None };
+        command.env(&**name, &**value);
+    }
+    Some(command)
 }
 
 /// An operation that does not give back at all: the program ends.
@@ -235,6 +269,34 @@ impl World {
         }
     }
 
+    /// Exactly `n` bytes of input, or `None` if it ends first (what was read
+    /// of it gone), as the runtimes' `Console.readExact` does. A captured
+    /// world's lines are its input, each with a newline after it.
+    fn read_exact(&mut self, n: i64) -> Option<String> {
+        let n = usize::try_from(n).unwrap_or(0);
+        if self.live {
+            use std::io::Read;
+            let _ = std::io::stdout().flush();
+            let mut bytes = Vec::new();
+            let got = std::io::stdin().lock().take(n as u64).read_to_end(&mut bytes);
+            return (got.is_ok() && bytes.len() == n).then(|| String::from_utf8_lossy(&bytes).into_owned());
+        }
+        let mut all: Vec<u8> = Vec::new();
+        for line in self.input.drain(..) {
+            all.extend_from_slice(line.as_bytes());
+            all.push(b'\n');
+        }
+        if all.len() < n {
+            return None;
+        }
+        let rest = all.split_off(n);
+        let rest = String::from_utf8_lossy(&rest).into_owned();
+        if let Some(rest) = rest.strip_suffix('\n') {
+            self.input = rest.split('\n').map(str::to_string).collect();
+        }
+        Some(String::from_utf8_lossy(&all).into_owned())
+    }
+
     /// SplitMix64, as the runtimes' `Random` has it.
     fn next_random(&mut self) -> u64 {
         self.seed = self.seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
@@ -261,6 +323,7 @@ impl World {
                 Answer::Unit
             }
             ("readLine", [_]) => self.read_line().map_or_else(Answer::nothing, |l| Answer::just(Answer::str(l))),
+            ("readExact", [Int(n)]) => self.read_exact(*n).map_or_else(Answer::nothing, |l| Answer::just(Answer::str(l))),
             // Log
             ("logAt", [Int(level), Str(message)]) => {
                 self.log(*level, message);
@@ -322,6 +385,38 @@ impl World {
                     2 => std::io::stderr().is_terminal(),
                     _ => false,
                 })
+            }
+            // Running a program (`Std.Process`), as the runtimes do: its
+            // output kept, or written where this program's is
+            ("spawnCaptured", [program, args, dir, vars]) => {
+                // (its input is empty, as `output` leaves it)
+                let mut command = command(program, args, dir, vars)?;
+                Answer::result(command.output(), |out| {
+                    Answer::Array(vec![
+                        Answer::Int(out.status.code().map_or(-1, i64::from)),
+                        Answer::str(String::from_utf8_lossy(&out.stdout).into_owned()),
+                        Answer::str(String::from_utf8_lossy(&out.stderr).into_owned()),
+                    ])
+                })
+            }
+            ("spawnInherited", [program, args, dir, vars]) => {
+                let mut command = command(program, args, dir, vars)?;
+                if !self.live {
+                    // (a captured world keeps what is written, so the program
+                    // writes it here too, and reads nothing)
+                    command.stdin(std::process::Stdio::null());
+                    match command.output() {
+                        Ok(out) => {
+                            self.print(&String::from_utf8_lossy(&out.stdout));
+                            self.print_error(&String::from_utf8_lossy(&out.stderr));
+                            Answer::Con("Ok", 1, vec![Answer::Int(out.status.code().map_or(-1, i64::from))])
+                        }
+                        Err(e) => Answer::Con("Err", 0, vec![Answer::str(e.to_string())]),
+                    }
+                } else {
+                    let _ = std::io::stdout().flush();
+                    Answer::result(command.status(), |st| Answer::Int(st.code().map_or(-1, i64::from)))
+                }
             }
             // Calling C (`Std.Ffi`), which only Glade and Silo do: here a
             // library is never found, and memory never had

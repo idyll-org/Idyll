@@ -321,6 +321,28 @@ ffiAnswerFloat : FfiAnswer -> Float
 @native
 ffiAnswerText : FfiAnswer -> String
 
+-- A variable set for a program `Process` runs, and what one run with its
+-- output kept answered, as the runtime has them (`Process`'s
+-- `spawnCaptured`): `Std.Process` makes the one and reads the other.
+@native
+EnvVar : Type
+
+@native
+envVar : String -> String -> EnvVar
+
+@native
+ProcessOutput : Type
+
+-- The program's exit status, or -1 where a signal ended it.
+@native
+processStatus : ProcessOutput -> Int
+
+@native
+processStdout : ProcessOutput -> String
+
+@native
+processStderr : ProcessOutput -> String
+
 @native
 arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
 
@@ -1110,6 +1132,13 @@ effect Console where
   putErr : String -> ()
   readLine : () -> Maybe String
 
+-- Standard input by the byte rather than the line, as `Std.Console` reads
+-- it with `readExact`: exactly so many bytes, as text, or `Nothing` if the
+-- input ends first. An effect of its own, so that a handler of `Console`
+-- need not take it.
+effect Stdin where
+  readExact : (n : [] Int) -> Maybe String
+
 putStrLn : String -> () ! Console
 putStrLn s = putStr (s ++ "\n")
 
@@ -1180,6 +1209,13 @@ effect Process where
   ffiReadText : Int -> Int -> String
   ffiFailure : () -> String
   ffiCall : Int -> Int -> Array FfiArg -> Result String FfiAnswer
+  -- Running another program, what `Std.Process.run` is written over: its
+  -- name or path, its arguments, the directory it runs in (this one's if
+  -- `Nothing`) and variables set for it on top of this one's environment.
+  -- Each waits for it to end; `Err` if it could not be started. The one
+  -- keeps what it wrote, the other lets it write where this program does.
+  spawnCaptured : String -> Array String -> Maybe String -> Array EnvVar -> Result String ProcessOutput
+  spawnInherited : String -> Array String -> Maybe String -> Array EnvVar -> Result String Int
 
 readDir : String -> Result String (List String) ! Fs
 readDir path = case listDir path of
@@ -1258,7 +1294,7 @@ effect Stm where
 -- no handlers. Another effect a thread uses it handles itself. (`Abort`,
 -- which the program's entry handles, is not here: `Std.Thread.spawn`
 -- handles it in a thread, by failing the thread.)
-effect Runtime = {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}
+effect Runtime = {Console, Stdin, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}
 
 @native
 Task : Type -> Type
@@ -1273,7 +1309,7 @@ TVar : Type -> Type
 -- runtime answers (`Runtime`, written out: a native comes before the
 -- names of rows).
 @native
-threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
 
 -- Wait for a thread to end, and take a copy of what it answered.
 @native
@@ -1293,13 +1329,13 @@ threadCancelled : () -> Bool ! Thread
 -- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
 -- these two).
 @native
-threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
 
 -- Take back the newest release whose key is at least `key`, if there is
 -- one, to run in place; a cancel is held off while it runs, until a
 -- `threadTake` says (`True`) that the one it took has run.
 @native
-threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}) ! Thread
+threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Fs, Process, Random, Time, Test, Log, Mut, Div, Thread}) ! Thread
 
 -- Fail this thread with `message`, as a division by zero fails it, its
 -- releases run on its way out: how `Std.Thread` ends a thread that
@@ -1348,4 +1384,4 @@ stmMerge : () -> () ! Stm
 @native
 stmRollback : () -> () ! Stm
 
-effect Eff = {Console, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
