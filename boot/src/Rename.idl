@@ -60,9 +60,10 @@ use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
 
--- What renaming does: change the renamer's cells, and walk trees.
+-- What renaming does: change the renamer's cells, walk trees, and read
+-- the files `includeStr` embeds.
 @pub
-effect Renames = {Mut, Div}
+effect Renames = {Mut, Div, Fs}
 
 -- One lexical scope: each name, with the unique it was bound with.
 @pub
@@ -74,9 +75,11 @@ Scope = Map String Int
 -- package's tree of modules (the root's path is empty), its own declarations' names and what its `use`s
 -- bring (kept here while another module is being renamed), its aliases for
 -- other modules (`use M as C`), what it gives others, each with how
--- visible, and every meaning its `use`s bring each name, in order.
+-- visible, every meaning its `use`s bring each name, in order, and the
+-- directory of the file it is written in, which `includeStr` reads beside
+-- (`ModuleSource.dir`: a module written inside a file has the file's).
 @pub
-record Mod = { moPackage : Int, moPath : List String, moOwn : Scope, moImports : Scope, moAliases : Map String Int, moExports : Map String (Int, Visibility), moBrought : Map String (List Int) }
+record Mod = { moPackage : Int, moPath : List String, moOwn : Scope, moImports : Scope, moAliases : Map String Int, moExports : Map String (Int, Visibility), moBrought : Map String (List Int), moDir : Maybe String }
 
 -- The renamer: `Renamer` of the Rust one. Its scopes are the module's own
 -- names (`rOwn`), what its `use`s bring (`rImports`), the scopes under
@@ -134,7 +137,9 @@ record Rn = {
   rDeps : Ref (List String),
   -- what C may call (`@export`): each definition, with the name C calls
   -- it by
-  rExports : Ref (List (Int, String))
+  rExports : Ref (List (Int, String)),
+  -- each file `includeStr` embedded, as its path was read, with its text
+  rEmbedded : Ref (List (String, String))
 }
 
 -- What a dotted path names: a module, a directory of modules with no module
@@ -290,7 +295,7 @@ newRn u = Rn {
   rCtors = newRef M.empty, rCtorType = newRef M.empty, rTypeNames = newRef M.empty, rTwins = newRef M.empty, rTwinOf = newRef M.empty,
   rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
   rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
-  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty, rPackage = newRef "Main", rDeps = newRef Nil, rExports = newRef Nil }
+  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty, rPackage = newRef "Main", rDeps = newRef Nil, rExports = newRef Nil, rEmbedded = newRef Nil }
 
 -- A renamer that starts where `r` is: what renaming the prelude leaves,
 -- for each program to start from.
@@ -303,7 +308,7 @@ copyRn r = Rn {
   rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rDefaults = newRef (getRef r.rDefaults),
   rSupers = newRef (getRef r.rSupers), rMethods = newRef (getRef r.rMethods), rLinear = newRef (getRef r.rLinear),
   rInType = newRef (getRef r.rInType), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
-  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers), rPackage = newRef (getRef r.rPackage), rDeps = newRef (getRef r.rDeps), rExports = newRef (getRef r.rExports) }
+  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers), rPackage = newRef (getRef r.rPackage), rDeps = newRef (getRef r.rDeps), rExports = newRef (getRef r.rExports), rEmbedded = newRef (getRef r.rEmbedded) }
 
 fresh : (r : Rn) -> Int ! Renames
 fresh r =
@@ -361,7 +366,7 @@ typeOn r yes =
 getMod : (r : Rn) -> (i : Int) -> Mod ! Renames
 getMod r i = case nth (getRef r.rMods) i of
   Just m -> m
-  Nothing -> Mod { moPackage = 0, moPath = Nil, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty }
+  Nothing -> Mod { moPackage = 0, moPath = Nil, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty, moDir = Nothing }
 
 setMod : (r : Rn) -> (i : Int) -> (m : Mod) -> () ! Renames
 setMod r i m = setRef r.rMods (setNth (getRef r.rMods) i m)
@@ -1018,6 +1023,37 @@ optGrade : (r : Rn) -> (g : Maybe Grade) -> Maybe HGrade ! Renames
 optGrade r Nothing = Nothing
 optGrade r (Just g) = Just (renameGrade r g)
 
+-- `includeStr`, applied, when nothing of that name is in scope (which
+-- wins, as anything of one's own does).
+isIncludeStr : (r : Rn) -> (f : Term) -> Bool ! Renames
+isIncludeStr r (TVar x) = x == "includeStr" and isNothingM (lookup r x)
+isIncludeStr r f = False
+
+-- `includeStr "path"`: the file's text, read now, as a literal. The path
+-- is taken beside the file the module is written in (`moDir`), and an
+-- absolute one as it is. What it read is recorded (`rEmbedded`; the Rust
+-- renamer records its canonical path and a digest of its text). A path
+-- that is not a string literal, or a file that cannot be read as text, is
+-- an error, and the empty string.
+includeStr : (r : Rn) -> (arg : Term) -> HTerm ! Renames
+includeStr r (TLit (LStr path)) =
+  let at = besideDir (getMod r (current r)).moDir path in
+  (case readToString at of
+    Ok text ->
+      let _ = setRef r.rEmbedded (snoc (getRef r.rEmbedded) (at, text)) in
+      HLit (LStr text)
+    Err why -> let _ = complain r in HLit (LStr ""))
+includeStr r other = let _ = complain r in HLit (LStr "")
+
+-- `path` beside `dir`, as `Path::join` puts it: an absolute path as it
+-- is, and with no directory (or an empty one) as it is.
+besideDir : (dir : Maybe String) -> (path : String) -> String
+besideDir (Just d) path =
+  if S.startsWith "/" path or d == "" then path
+  else if S.endsWith "/" d then d ++ path
+  else d ++ "/" ++ path
+besideDir Nothing path = path
+
 renameTerms : (r : Rn) -> (ts : List Term) -> List HTerm ! Renames
 renameTerms r Nil = Nil
 renameTerms r (t :: rest) =
@@ -1037,13 +1073,17 @@ renameTerm r (TLit l) = HLit l
 renameTerm r (TVar x) =
   -- `otherwise` is `True`, unless it has been defined to be something else
   if x == "otherwise" and isNothingM (lookup r x) then HLit (LBool True)
+  -- `includeStr` with no path, unless something of that name is in scope
+  else if x == "includeStr" and isNothingM (lookup r x) then let _ = complain r in HLit (LStr "")
   else
     let i = useName r x in
     HVar i (takeMeanings r)
 renameTerm r (TApp f a) =
-  let f2 = renameTerm r f in
-  let a2 = renameTerm r a in
-  HApp f2 a2
+  if isIncludeStr r f then includeStr r a
+  else
+    let f2 = renameTerm r f in
+    let a2 = renameTerm r a in
+    HApp f2 a2
 renameTerm r (TResolved u text) = HVar (Id text u) Nil
 renameTerm r TSearch = HSearch
 -- equations: each a clause of a match, as a definition's are
@@ -1828,28 +1868,35 @@ anyVisibleEffect (e :: rest) = if isPrivate e.evis then anyVisibleEffect rest el
 -- Every module of the program, and each module written inside one of them
 -- after them: `module Inner where` in the root is `Inner`. One whose path a
 -- module has already is wrong, and left out: `lifted`.
-lifted : (r : Rn) -> (all : List (List String, Program)) -> (i : Int) -> List (List String, Program) ! Renames
+-- (Each with the directory of its file, which a module written inside
+-- it has too.)
+lifted : (r : Rn) -> (all : List (List String, Program, Maybe String)) -> (i : Int) -> List (List String, Program, Maybe String) ! Renames
 lifted r all i = case nth all i of
   Nothing -> all
-  Just (path, p) -> lifted r (liftInner r all path p.modules) (i + 1)
+  Just (path, p, dir) -> lifted r (liftInner r all path dir p.modules) (i + 1)
 
-liftInner : (r : Rn) -> (all : List (List String, Program)) -> (path : List String) -> (inner : List (String, Program)) -> List (List String, Program) ! Renames
-liftInner r all path Nil = all
-liftInner r all path ((x, p) :: rest) =
+liftInner : (r : Rn) -> (all : List (List String, Program, Maybe String)) -> (path : List String) -> (dir : Maybe String) -> (inner : List (String, Program)) -> List (List String, Program, Maybe String) ! Renames
+liftInner r all path dir Nil = all
+liftInner r all path dir ((x, p) :: rest) =
   let at = snoc path x in
-  if hasPath all at then let _ = complain r in liftInner r all path rest
-  else liftInner r (snoc all (at, p)) path rest
+  if hasPath all at then let _ = complain r in liftInner r all path dir rest
+  else liftInner r (snoc all (at, p, dir)) path dir rest
 
-hasPath : (all : List (List String, Program)) -> (path : List String) -> Bool
+hasPath : (all : List (List String, Program, Maybe String)) -> (path : List String) -> Bool
 hasPath Nil path = False
-hasPath ((q, p) :: rest) path = if sameStrings q path then True else hasPath rest path
+hasPath ((q, p, d) :: rest) path = if sameStrings q path then True else hasPath rest path
 
 newMod : (path : List String) -> Mod
-newMod path = Mod { moPackage = 0, moPath = path, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty }
+newMod path = Mod { moPackage = 0, moPath = path, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty, moDir = Nothing }
 
-newMods : (all : List (List String, Program)) -> List Mod
+newMods : (all : List (List String, Program, Maybe String)) -> List Mod
 newMods Nil = Nil
-newMods ((path, p) :: rest) = newMod path :: newMods rest
+newMods ((path, p, dir) :: rest) = { newMod path | moDir = dir } :: newMods rest
+
+-- The modules without their directories.
+pairsOf : (all : List (List String, Program, Maybe String)) -> List (List String, Program)
+pairsOf Nil = Nil
+pairsOf ((path, p, dir) :: rest) = (path, p) :: pairsOf rest
 
 -- The renamer, with the prelude renamed: its names in scopes of their own
 -- (what it brings in with `use`, then what it declares), under every
@@ -1944,27 +1991,34 @@ marked r (HBind (Id x u) ty rhs linear :: rest) =
 -- was wrong.
 @pub
 renameModule : (base : Rn) -> (p : Program) -> Maybe HModule ! Renames
-renameModule base p = renamePackage base "Main" ((Nil, p) :: Nil) Nil firstUser
+renameModule base p = renameModuleIn base Nothing p
+
+-- The same, the program's file in the directory `dir`.
+@pub
+renameModuleIn : (base : Rn) -> (dir : Maybe String) -> (p : Program) -> Maybe HModule ! Renames
+renameModuleIn base dir p = renamePackage base "Main" ((Nil, p, dir) :: Nil) Nil firstUser
 
 -- A package renamed after the prelude (`rename_package`): every module of
 -- it at once, each with its path in the package (the root's empty, first),
--- so that any may mention any other; what the packages it depends on give
+-- so that any may mention any other, and the directory of its file;
+-- what the packages it depends on give
 -- reached through their names, and only what they make `@pub`; its own
 -- things named from `first` on. `Nothing` if anything was wrong.
 @pub
-renamePackage : (base : Rn) -> (name : String) -> (modules : List (List String, Program)) -> (deps : List (String, PackageNames)) -> (first : Int) -> Maybe HModule ! Renames
+renamePackage : (base : Rn) -> (name : String) -> (modules : List (List String, Program, Maybe String)) -> (deps : List (String, PackageNames)) -> (first : Int) -> Maybe HModule ! Renames
 renamePackage base name modules deps first =
   let r = copyRn base in
   let _ = setRef r.rPackage name in
-  let ms = lifted r modules 0 in
-  let _ = setRef r.rVisMentioned (anyMentionsVisibility modules) in
-  let _ = setRef r.rMods (appendL (newMods ms) (depMods deps 1)) in
+  let all = lifted r modules 0 in
+  let ms = pairsOf all in
+  let _ = setRef r.rVisMentioned (anyMentionsVisibility (pairsOf modules)) in
+  let _ = setRef r.rMods (appendL (newMods all) (depMods deps 1)) in
   let _ = setRef r.rDeps (depNames deps) in
   let _ = takeAllNames r deps in
   let _ = (if getRef r.rNext < first then setRef r.rNext first else ()) in
   let _ = (if getRef r.rNext < firstUser then setRef r.rNext firstUser else ()) in
   let own = getRef r.rNext in
-  let p = (case modules of { (path, root) :: more -> root; Nil -> emptyProgram }) in
+  let p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram }) in
   -- for the sake of one-liners, a root that is nothing but `let ... in
   -- body` is taken as those declarations and that body
   let rootDecls = (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> ds; (ds, e) -> ds }) in
@@ -1979,7 +2033,7 @@ renamePackage base name modules deps first =
   let w = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
   if getRef r.rErrs > 0 then Nothing
   else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers,
-    mpackage = name, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports })
+    mpackage = name, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports, membedded = getRef r.rEmbedded })
 
 emptyProgram : Program
 emptyProgram = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil, exports = Nil }
