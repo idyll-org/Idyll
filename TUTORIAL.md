@@ -295,6 +295,23 @@ Error: type mismatch
 `-` and `*` are the same, and `/` and `%` divide, rounding toward zero.
 Dividing by zero stops the program.
 
+A `-` written right before a number, with no space between, is the
+number's sign, unless it is right after something it could take the
+number from: `-5`, `f -5` (which is `f (-5)`), `(-5)` and `#[1, -2]`
+have the number `-5` or `-2` in them, as a pattern does, and the smallest
+`Int` can be written. `x-1`, `x - 1` and `(- 1)`, a section, subtract,
+as ever. There is no `-` before anything but a number: `0 - x` negates
+`x`.
+
+```idris
+> -5 + 2
+-3 : Int
+> (-1.5, -0x10, -9223372036854775808)
+(-1.5, -16, -9223372036854775808) : (Float, Int, Int)
+> let x = 5 in (x-1, x - -1)
+(4, 6) : (Int, Int)
+```
+
 ```idris
 > 17 / 5
 3 : Int
@@ -374,6 +391,9 @@ Error: type mismatch
 > (300 : Int8)
 Error: 300 does not fit in an Int8
    │ ╰── an Int8 is from -128 to 127
+> (-1 : UInt8)
+Error: -1 does not fit in an UInt8
+   │ ╰── an UInt8 is from 0 to 255
 ```
 
 A float is shown with a fraction, always, `2.0`, the same in the REPL and
@@ -577,6 +597,21 @@ type can share an annotation:
 ```
 
 `\x y -> e` is shorthand for `\x -> \y -> e`.
+
+A parameter can be a pattern in parentheses, or a record's, which takes
+the argument apart: `\(a, b) -> e` is `\p -> case p of (a, b) -> e`
+(see [Pattern matching](#pattern-matching)). Its type is worked out from
+the pattern, where nothing else says it.
+
+```idris
+> \(a, b) -> a + b + 1
+: (Int, Int) -> Int
+> (\(x, _) y -> x * y) (6, "unused") 7
+42 : Int
+```
+
+A pattern that can fail to match, `\(Just x) -> x`, is refused as a
+`case` that leaves a value out is.
 
 A parameter must be **used exactly once** in the body — that example uses
 both `x` and `y`. [Grades](#grades) explains
@@ -1507,6 +1542,29 @@ can go on a line of its own, as at the top level:
 
 2 : Int
 ```
+
+### Taking a value apart
+
+A line can bind a pattern in parentheses, or a record's, rather than a
+name: `let (a, b) = e in body` is `case e of (a, b) -> body`, and may
+give the type of `e`, `let (a, b) : (Int, Int) = e in ..`. The lines
+after it see what it binds, and the lines before it do not: it splits
+the block there. A `where` clause takes values apart the same way.
+
+```idris
+> let (q, r) = (17 / 5, 17 % 5) in q * 5 + r
+17 : Int
+> let
+    n = 10
+    ((a, b), c) = ((n, 2), 3)
+    m = a * b * c
+ in m
+
+60 : Int
+```
+
+As in a lambda, a pattern that can fail to match, `let (Just x) = e`,
+is refused: match it with a `case`.
 
 ### One thing after another
 
@@ -4513,6 +4571,8 @@ input can still be checked.
 | `f (C x) 0 = e` <br> `f _ n = e` | a definition by equations, tried in order |
 | `f x \| g = e \| otherwise = e` | guards |
 | `f x = e where y = ..` | definitions an equation's right-hand side sees |
+| `\(a, b) -> e`, `let (a, b) = e in ..`, `\P { x } -> e` | a tuple or a record taken apart by a lambda, a `let` or a `where` |
+| `-1`, `-1.5`, `f -1` | a negative number: a `-` right before a digit, and not right after an operand; `x-1` subtracts |
 | `C p q`, `x :: xs`, `_`, `3`, `x@p`, `.e` | patterns: constructor, list cell, anything, literal, as-pattern, dot pattern |
 | `f p impossible` | an equation for a case that can't happen |
 | `(+) : t`, `Z + m = m` | defining an operator |
