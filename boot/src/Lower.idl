@@ -5225,21 +5225,35 @@ insertKeys (k :: rest) m = insertKeys rest (M.insert k True m)
 rounds : Int
 rounds = 64
 
+-- What lowering a program comes to: its Cut, or the text that says why
+-- there is none (`loweredDump`'s).
+@pub
+data Outcome = OText String | OCut Program
+
+use Outcome.*
+
 -- A checked program lowered to Cut, as its text: `(unsupported ..)` for
 -- one this slice cannot lower, `(not lowered)` for one the lowering
 -- refuses, and `(no expression)` for one with nothing to run.
 @pub
 loweredDump : (ck0 : Checked) -> String ! Checks
-loweredDump ck0 = case prepared ck0 of
-  Nothing -> "(no expression)"
+loweredDump ck0 = case loweredProgram ck0 of
+  OText s -> s
+  OCut p -> K.program p
+
+-- A checked program lowered to Cut.
+@pub
+loweredProgram : (ck0 : Checked) -> Outcome ! Checks
+loweredProgram ck0 = case prepared ck0 of
+  Nothing -> OText "(no expression)"
   Just (ck, program, live) ->
     let ty = newTyper ck.ckTc ck.ckCtx in
     let learned = Learned { lnWants = newRef M.empty, lnKnown = newRef M.empty, lnCopies = newRef M.empty, lnAgain = newRef False } in
     roundsFrom ck ty learned program live 0
 
-roundsFrom : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (i : Int) -> String ! Checks
+roundsFrom : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (i : Int) -> Outcome ! Checks
 roundsFrom ck ty learned program live i =
-  if i >= rounds then "(not lowered)\nwhat the program's local functions use could not be worked out: this is not lowered yet"
+  if i >= rounds then OText "(not lowered)\nwhat the program's local functions use could not be worked out: this is not lowered yet"
   else
     let out = lowerOnce ck ty learned program live in
     if getRef learned.lnAgain then
@@ -5247,7 +5261,7 @@ roundsFrom ck ty learned program live i =
       roundsFrom ck ty learned program live (i + 1)
     else out
 
-lowerOnce : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> String ! Checks
+lowerOnce : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> Outcome ! Checks
 lowerOnce ck ty learned program live =
   let recs = liveRecs ck.ckRecDefs live M.empty in
   let l = Lw {
@@ -5330,7 +5344,7 @@ recDefs l ((u, d) :: rest) =
 
 -- The entry: the program's expression, written out as the REPL writes it,
 -- given to `halt`.
-entryOf : (l : Lw) -> (env : Env) -> (c : Core) -> (program : Core) -> String ! Checks
+entryOf : (l : Lw) -> (env : Env) -> (c : Core) -> (program : Core) -> Outcome ! Checks
 entryOf l env c program =
   let k = name l "k" in
   let shown = (case l.lwCk.ckBodyType of
@@ -5356,16 +5370,16 @@ entryOf l env c program =
   let _ = pushDef l (Def { dfSymbol = entry, dfRepVars = Nil, dfEffectVars = Nil, dfParams = Nil, dfConts = k :: Nil, dfRow = Nothing, dfBody = body }) in
   let p = declarations l entry answer in
   case getRef l.lwUnsup of
-    Just why -> "(unsupported " ++ why ++ ")"
+    Just why -> OText ("(unsupported " ++ why ++ ")")
     Nothing -> (case getRef l.lwErrors of
       Nil ->
         -- (a program where a value is certainly not held as what takes it
         -- says would answer wrongly or crash, so it is never given to a
         -- runtime; asked once the lowering is the last)
         (case (if getRef l.lwLearned.lnAgain then Nil else certain p) of
-          Nil -> K.program p
-          wrongs -> "(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's")
-      es -> "(not lowered)\n" ++ S.join "\n" es)
+          Nil -> OCut p
+          wrongs -> OText ("(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's"))
+      es -> OText ("(not lowered)\n" ++ S.join "\n" es))
 
 letsMention : (c : Core) -> (n : Int) -> (u : Int) -> Bool ! Div
 letsMention c n u = if n <= 0 then False else (case c of

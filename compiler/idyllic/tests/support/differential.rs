@@ -1216,6 +1216,44 @@ pub fn lowered(prelude: &idyllic_ast::Program, src: &str) -> String {
     }
 }
 
+/// What the checks of Cut find of what `src` is lowered to (`lowered`):
+/// [`findings`], or what `lowered` says where there is no Cut.
+pub fn held(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let mut tc = match checked_to_run(prelude, src) {
+        Ok(tc) => tc,
+        Err(dump) => return dump,
+    };
+    match idyllic_cut::lower::lower(&mut tc, "Main") {
+        Ok(p) => findings(&p),
+        Err(why) => format!("(not lowered)\n{}", why.join("\n")),
+    }
+}
+
+/// What the checks of Cut find of the Cut `text` is, read back
+/// (`idyllic_cut::parse`): [`findings`], or `(not read)` (what is wrong
+/// with it is not said: the parser says it as Rust's `Debug` writes its
+/// tokens).
+pub fn cut_held(text: &str) -> String {
+    match idyllic_cut::parse::program(text) {
+        Ok(p) => findings(&p),
+        Err(_) => "(not read)".to_string(),
+    }
+}
+
+/// Each check of Cut's findings, after a line with its name and how many:
+/// `check` (each place by itself, then where functions go), `each_place`
+/// alone, `certain` (what a build refuses), and `copies` (a word given to
+/// `any` in a copy the back end makes).
+pub fn findings(p: &idyllic_cut::Program) -> String {
+    use idyllic_cut::{check, copies};
+    let mut out = Vec::new();
+    for (name, found) in [("check", check::check(p)), ("each place", check::each_place(p)), ("certain", check::certain(p)), ("copies", copies::check(p))] {
+        out.push(format!("{name}: {}", found.len()));
+        out.extend(found.iter().map(|f| format!("  {f}")));
+    }
+    out.join("\n")
+}
+
 /// Core written out whole, every note and name in it, as boot/ writes it
 /// (`Link.idl`): what a lowering reads.
 pub mod k {
