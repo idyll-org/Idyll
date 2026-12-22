@@ -54,6 +54,7 @@ fn package(root: &str, others: &[(&str, &str)], cfg: Cfg) -> PackageSource {
         linear: false,
         modules,
         cfg,
+        root: None,
     }
 }
 

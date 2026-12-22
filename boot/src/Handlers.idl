@@ -26,8 +26,8 @@ use State as T
 use Eval (eval, quote)
 use Elab (Signature, checkType, closeType, knownCore, generalise, beforeSig, declareConstant, err, record, idUnique, idText)
 use Elab.Signature.*
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 
 -- The kind of a row whose operations may be resumed more than once.
 @pub

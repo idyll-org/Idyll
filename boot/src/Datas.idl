@@ -29,8 +29,8 @@ use Unify (sortOf)
 use Elab (Signature, checkType, closeType, knownCore, generalise, beforeSig, inferType, telescopeEnd, declareConstant, err, record, idUnique, idText)
 use Elab.Signature.*
 use Positivity (Field, DataShape)
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 use Std.String as S
 
 -- Declare data types declared together; their shapes, for positivity.
@@ -186,7 +186,7 @@ ctorSig t d params c sig indices shape =
       (case generalise t params sig sigC1 before of
         Signature sigC sigV extra ->
           let _ = closeType t params True in
-          (case slotsOf t sigV (T.typesOf params) Nil of
+          (case slotsOf t sigV (T.typesList params) Nil of
             (binders, ty, types) ->
               let n = V.lengthL d.hparams in
               let u = idUnique d.hname in
@@ -243,7 +243,7 @@ noImplicit (b :: rest) = noImplicit rest
 slotFields : (t : Tc) -> (d : HData) -> (c : Id) -> (bs : List Slot) -> (forced : List Int) -> (acc : List Field) -> List Field ! Checks
 slotFields t d c Nil forced acc = acc
 slotFields t d c (Slot lvl icit g dom types :: rest) forced acc =
-  let _ = (case sortOf t types dom of
+  let _ = (case sortOf t (T.typesFromList types) dom of
     Just level -> if level > dataLevel t d and (icit == Explicit or (if T.member lvl forced then False else True)) then err t "LargeField" else ()
     Nothing -> ()) in
   slotFields t d c rest forced (V.snoc acc (Field { fCtor = idText c, fPart = 0, fLvl = lvl, fTy = dom }))

@@ -162,6 +162,11 @@ const PARSE_CORNERS: &[&str] = &[
     "@derive(Show)\ndata T = A",
     "@derive(Display)\ndata T where\n  A : T",
     "@derive(Display)\nf : Int",
+    // a parameter no field mentions wants nothing; a record is derived by
+    // its constructor, after its projections, and a trait is not
+    "@derive(Display, PartialEq)\ndata Proxy a = Proxy | Tagged Int\n@derive(PartialEq)\ndata Pi a = Pi ((a : Type) -> a) | Arrow ((x : Int) -> a)\n@derive(PartialEq)\ndata L a = L (\\(a : Type) -> a)",
+    "@pub\n@derive(Debug, PartialEq, PartialOrd)\nrecord P a b = { x : a, y : Int, z : List a }\n@derive(PartialEq)\nrecord E = {}",
+    "@derive(PartialEq)\ntrait C (a : Type) where\n  m : a -> Int",
     "effect St s (t : Type) = {State s, Div | e}\neffect E where\n  @many op : Int -> Int\n  other : () -> ()",
     "f x = let [y] = x in y\ng = let { [y] = x } in y",
     "f = \\{a} @{b} x [y] () (z w : [1] Int) (v : (s, r) a) _ -> x",
@@ -333,6 +338,7 @@ const RENAME_CORNERS: &[&str] = &[
     "data N = Z | S N\nuse N.*\ndata V : N -> Type where\n  VN : V Z\n  VC : {n : N} -> Int -> V n -> V (S n)\nuse V.*\nlen : {n : N} -> V n -> N\nlen {n} v = n\nf : (n : N) -> V n -> Int\nf .(Z) VN = 0\nf m (VC x rest) = x\ng all@(S k) = all\ng Z = Z",
     "x = 3\ns = \"a ${x} b ${x :?}\"",
     "@derive(Display, Debug, PartialEq, PartialOrd)\ndata T a = A | B a Int\nv = A == B 1 2",
+    "@pub\n@derive(PartialEq)\nrecord P a = { x : Int, y : Int }\nv = P { x = 1, y = 2 } == P { x = 1, y = 2 }",
     "main : () -> () ! Eff\nmain u = putStrLn \"hi\"",
     "@terminating\nf : Int -> Int\nf x = f x\n@hint\ng : Int\ng = 1",
     "@native\nfoo : Int -> Int\nv = foo 1",
@@ -460,16 +466,51 @@ fn boot_orders_the_corners_as_this_compiler_does() {
     );
 }
 
+/// The files `types --with _Std.txt` reads, beside the programs: the
+/// prelude, and Std's manifest and modules (see `harness::manifest`), the
+/// package a program that does not rename after the prelude alone is
+/// checked with.
+fn prelude_and_std() -> Vec<(String, String)> {
+    let (manifest, files) = manifest("Std", &std_modules());
+    let mut out = vec![("_prelude.txt".to_string(), idyllic::pipeline::PRELUDE.to_string()), ("_Std.txt".to_string(), manifest)];
+    out.extend(files);
+    out
+}
+
+/// `prelude_and_std`, as `agree_on` takes them.
+fn borrowed(files: &[(String, String)]) -> Vec<(&str, &str)> {
+    files.iter().map(|(n, t)| (n.as_str(), t.as_str())).collect()
+}
+
 #[test]
 fn boot_checks_as_this_compiler_does() {
     let source = idyllic::pipeline::PRELUDE;
     let prelude = program(source).expect("the prelude parses");
+    let files = prelude_and_std();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt"],
-        &[("_prelude.txt", source)],
+        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
         &programs(),
         |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// Std itself, its modules renamed and checked together as one package,
+/// as the driver checks it (`harness::std_checked`).
+#[test]
+fn boot_checks_std_as_a_package_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let files = prelude_and_std();
+    let (manifest, _) = manifest("Std", &std_modules());
+    agree_on(
+        boot(),
+        &["package", "--prelude", "_prelude.txt"],
+        &borrowed(&files),
+        &[("Std".to_string(), manifest)],
+        |_| typed_std_package(&prelude),
         |d| renumbered_by(d, '?'),
     );
 }
@@ -659,6 +700,9 @@ const STD_CORNERS: &[&str] = &[
     // a parameter of a linear type given a grade, and one in a `@linear` module
     "many : (m : [] MArray Int) -> (Array Int, Array Int)\nmany m = (freeze m, freeze m)\nnone : (m : [0] MArray Int) -> Int\nnone m = 1\nonce : (m : [1] MArray Int) -> Int\nonce m = 1",
     "@linear\nkeep : (n : Int) -> MArray Int -> MArray Int\nkeep n m = write m n n\ndrop : MArray Int -> Int\ndrop m = 0",
+    // what C may call uses what it uses, once, or more often
+    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = arrayLen (freeze grid)",
+    "grid : MArray Int\ngrid = new 1 0\n@export\nsize : Int -> Int\nsize n = arrayLen (freeze grid)\n@export\nagain : Int -> Int\nagain n = arrayLen (freeze grid)",
 ];
 
 /// Natives in a module that is not Std's, unknown natives, and natives of
@@ -705,6 +749,57 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         boot(),
         &["types", "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
+        &programs,
+        |src| typed(&prelude, src),
+        |d| renumbered_by(d, '?'),
+    );
+}
+
+/// What the corpus has few of, of a program checked with Std as its
+/// dependency: Std's transparent definitions computing in its types, its
+/// instances found by a search, its records built and read, its effects
+/// handled, its traits' defaults, its sequences; Std's names with several
+/// meanings, paths into it, aliases, what it does not make `@pub`; instances
+/// of its traits for its types (orphans) or for what it has one for
+/// (overlaps); and `@export`.
+const PACKAGE_CORNERS: &[&str] = &[
+    // transparent definitions of Std's computing in a program's types, its proofs used, one that does not hold
+    "use Std.Num.Nat (Nat, plus, double, plusZero, plusComm)\nuse Std.Num.Nat.Nat.*\nuse Std.Eq (Eq)\nuse Std.Eq.Eq.*\ntwo : Nat\ntwo = S (S Z)\np : Eq (plus two two) (S (S (S (S Z))))\np = Refl\nq : Eq (double two) (plus two two)\nq = Refl\nr : (n : Nat) -> Eq (n + Z) n\nr n = plusZero n\ns : (n : Nat) -> (m : Nat) -> Eq (m + n) (n + m)\ns n m = plusComm m n\nbad : Eq (plus two Z) Z\nbad = Refl",
+    // its instances, found by a search: of its own traits, and of the prelude's for its types; and one there is none of
+    "use Std.Cmp (Ord, compare, min, max, clamp)\nuse Std.Ordering (Ordering)\nuse Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Hash (Hash, hash)\na : Int\na = min 3 4\nb : Nat\nb = max Z (S Z)\nc : Ordering\nc = compare \"a\" \"b\"\nd : Bool\nd = S Z < Z\ne : Nat\ne = S Z + S (S Z)\nf : Int\nf = hash 'x'\ng : Bool\ng = clamp True False True\nh : Nat\nh = 3\nclamp 1 9 (hash 5)",
+    // its records, built, read and updated, and matched
+    "use Std.Bench (BenchConfig)\ncfg : BenchConfig\ncfg = BenchConfig { warmupNanos = 1, sampleNanos = 2, samples = 3 }\nn : Int\nn = cfg.samples + cfg.warmupNanos\nm : BenchConfig\nm = { cfg | samples = 4 }\nk : BenchConfig -> Int\nk (BenchConfig { samples = s }) = s",
+    // its effects: performed, handled by its handlers and by hand, and left unhandled
+    "use Std.State (State, get, put, modify, runState)\nuse Std.Exn (Exn, throw)\ncounter : () -> Int ! State Int\ncounter u = let _ = modify (\\x -> x + 1) in get ()\nrun : (Int, Int)\nrun = runState 0 counter\nby : Int\nby = handle counter () with\n  return x -> x\n  get u k -> k 5\n  put s k -> k ()\nfails : Int -> Int ! Exn String\nfails n = if n < 0 then throw \"negative\" else n\nloose : Int\nloose = fails 3\ncounter ()",
+    // its sequences: a `@seq` type's literal and pattern, and a `Sequence` instance's
+    "use Std.Num.Nat (Nat)\nuse Std.Num.Nat.Nat.*\nuse Std.Collections.Vec (Vec, head)\nuse Std.Collections.Vector (Vector)\nthree : Vec (S (S (S Z))) Int\nthree = #[1, 2, 3]\nfirst : Int\nfirst = head three\nsecond : Vec (S (S Z)) Int -> Int\nsecond #[a, b] = b\nv : Vector Int\nv = #[1, 2, 3]\nwrong : Vec (S Z) Int\nwrong = #[1, 2]",
+    // names two of its modules give, chosen by type; paths into it, written in full and through an alias; its constructors brought by a glob
+    "use Std.Collections.List (map)\nuse Std.Maybe (map, withDefault)\nuse Std.Collections.Map as M\nuse Std.Num.Nat.Nat.*\nxs : List Int\nxs = map (\\x -> x + 1) (1 :: 2 :: Nil)\nmx : Maybe Int\nmx = map (\\x -> x + 1) (Just 1)\nboth : Int\nboth = withDefault 0 (map (\\x -> x) Nothing)\ntable : M.Map Int String\ntable = M.insert 1 \"one\" M.empty\nfound : Maybe String\nfound = M.lookup 1 table\nn : Std.Num.Nat.Nat\nn = Std.Num.Nat.plus (S Z) Z\nambiguous = map",
+    // what Std does not make `@pub`
+    "use Std.Hash (intHash)\nx : Int\nx = intHash 1",
+    // a module of Std's named as Std's own root's
+    "use Std (Std)\nx : Int\nx = 1",
+    // instances of Std's traits: for a type of the program's, for one of the prelude's (an orphan), and for one Std has one for
+    "use Std.Cmp (Ord, compare)\nuse Std.Hash (Hash, hash)\nuse Std.Ordering (Ordering)\nuse Std.Ordering.Ordering.*\ndata Colour = Red | Green\nuse Colour.*\neqC : Colour -> Colour -> Bool\neqC a b = True\nltC : Colour -> Colour -> Bool\nltC a b = False\ninstance PartialEq Colour where\n  (==) = eqC\ninstance PartialOrd Colour where\n  (<) = ltC\ninstance Ord Colour where\n  compare = \\a b -> Equal\ninstance Hash Colour where\n  hash = \\c -> 0\ninstance Hash Bool where\n  hash = \\b -> 2\ninstance Hash Int where\n  hash = \\n -> n\nc : Ordering\nc = compare Red Green",
+    // a trait's method given by an instance of the program's with its default left out
+    "use Std.Num.Bits (Bits, bitAnd, popCount)\nx : Int\nx = popCount (bitAnd 12 10)\ny : Int8\ny = bitAnd 3 5",
+    // `@export`: what C may call, and what it may not, beside a program's Std
+    "use Std.Num.Nat (Nat)\n@export\ninc : Int -> Int\ninc n = n + 1\n@export(c_twice)\ntwice : (x : Int) -> Bool -> UInt8\ntwice x b = 1\n@export\ncounts : Int -> () -> Char\ncounts n u = 'c'\n@export\nbad1 : String -> Int\nbad1 s = 1\n@export\nbad2 : {a : Type} -> a -> Int\nbad2 x = 1\n@export\nbad3 : Int -> Nat\nbad3 n = Std.Num.Nat.Nat.Z\n@export\nbad4 : Int\nbad4 = 3\n@export\nconsole : Int -> () ! Console\nconsole n = putStrLn \"x\"",
+    // its definitions with effects at the top, and `main` with its effects
+    "use Std.State (State, get, runState)\nuse Std.Console (println)\nmain : () -> () ! Console\nmain u = println \"hi\"\nhere : Int ! State Int\nhere = get ()",
+];
+
+#[test]
+fn boot_checks_programs_with_std_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let files = prelude_and_std();
+    let programs: Vec<(String, String)> =
+        PACKAGE_CORNERS.iter().enumerate().map(|(i, src)| (format!("package-corner-{i:02}"), src.to_string())).collect();
+    agree_on(
+        boot(),
+        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &borrowed(&files),
         &programs,
         |src| typed(&prelude, src),
         |d| renumbered_by(d, '?'),

@@ -26,7 +26,7 @@ fn package(root: &str, others: &[(&str, &str)]) -> PackageSource {
         let file = format!("src/{}.idl", path.join("/"));
         modules.push(ModuleFile { path, file, text: (*text).into() });
     }
-    PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default() }
+    PackageSource { name: "App".into(), version: None, linear: false, modules, cfg: Default::default(), root: None }
 }
 
 fn run(root: &str, others: &[(&str, &str)]) -> pipeline::Output {
@@ -325,6 +325,7 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
             .chain(std::iter::once(ModuleFile { path: Vec::new(), file: "Baler/src/Lib.idl".into(), text: "@pub\nanswer : Int\nanswer = 42\n".into() }))
             .collect(),
         cfg: Default::default(),
+        root: None,
     };
     let deps = pipeline::Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false, debug_info: None };
     let compiled = pipeline::compile_package_with(&lib, deps, &OPTIONS);
@@ -340,6 +341,7 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
             linear: false,
             modules: vec![ModuleFile { path: Vec::new(), file: "App/src/Main.idl".into(), text: root.into() }],
             cfg: Default::default(),
+            root: None,
         };
         let deps = pipeline::Deps { all: &[&baler], direct: &[("Baler", &baler)], first_unique: 2 << 20, parts: None, tests: None, extracting: false, debug_info: None };
         let out = pipeline::run_package_with(&app, deps, &OPTIONS, Vec::new());
