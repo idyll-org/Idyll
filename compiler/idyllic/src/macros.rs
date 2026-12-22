@@ -64,7 +64,7 @@ pub(crate) fn expand(
     let mut done: Vec<(usize, Call, Vec<Tok>)> = Vec::new();
     let mut settled = false;
     loop {
-        let before = run.scope.len();
+        let before = (run.scope.len(), run.patterns.len());
         let mut waiting = Vec::new();
         for (i, call) in pending {
             match run.call(&files[i].tokens, &call, &uses[i], settled, 0) {
@@ -77,7 +77,7 @@ pub(crate) fn expand(
             break;
         }
         // nothing new was defined: what is waited on never will be
-        if run.scope.len() == before {
+        if (run.scope.len(), run.patterns.len()) == before {
             settled = true;
         }
         pending = waiting;
@@ -233,12 +233,13 @@ impl Expander<'_, '_> {
             }
             let end = end.min(tokens.len() - 1);
             match self.reflect(&tokens[i + 3..=end]) {
-                Ok(block) => {
-                    if self.patterns.iter().any(|(n, _)| *n == name) {
-                        self.diagnostics.push(Diagnostic::error(format!("macro {name} is declared twice")).label(tokens[i + 1].span, "again here"));
-                    }
-                    self.patterns.push((name, block));
-                }
+                Ok(block) => match self.patterns.iter().find(|(n, _)| *n == name) {
+                    // (the same declaration, written again by a call that was
+                    // run again)
+                    Some((_, b)) if *b == block => {}
+                    Some(_) => self.diagnostics.push(Diagnostic::error(format!("macro {name} is declared twice")).label(tokens[i + 1].span, "again here")),
+                    None => self.patterns.push((name, block)),
+                },
                 Err((span, why)) => self.diagnostics.push(Diagnostic::error(why.clone()).label(span, why)),
             }
             // and the `;` that ended it, so no empty declaration is left
@@ -330,6 +331,10 @@ impl Expander<'_, '_> {
         if let Some(problem) = checked.diagnostics.iter().find(|d| d.is_error()) {
             let simple = call.name.rsplit('.').next().unwrap_or(&call.name);
             let not_found = problem.message.contains("not in scope") && problem.message.contains(simple);
+            // a macro's answer may still declare a pattern macro of that name
+            if not_found && !settled {
+                return Ran::Waiting;
+            }
             let report = if not_found {
                 Diagnostic::error(format!("no macro {} in scope", call.name))
                     .label(call.at, format!("this runs {}, which is not in scope here", call.name))
@@ -423,6 +428,20 @@ impl Expander<'_, '_> {
         }
         if matches!(tokens.last().map(|t| &t.node), Some(Token::VRBrace)) {
             tokens.pop();
+        }
+        // no empty declarations: a `;` at either end, or one after another
+        // (comments and blank lines a macro wrote leave nothing between)
+        let semi = |t: &Tok| matches!(t.node, Token::VSemi | Token::Semi);
+        tokens.dedup_by(|b, a| semi(a) && semi(b));
+        while tokens.first().is_some_and(semi) {
+            tokens.remove(0);
+        }
+        while tokens.last().is_some_and(semi) {
+            tokens.pop();
+        }
+        // pattern macros it declared, for every call in the package
+        if call.item {
+            self.take_patterns(&mut tokens);
         }
         // calls in what it wrote, expanded in turn
         let inner = calls_in(&tokens);
@@ -749,6 +768,8 @@ fn read_list(v: &Value) -> Option<Vec<Rc<Value>>> {
 #[derive(Default)]
 struct Rendered {
     text: String,
+    /// whether the last thing written was a piece of code
+    after_code: bool,
     places: Vec<((usize, usize), Span)>,
 }
 
@@ -759,19 +780,29 @@ impl Rendered {
     fn trees(&mut self, trees: &[Tree], items: bool) {
         for t in trees {
             match t {
-                Tree::Punct(p, _) if items && p == ";" => self.text.push('\n'),
+                Tree::Punct(p, _) if items && p == ";" => {
+                    self.text.push('\n');
+                    self.after_code = false;
+                }
+                // a piece of code among declarations: on a line of its own
+                // after another piece of code, and otherwise where it falls,
+                // so that code a macro made up and tokens it passed through
+                // can make one declaration
                 Tree::Code(c) if items => {
-                    if !self.text.is_empty() && !self.text.ends_with('\n') {
+                    if self.after_code && !self.text.ends_with('\n') {
                         self.text.push('\n');
+                    } else if !self.text.is_empty() && !self.text.ends_with(['\n', ' ']) {
+                        self.text.push(' ');
                     }
                     self.text.push_str(c);
-                    self.text.push('\n');
+                    self.after_code = true;
                 }
                 t => {
                     if !self.text.is_empty() && !self.text.ends_with(['\n', ' ']) && !self.tight(t) {
                         self.text.push(' ');
                     }
                     self.tree(t);
+                    self.after_code = false;
                 }
             }
         }
