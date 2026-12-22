@@ -228,9 +228,8 @@ impl Checker {
                 let Some(unique) = b.name.unique else { continue };
                 match ctx.names.get(&unique) {
                     Some(super::Entry::Local(level)) => {
-                        let binder = &ctx.binders[*level];
                         base.get_or_insert(*level);
-                        let ty = self.close(ctx, &self.quote(ctx.lvl, binder.ty.clone()));
+                        let ty = self.close(ctx, &self.quote(ctx.lvl, ctx.slot_ty(*level).clone()));
                         // its right-hand side, as it was written (closed over
                         // the definitions before it, by their names): not what
                         // it computes to, which takes in all it uses, and can
@@ -241,7 +240,7 @@ impl Checker {
                             }
                             _ => None,
                         };
-                        let value = (binder.info == BinderInfo::Defined)
+                        let value = (ctx.binders[*level].info == BinderInfo::Defined)
                             .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(self, *level)))));
                         constants.push(ImportedConstant { unique, name: b.name.text.clone(), ty, value, unfold: None, unfold_on_case: false });
                     }

@@ -182,6 +182,21 @@ const PARSE_CORNERS: &[&str] = &[
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
     "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
     "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
+    // negative numbers: a `-` right before a number, and not right after an
+    // operand, is its sign
+    "x = -1\ny = f -1\nz = a-1\nw = a - 1\nv = (-1)\nu = (- 1)\nt = #[1, -2]\ns = x - -1\nr = 1 .. -1\nq = 1..-1",
+    "x = -0x10\ny = -0.0\nz = -1.5\nw = -9223372036854775808\nv = -0b101",
+    "x = -9223372036854775809",
+    "f -1 = 0\nf n = case n of\n  -2 -> 1\n  _ -> -3",
+    "x = (a)-1\ny = f(-1)\nz = [-1]\nw = g {-1}\nv = \"s\"-1\nt = 1-1\ns = 1.0-1\nq = p.x-1\no = if c then-1 else -2",
+    "x = let\n  y = 1\n-1",
+    // patterns bound by `let`, `where` and lambdas
+    "x = let (a, b) = p in a\ny = let ((a, b), c) = p in c\nz = let\n  q = 1\n  (a, _) : (Int, Int) = p\n  r = a\nin r",
+    "f = \\(a, b) -> a\ng = \\(x, _) y -> y\nh = \\{t} (a, b) -> a\nk = \\Point { x, y } (Just z) -> x\nm = \\(x : Int) (y) () -> x",
+    "f p = a where\n  (a, b) = p\n  c = 1\ng x | x > 0 = a\n    | True = b\n  where (a, b) = x",
+    "x = let Point { x = a } = p in a\ny = let (Just z) = m in z\nz = let { (a, b) = p; c = a } in c\nw = let (+) a b = a in 1 + 2",
+    "x =\n  let (a, b) = p\n      c = b\n  in a",
+    "y = let (a, b) = 1 = 2 in a",
     "x = \"\\u00e9a\\U0001F600b\\u{1F600}c\\x41d\\u{0}\"\ny = '\\u{7d}'\nz = '\\x41'\nw = \"${'\\u{7b}'}\"",
     "x = \"\\u12\"",
     "x = \"\\u{}\"",
@@ -332,6 +347,12 @@ const RENAME_CORNERS: &[&str] = &[
     "x = #[1; 2; 3]\ny = [1, 2]\nz = case x of\n  #[a] -> a\n  _ -> 0",
     "f x = let [y] = x in y\ng = let (a, b) = (1, 2) in a",
     "data T = T Int\nf : T -> Int\nf (T n) = n\nv = T 3",
+    // patterns bound by lambdas, `let` and `where`; negative numbers
+    "f = \\(a, b) -> a\ng p = let (x, y) = p in x\nh p = a where\n  (a, b) = p\nk = \\(a, (b, _)) c -> a",
+    "record Point = { x : Int, y : Int }\nf = \\Point { x, y } -> x\ng p = let Point { x = a } = p in a",
+    "x = let\n  y = a\n  (a, b) = (1, 2)\nin y",
+    "x = let\n  (a, b) = (1, 2)\n  y = a\n  (c, d) = (y, b)\nin c + d",
+    "v = (-1, f -2)\nf n = n\ng -1 = 0\ng n = n",
     // `of` and `handle` as names: functions, parameters, fields, an operation
     "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
@@ -489,6 +510,13 @@ const TYPE_CORNERS: &[&str] = &[
     // a local lambda's row, still to be found, is not one for each argument
     "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3",
     "h : Int -> (Int, Int)\nh k =\n  let f = \\(m : Int) -> \\(n : Int) -> (\\x -> x + m) <| n in\n  (f 1 2, f k k)",
+    // what a lambda's or a let's pattern is matched against, worked out from
+    // the pattern where nothing else says it
+    "swap = \\(a, b) -> (b, a)\nsum3 = \\(a, (b, c)) -> a + b + c\nk : (Int, Int) -> Int\nk = \\(a, b) -> a - b\nm = sum3 (1, (2, -3))",
+    "f : Int -> Int\nf n = let (a, b) = (n, -1) in a * b\ng : Int -> Int\ng n =\n  let body = \\(x, y) -> x + y in\n  let (p, q) = (body (n, 1), n) in\n  p - q",
+    // negative numbers: at a count of a program's own, at a grade, matched
+    "data Count = Count Int\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = toFloat 0\n  fromInt n = Count n\nc : Count\nc = -1\nd : Count\nd = 2\ns : Int -> Int\ns -1 = 0\ns n = n",
+    "f : [-1] Int -> Int\nf x = 5",
 ];
 
 #[test]

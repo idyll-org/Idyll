@@ -268,7 +268,8 @@ fn kind_of(t: &Token) -> Kind {
 /// token, so that what is before that is before the block. A virtual token
 /// comes before trivia that starts where it stands.
 fn lexemes(src: &str, trivia: Vec<Leaf>, laid: &LayoutOutput) -> Vec<Lexeme> {
-    let tokens = &laid.tokens;
+    // a negative number, `-1`, is one token, as the parser reads it
+    let tokens = &idyllic_parser::negative_literals(&laid.tokens);
     let is_virtual = |t: &Token| matches!(t, Token::VLBrace | Token::VRBrace | Token::VSemi);
     // where the next real token starts: where a virtual one stands if it has
     // nothing to move back to
