@@ -1608,8 +1608,13 @@ impl Checker {
                 }
                 let bound = match does {
                     Some(_) => ctx.define_opaque(&b.name, ty),
+                    // a local one's value, only if a type asks for it (a
+                    // value spells out what it computes, and `h20 x` spells
+                    // 2^20 stuck `+`s); a top-level one's at once, which
+                    // `globals` has, and with its parts shared
+                    None if self.lets > 0 => ctx.define_delayed(&b.name, ty, rhs.clone()),
                     None => {
-                        let v = self.eval(&ctx.env, &rhs);
+                        let v = self.consing(|| self.eval(&ctx.env, &rhs));
                         ctx.define(&b.name, ty, v)
                     }
                 };
@@ -2449,8 +2454,8 @@ impl Checker {
         let unboxed = Rc::new(Core::Unbox(boxed_c));
         let ty = Some(self.quote(ctx.lvl, a.clone()));
         let unboxed = Rc::new(Core::Runtime(Note::Binds { grade: self.constant(&grade), ty }, unboxed));
-        let value = self.eval(&ctx.env, &unboxed);
-        Some((ctx.define(x, a, value), grade, unboxed, boxed_usage))
+        // (worked out if a type asks for it, as a `let`'s is)
+        Some((ctx.define_delayed(x, a, unboxed.clone()), grade, unboxed, boxed_usage))
     }
 
     // -----------------------------------------------------------------------

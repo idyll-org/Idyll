@@ -754,6 +754,13 @@ const TYPE_CORNERS: &[&str] = &[
     // a recursion found wrong is not also said to go on; one that says
     // nothing, with a parameter left to its body, is
     "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
+    // a `let`'s value, worked out when a type asks for it: in the types after
+    // it, under an overloaded `+` tried, refined by a `case`, and wrong
+    "data Nat2 = Z2 | S2 Nat2\nuse Nat2.*\ndata Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\nuse Vec2.*\nOf : Bool -> Type\nOf True = Int\nOf False = String\ndata Box : Bool -> Type where\n  MkT : Box True\n  MkF : Box False\nuse Box.*\ntwo : Vec2 (S2 (S2 Z2)) Int\ntwo = let n = S2 Z2 in let v : Vec2 n Int = VCons 1 VNil in VCons 2 v\nty : Int -> Int\nty x = let T = Int in let y : T = x + 1 in y + (1 : T)\nboxed : (b : Bool) -> Box b -> Of b\nboxed b bx = let z = b in case bx of\n  MkT -> (3 : Of z)\n  MkF -> (\"s\" : Of z)\nbad : Vec2 (S2 Z2) Int\nbad = let n = S2 (S2 Z2) in let v : Vec2 n Int = VCons 1 (VCons 2 VNil) in v",
+    // ...and what it was worked out to in a meaning of `Pick` tried and
+    // given up (`T` as `Vec2 (S2 Z2) Int`, `q`'s length taken to be one) is
+    // given up with it (`q` a lambda's, its type's unknown not `T`'s own)
+    "use Nat2.*\nuse Vec2.*\nuse Proxy.*\nuse A.*\nuse B.*\ndata Nat2 = Z2 | S2 Nat2\ndata Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\ndata Proxy : Nat2 -> Type where\n  P : Proxy k\ndata A = Pick (Proxy (S2 Z2)) (Vec2 (S2 (S2 Z2)) Int)\ndata B = Pick (Proxy (S2 (S2 Z2))) (Vec2 (S2 (S2 Z2)) Int)\nVecOf : {k : [] Nat2} -> Proxy k -> Type\nVecOf {k} _ = Vec2 k Int\ng = (\\q -> let T = VecOf q in Pick q (VCons 1 (VCons 2 VNil) : T)) P\n1",
 ];
 
 /// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
@@ -945,7 +952,12 @@ fn boot_checks_the_corners_as_this_compiler_does() {
 ///   and `judged`: recursions whose bounds and steps are such data, worked
 ///   out after all (`termination.rs`'s `number`);
 /// - `strings-N`: a list literal of `N` strings, quadratic when each tail
-///   was evaluated (`apply_to`).
+///   was evaluated (`apply_to`);
+/// - `let-K`, `where-K`, `case-K`, `if-K`: a call of the chain bound by a
+///   `let` (or a `where`), and matched on by a `case` (or an `if`), which
+///   lowering binds by a `let` of its own: its value, `2^K` stuck `+`s, was
+///   worked out where it was bound, which nothing asks for
+///   (`Env::push_delayed`).
 fn shared_programs() -> Vec<(String, String)> {
     let chain = |k: usize| {
         (1..=k).fold("h0 : Int -> Int\nh0 x = x + 1\n\n".to_string(), |s, i| {
@@ -982,6 +994,7 @@ fn shared_programs() -> Vec<(String, String)> {
                   data IEq : Int -> Int -> Type where\n  IRefl : IEq x x\n\nuse IEq.*\n\n\
                   a : IEq (up 0) 5\na = IRefl\n\nb : IEq (down 12) 2\nb = IRefl\n\nc : IEq (never 7) 7\nc = IRefl\n\nd : IEq (wrong 0) 0\nd = IRefl\n";
     let strings = |n: usize| format!("xs : List String\nxs = #[{}]\n", (0..n).map(|i| format!("\"s{i}\"")).collect::<Vec<_>>().join(", "));
+    let bound = |k: usize, body: &str| format!("{}{}\n1\n", chain(k), body.replace("hK", &format!("h{k}")));
     vec![
         ("chain-22".to_string(), format!("{}1\n", chain(22))),
         ("calls-chain-22".to_string(), calls(22)),
@@ -990,6 +1003,10 @@ fn shared_programs() -> Vec<(String, String)> {
         ("spin".to_string(), spin.to_string()),
         ("judged".to_string(), judged.to_string()),
         ("strings-8000".to_string(), strings(8000)),
+        ("let-20".to_string(), bound(20, "g : Int -> Int\ng x = let y = hK x in y\n")),
+        ("where-20".to_string(), bound(20, "g : Int -> Int\ng x = y\n  where y = hK x\n")),
+        ("case-20".to_string(), bound(20, "g : Int -> Int\ng x = case hK x of\n  0 -> 1\n  n -> n\n")),
+        ("if-20".to_string(), bound(20, "g : Int -> Int\ng x = if hK x == 0 then 1 else 2\n")),
     ]
 }
 

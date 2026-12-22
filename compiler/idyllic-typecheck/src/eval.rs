@@ -135,6 +135,22 @@ impl Checker {
         }
     }
 
+    /// The value of the [`Env::push_delayed`] slot `id`, of `body` in
+    /// `env`: what this checker worked it out to before, or worked out now
+    /// (with its parts shared, [`Checker::consing`]) and kept. Not kept
+    /// while instances are opened ([`Checker::opened`]), which changes what
+    /// it is.
+    pub(super) fn delayed_value(&self, id: usize, env: &Env, body: &Rc<Core>) -> Rc<Value> {
+        if let Some(v) = self.delayed.borrow().get(&id) {
+            return v.clone();
+        }
+        let v = self.consing(|| self.eval_part(env, body));
+        if self.opening.borrow().is_empty() {
+            self.delayed.borrow_mut().insert(id, v.clone());
+        }
+        v
+    }
+
     /// Instantiate a closure.
     pub fn apply(&self, cl: &Closure, v: Rc<Value>) -> Rc<Value> {
         self.eval_under(&cl.env, vec![v], &cl.body)
@@ -293,6 +309,10 @@ impl Checker {
             Core::Row(labels, tails) => self.row(labels.iter().chain(tails).map(|c| self.eval_part(env, c))),
             Core::Handle(..) => Rc::new(Value::Handle(env.clone(), Rc::new(c.clone()))),
             Core::Case(scrutinee, alts) => self.vcase(self.eval_part(env, scrutinee), env, alts),
+            // (the value bound, worked out if the body asks for it, as the
+            // elaborator's `let`s are; but at once while instances are
+            // opened, when it would be worked out again each time it is)
+            Core::Let(_, e, body) if self.opening.borrow().is_empty() => self.eval_part(&env.push_delayed(e.clone()), body),
             Core::Let(_, e, body) => {
                 let e = self.eval_part(env, e);
                 self.eval_part(&env.push(e), body)

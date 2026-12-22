@@ -837,3 +837,44 @@ fn a_lambda_matches_its_argument_before_its_type_is_known() {
         &["Ok is not a constructor of this type: what is being matched has type Maybe ?0"],
     );
 }
+
+// A `let`'s value is worked out only when a type asks for it. Bound to a
+// call of [`calls_twice`]'s chain, a sum of 2^20 stuck `+`s, it was
+// evaluated where it was bound (7 s and 700 MB at this depth, 25 s and
+// 2.6 GB at 22), and again for every `case` on a variable bound before it
+// (substituted into: over 30 s); and a `case` or an `if` on the call, which
+// lowering binds by a `let` of its own, had the Typer work that one out to
+// see whether it was a variable (13 s).
+#[test]
+fn a_let_of_a_chain_is_not_worked_out_unless_a_type_asks() {
+    let lowered = |src: &str| {
+        let out = pipeline::compile(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+        (diags(&out), out.cut.is_some())
+    };
+    for body in [
+        "g : Int -> Int\ng x = let y = h20 x in y\n",
+        "g : Int -> Int\ng x = let y : Int = h20 x in let z = y + 1 in z\n",
+        "g : Int -> Int\ng x = y\n  where y = h20 x\n",
+        "g : Bool -> Int -> Int\ng b x = let y = h20 x in case b of\n  True -> y\n  False -> 0\n",
+        "g : Int -> Int\ng x = case h20 x of\n  0 -> 1\n  n -> n\n",
+        "g : Int -> Int\ng x = if h20 x == 0 then 1 else 2\n",
+    ] {
+        let src = format!("{}{body}\n1\n", calls_twice(20));
+        assert_eq!(within(src, "lowering", std::time::Duration::from_secs(5), lowered), (Vec::<String>::new(), true));
+    }
+}
+
+// ...and what a type asks of it, it has: in the type of what follows, and
+// as refined by a `case` on a variable bound before it.
+#[test]
+fn a_let_is_what_it_is_bound_to_in_the_types_after_it() {
+    let nat = "data Nat2 = Z2 | S2 Nat2\n\nuse Nat2.*\n\ndata Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\n\nuse Vec2.*\n\n";
+    let of = "Of : Bool -> Type\nOf True = Int\nOf False = String\n\ndata Box : Bool -> Type where\n  MkT : Box True\n  MkF : Box False\n\nuse Box.*\n\n";
+    let good = "two : Vec2 (S2 (S2 Z2)) Int\ntwo = let n = S2 Z2 in let v : Vec2 n Int = VCons 1 VNil in VCons 2 v\n\n\
+                ty : Int -> Int\nty x = let T = Int in let y : T = x + 1 in y + (1 : T)\n\n\
+                boxed : (b : Bool) -> Box b -> Of b\nboxed b bx = let z = b in case bx of\n  MkT -> (3 : Of z)\n  MkF -> (\"s\" : Of z)\n\n";
+    let checked = |src: String| diags(&pipeline::check(&src, &Options { debug: false, style: OutputStyle::PLAIN, live: false }));
+    assert_eq!(checked(format!("{nat}{of}{good}1\n")), Vec::<String>::new());
+    let bad = "bad : Vec2 (S2 Z2) Int\nbad = let n = S2 (S2 Z2) in let v : Vec2 n Int = VCons 1 (VCons 2 VNil) in v\n\n";
+    assert!(checked(format!("{nat}{bad}1\n")).iter().any(|d| d.starts_with("type mismatch")), "{:?}", checked(format!("{nat}{bad}1\n")));
+}

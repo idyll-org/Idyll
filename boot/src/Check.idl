@@ -70,7 +70,7 @@ definedIn ctx l acc =
   else
     let b = T.binderAt ctx l in
     (case b.bKey of
-      Just k -> definedIn ctx (l + 1) (if b.bInfo == Defined then M.insert k (T.valueAt ctx l) acc else acc)
+      Just k -> definedIn ctx (l + 1) (if b.bInfo == Defined then M.insert k (V.envGet ctx.env (ctx.lvl - l - 1)) acc else acc)
       Nothing -> definedIn ctx (l + 1) acc)
 
 builtinsIn : (ctx : Ctx) -> (b : Int) -> Ctx ! Div

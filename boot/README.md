@@ -17,7 +17,7 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 100 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 125 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 115 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
 | The driver: packages, builds | | |
@@ -28,7 +28,7 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (boot/'s sources grow
 with it), 144 corners of lexing and parsing, 100 of renaming, those 100
-with 25 more of dependency order, and 113 of checking; 29 of checking as
+with 25 more of dependency order, and 115 of checking; 29 of checking as
 Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
 views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
@@ -44,7 +44,7 @@ directory), with two configurations, with the directory written with a
 a package of two files, each reading beside its own, under two.
 A program that does not rename after the prelude alone (it `use`s Std) is
 checked with Std as its dependency, as the driver checks every program.
-And 7 programs that Rust's checker checks in a fraction of a second by
+And 11 programs that Rust's checker checks in a fraction of a second by
 sharing what it works out (`tests/boot.rs`'s `shared_programs`, see *What
 is shared*), each checked alone within a minute, and then compared.
 
@@ -318,18 +318,37 @@ the walk is such data, it is worked out then (`Termination.number`,
 `chosen`). What is decided is the same: the bodies are the same terms,
 only shared.
 
+A local `let`'s value is worked out only when something asks for it, as
+Rust's is (`Env::push_delayed`): a type that mentions it, matching on it,
+a closure made where it is applied. Its slot holds the right-hand side and
+the environment it is in (`Value.VDelayed`), and the checker keeps what it
+is worked out to, by a number the slot was given (`State.Aside`'s
+`aDelayed`, `Eval.delayedValue`, the Rust `Checker::delayed`), so that a
+trial's copy that is thrown away (`restoreTc`) takes what it worked out
+under its own solutions with it; the numbers are never given twice
+(`aNextDelayed`, which `restoreTc` does not put back). Only an
+environment holds one: `eval` works it out where a variable names it
+(`Eval.slotValue`), and so does what reads a slot (`Eval.valueAt`), but
+`Typer.matchedOn`, which asks only whether a slot is a variable bound,
+and a `let`'s is not. `let y = h20 x in y`, a value of `2^20` stuck `+`s
+nothing looks at, was spelled out where it was bound; a `case` or an `if`
+on `h20 x`, which lowering binds by a `let` of its own, by the Typer. The
+unboxing `let [x] = ..` (`Elab.unbox`), the Typer's `let`s
+(`Typer.growLater`) and a `let` evaluated in a term (`Core.CLet`, but
+while instances are opened, `Eval.letSlot`) are the same; a top-level
+definition's value is wanted at once, for `globals`.
+
 Matching, which substitutes what it learns into every slot after the
 first it learns of (`Elab.refineFrom`, `matching.rs`'s `refine`), does it
 by reading each value back and evaluating it again, and Rust's keeps what
 the value shares shared by address (`substitute`). A value the elaborator
 made has no numbers (see *Writing it*), so read back it is the tree it
-spells: `let a = h (h (.. t))` with `h x = x * x + x` is `3^k` parts. So a
-local definition's slot is refined by evaluating its right-hand side
-again in the refined context, as noted when it was defined (`State.Aside`'s
-`aLets`, by its unique and level): the same value, made as it was the first
-time, sharing what it did. The other slots, and every slot's type, are read
-back and evaluated as before, and the rest of matching's substitutions
-(`resubst`) too.
+spells: `let a = h (h (.. t))` with `h x = x * x + x` is `3^k` parts. A
+local `let`'s slot is not read back: it is the same right-hand side in
+the refined context, still to be worked out, the same value if it is,
+made as it was, sharing what it did. The other slots, and every slot's
+type, are read back and evaluated as before, and the rest of matching's
+substitutions (`resubst`) too.
 
 **The prelude.** The Rust checker checks the prelude as part of each
 module. Here it is checked once, as a program of its own: renamed after an
@@ -576,9 +595,9 @@ from the notes the elaborator left and the checker's tables, and how a
 value of it is represented (`TRep`), what a head is given and gives back
 (`walk`), the scope inside an alternative with what matching says of the
 variables (`altScope`, `indices`), what a term performs, what an answer
-looks like written out (`shown`). One thing it does not as Rust does: a
-`let`'s value is worked out where it is bound, not when a type first asks
-(boot/ has no lazy slot).
+looks like written out (`shown`). A `let`'s value is worked out when a
+type first asks for it, as Rust's is (`Ctx::grow_later`): kept by the
+checker (`Eval.delayed`), where the Rust Typer's slot keeps it itself.
 
 `Lower.idl` is `lower.rs` with `lower/show.rs` and `lower/natives.rs`,
 function for function, in the order of their names (every fresh name is

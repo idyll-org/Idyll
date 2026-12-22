@@ -12,9 +12,11 @@
 -- whose fields it instantiates as matching does. `rep` then reads a
 -- representation off a type.
 --
--- One thing is not as the Rust typer has it: a `let`'s value is worked
--- out where it is bound, not when a type first asks for it
--- (`Ctx::grow_later`): boot/ has no lazy slot.
+-- A `let`'s value is worked out when a type first asks for it
+-- (`Ctx::grow_later`), as the elaborator's is (`Eval.delayed`): the Rust
+-- typer's slot keeps what it worked out itself, which it may since the
+-- typer never takes a solution back, and here the checker keeps it, which
+-- is the same.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
@@ -438,12 +440,12 @@ define ty s name rhs =
   if (case effectsOf ty s rhs Nil of { Just r -> if V.rowIsEmpty r then False else True; Nothing -> False }) then bindIn s name t
   else growLater ty s name t rhs
 
--- (the Rust one's value is worked out only if a type asks for it)
+-- (its value worked out only if a type asks for it)
 growLater : (ty : Typer) -> (s : Scope) -> (name : String) -> (t : Value) -> (rhs : Core) -> Scope ! Checks
-growLater ty s name t rhs = withCtx s (T.grow s.sCtx name t Defined (eval ty.tyTc s.sCtx.env rhs))
+growLater ty s name t rhs = withCtx s (growCtxLater ty s.sCtx name t rhs)
 
 growCtxLater : (ty : Typer) -> (ctx : Ctx) -> (name : String) -> (t : Value) -> (rhs : Core) -> Ctx ! Checks
-growCtxLater ty ctx name t rhs = T.grow ctx name t Defined (eval ty.tyTc ctx.env rhs)
+growCtxLater ty ctx name t rhs = T.grow ctx name t Defined (E.delayed ty.tyTc ctx.env rhs)
 
 -- What a function's type, `.. -> cod`, gives for the argument `a`: that
 -- is worked out only if what is given is said by it.
@@ -1900,7 +1902,7 @@ madeOf ty inner made n i =
   if i >= n then Just made
   else (case force ty.tyTc made of
     VPi x ic g it dom cod ->
-      if n - 1 - i < inner.sCtx.lvl then madeOf ty inner (apply ty.tyTc cod (V.envGet inner.sCtx.env (n - 1 - i))) n (i + 1)
+      if n - 1 - i < inner.sCtx.lvl then madeOf ty inner (apply ty.tyTc cod (E.slotValue ty.tyTc inner.sCtx.env (n - 1 - i))) n (i + 1)
       else Nothing
     _ -> Nothing)
 
@@ -1979,13 +1981,16 @@ compared ty s test = case test of
       Nothing -> Nothing) else Nothing
   _ -> Nothing
 
--- The variable a scrutinee is, if it is one.
+-- The variable a scrutinee is, if it is one. (A `let`'s slot is no
+-- variable bound, and is not worked out to see that it is not: lowering
+-- binds a `case`'s scrutinee by one.)
 matchedOn : (ty : Typer) -> (s : Scope) -> (scrutinee : Core) -> Maybe Int ! Checks
 matchedOn ty s scrutinee = case peelRuntime scrutinee of
   CVar i x ->
     if i < s.sCtx.lvl then
       (case V.envGet s.sCtx.env i of
         VRigid l n Nil -> if l + i + 1 == s.sCtx.lvl then Just (s.sCtx.lvl - i - 1) else Nothing
+        VDelayed n rhs env -> Nothing
         _ -> Nothing)
     else Nothing
   _ -> Nothing
@@ -2068,7 +2073,7 @@ untoldLevels ty inner base l hi =
   if l >= hi then Nil
   else
     let rest = untoldLevels ty inner base (l + 1) hi in
-    if (case force ty.tyTc (V.envGet inner.env (inner.lvl - l - 1)) of { VFlex m sp -> True; _ -> False }) then (l - base) :: rest else rest
+    if (case force ty.tyTc (E.valueAt ty.tyTc inner l) of { VFlex m sp -> True; _ -> False }) then (l - base) :: rest else rest
 
 -- The same, where each of the constructor's arguments at the places `own`
 -- is a variable.

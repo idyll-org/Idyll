@@ -170,7 +170,7 @@ eval t env c = case c of
   CLit l -> VLit l
   CPrim p -> VPrim p Nil
   CError -> VError
-  CVar i x -> V.envGet env i
+  CVar i x -> slotValue t env i
   -- (another package's transparent definition is what it is)
   COpaque u n -> (case M.lookup u (T.globals t) of
     Just g -> g
@@ -193,7 +193,51 @@ eval t env c = case c of
   CRow ls ts -> row t (evalAll t env (V.appendL ls ts))
   CHandle b r ops -> VHandle env c
   CCase s alts -> vcase t (eval t env s) env alts
-  CLet x e body -> eval t (eval t env e :: env) body
+  CLet x e body -> eval t (letSlot t env e :: env) body
+
+-- What an environment holds for a `let` of `e`: its value, worked out
+-- when it is asked for (`delayed`); but at once while instances are opened
+-- (`opened`), when it would be worked out again each time it is.
+letSlot : (t : Tc) -> (env : List Value) -> (e : Core) -> Value ! Checks
+letSlot t env e = case getRef t.opening of
+  Nil -> delayed t env e
+  _ -> eval t env e
+
+-- A slot for a `let` of `rhs`, a term of `env`, worked out only if, and
+-- when, something asks for it (`Value.VDelayed`, the Rust
+-- `Env::push_delayed`), and kept by the checker that asked, not by the
+-- slot: a trial's copy that is thrown away takes what it worked out with
+-- it (`T.restoreTc`). Its value worked out later is what it would have
+-- been at once, as `force` sees it: outside a trial, solutions only
+-- accumulate.
+@pub
+delayed : (t : Tc) -> (env : List Value) -> (rhs : Core) -> Value ! Checks
+delayed t env rhs = VDelayed (T.nextDelayed t) rhs env
+
+-- The value of the slot `i` in `env`: a `let`'s worked out.
+@pub
+slotValue : (t : Tc) -> (env : List Value) -> (i : Int) -> Value ! Checks
+slotValue t env i = case V.envGet env i of
+  VDelayed n rhs denv -> delayedValue t n rhs denv
+  v -> v
+
+-- The value of the slot at level `l` of `ctx`.
+@pub
+valueAt : (t : Tc) -> (ctx : Ctx) -> (l : Int) -> Value ! Checks
+valueAt t ctx l = slotValue t ctx.env (ctx.lvl - l - 1)
+
+-- The value of the `let` `n`, of `rhs` in `env`: what it was worked out to
+-- before, or worked out now and kept (not while instances are opened,
+-- which changes what it is).
+delayedValue : (t : Tc) -> (n : Int) -> (rhs : Core) -> (env : List Value) -> Value ! Checks
+delayedValue t n rhs env = case M.lookup n (T.delayedOf t) of
+  Just v -> v
+  Nothing ->
+    let v = eval t env rhs in
+    let _ = (case getRef t.opening of
+      Nil -> T.setDelayed t (M.insert n v (T.delayedOf t))
+      _ -> ()) in
+    v
 
 evalAll : (t : Tc) -> (env : List Value) -> (cs : List Core) -> List Value ! Checks
 evalAll t env Nil = Nil
@@ -219,6 +263,8 @@ quoteOnce t l v = case force t v of
   VLit x -> CLit x
   VError -> CError
   VUnsup why -> CError
+  -- (never a value: an environment's only)
+  VDelayed n rhs env -> CError
   VFlex m sp -> quoteSpine t l (CMeta m) sp
   VRigid k n sp -> quoteSpine t l (CVar (l - k - 1) n) sp
   VOpaque u n sp -> quoteSpine t l (COpaque u n) sp
@@ -594,13 +640,19 @@ numberFrom t ctx Nil l acc tops = acc
 numberFrom t ctx (v :: rest) l acc tops =
   let b = T.binderAt ctx l in
   let v2 = (case b.bInfo of
-    Defined -> VShared l (case (v, b.bKey) of
-      (VLam x (Closure cenv body), Just u) -> (case M.lookup u tops of
-        Just at -> if at == l then VLam x (Closure acc body) else v
-        Nothing -> v)
-      _ -> v)
+    Defined -> numberedSlot v l b.bKey tops acc
     _ -> v) in
   numberFrom t ctx rest (l + 1) (v2 :: acc) tops
+
+-- A definition's slot at level `l`, numbered; a `let` still to be worked
+-- out is not, and is worked out as it is, if it is asked for.
+numberedSlot : (v : Value) -> (l : Int) -> (key : Maybe Int) -> (tops : Map Int Int) -> (acc : List Value) -> Value
+numberedSlot v l key tops acc = case (v, key) of
+  (VDelayed n rhs denv, _) -> v
+  (VLam x (Closure cenv body), Just u) -> VShared l (case M.lookup u tops of
+    Just at -> if at == l then VLam x (Closure acc body) else v
+    Nothing -> v)
+  _ -> VShared l v
 
 -- A value's number (`-1` for one not numbered).
 @pub
