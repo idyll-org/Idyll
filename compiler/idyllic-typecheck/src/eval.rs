@@ -137,7 +137,53 @@ impl Checker {
 
     /// Instantiate a closure.
     pub fn apply(&self, cl: &Closure, v: Rc<Value>) -> Rc<Value> {
-        self.eval(&cl.env.push(v), &cl.body)
+        self.eval_under(&cl.env, vec![v], &cl.body)
+    }
+
+    /// `body` evaluated in `env` with `given` pushed: within a `consing`,
+    /// once for each `given` made the same way, however many times that is
+    /// built ([`Checker::consing`]).
+    fn eval_under(&self, env: &Env, given: Vec<Rc<Value>>, body: &Rc<Core>) -> Rc<Value> {
+        if CONSED.with(|c| c.borrow().is_none()) || !self.opening.borrow().is_empty() {
+            return self.eval(&given.into_iter().fold(env.clone(), |e, v| e.push(v)), body);
+        }
+        let given: Vec<Rc<Value>> = given.into_iter().map(canonical).collect();
+        let key = (Rc::as_ptr(body), env.addr(), given.iter().map(Rc::as_ptr).collect::<Vec<_>>());
+        if let Some(known) = CONSED.with(|c| c.borrow().as_ref().and_then(|c| c.applied.get(&key).map(|(.., r)| r.clone()))) {
+            return known;
+        }
+        let r = self.eval(&given.iter().fold(env.clone(), |e, v| e.push(v.clone())), body);
+        CONSED.with(|c| c.borrow_mut().as_mut().map(|c| c.applied.insert(key, (body.clone(), env.clone(), given, r.clone()))));
+        r
+    }
+
+    /// While `go` runs, a closure applied to an argument it was applied to
+    /// before, or to one made the same way, gives what it gave then, as do
+    /// a `case`'s alternatives given fields, and read back on variables
+    /// ([`Checker::eval_under`]). Two values are the same if they are made
+    /// the same of the same parts, a closure of the same term in the same
+    /// environment ([`canonical`]). [`Checker::sharing`] reads back each
+    /// value once, and evaluates each part of a term once in each
+    /// environment, but each call of a definition put in place is evaluated
+    /// in an environment of its own: `h2 x = h1 x + h1 (x + 1)`, `h1` the
+    /// same of `h0`, and so on, is a value of `2^k` parts for `hk` where it
+    /// is a graph of `k^2`, each `h1 (x + 1)` evaluated afresh. (A recursion
+    /// that calls such a chain is normalised so, to look for its calls: see
+    /// [`Checker::ends`].) What a term evaluates to is the same in the same
+    /// environment while nothing changes what values mean (it takes
+    /// `&self`), but for the instances being opened, where nothing is kept.
+    pub(super) fn consing<T>(&self, go: impl FnOnce() -> T) -> T {
+        let outermost = CONSED.with(|c| {
+            let mut c = c.borrow_mut();
+            let outermost = c.is_none();
+            c.get_or_insert_with(Default::default);
+            outermost
+        });
+        let r = go();
+        if outermost {
+            CONSED.with(|c| *c.borrow_mut() = None);
+        }
+        r
     }
 
     pub fn vapp(&self, f: Rc<Value>, a: Rc<Value>) -> Rc<Value> {
@@ -334,11 +380,13 @@ impl Checker {
             QUOTED.with(|q| q.borrow_mut().take()),
             FORCED.with(|f| f.borrow_mut().take()),
             EVALUATED.with(|e| e.borrow_mut().take()),
+            CONSED.with(|c| c.borrow_mut().take()),
         );
         let r = go();
         QUOTED.with(|q| *q.borrow_mut() = around.0);
         FORCED.with(|f| *f.borrow_mut() = around.1);
         EVALUATED.with(|e| *e.borrow_mut() = around.2);
+        CONSED.with(|c| *c.borrow_mut() = around.3);
         r
     }
 
@@ -529,11 +577,8 @@ impl Checker {
 
     /// Read an alternative back: run its body on fresh variables.
     fn quote_alt(&self, l: Lvl, env: &Env, alt: &CaseAlt) -> CaseAlt {
-        let mut inner = env.clone();
-        for (i, x) in alt.vars.iter().enumerate() {
-            inner = inner.push(vvar(l + i, x.clone()));
-        }
-        let body = self.quote(l + alt.vars.len(), self.eval(&inner, &alt.body));
+        let vars = alt.vars.iter().enumerate().map(|(i, x)| vvar(l + i, x.clone())).collect();
+        let body = self.quote(l + alt.vars.len(), self.eval_under(env, vars, &alt.body));
         CaseAlt { body, ..alt.clone() }
     }
 
@@ -542,10 +587,7 @@ impl Checker {
     pub fn vcase(&self, v: Rc<Value>, env: &Env, alts: &Rc<Vec<CaseAlt>>) -> Rc<Value> {
         let v = self.force(v);
         match self.choose(&v, alts) {
-            Some((alt, fields)) => {
-                let inner = fields.into_iter().fold(env.clone(), |e, f| e.push(f));
-                self.eval(&inner, &alt.body)
-            }
+            Some((alt, fields)) => self.eval_under(env, fields, &alt.body),
             // (an instance unfolds once a `case` waits on it: see `Unfold`)
             // (an instance unfolds once a `case` waits on it: see `Unfold`)
             None => match self.opened(&v, alts) {
@@ -640,7 +682,83 @@ fn begin<K, T>(memo: &'static std::thread::LocalKey<std::cell::RefCell<Option<st
     })
 }
 
+/// What a value is made of, its parts by their [`canonical`] values: the
+/// same for two values only if they are the same. A value of a kind not
+/// here is only itself.
+#[derive(PartialEq, Eq, Hash)]
+enum Shape {
+    Lit(Lit),
+    LitTy(idyllic_builtins::Builtin),
+    Type(usize),
+    Lam(String, *const Core, *const ()),
+    Rigid(Lvl, String, Vec<Part>),
+    Flex(usize, Vec<Part>),
+    Opaque(usize, String, Vec<Part>),
+    Prim(Prim, Vec<*const Value>),
+    Stuck(*const Value, Vec<Part>),
+    BoxIntro(*const Value),
+}
+
+/// An elimination of a [`Shape`]'s spine.
+#[derive(PartialEq, Eq, Hash)]
+enum Part {
+    App(*const Value),
+    Unbox,
+    Case(*const (), *const Vec<CaseAlt>),
+}
+
+/// What [`Checker::consing`] keeps.
+#[derive(Default)]
+struct Consing {
+    /// each value seen, by its address, kept with the value it is the same as
+    seen: std::collections::HashMap<*const Value, (Rc<Value>, Rc<Value>)>,
+    /// the first value of each shape (which holds what its shape points to)
+    shapes: std::collections::HashMap<Shape, Rc<Value>>,
+    /// what each term evaluated to in each environment with each list of
+    /// values pushed, kept with them (see [`Checker::eval_under`])
+    applied: std::collections::HashMap<(*const Core, *const (), Vec<*const Value>), (Rc<Core>, Env, Vec<Rc<Value>>, Rc<Value>)>,
+}
+
+/// The first value seen made the same way as `v`, within a
+/// [`Checker::consing`]: `v` if none was.
+fn canonical(v: Rc<Value>) -> Rc<Value> {
+    if let Some(known) = CONSED.with(|c| c.borrow().as_ref().and_then(|c| c.seen.get(&Rc::as_ptr(&v)).map(|(_, k)| k.clone()))) {
+        return known;
+    }
+    let part = |e: &Elim| match e {
+        Elim::App(a) => Part::App(Rc::as_ptr(&canonical(a.clone()))),
+        Elim::Unbox => Part::Unbox,
+        Elim::Case(env, alts) => Part::Case(env.addr(), Rc::as_ptr(alts)),
+    };
+    let spine = |sp: &Spine| sp.iter().map(part).collect();
+    let shape = match &*v {
+        Value::Lit(l) => Some(Shape::Lit(l.clone())),
+        Value::LitTy(b) => Some(Shape::LitTy(*b)),
+        Value::Type(n) => Some(Shape::Type(*n)),
+        Value::Lam(x, cl) => Some(Shape::Lam(x.clone(), Rc::as_ptr(&cl.body), cl.env.addr())),
+        Value::Rigid(l, x, sp) => Some(Shape::Rigid(*l, x.clone(), spine(sp))),
+        Value::Flex(m, sp) => Some(Shape::Flex(*m, spine(sp))),
+        Value::Opaque(u, x, sp) => Some(Shape::Opaque(*u, x.clone(), spine(sp))),
+        Value::Prim(p, args) => Some(Shape::Prim(*p, args.iter().map(|a| Rc::as_ptr(&canonical(a.clone()))).collect())),
+        Value::Stuck(h, sp) => Some(Shape::Stuck(Rc::as_ptr(&canonical(h.clone())), spine(sp))),
+        Value::BoxIntro(a) => Some(Shape::BoxIntro(Rc::as_ptr(&canonical(a.clone())))),
+        _ => None,
+    };
+    CONSED.with(|c| {
+        let mut c = c.borrow_mut();
+        let Some(c) = c.as_mut() else { return v };
+        let same = match shape {
+            Some(shape) => c.shapes.entry(shape).or_insert_with(|| v.clone()).clone(),
+            None => v.clone(),
+        };
+        c.seen.insert(Rc::as_ptr(&v), (v, same.clone()));
+        same
+    })
+}
+
 thread_local! {
+    /// What [`Checker::consing`] keeps, while it runs.
+    static CONSED: std::cell::RefCell<Option<Consing>> = const { std::cell::RefCell::new(None) };
     /// What each value forced to with the instances being opened, while a
     /// `force` runs (see [`Checker::force`]).
     static FORCED: Memo<Vec<usize>, Rc<Value>> = const { std::cell::RefCell::new(None) };

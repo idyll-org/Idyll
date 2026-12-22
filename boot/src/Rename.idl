@@ -1453,48 +1453,65 @@ definedNames (d :: rest) = definedNames rest
 renameDecls : (r : Rn) -> (ds : List Decl) -> List HBind ! Renames
 renameDecls r ds = renameDefs r (bindDecls r ds)
 
--- The signatures of a block, by name: a second of one name is a duplicate,
--- and the later is kept.
-signatures : (r : Rn) -> (ds : List Decl) -> (sigs : Map String Term) -> Map String Term ! Renames
-signatures r Nil sigs = sigs
-signatures r (Sig x ty :: rest) sigs =
-  let _ = (if M.member x sigs then complain r else ()) in
-  signatures r rest (M.insert x ty sigs)
-signatures r (d :: rest) sigs = signatures r rest sigs
+-- Pair signatures with equations, and bind every name the block defines:
+-- `bind_decls`. A signature goes with the equations of its name after it,
+-- and ends those before it: `f : A; f x = ..; f : B; f x y = ..` is two
+-- definitions, each with its own signature (and a duplicate). One with no
+-- equation after it goes with the first definition of its name, if that
+-- has none (or is a duplicate); with no definition it is wrong.
+bindDecls : (r : Rn) -> (ds : List Decl) -> List Def ! Renames
+bindDecls r ds = case runs r ds M.empty False Nil of
+  (acc, pending) ->
+    let defs = signedLate r (M.toList pending) (reverseL acc) in
+    bindDefs r defs
 
 -- Equations for the same name in a row are one definition, if they have
--- patterns to tell them apart (`x = 1; x = 2` is two): each definition's
--- name and equations, last first.
-grouped : (ds : List Decl) -> (acc : List (String, List Eqn)) -> List (String, List Eqn)
-grouped Nil acc = acc
-grouped (Def x ps ty rhs :: rest) acc =
+-- patterns to tell them apart (`x = 1; x = 2` is two), and no signature of
+-- the name comes between them: each definition's name, equations and
+-- signature, last first; and the signatures still waiting for theirs.
+-- (`ended`: whether one of the last definition's name came after it.)
+runs : (r : Rn) -> (ds : List Decl) -> (pending : Map String Term) -> (ended : Bool) -> (acc : List (String, List Eqn, Maybe Term)) -> (List (String, List Eqn, Maybe Term), Map String Term) ! Renames
+runs r Nil pending ended acc = (acc, pending)
+runs r (Sig x ty :: rest) pending ended acc =
+  let _ = (if M.member x pending then complain r else ()) in
+  let ends = (case acc of
+    (y, eqs, sig) :: older -> ended or y == x
+    Nil -> ended) in
+  runs r rest (M.insert x ty pending) ends acc
+runs r (Def x ps ty rhs :: rest) pending ended acc =
   let eq = Eqn ps ty rhs in
+  let fresh = (x, eq :: Nil, M.lookup x pending) in
   (case acc of
-    (y, eqs) :: older -> if y == x and continues eqs ps then grouped rest ((y, snoc eqs eq) :: older) else grouped rest ((x, eq :: Nil) :: acc)
-    Nil -> grouped rest ((x, eq :: Nil) :: acc))
-grouped (d :: rest) acc = grouped rest acc
+    (y, eqs, sig) :: older ->
+      if (if ended then False else y == x and continues eqs ps) then runs r rest pending False ((y, snoc eqs eq, sig) :: older)
+      else runs r rest (M.delete x pending) False (fresh :: acc)
+    Nil -> runs r rest (M.delete x pending) False (fresh :: acc))
+runs r (d :: rest) pending ended acc = runs r rest pending ended acc
 
 continues : (eqs : List Eqn) -> (ps : List Pat) -> Bool
 continues (Eqn (q :: qs) ty rhs :: more) (p :: rest) = True
 continues eqs ps = False
 
--- Pair signatures with equations, and bind every name the block defines:
--- `bind_decls`. A signature with no equation is wrong.
-bindDecls : (r : Rn) -> (ds : List Decl) -> List Def ! Renames
-bindDecls r ds =
-  let sigs = newRef (signatures r ds M.empty) in
-  let defs = bindDefs r sigs (reverseL (grouped ds Nil)) in
-  let _ = (if M.null (getRef sigs) then () else complain r) in
-  defs
+-- The signatures with no equation after them, each given to the first
+-- definition of its name.
+signedLate : (r : Rn) -> (left : List (String, Term)) -> (defs : List (String, List Eqn, Maybe Term)) -> List (String, List Eqn, Maybe Term) ! Renames
+signedLate r Nil defs = defs
+signedLate r ((x, ty) :: rest) defs = signedLate r rest (signFirst r x ty defs)
 
-bindDefs : (r : Rn) -> (sigs : Ref (Map String Term)) -> (groups : List (String, List Eqn)) -> List Def ! Renames
-bindDefs r sigs Nil = Nil
-bindDefs r sigs ((x, eqs) :: rest) =
+signFirst : (r : Rn) -> (x : String) -> (ty : Term) -> (defs : List (String, List Eqn, Maybe Term)) -> List (String, List Eqn, Maybe Term) ! Renames
+signFirst r x ty Nil = let _ = complain r in Nil
+signFirst r x ty ((y, eqs, sig) :: rest) =
+  if y == x then
+    (case sig of
+      Nothing -> (y, eqs, Just ty) :: rest
+      Just s -> let _ = complain r in (y, eqs, sig) :: rest)
+  else (y, eqs, sig) :: signFirst r x ty rest
+
+bindDefs : (r : Rn) -> (defs : List (String, List Eqn, Maybe Term)) -> List Def ! Renames
+bindDefs r Nil = Nil
+bindDefs r ((x, eqs, sig) :: rest) =
   let i = bindName r x in
-  let s = getRef sigs in
-  let sig = M.lookup x s in
-  let _ = setRef sigs (M.delete x s) in
-  Def eqs i sig :: bindDefs r sigs rest
+  Def eqs i sig :: bindDefs r rest
 
 renameDefs : (r : Rn) -> (defs : List Def) -> List HBind ! Renames
 renameDefs r Nil = Nil
