@@ -462,6 +462,19 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   executable. Left: a debugger, in the Rust driver. The language server is
   there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
   (`idyll-driver/tests/`)
+- [x] **Conditional compilation, `@cfg(..)`, and package features**
+  (2026-12-21, Meadow's, ported): a declaration, a `module M where`, a
+  record's field, a constructor or an operation is compiled only where its
+  condition holds, and is gone in the parser, before anything else reads
+  it (`idyllic-parser/src/cfg.rs`): `os`, `arch`, `family`/`unix`/
+  `windows`, `profile`/`debug`/`release`, `backend`, `test`, flags and
+  `feature = ".."`, with `all`, `any` and `not`. Flags by `--cfg` or a
+  profile's `cfg = ".."`; `[features]` with `default`, features turning
+  others on, `--features`, `--no-default-features`, `--all-features` and a
+  dependency's `features`/`default-features`, a feature on wherever the
+  build asks for it. A package's flags and features are part of its
+  fingerprint, so a changed flag compiles it again; Std sees only the
+  platform. (`compiler/idyllic/tests/cfg.rs`, `idyll-driver/tests/cfg.rs`)
 
 - [x] **The standard library**, `lib/Std/`: a
   package embedded in the compiler (`compiler/idyllic/src/stdlib.rs`),
@@ -912,6 +925,17 @@ one `Ord` is rejected when used with another (`std.rs`).
   lowerings map to the runtimes' `Log.logAt` (a line on standard error,
   with the time and level, as `IDYLL_LOG` lets it), and `Std.Log` has the
   levels and the handlers `captured`, `silenced` and `atLeast`.
+  Secure randomness is done too (2026-12-21, from Meadow): the prelude's
+  `Entropy`, its one operation `secureBytes`, which both lowerings map to
+  the runtimes' `Entropy.secureBytes` (the operating system's generator,
+  which Glade and Silo already had) and the reference interpreter answers
+  the same way, in `Eff` and `Runtime`; and `Std.Random`'s `secureToken`,
+  `secureInt` and `secureBetween` over it, which `withSeed` leaves alone.
+  Meadow's check of a handler of `Entropy` outside a test (a warning in
+  the package being built, an error in a dependency, `@handlesEntropy` to
+  say it is meant) is not ported: it wants a new attribute, which boot/'s
+  parser and renamer would have to match, and a package's place in its
+  workspace in the checker.
   The operator traits and `effect Eff` are the prelude's own, not Std
   modules (`Eff` has `Log`, `Thread` since
   phase 7's threads, and not yet `Net`, whose runtime's natives are not bound).
@@ -1739,6 +1763,10 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
+- [ ] `@cfg(..)` (2026-12-21): read and evaluated as `idyllic-parser`
+  does (`src/cfg.rs`), against a configuration given to boot/. Until then
+  no corpus program and no REPL example of TUTORIAL.md has one (the
+  tutorial's are file listings, which the harness does not read).
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with

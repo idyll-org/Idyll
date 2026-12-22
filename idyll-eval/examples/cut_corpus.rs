@@ -135,7 +135,7 @@ fn write(dir: &std::path::Path, name: &str, src: &str, opts: &Options, written: 
     expect.push_str(&format!("exit: {exit}\n"));
     // what a random number or the clock gave cannot be expected again: only
     // how it ended can
-    if ["Random.", "Time.now", "Time.monotonic"].iter().any(|op| cut.contains(&format!("perform idyll:Prelude/{op}"))) {
+    if ["Random.", "Entropy.", "Time.now", "Time.monotonic"].iter().any(|op| cut.contains(&format!("perform idyll:Prelude/{op}"))) {
         expect.push_str("nondeterministic\n");
     }
     let at = dir.join(["pure", "world", "handlers"][kind]);

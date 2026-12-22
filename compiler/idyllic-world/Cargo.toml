@@ -8,3 +8,6 @@ authors.workspace = true
 
 [dependencies]
 num-bigint.workspace = true
+# `Entropy`'s `secureBytes`: the operating system's secure generator, as
+# the runtimes have it (the version Glade's and Silo's `cut-rt` take).
+getrandom = "0.2"
