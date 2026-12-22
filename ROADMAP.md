@@ -912,6 +912,17 @@ one `Ord` is rejected when used with another (`std.rs`).
   lowerings map to the runtimes' `Log.logAt` (a line on standard error,
   with the time and level, as `IDYLL_LOG` lets it), and `Std.Log` has the
   levels and the handlers `captured`, `silenced` and `atLeast`.
+  Secure randomness is done too (2026-12-21, from Meadow): the prelude's
+  `Entropy`, its one operation `secureBytes`, which both lowerings map to
+  the runtimes' `Entropy.secureBytes` (the operating system's generator,
+  which Glade and Silo already had) and the reference interpreter answers
+  the same way, in `Eff` and `Runtime`; and `Std.Random`'s `secureToken`,
+  `secureInt` and `secureBetween` over it, which `withSeed` leaves alone.
+  Meadow's check of a handler of `Entropy` outside a test (a warning in
+  the package being built, an error in a dependency, `@handlesEntropy` to
+  say it is meant) is not ported: it wants a new attribute, which boot/'s
+  parser and renamer would have to match, and a package's place in its
+  workspace in the checker.
   The operator traits and `effect Eff` are the prelude's own, not Std
   modules (`Eff` has `Log`, `Thread` since
   phase 7's threads, and not yet `Net`, whose runtime's natives are not bound).

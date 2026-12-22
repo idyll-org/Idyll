@@ -131,10 +131,10 @@ fn check(what: &str, src: &str, out: &Output, failures: &mut Vec<String>) -> boo
             return true;
         }
     };
-    // what a random number or the clock gave cannot be expected again (the
+    // what a random number, secure bytes or the clock gave cannot be expected again (the
     // interpreter's world is seeded, Glade's is not): only how it ended can
     let nondeterministic = out.cut.as_deref().is_some_and(|cut| {
-        ["Random.", "Time.now", "Time.monotonic"].iter().any(|op| cut.contains(&format!("perform idyll:Prelude/{op}")))
+        ["Random.", "Entropy.", "Time.now", "Time.monotonic"].iter().any(|op| cut.contains(&format!("perform idyll:Prelude/{op}")))
     });
     let (ran, spec) = if nondeterministic { (ending(ran), ending(spec)) } else { (ran, spec) };
     if ran != spec {
@@ -168,6 +168,26 @@ fn the_compiler_test_corpus() {
         }
     }
     report(checked, 50, failures);
+}
+
+/// `secureBytes` is the operating system's in the interpreter too, in a
+/// captured world, whose `Random` is seeded: two draws of 16 bytes agreeing
+/// by chance is a 2^-128 event. A handler answers in its place, and Glade
+/// agrees with the interpreter on what it answers.
+#[test]
+fn secure_bytes_are_the_systems_and_a_handler_answers_instead() {
+    let src = "use Std.Random (secureToken)\n\n(arrayLen (secureBytes 16), stringByteLength (secureToken 8), secureToken 8 == secureToken 8)\n";
+    let out = pipeline::run(src, &OPTIONS);
+    assert_eq!(reference(&out), Ok(Some(Answer::Shown("(16, 16, False)".into()))));
+    let mut failures = Vec::new();
+    check("secure", src, &out, &mut failures);
+    assert!(failures.is_empty(), "{failures:#?}");
+    let handled = "use Std.Random (secureToken)\nuse Std.Bytes (stringToBytes)\n\n\
+                   handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (stringToBytes \"AB\")\n";
+    let out = pipeline::run(handled, &OPTIONS);
+    assert_eq!(reference(&out), Ok(Some(Answer::Shown("\"4142\"".into()))));
+    check("handled", handled, &out, &mut failures);
+    assert!(failures.is_empty(), "{failures:#?}");
 }
 
 /// What is wrong with the Cut `text`, if anything: each value is held as

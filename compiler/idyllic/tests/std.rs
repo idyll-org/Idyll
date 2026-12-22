@@ -861,6 +861,49 @@ fn bytes_are_read_and_written() {
     );
 }
 
+/// `Std.Random`'s secure randomness: the operating system's bytes, which no
+/// seed touches, on Glade and on Silo. Two draws of 16 bytes agreeing by
+/// chance is a 2^-128 event, of two `secureInt`s a 2^-64 one.
+#[test]
+fn secure_bytes_are_the_systems_and_no_seed_repeats_them() {
+    let src = "use Std.Random (secureToken, secureInt, secureBetween, withSeed)\n\n\
+               draw : () -> (Int, String) ! {Random, Entropy}\n\
+               draw u = (nextInt (), secureToken 16)\n\n\
+               same : (a : (Int, String)) -> (b : (Int, String)) -> (Bool, Bool)\n\
+               same a b = case (a, b) of\n  ((n1, t1), (n2, t2)) -> (n1 == n2, t1 == t2)\n\n\
+               (arrayLen (secureBytes 16), arrayLen (secureBytes 0), stringByteLength (secureToken 16), secureToken 0, \
+               secureToken 16 == secureToken 16, secureInt () == secureInt (), \
+               same (withSeed 42 draw) (withSeed 42 draw), \
+               let n = secureBetween 10 20 in if n >= 10 then n < 20 else False, secureBetween 5 5, secureBetween 7 3, \
+               let m = secureBetween (0 - 9223372036854775807 - 1) 9223372036854775807 in m < 9223372036854775807)\n";
+    assert_eq!(value_on_both(src), "(16, 0, 32, \"\", False, False, (True, False), True, 5, 7, True)");
+}
+
+/// `Entropy` is in `Runtime`, so a thread draws secure bytes as `main` does.
+#[test]
+fn a_thread_draws_secure_bytes() {
+    let src = "use Std.Thread as Thread\nuse Std.Random (secureToken)\n\n\
+               let t = Thread.spawn (\\u -> secureToken 8) in let s = Thread.await t in (stringByteLength s, s == Thread.await t)\n";
+    assert_eq!(value_on_both(src), "(16, True)");
+}
+
+/// A handler of `Entropy` answers in the system's place: what a test of
+/// code that makes keys does to repeat itself.
+#[test]
+fn a_handler_of_entropy_answers_instead_of_the_system() {
+    let src = "use Std.Random (secureToken, secureInt, secureBetween)\nuse Std.Bytes (bytesFromHex, stringToBytes)\n\n\
+               answering : (hex : String) -> Array UInt8\n\
+               answering hex = case bytesFromHex hex of\n  Just b -> b\n  Nothing -> stringToBytes \"\"\n\n\
+               (handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (answering \"0102\"),\n \
+               handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"0102030405060708\"),\n \
+               handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"ffffffffffffffff\"),\n \
+               handle secureBetween 10 20 with\n  return t -> t\n  secureBytes n k -> k (answering \"0000000000000000\"),\n \
+               handle secureBetween 10 20 with\n  return t -> t\n  secureBytes n k -> k (answering \"0000000000000017\"))\n";
+    // (all zeros is below the 6 draws that would favour the low end, every
+    // time: after 64 tries the last is kept, rather than draw for ever)
+    assert_eq!(value_on_both(src), "(\"0102\", 72623859790382856, -1, 10, 13)");
+}
+
 const PARSE: &str = "use Std.String.Parse as P\nuse Std.String.Parse (Parser, ParseError)\nuse Std.String.Parse.Char as C\n\
                      use Std.String.Parse.Lexer as L\nuse Std.Char (isDigit)\nuse Std.Collections.Vector as V\nuse Std.String as S\n\n\
                      errorOf : {a : Type} -> (r : Result (ParseError String) a) -> String\n\

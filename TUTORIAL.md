@@ -3123,7 +3123,7 @@ The effects a program's top level may still have are the ones the
 runtime handles itself: everything in `Eff`, which the prelude declares as
 
 ```idris
-effect Eff = {Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
 ```
 
 with these operations (and `Maybe` and `Result` declared alongside,
@@ -3136,6 +3136,7 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool` |
 | `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
+| `Entropy` | `secureBytes : Int -> Array UInt8`, that many bytes from the operating system's secure generator, for keys, nonces and tokens: never seeded, so no handler of `Random` answers it (`Std.Random` has `secureToken`, `secureInt` and `secureBetween` over it; see [Secure randomness](#secure-randomness)) |
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
 | `Test` | `fail : String -> ()`, which stops the program (`Std.Test` has the assertions) |
 | `Abort` | `abort : {a : Type} -> String -> a`, which gives up: unhandled, it writes its message to standard error and exits with status 1 |
@@ -3232,7 +3233,7 @@ ask : () -> Int ! Ask
 main () = printInt (ask ())
 
 Error: effects not allowed
-   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Fs, Process, Random, Time, Test, Abort, Log, Mut, Thread}
+   │ ╰── this has the effects {Console, Ask}, but its type allows {Div, Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Thread}
 ```
 
 A file with a `main` is run with `idyllic hello.idl` (in `compiler/`); what comes after
@@ -3249,6 +3250,50 @@ main () = case readLine () of
 ```
 
 In the REPL, defining `main` doesn't run it; `main ()` does.
+
+### Secure randomness
+
+`Random` is for dice, shuffles and simulations: a handler can answer it,
+and `Std.Random.withSeed` does, which is what makes code that rolls dice
+testable. Keys, nonces, salts and session tokens want bytes that nothing
+can make repeat, so they come from an effect of their own, `Entropy`,
+whose one operation, `secureBytes n`, is `n` bytes from the operating
+system's secure generator (`getrandom` on Linux and Android,
+`getentropy` on macOS, `BCryptGenRandom` on Windows). No handler of
+`Random` sees it, so `withSeed` leaves it alone. `Std.Random` has
+`secureToken n` (`n` bytes as `2 * n` lower-case hex digits),
+`secureInt ()` (any `Int`) and `secureBetween lo hi` (from `lo` up to but
+not including `hi`, every one equally likely) over it:
+
+```idris
+use Std.Random (secureToken)
+
+main : () -> () ! Eff
+main () =
+  let salt = secureBytes 16 in
+  putStrLn (secureToken 32)
+```
+
+`Entropy` is in `Eff` and in `Runtime`, so `main` and a thread may
+perform it. The runtime stops the program for a negative count, a count
+past a mebibyte (1048576), or a system that cannot answer, rather than go
+on with a guessable secret.
+
+It is an effect like any other, so a handler can still answer it, which
+is how a test of code that makes keys repeats itself. What the handler
+answers is what every secret beneath it is made of, so never handle it
+outside a test.
+
+```idris
+use Std.Random (secureToken)
+use Std.Bytes (stringToBytes)
+
+-- "4142", every time
+fixed : () -> String
+fixed () = handle secureToken 2 with
+  return t -> t
+  secureBytes n k -> k (stringToBytes "AB")
+```
 
 ### Threads
 
@@ -3803,7 +3848,7 @@ is nothing to install.
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Stream` | consumers and transformers of what is yielded: `toVec`, `toList`, `forEach`, `fold`, `sum`, `count`, `take`, `takeWhile`, `first`, `any`, `all`, `find`, `map`, `filter`; and producers, `range`, `repeat`, `iterate`, `ofList`, `ofVec` |
-| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat` |
+| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat`; and secure randomness, the prelude's `Entropy`, which no seed touches: `secureToken` (hex), `secureInt`, `secureBetween` |
 | `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
 | `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
 | `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
@@ -4563,7 +4608,7 @@ input can still be checked.
 | `use M`, `use M as C`, `use M (a, b)`, `use T.*`, `use T (K)` | names from elsewhere; see [`use`](#use) |
 | `@pub`, `@pub(pkg)`, `@pub(super)` | who outside its module may see a declaration |
 | `main : () -> () ! Eff` | what a program with no expression of its own runs |
-| `Console`, `Fs`, `Process`, `Random`, `Time`, `Test`, `Abort` | the world's effects, which the runtime handles; see [The world and `main`](#the-world-and-main) |
+| `Console`, `Fs`, `Process`, `Random`, `Entropy`, `Time`, `Test`, `Abort` | the world's effects, which the runtime handles; see [The world and `main`](#the-world-and-main) |
 | `Maybe a`, `Result e a` | `Nothing`, `Just x`; `Err e`, `Ok x` |
 | `(a, b)`, `(a, b, c)` | a tuple: the prelude's `Pair a b`, nesting to the right; in a term, a pattern or a type |
 | `record P = { x : Int, y : Int }` | a record: a type of one constructor with named fields, each of which may mention those before it |

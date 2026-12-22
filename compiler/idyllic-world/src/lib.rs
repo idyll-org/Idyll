@@ -62,6 +62,7 @@ pub const OPERATIONS: &[(&str, usize)] = &[
     ("nextInt", 1),
     ("intBetween", 2),
     ("nextSeed", 1),
+    ("secureBytes", 1),
     ("now", 1),
     ("monotonic", 1),
     ("sleep", 1),
@@ -95,6 +96,8 @@ pub enum Answer {
     Con(&'static str, usize, Vec<Answer>),
     /// An array (the prelude's `Array`).
     Array(Vec<Answer>),
+    /// An array of bytes (`Array UInt8`).
+    Bytes(Vec<u8>),
 }
 
 impl Answer {
@@ -152,6 +155,9 @@ pub enum Stop {
     Exit(i32),
     /// `fail message`, the `Test` effect's
     Failed(String),
+    /// The runtime refused the operation, saying why: as an error of the
+    /// program's own (dividing by zero) stops it.
+    Refused(String),
 }
 
 /// The world's side of a running program.
@@ -352,6 +358,12 @@ impl World {
                     Answer::Int((*lo as u64).wrapping_add(self.next_random() % span) as i64)
                 }
             }
+            // Entropy: the operating system's, never the seeded generator's,
+            // in a captured world too
+            ("secureBytes", [Int(n)]) => match secure_bytes(*n) {
+                Ok(bytes) => Answer::Bytes(bytes),
+                Err(why) => return Some(Err(Stop::Refused(why))),
+            },
             // Process
             ("exit", [Int(code)]) => {
                 if self.live {
@@ -473,6 +485,28 @@ impl World {
     }
 }
 
+/// The most bytes one `secureBytes` gives, as the runtimes have it: a
+/// mebibyte. A key, a nonce or a token is tens of bytes; a count past this is
+/// a mistake, and refusing it is better than an allocation that aborts.
+pub const SECURE_BYTES_MOST: i64 = 1 << 20;
+
+/// `n` bytes from the operating system's secure generator, or why not, in
+/// the runtimes' words: `n` is negative or past [`SECURE_BYTES_MOST`], or the
+/// system could not answer. Nothing here is seeded or cached, so no two
+/// answers repeat but by chance.
+pub fn secure_bytes(n: i64) -> Result<Vec<u8>, String> {
+    if n < 0 {
+        return Err(format!("Random.secureBytes: a count of bytes cannot be negative, and {n} is"));
+    }
+    if n > SECURE_BYTES_MOST {
+        return Err(format!("Random.secureBytes: {n} bytes is more than one call gives ({SECURE_BYTES_MOST})"));
+    }
+    let mut out = vec![0u8; n as usize];
+    getrandom::getrandom(&mut out)
+        .map_err(|e| format!("Random.secureBytes: the operating system's random source failed: {e}"))?;
+    Ok(out)
+}
+
 /// Nanoseconds since some fixed point in this process's life; only the
 /// differences mean anything.
 fn monotonic_nanos() -> u128 {
@@ -540,6 +574,28 @@ mod tests {
             let Some(Ok(Answer::Int(n))) = a else { panic!("{a:?}") };
             assert!((10..20).contains(&n));
         }
+    }
+
+    #[test]
+    fn secure_bytes_are_the_systems_even_in_a_captured_world() {
+        let draw = |n: i64| match World::captured().perform("secureBytes", &[Arg::Int(n)]) {
+            Some(Ok(Answer::Bytes(b))) => b,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(draw(0).len(), 0);
+        assert_eq!(draw(16).len(), 16);
+        assert_eq!(draw(SECURE_BYTES_MOST).len(), SECURE_BYTES_MOST as usize);
+        // two captured worlds start their `Random` from one seed, but 32
+        // secure bytes agreeing by chance is a 2^-256 event
+        assert_ne!(draw(32), draw(32));
+    }
+
+    #[test]
+    fn a_negative_or_huge_count_of_secure_bytes_is_refused() {
+        let refused = |n: i64| matches!(World::captured().perform("secureBytes", &[Arg::Int(n)]), Some(Err(Stop::Refused(_))));
+        assert!(refused(-1));
+        assert!(refused(i64::MIN));
+        assert!(refused(SECURE_BYTES_MOST + 1));
     }
 
     #[test]
