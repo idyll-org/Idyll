@@ -96,6 +96,12 @@ pub enum TermKind {
     SeqCons(Box<Term>, Box<Term>),
     /// An array literal, `#[a; b]`: always an `Array`.
     ArrayLit(Vec<Term>),
+    /// `{ e | x = v }`, where more than one record has every field named:
+    /// what is updated (`e`), and for each of those records, by its type,
+    /// the update as it is for that record, a `case` taking `e` apart and
+    /// building it again (each holding `e`).  Which is meant is the record
+    /// `e`'s type is, which the checker finds; the others are not checked.
+    Update(Box<Term>, Vec<(Ident, Term)>),
 }
 
 /// `op x k -> body`, or with no operation, `return x -> body`.

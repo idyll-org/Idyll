@@ -66,6 +66,9 @@ the whole tutorial:
 - grades, including grade polymorphism and grades in types;
 - effects and handlers, with `@many` operations;
 - records, modules and packages;
+- derives written in Idyll: `@derive(Lexer)` runs an ordinary Idyll
+  function from a package it depends on while compiling, and checks what
+  it writes ([docs/ELAB.md](docs/ELAB.md));
 - a standard library (`lib/Std`).
 
 It lowers every program to Cut and runs it on Idyll's runtimes, each a
@@ -74,11 +77,13 @@ builds, and `silo`, native code, for release builds. `idyll` looks for each
 beside itself, then on `PATH` (`IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 The Rust implementation is the `idyll` you install: it builds, runs and
-tests packages, and has the REPL and its tour and a formatter. Idyll's
+tests packages, and has the REPL and its tour, a formatter, and a
+language server (`idyll lsp`, which the VS Code extension in
+`editors/vscode` starts). Idyll's
 compiler is being written again in Idyll (`boot/`), held to the Rust one
 pass by pass, so that Idyll builds itself. (An earlier compiler,
-`front/`, had the language server and the REPL's tactics and course; it has
-been removed, and those come back through boot/.)
+`front/`, had the REPL's tactics and course; it has been removed, and those
+come back through boot/.)
 
 The [roadmap](ROADMAP.md) has what is still to come, phase by phase.
 
@@ -108,7 +113,7 @@ idyllup update               # move each default to the newest of its channel
 ```
 
 Each build is a toolchain, named from its release:
-`nightly-<day>-<commit>` or `stable-0.1.0-alpha-<day>-<commit>`.
+`nightly-<day>-<commit>` or `stable-0.1.0-<day>-<commit>`.
 `install` keeps the builds already there, side by side, and
 `idyllup default <toolchain>` picks one; `update` replaces the default
 with the newest build of its channel. When a build needs a newer Glade or
@@ -128,14 +133,14 @@ as `idyll-fmt`. A copy or a hard link of `idyll` under that name works, but
 a symbolic link does not, since the program is told the name of the file the
 link points to.
 
-**Stable, nightly and edge.** The stable build is a rolling release, the
-tag `v0.1.0-alpha` and the release under it, replaced when the tag moves
-(`.github/workflows/release.yml`). The nightly is `master`, built daily when
-it has moved, under the tag `nightly` (`nightly.yml`). Edge is `master` too,
-built each time it moves, under the tag `edge` (`edge.yml`), tested on
-Glade's and Silo's edge builds. `idyll --version` says which: `0.1.0-alpha
-(day commit)`, `0.1.0-alpha-nightly (day commit)` or `0.1.0-alpha-edge (day
-commit)`. Which Glade and Silo a build needs is in `release/requires`.
+**Stable, nightly and edge.** A stable build is a version, released once
+under its tag (`v0.1.0`) by `.github/workflows/release.yml`, on the Glade and
+Silo versions `release/requires.stable` pins. The nightly is `master`, built
+daily when it has moved, under the tag `nightly` (`nightly.yml`). Edge is
+`master` too, built each time it moves, under the tag `edge` (`edge.yml`),
+tested on Glade's and Silo's edge builds. `idyll --version` says which:
+`0.1.0 (day commit)`, `0.1.0-nightly (day commit)` or `0.1.0-edge (day
+commit)`. docs/RELEASING.md says how a version is cut.
 
 **On a phone.** The releases are built for Android too
 (`aarch64-linux-android`), which is what Termux runs. It is experimental

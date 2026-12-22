@@ -19,10 +19,19 @@
 # tag alone. The release's name says which build it is: `stable <version>
 # <day> <commit>`, or `nightly <day> <commit>`.
 #
-# **Stable** is a rolling release: the tag `v0.1.0-alpha` moves, and pushing it
-# builds and replaces that release, which is what `/releases/latest` names.
+# **Stable** is a version's tag, pushed once and never moved, as Glade's,
+# Silo's and idyllup's are. The version is idyll-driver/Cargo.toml's: set it
+# there in a pull request, and once that is on `master`, tag its commit
+# (docs/RELEASING.md says the rest):
 #
-#     git tag -f v0.1.0-alpha && git push -f origin v0.1.0-alpha
+#     git tag v0.1.0 && git push origin v0.1.0
+#
+# Nothing is published until `checks` passes: the tag is the crate's version,
+# its commit is on `master` and passed `ci`, no release of that version is
+# there already, and the Glade and Silo it pins (`release/requires.stable`)
+# are released. A version with a pre-release part (`0.2.0-beta.1`) is
+# published as a pre-release; any other is what `/releases/latest`, and so
+# `idyllup install`, names.
 #
 # **Nightly** is `nightly.yml`, and **edge** (`master` each time it moves) is
 # `edge.yml`; each calls this workflow for the builds and publishes them
@@ -51,13 +60,112 @@ on:
 
 permissions:
   contents: write
+  checks: read
 
 env:
   CHANNEL: ${{ inputs.channel || (github.ref_type == 'tag' && 'stable') || 'dev' }}
 
 jobs:
+  # What a build is, read once: the crate's version, and the Glade and Silo a
+  # stable build pins. For a version's tag, also whether it may be published
+  # (see the top of this file); a nightly, edge or manual build is only read.
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      glade: ${{ steps.read.outputs.glade }}
+      silo: ${{ steps.read.outputs.silo }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: read
+        name: Read the version and the runtimes
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' idyll-driver/Cargo.toml | head -n 1)
+          [ -n "$version" ] || { echo "no version in idyll-driver/Cargo.toml" >&2; exit 1; }
+          glade=$(awk '$1 == "glade" { print $2; exit }' release/requires.stable)
+          silo=$(awk '$1 == "silo" { print $2; exit }' release/requires.stable)
+          [ -n "$glade" ] && [ -n "$silo" ] || { echo "release/requires.stable names no glade or no silo" >&2; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "glade=$glade" >> "$GITHUB_OUTPUT"
+          echo "silo=$silo" >> "$GITHUB_OUTPUT"
+          echo "idyll $version; a stable build pins glade $glade and silo $silo"
+
+      - name: The tag is the version
+        if: env.CHANNEL == 'stable'
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.read.outputs.version }}
+        run: |
+          [ "$TAG" = "v$VERSION" ] || {
+            echo "the tag $TAG is not idyll-driver/Cargo.toml's version, $VERSION: set the version in a pull request first" >&2
+            exit 1
+          }
+
+      - name: The commit is on master
+        if: env.CHANNEL == 'stable'
+        run: |
+          git fetch -q origin master
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master || {
+            echo "$GITHUB_SHA is not on master: a version is cut from master" >&2
+            exit 1
+          }
+
+      # A version's tag does not move: what was published under it stays.
+      - name: The version is not released already
+        if: env.CHANNEL == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "$TAG is released already: a version's tag does not move. Set the next version in idyll-driver/Cargo.toml and tag that." >&2
+            exit 1
+          fi
+
+      - name: Glade and Silo are released
+        if: env.CHANNEL == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GLADE: ${{ steps.read.outputs.glade }}
+          SILO: ${{ steps.read.outputs.silo }}
+        run: |
+          gh release view "v$GLADE" --repo idyll-org/Glade >/dev/null || {
+            echo "Glade v$GLADE is not released, and release/requires.stable pins it: release Glade first" >&2
+            exit 1
+          }
+          gh release view "v$SILO" --repo idyll-org/Silo >/dev/null || {
+            echo "Silo v$SILO is not released, and release/requires.stable pins it: release Silo first" >&2
+            exit 1
+          }
+
+      # `master` takes pull requests only, and `ci` runs again on each commit
+      # it moves to; a version is published only from one whose `check`
+      # passed there. Waited for if it is still running.
+      - name: The commit passed ci
+        if: env.CHANNEL == 'stable'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 140); do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=check&per_page=100" \
+              --jq '[.check_runs[] | .status + ":" + (.conclusion // "")] | if any(. == "completed:success") then "passed" elif any(startswith("completed:") | not) then "running" elif length == 0 then "none" else "failed" end')
+            echo "ci's check on $GITHUB_SHA: $state"
+            case "$state" in
+              passed) exit 0 ;;
+              failed) echo "ci's check failed on $GITHUB_SHA" >&2; exit 1 ;;
+            esac
+            sleep 60
+          done
+          echo "ci's check on $GITHUB_SHA did not pass in time: run this workflow again once it has" >&2
+          exit 1
+
   build:
     name: ${{ matrix.target }}
+    needs: checks
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     # A target marked experimental that fails does not hold up the others.
@@ -108,15 +216,20 @@ jobs:
         run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
 
       # Programs run on Idyll's runtimes, Glade and Silo, which the smoke
-      # test runs one on: their nightly builds, or for an edge build their
-      # edge builds.
+      # test runs one on: their nightly builds, for an edge build their edge
+      # builds, and for a stable one the versions it pins.
       - name: Install the runtimes
         shell: bash
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GLADE: ${{ needs.checks.outputs.glade }}
+          SILO: ${{ needs.checks.outputs.silo }}
         run: |
           release=nightly
           [ "$CHANNEL" = edge ] && release=edge
+          if [ "$CHANNEL" = stable ]; then
+            export IDYLL_GLADE_RELEASE="v$GLADE" IDYLL_SILO_RELEASE="v$SILO"
+          fi
           IDYLL_RUNTIME_RELEASE=$release sh scripts/install.sh --runtimes-only
           bin="$HOME/.idyll/bin"
           [ "$RUNNER_OS" = Windows ] && bin="$(cygpath -w "$bin")"
@@ -133,26 +246,38 @@ jobs:
         env:
           DAY: ${{ inputs.date }}
           COMMIT: ${{ inputs.commit }}
+          CRATE: ${{ needs.checks.outputs.version }}
         run: |
           glade --version
           silo --version
           day="${DAY:-$(date -u +%Y-%m-%d)}"
           commit="${COMMIT:-$(git rev-parse --short=7 HEAD)}"
           case "$CHANNEL" in
-            stable) version="0.1.0-alpha ($day $commit)" ;;
-            nightly) version="0.1.0-alpha-nightly ($day $commit)" ;;
-            edge) version="0.1.0-alpha-edge ($day $commit)" ;;
-            *) version="0.1.0-alpha-dev ($day $commit)" ;;
+            stable) version="$CRATE ($day $commit)" ;;
+            *) version="$CRATE-$CHANNEL ($day $commit)" ;;
           esac
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "IDYLL_VERSION=$version" >> "$GITHUB_ENV"
+          # Which runtimes the archive says it needs: a stable build the
+          # versions it was built with, any other the nightlies.
+          requires=release/requires
+          [ "$CHANNEL" = stable ] && requires=release/requires.stable
+          echo "REQUIRES=$requires" >> "$GITHUB_ENV"
 
-      # Linked with the NDK's clang for the oldest Android Termux runs on.
+      # Linked with the NDK's clang for the oldest Android Termux runs on, and
+      # the C that crates build (chumsky's `stacker` builds `psm`'s assembly)
+      # compiled with the same clang and archived with its llvm-ar: cc-rs
+      # otherwise looks for an `aarch64-linux-android-clang` no runner has.
       - name: Use the Android NDK
         if: matrix.cross
         run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          test -x "$bin/aarch64-linux-android24-clang"
+          test -x "$bin/llvm-ar"
           echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
-          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+          echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
 
       - name: Build
         if: ${{ !matrix.cross }}
@@ -170,7 +295,7 @@ jobs:
           grep -aqF "$VERSION" "$built"
           mkdir -p "$RUNNER_TEMP/idyll" "$RUNNER_TEMP/idyll-fmt"
           cp "$built" "$RUNNER_TEMP/idyll/idyll"
-          cp release/requires "$RUNNER_TEMP/idyll/requires"
+          cp "$REQUIRES" "$RUNNER_TEMP/idyll/requires"
           cp "$built" "$RUNNER_TEMP/idyll-fmt/idyll-fmt"
 
       # The executable as it will be installed: a package made, run and
@@ -184,7 +309,7 @@ jobs:
           dir="$RUNNER_TEMP/idyll"
           mkdir -p "$dir"
           cp "target/release/idyll$exe" "$dir/idyll$exe"
-          cp release/requires "$dir/requires"
+          cp "$REQUIRES" "$dir/requires"
           export IDYLL_HOME="$RUNNER_TEMP/idyll-home"
           "$dir/idyll$exe" --version | grep -F "$VERSION"
           cd "$RUNNER_TEMP"
@@ -236,6 +361,7 @@ jobs:
   # The VS Code extension, attached beside the binaries.
   extension:
     name: vsix
+    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -268,10 +394,11 @@ jobs:
           path: assets/*
           if-no-files-found: error
 
-  # Pushing a version's tag publishes the stable release, replacing what was
-  # under it: the tag moves.
+  # Pushing a version's tag publishes its release, once: `checks` refused a
+  # version already released. The notes are GitHub's list of what was merged
+  # since the last version, under how to install it.
   publish:
-    needs: [assets]
+    needs: [checks, assets]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && github.ref_type == 'tag'
     steps:
@@ -284,12 +411,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.checks.outputs.version }}
+          GLADE: ${{ needs.checks.outputs.glade }}
+          SILO: ${{ needs.checks.outputs.silo }}
         run: |
-          name="stable ${TAG#v} $(date -u +%Y-%m-%d) $(git rev-parse --short=7 HEAD)"
-          gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes || true
+          name="stable $VERSION $(date -u +%Y-%m-%d) $(git rev-parse --short=7 HEAD)"
+          # A pre-release version is not what `/releases/latest` names.
+          case "$VERSION" in
+            *-*) which=--prerelease ;;
+            *) which=--latest ;;
+          esac
+          cat > notes.md <<NOTES
+          Idyll $VERSION, on Glade $GLADE and Silo $SILO.
+
+          Install it, with the runtimes it runs on, with [idyllup](https://github.com/idyll-org/Idyllup): \`idyllup install\`, or \`idyllup update\` where Idyll is installed already.
+          NOTES
           gh release create "$TAG" $(find artifacts -type f) \
             --repo "$GITHUB_REPOSITORY" \
             --verify-tag \
-            --latest \
+            "$which" \
             --title "$name" \
-            --notes "Idyll ${TAG#v} as of $(git rev-parse --short=7 HEAD). A rolling release: this tag moves. Install it with \`idyllup install\`."
+            --notes-file notes.md \
+            --generate-notes

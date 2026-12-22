@@ -19,7 +19,7 @@
 //! never charged for its *types*: signatures, annotations and grades are
 //! elaborated for their meaning and their usage dropped.
 
-use super::core::{lit_builtin, Core, Level, Lvl, MetaVar, Note};
+use super::core::{self, lit_builtin, Core, Level, Lvl, MetaVar, Note};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -81,7 +81,7 @@ impl Checker {
     /// the context, and return the Core term standing for it.
     /// The meta's type is `ty` where that is known: see [`MetaTy`].
     pub(super) fn fresh_meta_with(&mut self, ctx: &Ctx, node: NodeId, origin: MetaOrigin, ty: Option<VTy>) -> Rc<Core> {
-        let ty = ty.map(|ty| MetaTy { types: Rc::new(ctx.types()), spine: ctx.bound_levels().collect(), ty });
+        let ty = ty.map(|ty| MetaTy { types: ctx.types(), spine: ctx.bound_levels().collect(), ty });
         let m = self.new_meta(node, origin, ty, ctx.bound_levels().collect());
         ctx.bound_var_cores().fold(Rc::new(Core::Meta(m)), |acc, v| Rc::new(Core::App(acc, v)))
     }
@@ -128,11 +128,13 @@ impl Checker {
     /// value, which stops the program if it is reached.
     fn elab_goal(&mut self, ctx: &Ctx, node: NodeId, name: &str, ty: VTy) -> Rc<Core> {
         let from = self.local_from.min(ctx.lvl);
-        let context = ctx.binders[from..]
+        let context = ctx.types
             .iter()
+            .skip(from)
+            .zip(ctx.binders.iter().skip(from))
             .enumerate()
-            .filter(|(_, b)| !b.name.starts_with('#') && b.name != "_")
-            .map(|(i, b)| (b.name.clone(), b.ty.clone(), b.grade.clone(), from + i))
+            .filter(|(_, ((name, _), _))| !name.starts_with('#') && name != "_")
+            .map(|(i, ((name, ty), b))| (name.clone(), ty.clone(), b.grade.clone(), from + i))
             .collect();
         self.goals.push(GoalInfo { node, name: name.to_string(), lvl: ctx.lvl, ty, context });
         Rc::new(Core::Runtime(Note::Goal(name.to_string()), Rc::new(Core::Error)))
@@ -1250,7 +1252,7 @@ impl Checker {
         let used = usage.take(key);
         // a value of a linear type is used at most once, whatever its
         // binder's grade (see [`linear`])
-        let ty = ctx.binders.iter().rev().find(|b| key.is_some() && b.key == key).map(|b| b.ty.clone());
+        let ty = key.and_then(|_| ctx.binders.iter().rposition(|b| b.key == key)).map(|l| ctx.slot_ty(l).clone());
         if let Some(ty) = &ty {
             if !in_type && !usage.is_unknown() && self.linear_usage(ctx, node, name, ty, &used) {
                 return;
@@ -1623,7 +1625,7 @@ impl Checker {
                 if let hir::BindGroup::NonRec(b) = g {
                     if let Some(super::Entry::Local(level)) = b.name.unique.and_then(|u| ctx.names.get(&u)) {
                         if ctx.binders[*level].info == BinderInfo::Defined {
-                            let value = ctx.value(*level);
+                            let value = ctx.value(self, *level);
                             self.globals.entry(b.name.unique.expect("found by it")).or_insert(value);
                         }
                     }
@@ -1660,7 +1662,7 @@ impl Checker {
     /// domain of a function type (`Elem ?c ?d -> Bool`) or an argument of a
     /// data type (`Box c (Elem ?c ?d)`) as much as on its own.  So does a
     /// primitive given one: `So.Oh` is a `So (-1 < ?i)` once `?i` is `0`.
-    fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
+    pub(super) fn stuck_within(&self, lvl: Lvl, v: &Rc<Value>, depth: usize) -> bool {
         match &*self.force(v.clone()) {
             Value::Flex(_, spine) => !spine.is_empty(),
             Value::Prim(_, args) => args.iter().any(|a| matches!(&*self.force(a.clone()), Value::Flex(..)) || self.stuck_within(lvl, a, depth)),
@@ -1710,9 +1712,10 @@ impl Checker {
         pending.into_iter().rev().fold(usage, |mut usage, p| match p {
             Pending::NonRec { unique, rhs } => {
                 let mut n = usage.take(unique);
-                // A right-hand side with effects is run, once, whether its
-                // value is used or not: `let u = putStr s in ..` uses `s`.
-                if !rhs.effects.is_empty() {
+                // A right-hand side that calls something is run, once,
+                // whether its value is used or not: `let u = putStr s in ..`
+                // uses `s`.
+                if rhs.calls() {
                     if let Some(g) = n.as_constant() {
                         n = Poly::constant(g.at_least_once());
                     }
@@ -1982,7 +1985,11 @@ impl Checker {
                 let dom = match ty_ann {
                     Some(ty_ann) => self.check_type(ctx, ty_ann).1,
                     None => {
-                        let c = self.fresh_meta(ctx, nid, format!("the type of the binder {name}"));
+                        let c = if core::made_up(&name) {
+                            self.fresh_meta(ctx, nid, "the type of this argument")
+                        } else {
+                            self.fresh_meta(ctx, nid, format!("the type of the binder {name}"))
+                        };
                         self.eval(&ctx.env, &c)
                     }
                 };
@@ -2045,7 +2052,7 @@ impl Checker {
                     .find(|&k| ctx2.binders[k].info == BinderInfo::Opaque && mentions(&quoted, ctx2.lvl - k - 1));
                 let ty = match escaped {
                     Some(k) => {
-                        self.error(nid, TypeErrorKind::EffectfulLetEscapes(ctx2.binders[k].name.clone()));
+                        self.error(nid, TypeErrorKind::EffectfulLetEscapes(ctx2.slot_name(k).clone()));
                         Rc::new(Value::Error)
                     }
                     None => ty,
@@ -2079,6 +2086,7 @@ impl Checker {
             TermKind::Match(clauses) => self.infer_match(ctx, nid, clauses),
             TermKind::SeqNil | TermKind::SeqCons(..) => self.infer_seq(ctx, t),
             TermKind::ArrayLit(items) => self.array_literal(ctx, t, items, None),
+            TermKind::Update(subject, updates) => self.update_by_type(ctx, nid, subject, updates, None),
             TermKind::Omitted => {
                 let ty_c = self.fresh_meta(ctx, nid, "the type of this");
                 let ty = self.eval(&ctx.env, &ty_c);
@@ -2143,7 +2151,15 @@ impl Checker {
                 // its own parameter as an associated type, `Elem = a`)
                 let is_type = matches!(*self.force(dom.clone()), Value::Type(_));
                 let (a_c, a_usage) = self.check(ctx, a, dom.clone());
-                let mut a_v = self.eval(&ctx.env, &a_c);
+                // (its value is worked out only where something looks at it:
+                // where it is a type, or the result's type depends on it. A
+                // long term, a list literal of thousands, is an application
+                // of `cons` to the rest of it, and evaluating that whole at
+                // each made checking one quadratic in its length)
+                let mut a_v = match is_type || self.depends(ctx.lvl, &cod) {
+                    true => self.eval(&ctx.env, &a_c),
+                    false => Rc::new(Value::Error),
+                };
                 self.note_linear_want(ctx, a.id, &param, &dom, &cod, a_v.clone());
                 // A computation with effects never reaches a type: not
                 // as an argument the result type mentions, and not as
@@ -2350,10 +2366,17 @@ impl Checker {
             }
             // and at a type of its own with an instance, `Nat`
             (TermKind::Lit(l @ (Lit::Int(_) | Lit::Float(_))), Value::Opaque(..)) if self.has_instance_at(ctx, literals::trait_of(l), &expected) => {
+                if self.negative_count(ctx, nid, l, &expected) {
+                    return (Rc::new(Core::Error), Usage::unknown());
+                }
                 (self.literal_through(ctx, nid, l, expected.clone()), Usage::none())
             }
             (TermKind::Lit(Lit::Int(n)), Value::LitTy(Builtin::Grade)) => match u64::try_from(*n) {
                 Ok(n) => (Core::grade(Grade::exact(n)), Usage::none()),
+                Err(_) if *n < 0 => {
+                    self.error(nid, TypeErrorKind::NegativeNumber { number: n.to_string(), ty: "grade".into() });
+                    (Rc::new(Core::Error), Usage::unknown())
+                }
                 Err(_) => {
                     self.error(nid, TypeErrorKind::GradeTooLarge);
                     (Rc::new(Core::Error), Usage::unknown())
@@ -2391,6 +2414,10 @@ impl Checker {
             (TermKind::ArrayLit(items), _) if self.array_element(&expected).is_some() => {
                 let elem = self.array_element(&expected);
                 let (core, _, usage) = self.array_literal(ctx, t, items, elem);
+                (core, usage)
+            }
+            (TermKind::Update(subject, updates), _) => {
+                let (core, _, usage) = self.update_by_type(ctx, nid, subject, updates, Some(&expected));
                 (core, usage)
             }
             (TermKind::Omitted, _) => {
@@ -2816,7 +2843,7 @@ impl Checker {
             let lvl = types.len();
             binders.push((lvl, *icit, grade.clone(), dom.clone(), types.clone()));
             names.push(name.clone());
-            types.push((name.clone(), dom.clone()));
+            types.push_back((name.clone(), dom.clone()));
             ty = self.apply(cod, vvar(lvl, name.clone()));
         }
         // the result: this type, at its parameters, then at any indices

@@ -121,7 +121,12 @@ impl Checker {
     /// Something left open in what has been closed, if anything is: nothing
     /// ever should be.
     pub(super) fn still_open(&self) -> Option<String> {
-        let unsolved = self.metas[..self.closed].iter().find_map(|e| match e {
+        let mut from = self.settled.get().min(self.closed);
+        while from < self.closed && matches!(self.metas[from], MetaEntry::Solved(..)) {
+            from += 1;
+        }
+        self.settled.set(from);
+        let unsolved = self.metas[from..self.closed].iter().find_map(|e| match e {
             MetaEntry::Unsolved(info) => Some(match &info.origin {
                 MetaOrigin::Hole => "a `_`".to_string(),
                 MetaOrigin::Inferred(desc) => desc.clone(),

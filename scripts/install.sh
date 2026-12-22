@@ -135,8 +135,9 @@ Two binaries are built and installed in ~/.idyll/bin:
     idyllic        the compiler, on a single file
 
 Beside them go Idyll's runtimes, `glade` and `silo`, downloaded from their
-nightly releases (IDYLL_RUNTIME_RELEASE names another: edge, or a tag), or
-built with cargo where none is built for this system. Silo links with clang.
+nightly releases (IDYLL_RUNTIME_RELEASE names another: edge, or a tag;
+IDYLL_GLADE_RELEASE and IDYLL_SILO_RELEASE name one for each), or built with
+cargo where none is built for this system. Silo links with clang.
 
 Building needs a Rust toolchain and takes a few minutes. CARGO_TARGET_DIR,
 if set, is where cargo builds.
@@ -232,15 +233,31 @@ install_runtime() {
     command -v cargo >/dev/null 2>&1 \
         || err "no $name built for ${triple:-this system}, and no cargo to build it with"
     say "building $name with cargo (there is no release of it for ${triple:-this system})"
-    cargo install --locked --git "https://github.com/$repo" --root "$tmp" "$name-cli" \
+    # A version's tag is built from that tag, not from what `main` has since.
+    case "$(runtime_release "$name")" in
+        v*) set -- --tag "$(runtime_release "$name")" ;;
+        *) set -- ;;
+    esac
+    cargo install --locked --git "https://github.com/$repo" "$@" --root "$tmp" "$name-cli" \
         || err "could not build $name"
     install_bin "$(built "$tmp/bin/$name")" "$name"
     rm -rf "$tmp"
 }
 
+# The release of the runtime `$1` to fetch: IDYLL_GLADE_RELEASE or
+# IDYLL_SILO_RELEASE where it is set (a stable Idyll pins each runtime to a
+# version's tag of its own), and RUNTIME_RELEASE otherwise.
+runtime_release() {
+    case "$1" in
+        glade) echo "${IDYLL_GLADE_RELEASE:-$RUNTIME_RELEASE}" ;;
+        silo) echo "${IDYLL_SILO_RELEASE:-$RUNTIME_RELEASE}" ;;
+        *) echo "$RUNTIME_RELEASE" ;;
+    esac
+}
+
 # Download and unpack the runtime `$1`'s archive for the triple `$3`, from
 # the repository `$2`, into the directory `$4`: from the release
-# RUNTIME_RELEASE names, or, for `nightly`, from `edge` if there is no
+# runtime_release names, or, for `nightly`, from `edge` if there is no
 # nightly yet. Fails if there is none to be had.
 fetch_runtime() {
     name="$1"
@@ -251,8 +268,9 @@ fetch_runtime() {
         *-windows-*) archive="$name-$triple.zip" ;;
         *) archive="$name-$triple.tar.gz" ;;
     esac
-    releases="$RUNTIME_RELEASE"
-    [ "$RUNTIME_RELEASE" = nightly ] && releases="nightly edge"
+    wanted="$(runtime_release "$name")"
+    releases="$wanted"
+    [ "$wanted" = nightly ] && releases="nightly edge"
     for release in $releases; do
         url="https://github.com/$repo/releases/download/$release/$archive"
         if download "$url" "$into/$archive"; then

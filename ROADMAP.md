@@ -455,7 +455,8 @@ backtracking with an `@many` operation, and Std's `State`, `Exn` and
   rebuilt only when its package's fingerprint changes. Idyll hands the
   program's Cut to `glade` or `silo`, each found by `IDYLL_GLADE` or
   `IDYLL_SILO`, beside `idyll`, or on the path, and Silo links the
-  executable. Left: a language server and a debugger, in the Rust driver.
+  executable. Left: a debugger, in the Rust driver. The language server is
+  there: `idyll lsp` (2026-12-21, docs/EDITOR.md).
   (`idyll-driver/tests/`)
 
 - [x] **The standard library**, `lib/Std/`: a
@@ -536,9 +537,16 @@ from what `idyll.lock` pinned.
     Point) -> Int`, a later field's mentioning the earlier ones as their
     projections of `self`. The parser and renamer desugar it all, so the
     checker and every back end see ordinary data and functions. A field is
-    found by its name among the records in scope (where two have one of
-    that name, `Point.x p` says which); type-directed selection
-    can come later. (`compiler/idyllic/tests/records.rs`)
+    found by its name among the records in scope, or, if none of them has
+    it, among every record the module may see (one of another module or
+    package that it names only with a path, or not at all).
+  - [x] Records that share a field name, and type-directed selection:
+    built and matched through the constructor, which says which; read,
+    `p.x`, as an overloaded name is, each record's projection a meaning
+    the checker chooses by `p`'s type; updated, `{ p | x = v }`, by the
+    record `p`'s type is where the update is written (the renamer leaves
+    the update for each record, `hir::TermKind::Update`). A type not known
+    is an error that asks for an annotation. (`compiler/idyllic/tests/records.rs`)
   - [ ] The escaping-`let` restriction lifted; anonymous, row-polymorphic
     records.
   - **Decided (Chris, 2026-10-02): braces before `->` are an implicit
@@ -957,13 +965,28 @@ one `Ord` is rejected when used with another (`std.rs`).
   does; `fromInt` takes its `Int` unrestricted, `[]`, as counting one out
   uses it more than once. `5` where a `List Int` is wanted, a type with no
   instance, stays a mismatch.
+- [x] **Sequence literals at a type without constructors** (2026-12-21):
+  the prelude's `Sequence` trait (`Element`, and `fromList` of a list) is
+  what `#[a, b, c]` is read through at a type with no `@seq`, as a number
+  is through `Integer`; Std's `Vector` has an instance, so `#[1, 2] :
+  Vector Int` is a vector, and a program's own type may have one. The
+  instance is found by the type's head before the elements are checked, so
+  `V.len #[1, 2]` works out its elements' type from them. Such a literal
+  is no pattern. (`compiler/idyllic-typecheck/src/sequences.rs`,
+  `compiler/idyllic/tests/sequences.rs`)
+- [x] **What porting to Idyll found missing** (2026-12-21): `forEach` on
+  `List`, `Maybe`, `Vec`, `Tree`, `Set`, `Map` and `HashMap` (`Array`,
+  `Vector` and `Stream` had it), in each one's order, with any effects;
+  `Num.Float`'s `min` and `max`, as IEEE 754-2019's `minimumNumber` and
+  `maximumNumber`; `Fin`'s; and `Cmp`'s `Ord` for each integer width, so
+  `min`, `max` and `clamp` work on an `Int8`.
 
 *Done when:* `examples/tour`, `examples/miniml` and
 `examples/rps` run, the last tested by feeding it input.
 All three run (2026-10-28), in `examples/`; their tests, until `@test`,
 are what `idyll-driver/tests/examples.rs` expects each to print:
-- `tour`, but for its `BigInt` line, which waits on `BigInt`; its sieve is
-  written in a linear array, threaded through, rather than in a `runSt`.
+- `tour`, its sieve written in a linear array, threaded through, rather
+  than in a `runSt`; its `BigInt` line since `Std.Num.BigInt` (2026-12-21).
 - `rps`, fed its moves both by `Std.Console.withInput` (`--demo`, the
   machine's moves seeded) and on its standard input.
 - `miniml`, in four passes, type variables `Ref`s; two unbound
@@ -1043,8 +1066,8 @@ accepted when what it does fits within what resuming was found to.
   it (`idyll-<version>.vsix`). It finds the server
   (`src/resolve.js`, 2026-11-03): `PATH`, then `$IDYLL_HOME/bin`
   and `~/.idyll/bin`, then a checkout's own
-  build, each asked whether it serves before it is chosen (front/'s did;
-  none does again until boot/ has a language server). Still to come: a
+  build, each asked whether it serves before it is chosen (front/'s did,
+  and the Rust driver's does, since 2026-12-21). Still to come: a
   release that ships the `.vsix`.
 - [x] **Named holes, for type-driven development** (Chris, 2026-10-16), as
   Idris and Agda have them. Done, in both compilers (the differentials
@@ -1244,10 +1267,16 @@ shows a type.
   what crosses to a thread is unrestricted. `examples/threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
-  first operation. Not yet: a thread's releases (`bracket`, `finally`,
-  `defer`, over `threadDefer` and `threadTake`), `race` and `timeout`;
-  `Compact`; and an `Abort` in a thread, which `Runtime` leaves out rather
-  than handle there.
+  first operation. A thread's releases, `race`, `timeout` and an `abort`
+  in a thread are done too (2026-12-21): `bracket`, `finally` and `defer`
+  over the runtimes' release stack (the natives `threadDefer` and
+  `threadTake`), run newest first where their bracket ends or on the
+  thread's way out, however it ends; `race` and `timeout` over them, as
+  Meadow had them; and `spawn` takes `Eff`, handling `abort` in the thread
+  by failing it (the native `threadFail`, the runtime's `abort`), so its
+  releases run and `await` fails with the message. In the first thread, a
+  program that uses releases stops by the runtime's `abort` too, after
+  them. Not yet: `Compact`.
 - [ ] **Macros**.
 - [ ] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
   writes with positions and names, started by `idyll dap` and VS Code's F5
@@ -1467,8 +1496,10 @@ repository.
   primitive 64-bit integer, untagged, wrapping, in registers.
   Idyll's REPL, AxCut machine (since retired), reference interpreter and type checker all
   compute that way now (`Prim::on_ints` in `idyllic-builtins`); a literal
-  that does not fit is a parse error. `BigInt` comes later, as a type of
-  its own.
+  that does not fit is a parse error. `BigInt` is a type of its own,
+  `Std.Num.BigInt` (2026-12-21), written in Idyll over arrays of 31-bit
+  limbs; Glade and Silo have big integers of their own, which it could be
+  lowered to later, and Karatsuba's multiplication is for then too.
 
 *Done when:* Idyll's corpus and tutorial run on Glade and on Silo with the
 same answers as the back end's reference interpreter (`cut-corpus/`,
