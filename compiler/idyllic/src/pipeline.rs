@@ -965,10 +965,16 @@ pub struct Analysis {
 /// Read and rename a package whole, against `deps` and Std, and with
 /// `check`, type check it: see [`Analysis`]. Nothing is lowered or run.
 pub fn analyse_package(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
-    with_std(&package.name, deps, |deps| analyse_with(package, deps, check))
+    with_std(&package.name, deps, |deps| analyse_with(package, deps, check, false))
 }
 
-fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysis {
+/// [`analyse_package`], checked as a program is: its expression, or `main ()`,
+/// is [`typecheck::TypeCheckResult::program`], and so it can be lowered.
+pub fn analyse_program(package: &PackageSource, deps: Deps<'_>) -> Analysis {
+    with_std(&package.name, deps, |deps| analyse_with(package, deps, true, true))
+}
+
+fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: bool) -> Analysis {
     let mut diagnostics = Vec::new();
     let mut sources = SourceMap::default();
     let mut files: Vec<Lexed> = package.modules.iter().map(|m| lex(&mut sources, &m.file, &m.text, &mut diagnostics)).collect();
@@ -1025,7 +1031,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool) -> Analysi
     let node_count = renamed.spans.len();
     let (module, checked) = match check {
         true => {
-            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module(module, node_count, false, deps.all));
+            let (module, checked) = ordered_and_checked(renamed.module, |_| (), |module| typecheck::check_module(module, node_count, entry, deps.all));
             diagnostics.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
             (module, Some(checked))
         }
@@ -1172,7 +1178,7 @@ fn parted(
 }
 
 /// What [`Output::declarations`] lists, from the checker's catalog.
-fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::SpanTable, sources: &SourceMap) -> Vec<Declaration> {
+pub fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::SpanTable, sources: &SourceMap) -> Vec<Declaration> {
     // (each file's lines, found once: a file declares many things)
     let mut indexed: std::collections::HashMap<usize, (LineIndex, Vec<&str>)> = std::collections::HashMap::new();
     checked
@@ -1222,7 +1228,7 @@ fn own_lines_from(lines: &[&str], line: usize, name: &str) -> usize {
 
 /// What a package depended on gives its dependents, as declarations: each
 /// public name, written in full (`Std.Collections.List.map`), with its type.
-fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
+pub fn exported(package: &str, p: &CompiledPackage) -> Vec<Declaration> {
     use typecheck::DeclKind;
     let types: std::collections::HashMap<usize, &std::rc::Rc<typecheck::core::Core>> =
         p.constants.iter().map(|c| (c.unique, &c.ty)).collect();

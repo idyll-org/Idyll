@@ -306,11 +306,11 @@ effect Expand where
   -- give up: reported at a token's place
   failAt : {a : Type} -> Loc -> String -> a
   -- a warning at the call, and carry on
-  @many warn : String -> ()
+  warn : String -> ()
   -- a name no other expansion in the package has: `fresh "go"`
-  @many fresh : String -> String
-  @many lookup : String -> Maybe Datum
-  @many define : String -> Datum -> ()
+  fresh : String -> String
+  lookup : String -> Maybe Datum
+  define : String -> Datum -> ()
 
 -- A type a macro can leave behind and read back.
 @pub
@@ -416,26 +416,24 @@ ran settled scope body first = (handle body () with
   return x -> \(n : Int) -> Ran x Nil Nil n
   fail why k -> \(n : Int) -> RanFailed Nowhere why
   failAt at why k -> \(n : Int) -> RanFailed at why
-  warn w k -> \(n : Int) -> warned w (k () n)
+  warn w k -> \(n : Int) -> (case k () n of
+    Ran x ds ws m -> Ran x ds (w :: ws) m
+    RanWaiting y -> RanWaiting y
+    RanFailed at why -> RanFailed at why)
   fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)
   lookup x k -> \(n : Int) -> (case find x scope of
     Just d -> k (Just d) n
     Nothing -> if settled then k Nothing n else RanWaiting x)
-  define x d k -> \(n : Int) -> defined x d (k () n)) first
+  define x d k -> \(n : Int) -> (case k () n of
+    Ran y ds ws m -> Ran y ((x, datumSource d) :: ds) ws m
+    RanWaiting z -> RanWaiting z
+    RanFailed at why -> RanFailed at why)) first
 
 @terminating
 failIn : List TokenTree -> Maybe (String, Loc)
 failIn Nil = Nothing
 failIn (Fail why at :: rest) = Just (why, at)
 failIn (t :: rest) = failIn rest
-
-warned : {a : Type} -> String -> Ran a -> Ran a
-warned w (Ran x ds ws n) = Ran x ds (w :: ws) n
-warned w other = other
-
-defined : {a : Type} -> String -> Datum -> Ran a -> Ran a
-defined x d (Ran y ds ws n) = Ran y ((x, datumSource d) :: ds) ws n
-defined x d other = other
 
 find : String -> List (String, Datum) -> Maybe Datum
 find n Nil = Nothing
