@@ -40,7 +40,7 @@ use Eval (force, eval, quote, splitComp, apply, row, rowParts)
 use Eval as E
 use Unify (unify, effectsFit)
 use Handlers (declareEffects, declareOps)
-use Elab (Usage, Pending, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
+use Elab (Usage, Pending, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Elab.Pending.*
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity, effectShapes)
@@ -363,7 +363,14 @@ declarations t ctx0 o prelude trusted =
           let ctx4 = declareOps t ctx3 m.meffects in
           let _ = checkPositivity t (V.appendL shapes (effectShapes t ctx4.lvl m.meffects)) in
           let ctx5 = (if trusted then declareNatives t ctx4 m.mnatives False else ctx4) in
-          groupsAndDatas t ctx5 prelude o.oGroups rest 0 (Nil, Nil))
+          -- the hints, by their signatures, for a search to find whatever
+          -- order they are checked in
+          let ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups)) in
+          groupsAndDatas t ctx6 prelude o.oGroups rest 0 (Nil, Nil))
+
+hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
+hintMarks Nil = Nil
+hintMarks ((b, v, h) :: rest) = (b, h) :: hintMarks rest
 
 -- ---------------------------------------------------------------------------
 -- The prelude
@@ -420,17 +427,22 @@ namesTo ((b, v, h) :: rest) acc = namesTo rest (M.insert (bindText b) (bindUniqu
 -- A program
 -- ---------------------------------------------------------------------------
 
--- A program checked after the prelude, written out as the tests compare it.
+-- A program checked after the prelude, written out as the tests compare it;
+-- with each search that took a hint before it was checked, the
+-- definition it was made in and the hint (the Rust checker's
+-- `TypeCheckResult::ahead`), for the program to be put in order again with
+-- them and checked again.
 @pub
-checkProgram : (b : Base) -> (deps : List Package) -> (o : Ordered) -> String ! Checks
+checkProgram : (b : Base) -> (deps : List Package) -> (o : Ordered) -> (String, List (Int, Int)) ! Checks
 checkProgram b deps o = case checkPackage b deps o of
-  (dump, p) -> dump
+  (dump, p, ahead) -> (dump, ahead)
 
 -- A package checked after the prelude, against the packages it depends on
 -- (`check_module`): written out as the tests compare it, and compiled, for
--- the packages that depend on it.
+-- the packages that depend on it; and each time a search took a hint
+-- before it was checked, that hint and the group it was taken in.
 @pub
-checkPackage : (b : Base) -> (deps : List Package) -> (o : Ordered) -> (String, Package) ! Checks
+checkPackage : (b : Base) -> (deps : List Package) -> (o : Ordered) -> (String, Package, List (Int, Int)) ! Checks
 checkPackage (Base base ctx00) deps o =
   let t = T.copyTc base in
   let _ = setRef t.errors Nil in
@@ -472,9 +484,10 @@ checkPackage (Base base ctx00) deps o =
       let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses) in
       let _ = closeDefinition t ctx in
       let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps in
+      let ahead = V.reverseL (T.aheadUses t) in
       (case getRef t.unsup of
-        Just why -> ("(unsupported " ++ why ++ ")", compiled)
-        Nothing -> (dump t o bodyType, compiled))
+        Just why -> ("(unsupported " ++ why ++ ")", compiled, ahead)
+        Nothing -> (dump t o bodyType, compiled, ahead))
 
 usedToo : (u : Usage) -> (xs : List Int) -> Usage
 usedToo u Nil = u

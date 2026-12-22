@@ -1465,6 +1465,58 @@ impl Checker {
         result
     }
 
+    /// Declare each of the package's hints by its signature, before any
+    /// definition is checked: a search finds only what is in scope, and an
+    /// instance may want another written after it (`instance PartialEq A`,
+    /// for `data A = A B`, wanting `instance PartialEq B`), in its own module
+    /// or another. One whose signature does not check here, as it mentions
+    /// what is declared later (a data type that comes after a definition, a
+    /// type alias), is left to be declared where it is checked; and what
+    /// checking it said is forgotten, as it is said again there.
+    ///
+    /// A search that takes one of these before it is checked is noted (see
+    /// [`TypeCheckResult::ahead`]), as a dependency the order did not see.
+    pub(super) fn declare_hints_ahead(&mut self, ctx: &Ctx, m: &hir::Module) -> Ctx {
+        let own = |u: &usize| (m.uniques.0..m.uniques.1).contains(u);
+        let mut ctx = ctx.clone();
+        for b in m.groups.iter().flat_map(hir::BindGroup::binds) {
+            let (Some(u), Some(sig)) = (b.name.unique.filter(|u| own(u) && m.hints.contains(u)), &b.ty) else { continue };
+            // (one with effects in its signature is no constant to declare)
+            if matches!(sig.kind, TermKind::Eff(..)) {
+                continue;
+            }
+            let mark = self.mark();
+            // (and what a signature's checking leaves besides, which a
+            // search's does not)
+            let (holes, goals, wants) = (self.holes.len(), self.goals.len(), self.linear_wants.len());
+            self.infer_spine = parameters(&b.rhs);
+            let before = self.before_sig();
+            let sig_c = self.check_type(&ctx, sig).0;
+            self.infer_spine = 0;
+            let signature = self.generalise(&ctx, sig, sig_c, before);
+            let open = self.metas[mark.metas..].iter().any(|e| matches!(e, MetaEntry::Unsolved(_)));
+            if self.errors.len() > mark.errors || open || signature.core.mentions_error() {
+                self.roll_back(mark);
+                self.holes.truncate(holes);
+                self.goals.truncate(goals);
+                self.linear_wants.truncate(wants);
+                continue;
+            }
+            ctx = self.declare_constant(&ctx, &b.name, signature.value);
+            self.ahead.insert(u);
+        }
+        ctx
+    }
+
+    /// A search took the hint `u`: if it is one declared ahead and not yet
+    /// checked, the top-level definitions being checked need it.
+    pub(super) fn note_ahead(&mut self, u: usize) {
+        if self.ahead.contains(&u) {
+            let users: Vec<(usize, usize)> = self.top_group.iter().map(|&user| (user, u)).collect();
+            self.ahead_uses.extend(users);
+        }
+    }
+
     fn check_group_in(&mut self, ctx: &Ctx, group: &hir::BindGroup) -> (Ctx, Pending, LetWrap) {
         // (what of `rec_defs` this group makes, for its overloaded names)
         let mark = self.rec_defs.len();
@@ -1590,6 +1642,12 @@ impl Checker {
                     let (next, unique) = self.declare_recursive(&ctx_rec, &b.name, ty.value.clone());
                     ctx_rec = next;
                     own.push(unique);
+                    // (a hint declared ahead is now being checked)
+                    if self.lets == 0 {
+                        if let Some(u) = b.name.unique {
+                            self.ahead.remove(&u);
+                        }
+                    }
                 }
                 // 3. check each right-hand side against its own signature.
                 let mut rhs = Usage::none();
@@ -1715,6 +1773,9 @@ impl Checker {
         for g in groups {
             // (an enclosing definition's grades are not this group's to settle)
             let outer: HashSet<MetaVar> = self.inferred.keys().copied().collect();
+            if self.lets == 0 {
+                self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
+            }
             let (next, p, w) = self.check_group(&ctx, g);
             self.settle_rest(&outer);
             // what had to wait for the rest of the definition to be known

@@ -43,8 +43,8 @@ use Literal as L
 use Dump as D
 use Syntax (Program)
 use Rename (Rn, withPrelude, renameModule, renamePackage, firstUser)
-use Hir (moduleDump, orderedDump)
-use Scc (PreludeOrder, Ordered, preludeOrder, sccModule)
+use Hir (HModule, moduleDump, orderedDump)
+use Scc (PreludeOrder, Ordered, preludeOrder, sccModule, sccModuleWith)
 use Check (Base, checkPrelude, checkProgram, checkPackage, preludeErrors, preludeLog)
 use Packages (Package, emptyPackage)
 use OrdMap as M
@@ -189,11 +189,25 @@ typesDump std dep0 base pre checked src = case parsedOf src of
   Parsed p ->
     let alone = (if std then renamePackage base "Std" ((Nil, p) :: Nil) Nil firstUser else renameModule base p) in
     (case (alone, dep0) of
-      (Just m, _) -> checkProgram checked Nil (sccModule pre m)
+      (Just m, _) -> checkOrdered checked Nil pre m
       (Nothing, Just dep) -> (case renamePackage base "Main" ((Nil, p) :: Nil) ((dep.pkName, dep.pkNames) :: Nil) dep.pkNext of
-        Just m -> checkProgram checked (dep :: Nil) (sccModule pre m)
+        Just m -> checkOrdered checked (dep :: Nil) pre m
         Nothing -> "(error)")
       (Nothing, Nothing) -> "(error)")
+
+-- A program put in order and checked; and if a search took a hint before
+-- it was checked, put in order again with what that found and checked
+-- again, as `idyllic::pipeline::ordered_and_checked` does.
+checkOrdered : (checked : Base) -> (deps : List Package) -> (pre : PreludeOrder) -> (m : HModule) -> String ! {Mut, Div}
+checkOrdered checked deps pre m = case orderedPackage checked deps pre m of
+  (dump, pk) -> dump
+
+-- The same, for a package: its dump, and what it compiled to.
+orderedPackage : (checked : Base) -> (deps : List Package) -> (pre : PreludeOrder) -> (m : HModule) -> (String, Package) ! {Mut, Div}
+orderedPackage checked deps pre m = case checkPackage checked deps (sccModule pre m) of
+  (dump, pk, Nil) -> (dump, pk)
+  (dump, pk, ahead) -> (case checkPackage checked deps (sccModuleWith pre m ahead) of
+    (again, pk2, more) -> (again, pk2))
 
 -- Each file checked after the prelude, which is checked once, as a
 -- program of its own. With `--std`, each is checked as a module of Std,
@@ -282,7 +296,7 @@ packageOf base pre checked manifest = case readToString manifest of
   Ok text -> (case S.split "\n" text of
     name :: lines -> (case modulesOf lines of
       Just ms -> (case renamePackage base (S.trim name) ms Nil firstUser of
-        Just m -> Just (checkPackage checked Nil (sccModule pre m))
+        Just m -> Just (orderedPackage checked Nil pre m)
         Nothing -> Just ("(error)", emptyPackage))
       Nothing -> Nothing)
     Nil -> Nothing)

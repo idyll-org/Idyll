@@ -215,8 +215,12 @@ record Tc = {
   autoGiven : Ref Bool,
   -- the instances being unfolded (see `Eval.opened`)
   opening : Ref (List Int),
-  -- what checking the prelude found, for whoever is debugging this checker,
-  -- and the top-level definitions' values (in one cell, as `overloads`)
+  -- what checking the prelude found, for whoever is debugging this checker;
+  -- the top-level definitions' values; and the hints declared by their
+  -- signatures before anything is checked, not checked yet, the top-level
+  -- group being checked, and each time a search took one of them, the
+  -- group's definitions with it, latest first (the Rust checker's
+  -- `TypeCheckResult::ahead`) (in one cell, as `overloads`)
   aside : Ref Aside,
   nested : Ref (List Nested),
   recClosed : Ref Int,
@@ -237,7 +241,7 @@ record Tc = {
 -- entered, and the transparent definitions of the packages depended on, by
 -- which a dependency's closed terms name them (`Core.COpaque`).
 @pub
-record Aside = { aLog : List String, aGlobals : Map Int Value }
+record Aside = { aLog : List String, aGlobals : Map Int Value, aAheads : Aheads }
 
 @pub
 logLine : (t : Tc) -> (line : String) -> () ! Checks
@@ -325,6 +329,35 @@ deferred t = (getRef t.overloads).oDeferred
 setDeferred : (t : Tc) -> (ds : List Deferred) -> () ! Checks
 setDeferred t ds = let o = getRef t.overloads in setRef t.overloads { o | oDeferred = ds }
 
+-- The hints declared ahead and not checked yet, the top-level group being
+-- checked, and the uses a search made of those hints (see `aside`).
+@pub
+record Aheads = { aSigns : Map Int Bool, aGroup : List Int, aUses : List (Int, Int) }
+
+@pub
+aheadSigns : (t : Tc) -> Map Int Bool ! Checks
+aheadSigns t = (getRef t.aside).aAheads.aSigns
+
+@pub
+setAheadSigns : (t : Tc) -> (m : Map Int Bool) -> () ! Checks
+setAheadSigns t m = let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aSigns = m } }
+
+@pub
+topGroup : (t : Tc) -> List Int ! Checks
+topGroup t = (getRef t.aside).aAheads.aGroup
+
+@pub
+setTopGroup : (t : Tc) -> (g : List Int) -> () ! Checks
+setTopGroup t g = let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aGroup = g } }
+
+@pub
+aheadUses : (t : Tc) -> List (Int, Int) ! Checks
+aheadUses t = (getRef t.aside).aAheads.aUses
+
+@pub
+setAheadUses : (t : Tc) -> (us : List (Int, Int)) -> () ! Checks
+setAheadUses t us = let s = getRef t.aside in let a = s.aAheads in setRef t.aside { s | aAheads = { a | aUses = us } }
+
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks
 newTc prelude firstUnique = Tc {
@@ -338,7 +371,7 @@ newTc prelude firstUnique = Tc {
   generalised = newRef M.empty, naming = newRef False, large = newRef M.empty, deferredLits = newRef Nil,
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
-  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
+  deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, aside = newRef (Aside { aLog = Nil, aGlobals = M.empty, aAheads = Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil } }), nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
   linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
@@ -361,7 +394,7 @@ copyTc t = Tc {
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
   positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), aside = newRef (Aside { aLog = Nil, aGlobals = globals t, aAheads = (getRef t.aside).aAheads }), nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -424,7 +457,7 @@ restoreTc t s =
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
   let _ = setRef t.overloads (getRef s.overloads) in
   let _ = setRef t.linears (getRef s.linears) in
-  let _ = setGlobals t (globals s) in
+  let _ = setRef t.aside (Aside { aLog = logOf t, aGlobals = globals s, aAheads = (getRef s.aside).aAheads }) in
   setRef t.autoGiven (getRef s.autoGiven)
 
 -- ---------------------------------------------------------------------------

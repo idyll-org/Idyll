@@ -530,6 +530,9 @@ const TYPE_CORNERS: &[&str] = &[
     "trait Sized (a : Type) where\n  size : a -> Int\ninstance Sized Bool where\n  size b = 1\ninstance Sized Int where\n  size n = n\ntotal : {a : Type} -> Sized a => a -> a -> Int\ntotal x y = size x + size y\nz = total True False",
     "trait Def (a : Type) where\n  def : a\ninstance Def Int where\n  def = 0\ninstance Def Int where\n  def = 1\nx : Int\nx = def",
     "w : Int\nw = display 3 == \"3\"",
+    // an instance that wants one written after it, and two that want each other's
+    "trait Sized (a : Type) where\n  size : a -> Int\ndata A = A B\ndata B = B Int\nuse A.*\nuse B.*\ninstance Sized A where\n  size (A b) = size b\ninstance Sized B where\n  size (B n) = n\nz = size (A (B 3))",
+    "trait Sized (a : Type) where\n  size : a -> Int\ndata T = Node Int F\ndata F = Empty | More T F\nuse T.*\nuse F.*\ninstance Sized T where\n  size (Node n f) = n + size f\ninstance Sized F where\n  size Empty = 0\n  size (More t f) = size t + size f\nz = size (Node 1 (More (Node 2 Empty) Empty))",
     // matching: missing, unreachable, impossible, wrong fields
     "data T = A | B | C\nuse T.*\nf : T -> Int\nf A = 1\nf B = 2\ng : T -> Int\ng A = 1\ng x = 2\ng B = 3\nh : T -> Int\nh (A x) = 1\nh y = 0",
     "data N = Z | S N\nuse N.*\ndata LTE : N -> N -> Type where\n  LZ : LTE Z n\n  LS : LTE m n -> LTE (S m) (S n)\nnope : LTE (S n) Z -> Int\nnope p impossible\nback : LTE (S m) (S n) -> LTE m n\nback (LS p) = p",

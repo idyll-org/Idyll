@@ -588,8 +588,11 @@ pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
     if !result.errors.is_empty() {
         return typed_after_std(prelude, &p);
     }
-    let module = idyllic_scc::scc_module(result.module);
-    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]);
+    // (put in order again if a search took a hint before it was checked,
+    // as the pipeline does)
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
     checked_dump(&checked)
 }
 
@@ -604,8 +607,9 @@ fn typed_after_std(prelude: &idyllic_ast::Program, p: &idyllic_ast::Program) -> 
     if !result.errors.is_empty() {
         return "(error)".to_string();
     }
-    let module = idyllic_scc::scc_module(result.module);
-    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[&*std]);
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[&*std]));
     checked_dump(&checked)
 }
 
@@ -642,8 +646,10 @@ pub fn std_checked(prelude: &idyllic_ast::Program) -> Option<idyllic_typecheck::
     if !result.errors.is_empty() {
         return None;
     }
-    let module = idyllic_scc::scc_module(result.module);
-    Some(idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]))
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
+    Some(checked)
 }
 
 /// What [`std_checked`] compiled Std to, once a thread: its interface, for
