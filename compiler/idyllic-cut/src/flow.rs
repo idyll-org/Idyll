@@ -298,7 +298,7 @@ impl<'p> Flow<'p> {
                 }
             }
             Statement::Prim(op, args, conts) => {
-                let reads = matches!(op.as_str(), "arrayGet" | "arrayGetOr" | "getRef" | "stGetArray" | "arrayPop");
+                let reads = matches!(op.as_str(), "arrayGet" | "arrayGetOr" | "getRef" | "stGetArray" | "arrayPop" | "getCompact");
                 let stored = self.place(Place::Stored);
                 for a in args {
                     let (from, _) = self.producer(a);

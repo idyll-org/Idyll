@@ -103,6 +103,7 @@
 
 mod auto;
 mod closing;
+mod compact;
 pub mod core;
 pub mod grade;
 mod elab;
@@ -427,6 +428,9 @@ pub enum TypeErrorKind {
     /// a linear type given for a type parameter of something that may hold
     /// a value of that type more than once
     LinearInstance { ty: Rc<Core>, param: String },
+    /// a type given for what a compact region is to hold, which could hold
+    /// `what`, something that changes or runs
+    Uncompactable { ty: Rc<Core>, what: &'static str },
     /// a top-level definition of a linear type, which every use would share
     LinearTopLevel { name: String, ty: Rc<Core> },
     /// a field a pattern bound used a different number of times than the
@@ -810,6 +814,9 @@ impl TypeError {
             TypeErrorKind::LinearInstance { ty, param } => Diagnostic::error("a linear type for a type parameter that is shared")
                 .label(here, format!("{ty} is linear, but this may hold a value of type {param} more than once"))
                 .help(format!("{ty} is changed in place, so it is never shared: it may be given only for a parameter whose values are used at most once")),
+            TypeErrorKind::Uncompactable { ty, what } => Diagnostic::error(format!("a compact cannot hold {what}"))
+                .label(here, format!("a value of type {ty} could hold {what}"))
+                .help("a compact region holds only immutable data: nothing in it may change, or be a function"),
             TypeErrorKind::LinearTopLevel { name, ty } => Diagnostic::error("a linear value at the top level")
                 .label(here, format!("{name} is of type {ty}, which is linear, and every use of a top-level definition shares it"))
                 .help("make it a function, so that each call makes one of its own"),
