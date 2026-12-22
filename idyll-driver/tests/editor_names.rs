@@ -339,6 +339,62 @@ fn a_constructor_a_field_and_a_method_are_renamed_with_what_is_made_of_them() {
     compiles(&dir);
 }
 
+/// Two records with fields of the same names: which is meant where is the
+/// checker's to say, by the type of what is read or updated.
+const SHARED: &str = "\
+record Point = { x : Float, y : Float }
+
+record Point3 = { x : Float, y : Float, z : Float }
+
+flat : (p : Point) -> Float
+flat p = p.x
+
+deep : (q : Point3) -> Float
+deep q = q.x + q.z
+
+moved : (p : Point) -> Point
+moved p = { p | x = 1.0 }
+
+raised : (q : Point3) -> Point3
+raised q = { q | x = 2.0 }
+
+main : () -> () ! Eff
+main u = ()
+";
+
+#[test]
+fn a_field_two_records_have_is_the_one_of_the_record_meant() {
+    let dir = scratch("shared");
+    write(&dir.join("Idyll.toml"), MANIFEST);
+    let main = dir.join("src/Main.idl");
+    write(&main, SHARED);
+    let found = names_of(&main);
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    let index_of = |declaration: &str| found.definitions.iter().position(|d| d.declaration.as_deref() == Some(declaration)).unwrap();
+    let refers = |byte: usize| -> Vec<usize> {
+        found
+            .references
+            .iter()
+            .filter(|r| r.span.0 == byte)
+            .filter_map(|r| match r.target {
+                Target::Here(d) => Some(d),
+                Target::External { .. } => None,
+            })
+            .collect()
+    };
+    let (point, point3) = (index_of("type:Point/x"), index_of("type:Point3/x"));
+    assert_eq!(refers(at(SHARED, "p.x", 0, 2)), [point]);
+    assert_eq!(refers(at(SHARED, "q.x", 0, 2)), [point3]);
+    assert_eq!(refers(at(SHARED, "x = 1.0", 0, 0)), [point]);
+    assert_eq!(refers(at(SHARED, "x = 2.0", 0, 0)), [point3]);
+
+    // renamed in one record, read and updated as that record, and only there
+    let edits = renamed(&main, at(SHARED, "x :", 0, 0), "px").unwrap();
+    assert_eq!(places(&edits), [at(SHARED, "x :", 0, 0), at(SHARED, "p.x", 0, 2), at(SHARED, "x = 1.0", 0, 0)].map(|b| format!("Main.idl:{b}")));
+    rename::write(&edits).unwrap();
+    compiles(&dir);
+}
+
 #[test]
 fn a_rename_that_would_change_the_program_is_refused() {
     let dir = package("refused");
@@ -411,4 +467,33 @@ fn the_commands_say_json_and_fail_only_on_what_they_cannot_read() {
     assert_eq!(code, Some(0));
     assert!(json.contains("\"declaration\": \"value:xs\", \"type\": \"List Int\""), "{json}");
     assert!(json.contains("\"module\": \"Std.Collections.List\", \"name\": \"map\""), "{json}");
+}
+
+/// A package of derives (docs/ELAB.md), and one whose module uses one: what
+/// the derive wrote is bound, in a file of its own, and nothing it wrote is
+/// placed in the module's text.
+#[test]
+fn what_a_derive_writes_is_bound_and_never_in_the_file() {
+    let root = scratch("derived");
+    let derives = root.join("Derives");
+    write(&derives.join("Idyll.toml"), "[package]\nname = \"Derives\"\nversion = \"0.1.0\"\n");
+    write(
+        &derives.join("src/Lib.idl"),
+        "use Std.Elab (Data, Decl, Elab)\nuse Std.Elab.Decl.*\nuse Std.Elab as E\n\n\
+         @pub\nderiveCount : Data -> List Decl ! Elab\n\
+         deriveCount d = Source (\"@pub\\ncount\" ++ E.dataName d ++ \" : Int\\ncount\" ++ E.dataName d ++ \" = 2\") :: Nil\n",
+    );
+    let app = root.join("App");
+    write(&app.join("Idyll.toml"), "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nDerives = { path = \"../Derives\" }\n");
+    let main = "use Derives (deriveCount)\n\n@derive(Count)\ndata Light = Red | Green\n\ntwice : Int\ntwice = countLight * 2\n";
+    write(&app.join("src/Main.idl"), main);
+    let found = names_of(&app.join("src/Main.idl"));
+    assert!(found.errors.is_empty(), "{:?}", found.errors);
+    for d in &found.definitions {
+        assert!(d.span.1 <= main.len() && main[d.span.0..d.span.1] == d.name, "{} at {:?} is not written there", d.name, d.span);
+    }
+    for r in &found.references {
+        assert!(r.span.1 <= main.len(), "a reference at {:?} is outside the file", r.span);
+    }
+    assert!(found.definitions.iter().all(|d| d.name != "countLight"), "the derived definition is not the file's");
 }

@@ -27,6 +27,16 @@ use std::rc::Rc;
 /// a type is shown without.
 const SECTION: &str = "#section@";
 
+/// The same for the parameter a lambda's pattern, `\(a, b) -> ..`, is
+/// matched through.
+const MATCHED: &str = "#match@";
+
+/// Whether a binder's name is one the parser made up, which a type is
+/// shown without.
+pub(crate) fn made_up(x: &str) -> bool {
+    x.starts_with(SECTION) || x.starts_with(MATCHED)
+}
+
 /// de Bruijn index: 0 is the innermost binder.  Used in [`Core`].
 pub type Idx = usize;
 /// de Bruijn level: 0 is the outermost binder.  Used in values.
@@ -351,8 +361,8 @@ impl fmt::Display for Core {
             f: &mut fmt::Formatter<'_>,
         ) -> fmt::Result {
             // a section's parameter has a name no program can write, and
-            // none to show
-            let x = if x.starts_with(SECTION) { "_" } else { x };
+            // none to show, as a lambda's pattern's has
+            let x = if made_up(x) { "_" } else { x };
             write!(f, "{x} : ")?;
             if !in_type.is_grade(Grade::DEFAULT_IN_TYPE) {
                 write!(f, "(")?;
@@ -542,7 +552,7 @@ impl fmt::Display for Core {
                 }),
                 // an anonymous, default-graded binder is just an arrow
                 Core::Pi { name, grade, in_type, dom, cod, .. }
-                    if (name == "_" || name.starts_with(SECTION))
+                    if (name == "_" || made_up(name))
                         && grade.is_grade(printed_default())
                         && in_type.is_grade(Grade::DEFAULT_IN_TYPE) =>
                 {

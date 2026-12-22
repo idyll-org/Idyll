@@ -26,9 +26,11 @@
 //! term    ::= lambda | letBox | let | case | if | handle | piOrArrow
 //! handle  ::= 'handle' term 'with' '{' clause (';' clause)* '}'
 //! clause  ::= 'return' binder '->' term | lowerIdent binder binder '->' term
-//! lambda  ::= '\' binder+ '->' term
+//! lambda  ::= '\' (binder | bpat)+ '->' term      -- a pattern: a `case` on it
 //! letBox  ::= 'let' '[' lowerIdent ']' '=' term 'in' term
-//! let     ::= 'let' decl (';' decl)* 'in' term
+//! let     ::= 'let' line (';' line)* 'in' term
+//! line    ::= bpat (':' term)? '=' term | decl     -- a pattern: a `case` on it
+//! bpat    ::= '(' pat (',' pat)* ')' | upperIdent '{' .. '}'   -- a tuple's, a record's
 //! case    ::= 'case' term 'of' alt (';' alt)*
 //! alt     ::= pat ('->' term | ('|' term '->' term)+ | 'impossible')
 //! if      ::= 'if' term 'then' term 'else' term    -- a case on a Bool
@@ -78,7 +80,9 @@
 //!
 //! The parser runs over the *post-layout* token stream (see
 //! `idyllic_layout`); the virtual braces and semicolons it inserted are what
-//! delimit declarations and `let` blocks here.
+//! delimit declarations and `let` blocks here. A `-` right before a number,
+//! and not right after an operand, is first made part of the number (see
+//! [`negative_literals`]).
 
 use idyllic_ast::*;
 use idyllic_diagnostics::Diagnostic;
@@ -149,9 +153,17 @@ enum Attribute {
     /// an auto argument
     Hint,
     /// `@derive(Display, PartialEq)`, on a data type: the traits whose
-    /// instances are written for it
+    /// instances are written for it, and the derives (functions, run by the
+    /// pipeline) that write the rest
     Derive(Vec<Ident>),
+    /// any other, `@skip("--")`: on a data type that has a derive, for the
+    /// derive to read (docs/ELAB.md)
+    Other(LAttr),
 }
+
+/// The traits `@derive` writes instances of itself; any other name in it is
+/// a derive function's (docs/ELAB.md).
+pub const BUILTIN_DERIVES: &[&str] = &["Display", "Debug", "PartialEq", "PartialOrd"];
 
 /// The item with its attributes, or what is wrong with them.
 /// An item, how visible it is, whether `@terminating` is on it, whether
@@ -170,8 +182,10 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     let mut linear = false;
     let mut derive = None;
     let mut export = None;
+    let mut others: Vec<LAttr> = Vec::new();
     for (attr, at) in attrs {
         match attr {
+            Attribute::Other(a) => others.push(a),
             Attribute::Derive(ts) if derive.is_none() => derive = Some((ts, at)),
             Attribute::Seq(s) if seq.is_none() => seq = Some(s),
             Attribute::Vis(v) if vis.is_none() => vis = Some(v),
@@ -255,18 +269,45 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
     if seq.is_some() {
         return Err((Span::at(0), "@seq goes on a data type".into()));
     }
-    // the instances `@derive` writes, beside the data type
+    // the instances `@derive` writes, beside the data type; the names it
+    // does not write are derives, which the pipeline runs
     let item = match (derive, item) {
         (None, item) => item,
-        (Some((traits, at)), Item::Data(d)) => {
+        (Some((traits, at)), Item::Data(mut d)) => {
+            let (builtin, derives): (Vec<Ident>, Vec<Ident>) =
+                traits.into_iter().partition(|t| BUILTIN_DERIVES.contains(&t.node.as_str()));
             let mut instances = Vec::new();
-            for (k, t) in traits.iter().enumerate() {
+            for (k, t) in builtin.iter().enumerate() {
                 instances.push(derived(&d, t, k)?);
             }
             let _ = at;
+            d.node.derives = derives;
             Item::Derived(d, instances)
         }
         (Some((_, at)), _) => return Err((at, "@derive goes on a data type".into())),
+    };
+    // attributes the compiler does not read are a derive's, and only where
+    // there is one to read them: anywhere else one is a mistake
+    let item = match item {
+        Item::Derived(mut d, instances) if !d.node.derives.is_empty() => {
+            d.node.attrs = others;
+            Item::Derived(d, instances)
+        }
+        item => {
+            let ctor_attr = match &item {
+                Item::Data(d) | Item::Derived(d, _) => d.node.ctor_attrs.iter().flatten().next().cloned(),
+                _ => None,
+            };
+            if let Some(a) = others.first().or(ctor_attr.as_ref()) {
+                let why = if matches!(item, Item::Data(_) | Item::Derived(..)) {
+                    format!("@{} is not an attribute Idyll reads; on a data type, one is for a derive to read, and this one has none (`@derive(Name)`, from a package it depends on)", a.node.name.node)
+                } else {
+                    format!("@{} is not an attribute Idyll knows", a.node.name.node)
+                };
+                return Err((a.span, why));
+            }
+            item
+        }
     };
     Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name)))
 }
@@ -458,7 +499,83 @@ pub fn parse_file_with(base: usize, src_len: usize, tokens: &[Spanned<Token>], f
     parsed
 }
 
+/// Whether a token ends an operand: a name, a literal, a closing bracket.
+/// A `-` written right after one, with no space, is subtraction.
+fn ends_operand(t: &Token) -> bool {
+    matches!(
+        t,
+        Token::UpperIdent(_)
+            | Token::QualUpper(_)
+            | Token::QualLower(_)
+            | Token::LowerIdent(_)
+            | Token::Goal(_)
+            | Token::Int(_)
+            | Token::Float(_)
+            | Token::Str(_)
+            | Token::InterpEnd(_)
+            | Token::Char(_)
+            | Token::RParen
+            | Token::RBrace
+            | Token::RBracket
+            | Token::Underscore
+            | Token::Infinity
+            | Token::Type
+    )
+}
+
+/// The tokens with each negative number made one: a `-` with a number
+/// right after it, no space between, is that number's sign, unless the `-`
+/// is itself right after an operand (Haskell's `NegativeLiterals`, as
+/// `LexicalNegation` refines it). So `-1`, `f -1` (`f (-1)`), `(-1)`,
+/// `#[1, -2]`, `x - -1` and `case n of -1 -> ..` have the number `-1`,
+/// and `x - 1`, `x-1`, `f x-1` and `(- 1)`, a section, are subtraction as
+/// ever. The number is negated as it was read: `-9223372036854775808` is
+/// an `Int`, and `-0.0` is negative zero. The formatter reads the tokens
+/// so too, so that it never puts a space in one.
+pub fn negative_literals(tokens: &[Spanned<Token>]) -> Vec<Spanned<Token>> {
+    let mut out: Vec<Spanned<Token>> = Vec::with_capacity(tokens.len());
+    // the last two tokens written (not laid out), the later last
+    let mut written: [Option<(Token, Span)>; 2] = [None, None];
+    for t in tokens {
+        if matches!(t.node, Token::Newline | Token::VLBrace | Token::VRBrace | Token::VSemi) {
+            out.push(t.clone());
+            continue;
+        }
+        let negated = match (&t.node, &written) {
+            (Token::Int(_) | Token::Float(_), [before, Some((Token::OpIdent(minus), m))])
+                if minus == "-"
+                    && m.end == t.span.start
+                    && !before.as_ref().is_some_and(|(b, at)| at.end == m.start && ends_operand(b)) =>
+            {
+                Some(match &t.node {
+                    Token::Int(n) => Token::Int(-n.clone()),
+                    Token::Float(x) => Token::Float(x ^ (1 << 63)),
+                    _ => unreachable!("a number"),
+                })
+            }
+            _ => None,
+        };
+        match negated {
+            Some(number) => {
+                // the `-` is the last token kept that is not laid out
+                let at = out.iter().rposition(|u| matches!(&u.node, Token::OpIdent(s) if s == "-")).expect("the `-` was kept");
+                let start = out[at].span.start;
+                out.remove(at);
+                let span = Span::new(start, t.span.end);
+                out.push(Spanned::new(number.clone(), span));
+                written = [written[0].clone(), Some((number, span))];
+            }
+            None => {
+                out.push(t.clone());
+                written = [written[1].clone(), Some((t.node.clone(), t.span))];
+            }
+        }
+    }
+    out
+}
+
 fn parse_tokens(src_len: usize, tokens: &[Spanned<Token>]) -> Result<Program, Vec<Diagnostic>> {
+    let tokens = &negative_literals(tokens)[..];
     // Post-layout, bare newlines carry no meaning (the significant ones have
     // become virtual `;`/`{`/`}`), but a few can survive; drop them.
     //
@@ -676,7 +793,7 @@ where
         .ignore_then(select! { Token::LowerIdent(s) if s == "extract" => () })
         .ignore_then(select! { Token::LowerIdent(s) => s }.delimited_by(just(Token::LParen), just(Token::RParen)).or_not())
         .map(Attribute::Extract);
-    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, export, extract, hint, linear, derive))
+    let attribute = choice((seq_attribute().map(Attribute::Seq), visibility().map(Attribute::Vis), native, terminating, test, export, extract, hint, linear, derive, other_attribute().map(Attribute::Other)))
         .map_with(|a, e| (a, span_of(e.span())))
         .then_ignore(semi.clone().or_not());
     let item = recursive(|item| {
@@ -833,11 +950,13 @@ where
         term.clone().delimited_by(just(Token::LParen), just(Token::RParen)),
     ));
     let name = choice((upper, constructor().delimited_by(just(Token::LParen), just(Token::RParen))));
-    let ctor = name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields));
+    // a constructor's attributes, `@token("+") Plus`, are for a derive to read
+    let attrs = other_attribute().repeated().collect::<Vec<LAttr>>();
+    let ctor = attrs.clone().then(name.clone().then(field.repeated().collect::<Vec<LTerm>>().map(Ctor::Fields)));
     let ctors = just(Token::Eq).ignore_then(ctor.separated_by(just(Token::Bar)).at_least(1).collect::<Vec<_>>());
     // `where` opens a layout block of constructor signatures
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let sig = name.then_ignore(just(Token::Colon)).then(term.clone().map(Ctor::Sig));
+    let sig = attrs.then(name.then_ignore(just(Token::Colon)).then(term.clone().map(Ctor::Sig)));
     let sigs = semi.clone().repeated().ignore_then(sig.separated_by(semi).allow_trailing().collect::<Vec<_>>());
     let block = choice((
         sigs.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
@@ -851,7 +970,11 @@ where
         .then(body)
         .map_with(|(((name, params), kind), ctors), e| {
             let visibility = Visibility::Private;
-            Spanned::new(Data { name, params, kind, ctors, seq: None, visibility, fields: None, defaults: Vec::new(), is_trait: false }, span_of(e.span()))
+            let ctor_attrs: Vec<Vec<LAttr>> = ctors.iter().map(|(a, _): &(Vec<LAttr>, _)| a.clone()).collect();
+            let ctor_attrs = if ctor_attrs.iter().all(Vec::is_empty) { Vec::new() } else { ctor_attrs };
+            let ctors = ctors.into_iter().map(|(_, c)| c).collect();
+            let data = Data { name, params, kind, ctors, seq: None, visibility, fields: None, defaults: Vec::new(), is_trait: false, attrs: Vec::new(), ctor_attrs, derives: Vec::new() };
+            Spanned::new(data, span_of(e.span()))
         })
         .labelled("data declaration")
         .boxed()
@@ -1216,6 +1339,9 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
             fields: Some(fields.iter().map(|(f, _)| f.clone()).collect()),
             defaults: Vec::new(),
             is_trait: false,
+            attrs: Vec::new(),
+            ctor_attrs: Vec::new(),
+            derives: Vec::new(),
         },
         span,
     );
@@ -1258,6 +1384,20 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
         ));
     }
     (data, decls)
+}
+
+/// An attribute the compiler does not read, `@skip` or `@token("+")`: kept, on
+/// a data type and its constructors, for a derive to read (docs/ELAB.md).
+fn other_attribute<'t, I>() -> impl Parser<'t, I, LAttr, Extra<'t>> + Clone
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    let args = literal().separated_by(just(Token::Comma)).collect::<Vec<Lit>>().delimited_by(just(Token::LParen), just(Token::RParen));
+    just(Token::At)
+        .ignore_then(lower())
+        .then(args.or_not())
+        .map_with(|(name, args), e| Spanned::new(Attr { name, args: args.unwrap_or_default() }, span_of(e.span())))
+        .labelled("attribute")
 }
 
 /// `@seq(nil = Nil, cons = (::))`, in front of a data type: what a sequence
@@ -1586,15 +1726,123 @@ where
         }
     };
     choice((
-        binder(term).map(|ps| ps.into_iter().map(|p| p.map(Pat::Bind)).collect()),
+        binder(term.clone()).map(|ps| ps.into_iter().map(|p| p.map(Pat::Bind)).collect()),
         lower()
             .delimited_by(just(Token::LBrace), just(Token::RBrace))
             .map_with(move |x, e| named(Icit::Implicit)(x, span_of(e.span()))),
         just(Token::At)
             .ignore_then(lower().delimited_by(just(Token::LBrace), just(Token::RBrace)))
             .map_with(move |x, e| named(Icit::Auto)(x, span_of(e.span()))),
+        // (where it starts, the `(`, what it is matched through is named by)
+        bound_pattern(term).map_with(|p, e| vec![Spanned::new(p.node, span_of(e.span()))]),
     ))
     .boxed()
+}
+
+/// A pattern that a lambda's binder or a `let`'s line may be, beside a
+/// name: one in parentheses, `(a, b)`, `((a, b), c)`, `(Pair x _)`, or a
+/// record's, `Point { x, y }`. Any pattern may be written so; one that
+/// can fail to match, `(Just x)`, is the checker's to refuse, as a `case`
+/// that does not cover every value is.
+fn bound_pattern<'t, I>(
+    term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't,
+) -> Boxed<'t, 't, I, LPat, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    let upper = select! { Token::UpperIdent(_) => (), Token::QualUpper(_) => () };
+    let starts = just(Token::LParen).ignored().or(upper.then(just(Token::LBrace)).ignored());
+    starts.rewind().ignore_then(apattern(term)).boxed()
+}
+
+/// The name a pattern bound by a lambda or a `let` is matched through:
+/// one no program can write, from where the pattern is.
+fn matched_name(at: Span) -> Ident {
+    Spanned::new(format!("#match@{}", in_file(at.start)), at)
+}
+
+/// A lambda's patterns and its body: a parameter for each, and a pattern
+/// that is not a name matched by a `case` on its parameter, `\(a, b) -> e`
+/// being `\p -> case p of (a, b) -> e`.
+fn lambda_of(pats: Vec<LPat>, body: LTerm, span: Span) -> LTerm {
+    pats.into_iter().rev().fold(body, |acc, p| {
+        let at = p.span;
+        let param = match p.node {
+            Pat::Bind(param) => param,
+            other => {
+                let x = matched_name(at);
+                let scrutinee = Spanned::new(Term::Var(x.clone()), at);
+                let alt = Alt { pat: Spanned::new(other, at), rhs: Rhs::Plain(acc) };
+                let matched = Spanned::new(Term::Case(Box::new(scrutinee), vec![alt]), span);
+                return Spanned::new(Term::Lam(Box::new(Spanned::new(Param { name: x, unbox: false, grade: None, ty: None }, at)), Box::new(matched)), span);
+            }
+        };
+        Spanned::new(Term::Lam(Box::new(Spanned::new(param, at)), Box::new(acc)), span)
+    })
+}
+
+/// A line of a `let` block or a `where` clause: a declaration, or a
+/// pattern bound to what a term is, `(a, b) = e`.
+#[derive(Clone)]
+enum Line {
+    Decl(LDecl),
+    Bind(LPat, LTerm, Span),
+}
+
+/// A pattern bound in a `let` block or a `where` clause: `(a, b) = e`, or
+/// with a type, `(a, b) : (Int, Int) = e`, which is `e`'s.
+fn bound_line<'t, I>(
+    term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't,
+) -> Boxed<'t, 't, I, Line, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    bound_pattern(term.clone())
+        .then(just(Token::Colon).ignore_then(term.clone()).or_not())
+        .then_ignore(just(Token::Eq))
+        .then(term)
+        .map_with(|((pat, ty), value), e| {
+            let span = span_of(e.span());
+            let value = match ty {
+                None => value,
+                Some(ty) => {
+                    let at = value.span.merge(ty.span);
+                    Spanned::new(Term::Ann(Box::new(value), Box::new(ty)), at)
+                }
+            };
+            Line::Bind(pat, value, span)
+        })
+        .boxed()
+}
+
+/// A `let` block's lines around `body`. Its declarations are one group, as
+/// they always were; a pattern bound is a `case` on what it is bound to,
+/// `let (a, b) = e in body` being `case e of (a, b) -> body`, and splits
+/// the block, so that the lines before it are not in its scope, and it is
+/// in the scope of the lines after it.
+fn let_lines(lines: Vec<Line>, body: LTerm, span: Span) -> LTerm {
+    let mut acc = body;
+    let mut decls: Vec<LDecl> = Vec::new();
+    let wrap = |decls: &mut Vec<LDecl>, acc: LTerm| {
+        if decls.is_empty() {
+            return acc;
+        }
+        decls.reverse();
+        let at = decls[0].span.merge(acc.span);
+        Spanned::new(Term::Let(std::mem::take(decls), Box::new(acc)), at)
+    };
+    for line in lines.into_iter().rev() {
+        match line {
+            Line::Decl(d) => decls.push(d),
+            Line::Bind(pat, value, at) => {
+                acc = wrap(&mut decls, acc);
+                let whole = at.merge(acc.span);
+                acc = Spanned::new(Term::Case(Box::new(value), vec![Alt { pat, rhs: Rhs::Plain(acc) }]), whole);
+            }
+        }
+    }
+    let rest = wrap(&mut decls, acc);
+    Spanned::new(rest.node, span)
 }
 
 /// A pattern that needs no parentheses to be an argument: a variable, `_`,
@@ -1788,15 +2036,27 @@ where
 
 /// An equation's right-hand side, with what its `where` clause defines in
 /// scope: in its body, or in each guard and what the guard chooses.
-fn with_where(rhs: Rhs, local: Option<Vec<LDecl>>) -> Rhs {
+fn with_where(rhs: Rhs, local: Option<Vec<Line>>) -> Rhs {
     let Some(local) = local else { return rhs };
     let within = |e: LTerm| {
         let span = e.span;
-        Spanned::new(Term::Let(local.clone(), Box::new(e)), span)
+        let_lines(local.clone(), e, span)
+    };
+    // A guard that always holds, `True` or `otherwise`, needs nothing a
+    // pattern binds, and is left as it is where one does, so that it is
+    // still seen to hold: `case p of (a, b) -> True` holds only once `p` is
+    // known.
+    let binds = local.iter().any(|l| matches!(l, Line::Bind(..)));
+    let always = |g: &LTerm| match &g.node {
+        Term::Lit(Lit::Bool(true)) => true,
+        Term::Var(x) => x.node == "otherwise",
+        _ => false,
     };
     match rhs {
         Rhs::Plain(e) => Rhs::Plain(within(e)),
-        Rhs::Guarded(gs) => Rhs::Guarded(gs.into_iter().map(|(g, e)| (within(g), within(e))).collect()),
+        Rhs::Guarded(gs) => {
+            Rhs::Guarded(gs.into_iter().map(|(g, e)| (if binds && always(&g) { g } else { within(g) }, within(e))).collect())
+        }
         Rhs::Impossible => Rhs::Impossible,
     }
 }
@@ -1823,7 +2083,8 @@ where
     let guard = just(Token::Bar).ignore_then(term.clone()).then_ignore(just(Token::Eq)).then(term.clone());
     // `where`, and a block of declarations, as a `let` has
     let semi = just(Token::VSemi).or(just(Token::Semi));
-    let local = decl.separated_by(semi).allow_trailing().at_least(1).collect::<Vec<LDecl>>();
+    let line = bound_line(term.clone()).or(decl.map(Line::Decl));
+    let local = line.separated_by(semi).allow_trailing().at_least(1).collect::<Vec<Line>>();
     let where_clause = just(Token::Where).ignore_then(choice((
         local.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
         local.delimited_by(just(Token::LBrace), just(Token::RBrace)),
@@ -2179,21 +2440,19 @@ where
                 if pats.iter().any(|p| matches!(p.node, Pat::Implicit(..))) {
                     return Spanned::new(Term::Equations(vec![(pats, Rhs::Plain(body))]), span);
                 }
-                pats.into_iter().rev().fold(body, |acc, p| {
-                    let Pat::Bind(param) = p.node else { unreachable!("a lambda's binders are parameters") };
-                    Spanned::new(Term::Lam(Box::new(Spanned::new(param, p.span)), Box::new(acc)), span)
-                })
+                lambda_of(pats, body, span)
             });
 
         // Accept either the layout-inserted virtual ';' or an explicit ';',
         // so a one-line `let a = ..; b = .. in ..` and a laid-out block both
         // work.
         let semi = just(Token::VSemi).or(just(Token::Semi));
-        let semi_sep = decl(term.clone())
+        let semi_sep = bound_line(term.clone())
+            .or(decl(term.clone()).map(Line::Decl))
             .separated_by(semi.clone())
             .allow_trailing()
             .at_least(1)
-            .collect::<Vec<LDecl>>();
+            .collect::<Vec<Line>>();
         let let_decls = choice((
             semi_sep.clone().delimited_by(just(Token::LBrace), just(Token::RBrace)),
             semi_sep.clone().delimited_by(just(Token::VLBrace), just(Token::VRBrace)),
@@ -2204,9 +2463,9 @@ where
             .then(let_decls)
             .then_ignore(just(Token::In))
             .then(term.clone())
-            .map(|((let_span, decls), body)| {
+            .map(|((let_span, lines), body)| {
                 let span = let_span.merge(body.span);
-                Spanned::new(Term::Let(decls, Box::new(body)), span)
+                let_lines(lines, body, span)
             });
 
         // Unboxing, `let [x] = e in body`.  `let` is a layout herald, so the

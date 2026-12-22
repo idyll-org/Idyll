@@ -31,9 +31,24 @@ enum Elem {
     Mark(i64),
     /// A rule's first element, for a rule that is not a group of its own.
     NoGroup,
+    /// As many children of these kinds as there are, one after another, and
+    /// how they are parted: with the token given, a field and its comma, or
+    /// a `|` and its constructor; with none, a space or a break.
+    Sep(&'static [Kind], Separated),
 }
 
-use Elem::{Child, Group, IndentBy, Mark, NoGroup, Tok};
+/// How the children of a `Sep` are parted.
+#[derive(Clone, Copy, PartialEq)]
+enum Separated {
+    /// a space between each, or a break where the group breaks
+    Lines,
+    /// `a, b`: the comma after each, and then a space or a break
+    Commas,
+    /// `a | b`: a space or a break, and then the bar before each
+    Bars,
+}
+
+use Elem::{Child, Group, IndentBy, Mark, NoGroup, Sep, Tok};
 
 // How two things are parted, weakest first: by nothing; by nothing, or a
 // break where the group breaks; by a space, or a break where it breaks; by a
@@ -55,28 +70,26 @@ const TERM: &[Kind] = &[Kind::Lam, Kind::LetE, Kind::CaseE, Kind::IfE, Kind::Han
 const OPENS: Elem = Child(&[Kind::OpenBrace, Kind::OpenLaid], false);
 const CLOSES: Elem = Child(&[Kind::CloseBrace, Kind::CloseLaid], false);
 const EFFECTS: Elem = Child(&[Kind::Effects], false);
-const ATOMS: Elem = Child(
-    &[
-        Kind::Name,
-        Kind::Number,
-        Kind::StrLit,
-        Kind::CharLit,
-        Kind::Hole,
-        Kind::GoalA,
-        Kind::TypeA,
-        Kind::InfA,
-        Kind::OpName,
-        Kind::Paren,
-        Kind::BoxA,
-        Kind::SeqA,
-        Kind::Braced,
-        Kind::RecordLit,
-        Kind::DotA,
-        Kind::AutoA,
-        Kind::InterpA,
-    ],
-    true,
-);
+const ATOM: &[Kind] = &[
+    Kind::Name,
+    Kind::Number,
+    Kind::StrLit,
+    Kind::CharLit,
+    Kind::Hole,
+    Kind::GoalA,
+    Kind::TypeA,
+    Kind::InfA,
+    Kind::OpName,
+    Kind::Paren,
+    Kind::BoxA,
+    Kind::SeqA,
+    Kind::Braced,
+    Kind::RecordLit,
+    Kind::DotA,
+    Kind::AutoA,
+    Kind::InterpA,
+];
+const ATOMS: Elem = Child(ATOM, true);
 const WHOLE: Elem = Child(TERM, false);
 const GROUPED: Elem = Group(&[WHOLE]);
 /// A body after its `=` or `->`, or under it a level in.
@@ -176,7 +189,8 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         // only if it does not fit: a level in, as a line at the column of
         // what it is the type of would be the next of its block
         Kind::OpSig => &[Child(&[Kind::OpAttr], false), Child(&[Kind::Lower], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
-        Kind::CtorSig => &[Child(&[Kind::PlainCtor, Kind::ParenCtor], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
+        Kind::CtorSig => &[Child(&[Kind::CtorAttr], true), Child(&[Kind::PlainCtor, Kind::ParenCtor], false), Tok(":"), IndentBy(UNIT, &[GROUPED])],
+        Kind::CtorAttr => &[Tok("@"), TIGHT, Child(&[Kind::Lower], false), TIGHT, Child(&[Kind::AttrArgs], false), LINE],
         Kind::DataKind => &[Tok(":"), IndentBy(UNIT, &[GROUPED])],
         Kind::FieldDecl => &[Child(&[Kind::Lower], false), Tok(":"), GROUPED],
         // an attribute is a line of its own
@@ -200,11 +214,43 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         ],
         Kind::Arrow => &[NoGroup, LINE, Tok("->"), WHOLE, EFFECTS],
         Kind::Constraint => &[NoGroup, LINE, Tok("=>"), WHOLE, EFFECTS],
+        // constructors on the line of what they are of if they fit, and if not
+        // a line each under it, a `|` before each but the first
+        Kind::Ctors => &[IndentBy(UNIT, &[LINE, Tok("="), Sep(&[Kind::Ctor, Kind::Other], Separated::Bars)])],
+        // a constructor's fields on its line if they fit, and if not a line
+        // each, a level in: a field is never broken across lines while the
+        // constructor can be broken between them
+        Kind::Ctor => &[Child(&[Kind::PlainCtor, Kind::ParenCtor], false), IndentBy(UNIT, &[LINE, Sep(ATOM, Separated::Lines)])],
+        // a record's fields on its line if they fit, and if not a line each
+        Kind::RecordDecl => &[
+            Tok("record"),
+            Child(&[Kind::Upper], false),
+            ATOMS,
+            Tok("="),
+            Tok("{"),
+            // (`{}`, with no fields)
+            IndentBy(UNIT, &[LINE, Sep(&[Kind::FieldDecl, Kind::Comma], Separated::Commas), LINE]),
+            TIGHT,
+            Tok("}"),
+        ],
         _ => return None,
     })
 }
 
 const DECLARATIONS: Elem = IndentBy(UNIT, &[NEWLINE, Child(&[Kind::Line, Kind::WrittenSemi, Kind::LaidSemi], true)]);
+
+/// A record's fields given values, `P { x = 1, y = 2 }`, as a record's are
+/// declared: on the line if they fit, and if not a field a line.
+const FIELD_VALUES: &[Elem] = &[
+    Tok("{"),
+    IndentBy(UNIT, &[LINE, Sep(&[Kind::BracedItem, Kind::Comma], Separated::Commas), Child(&[Kind::BraceRest], false), LINE]),
+    TIGHT,
+    Tok("}"),
+];
+
+/// A constructor given its fields, `MkH f g`, as its declaration is set out:
+/// on the line if it fits, and if not a field a line, a level in.
+const CONSTRUCTED: &[Elem] = &[Child(ATOM, false), IndentBy(UNIT, &[LINE, Sep(ATOM, Separated::Lines)])];
 
 /// A piece of a node being laid out: a parting -- how strong, and how many
 /// columns in -- or something to write, at a column, and the partings it
@@ -237,7 +283,11 @@ fn breaks_after(doc: Doc, n: i64) -> Doc {
 /// The tree's text laid out: each node with a rule on one line if it fits,
 /// and broken where its rule says if not.
 pub fn layout(src: &str, tree: &Syntax) -> String {
-    let st = Style { src };
+    let mut breaks = std::collections::HashSet::new();
+    closed_by_a_break(src, tree, &mut breaks);
+    let mut alone = std::collections::HashSet::new();
+    applications_alone(tree, &mut alone);
+    let st = Style { src, breaks, alone };
     let out = doc::render(WIDTH, st.doc_of(tree, true));
     // A line of nothing but its indent is an empty one; and the text ends
     // with a line's end if it did.
@@ -275,13 +325,119 @@ struct Writing {
 
 struct Style<'s> {
     src: &'s str,
+    /// The ends of the blocks laid out by their lines that only the end of a
+    /// line may close (see [`closed_by_a_break`]).
+    breaks: std::collections::HashSet<*const Syntax>,
+    /// Where the applications that are a whole operand start (see
+    /// [`applications_alone`]).
+    alone: std::collections::HashSet<usize>,
+}
+
+/// Where each application that is the whole of a term a rule sets out -- a
+/// body, a branch, a field's value -- starts, into `out`: `f x y`, and not `f
+/// x y :: rest` or `g (f x y)`. Only such a constructor's application is set
+/// out as its declaration is; one with an operator beside it, or in an
+/// application, is broken where the line it is on was written to be.
+fn applications_alone(s: &Syntax, out: &mut std::collections::HashSet<usize>) {
+    fn walk(s: &Syntax, parent: Kind, out: &mut std::collections::HashSet<usize>) {
+        let Syntax::Branch(b) = s else { return };
+        let whole = |k: Kind| k == Kind::FieldValue || rule_of(k).is_some();
+        if b.kind == Kind::Op && whole(parent) {
+            fn only(b: &Branch) -> Option<&Branch> {
+                let mut kids = b.kids.iter().filter(|k| !k.is_trivia());
+                match (kids.next(), kids.next()) {
+                    (Some(Syntax::Branch(only)), None) => Some(only),
+                    _ => None,
+                }
+            }
+            if let Some(chain) = only(b).filter(|c| c.kind == Kind::Chain) {
+                if let Some(app) = only(&chain).filter(|a| a.kind == Kind::App) {
+                    out.insert(app.from);
+                }
+            }
+        }
+        b.kids.iter().for_each(|k| walk(k, b.kind, out));
+    }
+    walk(s, s.kind(), out)
+}
+
+/// The ends of the blocks laid out by their lines -- a `case`'s alternatives,
+/// a `where`'s declarations, a handler's clauses -- after which what follows
+/// has to start a line of its own, into `out`.
+///
+/// Layout closes such a block where a line starts to the left of its column,
+/// and otherwise only at a `)`, a `]` or a `,` of a group opened before it (or,
+/// for a `let`'s, at its `in`). Anything else written after the block on its
+/// last line is read as part of the block's last item: `if c then case x of
+/// Just y -> y else 1` reads the `else` as the alternative's. So a block
+/// followed by anything else ends with a break, whatever the groups around it
+/// would fit on a line, and formatting never changes what a program means.
+fn closed_by_a_break(src: &str, tree: &Syntax, out: &mut std::collections::HashSet<*const Syntax>) {
+    // every token, and the kind of the node it is in
+    fn tokens<'t>(s: &'t Syntax, parent: Kind, out: &mut Vec<(&'t Syntax, Kind)>) {
+        match s {
+            Syntax::Leaf(l) if !l.kind.is_trivia() => out.push((s, parent)),
+            Syntax::Leaf(_) => {}
+            Syntax::Branch(b) => b.kids.iter().for_each(|k| tokens(k, b.kind, out)),
+        }
+    }
+    let mut all = Vec::new();
+    tokens(tree, tree.kind(), &mut all);
+    for (i, (end, of)) in all.iter().enumerate() {
+        if end.kind() != Kind::CloseLaid {
+            continue;
+        }
+        // what follows the blocks that end here
+        let closing = all[i + 1..].iter().take_while(|(t, _)| t.kind() == Kind::CloseLaid).count();
+        let after = all.get(i + 1 + closing).map(|(t, _)| (t.kind(), t.text(src)));
+        let closes = match after {
+            // the end of the text, or of a line: the layout's `;`
+            None | Some((Kind::LaidSep, _)) => true,
+            Some((_, ")" | "]" | ",")) => true,
+            Some((_, "in")) => *of == Kind::LetE && closing == 0,
+            Some(_) => false,
+        };
+        if !closes {
+            out.insert(*end as *const Syntax);
+        }
+    }
 }
 
 impl<'s> Style<'s> {
+    /// The rule a node is set out by: its kind's, but for braces that give a
+    /// record's fields their values and a constructor given its fields, which
+    /// are set out as a record and a constructor are declared.
+    fn rule_for(&self, b: &Branch) -> Option<&'static [Elem]> {
+        let kids = || b.kids.iter().filter(|k| !k.is_trivia());
+        match b.kind {
+            Kind::Braced => {
+                let valued = |k: &Syntax| match k {
+                    Syntax::Branch(item) => item.kids.iter().any(|f| f.kind() == Kind::FieldValue),
+                    Syntax::Leaf(_) => false,
+                };
+                kids().any(|k| k.kind() == Kind::BracedItem && valued(k)).then_some(FIELD_VALUES).or(rule_of(b.kind))
+            }
+            Kind::App => {
+                let upper = |k: &Syntax| match k {
+                    Syntax::Branch(name) if name.kind == Kind::Name => name.kids.iter().find(|t| !t.is_trivia()).is_some_and(|t| {
+                        t.text(self.src).rsplit('.').next().is_some_and(|last| last.starts_with(char::is_uppercase))
+                    }),
+                    _ => false,
+                };
+                // a constructor and two fields at least: `.x` after an atom
+                // is a field of it, not of the constructor
+                let fields = kids().skip(1).filter(|k| k.kind() != Kind::DotA).count();
+                let constructed = self.alone.contains(&b.from) && kids().next().is_some_and(upper) && fields >= 2;
+                constructed.then_some(CONSTRUCTED).or(rule_of(b.kind))
+            }
+            kind => rule_of(kind),
+        }
+    }
+
     fn doc_of(&self, s: &Syntax, root: bool) -> Doc {
         match s {
             Syntax::Leaf(_) => doc::text(s.text(self.src)),
-            Syntax::Branch(b) => match rule_of(b.kind) {
+            Syntax::Branch(b) => match self.rule_for(b) {
                 Some(elems) => self.ruled_doc(b, elems),
                 None => {
                     let (d, n, _) = self.written_parts(b, root);
@@ -388,8 +544,12 @@ impl<'s> Style<'s> {
                     if !t.is_empty() {
                         self.put(&mut w, base, 0, doc::text(t));
                     }
+                    if self.breaks.contains(&(c as *const Syntax)) {
+                        w.owed = w.owed.max(1);
+                        w.asked = true;
+                    }
                 }
-                Syntax::Branch(child) => match rule_of(child.kind) {
+                Syntax::Branch(child) => match self.rule_for(child) {
                     None => {
                         let (d, n, a) = self.written_parts(child, false);
                         self.put(&mut w, base, 0, d);
@@ -397,13 +557,27 @@ impl<'s> Style<'s> {
                         w.asked = a;
                     }
                     Some(elems) => {
-                        let (lead, body, trail) = self.ruled_parts(child, elems);
+                        // What begins with a space or a break of its own, a
+                        // data type's constructors, begins on a line of its
+                        // own where the text broke before it (after a comment,
+                        // it has to), and otherwise as its rule says.
+                        let (lead, body, trail) = self.ruled_parts_after(child, elems, w.owed > 0);
                         if breaks_of(lead) > 0 {
                             w.owed = w.owed.max(breaks_of(lead));
                             w.asked = true;
                         }
                         match body {
                             Some((d, opens, closes)) => {
+                                // A rule that is not a group of its own breaks
+                                // with the group around it, and there is none
+                                // here: it is one, so that `(Int -> Int)` is
+                                // broken only if it does not fit.
+                                let d = if elems.iter().any(|e| matches!(e, NoGroup)) { doc::group(d) } else { d };
+                                // what begins with a space of its own, or a
+                                // break, is written without the text's
+                                if opens == LINING {
+                                    w.gap = String::new();
+                                }
                                 self.put(&mut w, base, breaks_of(opens), d);
                                 w.owed = breaks_of(trail);
                                 w.asked = breaks_of(trail) > 0 || breaks_of(closes) > 0;
@@ -450,7 +624,20 @@ impl<'s> Style<'s> {
     /// there is none, and a node with nothing to write -- a layout `;` -- is
     /// its partings.
     fn ruled_parts(&self, b: &Branch, elems: &[Elem]) -> Parts {
-        let items = self.ruled_items(b, elems);
+        self.ruled_parts_after(b, elems, false)
+    }
+
+    /// The same, after a break if `broken`: a rule that begins with a space
+    /// or a break of its own then begins with a break.
+    fn ruled_parts_after(&self, b: &Branch, elems: &[Elem], broken: bool) -> Parts {
+        let mut items = self.ruled_items(b, elems);
+        if broken {
+            if let Some(first) = items.iter_mut().find(|i| !matches!(i, Parting(_, 0))) {
+                if let Parting(n @ LINING, _) = first {
+                    *n = BREAKING;
+                }
+            }
+        }
         let leading = items.iter().take_while(|i| matches!(i, Parting(_, 0))).count();
         let middle = &items[leading..];
         // What it ends with, at any level, parts it from what follows -- which
@@ -561,6 +748,36 @@ impl<'s> Style<'s> {
                         other => other.clone(),
                     }));
                 }
+                Sep(_, how) => {
+                    let found = ctx.found[at];
+                    at += 1;
+                    let Some((first, last)) = found else { continue };
+                    for j in (done + 1)..first as i64 {
+                        out.extend(self.kid_item(ctx, level, j as usize));
+                    }
+                    for j in first..=last {
+                        let token = matches!(ctx.all[ctx.places[j]], Syntax::Leaf(_));
+                        if j > first {
+                            if !token && self.blank_before(ctx, j) {
+                                out.push(Parting(BLANKING, level));
+                            }
+                            let parting = match how {
+                                // `r.x` is one operand, a field of `r`
+                                Separated::Lines if ctx.all[ctx.places[j]].kind() == Kind::DotA => TIGHTLY,
+                                Separated::Lines => LINING,
+                                Separated::Commas if token => TIGHTLY,
+                                Separated::Commas => LINING,
+                                Separated::Bars if token => LINING,
+                                Separated::Bars => NONE,
+                            };
+                            if parting >= 0 {
+                                out.push(Parting(parting, level));
+                            }
+                        }
+                        self.put_kid(ctx, &mut out, level, j);
+                    }
+                    done = last as i64;
+                }
                 _ => {
                     let found = ctx.found[at];
                     at += 1;
@@ -572,13 +789,35 @@ impl<'s> Style<'s> {
                         if j > first && self.blank_before(ctx, j) {
                             out.push(Parting(BLANKING, level));
                         }
-                        out.extend(self.kid_item(ctx, level, j));
+                        self.put_kid(ctx, &mut out, level, j);
                     }
                     done = last as i64;
                 }
             }
         }
         (out, at, done)
+    }
+
+    /// Child `j`'s items after `out`: a comment on the line of what is before
+    /// it stays at that line's end, before the partings a rule put between
+    /// the two.
+    fn put_kid(&self, ctx: &Holding, out: &mut Vec<Item>, level: i64, j: usize) {
+        let mut items = self.kid_item(ctx, level, j);
+        if self.ends_line(ctx, j) && items.len() >= 2 {
+            let partings = out.iter().rev().take_while(|i| matches!(i, Parting(..))).count();
+            let at = out.len() - partings;
+            out.splice(at..at, items.drain(..2));
+        }
+        out.extend(items);
+    }
+
+    /// Whether child `j` has a comment before it on the line of the child
+    /// before it.
+    fn ends_line(&self, ctx: &Holding, j: usize) -> bool {
+        let (all, at) = (ctx.all, ctx.places[j]);
+        let before = if j == 0 { 0 } else { ctx.places[j - 1] + 1 };
+        let first = (before..at).find(|&i| !all[i].text(self.src).trim().is_empty());
+        first.is_some_and(|i| j > 0 && !(before..i).any(|k| all[k].text(self.src).contains('\n')))
     }
 
     /// Whether the text between child `j` and the one before it has a blank line.
@@ -634,8 +873,11 @@ impl<'s> Style<'s> {
                 } else {
                     items.push(Written(level, commented(doc::text(t)), NONE, NONE));
                 }
+                if self.breaks.contains(&(c as *const Syntax)) {
+                    items.push(Parting(BREAKING, level));
+                }
             }
-            Syntax::Branch(c) => match rule_of(c.kind) {
+            Syntax::Branch(c) => match self.rule_for(c) {
                 None => {
                     let (d, n, _) = self.written_parts(c, false);
                     items.push(Written(level, commented(d), NONE, NONE));
@@ -677,6 +919,7 @@ fn leaves(es: &[Elem]) -> Vec<Elem> {
     es.iter()
         .flat_map(|e| match e {
             IndentBy(_, inner) | Group(inner) => leaves(inner),
+            Sep(kinds, _) => vec![Child(kinds, true)],
             Mark(_) | NoGroup => Vec::new(),
             other => vec![*other],
         })
