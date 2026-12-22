@@ -114,6 +114,10 @@ instance PartialEq a => PartialEq (List a) where
   (x :: xs) == (y :: ys) = if x == y then xs == ys else False
   xs == ys = False
 
+-- (two arrays of different lengths differ before any element is looked at)
+instance PartialEq a => PartialEq (Array a) where
+  xs == ys = if intEq (arrayLen xs) (arrayLen ys) then arrayToList xs == arrayToList ys else False
+
 intNe : (x : [] Int) -> (y : [] Int) -> Bool
 intNe x y = if intEq x y then False else True
 
@@ -277,6 +281,15 @@ instance Debug a => Debug b => Debug (a, b) where
 -- a list as its literal is written, `#[1, 2]`
 instance Debug a => Debug (List a) where
   debug xs = "#[" ++ debugItems xs ++ "]"
+
+-- and an array as its literal is written, `#[1; 2]`
+instance Debug a => Debug (Array a) where
+  debug xs = "#[" ++ debugElements (arrayToList xs) ++ "]"
+
+debugElements : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
+debugElements Nil = ""
+debugElements (x :: Nil) = debug x
+debugElements (x :: rest@(y :: more)) = debug x ++ "; " ++ debugElements rest
 
 debugItems : {a : Type} -> {auto d : Debug a} -> (xs : [] List a) -> String
 debugItems Nil = ""
@@ -1255,9 +1268,11 @@ effect Abort where
 -- A line a program says it is doing, at a level from 0 (debug) to 3
 -- (error). Unhandled, the runtime writes it to standard error with when
 -- and at what level, if `IDYLL_LOG` lets it. `Std.Log` has the levels,
--- `info` and the rest, and the handlers.
+-- `info` and the rest, and the handlers. Its message is unrestricted, as
+-- its level is, so that a handler may look at it as often as it likes,
+-- and a thread may send a copy of it to another (`Std.Log.forward`).
 effect Log where
-  logAt : (level : [] Int) -> (message : [0..1] String) -> ()
+  logAt : (level : [] Int) -> (message : [] String) -> ()
 
 -- Mutable cells: a `Ref` is a cell that may be shared, held
 -- in many places at once, and what is put in it is seen through every one

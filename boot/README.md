@@ -17,7 +17,7 @@ come here (*front/'s features, to port*, below).
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
 | Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 824 it refuses among them, and 71 corners |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Check.idl` | begun: the first four slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 824 refused before it, and 75 corners; none is left `(unsupported ..)`; and, checked as modules of Std, on 17 corners of linear types and natives and on Std's 62 modules, the 17 that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Check.idl` | begun: the first four slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 824 refused before it, and 77 corners; none is left `(unsupported ..)`; and, checked as modules of Std, on 17 corners of linear types and natives and on Std's 62 modules, the 17 that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -27,7 +27,7 @@ tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1929 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
-22 more of dependency order, and 75 of checking; and 17 of checking as
+22 more of dependency order, and 77 of checking; and 17 of checking as
 Std, with Std's 62 modules.
 
 ## How it is checked
@@ -140,7 +140,10 @@ Tarjan's algorithm over each binding's free uniques, its edges in order, so
 the components come out as the Rust ones do, dependencies first; a binding
 alone is non-recursive unless it uses itself, is defined by matching with a
 signature, or is a hint with one. Superclass projections, then hints, and
-what they need are moved as far forward as they go (`early_first`). Data
+what they need are moved as far forward as they go (`early_first`).
+`sccModuleWith` is `scc_module_with`: the same, with dependencies the
+checker found that nothing names (a definition and the hint a search in it
+took before that hint was checked), each an edge as a name would be. Data
 types are put after those their kinds mention, and, when one mentions a
 definition (`Span = (Int, Int)`, `data T = T Span`), among the groups:
 each after what it mentions, the order `interleave` takes.
@@ -195,6 +198,14 @@ size-change termination checker (`Termination.idl`), and the module
 The state is a record of `Ref`s (`State.idl`'s `Tc`), changed in place as
 the Rust `Checker`'s fields are; a trial on a copy (`*self = saved`) is
 `copyTc` and `restoreTc`.
+
+Hints are declared by their signatures before any definition is checked
+(`declareHintsAhead`, `declare_hints_ahead`), so that a search finds an
+instance written after what wants it; a search that takes one before it
+is checked is noted (`aheadUses`), and the program is then put in order
+again with those as dependencies and checked again (`Main.checkOrdered`,
+as `idyllic::pipeline::ordered_and_checked` does), so that what is
+checked never relies on a hint not yet checked.
 
 What a value is that the Rust checker keeps by address (an atom of a grade
 under a binder, a stuck `case` in a key) is written with a `\u{1}` here,

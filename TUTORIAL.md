@@ -1249,12 +1249,22 @@ louder : {a : Type} -> Loud a => a -> String
 louder x = shout x ++ " (" ++ describe x ++ ")"
 ```
 
+An instance may be written anywhere in its module, before or after what
+wants it: one for a type whose fields are of a type written later finds
+that type's, and two types that mention each other may have instances that
+want each other's. And an instance is seen in its own module and in every
+module that uses its module, directly or through others, whatever the
+modules are called, under `idyll build`, `idyll run` and `idyll test` alike.
+
 Instances are *coherent*: two of one trait whose types unify are an error,
 so a search never has two to choose from. And an instance lives with its
 trait or with its type, the package that declares one of them, so that two
 packages cannot each give the same one. A *named* instance, `instance
 loud : Describe Int where ..`, is the exception: it may live anywhere and
-overlap anything, because it is never searched for. It is only given by
+overlap anything, because it is never searched for. (The prelude's types,
+`Int`, `List`, `Array` and the rest, are the prelude's, so only it gives
+their instances of its traits: a package wanting another `Debug (Array a)`
+names it.) It is only given by
 hand, with `@{..}`, which gives a function its next auto argument:
 
 ```idris
@@ -2047,6 +2057,10 @@ one, and `#[;]` the empty array.
 : Int
 (exited with 1)
 ```
+
+Arrays are compared with `==`, element by element, and `debug` shows one
+as it is written, `#[10; 20; 30]`, when their elements can be; `Std.Hash`
+hashes one, so an array can be a key.
 
 An index outside the array aborts: `arrayGet` checks the index, and if
 it is not one of the array's, it performs `Abort` (see [The world and
@@ -3365,6 +3379,61 @@ main () =
 
 An `abort` in the program's first thread runs its releases too, before
 the program stops.
+
+A handler cannot go to another thread (its clauses are code over its own
+thread's heap, and a continuation is a piece of the thread that captured
+it), but a thread can ask the one that started it to do the work. Started
+with `spawnHosted`, it is a *guest* of a *host*, and what it asks for with
+`remote` the host performs, with the handlers around it where it waits in
+`awaitHosted` (`parMapHosted` does both, for each element of a list).
+`Log.forward`, `State.forward` and `Yield.forward` are
+handlers that turn a guest's operations into such requests, and one for an
+effect of your own is a clause per operation:
+
+```idris
+use Std.Thread as Thread
+use Std.Thread (Remote, With)
+use Std.Log as Log
+use Std.Collections.List (sum, length)
+
+effect Ask where
+  ask : () -> Int
+
+forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}
+forwardAsk p body = handle body () with
+  ask u k -> k (Thread.remote p (\v -> ask ()))
+
+work : Int -> Int ! {Ask, Log}
+work n = let u = Log.info ("asked for " ++ showInt n) in n * ask ()
+
+-- each element on a guest of this thread, which answers its asks and
+-- says its lines
+asked : () -> List Int ! {Log, Thread}
+asked u = handle Thread.parMapHosted (\p n -> Log.forward p (\v -> forwardAsk p (\w -> work n))) (1 :: 2 :: 3 :: Nil) with
+  ask v k -> k 2
+
+main : () -> () ! Eff
+main () = case Log.captured asked of
+  (xs, said) -> printInt (sum xs + length said)
+```
+
+`Remote (With Ask e)` is what may perform `Ask`, and maybe more (a row in
+braces is written only after `!`, so `With` names one where a type takes
+it as an argument), so forwarders for different effects are used together
+on one guest. A host performs requests one at a time, in the order they
+come, and a guest waits for each answer, so its own operations happen in
+its order. A state is the host's, one for every guest; a `get` and a `put`
+are two requests, and another guest's may come between them, so a change
+that must not be split is asked for whole: `Thread.remote p (\u -> State.modify f)`.
+What is asked and answered crosses threads, so it is unrestricted, as
+anything sent is: an operation whose handler may use its argument only
+once, as the prelude's are (`putStr`'s string), is not forwarded (`Log`'s
+message is unrestricted, so that it can be). A guest goes on once from
+where it asked, so an effect with an `@many` operation, kind `Effect []`,
+has no host. If the host's handler does not resume, as an exception's does
+not, the guest waits for good: handle such an effect in the guest. A guest
+that fails, an `abort` in it too, fails `awaitHosted` with the same
+message.
 
 Threads run only on Idyll's runtimes, Glade and Silo. The reference
 interpreter stops at a thread's first operation, saying it runs no
