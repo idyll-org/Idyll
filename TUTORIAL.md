@@ -2629,6 +2629,95 @@ must be: in `same n .n Refl = n`, once `Refl` is matched the second
 argument is `n`, and the dot says so rather than looking. Being never
 looked at, it is best given grade `0`.
 
+### Views and `with`
+
+Sometimes what a function needs to know about its argument is not which
+constructor it was made with, but something a function can find out. A
+*view* says it in a type: an indexed family whose constructors say what
+their index is, and a function that builds one for any value.
+
+```idris
+data Nat = Z | S Nat
+use Nat.*
+
+double : Nat -> Nat
+double Z = Z
+double (S k) = S (S (double k))
+
+data Parity : Nat -> Type where
+  Even : (k : Nat) -> Parity (double k)
+  Odd : (k : Nat) -> Parity (S (double k))
+use Parity.*
+
+parity : (n : Nat) -> Parity n
+parity Z = Even Z
+parity (S Z) = Odd Z
+parity (S (S n)) with parity n
+  ... | Even k = Even (S k)
+  ... | Odd k = Odd (S k)
+
+half : Nat -> Nat
+half n with parity n
+  ... | Even k = k
+  ... | Odd k = k
+```
+
+`f ps with e` matches on what `e` is, in a block of equations of its own,
+each one the equation's patterns again and then, after a `|`, a pattern for
+`e`. `...` is the equation's own patterns, as they were. Matching on `Even k`
+teaches the checker that `n` is `double k`, just as matching on a vector's
+`Cons` teaches it the length: so the first equation of `parity` gives a
+`Parity (double (S k))`, which is a `Parity (S (S (double k)))`. The
+equations can also spell their patterns out, saying what the checker has
+learned with a dot pattern:
+
+```idris
+half : Nat -> Nat
+half n with parity n
+  half .(double k) | Even k = k
+  half .(S (double k)) | Odd k = k
+```
+
+What `e` is, wherever the result type mentions it, becomes what each
+equation matched: with `decide : (n : Nat) -> Dec (isZero n)`, an equation
+of `decide n with isZero n` matching `True` is giving a `Dec True`. A `with`
+on a variable, `with b`, matches the variable where it is, as a `case` does,
+so whatever else mentions it learns what it is too. The equations under a
+`with` cover its cases among themselves, and none falls through to the
+equations after; each may have guards (after its `| p`), a `where`,
+`impossible`, or a `with` of its own, whose equations then give a `| p` for
+each `with` they are under, `f a b | True | False = ..`, or say `... | p`.
+docs/VIEWS.md has the rest.
+
+### Patterns by name: `@match_pattern`
+
+A definition marked `@match_pattern` can be named in a pattern, and
+matching unfolds it to the constructors it is made of:
+
+```idris
+@match_pattern
+two : Nat
+two = S (S Z)
+
+@match_pattern
+succ2 : Nat -> Nat
+succ2 n = S (S n)
+
+name : Nat -> String
+name Z = "zero"
+name (S Z) = "one"
+name two = "two"
+name (succ2 n) = "many"
+```
+
+It is still an ordinary definition, `succ2 two` in an expression is `S (S (S
+(S Z)))`, and a pattern naming it is checked and covers its cases as the
+constructors it unfolds to would: without the last equation, `S (S (S _))`
+is missing. The definition has to unfold to constructors, literals and its
+arguments, each argument once at most. A lower-case name in a pattern is
+such a definition where that is what the name means, and a new variable
+otherwise: a variable of the same name in scope hides it.
+
 ## Effects
 
 ### Rows
@@ -4124,6 +4213,7 @@ is nothing to install.
 | `Std.Exn` | an effect: `throw` (which fits where any type is wanted), and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure`; for a failure nothing recovers from, the prelude's `abort` |
 | `Std.Ref` | shared mutable cells: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
 | `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
+| `Std.Compact` | compact regions: `Compact a`, a value copied into memory the collector treats as one object, for data built once and read for long: `make`, `get`, `add` (into the same region, sharing what is there), `size`; and `==` and `hash` by what it holds. What could hold a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function is refused where its type is known, and at run time otherwise |
 | `Std.State` | an effect: `get`, `put`, `modify`, `gets`, `swap`, and `runState`, `evalState`, `execState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
@@ -4904,6 +4994,8 @@ input can still be checked.
 | `\(a, b) -> e`, `let (a, b) = e in ..`, `\P { x } -> e` | a tuple or a record taken apart by a lambda, a `let` or a `where` |
 | `-1`, `-1.5`, `f -1` | a negative number: a `-` right before a digit, and not right after an operand; `x-1` subtracts |
 | `C p q`, `x :: xs`, `_`, `3`, `x@p`, `.e` | patterns: constructor, list cell, anything, literal, as-pattern, dot pattern |
+| `f n with e` and `... \| p = ..` under it | matching on what `e` is: see [Views and `with`](#views-and-with) |
+| `@match_pattern f : a` | a definition a pattern may name, unfolded by matching |
 | `f p impossible` | an equation for a case that can't happen |
 | `(+) : t`, `Z + m = m` | defining an operator |
 | `infixl 6 <+>`, `infixr 5 ++`, `infix 4 ==` | how operators group: see [Operators](#operators) |

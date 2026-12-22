@@ -44,7 +44,7 @@ use Syntax.Decl.*
 use Syntax.Ctor.*
 use Syntax.OpSig.*
 use Syntax.Use.*
-use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule)
+use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, PackageNames)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
@@ -56,8 +56,8 @@ use Hir.HBind.*
 use Hir.HCtor.*
 use Hir.HOp.*
 use Hir.HEffect.*
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 use Std.String as S
 
 -- What renaming does: change the renamer's cells, and walk trees.
@@ -69,13 +69,14 @@ effect Renames = {Mut, Div}
 Scope : Type
 Scope = Map String Int
 
--- A module of the program: where it sits in the tree of modules (the
--- root's path is empty), its own declarations' names and what its `use`s
+-- A module of the package, or of a package it depends on: which package
+-- (0 for its own, then each dependency's in turn), where it sits in that
+-- package's tree of modules (the root's path is empty), its own declarations' names and what its `use`s
 -- bring (kept here while another module is being renamed), its aliases for
 -- other modules (`use M as C`), what it gives others, each with how
 -- visible, and every meaning its `use`s bring each name, in order.
 @pub
-record Mod = { moPath : List String, moOwn : Scope, moImports : Scope, moAliases : Map String Int, moExports : Map String (Int, Visibility), moBrought : Map String (List Int) }
+record Mod = { moPackage : Int, moPath : List String, moOwn : Scope, moImports : Scope, moAliases : Map String Int, moExports : Map String (Int, Visibility), moBrought : Map String (List Int) }
 
 -- The renamer: `Renamer` of the Rust one. Its scopes are the module's own
 -- names (`rOwn`), what its `use`s bring (`rImports`), the scopes under
@@ -135,12 +136,18 @@ record Rn = {
   rOverloads : Ref Int,
   -- for a top-level name of a module other than the root, that module, as
   -- written before the name from outside (`Math` for `Math.double`)
-  rQualifiers : Ref (Map Int String)
+  rQualifiers : Ref (Map Int String),
+  -- the package's name, and those of the packages it depends on, in order
+  rPackage : Ref String,
+  rDeps : Ref (List String),
+  -- what C may call (`@export`): each definition, with the name C calls
+  -- it by
+  rExports : Ref (List (Int, String))
 }
 
 -- What a dotted path names: a module, a directory of modules with no module
--- of its own, or a name.
-data Target = ToModule Int | ToSpace (List String) | ToName Int
+-- of its own (in a package), or a name.
+data Target = ToModule Int | ToSpace Int (List String) | ToName Int
 
 use Target.*
 
@@ -279,6 +286,7 @@ strAppend : Int
 strAppend = 24
 
 -- `FIRST_USER_UNIQUE`.
+@pub
 firstUser : Int
 firstUser = 25
 
@@ -290,7 +298,7 @@ newRn u = Rn {
   rCtors = newRef M.empty, rCtorType = newRef M.empty, rTypeNames = newRef M.empty, rTwins = newRef M.empty, rTwinOf = newRef M.empty,
   rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
   rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rTypeVars = newRef M.empty, rPatValues = newRef M.empty, rInImplicit = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
-  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty }
+  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty, rPackage = newRef "Main", rDeps = newRef Nil, rExports = newRef Nil }
 
 -- A renamer that starts where `r` is: what renaming the prelude leaves,
 -- for each program to start from.
@@ -303,7 +311,7 @@ copyRn r = Rn {
   rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rDefaults = newRef (getRef r.rDefaults),
   rSupers = newRef (getRef r.rSupers), rMethods = newRef (getRef r.rMethods), rLinear = newRef (getRef r.rLinear),
   rInType = newRef (getRef r.rInType), rTypeVars = newRef (getRef r.rTypeVars), rPatValues = newRef (getRef r.rPatValues), rInImplicit = newRef (getRef r.rInImplicit), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
-  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers) }
+  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers), rPackage = newRef (getRef r.rPackage), rDeps = newRef (getRef r.rDeps), rExports = newRef (getRef r.rExports) }
 
 fresh : (r : Rn) -> Int ! Renames
 fresh r =
@@ -361,7 +369,7 @@ typeOn r yes =
 getMod : (r : Rn) -> (i : Int) -> Mod ! Renames
 getMod r i = case nth (getRef r.rMods) i of
   Just m -> m
-  Nothing -> Mod { moPath = Nil, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty }
+  Nothing -> Mod { moPackage = 0, moPath = Nil, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty }
 
 setMod : (r : Rn) -> (i : Int) -> (m : Mod) -> () ! Renames
 setMod r i m = setRef r.rMods (setNth (getRef r.rMods) i m)
@@ -538,30 +546,38 @@ noteTwin r ty = case (M.lookup ty (getRef r.rTypeNames), M.lookup ty (getRef r.r
 -- Modules and paths
 -- ---------------------------------------------------------------------------
 
-moduleAtFrom : (ms : List Mod) -> (path : List String) -> (i : Int) -> Maybe Int
-moduleAtFrom Nil path i = Nothing
-moduleAtFrom (m :: rest) path i = if sameStrings m.moPath path then Just i else moduleAtFrom rest path (i + 1)
+-- The module at this path in a package, if it has one: `module_at`.
+moduleAtFrom : (ms : List Mod) -> (pkg : Int) -> (path : List String) -> (i : Int) -> Maybe Int
+moduleAtFrom Nil pkg path i = Nothing
+moduleAtFrom (m :: rest) pkg path i = if m.moPackage == pkg and sameStrings m.moPath path then Just i else moduleAtFrom rest pkg path (i + 1)
 
--- Whether a module is under `path`, further down.
-anyUnder : (ms : List Mod) -> (path : List String) -> Bool
-anyUnder Nil path = False
-anyUnder (m :: rest) path = if lengthL m.moPath > lengthL path and startsWithL m.moPath path then True else anyUnder rest path
+-- Whether a module of the package is under `path`, further down.
+anyUnder : (ms : List Mod) -> (pkg : Int) -> (path : List String) -> Bool
+anyUnder Nil pkg path = False
+anyUnder (m :: rest) pkg path = if m.moPackage == pkg and lengthL m.moPath > lengthL path and startsWithL m.moPath path then True else anyUnder rest pkg path
 
--- What is at this path: a module, or failing that a directory with
--- modules in it.
-underRoot : (r : Rn) -> (path : List String) -> Maybe Target ! Renames
-underRoot r path =
+-- What is at this path under a package's root: a module, or failing that a
+-- directory with modules in it: `under_root`.
+underRoot : (r : Rn) -> (pkg : Int) -> (path : List String) -> Maybe Target ! Renames
+underRoot r pkg path =
   let ms = getRef r.rMods in
-  case moduleAtFrom ms path 0 of
+  case moduleAtFrom ms pkg path 0 of
     Just m -> Just (ToModule m)
-    Nothing -> if anyUnder ms path then Just (ToSpace path) else Nothing
+    Nothing -> if anyUnder ms pkg path then Just (ToSpace pkg path) else Nothing
+
+-- Where a dependency is among the packages, by its name (1 for the first).
+depIndex : (x : String) -> (deps : List String) -> (i : Int) -> Maybe Int
+depIndex x Nil i = Nothing
+depIndex x (d :: rest) i = if d == x then Just i else depIndex x rest (i + 1)
 
 -- May the current module see something of module `owner`'s, that is this
 -- visible?
 visible : (r : Rn) -> (owner : Int) -> (vis : Visibility) -> Bool ! Renames
 visible r owner vis =
   let c = current r in
-  if c < 0 then True
+  -- another package gives only what it makes `@pub`
+  if (getMod r owner).moPackage != 0 then (case vis of { Public -> True; _ -> False })
+  else if c < 0 then True
   else if getRef r.rVisMentioned then
     let from = (getMod r c).moPath in
     let own = (getMod r owner).moPath in
@@ -574,7 +590,7 @@ visible r owner vis =
 
 -- What a dotted path names: `resolve_path`. The first segment is a
 -- module's alias, a name in scope, the package's own name (its root
--- module), or a module under the root; a later one is a module's child,
+-- module), a module under the root, or a dependency's name (its root); a later one is a module's child,
 -- its export, or a type's constructor or field.
 resolvePath : (r : Rn) -> (segs : List String) -> Maybe Target ! Renames
 resolvePath r Nil = Nothing
@@ -590,16 +606,20 @@ firstTarget r first =
     Just m -> Just (ToModule m)
     Nothing -> (case lookup r first of
       -- the name a module of that name gives is the module's still
-      Just u -> (case underRoot r (first :: Nil) of
+      Just u -> (case underRoot r 0 (first :: Nil) of
         Just (ToModule m) ->
           if m != c and exportedUnique (getMod r m) first == Just u then Just (ToModule m) else Just (ToName u)
         _ -> Just (ToName u))
       Nothing ->
-        if first == "Main" and lengthL (getRef r.rMods) > 0 then
-          (case moduleAtFrom (getRef r.rMods) Nil 0 of { Just m -> Just (ToModule m); Nothing -> Just (ToSpace Nil) })
-        else (case underRoot r (first :: Nil) of
+        if first == getRef r.rPackage and lengthL (getRef r.rMods) > 0 then
+          (case moduleAtFrom (getRef r.rMods) 0 Nil 0 of { Just m -> Just (ToModule m); Nothing -> Just (ToSpace 0 Nil) })
+        else (case underRoot r 0 (first :: Nil) of
           Just t -> Just t
-          Nothing -> let _ = complain r in Nothing))
+          Nothing -> (case depIndex first (getRef r.rDeps) 1 of
+            Just k -> (case moduleAtFrom (getRef r.rMods) k Nil 0 of
+              Just m -> Just (ToModule m)
+              Nothing -> let _ = complain r in Nothing)
+            Nothing -> let _ = complain r in Nothing)))
 
 exportedUnique : (m : Mod) -> (x : String) -> Maybe Int
 exportedUnique m x = case M.lookup x m.moExports of
@@ -613,12 +633,12 @@ walkPath r (seg :: rest) at = case stepPath r seg at of
   Nothing -> Nothing
 
 stepPath : (r : Rn) -> (seg : String) -> (at : Target) -> Maybe Target ! Renames
-stepPath r seg (ToSpace path) = case underRoot r (snoc path seg) of
+stepPath r seg (ToSpace pkg path) = case underRoot r pkg (snoc path seg) of
   Just t -> Just t
   Nothing -> let _ = complain r in Nothing
 stepPath r seg (ToModule m) =
   let mo = getMod r m in
-  (case underRoot r (snoc mo.moPath seg) of
+  (case underRoot r mo.moPackage (snoc mo.moPath seg) of
     Just t -> Just t
     Nothing -> (case M.lookup seg mo.moExports of
       Just (u, vis) ->
@@ -645,7 +665,9 @@ stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
 memberOfNamesake : (r : Rn) -> (m : Int) -> (x : String) -> Maybe Int ! Renames
 memberOfNamesake r m x =
   let mo = getMod r m in
-  let name = lastOr "Main" mo.moPath in
+  let name = (case mo.moPath of
+      Nil -> if mo.moPackage == 0 then getRef r.rPackage else (case nth (getRef r.rDeps) (mo.moPackage - 1) of { Just d -> d; Nothing -> "" })
+      path -> lastOr "" path) in
   case M.lookup name mo.moExports of
     Just (t, vis) ->
       if visible r m vis then
@@ -685,7 +707,7 @@ importEach r ((x, u) :: rest) public =
 renameUse : (r : Rn) -> (u : Use) -> () ! Renames
 renameUse r (Use public path glob alias names) = case resolvePath r path of
   Nothing -> ()
-  Just (ToSpace p) -> complain r
+  Just (ToSpace k p) -> complain r
   Just (ToModule m) ->
     let c = current r in
     let _ = (case alias of
@@ -1727,7 +1749,18 @@ noteMarks r p Nil = ()
 noteMarks r p (Def eqs (Id x u) sig :: rest) =
   let _ = (if elemS x p.terminating then setRef r.rVouched (M.insert u True (getRef r.rVouched)) else ()) in
   let _ = (if elemS x p.hints then setRef r.rHinted (M.insert u True (getRef r.rHinted)) else ()) in
+  let _ = (case cNameOf x p.exports of
+      Just c -> if u >= 0 and notB (exported u (getRef r.rExports)) then setRef r.rExports (snoc (getRef r.rExports) (u, c)) else ()
+      Nothing -> ()) in
   noteMarks r p rest
+
+cNameOf : (x : String) -> (es : List (String, String)) -> Maybe String
+cNameOf x Nil = Nothing
+cNameOf x ((f, c) :: rest) = if f == x then Just c else cNameOf x rest
+
+exported : (u : Int) -> (es : List (Int, String)) -> Bool
+exported u Nil = False
+exported u ((v, c) :: rest) = if u == v then True else exported u rest
 
 -- The names of a program's data types, constructors, effects, operations
 -- and definitions (`decls`, which may be a `let`'s), all in the innermost
@@ -1857,7 +1890,7 @@ hasPath Nil path = False
 hasPath ((q, p) :: rest) path = if sameStrings q path then True else hasPath rest path
 
 newMod : (path : List String) -> Mod
-newMod path = Mod { moPath = path, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty }
+newMod path = Mod { moPackage = 0, moPath = path, moOwn = M.empty, moImports = M.empty, moAliases = M.empty, moExports = M.empty, moBrought = M.empty }
 
 newMods : (all : List (List String, Program)) -> List Mod
 newMods Nil = Nil
@@ -1956,12 +1989,27 @@ marked r (HBind (Id x u) ty rhs linear :: rest) =
 -- was wrong.
 @pub
 renameModule : (base : Rn) -> (p : Program) -> Maybe HModule ! Renames
-renameModule base p =
+renameModule base p = renamePackage base "Main" ((Nil, p) :: Nil) Nil firstUser
+
+-- A package renamed after the prelude (`rename_package`): every module of
+-- it at once, each with its path in the package (the root's empty, first),
+-- so that any may mention any other; what the packages it depends on give
+-- reached through their names, and only what they make `@pub`; its own
+-- things named from `first` on. `Nothing` if anything was wrong.
+@pub
+renamePackage : (base : Rn) -> (name : String) -> (modules : List (List String, Program)) -> (deps : List (String, PackageNames)) -> (first : Int) -> Maybe HModule ! Renames
+renamePackage base name modules deps first =
   let r = copyRn base in
-  let ms = lifted r ((Nil, p) :: Nil) 0 in
-  let _ = setRef r.rVisMentioned (mentionsVisibility p) in
-  let _ = setRef r.rMods (newMods ms) in
+  let _ = setRef r.rPackage name in
+  let ms = lifted r modules 0 in
+  let _ = setRef r.rVisMentioned (anyMentionsVisibility modules) in
+  let _ = setRef r.rMods (appendL (newMods ms) (depMods deps 1)) in
+  let _ = setRef r.rDeps (depNames deps) in
+  let _ = takeAllNames r deps in
+  let _ = (if getRef r.rNext < first then setRef r.rNext first else ()) in
   let _ = (if getRef r.rNext < firstUser then setRef r.rNext firstUser else ()) in
+  let own = getRef r.rNext in
+  let p = (case modules of { (path, root) :: more -> root; Nil -> emptyProgram }) in
   -- for the sake of one-liners, a root that is nothing but `let ... in
   -- body` is taken as those declarations and that body
   let rootDecls = (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> ds; (ds, e) -> ds }) in
@@ -1975,4 +2023,117 @@ renameModule base p =
   let _ = useModules r ms 0 in
   let w = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
   if getRef r.rErrs > 0 then Nothing
-  else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers })
+  else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers,
+    mpackage = name, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports })
+
+emptyProgram : Program
+emptyProgram = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil, exports = Nil }
+
+anyMentionsVisibility : (ms : List (List String, Program)) -> Bool ! Div
+anyMentionsVisibility Nil = False
+anyMentionsVisibility ((path, p) :: rest) = if mentionsVisibility p then True else anyMentionsVisibility rest
+
+-- The modules of the packages depended on, the `k`th's and on, with what
+-- each gives.
+depMods : (deps : List (String, PackageNames)) -> (k : Int) -> List Mod
+depMods Nil k = Nil
+depMods ((x, names) :: rest) k = appendL (modsOf k names.pnExports names.pnModules) (depMods rest (k + 1))
+
+modsOf : (k : Int) -> (exports : List (List String, String, Int, Visibility)) -> (paths : List (List String)) -> List Mod
+modsOf k exports Nil = Nil
+modsOf k exports (path :: rest) = { newMod path | moPackage = k, moExports = exportsAt path exports M.empty } :: modsOf k exports rest
+
+exportsAt : (path : List String) -> (all : List (List String, String, Int, Visibility)) -> (acc : Map String (Int, Visibility)) -> Map String (Int, Visibility)
+exportsAt path Nil acc = acc
+exportsAt path ((m, x, u, vis) :: rest) acc = exportsAt path rest (if sameStrings m path then M.insert x (u, vis) acc else acc)
+
+depNames : (deps : List (String, PackageNames)) -> List String
+depNames Nil = Nil
+depNames ((x, names) :: rest) = x :: depNames rest
+
+-- What the packages depended on say of their types, effects, records and
+-- traits: `take_names`.
+takeAllNames : (r : Rn) -> (deps : List (String, PackageNames)) -> () ! Renames
+takeAllNames r Nil = ()
+takeAllNames r ((x, names) :: rest) =
+  let _ = takeTypes r names.pnTypes in
+  let _ = setRef r.rEffectOps (insertAll names.pnEffectOps (getRef r.rEffectOps)) in
+  let _ = setRef r.rFields (insertAll names.pnFields (getRef r.rFields)) in
+  let _ = setRef r.rDefaults (insertAll names.pnDefaults (getRef r.rDefaults)) in
+  let _ = setRef r.rSupers (insertAll names.pnSupers (getRef r.rSupers)) in
+  let _ = setRef r.rMethods (insertAll names.pnMethods (getRef r.rMethods)) in
+  takeAllNames r rest
+
+insertAll : {a : Type} -> (ps : List (Int, a)) -> (m : Map Int a) -> Map Int a
+insertAll Nil m = m
+insertAll ((k, v) :: rest) m = insertAll rest (M.insert k v m)
+
+takeTypes : (r : Rn) -> (ts : List (Int, String, List (String, Int))) -> () ! Renames
+takeTypes r Nil = ()
+takeTypes r ((u, x, cs) :: rest) =
+  let _ = setRef r.rCtors (M.insert u cs (getRef r.rCtors)) in
+  let _ = noteCtorTypes r u cs in
+  let _ = setRef r.rTypeNames (M.insert u x (getRef r.rTypeNames)) in
+  let _ = noteTwin r u in
+  takeTypes r rest
+
+-- What the package gives the packages that depend on it.
+namesGiven : (r : Rn) -> (ms : List (List String, Program)) -> (own : Int) -> (ds : List HData) -> (es : List HEffect) -> PackageNames ! Renames
+namesGiven r ms own ds es = PackageNames {
+  pnModules = pathsOf ms,
+  pnExports = exportsOf (takeL (lengthL ms) (getRef r.rMods)),
+  pnTypes = ownTypes r own ds,
+  pnEffectOps = ownOps r own es,
+  pnFields = ownIn own (dataUniques ds) (getRef r.rFields),
+  pnDefaults = ownIn own (dataUniques ds) (getRef r.rDefaults),
+  pnSupers = ownIn own (dataUniques ds) (getRef r.rSupers),
+  pnMethods = ownMethods own (M.toList (getRef r.rMethods)) }
+
+pathsOf : (ms : List (List String, Program)) -> List (List String)
+pathsOf Nil = Nil
+pathsOf ((path, p) :: rest) = path :: pathsOf rest
+
+takeL : {a : Type} -> (n : Int) -> (xs : List a) -> List a
+takeL n Nil = Nil
+takeL n (x :: rest) = if n <= 0 then Nil else x :: takeL (n - 1) rest
+
+exportsOf : (ms : List Mod) -> List (List String, String, Int, Visibility)
+exportsOf Nil = Nil
+exportsOf (m :: rest) = appendL (exportsOne m.moPath (M.toList m.moExports)) (exportsOf rest)
+
+exportsOne : (path : List String) -> (xs : List (String, (Int, Visibility))) -> List (List String, String, Int, Visibility)
+exportsOne path Nil = Nil
+exportsOne path ((x, (u, vis)) :: rest) = (path, x, u, vis) :: exportsOne path rest
+
+dataUniques : (ds : List HData) -> List Int
+dataUniques Nil = Nil
+dataUniques (d :: rest) = (case d.hname of { Id x u -> u }) :: dataUniques rest
+
+ownTypes : (r : Rn) -> (own : Int) -> (ds : List HData) -> List (Int, String, List (String, Int)) ! Renames
+ownTypes r own Nil = Nil
+ownTypes r own (d :: rest) = case d.hname of
+  Id x u ->
+    if u >= own then (case M.lookup u (getRef r.rCtors) of
+      Just cs -> (u, x, cs) :: ownTypes r own rest
+      Nothing -> ownTypes r own rest)
+    else ownTypes r own rest
+
+ownOps : (r : Rn) -> (own : Int) -> (es : List HEffect) -> List (Int, List (String, Int)) ! Renames
+ownOps r own Nil = Nil
+ownOps r own (HEffect (Id x u) ps ops :: rest) =
+  if u >= own then (case M.lookup u (getRef r.rEffectOps) of
+    Just os -> (u, os) :: ownOps r own rest
+    Nothing -> ownOps r own rest)
+  else ownOps r own rest
+
+ownIn : {a : Type} -> (own : Int) -> (us : List Int) -> (m : Map Int a) -> List (Int, a)
+ownIn own Nil m = Nil
+ownIn own (u :: rest) m =
+  if u >= own then (case M.lookup u m of
+    Just v -> (u, v) :: ownIn own rest m
+    Nothing -> ownIn own rest m)
+  else ownIn own rest m
+
+ownMethods : (own : Int) -> (ms : List (Int, (Int, Int, Int))) -> List (Int, (Int, Int, Int))
+ownMethods own Nil = Nil
+ownMethods own ((m, info) :: rest) = if m >= own then (m, info) :: ownMethods own rest else ownMethods own rest
