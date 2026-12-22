@@ -420,6 +420,12 @@ const RENAME_CORNERS: &[&str] = &[
     // `of` and `handle` as names: functions, parameters, fields, an operation
     "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
+    // a signature again starts another definition (a duplicate); one of another name between equations does not; one after its definition is its
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\nstep : Int -> Int -> Int ! Div\nstep n acc = loop (n - 1) acc\n1",
+    "f : Int -> Int\nf 0 = 1\nf n = n\nf : Int -> Int -> Int\nf 0 m = m\nf n m = n",
+    "f : Int -> Int\nf 0 = 1\ng : Int\nf n = n\ng = 2",
+    "f x = x + 1\nf : Int -> Int\ng : Int\ng = 1\ng : Int",
+    "f x = x + 1\ng = f 1\nf : Int -> Int",
     // views: `...` renamed again, the equation's names beneath
     "g : Int -> Bool\ng n = True\nf : Int -> Int\nf n with g n\n  ... | True = n\n  f m | False = n",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k",
@@ -515,6 +521,8 @@ const SCC_CORNERS: &[&str] = &[
     "data A = A (So (intGt 1 2)) B\ndata B = B (So (intNe 1 2)) A\nsize : A -> Int\nsize a = 1",
     // a data type that mentions a constant
     "k = 1\ndata D = D (So (intNe k 2))\nf : D -> Int\nf d = k",
+    // a recursion through one with a parameter left to its body, which calls a chain
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
     // a `with`'s scrutinee defined after it; a match pattern used before it is defined; a `with` in a recursive group
     "f : Int -> Int\nf n with g n\n  ... | True = 1\n  ... | False = 2\ng : Int -> Bool\ng n = n == 0",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\nname : Nat -> Int\nname two = 1\nname _ = 0\n@match_pattern\ntwo : Nat\ntwo = S (S Z)",
@@ -738,6 +746,14 @@ const TYPE_CORNERS: &[&str] = &[
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
+    // a recursion that says `! Div`, one of it with a parameter left to its body
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
+    // a recursion through a chain that never calls back, ending and not
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop (n - 1) (h3 acc)\n1",
+    "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int\nloop n acc = if n <= 0 then acc else loop n (h3 acc)\n1",
+    // a recursion found wrong is not also said to go on; one that says
+    // nothing, with a parameter left to its body, is
+    "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
 ];
 
 /// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
