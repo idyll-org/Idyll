@@ -96,6 +96,9 @@ bindUnique (HBind x ty r lin) = idUnique x
 bindText : (b : HBind) -> String
 bindText (HBind x ty r lin) = idText x
 
+bindId : (b : HBind) -> Id
+bindId (HBind x ty r lin) = x
+
 -- What `@terminating` and `@hint` say, and the names of the traits'
 -- methods.
 noteFlags : (t : Tc) -> (bs : List (HBind, Bool, Bool)) -> () ! Checks
@@ -475,20 +478,28 @@ dump : (t : Tc) -> (o : Ordered) -> (bodyType : Maybe Core) -> String ! Checks
 dump t o bodyType =
   let lin = o.oModule.mlinear in
   let rec = getRef t.recorded in
-  let datas = dataLines lin rec o.oModule.mdatas in
-  let binds = V.appendL (effectLines lin rec o.oModule.meffects) (bindLines lin rec (allBinds o.oGroups)) in
+  let q = o.oModule.mqualifiers in
+  let datas = dataLines q lin rec o.oModule.mdatas in
+  let binds = V.appendL (effectLines q lin rec o.oModule.meffects) (bindLines q lin rec (allBinds o.oGroups)) in
   let body = (case bodyType of { Just ty -> ("body : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil }) in
   let errors = errorLines (getRef t.errors) in
   let lines = sortLines (V.appendL datas (V.appendL binds (V.appendL body errors))) in
   let text = S.join "\n" lines in
   if S.contains C.unsure text then "(unsupported printing)" else text
 
-dataLines : (lin : Bool) -> (rec : Map Int Core) -> (ds : List HData) -> List String ! Div
-dataLines lin rec Nil = Nil
-dataLines lin rec (d :: rest) =
-  let name = idText d.hname in
+-- A name as the dump writes it: one of a module other than the root under
+-- that module's.
+qualified : (q : Map Int String) -> (x : Id) -> String
+qualified q x = case M.lookup (idUnique x) q of
+  Just m -> m ++ "." ++ idText x
+  Nothing -> idText x
+
+dataLines : (q : Map Int String) -> (lin : Bool) -> (rec : Map Int Core) -> (ds : List HData) -> List String ! Div
+dataLines q lin rec Nil = Nil
+dataLines q lin rec (d :: rest) =
+  let name = qualified q d.hname in
   let own = (case M.lookup (idUnique d.hname) rec of { Just ty -> (name ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil }) in
-  V.appendL own (V.appendL (ctorLines lin rec name d.hctors) (dataLines lin rec rest))
+  V.appendL own (V.appendL (ctorLines lin rec name d.hctors) (dataLines q lin rec rest))
 
 ctorLines : (lin : Bool) -> (rec : Map Int Core) -> (dname : String) -> (cs : List (Id, HCtor)) -> List String ! Div
 ctorLines lin rec dname Nil = Nil
@@ -496,23 +507,23 @@ ctorLines lin rec dname ((c, shape) :: rest) = case M.lookup (idUnique c) rec of
   Just ty -> (dname ++ "." ++ idText c ++ " : " ++ C.showCore lin ty) :: ctorLines lin rec dname rest
   Nothing -> ctorLines lin rec dname rest
 
-effectLines : (lin : Bool) -> (rec : Map Int Core) -> (es : List HEffect) -> List String ! Div
-effectLines lin rec Nil = Nil
-effectLines lin rec (HEffect x ps ops :: rest) =
-  let own = (case M.lookup (idUnique x) rec of { Just ty -> (idText x ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil }) in
-  V.appendL own (V.appendL (opLines lin rec ops) (effectLines lin rec rest))
+effectLines : (q : Map Int String) -> (lin : Bool) -> (rec : Map Int Core) -> (es : List HEffect) -> List String ! Div
+effectLines q lin rec Nil = Nil
+effectLines q lin rec (HEffect x ps ops :: rest) =
+  let own = (case M.lookup (idUnique x) rec of { Just ty -> (qualified q x ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil }) in
+  V.appendL own (V.appendL (opLines q lin rec ops) (effectLines q lin rec rest))
 
-opLines : (lin : Bool) -> (rec : Map Int Core) -> (ops : List HOp) -> List String ! Div
-opLines lin rec Nil = Nil
-opLines lin rec (HOp x many ty :: rest) = case M.lookup (idUnique x) rec of
-  Just ty2 -> (idText x ++ " : " ++ C.showCore lin ty2) :: opLines lin rec rest
-  Nothing -> opLines lin rec rest
+opLines : (q : Map Int String) -> (lin : Bool) -> (rec : Map Int Core) -> (ops : List HOp) -> List String ! Div
+opLines q lin rec Nil = Nil
+opLines q lin rec (HOp x many ty :: rest) = case M.lookup (idUnique x) rec of
+  Just ty2 -> (qualified q x ++ " : " ++ C.showCore lin ty2) :: opLines q lin rec rest
+  Nothing -> opLines q lin rec rest
 
-bindLines : (lin : Bool) -> (rec : Map Int Core) -> (bs : List (HBind, Bool, Bool)) -> List String ! Div
-bindLines lin rec Nil = Nil
-bindLines lin rec ((b, v, h) :: rest) = case M.lookup (bindUnique b) rec of
-  Just ty -> (bindText b ++ " : " ++ C.showCore lin ty) :: bindLines lin rec rest
-  Nothing -> bindLines lin rec rest
+bindLines : (q : Map Int String) -> (lin : Bool) -> (rec : Map Int Core) -> (bs : List (HBind, Bool, Bool)) -> List String ! Div
+bindLines q lin rec Nil = Nil
+bindLines q lin rec ((b, v, h) :: rest) = case M.lookup (bindUnique b) rec of
+  Just ty -> (qualified q (bindId b) ++ " : " ++ C.showCore lin ty) :: bindLines q lin rec rest
+  Nothing -> bindLines q lin rec rest
 
 errorLines : (es : List String) -> List String
 errorLines Nil = Nil

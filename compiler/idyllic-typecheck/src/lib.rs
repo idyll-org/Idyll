@@ -840,8 +840,11 @@ impl TypeError {
                     .label(here, format!("the type of this function is inferred, so nothing holds it to {name}'s second grade"))
                     .help("give the function a signature")
             }
-            TypeErrorKind::NumberTooLarge { number, ty } => Diagnostic::error(format!("{number} does not fit in an {ty}"))
-                .label(here, format!("an {ty} is from {}", number_range(ty))),
+            TypeErrorKind::NumberTooLarge { number, ty } => {
+                // "an Int8", but "a UInt8": said as "you-int"
+                let a = if ty.starts_with('I') { "an" } else { "a" };
+                Diagnostic::error(format!("{number} does not fit in {a} {ty}")).label(here, format!("{a} {ty} is from {}", number_range(ty)))
+            }
             TypeErrorKind::NegativeNumber { number, ty } => Diagnostic::error(format!("{number} is negative, and a {ty} cannot be"))
                 .label(here, format!("a {ty} is a count, from 0 up")),
             TypeErrorKind::GradeTooLarge => {
