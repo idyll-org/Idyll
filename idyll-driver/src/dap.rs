@@ -547,11 +547,13 @@ fn hand_over(launched: Launched, front: Front, input: BufReader<std::io::Stdin>,
     // Glade's, to the editor
     let mut from_glade = BufReader::new(from_glade);
     let mut swallowed = false;
+    let mut answered = false;
     while let Some(mut msg) = read_message(&mut from_glade) {
         if !swallowed && msg["type"] == "response" && msg["command"] == "initialize" && msg["request_seq"] == replayed {
             swallowed = true;
             continue;
         }
+        answered |= msg["type"] == "response" && msg["command"] == "launch";
         if offset > 0
             && let Some(n) = msg["seq"].as_i64()
         {
@@ -562,7 +564,24 @@ fn hand_over(launched: Launched, front: Front, input: BufReader<std::io::Stdin>,
         }
     }
     let _ = child.kill();
-    let _ = child.wait();
+    let status = child.wait();
+    if !answered {
+        // It ended without a word about the launch: a `glade` from before
+        // its debugger, which refuses `dap`, or one that failed.
+        let how = match status {
+            Ok(s) => format!("it ended ({s})"),
+            Err(e) => format!("it could not be waited for: {e}"),
+        };
+        let message = format!(
+            "`{} dap` did not start a debugger: {how} without answering. A `glade` older than its \
+             debugger has no `dap`: install a newer one (`idyllup update`), or name one with IDYLL_GLADE",
+            glade.display()
+        );
+        front.event(&mut out, "output", json!({ "category": "stderr", "output": format!("{message}\n") }));
+        front.fail(&mut out, &launched.launch, &message);
+        front.event(&mut out, "terminated", json!({}));
+        return Err(message);
+    }
     Ok(())
 }
 

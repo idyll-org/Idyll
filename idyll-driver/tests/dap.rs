@@ -54,7 +54,12 @@ struct Session {
 
 impl Session {
     fn start(dir: &Path) -> Session {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
+        Session::start_with(dir, Command::new(env!("CARGO_BIN_EXE_idyll")))
+    }
+
+    /// The same, with what `command` (an `idyll`) has set already.
+    fn start_with(dir: &Path, mut command: Command) -> Session {
+        let mut child = command
             .arg("dap")
             .current_dir(dir)
             .env("IDYLL_HOME", dir.join("home"))
@@ -325,6 +330,29 @@ fn a_release_build_is_refused_as_one_that_cannot_be_debugged() {
     assert_eq!(answer["success"], false, "{answer}");
     assert!(answer["message"].as_str().unwrap().contains("on Silo"), "{answer}");
     s.end();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A `glade` from before its debugger, which refuses `dap` as the nightly
+/// before Glade's debugger does: the launch fails, saying so, rather than
+/// the session ending with no answer.
+#[cfg(unix)]
+#[test]
+fn a_glade_with_no_debugger_is_a_launch_that_fails_saying_so() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = package("old-glade", PROGRAM);
+    let fake = dir.join("glade");
+    std::fs::write(&fake, "#!/bin/sh\necho \"error: unrecognized subcommand '$1'\" >&2\nexit 2\n").unwrap();
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"));
+    child.env("IDYLL_GLADE", &fake);
+    let mut s = Session::start_with(&dir, child);
+    s.initialize();
+    let seq = s.send("launch", json!({ "program": dir }));
+    let answer = s.until("launch", |m| m["type"] == "response" && m["request_seq"] == seq);
+    assert_eq!(answer["success"], false, "{answer}");
+    assert!(answer["message"].as_str().unwrap().contains("has no `dap`"), "{answer}");
+    s.event("terminated");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
