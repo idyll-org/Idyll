@@ -58,6 +58,9 @@ data HTerm
   | HSeqNil
   | HSeqCons HTerm HTerm
   | HArray (List HTerm)
+  -- `{ e | x = v }` of several records with the fields named: what is
+  -- updated, and the update for each record, by its type
+  | HUpdate HTerm (List (Id, HTerm))
 
 -- A handler's clause: the operation (none for `return`), its parameters,
 -- and what it does.
@@ -207,6 +210,11 @@ term (HHandle e hs) = sx ("handle" :: term e :: handlers hs)
 term HSeqNil = "nil"
 term (HSeqCons h tl) = sx ("cons" :: term h :: term tl :: Nil)
 term (HArray es) = sx ("array" :: terms es)
+term (HUpdate e us) = sx ("update" :: term e :: updates us)
+
+updates : (us : List (Id, HTerm)) -> List String ! Div
+updates Nil = Nil
+updates ((r, u) :: rest) = sx (ident r :: term u :: Nil) :: updates rest
 
 handlers : (hs : List HHandler) -> List String ! Div
 handlers Nil = Nil

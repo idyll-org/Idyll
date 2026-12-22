@@ -1584,6 +1584,7 @@ infer t ctx e =
       HLit (LInt k) -> if k >= 0 then (CType k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
       _ -> let _ = err t "LevelNotANumber" in failed)
     HLit l -> (CLit l, VLitTy (C.litBuiltin l), uNone)
+    HUpdate u us -> beyond t "an update of a field more than one record has"
     HSearch ->
       let tyv = eval t ctx.env (freshMeta t ctx "what to look for") in
       (autoArgument t ctx tyv, tyv, uNone)

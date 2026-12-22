@@ -49,13 +49,19 @@ pub fn scc_module_with(m: Module, extra: &[(usize, usize)]) -> Module {
     for &(user, hint) in extra {
         needs.entry(user).or_default().push(hint);
     }
+    // (a name with more than one meaning mentions every one of them: any
+    // may be the one the checker takes, so each comes before it)
+    // (wherever it is written: in a definition, a type, or the body)
+    MEANINGS.with(|ms| *ms.borrow_mut() = m.overloads.clone());
     let groups = m.groups.into_iter().flat_map(|g| scc_groups_with(vec![g], &hints, &early, &needs)).collect();
     // (and a `let` in a type is put in order as one anywhere is)
     let datas = order_datas(m.datas.into_iter().map(scc_data).collect());
     let effects = m.effects.into_iter().map(scc_effect).collect();
     let natives = m.natives.into_iter().map(|n| NativeDecl { ty: scc_term(n.ty), ..n }).collect();
+    let body = m.body.map(scc_term);
+    MEANINGS.with(|ms| ms.borrow_mut().clear());
     let (datas, data_after, groups) = interleave(datas, groups);
-    Module { groups, datas, effects, natives, data_after, body: m.body.map(scc_term), ..m }
+    Module { groups, datas, effects, natives, data_after, body, ..m }
 }
 
 /// Parameters, their kinds' `let`s in order.
@@ -242,6 +248,7 @@ pub fn scc_term(t: Term) -> Term {
         Search => Search,
         SeqCons(h, t) => SeqCons(Box::new(scc_term(*h)), Box::new(scc_term(*t))),
         ArrayLit(items) => ArrayLit(items.into_iter().map(scc_term).collect()),
+        Update(e, alts) => Update(Box::new(scc_term(*e)), alts.into_iter().map(|(r, alt)| (r, scc_term(alt))).collect()),
         Ann(e, a) => Ann(Box::new(scc_term(*e)), Box::new(scc_term(*a))),
         Range(lo, hi) => Range(Box::new(scc_term(*lo)), Box::new(scc_term(*hi))),
         Pi(x, icit, g, dom, cod) => {
@@ -481,13 +488,21 @@ fn free_uniques_bind(b: &Bind) -> HashSet<usize> {
     s
 }
 
-/// Free name uniques of a term (uses of names not bound within it).
+std::thread_local! {
+    /// The meanings of the module's overloaded names, by node, while its
+    /// groups are put in order (see [`idyllic_hir::Module::overloads`]).
+    static MEANINGS: std::cell::RefCell<HashMap<idyllic_hir::NodeId, Vec<usize>>> = Default::default();
+}
+
+/// Free name uniques of a term (uses of names not bound within it): of an
+/// overloaded name, while a module's groups are put in order, each meaning.
 pub fn free_uniques(t: &Term) -> HashSet<usize> {
     fn go(t: &Term, out: &mut HashSet<usize>) {
         use TermKind::*;
         match &t.kind {
             Type | Hole | Goal(_) | Omitted | Inf | Lit(_) | SeqNil | Search => {}
             Var(i) => {
+                MEANINGS.with(|ms| out.extend(ms.borrow().get(&t.id).into_iter().flatten().copied()));
                 if let Some(u) = i.unique {
                     out.insert(u);
                 }
@@ -498,6 +513,8 @@ pub fn free_uniques(t: &Term) -> HashSet<usize> {
             }
             BoxIntro(a) => go(a, out),
             ArrayLit(items) => items.iter().for_each(|e| go(e, out)),
+            // (what is updated is in each record's update)
+            Update(_, alts) => alts.iter().for_each(|(_, alt)| go(alt, out)),
             LetBox(x, e, body) => {
                 go(e, out);
                 let mut inner = HashSet::new();

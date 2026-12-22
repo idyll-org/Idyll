@@ -168,3 +168,9 @@ insertWith f key val (Node l at x r) = case compare key at of
 foldr : {k v b : Type} -> {auto o : Ord k} -> (f : ((key : k) -> (val : v) -> (acc : b) -> b ! e)) -> (z : b) -> (m : Map k v) -> b ! e
 foldr f z Tip = z
 foldr f z (Node l key val r) = foldr f (f key val (foldr f z r)) l
+
+-- `f key val` of each entry, in key order, for what it does.
+@pub
+forEach : {k v : Type} -> {auto o : Ord k} -> (f : ((key : k) -> (val : v) -> () ! e)) -> (m : Map k v) -> () ! e
+forEach f Tip = ()
+forEach f (Node l key val r) = let u = forEach f l in let w = f key val in forEach f r

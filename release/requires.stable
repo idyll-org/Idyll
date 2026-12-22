@@ -1,0 +1,7 @@
+# What a stable build of Idyll runs on: the Glade and Silo it was built and
+# tested with, each a version released under its own tag (vX.Y.Z), which
+# idyllup installs beside it. release.yml refuses to publish a version whose
+# runtimes here are not released. Edge and nightly builds take
+# release/requires instead.
+glade 0.1.0
+silo 0.1.0

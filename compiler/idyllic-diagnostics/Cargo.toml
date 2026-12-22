@@ -9,3 +9,4 @@ authors.workspace = true
 [dependencies]
 idyllic-span.workspace = true
 ariadne.workspace = true
+serde.workspace = true

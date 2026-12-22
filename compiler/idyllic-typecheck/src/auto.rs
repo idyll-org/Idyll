@@ -63,6 +63,29 @@ impl Checker {
         }
     }
 
+    /// The same, searched for at once even if `wanted` is not known yet,
+    /// when exactly one hint could be it by its head (`Sequence (Vector
+    /// ?a)`, which only `Sequence (Vector a)` could give), so that what
+    /// that hint says is known from here on: what a sequence literal's
+    /// elements are (see [`sequences`](super::sequences)). Otherwise, as
+    /// `auto_argument`.
+    pub(super) fn auto_argument_by_head(&mut self, ctx: &Ctx, node: NodeId, wanted: VTy) -> Rc<Core> {
+        if self.known(ctx, &wanted) {
+            return self.auto_argument(ctx, node, wanted);
+        }
+        // (what is wanted has metas of its own, which a try that fails
+        // could have solved: so it is tried on what a copy can restore)
+        let saved = self.clone();
+        let before = self.errors.len();
+        match self.search(ctx, node, &wanted, 0) {
+            Ok(found) if self.errors.len() == before => found,
+            _ => {
+                *self = saved;
+                self.auto_argument(ctx, node, wanted)
+            }
+        }
+    }
+
     /// Whether a type is known enough to search for: no meta left in it.
     fn known(&self, ctx: &Ctx, ty: &VTy) -> bool {
         let quoted = self.quote(ctx.lvl, ty.clone());
