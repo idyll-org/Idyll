@@ -32,7 +32,7 @@ use idyllic_builtins::{Builtin, Prim, FIRST_USER_UNIQUE};
 use idyllic_diagnostics::Diagnostic;
 use idyllic_hir::{self as hir, Ident, NodeId, SpanTable};
 use idyllic_span::{Span, Spanned};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RenameError {
@@ -237,6 +237,11 @@ struct Renamer {
     /// whether what is being renamed is a type: a signature, an
     /// annotation, a function type, a constructor's fields
     in_type: bool,
+    /// The type variables a signature quantifies over (a binder of it
+    /// whose type is a universe, a function to one, or left for the
+    /// checker): in a type they are what their names mean, though a value
+    /// of the same name is bound nearer, as a pattern's may be.
+    type_vars: HashSet<usize>,
     /// each effect's operations, by its unique: naming the effect in a `use`
     /// brings them too
     effect_ops: HashMap<usize, Vec<(String, usize)>>,
@@ -600,6 +605,7 @@ impl Renamer {
             linear_package: false,
             linear: false,
             in_type: false,
+            type_vars: HashSet::new(),
             effect_ops: HashMap::new(),
             package: package.to_string(),
             modules: Vec::new(),
@@ -1094,6 +1100,20 @@ impl Renamer {
             return self.use_qualified(name);
         }
         let found = self.lookup(&name.node);
+        // in a type, a type variable is not hidden by a value of its name:
+        // `(acc : m)` in an alternative `Just m -> ..` of a definition whose
+        // signature quantifies over `m` is the type
+        let found = match found {
+            Some(u) if self.in_type && !self.type_vars.contains(&u) => self
+                .scopes
+                .iter()
+                .rev()
+                .filter_map(|s| s.get(&name.node))
+                .map(|&(u, _)| u)
+                .find(|u| self.type_vars.contains(u))
+                .or(found),
+            _ => found,
+        };
         if found.is_none() {
             // a constructor, written as if it were in scope
             let types: Vec<String> = self.constructor_types(&name.node);
@@ -2262,13 +2282,28 @@ impl Renamer {
     /// ScopedTypeVariables).
     fn scope_quantified(&mut self, ty: Option<&hir::Term>) {
         let mut quantified = ty;
-        while let Some(hir::Term { id, kind: hir::TermKind::Pi(Some(x), Icit::Implicit | Icit::Auto, _, _, cod) }) = quantified {
+        while let Some(hir::Term { id, kind: hir::TermKind::Pi(Some(x), Icit::Implicit | Icit::Auto, _, dom, cod) }) = quantified {
             if let Some(u) = x.unique {
                 let span = self.spans.get(*id).unwrap_or(Span::at(0));
                 self.scopes.last_mut().expect("scope stack is never empty").insert(x.text.clone(), (u, span));
+                if is_kind(dom) {
+                    self.type_vars.insert(u);
+                }
             }
             quantified = Some(cod);
         }
+    }
+}
+
+/// Whether a binder's type, as renamed, makes it a type variable: a
+/// universe, a function to one, or nothing written, as for a name a
+/// signature binds for you.
+fn is_kind(t: &hir::Term) -> bool {
+    match &t.kind {
+        hir::TermKind::Type | hir::TermKind::Omitted => true,
+        hir::TermKind::App(f, _) => matches!(f.kind, hir::TermKind::Type),
+        hir::TermKind::Pi(_, _, _, _, cod) => is_kind(cod),
+        _ => false,
     }
 }
 

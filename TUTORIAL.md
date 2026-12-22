@@ -854,7 +854,12 @@ The grade is part of the type, so a caller sees it, and the tighter it is
 the more a caller may pass: something it may use only once can go where
 `inc` takes its argument, and not where `double` takes its. A function
 whose grades are tighter than another's fits where that one is wanted,
-as `inc` does where `Int -> Int` is. Recursion is worked out too: a
+as `inc` does where `Int -> Int` is; so does one with fewer effects than
+are allowed. It fits inside a data type too, where the type holds what
+it is made of (uses its parameter only to the right of every arrow of a
+field): `Just inc` is a `Maybe (Int -> Int)`, and a list or an array of
+functions may hold some whose grades are tighter or rows smaller than
+its type says. Not inside a `Ref`, which may be written to. Recursion is worked out too: a
 parameter used in one equation and handed on unchanged to the recursion
 in another is used once, so `plus` below takes both its arguments
 linearly. A function of functions, like `twice f x = f (f x)`, uses `x`
@@ -1446,7 +1451,10 @@ Things to know:
   ```
 
 - The variables a signature binds implicitly are in scope in the equation,
-  so its annotations can mention them: `id x = (x : a)`.
+  so its annotations can mention them: `id x = (x : a)`. A pattern may bind
+  a value of the same name, but in a type the name is still the type
+  variable: in `Just m -> (\(acc : m) -> acc) m`, of a definition whose
+  signature quantifies over `m`, `acc` is an `m` and is given the value.
 - A pattern is a name, `x`; a name with its type and maybe a grade,
   `(x : [2] Int)`; or `[x]`, which [opens a box](#boxes).
 - A signature needs an equation, and a name can only be defined once:
@@ -3002,6 +3010,14 @@ Type) where get : () -> s; put : s -> ()`. A handler that returns a
 function threads the state through, calling `k` with the state still to
 come.
 
+A row has one of each effect, whatever its parameters: an operation is
+told apart by its name, so a handler of `State String` around a
+computation that also had `State Int` would answer the `get`s of both.
+`{State String, State Int}` is an error, written or worked out from what
+a body does (`a row has one State at most`), and so is `{State s, State
+t}` of two type variables; `{State _, State Int}` is the one `State Int`.
+Two states are one state of a pair, or an effect of each.
+
 ### Effect polymorphism
 
 A row can end in a variable, which stands for whatever else there is.
@@ -3147,7 +3163,7 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | --- | --- |
 | `Console` | `putStr : String -> ()`, `putErr : String -> ()` (to standard error), `readLine : () -> Maybe String` |
 | `Stdin` | `readExact : Int -> Maybe String`: exactly so many bytes of input, as text, or `Nothing` if it ends first (a message framed by its length, as the Language Server Protocol's are) |
-| `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool` |
+| `Fs` | `readToString : String -> Result String String`; `writeString`, `appendString : String -> String -> Result String ()` (a path, then the text); `removeFile`, `createDir`, `createDirAll`, `removeDir`, `removeDirAll : String -> Result String ()`; `rename : String -> String -> Result String ()`; `copy : String -> String -> Result String Int` (how many bytes it copied); `listDir : String -> Result String (Array String)`; `exists`, `isFile`, `isDir : String -> Bool`. Each takes its strings at `[]`, so a handler may look at a path as often as it likes before passing the operation on |
 | `Process` | `exit : Int -> ()`, `currentPid : () -> Int`, `argv : () -> Array String`, `getEnv : String -> Maybe String`, `setEnv : String -> String -> ()`, `removeEnv : String -> ()`, `isTerminal : Int -> Bool`; `spawnCaptured` and `spawnInherited`, which run another program to its end (`Std.Process`'s `run` is the way to call them) |
 | `Random` | `nextInt : () -> Int`, `intBetween : Int -> Int -> Int` (from the first, up to but not including the second), `nextSeed : () -> Int` (`Std.Random` has the rest: a seeded generator, `nextFloat`, shuffling) |
 | `Entropy` | `secureBytes : Int -> Array UInt8`, that many bytes from the operating system's secure generator, for keys, nonces and tokens: never seeded, so no handler of `Random` answers it (`Std.Random` has `secureToken`, `secureInt` and `secureBetween` over it; see [Secure randomness](#secure-randomness)) |
@@ -4783,6 +4799,7 @@ carries on after an error, so one input can report several problems.
 | `cannot tell whether this pattern applies` | matching needs two indices to be equal, and they neither compute to the same thing nor to different constructors |
 | `not impossible`, `dot pattern does not match` | an `impossible` or `.e` that matching doesn't bear out |
 | `effects not allowed` | something has effects the type it is checked against doesn't allow; with no row, a type allows none |
+| `a row has one State at most` | a row with one effect at two different parameters, `{State String, State Int}`; see [Your own effects](#your-own-effects) |
 | `f may not terminate` | a recursion the termination checker can't see ending, whose type doesn't say `! Div` |
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |

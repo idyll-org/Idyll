@@ -185,3 +185,21 @@ fn a_vector_literal_is_no_pattern() {
     // and a type with neither `@seq` nor an instance is built by neither
     rejects("data Bag = Bag (List Int)\n\n(#[1] : Bag)\n", &["a sequence literal needs a sequence type: the type wanted here is Bag, which #[..] cannot build"]);
 }
+
+#[test]
+fn a_literal_of_functions_takes_ones_with_tighter_grades_and_fewer_effects() {
+    // each function's grades are worked out from its uses, and each has the
+    // effects it has: a literal of them, through a function of a list, fits
+    // a table of functions that may use their arguments any number of times
+    // and have the larger row
+    let src = "effect Big = {Log, Time}\n\n\
+               data Table a = Table (List a)\n\n\
+               use Table.*\n\n\
+               fromList : {a : Type} -> List a -> Table a\nfromList xs = Table xs\n\n\
+               one : Int -> String -> Int ! Big\none n s = 1\n\n\
+               quiet : Int -> String -> Int ! Log\nquiet n s = n\n\n\
+               table : Table (String, Int -> String -> Int ! Big)\n\
+               table = fromList #[(\"one\", one), (\"quiet\", quiet)]\n\n\
+               case table of\n  Table xs -> case xs of\n    Nil -> 0\n    (name, f) :: rest -> 1\n";
+    assert_eq!(result(src), "1 : Int");
+}

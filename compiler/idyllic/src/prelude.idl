@@ -1185,21 +1185,25 @@ negativeDigits (DigitFuel.More fuel) n =if (0 - 10) < n then digitString (0 - n)
 digitString : (d : [] Int) -> String
 digitString d = if d == 0 then "0" else if d == 1 then "1" else if d == 2 then "2" else if d == 3 then "3" else if d == 4 then "4" else if d == 5 then "5" else if d == 6 then "6" else if d == 7 then "7" else if d == 8 then "8" else "9"
 
+-- The file system. What an operation takes is a path or a text, plain
+-- data, so a handler may look at it as often as it likes, or not at all:
+-- one that checks a path before passing the operation on, `readToString p k
+-- -> k (if allowed p then readToString p else Err p)`, uses `p` twice.
 effect Fs where
-  readToString : String -> Result String String
-  writeString : String -> String -> Result String ()
-  appendString : String -> String -> Result String ()
-  removeFile : String -> Result String ()
-  createDir : String -> Result String ()
-  createDirAll : String -> Result String ()
-  removeDir : String -> Result String ()
-  removeDirAll : String -> Result String ()
-  rename : String -> String -> Result String ()
-  copy : String -> String -> Result String Int
-  listDir : String -> Result String (Array String)
-  exists : String -> Bool
-  isFile : String -> Bool
-  isDir : String -> Bool
+  readToString : (path : [] String) -> Result String String
+  writeString : (path : [] String) -> (text : [] String) -> Result String ()
+  appendString : (path : [] String) -> (text : [] String) -> Result String ()
+  removeFile : (path : [] String) -> Result String ()
+  createDir : (path : [] String) -> Result String ()
+  createDirAll : (path : [] String) -> Result String ()
+  removeDir : (path : [] String) -> Result String ()
+  removeDirAll : (path : [] String) -> Result String ()
+  rename : (from : [] String) -> (to : [] String) -> Result String ()
+  copy : (from : [] String) -> (to : [] String) -> Result String Int
+  listDir : (path : [] String) -> Result String (Array String)
+  exists : (path : [] String) -> Bool
+  isFile : (path : [] String) -> Bool
+  isDir : (path : [] String) -> Bool
 
 effect Process where
   exit : Int -> ()
@@ -1230,7 +1234,7 @@ effect Process where
   spawnCaptured : String -> Array String -> Maybe String -> Array EnvVar -> Result String ProcessOutput
   spawnInherited : String -> Array String -> Maybe String -> Array EnvVar -> Result String Int
 
-readDir : String -> Result String (List String) ! Fs
+readDir : (path : [] String) -> Result String (List String) ! Fs
 readDir path = case listDir path of
   Err e -> Err e
   Ok names -> Ok (arrayToList names)

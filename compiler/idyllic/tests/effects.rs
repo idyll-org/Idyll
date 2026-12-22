@@ -926,3 +926,56 @@ fn resuming_where_the_rest_of_the_computation_may_not_run_says_so() {
     // with a signature, as Std.State's `threaded` has, it is fine
     accepts(&format!("{store}threaded : (u : ()) -> ((s : Int) -> Int ! Div) ! Div\nthreaded u = {handler}\n\nthreaded () 3\n"));
 }
+
+#[test]
+fn a_row_has_one_of_each_effect() {
+    let state = "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
+    let twice = "a row has one St at most: this has both St Int and St String, and a handler of either would answer the operations of both";
+    // written: an operation is told apart by its name, so a handler of
+    // either would answer both
+    rejects(&format!("{state}both : () -> Int ! {{St String, St Int}}\nboth u = get {{Int}} () + 1\n"), &[twice]);
+    // worked out, from what a body does
+    rejects(
+        &format!("{state}mixed = \\(u : ()) -> if get {{Bool}} () then get {{Int}} () else 0\n"),
+        &["a row has one St at most: this has both St Bool and St Int, and a handler of either would answer the operations of both"],
+    );
+    // two type variables that may be different types
+    rejects(
+        &format!("{state}two : {{s t : Type}} -> () -> () ! {{St s, St t}}\ntwo u = ()\n"),
+        &["a row has one St at most: this has both St s and St t, and a handler of either would answer the operations of both"],
+    );
+    // two that can be one are made so
+    let out = accepts(&format!("{state}same = \\(u : ()) -> let b = put (get ()) in get {{Int}} ()\n"));
+    assert!(out.decls.contains(&("same".into(), "(u : ()) -> Int ! St Int".into())), "{:?}", out.decls);
+    // and one state of a pair does what two would
+    let src = format!(
+        "{state}both : () -> Int ! St (Pair String Int)\nboth u = case get () of\n  (s, n) -> n + 1\n\n\
+         handle both () with\n  get _ k -> k (\"text\", 41)\n  put p k -> k ()\n"
+    );
+    assert_eq!(value(&src), "42 : Int");
+}
+
+#[test]
+fn a_handler_of_fs_may_look_at_a_path_before_passing_it_on() {
+    // what the file system's operations take is plain data: a handler may
+    // use it as often as it likes, or not at all
+    let src = "held : {a : Type} -> (String -> Bool) -> (() -> a ! Runtime) -> a ! Runtime\n\
+               held readable act = handle act () with\n  \
+                 return x -> x\n  \
+                 readToString p k -> k (if readable p then readToString p else Err (p ++ \" refused\"))\n  \
+                 writeString p t k -> k (writeString p t)\n  \
+                 appendString p t k -> k (appendString p t)\n  \
+                 removeFile p k -> k (removeFile p)\n  \
+                 createDir p k -> k (createDir p)\n  \
+                 createDirAll p k -> k (createDirAll p)\n  \
+                 removeDir p k -> k (removeDir p)\n  \
+                 removeDirAll p k -> k (removeDirAll p)\n  \
+                 rename a b k -> k (rename a b)\n  \
+                 copy a b k -> k (copy a b)\n  \
+                 listDir p k -> k (listDir p)\n  \
+                 exists p k -> k False\n  \
+                 isFile p k -> k (isFile p)\n  \
+                 isDir p k -> k (isDir p)\n\n\
+               held (\\(p : String) -> False) (\\(u : ()) -> readToString \"/nowhere\")\n";
+    assert_eq!(value(src), "Err \"/nowhere refused\" : Result String String");
+}
