@@ -15,9 +15,9 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 824 it refuses among them, and 72 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 830 it refuses among them, and 72 corners |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 94 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Check.idl` | begun: the first four slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 824 refused before it, and 77 corners; none is left `(unsupported ..)`; and, checked as modules of Std, on 17 corners of linear types and natives and on Std's 62 modules, the 17 that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1247 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 77 corners; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -25,10 +25,12 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1929 programs (boot/'s sources grow
+checker that the corpus has few of: 1932 programs (boot/'s sources grow
 with it), 81 corners of lexing and parsing, 72 of renaming, those 72 with
-22 more of dependency order, and 77 of checking; and 17 of checking as
-Std, with Std's 62 modules.
+22 more of dependency order, and 77 of checking; 19 of checking as Std,
+with Std's 63 modules; Std, as a package; and 12 of checking with Std.
+A program that does not rename after the prelude alone (it `use`s Std) is
+checked with Std as its dependency, as the driver checks every program.
 
 ## How it is checked
 
@@ -47,7 +49,13 @@ cd boot && idyll run -- rename --prelude ../compiler/idyllic/src/prelude.idl ../
 cd boot && idyll run -- scc --prelude ../compiler/idyllic/src/prelude.idl ../examples/hello/src/Main.idl
 cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
 cd boot && idyll run -- types --std --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/f.idl
+cd boot && idyll run -- package --prelude $PWD/../compiler/idyllic/src/prelude.idl $PWD/Std.txt
+cd boot && idyll run -- types --prelude $PWD/../compiler/idyllic/src/prelude.idl --with $PWD/Std.txt $PWD/f.idl
 ```
+
+A package is named by a manifest: its name on the first line, then each
+module's path in it (`-` for the root, first) and its file, a line each
+(`tests/support/differential.rs`'s `manifest` writes Std's).
 
 (`idyll run` runs it where it builds it, so `types` wants its paths whole.)
 
@@ -340,10 +348,69 @@ so, each after `MArray`'s natives and functions, one of natives, and each
 of Std's 62 modules alone: the 17 that use no other module of Std, `MArray`
 (a `@linear` module) among them, check as the Rust checker checks them.
 
-What the next slices are:
+**The fifth slice** (`types5`): packages, and Std.
 
-1. **Std**: packages compiled apart, `packages.rs`; then Std checked as
-   the driver checks it, all its modules one package.
+*Renaming a package* (`Rename.renamePackage`, `rename_package`): several
+modules, each with its path in the package, renamed as one, and the
+packages it depends on reached by their names, through what each gives
+(`Hir.PackageNames`, the Rust one: its modules, each one's names and how
+visible, its types' constructors, its effects' operations, its records'
+fields, its traits' defaults, superclasses and methods), of which only what
+they make `@pub` is seen. The package names its own things from a unique
+of its own on (after its dependencies'), and says what it gives the
+packages that depend on it in turn. `renameModule` is the package `Main`
+of one module.
+
+*Checking a package* (`Packages.idl`, `packages.rs`): what checking one
+makes is a `Package`, its interface, what its dependents are checked
+against: the types of its constants closed (a top-level definition, a
+variable of its context, made the constant it is to everyone else,
+`closeAt`), with what its metavariables were solved with put in their
+places (`zonked`); the right-hand side of each transparent definition as
+it was written; how each recursive one that terminates unfolds; what is
+known of its constructors, data types, effects, operations, sequences and
+natives; its hints, with the names a type shows them by, its traits and
+its instances' fields. A dependent imports it first (`importPackages`,
+`Checker::import`): each constant declared, a transparent one's value
+among the checker's *globals* (`State.globals`, the Rust `globals`), by
+which a dependency's closed terms name the definitions they mention, the
+prelude's too (`Eval`: a `COpaque` with a global is its value, and is
+forced to it). Its code, for linking, is not kept yet (`lets`, `rec_defs`,
+`body`); nor `kin` (a package's earlier parts, as `idyllic::parts` checks
+one) or `homes` (where what an error names lives), which no test here can
+see.
+
+*`@export`* (`exports.rs`): the parser keeps what C may call and the name
+it calls it by, the renamer each one's unique, and the checker holds each
+to a function C can call (`ExportType`: arguments and answer each a
+number, `Bool`, `Char` or `()`, nothing implicit, no effects beyond the
+runtime's); what they use is used, as the program's expression's or
+`main`'s is, for linear definitions at the top.
+
+*The harness*: Std is checked as one package called Std, its modules in
+the driver's order (the root, then each after those it uses: a module's
+instances are there for the searches of those that use it), by both
+checkers (`std_checked`; boot/: `IdyllBoot package`), and the two dumps
+compared; each program that does not rename after the prelude alone is
+renamed as `Main` with Std as its dependency and checked against Std
+compiled (`typed`; boot/: `types --with`, which checks Std once, first, and
+keeps what it compiled to in memory). The programs of the corpus that
+use Std, some 140, refused by both before, now check. A search rolled back
+(`Elab.rollBack`) now gives up the terms it put off, as the Rust one
+truncates `deferred`.
+
+*Speed*: a whole package is a context of thousands of slots, and what was
+linear in them each time a metavariable was made (its slots' types, the
+bound ones), a match's substitution built, or a context refined, is now
+kept as it grows (`Ctx.bound`, `Ctx.idEnv`, `State.Types`) or done from
+the first slot that changes. And `Std.Collections.Map` is a search tree
+that nothing balances, so keys added in order (metavariables, levels,
+uniques) made it a list: boot/ uses `OrdMap`, the same functions on an AVL
+tree. Std checks in boot/ in about half a minute (in Rust, in twelve
+seconds), and the corpus with it in a minute and a quarter.
+
+What is next: the checker is done; then the lowering to Cut
+(`idyllic-cut`), and then the driver.
 
 ## front/'s features, to port
 
@@ -384,7 +451,8 @@ The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
    layout (done), the parser (done), the renamer (done), dependency order
-   (done), the checker (its first four slices done), the lowering to Cut.
+   (done), the checker (done, packages and Std among it), the lowering to
+   Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -464,7 +532,15 @@ the language's roadmap. So far:
   the new one apart (`effectInfos`).
 - A record of cells grows only so far: Glade runs out of registers
   building one of more than about sixty (`Tc`), so what is new goes in a
-  cell of a record of its own (`Tc.overloads`, `Tc.linears`; `Tc` has 59).
+  cell of a record of its own (`Tc.overloads`, `Tc.linears`, `Tc.aside`, which holds
+  `aheads` too; `Tc` has 59).
+- `Std.Collections.Map` is a binary search tree that nothing balances:
+  keys added in order, as a counter gives them, make it a list, and each
+  lookup walks it. A checker's tables are keyed so; boot/ has its own,
+  balanced (`OrdMap`). Std's wants balancing.
+- What is linear in the size of a context, done each time a metavariable
+  is made, is quadratic in a package of thousands of definitions: keep
+  it as the context grows.
 - A table of a few hundred entries (the natives) reads well as a few
   strings of names, each between spaces, with what they have in common:
   `S.contains (" " ++ name ++ " ")` finds one.
