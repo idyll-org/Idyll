@@ -1977,3 +1977,207 @@ fn big_ints_hash_by_value() {
         "(True, False, Just 7)"
     );
 }
+/// `Std.Terminal` on both runtimes, its tests: keys, pastes and
+/// changes of size given by `withEvents`, with no terminal, crossing to the
+/// runtime's numbers and back.
+#[test]
+fn terminal_events_are_read() {
+    let uses = "use Std.Terminal (Event, Code, Key, key, ctrl, alt, nextEvent, nextKey, withEvents, withRawMode, enterRaw, size)\n\
+                use Std.Collections.Vector as V\n\n\
+                six : () -> List Event ! Terminal\n\
+                six u = let a = nextEvent () in let b = nextEvent () in let c = nextEvent () in let d = nextEvent () in let e = nextEvent () in let f = nextEvent () in a :: b :: c :: d :: e :: f :: Nil\n\n\
+                held : (c : Code) -> Key\n\
+                held c = Key { code = c, ctrl = True, alt = False, shift = True }\n\n\
+                codes : List Code\n\
+                codes = Code.Enter :: Code.Tab :: Code.Backspace :: Code.Delete :: Code.Escape :: Code.Up :: Code.Down :: Code.Left :: Code.Right :: Code.Home :: Code.End :: Code.PageUp :: Code.PageDown :: Code.Insert :: Code.Function 5 :: Nil\n\n\
+                keys : (ks : List Key) -> List (Maybe Key) ! Terminal\n\
+                keys Nil = Nil\n\
+                keys (k :: rest) = let got = nextKey () in got :: keys rest\n\n";
+    // each as it was given, then closed
+    let given = "Event.Pressed (key (Code.Character \"\u{e9}\")) :: Event.Pressed (ctrl \"f\") :: Event.Pasted \"a\\nb\" :: Event.Resized :: Event.Pressed (alt Code.Enter) :: Nil";
+    assert_eq!(
+        value_on_both(&format!("{uses}let given = {given} in withEvents (V.fromList given) six == Std.Collections.List.append given (Event.Closed :: Nil)")),
+        "True"
+    );
+    // every key, with what was held, survives the crossing
+    assert_eq!(
+        value_on_both(&format!("{uses}let ks = Std.Collections.List.map held codes in withEvents (V.fromList (Std.Collections.List.map Event.Pressed ks)) (\\(v : ()) -> keys ks) == Std.Collections.List.map Just ks")),
+        "True"
+    );
+    // nextKey passes over what is not a key
+    assert_eq!(
+        value_on_both(&format!("{uses}withEvents (V.fromList (Event.Resized :: Event.Pasted \"p\" :: Event.Pressed (key Code.Up) :: Nil)) (\\(v : ()) -> let a = nextKey () in (a, nextKey ())) == (Just (key Code.Up), Nothing)")),
+        "True"
+    );
+    // raw mode and the size need no terminal
+    assert_eq!(value_on_both(&format!("{uses}withEvents V.empty (\\(v : ()) -> withRawMode (\\(x : ()) -> (enterRaw (), size ())))")), "(True, 80, 24)");
+    // a key's fields, from another module
+    assert_eq!(value_on_both(&format!("{uses}let k = ctrl \"x\" in (k.ctrl, k.alt, Std.Terminal.keyCode k == Code.Character \"x\")")), "(True, False, True)");
+    // the runtime's own, with no terminal: no raw mode, no size, and the
+    // input closed
+    assert_eq!(value_on_both(&format!("{uses}let raw = enterRaw () in let s = size () in let e = nextEvent () in (raw, s, e == Event.Closed)")), "(False, (0, 0), True)");
+}
+
+/// `Std.Net` on both runtimes, its tests: on one thread, a
+/// connection is made before it is accepted, and what is written waits in
+/// the system until it is read.
+#[test]
+fn a_stream_carries_what_is_written_to_it() {
+    let uses = "use Std.Net as Net\nuse Std.Collections.Vector as V\n\n\
+                unwrapOr : {a : Type} -> Result String a -> a -> a\n\
+                unwrapOr (Ok x) d = x\n\
+                unwrapOr (Err e) d = d\n\n\
+                carried : () -> (String, Int, String) ! Eff\n\
+                carried u = case Net.listen \"127.0.0.1\" 0 of\n\
+                \x20 Err why -> (\"listen \" ++ why, 0, \"\")\n\
+                \x20 Ok l -> case Net.connect \"127.0.0.1\" (unwrapOr (Net.port l) 0) of\n\
+                \x20   Err why -> (\"connect \" ++ why, 0, \"\")\n\
+                \x20   Ok c -> case Net.accept l of\n\
+                \x20     Err why -> (\"accept \" ++ why, 0, \"\")\n\
+                \x20     Ok (s, peer) ->\n\
+                \x20       let a = Net.writeText c \"hello\" in\n\
+                \x20       let b = Net.close c in\n\
+                \x20       let got = unwrapOr (Net.readText s 64) \"\" in\n\
+                \x20       let rest = unwrapOr (Net.read s 64) (Std.Bytes.stringToBytes \"?\") in\n\
+                \x20       let x = Net.close s in\n\
+                \x20       let again = Net.close s in\n\
+                \x20       let y = Net.closeListener l in\n\
+                \x20       (got, arrayLen rest, Std.String.take peer 10)\n\n\
+                refused : () -> Bool ! Eff\n\
+                refused u = case Net.connect \"127.0.0.1\" 1 of\n\
+                \x20 Ok s -> let c = Net.close s in True\n\
+                \x20 Err why -> why != \"\"\n\n";
+    assert_eq!(value_on_both(&format!("{uses}carried ()")), "(\"hello\", 0, \"127.0.0.1:\")");
+    assert_eq!(value_on_both(&format!("{uses}refused ()")), "True");
+    assert_eq!(value_on_both(&format!("{uses}V.len (unwrapOr (Net.lookup \"localhost\") V.empty) > 0")), "True");
+}
+
+/// `Std.Tls` on both runtimes: a server on a thread of its own, with a
+/// certificate an authority of the test's signed for `localhost`, and a
+/// client that trusts that authority; and one that asks for another name,
+/// which the handshake refuses.
+#[test]
+fn a_tls_session_carries_what_is_written_to_it() {
+    let dir = std::env::temp_dir().join(format!("idyll-std-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("ca.pem"), TEST_CA).unwrap();
+    std::fs::write(dir.join("cert.pem"), TEST_CERT).unwrap();
+    std::fs::write(dir.join("key.pem"), TEST_KEY).unwrap();
+    let dir = dir.display();
+    let src = format!(
+        "use Std.Net as Net\nuse Std.Tls as Tls\nuse Std.Thread as Thread\n\n\
+         serveOne : (l : Net.Listener) -> String ! Runtime\n\
+         serveOne l = case Net.accept l of\n\
+         \x20 Err why -> \"accept \" ++ why\n\
+         \x20 Ok (plain, peer) -> case Tls.accept plain \"{dir}/cert.pem\" \"{dir}/key.pem\" of\n\
+         \x20   Err why -> \"refused\"\n\
+         \x20   Ok s -> case Net.readText s 64 of\n\
+         \x20     Err why -> \"read \" ++ why\n\
+         \x20     Ok got -> let w = Net.writeText s (\"you said \" ++ got) in let c = Net.close s in got\n\n\
+         client : (p : Int) -> (name : String) -> String ! Eff\n\
+         client p name = case Net.connect \"127.0.0.1\" p of\n\
+         \x20 Err why -> \"connect \" ++ why\n\
+         \x20 Ok plain -> case Tls.connectTrusting plain name \"{dir}/ca.pem\" of\n\
+         \x20   Err why -> if Std.String.contains \"example.com\" why then \"not for that name\" else why\n\
+         \x20   Ok s -> let w = Net.writeText s \"hi\" in case Net.readText s 64 of\n\
+         \x20     Err why -> \"read \" ++ why\n\
+         \x20     Ok back -> let c = Net.close s in back\n\n\
+         both : (name : String) -> (String, String) ! Eff\n\
+         both name = case Net.listen \"127.0.0.1\" 0 of\n\
+         \x20 Err why -> (why, \"\")\n\
+         \x20 Ok l -> case Net.port l of\n\
+         \x20   Err why -> (why, \"\")\n\
+         \x20   Ok p -> let t = Thread.spawn (\\(v : ()) -> serveOne l) in let back = client p name in let served = Thread.await t in let c = Net.closeListener l in (back, served)\n\n\
+         (both \"localhost\", both \"example.com\")"
+    );
+    assert_eq!(value_on_both(&src), "((\"you said hi\", \"hi\"), \"not for that name\", \"refused\")");
+}
+
+/// `Std.Http`: its tests, through what it makes public
+/// (`std/Http.idl`), each check that fails named with what it got. Servers
+/// and clients on one thread where they can be, a thread of their own where
+/// both ends wait. All of them on Glade; on Silo, whose build of all of
+/// them takes longer than a test may, a request answered, a chunked body
+/// and a URL.
+#[test]
+fn http_is_served_and_asked() {
+    let checks = include_str!("std/Http.idl");
+    assert_eq!(value(&format!("{checks}\nchecks ()\n")), "Nil");
+    let some = "all (aRequestIsAnsweredOverAConnection () :: aChunkedBodyIsJoined () :: aUrlIsTakenApart () :: Nil)";
+    assert_eq!(value_on_silo(&format!("{checks}\n{some}\n")), "Nil");
+}
+
+// A test authority, and a certificate it signed for `localhost` with its
+// key, good until 2036: for `Std.Tls`'s test alone.
+const TEST_CA: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIDEjCCAfqgAwIBAgIUEOtnQMgxTGMK15l1NkZjqZd/+pIwDQYJKoZIhvcNAQEL\n\
+BQAwEjEQMA4GA1UEAwwHVGVzdCBDQTAeFw0yNjEyMjExMzMxMzNaFw0zNjEyMTgx\n\
+MzMxMzNaMBIxEDAOBgNVBAMMB1Rlc3QgQ0EwggEiMA0GCSqGSIb3DQEBAQUAA4IB\n\
+DwAwggEKAoIBAQDbFGHyHshZS8/p46DRMSKUG+LPptZDQRZ4goAKzZnwlCSUdSQO\n\
+wB4pG0xn69w02vJPY+dNGGFUmUzkDWS1l8qpOQwa1niKPsedhtG5f9Pu6aIlgkgX\n\
+PqwINSKb4CSoA+UdncVXXkVDIc2Xw87si58h/JW95biU5hEfdUqTAyp+/9uBr0zC\n\
+m2QxDdO0YP3QiD8Uu+XrzqgDmR2N47pkt/5kgJKycEjsB/gvzbnVVWvYnbQECTha\n\
+2KjDMaG7jFOgnnRD2jjDyEMOORad1oxyq/kaBMejN7xEkPu2jKW3mmQvtbo5pGim\n\
+3i2CdTgOvSSYdSQ2/3GeyTphcFscYY+O75iXAgMBAAGjYDBeMB0GA1UdDgQWBBTn\n\
+qlc46i/FAb0HS85sJbPq4h8TWjAfBgNVHSMEGDAWgBTnqlc46i/FAb0HS85sJbPq\n\
+4h8TWjAPBgNVHRMBAf8EBTADAQH/MAsGA1UdDwQEAwICBDANBgkqhkiG9w0BAQsF\n\
+AAOCAQEASCdla7T9sPSS+wukU3oS3DEOKQcGtbne8MhIR1GN6nUSN5b/0+enBQPN\n\
+KhYA0aR3Y+k1jxjt1xI9MEbbej3gBcC3AlRo8wQKyvF7Wbgo0eHq3t4vUSdxTTf2\n\
+ztYmFwfgCnPC1m4WugpPk7qUdeDdTHSAk8hN+WLUT7GE6aTOaLaF2yZuGABF1OjB\n\
+FBtiWPekgAAcB0Z/nXYe8TK5whSvy9728NGmE1owD7u7xkQBm4vX65rtTtJs4tZy\n\
+is3J8ZnguBpFthMaY2ceA5oHIsWgH9LkN8ZMjqjA6ah2HjXuExqrJ9Vj38WC70US\n\
+tf6c/wFgZXqpmluyhu65sSca4sIfSw==\n\
+-----END CERTIFICATE-----\n\
+";
+const TEST_CERT: &str = "\
+-----BEGIN CERTIFICATE-----\n\
+MIIDLDCCAhSgAwIBAgIUUO7xdNszPeufBataCUP7xJ0kIx4wDQYJKoZIhvcNAQEL\n\
+BQAwEjEQMA4GA1UEAwwHVGVzdCBDQTAeFw0yNjEyMjExMzMxMzNaFw0zNjEyMTgx\n\
+MzMxMzNaMBQxEjAQBgNVBAMMCWxvY2FsaG9zdDCCASIwDQYJKoZIhvcNAQEBBQAD\n\
+ggEPADCCAQoCggEBANTZ68Ki2yxZ+AgNdxetjZUrKGmrCYTwGk5MwOfipuyVYjOJ\n\
+9hJAy+61DsLxvPEloP2Tq2zmXq5UhKfqdTynJNXXc3/fNBglwy8pnlH21hCBLvBN\n\
+xG1K8RYjVBF9HuhvtirOG9KXOkFSlhem6NLOQDsYYktqG4rJRO2SnIQwIc0A0h1S\n\
+mygkWX5jB9uKFOITUqliYfw2hxpbwaHGqCoLOZ4451eu3Z5wiXtEDXxFDDA3aG8a\n\
+5WV7uiUT2+e99mMvP+ubWLZa+QfOwy4zUo4r++XxKP46Z5JXOkHH1L7w0s02UvU3\n\
+gJBL7RtMGaV6686A0JBTQlSxpJDPR70UgQgWRDcCAwEAAaN4MHYwFAYDVR0RBA0w\n\
+C4IJbG9jYWxob3N0MAkGA1UdEwQCMAAwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYD\n\
+VR0OBBYEFMmamUQnmHiQGAUEWtD6aTtPp1rgMB8GA1UdIwQYMBaAFOeqVzjqL8UB\n\
+vQdLzmwls+riHxNaMA0GCSqGSIb3DQEBCwUAA4IBAQDApcpX37hz6yX3Orjv1rRN\n\
+dSiJ+okbuBUSKC9Sk+Yyj3s/fok2U26ZDZD8zephNUhdMBLbNXopysYkoHN/EIQu\n\
+OUiPxBEQjLnPxIa3XjorQwi74jvucto0gQnzblRu1v8dt2fGFRCQ25bQC0+qjcpb\n\
+Q9PjSvwfK80l7egFw/njZ+fl+vsY+Q4m8jGxDb0YAT53cO2kMbdMSn2rfvrAq+Il\n\
+nWiiUWtshP5NCLwSa9RxwxMO8QHJ/LVO/PC4/QJEcHgx2ezkQ1JuWJti/ffAoM3q\n\
+pdDryeQPVoC6UQNqer+gsrWdyAgPNmOLThXn3Da4UQFTepTPu4cXgG5cbRiXgLPp\n\
+-----END CERTIFICATE-----\n\
+";
+const TEST_KEY: &str = "\
+-----BEGIN PRIVATE KEY-----\n\
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDU2evCotssWfgI\n\
+DXcXrY2VKyhpqwmE8BpOTMDn4qbslWIzifYSQMvutQ7C8bzxJaD9k6ts5l6uVISn\n\
+6nU8pyTV13N/3zQYJcMvKZ5R9tYQgS7wTcRtSvEWI1QRfR7ob7YqzhvSlzpBUpYX\n\
+pujSzkA7GGJLahuKyUTtkpyEMCHNANIdUpsoJFl+YwfbihTiE1KpYmH8NocaW8Gh\n\
+xqgqCzmeOOdXrt2ecIl7RA18RQwwN2hvGuVle7olE9vnvfZjLz/rm1i2WvkHzsMu\n\
+M1KOK/vl8Sj+OmeSVzpBx9S+8NLNNlL1N4CQS+0bTBmleuvOgNCQU0JUsaSQz0e9\n\
+FIEIFkQ3AgMBAAECggEALRjs/ESgFmILjL05neEuLcxCmDzeW/W5RRy7BIZ/ooG2\n\
+GEBjTBPBgZaIBaLNSvSTixaGDCE1L0+F+cPRyiOJyOsItC+Y7ILXu37gZfJcAYw1\n\
+Y0G+2/80XGHo1nnBmjLNEH2x5GkZNSzn0yQQkVWUw1CTxvG42ytwuLtHATTnfHUM\n\
+WvIST5FFbYEecpDHTgXD8pb8rovLyeUYU6mjhRuNXK1pvR7FYsKrQ6zaAr1P0wlp\n\
+7X8r5uXuHt9Zc39ZDkFoJh9QXopBVx/apsCEyNnGTcypCeoXije0B4YKoNKphoLN\n\
+YWelDsRiNbfsFELmDD4igu3q3kktiBb/wqifVjNy7QKBgQD7+GZxoY//j9Gj1nky\n\
+tqdJUSlEnX7hW9aMYCajDjxNeoqsRiPMS9nTS7cXbHBibK86UellUDVhV1dFs191\n\
+DMvpulC/eZ/Hnb8JHjOyGlgXPmQoooxqufmI4r1RF7DdiarXnr/w82jnpkqyWwgx\n\
+jQjufaP1RJlOFmS8Wu0IH5ScGwKBgQDYQVy2Wa9jdV/viNrnX1QksqVn3K9mcGEf\n\
+q/Lxp1DhwWGekde3oOM0SPjwuQjyp8DDLL4iw/a1yFXX5+X1CwLXgW9/1/k01iRO\n\
+WsFibN3pGwTssbhqE2LN7zaTH8ExBcbLQ/AZeS+DyDT7upkIbIOfWaE1xhltzfz/\n\
+X604T1vCFQKBgQCnElLjH4x6mSMZbrmYLdKIY79oVsHtrdZ557tWvLaxbQKMLknI\n\
+SbcaSocRif6O1J/vnKaUXfW3IJGmjsRJuX1v8fFetMeENY2Y/ySqAJvOdbk11Gok\n\
+zkGuSSHcpkfI7WKRbBq7Krqxdurqjj/Fk02LzVUs6Rp505Fh7yxiCYahZwKBgGGl\n\
+Yc+Uv3URUrg9+1nt2XiYkcdMBocixzgd1Bz5h7PoNcP75oOryeuZ544KftfSl1+J\n\
+nHDmO0fppZlPxK3Ywve8IjR/uK764nne0OM4dRsEcDzQIo0DI+II2YOlGv6ftRuj\n\
+GY7nAWVnyUTBBMig9u3E8t3tDR5fnJVTBkweyTfhAoGAJNt/vUkAcxDvnjPuuXe8\n\
+uqEBxkPyEBOoV434uMV/vyMRAvkcjafPcIHIO/5ayZCcaYJ145H19q/vOLxHohmK\n\
+KiQkQgNsfT2eF0Ejwz+SzwOlCT6dBRoCTV/J750f9HjgmFtdVWVbDLpkCZkcbYXl\n\
+KP8f7bS40gAvhYc/zPDVfGk=\n\
+-----END PRIVATE KEY-----\n\
+";
