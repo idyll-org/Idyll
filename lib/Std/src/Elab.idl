@@ -424,7 +424,7 @@ escapeChar : Int -> Char -> String
 escapeChar q c =
   let
     k = charCode c
-  in if k == q or k == 92
+  in if k == q or (k == 92 or (q == 34 and k == 36))
     then "\\" ++ charString c
     else if k == 10
       then "\\n"

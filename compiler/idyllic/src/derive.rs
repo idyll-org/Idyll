@@ -269,6 +269,8 @@ pub(crate) fn quote(s: &str) -> String {
         match c {
             '"' => out.push_str("\\\""),
             '\\' => out.push_str("\\\\"),
+            // (not the start of a hole)
+            '$' => out.push_str("\\$"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
             c if (c as u32) < 32 || c as u32 == 127 => out.push_str(&format!("\\x{:02X}", c as u32)),
