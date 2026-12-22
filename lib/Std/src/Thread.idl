@@ -20,7 +20,9 @@
 -- process, randomness, time, tests, the log, cells, divergence and
 -- threads), and `abort`, which fails the thread: `Eff`, as `main` has.
 -- Any other effect it uses it handles itself, and one of the spawning
--- thread's own handlers it cannot reach: that is a type error.
+-- thread's own handlers it cannot reach: that is a type error. A thread
+-- started by `spawnHosted` asks the one that started it to perform such an
+-- effect for it instead (see "Threads that use this one's handlers").
 --
 -- A thread that fails -- an `abort`, a division by zero, a cancel -- ends
 -- there, and `await` of it fails with the same message. Nothing else is
@@ -40,6 +42,7 @@
 
 use Std.Either (Either)
 use Std.Either.Either.*
+use Std.Stm as Stm
 
 -- Start running `body ()` on a thread of its own. An `abort` in it fails
 -- the thread, with its message.
@@ -203,3 +206,165 @@ timeout : {a : Type} -> (ms : [] Int) -> (act : [] ((u : ()) -> a ! Eff)) -> May
 timeout ms act = case race act (\u -> sleep ms) of
   Left x -> Just x
   Right u -> Nothing
+
+-- Threads that use this one's handlers -------------------------------------
+--
+-- A thread starts with no handlers, and a handler cannot go with it: a
+-- clause is code over its own thread's heap, and a continuation is a piece
+-- of the thread that captured it, which the runtimes never let cross. So a
+-- spawned thread that is to log through its parent's handler, or use a
+-- state its parent keeps, asks the parent to do it. The parent is its
+-- *host* and it a *guest*:
+--
+--   effect Ask where
+--     ask : () -> Int
+--
+--   forwardAsk : (p : [] Remote (With Ask e)) -> (body : (u : ()) -> a ! {Ask | r}) -> a ! {Thread | r}
+--   forwardAsk p body = handle body () with
+--     ask u k -> k (Thread.remote p (\v -> ask ()))
+--
+--   let h = Thread.host () in
+--   let g = Thread.spawnHosted h (\p -> forwardAsk p (\u -> ask () + ask ())) in
+--   handle Thread.awaitHosted g with
+--     ask u k -> k 21
+--
+-- The guest's `ask`s go to its host as requests, and the host performs
+-- them, under the handlers around it, while it waits in `awaitHosted`.
+-- What that means:
+--
+-- * **When.** A host performs its guests' requests only while it waits in
+--   `awaitHosted`, for any of them; a guest that asks meanwhile waits too.
+--   It performs them with the handlers in force where it waits, which are
+--   what `awaitHosted`'s type asks for, and not where it spawned.
+-- * **Order.** A guest waits for each answer, so its own operations are
+--   done in the order it performs them. Between guests, in the order the
+--   requests come. `remote` sends a whole function, done before any other
+--   request: a `get` and a `put` in one `remote` see nothing between them,
+--   where two `remote`s, one each, may see another guest's `put`.
+-- * **State.** There is one state, the host's: a guest's `put` is seen by
+--   the host and by every guest after it, which is what makes it the
+--   parent's state and not a copy.
+-- * **Copies.** A request and its answer cross between threads, so they
+--   are copies, unrestricted (`[]`), as anything sent is. An operation that
+--   takes a mutable array, or any value its handler may use only once (as
+--   the prelude's own operations take theirs: `putStr`'s string), is not
+--   forwarded, a type error; one that gives a mutable array, or a `Ref` in
+--   either, is refused when it runs, as an answer from `await` is.
+-- * **Resumed once.** The guest goes on from where it asked, once: an
+--   effect with an `@many` operation, which a handler may resume twice, is
+--   not a `Host`'s (`Effect []` is not `Effect`, a type error).
+-- * **Answered.** If the host's handler never resumes, as an exception's
+--   does not, the host leaves `awaitHosted` without answering, and the
+--   guest waits for good: it is the rest of the computation that the
+--   handler dropped. Handle such an effect in the guest (`toResult`), and
+--   act on what it gives once it has been awaited.
+-- * **Failing.** A guest that fails -- an `abort`, a division by zero --
+--   or is cancelled still says that it has ended, a release of its own
+--   (see "Releases") that runs on its way out, and `awaitHosted` fails with
+--   its message, as `await` does.
+
+-- What a guest asks of its host: to perform an operation for it, whose
+-- answer the request sends back itself; or nothing, only that a guest has
+-- ended.
+data Request (e : Effect) = Perform ((u : ()) -> () ! {e | Thread}) | Ended
+
+use Request.*
+
+-- `x` and whatever `e` has: a row, for where a type takes one as an
+-- argument, which braces would not be: `Remote (With Log e)` is what may
+-- perform `Log`, and maybe more.
+@pub
+effect With (x : Effect) (e : Effect) = {x | e}
+
+-- A thread that performs `e` for the threads it starts as its guests.
+@pub
+data Host (e : Effect) = Host (Channel (Request e))
+
+-- What a guest has of its host: the way to ask it to perform `e`.
+@pub
+data Remote (e : Effect) = Remote (Channel (Request e))
+
+-- A thread started by `spawnHosted`, answering an `a`: the thread, whether
+-- it has ended, and where it sends its requests.
+@pub
+data Guest (e : Effect) (a : Type) = Guest (Task a) (TVar Bool) (Channel (Request e))
+
+-- A host, with no guests yet.
+@pub
+host : {e : Effect} -> () -> Host e ! Thread
+host u = Host (channelNew ())
+
+-- Start running `body` on a thread of its own, as a guest of `h`. What it
+-- asks for with `remote`, or through a handler that forwards (such as
+-- `Std.Log.forward`), `h`'s thread performs for it. An `abort` in it fails
+-- the guest, with its message, as one in a thread `spawn` starts does.
+@pub
+spawnHosted : {a : Type} -> {e : Effect} -> (h : [] Host e) -> (body : [] ((p : [] Remote e) -> a ! Eff)) -> Guest e a ! Thread
+spawnHosted (Host ch) body =
+  let done = stmNewIO False in
+  let t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch)) in
+  Guest t done ch
+
+-- What a guest does on its way out, however it ends (a release of its
+-- thread's, which runs last of all): says so, first where its host looks,
+-- then on the channel its host may be waiting on.
+ended : {e : Effect} -> (ch : [] Channel (Request e)) -> (done : [] TVar Bool) -> () ! {Thread, Div}
+ended ch done = let w = Stm.atomically (\u -> Stm.writeTVar done True) in channelSend ch Ended
+
+-- Whether the guest has ended, looked at once. A look that collides with
+-- the guest's own write says not yet, which is safe: the `Ended` that
+-- follows the write is still to come.
+hasEnded : (done : [] TVar Bool) -> Bool ! Thread
+hasEnded done =
+  let b = stmBegin () in
+  let seen = peek done in
+  let ok = stmCommit () in
+  case seen of
+    Just x -> if ok then x else False
+    Nothing -> False
+
+-- What a transaction sees in `done`, `Nothing` where it collides.
+peek : (done : [] TVar Bool) -> Maybe Bool ! Thread
+peek done = handle stmRead done with
+  retrySignal u k -> Nothing
+  conflictSignal u k -> Nothing
+
+-- Have the host perform `op`, with its handlers, and take a copy of what it
+-- answers. The guest waits for that. `op` is done whole before any other
+-- guest's request.
+@pub
+remote : {r : Type} -> {e : Effect} -> (p : [] Remote e) -> (op : [] ((u : ()) -> r ! e)) -> r ! Thread
+remote (Remote ch) op =
+  let answer = channelNew () in
+  let u = channelSend ch (Perform (\v -> channelSend answer (op ()))) in
+  channelReceive answer
+
+-- Wait for a guest to end, and take a copy of what it answered, performing
+-- what any guest of its host asks for in the meantime, in the order the
+-- asks come. If the guest failed, so does this, with the same message.
+--
+-- (Each round takes one message a guest sent, so this goes on only while a
+-- guest does: waiting on a thread, as `await` does, is not `Div`.)
+@pub
+@terminating
+awaitHosted : {a : Type} -> {e : Effect} -> (g : [] Guest e a) -> a ! {e | Thread}
+awaitHosted (Guest t done ch) = if hasEnded done then await t else case channelReceive ch of
+  Perform f -> let u = f () in awaitHosted (Guest t done ch)
+  Ended -> awaitHosted (Guest t done ch)
+
+-- Wait for every guest, in order, performing what any of them asks for
+-- while it waits.
+@pub
+awaitAllHosted : {a : Type} -> {e : Effect} -> (gs : [] List (Guest e a)) -> List a ! {e | Thread}
+awaitAllHosted Nil = Nil
+awaitAllHosted (g :: gs) = let x = awaitHosted g in x :: awaitAllHosted gs
+
+-- `parMap`, with each element's thread a guest of this one: `f` is given
+-- the way to ask this thread to perform `e`.
+@pub
+parMapHosted : {a b : Type} -> {e : Effect} -> (f : [] ((p : [] Remote e) -> a -> b ! Eff)) -> (xs : [] List a) -> List b ! {e | Thread}
+parMapHosted f xs = let h = host () in awaitAllHosted (spawnEachHosted h f xs)
+
+spawnEachHosted : {a b : Type} -> {e : Effect} -> (h : [] Host e) -> (f : [] ((p : [] Remote e) -> a -> b ! Eff)) -> (xs : [] List a) -> List (Guest e b) ! Thread
+spawnEachHosted h f Nil = Nil
+spawnEachHosted h f (x :: xs) = let g = spawnHosted h (\p -> f p x) in g :: spawnEachHosted h f xs

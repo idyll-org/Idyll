@@ -32,8 +32,8 @@ use Literal as L
 use Dump as D
 use Syntax (Program)
 use Rename (Rn, withPrelude, renameModule)
-use Hir (moduleDump, orderedDump)
-use Scc (PreludeOrder, Ordered, preludeOrder, sccModule)
+use Hir (HModule, moduleDump, orderedDump)
+use Scc (PreludeOrder, Ordered, preludeOrder, sccModule, sccModuleWith)
 use Check (Base, checkPrelude, checkProgram, preludeErrors, preludeLog)
 use Std.Collections.Map as M
 use Std.Collections.Vector as V
@@ -171,7 +171,16 @@ typesDump std base pre checked src = case parsedOf src of
   Refused -> "(error)"
   Parsed p -> (case renameModule base p of
     Nothing -> "(error)"
-    Just m -> checkProgram checked (getRef base.rNext) std (sccModule pre m))
+    Just m -> checkOrdered checked (getRef base.rNext) std pre m)
+
+-- A program put in order and checked; and if a search took a hint before
+-- it was checked, put in order again with what that found and checked
+-- again, as `idyllic::pipeline::ordered_and_checked` does.
+checkOrdered : (checked : Base) -> (firstOwn : Int) -> (std : Bool) -> (pre : PreludeOrder) -> (m : HModule) -> String ! {Mut, Div}
+checkOrdered checked firstOwn std pre m = case checkProgram checked firstOwn std (sccModule pre m) of
+  (dump, Nil) -> dump
+  (dump, ahead) -> (case checkProgram checked firstOwn std (sccModuleWith pre m ahead) of
+    (again, more) -> again)
 
 -- Each file checked after the prelude, which is checked once, as a
 -- program of its own. With `--std`, each is checked as a module of Std,

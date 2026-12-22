@@ -1299,7 +1299,7 @@ shows a type.
   `Channel`, `TVar`, `threadSpawn`, `stmRead`, ...) ending in `Thread`, an
   effect with no operations as `Mut` is, or `Stm`, whose two operations,
   never resumed, `atomically` and `orElse` handle. A spawned function has
-  at most `Runtime`, what the runtime answers (`Eff` without `Abort`), and
+  at most `Eff`, what the runtime answers (`Runtime`) and `abort`, and
   what crosses to a thread is unrestricted. `examples/threads` and
   `compiler/idyllic/tests/std.rs` run them on both. Glade and Silo only:
   the reference interpreter and front/'s CEK machine stop at a thread's
@@ -1312,7 +1312,16 @@ shows a type.
   by failing it (the native `threadFail`, the runtime's `abort`), so its
   releases run and `await` fails with the message. In the first thread, a
   program that uses releases stops by the runtime's `abort` too, after
-  them. Not yet: `Compact`.
+  them. A thread may use its parent's handlers as a *guest*
+  (2026-12-21): `Thread.spawnHosted` starts it, it asks its host with
+  `Thread.remote` (or a handler that forwards, `Log.forward`,
+  `State.forward`, `Yield.forward`), and the host performs what it asks
+  while it waits in `awaitHosted`, under the handlers around it there; a
+  guest takes `Eff` as `spawn`'s body does, and says it has ended with a
+  release of its own, however it ends. Not yet: `Compact`; and forwarding
+  an operation whose arguments its handler may use only once, as the
+  prelude's are (`putStr`'s string), which would need a way to copy an
+  immutable value out of a linear binding.
 - [ ] **Macros**.
 - [ ] **A debugger**: Glade's `glade dap` debugging the Cut that Idyll
   writes with positions and names, started by `idyll dap` and VS Code's F5

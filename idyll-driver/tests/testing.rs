@@ -105,3 +105,52 @@ fn a_test_is_a_unit_function_as_main_is() {
     let said = common::on_big_stack(|| said(&pipeline::build_tests(&dir, Profile::Debug, &common::OPTS, &TestSelection::default())));
     assert!(said.iter().any(|m| m.contains("a test has the wrong type")), "{said:?}");
 }
+
+/// A package whose modules use each other's instances: `Alpha`'s wants
+/// `Zeta`'s, a module after it by name, and `Omega`'s wants `Alpha`'s, one
+/// before it, each through a `use` of the module.
+fn instances(who: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("idyll-test-{}-{who}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    common::write(&dir.join("Idyll.toml"), "[package]\nname = \"Shown\"\nversion = \"0.1.0\"\n");
+    common::write(
+        &dir.join("src/Main.idl"),
+        "use Omega (O, omega)\n\nmain : () -> () ! Eff\nmain u = putStrLn (display (omega 3))\n",
+    );
+    common::write(
+        &dir.join("src/Alpha.idl"),
+        "use Std.Test (assertEq)\nuse Zeta (Z)\nuse Zeta.Z.*\n\n@pub data A = A Z\n\n\
+         instance Display A where\n  display (A z) = \"A(\" ++ display z ++ \")\"\n\n\
+         @test\nshowsA : () -> () ! Test\nshowsA u = assertEq (display (A (Z 1))) \"A(Z1)\" \"alpha\"\n",
+    );
+    common::write(
+        &dir.join("src/Omega.idl"),
+        "use Std.Test (assertEq)\nuse Alpha (A)\nuse Alpha.A.*\nuse Zeta.Z.*\n\n@pub data O = O A\n\n\
+         instance Display O where\n  display (O a) = \"O(\" ++ display a ++ \")\"\n\n\
+         @pub\nomega : Int -> O\nomega n = O (A (Z n))\n\n\
+         @test\nshowsO : () -> () ! Test\nshowsO u = assertEq (display (omega 2)) \"O(A(Z2))\" \"omega\"\n",
+    );
+    common::write(
+        &dir.join("src/Zeta.idl"),
+        "use Std.Test (assertEq)\n\n@pub data Z = Z Int\n\n\
+         instance Display Z where\n  display (Z n) = \"Z\" ++ display n\n\n\
+         @test\nshowsZ : () -> () ! Test\nshowsZ u = assertEq (display (Z 0)) \"Z0\" \"zeta\"\n",
+    );
+    dir
+}
+
+/// An instance of another module is found by what uses that module, whatever
+/// the modules are called: by the tests, and by a build, which agree.
+#[test]
+fn an_instance_of_another_module_is_found_whatever_their_names() {
+    let dir = instances("instances");
+    let (printed, ended) = tested(&dir, &TestSelection::default());
+    assert_eq!(
+        printed,
+        "running 3 tests\ntest Alpha.showsA ... ok\ntest Omega.showsO ... ok\ntest Zeta.showsZ ... ok\n\n\
+         test result: ok. 3 passed; 0 failed\n"
+    );
+    assert_ne!(ended, Some(Evaluation::Exited(1)));
+    let printed = common::on_big_stack(|| common::printed(&pipeline::build(&dir, Profile::Debug, &common::OPTS)));
+    assert_eq!(printed, "O(A(Z3))\n");
+}
