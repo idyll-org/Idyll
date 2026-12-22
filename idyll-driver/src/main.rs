@@ -89,6 +89,11 @@ enum Cmd {
         /// is printed on standard output.
         #[arg(long, value_name = "TRIPLE")]
         target: Option<String>,
+        /// Build it to be debugged: its Cut (`--emit cut`) says where each
+        /// step of it was written and what the source calls its names, for
+        /// a debugger. It runs as it would without.
+        #[arg(long)]
+        debug_info: bool,
     },
     /// Build a package, then run it: its `main`, or its expression.
     Run {
@@ -442,7 +447,7 @@ fn command() -> ExitCode {
     match cli.cmd {
         // No subcommand → interactive REPL.
         None => repl::run(&opts, cli.cut),
-        Some(Cmd::Build { path, emit, packages, profile, target }) => {
+        Some(Cmd::Build { path, emit, packages, profile, target, debug_info }) => {
             let selected = select(&packages.selection(), &path);
             let mut profile = profile.resolve(&path);
             if let Some(triple) = &target {
@@ -450,7 +455,9 @@ fn command() -> ExitCode {
             }
             let target = target.as_deref();
             match &selected.paths[..] {
-                [one] => build(one, &emit, profile, target, &opts),
+                [one] => build(one, &emit, profile, target, &opts, debug_info),
+                // (each to be debugged on its own)
+                many if debug_info => many.iter().map(|one| build(one, &emit, profile, target, &opts, true)).find(|code| *code != ExitCode::SUCCESS).unwrap_or(ExitCode::SUCCESS),
                 many => build_many(many, &emit, profile, target, &opts),
             }
         }
@@ -672,9 +679,12 @@ fn could_not_compile(name: &str, errors: usize) -> ExitCode {
 
 /// Discover and compile the package at `path`, and write what its profile
 /// (or `emit`) asks for.
-fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options) -> ExitCode {
+fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options, debug_info: bool) -> ExitCode {
     let started = std::time::Instant::now();
-    let out = pipeline::build(path, profile.profile, opts);
+    let out = match debug_info {
+        true => pipeline::build_debuggable(path, profile.profile, opts),
+        false => pipeline::build(path, profile.profile, opts),
+    };
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
     if out.errors() > 0 {
@@ -855,6 +865,11 @@ impl<'a> Lowering<'a> {
     /// Whether what [`Lowering::get`] gave is in the cache's file.
     fn kept(&self) -> bool {
         self.kept.get()
+    }
+
+    /// The cache's file, if what [`Lowering::get`] gave is in it.
+    fn kept_at(&self) -> Option<&Path> {
+        self.cache.as_ref().filter(|_| self.kept()).map(CutCache::path)
     }
 
     fn make(&self) -> Result<Lowered, String> {
@@ -1084,7 +1099,12 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, ar
     };
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone());
+    // (the kept file itself, when there is one, so that Glade reuses what it
+    // compiled it to)
+    let ran = match lowering.kept_at() {
+        Some(file) => idyllic::pipeline::run_cut_file(file, &lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+        None => idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+    };
     if let Some(report) = ran.cut_report().filter(|_| cut) {
         print!("{report}");
     }

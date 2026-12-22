@@ -488,6 +488,7 @@ impl<'p> Checker<'p> {
 
     fn statement(&mut self, s: &Statement, env: &mut Scope, flows: &mut Vec<Flow>) {
         match s {
+            Statement::At(_, s) => self.statement(s, env, flows),
             Statement::Cut(Producer::Mu(k, body), c) => {
                 // where what it gives goes: straight to the one that binds it
                 let dest = match c {
