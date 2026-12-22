@@ -3780,7 +3780,10 @@ which has changed lowers and compiles nothing, and starts at once.
 `IDYLL_INCREMENTAL=0` keeps nothing, for ruling all of this out when
 something looks wrong. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
-nothing and fails if one is not set out, which is what CI wants).
+nothing and fails if one is not set out, which is what CI wants). It never
+changes what a program means: a string, holes and all, and a macro's call
+are kept as they were written, and what it writes is read again and has to
+be the same tokens; an item it could not set out so is kept as it is.
 
 ### Embedding a file: `includeStr`
 
