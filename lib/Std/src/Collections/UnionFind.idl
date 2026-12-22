@@ -1,0 +1,182 @@
+-- Disjoint sets: a union-find, persistent like the rest of Std's
+-- collections. It keeps the integers `0` to `size - 1` split into groups,
+-- and answers two questions: which group is this element in (`find`), and
+-- what is left when these two groups are joined into one (`union`). It is
+-- what Kruskal's spanning tree, connected components and unification are
+-- built on.
+--
+--   use Std.Collections.UnionFind as UF
+--
+--   UF.count (UF.union 0 1 (UF.union 2 3 (UF.make 5 ())))    -- 3
+--
+-- Each group is named by one of its own elements, its representative,
+-- which is what `find` answers: two elements are in one group exactly when
+-- `find` gives them one representative. Which element names a group can
+-- change when it is joined to another, so a representative is worth
+-- comparing, not keeping.
+--
+-- Every group also holds a value: `value` reads it, `setValue` replaces
+-- it, and `unionWith` says what a joined group holds. Unification keeps
+-- what a variable has been solved to there; a plain partition holds `()`.
+--
+-- Underneath it is a forest, one tree per group, each element pointing at
+-- its parent and a representative at itself, kept in `Vector`s. `union`
+-- hangs the smaller tree under the larger (union by size), so no tree is
+-- deeper than the logarithm of its size, and `find` takes that many steps,
+-- each a vector read.
+--
+-- Why persistent: a union-find that is a value is used as often as wanted,
+-- as a `Map` or a `Vector` is, and every older one is still there, so a
+-- unifier that tries something and backs out just goes on with the one it
+-- had. The price is path compression, which would have `find` change the
+-- structure it reads: a mutable one (in `St`, or a linear `MArray`) gets
+-- its finds down to nearly one step, but must be threaded through each
+-- of them, and can't be gone back to.
+--
+-- Something that is not an element, a number below 0 or not below `size`,
+-- is in no group: `find` gives it back, `value` has nothing for it, and a
+-- `union` with it changes nothing.
+
+use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+use Std.Tuple (snd)
+
+-- The parent of each element; the size of each tree and the value of
+-- each group, read at its representative; and how many groups there are.
+@pub
+data UnionFind (a : Type) = Forest (Vector Int) (Vector Int) (Vector a) Int
+
+use UnionFind.*
+
+-- A union-find with no elements.
+@pub
+empty : {a : Type} -> UnionFind a
+empty = Forest V.empty V.empty V.empty 0
+
+-- The elements `0` to `n - 1`, each in a group of its own holding `x`.
+@pub
+make : {a : Type} -> (n : Int) -> (x : a) -> UnionFind a
+make n x = if n < 1 then empty else Forest (V.range 0 n) (V.replicate n 1) (V.replicate n x) n
+
+-- A new element, in a group of its own holding `x`: it is the number
+-- `size` was, given with the union-find that has it.
+@pub
+add : {a : Type} -> (x : a) -> (uf : UnionFind a) -> (Int, UnionFind a)
+add x (Forest parents sizes values parts) =
+  let i = V.len parents in
+  (i, Forest (V.pushBack parents i) (V.pushBack sizes 1) (V.pushBack values x) (parts + 1))
+
+-- How many elements there are.
+@pub
+size : {a : Type} -> (uf : UnionFind a) -> Int
+size (Forest parents sizes values parts) = V.len parents
+
+-- How many groups there are: `size` to begin with, one fewer for each
+-- `union` that joined two.
+@pub
+count : {a : Type} -> (uf : UnionFind a) -> Int
+count (Forest parents sizes values parts) = parts
+
+-- Whether `i` is an element.
+@pub
+member : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Bool
+member i uf = if i < 0 then False else i < size uf
+
+-- Finding.
+
+-- The representative of `i`'s group.
+@pub
+find : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Int
+find i (Forest parents sizes values parts) = root parents i
+
+-- Up the parents to the one that is its own. Union by size keeps every
+-- path shorter than the logarithm of the number of elements, which the
+-- checker doesn't see: `@terminating` says so. (A number that is no
+-- element is read as its own parent.)
+@terminating
+root : (parents : Vector Int) -> (i : Int) -> Int
+root parents i =
+  let p = V.getOr i parents i in
+  if p == i then i else root parents p
+
+-- Whether `i` and `j` are in one group. Something that is not an element
+-- is in a group with nothing, itself included.
+@pub
+same : {a : Type} -> (i : Int) -> (j : Int) -> (uf : UnionFind a) -> Bool
+same i j uf = member i uf and member j uf and find i uf == find j uf
+
+-- How many elements are in `i`'s group, `i` among them; 0 if `i` is not
+-- an element.
+@pub
+sizeOf : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Int
+sizeOf i (Forest parents sizes values parts) = V.getOr 0 sizes (root parents i)
+
+-- What `i`'s group holds, if `i` is an element.
+@pub
+value : {a : Type} -> (i : Int) -> (uf : UnionFind a) -> Maybe a
+value i (Forest parents sizes values parts) = V.get values (root parents i)
+
+-- `i`'s group, holding `x` instead.
+@pub
+setValue : {a : Type} -> (i : Int) -> (x : a) -> (uf : UnionFind a) -> UnionFind a
+setValue i x (Forest parents sizes values parts) =
+  Forest parents sizes (V.set values (root parents i) x) parts
+
+-- Joining.
+
+-- `i`'s group and `j`'s, joined into one, holding what `i`'s held. If
+-- they were one already, or either is not an element, nothing changes
+-- (`same` says which it will be).
+@pub
+union : {a : Type} -> (i : Int) -> (j : Int) -> (uf : UnionFind a) -> UnionFind a
+union i j uf = unionWith (\(x : a) (y : a) -> x) i j uf
+
+-- `union`, where the joined group holds `f` of what `i`'s group held and
+-- what `j`'s did. `f` is not called if nothing is joined.
+@pub
+unionWith : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (i : Int) -> (j : Int) -> (uf : UnionFind a) -> UnionFind a
+unionWith f i j uf =
+  if same i j uf then uf
+  else if member i uf and member j uf then join f (find i uf) (find j uf) uf
+  else uf
+
+-- Two representatives' groups, joined: the smaller tree goes under the
+-- larger, so no path grows unless the group it is in at least doubles.
+-- On a tie, `ri`'s stays on top.
+join : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (ri : Int) -> (rj : Int) -> (uf : UnionFind a) -> UnionFind a
+join f ri rj (Forest parents sizes values parts) =
+  let si = V.getOr 1 sizes ri in
+  let sj = V.getOr 1 sizes rj in
+  let top = if si < sj then rj else ri in
+  let under = if si < sj then ri else rj in
+  let held = both f (V.get values ri) (V.get values rj) in
+  Forest (V.set parents under top) (V.set sizes top (si + sj)) (setTo values top held) (parts - 1)
+
+both : {a : Type} -> (f : ((x : a) -> (y : a) -> a)) -> (x : Maybe a) -> (y : Maybe a) -> Maybe a
+both f (Just x) (Just y) = Just (f x y)
+both f x y = Nothing
+
+setTo : {a : Type} -> (v : Vector a) -> (i : Int) -> (x : Maybe a) -> Vector a
+setTo v i (Just x) = V.set v i x
+setTo v i Nothing = v
+
+-- The whole.
+
+-- Every group, as its elements in increasing order, and the groups in
+-- order of their smallest elements.
+@pub
+groups : {a : Type} -> (uf : UnionFind a) -> List (List Int)
+groups uf =
+  let start = (V.replicate (size uf) (0 - 1), V.empty) in
+  let gathered = V.foldl (\(acc : (Vector Int, Vector (Vector Int))) (i : Int) -> place uf acc i) start (V.range 0 (size uf)) in
+  V.toList (V.map (\(g : Vector Int) -> V.toList g) (snd gathered))
+
+-- `i` put in its group's list: a new one, the first time its
+-- representative is seen (`slot` says where each representative's list
+-- is, or -1).
+place : {a : Type} -> (uf : UnionFind a) -> (acc : (Vector Int, Vector (Vector Int))) -> (i : Int) -> (Vector Int, Vector (Vector Int))
+place uf (slot, out) i =
+  let r = find i uf in
+  let k = V.getOr (0 - 1) slot r in
+  if k < 0 then (V.set slot r (V.len out), V.pushBack out (V.pushBack V.empty i))
+  else (slot, V.updateAt out k (\(g : Vector Int) -> V.pushBack g i))

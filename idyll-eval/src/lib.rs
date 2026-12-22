@@ -536,19 +536,12 @@ impl Program<'_> {
         let handles = |f: &Frame| matches!(f, Frame::Handle { ops, .. } if ops.iter().any(|c| c.op == op));
         let Some(at) = kont.iter().rposition(handles) else {
             let name = self.ops.get(&op).map_or("", |info| info.name.as_str());
-            let args: Vec<Arg> = args
-                .iter()
-                .map(|a| match &**a {
-                    Value::Int(n) => Arg::Int(*n),
-                    Value::Str(s) => Arg::Str(s.clone()),
-                    // `()`, and whatever else carries nothing an operation reads
-                    _ => Arg::Int(0),
-                })
-                .collect();
+            let args: Vec<Arg> = args.iter().map(|a| world_arg(a)).collect();
             return match world.perform(name, &args) {
                 None => stuck("an operation with no handler for it"),
                 Some(Err(Stop::Exit(code))) => Err(EvalError::Exited(code)),
                 Some(Err(Stop::Failed(why))) => Err(EvalError::TestFailed(why)),
+                Some(Err(Stop::Refused(why))) => Err(EvalError::Stopped(why)),
                 Some(Ok(answer)) => Ok(Control::Return(Rc::new(answer_value(answer)))),
             };
         };
@@ -628,6 +621,19 @@ fn evaluates_argument(fun: &Value) -> bool {
 
 /// A constructor, given `seen` arguments of which these are the `fields`:
 /// the value itself once it has them all.
+/// One of the world's arguments, for a value.
+fn world_arg(v: &Value) -> Arg {
+    match v {
+        Value::Int(n) => Arg::Int(*n),
+        Value::Str(s) => Arg::Str(s.clone()),
+        Value::Array(items) => Arg::Seq(items.iter().map(|x| world_arg(x)).collect()),
+        Value::Con { name, fields, .. } if &**name == "Nothing" && fields.is_empty() => Arg::Opt(None),
+        Value::Con { name, fields, .. } if &**name == "Just" && fields.len() == 1 => Arg::Opt(Some(Box::new(world_arg(&fields[0])))),
+        // `()`, and whatever else carries nothing an operation reads
+        _ => Arg::Int(0),
+    }
+}
+
 /// A value, for one of the world's answers.
 fn answer_value(answer: Answer) -> Value {
     match answer {
@@ -639,6 +645,9 @@ fn answer_value(answer: Answer) -> Value {
             Value::Con { name: name.into(), tag, fields: fields.into_iter().map(|f| Rc::new(answer_value(f))).collect() }
         }
         Answer::Array(items) => Value::Array(items.into_iter().map(|x| Rc::new(answer_value(x))).collect()),
+        Answer::Bytes(bytes) => Value::Array(
+            bytes.into_iter().map(|b| Rc::new(Value::Num(Number::Word(idyllic_builtins::Width::U8, u64::from(b))))).collect(),
+        ),
     }
 }
 
@@ -758,7 +767,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
                 num::Answer::Text(s) => Value::Str(s.into()),
             }
         }
-        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar => {
+        Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::EnvVar | Native::ProcessOutput | Native::Task | Native::Channel | Native::TVar => {
             Value::Erased
         }
         // threads, channels and transactions are Glade's and Silo's alone
@@ -788,6 +797,20 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         Native::FfiArgOf => Value::Array(args.to_vec()),
         Native::FfiAnswerInt | Native::FfiAnswerFloat | Native::FfiAnswerText => {
             return Err(EvalError::Stopped("the reference interpreter calls no C".into()))
+        }
+        // (a variable for a program run is its name and value, and what one
+        // answered its status, output and errors, as the world gives them)
+        Native::EnvVarOf => Value::Array(args.to_vec()),
+        Native::ProcessStatus | Native::ProcessStdout | Native::ProcessStderr => {
+            let at = match n {
+                Native::ProcessStatus => 0,
+                Native::ProcessStdout => 1,
+                _ => 2,
+            };
+            match &*args[0] {
+                Value::Array(parts) if parts.len() == 3 => parts[at].as_ref().clone(),
+                _ => return stuck("a program's output is given something that is not one"),
+            }
         }
         Native::NewRef => Value::Ref(Rc::new(std::cell::RefCell::new(args[0].clone()))),
         Native::GetRef => match &*args[0] {

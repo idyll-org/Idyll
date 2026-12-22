@@ -1,6 +1,7 @@
 -- A state, as an effect: `get` reads it and `put` replaces it, and
 -- `runState` runs a computation from a first state, giving what it gave
--- and the state it left. The handler threads the state through, each
+-- and the state it left (`evalState` gives only the first, `execState`
+-- only the second). The handler threads the state through, each
 -- clause a function of the state still to come.
 --
 -- A state may be read any number of times, so it is a value that can be
@@ -20,6 +21,29 @@ modify f = put (f (get ()))
 @pub
 runState : {s a : Type} -> (init : s) -> (body : (u : ()) -> a ! {State s | e}) -> (a, s) ! e
 runState init body = threaded body init
+
+-- What `body` gives, run from `init`; the state it left is dropped.
+@pub
+evalState : {s a : Type} -> (init : s) -> (body : (u : ()) -> a ! {State s | e}) -> a ! e
+evalState init body = Std.Tuple.fst (runState init body)
+
+-- The state `body` left, run from `init`; what it gave is dropped.
+@pub
+execState : {s a : Type} -> (init : s) -> (body : (u : ()) -> a ! {State s | e}) -> s ! e
+execState init body = Std.Tuple.snd (runState init body)
+
+-- The state, read through `f`.
+@pub
+gets : {s b : Type} -> (f : ((x : s) -> b)) -> b ! State s
+gets f = f (get ())
+
+-- Put `new`, and give the state it replaced.
+@pub
+swap : {s : Type} -> (new : s) -> s ! State s
+swap new =
+  let old = get () in
+  let u = put new in
+  old
 
 -- `body`, as a function of the state it starts in: each clause is one,
 -- passing on the state that follows it. (Handling runs `body` at once, up

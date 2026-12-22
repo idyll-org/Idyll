@@ -125,7 +125,10 @@ derive receives keeps the attributes on the type and on each constructor —
 `@regex`, `@token`, `@skip` above — which the compiler otherwise ignores:
 attributes it does not know are allowed on a data type and its constructors
 only when the type has a derive to read them, so a misspelt attribute is
-still an error everywhere else.
+still an error everywhere else. `@cfg(..)` is never one of them: the parser
+reads it wherever it is among a constructor's attributes, and a constructor
+whose condition does not hold is gone, its attributes with it, before any
+derive runs (TUTORIAL.md, "Conditional compilation: `@cfg`").
 
 `Raw` and `Source` are the escape hatches: text the compiler reads with its
 own parser, where it stands. They are there so that a derive can be written
@@ -266,7 +269,9 @@ whose derives are only the four built in ones.
 
 ## Tooling
 
-`idyll fmt` keeps a constructor's attributes in front of it, on its line.
+`idyll fmt` keeps a constructor's attributes in front of it, on its line;
+in a `where` block, one written on a line of its own (`@cfg(fast)` over the
+signature) stays there.
 A data type's own attributes are lines of their own, as every attribute is.
 
 ## Scythe

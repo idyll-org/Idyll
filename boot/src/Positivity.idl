@@ -7,6 +7,7 @@
 -- dependencies first), each group's parameters' polarities decided first.
 
 use Core (Core, CaseAlt)
+use Core as C
 use Core.Core.*
 use Core.CaseAlt.*
 use Value (Value, Elim, Closure)
@@ -14,6 +15,10 @@ use Value.Value.*
 use Value.Elim.*
 use Value as V
 use State (Tc, Checks, CtorInfo)
+use Hir (Id, HEffect, HOp)
+use Hir.Id.*
+use Hir.HEffect.*
+use Hir.HOp.*
 use State as T
 use Eval (force, apply, eval, quote, splitComp, pushVars)
 use Std.Collections.Map as M
@@ -175,8 +180,7 @@ positive t l v0 target =
       VBoxTy g a -> positive t l a target
       VOpaque u n sp ->
         (if isType target u then notInArguments t l sp target
-         else if M.member u (getRef t.effectNames) then (let _ = T.unsupported t "an effect in a data type" in Just found)
-         else if M.member u (getRef t.datas) or M.member u (getRef t.natives) then nestedPositive t l (M.lookup u (getRef t.positiveParams)) sp 0 target found
+         else if M.member u (getRef t.datas) or M.member u (getRef t.natives) or M.member u (getRef t.effectInfos) then nestedPositive t l (M.lookup u (getRef t.positiveParams)) sp 0 target found
          else Just found)
       VRigid k n sp -> if isParam target k then notInArguments t l sp target else Just found
       _ -> Just found)
@@ -235,7 +239,7 @@ mentions : (t : Tc) -> (l : Int) -> (v0 : Value) -> (target : Target) -> Maybe I
 mentions t l v0 target =
   let v = force t v0 in
   case v of
-    VHandle env c -> let _ = T.unsupported t "a handler in a data type" in Nothing
+    VHandle env c -> written t l v target
     VPrim p args -> mentionsAll t l args target
     VStuck h sp -> (case mentions t l h target of { Just f -> Just f; Nothing -> spineMentions t l sp target })
     VPi n i g it dom cod -> (case mentions t l dom target of { Just f -> Just f; Nothing -> mentions t (l + 1) (apply t cod (V.vvar l "_")) target })
@@ -332,3 +336,50 @@ popTo s v acc = case getRef s.tStack of
     let _ = setRef s.tOn (M.insert w False (getRef s.tOn)) in
     if w == v then w :: acc else popTo s v (w :: acc)
   Nil -> acc
+
+-- The first occurrence of `target` in what is stuck, read back.
+written : (t : Tc) -> (l : Int) -> (v : Value) -> (target : Target) -> Maybe Int ! Checks
+written t l v target =
+  let found = newRef Nothing in
+  let _ = C.transform (\(c : Core) (d : Int) ->
+    let here = (case c of
+      COpaque u n -> if isType target u then Just u else Nothing
+      CVar i n -> if i >= d and isParam target (l + d - i - 1) then Just (l + d - i - 1) else Nothing
+      _ -> Nothing) in
+    let _ = (case (here, getRef found) of { (Just h, Nothing) -> setRef found (Just h); _ -> () }) in
+    Nothing) 0 (quote t l v) in
+  getRef found
+
+-- ---------------------------------------------------------------------------
+-- Effects
+-- ---------------------------------------------------------------------------
+
+-- Each effect as a data type whose parts are what its operations take and
+-- give (its own row aside), as `effect_shapes` has them.
+@pub
+effectShapes : (t : Tc) -> (lvl : Int) -> (es : List HEffect) -> List DataShape ! Checks
+effectShapes t lvl Nil = Nil
+effectShapes t lvl (HEffect x ps ops :: rest) =
+  let n = V.lengthL ps in
+  let shape = DataShape { sUnique = idU x, sName = idT x, sParamsAt = lvl, sParams = n, sFields = opFields t lvl n ops } in
+  if idU x < 0 then effectShapes t lvl rest else shape :: effectShapes t lvl rest
+
+idU : (x : Id) -> Int
+idU (Id text u) = u
+
+idT : (x : Id) -> String
+idT (Id text u) = text
+
+opFields : (t : Tc) -> (lvl : Int) -> (n : Int) -> (ops : List HOp) -> List Field ! Checks
+opFields t lvl n Nil = Nil
+opFields t lvl n (HOp x many ty :: rest) = case M.lookup (idU x) (getRef t.constants) of
+  Nothing -> opFields t lvl n rest
+  Just opTy -> V.appendL (opParts t (idT x) lvl n lvl opTy) (opFields t lvl n rest)
+
+opParts : (t : Tc) -> (name : String) -> (base : Int) -> (n : Int) -> (l : Int) -> (ty : Value) -> List Field ! Checks
+opParts t name base n l ty = case force t ty of
+  VPi pn i g it dom cod ->
+    let rest = opParts t name base n (l + 1) (apply t cod (V.vvar l "_")) in
+    if l >= base + n then Field { fCtor = name, fPart = 2, fLvl = l, fTy = dom } :: rest else rest
+  forced -> (case splitComp t forced of
+    (a, e) -> Field { fCtor = name, fPart = 3, fLvl = l, fTy = a } :: Nil)

@@ -104,6 +104,47 @@ struct Call {
 
 /// The calls in `tokens`, outermost: one inside another's brackets is the
 /// outer macro's to pass on.
+/// Where the `@cfg(..)`s right before the item at `i` start, a line of their
+/// own each or on its line, if there are any.
+fn cfg_before(tokens: &[Tok], i: usize) -> Option<usize> {
+    let mut start = None;
+    let mut j = i;
+    loop {
+        // past the `;` that ended the attribute's line
+        let mut k = j;
+        if k > 0 && matches!(tokens[k - 1].node, Token::VSemi | Token::Semi) {
+            k -= 1;
+        }
+        if k == 0 || tokens[k - 1].node != Token::RParen {
+            return start;
+        }
+        let mut depth = 0usize;
+        let mut open = k - 1;
+        loop {
+            match tokens[open].node {
+                Token::RParen => depth += 1,
+                Token::LParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            if open == 0 {
+                return start;
+            }
+            open -= 1;
+        }
+        let is_cfg = open >= 2 && tokens[open - 2].node == Token::At && matches!(&tokens[open - 1].node, Token::LowerIdent(w) if w == "cfg");
+        if !is_cfg {
+            return start;
+        }
+        start = Some(open - 2);
+        j = open - 2;
+    }
+}
+
 fn calls_in(tokens: &[Tok]) -> Vec<Call> {
     let mut calls = Vec::new();
     let mut i = 0;
@@ -214,6 +255,16 @@ impl Expander<'_, '_> {
                 );
                 i += 1;
                 continue;
+            }
+            // a `@cfg` is read by the parser, after every macro is taken
+            // out: on a macro it would be left on what comes next
+            if let Some(at) = cfg_before(tokens, i) {
+                self.diagnostics.push(
+                    Diagnostic::error("@cfg goes on a declaration, not a macro: macros are expanded before any condition is read")
+                        .label(Span::new(tokens[at].span.start, tokens[i + 1].span.end), format!("on macro {name}")),
+                );
+                tokens.drain(at..i);
+                i = at;
             }
             // the block, to its closing brace
             let mut depth = 0usize;
