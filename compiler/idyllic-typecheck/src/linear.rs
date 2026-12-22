@@ -202,7 +202,7 @@ impl Checker {
             if !pending.iter().any(|p| matches!(p, Pending::NonRec { unique: Some(u), .. } if *u == key)) {
                 continue;
             }
-            let (name, ty) = (b.name.clone(), b.ty.clone());
+            let (name, ty) = ctx.types[l].clone();
             let used = usage.clone().take(Some(key));
             self.linear_usage(ctx, node, &name, &ty, &used);
         }

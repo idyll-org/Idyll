@@ -1310,6 +1310,14 @@ settleLiterals t last =
   let _ = setRef t.deferredLits Nil in
   settleEachLit t last ds False
 
+-- A number at a type of a program's own read through `fromInt`, which is a
+-- count (Std's `Nat` is the one there is): a negative one there is said to
+-- be wrong.
+throughCount : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
+throughCount t ctx l ty = case l of
+  LInt n -> if n < 0 then (let _ = err t "NegativeNumber" in CError) else literalThrough t ctx l ty
+  _ -> literalThrough t ctx l ty
+
 settleEachLit : (t : Tc) -> (last : Bool) -> (ds : List DeferredLit) -> (progress : Bool) -> Bool ! Checks
 settleEachLit t last Nil progress = progress
 settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
@@ -1317,7 +1325,7 @@ settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
   let core = (case ty of
     VLitTy b -> if readsAs l b then Just (CLit (readNumber t l b)) else Nothing
     VRigid k n Nil -> Just (literalThrough t ctx l ty)
-    VOpaque u n sp -> if hasInstanceAt t ctx (case l of { LFloat f -> "Floating"; _ -> "Integer" }) ty then Just (literalThrough t ctx l ty) else Nothing
+    VOpaque u n sp -> if hasInstanceAt t ctx (case l of { LFloat f -> "Floating"; _ -> "Integer" }) ty then Just (throughCount t ctx l ty) else Nothing
     _ -> Nothing) in
   let core2 = (case core of
     Just c -> Just c
@@ -1795,7 +1803,7 @@ inferLam t ctx spine x ann tyAnn body =
   let name = idText x in
   let dom = (case tyAnn of
     Just ty -> (case checkType t ctx ty of { (c, v) -> v })
-    Nothing -> eval t ctx.env (freshMeta t ctx ("the type of the binder " ++ name))) in
+    Nothing -> eval t ctx.env (freshMeta t ctx (if C.madeUp name then "the type of this argument" else "the type of the binder " ++ name))) in
   let _ = (case ann of { Just (HGrade s (Just r)) -> err t "UncheckedInTypeGrade"; _ -> () }) in
   case binderGrades t ctx ann (defaultGrade t) of
     ((gc, grade0), (ic, inType)) ->
@@ -1906,9 +1914,9 @@ checkLit t ctx e l expected =
   else (case (l, expected) of
     (LInt n, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
     (LFloat f, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
-    (LInt n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
+    (LInt n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (if n < 0 then (let _ = err t "NegativeNumber" in (CError, uUnknown)) else (literalThrough t ctx l expected, uNone)) else fallback t ctx e expected
     (LFloat f, VOpaque u x sp) -> if hasInstanceAt t ctx "Floating" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
-    (LInt n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "GradeTooLarge" in (CError, uUnknown)) else fallback t ctx e expected
+    (LInt n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "NegativeNumber" in (CError, uUnknown)) else fallback t ctx e expected
     _ -> fallback t ctx e expected)
 
 checkLam : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (ann : Maybe HGrade) -> (tyAnn : Maybe HTerm) -> (body : HTerm) -> (pgrade : Value) -> (pinType : Value) -> (dom : Value) -> (cod : Closure) -> (Core, Usage) ! Checks
@@ -2442,11 +2450,109 @@ caseOf t ctx scrutinee clauses expected =
             _ ->
               let goal = (case expected of { Just ty -> ty; Nothing -> eval t ctx.env (freshMeta t ctx "the type of this case") }) in
               let boolOk = (if anyBoolPattern clauses then unify t ctx.lvl sty (VLitTy C.bBool) else True) in
-              if boolOk then caseOn t ctx scrutinee clauses sc sty su goal
+              if boolOk then (let _ = refineScrutinee t ctx sty clauses in caseOn t ctx scrutinee clauses sc sty su goal)
               else
                 let _ = err t "Mismatch" in
                 let _ = abandon t goal in
                 failed
+
+-- `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say what
+-- is matched, it is of the data type of the constructor its patterns start
+-- with, its parameters to be worked out.
+refineScrutinee : (t : Tc) -> (ctx : Ctx) -> (sty : Value) -> (clauses : List HClause) -> () ! Checks
+refineScrutinee t ctx sty clauses = case force t sty of
+  VFlex m sp -> (case firstConPattern clauses of
+    Just p -> refineToPattern t ctx sty p
+    Nothing -> ())
+  _ -> ()
+
+-- The first pattern of the first clause whose first pattern is a
+-- constructor's.
+firstConPattern : (cs : List HClause) -> Maybe HPat
+firstConPattern Nil = Nothing
+firstConPattern (c :: rest) = case clausePats c of
+  p :: ps -> (case peel p of { HPCon x us args -> Just p; _ -> firstConPattern rest })
+  Nil -> firstConPattern rest
+
+-- What is matched against `pat`, of type `ty`, where nothing else has said
+-- what that is (`\(a, (b, c)) -> ..`): of the data type of the constructor
+-- the pattern is, its parameters to be worked out, and so on into its
+-- fields' patterns. Only for a data type with no indices, whose every value
+-- any of its constructors may be, and a constructor that is not one of
+-- several meanings of its name; anything else is left for matching to say.
+refineToPattern : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (pat : HPat) -> () ! Checks
+refineToPattern t ctx ty pat = case peel pat of
+  HPCon c Nil args ->
+    (if idUnique c < 0 then ()
+     else (case M.lookup (idUnique c) (getRef t.ctors) of
+       Nothing -> ()
+       Just info -> (case (M.lookup (idUnique c) (getRef t.constants), M.lookup info.ciData (getRef t.constants)) of
+         (Just cty, Just kind) -> if noIndices t kind info.ciParams then refineAt t ctx ty info cty args else ()
+         _ -> ())))
+  _ -> ()
+
+-- Whether a data type's kind, past its `n` parameters, is `Type`.
+noIndices : (t : Tc) -> (kind : Value) -> (n : Int) -> Bool ! Checks
+noIndices t kind n = case force t kind of
+  VPi x i g it dom cod -> if n <= 0 then False else noIndices t (apply t cod VError) (n - 1)
+  VType l -> n <= 0
+  _ -> False
+
+refineAt : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (info : CtorInfo) -> (cty : Value) -> (args : List HPat) -> () ! Checks
+refineAt t ctx ty info cty args =
+  -- its parameters: new metavariables where nothing says what is matched,
+  -- which its type is then; otherwise what that type says
+  let params = (case force t ty of
+    VFlex m sp -> Just (freshParams t ctx info.ciParams)
+    VOpaque d n sp -> if d == info.ciData and V.lengthL sp == info.ciParams then spineArgs sp Nil else Nothing
+    _ -> Nothing) in
+  case params of
+    Nothing -> ()
+    Just ps ->
+      -- the constructor's type at those: its fields' types, and its result,
+      -- which, with no indices, mentions no field
+      (case applyParams t cty ps of
+        Nothing -> ()
+        Just at -> (case fieldTypes t at info.ciFields Nil of
+          Nothing -> ()
+          Just (fields, after) ->
+            let result = (case force t after of { VComp b e -> b; _ -> after }) in
+            let ofData = (case force t result of { VOpaque d n sp -> d == info.ciData; _ -> False }) in
+            let flex = (case force t ty of { VFlex m sp -> True; _ -> False }) in
+            if (if ofData then False else True) then ()
+            else if flex and (if unify t ctx.lvl ty result then False else True) then ()
+            else if V.lengthL args == V.lengthL fields then refineFields t ctx fields args
+            else ()))
+
+freshParams : (t : Tc) -> (ctx : Ctx) -> (n : Int) -> List Value ! Checks
+freshParams t ctx n =
+  if n <= 0 then Nil
+  else
+    let v = eval t ctx.env (freshMeta t ctx "a parameter of the type matched") in
+    v :: freshParams t ctx (n - 1)
+
+spineArgs : (sp : List Elim) -> (acc : List Value) -> Maybe (List Value)
+spineArgs Nil acc = Just (V.reverseL acc)
+spineArgs (EApp v :: rest) acc = spineArgs rest (v :: acc)
+spineArgs (e :: rest) acc = Nothing
+
+applyParams : (t : Tc) -> (cty : Value) -> (ps : List Value) -> Maybe Value ! Checks
+applyParams t cty Nil = Just cty
+applyParams t cty (p :: rest) = case force t cty of
+  VPi x i g it dom cod -> applyParams t (apply t cod p) rest
+  _ -> Nothing
+
+-- The first `n` fields' types of a constructor's type, and what is left.
+fieldTypes : (t : Tc) -> (at : Value) -> (n : Int) -> (acc : List Value) -> Maybe (List Value, Value) ! Checks
+fieldTypes t at n acc =
+  if n <= 0 then Just (V.reverseL acc, at)
+  else (case force t at of
+    VPi x i g it dom cod -> fieldTypes t (apply t cod VError) (n - 1) (dom :: acc)
+    _ -> Nothing)
+
+refineFields : (t : Tc) -> (ctx : Ctx) -> (fields : List Value) -> (args : List HPat) -> () ! Checks
+refineFields t ctx (f :: fs) (a :: rest) = let _ = refineToPattern t ctx f a in refineFields t ctx fs rest
+refineFields t ctx fs rest = ()
 
 anyBoolPattern : (cs : List HClause) -> Bool
 anyBoolPattern Nil = False
