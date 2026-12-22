@@ -1,0 +1,139 @@
+-- Maps from keys in order to values: `Std.Collections.Map`'s functions, on
+-- a tree kept balanced (AVL), so that keys added in order (a checker's
+-- metavariables, a context's levels, the uniques a renamer gives) make a
+-- tree of logarithmic depth rather than a list. Each function means what
+-- Std's of its name does.
+
+use Std.Ordering (Ordering)
+use Std.Ordering.Ordering.*
+use Std.Cmp (Ord, compare)
+
+@pub
+data Map (k : Type) (v : Type) = Tip | Node Int (Map k v) k v (Map k v)
+
+use Map.*
+
+height : {k v : Type} -> (m : Map k v) -> Int
+height Tip = 0
+height (Node h l key val r) = h
+
+-- A node of two subtrees whose heights differ by at most one.
+node : {k v : Type} -> (l : Map k v) -> (key : k) -> (val : v) -> (r : Map k v) -> Map k v
+node l key val r =
+  let hl = height l in
+  let hr = height r in
+  Node (if hl > hr then hl + 1 else hr + 1) l key val r
+
+-- A node of two subtrees whose heights differ by at most two, balanced.
+balance : {k v : Type} -> (l : Map k v) -> (key : k) -> (val : v) -> (r : Map k v) -> Map k v
+balance l key val r =
+  let hl = height l in
+  let hr = height r in
+  if hl > hr + 1 then (case l of
+    Node h ll lk lv lr ->
+      if height ll >= height lr then node ll lk lv (node lr key val r)
+      else (case lr of
+        Node h2 lrl lrk lrv lrr -> node (node ll lk lv lrl) lrk lrv (node lrr key val r)
+        Tip -> node l key val r)
+    Tip -> node l key val r)
+  else if hr > hl + 1 then (case r of
+    Node h rl rk rv rr ->
+      if height rr >= height rl then node (node l key val rl) rk rv rr
+      else (case rl of
+        Node h2 rll rlk rlv rlr -> node (node l key val rll) rlk rlv (node rlr rk rv rr)
+        Tip -> node l key val r)
+    Tip -> node l key val r)
+  else node l key val r
+
+@pub
+empty : {k v : Type} -> Map k v
+empty = Tip
+
+@pub
+null : {k v : Type} -> (m : Map k v) -> Bool
+null Tip = True
+null (Node h l key val r) = False
+
+@pub
+size : {k v : Type} -> (m : Map k v) -> Int
+size Tip = 0
+size (Node h l key val r) = 1 + size l + size r
+
+-- `m` with `key` holding `val`, in place of what it held.
+@pub
+insert : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (val : v) -> (m : Map k v) -> Map k v
+insert key val Tip = Node 1 Tip key val Tip
+insert key val (Node h l at x r) = case compare key at of
+  Less -> balance (insert key val l) at x r
+  Greater -> balance l at x (insert key val r)
+  Equal -> Node h l key val r
+
+@pub
+lookup : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Maybe v
+lookup key Tip = Nothing
+lookup key (Node h l at x r) = case compare key at of
+  Less -> lookup key l
+  Greater -> lookup key r
+  Equal -> Just x
+
+@pub
+member : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Bool
+member key m = case lookup key m of
+  Nothing -> False
+  Just x -> True
+
+@pub
+getOr : {k v : Type} -> {auto o : Ord k} -> (default : v) -> (key : k) -> (m : Map k v) -> v
+getOr default key m = case lookup key m of
+  Nothing -> default
+  Just x -> x
+
+-- Every `(key, value)` pair, in key order.
+@pub
+toList : {k v : Type} -> (m : Map k v) -> List (k, v)
+toList m = consInOrder Nil m
+
+consInOrder : {k v : Type} -> (acc : List (k, v)) -> (m : Map k v) -> List (k, v)
+consInOrder acc Tip = acc
+consInOrder acc (Node h l key val r) = consInOrder ((key, val) :: consInOrder acc r) l
+
+-- The pairs, the first of two with one key holding it.
+@pub
+fromList : {k v : Type} -> {auto o : Ord k} -> (ps : List (k, v)) -> Map k v
+fromList Nil = empty
+fromList ((key, val) :: rest) = insert key val (fromList rest)
+
+-- The entry with the smallest key, if there is one.
+@pub
+minEntry : {k v : Type} -> (m : Map k v) -> Maybe (k, v)
+minEntry Tip = Nothing
+minEntry (Node h Tip key val r) = Just (key, val)
+minEntry (Node h l key val r) = minEntry l
+
+deleteMin : {k v : Type} -> (m : Map k v) -> Map k v
+deleteMin Tip = Tip
+deleteMin (Node h Tip key val r) = r
+deleteMin (Node h l key val r) = balance (deleteMin l) key val r
+
+-- Two subtrees, every key of the first below every key of the second, as one.
+joined : {k v : Type} -> (l : Map k v) -> (r : Map k v) -> Map k v
+joined Tip r = r
+joined l Tip = l
+joined l r = case minEntry r of
+  Nothing -> l
+  Just (mk, mv) -> balance l mk mv (deleteMin r)
+
+-- `m` without `key`.
+@pub
+delete : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Map k v
+delete key Tip = Tip
+delete key (Node h l at x r) = case compare key at of
+  Less -> balance (delete key l) at x r
+  Greater -> balance l at x (delete key r)
+  Equal -> joined l r
+
+-- The values, last key first, folded into `z`.
+@pub
+foldr : {k v b : Type} -> (f : ((key : k) -> (val : v) -> (acc : b) -> b ! e)) -> (z : b) -> (m : Map k v) -> b ! e
+foldr f z Tip = z
+foldr f z (Node h l key val r) = foldr f (f key val (foldr f z r)) l

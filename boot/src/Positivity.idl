@@ -21,8 +21,8 @@ use Hir.HEffect.*
 use Hir.HOp.*
 use State as T
 use Eval (force, apply, eval, quote, splitComp, pushVars)
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 
 -- A part of what a data type is made of: the constructor, which part
 -- (`0` a field, `1` an index, `2` what an operation takes, `3` what it

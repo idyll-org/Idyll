@@ -652,6 +652,9 @@ fn compile_graph_debugged(
             }
         };
         floor = incremental::align(floor.max(cp.uniques.end));
+        // what it embedded is part of it as its dependents and its
+        // executable see it: a file edited makes them a change too
+        fingerprints[pid] = incremental::with_embedded(fingerprint, &cp);
         packages[pid] = Some(cp);
     }
     drop(bar);

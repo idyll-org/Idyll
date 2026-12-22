@@ -1,0 +1,418 @@
+-- Packages compiled apart, as the Rust checker's `packages.rs`
+-- (`compiler/idyllic-typecheck/src/packages.rs`) has them: a package is
+-- checked against the *compiled* packages it depends on, never their
+-- source, and what checking it makes is a `Package` of its own, which is
+-- what its dependents are checked against.
+--
+-- A compiled package's interface is what it calls everything it gives (the
+-- renamer's `PackageNames`), the types of its constants, and the bodies of
+-- its transparent definitions, since a dependent may compute with them in
+-- its types. Everything there is closed: where the package's own
+-- definitions were variables of its context, they are constants
+-- (`COpaque`), whose values a dependent keeps among its globals
+-- (`State.globals`).
+--
+-- Its code, for linking (the Rust `lets`, `rec_defs`, `body`), is not kept
+-- yet: nothing here lowers a program.
+
+use Syntax (Icit)
+use Hir (Id, HBind, HGroup, HData, HEffect, HOp, HModule, PackageNames)
+use Hir.Id.*
+use Hir.HBind.*
+use Hir.HGroup.*
+use Hir.HEffect.*
+use Hir.HOp.*
+use Core (Core, CaseAlt, OpClause)
+use Core.Core.*
+use Core.CaseAlt.*
+use Core as C
+use Value (Value)
+use Value as V
+use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, EffectInfo, OpInfo, Unfold, MetaEntry)
+use State.Info.*
+use State.Entry.*
+use State.Unfold.*
+use State.MetaEntry.*
+use State as T
+use Eval (eval, quote)
+use Elab (declareConstant, solution, idUnique, idText)
+use OrdMap as M
+use OrdMap (Map)
+
+-- A constant a dependent knows of (`ImportedConstant`): its unique, name,
+-- type, what it is if it is a transparent definition, and how it unfolds
+-- if it is a recursive one that terminates (how many arguments it takes
+-- before it can compute, its case tree under them, whether only where a
+-- `case` waits on it). All closed.
+@pub
+record Imported = { cUnique : Int, cName : String, cTy : Core, cValue : Maybe Core, cUnfold : Maybe (Int, Core, Bool) }
+
+-- What compiling a package makes (`CompiledPackage`): its name, the
+-- uniques it named its own things with (from `pkFirst` on, up to
+-- `pkNext`), what its modules give, its constants, and what is known of its
+-- constructors, data types, their parameters' positivity, sequences,
+-- effects, operations and natives; its hints, with the names a type shows
+-- them by, its traits' records, and its instances' fields; and, what the
+-- Rust renamer hands the checker of a dependent, its traits' superclass
+-- projections and methods.
+@pub
+record Package = {
+  pkName : String,
+  pkFirst : Int,
+  pkNext : Int,
+  pkNames : PackageNames,
+  pkConstants : List Imported,
+  pkTables : Tables,
+  pkHints : List (Int, String),
+  pkTraits : List Int,
+  pkInstanceFields : List (Int, List (Maybe Core)),
+  pkSupers : List (Int, List Int),
+  pkMethods : List (Int, ((Int, Int, Int), String))
+}
+
+-- What is known of a package's constructors, data types, their
+-- parameters, sequences, effects, operations and natives, by unique.
+@pub
+record Tables = {
+  tCtors : List (Int, CtorInfo),
+  tDatas : List (Int, List Int),
+  tPositive : List (Int, List Bool),
+  tSeqs : List (Int, (Int, Int)),
+  tEffects : List (Int, EffectInfo),
+  tOps : List (Int, OpInfo),
+  tNatives : List (Int, String)
+}
+
+-- ---------------------------------------------------------------------------
+-- Importing
+-- ---------------------------------------------------------------------------
+
+-- Declare what the packages depended on give (`Checker::import`): each
+-- constant with its type, a transparent one with its value, and everything
+-- known about their data types and effects. The values a dependency's
+-- terms name the prelude's definitions by are not among the globals while
+-- its types are read, as they are not in the Rust checker, which checks
+-- the prelude after: they are put back after.
+@pub
+importPackages : (t : Tc) -> (ctx : Ctx) -> (deps : List Package) -> Ctx ! Checks
+importPackages t ctx Nil = ctx
+importPackages t ctx deps =
+  let kept = T.globals t in
+  let _ = T.setGlobals t (builtinGlobals (M.toList kept) M.empty) in
+  let ctx2 = importEach t ctx deps in
+  let _ = T.setGlobals t (unionOld (M.toList kept) (T.globals t)) in
+  ctx2
+
+-- Of the globals, the builtins' and the primitives' (whose uniques come
+-- before the first a program's renamer gives): what the context starts
+-- with.
+builtinGlobals : (gs : List (Int, Value)) -> (acc : Map Int Value) -> Map Int Value
+builtinGlobals Nil acc = acc
+builtinGlobals ((k, v) :: rest) acc = builtinGlobals rest (if k < 25 then M.insert k v acc else acc)
+
+-- `new` with what `old` has that it has not.
+unionOld : (old : List (Int, Value)) -> (new : Map Int Value) -> Map Int Value
+unionOld Nil new = new
+unionOld ((k, v) :: rest) new = unionOld rest (if M.member k new then new else M.insert k v new)
+
+importEach : (t : Tc) -> (ctx : Ctx) -> (deps : List Package) -> Ctx ! Checks
+importEach t ctx Nil = ctx
+importEach t ctx (p :: rest) =
+  let ctx2 = importConstants t ctx p.pkConstants in
+  let tb = p.pkTables in
+  let _ = setRef t.ctors (insertAll tb.tCtors (getRef t.ctors)) in
+  let _ = setRef t.datas (insertAll tb.tDatas (getRef t.datas)) in
+  let _ = setRef t.positiveParams (insertAll tb.tPositive (getRef t.positiveParams)) in
+  let _ = setRef t.seqs (insertAll tb.tSeqs (getRef t.seqs)) in
+  let _ = setRef t.effectInfos (insertAll tb.tEffects (getRef t.effectInfos)) in
+  let _ = setRef t.opInfos (insertAll tb.tOps (getRef t.opInfos)) in
+  let _ = setRef t.natives (insertAll tb.tNatives (getRef t.natives)) in
+  -- (what `check_module` takes of each dependency: its hints, with the
+  -- names a type shows them by, its traits and its instances' fields; and
+  -- what its renamer would have handed on of its traits)
+  let _ = setRef t.hints (insertAll (truesOf p.pkHints) (getRef t.hints)) in
+  let _ = setRef t.hintNames (insertAll p.pkHints (getRef t.hintNames)) in
+  let _ = setRef t.traits (insertAll (trueEach p.pkTraits) (getRef t.traits)) in
+  let _ = setRef t.instanceFields (insertAll p.pkInstanceFields (getRef t.instanceFields)) in
+  let _ = setRef t.supers (insertAll p.pkSupers (getRef t.supers)) in
+  let _ = setRef t.methods (insertAll (firstsOf p.pkMethods) (getRef t.methods)) in
+  let _ = setRef t.methodNames (insertAll (secondsOf p.pkMethods) (getRef t.methodNames)) in
+  importEach t ctx2 rest
+
+importConstants : (t : Tc) -> (ctx : Ctx) -> (cs : List Imported) -> Ctx ! Checks
+importConstants t ctx Nil = ctx
+importConstants t ctx (c :: rest) =
+  let ty = eval t Nil c.cTy in
+  let ctx2 = declareConstant t ctx c.cUnique ty in
+  let _ = (case c.cValue of
+      Just v -> T.setGlobals t (M.insert c.cUnique (eval t Nil v) (T.globals t))
+      Nothing -> ()) in
+  let _ = (case c.cUnfold of
+      Just (arity, body, onCase) -> setRef t.transparent (M.insert c.cUnique (Unfold Nil arity body onCase) (getRef t.transparent))
+      Nothing -> ()) in
+  importConstants t ctx2 rest
+
+insertAll : {a : Type} -> (ps : List (Int, a)) -> (m : Map Int a) -> Map Int a
+insertAll Nil m = m
+insertAll ((k, v) :: rest) m = insertAll rest (M.insert k v m)
+
+truesOf : (ps : List (Int, String)) -> List (Int, Bool)
+truesOf Nil = Nil
+truesOf ((k, x) :: rest) = (k, True) :: truesOf rest
+
+trueEach : (us : List Int) -> List (Int, Bool)
+trueEach Nil = Nil
+trueEach (u :: rest) = (u, True) :: trueEach rest
+
+firstsOf : (ms : List (Int, ((Int, Int, Int), String))) -> List (Int, (Int, Int, Int))
+firstsOf Nil = Nil
+firstsOf ((m, (info, x)) :: rest) = (m, info) :: firstsOf rest
+
+secondsOf : (ms : List (Int, ((Int, Int, Int), String))) -> List (Int, String)
+secondsOf Nil = Nil
+secondsOf ((m, (info, x)) :: rest) = (m, x) :: secondsOf rest
+
+-- ---------------------------------------------------------------------------
+-- Closing
+-- ---------------------------------------------------------------------------
+
+-- A term quoted at level `at` in the top-level context `ctx`, closed: a
+-- variable for a top-level definition (one below `limit`) becomes the
+-- constant it is to everyone else (`close_at`).
+@pub
+closeAt : (ctx : Ctx) -> (at : Int) -> (limit : Int) -> (c : Core) -> Core ! Checks
+closeAt ctx at limit c = C.transform (\(x : Core) (d : Int) -> closeVar ctx at limit x d) 0 c
+
+closeVar : (ctx : Ctx) -> (at : Int) -> (limit : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Div
+closeVar ctx at limit c d = case c of
+  CVar i x ->
+    if i >= d and i - d < at then
+      let level = at - 1 - (i - d) in
+      if level >= limit then Nothing
+      else (case M.lookup level ctx.binders of
+        Just b -> (case b.bKey of
+          Just k -> Just (COpaque k x)
+          Nothing -> Nothing)
+        Nothing -> Nothing)
+    else Nothing
+  _ -> Nothing
+
+close : (ctx : Ctx) -> (c : Core) -> Core ! Checks
+close ctx c = closeAt ctx ctx.lvl ctx.lvl c
+
+-- A term with every metavariable in it replaced by its solution
+-- (`Core::zonked`): one applied to variables, as a metavariable is where
+-- it is made, has its solution's lambdas taken in there and then.
+@pub
+zonked : (sols : Map Int Core) -> (c : Core) -> Core ! Checks
+zonked sols c = C.transform (\(x : Core) (d : Int) -> zonkOne sols x) 0 c
+
+zonkOne : (sols : Map Int Core) -> (c : Core) -> Maybe Core ! Checks
+zonkOne sols c = case c of
+  CMeta m -> (case M.lookup m sols of
+    Just s -> Just (zonked sols s)
+    Nothing -> Nothing)
+  CApp f a -> (case spineOf c Nil of
+    (CMeta m, args) -> (case M.lookup m sols of
+      Just s -> Just (takeIn (zonked sols s) (zonkAll sols args))
+      Nothing -> Nothing)
+    _ -> Nothing)
+  _ -> Nothing
+
+spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
+spineOf (CApp f a) args = spineOf f (a :: args)
+spineOf c args = (c, args)
+
+zonkAll : (sols : Map Int Core) -> (cs : List Core) -> List Core ! Checks
+zonkAll sols Nil = Nil
+zonkAll sols (c :: rest) = zonked sols c :: zonkAll sols rest
+
+-- A solution applied to its arguments: each variable taken in by a lambda
+-- of it, the rest applied.
+takeIn : (f : Core) -> (args : List Core) -> Core ! Checks
+takeIn (CLam x body) (CVar j y :: rest) = takeIn (instantiate j y body) rest
+takeIn f args = applyAll f args
+
+applyAll : (f : Core) -> (args : List Core) -> Core
+applyAll f Nil = f
+applyAll f (a :: rest) = applyAll (CApp f a) rest
+
+-- A lambda's body with its variable made `CVar j` of the context the
+-- lambda is in.
+instantiate : (j : Int) -> (x : String) -> (body : Core) -> Core ! Checks
+instantiate j x body = C.transform (\(c : Core) (d : Int) -> (case c of
+  CVar i y -> if i == d then Just (CVar (j + d) x) else if i > d then Just (CVar (i - 1) y) else Nothing
+  _ -> Nothing)) 0 body
+
+-- What each metavariable was solved with, but an overloaded name's
+-- placeholders, which were written over (`meta_solutions`).
+@pub
+metaSolutions : (t : Tc) -> Map Int Core ! Checks
+metaSolutions t = solutionsFrom t 0 (getRef t.metaCount) M.empty
+
+solutionsFrom : (t : Tc) -> (m : Int) -> (end : Int) -> (acc : Map Int Core) -> Map Int Core ! Checks
+solutionsFrom t m end acc =
+  if m >= end then acc
+  else (case T.metaEntry t m of
+    Solved v info ->
+      if M.member m (getRef t.placeholders) then solutionsFrom t (m + 1) end acc
+      else solutionsFrom t (m + 1) end (M.insert m (solution t v info) acc)
+    Unsolved info -> solutionsFrom t (m + 1) end acc)
+
+-- ---------------------------------------------------------------------------
+-- Compiling
+-- ---------------------------------------------------------------------------
+
+-- What checking a package made, as a package (`compile_package`): `ctx`
+-- is the top-level context once every definition is checked, `wraps` the
+-- definitions' re-bindings, one per group of `groups`, and `hintNames` the
+-- names a type shows its hints by.
+@pub
+compilePackage : (t : Tc) -> (m : HModule) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (wraps : List (Maybe (String, Core))) -> Package ! Checks
+compilePackage t m ctx groups wraps =
+  let sols = metaSolutions t in
+  let first = m.mfirst in
+  let next = getRef t.nextUnique in
+  let datas = dataConstants t ctx sols first next m.mdatas in
+  let effects = effectConstants t ctx sols first next m.meffects in
+  let natives = nativeConstants t ctx sols first next m.mnatives in
+  let defs = groupConstants t ctx sols first next groups wraps in
+  Package {
+    pkName = m.mpackage, pkFirst = first, pkNext = m.mnext, pkNames = m.mnames,
+    pkConstants = V.appendL datas (V.appendL effects (V.appendL natives defs)),
+    pkTables = Tables {
+      tCtors = ownOf first next (M.toList (getRef t.ctors)),
+      tDatas = ownOf first next (M.toList (getRef t.datas)),
+      tPositive = ownOf first next (M.toList (getRef t.positiveParams)),
+      tSeqs = ownOf first next (M.toList (getRef t.seqs)),
+      tEffects = ownOf first next (M.toList (getRef t.effectInfos)),
+      tOps = ownOf first next (M.toList (getRef t.opInfos)),
+      tNatives = ownOf first next (M.toList (getRef t.natives)) },
+    pkHints = hintsOf first next (M.toList (getRef t.hints)) (getRef t.hintNames),
+    pkTraits = traitsOf first next m.mdatas,
+    pkInstanceFields = ownOf first next (M.toList (getRef t.instanceFields)),
+    pkSupers = ownOf first next (M.toList (getRef t.supers)),
+    pkMethods = methodsOf first next (M.toList (getRef t.methods)) (getRef t.methodNames) }
+
+ownOf : {a : Type} -> (first : Int) -> (next : Int) -> (ps : List (Int, a)) -> List (Int, a)
+ownOf first next Nil = Nil
+ownOf first next ((k, v) :: rest) = if k >= first and k < next then (k, v) :: ownOf first next rest else ownOf first next rest
+
+hintsOf : (first : Int) -> (next : Int) -> (hs : List (Int, Bool)) -> (names : Map Int String) -> List (Int, String)
+hintsOf first next Nil names = Nil
+hintsOf first next ((u, b) :: rest) names =
+  if u >= first and u < next then (u, M.getOr "" u names) :: hintsOf first next rest names else hintsOf first next rest names
+
+traitsOf : (first : Int) -> (next : Int) -> (ds : List HData) -> List Int
+traitsOf first next Nil = Nil
+traitsOf first next (d :: rest) =
+  let u = idUnique d.hname in
+  if d.htrait and u >= first and u < next then u :: traitsOf first next rest else traitsOf first next rest
+
+methodsOf : (first : Int) -> (next : Int) -> (ms : List (Int, (Int, Int, Int))) -> (names : Map Int String) -> List (Int, ((Int, Int, Int), String))
+methodsOf first next Nil names = Nil
+methodsOf first next ((u, info) :: rest) names =
+  if u >= first and u < next then (u, (info, M.getOr "" u names)) :: methodsOf first next rest names else methodsOf first next rest names
+
+-- A constant with no slot (a data type, a constructor, an effect, an
+-- operation, a native, a recursive definition): its type closed, and how
+-- it unfolds if it does.
+constantOf : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (x : Id) -> Maybe Imported ! Checks
+constantOf t ctx sols x =
+  let u = idUnique x in
+  case M.lookup u (getRef t.constants) of
+    Nothing -> Nothing
+    Just ty ->
+      let closed = close ctx (quote t ctx.lvl ty) in
+      let unfold = (case M.lookup u (getRef t.transparent) of
+        -- the case tree, under its parameters, closed for another package
+        -- to unfold: as it was written, solutions in the place of its
+        -- metavariables (`Unfold::export`)
+        Just (Unfold env arity body onCase) ->
+          let top = V.lengthL env in
+          Just (arity, closeAt ctx (top + arity) top (zonked sols body), onCase)
+        Nothing -> Nothing) in
+      Just (Imported { cUnique = u, cName = idText x, cTy = closed, cValue = Nothing, cUnfold = unfold })
+
+maybeList : {a : Type} -> (m : Maybe a) -> List a
+maybeList (Just x) = x :: Nil
+maybeList Nothing = Nil
+
+isOwn : (first : Int) -> (next : Int) -> (x : Id) -> Bool
+isOwn first next x = idUnique x >= first and idUnique x < next
+
+dataConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (ds : List HData) -> List Imported ! Checks
+dataConstants t ctx sols first next Nil = Nil
+dataConstants t ctx sols first next (d :: rest) =
+  if isOwn first next d.hname then
+    V.appendL (maybeList (constantOf t ctx sols d.hname)) (V.appendL (ctorConstants t ctx sols d.hctors) (dataConstants t ctx sols first next rest))
+  else dataConstants t ctx sols first next rest
+
+ctorConstants : {s : Type} -> (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (cs : List (Id, s)) -> List Imported ! Checks
+ctorConstants t ctx sols Nil = Nil
+ctorConstants t ctx sols ((c, shape) :: rest) = V.appendL (maybeList (constantOf t ctx sols c)) (ctorConstants t ctx sols rest)
+
+effectConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (es : List HEffect) -> List Imported ! Checks
+effectConstants t ctx sols first next Nil = Nil
+effectConstants t ctx sols first next (HEffect x ps ops :: rest) =
+  if isOwn first next x then
+    V.appendL (maybeList (constantOf t ctx sols x)) (V.appendL (opConstants t ctx sols ops) (effectConstants t ctx sols first next rest))
+  else effectConstants t ctx sols first next rest
+
+opConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (ops : List HOp) -> List Imported ! Checks
+opConstants t ctx sols Nil = Nil
+opConstants t ctx sols (HOp x many ty :: rest) = V.appendL (maybeList (constantOf t ctx sols x)) (opConstants t ctx sols rest)
+
+nativeConstants : {s : Type} -> (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (ns : List (Id, s)) -> List Imported ! Checks
+nativeConstants t ctx sols first next Nil = Nil
+nativeConstants t ctx sols first next ((x, ty) :: rest) =
+  if isOwn first next x then V.appendL (maybeList (constantOf t ctx sols x)) (nativeConstants t ctx sols first next rest)
+  else nativeConstants t ctx sols first next rest
+
+-- The definitions: a non-recursive one has a slot, and a value the types
+-- may see unless computing it has effects; a recursive one is a constant
+-- already.
+groupConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> (ws : List (Maybe (String, Core))) -> List Imported ! Checks
+groupConstants t ctx sols first next (g :: gs) (w :: ws) =
+  let binds = (case g of { HNonRec b -> b :: Nil; HRec bs -> bs }) in
+  if anyOwn first next binds then V.appendL (bindConstants t ctx sols g w binds) (groupConstants t ctx sols first next gs ws)
+  else groupConstants t ctx sols first next gs ws
+groupConstants t ctx sols first next gs ws = Nil
+
+anyOwn : (first : Int) -> (next : Int) -> (bs : List HBind) -> Bool
+anyOwn first next Nil = False
+anyOwn first next (HBind x ty rhs lin :: rest) = isOwn first next x or anyOwn first next rest
+
+bindConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (g : HGroup HBind) -> (w : Maybe (String, Core)) -> (bs : List HBind) -> List Imported ! Checks
+bindConstants t ctx sols g w Nil = Nil
+bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
+  let u = idUnique x in
+  let here = (case M.lookup u ctx.names of
+    Just (Local level) ->
+      let b = T.binderAt ctx level in
+      let closedTy = close ctx (quote t ctx.lvl b.bTy) in
+      -- its right-hand side, as it was written (closed over the
+      -- definitions before it, by their names): not what it computes to,
+      -- which takes in all it uses
+      let written = (case (g, w) of
+        (HNonRec b1, Just (name, rhsCore)) -> Just (closeAt ctx level level (zonked sols rhsCore))
+        _ -> Nothing) in
+      let value = (if b.bInfo == Defined then
+          (case written of
+            Just c -> Just c
+            Nothing -> Just (close ctx (quote t ctx.lvl (T.valueAt ctx level))))
+        else Nothing) in
+      Imported { cUnique = u, cName = idText x, cTy = closedTy, cValue = value, cUnfold = Nothing } :: Nil
+    _ -> maybeList (constantOf t ctx sols x)) in
+  V.appendL here (bindConstants t ctx sols g w rest)
+
+-- A package with nothing in it: what a package that does not check
+-- compiles to, as far as the tests are concerned.
+@pub
+emptyPackage : Package
+emptyPackage = Package {
+  pkName = "", pkFirst = 0, pkNext = 0,
+  pkNames = PackageNames { pnModules = Nil, pnExports = Nil, pnTypes = Nil, pnEffectOps = Nil, pnFields = Nil, pnDefaults = Nil, pnSupers = Nil, pnMethods = Nil },
+  pkConstants = Nil,
+  pkTables = Tables { tCtors = Nil, tDatas = Nil, tPositive = Nil, tSeqs = Nil, tEffects = Nil, tOps = Nil, tNatives = Nil },
+  pkHints = Nil, pkTraits = Nil, pkInstanceFields = Nil, pkSupers = Nil, pkMethods = Nil }

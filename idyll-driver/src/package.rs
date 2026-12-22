@@ -291,6 +291,7 @@ impl Package {
                 })
                 .collect(),
             cfg: self.cfg.clone(),
+            root: None,
         }
     }
 }

@@ -121,8 +121,9 @@ enum Item {
     /// `instance ..`: its definition, its name, and whether that was given
     /// (a named instance is not a hint)
     Instance(Vec<LDecl>, Ident, bool),
-    /// a data type with `@derive(..)` on it, and the instances it derives
-    /// (each an `Instance`)
+    /// a data type or a record with `@derive(..)` on it, and the instances
+    /// it derives (each an `Instance`), after a record's fields' projections
+    /// (each a `Decl`)
     Derived(LData, Vec<Item>),
     /// `infixl 6 <+>`: read off the tokens before the file is parsed (see
     /// [`fixity::declared`]), and so nothing to the program
@@ -285,6 +286,12 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
         }
         other => other,
     };
+    // a record's are written by its constructor, as a data type's are, after
+    // its fields' projections
+    let (item, projections) = match item {
+        Item::Record(d, projections) if derive.is_some() && !d.node.is_trait => (Item::Data(d), Some(projections)),
+        item => (item, None),
+    };
     if seq.is_some() {
         return Err((Span::at(0), "@seq goes on a data type".into()));
     }
@@ -328,6 +335,10 @@ fn attributed(attrs: Vec<(Attribute, Span)>, item: Item) -> Result<Attributed, (
             item
         }
     };
+    let item = match (item, projections) {
+        (Item::Derived(d, instances), Some(projections)) => Item::Derived(d, projections.into_iter().map(Item::Decl).chain(instances).collect()),
+        (item, _) => item,
+    };
     Ok((item, vis, terminating.is_some(), linear, hint.is_some(), test.is_some(), export.map(|(name, _)| name), cfgs))
 }
 
@@ -355,9 +366,25 @@ fn derived(d: &LData, t: &Ident, k: usize) -> Result<Item, (Span, String)> {
     };
     let name = &d.node.name.node;
     let mut ctors = Vec::new();
+    // the types of the constructors' fields
+    let mut fields: Vec<&LTerm> = Vec::new();
     for (c, shape) in &d.node.ctors {
         match shape {
-            Ctor::Fields(fs) => ctors.push((c.node.clone(), fs.len())),
+            Ctor::Fields(fs) => {
+                ctors.push((c.node.clone(), fs.len()));
+                fields.extend(fs);
+            }
+            // a record's constructor, a field each
+            Ctor::Sig(ty) if d.node.fields.is_some() => {
+                let mut ty = ty;
+                let mut n = 0;
+                while let Term::Pi(_, _, _, dom, cod) = &ty.node {
+                    fields.push(dom);
+                    n += 1;
+                    ty = cod;
+                }
+                ctors.push((c.node.clone(), n));
+            }
             Ctor::Sig(_) => return Err((c.span, "@derive writes instances for constructors given by their fields, `C a b`".into())),
         }
     }
@@ -442,13 +469,15 @@ fn derived(d: &LData, t: &Ident, k: usize) -> Result<Item, (Span, String)> {
         other => return Err((t.span, format!("@derive writes Display, Debug, PartialEq and PartialOrd, not {other}"))),
     };
     // `Display a => Display b => Display (T a b)`: each parameter that is a
-    // type wants the trait too
+    // type, and a field's type mentions, wants the trait too (one no field
+    // mentions, `Proxy a`'s, has no value to be shown or compared)
     let whole = d.node.params.iter().fold(var(name), |acc, (p, _)| app(acc, var(&p.node)));
     let types: Vec<&Ident> = d
         .node
         .params
         .iter()
         .filter(|(_, k)| k.as_ref().is_none_or(|k| matches!(k.node, Term::Type)))
+        .filter(|(p, _)| fields.iter().any(|f| mentions(f, &p.node)))
         .map(|(p, _)| p)
         .collect();
     let head = types.iter().rev().fold(app(var(&t.node), whole), |acc, p| {
@@ -457,6 +486,13 @@ fn derived(d: &LData, t: &Ident, k: usize) -> Result<Item, (Span, String)> {
     // a name of its own, `#instance@<where>`, one for each trait derived
     let span_k = Span::new(span.start + k, span.end);
     instance_parts(None, head, entries, span_k)
+}
+
+/// Whether `t` mentions `name` where nothing binds it again, as
+/// [`idyllic_ast::substitute`] would replace it.
+fn mentions(t: &LTerm, name: &str) -> bool {
+    let marker = Spanned::new(Term::Var(Spanned::new(format!("#{name}"), t.span)), t.span);
+    idyllic_ast::substitute(t, name, &marker) != *t
 }
 
 /// `Name : a`, read as an annotated expression, as the signature it is when
@@ -730,13 +766,23 @@ fn build(items: Vec<Attributed>, nested: bool) -> Result<Program, Vec<Diagnostic
                 let dvis = d.node.visibility;
                 program.datas.push(d);
                 for i in instances {
-                    if let Item::Instance(decls, name, _) = i {
-                        program.hints.push(name.clone());
-                        program.terminating.push(name.clone());
-                        if dvis != Visibility::Private {
-                            program.visibility.push((name, dvis));
+                    match i {
+                        Item::Instance(decls, name, _) => {
+                            program.hints.push(name.clone());
+                            program.terminating.push(name.clone());
+                            if dvis != Visibility::Private {
+                                program.visibility.push((name, dvis));
+                            }
+                            program.decls.extend(decls);
                         }
-                        program.decls.extend(decls);
+                        // a record's field's projection, as visible as it
+                        Item::Decl(p) => {
+                            if dvis != Visibility::Private && matches!(p.node, Decl::Sig(..)) {
+                                program.visibility.push((defined(&p), dvis));
+                            }
+                            program.decls.push(p);
+                        }
+                        _ => {}
                     }
                 }
             }

@@ -58,8 +58,8 @@ use Unify (subtype, unify, effectsFit, sibling, rowHasError, rowIsEmptyV, univer
 use Termination (Ends, checkTermination, lambdasOf, ends, allEnd)
 use Positivity (stronglyConnected)
 use Termination.Ends.*
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 use Std.String as S
 use Literal as L
 
@@ -476,7 +476,7 @@ metsOf t ((m, args) :: rest) met =
   else
     let met2 = V.snoc met m in
     let met3 = (case T.metaEntry t m of
-      Unsolved (MetaInfo o (Just (MetaTy ts sp ty)) s) -> openMetas t (V.lengthL ts) ty met2
+      Unsolved (MetaInfo o (Just (MetaTy ts sp ty)) s) -> openMetas t (T.typesCount ts) ty met2
       _ -> met2) in
     metsOf t rest met3
 
@@ -550,7 +550,7 @@ wantedFrom t m since i end best =
       Unsolved nf -> if i == m then Just nf else Nothing
       Solved v nf -> if i >= since and raises (quote t far v) m then Just nf else Nothing) in
     let level = (case info of
-      Just (MetaInfo o (Just (MetaTy ts sp ty)) s) -> (case telescopeEnd t (V.lengthL ts) ty of
+      Just (MetaInfo o (Just (MetaTy ts sp ty)) s) -> (case telescopeEnd t (T.typesCount ts) ty of
         (n, VType l) -> Just l
         _ -> Nothing)
       _ -> Nothing) in
@@ -1529,8 +1529,8 @@ narrowTo t m keep0 = case T.metaEntry t m of
       if allTrueL keep then False
       else
         let kept = keptLevels spine keep in
-        let _ = narrowIn t (V.lengthL types) ty kept in
-        if within t (V.lengthL types) ty kept and keptWithin t types kept kept then (let _ = pruneTo t m keep in True) else False
+        let _ = narrowIn t (T.typesCount types) ty kept in
+        if within t (T.typesCount types) ty kept and keptWithin t types kept kept then (let _ = pruneTo t m keep in True) else False
   _ -> False
 
 allTrueL : (bs : List Bool) -> Bool
@@ -1544,7 +1544,7 @@ keptLevels ls ks = Nil
 within : (t : Tc) -> (l : Int) -> (ty : Value) -> (kept : List Int) -> Bool ! Checks
 within t l ty kept = if mentionsLevel (quote t l ty) l (\(i : Int) -> if T.member i kept then False else True) then False else True
 
-keptWithin : (t : Tc) -> (types : List (String, Value)) -> (ls : List Int) -> (kept : List Int) -> Bool ! Checks
+keptWithin : (t : Tc) -> (types : T.Types) -> (ls : List Int) -> (kept : List Int) -> Bool ! Checks
 keptWithin t types Nil kept = True
 keptWithin t types (l :: rest) kept = (case T.typeAt types l of
   Just (x, ty) -> within t l ty kept
@@ -2262,13 +2262,11 @@ nodeOf u own copies = M.getOr u u copies
 unfoldInstances : (t : Tc) -> (ctx : Ctx) -> (members : List (Int, Core)) -> () ! Checks
 unfoldInstances t ctx Nil = ()
 unfoldInstances t ctx ((u, core) :: rest) =
-  let _ = (if M.member u (getRef t.hints) and (if M.member u (getRef t.transparent) then False else True) and (if anyBoundSlot ctx 0 then False else True) then
+  let _ = (if M.member u (getRef t.hints) and (if M.member u (getRef t.transparent) then False else True) and (if T.anyBound ctx then False else True) then
       (case lambdasOf core of { (n, body) -> setRef t.transparent (M.insert u (State.Unfold.Unfold ctx.env n body True) (getRef t.transparent)) })
     else ()) in
   unfoldInstances t ctx rest
 
-anyBoundSlot : (ctx : Ctx) -> (l : Int) -> Bool ! Div
-anyBoundSlot ctx l = if l >= ctx.lvl then False else (T.binderAt ctx l).bInfo == Bound or anyBoundSlot ctx (l + 1)
 
 idsOf : (bs : List HBind) -> List (Maybe Int)
 idsOf Nil = Nil
@@ -2391,7 +2389,18 @@ enterFrom t ctx (g :: rest) ps ws =
     (next, p, w) ->
       let _ = settleRest t outer in
       let _ = retryPostponed t False in
+      -- (a top-level definition's value, by its name: what a dependency's
+      -- exported right-hand side names the prelude's by)
+      let _ = (if getRef t.lets == 0 then noteGlobal t next g else ()) in
       enterFrom t next rest (p :: ps) (w :: ws)
+
+noteGlobal : (t : Tc) -> (ctx : Ctx) -> (g : HGroup HBind) -> () ! Checks
+noteGlobal t ctx (HNonRec (HBind x ty rhs lin)) = case M.lookup (idUnique x) ctx.names of
+  Just (Local l) ->
+    if (T.binderAt ctx l).bInfo == Defined and (if M.member (idUnique x) (T.globals t) then False else True) then T.setGlobals t (M.insert (idUnique x) (T.valueAt ctx l) (T.globals t))
+    else ()
+  _ -> ()
+noteGlobal t ctx g = ()
 
 groupUniques : (g : HGroup HBind) -> List Int
 groupUniques (HNonRec b) = bindUniques (b :: Nil)
@@ -3554,12 +3563,17 @@ reassign t ctx single ((k, s) :: rest) acc = reassign t ctx single rest (M.inser
 
 -- A substitution as an environment, innermost first.
 sigmaEnv : (ctx : Ctx) -> (sigma : Map Int Value) -> List Value ! Div
-sigmaEnv ctx sigma = sigmaFrom ctx sigma 0 Nil
+sigmaEnv ctx sigma = case M.minEntry sigma of
+  Nothing -> ctx.idEnv
+  Just (first, v) ->
+    -- (each slot a variable, but those learned of: the slots below the
+    -- first are as they are, shared)
+    let inner = (if first < 0 then ctx.lvl else if first < ctx.lvl then ctx.lvl - first else 0) in
+    sigmaFrom sigma (ctx.lvl - 1) (takeL inner ctx.idEnv) (E.dropL inner ctx.idEnv)
 
-sigmaFrom : (ctx : Ctx) -> (sigma : Map Int Value) -> (k : Int) -> (env : List Value) -> List Value ! Div
-sigmaFrom ctx sigma k env =
-  if k >= ctx.lvl then env
-  else sigmaFrom ctx sigma (k + 1) ((case M.lookup k sigma of { Just v -> v; Nothing -> V.vvar k (T.binderAt ctx k).bName }) :: env)
+sigmaFrom : (sigma : Map Int Value) -> (k : Int) -> (top : List Value) -> (rest : List Value) -> List Value ! Div
+sigmaFrom sigma k Nil rest = rest
+sigmaFrom sigma k (x :: more) rest = (case M.lookup k sigma of { Just v -> v; Nothing -> x }) :: sigmaFrom sigma (k - 1) more rest
 
 applySigma : (t : Tc) -> (ctx : Ctx) -> (sigma : Map Int Value) -> (v : Value) -> Value ! Checks
 applySigma t ctx sigma v = if M.null sigma then v else eval t (sigmaEnv ctx sigma) (quote t ctx.lvl v)
@@ -3611,10 +3625,13 @@ resubstDots t l sigma ((e, tg) :: rest) = (e, resubstTarget t l sigma tg) :: res
 refine : (t : Tc) -> (ctx : Ctx) -> (sigma : Map Int Value) -> (env : List Value) -> Ctx ! Checks
 refine t ctx sigma env =
   let first = (case M.minEntry sigma of { Just (k, v) -> k; Nothing -> ctx.lvl }) in
-  refineFrom t ctx sigma env first (V.reverseL ctx.env) 0 Nil ctx.binders
+  -- (the slots below the first learned of are as they were)
+  let inner = (if first < 0 then ctx.lvl else if first < ctx.lvl then ctx.lvl - first else 0) in
+  let from = ctx.lvl - inner in
+  refineFrom t ctx sigma env first (V.reverseL (takeL inner ctx.env)) from (E.dropL inner ctx.env) ctx.binders
 
 refineFrom : (t : Tc) -> (ctx : Ctx) -> (sigma : Map Int Value) -> (env : List Value) -> (first : Int) -> (old : List Value) -> (k : Int) -> (newEnv : List Value) -> (bs : Map Int T.Binder) -> Ctx ! Checks
-refineFrom t ctx sigma env first Nil k newEnv bs = { ctx | env = newEnv, binders = bs }
+refineFrom t ctx sigma env first Nil k newEnv bs = { ctx | env = newEnv, binders = bs, bound = T.boundIn bs ctx.bound }
 refineFrom t ctx sigma env first (v :: rest) k newEnv bs =
   if k < first then refineFrom t ctx sigma env first rest (k + 1) (v :: newEnv) bs
   else
@@ -3958,21 +3975,22 @@ pastImplicit (CPi x Auto g it d cod) = pastImplicit cod
 pastImplicit c = c
 
 -- How far the checker's growing state had grown, to go back to.
-data Mark = Mark Int Int Int Int Int Int Int Int Int
+data Mark = Mark Int Int Int Int Int Int Int Int Int Int
 
 markOf : (t : Tc) -> Mark ! Checks
-markOf t = Mark (getRef t.metaCount) (errorCount t) (V.lengthL (getRef t.postponed)) (V.lengthL (getRef t.opened)) (V.lengthL (getRef t.joins)) (V.lengthL (getRef t.deferredLits)) (V.lengthL (getRef t.deferredAutos)) (V.lengthL (T.undecided t)) (V.lengthL (T.aheadUses t))
+markOf t = Mark (getRef t.metaCount) (errorCount t) (V.lengthL (getRef t.postponed)) (V.lengthL (getRef t.opened)) (V.lengthL (getRef t.joins)) (V.lengthL (getRef t.deferredLits)) (V.lengthL (getRef t.deferredAutos)) (V.lengthL (T.undecided t)) (V.lengthL (T.aheadUses t)) (V.lengthL (T.deferred t))
 
 markErrors : (m : Mark) -> Int
-markErrors (Mark metas errors p o j l a ud h) = errors
+markErrors (Mark metas errors p o j l a ud h df) = errors
 
 markMetas : (m : Mark) -> Int
-markMetas (Mark metas errors p o j l a ud h) = metas
+markMetas (Mark metas errors p o j l a ud h df) = metas
 
 rollBack : (t : Tc) -> (mark : Mark) -> () ! Checks
-rollBack t (Mark metas errors p o j l a ud h) =
+rollBack t (Mark metas errors p o j l a ud h df) =
   let _ = T.setUndecided t (takeL ud (T.undecided t)) in
   let _ = T.setAheadUses t (E.dropL (V.lengthL (T.aheadUses t) - h) (T.aheadUses t)) in
+  let _ = T.setDeferred t (takeL df (T.deferred t)) in
   let _ = setRef t.metas (keepMetas (M.toList (getRef t.metas)) metas M.empty) in
   let _ = setRef t.metaCount metas in
   let _ = setRef t.errors (E.dropL (errorCount t - errors) (getRef t.errors)) in
@@ -4373,6 +4391,7 @@ zonk t core = C.transform (\(c : Core) (d : Int) -> (case c of
 
 -- A metavariable's solution as a closed term: a function of the variables
 -- it was applied to where it was made.
+@pub
 solution : (t : Tc) -> (v : Value) -> (info : MetaInfo) -> Core ! Checks
 solution t v (MetaInfo origin mty spine) =
   let deep = 1073741824 in

@@ -34,13 +34,14 @@ use Std.Either.Either.*
 -- ---------------------------------------------------------------------------
 
 -- An item: a data type (and where its `data` is), a record and its
--- fields' projections, an effect, a declaration, a `use`, an expression, a
--- module and its items, an instance (its definitions, its name, whether
--- that was given), a data type with the instances `@derive` writes, or a
--- fixity declaration, which is nothing to the program.
+-- fields' projections (and where its `record` is), an effect, a
+-- declaration, a `use`, an expression, a module and its items, an instance
+-- (its definitions, its name, whether that was given), a data type or a
+-- record with the instances `@derive` writes (after a record's
+-- projections), or a fixity declaration, which is nothing to the program.
 data Item
   = IData Data Int
-  | IRecord Data (List Decl)
+  | IRecord Data (List Decl) Int
   | IEffect Effect
   | IDecl Decl
   | IUse Use
@@ -57,14 +58,14 @@ data Attr
   | ANative
   | ATerminating
   | ATest
-  | AExport
+  | AExport (Maybe String) Bool
   | AHint
   | ALinear
   | ADerive (List String)
 
 -- An item with what its attributes say: how visible it is, and whether it
 -- is `@terminating`, `@linear` came before it, `@hint`, `@test`, `@export`.
-record At = { item : Item, avis : Maybe Visibility, aterm : Bool, alin : Bool, ahint : Bool, atest : Bool, aexport : Bool }
+record At = { item : Item, avis : Maybe Visibility, aterm : Bool, alin : Bool, ahint : Bool, atest : Bool, aexport : Maybe (Maybe String, Bool) }
 
 use Item.*
 use Attr.*
@@ -91,7 +92,7 @@ isSome (Just x) = True
 
 -- What the attributes say of the item, or `Nothing` for what is wrong with
 -- them: one given twice, or on an item it does not go on.
-record Seen = { sseq : Maybe (String, String), svis : Maybe Visibility, snative : Bool, sterm : Bool, stest : Bool, shint : Bool, slin : Bool, sderive : Maybe (List String), sexport : Bool }
+record Seen = { sseq : Maybe (String, String), svis : Maybe Visibility, snative : Bool, sterm : Bool, stest : Bool, shint : Bool, slin : Bool, sderive : Maybe (List String), sexport : Maybe (Maybe String, Bool) }
 
 seen : (attrs : List Attr) -> (s : Seen) -> Maybe Seen
 seen Nil s = Just s
@@ -101,17 +102,17 @@ seen (ANative :: rest) s = if s.snative then Nothing else seen rest { s | snativ
 seen (ATerminating :: rest) s = if s.sterm then Nothing else seen rest { s | sterm = True }
 seen (ATest :: rest) s = if s.stest then Nothing else seen rest { s | stest = True }
 seen (AHint :: rest) s = if s.shint then Nothing else seen rest { s | shint = True }
-seen (AExport :: rest) s = if s.sexport then Nothing else seen rest { s | sexport = True }
+seen (AExport name extract :: rest) s = if isSome s.sexport then Nothing else seen rest { s | sexport = Just (name, extract) }
 seen (ALinear :: rest) s = seen rest { s | slin = True }
 seen (ADerive ts :: rest) s = if isSome s.sderive then Nothing else seen rest { s | sderive = Just ts }
 
 attributed : (attrs : List Attr) -> (item : Item) -> Maybe At
-attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, snative = False, sterm = False, stest = False, shint = False, slin = False, sderive = Nothing, sexport = False }) of
+attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, snative = False, sterm = False, stest = False, shint = False, slin = False, sderive = Nothing, sexport = Nothing }) of
   Nothing -> Nothing
   Just s -> case nativeOf s item of
     Nothing -> Nothing
     Just item2 ->
-      if (s.sterm or s.shint or s.stest or s.sexport) and not (isSig item2) then Nothing
+      if (s.sterm or s.shint or s.stest or isSome s.sexport) and not (isSig item2) then Nothing
       else case visible s item2 of
         Nothing -> Nothing
         Just item3 -> case derivedOf s.sderive item3 of
@@ -122,7 +123,7 @@ attributed attrs item = case seen attrs (Seen { sseq = Nothing, svis = Nothing, 
 nativeOf : (s : Seen) -> (item : Item) -> Maybe Item
 nativeOf s item =
   if not s.snative then (case item of
-    IExpr e -> if isSome s.svis or s.sterm or s.shint or s.stest or s.sexport then (case signatureOf e of { Just sig -> Just (IDecl sig); Nothing -> Just item }) else Just item
+    IExpr e -> if isSome s.svis or s.sterm or s.shint or s.stest or isSome s.sexport then (case signatureOf e of { Just sig -> Just (IDecl sig); Nothing -> Just item }) else Just item
     _ -> Just item)
   else case item of
     IDecl (Sig f ty) -> Just (IDecl (Native f ty))
@@ -139,7 +140,7 @@ visible s item =
       if isSome s.sseq then Nothing
       else case item of
         IEffect ef -> Just (IEffect { ef | evis = v })
-        IRecord d ps -> Just (IRecord { d | dvis = v } ps)
+        IRecord d ps at -> Just (IRecord { d | dvis = v } ps at)
         IUse (Use p path glob alias names) -> (case s.svis of
           Nothing -> Just (IUse (Use False path glob alias names))
           Just Public -> Just (IUse (Use True path glob alias names))
@@ -153,6 +154,12 @@ derivedOf Nothing item = Just item
 derivedOf (Just ts) (IData d at) = case derivedAll d at ts 0 of
   Just instances -> Just (IDerived d instances)
   Nothing -> Nothing
+-- a record's, by its constructor, after its fields' projections
+derivedOf (Just ts) (IRecord d ps at) =
+  if d.isTrait then Nothing
+  else case derivedAll d at ts 0 of
+    Just instances -> Just (IDerived d (appendList (mapList IDecl ps) instances))
+    Nothing -> Nothing
 derivedOf (Just ts) other = Nothing
 
 derivedAll : (d : Data) -> (at : Int) -> (ts : List String) -> (k : Int) -> Maybe (List Item)
@@ -203,13 +210,62 @@ eqn : (f : String) -> (ps : List Pat) -> (body : Term) -> Decl
 eqn f ps body = Def f ps Nothing (Plain body)
 
 -- The constructors' names and how many fields each has, if each is given
--- by its fields.
-fieldCounts : (cs : List (String, Ctor)) -> Maybe (List (String, Int))
-fieldCounts Nil = Just Nil
-fieldCounts ((c, Fields ts) :: rest) = case fieldCounts rest of
+-- by its fields (or is a record's, `record` says).
+fieldCounts : (record : Bool) -> (cs : List (String, Ctor)) -> Maybe (List (String, Int))
+fieldCounts record Nil = Just Nil
+fieldCounts record ((c, Fields ts) :: rest) = case fieldCounts record rest of
   Just more -> Just ((c, lengthOf ts) :: more)
   Nothing -> Nothing
-fieldCounts ((c, CSig ty) :: rest) = Nothing
+fieldCounts record ((c, CSig ty) :: rest) =
+  if not record then Nothing
+  else case fieldCounts record rest of
+    Just more -> Just ((c, lengthOf (domains ty)) :: more)
+    Nothing -> Nothing
+
+-- A record's constructor's fields' types: its arrows' domains.
+domains : (t : Term) -> List Term
+domains (TPi x icit g dom cod) = dom :: domains cod
+domains other = Nil
+
+-- The types of the constructors' fields.
+fieldTypes : (cs : List (String, Ctor)) -> List Term
+fieldTypes Nil = Nil
+fieldTypes ((c, Fields ts) :: rest) = appendList ts (fieldTypes rest)
+fieldTypes ((c, CSig ty) :: rest) = appendList (domains ty) (fieldTypes rest)
+
+-- Whether `t` mentions `name` where nothing binds it again, as `substitute`
+-- would replace it. (Each round is on a part of `t`; `or` hides that from
+-- the termination checker.)
+@terminating
+mentions : (t : Term) -> (name : String) -> Bool
+mentions (TVar x) name = x == name
+mentions (TPi x icit g dom cod) name =
+  mentions dom name or (case x of { Just y -> (if y == name then False else mentions cod name); Nothing -> mentions cod name })
+mentions (TLam (Param x u g ty) body) name =
+  (case ty of { Just t -> mentions t name; Nothing -> False }) or (if x == name then False else mentions body name)
+mentions (TApp f a) name = mentions f name or mentions a name
+mentions (TIApp f a) name = mentions f name or mentions a name
+mentions (TAApp f a) name = mentions f name or mentions a name
+mentions (TAnn e ty) name = mentions e name or mentions ty name
+mentions (TBox e) name = mentions e name
+mentions (TRange a b) name = mentions a name or mentions b name
+mentions (TEff a b) name = mentions a name or mentions b name
+mentions (TRow ls tl) name = mentionsAny ls name or (case tl of { Just t -> mentions t name; Nothing -> False })
+mentions (TSeq es) name = mentionsAny es name
+mentions (TArray es) name = mentionsAny es name
+mentions (TRecord r fs) name = mentionsFields fs name
+mentions (TProj e f) name = mentions e name
+mentions other name = False
+
+@terminating
+mentionsAny : (ts : List Term) -> (name : String) -> Bool
+mentionsAny Nil name = False
+mentionsAny (t :: rest) name = mentions t name or mentionsAny rest name
+
+@terminating
+mentionsFields : (fs : List (String, Term)) -> (name : String) -> Bool
+mentionsFields Nil name = False
+mentionsFields ((f, t) :: rest) name = mentions t name or mentionsFields rest name
 
 lengthOf : {a : Type} -> (xs : List a) -> Int
 lengthOf Nil = 0
@@ -218,7 +274,7 @@ lengthOf (x :: rest) = 1 + lengthOf rest
 -- The instance of trait `t` that `@derive` writes for `d`, the `k`th it
 -- derives, `d` written at `at`: `derived` of the Rust parser.
 derived : (d : Data) -> (at : Int) -> (t : String) -> (k : Int) -> Maybe Item
-derived d at t k = case fieldCounts d.ctors of
+derived d at t k = case fieldCounts (isSome d.fields) d.ctors of
   Nothing -> Nothing
   Just cs ->
     let con = \(c : String) (ps : List Pat) -> PCon (d.dname ++ "." ++ c) ps in
@@ -227,7 +283,7 @@ derived d at t k = case fieldCounts d.ctors of
       Nothing -> Nothing
       Just es ->
         let whole = foldApps (var d.dname) (mapList (\(p : (String, Maybe Term)) -> case p of { (x, kd) -> var x }) d.dparams) in
-        let types = filterTypes d.dparams in
+        let types = mentioned (fieldTypes d.ctors) (filterTypes d.dparams) in
         let head = foldAuto t types (app (var t) whole) in
         instanceParts Nothing head es (at + k)
 
@@ -241,6 +297,12 @@ filterTypes Nil = Nil
 filterTypes ((x, Nothing) :: rest) = x :: filterTypes rest
 filterTypes ((x, Just TType) :: rest) = x :: filterTypes rest
 filterTypes ((x, Just other) :: rest) = filterTypes rest
+
+-- The parameters a field's type mentions: one no field mentions, `Proxy
+-- a`'s, has no value to be shown or compared.
+mentioned : (fields : List Term) -> (ps : List String) -> List String
+mentioned fields Nil = Nil
+mentioned fields (p :: rest) = if mentionsAny fields p then p :: mentioned fields rest else mentioned fields rest
 
 -- `C a => C b => C (T a b)`.
 foldAuto : (t : String) -> (ps : List String) -> (body : Term) -> Term
@@ -541,8 +603,8 @@ dataItem e i n =
 recordItem : P Item
 recordItem e i n =
   let field = both (left lower (just KColon)) term in
-  (via (both (both (right (word KLower "record") upper) (left (many typeParam) (just KEq))) (braces (sepBy False True field (just KComma)))) (\p -> case p of
-    ((name, params), fields) -> case recordParts name params fields of { (d, ps) -> IRecord d ps })) e i n
+  (via (both (both (both here (right (word KLower "record") upper)) (left (many typeParam) (just KEq))) (braces (sepBy False True field (just KComma)))) (\p -> case p of
+    (((at, name), params), fields) -> case recordParts name params fields of { (d, ps) -> IRecord d ps at })) e i n
 
 -- `trait Describe (a : Type) where` and its methods.
 traitItem : P Item
@@ -555,7 +617,7 @@ traitItem e i n =
       let sigs = sigsOf entries2 in
       let defaults = defsOf entries2 in
       case traitParts name params supers sigs defaults of
-        (d, ps) -> if allDefaultsMethods defaults sigs then pure (IRecord d ps) else complain (IRecord d ps))) e i n
+        (d, ps) -> if allDefaultsMethods defaults sigs then pure (IRecord d ps 0) else complain (IRecord d ps 0))) e i n
 
 sigsOf : (ds : List Decl) -> List (String, Term)
 sigsOf Nil = Nil
@@ -660,7 +722,7 @@ atWord w a = via (right (just KAt) (word KLower w)) (\x -> a)
 
 -- `@export`, `@export(name)`, and `@extract` likewise.
 exportAttr : (w : String) -> P Attr
-exportAttr w = via (right (just KAt) (right (word KLower w) (optional (parens lower)))) (\x -> AExport)
+exportAttr w = via (right (just KAt) (right (word KLower w) (optional (parens lower)))) (\x -> AExport x (w == "extract"))
 
 deriveAttr : P Attr
 deriveAttr = via (right (just KAt) (right (word KLower "derive") (parens (sepBy True False upper (just KComma))))) ADerive
@@ -675,7 +737,7 @@ item e i n =
   (bind (both (many attribute) what) (\p -> case p of
     (attrs, it) -> case attributed attrs it of
       Just a -> pure a
-      Nothing -> complain (At { item = IDecl (Sig "_" THole), avis = Nothing, aterm = False, alin = False, ahint = False, atest = False, aexport = False }))) e i n
+      Nothing -> complain (At { item = IDecl (Sig "_" THole), avis = Nothing, aterm = False, alin = False, ahint = False, atest = False, aexport = Nothing }))) e i n
 
 -- A program: its items, in the block the layout pass wraps it in.
 @pub
@@ -687,7 +749,7 @@ top e i n = (left (laidOut (items item)) end) e i n
 -- ---------------------------------------------------------------------------
 
 empty : Program
-empty = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil }
+empty = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, body = Nothing, modules = Nil, exports = Nil }
 
 snoc : {a : Type} -> (xs : List a) -> (x : a) -> List a
 snoc xs x = appendList xs (x :: Nil)
@@ -712,19 +774,22 @@ buildFrom (a :: rest) nested p0 =
   case a.item of
     IData d at -> buildFrom rest nested { p | datas = snoc p.datas d }
     IDerived d instances -> buildFrom rest nested (withDerived d instances p)
-    IRecord d ps -> buildFrom rest nested (withRecord d ps p)
+    IRecord d ps at -> buildFrom rest nested (withRecord d ps p)
     IEffect ef -> buildFrom rest nested { p | effects = snoc p.effects ef }
     IDecl d ->
       let f = definedBy d in
       let p2 = { p | vis = (case a.avis of { Just v -> snoc p.vis (f, v); Nothing -> p.vis }), terminating = (if a.aterm then snoc p.terminating f else p.terminating), hints = (if a.ahint then snoc p.hints f else p.hints), decls = snoc p.decls d } in
-      buildFrom rest nested p2
+      -- (what C may call, by the name it calls it by; `@extract` is for a
+      -- back end of its own)
+      let p3 = (case a.aexport of { Just (Just c, False) -> { p2 | exports = snoc p2.exports (f, c) }; Just (Nothing, False) -> { p2 | exports = snoc p2.exports (f, f) }; _ -> p2 }) in
+      buildFrom rest nested p3
     IUse u -> buildFrom rest nested { p | uses = snoc p.uses u }
     IFixity -> buildFrom rest nested p
     IInstance ds name named ->
       let p2 = { p | hints = (if named then p.hints else snoc p.hints name), terminating = snoc p.terminating name, vis = (case a.avis of { Just v -> snoc p.vis (name, v); Nothing -> p.vis }), decls = appendList p.decls ds } in
       buildFrom rest nested p2
     IModule name inner ->
-      if isSome a.avis or a.aterm or a.alin or a.ahint or a.atest or a.aexport then Nothing
+      if isSome a.avis or a.aterm or a.alin or a.ahint or a.atest or isSome a.aexport then Nothing
       else (case build inner True of
         Just m -> buildFrom rest nested { p | modules = snoc p.modules (name, m) }
         Nothing -> Nothing)
@@ -744,6 +809,10 @@ derivedInstances d Nil p = p
 derivedInstances d (IInstance ds name named :: rest) p =
   let p2 = { p | hints = snoc p.hints name, terminating = snoc p.terminating name, vis = (case d.dvis of { Private -> p.vis; v -> snoc p.vis (name, v) }), decls = appendList p.decls ds } in
   derivedInstances d rest p2
+-- a record's field's projection, as visible as it
+derivedInstances d (IDecl x :: rest) p =
+  let p2 = (case (d.dvis, x) of { (Private, y) -> p; (v, Sig f ty) -> { p | vis = snoc p.vis (f, v) }; (v, y) -> p }) in
+  derivedInstances d rest { p2 | decls = snoc p2.decls x }
 derivedInstances d (other :: rest) p = derivedInstances d rest p
 
 -- A record, its projections as visible as it.

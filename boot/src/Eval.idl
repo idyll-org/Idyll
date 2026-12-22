@@ -28,8 +28,8 @@ use State (Tc, Checks, MetaEntry, MetaInfo, MetaTy, Unfold, CtorInfo)
 use State.Unfold.*
 use State.MetaEntry.*
 use State as T
-use Std.Collections.Map as M
-use Std.Collections.Map (Map)
+use OrdMap as M
+use OrdMap (Map)
 use Std.String as S
 
 -- ---------------------------------------------------------------------------
@@ -63,9 +63,16 @@ forceHead t v unfold = case v of
     VRow r -> if V.rowIsEmpty r then forceHead t ty unfold else v
     _ -> v)
   VOpaque u n sp ->
-    (if unfold then (case unfoldDef t u sp of
-       Just r -> forceHead t r unfold
-       Nothing -> v)
+    -- a recursive definition that terminates, applied to enough to choose
+    -- a right-hand side; or a definition named before its value was known
+    -- (the prelude's, in a dependency's exported right-hand side)
+    (if unfold then
+       (if M.member u (getRef t.transparent) then (case unfoldDef t u sp of
+          Just r -> forceHead t r unfold
+          Nothing -> v)
+        else (case M.lookup u (T.globals t) of
+          Just g -> forceHead t (applySpine t g sp) unfold
+          Nothing -> v))
      else v)
   VUnsup why -> let _ = T.unsupported t why in v
   _ -> v
@@ -151,7 +158,10 @@ eval t env c = case c of
   CPrim p -> VPrim p Nil
   CError -> VError
   CVar i x -> V.envGet env i
-  COpaque u n -> VOpaque u n Nil
+  -- (another package's transparent definition is what it is)
+  COpaque u n -> (case M.lookup u (T.globals t) of
+    Just g -> g
+    Nothing -> VOpaque u n Nil)
   CMeta m -> (case T.metaEntry t m of
     Solved sol info -> sol
     Unsolved info -> VFlex m Nil)
