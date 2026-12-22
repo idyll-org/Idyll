@@ -454,7 +454,8 @@ fn boot_checks_as_this_compiler_does() {
 /// What the corpus has few of, of what boot/'s checker does so far: grades
 /// worked out from uses, generalised signatures, holes and goals, implicit
 /// and auto arguments, matching and its errors, termination, positivity,
-/// literals at their types, a local lambda's row.
+/// literals at their types, a local lambda's row; effects and handlers,
+/// `main`, and what nothing handles.
 const TYPE_CORNERS: &[&str] = &[
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
@@ -487,6 +488,61 @@ const TYPE_CORNERS: &[&str] = &[
     // a local lambda's row, still to be found, is not one for each argument
     "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3",
     "h : Int -> (Int, Int)\nh k =\n  let f = \\(m : Int) -> \\(n : Int) -> (\\x -> x + m) <| n in\n  (f 1 2, f k k)",
+    // an effect with a parameter, handled by a clause that gives back a function
+    "effect State (s : Type) where\n  get : () -> s\n  put : s -> ()\ncounter : () -> Int ! {State Int}\ncounter u = let n = get () in let v = put (n + 1) in n\nrun : Int\nrun = (handle counter () with\n  return x -> \\s -> x\n  get u k -> \\s -> k s s\n  put s2 k -> \\s -> k () s2) 0",
+    // handlers done wrongly: mixed effects, nothing but `return`, a clause twice, too few parameters, not an operation
+    "effect Ask where\n  ask : () -> Int\neffect Tell where\n  tell : Int -> ()\nf : () -> Int ! {Ask, Tell}\nf u = let v = tell 1 in ask ()\nbad1 = handle f () with\n  ask u k -> k 1\n  tell n k -> k ()\nbad2 = handle f () with\n  return x -> x\nbad3 = handle f () with\n  ask u k -> k 1\n  ask v k -> k 2\nbad4 = handle f () with\n  ask k -> k 1\nbad5 = handle 3 with\n  nope u k -> k 1\nnope : Int -> Int\nnope x = x",
+    // how often a clause resumes: `@many`, at most once, never
+    "effect Choose where\n  @many choose : () -> Bool\neffect Once where\n  once : () -> Bool\nboth : () -> Int ! {Choose}\nboth u = if choose () then 1 else 2\nall = handle both () with\n  return x -> x\n  choose u k -> k True + k False\ntwice : () -> Int ! {Once}\ntwice u = if once () then 1 else 2\ntooMany = handle twice () with\n  return x -> x\n  once u k -> k True + k False\nabort = handle twice () with\n  return x -> x\n  once u k -> 0",
+    // operations whose types are not an operation's
+    "effect Bad where\n  notAFunction : Int\n  pureResult : Int -> Int ! Div\n  ok : {a : Type} -> a -> a\nx : Int\nx = 1",
+    // `main`, of a type that is not `() -> () ! e`
+    "main : Int\nmain = 3",
+    "main : () -> Int\nmain u = 3",
+    "effect Ask where\n  ask : () -> Int\nmain : () -> () ! {Ask}\nmain u = let n = ask () in ()",
+    // effects nothing handles, at the top
+    "effect Ask where\n  ask : () -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\nx = f ()\ny : Int\ny = f ()",
+    "effect Ask where\n  ask : () -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\nf ()",
+    // a handler whose effect is in the row twice
+    "effect E (a : Type) where\n  op : a -> a\ng : () -> Int ! {E Int, E Bool}\ng u = op 1\nh = handle g () with\n  op x k -> k x",
+    // effects and data types together, for strict positivity
+    "data D = D (Int -> D)\neffect Bad where\n  give : () -> (Bad2 -> Int)\ndata Bad2 = Bad2 (() -> Int ! Bad)\neffect Fine where\n  fine : Int -> Int",
+    // a clause that performs an effect of the body's
+    "effect Log2 where\n  log2 : String -> ()\nloud : Int -> Int ! {Log2, Console}\nloud n = let u = log2 \"x\" in let v = putStrLn \"y\" in n\nquiet : Int -> Int ! {Console}\nquiet n = handle loud n with\n  return x -> x\n  log2 s k -> let u = putStr s in k ()",
+    // a generator, its clause resuming under a lambda
+    "effect Gen (a : Type) where\n  yield : a -> ()\nnums : () -> () ! {Gen Int}\nnums u = let a = yield 1 in yield 2\nsum : Int\nsum = (handle nums () with\n  return x -> \\acc -> acc\n  yield n k -> \\acc -> k () (acc + n)) 0",
+    // a handler that handles nothing, of a row variable
+    "poly : {e : Effect} -> (() -> Int ! e) -> Int ! e\npoly f = f ()\nthree = poly (\\u -> 3)\nfour = handle poly (\\u -> 4) with\n  return x -> x",
+    // a definition whose signature has effects and no arrow
+    "effect Ask where\n  ask : () -> Int\nr : Int ! {Ask}\nr = ask ()\ns : Int\ns = handle r with\n  ask u k -> k 1\nrec : Int -> Int ! {Ask}\nrec n = if n <= 0 then ask () else rec (n - 1)",
+    // an operation with no clause
+    "effect Ask where\n  ask : () -> Int\n  more : Int -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\nmissing = handle f () with\n  ask u k -> k 1",
+    // an operation with its own implicit argument
+    "effect Fail where\n  fail2 : {a : Type} -> String -> a\nsafeDiv : Int -> Int -> Int ! {Fail}\nsafeDiv a b = if b == 0 then fail2 \"zero\" else a\nrun : Maybe Int\nrun = handle safeDiv 4 2 with\n  return x -> Just x\n  fail2 msg k -> Nothing",
+    // an operation of two arguments
+    "effect Write where\n  write : String -> String -> ()\ngo : () -> () ! {Write}\ngo u = write \"a\" \"b\"\ndone : List String\ndone = handle go () with\n  return x -> Nil\n  write a b k -> a :: b :: k ()\nwrong = handle go () with\n  write a k -> k ()",
+    // a handler's type, and the `return` it does without
+    "effect Ask where\n  ask : () -> Int\nloop : Int -> Int ! Ask\nloop n = if n <= 0 then ask () else loop (n - 1)\nx : Int\nx = handle 3 with\n  return y -> True\n  ask u k -> k 1\ny : Bool\ny = handle 3 with\n  ask u k -> k 1",
+    // what the clauses do that resuming does too, and what nothing handles
+    "effect Ask where\n  ask : () -> Int\neffect Tell where\n  tell : Int -> ()\ng : () -> Int ! {Ask}\ng u = ask ()\nleak : Int ! {Tell}\nleak = handle g () with\n  return x -> x\n  ask u k -> let v = tell 3 in k 1\nstuck : Int\nstuck = handle g () with\n  return x -> x\n  ask u k -> let v = tell 3 in k 1",
+    // an effect of `Effect []`, and one whose parameter is such a row
+    "effect Pick where\n  @many pick : () -> Bool\neffect Box2 (e : Effect []) where\n  boxed : () -> Int\nh : () -> Int ! {Pick}\nh u = if pick () then 1 else 0",
+    // an effect in a data type's field, strictly positive and not
+    "effect Reader (r : Type) where\n  read : () -> r\ndata Env = Env (() -> Int ! Reader Env)\ndata Bad = Bad (Bad -> Int ! Reader Int)\ntwice : () -> Int ! {Reader Int}\ntwice u = read () + read ()",
+    // a handler where a type is being worked out
+    "effect Ask where\n  ask : () -> Int\nid2 : {a : Type} -> a -> a\nid2 x = x\nf : () -> Int ! {Ask}\nf u = id2 (handle ask () with\n  ask v k -> k 2)\ng : () -> Int\ng u = id2 (handle ask () with\n  ask v k -> k 2)",
+    // state, by a handler of a computation given as an argument
+    "effect St where\n  getS : () -> Int\n  putS : Int -> ()\nincr : () -> () ! St\nincr u = putS (getS () + 1)\nrunSt : (() -> () ! St) -> Int -> Int\nrunSt act s0 = (handle act () with\n  return x -> \\s -> s\n  getS u k -> \\s -> k s s\n  putS n k -> \\s -> k () n) s0\nr = runSt incr 4",
+    // `main`, an expression beside it, and what the runtime handles
+    "main : () -> () ! {Console, Div}\nmain u = putStrLn \"x\"",
+    "main : () -> () ! {Console}\nmain u = putStrLn \"x\"\n1 + 2",
+    "main : Int -> () ! {Console}\nmain n = putStrLn \"x\"\nx = putStrLn \"y\"",
+    // a recursive group whose signatures have effects
+    "effect Ask where\n  ask : () -> Int\na : Int ! Ask\na = b\nb : Int ! Ask\nb = a\nc : Int ! Div\nc = c",
+    // handlers inside a definition and a constructor's argument
+    "effect Ask where\n  ask : () -> Int\ninst : Int\ninst = handle (let r = ask () in r) with\n  return x -> x\n  ask u k -> k 7\ndata T = T (Int -> Int)\nmk : T\nmk = T (\\n -> handle ask () with\n  return x -> x + n\n  ask u k -> k n)",
+    // a handler polymorphic in what else its body does
+    "effect Ask where\n  ask : () -> Int\nw : {e : Effect} -> (() -> Int ! {Ask | e}) -> (() -> Int ! e)\nw f = \\u -> handle f () with\n  return x -> x\n  ask v k -> k 1\nz : Int ! Console\nz = w (\\u -> let p = putStrLn \"a\" in ask ()) ()",
 ];
 
 #[test]
