@@ -56,7 +56,7 @@ needs a `glade` that has one, found as `idyll run` finds it.
   with their Idyll types (a constructor, a record or a list opens up), the
   effect handlers in force, and, folded away, Glade's registers and heap.
   What the program prints is on the debug console.
-- **▶ Debug**, a link above each top-level function, asks for its
+- **▶ Debug**, the language server's link above each top-level function, asks for its
   arguments, written as Idyll writes them (`42 "text" True`), and debugs that
   function alone, stopping as it is entered; what it answers is printed when
   it returns. **Idyll: Debug Function…** does the same for the one under the
@@ -91,7 +91,6 @@ source).
 | `idyll.driver.path`        | the `idyll` that runs a test and debugs               |
 | `idyll.inlayHints.enabled` | show the types of parameters and `let`s               |
 | `idyll.test.codeLens`      | show a "Test" link above each `@test`                 |
-| `idyll.debug.codeLens`     | show a "▶ Debug" link above each top-level function   |
 | `idyll.trace.server`       | log the traffic with the server, for debugging        |
 
 Format on save and semantic highlighting are on for Idyll files through VS
@@ -118,5 +117,5 @@ The test runner looks for `idyll` in the same places, and asks each it
 finds whether it has `idyll test --exact`; the debugger, whether it has
 `idyll dap` (started with nothing to read, it ends at once).
 
-`npm test` runs the search's tests and those of how the "▶ Debug" link reads
-a file (`node --test`, no VS Code needed).
+`npm test` runs the search's tests and those of how "▶ Debug" splits the
+arguments typed for it (`node --test`, no VS Code needed).

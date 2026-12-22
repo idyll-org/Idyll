@@ -61,11 +61,6 @@
 					"default": true,
 					"description": "Show a \"Test\" link above each `@test`, which runs that one test with `idyll test --exact`."
 				},
-				"idyll.debug.codeLens": {
-					"type": "boolean",
-					"default": true,
-					"description": "Show a \"▶ Debug\" link above each top-level function, which asks for its arguments and debugs that function alone (`idyll dap`)."
-				},
 				"idyll.inlayHints.enabled": {
 					"type": "boolean",
 					"default": true,
@@ -269,7 +264,7 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"scripts": {
-		"test": "node --test test/resolve.test.js test/definitions.test.js"
+		"test": "node --test test/resolve.test.js test/arguments.test.js"
 	},
 	"devDependencies": {
 		"@vscode/vsce": "2.32.0"

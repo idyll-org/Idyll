@@ -12,7 +12,7 @@ const path = require("path");
 const vscode = require("vscode");
 const { pick, speaksDap } = require("./resolve");
 const { packageRoot } = require("./testing");
-const { definitions, splitArguments } = require("./definitions");
+const { splitArguments } = require("./arguments");
 
 class ConfigurationProvider {
   /// Fill in a launch when there is no `launch.json`, from the open file:
@@ -52,27 +52,6 @@ class AdapterFactory {
       );
     }
     return new vscode.DebugAdapterExecutable(command || configured || "idyll", ["dap"]);
-  }
-}
-
-/// The "Debug" link above each top-level function of an Idyll file.
-class Lenses {
-  constructor() {
-    this.changed = new vscode.EventEmitter();
-    this.onDidChangeCodeLenses = this.changed.event;
-  }
-
-  provideCodeLenses(document) {
-    if (!vscode.workspace.getConfiguration("idyll").get("debug.codeLens", true)) return [];
-    return definitions(document.getText()).map((d) => {
-      const range = new vscode.Range(d.line, 0, d.line, d.name.length);
-      return new vscode.CodeLens(range, {
-        title: "▶ Debug",
-        tooltip: `Debug ${d.name}, called with arguments you type`,
-        command: "idyll.debugFunction",
-        arguments: [{ uri: document.uri.toString(), name: d.name, signature: d.signature, params: d.params }],
-      });
-    });
   }
 }
 
@@ -140,15 +119,12 @@ async function debugFunction(context, target) {
 }
 
 function registerDebugger(context) {
-  const lenses = new Lenses();
   context.subscriptions.push(
     vscode.debug.registerDebugConfigurationProvider("idyll", new ConfigurationProvider()),
     vscode.debug.registerDebugAdapterDescriptorFactory("idyll", new AdapterFactory()),
-    vscode.languages.registerCodeLensProvider({ language: "idyll", scheme: "file" }, lenses),
-    vscode.commands.registerCommand("idyll.debugFunction", (target) => debugFunction(context, target)),
-    vscode.workspace.onDidChangeConfiguration((e) => {
-      if (e.affectsConfiguration("idyll.debug.codeLens")) lenses.changed.fire();
-    })
+    // The "Debug" lens above each function is the language server's
+    // (`idyll lsp`); this is the command it runs.
+    vscode.commands.registerCommand("idyll.debugFunction", (target) => debugFunction(context, target))
   );
 }
 
