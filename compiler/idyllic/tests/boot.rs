@@ -180,6 +180,8 @@ const PARSE_CORNERS: &[&str] = &[
     "data T = A | B Int String | (:+:) T T\ndata V : Type -> Type where\n  N : V a\n  (:>) : a -> V a -> V a",
     "record P a = { x : a, y : Type, z : x }\nrecord Q = { }",
     "@seq(nil = Nil, cons = (::))\ndata L a = Nil | (::) a (L a)",
+    "data W = W (Int, Bool) | V () Int | U (a, (b, c), List d) (e)",
+    "record P = { p : (Int, Bool), q : () }\ndata G where\n  G : (Int, Bool) -> () -> G",
     // negative numbers: a `-` right before a number, and not right after an
     // operand, is its sign
     "x = -1\ny = f -1\nz = a-1\nw = a - 1\nv = (-1)\nu = (- 1)\nt = #[1, -2]\ns = x - -1\nr = 1 .. -1\nq = 1..-1",

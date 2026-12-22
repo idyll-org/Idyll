@@ -146,6 +146,92 @@ fn integers() {
     assert_eq!(value(&format!("{i}max (abs (0 - 7)) 3")), "7");
 }
 
+/// What Meadow's `Std.Num.Int` had beside these: `clamp`, `succ`, `pred`
+/// and `lcm`.
+#[test]
+fn integers_clamped_counted_and_their_multiples() {
+    let i = "use Std.Num.Int (clamp, succ, pred, lcm)\n\n";
+    assert_eq!(value(&format!("{i}(clamp 0 10 42, clamp 0 10 (0 - 3), clamp 0 10 5, clamp 5 1 3)")), "(10, 0, 5, 5)");
+    assert_eq!(value(&format!("{i}(succ 41, pred 43)")), "(42, 42)");
+    assert_eq!(value(&format!("{i}(lcm 4 6, lcm (0 - 4) 6, lcm 0 5, lcm 5 0, lcm 7 7)")), "(12, 12, 0, 0, 7)");
+    // it divides first, so an answer that fits is found though the product
+    // of the two would not
+    assert_eq!(value(&format!("{i}lcm 4611686018427387904 2")), "4611686018427387904");
+}
+
+/// `Std.State`'s ways to run a state, and to read and replace it.
+#[test]
+fn a_state_is_run_for_its_answer_or_its_end() {
+    let s = "use Std.State (State, get, put, modify, gets, swap, runState, evalState, execState)\n\n\
+             tick : () -> Int ! State Int\ntick u = let n = get () in let v = put (n + 1) in n\n\n";
+    assert_eq!(value(&format!("{s}evalState 0 (\\(u : ()) -> let a = tick () in let b = tick () in a + b)")), "1");
+    assert_eq!(value(&format!("{s}execState 5 (\\(u : ()) -> modify (\\(n : [] Int) -> n + 3))")), "8");
+    assert_eq!(value(&format!("{s}evalState 5 (\\(u : ()) -> gets (\\(n : Int) -> n * 2))")), "10");
+    assert_eq!(value(&format!("{s}runState 1 (\\(u : ()) -> swap 2)")), "(1, 2)");
+    assert_eq!(value(&format!("{s}runState 7 (\\(u : ()) -> 1)")), "(1, 7)");
+}
+
+/// The integers from one to another, the last of them included.
+#[test]
+fn inclusive_ranges_of_arrays_and_vectors() {
+    let r = "use Std.Collections.Vector as V\nuse Std.Collections.Array as A\n\n";
+    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 1 4)")), "1 :: 2 :: 3 :: 4 :: Nil");
+    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 3 2)")), "Nil");
+    assert_eq!(value(&format!("{r}(arrayLen (A.rangeInclusive 0 0), arrayLen (A.rangeInclusive 0 (0 - 1)))")), "(1, 0)");
+    // up to the largest `Int`, which nothing counts past
+    assert_eq!(value(&format!("{r}arrayLen (A.rangeInclusive 9223372036854775805 9223372036854775807)")), "3");
+}
+
+/// `Std.Collections.UnionFind`, persistent disjoint sets.
+#[test]
+fn union_find_joins_groups_and_keeps_the_old_ones() {
+    let u = "use Std.Collections.UnionFind (UnionFind)\nuse Std.Collections.UnionFind as UF\nuse Std.Collections.List as L\nuse Std.Tuple (fst, snd)\n\n\
+             six : UnionFind ()\nsix = UF.union 1 3 (UF.union 2 3 (UF.union 0 1 (UF.make 6 ())))\n\n\
+             hundred : UnionFind Int\nhundred = L.foldl (\\(uf : UnionFind Int) (i : Int) -> snd (UF.add (i * 10) uf)) UF.empty (L.range 0 (Std.Num.Nat.fromInt 100))\n\n\
+             three : UnionFind Int\nthree = snd (UF.add 100 (snd (UF.add 10 (snd (UF.add 1 UF.empty)))))\n\n";
+    let got = |e: &str| value(&format!("{u}{e}\n"));
+    // each element alone to begin with
+    assert_eq!(got("let uf = UF.make 5 () in (UF.size uf, UF.count uf, UF.same 0 1 uf, UF.sizeOf 3 uf, UF.find 4 uf)"), "(5, 5, False, 1, 4)");
+    assert_eq!(got("(UF.size (UF.empty : UnionFind Int), UF.count (UF.make 0 ()), UF.size (UF.make (0 - 2) ()), UF.groups (UF.empty : UnionFind ()))"), "(0, 0, 0, Nil)");
+    // 0 reaches 2 through 1 and 3, but not 4
+    assert_eq!(got("(UF.same 0 2 six, UF.same 0 4 six, UF.count six, UF.sizeOf 2 six, UF.find 0 six == UF.find 2 six)"), "(True, False, 3, 4, True)");
+    assert_eq!(got("UF.groups six"), "(0 :: 1 :: 2 :: 3 :: Nil) :: (4 :: Nil) :: (5 :: Nil) :: Nil");
+    // joining what is one already changes nothing
+    assert_eq!(got("let j = UF.union 0 1 (UF.make 3 ()) in (UF.count (UF.union 1 0 j), UF.count (UF.union 0 0 j), UF.sizeOf 0 (UF.union 1 0 j))"), "(2, 2, 2)");
+    // the one it was made from is still there, unjoined
+    assert_eq!(got("let a = UF.make 3 () in let b = UF.union 0 1 a in (UF.same 0 1 a, UF.same 0 1 b, UF.count a, UF.count b)"), "(False, True, 3, 2)");
+    // `add` hands out the next numbers, growing as it goes
+    assert_eq!(got("(UF.size hundred, UF.count hundred, UF.value 42 hundred, fst (UF.add 7 hundred))"), "(100, 100, Just 420, 100)");
+    assert_eq!(
+        got("let one = L.foldl (\\(uf : UnionFind Int) (i : Int) -> UF.union 0 i uf) hundred (L.range 1 (Std.Num.Nat.fromInt 99)) in (UF.count one, UF.sizeOf 57 one, UF.same 3 99 one)"),
+        "(1, 100, True)"
+    );
+    // a group's value: joined by `unionWith`'s `f`, set through any element
+    // of it, and `union` keeps the first group's
+    let plus = "UF.unionWith (\\(x : Int) (y : Int) -> x + y) 0 1 three";
+    assert_eq!(got(&format!("(UF.value 0 ({plus}), UF.value 1 ({plus}), UF.value 2 ({plus}))")), "(Just 11, Just 11, Just 100)");
+    assert_eq!(got(&format!("UF.value 0 (UF.setValue 1 5 ({plus}))")), "Just 5");
+    assert_eq!(got(&format!("UF.value 1 (UF.union 2 0 (UF.setValue 1 5 ({plus})))")), "Just 100");
+    // what is not an element is in no group, and joins none
+    assert_eq!(got("(UF.member 7 six, UF.member (0 - 1) six, UF.find 9 six, UF.same 9 9 six, UF.count (UF.union 0 9 six), UF.value 9 three, UF.sizeOf 9 six)"), "(False, False, 9, False, 3, Nothing, 0)");
+}
+
+/// Union by size: a group grown one element at a time, the new one named
+/// first, keeps the larger tree on top (the pair `1` and `0` made first,
+/// so `1`, not each newcomer in turn), and connected components come out
+/// in order.
+#[test]
+fn union_find_stays_shallow_and_finds_components() {
+    let u = "use Std.Collections.UnionFind (UnionFind)\nuse Std.Collections.UnionFind as UF\nuse Std.Collections.List as L\n\n";
+    let chain = "L.foldl (\\(uf : UnionFind ()) (i : Int) -> UF.union i (i - 1) uf) (UF.make 2000 ()) (L.range 1 (Std.Num.Nat.fromInt 1999))";
+    assert_eq!(value(&format!("{u}let uf = {chain} in (UF.count uf, UF.sizeOf 1999 uf, UF.find 1999 uf, UF.find 1000 uf)\n")), "(1, 2000, 1, 1)");
+    let edges = "(0, 1) :: (1, 2) :: (3, 4) :: (5, 6) :: (6, 7) :: (7, 5) :: Nil";
+    assert_eq!(
+        value(&format!("{u}UF.groups (L.foldl (\\(uf : UnionFind ()) (e : (Int, Int)) -> UF.union (Std.Tuple.fst e) (Std.Tuple.snd e) uf) (UF.make 8 ()) ({edges}))\n")),
+        "(0 :: 1 :: 2 :: Nil) :: (3 :: 4 :: Nil) :: (5 :: 6 :: 7 :: Nil) :: Nil"
+    );
+}
+
 #[test]
 fn maybes_results_pairs_and_dependent_pairs() {
     assert_eq!(value("use Std.Maybe (withDefault, map)\n\nwithDefault 0 (map (\\(x : Int) -> x + 1) (Just 41))"), "42");
@@ -267,6 +353,26 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
         let src = format!("data Void\n\n@native\n{ty}\n\n1\n");
         assert_eq!(rejected(&src), ["@native is for the prelude and Std"], "{src}");
     }
+}
+
+#[test]
+fn an_array_is_made_of_a_list_in_one_pass_over_it() {
+    // a list that is not written out: counted, then each element written
+    // into place once, whatever the elements are held as
+    let made = "made : {a : Type} -> List a -> Array a\nmade xs = arrayFromList xs\n\n";
+    assert_eq!(value_on_both(&format!("{made}arrayLen (made (Nil : List Int))")), "0");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (7 :: Nil))")), "7 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (1 :: 2 :: 3 :: Nil))")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (0.5 :: 1.5 :: Nil))")), "0.5 :: 1.5 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (\"a\" :: \"b\" :: Nil))")), "\"a\" :: \"b\" :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made ((1 :: Nil) :: Nil :: Nil))")), "(1 :: Nil) :: Nil :: Nil");
+    // and a long one in a moment: pushed one element at a time onto a
+    // persistent array, which Glade copies on each push, 300000 elements
+    // took minutes
+    let long = "build : (i : [] Int) -> (acc : List Int) -> List Int ! Div\n\
+                build i acc = if i >= 300000 then acc else build (i + 1) (i :: acc)\n\n\
+                let xs = arrayFromList (build 0 Nil) in arrayGet xs 0 + arrayGet xs 299999 + arrayLen xs\n";
+    assert_eq!(value_on_both(long), "599999");
 }
 
 #[test]

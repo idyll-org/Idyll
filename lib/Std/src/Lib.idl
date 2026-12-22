@@ -30,6 +30,8 @@
 --   Collections.List  lists, and indexing them safely with a Fin
 --   Collections.Vec   vectors, whose length is in their type
 --   Collections.Tree  an unbalanced binary search tree, by `<`
+--   Collections.UnionFind
+--                     disjoint sets, persistent: find, union, groups
 --   Collections.Array arrays, the rest of what the prelude declares; and
 --                     indices whose type says they are in range
 --   Collections.HashTable
