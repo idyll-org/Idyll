@@ -1,0 +1,370 @@
+-- What is lowered of a checked program: the program linked with the
+-- packages it uses (`Packages.link`), its metavariables solved away, and
+-- what it never uses left out (`prune.rs`); and the dump the tests compare
+-- before anything is lowered, the program's Core written out whole, every
+-- note and name in it (`tests/support/differential.rs`'s `linked_core`).
+
+use Syntax (Lit, Icit)
+use Syntax.Lit.*
+use Syntax.Icit.*
+use Grades as G
+use Core (Core, Note, Head, CaseAlt, OpClause)
+use Core.Core.*
+use Core.Note.*
+use Core.Head.*
+use Core.CaseAlt.*
+use Core.OpClause.*
+use Core as C
+use State (Tc, Checks, RecDef, CtorInfo)
+use State as T
+use Value as V
+use Packages (Package, Checked, link, zonked)
+use Dump as D
+use OrdMap as M
+use OrdMap (Map)
+use Std.String as S
+
+-- ---------------------------------------------------------------------------
+-- Whether a program uses a package (`packages::uses`)
+-- ---------------------------------------------------------------------------
+
+-- Whether the program refers to anything `dep` declares: a definition, a
+-- constructor (built, or matched on), an operation. What it computes,
+-- that is: through what its metavariables were solved with, and not into
+-- what is erased.
+@pub
+uses : (ck : Checked) -> (dep : Package) -> Bool ! Checks
+uses ck dep =
+  let first = dep.pkFirst in
+  let next = dep.pkNext in
+  let sols = ck.ckSolutions in
+  let library = (case ck.ckExports of { Nil -> False; _ -> True }) in
+  (case ck.ckProgram of { Just p -> refers first next sols p; Nothing -> False })
+    or (library and anyRecRefers first next sols ck.ckRecDefs)
+    or (library and (anyRecRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdRecDefs or anyLetRefers first next ck.ckCompiled.pkCode.cdSolutions ck.ckCompiled.pkCode.cdLets))
+    or anyRecRefers first next sols ck.ckRecDefs
+
+anyRecRefers : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (ds : List RecDef) -> Bool ! Div
+anyRecRefers first next sols Nil = False
+anyRecRefers first next sols (d :: rest) = refers first next sols d.rdCore or anyRecRefers first next sols rest
+
+anyLetRefers : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (ls : List (Int, String, Core)) -> Bool ! Div
+anyLetRefers first next sols Nil = False
+anyLetRefers first next sols ((u, x, c) :: rest) = refers first next sols c or anyLetRefers first next sols rest
+
+inRange : (first : Int) -> (next : Int) -> (u : Int) -> Bool
+inRange first next u = u >= first and u < next
+
+refers : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (c : Core) -> Bool ! Div
+refers first next sols c = case c of
+  COpaque u x -> inRange first next u
+  CMeta m -> (case M.lookup m sols of { Just s -> refers first next sols s; Nothing -> False })
+  CRuntime NErased a -> False
+  CPi x i g it dom cod -> refers first next sols g or refers first next sols it or refers first next sols dom or refers first next sols cod
+  CLam x b -> refers first next sols b
+  CBoxIntro b -> refers first next sols b
+  CUnbox b -> refers first next sols b
+  CRuntime n b -> refers first next sols b
+  CLet x a b -> refers first next sols a or refers first next sols b
+  CApp a b -> refers first next sols a or refers first next sols b
+  CBoxTy a b -> refers first next sols a or refers first next sols b
+  CGradeAdd a b -> refers first next sols a or refers first next sols b
+  CGradeMul a b -> refers first next sols a or refers first next sols b
+  CGradeRange a b -> refers first next sols a or refers first next sols b
+  CComp a b -> refers first next sols a or refers first next sols b
+  CCase s alts -> refers first next sols s or altsRefer first next sols alts
+  CHandle b r ops -> refers first next sols b or refers first next sols r or opsRefer first next sols ops
+  CRow ls ts -> allRefer first next sols ls or allRefer first next sols ts
+  _ -> False
+
+altsRefer : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (alts : List CaseAlt) -> Bool ! Div
+altsRefer first next sols Nil = False
+altsRefer first next sols (CaseAlt h n vs b :: rest) =
+  (case h of { HCon u -> inRange first next u; _ -> False }) or refers first next sols b or altsRefer first next sols rest
+
+opsRefer : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (ops : List OpClause) -> Bool ! Div
+opsRefer first next sols Nil = False
+opsRefer first next sols (OpClause o n e b :: rest) = inRange first next o or refers first next sols b or opsRefer first next sols rest
+
+allRefer : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (cs : List Core) -> Bool ! Div
+allRefer first next sols Nil = False
+allRefer first next sols (c :: rest) = refers first next sols c or allRefer first next sols rest
+
+-- A program checked as the program to run, linked with each of `deps` it
+-- uses (`pipeline::to_link`).
+@pub
+linked : (ck : Checked) -> (deps : List Package) -> Checked ! Checks
+linked ck deps = case usedOf ck deps of
+  Nil -> ck
+  used -> link ck used
+
+usedOf : (ck : Checked) -> (deps : List Package) -> List Package ! Checks
+usedOf ck Nil = Nil
+usedOf ck (d :: rest) = if uses ck d then d :: usedOf ck rest else usedOf ck rest
+
+-- ---------------------------------------------------------------------------
+-- Leaving out what a program never uses (`prune.rs`)
+-- ---------------------------------------------------------------------------
+
+-- Whether a term is a value, computing nothing (`Core::is_pure_value`).
+@pub
+isPureValue : (ctors : Map Int CtorInfo) -> (c : Core) -> Bool ! Div
+isPureValue ctors c = case c of
+  CLam x b -> True
+  CLit l -> True
+  CVar i x -> True
+  CPrim p -> True
+  COpaque u x -> True
+  CRuntime NErased a -> True
+  CRuntime n a -> isPureValue ctors a
+  CBoxIntro a -> isPureValue ctors a
+  CApp f a -> (case spineOf c Nil of
+    (COpaque u x, args) -> M.member u ctors and allPure ctors args
+    _ -> False)
+  _ -> False
+
+allPure : (ctors : Map Int CtorInfo) -> (cs : List Core) -> Bool ! Div
+allPure ctors Nil = True
+allPure ctors (c :: rest) = isPureValue ctors c and allPure ctors rest
+
+@pub
+spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
+spineOf (CApp f a) args = spineOf f (a :: args)
+spineOf c args = (c, args)
+
+-- The program with the top-level definitions nothing live uses left out
+-- (a type in place of each), and the recursive definitions that are live.
+@pub
+prune : (ck : Checked) -> (program : Core) -> (Core, Map Int Bool) ! Checks
+prune ck program =
+  let ctors = getRef ck.ckTc.ctors in
+  let base = 25 in
+  case letsOf program (V.lengthL ck.ckToplevel) Nil of
+    (lets, body) ->
+      let n = V.lengthL lets in
+      let recs = recsBy ck.ckRecDefs M.empty in
+      let liveLets = newRef M.empty in
+      let liveRecs = newRef M.empty in
+      let start = (base + n, body) :: impureLets ctors ck lets ck.ckToplevel base 0 liveLets in
+      let rootRecs = rootRecDefs ck.ckRecDefs ck.ckRoots liveRecs in
+      let _ = work lets recs liveLets liveRecs base (V.appendL start rootRecs) in
+      (rebuilt lets (getRef liveLets) 0 body, getRef liveRecs)
+
+letsOf : (c : Core) -> (n : Int) -> (acc : List (String, Core)) -> (List (String, Core), Core)
+letsOf c n acc = if n <= 0 then (V.reverseL acc, c) else (case c of
+  CLet x rhs rest -> letsOf rest (n - 1) ((x, rhs) :: acc)
+  _ -> (V.reverseL acc, c))
+
+recsBy : (ds : List RecDef) -> (acc : Map Int RecDef) -> Map Int RecDef
+recsBy Nil acc = acc
+recsBy (d :: rest) acc = recsBy rest (M.insert d.rdUnique d acc)
+
+-- (what is no value is computed, for what it does, unless the checker
+-- found it does nothing but compute one)
+impureLets : (ctors : Map Int CtorInfo) -> (ck : Checked) -> (lets : List (String, Core)) -> (us : List Int) -> (base : Int) -> (i : Int) -> (live : Ref (Map Int Bool)) -> List (Int, Core) ! Checks
+impureLets ctors ck ((x, rhs) :: lets) (u :: us) base i live =
+  let computes = (if isPureValue ctors rhs then False else (if M.member u ck.ckPure then False else True)) in
+  if computes or M.member u ck.ckRoots then
+    let _ = setRef live (M.insert i True (getRef live)) in
+    (base + i, rhs) :: impureLets ctors ck lets us base (i + 1) live
+  else impureLets ctors ck lets us base (i + 1) live
+impureLets ctors ck lets us base i live = Nil
+
+rootRecDefs : (ds : List RecDef) -> (roots : Map Int Bool) -> (live : Ref (Map Int Bool)) -> List (Int, Core) ! Checks
+rootRecDefs Nil roots live = Nil
+rootRecDefs (d :: rest) roots live =
+  if M.member d.rdUnique roots and (if M.member d.rdUnique (getRef live) then False else True) then
+    let _ = setRef live (M.insert d.rdUnique True (getRef live)) in
+    (d.rdLvl, d.rdCore) :: rootRecDefs rest roots live
+  else rootRecDefs rest roots live
+
+work : (lets : List (String, Core)) -> (recs : Map Int RecDef) -> (liveLets : Ref (Map Int Bool)) -> (liveRecs : Ref (Map Int Bool)) -> (base : Int) -> (todo : List (Int, Core)) -> () ! Checks
+work lets recs liveLets liveRecs base Nil = ()
+work lets recs liveLets liveRecs base ((at, c) :: rest) =
+  let levels = newRef M.empty in
+  let opaques = newRef M.empty in
+  let _ = references c at 0 levels opaques in
+  let more = V.appendL (levelWork lets liveLets base (M.keys (getRef levels))) (recWork recs liveRecs (M.keys (getRef opaques))) in
+  work lets recs liveLets liveRecs base (V.appendL more rest)
+
+levelWork : (lets : List (String, Core)) -> (live : Ref (Map Int Bool)) -> (base : Int) -> (ls : List Int) -> List (Int, Core) ! Checks
+levelWork lets live base Nil = Nil
+levelWork lets live base (l :: rest) =
+  let i = l - base in
+  if i >= 0 and i < V.lengthL lets and (if M.member i (getRef live) then False else True) then
+    let _ = setRef live (M.insert i True (getRef live)) in
+    (case nthL lets i of
+      Just (x, rhs) -> (base + i, rhs) :: levelWork lets live base rest
+      Nothing -> levelWork lets live base rest)
+  else levelWork lets live base rest
+
+recWork : (recs : Map Int RecDef) -> (live : Ref (Map Int Bool)) -> (us : List Int) -> List (Int, Core) ! Checks
+recWork recs live Nil = Nil
+recWork recs live (u :: rest) = case M.lookup u recs of
+  Just d -> if M.member u (getRef live) then recWork recs live rest
+    else (let _ = setRef live (M.insert u True (getRef live)) in (d.rdLvl, d.rdCore) :: recWork recs live rest)
+  Nothing -> recWork recs live rest
+
+@pub
+nthL : {a : Type} -> (xs : List a) -> (i : Int) -> Maybe a ! Div
+nthL Nil i = Nothing
+nthL (x :: rest) i = if i == 0 then Just x else nthL rest (i - 1)
+
+-- The levels (in a context of `at` variables, `depth` binders in) and the
+-- constants a term refers to, outside its erased parts.
+references : (c : Core) -> (at : Int) -> (depth : Int) -> (levels : Ref (Map Int Bool)) -> (opaques : Ref (Map Int Bool)) -> () ! Checks
+references c at depth levels opaques = case c of
+  CVar i x -> if i >= depth then (let l = at - (i - depth + 1) in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ()) else ()
+  COpaque u x -> setRef opaques (M.insert u True (getRef opaques))
+  CRuntime NErased a -> ()
+  CLam x b -> references b at (depth + 1) levels opaques
+  CLet x e b -> let _ = references e at depth levels opaques in references b at (depth + 1) levels opaques
+  CApp a b -> let _ = references a at depth levels opaques in references b at depth levels opaques
+  CBoxIntro a -> references a at depth levels opaques
+  CUnbox a -> references a at depth levels opaques
+  CRuntime n a -> references a at depth levels opaques
+  CCase s alts -> let _ = references s at depth levels opaques in altReferences alts at depth levels opaques
+  CHandle b r ops -> let _ = references b at depth levels opaques in let _ = references r at depth levels opaques in opReferences ops at depth levels opaques
+  _ -> ()
+
+altReferences : (alts : List CaseAlt) -> (at : Int) -> (depth : Int) -> (levels : Ref (Map Int Bool)) -> (opaques : Ref (Map Int Bool)) -> () ! Checks
+altReferences Nil at depth levels opaques = ()
+altReferences (CaseAlt h n vs b :: rest) at depth levels opaques =
+  let _ = references b at (depth + V.lengthL vs) levels opaques in altReferences rest at depth levels opaques
+
+opReferences : (ops : List OpClause) -> (at : Int) -> (depth : Int) -> (levels : Ref (Map Int Bool)) -> (opaques : Ref (Map Int Bool)) -> () ! Checks
+opReferences Nil at depth levels opaques = ()
+opReferences (OpClause o n e b :: rest) at depth levels opaques =
+  let _ = references b at depth levels opaques in opReferences rest at depth levels opaques
+
+rebuilt : (lets : List (String, Core)) -> (live : Map Int Bool) -> (i : Int) -> (body : Core) -> Core
+rebuilt Nil live i body = body
+rebuilt ((x, rhs) :: rest) live i body = CLet x (if M.member i live then rhs else CType 0) (rebuilt rest live (i + 1) body)
+
+-- ---------------------------------------------------------------------------
+-- What a lowering takes (`lower_with`'s first steps)
+-- ---------------------------------------------------------------------------
+
+-- The prelude's `showInt`, by its unique: an answer is shown with it.
+@pub
+showIntOf : (ck : Checked) -> Maybe Int
+showIntOf ck = findSymbol (M.toList ck.ckSymbols)
+
+findSymbol : (ss : List (Int, (String, String))) -> Maybe Int
+findSymbol Nil = Nothing
+findSymbol ((u, (p, path)) :: rest) = if p == "Prelude" and path == "showInt" then Just u else findSymbol rest
+
+-- The program ready to lower: `showInt` kept where the answer is shown,
+-- a hole lowered as what it was solved with, and what the program never
+-- uses left out. The program and the recursive definitions it keeps.
+@pub
+prepared : (ck : Checked) -> Maybe (Checked, Core, Map Int Bool) ! Checks
+prepared ck0 =
+  let roots = (if ck0.ckRanMain then ck0.ckRoots else (case showIntOf ck0 of { Just u -> M.insert u True ck0.ckRoots; Nothing -> ck0.ckRoots })) in
+  let sols = ck0.ckSolutions in
+  let ck = { ck0 | ckRoots = roots, ckProgram = (case ck0.ckProgram of { Just p -> Just (zonked sols p); Nothing -> Nothing }), ckRecDefs = zonkRecs sols ck0.ckRecDefs } in
+  case ck.ckProgram of
+    Nothing -> Nothing
+    Just p -> (case prune ck p of
+      (program, live) -> Just (ck, program, live))
+
+zonkRecs : (sols : Map Int Core) -> (ds : List RecDef) -> List RecDef ! Checks
+zonkRecs sols Nil = Nil
+zonkRecs sols (d :: rest) = { d | rdCore = zonked sols d.rdCore } :: zonkRecs sols rest
+
+-- ---------------------------------------------------------------------------
+-- The dump
+-- ---------------------------------------------------------------------------
+
+-- What is lowered of a program, as Core: each top-level definition a line
+-- (`-` for one left out), then the expression, then each recursive
+-- definition kept, by unique.
+@pub
+linkedDump : (ck : Checked) -> String ! Checks
+linkedDump ck = case prepared ck of
+  Nothing -> "(no expression)"
+  Just (ck2, program, live) ->
+    (case letsOf program (V.lengthL ck2.ckToplevel) Nil of
+      (lets, body) ->
+        let letLines = letDumps lets ck2.ckToplevel in
+        let recs = sortRecs (keptRecs ck2.ckRecDefs live) in
+        S.join "\n" (V.appendL letLines (("body " ++ core body) :: recDumps recs)))
+
+letDumps : (lets : List (String, Core)) -> (us : List Int) -> List String ! Div
+letDumps ((x, rhs) :: lets) (u :: us) =
+  let shown = (case rhs of { CType 0 -> "-"; _ -> core rhs }) in
+  ("let #" ++ showInt u ++ " " ++ D.quoted x ++ " " ++ shown) :: letDumps lets us
+letDumps lets us = Nil
+
+keptRecs : (ds : List RecDef) -> (live : Map Int Bool) -> List RecDef
+keptRecs Nil live = Nil
+keptRecs (d :: rest) live = if M.member d.rdUnique live then d :: keptRecs rest live else keptRecs rest live
+
+sortRecs : (ds : List RecDef) -> List RecDef
+sortRecs ds = M.values (recsBy ds M.empty)
+
+recDumps : (ds : List RecDef) -> List String ! Div
+recDumps Nil = Nil
+recDumps (d :: rest) =
+  ("rec #" ++ showInt d.rdUnique ++ " " ++ D.quoted d.rdName ++ " " ++ showInt d.rdLvl ++ " " ++ (if d.rdLocal then "local" else "top") ++ " " ++ core d.rdCore) :: recDumps rest
+
+-- Core written out whole (`differential.rs`'s `k::core`).
+@pub
+core : (c : Core) -> String ! Div
+core c = case c of
+  CType n -> "(type " ++ showInt n ++ ")"
+  CLitTy b -> "(litty " ++ C.builtinName b ++ ")"
+  CLit l -> lit l
+  CPrim p -> "(prim " ++ showInt (C.primUnique p) ++ ")"
+  CVar i x -> "(var " ++ showInt i ++ " " ++ D.quoted x ++ ")"
+  COpaque u x -> "(opaque #" ++ showInt u ++ " " ++ D.quoted x ++ ")"
+  CMeta m -> "(meta ?" ++ showInt m ++ ")"
+  CPi x i g it dom cod -> "(pi " ++ D.quoted x ++ " " ++ icitText i ++ " " ++ core g ++ " " ++ core it ++ " " ++ core dom ++ " " ++ core cod ++ ")"
+  CLam x b -> "(lam " ++ D.quoted x ++ " " ++ core b ++ ")"
+  CApp f a -> "(app " ++ core f ++ " " ++ core a ++ ")"
+  CBoxTy g a -> "(boxty " ++ core g ++ " " ++ core a ++ ")"
+  CBoxIntro e -> "(box " ++ core e ++ ")"
+  CUnbox e -> "(unbox " ++ core e ++ ")"
+  CLet x r b -> "(let " ++ D.quoted x ++ " " ++ core r ++ " " ++ core b ++ ")"
+  CGradeLit g -> "(grade " ++ G.show g ++ ")"
+  CGradeAdd a b -> "(gradd " ++ core a ++ " " ++ core b ++ ")"
+  CGradeMul a b -> "(grmul " ++ core a ++ " " ++ core b ++ ")"
+  CGradeRange a b -> "(grrange " ++ core a ++ " " ++ core b ++ ")"
+  CCase s alts -> "(case " ++ core s ++ alts1 alts ++ ")"
+  CRuntime n e -> (case n of
+    NErased -> "(erased " ++ core e ++ ")"
+    NBinds g ty -> "(binds " ++ (case g of { Just gr -> G.show gr; Nothing -> "-" }) ++ " " ++ (case ty of { Just t -> core t; Nothing -> "-" }) ++ " " ++ core e ++ ")"
+    NForced -> "(forced " ++ core e ++ ")"
+    NGoal x -> "(goal " ++ D.quoted x ++ " " ++ core e ++ ")"
+    NHas t -> "(has " ++ core t ++ " " ++ core e ++ ")")
+  CComp t e -> "(comp " ++ core t ++ " " ++ core e ++ ")"
+  CRow ls ts -> "(row (" ++ S.join " " (cores ls) ++ ") (" ++ S.join " " (cores ts) ++ "))"
+  CHandle b r ops -> "(handle " ++ core b ++ " " ++ core r ++ ops1 ops ++ ")"
+  CError -> "(error)"
+
+icitText : (i : Icit) -> String
+icitText Explicit = "e"
+icitText Implicit = "i"
+icitText Auto = "a"
+
+cores : (cs : List Core) -> List String ! Div
+cores Nil = Nil
+cores (c :: rest) = core c :: cores rest
+
+lit : (l : Lit) -> String ! Div
+lit (LWord b bits) = "(lit " ++ C.showWord b bits ++ ")"
+lit l = D.literal l
+
+alts1 : (alts : List CaseAlt) -> String ! Div
+alts1 Nil = ""
+alts1 (CaseAlt h n vs b :: rest) =
+  let head = (case h of { HCon u -> "#" ++ showInt u; HBool bo -> if bo then "true" else "false" }) in
+  " (alt " ++ head ++ " " ++ D.quoted n ++ " (" ++ S.join " " (quotedAll vs) ++ ") " ++ core b ++ ")" ++ alts1 rest
+
+quotedAll : (xs : List String) -> List String ! Div
+quotedAll Nil = Nil
+quotedAll (x :: rest) = D.quoted x :: quotedAll rest
+
+ops1 : (ops : List OpClause) -> String ! Div
+ops1 Nil = ""
+ops1 (OpClause o n e b :: rest) = " (op #" ++ showInt o ++ " " ++ D.quoted n ++ " " ++ showInt e ++ " " ++ core b ++ ")" ++ ops1 rest

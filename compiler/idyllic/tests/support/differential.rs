@@ -562,7 +562,8 @@ pub mod w {
     }
 
     /// A line for each part: whether it is linear, then its uses, data types,
-    /// effects, declarations, visibilities, `@terminating`s and body.
+    /// effects, declarations, visibilities, `@terminating`s, hints,
+    /// `@match_pattern`s and body.
     pub fn program(p: &Program) -> String {
         let mut lines = vec![sx(["linear", if p.linear { "true" } else { "false" }])];
         lines.extend(p.uses.iter().map(|u| use_decl(&u.node)));
@@ -572,6 +573,7 @@ pub mod w {
         lines.extend(p.visibility.iter().map(|(x, v)| sx(["vis".into(), x.node.clone(), visibility(*v)])));
         lines.extend(p.terminating.iter().map(|x| sx(["terminating".into(), x.node.clone()])));
         lines.extend(p.hints.iter().map(|x| sx(["hint".into(), x.node.clone()])));
+        lines.extend(p.match_patterns.iter().map(|x| sx(["match_pattern".into(), x.node.clone()])));
         lines.extend(p.body.iter().map(|e| sx(["body".into(), term(e)])));
         // a module inside the file, its own program indented under it
         for (name, inner) in &p.modules {
@@ -773,6 +775,51 @@ pub fn typed_package(
     let node_count = result.spans.len();
     let (_, checked) =
         idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
+    checked_dump(&checked)
+}
+
+/// A package of `modules` (each with its path in it, the root's empty and
+/// first) called `name`, depending on nothing, renamed together and checked
+/// as [`std_checked`] checks Std, and compiled: its interface, for
+/// [`typed_with`]. `None` if it does not rename. What boot/'s `types
+/// --with` makes of a manifest that names those modules
+/// ([`manifest`]).
+pub fn package_compiled(
+    prelude: &idyllic_ast::Program,
+    name: &str,
+    modules: &[(Vec<String>, String)],
+) -> Option<idyllic_typecheck::packages::CompiledPackage> {
+    let programs: Vec<idyllic_ast::Program> = modules.iter().map(|(_, text)| program(text)).collect::<Option<_>>()?;
+    let sources: Vec<idyllic_rename::ModuleSource<'_>> =
+        modules.iter().zip(&programs).map(|((path, _), p)| idyllic_rename::ModuleSource { path: path.clone(), program: p, dir: None }).collect();
+    let result = idyllic_rename::rename_package(name, &sources, prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
+    if !result.errors.is_empty() {
+        return None;
+    }
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[]));
+    checked.compiled
+}
+
+/// `src` checked as [`typed`] checks it, but with the package `dep` (as
+/// [`package_compiled`] compiled it, and called `name`), not Std, as its
+/// dependency where it does not rename after the prelude alone.
+pub fn typed_with(prelude: &idyllic_ast::Program, name: &str, dep: &idyllic_typecheck::packages::CompiledPackage, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let result = Reading::default().rename(prelude, &p);
+    if result.errors.is_empty() {
+        return typed(prelude, src);
+    }
+    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
+    let first = dep.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
+    let result = idyllic_rename::rename_package("Main", &[source], prelude, &[(name, &dep.names)], first, false);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    let node_count = result.spans.len();
+    let (_, checked) =
+        idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, false, &[dep]));
     checked_dump(&checked)
 }
 
@@ -1070,5 +1117,189 @@ pub mod h {
         lines.extend(m.main.iter().map(|u| sx(["main".to_string(), format!("main@{u}")])));
         lines.push(sx(["linear", if m.linear_body { "true" } else { "false" }]));
         lines.join("\n")
+    }
+}
+
+/// `src` checked as the program to run (`check_module`'s `entry`, as the
+/// pipeline checks one: a module with a `main` and no expression runs
+/// `main ()`), against the prelude alone or, if it does not rename so,
+/// with Std as its dependency (as [`typed`] checks it), and linked with
+/// Std if it uses it (`pipeline::to_link`): what is lowered. `Err` is the
+/// dump of one that is not: `(error)` for one that does not check, `(no
+/// expression)` for one with nothing to run.
+pub fn checked_to_run(prelude: &idyllic_ast::Program, src: &str) -> Result<idyllic_typecheck::TypeCheckResult, String> {
+    let from = Reading::default();
+    let Some(p) = program_cfg(src, &from.cfg) else { return Err("(error)".to_string()) };
+    let result = from.rename(prelude, &p);
+    let (mut checked, std) = if result.errors.is_empty() {
+        let node_count = result.spans.len();
+        let (_, checked) =
+            idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| idyllic_typecheck::check_module(module, node_count, true, &[]));
+        (checked, None)
+    } else {
+        let Some(std) = std_package(prelude) else { return Err("(error)".to_string()) };
+        let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p, dir: None };
+        let first = std.uniques.end.max(idyllic_builtins::FIRST_USER_UNIQUE);
+        let result = idyllic_rename::rename_package("Main", &[source], prelude, &[("Std", &std.names)], first, false);
+        if !result.errors.is_empty() {
+            return Err("(error)".to_string());
+        }
+        let node_count = result.spans.len();
+        let (_, checked) = idyllic::pipeline::ordered_and_checked(result.module, |_| (), |module| {
+            idyllic_typecheck::check_module(module, node_count, true, &[&*std])
+        });
+        (checked, Some(std))
+    };
+    if !checked.errors.is_empty() {
+        return Err("(error)".to_string());
+    }
+    if checked.program.is_none() {
+        return Err("(no expression)".to_string());
+    }
+    if let Some(std) = std.filter(|std| idyllic_typecheck::packages::uses(&checked, std)) {
+        idyllic_typecheck::packages::link(&mut checked, &[&*std]);
+    }
+    Ok(checked)
+}
+
+/// What is lowered of `src` ([`checked_to_run`]) as Core, before it is
+/// lowered: as `idyllic_cut::lower` takes it, its metavariables solved
+/// away and what it never uses left out (`prune`), the prelude's `showInt`
+/// kept where the answer is shown. Each top-level definition a line, `-`
+/// for one left out, then the expression, then each recursive definition
+/// kept, by unique.
+pub fn linked_core(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let mut tc = match checked_to_run(prelude, src) {
+        Ok(tc) => tc,
+        Err(dump) => return dump,
+    };
+    let show_int = tc.symbols.iter().find(|(_, (p, path))| p == "Prelude" && path == "showInt").map(|(u, _)| *u);
+    if !tc.ran_main {
+        tc.roots.extend(show_int);
+    }
+    let solutions = tc.meta_solutions.clone();
+    tc.program = tc.program.as_ref().map(|p| p.zonked(&solutions));
+    for d in &mut tc.rec_defs {
+        d.core = d.core.zonked(&solutions);
+    }
+    let Some((program, live)) = idyllic_typecheck::prune::prune(&tc) else { return "(no expression)".to_string() };
+    let mut lines = Vec::new();
+    let mut c = program;
+    for u in &tc.toplevel {
+        let idyllic_typecheck::core::Core::Let(x, rhs, rest) = &*c.clone() else { break };
+        let shown = match &**rhs {
+            idyllic_typecheck::core::Core::Type(0) => "-".to_string(),
+            _ => k::core(rhs),
+        };
+        lines.push(format!("let #{u} {} {shown}", k::quoted(x)));
+        c = rest.clone();
+    }
+    lines.push(format!("body {}", k::core(&c)));
+    let mut recs: Vec<&idyllic_typecheck::RecDef> = tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).collect();
+    recs.sort_by_key(|d| d.unique);
+    for d in recs {
+        lines.push(format!("rec #{} {} {} {} {}", d.unique, k::quoted(&d.name), d.lvl, if d.local { "local" } else { "top" }, k::core(&d.core)));
+    }
+    lines.join("\n")
+}
+
+/// What `src` ([`checked_to_run`]) is lowered to, as Cut's text; or `(not
+/// lowered)` and each reason, a line each.
+pub fn lowered(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let mut tc = match checked_to_run(prelude, src) {
+        Ok(tc) => tc,
+        Err(dump) => return dump,
+    };
+    match idyllic_cut::lower::lower(&mut tc, "Main") {
+        Ok(p) => p.to_string(),
+        Err(why) => format!("(not lowered)\n{}", why.join("\n")),
+    }
+}
+
+/// Core written out whole, every note and name in it, as boot/ writes it
+/// (`Link.idl`): what a lowering reads.
+pub mod k {
+    use idyllic_typecheck::core::{Core, Head, Note};
+
+    pub fn quoted(s: &str) -> String {
+        let mut out = vec![b'"'];
+        for &b in s.as_bytes() {
+            match b {
+                b'\\' => out.extend_from_slice(b"\\\\"),
+                b'"' => out.extend_from_slice(b"\\\""),
+                b'\n' => out.extend_from_slice(b"\\n"),
+                b'\t' => out.extend_from_slice(b"\\t"),
+                b'\r' => out.extend_from_slice(b"\\r"),
+                b if b < 32 || b == 127 => out.extend_from_slice(format!("\\u{{{b:x}}}").as_bytes()),
+                b => out.push(b),
+            }
+        }
+        out.push(b'"');
+        String::from_utf8(out).expect("escaping keeps UTF-8 whole")
+    }
+
+    fn opt(c: &Option<std::rc::Rc<Core>>) -> String {
+        c.as_ref().map_or("-".to_string(), |c| core(c))
+    }
+
+    pub fn core(c: &Core) -> String {
+        match c {
+            Core::Type(n) => format!("(type {n})"),
+            Core::LitTy(b) => format!("(litty {})", b.name()),
+            Core::Lit(l) => super::w::literal(l),
+            Core::Prim(p) => format!("(prim {})", p.unique()),
+            Core::Var(i, x) => format!("(var {i} {})", quoted(x)),
+            Core::Opaque(u, x) => format!("(opaque #{u} {})", quoted(x)),
+            Core::Meta(m) => format!("(meta ?{m})"),
+            Core::Pi { name, icit, grade, in_type, dom, cod } => {
+                format!("(pi {} {} {} {} {} {})", quoted(name), super::w::icit(*icit), core(grade), core(in_type), core(dom), core(cod))
+            }
+            Core::Lam(x, b) => format!("(lam {} {})", quoted(x), core(b)),
+            Core::App(f, a) => format!("(app {} {})", core(f), core(a)),
+            Core::BoxTy(g, a) => format!("(boxty {} {})", core(g), core(a)),
+            Core::BoxIntro(e) => format!("(box {})", core(e)),
+            Core::Unbox(e) => format!("(unbox {})", core(e)),
+            Core::Let(x, r, b) => format!("(let {} {} {})", quoted(x), core(r), core(b)),
+            Core::GradeLit(g) => format!("(grade {g})"),
+            Core::GradeAdd(a, b) => format!("(gradd {} {})", core(a), core(b)),
+            Core::GradeMul(a, b) => format!("(grmul {} {})", core(a), core(b)),
+            Core::GradeRange(a, b) => format!("(grrange {} {})", core(a), core(b)),
+            Core::Case(s, alts) => {
+                let alts: Vec<String> = alts
+                    .iter()
+                    .map(|a| {
+                        let head = match a.head {
+                            Head::Con(u) => format!("#{u}"),
+                            Head::Bool(b) => format!("{b}"),
+                        };
+                        let vars: Vec<String> = a.vars.iter().map(|v| quoted(v)).collect();
+                        format!("(alt {head} {} ({}) {})", quoted(&a.name), vars.join(" "), core(&a.body))
+                    })
+                    .collect();
+                format!("(case {}{})", core(s), alts.iter().map(|a| format!(" {a}")).collect::<String>())
+            }
+            Core::Runtime(note, e) => match note {
+                Note::Erased => format!("(erased {})", core(e)),
+                Note::Binds { grade, ty } => {
+                    format!("(binds {} {} {})", grade.map_or("-".to_string(), |g| g.to_string()), opt(ty), core(e))
+                }
+                Note::Forced => format!("(forced {})", core(e)),
+                Note::Goal(x) => format!("(goal {} {})", quoted(x), core(e)),
+                Note::Has(t) => format!("(has {} {})", core(t), core(e)),
+                Note::At(_) => format!("(at {})", core(e)),
+            },
+            Core::Comp(t, e) => format!("(comp {} {})", core(t), core(e)),
+            Core::Row(ls, ts) => {
+                let ls: Vec<String> = ls.iter().map(|c| core(c)).collect();
+                let ts: Vec<String> = ts.iter().map(|c| core(c)).collect();
+                format!("(row ({}) ({}))", ls.join(" "), ts.join(" "))
+            }
+            Core::Handle(b, r, ops) => {
+                let ops: Vec<String> =
+                    ops.iter().map(|o| format!("(op #{} {} {} {})", o.op, quoted(&o.name), o.erased, core(&o.body))).collect();
+                format!("(handle {} {}{})", core(b), core(r), ops.iter().map(|o| format!(" {o}")).collect::<String>())
+            }
+            Core::Error => "(error)".to_string(),
+        }
     }
 }

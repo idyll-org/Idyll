@@ -75,7 +75,10 @@ data HHandler = HHandler (Maybe Id) (List Id) HTerm
 data HClause = HClause (List HPat) HRhs
 
 @pub
-data HRhs = HPlain HTerm | HGuarded (List (HTerm, HTerm)) | HImpossible
+-- `HWith e cs`: `with e`, and the equations under it, each one's patterns
+-- for what this equation's matched, in their order, then one for `e`
+-- (docs/VIEWS.md).
+data HRhs = HPlain HTerm | HGuarded (List (HTerm, HTerm)) | HImpossible | HWith HTerm (List HClause)
 
 @pub
 data HPat
@@ -125,7 +128,7 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- with the name C calls it by; and the files `includeStr` embedded, each
 -- path as read, with its text.
 @pub
-record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String) }
+record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String), mmatchPatterns : List Int }
 
 -- What a package gives the packages that depend on it, for their `use`s
 -- (`hir::PackageNames`): its modules' paths, the root's empty; each
@@ -142,7 +145,9 @@ record PackageNames = {
   pnFields : List (Int, List (String, Int)),
   pnDefaults : List (Int, List (String, Int, Bool)),
   pnSupers : List (Int, List Int),
-  pnMethods : List (Int, (Int, Int, Int))
+  pnMethods : List (Int, (Int, Int, Int)),
+  -- its definitions `@match_pattern` lets a pattern name
+  pnMatchPatterns : List Int
 }
 
 use Id.*
@@ -257,6 +262,8 @@ rhs : (r : HRhs) -> String ! Div
 rhs (HPlain e) = sx ("=" :: term e :: Nil)
 rhs (HGuarded gs) = sx ("guards" :: guards gs)
 rhs HImpossible = "impossible"
+-- `(with e clause..)`, each clause's patterns all of them
+rhs (HWith e cs) = sx ("with" :: term e :: clauses cs)
 
 pats : (ps : List HPat) -> List String ! Div
 pats Nil = Nil

@@ -2273,40 +2273,74 @@ impl Renamer {
 
     /// The first half of [`Self::rename_decls`]: pair signatures with
     /// equations, and bind every name the block defines.
+    ///
+    /// A signature goes with the equations of its name that come after it,
+    /// and ends those that came before: `f : A; f x = ..; f : B; f x y = ..`
+    /// is two definitions (an older one left in above a newer, say), each
+    /// with its own signature, and a duplicate binding, not one definition
+    /// of three clauses checked against `B`. One written after its only
+    /// definition goes with that.
     fn bind_decls<'a>(&mut self, decls: &'a [ast::LDecl]) -> Vec<Def<'a>> {
-        let mut sigs: HashMap<&str, (&ast::Ident, &LTerm)> = HashMap::new();
-        for d in decls {
-            if let ast::Decl::Sig(name, ty) = &d.node {
-                if let Some((first, _)) = sigs.insert(&name.node, (name, ty)) {
-                    self.errors.push(RenameError::Duplicate {
-                        name: name.node.clone(),
-                        first: first.span,
-                        again: name.span,
-                    });
-                }
+        type Sig<'a> = (&'a ast::Ident, &'a LTerm);
+        // each definition's equations, and its signature
+        let mut runs: Vec<(Vec<&ast::LDecl>, Option<Sig<'a>>)> = Vec::new();
+        // the signatures whose equations are still to come
+        let mut pending: HashMap<&str, Sig<'a>> = HashMap::new();
+        // whether a signature for the last definition's name came after it
+        let mut ended = false;
+        fn def_name(d: &ast::LDecl) -> Option<&str> {
+            match &d.node {
+                ast::Decl::Def(f, ..) => Some(f.node.as_str()),
+                _ => None,
             }
         }
-        // Equations for the same name in a row are one definition, if they
-        // have patterns to tell them apart (`x = 1; x = 2` is two).
-        let mut equations: Vec<Vec<&ast::LDecl>> = Vec::new();
         for d in decls {
-            let ast::Decl::Def(name, pats, ..) = &d.node else { continue };
-            let continues = |first: &ast::LDecl| {
-                matches!(&first.node, ast::Decl::Def(f, ps, ..) if f.node == name.node && !ps.is_empty() && !pats.is_empty())
-            };
-            match equations.last_mut() {
-                Some(last) if continues(last[0]) => last.push(d),
-                _ => equations.push(vec![d]),
+            match &d.node {
+                ast::Decl::Sig(name, ty) => {
+                    if let Some((first, _)) = pending.insert(&name.node, (name, ty)) {
+                        self.errors.push(RenameError::Duplicate { name: name.node.clone(), first: first.span, again: name.span });
+                    }
+                    ended |= runs.last().is_some_and(|(eqs, _)| def_name(eqs[0]) == Some(name.node.as_str()));
+                }
+                // Equations for the same name in a row are one definition,
+                // if they have patterns to tell them apart (`x = 1; x = 2`
+                // is two).
+                ast::Decl::Def(name, pats, ..) => {
+                    let continues = |first: &ast::LDecl| {
+                        matches!(&first.node, ast::Decl::Def(f, ps, ..) if f.node == name.node && !ps.is_empty() && !pats.is_empty())
+                    };
+                    match runs.last_mut() {
+                        Some((last, _)) if !ended && continues(last[0]) => last.push(d),
+                        _ => {
+                            runs.push((vec![d], pending.remove(name.node.as_str())));
+                            ended = false;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // a signature with no equation after it: the first definition of its
+        // name, if it has none of its own; one that does is given another
+        let mut orphans: Vec<&ast::Ident> = Vec::new();
+        let mut left: Vec<Sig<'a>> = pending.into_values().collect();
+        left.sort_by_key(|(name, _)| name.span.start);
+        for (name, ty) in left {
+            match runs.iter_mut().find(|(eqs, _)| def_name(eqs[0]) == Some(name.node.as_str())) {
+                Some((_, sig @ None)) => *sig = Some((name, ty)),
+                Some((_, Some((first, _)))) => {
+                    self.errors.push(RenameError::Duplicate { name: name.node.clone(), first: first.span, again: name.span })
+                }
+                None => orphans.push(name),
             }
         }
         // introduce all names so the group is mutually recursive, each
         // with its signature if it has one
-        let defs: Vec<Def<'a>> = equations
+        let defs: Vec<Def<'a>> = runs
             .into_iter()
-            .map(|eqs| {
+            .map(|(eqs, sig)| {
                 let ast::Decl::Def(name, ..) = &eqs[0].node else { unreachable!("only equations") };
                 let ident = self.bind_name(name);
-                let sig = sigs.remove(ident.text.as_str());
                 // the name again, in its signature and its other equations
                 let u = ident.unique;
                 if let Some((written, _)) = sig {
@@ -2329,8 +2363,6 @@ impl Renamer {
                 (eqs, ident, sig.map(|(_, ty)| ty))
             })
             .collect();
-        let mut orphans: Vec<&ast::Ident> = sigs.into_values().map(|(name, _)| name).collect();
-        orphans.sort_by_key(|name| name.span.start);
         for name in orphans {
             self.errors.push(RenameError::SignatureWithoutDefinition {
                 name: name.node.clone(),

@@ -40,13 +40,14 @@ use Eval (force, eval, quote, splitComp, apply, row, rowParts)
 use Eval as E
 use Unify (unify, effectsFit)
 use Handlers (declareEffects, declareOps)
-use Elab (Usage, Pending, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
+use Elab (Usage, Pending, resolve, specialize, resolveRecDefs, specializeRecDefs, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Elab.Pending.*
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity, effectShapes)
 use Scc (Ordered)
 use Natives (NativeKind, nativeNamed)
-use Packages (Package, importPackages, compilePackage)
+use Packages (Package, Checked, importPackages, compilePackage)
+use Packages as P
 use OrdMap as M
 use OrdMap (Map)
 use Std.String as S
@@ -379,7 +380,13 @@ hintMarks ((b, v, h) :: rest) = (b, h) :: hintMarks rest
 -- The prelude checked, as a program of its own: the checker and the
 -- context a program starts from.
 @pub
-data Base = Base Tc Ctx
+data Base = Base Tc Ctx PreludeCode
+
+-- The prelude's code, which every program has first: its top-level
+-- definitions as `let`s, the unique of each, and every name it declares,
+-- by unique, with its path (`Prelude` its package).
+@pub
+record PreludeCode = { pcLets : List (String, Core), pcToplevel : List Int, pcSymbols : List (Int, (String, String)) }
 
 @pub
 checkPrelude : (o : Ordered) -> Base ! Checks
@@ -395,18 +402,18 @@ checkPrelude o =
       let _ = closeDefinition t ctx in
       let _ = setRef t.inPrelude False in
       let _ = setRef t.recorded M.empty in
-      Base t ctx
+      Base t ctx (PreludeCode { pcLets = justs wraps, pcToplevel = toplevelOf (plainGroups o.oGroups) wraps, pcSymbols = symbolsIn "Prelude" o.oModule (allBinds o.oGroups) })
 
 -- What the prelude's errors were, which there should be none of: for
 -- whoever wants to know that this checker agrees with itself there.
 @pub
 preludeErrors : (b : Base) -> List String ! Checks
-preludeErrors (Base t ctx) = getRef t.errors
+preludeErrors (Base t ctx pc) = getRef t.errors
 
 -- What checking the prelude left unavailable, and where it found errors.
 @pub
 preludeLog : (b : Base) -> List String ! Checks
-preludeLog (Base t ctx) = V.reverseL (T.logOf t)
+preludeLog (Base t ctx pc) = V.reverseL (T.logOf t)
 
 preludeNames : (o : Ordered) -> Map String Int
 preludeNames o = dataNamesTo o.oModule.mdatas (nativeNamesTo o.oModule.mnatives (namesTo (allBinds o.oGroups) M.empty))
@@ -443,11 +450,24 @@ checkProgram b deps o = case checkPackage b deps o of
 -- before it was checked, that hint and the group it was taken in.
 @pub
 checkPackage : (b : Base) -> (deps : List Package) -> (o : Ordered) -> (String, Package, List (Int, Int)) ! Checks
-checkPackage (Base base ctx00) deps o =
+checkPackage b deps o = case checkEntry b deps o False of
+  (dump, ck, ahead) -> (dump, ck.ckCompiled, ahead)
+
+-- The same, as the program to run with `entry` (`check_module`'s): a
+-- module with a `main` and no expression runs `main ()`. And what it
+-- checked to, for whoever lowers it.
+@pub
+checkEntry : (b : Base) -> (deps : List Package) -> (o : Ordered) -> (entry : Bool) -> (String, Checked, List (Int, Int)) ! Checks
+checkEntry (Base base ctx00 pc) deps o entry =
   let t = T.copyTc base in
   let _ = setRef t.errors Nil in
+  -- (what this checker names afresh, a local definition's copy, it names
+  -- after the program's own uniques, as the Rust checker does, which checks
+  -- the prelude with each program: after what the prelude named so)
+  let _ = setRef t.nextUnique (o.oModule.mnext + (getRef base.nextUnique - 1099511627776)) in
   let _ = setRef t.mainUnique (case o.oModule.mmain of { Just u -> u; Nothing -> 0 - 1 }) in
   let m = o.oModule in
+  let _ = T.setMatchPatterns t m.mmatchPatterns in
   let ctx0 = importPackages t ctx00 deps in
   -- (only the prelude and Std may declare natives: what one is, its type
   -- included, is taken at its word)
@@ -463,19 +483,33 @@ checkPackage (Base base ctx00) deps o =
       -- what the program uses of its top-level definitions: its
       -- expression's uses, or `main`, used once
       let uses = newRef (case m.mmain of { Just u -> Just (uVar u); Nothing -> Nothing }) in
-      let bodyType = (case m.mbody of
+      let body = (case m.mbody of
         Just body ->
           let _ = setRef t.linear m.mlinear in
+          let mark = V.lengthL (getRef t.recDefs) in
           (case infer t ctx body of
-            (c, ty, u) ->
+            (c0, ty, u) ->
               let _ = setRef uses (Just u) in
               let _ = settleDeferred t in
+              let c1 = resolve t c0 ctx.lvl in
+              let _ = resolveRecDefs t mark in
+              let c = specialize t ctx c1 ctx.lvl in
+              let _ = specializeRecDefs t ctx mark in
               -- (a `main` that is wrong has said so already)
               let _ = (case mainFits of { Just False -> (); _ -> unhandled t ctx u world }) in
               let _ = settleDefinition t in
               let q = quote t ctx.lvl ty in
               let _ = closeDefinition t ctx in
-              Just q)
+              Just (c, q))
+        Nothing -> (case (m.mmain, mainFits) of
+          -- `main ()`
+          (Just mu, Just True) -> if entry then (case mainCore ctx mu of
+              Just f -> Just (CApp f (CLit LUnit), CLitTy C.bUnit)
+              Nothing -> Nothing) else Nothing
+          -- a library of what C may call, and nothing of its own to run
+          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (CLit LUnit, CLitTy C.bUnit) else Nothing)) in
+      let bodyType = (case m.mbody of
+        Just b0 -> (case body of { Just (c, q) -> Just q; Nothing -> Nothing })
         Nothing -> Nothing) in
       let _ = (case exports of
         Nil -> ()
@@ -483,11 +517,99 @@ checkPackage (Base base ctx00) deps o =
       let _ = checkInstances t ctx m.mfirst in
       let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses) in
       let _ = closeDefinition t ctx in
-      let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps in
+      let ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False }) in
+      let symbols = V.appendL pc.pcSymbols (symbolsIn m.mpackage m (allBinds o.oGroups)) in
+      let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn m.mpackage m (allBinds o.oGroups)) in
       let ahead = V.reverseL (T.aheadUses t) in
+      let toplevel = V.appendL pc.pcToplevel (toplevelOf (plainGroups o.oGroups) wraps) in
+      let ck = Checked {
+        ckTc = t, ckCtx = ctx,
+        ckProgram = (case body of { Just (c, q) -> Just (wrapAllLets c (V.appendL pc.pcLets (justs wraps))); Nothing -> Nothing }),
+        ckBodyType = (case body of { Just (c, q) -> Just q; Nothing -> Nothing }),
+        ckRanMain = ranMain,
+        ckRecDefs = getRef t.recDefs,
+        ckToplevel = toplevel,
+        ckPreludeLets = pc.pcLets,
+        ckPure = pureIn ctx toplevel M.empty,
+        ckRoots = rootsOf exports M.empty,
+        ckSymbols = P.insertAll symbols M.empty,
+        ckSolutions = P.metaSolutions t,
+        ckExports = exports,
+        ckCompiled = compiled } in
       (case getRef t.unsup of
-        Just why -> ("(unsupported " ++ why ++ ")", compiled, ahead)
-        Nothing -> (dump t o bodyType, compiled, ahead))
+        Just why -> ("(unsupported " ++ why ++ ")", ck, ahead)
+        Nothing -> (dump t o bodyType, ck, ahead))
+
+-- `main`, as a term in `ctx`.
+mainCore : (ctx : Ctx) -> (u : Int) -> Maybe Core ! Div
+mainCore ctx u = case M.lookup u ctx.names of
+  Just (Local l) -> Just (CVar (ctx.lvl - l - 1) (T.binderAt ctx l).bName)
+  Just (Const c ty) -> Just (COpaque c (mainName ctx u))
+  _ -> Nothing
+
+mainName : (ctx : Ctx) -> (u : Int) -> String
+mainName ctx u = "main"
+
+justs : (ws : List Wrap) -> List (String, Core)
+justs Nil = Nil
+justs (Just w :: rest) = w :: justs rest
+justs (Nothing :: rest) = justs rest
+
+wrapAllLets : (body : Core) -> (lets : List (String, Core)) -> Core
+wrapAllLets body Nil = body
+wrapAllLets body ((x, rhs) :: rest) = CLet x rhs (wrapAllLets body rest)
+
+-- The unique of each top-level `let` (`toplevel`): each non-recursive
+-- group's that re-binds its definition.
+toplevelOf : (gs : List (HGroup HBind)) -> (ws : List Wrap) -> List Int
+toplevelOf (HNonRec (HBind x ty rhs lin) :: gs) (Just w :: ws) = if idUnique x >= 0 then idUnique x :: toplevelOf gs ws else toplevelOf gs ws
+toplevelOf (g :: gs) (w :: ws) = toplevelOf gs ws
+toplevelOf gs ws = Nil
+
+-- Those a definition, not a computation with effects, binds (`pure`).
+pureIn : (ctx : Ctx) -> (us : List Int) -> (acc : Map Int Bool) -> Map Int Bool ! Div
+pureIn ctx Nil acc = acc
+pureIn ctx (u :: rest) acc = pureIn ctx rest (case M.lookup u ctx.names of
+  Just (Local l) -> if (T.binderAt ctx l).bInfo == Defined then M.insert u True acc else acc
+  _ -> acc)
+
+rootsOf : (us : List Int) -> (acc : Map Int Bool) -> Map Int Bool
+rootsOf Nil acc = acc
+rootsOf (u :: rest) acc = rootsOf rest (M.insert u True acc)
+
+-- Every name a module declares, by unique, with its package and its path
+-- there: `Math.double`, `Nat.Z`, `Console.putStr` (`symbols`).
+symbolsIn : (package : String) -> (m : HModule) -> (bs : List (HBind, Bool, Bool)) -> List (Int, (String, String))
+symbolsIn package m bs =
+  let q = m.mqualifiers in
+  V.appendL (dataSymbols package q m.mdatas) (V.appendL (effectSymbols package q m.meffects) (bindSymbols package q bs))
+
+symbolOf : (package : String) -> (x : Id) -> (path : String) -> List (Int, (String, String))
+symbolOf package x path = if idUnique x >= 0 then (idUnique x, (package, path)) :: Nil else Nil
+
+dataSymbols : (package : String) -> (q : Map Int String) -> (ds : List HData) -> List (Int, (String, String))
+dataSymbols package q Nil = Nil
+dataSymbols package q (d :: rest) =
+  let name = qualified q d.hname in
+  V.appendL (symbolOf package d.hname name) (V.appendL (ctorSymbols package name d.hctors) (dataSymbols package q rest))
+
+ctorSymbols : (package : String) -> (dname : String) -> (cs : List (Id, HCtor)) -> List (Int, (String, String))
+ctorSymbols package dname Nil = Nil
+ctorSymbols package dname ((c, shape) :: rest) = V.appendL (symbolOf package c (dname ++ "." ++ idText c)) (ctorSymbols package dname rest)
+
+effectSymbols : (package : String) -> (q : Map Int String) -> (es : List HEffect) -> List (Int, (String, String))
+effectSymbols package q Nil = Nil
+effectSymbols package q (HEffect x ps ops :: rest) =
+  let name = qualified q x in
+  V.appendL (symbolOf package x name) (V.appendL (opSymbols package name ops) (effectSymbols package q rest))
+
+opSymbols : (package : String) -> (ename : String) -> (ops : List HOp) -> List (Int, (String, String))
+opSymbols package ename Nil = Nil
+opSymbols package ename (HOp x many ty :: rest) = V.appendL (symbolOf package x (ename ++ "." ++ idText x)) (opSymbols package ename rest)
+
+bindSymbols : (package : String) -> (q : Map Int String) -> (bs : List (HBind, Bool, Bool)) -> List (Int, (String, String))
+bindSymbols package q Nil = Nil
+bindSymbols package q ((b, v, h) :: rest) = V.appendL (symbolOf package (bindId b) (qualified q (bindId b))) (bindSymbols package q rest)
 
 usedToo : (u : Usage) -> (xs : List Int) -> Usage
 usedToo u Nil = u
