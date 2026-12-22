@@ -82,11 +82,19 @@ struct Problem<'a> {
     bindings: Vec<(NodeId, &'a hir::Ident, Target)>,
     /// dot patterns, to check once the case is known
     dots: Vec<(&'a hir::Term, Target)>,
+    /// the slot each of the clause's own patterns was matched against, in
+    /// their order: what the equations under a `with` match theirs against
+    tops: Vec<Lvl>,
 }
 
 impl<'a> Problem<'a> {
     fn new(clause: &'a hir::Clause, index: usize, pending: &'a [hir::Pattern], constraints: Vec<(&'a hir::Pattern, Target)>) -> Self {
-        Problem { clause, index, pending, constraints, bindings: Vec::new(), dots: Vec::new() }
+        let tops = constraints.iter().filter_map(|(_, t)| match t {
+            Target::Slot(k) => Some(*k),
+            Target::Value(..) => None,
+        });
+        let tops = tops.collect();
+        Problem { clause, index, pending, constraints, bindings: Vec::new(), dots: Vec::new(), tops }
     }
 }
 
@@ -155,12 +163,20 @@ type Telescope = Vec<(Lvl, usize, String, Rc<Value>)>;
 impl Checker {
     /// A function defined by equations, against its type.
     pub(super) fn elab_match(&mut self, ctx: &Ctx, nid: NodeId, clauses: &[hir::Clause], goal: VTy) -> (Rc<Core>, Usage) {
+        let unfolded = self.unfold_match_patterns(ctx, clauses);
+        let (clauses, set_aside) = match &unfolded {
+            Some((cs, bad)) => (&cs[..], bad.clone()),
+            None => (clauses, vec![false; clauses.len()]),
+        };
         // (an implicit pattern, `{p}`, is for an argument written nowhere,
         // so does not count)
         let arity = clauses.first().map_or(0, |c| explicit_patterns(&c.pats));
         let mut problems = Vec::new();
         for (index, clause) in clauses.iter().enumerate() {
             let given = explicit_patterns(&clause.pats);
+            if set_aside[index] {
+                continue;
+            }
             if given == arity {
                 problems.push(Problem::new(clause, index, &clause.pats, Vec::new()));
             } else {
@@ -222,6 +238,11 @@ impl Checker {
         clauses: &[hir::Clause],
         expected: Option<VTy>,
     ) -> (Rc<Core>, VTy, Usage) {
+        let unfolded = self.unfold_match_patterns(ctx, clauses);
+        let (clauses, set_aside) = match &unfolded {
+            Some((cs, bad)) => (&cs[..], bad.clone()),
+            None => (clauses, vec![false; clauses.len()]),
+        };
         let (s_c, s_ty, mut s_usage) = self.infer(ctx, scrutinee);
         let (s_c, s_ty) = self.insert(ctx, scrutinee.id, s_c, s_ty, &mut s_usage);
         if matches!(*self.force(s_ty.clone()), Value::Error) {
@@ -234,10 +255,12 @@ impl Checker {
                 self.eval(&ctx.env, &c)
             }
         };
+        let failed = set_aside.contains(&true);
         let problems = |slot: Lvl| -> Vec<Problem<'_>> {
             clauses
                 .iter()
                 .enumerate()
+                .filter(|(i, _)| !set_aside[*i])
                 .map(|(i, c)| Problem::new(c, i, &[], c.pats.iter().map(|p| (p, Target::Slot(slot))).collect()))
                 .collect()
         };
@@ -270,7 +293,7 @@ impl Checker {
         match variable {
             // its use is the split's, if there is one
             Some(k) => {
-                let (core, usage) = self.run_match(ctx, nid, clauses, problems(k), goal.clone(), vec![k], false);
+                let (core, usage) = self.run_match(ctx, nid, clauses, problems(k), goal.clone(), vec![k], failed);
                 (core, goal, usage)
             }
             None => {
@@ -296,7 +319,7 @@ impl Checker {
                 };
                 let ctx2 = ctx.bind_keyed(key, "_", s_ty, grade);
                 let (core, mut usage) =
-                    self.run_match(&ctx2, nid, clauses, problems(ctx.lvl), goal.clone(), vec![ctx.lvl], false);
+                    self.run_match(&ctx2, nid, clauses, problems(ctx.lvl), goal.clone(), vec![ctx.lvl], failed);
                 // what the scrutinee uses, as often as its variable is used
                 let mut n = usage.take(Some(key));
                 if let Some(m) = meta {
@@ -509,6 +532,7 @@ impl Checker {
                     p.pending = rest;
                     self.record(pat.id, ty.clone());
                     p.constraints.push((q, Target::Slot(lvl)));
+                    p.tops.push(lvl);
                 }
                 if *icit == Icit::Explicit || taken {
                     m.args.push(lvl);
@@ -718,6 +742,9 @@ impl Checker {
     /// outermost patterns go: a constructor of some other type is an error,
     /// not merely an unreachable clause.
     fn plausible(&mut self, ctx: &Ctx, m: &Matcher, clause: &hir::Clause) -> bool {
+        if clause.pats.len() != m.arg_types.len() {
+            return true;
+        }
         for (pat, ty) in clause.pats.iter().zip(&m.arg_types) {
             let pat = peel(pat);
             let PatKind::Con(c, _) = &pat.kind else { continue };
@@ -839,6 +866,11 @@ impl Checker {
                 (self.placed(inner.lvl, e.id, body, &goal), usage)
             }
             hir::Rhs::Guarded(gs) => self.guards(m, &inner, gs, problems, goal),
+            hir::Rhs::With(e, clauses) => {
+                let mut args = p.tops.clone();
+                args.retain(|k| m.args.contains(k));
+                self.with_of(&inner, p.clause, &p.tops, args, e, clauses, goal)
+            }
             hir::Rhs::Impossible => unreachable!("handled above"),
         };
         let zero = Poly::constant(Grade::ZERO).into_value();
@@ -847,6 +879,140 @@ impl Checker {
         }
         let core = lets.into_iter().rev().fold(body, |acc, (x, c)| Rc::new(Core::Let(x.text.clone(), c, acc)));
         (core, usage)
+    }
+
+    /// `f ps with e`, and the equations under it: `e` is checked where `f
+    /// ps`'s names are bound, and the goal has each occurrence of it made a
+    /// new variable, `w`, which those equations match against, each having
+    /// matched what `f ps` matched (in `tops`, the slot of each of `ps`)
+    /// first. Matching `w` refines the context as matching anything does: a
+    /// view, whose indices say what the variables it was made of are, tells
+    /// the checker what they are (docs/VIEWS.md). Their cases are covered
+    /// among themselves, as a `case`'s are: none falls through to the
+    /// equations after `f ps`.
+    #[allow(clippy::too_many_arguments)]
+    fn with_of(
+        &mut self,
+        ctx: &Ctx,
+        parent: &hir::Clause,
+        tops: &[Lvl],
+        mut args: Vec<Lvl>,
+        scrutinee: &hir::Term,
+        clauses: &[hir::Clause],
+        goal: VTy,
+    ) -> (Rc<Core>, Usage) {
+        let unfolded = self.unfold_match_patterns(ctx, clauses);
+        let (clauses, set_aside) = match &unfolded {
+            Some((cs, bad)) => (&cs[..], bad.clone()),
+            None => (clauses, vec![false; clauses.len()]),
+        };
+        let (s_c, s_ty, s_usage) = self.infer(ctx, scrutinee);
+        let mut s_usage = s_usage;
+        let (s_c, s_ty) = self.insert(ctx, scrutinee.id, s_c, s_ty, &mut s_usage);
+        if matches!(*self.force(s_ty.clone()), Value::Error) {
+            self.abandon(&goal);
+            return (Rc::new(Core::Error), Usage::unknown());
+        }
+        // a variable is matched where it is, as a `case` matches one: what
+        // its equations learn of it, everything that mentions it learns
+        let variable = match &scrutinee.kind {
+            TermKind::Var(x) if self.effects_of(&s_usage).is_none() => ctx.bound_slot(x),
+            _ => None,
+        };
+        if let Some(k) = variable {
+            let (problems, failed) = self.with_problems(parent, tops, k, clauses, &set_aside);
+            args.push(k);
+            return self.run_match(ctx, scrutinee.id, clauses, problems, goal, args, failed);
+        }
+        // the goal, with what is matched made the new variable wherever it
+        // is written
+        let e_core = self.quote(ctx.lvl, self.eval(&ctx.env, &s_c));
+        let goal_core = abstract_over(&self.quote(ctx.lvl, goal.clone()), &e_core);
+        let key = self.fresh_key();
+        // graded as a `case`'s scrutinee is (see `case_of`)
+        let inferred = !self.fieldless(&s_ty) && self.default_grade() == Grade::ANY && !self.is_linear(&s_ty);
+        let (grade, meta) = if self.fieldless(&s_ty) {
+            (Some(Poly::constant(Grade::ONE).into_value()), None)
+        } else if inferred {
+            let (c, v) = self.inferred_grade(ctx, scrutinee.id, "what `with` matches");
+            let Core::Meta(m) = &*c else { unreachable!("an inferred grade is a meta") };
+            (Some(v), Some(*m))
+        } else {
+            (None, None)
+        };
+        let w = ctx.lvl;
+        let ctx2 = ctx.bind_keyed(key, "_", s_ty, grade);
+        let goal2 = self.eval(&ctx2.env, &goal_core);
+        let (problems, failed) = self.with_problems(parent, tops, w, clauses, &set_aside);
+        args.push(w);
+        let (core, mut usage) = self.run_match(&ctx2, scrutinee.id, clauses, problems, goal2, args, failed);
+        // what `e` uses, as often as `w` is used
+        let mut n = usage.take(Some(key));
+        if let Some(m) = meta {
+            let used = (!usage.is_unknown()).then_some(&n);
+            self.settle_grade(m, used, false);
+            n = self.renormalise(&n);
+        }
+        (Rc::new(Core::Let("_".into(), s_c, core)), usage + s_usage.scale(&n))
+    }
+
+    /// The equations under a `with`, as problems: each one's patterns
+    /// against those of the equation above, `parent`, in order (an implicit
+    /// one, `{p}`, against an implicit pattern of `parent`'s, which it may
+    /// leave out), and then its last against what `with` matches, in slot
+    /// `w`. And whether one was set aside, for having the wrong number.
+    fn with_problems<'a>(
+        &mut self,
+        parent: &hir::Clause,
+        tops: &[Lvl],
+        w: Lvl,
+        clauses: &'a [hir::Clause],
+        set_aside: &[bool],
+    ) -> (Vec<Problem<'a>>, bool) {
+        let mut problems = Vec::new();
+        let mut failed = set_aside.contains(&true);
+        for (index, clause) in clauses.iter().enumerate() {
+            if set_aside[index] {
+                continue;
+            }
+            let Some((last, own)) = clause.pats.split_last() else { continue };
+            let mut constraints = Vec::new();
+            let mut given = own.iter().peekable();
+            let mut ok = true;
+            for (q, &k) in parent.pats.iter().zip(tops) {
+                match &q.kind {
+                    PatKind::Implicit(icit, _) => {
+                        if let Some(PatKind::Implicit(i2, inner)) = given.peek().map(|p| &p.kind) {
+                            if i2 == icit {
+                                constraints.push((&**inner, Target::Slot(k)));
+                                given.next();
+                            }
+                        }
+                    }
+                    _ => match given.next() {
+                        Some(p) if matches!(p.kind, PatKind::Implicit(..)) => {
+                            self.error(p.id, TypeErrorKind::MisplacedImplicitPattern);
+                            ok = false;
+                        }
+                        Some(p) => constraints.push((p, Target::Slot(k))),
+                        None => ok = false,
+                    },
+                }
+            }
+            if given.next().is_some() || !ok {
+                if ok || own.len() < explicit_patterns(&parent.pats) {
+                    let given = explicit_patterns(own) + 1;
+                    self.error(clause.id, TypeErrorKind::ClauseArity { expected: explicit_patterns(&parent.pats) + 1, given });
+                }
+                failed = true;
+                continue;
+            }
+            constraints.push((last, Target::Slot(w)));
+            let mut problem = Problem::new(clause, index, &[], constraints);
+            problem.tops = tops.iter().copied().chain([w]).collect();
+            problems.push(problem);
+        }
+        (problems, failed)
     }
 
     /// Whether some value of this case matches what is left of a problem:
@@ -1557,6 +1723,34 @@ impl Checker {
         next.env = new_env;
         next
     }
+}
+
+/// `t`, a term of some context, as a term of that context with one more
+/// variable, the last: wherever `t` has `e` (a term of the same context), it
+/// has that variable instead. What a `with` matches is abstracted from the
+/// goal so.
+fn abstract_over(t: &Rc<Core>, e: &Rc<Core>) -> Rc<Core> {
+    let shifted = std::cell::RefCell::new(Vec::<Rc<Core>>::new());
+    let at = |d: usize| -> Rc<Core> {
+        let mut cache = shifted.borrow_mut();
+        while cache.len() <= d {
+            let by = cache.len();
+            cache.push(e.transform(0, &|c, dep| match &**c {
+                Core::Var(i, x) if *i >= dep => Some(Rc::new(Core::Var(i + by, x.clone()))),
+                _ => None,
+            }));
+        }
+        cache[d].clone()
+    };
+    t.transform(0, &|c, d| {
+        if **c == *at(d) {
+            return Some(Rc::new(Core::Var(d, "w".into())));
+        }
+        match &**c {
+            Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var(i + 1, x.clone()))),
+            _ => None,
+        }
+    })
 }
 
 /// The pattern under any as-patterns.

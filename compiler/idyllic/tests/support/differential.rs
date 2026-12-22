@@ -445,6 +445,17 @@ pub mod w {
             Rhs::Plain(e) => sx(["=".into(), term(e)]),
             Rhs::Guarded(gs) => with(["guards"], gs.iter().map(|(c, e)| sx([term(c), term(e)])).collect()),
             Rhs::Impossible => "impossible".into(),
+            // `(with e (wclause ... p rhs) (wclause (f ps) p rhs))`
+            Rhs::With(e, clauses) => {
+                let clause = |c: &idyllic_ast::WithClause| {
+                    let lhs = match &c.lhs {
+                        None => "...".to_string(),
+                        Some((f, ps)) => sx([f.node.clone(), sx(ps.iter().map(pat))]),
+                    };
+                    sx(["wclause".into(), lhs, pat(&c.with), rhs(&c.rhs)])
+                };
+                with(["with".to_string(), term(e)], clauses.iter().map(|c| clause(&c.node)).collect())
+            }
         }
     }
 
@@ -818,6 +829,8 @@ pub mod h {
             Rhs::Plain(e) => sx(["=".into(), term(e)]),
             Rhs::Guarded(gs) => with(["guards"], gs.iter().map(|(c, e)| sx([term(c), term(e)])).collect()),
             Rhs::Impossible => "impossible".into(),
+            // `(with e clause..)`, each clause's patterns all of them
+            Rhs::With(e, clauses) => with(["with".to_string(), term(e)], clauses.iter().map(clause).collect()),
         }
     }
 

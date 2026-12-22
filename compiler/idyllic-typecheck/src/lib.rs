@@ -111,6 +111,7 @@ mod exports;
 pub mod handlers;
 mod linear;
 mod literals;
+mod match_patterns;
 mod matching;
 pub mod natives;
 mod overloads;
@@ -452,6 +453,9 @@ pub enum TypeErrorKind {
     NotADataType(Rc<Core>),
     /// a pattern naming something that is not a constructor
     NotAConstructor(String),
+    /// a pattern naming a definition `@match_pattern` lets one name, which
+    /// cannot be unfolded into one
+    NotAMatchPattern { name: String, why: String },
     /// a pattern for a constructor of some other type
     NotAConstructorOf { ctor: String, data: Rc<Core> },
     /// a constructor pattern with the wrong number of fields
@@ -858,6 +862,9 @@ impl TypeError {
                 .label(here, format!("it has type {ty}, which is not a data type")),
             TypeErrorKind::NotAConstructor(name) => Diagnostic::error(format!("{name} is not a constructor"))
                 .label(here, "only a constructor can be matched on"),
+            TypeErrorKind::NotAMatchPattern { name, why } => Diagnostic::error(format!("{name} cannot be matched on"))
+                .label(here, why.clone())
+                .help("a definition `@match_pattern` lets a pattern name unfolds to constructors, literals and its arguments, each at most once"),
             TypeErrorKind::NotAConstructorOf { ctor, data } => {
                 Diagnostic::error(format!("{ctor} is not a constructor of this type"))
                     .label(here, format!("what is being matched has type {data}"))
@@ -1518,6 +1525,9 @@ pub struct Checker {
     /// and the searches waiting for their types (see [`auto`]).
     hints: HashSet<usize>,
     hint_names: HashMap<usize, String>,
+    /// the definitions `@match_pattern` lets a pattern name, this package's
+    /// and those it depends on (see [`match_patterns`])
+    match_patterns: HashSet<usize>,
     /// What a search looks at of each hint, kept from one search to the
     /// next (see [`auto::HintHeads`]): shared by the copies a search or an
     /// overloaded name is tried on, as what it keeps is the same for all.
@@ -1861,6 +1871,7 @@ pub fn check_module_placed(
         kin: deps.iter().filter(|p| p.name == m.package).map(|p| p.uniques.clone()).collect(),
         hints: m.hints.clone(),
         hint_names: HashMap::new(),
+        match_patterns: m.match_patterns.clone(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
         ahead: HashSet::new(),

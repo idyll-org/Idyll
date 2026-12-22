@@ -195,7 +195,7 @@ fn mentions(d: &Diagnostic, name: &str) -> bool {
 
 /// Add what a derive wrote to the module.
 fn add(program: &mut Program, written: Program, at: Span, diagnostics: &mut Vec<Diagnostic>) {
-    let Program { datas, effects, decls, uses, visibility, terminating, tests, exports, extracts, hints, linear: _, body, modules } = written;
+    let Program { datas, effects, decls, uses, visibility, terminating, tests, exports, extracts, hints, match_patterns, linear: _, body, modules } = written;
     if body.is_some() {
         diagnostics.push(Diagnostic::error("a derive wrote an expression; it may only write declarations").label(at, "this derive"));
     }
@@ -209,6 +209,7 @@ fn add(program: &mut Program, written: Program, at: Span, diagnostics: &mut Vec<
     program.exports.extend(exports);
     program.extracts.extend(extracts);
     program.hints.extend(hints);
+    program.match_patterns.extend(match_patterns);
     program.modules.extend(modules);
 }
 

@@ -280,6 +280,7 @@ fn scc_clause(c: Clause) -> Clause {
         Rhs::Plain(e) => Rhs::Plain(scc_term(e)),
         Rhs::Guarded(gs) => Rhs::Guarded(gs.into_iter().map(|(g, e)| (scc_term(g), scc_term(e))).collect()),
         Rhs::Impossible => Rhs::Impossible,
+        Rhs::With(e, clauses) => Rhs::With(Box::new(scc_term(*e)), clauses.into_iter().map(scc_clause).collect()),
     };
     Clause { pats: c.pats.into_iter().map(scc_pattern).collect(), rhs, ..c }
 }
@@ -590,6 +591,10 @@ pub fn free_uniques(t: &Term) -> HashSet<usize> {
                 go(e, out);
             }),
             Rhs::Impossible => {}
+            Rhs::With(e, clauses) => {
+                go(e, out);
+                clauses.iter().for_each(|c| clause(c, out));
+            }
         }
     }
     fn pattern(p: &Pattern, out: &mut HashSet<usize>) {
