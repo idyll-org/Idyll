@@ -1,16 +1,19 @@
 -- Checking a module, as the Rust checker's `check_module`
 -- (`compiler/idyllic-typecheck/src/lib.rs`) does: the builtins and
--- primitives first, then natives, effects, data types, and the bindings in
--- dependency order with the data types that come after some of them; then
--- `main` and the trailing expression. And the dump the tests compare: each
--- of the program's declarations with its type, the expression's type, and
--- each error by its kind, a line each, sorted.
+-- primitives first, then natives, effects, data types, the effects'
+-- operations, and the bindings in dependency order with the data types that
+-- come after some of them; then what of the effects at the top nothing
+-- handles (`world`, `unhandled`), `main` and the trailing expression. And
+-- the dump the tests compare: each of the program's declarations with its
+-- type, the expression's type, and each error by its kind, a line each,
+-- sorted.
 --
 -- The prelude is checked once, as a program of its own (renamed after an
 -- empty one, as `Scc.preludeOrder` has it), and each program from a copy of
 -- the checker and the context it leaves. What of the prelude this checker
--- cannot check yet (traits' instances, effects, ...) it leaves unavailable:
--- a program that uses it is `(unsupported ..)`.
+-- cannot check yet it leaves unavailable: a program that uses it is
+-- `(unsupported ..)`. (Nothing is left so now; `IdyllBoot prelude-log`
+-- says.)
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
@@ -33,11 +36,14 @@ use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, Binder)
 use State.Info.*
 use State.Entry.*
 use State as T
-use Eval (force, eval, quote, splitComp)
+use Eval (force, eval, quote, splitComp, apply, row, rowParts)
+use Eval as E
+use Unify (unify, effectsFit)
+use Handlers (declareEffects, declareOps)
 use Elab (Usage, Pending, declareHintsAhead, checkInstances, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Elab.Pending.*
 use Datas (declareDatas)
-use Positivity (DataShape, checkPositivity)
+use Positivity (DataShape, checkPositivity, effectShapes)
 use Scc (Ordered)
 use Std.Collections.Map as M
 use Std.Collections.Map (Map)
@@ -138,7 +144,7 @@ namesOf ((b, v, h) :: rest) acc = namesOf rest (M.insert (bindUnique b) (bindTex
 
 -- The prelude's natives: the types, or the operations.
 nativeTypes : List String
-nativeTypes = "Array" :: "MArray" :: "Ref" :: "FfiArg" :: "FfiAnswer" :: "Task" :: "Channel" :: "TVar" :: Nil
+nativeTypes = "Array" :: "MArray" :: "Ref" :: "FfiArg" :: "FfiAnswer" :: "EnvVar" :: "ProcessOutput" :: "Task" :: "Channel" :: "TVar" :: Nil
 
 isIn : (x : String) -> (xs : List String) -> Bool
 isIn x Nil = False
@@ -176,17 +182,6 @@ foreignNatives t ctx Nil = ctx
 foreignNatives t ctx ((x, ty) :: rest) =
   let _ = err t "NativeOutsideStd" in
   foreignNatives t (declareConstant t ctx (idUnique x) VError) rest
-
--- The prelude's effects, which this checker does not declare yet.
-effectsUnavailable : (t : Tc) -> (ctx : Ctx) -> (es : List HEffect) -> Ctx ! Checks
-effectsUnavailable t ctx Nil = ctx
-effectsUnavailable t ctx (HEffect x ps ops :: rest) =
-  let _ = setRef t.effectNames (M.insert (idUnique x) True (getRef t.effectNames)) in
-  effectsUnavailable t (opsUnavailable (T.declareUnavailable ctx (idUnique x) "an effect") ops) rest
-
-opsUnavailable : (ctx : Ctx) -> (ops : List HOp) -> Ctx
-opsUnavailable ctx Nil = ctx
-opsUnavailable ctx (HOp x many ty :: rest) = opsUnavailable (T.declareUnavailable ctx (idUnique x) "an effect's operation") rest
 
 -- Data types, and their strict positivity.
 datasIn : (t : Tc) -> (ctx : Ctx) -> (ds : List HData) -> Ctx ! Checks
@@ -279,15 +274,22 @@ declarations t ctx0 o prelude =
   let _ = noteMethodTables t m.mtraits in
   let _ = noteHintNames t (allBinds o.oGroups) in
   let ctx1 = (if prelude then declareNatives t ctx0 m.mnatives True else foreignNatives t ctx0 m.mnatives) in
-  let ctx2 = (if prelude then effectsUnavailable t ctx1 m.meffects else (case m.meffects of { Nil -> ctx1; _ -> let _ = T.unsupported t "effects" in ctx1 })) in
+  let ctx2 = declareEffects t ctx1 m.meffects in
   case splitFirst (zipAfter m.mdatas o.oAfter) of
     (first, rest) ->
-      let ctx3 = datasIn t ctx2 first in
-      let ctx4 = (if prelude then declareNatives t ctx3 m.mnatives False else ctx3) in
-      -- the hints, by their signatures, for a search to find whatever order
-      -- they are checked in
-      let ctx5 = declareHintsAhead t ctx4 (hintMarks (allBinds o.oGroups)) in
-      groupsAndDatas t ctx5 prelude o.oGroups rest 0 Nil
+      -- the data types that mention no definition, then the operations,
+      -- which may mention them (and a data type may mention an effect,
+      -- whose operations mention it)
+      let declared = (case first of { Nil -> (ctx2, Nil); _ -> declareDatas t ctx2 first }) in
+      (case declared of
+        (ctx3, shapes) ->
+          let ctx4 = declareOps t ctx3 m.meffects in
+          let _ = checkPositivity t (V.appendL shapes (effectShapes t ctx4.lvl m.meffects)) in
+          let ctx5 = (if prelude then declareNatives t ctx4 m.mnatives False else ctx4) in
+          -- the hints, by their signatures, for a search to find whatever
+          -- order they are checked in
+          let ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups)) in
+          groupsAndDatas t ctx6 prelude o.oGroups rest 0 Nil)
 
 hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
 hintMarks Nil = Nil
@@ -310,6 +312,8 @@ checkPrelude o =
   let ctx0 = initial t in
   case declarations t ctx0 o True of
     (ctx, pending) ->
+      let world = worldOf t ctx in
+      let _ = unhandledGroups t ctx world o.oGroups pending in
       let _ = (case getRef t.unsup of { Just why -> setRef t.log (("unsupported at the end: " ++ why) :: getRef t.log); Nothing -> () }) in
       let _ = closeDefinition t ctx in
       let _ = setRef t.inPrelude False in
@@ -360,15 +364,19 @@ checkProgram (Base base ctx0) firstOwn o =
   let m = o.oModule in
   case declarations t ctx0 o False of
     (ctx, pending) ->
-      let _ = (if anyEffects t pending then T.unsupported t "effects at the top" else ()) in
-      let _ = checkMain t ctx m in
+      -- what is left over at the top is run there, where the runtime
+      -- handles the effects in the prelude's `Eff`, and nothing else
+      let world = worldOf t ctx in
+      let _ = unhandledGroups t ctx world o.oGroups pending in
+      let mainFits = checkMain t ctx m world in
       let bodyType = (case m.mbody of
         Just body ->
           let _ = setRef t.linear m.mlinear in
           (case infer t ctx body of
             (c, ty, u) ->
               let _ = settleDeferred t in
-              let _ = (case effectsOf t u of { Just e -> T.unsupported t "effects at the top"; Nothing -> () }) in
+              -- (a `main` that is wrong has said so already)
+              let _ = (case mainFits of { Just False -> (); _ -> unhandled t ctx u world }) in
               let _ = settleDefinition t in
               let q = quote t ctx.lvl ty in
               let _ = closeDefinition t ctx in
@@ -385,22 +393,93 @@ anyHinted : (bs : List (HBind, Bool, Bool)) -> Bool
 anyHinted Nil = False
 anyHinted ((b, v, h) :: rest) = h or anyHinted rest
 
-anyEffects : (t : Tc) -> (ps : List Pending) -> Bool ! Checks
-anyEffects t Nil = False
-anyEffects t (PNonRec u usage :: rest) = (case effectsOf t usage of { Just e -> True; Nothing -> False }) or anyEffects t rest
-anyEffects t (p :: rest) = anyEffects t rest
-
--- `main : () -> () ! e`: one of a function type is held to the runtime's
--- effects, which this checker does not have yet.
-checkMain : (t : Tc) -> (ctx : Ctx) -> (m : HModule) -> () ! Checks
-checkMain t ctx m = case m.mmain of
-  Nothing -> ()
+-- The effects the runtime handles, at the top of a program: the
+-- prelude's `Eff`, or failing that, `Div`.
+worldOf : (t : Tc) -> (ctx : Ctx) -> Value ! Checks
+worldOf t ctx = case M.lookup "Eff" t.prelude of
   Just u -> (case M.lookup u ctx.names of
-    Just (Local l) -> (case force t (T.binderAt ctx l).bTy of
-      VPi n i g it d c -> T.unsupported t "main"
-      VError -> ()
-      _ -> err t "MainType")
-    _ -> T.unsupported t "main")
+    Just (Local l) -> eval t ctx.env (CVar (ctx.lvl - l - 1) "Eff")
+    Just (Const c ty) -> eval t ctx.env (COpaque c "Eff")
+    Just (Unavailable why) -> let _ = T.unsupported t why in VError
+    Nothing -> row t (VLitTy C.bDiv :: Nil))
+  Nothing -> row t (VLitTy C.bDiv :: Nil)
+
+-- Each definition at the top whose right-hand side has effects: what of
+-- them nothing will handle.
+unhandledGroups : (t : Tc) -> (ctx : Ctx) -> (world : Value) -> (gs : List (HGroup (HBind, Bool, Bool))) -> (ps : List Pending) -> () ! Checks
+unhandledGroups t ctx world (g :: gs) (p :: ps) =
+  let _ = (case (g, p) of
+    (HNonRec b, PNonRec u usage) -> unhandled t ctx usage world
+    _ -> ()) in
+  unhandledGroups t ctx world gs ps
+unhandledGroups t ctx world gs ps = ()
+
+-- Report the effects in `usage` that nothing will handle: all but the
+-- world's.
+unhandled : (t : Tc) -> (ctx : Ctx) -> (usage : Usage) -> (world : Value) -> () ! Checks
+unhandled t ctx usage world = case effectsOf t usage of
+  Nothing -> ()
+  Just effects ->
+    let parts0 = rowParts t effects in
+    let handled = rowParts t world in
+    -- a row variable nothing has said anything about, at the top, where
+    -- nothing more will: no more effects
+    let _ = noMore t ctx (openTails t (V.rowTails parts0)) in
+    let parts = rowParts t effects in
+    let left = V.appendL (unhandledLabels (V.rowLabels parts) (V.rowLabels handled)) (E.secondsOf (V.rowTails parts)) in
+    -- (an effect that is an error has been reported already)
+    if anyError t left then ()
+    else (case left of
+      Nil -> ()
+      _ -> err t "UnhandledEffects")
+
+openTails : (t : Tc) -> (ts : List (String, Value)) -> List Value ! Checks
+openTails t Nil = Nil
+openTails t ((k, v) :: rest) = case force t v of
+  VFlex m sp -> v :: openTails t rest
+  _ -> openTails t rest
+
+noMore : (t : Tc) -> (ctx : Ctx) -> (vs : List Value) -> () ! Checks
+noMore t ctx Nil = ()
+noMore t ctx (v :: rest) = let _ = unify t ctx.lvl v V.emptyRow in noMore t ctx rest
+
+unhandledLabels : (ls : List (String, Value)) -> (handled : List (String, Value)) -> List Value
+unhandledLabels Nil handled = Nil
+unhandledLabels ((k, v) :: rest) handled = if hasKey k handled then unhandledLabels rest handled else v :: unhandledLabels rest handled
+
+hasKey : (k : String) -> (ls : List (String, Value)) -> Bool
+hasKey k Nil = False
+hasKey k ((k2, v) :: rest) = if k == k2 then True else hasKey k rest
+
+anyError : (t : Tc) -> (vs : List Value) -> Bool ! Checks
+anyError t Nil = False
+anyError t (v :: rest) = (case force t v of { VError -> True; _ -> False }) or anyError t rest
+
+-- `main : () -> () ! e`, where the runtime handles every effect in `e`:
+-- whether it is (nothing if there is no `main`).
+checkMain : (t : Tc) -> (ctx : Ctx) -> (m : HModule) -> (world : Value) -> Maybe Bool ! Checks
+checkMain t ctx m world = case m.mmain of
+  Nothing -> Nothing
+  Just u ->
+    let tyM = (case M.lookup u ctx.names of
+      Just (Local l) -> Just (T.binderAt ctx l).bTy
+      Just (Const c ty) -> Just ty
+      Just (Unavailable why) -> let _ = T.unsupported t why in Nothing
+      Nothing -> Nothing) in
+    (case tyM of
+      Nothing -> Just False
+      Just ty ->
+        let unit = VLitTy C.bUnit in
+        let fits = (case force t ty of
+          VPi name Explicit g it dom cod -> (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
+            (result, effects) ->
+              if unify t ctx.lvl dom unit then
+                (if unify t (ctx.lvl + 1) result unit then effectsFit t (ctx.lvl + 1) effects world else False)
+              else False)
+          VError -> True
+          _ -> False) in
+        let _ = (if fits then () else err t "MainType") in
+        Just fits)
 
 -- The dump: each declaration with its type, the expression's, and the
 -- errors by kind, sorted.
@@ -409,7 +488,7 @@ dump t o bodyType =
   let lin = o.oModule.mlinear in
   let rec = getRef t.recorded in
   let datas = dataLines lin rec o.oModule.mdatas in
-  let binds = bindLines lin rec (allBinds o.oGroups) in
+  let binds = V.appendL (effectLines lin rec o.oModule.meffects) (bindLines lin rec (allBinds o.oGroups)) in
   let body = (case bodyType of { Just ty -> ("body : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil }) in
   let errors = errorLines (getRef t.errors) in
   let lines = sortLines (V.appendL datas (V.appendL binds (V.appendL body errors))) in
@@ -428,6 +507,18 @@ ctorLines lin rec dname Nil = Nil
 ctorLines lin rec dname ((c, shape) :: rest) = case M.lookup (idUnique c) rec of
   Just ty -> (dname ++ "." ++ idText c ++ " : " ++ C.showCore lin ty) :: ctorLines lin rec dname rest
   Nothing -> ctorLines lin rec dname rest
+
+effectLines : (lin : Bool) -> (rec : Map Int Core) -> (es : List HEffect) -> List String ! Div
+effectLines lin rec Nil = Nil
+effectLines lin rec (HEffect x ps ops :: rest) =
+  let own = (case M.lookup (idUnique x) rec of { Just ty -> (idText x ++ " : " ++ C.showCore lin ty) :: Nil; Nothing -> Nil }) in
+  V.appendL own (V.appendL (opLines lin rec ops) (effectLines lin rec rest))
+
+opLines : (lin : Bool) -> (rec : Map Int Core) -> (ops : List HOp) -> List String ! Div
+opLines lin rec Nil = Nil
+opLines lin rec (HOp x many ty :: rest) = case M.lookup (idUnique x) rec of
+  Just ty2 -> (idText x ++ " : " ++ C.showCore lin ty2) :: opLines lin rec rest
+  Nothing -> opLines lin rec rest
 
 bindLines : (lin : Bool) -> (rec : Map Int Core) -> (bs : List (HBind, Bool, Bool)) -> List String ! Div
 bindLines lin rec Nil = Nil

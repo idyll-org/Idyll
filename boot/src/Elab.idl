@@ -7,19 +7,20 @@
 -- uses must fit its grade. A parameter that says no grade has its grade
 -- worked out from its uses (`settleGrade`).
 --
--- This is the checker's first slice, with dependent pattern matching, auto
--- arguments and instances in it: what is beyond it (effects and handlers,
--- numbers at sized types, sequences, overloaded constructors, modules
--- inside a file, ...) says so (`T.unsupported`), and the program is counted
--- `(unsupported ..)`.
+-- This is the checker's first two slices, with dependent pattern matching,
+-- auto arguments and instances, effects and handlers (`handleOf`, as
+-- `handlers.rs` has it) in them: what is beyond them (numbers at sized
+-- types, sequences, overloaded constructors, modules inside a file, ...)
+-- says so (`T.unsupported`), and the program is counted `(unsupported ..)`.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
 use Syntax.Icit.*
-use Hir (Id, HGrade, HTerm, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
+use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
+use Hir.HHandler.*
 use Hir.HClause.*
 use Hir.HRhs.*
 use Hir.HPat.*
@@ -28,16 +29,17 @@ use Hir.HGroup.*
 use Hir.HCtor.*
 use Grades (Grade)
 use Grades as G
-use Core (Core, CaseAlt, Note)
+use Core (Core, CaseAlt, Note, OpClause)
 use Core.Core.*
 use Core.Note.*
+use Core.OpClause.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
 use Value.Value.*
 use Value.Elim.*
 use Value.Closure.*
 use Value as V
-use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Hole, CtorInfo, RecDef, Nested)
+use State (Tc, Checks, Ctx, Binder, Entry, Info, MetaEntry, MetaInfo, MetaTy, Origin, Waiting, Postponed, DeferredLit, Hole, CtorInfo, RecDef, Nested, EffectInfo, OpInfo)
 use State.Entry.*
 use State.Info.*
 use State.MetaEntry.*
@@ -1673,7 +1675,7 @@ infer t ctx e =
       let kind = (if getRef many then CBoxTy (CGradeLit G.any) (CLitTy C.bEffect) else CLitTy C.bEffect) in
       (CRow ls ts, eval t ctx.env kind, uNone)
     HEff b r -> let _ = err t "EffectOutsideArrow" in failed
-    HHandle b hs -> beyond t "a handler"
+    HHandle b hs -> handleOf t ctx b hs Nothing
     HSeqNil -> beyond t "a sequence"
     HSeqCons h r -> beyond t "a sequence"
     HArray xs -> arrayLiteral t ctx xs Nothing
@@ -1889,7 +1891,7 @@ checkIn t ctx e expected = case (e, expected) of
       Nothing -> fallback t ctx e expected) else fallback t ctx e expected
   (HCase s cs, _) -> (case caseOf t ctx s cs (Just expected) of { (c, ty, u) -> (c, u) })
   (HMatch cs, _) -> elabMatch t ctx cs expected
-  (HHandle b hs, _) -> let _ = T.unsupported t "a handler" in (CError, uUnknown)
+  (HHandle b hs, _) -> (case handleOf t ctx b hs (Just expected) of { (c, ty, u) -> (c, u) })
   (HSeqNil, _) -> let _ = T.unsupported t "a sequence" in (CError, uUnknown)
   (HSeqCons h r, _) -> let _ = T.unsupported t "a sequence" in (CError, uUnknown)
   (HArray xs, _) -> (case arrayElement t expected of
@@ -2196,7 +2198,6 @@ recSigs t ctx (HBind x sigM rhs linear :: rest) =
     Nothing -> let _ = err t "RecursiveBindingNeedsSignature" in Signature CError VError 0
     Just sig0 ->
       (case sig0 of
-        HEff ty r -> let _ = T.unsupported t "a recursive definition with effects in its signature" in Signature CError VError 0
         _ ->
           let _ = setRef t.inferSpine (parameters rhs) in
           let before = beforeSig t in
@@ -2225,7 +2226,7 @@ declareAll t ctx bs ss own = (ctx, own)
 checkMembers : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> (sigs : List Signature) -> (own : List (Maybe Int)) -> (members : List (Int, Core)) -> (rhs : Usage) -> (List (Int, Core), Usage) ! Checks
 checkMembers t ctx (HBind x sigM r linear :: bs) (s :: ss) (u :: us) members rhs =
   let cu = (case sigM of
-    Just sig -> (case sig of { HEff ty row -> (CError, uUnknown); _ -> checkAgainstSig t ctx r sig (sigValue s) (sigBound s) })
+    Just sig -> checkAgainstSig t ctx r sig (sigValue s) (sigBound s)
     Nothing -> check t ctx r (sigValue s)) in
   case cu of
     (core, usage) ->
@@ -4485,3 +4486,233 @@ arrayElement t ty = case nativeNamed t "Array" of
     VOpaque u n (EApp a :: Nil) -> if u == array then Just a else Nothing
     _ -> Nothing)
   Nothing -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Handlers
+-- ---------------------------------------------------------------------------
+
+-- `handle body with clauses`, against `expected` if there is one, as
+-- `handlers.rs`'s `handle` has it: the effect the clauses' operations
+-- belong to, its parameters read off the body's row, each clause checked
+-- at them, and what resuming does worked out once they are.
+handleOf : (t : Tc) -> (ctx : Ctx) -> (body : HTerm) -> (clauses : List HHandler) -> (expected : Maybe Value) -> (Core, Value, Usage) ! Checks
+handleOf t ctx body clauses expected = case whichEffect t clauses Nothing of
+  Nothing -> failed
+  Just Nothing -> (let _ = err t "HandlerHandlesNothing" in failed)
+  Just (Just eff) -> (case M.lookup eff (getRef t.effectInfos) of
+    Nothing -> failed
+    Just info ->
+      if anyMissing t clauses info.eiOps then (let _ = err t "MissingOperations" in failed)
+      else if anyTwice clauses info.eiOps then (let _ = err t "DuplicateOperation" in failed)
+      else if paramsWrong t clauses then (let _ = err t "ClauseParams" in failed)
+      else handleBody t ctx body clauses expected eff info)
+
+-- The effect the clauses' operations belong to (`Just Nothing` if they
+-- name none); nothing if that is wrong, said.
+whichEffect : (t : Tc) -> (cs : List HHandler) -> (found : Maybe Int) -> Maybe (Maybe Int) ! Checks
+whichEffect t Nil found = Just found
+whichEffect t (HHandler Nothing ps b :: rest) found = whichEffect t rest found
+whichEffect t (HHandler (Just (Id text u)) ps b :: rest) found =
+  if u < 0 then Nothing
+  else (case M.lookup u (getRef t.opInfos) of
+    Nothing -> let _ = err t "NotAnOperation" in Nothing
+    Just info -> (case found of
+      Nothing -> whichEffect t rest (Just info.oiEffect)
+      Just e -> if e != info.oiEffect then (let _ = err t "HandlerMixesEffects" in Nothing) else whichEffect t rest found))
+
+clauseOp : (c : HHandler) -> Int
+clauseOp (HHandler (Just (Id text u)) ps b) = u
+clauseOp (HHandler Nothing ps b) = 0 - 1
+
+clausesFor : (cs : List HHandler) -> (op : Int) -> List HHandler
+clausesFor Nil op = Nil
+clausesFor (c :: rest) op = if clauseOp c == op then c :: clausesFor rest op else clausesFor rest op
+
+anyMissing : (t : Tc) -> (cs : List HHandler) -> (ops : List Int) -> Bool
+anyMissing t cs Nil = False
+anyMissing t cs (op :: rest) = (case clausesFor cs op of { Nil -> True; c :: more -> False }) or anyMissing t cs rest
+
+anyTwice : (cs : List HHandler) -> (ops : List Int) -> Bool
+anyTwice cs Nil = False
+anyTwice cs (op :: rest) = (case clausesFor cs op of { a :: b :: more -> True; _ -> False }) or anyTwice cs rest
+
+-- Whether a clause has other than as many parameters as its operation
+-- takes, and its resumption (`return`: one).
+paramsWrong : (t : Tc) -> (cs : List HHandler) -> Bool ! Checks
+paramsWrong t Nil = False
+paramsWrong t (HHandler op ps b :: rest) =
+  let wanted = (case op of
+    Nothing -> 1
+    Just (Id text u) -> (case M.lookup u (getRef t.opInfos) of { Just info -> info.oiArity + 1; Nothing -> 1 })) in
+  if V.lengthL ps != wanted then True else paramsWrong t rest
+
+-- The labels of a row that are the effect `eff`.
+labelsOf : (t : Tc) -> (eff : Int) -> (ls : List (String, Value)) -> List (String, Value) ! Checks
+labelsOf t eff Nil = Nil
+labelsOf t eff ((k, l) :: rest) = case force t l of
+  VOpaque u n sp -> if u == eff then (k, l) :: labelsOf t eff rest else labelsOf t eff rest
+  _ -> labelsOf t eff rest
+
+appArgsOf : (sp : List Elim) -> List Value
+appArgsOf Nil = Nil
+appArgsOf (EApp a :: rest) = a :: appArgsOf rest
+appArgsOf (e :: rest) = appArgsOf rest
+
+freshEffectParams : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ks : List Core) -> List Value ! Checks
+freshEffectParams t ctx name Nil = Nil
+freshEffectParams t ctx name (k :: rest) =
+  let m = eval t ctx.env (freshMeta t ctx ("a parameter of " ++ name)) in
+  m :: freshEffectParams t ctx name rest
+
+notKey : (ks : List String) -> (ls : List (String, Value)) -> List Value
+notKey ks Nil = Nil
+notKey ks ((k, v) :: rest) = if memberS k ks then notKey ks rest else v :: notKey ks rest
+
+keysOf : (ls : List (String, Value)) -> List String
+keysOf Nil = Nil
+keysOf ((k, v) :: rest) = k :: keysOf rest
+
+oneV : Value
+oneV = V.polyValue (V.polyConstant G.one)
+
+handleBody : (t : Tc) -> (ctx : Ctx) -> (body : HTerm) -> (clauses : List HHandler) -> (expected : Maybe Value) -> (eff : Int) -> (info : EffectInfo) -> (Core, Value, Usage) ! Checks
+handleBody t ctx body clauses expected eff info =
+  -- what is handled: the effect, at the arguments the body has it at
+  case infer t ctx body of
+    (bc0, bty0, bu0) -> (case insert t ctx bc0 bty0 bu0 of
+      (bc, bty, bu1) ->
+        let r = row t bu1.effects in
+        let bu = { bu1 | effects = Nil } in
+        let parts = rowParts t r in
+        let ours = labelsOf t eff (V.rowLabels parts) in
+        let argsM = (case ours of
+          (k, label) :: Nil -> (case force t label of
+            VOpaque u n sp -> Just (appArgsOf sp)
+            _ -> Just Nil)
+          Nil -> Just (freshEffectParams t ctx info.eiName info.eiKinds)
+          _ -> Nothing) in
+        (case argsM of
+          Nothing -> let _ = err t "AmbiguousHandler" in failed
+          Just args ->
+            let handled = keysOf ours in
+            let rest = row t (V.appendL (notKey handled (V.rowLabels parts)) (secondsOf (V.rowTails parts))) in
+            let result = (case expected of
+              Just ty -> ty
+              Nothing -> eval t ctx.env (freshMeta t ctx "the type of this handle")) in
+            -- what resuming does: to be worked out once the clauses are known
+            let resumed = eval t ctx.env (freshMeta t ctx "the effects of resuming") in
+            (case returnClause t ctx clauses bty result body of
+              (retCore, retU) -> (case opClauses t ctx clauses info.eiOps info args result resumed Nil uNone of
+                Nothing -> failed
+                Just (ops, opsU) ->
+                  -- what the handle expression does: the body's other
+                  -- effects, and what the clauses do
+                  let resumedKey = V.atomKey (force t resumed) in
+                  let clauseParts = rowParts t (row t (V.appendL retU.effects opsU.effects)) in
+                  let total = row t (rest :: V.appendL (secondsOf (V.rowLabels clauseParts)) (notKey (resumedKey :: Nil) (V.rowTails clauseParts))) in
+                  let _ = (if unify t ctx.lvl resumed total then ()
+                    else if effectsFit t ctx.lvl total resumed then ()
+                    else err t "ResumedEffects") in
+                  let usage = uAdd (uAdd (uAdd bu { retU | effects = Nil }) { opsU | effects = Nil }) (uEffect total) in
+                  (CHandle bc retCore ops, result, usage)))))
+
+-- `return x -> ..`, or what there is without one.
+returnClause : (t : Tc) -> (ctx : Ctx) -> (cs : List HHandler) -> (bty : Value) -> (result : Value) -> (body : HTerm) -> (Core, Usage) ! Checks
+returnClause t ctx cs bty result body = case findReturn cs of
+  Just (x, rhs) ->
+    let inner = T.graded (T.bind ctx (idUnique x) (idText x) bty) oneV in
+    (case check t inner rhs result of
+      (cb, u0) ->
+        let u = leaveBinder t inner x oneV u0 False in
+        (lam t ctx (idText x) oneV bty cb, u))
+  Nothing ->
+    let _ = (if subtype t ctx.lvl bty result then () else err t "Mismatch") in
+    (lam t ctx "x" oneV bty (CVar 0 "x"), uNone)
+
+findReturn : (cs : List HHandler) -> Maybe (Id, HTerm)
+findReturn Nil = Nothing
+findReturn (HHandler Nothing (x :: Nil) b :: rest) = Just (x, b)
+findReturn (c :: rest) = findReturn rest
+
+-- `op x k -> ..`, for each operation in turn.
+opClauses : (t : Tc) -> (ctx : Ctx) -> (cs : List HHandler) -> (ops : List Int) -> (info : EffectInfo) -> (args : List Value) -> (result : Value) -> (resumed : Value) -> (acc : List OpClause) -> (usage : Usage) -> Maybe (List OpClause, Usage) ! Checks
+opClauses t ctx cs Nil info args result resumed acc usage = Just (V.reverseL acc, usage)
+opClauses t ctx cs (op :: rest) info args result resumed acc usage =
+  case (clausesFor cs op, M.lookup op (getRef t.opInfos), M.lookup op (getRef t.constants)) of
+    (HHandler o ps rhs :: more, Just opInfo, Just opTy) -> (case opClause t ctx op opInfo info ps rhs opTy args result resumed of
+      Just (clause, u) -> opClauses t ctx cs rest info args result resumed (clause :: acc) (uAdd usage (uScale u (V.polyConstant G.any)))
+      Nothing -> Nothing)
+    _ -> Nothing
+
+-- The operation's type at the handled arguments.
+applyArgs : (t : Tc) -> (ty : Value) -> (args : List Value) -> Maybe Value ! Checks
+applyArgs t ty Nil = Just ty
+applyArgs t ty (a :: rest) = case force t ty of
+  VPi n i g it dom cod -> applyArgs t (apply t cod a) rest
+  _ -> Nothing
+
+-- Its own implicit arguments, as variables the clause knows nothing of:
+-- each with the context it is bound in and its type.
+implicitsOf : (t : Tc) -> (inner : Ctx) -> (ty : Value) -> (acc : List (String, Ctx, Value)) -> (List (String, Ctx, Value), Ctx, Value) ! Checks
+implicitsOf t inner ty acc = case force t ty of
+  VPi name Implicit g it dom cod ->
+    implicitsOf t (T.bind inner (0 - 1) name dom) (apply t cod (V.vvar inner.lvl name)) ((name, inner, dom) :: acc)
+  _ -> (V.reverseL acc, inner, ty)
+
+-- Each argument, of the type the operation gives it.
+explicitsOf : (t : Tc) -> (inner : Ctx) -> (xs : List Id) -> (ty : Value) -> (acc : List (Id, Value, Ctx, Value)) -> Maybe (List (Id, Value, Ctx, Value), Ctx, Value) ! Checks
+explicitsOf t inner Nil ty acc = Just (V.reverseL acc, inner, ty)
+explicitsOf t inner (x :: rest) ty acc = case force t ty of
+  VPi n i grade it dom cod ->
+    explicitsOf t (T.graded (T.bind inner (idUnique x) (idText x) dom) grade) rest (apply t cod (V.vvar inner.lvl (idText x))) ((x, grade, inner, dom) :: acc)
+  _ -> Nothing
+
+leaveXs : (t : Tc) -> (ctx : Ctx) -> (xs : List (Id, Value, Ctx, Value)) -> (u : Usage) -> Usage ! Checks
+leaveXs t ctx Nil u = u
+leaveXs t ctx ((x, g, at, dom) :: rest) u = leaveXs t ctx rest (leaveBinder t ctx x g u False)
+
+lamXs : (t : Tc) -> (xs : List (Id, Value, Ctx, Value)) -> (body : Core) -> Core ! Checks
+lamXs t Nil body = body
+lamXs t ((x, g, at, dom) :: rest) body = lamXs t rest (lam t at (idText x) g dom body)
+
+lamErased : (t : Tc) -> (es : List (String, Ctx, Value)) -> (body : Core) -> Core ! Checks
+lamErased t Nil body = body
+lamErased t ((name, at, dom) :: rest) body = lamErased t rest (lam t at name (V.polyValue (V.polyConstant G.zero)) dom body)
+
+splitAtL : {a : Type} -> (n : Int) -> (xs : List a) -> (List a, List a) ! Div
+splitAtL n xs = if n <= 0 then (Nil, xs) else (case xs of
+  Nil -> (Nil, Nil)
+  x :: rest -> (case splitAtL (n - 1) rest of { (as, bs) -> (x :: as, bs) }))
+
+opClause : (t : Tc) -> (ctx : Ctx) -> (op : Int) -> (opInfo : OpInfo) -> (info : EffectInfo) -> (ps : List Id) -> (rhs : HTerm) -> (opTy : Value) -> (args : List Value) -> (result : Value) -> (resumed : Value) -> Maybe (OpClause, Usage) ! Checks
+opClause t ctx op opInfo info ps rhs opTy args result resumed =
+  case splitAtL opInfo.oiArity ps of
+    (xs, k :: more) -> (case applyArgs t opTy args of
+      Nothing -> Nothing
+      Just ty1 -> (case implicitsOf t ctx ty1 Nil of
+        (erased, inner, ty2) -> (case explicitsOf t inner xs ty2 Nil of
+          Nothing -> Nothing
+          Just (bound, innerX, ty3) -> (case splitComp t ty3 of
+            (opResult, opRow) ->
+              -- k : (y : op_result) -> result ! resumed
+              let l = innerX.lvl in
+              let kC = CPi "y" Explicit (CGradeLit G.one) (CGradeLit G.any) (quote t l opResult) (CComp (quote t (l + 1) result) (quote t (l + 1) resumed)) in
+              let kTy = eval t innerX.env kC in
+              let kGrade = eval t innerX.env (freshMeta t innerX ("how often " ++ opInfo.oiName ++ " resumes")) in
+              let innerK = T.graded (T.bind innerX (idUnique k) (idText k) kTy) kGrade in
+              (case check t innerK rhs result of
+                (cb, u0) ->
+                  -- how often it resumes is how often it uses `k`, which
+                  -- is at most once unless the operation says otherwise
+                  let unknown = u0.unknown in
+                  let u1 = leaveBinder t innerK k kGrade u0 False in
+                  let _ = (if opInfo.oiMany or unknown then ()
+                    else (case constantOf t kGrade of
+                      Just g -> if G.fits g G.affine then () else err t "ResumesTooOften"
+                      Nothing -> err t "ResumesTooOften")) in
+                  let u2 = leaveXs t innerX bound u1 in
+                  let b1 = lam t innerX (idText k) kGrade kTy cb in
+                  let b2 = lamXs t (V.reverseL bound) b1 in
+                  let b3 = lamErased t (V.reverseL erased) b2 in
+                  Just (OpClause op opInfo.oiName (V.lengthL erased) b3, u2))))))
+    _ -> Nothing
