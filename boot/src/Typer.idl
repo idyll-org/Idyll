@@ -225,7 +225,7 @@ bothIn ((l, c) :: rest) ys = if containsKnown l c ys then (l, c) :: bothIn rest 
 
 containsKnown : (l : Int) -> (c : Core) -> (ys : List (Int, Core)) -> Bool ! Div
 containsKnown l c Nil = False
-containsKnown l c ((k, d) :: rest) = (l == k and exactly c d) or containsKnown l c rest
+containsKnown l c ((k, d) :: rest) = (l == k and C.same c d) or containsKnown l c rest
 
 @pub
 knownEq : (a : Known) -> (b : Known) -> Bool ! Div
@@ -233,7 +233,7 @@ knownEq (Known xs) (Known ys) = knownsEq xs ys
 
 knownsEq : (xs : List (Int, Core)) -> (ys : List (Int, Core)) -> Bool ! Div
 knownsEq Nil Nil = True
-knownsEq ((l, c) :: xs) ((k, d) :: ys) = l == k and exactly c d and knownsEq xs ys
+knownsEq ((l, c) :: xs) ((k, d) :: ys) = l == k and C.same c d and knownsEq xs ys
 knownsEq xs ys = False
 
 -- The scope as it was when it had `lvl` variables, with `known` known of
@@ -267,7 +267,8 @@ identity lvl = identityFrom 0 lvl Nil
 identityFrom : (k : Int) -> (lvl : Int) -> (acc : List Value) -> List Value ! Div
 identityFrom k lvl acc = if k >= lvl then acc else identityFrom (k + 1) lvl (V.vvar k "x" :: acc)
 
--- Two terms alike, their names too (the Rust `Core`'s `==`).
+-- Two terms alike, their names too: what a Rust `Rc` compared by
+-- address is (the Rust `Core`'s `==` is `C.same`, which ignores names).
 @pub
 exactly : (a : Core) -> (b : Core) -> Bool ! Div
 exactly a b = case (a, b) of
@@ -524,7 +525,7 @@ indexOrPush r c = case findExactly c (getRef r) 0 of
 
 findExactly : (c : Core) -> (cs : List Core) -> (i : Int) -> Maybe Int ! Div
 findExactly c Nil i = Nothing
-findExactly c (d :: rest) i = if exactly c d then Just i else findExactly c rest (i + 1)
+findExactly c (d :: rest) i = if C.same c d then Just i else findExactly c rest (i + 1)
 
 -- The type an `RStuck` is of, where `lvl` variables are in scope.
 @pub
@@ -752,7 +753,7 @@ anySeen u types ((v, ts) :: rest) = (u == v and maybesExactly types ts) or anySe
 
 maybesExactly : (xs : List (Maybe Core)) -> (ys : List (Maybe Core)) -> Bool ! Div
 maybesExactly Nil Nil = True
-maybesExactly (Just x :: xs) (Just y :: ys) = exactly x y and maybesExactly xs ys
+maybesExactly (Just x :: xs) (Just y :: ys) = C.same x y and maybesExactly xs ys
 maybesExactly (Nothing :: xs) (Nothing :: ys) = maybesExactly xs ys
 maybesExactly xs ys = False
 
@@ -1537,7 +1538,7 @@ variablesIn ty v =
 -- Whether two types are one, as they are written.
 @pub
 same : (ty : Typer) -> (a : Value) -> (b : Value) -> Bool ! Checks
-same ty a b = exactly (quote ty.tyTc top a) (quote ty.tyTc top b)
+same ty a b = C.same (quote ty.tyTc top a) (quote ty.tyTc top b)
 
 -- `head` applied to `args` (in `s`), where one more variable is bound,
 -- the `at`th of them that variable.

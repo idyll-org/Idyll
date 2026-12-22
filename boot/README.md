@@ -19,7 +19,7 @@ come here (*front/'s features, to port*, below).
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 125 corners |
 | Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 113 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
-| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl` | first slice: agrees with `idyllic-cut`'s `lower` byte for byte on 635 of the 827 programs it lowers, and on the 1090 it does not (an error, or nothing to run); 192 are left `(unsupported ..)`, with the 21 it refuses; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, none left `(unsupported ..)` |
+| Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`) |
 | The driver: packages, builds | | |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
@@ -484,8 +484,8 @@ uniques) made it a list: boot/ uses `OrdMap`, the same functions on an AVL
 tree. Std checks in boot/ in about half a minute (in Rust, in twelve
 seconds), and the corpus with it in a minute and a quarter.
 
-What is next: the checker is done, and the lowering to Cut begun (below);
-then the driver.
+What is next: the checker is done, and the lowering to Cut (below); then
+the driver.
 
 ## Linking
 
@@ -525,28 +525,63 @@ looks like written out (`shown`). One thing it does not as Rust does: a
 `let`'s value is worked out where it is bound, not when a type first asks
 (boot/ has no lazy slot).
 
-`Lower.idl` is `lower.rs` with `lower/show.rs`, function for function, in
-the order of their names (every fresh name is numbered as the Rust one
-numbers it): definitions as `def`s and `val`s, terms in continuation-
-passing style, descriptors for type parameters, closures and closures
-generic in a type, local recursive definitions lifted, the rounds that
-learn what a part made a `def` of its own wants, `def`s made of what is
-under a constructor that holds a type, functions given two values at once,
-partial applications, constructors, `case`, handlers and the resumptions
-of operations with types of their own, values put in and taken out of
-`any`, the natives that are the runtime's primitives, the answer shown
-(data, tuples, strings escaped, arrays), and the table.
+`Lower.idl` is `lower.rs` with `lower/show.rs` and `lower/natives.rs`,
+function for function, in the order of their names (every fresh name is
+numbered as the Rust one numbers it): definitions as `def`s and `val`s,
+terms in continuation-passing style, descriptors for type parameters,
+closures and closures generic in a type, local recursive definitions
+lifted, the rounds that learn what a part made a `def` of its own wants,
+`def`s made of what is under a constructor that holds a type, functions
+given two values at once, partial applications, constructors, `case`,
+handlers and the resumptions of operations with types of their own, values
+put in and taken out of `any`, the natives that are the runtime's
+primitives, the answer shown (data, tuples, strings escaped, arrays), and
+the table. Sized integer and `Float32` literals are an `Int` or a `Float`
+converted: a `Float32`'s the shortest text of the `f32`, widened to the
+`f64` it is (`float32ToFloat`) and printed as one.
 
-What it leaves `(unsupported ..)` for the next slices, with how many of
-the corpus each holds: types that compute (`Of b`, `Rep::Stuck`/`Of`/
-`Field`: a descriptor worked out of a type at run time, 99 + 13 + 13);
-functions made ones of `any` (`converted`, 28); records with fields that
-are types (dictionaries with associated types, 23); natives the runtime
-has no primitive for (`lower/natives.rs`: `arrayToList`, the mutable
-arrays, `stringByteAt`, `threadSpawn`, 19); `Float32` literals (7); and
-what the Rust lowering refuses itself (21: boot/ does not say why yet).
-`check::certain`, which holds the Cut made to its representations, is
-not ported: no program of the corpus fails it.
+*Types that compute*, the second slice: a descriptor worked out when the
+program runs, of a type the typer could not settle. A type `Of b` stuck on
+a variable (`Rep::Stuck`) is described by what the family's definition
+makes of `b` (`describe`, `described`): a `case` on it lowered as the
+program's own are, each alternative giving a descriptor, or a call of the
+family's own `def`, `Of.#rep` (`family`), and a function that only types
+use, called while a type is worked out, is a `def` of its own too
+(`onlyInTypes`, `.#told`). What a family given as an argument, `f :
+Type -> Type`, makes of some types (`Rep::Of`) is its descriptor, or the
+one of those it makes what it is given as, chosen as the program runs
+(`which`, `chosen`, `madeOf`). A record with fields that are types (a
+trait's dictionary with associated types) is passed with a descriptor for
+each (`PmDict`, `recordFields`), and a field's is read off the record
+where nothing passed it (`readOff`); a value of what a family makes comes
+after its descriptor (`PmKeyed`, `bindKey`), captured by a local function
+as well as given to one; a record computed for a function that is told
+the types in it is bound first (`boundFirst`). A function given where one
+of `any` is wanted, or the other way, is made one that takes and gives
+what is wanted (`converted`, a `def` that does it, and `.#of` before it
+where how what it is given is held is worked out), and a function told it
+gives one is applied where it is (`walk.applied`).
+
+The natives the runtime has no primitive for (`lower/natives.rs`) are
+`def`s of the program's own, made the first time each is used:
+`arrayToList`, `arrayFromList`, the mutable arrays on the runtime's
+mutable ones, `stringByteAt`, `threadSpawn` told how the thread's answer
+is held, and the tuples `Std.Ffi` and `Std.Process` hand the runtime.
+
+What the Rust lowering refuses, boot/ refuses in the same words, `(not
+lowered)` and each, with the `def` it is in (`notLowered`, `refuse`,
+`untold`, `holds`). A program it lowers is held to its representations
+before it is given out (`Certain.idl`, `check.rs`'s `certain`): no
+program of the corpus fails that, and none should. `check.rs`'s `check`,
+which asks more and is for the tests, is not ported, nor `flow.rs`, which
+it stands on, nor `copies.rs`.
+
+Nothing of the corpus is left `(unsupported ..)`: boot/ agrees with the
+Rust lowering, byte for byte, on all 827 programs it lowers and the 21 it
+refuses. The natives only Std's `Ffi` and `Process` use, which no program
+of the corpus calls, are held to it in 2 corners (`LOWER_CORNERS`). What
+is left beyond it is what the corpus has none of: a program built to be
+debugged (its positions and names), and what C may call.
 
 ## front/'s features, to port
 
@@ -588,7 +623,7 @@ The order, each step checked before the next:
 1. **The front end**, pass by pass against the Rust compiler: tokens and
    layout (done), the parser (done), the renamer (done), dependency order
    (done), the checker (done, packages and Std among it), the lowering to
-   Cut.
+   Cut (done for the corpus).
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -693,3 +728,8 @@ the language's roadmap. So far:
 - A lowering's continuations are closures, `(p : Producer) -> Statement !
   Checks`, as the Rust lowering's `Then`s are: each moves into the
   statement it makes, and the fresh names come out in the Rust order.
+- The Rust `Core`'s `==` ignores names (`C.same`), and a port that
+  compares them as well (`Typer.exactly`) tells apart what Rust takes for
+  one: two types read back with different names for one variable were two
+  `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
+  compares by address, names and all is the nearer.
