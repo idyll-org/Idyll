@@ -1109,6 +1109,7 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
                 exports: Vec::new(),
                 extracts: Vec::new(),
                 hints: Vec::new(),
+                match_patterns: Vec::new(),
                 linear: false,
                 body: None,
                 modules: Vec::new(),

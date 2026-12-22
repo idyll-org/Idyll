@@ -148,6 +148,10 @@ pub enum Rhs {
     Guarded(Vec<(Term, Term)>),
     /// no value can match the patterns
     Impossible,
+    /// `with e`, and the equations under it: each one's patterns are for
+    /// what this equation's patterns matched, in their order, and then one
+    /// for `e` (docs/VIEWS.md)
+    With(Box<Term>, Vec<Clause>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -334,6 +338,10 @@ pub struct Module {
     pub extracting: bool,
     /// the definitions `@hint` offers to the search for an auto argument
     pub hints: std::collections::HashSet<usize>,
+    /// the definitions `@match_pattern` lets a pattern name, this package's
+    /// and those of the packages it depends on: a pattern naming one is a
+    /// [`PatKind::Con`] of it, which matching unfolds (docs/VIEWS.md)
+    pub match_patterns: std::collections::HashSet<usize>,
     /// each trait's superclasses, as the projections of its record that
     /// give them, by the record type: this package's and those it depends on
     pub supers: std::collections::HashMap<usize, Vec<usize>>,
@@ -374,6 +382,9 @@ pub struct PackageNames {
     /// one's projection
     #[serde(default)]
     pub fields: Vec<(usize, Members)>,
+    /// its definitions `@match_pattern` lets a pattern name
+    #[serde(default)]
+    pub match_patterns: Vec<usize>,
 }
 
 /// A type's constructors, or an effect's operations: each name, with its

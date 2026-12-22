@@ -3801,6 +3801,11 @@ impl Lower<'_> {
             Native::NewRef => &[Rep::Any],
             Native::GetRef => &[Rep::Ptr],
             Native::SetRef => &[Rep::Ptr, Rep::Any],
+            // a compact region's: what goes in is held as it is stored, as
+            // what a cell holds is
+            Native::CompactMake => &[Rep::Any],
+            Native::CompactGet | Native::CompactSize => &[Rep::Ptr],
+            Native::CompactAdd => &[Rep::Ptr, Rep::Any],
             // a thread's, a channel's and a transaction's (`threadSpawn` is
             // a `def`, which says how the thread's answer is held)
             Native::ThreadAwait | Native::ThreadCancel | Native::ChannelReceive | Native::StmRead | Native::ThreadDefer => &[Rep::Ptr],
@@ -4688,7 +4693,7 @@ enum Head2 {
 /// Whether a native gives back whatever an array or a cell holds, which only
 /// a binder can say how it is represented.
 fn reads_stored(n: Native) -> bool {
-    matches!(n, Native::ArrayAt | Native::ArrayGetOr | Native::GetRef | Native::ThreadAwait | Native::ChannelReceive)
+    matches!(n, Native::ArrayAt | Native::ArrayGetOr | Native::GetRef | Native::ThreadAwait | Native::ChannelReceive | Native::CompactGet)
 }
 
 /// A lambda's variable, the variable's grade if a constant, its type if

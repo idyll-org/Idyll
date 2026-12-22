@@ -2533,3 +2533,101 @@ KiQkQgNsfT2eF0Ejwz+SzwOlCT6dBRoCTV/J750f9HjgmFtdVWVbDLpkCZkcbYXl\n\
 KP8f7bS40gAvhYc/zPDVfGk=\n\
 -----END PRIVATE KEY-----\n\
 ";
+
+/// `Std.Compact`: a value copied into a compact region comes back as it
+/// went in, is used as the original is, compares and hashes as what it
+/// holds does; a region grows with what is added to it, sharing what is
+/// there already, and every compact of one region says the one size.
+#[test]
+fn compact_regions_hold_what_was_put_in() {
+    let uses = "use Std.Compact (Compact, make, get, add, size)\n\
+                use Std.Collections.HashMap as HM\n\
+                use Std.Collections.HashMap (HashMap)\n\
+                use Std.Collections.List (range, foldl)\n\
+                use Std.Num.Nat (fromInt)\n\
+                use Std.Hash (hash)\n\n\
+                squares : (n : Int) -> HashMap Int Int\n\
+                squares n = foldl (\\m i -> HM.insert i (i * i) m) HM.empty (range 0 (fromInt n))\n\n";
+    // unchanged, and usable as the original
+    assert_eq!(
+        value_on_both(&format!("{uses}let m = squares 500 in let c = make m in (HM.size (get c), HM.lookup 21 (get c), HM.toList (get c) == HM.toList m)")),
+        "(500, Just 441, True)"
+    );
+    // compared and hashed by what they hold
+    assert_eq!(
+        value_on_both(&format!("{uses}(make (1 :: 2 :: Nil) == make (1 :: 2 :: Nil), make \"x\" != make \"y\", hash (make (Just 7)) == hash (make (Just 7)))")),
+        "(True, True, True)"
+    );
+    // both values kept; one region, grown, and one size
+    assert_eq!(
+        value_on_both(&format!("{uses}let c = make (squares 100) in let before = size c in let bigger = add c (HM.insert 1000 0 (get c)) in \
+                                 (HM.size (get bigger), HM.size (get c), size c > before, size c == size bigger)")),
+        "(101, 100, True, True)"
+    );
+    // one more entry on a compacted map copies a path, not the map again
+    assert_eq!(
+        value_on_both(&format!("{uses}let c = make (squares 2000) in let before = size c in let grown = add c (HM.insert 5000 1 (get c)) in size grown - before < before / 4")),
+        "True"
+    );
+    // a compact may hold compacts; and an immediate needs no room
+    assert_eq!(
+        value_on_both(&format!("{uses}let inner = make (1 :: 2 :: Nil) in case get (make (inner, \"label\")) of\n  (i, s) -> (get i, s, size (make 42))")),
+        "(1 :: 2 :: Nil, \"label\", 0)"
+    );
+}
+
+/// A compacted value goes to another thread as it is: a region belongs to
+/// no thread.
+#[test]
+fn compact_regions_cross_threads() {
+    let uses = "use Std.Compact (make, get)\nuse Std.Thread as Thread\nuse Std.Collections.List (range, sum)\nuse Std.Num.Nat (fromInt)\n\n";
+    assert_eq!(
+        value_on_both(&format!("{uses}let c = make (range 1 (fromInt 100)) in let t = Thread.spawn (\\u -> sum (get c)) in Thread.await t")),
+        "5050"
+    );
+}
+
+/// What a compact region may not hold -- what changes, or runs -- is
+/// refused where its type is known: at `make` and `add`, and at any
+/// function that answers a `Compact` of what it is given.
+#[test]
+fn compact_regions_refuse_what_changes_or_runs() {
+    let refused = |src: &str, what: &str| {
+        let messages = rejected(src);
+        assert!(messages.iter().any(|m| m == &format!("a compact cannot hold {what}")), "{src}\n{messages:#?}");
+    };
+    refused("Std.Compact.make (\\(x : Int) -> x + 1)", "a function");
+    refused("Std.Compact.make (Just (\\(x : Int) -> x))", "a function");
+    refused("f : () -> Std.Compact.Compact (List (Ref Int)) ! Mut\nf u = Std.Compact.make (newRef 1 :: Nil)\n\nf ()", "a Ref");
+    refused("Std.Compact.add (Std.Compact.make 1) (\\(x : Int) -> x)", "a function");
+    // through a data type's parameter, and a function of the caller's that
+    // answers a `Compact` of what it is given
+    refused(
+        "data Box a = Box a\n\nboxed : {a : Type} -> (x : [] a) -> Std.Compact.Compact (Box a)\nboxed x = Std.Compact.make (Box x)\n\nboxed (\\(y : Int) -> y)",
+        "a function",
+    );
+    // a map of functions
+    refused(
+        "use Std.Collections.HashMap as HashMap\n\nStd.Compact.make (HashMap.insert 1 (\\(x : Int) -> x) HashMap.empty)",
+        "a function",
+    );
+    // and what is fine is
+    assert_eq!(value("Std.Compact.get (Std.Compact.make (#[1; 2], \"x\", 'c', 1.5))"), "(#[1; 2], \"x\", 'c', 1.5)");
+}
+
+/// Where the type is not known at the call, the runtime refuses what
+/// cannot go in as it copies it.
+#[test]
+fn compact_regions_refuse_a_cell_when_they_copy_it() {
+    let out = pipeline::run(
+        "data Box a = Box a\n\nsized : {a : Type} -> (x : [] a) -> Int\nsized x = Std.Compact.size (Std.Compact.make (Box x))\n\n\
+         f : () -> Int ! Mut\nf u = sized (newRef 1)\n\nf ()\n",
+        &OPTS,
+    );
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert!(
+        matches!(&out.evaluation, Some(Evaluation::Stopped(why)) if why.contains("cannot compact a Ref")),
+        "{:?}",
+        out.evaluation
+    );
+}

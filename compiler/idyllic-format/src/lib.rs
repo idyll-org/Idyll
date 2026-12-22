@@ -111,6 +111,14 @@ mod tests {
     }
 
     #[test]
+    fn a_withs_equations_are_a_line_each_a_level_in() {
+        let src = "half n with parity n\n  ... | Even k = k\n  half .(double k) | Odd k = k\n\n\
+                   nested a b with isZero a\n  ... | True with isZero b\n    nested a b | True | True = 1\n    ... | False = 2\n  ... | False\n    | b = 3\n    | otherwise = 4\n";
+        assert_eq!(once(src), src);
+        assert_eq!(once("f n with g n\n      ... | Z = 0\n      ... | S m = 1\n"), "f n with g n\n  ... | Z = 0\n  ... | S m = 1\n");
+    }
+
+    #[test]
     fn a_declaration_block_is_under_what_opens_it() {
         assert_eq!(once("effect Ask where ask : Int\n"), "effect Ask where\n  ask : Int\n");
     }

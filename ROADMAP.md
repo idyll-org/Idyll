@@ -974,8 +974,18 @@ one `Ord` is rejected when used with another (`std.rs`).
   (`StRef`, a one-place mutable array at first; a box, and no longer
   linear, since 2026-12-10, so that reading one cannot fail), each
   operation giving it back, and `forRange` and `while` threading it through
-  (`std.rs` holds it to what it should do). `Compact` is specific to the
-  runtimes' garbage collector and is not in Std.
+  (`std.rs` holds it to what it should do). Compact regions are in Std
+  too (2026-12-22), as pure functions rather than an effect:
+  `Std.Compact`'s `make`, `get`, `add` and `size` over the natives
+  `compact`, `getCompact`, `compactAdd` and `compactSize`, Glade's and
+  Silo's primitives. What a region may not hold, anything that could reach
+  a `Ref`, a mutable array, a thread, a channel, a `TVar` or a function, is
+  refused by the checker wherever its type is known: a type parameter of a
+  function that answers a `Compact` of values of it is checked where it is
+  given, as one that may be linear is (`idyllic-typecheck/src/compact.rs`).
+  Elsewhere the runtimes refuse it as they copy it, but Silo cannot tell a
+  function that captures nothing from data. The reference interpreter
+  copies nothing: it checks, and counts what Glade's region would hold.
 - [x] **Linear types** (Chris, 2026-10-28): `MArray` was linear only on
   the binders of its own `@linear` module, so code elsewhere may alias one
   and see it written in place: `let m = new 2 0 in (freeze (write m 0
@@ -1319,7 +1329,8 @@ shows a type.
   `State.forward`, `Yield.forward`), and the host performs what it asks
   while it waits in `awaitHosted`, under the handlers around it there; a
   guest takes `Eff` as `spawn`'s body does, and says it has ended with a
-  release of its own, however it ends. Not yet: `Compact`; and forwarding
+  release of its own, however it ends. A compact crosses to a thread as
+  itself (2026-12-22): its region belongs to no thread. Not yet: forwarding
   an operation whose arguments its handler may use only once, as the
   prelude's are (`putStr`'s string), which would need a way to copy an
   immutable value out of a linear binding.

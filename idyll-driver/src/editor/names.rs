@@ -605,6 +605,10 @@ impl Walker<'_> {
                 }
             }
             hir::Rhs::Impossible => {}
+            hir::Rhs::With(e, clauses) => {
+                self.term(e);
+                clauses.iter().for_each(|c| self.clause(c));
+            }
         }
     }
 
