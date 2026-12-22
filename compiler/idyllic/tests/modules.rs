@@ -313,7 +313,7 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
             .collect(),
         cfg: Default::default(),
     };
-    let deps = pipeline::Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false };
+    let deps = pipeline::Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false, debug_info: None };
     let compiled = pipeline::compile_package_with(&lib, deps, &OPTIONS);
     assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
     let baler = compiled.checked.and_then(|c| c.compiled).expect("compiled");
@@ -328,7 +328,7 @@ fn a_path_through_a_module_finds_the_fields_and_constructors_of_its_namesake() {
             modules: vec![ModuleFile { path: Vec::new(), file: "App/src/Main.idl".into(), text: root.into() }],
             cfg: Default::default(),
         };
-        let deps = pipeline::Deps { all: &[&baler], direct: &[("Baler", &baler)], first_unique: 2 << 20, parts: None, tests: None, extracting: false };
+        let deps = pipeline::Deps { all: &[&baler], direct: &[("Baler", &baler)], first_unique: 2 << 20, parts: None, tests: None, extracting: false, debug_info: None };
         let out = pipeline::run_package_with(&app, deps, &OPTIONS, Vec::new());
         assert!(out.diagnostics.is_empty(), "{root}\n{:#?}", diags(&out));
         assert_eq!(out.printed, "82\n", "{root}");

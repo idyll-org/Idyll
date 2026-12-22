@@ -13,6 +13,7 @@ use Syntax (Lit, Icit)
 use Syntax.Icit.*
 use Dump (literal)
 use Std.String as S
+use Std.Collections.Map (Map)
 
 -- A name resolved: its text, and the unique of what it names; `-1` for a
 -- use nothing in scope could resolve, which has been reported.
@@ -25,7 +26,9 @@ data HGrade = HGrade HTerm (Maybe HTerm)
 
 -- A term. A name (`HVar`, and a constructor in a pattern) has the uniques
 -- it may stand for where it is written, when that is more than one, for the
--- checker to choose between by type; otherwise none.
+-- checker to choose between by type; otherwise none. In front of them is
+-- the number of that use of the name, negative (`-2` the first): what the
+-- Rust checker keeps by node, the meaning chosen, is kept by it.
 @pub
 data HTerm
   = HType
@@ -118,7 +121,7 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- with whether `@terminating` and `@hint`), body, `main`, and whether the
 -- root module is linear.
 @pub
-record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool }
+record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String }
 
 use Id.*
 use HGrade.*
@@ -154,7 +157,7 @@ identAt (Id text u) us = sx ("overload" :: meaningsOf text us)
 
 meaningsOf : (text : String) -> (us : List Int) -> List String
 meaningsOf text Nil = Nil
-meaningsOf text (u :: rest) = (text ++ "@" ++ showInt u) :: meaningsOf text rest
+meaningsOf text (u :: rest) = if u < 0 then meaningsOf text rest else (text ++ "@" ++ showInt u) :: meaningsOf text rest
 
 optIdent : (x : Maybe Id) -> String
 optIdent Nothing = "-"

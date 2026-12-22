@@ -392,8 +392,8 @@ Error: type mismatch
 Error: 300 does not fit in an Int8
    │ ╰── an Int8 is from -128 to 127
 > (-1 : UInt8)
-Error: -1 does not fit in an UInt8
-   │ ╰── an UInt8 is from 0 to 255
+Error: -1 does not fit in a UInt8
+   │ ╰── a UInt8 is from 0 to 255
 ```
 
 A float is shown with a fraction, always, `2.0`, the same in the REPL and
@@ -3569,8 +3569,10 @@ the next build reads it back instead of compiling it again, as
 long as nothing it was compiled from has changed (its sources, the
 packages it depends on, the compiler). Editing a dependency recompiles it
 and what depends on it, and nothing else. So is the program, lowered to
-Cut: a run of a program nothing of which has changed runs that, without
-lowering it again. `idyll clean` removes `target/`,
+Cut, and so is what Glade compiles that to: a run of a program nothing of
+which has changed lowers and compiles nothing, and starts at once.
+`IDYLL_INCREMENTAL=0` keeps nothing, for ruling all of this out when
+something looks wrong. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants).
 

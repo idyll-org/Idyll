@@ -14,10 +14,10 @@ come here (*front/'s features, to port*, below).
 | --- | --- | --- |
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
-| Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them; two floats left (below) |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 805 it refuses among them, and 71 corners; one float left (below) |
+| Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 823 it refuses among them, and 71 corners |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Check.idl` | begun: the first slice (below) agrees with `idyllic-typecheck` on every program it checks, 850 of them and the 815 refused before it, and 19 corners; 246 left `(unsupported ..)`, nearly all for effects |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Check.idl` | begun: the first three slices (below) agree with `idyllic-typecheck` on every program, the 1105 it checks and the 823 refused before it, and 75 corners; none is left `(unsupported ..)` |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -25,9 +25,9 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1911 programs (boot/'s sources grow
+checker that the corpus has few of: 1928 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
-22 more of dependency order, and 19 of checking.
+22 more of dependency order, and 75 of checking.
 
 ## How it is checked
 
@@ -96,10 +96,10 @@ What the lexer or the layout reports makes the dump `(error)`, as the
 Rust side's does, so both now count what is wrong: error tokens, a string's
 hole never closed, a layout block nested no further right, a `}` that
 closes nothing; and `Literal.idl` checks each literal's escapes as the Rust
-lexer does. A float is printed from the double it reads as, made exactly
-where its digits fit below 2^53 and its power of ten in 10^22; two of the
-corpus's floats do not (30 and 17 digits), and their programs are counted
-`(unsupported)` until there is arithmetic on larger numbers.
+lexer does. A float is printed from the double it reads as, read to the
+last bit however many digits it has by Std's `Num.Float.fromDecimal` (as
+Rust's `str::parse` reads it) and printed by the runtime's `floatShow`,
+which prints a double as Rust does.
 
 ## The renamer
 
@@ -164,8 +164,7 @@ Rust renamer changes its fields, so that each function is the Rust one's;
 the prelude is renamed once, and each program starts from a copy of the
 cells it leaves (the maps in them are persistent, so a copy is a cell
 each). What is wrong is counted, not said: a program with anything wrong
-is `(error)`, as on the Rust side. The one program with a float the parser
-cannot yet print (above) that renames is counted `(unsupported)`.
+is `(error)`, as on the Rust side.
 
 ## The checker
 
@@ -186,9 +185,11 @@ evaluation and unfolding (`Eval.idl`, `eval.rs` with `termination.rs`'s
 signatures, closing a declaration, number literals, dependent matching
 after Cockx & Abel, auto arguments and instances, and what is local and
 recursive (`Elab.idl`: `elab.rs`, `closing.rs`, `literals.rs`,
-`matching.rs`, `auto.rs`, `overloads.rs`'s `resolve`), data types
-(`Datas.idl`), strict positivity (`Positivity.idl`), the size-change
-termination checker (`Termination.idl`), and the module (`Check.idl`).
+`matching.rs`, `auto.rs`, `overloads.rs`, `sequences.rs`, and
+`handlers.rs`'s `handle`), data types (`Datas.idl`), effects and their operations declared
+(`Handlers.idl`, `handlers.rs`), strict positivity (`Positivity.idl`), the
+size-change termination checker (`Termination.idl`), and the module
+(`Check.idl`).
 The state is a record of `Ref`s (`State.idl`'s `Tc`), changed in place as
 the Rust `Checker`'s fields are; a trial on a copy (`*self = saved`) is
 `copyTc` and `restoreTc`.
@@ -203,11 +204,13 @@ empty one, but with no prelude under it (`Main.asPrelude`), as the Rust
 renamer renames the prelude itself (so what derived instances compare with
 is the prelude's own `==`); and each program is checked from a copy of the
 checker and the context it leaves. Its uniques are the ones the program's
-renamer gives the prelude's names. What of it this slice cannot check (the
-effects, their operations and what uses them) is left *unavailable*: a
-name with no meaning here, which a program that uses it, or a search that
-meets it, says is unsupported. `IdyllBoot prelude-log` lists what is left
-so, and any error found there, which there should be none of.
+renamer gives the prelude's names. What of it a slice cannot check is left
+*unavailable*: a name with no meaning here, which a program that uses it,
+or a search that meets it, says is unsupported. Since the second slice
+nothing is: `IdyllBoot prelude-log` lists what is left so, and any error
+found there, which there should be none of. (What nothing handles at the
+top is asked of the prelude's definitions as the prelude is checked, and
+of a program's when it is.)
 
 **The first slice** (`types1`): the core language (Core, values,
 evaluation, quoting, unification, metavariables and pruning, universes),
@@ -224,20 +227,77 @@ clauses, absurd cases), `if` and `case`, guards, termination by size
 change with its measures on `Int`, local recursive groups judged when
 their definition closes, unfolding in types, array literals.
 
-What the next slices are, in order of what the corpus wants:
+**The second slice** (`types2`): effects and handlers. The prelude's
+effects and their operations, and a program's own (`Handlers.idl`,
+`handlers.rs`'s `declare_effects` and `declare_ops`: an effect a constant
+of kind `Effect`, or `Effect []` with an `@many` operation; an operation
+a constant whose type has the effect's parameters in front, implicit, and
+the effect on its last arrow, or `OpSignature`), declared in
+`check_module`'s order: effects, the data types that mention no
+definition, the operations, then strict positivity of the data types and
+the effects together (`effect_shapes`: what an operation takes is a
+field, what it gives is mentioned not at all). `handle` (`Elab.handleOf`):
+the effect its clauses' operations belong to, its parameters read off the
+body's row (fresh if the body does not have it, `AmbiguousHandler` if
+twice), the `return` clause or the body's type held to the result, each
+clause's arguments at the operation's type with its own implicit ones
+erased, the resumption of the result's type and the effects of resuming,
+how often a clause resumes worked out from its use of `k` and held to at
+most once unless `@many` (`ResumesTooOften`), and what resuming does made
+the body's other effects and the clauses' (`ResumedEffects`), with the
+handler's errors as the Rust one has them. At the top (`lib.rs`'s
+`world`, `unhandled`, `check_main`): the prelude's `Eff` is what the
+runtime handles, a row variable at the top is closed empty, a definition
+or the expression with effects beyond it is `UnhandledEffects`, and
+`main` must be `() -> () ! e` with `e` in `Eff` (`MainType`). A recursive
+definition whose signature has effects but no arrow is the error it is
+(`EffectOutsideArrow`), and a handle in a metavariable's solution or a
+data type's field is read back as the Rust checker does.
 
-1. **Effects and handlers** (`handlers.rs`, `lib.rs`'s `world`,
-   `unhandled` and `check_main`): the prelude's effects and operations,
-   `effect` declarations, rows of a program's own, `handle`, `main`.
-   About 200 programs.
-2. **Sized numbers and floats**: `Lit::Word` and `Float32` (literals read
-   at `Int8` .. `UInt64` and `Float32`, `NumberTooLarge`), floats printed
-   as the Rust checker prints them.
-3. **Sequences** (`sequences.rs`): `#[a, b]` and its patterns, `@seq`.
-4. **Overloaded names** (`overloads.rs`): a name two `use`s give, chosen
-   by type; and modules written inside a file (qualified names in the dump).
-5. **Linear types** (`linear.rs`): inert without `MArray`, so for Std.
-6. **Std**: packages compiled apart, `packages.rs`.
+**The third slice** (`types3`): what the corpus had left, in three parts.
+
+*Sized numbers and floats* (`literals.rs`'s `read_number` and
+`same_number`): an integer read at `Int8` .. `UInt64` is held as its bits
+(`LWord`, the builtin and the bits, all 64 of a `UInt64` in an `Int`),
+wrapped, and `NumberTooLarge` if they do not stand for it; a float read at
+`Float32` is the text of the `Float32` nearest it (`LFloat32`), made by the
+runtime's `floatToFloat32` and `float32Show`, which round and print as Rust
+does. A number pattern is compared with what it is read as, and split on by
+its type's own equality native (`int8Eq`, `floatEq`), as the Rust matcher
+has it. Numbers print in types as the Rust checker prints them, `Q -1` for
+an `Int8`'s 255.
+
+*Sequences* (`sequences.rs`, in `Elab.idl`):
+`#[a, b]` built as the type expected, with its `@seq` constructors (the
+result of `cons` made that type first), or through its `Sequence`
+instance, `fromList` with the instance found at once by the type's head
+(`autoArgumentByHead`, a search on a copy given back if it fails); a
+`List` where nothing says; `NotASequence` where neither will do. As a
+pattern, taken apart by the constructors of what it is matched against, a
+`List ?a` if that is not known yet.
+
+*Names with several meanings, and modules in a file* (`overloads.rs`): a
+term headed by a name two `use`s give is elaborated once for each meaning,
+as a trial on a copy of the checker (`fits`), against the type wanted if
+there is one (a question the trial put off and can answer by its end, and
+answers no, is a mismatch too); one meaning that fits is elaborated for real, none is
+`NoMeaning`, several put the term off behind a placeholder till the
+definition is done, when `settleDeferred` tries it again, round after round
+with the searches and the literals, and reports what is left
+`AmbiguousName`. A constructor in a pattern is the one of the type matched
+against. The Rust checker keeps what it chose by node, and boot/'s HIR has
+no nodes: the renamer numbers each use of a name with several meanings
+instead, put in front of them, negative (`Hir.HTerm`), and the checker
+keeps its choices by that number (`Tc.overloads`). A module written inside
+a file is checked as the Rust checker checks it, as one module, and the
+dump writes a name of a module other than the root under that module's
+(`Shapes.area`, `Shapes.Shape.Circle`): the renamer keeps which module each
+top-level name is of (`HModule.mqualifiers`), as the Rust one does.
+
+What the next slices are:
+
+1. **Linear types** (`linear.rs`): inert without `MArray`, so for Std.
+2. **Std**: packages compiled apart, `packages.rs`.
 
 ## front/'s features, to port
 
@@ -278,7 +338,7 @@ The order, each step checked before the next:
 
 1. **The front end**, pass by pass against the Rust compiler: tokens and
    layout (done), the parser (done), the renamer (done), dependency order
-   (done), the checker (its first slice done), the lowering to Cut.
+   (done), the checker (its first three slices done), the lowering to Cut.
 2. **The driver**: packages of modules, dependencies, Std, `build` and
    `run`, as the Rust driver has them.
 3. **Self-hosting.** The Rust compiler builds boot/ (stage 1); stage 1
@@ -351,4 +411,11 @@ the language's roadmap. So far:
   for the flag that says the program is beyond the checker, which a trial
   must not lose.
 - A native build of boot/ with the checker takes six to eight minutes;
-  checking all 1911 programs then takes about two.
+  checking all 1917 programs then takes about one.
+- `effect` is a keyword: it cannot name a variable (`eff`).
+- Two records with a field of one name (`Tc.effects`, `Usage.effects`)
+  make every `u.effects` ambiguous, in the modules that see both: name
+  the new one apart (`effectInfos`).
+- A record of cells grows only so far: Glade runs out of registers
+  building one of more than about sixty (`Tc`), so what is new goes in a
+  cell of a record of its own (`Tc.overloads`).

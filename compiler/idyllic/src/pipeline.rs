@@ -105,6 +105,14 @@ pub struct Deps<'a> {
     /// (`idyllic --extract`): then it is checked whole, and is a program
     /// with nothing of its own to run if it has no `main`
     pub extracting: bool,
+    /// whether the package is built to be debugged, and where its files
+    /// are: the directory its modules' files are named from (a lone file's
+    /// own). Its Cut then says where each step of it was written and what
+    /// its names are (see [`idyllic_typecheck::core::Note::At`]); a build
+    /// with none is the same program, to the byte, without them. The
+    /// packages it depends on keep what they were compiled with: Std, which
+    /// the compiler carries and has no file of, has none.
+    pub debug_info: Option<&'a std::path::Path>,
 }
 
 /// Which of a package's `@test` definitions `idyll test` runs: those whose
@@ -476,7 +484,12 @@ fn lower_checked(checked: &mut typecheck::TypeCheckResult, marked: bool) -> Resu
 /// Run a program of Cut lowered marked (see [`lower_checked`]): what it came
 /// to, what it printed and what it wrote as errors.
 fn run_lowered(cut: &str, running: &Running) -> (Evaluation, String, String) {
-    let ran = runtime::run(cut, running);
+    ran_lowered(runtime::run(cut, running))
+}
+
+/// What a run of a program of Cut came to, what it printed and what it
+/// wrote as errors.
+fn ran_lowered(ran: runtime::Ran) -> (Evaluation, String, String) {
     let evaluation = match ran.outcome {
         Outcome::Answered(Some(answer)) => Evaluation::Value(answer),
         Outcome::Answered(None) => Evaluation::Opaque,
@@ -600,6 +613,21 @@ pub fn compile_package(package: &PackageSource, opts: &Options) -> Output {
     build(package, Deps::default(), opts, true, Stage::Lower)
 }
 
+/// A package built to be debugged, its files named from `dir` (see
+/// [`Deps::debug_info`]), everything short of running it: what a debugger
+/// is given is [`Output::cut`], which says where each step was written and
+/// what the source calls its names.
+pub fn compile_debuggable(package: &PackageSource, dir: &std::path::Path, opts: &Options) -> Output {
+    build(package, Deps { debug_info: Some(dir), ..Deps::default() }, opts, true, Stage::Lower)
+}
+
+/// The same, run on `runtime` (with these arguments for its `main`): as it
+/// runs without being built to be debugged.
+pub fn run_debuggable(package: &PackageSource, dir: &std::path::Path, opts: &Options, args: Vec<String>, runtime: runtime::Runtime) -> Output {
+    let running = Running { runtime, ..running(opts, args) };
+    build(package, Deps { debug_info: Some(dir), ..Deps::default() }, opts, true, Stage::Run(running))
+}
+
 /// A package compiled against what it depends on, and run (with these
 /// arguments for its `main`): it is linked with them first.
 pub fn run_package_with(package: &PackageSource, deps: Deps<'_>, opts: &Options, args: Vec<String>) -> Output {
@@ -686,7 +714,28 @@ pub fn run_cut(cut: &str, opts: &Options, args: Vec<String>, ran_main: bool, bod
 /// [`run_cut`], with `flags` for the runtime besides (see
 /// [`Running::flags`]): what `idyll run --profile-to` asks Glade for.
 pub fn run_cut_with(cut: &str, opts: &Options, args: Vec<String>, flags: Vec<String>, ran_main: bool, body_type: Option<String>) -> Output {
-    let (evaluation, printed, errors) = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    let ran = run_lowered(cut, &Running { flags, ..running(opts, args) });
+    cut_ran(cut, ran, ran_main, body_type)
+}
+
+/// [`run_cut_with`], of the Cut `cut` already kept in `file`, which Glade
+/// is given as it is: Glade keeps the bytecode it compiles a file to beside
+/// it, so a run of a file it has run before starts at once.
+pub fn run_cut_file(
+    file: &std::path::Path,
+    cut: &str,
+    opts: &Options,
+    args: Vec<String>,
+    flags: Vec<String>,
+    ran_main: bool,
+    body_type: Option<String>,
+) -> Output {
+    let ran = ran_lowered(runtime::run_file(file, &Running { flags, ..running(opts, args) }));
+    cut_ran(cut, ran, ran_main, body_type)
+}
+
+/// What running `cut` came to, as an [`Output`].
+fn cut_ran(cut: &str, (evaluation, printed, errors): (Evaluation, String, String), ran_main: bool, body_type: Option<String>) -> Output {
     Output {
         diagnostics: Vec::new(),
         body_type,
@@ -758,7 +807,15 @@ pub(crate) fn with_std<R>(package: &str, deps: Deps<'_>, f: impl FnOnce(Deps<'_>
     let std_package = stdlib::compiled();
     let all: Vec<&CompiledPackage> = std::iter::once(&*std_package).chain(deps.all.iter().copied()).collect();
     let direct: Vec<(&str, &CompiledPackage)> = std::iter::once((NAME, &*std_package)).chain(deps.direct.iter().copied()).collect();
-    f(Deps { all: &all, direct: &direct, first_unique: deps.first_unique.max(std_package.uniques.end), parts: deps.parts, tests: deps.tests, extracting: deps.extracting })
+    f(Deps {
+        all: &all,
+        direct: &direct,
+        first_unique: deps.first_unique.max(std_package.uniques.end),
+        parts: deps.parts,
+        tests: deps.tests,
+        extracting: deps.extracting,
+        debug_info: deps.debug_info,
+    })
 }
 
 /// The packages a checked program is to be linked with: all of `deps`,
@@ -903,7 +960,8 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         let chosen: Vec<usize> = module.tests.iter().copied().filter(|&u| selection.selects(&test_name(&module, u))).collect();
         module.tests = chosen;
     }
-    let mut checked = typecheck::check_module(&module, renamed.spans.len(), entry, deps.all);
+    let placed = places(package, deps, &sources, &renamed.spans);
+    let mut checked = typecheck::check_module_placed(&module, renamed.spans.len(), entry, deps.all, placed);
     if let Some(compiled) = checked.compiled.as_mut() {
         compiled.fixities = own_fixities;
     }
@@ -1018,6 +1076,38 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
     Analysis { diagnostics, sources, module, spans: renamed.spans, occurrences, checked }
 }
 
+/// Where a package built to be debugged was written (see
+/// [`Deps::debug_info`]): each of its modules' files, by where its text is
+/// among `sources` (its modules', in order, come first), and the span of
+/// each node of it. `None` for a build not to be debugged.
+fn places(package: &PackageSource, deps: Deps<'_>, sources: &SourceMap, spans: &idyllic_hir::SpanTable) -> Option<std::rc::Rc<typecheck::Places>> {
+    let dir = deps.debug_info?;
+    let symbol = match &package.version {
+        Some(v) => format!("{}@{v}", package.name),
+        None => package.name.clone(),
+    };
+    let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf());
+    let files = package
+        .modules
+        .iter()
+        .zip(sources.files())
+        .map(|(m, f)| {
+            let written = std::path::Path::new(&m.file);
+            // (named from the package's directory, or, a lone file, from
+            // where the compiler was asked to read it)
+            let path = match written.is_absolute() {
+                true => written.to_path_buf(),
+                false => [dir.join(written), written.to_path_buf()].into_iter().find(|p| p.is_file()).unwrap_or_else(|| dir.join(written)),
+            };
+            let path = path.canonicalize().unwrap_or(path);
+            let name = path.strip_prefix(&dir).map_or_else(|_| m.file.clone(), |p| p.to_string_lossy().replace('\\', "/"));
+            let file = typecheck::core::SourceFile { package: symbol.clone(), name, path: path.to_string_lossy().into_owned() };
+            (f.base, f.end(), std::rc::Rc::new(file))
+        })
+        .collect();
+    Some(std::rc::Rc::new(typecheck::Places { spans: spans.clone(), files }))
+}
+
 /// What a part is known by, its modules' paths, and a fingerprint of what it
 /// is compiled from (see [`PartStore`]): `imported` are the keys of the
 /// parts before it, of which it imports those its [`crate::parts::Part`]
@@ -1092,7 +1182,14 @@ fn parted(
             continue;
         };
         // one compiled before from just these inputs is read back
-        let (id, key) = part_key(package, part, next, visibility_mentioned, &keys, deps.parts.map_or(0, |s| s.salt()) ^ fixity_salt);
+        // (a part built to be debugged is another part than one that is not)
+        let debugged = deps.debug_info.map_or(0, |d| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::hash::DefaultHasher::new();
+            d.hash(&mut h);
+            h.finish() | 1
+        });
+        let (id, key) = part_key(package, part, next, visibility_mentioned, &keys, deps.parts.map_or(0, |s| s.salt()) ^ fixity_salt ^ debugged);
         keys.push(key);
         let kept = if part.root { None } else { deps.parts.and_then(|s| s.load(&id, key)) };
         if let Some(kept) = kept {
@@ -1109,7 +1206,8 @@ fn parted(
         let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
         let module = scc::scc_module(renamed.module);
         let all: Vec<&CompiledPackage> = deps.all.iter().copied().chain(imported.iter().copied()).collect();
-        let checked = typecheck::check_module(&module, renamed.spans.len(), entry && part.root, &all);
+        let placed = places(package, deps, &sources, &renamed.spans);
+        let checked = typecheck::check_module_placed(&module, renamed.spans.len(), entry && part.root, &all, placed);
         said.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
         // (checking may have made more: see `Checker::declare_recursive`)
         let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);

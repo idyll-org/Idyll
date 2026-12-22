@@ -200,6 +200,38 @@ pub fn build(entry: &Path, config: impl Into<BuildConfig>, opts: &Options) -> Bu
     build_resolved(entry, config, opts, &mut resolver)
 }
 
+/// [`build`], to be debugged (`idyll build --debug-info`, and what `idyll
+/// dap` runs): every package of it from its files, which its Cut then says
+/// where each step was written in, and what the source calls its names
+/// (`docs/DEBUGGER.md`). Nothing is read from or kept in the incremental
+/// cache, which holds what a build not to be debugged compiled.
+pub fn build_debuggable(entry: &Path, config: impl Into<BuildConfig>, opts: &Options) -> BuildOutput {
+    let config = config.into();
+    let lock_dir = crate::lock::dir_for(entry);
+    let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
+    let mut graph = match discover_with(&[entry], &mut resolver) {
+        Ok(g) => g,
+        Err(d) => return BuildOutput::failed(d),
+    };
+    if let Err(d) = configure(&mut graph, &config, entry, false) {
+        return BuildOutput::failed(d);
+    }
+    let package = target_of(&graph, graph.root());
+    let compiled = compile_graph_debugged(&graph, opts, None, None, None, true);
+    let root = graph.root();
+    BuildOutput {
+        program: program_of(&graph, &compiled, root),
+        problem: None,
+        reported: compiled.reported,
+        package,
+        compiled: compiled.compiled,
+        // None: its Cut has positions and names a plain build's has not, so
+        // the Cut cache, keyed by this, must neither give it a plain build's
+        // Cut nor keep its own for a plain build to take.
+        fingerprint: None,
+    }
+}
+
 /// The package at `entry` built to run its tests, those `tests` selects
 /// (`idyll test`): what runs is `Std.Test`'s runner over them, in order.
 pub fn build_tests(entry: &Path, config: impl Into<BuildConfig>, opts: &Options, tests: &pipeline::TestSelection) -> BuildOutput {
@@ -490,6 +522,19 @@ fn compile_graph_with(
     tests: Option<&pipeline::TestSelection>,
     skip: Option<usize>,
 ) -> Compiled {
+    compile_graph_debugged(graph, opts, cache, tests, skip, false)
+}
+
+/// [`compile_graph_with`]; with `debug_info`, every package built to be
+/// debugged (see [`build_debuggable`]).
+fn compile_graph_debugged(
+    graph: &PackageGraph,
+    opts: &Options,
+    cache: Option<&Cache>,
+    tests: Option<&pipeline::TestSelection>,
+    skip: Option<usize>,
+    debug_info: bool,
+) -> Compiled {
     let n = graph.packages.len();
     let mut floors = vec![0usize; n];
     let mut packages: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
@@ -568,6 +613,7 @@ fn compile_graph_with(
                     parts: parts.as_ref().map(|p| p as &dyn pipeline::PartStore),
                     tests: testing,
                     extracting: false,
+                    debug_info: debug_info.then_some(pkg.root.as_path()),
                 };
                 // Every package is compiled as a program, its `main` to be
                 // run, whether or not it is the one asked for: what a

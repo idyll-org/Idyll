@@ -371,6 +371,7 @@ impl<'p> Machine<'p> {
 
     fn statement(&mut self, s: &'p Statement, env: Env<'p>) -> Res<Step<'p>> {
         match s {
+            Statement::At(_, s) => self.statement(s, env),
             Statement::Cut(Producer::Mu(k, s), c) => {
                 let to = self.cont(c, &env)?;
                 Ok(Step::At(s, push(&env, k, Bound::K(to))))

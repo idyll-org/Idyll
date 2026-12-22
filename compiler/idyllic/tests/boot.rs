@@ -475,7 +475,9 @@ fn boot_checks_as_this_compiler_does() {
 /// What the corpus has few of, of what boot/'s checker does so far: grades
 /// worked out from uses, generalised signatures, holes and goals, implicit
 /// and auto arguments, matching and its errors, termination, positivity,
-/// literals at their types, a local lambda's row.
+/// literals at their types, a local lambda's row; effects and handlers,
+/// `main`, and what nothing handles; sized numbers and floats, sequences,
+/// names with several meanings, and modules inside a file.
 const TYPE_CORNERS: &[&str] = &[
     // grades worked out from uses
     "f : Int -> Int -> Int\nf x y = x\ng : Bool -> Int -> Int\ng b n = if b then n else 0\nh : (Int -> Int) -> Int -> Int\nh k n = k (k n)",
@@ -508,6 +510,61 @@ const TYPE_CORNERS: &[&str] = &[
     // a local lambda's row, still to be found, is not one for each argument
     "g : Int -> Int\ng k =\n  let f = \\(n : Int) -> n |> (\\x -> x + 1) in\n  f 3",
     "h : Int -> (Int, Int)\nh k =\n  let f = \\(m : Int) -> \\(n : Int) -> (\\x -> x + m) <| n in\n  (f 1 2, f k k)",
+    // an effect with a parameter, handled by a clause that gives back a function
+    "effect State (s : Type) where\n  get : () -> s\n  put : s -> ()\ncounter : () -> Int ! {State Int}\ncounter u = let n = get () in let v = put (n + 1) in n\nrun : Int\nrun = (handle counter () with\n  return x -> \\s -> x\n  get u k -> \\s -> k s s\n  put s2 k -> \\s -> k () s2) 0",
+    // handlers done wrongly: mixed effects, nothing but `return`, a clause twice, too few parameters, not an operation
+    "effect Ask where\n  ask : () -> Int\neffect Tell where\n  tell : Int -> ()\nf : () -> Int ! {Ask, Tell}\nf u = let v = tell 1 in ask ()\nbad1 = handle f () with\n  ask u k -> k 1\n  tell n k -> k ()\nbad2 = handle f () with\n  return x -> x\nbad3 = handle f () with\n  ask u k -> k 1\n  ask v k -> k 2\nbad4 = handle f () with\n  ask k -> k 1\nbad5 = handle 3 with\n  nope u k -> k 1\nnope : Int -> Int\nnope x = x",
+    // how often a clause resumes: `@many`, at most once, never
+    "effect Choose where\n  @many choose : () -> Bool\neffect Once where\n  once : () -> Bool\nboth : () -> Int ! {Choose}\nboth u = if choose () then 1 else 2\nall = handle both () with\n  return x -> x\n  choose u k -> k True + k False\ntwice : () -> Int ! {Once}\ntwice u = if once () then 1 else 2\ntooMany = handle twice () with\n  return x -> x\n  once u k -> k True + k False\nabort = handle twice () with\n  return x -> x\n  once u k -> 0",
+    // operations whose types are not an operation's
+    "effect Bad where\n  notAFunction : Int\n  pureResult : Int -> Int ! Div\n  ok : {a : Type} -> a -> a\nx : Int\nx = 1",
+    // `main`, of a type that is not `() -> () ! e`
+    "main : Int\nmain = 3",
+    "main : () -> Int\nmain u = 3",
+    "effect Ask where\n  ask : () -> Int\nmain : () -> () ! {Ask}\nmain u = let n = ask () in ()",
+    // effects nothing handles, at the top
+    "effect Ask where\n  ask : () -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\nx = f ()\ny : Int\ny = f ()",
+    "effect Ask where\n  ask : () -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\nf ()",
+    // a handler whose effect is in the row twice
+    "effect E (a : Type) where\n  op : a -> a\ng : () -> Int ! {E Int, E Bool}\ng u = op 1\nh = handle g () with\n  op x k -> k x",
+    // effects and data types together, for strict positivity
+    "data D = D (Int -> D)\neffect Bad where\n  give : () -> (Bad2 -> Int)\ndata Bad2 = Bad2 (() -> Int ! Bad)\neffect Fine where\n  fine : Int -> Int",
+    // a clause that performs an effect of the body's
+    "effect Log2 where\n  log2 : String -> ()\nloud : Int -> Int ! {Log2, Console}\nloud n = let u = log2 \"x\" in let v = putStrLn \"y\" in n\nquiet : Int -> Int ! {Console}\nquiet n = handle loud n with\n  return x -> x\n  log2 s k -> let u = putStr s in k ()",
+    // a generator, its clause resuming under a lambda
+    "effect Gen (a : Type) where\n  yield : a -> ()\nnums : () -> () ! {Gen Int}\nnums u = let a = yield 1 in yield 2\nsum : Int\nsum = (handle nums () with\n  return x -> \\acc -> acc\n  yield n k -> \\acc -> k () (acc + n)) 0",
+    // a handler that handles nothing, of a row variable
+    "poly : {e : Effect} -> (() -> Int ! e) -> Int ! e\npoly f = f ()\nthree = poly (\\u -> 3)\nfour = handle poly (\\u -> 4) with\n  return x -> x",
+    // a definition whose signature has effects and no arrow
+    "effect Ask where\n  ask : () -> Int\nr : Int ! {Ask}\nr = ask ()\ns : Int\ns = handle r with\n  ask u k -> k 1\nrec : Int -> Int ! {Ask}\nrec n = if n <= 0 then ask () else rec (n - 1)",
+    // an operation with no clause
+    "effect Ask where\n  ask : () -> Int\n  more : Int -> Int\nf : () -> Int ! {Ask}\nf u = ask ()\nmissing = handle f () with\n  ask u k -> k 1",
+    // an operation with its own implicit argument
+    "effect Fail where\n  fail2 : {a : Type} -> String -> a\nsafeDiv : Int -> Int -> Int ! {Fail}\nsafeDiv a b = if b == 0 then fail2 \"zero\" else a\nrun : Maybe Int\nrun = handle safeDiv 4 2 with\n  return x -> Just x\n  fail2 msg k -> Nothing",
+    // an operation of two arguments
+    "effect Write where\n  write : String -> String -> ()\ngo : () -> () ! {Write}\ngo u = write \"a\" \"b\"\ndone : List String\ndone = handle go () with\n  return x -> Nil\n  write a b k -> a :: b :: k ()\nwrong = handle go () with\n  write a k -> k ()",
+    // a handler's type, and the `return` it does without
+    "effect Ask where\n  ask : () -> Int\nloop : Int -> Int ! Ask\nloop n = if n <= 0 then ask () else loop (n - 1)\nx : Int\nx = handle 3 with\n  return y -> True\n  ask u k -> k 1\ny : Bool\ny = handle 3 with\n  ask u k -> k 1",
+    // what the clauses do that resuming does too, and what nothing handles
+    "effect Ask where\n  ask : () -> Int\neffect Tell where\n  tell : Int -> ()\ng : () -> Int ! {Ask}\ng u = ask ()\nleak : Int ! {Tell}\nleak = handle g () with\n  return x -> x\n  ask u k -> let v = tell 3 in k 1\nstuck : Int\nstuck = handle g () with\n  return x -> x\n  ask u k -> let v = tell 3 in k 1",
+    // an effect of `Effect []`, and one whose parameter is such a row
+    "effect Pick where\n  @many pick : () -> Bool\neffect Box2 (e : Effect []) where\n  boxed : () -> Int\nh : () -> Int ! {Pick}\nh u = if pick () then 1 else 0",
+    // an effect in a data type's field, strictly positive and not
+    "effect Reader (r : Type) where\n  read : () -> r\ndata Env = Env (() -> Int ! Reader Env)\ndata Bad = Bad (Bad -> Int ! Reader Int)\ntwice : () -> Int ! {Reader Int}\ntwice u = read () + read ()",
+    // a handler where a type is being worked out
+    "effect Ask where\n  ask : () -> Int\nid2 : {a : Type} -> a -> a\nid2 x = x\nf : () -> Int ! {Ask}\nf u = id2 (handle ask () with\n  ask v k -> k 2)\ng : () -> Int\ng u = id2 (handle ask () with\n  ask v k -> k 2)",
+    // state, by a handler of a computation given as an argument
+    "effect St where\n  getS : () -> Int\n  putS : Int -> ()\nincr : () -> () ! St\nincr u = putS (getS () + 1)\nrunSt : (() -> () ! St) -> Int -> Int\nrunSt act s0 = (handle act () with\n  return x -> \\s -> s\n  getS u k -> \\s -> k s s\n  putS n k -> \\s -> k () n) s0\nr = runSt incr 4",
+    // `main`, an expression beside it, and what the runtime handles
+    "main : () -> () ! {Console, Div}\nmain u = putStrLn \"x\"",
+    "main : () -> () ! {Console}\nmain u = putStrLn \"x\"\n1 + 2",
+    "main : Int -> () ! {Console}\nmain n = putStrLn \"x\"\nx = putStrLn \"y\"",
+    // a recursive group whose signatures have effects
+    "effect Ask where\n  ask : () -> Int\na : Int ! Ask\na = b\nb : Int ! Ask\nb = a\nc : Int ! Div\nc = c",
+    // handlers inside a definition and a constructor's argument
+    "effect Ask where\n  ask : () -> Int\ninst : Int\ninst = handle (let r = ask () in r) with\n  return x -> x\n  ask u k -> k 7\ndata T = T (Int -> Int)\nmk : T\nmk = T (\\n -> handle ask () with\n  return x -> x + n\n  ask u k -> k n)",
+    // a handler polymorphic in what else its body does
+    "effect Ask where\n  ask : () -> Int\nw : {e : Effect} -> (() -> Int ! {Ask | e}) -> (() -> Int ! e)\nw f = \\u -> handle f () with\n  return x -> x\n  ask v k -> k 1\nz : Int ! Console\nz = w (\\u -> let p = putStrLn \"a\" in ask ()) ()",
     // what a lambda's or a let's pattern is matched against, worked out from
     // the pattern where nothing else says it
     "swap = \\(a, b) -> (b, a)\nsum3 = \\(a, (b, c)) -> a + b + c\nk : (Int, Int) -> Int\nk = \\(a, b) -> a - b\nm = sum3 (1, (2, -3))",
@@ -515,6 +572,49 @@ const TYPE_CORNERS: &[&str] = &[
     // negative numbers: at a count of a program's own, at a grade, matched
     "data Count = Count Int\ninstance Integer Count where\n  toInt c = 0\n  toFloat c = toFloat 0\n  fromInt n = Count n\nc : Count\nc = -1\nd : Count\nd = 2\ns : Int -> Int\ns -1 = 0\ns n = n",
     "f : [-1] Int -> Int\nf x = 5",
+    // sized integers: a literal too big for its type, wrapped
+    "x : Int8\nx = 300\ny : UInt8\ny = 255\nz : UInt64\nz = 9223372036854775807\nw : Int16\nw = 0 - 40000\nv : UInt32\nv = 4294967296",
+    // sized integers in types, printed as the number their bits stand for
+    "data P : UInt8 -> Type where\n  P1 : P 200\nuse P.*\nf : P 200 -> Int\nf P1 = 1\ng : P 456 -> Int\ng p = 0\ndata Q : Int8 -> Type where\n  Q1 : Q 127\n  Q2 : Q 255",
+    // `Float32` in types, and floats with more digits than a double holds
+    "data F : Float32 -> Type where\n  F1 : F 0.1\nuse F.*\nh : F 0.1 -> Int\nh F1 = 1\nk : F 16777217.0 -> Int\nk x = 2\ndata G : Float -> Type where\n  G1 : G 123456789012345678901234567890.5\n  G2 : G 0.000000000060771005063039659766",
+    // number patterns at sized types and floats, each by its type's equality
+    "f : Float32 -> Int\nf 0.1 = 1\nf 16777216.0 = 2\nf 16777217.0 = 3\nf _ = 0\ng : Int8 -> Int\ng 1 = 1\ng 127 = 2\ng _ = 0\nh : UInt16 -> Int\nh 65535 = 1\nh _ = 0\nfl : Float -> Int\nfl 0.5 = 1\nfl 0.50 = 2\nfl _ = 0",
+    // number patterns too big for their type: each said, and its equation set aside (once split on for ever)
+    "g : Int8 -> Int\ng 300 = 1\ng _ = 0\nh : Int8 -> Int\nh 1 = 2\nh 257 = 1\nh _ = 0\nk : Int8 -> Int\nk 257 = 1\nk 1 = 2\nk _ = 0\nu : UInt8 -> Int\nu -1 = 1\nu _ = 0\nv : UInt8 -> Int\nv 256 = 1\nv _ = 0\nw : UInt8 -> Int\nw 255 = 1\nw 0 = 2\nw _ = 0\n(g 44, h 1, u 0)",
+    "m : Maybe Int8 -> Int\nm (Just 300) = 1\nm _ = 0\nc : Int8 -> Int\nc x = case x of\n  300 -> 1\n  _ -> 0\nt : Int8 -> Int8 -> Int\nt 1 300 = 1\nt 2 300 = 2\nt _ _ = 0\ns : Int8 -> Int8 -> Int\ns 1 2 = 1\ns _ 300 = 2\ns _ _ = 0\nn : Int8 -> Int\nn 300 = 1",
+    // literals read at sized types, through `Integer` at a type variable
+    "x : Float32\nx = 2.5\ny = (1.5 : Float32) + 2.25\nz : UInt64\nz = 3 * 4\nw : {n : Type} -> Integer n => n\nw = 7\nu : Int8\nu = w",
+    // sized literals compared in types
+    "data Eq2 : {a : Type} -> a -> a -> Type where\n  Refl : Eq2 x x\nuse Eq2.*\np : Eq2 (300 : UInt8) 44\np = Refl\nq : Eq2 (0.1 : Float32) 0.1\nq = Refl\nr : Eq2 (1.5 : Float) 1.5\nr = Refl\ns : Eq2 (2 : Int16) 3\ns = Refl\nt : Eq2 (16777217.0 : Float32) 16777216.0\nt = Refl",
+    // sequences: with nothing to say, a `List`
+    "#[]",
+    // a sequence where no sequence is wanted
+    "x : Int\nx = #[1, 2]\ny : List Bool\ny = #[True, 3]",
+    // an `@seq` that cannot build its type
+    "@seq(nil = A, cons = B)\ndata T = A Int | B Int T\n@seq(nil = C, cons = D)\ndata U = C | D U",
+    // sequence patterns, of a type not yet known and of a `List`
+    "f = \\xs -> case xs of { #[] -> 0; #[x] -> x; _ -> 1 }\ng : List Int -> Int\ng #[a, b, c] = a + b + c\ng #[] = 0\ng _ = 1",
+    // a sequence's length in its type, built and matched
+    "data Nat = Z | S Nat\nuse Nat.*\n@seq(nil = VNil, cons = VCons)\ndata Vec : Nat -> Type -> Type where\n  VNil : Vec Z a\n  VCons : a -> Vec n a -> Vec (S n) a\nuse Vec.*\nok : Vec (S (S Z)) Int\nok = #[1, 2]\nbad : Vec (S Z) Int\nbad = #[1, 2]\nhead2 : Vec (S n) a -> a\nhead2 #[x] = x\nhead2 (VCons x xs) = x",
+    // a sequence read through a `Sequence` instance
+    "data Bag = Bag (List Int)\ninstance Sequence Bag where\n  Element = Int\n  fromList xs = Bag xs\nb : Bag\nb = #[1, 2, 3]\nc : Bag\nc = #[True]\nn : Int\nn = case (#[4, 5] : Bag) of\n  Bag xs -> 0",
+    // sequences of sequences, and of functions
+    "x : List (List Int)\nx = #[#[1], #[], #[2, 3]]\nid2 : {a : Type} -> a -> a\nid2 y = y\nz = #[id2, \\v -> v + 1]",
+    // overloaded names: a constructor two `use`s give, chosen by type, and one left ambiguous
+    "use Maybe.*\nuse Box.*\ndata Box = Just Int | Empty\nsize : Box -> Int\nsize (Just n) = n\nsize Empty = 0\nmaybeSize : Maybe Bool -> Int\nmaybeSize (Just b) = 1\nmaybeSize Nothing = 0\n(size (Just 2), maybeSize (Just True), Just 4)",
+    // a function two modules give, chosen by its argument
+    "module A where\n  @pub\n  size : Int -> Int\n  size n = n\nmodule B where\n  @pub\n  size : Bool -> Int\n  size b = if b then 1 else 0\nuse A (size)\nuse B (size)\n(size 3, size True)",
+    // a function two modules give: none fitting, and one put off
+    "module A where\n  @pub\n  size : Int -> Int\n  size n = n\nmodule B where\n  @pub\n  size : Bool -> Int\n  size b = if b then 1 else 0\nuse A (size)\nuse B (size)\nf = size\ng : String -> Int\ng s = size s\nh x = size x + 1",
+    // overloaded names chosen together, and put off till ambiguous
+    "module A where\n  @pub\n  data Box = Just Int | Empty\n  @pub\n  get : Box -> Int\n  get b = 0\nmodule B where\n  @pub\n  get : Maybe Int -> Int\n  get m = 1\nuse A (get)\nuse B (get)\nuse A.Box.*\nuse Maybe.*\n(get (Just 1), let y = Just 2 in get y, get Nothing)",
+    // an overloaded constructor in a pattern, of a type it fits and one it does not
+    "use Maybe.*\nuse Box.*\ndata Box = Just Int | Empty\nf : Box -> Int\nf x = case x of\n  Just n -> n\n  Nothing -> 0\ng : Int -> Int\ng x = case x of\n  Just n -> n\n  _ -> 0",
+    // modules inside a file: their names qualified, effects and a nested module among them
+    "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
+    // a module's instance and constructors used outside it
+    "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
 ];
 
 #[test]

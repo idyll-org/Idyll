@@ -83,7 +83,40 @@ fn a_literal_pattern_is_read_at_the_type_matched() {
 #[test]
 fn a_literal_too_big_for_its_type_is_an_error() {
     assert_eq!(rejected("(300 : Int8)\n"), ["300 does not fit in an Int8: an Int8 is from -128 to 127"]);
-    assert_eq!(rejected("(256 : UInt8)\n"), ["256 does not fit in an UInt8: an UInt8 is from 0 to 255"]);
+    assert_eq!(rejected("(256 : UInt8)\n"), ["256 does not fit in a UInt8: a UInt8 is from 0 to 255"]);
+}
+
+#[test]
+fn a_literal_pattern_too_big_for_its_type_is_an_error() {
+    // said as an expression's is, once, and nothing more: no missing case
+    // for the equation set aside. (Matched as the number it wraps to, 44,
+    // which no equation wanted as written, it was split on for ever.)
+    let too_big = ["300 does not fit in an Int8: an Int8 is from -128 to 127"];
+    assert_eq!(rejected("g : Int8 -> Int\ng 300 = 1\ng _ = 0\n\ng 44\n"), too_big);
+    assert_eq!(rejected("g : Int8 -> Int\ng 300 = 1\n\ng 44\n"), too_big);
+    // beside the number it wraps to, before or after it
+    let wraps = ["257 does not fit in an Int8: an Int8 is from -128 to 127"];
+    assert_eq!(rejected("g : Int8 -> Int\ng 1 = 2\ng 257 = 1\ng _ = 0\n\ng 1\n"), wraps);
+    assert_eq!(rejected("g : Int8 -> Int\ng 257 = 1\ng 1 = 2\ng _ = 0\n\ng 1\n"), wraps);
+    // unsigned, either side of its range
+    assert_eq!(rejected("g : UInt8 -> Int\ng -1 = 1\ng _ = 0\n\ng 0\n"), ["-1 does not fit in a UInt8: a UInt8 is from 0 to 255"]);
+    assert_eq!(rejected("g : UInt8 -> Int\ng 256 = 1\ng _ = 0\n\ng 0\n"), ["256 does not fit in a UInt8: a UInt8 is from 0 to 255"]);
+    // in a constructor's field, in a `case`, and in a later argument
+    assert_eq!(rejected("g : Maybe Int8 -> Int\ng (Just 300) = 1\ng _ = 0\n\ng Nothing\n"), too_big);
+    assert_eq!(rejected("g : Int8 -> Int\ng x = case x of\n  300 -> 1\n  _ -> 0\n\ng 1\n"), too_big);
+    assert_eq!(rejected("g : Int8 -> Int8 -> Int\ng 1 300 = 1\ng _ _ = 0\n\ng 1 1\n"), too_big);
+    // the ends of a range are patterns as any number in it is
+    let src = "f : Int8 -> Int\nf 127 = 1\nf -128 = 2\nf _ = 0\n\n\
+               u : UInt8 -> Int\nu 255 = 1\nu 0 = 2\nu _ = 0\n\n\
+               (f 127, f -128, f 0, u 255, u 0, u 1)\n";
+    assert_eq!(value(src).0, "(1, 2, 0, 1, 2, 0)");
+    // a Float32 pattern is the Float32 nearest what is written, as an
+    // expression is: two that round to the same one are the same pattern
+    let src = "h : Float32 -> Int\nh 0.1 = 1\nh 0.5 = 2\nh _ = 0\n\n(h 0.1, h 0.5, h 0.25)\n";
+    assert_eq!(value(src).0, "(1, 2, 0)");
+    let out = pipeline::run("h : Float32 -> Int\nh 0.1 = 1\nh 0.100000001 = 2\nh _ = 0\n\nh 0.1\n", &OPTIONS);
+    let said: Vec<&str> = out.diagnostics.iter().map(|d| d.message.as_str()).collect();
+    assert_eq!(said, ["unreachable"]);
 }
 
 #[test]
@@ -167,7 +200,7 @@ fn a_negative_literal_is_a_pattern() {
 fn a_negative_literal_is_read_at_the_type_wanted() {
     assert_eq!(value("((-128 : Int8), (-1.5 : Float32), (-40000 : Int32))\n").0, "(-128, -1.5, -40000)");
     assert_eq!(rejected("(-129 : Int8)\n"), ["-129 does not fit in an Int8: an Int8 is from -128 to 127"]);
-    assert_eq!(rejected("(-1 : UInt8)\n"), ["-1 does not fit in an UInt8: an UInt8 is from 0 to 255"]);
+    assert_eq!(rejected("(-1 : UInt8)\n"), ["-1 does not fit in a UInt8: a UInt8 is from 0 to 255"]);
     // through a type variable's instance
     let g = "g : {n : Type} -> Integer n => n -> n\ng x = x\n\n";
     assert_eq!(value(&format!("{g}g (-4 : Int16)\n")), ("-4".into(), "Int16".into()));

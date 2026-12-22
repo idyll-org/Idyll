@@ -9,6 +9,7 @@
 //!   <package>/target/release/<triple>/<file>       a build for another system
 //!   <package>/target/debug/cut/<name>.cut          the Cut (`--emit cut`), kept
 //!   <package>/target/debug/cut/<name>.run.cut      the Cut a run runs, kept
+//!   <package>/target/debug/cut/target/cut/         what Glade compiled that to
 //!   <package>/target/debug/incremental/            compiled packages, to reuse
 //!   <package>/target/release/...
 //! ```

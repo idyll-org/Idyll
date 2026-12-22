@@ -604,7 +604,19 @@ impl Checker {
                     // a number is read at the type of what it is matched
                     // against, as it is anywhere else (see `literals`)
                     let read = match &*self.force(ty.clone()) {
-                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => self.read_number(pat.id, lit, *b),
+                        Value::LitTy(b) if super::literals::reads_as(lit, *b) => {
+                            let read = self.read_number(pat.id, lit, *b);
+                            // a number its type cannot hold, `300` at `Int8`:
+                            // reported (by `read_number`), and the equation
+                            // set aside, as one with a pattern of the wrong
+                            // type is; matched as the number it wraps to, it
+                            // would be split on for ever, no clause ever
+                            // wanting that number as written
+                            if !super::literals::same_number(lit, &read) {
+                                return Step::Failed;
+                            }
+                            read
+                        }
                         _ => lit.clone(),
                     };
                     let lit = &read;
@@ -822,7 +834,10 @@ impl Checker {
             }
         }
         let (body, mut usage) = match &p.clause.rhs {
-            hir::Rhs::Plain(e) => self.check(&inner, e, goal),
+            hir::Rhs::Plain(e) => {
+                let (body, usage) = self.check(&inner, e, goal.clone());
+                (self.placed(inner.lvl, e.id, body, &goal), usage)
+            }
             hir::Rhs::Guarded(gs) => self.guards(m, &inner, gs, problems, goal),
             hir::Rhs::Impossible => unreachable!("handled above"),
         };
@@ -897,6 +912,7 @@ impl Checker {
         let Some(((g, e), more)) = gs.split_first() else { return self.tree(m, ctx, rest, goal) };
         let (g_c, g_usage) = self.check(ctx, g, Rc::new(Value::LitTy(Builtin::Bool)));
         let (e_c, e_usage) = self.check(ctx, e, goal.clone());
+        let e_c = self.placed(ctx.lvl, e.id, e_c, &goal);
         // `otherwise`: nothing after it is needed
         if matches!(*self.force(self.eval(&ctx.env, &g_c)), Value::Lit(Lit::Bool(true))) {
             return (e_c, g_usage + e_usage);
