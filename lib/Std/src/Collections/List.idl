@@ -104,6 +104,12 @@ foldl : {a b : Type} -> (f : ((acc : b) -> (x : a) -> b ! e)) -> (z : b) -> (xs 
 foldl f z Nil = z
 foldl f z (x :: xs) = foldl f (f z x) xs
 
+-- `f` of each element, first to last, for what it does.
+@pub
+forEach : {a : Type} -> (f : ((x : a) -> () ! e)) -> (xs : List a) -> () ! e
+forEach f Nil = ()
+forEach f (x :: xs) = let u = f x in forEach f xs
+
 -- What `f` keeps of each element: `filter` for when the test can give the
 -- element back, which takes each element once.
 @pub

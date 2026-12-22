@@ -129,3 +129,77 @@ fn a_literal_at_a_type_with_an_instance_is_read_through_it() {
     // and a type that is no number, with no instance, still wants one of its own
     assert!(rejected(&format!("{nat}wrong : Vec 2 Int\nwrong = Vec.Cons 1 Vec.Nil\n\n1\n")).iter().any(|e| e.starts_with("type mismatch")));
 }
+
+// ---------------------------------------------------------------------------
+// Negative literals
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_minus_right_before_a_number_is_its_sign() {
+    assert_eq!(value("(-1, -1.5, -0x10, -0b11, -0.0)\n"), ("(-1, -1.5, -16, -3, -0.0)".into(), "(Int, Float, Int, Int, Float)".into()));
+    // the smallest Int, which has no positive of its own
+    assert_eq!(value("-9223372036854775808\n").0, "-9223372036854775808");
+    // and past it, as past the largest
+    let out = pipeline::run("-9223372036854775809\n", &OPTIONS);
+    assert_eq!(out.diagnostics[0].labels[0].message, "-9223372036854775809 does not fit in an Int, which is 64 bits");
+    // an argument, an element, an operand
+    let f = "f : Int -> Int\nf n = n * 2\n\n";
+    assert_eq!(value(&format!("{f}(f -3, #[1, -2], 5 - -1, (-4))\n")).0, "(-6, 1 :: -2 :: Nil, 6, -4)");
+}
+
+#[test]
+fn a_minus_after_an_operand_or_before_a_space_is_subtraction() {
+    // `x-1` and `x - 1` subtract, `(- 1)` is a section, as ever; `f x-1` is
+    // `f x - 1`
+    let f = "f : Int -> Int\nf n = n * 2\n\n";
+    assert_eq!(value(&format!("{f}let x = 5 in (x-1, x - 1, (- 1) x, f x-1, (x)-1, 3-1)\n")).0, "(4, 4, 4, 9, 4, 2)");
+}
+
+#[test]
+fn a_negative_literal_is_a_pattern() {
+    let src = "sign : Int -> String\nsign -1 = \"minus one\"\nsign n = case n of\n  -2 -> \"minus two\"\n  0 -> \"zero\"\n  _ -> \"other\"\n\n\
+               (sign -1, sign (0 - 2), sign 0, sign 7)\n";
+    assert_eq!(value(src).0, "(\"minus one\", \"minus two\", \"zero\", \"other\")");
+    assert_eq!(value("case 0.0 - 1.5 of\n  -1.5 -> True\n  _ -> False\n").0, "True");
+}
+
+#[test]
+fn a_negative_literal_is_read_at_the_type_wanted() {
+    assert_eq!(value("((-128 : Int8), (-1.5 : Float32), (-40000 : Int32))\n").0, "(-128, -1.5, -40000)");
+    assert_eq!(rejected("(-129 : Int8)\n"), ["-129 does not fit in an Int8: an Int8 is from -128 to 127"]);
+    assert_eq!(rejected("(-1 : UInt8)\n"), ["-1 does not fit in an UInt8: an UInt8 is from 0 to 255"]);
+    // through a type variable's instance
+    let g = "g : {n : Type} -> Integer n => n -> n\ng x = x\n\n";
+    assert_eq!(value(&format!("{g}g (-4 : Int16)\n")), ("-4".into(), "Int16".into()));
+    // a grade, and Std's `Nat`, are counts
+    assert_eq!(rejected("\\(x : [-1] Int) -> 5\n"), ["-1 is negative, and a grade cannot be: a grade is a count, from 0 up"]);
+    let nat = "use Std.Num.Nat (Nat, toInt)\n\nf : Nat -> Int\nf n = toInt n\n\n";
+    assert_eq!(rejected(&format!("{nat}f -2\n")), ["-2 is negative, and a Nat cannot be: a Nat is a count, from 0 up"]);
+    assert_eq!(value(&format!("{nat}f 2\n")).0, "2");
+}
+
+/// Every ordered comparison with NaN is false, as IEEE has it, and only `!=`
+/// is true: `<=` is `<` or `==`, not `not (>)`. The same on Glade, which
+/// the REPL runs, and on Silo, as native code; and through `PartialOrd`'s
+/// defaults, which a derived instance (`Maybe`'s) and a generic function use.
+#[test]
+fn a_comparison_with_nan_is_false_and_only_not_equal_is_true() {
+    let src = "nan : Float\nnan = 0.0 / 0.0\n\n\
+               nan32 : Float32\nnan32 = toFloat32 nan\n\n\
+               atMost : {a : Type} -> PartialOrd a => (x : [] a) -> (y : [] a) -> Bool\natMost x y = x <= y\n\n\
+               ((nan < 1.0, nan <= 1.0, nan > 1.0, nan >= 1.0, 1.0 <= nan, 1.0 >= nan, nan == nan, nan != nan), \
+               (nan32 <= 1.0, nan32 >= 1.0, 1.0 <= nan32, nan32 != nan32), \
+               (Just nan <= Just 1.0, Just 1.0 >= Just nan, atMost nan 1.0, atMost 1.0 nan), \
+               (1.0 <= 1.0, 1.0 >= 1.0, 1.0 <= 2.0, 2.0 >= 1.0, 2.0 <= 1.0, (1.5 : Float32) <= 1.5, Just 1.0 <= Just 1.0, atMost 1 2))\n";
+    // (a tuple is pairs nested to the right, so the last group is shown flat)
+    let want = "((False, False, False, False, False, False, False, True), \
+                (False, False, False, True), \
+                (False, False, False, False), \
+                True, True, True, True, False, True, True, True)";
+    assert_eq!(value(src).0, want);
+    let package = pipeline::PackageSource::single("Main", "src/Main.idl", src);
+    for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
+        let out = pipeline::run_package_on(&package, &OPTIONS, Vec::new(), runtime);
+        assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v == want), "on {runtime:?}: {:?}", out.evaluation);
+    }
+}

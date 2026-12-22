@@ -120,7 +120,10 @@ impl Checker {
         // names them by (the prelude's are as they are entered)
         for (level, b) in ctx.binders.iter().enumerate() {
             if let (Some(key), BinderInfo::Defined) = (b.key, b.info) {
-                self.globals.entry(key).or_insert_with(|| ctx.value(level));
+                if !self.globals.contains_key(&key) {
+                    let v = ctx.value(self, level);
+                    self.globals.insert(key, v);
+                }
             }
         }
         for p in deps {
@@ -225,9 +228,8 @@ impl Checker {
                 let Some(unique) = b.name.unique else { continue };
                 match ctx.names.get(&unique) {
                     Some(super::Entry::Local(level)) => {
-                        let binder = &ctx.binders[*level];
                         base.get_or_insert(*level);
-                        let ty = self.close(ctx, &self.quote(ctx.lvl, binder.ty.clone()));
+                        let ty = self.close(ctx, &self.quote(ctx.lvl, ctx.slot_ty(*level).clone()));
                         // its right-hand side, as it was written (closed over
                         // the definitions before it, by their names): not what
                         // it computes to, which takes in all it uses, and can
@@ -238,8 +240,8 @@ impl Checker {
                             }
                             _ => None,
                         };
-                        let value = (binder.info == BinderInfo::Defined)
-                            .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(*level)))));
+                        let value = (ctx.binders[*level].info == BinderInfo::Defined)
+                            .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(self, *level)))));
                         constants.push(ImportedConstant { unique, name: b.name.text.clone(), ty, value, unfold: None, unfold_on_case: false });
                     }
                     _ => constants.extend(constant(self, &b.name)),

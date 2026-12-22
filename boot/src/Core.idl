@@ -391,10 +391,17 @@ showLit (LChar c) =
   else "'" ++ escapedByte c ++ "'"
 showLit (LFloat f) = unsure
 
+-- Whether a binder's name is one the parser made up (a section's
+-- parameter, or the one a lambda's pattern is matched through), which a
+-- type is shown without.
+@pub
+madeUp : (x : String) -> Bool
+madeUp x = S.startsWith "#section@" x or S.startsWith "#match@" x
+
 -- `x : a`, `x : [s] a` or `x : (s, r) a`.
 binder : (lin : Bool) -> (x : String) -> (g : Core) -> (t : Core) -> (deflt : Grade) -> (dom : Core) -> String ! Div
 binder lin x g t deflt dom =
-  let shown = if S.startsWith "#section@" x then "_" else x in
+  let shown = if madeUp x then "_" else x in
   let gr = (if isGrade t G.any then (if isGrade g deflt then "" else if isGrade g G.any then "[] " else "[" ++ go lin g 0 ++ "] ") else "(" ++ go lin g 0 ++ ", " ++ go lin t 0 ++ ") ") in
   shown ++ " : " ++ gr ++ go lin dom 0
 
@@ -483,7 +490,7 @@ go lin (CPi name Auto g t dom cod) prec =
   else paren (prec > 0) ("{auto " ++ binder lin name g t G.any dom ++ "} -> " ++ go lin cod 0)
 go lin (CPi name Explicit g t dom cod) prec =
   let deflt = (if lin then G.one else G.any) in
-  if (name == "_" or S.startsWith "#section@" name) and isGrade g deflt and isGrade t G.any then
+  if (name == "_" or madeUp name) and isGrade g deflt and isGrade t G.any then
     paren (prec > 0) (go lin dom 1 ++ " -> " ++ go lin cod 0)
   else paren (prec > 0) ("(" ++ binder lin name g t deflt dom ++ ") -> " ++ go lin cod 0)
 
