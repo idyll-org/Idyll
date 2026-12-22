@@ -451,9 +451,16 @@ fn a_native_with_no_primitive_is_a_def_of_the_programs_own() {
     has(&text, "def idyll:Main/\"#arrayToList\" <'a_N = d_N> (d_N: desc, xs_N: ptr; k_N: ptr) ! {} =");
     has(&text, "idyll:Main/\"#arrayToList\"(desc(i64), v_N;");
     has(&text, "prim arrayGet(xs_N, i_N; μ̃ e_N: 'a_N.");
-    // a list that is not written out is pushed, element by element
+    // a list that is not written out is counted, then written into a
+    // mutable array of its length, made full of its first element, and
+    // frozen: not pushed element by element onto a persistent array, which
+    // a push copies
     let text = lowered("f : List Int -> Array Int\nf xs = arrayFromList xs\n\nf (1 :: Nil)\n");
-    has(&text, "def idyll:Main/\"#arrayFromList\".go <'a_N = d_N> (d_N: desc, l_N: ptr, acc_N: ptr; k_N: ptr) ! {} =");
+    has(&text, "def idyll:Main/\"#arrayFromList\".count <'a_N = d_N> (d_N: desc, l_N: ptr, n_N: i64; k_N: ptr) ! {} =");
+    has(&text, "idyll:Main/\"#arrayFromList\".count(d_N, t_N, 1; μ̃ n_N: i64.\n        prim stNewArray(n_N, h_N; μ̃ m_N: ptr.");
+    has(&text, "idyll:Prelude/List.Nil =>\n      prim stFreeze(m_N; k_N);");
+    has(&text, "prim stSetArray(m_N, i_N, h_N; μ̃ u_N: unit.");
+    assert!(!text.contains("prim arrayPush("), "{text}");
     // a mutable array is the runtime's mutable one, written in place -- not
     // a persistent array, which a write copies -- and given back by a write
     let text = lowered("Std.Collections.MArray.freeze (Std.Collections.MArray.write (Std.Collections.MArray.new 2 0) 1 5)\n");

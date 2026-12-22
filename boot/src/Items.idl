@@ -21,7 +21,7 @@ use Syntax.Decl.*
 use Syntax.Ctor.*
 use Syntax.OpSig.*
 use Syntax.Use.*
-use Parse (P, Res, Env, pure, refuse, bind, mapP, via, both, right, left, orElse, choice, optional, many, many1, sepBy, between, complain, end, here, just, named, word, namedAny, semi, lower, upper, laidOut, braced, var, app, bindPat, anyUses, mapList, concatList, appendList, operatorName, constructor, binderName, term, decl, row, textOf)
+use Parse (P, Res, Env, pure, refuse, bind, mapP, via, both, right, left, orElse, choice, optional, many, many1, sepBy, between, complain, end, here, just, named, word, namedAny, semi, lower, upper, laidOut, braced, var, app, bindPat, anyUses, mapList, concatList, appendList, operatorName, constructor, binderName, term, decl, row, textOf, tupleTerm)
 use Parse.Res.*
 use Literal as L
 use Std.Collections.Vector as V
@@ -520,9 +520,13 @@ block : {a : Type} -> (p : P a) -> P a
 block p = orElse (laidOut p) (braces p)
 
 -- `data List a = Nil | Cons a (List a)`, or with its constructors' types.
+-- A field is an atom: a name, `Type`, `()`, or a type in parentheses, a
+-- tuple's among them, `W (Int, Bool)`.
 dataItem : P Item
 dataItem e i n =
-  let field = choice (via (namedAny (KUpper :: KLower :: Nil)) var :: via (just KType) (\t -> TType) :: parens term :: Nil) in
+  let unit = via (both (just KLParen) (just KRParen)) (\x -> TLit LUnit) in
+  let parenthesised = mapP tupleTerm (parens (sepBy True False term (just KComma))) in
+  let field = choice (via (namedAny (KUpper :: KLower :: Nil)) var :: via (just KType) (\t -> TType) :: unit :: parenthesised :: Nil) in
   let name = orElse upper (parens constructor) in
   let ctor = via (both name (many field)) (\p -> case p of { (c, fs) -> (c, Fields fs) }) in
   let ctors = right (just KEq) (sepBy True False ctor (just KBar)) in
