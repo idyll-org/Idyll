@@ -104,7 +104,7 @@ impl Checker {
     /// Whether a row, as a value, holds an operation that may be resumed
     /// more than once: an effect of kind `Effect []`, or a row variable of
     /// that kind.  `types` are the types of the variables in scope.
-    pub(super) fn row_is_many(&self, types: &[(String, Rc<Value>)], row: &Rc<Value>) -> bool {
+    pub(super) fn row_is_many(&self, types: &super::Types, row: &Rc<Value>) -> bool {
         let neutral = |this: &Self, mut ty: Rc<Value>, sp: &super::value::Spine| {
             for elim in sp {
                 let forced = this.force(ty);

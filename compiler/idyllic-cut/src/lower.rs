@@ -38,6 +38,7 @@ use idyllic_typecheck::core::{Core, Head, Note};
 use idyllic_typecheck::grade::Grade;
 use idyllic_typecheck::typer::{self, Scope, Typer};
 use idyllic_typecheck::value::Value;
+use idyllic_typecheck::persistent::PVec;
 use idyllic_typecheck::{RecDef, TypeCheckResult};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -170,9 +171,14 @@ enum Slot {
     Resume(String),
 }
 
+/// Where a term is lowered. It is copied into each binder lowered under it
+/// and kept for each top-level definition (`levels`), and a linked program's
+/// holds every top-level definition it sees, so `slots` is persistent, as
+/// `scope`'s context is: a copy is O(1), not O(slots).
 #[derive(Clone)]
 struct Env {
-    slots: Vec<Slot>,
+    /// what each variable in scope is, by level
+    slots: PVec<Slot>,
     scope: Scope,
     /// the fields that are types of the records bound at these levels: the
     /// variable at that level, the field's place, and the descriptor
@@ -480,7 +486,7 @@ fn lower_once(
     l.show_int = show_int.and_then(|u| l.symbol(u));
     l.releases = l.uses_releases(program);
     // the context every program starts in: the builtins, then the primitives
-    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
+    let mut env = Env { slots: PVec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
     env.slots.extend(Prim::ALL.iter().map(|p| Slot::Prim(*p)));
     // the top-level definitions, and the scope at each level they reach,
@@ -512,7 +518,7 @@ fn lower_once(
             _ => rhs.clone(),
         };
         env.scope = l.typer.define(&env.scope, x, &told);
-        env.slots.push(slot);
+        env.slots.push_back(slot);
         l.levels.push(env.clone());
         c = body.clone();
         i += 1;
@@ -1405,7 +1411,7 @@ impl Lower<'_> {
                 }
                 _ => Slot::Erased,
             };
-            at.slots.push(slot);
+            at.slots.push_back(slot);
         }
         let enclosing = match self.levels.iter().position(|e| e.slots.len() == top).and_then(|i| self.toplevel.get(i)) {
             Some(t) => self.symbol(*t).unwrap_or_else(|| Symbol::idyll(&self.package, "#entry")),
@@ -1574,14 +1580,14 @@ impl Lower<'_> {
             let (d, w) = (self.name(&format!("d_{x}")), self.name("which"));
             params.push(Binder { name: d.clone(), rep: Rep::Desc });
             params.push(Binder { name: w.clone(), rep: Rep::I64 });
-            env.slots.push(Slot::Family(d, w));
+            env.slots.push_back(Slot::Family(d, w));
         } else if former.is_some() {
             let (d, a) = (self.name(&format!("d_{x}")), self.name(x));
             params.push(Binder { name: d.clone(), rep: Rep::Desc });
             rep_vars.push((a.clone(), d.clone()));
-            env.slots.push(Slot::TypeVar(Some(d), a));
+            env.slots.push_back(Slot::TypeVar(Some(d), a));
         } else if grade.is_some_and(|g| g.is_zero()) {
-            env.slots.push(Slot::Erased);
+            env.slots.push_back(Slot::Erased);
         } else {
             let lvl = env.scope.len() - 1;
             let ty = self.typer.var_type(&env.scope, lvl);
@@ -1593,7 +1599,7 @@ impl Lower<'_> {
             // the function is given)
             let told = self.settled(env, r);
             let (binder, slot) = self.holding(x, told);
-            env.slots.push(slot);
+            env.slots.push_back(slot);
             params.push(binder);
             // a record with fields that are types, a dictionary with
             // associated types: a descriptor for each, which the types of
@@ -1642,7 +1648,7 @@ impl Lower<'_> {
         let r = self.typer.rep(&env.scope, &ty);
         if grade.is_some_and(|g| g.is_zero()) {
             env.erased.push(env.slots.len());
-            env.slots.push(Slot::Erased);
+            env.slots.push_back(Slot::Erased);
             let rep = if as_any { Rep::Unit } else { erased_as(self.rep_told(env, r, &ty)) };
             return Binder { name: self.name(x), rep };
         }
@@ -1651,7 +1657,7 @@ impl Lower<'_> {
             told => told,
         };
         let (binder, slot) = self.holding(x, told);
-        env.slots.push(slot);
+        env.slots.push_back(slot);
         binder
     }
 
@@ -1705,7 +1711,7 @@ impl Lower<'_> {
                 let (binder, slot) = self.holding(x, told);
                 let mut inner = env.clone();
                 inner.scope = self.typer.define(&env.scope, x, rhs);
-                inner.slots.push(slot);
+                inner.slots.push_back(slot);
                 let rest = self.term(&inner, body, k);
                 self.bound_to(env, rhs, binder, as_any, rest)
             }
@@ -2270,7 +2276,7 @@ impl Lower<'_> {
     /// out here for it.
     fn enclosed(&mut self, env: &Env, uses: Uses, symbol: &Symbol, of: Option<typer::Rep>) -> Enclosed {
         let uses = self.told(&env.scope, uses, env.slots.len());
-        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
+        let at = Env { slots: PVec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
         let mut to = Enclosed { env: at, params: Vec::new(), rep_vars: Vec::new(), given: Vec::new(), bound: Vec::new(), rep_names: HashMap::new() };
         for (r, d, a) in &env.keys {
             let (dv, av) = self.carried(&mut to, d, a);
@@ -2342,7 +2348,7 @@ impl Lower<'_> {
                 Slot::Resume(_) => Slot::Erased,
                 other => other.clone(),
             };
-            to.env.slots.push(slot);
+            to.env.slots.push_back(slot);
         }
         if let Some(r) = of.filter(|r| self.settled(&to.env, *r).is_none()) {
             let d = self.descriptor_of(env, r, &mut to.bound);
@@ -2458,7 +2464,7 @@ impl Lower<'_> {
                         this.converted_takes.insert(v.clone(), takes);
                         let mut inner = env.clone();
                         inner.scope = this.typer.bind_value(&env.scope, "given", &from);
-                        inner.slots.push(Slot::Var(v.clone(), Rep::Ptr));
+                        inner.slots.push_back(Slot::Var(v.clone(), Rep::Ptr));
                         let s = this.application(&inner, &c2, k);
                         Statement::Cut(q, Consumer::MuTilde(Binder { name: v, rep: Rep::Ptr }, Box::new(s)))
                     }
@@ -2608,7 +2614,7 @@ impl Lower<'_> {
             Some(ty) => self.typer.bind_value(&env.scope, "given", &ty),
             None => self.typer.define(&env.scope, "given", &args[j]),
         };
-        inner.slots.push(slot);
+        inner.slots.push_back(slot);
         let rest = self.application(&inner, &c, k);
         self.bound_to(env, &args[j], binder, as_any, rest)
     }
@@ -2616,7 +2622,7 @@ impl Lower<'_> {
     /// What `head` is given and gives back (see [`Typer::walk`]).
     fn walk(&mut self, env: &Env, head: &Rc<Core>, args: &[Rc<Core>]) -> Option<typer::Walk> {
         let converted: Vec<bool> = args.iter().map(|a| matches!(value_var(env, a), Some(v) if self.converted.contains(&v))).collect();
-        self.typer.walk(&env.scope, &there(env), &converted, head, args)
+        self.typer.walk(&env.scope, &|l| there(env, l), &converted, head, args)
     }
 
     /// The function `p`, of type `from` (in `env`), as one of type `to`,
@@ -2645,7 +2651,7 @@ impl Lower<'_> {
         let symbol = self.generic_symbol();
         let mut uses = Uses::default();
         for ty in [from, to] {
-            uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env).get(*l) == Some(&true)));
+            uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env, *l)));
         }
         uses.values.extend(self.learned.wants.get(&Owner::Part(Rc::new(symbol.clone()))).into_iter().flatten());
         let mut inside = self.enclosed(env, uses, &symbol, None);
@@ -2679,9 +2685,9 @@ impl Lower<'_> {
                 Slot::Var(x, rep)
             };
             out.scope = self.typer.bind_value(&out.scope, &name, &dom);
-            out.slots.push(Slot::Erased);
+            out.slots.push_back(Slot::Erased);
             inside.env.scope = out.scope.clone();
-            inside.env.slots.push(slot);
+            inside.env.slots.push_back(slot);
             (from, to) = (cod, cod2);
         }
         let (at, mut params, rep_vars) = (inside.env, inside.params, inside.rep_vars);
@@ -3833,7 +3839,7 @@ impl Lower<'_> {
                 Core::Runtime(Note::Erased, t) => t,
                 _ => a,
             };
-            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &there(env)) {
+            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &|l| there(env, l)) {
                 let ty = self.typer.text(&env.scope, a);
                 self.not_lowered(&holds(&info.name, &ty, None));
             }
@@ -4002,21 +4008,21 @@ impl Lower<'_> {
                     Some(0) => {
                         let v = self.name(x);
                         fields.push(Binder { name: v.clone(), rep: Rep::Desc });
-                        inner.slots.push(Slot::Var(v, Rep::Desc));
+                        inner.slots.push_back(Slot::Var(v, Rep::Desc));
                         continue;
                     }
                     Some(_) => {
                         let (d, w) = (self.name(x), self.name("which"));
                         fields.push(Binder { name: d.clone(), rep: Rep::Desc });
                         fields.push(Binder { name: w.clone(), rep: Rep::I64 });
-                        inner.slots.push(Slot::Family(d, w));
+                        inner.slots.push_back(Slot::Family(d, w));
                         continue;
                     }
                     None => {}
                 }
                 if i < params || erased.get(i - params) == Some(&true) {
                     inner.made.push((inner.slots.len(), alt.name.clone()));
-                    inner.slots.push(Slot::Erased);
+                    inner.slots.push_back(Slot::Erased);
                     continue;
                 }
                 let v = self.name(x);
@@ -4028,7 +4034,7 @@ impl Lower<'_> {
                         let b = self.name("b");
                         fields.push(Binder { name: b.clone(), rep: Rep::Any });
                         out_of.push((b, Binder { name: v.clone(), rep: rep.clone() }));
-                        inner.slots.push(Slot::Var(v, rep));
+                        inner.slots.push_back(Slot::Var(v, rep));
                     }
                     told => {
                         // (as it was put there, if that is as `any`, which is
@@ -4039,7 +4045,7 @@ impl Lower<'_> {
                         }
                         let (binder, slot) = self.holding(x, told);
                         fields.push(binder);
-                        inner.slots.push(slot);
+                        inner.slots.push_back(slot);
                     }
                 }
             }
@@ -4078,7 +4084,7 @@ impl Lower<'_> {
                     None => self.typer.bind_unknown(&inner.scope, &x),
                 };
                 // (a type of its own that what it is given is of)
-                inner.slots.push(match told.iter().find(|t| t.0 == theirs + i) {
+                inner.slots.push_back(match told.iter().find(|t| t.0 == theirs + i) {
                     Some((_, n)) => {
                         let d = self.name(&x);
                         params.push(Binder { name: d.clone(), rep: Rep::Desc });
@@ -4118,7 +4124,7 @@ impl Lower<'_> {
                 Some(t) => self.typer.bind(&inner.scope, &x, t),
                 None => self.typer.bind_unknown(&inner.scope, &x),
             };
-            inner.slots.push(Slot::Resume(r.clone()));
+            inner.slots.push_back(Slot::Resume(r.clone()));
             if result {
                 self.boxed_resumes.insert(r.clone());
             }
@@ -4417,10 +4423,10 @@ fn erased_as(rep: Rep) -> Rep {
     }
 }
 
-/// Which of `env`'s variables are there when the program runs: one not
+/// Whether `env`'s variable at `lvl` is there when the program runs: one not
 /// passed to what is being lowered is, once that asks for it.
-fn there(env: &Env) -> Vec<bool> {
-    env.slots.iter().map(|s| !matches!(s, Slot::Erased | Slot::TypeVar(None, _) | Slot::Resume(_))).collect()
+fn there(env: &Env, lvl: usize) -> bool {
+    env.slots.get(lvl).is_some_and(|s| !matches!(s, Slot::Erased | Slot::TypeVar(None, _) | Slot::Resume(_)))
 }
 
 /// A variable's name without its number: what another like it is named for.
