@@ -6,6 +6,7 @@
 
 use Lex (byte)
 use Std.String as S
+use Std.Num.Float as F
 
 -- ---------------------------------------------------------------------------
 -- Numbers
@@ -22,16 +23,38 @@ digitValue b =
   else if b >= 65 and b <= 70 then b - 55
   else 0
 
--- An integer's text, `42`, `0x2A`, `0o52`, `0b101010`: its value, if it
--- fits in 64 bits.
+-- The smallest `Int`.
+minInt : Int
+minInt = 0 - maxInt - 1
+
+-- An integer's text, `42`, `0x2A`, `0o52`, `0b101010`, or one of those
+-- with a `-` before it, as the parser makes a negative number: its value,
+-- if it fits in 64 bits.
 @pub
 integer : (text : String) -> Maybe Int ! Div
 integer text =
-  let second = byte text 1 in
-  if second == 120 then digitsFrom text 16 2 0
-  else if second == 111 then digitsFrom text 8 2 0
-  else if second == 98 then digitsFrom text 2 2 0
-  else digitsFrom text 10 0 0
+  if byte text 0 == 45 then
+    (let digits = stringSlice text 1 (stringByteLength text) in
+     let second = byte digits 1 in
+     if second == 120 then negativeFrom digits 16 2 0
+     else if second == 111 then negativeFrom digits 8 2 0
+     else if second == 98 then negativeFrom digits 2 2 0
+     else negativeFrom digits 10 0 0)
+  else
+    let second = byte text 1 in
+    if second == 120 then digitsFrom text 16 2 0
+    else if second == 111 then digitsFrom text 8 2 0
+    else if second == 98 then digitsFrom text 2 2 0
+    else digitsFrom text 10 0 0
+
+-- The same, counted down from zero, so that the smallest `Int`, which has
+-- no positive of its own, is read.
+negativeFrom : (text : String) -> (radix : Int) -> (i : Int) -> (acc : Int) -> Maybe Int ! Div
+negativeFrom text radix i acc =
+  if i >= stringByteLength text then Just acc
+  else
+    let d = digitValue (stringByteAt text i) in
+    if acc < (minInt + d) / radix then Nothing else negativeFrom text radix (i + 1) (acc * radix - d)
 
 digitsFrom : (text : String) -> (radix : Int) -> (i : Int) -> (acc : Int) -> Maybe Int ! Div
 digitsFrom text radix i acc =
@@ -41,42 +64,31 @@ digitsFrom text radix i acc =
     if acc > (maxInt - d) / radix then Nothing else digitsFrom text radix (i + 1) (acc * radix + d)
 
 -- A float's text, `1.50`, as Rust prints the double it reads as: `1.5`,
--- and `3.0` for a whole number. The double is made exactly where it can
--- be: its digits, an integer of no more than 2^53, divided by a power of
--- ten no more than 10^22, both exact as doubles, so that the one division
--- rounds as reading the text would. Past that, `Nothing`: reading it
--- needs arithmetic on numbers larger than an `Int`.
+-- and `3.0` for a whole number: read to the nearest double by Std's
+-- `fromDecimal`, as Rust's `str::parse` reads it, to the last bit however
+-- many digits it has, and printed by the runtime's `floatShow`, which
+-- prints as Rust does.
 @pub
-float : (text : String) -> Maybe String ! Div
-float text =
-  let point = case S.indexOf "." text of { Just p -> p; Nothing -> stringByteLength text } in
-  let whole = stripLeadingZeros (stringSlice text 0 point) in
-  let frac = stripTrailingZeros (stringSlice text (point + 1) (stringByteLength text)) in
-  let digits = stripLeadingZeros (whole ++ frac) in
-  if stringByteLength digits > 16 or stringByteLength frac > 22 then Nothing
-  else case integer digits of
-    Nothing -> Nothing
-    Just m ->
-      if m > 9007199254740992 then Nothing
-      else Just (floatShow (floatDiv (intToFloat m) (powerOfTen (stringByteLength frac))))
+float : (text : String) -> String ! Div
+float text = floatShow (floatValue text)
 
--- `10^k`, exactly, for `k` up to 22.
-powerOfTen : (k : Int) -> Float
-powerOfTen k = if k > 18 then floatMul (intToFloat (tens 18)) (intToFloat (tens (k - 18))) else intToFloat (tens k)
+-- The double a float's text, `1.50`, `-2.5` or what `float` printed,
+-- stands for.
+@pub
+floatValue : (text : String) -> Float ! Div
+floatValue text =
+  if text == "inf" then 1.0 / 0.0
+  else if stringByteAt text 0 == 45 then (0.0 - 1.0) * floatValue (stringSlice text 1 (stringByteLength text))
+  else
+    let point = case S.indexOf "." text of { Just p -> p; Nothing -> stringByteLength text } in
+    let frac = stringSlice text (point + 1) (stringByteLength text) in
+    F.fromDecimal (stringSlice text 0 point ++ frac) (0 - stringByteLength frac)
 
-tens : (k : Int) -> Int
-tens k = if k <= 0 then 1 else 10 * tens (k - 1)
-
-stripLeadingZeros : (s : String) -> String ! Div
-stripLeadingZeros s =
-  if stringByteLength s > 1 and stringByteAt s 0 == 48 then stripLeadingZeros (stringSlice s 1 (stringByteLength s))
-  else if stringByteLength s == 0 then "0"
-  else s
-
-stripTrailingZeros : (s : String) -> String ! Div
-stripTrailingZeros s =
-  let n = stringByteLength s in
-  if n > 0 and stringByteAt s (n - 1) == 48 then stripTrailingZeros (stringSlice s 0 (n - 1)) else s
+-- The text of the `Float32` nearest the double a float's text stands for,
+-- as Rust prints it (`as f32`, then its own shortest form).
+@pub
+float32Text : (text : String) -> String ! Div
+float32Text text = float32Show (floatToFloat32 (floatValue text))
 
 -- ---------------------------------------------------------------------------
 -- Escapes
@@ -107,8 +119,9 @@ isScalarValue : (c : Int) -> Bool
 isScalarValue c = c >= 0 and c <= 1114111 and (c < 55296 or c > 57343)
 
 -- What a literal's text says, its escapes resolved; `Nothing` if one of
--- them is malformed. `\n \t \r \\ \' \" \$ \0 \a \b \f \v`, and `\x`, `\u`
--- and `\U` with up to 2, 4 and 8 hexadecimal digits.
+-- them is malformed. `\n \t \r \\ \' \" \$ \0 \a \b \f \v`; `\x`, `\u`
+-- and `\U` with exactly 2, 4 and 8 hexadecimal digits; and `\u{..}` with
+-- one to six.
 @pub
 unescape : (s : String) -> Maybe String ! Div
 unescape s = case unescapeFrom s 0 0 of
@@ -124,9 +137,10 @@ unescapeFrom s run i =
     let before = stringSlice s run i in
     let e = byte s (i + 1) in
     if e < 0 then Nothing
+    else if e == 117 and byte s (i + 2) == 123 then bracedEscape s before (i + 3) 0 0
     else if e == 120 or e == 117 or e == 85 then
-      let most = if e == 120 then 2 else if e == 117 then 4 else 8 in
-      hexEscape s before (i + 2) most 0 0
+      let wanted = if e == 120 then 2 else if e == 117 then 4 else 8 in
+      hexEscape s before (i + 2) wanted 0 0
     else case simpleEscape e of
       Just c -> rest s before (encode c) (i + 2)
       Nothing -> Nothing
@@ -136,13 +150,21 @@ rest s before c next = case unescapeFrom s next next of
   Just parts -> Just (before :: c :: parts)
   Nothing -> Nothing
 
--- Up to `most` hexadecimal digits from `j`, `n` of them read so far.
-hexEscape : (s : String) -> (before : String) -> (j : Int) -> (most : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
-hexEscape s before j most n value =
+-- Exactly `wanted` hexadecimal digits from `j`, `n` of them read so far.
+hexEscape : (s : String) -> (before : String) -> (j : Int) -> (wanted : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
+hexEscape s before j wanted n value =
+  if n == wanted then (if isScalarValue value then rest s before (encode value) j else Nothing)
+  else
+    let d = byte s j in
+    if isHex d then hexEscape s before (j + 1) wanted (n + 1) (value * 16 + digitValue d) else Nothing
+
+-- One to six hexadecimal digits from `j`, then `}`, `n` of them read so
+-- far.
+bracedEscape : (s : String) -> (before : String) -> (j : Int) -> (n : Int) -> (value : Int) -> Maybe (List String) ! Div
+bracedEscape s before j n value =
   let d = byte s j in
-  if n < most and isHex d then hexEscape s before (j + 1) most (n + 1) (value * 16 + digitValue d)
-  else if n == 0 then Nothing
-  else if isScalarValue value then rest s before (encode value) j
+  if isHex d then (if n == 6 then Nothing else bracedEscape s before (j + 1) (n + 1) (value * 16 + digitValue d))
+  else if d == 125 and n > 0 and isScalarValue value then rest s before (encode value) (j + 1)
   else Nothing
 
 isHex : (b : Int) -> Bool

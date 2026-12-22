@@ -6,7 +6,7 @@
 use std::ops::Range;
 
 /// A half-open byte range `start..end` into the source text.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Span {
     pub start: usize,
     pub end: usize,
@@ -114,7 +114,7 @@ pub type FileId = usize;
 
 /// A file of source, as a [`SourceMap`] holds it: its text starts at offset
 /// `base` of the one address space all the map's spans share.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SourceFile {
     pub name: String,
     pub text: String,
@@ -132,7 +132,7 @@ impl SourceFile {
 /// after the last's, so a [`Span`] says which file it is in as well as
 /// where, and nothing downstream of the lexer needs to know there is more
 /// than one file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SourceMap {
     files: Vec<SourceFile>,
 }

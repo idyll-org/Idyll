@@ -15,8 +15,12 @@ on:
     - cron: "0 8 * * *"
   workflow_dispatch:
 
+# `checks: read` is for release.yml, which a stable build needs: a workflow
+# that is called may have no permission its caller lacks, and one that asks
+# for more does not start.
 permissions:
   contents: write
+  checks: read
 
 jobs:
   # Nothing to do on a day `master` did not move.

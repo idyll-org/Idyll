@@ -104,7 +104,7 @@ impl Checker {
     /// Whether a row, as a value, holds an operation that may be resumed
     /// more than once: an effect of kind `Effect []`, or a row variable of
     /// that kind.  `types` are the types of the variables in scope.
-    pub(super) fn row_is_many(&self, types: &[(String, Rc<Value>)], row: &Rc<Value>) -> bool {
+    pub(super) fn row_is_many(&self, types: &super::Types, row: &Rc<Value>) -> bool {
         let neutral = |this: &Self, mut ty: Rc<Value>, sp: &super::value::Spine| {
             for elim in sp {
                 let forced = this.force(ty);
@@ -335,6 +335,7 @@ impl Checker {
                 let one = super::value::Poly::constant(Grade::ONE).into_value();
                 let inner = ctx.bind(Some(x), &x.text, body_ty.clone()).graded(&one);
                 let (c_body, mut usage) = self.check(&inner, &c.body, result.clone());
+                let c_body = self.placed(inner.lvl, c.body.id, c_body, &result);
                 self.leave_binder(&inner, c.id, x, one.clone(), &mut usage, false);
                 (self.lam(ctx, x.text.clone(), &one, &body_ty, c_body), usage)
             }
@@ -408,6 +409,7 @@ impl Checker {
             };
             let inner_k = inner_x.bind(Some(k), &k.text, k_ty.clone()).graded(&k_grade);
             let (c_body, mut usage) = self.check(&inner_k, &c.body, result.clone());
+            let c_body = self.placed(inner_k.lvl, c.body.id, c_body, &result);
             // how often it resumes is how often it uses `k`, which is at
             // most once unless the operation says otherwise
             let unknown = usage.is_unknown();

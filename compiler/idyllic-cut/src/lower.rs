@@ -34,10 +34,11 @@ use super::*;
 use idyllic_ast::Lit;
 use idyllic_builtins::{Builtin, Native, NumOp, NumTy, Prim};
 use idyllic_typecheck::natives::NativeInfo;
-use idyllic_typecheck::core::{Core, Head, Note};
+use idyllic_typecheck::core::{Core, Head, Note, Place};
 use idyllic_typecheck::grade::Grade;
 use idyllic_typecheck::typer::{self, Scope, Typer};
 use idyllic_typecheck::value::Value;
+use idyllic_typecheck::persistent::PVec;
 use idyllic_typecheck::{RecDef, TypeCheckResult};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -57,6 +58,7 @@ const NATIVE: &[(&str, &str)] = &[
     ("putStr", "Console.writeOutput"),
     ("putErr", "Console.writeError"),
     ("readLine", "Console.readLine"),
+    ("readExact", "Console.readExact"),
     ("readToString", "Fs.readToString"),
     ("writeString", "Fs.writeString"),
     ("appendString", "Fs.appendString"),
@@ -89,6 +91,8 @@ const NATIVE: &[(&str, &str)] = &[
     ("ffiReadText", "Process.ffiReadText"),
     ("ffiFailure", "Process.ffiFailure"),
     ("ffiCall", "Process.ffiCall"),
+    ("spawnCaptured", "Process.spawn"),
+    ("spawnInherited", "Process.status"),
     ("nextInt", "Random.nextInt"),
     ("intBetween", "Random.intBetween"),
     ("nextSeed", "Random.nextSeed"),
@@ -170,9 +174,14 @@ enum Slot {
     Resume(String),
 }
 
+/// Where a term is lowered. It is copied into each binder lowered under it
+/// and kept for each top-level definition (`levels`), and a linked program's
+/// holds every top-level definition it sees, so `slots` is persistent, as
+/// `scope`'s context is: a copy is O(1), not O(slots).
 #[derive(Clone)]
 struct Env {
-    slots: Vec<Slot>,
+    /// what each variable in scope is, by level
+    slots: PVec<Slot>,
     scope: Scope,
     /// the fields that are types of the records bound at these levels: the
     /// variable at that level, the field's place, and the descriptor
@@ -312,6 +321,20 @@ struct Lower<'t> {
     show_defs: Vec<Def>,
     /// the prelude's `showInt`, kept for showing an answer
     show_int: Option<Symbol>,
+    /// whether the program was built to be debugged: then its Cut says
+    /// where each position the elaborator put is (see [`Note::At`]), and what
+    /// the source calls its names
+    debug: bool,
+    /// the package the program is, whose declarations are shown by their
+    /// names alone, if it says
+    own: Option<String>,
+    /// the files the positions are in, by their place in `Program::sources`
+    sources: Vec<Source>,
+    source_places: HashMap<(String, String), u32>,
+    names: Names,
+    /// the local function a lambda about to be made an object is, `(the
+    /// lambda, its name)`: what its method is shown as
+    naming: Option<(*const Core, String)>,
     /// how many closures generic in a type have been made `def`s of their
     /// own (see [`Lower::generic_closure`]), in each `def`
     generics: HashMap<Option<Symbol>, usize>,
@@ -388,10 +411,12 @@ fn lower_with(tc: &mut TypeCheckResult, package: &str, mark: Option<&str>) -> Re
         return Err(vec!["there is no program: it only declares".into()]);
     };
     let mut learned = Learned::default();
+    // (a program built to be debugged has positions in it)
+    let debug = placed(&program) || tc.rec_defs.iter().any(|d| live.contains(&d.unique) && placed(&d.core));
     // (each time knows more than the one before: a variable a `def` wants,
     // or less that is known where one is used. Only so many are there)
     for _ in 0..ROUNDS {
-        let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned);
+        let out = lower_once(tc, package, mark, show_int, &program, &live, &mut learned, debug);
         if !std::mem::take(&mut learned.again) {
             // (a program where a value is certainly not held as what takes it
             // says would answer wrongly or crash, so it is never given to a
@@ -423,6 +448,7 @@ fn lower_once(
     program: &Rc<Core>,
     live: &std::collections::HashSet<usize>,
     learned: &mut Learned,
+    debug: bool,
 ) -> Result<Program, Vec<String>> {
     let recs: HashMap<usize, RecDef> =
         tc.rec_defs.iter().filter(|d| live.contains(&d.unique)).map(|d| (d.unique, d.clone())).collect();
@@ -476,11 +502,17 @@ fn lower_once(
         show_defs: Vec::new(),
         show_int: None,
         releases: false,
+        debug,
+        own: tc.compiled.as_ref().map(|p| p.name.clone()),
+        sources: Vec::new(),
+        source_places: HashMap::new(),
+        names: Names::default(),
+        naming: None,
     };
     l.show_int = show_int.and_then(|u| l.symbol(u));
     l.releases = l.uses_releases(program);
     // the context every program starts in: the builtins, then the primitives
-    let mut env = Env { slots: Vec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
+    let mut env = Env { slots: PVec::new(), scope: l.typer.scope(), fields: Vec::new(), effect_vars: Vec::new(), keys: Vec::new(), made: Vec::new(), erased: Vec::new() };
     env.slots.extend(Builtin::ALL.iter().map(|_| Slot::Erased));
     env.slots.extend(Prim::ALL.iter().map(|p| Slot::Prim(*p)));
     // the top-level definitions, and the scope at each level they reach,
@@ -512,7 +544,7 @@ fn lower_once(
             _ => rhs.clone(),
         };
         env.scope = l.typer.define(&env.scope, x, &told);
-        env.slots.push(slot);
+        env.slots.push_back(slot);
         l.levels.push(env.clone());
         c = body.clone();
         i += 1;
@@ -636,6 +668,7 @@ fn names_stmt(s: &Statement, x: &str) -> bool {
         }
         Statement::Perform(_, ps, c) => ps.iter().any(|p| names_prod(p, x)) || names_cons(c, x),
         Statement::Error(_) => false,
+        Statement::At(_, s) => names_stmt(s, x),
     }
 }
 
@@ -1367,6 +1400,7 @@ impl Lower<'_> {
                     let keyed = matches!(r, typer::Rep::Of(_)) && self.bind_key(&mut at, r, &mut binders, &mut rep_vars);
                     let told = self.settled(&at, r);
                     let (binder, slot) = self.holding(&hint(x), told);
+                    self.name_binder(&binder, &hint(x), &at.scope, lvl);
                     if self.pairs.contains(x) {
                         self.pairs.insert(binder.name.clone());
                     }
@@ -1405,7 +1439,7 @@ impl Lower<'_> {
                 }
                 _ => Slot::Erased,
             };
-            at.slots.push(slot);
+            at.slots.push_back(slot);
         }
         let enclosing = match self.levels.iter().position(|e| e.slots.len() == top).and_then(|i| self.toplevel.get(i)) {
             Some(t) => self.symbol(*t).unwrap_or_else(|| Symbol::idyll(&self.package, "#entry")),
@@ -1574,14 +1608,14 @@ impl Lower<'_> {
             let (d, w) = (self.name(&format!("d_{x}")), self.name("which"));
             params.push(Binder { name: d.clone(), rep: Rep::Desc });
             params.push(Binder { name: w.clone(), rep: Rep::I64 });
-            env.slots.push(Slot::Family(d, w));
+            env.slots.push_back(Slot::Family(d, w));
         } else if former.is_some() {
             let (d, a) = (self.name(&format!("d_{x}")), self.name(x));
             params.push(Binder { name: d.clone(), rep: Rep::Desc });
             rep_vars.push((a.clone(), d.clone()));
-            env.slots.push(Slot::TypeVar(Some(d), a));
+            env.slots.push_back(Slot::TypeVar(Some(d), a));
         } else if grade.is_some_and(|g| g.is_zero()) {
-            env.slots.push(Slot::Erased);
+            env.slots.push_back(Slot::Erased);
         } else {
             let lvl = env.scope.len() - 1;
             let ty = self.typer.var_type(&env.scope, lvl);
@@ -1593,7 +1627,8 @@ impl Lower<'_> {
             // the function is given)
             let told = self.settled(env, r);
             let (binder, slot) = self.holding(x, told);
-            env.slots.push(slot);
+            self.name_binder(&binder, x, &env.scope, lvl);
+            env.slots.push_back(slot);
             params.push(binder);
             // a record with fields that are types, a dictionary with
             // associated types: a descriptor for each, which the types of
@@ -1642,7 +1677,7 @@ impl Lower<'_> {
         let r = self.typer.rep(&env.scope, &ty);
         if grade.is_some_and(|g| g.is_zero()) {
             env.erased.push(env.slots.len());
-            env.slots.push(Slot::Erased);
+            env.slots.push_back(Slot::Erased);
             let rep = if as_any { Rep::Unit } else { erased_as(self.rep_told(env, r, &ty)) };
             return Binder { name: self.name(x), rep };
         }
@@ -1651,12 +1686,18 @@ impl Lower<'_> {
             told => told,
         };
         let (binder, slot) = self.holding(x, told);
-        env.slots.push(slot);
+        self.name_binder(&binder, x, &env.scope, lvl);
+        env.slots.push_back(slot);
         binder
     }
 
     /// `c`'s value, given to `k`.
     fn term(&mut self, env: &Env, c: &Rc<Core>, k: Consumer) -> Statement {
+        // (where it was written: a statement of its own, around what it is)
+        if let Core::Runtime(Note::At(place), inner) = &**c {
+            let s = self.term(env, inner, k);
+            return self.positioned(env, place, inner, s);
+        }
         if matches!(&k, Consumer::Var(k) if self.as_desc.contains(k)) {
             return self.described(env, c, k);
         }
@@ -1705,7 +1746,12 @@ impl Lower<'_> {
                 let (binder, slot) = self.holding(x, told);
                 let mut inner = env.clone();
                 inner.scope = self.typer.define(&env.scope, x, rhs);
-                inner.slots.push(slot);
+                self.name_binder(&binder, x, &inner.scope, inner.slots.len());
+                inner.slots.push_back(slot);
+                // (a local function is shown by its name)
+                if self.debug && lambda(rhs).is_some() {
+                    self.naming = Some((Rc::as_ptr(rhs), x.clone()));
+                }
                 let rest = self.term(&inner, body, k);
                 self.bound_to(env, rhs, binder, as_any, rest)
             }
@@ -1730,6 +1776,53 @@ impl Lower<'_> {
             }
             Core::Error => Statement::Error("this does not type check".into()),
         }
+    }
+
+    /// `s`, which `c` was lowered to, at `place`: unless `c` is what the
+    /// lowering opens up, a primitive applied, which is no step of its own.
+    fn positioned(&mut self, env: &Env, place: &Rc<Place>, c: &Rc<Core>, s: Statement) -> Statement {
+        if !self.debug {
+            return s;
+        }
+        // (a call that is of a primitive after all)
+        let (head, args) = applied_to(c);
+        let primitive = match &*head {
+            Core::Prim(_) => true,
+            Core::Var(i, _) => matches!(env.slots.len().checked_sub(i + 1).and_then(|l| env.slots.get(l)), Some(Slot::Prim(_))),
+            _ => false,
+        };
+        if place.call && primitive && !args.is_empty() {
+            return s;
+        }
+        let key = (place.file.package.clone(), place.file.name.clone());
+        let source = match self.source_places.get(&key) {
+            Some(i) => *i,
+            None => {
+                let symbol = Symbol { lang: "idyll".into(), package: place.file.package.clone(), path: vec![place.file.name.clone()] };
+                self.sources.push(Source { symbol, path: place.file.path.clone() });
+                let i = (self.sources.len() - 1) as u32;
+                self.source_places.insert(key, i);
+                i
+            }
+        };
+        let pos = Pos { source, start: place.start, end: place.end };
+        // (once, where a step and a call are the same, `double x = x + x`)
+        match s {
+            Statement::At(here, _) if here == pos => s,
+            s => Statement::At(pos, Box::new(s)),
+        }
+    }
+
+    /// What the source calls the binder `b` of the variable `x`, at `lvl` in
+    /// `scope`, and its type, if the program is to be debugged and `x` is a
+    /// name the source gave.
+    fn name_binder(&mut self, b: &Binder, x: &str, scope: &Scope, lvl: usize) {
+        if !self.debug || !shown_name(x) || lvl >= scope.len() {
+            return;
+        }
+        let ty = self.typer.var_type(scope, lvl);
+        let ty = self.typer.value_text(scope, &ty);
+        self.names.binders.insert(b.name.clone(), Shown { name: x.to_string(), ty });
     }
 
     /// `[x] = e`: the box's one field.
@@ -1953,6 +2046,8 @@ impl Lower<'_> {
 
     /// A term that is a value without computing anything, as a producer.
     fn value(&mut self, env: &Env, c: &Rc<Core>) -> Option<Producer> {
+        // (a value is no step: where it was written is nothing to it)
+        let c = c.unplaced();
         Some(match &**c {
             Core::Var(i, _) => match env.slots.get(env.slots.len().checked_sub(i + 1)?)? {
                 // one held as a value of its type is known to be here, or,
@@ -2004,14 +2099,23 @@ impl Lower<'_> {
         if let Some(t) = ty.as_ref().filter(|t| self.typer.type_binder(&env.scope, t).is_some()) {
             return self.generic_closure(env, c, &x, grade, t, &body);
         }
+        let named = match self.naming.take() {
+            Some((at, name)) if at == Rc::as_ptr(c) => Some(name),
+            _ => None,
+        };
         let mut inner = env.clone();
         let params = vec![self.bind_method_param(&mut inner, &x, grade, ty.as_ref(), false)];
         let row = self.row(&inner, &body);
         let k = self.name("k");
+        if let Some(name) = &named {
+            self.names.methods.insert(k.clone(), name.clone());
+        }
         self.answered(&inner, &body, &k);
         let s = match lambda(&body) {
             Some(_) => {
                 self.curried = Some(Rc::as_ptr(&body));
+                // (the closures it makes are the same function's)
+                self.naming = named.map(|name| (Rc::as_ptr(&body), name));
                 let s = self.term(&inner, &body, Consumer::Var(k.clone()));
                 self.curried = None;
                 s
@@ -2270,7 +2374,7 @@ impl Lower<'_> {
     /// out here for it.
     fn enclosed(&mut self, env: &Env, uses: Uses, symbol: &Symbol, of: Option<typer::Rep>) -> Enclosed {
         let uses = self.told(&env.scope, uses, env.slots.len());
-        let at = Env { slots: Vec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
+        let at = Env { slots: PVec::new(), scope: env.scope.clone(), fields: Vec::new(), effect_vars: env.effect_vars.clone(), keys: Vec::new(), made: env.made.clone(), erased: env.erased.clone() };
         let mut to = Enclosed { env: at, params: Vec::new(), rep_vars: Vec::new(), given: Vec::new(), bound: Vec::new(), rep_names: HashMap::new() };
         for (r, d, a) in &env.keys {
             let (dv, av) = self.carried(&mut to, d, a);
@@ -2301,6 +2405,7 @@ impl Lower<'_> {
                     }
                     let rep = self.renamed(&mut to, env, held);
                     let (binder, slot) = self.holding(&hint(v), Some(rep));
+                    self.name_binder(&binder, &hint(v), &env.scope, lvl);
                     if self.converted.contains(v) {
                         self.converted.insert(binder.name.clone());
                     }
@@ -2342,7 +2447,7 @@ impl Lower<'_> {
                 Slot::Resume(_) => Slot::Erased,
                 other => other.clone(),
             };
-            to.env.slots.push(slot);
+            to.env.slots.push_back(slot);
         }
         if let Some(r) = of.filter(|r| self.settled(&to.env, *r).is_none()) {
             let d = self.descriptor_of(env, r, &mut to.bound);
@@ -2458,7 +2563,7 @@ impl Lower<'_> {
                         this.converted_takes.insert(v.clone(), takes);
                         let mut inner = env.clone();
                         inner.scope = this.typer.bind_value(&env.scope, "given", &from);
-                        inner.slots.push(Slot::Var(v.clone(), Rep::Ptr));
+                        inner.slots.push_back(Slot::Var(v.clone(), Rep::Ptr));
                         let s = this.application(&inner, &c2, k);
                         Statement::Cut(q, Consumer::MuTilde(Binder { name: v, rep: Rep::Ptr }, Box::new(s)))
                     }
@@ -2608,7 +2713,7 @@ impl Lower<'_> {
             Some(ty) => self.typer.bind_value(&env.scope, "given", &ty),
             None => self.typer.define(&env.scope, "given", &args[j]),
         };
-        inner.slots.push(slot);
+        inner.slots.push_back(slot);
         let rest = self.application(&inner, &c, k);
         self.bound_to(env, &args[j], binder, as_any, rest)
     }
@@ -2616,7 +2721,7 @@ impl Lower<'_> {
     /// What `head` is given and gives back (see [`Typer::walk`]).
     fn walk(&mut self, env: &Env, head: &Rc<Core>, args: &[Rc<Core>]) -> Option<typer::Walk> {
         let converted: Vec<bool> = args.iter().map(|a| matches!(value_var(env, a), Some(v) if self.converted.contains(&v))).collect();
-        self.typer.walk(&env.scope, &there(env), &converted, head, args)
+        self.typer.walk(&env.scope, &|l| there(env, l), &converted, head, args)
     }
 
     /// The function `p`, of type `from` (in `env`), as one of type `to`,
@@ -2645,7 +2750,7 @@ impl Lower<'_> {
         let symbol = self.generic_symbol();
         let mut uses = Uses::default();
         for ty in [from, to] {
-            uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env).get(*l) == Some(&true)));
+            uses.values.extend(self.typer.variables_in(ty).into_iter().filter(|l| there(env, *l)));
         }
         uses.values.extend(self.learned.wants.get(&Owner::Part(Rc::new(symbol.clone()))).into_iter().flatten());
         let mut inside = self.enclosed(env, uses, &symbol, None);
@@ -2679,9 +2784,9 @@ impl Lower<'_> {
                 Slot::Var(x, rep)
             };
             out.scope = self.typer.bind_value(&out.scope, &name, &dom);
-            out.slots.push(Slot::Erased);
+            out.slots.push_back(Slot::Erased);
             inside.env.scope = out.scope.clone();
-            inside.env.slots.push(slot);
+            inside.env.slots.push_back(slot);
             (from, to) = (cod, cod2);
         }
         let (at, mut params, rep_vars) = (inside.env, inside.params, inside.rep_vars);
@@ -3833,7 +3938,7 @@ impl Lower<'_> {
                 Core::Runtime(Note::Erased, t) => t,
                 _ => a,
             };
-            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &there(env)) {
+            if *p == Param::Desc && wants.get(i) != Some(&true) && self.typer.computes(&env.scope, a, &|l| there(env, l)) {
                 let ty = self.typer.text(&env.scope, a);
                 self.not_lowered(&holds(&info.name, &ty, None));
             }
@@ -4002,21 +4107,21 @@ impl Lower<'_> {
                     Some(0) => {
                         let v = self.name(x);
                         fields.push(Binder { name: v.clone(), rep: Rep::Desc });
-                        inner.slots.push(Slot::Var(v, Rep::Desc));
+                        inner.slots.push_back(Slot::Var(v, Rep::Desc));
                         continue;
                     }
                     Some(_) => {
                         let (d, w) = (self.name(x), self.name("which"));
                         fields.push(Binder { name: d.clone(), rep: Rep::Desc });
                         fields.push(Binder { name: w.clone(), rep: Rep::I64 });
-                        inner.slots.push(Slot::Family(d, w));
+                        inner.slots.push_back(Slot::Family(d, w));
                         continue;
                     }
                     None => {}
                 }
                 if i < params || erased.get(i - params) == Some(&true) {
                     inner.made.push((inner.slots.len(), alt.name.clone()));
-                    inner.slots.push(Slot::Erased);
+                    inner.slots.push_back(Slot::Erased);
                     continue;
                 }
                 let v = self.name(x);
@@ -4027,8 +4132,10 @@ impl Lower<'_> {
                     Some(rep) if any && !same_as_any(&rep) => {
                         let b = self.name("b");
                         fields.push(Binder { name: b.clone(), rep: Rep::Any });
-                        out_of.push((b, Binder { name: v.clone(), rep: rep.clone() }));
-                        inner.slots.push(Slot::Var(v, rep));
+                        let bound = Binder { name: v.clone(), rep: rep.clone() };
+                        self.name_binder(&bound, x, &inner.scope, inner.slots.len());
+                        out_of.push((b, bound));
+                        inner.slots.push_back(Slot::Var(v, rep));
                     }
                     told => {
                         // (as it was put there, if that is as `any`, which is
@@ -4038,8 +4145,9 @@ impl Lower<'_> {
                             self.refuse(&inner, &ty, r);
                         }
                         let (binder, slot) = self.holding(x, told);
+                        self.name_binder(&binder, x, &inner.scope, inner.slots.len());
                         fields.push(binder);
-                        inner.slots.push(slot);
+                        inner.slots.push_back(slot);
                     }
                 }
             }
@@ -4078,7 +4186,7 @@ impl Lower<'_> {
                     None => self.typer.bind_unknown(&inner.scope, &x),
                 };
                 // (a type of its own that what it is given is of)
-                inner.slots.push(match told.iter().find(|t| t.0 == theirs + i) {
+                inner.slots.push_back(match told.iter().find(|t| t.0 == theirs + i) {
                     Some((_, n)) => {
                         let d = self.name(&x);
                         params.push(Binder { name: d.clone(), rep: Rep::Desc });
@@ -4118,7 +4226,7 @@ impl Lower<'_> {
                 Some(t) => self.typer.bind(&inner.scope, &x, t),
                 None => self.typer.bind_unknown(&inner.scope, &x),
             };
-            inner.slots.push(Slot::Resume(r.clone()));
+            inner.slots.push_back(Slot::Resume(r.clone()));
             if result {
                 self.boxed_resumes.insert(r.clone());
             }
@@ -4285,7 +4393,7 @@ impl Lower<'_> {
             }
             exports.push(Export { name, symbol, result });
         }
-        Program {
+        let mut program = Program {
             entry,
             answer,
             datas,
@@ -4299,7 +4407,20 @@ impl Lower<'_> {
                 self.defs.append(&mut self.keepers);
                 std::mem::take(&mut self.defs)
             },
+            sources: std::mem::take(&mut self.sources),
+            names: std::mem::take(&mut self.names),
+        };
+        // what each declaration is called, `double`, `Std.Collections.List.map`
+        if self.debug {
+            let package = self.own.clone().unwrap_or_else(|| self.package.clone());
+            let symbols: Vec<Symbol> = program.defs.iter().map(|d| d.symbol.clone()).chain(program.vals.iter().map(|v| v.symbol.clone())).collect();
+            for s in symbols {
+                if let Some(shown) = decl_name(&s, &package) {
+                    program.names.decls.insert(s, shown);
+                }
+            }
         }
+        program
     }
 }
 
@@ -4417,10 +4538,10 @@ fn erased_as(rep: Rep) -> Rep {
     }
 }
 
-/// Which of `env`'s variables are there when the program runs: one not
+/// Whether `env`'s variable at `lvl` is there when the program runs: one not
 /// passed to what is being lowered is, once that asks for it.
-fn there(env: &Env) -> Vec<bool> {
-    env.slots.iter().map(|s| !matches!(s, Slot::Erased | Slot::TypeVar(None, _) | Slot::Resume(_))).collect()
+fn there(env: &Env, lvl: usize) -> bool {
+    env.slots.get(lvl).is_some_and(|s| !matches!(s, Slot::Erased | Slot::TypeVar(None, _) | Slot::Resume(_)))
 }
 
 /// A variable's name without its number: what another like it is named for.
@@ -4450,10 +4571,11 @@ fn lambda_count(c: &Rc<Core>) -> usize {
 
 fn applied_to(c: &Rc<Core>) -> (Rc<Core>, Vec<Rc<Core>>) {
     let mut args = Vec::new();
-    let mut head = c.clone();
+    // (through where it was written: see `Note::At`)
+    let mut head = c.unplaced().clone();
     while let Core::App(f, a) = &*head {
         args.push(a.clone());
-        head = f.clone();
+        head = f.unplaced().clone();
     }
     args.reverse();
     (head, args)
@@ -4506,6 +4628,43 @@ fn reads_stored(n: Native) -> bool {
 /// A lambda's variable, the variable's grade if a constant, its type if
 /// noted, and the lambda's body.
 type Lambda = (String, Option<Grade>, Option<Rc<Core>>, Rc<Core>);
+
+/// Whether a term has positions in it: whether the program it is of was
+/// built to be debugged.
+fn placed(c: &Rc<Core>) -> bool {
+    let mut found = false;
+    let mut todo = vec![c.clone()];
+    while let Some(c) = todo.pop() {
+        if let Core::Runtime(Note::At(_), _) = &*c {
+            found = true;
+            break;
+        }
+        c.each_child(&mut |k| todo.push(k.clone()));
+    }
+    found
+}
+
+/// What a debugger shows a declaration of the symbol `s` as: its Idyll
+/// name, `double` in the program's own package (`package`) and the
+/// prelude, and with its package's elsewhere, `Std.Collections.List.map`.
+/// None for one the compiler made (`#entry`, a copy, a `#show`).
+fn decl_name(s: &Symbol, package: &str) -> Option<String> {
+    if s.path.iter().any(|seg| seg.starts_with('#')) {
+        return None;
+    }
+    let path = s.path.join(".");
+    let unversioned = |p: &str| p.split('@').next().unwrap_or(p).to_string();
+    Some(match unversioned(&s.package) {
+        p if p == unversioned(package) || p == "Prelude" => path,
+        p => format!("{p}.{path}"),
+    })
+}
+
+/// Whether `x` is a name the source gave a variable, to show it by: not one
+/// the compiler made.
+fn shown_name(x: &str) -> bool {
+    x.starts_with(|c: char| c.is_alphabetic() || c == '_') && x != "_" && !x.contains('#')
+}
 
 /// A lambda, through the note on it.
 fn lambda(c: &Rc<Core>) -> Option<Lambda> {
@@ -4746,6 +4905,7 @@ fn resumed_with(c: &Rc<Core>, d: usize, dom: &Rc<Core>) -> Option<Rc<Core>> {
     };
     match &**c {
         Core::Runtime(Note::Has(_), e) => resumed_with(e, d, dom),
+        Core::Runtime(Note::At(place), e) => resumed_with(e, d, dom).map(|given| Rc::new(Core::Runtime(Note::At(place.clone()), given))),
         // (one whose constructor its type forces has one way through)
         Core::Runtime(Note::Forced, e) => match &**e {
             Core::Case(scrutinee, alts) => {

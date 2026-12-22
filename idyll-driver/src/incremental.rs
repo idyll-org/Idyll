@@ -31,10 +31,11 @@
 //! The prelude is not kept here: it is checked with every package, and named
 //! the same in each.
 //!
-//! What is written is only ever a package that compiled without a diagnostic,
-//! against dependencies that did too, so that a build with errors reports them
-//! every time. A file that cannot be read, is from another compiler or does
-//! not match is simply compiled over.
+//! What is written is only ever a package that compiled without an error, so
+//! that a build with errors reports them every time. Its warnings are written
+//! with it, with the sources they point into, and a build that reads it back
+//! reports them again, as compiling it would have. A file that cannot be
+//! read, is from another compiler or does not match is simply compiled over.
 
 use crate::package::Package;
 use crate::profile::Profile;
@@ -51,8 +52,15 @@ pub fn align(floor: usize) -> usize {
 }
 
 /// What a saved package starts with, so that some other file is not taken for
-/// one.
-const MAGIC: &[u8; 8] = b"IDLPKG\x00\x01";
+/// one: with its warnings since the second.
+const MAGIC: &[u8; 8] = b"IDLPKG\x00\x02";
+
+/// What a saved part of a package starts with: a part is only saved without
+/// a diagnostic, so there are none to keep.
+const PART_MAGIC: &[u8; 8] = b"IDLPKG\x00\x01";
+
+/// A package's warnings, and the files they point into.
+pub type Warnings = (Vec<idyllic_diagnostics::Diagnostic>, idyllic_span::SourceMap);
 
 /// Where the compiled packages of one build configuration live:
 /// `target/<profile>/incremental`.
@@ -73,16 +81,27 @@ impl Cache {
     }
 
     /// The package known as `ident` saved with `fingerprint`, if there is
-    /// one.  (Known by who it is, `Json@1.2.0`, so that two versions of one
-    /// package in a build keep a file each.)
-    pub fn load(&self, ident: &str, fingerprint: u64) -> Option<CompiledPackage> {
-        read(&self.dir.join(format!("{ident}.ipk")), fingerprint)
+    /// one, with the warnings compiling it gave.  (Known by who it is,
+    /// `Json@1.2.0`, so that two versions of one package in a build keep a
+    /// file each.)
+    pub fn load(&self, ident: &str, fingerprint: u64) -> Option<(CompiledPackage, Warnings)> {
+        let payload = read(&self.dir.join(format!("{ident}.ipk")), MAGIC, fingerprint)?;
+        let (package, warnings): (CompiledPackage, Warnings) = postcard::from_bytes(&payload).ok()?;
+        unchanged(&package).then_some((package, warnings))
     }
 
-    /// Save `package` under `fingerprint`. Best effort: a build that cannot
-    /// write its cache has still built.
-    pub fn store(&self, ident: &str, package: &CompiledPackage, fingerprint: u64) {
-        write(&self.dir.join(format!("{ident}.ipk")), package, fingerprint);
+    /// Save `package` under `fingerprint`, with the warnings compiling it
+    /// gave (none but warnings: a package with an error is not saved). Best
+    /// effort: a build that cannot write its cache has still built.
+    pub fn store(&self, ident: &str, package: &CompiledPackage, warnings: &Warnings, fingerprint: u64) {
+        debug_assert!(!warnings.0.iter().any(idyllic_diagnostics::Diagnostic::is_error));
+        // (the sources only for what points into them)
+        let empty = idyllic_span::SourceMap::default();
+        let sources = if warnings.0.is_empty() { &empty } else { &warnings.1 };
+        let Ok(payload) = postcard::to_stdvec(&(package, &warnings.0, sources)) else {
+            return;
+        };
+        write(&self.dir.join(format!("{ident}.ipk")), MAGIC, &payload, fingerprint);
     }
 }
 
@@ -103,11 +122,14 @@ impl idyllic::pipeline::PartStore for Parts<'_> {
     }
 
     fn load(&self, id: &str, key: u64) -> Option<CompiledPackage> {
-        read(&self.part_file(id), key)
+        let part: CompiledPackage = postcard::from_bytes(&read(&self.part_file(id), PART_MAGIC, key)?).ok()?;
+        unchanged(&part).then_some(part)
     }
 
     fn store(&self, id: &str, key: u64, part: &CompiledPackage) {
-        write(&self.part_file(id), part, key);
+        if let Ok(payload) = postcard::to_stdvec(part) {
+            write(&self.part_file(id), PART_MAGIC, &payload, key);
+        }
     }
 }
 
@@ -173,30 +195,32 @@ fn prune(dir: &Path) {
     }
 }
 
-/// The package saved at `path`, if it was saved with `fingerprint`.
-fn read(path: &Path, fingerprint: u64) -> Option<CompiledPackage> {
+/// Whether the files `package` embedded with `includeStr` still read as they
+/// did. They are inputs the fingerprint could not have known about: which
+/// files a module embeds is only clear once it has been renamed. They are
+/// checked here instead, so that editing one is a rebuild, as editing the
+/// module itself is.
+fn unchanged(package: &CompiledPackage) -> bool {
+    idyllic::pipeline::embedded_unchanged(package)
+}
+
+/// What was saved at `path`, if it was saved as `magic` says with
+/// `fingerprint`.
+fn read(path: &Path, magic: &[u8; 8], fingerprint: u64) -> Option<Vec<u8>> {
     let bytes = std::fs::read(path).ok()?;
-    let rest = bytes.strip_prefix(MAGIC)?;
+    let rest = bytes.strip_prefix(magic)?;
     let (saved, payload) = rest.split_first_chunk::<8>()?;
     if u64::from_le_bytes(*saved) != fingerprint {
         return None;
     }
-    let package: CompiledPackage = postcard::from_bytes(payload).ok()?;
-    // A file embedded with `includeStr` is an input the fingerprint could
-    // not have known about: which files a module embeds is only clear once
-    // it has been renamed. They are checked here instead, so that editing
-    // one is a rebuild, as editing the module itself is.
-    idyllic::pipeline::embedded_unchanged(&package).then_some(package)
+    Some(payload.to_vec())
 }
 
-fn write(path: &Path, package: &CompiledPackage, fingerprint: u64) {
-    let Ok(payload) = postcard::to_stdvec(package) else {
-        return;
-    };
-    let mut bytes = Vec::with_capacity(MAGIC.len() + 8 + payload.len());
-    bytes.extend_from_slice(MAGIC);
+fn write(path: &Path, magic: &[u8; 8], payload: &[u8], fingerprint: u64) {
+    let mut bytes = Vec::with_capacity(magic.len() + 8 + payload.len());
+    bytes.extend_from_slice(magic);
     bytes.extend_from_slice(&fingerprint.to_le_bytes());
-    bytes.extend_from_slice(&payload);
+    bytes.extend_from_slice(payload);
     if let Some(dir) = path.parent()
         && std::fs::create_dir_all(dir).is_err()
     {

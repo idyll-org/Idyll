@@ -33,7 +33,7 @@ fn diags(out: &pipeline::Output) -> Vec<String> {
 
 /// The package of derives these programs use.
 fn derives() -> CompiledPackage {
-    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false, debug_info: None };
     let out = pipeline::compile_package_with(&package("Derives", DERIVES), deps, &OPTIONS);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     out.checked.and_then(|c| c.compiled).expect("a package that checks is compiled")
@@ -43,7 +43,7 @@ fn derives() -> CompiledPackage {
 /// checked.
 fn compile(root: &str) -> (pipeline::Output, Option<CompiledPackage>, CompiledPackage) {
     let lib = derives();
-    let deps = Deps { all: &[&lib], direct: &[("Derives", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[&lib], direct: &[("Derives", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None };
     let mut out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
     let compiled = out.checked.take().and_then(|c| c.compiled);
     (out, compiled, lib)
@@ -224,3 +224,13 @@ fn attributes_are_kept_only_for_a_derive() {
     let builtin = errors("@derive(PartialEq)\ndata T = @label(\"a\") A\n\n1\n");
     assert!(builtin[0].contains("@label is not an attribute Idyll reads"), "{builtin:#?}");
 }
+
+#[test]
+fn reflect_is_a_derive_of_the_standard_library() {
+    let src = "use Std.Macro (deriveReflect)\nuse Std.Macro as M\n\n\
+               @derive(Reflect, PartialEq)\n\
+               data Shape a = Dot | Circle Int | Box a (List a)\n\n\
+               (M.readDatum (M.datumOf (Shape.Box \"lid\" (\"a\" :: Nil))) == Ok (Shape.Box \"lid\" (\"a\" :: Nil)), case (M.readDatum (M.Datum.Tag \"Circle\" Nil) : Result String (Shape Int)) of { Ok s -> \"read\"; Err e -> e })\n";
+    assert_eq!(value(src), "(True, \"expected a Shape, not Circle\")");
+}
+
