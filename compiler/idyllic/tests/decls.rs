@@ -224,6 +224,21 @@ fn quantified_variables_scope_over_the_equation() {
     );
     // and a pattern may shadow one
     ok("k : {a : Type} -> a -> a\nk a = a\n", &["k : {a : Type} -> (_ : [1] a) -> a"], None);
+    // but only as a value: in a type, a type variable's name is the type
+    // variable, as it is nowhere else a value could be
+    ok(
+        "firstOr : {m : Type} -> m -> Maybe m -> m\n\
+         firstOr d x = case x of\n  Just m -> (\\(acc : m) -> acc) m\n  Nothing -> d\n\n\
+         firstOr 0 (Just 4)\n",
+        &["firstOr : {m : Type} -> (_ : [0..1] m) -> Maybe m -> m"],
+        Some("Int"),
+    );
+    // the same of one the signature binds for you
+    ok(
+        "keep : m -> Maybe m -> m\nkeep d x = case x of\n  Just m -> (m : m)\n  Nothing -> d\n",
+        &["keep : {m : Type} -> (_ : [0..1] m) -> (_ : [1] Maybe m) -> m"],
+        None,
+    );
 }
 
 #[test]

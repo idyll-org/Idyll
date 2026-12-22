@@ -55,7 +55,44 @@ subtype t l actual0 expected0 =
     (VComp a e1, VComp b e2) -> subtype t l a b and effectsFit t l e1 e2
     (VFlex m sp, VComp b e) -> unify t l actual expected
     (a, VComp b e) -> subtype t l actual b
+    -- A data type holds what its parameters are where it uses them strictly
+    -- positively, so one of it fits where the same type is wanted with a
+    -- parameter its own fits; so does an array, never changed in place.
+    (VOpaque u n sa, VOpaque v n2 sb) ->
+      if u == v and V.lengthL sa == V.lengthL sb and holdsItsParams t u and allApps sa and allApps sb then
+        subtypeArgs t l (case M.lookup u (getRef t.positiveParams) of { Just ps -> ps; Nothing -> Nil }) sa sb
+      else unify t l actual expected
     _ -> unify t l actual expected
+
+-- Whether subtyping looks inside a type: a function's, a computation's, a
+-- universe, or one of a type that holds its parameters. Anything else is
+-- unified as it is written, so that an instance keeps its name.
+widens : (t : Tc) -> (v : Value) -> Bool ! Checks
+widens t v = case force t v of
+  VPi n i g it d c -> True
+  VComp a e -> True
+  VType k -> True
+  VOpaque u n sp -> holdsItsParams t u
+  _ -> False
+
+-- Whether a type constructor holds what its parameters are, and no more: a
+-- data type, or an array.
+holdsItsParams : (t : Tc) -> (u : Int) -> Bool ! Checks
+holdsItsParams t u = M.member u (getRef t.datas) or M.lookup u (getRef t.natives) == Just "Array"
+
+allApps : (sp : List Elim) -> Bool
+allApps Nil = True
+allApps (EApp a :: rest) = allApps rest
+allApps (e :: rest) = False
+
+-- Each argument fits its counterpart: by subtyping where the parameter is
+-- held strictly positively, and the same otherwise.
+subtypeArgs : (t : Tc) -> (l : Int) -> (positive : List Bool) -> (sa : List Elim) -> (sb : List Elim) -> Bool ! Checks
+subtypeArgs t l ps (EApp x :: ra) (EApp y :: rb) =
+  let here = (case ps of { p :: more -> p; Nil -> False }) in
+  let rest = (case ps of { p :: more -> more; Nil -> Nil }) in
+  (if here and widens t x and widens t y then subtype t l x y else unify t l x y) and subtypeArgs t l rest ra rb
+subtypeArgs t l ps sa sb = True
 
 isEffectKind : (v : Value) -> Bool
 isEffectKind (VLitTy b) = b == C.bEffect
@@ -150,6 +187,30 @@ anyError (v :: rest) = anyError rest
 @pub
 rowIsEmptyV : (t : Tc) -> (r : Value) -> Bool ! Checks
 rowIsEmptyV t r = V.rowIsEmpty (rowParts t r)
+
+-- A row has one effect of each head: two with the same head (`State ?s`
+-- and `State Int`) are the same effect, their parameters made one; `False`
+-- if two cannot be (`State String` and `State Int`), as an operation is told
+-- apart by its name and not by its effect's parameters.
+@pub
+oneOfEach : (t : Tc) -> (l : Int) -> (r : Value) -> Bool ! Checks
+oneOfEach t l r =
+  if rowHasError t r then True
+  else eachOnce t l (secondsOf (V.rowLabels (rowParts t r)))
+
+eachOnce : (t : Tc) -> (l : Int) -> (vs : List Value) -> Bool ! Checks
+eachOnce t l Nil = True
+eachOnce t l (x :: rest) = case effectHead t x of
+  Nothing -> eachOnce t l rest
+  Just h -> if sameOnes t l h x rest then eachOnce t l rest else False
+
+sameOnes : (t : Tc) -> (l : Int) -> (h : (Bool, Int)) -> (x : Value) -> (ys : List Value) -> Bool ! Checks
+sameOnes t l h x Nil = True
+sameOnes t l (b, u) x (y :: rest) = case effectHead t y of
+  Just (b2, u2) ->
+    if b == b2 and u == u2 then (if unify t l x y then sameOnes t l (b, u) x rest else False)
+    else sameOnes t l (b, u) x rest
+  Nothing -> sameOnes t l (b, u) x rest
 
 -- A new row variable beside `tail`, one still to be found, made where it
 -- was.
