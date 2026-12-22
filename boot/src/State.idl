@@ -54,9 +54,12 @@ data Info = Bound | Defined | Hidden
 use Info.*
 
 -- One slot of the context: what it is, its name, type, the unique its uses
--- are charged to, its grade where known, whether a search may find it.
+-- are charged to, its grade where known, whether a search may find it, and
+-- for a slot a `let` defined, the term it was defined by (in the context of
+-- the slots before it), which matching evaluates again rather than read its
+-- value back (see `refine` in Elab.idl).
 @pub
-record Binder = { bInfo : Info, bName : String, bTy : Value, bKey : Maybe Int, bGrade : Maybe Value, bAuto : Bool }
+record Binder = { bInfo : Info, bName : String, bTy : Value, bKey : Maybe Int, bGrade : Maybe Value, bAuto : Bool, bDef : Maybe Core }
 
 -- How a name is referred to: a slot, by level; or a constant (a recursive
 -- definition, a data type, a constructor) with its type.
@@ -561,13 +564,13 @@ unknownInfo Defined = False
 binderAt : (ctx : Ctx) -> (l : Int) -> Binder ! Div
 binderAt ctx l = case M.lookup l ctx.binders of
   Just b -> b
-  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = VError, bKey = Nothing, bGrade = Nothing, bAuto = False }
+  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = VError, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
 
 -- The same with one slot more, of no name.
 @pub
 grow : (ctx : Ctx) -> (hint : String) -> (ty : Value) -> (info : Info) -> (value : Value) -> Ctx
 grow ctx hint ty info value =
-  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ctx.binders, names = ctx.names, splits = ctx.splits,
+  Ctx { lvl = ctx.lvl + 1, env = value :: ctx.env, binders = M.insert ctx.lvl (Binder { bInfo = info, bName = hint, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }) ctx.binders, names = ctx.names, splits = ctx.splits,
     bound = if unknownInfo info then ctx.lvl :: ctx.bound else ctx.bound, idEnv = V.vvar ctx.lvl hint :: ctx.idEnv }
 
 @pub
@@ -614,6 +617,14 @@ autoBound ctx =
 @pub
 define : (ctx : Ctx) -> (u : Int) -> (text : String) -> (ty : Value) -> (value : Value) -> Ctx ! Div
 define ctx u text ty value = extend ctx (if u < 0 then Nothing else Just u) text ty Defined value
+
+-- The same, by the term `def` (here) that `value` is the value of.
+@pub
+defineBy : (ctx : Ctx) -> (u : Int) -> (text : String) -> (ty : Value) -> (value : Value) -> (def : Core) -> Ctx ! Div
+defineBy ctx u text ty value def =
+  let next = define ctx u text ty value in
+  let b = binderAt next ctx.lvl in
+  { next | binders = M.insert ctx.lvl { b | bDef = Just def } next.binders }
 
 -- A definition whose value the types may not know.
 @pub
@@ -692,7 +703,7 @@ pushAll ts ((x, ty) :: rest) = pushAll (typesPush ts x ty) rest
 -- One more slot, the innermost.
 @pub
 typesPush : (ts : Types) -> (x : String) -> (ty : Value) -> Types
-typesPush ts x ty = Types { tyCount = ts.tyCount + 1, tySlots = M.insert ts.tyCount (Binder { bInfo = Bound, bName = x, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False }) ts.tySlots }
+typesPush ts x ty = Types { tyCount = ts.tyCount + 1, tySlots = M.insert ts.tyCount (Binder { bInfo = Bound, bName = x, bTy = ty, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }) ts.tySlots }
 
 typesFrom : (ctx : Ctx) -> (l : Int) -> List (String, Value) ! Div
 typesFrom ctx l = if l >= ctx.lvl then Nil else (let b = binderAt ctx l in (b.bName, b.bTy) :: typesFrom ctx (l + 1))
