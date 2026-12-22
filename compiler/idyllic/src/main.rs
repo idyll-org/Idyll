@@ -30,6 +30,12 @@ struct Cli {
     #[arg(long)]
     cut: bool,
 
+    /// Build the program to be debugged: its Cut says where each step of
+    /// it was written, and what the source calls its names (see `--cut`).
+    /// It runs as it would without.
+    #[arg(long)]
+    debug_info: bool,
+
     /// Run it as native code, built by Silo, rather than on Glade.
     #[arg(long)]
     release: bool,
@@ -104,6 +110,16 @@ fn load(path: &Path, linear: bool) -> Result<pipeline::PackageSource, String> {
     Ok(package)
 }
 
+/// With `--debug-info`, the directory the program's files are named from:
+/// a package's own, or a lone file's.
+fn debug_dir(path: &Path, cli: &Cli) -> Option<PathBuf> {
+    if !cli.debug_info {
+        return None;
+    }
+    let dir = if path.is_dir() { path.to_path_buf() } else { path.parent().filter(|p| !p.as_os_str().is_empty()).map_or_else(|| PathBuf::from("."), Path::to_path_buf) };
+    Some(dir)
+}
+
 fn extract_file(path: &Path, dir: &Path, opts: &Options, cli: &Cli) -> ExitCode {
     let package = match load(path, cli.linear) {
         Ok(package) => package,
@@ -137,7 +153,10 @@ fn compile_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let out = pipeline::compile_package(&package, opts);
+    let out = match debug_dir(path, cli) {
+        Some(dir) => pipeline::compile_debuggable(&package, &dir, opts),
+        None => pipeline::compile_package(&package, opts),
+    };
     eprint!("{}", idyllic_diagnostics::render_map(&out.diagnostics, &out.sources, opts.style));
     let fail = |why: String| {
         eprintln!("error: {why}");
@@ -175,7 +194,10 @@ fn check_file(path: &Path, opts: &Options, cli: &Cli) -> ExitCode {
         }
     };
     let runtime = if cli.release { idyllic::runtime::Runtime::Silo } else { idyllic::runtime::Runtime::Glade };
-    let out = pipeline::run_package_on(&package, opts, cli.args.clone(), runtime);
+    let out = match debug_dir(path, cli) {
+        Some(dir) => pipeline::run_debuggable(&package, &dir, opts, cli.args.clone(), runtime),
+        None => pipeline::run_package_on(&package, opts, cli.args.clone(), runtime),
+    };
     if let Some(report) = out.cut_report().filter(|_| cli.cut) {
         print!("{report}");
     }

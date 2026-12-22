@@ -866,6 +866,101 @@ impl Checker {
         Rc::new(Core::Runtime(Note::Binds { grade: self.constant(grade), ty }, lam))
     }
 
+    /// `core`, at where `node` was written, if this is a program built to be
+    /// debugged (see [`Note::At`]) and `core` is somewhere a step stops: a
+    /// value computed at run time, of type `ty` in `lvl`, and not a function
+    /// (a function's body is placed itself) or a type.
+    pub(super) fn placed(&self, lvl: Lvl, node: NodeId, core: Rc<Core>, ty: &VTy) -> Rc<Core> {
+        let Some(place) = self.places.as_ref().and_then(|p| p.place(node)) else { return core };
+        if !self.steps_at(&core) || self.makes_type(lvl, ty) {
+            return core;
+        }
+        at(place, core)
+    }
+
+    /// [`Self::placed`], for a call.
+    fn placed_as_call(&self, lvl: Lvl, node: NodeId, core: Rc<Core>, ty: &VTy) -> Rc<Core> {
+        let Some(place) = self.places.as_ref().and_then(|p| p.place(node)) else { return core };
+        if !self.steps_at(&core) || self.makes_type(lvl, ty) {
+            return core;
+        }
+        at(Rc::new(super::core::Place { call: true, ..(*place).clone() }), core)
+    }
+
+    /// The same, at where `node` was written, for the body of a function:
+    /// under its leading lambdas, of what calling it with all of them gives.
+    pub(super) fn placed_body(&self, lvl: Lvl, node: NodeId, core: Rc<Core>, ty: &VTy) -> Rc<Core> {
+        if self.places.is_none() || self.makes_type(lvl, ty) {
+            return core;
+        }
+        let Some(place) = self.places.as_ref().and_then(|p| p.place(node)) else { return core };
+        fn go(c: &Rc<Core>, place: &Rc<super::core::Place>) -> Rc<Core> {
+            match &**c {
+                Core::Lam(x, body) => Rc::new(Core::Lam(x.clone(), go(body, place))),
+                Core::Runtime(n @ Note::Binds { .. }, inner) if matches!(**inner, Core::Lam(..)) => Rc::new(Core::Runtime(n.clone(), go(inner, place))),
+                Core::Error => c.clone(),
+                _ => at(place.clone(), c.clone()),
+            }
+        }
+        go(&core, &place)
+    }
+
+    /// A definition's right side, `rhs` of type `ty`, at where it was written
+    /// (see [`Note::At`]): a function's body under its parameters; a
+    /// top-level value's, or a local `let`'s, if it computes.
+    fn placed_definition(&self, lvl: Lvl, b: &hir::Bind, rhs: Rc<Core>, ty: &VTy) -> Rc<Core> {
+        if self.places.is_none() {
+            return rhs;
+        }
+        let function = match &*rhs {
+            Core::Lam(..) => true,
+            Core::Runtime(Note::Binds { .. }, inner) => matches!(**inner, Core::Lam(..)),
+            _ => false,
+        };
+        if function {
+            return self.placed_body(lvl, body_of(&b.rhs), rhs, ty);
+        }
+        if !self.computes(&rhs) {
+            return rhs;
+        }
+        // (a top-level value is shown by its body, a `let` by the whole of
+        // it, `x = f y`)
+        let node = if self.lets == 0 { b.rhs.id } else { b.id };
+        self.placed(lvl, node, rhs, ty)
+    }
+
+    /// Whether `core` is something a step may stop at: not a function, not
+    /// placed already, and not something that went wrong.
+    fn steps_at(&self, core: &Rc<Core>) -> bool {
+        match &**core {
+            Core::Lam(..) | Core::Error | Core::Runtime(Note::Erased, _) => false,
+            Core::Runtime(Note::Binds { .. }, inner) => !matches!(**inner, Core::Lam(..)),
+            _ => true,
+        }
+    }
+
+    /// Whether a value of type `ty` (in `lvl`) is a type, a grade or an
+    /// effect, or a function that makes one: nothing a program runs.
+    pub(super) fn makes_type(&self, lvl: Lvl, ty: &VTy) -> bool {
+        let mut ty = ty.clone();
+        for i in 0.. {
+            let forced = self.force(ty.clone());
+            match &*forced {
+                Value::Type(_) | Value::LitTy(Builtin::Grade | Builtin::Effect) => return true,
+                Value::Pi { name, cod, .. } if i < 64 => ty = self.split_comp(self.apply(cod, vvar(lvl + i, name.clone()))).0,
+                Value::Comp(t, _) => ty = t.clone(),
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    /// Whether `core` computes: whether it is more than a value already made
+    /// (a variable, a literal, a function, a constructor of such).
+    pub(super) fn computes(&self, core: &Rc<Core>) -> bool {
+        !core.is_pure_value(&|u| self.ctors.contains_key(&u))
+    }
+
     /// Something supplied `grade` times.  Zero times means it is never looked
     /// at, and the backend is told not to compute it: this is where erasure
     /// stops being a promise and becomes a fact.
@@ -1467,6 +1562,7 @@ impl Checker {
                         (rhs, vsig, usage, Some(allowed))
                     }
                 };
+                let rhs = self.placed_definition(ctx.lvl, b, rhs, &ty);
                 // what its overloaded names mean, once all of it is checked
                 let rhs = if self.lets == 0 {
                     self.settle_deferred();
@@ -1557,6 +1653,7 @@ impl Checker {
                         Some(sig) => self.check_against_sig(&ctx_rec, &b.rhs, sig, ty.value.clone(), ty.bound),
                         None => self.check(&ctx_rec, &b.rhs, ty.value.clone()),
                     };
+                    let core = self.placed_definition(ctx_rec.lvl, b, core, &ty.value);
                     // a constant has no effects for what uses it to have: an
                     // instance, say, whose field aborts (a function's are
                     // its type's)
@@ -1807,9 +1904,11 @@ impl Checker {
     /// its implicit binders; the places that need a function or a particular type
     /// insert them.
     pub(super) fn infer(&mut self, ctx: &Ctx, t: &hir::Term) -> (Rc<Core>, VTy, Usage) {
+        // (the function of an application is no call of its own)
+        let head = std::mem::take(&mut self.in_head);
         // headed by a name with several meanings: the one that fits
         if let Some(elaborated) = self.overloaded(ctx, t, None) {
-            return elaborated;
+            return self.placed_call(ctx, t, head, elaborated);
         }
         let nid = t.id;
         let err = || (Rc::new(Core::Error), Rc::new(Value::Error), Usage::unknown());
@@ -1901,7 +2000,10 @@ impl Checker {
                         let (c, _, _, usage) = self.infer_type(ctx, f);
                         (c, universe(0), usage)
                     }
-                    _ => self.infer(ctx, f),
+                    _ => {
+                        self.in_head = true;
+                        self.infer(ctx, f)
+                    }
                 };
                 let (f_c, f_ty) = self.insert(ctx, f.id, f_c, f_ty, &mut f_usage);
                 match (&*f_ty, &a.kind) {
@@ -1944,6 +2046,7 @@ impl Checker {
             // `f {a}`: `f`'s next implicit argument is `a`, rather than one
             // worked out
             TermKind::ImplicitApp(f, a) => {
+                self.in_head = true;
                 let (f_c, f_ty, f_usage) = self.infer(ctx, f);
                 match &*self.force(f_ty.clone()) {
                     Value::Pi { icit: Icit::Implicit, .. } => self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a),
@@ -1959,6 +2062,7 @@ impl Checker {
             // searched for; the implicit ones before it are worked out
             TermKind::AutoApp(f, a) => {
                 self.auto_given = matches!(f.kind, TermKind::App(..));
+                self.in_head = true;
                 let (f_c, f_ty, mut f_usage) = self.infer(ctx, f);
                 self.auto_given = false;
                 let (f_c, f_ty) = self.insert_implicit(ctx, f.id, f_c, f_ty, &mut f_usage);
@@ -2155,7 +2259,33 @@ impl Checker {
                 (c, ty, Usage::none())
             }
         };
+        let result = self.placed_call(ctx, t, head, result);
         self.recorded(ctx, nid, result)
+    }
+
+    /// An application elaborated, at where it was written if it is a call
+    /// (see [`Note::At`]): the whole of one, not the function of another,
+    /// and not of a constructor or a primitive, which the lowering opens up.
+    fn placed_call(&self, ctx: &Ctx, t: &hir::Term, head: bool, (core, ty, usage): (Rc<Core>, VTy, Usage)) -> (Rc<Core>, VTy, Usage) {
+        if self.places.is_none() || head || !matches!(t.kind, TermKind::App(..) | TermKind::ImplicitApp(..) | TermKind::AutoApp(..)) {
+            return (core, ty, usage);
+        }
+        let mut f = &core;
+        let mut applied = false;
+        while let Core::App(g, _) = &**f {
+            f = g;
+            applied = true;
+        }
+        let opened = match &**f {
+            Core::Prim(_) => true,
+            Core::Opaque(u, _) => self.ctors.contains_key(u),
+            _ => false,
+        };
+        if !applied || opened {
+            return (core, ty, usage);
+        }
+        let core = self.placed_as_call(ctx.lvl, t.id, core, &ty);
+        (core, ty, usage)
     }
 
     /// `f a`, for an `f` already elaborated at `node`, with its implicit
@@ -2240,13 +2370,7 @@ impl Checker {
                 // and calling it has its effects
                 let (result, effects) = self.split_comp(self.apply(&cod, a_v));
                 // (a constructor's, a record's field)
-                let built = {
-                    let mut head = &f_c;
-                    while let Core::App(f, _) = &**head {
-                        head = f;
-                    }
-                    matches!(&**head, Core::Opaque(u, _) if self.ctors.contains_key(u))
-                };
+                let built = matches!(&**head_of(&f_c), Core::Opaque(u, _) if self.ctors.contains_key(u));
                 let charged = if is_type && built { Poly::constant(Grade::ZERO) } else { self.to_poly(grade.clone()) };
                 let usage = f_usage + a_usage.scale(&charged) + Usage::effect(effects);
                 (Rc::new(Core::App(f_c, self.argument(&grade, a_c))), result, usage)
@@ -2327,7 +2451,8 @@ impl Checker {
         // headed by a name with several meanings: the one that fits (once
         // an implicit function wanted has bound its argument)
         if !matches!(&*expected, Value::Pi { icit: Icit::Implicit | Icit::Auto, .. }) {
-            if let Some((core, _, usage)) = self.overloaded(ctx, t, Some(&expected)) {
+            if let Some(elaborated) = self.overloaded(ctx, t, Some(&expected)) {
+                let (core, _, usage) = self.placed_call(ctx, t, false, elaborated);
                 return (core, usage);
             }
         }
@@ -2980,6 +3105,37 @@ impl Checker {
 /// lambdas, or its clauses' patterns. Only those of its signature's arrows
 /// are its parameters, whose grades may be worked out from it; a function
 /// it returns is a value, whose type is as written.
+/// `core` at `place`. Where it is at the same place already, once: as a
+/// step, if either is one (a function's body that is a call of a primitive,
+/// `double x = x + x`, is a step all the same).
+fn at(place: Rc<super::core::Place>, core: Rc<Core>) -> Rc<Core> {
+    if let Core::Runtime(Note::At(here), inner) = &*core {
+        if (here.file.clone(), here.start, here.end) == (place.file.clone(), place.start, place.end) {
+            return match here.call && !place.call {
+                true => Rc::new(Core::Runtime(Note::At(place), inner.clone())),
+                false => core,
+            };
+        }
+    }
+    Rc::new(Core::Runtime(Note::At(place), core))
+}
+
+/// What of a function's right side is its body: under its lambdas, and
+/// the one equation's right side if it has one.
+fn body_of(rhs: &hir::Term) -> NodeId {
+    let mut t = rhs;
+    loop {
+        match &t.kind {
+            TermKind::Lam(_, _, _, body) => t = body,
+            TermKind::Match(clauses) => match clauses.as_slice() {
+                [hir::Clause { rhs: hir::Rhs::Plain(e), .. }] => return e.id,
+                _ => return t.id,
+            },
+            _ => return t.id,
+        }
+    }
+}
+
 fn parameters(rhs: &hir::Term) -> usize {
     match &rhs.kind {
         TermKind::Lam(_, _, _, body) => 1 + parameters(body),
@@ -3080,9 +3236,11 @@ fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
 }
 
 /// What an application is of.
-pub(super) fn head_of(mut c: &Rc<Core>) -> &Rc<Core> {
+pub(super) fn head_of(c: &Rc<Core>) -> &Rc<Core> {
+    // (through where a call was written: see `Note::At`)
+    let mut c = c.unplaced();
     while let Core::App(f, _) = &**c {
-        c = f;
+        c = f.unplaced();
     }
     c
 }
