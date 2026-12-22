@@ -57,6 +57,13 @@ fn boot() -> Result<PathBuf, String> {
         .clone()
 }
 
+/// The harness's `@cfg` configuration (`harness_cfg`), as boot/ is told
+/// it: `--cfg` and its key, after the pass.
+fn cfg_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| harness_cfg().key())
+}
+
 /// Every program of the corpora, and `boot/`'s own sources.
 fn programs() -> Vec<(String, String)> {
     let mut out = corpus();
@@ -227,12 +234,12 @@ fn boot_parses_the_corners_as_this_compiler_does() {
         .enumerate()
         .map(|(i, src)| (format!("corner-{i:02}"), src.to_string()))
         .collect();
-    agree_on(boot(), &["parse"], &[], &programs, parsed, |d| d.to_string());
+    agree_on(boot(), &["parse", "--cfg", cfg_key()], &[], &programs, parsed, |d| d.to_string());
 }
 
 #[test]
 fn boot_parses_as_this_compiler_does() {
-    agree_on(boot(), &["parse"], &[], &programs(), parsed, |d| d.to_string());
+    agree_on(boot(), &["parse", "--cfg", cfg_key()], &[], &programs(), parsed, |d| d.to_string());
 }
 
 #[test]
@@ -241,7 +248,7 @@ fn boot_renames_as_this_compiler_does() {
     let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["rename", "--prelude", "_prelude.txt"],
+        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs(),
         |src| renamed(&prelude, src),
@@ -375,7 +382,7 @@ fn boot_renames_the_corners_as_this_compiler_does() {
         RENAME_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["rename", "--prelude", "_prelude.txt"],
+        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| renamed(&prelude, src),
@@ -389,7 +396,7 @@ fn boot_orders_as_this_compiler_does() {
     let prelude = program(source).expect("the prelude parses");
     agree_on(
         boot(),
-        &["scc", "--prelude", "_prelude.txt"],
+        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs(),
         |src| scced(&prelude, src),
@@ -461,7 +468,7 @@ fn boot_orders_the_corners_as_this_compiler_does() {
         .collect();
     agree_on(
         boot(),
-        &["scc", "--prelude", "_prelude.txt"],
+        &["scc", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| scced(&prelude, src),
@@ -492,7 +499,7 @@ fn boot_checks_as_this_compiler_does() {
     let files = prelude_and_std();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
         &borrowed(&files),
         &programs(),
         |src| typed(&prelude, src),
@@ -510,7 +517,7 @@ fn boot_checks_std_as_a_package_as_this_compiler_does() {
     let (manifest, _) = manifest("Std", &std_modules());
     agree_on(
         boot(),
-        &["package", "--prelude", "_prelude.txt"],
+        &["package", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &borrowed(&files),
         &[("Std".to_string(), manifest)],
         |_| typed_std_package(&prelude),
@@ -741,7 +748,7 @@ fn boot_checks_linear_types_as_this_compiler_does() {
     }
     agree_on(
         boot(),
-        &["types", "--std", "--prelude", "_prelude.txt"],
+        &["types", "--cfg", cfg_key(), "--std", "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| typed_std(&prelude, src),
@@ -757,7 +764,7 @@ fn boot_checks_the_corners_as_this_compiler_does() {
         TYPE_CORNERS.iter().enumerate().map(|(i, src)| (format!("corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt"],
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
         &[("_prelude.txt", source)],
         &programs,
         |src| typed(&prelude, src),
@@ -808,10 +815,395 @@ fn boot_checks_programs_with_std_as_this_compiler_does() {
         PACKAGE_CORNERS.iter().enumerate().map(|(i, src)| (format!("package-corner-{i:02}"), src.to_string())).collect();
     agree_on(
         boot(),
-        &["types", "--prelude", "_prelude.txt", "--with", "_Std.txt"],
+        &["types", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
         &borrowed(&files),
         &programs,
         |src| typed(&prelude, src),
         |d| renumbered_by(d, '?'),
     );
+}
+
+/// `@cfg` (`idyllic-parser/src/cfg.rs`), which the corpus has none of: on
+/// every kind of item and on each part that takes one, the equations of a
+/// definition left out with it, `@linear` kept from an item left out, what
+/// is wrong inside a module left out (an item's `@cfg`, not read; a part's,
+/// read as it is parsed), attributes wrong on an item left out, every
+/// condition that cannot be read, and the attributes for a derive (#93)
+/// among a constructor's. Each is read under each of [`cfgs`].
+const CFG_CORNERS: &[&str] = &[
+    // items: signatures and their equations, under opposite conditions
+    "@cfg(windows)\nnewline : String\nnewline = \"\\r\\n\"\n\n@cfg(not(windows))\nnewline : String\nnewline = \"\\n\"\n\nnewline",
+    // constructors, both forms, fields, inline and on their own line, operations, both block forms
+    "data Mode = Plain | @cfg(fast) Turbo\n\nx = Mode.Plain",
+    "data Op : Type where\n  Add : Op\n  @cfg(fast)\n  Mul : Op\n\nx = Op.Add",
+    "data E = @cfg(fast)\n  Turbo | Plain\n\nx = E.Plain",
+    "data E = @cfg(not(fast)) A | @cfg(fast) B\nx = 1",
+    "record Settings = {\n  name : String,\n  @cfg(windows)\n  registryKey : String,\n}\n\ns : Settings\ns = Settings { name = \"x\" }",
+    "record R = { @cfg(windows) a : Int, b : Int }\n\nr = R { b = 1 }",
+    "record R = { @cfg(fast); @cfg(test) a : Int, @cfg(release) b : Int }\nr = R {}",
+    "effect Ask where\n  ask : String -> String\n  @cfg(windows)\n  registry : String -> String\n\nx = 1",
+    "effect E where { @cfg(windows) op : Int; @cfg(not(windows)) @many op2 : Int -> Int }\n\nx = 1",
+    "effect E where\n  @cfg(fast) @many op : Int -> Int\n  @cfg(fast)\n  @many\n  other : () -> ()\nx = 1",
+    // a data type, a trait and an instance, an effect, a `use`, a `@test`, a record
+    "@cfg(windows)\ntrait Sh a where\n  sh : a -> String\n\n@cfg(windows)\ninstance Sh Int where\n  sh n = \"i\"\n\nx = 1",
+    "@cfg(test)\ndata T = A\n@cfg(not(test))\ndata T = B\n@cfg(fast)\neffect F where\n  f : Int\n@cfg(feature = \"gpu\")\nrecord G = { g : Int }\nx = T.B",
+    "@cfg(windows)\nuse Nope (x)\n\ny = 1",
+    "@cfg(test)\n@test\nchecks : () -> ()\nchecks u = u\nx = 1",
+    "@test\n@cfg(test)\nchecks : () -> ()\nchecks u = u\nx = 1",
+    "@cfg(windows)\n@derive(PartialEq)\ndata T = A | B\n\nx = 1",
+    "@pub\n@cfg(release)\ndata T = A\n@cfg(debug)\n@pub\ndata T = B\nx = 1",
+    // modules, kept and left out
+    "@cfg(test)\nmodule Tests where\n  checks : Int\n  checks = 1\n\n@cfg(not(test))\nmodule Tests where\n  checks : Int\n  checks = 2\n\nuse Tests (checks)\n\nchecks",
+    "@cfg(windows)\n@pub\nmodule M where\n  f = 1\nx = 1",
+    "module M where\n  @cfg(fast)\n  f : Int\n  f = 1\n  @cfg(not(fast))\n  f : Int\n  f = 2\nx = M.f",
+    // where `@cfg` does not go: an expression, a fixity
+    "@cfg(unix)\ninfixl 6 <+>\n\nx = 1",
+    "x = 1\n\n@cfg(unix)\n2",
+    "@cfg(fast)\n1 + 1",
+    // an upper-case signature, which reads as an expression
+    "@cfg(unix)\nT : Type\nT = Int\n\nx : T\nx = 1",
+    "@cfg(windows)\nT : Type\nT = Int\nx = 1",
+    // the equations of a definition left out go with it; any kept item ends that
+    "@cfg(gpu)\nf : Int -> Int\nf 0 = 1\nf n = n\n\nf : Int -> Int\nf n = 2\n\nf 3",
+    "@cfg(unix)\nf 0 = 1\nf n = n\n\n@cfg(windows)\nf n = 2\n\nf 1",
+    "f : Int -> Int\n@cfg(windows)\nf 0 = 1\nf n = n\n\nf 1",
+    "@cfg(windows)\nf : Int\ng : Int\ng = 1\nf = 2\n\ng",
+    "@cfg(windows)\nf : Int -> Int\nf 0 = 1\n@cfg(unix)\nf n = n\nf 2",
+    "@cfg(windows)\ndata D = D\nf : Int\nf = 1\nf",
+    "@cfg(windows)\nf x = 1\ndata D = D\nf x = 2\nf 1",
+    // `@linear` is the module's, even on an item left out
+    "@cfg(windows)\n@linear\nf : Int\nf = 1\n\nx = 2",
+    // an item's `@cfg` in a module left out is not read; a part's is
+    "@cfg(windows)\nmodule M where\n  @cfg(os = \"linx\")\n  f : Int\n  f = 1\n\nx = 1",
+    "@cfg(windows)\nmodule M where\n  data T = A | @cfg(os = \"linx\") B\n\nx = 1",
+    // attributes wrong on an item left out are still wrong
+    "@cfg(windows)\n@pub\n@pub\nf : Int\nf = 1\n\nx = 1",
+    "1\n@cfg(windows)\nf : Int\nf = 1",
+    // conditions: combinations, words, keys, values
+    "@cfg(all(unix, not(test)))\na : Int\na = 1\n\n@cfg(any(os = \"macos\", arch = \"x86_64\"))\n@cfg(fast)\nb : Int\nb = 10\n\n@cfg(not(all(any(os = \"macos\", arch = \"x86_64\"), fast)))\nb : Int\nb = 20\n\n@cfg(backend = \"glade\")\nc : Int\nc = 200\n\na + b + c",
+    "@cfg(Fast)\na : Int\na = 1\n\n@cfg(mode = \"x\")\nb : Int\nb = 2\n\n@cfg(feature = \"gpu\")\nc : Int\nc = 3\n\n@cfg(gpu)\nd : Int\nd = 4\n\n0",
+    "@cfg(any())\nf : Int\nf = 1\n\n@cfg(all())\ng : Int\ng = 2\n\ng",
+    "@cfg(os = \"lin\\u{75}x\")\nf : Int\nf = 1\n\nf",
+    "@cfg(family = \"unix\")\na = 1\n@cfg(family = \"windows\")\nb = 2\n@cfg(profile = \"release\")\nc = 3\n@cfg(backend = \"silo\")\nd = 4\n@cfg(arch = \"aarch64\")\ne = 5\n@cfg(os = \"ios\")\nf = 6\n@cfg(release)\ng = 7\n@cfg(debug)\nh = 8\n@cfg(Windows)\ni = 9\nx = 0",
+    "@cfg(any(windows, fast, all(test, release)))\nf = 1\nx = 0",
+    "@cfg(unix); x : Int\nx = 1",
+    "@cfg(fast)\n@cfg(test)\nboth = 1\nx = 0",
+    // conditions that cannot be read
+    "@cfg(os = \"linx\")\nx : Int\nx = 1",
+    "data E = Plain | @cfg(arch = \"mips\") Turbo\n\nx = E.Plain",
+    "@cfg(unix, windows)\nx : Int\nx = 1",
+    "@cfg(not())\nf : Int\nf = 1\n\nx = 1",
+    "@cfg(not(unix, windows))\nf = 1\nx = 1",
+    "@cfg(os = linux)\nf : Int\nf = 1\n\nx = 1",
+    "@cfg(os)\nf = 1\nx = 1",
+    "@cfg(feature)\nf = 1\nx = 1",
+    "@cfg(either(unix))\nf = 1\nx = 1",
+    "@cfg(backend = \"jit\")\nf = 1\nx = 1",
+    "@cfg(any(windows, os = \"linx\"))\nf = 1\nx = 1",
+    "@cfg(all(os = \"linx\", windows))\nf = 1\nx = 1",
+    "@cfg(windows)\n@cfg(os = \"linx\")\nf = 1\nx = 1",
+    "@cfg()\nf = 1\nx = 1",
+    "@cfg\nf = 1\nx = 1",
+    "@cfg(os = \"${x}\")\nf = 1\nx = 1",
+    "@cfg(Type)\nf = 1\nx = 1",
+    "record R = { @cfg(os = \"linx\") a : Int }\nx = 1",
+    "effect E where\n  @cfg(arch = \"z\") op : Int\nx = 1",
+    "effect E where { @cfg(windows) op : Int; @cfg(os = \"linx\") op2 : Int }\n\nx = 1",
+    // (a `@cfg` with nothing after it, in a block that then fails)
+    "effect E where { op : Int; @cfg(os = \"linx\") }\nx = 1",
+    "data T = A | @cfg(os = \"linx\")\nx = 1",
+    "@cfg(windows)\nmacro m where\n  x\n\nx = 1",
+    // other attributes, for a derive: on constructors, kept or left out with them, and on items
+    "@derive(Show)\ndata T = @token(\"+\") A | B\n\nx = T.B",
+    "@derive(Show)\ndata T = @token(\"+\") @cfg(fast) A | @cfg(not(fast)) @skip B\n\nx = 1",
+    "data T = @token(\"+\") A | B\n\nx = 1",
+    "data T = @cfg(fast) @token(\"+\") A | B\n\nx = 1",
+    "@derive(PartialEq)\ndata T = @token(\"+\") A | B\nx = 1",
+    "@derive(Show)\ndata T where\n  @token(\"a\", 1, True, 'c', 2.5, ())\n  @cfg(fast)\n  A : T\n  @skip; B : T\nx = 1",
+    "@derive(Show)\n@skip(\"--\")\ndata T = A\nx = 1",
+    "@skip(\"--\")\ndata T = A\nx = 1",
+    "@skip\nf : Int\nf = 1",
+    "@derive(Show, PartialEq)\n@cfg(fast)\n@other()\ndata T = @a @b(1) A\nx = 1",
+    "@derive(Show)\nrecord R = { a : Int }\n@derive(Show)\n@skip\nrecord Q = { b : Int }\nx = 1",
+    "@derive(Show)\n@skip\ntrait C a where\n  m : a -> Int\nx = 1",
+    "@skip\nmodule M where\n  f = 1\nx = 1",
+    "data T = @token(x) A\nx = 1",
+];
+
+/// What [`CFG_CORNERS`] are read under: the harness's configuration, and
+/// others that differ from it in each way a condition asks about.
+fn cfgs() -> Vec<(&'static str, idyllic_parser::Cfg)> {
+    let base = harness_cfg();
+    let other = idyllic_parser::Cfg {
+        os: "windows".to_string(),
+        arch: "aarch64".to_string(),
+        profile: "release".to_string(),
+        backend: "silo".to_string(),
+        ..base.clone()
+    };
+    let mac = idyllic_parser::Cfg { os: "macos".to_string(), ..base.clone() }.with_flags("fast, feature = \"gpu\", mode=x");
+    vec![
+        ("harness", base.clone()),
+        ("fast", base.clone().with_flags("fast")),
+        ("test", idyllic_parser::Cfg { test: true, ..base.clone() }),
+        ("windows", other),
+        ("gpu", base.clone().with_flags("feature=gpu")),
+        ("macos", mac),
+    ]
+}
+
+fn cfg_programs() -> Vec<(String, String)> {
+    CFG_CORNERS.iter().enumerate().map(|(i, src)| (format!("cfg-corner-{i:02}"), src.to_string())).collect()
+}
+
+#[test]
+fn boot_lexes_the_cfg_corners_as_this_compiler_does() {
+    agree_on(boot(), &["tokens"], &[], &cfg_programs(), tokens, |d| d.to_string());
+}
+
+#[test]
+fn boot_parses_the_cfg_corners_as_this_compiler_does() {
+    for (_, cfg) in cfgs() {
+        let key = cfg.key();
+        agree_on(boot(), &["parse", "--cfg", &key], &[], &cfg_programs(), |src| parsed_cfg(src, &cfg), |d| d.to_string());
+    }
+}
+
+#[test]
+fn boot_renames_and_orders_the_cfg_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    for (_, cfg) in cfgs() {
+        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
+        let from = Reading { cfg: cfg.clone(), dir: None };
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &cfg_programs(),
+            |src| renamed_in(&from, &prelude, src),
+            renumbered,
+        );
+        agree_on(
+            boot(),
+            &["scc", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &cfg_programs(),
+            |src| scced_in(&from, &prelude, src),
+            renumbered,
+        );
+    }
+}
+
+#[test]
+fn boot_checks_the_cfg_corners_as_this_compiler_does() {
+    let source = idyllic::pipeline::PRELUDE;
+    for (_, cfg) in cfgs() {
+        let prelude = program_cfg(source, &cfg.platform()).expect("the prelude parses");
+        let from = Reading { cfg: cfg.clone(), dir: None };
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["types", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &cfg_programs(),
+            |src| typed_in(&from, &prelude, src),
+            |d| renumbered_by(d, '?'),
+        );
+    }
+}
+
+/// The prelude is read with the platform alone (`Cfg::platform`): its
+/// `@cfg`s do not see a build's flags, its profile or whether it is a test.
+/// (The prelude has none; this one is given some.)
+#[test]
+fn boot_reads_the_prelude_with_the_platform_as_this_compiler_does() {
+    let source = format!(
+        "{}\n@cfg(fast)\nwhenFast : Int\nwhenFast = 1\n@cfg(not(fast))\nnotFast : Int\nnotFast = 2\n@cfg(any(test, release, feature = \"gpu\"))\nwhenTested : Int\nwhenTested = 3\n@cfg(not(any(test, release, feature = \"gpu\")))\nnotTested : Int\nnotTested = 3\n@cfg(windows)\nonWindows : Int\nonWindows = 4\n@cfg(not(windows))\nnotWindows : Int\nnotWindows = 4\n",
+        idyllic::pipeline::PRELUDE
+    );
+    let programs: Vec<(String, String)> = ["whenFast", "notFast", "whenTested", "notTested", "onWindows", "notWindows"]
+        .iter()
+        .enumerate()
+        .map(|(i, x)| (format!("platform-{i:02}"), format!("x = {x}")))
+        .collect();
+    for (_, cfg) in cfgs() {
+        let prelude = program_cfg(&source, &cfg.platform()).expect("the prelude parses");
+        let from = Reading { cfg: cfg.clone(), dir: None };
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["rename", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", &source)],
+            &programs,
+            |src| renamed_in(&from, &prelude, src),
+            renumbered,
+        );
+    }
+}
+
+/// A directory of files for `includeStr` to read, made afresh: text with
+/// quotes, a tab, a non-ASCII letter, a CRLF, a NUL and a DEL; a file in a
+/// directory below; an empty one; one that is not UTF-8; and a directory.
+fn embedded_files(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("idyll-boot-embed-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("sub/deeper")).expect("a scratch directory");
+    std::fs::create_dir_all(dir.join("adir")).expect("a scratch directory");
+    std::fs::write(dir.join("note.txt"), "hello \"there\"\n\tü\r\nnul \0 del \x7f end").unwrap();
+    std::fs::write(dir.join("sub/far.txt"), "far away\n").unwrap();
+    std::fs::write(dir.join("sub/deeper/deep.txt"), "deep down").unwrap();
+    std::fs::write(dir.join("empty.txt"), "").unwrap();
+    std::fs::write(dir.join("bad.bin"), [0x66, 0x6f, 0xff, 0xfe, 0x6f]).unwrap();
+    std::fs::write(dir.join("code.txt"), "${not a hole} \\n {}").unwrap();
+    dir
+}
+
+/// `includeStr` (#126), in the renamer: a file's text read beside the
+/// program's (`--dir`), from a directory below or above, an absolute path,
+/// in a module written inside the file; and where it is not one, a name
+/// in scope by that name, of one's own, a `use`d one, a local, a parameter,
+/// a pattern's; and what is wrong: no path, a path not a literal, a file
+/// that is not there, a directory, one that is not UTF-8. `{DIR}` is the
+/// directory, whole.
+const EMBED_CORNERS: &[&str] = &[
+    "includeStr \"note.txt\"",
+    "note : String\nnote = includeStr (\"note.txt\")\n\nnote",
+    "includeStr \"note.txt\" ++ \"!\"",
+    "x = includeStr \"sub/far.txt\"\ny = includeStr \"./sub/deeper/deep.txt\"\nz = includeStr \"sub/../note.txt\"\nw = includeStr \"empty.txt\"\nv = includeStr \"code.txt\"\nx",
+    "x = includeStr \"{DIR}/sub/far.txt\"\ny = includeStr \"{DIR}/note.txt\"\nx",
+    "module M where\n  @pub\n  t : String\n  t = includeStr \"sub/far.txt\"\n  module N where\n    u = includeStr \"note.txt\"\nM.t",
+    "f : Int -> String\nf n = if n > 0 then includeStr \"note.txt\" else includeStr \"empty.txt\"\ng = \\x -> includeStr \"sub/far.txt\"\nh = let s = includeStr \"empty.txt\" in s\nf 1",
+    "x = case includeStr \"empty.txt\" of\n  \"\" -> 0\n  _ -> 1\nx",
+    // a name of that name in scope wins
+    "includeStr : String -> String\nincludeStr s = s\n\nincludeStr \"note.txt\"",
+    "let includeStr = \\(s : String) -> s in includeStr \"nope.txt\"",
+    "module M where\n  @pub\n  includeStr : String -> String\n  includeStr s = s\n\nuse M (includeStr)\n\nincludeStr \"nope.txt\"",
+    "case \"a\" of\n  includeStr -> includeStr",
+    "f : (includeStr : String -> String) -> String\nf includeStr = includeStr \"nope.txt\"\n\nf (\\s -> s)",
+    "x : includeStr \"note.txt\"\nx = 1\n\nx",
+    "f : () -> () ! {includeStr \"note.txt\"}\nf u = u\n\n1",
+    "M.includeStr \"note.txt\"",
+    "module M where\n  @pub\n  f : Int\n  f = 1\nincludeStr \"note.txt\"",
+    // what is wrong
+    "includeStr",
+    "x = includeStr\nx \"note.txt\"",
+    "place : String\nplace = \"note.txt\"\n\nincludeStr place",
+    "includeStr $ \"note.txt\"",
+    "includeStr \"${\"note\"}.txt\"",
+    "\"note.txt\" |> includeStr",
+    "includeStr \"note.txt\" \"more\"",
+    "includeStr \"nope.txt\"",
+    "includeStr \"adir\"",
+    "includeStr \"bad.bin\"",
+    "includeStr \"sub\"",
+    "includeStr \"{DIR}/nope.txt\"",
+    "includeStr 3",
+    "@cfg(windows)\nx = includeStr \"nope.txt\"\n@cfg(not(windows))\nx = includeStr \"note.txt\"\nx",
+];
+
+/// [`EMBED_CORNERS`], `{DIR}` written as `dir`.
+fn embed_programs(dir: &std::path::Path) -> Vec<(String, String)> {
+    EMBED_CORNERS
+        .iter()
+        .enumerate()
+        .map(|(i, src)| (format!("embed-corner-{i:02}"), src.replace("{DIR}", &dir.to_string_lossy())))
+        .collect()
+}
+
+#[test]
+fn boot_embeds_as_this_compiler_does() {
+    let dir = embedded_files("files");
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    let programs = embed_programs(&dir);
+    let dir_arg = dir.to_string_lossy().into_owned();
+    // beside the files, and (absolute paths alone agreeing) with no directory
+    for from in [Reading { cfg: harness_cfg(), dir: Some(dir.clone()) }, Reading { cfg: harness_cfg().with_flags("fast"), dir: Some(dir.clone()) }] {
+        let key = from.cfg.key();
+        agree_on(
+            boot(),
+            &["rename", "--cfg", &key, "--dir", &dir_arg, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &programs,
+            |src| renamed_in(&from, &prelude, src),
+            renumbered,
+        );
+        agree_on(
+            boot(),
+            &["scc", "--dir", &dir_arg, "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &programs,
+            |src| scced_in(&from, &prelude, src),
+            renumbered,
+        );
+        agree_on(
+            boot(),
+            &["types", "--cfg", &key, "--prelude", "_prelude.txt", "--dir", &dir_arg],
+            &[("_prelude.txt", source)],
+            &programs,
+            |src| typed_in(&from, &prelude, src),
+            |d| renumbered_by(d, '?'),
+        );
+    }
+    // a trailing `/` on the directory is no different
+    let from = Reading { cfg: harness_cfg(), dir: Some(dir.clone()) };
+    let slashed = format!("{dir_arg}/");
+    agree_on(
+        boot(),
+        &["rename", "--cfg", cfg_key(), "--dir", &slashed, "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &programs,
+        |src| renamed_in(&from, &prelude, src),
+        renumbered,
+    );
+    let absolute: Vec<(String, String)> = programs.iter().filter(|(_, src)| src.contains(&dir_arg) || !src.contains(".txt")).cloned().collect();
+    agree_on(
+        boot(),
+        &["rename", "--cfg", cfg_key(), "--prelude", "_prelude.txt"],
+        &[("_prelude.txt", source)],
+        &absolute,
+        |src| renamed(&prelude, src),
+        renumbered,
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A package's modules each read beside their own file, as the manifest
+/// names it (`PackageSource::module_dir`): the root in `src/`, one below it
+/// in `src/Deep/`, and the module written inside that file with it; and,
+/// under `fast`, a path that goes up from `src/`.
+#[test]
+fn boot_embeds_in_a_package_as_this_compiler_does() {
+    let dir = embedded_files("package");
+    let src = dir.join("src");
+    std::fs::create_dir_all(src.join("Deep")).unwrap();
+    // (each file only where its module is, so that one read from anywhere
+    // else is an error)
+    std::fs::write(src.join("root.txt"), "the root's").unwrap();
+    std::fs::write(src.join("Deep/deep.txt"), "the deep one's").unwrap();
+    let modules: Vec<(Vec<String>, PathBuf, String)> = vec![
+        (Vec::new(), src.join("Main.idl"), "use Deep (deep)\n\nroot : String\nroot = includeStr \"root.txt\"\n\nboth : String\nboth = root ++ deep\n\n@cfg(fast)\nfar : String\nfar = includeStr \"../sub/far.txt\"".to_string()),
+        (vec!["Deep".to_string()], src.join("Deep/Deep.idl"), "@pub\ndeep : String\ndeep = includeStr \"deep.txt\"\n\nmodule Inner where\n  inner : String\n  inner = includeStr \"deep.txt\"".to_string()),
+    ];
+    let mut manifest = "Main\n".to_string();
+    for (path, file, text) in &modules {
+        std::fs::write(file, text).unwrap();
+        let shown = if path.is_empty() { "-".to_string() } else { path.join(".") };
+        manifest.push_str(&format!("{shown} {}\n", file.display()));
+    }
+    let source = idyllic::pipeline::PRELUDE;
+    let prelude = program(source).expect("the prelude parses");
+    for cfg in [harness_cfg(), harness_cfg().with_flags("fast")] {
+        let key = cfg.key();
+        agree_on(
+            boot(),
+            &["package", "--cfg", &key, "--prelude", "_prelude.txt"],
+            &[("_prelude.txt", source)],
+            &[("Main".to_string(), manifest.clone())],
+            |_| typed_package(&prelude, "Main", &modules, &cfg),
+            |d| renumbered_by(d, '?'),
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

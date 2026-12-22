@@ -1800,10 +1800,15 @@ native code. `boot/README.md` has it pass by pass.
   instances and `@derive`. Two of Std's floats (30 and 17 digits) are
   left `(unsupported)`, for want of arithmetic past 64 bits to read them.
 - [ ] Lexing's and layout's errors, said as the Rust passes say them.
-- [ ] `@cfg(..)` (2026-12-21): read and evaluated as `idyllic-parser`
-  does (`src/cfg.rs`), against a configuration given to boot/. Until then
-  no corpus program and no REPL example of TUTORIAL.md has one (the
-  tutorial's are file listings, which the harness does not read).
+- [x] `@cfg(..)` (2026-12-21; in boot/ 2026-12-22): read and evaluated
+  as `idyllic-parser` does (`src/cfg.rs`, `Cfg.idl`), against a
+  configuration given to boot/ (`--cfg KEY`; the harness gives both sides
+  a fixed one, not the machine's), with the attributes for a derive
+  (#93's) on items and constructors. No corpus program and no REPL
+  example of TUTORIAL.md has one (the tutorial's are file listings, which
+  the harness does not read): 83 corners are compared under six
+  configurations. What it waits on in the driver (features, `--target`,
+  fingerprints) is boot/port/README.md's.
 - [x] **Renaming** (`Rename.idl`, `Hir.idl`; 2026-12-21): `rename_module`
   ported function for function, its tables a record of `Ref`s: the
   prelude's scopes under the program's, modules written inside a file with
@@ -1813,14 +1818,16 @@ native code. `boot/README.md` has it pass by pass.
   `idyllic-rename`, the 805 it refuses among them, and 71 corners of
   overloads, records, modules and refusals; the one renamed program with a
   float the parser cannot yet print is left `(unsupported)`.
-- [ ] **`includeStr`** in the renamer (the Rust one's since 2026-12-21):
+- [x] **`includeStr`** in the renamer (the Rust one's since 2026-12-21;
+  boot/'s since 2026-12-22, `--dir` naming the files' directory, 31
+  corners and a package compared; what is recorded of the files embedded,
+  for the cache, waits on the driver):
   `includeStr "path"`, with nothing of that name in scope, is the text of
   the file beside the module's own (an absolute path as it is), read
   while renaming, a string literal from then on; any other use of the
   bare name is an error (`includeStr takes a path written out in full`),
   and so is a file that cannot be read (`cannot embed <path>: ..`, `no
-  such file`). boot/'s renamer reports it unbound until then, and no
-  program of the corpora uses it.
+  such file`). No program of the corpora uses it.
 - [x] **Dependency order** (`Scc.idl`; 2026-12-21): `scc_module` ported,
   Tarjan's components over free uniques in the Rust one's order, groups
   made non-recursive as it makes them, superclass projections and hints
