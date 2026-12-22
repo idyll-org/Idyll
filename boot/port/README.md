@@ -184,9 +184,11 @@ ticked when boot/ has it and agrees, or said what it waits on.
 - [ ] The tutorial's two sections as sessions (`TUTORIAL.md`, "Views and
   `with`" and "Patterns by name"): they are plain blocks, and sessions
   would show the REPL's answers too.
-- [ ] Lowering: nothing new (a `with` is the Core a `case` makes), but
-  `VIEW_CORNERS` and `MATCH_PATTERN_PROGRAMS` (`tests/boot.rs`) to be
-  lowered too, once boot/ lowers to Cut.
+- [x] Lowering: nothing new (a `with` is the Core a `case` makes);
+  `VIEW_CORNERS` are lowered with the corpus (`tests/boot.rs`'s
+  `boot_lowers_as_this_compiler_does`), none left `(unsupported ..)`.
+- [ ] Lowering `MATCH_PATTERN_PROGRAMS`: they need a package besides Std,
+  and the lowering differential lowers with Std alone.
 - [ ] The formatter: `WithRhs`, `WithClause`, `Ellipsis` and `WithPat`,
   each equation on its own line, one level in (a formatter in boot/).
 

@@ -738,7 +738,7 @@ const TYPE_CORNERS: &[&str] = &[
 
 /// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),
 /// which the corpus has none of yet: checked as [`TYPE_CORNERS`] are, after
-/// them. (Programs for the Cut port to lower too.)
+/// them; and lowered with the corpus (`boot_lowers_as_this_compiler_does`).
 const VIEW_CORNERS: &[&str] = &[
     // parity and half (docs/VIEWS.md), and half spelt out with dot patterns
     "data Nat = Z | S Nat\n\nuse Nat.*\n\ndouble : Nat -> Nat\ndouble Z = Z\ndouble (S k) = S (S (double k))\n\ndata Parity : Nat -> Type where\n  Even : (k : Nat) -> Parity (double k)\n  Odd : (k : Nat) -> Parity (S (double k))\n\nuse Parity.*\n\nparity : (n : Nat) -> Parity n\nparity Z = Even Z\nparity (S Z) = Odd Z\nparity (S (S n)) with parity n\n  ... | Even k = Even (S k)\n  ... | Odd k = Odd (S k)\n\nhalf : Nat -> Nat\nhalf n with parity n\n  ... | Even k = k\n  ... | Odd k = k\n\n(half (S (S (S (S (S Z))))), half (S (S (S (S Z)))))",
@@ -1475,16 +1475,20 @@ fn boot_links_as_this_compiler_does() {
 /// checked and linked as `boot_links_as_this_compiler_does` has it, lowered
 /// as `pipeline` lowers a program it runs, unmarked, and printed. What
 /// boot/ does not lower yet is `(unsupported ..)`, counted; where this
-/// compiler refuses one, boot/ says it is beyond it too.
+/// compiler refuses one, boot/ says it is beyond it too. With them,
+/// [`VIEW_CORNERS`], which the corpus has none of yet ([`MATCH_PATTERN_PROGRAMS`]
+/// are not: they need a package besides Std, and this lowers with Std alone).
 #[test]
 fn boot_lowers_as_this_compiler_does() {
     let prelude = program(idyllic::pipeline::PRELUDE).expect("the prelude parses");
     let files = prelude_and_std();
+    let mut programs = programs();
+    programs.extend(VIEW_CORNERS.iter().enumerate().map(|(i, src)| (format!("view-corner-{i:02}"), src.to_string())));
     agree_on(
         boot(),
         &["lower", "--cfg", cfg_key(), "--prelude", "_prelude.txt", "--with", "_Std.txt"],
         &borrowed(&files),
-        &programs(),
+        &programs,
         |src| lowered(&prelude, src),
         |d| d.to_string(),
     );
