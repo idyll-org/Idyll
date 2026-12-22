@@ -1615,7 +1615,7 @@ impl Checker {
                     None if self.lets > 0 => ctx.define_delayed(&b.name, ty, rhs.clone()),
                     None => {
                         let v = self.consing(|| self.eval(&ctx.env, &rhs));
-                        ctx.define(&b.name, ty, v)
+                        ctx.define_by(&b.name, ty, v, rhs.clone())
                     }
                 };
                 (bound, Pending::NonRec { unique: b.name.unique, rhs: usage }, Some((b.name.text.clone(), rhs)))

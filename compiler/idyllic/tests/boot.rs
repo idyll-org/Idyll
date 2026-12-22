@@ -22,6 +22,10 @@ mod tutorial_examples;
 mod harness;
 use harness::*;
 
+#[path = "support/driver.rs"]
+#[allow(dead_code)]
+mod driver;
+
 /// `boot/`, built natively by this compiler, once: its executable, or why
 /// there is none.
 fn boot() -> Result<PathBuf, String> {
@@ -746,6 +750,8 @@ const TYPE_CORNERS: &[&str] = &[
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
+    // matching after `let`s, each defined by the one before: evaluated again from their terms
+    "look : String -> Result String () ! Fs\nlook s = if exists s then Ok () else Err s\nchain : String -> Bool -> Result String () ! Fs\nchain d0 quick =\n  let\n    d1 = if quick then d0 ++ d0 else d0\n    r1 = look d1\n    d2 = if quick then d1 ++ d1 else d1\n    r2 = look d2\n  in case r1 of\n    Err e -> Err e\n    Ok _ -> case r2 of\n      Err e -> Err (e ++ d2)\n      Ok u -> Ok u",
     // a recursion that says `! Div`, one of it with a parameter left to its body
     "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\n1",
     // a recursion through a chain that never calls back, ending and not
@@ -2181,4 +2187,115 @@ fn lowering_stats() {
         }
     }
     eprintln!("{counts:?}");
+}
+
+// --- the driver's package model -------------------------------------------------
+
+/// The packages the driver's cases are about (`driver::tree`), written
+/// afresh under a directory of the test's own and taken away after it,
+/// and the repository's.
+struct DriverTree {
+    dir: PathBuf,
+    repo: Vec<PathBuf>,
+    keep: bool,
+}
+
+impl DriverTree {
+    fn new(who: &str) -> DriverTree {
+        let dir = std::env::temp_dir().join(format!("idyll-boot-driver-{who}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a scratch directory");
+        let dir = dir.canonicalize().expect("the scratch directory");
+        driver::tree(&dir);
+        DriverTree { dir, repo: driver::repo_packages(&repo()), keep: false }
+    }
+}
+
+impl Drop for DriverTree {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+/// A dump without what ends it (boot/ writes a lockfile's last line break,
+/// and the line after it, as its own), its line breaks as the harness
+/// reads boot/'s (`\r\n` as `\n`: a manifest with them, a member added).
+fn trimmed(d: &str) -> String {
+    d.replace("\r\n", "\n").trim_end().to_string()
+}
+
+/// `Idyll.toml` read as the driver reads it (`Manifest::load`): every
+/// package of the driver's tests, every directory beside them (with no
+/// manifest, by another name, one that cannot be read), the corners of
+/// what the reader takes and passes over (`driver::MANIFEST_CORNERS`), and
+/// every manifest of the repository.
+#[test]
+fn boot_reads_manifests_as_the_driver_does() {
+    let t = DriverTree::new("manifest");
+    agree_on(boot(), &["manifest"], &[], &driver::manifest_cases(&t.dir, &t.repo), driver::manifest_case, trimmed);
+}
+
+/// Versions and requirements (`semver.rs`): what is one, how they compare,
+/// what a requirement takes and how two meet.
+#[test]
+fn boot_reads_versions_as_the_driver_does() {
+    agree_on(boot(), &["semver"], &[], &driver::text_cases("semver", driver::SEMVER_CORNERS), driver::semver_case, trimmed);
+}
+
+/// `Idyll.lock` read, its entries inserted, and written again (`lock.rs`).
+#[test]
+fn boot_reads_lockfiles_as_the_driver_does() {
+    agree_on(boot(), &["lock"], &[], &driver::text_cases("lock", driver::LOCK_CORNERS), driver::lock_case, trimmed);
+}
+
+/// Workspaces (`workspace.rs`): found from every directory of the tree,
+/// loaded, what a command selects there, and a member added to every
+/// manifest's text.
+#[test]
+fn boot_finds_workspaces_as_the_driver_does() {
+    let t = DriverTree::new("workspace");
+    agree_on(boot(), &["workspace"], &[], &driver::workspace_cases(&t.dir, &t.repo), driver::workspace_case, trimmed);
+}
+
+/// The package graph of a build (`PackageGraph`, `discover_with`), and
+/// which features each package is built with (`configure`): every package
+/// of the tree and of the repository, lone files, and builds asked for
+/// several packages, features and flags. A build that reaches a git
+/// dependency is fetched, which boot/ does not do yet: those are counted,
+/// `(unsupported ..)`.
+#[test]
+fn boot_resolves_packages_as_the_driver_does() {
+    let t = DriverTree::new("resolve");
+    agree_on(boot(), &["resolve"], &[], &driver::resolve_cases(&t.dir, &t.repo), driver::resolve_case, trimmed);
+}
+
+/// The driver's cases and what the driver makes of each, written to
+/// `$DRIVER_DIR/<pass>/` (`NAME.idl`, the case, and `NAME.want`), to run
+/// boot/ on by hand: `IdyllBoot <pass> *.idl`.
+#[test]
+#[ignore]
+fn driver_cases_written() {
+    let mut t = DriverTree::new("written");
+    t.keep = true;
+    let (dir, repo) = (&t.dir, &t.repo);
+    let out = PathBuf::from(std::env::var("DRIVER_DIR").unwrap_or_else(|_| "/tmp/driver-cases".into()));
+    let passes: [(&str, Vec<(String, String)>, fn(&str) -> String); 5] = [
+        ("manifest", driver::manifest_cases(dir, repo), driver::manifest_case),
+        ("semver", driver::text_cases("semver", driver::SEMVER_CORNERS), driver::semver_case),
+        ("lock", driver::text_cases("lock", driver::LOCK_CORNERS), driver::lock_case),
+        ("workspace", driver::workspace_cases(dir, repo), driver::workspace_case),
+        ("resolve", driver::resolve_cases(dir, repo), driver::resolve_case),
+    ];
+    for (pass, cases, dump) in passes {
+        let at = out.join(pass);
+        let _ = std::fs::remove_dir_all(&at);
+        std::fs::create_dir_all(&at).unwrap();
+        for (name, text) in cases {
+            std::fs::write(at.join(format!("{name}.idl")), &text).unwrap();
+            std::fs::write(at.join(format!("{name}.want")), trimmed(&dump(&text))).unwrap();
+        }
+    }
+    eprintln!("the tree is at {}", dir.display());
 }

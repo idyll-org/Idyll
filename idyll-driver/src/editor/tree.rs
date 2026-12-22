@@ -105,8 +105,10 @@ pub fn read<'s>(file: &str, source: &'s str) -> Tree<'s> {
     let lexed = idyllic_lexer::tokenize(source);
     let laid = idyllic_layout::layout(&LineIndex::new(source), &lexed.tokens);
     let (syntax, stuck) = lossless::read_lossy(source, &lexed, &laid);
-    let tokens: HashMap<(usize, usize), &Token> = laid
-        .tokens
+    // the tokens as the tree has them: a negative number, `-1`, is one leaf,
+    // as the parser (and so the formatter's tree) reads it, not a `-` and a `1`
+    let read = idyllic_parser::negative_literals(&laid.tokens);
+    let tokens: HashMap<(usize, usize), &Token> = read
         .iter()
         .filter(|t| !matches!(t.node, Token::VLBrace | Token::VRBrace | Token::VSemi))
         .map(|t| ((t.span.start, t.span.end), &t.node))
@@ -192,7 +194,7 @@ fn nodes_of(syntax: &Syntax, source: &str, tokens: &HashMap<(usize, usize), &Tok
 }
 
 /// A token's name, as front/'s lexer called it: an integer by how it is
-/// written (`Decimal`, `Hexadecimal`), `Type` as `TypeUpper`, `=` as
+/// written (`Decimal`, `Hexadecimal`, a negative one, `-0x1f`, so too), `Type` as `TypeUpper`, `=` as
 /// `Equals`, and the infinite grade `Inf` or `Infinity` by its spelling.
 fn token_name(token: &Token, text: &str) -> &'static str {
     use Token::*;
@@ -207,9 +209,9 @@ fn token_name(token: &Token, text: &str) -> &'static str {
         BacktickIdent(_) => "BacktickIdent",
         Goal(_) => "Goal",
         ConOpIdent(_) => "ConOpIdent",
-        Int(_) if text.starts_with("0b") => "Binary",
-        Int(_) if text.starts_with("0o") => "Octal",
-        Int(_) if text.starts_with("0x") => "Hexadecimal",
+        Int(_) if text.trim_start_matches('-').starts_with("0b") => "Binary",
+        Int(_) if text.trim_start_matches('-').starts_with("0o") => "Octal",
+        Int(_) if text.trim_start_matches('-').starts_with("0x") => "Hexadecimal",
         Int(_) => "Decimal",
         Float(_) => "Float",
         Str(_) => "Str",

@@ -1696,21 +1696,22 @@ impl Checker {
     /// brought up to date.  A slot's value and type can only mention the
     /// slots before it, so those before the first solved one stay as they
     /// are — which spares the (closed) top-level definitions: the new
-    /// environment shares them as they are, not even forced. A local
-    /// `let`'s slot ([`Env::push_delayed`]) is pushed again as it was, and
-    /// is not worked out here either. What changes of a slot here, its type and whether it
-    /// is defined, is kept in step in the context's indexes (`types`,
+    /// environment shares them as they are, not even forced. A `let`'s slot
+    /// is its term again, still to be worked out ([`Env::push_delayed`]).
+    /// What changes of a slot here, its type and whether it is defined, is kept in step in the context's indexes (`types`,
     /// `bound`: see [`Ctx`]).
     fn refine(&self, ctx: &Ctx, sigma: &HashMap<Lvl, Rc<Value>>, env: &Env) -> Ctx {
         let first = sigma.keys().copied().min().unwrap_or(ctx.lvl);
         let l = ctx.lvl;
         let first = first.min(l);
-        // (a `let` whose value is still to be worked out stays so, worked
-        // out in the refined environment if it is asked for: the value of
-        // its term there is the value it had, refined)
+        // (a slot a `let` defined is its term again ([`Binder::def`]), of
+        // the values before it, which share what they have in common: read
+        // back, it would be spelled out whole; and it is pushed still to be
+        // worked out, as a `let` the elaborator has not worked out yet is,
+        // worked out in the refined environment if it is asked for)
         let old: Vec<Result<Rc<Value>, Rc<Core>>> = (first..l)
-            .map(|k| match ctx.env.delayed_at(l - k - 1) {
-                Some(body) => Err(body),
+            .map(|k| match ctx.binders[k].def.clone().or_else(|| ctx.env.delayed_at(l - k - 1)) {
+                Some(term) => Err(term),
                 None => Ok(ctx.env.get(l - k - 1, self).expect("a slot of this context")),
             })
             .collect();
@@ -1722,7 +1723,7 @@ impl Checker {
             for (k, v) in (first..).zip(old) {
                 new_env = match v {
                     Ok(v) => new_env.push(self.substitute(l, env, v)),
-                    Err(body) => new_env.push_delayed(body),
+                    Err(term) => new_env.push_delayed(term),
                 };
                 next.types[k].1 = self.substitute(l, env, ctx.slot_ty(k).clone());
                 if sigma.contains_key(&k) {

@@ -2168,7 +2168,7 @@ checkNonRec t ctx x sigM rhs =
           -- (a local one's value, only if a type asks for it: a value
           -- spells out what it computes, and `h20 x` spells 2^20 stuck
           -- `+`s; a top-level one's at once, which `globals` has)
-          T.define ctx (idUnique x) (idText x) ty (if top then eval t ctx.env rhsC else E.delayed t ctx.env rhsC)) in
+          T.defineBy ctx (idUnique x) (idText x) ty (if top then eval t ctx.env rhsC else E.delayed t ctx.env rhsC) rhsC) in
       (bound, PNonRec (maybeU (idUnique x)) usage, Just (idText x, rhsC))
 
 inferNonRec : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (rhs : HTerm) -> (top : Bool) -> (Core, Value, Usage, Maybe Value) ! Checks
@@ -3986,13 +3986,16 @@ refineFrom t ctx sigma env first (v :: rest) k newEnv bs =
   if k < first then refineFrom t ctx sigma env first rest (k + 1) (v :: newEnv) bs
   else
     let b = T.binderAt ctx k in
-    let v2 = (case v of
-      -- (a `let` still to be worked out stays so, worked out where what is
-      -- learned is known if it is asked for, rather than its value read
-      -- back and evaluated: the same value, and what it shares, `h (h (..
-      -- t))` with `h x = x * x + x`, shared, where read back it is a tree)
-      VDelayed n core denv -> E.delayed t newEnv core
-      _ -> eval t env (quote t ctx.lvl v)) in
+    -- (a slot a `let` defined is its term again, of the values before it,
+    -- which share what they have in common: read back, it would be spelled
+    -- out whole; and it stays to be worked out, worked out where what is
+    -- learned is known if it is asked for, as one the elaborator has not
+    -- worked out yet does)
+    let v2 = (case b.bDef of
+      Just def -> E.delayed t newEnv def
+      Nothing -> (case v of
+        VDelayed n core denv -> E.delayed t newEnv core
+        _ -> eval t env (quote t ctx.lvl v))) in
     let ty2 = eval t env (quote t ctx.lvl b.bTy) in
     let b2 = (if M.member k sigma then { b | bTy = ty2, bInfo = Defined } else { b | bTy = ty2 }) in
     refineFrom t ctx sigma env first rest (k + 1) (v2 :: newEnv) (M.insert k b2 bs)
