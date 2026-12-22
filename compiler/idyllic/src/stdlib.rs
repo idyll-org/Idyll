@@ -119,7 +119,7 @@ pub fn source() -> PackageSource {
         })
         .collect();
     // (only the platform: it is compiled once for every profile and flag)
-    PackageSource { name: NAME.to_string(), version: None, linear: false, modules, cfg: idyllic_parser::Cfg::host().platform() }
+    PackageSource { name: NAME.to_string(), version: None, linear: false, modules, cfg: idyllic_parser::Cfg::host().platform(), root: None }
 }
 
 /// Std, compiled: once a process, and read back once a thread; or, where
