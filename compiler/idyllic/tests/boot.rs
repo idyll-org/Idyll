@@ -2078,10 +2078,11 @@ impl Drop for DriverTree {
     }
 }
 
-/// A dump without what ends it: boot/ writes a lockfile's last line break,
-/// and the line after it, as its own.
+/// A dump without what ends it (boot/ writes a lockfile's last line break,
+/// and the line after it, as its own), its line breaks as the harness
+/// reads boot/'s (`\r\n` as `\n`: a manifest with them, a member added).
 fn trimmed(d: &str) -> String {
-    d.trim_end().to_string()
+    d.replace("\r\n", "\n").trim_end().to_string()
 }
 
 /// `Idyll.toml` read as the driver reads it (`Manifest::load`): every
