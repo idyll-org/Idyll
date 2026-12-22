@@ -1145,6 +1145,20 @@ effect Console where
   putErr : String -> ()
   readLine : () -> Maybe String
 
+-- The terminal a key at a time, what `Std.Terminal` is written over (look
+-- there for how to use them): raw mode on or off, whether it took; the next
+-- event, as its code, its text and what was held; and the columns and rows.
+-- The runtime's `Console` does them; an effect of their own, so that a
+-- handler of `Console` need not take them.
+effect Terminal where
+  rawMode : (on : [] Bool) -> Bool
+  readKey : () -> TerminalEvent
+  terminalSize : () -> (Int, Int)
+
+-- An event as the runtime gives it to `Std.Terminal`: a code, the text
+-- with it, and the keys held, as bits.
+data TerminalEvent = TerminalEvent Int String Int
+
 -- Standard input by the byte rather than the line, as `Std.Console` reads
 -- it with `readExact`: exactly so many bytes, as text, or `Nothing` if the
 -- input ends first. An effect of its own, so that a handler of `Console`
@@ -1259,6 +1273,22 @@ readDir path = case listDir path of
 args : () -> List String ! Process
 args () = arrayToList (argv ())
 
+-- TCP sockets and TLS sessions, what `Std.Net` and `Std.Tls` are written
+-- over (look there for how to use them): a socket is the runtime's handle,
+-- an `Int`, and an operation that fails answers why.
+effect Net where
+  tcpListen : String -> Int -> Result String Int
+  tcpAccept : Int -> Result String (Int, String)
+  tcpConnect : String -> Int -> Result String Int
+  tcpRead : Int -> Int -> Result String (Array UInt8)
+  tcpWrite : Int -> Array UInt8 -> Result String Int
+  tcpClose : Int -> ()
+  tcpTimeout : Int -> Int -> Result String ()
+  tcpLocalPort : Int -> Result String Int
+  netResolve : String -> Result String (Array String)
+  tlsConnect : Int -> String -> String -> Result String Int
+  tlsAccept : Int -> String -> String -> Result String Int
+
 effect Random where
   nextInt : () -> Int
   intBetween : (lo : [] Int) -> (hi : [] Int) -> Int
@@ -1339,7 +1369,7 @@ effect Stm where
 -- no handlers. Another effect a thread uses it handles itself. (`Abort`,
 -- which the program's entry handles, is not here: `Std.Thread.spawn`
 -- handles it in a thread, by failing the thread.)
-effect Runtime = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread}
+effect Runtime = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread}
 
 @native
 Task : Type -> Type
@@ -1354,7 +1384,7 @@ TVar : Type -> Type
 -- runtime answers (`Runtime`, written out: a native comes before the
 -- names of rows).
 @native
-threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
 
 -- Wait for a thread to end, and take a copy of what it answered.
 @native
@@ -1374,13 +1404,13 @@ threadCancelled : () -> Bool ! Thread
 -- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
 -- these two).
 @native
-threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
 
 -- Take back the newest release whose key is at least `key`, if there is
 -- one, to run in place; a cancel is held off while it runs, until a
 -- `threadTake` says (`True`) that the one it took has run.
 @native
-threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread}) ! Thread
+threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Log, Mut, Div, Thread}) ! Thread
 
 -- Fail this thread with `message`, as a division by zero fails it, its
 -- releases run on its way out: how `Std.Thread` ends a thread that
@@ -1429,4 +1459,4 @@ stmMerge : () -> () ! Stm
 @native
 stmRollback : () -> () ! Stm
 
-effect Eff = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Terminal, Fs, Process, Net, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
