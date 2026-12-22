@@ -17,6 +17,15 @@
 -- `readLine` answers `Nothing` at the end of the input, a closed pipe or
 -- Ctrl-D at a terminal. That is not an error, so a loop ends by matching
 -- it rather than by catching anything.
+--
+-- What is framed by its length rather than by a newline, a message of the
+-- Language Server Protocol after its `Content-Length`, is read with the
+-- prelude's `readExact n`: exactly `n` bytes, as text, or `Nothing` if the
+-- input ends before there are that many (and what there was of them is
+-- gone, as it is at the end of the input anyway). It is the `Stdin`
+-- effect's, not `Console`'s, so that a handler of `Console` need not take
+-- it; it and `readLine` read the one input, each going on from where the
+-- other stopped. `withStdin` runs a program with a string as that input.
 
 use Std.String as S
 use Std.Collections.Vector as V
@@ -107,6 +116,18 @@ readLines u = case readLine () of
   Nothing -> Nil
   Just line -> line :: readLines ()
 
+-- Every line still to come, as one string, each line with a newline after
+-- it: the input as it was, except that a `\r\n` is a `\n`, and the last
+-- line has one after it even if the input did not.
+@pub
+readText : () -> String ! {Console, Div}
+readText u = S.concatAll (linesEnded ())
+
+linesEnded : () -> List String ! {Console, Div}
+linesEnded u = case readLine () of
+  Nothing -> Nil
+  Just line -> (line ++ "\n") :: linesEnded ()
+
 -- --- handling ----------------------------------------------------------------
 
 -- `body` run with `lines` as its input, so nothing reads the terminal; once
@@ -138,3 +159,18 @@ collected body = handle body () with
   putStr s k -> \(written : String) -> k () (written ++ s)
   putErr s k -> \(written : String) -> let u = putErr s in k () written
   readLine u k -> \(written : String) -> k (readLine ()) written
+
+-- `body` run with the bytes of `input` as what `readExact` reads, so that it
+-- reads no real input: each read takes the next so many, and once fewer than
+-- it asks for are left it answers `Nothing`, and so does every read after.
+@pub
+withStdin : {a : Type} -> (input : String) -> (body : (u : ()) -> a ! {Stdin | e}) -> a ! e
+withStdin input body = bytesFed input body 0
+
+-- (each clause a function of where the next read starts)
+bytesFed : {a : Type} -> (input : String) -> (body : (u : ()) -> a ! {Stdin | e}) -> ((at : Int) -> a ! e) ! e
+bytesFed input body = handle body () with
+  return x -> \(at : Int) -> x
+  readExact n k -> \(at : Int) ->
+    let end = S.byteLength input in
+    if n >= 0 and at + n <= end then k (Just (S.slice input at (at + n))) (at + n) else k Nothing end
