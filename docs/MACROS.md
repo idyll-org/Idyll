@@ -63,7 +63,10 @@ pass : List TokenTree -> List TokenTree ! Expand
 derive is. As with derives, the function must come from a package the
 calling one depends on **(v1)**: it has been compiled before the call is read,
 so compilation stays a straight line. A function of any other type called
-with `!` is reported as not a macro.
+with `!` is reported as not a macro. Its effects are exactly `Expand`: a
+macro that wants state keeps it in its own values, or in bindings
+(below), since nothing else is handled while it runs. Functions whose
+effects are a variable, as `L.map` and `V.any` are, can be called inside it.
 
 ### Tokens
 
@@ -134,7 +137,7 @@ What is left is a `Datum`, data any macro can read, as Meadow's:
 
 ```idris
 data Datum
-  = Sym String | DStr String | DInt Int | DFloat Float | DBool Bool
+  = Sym String | DStr String | DInt Int | DBool Bool
   | DList (List Datum)
   | Rec (List (String, Datum))
   | Tag String (List Datum)

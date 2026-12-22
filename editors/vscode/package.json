@@ -56,6 +56,11 @@
 					"default": "idyll",
 					"description": "Path to the `idyll` that runs a test from the \"Test\" lens (`idyll test --exact`). Left at `idyll`, it is looked for where `idyll.server.path` is."
 				},
+				"idyll.debug.codeLens": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show a \"Debug\" link above each function, which debugs that function alone (where a debugger for Idyll is installed)."
+				},
 				"idyll.test.codeLens": {
 					"type": "boolean",
 					"default": true,
@@ -90,7 +95,7 @@
 			},
 			{
 				"command": "idyll.showIr",
-				"title": "Idyll: Show IR (HIR, Cut)…",
+				"title": "Idyll: Show IR (HIR, Core, Cut, AxCut)…",
 				"enablement": "editorLangId == idyll"
 			}
 		],
@@ -127,9 +132,12 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"scripts": {
-		"test": "node --test test/resolve.test.js"
+		"test": "node --test test/resolve.test.js",
+		"test:e2e": "node test/e2e/run.js"
 	},
 	"devDependencies": {
-		"@vscode/vsce": "2.32.0"
+		"@vscode/test-electron": "^3.1.0",
+		"@vscode/vsce": "2.32.0",
+		"mocha": "^12.0.3"
 	}
 }
