@@ -487,3 +487,54 @@ fn print(node: &Node, indent: usize, out: &mut String) {
         }
     }
 }
+
+/// One of a package's IRs, of what module `file` of it declares: what an
+/// editor's IR view shows of a module in its package, with its other modules
+/// and its dependencies (`deps`, Std among them), where [`inspect`] reads a
+/// block alone. `analysis` is the package analysed and checked whole; for
+/// the stages after the HIR it is lowered, and so used up. `stage` is
+/// `hir`, `core` or `cut`.
+pub fn package_stage(
+    analysis: &mut pipeline::Analysis,
+    deps: &[&idyllic_typecheck::packages::CompiledPackage],
+    package: &str,
+    file: usize,
+    stage: &str,
+) -> Result<String, String> {
+    let in_file = |span: Option<idyllic_span::Span>| {
+        span.and_then(|s| analysis.sources.locate(s.start)).is_some_and(|(f, _)| f == file)
+    };
+    if stage == "hir" {
+        let m = &analysis.module;
+        let mut out: Vec<String> = Vec::new();
+        for d in m.datas.iter().filter(|d| in_file(analysis.spans.get(d.id))) {
+            out.push(tree(&format!("{d:?}")));
+        }
+        for e in m.effects.iter().filter(|e| in_file(analysis.spans.get(e.id))) {
+            out.push(tree(&format!("{e:?}")));
+        }
+        for g in m.groups.iter().filter(|g| g.binds().iter().any(|b| in_file(analysis.spans.get(b.id)))) {
+            out.push(tree(&format!("{g:?}")));
+        }
+        return Ok(out.join("\n\n"));
+    }
+    if let Some(d) = analysis.diagnostics.iter().find(|d| d.is_error()) {
+        return Err(format!("the package has errors: {}", d.message));
+    }
+    let spans = &analysis.spans;
+    let sources = &analysis.sources;
+    let Some(checked) = analysis.checked.as_mut() else { return Err("the package was not checked".into()) };
+    let mine = |d: &idyllic_typecheck::Declared| {
+        !d.prelude && spans.get(d.node).and_then(|s| sources.locate(s.start)).is_some_and(|(f, _)| f == file)
+    };
+    let defs: Vec<_> = checked.catalog.iter().filter(|d| mine(d) && d.kind == DeclKind::Value).cloned().collect();
+    if stage == "core" {
+        return Ok(core(checked, &defs, false));
+    }
+    checked.roots = defs.iter().filter_map(|d| d.unique).collect::<HashSet<usize>>();
+    let linking = pipeline::to_link(checked, deps);
+    if !linking.is_empty() {
+        idyllic_typecheck::packages::link(checked, &linking);
+    }
+    idyllic_cut::lower::lower(checked, package).map(|p| p.to_string()).map_err(|why| why.join("\n"))
+}

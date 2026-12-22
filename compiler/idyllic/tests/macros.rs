@@ -19,7 +19,7 @@ fn slot_start(slot: usize) -> usize {
 
 fn package(name: &str, root: &str) -> PackageSource {
     let file = format!("{name}/src/Lib.idl");
-    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }] }
+    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], cfg: Default::default() }
 }
 
 fn diags(out: &pipeline::Output) -> Vec<String> {
@@ -34,7 +34,7 @@ fn diags(out: &pipeline::Output) -> Vec<String> {
 
 /// The package of macros these programs use.
 fn macros() -> CompiledPackage {
-    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false, debug_info: None };
     let out = pipeline::compile_package_with(&package("Macros", MACROS), deps, &OPTIONS);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     out.checked.and_then(|c| c.compiled).expect("a package that checks is compiled")
@@ -44,7 +44,7 @@ fn macros() -> CompiledPackage {
 /// checked.
 fn compile(root: &str) -> (pipeline::Output, Option<CompiledPackage>, CompiledPackage) {
     let lib = macros();
-    let deps = Deps { all: &[&lib], direct: &[("Macros", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[&lib], direct: &[("Macros", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None };
     let mut out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
     let compiled = out.checked.take().and_then(|c| c.compiled);
     (out, compiled, lib)
@@ -73,6 +73,7 @@ use Std.Macro.Datum.*
 use Std.Macro.Loc.*
 use Std.Macro as M
 use Std.Collections.List as L
+use Std.String as S
 
 -- `vec![a, b, c]`: the list of them
 @pub
@@ -154,6 +155,23 @@ pair : List TokenTree -> List TokenTree ! Expand
 pair ts = case M.splitOn "," ts of
   (a :: b :: Nil) -> quote! { ($a, $b) }
   _ -> M.fail "expected two"
+
+-- `labels!(a, b)`: a string of fresh names, one for each, through `L.map`,
+-- whose effects are a variable
+@pub
+labels : List TokenTree -> List TokenTree ! Expand
+labels ts = Str (S.join " " (L.map (\(t : TokenTree) -> M.fresh (M.text t)) (L.filter (\(t : TokenTree) -> M.isPunct "," t == False) ts))) Nowhere :: Nil
+
+-- `doubler! {}`: declares the pattern macro `twice`
+@pub
+doubler : List TokenTree -> List TokenTree ! Expand
+doubler ts = Code "-- written by doubler!\n\nmacro twice where\n  ($x:tt) => $x + $x\n" :: Nil
+
+-- `typed! { k = 7 }`: `k : Int` and `k = 7`, made up and passed through
+@pub
+typed : List TokenTree -> List TokenTree ! Expand
+typed (Word n at :: Punct "=" eq :: value) = Code "@pub" :: M.punct ";" :: Word n at :: Code ": Int" :: M.punct ";" :: Word n at :: Code "=" :: value
+typed ts = M.fail "expected name = value"
 
 @pub
 notAMacro : Int
@@ -256,7 +274,35 @@ fn a_pattern_macro_writes_declarations_and_repeats() {
 }
 
 #[test]
+fn a_macro_writes_cfg_and_takes_none() {
+    // what a macro writes is read with its `@cfg`s (`fast` is not on)
+    let root = "macro numbers where\n  ($($n:ident = $v:lit);*) => $(@cfg(not(fast)); $n : Int; $n = $v);*\n\n\
+                numbers! { one = 1; two = 2 }\n\n@cfg(fast)\none : Int\none = 10\n\none + two\n";
+    assert_eq!(value(root), "3");
+    // a macro is expanded before any condition is read, so none goes on one
+    let errs = errors("@cfg(fast)\nmacro two where\n  ($a:tt $b:tt) => $a + $b\n\nx : Int\nx = 1\n\nx\n");
+    assert!(errs.iter().any(|e| e.contains("@cfg goes on a declaration, not a macro")), "{errs:#?}");
+    assert_eq!(errs.len(), 1, "and it is not left on what comes next: {errs:#?}");
+}
+
+#[test]
 fn a_pattern_macro_says_when_no_rule_matches() {
     let errs = errors("macro two where\n  ($a:tt $b:tt) => $a + $b\n\ntwo!(1)\n");
     assert!(errs.iter().any(|e| e.contains("no rule of two matches 1")), "{errs:#?}");
+}
+
+#[test]
+fn a_macro_may_call_functions_whose_effects_are_a_variable() {
+    assert_eq!(value("use Macros (labels)\n\nlabels!(a, b)\n"), "\"a'0 b'1\"");
+}
+
+#[test]
+fn a_macro_may_declare_a_pattern_macro() {
+    let root = "use Macros (doubler)\n\nsix : Int\nsix = twice!(3)\n\ndoubler! {}\n\nsix\n";
+    assert_eq!(value(root), "6");
+}
+
+#[test]
+fn made_up_code_and_passed_tokens_make_one_declaration() {
+    assert_eq!(value("use Macros (typed)\n\ntyped! { k = 7 }\n\nk\n"), "7");
 }

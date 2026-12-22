@@ -31,9 +31,9 @@ one that is rejected. What **(v1)** marks is what is built first.
 Built: procedural macros, called where declarations, expressions and
 patterns go; the tokens (laid-out blocks included); the `Expand` effect; the
 package's bindings, with calls set aside until what they look up is defined;
-`quote!`; pattern macros; expansion in the compiler and the editor; and the
-errors below (`compiler/idyllic/tests/macros.rs`). `@derive(Reflect)` and
-notation come next.
+`quote!`; pattern macros; `@derive(Reflect)`; expansion in the compiler and
+the editor; and the errors below (`compiler/idyllic/tests/macros.rs`).
+Notation comes next.
 
 ## Calls
 
@@ -63,7 +63,10 @@ pass : List TokenTree -> List TokenTree ! Expand
 derive is. As with derives, the function must come from a package the
 calling one depends on **(v1)**: it has been compiled before the call is read,
 so compilation stays a straight line. A function of any other type called
-with `!` is reported as not a macro.
+with `!` is reported as not a macro. Its effects are exactly `Expand`: a
+macro that wants state keeps it in its own values, or in bindings
+(below), since nothing else is handled while it runs. Functions whose
+effects are a variable, as `L.map` and `V.any` are, can be called inside it.
 
 ### Tokens
 
@@ -134,7 +137,7 @@ What is left is a `Datum`, data any macro can read, as Meadow's:
 
 ```idris
 data Datum
-  = Sym String | DStr String | DInt Int | DFloat Float | DBool Bool
+  = Sym String | DStr String | DInt Int | DBool Bool
   | DList (List Datum)
   | Rec (List (String, Datum))
   | Tag String (List Datum)

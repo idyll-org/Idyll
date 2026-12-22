@@ -18,7 +18,7 @@ fn slot_start(slot: usize) -> usize {
 
 fn package(name: &str, root: &str) -> PackageSource {
     let file = format!("{name}/src/Lib.idl");
-    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }] }
+    PackageSource { name: name.into(), version: None, linear: false, modules: vec![ModuleFile { path: Vec::new(), file, text: root.into() }], cfg: Default::default() }
 }
 
 fn diags(out: &pipeline::Output) -> Vec<String> {
@@ -33,7 +33,7 @@ fn diags(out: &pipeline::Output) -> Vec<String> {
 
 /// The package of derives these programs use.
 fn derives() -> CompiledPackage {
-    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false, debug_info: None };
     let out = pipeline::compile_package_with(&package("Derives", DERIVES), deps, &OPTIONS);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     out.checked.and_then(|c| c.compiled).expect("a package that checks is compiled")
@@ -43,7 +43,7 @@ fn derives() -> CompiledPackage {
 /// checked.
 fn compile(root: &str) -> (pipeline::Output, Option<CompiledPackage>, CompiledPackage) {
     let lib = derives();
-    let deps = Deps { all: &[&lib], direct: &[("Derives", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[&lib], direct: &[("Derives", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None };
     let mut out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
     let compiled = out.checked.take().and_then(|c| c.compiled);
     (out, compiled, lib)
@@ -214,6 +214,28 @@ fn what_a_derive_writes_is_checked_in_a_file_of_its_own() {
 }
 
 #[test]
+fn a_constructors_cfg_and_its_attributes_for_a_derive_go_together() {
+    // `@cfg` before or after the attributes a derive reads; a constructor
+    // `@cfg` leaves out takes its attributes with it (`fast` is not on)
+    let src = "use Derives (deriveNames)\n\n\
+               @derive(Names)\n\
+               data T = @label(\"a\") A | @cfg(fast) @label(\"t\") Turbo | @label(\"b\") @cfg(not(fast)) B\n\n\
+               (countT, nameOfT T.A, nameOfT T.B)\n";
+    assert_eq!(value(src), "(2, \"a\", \"b\")");
+    let sigs = "use Derives (deriveNames)\n\n\
+                @derive(Names)\n\
+                data T : Type where\n  @label(\"a\") A : T\n  @cfg(fast)\n  @label(\"t\") Turbo : T\n  @label(\"b\") @cfg(any(not(fast), test)) B : T\n\n\
+                (countT, nameOfT T.B)\n";
+    assert_eq!(value(sigs), "(2, \"b\")");
+    // nor is `@cfg` ever an attribute only a derive reads
+    let plain = errors("data T = A | @cfg(fast) B\n\n@cfg(fast)\nf : Int\nf = 1\n\n1\n");
+    assert!(plain.is_empty(), "{plain:#?}");
+    // and what a constructor left out had is not reported
+    let gone = errors("data T = A | @cfg(fast) @label(\"x\") B\n\n1\n");
+    assert!(gone.is_empty(), "{gone:#?}");
+}
+
+#[test]
 fn attributes_are_kept_only_for_a_derive() {
     let ctor = errors("data T = @label(\"a\") A\n\n1\n");
     assert_eq!(ctor.len(), 1);
@@ -224,3 +246,13 @@ fn attributes_are_kept_only_for_a_derive() {
     let builtin = errors("@derive(PartialEq)\ndata T = @label(\"a\") A\n\n1\n");
     assert!(builtin[0].contains("@label is not an attribute Idyll reads"), "{builtin:#?}");
 }
+
+#[test]
+fn reflect_is_a_derive_of_the_standard_library() {
+    let src = "use Std.Macro (deriveReflect)\nuse Std.Macro as M\n\n\
+               @derive(Reflect, PartialEq)\n\
+               data Shape a = Dot | Circle Int | Box a (List a)\n\n\
+               (M.readDatum (M.datumOf (Shape.Box \"lid\" (\"a\" :: Nil))) == Ok (Shape.Box \"lid\" (\"a\" :: Nil)), case (M.readDatum (M.Datum.Tag \"Circle\" Nil) : Result String (Shape Int)) of { Ok s -> \"read\"; Err e -> e })\n";
+    assert_eq!(value(src), "(True, \"expected a Shape, not Circle\")");
+}
+

@@ -9,6 +9,9 @@
 -- A literal. A character is its code; a float, the text it prints as.
 @pub
 data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Int | LFloat String
+  -- (the checker's: a number read at `Float32`, the text it prints as; an
+  -- integer read at a sized type, the type's builtin and its bits)
+  | LFloat32 String | LWord Int Int
 
 -- How an argument is given: written, worked out, or found by search.
 @pub

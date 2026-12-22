@@ -184,14 +184,25 @@ impl Checker {
             self.positive_params.insert(d.unique, vec![true; d.params]);
         }
         let index_of: HashMap<usize, usize> = shapes.iter().enumerate().map(|(i, d)| (d.unique, i)).collect();
+        // which of the others each has in it: the one its fields have first,
+        // then the first of the rest, till none is left (asked of each of
+        // the others in turn, a module of thousands of types took time in
+        // the square of how many it has)
+        let all: HashSet<usize> = index_of.keys().copied().collect();
         let edges: Vec<Vec<usize>> = shapes
             .iter()
             .map(|d| {
-                let has = |u: usize| {
-                    let one = HashSet::from([u]);
-                    d.fields.iter().any(|f| self.has(f, &Target::Types(&one)).is_some())
-                };
-                (0..shapes.len()).filter(|&i| has(shapes[i].unique)).collect()
+                let first = |left: &HashSet<usize>| d.fields.iter().find_map(|f| self.has(f, &Target::Types(left)));
+                let Some((u, _)) = first(&all) else { return Vec::new() };
+                let mut left = all.clone();
+                let mut has = vec![index_of[&u]];
+                left.remove(&u);
+                while let Some((u, _)) = first(&left) {
+                    has.push(index_of[&u]);
+                    left.remove(&u);
+                }
+                has.sort_unstable();
+                has
             })
             .collect();
         for group in strongly_connected(&edges) {

@@ -11,9 +11,11 @@
 -- * The lower-case names a signature mentions that nothing binds are bound
 --   in front of it, implicitly: `Vec n a -> a` is `{n} {a} -> Vec n a -> a`.
 -- * Records are taken apart: a literal is its constructor applied to the
---   fields in order, `e.x` the one record in scope with an `x`'s
---   projection, an update a `case` that builds it again; sequence literals
---   and patterns into `HSeqCons`/`HSeqNil`.
+--   fields in order, `e.x` the projection of the record with an `x` (of
+--   several, each one's, for the checker to choose by `e`'s type), an
+--   update a `case` that builds it again (of several records, one for
+--   each, in an `HUpdate`); sequence literals and patterns into
+--   `HSeqCons`/`HSeqNil`.
 -- * Each module of the program (the file's, and each `module M where`
 --   inside it) is a namespace of its own, which the others reach with `use`
 --   or written in full, as `rename_package` has them.
@@ -118,7 +120,14 @@ record Rn = {
   rVisMentioned : Ref Bool,
   -- what the last name `useName` looked up may mean, when more than one
   -- thing
-  rMeanings : Ref (Maybe (List Int))
+  rMeanings : Ref (Maybe (List Int)),
+  -- how many names with several meanings have been written so far: each
+  -- is numbered, as the Rust renamer's node is, for the checker to keep
+  -- what it chose for it by
+  rOverloads : Ref Int,
+  -- for a top-level name of a module other than the root, that module, as
+  -- written before the name from outside (`Math` for `Math.double`)
+  rQualifiers : Ref (Map Int String)
 }
 
 -- What a dotted path names: a module, a directory of modules with no module
@@ -273,7 +282,7 @@ newRn u = Rn {
   rCtors = newRef M.empty, rCtorType = newRef M.empty, rTypeNames = newRef M.empty, rTwins = newRef M.empty, rTwinOf = newRef M.empty,
   rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
   rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
-  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing }
+  rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty }
 
 -- A renamer that starts where `r` is: what renaming the prelude leaves,
 -- for each program to start from.
@@ -286,7 +295,7 @@ copyRn r = Rn {
   rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rDefaults = newRef (getRef r.rDefaults),
   rSupers = newRef (getRef r.rSupers), rMethods = newRef (getRef r.rMethods), rLinear = newRef (getRef r.rLinear),
   rInType = newRef (getRef r.rInType), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
-  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings) }
+  rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers) }
 
 fresh : (r : Rn) -> Int ! Renames
 fresh r =
@@ -422,13 +431,17 @@ meaningsOf r x =
           Nothing -> (case impU of { Just u -> addOne first (asWritten r u); Nothing -> first })) in
       if lengthL all > 1 then Just all else Nothing
 
--- The meanings `useName` left, taken.
+-- The meanings `useName` left, taken: behind the number of this use, `-2`
+-- for the first, `-3` for the next (see `Hir.HTerm`).
 takeMeanings : (r : Rn) -> List Int ! Renames
 takeMeanings r =
   let ms = getRef r.rMeanings in
   let _ = setRef r.rMeanings Nothing in
   case ms of
-    Just us -> us
+    Just us ->
+      let n = getRef r.rOverloads in
+      let _ = setRef r.rOverloads (n + 1) in
+      (0 - 2 - n) :: us
     Nothing -> Nil
 
 -- A use of `x`: `use_name`.
@@ -587,7 +600,9 @@ stepPath r seg (ToModule m) =
       Just (u, vis) ->
         let _ = (if visible r m vis then () else complain r) in
         Just (ToName u)
-      Nothing -> let _ = complain r in Nothing))
+      Nothing -> (case memberOfNamesake r m seg of
+        Just u -> Just (ToName u)
+        Nothing -> let _ = complain r in Nothing)))
 stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
   Nothing -> let _ = complain r in Nothing
   Just cs -> (case findNamed seg cs of
@@ -598,6 +613,27 @@ stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
         Just p -> Just (ToName p)
         Nothing -> let _ = complain r in Nothing)
       Nothing -> let _ = complain r in Nothing))
+
+-- A constructor or field of the type a module gives that is named as the
+-- module is, `Options.width` of the module `Options`'s `record Options`,
+-- where the module gives nothing of that name itself:
+-- `member_of_namesake`.
+memberOfNamesake : (r : Rn) -> (m : Int) -> (x : String) -> Maybe Int ! Renames
+memberOfNamesake r m x =
+  let mo = getMod r m in
+  let name = lastOr "Main" mo.moPath in
+  case M.lookup name mo.moExports of
+    Just (t, vis) ->
+      if visible r m vis then
+        (case M.lookup t (getRef r.rCtors) of
+          Just cs -> (case findNamed x cs of
+            Just c -> Just c
+            Nothing -> (case M.lookup t (getRef r.rFields) of
+              Just fs -> findNamed x fs
+              Nothing -> Nothing))
+          Nothing -> Nothing)
+      else Nothing
+    Nothing -> Nothing
 
 -- Bring names into the current module's scope from elsewhere, and, with
 -- `@pub use`, give them on: `import`. Naming an effect brings its
@@ -680,9 +716,11 @@ useAll r (u :: rest) =
 -- Records
 -- ---------------------------------------------------------------------------
 
--- The fields of the record a name written as a record's names, in order:
--- `None` (and, if `report`, an error) if it is no record.
-recordNamed : (r : Rn) -> (name : String) -> (report : Bool) -> Maybe (List String) ! Renames
+-- The record a name written as a record's names: its type's unique, its
+-- constructor, and its fields, in order; `None` (and, if `report`, an
+-- error) if it is no record. The constructor is found through the type, so
+-- that a path to the type builds and matches it too: `record_named`.
+recordNamed : (r : Rn) -> (name : String) -> (report : Bool) -> Maybe (Int, Id, List String) ! Renames
 recordNamed r name report =
   let was = typeOn r True in
   let ty = useName r name in
@@ -691,17 +729,19 @@ recordNamed r name report =
     Id x u ->
       if u < 0 then Nothing
       else (case M.lookup u (getRef r.rFields) of
-        Just fs -> Just (namesOf fs)
+        Just fs -> Just (u, recordCtor r u, namesOf fs)
         Nothing -> let _ = (if report then complain r else ()) in Nothing)
 
--- The record's type, as a name written as a record's names finds it.
-recordType : (r : Rn) -> (name : String) -> Int ! Renames
-recordType r name =
-  let was = typeOn r True in
-  let ty = useName r name in
-  let _ = setRef r.rInType was in
-  case ty of
-    Id x u -> u
+-- A record's constructor, the one its type has.
+recordCtor : (r : Rn) -> (t : Int) -> Id ! Renames
+recordCtor r t = case M.lookup t (getRef r.rCtors) of
+  Just ((c, u) :: rest) -> Id c u
+  _ -> Id (typeName r t) (0 - 1)
+
+typeName : (r : Rn) -> (t : Int) -> String ! Renames
+typeName r t = case M.lookup t (getRef r.rTypeNames) of
+  Just n -> n
+  Nothing -> ""
 
 -- Each field given that the rec has not, or given twice, reported.
 checkGiven : {a : Type} -> (r : Rn) -> (fieldList : List String) -> (before : List String) -> (given : List (String, a)) -> () ! Renames
@@ -766,13 +806,13 @@ applyAll f (Nothing :: rest) = applyAll f rest
 recordBuilt : (r : Rn) -> (name : String) -> (values : List (String, Term)) -> (inst : Maybe String) -> Maybe Term ! Renames
 recordBuilt r name values inst = case recordNamed r name True of
   Nothing -> Nothing
-  Just fieldList ->
+  Just (u, Id ctext cu, fieldList) ->
     let ordered = inFieldOrder r fieldList values True in
-    let u = recordType r name in
-    let defaults = (if u >= 0 then (case M.lookup u (getRef r.rDefaults) of { Just ds -> ds; Nothing -> Nil }) else Nil) in
+    let defaults = (case M.lookup u (getRef r.rDefaults) of { Just ds -> ds; Nothing -> Nil }) in
     let vs = filled name inst defaults fieldList ordered in
     if anyMissing vs then let _ = complain r in Nothing
-    else Just (applyAll (TVar name) vs)
+    else if cu < 0 then Nothing
+    else Just (applyAll (TResolved cu ctext) vs)
 
 -- The type's arguments given first, by hand, between the constructor and
 -- the fields.
@@ -784,70 +824,140 @@ implicitAll : (f : Term) -> (args : List Term) -> Term
 implicitAll f Nil = f
 implicitAll f (a :: rest) = implicitAll (TIApp f a) rest
 
--- The records in scope, by their type's name as it is written here, that
--- have every one of `wanted`'s fields.
-recordsWith : (r : Rn) -> (wanted : List String) -> (all : List (Int, List (String, Int))) -> List (String, List String) ! Renames
-recordsWith r wanted Nil = Nil
-recordsWith r wanted ((t, fs) :: rest) =
-  let names = namesOf fs in
-  let here = (if allIn wanted names then
-      (case M.lookup t (getRef r.rTypeNames) of
-        Just n -> if lookup r n == Just t then (n, names) :: Nil else Nil
-        Nothing -> Nil)
-    else Nil) in
-  appendL here (recordsWith r wanted rest)
+-- The records that have every one of `wanted`'s fields, by their type's
+-- unique, with their fields: of the records whose names are in scope,
+-- those that do, and if none does, of every record this module may see. A
+-- trait counts only in scope: `records_with`.
+recordsWith : (r : Rn) -> (wanted : List String) -> List (Int, List (String, Int)) ! Renames
+recordsWith r wanted =
+  let all = M.toList (getRef r.rFields) in
+  case recordsIn r wanted True all of
+    Nil -> recordsIn r wanted False all
+    found -> found
+
+-- Those of `all` with the fields: in scope, or else seen.
+recordsIn : (r : Rn) -> (wanted : List String) -> (inScope : Bool) -> (all : List (Int, List (String, Int))) -> List (Int, List (String, Int)) ! Renames
+recordsIn r wanted inScope Nil = Nil
+recordsIn r wanted inScope ((t, fs) :: rest) =
+  let keep = (if allIn wanted (namesOf fs) then
+      (if inScope then recordInScope r t else (if isTrait r t then False else recordSeen r t))
+    else False) in
+  let later = recordsIn r wanted inScope rest in
+  if keep then (t, fs) :: later else later
+
+recordInScope : (r : Rn) -> (t : Int) -> Bool ! Renames
+recordInScope r t = case M.lookup t (getRef r.rTypeNames) of
+  Just n -> lookup r n == Just t
+  Nothing -> False
+
+-- Whether `t` is a trait's record: one of its methods is.
+isTrait : (r : Rn) -> (t : Int) -> Bool ! Renames
+isTrait r t = anyTrait t (M.toList (getRef r.rMethods))
+
+anyTrait : (t : Int) -> (ms : List (Int, (Int, Int, Int))) -> Bool
+anyTrait t Nil = False
+anyTrait t ((m, (tr, i, n)) :: rest) = if tr == t then True else anyTrait t rest
+
+-- Whether some module this one may see gives the record type `t`.
+recordSeen : (r : Rn) -> (t : Int) -> Bool ! Renames
+recordSeen r t = case M.lookup t (getRef r.rTypeNames) of
+  Just n -> seenIn r t n (getRef r.rMods) 0
+  Nothing -> False
+
+seenIn : (r : Rn) -> (t : Int) -> (n : String) -> (ms : List Mod) -> (i : Int) -> Bool ! Renames
+seenIn r t n Nil i = False
+seenIn r t n (m :: rest) i =
+  let here = (case M.lookup n m.moExports of
+      Just (u, vis) -> if u == t then visible r i vis else False
+      Nothing -> False) in
+  if here then True else seenIn r t n rest (i + 1)
 
 allIn : (wanted : List String) -> (names : List String) -> Bool
 allIn Nil names = True
 allIn (w :: rest) names = if elemS w names then allIn rest names else False
 
--- The one record in scope with these fields; none, or several, is wrong.
-theRecordWith : (r : Rn) -> (wanted : List String) -> Maybe (String, List String) ! Renames
-theRecordWith r wanted = case recordsWith r wanted (M.toList (getRef r.rFields)) of
-  one :: Nil -> Just one
-  _ -> let _ = complain r in Nothing
+-- Each record's projection of `field`.
+projectionsOf : (field : String) -> (found : List (Int, List (String, Int))) -> List Int
+projectionsOf field Nil = Nil
+projectionsOf field ((t, fs) :: rest) = case findNamed field fs of
+  Just p -> p :: projectionsOf field rest
+  Nothing -> projectionsOf field rest
 
--- `e.x`: the projection of the one record in scope with a field `x`.
-projection : (r : Rn) -> (e : Term) -> (field : String) -> Maybe Term ! Renames
-projection r e field = case theRecordWith r (field :: Nil) of
-  Just (rec, fs) -> Just (TApp (TVar (rec ++ "." ++ field)) e)
-  Nothing -> Nothing
+-- `e.x`: the projection of the record with a field `x`, applied to `e`; of
+-- several, each one's, as an overloaded name has.
+projection : (r : Rn) -> (e : Term) -> (field : String) -> Maybe HTerm ! Renames
+projection r e field = case projectionsOf field (recordsWith r (field :: Nil)) of
+  Nil -> let _ = complain r in Nothing
+  p :: rest ->
+    let ms = (case rest of { Nil -> Nil; _ -> p :: rest }) in
+    let e2 = renameTerm r e in
+    Just (HApp (HVar (Id field p) ms) e2)
 
 fieldNames : (values : List (String, Term)) -> List String
 fieldNames Nil = Nil
 fieldNames ((f, v) :: rest) = f :: fieldNames rest
 
--- What is kept, bound under a name nothing else can have.
-kept : (f : String) -> String
-kept f = "#" ++ f
+-- Each field's value, the first given for it, renamed, in the order given.
+renameGiven : (r : Rn) -> (values : List (String, Term)) -> (acc : List (String, HTerm)) -> List (String, HTerm) ! Renames
+renameGiven r Nil acc = acc
+renameGiven r ((f, v) :: rest) acc =
+  if isJustM (givenFor f acc) then renameGiven r rest acc
+  else
+    let h = renameTerm r v in
+    renameGiven r rest (snoc acc (f, h))
 
--- `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`.
-recordUpdate : (r : Rn) -> (e : Term) -> (values : List (String, Term)) -> Maybe Term ! Renames
-recordUpdate r e values = case theRecordWith r (fieldNames values) of
-  Nothing -> Nothing
-  Just (rec, fieldList) ->
-    let ordered = inFieldOrder r fieldList values True in
-    let pats = updatePats fieldList ordered in
-    let rebuilt = rebuild (TVar rec) fieldList ordered in
-    Just (TCase e (Alt (PCon rec pats) (Plain rebuilt) :: Nil))
+-- `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`; of
+-- several records with every field named, the update for each, in an
+-- `HUpdate`, `e` and each value renamed once: `record_update`.
+recordUpdate : (r : Rn) -> (e : Term) -> (values : List (String, Term)) -> Maybe HTerm ! Renames
+recordUpdate r e values = case recordsWith r (fieldNames values) of
+  Nil -> let _ = complain r in Nothing
+  found ->
+    let _ = (case found of { (t, fs) :: rest -> checkGiven r (namesOf fs) Nil values; Nil -> () }) in
+    let subject = renameTerm r e in
+    let given = renameGiven r values Nil in
+    (case found of
+      (t, fs) :: Nil -> Just (updateOf r t fs subject given)
+      _ -> Just (HUpdate subject (updatesOf r found subject given)))
 
-updatePats : (fieldList : List String) -> (given : List (Maybe Term)) -> List Pat
-updatePats (f :: fs) (Just v :: vs) = PWild :: updatePats fs vs
-updatePats (f :: fs) (Nothing :: vs) = PBind (Param (kept f) False Nothing Nothing) :: updatePats fs vs
-updatePats fs vs = Nil
+updatesOf : (r : Rn) -> (found : List (Int, List (String, Int))) -> (subject : HTerm) -> (given : List (String, HTerm)) -> List (Id, HTerm) ! Renames
+updatesOf r Nil subject given = Nil
+updatesOf r ((t, fs) :: rest) subject given =
+  let u = updateOf r t fs subject given in
+  (Id (typeName r t) t, u) :: updatesOf r rest subject given
 
-rebuild : (acc : Term) -> (fieldList : List String) -> (given : List (Maybe Term)) -> Term
-rebuild acc (f :: fs) (Just v :: vs) = rebuild (TApp acc v) fs vs
-rebuild acc (f :: fs) (Nothing :: vs) = rebuild (TApp acc (TVar (kept f))) fs vs
-rebuild acc fs vs = acc
+-- The update of the record `t`: `case e of C _ #y -> C v #y`, what is kept
+-- bound under a name nothing else can have.
+updateOf : (r : Rn) -> (t : Int) -> (fs : List (String, Int)) -> (subject : HTerm) -> (given : List (String, HTerm)) -> HTerm ! Renames
+updateOf r t fs subject given =
+  let ctor = recordCtor r t in
+  let parts = updateParts r fs given in
+  HCase subject (HClause (HPCon ctor Nil (partPats parts) :: Nil) (HPlain (rebuild (HVar ctor Nil) parts)) :: Nil)
 
--- `Point { x = p }`: the constructor's pattern, `_` for a field not named.
-recordPattern : (r : Rn) -> (name : String) -> (given : List (String, Pat)) -> (report : Bool) -> Maybe Pat ! Renames
+updateParts : (r : Rn) -> (fs : List (String, Int)) -> (given : List (String, HTerm)) -> List (HPat, HTerm) ! Renames
+updateParts r Nil given = Nil
+updateParts r ((f, p) :: rest) given = case givenFor f given of
+  Just v -> (HPWild, v) :: updateParts r rest given
+  Nothing ->
+    let k = Id ("#" ++ f) (fresh r) in
+    (HPVar k, HVar k Nil) :: updateParts r rest given
+
+partPats : (parts : List (HPat, HTerm)) -> List HPat
+partPats Nil = Nil
+partPats ((p, v) :: rest) = p :: partPats rest
+
+rebuild : (acc : HTerm) -> (parts : List (HPat, HTerm)) -> HTerm
+rebuild acc Nil = acc
+rebuild acc ((p, v) :: rest) = rebuild (HApp acc v) rest
+
+-- `Point { x = p }`: the constructor, and a pattern for each of its
+-- fields, in order, `_` for a field not named.
+recordPattern : (r : Rn) -> (name : String) -> (given : List (String, Pat)) -> (report : Bool) -> Maybe (Id, List Pat) ! Renames
 recordPattern r name given report = case recordNamed r name report of
   Nothing -> Nothing
-  Just fieldList ->
+  Just (t, ctor, fieldList) ->
     let ordered = inFieldOrder r fieldList given report in
-    Just (PCon name (wildOr ordered))
+    Just (ctor, wildOr ordered)
 
 wildOr : (ps : List (Maybe Pat)) -> List Pat
 wildOr Nil = Nil
@@ -985,10 +1095,10 @@ renameTerm r (TRecordOf name args values inst) = case recordBuilt r name values 
   Just built -> renameTerm r (under built args)
   Nothing -> unresolved
 renameTerm r (TProj e field) = case projection r e field of
-  Just read -> renameTerm r read
+  Just read -> read
   Nothing -> unresolved
 renameTerm r (TUpdate e values) = case recordUpdate r e values of
-  Just rebuilt -> renameTerm r rebuilt
+  Just rebuilt -> rebuilt
   Nothing -> unresolved
 -- `#[a, b]` is `a` in front of `#[b]`, which is `b` in front of `#[]`
 renameTerm r (TSeq items) = seqTerm (renameTerms r items)
@@ -1130,7 +1240,7 @@ bindPattern r (PSeq ps) acc = bindPatterns r ps acc
 -- in the order the fields are declared, which is the order
 -- `renamePattern` takes the names in
 bindPattern r (PRecord name fs) acc = case recordPattern r name fs False of
-  Just p -> bindPattern r p acc
+  Just (c, ps) -> bindPatterns r ps acc
   Nothing -> acc
 bindPattern r (PImplicit i q) acc = bindPattern r q acc
 bindPattern r p acc = acc
@@ -1165,7 +1275,7 @@ renamePattern r names (PCon c ps) =
   let ps2 = renamePatterns r names ps in
   HPCon c2 ms ps2
 renamePattern r names (PRecord name fs) = case recordPattern r name fs True of
-  Just p -> renamePattern r names p
+  Just (c, ps) -> HPCon c Nil (renamePatterns r names ps)
   Nothing -> HPWild
 renamePattern r names (PImplicit i q) = HPImplicit i (renamePattern r names q)
 renamePattern r names PWild = HPWild
@@ -1620,7 +1730,14 @@ exportModule r i p b =
   let defs = defExports p.vis b.bDefs in
   let natives = nativeExports p.vis b.bNatives in
   let m = getMod r i in
-  setMod r i { m | moExports = exportAll (concat4 datas effects defs natives) m.moExports }
+  let all = concat4 datas effects defs natives in
+  let qualifier = S.join "." m.moPath in
+  let _ = (if S.isEmpty qualifier then () else setRef r.rQualifiers (qualifyAll all qualifier (getRef r.rQualifiers))) in
+  setMod r i { m | moExports = exportAll all m.moExports }
+
+qualifyAll : (xs : List (Id, Visibility)) -> (q : String) -> (m : Map Int String) -> Map Int String
+qualifyAll Nil q m = m
+qualifyAll ((Id x u, vis) :: rest) q m = if u >= 0 then qualifyAll rest q (M.insert u q m) else qualifyAll rest q m
 
 concat4 : {a : Type} -> (w : List a) -> (x : List a) -> (y : List a) -> (z : List a) -> List a
 concat4 w x y z = appendL w (appendL x (appendL y z))
@@ -1813,4 +1930,4 @@ renameModule base p =
   let _ = useModules r ms 0 in
   let w = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
   if getRef r.rErrs > 0 then Nothing
-  else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear })
+  else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers })

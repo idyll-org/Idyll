@@ -190,6 +190,10 @@ pub struct Typer {
     /// asks of a constructor starts from it, once for each one a long term
     /// applies, each element of a list literal of thousands
     top: Scope,
+    /// `identity[k]`: the environment of `k` variables each standing for
+    /// itself, `x`, which is how far it has been asked for (see
+    /// [`Typer::identity`])
+    identity: std::cell::RefCell<Vec<super::value::Env>>,
 }
 
 /// What is known at some point of the variables before it: see
@@ -250,7 +254,7 @@ impl Scope {
     /// The scope as it was when it had `lvl` variables, with `known` known of
     /// them.
     pub fn prefix_knowing(&self, lvl: usize, known: &Known, typer: &Typer) -> Scope {
-        let env = (0..lvl).fold(super::value::Env::empty(), |env, k| env.push(vvar(k, "x")));
+        let env = typer.identity(lvl);
         let here = |c: &Rc<Core>| {
             let c = c.transform(0, &|c, d| match &**c {
                 Core::Var(i, x) if *i >= d => Some(Rc::new(Core::Var((lvl + *i).wrapping_sub(TOP), x.clone()))),
@@ -275,7 +279,7 @@ impl Scope {
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
         let top = Scope { ctx: Ctx::initial(&chk), matched: Vec::new() };
-        Typer { chk, applied: Default::default(), stuck: Default::default(), top }
+        Typer { chk, applied: Default::default(), stuck: Default::default(), identity: Default::default(), top }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -338,7 +342,7 @@ impl Typer {
 
     /// The type of the variable at `lvl`.
     pub fn var_type(&self, s: &Scope, lvl: Lvl) -> Rc<Value> {
-        s.ctx.binders[lvl].ty.clone()
+        s.ctx.slot_ty(lvl).clone()
     }
 
     /// The type of a term in `s`.
@@ -451,6 +455,21 @@ impl Typer {
         }))
     }
 
+    /// The environment of the variables below `lvl`, each itself (named
+    /// `x`): made once, and shared, as making one is as long as the scope.
+    fn identity(&self, lvl: Lvl) -> super::value::Env {
+        let mut made = self.identity.borrow_mut();
+        if made.is_empty() {
+            made.push(super::value::Env::empty());
+        }
+        while made.len() <= lvl {
+            let k = made.len() - 1;
+            let next = made[k].push(vvar(k, "x"));
+            made.push(next);
+        }
+        made[lvl].clone()
+    }
+
     /// `ty` (in `s`), with each variable matched on what it turned out to
     /// be.
     fn matched_in(&self, s: &Scope, ty: &Rc<Value>) -> Rc<Value> {
@@ -458,7 +477,8 @@ impl Typer {
         // (a variable one turned out to have in it may be matched on too)
         for (l, is) in &s.matched {
             let c = self.chk.quote(s.ctx.lvl, ty);
-            let env = (0..s.ctx.lvl).fold(super::value::Env::empty(), |env, k| env.push(if k == *l { is.clone() } else { vvar(k, "x") }));
+            let from = (*l).min(s.ctx.lvl);
+            let env = (from..s.ctx.lvl).fold(self.identity(from), |env, k| env.push(if k == *l { is.clone() } else { vvar(k, "x") }));
             ty = self.chk.eval(&env, &c);
         }
         ty
@@ -562,8 +582,8 @@ impl Typer {
             Value::Opaque(u, _, _) if self.chk.effects.contains_key(u) => Rep::Erased,
             // a type variable, which a descriptor stands for
             // or a type family, applied to something
-            Value::Rigid(l, _, sp) if sp.iter().all(|e| matches!(e, Elim::App(_))) => match s.ctx.binders.get(*l) {
-                Some(b) => self.family_at(s, *l, &b.ty, sp),
+            Value::Rigid(l, _, sp) if sp.iter().all(|e| matches!(e, Elim::App(_))) => match s.ctx.types.get(*l) {
+                Some((_, ty)) => self.family_at(s, *l, ty, sp),
                 None => Rep::Computed,
             },
             v => {
@@ -955,8 +975,8 @@ impl Typer {
     /// [`Typer::effect_binder_kind`] gives it, or `None` if it binds
     /// anything else.
     pub fn effect_var(&self, s: &Scope, lvl: Lvl) -> Option<(String, bool)> {
-        let b = &s.ctx.binders[lvl];
-        self.chk.row_kind(&b.ty).map(|many| (b.name.clone(), many))
+        let (name, ty) = &s.ctx.types[lvl];
+        self.chk.row_kind(ty).map(|many| (name.clone(), many))
     }
 
     /// Whether the term `c` (in `s`) is a type or a type family, what an
@@ -1090,11 +1110,11 @@ impl Typer {
     /// box. That is only so of a value that the head takes or gives as it
     /// is. Inside another, a `List (Of b)` or a function that gives an `Of
     /// b`, it is as it is where the other was made, which the head would
-    /// take for a box: then the application is `spoiled`. `told` is which
-    /// variables there are when the program runs, which may tell what the
-    /// type is (see [`Rep::Stuck`]). `wrapped` is which arguments are
-    /// functions that have been made ones of `any`.
-    pub fn walk(&mut self, s: &Scope, told: &[bool], wrapped: &[bool], head: &Rc<Core>, args: &[Rc<Core>]) -> Option<Walk> {
+    /// take for a box: then the application is `spoiled`. `told` says which
+    /// variables, by level, are there when the program runs, which may tell
+    /// what the type is (see [`Rep::Stuck`]). `wrapped` is which arguments
+    /// are functions that have been made ones of `any`.
+    pub fn walk(&mut self, s: &Scope, told: &dyn Fn(Lvl) -> bool, wrapped: &[bool], head: &Rc<Core>, args: &[Rc<Core>]) -> Option<Walk> {
         let mut t = self.ty(s, head)?;
         let constructor = matches!(&**head, Core::Opaque(u, _) if self.chk.ctors.contains_key(u));
         let operation = matches!(&**head, Core::Opaque(u, _) if self.chk.ops.contains_key(u));
@@ -1766,7 +1786,7 @@ impl Typer {
         let ty = self.data_in(s, ty);
         let ty = self.marked(s, &ty);
         let inner = s.with(self.alt_ctx_of(&s.ctx, Some(ty), alt));
-        (s.ctx.lvl..inner.ctx.lvl).map(|l| self.rep(&inner, &inner.ctx.binders[l].ty.clone())).collect()
+        (s.ctx.lvl..inner.ctx.lvl).map(|l| self.rep(&inner, &inner.ctx.slot_ty(l).clone())).collect()
     }
 
     /// A data type `ty`, with [`ANY`] for each family it is given that
@@ -1826,7 +1846,7 @@ impl Typer {
     /// The types of an alternative's variables, in the scope it makes.
     pub fn alt_types(&mut self, s: &Scope, scrutinee: &Rc<Core>, alt: &CaseAlt) -> Vec<Rc<Value>> {
         let inner = self.alt_scope(s, scrutinee, alt);
-        (s.ctx.lvl..inner.ctx.lvl).map(|l| inner.ctx.binders[l].ty.clone()).collect()
+        (s.ctx.lvl..inner.ctx.lvl).map(|l| inner.ctx.slot_ty(l).clone()).collect()
     }
 
     /// A type, as a value, in `s`.
@@ -1943,18 +1963,18 @@ impl Typer {
 
     /// The name of the variable at `lvl`.
     pub fn name_of(&self, s: &Scope, lvl: Lvl) -> String {
-        s.ctx.binders[lvl].name.clone()
+        s.ctx.slot_name(lvl).clone()
     }
 
     /// Whether the variable at `lvl` is a type, or a family over values:
     /// what a descriptor stands for.
     pub fn is_type(&self, s: &Scope, lvl: Lvl) -> bool {
-        self.former(&s.ctx.binders[lvl].ty) == Some(0)
+        self.former(&s.ctx.slot_ty(lvl)) == Some(0)
     }
 
     /// Whether the type `c` (in `s`) is one that computes, as far as is
     /// known here, and cannot be told by the variables that are (`told`).
-    pub fn computes(&mut self, s: &Scope, c: &Rc<Core>, told: &[bool]) -> bool {
+    pub fn computes(&mut self, s: &Scope, c: &Rc<Core>, told: &dyn Fn(Lvl) -> bool) -> bool {
         let rep = self.rep_of_former(s, c).0;
         rep.is_unknown() && !self.can_tell(rep, told)
     }
@@ -1962,8 +1982,8 @@ impl Typer {
     /// Whether what a [`Rep::Stuck`] is of can be worked out when the
     /// program runs: whether all it is told by is there, `told` saying
     /// which variables are.
-    pub fn can_tell(&self, rep: Rep, told: &[bool]) -> bool {
-        matches!(rep, Rep::Stuck(_)) && self.told_by(rep).iter().all(|l| told.get(*l) == Some(&true))
+    pub fn can_tell(&self, rep: Rep, told: &dyn Fn(Lvl) -> bool) -> bool {
+        matches!(rep, Rep::Stuck(_)) && self.told_by(rep).iter().all(|l| told(*l))
     }
 
     /// The constants a type mentions, by their uniques: two types written
@@ -2270,11 +2290,11 @@ impl Typer {
         Some(match &**c {
             // (a definition with effects has them in its type, which what it
             // gives has not: `c : Int ! Abort` is an `Int`)
-            Core::Var(i, _) => self.chk.split_comp(s.ctx.binders.get(s.ctx.lvl.checked_sub(i + 1)?)?.ty.clone()).0,
+            Core::Var(i, _) => self.chk.split_comp(s.ctx.types.get(s.ctx.lvl.checked_sub(i + 1)?)?.1.clone()).0,
             Core::Opaque(u, _) => self.chk.split_comp(self.chk.constants.get(u)?.clone()).0,
             Core::Lit(l) => Rc::new(Value::LitTy(lit_builtin(l))),
             Core::Prim(p) => match s.ctx.names.get(&p.unique())? {
-                super::Entry::Local(l) => s.ctx.binders[*l].ty.clone(),
+                super::Entry::Local(l) => s.ctx.slot_ty(*l).clone(),
                 _ => return None,
             },
             // (a hole's solution carries no type of its own)

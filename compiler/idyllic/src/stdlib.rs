@@ -40,6 +40,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Collections.MArray", include_str!("../../../lib/Std/src/Collections/MArray.idl")),
     ("Collections.Set", include_str!("../../../lib/Std/src/Collections/Set.idl")),
     ("Collections.Tree", include_str!("../../../lib/Std/src/Collections/Tree.idl")),
+    ("Collections.UnionFind", include_str!("../../../lib/Std/src/Collections/UnionFind.idl")),
     ("Collections.Vec", include_str!("../../../lib/Std/src/Collections/Vec.idl")),
     ("Collections.Vector", include_str!("../../../lib/Std/src/Collections/Vector.idl")),
     ("Console", include_str!("../../../lib/Std/src/Console.idl")),
@@ -58,6 +59,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("Low.Host", include_str!("../../../lib/Std/src/Low/Host.idl")),
     ("Ffi", include_str!("../../../lib/Std/src/Ffi.idl")),
     ("Maybe", include_str!("../../../lib/Std/src/Maybe.idl")),
+    ("Num.BigInt", include_str!("../../../lib/Std/src/Num/BigInt.idl")),
     ("Num.Bits", include_str!("../../../lib/Std/src/Num/Bits.idl")),
     ("Num.Fin", include_str!("../../../lib/Std/src/Num/Fin.idl")),
     ("Num.Float", include_str!("../../../lib/Std/src/Num/Float.idl")),
@@ -116,7 +118,8 @@ pub fn source() -> PackageSource {
             }
         })
         .collect();
-    PackageSource { name: NAME.to_string(), version: None, linear: false, modules }
+    // (only the platform: it is compiled once for every profile and flag)
+    PackageSource { name: NAME.to_string(), version: None, linear: false, modules, cfg: idyllic_parser::Cfg::host().platform() }
 }
 
 /// Std, compiled: once a process, and read back once a thread; or, where

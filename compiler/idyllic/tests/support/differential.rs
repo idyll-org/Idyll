@@ -591,6 +591,20 @@ pub fn typed(prelude: &idyllic_ast::Program, src: &str) -> String {
     checked_dump(&checked)
 }
 
+/// `src` checked as `typed` checks it, but as a module of Std, the one
+/// package that may declare natives (`MArray` and its operations, say).
+pub fn typed_std(prelude: &idyllic_ast::Program, src: &str) -> String {
+    let Some(p) = program(src) else { return "(error)".to_string() };
+    let source = idyllic_rename::ModuleSource { path: Vec::new(), program: &p };
+    let result = idyllic_rename::rename_package("Std", &[source], prelude, &[], idyllic_builtins::FIRST_USER_UNIQUE, false);
+    if !result.errors.is_empty() {
+        return "(error)".to_string();
+    }
+    let module = idyllic_scc::scc_module(result.module);
+    let checked = idyllic_typecheck::check_module(&module, result.spans.len(), false, &[]);
+    checked_dump(&checked)
+}
+
 /// A checked module written out: its own declarations with their types, its
 /// expression's type, and its errors by kind, a line each, sorted.
 pub fn checked_dump(checked: &idyllic_typecheck::TypeCheckResult) -> String {
@@ -691,6 +705,9 @@ pub mod h {
             TermKind::SeqNil => "nil".into(),
             TermKind::SeqCons(h, tl) => sx(["cons".into(), term(h), term(tl)]),
             TermKind::ArrayLit(es) => with(["array"], es.iter().map(term).collect()),
+            TermKind::Update(e, alts) => {
+                with(["update".to_string(), term(e)], alts.iter().map(|(r, alt)| sx([ident(r), term(alt)])).collect())
+            }
         }
     }
 

@@ -298,6 +298,7 @@ binary lhs "or" rhs = TCase lhs (Alt (PLit (LBool True)) (Plain (TLit (LBool Tru
 binary lhs op rhs = app (app (var op) lhs) rhs
 
 -- `(a, b, c)`: a pair nesting to the right; `(a)` is `a`.
+@pub
 tupleTerm : (items : List Term) -> Term
 tupleTerm (x :: Nil) = x
 tupleTerm (x :: rest) = app (app (var tuple) x) (tupleTerm rest)
@@ -485,7 +486,7 @@ floatText : (text : String) -> String ! Div
 floatText text =
   let negative = stringByteAt text 0 == 45 in
   let digits = if negative then stringSlice text 1 (stringByteLength text) else text in
-  let shown = case L.float digits of { Just f -> f; Nothing -> digits } in
+  let shown = L.float digits in
   if negative then "-" ++ shown else shown
 
 -- ---------------------------------------------------------------------------

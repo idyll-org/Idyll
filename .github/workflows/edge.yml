@@ -21,8 +21,12 @@ concurrency:
   group: edge
   cancel-in-progress: true
 
+# `checks: read` is for release.yml, which a stable build needs: a workflow
+# that is called may have no permission its caller lacks, and one that asks
+# for more does not start.
 permissions:
   contents: write
+  checks: read
 
 jobs:
   which:

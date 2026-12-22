@@ -146,6 +146,92 @@ fn integers() {
     assert_eq!(value(&format!("{i}max (abs (0 - 7)) 3")), "7");
 }
 
+/// What Meadow's `Std.Num.Int` had beside these: `clamp`, `succ`, `pred`
+/// and `lcm`.
+#[test]
+fn integers_clamped_counted_and_their_multiples() {
+    let i = "use Std.Num.Int (clamp, succ, pred, lcm)\n\n";
+    assert_eq!(value(&format!("{i}(clamp 0 10 42, clamp 0 10 (0 - 3), clamp 0 10 5, clamp 5 1 3)")), "(10, 0, 5, 5)");
+    assert_eq!(value(&format!("{i}(succ 41, pred 43)")), "(42, 42)");
+    assert_eq!(value(&format!("{i}(lcm 4 6, lcm (0 - 4) 6, lcm 0 5, lcm 5 0, lcm 7 7)")), "(12, 12, 0, 0, 7)");
+    // it divides first, so an answer that fits is found though the product
+    // of the two would not
+    assert_eq!(value(&format!("{i}lcm 4611686018427387904 2")), "4611686018427387904");
+}
+
+/// `Std.State`'s ways to run a state, and to read and replace it.
+#[test]
+fn a_state_is_run_for_its_answer_or_its_end() {
+    let s = "use Std.State (State, get, put, modify, gets, swap, runState, evalState, execState)\n\n\
+             tick : () -> Int ! State Int\ntick u = let n = get () in let v = put (n + 1) in n\n\n";
+    assert_eq!(value(&format!("{s}evalState 0 (\\(u : ()) -> let a = tick () in let b = tick () in a + b)")), "1");
+    assert_eq!(value(&format!("{s}execState 5 (\\(u : ()) -> modify (\\(n : [] Int) -> n + 3))")), "8");
+    assert_eq!(value(&format!("{s}evalState 5 (\\(u : ()) -> gets (\\(n : Int) -> n * 2))")), "10");
+    assert_eq!(value(&format!("{s}runState 1 (\\(u : ()) -> swap 2)")), "(1, 2)");
+    assert_eq!(value(&format!("{s}runState 7 (\\(u : ()) -> 1)")), "(1, 7)");
+}
+
+/// The integers from one to another, the last of them included.
+#[test]
+fn inclusive_ranges_of_arrays_and_vectors() {
+    let r = "use Std.Collections.Vector as V\nuse Std.Collections.Array as A\n\n";
+    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 1 4)")), "1 :: 2 :: 3 :: 4 :: Nil");
+    assert_eq!(value(&format!("{r}V.toList (V.rangeInclusive 3 2)")), "Nil");
+    assert_eq!(value(&format!("{r}(arrayLen (A.rangeInclusive 0 0), arrayLen (A.rangeInclusive 0 (0 - 1)))")), "(1, 0)");
+    // up to the largest `Int`, which nothing counts past
+    assert_eq!(value(&format!("{r}arrayLen (A.rangeInclusive 9223372036854775805 9223372036854775807)")), "3");
+}
+
+/// `Std.Collections.UnionFind`, persistent disjoint sets.
+#[test]
+fn union_find_joins_groups_and_keeps_the_old_ones() {
+    let u = "use Std.Collections.UnionFind (UnionFind)\nuse Std.Collections.UnionFind as UF\nuse Std.Collections.List as L\nuse Std.Tuple (fst, snd)\n\n\
+             six : UnionFind ()\nsix = UF.union 1 3 (UF.union 2 3 (UF.union 0 1 (UF.make 6 ())))\n\n\
+             hundred : UnionFind Int\nhundred = L.foldl (\\(uf : UnionFind Int) (i : Int) -> snd (UF.add (i * 10) uf)) UF.empty (L.range 0 (Std.Num.Nat.fromInt 100))\n\n\
+             three : UnionFind Int\nthree = snd (UF.add 100 (snd (UF.add 10 (snd (UF.add 1 UF.empty)))))\n\n";
+    let got = |e: &str| value(&format!("{u}{e}\n"));
+    // each element alone to begin with
+    assert_eq!(got("let uf = UF.make 5 () in (UF.size uf, UF.count uf, UF.same 0 1 uf, UF.sizeOf 3 uf, UF.find 4 uf)"), "(5, 5, False, 1, 4)");
+    assert_eq!(got("(UF.size (UF.empty : UnionFind Int), UF.count (UF.make 0 ()), UF.size (UF.make (0 - 2) ()), UF.groups (UF.empty : UnionFind ()))"), "(0, 0, 0, Nil)");
+    // 0 reaches 2 through 1 and 3, but not 4
+    assert_eq!(got("(UF.same 0 2 six, UF.same 0 4 six, UF.count six, UF.sizeOf 2 six, UF.find 0 six == UF.find 2 six)"), "(True, False, 3, 4, True)");
+    assert_eq!(got("UF.groups six"), "(0 :: 1 :: 2 :: 3 :: Nil) :: (4 :: Nil) :: (5 :: Nil) :: Nil");
+    // joining what is one already changes nothing
+    assert_eq!(got("let j = UF.union 0 1 (UF.make 3 ()) in (UF.count (UF.union 1 0 j), UF.count (UF.union 0 0 j), UF.sizeOf 0 (UF.union 1 0 j))"), "(2, 2, 2)");
+    // the one it was made from is still there, unjoined
+    assert_eq!(got("let a = UF.make 3 () in let b = UF.union 0 1 a in (UF.same 0 1 a, UF.same 0 1 b, UF.count a, UF.count b)"), "(False, True, 3, 2)");
+    // `add` hands out the next numbers, growing as it goes
+    assert_eq!(got("(UF.size hundred, UF.count hundred, UF.value 42 hundred, fst (UF.add 7 hundred))"), "(100, 100, Just 420, 100)");
+    assert_eq!(
+        got("let one = L.foldl (\\(uf : UnionFind Int) (i : Int) -> UF.union 0 i uf) hundred (L.range 1 (Std.Num.Nat.fromInt 99)) in (UF.count one, UF.sizeOf 57 one, UF.same 3 99 one)"),
+        "(1, 100, True)"
+    );
+    // a group's value: joined by `unionWith`'s `f`, set through any element
+    // of it, and `union` keeps the first group's
+    let plus = "UF.unionWith (\\(x : Int) (y : Int) -> x + y) 0 1 three";
+    assert_eq!(got(&format!("(UF.value 0 ({plus}), UF.value 1 ({plus}), UF.value 2 ({plus}))")), "(Just 11, Just 11, Just 100)");
+    assert_eq!(got(&format!("UF.value 0 (UF.setValue 1 5 ({plus}))")), "Just 5");
+    assert_eq!(got(&format!("UF.value 1 (UF.union 2 0 (UF.setValue 1 5 ({plus})))")), "Just 100");
+    // what is not an element is in no group, and joins none
+    assert_eq!(got("(UF.member 7 six, UF.member (0 - 1) six, UF.find 9 six, UF.same 9 9 six, UF.count (UF.union 0 9 six), UF.value 9 three, UF.sizeOf 9 six)"), "(False, False, 9, False, 3, Nothing, 0)");
+}
+
+/// Union by size: a group grown one element at a time, the new one named
+/// first, keeps the larger tree on top (the pair `1` and `0` made first,
+/// so `1`, not each newcomer in turn), and connected components come out
+/// in order.
+#[test]
+fn union_find_stays_shallow_and_finds_components() {
+    let u = "use Std.Collections.UnionFind (UnionFind)\nuse Std.Collections.UnionFind as UF\nuse Std.Collections.List as L\n\n";
+    let chain = "L.foldl (\\(uf : UnionFind ()) (i : Int) -> UF.union i (i - 1) uf) (UF.make 2000 ()) (L.range 1 (Std.Num.Nat.fromInt 1999))";
+    assert_eq!(value(&format!("{u}let uf = {chain} in (UF.count uf, UF.sizeOf 1999 uf, UF.find 1999 uf, UF.find 1000 uf)\n")), "(1, 2000, 1, 1)");
+    let edges = "(0, 1) :: (1, 2) :: (3, 4) :: (5, 6) :: (6, 7) :: (7, 5) :: Nil";
+    assert_eq!(
+        value(&format!("{u}UF.groups (L.foldl (\\(uf : UnionFind ()) (e : (Int, Int)) -> UF.union (Std.Tuple.fst e) (Std.Tuple.snd e) uf) (UF.make 8 ()) ({edges}))\n")),
+        "(0 :: 1 :: 2 :: Nil) :: (3 :: 4 :: Nil) :: (5 :: 6 :: 7 :: Nil) :: Nil"
+    );
+}
+
 #[test]
 fn maybes_results_pairs_and_dependent_pairs() {
     assert_eq!(value("use Std.Maybe (withDefault, map)\n\nwithDefault 0 (map (\\(x : Int) -> x + 1) (Just 41))"), "42");
@@ -267,6 +353,26 @@ fn an_index_outside_an_array_aborts_and_proves_nothing() {
         let src = format!("data Void\n\n@native\n{ty}\n\n1\n");
         assert_eq!(rejected(&src), ["@native is for the prelude and Std"], "{src}");
     }
+}
+
+#[test]
+fn an_array_is_made_of_a_list_in_one_pass_over_it() {
+    // a list that is not written out: counted, then each element written
+    // into place once, whatever the elements are held as
+    let made = "made : {a : Type} -> List a -> Array a\nmade xs = arrayFromList xs\n\n";
+    assert_eq!(value_on_both(&format!("{made}arrayLen (made (Nil : List Int))")), "0");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (7 :: Nil))")), "7 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (1 :: 2 :: 3 :: Nil))")), "1 :: 2 :: 3 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (0.5 :: 1.5 :: Nil))")), "0.5 :: 1.5 :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made (\"a\" :: \"b\" :: Nil))")), "\"a\" :: \"b\" :: Nil");
+    assert_eq!(value_on_both(&format!("{made}arrayToList (made ((1 :: Nil) :: Nil :: Nil))")), "(1 :: Nil) :: Nil :: Nil");
+    // and a long one in a moment: pushed one element at a time onto a
+    // persistent array, which Glade copies on each push, 300000 elements
+    // took minutes
+    let long = "build : (i : [] Int) -> (acc : List Int) -> List Int ! Div\n\
+                build i acc = if i >= 300000 then acc else build (i + 1) (i :: acc)\n\n\
+                let xs = arrayFromList (build 0 Nil) in arrayGet xs 0 + arrayGet xs 299999 + arrayLen xs\n";
+    assert_eq!(value_on_both(long), "599999");
 }
 
 #[test]
@@ -753,6 +859,49 @@ fn bytes_are_read_and_written() {
         value(src),
         "(\"68c3a921\", \"hé\", Just #[10; 255], Nothing, 4660, 13330, \"12345678\", 255, Nothing, 18446744073709551615, \"3412\", 4, True)"
     );
+}
+
+/// `Std.Random`'s secure randomness: the operating system's bytes, which no
+/// seed touches, on Glade and on Silo. Two draws of 16 bytes agreeing by
+/// chance is a 2^-128 event, of two `secureInt`s a 2^-64 one.
+#[test]
+fn secure_bytes_are_the_systems_and_no_seed_repeats_them() {
+    let src = "use Std.Random (secureToken, secureInt, secureBetween, withSeed)\n\n\
+               draw : () -> (Int, String) ! {Random, Entropy}\n\
+               draw u = (nextInt (), secureToken 16)\n\n\
+               same : (a : (Int, String)) -> (b : (Int, String)) -> (Bool, Bool)\n\
+               same a b = case (a, b) of\n  ((n1, t1), (n2, t2)) -> (n1 == n2, t1 == t2)\n\n\
+               (arrayLen (secureBytes 16), arrayLen (secureBytes 0), stringByteLength (secureToken 16), secureToken 0, \
+               secureToken 16 == secureToken 16, secureInt () == secureInt (), \
+               same (withSeed 42 draw) (withSeed 42 draw), \
+               let n = secureBetween 10 20 in if n >= 10 then n < 20 else False, secureBetween 5 5, secureBetween 7 3, \
+               let m = secureBetween (0 - 9223372036854775807 - 1) 9223372036854775807 in m < 9223372036854775807)\n";
+    assert_eq!(value_on_both(src), "(16, 0, 32, \"\", False, False, (True, False), True, 5, 7, True)");
+}
+
+/// `Entropy` is in `Runtime`, so a thread draws secure bytes as `main` does.
+#[test]
+fn a_thread_draws_secure_bytes() {
+    let src = "use Std.Thread as Thread\nuse Std.Random (secureToken)\n\n\
+               let t = Thread.spawn (\\u -> secureToken 8) in let s = Thread.await t in (stringByteLength s, s == Thread.await t)\n";
+    assert_eq!(value_on_both(src), "(16, True)");
+}
+
+/// A handler of `Entropy` answers in the system's place: what a test of
+/// code that makes keys does to repeat itself.
+#[test]
+fn a_handler_of_entropy_answers_instead_of_the_system() {
+    let src = "use Std.Random (secureToken, secureInt, secureBetween)\nuse Std.Bytes (bytesFromHex, stringToBytes)\n\n\
+               answering : (hex : String) -> Array UInt8\n\
+               answering hex = case bytesFromHex hex of\n  Just b -> b\n  Nothing -> stringToBytes \"\"\n\n\
+               (handle secureToken 2 with\n  return t -> t\n  secureBytes n k -> k (answering \"0102\"),\n \
+               handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"0102030405060708\"),\n \
+               handle secureInt () with\n  return t -> t\n  secureBytes n k -> k (answering \"ffffffffffffffff\"),\n \
+               handle secureBetween 10 20 with\n  return t -> t\n  secureBytes n k -> k (answering \"0000000000000000\"),\n \
+               handle secureBetween 10 20 with\n  return t -> t\n  secureBytes n k -> k (answering \"0000000000000017\"))\n";
+    // (all zeros is below the 6 draws that would favour the low end, every
+    // time: after 64 tries the last is kept, rather than draw for ever)
+    assert_eq!(value_on_both(src), "(\"0102\", 72623859790382856, -1, 10, 13)");
 }
 
 const PARSE: &str = "use Std.String.Parse as P\nuse Std.String.Parse (Parser, ParseError)\nuse Std.String.Parse.Char as C\n\
@@ -1775,4 +1924,299 @@ fn a_thread_does_only_what_the_runtime_answers() {
     let linear = "use Std.Thread as Thread\nuse Std.Collections.MArray (MArray)\n\n\
                   f : (m : [1] MArray Int) -> () ! Thread\nf m = let ch = Thread.newChannel () in Thread.send ch m\n\n1";
     assert!(rejected(linear).iter().any(|m| m.contains("linear")), "{:?}", rejected(linear));
+}
+
+/// Another program run to its end, its exit status and what it wrote kept,
+/// on Glade and on Silo: one that writes, one that fails, one that is not
+/// there, and one given a directory and a variable.
+#[test]
+fn a_program_is_run_and_what_it_wrote_kept() {
+    let shown = "use Std.Process (Output, run, runCommand, command, withArgs, withDir, withEnv, runOk)\n\n\
+                 shown : Result String Output -> String\n\
+                 shown (Ok out) = showInt out.status ++ \"|\" ++ out.stdout ++ \"|\" ++ out.stderr\n\
+                 shown (Err why) = \"did not start\"\n\n";
+    assert_eq!(value_on_both(&format!("{shown}shown (run \"echo\" #[\"hello\", \"world\"])")), "\"0|hello world\\n|\"");
+    assert_eq!(
+        value_on_both(&format!("{shown}shown (run \"sh\" #[\"-c\", \"echo out; echo err >&2; exit 3\"])")),
+        "\"3|out\\n|err\\n\""
+    );
+    assert_eq!(value_on_both(&format!("{shown}shown (run \"idyll-no-such-program\" Nil)")), "\"did not start\"");
+    let cmd = "command \"sh\" |> withArgs #[\"-c\", \"pwd; echo $GREETING\"] |> withDir \"/\" |> withEnv \"GREETING\" \"hi\"";
+    assert_eq!(value_on_both(&format!("{shown}shown (runCommand ({cmd}))")), "\"0|/\\nhi\\n|\"");
+    assert_eq!(value_on_both(&format!("{shown}runOk \"printf\" #[\"%s\", \"ok\"]")), "Ok \"ok\"");
+    let failed = value_on_both(&format!("{shown}runOk \"sh\" #[\"-c\", \"echo no >&2; exit 1\"]"));
+    assert_eq!(failed, "Err \"sh exited with status 1: no\\n\"");
+}
+
+/// A program run with what it writes going where this one's does: Glade
+/// passes its standard output on, and only its status is answered.
+#[test]
+fn a_program_run_inheriting_writes_where_this_one_does() {
+    let src = "use Std.Process (runInherit, runCommandInherit, command, withArgs)\n\n\
+               (runInherit \"sh\" #[\"-c\", \"echo inherited; exit 4\"], runCommandInherit (command \"idyll-no-such-program\"))\n";
+    let out = pipeline::run(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    assert_eq!(out.printed, "inherited\n");
+    let Some(Evaluation::Value(v)) = out.evaluation else { panic!("ran to {:?}", out.evaluation) };
+    assert!(v.starts_with("(Ok 4, Err \""), "{v}");
+    let silo = value_on_silo(src);
+    assert!(silo.starts_with("(Ok 4, Err \""), "{silo}");
+}
+
+/// `readExact` by a handler of `Stdin`: so many bytes at a time, and
+/// `Nothing` once fewer are left than it asks for. And `readText`, the rest
+/// of the lines as one string.
+#[test]
+fn bytes_are_read_exactly_and_the_rest_as_text() {
+    let src = "use Std.Console (withStdin, withInput, readText)\nuse Std.Collections.Vector as V\n\n\
+               (withStdin \"Content-Length: 5\\r\\n\\r\\nhelloworld\" (\\(u : ()) -> (readExact 21, readExact 5, readExact 9, readExact 5, readExact 0)), \
+               withInput (V.fromList (\"a\" :: \"b\" :: Nil)) (\\(u : ()) -> readText ()))\n";
+    assert_eq!(
+        value_on_both(src),
+        "((Just \"Content-Length: 5\\r\\n\\r\\n\", Just \"hello\", Nothing, Nothing, Just \"\"), \"a\\nb\\n\")"
+    );
+}
+
+/// `readExact` of the real input, on Glade and as a program Silo built: a
+/// message framed by its length, as the Language Server Protocol frames one,
+/// read after its header line, and then the input running out.
+#[test]
+fn bytes_are_read_exactly_from_standard_input() {
+    use std::io::Write;
+    let src = "use Std.Console (println)\nuse Std.String as S\n\n\
+               main : () -> () ! Eff\n\
+               main () = case readLine () of\n  \
+                 Nothing -> println \"no header\"\n  \
+                 Just header -> case S.toInt (S.drop header 16) of\n    \
+                   Nothing -> println \"no length\"\n    \
+                   Just n -> let blank = readLine () in case readExact n of\n      \
+                     Nothing -> println \"short\"\n      \
+                     Just body -> let u = println body in case readExact 100 of\n        \
+                       Nothing -> println \"then the end\"\n        \
+                       Just more -> println more\n";
+    let out = pipeline::compile(src, &OPTS);
+    assert!(out.diagnostics.is_empty(), "{:#?}", out.diagnostics);
+    let cut = out.cut.expect("lowered");
+    let input = b"Content-Length: 11\r\n\r\nhello\nthere and a little more";
+    let fed = |mut cmd: std::process::Command| {
+        let mut child = cmd
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("it runs");
+        child.stdin.take().expect("piped").write_all(input).expect("written");
+        let out = child.wait_with_output().expect("it runs");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let dir = std::env::temp_dir().join(format!("idyllic-read-exact-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory");
+    let file = dir.join("main.cut");
+    std::fs::write(&file, &cut).expect("written");
+    let mut glade = std::process::Command::new(idyllic::runtime::executable(idyllic::runtime::Runtime::Glade));
+    glade.arg("run").arg(&file);
+    assert_eq!(fed(glade), "hello\nthere\nthen the end\n");
+    let exe = idyllic::runtime::build(&cut, idyllic::runtime::Runtime::Silo, &dir, "main").expect("native code");
+    assert_eq!(fed(std::process::Command::new(exe)), "hello\nthere\nthen the end\n");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `Std.Num.BigInt`, and `big`, which reads one from its decimal digits.
+const BIG: &str = "use Std.Num.BigInt (BigInt, fromInt, fromString, show, pow)\nuse Std.Num.BigInt as B\n\n\
+                   big : String -> BigInt\nbig s = case fromString s of\n  Just x -> x\n  Nothing -> B.zero\n\n";
+
+/// The value of `e` under [`BIG`]'s `use`s, on Glade.
+fn with_big(e: &str) -> String {
+    value(&format!("{BIG}{e}\n"))
+}
+
+/// What `e`, a `BigInt`, is in decimal.
+fn big(e: &str) -> String {
+    with_big(&format!("show ({e})")).trim_matches('"').to_string()
+}
+
+#[test]
+fn big_ints_are_made_from_ints_and_digits_and_shown() {
+    assert_eq!(big("fromInt 0"), "0");
+    assert_eq!(big("fromInt (0 - 42)"), "-42");
+    // `Int`'s ends, the smallest of which has no `Int` negation
+    assert_eq!(big("fromInt 9223372036854775807"), "9223372036854775807");
+    assert_eq!(big("fromInt (0 - 9223372036854775807 - 1)"), "-9223372036854775808");
+    assert_eq!(big("big \"-000123\""), "-123");
+    assert_eq!(big("big \"1606938044258990275541962092341162602522202993782792835301376\""), "1606938044258990275541962092341162602522202993782792835301376");
+    // a literal is one where a `BigInt` is wanted, through `fromInt`
+    assert_eq!(big("(5 : BigInt) + 7"), "12");
+    assert_eq!(with_big("display (fromInt 12) ++ \" \" ++ debug (fromInt (0 - 3))"), "\"12 -3\"");
+}
+
+#[test]
+fn big_ints_read_from_text_only_what_is_digits() {
+    let read = |s: &str| with_big(&format!("case fromString \"{s}\" of\n  Just x -> show x\n  Nothing -> \"none\""));
+    assert_eq!(read("0"), "\"0\"");
+    assert_eq!(read("-0"), "\"0\"");
+    for bad in ["", "-", "12a", "+5", " 1", "1.5", "--1"] {
+        assert_eq!(read(bad), "\"none\"", "{bad:?}");
+    }
+    // hexadecimal and the other bases, letters in either case
+    assert_eq!(with_big("case B.fromHex \"-DEADbeef\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"-3735928559\"");
+    assert_eq!(with_big("B.toHex (fromInt 3735928559)"), "\"deadbeef\"");
+    assert_eq!(with_big("B.toStringRadix 2 (fromInt (0 - 10))"), "\"-1010\"");
+    assert_eq!(with_big("B.toStringRadix 36 (fromInt 1295)"), "\"zz\"");
+    assert_eq!(with_big("case B.fromStringRadix 36 \"ZZ\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"1295\"");
+    assert_eq!(with_big("case B.fromStringRadix 8 \"8\" of\n  Just x -> show x\n  Nothing -> \"none\""), "\"none\"");
+    // round trips, through each base, of numbers of many limbs
+    let n = "(pow (fromInt 3) 100 - fromInt 1)";
+    for radix in [2, 7, 10, 16, 36] {
+        assert_eq!(
+            big(&format!("case B.fromStringRadix {radix} (B.toStringRadix {radix} (B.negate {n})) of\n  Just x -> x\n  Nothing -> B.zero")),
+            "-515377520732011331036461129765621272702107522000",
+            "base {radix}"
+        );
+    }
+}
+
+#[test]
+fn big_int_arithmetic_carries_across_limbs() {
+    assert_eq!(big("fromInt 2147483647 + fromInt 1"), "2147483648");
+    assert_eq!(big("pow (fromInt 2) 93 - fromInt 1 + fromInt 1"), "9903520314283042199192993792");
+    assert_eq!(big("pow (fromInt 2) 124 - fromInt 1"), "21267647932558653966460912964485513215");
+    assert_eq!(big("fromInt 4611686018427387903 * fromInt 4611686018427387903"), "21267647932558653957237540927630737409");
+    // past `Int`, where an `Int` would wrap
+    assert_eq!(big("fromInt 9223372036854775807 + fromInt 1"), "9223372036854775808");
+    assert_eq!(big("pow (fromInt 2) 200"), "1606938044258990275541962092341162602522202993782792835301376");
+    // the signs
+    assert_eq!(big("fromInt 5 - big \"100000000000000000000\""), "-99999999999999999995");
+    assert_eq!(big("big \"-100000000000000000000\" + big \"100000000000000000000\""), "0");
+    assert_eq!(big("big \"-100000000000000000000\" * fromInt (0 - 3)"), "300000000000000000000");
+    assert_eq!(big("B.negate (big \"-7\") * fromInt 0"), "0");
+    assert_eq!(big("B.abs (big \"-100000000000000000000\")"), "100000000000000000000");
+    assert_eq!(with_big("(B.sign (fromInt (0 - 9)), B.sign B.zero, B.sign (pow (fromInt 7) 40))"), "(-1, 0, 1)");
+}
+
+#[test]
+fn big_ints_count_a_hundred_factorial() {
+    // written once for every integer type, and run on a `BigInt`
+    let factorial = "@terminating\nfactorial : {n : Type} -> Integer n => PartialEq n => Sub n => Mul n => (k : [] n) -> n\n\
+                     factorial k = if k == 0 then 1 else k * factorial (k - 1)\n\n";
+    assert_eq!(
+        with_big(&format!("{factorial}show (factorial (fromInt 100))")).trim_matches('"'),
+        "93326215443944152681699238856266700490715968264381621468592963895217599993229915608941463976156518286253697920827223758251185210916864000000000000000000000000"
+    );
+    assert_eq!(value_on_both(&format!("{BIG}{factorial}show (factorial (fromInt 30))")), "\"265252859812191058636308480000000\"");
+}
+
+#[test]
+fn big_int_division_rounds_as_ints_do() {
+    // `/` and `%` toward zero, as `Int`'s; `divMod` toward negative infinity
+    for (a, b, quot, rem, div, modulo) in
+        [(7, 2, 3, 1, 3, 1), (-7, 2, -3, -1, -4, 1), (7, -2, -3, 1, -4, -1), (-7, -2, 3, -1, 3, -1)]
+    {
+        let x = format!("(fromInt ({a}))").replace("(-", "(0 - ");
+        let y = format!("(fromInt ({b}))").replace("(-", "(0 - ");
+        assert_eq!(
+            with_big(&format!("(toInt ({x} / {y}), toInt ({x} % {y}), toInt (B.floorDiv {x} {y}), toInt (B.floorMod {x} {y}))")),
+            format!("({quot}, {rem}, {div}, {modulo})"),
+            "{a} and {b}"
+        );
+        // and as `Int`'s own
+        assert_eq!(value(&format!("(({a}) / ({b}), ({a}) % ({b}))").replace("(-", "(0 - ")), format!("({quot}, {rem})"));
+    }
+    // many limbs over many
+    let x = "(pow (fromInt 2) 100 + fromInt 12345)";
+    let y = "(B.negate (pow (fromInt 2) 70 + fromInt 3))";
+    assert_eq!(big(&format!("{x} / {y}")), "-1073741823");
+    assert_eq!(big(&format!("{x} % {y}")), "1180591620714190090300");
+    assert_eq!(big(&format!("B.floorDiv {x} {y}")), "-1073741824");
+    assert_eq!(big(&format!("B.floorMod {x} {y}")), "-3221213127");
+    assert_eq!(big(&format!("{x} / ({x} + fromInt 1)")), "0");
+    assert_eq!(big(&format!("({x} * {y}) / {y} - {x}")), "0");
+    // quotient limbs guessed one too large, which algorithm D puts back
+    assert_eq!(
+        big("big \"73827624999109059941659622692462338269401279170252636161\" / big \"10633823986086367607184854863275098111\""),
+        "6942716476754501937"
+    );
+    assert_eq!(
+        big("big \"73827624999109059941659622692462338269401279170252636161\" % big \"10633823986086367607184854863275098111\""),
+        "1045409446618559182240170645638095154"
+    );
+}
+
+#[test]
+fn big_int_division_by_zero_stops_as_an_ints_does() {
+    for e in ["fromInt 5 / B.zero", "pow (fromInt 10) 30 % fromInt 0", "B.floorDiv (fromInt 1) B.zero", "B.sqrt (fromInt (0 - 4))"] {
+        let out = pipeline::run(&format!("{BIG}toInt ({e})\n"), &OPTS);
+        match out.evaluation {
+            Some(Evaluation::Stopped(why)) => assert!(why.contains("by zero"), "{e}: {why}"),
+            other => panic!("{e} ran to {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn big_ints_compare() {
+    assert_eq!(
+        with_big("(fromInt (0 - 1) < fromInt 1, pow (fromInt 2) 64 > pow (fromInt 2) 63, B.negate (pow (fromInt 2) 64) < B.negate (pow (fromInt 2) 63), \
+                  big \"123456789012345678901\" == big \"123456789012345678901\", big \"123456789012345678901\" != big \"123456789012345678900\", \
+                  fromInt 3 <= fromInt 3, fromInt 3 >= fromInt 4)"),
+        "(True, True, True, True, True, True, False)"
+    );
+    assert_eq!(
+        with_big("use Std.Cmp (compare)\n\n(compare (fromInt 1) (fromInt 2), compare B.zero B.zero, compare (pow (fromInt 2) 100) (fromInt (0 - 5)))"),
+        "(Less, Equal, Greater)"
+    );
+    assert_eq!(big("B.max (fromInt (0 - 7)) (fromInt 2) + B.min (pow (fromInt 2) 70) (fromInt 1)"), "3");
+}
+
+#[test]
+fn big_ints_convert_to_ints_and_floats() {
+    let exact = |e: &str| with_big(&format!("B.toIntExact ({e})"));
+    assert_eq!(exact("fromInt 9223372036854775807"), "Just 9223372036854775807");
+    assert_eq!(exact("fromInt 9223372036854775807 + fromInt 1"), "Nothing");
+    assert_eq!(exact("fromInt (0 - 9223372036854775807 - 1)"), "Just -9223372036854775808");
+    assert_eq!(exact("fromInt (0 - 9223372036854775807 - 1) - fromInt 1"), "Nothing");
+    assert_eq!(exact("B.zero"), "Just 0");
+    // `toInt` keeps the low 64 bits, as a conversion to a sized integer does
+    assert_eq!(with_big("(toInt (pow (fromInt 2) 64 + fromInt 5), toInt (fromInt 9223372036854775807 + fromInt 1), toInt (fromInt (0 - 12)))"), "(5, -9223372036854775808, -12)");
+    assert_eq!(with_big("(toFloat (pow (fromInt 2) 100), B.toFloat (fromInt (0 - 3)))"), "(1267650600228229401496703205376.0, -3.0)");
+}
+
+#[test]
+fn big_int_powers_roots_and_divisors() {
+    assert_eq!(big("pow (fromInt 3) 100"), "515377520732011331036461129765621272702107522001");
+    assert_eq!(big("pow (fromInt (0 - 2)) 3"), "-8");
+    assert_eq!(big("pow B.zero 0"), "1");
+    assert_eq!(with_big("(show (pow (fromInt 2) (0 - 1)), show (pow (fromInt (0 - 1)) (0 - 3)))"), "(\"0\", \"-1\")");
+    assert_eq!(big("B.gcd (pow (fromInt 2) 100) (pow (fromInt 6) 50)"), "1125899906842624");
+    assert_eq!(big("B.gcd (fromInt (0 - 12)) (fromInt 18)"), "6");
+    assert_eq!(big("B.gcd B.zero B.zero"), "0");
+    assert_eq!(big("B.lcm (pow (fromInt 2) 40 * fromInt 3) (pow (fromInt 2) 10 * pow (fromInt 5) 20)"), "314572800000000000000000000");
+    assert_eq!(big("B.sqrt (pow (fromInt 10) 40 + fromInt 7)"), "100000000000000000000");
+    assert_eq!(big("B.sqrt (pow (fromInt 2) 201)"), "1792728671193156477399422023278");
+    assert_eq!(with_big("(B.isEven (pow (fromInt 2) 80), B.isOdd (fromInt (0 - 3)), B.bitLength (fromInt (0 - 255)), B.bitLength B.zero)"), "(True, True, 8, 0)");
+}
+
+#[test]
+fn big_int_bits_are_twos_complement() {
+    let bits = "use Std.Num.Bits (bitAnd, bitOr, bitXor, bitNot, shl, shr, popCount)\n\n";
+    let b = |e: &str| value(&format!("{BIG}{bits}show ({e})\n")).trim_matches('"').to_string();
+    assert_eq!(b("shl (fromInt 1) 100"), "1267650600228229401496703205376");
+    assert_eq!(b("shr (B.negate (pow (fromInt 2) 70)) 3"), "-147573952589676412928");
+    assert_eq!(b("shr (B.negate (pow (fromInt 2) 70) - fromInt 1) 70"), "-2");
+    assert_eq!(b("shr (fromInt (0 - 1)) 1000"), "-1");
+    assert_eq!(b("shl (pow (fromInt 2) 40) (0 - 38)"), "4");
+    assert_eq!(b("bitAnd (fromInt (0 - 5)) (pow (fromInt 2) 65 + fromInt 3)"), "36893488147419103235");
+    assert_eq!(b("bitOr (fromInt (0 - 5)) (pow (fromInt 2) 65)"), "-5");
+    assert_eq!(b("bitXor (B.negate (pow (fromInt 2) 64)) (pow (fromInt 2) 64 - fromInt 1)"), "-1");
+    assert_eq!(b("bitNot (pow (fromInt 2) 64)"), "-18446744073709551617");
+    assert_eq!(value(&format!("{BIG}{bits}(popCount (pow (fromInt 2) 100 - fromInt 1), popCount (fromInt (0 - 5)), B.testBit (fromInt (0 - 2)) 0, B.testBit (fromInt (0 - 2)) 500)\n")), "(100, 2, False, True)");
+}
+
+#[test]
+fn big_ints_hash_by_value() {
+    // equal values made differently hash alike, as a `HashMap` needs
+    assert_eq!(
+        with_big("use Std.Hash (hash)\nuse Std.Collections.HashMap as HashMap\n\n\
+                  (hash (pow (fromInt 2) 100) == hash (big \"1267650600228229401496703205376\"), hash (fromInt 1) == hash (fromInt (0 - 1)), \
+                  HashMap.lookup (pow (fromInt 10) 30) (HashMap.insert (big \"1000000000000000000000000000000\") 7 (HashMap.insert (fromInt 3) 1 HashMap.empty)))"),
+        "(True, False, Just 7)"
+    );
 }
