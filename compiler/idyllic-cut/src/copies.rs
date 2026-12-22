@@ -217,6 +217,7 @@ impl Copies<'_> {
 
     fn statement(&mut self, s: &Statement, known: &mut Known) {
         match s {
+            Statement::At(_, s) => self.statement(s, known),
             Statement::Cut(p, k) => {
                 self.producer(p, known);
                 self.consumer(Some(p), k, known);
@@ -290,6 +291,7 @@ fn calls(s: &Statement, f: &Symbol) -> bool {
         Statement::Perform(_, args, k) => args.iter().any(in_p) || in_k(k),
         Statement::Handle(h) => h.clauses.iter().any(|c| calls(&c.body, f)) || calls(&h.ret.2, f) || calls(&h.body, f) || in_k(&h.cont),
         Statement::Error(_) => false,
+        Statement::At(_, s) => calls(s, f),
     }
 }
 

@@ -268,6 +268,7 @@ impl<'p> Flow<'p> {
             return;
         }
         match s {
+            Statement::At(_, s) => self.statement(s),
             Statement::Cut(Producer::Mu(k, body), c) => {
                 self.statement(body);
                 let from = self.place(Place::Cont(k.clone()));

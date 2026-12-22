@@ -1462,6 +1462,12 @@ pub struct Checker {
     /// on its signature's spine (or its lambdas, with none): those that say
     /// no grade have theirs worked out.
     infer_spine: usize,
+    /// where a program built to be debugged was written, if it is one: what
+    /// the elaborator puts its positions from (see [`core::Note::At`])
+    places: Option<Rc<Places>>,
+    /// whether the term being inferred is the function of an application,
+    /// which is no call of its own: only the whole application is
+    in_head: bool,
     /// The names with more than one meaning where they are written, by
     /// node (see [`hir::Module::overloads`]), and the meaning chosen for
     /// each so far.
@@ -1717,6 +1723,39 @@ pub struct TypeCheckResult {
 /// The module is checked against the compiled packages it depends on, which
 /// come in an order where each follows those it depends on.
 pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&packages::CompiledPackage]) -> TypeCheckResult {
+    check_module_placed(m, node_count, entry, deps, None)
+}
+
+/// Where a program to be debugged was written: the span of each node, and
+/// the files the spans are in, each with the range of the address space
+/// that is its. A node in a file with none (the prelude's) has no place.
+#[derive(Clone, Debug, Default)]
+pub struct Places {
+    pub spans: hir::SpanTable,
+    /// each file, with where it starts and ends among the spans
+    pub files: Vec<(usize, usize, Rc<core::SourceFile>)>,
+}
+
+impl Places {
+    /// Where the node `id` was written, if in a file that has a place.
+    pub fn place(&self, id: hir::NodeId) -> Option<Rc<core::Place>> {
+        let span = self.spans.get(id)?;
+        let (base, _, file) = self.files.iter().find(|(start, end, _)| *start <= span.start && span.end <= *end)?;
+        let start = u32::try_from(span.start - base).ok()?;
+        let end = u32::try_from(span.end - base).ok()?;
+        (start < end).then(|| Rc::new(core::Place { file: file.clone(), start, end, call: false }))
+    }
+}
+
+/// [`check_module`], putting positions in the program where a debugger
+/// stops, if `places` says where it was written (see [`core::Note::At`]).
+pub fn check_module_placed(
+    m: &hir::Module,
+    node_count: usize,
+    entry: bool,
+    deps: &[&packages::CompiledPackage],
+    places: Option<Rc<Places>>,
+) -> TypeCheckResult {
     // the types of what is checked, and of the answer, are printed as the
     // root module reads them (a group of another mode says so as it goes)
     core::print_linear(m.linear_body);
@@ -1758,6 +1797,8 @@ pub fn check_module(m: &hir::Module, node_count: usize, entry: bool, deps: &[&pa
         inferred: HashMap::new(),
         joins: Vec::new(),
         infer_spine: 0,
+        places,
+        in_head: false,
         overloads: m.overloads.clone(),
         forced: HashMap::new(),
         update_choice: HashMap::new(),
