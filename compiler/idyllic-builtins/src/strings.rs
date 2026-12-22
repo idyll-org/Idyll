@@ -1,6 +1,6 @@
 //! What the string natives do, for the back ends written in Rust (the AxCut
-//! machine and the reference interpreter) to share; the C runtime and
-//! Meadow's runtimes do the same.
+//! machine and the reference interpreter) to share; the C runtime, Glade
+//! and Silo do the same.
 //!
 //! A string is UTF-8. Its bytes are what `stringByteLength`, `stringByteAt`,
 //! `stringSlice` and `stringIndexOf` count, in constant time; its characters
@@ -76,12 +76,12 @@ mod tests {
     }
 }
 
-/// Bytes as hex, two lower-case digits a byte: Meadow's `bytesToHex`.
+/// Bytes as hex, two lower-case digits a byte: the runtimes' `bytesToHex`.
 pub fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// Hex digits, two a byte and either case, as bytes: Meadow's
+/// Hex digits, two a byte and either case, as bytes: the runtimes'
 /// `bytesFromHex`; `None` for an odd count or anything that is no digit.
 pub fn from_hex(s: &str) -> Option<Vec<u8>> {
     let bytes = s.as_bytes();

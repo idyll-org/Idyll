@@ -24,7 +24,7 @@ use idyllic_hir::NodeId;
 use std::rc::Rc;
 
 /// How a value is represented at run time, as the shared back end's IRs
-/// have it (`docs/CUT.md` in the Meadow repository).
+/// have it (`docs/CUT.md` in the Glade repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Rep {
     /// a 64-bit integer, untagged: `Int`
@@ -91,7 +91,7 @@ pub enum Shown {
     Str,
     /// `'a'`, from its code point
     Char,
-    /// a sized integer or a float, as Meadow's `display` writes it
+    /// a sized integer or a float, as the runtimes' `display` writes it
     Number,
     /// a box, `[v]`, of what is inside
     Box(Rc<Value>),
@@ -186,6 +186,10 @@ pub struct Typer {
     /// what each [`Rep::Stuck`] is of: the type, read back where [`TOP`]
     /// variables are in scope, so that it is the same one wherever it is met
     stuck: std::cell::RefCell<Vec<Rc<Core>>>,
+    /// the scope every module starts in ([`Self::scope`]), made once: what
+    /// asks of a constructor starts from it, once for each one a long term
+    /// applies, each element of a list literal of thousands
+    top: Scope,
 }
 
 /// What is known at some point of the variables before it: see
@@ -270,7 +274,8 @@ impl Scope {
 
 impl Typer {
     pub(super) fn new(chk: Checker) -> Typer {
-        Typer { chk, applied: Default::default(), stuck: Default::default() }
+        let top = Scope { ctx: Ctx::initial(&chk), matched: Vec::new() };
+        Typer { chk, applied: Default::default(), stuck: Default::default(), top }
     }
 
     /// Know what other packages give too: a program linked from them refers
@@ -288,7 +293,7 @@ impl Typer {
     /// Where an elaborated program starts: the builtins, then the
     /// primitives.
     pub fn scope(&self) -> Scope {
-        Scope { ctx: Ctx::initial(&self.chk), matched: Vec::new() }
+        self.top.clone()
     }
 
     /// `s` with a variable of type `ty` (a term in `s`) bound.
@@ -311,8 +316,16 @@ impl Typer {
         if self.effects(s, rhs, &[]).is_some_and(|row| !row.is_empty()) {
             return s.with(s.ctx.bind(None, name, ty));
         }
-        let value = self.chk.eval(&s.ctx.env, rhs);
-        s.with(s.ctx.extend(None, name, ty, BinderInfo::Defined, value))
+        // (its value only if a type asks for it: `let a = f x` is not to run
+        // `f` here, which a type of something after it seldom wants, and
+        // which would unfold every call under `f` there is.  Lowering asks
+        // for the type of a `let` several times over, so with each `f` of a
+        // chain calling the one before twice that was 2^depth evaluations
+        // each time.  Safe here, and not in elaboration: see
+        // `Env::push_later`.)
+        let mut ctx = s.ctx.clone();
+        ctx.grow_later(name, ty, rhs.clone());
+        s.with(ctx)
     }
 
     /// What a function's type, `.. -> cod`, gives for the argument `a` (in
@@ -727,14 +740,15 @@ impl Typer {
     /// The same, of the type former `v`, of kind `kind`.
     fn rep_of_kind(&self, s: &Scope, mut v: Rc<Value>, kind: Rc<Value>) -> (Rep, Vec<Lvl>) {
         let mut kind = self.chk.force(kind);
-        let (mut inner, mut types) = (s.clone(), Vec::new());
+        // (copied only to bind something in it: it is the whole scope)
+        let (mut inner, mut types) = (std::borrow::Cow::Borrowed(s), Vec::new());
         while let Value::Pi { name, dom, cod, .. } = &*kind.clone() {
             let lvl = inner.ctx.lvl;
             if matches!(*self.chk.force(dom.clone()), Value::Type(_)) {
                 types.push(lvl);
             }
             let x = vvar(lvl, name.clone());
-            inner = inner.with(inner.ctx.bind(None, name, dom.clone()));
+            inner = std::borrow::Cow::Owned(inner.with(inner.ctx.bind(None, name, dom.clone())));
             v = self.chk.vapp(v, x.clone());
             kind = self.chk.force(self.chk.apply(cod, x));
         }
@@ -1653,7 +1667,7 @@ impl Typer {
         let Some(mut made) = self.chk.constants.get(&u).cloned() else { return };
         for i in 0..alt.vars.len() {
             let Value::Pi { cod, .. } = &*self.chk.force(made.clone()) else { return };
-            let Some(v) = inner.ctx.env.get(alt.vars.len() - 1 - i) else { return };
+            let Some(v) = inner.ctx.env.get(alt.vars.len() - 1 - i, &self.chk) else { return };
             made = self.chk.apply(cod, v);
         }
         // (an erased argument of the constructor's own is what the variable it
@@ -1740,7 +1754,7 @@ impl Typer {
             c = inner;
         }
         let Core::Var(i, _) = &**c else { return None };
-        let v = s.ctx.env.get(*i)?;
+        let v = s.ctx.env.get(*i, &self.chk)?;
         matches!(&*v, Value::Rigid(l, _, sp) if sp.is_empty() && *l + i + 1 == s.ctx.lvl).then(|| s.ctx.lvl - i - 1)
     }
 
@@ -2077,7 +2091,7 @@ impl Typer {
         let inner = self.alt_ctx_with(ctx, scrut_ty.clone(), alt, &[]);
         let Head::Con(u) = alt.head else { return inner };
         let given = ctx.lvl..inner.lvl.min(ctx.lvl + self.ctor_params(u));
-        let untold = |l: &Lvl| inner.env.get(inner.lvl - l - 1).is_some_and(|v| matches!(&*self.chk.force(v), Value::Flex(..)));
+        let untold = |l: &Lvl| inner.env.get(inner.lvl - l - 1, &self.chk).is_some_and(|v| matches!(&*self.chk.force(v), Value::Flex(..)));
         let own: Vec<usize> = given.filter(untold).map(|l| l - ctx.lvl).collect();
         if own.is_empty() { inner } else { self.alt_ctx_with(ctx, scrut_ty, alt, &own) }
     }
@@ -2191,8 +2205,8 @@ impl Typer {
                 while let Core::Let(x, rhs, body) = &**at {
                     union(&mut row, self.effects(&under, rhs, resumptions)?);
                     let ty = self.ty(&under, rhs).unwrap_or_else(|| Rc::new(Value::Error));
-                    let value = self.chk.eval(&under.ctx.env, rhs);
-                    under.ctx.grow(x, ty, BinderInfo::Defined, value);
+                    // (lazily, as in `define`)
+                    under.ctx.grow_later(x, ty, rhs.clone());
                     at = body;
                 }
                 union(&mut row, self.effects(&under, at, resumptions)?);
@@ -2319,8 +2333,10 @@ impl Typer {
             },
             Core::Let(x, rhs, body) => {
                 let ty = self.ty(s, rhs).unwrap_or_else(|| Rc::new(Value::Error));
-                let value = self.chk.eval(&s.ctx.env, rhs);
-                let under = s.with(s.ctx.extend(None, x, ty, BinderInfo::Defined, value));
+                // (lazily, as in `define`)
+                let mut ctx = s.ctx.clone();
+                ctx.grow_later(x, ty, rhs.clone());
+                let under = s.with(ctx);
                 return self.ty(&under, body);
             }
             // the alternatives are all of one type, or it would be noted: so

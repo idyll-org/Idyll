@@ -29,6 +29,20 @@ weaken : Fin n -> Fin (S n)
 weaken FZ = FZ
 weaken (FS i) = FS (weaken i)
 
+-- The smaller of two indices below the same bound, and the larger: an
+-- index below that bound still.
+@pub
+min : Fin n -> Fin n -> Fin n
+min FZ j = FZ
+min (FS i) FZ = FZ
+min (FS i) (FS j) = FS (min i j)
+
+@pub
+max : Fin n -> Fin n -> Fin n
+max FZ j = j
+max (FS i) FZ = FS i
+max (FS i) (FS j) = FS (max i j)
+
 -- The biggest index below `S n`: `n` itself.
 @pub
 last : (n : Nat) -> Fin (S n)

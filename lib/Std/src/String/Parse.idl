@@ -1,5 +1,4 @@
--- Parser combinators, as Meadow's `Std.String.Parse`, after Haskell's
--- megaparsec.
+-- Parser combinators, after Haskell's megaparsec.
 --
 --   use Std.String.Parse as P
 --   use Std.String.Parse.Char as C
@@ -17,7 +16,7 @@
 -- token or a run of them, whose associated type `Token` is what one token
 -- is (a `Char` of a `String`, a `t` of a `Vector t`); say what went wrong,
 -- how tokens read in a message; and say where, the span of the source a run
--- of tokens came from. (Meadow has these as three traits, `Stream`,
+-- of tokens came from. (Megaparsec has these as three classes, `Stream`,
 -- `VisualStream` and `TraversableStream`; here they are one, with the same
 -- methods.) Positions are offsets; lines and columns are for whoever shows
 -- the error to a person.

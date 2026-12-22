@@ -1,4 +1,4 @@
--- Software transactional memory, as Meadow's `Std.Stm`.
+-- Software transactional memory.
 --
 --   use Std.Stm as Stm
 --
@@ -23,8 +23,8 @@
 --
 -- The log, the clock and the commit are the runtime's (the prelude's `stm`
 -- natives); running a transaction, `retry`, `orElse` and running again are
--- handlers over the prelude's effect `Stm`, here. Meadow's runtimes only:
--- the reference interpreter and front/'s CEK machine run no threads.
+-- handlers over the prelude's effect `Stm`, here. Glade and Silo only: the
+-- reference interpreter runs no threads.
 
 -- How an attempt at a transaction ended.
 data Attempt a = Done a | Retried | Conflicted

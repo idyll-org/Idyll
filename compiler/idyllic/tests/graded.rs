@@ -458,6 +458,47 @@ fn an_explicit_grade_argument() {
     ok("let rep : (r : [0] Grade) -> Int [r] -> Int [r]; rep r b = b in rep 3", "Int [3] -> Int [3]");
 }
 
+#[test]
+fn a_pipe_takes_its_argument_at_the_grade_the_function_does() {
+    // `|>` and `<|` are polymorphic in the grade, so a function that takes
+    // its argument at any grade goes through them: a builder that updates a
+    // record (`[0..1]`: it may leave the record unused), one that uses it
+    // twice, and a linear one
+    let plain = |src: &str| {
+        let out = pipeline::run(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+        let diags: Vec<String> = out.diagnostics.iter().map(|d| d.message.clone()).collect();
+        assert!(diags.is_empty(), "{src}\n{diags:#?}");
+        match out.evaluation {
+            Some(pipeline::Evaluation::Value(v)) => v,
+            other => panic!("{src}\n{other:?}"),
+        }
+    };
+    let builders = "record Options = { width : Int, height : Int }\n\n\
+                    defaults : Options\ndefaults = Options { width = 1, height = 2 }\n\n\
+                    withWidth : Int -> Options -> Options\nwithWidth w o = { o | width = w }\n\n\
+                    withHeight : Int -> Options -> Options\nwithHeight h o = { o | height = h }\n\n\
+                    twice : Int -> Int\ntwice n = n + n\n\n\
+                    once : (n : [1] Int) -> Int\nonce n = n + 1\n\n";
+    assert_eq!(
+        plain(&format!("{builders}let o = defaults |> withWidth 3 |> withHeight 4 in (o.width, o.height)")),
+        "(3, 4)"
+    );
+    assert_eq!(plain(&format!("{builders}(withHeight 4 <| withWidth 3 <| defaults).height")), "4");
+    assert_eq!(plain(&format!("{builders}(3 |> twice, twice <| 4, 5 |> once, once <| 6, 7 |> (\\x -> x * x))")), "(6, 8, 6, 7, 49)");
+    // and what it is given is held to that grade: a linear argument goes
+    // only to a function that uses it once
+    ok("\\(x : Int) -> x |> (\\y -> y)", "(x : Int) -> Int");
+    ok("\\(x : Int) (f : Int -> Int) -> f <| x", "(x : Int) -> (f : Int -> Int) -> Int");
+    ok("\\(x : [] Int) -> x |> (\\(y : [] Int) -> y + y)", "(x : [] Int) -> Int");
+    rejects(
+        "\\(x : Int) -> x |> (\\(y : [] Int) -> y + y)",
+        "usage mismatch: x has grade 1, but is used an unrestricted number of times",
+    );
+    rejects("\\(x : Int) -> x |> (\\(y : [0..1] Int) -> 5)", "usage mismatch: x has grade 1, but is used 0..1 times");
+    let (_, twice) = run("\\(x : Int) (f : Int -> Int) -> (x |> f) + (x |> f)");
+    assert_eq!(twice, ["usage mismatch: f has grade 1, but is used 2 times", "usage mismatch: x has grade 1, but is used 2 times"]);
+}
+
 // ---------------------------------------------------------------------------
 // Boxes and dependency
 // ---------------------------------------------------------------------------

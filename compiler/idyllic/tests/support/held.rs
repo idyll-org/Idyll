@@ -10,7 +10,7 @@ use idyllic_cut::{check, copies, Program};
 pub const NEVER: &str = ": a call that never happens";
 
 /// What is wrong with the Cut made of the program `src`, as it is written and
-/// as Meadow makes it before running it.
+/// as the runtimes make it before running it.
 pub fn wrong(src: &str, cut: &Program) -> Vec<String> {
     let mut found = as_written(src, cut);
     found.extend(copies::check(cut));

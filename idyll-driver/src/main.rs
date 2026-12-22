@@ -7,7 +7,9 @@ mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
-    Backend, Profile, Resolved, artifacts, init, native,
+    Backend, Profile, Resolved, artifacts,
+    cut_cache::{CutCache, Lowered, Variant},
+    init, native,
     package::ProfileConfig,
     pipeline::{self, BuildOutput},
     status,
@@ -49,7 +51,7 @@ struct Cli {
     #[arg(long, global = true)]
     ascii: bool,
     /// Print the Cut each program is lowered to before its result: what
-    /// Meadow's runtimes are given.
+    /// Idyll's runtimes are given.
     #[arg(long, global = true)]
     cut: bool,
     /// In the REPL: dump the HIR (after renaming and the SCC pass) for each
@@ -68,7 +70,7 @@ enum Cmd {
         path: PathBuf,
         /// What to write, in place of what a build writes by default -- an
         /// executable, for a release build: `cut` (the program as Cut, which
-        /// Meadow's runtimes run) or `exe`. Comma-separated, or repeated.
+        /// Idyll's runtimes run) or `exe`. Comma-separated, or repeated.
         #[arg(long, value_name = "KIND", value_delimiter = ',', value_parser = ["cut", "exe"])]
         emit: Vec<String>,
         #[command(flatten)]
@@ -100,6 +102,13 @@ enum Cmd {
         /// build for another is `idyll build --target`'s.
         #[arg(long, value_name = "TRIPLE")]
         target: Option<String>,
+        #[command(flatten)]
+        sampling: SamplingArgs,
+        /// Run a release build counted, and keep what it did as a profile in
+        /// `target/release/pgo.profdata`, which every later release build of
+        /// the package is guided by: profile-guided optimisation.
+        #[arg(long, conflicts_with_all = ["profile_to", "sample_every"])]
+        train: bool,
         /// Arguments for the program, after `--`: what `args ()` gives it.
         /// `idyll run -- in.txt -o out` passes `in.txt -o out`.
         #[arg(last = true, value_name = "ARGS")]
@@ -222,6 +231,44 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
+    /// The language server: an editor's, on standard input and output
+    /// (docs/EDITOR.md). Each file is read as a module of its package,
+    /// offline.
+    Lsp {
+        /// What an editor's client adds for a server it talks to on its
+        /// standard streams, which is the only way this one talks.
+        #[arg(long)]
+        stdio: bool,
+    },
+    /// Every name a file binds and uses, with each one's type: what an
+    /// editor shows of a name, its definition and uses (see docs/EDITOR.md).
+    /// The file is read as a module of its package, offline.
+    Names {
+        /// The `.idl` file.
+        file: PathBuf,
+        /// Write JSON, for an editor to read.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Rename the name written at a byte of a file, wherever it is meant: in
+    /// the file, and for a `@pub` name in the rest of its package. Says the
+    /// edits; `--write` makes them.
+    Rename {
+        /// The `.idl` file.
+        file: PathBuf,
+        /// The byte, from 0, of the name in the file.
+        #[arg(long, value_name = "BYTE")]
+        at: usize,
+        /// Its new name.
+        #[arg(long, value_name = "NEW")]
+        to: String,
+        /// Write JSON, for an editor to read.
+        #[arg(long)]
+        json: bool,
+        /// Make the edits, in place.
+        #[arg(long)]
+        write: bool,
+    },
 }
 
 /// `-p`, `--workspace` and `--exclude` -- which members of a workspace a
@@ -265,7 +312,7 @@ fn select(selection: &Selection, path: &Path) -> Selected {
 /// `--release` / `--debug` — the build profile — plus the backend, which
 /// overrides whatever the profile chose.
 ///
-/// Debug is the default: the program runs on Glade, Meadow's bytecode.
+/// Debug is the default: the program runs on Glade, Idyll's bytecode VM.
 /// Release builds it into native code with Silo. Either can be overridden,
 /// here or in the package's `Idyll.toml`.
 #[derive(clap::Args)]
@@ -276,7 +323,7 @@ struct ProfileArgs {
     /// Build with the debug profile (the default).
     #[arg(long)]
     debug: bool,
-    /// Which of Meadow's runtimes runs the program: `glade` (its bytecode)
+    /// Which of Idyll's runtimes runs the program: `glade` (its bytecode)
     /// or `silo` (native code, an executable built first). Debug builds
     /// default to `glade` and release builds to `silo`; `backend = "..."` in
     /// a `[profile.<name>]` of `Idyll.toml` overrides that, and this
@@ -291,6 +338,33 @@ struct ProfileArgs {
     glade: bool,
 }
 
+/// `idyll run --profile-to`: where the program spends itself, sampled on
+/// Glade, as folded stacks.
+#[derive(clap::Args, Clone, Debug, Default)]
+struct SamplingArgs {
+    /// Sample where the program spends itself, on Glade, and write folded
+    /// stacks to this file -- one line a stack, outermost frame first, then
+    /// how often it was seen -- for `flamegraph.pl` or speedscope.
+    /// `profile = true` in `[profile.<name>]` of `Idyll.toml` samples every
+    /// run into `target/<profile>/profile.folded`.
+    #[arg(long, value_name = "FILE")]
+    profile_to: Option<PathBuf>,
+    /// Block entries between samples, with `--profile-to`: a profile of work
+    /// rather than of time, the same from run to run.
+    #[arg(long, value_name = "N")]
+    sample_every: Option<u64>,
+    /// Samples a second, for the profile of time.
+    #[arg(long, value_name = "HZ")]
+    sample_hz: Option<u64>,
+}
+
+/// How `idyll run` runs a program, past its profile.
+struct Ways {
+    sampling: SamplingArgs,
+    /// `--train`: a release build run counted, for a profile-guided build.
+    train: bool,
+}
+
 impl ProfileArgs {
     fn profile(&self) -> Profile {
         if self.release { Profile::Release } else { Profile::Debug }
@@ -299,6 +373,7 @@ impl ProfileArgs {
     /// The switches named on the command line, which win over everything.
     fn overrides(&self) -> ProfileConfig {
         ProfileConfig {
+            sample: None,
             backend: self
                 .backend
                 .as_deref()
@@ -377,7 +452,7 @@ fn command() -> ExitCode {
                 many => build_many(many, &emit, profile, target, &opts),
             }
         }
-        Some(Cmd::Run { path, package, profile, target, args }) => {
+        Some(Cmd::Run { path, package, profile, target, sampling, train, args }) => {
             if let Some(triple) = &target {
                 exit_on_error(idyll::target::for_run(triple));
             }
@@ -385,7 +460,8 @@ fn command() -> ExitCode {
             let selection = Selection { packages: package.into_iter().collect(), ..Selection::default() };
             let selected = select(&selection, &path);
             let one = exit_on_error(selected.one("run"));
-            run(one, resolved, &opts, cli.cut, &args)
+            let how = Ways { sampling, train };
+            run(one, resolved, &opts, cli.cut, &how, &args)
         }
         Some(Cmd::Test { filter, exact, path, profile }) => {
             let resolved = profile.resolve(&path);
@@ -478,7 +554,66 @@ fn command() -> ExitCode {
                 }
             }
         }
+        Some(Cmd::Names { file, json }) => names(&file, json),
+        Some(Cmd::Lsp { stdio: _ }) => {
+            status::disable();
+            match idyll::lsp::serve() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some(Cmd::Rename { file, at, to, json, write }) => rename(&file, at, &to, json, write),
     }
+}
+
+/// `idyll names`: what the editor reads is all that is written.
+fn names(file: &Path, json: bool) -> ExitCode {
+    use idyll::editor::names;
+    status::disable();
+    match names::read(file) {
+        Ok(read) => {
+            let found = names::names(&read);
+            if json {
+                print!("{}", found.json());
+            } else {
+                print!("{}", found.text(&read.modules[read.this].text));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("error: {why}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+/// `idyll rename`: the edits, or why there are none.
+fn rename(file: &Path, at: usize, to: &str, json: bool, write: bool) -> ExitCode {
+    use idyll::editor::{names, rename};
+    status::disable();
+    let refused = |why: String| {
+        if json {
+            print!("{}", rename::json_error(&why));
+        }
+        eprintln!("error: {why}");
+        ExitCode::FAILURE
+    };
+    let read = match names::read(file) {
+        Ok(read) => read,
+        Err(why) => return refused(why),
+    };
+    let edits = match rename::rename(&read, at, to) {
+        Ok(edits) => edits,
+        Err(why) => return refused(why),
+    };
+    if write && let Err(why) = rename::write(&edits) {
+        return refused(why);
+    }
+    print!("{}", if json { rename::json(&edits) } else { rename::text(&edits) });
+    ExitCode::SUCCESS
 }
 
 /// `result`'s value, or its error said and the process ended.
@@ -614,20 +749,20 @@ fn write_artifacts(
             _ => Err(format!("`{name}`: {why}")),
         };
     };
-    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-    if !linked.not_lowered.is_empty() {
-        return Err(format!("`{name}` could not be lowered to Cut -- this is a bug in idyll: {}", linked.not_lowered.join("; ")));
-    }
+    let lowering = Lowering::new(out, name, profile.profile, opts, Variant::Plain);
     if wants("cut") {
-        let program = native::cut(&linked).map_err(|e| e.to_string())?;
+        let program = lowering.get()?;
         let file = artifacts::cut_path(root, profile.profile, name);
-        artifacts::write_text(&file, program)?;
+        // (what is kept is that very file)
+        if !lowering.kept() {
+            artifacts::write_text(&file, &program.cut)?;
+        }
         status::status("Emitted", idyll::workspace::shown(&file));
     }
     if !exe {
         return Ok(profile);
     }
-    match executable_for(out, &linked, root, name, profile, target) {
+    match executable_for(out, &lowering, root, name, profile, target) {
         Ok(made) => {
             if target.is_some() {
                 println!("{}", idyll::workspace::shown(&made));
@@ -642,16 +777,104 @@ fn write_artifacts(
     }
 }
 
-/// The executable of a linked program, compiled unless the one there was
-/// made from this very package.
-fn executable(
-    out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
-    root: &Path,
-    name: &str,
-    profile: Resolved,
-) -> Result<PathBuf, native::Failure> {
-    executable_for(out, linked, root, name, profile, None)
+/// `idyll run --release --train`: the package built by Silo counted, run
+/// with `args`, and what it did kept as `target/<profile>/pgo.profdata`,
+/// which every later Silo build of the package is guided by (see
+/// [`native::guide`]). Answers the program's status.
+fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, started: std::time::Instant, args: &[String]) -> ExitCode {
+    if profile.backend != Backend::Silo {
+        status::error(format!(
+            "a training run is for a build Silo makes, which `{}` is not: `idyll run --release --train` trains a release build",
+            profile.profile.name()
+        ));
+        return ExitCode::FAILURE;
+    }
+    let Some((root, _)) = &out.package else {
+        status::error("a file of its own has no `target` to keep a profile in: make it a package with `idyll init`");
+        return ExitCode::FAILURE;
+    };
+    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
+    let cut = match native::cut(&linked) {
+        Ok(cut) => cut,
+        Err(e) => {
+            status::error(e.to_string());
+            return ExitCode::FAILURE;
+        }
+    };
+    let exe = artifacts::exe_path(root, profile.profile, name);
+    let work = exe.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf).join("silo");
+    let to = native::guide_path(root, profile.profile);
+    finished(&profile, started);
+    status::status("Training", format!("`{name}`, into {}", idyll::workspace::shown(&to)));
+    match idyllic::runtime::train(cut, &work, name, &to, args) {
+        Ok(code) => ExitCode::from(code as u8),
+        Err(e) => {
+            status::error(e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The executable of a program, compiled unless the one there was made
+/// from this very package.
+fn executable(out: &BuildOutput, lowering: &Lowering, root: &Path, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
+    executable_for(out, lowering, root, name, profile, None)
+}
+
+/// A built program's Cut, of one [`Variant`]: read back from
+/// [`idyll::cut_cache`] when an earlier build of the very same program kept
+/// it, or else linked and lowered -- which for a large program takes a
+/// while, and is said -- and kept for the next build. Worked out the first
+/// time it is asked for, and only then: an executable that is up to date
+/// needs no Cut at all.
+struct Lowering<'a> {
+    out: &'a BuildOutput,
+    name: &'a str,
+    opts: &'a Options,
+    variant: Variant,
+    cache: Option<CutCache>,
+    made: std::cell::OnceCell<Result<Lowered, String>>,
+    kept: std::cell::Cell<bool>,
+}
+
+impl<'a> Lowering<'a> {
+    fn new(out: &'a BuildOutput, name: &'a str, profile: Profile, opts: &'a Options, variant: Variant) -> Lowering<'a> {
+        let cache = match (&out.package, out.fingerprint) {
+            (Some((root, _)), Some(fingerprint)) => CutCache::new(root, profile, name, fingerprint, variant),
+            _ => None,
+        };
+        Lowering { out, name, opts, variant, cache, made: std::cell::OnceCell::new(), kept: std::cell::Cell::new(false) }
+    }
+
+    fn get(&self) -> Result<&Lowered, String> {
+        self.made.get_or_init(|| self.make()).as_ref().map_err(String::clone)
+    }
+
+    /// Whether what [`Lowering::get`] gave is in the cache's file.
+    fn kept(&self) -> bool {
+        self.kept.get()
+    }
+
+    fn make(&self) -> Result<Lowered, String> {
+        if let Some(kept) = self.cache.as_ref().and_then(CutCache::load) {
+            self.kept.set(true);
+            return Ok(kept);
+        }
+        status::status("Lowering", format!("{} to Cut", self.name));
+        let linked = idyllic::pipeline::lower_compiled(&self.out.packages(), self.opts, self.variant.marked());
+        if !linked.not_lowered.is_empty() {
+            return Err(format!("`{}` could not be lowered to Cut -- this is a bug in idyll: {}", self.name, linked.not_lowered.join("; ")));
+        }
+        let cut = native::cut(&linked).map_err(|e| e.to_string())?.to_string();
+        let lowered = Lowered { cut, ran_main: linked.ran_main, body_type: linked.body_type.clone() };
+        // (only a program that compiled without an error is lowered at all)
+        if let Some(cache) = &self.cache
+            && !linked.has_errors()
+        {
+            self.kept.set(cache.store(&lowered));
+        }
+        Ok(lowered)
+    }
 }
 
 /// [`executable`], for the system `target` names, or this one: for another,
@@ -659,30 +882,40 @@ fn executable(
 /// the triple together.
 fn executable_for(
     out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
+    lowering: &Lowering,
     root: &Path,
     name: &str,
     profile: Resolved,
     target: Option<&str>,
 ) -> Result<PathBuf, native::Failure> {
+    let cut = || lowering.get().map(|l| l.cut.as_str()).map_err(native::Failure::Failed);
     let exe = match target {
         Some(triple) => {
-            let library = idyllic::meadow::is_library(native::cut(linked)?);
+            let library = idyllic::runtime::is_library(cut()?);
             artifacts::built_for_path(root, profile.profile, triple, name, library)
         }
         None => artifacts::exe_path(root, profile.profile, name),
     };
-    let fingerprint = out.fingerprint.map(|f| native::keyed(f, target));
+    // A training run's profile, for this system's build: a new one is a new
+    // executable.
+    let guide = target.is_none().then(|| native::guide(root, profile.profile)).flatten();
+    let fingerprint = out.fingerprint.map(|f| native::keyed(f, target)).map(|f| match &guide {
+        Some(g) => native::guided(f, g),
+        None => f,
+    });
     if fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
         return Ok(exe);
     }
-    let cut = native::cut(linked)?;
+    let cut = cut()?;
     let to = idyll::workspace::shown(&exe);
     match target {
         Some(triple) => status::status("Building", format!("{name} with Silo for {triple} ({to})")),
         None => status::status("Building", format!("{name} with Silo ({to})")),
     }
-    native::compile_for(cut, &exe, name, fingerprint, target)?;
+    if let Some(g) = &guide {
+        status::status("Guided", format!("by {}", idyll::workspace::shown(g)));
+    }
+    native::compile_guided(cut, &exe, name, fingerprint, target, guide.as_deref())?;
     Ok(exe)
 }
 
@@ -745,15 +978,16 @@ fn tests_executable(out: &BuildOutput, cut: &str, name: &str, profile: Resolved)
     };
     let exe = artifacts::tests_exe_path(root, profile.profile, name);
     let shown = idyll::workspace::shown(&exe);
-    if idyllic::meadow::is_library(cut) {
+    if idyllic::runtime::is_library(cut) {
         return Err(native::Failure::Failed(format!("`{name}`'s tests export functions to C, so Silo builds them into a library, not a program to run ({shown})")));
     }
     idyll::testing::executable(cut, &exe, || status::status("Building", format!("{name}'s tests with Silo ({shown})")))?;
     Ok(exe)
 }
 
-/// Build the package at `path` and run it.
-fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String]) -> ExitCode {
+/// Build the package at `path` and run it, as `how` says: sampled, or
+/// counted for a profile-guided build.
+fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, args: &[String]) -> ExitCode {
     let started = std::time::Instant::now();
     let out = pipeline::build(path, profile.profile, opts);
     report(&out.problem, &out.reported);
@@ -765,12 +999,54 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String
         status::error(format!("`{name}` has nothing to run: give it a `main`, or an expression"));
         return ExitCode::FAILURE;
     }
+    if how.train {
+        return train(&out, &name, profile, opts, started, args);
+    }
+    let root = out.package.as_ref().map(|(root, _)| root.clone());
+    // Where a sampled run writes its stacks: where `--profile-to` says, or
+    // for `profile = true`, beside the build.
+    let sampled_to = how.sampling.profile_to.clone().or_else(|| {
+        profile.sample.then(|| match &root {
+            Some(root) => artifacts::profile_dir(root, profile.profile).join("profile.folded"),
+            None => PathBuf::from("profile.folded"),
+        })
+    });
     let mut profile = profile;
+    let flags = match &sampled_to {
+        None => {
+            if how.sampling.sample_every.is_some() || how.sampling.sample_hz.is_some() {
+                status::warning("`--sample-every` and `--sample-hz` say how a profile is sampled, and there is none without `--profile-to`");
+            }
+            Vec::new()
+        }
+        Some(to) => {
+            // Glade samples a run; a native executable has no sampler.
+            if profile.backend == Backend::Silo {
+                status::note("Profiling", format!("`{name}` on Glade, which samples it: Silo's executable has no sampler"));
+                profile = Resolved { backend: Backend::Glade, ..profile };
+            }
+            if let Some(dir) = to.parent().filter(|d| !d.as_os_str().is_empty())
+                && let Err(e) = std::fs::create_dir_all(dir)
+            {
+                status::error(format!("could not create {}: {e}", dir.display()));
+                return ExitCode::FAILURE;
+            }
+            let to = std::path::absolute(to).unwrap_or_else(|_| to.clone());
+            let mut flags = vec!["--profile-to".to_string(), to.to_string_lossy().into_owned()];
+            if let Some(n) = how.sampling.sample_every {
+                flags.extend(["--sample-every".to_string(), n.to_string()]);
+            }
+            if let Some(hz) = how.sampling.sample_hz {
+                flags.extend(["--sample-hz".to_string(), hz.to_string()]);
+            }
+            flags
+        }
+    };
     if profile.backend == Backend::Silo {
         let made = match &out.package {
             Some((root, _)) => {
-                let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-                executable(&out, &linked, root, &name, profile)
+                let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Plain);
+                executable(&out, &lowering, root, &name, profile)
             }
             None => Err(native::Failure::Unavailable("a file of its own has no `target` to put an executable in".into())),
         };
@@ -796,9 +1072,17 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String
             }
         }
     }
+    let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Run);
+    let lowered = match lowering.get() {
+        Ok(lowered) => lowered,
+        Err(why) => {
+            status::error(why);
+            return ExitCode::FAILURE;
+        }
+    };
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = idyllic::pipeline::run_compiled(&out.packages(), opts, args.to_vec());
+    let ran = idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone());
     if let Some(report) = ran.cut_report().filter(|_| cut) {
         print!("{report}");
     }

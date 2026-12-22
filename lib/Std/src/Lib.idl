@@ -1,4 +1,4 @@
--- Idyll's standard library, laid out as Meadow's is.
+-- Idyll's standard library.
 --
 -- Every package has it, as `Std`, with no `[dependencies]` line, and none
 -- of it is in scope until a `use` brings it: `use Std.Collections.List
@@ -7,11 +7,12 @@
 --   Function          id, const, flip, compose, ...
 --   Bool              not, and, or, xor, implies
 --   Ordering          Less, Equal, Greater, and comparing in turn
---   Cmp               comparing by a function passed along: minBy, maxBy,
---                     comparing, lexicographic, ...
+--   Cmp               Ord, min, max and clamp (Int, Char, String and each
+--                     integer width); and comparing by a function passed
+--                     along: minBy, maxBy, comparing, lexicographic, ...
 --   Num.Int           abs, max, min, compare, pow, gcd, ...
---   Num.Float         sqrt, sin, cos, atan2, exp, ln, pow, ...: in Idyll,
---                     from the four operations, as Meadow's
+--   Num.Float         min, max, sqrt, sin, cos, atan2, exp, ln, pow, ...:
+--                     in Idyll, from the four operations
 --   Num.Nat           the natural numbers, which types compute with, and
 --                     proofs about them
 --   Num.Fin           Fin n, the naturals below n: safe indices
@@ -27,7 +28,7 @@
 --                     depends on it
 --   Collections.List  lists, and indexing them safely with a Fin
 --   Collections.Vec   vectors, whose length is in their type
---   Collections.Tree  an unbalanced binary search tree, by `<`, as Meadow's
+--   Collections.Tree  an unbalanced binary search tree, by `<`
 --   Collections.Array arrays, the rest of what the prelude declares; and
 --                     indices whose type says they are in range
 --   Collections.HashTable
@@ -35,7 +36,11 @@
 --   Collections.MArray
 --                     arrays used linearly, so always changed in place
 --   Collections.Vector
---                     Meadow's persistent RRB vector
+--                     a persistent RRB vector, which `#[..]` builds
+--                     where one is wanted
+--
+-- Each collection, and Maybe, has `forEach f xs`: `f` of each element in
+-- turn, in the collection's order, for what it does.
 --   Sort              a stable merge sort, of lists, arrays and vectors
 --   String            strings: building, slicing, searching, splitting,
 --                     comparing, parsing a number, and their characters
@@ -43,18 +48,23 @@
 --   Console           printing more than a line
 --   Fs, Process       files, arguments and the environment, beyond the
 --                     prelude's effects
---   Bench             timing code, as Meadow's: calibrated, warmed up,
+--   Bench             timing code: calibrated, warmed up,
 --                     sampled, and reported as a table
 --   Path              paths as strings: joining, splitting, normalising
 --   Log               what a program says it is doing, at a level: the
 --                     prelude's `Log`, captured, silenced or filtered
 --   Test.Property     properties checked on generated values, `Gen`, and
---                     failing cases shrunk by their draws, as Meadow's
---   Test.Fuzz         a function run on text close to examples, changed,
---                     as Meadow's `fuzz`
+--                     failing cases shrunk by their draws
+--   Test.Fuzz         a function run on text close to examples, changed
 --   Exn               exceptions, as an effect: throw, toResult, catch
 --   State             a state, as an effect: get, put, and running with one
 --   Yield             generators, as an effect: yield, and collecting a list
+--   Elab              derives written in Idyll: the reflected syntax a
+--                     derive is given and answers, and the `Elab` effect
+--                     the compiler runs it with (docs/ELAB.md)
+--   Macro             macros written in Idyll: the tokens a macro is given
+--                     and answers, compile-time bindings, and the `Expand`
+--                     effect the compiler runs it with (docs/MACROS.md)
 --   Low               C's memory, as an effect: buffers whose lengths are in
 --                     their types, alloca, malloc and free, run on a model
 --                     of the heap (docs/LOW.md)

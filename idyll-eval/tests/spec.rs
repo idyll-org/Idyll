@@ -3,7 +3,7 @@
 //!
 //! What is checked, for every well-typed program in the corpus:
 //!
-//! * the program, lowered to Cut and run on Glade, Meadow's bytecode, as
+//! * the program, lowered to Cut and run on Glade, Idyll's bytecode VM, as
 //!   every Idyll program is run, agrees with the interpreter;
 //! * its Cut holds each value as what takes it says one is, seen without
 //!   running it and as it runs;
@@ -21,7 +21,7 @@
 //!
 //! The corpus is the compiler's test corpus and every REPL session in the
 //! tutorial.  (Not the benchmarks: they are sized for native code, and would
-//! only ever run out of fuel here.) It needs `meadow` on the path, as
+//! only ever run out of fuel here.) It needs `glade` on the path, as
 //! running any Idyll program does.
 
 use idyllic::pipeline::{self, Evaluation, Options, Output, Session};

@@ -1,9 +1,9 @@
--- Bit twiddling, as Meadow's `Std.Num.Bits` has it, on `Int` and the sized
--- integers: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, the shifts `shl`, `shr`
--- and `ushr`, and `popCount`, each one of Meadow's primitives at the type's
--- width. A shift amount, like every bit position here, is an `Int` whatever
--- is shifted, taken modulo the width; `shr` is arithmetic on a signed type
--- and logical on an unsigned one, and `ushr` is logical on both.
+-- Bit twiddling, on `Int` and the sized integers: `bitAnd`, `bitOr`, `bitXor`,
+-- `bitNot`, the shifts `shl`, `shr` and `ushr`, and `popCount`, each one of
+-- the runtimes' primitives at the type's width. A shift amount, like every bit
+-- position here, is an `Int` whatever is shifted, taken modulo the width;
+-- `shr` is arithmetic on a signed type and logical on an unsigned one, and
+-- `ushr` is logical on both.
 
 @pub
 trait Bits (a : Type) where

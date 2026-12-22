@@ -32,7 +32,7 @@
 //! backend = "glade"
 //! ```
 //!
-//! `backend` says which of Meadow's runtimes runs the program: Glade, its
+//! `backend` says which of Idyll's runtimes runs the program: Glade, its
 //! bytecode (`"glade"`, debug's), or Silo, which builds an executable
 //! (`"silo"`, release's).
 //!
@@ -187,6 +187,10 @@ pub struct WorkspaceManifest {
 pub struct ProfileConfig {
     /// How the program runs -- see [`crate::profile::Backend`].
     pub backend: Option<crate::profile::Backend>,
+    /// `profile = true`: sample every `idyll run` on Glade, and write folded
+    /// stacks to `target/<profile>/profile.folded` -- what `--profile-to`
+    /// asks of one run.
+    pub sample: Option<bool>,
 }
 
 #[derive(Debug, Clone)]
@@ -1037,6 +1041,13 @@ fn parse_manifest(text: &str, dir: &Path) -> (Manifest, Inherits) {
                     .or_default();
                 match key {
                     "backend" => p.backend = crate::profile::Backend::parse(unquote(value)),
+                    "profile" => {
+                        p.sample = match unquote(value) {
+                            "true" => Some(true),
+                            "false" => Some(false),
+                            _ => None,
+                        }
+                    }
                     // `--native`, as a switch
                     "native" => {
                         p.backend = match unquote(value) {

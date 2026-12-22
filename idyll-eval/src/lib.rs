@@ -2,7 +2,7 @@
 //!
 //! This is the specification of what an Idyll program *computes*.  It is
 //! meant to be read, and to be obviously right, rather than to be fast: the
-//! compiler lowers the same Core to Cut, which Meadow's runtimes run --
+//! compiler lowers the same Core to Cut, which Idyll's runtimes run --
 //! Glade, its bytecode, and Silo, native code -- and what they compute has
 //! to agree with what happens here.  `tests/spec.rs` holds Glade to that.
 //!
@@ -761,12 +761,15 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         Native::Array | Native::MArray | Native::Ref | Native::FfiArg | Native::FfiAnswer | Native::Task | Native::Channel | Native::TVar => {
             Value::Erased
         }
-        // threads, channels and transactions are Meadow's runtimes' alone
+        // threads, channels and transactions are Glade's and Silo's alone
         Native::ThreadSpawn
         | Native::ThreadAwait
         | Native::ThreadYield
         | Native::ThreadCancel
         | Native::ThreadCancelled
+        | Native::ThreadDefer
+        | Native::ThreadTake
+        | Native::ThreadFail
         | Native::ChannelNew
         | Native::ChannelSend
         | Native::ChannelReceive
@@ -779,7 +782,7 @@ fn native(n: Native, args: &[Rc<Value>]) -> Result<Value, EvalError> {
         | Native::StmWait
         | Native::StmNest
         | Native::StmMerge
-        | Native::StmRollback => return Err(EvalError::Stopped("threads run only on Meadow's runtimes".into())),
+        | Native::StmRollback => return Err(EvalError::Stopped("threads run only on Glade and Silo".into())),
         // (an argument for C is its parts; no call of C is made here, so
         // nothing ever answers one)
         Native::FfiArgOf => Value::Array(args.to_vec()),

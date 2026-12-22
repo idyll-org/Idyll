@@ -1,4 +1,4 @@
-//! Sized integers and floats, as Meadow has them: `Int8` to `UInt64`,
+//! Sized integers and floats: `Int8` to `UInt64`,
 //! `Float` and `Float32`. A number literal is read at the type wanted, with
 //! an `Int` or a `Float` the default; each type's arithmetic, comparisons
 //! and text are the prelude's instances, made of natives; mixing two types
@@ -176,4 +176,30 @@ fn a_negative_literal_is_read_at_the_type_wanted() {
     let nat = "use Std.Num.Nat (Nat, toInt)\n\nf : Nat -> Int\nf n = toInt n\n\n";
     assert_eq!(rejected(&format!("{nat}f -2\n")), ["-2 is negative, and a Nat cannot be: a Nat is a count, from 0 up"]);
     assert_eq!(value(&format!("{nat}f 2\n")).0, "2");
+}
+
+/// Every ordered comparison with NaN is false, as IEEE has it, and only `!=`
+/// is true: `<=` is `<` or `==`, not `not (>)`. The same on Glade, which
+/// the REPL runs, and on Silo, as native code; and through `PartialOrd`'s
+/// defaults, which a derived instance (`Maybe`'s) and a generic function use.
+#[test]
+fn a_comparison_with_nan_is_false_and_only_not_equal_is_true() {
+    let src = "nan : Float\nnan = 0.0 / 0.0\n\n\
+               nan32 : Float32\nnan32 = toFloat32 nan\n\n\
+               atMost : {a : Type} -> PartialOrd a => (x : [] a) -> (y : [] a) -> Bool\natMost x y = x <= y\n\n\
+               ((nan < 1.0, nan <= 1.0, nan > 1.0, nan >= 1.0, 1.0 <= nan, 1.0 >= nan, nan == nan, nan != nan), \
+               (nan32 <= 1.0, nan32 >= 1.0, 1.0 <= nan32, nan32 != nan32), \
+               (Just nan <= Just 1.0, Just 1.0 >= Just nan, atMost nan 1.0, atMost 1.0 nan), \
+               (1.0 <= 1.0, 1.0 >= 1.0, 1.0 <= 2.0, 2.0 >= 1.0, 2.0 <= 1.0, (1.5 : Float32) <= 1.5, Just 1.0 <= Just 1.0, atMost 1 2))\n";
+    // (a tuple is pairs nested to the right, so the last group is shown flat)
+    let want = "((False, False, False, False, False, False, False, True), \
+                (False, False, False, True), \
+                (False, False, False, False), \
+                True, True, True, True, False, True, True, True)";
+    assert_eq!(value(src).0, want);
+    let package = pipeline::PackageSource::single("Main", "src/Main.idl", src);
+    for runtime in [idyllic::runtime::Runtime::Glade, idyllic::runtime::Runtime::Silo] {
+        let out = pipeline::run_package_on(&package, &OPTIONS, Vec::new(), runtime);
+        assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v == want), "on {runtime:?}: {:?}", out.evaluation);
+    }
 }

@@ -1,8 +1,8 @@
 //! What the Rust compiler does to every program of the corpus, by itself: the
 //! formatter sets each out as the same program, and a node's error is placed
 //! at the bytes it was written in. (These were in `tests/front.rs` beside the
-//! comparisons with front/, the compiler written in Meadow, and stayed when
-//! front/ was removed.)
+//! comparisons with front/, the old compiler, and stayed when front/ was
+//! removed.)
 
 #[path = "support/tutorial_examples.rs"]
 #[allow(dead_code)]
@@ -37,12 +37,55 @@ fn on_a_stack(src: &str) -> Result<String, usize> {
     run.expect("a thread").join().expect("the formatter does not panic")
 }
 
+/// Programs the formatter once set out as other programs, or as none: a
+/// block laid out by its lines with something after it on its last line,
+/// which only a break there ends; and fields that are functions.
+const FORMAT_CORNERS: &[&str] = &[
+    "f : Bool -> Maybe Int -> Int\nf c x = if c then case x of\n    Just y -> y\n  else 1\n",
+    "f : Bool -> Maybe Int -> Int\nf c x =\n  if c\n    then case x of\n      Just y -> y\n    else 1\n",
+    "f : Maybe Bool -> Int\nf x = if case x of\n    Just y -> y\n  then 1 else 2\n",
+    "f : Maybe Int -> Int -> Int\nf x z =\n  let y = case x of\n        Just y -> y\n  in y + z\n",
+    "f : Bool -> Bool -> Maybe Int -> Int\nf b c x = if b then if c then case x of\n      Just y -> y\n    else 2\n  else 3\n",
+    "f : Bool -> Maybe Int -> Int\nf c x = (if c then case x of\n    Just y -> y\n  else 1) + 2\n",
+    "f : Maybe Bool -> Int\nf x = case case x of\n    Just y -> y\n  of\n    True -> 1\n    False -> 0\n",
+    "f : Bool -> Maybe Int -> Int\nf c x\n  | case x of\n      Just y -> c\n    = 1\n  | otherwise = 2\n",
+    "effect Ask where\n  ask : Int\n\nf : Bool -> (() -> Int ! {Ask}) -> Int\nf c body = if c then handle body () with\n    return x -> x\n  else 0\n",
+    "record R = { a : Int, b : Int }\n\nf : Maybe Int -> R\nf x = R { b = 1, a = case x of\n    Just y -> y\n  }\n",
+    "f : Maybe Int -> List Int\nf x = #[case x of\n    Just y -> y, 2]\n",
+    "data H = MkH (Int -> Int) (String -> Bool) (Int -> Int -> Int) (List (Int -> String)) Int Int Int Int Int Int Int Int Int\n",
+    "data H = MkH (Int -> Int) (String -> Bool) | Other (Int -> Int -> Int) (List (Int -> String)) Int Int Int Int Int Int Int Int Int\n",
+    "data T -- the type\n  = A (Int -> Int)\n  -- the other\n  | B Int\n",
+    "record H = { onKey : Int -> Int, onMouse : String -> Bool, onSomethingElseVeryLong : (Int -> Int -> Int) -> List (Int -> String) }\n",
+    "record H = { onKey : Int -> Int, onMouse : String -> Bool, name : String }\n\nh : H\nh = H { onKey = \\k -> k + 1, onMouse = \\s -> s == \"left button pressed\", name = \"a handler with a long name here\" }\n",
+    "record H = { onKey : Int -> Int, name : String }\n\nh : H\nh = H { onKey = \\k -> case k of\n    1 -> 2\n    _ -> k, name = \"a\" }\n",
+    "data H = MkH (Int -> Int) (String -> Bool)\n\nh : H\nh = MkH (\\k -> k + 100000000000000000) (\\s -> s == \"left button pressed and the mouse moved quite a long way\")\n",
+];
+
+/// The corpus, the formatter's corners, and boot/'s modules, which the
+/// formatter is run over though the corpus has no place for them.
+fn to_set_out() -> Vec<(String, String)> {
+    let mut programs = corpus();
+    programs.extend(FORMAT_CORNERS.iter().enumerate().map(|(i, src)| (format!("format-corner-{i}"), src.to_string())));
+    let repo = repo();
+    let mut files = Vec::new();
+    idl_files(&repo.join("boot"), &mut files);
+    files.sort();
+    for f in files {
+        let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
+        programs.push((name, std::fs::read_to_string(&f).expect("a source file").replace("\r\n", "\n")));
+    }
+    programs
+}
+
 /// This compiler's formatter sets every program out as the same program, and
 /// formatting it again changes nothing.
 #[test]
 fn every_program_is_set_out_as_the_same_program() {
+    for corner in FORMAT_CORNERS {
+        assert_ne!(parsed(corner), "(error)", "a corner of the formatter's that does not parse:\n{corner}");
+    }
     let mut differ = Vec::new();
-    let programs: Vec<(String, String)> = corpus().into_iter().filter(|(_, src)| parsed(src) != "(error)").collect();
+    let programs: Vec<(String, String)> = to_set_out().into_iter().filter(|(_, src)| parsed(src) != "(error)").collect();
     for (name, src) in &programs {
         match on_a_stack(src) {
             Err(_) => differ.push(format!("{name}: not set out")),

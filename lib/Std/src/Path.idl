@@ -1,4 +1,4 @@
--- Filesystem paths as strings, as Meadow's `Std.Path`.
+-- Filesystem paths as strings.
 --
 -- `Std.Fs` takes and gives paths as plain `String`s; this module is the
 -- string handling that goes with them. It is pure: nothing here touches the

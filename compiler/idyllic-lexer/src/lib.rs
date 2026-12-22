@@ -34,7 +34,7 @@ pub fn tokenize(src: &str) -> LexOutput {
 
 /// Lex `text`, whose first byte is at `base` in the source: the whole
 /// source, and again what is inside each `${..}` of a string, so that a
-/// hole holds any expression the language has (as Meadow's lexer does).
+/// hole holds any expression the language has.
 fn lex_into(text: &str, base: usize, out: &mut LexOutput) {
     let mut lex = Token::lexer(text);
     loop {
@@ -129,13 +129,7 @@ fn hole_end(text: &str, open: usize) -> Option<usize> {
             }
             // an apostrophe after a word character is part of a name (`xs'`)
             b'\'' if !(i > open && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_')) => {
-                let rest = &text[i + 1..];
-                let n = match rest.chars().next() {
-                    Some('\\') => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
-                    Some(c) => c.len_utf8(),
-                    None => 0,
-                };
-                if rest[n..].starts_with('\'') {
+                if let Some(n) = char_body(&text[i + 1..]) {
                     i += n + 2;
                     continue;
                 }
@@ -145,6 +139,23 @@ fn hole_end(text: &str, open: usize) -> Option<usize> {
         i += 1;
     }
     None
+}
+
+/// The length of the character literal whose text, past its opening quote,
+/// is `rest`, if it closes: one character, one escape, or an escape with
+/// digits read as far as they go (`\u{1F600}`), as `Token::Char` has it.
+fn char_body(rest: &str) -> Option<usize> {
+    let bytes = rest.as_bytes();
+    let n = match rest.chars().next()? {
+        '\\' if matches!(bytes.get(1), Some(b'x' | b'u' | b'U'))
+            && bytes.get(2).is_some_and(|b| b.is_ascii_hexdigit() || *b == b'{' || *b == b'}') =>
+        {
+            2 + bytes[2..].iter().take_while(|b| b.is_ascii_hexdigit() || **b == b'{' || **b == b'}').count()
+        }
+        '\\' => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+        c => c.len_utf8(),
+    };
+    rest[n..].starts_with('\'').then_some(n)
 }
 
 /// Past the string starting at the quote at `start`, holes and all.
@@ -310,7 +321,14 @@ pub(crate) fn empty_char(lex: &mut Lex) {
 }
 
 /// Resolve backslash escapes in literal content, reporting every malformed
-/// escape at its exact position and recovering by keeping the offending text.
+/// escape at its exact position and recovering: an unknown escape keeps the
+/// character after its backslash, and one with digits that are wrong stands
+/// for U+FFFD, so that a character literal still holds one character.
+///
+/// The escapes with digits end where they must, so that the text after one
+/// is never read as more of it: `\xNN`, `\uNNNN` and `\UNNNNNNNN` take
+/// exactly 2, 4 and 8 hexadecimal digits, and `\u{N}` from one to six,
+/// closed by a brace.
 ///
 /// `base` is the byte offset of `content` in the source, so diagnostics can
 /// point at the escape rather than the whole literal.
@@ -342,15 +360,58 @@ fn resolve_escapes(content: &str, base: usize, diags: &mut Vec<Diagnostic>) -> S
             'b' => out.push('\x08'),
             'f' => out.push('\x0c'),
             'v' => out.push('\x0b'),
+            'u' if iter.peek().is_some_and(|&(_, d)| d == '{') => {
+                // `\u{1F600}`: one to six hexadecimal digits, closed by `}`
+                iter.next();
+                let esc_start = base + i;
+                let mut value: u32 = 0;
+                let mut n = 0;
+                while let Some(&(_, d)) = iter.peek() {
+                    let Some(v) = d.to_digit(16) else { break };
+                    value = value.saturating_mul(16).saturating_add(v);
+                    n += 1;
+                    iter.next();
+                }
+                let closed = iter.peek().is_some_and(|&(_, d)| d == '}');
+                let end = if closed { iter.next().map(|(j, _)| base + j + 1) } else { iter.peek().map(|&(j, _)| base + j) }
+                    .unwrap_or(base + content.len());
+                let span = Span::new(esc_start, end);
+                if !closed {
+                    diags.push(
+                        Diagnostic::error("unterminated '\\u{' escape")
+                            .label(span, "expected '}' after the hexadecimal digits")
+                            .help("write a code point in braces as \\u{1F600}"),
+                    );
+                    out.push('\u{FFFD}');
+                } else if n == 0 {
+                    diags.push(
+                        Diagnostic::error("'\\u{}' escape needs at least one hexadecimal digit")
+                            .label(span, "expected one to six hexadecimal digits between the braces"),
+                    );
+                    out.push('\u{FFFD}');
+                } else if n > 6 {
+                    diags.push(
+                        Diagnostic::error("'\\u{..}' escape takes at most six hexadecimal digits")
+                            .label(span, "too many digits for a code point")
+                            .help("a code point is no more than U+10FFFF"),
+                    );
+                    out.push('\u{FFFD}');
+                } else {
+                    push_scalar(value, span, &mut out, diags);
+                }
+            }
             'x' | 'u' | 'U' => {
-                let max_digits = match e {
+                // exactly 2, 4 or 8 digits, so that the escape ends where it
+                // must and the text after it is never taken for more digits
+                let wanted = match e {
                     'x' => 2,
                     'u' => 4,
                     _ => 8,
                 };
+                let esc_start = base + i;
                 let mut value: u32 = 0;
                 let mut n = 0;
-                while n < max_digits {
+                while n < wanted {
                     match iter.peek() {
                         Some(&(_, d)) if d.is_ascii_hexdigit() => {
                             value = value.wrapping_mul(16).wrapping_add(d.to_digit(16).unwrap());
@@ -360,32 +421,21 @@ fn resolve_escapes(content: &str, base: usize, diags: &mut Vec<Diagnostic>) -> S
                         _ => break,
                     }
                 }
-                let esc_start = base + i;
-                if n == 0 {
+                let span = Span::new(esc_start, esc_start + 2 + n);
+                if n < wanted {
+                    let example = match e {
+                        'x' => "\\x41",
+                        'u' => "\\u00E9, or \\u{E9} for fewer digits",
+                        _ => "\\U0001F600, or \\u{1F600} for fewer digits",
+                    };
                     diags.push(
-                        Diagnostic::error(format!(
-                            "'\\{e}' escape needs at least one hexadecimal digit"
-                        ))
-                        .label(
-                            Span::new(esc_start, esc_start + 2),
-                            "expected hexadecimal digits here",
-                        ),
+                        Diagnostic::error(format!("'\\{e}' escape needs exactly {wanted} hexadecimal digits"))
+                            .label(span, format!("found {n}"))
+                            .help(format!("write it with leading zeros, as {example}")),
                     );
+                    out.push('\u{FFFD}');
                 } else {
-                    match char::from_u32(value) {
-                        Some(ch) => out.push(ch),
-                        None => {
-                            diags.push(
-                                Diagnostic::error(format!("invalid Unicode scalar value U+{value:X}"))
-                                    .label(
-                                        Span::new(esc_start, esc_start + 2 + n),
-                                        "not a valid Unicode codepoint",
-                                    )
-                                    .help("Unicode scalar values are U+0000..U+D7FF and U+E000..U+10FFFF"),
-                            );
-                            out.push('\u{FFFD}');
-                        }
-                    }
+                    push_scalar(value, span, &mut out, diags);
                 }
             }
             other => {
@@ -395,11 +445,26 @@ fn resolve_escapes(content: &str, base: usize, diags: &mut Vec<Diagnostic>) -> S
                             Span::new(base + i, base + i + 1 + other.len_utf8()),
                             "this escape sequence is not recognized",
                         )
-                        .help("supported escapes: \\n \\r \\t \\0 \\a \\b \\f \\v \\\\ \\' \\\" \\xNN \\uNNNN \\UNNNNNNNN"),
+                        .help("supported escapes: \\n \\r \\t \\0 \\a \\b \\f \\v \\\\ \\' \\\" \\xNN \\uNNNN \\u{N..} \\UNNNNNNNN"),
                 );
                 out.push(other);
             }
         }
     }
     out
+}
+
+/// Push the character an escape names, or report that `value` is none.
+fn push_scalar(value: u32, span: Span, out: &mut String, diags: &mut Vec<Diagnostic>) {
+    match char::from_u32(value) {
+        Some(ch) => out.push(ch),
+        None => {
+            diags.push(
+                Diagnostic::error(format!("invalid Unicode scalar value U+{value:X}"))
+                    .label(span, "not a valid Unicode codepoint")
+                    .help("Unicode scalar values are U+0000..U+D7FF and U+E000..U+10FFFF"),
+            );
+            out.push('\u{FFFD}');
+        }
+    }
 }

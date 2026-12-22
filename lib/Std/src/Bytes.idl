@@ -1,4 +1,4 @@
--- Byte arrays, as Meadow's `Std.Bytes`: an `Array UInt8`. The runtimes
+-- Byte arrays: an `Array UInt8`. The runtimes
 -- bridge one to a `String` (`stringToBytes`, and `bytesToString`, which
 -- reads UTF-8 and puts the replacement character for what is none) and to
 -- hex (`bytesToHex`, `bytesFromHex`); this module adds building one,

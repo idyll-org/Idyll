@@ -167,9 +167,9 @@ scroll, and **Esc** closes it. The stages are:
 | `ast`     | the parser's syntax tree                                       |
 | `hir`     | names resolved (`n#91`), definitions grouped by what they use  |
 | `core`    | the checker's elaborated Core: implicit arguments, boxes and grades explicit |
-| `cut`     | Cut, what Meadow's runtimes run (see [How programs run](#how-programs-run)) |
-| `inlined` | the same, inlined by Meadow: small definitions at known calls, and a value matched or called where it is made never made |
-| `axcut`   | AxCut, the sequent-calculus IR Meadow lowers the inlined Cut to, which Glade and Silo compile |
+| `cut`     | Cut, what Idyll's runtimes run (see [How programs run](#how-programs-run)) |
+| `inlined` | the same, inlined by the runtimes: small definitions at known calls, and a value matched or called where it is made never made |
+| `axcut`   | AxCut, the sequent-calculus IR the inlined Cut is lowered to, which Glade and Silo compile |
 | `llvm`    | LLVM IR, Silo's, from the AxCut                                |
 
 `:ir <code>` shows every stage, `:ir core,cut <code>` just those, and `:ir`
@@ -177,16 +177,16 @@ alone the last entry. The code can take several lines: start them with
 **Alt-Enter**, and end with an empty line. The declarations made so far
 are in scope, and the stages from Cut on show what the block makes
 together with whatever of the session and the prelude it uses. The stages
-after Cut are Meadow's: `meadow cut --emit` makes them. A block of
+after Cut are the runtimes': `glade emit` and `silo emit` make them. A block of
 declarations alone is shown lowered with its definitions kept, though
 nothing calls them yet. When the output isn't a terminal, the stages are
 printed one after another instead.
 
 ### Where entries run
 
-Each entry is lowered to Cut and run on Glade, Meadow's bytecode, as every
+Each entry is lowered to Cut and run on Glade, Idyll's bytecode VM, as every
 Idyll program is (see [How programs run](#how-programs-run)): the REPL needs
-`meadow` installed. An entry that is still running after 20 seconds is
+`glade` installed. An entry that is still running after 20 seconds is
 stopped, and the prompt comes back (`IDYLL_TIMEOUT` sets how many). `:time`
 reports how long each entry took, from checking to answer.
 
@@ -212,7 +212,7 @@ language does: each feature gets a step when it lands.
 ### The course
 
 `:learn`, a course on dependent types in twenty lessons, was in the
-`idyll` built from `front/`, the compiler written in Meadow, which has been
+`idyll` built from `front/`, an earlier compiler, which has been
 removed; the Rust REPL in `idyll-driver/` hasn't got it. It comes back with
 the REPL of the compiler being written in Idyll (`boot/`).
 
@@ -342,7 +342,7 @@ Error: type mismatch
 
 ### Sized integers and floats
 
-As in Meadow, there are integers of other sizes, which wrap at their
+There are integers of other sizes, which wrap at their
 width: `Int8`, `Int16`, `Int32`, and unsigned `UInt8`, `UInt16`,
 `UInt32` and `UInt64` (`Int64` is another name for `Int`). A number with a
 point in it, `1.5`, is a `Float`, an IEEE double, or a `Float32`, a
@@ -371,9 +371,8 @@ What is wanted can come after the literal: in `1 + x`, the `1` waits for
 
 `+`, `-`, `*` and `/` work on each (`%` on the integers), and so do the
 comparisons; division of an integer rounds toward zero, and dividing one
-by zero stops the program, as an `Int`'s does. (Meadow writes a float's
-arithmetic `+.`; here `+` is a trait's method, and a float has an
-instance of it.) Two types never mix: a conversion says which is meant.
+by zero stops the program, as an `Int`'s does. (`+` is a trait's
+method, and a float has an instance of it.) Two types never mix: a conversion says which is meant.
 `toInt` and `toFloat` take any integer, `toInt8` … `toUInt64` (and
 `toInt64`) any integer too, keeping the low bits of what they narrow;
 `toFloat64` and `toFloat32` take a float, and `floor` rounds one down to
@@ -397,8 +396,8 @@ Error: -1 does not fit in an UInt8
    │ ╰── an UInt8 is from 0 to 255
 ```
 
-A float is shown with a fraction, always, `2.0`; that is Meadow's text for
-one, the same in the REPL and on every runtime.
+A float is shown with a fraction, always, `2.0`, the same in the REPL and
+on every runtime.
 
 ### Strings
 
@@ -417,14 +416,22 @@ Supported escapes:
 | `\0` `\a` `\b` `\f` `\v` | NUL, bell, backspace, form feed, vertical tab |
 | `\\` `\"` `\'` | backslash, double quote, single quote   |
 | `\$`          | a dollar, where `${` would start a hole  |
-| `\xNN`        | code point, 1–2 hex digits               |
-| `\uNNNN`      | code point, 1–4 hex digits               |
-| `\UNNNNNNNN`  | code point, 1–8 hex digits               |
+| `\xNN`        | code point, exactly 2 hex digits         |
+| `\uNNNN`      | code point, exactly 4 hex digits         |
+| `\u{N}`       | code point, 1–6 hex digits in braces     |
+| `\UNNNNNNNN`  | code point, exactly 8 hex digits         |
 
 ```idris
 > "café \x41"
 "café A" : String
+> "\u00e9a \u{1F600}abc \U0001F600!"
+"éa 😀abc 😀!" : String
 ```
+
+An escape with digits takes exactly as many as it says and no more, so the
+text after it is never read as part of it: `"\u00e9a"` is `éa`. Fewer
+digits are an error saying how many are wanted; the braced form is the one
+for writing a code point without leading zeros.
 
 An unknown escape is reported, and the character after the backslash is
 kept as-is so checking can continue.
@@ -470,8 +477,7 @@ quote.
 'λ' : Char
 ```
 
-A string is UTF-8, and the prelude takes it apart two ways, as Meadow's
-does. By its *bytes*, in constant time: `stringByteLength`,
+A string is UTF-8, and the prelude takes it apart two ways. By its *bytes*, in constant time: `stringByteLength`,
 `stringByteAt` (a byte, as an `Int`), `stringSlice` (the bytes from one
 index up to another), `stringIndexOf` (where one string is found in
 another, from a byte on, or `-1`) and `stringCompare` (`-1`, `0` or `1`).
@@ -692,7 +698,10 @@ times : (_ : [1] Int) -> (_ : [1] Int) -> Int
 ```
 
 `x |> f` is `f x`, so that a pipeline reads in the order it runs. `f <| x`
-is `f x` too, and saves a pair of parentheses:
+is `f x` too, and saves a pair of parentheses. Both take `x` at the grade
+`f` takes it at, whatever that is, so a function that uses its argument
+twice, or a builder that may leave it unused (`{ o | width = w }`), goes
+through them as a linear one does:
 
 ```idris
 > 3 |> (\(n : Int) -> n * 2) |> (\(n : Int) -> n + 1)
@@ -1283,15 +1292,16 @@ append (Cons 1 Nil) (Cons 2 Nil)
 ```
 
 So are comparisons: `==` and `!=` are `PartialEq`'s, and `<`, `>`, `<=`
-and `>=` are `PartialOrd`'s (whose superclass is `PartialEq`), as Meadow
-and Rust name them. The prelude gives them for `Int` (the primitives),
+and `>=` are `PartialOrd`'s (whose superclass is `PartialEq`), as Rust
+names them. The prelude gives them for `Int` (the primitives),
 `Char`, `String`, `Bool` and `()`, and for pairs, lists and `Maybe` of
 types that have them. A comparison looks at its operands as often as it
 likes, as Rust's borrow theirs, so what it compares is unrestricted.
 Std's `Cmp` has `Ord`, for types whose every two values are ordered:
 `compare` says how (from `<`, unless an instance says better), and `min`,
 `max` and `clamp` want it. A type of your own needs only `==` and `<`; the
-rest are defaults:
+rest are defaults, `x <= y` being `x < y` or `x == y`, so that two values
+that are neither (a `Float` and NaN) are not `<=` either way:
 
 ```idris
 data Size = Small | Large
@@ -1313,7 +1323,7 @@ instance PartialOrd Size where
 ```
 
 An instance that only follows the type's shape can be written for you,
-with `@derive`, as Meadow writes it. `Display` and `Debug` render a
+with `@derive`. `Display` and `Debug` render a
 constructor and its fields, each by its own instance, `Box(a, b)`;
 `PartialEq` says two values are the same constructor with equal fields;
 `PartialOrd` orders them by constructor, in the order they are declared,
@@ -1445,8 +1455,7 @@ effect or an operation. The editor shows it on hover, and the REPL's
 finder shows it beside the declaration's type. It is Markdown. Attributes
 (`@pub`) and a definition's signature, all of its lines, may come between
 the comment and the equation. A blank line ends it, so a comment separated
-from a declaration by one belongs to no declaration. Meadow reads its doc
-comments the same way.
+from a declaration by one belongs to no declaration.
 
 ```idris
 -- shapes.idl
@@ -2392,6 +2401,34 @@ Layout is suspended inside the brackets, so a long literal can run over as
 many lines as it likes. With semicolons, `#[a; b]`, it is an array
 instead, whatever is wanted: see [Arrays](#arrays).
 
+A type with no constructors for a literal to name, as Std's persistent
+`Vector` has none, can still be built by one: with an instance of the
+prelude's trait `Sequence`, the literal is read as `fromList` of the list it
+would otherwise be, as an integer literal is read through `Integer`. Its
+`Element` is what the elements are. `Vector` has one, so a literal is a
+vector wherever a vector is wanted, its elements' type worked out from them
+if the type wanted doesn't say:
+
+```
+> use Std.Collections.Vector (Vector)
+use Std.Collections.Vector as V
+> V.toList (#[1, 2, 3] : Vector Int)
+1 :: 2 :: 3 :: Nil : List Int
+> V.len (V.append #[1] #[2, 3])
+3 : Int
+```
+
+A type of a program's own may have an instance too:
+
+```
+instance Sequence Bag where
+  Element = Int
+  fromList xs = Bag xs
+```
+
+Such a literal builds, but is no pattern: there are no constructors for
+`#[x, y]` to take a vector apart with.
+
 ### Matching teaches the types
 
 Matching on a vector is also learning about its length. In `head` below,
@@ -3090,7 +3127,7 @@ with these operations (and `Maybe` and `Result` declared alongside,
 | `Time` | `now : () -> Int` (milliseconds since 1970), `monotonic : () -> Int` (nanoseconds, for measuring), `sleep : Int -> ()` (milliseconds; `Std.Time` has clocks of your own, timing and dates) |
 | `Test` | `fail : String -> ()`, which stops the program (`Std.Test` has the assertions) |
 | `Abort` | `abort : {a : Type} -> String -> a`, which gives up: unhandled, it writes its message to standard error and exits with status 1 |
-| `Log` | `logAt : Int -> String -> ()`, a line at a level from 0 (debug) to 3 (error): unhandled, it goes to standard error with the time and level, if `MEADOW_LOG` lets it (`Std.Log` has `info` and the rest, and handlers that capture or silence it) |
+| `Log` | `logAt : Int -> String -> ()`, a line at a level from 0 (debug) to 3 (error): unhandled, it goes to standard error with the time and level, if `IDYLL_LOG` lets it (`Std.Log` has `info` and the rest, and handlers that capture or silence it) |
 | `Mut` | no operations a handler could take: `newRef : {a : Type} -> a -> Ref a ! Mut`, `getRef : {a : Type} -> Ref a -> a ! Mut` and `setRef : {a : Type} -> Ref a -> a -> () ! Mut` are the runtime's own, on cells (`Ref a`) that may be shared, held in many places and changed through any of them (`Std.Ref` has the rest: `modify`, `swap`, `bump`, ...) |
 | `Thread` | no operations a handler could take: starting a green thread, waiting for one, and a channel's sending and receiving are the runtime's own (see [Threads](#threads)) |
 
@@ -3203,7 +3240,8 @@ In the REPL, defining `main` doesn't run it; `main ()` does.
 
 ### Threads
 
-`Std.Thread` has Meadow's green threads, and `Std.Stm` its transactions.
+`Std.Thread` has the runtimes' green threads, and `Std.Stm` their
+transactions.
 A thread is cheap, a small heap of its own, and the runtime runs them on
 every core:
 
@@ -3232,15 +3270,46 @@ program runs. A `Task a`, a `Channel a` and a `TVar a` are the runtime's
 handles, and may be shared freely.
 
 What a spawned function may do is in its type: it starts with no
-handlers, so it has at most `Runtime`, the effects the runtime answers
-itself (`Eff` without `Abort`). One of the spawning thread's own handlers
-it cannot reach, and that is a type error; an effect it handles itself it
-may use. A transaction, `atomically`'s argument, has only `Stm`: it cannot
-print or spawn, and so it can be run again when it collides with
-another, without anyone telling. `retry` waits for what it read to
-change, and `orElse` tries another transaction instead.
+handlers, so it has at most `Eff`, the effects the runtime answers itself
+(`Runtime`) and `abort`, which fails the thread. One of the spawning
+thread's own handlers it cannot reach, and that is a type error; an effect
+it handles itself it may use. A transaction, `atomically`'s argument, has
+only `Stm`: it cannot print or spawn, and so it can be run again when it
+collides with another, without anyone telling. `retry` waits for what it
+read to change, and `orElse` tries another transaction instead.
 
-Threads run only on Meadow's runtimes, Glade and Silo. The reference
+A thread that fails (an `abort`, a division by zero) ends there, and
+`await` of it fails with the same message. `cancel` asks a thread to stop:
+it fails with `"cancelled"` at its next operation the runtime answers, at
+once if it is waiting in one, and a pure loop is ended a little later.
+What a thread said to do on the way out still runs. `bracket acquire
+release act` puts `release` on the thread's release stack, and runs it
+when `act` returns, or when the thread ends without its having, however it
+ends; `finally` is the same with nothing acquired, and `defer` puts one
+there until the bracket around it ends. Releases run newest first, and do
+only what the runtime answers. `race f g` runs both on threads of their
+own, answers `Left` or `Right` of whichever ends first and cancels the
+other, and `timeout ms act` gives up on `act` after `ms` milliseconds:
+
+```idris
+use Std.Thread as Thread
+
+-- the log file is removed however the work ends: done, failed or cancelled
+work : (path : [] String) -> Int ! Runtime
+work path = Thread.bracket (\u -> writeString path "started") (\r -> let x = removeFile path in ()) (\r -> 6 * 7)
+
+main : () -> () ! Eff
+main () =
+  let t = Thread.spawn (\u -> work "work.log") in
+  case Thread.timeout 1000 (\u -> Thread.await t) of
+    Just n -> printInt n
+    Nothing -> putStrLn "too slow"
+```
+
+An `abort` in the program's first thread runs its releases too, before
+the program stops.
+
+Threads run only on Idyll's runtimes, Glade and Silo. The reference
 interpreter stops at a thread's first operation, saying it runs no
 threads.
 
@@ -3450,8 +3519,7 @@ A plain `use` keeps what it brings to itself.
 
 ### Building and running: `idyll`
 
-The `idyll` command builds packages the way cargo builds crates (and the
-way Meadow's `meadow` does; Idyll's build system is a port of Meadow's):
+The `idyll` command builds packages the way cargo builds crates:
 
 ```sh
 idyll init hello          # Idyll.toml and src/Main.idl, which runs
@@ -3463,6 +3531,7 @@ idyll run -- a b          # with arguments, for args ()
 
 ```
    Compiling Hello v0.1.0 (/home/me/hello)
+    Lowering Hello to Cut
     Finished `debug` profile [glade] in 0.02s
      Running `Hello`
 Hello, world!
@@ -3470,19 +3539,22 @@ Hello, world!
 
 `idyll run` runs the root module's `main`, or prints the value of its
 trailing expression, as the REPL would. With no command, `idyll` is the
-REPL. A package that compiled with no diagnostics is kept, compiled, under
-`target/`; the next build reads it back instead of compiling it again, as
+REPL. A package that compiled with no errors is kept, compiled, under
+`target/` (with its warnings, which are said again when it is read back);
+the next build reads it back instead of compiling it again, as
 long as nothing it was compiled from has changed (its sources, the
 packages it depends on, the compiler). Editing a dependency recompiles it
-and what depends on it, and nothing else. `idyll clean` removes `target/`,
+and what depends on it, and nothing else. So is the program, lowered to
+Cut: a run of a program nothing of which has changed runs that, without
+lowering it again. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants).
 
 ### Profiles: Glade and Silo
 
 A build has a *profile*: `--debug` (the default) or `--release`. Either
-way the program is lowered to Cut and handed to Meadow's runtimes. Debug
-runs it on Glade, Meadow's bytecode, which starts at once. Release builds
+way the program is lowered to Cut and handed to Idyll's runtimes. Debug
+runs it on Glade, the bytecode VM, which starts at once. Release builds
 it with Silo into an executable under `target/release/native/`, and runs
 that. A lone file, which has no `target/` to put an executable in, runs on
 Glade instead, with a warning. A package's `Idyll.toml` can change what a
@@ -3494,6 +3566,50 @@ backend = "glade"        # or "silo"
 ```
 
 `idyll build --emit cut` writes the program as Cut under `target/`.
+
+### Profiling: where a program spends itself
+
+`idyll run --profile-to FILE` runs the program on Glade, which samples
+where it is as it runs, and writes **folded stacks**: one line for each
+stack it saw, outermost frame first, frames separated by `;`, then how
+often. `flamegraph.pl` and speedscope both draw them, and they read well
+enough on their own:
+
+```sh
+idyll run --profile-to out.folded
+flamegraph.pl out.folded > out.svg
+```
+
+```text
+(halt);idyll:Main/"#entry";idyll:App@0.1.0/longest 278
+(halt);idyll:Main/"#entry";idyll:App@0.1.0/fib;idyll:App@0.1.0/fib 4
+```
+
+It samples time, 1000 times a second; `--sample-hz` says how often, and
+`--sample-every N` samples every `N` block entries instead, a profile of
+work that is the same from run to run. Silo's executables have no sampler,
+so a release build is profiled on Glade too, and says so. A package can ask
+for every run to be sampled, into `target/<profile>/profile.folded`:
+
+```toml
+[profile.debug]
+profile = true
+```
+
+### Profile-guided release builds
+
+A release build is compiled before anything has run, so it cannot know
+which way a branch goes most or which calls are made most; a run can.
+`idyll run --release --train` builds the program counted, runs it (with
+any arguments after `--`, so give it a run like the ones that matter), and
+keeps what it did in `target/release/pgo.profdata`. Every release build of
+the package after that is guided by it -- clang lays out, inlines and splits
+hot code from cold by the counts -- and says so (`Guided by …`). Train again
+after the program changes: a profile of an older build still guides the
+functions that have not changed, and leaves the rest unguided. Delete the
+file to build unguided again. How much it gains depends on the program: a
+tight numeric loop has little to guide, a large program full of branches
+more. Silo's `docs/SILO.md` says how it works.
 
 ### Dependencies
 
@@ -3609,7 +3725,7 @@ Every package has Idyll's standard library, `Std`, with no
 in scope until a `use` brings it, so a program's own `map` or `Nat` never
 clashes with its; or a name can be written in full,
 `Std.Collections.List.map`. Its source is in `lib/Std/src/`, one module
-to a file, laid out as Meadow's is, and the compiler carries it, so there
+to a file, and the compiler carries it, so there
 is nothing to install.
 
 | Module | What it has |
@@ -3617,54 +3733,54 @@ is nothing to install.
 | `Std.Function` | `id`, `const`, `flip`, `compose`, `apply`, `twice`, `iterate` |
 | `Std.Bool` | `not`, `and`, `or`, `xor`, `implies`, `show` |
 | `Std.Ordering` | `Ordering` (`Less`, `Equal`, `Greater`), `invert`, `andThen` |
-| `Std.Cmp` | comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
-| `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... |
+| `Std.Cmp` | `Ord` (for `Int`, `Char`, `String` and each integer width), `min`, `max`, `clamp`; comparing by a function passed along: `minBy`, `maxBy`, `clampBy`, `comparing`, `reversed`, `thenBy`, `lexicographic` |
+| `Std.Num.Int` | `abs`, `max`, `min`, `compare`, `pow`, `gcd`, `isEven`, `show`, ... (the other widths' `min` and `max` are `Std.Cmp`'s) |
 | `Std.Num.Nat` | `Nat` (`Z`, `S`), arithmetic, `fromInt`, `toInt`, and proofs: `plusZero`, `plusSucc`, `plusComm`, `plusAssoc`, `decEq` |
-| `Std.Num.Bits` | `Bits a`, the bit operations at each integer width, as Meadow's: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
-| `Std.Hash` | `Hash a`, `hash : a -> Int` as Meadow's runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, pairs), and `combine` |
-| `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `last`, `fromNat`, `enumerate` |
+| `Std.Num.Bits` | `Bits a`, the bit operations at each integer width: `bitAnd`, `bitOr`, `bitXor`, `bitNot`, `shl`, `shr` (arithmetic), `ushr` (logical), `popCount`; and on `Int`, `bit`, `lowMask`, `testBit`, `setBit`, `clearBit`, `flipBit` |
+| `Std.Hash` | `Hash a`, `hash : a -> Int` as the runtimes hash (numbers, `String`, `Char`, `Bool`, lists, `Maybe`, pairs), and `combine` |
+| `Std.Num.Fin` | `Fin n`, the naturals below `n` (`FZ`, `FS`), `toNat`, `weaken`, `min`, `max`, `last`, `fromNat`, `enumerate` |
 | `Std.Eq` | `Eq x y` with its one proof `Refl`; `sym`, `trans`, `cong`, `cong2`, `subst` |
 | `Std.Void` | `Void`, `absurd`, and `neg p`, which is `p -> Void` |
 | `Std.Dec` | `Dec p`: `Yes` with a proof of `p`, or `No` with a proof there is none |
-| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `toList`, `toResult`, `toMaybe`, ... |
+| `Std.Maybe`, `Std.Result` | `map`, `andThen`, `withDefault`, `orElse`, `forEach`, `toList`, `toResult`, `toMaybe`, ... |
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
 | `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
-| `Std.Num.Float` | as Meadow's, from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
+| `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
-| `Std.Collections.List` | `map`, `foldr`, `foldl`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
-| `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `append`, `zip`, `splitAt`, `fromList`, ... |
-| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
+| `Std.Collections.List` | `map`, `foldr`, `foldl`, `forEach`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
+| `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
+| `Std.Collections.Array` | the rest of [arrays](#arrays), none of it able to fail: `get`, `set`, `map`, `foldl`, `forEach`, `filter`, `range`, `zip`, ..., and `checkIndex`, `at`, `indices`, for indices of type `Index (arrayLen xs)`, each with its proof |
 | `Std.Collections.MArray` | `MArray a`, an array used linearly: `new`, `tryRead`, `readOr`, `read` (which aborts outside it), `write`, `modify`, `swap`, `generate`, `freeze`, `thaw` |
-| `Std.Collections.Vector` | `Vector a`, Meadow's persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, ... |
-| `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
-| `Std.Collections.HashMap` | `HashMap k v`, Meadow's hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
-| `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `toList`, `fromList`, ... |
-| `Std.Collections.HashTable` | `HashTable k v`, Meadow's table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
-| `Std.Collections.Tree` | `Tree a`, Meadow's unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `map`, `toStream`; compared by its elements in order, not its shape |
+| `Std.Collections.Vector` | `Vector a`, a persistent RRB vector: `get`, `set`, `pushBack`, `pushFront`, `popBack`, `popFront`, `append`, `splitAt`, `map`, `filter`, folds, `forEach`, ...; and `#[..]` literals, through its `Sequence` instance |
+| `Std.Collections.Map` | `Map k v`, keys in order by an `Ord k` its type keeps (`MapBy k o v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `map`, `foldr`, `forEach`, `keys`, `values`, `minEntry`, `toList`, `fromList`, ... |
+| `Std.Collections.HashMap` | `HashMap k v`, a hash array mapped trie, keyed by a `Hash k` its type keeps (`HashMapBy k h v`): `insert`, `lookup`, `member`, `getOr`, `delete`, `adjust`, `insertWith`, `alter`, `foldl`, `forEach`, `map`, `filter`, `union`, `keys`, `values`, `toList`, `fromList`, ... |
+| `Std.Collections.Set` | `Set a`, the same for sets (`SetBy a o`): `insert`, `member`, `delete`, `union`, `diff`, `intersect`, `subset`, `minElem`, `forEach`, `toList`, `fromList`, ... |
+| `Std.Collections.HashTable` | `HashTable k v`, a table written in place, linear as `St` is (each operation takes the table and gives it back, a read beside what it read, boxed): `new`, `withCapacity`, `insert`, `insertWith`, `lookup`, `member`, `getOr`, `adjust`, `delete`, `clear`, `size`, `foldl`, `entries`, `keys`, `values`, `fromVec`, `done` |
+| `Std.Collections.Tree` | `Tree a`, an unbalanced search tree, by `<`: `insert`, `member`, `delete`, `minElem`, `maxElem`, `size`, `depth`, `toList`, `toVec`, `fromList`, `foldr`, `forEach`, `map`, `toStream`; compared by its elements in order, not its shape |
 | `Std.Sort` | a stable merge sort: `sortBy`, `sort`, `sortOn`, `sortArrayBy`, `sortVectorBy`, `isSortedBy` |
-| `Std.String` | as Meadow's, by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
-| `Std.Bytes` | byte arrays, `Array UInt8`, as Meadow's: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
-| `Std.Json` | JSON, as Meadow's: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
-| `Std.String.Parse` | parser combinators, as Meadow's after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
+| `Std.String` | by bytes: `byteLength`, `slice`, `take`, `drop`, `byteAt`, `indexOf`, `contains`, `startsWith`, `split`, `lines`, `words`, `trim`, `toUpper`, `toInt`, `equal`, `compare`; by characters: `chars`, `fromChars`, `charAt`, `charLength`; and `join`, `concatAll`, `unlines`, `unwords`, `repeat`, `fromList` |
+| `Std.Bytes` | byte arrays, `Array UInt8`: `stringToBytes`, `bytesToString`, `bytesToHex`, `bytesFromHex`, `bytesGet`, `bytesSet`, `bytesPush`, `bytesSlice`, `bytesConcat`, and the wider unsigned integers by their bytes, `bytesGetU16LE` ... `bytesSetU64BE` |
+| `Std.Json` | JSON: `Json` (`Null`, `Json.Bool`, `Json.Int`, `Json.Float`, `Json.String`, `Array`, `Object`), `parse` (`Err` the offset and what went wrong), `parseSpanned`, `render`, `renderIndented`, `quote`; `get`, `index`, `path`, `asInt`, `asString`, ... |
+| `Std.String.Parse` | parser combinators, after megaparsec: `Parser s a` over a `Stream` (a `String`, a `Vector`), `runParser`, `parse` (an error's span and text), `pure`, `map`, `bind`, `alt`, `try`, `label`, `many`, `some`, `sepBy`, `between`, `chainl1`, `satisfy`, `single`, `chunk`, `takeWhileP`, `eof`, ...; and errors that say what was found and wanted |
 | `Std.String.Parse.Char`, `Std.String.Parse.Lexer` | characters, strings and white space (`char`, `string`, `space`, `digitChar`, `eol`, ...); lexemes (`space` with comments, `lexeme`, `symbol`, `decimal`, `hexadecimal`, `float`, `signed`, `charLiteral`) and indentation (`indentGuard`, `indentBlock`, `lineFold`) |
-| `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only, as Meadow's are) |
-| `Std.Console` | as Meadow's: `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there |
+| `Std.Char` | `code`, `fromCode`, `fromCodeSafe`, `isDigit`, `isAlpha`, `isSpace`, `isUpper`, `toUpper`, `toLower`, `digitToInt`, `hexDigitToInt`, `equal`, `compare` (the classes ASCII only) |
+| `Std.Console` | `print`, `println`, `eprintln` (as `display` writes a value), `prompt`, `readLineOr`, `readWord`, `promptUntil`, `readAll`, `readLines`, `printLines`; and `withInput` (the lines read given) and `withOutput` (what is written kept), each passing the rest of the console on, so a program that talks to a person runs with no one there |
 | `Std.Fs`, `Std.Process` | `readToStringOr`, `tryReadDir`, `writeLines`, `existsAll`; `argCount`, `arg`, `envOr`, `exitFailure`, ... |
-| `Std.Path` | paths as strings, as Meadow's, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
-| `Std.Log` | the prelude's `Log`, as Meadow's: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
+| `Std.Path` | paths as strings, never touching the disk: `join`, `joinAll`, `parent`, `fileName`, `fileStem`, `extension`, `withExtension`, `withFileName`, `components`, `isAbsolute`, `normalize` (`/` and `\` both taken, `/` written) |
+| `Std.Log` | the prelude's `Log`: `Level` (`Level.Debug`, `Level.Info`, `Level.Warn`, `Level.Error`), `log`, `debug`, `info`, `warn`, `error`; and handlers, `captured` (each line, with its level), `silenced`, `atLeast` |
 | `Std.Exn` | an effect: `throw`, and `toResult`, `catch`, `withDefault`, `toMaybe`, `ofResult`, `ensure` |
-| `Std.Ref` | shared mutable cells, as Meadow's: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
-| `Std.St` | state threaded through, as Meadow's but a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
+| `Std.Ref` | shared mutable cells: `modify`, `swap`, `getAndModify`, `modifyAndGet`, `bump`, `repeatN`, over the prelude's `Ref`, `newRef`, `getRef`, `setRef` (the effect `Mut`) |
+| `Std.St` | state threaded through, a value rather than an effect: a cell, `StRef a` (`newRef`, `getRef`, `setRef`, `modifyRef`, `value`), whose changes give a new one, and an array, `StArray a`, linear and so written in place (`newArray`, `get` (which aborts outside it), `getOr`, `tryGet`, `set`, `length`, `modify`, `swap`, `freeze`, `thaw`, `fromVec`, `toVec`), each operation giving it back; `forRange` and `while` thread it through a loop |
 | `Std.State` | an effect: `get`, `put`, `modify`, and `runState` from a first state |
 | `Std.Yield` | an effect: `yield`, `each`, and `collect` into a list |
 | `Std.Low` | C's memory as an effect, the first step of the low-level fragment (`docs/LOW.md`): `Buffer a len`, a pointer whose length (a `UInt32`) is in its type; `Mem`, with `pushFrame`, `popFrame`, `alloca`, `malloc`, `free` (its handle taken once, `[1]`), `index`, `update`, `length`, `toList`, `withFrame`; and `runMem`, `runMemFrom`, which run it on a model of the heap that stops at a use after free, a use after a frame, or an index out of bounds with a `Fault` (`describe` says it), and `live`, `contents`, `disjoint`, `leaked` to look into what is left |
 | `Std.Stream` | consumers and transformers of what is yielded: `toVec`, `toList`, `forEach`, `fold`, `sum`, `count`, `take`, `takeWhile`, `first`, `any`, `all`, `find`, `map`, `filter`; and producers, `range`, `repeat`, `iterate`, `ofList`, `ofVec` |
-| `Std.Random` | as Meadow's, SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat` |
-| `Std.Time` | as Meadow's: `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
-| `Std.Bench` | as Meadow's, after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
+| `Std.Random` | SplitMix64: `withSeed` (the same numbers from the same seed), `withSeedFrom`, `between`, `nextFloat`, `bool`, `choose`, `shuffle`, and the pure `step`, `seed`, `stepBetween`, `stepFloat` |
+| `Std.Time` | `withClock`, `withTickingClock`, `timed`, `elapsed`, `time`, `timeRuns`; units (`seconds`, `millisPerDay`, ...); `formatNanos`, `formatMillis`, `formatDuration`; dates in UTC, `utc` (a `DateTime`), `formatTimestamp`, `formatDate`, `formatReadable`, `formatAgo`, `monthName`, `weekdayName` |
+| `Std.Bench` | after Criterion: `bench`, `benchWith`, `benchUnits` (calibrated, warmed up, sampled; the best, the median and the spread), `report`, `runAll`, `formatReport`, `formatCount`, `middle` |
 | `Std.Test` | assertions, the `Test` effect: `assert`, `assertEq`, `assertNeq`, `assertTrue`, `assertFalse`, `refuteThat`, `failWith`, and `didFail`, `failure`, `assertFails` to check that something fails |
-| `Std.Test.Property` | as Meadow's: properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
-| `Std.Test.Fuzz` | as Meadow's `fuzz`: a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
+| `Std.Test.Property` | properties checked on a hundred generated cases, the same every run; a generator is a function performing `Gen` (`pick`, `between`, `bool`, `element`, `oneOf`, `maybe`, `vector`, `char`, `text`); `check`, `forAll`, `replay`, `generated`, `sample`; a failing case shrunk by its draws |
+| `Std.Test.Fuzz` | a function run on text made by changing examples (`mutated`, `changed`, `noise`), what fails shrunk to the fewest changes |
 
 A module and its type share a name, so its constructors are
 `Std.Num.Nat.Nat.Z`, or bare after `use Std.Num.Nat.Nat.*`.
@@ -4256,14 +4372,17 @@ over one. A program that reaches a goal stops there, saying `reached the goal
 
 ## How programs run
 
-A program that checks is lowered to **Cut**, the intermediate language
-Idyll shares with [Meadow](https://github.com/meadow-lang/meadow), and
-handed to Meadow's runtimes to run (`meadow cut`): **Glade**, its
-bytecode, which starts at once and runs the REPL and debug builds, and
-**Silo**, which compiles to native code, for release builds. Idyll has no
-runtime of its own; what a program does with memory and with the world is
-Meadow's. So running a program needs `meadow` installed (`meadowup`
-installs it; `IDYLL_MEADOW` names another).
+A program that checks is lowered to **Cut**, Idyll's intermediate
+language, and handed as text to one of Idyll's two runtimes, each a
+program of its own: **Glade** (`glade`), a bytecode VM with a JIT, which
+starts at once and runs the REPL and debug builds, and **Silo** (`silo`),
+which compiles to native code through LLVM, for release builds. Both are
+written in Rust, in their own repositories
+([Glade](https://github.com/idyll-org/Glade),
+[Silo](https://github.com/idyll-org/Silo)). What a program does with memory
+and with the world is the runtime's. So running a program needs `glade`
+installed, and a release build `silo` (`idyllup` installs both beside
+`idyll`; `IDYLL_GLADE` and `IDYLL_SILO` name others).
 
 Cut is based on the sequent calculus, as AxCut is (Schuster, Müller,
 Ostermann & Brachthäuser, *Compiling Classical Sequent Calculus to Stock
@@ -4288,7 +4407,7 @@ box, whose grade has done its work by then, is only a heap object.
 A top-level definition with no parameters is a `val`, computed once,
 before the program starts; one with parameters is a `def`. A program's
 effects are Cut effects: an operation no handler of the program's own
-takes is done by the runtime, as the Meadow operation it is declared to
+takes is done by the runtime, as the runtime operation it is declared to
 be (`Console.writeOutput`, `Process.argv`, ...).
 
 ### Erasure
@@ -4376,7 +4495,7 @@ carries on after an error, so one input can report several problems.
 | `a type must be pure`, `an erased argument must be pure`, `a type cannot depend on this` | something with effects where only total code may go |
 | `unhandled effects` | effects left at the top of the program, where only those in `Eff` are handled |
 | `main has the wrong type` | `main` isn't `() -> ()`, or has effects `Eff` doesn't; see [The world and `main`](#the-world-and-main) |
-| `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq`, or an `@seq` that names the wrong constructors |
+| `a sequence literal needs a sequence type`, `T cannot be built with #[..]` | `#[..]` where the type wanted has no `@seq` and no `Sequence` instance (or, as a pattern, no `@seq`), or an `@seq` that names the wrong constructors |
 | `the handler does not handle every operation`, `one handler, one effect`, `f is not an operation`, `op is handled twice` | a handler that can't be right |
 | `universe too large` | an implicit argument (or hole) filled with a type from a larger universe than it allows |
 | `C does not build a T`, `unsupported implicit argument of C`, `a data type's kind ends in Type`, `T has indices, so its constructors need types` | a `data .. where` declaration that isn't well-formed |
@@ -4438,7 +4557,7 @@ input can still be checked.
 | `a and b`, `a or b` | short-circuiting: `if a then b else False`, `if a then True else b` |
 | `x \|> f`, `f <\| x` | `f x`, in a pipeline |
 | `x :: xs`, `Nil` | lists: `::` is an infix constructor, in expressions and patterns |
-| `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted; also a pattern |
+| `#[a, b, c]`, `#[]` | a sequence: a `List`, or whatever `@seq` type is wanted, also as a pattern; or a type with a `Sequence` instance, a `Vector` |
 | `@seq(nil = Nil, cons = (::))` | before a `data`: the constructors `#[..]` builds it with |
 | `#[a; b; c]`, `#[x;]`, `#[;]` | an array (`Array a`) |
 | `@native f : t` | something each back end implements, declared with its type: the prelude's arrays. Only for the prelude and `Std` |
@@ -4476,9 +4595,17 @@ input can still be checked.
 letters, digits, `_` or `'` (so `x'` and `go_2` are fine). Names you bind
 must be lower-case.
 
-**Reserved words.** `let`, `in`, `data`, `where`, `case`, `of`, `if`,
-`then`, `else`, `effect`, `handle`, `with`, `use`, `module`, `and`, `or`,
+**Reserved words.** `let`, `in`, `data`, `where`, `case`, `if`,
+`then`, `else`, `effect`, `with`, `use`, `module`, `and`, `or`,
 `inf` and `Type` are used today. `mod` is reserved and can't be used as a name.
+`of` and `handle` are keywords only where they do a keyword's work, and
+names everywhere else (a function `handle`, a field `of`): `of` where it
+ends a `case`'s scrutinee, and `handle` where it starts a handler,
+`handle e with ..`. In a scrutinee, an `of` that is a name goes first
+(`case of x of`), after a `.` (`case r.of of`), or in parentheses; and
+`handle x` with no `with` after it is the function `handle` applied to `x`.
+A handler written directly inside another's expression goes in
+parentheses: `handle (handle e with ..) with ..`.
 `type` and `do` are ordinary names: an alias is a definition, and one
 effect follows another with `let _ =`.
 `impossible` and `otherwise` mean something only where an equation's
@@ -4514,10 +4641,10 @@ These aren't implemented yet. This section shrinks as they land.
   scope in its equations, which covers most uses. A `case` with no
   annotation to check it against has a result type that doesn't depend on
   what it matched.
-- **More of sequences.** A sequence literal can only build a type with
-  constructors: `#[a, b]` can't build an `Array` or a `Std.Collections.Vector`
-  (an array is `#[a; b]`, and a vector `fromList` of a list). There are no
-  array patterns. A value is shown with its constructors, `1 :: 2 :: Nil`,
+- **More of sequences.** A sequence literal builds a type with `@seq`
+  constructors, or one with a `Sequence` instance (Std's `Vector`), but only
+  the first can be matched: there are no vector patterns, and no array
+  patterns. `#[a, b]` doesn't build an `Array` (an array is `#[a; b]`). A value is shown with its constructors, `1 :: 2 :: Nil`,
   not as the literal that built it. Natively, an array or a vector as a
   program's answer is shown as `<value>`, as any structure is.
 - **Termination on `Int`s.** A recursion on an `Int` is seen to end only
@@ -4527,10 +4654,8 @@ These aren't implemented yet. This section shrinks as they land.
   types: one defined in a `let` inside a function stays put.
 - **More of effects.** Natively, a program with a handler keeps every
   continuation on the heap, even where its grade says it is resumed once
-  or not at all (Meadow's fast paths for those, and for tail-resumptive
-  clauses, aren't here yet). Of Meadow's world there are no
-  subprocesses yet, nor threads' releases (`bracket`, `defer`), `race` or
-  `timeout`, nor bytes or file metadata, and a `String`
+  or not at all (fast paths for those, and for tail-resumptive clauses,
+  aren't here yet). Of the world there are no subprocesses yet, nor bytes or file metadata, and a `String`
   can only be printed, written or passed on, not built or taken apart. Rows
   are sets, so a handler can't handle one `State Int` and leave another,
   and a function type with a smaller row isn't accepted where one with a
@@ -4564,9 +4689,8 @@ These aren't implemented yet. This section shrinks as they land.
 - **Holes, implicit arguments and usage.** What a `_` or an implicit
   argument ends up being filled with isn't counted towards any variable's
   usage.
-- **More of the standard library.** Meadow's has maps, sets, sorting
-  by trait, string operations and records; `Std` waits for traits, records
-  and characters. Its equality is for values in `Type` only (two types can't
+- **More of the standard library.** `Std`'s equality is for values in
+  `Type` only (two types can't
   be said equal). Where one grade covers what a function hands on (the
   elements `map` gives its function) it is generic in it; where none does
   (what a fold gives back to its function), it takes `[]`, so there is no

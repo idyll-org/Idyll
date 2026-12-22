@@ -1,4 +1,4 @@
-//! Packages compiled apart, as Meadow compiles them: a package is checked
+//! Packages compiled apart: a package is checked
 //! against the *compiled* packages it depends on, never their source, and
 //! what checking it makes is a [`CompiledPackage`] of its own, which is what
 //! its dependents are checked against, what a build saves to reuse, and what
@@ -7,7 +7,7 @@
 //! A compiled package has two halves.
 //!
 //! **Its interface**, for checking a dependent: what it calls everything it
-//! gives (for `use`), the types of its constants, and, unlike Meadow's, the
+//! gives (for `use`), the types of its constants, and the
 //! *bodies* of its transparent definitions, since a dependent may compute
 //! with them in its types (`plus n Z` must be `n` in someone else's package
 //! too).  Everything there is closed: where the package's own definitions
@@ -120,7 +120,10 @@ impl Checker {
         // names them by (the prelude's are as they are entered)
         for (level, b) in ctx.binders.iter().enumerate() {
             if let (Some(key), BinderInfo::Defined) = (b.key, b.info) {
-                self.globals.entry(key).or_insert_with(|| ctx.value(level));
+                if !self.globals.contains_key(&key) {
+                    let v = ctx.value(self, level);
+                    self.globals.insert(key, v);
+                }
             }
         }
         for p in deps {
@@ -239,7 +242,7 @@ impl Checker {
                             _ => None,
                         };
                         let value = (binder.info == BinderInfo::Defined)
-                            .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(*level)))));
+                            .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(self, *level)))));
                         constants.push(ImportedConstant { unique, name: b.name.text.clone(), ty, value, unfold: None, unfold_on_case: false });
                     }
                     _ => constants.extend(constant(self, &b.name)),

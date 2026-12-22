@@ -252,6 +252,60 @@ fn target_of(graph: &PackageGraph, id: usize) -> Option<(PathBuf, String)> {
     Some((dir, pkg.name.clone()))
 }
 
+/// A package's dependencies, compiled -- read back from the cache where
+/// they are unchanged -- and the package itself left for its caller to read
+/// some other way: what the editor's commands check a file against
+/// ([`crate::editor`]). Nothing is fetched: a dependency that is not on disk
+/// already is a problem, reported as a build's would be.
+pub struct Dependencies {
+    /// the package, as the graph found it
+    pub package: crate::package::Package,
+    /// everything it depends on, directly or not, compiled, each after
+    /// those it depends on
+    pub all: Vec<CompiledPackage>,
+    /// what it depends on directly, by the name it calls each, with where
+    /// that is in `all`
+    pub direct: Vec<(String, usize)>,
+    /// the first unique the package may name its own things with
+    pub first_unique: usize,
+    /// what compiling the dependencies said
+    pub reported: Vec<Reported>,
+}
+
+/// The package at `entry` with its dependencies compiled, offline: see
+/// [`Dependencies`].
+pub fn dependencies(entry: &Path, profile: Profile) -> Result<Dependencies, Diagnostic> {
+    let lock_dir = crate::lock::dir_for(entry);
+    let mut resolver = crate::package::Resolver::for_entry(&lock_dir).offline();
+    let graph = PackageGraph::build_all_with(&[entry], &mut resolver)?;
+    let root = graph.root();
+    let cache = cache_for(&target_of(&graph, root), profile);
+    let compiled = compile_graph_with(&graph, &Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false }, cache.as_ref(), None, Some(root));
+    let closure: Vec<usize> = graph.closure(root).into_iter().filter(|&id| id != root).collect();
+    let mut all = Vec::new();
+    for &id in &closure {
+        match &compiled.packages[id] {
+            Some(cp) => all.push(cp.clone()),
+            None => {
+                let pkg = &graph.packages[id];
+                return Err(Diagnostic {
+                    msg: format!("{} does not compile", pkg.name),
+                    filename: pkg.origin.clone(),
+                    label: String::new(),
+                });
+            }
+        }
+    }
+    let package = graph.packages[root].clone();
+    let direct = package
+        .deps
+        .iter()
+        .zip(&package.dep_names)
+        .map(|(d, alias)| (alias.clone(), closure.iter().position(|id| id == d).expect("a dependency is in the closure")))
+        .collect();
+    Ok(Dependencies { package, all, direct, first_unique: compiled.floors[root], reported: compiled.reported })
+}
+
 /// Every package of a graph, compiled.
 struct Compiled {
     /// Indexed by package id; `None` for one that could not be compiled, or
@@ -262,6 +316,8 @@ struct Compiled {
     compiled: Vec<String>,
     /// Each package's fingerprint, by id: see [`incremental::fingerprint`].
     fingerprints: Vec<u64>,
+    /// The first unique each package names its own things with, by id.
+    floors: Vec<usize>,
 }
 
 /// Who each package of `graph` is, for keeping its compiled self under:
@@ -300,12 +356,22 @@ fn compile_graph(graph: &PackageGraph, opts: &Options, cache: Option<&Cache>) ->
 /// (`idyll test`), compiled afresh and not kept, since it is no build of the
 /// package another could reuse.
 fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Cache>, tests: Option<&pipeline::TestSelection>) -> Compiled {
+    compile_graph_with(graph, opts, cache, tests, None)
+}
+
+/// [`compile_graph_testing`], leaving out the package `skip`: it is given
+/// the first unique it would have had, and nothing else.
+fn compile_graph_with(
+    graph: &PackageGraph,
+    opts: &Options,
+    cache: Option<&Cache>,
+    tests: Option<&pipeline::TestSelection>,
+    skip: Option<usize>,
+) -> Compiled {
     let n = graph.packages.len();
+    let mut floors = vec![0usize; n];
     let mut packages: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
     let mut fingerprints = vec![0u64; n];
-    // Compiled without a diagnostic, and so did everything under it: only
-    // such a package is saved.
-    let mut clean = vec![false; n];
     let mut compiled = Vec::new();
     let mut reported = Vec::new();
     // Each package's uniques start above every package compiled before it,
@@ -324,6 +390,11 @@ fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Ca
     // on without a line of its own, as cargo does with a crate that is fresh.
     let mut bar = status::Building::new(graph.order().len());
     for &pid in graph.order() {
+        floors[pid] = floor;
+        if Some(pid) == skip {
+            bar.step();
+            continue;
+        }
         let pkg = &graph.packages[pid];
         let dep_prints: Vec<u64> = pkg.deps.iter().map(|&d| fingerprints[d]).collect();
         let fingerprint = incremental::fingerprint(pkg, &dep_prints, floor);
@@ -342,8 +413,11 @@ fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Ca
         let testing = tests.filter(|_| pid == graph.root());
         let reused = cache.filter(|_| testing.is_none()).and_then(|c| c.load(&idents[pid], fingerprint));
         let cp = match reused {
-            Some(cp) => {
-                clean[pid] = true;
+            Some((cp, (warnings, sources))) => {
+                // what compiling it said, said again
+                if !warnings.is_empty() {
+                    reported.push(Reported { package: pkg.name.clone(), diagnostics: warnings, sources });
+                }
                 cp
             }
             None => {
@@ -380,15 +454,8 @@ fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Ca
                 let out = pipeline::check_package_with(&pkg.source(), deps, opts, true);
                 compiled.push(pkg.name.clone());
                 let has_errors = out.has_errors();
-                let quiet = out.diagnostics.is_empty();
                 let cp = out.checked.and_then(|c| c.compiled);
-                if !quiet {
-                    reported.push(Reported {
-                        package: pkg.name.clone(),
-                        diagnostics: out.diagnostics,
-                        sources: out.sources,
-                    });
-                }
+                let said = (out.diagnostics, out.sources);
                 let cp = match cp {
                     Some(cp) if !has_errors => cp,
                     // Its slot too: what it would have named its things with,
@@ -396,15 +463,22 @@ fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Ca
                     failed => {
                         let end = failed.map_or(0, |cp| cp.uniques.end);
                         floor = incremental::align(end.max(floor + 1));
+                        if !said.0.is_empty() {
+                            reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
+                        }
                         continue;
                     }
                 };
-                clean[pid] = quiet && pkg.deps.iter().all(|&d| clean[d]);
-                if clean[pid]
-                    && testing.is_none()
+                // Saved with no error, warnings and all: they are said again
+                // when it is read back. (A dependency with an error is never
+                // read back, nor is this compiled against it.)
+                if testing.is_none()
                     && let Some(cache) = cache
                 {
-                    cache.store(&idents[pid], &cp, fingerprint);
+                    cache.store(&idents[pid], &cp, &said, fingerprint);
+                }
+                if !said.0.is_empty() {
+                    reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
                 }
                 cp
             }
@@ -413,6 +487,6 @@ fn compile_graph_testing(graph: &PackageGraph, opts: &Options, cache: Option<&Ca
         packages[pid] = Some(cp);
     }
     drop(bar);
-    Compiled { packages, reported, compiled, fingerprints }
+    Compiled { packages, reported, compiled, fingerprints, floors }
 }
 

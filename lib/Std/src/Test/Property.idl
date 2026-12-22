@@ -1,5 +1,4 @@
--- A property, checked on many values a generator makes, as Meadow's
--- `Std.Test.Property`.
+-- A property, checked on many values a generator makes.
 --
 --   use Std.Test (assertEq)
 --   use Std.Test.Property as P
@@ -39,10 +38,10 @@
 -- checked on the same values each time, as a test should be, and a failure
 -- names its draws, so that `replay` checks that one case again.
 --
--- (Meadow writes a property's row `{ Gen, Test, Test | e }`, a `Test` for
--- what the property asserts and one for the checker's own failure; Idyll's
--- rows take an effect once, and the property's `Test` is handled, by
--- `failure`, before the checker's is performed.)
+-- (A property's `Test`, for what it asserts, and the checker's own, for its
+-- failure, are not two `Test`s in one row: Idyll's rows take an effect once,
+-- and the property's `Test` is handled, by `failure`, before the checker's is
+-- performed.)
 
 use Std.Bool (not)
 use Std.Test (failWith, failure)

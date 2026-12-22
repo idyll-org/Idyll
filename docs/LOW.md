@@ -242,14 +242,13 @@ end.
    built](#step-4-as-built).
 5. **A real library in it**: a hash (SHA-256, say) checked against its pure
    specification and against a known C implementation.
-6. **What Meadow's runtime needs**, to be written in this fragment (Chris,
-   2026-10-26; Meadow's `docs/MEADOW-IN-IDYLL.md`): words with tagged
-   immediates, blocks typed by their headers, interior pointers, C function
-   pointers, C-layout structs, globals and a thread-local, C11 atomics,
-   trusted primitives (the stack switch, system calls, the instruction-cache
-   flush), a static library with LTO, and 128-bit and overflow-checked
-   arithmetic. ROADMAP.md lists them under *Low-level code*, in the order
-   the runtime uses them.
+6. **What a runtime needs**, to be written in this fragment (Chris,
+   2026-10-26): words with tagged immediates, blocks typed by their
+   headers, interior pointers, C function pointers, C-layout structs,
+   globals and a thread-local, C11 atomics, trusted primitives (the stack
+   switch, system calls, the instruction-cache flush), a static library with
+   LTO, and 128-bit and overflow-checked arithmetic. ROADMAP.md lists them
+   under *Low-level code*, in the order a runtime uses them.
 
 ## Step 1, as built
 
@@ -494,7 +493,6 @@ included, milliseconds.
 | --- | ---: | ---: |
 | extracted C, called once from Idyll on Silo | 177 | **82** |
 | ordinary Idyll, an `Array UInt8`, on Silo | 29 682 | 19 895 |
-| Meadow, on Silo | 18 437 | 13 694 |
 | C written by hand | 116 | 82 |
 
 (The two columns are two runs, the machine less loaded in the second.)
