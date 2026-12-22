@@ -2300,7 +2300,10 @@ sigBound (Signature c v b) = b
 
 declareAll : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> (sigs : List Signature) -> (own : List (Maybe Int)) -> (Ctx, List (Maybe Int)) ! Checks
 declareAll t ctx (b :: bs) (s :: ss) own = case declareRecursive t ctx (bindName b) (sigValue s) of
-  (next, u) -> declareAll t next bs ss (V.snoc own u)
+  (next, u) ->
+    -- (a hint declared ahead is now being checked)
+    let _ = (if getRef t.lets == 0 then T.setAheadSigns t (M.delete (idUnique (bindName b)) (T.aheadSigns t)) else ()) in
+    declareAll t next bs ss (V.snoc own u)
 declareAll t ctx bs ss own = (ctx, own)
 
 checkMembers : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> (sigs : List Signature) -> (own : List (Maybe Int)) -> (members : List (Int, Core)) -> (rhs : Usage) -> (List (Int, Core), Usage) ! Checks
@@ -2383,11 +2386,62 @@ enterFrom : (t : Tc) -> (ctx : Ctx) -> (groups : List (HGroup HBind)) -> (ps : L
 enterFrom t ctx Nil ps ws = (ctx, V.reverseL ps, V.reverseL ws)
 enterFrom t ctx (g :: rest) ps ws =
   let outer = keySet (M.toList (getRef t.inferred)) M.empty in
+  let _ = (if getRef t.lets == 0 then T.setTopGroup t (groupUniques g) else ()) in
   case checkGroup t ctx g of
     (next, p, w) ->
       let _ = settleRest t outer in
       let _ = retryPostponed t False in
       enterFrom t next rest (p :: ps) (w :: ws)
+
+groupUniques : (g : HGroup HBind) -> List Int
+groupUniques (HNonRec b) = bindUniques (b :: Nil)
+groupUniques (HRec bs) = bindUniques bs
+
+bindUniques : (bs : List HBind) -> List Int
+bindUniques Nil = Nil
+bindUniques (b :: rest) = if idUnique (bindName b) >= 0 then idUnique (bindName b) :: bindUniques rest else bindUniques rest
+
+-- Each of the module's hints `bs` (with whether each is one) declared by
+-- its signature, before any definition is checked, as
+-- `declare_hints_ahead` does: one whose signature does not check here,
+-- or leaves something open, is left to be declared where it is checked,
+-- and what checking it said forgotten.
+@pub
+declareHintsAhead : (t : Tc) -> (ctx : Ctx) -> (bs : List (HBind, Bool)) -> Ctx ! Checks
+declareHintsAhead t ctx Nil = ctx
+declareHintsAhead t ctx ((HBind x sigM rhs linear, hinted) :: rest) =
+  case (hinted and idUnique x >= 0, sigM) of
+    (True, Just sig) -> (case sig of
+      HEff ty r -> declareHintsAhead t ctx rest
+      _ ->
+        let mark = markOf t in
+        let unsup = getRef t.unsup in
+        let holes = getRef t.holes in
+        let goals = getRef t.goals in
+        let _ = setRef t.inferSpine (parameters rhs) in
+        let before = beforeSig t in
+        (case checkType t ctx sig of
+          (sigC, sigV) ->
+            let _ = setRef t.inferSpine 0 in
+            (case generalise t ctx sig sigC before of
+              Signature core value bound ->
+                let open = anyOpen (M.toList (getRef t.metas)) (markMetas mark) in
+                let wrong = errorCount t > markErrors mark or open or mentionsError core or (case (unsup, getRef t.unsup) of { (Nothing, Just w) -> True; _ -> False }) in
+                if wrong then
+                  let _ = setRef t.unsup unsup in
+                  let _ = setRef t.holes holes in
+                  let _ = setRef t.goals goals in
+                  let _ = rollBack t mark in
+                  declareHintsAhead t ctx rest
+                else
+                  let _ = T.setAheadSigns t (M.insert (idUnique x) True (T.aheadSigns t)) in
+                  declareHintsAhead t (declareConstant t ctx (idUnique x) value) rest)))
+    _ -> declareHintsAhead t ctx rest
+
+anyOpen : (xs : List (Int, MetaEntry)) -> (from : Int) -> Bool
+anyOpen Nil from = False
+anyOpen ((k, Unsolved info) :: rest) from = k >= from or anyOpen rest from
+anyOpen ((k, e) :: rest) from = anyOpen rest from
 
 keySet : (xs : List (Int, (Int, List Waiting))) -> (acc : Map Int Bool) -> Map Int Bool
 keySet Nil acc = acc
@@ -3739,13 +3793,13 @@ searchHints t ctx wanted depth =
       let c2 = called t ctx u core in
       let mark = markOf t in
       (case applyCandidate t ctx c2 ty wanted depth of
-        Just found -> if errorCount t == markErrors mark then Right found else (let _ = rollBack t mark in Left "NoInstance")
+        Just found -> if errorCount t == markErrors mark then (let _ = noteAhead t u in Right found) else (let _ = rollBack t mark in Left "NoInstance")
         Nothing -> let _ = rollBack t mark in Left "NoInstance")
     _ ->
       let fitting = filterL (\(c : (Int, Core, Value)) -> candidateFits t ctx c wanted depth) candidates in
       (case fitting of
         (u, core, ty) :: Nil -> (case applyCandidate t ctx (called t ctx u core) ty wanted depth of
-          Just found -> Right found
+          Just found -> let _ = noteAhead t u in Right found
           Nothing -> Left "NoInstance")
         Nil -> Left "NoInstance"
         _ -> Left "AmbiguousInstance")
@@ -3761,7 +3815,7 @@ hintCandidates t ctx goal (u :: rest) = case lookup t ctx (Id "" u) of
     let head = headOfType t ctx.lvl ty in
     (case head of
       (hd, first) ->
-        (if hd < 0 and mentionsError (quote t ctx.lvl ty) then hintCandidates t ctx goal rest
+        (if (hd < 0 or first < 0) and mentionsError (quote t ctx.lvl ty) then hintCandidates t ctx goal rest
          else if compatible head goal then (u, core, ty) :: hintCandidates t ctx goal rest
          else hintCandidates t ctx goal rest))
   _ -> hintCandidates t ctx goal rest
@@ -3875,6 +3929,18 @@ findOwed t ctx ((m, dom) :: rest) depth core = case search t ctx dom (depth + 1)
     findOwed t ctx rest depth core
   Left kind -> Nothing
 
+-- A search took the hint `u`: if it is one declared ahead and not yet
+-- checked, the top-level definitions being checked need it
+-- (`note_ahead`).
+noteAhead : (t : Tc) -> (u : Int) -> () ! Checks
+noteAhead t u =
+  if M.member u (T.aheadSigns t) then T.setAheadUses t (usersOf (T.topGroup t) u (T.aheadUses t)) else ()
+
+-- Each of `users` with `u`, onto `acc` (latest first) in their order.
+usersOf : (users : List Int) -> (u : Int) -> (acc : List (Int, Int)) -> List (Int, Int)
+usersOf Nil u acc = acc
+usersOf (user :: rest) u acc = usersOf rest u ((user, u) :: acc)
+
 -- The hint `u`, named as a type shows it: its own name, or for an
 -- instance with none, `instance Ord Int`.
 called : (t : Tc) -> (ctx : Ctx) -> (u : Int) -> (core : Core) -> Core ! Checks
@@ -3897,17 +3963,21 @@ pastImplicit (CPi x Auto g it d cod) = pastImplicit cod
 pastImplicit c = c
 
 -- How far the checker's growing state had grown, to go back to.
-data Mark = Mark Int Int Int Int Int Int Int Int
+data Mark = Mark Int Int Int Int Int Int Int Int Int
 
 markOf : (t : Tc) -> Mark ! Checks
-markOf t = Mark (getRef t.metaCount) (errorCount t) (V.lengthL (getRef t.postponed)) (V.lengthL (getRef t.opened)) (V.lengthL (getRef t.joins)) (V.lengthL (getRef t.deferredLits)) (V.lengthL (getRef t.deferredAutos)) (V.lengthL (T.undecided t))
+markOf t = Mark (getRef t.metaCount) (errorCount t) (V.lengthL (getRef t.postponed)) (V.lengthL (getRef t.opened)) (V.lengthL (getRef t.joins)) (V.lengthL (getRef t.deferredLits)) (V.lengthL (getRef t.deferredAutos)) (V.lengthL (T.undecided t)) (V.lengthL (T.aheadUses t))
 
 markErrors : (m : Mark) -> Int
-markErrors (Mark metas errors p o j l a ud) = errors
+markErrors (Mark metas errors p o j l a ud h) = errors
+
+markMetas : (m : Mark) -> Int
+markMetas (Mark metas errors p o j l a ud h) = metas
 
 rollBack : (t : Tc) -> (mark : Mark) -> () ! Checks
-rollBack t (Mark metas errors p o j l a ud) =
+rollBack t (Mark metas errors p o j l a ud h) =
   let _ = T.setUndecided t (takeL ud (T.undecided t)) in
+  let _ = T.setAheadUses t (E.dropL (V.lengthL (T.aheadUses t) - h) (T.aheadUses t)) in
   let _ = setRef t.metas (keepMetas (M.toList (getRef t.metas)) metas M.empty) in
   let _ = setRef t.metaCount metas in
   let _ = setRef t.errors (E.dropL (errorCount t - errors) (getRef t.errors)) in

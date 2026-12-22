@@ -280,3 +280,42 @@ fn an_instance_whose_type_is_in_error_is_no_hint() {
     let said = rejected(src);
     assert!(!said.iter().any(|m| m.starts_with("more than one hint")), "{said:#?}");
 }
+
+#[test]
+fn an_instance_may_want_one_written_after_it() {
+    // derived, and by hand: `A`'s wants `B`'s, which comes later
+    let derived = "@derive(PartialEq, Debug)\ndata A = A B\n\n@derive(PartialEq, Debug)\ndata B = B Int\n\nuse A.*\nuse B.*\n\n";
+    assert_eq!(value(&format!("{derived}(A (B 1) == A (B 1), A (B 1) == A (B 2), debug (A (B 3)))\n")), "(True, False, \"A(B(3))\")");
+    let by_hand = "data A = A B\ndata B = B Int\n\nuse A.*\nuse B.*\n\n\
+                   instance PartialEq A where\n  (A x) == (A y) = x == y\n\n\
+                   instance PartialEq B where\n  (B x) == (B y) = x == y\n\n";
+    assert_eq!(value(&format!("{by_hand}(A (B 1) == A (B 1), A (B 1) == A (B 2))\n")), "(True, False)");
+    // and a definition an instance uses may want a later one too
+    let through = "data A = A B\ndata B = B Int\n\nuse A.*\nuse B.*\n\n\
+                   instance Display A where\n  display a = showA a\n\n\
+                   showA : A -> String\nshowA (A b) = \"A \" ++ display b\n\n\
+                   instance Display B where\n  display (B n) = \"B \" ++ display n\n\n";
+    assert_eq!(value(&format!("{through}display (A (B 3))\n")), "\"A B 3\"");
+}
+
+#[test]
+fn instances_of_types_that_need_each_other_need_each_other() {
+    // each type's instance wants the other's: one recursive group
+    let src = "@derive(PartialEq, Debug)\ndata Tree = Node Int Forest\n\n@derive(PartialEq, Debug)\ndata Forest = Empty | More Tree Forest\n\n\
+               use Tree.*\nuse Forest.*\n\n\
+               (Node 1 (More (Node 2 Empty) Empty) == Node 1 (More (Node 2 Empty) Empty), Node 1 Empty == Node 2 Empty, debug (Node 1 (More (Node 2 Empty) Empty)))\n";
+    assert_eq!(value(src), "(True, False, \"Node(1, More(Node(2, Empty), Empty))\")");
+}
+
+#[test]
+fn arrays_are_compared_and_shown() {
+    assert_eq!(
+        value("(debug #[1; 2], debug (arrayFromList Nil : Array Int), debug #[#[\"a\"; \"b\"]; #[\"c\"; \"d\"]])\n"),
+        "(\"#[1; 2]\", \"#[]\", \"#[#[\\\"a\\\"; \\\"b\\\"]; #[\\\"c\\\"; \\\"d\\\"]]\")"
+    );
+    assert_eq!(value("(#[1; 2] == #[1; 2], #[1; 2] == #[1; 3], arrayFromList (1 :: Nil) == #[1; 2])\n"), "(True, False, False)");
+    // a package cannot give an instance of the prelude's trait for the
+    // prelude's type: the orphan rule, as for any other
+    let orphan = rejected("instance Debug (Array Bool) where\n  debug xs = \"?\"\n\n1\n");
+    assert!(orphan.iter().any(|m| m.contains("cannot be here")), "{orphan:?}");
+}

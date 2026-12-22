@@ -105,6 +105,9 @@ hashList : {a : Type} -> Hash a => (h : [] Int) -> (xs : [] List a) -> Int
 hashList h Nil = h
 hashList h (x :: rest) = hashList (combine h (hash x)) rest
 
+instance Hash a => Hash (Array a) where
+  hash xs = hashList 14 (arrayToList xs)
+
 instance Hash a => Hash (Maybe a) where
   hash Nothing = 11
   hash (Just x) = combine 12 (hash x)

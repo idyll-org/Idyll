@@ -922,6 +922,17 @@ impl TypeError {
                     if labels.is_empty() && tails.is_empty() {
                         return d.help(format!("a type with no row means none; say so with ! {effects}"));
                     }
+                    // What the runtime answers, and `abort` maybe, and
+                    // nothing the program handles: what starts with no
+                    // handlers, a thread's body (`Eff`, `Std.Thread.spawn`)
+                    // as `main` does, or a release (`Runtime`).
+                    let names: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
+                    let has = |n: &str| names.iter().any(|x| x == n);
+                    if tails.is_empty() && has("Thread") && has("Console") {
+                        return d.help(format!(
+                            "nothing handles {effects} here: a thread, as `main`, starts with no handlers, so it may do only what the runtime answers; handle {effects} inside it, or start the thread with Std.Thread.spawnHosted, so that the thread that spawns it performs them for it"
+                        ));
+                    }
                 }
                 d
             }
@@ -1512,6 +1523,14 @@ pub struct Checker {
     /// overloaded name is tried on, as what it keeps is the same for all.
     hint_heads: Rc<std::cell::RefCell<auto::HintHeads>>,
     deferred_autos: Vec<auto::DeferredAuto>,
+    /// The package's hints declared by their signatures before any
+    /// definition is checked, and not yet checked themselves; the
+    /// top-level group being checked; and each time a search there took
+    /// one of them, the group's definitions with it (see
+    /// [`TypeCheckResult::ahead`]).
+    ahead: HashSet<usize>,
+    top_group: Vec<usize>,
+    ahead_uses: Vec<(usize, usize)>,
     /// how many of those at the front are known to wait still (see
     /// [`auto::Waiting`])
     autos_waiting: auto::Waiting,
@@ -1721,6 +1740,19 @@ pub struct TypeCheckResult {
     /// The top-level definitions whose values compute with no effects,
     /// which a back end may leave out when nothing uses them (see [`prune`])
     pub pure: HashSet<usize>,
+    /// Each search that took one of the package's hints before that hint
+    /// was checked, as the definition it was made in and the hint: a
+    /// definition and the hint it needs, which the dependency order did not
+    /// see, as a search finds what nothing names. Hints are declared by
+    /// their signatures before anything is checked, so that what wants one
+    /// finds it whatever order they are written in; but what uses a hint
+    /// that has not been checked yet cannot be trusted to end, or to run,
+    /// as the hint may need it in turn. So when this is not empty the
+    /// module is put in order again with these as dependencies (see
+    /// `idyllic_scc::scc_module_with`), every hint before what needs it
+    /// and a hint and what needs each other in one recursive group, and
+    /// checked again: see `idyllic::pipeline`.
+    pub ahead: Vec<(usize, usize)>,
     /// The checker, kept to work out the types of the program's terms
     /// again for whoever lowers it (see [`typer`]).
     pub typer: typer::Typer,
@@ -1831,6 +1863,9 @@ pub fn check_module_placed(
         hint_names: HashMap::new(),
         hint_heads: Default::default(),
         deferred_autos: Vec::new(),
+        ahead: HashSet::new(),
+        top_group: Vec::new(),
+        ahead_uses: Vec::new(),
         autos_waiting: Default::default(),
         literals_waiting: Default::default(),
         deferred_literals: Vec::new(),
@@ -1906,6 +1941,9 @@ pub fn check_module_placed(
     let effects = tc.effect_shapes(&ctx, &m.effects);
     tc.check_positivity(&shapes.into_iter().chain(effects).collect::<Vec<_>>());
     let ctx = tc.declare_natives(&ctx, &natives, false);
+    // the package's hints, by their signatures, for a search to find
+    // whatever order they are checked in (see `TypeCheckResult::ahead`)
+    let ctx = tc.declare_hints_ahead(&ctx, m);
     // Top-level definitions are closed, so whatever they and the entry
     // expression use is only ever a definition or a primitive: there is no
     // binder left to hold the final usage to account.
@@ -2165,6 +2203,7 @@ pub fn check_module_placed(
         extracts: m.extracts.clone(),
         pure,
         catalog,
+        ahead: std::mem::take(&mut tc.ahead_uses),
         typer: typer::Typer::new(tc),
     }
 }

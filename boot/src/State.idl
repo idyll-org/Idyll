@@ -218,7 +218,13 @@ record Tc = {
   -- Glade runs out of registers building a record of more cells)
   overloads : Ref Overloads,
   -- what is known and still to be decided of linear types (`linear.rs`)
-  linears : Ref Linears
+  linears : Ref Linears,
+  -- the hints declared by their signatures before anything is checked,
+  -- not checked yet; the top-level group being checked; and each time a
+  -- search took one of them, the group's definitions with it, latest
+  -- first (the Rust checker's `TypeCheckResult::ahead`; in one cell, as
+  -- `overloads` is)
+  aheads : Ref Aheads
 }
 
 -- A type parameter given a type that may be linear, to something that may
@@ -291,6 +297,35 @@ deferred t = (getRef t.overloads).oDeferred
 setDeferred : (t : Tc) -> (ds : List Deferred) -> () ! Checks
 setDeferred t ds = let o = getRef t.overloads in setRef t.overloads { o | oDeferred = ds }
 
+-- The hints declared ahead and not checked yet, the top-level group being
+-- checked, and the uses a search made of those hints (see `aheads`).
+@pub
+record Aheads = { aSigns : Map Int Bool, aGroup : List Int, aUses : List (Int, Int) }
+
+@pub
+aheadSigns : (t : Tc) -> Map Int Bool ! Checks
+aheadSigns t = (getRef t.aheads).aSigns
+
+@pub
+setAheadSigns : (t : Tc) -> (m : Map Int Bool) -> () ! Checks
+setAheadSigns t m = let a = getRef t.aheads in setRef t.aheads { a | aSigns = m }
+
+@pub
+topGroup : (t : Tc) -> List Int ! Checks
+topGroup t = (getRef t.aheads).aGroup
+
+@pub
+setTopGroup : (t : Tc) -> (g : List Int) -> () ! Checks
+setTopGroup t g = let a = getRef t.aheads in setRef t.aheads { a | aGroup = g }
+
+@pub
+aheadUses : (t : Tc) -> List (Int, Int) ! Checks
+aheadUses t = (getRef t.aheads).aUses
+
+@pub
+setAheadUses : (t : Tc) -> (us : List (Int, Int)) -> () ! Checks
+setAheadUses t us = let a = getRef t.aheads in setRef t.aheads { a | aUses = us }
+
 @pub
 newTc : (prelude : Map String Int) -> (firstUnique : Int) -> Tc ! Checks
 newTc prelude firstUnique = Tc {
@@ -305,7 +340,8 @@ newTc prelude firstUnique = Tc {
   placeholders = newRef M.empty, recorded = newRef M.empty, printLinear = newRef False,
   natives = newRef M.empty, seqs = newRef M.empty, unsaidWhat = newRef M.empty, inPrelude = newRef False, methodNames = newRef M.empty, positiveParams = newRef M.empty, effectInfos = newRef M.empty, opInfos = newRef M.empty, transparent = newRef M.empty,
   deferredAutos = newRef Nil, chosen = newRef M.empty, supers = newRef M.empty, instanceFields = newRef M.empty, hintNames = newRef M.empty, autoGiven = newRef False, opening = newRef Nil, log = newRef Nil, nested = newRef Nil, recClosed = newRef 0, reportedEnd = newRef M.empty, nodeOfCopy = newRef M.empty, overloads = newRef (Overloads { oForced = M.empty, oPatternChoice = M.empty, oDeferred = Nil }),
-  linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }) }
+  linears = newRef (Linears { lDatas = M.empty, lWants = Nil, lUndecided = Nil }),
+  aheads = newRef (Aheads { aSigns = M.empty, aGroup = Nil, aUses = Nil }) }
 
 -- A checker that starts where `t` is, with cells of its own.
 @pub
@@ -327,7 +363,7 @@ copyTc t = Tc {
   inPrelude = newRef (getRef t.inPrelude), methodNames = newRef (getRef t.methodNames),
   positiveParams = newRef (getRef t.positiveParams), effectInfos = newRef (getRef t.effectInfos), opInfos = newRef (getRef t.opInfos), transparent = newRef (getRef t.transparent),
   deferredAutos = newRef (getRef t.deferredAutos), chosen = newRef (getRef t.chosen), supers = newRef (getRef t.supers),
-  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears) }
+  instanceFields = newRef (getRef t.instanceFields), hintNames = newRef (getRef t.hintNames), autoGiven = newRef (getRef t.autoGiven), opening = newRef (getRef t.opening), log = newRef Nil, nested = newRef (getRef t.nested), recClosed = newRef (getRef t.recClosed), reportedEnd = newRef (getRef t.reportedEnd), nodeOfCopy = newRef (getRef t.nodeOfCopy), overloads = newRef (getRef t.overloads), linears = newRef (getRef t.linears), aheads = newRef (getRef t.aheads) }
 
 -- `t` as `s` was: every cell set from the copy's (see `copyTc`), as the
 -- Rust checker's `*self = saved` puts back a clone of itself. (Not where
@@ -386,6 +422,7 @@ restoreTc t s =
   let _ = setRef t.opening (getRef s.opening) in
   let _ = setRef t.nested (getRef s.nested) in
   let _ = setRef t.recClosed (getRef s.recClosed) in
+  let _ = setRef t.aheads (getRef s.aheads) in
   let _ = setRef t.reportedEnd (getRef s.reportedEnd) in
   let _ = setRef t.nodeOfCopy (getRef s.nodeOfCopy) in
   let _ = setRef t.overloads (getRef s.overloads) in

@@ -40,7 +40,7 @@ use Eval (force, eval, quote, splitComp, apply, row, rowParts)
 use Eval as E
 use Unify (unify, effectsFit)
 use Handlers (declareEffects, declareOps)
-use Elab (Usage, Pending, checkInstances, linearTopLevel, uVar, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
+use Elab (Usage, Pending, declareHintsAhead, checkInstances, linearTopLevel, uVar, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
 use Elab.Pending.*
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity, effectShapes)
@@ -337,7 +337,14 @@ declarations t ctx0 o prelude trusted =
           let ctx4 = declareOps t ctx3 m.meffects in
           let _ = checkPositivity t (V.appendL shapes (effectShapes t ctx4.lvl m.meffects)) in
           let ctx5 = (if trusted then declareNatives t ctx4 m.mnatives False else ctx4) in
-          groupsAndDatas t ctx5 prelude o.oGroups rest 0 Nil)
+          -- the hints, by their signatures, for a search to find whatever
+          -- order they are checked in
+          let ctx6 = declareHintsAhead t ctx5 (hintMarks (allBinds o.oGroups)) in
+          groupsAndDatas t ctx6 prelude o.oGroups rest 0 Nil)
+
+hintMarks : (bs : List (HBind, Bool, Bool)) -> List (HBind, Bool)
+hintMarks Nil = Nil
+hintMarks ((b, v, h) :: rest) = (b, h) :: hintMarks rest
 
 -- ---------------------------------------------------------------------------
 -- The prelude
@@ -394,9 +401,13 @@ namesTo ((b, v, h) :: rest) acc = namesTo rest (M.insert (bindText b) (bindUniqu
 -- A program
 -- ---------------------------------------------------------------------------
 
--- A program checked after the prelude, written out as the tests compare it.
+-- A program checked after the prelude, written out as the tests compare it;
+-- with each search that took a hint before it was checked, the
+-- definition it was made in and the hint (the Rust checker's
+-- `TypeCheckResult::ahead`), for the program to be put in order again with
+-- them and checked again.
 @pub
-checkProgram : (b : Base) -> (firstOwn : Int) -> (std : Bool) -> (o : Ordered) -> String ! Checks
+checkProgram : (b : Base) -> (firstOwn : Int) -> (std : Bool) -> (o : Ordered) -> (String, List (Int, Int)) ! Checks
 checkProgram (Base base ctx0) firstOwn std o =
   let t = T.copyTc base in
   let _ = setRef t.errors Nil in
@@ -429,9 +440,10 @@ checkProgram (Base base ctx0) firstOwn std o =
       let _ = checkInstances t ctx firstOwn in
       let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses) in
       let _ = closeDefinition t ctx in
+      let ahead = V.reverseL (T.aheadUses t) in
       (case getRef t.unsup of
-        Just why -> "(unsupported " ++ why ++ ")"
-        Nothing -> dump t o bodyType)
+        Just why -> ("(unsupported " ++ why ++ ")", ahead)
+        Nothing -> (dump t o bodyType, ahead))
 
 anyHinted : (bs : List (HBind, Bool, Bool)) -> Bool
 anyHinted Nil = False
