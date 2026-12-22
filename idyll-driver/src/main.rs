@@ -7,7 +7,9 @@ mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
-    Backend, Profile, Resolved, artifacts, init, native,
+    Backend, Profile, Resolved, artifacts,
+    cut_cache::{CutCache, Lowered, Variant},
+    init, native,
     package::ProfileConfig,
     pipeline::{self, BuildOutput},
     status,
@@ -18,12 +20,14 @@ use idyllic_diagnostics::OutputStyle;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// What `idyll --version` says: a release build is given its channel, day and
-/// commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`), as
-/// `0.1.0-alpha-nightly (2026-12-21 1a2b3c4)`; any other build is `(dev)`.
+/// What `idyll --version` says: a release build is given its version, channel,
+/// day and commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`
+/// from this crate's version), as `0.1.0 (2026-12-21 1a2b3c4)` or
+/// `0.1.0-nightly (2026-12-21 1a2b3c4)`; any other build is this crate's
+/// version and `(dev)`.
 const VERSION: &str = match option_env!("IDYLL_VERSION") {
     Some(v) => v,
-    None => "0.1.0-alpha (dev)",
+    None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
 /// The Idyll tool: builds and runs packages. With no command, starts the
@@ -85,6 +89,11 @@ enum Cmd {
         /// is printed on standard output.
         #[arg(long, value_name = "TRIPLE")]
         target: Option<String>,
+        /// Build it to be debugged: its Cut (`--emit cut`) says where each
+        /// step of it was written and what the source calls its names, for
+        /// a debugger. It runs as it would without.
+        #[arg(long)]
+        debug_info: bool,
     },
     /// Build a package, then run it: its `main`, or its expression.
     Run {
@@ -100,6 +109,13 @@ enum Cmd {
         /// build for another is `idyll build --target`'s.
         #[arg(long, value_name = "TRIPLE")]
         target: Option<String>,
+        #[command(flatten)]
+        sampling: SamplingArgs,
+        /// Run a release build counted, and keep what it did as a profile in
+        /// `target/release/pgo.profdata`, which every later release build of
+        /// the package is guided by: profile-guided optimisation.
+        #[arg(long, conflicts_with_all = ["profile_to", "sample_every"])]
+        train: bool,
         /// Arguments for the program, after `--`: what `args ()` gives it.
         /// `idyll run -- in.txt -o out` passes `in.txt -o out`.
         #[arg(last = true, value_name = "ARGS")]
@@ -329,6 +345,33 @@ struct ProfileArgs {
     glade: bool,
 }
 
+/// `idyll run --profile-to`: where the program spends itself, sampled on
+/// Glade, as folded stacks.
+#[derive(clap::Args, Clone, Debug, Default)]
+struct SamplingArgs {
+    /// Sample where the program spends itself, on Glade, and write folded
+    /// stacks to this file -- one line a stack, outermost frame first, then
+    /// how often it was seen -- for `flamegraph.pl` or speedscope.
+    /// `profile = true` in `[profile.<name>]` of `Idyll.toml` samples every
+    /// run into `target/<profile>/profile.folded`.
+    #[arg(long, value_name = "FILE")]
+    profile_to: Option<PathBuf>,
+    /// Block entries between samples, with `--profile-to`: a profile of work
+    /// rather than of time, the same from run to run.
+    #[arg(long, value_name = "N")]
+    sample_every: Option<u64>,
+    /// Samples a second, for the profile of time.
+    #[arg(long, value_name = "HZ")]
+    sample_hz: Option<u64>,
+}
+
+/// How `idyll run` runs a program, past its profile.
+struct Ways {
+    sampling: SamplingArgs,
+    /// `--train`: a release build run counted, for a profile-guided build.
+    train: bool,
+}
+
 impl ProfileArgs {
     fn profile(&self) -> Profile {
         if self.release { Profile::Release } else { Profile::Debug }
@@ -337,6 +380,7 @@ impl ProfileArgs {
     /// The switches named on the command line, which win over everything.
     fn overrides(&self) -> ProfileConfig {
         ProfileConfig {
+            sample: None,
             backend: self
                 .backend
                 .as_deref()
@@ -403,7 +447,7 @@ fn command() -> ExitCode {
     match cli.cmd {
         // No subcommand → interactive REPL.
         None => repl::run(&opts, cli.cut),
-        Some(Cmd::Build { path, emit, packages, profile, target }) => {
+        Some(Cmd::Build { path, emit, packages, profile, target, debug_info }) => {
             let selected = select(&packages.selection(), &path);
             let mut profile = profile.resolve(&path);
             if let Some(triple) = &target {
@@ -411,11 +455,13 @@ fn command() -> ExitCode {
             }
             let target = target.as_deref();
             match &selected.paths[..] {
-                [one] => build(one, &emit, profile, target, &opts),
+                [one] => build(one, &emit, profile, target, &opts, debug_info),
+                // (each to be debugged on its own)
+                many if debug_info => many.iter().map(|one| build(one, &emit, profile, target, &opts, true)).find(|code| *code != ExitCode::SUCCESS).unwrap_or(ExitCode::SUCCESS),
                 many => build_many(many, &emit, profile, target, &opts),
             }
         }
-        Some(Cmd::Run { path, package, profile, target, args }) => {
+        Some(Cmd::Run { path, package, profile, target, sampling, train, args }) => {
             if let Some(triple) = &target {
                 exit_on_error(idyll::target::for_run(triple));
             }
@@ -423,7 +469,8 @@ fn command() -> ExitCode {
             let selection = Selection { packages: package.into_iter().collect(), ..Selection::default() };
             let selected = select(&selection, &path);
             let one = exit_on_error(selected.one("run"));
-            run(one, resolved, &opts, cli.cut, &args)
+            let how = Ways { sampling, train };
+            run(one, resolved, &opts, cli.cut, &how, &args)
         }
         Some(Cmd::Test { filter, exact, path, profile }) => {
             let resolved = profile.resolve(&path);
@@ -632,9 +679,12 @@ fn could_not_compile(name: &str, errors: usize) -> ExitCode {
 
 /// Discover and compile the package at `path`, and write what its profile
 /// (or `emit`) asks for.
-fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options) -> ExitCode {
+fn build(path: &Path, emit: &[String], profile: Resolved, target: Option<&str>, opts: &Options, debug_info: bool) -> ExitCode {
     let started = std::time::Instant::now();
-    let out = pipeline::build(path, profile.profile, opts);
+    let out = match debug_info {
+        true => pipeline::build_debuggable(path, profile.profile, opts),
+        false => pipeline::build(path, profile.profile, opts),
+    };
     report(&out.problem, &out.reported);
     let name = name_of(&out, path);
     if out.errors() > 0 {
@@ -711,20 +761,20 @@ fn write_artifacts(
             _ => Err(format!("`{name}`: {why}")),
         };
     };
-    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-    if !linked.not_lowered.is_empty() {
-        return Err(format!("`{name}` could not be lowered to Cut -- this is a bug in idyll: {}", linked.not_lowered.join("; ")));
-    }
+    let lowering = Lowering::new(out, name, profile.profile, opts, Variant::Plain);
     if wants("cut") {
-        let program = native::cut(&linked).map_err(|e| e.to_string())?;
+        let program = lowering.get()?;
         let file = artifacts::cut_path(root, profile.profile, name);
-        artifacts::write_text(&file, program)?;
+        // (what is kept is that very file)
+        if !lowering.kept() {
+            artifacts::write_text(&file, &program.cut)?;
+        }
         status::status("Emitted", idyll::workspace::shown(&file));
     }
     if !exe {
         return Ok(profile);
     }
-    match executable_for(out, &linked, root, name, profile, target) {
+    match executable_for(out, &lowering, root, name, profile, target) {
         Ok(made) => {
             if target.is_some() {
                 println!("{}", idyll::workspace::shown(&made));
@@ -739,16 +789,109 @@ fn write_artifacts(
     }
 }
 
-/// The executable of a linked program, compiled unless the one there was
-/// made from this very package.
-fn executable(
-    out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
-    root: &Path,
-    name: &str,
-    profile: Resolved,
-) -> Result<PathBuf, native::Failure> {
-    executable_for(out, linked, root, name, profile, None)
+/// `idyll run --release --train`: the package built by Silo counted, run
+/// with `args`, and what it did kept as `target/<profile>/pgo.profdata`,
+/// which every later Silo build of the package is guided by (see
+/// [`native::guide`]). Answers the program's status.
+fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, started: std::time::Instant, args: &[String]) -> ExitCode {
+    if profile.backend != Backend::Silo {
+        status::error(format!(
+            "a training run is for a build Silo makes, which `{}` is not: `idyll run --release --train` trains a release build",
+            profile.profile.name()
+        ));
+        return ExitCode::FAILURE;
+    }
+    let Some((root, _)) = &out.package else {
+        status::error("a file of its own has no `target` to keep a profile in: make it a package with `idyll init`");
+        return ExitCode::FAILURE;
+    };
+    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
+    let cut = match native::cut(&linked) {
+        Ok(cut) => cut,
+        Err(e) => {
+            status::error(e.to_string());
+            return ExitCode::FAILURE;
+        }
+    };
+    let exe = artifacts::exe_path(root, profile.profile, name);
+    let work = exe.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf).join("silo");
+    let to = native::guide_path(root, profile.profile);
+    finished(&profile, started);
+    status::status("Training", format!("`{name}`, into {}", idyll::workspace::shown(&to)));
+    match idyllic::runtime::train(cut, &work, name, &to, args) {
+        Ok(code) => ExitCode::from(code as u8),
+        Err(e) => {
+            status::error(e);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The executable of a program, compiled unless the one there was made
+/// from this very package.
+fn executable(out: &BuildOutput, lowering: &Lowering, root: &Path, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
+    executable_for(out, lowering, root, name, profile, None)
+}
+
+/// A built program's Cut, of one [`Variant`]: read back from
+/// [`idyll::cut_cache`] when an earlier build of the very same program kept
+/// it, or else linked and lowered -- which for a large program takes a
+/// while, and is said -- and kept for the next build. Worked out the first
+/// time it is asked for, and only then: an executable that is up to date
+/// needs no Cut at all.
+struct Lowering<'a> {
+    out: &'a BuildOutput,
+    name: &'a str,
+    opts: &'a Options,
+    variant: Variant,
+    cache: Option<CutCache>,
+    made: std::cell::OnceCell<Result<Lowered, String>>,
+    kept: std::cell::Cell<bool>,
+}
+
+impl<'a> Lowering<'a> {
+    fn new(out: &'a BuildOutput, name: &'a str, profile: Profile, opts: &'a Options, variant: Variant) -> Lowering<'a> {
+        let cache = match (&out.package, out.fingerprint) {
+            (Some((root, _)), Some(fingerprint)) => CutCache::new(root, profile, name, fingerprint, variant),
+            _ => None,
+        };
+        Lowering { out, name, opts, variant, cache, made: std::cell::OnceCell::new(), kept: std::cell::Cell::new(false) }
+    }
+
+    fn get(&self) -> Result<&Lowered, String> {
+        self.made.get_or_init(|| self.make()).as_ref().map_err(String::clone)
+    }
+
+    /// Whether what [`Lowering::get`] gave is in the cache's file.
+    fn kept(&self) -> bool {
+        self.kept.get()
+    }
+
+    /// The cache's file, if what [`Lowering::get`] gave is in it.
+    fn kept_at(&self) -> Option<&Path> {
+        self.cache.as_ref().filter(|_| self.kept()).map(CutCache::path)
+    }
+
+    fn make(&self) -> Result<Lowered, String> {
+        if let Some(kept) = self.cache.as_ref().and_then(CutCache::load) {
+            self.kept.set(true);
+            return Ok(kept);
+        }
+        status::status("Lowering", format!("{} to Cut", self.name));
+        let linked = idyllic::pipeline::lower_compiled(&self.out.packages(), self.opts, self.variant.marked());
+        if !linked.not_lowered.is_empty() {
+            return Err(format!("`{}` could not be lowered to Cut -- this is a bug in idyll: {}", self.name, linked.not_lowered.join("; ")));
+        }
+        let cut = native::cut(&linked).map_err(|e| e.to_string())?.to_string();
+        let lowered = Lowered { cut, ran_main: linked.ran_main, body_type: linked.body_type.clone() };
+        // (only a program that compiled without an error is lowered at all)
+        if let Some(cache) = &self.cache
+            && !linked.has_errors()
+        {
+            self.kept.set(cache.store(&lowered));
+        }
+        Ok(lowered)
+    }
 }
 
 /// [`executable`], for the system `target` names, or this one: for another,
@@ -756,30 +899,40 @@ fn executable(
 /// the triple together.
 fn executable_for(
     out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
+    lowering: &Lowering,
     root: &Path,
     name: &str,
     profile: Resolved,
     target: Option<&str>,
 ) -> Result<PathBuf, native::Failure> {
+    let cut = || lowering.get().map(|l| l.cut.as_str()).map_err(native::Failure::Failed);
     let exe = match target {
         Some(triple) => {
-            let library = idyllic::runtime::is_library(native::cut(linked)?);
+            let library = idyllic::runtime::is_library(cut()?);
             artifacts::built_for_path(root, profile.profile, triple, name, library)
         }
         None => artifacts::exe_path(root, profile.profile, name),
     };
-    let fingerprint = out.fingerprint.map(|f| native::keyed(f, target));
+    // A training run's profile, for this system's build: a new one is a new
+    // executable.
+    let guide = target.is_none().then(|| native::guide(root, profile.profile)).flatten();
+    let fingerprint = out.fingerprint.map(|f| native::keyed(f, target)).map(|f| match &guide {
+        Some(g) => native::guided(f, g),
+        None => f,
+    });
     if fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
         return Ok(exe);
     }
-    let cut = native::cut(linked)?;
+    let cut = cut()?;
     let to = idyll::workspace::shown(&exe);
     match target {
         Some(triple) => status::status("Building", format!("{name} with Silo for {triple} ({to})")),
         None => status::status("Building", format!("{name} with Silo ({to})")),
     }
-    native::compile_for(cut, &exe, name, fingerprint, target)?;
+    if let Some(g) = &guide {
+        status::status("Guided", format!("by {}", idyll::workspace::shown(g)));
+    }
+    native::compile_guided(cut, &exe, name, fingerprint, target, guide.as_deref())?;
     Ok(exe)
 }
 
@@ -849,8 +1002,9 @@ fn tests_executable(out: &BuildOutput, cut: &str, name: &str, profile: Resolved)
     Ok(exe)
 }
 
-/// Build the package at `path` and run it.
-fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String]) -> ExitCode {
+/// Build the package at `path` and run it, as `how` says: sampled, or
+/// counted for a profile-guided build.
+fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, args: &[String]) -> ExitCode {
     let started = std::time::Instant::now();
     let out = pipeline::build(path, profile.profile, opts);
     report(&out.problem, &out.reported);
@@ -862,12 +1016,54 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String
         status::error(format!("`{name}` has nothing to run: give it a `main`, or an expression"));
         return ExitCode::FAILURE;
     }
+    if how.train {
+        return train(&out, &name, profile, opts, started, args);
+    }
+    let root = out.package.as_ref().map(|(root, _)| root.clone());
+    // Where a sampled run writes its stacks: where `--profile-to` says, or
+    // for `profile = true`, beside the build.
+    let sampled_to = how.sampling.profile_to.clone().or_else(|| {
+        profile.sample.then(|| match &root {
+            Some(root) => artifacts::profile_dir(root, profile.profile).join("profile.folded"),
+            None => PathBuf::from("profile.folded"),
+        })
+    });
     let mut profile = profile;
+    let flags = match &sampled_to {
+        None => {
+            if how.sampling.sample_every.is_some() || how.sampling.sample_hz.is_some() {
+                status::warning("`--sample-every` and `--sample-hz` say how a profile is sampled, and there is none without `--profile-to`");
+            }
+            Vec::new()
+        }
+        Some(to) => {
+            // Glade samples a run; a native executable has no sampler.
+            if profile.backend == Backend::Silo {
+                status::note("Profiling", format!("`{name}` on Glade, which samples it: Silo's executable has no sampler"));
+                profile = Resolved { backend: Backend::Glade, ..profile };
+            }
+            if let Some(dir) = to.parent().filter(|d| !d.as_os_str().is_empty())
+                && let Err(e) = std::fs::create_dir_all(dir)
+            {
+                status::error(format!("could not create {}: {e}", dir.display()));
+                return ExitCode::FAILURE;
+            }
+            let to = std::path::absolute(to).unwrap_or_else(|_| to.clone());
+            let mut flags = vec!["--profile-to".to_string(), to.to_string_lossy().into_owned()];
+            if let Some(n) = how.sampling.sample_every {
+                flags.extend(["--sample-every".to_string(), n.to_string()]);
+            }
+            if let Some(hz) = how.sampling.sample_hz {
+                flags.extend(["--sample-hz".to_string(), hz.to_string()]);
+            }
+            flags
+        }
+    };
     if profile.backend == Backend::Silo {
         let made = match &out.package {
             Some((root, _)) => {
-                let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-                executable(&out, &linked, root, &name, profile)
+                let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Plain);
+                executable(&out, &lowering, root, &name, profile)
             }
             None => Err(native::Failure::Unavailable("a file of its own has no `target` to put an executable in".into())),
         };
@@ -893,9 +1089,22 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, args: &[String
             }
         }
     }
+    let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Run);
+    let lowered = match lowering.get() {
+        Ok(lowered) => lowered,
+        Err(why) => {
+            status::error(why);
+            return ExitCode::FAILURE;
+        }
+    };
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = idyllic::pipeline::run_compiled(&out.packages(), opts, args.to_vec());
+    // (the kept file itself, when there is one, so that Glade reuses what it
+    // compiled it to)
+    let ran = match lowering.kept_at() {
+        Some(file) => idyllic::pipeline::run_cut_file(file, &lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+        None => idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone()),
+    };
     if let Some(report) = ran.cut_report().filter(|_| cut) {
         print!("{report}");
     }

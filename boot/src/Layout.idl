@@ -159,12 +159,15 @@ layout src toks = (laidOut src toks).out
 
 -- The same, and how many things were wrong.
 @pub
-laidOut : (src : String) -> (toks : Vector Tok) -> St ! Div
-laidOut src toks =
+laidOut : (src : String) -> (lexed : Vector Tok) -> St ! Div
+laidOut src lexed =
+  -- only an `of` that ends a scrutinee opens a block
+  let toks = namesOf lexed in
   let ms = markIndents src (markBlocks src toks 0 V.empty) 0 V.empty in
   let end = case V.last toks of { Just t -> t; Nothing -> tokAt KNewline 0 } in
   let st = St { stack = Ctx { col = 1, byIn = False, opened = OLayout } :: Nil, out = V.singleton (tokAt KVLBrace 0), errs = 0 } in
-  run ms end 0 st
+  let done = run ms end 0 st in
+  { done | out = namesHandle done.out }
 
 run : (ms : Vector Marked) -> (end : Tok) -> (i : Int) -> (st : St) -> St ! Div
 run ms end i st = case V.get ms i of
@@ -314,3 +317,137 @@ closeAll end st = case st.stack of
     if ctx.opened == OBracket or ctx.opened == OParen then closeAll end (pop st)
     else if isExplicit ctx then wrong st
     else closeAll end (pop (virtual st KVRBrace end))
+
+-- ---------------------------------------------------------------------------
+-- `of` and `handle`
+-- ---------------------------------------------------------------------------
+
+-- `of` and `handle` are keywords only where they do a keyword's work, and
+-- names everywhere else, as the Rust pass has them
+-- (`compiler/idyllic-layout/src/contextual.rs`): the lexer makes them
+-- keywords, and the ones that are names are made names again.
+--
+--   * `of` is the keyword when it ends a `case`'s scrutinee: the first `of`
+--     after a `case`, in the same brackets as it, that does not come
+--     straight after the `case` or after a `.`. Decided before layout, as
+--     only the keyword opens a block.
+--   * `handle` is the keyword when it starts a handler: it stands where a
+--     term starts, something that can start an expression follows it, and
+--     a `with` follows in the same block before that block's next item or
+--     its end; the `with` of nested handlers is the innermost's. Decided
+--     after layout, whose virtual braces and semicolons say where items end.
+
+asName : (t : Tok) -> Tok
+asName t = { t | kind = KLower }
+
+opensGroup : (k : Kind) -> Bool
+opensGroup k = k == KLParen or k == KLBracket or k == KLBrace or k == KVLBrace
+
+closesGroup : (k : Kind) -> Bool
+closesGroup k = k == KRParen or k == KRBracket or k == KRBrace or k == KVRBrace
+
+-- The `of`s that are names made names, in the lexer's tokens.
+@pub
+namesOf : (toks : Vector Tok) -> Vector Tok ! Div
+namesOf toks = namesOfFrom toks 0 0 Nil KNewline
+
+-- From `i`, at `depth` in brackets; `waiting`, the depth of each `case`
+-- still waiting for its `of`, innermost first; `prev`, the last token but
+-- a newline.
+namesOfFrom : (toks : Vector Tok) -> (i : Int) -> (depth : Int) -> (waiting : List Int) -> (prev : Kind) -> Vector Tok ! Div
+namesOfFrom toks i depth waiting prev = case V.get toks i of
+  Nothing -> toks
+  Just t ->
+    let k = t.kind in
+    if k == KNewline then namesOfFrom toks (i + 1) depth waiting prev
+    else if k == KCase then namesOfFrom toks (i + 1) depth (depth :: waiting) k
+    else if k == KOf then
+      (if prev != KCase and prev != KPeriod and isTop waiting depth then namesOfFrom toks (i + 1) depth (rest waiting) k
+      else namesOfFrom (V.set toks i (asName t)) (i + 1) depth waiting KLower)
+    else if opensGroup k then namesOfFrom toks (i + 1) (depth + 1) waiting k
+    else if closesGroup k then
+      let out = if depth > 0 then depth - 1 else 0 in
+      -- a `case` in brackets just closed waits no more
+      namesOfFrom toks (i + 1) out (deeperGone waiting out) k
+    else namesOfFrom toks (i + 1) depth waiting k
+
+isTop : (waiting : List Int) -> (depth : Int) -> Bool
+isTop Nil depth = False
+isTop (d :: more) depth = d == depth
+
+rest : (waiting : List Int) -> List Int
+rest Nil = Nil
+rest (d :: more) = more
+
+deeperGone : (waiting : List Int) -> (depth : Int) -> List Int
+deeperGone Nil depth = Nil
+deeperGone (d :: more) depth = if d > depth then deeperGone more depth else d :: more
+
+-- Whether a term can start after a token of kind `k`, and so a handler:
+-- after `=`, `->`, `<-`, an opening bracket, an item's end, `in`, `then`,
+-- `else`, `if` or `case`. Anywhere else a `handle` is an argument or a
+-- name being defined.
+termStartsAfter : (k : Kind) -> Bool
+termStartsAfter k =
+  k == KEq or k == KRArrow or k == KLArrow or k == KLParen or k == KLBracket or k == KLBrace or k == KVLBrace
+    or k == KSemi or k == KVSemi or k == KComma or k == KIn or k == KThen or k == KElse or k == KIf or k == KCase
+
+-- Whether a token of kind `k`, after a `handle`, cannot start the
+-- expression a handler handles, and so makes the `handle` a name.
+startsNoExpression : (k : Kind) -> Bool
+startsNoExpression k =
+  k == KWith or k == KThen or k == KElse or k == KIn or k == KOf or k == KWhere or k == KAnd or k == KOr
+    or k == KRArrow or k == KLArrow or k == KRFatArrow or k == KEq or k == KColon or k == KBar or k == KBang
+    or k == KAt or k == KComma or k == KSemi or k == KPeriod or k == KLBrace or k == KVSemi or k == KVRBrace
+    or k == KRParen or k == KRBracket or k == KRBrace or k == KOp or k == KConOp or k == KBacktick
+
+-- The `handle`s that are names made names, in laid-out tokens.
+@pub
+namesHandle : (toks : Vector Tok) -> Vector Tok ! Div
+namesHandle toks = handlesFrom toks 0 0 Nil
+
+-- From `i`, at `depth` in blocks and brackets; `maybe`, each `handle` that
+-- may yet be a handler's and its depth, innermost first. A `handle` that is
+-- none is made a name as soon as that is known.
+handlesFrom : (toks : Vector Tok) -> (i : Int) -> (depth : Int) -> (maybe : List (Int, Int)) -> Vector Tok ! Div
+handlesFrom toks i depth maybe = case V.get toks i of
+  Nothing -> namedAll toks maybe
+  Just t ->
+    let k = t.kind in
+    if k == KHandle then
+      let argument = (case V.get toks (i - 1) of { Just p -> not (termStartsAfter p.kind); Nothing -> False }) in
+      let empty = (case V.get toks (i + 1) of { Just n -> startsNoExpression n.kind; Nothing -> True }) in
+      if argument or empty then handlesFrom (V.set toks i (asName t)) (i + 1) depth maybe
+      else handlesFrom toks (i + 1) depth ((i, depth) :: maybe)
+    else if k == KWith then handlesFrom toks (i + 1) depth (withFound maybe depth)
+    -- the end of an item: a handler in it has had its `with`
+    else if k == KSemi or k == KVSemi or k == KComma then (case named toks maybe (depth - 1) of
+      (toks2, maybe2) -> handlesFrom toks2 (i + 1) depth maybe2)
+    else if opensGroup k then handlesFrom toks (i + 1) (depth + 1) maybe
+    else if closesGroup k then
+      let out = if depth > 0 then depth - 1 else 0 in
+      (case named toks maybe out of
+        (toks2, maybe2) -> handlesFrom toks2 (i + 1) out maybe2)
+    else handlesFrom toks (i + 1) depth maybe
+
+-- A `with` at `depth`: the innermost `handle` waiting at that depth is a
+-- handler's.
+withFound : (maybe : List (Int, Int)) -> (depth : Int) -> List (Int, Int)
+withFound Nil depth = Nil
+withFound ((h, d) :: more) depth = if d == depth then more else (h, d) :: more
+
+-- The `handle`s waiting deeper than `depth`, made names.
+named : (toks : Vector Tok) -> (maybe : List (Int, Int)) -> (depth : Int) -> (Vector Tok, List (Int, Int))
+named toks Nil depth = (toks, Nil)
+named toks ((h, d) :: more) depth =
+  if d > depth then named (nameAt toks h) more depth else (toks, (h, d) :: more)
+
+-- Every `handle` still waiting, made a name.
+namedAll : (toks : Vector Tok) -> (maybe : List (Int, Int)) -> Vector Tok
+namedAll toks Nil = toks
+namedAll toks ((h, d) :: more) = namedAll (nameAt toks h) more
+
+nameAt : (toks : Vector Tok) -> (i : Int) -> Vector Tok
+nameAt toks i = case V.get toks i of
+  Just t -> V.set toks i (asName t)
+  Nothing -> toks

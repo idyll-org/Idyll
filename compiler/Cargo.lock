@@ -286,10 +286,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
+name = "idyll-eval"
+version = "0.1.0-alpha"
+dependencies = [
+ "idyllic-ast",
+ "idyllic-builtins",
+ "idyllic-typecheck",
+ "idyllic-world",
+]
+
+[[package]]
 name = "idyllic"
 version = "0.1.0-alpha"
 dependencies = [
  "clap",
+ "idyll-eval",
  "idyllic-ast",
  "idyllic-builtins",
  "idyllic-cut",
@@ -304,6 +315,7 @@ dependencies = [
  "idyllic-scc",
  "idyllic-span",
  "idyllic-typecheck",
+ "idyllic-world",
  "postcard",
 ]
 
@@ -339,6 +351,7 @@ version = "0.1.0-alpha"
 dependencies = [
  "ariadne",
  "idyllic-span",
+ "serde",
 ]
 
 [[package]]
@@ -423,6 +436,9 @@ dependencies = [
 [[package]]
 name = "idyllic-span"
 version = "0.1.0-alpha"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "idyllic-typecheck"

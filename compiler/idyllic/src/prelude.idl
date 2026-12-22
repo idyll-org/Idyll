@@ -63,10 +63,12 @@ trait PartialEq a => PartialOrd (a : Type) where
   (<) : (x : [] a) -> (y : [] a) -> Bool
   (>) : (x : [] a) -> (y : [] a) -> Bool
   (>) x y = y < x
+  -- `<` or `==`, and not `not (>)`: in a partial order two values may be
+  -- neither, as a float is with NaN, and then `<=` and `>=` are false.
   (<=) : (x : [] a) -> (y : [] a) -> Bool
-  (<=) x y = if y < x then False else True
+  (<=) x y = if x < y then True else x == y
   (>=) : (x : [] a) -> (y : [] a) -> Bool
-  (>=) x y = if x < y then False else True
+  (>=) x y = if y < x then True else x == y
 
 instance PartialEq Int where
   (==) = intEq
@@ -193,20 +195,23 @@ uint64Ge x y = if uint64Lt x y then False else True
 floatGt : (x : [] Float) -> (y : [] Float) -> Bool
 floatGt x y = floatLt y x
 
+-- A float's `<=` is `<` or `==`, and not `not (>)`: where either side is
+-- NaN, IEEE has every ordered comparison false (and only `!=` true), and
+-- `not (y < x)` would be true there.
 floatLe : (x : [] Float) -> (y : [] Float) -> Bool
-floatLe x y = if floatLt y x then False else True
+floatLe x y = if floatLt x y then True else floatEq x y
 
 floatGe : (x : [] Float) -> (y : [] Float) -> Bool
-floatGe x y = if floatLt x y then False else True
+floatGe x y = if floatLt y x then True else floatEq x y
 
 float32Gt : (x : [] Float32) -> (y : [] Float32) -> Bool
 float32Gt x y = float32Lt y x
 
 float32Le : (x : [] Float32) -> (y : [] Float32) -> Bool
-float32Le x y = if float32Lt y x then False else True
+float32Le x y = if float32Lt x y then True else float32Eq x y
 
 float32Ge : (x : [] Float32) -> (y : [] Float32) -> Bool
-float32Ge x y = if float32Lt x y then False else True
+float32Ge x y = if float32Lt y x then True else float32Eq x y
 
 charLt : (x : [] Char) -> (y : [] Char) -> Bool
 charLt x y = intLt (charCode x) (charCode y)
@@ -315,6 +320,28 @@ ffiAnswerFloat : FfiAnswer -> Float
 
 @native
 ffiAnswerText : FfiAnswer -> String
+
+-- A variable set for a program `Process` runs, and what one run with its
+-- output kept answered, as the runtime has them (`Process`'s
+-- `spawnCaptured`): `Std.Process` makes the one and reads the other.
+@native
+EnvVar : Type
+
+@native
+envVar : String -> String -> EnvVar
+
+@native
+ProcessOutput : Type
+
+-- The program's exit status, or -1 where a signal ended it.
+@native
+processStatus : ProcessOutput -> Int
+
+@native
+processStdout : ProcessOutput -> String
+
+@native
+processStderr : ProcessOutput -> String
 
 @native
 arrayLen : {a : Type} -> (xs : [0..1] Array a) -> Int
@@ -460,6 +487,17 @@ trait Floating (a : Type) where
   toFloat32 : a -> Float32
   floor : a -> Int
   fromFloat : Float -> a
+
+-- A type a sequence literal can build without constructors of its own to
+-- name in an `@seq`: the literal, `#[a, b, c]`, is read as `fromList` of
+-- the `List` it would otherwise be, `a :: b :: c :: Nil`, wherever this
+-- type is wanted, as an integer literal is read through `Integer`.
+-- `Element` is what its elements are. Std's `Vector` has an instance, so
+-- `(#[1, 2, 3] : Vector Int)` is a vector. The list is taken at any grade,
+-- as a literal's elements are constants.
+trait Sequence (t : Type) where
+  Element : Type
+  fromList : (items : [] List Element) -> t
 
 instance Integer Int where
   toInt n = n
@@ -1094,6 +1132,13 @@ effect Console where
   putErr : String -> ()
   readLine : () -> Maybe String
 
+-- Standard input by the byte rather than the line, as `Std.Console` reads
+-- it with `readExact`: exactly so many bytes, as text, or `Nothing` if the
+-- input ends first. An effect of its own, so that a handler of `Console`
+-- need not take it.
+effect Stdin where
+  readExact : (n : [] Int) -> Maybe String
+
 putStrLn : String -> () ! Console
 putStrLn s = putStr (s ++ "\n")
 
@@ -1103,10 +1148,10 @@ putStrLn s = putStr (s ++ "\n")
 infixl 1 |>
 infixr 0 <|
 
-(|>) : {a b : Type} -> (x : a) -> (f : a -> b ! e) -> b ! e
+(|>) : {a b : Type} -> {r : Grade} -> (x : [r] a) -> (f : (y : [r] a) -> b ! e) -> b ! e
 x |> f = f x
 
-(<|) : {a b : Type} -> (f : a -> b ! e) -> (x : a) -> b ! e
+(<|) : {a b : Type} -> {r : Grade} -> (f : (y : [r] a) -> b ! e) -> (x : [r] a) -> b ! e
 f <| x = f x
 
 printInt : (n : [] Int) -> () ! Console
@@ -1164,6 +1209,13 @@ effect Process where
   ffiReadText : Int -> Int -> String
   ffiFailure : () -> String
   ffiCall : Int -> Int -> Array FfiArg -> Result String FfiAnswer
+  -- Running another program, what `Std.Process.run` is written over: its
+  -- name or path, its arguments, the directory it runs in (this one's if
+  -- `Nothing`) and variables set for it on top of this one's environment.
+  -- Each waits for it to end; `Err` if it could not be started. The one
+  -- keeps what it wrote, the other lets it write where this program does.
+  spawnCaptured : String -> Array String -> Maybe String -> Array EnvVar -> Result String ProcessOutput
+  spawnInherited : String -> Array String -> Maybe String -> Array EnvVar -> Result String Int
 
 readDir : String -> Result String (List String) ! Fs
 readDir path = case listDir path of
@@ -1251,7 +1303,7 @@ effect Stm where
 -- no handlers. Another effect a thread uses it handles itself. (`Abort`,
 -- which the program's entry handles, is not here: `Std.Thread.spawn`
 -- handles it in a thread, by failing the thread.)
-effect Runtime = {Console, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread}
+effect Runtime = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread}
 
 @native
 Task : Type -> Type
@@ -1266,7 +1318,7 @@ TVar : Type -> Type
 -- runtime answers (`Runtime`, written out: a native comes before the
 -- names of rows).
 @native
-threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
+threadSpawn : {a : Type} -> (body : [] ((u : [] ()) -> a ! {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Task a ! Thread
 
 -- Wait for a thread to end, and take a copy of what it answered.
 @native
@@ -1286,13 +1338,13 @@ threadCancelled : () -> Bool ! Thread
 -- it ends (`Std.Thread`'s `bracket`, `finally` and `defer` are written over
 -- these two).
 @native
-threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
+threadDefer : (release : [] ((u : [] ()) -> () ! {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread})) -> Int ! Thread
 
 -- Take back the newest release whose key is at least `key`, if there is
 -- one, to run in place; a cancel is held off while it runs, until a
 -- `threadTake` says (`True`) that the one it took has run.
 @native
-threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread}) ! Thread
+threadTake : (key : Int) -> (ran : Bool) -> Maybe ((u : [] ()) -> () ! {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Log, Mut, Div, Thread}) ! Thread
 
 -- Fail this thread with `message`, as a division by zero fails it, its
 -- releases run on its way out: how `Std.Thread` ends a thread that
@@ -1341,4 +1393,4 @@ stmMerge : () -> () ! Stm
 @native
 stmRollback : () -> () ! Stm
 
-effect Eff = {Console, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}
+effect Eff = {Console, Stdin, Fs, Process, Random, Entropy, Time, Test, Abort, Log, Mut, Div, Thread}

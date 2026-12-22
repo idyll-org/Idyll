@@ -29,8 +29,8 @@ all : List Int
 all = L.map double #[1, 2]
 
 @test
-squares : Bool
-squares = area 3 == 9
+squares : () -> ()
+squares u = let fits = area 3 == 9 in ()
 
 main : () -> ()
 main u = let total = area 2 in ()
@@ -303,18 +303,41 @@ fn it_sets_out_and_outlines_a_file() {
     assert_eq!(names, ["double", "all", "squares", "main"]);
     assert_eq!(symbols[0]["selectionRange"], range(4, 0, 6));
 
+    // a Test lens on the test, before its Debug lens; a Debug lens on each
+    // function
     let lenses = s.ask("textDocument/codeLens", json!({ "textDocument": { "uri": main } }));
-    assert_eq!(lenses[0]["command"]["command"], "idyll.testFunction");
-    assert_eq!(lenses[0]["command"]["arguments"][0]["test"], "squares");
-    assert_eq!(lenses[0]["range"]["start"]["line"], 11);
+    let shown: Vec<(u64, &str)> = lenses
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| (l["range"]["start"]["line"].as_u64().unwrap(), l["command"]["command"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        shown,
+        [(4, "idyll.debugFunction"), (11, "idyll.testFunction"), (11, "idyll.debugFunction"), (14, "idyll.debugFunction")]
+    );
+    assert_eq!(lenses[1]["command"]["arguments"][0]["test"], "squares");
+    assert_eq!(
+        lenses[0]["command"]["arguments"][0],
+        json!({ "uri": main, "name": "double", "params": ["n"], "signature": "(_ : [1] Int) -> Int", "line": 4 })
+    );
 
     let hints = s.ask(
         "textDocument/inlayHint",
         json!({ "textDocument": { "uri": main }, "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 99, "character": 0 } } }),
     );
-    let labels: Vec<(u64, &str)> =
-        hints.as_array().unwrap().iter().map(|h| (h["position"]["line"].as_u64().unwrap(), h["label"].as_str().unwrap())).collect();
-    assert_eq!(labels, [(5, ": Int"), (15, ": ()"), (15, ": Int")]);
+    // (each a label of parts, a type declared somewhere a part of its own)
+    let labels: Vec<(u64, String)> = hints
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| {
+            let text: String = h["label"].as_array().unwrap().iter().map(|p| p["value"].as_str().unwrap()).collect();
+            (h["position"]["line"].as_u64().unwrap(), text)
+        })
+        .collect();
+    let labels: Vec<(u64, &str)> = labels.iter().map(|(l, t)| (*l, t.as_str())).collect();
+    assert_eq!(labels, [(5, ": Int"), (12, ": ()"), (12, ": Bool"), (15, ": ()"), (15, ": Int")]);
 
     let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
     let data = tokens["data"].as_array().unwrap();
@@ -327,6 +350,168 @@ fn it_sets_out_and_outlines_a_file() {
         "textDocument/formatting",
         json!({ "textDocument": { "uri": main }, "options": { "tabSize": 2, "insertSpaces": true } }),
     );
-    assert_eq!(edits[0]["newText"], MAIN);
+    // only the line that changes
+    assert_eq!(edits, json!([{ "range": { "start": { "line": 5, "character": 0 }, "end": { "line": 6, "character": 0 } }, "newText": "double n = n * 2\n" }]));
     s.stop();
+}
+
+#[test]
+fn it_completes_after_a_pipe_a_use_and_a_type() {
+    let mut s = Server::start("completion-kinds");
+    let labels = |v: &Value| -> Vec<String> {
+        let mut items = v["items"].as_array().unwrap().clone();
+        items.sort_by_key(|i| i["sortText"].as_str().unwrap_or("").to_string());
+        items.iter().map(|i| i["label"].as_str().unwrap().to_string()).collect()
+    };
+    let head = "use Std.Collections.List (foldl, map)\nuse Geometry (area)\n\ndata Shape = Circle Int | Square Int\n\nxs : List Int\nxs = #[1, 2]\n\n";
+    // after a pipe, what the value can be piped into: taking it first
+    // (`area` takes an Int, not a list), then taking it last
+    s.edit("Main", &format!("{head}demo = xs |> fo"));
+    let c = s.at("textDocument/completion", "Main", 8, 15, json!({}));
+    assert_eq!(c["isIncomplete"], true);
+    let l = labels(&c);
+    assert!(l.contains(&"foldl".to_string()) && !l.contains(&"area".to_string()) && !l.iter().any(|x| x.starts_with('(')), "{l:?}");
+    let foldl = c["items"].as_array().unwrap().iter().find(|i| i["label"] == "foldl").unwrap().clone();
+    // it replaces what is written of the name, and nothing else
+    assert_eq!(foldl["textEdit"]["range"], range(8, 13, 15));
+    assert_eq!(foldl["filterText"], "foldl");
+    // and `area` after an Int
+    s.edit("Main", &format!("{head}demo = 3 |> "));
+    let l = labels(&s.at("textDocument/completion", "Main", 8, 12, json!({})));
+    assert!(l[..3].contains(&"area".to_string()) && l[..3].contains(&"Circle".to_string()), "{l:?}");
+    // a type's constructors
+    s.edit("Main", &format!("{head}demo = Shape.Ci"));
+    let l = labels(&s.at("textDocument/completion", "Main", 8, 15, json!({})));
+    assert_eq!(l, ["Circle", "Square"]);
+    // the modules under a `use`'s path, and what one gives in its `( )`
+    s.edit("Main", "use Std.\n");
+    let l = labels(&s.at("textDocument/completion", "Main", 0, 8, json!({})));
+    assert!(l.contains(&"Collections".to_string()) && l.contains(&"Maybe".to_string()), "{l:?}");
+    s.edit("Main", "use Std.Maybe (wi\n");
+    let l = labels(&s.at("textDocument/completion", "Main", 0, 17, json!({})));
+    assert!(l.contains(&"withDefault".to_string()), "{l:?}");
+    // a space asks for nothing but after a pipe
+    s.edit("Main", MAIN);
+    let c = s.at("textDocument/completion", "Main", 5, 11, json!({ "context": { "triggerKind": 2, "triggerCharacter": " " } }));
+    assert_eq!(c["items"], json!([]));
+    s.stop();
+}
+
+#[test]
+fn it_finds_any_declaration_by_name_or_type() {
+    let mut s = Server::start("symbols");
+    let found = |s: &mut Server, query: &str| -> Vec<(String, String, String)> {
+        let r = s.ask("workspace/symbol", json!({ "query": query }));
+        r.as_array()
+            .unwrap()
+            .iter()
+            .map(|x| {
+                let uri = x["location"]["uri"].as_str().unwrap();
+                (x["name"].as_str().unwrap().to_string(), x["containerName"].as_str().unwrap().to_string(), uri.rsplit('/').next().unwrap().to_string())
+            })
+            .collect()
+    };
+    let f = found(&mut s, "double");
+    assert_eq!(f[0], ("double".to_string(), String::new(), "Main.idl".to_string()), "{f:?}");
+    let f = found(&mut s, "foldl");
+    assert!(f.contains(&("foldl".to_string(), "Std.Collections.List".to_string(), "List.idl".to_string())), "{f:?}");
+    // by type: a Std function from Int to String
+    let f = found(&mut s, "Int -> String");
+    assert!(f.iter().any(|(n, _, _)| n == "showInt" || n == "fromInt" || n == "show"), "{f:?}");
+    // and the place is the name itself
+    let r = s.ask("workspace/symbol", json!({ "query": "area" }));
+    let area = r.as_array().unwrap().iter().find(|x| x["name"] == "area").unwrap();
+    assert_eq!(area["location"]["range"], range(2, 0, 4));
+    s.stop();
+}
+
+#[test]
+fn it_shows_a_module_in_each_ir_in_its_package() {
+    let mut s = Server::start("ir");
+    let ir = |s: &mut Server, which: &str| -> String {
+        let a = s.at("idyll/ir", "Main", 5, 11, json!({ "ir": which }));
+        a["text"].as_str().unwrap().to_string()
+    };
+    // `double`, in a module that uses another of its package
+    let hir = ir(&mut s, "hir");
+    assert!(hir.contains("name: double#") && !hir.contains("name: all#"), "{hir}");
+    let core = ir(&mut s, "core");
+    assert!(core.starts_with("double : "), "{core}");
+    let cut = ir(&mut s, "cut");
+    assert!(cut.starts_with("def ") && cut.contains("/double "), "{cut}");
+    // and the name at the cursor, marked in it
+    let a = s.at("idyll/ir", "Main", 5, 11, json!({ "ir": "cut" }));
+    assert!(!a["focus"].as_array().unwrap().is_empty(), "{a}");
+    s.stop();
+}
+
+#[test]
+fn it_says_a_test_of_the_wrong_type_is_one() {
+    let mut s = Server::start("tests");
+    s.edit("Main", &MAIN.replace("squares : () -> ()\nsquares u = let fits = area 3 == 9 in ()", "squares : Bool\nsquares = area 3 == 9"));
+    let d = s.diagnostics("Main", |d| !d.is_empty());
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0]["message"].as_str().unwrap().starts_with("a test has the wrong type: squares is Bool"), "{d:?}");
+    assert_eq!(d[0]["range"], range(12, 0, 7));
+    s.stop();
+}
+
+#[test]
+fn it_answers_as_the_protocol_asks() {
+    let mut s = Server::start("protocol");
+    // over a space or a comment, no hover
+    assert_eq!(s.at("textDocument/hover", "Main", 2, 0, json!({})), Value::Null);
+    assert_eq!(s.at("textDocument/hover", "Main", 3, 4, json!({})), Value::Null);
+    // what it does not serve is the protocol's MethodNotFound
+    let id = 9999;
+    s.send(json!({ "jsonrpc": "2.0", "id": id, "method": "textDocument/nope", "params": {} }));
+    let answer = loop {
+        let m = s.from.recv_timeout(Duration::from_secs(60)).unwrap();
+        if m["id"] == id {
+            break m;
+        }
+    };
+    assert_eq!(answer["error"]["code"], -32601);
+    // a type in a hint is a link to it
+    s.edit("Main", &format!("{MAIN}\nmore : List Int -> Int\nmore xs = let m = L.map double xs in 0\n"));
+    let hints = s.ask(
+        "textDocument/inlayHint",
+        json!({ "textDocument": { "uri": s.uri("Main") }, "range": { "start": { "line": 17, "character": 0 }, "end": { "line": 19, "character": 0 } } }),
+    );
+    let m = hints.as_array().unwrap().iter().find(|h| h["position"]["character"] == 15).unwrap().clone();
+    assert_eq!(m["label"][1]["value"], "List", "{m}");
+    assert!(m["label"][1]["location"]["uri"].as_str().unwrap().ends_with("prelude.idl"), "{m}");
+    s.stop();
+}
+
+#[test]
+fn a_request_before_initialized_is_answered() {
+    let dir = scratch("early");
+    std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
+    std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_idyll"))
+        .args(["lsp"])
+        .env("IDYLL_HOME", dir.join("home"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let send = |stdin: &mut ChildStdin, m: Value| {
+        let body = m.to_string();
+        write!(stdin, "Content-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    };
+    send(&mut stdin, json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "capabilities": {} } }));
+    // VS Code's own chatter, and a request, before `initialized`
+    send(&mut stdin, json!({ "jsonrpc": "2.0", "method": "$/setTrace", "params": { "value": "off" } }));
+    send(&mut stdin, json!({ "jsonrpc": "2.0", "id": 2, "method": "workspace/symbol", "params": { "query": "zzzzzz" } }));
+    send(&mut stdin, json!({ "jsonrpc": "2.0", "method": "initialized", "params": {} }));
+    send(&mut stdin, json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown" }));
+    send(&mut stdin, json!({ "jsonrpc": "2.0", "method": "exit" }));
+    drop(stdin);
+    let mut out = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut out).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert!(out.contains(r#""id":2,"result":[]"#) || out.contains(r#""id":2"#) && !out.contains("-32002"), "{out}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

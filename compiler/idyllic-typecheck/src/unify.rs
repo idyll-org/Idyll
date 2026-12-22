@@ -569,7 +569,7 @@ impl Checker {
         // the solution, back in the context the meta was made in
         let at = mt.types.len();
         let inst = mt.spine.iter().fold(solution.clone(), |f, &k| self.vapp(f, vvar(k, mt.types[k].0.clone())));
-        let actual = self.sort_of(&mut mt.types.to_vec(), inst.clone())?;
+        let actual = self.sort_of(&mut mt.types.clone(), inst.clone())?;
         let what = match &info.origin {
             MetaOrigin::Hole => "this hole".to_string(),
             MetaOrigin::Inferred(desc) => desc.clone(),
@@ -600,7 +600,7 @@ impl Checker {
     /// A lower bound on the universe a type lives in, given the types of the
     /// variables in scope by level.  `None` if nothing is known, as for a
     /// type that is still a meta.
-    pub(super) fn sort_of(&self, types: &mut Vec<(String, Rc<Value>)>, v: Rc<Value>) -> Option<Level> {
+    pub(super) fn sort_of(&self, types: &mut super::Types, v: Rc<Value>) -> Option<Level> {
         let v = self.force(v);
         match &*v {
             Value::Type(n) => Some(n + 1),
@@ -609,9 +609,9 @@ impl Checker {
             Value::Pi { name, dom, cod, .. } => {
                 let d = self.sort_of(types, dom.clone());
                 let l = types.len();
-                types.push((name.clone(), dom.clone()));
+                types.push_back((name.clone(), dom.clone()));
                 let c = self.sort_of(types, self.apply(cod, vvar(l, name.clone())));
-                types.pop();
+                types.pop_back();
                 d.max(c)
             }
             Value::Rigid(k, _, sp) => {

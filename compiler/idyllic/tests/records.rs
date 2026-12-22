@@ -97,9 +97,8 @@ fn what_is_wrong_with_a_record_is_said() {
     assert_eq!(rejects(&format!("{POINT}Point {{ x = 1, x = 2, y = 3 }}")), ["the field x is given twice: given again here"]);
     assert_eq!(rejects("data T = T Int\n\nT { x = 1 }"), ["T is not a record: fields, `{ x = .. }`, are for a type declared with `record`"]);
     // a field is found by its name, among the records in scope
-    let two = "record A = { x : Int }\nrecord B = { x : Int }\n\nf : (a : [] A) -> Int\nf a = a.x\n\n1";
-    assert_eq!(rejects(two), ["2 records have x: A, B: say which: write A.x e"]);
     assert_eq!(rejects(&format!("{POINT}f : (p : [] Point) -> Int\nf p = p.z\n\n1")), ["no record in scope has the field z: reads a record's fields, which this does not name"]);
+    assert_eq!(rejects(&format!("{POINT}f : (p : Point) -> Point\nf p = {{ p | z = 1 }}\n\n1")), ["no record in scope has the field z: updates a record's fields, which this does not name"]);
 }
 
 /// A package called `App`: the root's text, then each other module's.
@@ -127,7 +126,7 @@ fn a_record_from_another_module_or_package() {
         linear: false,
         modules: vec![ModuleFile { path: Vec::new(), file: "Geo/src/Lib.idl".into(), text: geometry.into() }],
     };
-    let compiled = pipeline::compile_package_with(&lib, Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false }, &OPTS);
+    let compiled = pipeline::compile_package_with(&lib, Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false, debug_info: None }, &OPTS);
     assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
     let geo: CompiledPackage = compiled.checked.and_then(|c| c.compiled).expect("compiled");
     let app = PackageSource {
@@ -140,7 +139,7 @@ fn a_record_from_another_module_or_package() {
             text: "use Geo (Point)\n\nmain () = printInt (Point { x = 3, y = 4 }).y\n".into(),
         }],
     };
-    let out = pipeline::run_package_with(&app, Deps { all: &[&geo], direct: &[("Geo", &geo)], first_unique: 2 << 20, parts: None, tests: None, extracting: false }, &OPTS, Vec::new());
+    let out = pipeline::run_package_with(&app, Deps { all: &[&geo], direct: &[("Geo", &geo)], first_unique: 2 << 20, parts: None, tests: None, extracting: false, debug_info: None }, &OPTS, Vec::new());
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     assert_eq!(out.printed, "4\n");
 }
@@ -163,3 +162,151 @@ fn an_update_of_one_field_by_a_pun_is_a_rows_tail_and_not_an_update() {
     assert!(!out.is_empty());
 }
 
+
+/// Two records with a field of one name, `A` and `B`, both with `name`.
+const TWO: &str = "record A = { name : String }\nrecord B = { name : String, age : Int }\n\n";
+
+#[test]
+fn records_may_share_a_field_name() {
+    // built and matched through the constructor, which says which
+    assert_eq!(
+        result(&format!("{TWO}a = A {{ name = \"a\" }}\nb = B {{ name = \"b\", age = 3 }}\n\nage : (b : B) -> Int\nage (B {{ age = n }}) = n\n\n(age b, a.name, b.name)")),
+        "(3, \"a\", \"b\") : (Int, String, String)"
+    );
+    // read and updated by the type of what is read or updated
+    let both = "rename : (b : B) -> B\nrename b = { b | name = \"z\" }\n\n\
+                retitle : (a : A) -> A\nretitle a = { a | name = \"y\" }\n\n";
+    assert_eq!(
+        result(&format!("{TWO}{both}((rename (B {{ name = \"b\", age = 3 }})).name, (retitle (A {{ name = \"a\" }})).name)")),
+        "(\"z\", \"y\") : (String, String)"
+    );
+    // its type found later in the definition is soon enough to read it
+    let later = "first : (b : B) -> String\nfirst b = let read = \\v -> v.name in read b\n\n";
+    assert_eq!(result(&format!("{TWO}{later}first (B {{ name = \"q\", age = 1 }})")), "\"q\" : String");
+    // an update that names a field only one of them has is that one's
+    assert_eq!(result(&format!("{TWO}{{ B {{ name = \"b\", age = 3 }} | age = 4 }}")), "B \"b\" 4 : B");
+    // and the records may be declared after what reads them, or in another
+    // module
+    let after = "older : (b : B) -> B\nolder b = { b | age = b.age + 1, name = b.name }\n\n\
+                 record A = { name : String, age : Int }\nrecord B = { name : String, age : Int }\n\n\
+                 (older (B { name = \"n\", age = 1 })).age";
+    assert_eq!(result(after), "2 : Int");
+}
+
+#[test]
+fn a_shared_field_whose_record_is_not_known_asks_which() {
+    let read = rejects(&format!("{TWO}f b = b.name\n\n1"));
+    assert_eq!(read[0], "ambiguous `name`: 2 of the candidates in scope fit here: which one is meant?", "{read:?}");
+    let out = pipeline::run(&format!("{TWO}f b = b.name\n\n1"), &OPTS);
+    let help = out.diagnostics[0].help.join("\n");
+    assert!(help.contains("A.name : (self : [0..1] A) -> String") && help.contains("as `A.name`"), "{help}");
+    let update = rejects(&format!("{TWO}f b = {{ b | name = \"q\" }}\n\n1"));
+    assert_eq!(update[0], "which record this updates is not known here: A, B have the fields it names: the type of what is updated is not worked out yet", "{update:?}");
+    // an annotation says
+    assert_eq!(result(&format!("{TWO}f b = {{ (b : A) | name = \"q\" }}\n\n(f (A {{ name = \"p\" }})).name")), "\"q\" : String");
+    // and what is neither is said to be
+    assert_eq!(
+        rejects(&format!("{TWO}f : (n : Int) -> Int\nf n = {{ n | name = \"q\" }}\n\n1")),
+        ["`Int` is not a record with the fields this updates: updates a field that A, B have"]
+    );
+    assert!(rejects(&format!("{TWO}f : (n : Int) -> String\nf n = n.name\n\n1"))[0].starts_with("no `name` in scope has the type needed here"));
+}
+
+const GEOMETRY: &str = "@pub\nrecord Point = { x : Int, y : Int }\n\n@pub\nmake : (n : Int) -> Point\nmake n = Point { x = n, y = n + 1 }\n";
+
+/// What a package `App` of `root` and a module `Geometry` evaluates its
+/// root's expression to, which must check.
+fn with_geometry(root: &str, geometry: &str) -> String {
+    let out = pipeline::run_package(&package(root, &[("Geometry", geometry)]), &OPTS, Vec::new());
+    assert!(out.diagnostics.is_empty(), "{root}\n{:#?}", diags(&out));
+    match &out.evaluation {
+        Some(Evaluation::Value(v)) => v.clone(),
+        other => panic!("{root}\nran to {other:?}"),
+    }
+}
+
+#[test]
+fn a_record_of_another_module_is_read_however_it_is_named() {
+    // its type brought in, or every name of its module, or none
+    for using in ["use Geometry (Point, make)\n\n", "use Geometry\n\n", "use Geometry (make)\n\n", "use Geometry as G\n\n"] {
+        let (point, make) = if using.contains(" as G") { ("G.Point", "G.make") } else { ("Geometry.Point", "Geometry.make") };
+        let root = format!(
+            "{using}sum : (p : [] {point}) -> Int\nsum p = p.x + p.y\n\n\
+             swap : (p : {point}) -> {point}\nswap p = {{ p | x = p.y, y = p.x }}\n\n\
+             first : (p : {point}) -> Int\nfirst ({point} {{ x = a }}) = a\n\n\
+             (sum ({point} {{ x = 1, y = 2 }}), (swap ({make} 3)).x, first ({make} 5), ({make} 7).y)\n"
+        );
+        assert_eq!(with_geometry(&root, GEOMETRY), "(3, 4, 5, 8)", "{using}");
+    }
+}
+
+#[test]
+fn a_record_another_module_keeps_to_itself_is_not_read() {
+    let geometry = "record Hidden = { secret : Int }\n\n@pub\nhide : (n : Int) -> Hidden\nhide n = Hidden { secret = n }\n\n@pub\nanswer : Int\nanswer = 1\n";
+    let out = pipeline::run_package(&package("use Geometry (hide)\n\n(hide 3).secret\n", &[("Geometry", geometry)]), &OPTS, Vec::new());
+    assert_eq!(diags(&out), ["no record in scope has the field secret: reads a record's fields, which this does not name"]);
+    let out = pipeline::run_package(&package("use Geometry (hide)\n\n{ hide 3 | secret = 1 }\n", &[("Geometry", geometry)]), &OPTS, Vec::new());
+    assert_eq!(diags(&out), ["no record in scope has the field secret: updates a record's fields, which this does not name"]);
+}
+
+#[test]
+fn records_of_two_modules_may_share_a_field_name() {
+    let people = "@pub\nrecord Person = { name : String, age : Int }\n";
+    let root = "use People (Person)\n\nrecord Pet = { name : String }\n\n\
+                greet : (p : Person) -> String\ngreet p = p.name\n\n\
+                call : (p : Pet) -> Pet\ncall p = { p | name = p.name ++ \"!\" }\n\n\
+                (greet (Person { name = \"Ada\", age = 36 }), (call (Pet { name = \"Rex\" })).name)\n";
+    let out = pipeline::run_package(&package(root, &[("People", people)]), &OPTS, Vec::new());
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    assert!(matches!(&out.evaluation, Some(Evaluation::Value(v)) if v == "(\"Ada\", \"Rex!\")"), "{:?}", out.evaluation);
+}
+
+#[test]
+fn a_record_of_another_package_is_read_built_matched_and_updated() {
+    let lib = PackageSource {
+        name: "Geo".into(),
+        version: None,
+        linear: false,
+        modules: vec![ModuleFile { path: Vec::new(), file: "Geo/src/Lib.idl".into(), text: format!("{GEOMETRY}\n@pub\nrecord City = {{ name : String, size : Int }}\n") }],
+    };
+    let compiled = pipeline::compile_package_with(&lib, Deps { all: &[], direct: &[], first_unique: 1 << 20, parts: None, tests: None, extracting: false, debug_info: None }, &OPTS);
+    assert!(compiled.diagnostics.is_empty(), "{:#?}", diags(&compiled));
+    let geo: CompiledPackage = compiled.checked.and_then(|c| c.compiled).expect("compiled");
+    let run = |root: &str| {
+        let app = PackageSource {
+            name: "App".into(),
+            version: None,
+            linear: false,
+            modules: vec![ModuleFile { path: Vec::new(), file: "App/src/Main.idl".into(), text: root.into() }],
+        };
+        let deps = Deps { all: &[&geo], direct: &[("Geo", &geo)], first_unique: 2 << 20, parts: None, tests: None, extracting: false, debug_info: None };
+        let out = pipeline::run_package_with(&app, deps, &OPTS, Vec::new());
+        assert!(out.diagnostics.is_empty(), "{root}\n{:#?}", diags(&out));
+        match &out.evaluation {
+            Some(Evaluation::Value(v)) => v.clone(),
+            other => panic!("{root}\nran to {other:?}"),
+        }
+    };
+    // named in full, through the package
+    let full = "moved : (p : Geo.Point) -> Geo.Point\nmoved p = { p | x = p.x + 10 }\n\n\
+                first : (p : Geo.Point) -> Int\nfirst (Geo.Point { x = a }) = a\n\n\
+                (first (moved (Geo.Point { x = 1, y = 2 })), (Geo.make 4).y)\n";
+    assert_eq!(run(full), "(11, 5)");
+    // or brought in, beside a record of its own with a field of the same name
+    let own = "use Geo (City, make)\n\nrecord Street = { name : String }\n\n\
+               renamed : (c : City) -> City\nrenamed c = { c | name = \"Rome\" }\n\n\
+               ((renamed (City { name = \"Roma\", size = 3 })).name, (Street { name = \"Via\" }).name, (make 1).x)\n";
+    assert_eq!(run(own), "(\"Rome\", \"Via\", 1)");
+}
+
+#[test]
+fn records_with_parameters_may_share_a_field_name() {
+    let boxes = "record Box (a : Type) = { item : a }\nrecord Tagged (a : Type) = { item : a, tag : String }\n\n";
+    // an update may change what a parameter is, as it may of one record
+    let src = format!(
+        "{boxes}relabel : (t : Tagged Int) -> Tagged String\nrelabel t = {{ t | item = \"seven\" }}\n\n\
+         unbox : (b : Box Int) -> Int\nunbox b = b.item\n\n\
+         ((relabel (Tagged {{ item = 7, tag = \"t\" }})).item, unbox (Box {{ item = 3 }}), {{ Box {{ item = 1 }} | item = 2 }})"
+    );
+    assert_eq!(result(&src), "(\"seven\", 3, Box 2) : (String, Int, Box Int)");
+}

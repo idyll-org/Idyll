@@ -55,9 +55,28 @@ fn commas<T: fmt::Display>(xs: &[T]) -> String {
 
 /// `(values; continuations)`, with the continuations' representation
 /// written: they are `ptr`, as every continuation is.
-fn params(values: &[Binder], conts: &[String]) -> String {
+fn params(names: &Names, values: &[Binder], conts: &[String]) -> String {
     let conts: Vec<String> = conts.iter().map(|k| format!("{k}: ptr")).collect();
-    format!("({}; {})", commas(values), conts.join(", "))
+    format!("({}; {})", binders(names, values), conts.join(", "))
+}
+
+/// A binder, with what the source calls it if `names` says:
+/// `x: i64 @"count" "Int"`.
+fn binder(names: &Names, b: &Binder) -> String {
+    match names.binders.get(&b.name) {
+        Some(shown) if shown.ty.is_empty() => format!("{b} @{}", string(&shown.name)),
+        Some(shown) => format!("{b} @{} {}", string(&shown.name), string(&shown.ty)),
+        None => b.to_string(),
+    }
+}
+
+fn binders(names: &Names, bs: &[Binder]) -> String {
+    bs.iter().map(|b| binder(names, b)).collect::<Vec<_>>().join(", ")
+}
+
+/// ` @"name"`, what the source calls a declaration or a method, if it says.
+fn title(shown: Option<&String>) -> String {
+    shown.map_or_else(String::new, |name| format!(" @{}", string(name)))
 }
 
 /// A character as Cut's text reads it back, and as the Cut back end
@@ -82,11 +101,22 @@ fn string(s: &str) -> String {
     out
 }
 
-struct Printer {
+/// How many levels a line is indented at most: what nests deeper is written
+/// at this depth, as the parser reads it all the same.  A list literal nests
+/// a binder for each element, `μ̃ x.` in `μ̃ y.`, and a line for each,
+/// indented one level more than the last, would make the text of one of
+/// thousands quadratic in its length.  (No program of the Cut corpus nests
+/// this deep.)
+pub const DEEPEST: usize = 64;
+
+struct Printer<'p> {
     out: String,
+    names: &'p Names,
+    /// each source's symbol, by its place among the program's
+    sources: &'p [String],
 }
 
-impl Printer {
+impl Printer<'_> {
     fn producer(&mut self, p: &Producer, indent: usize) {
         match p {
             Producer::Var(x) => self.out.push_str(x),
@@ -129,7 +159,8 @@ impl Printer {
                         self.out.push(';');
                     }
                     self.line(indent + 1);
-                    write!(self.out, "{}{}{} =>", m.name, params(&m.params, &m.conts), row(&m.row)).unwrap();
+                    let shown = m.conts.first().and_then(|k| self.names.methods.get(k));
+                    write!(self.out, "{}{}{}{} =>", m.name, title(shown), params(self.names, &m.params, &m.conts), row(&m.row)).unwrap();
                     self.nested(&m.body, indent + 2);
                 }
                 self.line(indent);
@@ -173,7 +204,7 @@ impl Printer {
             Consumer::Var(k) => self.out.push_str(k),
             Consumer::Halt => self.out.push_str("halt"),
             Consumer::MuTilde(x, s) => {
-                write!(self.out, "μ̃ {x}.").unwrap();
+                write!(self.out, "μ̃ {}.", binder(self.names, x)).unwrap();
                 self.nested(s, indent + 1);
             }
             Consumer::Case(arms) => {
@@ -188,7 +219,7 @@ impl Printer {
                         None => self.out.push_str("#tuple"),
                     }
                     if !arm.fields.is_empty() || arm.ctor.is_none() {
-                        write!(self.out, "({})", commas(&arm.fields)).unwrap();
+                        write!(self.out, "({})", binders(self.names, &arm.fields)).unwrap();
                     }
                     self.out.push_str(" =>");
                     self.nested(&arm.body, indent + 2);
@@ -209,9 +240,13 @@ impl Printer {
         self.statement(s, indent);
     }
 
+    /// A new line, indented `indent` levels, or [`DEEPEST`] if that is
+    /// fewer.
     fn line(&mut self, indent: usize) {
         self.out.push('\n');
-        self.out.push_str(&"  ".repeat(indent));
+        for _ in 0..indent.min(DEEPEST) {
+            self.out.push_str("  ");
+        }
     }
 
     fn statement(&mut self, s: &Statement, indent: usize) {
@@ -232,7 +267,7 @@ impl Printer {
                 self.call(args, conts, indent);
             }
             Statement::Let(x, p, body) => {
-                write!(self.out, "let {x} = ").unwrap();
+                write!(self.out, "let {} = ", binder(self.names, x)).unwrap();
                 self.producer(p, indent);
                 self.out.push_str(" in");
                 self.nested(body, indent);
@@ -242,17 +277,24 @@ impl Printer {
                 self.call(args, std::slice::from_ref(c), indent);
             }
             Statement::Error(msg) => write!(self.out, "error {}", string(msg)).unwrap(),
+            Statement::At(at, s) => {
+                match self.sources.get(at.source as usize) {
+                    Some(source) => write!(self.out, "@{source}:{}-{} ", at.start, at.end).unwrap(),
+                    None => write!(self.out, "@#{}:{}-{} ", at.source, at.start, at.end).unwrap(),
+                }
+                self.statement(s, indent);
+            }
             Statement::Handle(h) => {
                 self.out.push_str("handle {");
                 for c in &h.clauses {
                     self.line(indent + 1);
-                    write!(self.out, "{}{} =>", c.op, params(&c.params, &[c.resumption.clone(), c.cont.clone()])).unwrap();
+                    write!(self.out, "{}{} =>", c.op, params(self.names, &c.params, &[c.resumption.clone(), c.cont.clone()])).unwrap();
                     self.nested(&c.body, indent + 2);
                     self.out.push(';');
                 }
                 let (x, k, body) = &h.ret;
                 self.line(indent + 1);
-                write!(self.out, "return{} =>", params(std::slice::from_ref(x), std::slice::from_ref(k))).unwrap();
+                write!(self.out, "return{} =>", params(self.names, std::slice::from_ref(x), std::slice::from_ref(k))).unwrap();
                 self.nested(body, indent + 2);
                 self.line(indent);
                 write!(self.out, "}} in μ {}.", h.body_cont).unwrap();
@@ -275,6 +317,14 @@ pub fn program(p: &Program) -> String {
     for e in &p.exports {
         writeln!(out, "export {:?} = {} -> {}", e.name, e.symbol, e.result).unwrap();
     }
+    if !p.sources.is_empty() {
+        out.push('\n');
+        for s in &p.sources {
+            writeln!(out, "source {} = {}", s.symbol, string(&s.path)).unwrap();
+        }
+    }
+    let sources: Vec<String> = p.sources.iter().map(|s| s.symbol.to_string()).collect();
+    let printer = || Printer { out: String::new(), names: &p.names, sources: &sources };
     for d in &p.datas {
         let vars = if d.rep_vars.is_empty() {
             String::new()
@@ -321,9 +371,9 @@ pub fn program(p: &Program) -> String {
         writeln!(out, "\neffect {} {{ {} }}", e.symbol, ops.join("; ")).unwrap();
     }
     for v in &p.vals {
-        let mut pr = Printer { out: String::new() };
+        let mut pr = printer();
         pr.nested(&v.body, 1);
-        writeln!(out, "\nval {} : {} ={}", v.symbol, v.rep, pr.out).unwrap();
+        writeln!(out, "\nval {}{} : {} ={}", v.symbol, title(p.names.decls.get(&v.symbol)), v.rep, pr.out).unwrap();
     }
     for d in &p.defs {
         let mut head = Vec::new();
@@ -334,9 +384,10 @@ pub fn program(p: &Program) -> String {
             head.push(d.effect_vars.iter().map(|(e, k)| format!("{e}: {k}")).collect::<Vec<_>>().join(", "));
         }
         let generics = if head.is_empty() { String::new() } else { format!(" <{}>", head.join("; ")) };
-        let mut pr = Printer { out: String::new() };
+        let mut pr = printer();
         pr.nested(&d.body, 1);
-        writeln!(out, "\ndef {}{generics} {}{} ={}", d.symbol, params(&d.params, &d.conts), row(&d.row), pr.out).unwrap();
+        let shown = title(p.names.decls.get(&d.symbol));
+        writeln!(out, "\ndef {}{shown}{generics} {}{} ={}", d.symbol, params(&p.names, &d.params, &d.conts), row(&d.row), pr.out).unwrap();
     }
     out
 }
@@ -372,6 +423,8 @@ mod tests {
             natives: vec![(Symbol::idyll("Prelude", "Console.putStr"), "Console.writeOutput".into())],
             effects: vec![],
             exports: vec![],
+            sources: vec![],
+            names: Names::default(),
             vals: vec![Val {
                 symbol: Symbol::idyll("App", "greeting"),
                 rep: Rep::Str,

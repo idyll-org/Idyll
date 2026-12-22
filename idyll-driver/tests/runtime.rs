@@ -154,14 +154,40 @@ fn a_program_runs_where_idyll_was_started() {
     let out = idyll(&caller, &dir, &["run", root.to_str().unwrap()]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(logged(&dir, "cwd"), [caller.display().to_string()]);
-    // the Cut, named whole, from somewhere that is neither
+    // the Cut, named whole, kept in the package's `target` (where Glade
+    // keeps what it compiles it to) and not where it runs
     let argv = logged(&dir, "argv");
     assert_eq!(argv.len(), 1, "{argv:?}");
     let file = PathBuf::from(argv[0].split(' ').next_back().unwrap());
-    assert!(file.is_absolute() && file.ends_with("program.cut"), "{argv:?}");
-    assert!(!file.starts_with(&caller) && !file.starts_with(&root), "{argv:?}");
+    assert!(file.is_absolute() && file.ends_with("Hello.run.cut"), "{argv:?}");
+    assert!(file.starts_with(root.join("target/debug/cut")), "{argv:?}");
     // and nothing a run of the program keeps is left where it ran
     assert_eq!(std::fs::read_dir(&caller).unwrap().count(), 0);
+}
+
+#[test]
+fn a_program_run_again_unchanged_gives_glade_the_cut_it_kept() {
+    let dir = scratch("again");
+    let root = package(&dir, "Hello", HELLO);
+    let run = || {
+        let out = idyll(&root, &dir, &["run"]);
+        assert!(out.status.success(), "{}", text(&out.stderr));
+        assert_eq!(text(&out.stdout), "ran\n");
+    };
+    run();
+    let argv = logged(&dir, "argv");
+    let file = PathBuf::from(argv[0].split(' ').next_back().unwrap());
+    let written = std::fs::metadata(&file).unwrap().modified().unwrap();
+    run();
+    let argv = logged(&dir, "argv");
+    assert_eq!(argv.len(), 2, "{argv:?}");
+    assert_eq!(argv[0], argv[1], "the same file");
+    assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), written, "not written again");
+    // a change is lowered again, into the same file
+    write(&root.join("src/Main.idl"), &HELLO.replace("main u =", "main v ="));
+    run();
+    let argv = logged(&dir, "argv");
+    assert_eq!(argv[2], argv[0]);
 }
 
 #[test]
@@ -324,4 +350,29 @@ fn needs_runtimes_a_program_opens_a_relative_path_where_it_was_started() {
         assert!(out.status.success(), "release {release}: {}", text(&out.stderr));
         assert!(text(&out.stdout).contains("read from here\n"), "release {release}: {}", text(&out.stdout));
     }
+}
+
+#[test]
+fn an_unchanged_release_run_neither_lowers_nor_builds_again() {
+    let dir = scratch("release-again");
+    let root = package(&dir, "Hello", HELLO);
+    let run = || {
+        let out = idyll(&root, &dir, &["run", "--release"]);
+        let stderr = text(&out.stderr);
+        assert!(out.status.success(), "{stderr}");
+        stderr.lines().any(|l| l.trim_start().starts_with("Lowering Hello to Cut"))
+    };
+    assert!(run(), "lowered");
+    assert_eq!(logged(&dir, "argv").len(), 1, "and built");
+    // the executable is up to date: no Cut is wanted for it
+    std::fs::remove_file(root.join("target/release/cut/Hello.cut")).unwrap();
+    assert!(!run(), "not lowered again");
+    assert_eq!(logged(&dir, "argv").len(), 1, "nor built");
+    assert_eq!(logged(&dir, "exe-argv").len(), 2, "but run");
+    // and it is built again from the Cut kept, when the executable goes
+    std::fs::remove_file(root.join("target/release/native/Hello")).unwrap();
+    assert!(run(), "lowered: the Cut was removed above");
+    std::fs::remove_file(root.join("target/release/native/Hello")).unwrap();
+    assert!(!run(), "not lowered: it was kept");
+    assert_eq!(logged(&dir, "argv").len(), 3, "built twice more");
 }

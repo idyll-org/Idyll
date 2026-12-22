@@ -90,6 +90,35 @@ pub fn build(entry: &Path, profile: Profile, opts: &Options) -> BuildOutput {
     build_resolved(entry, profile, opts, &mut resolver)
 }
 
+/// [`build`], to be debugged (`idyll build --debug-info`, and what `idyll
+/// dap` runs): every package of it from its files, which its Cut then says
+/// where each step was written in, and what the source calls its names
+/// (`docs/DEBUGGER.md`). Nothing is read from or kept in the incremental
+/// cache, which holds what a build not to be debugged compiled.
+pub fn build_debuggable(entry: &Path, profile: Profile, opts: &Options) -> BuildOutput {
+    let lock_dir = crate::lock::dir_for(entry);
+    let mut resolver = crate::package::Resolver::for_entry(&lock_dir);
+    let graph = match discover_with(&[entry], &mut resolver) {
+        Ok(g) => g,
+        Err(d) => return BuildOutput::failed(d),
+    };
+    let package = target_of(&graph, graph.root());
+    let _ = profile;
+    let compiled = compile_graph_debugged(&graph, opts, None, None, None, true);
+    let root = graph.root();
+    BuildOutput {
+        program: program_of(&graph, &compiled, root),
+        problem: None,
+        reported: compiled.reported,
+        package,
+        compiled: compiled.compiled,
+        // None: its Cut has positions and names a plain build's has not, so
+        // the Cut cache, keyed by this, must neither give it a plain build's
+        // Cut nor keep its own for a plain build to take.
+        fingerprint: None,
+    }
+}
+
 /// The package at `entry` built to run its tests, those `tests` selects
 /// (`idyll test`): what runs is `Std.Test`'s runner over them, in order.
 pub fn build_tests(entry: &Path, profile: Profile, opts: &Options, tests: &pipeline::TestSelection) -> BuildOutput {
@@ -368,13 +397,23 @@ fn compile_graph_with(
     tests: Option<&pipeline::TestSelection>,
     skip: Option<usize>,
 ) -> Compiled {
+    compile_graph_debugged(graph, opts, cache, tests, skip, false)
+}
+
+/// [`compile_graph_with`]; with `debug_info`, every package built to be
+/// debugged (see [`build_debuggable`]).
+fn compile_graph_debugged(
+    graph: &PackageGraph,
+    opts: &Options,
+    cache: Option<&Cache>,
+    tests: Option<&pipeline::TestSelection>,
+    skip: Option<usize>,
+    debug_info: bool,
+) -> Compiled {
     let n = graph.packages.len();
     let mut floors = vec![0usize; n];
     let mut packages: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
     let mut fingerprints = vec![0u64; n];
-    // Compiled without a diagnostic, and so did everything under it: only
-    // such a package is saved.
-    let mut clean = vec![false; n];
     let mut compiled = Vec::new();
     let mut reported = Vec::new();
     // Each package's uniques start above every package compiled before it,
@@ -416,8 +455,11 @@ fn compile_graph_with(
         let testing = tests.filter(|_| pid == graph.root());
         let reused = cache.filter(|_| testing.is_none()).and_then(|c| c.load(&idents[pid], fingerprint));
         let cp = match reused {
-            Some(cp) => {
-                clean[pid] = true;
+            Some((cp, (warnings, sources))) => {
+                // what compiling it said, said again
+                if !warnings.is_empty() {
+                    reported.push(Reported { package: pkg.name.clone(), diagnostics: warnings, sources });
+                }
                 cp
             }
             None => {
@@ -446,6 +488,7 @@ fn compile_graph_with(
                     parts: parts.as_ref().map(|p| p as &dyn pipeline::PartStore),
                     tests: testing,
                     extracting: false,
+                    debug_info: debug_info.then_some(pkg.root.as_path()),
                 };
                 // Every package is compiled as a program, its `main` to be
                 // run, whether or not it is the one asked for: what a
@@ -454,15 +497,8 @@ fn compile_graph_with(
                 let out = pipeline::check_package_with(&pkg.source(), deps, opts, true);
                 compiled.push(pkg.name.clone());
                 let has_errors = out.has_errors();
-                let quiet = out.diagnostics.is_empty();
                 let cp = out.checked.and_then(|c| c.compiled);
-                if !quiet {
-                    reported.push(Reported {
-                        package: pkg.name.clone(),
-                        diagnostics: out.diagnostics,
-                        sources: out.sources,
-                    });
-                }
+                let said = (out.diagnostics, out.sources);
                 let cp = match cp {
                     Some(cp) if !has_errors => cp,
                     // Its slot too: what it would have named its things with,
@@ -470,15 +506,22 @@ fn compile_graph_with(
                     failed => {
                         let end = failed.map_or(0, |cp| cp.uniques.end);
                         floor = incremental::align(end.max(floor + 1));
+                        if !said.0.is_empty() {
+                            reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
+                        }
                         continue;
                     }
                 };
-                clean[pid] = quiet && pkg.deps.iter().all(|&d| clean[d]);
-                if clean[pid]
-                    && testing.is_none()
+                // Saved with no error, warnings and all: they are said again
+                // when it is read back. (A dependency with an error is never
+                // read back, nor is this compiled against it.)
+                if testing.is_none()
                     && let Some(cache) = cache
                 {
-                    cache.store(&idents[pid], &cp, fingerprint);
+                    cache.store(&idents[pid], &cp, &said, fingerprint);
+                }
+                if !said.0.is_empty() {
+                    reported.push(Reported { package: pkg.name.clone(), diagnostics: said.0, sources: said.1 });
                 }
                 cp
             }

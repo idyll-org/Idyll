@@ -10,6 +10,8 @@
 //! runs the passes, and `main.rs` is the `idyllic` command.  The REPL is not
 //! here: it is the `idyll` command, in idyll-driver/.
 
+mod derive;
+mod macros;
 pub mod extract;
 pub mod inspect;
 pub mod runtime;

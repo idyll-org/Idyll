@@ -58,6 +58,9 @@ pub struct Running {
     pub live: bool,
     /// how long it may run before it is stopped; `None`, as long as it likes
     pub timeout: Option<Duration>,
+    /// what the runtime is told besides, before the program's file: Glade's
+    /// `--profile-to FILE`, `--sample-every N`, `--sample-hz HZ`
+    pub flags: Vec<String>,
 }
 
 /// What running a program came to.
@@ -176,6 +179,13 @@ fn build_line(line: &str) -> bool {
         && ["Lowering ", "Linking ", "Reusing ", "Compiling ", "Finished ", "Building "].iter().any(|w| t.starts_with(w))
 }
 
+/// Whether a line a runtime writes to standard error is its account of the
+/// profile it sampled (Glade's `profile: 1204 samples of time`, `Profile
+/// FILE`), not the program's: what `--profile-to` adds to a run.
+fn profile_line(line: &str) -> bool {
+    line.starts_with("profile: ") || (line.starts_with(' ') && line.trim_start().starts_with("Profile "))
+}
+
 /// What a run that never started came to.
 fn failed(why: String) -> Ran {
     Ran { outcome: Outcome::Failed(why), printed: String::new(), errors: String::new() }
@@ -188,17 +198,26 @@ pub fn run(cut: &str, how: &Running) -> Ran {
     if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, cut)) {
         return failed(format!("could not write the program's Cut: {e}"));
     }
+    let ran = run_file(&file, how);
+    let _ = std::fs::remove_dir_all(&dir);
+    ran
+}
+
+/// [`run`], of a program of Cut already written to `file`, which is left
+/// where it is: a runtime keeps what it builds of it beside it (Glade's
+/// image, under `target/cut/`), and a later run of the same file reuses that
+/// instead of building it again. `file` is named whole, since the program
+/// runs in the directory `idyll` runs in.
+pub fn run_file(file: &Path, how: &Running) -> Ran {
     let mut cmd = Command::new(executable(how.runtime));
-    cmd.arg("run").arg(&file);
+    cmd.arg("run").args(&how.flags).arg(absolute(file.to_path_buf()));
     if !how.args.is_empty() {
         cmd.arg("--").args(&how.args);
     }
-    let ran = match spawned(cmd, how) {
+    match spawned(cmd, how) {
         Ok(child) => watched(child, how),
         Err(e) => failed(missing(how.runtime, e)),
-    };
-    let _ = std::fs::remove_dir_all(&dir);
-    ran
+    }
 }
 
 /// Run an executable Silo built of a program of Cut (see [`build`]), as
@@ -306,8 +325,10 @@ fn watched(mut child: std::process::Child, how: &Running) -> Ran {
         Some(before) => before.to_string(),
         None => printed,
     };
-    // standard error without the runtime's account of a build
-    let mut lines: Vec<&str> = err.lines().filter(|l| !build_line(l)).collect();
+    // standard error without the runtime's account of a build, or of a
+    // profile it sampled, which is said after the program's own
+    let sampled: Vec<&str> = err.lines().filter(|l| profile_line(l)).collect();
+    let mut lines: Vec<&str> = err.lines().filter(|l| !build_line(l) && !profile_line(l)).collect();
     let outcome = match status {
         None if how.timeout.is_some_and(|t| started.elapsed() >= t) => Outcome::TimedOut(how.timeout.expect("checked")),
         None => Outcome::Failed(format!("{} did not finish", how.runtime.name())),
@@ -341,6 +362,7 @@ fn watched(mut child: std::process::Child, how: &Running) -> Ran {
             }
         }
     };
+    lines.extend(sampled);
     let mut errors = lines.join("\n");
     if !errors.is_empty() {
         errors.push('\n');
@@ -366,6 +388,13 @@ pub fn build(cut: &str, runtime: Runtime, dir: &Path, name: &str) -> Result<Path
 /// Silo builds for another system. With no target, or this system's, it is
 /// [`build`].
 pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Option<&str>) -> Result<PathBuf, String> {
+    build_guided(cut, runtime, dir, name, target, None)
+}
+
+/// [`build_for`], guided by the profile `guide` names, where it names one:
+/// what Silo's `--profile-use` makes of a training run's profile (see
+/// [`train`]). Only Silo is guided by one.
+pub fn build_guided(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Option<&str>, guide: Option<&Path>) -> Result<PathBuf, String> {
     let dir = absolute(dir.to_path_buf());
     let target = target.filter(|t| Some(*t) != host_target());
     if let Some(t) = target {
@@ -383,6 +412,9 @@ pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Op
     cmd.arg("build");
     if let Some(t) = target {
         cmd.args(["--target", t]);
+    }
+    if let Some(profile) = guide.filter(|_| runtime == Runtime::Silo) {
+        cmd.arg("--profile-use").arg(absolute(profile.to_path_buf()));
     }
     let out = cmd.arg(&file).current_dir(&dir).output().map_err(|e| missing(runtime, e))?;
     if !out.status.success() {
@@ -403,6 +435,27 @@ pub fn build_for(cut: &str, runtime: Runtime, dir: &Path, name: &str, target: Op
         Runtime::Glade => dir.join(format!("{name}.cut")),
     };
     Ok(made)
+}
+
+/// A training run: the program `cut`, as `name`, built by Silo counted (in
+/// `dir`, as [`build`] builds it), run with `args` -- in the directory
+/// `idyll` runs in, talking to the real standard streams -- and what it did
+/// merged into the profile `to`, which a later build is guided by
+/// ([`build_guided`]). Answers the program's exit status. What Silo says of
+/// the build, on standard error, is said too.
+pub fn train(cut: &str, dir: &Path, name: &str, to: &Path, args: &[String]) -> Result<i32, String> {
+    let dir = absolute(dir.to_path_buf());
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file = dir.join(format!("{name}.cut"));
+    std::fs::write(&file, cut).map_err(|e| e.to_string())?;
+    let runtime = Runtime::Silo;
+    let mut cmd = Command::new(executable(runtime));
+    cmd.arg("run").arg("--train").arg(absolute(to.to_path_buf())).arg(&file);
+    if !args.is_empty() {
+        cmd.arg("--").args(args);
+    }
+    let status = cmd.status().map_err(|e| missing(runtime, e))?;
+    Ok(status.code().unwrap_or(1))
 }
 
 /// The systems Silo builds for, by their triples (Rust's, which `silo
@@ -492,7 +545,18 @@ fn emitted(cut: &str, what: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Runtime, TARGETS, built_name, host_target, refused, unknown_target};
+    use super::{Runtime, TARGETS, build_line, built_name, host_target, profile_line, refused, unknown_target};
+
+    /// What Glade says of a profile it sampled is told from the program's
+    /// own errors, whose last line says why a run failed.
+    #[test]
+    fn a_runtime_account_of_its_profile_is_not_the_program_s() {
+        assert!(profile_line("profile: 283 samples of time"));
+        assert!(profile_line("     Profile /tmp/app/out.folded"));
+        assert!(!profile_line("Profile of a user, printed by the program"));
+        assert!(!profile_line("error: index out of bounds"));
+        assert!(!build_line("     Profile /tmp/app/out.folded"));
+    }
 
     #[test]
     fn what_is_built_is_named_as_its_system_names_it() {
