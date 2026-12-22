@@ -2457,21 +2457,16 @@ caseOf t ctx scrutinee clauses expected =
 
 -- `\(a, b) -> ..`, `let (a, b) = f x in ..`: with nothing yet to say what
 -- is matched, it is of the data type of the constructor its patterns start
--- with, its parameters to be worked out.
+-- with, its parameters to be worked out; and so is a part of it that nothing
+-- has said, `case (a, b) of (Just x, y)` where `a` and `b` are a lambda's,
+-- each clause saying what it can.
 refineScrutinee : (t : Tc) -> (ctx : Ctx) -> (sty : Value) -> (clauses : List HClause) -> () ! Checks
-refineScrutinee t ctx sty clauses = case force t sty of
-  VFlex m sp -> (case firstConPattern clauses of
-    Just p -> refineToPattern t ctx sty p
-    Nothing -> ())
-  _ -> ()
-
--- The first pattern of the first clause whose first pattern is a
--- constructor's.
-firstConPattern : (cs : List HClause) -> Maybe HPat
-firstConPattern Nil = Nothing
-firstConPattern (c :: rest) = case clausePats c of
-  p :: ps -> (case peel p of { HPCon x us args -> Just p; _ -> firstConPattern rest })
-  Nil -> firstConPattern rest
+refineScrutinee t ctx sty Nil = ()
+refineScrutinee t ctx sty (c :: rest) =
+  let _ = (case clausePats c of
+    p :: ps -> (case peel p of { HPCon x us args -> refineToPattern t ctx sty p; _ -> () })
+    Nil -> ()) in
+  refineScrutinee t ctx sty rest
 
 -- What is matched against `pat`, of type `ty`, where nothing else has said
 -- what that is (`\(a, (b, c)) -> ..`): of the data type of the constructor
