@@ -277,6 +277,12 @@ struct Renamer {
     /// checker): in a type they are what their names mean, though a value
     /// of the same name is bound nearer, as a pattern's may be.
     type_vars: HashSet<usize>,
+    /// The values a pattern binds, outside an implicit one (`{c}`, which
+    /// binds what the signature's variable is): in a type, these do not
+    /// hide a type variable of their name.
+    pattern_values: HashSet<usize>,
+    /// whether the pattern being bound is inside an implicit one
+    in_implicit_pattern: bool,
     /// each effect's operations, by its unique: naming the effect in a `use`
     /// brings them too
     effect_ops: HashMap<usize, Vec<(String, usize)>>,
@@ -647,6 +653,8 @@ impl Renamer {
             linear: false,
             in_type: false,
             type_vars: HashSet::new(),
+            pattern_values: HashSet::new(),
+            in_implicit_pattern: false,
             effect_ops: HashMap::new(),
             package: package.to_string(),
             modules: Vec::new(),
@@ -1146,7 +1154,7 @@ impl Renamer {
         // `(acc : m)` in an alternative `Just m -> ..` of a definition whose
         // signature quantifies over `m` is the type
         let found = match found {
-            Some(u) if self.in_type && !self.type_vars.contains(&u) => self
+            Some(u) if self.in_type && self.pattern_values.contains(&u) => self
                 .scopes
                 .iter()
                 .rev()
@@ -1980,9 +1988,15 @@ impl Renamer {
     /// Bind the names in a pattern, in order.
     fn bind_pattern(&mut self, p: &ast::LPat, names: &mut std::collections::VecDeque<Ident>) {
         match &p.node {
-            ast::Pat::Bind(param) => names.push_back(self.bind_name(&param.name)),
+            ast::Pat::Bind(param) => {
+                let x = self.bind_name(&param.name);
+                self.pattern_value(&x);
+                names.push_back(x);
+            }
             ast::Pat::As(x, q) => {
-                names.push_back(self.bind_name(x));
+                let x = self.bind_name(x);
+                self.pattern_value(&x);
+                names.push_back(x);
                 self.bind_pattern(q, names);
             }
             ast::Pat::Con(_, ps) | ast::Pat::Seq(ps) => ps.iter().for_each(|q| self.bind_pattern(q, names)),
@@ -1993,8 +2007,19 @@ impl Renamer {
                     pats.iter().for_each(|q| self.bind_pattern(q, names));
                 }
             }
-            ast::Pat::Implicit(_, q) => self.bind_pattern(q, names),
+            ast::Pat::Implicit(_, q) => {
+                let outer = std::mem::replace(&mut self.in_implicit_pattern, true);
+                self.bind_pattern(q, names);
+                self.in_implicit_pattern = outer;
+            }
             ast::Pat::Wild | ast::Pat::Lit(_) | ast::Pat::Dot(_) => {}
+        }
+    }
+
+    /// Note a value a pattern binds, unless it is in an implicit pattern.
+    fn pattern_value(&mut self, x: &Ident) {
+        if let (Some(u), false) = (x.unique, self.in_implicit_pattern) {
+            self.pattern_values.insert(u);
         }
     }
 

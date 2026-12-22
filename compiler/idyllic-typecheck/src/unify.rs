@@ -89,7 +89,7 @@ impl Checker {
                 let positive = self.positive_params.get(u).cloned().unwrap_or_default();
                 for (i, pair) in sa.iter().zip(sb).enumerate() {
                     let (Elim::App(x), Elim::App(y)) = pair else { unreachable!("all applications") };
-                    let fits = if positive.get(i) == Some(&true) {
+                    let fits = if positive.get(i) == Some(&true) && self.widens(x) && self.widens(y) {
                         self.subtype(l, x.clone(), y.clone())
                     } else {
                         self.unify(l, x.clone(), y.clone())
@@ -101,6 +101,18 @@ impl Checker {
                 true
             }
             _ => self.unify(l, actual, expected),
+        }
+    }
+
+    /// Whether subtyping looks inside a type: a function's, a computation's,
+    /// a universe, or one of a type that holds its parameters. Anything else
+    /// is unified as it is written, so that what is solved with it keeps
+    /// it, an instance by its name rather than what that unfolds to.
+    fn widens(&self, v: &Rc<Value>) -> bool {
+        match &*self.force(v.clone()) {
+            Value::Pi { .. } | Value::Comp(..) | Value::Type(_) => true,
+            Value::Opaque(u, _, _) => self.holds_its_params(*u),
+            _ => false,
         }
     }
 

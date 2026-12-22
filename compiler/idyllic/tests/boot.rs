@@ -364,7 +364,7 @@ const RENAME_CORNERS: &[&str] = &[
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
     // in a type, a type variable a signature quantifies over is not hidden
     // by a value of its name; in a term it is
-    "firstOr : {m : Type} -> m -> Maybe m -> m\nfirstOr d x = case x of\n  Just m -> (\\(acc : m) -> acc) m\n  Nothing -> d\nkeep : m -> Maybe m -> m\nkeep d x = case x of\n  Just m -> (m : m)\n  Nothing -> d\nsame : {n : Int} -> Int -> Int\nsame n = (n : Int)",
+    "firstOr : {m : Type} -> m -> Maybe m -> m\nfirstOr d x = case x of\n  Just m -> (\\(acc : m) -> acc) m\n  Nothing -> d\nkeep : m -> Maybe m -> m\nkeep d x = case x of\n  Just m -> (m : m)\n  Nothing -> d\nsame : {n : Int} -> Int -> Int\nsame n = (n : Int)\npair : {c : Type} -> (y : [] c) -> (c, c)\npair {c} y = dup {c} y\ndup : {a : Type} -> (y : [] a) -> (a, a)\ndup y = (y, y)",
 ];
 
 #[test]
