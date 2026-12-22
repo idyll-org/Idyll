@@ -14,6 +14,9 @@
 --                                each file's program checked, after the
 --                                prelude: its declarations' types, its
 --                                expression's, and its errors by kind
+--   IdyllBoot types --std --prelude PRELUDE FILES...
+--                                the same, each file checked as a module of
+--                                Std, which may declare natives
 --   IdyllBoot prelude-log --prelude PRELUDE
 --                                what of the prelude the checker leaves
 --                                unavailable, and any errors it finds there
@@ -126,7 +129,7 @@ dumpOne dump f (Ok src) = putStrLn (dump src)
 dumpOne dump f (Err e) = putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")
 
 usage : String
-usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc | types) --prelude PRELUDE FILES..."
+usage = "usage: IdyllBoot (tokens | parse) FILES... | IdyllBoot (rename | scc | types) --prelude PRELUDE FILES... | IdyllBoot types --std --prelude PRELUDE FILES..."
 
 main : () -> () ! Eff
 main () = case args () of
@@ -134,7 +137,8 @@ main () = case args () of
   "parse" :: files -> dumpAll parseDump files
   "rename" :: "--prelude" :: prelude :: files -> renameAll prelude files
   "scc" :: "--prelude" :: prelude :: files -> sccAll prelude files
-  "types" :: "--prelude" :: prelude :: files -> typesAll prelude files
+  "types" :: "--prelude" :: prelude :: files -> typesAll False prelude files
+  "types" :: "--std" :: "--prelude" :: prelude :: files -> typesAll True prelude files
   "prelude-log" :: "--prelude" :: prelude :: files -> preludeLogged prelude
   _ -> let _ = putErr (usage ++ "\n") in exit 2
 
@@ -162,17 +166,18 @@ sccAll prelude files = case readToString prelude of
 
 -- `src` renamed after the prelude, put in dependency order and checked,
 -- written out; `(error)` if it does not parse or rename.
-typesDump : (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (src : String) -> String ! {Mut, Div}
-typesDump base pre checked src = case parsedOf src of
+typesDump : (std : Bool) -> (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (src : String) -> String ! {Mut, Div}
+typesDump std base pre checked src = case parsedOf src of
   Refused -> "(error)"
   Parsed p -> (case renameModule base p of
     Nothing -> "(error)"
-    Just m -> checkProgram checked (getRef base.rNext) (sccModule pre m))
+    Just m -> checkProgram checked (getRef base.rNext) std (sccModule pre m))
 
 -- Each file checked after the prelude, which is checked once, as a
--- program of its own.
-typesAll : (prelude : String) -> (files : List String) -> () ! Eff
-typesAll prelude files = case readToString prelude of
+-- program of its own. With `--std`, each is checked as a module of Std,
+-- whose natives are taken at their word.
+typesAll : (std : Bool) -> (prelude : String) -> (files : List String) -> () ! Eff
+typesAll std prelude files = case readToString prelude of
   Err e -> let _ = putErr ("cannot read " ++ prelude ++ ": " ++ e ++ "\n") in exit 2
   Ok src -> (case (parsedOf src, parsedOf "") of
     (Parsed p, Parsed none) ->
@@ -181,7 +186,7 @@ typesAll prelude files = case readToString prelude of
         Just own ->
           let checked = checkPrelude (sccModule (PreludeOrder { poGroups = 0, poGroupOf = M.empty }) own) in
           let _ = (case preludeErrors checked of { Nil -> (); es -> putErr ("the prelude checks with errors: " ++ S.join ", " es ++ "\n") }) in
-          dumpAll (typesDump base (preludeOrder base own) checked) files
+          dumpAll (typesDump std base (preludeOrder base own) checked) files
         Nothing -> let _ = putErr ("the prelude " ++ prelude ++ " does not rename\n") in exit 2)
     _ -> let _ = putErr ("the prelude " ++ prelude ++ " does not parse\n") in exit 2)
 
