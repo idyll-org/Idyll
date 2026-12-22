@@ -401,7 +401,7 @@ fn spine(c: &Rc<Core>) -> (Rc<Core>, Vec<Rc<Core>>) {
                 args.push(a.clone());
                 c = f.clone();
             }
-            Core::Runtime(Note::Has(_), inner) => c = inner.clone(),
+            Core::Runtime(Note::Has(_) | Note::At(_), inner) => c = inner.clone(),
             _ => break,
         }
     }
@@ -850,7 +850,7 @@ impl Fn<'_, '_> {
                 }
             }
             Core::Runtime(Note::Has(_), inner) | Core::BoxIntro(inner) | Core::Unbox(inner) => self.tail(b, s, inner, dest),
-            Core::Runtime(Note::Forced, inner) => self.tail(b, s, inner, dest),
+            Core::Runtime(Note::Forced | Note::At(_), inner) => self.tail(b, s, inner, dest),
             _ => {
                 // a call of itself, in tail position: a loop
                 let (head, args) = spine(c);

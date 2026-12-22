@@ -34,7 +34,7 @@ fn diags(out: &pipeline::Output) -> Vec<String> {
 
 /// The package of macros these programs use.
 fn macros() -> CompiledPackage {
-    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[], direct: &[], first_unique: slot_start(0), parts: None, tests: None, extracting: false, debug_info: None };
     let out = pipeline::compile_package_with(&package("Macros", MACROS), deps, &OPTIONS);
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     out.checked.and_then(|c| c.compiled).expect("a package that checks is compiled")
@@ -44,7 +44,7 @@ fn macros() -> CompiledPackage {
 /// checked.
 fn compile(root: &str) -> (pipeline::Output, Option<CompiledPackage>, CompiledPackage) {
     let lib = macros();
-    let deps = Deps { all: &[&lib], direct: &[("Macros", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false };
+    let deps = Deps { all: &[&lib], direct: &[("Macros", &lib)], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None };
     let mut out = pipeline::check_package_with(&package("App", root), deps, &OPTIONS, true);
     let compiled = out.checked.take().and_then(|c| c.compiled);
     (out, compiled, lib)
