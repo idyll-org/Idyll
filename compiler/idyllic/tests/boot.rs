@@ -2134,6 +2134,33 @@ fn boot_resolves_packages_as_the_driver_does() {
     agree_on(boot(), &["resolve"], &[], &driver::resolve_cases(&t.dir, &t.repo), driver::resolve_case, trimmed);
 }
 
+/// What a build compiles to, held to the driver's (`pipeline::build`, then
+/// `lower_compiled` as `idyll build --emit cut` lowers it): the Cut of the
+/// program the root package is, byte for byte, or what stopped it, for a
+/// build of every package of the driver's tests' tree, every example of
+/// the repository and every benchmark. Std is compiled once, with the
+/// platform alone, every package after it against what its dependencies
+/// compiled to, a package of several parts a part at a time. What boot/
+/// does not do yet (a git dependency, a macro or derive written in Idyll,
+/// `@export`) is counted, `(unsupported ..)`.
+#[test]
+fn boot_builds_as_the_driver_does() {
+    let t = DriverTree::new("cut");
+    let cases = driver::cut_cases(&t.dir, &repo());
+    agree_on(boot(), &["cut"], &[], &cases, driver::cut_case, trimmed);
+}
+
+/// What a build does when it is run on Glade, held to what `idyll run`
+/// shows (the Cut lowered marked, run by Glade, its answer and its exit
+/// told from what it printed): what it printed, its answer, its status, for
+/// every example of the repository and every benchmark.
+#[test]
+fn boot_runs_as_the_driver_does() {
+    let t = DriverTree::new("run");
+    let cases = driver::repo_cases(&t.dir, &repo());
+    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), trimmed);
+}
+
 /// The driver's cases and what the driver makes of each, written to
 /// `$DRIVER_DIR/<pass>/` (`NAME.idl`, the case, and `NAME.want`), to run
 /// boot/ on by hand: `IdyllBoot <pass> *.idl`.
