@@ -15,9 +15,9 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program |
 | Parsing | `Parse.idl`, `Items.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 824 it refuses among them, and 71 corners |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 828 it refuses among them, and 71 corners |
 | Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 93 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1245 it checks (140 of them with Std as their dependency) and the 684 refused before it, and 75 corners; none is left `(unsupported ..)`; on Std itself, its 62 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on Std's 62 modules, the 17 that stand alone checked |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1247 it checks (some 140 of them with Std as their dependency) and the 685 refused before it, and 75 corners; none is left `(unsupported ..)`; on Std itself, its 63 modules checked as one package; on 12 corners of programs with Std as their dependency; and, checked as modules of Std, on 19 corners of linear types and natives and on each of Std's 63 modules, those that stand alone checked |
 | Cut | | |
 | The driver: packages, builds | | |
 
@@ -25,10 +25,10 @@ come here (*front/'s features, to port*, below).
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
-checker that the corpus has few of: 1929 programs (boot/'s sources grow
+checker that the corpus has few of: 1932 programs (boot/'s sources grow
 with it), 78 corners of lexing and parsing, 71 of renaming, those 71 with
 22 more of dependency order, and 75 of checking; 19 of checking as Std,
-with Std's 62 modules; Std, as a package; and 12 of checking with Std.
+with Std's 63 modules; Std, as a package; and 12 of checking with Std.
 A program that does not rename after the prelude alone (it `use`s Std) is
 checked with Std as its dependency, as the driver checks every program.
 
@@ -383,8 +383,8 @@ checkers (`std_checked`; boot/: `IdyllBoot package`), and the two dumps
 compared; each program that does not rename after the prelude alone is
 renamed as `Main` with Std as its dependency and checked against Std
 compiled (`typed`; boot/: `types --with`, which checks Std once, first, and
-keeps what it compiled to in memory). The 140 programs of the corpus that
-use Std, refused by both before, now check. A search rolled back
+keeps what it compiled to in memory). The programs of the corpus that
+use Std, some 140, refused by both before, now check. A search rolled back
 (`Elab.rollBack`) now gives up the terms it put off, as the Rust one
 truncates `deferred`.
 
