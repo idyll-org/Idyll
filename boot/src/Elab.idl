@@ -4488,11 +4488,11 @@ appArgsOf Nil = Nil
 appArgsOf (EApp a :: rest) = a :: appArgsOf rest
 appArgsOf (e :: rest) = appArgsOf rest
 
-freshParams : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ks : List Core) -> List Value ! Checks
-freshParams t ctx name Nil = Nil
-freshParams t ctx name (k :: rest) =
+freshEffectParams : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ks : List Core) -> List Value ! Checks
+freshEffectParams t ctx name Nil = Nil
+freshEffectParams t ctx name (k :: rest) =
   let m = eval t ctx.env (freshMeta t ctx ("a parameter of " ++ name)) in
-  m :: freshParams t ctx name rest
+  m :: freshEffectParams t ctx name rest
 
 notKey : (ks : List String) -> (ls : List (String, Value)) -> List Value
 notKey ks Nil = Nil
@@ -4519,7 +4519,7 @@ handleBody t ctx body clauses expected eff info =
           (k, label) :: Nil -> (case force t label of
             VOpaque u n sp -> Just (appArgsOf sp)
             _ -> Just Nil)
-          Nil -> Just (freshParams t ctx info.eiName info.eiKinds)
+          Nil -> Just (freshEffectParams t ctx info.eiName info.eiKinds)
           _ -> Nothing) in
         (case argsM of
           Nothing -> let _ = err t "AmbiguousHandler" in failed
