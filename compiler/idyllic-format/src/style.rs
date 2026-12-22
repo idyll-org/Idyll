@@ -298,12 +298,14 @@ fn breaks_after(doc: Doc, n: i64) -> Doc {
 
 /// The tree's text laid out: each node with a rule on one line if it fits,
 /// and broken where its rule says if not.
-pub fn layout(src: &str, tree: &Syntax) -> String {
+///
+/// The items that start at the bytes in `kept` are kept as they were written.
+pub fn layout(src: &str, tree: &Syntax, kept: &std::collections::HashSet<usize>) -> String {
     let mut breaks = std::collections::HashSet::new();
     closed_by_a_break(src, tree, &mut breaks);
     let mut alone = std::collections::HashSet::new();
     applications_alone(tree, &mut alone);
-    let st = Style { src, breaks, alone };
+    let st = Style { src, breaks, alone, kept };
     let out = doc::render(WIDTH, st.doc_of(tree, true));
     // A line of nothing but its indent is an empty one; and the text ends
     // with a line's end if it did.
@@ -347,6 +349,8 @@ struct Style<'s> {
     /// Where the applications that are a whole operand start (see
     /// [`applications_alone`]).
     alone: std::collections::HashSet<usize>,
+    /// Where the items to keep as they were written start.
+    kept: &'s std::collections::HashSet<usize>,
 }
 
 /// Where each application that is the whole of a term a rule sets out -- a
@@ -512,6 +516,9 @@ impl<'s> Style<'s> {
     /// line the node began on as it was, but for a child whose rule begins
     /// with a break, which its rule sets in.
     fn written_parts(&self, b: &Branch, root: bool) -> (Doc, i64, bool) {
+        if self.as_written(b) {
+            return self.verbatim(b);
+        }
         let all = &b.kids;
         let base = self.indent_of_line(b.from);
         let blank = |c: &Syntax| c.is_trivia() && c.text(self.src).trim().is_empty();
@@ -619,6 +626,49 @@ impl<'s> Style<'s> {
         } else {
             (w.doc, n, w.asked)
         }
+    }
+
+    /// Whether a node is written exactly as it was: a string with holes in
+    /// it, which a break anywhere in would end; a macro's call or a pattern
+    /// macro's declaration, whose tokens are the macro's and not a term
+    /// (setting them out as one could change what the macro is given, or
+    /// what it reads them as); and an item that setting out would have
+    /// changed the meaning of (see `format` in `lib.rs`).
+    fn as_written(&self, b: &Branch) -> bool {
+        match b.kind {
+            Kind::InterpA | Kind::MacroCall | Kind::MacroDecl => true,
+            Kind::Item => self.kept.contains(&b.from),
+            _ => false,
+        }
+    }
+
+    /// A node as it was written, byte for byte, but for how far in its lines
+    /// after the first are: each as far further in than the line it starts
+    /// on as it was, which keeps their places to one another, and so any
+    /// block laid out by its lines inside it, whatever moves the line it
+    /// starts on. It ends with a break if it ends with a comment.
+    fn verbatim(&self, b: &Branch) -> (Doc, i64, bool) {
+        fn leaves<'t>(s: &'t Syntax, out: &mut Vec<&'t crate::tree::Leaf>) {
+            match s {
+                Syntax::Leaf(l) => out.push(l),
+                Syntax::Branch(b) => b.kids.iter().for_each(|k| leaves(k, out)),
+            }
+        }
+        let mut all = Vec::new();
+        b.kids.iter().for_each(|k| leaves(k, &mut all));
+        let to = all.iter().map(|l| l.to).max().unwrap_or(b.from).max(b.from);
+        let ends_with_a_comment = all.iter().rev().find(|l| l.to > l.from).is_some_and(|l| l.kind == Kind::Comment);
+        let base = self.indent_of_line(b.from);
+        let mut lines = self.src[b.from..to].split('\n');
+        let first = doc::text(lines.next().unwrap_or("").trim_end());
+        let rest = lines
+            .map(|l| {
+                let l = l.trim_end();
+                let t = l.trim_start();
+                (!t.is_empty()).then(|| ((l.len() - t.len()) as i64 - base, t.to_string()))
+            })
+            .collect();
+        (doc::append(first, doc::lines(rest)), ends_with_a_comment as i64, false)
     }
 
     /// A rule's items as one document: a group, unless the rule says `NoGroup`.
