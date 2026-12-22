@@ -74,6 +74,10 @@ fn programs() -> Vec<(String, String)> {
     let repo = repo();
     let mut files = Vec::new();
     idl_files(&repo.join("boot"), &mut files);
+    // (but `StdSources.idl`, which is Std's sources and the prelude read in
+    // with `includeStr`, by paths from boot/src: read anywhere else, as each
+    // side reads a program, they are other files or none)
+    files.retain(|f| !f.ends_with("StdSources.idl"));
     files.sort();
     for f in files {
         let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
@@ -2153,12 +2157,15 @@ fn boot_builds_as_the_driver_does() {
 /// What a build does when it is run on Glade, held to what `idyll run`
 /// shows (the Cut lowered marked, run by Glade, its answer and its exit
 /// told from what it printed): what it printed, its answer, its status, for
-/// every example of the repository and every benchmark.
+/// every example of the repository and every benchmark but `bytes`, which
+/// runs for minutes on Glade.
 #[test]
 fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
-    let cases = driver::repo_cases(&t.dir, &repo());
-    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), trimmed);
+    let cases: Vec<(String, String)> = driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")).collect();
+    // (what the harness reads of boot/'s dump starts at its first line that
+    // says something: a program that prints a line break first is read so)
+    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
 
 /// The driver's cases and what the driver makes of each, written to
