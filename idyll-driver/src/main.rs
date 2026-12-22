@@ -7,7 +7,9 @@ mod tour;
 
 use clap::{Parser, Subcommand};
 use idyll::{
-    Backend, Profile, Resolved, artifacts, init, native,
+    Backend, Profile, Resolved, artifacts,
+    cut_cache::{CutCache, Lowered, Variant},
+    init, native,
     package::ProfileConfig,
     pipeline::{self, BuildOutput},
     status,
@@ -18,12 +20,14 @@ use idyllic_diagnostics::OutputStyle;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-/// What `idyll --version` says: a release build is given its channel, day and
-/// commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`), as
-/// `0.1.0-alpha-nightly (2026-12-21 1a2b3c4)`; any other build is `(dev)`.
+/// What `idyll --version` says: a release build is given its version, channel,
+/// day and commit (`IDYLL_VERSION`, set by `.github/workflows/release.yml`
+/// from this crate's version), as `0.1.0 (2026-12-21 1a2b3c4)` or
+/// `0.1.0-nightly (2026-12-21 1a2b3c4)`; any other build is this crate's
+/// version and `(dev)`.
 const VERSION: &str = match option_env!("IDYLL_VERSION") {
     Some(v) => v,
-    None => "0.1.0-alpha (dev)",
+    None => concat!(env!("CARGO_PKG_VERSION"), " (dev)"),
 };
 
 /// The Idyll tool: builds and runs packages. With no command, starts the
@@ -747,20 +751,20 @@ fn write_artifacts(
             _ => Err(format!("`{name}`: {why}")),
         };
     };
-    let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-    if !linked.not_lowered.is_empty() {
-        return Err(format!("`{name}` could not be lowered to Cut -- this is a bug in idyll: {}", linked.not_lowered.join("; ")));
-    }
+    let lowering = Lowering::new(out, name, profile.profile, opts, Variant::Plain);
     if wants("cut") {
-        let program = native::cut(&linked).map_err(|e| e.to_string())?;
+        let program = lowering.get()?;
         let file = artifacts::cut_path(root, profile.profile, name);
-        artifacts::write_text(&file, program)?;
+        // (what is kept is that very file)
+        if !lowering.kept() {
+            artifacts::write_text(&file, &program.cut)?;
+        }
         status::status("Emitted", idyll::workspace::shown(&file));
     }
     if !exe {
         return Ok(profile);
     }
-    match executable_for(out, &linked, root, name, profile, target) {
+    match executable_for(out, &lowering, root, name, profile, target) {
         Ok(made) => {
             if target.is_some() {
                 println!("{}", idyll::workspace::shown(&made));
@@ -813,16 +817,66 @@ fn train(out: &BuildOutput, name: &str, profile: Resolved, opts: &Options, start
     }
 }
 
-/// The executable of a linked program, compiled unless the one there was
-/// made from this very package.
-fn executable(
-    out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
-    root: &Path,
-    name: &str,
-    profile: Resolved,
-) -> Result<PathBuf, native::Failure> {
-    executable_for(out, linked, root, name, profile, None)
+/// The executable of a program, compiled unless the one there was made
+/// from this very package.
+fn executable(out: &BuildOutput, lowering: &Lowering, root: &Path, name: &str, profile: Resolved) -> Result<PathBuf, native::Failure> {
+    executable_for(out, lowering, root, name, profile, None)
+}
+
+/// A built program's Cut, of one [`Variant`]: read back from
+/// [`idyll::cut_cache`] when an earlier build of the very same program kept
+/// it, or else linked and lowered -- which for a large program takes a
+/// while, and is said -- and kept for the next build. Worked out the first
+/// time it is asked for, and only then: an executable that is up to date
+/// needs no Cut at all.
+struct Lowering<'a> {
+    out: &'a BuildOutput,
+    name: &'a str,
+    opts: &'a Options,
+    variant: Variant,
+    cache: Option<CutCache>,
+    made: std::cell::OnceCell<Result<Lowered, String>>,
+    kept: std::cell::Cell<bool>,
+}
+
+impl<'a> Lowering<'a> {
+    fn new(out: &'a BuildOutput, name: &'a str, profile: Profile, opts: &'a Options, variant: Variant) -> Lowering<'a> {
+        let cache = match (&out.package, out.fingerprint) {
+            (Some((root, _)), Some(fingerprint)) => CutCache::new(root, profile, name, fingerprint, variant),
+            _ => None,
+        };
+        Lowering { out, name, opts, variant, cache, made: std::cell::OnceCell::new(), kept: std::cell::Cell::new(false) }
+    }
+
+    fn get(&self) -> Result<&Lowered, String> {
+        self.made.get_or_init(|| self.make()).as_ref().map_err(String::clone)
+    }
+
+    /// Whether what [`Lowering::get`] gave is in the cache's file.
+    fn kept(&self) -> bool {
+        self.kept.get()
+    }
+
+    fn make(&self) -> Result<Lowered, String> {
+        if let Some(kept) = self.cache.as_ref().and_then(CutCache::load) {
+            self.kept.set(true);
+            return Ok(kept);
+        }
+        status::status("Lowering", format!("{} to Cut", self.name));
+        let linked = idyllic::pipeline::lower_compiled(&self.out.packages(), self.opts, self.variant.marked());
+        if !linked.not_lowered.is_empty() {
+            return Err(format!("`{}` could not be lowered to Cut -- this is a bug in idyll: {}", self.name, linked.not_lowered.join("; ")));
+        }
+        let cut = native::cut(&linked).map_err(|e| e.to_string())?.to_string();
+        let lowered = Lowered { cut, ran_main: linked.ran_main, body_type: linked.body_type.clone() };
+        // (only a program that compiled without an error is lowered at all)
+        if let Some(cache) = &self.cache
+            && !linked.has_errors()
+        {
+            self.kept.set(cache.store(&lowered));
+        }
+        Ok(lowered)
+    }
 }
 
 /// [`executable`], for the system `target` names, or this one: for another,
@@ -830,15 +884,16 @@ fn executable(
 /// the triple together.
 fn executable_for(
     out: &BuildOutput,
-    linked: &idyllic::pipeline::Output,
+    lowering: &Lowering,
     root: &Path,
     name: &str,
     profile: Resolved,
     target: Option<&str>,
 ) -> Result<PathBuf, native::Failure> {
+    let cut = || lowering.get().map(|l| l.cut.as_str()).map_err(native::Failure::Failed);
     let exe = match target {
         Some(triple) => {
-            let library = idyllic::runtime::is_library(native::cut(linked)?);
+            let library = idyllic::runtime::is_library(cut()?);
             artifacts::built_for_path(root, profile.profile, triple, name, library)
         }
         None => artifacts::exe_path(root, profile.profile, name),
@@ -853,7 +908,7 @@ fn executable_for(
     if fingerprint.is_some_and(|f| native::fresh(&exe, f)) {
         return Ok(exe);
     }
-    let cut = native::cut(linked)?;
+    let cut = cut()?;
     let to = idyll::workspace::shown(&exe);
     match target {
         Some(triple) => status::status("Building", format!("{name} with Silo for {triple} ({to})")),
@@ -992,8 +1047,8 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, ar
     if profile.backend == Backend::Silo {
         let made = match &out.package {
             Some((root, _)) => {
-                let linked = idyllic::pipeline::link_compiled(&out.packages(), opts);
-                executable(&out, &linked, root, &name, profile)
+                let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Plain);
+                executable(&out, &lowering, root, &name, profile)
             }
             None => Err(native::Failure::Unavailable("a file of its own has no `target` to put an executable in".into())),
         };
@@ -1019,9 +1074,17 @@ fn run(path: &Path, profile: Resolved, opts: &Options, cut: bool, how: &Ways, ar
             }
         }
     }
+    let lowering = Lowering::new(&out, &name, profile.profile, opts, Variant::Run);
+    let lowered = match lowering.get() {
+        Ok(lowered) => lowered,
+        Err(why) => {
+            status::error(why);
+            return ExitCode::FAILURE;
+        }
+    };
     finished(&profile, started);
     status::status("Running", format!("`{name}`"));
-    let ran = idyllic::pipeline::run_compiled_with(&out.packages(), opts, args.to_vec(), flags);
+    let ran = idyllic::pipeline::run_cut_with(&lowered.cut, opts, args.to_vec(), flags, lowered.ran_main, lowered.body_type.clone());
     if let Some(report) = ran.cut_report().filter(|_| cut) {
         print!("{report}");
     }

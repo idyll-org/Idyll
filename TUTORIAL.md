@@ -663,7 +663,10 @@ times : (_ : [1] Int) -> (_ : [1] Int) -> Int
 ```
 
 `x |> f` is `f x`, so that a pipeline reads in the order it runs. `f <| x`
-is `f x` too, and saves a pair of parentheses:
+is `f x` too, and saves a pair of parentheses. Both take `x` at the grade
+`f` takes it at, whatever that is, so a function that uses its argument
+twice, or a builder that may leave it unused (`{ o | width = w }`), goes
+through them as a linear one does:
 
 ```idris
 > 3 |> (\(n : Int) -> n * 2) |> (\(n : Int) -> n + 1)
@@ -1262,7 +1265,8 @@ likes, as Rust's borrow theirs, so what it compares is unrestricted.
 Std's `Cmp` has `Ord`, for types whose every two values are ordered:
 `compare` says how (from `<`, unless an instance says better), and `min`,
 `max` and `clamp` want it. A type of your own needs only `==` and `<`; the
-rest are defaults:
+rest are defaults, `x <= y` being `x < y` or `x == y`, so that two values
+that are neither (a `Float` and NaN) are not `<=` either way:
 
 ```idris
 data Size = Small | Large
@@ -1894,9 +1898,20 @@ first : (p : [0..1] Point) -> Int
 Each field is a function under the type, as the constructor is:
 `Point.x p` is what `p.x` means. Reading one field drops the others, so the
 record is taken with `[0..1]`, and `norm`, which reads two, takes it as a
-binder that says nothing does, with `[]`. A field is found by its name among the records in scope; where two
-have one of that name, write which, `Point.x p`. A field not named in a
-pattern is matched by anything.
+binder that says nothing does, with `[]`. A field is found by its name among the records in scope,
+or, if none of them has it, among every record the module may see (as
+another module's `@pub` one), even one whose type it writes only with a
+path, `Geometry.Point`, or does not name at all. A field not named in a pattern is
+matched by anything.
+
+Two records may have fields of the same name. Building and matching say
+which with the constructor, `Cat { name = "Tom" }`; reading and updating
+go by the type of what is read or updated: `c.name` is `Cat.name c` if
+`c` is a `Cat`, and `Dog.name c` if it is a `Dog`. That type has to be
+known, by the end of the definition for `c.name`, and where it is written
+for `{ c | name = "Rex" }`; a signature usually says it, and where it does
+not, the error asks for an annotation, `(c : Cat).name`, or for the field
+written in full, `Cat.name c`.
 
 `{ p | x = v }` is `p` with `x` replaced: a new record, and `p` as it was.
 The old `x` is dropped, so `p` has to be something that may be: `[0..1]` or
@@ -3429,6 +3444,18 @@ A constructor lives under its type in every module, including the one
 that declares it (see [Data types](#data-types)), which is why a
 single-file program says `use T.*` after declaring `T`.
 
+A module is often named for the type it gives: `src/Options.idl` with
+`record Options = { width : Int, height : Int }`. There `Options.x` is
+what the module gives by the name `x`, as any path through a module is;
+and where the module gives nothing by that name, it is the constructor or
+field `x` of its type `Options`. So after `use Options`, or `use Options
+(Options)`, `Options.width o` reads the field and `Shape.Circle 2` (of a
+module `Shape` giving `data Shape = Circle Int | ..`) is the constructor,
+as they would be through the type; `Baler.Options.width`, from a package
+`Baler`, too. `Options.Options` is the module's `Options`, the type: the
+record's constructor, of the same name, is `Options { .. }` or the bare
+`Options`.
+
 ### One name, several meanings
 
 A module's own names and the names its `use`s bring are one layer. Two
@@ -3524,6 +3551,7 @@ idyll run -- a b          # with arguments, for args ()
 
 ```
    Compiling Hello v0.1.0 (/home/me/hello)
+    Lowering Hello to Cut
     Finished `debug` profile [glade] in 0.02s
      Running `Hello`
 Hello, world!
@@ -3531,11 +3559,14 @@ Hello, world!
 
 `idyll run` runs the root module's `main`, or prints the value of its
 trailing expression, as the REPL would. With no command, `idyll` is the
-REPL. A package that compiled with no diagnostics is kept, compiled, under
-`target/`; the next build reads it back instead of compiling it again, as
+REPL. A package that compiled with no errors is kept, compiled, under
+`target/` (with its warnings, which are said again when it is read back);
+the next build reads it back instead of compiling it again, as
 long as nothing it was compiled from has changed (its sources, the
 packages it depends on, the compiler). Editing a dependency recompiles it
-and what depends on it, and nothing else. `idyll clean` removes `target/`,
+and what depends on it, and nothing else. So is the program, lowered to
+Cut: a run of a program nothing of which has changed runs that, without
+lowering it again. `idyll clean` removes `target/`,
 and `idyll fmt` sets a package's sources out, in place (`--check` changes
 nothing and fails if one is not set out, which is what CI wants).
 
@@ -3735,6 +3766,7 @@ is nothing to install.
 | `Std.Either` | `Either a b` (`Left`, `Right`), `either`, `mapLeft`, `bimap`, `lefts`, `rights`, `partitionEithers`, ... |
 | `Std.Tuple` | on [tuples](#tuples), the prelude's pairs: `pair`, `fst`, `snd`, `swap`, `mapFst`, `curry`, `uncurry`, ... |
 | `Std.Num.Float` | from the four operations: `pi`, `tau`, `abs`, `ceil`, `round`, `isNaN`, `isFinite`, `min` and `max` (IEEE 754's `minimumNumber` and `maximumNumber`: a number over a NaN, `-0.0` below `0.0`), `sqrt`, `sin`, `cos`, `tan`, `atan`, `atan2`, `hypot`, `asin`, `acos`, `exp`, `ln`, `pow` |
+| `Std.Num.BigInt` | `BigInt`, an integer as large as memory allows, which never wraps: `fromInt`, `fromString`, `fromHex`, `fromStringRadix`, `show`, `toHex`, `toStringRadix`, `toIntExact`, `toFloat`; `+ - * / %` (rounding toward zero, as `Int`'s), `divMod`, `floorDiv`, `floorMod`, `negate`, `abs`, `signum`, `pow`, `gcd`, `lcm`, `sqrt`; `==`, `<`, `compare`, `hash`, `Std.Num.Bits`'s operations in two's complement, and `Integer`, so a literal is one where a `BigInt` is wanted |
 | `Std.Sigma` | `Sigma a b`, a dependent pair: an `x : a` and a `b x` (made by `Sigma`); `first`, `second` |
 | `Std.Collections.List` | `map`, `foldr`, `foldl`, `forEach`, `filter`, `filterMap`, `reverse`, `append`, `zip`, `take`, `drop`, `range`, `sortBy`, `lookup`, `nth`, ... |
 | `Std.Collections.Vec` | `Vec n a`, a list of length `n` (`Nil`, `Cons`, and `#[..]` literals): `head`, `tail`, `index`, `map`, `foldl`, `forEach`, `append`, `zip`, `splitAt`, `fromList`, ... |
@@ -4608,8 +4640,9 @@ These aren't implemented yet. This section shrinks as they land.
   other holders, even in code the types show to be entirely linear.
 - **Much of an optimiser.** Known functions are inlined, and that is all:
   a function passed as an argument is called through a pointer, nothing
-  is specialised, and an `Int` still takes two words. There is no `BigInt`
-  yet, for integers bigger than 64 bits.
+  is specialised, and an `Int` still takes two words. `Std.Num.BigInt`'s
+  integers are written in Idyll, over arrays of limbs, not the runtimes'
+  own, and multiply and divide in quadratic time.
 - **Arithmetic and operators.** `+`, `-`, `*`, `/`, `%`, `<` and `==` on
   `Int`, `++` on `String`, and `and` and `or` on `Bool`, are the only
   built-in operations. No arithmetic laws are applied when comparing types that mention

@@ -120,7 +120,10 @@ impl Checker {
         // names them by (the prelude's are as they are entered)
         for (level, b) in ctx.binders.iter().enumerate() {
             if let (Some(key), BinderInfo::Defined) = (b.key, b.info) {
-                self.globals.entry(key).or_insert_with(|| ctx.value(level));
+                if !self.globals.contains_key(&key) {
+                    let v = ctx.value(self, level);
+                    self.globals.insert(key, v);
+                }
             }
         }
         for p in deps {
@@ -239,7 +242,7 @@ impl Checker {
                             _ => None,
                         };
                         let value = (binder.info == BinderInfo::Defined)
-                            .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(*level)))));
+                            .then(|| written.unwrap_or_else(|| self.close(ctx, &self.quote(ctx.lvl, ctx.value(self, *level)))));
                         constants.push(ImportedConstant { unique, name: b.name.text.clone(), ty, value, unfold: None, unfold_on_case: false });
                     }
                     _ => constants.extend(constant(self, &b.name)),

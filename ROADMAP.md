@@ -537,9 +537,16 @@ from what `idyll.lock` pinned.
     Point) -> Int`, a later field's mentioning the earlier ones as their
     projections of `self`. The parser and renamer desugar it all, so the
     checker and every back end see ordinary data and functions. A field is
-    found by its name among the records in scope (where two have one of
-    that name, `Point.x p` says which); type-directed selection
-    can come later. (`compiler/idyllic/tests/records.rs`)
+    found by its name among the records in scope, or, if none of them has
+    it, among every record the module may see (one of another module or
+    package that it names only with a path, or not at all).
+  - [x] Records that share a field name, and type-directed selection:
+    built and matched through the constructor, which says which; read,
+    `p.x`, as an overloaded name is, each record's projection a meaning
+    the checker chooses by `p`'s type; updated, `{ p | x = v }`, by the
+    record `p`'s type is where the update is written (the renamer leaves
+    the update for each record, `hir::TermKind::Update`). A type not known
+    is an error that asks for an annotation. (`compiler/idyllic/tests/records.rs`)
   - [ ] The escaping-`let` restriction lifted; anonymous, row-polymorphic
     records.
   - **Decided (Chris, 2026-10-02): braces before `->` are an implicit
@@ -978,8 +985,8 @@ one `Ord` is rejected when used with another (`std.rs`).
 `examples/rps` run, the last tested by feeding it input.
 All three run (2026-10-28), in `examples/`; their tests, until `@test`,
 are what `idyll-driver/tests/examples.rs` expects each to print:
-- `tour`, but for its `BigInt` line, which waits on `BigInt`; its sieve is
-  written in a linear array, threaded through, rather than in a `runSt`.
+- `tour`, its sieve written in a linear array, threaded through, rather
+  than in a `runSt`; its `BigInt` line since `Std.Num.BigInt` (2026-12-21).
 - `rps`, fed its moves both by `Std.Console.withInput` (`--demo`, the
   machine's moves seeded) and on its standard input.
 - `miniml`, in four passes, type variables `Ref`s; two unbound
@@ -1498,8 +1505,10 @@ repository.
   primitive 64-bit integer, untagged, wrapping, in registers.
   Idyll's REPL, AxCut machine (since retired), reference interpreter and type checker all
   compute that way now (`Prim::on_ints` in `idyllic-builtins`); a literal
-  that does not fit is a parse error. `BigInt` comes later, as a type of
-  its own.
+  that does not fit is a parse error. `BigInt` is a type of its own,
+  `Std.Num.BigInt` (2026-12-21), written in Idyll over arrays of 31-bit
+  limbs; Glade and Silo have big integers of their own, which it could be
+  lowered to later, and Karatsuba's multiplication is for then too.
 
 *Done when:* Idyll's corpus and tutorial run on Glade and on Silo with the
 same answers as the back end's reference interpreter (`cut-corpus/`,
