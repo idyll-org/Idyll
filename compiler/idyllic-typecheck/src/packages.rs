@@ -341,15 +341,15 @@ pub fn uses(root: &TypeCheckResult, dep: &CompiledPackage) -> bool {
     // (what C may call is used, though the program, a library's, is `()`:
     // the definitions its exports are, and what those call, in any part of
     // the package)
-    let library = !root.exports.is_empty();
+    // (and what any module of the package computes: one checked a part at
+    // a time has only its root's part as its program, and the rest in the
+    // package it was compiled to, merged)
     root.program.as_ref().is_some_and(|p| mentions(p, range, solutions))
-        || (library && root.rec_defs.iter().any(|d| mentions(&d.core, range, solutions)))
-        || (library
-            && root.compiled.as_ref().is_some_and(|cp| {
-                cp.rec_defs.iter().any(|d| mentions(&d.core, range, &cp.meta_solutions))
-                    || cp.lets.iter().any(|(_, _, c)| mentions(c, range, &cp.meta_solutions))
-            }))
         || root.rec_defs.iter().any(|d| mentions(&d.core, range, solutions))
+        || root.compiled.as_ref().is_some_and(|cp| {
+            cp.rec_defs.iter().any(|d| mentions(&d.core, range, &cp.meta_solutions))
+                || cp.lets.iter().any(|(_, _, c)| mentions(c, range, &cp.meta_solutions))
+        })
 }
 
 /// A program put together from a root package (checked, with its own code

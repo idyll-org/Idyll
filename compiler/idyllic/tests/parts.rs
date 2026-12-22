@@ -140,3 +140,15 @@ fn a_part_whose_inputs_did_not_change_is_read_back() {
     assert_eq!(third, "True two\n");
     assert_eq!((kept.read.get(), kept.stored.get()), (3, 3));
 }
+
+#[test]
+fn what_only_a_part_besides_the_roots_uses_of_std_is_linked() {
+    // the root's part names nothing of Std; `X`'s part does
+    let out = run(&[
+        ("", "use X (f)\n\nmain : () -> () ! Console\nmain u = putStrLn (f \"abc\")\n"),
+        ("X", "use Std.String as S\n\n@pub\nf : String -> String\nf s = S.take s 1\n"),
+    ]);
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    assert!(out.not_lowered.is_empty(), "{:?}", out.not_lowered);
+    assert_eq!(out.printed, "a\n");
+}
