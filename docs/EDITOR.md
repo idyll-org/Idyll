@@ -121,7 +121,8 @@ A leaf's kind is its token's, as front/'s lexer named them:
   `QualUpper` (`M.T`), `OpIdent`, `ConOpIdent` (`:+`), `BacktickIdent`,
   `Goal` (`?name`);
 - literals: `Decimal`, `Binary`, `Octal`, `Hexadecimal` (an integer, by how
-  it is written), `Float`, `Str`, `Char`, and a string with holes as
+  it is written; a negative number, `-1`, is one leaf, as the parser reads
+  it), `Float`, `Str`, `Char`, and a string with holes as
   `InterpStart` (`"a ${`), `InterpMid` (`} b ${`) and `InterpEnd` (`} c"`),
   the tokens of each hole between them;
 - keywords: `Mod`, `Module`, `Use`, `Data`, `TypeUpper` (`Type`), `Let`,

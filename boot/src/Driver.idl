@@ -1,0 +1,148 @@
+-- The driver's package model, written out for the tests that hold it to
+-- `idyll-driver`'s (`compiler/idyllic/tests/boot.rs`, the `driver_*`
+-- dumps of `tests/support/differential.rs`). Each command reads a file
+-- that says what to do, and writes what it comes to:
+--
+--   manifest   the file names a directory: its manifest
+--              (`Manifest::load`)
+--   semver     each line a text, read as a version and as a requirement;
+--              then how the versions compare, what each requirement takes
+--              of them, and how the requirements meet
+--   lock       the file is a lockfile: its entries, what inserting each in
+--              turn leaves, the file written again, and how each source
+--              reads in a message
+--   workspace  each line `find PATH`, `load PATH`, `select PATH [-p NAME]..
+--              [--workspace] [--exclude NAME]..` or `add-member FILE
+--              MEMBER`: the workspace found, loaded, what is selected, or
+--              the manifest at FILE with MEMBER added
+--   resolve    lines `entry PATH` (one or more), `feature NAME`,
+--              `no-default-features`, `all-features`, `release`, `cfg
+--              FLAG`: the package graph of a build of them, and the flags
+--              each package is built with
+
+use Paths as P
+use Manifests (Manifest, loadManifest, manifestDump)
+use Semver (Version, Req, parseVersion, parseReq, showVersion, showReq, compareVersions, allows, best, breaking, compatibleWith, strictest)
+use Lockfile (Locked, parseLock, insertLocked, renderLock, describes, findLocked)
+use Workspaces (Workspace, Member, Selection, Selected, findWorkspace, loadWorkspace, select, selectedOne, ignoredProfiles, workspaceDump, addMember)
+use Graph (Config, resolveDump)
+use Std.String as S
+use Std.Collections.List as L
+
+-- The lines of `text` that say something, trimmed.
+saying : (text : String) -> List String ! Div
+saying text = L.filter (\(l : String) -> l != "") (L.map P.trim (P.lines text))
+
+-- `manifest`: the manifest of the directory the file names.
+@pub
+manifestCase : (text : String) -> String ! {Fs, Div}
+manifestCase text = case loadManifest (P.trim text) of
+  Ok (Just m) -> manifestDump m
+  Ok Nothing -> "(none)"
+  Err e -> "error " ++ e
+
+-- ---------------------------------------------------------------------------
+-- semver
+-- ---------------------------------------------------------------------------
+
+orNone : {a : Type} -> (show : (x : a) -> String) -> (m : Maybe a) -> String
+orNone show (Just x) = show x
+orNone show Nothing = "none"
+
+-- `semver`.
+@pub
+semverCase : (text : String) -> String ! Div
+semverCase text =
+  let texts = saying text in
+  let vs = L.filterMap parseVersion texts in
+  let rs = L.filterMap parseReq texts in
+  S.join "\n" (L.concat (
+    L.concatMap (\(t : String) -> ("version " ++ t ++ ": " ++ orNone showVersion (parseVersion t)) :: ("req " ++ t ++ ": " ++ orNone showReq (parseReq t)) :: Nil) texts
+    :: L.concatMap (\(a : Version) -> L.map (\(b : Version) -> "compare " ++ showVersion a ++ " " ++ showVersion b ++ ": " ++ showInt (compareVersions a b)) vs) vs
+    :: L.concatMap (\(r : Req) ->
+      ("allows " ++ showReq r ++ ":" ++ S.concatAll (L.map (\(v : Version) -> " " ++ showVersion v) (L.filter (allows r) vs)))
+      :: ("best " ++ showReq r ++ ": " ++ orNone showVersion (best r vs))
+      :: ("breaking " ++ showReq r ++ ": " ++ (case breaking r.rLeast of { (a, b) -> a ++ " " ++ b }))
+      :: Nil) rs
+    :: L.concatMap (\(a : Req) -> L.map (\(b : Req) -> "meet " ++ showReq a ++ " " ++ showReq b ++ ": " ++ (if compatibleWith a b then "compatible" else "apart") ++ " " ++ showReq (strictest a b)) rs) rs
+    :: Nil))
+
+-- ---------------------------------------------------------------------------
+-- lock
+-- ---------------------------------------------------------------------------
+
+lockedDump : (p : Locked) -> String
+lockedDump p = "entry " ++ p.lkName ++ " | " ++ p.lkSource ++ " | " ++ p.lkRev ++ " | " ++ p.lkTree ++ " | " ++ (case p.lkVersion of { Just v -> v; Nothing -> "-" })
+
+-- `lock`.
+@pub
+lockCase : (text : String) -> String ! Div
+lockCase text =
+  let ps = parseLock text in
+  let inserted = L.foldl (\(acc : List Locked) (p : Locked) -> insertLocked p acc) Nil ps in
+  S.join "\n" (L.concat (
+    L.map lockedDump ps
+    :: (("inserted " ++ showInt (L.length inserted)) :: Nil)
+    :: L.map lockedDump inserted
+    :: L.map (\(p : Locked) -> "describes " ++ p.lkSource ++ ": " ++ describes p.lkSource) ps
+    :: L.map (\(p : Locked) -> "find " ++ p.lkName ++ " " ++ p.lkSource ++ ": " ++ (case findLocked p.lkName p.lkSource inserted of { Just q -> q.lkRev; Nothing -> "none" })) ps
+    :: ("rendered" :: Nil)
+    :: Nil)) ++ "\n" ++ renderLock inserted
+
+-- ---------------------------------------------------------------------------
+-- workspace
+-- ---------------------------------------------------------------------------
+
+-- What `select`'s words ask for.
+selectionOf : (words : List String) -> (sel : Selection) -> Selection
+selectionOf ("-p" :: name :: rest) sel = selectionOf rest { sel | selPackages = L.append sel.selPackages (name :: Nil) }
+selectionOf ("--workspace" :: rest) sel = selectionOf rest { sel | selWorkspace = True }
+selectionOf ("--exclude" :: name :: rest) sel = selectionOf rest { sel | selExclude = L.append sel.selExclude (name :: Nil) }
+selectionOf (w :: rest) sel = selectionOf rest sel
+selectionOf Nil sel = sel
+
+-- One line of a `workspace` case.
+workspaceLine : (line : String) -> String ! {Fs, Div}
+workspaceLine line = case S.split " " line of
+  "find" :: path :: Nil -> "find " ++ path ++ "\n" ++ (case findWorkspace path of
+    Err e -> "error " ++ e
+    Ok Nothing -> "none"
+    Ok (Just ws) -> workspaceDump ws)
+  "load" :: path :: Nil -> "load " ++ path ++ "\n" ++ (case loadWorkspace path of
+    Err e -> "error " ++ e
+    Ok ws -> workspaceDump ws)
+  "select" :: path :: words -> "select " ++ path ++ " " ++ S.join " " words ++ "\n" ++ (case select (selectionOf words (Selection { selPackages = Nil, selWorkspace = False, selExclude = Nil })) path of
+    Err e -> "error " ++ e
+    Ok sd -> "selected " ++ S.join " " sd.sdPaths ++ "\none " ++ (case selectedOne sd "run" of { Ok p -> p; Err e -> "error " ++ e })
+      ++ (case sd.sdWorkspace of
+        Just ws -> "\nignored-profiles " ++ S.join " " (L.map (\(m : Member) -> m.mbName) (ignoredProfiles ws sd.sdPaths))
+        Nothing -> ""))
+  "add-member" :: file :: member :: Nil -> "add-member " ++ file ++ " " ++ member ++ "\n" ++ (case readToString file of
+    Ok text -> addMember text member
+    Err e -> "error " ++ e)
+  _ -> "(not a line: " ++ line ++ ")"
+
+-- `workspace`.
+@pub
+workspaceCase : (text : String) -> String ! {Fs, Div}
+workspaceCase text = S.join "\n" (L.map workspaceLine (saying text))
+
+-- ---------------------------------------------------------------------------
+-- resolve
+-- ---------------------------------------------------------------------------
+
+resolveLine : (acc : (List String, Config)) -> (line : String) -> (List String, Config)
+resolveLine (entries, c) line = case S.split " " line of
+  "entry" :: path :: Nil -> (L.append entries (path :: Nil), c)
+  "feature" :: f :: Nil -> (entries, { c | cfFeatures = L.append c.cfFeatures (f :: Nil) })
+  "no-default-features" :: Nil -> (entries, { c | cfNoDefaults = True })
+  "all-features" :: Nil -> (entries, { c | cfAll = True })
+  "release" :: Nil -> (entries, { c | cfProfile = "release" })
+  "cfg" :: f :: Nil -> (entries, { c | cfCfg = L.append c.cfCfg (f :: Nil) })
+  _ -> (entries, c)
+
+-- `resolve`.
+@pub
+resolveCase : (text : String) -> String ! {Mut, Fs, Div}
+resolveCase text = case L.foldl resolveLine (Nil, Config { cfProfile = "debug", cfCfg = Nil, cfFeatures = Nil, cfNoDefaults = False, cfAll = False }) (saying text) of
+  (entries, config) -> resolveDump entries config

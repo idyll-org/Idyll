@@ -1,0 +1,351 @@
+-- What the driver's package model asks of Rust's `str` and `Path`
+-- (`idyll-driver/src/package.rs` and the modules beside it), as boot/'s
+-- port of it has them (`Manifests.idl`, `Semver.idl`, `Lockfile.idl`,
+-- `Workspaces.idl`, `Graph.idl`): trimming as `str::trim` trims (every
+-- character Unicode calls white space), `str::lines`, `split_once`; and
+-- paths as `Path` takes them apart on Unix (`components`, `parent`,
+-- `file_stem`, `join`, comparing and sorting component by component).
+--
+-- A path is made canonical (`std::fs::canonicalize`) by taking out `.` and
+-- `..` as written, where it exists: symbolic links are not followed.
+
+use Std.String as S
+use Std.Collections.List as L
+
+-- ---------------------------------------------------------------------------
+-- Strings
+-- ---------------------------------------------------------------------------
+
+-- The byte at `i`, or -1.
+byteOr : (s : String) -> (i : Int) -> Int
+byteOr s i = if i < 0 then -1 else if i < S.byteLength s then stringByteAt s i else -1
+
+-- How many bytes of white space (`char::is_whitespace`) start at byte `i`:
+-- U+0009..U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000..U+200A, U+2028,
+-- U+2029, U+202F, U+205F and U+3000; 0 if none does.
+@pub
+wsAt : (s : String) -> (i : Int) -> Int
+wsAt s i =
+  let b = byteOr s i in
+  if b == 32 or (b >= 9 and b <= 13) then 1
+  else if b == 194 then (let c = byteOr s (i + 1) in if c == 133 or c == 160 then 2 else 0)
+  else if b == 225 then (if byteOr s (i + 1) == 154 and byteOr s (i + 2) == 128 then 3 else 0)
+  else if b == 226 then wsAt3 (byteOr s (i + 1)) (byteOr s (i + 2))
+  else if b == 227 then (if byteOr s (i + 1) == 128 and byteOr s (i + 2) == 128 then 3 else 0)
+  else 0
+
+wsAt3 : (c : Int) -> (d : Int) -> Int
+wsAt3 c d =
+  if c == 128 and ((d >= 128 and d <= 138) or d == 168 or d == 169 or d == 175) then 3
+  else if c == 129 and d == 159 then 3
+  else 0
+
+-- How many bytes of white space end at byte `j` (before it); 0 if none.
+@pub
+wsBefore : (s : String) -> (j : Int) -> Int
+wsBefore s j =
+  if j >= 1 and wsAt s (j - 1) == 1 then 1
+  else if j >= 2 and wsAt s (j - 2) == 2 then 2
+  else if j >= 3 and wsAt s (j - 3) == 3 then 3
+  else 0
+
+firstNonWs : (s : String) -> (i : Int) -> Int ! Div
+firstNonWs s i = let n = wsAt s i in if n > 0 then firstNonWs s (i + n) else i
+
+lastNonWs : (s : String) -> (j : Int) -> (lo : Int) -> Int ! Div
+lastNonWs s j lo = if j <= lo then lo else (let n = wsBefore s j in if n > 0 then lastNonWs s (j - n) lo else j)
+
+-- `str::trim`.
+@pub
+trim : (s : String) -> String ! Div
+trim s =
+  let i = firstNonWs s 0 in
+  let j = lastNonWs s (S.byteLength s) i in
+  S.slice s i j
+
+-- `str::trim_start`.
+@pub
+trimStart : (s : String) -> String ! Div
+trimStart s = S.drop s (firstNonWs s 0)
+
+-- `str::trim_end`.
+@pub
+trimEnd : (s : String) -> String ! Div
+trimEnd s = S.take s (lastNonWs s (S.byteLength s) 0)
+
+-- `s` without every `"` at either end: `trim_matches('"')`.
+@pub
+trimQuotes : (s : String) -> String ! Div
+trimQuotes s =
+  let n = S.byteLength s in
+  let i = skipQuote s 0 n in
+  let j = backQuote s n i in
+  S.slice s i j
+
+skipQuote : (s : String) -> (i : Int) -> (n : Int) -> Int ! Div
+skipQuote s i n = if i < n and stringByteAt s i == 34 then skipQuote s (i + 1) n else i
+
+backQuote : (s : String) -> (j : Int) -> (lo : Int) -> Int ! Div
+backQuote s j lo = if j > lo and stringByteAt s (j - 1) == 34 then backQuote s (j - 1) lo else j
+
+-- `str::lines`: cut at each `\n`, a `\r` before it taken off too, with no
+-- line after a last `\n`.
+@pub
+lines : (s : String) -> List String ! Div
+lines s = linesFrom s 0 0 (S.byteLength s) Nil
+
+linesFrom : (s : String) -> (start : Int) -> (i : Int) -> (n : Int) -> (acc : List String) -> List String ! Div
+linesFrom s start i n acc =
+  if i >= n then L.reverse (if start < n then S.slice s start n :: acc else acc)
+  else if stringByteAt s i == 10 then
+    let stop = (if i > start and stringByteAt s (i - 1) == 13 then i - 1 else i) in
+    linesFrom s (i + 1) (i + 1) n (S.slice s start stop :: acc)
+  else linesFrom s start (i + 1) n acc
+
+-- Where the byte `b` first is in `s` from `i`, or -1.
+@pub
+indexByte : (b : Int) -> (s : String) -> (i : Int) -> Int ! Div
+indexByte b s i = if i >= S.byteLength s then -1 else if stringByteAt s i == b then i else indexByte b s (i + 1)
+
+-- `split_once` at the first byte `b`.
+@pub
+splitOnce : (b : Int) -> (s : String) -> Maybe (String, String) ! Div
+splitOnce b s = let i = indexByte b s 0 in if i < 0 then Nothing else Just (S.take s i, S.drop s (i + 1))
+
+-- `split` at every byte `b`.
+@pub
+splitAt : (b : Int) -> (s : String) -> List String ! Div
+splitAt b s = splitFrom b s 0 0 (S.byteLength s) Nil
+
+splitFrom : (b : Int) -> (s : String) -> (start : Int) -> (i : Int) -> (n : Int) -> (acc : List String) -> List String ! Div
+splitFrom b s start i n acc =
+  if i >= n then L.reverse (S.slice s start n :: acc)
+  else if stringByteAt s i == b then splitFrom b s (i + 1) (i + 1) n (S.slice s start i :: acc)
+  else splitFrom b s start (i + 1) n acc
+
+-- `strip_prefix`.
+@pub
+stripPrefix : (pre : String) -> (s : String) -> Maybe String
+stripPrefix pre s = if S.startsWith pre s then Just (S.drop s (S.byteLength pre)) else Nothing
+
+-- `strip_suffix`.
+@pub
+stripSuffix : (suf : String) -> (s : String) -> Maybe String
+stripSuffix suf s = if S.endsWith suf s then Just (S.take s (S.byteLength s - S.byteLength suf)) else Nothing
+
+-- Every `from` in `s` written `to`: `str::replace`.
+@pub
+replaceAll : (from : String) -> (to : String) -> (s : String) -> String ! Div
+replaceAll from to s = S.join to (S.split from s)
+
+-- Whether every byte of `s` is one `ok` takes (so too if there is none).
+@pub
+allBytes : (ok : (b : Int) -> Bool) -> (s : String) -> Bool ! Div
+allBytes ok s = allFrom ok s 0
+
+allFrom : (ok : (b : Int) -> Bool) -> (s : String) -> (i : Int) -> Bool ! Div
+allFrom ok s i = if i >= S.byteLength s then True else if ok (stringByteAt s i) then allFrom ok s (i + 1) else False
+
+@pub
+isDigit : (b : Int) -> Bool
+isDigit b = b >= 48 and b <= 57
+
+@pub
+isUpper : (b : Int) -> Bool
+isUpper b = b >= 65 and b <= 90
+
+@pub
+isAlnum : (b : Int) -> Bool
+isAlnum b = isDigit b or isUpper b or (b >= 97 and b <= 122)
+
+-- An ASCII letter in upper case; anything else as it is.
+@pub
+upperByte : (b : Int) -> Int
+upperByte b = if b >= 97 and b <= 122 then b - 32 else b
+
+@pub
+lowerByte : (b : Int) -> Int
+lowerByte b = if b >= 65 and b <= 90 then b + 32 else b
+
+-- `eq_ignore_ascii_case`.
+@pub
+sameIgnoringCase : (a : String) -> (b : String) -> Bool ! Div
+sameIgnoringCase a b = S.byteLength a == S.byteLength b and sameCaseFrom a b 0
+
+sameCaseFrom : (a : String) -> (b : String) -> (i : Int) -> Bool ! Div
+sameCaseFrom a b i = if i >= S.byteLength a then True else if lowerByte (stringByteAt a i) == lowerByte (stringByteAt b i) then sameCaseFrom a b (i + 1) else False
+
+-- A string of one byte.
+@pub
+byteString : (b : Int) -> String
+byteString b = charString (charFromCode b)
+
+-- -1, 0 or 1, as `a` is before, the same as or after `b`, byte by byte.
+@pub
+compareBytes : (a : String) -> (b : String) -> Int ! Div
+compareBytes a b = cmpFrom a b 0 (S.byteLength a) (S.byteLength b)
+
+cmpFrom : (a : String) -> (b : String) -> (i : Int) -> (na : Int) -> (nb : Int) -> Int ! Div
+cmpFrom a b i na nb =
+  if i >= na then (if i >= nb then 0 else -1)
+  else if i >= nb then 1
+  else (let x = stringByteAt a i in let y = stringByteAt b i in
+    if x < y then -1 else if x > y then 1 else cmpFrom a b (i + 1) na nb)
+
+-- `xs` sorted by `cmp`, keeping the order of what it says is the same:
+-- `sort_by`.
+@pub
+sortWith : {a : Type} -> (cmp : (x : a) -> (y : a) -> Int ! Div) -> (xs : List a) -> List a ! Div
+sortWith cmp xs = L.foldr (\(x : a) (acc : List a) -> insertWith cmp x acc) Nil xs
+
+-- (an insertion from the back: each goes before what it is not after)
+insertWith : {a : Type} -> (cmp : (x : a) -> (y : a) -> Int ! Div) -> (x : a) -> (xs : List a) -> List a ! Div
+insertWith cmp x Nil = x :: Nil
+insertWith cmp x (y :: ys) = if cmp x y <= 0 then x :: y :: ys else y :: insertWith cmp x ys
+
+-- ---------------------------------------------------------------------------
+-- Paths
+-- ---------------------------------------------------------------------------
+
+-- `Path::components`, each as a string: `/` for the root, `.` for one at the
+-- front, `..`, and names; `.` elsewhere and empty ones left out.
+@pub
+components : (p : String) -> List String ! Div
+components p =
+  let parts = splitAt 47 p in
+  let root = (if S.startsWith "/" p then "/" :: Nil else Nil) in
+  let cur = (if S.startsWith "/" p then Nil else if p == "." or S.startsWith "./" p then "." :: Nil else Nil) in
+  L.append root (L.append cur (L.filter (\(c : String) -> if c == "" then False else c != ".") parts))
+
+-- Components written out as a path again.
+@pub
+fromComponents : (cs : List String) -> String ! Div
+fromComponents ("/" :: rest) = "/" ++ S.join "/" rest
+fromComponents cs = S.join "/" cs
+
+-- Whether a component is a name.
+isName : (c : String) -> Bool
+isName c = if c == "/" or c == "." then False else c != ".."
+
+-- `Path::file_name`.
+@pub
+fileName : (p : String) -> Maybe String ! Div
+fileName p = case L.last (components p) of
+  Just c -> if isName c then Just c else Nothing
+  Nothing -> Nothing
+
+-- `Path::parent`.
+@pub
+parent : (p : String) -> Maybe String ! Div
+parent p =
+  let cs = components p in
+  case L.last cs of
+    Nothing -> Nothing
+    Just c -> if c == "/" then Nothing else Just (fromComponents (dropLast cs))
+
+dropLast : {a : Type} -> (xs : List a) -> List a
+dropLast Nil = Nil
+dropLast (x :: Nil) = Nil
+dropLast (x :: rest) = x :: dropLast rest
+
+-- `Path::ancestors`: the path, then each parent.
+@pub
+ancestors : (p : String) -> List String ! Div
+ancestors p = p :: (case parent p of { Just q -> ancestors q; Nothing -> Nil })
+
+-- A file name cut at its last dot, as `file_stem` and `extension` cut it:
+-- `..` and a name whose only dot is at its front have no extension.
+stemAndExt : (name : String) -> (String, Maybe String) ! Div
+stemAndExt name =
+  if name == ".." then (name, Nothing)
+  else (let d = lastDot name (S.byteLength name - 1) in
+    if d <= 0 then (name, Nothing) else (S.take name d, Just (S.drop name (d + 1))))
+
+lastDot : (s : String) -> (i : Int) -> Int ! Div
+lastDot s i = if i < 0 then -1 else if stringByteAt s i == 46 then i else lastDot s (i - 1)
+
+-- `Path::file_stem`.
+@pub
+fileStem : (p : String) -> Maybe String ! Div
+fileStem p = case fileName p of
+  Just n -> (case stemAndExt n of { (s, e) -> Just s })
+  Nothing -> Nothing
+
+-- `Path::extension`.
+@pub
+extension : (p : String) -> Maybe String ! Div
+extension p = case fileName p of
+  Just n -> (case stemAndExt n of { (s, e) -> e })
+  Nothing -> Nothing
+
+-- `Path::join`: an absolute path in place of `base`, and a `/` between
+-- them unless `base` is empty or ends with one.
+@pub
+join : (base : String) -> (p : String) -> String
+join base p =
+  if S.startsWith "/" p then p
+  else if base == "" then p
+  else if S.endsWith "/" base then base ++ p
+  else base ++ "/" ++ p
+
+-- The path with `.` and `..` taken out as written.
+@pub
+normalized : (p : String) -> String ! Div
+normalized p = fromComponents (L.reverse (L.foldl normalStep Nil (components p)))
+
+normalStep : (acc : List String) -> (c : String) -> List String
+normalStep acc "." = acc
+normalStep ("/" :: Nil) ".." = "/" :: Nil
+normalStep (c :: rest) ".." = if c == ".." then ".." :: c :: rest else rest
+normalStep acc c = c :: acc
+
+-- `std::fs::canonicalize`, or the path as it is where there is nothing
+-- there: `.` and `..` taken out, symbolic links not followed.
+@pub
+canonical : (p : String) -> String ! {Fs, Div}
+canonical p = if exists p then normalized p else p
+
+-- `Path::starts_with`: component by component.
+@pub
+startsWith : (p : String) -> (base : String) -> Bool ! Div
+startsWith p base = isPrefix (components base) (components p)
+
+isPrefix : (xs : List String) -> (ys : List String) -> Bool
+isPrefix Nil ys = True
+isPrefix (x :: xs) Nil = False
+isPrefix (x :: xs) (y :: ys) = if x == y then isPrefix xs ys else False
+
+-- `Path::strip_prefix`.
+@pub
+stripBase : (p : String) -> (base : String) -> Maybe String ! Div
+stripBase p base = case dropPrefix (components base) (components p) of
+  Just rest -> Just (fromComponents rest)
+  Nothing -> Nothing
+
+dropPrefix : (xs : List String) -> (ys : List String) -> Maybe (List String)
+dropPrefix Nil ys = Just ys
+dropPrefix (x :: xs) Nil = Nothing
+dropPrefix (x :: xs) (y :: ys) = if x == y then dropPrefix xs ys else Nothing
+
+-- How `Path`'s `Ord` puts two paths: component by component, the root
+-- before `.`, before `..`, before a name, names byte by byte.
+@pub
+comparePaths : (a : String) -> (b : String) -> Int ! Div
+comparePaths a b = cmpComponents (components a) (components b)
+
+cmpComponents : (xs : List String) -> (ys : List String) -> Int ! Div
+cmpComponents Nil Nil = 0
+cmpComponents Nil ys = -1
+cmpComponents xs Nil = 1
+cmpComponents (x :: xs) (y :: ys) =
+  let c = cmpComponent x y in
+  if c != 0 then c else cmpComponents xs ys
+
+componentRank : (c : String) -> Int
+componentRank c = if c == "/" then 0 else if c == "." then 1 else if c == ".." then 2 else 3
+
+cmpComponent : (x : String) -> (y : String) -> Int ! Div
+cmpComponent x y =
+  let rx = componentRank x in
+  let ry = componentRank y in
+  if rx < ry then -1 else if rx > ry then 1 else if rx < 3 then 0 else compareBytes x y

@@ -51,6 +51,19 @@
 --                                what of the prelude the checker leaves
 --                                unavailable, and any errors it finds there
 --
+-- And the driver's package model (`Driver.idl`), each file a case that
+-- says what to do:
+--   IdyllBoot manifest FILES...  the manifest of the directory each names
+--   IdyllBoot semver FILES...    each line read as a version and as a
+--                                requirement, and how they compare and meet
+--   IdyllBoot lock FILES...      each file read as a lockfile, and written
+--   IdyllBoot workspace FILES... workspaces found and loaded, what a
+--                                command selects, a member added
+--   IdyllBoot resolve FILES...   the package graph of a build of the
+--                                entries each names, and each package's
+--                                flags; `(unsupported ..)` where it reaches
+--                                a git dependency
+--
 -- The options come after the pass, in any order:
 --   --cfg KEY      what `@cfg` conditions are tested against, as
 --                  `Cfg::key()` writes it,
@@ -86,6 +99,7 @@ use Cut as K
 use Certain (checkCut, eachPlace, certain)
 use Copies (copiesCheck)
 use CutRead (readProgram)
+use Driver (manifestCase, semverCase, lockCase, workspaceCase, resolveCase)
 use OrdMap as M
 use Std.Collections.Vector as V
 use Std.String as S
@@ -221,6 +235,11 @@ run "lower" o (Just prelude) files = (case o.oWith of { Just manifest -> toRunAl
 run "held" o (Just prelude) files = (case o.oWith of { Just manifest -> toRunAll o heldDump manifest prelude files; Nothing -> badUsage () })
 run "cutheld" o prelude files = dumpAll cutHeldDump files
 run "cutread" o prelude files = dumpAll cutReadDump files
+run "manifest" o prelude files = dumpAll manifestCase files
+run "semver" o prelude files = dumpAll semverCase files
+run "lock" o prelude files = dumpAll lockCase files
+run "workspace" o prelude files = dumpAll workspaceCase files
+run "resolve" o prelude files = dumpAll resolveCase files
 run pass o prelude files = badUsage ()
 
 -- Each file renamed after the prelude, which is renamed once.
