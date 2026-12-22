@@ -269,3 +269,31 @@ fn every_tutorial_session() {
     }
     report(checked, 40, failures);
 }
+
+/// Other programs run, and the input read by the byte (`Std.Process`,
+/// `readExact`): the interpreter runs them as Glade does, and their Cut
+/// holds what it makes and takes apart as the runtime's tuples.
+#[test]
+fn programs_that_run_programs() {
+    let programs = [
+        "use Std.Process (Output, run)\n\n\
+         case run \"sh\" #[\"-c\", \"echo out; echo err >&2; exit 3\"] of\n  \
+           Ok out -> (out.status, out.stdout, out.stderr)\n  \
+           Err why -> (0 - 1, why, \"\")\n",
+        "use Std.Process (Output, runCommand, command, withArgs, withDir, withEnv)\n\n\
+         case runCommand (command \"sh\" |> withArgs #[\"-c\", \"pwd; echo $GREETING\"] |> withDir \"/\" |> withEnv \"GREETING\" \"hi\") of\n  \
+           Ok out -> out.stdout\n  \
+           Err why -> why\n",
+        "use Std.Process (run)\n\ncase run \"idyll-no-such-program\" Nil of\n  Ok out -> False\n  Err why -> True\n",
+        "use Std.Process (runInherit)\n\nrunInherit \"sh\" #[\"-c\", \"echo inherited; exit 4\"]\n",
+        "use Std.Console (withStdin)\n\nwithStdin \"abcdef\" (\\(u : ()) -> (readExact 2, readExact 3, readExact 2))\n",
+        "readExact 4\n",
+    ];
+    let (mut checked, mut failures) = (0, Vec::new());
+    for (i, src) in programs.iter().enumerate() {
+        let out = pipeline::run(src, &OPTIONS);
+        assert!(!out.has_errors(), "{src}\n{:#?}", out.diagnostics);
+        checked += usize::from(check(&format!("#{i}"), src, &out, &mut failures));
+    }
+    report(checked, programs.len(), failures);
+}

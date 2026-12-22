@@ -147,7 +147,7 @@ namesOf ((b, v, h) :: rest) acc = namesOf rest (M.insert (bindUnique b) (bindTex
 
 -- The prelude's natives: the types, or the operations.
 nativeTypes : List String
-nativeTypes = "Array" :: "MArray" :: "Ref" :: "FfiArg" :: "FfiAnswer" :: "Task" :: "Channel" :: "TVar" :: Nil
+nativeTypes = "Array" :: "MArray" :: "Ref" :: "FfiArg" :: "FfiAnswer" :: "EnvVar" :: "ProcessOutput" :: "Task" :: "Channel" :: "TVar" :: Nil
 
 isIn : (x : String) -> (xs : List String) -> Bool
 isIn x Nil = False

@@ -89,7 +89,7 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
 /// The source of a module of Std, or of the prelude, as a file on disk (in
 /// a directory of the temporary one, made for these sources): where going
 /// to a definition Std gives lands.
-fn source_of(module: &str) -> Option<(PathBuf, String)> {
+pub fn source_of(module: &str) -> Option<(PathBuf, String)> {
     let (rel, text): (String, &str) = if module == "Prelude" {
         ("prelude.idl".to_string(), idyllic::pipeline::PRELUDE)
     } else {
@@ -232,7 +232,11 @@ pub fn hover(at: &At) -> Value {
         }
         return json!({ "contents": { "kind": "markdown", "value": out }, "range": lines.range(o.span) });
     }
-    // a term that is no name: its type, the innermost the checker gave one
+    // a term that is no name: its type, the innermost the checker gave one;
+    // and over a space or a comment, nothing
+    if in_trivia(at.text, at.offset) {
+        return Value::Null;
+    }
     match term_type(at) {
         Some((span, ty)) => json!({
             "contents": { "kind": "markdown", "value": format!("```idyll\n{ty}\n```") },
@@ -240,6 +244,19 @@ pub fn hover(at: &At) -> Value {
         }),
         None => Value::Null,
     }
+}
+
+/// Whether the byte `at` of `text` is in a space or a comment, or past
+/// every token.
+fn in_trivia(text: &str, at: usize) -> bool {
+    fn leaf_at(n: &tree::Node, at: usize) -> Option<&tree::Node> {
+        if n.leaf {
+            return (n.span.0 <= at && at < n.span.1).then_some(n);
+        }
+        n.children.iter().find_map(|c| leaf_at(c, at))
+    }
+    let t = tree::read("", text);
+    leaf_at(&t.root, at).is_none_or(|l| matches!(l.kind.as_str(), "Whitespace" | "Comment"))
 }
 
 /// The innermost term over the cursor that the checker gave a type, and it.
@@ -377,36 +394,108 @@ const KEYWORDS: &[&str] = &[
 /// What may be written at the cursor. `facts` is the package analysed as it
 /// is now, if this module parses, or as it was when it last did: a file half
 /// written is completed from what it was.
+///
+/// Each offer replaces the word being written, from its start to the cursor
+/// (a path's last segment only), and is filtered by its label as more is
+/// typed. Where the cursor is asks for one of:
+///
+/// - after `x |>`: what `x` can be piped into, a function whose first
+///   argument takes it (`x |> f` is `f x`) or, after those, one whose last
+///   argument does (`xs |> foldl f z`);
+/// - in a `use`'s path, the modules under what is written; in its `( )`,
+///   what that module gives;
+/// - after `Q.`: what the module `Q` names (by its path or its alias)
+///   gives, or the constructors of the type `Q`;
+/// - anywhere else, the names in scope.
 pub fn completion(at: &At) -> Value {
     let text = at.text;
     let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\'';
     let start = text[..at.offset].char_indices().rev().take_while(|(_, c)| word(*c)).last().map_or(at.offset, |(i, _)| i);
-    // `Mod.Path.` before it: what that module gives
+    let lines = at.lines();
+    let range = lines.range((start, at.offset));
+    let finish = |items: Vec<Value>, incomplete: bool| -> Value {
+        let items: Vec<Value> = items
+            .into_iter()
+            .map(|mut i| {
+                let label = i["label"].as_str().unwrap_or("").to_string();
+                i["filterText"] = Value::String(label.clone());
+                i["textEdit"] = json!({ "range": range, "newText": label });
+                i
+            })
+            .collect();
+        json!({ "isIncomplete": incomplete, "items": items })
+    };
+    let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[line_start..start];
+    // a `use`
+    if let Some(rest) = line.trim_start().strip_prefix("use ") {
+        if let Some((path, _)) = rest.split_once('(') {
+            let path = path.split_whitespace().next().unwrap_or("").trim_end_matches('.');
+            return finish(members(at, path), false);
+        }
+        let segments: Vec<&str> = rest.trim().split('.').filter(|s| !s.is_empty()).collect();
+        return finish(modules_under(at, &segments), false);
+    }
     let before = &text[..start];
+    // a pipe
+    if let Some(head) = before.trim_end().strip_suffix("|>") {
+        let pipe_at = head.len();
+        if let Some(items) = piped(at, pipe_at, start) {
+            return finish(items, true);
+        }
+    }
+    // `Mod.Path.` or `Type.` before it
     if let Some(q) = before.strip_suffix('.') {
         let qstart = q.char_indices().rev().take_while(|(_, c)| word(*c) || *c == '.').last().map_or(q.len(), |(i, _)| i);
         let qualifier = &q[qstart..];
         if qualifier.chars().next().is_some_and(char::is_uppercase) {
-            return json!({ "isIncomplete": false, "items": members(at, qualifier) });
+            return finish(members(at, qualifier), false);
         }
     }
+    let items = in_scope(at).into_iter().map(|c| c.item()).collect();
+    finish(items, false)
+}
+
+/// A name that may be offered: what it is, and its type.
+struct Offer {
+    label: String,
+    kind: u32,
+    detail: Option<String>,
+    rank: String,
+    /// what it names, where it is a name of the package or one it reaches
+    unique: Option<usize>,
+}
+
+impl Offer {
+    fn item(&self) -> Value {
+        let mut item = json!({ "label": self.label, "kind": self.kind, "sortText": format!("{}{}", self.rank, self.label) });
+        if let Some(d) = &self.detail {
+            item["detail"] = Value::String(d.clone());
+        }
+        item
+    }
+}
+
+/// The names in scope at the cursor: the locals of the definition it is
+/// in, the file's own, what it uses from elsewhere, the prelude's, and the
+/// keywords; one of each label, in that order.
+fn in_scope(at: &At) -> Vec<Offer> {
+    let text = at.text;
     let index = &at.facts.index;
     let fresh = current(at.pkg, at.facts, at.module);
     let names = at.names();
-    let mut items: BTreeMap<String, Value> = BTreeMap::new();
-    let mut put = |label: &str, kind: u32, detail: Option<&str>, rank: &str| {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<Offer> = Vec::new();
+    let mut put = |label: &str, kind: u32, detail: Option<&str>, rank: &str, unique: Option<usize>| {
         if label.is_empty() || label.starts_with('#') || label.contains('.') {
             return;
         }
         let label = if names::is_operator(label) { format!("({label})") } else { label.to_string() };
-        items.entry(label.clone()).or_insert_with(|| {
-            let mut item = json!({ "label": label, "kind": kind, "sortText": format!("{rank}{label}") });
-            if let Some(d) = detail {
-                item["detail"] = Value::String(d.to_string());
-            }
-            item
-        });
+        if seen.insert(label.clone()) {
+            out.push(Offer { label, kind, detail: detail.map(str::to_string), rank: rank.to_string(), unique });
+        }
     };
+    let unique_at = |span: (usize, usize)| index.defined_at(at.module, span);
     // the locals of the definition the cursor is in
     let analysed_text = &at.facts.analysis.sources.file(at.module).text;
     let now = tree::read("", text);
@@ -421,24 +510,25 @@ pub fn completion(at: &At) -> Value {
     };
     for d in names.definitions.iter().filter(|d| d.kind.local()) {
         if spans.iter().any(|&(s, e)| s <= d.span.0 && d.span.1 <= e) {
-            put(&d.name, completion_kind(d.kind, d.ty.as_deref()), d.ty.as_deref(), "0");
+            put(&d.name, completion_kind(d.kind, d.ty.as_deref()), d.ty.as_deref(), "0", unique_at(d.span));
         }
     }
     // what the definition being written binds, where it does not parse
     // yet and so was never analysed
     if !fresh {
         for x in written_binders(&text[item_start(text, at.offset)..at.offset]) {
-            put(&x, 6, None, "0");
+            put(&x, 6, None, "0", None);
         }
     }
     // the file's own
     for d in names.definitions.iter().filter(|d| !d.kind.local() && d.kind != Kind::Instance) {
-        put(&d.name, completion_kind(d.kind, d.ty.as_deref()), d.ty.as_deref(), "1");
+        put(&d.name, completion_kind(d.kind, d.ty.as_deref()), d.ty.as_deref(), "1", unique_at(d.span));
     }
     // what it uses from elsewhere: what it imports
     for r in &names.references {
         if let Target::External { name, kind, ty, .. } = &r.target {
-            put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "2");
+            let u = index.in_module(at.module).find(|o| o.span == r.span).map(|o| o.unique);
+            put(name, completion_kind(*kind, ty.as_deref()), ty.as_deref(), "2", u);
         }
     }
     // the prelude's
@@ -450,12 +540,137 @@ pub fn completion(at: &At) -> Value {
             continue;
         }
         let ty = names::type_of(&at.pkg.read, &at.facts.analysis, index, *u);
-        put(names::short(&info.text), completion_kind(info.kind, ty.as_deref()), ty.as_deref(), "3");
+        put(names::short(&info.text), completion_kind(info.kind, ty.as_deref()), ty.as_deref(), "3", Some(*u));
     }
     for k in KEYWORDS {
-        put(k, 14, None, "4");
+        put(k, 14, None, "4", None);
     }
-    json!({ "isIncomplete": false, "items": items.into_values().collect::<Vec<_>>() })
+    out
+}
+
+/// After `x |>`, `pipe_at` being where the `|>` is and `start` where the
+/// name being written starts: the names in scope that `x` can be piped
+/// into, those taking it first ahead of those taking it last, and the rest
+/// of what is in scope after them. None if the type of `x` cannot be told.
+///
+/// A half-written pipe does not parse, so the file is read with the pipe and
+/// the name after it taken out, and `x` is then a term like any other.
+fn piped(at: &At, pipe_at: usize, start: usize) -> Option<Vec<Value>> {
+    use crate::find::shape::{rename, Sig, Subst, Ty, DECL};
+    let text = at.text;
+    let word_end = text[start..].char_indices().find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '\'')).map_or(text.len(), |(i, _)| start + i);
+    let lhs_end = text[..pipe_at].trim_end().len();
+    let repaired = format!("{}{}", &text[..lhs_end], &text[word_end..]);
+    let read = &at.pkg.read;
+    let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
+    texts[at.module] = repaired;
+    let analysis = read.analyse(Some(&texts), true);
+    let checked = analysis.checked.as_ref()?;
+    let base = analysis.sources.file(at.module).base;
+    let bound = base + term_start(text, lhs_end);
+    // the largest term ending where `x` does, and no further back than it
+    let mut best: Option<(usize, usize)> = None;
+    for id in 0..analysis.spans.len() {
+        let Some(span) = analysis.spans.get(idyllic_hir::NodeId(id)) else { continue };
+        if span.end != base + lhs_end || span.start < bound {
+            continue;
+        }
+        if checked.node_types.get(id).is_some_and(Option::is_some) && best.is_none_or(|(s, _)| span.start < s) {
+            best = Some((span.start, id));
+        }
+    }
+    let (_, id) = best?;
+    let ty = checked.node_types[id].clone()?.zonked(&checked.meta_solutions);
+    if ty.mentions_error() {
+        return None;
+    }
+    let value = Sig::of_core(&ty).as_ty();
+    let index = names::Index::new(read, &analysis);
+    // how well a function takes the value: first, last, or not at all; and
+    // whether it takes it as itself, or as any type at all
+    let fits = |sig: &Sig, at_first: bool| -> Option<bool> {
+        let arg = if at_first { sig.args.first()? } else { sig.args.last().filter(|_| sig.args.len() > 1)? };
+        let exact = !matches!(arg, Ty::Var(_)) || matches!(value, Ty::Var(_));
+        let arg = rename(arg, DECL);
+        let mut s = Subst::rigid();
+        s.unify(&value, &arg).then_some(exact)
+    };
+    let mut ranked: Vec<(u8, Value)> = Vec::new();
+    // (an operator is written between its arguments, not after a pipe)
+    for offer in in_scope(at).into_iter().filter(|o| !o.label.starts_with('(')) {
+        let ty = offer.unique.and_then(|u| names::core_type_of(read, &analysis, &index, u));
+        let rank = match ty.map(|t| Sig::of_core(&t)) {
+            Some(sig) => match (fits(&sig, true), fits(&sig, false)) {
+                (Some(true), _) => 0,
+                (_, Some(true)) => 1,
+                (Some(false), _) => 2,
+                (_, Some(false)) => 3,
+                _ => continue,
+            },
+            None => continue,
+        };
+        let mut item = offer.item();
+        // within one fit, what is nearer comes first: this file's names and
+        // what it uses before the prelude's
+        item["sortText"] = Value::String(format!("{rank}{}{}", offer.rank, offer.label));
+        ranked.push((rank, item));
+    }
+    ranked.sort_by_key(|r| r.0);
+    Some(ranked.into_iter().map(|(_, v)| v).collect())
+}
+
+/// Where the term that ends at `end` can start at the earliest: just after
+/// the `=`, `(`, `,`, `->`, or the `let`, `in`, `then`, `else` or `of`, at its
+/// own depth of brackets, that comes before it in its item.
+fn term_start(text: &str, end: usize) -> usize {
+    use idyllic_lexer::token::Token;
+    let from = item_start(text, end);
+    let lexed = idyllic_lexer::tokenize(&text[from..end]);
+    let mut depth: i32 = 0;
+    let mut start = from;
+    for t in &lexed.tokens {
+        match &t.node {
+            Token::LParen | Token::LBracket | Token::LBrace => {
+                depth += 1;
+                if depth > 0 {
+                    // (an opening that is not closed before the end)
+                    start = from + t.span.end;
+                }
+            }
+            Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+            Token::Eq | Token::Comma | Token::RArrow | Token::Let | Token::In | Token::Then | Token::Else | Token::Of | Token::Semi => {
+                start = from + t.span.end;
+            }
+            _ => {}
+        }
+    }
+    start
+}
+
+/// The modules under the path `segments`, for a `use`: each one segment
+/// further on, as written there.
+fn modules_under(at: &At, segments: &[&str]) -> Vec<Value> {
+    let mut paths: HashSet<String> = HashSet::new();
+    for (p, _) in idyllic::stdlib::MODULES {
+        paths.insert(if p.is_empty() { "Std".to_string() } else { format!("Std.{p}") });
+    }
+    for (m, ..) in at.facts.index.external.values() {
+        paths.insert(m.clone());
+    }
+    for m in &at.pkg.read.modules {
+        if !m.path.is_empty() {
+            paths.insert(m.path.join("."));
+        }
+    }
+    let mut next: BTreeMap<String, Value> = BTreeMap::new();
+    for path in paths {
+        let parts: Vec<&str> = path.split('.').collect();
+        if parts.len() > segments.len() && parts[..segments.len()] == *segments {
+            let label = parts[segments.len()].to_string();
+            next.entry(label.clone()).or_insert_with(|| json!({ "label": label, "kind": 9 }));
+        }
+    }
+    next.into_values().collect()
 }
 
 /// Where the item the byte `at` is in starts: the last line before it that
@@ -542,6 +757,18 @@ fn members(at: &At, qualifier: &str) -> Vec<Value> {
             put(name, *kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
         }
     }
+    // a type's constructors, `Shape.Circle`
+    let short = qualifier.rsplit('.').next().unwrap_or(qualifier);
+    for (t, info) in &index.info {
+        if info.kind != Kind::Type || names::short(&info.text) != short {
+            continue;
+        }
+        for (u, c) in &index.info {
+            if c.kind == Kind::Constructor && c.parent == Some(*t) {
+                put(names::short(&c.text), c.kind, names::type_of(&at.pkg.read, &at.facts.analysis, index, *u));
+            }
+        }
+    }
     // one of the package's own
     let read = &at.pkg.read;
     let own = path.strip_prefix(&format!("{}.", read.package)).unwrap_or(&path);
@@ -620,6 +847,100 @@ pub fn document_symbols(text: &str, encoding: Encoding) -> Value {
                 out.push(symbol(id));
             }
         }
+    }
+    Value::Array(out)
+}
+
+// --- every declaration there is ---------------------------------------------
+
+/// `workspace/symbol`: what the REPL's `Ctrl-F` finds for `query` (by name,
+/// fuzzily; or, for a type such as `Int -> String` or `: Bool`, by type),
+/// among the declarations of every package open, the prelude's, and those
+/// of Std and each dependency; the best 100, each where it is declared.
+pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding: Encoding, docs: &HashMap<PathBuf, String>) -> Value {
+    let mut all: Vec<idyllic::pipeline::Declaration> = Vec::new();
+    let mut seen_packages: HashSet<String> = HashSet::new();
+    for (pkg, facts) in packages {
+        if let Some(checked) = facts.analysis.checked.as_ref() {
+            let own = idyllic::pipeline::declarations(checked, &facts.analysis.spans, &facts.analysis.sources);
+            // (the prelude once, whichever package is first)
+            let prelude_had = !seen_packages.insert("\u{0}prelude".to_string());
+            all.extend(own.into_iter().filter(|d| !(d.prelude && prelude_had)));
+        }
+        for (name, p) in pkg.read.compiled() {
+            if seen_packages.insert(name.to_string()) {
+                all.extend(idyllic::pipeline::exported(name, p));
+            }
+        }
+    }
+    let decls = crate::find::Decl::all(&all, &|_| false);
+    let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !d.name.starts_with("__")).collect();
+    let index = crate::find::Index::new(decls);
+    // where each is: a file of a package open, or the prelude's or Std's
+    // source as written out, read once each
+    let mut texts: HashMap<PathBuf, String> = HashMap::new();
+    let mut out = Vec::new();
+    for hit in index.search(query, 100) {
+        let d = &index.decls[hit.decl];
+        // (`Decl::all` keeps them in order, but for the compiler's own)
+        let decl = kept.get(hit.decl).copied();
+        let last = d.name.rsplit('.').next().unwrap_or(&d.name).to_string();
+        let place: Option<(PathBuf, (usize, usize))> = match decl {
+            Some(x) if x.package.is_none() && !x.prelude => {
+                let file = PathBuf::from(&x.file);
+                let text = texts.entry(file.clone()).or_insert_with(|| {
+                    packages.iter().flat_map(|(p, _)| &p.read.modules).find(|m| m.disk == file).map_or_else(String::new, |m| m.text.clone())
+                });
+                let line_start = text.split_inclusive('\n').take(x.line.saturating_sub(1)).map(str::len).sum::<usize>();
+                let line_end = text[line_start..].find('\n').map_or(text.len(), |i| line_start + i);
+                Some((file, name_in(text, (line_start, line_end), &last).unwrap_or((line_start, line_start))))
+            }
+            Some(x) => {
+                let module = if x.prelude {
+                    "Prelude".to_string()
+                } else {
+                    d.name.rsplit_once('.').map_or(d.name.clone(), |(m, _)| m.to_string())
+                };
+                // (a constructor is under its type, which is under its module)
+                let module = if matches!(d.kind, crate::find::Kind::Constructor) && source_of(&module).is_none() {
+                    module.rsplit_once('.').map_or(module.clone(), |(m, _)| m.to_string())
+                } else {
+                    module
+                };
+                source_of(&module).and_then(|(file, text)| {
+                    let kind = match d.kind {
+                        crate::find::Kind::Constructor => Kind::Constructor,
+                        crate::find::Kind::Operation => Kind::Operation,
+                        crate::find::Kind::Type => Kind::Type,
+                        crate::find::Kind::Effect => Kind::Effect,
+                        _ => Kind::Value,
+                    };
+                    let span = declared(&text, &last, kind)?;
+                    texts.insert(file.clone(), text);
+                    Some((file, span))
+                })
+            }
+            None => None,
+        };
+        let Some((file, span)) = place else { continue };
+        let text = texts.get(&file).cloned().unwrap_or_default();
+        let kind = match d.kind {
+            crate::find::Kind::Function => 12,
+            crate::find::Kind::Value => 13,
+            crate::find::Kind::Constructor => 22,
+            crate::find::Kind::Operation => 6,
+            crate::find::Kind::Type | crate::find::Kind::Alias => 5,
+            crate::find::Kind::Effect => 11,
+        };
+        // `foldl` in `Std.Collections.List`
+        let container = d.name.rsplit_once('.').map_or_else(|| if d.module.is_empty() { String::new() } else { d.module.clone() }, |(m, _)| m.to_string());
+        let shown = if names::is_operator(&last) { format!("({last})") } else { last.clone() };
+        out.push(json!({
+            "name": shown,
+            "kind": kind,
+            "location": { "uri": uri_for(&file, docs), "range": Lines::new(&text, encoding).range(span) },
+            "containerName": container,
+        }));
     }
     Value::Array(out)
 }
@@ -768,10 +1089,11 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
 /// after its name.
 /// `at` is the file as analysed; `text` as it is now, `shift` how the one
 /// was edited into the other, if it was.
-pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, usize)) -> Value {
+pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, usize), docs: &HashMap<PathBuf, String>) -> Value {
     let lines = Lines::new(text, at.encoding);
     let names = at.names();
     let mut out = Vec::new();
+    let mut homes: HashMap<String, Option<Value>> = HashMap::new();
     for d in &names.definitions {
         if !matches!(d.kind, Kind::Parameter | Kind::Let) || d.name.starts_with('_') {
             continue;
@@ -794,13 +1116,63 @@ pub fn inlay_hints(at: &At, text: &str, shift: Option<&Shift>, range: (usize, us
         let shown: String = if ty.chars().count() > 60 { format!("{}…", ty.chars().take(59).collect::<String>()) } else { ty.clone() };
         out.push(json!({
             "position": lines.position(span.1),
-            "label": format!(": {shown}"),
+            "label": label_parts(at, &format!(": {shown}"), &mut homes, docs),
             "kind": 1,
             "paddingLeft": false,
             "tooltip": ty,
         }));
     }
     Value::Array(out)
+}
+
+/// A hint's text as the parts of a label, each type named in it a part of
+/// its own that goes to the type's declaration: in the package, the
+/// prelude, or Std.
+fn label_parts(at: &At, label: &str, homes: &mut HashMap<String, Option<Value>>, docs: &HashMap<PathBuf, String>) -> Value {
+    let index = &at.facts.index;
+    let mut parts: Vec<Value> = Vec::new();
+    let mut plain = String::new();
+    let mut rest = label;
+    while let Some(i) = rest.find(|c: char| c.is_ascii_uppercase()) {
+        let before = &rest[..i];
+        // (a capital inside a word is no type's name)
+        let inside = before.chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.');
+        let len = rest[i..].find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '\'' || c == '.')).unwrap_or(rest.len() - i);
+        let word = &rest[i..i + len];
+        plain.push_str(before);
+        let short = word.rsplit('.').next().unwrap_or(word).to_string();
+        let home = if inside {
+            None
+        } else {
+            homes
+                .entry(short.clone())
+                .or_insert_with(|| {
+                    // the package's own type of that name, else the prelude's, else
+                    // one another package gives
+                    let own = index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && index.own.contains(u)).map(|(u, _)| *u).next();
+                    let prelude = || index.info.iter().filter(|(u, i)| i.kind == Kind::Type && names::short(&i.text) == short && !index.own.contains(u)).map(|(u, _)| *u).next();
+                    let other = || index.external.iter().filter(|(_, (_, x, k))| *k == Kind::Type && *x == short).map(|(u, _)| *u).next();
+                    let u = own.or_else(prelude).or_else(other)?;
+                    home_of(at, u).map(|h| location(at, &h, docs))
+                })
+                .clone()
+        };
+        match home {
+            Some(loc) => {
+                if !plain.is_empty() {
+                    parts.push(json!({ "value": std::mem::take(&mut plain) }));
+                }
+                parts.push(json!({ "value": word, "location": loc }));
+            }
+            None => plain.push_str(word),
+        }
+        rest = &rest[i + len..];
+    }
+    plain.push_str(rest);
+    if !plain.is_empty() {
+        parts.push(json!({ "value": plain }));
+    }
+    Value::Array(parts)
 }
 
 // --- tests -----------------------------------------------------------------
@@ -839,54 +1211,140 @@ pub fn tests_in(text: &str) -> Vec<(String, usize, usize)> {
 
 /// A "Test" lens above each `@test`, which runs that one test, by its whole
 /// name (`Module.test`, a bare name in the package's root module), as
-/// `idyll test --exact` takes it.
-pub fn code_lenses(uri: &str, path: &[String], text: &str, encoding: Encoding) -> Value {
+/// `idyll test --exact` takes it; and a "Debug" lens above each top-level
+/// function (where the file is known as it is now: `at` is `None` while it
+/// does not parse), with what a debugger asks for to run that function
+/// alone: its name, its parameters' names and its type. A `@test` has its
+/// Test lens first, as a runner lists running before debugging.
+pub fn code_lenses(uri: &str, path: &[String], text: &str, at: Option<&At>, encoding: Encoding) -> Value {
     let lines = Lines::new(text, encoding);
-    Value::Array(
-        tests_in(text)
-            .into_iter()
-            .map(|(name, s, e)| {
-                let whole = if path.is_empty() { name } else { format!("{}.{name}", path.join(".")) };
-                json!({
-                    "range": lines.range((s, e)),
-                    "command": { "title": "\u{25B6} Test", "command": "idyll.testFunction", "arguments": [{ "uri": uri, "test": whole }] },
+    // (line, order, lens)
+    let mut lenses: Vec<(usize, u8, Value)> = Vec::new();
+    for (name, s, e) in tests_in(text) {
+        let whole = if path.is_empty() { name } else { format!("{}.{name}", path.join(".")) };
+        lenses.push((
+            lines.line_col(s).0,
+            0,
+            json!({
+                "range": lines.range((s, e)),
+                "command": { "title": "\u{25B6} Test", "command": "idyll.testFunction", "arguments": [{ "uri": uri, "test": whole }] },
+            }),
+        ));
+    }
+    if let Some(at) = at {
+        let names = at.names();
+        let t = tree::read("", text);
+        let mut done: HashSet<String> = HashSet::new();
+        for d in names.definitions.iter().filter(|d| d.kind == Kind::Value) {
+            let Some(ty) = d.ty.as_deref().filter(|t| t.contains("->")) else { continue };
+            let Some(id) = &d.declaration else { continue };
+            if !done.insert(id.clone()) {
+                continue;
+            }
+            // its first line: its signature's, or its first equation's
+            let Some(first) = t.declarations.iter().filter(|x| &x.id == id).min_by_key(|x| x.span.0) else { continue };
+            let eq = t.declarations.iter().filter(|x| &x.id == id && x.role == "definition").min_by_key(|x| x.span.0);
+            let params: Vec<String> = eq
+                .map(|e| {
+                    let head = &text[e.span.0..e.span.1];
+                    let head = head.split('=').next().unwrap_or("");
+                    written_binders(head).into_iter().skip(1).collect()
                 })
-            })
-            .collect(),
-    )
+                .unwrap_or_default();
+            // (past its attributes: the line that names it)
+            let mut from = first.span.0;
+            while text[from..].starts_with('@') && let Some(i) = text[from..].find('\n') {
+                from += i + 1;
+                from += text[from..].len() - text[from..].trim_start_matches([' ', '\t']).len();
+            }
+            let line_end = text[from..].find('\n').map_or(text.len(), |i| from + i);
+            let line = lines.line_col(from).0;
+            lenses.push((
+                line,
+                1,
+                json!({
+                    "range": lines.range((from, line_end)),
+                    "command": {
+                        "title": "\u{25B6} Debug",
+                        "command": "idyll.debugFunction",
+                        "arguments": [{ "uri": uri, "name": d.name, "params": params, "signature": ty, "line": line }],
+                    },
+                }),
+            ));
+        }
+    }
+    lenses.sort_by_key(|(line, order, _)| (*line, *order));
+    Value::Array(lenses.into_iter().map(|(_, _, l)| l).collect())
 }
 
 // --- formatting ------------------------------------------------------------
 
-/// The file set out as `idyll fmt` sets it out: one edit of the whole, or
-/// none, if it is set out already or does not parse.
+/// The file set out as `idyll fmt` sets it out: one edit of the lines that
+/// change, from the first to the last of them, so that what is the same
+/// (and the cursor in it, and what the editor marks there) is left alone;
+/// or none, if it is set out already or does not parse.
 pub fn formatting(text: &str, encoding: Encoding) -> Value {
     match idyllic_format::format(text) {
         Ok(out) if out != text => {
+            let (from, to, new) = changed_lines(text, &out);
             let lines = Lines::new(text, encoding);
-            json!([{ "range": lines.range((0, text.len())), "newText": out }])
+            json!([{ "range": lines.range((from, to)), "newText": new }])
         }
         _ => json!([]),
     }
 }
 
+/// Where `old` and `new` differ, in whole lines: the bytes of `old` from the
+/// first line that changed to the end of the last, and what `new` has there.
+fn changed_lines<'n>(old: &str, new: &'n str) -> (usize, usize, &'n str) {
+    let a: Vec<&str> = old.split_inclusive('\n').collect();
+    let b: Vec<&str> = new.split_inclusive('\n').collect();
+    let head = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let room = a.len().min(b.len()) - head;
+    let tail = a.iter().rev().zip(b.iter().rev()).take(room).take_while(|(x, y)| x == y).count();
+    let from: usize = a[..head].iter().map(|l| l.len()).sum();
+    let to = old.len() - a[a.len() - tail..].iter().map(|l| l.len()).sum::<usize>();
+    let new_from: usize = b[..head].iter().map(|l| l.len()).sum();
+    let new_to = new.len() - b[b.len() - tail..].iter().map(|l| l.len()).sum::<usize>();
+    (from, to, &new[new_from..new_to])
+}
+
 // --- the compiler's IRs ----------------------------------------------------
 
-/// `idyll/ir`: the definition the cursor is in, as `ir` (`hir` or `cut`)
-/// makes it, and where the name the cursor is on is in that text.
-pub fn ir(text: &str, offset: usize, ir: &str, encoding: Encoding) -> Value {
-    let ir = if ir == "hir" { "hir" } else { "cut" };
+/// The IRs `idyll/ir` shows: the HIR, the checker's Core, Cut, and what the
+/// runtimes make of the Cut, AxCut.
+pub const IRS: &[&str] = &["hir", "core", "cut", "axcut"];
+
+/// `idyll/ir`: the definition the cursor is in, as `ir` (one of [`IRS`])
+/// makes it, and where the name the cursor is on is in that text. The
+/// module is read in its package, with the package's other modules and its
+/// dependencies, as a build reads it.
+pub fn ir(pkg: &Package, module: usize, text: &str, offset: usize, ir: &str, encoding: Encoding) -> Value {
+    let ir = IRS.iter().find(|i| **i == ir).copied().unwrap_or("cut");
     let t = tree::read("", text);
     let Some(d) = t.declarations.iter().filter(|d| !d.id.contains('/') && d.span.0 <= offset).max_by_key(|d| d.span.0) else {
         return Value::Null;
     };
     let name = d.name.rsplit('.').next().unwrap_or(&d.name).trim_start_matches('(').trim_end_matches(')').to_string();
-    let opts = idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false };
-    let inspection = idyllic::inspect::inspect("", text, &opts, &[ir]);
-    let whole = match inspection.stages.into_iter().find(|(n, _)| *n == ir) {
-        Some((_, Ok(t))) => t,
-        Some((_, Err(why))) => format!("-- no {ir}: {why}"),
-        None => format!("-- no {ir}: the file has errors\n\n{}", inspection.errors.unwrap_or_default()),
+    let read = &pkg.read;
+    let made = {
+        // (a package of declarations alone has no program to lower: it is
+        // given `()`, as the REPL's `:ir` gives a block)
+        let mut analysis = read.analyse_program(None);
+        if analysis.checked.as_ref().is_some_and(|c| c.program.is_none()) {
+            let mut texts: Vec<String> = read.modules.iter().map(|m| m.text.clone()).collect();
+            texts[0].push_str("\n()\n");
+            analysis = read.analyse_program(Some(&texts));
+        }
+        let compiled = read.compiled();
+        let deps: Vec<&idyllic::pipeline::CompiledPackage> = compiled.iter().map(|(_, p)| *p).collect();
+        let stage = if ir == "axcut" { "cut" } else { ir };
+        let made = idyllic::inspect::package_stage(&mut analysis, &deps, &read.package, module, stage);
+        if ir == "axcut" { made.and_then(|cut| idyllic::runtime::axcut(&cut)) } else { made }
+    };
+    let whole = match made {
+        Ok(t) => t,
+        Err(why) => format!("-- no {ir}: {why}"),
     };
     let shown = definition_in(ir, &name, &whole);
     let word = word_at(text, offset);
@@ -895,15 +1353,18 @@ pub fn ir(text: &str, offset: usize, ir: &str, encoding: Encoding) -> Value {
     json!({ "text": shown, "focus": focus })
 }
 
-/// What of `whole`, the file as one IR, is the top-level definition `name`:
-/// in Cut, each `def` of it (a function lifted out of it among them), in the
-/// HIR the groups that bind it (`name: double#12`). All of it if it says nothing of `name`.
+/// What of `whole`, the module as one IR, is the top-level definition
+/// `name`: in Cut and AxCut, each `def` of it (a function lifted out of it
+/// among them); in Core, its `let` or `def`; in the HIR, the groups that
+/// bind it (`name: double#12`). All of it if it says nothing of `name`.
 pub fn definition_in(ir: &str, name: &str, whole: &str) -> String {
     let mine: Vec<&str> = whole
         .split("\n\n")
         .filter(|b| {
             if ir == "hir" {
                 b.contains(&format!("name: {name}#"))
+            } else if ir == "core" {
+                b.lines().next().is_some_and(|l| l.starts_with(&format!("{name} ")) || l.contains(&format!(" {name} :")))
             } else {
                 b.lines().any(|l| l.starts_with("def ") && (l.contains(&format!("/{name} ")) || l.contains(&format!("/{name}."))))
             }
@@ -950,6 +1411,14 @@ mod tests {
     fn a_test_lens_is_on_the_line_after_the_attribute() {
         let text = "@test\n-- a comment\nfoo : Bool\nfoo = True\n";
         assert_eq!(tests_in(text), vec![("foo".to_string(), 19, 29)]);
+    }
+
+    #[test]
+    fn formatting_replaces_only_the_lines_that_change() {
+        let old = "a = 1\nb   =   2\nc = 3\n";
+        let new = "a = 1\nb = 2\nc = 3\n";
+        assert_eq!(changed_lines(old, new), (6, 16, "b = 2\n"));
+        assert_eq!(changed_lines("x\n", "x\ny\n"), (2, 2, "y\n"));
     }
 
     #[test]
