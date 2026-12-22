@@ -48,7 +48,10 @@
 //! nothing it computes from that can be a call, and what it computes may be
 //! a picture, worked out a pixel at a time.  And a definition put in place
 //! shares what it is given, which a few of them one inside another would
-//! copy exponentially many times ([`Checker::quote_shared`]).
+//! copy exponentially many times ([`Checker::quote_shared`]); and one
+//! called in more than one place with arguments made the same way, `h1 x +
+//! h1 (x + 1)` in each of a chain of them, is evaluated once for each
+//! ([`Checker::consing`]), not once for each way down the chain.
 //!
 //! A group that does not terminate stays opaque, and nothing is reported:
 //! it still runs, it just cannot compute in a type.  (Divergence as an
@@ -279,9 +282,10 @@ impl Checker {
     pub(super) fn ends(&self, ctx: &Ctx, members: &[(usize, Rc<Core>)]) -> Ends {
         // with metavariables solved and definitions inlined, so that calls
         // made through them are seen; what is shared kept so, as inlined
-        // it may be exponentially many times over (see the module docs)
+        // it may be exponentially many times over, and each call of one
+        // made once of the same arguments (see the module docs)
         let bodies: Vec<Rc<Core>> = self.judging(|| {
-            self.sharing(|| members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect())
+            self.sharing(|| self.consing(|| members.iter().map(|(_, core)| self.quote(ctx.lvl, self.eval(&ctx.env, core))).collect()))
         });
         let unknown = bodies.iter().any(|b| super::elab::unknown_in(b));
         let group: Vec<(usize, &Rc<Core>, usize)> =

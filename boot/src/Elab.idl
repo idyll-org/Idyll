@@ -2197,6 +2197,7 @@ checkSigNonRec t ctx rhs sig0 =
 checkRec : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> (Ctx, Pending, Maybe (String, Core)) ! Checks
 checkRec t ctx bs =
   let mark = V.lengthL (getRef t.recDefs) in
+  let errors = V.lengthL (getRef t.errors) in
   let sigs = recSigs t ctx bs in
   case declareAll t ctx bs sigs Nil of
     (ctxRec, own) ->
@@ -2208,7 +2209,9 @@ checkRec t ctx bs =
           let _ = (if top then noteInstances t ctxRec members else ()) in
           let vouched = allVouched t own in
           let silent = allSilent t ctxRec members bs sigs own in
-          let ended = judgeEnded t ctxRec members (vouched or silent) sound in
+          -- (nor of one found wrong already)
+          let wrong = V.lengthL (getRef t.errors) > errors in
+          let ended = judgeEnded t ctxRec members (vouched or silent or wrong) sound in
           let _ = (case ended of
             Just (Ends e unknown) -> if e then () else mayNotEnd t ctxRec members own sigs
             Nothing -> ()) in
@@ -2346,20 +2349,20 @@ arity (CLam x b) = 1 + arity b
 arity (CRuntime n (CLam x b)) = 1 + arity b
 arity c = 0
 
--- Whether a type says `! Div` where a call with `n` arguments gets to.
+-- Whether a type says `! Div` where a call with `n` arguments gets to, or
+-- one with more: a definition may have fewer parameters than the arrows
+-- before its `! Div`, `step n = loop (n - 1)` at `Int -> Int -> Int ! Div`.
 @pub
 declaresDiv : (t : Tc) -> (lvl : Int) -> (ty : Value) -> (n : Int) -> Bool ! Checks
 declaresDiv t lvl ty n = case force t ty of
   VError -> True
-  _ -> n > 0 and divAfter t lvl ty n 0 V.emptyRow
+  _ -> n > 0 and divAfter t lvl ty n 0
 
-divAfter : (t : Tc) -> (lvl : Int) -> (ty : Value) -> (n : Int) -> (i : Int) -> (r : Value) -> Bool ! Checks
-divAfter t lvl ty n i r =
-  if i >= n then hasDiv (V.rowLabels (rowParts t r))
-  else (case force t ty of
-    VPi name ic g it dom cod -> (case splitComp t (apply t cod (V.vvar (lvl + i) name)) of
-      (ty2, r2) -> divAfter t lvl ty2 n (i + 1) r2)
-    _ -> False)
+divAfter : (t : Tc) -> (lvl : Int) -> (ty : Value) -> (n : Int) -> (i : Int) -> Bool ! Checks
+divAfter t lvl ty n i = case force t ty of
+  VPi name ic g it dom cod -> (case splitComp t (apply t cod (V.vvar (lvl + i) name)) of
+    (ty2, r2) -> if i + 1 >= n and hasDiv (V.rowLabels (rowParts t r2)) then True else divAfter t lvl ty2 n (i + 1))
+  _ -> False
 
 hasDiv : (ls : List (String, Value)) -> Bool
 hasDiv Nil = False
