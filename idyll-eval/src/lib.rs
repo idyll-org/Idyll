@@ -448,6 +448,22 @@ pub fn evaluate(checked: &TypeCheckResult, fuel: u64) -> Option<Result<Outcome, 
 /// they print is there even if the program stops early; the outcome's
 /// `output` is left empty.
 pub fn evaluate_in(checked: &TypeCheckResult, fuel: u64, world: &mut World) -> Option<Result<Outcome, EvalError>> {
+    evaluate_watched(checked, fuel, world, &mut |_| None)
+}
+
+/// How often, in steps, [`evaluate_watched`] asks its watch whether to go on.
+pub const WATCHED_EVERY: u64 = 1 << 16;
+
+/// The same, asking `watch` every [`WATCHED_EVERY`] steps, with how many
+/// were taken, whether to go on: what it answers, if anything, is why not,
+/// and the run stops there with [`EvalError::Stopped`]. What runs at
+/// compile time is watched so, for how long it takes and how much memory.
+pub fn evaluate_watched(
+    checked: &TypeCheckResult,
+    fuel: u64,
+    world: &mut World,
+    watch: &mut dyn FnMut(u64) -> Option<String>,
+) -> Option<Result<Outcome, EvalError>> {
     let term = checked.program.clone()?;
     let program = Program {
         rec_defs: checked.rec_defs.iter().map(|d| (d.unique, d)).collect(),
@@ -457,7 +473,7 @@ pub fn evaluate_in(checked: &TypeCheckResult, fuel: u64, world: &mut World) -> O
         type_constructors: checked.type_constructors.clone(),
         meta_solutions: &checked.meta_solutions,
     };
-    Some(program.run(term, initial_env(), fuel, world))
+    Some(program.run(term, initial_env(), fuel, world, watch))
 }
 
 /// The context every program is elaborated in: the builtin types, then the
@@ -469,13 +485,25 @@ pub fn initial_env() -> Env {
 }
 
 impl Program<'_> {
-    fn run(&self, term: Rc<Core>, env: Env, fuel: u64, world: &mut World) -> Result<Outcome, EvalError> {
+    fn run(
+        &self,
+        term: Rc<Core>,
+        env: Env,
+        fuel: u64,
+        world: &mut World,
+        watch: &mut dyn FnMut(u64) -> Option<String>,
+    ) -> Result<Outcome, EvalError> {
         let mut control = Control::Eval(term, env);
         let mut kont: Vec<Frame> = Vec::new();
         let mut steps = 0;
         loop {
             if steps == fuel {
                 return Err(EvalError::OutOfFuel);
+            }
+            if steps % WATCHED_EVERY == WATCHED_EVERY - 1 {
+                if let Some(why) = watch(steps) {
+                    return Err(EvalError::Stopped(why));
+                }
             }
             steps += 1;
             control = match control {
