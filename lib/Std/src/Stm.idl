@@ -44,9 +44,10 @@ newTVarIO x = stmNewIO x
 -- What `tv` holds, as this transaction sees it.
 @pub
 readTVar : {a : Type} -> (tv : [] TVar a) -> a ! Stm
-readTVar tv = case stmRead tv of
-  Just x -> x
-  Nothing -> conflictSignal ()
+readTVar tv =
+  case stmRead tv of
+    Just x -> x
+    Nothing -> conflictSignal ()
 
 -- Make `tv` hold `x` when this transaction commits.
 @pub
@@ -71,18 +72,24 @@ check ok = if ok then () else retry ()
 -- `body`, and how it ended. (Its `Stm` is handled here, its log's
 -- operations being the runtime's.)
 attempt : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> Attempt a
-attempt body = handle body () with
-  return x -> Done x
-  retrySignal u k -> Retried
-  conflictSignal u k -> Conflicted
+attempt body =
+  handle body () with
+    return x -> Done x
+    retrySignal u k -> Retried
+    conflictSignal u k -> Conflicted
 
 -- `first`, or `second` if `first` retries. What `first` wrote is dropped
 -- if it retries; what it read still counts.
 @pub
-orElse : {a : Type} -> (first : [] ((u : ()) -> a ! Stm)) -> (second : [] ((u : ()) -> a ! Stm)) -> a ! Stm
+orElse
+   : {a : Type}
+  -> (first : [] ((u : ()) -> a ! Stm))
+  -> (second : [] ((u : ()) -> a ! Stm))
+  -> a ! Stm
 orElse first second =
-  let n = stmNest () in
-  case attempt first of
+  let
+    n = stmNest ()
+  in case attempt first of
     Done x -> let m = stmMerge () in x
     Retried -> let r = stmRollback () in second ()
     Conflicted -> let r = stmRollback () in conflictSignal ()
@@ -91,8 +98,9 @@ orElse first second =
 @pub
 atomically : {a : Type} -> (body : [] ((u : ()) -> a ! Stm)) -> a ! {Thread, Div}
 atomically body =
-  let b = stmBegin () in
-  case attempt body of
+  let
+    b = stmBegin ()
+  in case attempt body of
     Done x -> if stmCommit () then x else atomically body
     Retried -> let w = stmWait () in atomically body
     Conflicted -> atomically body

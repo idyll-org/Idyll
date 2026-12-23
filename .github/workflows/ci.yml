@@ -57,6 +57,12 @@ jobs:
           token: ${{ github.token }}
       - working-directory: idyll-driver
         run: cargo test --no-fail-fast
+      # Std set out as `idyll fmt` sets it out, so that what is read in it is
+      # what an editor that formats on save would leave (the tests have built
+      # `idyll` already)
+      - name: Std is formatted
+        working-directory: idyll-driver
+        run: cargo run --quiet -- fmt --check ../lib
 
   eval:
     name: The reference interpreter

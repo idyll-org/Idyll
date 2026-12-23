@@ -19,6 +19,7 @@
 	"contributes": {
 		"configurationDefaults": {
 			"[idyll]": {
+				"editor.defaultFormatter": "ChrisMcDearman.idyll",
 				"editor.formatOnSave": true,
 				"editor.semanticHighlighting.enabled": true
 			}
