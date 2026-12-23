@@ -343,7 +343,7 @@ compilePackage t m ctx groups wraps body main symbols =
 codeBase : (ctx : Ctx) -> (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> Maybe Int ! Div
 codeBase ctx first next Nil = Nothing
 codeBase ctx first next (g :: gs) =
-  let binds = (case g of { HNonRec b -> b :: Nil; HRec bs -> bs }) in
+  let binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs }) in
   if anyOwn first next binds then
     (case firstLocal ctx binds of
       Just l -> Just l
@@ -365,10 +365,10 @@ firstOwnSlot ctx first next l =
 
 codeLets : (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> (ws : List (Maybe (String, Core))) -> List (Int, String, Core)
 codeLets first next (g :: gs) (w :: ws) =
-  let binds = (case g of { HNonRec b -> b :: Nil; HRec bs -> bs }) in
+  let binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs }) in
   if anyOwn first next binds then
     (case (g, w) of
-      (HNonRec (HBind x ty rhs lin), Just (name, c)) -> if idUnique x >= 0 then (idUnique x, name, c) :: codeLets first next gs ws else codeLets first next gs ws
+      (NonRec (HBind x ty rhs lin), Just (name, c)) -> if idUnique x >= 0 then (idUnique x, name, c) :: codeLets first next gs ws else codeLets first next gs ws
       _ -> codeLets first next gs ws)
   else codeLets first next gs ws
 codeLets first next gs ws = Nil
@@ -497,7 +497,7 @@ nativeConstants t ctx sols first next ((x, ty) :: rest) =
 -- already.
 groupConstants : (t : Tc) -> (ctx : Ctx) -> (sols : Map Int Core) -> (first : Int) -> (next : Int) -> (gs : List (HGroup HBind)) -> (ws : List (Maybe (String, Core))) -> List Imported ! Checks
 groupConstants t ctx sols first next (g :: gs) (w :: ws) =
-  let binds = (case g of { HNonRec b -> b :: Nil; HRec bs -> bs }) in
+  let binds = (case g of { NonRec b -> b :: Nil; Rec bs -> bs }) in
   if anyOwn first next binds then V.appendL (bindConstants t ctx sols g w binds) (groupConstants t ctx sols first next gs ws)
   else groupConstants t ctx sols first next gs ws
 groupConstants t ctx sols first next gs ws = Nil
@@ -518,7 +518,7 @@ bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
       -- definitions before it, by their names): not what it computes to,
       -- which takes in all it uses
       let written = (case (g, w) of
-        (HNonRec b1, Just (name, rhsCore)) -> Just (closeAt ctx level level (zonked sols rhsCore))
+        (NonRec b1, Just (name, rhsCore)) -> Just (closeAt ctx level level (zonked sols rhsCore))
         _ -> Nothing) in
       let value = (if b.bInfo == Defined then
           (case written of

@@ -31,39 +31,39 @@ data HGrade = HGrade HTerm (Maybe HTerm)
 -- Rust checker keeps by node, the meaning chosen, is kept by it.
 @pub
 data HTerm
-  = HType
-  | HVar Id (List Int)
-  | HLit Lit
-  | HPi (Maybe Id) Icit (Maybe HGrade) HTerm HTerm
-  | HLam Id (Maybe HGrade) (Maybe HTerm) HTerm
-  | HApp HTerm HTerm
-  | HIApp HTerm HTerm
-  | HAApp HTerm HTerm
-  | HSearch
-  | HAnn HTerm HTerm
-  | HHole
-  | HGoal String
-  | HBox HTerm
-  | HInf
-  | HRange HTerm HTerm
-  | HLetBox Id HTerm HTerm
+  = Universe
+  | Var Id (List Int)
+  | Lit Lit
+  | Pi (Maybe Id) Icit (Maybe HGrade) HTerm HTerm
+  | Lam Id (Maybe HGrade) (Maybe HTerm) HTerm
+  | App HTerm HTerm
+  | IApp HTerm HTerm
+  | AApp HTerm HTerm
+  | Search
+  | Ann HTerm HTerm
+  | Hole
+  | Goal String
+  | Box HTerm
+  | Inf
+  | Range HTerm HTerm
+  | LetBox Id HTerm HTerm
   -- the bindings of a `let`, one recursive group until dependency order
   -- splits it
-  | HLet (List HBind) HTerm
+  | Let (List HBind) HTerm
   -- and once it has: its groups, in order
-  | HLets (List (HGroup HBind)) HTerm
-  | HCase HTerm (List HClause)
-  | HMatch (List HClause)
-  | HOmitted
-  | HEff HTerm HTerm
-  | HRow (List HTerm) (Maybe HTerm)
-  | HHandle HTerm (List HHandler)
-  | HSeqNil
-  | HSeqCons HTerm HTerm
-  | HArray (List HTerm)
+  | Lets (List (HGroup HBind)) HTerm
+  | Case HTerm (List HClause)
+  | Match (List HClause)
+  | Omitted
+  | Eff HTerm HTerm
+  | Row (List HTerm) (Maybe HTerm)
+  | Handle HTerm (List HHandler)
+  | SeqNil
+  | SeqCons HTerm HTerm
+  | Array (List HTerm)
   -- `{ e | x = v }` of several records with the fields named: what is
   -- updated, and the update for each record, by its type
-  | HUpdate HTerm (List (Id, HTerm))
+  | Update HTerm (List (Id, HTerm))
 
 -- A handler's clause: the operation (none for `return`), its parameters,
 -- and what it does.
@@ -83,19 +83,19 @@ data HClause = HClause (List HPat) HRhs
 -- `HWith e cs`: `with e`, and the equations under it, each one's patterns
 -- for what this equation's matched, in their order, then one for `e`
 -- (docs/VIEWS.md).
-data HRhs = HPlain HTerm | HGuarded (List (HTerm, HTerm)) | HImpossible | HWith HTerm (List HClause)
+data HRhs = Plain HTerm | Guarded (List (HTerm, HTerm)) | Impossible | With HTerm (List HClause)
 
 @pub
 data HPat
-  = HPVar Id
-  | HPWild
-  | HPLit Lit
-  | HPCon Id (List Int) (List HPat)
-  | HPAs Id HPat
-  | HPDot HTerm
-  | HPSeqNil
-  | HPSeqCons HPat HPat
-  | HPImplicit Icit HPat
+  = Var Id
+  | Wild
+  | Lit Lit
+  | Con Id (List Int) (List HPat)
+  | As Id HPat
+  | Dot HTerm
+  | SeqNil
+  | SeqCons HPat HPat
+  | Implicit Icit HPat
 
 -- A binding: its name, its signature, what it is, and whether it was
 -- written in a linear module.
@@ -105,11 +105,11 @@ data HBind = HBind Id (Maybe HTerm) HTerm Bool
 -- A group of bindings, as dependency order makes them: one that does not
 -- mention itself, or several that need each other (or one that does).
 @pub
-data HGroup b = HNonRec b | HRec (List b)
+data HGroup b = NonRec b | Rec (List b)
 
 -- A constructor: its fields, or its whole type.
 @pub
-data HCtor = HFields (List HTerm) | HSig HTerm
+data HCtor = Fields (List HTerm) | Sig HTerm
 
 -- A data type: its name, parameters, kind, constructors, `@seq`'s two,
 -- whether linear, whether a trait's record.
@@ -157,12 +157,12 @@ record PackageNames = {
 
 use Id.*
 use HGrade.*
-use HTerm (HType, HVar, HPi, HLam, HApp, HIApp, HAApp, HSearch, HAnn, HHole, HGoal, HBox, HInf, HRange, HLetBox, HLet, HLets, HCase, HMatch, HOmitted, HRow, HHandle, HSeqNil, HSeqCons, HUpdate)
+use HTerm (Universe, Var, Pi, Lam, App, IApp, AApp, Search, Ann, Hole, Goal, Box, Inf, Range, LetBox, Let, Lets, Case, Match, Omitted, Row, Handle, SeqNil, SeqCons, Update)
 use HHandler.*
 use HParam.*
 use HClause.*
 use HRhs.*
-use HPat (HPWild, HPCon, HPAs, HPDot)
+use HPat (Wild, Con, As, Dot)
 use HBind.*
 use HGroup.*
 use HCtor.*
@@ -219,34 +219,34 @@ idents (x :: rest) = ident x :: idents rest
 
 @pub
 term : (t : HTerm) -> String ! Div
-term HType = "Type"
-term (HVar x us) = identAt x us
-term (HTerm.HLit l) = literal l
-term (HPi x i g dom cod) = sx ("pi" :: optIdent x :: icitOf i :: optGrade g :: term dom :: term cod :: Nil)
-term (HLam x g ty body) = sx ("lam" :: ident x :: optGrade g :: optTerm ty :: term body :: Nil)
-term (HApp f a) = sx ("app" :: term f :: term a :: Nil)
-term (HIApp f a) = sx ("iapp" :: term f :: term a :: Nil)
-term (HAApp f a) = sx ("aapp" :: term f :: term a :: Nil)
-term HSearch = "search"
-term (HAnn e ty) = sx ("ann" :: term e :: term ty :: Nil)
-term HHole = "_"
-term (HGoal n) = "?" ++ n
-term (HBox e) = sx ("box" :: term e :: Nil)
-term HInf = "inf"
-term (HRange a b) = sx ("range" :: term a :: term b :: Nil)
-term (HLetBox x e body) = sx ("letbox" :: ident x :: term e :: term body :: Nil)
-term (HLet bs body) = sx ("let" :: sx (sx ("rec" :: letBinds bs) :: Nil) :: term body :: Nil)
-term (HLets gs body) = sx ("let" :: sx (letGroups gs) :: term body :: Nil)
-term (HCase e cs) = sx ("case" :: term e :: clauses cs)
-term (HMatch cs) = sx ("match" :: clauses cs)
-term HOmitted = "?"
-term (HTerm.HEff b e) = sx ("eff" :: term b :: term e :: Nil)
-term (HRow ls tl) = sx ("row" :: sx (terms ls) :: optTerm tl :: Nil)
-term (HHandle e hs) = sx ("handle" :: term e :: handlers hs)
-term HSeqNil = "nil"
-term (HSeqCons h tl) = sx ("cons" :: term h :: term tl :: Nil)
-term (HTerm.HArray es) = sx ("array" :: terms es)
-term (HUpdate e us) = sx ("update" :: term e :: updates us)
+term Universe = "Type"
+term (Var x us) = identAt x us
+term (HTerm.Lit l) = literal l
+term (Pi x i g dom cod) = sx ("pi" :: optIdent x :: icitOf i :: optGrade g :: term dom :: term cod :: Nil)
+term (Lam x g ty body) = sx ("lam" :: ident x :: optGrade g :: optTerm ty :: term body :: Nil)
+term (App f a) = sx ("app" :: term f :: term a :: Nil)
+term (IApp f a) = sx ("iapp" :: term f :: term a :: Nil)
+term (AApp f a) = sx ("aapp" :: term f :: term a :: Nil)
+term Search = "search"
+term (Ann e ty) = sx ("ann" :: term e :: term ty :: Nil)
+term Hole = "_"
+term (Goal n) = "?" ++ n
+term (Box e) = sx ("box" :: term e :: Nil)
+term Inf = "inf"
+term (Range a b) = sx ("range" :: term a :: term b :: Nil)
+term (LetBox x e body) = sx ("letbox" :: ident x :: term e :: term body :: Nil)
+term (Let bs body) = sx ("let" :: sx (sx ("rec" :: letBinds bs) :: Nil) :: term body :: Nil)
+term (Lets gs body) = sx ("let" :: sx (letGroups gs) :: term body :: Nil)
+term (Case e cs) = sx ("case" :: term e :: clauses cs)
+term (Match cs) = sx ("match" :: clauses cs)
+term Omitted = "?"
+term (HTerm.Eff b e) = sx ("eff" :: term b :: term e :: Nil)
+term (Row ls tl) = sx ("row" :: sx (terms ls) :: optTerm tl :: Nil)
+term (Handle e hs) = sx ("handle" :: term e :: handlers hs)
+term SeqNil = "nil"
+term (SeqCons h tl) = sx ("cons" :: term h :: term tl :: Nil)
+term (HTerm.Array es) = sx ("array" :: terms es)
+term (Update e us) = sx ("update" :: term e :: updates us)
 
 updates : (us : List (Id, HTerm)) -> List String ! Div
 updates Nil = Nil
@@ -269,26 +269,26 @@ guards Nil = Nil
 guards ((c, e) :: rest) = sx (term c :: term e :: Nil) :: guards rest
 
 rhs : (r : HRhs) -> String ! Div
-rhs (HPlain e) = sx ("=" :: term e :: Nil)
-rhs (HGuarded gs) = sx ("guards" :: guards gs)
-rhs HImpossible = "impossible"
+rhs (Plain e) = sx ("=" :: term e :: Nil)
+rhs (Guarded gs) = sx ("guards" :: guards gs)
+rhs Impossible = "impossible"
 -- `(with e clause..)`, each clause's patterns all of them
-rhs (HWith e cs) = sx ("with" :: term e :: clauses cs)
+rhs (With e cs) = sx ("with" :: term e :: clauses cs)
 
 pats : (ps : List HPat) -> List String ! Div
 pats Nil = Nil
 pats (p :: rest) = pat p :: pats rest
 
 pat : (p : HPat) -> String ! Div
-pat (HPat.HPVar x) = ident x
-pat HPWild = "_"
-pat (HPat.HPLit l) = literal l
-pat (HPCon c us ps) = sx ("con" :: identAt c us :: pats ps)
-pat (HPAs x q) = sx ("as" :: ident x :: pat q :: Nil)
-pat (HPDot e) = sx ("dot" :: term e :: Nil)
-pat HPat.HPSeqNil = "pnil"
-pat (HPat.HPSeqCons h tl) = sx ("pcons" :: pat h :: pat tl :: Nil)
-pat (HPat.HPImplicit i q) = sx ("pimplicit" :: icitOf i :: pat q :: Nil)
+pat (HPat.Var x) = ident x
+pat Wild = "_"
+pat (HPat.Lit l) = literal l
+pat (Con c us ps) = sx ("con" :: identAt c us :: pats ps)
+pat (As x q) = sx ("as" :: ident x :: pat q :: Nil)
+pat (Dot e) = sx ("dot" :: term e :: Nil)
+pat HPat.SeqNil = "pnil"
+pat (HPat.SeqCons h tl) = sx ("pcons" :: pat h :: pat tl :: Nil)
+pat (HPat.Implicit i q) = sx ("pimplicit" :: icitOf i :: pat q :: Nil)
 
 -- A binding, and whether `@terminating` vouches for it and `@hint` offers
 -- it.
@@ -302,8 +302,8 @@ letBinds (b :: rest) = bind b False False :: letBinds rest
 
 letGroups : (gs : List (HGroup HBind)) -> List String ! Div
 letGroups Nil = Nil
-letGroups (HNonRec b :: rest) = sx ("nonrec" :: bind b False False :: Nil) :: letGroups rest
-letGroups (HRec bs :: rest) = sx ("rec" :: letBinds bs) :: letGroups rest
+letGroups (NonRec b :: rest) = sx ("nonrec" :: bind b False False :: Nil) :: letGroups rest
+letGroups (Rec bs :: rest) = sx ("rec" :: letBinds bs) :: letGroups rest
 
 typeParams : (ps : List (Id, Maybe HTerm)) -> List String ! Div
 typeParams Nil = Nil
@@ -311,8 +311,8 @@ typeParams ((x, k) :: rest) = sx (ident x :: optTerm k :: Nil) :: typeParams res
 
 ctors : (cs : List (Id, HCtor)) -> List String ! Div
 ctors Nil = Nil
-ctors ((c, HFields ts) :: rest) = sx (ident c :: sx ("fields" :: terms ts) :: Nil) :: ctors rest
-ctors ((c, HSig ty) :: rest) = sx (ident c :: sx ("sig" :: term ty :: Nil) :: Nil) :: ctors rest
+ctors ((c, Fields ts) :: rest) = sx (ident c :: sx ("fields" :: terms ts) :: Nil) :: ctors rest
+ctors ((c, Sig ty) :: rest) = sx (ident c :: sx ("sig" :: term ty :: Nil) :: Nil) :: ctors rest
 
 seqOf : (s : Maybe (Id, Id)) -> String
 seqOf Nothing = "-"
@@ -386,5 +386,5 @@ dataAfterLines (d :: ds) (n :: ns) =
 dataAfterLines ds ns = Nil
 
 groupLine : (g : HGroup (HBind, Bool, Bool)) -> String ! Div
-groupLine (HNonRec b) = sx ("nonrec" :: bindLine b :: Nil)
-groupLine (HRec bs) = sx ("rec" :: linesOf bindLine bs)
+groupLine (NonRec b) = sx ("nonrec" :: bindLine b :: Nil)
+groupLine (Rec bs) = sx ("rec" :: linesOf bindLine bs)

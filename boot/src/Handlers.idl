@@ -10,7 +10,7 @@ use Syntax (Icit)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HEffect, HOp)
 use Hir.Id.*
-use Hir.HTerm (HIApp, HAApp, HSearch, HAnn, HHole, HGoal, HBox, HInf, HRange, HLetBox, HLet, HLets, HCase, HMatch, HOmitted, HSeqNil, HSeqCons, HUpdate)
+use Hir.HTerm (IApp, AApp, Search, Ann, Hole, Goal, Box, Inf, Range, LetBox, Let, Lets, Case, Match, Omitted, SeqNil, SeqCons, Update)
 use Hir.HEffect.*
 use Hir.HOp.*
 use Grades (Grade)

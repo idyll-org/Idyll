@@ -91,12 +91,12 @@ primsIn t ctx (p :: rest) =
 -- ---------------------------------------------------------------------------
 
 bindsOf : (g : HGroup (HBind, Bool, Bool)) -> List (HBind, Bool, Bool)
-bindsOf (HNonRec b) = b :: Nil
-bindsOf (HRec bs) = bs
+bindsOf (NonRec b) = b :: Nil
+bindsOf (Rec bs) = bs
 
 plainGroup : (g : HGroup (HBind, Bool, Bool)) -> HGroup HBind
-plainGroup (HNonRec (b, v, h)) = HNonRec b
-plainGroup (HRec bs) = HRec (plainBinds bs)
+plainGroup (NonRec (b, v, h)) = NonRec b
+plainGroup (Rec bs) = Rec (plainBinds bs)
 
 plainGroups : (gs : List (HGroup (HBind, Bool, Bool))) -> List (HGroup HBind)
 plainGroups Nil = Nil
@@ -561,7 +561,7 @@ wrapAllLets body ((x, rhs) :: rest) = CLet x rhs (wrapAllLets body rest)
 -- The unique of each top-level `let` (`toplevel`): each non-recursive
 -- group's that re-binds its definition.
 toplevelOf : (gs : List (HGroup HBind)) -> (ws : List Wrap) -> List Int
-toplevelOf (HNonRec (HBind x ty rhs lin) :: gs) (Just w :: ws) = if idUnique x >= 0 then idUnique x :: toplevelOf gs ws else toplevelOf gs ws
+toplevelOf (NonRec (HBind x ty rhs lin) :: gs) (Just w :: ws) = if idUnique x >= 0 then idUnique x :: toplevelOf gs ws else toplevelOf gs ws
 toplevelOf (g :: gs) (w :: ws) = toplevelOf gs ws
 toplevelOf gs ws = Nil
 
@@ -693,7 +693,7 @@ worldOf t ctx = case M.lookup "Eff" t.prelude of
 unhandledGroups : (t : Tc) -> (ctx : Ctx) -> (world : Value) -> (gs : List (HGroup (HBind, Bool, Bool))) -> (ps : List Pending) -> () ! Checks
 unhandledGroups t ctx world (g :: gs) (p :: ps) =
   let _ = (case (g, p) of
-    (HNonRec b, Pending.NonRec u usage) -> unhandled t ctx usage world
+    (NonRec b, Pending.NonRec u usage) -> unhandled t ctx usage world
     _ -> ()) in
   unhandledGroups t ctx world gs ps
 unhandledGroups t ctx world gs ps = ()

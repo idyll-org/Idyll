@@ -11,7 +11,7 @@ use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HGrade, HData, HCtor)
 use Hir.Id.*
-use Hir.HTerm (HVar, HIApp, HAApp, HSearch, HAnn, HHole, HGoal, HBox, HInf, HRange, HLetBox, HLet, HLets, HCase, HMatch, HOmitted, HSeqNil, HSeqCons, HUpdate)
+use Hir.HTerm (Var, IApp, AApp, Search, Ann, Hole, Goal, Box, Inf, Range, LetBox, Let, Lets, Case, Match, Omitted, SeqNil, SeqCons, Update)
 use Hir.HCtor.*
 use Grades (Grade)
 use Grades as G
@@ -120,8 +120,8 @@ ctorsOfData : (t : Tc) -> (ctx : Ctx) -> (params : Ctx) -> (d : HData) -> (ks : 
 ctorsOfData t ctx params d ks indices Nil tag shape = (ctx, shape)
 ctorsOfData t ctx params d ks indices ((c, cshape) :: rest) tag shape =
   let declared = (case cshape of
-    HFields fs -> if indices == 0 then Just (ctorFields t d params c fs shape) else (let _ = err t "IndexedNeedsSignatures" in Nothing)
-    HSig sig -> Just (ctorSig t d params c sig indices shape)) in
+    Fields fs -> if indices == 0 then Just (ctorFields t d params c fs shape) else (let _ = err t "IndexedNeedsSignatures" in Nothing)
+    Sig sig -> Just (ctorSig t d params c sig indices shape)) in
   case declared of
     Nothing -> ctorsOfData t (declareConstant t ctx (idUnique c) VError) params d ks indices rest (tag + 1) shape
     Just (ty0, implicit, fields, shape2) ->
@@ -167,7 +167,7 @@ fieldPis (f :: rest) body = fieldPis rest (CPi "_" Explicit (CGradeLit G.one) (C
 
 -- The fields of a constructor's signature that say no grade, linear.
 linearFields : (sig : HTerm) -> (core : Core) -> Core
-linearFields (HTerm.HPi x icit ann dom cod) (CPi name i grade it d c) =
+linearFields (HTerm.Pi x icit ann dom cod) (CPi name i grade it d c) =
   let g = (case ann of { Nothing -> if icit == Explicit then CGradeLit G.one else grade; Just a -> grade }) in
   CPi name i g it d (linearFields cod c)
 linearFields sig core = core
@@ -263,7 +263,7 @@ inheritedLevels t datas =
 writtenLevels : (datas : List HData) -> (acc : Map Int Int) -> Map Int Int
 writtenLevels Nil acc = acc
 writtenLevels (d :: rest) acc = case d.hkind of
-  Just (HTerm.HApp HTerm.HType (HTerm.HLit (Lit.Int n))) -> writtenLevels rest (if idUnique d.hname >= 0 then M.insert (idUnique d.hname) n acc else acc)
+  Just (HTerm.App HTerm.Universe (HTerm.Lit (Lit.Int n))) -> writtenLevels rest (if idUnique d.hname >= 0 then M.insert (idUnique d.hname) n acc else acc)
   _ -> writtenLevels rest acc
 
 inheritRounds : (datas : List HData) -> (levels : Map Int Int) -> (out : Map Int Int) -> Map Int Int ! Div
@@ -285,11 +285,11 @@ inheritRound (d :: rest) levels out changed =
 
 allFields : (cs : List (Id, HCtor)) -> List HTerm
 allFields Nil = Nil
-allFields ((c, HFields fs) :: rest) = V.appendL fs (allFields rest)
-allFields ((c, HSig ty) :: rest) = V.appendL (sigDomains ty) (allFields rest)
+allFields ((c, Fields fs) :: rest) = V.appendL fs (allFields rest)
+allFields ((c, Sig ty) :: rest) = V.appendL (sigDomains ty) (allFields rest)
 
 sigDomains : (ty : HTerm) -> List HTerm
-sigDomains (HTerm.HPi x i g dom cod) = dom :: sigDomains cod
+sigDomains (HTerm.Pi x i g dom cod) = dom :: sigDomains cod
 sigDomains ty = Nil
 
 maxField : (fs : List HTerm) -> (levels : Map Int Int) -> (best : Int) -> Int
@@ -301,8 +301,8 @@ maxField (f :: rest) levels best = case headUnique f of
   Nothing -> maxField rest levels best
 
 headUnique : (f : HTerm) -> Maybe Int
-headUnique (HVar (Id x u) us) = if u < 0 then Nothing else Just u
-headUnique (HTerm.HApp f a) = headUnique f
+headUnique (Var (Id x u) us) = if u < 0 then Nothing else Just u
+headUnique (HTerm.App f a) = headUnique f
 headUnique f = Nothing
 
 -- A type's `@seq`: its two constructors, if they build sequences.
@@ -326,7 +326,7 @@ fieldOpens : (t : Tc) -> (shape : DataShape) -> (c : Id) -> (cshape : HCtor) -> 
 fieldOpens t shape c cshape count =
   let fs = ownFields shape.sFields (idText c) in
   let fields = dropS (V.lengthL fs - count) fs in
-  let names0 = (case cshape of { HSig sig -> explicitNames sig; HFields xs -> Nil }) in
+  let names0 = (case cshape of { Sig sig -> explicitNames sig; Fields xs -> Nil }) in
   let names = dropS (V.lengthL names0 - count) names0 in
   opensOf t fields names
 
@@ -335,8 +335,8 @@ ownFields Nil name = Nil
 ownFields (f :: rest) name = if f.fCtor == name and f.fPart == 0 then f :: ownFields rest name else ownFields rest name
 
 explicitNames : (sig : HTerm) -> List String
-explicitNames (HTerm.HPi x Explicit g dom cod) = (case x of { Just y -> idText y; Nothing -> "" }) :: explicitNames cod
-explicitNames (HTerm.HPi x i g dom cod) = explicitNames cod
+explicitNames (HTerm.Pi x Explicit g dom cod) = (case x of { Just y -> idText y; Nothing -> "" }) :: explicitNames cod
+explicitNames (HTerm.Pi x i g dom cod) = explicitNames cod
 explicitNames sig = Nil
 
 opensOf : (t : Tc) -> (fs : List Field) -> (names : List String) -> List Bool ! Checks
