@@ -28,7 +28,7 @@ effect Checks = {Mut, Div}
 -- Why a metavariable was made: for an explicit `_`, or by the elaborator,
 -- with what it stands for.
 @pub
-data Origin = OHole | OInferred String
+data Origin = Hole | Inferred String
 
 -- The type of a metavariable, in the context it was made in: the name and
 -- type of each slot by level, the levels it was applied to, and the type.
@@ -42,7 +42,7 @@ data MetaInfo = MetaInfo Origin (Maybe MetaTy) (List Int)
 @pub
 data MetaEntry = Unsolved MetaInfo | Solved Value MetaInfo
 
-use Origin (OInferred)
+use Origin (Inferred)
 use MetaTy.*
 use MetaInfo.*
 use MetaEntry.*
@@ -571,7 +571,7 @@ newMeta t origin ty spine =
 metaEntry : (t : Tc) -> (m : Int) -> MetaEntry ! Checks
 metaEntry t m = case M.lookup m (getRef t.metas) of
   Just e -> e
-  Nothing -> Unsolved (MetaInfo (OInferred "?") Nothing Nil)
+  Nothing -> Unsolved (MetaInfo (Inferred "?") Nothing Nil)
 
 @pub
 metaInfo : (t : Tc) -> (m : Int) -> MetaInfo ! Checks

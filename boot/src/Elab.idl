@@ -47,7 +47,7 @@ use State.Info.*
 use State.MetaEntry.*
 use State.MetaInfo.*
 use State.MetaTy.*
-use State.Origin (OInferred)
+use State.Origin (Inferred)
 use State.Postponed.*
 use State.DeferredLit.*
 use State.Deferred.*
@@ -178,7 +178,7 @@ applyBound ctx acc (l :: rest) = applyBound ctx (CApp acc (CVar (ctx.lvl - l - 1
 
 @pub
 freshMeta : (t : Tc) -> (ctx : Ctx) -> (desc : String) -> Core ! Checks
-freshMeta t ctx desc = freshMetaWith t ctx (OInferred desc) Nothing
+freshMeta t ctx desc = freshMetaWith t ctx (Inferred desc) Nothing
 
 -- Declare a constant: a data type, a constructor, a recursive definition.
 @pub
@@ -208,7 +208,7 @@ elabGoal t ctx name ty =
 
 elabHole : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> Core ! Checks
 elabHole t ctx ty =
-  let c = freshMetaWith t ctx Origin.OHole (Just ty) in
+  let c = freshMetaWith t ctx Origin.Hole (Just ty) in
   let value = eval t ctx.env c in
   let _ = setRef t.holes (V.snoc (getRef t.holes) (Hole ctx.lvl value ty)) in
   c
@@ -305,7 +305,7 @@ valueNames : (t : Tc) -> (shown : Core) -> (ms : List Int) -> (names : List Stri
 valueNames t shown Nil names = names
 valueNames t shown (m :: rest) names =
   let own = (case T.metaInfo t m of
-    MetaInfo (OInferred desc) ty sp -> (if S.startsWith implicitPrefix desc then Just (S.drop desc (stringByteLength implicitPrefix)) else Nothing)
+    MetaInfo (Inferred desc) ty sp -> (if S.startsWith implicitPrefix desc then Just (S.drop desc (stringByteLength implicitPrefix)) else Nothing)
     _ -> Nothing) in
   valueNames t shown rest (V.snoc names (nextName shown own names))
 
@@ -445,7 +445,7 @@ reportEach t Nil = ()
 reportEach t (m :: rest) =
   let _ = (case T.metaEntry t m of
     Unsolved (MetaInfo origin ty sp) ->
-      let _ = (case origin of { OInferred desc -> setRef t.unsaidWhat (M.insert desc True (getRef t.unsaidWhat)); Origin.OHole -> () }) in
+      let _ = (case origin of { Inferred desc -> setRef t.unsaidWhat (M.insert desc True (getRef t.unsaidWhat)); Origin.Hole -> () }) in
       err t "SignatureLeavesOut"
     Solved v info -> ()) in
   reportEach t rest
@@ -499,7 +499,7 @@ outsideFrom t m since met =
 
 isHole : (t : Tc) -> (m : Int) -> Bool ! Checks
 isHole t m = case T.metaInfo t m of
-  MetaInfo Origin.OHole ty sp -> True
+  MetaInfo Origin.Hole ty sp -> True
   _ -> False
 
 typeDescs : List String
@@ -512,7 +512,7 @@ startsAny (p :: rest) s = S.startsWith p s or startsAny rest s
 isTypeMeta : (t : Tc) -> (m : Int) -> Bool ! Checks
 isTypeMeta t m = case T.metaEntry t m of
   Unsolved (MetaInfo origin (Just (MetaTy ts sp ty)) s) -> (case force t ty of { VType n -> True; _ -> False })
-  Unsolved (MetaInfo (OInferred desc) Nothing s) -> startsAny typeDescs desc
+  Unsolved (MetaInfo (Inferred desc) Nothing s) -> startsAny typeDescs desc
   _ -> False
 
 -- The type of `m`, which is no type, where it is to be bound.
@@ -815,7 +815,7 @@ given t cod arg u = case splitComp t (apply t cod arg) of
 insertImplicit : (t : Tc) -> (ctx : Ctx) -> (core : Core) -> (ty : Value) -> (u : Usage) -> (Core, Value, Usage) ! Checks
 insertImplicit t ctx core ty u = case force t ty of
   VPi name Implicit grade it dom cod ->
-    let arg = freshMetaWith t ctx (OInferred (implicitPrefix ++ name)) (Just dom) in
+    let arg = freshMetaWith t ctx (Inferred (implicitPrefix ++ name)) (Just dom) in
     let argV = eval t ctx.env arg in
     let _ = noteLinearWant t ctx name dom cod argV in
     case given t cod argV u of
@@ -829,7 +829,7 @@ insertImplicit t ctx core ty u = case force t ty of
 insert : (t : Tc) -> (ctx : Ctx) -> (core : Core) -> (ty : Value) -> (u : Usage) -> (Core, Value, Usage) ! Checks
 insert t ctx core ty u = case force t ty of
   VPi name Implicit grade it dom cod ->
-    let arg = freshMetaWith t ctx (OInferred (implicitPrefix ++ name)) (Just dom) in
+    let arg = freshMetaWith t ctx (Inferred (implicitPrefix ++ name)) (Just dom) in
     let argV = eval t ctx.env arg in
     let _ = noteLinearWant t ctx name dom cod argV in
     case given t cod argV u of
@@ -888,7 +888,7 @@ allFit used allowed (k :: rest) = G.fits (V.coefficient used k) (V.coefficient a
 -- A grade for a parameter that says none, to be worked out from its uses.
 inferredGrade : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (Core, Value) ! Checks
 inferredGrade t ctx name =
-  let m = T.newMeta t (OInferred ("the grade of " ++ name)) Nothing Nil in
+  let m = T.newMeta t (Inferred ("the grade of " ++ name)) Nothing Nil in
   let _ = setRef t.inferred (M.insert m (0, Nil) (getRef t.inferred)) in
   (CMeta m, eval t ctx.env (CMeta m))
 
@@ -910,7 +910,7 @@ joinKeys t ((k, x) :: rest) as bs acc =
   let p = M.getOr V.polyZero k as in
   let q = M.getOr V.polyZero k bs in
   let joined = (if isJust (waitsOn t p) or isJust (waitsOn t q) then
-      (let j = T.newMeta t (OInferred "the larger of two uses") Nothing Nil in
+      (let j = T.newMeta t (Inferred "the larger of two uses") Nothing Nil in
        let _ = setRef t.joins (V.snoc (getRef t.joins) (j, p, q)) in
        V.polyAtom ("?" ++ V.pad20 j) (VFlex j Nil))
     else V.polyJoin p q) in
@@ -1316,8 +1316,8 @@ unsolvedEach t m end =
     let _ = (case T.metaEntry t m of
       Unsolved (MetaInfo origin ty sp) ->
         let _ = (case origin of
-          OInferred desc -> if M.member desc (getRef t.unsaidWhat) then () else err t "UnsolvedMeta"
-          Origin.OHole -> ()) in
+          Inferred desc -> if M.member desc (getRef t.unsaidWhat) then () else err t "UnsolvedMeta"
+          Origin.Hole -> ()) in
         T.setSolved t m Value.VError (MetaInfo origin ty sp)
       Solved v info -> ()) in
     unsolvedEach t (m + 1) end
@@ -1354,7 +1354,7 @@ isNumber l = False
 
 deferLiteral : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
 deferLiteral t ctx l ty =
-  let m = T.newMeta t (OInferred "a number") Nothing Nil in
+  let m = T.newMeta t (Inferred "a number") Nothing Nil in
   let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
   let _ = setRef t.deferredLits (V.snoc (getRef t.deferredLits) (DeferredLit m ctx ty l)) in
   CMeta m
@@ -1728,7 +1728,7 @@ inferPlain t ctx e =
     HTerm.HPi mx icit ann dom cod -> inferPi t ctx spine mx icit ann dom cod
     HTerm.HLam x ann tyAnn body -> inferLam t ctx spine x ann tyAnn body
     HBox x ->
-      let gradeC = freshMetaWith t ctx (OInferred "the grade of this box") (Just gradeTy) in
+      let gradeC = freshMetaWith t ctx (Inferred "the grade of this box") (Just gradeTy) in
       let grade = eval t ctx.env gradeC in
       (case infer t ctx x of
         (xc0, xty0, u0) -> (case insert t ctx xc0 xty0 u0 of
@@ -1768,7 +1768,7 @@ inferPlain t ctx e =
     HTerm.HArray xs -> arrayLiteral t ctx xs Nothing
     HOmitted ->
       let tyv = eval t ctx.env (freshMeta t ctx "the type of this") in
-      (freshMetaWith t ctx (OInferred "this") (Just tyv), tyv, uNone)
+      (freshMetaWith t ctx (Inferred "this") (Just tyv), tyv, uNone)
 
 rowParts1 : (t : Tc) -> (ctx : Ctx) -> (xs : List HTerm) -> (many : Ref Bool) -> List Core ! Checks
 rowParts1 t ctx Nil many = Nil
@@ -1929,8 +1929,8 @@ unbox t ctx x boxed = case infer t ctx boxed of
         Value.VError -> Nothing
         VFlex m sp ->
           let spine = (case T.metaInfo t m of { MetaInfo o ty s -> s }) in
-          let g = VFlex (T.newMeta t (OInferred "the grade of this box") Nothing spine) sp in
-          let a = VFlex (T.newMeta t (OInferred "the type inside this box") Nothing spine) sp in
+          let g = VFlex (T.newMeta t (Inferred "the grade of this box") Nothing spine) sp in
+          let a = VFlex (T.newMeta t (Inferred "the type inside this box") Nothing spine) sp in
           Just (if unify t ctx.lvl bty (VBoxTy g a) then Just (g, a) else Nothing)
         _ -> Just Nothing) in
       (case parts of
@@ -1997,7 +1997,7 @@ checkIn t ctx e expected = case (e, expected) of
   (HTerm.HArray xs, _) -> (case arrayElement t expected of
     Just elem -> (case arrayLiteral t ctx xs (Just elem) of { (c, ty, u) -> (c, u) })
     Nothing -> fallback t ctx e expected)
-  (HOmitted, _) -> (freshMetaWith t ctx (OInferred "this") (Just expected), uNone)
+  (HOmitted, _) -> (freshMetaWith t ctx (Inferred "this") (Just expected), uNone)
   (HTerm.HHole, _) -> (elabHole t ctx expected, uNone)
   (HGoal name, _) -> (elabGoal t ctx name expected, uUnknown)
   (HSearch, _) -> (autoArgument t ctx expected, uNone)
@@ -4045,7 +4045,7 @@ autoArgument t ctx wanted = autoArgumentIn t ctx wanted False
 autoArgumentIn : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> (later : Bool) -> Core ! Checks
 autoArgumentIn t ctx wanted later =
   if later or (if known t ctx wanted then False else True) then
-    let m = T.newMeta t (OInferred "an auto argument") Nothing Nil in
+    let m = T.newMeta t (Inferred "an auto argument") Nothing Nil in
     let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
     let _ = setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later)) in
     CMeta m
@@ -4304,10 +4304,10 @@ candidateArgs t ctx core ty owed = case force t ty of
     (if icit == Explicit then Just (core, VPi name icit grade it dom cod, owed)
      else
        let made = (if icit == Auto then
-           (let m = T.newMeta t (OInferred "an auto argument") Nothing Nil in
+           (let m = T.newMeta t (Inferred "an auto argument") Nothing Nil in
             let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
             (CMeta m, (m, dom) :: owed))
-         else (freshMetaWith t ctx (OInferred (implicitPrefix ++ name)) (Just dom), owed)) in
+         else (freshMetaWith t ctx (Inferred (implicitPrefix ++ name)) (Just dom), owed)) in
        (case made of
          (arg, owed2) ->
            let argV = eval t ctx.env arg in
@@ -4665,7 +4665,7 @@ instanceArgs t ctx ty = case force t ty of
 
 instanceArg : (t : Tc) -> (ctx : Ctx) -> (dom : Value) -> (cod : Closure) -> Value ! Checks
 instanceArg t ctx dom cod =
-  let arg = freshMetaWith t ctx (OInferred "an instance's argument") (Just dom) in
+  let arg = freshMetaWith t ctx (Inferred "an instance's argument") (Just dom) in
   instanceArgs t ctx (case splitComp t (apply t cod (eval t ctx.env arg)) of { (a, e) -> a })
 
 
@@ -5076,7 +5076,7 @@ overloaded t ctx e wanted = case overloadedHead t e of
       let ty = (case wanted of
         Just w -> w
         Nothing -> eval t ctx.env (freshMeta t ctx "the type of an overloaded name's use")) in
-      let m = T.newMeta t (OInferred "an overloaded name's meaning") Nothing Nil in
+      let m = T.newMeta t (Inferred "an overloaded name's meaning") Nothing Nil in
       let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
       let _ = T.setDeferred t (V.snoc (T.deferred t) (Deferred m node e ctx ty)) in
       (CMeta m, ty, uNone))
