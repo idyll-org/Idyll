@@ -93,7 +93,7 @@ impl Herald {
 fn herald_of(t: &Token) -> Option<Herald> {
     match t {
         Token::Let => Some(Herald::ClosedBy(Token::Let)),
-        Token::Where | Token::Of | Token::With => Some(Herald::OpenEnded),
+        Token::Where | Token::Of | Token::With | Token::Cocase => Some(Herald::OpenEnded),
         _ => None,
     }
 }

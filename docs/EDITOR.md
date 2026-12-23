@@ -125,8 +125,8 @@ A leaf's kind is its token's, as front/'s lexer named them:
   it), `Float`, `Str`, `Char`, and a string with holes as
   `InterpStart` (`"a ${`), `InterpMid` (`} b ${`) and `InterpEnd` (`} c"`),
   the tokens of each hole between them;
-- keywords: `Mod`, `Module`, `Use`, `Data`, `TypeUpper` (`Type`), `Let`,
-  `In`, `Where`, `Effect`, `Handle`, `With`, `Case`, `And`, `Or`, `Of`,
+- keywords: `Mod`, `Module`, `Use`, `Data`, `Codata`, `TypeUpper` (`Type`), `Let`,
+  `In`, `Where`, `Effect`, `Handle`, `With`, `Case`, `Cocase`, `And`, `Or`, `Of`,
   `If`, `Then`, `Else`, `Inf` (`inf`), `Infinity` (`∞`); `record`, `trait`,
   `instance`, `infixl`, `infixr` and `infix` are keywords only where the
   grammar says, and are `LowerIdent`s;
@@ -163,7 +163,7 @@ is not a choice between rules. These are all there are:
 `CtorSigs`, `CtorSig`, `RecordDecl`, `FieldDecl`, `TraitDecl`,
 `InstanceDecl`, `InstanceName`, `EffectDecl`, `OpBlock`, `OpSig`, `OpAttr`,
 `EffectAlias`, `UseDecl`, `FixityDecl`, `BareOp`, `ParenOp`, `UseAlias`,
-`UseNames`, `UseName`, `Lam`, `LetE`, `CaseE`, `Alt`, `AltPlain`,
+`UseNames`, `UseName`, `Lam`, `LetE`, `CaseE`, `CocaseE`, `Alt`, `AltPlain`,
 `AltGuards`, `AltGuard`, `IfE`, `HandleE`, `Clause`, `ClauseParam`, `Op`,
 `Annot`, `Arrow`, `Constraint`, `Chain`, `Link`, `App`, `Name`, `AsTail`,
 `Number`, `StrLit`, `CharLit`, `Hole`, `GoalA`, `TypeA`, `InfA`, `OpName`,

@@ -247,6 +247,10 @@ struct Renamer {
     /// each record's fields, in order, by the record type's unique: each
     /// one's name and its projection's unique (`Point.x`)
     fields: HashMap<usize, Vec<(String, usize)>>,
+    /// the codata types, this package's and those of the packages it
+    /// depends on: their destructors are in `fields`, read as a record's
+    /// fields are, `s.Head` (docs/CODATA.md)
+    codatas: std::collections::HashSet<usize>,
     /// the definitions marked `@terminating`
     terminating: std::collections::HashSet<usize>,
     /// the definitions marked `@test`, in order
@@ -538,6 +542,7 @@ pub fn rename_part(
             .filter(|d: &&hir::DataDecl| own(&d.name.unique))
             .filter_map(|d| Some((d.name.unique?, r.fields.get(&d.name.unique?)?.clone())))
             .collect(),
+        codatas: datas.iter().filter(|d: &&hir::DataDecl| own(&d.name.unique) && d.codata).filter_map(|d| d.name.unique).collect(),
         defaults: datas
             .iter()
             .filter(|d: &&hir::DataDecl| own(&d.name.unique))
@@ -650,6 +655,7 @@ impl Renamer {
             twins: HashMap::new(),
             twin_types: HashMap::new(),
             fields: HashMap::new(),
+            codatas: Default::default(),
             terminating: Default::default(),
             tests: Vec::new(),
             exports: Vec::new(),
@@ -721,6 +727,13 @@ impl Renamer {
             })
             .collect();
         let defs = self.bind_decls(decls);
+        // a codata type's destructors, read off a value as a record's fields
+        // are, `s.Head`, and named in a copattern, `(f x).Head`
+        for (d, (name, dtors)) in datas.iter().zip(&data_names) {
+            let (true, Some(u)) = (d.node.codata, name.unique) else { continue };
+            self.codatas.insert(u);
+            self.fields.insert(u, dtors.iter().filter_map(|x| Some((x.text.clone(), x.unique?))).collect());
+        }
         // a record's fields, by their projections, which the parser named
         // `Point.x` and are bound (under that name) with the definitions
         for (d, (name, _)) in datas.iter().zip(&data_names) {
@@ -886,6 +899,7 @@ impl Renamer {
         self.supers.extend(names.supers.iter().cloned());
         self.methods.extend(names.methods.iter().cloned());
         self.match_patterns.extend(names.match_patterns.iter().copied());
+        self.codatas.extend(names.codatas.iter().copied());
     }
 
     /// May the current module see something of module `owner`'s, that is
@@ -1445,7 +1459,7 @@ impl Renamer {
     fn record_named(&mut self, name: &ast::Ident, report: bool) -> Option<(usize, Ident, Vec<String>)> {
         let ty = self.as_type(|r| r.use_name(name));
         let u = ty.unique?;
-        let Some(fields) = self.fields.get(&u) else {
+        let Some(fields) = self.fields.get(&u).filter(|_| !self.codatas.contains(&u)) else {
             if report {
                 self.errors.push(RenameError::Record {
                     message: format!("{} is not a record", name.node),
@@ -1616,6 +1630,15 @@ impl Renamer {
     /// error of there being none.
     fn the_records_with(&mut self, wanted: &[&str], span: Span, what: &str) -> Option<Vec<(usize, Vec<(String, usize)>)>> {
         let found = self.records_with(wanted);
+        // (a destructor, `s.Head`, is upper case, as no field is)
+        if found.is_empty() && wanted.iter().all(|w| w.starts_with(|c: char| c.is_uppercase())) {
+            self.errors.push(RenameError::Record {
+                message: format!("no codata type in scope has the destructor{} {}", if wanted.len() == 1 { "" } else { "s" }, wanted.join(", ")),
+                label: format!("{what} a codata value's destructors, which this does not name"),
+                span,
+            });
+            return None;
+        }
         if found.is_empty() {
             self.errors.push(RenameError::Record {
                 message: format!("no record in scope has the field{} {}", if wanted.len() == 1 { "" } else { "s" }, wanted.join(", ")),
@@ -1645,6 +1668,49 @@ impl Renamer {
         }
         let e = self.rename_term(e);
         Some(self.node(span, hir::TermKind::App(Box::new(head), Box::new(e))))
+    }
+
+    /// A destructor named in a copattern, `.Head`, or a `cocase`'s
+    /// alternative: of the codata types in scope with one of that name, the
+    /// first; the checker takes the one of the type it observes, by name,
+    /// where several have one. `Stream.Head`, written with its type, is
+    /// that type's.
+    fn destructor(&mut self, d: &ast::Ident) -> Ident {
+        if d.node.contains('.') {
+            return self.as_term(|r| r.use_name(d));
+        }
+        let found = self.records_with(&[d.node.as_str()]);
+        let dtor = found
+            .iter()
+            .filter(|(t, _)| self.codatas.contains(t))
+            .find_map(|(_, fs)| fs.iter().find(|(f, _)| *f == d.node).map(|&(_, u)| u));
+        if dtor.is_none() {
+            self.errors.push(RenameError::Record {
+                message: format!("no codata type in scope has the destructor {}", d.node),
+                label: "a copattern names a codata type's destructor, which this is not".into(),
+                span: d.span,
+            });
+        }
+        if let Some(u) = dtor {
+            self.occurrences.push(Occurrence { span: d.span, unique: u, binds: false, choice: None });
+        }
+        Ident { unique: dtor, text: d.node.clone() }
+    }
+
+    /// `cocase D x -> a; ..`: a function of no arguments, defined by
+    /// equations each of which is a copattern, `.D x = a`, for matching to
+    /// split on (see [`hir::PatKind::Proj`]).
+    fn cocase(&mut self, alts: &[ast::CoAlt], span: Span) -> hir::Term {
+        let clauses = alts
+            .iter()
+            .map(|alt| {
+                let mut pats = vec![Spanned::new(ast::Pat::Proj(alt.dtor.clone()), alt.dtor.span)];
+                pats.extend(alt.pats.iter().cloned());
+                let at = rhs_span(&alt.rhs).map_or(alt.dtor.span, |r| alt.dtor.span.merge(r));
+                self.rename_clause(at, &pats, None, &alt.rhs)
+            })
+            .collect();
+        self.node(span, hir::TermKind::Match(clauses))
     }
 
     /// `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`.
@@ -1926,6 +1992,7 @@ impl Renamer {
                 // (reported; nothing to say about it after)
                 None => self.node(sp, H::Var(Ident { unique: None, text: "_".into() })),
             },
+            A::Cocase(alts) => self.cocase(alts, sp),
             A::Update(e, values) => match self.record_update(e, values, sp) {
                 Some(rebuilt) => rebuilt,
                 // (reported; nothing to say about it after)
@@ -2064,7 +2131,7 @@ impl Renamer {
                 self.bind_pattern(q, names);
                 self.in_implicit_pattern = outer;
             }
-            ast::Pat::Wild | ast::Pat::Lit(_) | ast::Pat::Dot(_) => {}
+            ast::Pat::Wild | ast::Pat::Lit(_) | ast::Pat::Dot(_) | ast::Pat::Proj(_) => {}
         }
     }
 
@@ -2108,6 +2175,7 @@ impl Renamer {
                 None => hir::PatKind::Wild,
             },
             ast::Pat::Implicit(icit, q) => hir::PatKind::Implicit(*icit, Box::new(self.rename_pattern(q, names))),
+            ast::Pat::Proj(d) => hir::PatKind::Proj(self.destructor(d)),
             ast::Pat::Wild => hir::PatKind::Wild,
             ast::Pat::Lit(l) => hir::PatKind::Lit(l.clone()),
             ast::Pat::Dot(e) => hir::PatKind::Dot(self.as_term(|r| r.rename_term(e))),
@@ -2207,7 +2275,7 @@ impl Renamer {
                         Ident { unique: found, text: c.node.clone() }
                     };
                     let seq = d.node.seq.as_ref().map(|s| (own(r, &s.nil), own(r, &s.cons)));
-                    hir::DataDecl { id, name, params, kind, ctors, seq, linear: r.linear, is_trait: d.node.is_trait }
+                    hir::DataDecl { id, name, params, kind, ctors, seq, linear: r.linear, is_trait: d.node.is_trait, codata: d.node.codata }
                 })
             })
             .collect()
@@ -2612,5 +2680,7 @@ fn free_variables(t: &LTerm, bound: &mut Vec<String>, known: &dyn Fn(&str) -> bo
             bound.truncate(bound.len() - n);
         }
         A::Case(scrutinee, _) | A::Handle(scrutinee, _) => free_variables(scrutinee, bound, known, out),
+        // (as a `case`'s alternatives are not looked in)
+        A::Cocase(_) => {}
     }
 }

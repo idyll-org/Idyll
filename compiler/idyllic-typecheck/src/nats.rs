@@ -257,6 +257,7 @@ impl Checker {
                     Elim::App(a) => format!(" ({})", self.nat_key(&self.force(a.clone()))),
                     Elim::Unbox => " unbox".to_string(),
                     Elim::Case(_, alts) => format!(" case@{:p}", Rc::as_ptr(alts)),
+                    Elim::Proj(d, _) => format!(" .{d}"),
                 })
                 .collect()
         };

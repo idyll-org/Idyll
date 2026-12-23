@@ -1815,8 +1815,9 @@ impl Checker {
                 let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)
+                let group: HashSet<usize> = members.iter().map(|(u, _)| *u).collect();
                 let silent = members.iter().all(|(u, core)| {
-                    named.iter().any(|(v, _, _, ty)| v == u && self.declares_div(ctx_rec.lvl, ty.clone(), super::termination::arity(core)))
+                    named.iter().any(|(v, _, _, ty)| v == u && self.declares_div_in(ctx_rec.lvl, ty.clone(), core, &group))
                 });
                 // (nor of one found wrong already: the program is not run,
                 // and its bodies need not be what its types say)
@@ -1926,6 +1927,74 @@ impl Checker {
             if given >= arity && self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div))) {
                 return true;
             }
+        }
+    }
+
+    /// The same, of a definition `core` of the group `group`, or else
+    /// whether it is a `cocase` (under its lambdas) each of whose methods
+    /// that calls the group may: its destructor's type says `! Div` where
+    /// the method's own lambdas get to. `(from n).Tail = from (n + 1)` at
+    /// `Tail : Stream a -> Stream a ! Div` says that observing the tail may
+    /// not end, and the head is still a value. (What Phase C of
+    /// docs/CODATA.md would see as productive, said for now in the type.)
+    pub(super) fn declares_div_in(&self, lvl: Lvl, ty: VTy, core: &Rc<Core>, group: &HashSet<usize>) -> bool {
+        let arity = super::termination::arity(core);
+        self.declares_div(lvl, ty.clone(), arity) || self.observes_div(lvl, ty, core, group)
+    }
+
+    fn observes_div(&self, lvl: Lvl, mut ty: VTy, core: &Rc<Core>, group: &HashSet<usize>) -> bool {
+        let (arity, mut body) = super::termination::lambdas_and_body(core);
+        for given in 0..arity {
+            let forced = self.force(ty);
+            let Value::Pi { name, cod, .. } = &*forced else { return false };
+            ty = self.split_comp(self.apply(cod, vvar(lvl + given, name.clone()))).0;
+        }
+        while let Core::Runtime(_, inner) = &**body {
+            body = inner;
+        }
+        let Core::Cocase(ms) = &**body else { return false };
+        let Some((_, params)) = self.codata_of(ty) else { return false };
+        let at = lvl + arity;
+        let env = (0..at).fold(super::value::Env::default(), |e, l| e.push(vvar(l, "_")));
+        // (one that calls none of them has nothing to say)
+        let mut any = false;
+        let all = ms.iter().all(|m| {
+            let mut calls = false;
+            m.body.each_node(&mut |c| calls |= matches!(&**c, Core::Opaque(u, _) if group.contains(u)));
+            if !calls {
+                return true;
+            }
+            any = true;
+            let mut ty = self.constants.get(&m.dtor).cloned().unwrap_or_else(|| Rc::new(Value::Error));
+            for p in &params {
+                ty = match &*self.force(ty) {
+                    Value::Pi { cod, .. } => self.apply(cod, p.clone()),
+                    _ => return false,
+                };
+            }
+            let itself = Rc::new(Value::Cocase(env.clone(), ms.clone()));
+            let Value::Pi { cod, .. } = &*self.force(ty) else { return false };
+            let (ty, row) = self.split_comp(self.apply(cod, itself));
+            self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
+                || self.declares_div_in(at, ty, &m.body, group)
+        });
+        any && all
+    }
+
+    /// The codata type `ty` is, and its parameters, if it is one.
+    pub(super) fn codata_of(&self, ty: VTy) -> Option<(usize, Vec<Rc<Value>>)> {
+        match &*self.force(ty) {
+            Value::Opaque(d, _, sp) if self.codatas.contains_key(d) => {
+                let params = sp
+                    .iter()
+                    .map(|e| match e {
+                        Elim::App(a) => Some(a.clone()),
+                        _ => None,
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some((*d, params))
+            }
+            _ => None,
         }
     }
 
@@ -2564,7 +2633,8 @@ impl Checker {
                 let built = matches!(&**head_of(&f_c), Core::Opaque(u, _) if self.ctors.contains_key(u));
                 let charged = if is_type && built { Poly::constant(Grade::ZERO) } else { self.to_poly(grade.clone()) };
                 let usage = f_usage + a_usage.scale(&charged) + Usage::effect(effects);
-                (Rc::new(Core::App(f_c, self.argument(&grade, a_c))), result, usage)
+                let applied = Rc::new(Core::App(f_c, self.argument(&grade, a_c)));
+                (self.projected(applied), result, usage)
             }
             None => {
                 let q = self.quote(ctx.lvl, f_ty.clone());
@@ -2572,6 +2642,24 @@ impl Checker {
                 err()
             }
         }
+    }
+
+    /// A destructor applied to its type's parameters and to the value it
+    /// observes, `D {a} e`, as the projection it is, `e.D` (docs/CODATA.md);
+    /// anything else as it is.
+    pub(super) fn projected(&self, c: Rc<Core>) -> Rc<Core> {
+        let mut args = 0;
+        let mut head = c.unplaced();
+        while let Core::App(f, _) = &**head {
+            args += 1;
+            head = f.unplaced();
+        }
+        let Core::Opaque(u, name) = &**head else { return c };
+        if self.dtors.get(u).is_none_or(|d| d.params + 1 != args) {
+            return c;
+        }
+        let Core::App(_, e) = &**c.unplaced() else { return c };
+        Rc::new(Core::Proj(e.clone(), *u, name.clone()))
     }
 
     fn recorded(&mut self, ctx: &Ctx, nid: NodeId, result: (Rc<Core>, VTy, Usage)) -> (Rc<Core>, VTy, Usage) {
@@ -2916,6 +3004,12 @@ impl Checker {
                         self.large.insert(d.name.unique.expect("found by it"), n);
                         (Rc::new(Core::Type(n)), 0)
                     }
+                    // a codata type one of whose destructors binds a type,
+                    // `{a : Type} -> ..`, is as large as that: `Type 1`
+                    None if d.codata && d.name.unique.is_some() && quantifies_over_types(d) => {
+                        self.large.insert(d.name.unique.expect("checked"), 1);
+                        (Rc::new(Core::Type(1)), 0)
+                    }
                     None => (Rc::new(Core::Type(0)), 0),
                 },
                 Some(k) => {
@@ -2951,8 +3045,14 @@ impl Checker {
             self.record(d.id, ty.clone());
             let ty = self.eval(&ctx.env, &ty);
             ctx = self.declare_constant(&ctx, &d.name, ty);
-            if let Some(u) = d.name.unique {
-                self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+            match (d.name.unique, d.codata) {
+                (Some(u), false) => {
+                    self.datas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                }
+                (Some(u), true) => {
+                    self.codatas.insert(u, d.ctors.iter().filter_map(|c| c.name.unique).collect());
+                }
+                (None, _) => {}
             }
             kinds.push((ks, indices));
         }
@@ -2972,6 +3072,11 @@ impl Checker {
                 fields: Vec::new(),
             };
             let n = d.params.len();
+            if d.codata {
+                ctx = self.declare_dtors(ctx, d, &params, ks, *indices, &mut shape);
+                shapes.push(shape);
+                continue;
+            }
             for (tag, c) in d.ctors.iter().enumerate() {
                 let declared = match &c.shape {
                     hir::CtorShape::Fields(fields) if *indices == 0 => {
@@ -3009,6 +3114,106 @@ impl Checker {
             self.declare_seq(d);
         }
         (ctx, shapes)
+    }
+
+    /// A codata type's destructors (docs/CODATA.md): each declared with its
+    /// type, its type's parameters implicit and erased before it, and its
+    /// first explicit argument the value it observes, at the parameters. What
+    /// it gives after that is as a constructor's field is to its data type:
+    /// no larger than the type, and with the type only strictly positively
+    /// in it.
+    fn declare_dtors(&mut self, mut ctx: Ctx, d: &hir::DataDecl, params: &Ctx, ks: &[Rc<Core>], indices: usize, shape: &mut DataShape) -> Ctx {
+        let n = d.params.len();
+        // (a later destructor's type may observe the value with an earlier
+        // one, `Snd : (s : Sigma a b) -> b s.Fst`)
+        let mut params = params.clone();
+        if indices > 0 {
+            if let Some(k) = &d.kind {
+                self.error(k.id, TypeErrorKind::DataKindNotType(Rc::new(Core::Type(0))));
+            }
+        }
+        for (index, c) in d.ctors.iter().enumerate() {
+            let hir::CtorShape::Sig(sig) = &c.shape else {
+                self.error(c.id, TypeErrorKind::DtorSelf { dtor: c.name.text.clone(), data: d.name.text.clone() });
+                ctx = self.declare_constant(&ctx, &c.name, Rc::new(Value::Error));
+                continue;
+            };
+            let before = self.before_sig();
+            let (sig_c, _) = self.check_type(&params, sig);
+            let Signature { core: sig_c, value: sig_v, bound: extra } = self.generalise(&params, sig, sig_c, before);
+            self.close_type(&params, true);
+            let mut types = params.types();
+            let fine = match &*self.force(sig_v) {
+                Value::Pi { name, icit: Icit::Explicit, dom, cod, .. } if extra == 0 => {
+                    let at_params = match &*self.force(dom.clone()) {
+                        Value::Opaque(u, _, sp) => {
+                            Some(*u) == d.name.unique
+                                && sp.len() == n
+                                && sp.iter().enumerate().all(|(j, e)| match e {
+                                    Elim::App(a) => matches!(&*self.force(a.clone()), Value::Rigid(l, _, s) if *l == shape.params_at + j && s.is_empty()),
+                                    _ => false,
+                                })
+                        }
+                        _ => false,
+                    };
+                    if at_params {
+                        let lvl = types.len();
+                        types.push_back((name.clone(), dom.clone()));
+                        let rest = self.apply(cod, vvar(lvl, name.clone()));
+                        // as large as the type, at most: each argument, and
+                        // what it gives
+                        let mut t = rest.clone();
+                        let mut inner = types.clone();
+                        loop {
+                            let forced = self.force(t.clone());
+                            let (piece, next) = match &*forced {
+                                Value::Pi { name, dom, cod, .. } => {
+                                    let l = inner.len();
+                                    (dom.clone(), Some((name.clone(), dom.clone(), self.apply(cod, vvar(l, name.clone())))))
+                                }
+                                Value::Comp(b, _) => (b.clone(), None),
+                                _ => (forced.clone(), None),
+                            };
+                            if let Some(level) = self.sort_of(&mut inner.clone(), piece).filter(|l| *l > self.data_level(d)) {
+                                self.error(sig.id, TypeErrorKind::LargeField { data: d.name.text.clone(), level });
+                                break;
+                            }
+                            let Some((x, dom, next)) = next else { break };
+                            inner.push_back((x, dom));
+                            t = next;
+                        }
+                        shape.fields.push(Field { node: sig.id, ctor: c.name.text.clone(), part: Part::Field, lvl: lvl + 1, ty: rest });
+                    }
+                    at_params
+                }
+                Value::Error => true,
+                _ => false,
+            };
+            if !fine {
+                self.error(sig.id, TypeErrorKind::DtorSelf { dtor: c.name.text.clone(), data: d.name.text.clone() });
+            }
+            // the parameters, implicit and erased
+            let ty = d.params.iter().zip(ks).rev().fold(sig_c, |acc, ((x, _), k)| {
+                Rc::new(Core::Pi {
+                    name: x.text.clone(),
+                    icit: Icit::Implicit,
+                    grade: Core::grade(Grade::ZERO),
+                    in_type: Core::grade(Grade::DEFAULT_IN_TYPE),
+                    dom: k.clone(),
+                    cod: acc,
+                })
+            });
+            let ty = if fine { self.eval(&ctx.env, &ty) } else { Rc::new(Value::Error) };
+            let shown = self.quote(ctx.lvl, ty.clone());
+            self.record(c.id, shown);
+            ctx = self.declare_constant(&ctx, &c.name, ty.clone());
+            params = params.declare_opaque(&c.name, c.name.unique.unwrap_or(usize::MAX), ty);
+            if let (Some(u), Some(data), true) = (c.name.unique, d.name.unique, fine) {
+                let info = super::DtorInfo { name: c.name.text.clone(), data, data_name: d.name.text.clone(), index, params: n };
+                self.dtors.insert(u, info);
+            }
+        }
+        ctx
     }
 
     /// Which of a constructor's `count` fields a type may read off a known
@@ -3283,6 +3488,24 @@ fn at(place: Rc<super::core::Place>, core: Rc<Core>) -> Rc<Core> {
         }
     }
     Rc::new(Core::Runtime(Note::At(place), core))
+}
+
+/// Whether a codata type's destructor binds a type after the value it
+/// observes, `Walk : Tree -> {a : Type} -> ..`: then the type is large.
+fn quantifies_over_types(d: &hir::DataDecl) -> bool {
+    d.ctors.iter().any(|c| {
+        let hir::CtorShape::Sig(sig) = &c.shape else { return false };
+        let mut t = sig;
+        let mut first = true;
+        while let TermKind::Pi(_, _, _, dom, cod) = &t.kind {
+            if !first && matches!(dom.kind, TermKind::Type) {
+                return true;
+            }
+            first = false;
+            t = cod;
+        }
+        false
+    })
 }
 
 /// What of a function's right side is its body: under its lambdas, and

@@ -66,7 +66,7 @@ const BLANKING: i64 = 4;
 /// Parts of none: a parting that is not there.
 const NONE: i64 = -1;
 
-const TERM: &[Kind] = &[Kind::Lam, Kind::LetE, Kind::CaseE, Kind::IfE, Kind::HandleE, Kind::Op];
+const TERM: &[Kind] = &[Kind::Lam, Kind::LetE, Kind::CaseE, Kind::CocaseE, Kind::IfE, Kind::HandleE, Kind::Op];
 const OPENS: Elem = Child(&[Kind::OpenBrace, Kind::OpenLaid], false);
 const CLOSES: Elem = Child(&[Kind::CloseBrace, Kind::CloseLaid], false);
 const EFFECTS: Elem = Child(&[Kind::Effects], false);
@@ -115,7 +115,7 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
             IndentBy(UNIT, &[NEWLINE, Child(&[Kind::WithClause, Kind::WrittenSemi, Kind::LaidSemi], true)]),
             CLOSES,
         ],
-        Kind::WithClause => &[Child(&[Kind::Ellipsis, Kind::Lam, Kind::LetE, Kind::CaseE, Kind::IfE, Kind::HandleE, Kind::Op], false), Child(&[Kind::WithPat], true), RHS, Child(&[Kind::WhereClause], false)],
+        Kind::WithClause => &[Child(&[Kind::Ellipsis, Kind::Lam, Kind::LetE, Kind::CaseE, Kind::CocaseE, Kind::IfE, Kind::HandleE, Kind::Op], false), Child(&[Kind::WithPat], true), RHS, Child(&[Kind::WhereClause], false)],
         Kind::Ellipsis => &[Tok("...")],
         Kind::WithPat => &[Tok("|"), Group(&[Child(&[Kind::Chain], false)])],
         // a `where` under its equation, a level in, and its declarations a
@@ -151,6 +151,12 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
             Tok("case"),
             GROUPED,
             Tok("of"),
+            OPENS,
+            IndentBy(UNIT, &[LINE, Child(&[Kind::Alt, Kind::WrittenSemi, Kind::LaidSemi], true)]),
+            CLOSES,
+        ],
+        Kind::CocaseE => &[
+            Tok("cocase"),
             OPENS,
             IndentBy(UNIT, &[LINE, Child(&[Kind::Alt, Kind::WrittenSemi, Kind::LaidSemi], true)]),
             CLOSES,

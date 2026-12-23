@@ -7,7 +7,7 @@
 //! makes that visible, and every place that inspects a value's head goes
 //! through it first.
 
-use super::core::{CaseAlt, Core, Lvl, OpClause};
+use super::core::{CaseAlt, CoMethod, Core, Lvl, OpClause};
 use super::value::{vvar, Closure, Elim, Env, Poly, Row, Spine, Value};
 use super::{Checker, MetaEntry};
 use idyllic_ast::Lit;
@@ -218,12 +218,31 @@ impl Checker {
     pub fn vapp(&self, f: Rc<Value>, a: Rc<Value>) -> Rc<Value> {
         match &*f {
             Value::Lam(_, cl) => self.apply(cl, a),
+            // a destructor given its type's parameters, and now the value it
+            // observes (written `D x`, or partly applied and given it later)
+            Value::Opaque(u, n, sp) if self.dtors.get(u).is_some_and(|d| d.params == sp.len()) => self.vproj(a, *u, n),
             Value::Prim(p, args) if args.len() < p.arity() => {
                 let mut args = args.clone();
                 args.push(a);
                 self.reduce_prim(*p, &args).unwrap_or_else(|| Rc::new(Value::Prim(*p, args)))
             }
             _ => self.stuck(f, Elim::App(a)),
+        }
+    }
+
+    /// `v.D`: what the method for `D` gives, if `v` is a `cocase`;
+    /// otherwise the observation waits on the stuck head.
+    pub fn vproj(&self, v: Rc<Value>, d: usize, name: &str) -> Rc<Value> {
+        let v = self.force(v);
+        match &*v {
+            Value::Cocase(env, ms) => match ms.iter().find(|m| m.dtor == d) {
+                Some(m) => self.eval_part(env, &m.body),
+                // (one a `cocase` being checked has not got yet: see
+                // `Checker::result_split`)
+                None => Rc::new(Value::Error),
+            },
+            Value::Error => v,
+            _ => self.stuck(v, Elim::Proj(d, name.to_string())),
         }
     }
 
@@ -272,6 +291,7 @@ impl Checker {
             Elim::App(a) => self.vapp(acc, a.clone()),
             Elim::Unbox => self.vunbox(acc),
             Elim::Case(env, alts) => self.vcase(acc, env, alts),
+            Elim::Proj(d, n) => self.vproj(acc, *d, n),
         })
     }
 
@@ -323,6 +343,8 @@ impl Checker {
             Core::Row(labels, tails) => self.row(labels.iter().chain(tails).map(|c| self.eval_part(env, c))),
             Core::Handle(..) => Rc::new(Value::Handle(env.clone(), Rc::new(c.clone()))),
             Core::Case(scrutinee, alts) => self.vcase(self.eval_part(env, scrutinee), env, alts),
+            Core::Cocase(ms) => Rc::new(Value::Cocase(env.clone(), ms.clone())),
+            Core::Proj(e, d, n) => self.vproj(self.eval_part(env, e), *d, n),
             // (the value bound, worked out if the body asks for it, as the
             // elaborator's `let`s are; but at once while instances are
             // opened, when it would be worked out again each time it is)
@@ -482,6 +504,10 @@ impl Checker {
             Value::GradeRange(lo, hi) => Core::GradeRange(self.quote(l, lo.clone()), self.quote(l, hi.clone())),
             Value::BoxIntro(e) => Core::BoxIntro(self.quote(l, e.clone())),
             Value::Comp(t, e) => Core::Comp(self.quote(l, t.clone()), self.quote(l, e.clone())),
+            Value::Cocase(env, ms) => {
+                let ms = ms.iter().map(|m| CoMethod { body: self.quote(l, self.eval(env, &m.body)), ..m.clone() }).collect();
+                Core::Cocase(Rc::new(ms))
+            }
             Value::Handle(env, c) => {
                 let Core::Handle(body, ret, ops) = &**c else { unreachable!("a handle") };
                 let part = |c: &Rc<Core>| self.quote(l, self.eval(env, c));
@@ -606,6 +632,7 @@ impl Checker {
                     let alts = alts.iter().map(|alt| self.quote_alt(l, env, alt)).collect();
                     Core::Case(acc, Rc::new(alts))
                 }
+                Elim::Proj(d, n) => Core::Proj(acc, *d, n.clone()),
             })
         })
     }
@@ -740,6 +767,7 @@ enum Part {
     App(*const Value),
     Unbox,
     Case(*const (), *const Vec<CaseAlt>),
+    Proj(usize),
 }
 
 /// What [`Checker::consing`] keeps.
@@ -764,6 +792,7 @@ fn canonical(v: Rc<Value>) -> Rc<Value> {
         Elim::App(a) => Part::App(Rc::as_ptr(&canonical(a.clone()))),
         Elim::Unbox => Part::Unbox,
         Elim::Case(env, alts) => Part::Case(env.addr(), Rc::as_ptr(alts)),
+        Elim::Proj(d, _) => Part::Proj(*d),
     };
     let spine = |sp: &Spine| sp.iter().map(part).collect();
     let shape = match &*v {

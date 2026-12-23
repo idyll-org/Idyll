@@ -476,6 +476,22 @@ pub enum TypeErrorKind {
     ImpossibleClause,
     /// an equation with a different number of patterns from the first
     ClauseArity { expected: usize, given: usize },
+    /// a copattern, `.D`, where what is defined is of this type, which is
+    /// no codata type
+    NotCodata(Rc<Core>),
+    /// a copattern naming a destructor the codata type observed has not
+    NoSuchDestructor { dtor: String, data: Rc<Core> },
+    /// the destructors of a codata type that no equation or alternative of
+    /// a `cocase` defines
+    MissingDestructors(Vec<String>),
+    /// a pattern for an argument where the equations before it observe what
+    /// is defined with a destructor, or the other way round
+    MixedCopatterns,
+    /// a copattern, `.D`, inside another pattern, or in a `case`
+    MisplacedCopattern,
+    /// a destructor whose first explicit argument is not the codata type it
+    /// is declared in, at its parameters
+    DtorSelf { dtor: String, data: String },
     /// more patterns than the type has arguments
     TooManyPatterns(Rc<Core>),
     /// a pattern for something matching cannot take apart: not a variable,
@@ -910,6 +926,20 @@ impl TypeError {
                 Diagnostic::error("equations with different numbers of arguments")
                     .label(here, format!("this one has {given}, but the first has {expected}"))
             }
+            TypeErrorKind::NotCodata(ty) => Diagnostic::error("a copattern observes a value of a codata type")
+                .label(here, format!("what is defined here is {ty}, which no destructor observes")),
+            TypeErrorKind::NoSuchDestructor { dtor, data } => Diagnostic::error(format!("{data} has no destructor {dtor}"))
+                .label(here, format!("what is defined here is {data}")),
+            TypeErrorKind::MissingDestructors(dtors) => Diagnostic::error("not every destructor is defined")
+                .label(here, format!("missing: {}", dtors.join(", ")))
+                .help("a value of a codata type says what each of its destructors gives"),
+            TypeErrorKind::MixedCopatterns => Diagnostic::error("an argument where a destructor is observed")
+                .label(here, "the equations before this one observe what is defined with a destructor here, `(f x).D`")
+                .help("give every equation of a definition its arguments up to the same destructor"),
+            TypeErrorKind::MisplacedCopattern => Diagnostic::error("a copattern is not a pattern")
+                .label(here, "`.D` observes what an equation defines, after that equation's own arguments"),
+            TypeErrorKind::DtorSelf { dtor, data } => Diagnostic::error(format!("{dtor} does not observe a {data}"))
+                .label(here, format!("a destructor's first explicit argument is the {data} it observes, at its parameters")),
             TypeErrorKind::TooManyPatterns(ty) => Diagnostic::error("too many patterns")
                 .label(here, format!("what is left to match has type {ty}, which is not a function")),
             TypeErrorKind::CannotSplit(v) => Diagnostic::error("this cannot be matched on")
@@ -1454,6 +1484,12 @@ pub struct Checker {
     next_unique: usize,
     /// every declared constructor, by the unique of its name
     ctors: persistent::Shared<HashMap<usize, CtorInfo>>,
+    /// every declared destructor of a codata type, by the unique of its
+    /// name (docs/CODATA.md)
+    dtors: persistent::Shared<HashMap<usize, DtorInfo>>,
+    /// every declared codata type, by the unique of its name: its
+    /// destructors, in order
+    codatas: persistent::Shared<HashMap<usize, Vec<usize>>>,
     /// every declared data type, by the unique of its name: its
     /// constructors, in order
     datas: persistent::Shared<HashMap<usize, Vec<usize>>>,
@@ -1689,6 +1725,22 @@ pub struct CtorInfo {
     pub opens: Vec<bool>,
 }
 
+/// What is known about a destructor of a codata type: at run time a
+/// `cocase`'s method, the `index`th, named `name`; the type parameters it
+/// is applied to before the value it observes are erased.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct DtorInfo {
+    pub name: String,
+    /// the unique of its codata type, and that type's name
+    pub data: usize,
+    pub data_name: String,
+    /// its position among the type's destructors
+    pub index: usize,
+    /// how many (implicit, erased) type parameters come before the value
+    /// it observes
+    pub params: usize,
+}
+
 /// An elaborated recursive definition.  In Core a recursive definition is a
 /// constant ([`Core::Opaque`]) with no binding site, so that unification
 /// never unfolds it; this is where its body is kept for whoever wants to
@@ -1785,6 +1837,9 @@ pub struct TypeCheckResult {
     pub meta_solutions: Vec<Option<Rc<Core>>>,
     /// The declared constructors, by the unique of their names.
     pub ctors: HashMap<usize, CtorInfo>,
+    /// The declared destructors of codata types, by the unique of their
+    /// names.
+    pub dtors: HashMap<usize, DtorInfo>,
     /// The declared effects' operations, by the unique of their names.
     pub ops: HashMap<usize, handlers::OpInfo>,
     /// The uniques of the declared data types, and of the native types.  As
@@ -1899,6 +1954,8 @@ pub fn check_module_placed(
         rec_defs: Vec::new().into(),
         next_unique: m.uniques.1,
         ctors: HashMap::new().into(),
+        dtors: HashMap::new().into(),
+        codatas: HashMap::new().into(),
         datas: HashMap::new().into(),
         positive_params: HashMap::new().into(),
         natives: HashMap::new(),
@@ -2251,11 +2308,13 @@ pub fn check_module_placed(
     let type_constructors = tc
         .datas
         .keys()
+        .chain(tc.codatas.keys())
         .copied()
         .chain(tc.natives.iter().filter(|(_, n)| n.native.is_type()).map(|(u, _)| *u))
         .collect();
     let natives = tc.natives.clone();
     let ctors = (*tc.ctors).clone();
+    let dtors = (*tc.dtors).clone();
     let ops = (*tc.ops).clone();
     let node_types = tc.node_types.iter().cloned().collect();
     let choices = tc.forced.iter().chain(&tc.update_choice).map(|(&n, &u)| (n, u)).collect();
@@ -2277,6 +2336,7 @@ pub fn check_module_placed(
         rec_defs,
         meta_solutions,
         ctors,
+        dtors,
         ops,
         type_constructors,
         natives,

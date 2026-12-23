@@ -340,7 +340,7 @@ impl Checker {
         let v = self.force(v.clone());
         match &*v {
             Value::Type(_) | Value::LitTy(_) | Value::Lit(_) | Value::Error | Value::Grade(_) | Value::GradeRange(..) => None,
-            Value::Handle(..) => self.written(l, &v, target),
+            Value::Handle(..) | Value::Cocase(..) => self.written(l, &v, target),
             Value::Prim(_, args) => args.iter().find_map(|a| self.mentions(l, a, target)),
             Value::Nat(n) => n.atoms.iter().find_map(|(_, a, _)| self.mentions(l, a, target)),
             Value::Stuck(h, sp) => self.mentions(l, h, target).or_else(|| self.spine_mentions(l, sp, target)),
@@ -377,7 +377,7 @@ impl Checker {
     fn spine_mentions(&self, l: Lvl, sp: &Spine, target: &Target) -> Option<Found> {
         sp.iter().find_map(|elim| match elim {
             Elim::App(a) => self.mentions(l, a, target),
-            Elim::Unbox => None,
+            Elim::Unbox | Elim::Proj(..) => None,
             Elim::Case(env, alts) => alts.iter().find_map(|alt| {
                 let n = alt.vars.len();
                 let inner = (0..n).fold(env.clone(), |e, i| e.push(vvar(l + i, "_")));
