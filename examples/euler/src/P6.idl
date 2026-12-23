@@ -6,6 +6,4 @@ total : (f : Int -> Int) -> (from : Int) -> Int ! Div
 total f from = if 100 < from then 0 else f from + total f (from + 1)
 
 answer : Int ! Div
-answer =
-  let s = total (\n -> n) 1 in
-  s * s - total (\n -> n * n) 1
+answer = let s = total (\n -> n) 1 in s * s - total (\n -> n * n) 1
