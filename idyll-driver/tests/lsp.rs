@@ -553,3 +553,35 @@ fn a_request_before_initialized_is_answered() {
     assert!(out.contains(r#""id":2,"result":[]"#) || out.contains(r#""id":2"#) && !out.contains("-32002"), "{out}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn it_colours_the_words_that_are_keywords_only_where_they_stand() {
+    let mut s = Server::start("contextual-keywords");
+    let text = "\
+use Std.Collections.List as L
+
+biggest : {a : Type} -> {auto o : Ord a} -> a -> a -> a
+biggest x y = x
+
+both : Bool -> Bool -> Bool
+both p q = p and q
+";
+    s.edit("Main", text);
+    let main = s.uri("Main");
+    let tokens = s.ask("textDocument/semanticTokens/full", json!({ "textDocument": { "uri": main } }));
+    let data: Vec<u64> = tokens["data"].as_array().unwrap().iter().map(|v| v.as_u64().unwrap()).collect();
+    // each token's text and type, its place undone from the one before
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut line, mut col) = (0usize, 0usize);
+    let mut seen = Vec::new();
+    for t in data.chunks(5) {
+        line += t[0] as usize;
+        col = if t[0] == 0 { col + t[1] as usize } else { t[1] as usize };
+        seen.push((lines[line][col..col + t[2] as usize].to_string(), t[3]));
+    }
+    let keyword = 10;
+    for word in ["use", "as", "auto", "and"] {
+        assert!(seen.contains(&(word.to_string(), keyword)), "`{word}` is a keyword: {seen:?}");
+    }
+    s.stop();
+}

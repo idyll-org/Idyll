@@ -13,10 +13,16 @@ sum : {len : [] UInt32} -> (b : Buffer UInt32 len) -> UInt32 ! Mem
 sum b = sumFrom b 0 0
 
 @terminating
-sumFrom : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem
-sumFrom b i acc = case holds (i < len) of
-  Just ok -> sumFrom b (i + 1) (acc + index b i ok)
-  Nothing -> acc
+sumFrom
+   : {len : [] UInt32}
+  -> (b : Buffer UInt32 len)
+  -> (i : UInt32)
+  -> (acc : UInt32)
+  -> UInt32 ! Mem
+sumFrom b i acc =
+  case holds (i < len) of
+    Just ok -> sumFrom b (i + 1) (acc + index b i ok)
+    Nothing -> acc
 
 -- A buffer reversed where it is, by swapping its ends.
 @pub
@@ -27,19 +33,21 @@ reverse b = swapFrom b 0
 @terminating
 swapFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
 swapFrom b i =
-  if i < len / 2 then
-    let j = len - 1 - i in
-    case holds (i < len) of
-      Just ok -> case holds (j < len) of
-        Just ok2 ->
-          let x = index b i ok in
-          let y = index b j ok2 in
-          let u = update b i ok y in
-          let v = update b j ok2 x in
-          swapFrom b (i + 1)
-        Nothing -> ()
+  if i < len / 2
+    then let
+      j = len - 1 - i
+    in case holds (i < len) of
+      Just ok ->
+        case holds (j < len) of
+          Just ok2 ->
+            let
+              x = index b i ok
+            in let
+              y = index b j ok2
+            in let u = update b i ok y in let v = update b j ok2 x in swapFrom b (i + 1)
+          Nothing -> ()
       Nothing -> ()
-  else ()
+    else ()
 
 -- FNV-1a, 32 bits, of a buffer of bytes.
 @pub
@@ -48,10 +56,16 @@ fnv1a : {len : [] UInt32} -> (b : Buffer UInt8 len) -> UInt32 ! Mem
 fnv1a b = fnvFrom b 0 2166136261
 
 @terminating
-fnvFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> (h : UInt32) -> UInt32 ! Mem
-fnvFrom b i h = case holds (i < len) of
-  Just ok -> fnvFrom b (i + 1) (bitXor h (toUInt32 (index b i ok)) * 16777619)
-  Nothing -> h
+fnvFrom
+   : {len : [] UInt32}
+  -> (b : Buffer UInt8 len)
+  -> (i : UInt32)
+  -> (h : UInt32)
+  -> UInt32 ! Mem
+fnvFrom b i h =
+  case holds (i < len) of
+    Just ok -> fnvFrom b (i + 1) (bitXor h (toUInt32 (index b i ok)) * 16777619)
+    Nothing -> h
 
 -- Adler-32 of a buffer of bytes.
 @pub
@@ -60,12 +74,18 @@ adler32 : {len : [] UInt32} -> (b : Buffer UInt8 len) -> UInt32 ! Mem
 adler32 b = adlerFrom b 0 1 0
 
 @terminating
-adlerFrom : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> (a : UInt32) -> (s : UInt32) -> UInt32 ! Mem
-adlerFrom b i a s = case holds (i < len) of
-  Just ok ->
-    let a2 = (a + toUInt32 (index b i ok)) % 65521 in
-    adlerFrom b (i + 1) a2 ((s + a2) % 65521)
-  Nothing -> bitOr (shl s 16) a
+adlerFrom
+   : {len : [] UInt32}
+  -> (b : Buffer UInt8 len)
+  -> (i : UInt32)
+  -> (a : UInt32)
+  -> (s : UInt32)
+  -> UInt32 ! Mem
+adlerFrom b i a s =
+  case holds (i < len) of
+    Just ok ->
+      let a2 = (a + toUInt32 (index b i ok)) % 65521 in adlerFrom b (i + 1) a2 ((s + a2) % 65521)
+    Nothing -> bitOr (shl s 16) a
 
 -- SHA-256's message schedule: the 48 words after the first 16, each made of
 -- four before it.
@@ -86,18 +106,19 @@ schedule w = scheduleFrom w 16
 @terminating
 scheduleFrom : (w : Buffer UInt32 64) -> (t : UInt32) -> () ! Mem
 scheduleFrom w t =
-  if t < 64 then
-    let x = sigma1 (read w (t - 2)) + read w (t - 7) + sigma0 (read w (t - 15)) + read w (t - 16) in
-    let u = write w t x in
-    scheduleFrom w (t + 1)
-  else ()
+  if t < 64
+    then let
+      x = sigma1 (read w (t - 2)) + read w (t - 7) + sigma0 (read w (t - 15)) + read w (t - 16)
+    in let u = write w t x in scheduleFrom w (t + 1)
+    else ()
 
 -- Bytes of a pattern, `i * 7 + 3` at `i`.
 @terminating
 pattern : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-pattern b i = case holds (i < len) of
-  Just ok -> let u = update b i ok (toUInt8 (i * 7 + 3)) in pattern b (i + 1)
-  Nothing -> ()
+pattern b i =
+  case holds (i < len) of
+    Just ok -> let u = update b i ok (toUInt8 (i * 7 + 3)) in pattern b (i + 1)
+    Nothing -> ()
 
 -- Each of the above, on `n` bytes of the pattern, made and freed here: what
 -- the tests run on the model and as C, and compare.
@@ -105,66 +126,54 @@ pattern b i = case holds (i < len) of
 @extract
 fnvOf : (n : [] UInt32) -> UInt32 ! Mem
 fnvOf n =
-  let b = malloc (0 : UInt8) n in
-  let u = pattern b 0 in
-  let h = fnv1a b in
-  let v = free b in
-  h
+  let b = malloc (0 : UInt8) n in let u = pattern b 0 in let h = fnv1a b in let v = free b in h
 
 @pub
 @extract
 adlerOf : (n : [] UInt32) -> UInt32 ! Mem
 adlerOf n =
-  let b = malloc (0 : UInt8) n in
-  let u = pattern b 0 in
-  let h = adler32 b in
-  let v = free b in
-  h
+  let b = malloc (0 : UInt8) n in let u = pattern b 0 in let h = adler32 b in let v = free b in h
 
 -- The pattern reversed, then hashed: reversing in scratch space on the
 -- stack, in a frame.
 @pub
 @extract
 reversedOf : (n : [] UInt32) -> UInt32 ! Mem
-reversedOf n = withFrame (\(u : ()) ->
-  let b = alloca (0 : UInt8) n in
-  let v = pattern b 0 in
-  let w = reverse b in
-  fnv1a b)
+reversedOf n =
+  withFrame (\(u : ()) ->
+    let b = alloca (0 : UInt8) n in let v = pattern b 0 in let w = reverse b in fnv1a b)
 
 -- The squares below `n`, summed in a frame pushed and popped by hand.
 @pub
 @extract
 squaresOf : (n : [] UInt32) -> UInt32 ! Mem
 squaresOf n =
-  let u = pushFrame () in
-  let b = alloca (0 : UInt32) n in
-  let v = squares b 0 in
-  let s = sum b in
-  let w = popFrame () in
-  s
+  let
+    u = pushFrame ()
+  in let
+    b = alloca (0 : UInt32) n
+  in let v = squares b 0 in let s = sum b in let w = popFrame () in s
 
 @terminating
 squares : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem
-squares b i = case holds (i < len) of
-  Just ok -> let u = update b i ok (i * i) in squares b (i + 1)
-  Nothing -> ()
+squares b i =
+  case holds (i < len) of
+    Just ok -> let u = update b i ok (i * i) in squares b (i + 1)
+    Nothing -> ()
 
 -- The schedule of the words `seed + i`, summed.
 @pub
 @extract
 scheduleOf : (seed : UInt32) -> UInt32 ! Mem
 scheduleOf seed =
-  let w = malloc (0 : UInt32) 64 in
-  let u = fill w seed 0 in
-  let v = schedule w in
-  let s = sum w in
-  let x = free w in
-  s
+  let
+    w = malloc (0 : UInt32) 64
+  in let u = fill w seed 0 in let v = schedule w in let s = sum w in let x = free w in s
 
 @terminating
 fill : (w : Buffer UInt32 64) -> (seed : UInt32) -> (i : UInt32) -> () ! Mem
-fill w seed i = if i < 16 then (let u = write w i (seed * 2654435761 + i) in fill w seed (i + 1)) else ()
+fill w seed i =
+  if i < 16 then (let u = write w i (seed * 2654435761 + i) in fill w seed (i + 1)) else ()
 
 -- Faults: what the model stops at, and the C does too.
 @pub

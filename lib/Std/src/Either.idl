@@ -24,7 +24,12 @@ isRight (Right r) = True
 
 -- `onLeft` or `onRight`, whichever there is something for.
 @pub
-either : {a b c : Type} -> (onLeft : (a -> c ! e)) -> (onRight : (b -> c ! e)) -> (v : Either a b) -> c ! e
+either
+   : {a b c : Type}
+  -> (onLeft : (a -> c ! e))
+  -> (onRight : (b -> c ! e))
+  -> (v : Either a b)
+  -> c ! e
 either f g (Left l) = f l
 either f g (Right r) = g r
 
@@ -52,7 +57,12 @@ mapLeft f (Left l) = Left (f l)
 mapLeft f (Right r) = Right r
 
 @pub
-bimap : {a b c d : Type} -> (f : (a -> c ! e)) -> (g : (b -> d ! e)) -> (v : Either a b) -> Either c d ! e
+bimap
+   : {a b c d : Type}
+  -> (f : (a -> c ! e))
+  -> (g : (b -> d ! e))
+  -> (v : Either a b)
+  -> Either c d ! e
 bimap f g (Left l) = Left (f l)
 bimap f g (Right r) = Right (g r)
 
@@ -114,7 +124,9 @@ rights (Right r :: rest) = r :: rights rest
 @pub
 partitionEithers : {a b : Type} -> List (Either a b) -> (List a, List b)
 partitionEithers Nil = (Nil, Nil)
-partitionEithers (x :: rest) = case partitionEithers rest of
-  (ls, rs) -> case x of
-    Left l -> (l :: ls, rs)
-    Right r -> (ls, r :: rs)
+partitionEithers (x :: rest) =
+  case partitionEithers rest of
+    (ls, rs) ->
+      case x of
+        Left l -> (l :: ls, rs)
+        Right r -> (ls, r :: rs)

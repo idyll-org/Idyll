@@ -189,7 +189,7 @@ in front of it, records built, read, updated and matched as constructors and
 `case`s, sequences taken apart; a name that two `use`s (or a `use` and the
 module itself) give keeps every meaning, for the checker to choose by type,
 as a field that several records have does (and an update of one, as
-`HUpdate`, the update for each record).
+`HTerm.Update`, the update for each record).
 
 The tree it makes is `Hir.idl`, `idyllic-hir`'s, with what the Rust one
 keeps in tables by node beside it (a name's several meanings) kept on the
@@ -318,7 +318,7 @@ noted by `aTops` as they are defined), each value made of numbered parts
 numbered by its shape (`Eval.canonical`), a numbered function applied to a
 numbered argument worked out once (`appShared`), each numbered value
 forced once (`forceShared`) and read back once at each level, its parts
-noted `NShared` in what it reads back to (`quoteShared`); and the walk
+noted `Note.Shared` in what it reads back to (`quoteShared`); and the walk
 over the bodies (`Termination.term`, `hasMeta`, `closedAt`,
 `mentionsMember`, `Elab.namedIn`) going into a noted part once for what
 is known there, and not into one that names no member. A recursion that
@@ -331,7 +331,7 @@ only shared.
 A local `let`'s value is worked out only when something asks for it, as
 Rust's is (`Env::push_delayed`): a type that mentions it, matching on it,
 a closure made where it is applied. Its slot holds the right-hand side and
-the environment it is in (`Value.VDelayed`), and the checker keeps what it
+the environment it is in (`Value.Delayed`), and the checker keeps what it
 is worked out to, by a number the slot was given (`State.Aside`'s
 `aDelayed`, `Eval.delayedValue`, the Rust `Checker::delayed`), so that a
 trial's copy that is thrown away (`restoreTc`) takes what it worked out
@@ -344,7 +344,7 @@ and a `let`'s is not. `let y = h20 x in y`, a value of `2^20` stuck `+`s
 nothing looks at, was spelled out where it was bound; a `case` or an `if`
 on `h20 x`, which lowering binds by a `let` of its own, by the Typer. The
 unboxing `let [x] = ..` (`Elab.unbox`), the Typer's `let`s
-(`Typer.growLater`) and a `let` evaluated in a term (`Core.CLet`, but
+(`Typer.growLater`) and a `let` evaluated in a term (`Core.Let`, but
 while instances are opened, `Eval.letSlot`) are the same; a top-level
 definition's value is wanted at once, for `globals`.
 
@@ -421,9 +421,9 @@ data type's field is read back as the Rust checker does.
 
 *Sized numbers and floats* (`literals.rs`'s `read_number` and
 `same_number`): an integer read at `Int8` .. `UInt64` is held as its bits
-(`LWord`, the builtin and the bits, all 64 of a `UInt64` in an `Int`),
+(`Lit.Word`, the builtin and the bits, all 64 of a `UInt64` in an `Int`),
 wrapped, and `NumberTooLarge` if they do not stand for it; a float read at
-`Float32` is the text of the `Float32` nearest it (`LFloat32`), made by the
+`Float32` is the text of the `Float32` nearest it (`Lit.Float32`), made by the
 runtime's `floatToFloat32` and `float32Show`, which round and print as Rust
 does. A number pattern is compared with what it is read as, and split on by
 its type's own equality native (`int8Eq`, `floatEq`), as the Rust matcher
@@ -534,7 +534,7 @@ its instances' fields. A dependent imports it first (`importPackages`,
 `Checker::import`): each constant declared, a transparent one's value
 among the checker's *globals* (`State.globals`, the Rust `globals`), by
 which a dependency's closed terms name the definitions they mention, the
-prelude's too (`Eval`: a `COpaque` with a global is its value, and is
+prelude's too (`Eval`: a `Core.Opaque` with a global is its value, and is
 forced to it). Its code, for linking, is not kept yet (`lets`, `rec_defs`,
 `body`); nor `kin` (a package's earlier parts, as `idyllic::parts` checks
 one) or `homes` (where what an error names lives), which no test here can
@@ -637,9 +637,9 @@ Type -> Type`, makes of some types (`Rep::Of`) is its descriptor, or the
 one of those it makes what it is given as, chosen as the program runs
 (`which`, `chosen`, `madeOf`). A record with fields that are types (a
 trait's dictionary with associated types) is passed with a descriptor for
-each (`PmDict`, `recordFields`), and a field's is read off the record
+each (`Param.Dict`, `recordFields`), and a field's is read off the record
 where nothing passed it (`readOff`); a value of what a family makes comes
-after its descriptor (`PmKeyed`, `bindKey`), captured by a local function
+after its descriptor (`Param.Keyed`, `bindKey`), captured by a local function
 as well as given to one; a record computed for a function that is told
 the types in it is bound first (`boundFirst`). A function given where one
 of `any` is wanted, or the other way, is made one that takes and gives
@@ -974,13 +974,13 @@ the language's roadmap. So far:
   what Rust's checker keeps by an `Rc`'s address, what it evaluated, forced
   or read back already, has to be told apart some other way here, and a
   structural key (the value printed) costs what it saves. What is to be
-  shared is given a number where it is made (`Value.VShared`): within the
+  shared is given a number where it is made (`Value.Shared`): within the
   termination check's `consing`, the context's definitions by their
   levels, each value made of numbered parts by its shape, a key of their
   numbers (Rust's `canonical`, by numbers where it has addresses), and each
   function or value with a `case` waiting in it a number of its own; the
   memos are `OrdMap`s by number (`State.Consing`), and a term read back
-  carries the numbers where it shares (`Core.NShared`), for what walks it.
+  carries the numbers where it shares (`Core.Note.Shared`), for what walks it.
   The wrapper is made nowhere else, and `force` takes it off, so nothing
   outside sees it. What was made before, without numbers, is a tree to
   anything that goes over it, however much its parts are shared in memory.

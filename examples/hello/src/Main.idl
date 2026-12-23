@@ -18,6 +18,4 @@ listed (name :: last :: Nil) = name ++ " and " ++ last
 listed (name :: rest) = name ++ ", " ++ listed rest
 
 main : () -> () ! Eff
-main () =
-  let u = putStrLn ("Hello, " ++ listed (args ()) ++ "!") in
-  countdown 3
+main () = let u = putStrLn ("Hello, " ++ listed (args ()) ++ "!") in countdown 3

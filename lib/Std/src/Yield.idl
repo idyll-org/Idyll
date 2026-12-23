@@ -10,9 +10,10 @@ effect Yield (a : Type) where
 -- Every value `body` yields, in order.
 @pub
 collect : {a : Type} -> (body : (u : ()) -> () ! {Yield a | e}) -> List a ! e
-collect body = handle body () with
-  return u -> Nil
-  yield x k -> x :: k ()
+collect body =
+  handle body () with
+    return u -> Nil
+    yield x k -> x :: k ()
 
 -- Each element of a list, yielded in turn.
 @pub
@@ -24,6 +25,9 @@ each (x :: rest) = let u = yield x in each rest
 -- yielded by the host `p` reaches: several guests' values come out of the
 -- host's `collect` as the host is asked, each guest's in its own order.
 @pub
-forward : {a b : Type} -> (p : [] Remote (With (Yield a) e)) -> (body : (u : ()) -> b ! {Yield a | r}) -> b ! {Thread | r}
-forward p body = handle body () with
-  yield x k -> k (remote p (\u -> yield x))
+forward
+   : {a b : Type}
+  -> (p : [] Remote (With (Yield a) e))
+  -> (body : (u : ()) -> b ! {Yield a | r})
+  -> b ! {Thread | r}
+forward p body = handle body () with yield x k -> k (remote p (\u -> yield x))

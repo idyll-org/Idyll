@@ -17,12 +17,12 @@
 use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, HGroup)
 use Hir.Id.*
 use Hir.HGrade.*
-use Hir.HTerm.*
+use Hir.HTerm (Universe, Var, Lit, Pi, Lam, App, IApp, AApp, Search, Ann, Hole, Goal, Box, Inf, Range, LetBox, Let, Lets, Case, Match, Omitted, Row, Handle, SeqNil, SeqCons, Update)
 use Hir.HHandler.*
 use Hir.HParam.*
 use Hir.HClause.*
 use Hir.HRhs.*
-use Hir.HPat.*
+use Hir.HPat (Wild, Con, As, Dot, Implicit)
 use Hir.HBind.*
 use Hir.HCtor.*
 use Hir.HOp.*
@@ -108,37 +108,37 @@ unionU a b = M.foldr (\(k : Int) (v : Bool) (acc : Uniques) -> M.insert k True a
 
 -- What `t` uses that it does not bind, added to `out`.
 free : (t : HTerm) -> (out : Uniques) -> Uniques ! Div
-free HType out = out
+free Universe out = out
 -- (a name with more than one meaning mentions every one of them: any may
 -- be the one the checker takes, so each comes before it)
-free (HVar x us) out = addId x (addAll us out)
-free (HLit l) out = out
-free (HPi x i g dom cod) out = unionU (free dom (freeGrade g out)) (dropMaybeId x (free cod M.empty))
-free (HLam x g ty body) out = unionU (freeOpt ty (freeGrade g out)) (dropId x (free body M.empty))
-free (HApp f a) out = free a (free f out)
-free (HIApp f a) out = free a (free f out)
-free (HAApp f a) out = free a (free f out)
-free HSearch out = out
-free (HAnn e ty) out = free ty (free e out)
-free HHole out = out
-free (HGoal n) out = out
-free (HBox e) out = free e out
-free HInf out = out
-free (HRange a b) out = free b (free a out)
-free (HLetBox x e body) out = unionU (free e out) (dropId x (free body M.empty))
-free (HLet bs body) out = unionU out (freeLet bs body)
-free (HLets gs body) out = unionU out (freeLet (groupsBinds gs) body)
-free (HCase e cs) out = freeClauses cs (free e out)
-free (HMatch cs) out = freeClauses cs out
-free HOmitted out = out
-free (HEff b e) out = free e (free b out)
-free (HRow ls tl) out = freeOpt tl (freeAll ls out)
-free (HHandle e hs) out = freeHandlers hs (free e out)
-free HSeqNil out = out
-free (HSeqCons h tl) out = free tl (free h out)
-free (HArray es) out = freeAll es out
+free (Var x us) out = addId x (addAll us out)
+free (Lit l) out = out
+free (Pi x i g dom cod) out = unionU (free dom (freeGrade g out)) (dropMaybeId x (free cod M.empty))
+free (Lam x g ty body) out = unionU (freeOpt ty (freeGrade g out)) (dropId x (free body M.empty))
+free (App f a) out = free a (free f out)
+free (IApp f a) out = free a (free f out)
+free (AApp f a) out = free a (free f out)
+free Search out = out
+free (Ann e ty) out = free ty (free e out)
+free Hole out = out
+free (Goal n) out = out
+free (Box e) out = free e out
+free Inf out = out
+free (Range a b) out = free b (free a out)
+free (LetBox x e body) out = unionU (free e out) (dropId x (free body M.empty))
+free (Let bs body) out = unionU out (freeLet bs body)
+free (Lets gs body) out = unionU out (freeLet (groupsBinds gs) body)
+free (Case e cs) out = freeClauses cs (free e out)
+free (Match cs) out = freeClauses cs out
+free Omitted out = out
+free (HTerm.Eff b e) out = free e (free b out)
+free (Row ls tl) out = freeOpt tl (freeAll ls out)
+free (Handle e hs) out = freeHandlers hs (free e out)
+free SeqNil out = out
+free (SeqCons h tl) out = free tl (free h out)
+free (HTerm.Array es) out = freeAll es out
 -- (what is updated is in each record's update)
-free (HUpdate e us) out = freeUpdates us out
+free (Update e us) out = freeUpdates us out
 
 freeUpdates : (us : List (Id, HTerm)) -> (out : Uniques) -> Uniques ! Div
 freeUpdates Nil out = out
@@ -177,10 +177,10 @@ freeClauses Nil out = out
 freeClauses (HClause ps r :: rest) out = freeClauses rest (freeRhs r (freePats ps out))
 
 freeRhs : (r : HRhs) -> (out : Uniques) -> Uniques ! Div
-freeRhs (HPlain e) out = free e out
-freeRhs (HGuarded gs) out = freeGuards gs out
-freeRhs HImpossible out = out
-freeRhs (HWith e cs) out = freeClauses cs (free e out)
+freeRhs (Plain e) out = free e out
+freeRhs (Guarded gs) out = freeGuards gs out
+freeRhs Impossible out = out
+freeRhs (With e cs) out = freeClauses cs (free e out)
 
 freeGuards : (gs : List (HTerm, HTerm)) -> (out : Uniques) -> Uniques ! Div
 freeGuards Nil out = out
@@ -201,17 +201,17 @@ freePats Nil out = out
 freePats (p :: rest) out = freePats rest (freePat p out)
 
 freePat : (p : HPat) -> (out : Uniques) -> Uniques ! Div
-freePat (HPCon c us ps) out = freePats ps (addId c out)
-freePat (HPSeqCons h tl) out = freePat tl (freePat h out)
-freePat (HPAs x q) out = freePat q out
-freePat (HPImplicit i q) out = freePat q out
-freePat (HPDot e) out = free e out
+freePat (Con c us ps) out = freePats ps (addId c out)
+freePat (HPat.SeqCons h tl) out = freePat tl (freePat h out)
+freePat (As x q) out = freePat q out
+freePat (Implicit i q) out = freePat q out
+freePat (Dot e) out = free e out
 freePat p out = out
 
 groupsBinds : (gs : List (HGroup HBind)) -> List HBind
 groupsBinds Nil = Nil
-groupsBinds (HNonRec b :: rest) = b :: groupsBinds rest
-groupsBinds (HRec bs :: rest) = appendL bs (groupsBinds rest)
+groupsBinds (NonRec b :: rest) = b :: groupsBinds rest
+groupsBinds (Rec bs :: rest) = appendL bs (groupsBinds rest)
 
 -- ---------------------------------------------------------------------------
 -- Every `let` put in order: `scc_term`
@@ -219,25 +219,25 @@ groupsBinds (HRec bs :: rest) = appendL bs (groupsBinds rest)
 
 @pub
 sccTerm : (t : HTerm) -> HTerm ! {Mut, Div}
-sccTerm (HPi x i g dom cod) = HPi x i (sccGrade g) (sccTerm dom) (sccTerm cod)
-sccTerm (HLam x g ty body) = HLam x (sccGrade g) (sccOpt ty) (sccTerm body)
-sccTerm (HApp f a) = HApp (sccTerm f) (sccTerm a)
-sccTerm (HIApp f a) = HIApp (sccTerm f) (sccTerm a)
-sccTerm (HAApp f a) = HAApp (sccTerm f) (sccTerm a)
-sccTerm (HAnn e ty) = HAnn (sccTerm e) (sccTerm ty)
-sccTerm (HBox e) = HBox (sccTerm e)
-sccTerm (HRange a b) = HRange (sccTerm a) (sccTerm b)
-sccTerm (HLetBox x e body) = HLetBox x (sccTerm e) (sccTerm body)
-sccTerm (HLet bs body) = HLets (sccLet bs) (sccTerm body)
-sccTerm (HLets gs body) = HLets (sccLet (groupsBinds gs)) (sccTerm body)
-sccTerm (HCase e cs) = HCase (sccTerm e) (sccClauses cs)
-sccTerm (HMatch cs) = HMatch (sccClauses cs)
-sccTerm (HEff b e) = HEff (sccTerm b) (sccTerm e)
-sccTerm (HRow ls tl) = HRow (sccAll ls) (sccOpt tl)
-sccTerm (HHandle e hs) = HHandle (sccTerm e) (sccHandlers hs)
-sccTerm (HSeqCons h tl) = HSeqCons (sccTerm h) (sccTerm tl)
-sccTerm (HArray es) = HArray (sccAll es)
-sccTerm (HUpdate e us) = HUpdate (sccTerm e) (sccUpdates us)
+sccTerm (Pi x i g dom cod) = Pi x i (sccGrade g) (sccTerm dom) (sccTerm cod)
+sccTerm (Lam x g ty body) = Lam x (sccGrade g) (sccOpt ty) (sccTerm body)
+sccTerm (App f a) = App (sccTerm f) (sccTerm a)
+sccTerm (IApp f a) = IApp (sccTerm f) (sccTerm a)
+sccTerm (AApp f a) = AApp (sccTerm f) (sccTerm a)
+sccTerm (Ann e ty) = Ann (sccTerm e) (sccTerm ty)
+sccTerm (Box e) = Box (sccTerm e)
+sccTerm (Range a b) = Range (sccTerm a) (sccTerm b)
+sccTerm (LetBox x e body) = LetBox x (sccTerm e) (sccTerm body)
+sccTerm (Let bs body) = Lets (sccLet bs) (sccTerm body)
+sccTerm (Lets gs body) = Lets (sccLet (groupsBinds gs)) (sccTerm body)
+sccTerm (Case e cs) = Case (sccTerm e) (sccClauses cs)
+sccTerm (Match cs) = Match (sccClauses cs)
+sccTerm (HTerm.Eff b e) = HTerm.Eff (sccTerm b) (sccTerm e)
+sccTerm (Row ls tl) = Row (sccAll ls) (sccOpt tl)
+sccTerm (Handle e hs) = Handle (sccTerm e) (sccHandlers hs)
+sccTerm (SeqCons h tl) = SeqCons (sccTerm h) (sccTerm tl)
+sccTerm (HTerm.Array es) = HTerm.Array (sccAll es)
+sccTerm (Update e us) = Update (sccTerm e) (sccUpdates us)
 sccTerm t = t
 
 sccUpdates : (us : List (Id, HTerm)) -> List (Id, HTerm) ! {Mut, Div}
@@ -269,10 +269,10 @@ sccClauses Nil = Nil
 sccClauses (HClause ps r :: rest) = HClause (sccPats ps) (sccRhs r) :: sccClauses rest
 
 sccRhs : (r : HRhs) -> HRhs ! {Mut, Div}
-sccRhs (HPlain e) = HPlain (sccTerm e)
-sccRhs (HGuarded gs) = HGuarded (sccGuards gs)
-sccRhs HImpossible = HImpossible
-sccRhs (HWith e cs) = HWith (sccTerm e) (sccClauses cs)
+sccRhs (Plain e) = Plain (sccTerm e)
+sccRhs (Guarded gs) = Guarded (sccGuards gs)
+sccRhs Impossible = Impossible
+sccRhs (With e cs) = With (sccTerm e) (sccClauses cs)
 
 sccGuards : (gs : List (HTerm, HTerm)) -> List (HTerm, HTerm) ! {Mut, Div}
 sccGuards Nil = Nil
@@ -283,11 +283,11 @@ sccPats Nil = Nil
 sccPats (p :: rest) = sccPat p :: sccPats rest
 
 sccPat : (p : HPat) -> HPat ! {Mut, Div}
-sccPat (HPCon c us ps) = HPCon c us (sccPats ps)
-sccPat (HPSeqCons h tl) = HPSeqCons (sccPat h) (sccPat tl)
-sccPat (HPAs x q) = HPAs x (sccPat q)
-sccPat (HPDot e) = HPDot (sccTerm e)
-sccPat (HPImplicit i q) = HPImplicit i (sccPat q)
+sccPat (Con c us ps) = Con c us (sccPats ps)
+sccPat (HPat.SeqCons h tl) = HPat.SeqCons (sccPat h) (sccPat tl)
+sccPat (As x q) = As x (sccPat q)
+sccPat (Dot e) = Dot (sccTerm e)
+sccPat (Implicit i q) = Implicit i (sccPat q)
 sccPat p = p
 
 -- A binding with every `let` in its signature and right-hand side in order.
@@ -412,14 +412,14 @@ bindsAt byPlace (i :: rest) = case M.lookup i byPlace of
 
 groupOf : (hints : Uniques) -> (byPlace : Map Int HBind) -> (edges : Map Int (List Int)) -> (members : List Int) -> HGroup HBind
 groupOf hints byPlace edges (i :: Nil) = (case M.lookup i byPlace of
-  Just b -> if elemI i (at edges i Nil) or byMatching b or hinted hints b then HRec (b :: Nil) else HNonRec b
-  Nothing -> HRec Nil)
-groupOf hints byPlace edges members = HRec (bindsAt byPlace members)
+  Just b -> if elemI i (at edges i Nil) or byMatching b or hinted hints b then Rec (b :: Nil) else NonRec b
+  Nothing -> Rec Nil)
+groupOf hints byPlace edges members = Rec (bindsAt byPlace members)
 
 -- A definition by matching, with a signature: a recursive one, even if it
 -- never calls itself.
 byMatching : (b : HBind) -> Bool
-byMatching (HBind x (Just ty) (HMatch cs) linear) = True
+byMatching (HBind x (Just ty) (Match cs) linear) = True
 byMatching b = False
 
 -- A hint, with its signature: a recursive one too.
@@ -508,8 +508,8 @@ sccParams ((x, k) :: rest) = (x, sccOpt k) :: sccParams rest
 
 sccCtors : (cs : List (Id, HCtor)) -> List (Id, HCtor) ! {Mut, Div}
 sccCtors Nil = Nil
-sccCtors ((c, HFields ts) :: rest) = (c, HFields (sccAll ts)) :: sccCtors rest
-sccCtors ((c, HSig ty) :: rest) = (c, HSig (sccTerm ty)) :: sccCtors rest
+sccCtors ((c, Fields ts) :: rest) = (c, Fields (sccAll ts)) :: sccCtors rest
+sccCtors ((c, Sig ty) :: rest) = (c, Sig (sccTerm ty)) :: sccCtors rest
 
 sccData : (d : HData) -> HData ! {Mut, Div}
 sccData d = { d | hparams = sccParams d.hparams, hkind = sccOpt d.hkind, hctors = sccCtors d.hctors }
@@ -542,8 +542,8 @@ dataUniques d = ctorUniques d.hctors (kindUniques d)
 
 ctorUniques : (cs : List (Id, HCtor)) -> (out : Uniques) -> Uniques ! Div
 ctorUniques Nil out = out
-ctorUniques ((c, HFields ts) :: rest) out = ctorUniques rest (freeAll ts out)
-ctorUniques ((c, HSig ty) :: rest) out = ctorUniques rest (free ty out)
+ctorUniques ((c, Fields ts) :: rest) out = ctorUniques rest (freeAll ts out)
+ctorUniques ((c, Sig ty) :: rest) out = ctorUniques rest (free ty out)
 
 dataUnique : (d : HData) -> Int
 dataUnique d = case d.hname of { Id x u -> u }
@@ -595,8 +595,8 @@ datasAt byPlace (i :: rest) = case M.lookup i byPlace of
 record PreludeOrder = { poGroups : Int, poGroupOf : Map Int Int }
 
 groupBindsOf : (g : HGroup HBind) -> List HBind
-groupBindsOf (HNonRec b) = b :: Nil
-groupBindsOf (HRec bs) = bs
+groupBindsOf (NonRec b) = b :: Nil
+groupBindsOf (Rec bs) = bs
 
 -- Each binding's unique to its group's place, from `g` on.
 groupPlaces : (gs : List (HGroup HBind)) -> (g : Int) -> (acc : Map Int Int) -> Map Int Int
@@ -667,8 +667,8 @@ interleave pre ds gs =
   else (ds, mapL (\(d : HData) -> 0) ds, gs)
 
 plainGroup : (g : HGroup (HBind, Bool, Bool)) -> HGroup HBind ! {Mut, Div}
-plainGroup (HNonRec (b, v, h)) = HNonRec b
-plainGroup (HRec bs) = HRec (mapL (\(b : (HBind, Bool, Bool)) -> case b of { (x, v, h) -> x }) bs)
+plainGroup (NonRec (b, v, h)) = NonRec b
+plainGroup (Rec bs) = Rec (mapL (\(b : (HBind, Bool, Bool)) -> case b of { (x, v, h) -> x }) bs)
 
 dataNodeNeeds : (groupOf : Map Int Int) -> (groupNode : (g : Int) -> Int) -> (dataOf : Map Int Int) -> (ms : List Uniques) -> (i : Int) -> List Uniques
 dataNodeNeeds groupOf groupNode dataOf Nil i = Nil
@@ -742,8 +742,8 @@ marked marks b = case M.lookup (uniqueOf b) marks of
   Nothing -> (b, False, False)
 
 markGroup : (marks : Map Int (Bool, Bool)) -> (g : HGroup HBind) -> HGroup (HBind, Bool, Bool) ! {Mut, Div}
-markGroup marks (HNonRec b) = HNonRec (marked marks b)
-markGroup marks (HRec bs) = HRec (mapL (\(b : HBind) -> marked marks b) bs)
+markGroup marks (NonRec b) = NonRec (marked marks b)
+markGroup marks (Rec bs) = Rec (mapL (\(b : HBind) -> marked marks b) bs)
 
 firstOf : (b : (HBind, Bool, Bool)) -> HBind
 firstOf (b, v, h) = b

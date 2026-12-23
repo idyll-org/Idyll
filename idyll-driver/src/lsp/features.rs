@@ -893,7 +893,7 @@ pub fn workspace_symbols(packages: &[(&Package, &Facts)], query: &str, encoding:
         }
     }
     let decls = crate::find::Decl::all(&all, &|_| false);
-    let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !d.name.starts_with("__")).collect();
+    let kept: Vec<&idyllic::pipeline::Declaration> = all.iter().filter(|d| !crate::find::hidden(&d.name)).collect();
     let index = crate::find::Index::new(decls);
     // where each is: a file of a package open, or the prelude's or Std's
     // source as written out, read once each
@@ -1061,7 +1061,11 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
                 }
                 if matches!(k, "OpIdent" | "ConOpIdent") {
                     plain("operator")
-                } else if k == "LowerIdent" && matches!(&text[s..e], "record" | "trait" | "instance" | "infixl" | "infixr" | "infix") {
+                } else if k == "LowerIdent"
+                    && matches!(&text[s..e], "record" | "trait" | "instance" | "infixl" | "infixr" | "infix" | "auto" | "as")
+                {
+                    // words the lexer leaves names, which the parser reads as
+                    // keywords where they stand: `{auto o : Ord a}`, `use M as N`
                     plain("keyword")
                 } else {
                     None
