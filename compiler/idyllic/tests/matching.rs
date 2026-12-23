@@ -864,6 +864,25 @@ fn a_lambda_matches_its_argument_before_its_type_is_known() {
     );
 }
 
+/// A constructor of another type, against an argument whose type depends
+/// on the one before it, is said with that type as it is where the
+/// argument is bound (it was read back in the context outside the
+/// arguments, where the one before it is not bound).
+#[test]
+fn a_constructor_of_another_type_against_a_dependent_argument_is_said() {
+    let src = "data U = UI | UP | UA\nuse U.*\nEl : U -> Type\nEl (UA v) = u\n\
+               show : (u : U) -> El u -> String\nshow u s = s\nshow (UP v) (x, y) = \"(\"\n";
+    rejects(
+        src,
+        &[
+            "name not in scope: u: used here",
+            "UA has 0 fields, not 1: one pattern for each field",
+            "type mismatch: expected String, but this has type El u",
+            "Pair is not a constructor of this type: what is being matched has type El u",
+        ],
+    );
+}
+
 // A `let`'s value is worked out only when a type asks for it. Bound to a
 // call of [`calls_twice`]'s chain, a sum of 2^20 stuck `+`s, it was
 // evaluated where it was bound (7 s and 700 MB at this depth, 25 s and
