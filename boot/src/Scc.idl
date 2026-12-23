@@ -17,12 +17,12 @@
 use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, HGroup)
 use Hir.Id.*
 use Hir.HGrade.*
-use Hir.HTerm.*
+use Hir.HTerm (HType, HVar, HLit, HPi, HLam, HApp, HIApp, HAApp, HSearch, HAnn, HHole, HGoal, HBox, HInf, HRange, HLetBox, HLet, HLets, HCase, HMatch, HOmitted, HRow, HHandle, HSeqNil, HSeqCons, HUpdate)
 use Hir.HHandler.*
 use Hir.HParam.*
 use Hir.HClause.*
 use Hir.HRhs.*
-use Hir.HPat.*
+use Hir.HPat (HPWild, HPCon, HPAs, HPDot, HPImplicit)
 use Hir.HBind.*
 use Hir.HCtor.*
 use Hir.HOp.*
@@ -131,12 +131,12 @@ free (HLets gs body) out = unionU out (freeLet (groupsBinds gs) body)
 free (HCase e cs) out = freeClauses cs (free e out)
 free (HMatch cs) out = freeClauses cs out
 free HOmitted out = out
-free (HEff b e) out = free e (free b out)
+free (HTerm.HEff b e) out = free e (free b out)
 free (HRow ls tl) out = freeOpt tl (freeAll ls out)
 free (HHandle e hs) out = freeHandlers hs (free e out)
 free HSeqNil out = out
 free (HSeqCons h tl) out = free tl (free h out)
-free (HArray es) out = freeAll es out
+free (HTerm.HArray es) out = freeAll es out
 -- (what is updated is in each record's update)
 free (HUpdate e us) out = freeUpdates us out
 
@@ -202,7 +202,7 @@ freePats (p :: rest) out = freePats rest (freePat p out)
 
 freePat : (p : HPat) -> (out : Uniques) -> Uniques ! Div
 freePat (HPCon c us ps) out = freePats ps (addId c out)
-freePat (HPSeqCons h tl) out = freePat tl (freePat h out)
+freePat (HPat.HPSeqCons h tl) out = freePat tl (freePat h out)
 freePat (HPAs x q) out = freePat q out
 freePat (HPImplicit i q) out = freePat q out
 freePat (HPDot e) out = free e out
@@ -232,11 +232,11 @@ sccTerm (HLet bs body) = HLets (sccLet bs) (sccTerm body)
 sccTerm (HLets gs body) = HLets (sccLet (groupsBinds gs)) (sccTerm body)
 sccTerm (HCase e cs) = HCase (sccTerm e) (sccClauses cs)
 sccTerm (HMatch cs) = HMatch (sccClauses cs)
-sccTerm (HEff b e) = HEff (sccTerm b) (sccTerm e)
+sccTerm (HTerm.HEff b e) = HTerm.HEff (sccTerm b) (sccTerm e)
 sccTerm (HRow ls tl) = HRow (sccAll ls) (sccOpt tl)
 sccTerm (HHandle e hs) = HHandle (sccTerm e) (sccHandlers hs)
 sccTerm (HSeqCons h tl) = HSeqCons (sccTerm h) (sccTerm tl)
-sccTerm (HArray es) = HArray (sccAll es)
+sccTerm (HTerm.HArray es) = HTerm.HArray (sccAll es)
 sccTerm (HUpdate e us) = HUpdate (sccTerm e) (sccUpdates us)
 sccTerm t = t
 
@@ -284,7 +284,7 @@ sccPats (p :: rest) = sccPat p :: sccPats rest
 
 sccPat : (p : HPat) -> HPat ! {Mut, Div}
 sccPat (HPCon c us ps) = HPCon c us (sccPats ps)
-sccPat (HPSeqCons h tl) = HPSeqCons (sccPat h) (sccPat tl)
+sccPat (HPat.HPSeqCons h tl) = HPat.HPSeqCons (sccPat h) (sccPat tl)
 sccPat (HPAs x q) = HPAs x (sccPat q)
 sccPat (HPDot e) = HPDot (sccTerm e)
 sccPat (HPImplicit i q) = HPImplicit i (sccPat q)

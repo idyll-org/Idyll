@@ -16,7 +16,7 @@
 -- says.)
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HBind, HGroup, HData, HCtor, HEffect, HOp, HModule)
 use Hir.Id.*
@@ -27,10 +27,10 @@ use Hir.HEffect.*
 use Hir.HOp.*
 use Grades as G
 use Core (Core)
-use Core.Core.*
+use Core.Core (CVar, COpaque, CMeta, CPi, CApp, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CCase, CComp)
 use Core as C
 use Value (Value)
-use Value.Value.*
+use Value.Value (VType, VLitTy, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VPrim, VStuck, VGradeRange, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
 use Value as V
 use State (Tc, Checks, Ctx, Info, Entry, CtorInfo, Binder)
 use State.Info.*
@@ -41,7 +41,6 @@ use Eval as E
 use Unify (unify, effectsFit)
 use Handlers (declareEffects, declareOps)
 use Elab (Usage, Pending, resolve, specialize, resolveRecDefs, specializeRecDefs, declareHintsAhead, checkInstances, linearTopLevel, uVar, uNone, uAdd, infer, enterGroups, checkGroup, settleDeferred, settleDefinition, closeDefinition, closeType, checkType, knownCore, declareConstant, err, record, idUnique, idText, effectsOf, retryPostponed, settleRest)
-use Elab.Pending.*
 use Datas (declareDatas)
 use Positivity (DataShape, checkPositivity, effectShapes)
 use Scc (Ordered)
@@ -83,8 +82,8 @@ builtinsIn ctx b =
 primsIn : (t : Tc) -> (ctx : Ctx) -> (ps : List Int) -> Ctx ! Checks
 primsIn t ctx Nil = ctx
 primsIn t ctx (p :: rest) =
-  let arg = CLitTy (C.primArgs p) in
-  let ty = CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) arg (CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) arg (CLitTy (C.primResult p))) in
+  let arg = Core.CLitTy (C.primArgs p) in
+  let ty = CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) arg (CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) arg (Core.CLitTy (C.primResult p))) in
   primsIn t (T.extend ctx (Just (C.primUnique p)) (C.primName p) (eval t Nil ty) Defined (VPrim p Nil)) rest
 
 -- ---------------------------------------------------------------------------
@@ -187,7 +186,7 @@ declareNatives t ctx ((x, ty) :: rest) types = case nativeNamed (idText x) of
         let arity = shapeArity sig 0 0 in
         let fits = (if native.nkType then endsInUniverse sig
           else arity == native.nkArity + native.nkProofs and erasedLast sig native.nkProofs and endsInEffects sig == (native.nkEffect != Nothing)) in
-        let _ = (if fits then () else (case sig of { CError -> (); _ -> err t "NativeSignature" })) in
+        let _ = (if fits then () else (case sig of { Core.CError -> (); _ -> err t "NativeSignature" })) in
         let tyv = eval t ctx.env sig in
         let ctx2 = declareConstant t ctx (idUnique x) tyv in
         let _ = setRef t.natives (M.insert (idUnique x) (idText x) (getRef t.natives)) in
@@ -232,7 +231,7 @@ resultOf c = c
 
 endsInUniverse : (c : Core) -> Bool
 endsInUniverse c = case resultOf c of
-  CType n -> True
+  Core.CType n -> True
   _ -> False
 
 endsInEffects : (c : Core) -> Bool
@@ -504,10 +503,10 @@ checkEntry (Base base ctx00 pc) deps o entry =
         Nothing -> (case (m.mmain, mainFits) of
           -- `main ()`
           (Just mu, Just True) -> if entry then (case mainCore ctx mu of
-              Just f -> Just (CApp f (CLit LUnit), CLitTy C.bUnit)
+              Just f -> Just (CApp f (Core.CLit Lit.LUnit), Core.CLitTy C.bUnit)
               Nothing -> Nothing) else Nothing
           -- a library of what C may call, and nothing of its own to run
-          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (CLit LUnit, CLitTy C.bUnit) else Nothing)) in
+          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (Core.CLit Lit.LUnit, Core.CLitTy C.bUnit) else Nothing)) in
       let bodyType = (case m.mbody of
         Just b0 -> (case body of { Just (c, q) -> Just q; Nothing -> Nothing })
         Nothing -> Nothing) in
@@ -656,11 +655,11 @@ findBind u (b :: rest) = if bindUnique b == u then Just b else findBind u rest
 cFunction : (t : Tc) -> (lvl : Int) -> (ty : Value) -> (world : Value) -> Bool ! Checks
 cFunction t lvl ty world = case force t ty of
   VError -> True
-  VPi name Explicit g it dom cod ->
+  Value.VPi name Explicit g it dom cod ->
     if cType t dom then
       (case splitComp t (apply t cod (V.vvar lvl name)) of
         (result, effects) -> (case force t result of
-          VPi n2 i2 g2 it2 d2 c2 -> cFunction t (lvl + 1) result world
+          Value.VPi n2 i2 g2 it2 d2 c2 -> cFunction t (lvl + 1) result world
           _ -> if cType t result then effectsFit t (lvl + 1) effects world else False))
     else False
   _ -> False
@@ -694,7 +693,7 @@ worldOf t ctx = case M.lookup "Eff" t.prelude of
 unhandledGroups : (t : Tc) -> (ctx : Ctx) -> (world : Value) -> (gs : List (HGroup (HBind, Bool, Bool))) -> (ps : List Pending) -> () ! Checks
 unhandledGroups t ctx world (g :: gs) (p :: ps) =
   let _ = (case (g, p) of
-    (HNonRec b, PNonRec u usage) -> unhandled t ctx usage world
+    (HNonRec b, Pending.PNonRec u usage) -> unhandled t ctx usage world
     _ -> ()) in
   unhandledGroups t ctx world gs ps
 unhandledGroups t ctx world gs ps = ()
@@ -756,7 +755,7 @@ checkMain t ctx m world = case m.mmain of
       Just ty ->
         let unit = VLitTy C.bUnit in
         let fits = (case force t ty of
-          VPi name Explicit g it dom cod -> (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
+          Value.VPi name Explicit g it dom cod -> (case splitComp t (apply t cod (V.vvar ctx.lvl name)) of
             (result, effects) ->
               if unify t ctx.lvl dom unit then
                 (if unify t (ctx.lvl + 1) result unit then effectsFit t (ctx.lvl + 1) effects world else False)

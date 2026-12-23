@@ -14,10 +14,10 @@
 -- name, the last read winning, as the Rust one reads them.
 
 use Cut (Rep, Symbol, Bnd, Method, Producer, Consumer, Arm, Statement, Handler, Clause, OpDecl, EffectDecl, Def, Val, Program, child, symbolText, repText, repEq)
-use Cut.Rep.*
-use Cut.Producer.*
-use Cut.Consumer.*
-use Cut.Statement.*
+use Cut.Rep (QI64, QWord, QF64, QF32, QStr, QPtr, QVar, QAny)
+use Cut.Producer (PCon, PTuple, PMu, PCocase)
+use Cut.Consumer (KHalt, KMuTilde, KCase)
+use Cut.Statement (SCall, SPrim, SLet, SHandle, SPerform, SError)
 use State (Checks)
 use Value as V
 use OrdMap as M
@@ -195,21 +195,21 @@ putAll f to held (t :: rest) =
 -- Where the value `p` makes is, and how it is held.
 producer : (f : Fw) -> (p : Producer) -> (Int, Maybe Rep) ! Checks
 producer f p = case p of
-  PVar x -> (place f (pVar x), M.lookup x (getRef f.fwHeld))
-  PVal s -> (place f ("l " ++ symbolText s), Nothing)
+  Producer.PVar x -> (place f (pVar x), M.lookup x (getRef f.fwHeld))
+  Producer.PVal s -> (place f ("l " ++ symbolText s), Nothing)
   _ ->
     let at = fresh f in
     (case p of
-      PInt n -> (at, Just QI64)
-      PFloat x -> (at, Just QF64)
-      PStr s -> (at, Just QStr)
-      PChar c -> (at, Just QChar)
-      PBool b -> (at, Just QBool)
-      PUnit -> (at, Just QUnit)
-      PDesc r -> let _ = put f at (TDesc r) in (at, Just QDesc)
+      Producer.PInt n -> (at, Just QI64)
+      Producer.PFloat x -> (at, Just QF64)
+      Producer.PStr s -> (at, Just QStr)
+      Producer.PChar c -> (at, Just Rep.QChar)
+      Producer.PBool b -> (at, Just Rep.QBool)
+      Producer.PUnit -> (at, Just Rep.QUnit)
+      Producer.PDesc r -> let _ = put f at (TDesc r) in (at, Just Rep.QDesc)
       PCon c args -> let _ = eachField f c args 0 in (at, Just QPtr)
       PTuple args -> let _ = eachTuple f args 0 in (at, Just QPtr)
-      PArray args -> let _ = eachStored f args in (at, Just QPtr)
+      Producer.PArray args -> let _ = eachStored f args in (at, Just QPtr)
       PCocase ms ->
         let o = M.size (getRef f.fwObjects) in
         let _ = setRef f.fwObjects (M.insert o ms (getRef f.fwObjects)) in
@@ -276,7 +276,7 @@ eachOpArg f op (a :: rest) i =
 -- says), given to `k`: and the variable that takes it, if one does.
 give : (f : Fw) -> (from : Int) -> (held : Maybe Rep) -> (gives : Bool) -> (k : Consumer) -> Maybe Bnd ! Checks
 give f from held gives k = case k of
-  KVar j ->
+  Consumer.KVar j ->
     let to = place f (pCont j) in
     let _ = goesTo f from to gives in
     let _ = (if gives then () else put f to (THeld held)) in
@@ -291,7 +291,7 @@ give f from held gives k = case k of
     let _ = statement f s in
     Just x
   KCase arms -> let _ = eachArm f arms in Nothing
-  KMethod name args conts ->
+  Consumer.KMethod name args conts ->
     let given = producersOf f args in
     let gives2 = fresh f in
     let wants = (case conts of
@@ -329,12 +329,12 @@ armFields f ctor (b :: rest) i =
 
 statement : (f : Fw) -> (s : Statement) -> () ! Checks
 statement f s = case s of
-  SCut (PMu k body) c ->
+  Statement.SCut (PMu k body) c ->
     let _ = statement f body in
     let from = place f (pCont k) in
     let _ = give f from Nothing True c in
     ()
-  SCut p c -> (case producer f p of
+  Statement.SCut p c -> (case producer f p of
     (from, held) -> let _ = give f from held False c in ())
   SLet x p body ->
     let from = fst (producer f p) in
@@ -501,7 +501,7 @@ waysOf f (t :: rest) deep acc = waysOf f rest deep acc
 -- `goes`).
 @pub
 goes : (held : Rep) -> (want : Rep) -> Bool
-goes held want = repEq held want or repEq held QUnit or alike held want or (repEq want QUnit and (repEq held QDesc or alike held QAny))
+goes held want = repEq held want or repEq held Rep.QUnit or alike held want or (repEq want Rep.QUnit and (repEq held Rep.QDesc or alike held QAny))
 
 isPointer : (r : Rep) -> Bool
 isPointer QAny = True

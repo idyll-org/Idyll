@@ -20,15 +20,15 @@
 -- it computes, it is worked out after all (`number`).
 
 use Syntax (Lit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Core (Core, CaseAlt, Head, Note, OpClause)
-use Core.Core.*
+use Core.Core (CPrim, CVar, COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CRow, CHandle)
 use Core.CaseAlt.*
-use Core.Head.*
+use Core.Head (HCon)
 use Core.Note.*
 use Core.OpClause.*
 use Value (Value)
-use Value.Value.*
+use Value.Value (VType, VLitTy, VFlex, VRigid, VStuck, VError, VUnsup, VDelayed)
 use Value as V
 use State (Tc, Checks, Ctx, Info, Unfold, Binder, Consing)
 use State.Info.*
@@ -164,10 +164,10 @@ hasMeta seen c = case c of
   CGradeMul a b -> hasMeta seen a or hasMeta seen b
   CGradeRange a b -> hasMeta seen a or hasMeta seen b
   CCase s alts -> hasMeta seen s or altsMeta seen alts
-  CRuntime (NShared i) a -> (case M.lookup i (getRef seen) of
+  Core.CRuntime (NShared i) a -> (case M.lookup i (getRef seen) of
     Just b -> b
     Nothing -> let b = hasMeta seen a in let _ = setRef seen (M.insert i b (getRef seen)) in b)
-  CRuntime n a -> hasMeta seen a
+  Core.CRuntime n a -> hasMeta seen a
   CComp a e -> hasMeta seen a or hasMeta seen e
   CRow ls ts -> anyMeta seen ls or anyMeta seen ts
   CHandle b r ops -> True
@@ -181,7 +181,7 @@ altsMeta seen (CaseAlt h n vs b :: rest) = hasMeta seen b or altsMeta seen rest
 -- by address, has not).
 @pub
 bare : (c : Core) -> Core
-bare (CRuntime (NShared i) c) = bare c
+bare (Core.CRuntime (NShared i) c) = bare c
 bare c = c
 
 -- Each of a term's immediate subterms, in the order `C.transform` goes
@@ -201,9 +201,9 @@ childrenOf c = case c of
   CGradeRange a b -> a :: b :: Nil
   CComp a b -> a :: b :: Nil
   CCase s alts -> s :: altBodies alts
-  CRuntime (NBinds g (Just ty)) a -> ty :: a :: Nil
-  CRuntime (NHas ty) a -> ty :: a :: Nil
-  CRuntime n a -> a :: Nil
+  Core.CRuntime (NBinds g (Just ty)) a -> ty :: a :: Nil
+  Core.CRuntime (NHas ty) a -> ty :: a :: Nil
+  Core.CRuntime n a -> a :: Nil
   CRow ls ts -> V.appendL ls ts
   CHandle b r ops -> b :: r :: opBodies ops
   _ -> Nil
@@ -221,13 +221,13 @@ opBodies (OpClause o n e b :: rest) = b :: opBodies rest
 @pub
 lambdasOf : (c : Core) -> (Int, Core)
 lambdasOf (CLam x b) = case lambdasOf b of { (n, body) -> (n + 1, body) }
-lambdasOf (CRuntime n (CLam x b)) = lambdasOf (CLam x b)
+lambdasOf (Core.CRuntime n (CLam x b)) = lambdasOf (CLam x b)
 lambdasOf c = (0, c)
 
 -- Up to `most` lambdas.
 lambdasUpTo : (c : Core) -> (most : Int) -> (Int, Core)
 lambdasUpTo (CLam x b) most = if most > 0 then (case lambdasUpTo b (most - 1) of { (n, body) -> (n + 1, body) }) else (0, CLam x b)
-lambdasUpTo (CRuntime (NShared i) c) most = lambdasUpTo c most
+lambdasUpTo (Core.CRuntime (NShared i) c) most = lambdasUpTo c most
 lambdasUpTo c most = (0, c)
 
 -- After a group has been checked: whether it ends; and if so, and it is
@@ -295,7 +295,7 @@ originOf w c lvl = case bare c of
 
 spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
 spineOf (CApp f a) args = spineOf f (a :: args)
-spineOf (CRuntime (NShared i) f) args = spineOf f args
+spineOf (Core.CRuntime (NShared i) f) args = spineOf f args
 spineOf c args = (c, args)
 
 splitOrigin : (ss : List (Int, List Int, Maybe (Int, Int))) -> (u : Int) -> (args : List Core) -> (lvl : Int) -> Maybe (Int, Int)
@@ -310,7 +310,7 @@ argsAre as vs lvl = False
 
 param : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe Int ! {Mut, Div}
 param w c lvl = case c of
-  CRuntime n inner -> param w inner lvl
+  Core.CRuntime n inner -> param w inner lvl
   CVar i x -> (case originOf w c lvl of { Just (p, r) -> if r == 1 then Just p else Nothing; Nothing -> Nothing })
   _ -> Nothing
 
@@ -318,10 +318,10 @@ param w c lvl = case c of
 -- it from outside computes, which was left a call (see `E.mayUnfold`).
 number : (w : Walk) -> (c : Core) -> Maybe Int ! Checks
 number w c = case c of
-  CLit (LInt k) -> Just k
-  CRuntime n inner -> number w inner
+  Core.CLit (Lit.LInt k) -> Just k
+  Core.CRuntime n inner -> number w inner
   CApp f a -> if closedAt w c 0 then (case E.force w.wT (eval w.wT Nil c) of
-    VLit (LInt k) -> Just k
+    Value.VLit (Lit.LInt k) -> Just k
     _ -> Nothing) else Nothing
   _ -> Nothing
 
@@ -342,7 +342,7 @@ closedAt w c depth = case c of
   CLet x e b -> closedAt w e depth and closedAt w b (depth + 1)
   CPi x i g it d cod -> closedAt w g depth and closedAt w it depth and closedAt w d depth and closedAt w cod (depth + 1)
   CCase s alts -> closedAt w s depth and altsClosed w alts depth
-  CRuntime (NShared i) a ->
+  Core.CRuntime (NShared i) a ->
     let key = showInt i ++ "@" ++ showInt depth in
     (case M.lookup key (getRef w.wClosed) of
       Just b -> b
@@ -359,7 +359,7 @@ allClosed w (c :: rest) depth = closedAt w c depth and allClosed w rest depth
 
 stepped : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe (Int, Int) ! Checks
 stepped w c lvl = case c of
-  CRuntime n inner -> stepped w inner lvl
+  Core.CRuntime n inner -> stepped w inner lvl
   CApp (CApp (CPrim op) a) b ->
     (if op == 2 then (case (param w a lvl, numberOf w b) of { (Just p, Just k) -> Just (p, 0 - k); _ -> Nothing })
      else if op == 0 then (case (param w a lvl, numberOf w b) of
@@ -370,7 +370,7 @@ stepped w c lvl = case c of
 
 -- An atom of a comparison: a variable's level, or `-1` for a number.
 atomOf : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe Int ! Checks
-atomOf w (CRuntime n inner) lvl = atomOf w inner lvl
+atomOf w (Core.CRuntime n inner) lvl = atomOf w inner lvl
 atomOf w (CVar i x) lvl = Just (lvl - i - 1)
 atomOf w c lvl = case number w c of
   Just k -> Just (0 - 1)
@@ -382,7 +382,7 @@ factParam w a = if a < 0 then Nothing else (case originAt w (a - w.wBase) of { J
 -- What a test says where it is true, and where false.
 condition : (w : Walk) -> (c : Core) -> (lvl : Int) -> Maybe (Fact, Fact) ! Checks
 condition w c lvl = case c of
-  CRuntime n inner -> condition w inner lvl
+  Core.CRuntime n inner -> condition w inner lvl
   CApp (CApp (CPrim 5) a) b -> (case atomOf w a lvl of
     Just x -> (case atomOf w b lvl of
       Just y -> Just (Fact x y, Fact y x)
@@ -398,7 +398,7 @@ condition w c lvl = case c of
 
 gives : (b : Bool) -> (alts : List CaseAlt) -> Maybe Bool
 gives b Nil = Nothing
-gives b (CaseAlt (HBool c) n vs body :: rest) = if b == c then (case body of { CLit (LBool v) -> Just v; _ -> Nothing }) else gives b rest
+gives b (CaseAlt (Head.HBool c) n vs body :: rest) = if b == c then (case body of { Core.CLit (Lit.LBool v) -> Just v; _ -> Nothing }) else gives b rest
 gives b (alt :: rest) = gives b rest
 
 below : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}
@@ -491,7 +491,7 @@ fillOrigins m at n o = if n <= 0 then m else fillOrigins (M.insert at o m) (at +
 -- would find the same calls (`termination.rs`'s `walked`).
 term : (w : Walk) -> (c : Core) -> (lvl : Int) -> () ! Checks
 term w c lvl = case c of
-  CRuntime (NShared i) a ->
+  Core.CRuntime (NShared i) a ->
     if mentionsMember w c then
       let key = showInt i ++ "@" ++ showInt lvl ++ knownKey w in
       if M.member key (getRef w.wWalked) then ()
@@ -527,7 +527,7 @@ term w c lvl = case c of
   CGradeRange a b -> let _ = term w a lvl in term w b lvl
   CBoxIntro a -> term w a lvl
   CUnbox a -> term w a lvl
-  CRuntime n a -> term w a lvl
+  Core.CRuntime n a -> term w a lvl
   _ -> ()
 
 -- Whether a term names a member of the group, as only such a term can
@@ -535,7 +535,7 @@ term w c lvl = case c of
 mentionsMember : (w : Walk) -> (c : Core) -> Bool ! {Mut, Div}
 mentionsMember w c = case c of
   COpaque u x -> M.member u w.wIndex
-  CRuntime (NShared i) a -> (case M.lookup i (getRef w.wMentions) of
+  Core.CRuntime (NShared i) a -> (case M.lookup i (getRef w.wMentions) of
     Just b -> b
     Nothing -> let b = mentionsMember w a in let _ = setRef w.wMentions (M.insert i b (getRef w.wMentions)) in b)
   _ -> anyMentions w (childrenOf c)
@@ -593,10 +593,10 @@ termAlts : (w : Walk) -> (alts : List CaseAlt) -> (lvl : Int) -> (whole : Maybe 
 termAlts w Nil lvl whole o test = ()
 termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
   let n = V.lengthL vs in
-  let _ = (case h of { HCon c -> setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); HBool b -> () }) in
+  let _ = (case h of { HCon c -> setRef w.wSplits ((c, levelsFrom lvl n, whole) :: getRef w.wSplits); Head.HBool b -> () }) in
   let fact = (case (h, test) of
-    (HBool True, Just (yes, no)) -> Just yes
-    (HBool False, Just (yes, no)) -> Just no
+    (Head.HBool True, Just (yes, no)) -> Just yes
+    (Head.HBool False, Just (yes, no)) -> Just no
     _ -> Nothing) in
   -- (each once: only whether one said it is asked)
   let pushed = (case fact of
@@ -604,7 +604,7 @@ termAlts w (CaseAlt h name vs body :: rest) lvl whole o test =
     Nothing -> False) in
   let _ = under w n o body lvl in
   let _ = (if pushed then setRef w.wFacts (dropOne (getRef w.wFacts)) else ()) in
-  let _ = (case h of { HCon c -> setRef w.wSplits (dropOne (getRef w.wSplits)); HBool b -> () }) in
+  let _ = (case h of { HCon c -> setRef w.wSplits (dropOne (getRef w.wSplits)); Head.HBool b -> () }) in
   termAlts w rest lvl whole o test
 
 anyFactIs : (f : Fact) -> (fs : List Fact) -> Bool

@@ -10,16 +10,16 @@ use Syntax (Icit)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HEffect, HOp)
 use Hir.Id.*
-use Hir.HTerm.*
+use Hir.HTerm (HIApp, HAApp, HSearch, HAnn, HHole, HGoal, HBox, HInf, HRange, HLetBox, HLet, HLets, HCase, HMatch, HOmitted, HSeqNil, HSeqCons, HUpdate)
 use Hir.HEffect.*
 use Hir.HOp.*
 use Grades (Grade)
 use Grades as G
 use Core (Core)
-use Core.Core.*
+use Core.Core (CLitTy, CVar, COpaque, CMeta, CPi, CApp, CBoxTy, CUnbox, CGradeLit, CGradeAdd, CGradeMul, CComp, CRow)
 use Core as C
 use Value (Value)
-use Value.Value.*
+use Value.Value (VType, VLit, VLam, VBoxIntro, VFlex, VRigid, VPrim, VStuck, VGradeRange, VHandle, VError, VUnsup, VShared, VDelayed)
 use Value as V
 use State (Tc, Checks, Ctx, EffectInfo, OpInfo)
 use State as T
@@ -51,7 +51,7 @@ kindsOf t under Nil = Nil
 kindsOf t under ((x, kind) :: rest) =
   let checked = (case kind of
     Just k -> checkType t under k
-    Nothing -> (CType 0, VType 0)) in
+    Nothing -> (Core.CType 0, VType 0)) in
   case checked of
     (kc, kv) ->
       let _ = closeType t under False in
@@ -104,7 +104,7 @@ opsIn t ctx params e ps info n (HOp x many sig :: rest) index =
           let _ = closeType t params True in
           (case withRow sigC 0 (label e ps n) of
             Nothing ->
-              let _ = (case sigC of { CError -> (); _ -> err t "OpSignature" }) in
+              let _ = (case sigC of { Core.CError -> (); _ -> err t "OpSignature" }) in
               opsIn t (declareConstant t ctx (idUnique x) VError) params e ps info n rest (index + 1)
             Just (ty0, implicit, arity) ->
               let ty = pis ps info.eiKinds G.zero Implicit ty0 in

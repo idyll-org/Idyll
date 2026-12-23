@@ -8,7 +8,7 @@
 -- as the renamer reserves them.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Grades (Grade, Ext)
 use Grades as G
@@ -69,10 +69,10 @@ data Core
   | CError
 
 use Note.*
-use Head.*
+use Head (HCon)
 use CaseAlt.*
 use OpClause.*
-use Core.*
+use Core (CType, CLitTy, CPrim, CVar, COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CRow, CHandle, CError)
 
 -- ---------------------------------------------------------------------------
 -- Builtins and primitives
@@ -160,13 +160,13 @@ primsInOrder = 0 :: 1 :: 2 :: 5 :: 6 :: 3 :: 4 :: 7 :: Nil
 -- The primitive type of a literal.
 @pub
 litBuiltin : (l : Lit) -> Int
-litBuiltin LUnit = bUnit
-litBuiltin (LInt n) = bInt
-litBuiltin (LBool b) = bBool
+litBuiltin Lit.LUnit = bUnit
+litBuiltin (Lit.LInt n) = bInt
+litBuiltin (Lit.LBool b) = bBool
 litBuiltin (LStr s) = bStr
-litBuiltin (LChar c) = bChar
-litBuiltin (LFloat f) = bFloat
-litBuiltin (LFloat32 f) = bFloat32
+litBuiltin (Lit.LChar c) = bChar
+litBuiltin (Lit.LFloat f) = bFloat
+litBuiltin (Lit.LFloat32 f) = bFloat32
 litBuiltin (LWord b bits) = b
 
 -- ---------------------------------------------------------------------------
@@ -236,13 +236,13 @@ isGrade c g = False
 
 @pub
 litSame : (a : Lit) -> (b : Lit) -> Bool
-litSame LUnit LUnit = True
-litSame (LInt x) (LInt y) = x == y
-litSame (LBool x) (LBool y) = x == y
+litSame Lit.LUnit Lit.LUnit = True
+litSame (Lit.LInt x) (Lit.LInt y) = x == y
+litSame (Lit.LBool x) (Lit.LBool y) = x == y
 litSame (LStr x) (LStr y) = x == y
-litSame (LChar x) (LChar y) = x == y
-litSame (LFloat x) (LFloat y) = x == y
-litSame (LFloat32 x) (LFloat32 y) = x == y
+litSame (Lit.LChar x) (Lit.LChar y) = x == y
+litSame (Lit.LFloat x) (Lit.LFloat y) = x == y
+litSame (Lit.LFloat32 x) (Lit.LFloat32 y) = x == y
 litSame (LWord a x) (LWord b y) = a == b and x == y
 litSame a b = False
 
@@ -267,7 +267,7 @@ maybeSame a b = False
 
 headSame : (a : Head) -> (b : Head) -> Bool
 headSame (HCon x) (HCon y) = x == y
-headSame (HBool x) (HBool y) = x == y
+headSame (Head.HBool x) (Head.HBool y) = x == y
 headSame a b = False
 
 @pub
@@ -291,7 +291,7 @@ same : (a : Core) -> (b : Core) -> Bool ! Div
 same CError CError = True
 same (CType a) (CType b) = a == b
 same (CLitTy a) (CLitTy b) = a == b
-same (CLit a) (CLit b) = litSame a b
+same (Core.CLit a) (Core.CLit b) = litSame a b
 same (CPrim a) (CPrim b) = a == b
 same (CVar i x) (CVar j y) = i == j
 same (COpaque a x) (COpaque b y) = a == b
@@ -306,7 +306,7 @@ same (CGradeMul f a) (CGradeMul g b) = same f g and same a b
 same (CGradeRange f a) (CGradeRange g b) = same f g and same a b
 same (CBoxIntro a) (CBoxIntro b) = same a b
 same (CUnbox a) (CUnbox b) = same a b
-same (CRuntime n a) (CRuntime m b) = noteSame n m and same a b
+same (Core.CRuntime n a) (Core.CRuntime m b) = noteSame n m and same a b
 same (CComp a e) (CComp b f) = same a b and same e f
 same (CRow l t) (CRow l2 t2) = sames l l2 and sames t t2
 same (CHandle b r ops) (CHandle b2 r2 ops2) = same b b2 and same r r2 and opsSame ops ops2
@@ -339,7 +339,7 @@ inside f d (CGradeAdd a b) = CGradeAdd (transform f d a) (transform f d b)
 inside f d (CGradeMul a b) = CGradeMul (transform f d a) (transform f d b)
 inside f d (CGradeRange a b) = CGradeRange (transform f d a) (transform f d b)
 inside f d (CCase s alts) = CCase (transform f d s) (altsIn f d alts)
-inside f d (CRuntime n a) = CRuntime (noteIn f d n) (transform f d a)
+inside f d (Core.CRuntime n a) = Core.CRuntime (noteIn f d n) (transform f d a)
 inside f d (CComp a e) = CComp (transform f d a) (transform f d e)
 inside f d (CRow ls ts) = CRow (allIn f d ls) (allIn f d ts)
 inside f d (CHandle b r ops) = CHandle (transform f d b) (transform f d r) (opsIn f d ops)
@@ -382,7 +382,7 @@ mentions (CGradeAdd a b) i = mentions a i or mentions b i
 mentions (CGradeMul a b) i = mentions a i or mentions b i
 mentions (CGradeRange a b) i = mentions a i or mentions b i
 mentions (CCase s alts) i = mentions s i or altsMention alts i
-mentions (CRuntime n a) i = noteMentions n i or mentions a i
+mentions (Core.CRuntime n a) i = noteMentions n i or mentions a i
 mentions (CComp a e) i = mentions a i or mentions e i
 mentions (CRow ls ts) i = anyMentions ls i or anyMentions ts i
 mentions (CHandle b r ops) i = mentions b i or mentions r i or opsMention ops i
@@ -443,16 +443,16 @@ escapedByte b =
 
 @pub
 showLit : (l : Lit) -> String ! Div
-showLit LUnit = "()"
-showLit (LInt n) = showInt n
-showLit (LBool b) = if b then "True" else "False"
+showLit Lit.LUnit = "()"
+showLit (Lit.LInt n) = showInt n
+showLit (Lit.LBool b) = if b then "True" else "False"
 showLit (LStr s) = debugString s
-showLit (LChar c) =
+showLit (Lit.LChar c) =
   if c == 39 then "'\\''"
   else if c == 34 then "'\"'"
   else "'" ++ escapedByte c ++ "'"
-showLit (LFloat f) = f
-showLit (LFloat32 f) = f
+showLit (Lit.LFloat f) = f
+showLit (Lit.LFloat32 f) = f
 showLit (LWord b bits) = showWord b bits
 
 -- Whether a binder's name is one the parser made up (a section's
@@ -517,12 +517,12 @@ opsShown lin (OpClause o name e body :: rest) = "; " ++ name ++ " " ++ go lin bo
 go : (lin : Bool) -> (c : Core) -> (prec : Int) -> String ! Div
 go lin (CType n) prec = if n == 0 then "Type" else paren (prec > 10) ("Type " ++ showInt n)
 go lin (CLitTy b) prec = if b == bUnit then "()" else builtinName b
-go lin (CLit l) prec = showLit l
+go lin (Core.CLit l) prec = showLit l
 go lin (CVar i n) prec = paren (prec > 10 and hasSpace n) n
 go lin (COpaque u n) prec = paren (prec > 10 and hasSpace n) n
 go lin (CMeta m) prec = "?" ++ showInt m
 go lin CError prec = "?!"
-go lin (CRuntime n inner) prec = go lin inner prec
+go lin (Core.CRuntime n inner) prec = go lin inner prec
 go lin (CComp t e) prec = paren (prec > 1) (go lin t 2 ++ " ! " ++ go lin e 10)
 go lin (CHandle body ret ops) prec =
   paren (prec > 0) ("handle " ++ go lin body 0 ++ " with { return " ++ go lin ret 11 ++ opsShown lin ops ++ " }")

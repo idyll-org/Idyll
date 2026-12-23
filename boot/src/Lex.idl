@@ -34,7 +34,7 @@
 -- `Literal`'s to check.
 
 use Token (Kind, Tok)
-use Token.Kind.*
+use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
 
@@ -116,7 +116,7 @@ lowerKind "data" = KData
 lowerKind "let" = KLet
 lowerKind "in" = KIn
 lowerKind "where" = KWhere
-lowerKind "effect" = KEffect
+lowerKind "effect" = Kind.KEffect
 lowerKind "handle" = KHandle
 lowerKind "with" = KWith
 lowerKind "case" = KCase
@@ -167,12 +167,12 @@ number s i =
   let oct = prefixed 111 isOctDigit in
   let hex = prefixed 120 isHexDigit in
   let digits = while isDigit s i in
-  if bin > 0 then Tok { kind = KInt, start = i, stop = bin }
-  else if oct > 0 then Tok { kind = KInt, start = i, stop = oct }
-  else if hex > 0 then Tok { kind = KInt, start = i, stop = hex }
-  else if byte s digits == 46 and isDigit (byte s (digits + 1)) then Tok { kind = KFloat, start = i, stop = while isDigit s (digits + 1) }
-  else if byte s i == 48 then Tok { kind = KInt, start = i, stop = i + 1 }
-  else Tok { kind = KInt, start = i, stop = digits }
+  if bin > 0 then Tok { kind = Kind.KInt, start = i, stop = bin }
+  else if oct > 0 then Tok { kind = Kind.KInt, start = i, stop = oct }
+  else if hex > 0 then Tok { kind = Kind.KInt, start = i, stop = hex }
+  else if byte s digits == 46 and isDigit (byte s (digits + 1)) then Tok { kind = Kind.KFloat, start = i, stop = while isDigit s (digits + 1) }
+  else if byte s i == 48 then Tok { kind = Kind.KInt, start = i, stop = i + 1 }
+  else Tok { kind = Kind.KInt, start = i, stop = digits }
 
 -- A run of operator characters at `i`, or the comment `--` starts.
 operator : (s : String) -> (i : Int) -> Maybe Tok ! Div
@@ -214,7 +214,7 @@ character s i =
   else if c == 92 and isLineEnd (byte s (i + 2)) then Tok { kind = KError, start = i, stop = i + 1 }
   else
     let w = charBody s i in
-    if byte s (i + 1 + w) == 39 then Tok { kind = KChar, start = i, stop = i + w + 2 }
+    if byte s (i + 1 + w) == 39 then Tok { kind = Kind.KChar, start = i, stop = i + w + 2 }
     else Tok { kind = KError, start = i, stop = i + 1 + w }
 
 -- The bytes of the character whose quote is at `i`, past the quote: one

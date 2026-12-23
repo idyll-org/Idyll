@@ -6,17 +6,17 @@
 -- variables `?m` may not see is pruned of them first.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt, Head, OpClause)
-use Core.Core.*
+use Core.Core (CVar, CMeta, CLet, CGradeLit, CGradeAdd, CGradeMul)
 use Core.CaseAlt.*
 use Core.OpClause.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
-use Value.Value.*
+use Value.Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VHandle, VError, VUnsup, VShared, VDelayed)
 use Value.Elim.*
 use Value.Closure.*
 use Value.Row.*
@@ -335,7 +335,7 @@ unify t l t0 u0 =
     (_, VLam y cb) -> unify t (l + 1) (vapp t a fresh) (apply t cb fresh)
     (VType i, VType j) -> i == j
     (VLitTy x, VLitTy y) -> x == y
-    (VLit x, VLit y) -> litUnify t x y
+    (Value.VLit x, Value.VLit y) -> litUnify t x y
     (VPi n i g it d c, VPi n2 i2 g2 it2 d2 c2) ->
       if i != i2 then False
       else if unify t l g g2 and unify t l it it2 and unify t l d d2 then unify t (l + 1) (apply t c fresh) (apply t c2 fresh)
@@ -359,10 +359,10 @@ rest t l a b t0 u0 = case (a, b) of
   (_, VFlex m sp) -> solve t l m sp t0
   (VComp x e, _) -> unify t l x b and unify t l e V.emptyRow
   (_, VComp y f) -> unify t l a y and unify t l V.emptyRow f
-  (VRow r, _) -> unifyRows t l a b True
-  (_, VRow r) -> unifyRows t l a b True
-  (VGrade p, _) -> gradesSame t a b
-  (_, VGrade q) -> gradesSame t a b
+  (Value.Value.VRow r, _) -> unifyRows t l a b True
+  (_, Value.Value.VRow r) -> unifyRows t l a b True
+  (Value.VGrade p, _) -> gradesSame t a b
+  (_, Value.VGrade q) -> gradesSame t a b
   _ -> False
 
 gradesSame : (t : Tc) -> (a : Value) -> (b : Value) -> Bool ! Checks
@@ -508,7 +508,7 @@ pruneAll t ((n, keep) :: rest) = if prune t n keep then pruneAll t rest else Fal
 -- `\x1 .. xn -> body`, the names outermost first.
 lams : (names : List String) -> (body : Core) -> Core
 lams Nil body = body
-lams (n :: rest) body = lams rest (CLam n body)
+lams (n :: rest) body = lams rest (Core.CLam n body)
 
 violation : (t : Tc) -> (info : MetaInfo) -> (value : Value) -> Maybe String ! Checks
 violation t info value = case universeViolation t info value of
@@ -555,10 +555,10 @@ replaceOpened ((o, c) :: rest) n fresh k = if o == n then (fresh, k) :: rest els
 
 keptApps : (acc : Core) -> (keep : List Bool) -> (i : Int) -> (len : Int) -> Core
 keptApps acc Nil i len = acc
-keptApps acc (k :: rest) i len = keptApps (if k then CApp acc (CVar (len - 1 - i) ("x" ++ showInt i)) else acc) rest (i + 1) len
+keptApps acc (k :: rest) i len = keptApps (if k then Core.CApp acc (CVar (len - 1 - i) ("x" ++ showInt i)) else acc) rest (i + 1) len
 
 lamsX : (i : Int) -> (len : Int) -> (body : Core) -> Core ! Div
-lamsX i len body = if i >= len then body else CLam ("x" ++ showInt i) (lamsX (i + 1) len body)
+lamsX i len body = if i >= len then body else Core.CLam ("x" ++ showInt i) (lamsX (i + 1) len body)
 
 -- A lambda whose type is inferred, of the binder at level `binder` of type
 -- `dom`, and `cod` what its body is, at level `l`: every row variable still
@@ -595,7 +595,7 @@ detachRowsIn t binder l v = case force t v of
   VComp a e ->
     let _ = detachRowsIn t binder l a in
     detachRowsIn t binder l e
-  VRow r -> detachAll t binder l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r)))
+  Value.Value.VRow r -> detachAll t binder l (V.appendL (secondsOf (V.rowLabels r)) (secondsOf (V.rowTails r)))
   VBoxTy g a ->
     let _ = detachRowsIn t binder l g in
     detachRowsIn t binder l a
@@ -665,7 +665,7 @@ rowKindViolation t (MetaInfo origin mty spine) solution = case mty of
 @pub
 rowIsMany : (t : Tc) -> (types : T.Types) -> (r : Value) -> Bool ! Checks
 rowIsMany t types r = case force t r of
-  VRow rr -> anyMany t types (V.appendL (secondsOf (V.rowLabels rr)) (secondsOf (V.rowTails rr)))
+  Value.Value.VRow rr -> anyMany t types (V.appendL (secondsOf (V.rowLabels rr)) (secondsOf (V.rowTails rr)))
   VOpaque u n sp -> (case M.lookup u (getRef t.constants) of { Just ty -> neutralMany t ty sp; Nothing -> False })
   VRigid k n sp -> (case T.typeAt types k of { Just (x, ty) -> neutralMany t ty sp; Nothing -> False })
   VFlex m sp -> (case T.metaInfo t m of
@@ -733,13 +733,13 @@ rename : (t : Tc) -> (m : Int) -> (pren : Pren) -> (v0 : Value) -> Maybe Core ! 
 rename t m pren v0 =
   let v = (if getRef t.naming then forceNamed t v0 else force t v0) in
   case v of
-    VType n -> Just (CType n)
-    VLitTy b -> Just (CLitTy b)
-    VLit l -> Just (CLit l)
-    VError -> Just CError
-    VUnsup w -> let _ = T.unsupported t w in Just CError
+    VType n -> Just (Core.CType n)
+    VLitTy b -> Just (Core.CLitTy b)
+    Value.VLit l -> Just (Core.CLit l)
+    VError -> Just Core.CError
+    VUnsup w -> let _ = T.unsupported t w in Just Core.CError
     -- (never a value: an environment's only)
-    VDelayed n rhs env -> Just CError
+    VDelayed n rhs env -> Just Core.CError
     -- (made only within `Eval.consing`, which nothing is solved in)
     VShared i w -> rename t m pren w
     VFlex m2 sp ->
@@ -750,34 +750,34 @@ rename t m pren v0 =
     VRigid k n sp -> (case M.lookup k pren.pmap of
       Just k2 -> renameSpine t m pren (CVar (pren.pdom - k2 - 1) n) sp
       Nothing -> Nothing)
-    VOpaque u n sp -> renameSpine t m pren (COpaque u n) sp
+    VOpaque u n sp -> renameSpine t m pren (Core.COpaque u n) sp
     VStuck h sp -> (case rename t m pren h of { Just hc -> renameSpine t m pren hc sp; Nothing -> Nothing })
-    VPrim p args -> renameArgs t m pren (CPrim p) args
+    VPrim p args -> renameArgs t m pren (Core.CPrim p) args
     VLam x cl -> (case rename t m (lift pren x) (apply t cl (V.vvar pren.pcod x)) of
-      Just b -> Just (CLam x b)
+      Just b -> Just (Core.CLam x b)
       Nothing -> Nothing)
     VPi name icit g it dom cod ->
       (case (rename t m pren g, rename t m pren it, rename t m pren dom) of
         (Just gc, Just itc, Just dc) -> (case rename t m (lift pren name) (apply t cod (V.vvar pren.pcod name)) of
-          Just cc -> Just (CPi name icit gc itc dc cc)
+          Just cc -> Just (Core.CPi name icit gc itc dc cc)
           Nothing -> Nothing)
         _ -> Nothing)
-    VBoxTy g a -> both (rename t m pren g) (rename t m pren a) CBoxTy
-    VGrade p -> polyCore t p (\(a : Value) -> rename t m pren a)
-    VGradeRange lo hi -> both (rename t m pren lo) (rename t m pren hi) CGradeRange
-    VBoxIntro e -> (case rename t m pren e of { Just c -> Just (CBoxIntro c); Nothing -> Nothing })
-    VComp ty e -> both (rename t m pren ty) (rename t m pren e) CComp
+    VBoxTy g a -> both (rename t m pren g) (rename t m pren a) Core.CBoxTy
+    Value.VGrade p -> polyCore t p (\(a : Value) -> rename t m pren a)
+    VGradeRange lo hi -> both (rename t m pren lo) (rename t m pren hi) Core.CGradeRange
+    VBoxIntro e -> (case rename t m pren e of { Just c -> Just (Core.CBoxIntro c); Nothing -> Nothing })
+    VComp ty e -> both (rename t m pren ty) (rename t m pren e) Core.CComp
     VHandle env c -> (case c of
-      CHandle b r ops -> (case renameOps t m pren env ops of
+      Core.CHandle b r ops -> (case renameOps t m pren env ops of
         Just ops2 -> (case rename t m pren (eval t env b) of
           Just bc -> (case rename t m pren (eval t env r) of
-            Just rc -> Just (CHandle bc rc ops2)
+            Just rc -> Just (Core.CHandle bc rc ops2)
             Nothing -> Nothing)
           Nothing -> Nothing)
         Nothing -> Nothing)
       _ -> Nothing)
-    VRow r -> (case (renameAll t m pren (secondsOf (V.rowLabels r)), renameAll t m pren (secondsOf (V.rowTails r))) of
-      (Just ls, Just ts) -> Just (CRow ls ts)
+    Value.Value.VRow r -> (case (renameAll t m pren (secondsOf (V.rowLabels r)), renameAll t m pren (secondsOf (V.rowTails r))) of
+      (Just ls, Just ts) -> Just (Core.CRow ls ts)
       _ -> Nothing)
 
 renameOps : (t : Tc) -> (m : Int) -> (pren : Pren) -> (env : List Value) -> (ops : List OpClause) -> Maybe (List OpClause) ! Checks
@@ -799,7 +799,7 @@ renameAll t m pren (v :: rest) = case rename t m pren v of
 renameArgs : (t : Tc) -> (m : Int) -> (pren : Pren) -> (acc : Core) -> (args : List Value) -> Maybe Core ! Checks
 renameArgs t m pren acc Nil = Just acc
 renameArgs t m pren acc (a :: rest) = case rename t m pren a of
-  Just c -> renameArgs t m pren (CApp acc c) rest
+  Just c -> renameArgs t m pren (Core.CApp acc c) rest
   Nothing -> Nothing
 
 -- Which of a meta's arguments are in scope, if its spine is distinct
@@ -825,10 +825,10 @@ allTrue (b :: rest) = b and allTrue rest
 renameSpine : (t : Tc) -> (m : Int) -> (pren : Pren) -> (head : Core) -> (sp : List Elim) -> Maybe Core ! Checks
 renameSpine t m pren head Nil = Just head
 renameSpine t m pren head (e :: rest) = case e of
-  EApp v -> (case rename t m pren v of { Just c -> renameSpine t m pren (CApp head c) rest; Nothing -> Nothing })
-  EUnbox -> renameSpine t m pren (CUnbox head) rest
+  EApp v -> (case rename t m pren v of { Just c -> renameSpine t m pren (Core.CApp head c) rest; Nothing -> Nothing })
+  EUnbox -> renameSpine t m pren (Core.CUnbox head) rest
   ECase env alts -> (case renameAlts t m pren env alts of
-    Just ralts -> renameSpine t m pren (CCase head ralts) rest
+    Just ralts -> renameSpine t m pren (Core.CCase head ralts) rest
     Nothing -> Nothing)
 
 renameAlts : (t : Tc) -> (m : Int) -> (pren : Pren) -> (env : List Value) -> (alts : List CaseAlt) -> Maybe (List CaseAlt) ! Checks

@@ -15,7 +15,7 @@ use Std.String as S
 @pub
 data Rep = QI64 | QWord Int | QF64 | QF32 | QBool | QChar | QUnit | QStr | QPtr | QDesc | QVar String | QAny
 
-use Rep.*
+use Rep (QI64, QWord, QF64, QF32, QStr, QPtr, QDesc, QVar, QAny)
 
 @pub
 repEq : (a : Rep) -> (b : Rep) -> Bool
@@ -24,9 +24,9 @@ repEq a b = case (a, b) of
   (QWord x, QWord y) -> x == y
   (QF64, QF64) -> True
   (QF32, QF32) -> True
-  (QBool, QBool) -> True
-  (QChar, QChar) -> True
-  (QUnit, QUnit) -> True
+  (Rep.QBool, Rep.QBool) -> True
+  (Rep.QChar, Rep.QChar) -> True
+  (Rep.QUnit, Rep.QUnit) -> True
   (QStr, QStr) -> True
   (QPtr, QPtr) -> True
   (QDesc, QDesc) -> True
@@ -187,7 +187,7 @@ record EffectDecl = { edSymbol : Symbol, edOps : List OpDecl }
 @pub
 data Kind = KEffect | KManyEffect
 
-use Kind.*
+use Kind (KManyEffect)
 
 -- `def S <'a = d; e: Effect> (params; conts) ! {E | e} = body`
 @pub
@@ -216,8 +216,8 @@ record Program = {
   pgExports : List Export
 }
 
-use Producer.*
-use Consumer.*
+use Producer (PCon, PTuple, PMu, PCocase)
+use Consumer (KHalt, KMuTilde, KCase)
 use Statement.*
 
 -- ---------------------------------------------------------------------------
@@ -228,13 +228,13 @@ use Statement.*
 repText : (r : Rep) -> String
 repText r = case r of
   QI64 -> "i64"
-  QBool -> "bool"
-  QUnit -> "unit"
+  Rep.QBool -> "bool"
+  Rep.QUnit -> "unit"
   QStr -> "str"
   QWord b -> (if b == 8 then "i8" else if b == 9 then "i16" else if b == 10 then "i32" else if b == 11 then "u8" else if b == 12 then "u16" else if b == 13 then "u32" else "u64")
   QF64 -> "f64"
   QF32 -> "f32"
-  QChar -> "char"
+  Rep.QChar -> "char"
   QPtr -> "ptr"
   QDesc -> "desc"
   QVar a -> "'" ++ a
@@ -251,7 +251,7 @@ bndTexts Nil = Nil
 bndTexts (b :: rest) = bndText b :: bndTexts rest
 
 kindText : (k : Kind) -> String
-kindText KEffect = "Effect"
+kindText Kind.KEffect = "Effect"
 kindText KManyEffect = "ManyEffect"
 
 params : (values : List Bnd) -> (conts : List String) -> String
@@ -297,18 +297,18 @@ symbolTexts (s :: rest) = symbolText s :: symbolTexts rest
 
 producer : (p : Producer) -> (indent : Int) -> String ! Div
 producer p indent = case p of
-  PVar x -> x
-  PVal s -> symbolText s
-  PInt n -> showInt n
-  PFloat x -> x
-  PStr s -> string s
-  PChar c -> character c
-  PBool b -> if b then "true" else "false"
-  PUnit -> "unit"
-  PDesc r -> "desc(" ++ repText r ++ ")"
+  Producer.PVar x -> x
+  Producer.PVal s -> symbolText s
+  Producer.PInt n -> showInt n
+  Producer.PFloat x -> x
+  Producer.PStr s -> string s
+  Producer.PChar c -> character c
+  Producer.PBool b -> if b then "true" else "false"
+  Producer.PUnit -> "unit"
+  Producer.PDesc r -> "desc(" ++ repText r ++ ")"
   PCon k args -> symbolText k ++ (case args of { Nil -> ""; _ -> argsText args indent })
   PTuple args -> "#tuple" ++ argsText args indent
-  PArray args -> "[" ++ S.join ", " (producers args indent) ++ "]"
+  Producer.PArray args -> "[" ++ S.join ", " (producers args indent) ++ "]"
   PMu k s -> "μ " ++ k ++ "." ++ nested s (indent + 1)
   PCocase ms -> "cocase {" ++ methods ms indent True ++ line indent ++ "}"
 
@@ -333,11 +333,11 @@ consumers (c :: rest) indent = consumer c indent :: consumers rest indent
 
 consumer : (c : Consumer) -> (indent : Int) -> String ! Div
 consumer c indent = case c of
-  KVar k -> k
+  Consumer.KVar k -> k
   KHalt -> "halt"
   KMuTilde x s -> "μ̃ " ++ bndText x ++ "." ++ nested s (indent + 1)
   KCase arms -> "case {" ++ armsText arms indent True ++ line indent ++ "}"
-  KMethod m args conts -> m ++ callText args conts indent
+  Consumer.KMethod m args conts -> m ++ callText args conts indent
 
 armsText : (arms : List Arm) -> (indent : Int) -> (first : Bool) -> String ! Div
 armsText Nil indent first = ""

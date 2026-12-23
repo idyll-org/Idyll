@@ -19,7 +19,7 @@ use Paths as P
 use Cfg (Cfg, platform, fixed)
 use Parse (Fixity, declaredEach, fixityTable, builtinFixity)
 use Token (Kind, Tok)
-use Token.Kind.*
+use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
 use Front (Parsed, parsedWith, laidTokens)
 use Front.Parsed.*
 use Syntax (Program)
@@ -29,7 +29,7 @@ use Scc (PreludeOrder, preludeOrder, sccModule, sccModuleWith)
 use Check (Base, checkPrelude, checkEntry)
 use Packages (Package, Checked, merge, link, checkedErrors, emptyPackage)
 use Lower (Outcome, loweredMarked)
-use Lower.Outcome.*
+use Lower.Outcome (OText)
 use Cut as K
 use Core as C
 use Parts (Part, parts, clash)
@@ -62,7 +62,7 @@ record Source = { soName : String, soVersion : Maybe String, soModules : List Mo
 -- boot/ cannot do yet.
 data Compiled = CDone Package | CFailed Int | CBeyond String
 
-use Compiled.*
+use Compiled (CFailed)
 
 -- The prelude, read with `cfg`'s platform: `Nothing` if it does not parse
 -- or rename, which it always does.
@@ -96,8 +96,8 @@ macroIn : (src : String) -> (toks : Vector Tok) -> (i : Int) -> Bool ! Div
 macroIn src toks i = case V.get toks i of
   Nothing -> False
   Just t ->
-    if (t.kind == KLower or t.kind == KQualLower) and stringSlice src t.start t.stop == "macro" then True
-    else if t.kind == KLower or t.kind == KQualLower then
+    if (t.kind == Kind.KLower or t.kind == KQualLower) and stringSlice src t.start t.stop == "macro" then True
+    else if t.kind == Kind.KLower or t.kind == KQualLower then
       (case (V.get toks (i + 1), V.get toks (i + 2)) of
         (Just bang, Just open) ->
           if bang.kind == KBang and bang.start == t.stop and (open.kind == KLParen or open.kind == KLBracket or open.kind == KLBrace) then True
@@ -115,7 +115,7 @@ deriveIn src toks i = case V.get toks i of
     if t.kind == KAt then
       (case (V.get toks (i + 1), V.get toks (i + 2)) of
         (Just d, Just open) ->
-          if d.kind == KLower and stringSlice src d.start d.stop == "derive" and open.kind == KLParen then
+          if d.kind == Kind.KLower and stringSlice src d.start d.stop == "derive" and open.kind == KLParen then
             (if userDerives src toks (i + 3) then True else deriveIn src toks (i + 1))
           else deriveIn src toks (i + 1)
         _ -> deriveIn src toks (i + 1))
@@ -176,8 +176,8 @@ compileSource fr src all direct first entry parallel =
   let texts = L.map (\(m : ModuleSource) -> m.msText) src.soModules in
   let paths = L.map (\(m : ModuleSource) -> m.msPath) src.soModules in
   let toks = L.map laidTokens texts in
-  if L.any (\(tt : (String, Vector Tok)) -> (case tt of { (t, ts) -> macroIn t ts 0 })) (L.zip texts toks) then CBeyond "a macro (`docs/MACROS.md`)"
-  else if L.any (\(tt : (String, Vector Tok)) -> (case tt of { (t, ts) -> deriveIn t ts 0 })) (L.zip texts toks) then CBeyond "a derive written in Idyll (`docs/ELAB.md`)"
+  if L.any (\(tt : (String, Vector Tok)) -> (case tt of { (t, ts) -> macroIn t ts 0 })) (L.zip texts toks) then Compiled.CBeyond "a macro (`docs/MACROS.md`)"
+  else if L.any (\(tt : (String, Vector Tok)) -> (case tt of { (t, ts) -> deriveIn t ts 0 })) (L.zip texts toks) then Compiled.CBeyond "a derive written in Idyll (`docs/ELAB.md`)"
   else
     let n = L.length texts in
     let ps = parts src.soName paths texts in
@@ -208,7 +208,7 @@ compileSource fr src all direct first entry parallel =
               (case renamePart fr.frBase src.soName modules directNames firstOwn True (packageMentionsVisibility modules) Nil of
                 Nothing -> CFailed 0
                 Just m0 -> (case checkedPackage fr { m0 | mversion = src.soVersion } all entry of
-                  CDone pk -> CDone { pk | pkFixities = own }
+                  Compiled.CDone pk -> Compiled.CDone { pk | pkFixities = own }
                   other -> other))))
 
 emptyAst : Program
@@ -233,7 +233,7 @@ ownFixities ((op, f) :: rest) acc =
 checkedPackage : (fr : Prep) -> (m : HModule) -> (all : List Package) -> (entry : Bool) -> Compiled ! Compiles
 checkedPackage fr m all entry =
   case m.mexports of
-    e :: more -> CBeyond "what C may call (`@export`)"
+    e :: more -> Compiled.CBeyond "what C may call (`@export`)"
     Nil ->
       let first = checkEntry fr.frChecked all (sccModule fr.frPre m) entry in
       let again = (case first of
@@ -241,9 +241,9 @@ checkedPackage fr m all entry =
         (d, ck, ahead) -> checkEntry fr.frChecked all (sccModuleWith fr.frPre m ahead) entry) in
       (case again of
         (d, ck, ahead) ->
-          if S.startsWith "(unsupported" d then CBeyond (S.drop (S.take d (S.byteLength d - 1)) 13)
+          if S.startsWith "(unsupported" d then Compiled.CBeyond (S.drop (S.take d (S.byteLength d - 1)) 13)
           else (case checkedErrors ck of
-            Nil -> CDone ck.ckCompiled
+            Nil -> Compiled.CDone ck.ckCompiled
             es -> CFailed ck.ckCompiled.pkEnd))
 
 -- A package of several parts, compiled a part at a time, each against the
@@ -299,14 +299,14 @@ windowsFrom fr src all directNames entry root (part :: rest) paths asts dirs vis
     (case checked of
       Nothing -> Just (CFailed 0)
       Just ims -> (case checkPart fr src all directNames entry part ims paths asts dirs vis first of
-        CDone pk -> if failed then Just (CFailed pk.pkEnd) else Just (CDone (merge (L.append (L.map (\(m : Maybe Package) -> (case m of { Just p -> p; Nothing -> emptyPkg })) done) (pk :: Nil))))
+        Compiled.CDone pk -> if failed then Just (CFailed pk.pkEnd) else Just (Compiled.CDone (merge (L.append (L.map (\(m : Maybe Package) -> (case m of { Just p -> p; Nothing -> emptyPkg })) done) (pk :: Nil))))
         other -> Just other))
   else (case checked of
     Nothing -> windowsFrom fr src all directNames entry root rest paths asts dirs vis base (k + 1) (L.append done (Nothing :: Nil)) failed
     Just ims -> (case checkPart fr src all directNames entry part ims paths asts dirs vis first of
-      CDone pk -> if pk.pkEnd > first + partWindow then Nothing else windowsFrom fr src all directNames entry root rest paths asts dirs vis base (k + 1) (L.append done (Just pk :: Nil)) failed
+      Compiled.CDone pk -> if pk.pkEnd > first + partWindow then Nothing else windowsFrom fr src all directNames entry root rest paths asts dirs vis base (k + 1) (L.append done (Just pk :: Nil)) failed
       CFailed end -> if end > first + partWindow then Nothing else windowsFrom fr src all directNames entry root rest paths asts dirs vis base (k + 1) (L.append done (Nothing :: Nil)) True
-      CBeyond w -> Just (CBeyond w)))
+      Compiled.CBeyond w -> Just (Compiled.CBeyond w)))
 
 allJust : {a : Type} -> (xs : List (Maybe a)) -> (acc : List a) -> Maybe (List a)
 allJust Nil acc = Just (L.reverse acc)
@@ -316,11 +316,11 @@ allJust (Nothing :: rest) acc = Nothing
 -- Each part in turn, with what the parts before it compiled to (in
 -- order): the last one made the package, with all of them.
 partsFrom : (fr : Prep) -> (src : Source) -> (all : List Package) -> (directNames : List (String, PackageNames)) -> (entry : Bool) -> (ps : List Part) -> (paths : List (List String)) -> (asts : List Program) -> (dirs : List (Maybe String)) -> (vis : Bool) -> (next : Int) -> (done : List Package) -> Compiled ! Compiles
-partsFrom fr src all directNames entry Nil paths asts dirs vis next done = CDone (merge done)
+partsFrom fr src all directNames entry Nil paths asts dirs vis next done = Compiled.CDone (merge done)
 partsFrom fr src all directNames entry (part :: rest) paths asts dirs vis next done =
   let imported = L.map (\(j : Int) -> nthOf emptyPkg done j) part.ptImports in
   case checkPart fr src all directNames entry part imported paths asts dirs vis next of
-    CDone pk -> partsFrom fr src all directNames entry rest paths asts dirs vis (alignTo 4096 pk.pkEnd) (L.append done (pk :: Nil))
+    Compiled.CDone pk -> partsFrom fr src all directNames entry rest paths asts dirs vis (alignTo 4096 pk.pkEnd) (L.append done (pk :: Nil))
     other -> other
 
 emptyPkg : Package
@@ -344,9 +344,9 @@ stdSource cfg = Source {
 @pub
 compileStd : (fr : Prep) -> (cfg : Cfg) -> G.Outcome Package ! Compiles
 compileStd fr cfg = case compileSource fr (stdSource cfg) Nil Nil 0 False False of
-  CDone p -> Done p
+  Compiled.CDone p -> Done p
   CFailed e -> Beyond "Std, which does not compile here"
-  CBeyond w -> Beyond w
+  Compiled.CBeyond w -> Beyond w
 
 -- ---------------------------------------------------------------------------
 -- The graph
@@ -424,9 +424,9 @@ graphFrom fr std g parallel ((pkg, cfg) :: rest) place b =
       let direct = ("Std", std) :: L.map (\(dn : (Int, String)) -> (case dn of { (d, x) -> (x, M.getOr emptyPkg d b.bdCompiled) })) (L.zip pkg.gpDeps pkg.gpDepNames) in
       let source = Source { soName = pkg.gpName, soVersion = pkg.gpVersion, soCfg = cfg, soModules = rootFirst pkg.gpModules } in
       (case compileSource fr source all direct (maxInt (slotAt place) std.pkEnd) True parallel of
-        CDone p -> graphFrom fr std g parallel rest (place + 1) { b | bdCompiled = M.insert pkg.gpId p b.bdCompiled }
+        Compiled.CDone p -> graphFrom fr std g parallel rest (place + 1) { b | bdCompiled = M.insert pkg.gpId p b.bdCompiled }
         CFailed end -> graphFrom fr std g parallel rest (place + 1) { b | bdFailed = L.append b.bdFailed (pkg.gpName :: Nil) }
-        CBeyond w -> Beyond w)
+        Compiled.CBeyond w -> Beyond w)
     else graphFrom fr std g parallel rest (place + 1) b
   else Done b
 
@@ -442,7 +442,7 @@ rootFirst ms = L.append (L.filter (\(m : ModuleSource) -> L.isEmpty m.msPath) ms
 @pub
 data Made = MadeCut String Bool (Maybe String) String String | MadeNot String
 
-use Made.*
+use Made (MadeNot)
 
 -- The program the package `root` is, linked from it and everything it
 -- depends on compiled (`linked_keeping`): a program of nothing, the
@@ -463,7 +463,7 @@ linkedProgram fr std packages mark = case (L.reverse packages, parsedWith fixed 
             Nothing -> MadeNot "(nothing to run)"
             Just b -> (case loweredMarked linked mark of
               OText s -> MadeNot s
-              OCut p -> MadeCut (K.program p) linked.ckRanMain (bodyTypeOf linked) "" ""))))
+              Outcome.OCut p -> Made.MadeCut (K.program p) linked.ckRanMain (bodyTypeOf linked) "" ""))))
   _ -> MadeNot "(nothing to run)"
 
 -- The program's type, as the driver shows it after its answer, its
@@ -526,7 +526,7 @@ buildCut fr std entry config mark = case discover (entry :: Nil) of
               let ids = closureOf g root in
               let rp = packageAt g root in
               (case linkedProgram fr std (L.map (\(i : Int) -> M.getOr emptyPkg i b.bdCompiled) ids) mark of
-                MadeCut cut ranMain ty x y -> MadeCut cut ranMain ty rp.gpName (targetRoot rp.gpRoot)
+                Made.MadeCut cut ranMain ty x y -> Made.MadeCut cut ranMain ty rp.gpName (targetRoot rp.gpRoot)
                 other -> other)
             Nil -> MadeNot "(nothing to run)"))))
 
@@ -581,6 +581,6 @@ caseLine (entries, c) line = case S.split " " line of
 cutCase : (fr : Prep) -> (std : Package) -> (text : String) -> String ! Compiles
 cutCase fr std text = case caseConfig text of
   (entry :: more, config) -> (case buildCut fr std entry config Nothing of
-    MadeCut cut ranMain ty x y -> cut
+    Made.MadeCut cut ranMain ty x y -> cut
     MadeNot s -> s)
   (Nil, config) -> "(no entry)"

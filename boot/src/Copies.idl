@@ -14,10 +14,10 @@
 -- pointer, and with one a string and the others words, and the other way.
 
 use Cut (Rep, Symbol, Bnd, Method, Producer, Consumer, Arm, Statement, Handler, Clause, DataDecl, OpDecl, EffectDecl, Def, Val, Program, child, symbolText, repText, repEq)
-use Cut.Rep.*
-use Cut.Producer.*
-use Cut.Consumer.*
-use Cut.Statement.*
+use Cut.Rep (QI64, QWord, QF64, QF32, QStr, QPtr, QVar, QAny)
+use Cut.Producer (PDesc, PCon, PTuple, PMu, PCocase)
+use Cut.Consumer (KHalt, KMuTilde, KCase)
+use Cut.Statement (SCall, SPrim, SLet, SHandle, SPerform, SError)
 use State (Checks)
 use Value as V
 use OrdMap as M
@@ -204,15 +204,15 @@ word r = case r of
 -- How `p` is held: nothing for what is computed.
 held : (c : Cy) -> (p : Producer) -> (k : Known) -> Maybe Rep ! Checks
 held c p k = case p of
-  PVar x -> M.lookup x k.knHeld
-  PVal s -> (case M.lookup (symbolText s) c.cyVals of { Just r -> Just r; Nothing -> Just QPtr })
-  PInt n -> Just QI64
-  PFloat x -> Just QF64
-  PStr s -> Just QStr
-  PChar ch -> Just QChar
-  PBool b -> Just QBool
-  PUnit -> Just QUnit
-  PDesc r -> Just QDesc
+  Producer.PVar x -> M.lookup x k.knHeld
+  Producer.PVal s -> (case M.lookup (symbolText s) c.cyVals of { Just r -> Just r; Nothing -> Just QPtr })
+  Producer.PInt n -> Just QI64
+  Producer.PFloat x -> Just QF64
+  Producer.PStr s -> Just QStr
+  Producer.PChar ch -> Just Rep.QChar
+  Producer.PBool b -> Just Rep.QBool
+  Producer.PUnit -> Just Rep.QUnit
+  PDesc r -> Just Rep.QDesc
   PMu j s -> Nothing
   _ -> Just QPtr
 
@@ -239,7 +239,7 @@ producer c p k = case p of
       Nothing -> ()) in
     producers c args k
   PTuple items -> producers c items k
-  PArray items -> producers c items k
+  Producer.PArray items -> producers c items k
   PMu j s -> statement c s k
   PCocase ms -> eachMethod c ms k
   _ -> ()
@@ -263,7 +263,7 @@ consumer : (c : Cy) -> (p : Maybe Producer) -> (j : Consumer) -> (k : Known) -> 
 consumer c p j k = case j of
   KMuTilde x s -> bound c p x s k
   KCase arms -> eachArm c arms k
-  KMethod m args conts ->
+  Consumer.KMethod m args conts ->
     let _ = producers c args k in
     consumers c conts k
   _ -> ()
@@ -282,12 +282,12 @@ bound : (c : Cy) -> (p : Maybe Producer) -> (x : Bnd) -> (s : Statement) -> (k :
 bound c p x s k =
   let put = (case p of
     Just q -> (case q of
-      PVar v -> held c q k
-      PInt n -> held c q k
-      PFloat f -> held c q k
-      PChar ch -> held c q k
-      PBool b -> held c q k
-      PUnit -> held c q k
+      Producer.PVar v -> held c q k
+      Producer.PInt n -> held c q k
+      Producer.PFloat f -> held c q k
+      Producer.PChar ch -> held c q k
+      Producer.PBool b -> held c q k
+      Producer.PUnit -> held c q k
       _ -> Nothing)
     Nothing -> Nothing) in
   let h = (case put of { Just r -> r; Nothing -> knownRep k x.bnRep }) in
@@ -295,7 +295,7 @@ bound c p x s k =
 
 statement : (c : Cy) -> (s : Statement) -> (k : Known) -> () ! Checks
 statement c s k = case s of
-  SCut p j ->
+  Statement.SCut p j ->
     let _ = producer c p k in
     consumer c (Just p) j k
   SLet x p rest ->
@@ -352,7 +352,7 @@ toldAll d ((a, desc) :: rest) args k =
     Nothing -> Nothing) in
   let told = (case at of
     Just (PDesc r) -> Just (knownRep k r)
-    Just (PVar x) -> (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (QVar x) })
+    Just (Producer.PVar x) -> (case M.lookup x k.knDescs of { Just r -> Just r; Nothing -> Just (QVar x) })
     _ -> Nothing) in
   case told of
     Nothing -> Nothing
@@ -395,7 +395,7 @@ callsSelf c f d =
 -- Whether `s` calls the `def` named `f`.
 calls : (s : Statement) -> (f : String) -> Bool ! Div
 calls s f = case s of
-  SCut p j -> callsIn p f or callsOf j f
+  Statement.SCut p j -> callsIn p f or callsOf j f
   SLet x p rest -> callsIn p f or calls rest f
   SCall g args conts -> symbolText g == f or anyIn args f or anyOf conts f
   SPrim op args conts -> anyIn args f or anyOf conts f
@@ -419,7 +419,7 @@ callsIn : (p : Producer) -> (f : String) -> Bool ! Div
 callsIn p f = case p of
   PCon k items -> anyIn items f
   PTuple items -> anyIn items f
-  PArray items -> anyIn items f
+  Producer.PArray items -> anyIn items f
   PMu j s -> calls s f
   PCocase ms -> anyMethod ms f
   _ -> False
@@ -432,7 +432,7 @@ callsOf : (j : Consumer) -> (f : String) -> Bool ! Div
 callsOf j f = case j of
   KMuTilde x s -> calls s f
   KCase arms -> anyArm arms f
-  KMethod m args conts -> anyIn args f or anyOf conts f
+  Consumer.KMethod m args conts -> anyIn args f or anyOf conts f
   _ -> False
 
 anyArm : (arms : List Arm) -> (f : String) -> Bool ! Div

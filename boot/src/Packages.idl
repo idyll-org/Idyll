@@ -24,7 +24,7 @@ use Hir.HGroup.*
 use Hir.HEffect.*
 use Hir.HOp.*
 use Core (Core, CaseAlt, OpClause)
-use Core.Core.*
+use Core.Core (CType, CLitTy, CLit, CPrim, CVar, COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CRow, CHandle, CError)
 use Core.CaseAlt.*
 use Core as C
 use Value (Value)

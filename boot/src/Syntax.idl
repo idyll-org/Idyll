@@ -127,19 +127,19 @@ data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
 @pub
 record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, matchPatterns : List String, body : Maybe Term, modules : List (String, Program), exports : List (String, String) }
 
-use Lit.*
+use Lit (LStr, LWord)
 use Icit.*
 use Visibility.*
 use Grade.*
 use Param.*
-use Term.*
-use Pat.*
+use Term (TType, TVar, TPi, TLam, TApp, TIApp, TAApp, TRecordOf, TEquations, TAnn, THole, TGoal, TBox, TInf, TRange, TLetBox, TLet, TCase, TRow, THandle, TSeq, TRecord, TProj, TUpdate, TSearch, TResolved)
+use Pat (PBind, PWild, PCon, PAs, PDot)
 use Rhs.*
 use WithClause.*
 use Alt.*
 use Clause.*
 use Decl.*
-use Ctor.*
+use Ctor (Fields)
 use OpSig.*
 use Use.*
 
@@ -165,11 +165,11 @@ substitute (TAApp f a) name by = TAApp (substitute f name by) (substitute a name
 substitute (TAnn e ty) name by = TAnn (substitute e name by) (substitute ty name by)
 substitute (TBox e) name by = TBox (substitute e name by)
 substitute (TRange a b) name by = TRange (substitute a name by) (substitute b name by)
-substitute (TEff a b) name by = TEff (substitute a name by) (substitute b name by)
+substitute (Term.TEff a b) name by = Term.TEff (substitute a name by) (substitute b name by)
 substitute (TRow ls tl) name by =
   TRow (substituteAll ls name by) (case tl of { Just t -> Just (substitute t name by); Nothing -> Nothing })
 substitute (TSeq es) name by = TSeq (substituteAll es name by)
-substitute (TArray es) name by = TArray (substituteAll es name by)
+substitute (Term.TArray es) name by = Term.TArray (substituteAll es name by)
 substitute (TRecord r fs) name by = TRecord r (substituteFields fs name by)
 substitute (TProj e f) name by = TProj (substitute e name by) f
 substitute other name by = other

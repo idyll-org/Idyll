@@ -12,9 +12,9 @@ use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt)
-use Core.Core.*
+use Core.Core (CVar, CMeta, CLet, CGradeLit, CGradeAdd, CGradeMul)
 use Value (Value, Elim, Closure, Poly, Row)
-use Value.Value.*
+use Value.Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VHandle, VError, VUnsup, VShared, VDelayed)
 use Value.Elim.*
 use Value as V
 use Hir (HTerm)
@@ -42,7 +42,7 @@ data MetaInfo = MetaInfo Origin (Maybe MetaTy) (List Int)
 @pub
 data MetaEntry = Unsolved MetaInfo | Solved Value MetaInfo
 
-use Origin.*
+use Origin (OInferred)
 use MetaTy.*
 use MetaInfo.*
 use MetaEntry.*

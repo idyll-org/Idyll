@@ -96,7 +96,7 @@
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
 use Token (Kind, Tok)
-use Token.Kind.*
+use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
 use Parse (Env, declared, negatives)
 use Parse.Res.*
 use Items (top, build)
@@ -111,7 +111,7 @@ use Check (Base, checkPrelude, checkProgram, checkPackage, checkEntry, preludeEr
 use Packages (Package, Checked, emptyPackage, checkedErrors)
 use Link (linked, linkedDump)
 use Lower (loweredDump, loweredProgram, Outcome)
-use Lower.Outcome.*
+use Lower.Outcome (OText)
 use Graph.Outcome.*
 use Cut as K
 use Certain (checkCut, eachPlace, certain)
@@ -379,7 +379,7 @@ heldDump ck deps = case ck.ckProgram of
   Nothing -> "(no expression)"
   Just p -> (case loweredProgram (linked ck deps) of
     OText s -> s
-    OCut cut -> findings cut)
+    Outcome.OCut cut -> findings cut)
 
 -- What the checks of Cut find of the Cut `text` is; `(not read)` if it is
 -- none.

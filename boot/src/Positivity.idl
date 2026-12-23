@@ -8,10 +8,10 @@
 
 use Core (Core, CaseAlt)
 use Core as C
-use Core.Core.*
+use Core.Core (CVar, CMeta, CLet, CGradeLit, CGradeAdd, CGradeMul)
 use Core.CaseAlt.*
 use Value (Value, Elim, Closure)
-use Value.Value.*
+use Value.Value (VType, VLitTy, VLit, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
 use Value.Elim.*
 use Value as V
 use State (Tc, Checks, CtorInfo)
@@ -343,7 +343,7 @@ written t l v target =
   let found = newRef Nothing in
   let _ = C.transform (\(c : Core) (d : Int) ->
     let here = (case c of
-      COpaque u n -> if isType target u then Just u else Nothing
+      Core.COpaque u n -> if isType target u then Just u else Nothing
       CVar i n -> if i >= d and isParam target (l + d - i - 1) then Just (l + d - i - 1) else Nothing
       _ -> Nothing) in
     let _ = (case (here, getRef found) of { (Just h, Nothing) -> setRef found (Just h); _ -> () }) in

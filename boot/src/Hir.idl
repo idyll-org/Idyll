@@ -157,12 +157,12 @@ record PackageNames = {
 
 use Id.*
 use HGrade.*
-use HTerm.*
+use HTerm (HType, HVar, HPi, HLam, HApp, HIApp, HAApp, HSearch, HAnn, HHole, HGoal, HBox, HInf, HRange, HLetBox, HLet, HLets, HCase, HMatch, HOmitted, HRow, HHandle, HSeqNil, HSeqCons, HUpdate)
 use HHandler.*
 use HParam.*
 use HClause.*
 use HRhs.*
-use HPat.*
+use HPat (HPWild, HPCon, HPAs, HPDot)
 use HBind.*
 use HGroup.*
 use HCtor.*
@@ -221,7 +221,7 @@ idents (x :: rest) = ident x :: idents rest
 term : (t : HTerm) -> String ! Div
 term HType = "Type"
 term (HVar x us) = identAt x us
-term (HLit l) = literal l
+term (HTerm.HLit l) = literal l
 term (HPi x i g dom cod) = sx ("pi" :: optIdent x :: icitOf i :: optGrade g :: term dom :: term cod :: Nil)
 term (HLam x g ty body) = sx ("lam" :: ident x :: optGrade g :: optTerm ty :: term body :: Nil)
 term (HApp f a) = sx ("app" :: term f :: term a :: Nil)
@@ -240,12 +240,12 @@ term (HLets gs body) = sx ("let" :: sx (letGroups gs) :: term body :: Nil)
 term (HCase e cs) = sx ("case" :: term e :: clauses cs)
 term (HMatch cs) = sx ("match" :: clauses cs)
 term HOmitted = "?"
-term (HEff b e) = sx ("eff" :: term b :: term e :: Nil)
+term (HTerm.HEff b e) = sx ("eff" :: term b :: term e :: Nil)
 term (HRow ls tl) = sx ("row" :: sx (terms ls) :: optTerm tl :: Nil)
 term (HHandle e hs) = sx ("handle" :: term e :: handlers hs)
 term HSeqNil = "nil"
 term (HSeqCons h tl) = sx ("cons" :: term h :: term tl :: Nil)
-term (HArray es) = sx ("array" :: terms es)
+term (HTerm.HArray es) = sx ("array" :: terms es)
 term (HUpdate e us) = sx ("update" :: term e :: updates us)
 
 updates : (us : List (Id, HTerm)) -> List String ! Div
@@ -280,15 +280,15 @@ pats Nil = Nil
 pats (p :: rest) = pat p :: pats rest
 
 pat : (p : HPat) -> String ! Div
-pat (HPVar x) = ident x
+pat (HPat.HPVar x) = ident x
 pat HPWild = "_"
-pat (HPLit l) = literal l
+pat (HPat.HPLit l) = literal l
 pat (HPCon c us ps) = sx ("con" :: identAt c us :: pats ps)
 pat (HPAs x q) = sx ("as" :: ident x :: pat q :: Nil)
 pat (HPDot e) = sx ("dot" :: term e :: Nil)
-pat HPSeqNil = "pnil"
-pat (HPSeqCons h tl) = sx ("pcons" :: pat h :: pat tl :: Nil)
-pat (HPImplicit i q) = sx ("pimplicit" :: icitOf i :: pat q :: Nil)
+pat HPat.HPSeqNil = "pnil"
+pat (HPat.HPSeqCons h tl) = sx ("pcons" :: pat h :: pat tl :: Nil)
+pat (HPat.HPImplicit i q) = sx ("pimplicit" :: icitOf i :: pat q :: Nil)
 
 -- A binding, and whether `@terminating` vouches for it and `@hint` offers
 -- it.

@@ -18,7 +18,7 @@
 -- and gone past as the Rust pass goes past it.
 
 use Token (Kind, Tok, tokAt)
-use Token.Kind.*
+use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
 use Lex (byte)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -48,7 +48,7 @@ column src i = i - lineStart src i + 1
 -- at its column, by the newline before it.
 data Marked = MTok Tok | MOpen Int Bool Tok | MIndent Int Tok
 
-use Marked.*
+use Marked (MOpen, MIndent)
 
 isHerald : (k : Kind) -> Bool
 isHerald k = k == KLet or k == KWhere or k == KOf or k == KWith
@@ -69,7 +69,7 @@ markBlocks src toks i handles out = case V.get toks i of
   Just t ->
     let atMargin = if column src t.start == 1 then (i == 0 or afterNewline toks i) else False in
     let h = if atMargin then 0 else handles in
-    if t.kind == KHandle then markBlocks src toks (i + 1) (h + 1) (V.pushBack out (MTok t))
+    if t.kind == KHandle then markBlocks src toks (i + 1) (h + 1) (V.pushBack out (Marked.MTok t))
     else if t.kind == KWith and h > 0 then markHerald src toks i t (h - 1) out
     else if t.kind == KWith and equationWith toks (i - 1) 0 False then markEquationWith src toks i t h out
     else markHerald src toks i t h out
@@ -83,7 +83,7 @@ afterNewline toks i = case V.get toks (i - 1) of
 -- one.
 markHerald : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (t : Tok) -> (handles : Int) -> (out : Vector Marked) -> Vector Marked ! Div
 markHerald src toks i t handles out =
-    let out1 = V.pushBack out (MTok t) in
+    let out1 = V.pushBack out (Marked.MTok t) in
     if not (isHerald t.kind) then markBlocks src toks (i + 1) handles out1
     else
       let isLet = t.kind == KLet in
@@ -97,7 +97,7 @@ markHerald src toks i t handles out =
             let out2 = V.pushBack out1 (MOpen (column src first.start) isLet t) in
             -- a `let` looks at its first token again, which may open a
             -- block itself; `where` and `of` take it as read
-            if isLet then markBlocks src toks j handles out2 else markBlocks src toks (j + 1) handles (V.pushBack out2 (MTok first))
+            if isLet then markBlocks src toks j handles out2 else markBlocks src toks (j + 1) handles (V.pushBack out2 (Marked.MTok first))
 
 -- Whether the `with` after `j` is an equation's, `half n with parity n`,
 -- rather than a handler's: it is not the first thing on its line, and
@@ -121,13 +121,13 @@ equationWith toks j depth seen = case V.get toks j of
 -- explicit `{` there means the block is written out by hand.
 markEquationWith : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (t : Tok) -> (handles : Int) -> (out : Vector Marked) -> Vector Marked ! Div
 markEquationWith src toks i t handles out =
-  case scrutineeLine toks (i + 1) 0 (V.pushBack out (MTok t)) of
+  case scrutineeLine toks (i + 1) 0 (V.pushBack out (Marked.MTok t)) of
     (j, out1) ->
       let k = skipNewlines toks j in
       case V.get toks k of
         Just first ->
           if first.kind == KLBrace then markBlocks src toks j handles out1
-          else markBlocks src toks (k + 1) handles (V.pushBack (V.pushBack out1 (MOpen (column src first.start) False t)) (MTok first))
+          else markBlocks src toks (k + 1) handles (V.pushBack (V.pushBack out1 (MOpen (column src first.start) False t)) (Marked.MTok first))
         -- nothing more: the newline is left for the indents
         Nothing -> markBlocks src toks j handles out1
 
@@ -143,10 +143,10 @@ scrutineeLine toks j depth out = case V.get toks j of
       let d = if k == KLParen or k == KLBracket or k == KLBrace then depth + 1
               else if k == KRParen or k == KRBracket or k == KRBrace then (if depth > 0 then depth - 1 else 0)
               else depth in
-      scrutineeLine toks (j + 1) d (V.pushBack out (MTok t))
+      scrutineeLine toks (j + 1) d (V.pushBack out (Marked.MTok t))
 
 isNewline : (m : Marked) -> Bool
-isNewline (MTok t) = t.kind == KNewline
+isNewline (Marked.MTok t) = t.kind == KNewline
 isNewline _ = False
 
 -- Each newline before a token made the column of that token. A newline at
@@ -159,14 +159,14 @@ markIndents src ms i out = case V.get ms i of
     if isNewline m then case V.get ms (i + 1) of
       Nothing -> markIndents src ms (i + 1) out
       Just next -> case next of
-        MTok t ->
+        Marked.MTok t ->
           if t.kind == KNewline then markIndents src ms (i + 1) out
           else markIndents src ms (i + 2) (V.pushBack (V.pushBack out (MIndent (column src t.start) (newlineOf m))) next)
         _ -> markIndents src ms (i + 1) (V.pushBack out m)
     else markIndents src ms (i + 1) (V.pushBack out m)
 
 newlineOf : (m : Marked) -> Tok
-newlineOf (MTok t) = t
+newlineOf (Marked.MTok t) = t
 newlineOf (MOpen c l t) = t
 newlineOf (MIndent c t) = t
 
@@ -242,7 +242,7 @@ run ms end i st = case V.get ms i of
 step : (ms : Vector Marked) -> (i : Int) -> (m : Marked) -> (st : St) -> (Int, St) ! Div
 step ms i (MIndent c nl) st = indent c nl ms i st
 step ms i (MOpen c byIn at) st = open c byIn at ms i st
-step ms i (MTok t) st = token t ms i st
+step ms i (Marked.MTok t) st = token t ms i st
 
 -- A line begun at column `c`, against the innermost block: at its column, a
 -- new item; further right, the item goes on; further left, the block is
@@ -265,7 +265,7 @@ closedByIn : (ctx : Ctx) -> (ms : Vector Marked) -> (j : Int) -> Maybe Tok
 closedByIn ctx ms j =
   if ctx.byIn then case V.get ms j of
     Just m -> case m of
-      MTok t -> if t.kind == KIn then Just t else Nothing
+      Marked.MTok t -> if t.kind == KIn then Just t else Nothing
       _ -> Nothing
     Nothing -> Nothing
   else Nothing
@@ -289,7 +289,7 @@ open c byIn at ms i st = case st.stack of
 nextIs : (k : Kind) -> (ms : Vector Marked) -> (i : Int) -> Maybe Tok
 nextIs k ms i = case V.get ms (i + 1) of
   Just m -> case m of
-    MTok t -> if t.kind == k then Just t else Nothing
+    Marked.MTok t -> if t.kind == k then Just t else Nothing
     _ -> Nothing
   Nothing -> Nothing
 
@@ -365,7 +365,7 @@ closeExplicit t ms i st = case st.stack of
         let next = pastIndents ms (i + 1) in
         case V.get ms next of
           Just m -> (case m of
-            MTok kw -> if kw.kind == KIn then (next + 1, pop (emit (emit st t) kw)) else (i + 1, wrong st)
+            Marked.MTok kw -> if kw.kind == KIn then (next + 1, pop (emit (emit st t) kw)) else (i + 1, wrong st)
             _ -> (i + 1, wrong st))
           Nothing -> (i + 1, wrong st)
     else if isExplicit ctx then (i + 1, emit st t)

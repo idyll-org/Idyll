@@ -9,19 +9,19 @@
 -- Rust one keys it by the value's address, and Idyll has none.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt, Head, Note, OpClause)
-use Core.Core.*
+use Core.Core (CVar, CMeta, CLet, CGradeLit, CGradeAdd, CGradeMul, CHandle, CError)
 use Core.CaseAlt.*
-use Core.Head.*
+use Core.Head (HCon)
 use Core.OpClause.*
-use Core.Note.*
+use Core.Note (NErased, NBinds, NForced, NGoal, NHas)
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
-use Value.Value.*
+use Value.Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VUnsup, VShared, VDelayed)
 use Value.Elim.*
 use Value.Closure.*
 use Value.Row.*
@@ -60,11 +60,11 @@ forceHead t v unfold = case v of
   VStuck h sp -> (case force t h of
     VPrim p args -> v
     _ -> forceHead t (applySpine t h sp) unfold)
-  VGrade p -> V.polyValue (renormalise t p)
+  Value.VGrade p -> V.polyValue (renormalise t p)
   VGradeRange lo hi -> gradeRange t lo hi
-  VRow r -> row t (rowItems r)
+  Value.Value.VRow r -> row t (rowItems r)
   VComp ty e -> (case force t e of
-    VRow r -> if V.rowIsEmpty r then forceHead t ty unfold else v
+    Value.Value.VRow r -> if V.rowIsEmpty r then forceHead t ty unfold else v
     _ -> v)
   VOpaque u n sp ->
     -- a recursive definition that terminates, applied to enough to choose
@@ -95,24 +95,24 @@ reducePrim : (t : Tc) -> (p : Int) -> (args : List Value) -> Maybe Value ! Check
 reducePrim t p args = case args of
   -- (the first that is not a literal settles it: the second is not forced)
   a :: b :: Nil -> (case force t a of
-    VLit (LStr x) -> (case force t b of
-      VLit (LStr y) -> if p == 7 then Just (VLit (LStr (x ++ y))) else Nothing
+    Value.VLit (LStr x) -> (case force t b of
+      Value.VLit (LStr y) -> if p == 7 then Just (Value.VLit (LStr (x ++ y))) else Nothing
       _ -> Nothing)
-    VLit (LInt x) -> (case force t b of
-      VLit (LInt y) -> onInts p x y
+    Value.VLit (Lit.LInt x) -> (case force t b of
+      Value.VLit (Lit.LInt y) -> onInts p x y
       _ -> Nothing)
     _ -> Nothing)
   _ -> Nothing
 
 onInts : (p : Int) -> (a : Int) -> (b : Int) -> Maybe Value
 onInts p a b =
-  if p == 0 then Just (VLit (LInt (a + b)))
-  else if p == 1 then Just (VLit (LInt (a * b)))
-  else if p == 2 then Just (VLit (LInt (a - b)))
-  else if p == 3 then (if b == 0 then Nothing else Just (VLit (LInt (a / b))))
-  else if p == 4 then (if b == 0 then Nothing else Just (VLit (LInt (a % b))))
-  else if p == 5 then Just (VLit (LBool (a < b)))
-  else if p == 6 then Just (VLit (LBool (a == b)))
+  if p == 0 then Just (Value.VLit (Lit.LInt (a + b)))
+  else if p == 1 then Just (Value.VLit (Lit.LInt (a * b)))
+  else if p == 2 then Just (Value.VLit (Lit.LInt (a - b)))
+  else if p == 3 then (if b == 0 then Nothing else Just (Value.VLit (Lit.LInt (a / b))))
+  else if p == 4 then (if b == 0 then Nothing else Just (Value.VLit (Lit.LInt (a % b))))
+  else if p == 5 then Just (Value.VLit (Lit.LBool (a < b)))
+  else if p == 6 then Just (Value.VLit (Lit.LBool (a == b)))
   else Nothing
 
 -- ---------------------------------------------------------------------------
@@ -152,7 +152,7 @@ stuck head e = case head of
   VPrim p args -> VStuck head (e :: Nil)
   VUnsup why -> VUnsup why
   VShared i w -> stuck w e
-  _ -> VError
+  _ -> Value.VError
 
 @pub
 applySpine : (t : Tc) -> (head : Value) -> (sp : List Elim) -> Value ! Checks
@@ -165,34 +165,34 @@ applySpine t head (e :: rest) = case e of
 @pub
 eval : (t : Tc) -> (env : List Value) -> (c : Core) -> Value ! Checks
 eval t env c = case c of
-  CType n -> VType n
-  CLitTy b -> VLitTy b
-  CLit l -> VLit l
-  CPrim p -> VPrim p Nil
-  CError -> VError
+  Core.CType n -> VType n
+  Core.CLitTy b -> VLitTy b
+  Core.CLit l -> Value.VLit l
+  Core.CPrim p -> VPrim p Nil
+  CError -> Value.VError
   CVar i x -> slotValue t env i
   -- (another package's transparent definition is what it is)
-  COpaque u n -> (case M.lookup u (T.globals t) of
+  Core.COpaque u n -> (case M.lookup u (T.globals t) of
     Just g -> g
     Nothing -> VOpaque u n Nil)
   CMeta m -> (case T.metaEntry t m of
     Solved sol info -> sol
     Unsolved info -> VFlex m Nil)
-  CPi name icit g it dom cod -> VPi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
-  CLam x b -> VLam x (Closure env b)
-  CApp f a -> let fv = eval t env f in vapp t fv (eval t env a)
-  CBoxTy g a -> VBoxTy (eval t env g) (eval t env a)
+  Core.CPi name icit g it dom cod -> VPi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
+  Core.CLam x b -> VLam x (Closure env b)
+  Core.CApp f a -> let fv = eval t env f in vapp t fv (eval t env a)
+  Core.CBoxTy g a -> VBoxTy (eval t env g) (eval t env a)
   CGradeLit g -> V.polyValue (V.polyConstant g)
   CGradeAdd a b -> V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
   CGradeMul a b -> V.polyValue (V.polyMul (toPoly t (eval t env a)) (toPoly t (eval t env b)))
-  CGradeRange a b -> gradeRange t (eval t env a) (eval t env b)
-  CBoxIntro e -> VBoxIntro (eval t env e)
-  CUnbox e -> vunbox t (eval t env e)
-  CRuntime n inner -> eval t env inner
-  CComp ty e -> comp t (eval t env ty) (eval t env e)
-  CRow ls ts -> row t (evalAll t env (V.appendL ls ts))
-  CHandle b r ops -> VHandle env c
-  CCase s alts -> vcase t (eval t env s) env alts
+  Core.CGradeRange a b -> gradeRange t (eval t env a) (eval t env b)
+  Core.CBoxIntro e -> VBoxIntro (eval t env e)
+  Core.CUnbox e -> vunbox t (eval t env e)
+  Core.CRuntime n inner -> eval t env inner
+  Core.CComp ty e -> comp t (eval t env ty) (eval t env e)
+  Core.CRow ls ts -> row t (evalAll t env (V.appendL ls ts))
+  CHandle b r ops -> Value.VHandle env c
+  Core.CCase s alts -> vcase t (eval t env s) env alts
   CLet x e body -> eval t (letSlot t env e :: env) body
 
 -- What an environment holds for a `let` of `e`: its value, worked out
@@ -258,29 +258,29 @@ quote t l v = case v of
 quoteOnce : (t : Tc) -> (l : Int) -> (v : Value) -> Core ! Checks
 quoteOnce t l v = case force t v of
   VShared i w -> quote t l w
-  VType n -> CType n
-  VLitTy b -> CLitTy b
-  VLit x -> CLit x
-  VError -> CError
+  VType n -> Core.CType n
+  VLitTy b -> Core.CLitTy b
+  Value.VLit x -> Core.CLit x
+  Value.VError -> CError
   VUnsup why -> CError
   -- (never a value: an environment's only)
   VDelayed n rhs env -> CError
   VFlex m sp -> quoteSpine t l (CMeta m) sp
   VRigid k n sp -> quoteSpine t l (CVar (l - k - 1) n) sp
-  VOpaque u n sp -> quoteSpine t l (COpaque u n) sp
-  VPrim p args -> quoteArgs t l (CPrim p) args
+  VOpaque u n sp -> quoteSpine t l (Core.COpaque u n) sp
+  VPrim p args -> quoteArgs t l (Core.CPrim p) args
   VStuck h sp -> quoteSpine t l (quote t l h) sp
-  VPi name icit g it dom cod -> CPi name icit (quote t l g) (quote t l it) (quote t l dom) (quote t (l + 1) (apply t cod (V.vvar l name)))
-  VLam x b -> CLam x (quote t (l + 1) (apply t b (V.vvar l x)))
-  VBoxTy g a -> CBoxTy (quote t l g) (quote t l a)
-  VGrade p -> (case polyCore t p (\(a : Value) -> Just (quote t l a)) of { Just c -> c; Nothing -> CError })
-  VGradeRange lo hi -> CGradeRange (quote t l lo) (quote t l hi)
-  VBoxIntro e -> CBoxIntro (quote t l e)
-  VComp ty e -> CComp (quote t l ty) (quote t l e)
-  VHandle env c -> (case c of
+  VPi name icit g it dom cod -> Core.CPi name icit (quote t l g) (quote t l it) (quote t l dom) (quote t (l + 1) (apply t cod (V.vvar l name)))
+  VLam x b -> Core.CLam x (quote t (l + 1) (apply t b (V.vvar l x)))
+  VBoxTy g a -> Core.CBoxTy (quote t l g) (quote t l a)
+  Value.VGrade p -> (case polyCore t p (\(a : Value) -> Just (quote t l a)) of { Just c -> c; Nothing -> CError })
+  VGradeRange lo hi -> Core.CGradeRange (quote t l lo) (quote t l hi)
+  VBoxIntro e -> Core.CBoxIntro (quote t l e)
+  VComp ty e -> Core.CComp (quote t l ty) (quote t l e)
+  Value.VHandle env c -> (case c of
     CHandle b r ops -> CHandle (quote t l (eval t env b)) (quote t l (eval t env r)) (quoteOps t l env ops)
     _ -> CError)
-  VRow r -> CRow (quoteAll t l (secondsOf (V.rowLabels r))) (quoteAll t l (secondsOf (V.rowTails r)))
+  Value.Value.VRow r -> Core.CRow (quoteAll t l (secondsOf (V.rowLabels r))) (quoteAll t l (secondsOf (V.rowTails r)))
 
 quoteOps : (t : Tc) -> (l : Int) -> (env : List Value) -> (ops : List OpClause) -> List OpClause ! Checks
 quoteOps t l env Nil = Nil
@@ -293,14 +293,14 @@ quoteAll t l (v :: rest) = quote t l v :: quoteAll t l rest
 
 quoteArgs : (t : Tc) -> (l : Int) -> (acc : Core) -> (args : List Value) -> Core ! Checks
 quoteArgs t l acc Nil = acc
-quoteArgs t l acc (a :: rest) = quoteArgs t l (CApp acc (quote t l a)) rest
+quoteArgs t l acc (a :: rest) = quoteArgs t l (Core.CApp acc (quote t l a)) rest
 
 quoteSpine : (t : Tc) -> (l : Int) -> (head : Core) -> (sp : List Elim) -> Core ! Checks
 quoteSpine t l head Nil = head
 quoteSpine t l head (e :: rest) = case e of
-  EApp a -> quoteSpine t l (CApp head (quote t l a)) rest
-  EUnbox -> quoteSpine t l (CUnbox head) rest
-  ECase env alts -> quoteSpine t l (CCase head (quoteAlts t l env alts)) rest
+  EApp a -> quoteSpine t l (Core.CApp head (quote t l a)) rest
+  EUnbox -> quoteSpine t l (Core.CUnbox head) rest
+  ECase env alts -> quoteSpine t l (Core.CCase head (quoteAlts t l env alts)) rest
 
 quoteAlts : (t : Tc) -> (l : Int) -> (env : List Value) -> (alts : List CaseAlt) -> List CaseAlt ! Checks
 quoteAlts t l env Nil = Nil
@@ -338,7 +338,7 @@ pushAll env (v :: rest) = pushAll (v :: env) rest
 @pub
 choose : (v : Value) -> (alts : List CaseAlt) -> Maybe (Core, List Value) ! Div
 choose v alts = case v of
-  VLit (LBool b) -> findBool b alts
+  Value.VLit (Lit.LBool b) -> findBool b alts
   VOpaque u n sp -> (case findCon u alts of
     Just (vs, body) ->
       let k = V.lengthL sp - V.lengthL vs in
@@ -348,7 +348,7 @@ choose v alts = case v of
 
 findBool : (b : Bool) -> (alts : List CaseAlt) -> Maybe (Core, List Value)
 findBool b Nil = Nothing
-findBool b (CaseAlt (HBool c) n vs body :: rest) = if b == c then Just (body, Nil) else findBool b rest
+findBool b (CaseAlt (Head.HBool c) n vs body :: rest) = if b == c then Just (body, Nil) else findBool b rest
 findBool b (alt :: rest) = findBool b rest
 
 findCon : (u : Int) -> (alts : List CaseAlt) -> Maybe (List String, Core)
@@ -432,7 +432,7 @@ removeI u Nil = Nil
 removeI u (x :: rest) = if x == u then removeI u rest else x :: removeI u rest
 
 peelNotes : (c : Core) -> Core
-peelNotes (CRuntime n inner) = peelNotes inner
+peelNotes (Core.CRuntime n inner) = peelNotes inner
 peelNotes c = c
 
 nthBool : (bs : List Bool) -> (i : Int) -> Bool ! Div
@@ -447,9 +447,9 @@ takeApps sp n env = if n <= 0 then Just env else (case sp of
 -- A case tree evaluated, or nothing where it cannot choose.
 evalTree : (t : Tc) -> (env : List Value) -> (c : Core) -> Maybe Value ! Checks
 evalTree t env c = case c of
-  CRuntime n inner -> evalTree t env inner
+  Core.CRuntime n inner -> evalTree t env inner
   CLet x e body -> evalTree t (eval t env e :: env) body
-  CCase s alts ->
+  Core.CCase s alts ->
     let v = force t (eval t env s) in
     let v2 = (case choose v alts of { Just x -> v; Nothing -> (case opened t v alts of { Just r -> r; Nothing -> v }) }) in
     (case choose v2 alts of
@@ -474,7 +474,7 @@ rowItem : (t : Tc) -> (r : Row) -> (item0 : Value) -> Row ! Checks
 rowItem t r item0 =
   let item = force t item0 in
   case item of
-    VRow inner -> rowInto t r (rowItems inner)
+    Value.Value.VRow inner -> rowInto t r (rowItems inner)
     VRigid l n sp -> V.rowInsert r (effectKey t item) item True
     VFlex m sp -> V.rowInsert r (effectKey t item) item True
     _ -> V.rowInsert r (effectKey t item) item False
@@ -521,7 +521,7 @@ keySpine t (ECase env alts :: rest) depth = " " ++ C.unsure ++ keySpine t rest d
 @pub
 comp : (t : Tc) -> (ty : Value) -> (e : Value) -> Value ! Checks
 comp t ty e = case force t e of
-  VRow r -> if V.rowIsEmpty r then ty else VComp ty e
+  Value.Value.VRow r -> if V.rowIsEmpty r then ty else VComp ty e
   _ -> VComp ty e
 
 @pub
@@ -538,7 +538,7 @@ splitComp t v = case force t v of
 @pub
 toPoly : (t : Tc) -> (v0 : Value) -> Poly ! Checks
 toPoly t v0 = case force t v0 of
-  VGrade p -> p
+  Value.VGrade p -> p
   v -> V.polyAtom (atomKeyOf t v) v
 
 -- An atom's key; one this checker cannot key as Rust does makes the
@@ -568,7 +568,7 @@ gradeRange t lo hi =
   let p = toPoly t lo in
   let q = toPoly t hi in
   case (V.polyAsConstant p, V.polyAsConstant q) of
-    (Just a, Just b) -> (case G.range a b of { Just g -> V.polyValue (V.polyConstant g); Nothing -> VError })
+    (Just a, Just b) -> (case G.range a b of { Just g -> V.polyValue (V.polyConstant g); Nothing -> Value.VError })
     _ -> VGradeRange (V.polyValue p) (V.polyValue q)
 
 -- A polynomial read back as a sum of products, given how to read an atom.
@@ -684,7 +684,7 @@ canonicalAt t v depth = case v of
 
 shapeOf : (t : Tc) -> (v : Value) -> (d : Int) -> Maybe (String, Value) ! Checks
 shapeOf t v d = case v of
-  VLit l -> Just ("L" ++ litKey l, v)
+  Value.VLit l -> Just ("L" ++ litKey l, v)
   VType n -> Just ("T" ++ showInt n, v)
   VLitTy b -> Just ("B" ++ showInt b, v)
   VRigid l n sp -> (case canonSpine t sp d of
@@ -732,13 +732,13 @@ nameKey : (n : String) -> String
 nameKey n = "/" ++ showInt (stringByteLength n) ++ ":" ++ n
 
 litKey : (l : Lit) -> String ! Div
-litKey LUnit = "u"
-litKey (LInt n) = "i" ++ showInt n
-litKey (LBool b) = if b then "t" else "f"
+litKey Lit.LUnit = "u"
+litKey (Lit.LInt n) = "i" ++ showInt n
+litKey (Lit.LBool b) = if b then "t" else "f"
 litKey (LStr s) = "s" ++ s
-litKey (LChar c) = "c" ++ showInt c
-litKey (LFloat f) = "d" ++ f
-litKey (LFloat32 f) = "e" ++ f
+litKey (Lit.LChar c) = "c" ++ showInt c
+litKey (Lit.LFloat f) = "d" ++ f
+litKey (Lit.LFloat32 f) = "e" ++ f
 litKey (LWord b bits) = "w" ++ showInt b ++ ":" ++ showInt bits
 
 byShape : (t : Tc) -> (key : String) -> (v : Value) -> Value ! Checks
@@ -806,15 +806,15 @@ quoteShared t l i v = case T.consingOf t of
 noted : (i : Int) -> (c : Core) -> Core
 noted i c = case c of
   CVar k x -> c
-  COpaque u x -> c
+  Core.COpaque u x -> c
   CMeta m -> c
-  CLit x -> c
-  CType n -> c
-  CLitTy b -> c
-  CPrim p -> c
+  Core.CLit x -> c
+  Core.CType n -> c
+  Core.CLitTy b -> c
+  Core.CPrim p -> c
   CError -> c
   CGradeLit g -> c
-  _ -> CRuntime (NShared i) c
+  _ -> Core.CRuntime (Note.NShared i) c
 
 -- Whether a recursive definition that terminates may unfold given `sp`:
 -- always, but while it is judged, given data made of literals alone
@@ -854,7 +854,7 @@ isData t v = case v of
           Nothing -> ()) in
         b)
     Nothing -> isData t w)
-  VLit l -> True
+  Value.VLit l -> True
   VLitTy b -> True
   VType n -> True
   VOpaque u n sp -> (M.member u (getRef t.ctors) or M.member u (getRef t.transparent)) and allData t sp

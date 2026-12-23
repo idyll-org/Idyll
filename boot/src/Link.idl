@@ -5,13 +5,13 @@
 -- note and name in it (`tests/support/differential.rs`'s `linked_core`).
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Grades as G
 use Core (Core, Note, Head, CaseAlt, OpClause)
-use Core.Core.*
+use Core.Core (CType, CLitTy, CPrim, CVar, COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CRow, CHandle, CError)
 use Core.Note.*
-use Core.Head.*
+use Core.Head (HCon)
 use Core.CaseAlt.*
 use Core.OpClause.*
 use Core as C
@@ -59,12 +59,12 @@ refers : (first : Int) -> (next : Int) -> (sols : Map Int Core) -> (c : Core) ->
 refers first next sols c = case c of
   COpaque u x -> inRange first next u
   CMeta m -> (case M.lookup m sols of { Just s -> refers first next sols s; Nothing -> False })
-  CRuntime NErased a -> False
+  Core.CRuntime NErased a -> False
   CPi x i g it dom cod -> refers first next sols g or refers first next sols it or refers first next sols dom or refers first next sols cod
   CLam x b -> refers first next sols b
   CBoxIntro b -> refers first next sols b
   CUnbox b -> refers first next sols b
-  CRuntime n b -> refers first next sols b
+  Core.CRuntime n b -> refers first next sols b
   CLet x a b -> refers first next sols a or refers first next sols b
   CApp a b -> refers first next sols a or refers first next sols b
   CBoxTy a b -> refers first next sols a or refers first next sols b
@@ -111,12 +111,12 @@ usedOf ck (d :: rest) = if uses ck d then d :: usedOf ck rest else usedOf ck res
 isPureValue : (ctors : Map Int CtorInfo) -> (c : Core) -> Bool ! Div
 isPureValue ctors c = case c of
   CLam x b -> True
-  CLit l -> True
+  Core.CLit l -> True
   CVar i x -> True
   CPrim p -> True
   COpaque u x -> True
-  CRuntime NErased a -> True
-  CRuntime n a -> isPureValue ctors a
+  Core.CRuntime NErased a -> True
+  Core.CRuntime n a -> isPureValue ctors a
   CBoxIntro a -> isPureValue ctors a
   CApp f a -> (case spineOf c Nil of
     (COpaque u x, args) -> M.member u ctors and allPure ctors args
@@ -216,13 +216,13 @@ references : (c : Core) -> (at : Int) -> (depth : Int) -> (levels : Ref (Map Int
 references c at depth levels opaques = case c of
   CVar i x -> if i >= depth then (let l = at - (i - depth + 1) in if l >= 0 then setRef levels (M.insert l True (getRef levels)) else ()) else ()
   COpaque u x -> setRef opaques (M.insert u True (getRef opaques))
-  CRuntime NErased a -> ()
+  Core.CRuntime NErased a -> ()
   CLam x b -> references b at (depth + 1) levels opaques
   CLet x e b -> let _ = references e at depth levels opaques in references b at (depth + 1) levels opaques
   CApp a b -> let _ = references a at depth levels opaques in references b at depth levels opaques
   CBoxIntro a -> references a at depth levels opaques
   CUnbox a -> references a at depth levels opaques
-  CRuntime n a -> references a at depth levels opaques
+  Core.CRuntime n a -> references a at depth levels opaques
   CCase s alts -> let _ = references s at depth levels opaques in altReferences alts at depth levels opaques
   CHandle b r ops -> let _ = references b at depth levels opaques in let _ = references r at depth levels opaques in opReferences ops at depth levels opaques
   _ -> ()
@@ -314,7 +314,7 @@ core : (c : Core) -> String ! Div
 core c = case c of
   CType n -> "(type " ++ showInt n ++ ")"
   CLitTy b -> "(litty " ++ C.builtinName b ++ ")"
-  CLit l -> lit l
+  Core.CLit l -> lit l
   CPrim p -> "(prim " ++ showInt (C.primUnique p) ++ ")"
   CVar i x -> "(var " ++ showInt i ++ " " ++ D.quoted x ++ ")"
   COpaque u x -> "(opaque #" ++ showInt u ++ " " ++ D.quoted x ++ ")"
@@ -331,7 +331,7 @@ core c = case c of
   CGradeMul a b -> "(grmul " ++ core a ++ " " ++ core b ++ ")"
   CGradeRange a b -> "(grrange " ++ core a ++ " " ++ core b ++ ")"
   CCase s alts -> "(case " ++ core s ++ alts1 alts ++ ")"
-  CRuntime n e -> (case n of
+  Core.CRuntime n e -> (case n of
     NErased -> "(erased " ++ core e ++ ")"
     NBinds g ty -> "(binds " ++ (case g of { Just gr -> G.show gr; Nothing -> "-" }) ++ " " ++ (case ty of { Just t -> core t; Nothing -> "-" }) ++ " " ++ core e ++ ")"
     NForced -> "(forced " ++ core e ++ ")"
@@ -359,7 +359,7 @@ lit l = D.literal l
 alts1 : (alts : List CaseAlt) -> String ! Div
 alts1 Nil = ""
 alts1 (CaseAlt h n vs b :: rest) =
-  let head = (case h of { HCon u -> "#" ++ showInt u; HBool bo -> if bo then "true" else "false" }) in
+  let head = (case h of { HCon u -> "#" ++ showInt u; Head.HBool bo -> if bo then "true" else "false" }) in
   " (alt " ++ head ++ " " ++ D.quoted n ++ " (" ++ S.join " " (quotedAll vs) ++ ") " ++ core b ++ ")" ++ alts1 rest
 
 quotedAll : (xs : List String) -> List String ! Div

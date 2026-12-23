@@ -23,7 +23,7 @@
 -- variable bound (`Typer.matchedOn`).
 
 use Syntax (Lit, Icit)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
@@ -78,7 +78,7 @@ use Elim.*
 use Closure.*
 use Poly.*
 use Row.*
-use Value.*
+use Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VHandle, VError, VUnsup, VShared, VDelayed)
 
 @pub
 vvar : (l : Int) -> (name : String) -> Value
@@ -90,7 +90,7 @@ vmeta m = VFlex m Nil
 
 @pub
 emptyRow : Value
-emptyRow = VRow (Row M.empty M.empty)
+emptyRow = Value.VRow (Row M.empty M.empty)
 
 @pub
 rowIsEmpty : (r : Row) -> Bool
@@ -117,7 +117,7 @@ rowInsert (Row ls ts) key v tail =
 rowValue : (r : Row) -> Value
 rowValue (Row ls ts) = case (M.null ls, M.toList ts) of
   (True, (k, v) :: Nil) -> v
-  _ -> VRow (Row ls ts)
+  _ -> Value.VRow (Row ls ts)
 
 @pub
 appendL : {a : Type} -> (xs : List a) -> (ys : List a) -> List a
@@ -282,8 +282,8 @@ insertPair (k, v) ((k2, v2) :: rest) = if k2 < k then (k2, v2) :: insertPair (k,
 @pub
 polyValue : (p : Poly) -> Value
 polyValue (Poly m) = case M.toList m of
-  (k, (a :: Nil, g)) :: Nil -> if G.eq g G.one and k != "" then a else VGrade (Poly m)
-  _ -> VGrade (Poly m)
+  (k, (a :: Nil, g)) :: Nil -> if G.eq g G.one and k != "" then a else Value.VGrade (Poly m)
+  _ -> Value.VGrade (Poly m)
 
 -- ---------------------------------------------------------------------------
 -- Keys
@@ -310,15 +310,15 @@ atomKey (VOpaque u n sp) = "c" ++ pad20 u ++ spineKey sp
 atomKey (VStuck h sp) = "(" ++ atomKey h ++ ")" ++ spineKey sp
 atomKey (VType n) = "Type " ++ showInt n
 atomKey (VLitTy b) = C.builtinName b
-atomKey (VLit l) = C.showLit l
+atomKey (Value.VLit l) = C.showLit l
 atomKey VError = "!"
 atomKey (VBoxIntro e) = "[" ++ atomKey e ++ "]"
 atomKey (VBoxTy g a) = atomKey a ++ " [" ++ atomKey g ++ "]"
 atomKey (VGradeRange lo hi) = "(" ++ atomKey lo ++ ".." ++ atomKey hi ++ ")"
-atomKey (VGrade p) = "(" ++ S.join "+" (gradeTermKeys (polyTerms p)) ++ ")"
+atomKey (Value.VGrade p) = "(" ++ S.join "+" (gradeTermKeys (polyTerms p)) ++ ")"
 atomKey (VPrim p args) = C.primName p ++ S.join "" (argKeys args)
 atomKey (VComp t e) = "(" ++ atomKey t ++ " ! " ++ atomKey e ++ ")"
-atomKey (VRow r) = "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
+atomKey (Value.VRow r) = "{" ++ S.join "," (appendL (rowKeys (rowLabels r)) (rowKeys (rowTails r))) ++ "}"
 atomKey v = C.unsure
 
 gradeTermKeys : (ts : List (String, List Value, Grade)) -> List String

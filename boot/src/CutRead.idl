@@ -10,11 +10,11 @@
 -- tokens as Rust's `Debug` does).
 
 use Cut (Rep, Symbol, Bnd, Method, EffectRow, Producer, Consumer, Arm, Statement, Handler, Clause, DataDecl, OpDecl, EffectDecl, Kind, Def, Val, Export, Program, symbolText)
-use Cut.Rep.*
-use Cut.Kind.*
-use Cut.Producer.*
-use Cut.Consumer.*
-use Cut.Statement.*
+use Cut.Rep (QI64, QWord, QF64, QF32, QPtr, QDesc, QVar, QAny)
+use Cut.Kind (KManyEffect)
+use Cut.Producer (PCon, PTuple, PMu, PCocase)
+use Cut.Consumer (KHalt, KMuTilde, KCase)
+use Cut.Statement (SCall, SPrim, SLet, SHandle, SPerform, SError)
 use State (Checks)
 use Value as V
 use OrdMap as M
@@ -25,7 +25,7 @@ use Std.String as S
 -- its text, which nothing that checks looks at.
 data CTok = TIdent String | TSym Symbol | TInt Int | TFloat String | TStr String | TChar Int | TRepVar String | TPunct String | TEnd
 
-use CTok.*
+use CTok (TIdent, TSym, TStr, TRepVar, TPunct, TEnd)
 
 -- ---------------------------------------------------------------------------
 -- Tokens
@@ -77,7 +77,7 @@ tokensFrom text i n acc =
       -- `'\u{61}'`, or a representation variable
       (if S.startsWith "'\\u{" (S.slice text i n) then (case S.indexOfFrom "}'" text i of
         Just j -> (case hexOf (S.slice text (i + 4) j) of
-          Just code -> tokensFrom text (j + 2) n (TChar code :: acc)
+          Just code -> tokensFrom text (j + 2) n (CTok.TChar code :: acc)
           Nothing -> Nothing)
         Nothing -> Nothing)
       else
@@ -123,9 +123,9 @@ number t =
   let neg = byteAt t 0 == 45 in
   let digits = (if neg then S.drop t 1 else t) in
   if allDigits digits 0 (S.byteLength digits) and fitsI64 neg digits then (case S.toInt t of
-    Just n -> Just (TInt n)
+    Just n -> Just (CTok.TInt n)
     Nothing -> Nothing)
-  else if isFloat (if neg or byteAt t 0 == 43 then S.drop t 1 else t) then Just (TFloat t)
+  else if isFloat (if neg or byteAt t 0 == 43 then S.drop t 1 else t) then Just (CTok.TFloat t)
   else Nothing
 
 allDigits : (s : String) -> (i : Int) -> (n : Int) -> Bool ! Div
@@ -320,8 +320,8 @@ symbol r = case peek r of
 repNamed : (x : String) -> Maybe Rep
 repNamed x =
   if x == "i64" then Just QI64 else if x == "f64" then Just QF64 else if x == "f32" then Just QF32
-  else if x == "bool" then Just QBool else if x == "char" then Just QChar else if x == "unit" then Just QUnit
-  else if x == "str" then Just QStr else if x == "ptr" then Just QPtr else if x == "desc" then Just QDesc
+  else if x == "bool" then Just Rep.QBool else if x == "char" then Just Rep.QChar else if x == "unit" then Just Rep.QUnit
+  else if x == "str" then Just Rep.QStr else if x == "ptr" then Just QPtr else if x == "desc" then Just QDesc
   else if x == "any" then Just QAny
   else if x == "i8" then Just (QWord 8) else if x == "i16" then Just (QWord 9) else if x == "i32" then Just (QWord 10)
   else if x == "u8" then Just (QWord 11) else if x == "u16" then Just (QWord 12) else if x == "u32" then Just (QWord 13)
@@ -333,8 +333,8 @@ rep r = case peek r of
   TRepVar a -> let _ = next r in QVar a
   TIdent x -> (case repNamed x of
     Just q -> let _ = next r in q
-    Nothing -> let _ = bad r in QUnit)
-  _ -> let _ = bad r in QUnit
+    Nothing -> let _ = bad r in Rep.QUnit)
+  _ -> let _ = bad r in Rep.QUnit
 
 -- Whether the next token is one of `ends` (or nothing more can be read).
 atEnd : (r : Rd) -> (ends : List String) -> Bool ! Checks
@@ -390,7 +390,7 @@ position r =
   let _ = punct r ":" in
   let _ = offset r in
   let _ = (case peek r of
-    TInt n -> if n < 0 and 0 - n <= 4294967295 then let _ = next r in () else (let _ = punct r "-" in offset r)
+    CTok.TInt n -> if n < 0 and 0 - n <= 4294967295 then let _ = next r in () else (let _ = punct r "-" in offset r)
     _ -> let _ = punct r "-" in offset r) in
   if isBad r then ()
   else
@@ -399,7 +399,7 @@ position r =
 
 offset : (r : Rd) -> () ! Checks
 offset r = case next r of
-  TInt n -> if n >= 0 and n <= 4294967295 then () else bad r
+  CTok.TInt n -> if n >= 0 and n <= 4294967295 then () else bad r
   _ -> bad r
 
 -- `(x: rep, ..; k: ptr, ..)`
@@ -571,7 +571,7 @@ generic r rvs evs =
       generic r ((a, d) :: rvs) evs
     TIdent e ->
       let _ = punct r ":" in
-      let k = (if ident r == "Effect" then KEffect else KManyEffect) in
+      let k = (if ident r == "Effect" then Kind.KEffect else KManyEffect) in
       let _ = (if took r "," then True else took r ";") in
       generic r rvs ((e, k) :: evs)
     _ -> let _ = bad r in (rvs, evs))
@@ -599,7 +599,7 @@ statement r =
     let _ = punct r "|" in
     let c = consumer r in
     let _ = punct r ">" in
-    SCut p c
+    Statement.SCut p c
   else (case peek r of
     TSym f -> let _ = next r in (case call r of (args, conts) -> SCall f args conts)
     _ ->
@@ -668,30 +668,30 @@ producer r =
   else if took r "[" then
     let items = producers r ("]" :: Nil) in
     let _ = punct r "]" in
-    PArray items
+    Producer.PArray items
   else if took r "#tuple" then (case call r of (args, conts) -> PTuple args)
   else (case next r of
-    TInt n -> PInt n
-    TFloat x -> PFloat x
-    TStr s -> PStr s
-    TChar c -> PChar c
+    CTok.TInt n -> Producer.PInt n
+    CTok.TFloat x -> Producer.PFloat x
+    TStr s -> Producer.PStr s
+    CTok.TChar c -> Producer.PChar c
     -- (a constructor, or a top-level value: which, the declarations say)
-    TSym s -> if isP r "(" then (case call r of (args, conts) -> PCon s args) else PVal s
+    TSym s -> if isP r "(" then (case call r of (args, conts) -> PCon s args) else Producer.PVal s
     TIdent x ->
-      if x == "true" then PBool True
-      else if x == "false" then PBool False
-      else if x == "unit" then PUnit
-      else if x == "inf" or x == "NaN" then PFloat x
+      if x == "true" then Producer.PBool True
+      else if x == "false" then Producer.PBool False
+      else if x == "unit" then Producer.PUnit
+      else if x == "inf" or x == "NaN" then Producer.PFloat x
       else if x == "desc" and isP r "(" then
         let _ = punct r "(" in
         let q = rep r in
         let _ = punct r ")" in
-        PDesc q
+        Producer.PDesc q
       else if x == "cocase" then
         let _ = punct r "{" in
         PCocase (methods r)
-      else PVar x
-    _ -> let _ = bad r in PUnit)
+      else Producer.PVar x
+    _ -> let _ = bad r in Producer.PUnit)
 
 methods : (r : Rd) -> List Method ! Checks
 methods r =
@@ -717,8 +717,8 @@ consumer r =
     let x = ident r in
     if x == "halt" then KHalt
     else if x == "case" and took r "{" then KCase (arms r)
-    else if isP r "(" then (case call r of (args, conts) -> KMethod x args conts)
-    else KVar x
+    else if isP r "(" then (case call r of (args, conts) -> Consumer.KMethod x args conts)
+    else Consumer.KVar x
 
 arms : (r : Rd) -> List Arm ! Checks
 arms r =

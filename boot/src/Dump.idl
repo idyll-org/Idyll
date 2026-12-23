@@ -3,19 +3,19 @@
 -- `w::program` writes the Rust parser's tree.
 
 use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program)
-use Syntax.Lit.*
+use Syntax.Lit (LStr, LWord)
 use Syntax.Icit.*
 use Syntax.Visibility.*
 use Syntax.Grade.*
 use Syntax.Param.*
-use Syntax.Term.*
-use Syntax.Pat.*
+use Syntax.Term (TType, TVar, TPi, TLam, TApp, TIApp, TAApp, TRecordOf, TEquations, TAnn, THole, TGoal, TBox, TInf, TRange, TLetBox, TLet, TCase, TRow, THandle, TSeq, TRecord, TProj, TUpdate, TSearch, TResolved)
+use Syntax.Pat (PBind, PWild, PCon, PAs, PDot)
 use Syntax.Rhs.*
 use Syntax.WithClause.*
 use Syntax.Alt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
-use Syntax.Ctor.*
+use Syntax.Ctor (Fields)
 use Syntax.OpSig.*
 use Syntax.Use.*
 use Std.String as S
@@ -101,13 +101,13 @@ showChar c = if c == 39 then "'\\''" else if c == 34 then "'\"'" else "'" ++ cha
 
 @pub
 literal : (l : Lit) -> String ! Div
-literal LUnit = "(lit ())"
-literal (LInt n) = "(lit " ++ showInt n ++ ")"
-literal (LBool b) = if b then "(lit True)" else "(lit False)"
+literal Lit.LUnit = "(lit ())"
+literal (Lit.LInt n) = "(lit " ++ showInt n ++ ")"
+literal (Lit.LBool b) = if b then "(lit True)" else "(lit False)"
 literal (LStr s) = "(lit " ++ quoted s ++ ")"
-literal (LChar c) = "(lit " ++ showChar c ++ ")"
-literal (LFloat f) = "(lit " ++ f ++ ")"
-literal (LFloat32 f) = "(lit " ++ f ++ ")"
+literal (Lit.LChar c) = "(lit " ++ showChar c ++ ")"
+literal (Lit.LFloat f) = "(lit " ++ f ++ ")"
+literal (Lit.LFloat32 f) = "(lit " ++ f ++ ")"
 literal (LWord b bits) = "(lit " ++ showInt bits ++ ")"
 
 icit : (i : Icit) -> String
@@ -142,7 +142,7 @@ termFields ((x, t) :: rest) = sx (x :: term t :: Nil) :: termFields rest
 term : (t : Term) -> String ! Div
 term TType = "Type"
 term (TVar x) = x
-term (TLit l) = literal l
+term (Term.TLit l) = literal l
 term (TPi x i g dom cod) = sx ("pi" :: opt x (\(y : String) -> y) :: icit i :: optGrade g :: term dom :: term cod :: Nil)
 term (TLam p body) = sx ("lam" :: param p :: term body :: Nil)
 term (TApp f a) = sx ("app" :: term f :: term a :: Nil)
@@ -159,11 +159,11 @@ term (TRange a b) = sx ("range" :: term a :: term b :: Nil)
 term (TLetBox x e body) = sx ("letbox" :: x :: term e :: term body :: Nil)
 term (TLet ds body) = sx ("let" :: sx (decls ds) :: term body :: Nil)
 term (TCase e alts) = sx ("case" :: term e :: altsOf alts)
-term (TEff b e) = sx ("eff" :: term b :: term e :: Nil)
+term (Term.TEff b e) = sx ("eff" :: term b :: term e :: Nil)
 term (TRow ls tl) = sx ("row" :: sx (terms ls) :: optTerm tl :: Nil)
 term (THandle e cs) = sx ("handle" :: term e :: clauses cs)
 term (TSeq es) = sx ("seq" :: terms es)
-term (TArray es) = sx ("array" :: terms es)
+term (Term.TArray es) = sx ("array" :: terms es)
 term (TRecord r fs) = sx ("record" :: r :: termFields fs)
 term (TProj e f) = sx ("proj" :: term e :: f :: Nil)
 term (TUpdate e fs) = sx ("update" :: term e :: termFields fs)
@@ -185,13 +185,13 @@ patFields ((x, p) :: rest) = sx (x :: pat p :: Nil) :: patFields rest
 pat : (p : Pat) -> String ! Div
 pat (PBind x) = param x
 pat PWild = "_"
-pat (PLit l) = literal l
+pat (Pat.PLit l) = literal l
 pat (PCon c ps) = sx ("con" :: c :: pats ps)
 pat (PAs x q) = sx ("as" :: x :: pat q :: Nil)
 pat (PDot e) = sx ("dot" :: term e :: Nil)
-pat (PSeq ps) = sx ("pseq" :: pats ps)
-pat (PRecord r fs) = sx ("precord" :: r :: patFields fs)
-pat (PImplicit i q) = sx ("pimplicit" :: icit i :: pat q :: Nil)
+pat (Pat.PSeq ps) = sx ("pseq" :: pats ps)
+pat (Pat.PRecord r fs) = sx ("precord" :: r :: patFields fs)
+pat (Pat.PImplicit i q) = sx ("pimplicit" :: icit i :: pat q :: Nil)
 
 guards : (gs : List (Term, Term)) -> List String ! Div
 guards Nil = Nil
@@ -248,7 +248,7 @@ typeParams ((x, k) :: rest) = sx (x :: optTerm k :: Nil) :: typeParams rest
 ctors : (cs : List (String, Ctor)) -> List String ! Div
 ctors Nil = Nil
 ctors ((c, Fields ts) :: rest) = sx (c :: sx ("fields" :: terms ts) :: Nil) :: ctors rest
-ctors ((c, CSig ty) :: rest) = sx (c :: sx ("sig" :: term ty :: Nil) :: Nil) :: ctors rest
+ctors ((c, Ctor.CSig ty) :: rest) = sx (c :: sx ("sig" :: term ty :: Nil) :: Nil) :: ctors rest
 
 defaultsOf : (ds : List (String, String, Bool)) -> List String
 defaultsOf Nil = Nil
