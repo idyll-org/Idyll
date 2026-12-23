@@ -2097,8 +2097,17 @@ impl Checker {
             TermKind::ImplicitApp(f, a) => {
                 self.in_head = true;
                 let (f_c, f_ty, f_usage) = self.infer(ctx, f);
-                match &*self.force(f_ty.clone()) {
+                let forced = self.force(f_ty.clone());
+                match &*forced {
                     Value::Pi { icit: Icit::Implicit, .. } => self.apply_to(ctx, f.id, (f_c, f_ty, f_usage), a),
+                    // `Box {Fs}`, where `Box` takes no implicit argument but
+                    // an effect: the braces are a row of one effect, as they
+                    // are after `!`, given as the explicit argument. (A row
+                    // of more than one, `Box {Fs, Console}`, is one to the
+                    // parser already.)
+                    Value::Pi { icit: Icit::Explicit, dom, .. } if self.row_kind(dom).is_some() => {
+                        self.apply_to(ctx, f.id, (f_c, forced.clone(), f_usage), a)
+                    }
                     Value::Error => err(),
                     _ => {
                         let ty = self.quote(ctx.lvl, f_ty);

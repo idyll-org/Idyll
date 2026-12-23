@@ -239,6 +239,9 @@ const PARSE_CORNERS: &[&str] = &[
     "x = \"\\U1F600\"",
     "x = \"\\u{12\"",
     "of : Int -> Int\nof x = case of x of\n  of -> handle of\nhandle : Int -> Int\nhandle x = handle x\ny = handle (handle 1) with\n  handle a k -> k a\n  return v -> v\nrecord R = { of : Int, handle : Int }",
+    // a row given to a type: of one effect (an implicit argument to the
+    // parser), of several, with a tail, empty; and a tuple in an effect
+    "a : Box {Fs}\nb : Box {Fs, Console}\nc : Box {Log | e}\nd : T {} Int\ne : Box {Fs} {Console | r}\nf : () -> Int ! St (String, Int)\ng : () -> Int ! {St (Int, Bool), W ()}",
     // views: guards and `where` under a `with`; `impossible` after the last pattern; a guard after `| p`
     "g a b with a\n  ... | True\n    | b = 0\n    | otherwise = 1\n    where c = 2\n  ... | False = 2",
     "f n with g n\n  ... | False impossible\n  ... | x impossible\n  ... | Even k impossible\n  ... | M.x impossible",
@@ -753,6 +756,9 @@ const TYPE_CORNERS: &[&str] = &[
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
+    // a row given to a type's effect parameter: `{Fs}` taken as a row, not
+    // an implicit argument, and several, a tail and a tuple in an effect
+    "effect Fs where\n  read : () -> Int\neffect St (s : Type) where\n  peek : () -> s\nrecord Box (e : Effect) = { run : () -> Int ! e }\na : Box {Fs}\na = Box { run = \\(u : ()) -> 1 }\neffect Reading = {Fs}\nb : Box Reading\nb = a\nc : Box {Fs, Console}\nc = Box { run = \\(u : ()) -> read () }\nd : {e : Effect} -> Box {St (Int, Bool) | e}\nd = Box { run = \\(u : ()) -> case peek () of\n  (n, _) -> n }\nf : Box {Int}\nf = a",
     // a row has one of each effect: two that cannot be one, written or
     // worked out, and two that can
     "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\nboth : () -> Int ! {St String, St Int}\nboth u = get {Int} () + 1\nmixed = \\(u : ()) -> if get {Bool} () then get {Int} () else 0\ntwo : {s t : Type} -> () -> () ! {St s, St t}\ntwo u = ()\nsame = \\(u : ()) -> let b = put (get ()) in get {Int} ()",

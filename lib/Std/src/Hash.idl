@@ -1,9 +1,10 @@
 -- Hashing: `Hash`, a type whose values have an `Int` that equal ones share,
 -- which a `HashMap` keys by. The primitive types hash as the runtimes' `hash`
 -- primitive does (each by a native of its own), so that every engine gives
--- the same number for the same value; a list, a `Maybe` or a pair combines
--- its parts' hashes, `combine` folding one into another as the runtimes'
--- hasher does a word.
+-- the same number for the same value; a list, a `Maybe`, a `Result` or a
+-- pair combines its parts' hashes, `combine` folding one into another as
+-- the runtimes' hasher does a word. Each collection of Std's has its `Hash`
+-- beside it, for when its elements have one.
 
 use Std.Num.Bits (Bits, bitXor, bitOr, shl, ushr)
 
@@ -114,3 +115,7 @@ instance Hash a => Hash (Maybe a) where
 
 instance Hash a => Hash b => Hash (a, b) where
   hash (x, y) = combine (combine 13 (hash x)) (hash y)
+
+instance Hash e => Hash a => Hash (Result e a) where
+  hash (Err x) = combine 16 (hash x)
+  hash (Ok y) = combine 17 (hash y)
