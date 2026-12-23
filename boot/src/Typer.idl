@@ -2368,6 +2368,9 @@ apart ty a b =
     (Opaque x n xs, Opaque y m ys) ->
       if made x and made y then (x != y or apartArgs ty xs ys)
       else False
+    -- (natural numbers: one is always more than the other can be)
+    (Value.Nat s, _) -> E.natsApart ty.tyTc (V.natData s) a b
+    (_, Value.Nat s) -> E.natsApart ty.tyTc (V.natData s) a b
     (Value.Lit x, Value.Lit y) -> if C.litSame x y then False else True
     (LitTy x, LitTy y) -> x != y
     (Opaque u n sp, LitTy x) -> made u
