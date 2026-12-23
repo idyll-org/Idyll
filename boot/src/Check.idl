@@ -693,7 +693,7 @@ worldOf t ctx = case M.lookup "Eff" t.prelude of
 unhandledGroups : (t : Tc) -> (ctx : Ctx) -> (world : Value) -> (gs : List (HGroup (HBind, Bool, Bool))) -> (ps : List Pending) -> () ! Checks
 unhandledGroups t ctx world (g :: gs) (p :: ps) =
   let _ = (case (g, p) of
-    (HNonRec b, Pending.PNonRec u usage) -> unhandled t ctx usage world
+    (HNonRec b, Pending.NonRec u usage) -> unhandled t ctx usage world
     _ -> ()) in
   unhandledGroups t ctx world gs ps
 unhandledGroups t ctx world gs ps = ()
