@@ -478,26 +478,26 @@ asPrelude none =
 -- ---------------------------------------------------------------------------
 
 -- What `types` checks: a file, as a program; or a manifest, as a package.
-data Input = AFile String | AManifest String
+data Input = File String | Manifest String
 
 use Input.*
 
 filesIn : (fs : List String) -> List Input
 filesIn Nil = Nil
-filesIn (f :: rest) = AFile f :: filesIn rest
+filesIn (f :: rest) = File f :: filesIn rest
 
 packagesIn : (fs : List String) -> List Input
 packagesIn Nil = Nil
-packagesIn (f :: rest) = AManifest f :: packagesIn rest
+packagesIn (f :: rest) = Manifest f :: packagesIn rest
 
 -- Each input's dump, after a line naming it.
 dumpInputs : (o : Opts) -> (dump : (src : String) -> String ! {Mut, Div, Fs}) -> (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (inputs : List Input) -> () ! Eff
 dumpInputs o dump base pre checked Nil = ()
-dumpInputs o dump base pre checked (AFile f :: rest) =
+dumpInputs o dump base pre checked (File f :: rest) =
   let _ = putStrLn ("== " ++ f) in
   let _ = dumpOne dump f (readToString f) in
   dumpInputs o dump base pre checked rest
-dumpInputs o dump base pre checked (AManifest f :: rest) =
+dumpInputs o dump base pre checked (Manifest f :: rest) =
   let _ = putStrLn ("== " ++ f) in
   let _ = putStrLn (case packageOf o base pre checked f of { Just (d, pk) -> d; Nothing -> "(error)" }) in
   dumpInputs o dump base pre checked rest
