@@ -45,11 +45,12 @@ use Syntax.Decl.*
 use Syntax.Ctor.*
 use Syntax.OpSig.*
 use Syntax.Use.*
-use Hir (Id, HGrade, HTerm, HHandler, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, PackageNames)
+use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, PackageNames)
 use Hir.Id.*
 use Hir.HGrade.*
 use Hir.HTerm.*
 use Hir.HHandler.*
+use Hir.HParam.*
 use Hir.HClause.*
 use Hir.HRhs.*
 use Hir.HPat.*
@@ -1225,11 +1226,16 @@ handlerClauses r Nil = Nil
 handlerClauses r (Clause op params body :: rest) =
   -- `return` is not a name
   let o = (if op == "return" then Nothing else Just (useName r op)) in
+  -- each parameter's annotation sees those before it, as a lambda's does
   let _ = push r in
-  let ps = bindNames r params in
+  let ps = clauseParams (bindParams r params) in
   let b = renameTerm r body in
   let _ = pop r in
   HHandler o ps b :: handlerClauses r rest
+
+clauseParams : (ps : List BoundParam) -> List HParam
+clauseParams Nil = Nil
+clauseParams (BoundParam x boxed g ty :: rest) = HParam x g ty :: clauseParams rest
 
 alternatives : (r : Rn) -> (alts : List Alt) -> List HClause ! Renames
 alternatives r Nil = Nil
@@ -2104,14 +2110,30 @@ renameModuleIn base dir p = renamePackage base "Main" ((Nil, p, dir) :: Nil) Nil
 -- things named from `first` on. `Nothing` if anything was wrong.
 @pub
 renamePackage : (base : Rn) -> (name : String) -> (modules : List (List String, Program, Maybe String)) -> (deps : List (String, PackageNames)) -> (first : Int) -> Maybe HModule ! Renames
-renamePackage base name modules deps first =
+renamePackage base name modules deps first = renamePart base name modules deps first True (packageMentionsVisibility modules) Nil
+
+-- Whether any module of a package, or one written inside it, says how
+-- visible something is (`package_mentions_visibility`).
+@pub
+packageMentionsVisibility : (modules : List (List String, Program, Maybe String)) -> Bool ! Div
+packageMentionsVisibility modules = anyMentionsVisibility (pairsOf modules)
+
+-- One part of a package renamed (`rename_part`): `renamePackage`, with the
+-- names of the parts before it that it imports (`siblings`, modules of the
+-- package's own); `root` if its first module is the package's root, whose
+-- trailing expression is the body and whose `main` is run; and whether any
+-- module of the whole package says how visible something is.
+@pub
+renamePart : (base : Rn) -> (name : String) -> (modules : List (List String, Program, Maybe String)) -> (deps : List (String, PackageNames)) -> (first : Int) -> (root : Bool) -> (visMentioned : Bool) -> (siblings : List PackageNames) -> Maybe HModule ! Renames
+renamePart base name modules deps first root visMentioned siblings =
   let r = copyRn base in
   let _ = setRef r.rPackage name in
   let all = lifted r modules 0 in
   let ms = pairsOf all in
-  let _ = setRef r.rVisMentioned (anyMentionsVisibility (pairsOf modules)) in
-  let _ = setRef r.rMods (appendL (newMods all) (depMods deps 1)) in
+  let _ = setRef r.rVisMentioned visMentioned in
+  let _ = setRef r.rMods (appendL (newMods all) (appendL (siblingMods siblings) (depMods deps 1))) in
   let _ = setRef r.rDeps (depNames deps) in
+  let _ = takeAllNames r (siblingPairs siblings) in
   let _ = takeAllNames r deps in
   let _ = (if getRef r.rNext < first then setRef r.rNext first else ()) in
   let _ = (if getRef r.rNext < firstUser then setRef r.rNext firstUser else ()) in
@@ -2119,8 +2141,8 @@ renamePackage base name modules deps first =
   let p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram }) in
   -- for the sake of one-liners, a root that is nothing but `let ... in
   -- body` is taken as those declarations and that body
-  let rootDecls = (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> ds; (ds, e) -> ds }) in
-  let rootBody = (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> Just e; (ds, e) -> e }) in
+  let rootDecls = (if root then (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> ds; (ds, e) -> ds }) else p.decls) in
+  let rootBody = (if root then (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> Just e; (ds, e) -> e }) else Nothing) in
   let bound = bindModules r ms 0 rootDecls in
   -- twice, since a `@pub use` may give on what another module's `use`
   -- brings it; only the second time reports
@@ -2128,11 +2150,22 @@ renamePackage base name modules deps first =
   let _ = useModules r ms 0 in
   let _ = setRef r.rErrs mark in
   let _ = useModules r ms 0 in
-  let w = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
+  let w0 = sayModules r ms bound 0 rootBody (Whole { wDatas = Nil, wEffects = Nil, wNatives = Nil, wBinds = Nil, wBody = Nothing, wMain = Nothing }) in
+  let w = (if root then w0 else { w0 | wMain = Nothing }) in
   if getRef r.rErrs > 0 then Nothing
   else Just (HModule { mdatas = w.wDatas, mtraits = traitsOf r w.wDatas, meffects = w.wEffects, mnatives = w.wNatives, mbinds = marked r w.wBinds, mbody = w.wBody, mmain = w.wMain, mlinear = p.linear, mqualifiers = getRef r.rQualifiers,
-    mpackage = name, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports, membedded = getRef r.rEmbedded,
+    mpackage = name, mversion = Nothing, mfirst = own, mnext = getRef r.rNext, mnames = namesGiven r ms own w.wDatas w.wEffects, mexports = getRef r.rExports, membedded = getRef r.rEmbedded,
     mmatchPatterns = ownKeys 0 (M.toList (getRef r.rMatchPatterns)) })
+
+-- The modules of the package's earlier parts, its own: each with what it
+-- gives.
+siblingMods : (ss : List PackageNames) -> List Mod
+siblingMods Nil = Nil
+siblingMods (names :: rest) = appendL (modsOf 0 names.pnExports names.pnModules) (siblingMods rest)
+
+siblingPairs : (ss : List PackageNames) -> List (String, PackageNames)
+siblingPairs Nil = Nil
+siblingPairs (names :: rest) = ("", names) :: siblingPairs rest
 
 emptyProgram : Program
 emptyProgram = Program { linear = False, uses = Nil, datas = Nil, effects = Nil, decls = Nil, vis = Nil, terminating = Nil, hints = Nil, matchPatterns = Nil, body = Nothing, modules = Nil, exports = Nil }

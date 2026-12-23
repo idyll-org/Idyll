@@ -493,7 +493,7 @@ pub mod w {
     }
 
     fn clause(c: &HandleClause) -> String {
-        sx(["clause".into(), c.op.node.clone(), sx(c.params.iter().map(|x| x.node.clone())), term(&c.body)])
+        sx(["clause".into(), c.op.node.clone(), sx(c.params.iter().map(|p| param(&p.node))), term(&c.body)])
     }
 
     fn decl(d: &LDecl) -> String {
@@ -977,7 +977,8 @@ pub mod h {
     }
 
     fn handle_clause(c: &HandleClause) -> String {
-        sx(["clause".into(), opt(&c.op, ident), sx(c.params.iter().map(ident)), term(&c.body)])
+        let param = |p: &ClauseParam| sx([ident(&p.name), opt(&p.grade, grade), opt(&p.ty, |t| term(t))]);
+        sx(["clause".into(), opt(&c.op, ident), sx(c.params.iter().map(param)), term(&c.body)])
     }
 
     fn clause(c: &Clause) -> String {

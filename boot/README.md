@@ -15,21 +15,21 @@ come here (*front/'s features, to port*, below).
 | Tokens | `Token.idl`, `Lex.idl` | done: agrees with `idyllic-lexer` on every program |
 | Layout | `Layout.idl` | done: agrees with `idyllic-layout` on every program, an equation's `with` among them (docs/VIEWS.md) |
 | Parsing | `Parse.idl`, `Items.idl`, `Cfg.idl`, `Syntax.idl`, `Literal.idl`, `Dump.idl` | done: agrees with `idyllic-parser` on every program, the ones it refuses among them, and views, `with` and `@match_pattern` (docs/VIEWS.md); and on 83 corners of `@cfg` and of attributes for a derive, each under 6 configurations |
-| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 107 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
-| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 133 corners |
-| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 123 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
+| Renaming | `Rename.idl`, `Hir.idl` | done: agrees with `idyllic-rename` on every program, the 836 it refuses among them, and 110 corners; the 83 of `@cfg` under each configuration; 31 of `includeStr`, beside the files and with none; and a package whose modules each read beside their own file |
+| Dependency order | `Scc.idl` | done: agrees with `idyllic-scc` on every program, and 137 corners |
+| Types | `Grades.idl`, `Core.idl`, `Value.idl`, `State.idl`, `Eval.idl`, `Unify.idl`, `Elab.idl`, `Datas.idl`, `Positivity.idl`, `Termination.idl`, `Handlers.idl`, `Natives.idl`, `Packages.idl`, `Check.idl` | done: agrees with `idyllic-typecheck` on every program, the 1249 it checks (some 140 of them with Std as their dependency) and the 689 refused before it, and 132 corners (35 of them views and match patterns), and the 83 of `@cfg` under each configuration and the 31 of `includeStr`; none is left `(unsupported ..)`; on Std itself, its 64 modules checked as one package; on 46 corners of programs with Std as their dependency, and 6 with a package of match patterns; and, checked as modules of Std, on 29 corners of linear types, natives and compact regions and on each of Std's 64 modules, those that stand alone checked |
 | Linking | `Packages.idl` (`Code`, `link`), `Link.idl`, `Check.idl` (`checkEntry`) | done: the Core a program is lowered from, checked as the program to run and linked with Std where it uses it, its holes solved and what it never uses left out, agrees with the Rust compiler's on every program |
 | Cut | `Typer.idl`, `Lower.idl`, `Cut.idl`, `Certain.idl`, `Flow.idl`, `Copies.idl`, `CutRead.idl` | done for the corpus: agrees with `idyllic-cut`'s `lower` byte for byte on all 827 programs it lowers, on the 21 it refuses (in the same words), and on the 1091 it does not (an error, or nothing to run); none is left `(unsupported ..)`; and on the 35 corners of views, `with` and `@match_pattern` (`VIEW_CORNERS`), 9 lowered and 26 not, and 2 of the natives only Std uses (`LOWER_CORNERS`); the checks of Cut after it (`check`, `certain`, where functions go, the back end's copies) agree with `idyllic-cut`'s on what all 1979 programs are lowered to, and on 3782 programs of Cut read back (18 corners written by hand, 15 of `idyllic-cut`'s tests, the 319 of `cut-corpus/` and 3430 of them made wrong), where `certain` finds something in 2019 |
 | The driver: packages | `Paths.idl`, `Semver.idl`, `Lockfile.idl`, `Manifests.idl`, `Workspaces.idl`, `Graph.idl`, `Driver.idl` | step 1 done: the package model (`Idyll.toml`, `Idyll.lock`, versions, workspaces, the package graph and its features) agrees with `idyll-driver`'s on 386 directories' manifests (the driver's tests' packages, 35 corners of the reader, manifests by other names, and the repository's 15), 12 cases of versions and requirements, 12 lockfiles, 384 cases of workspaces (found, loaded and selected from every directory, and `add_member` on every manifest) and 220 builds' package graphs and features, words of every message included; 6 builds that reach a git dependency are `(unsupported ..)` |
-| The driver: builds | | |
+| The driver: builds | `Build.idl`, `Parts.idl`, `Front.idl`, `Run.idl`, `StdSources.idl` (and `Rename.renamePart`, `Packages.merge`, `Lower.loweredMarked`) | step 2 done: a build's packages compiled in order, Std once, a package of several parts a part at a time, linked from what they compiled to and lowered: on 229 builds (every package of the driver's tests' tree, every example and every benchmark) it agrees with the driver, the Cut byte for byte where there is one (some 110, the examples' multi-module packages among them) and where there is none what stopped the build, the first package that does not compile, or that there is nothing to run; 6 that reach a git dependency are `(unsupported ..)`; what 26 examples and benchmarks print, answer and exit with, run on Glade, agrees with `idyll run`; `IdyllBoot build` and `IdyllBoot run` hand the Cut to Silo and Glade |
 
 "Every program" is the corpus (`compiler/idyllic/tests/corpus/`, the
 prelude, every `.idl` file of `lib/`, `examples/` and `bench/`, the
 tutorial's sessions), boot/'s own sources, and the corners of the lexical
 grammar, of the parser, of the renamer, of dependency order and of the
 checker that the corpus has few of: 1938 programs (boot/'s sources grow
-with it), 146 corners of lexing and parsing, 107 of renaming, those 107
-with 26 more of dependency order, and 123 of checking; 29 of checking as
+with it), 153 corners of lexing and parsing, 110 of renaming, those 110
+with 27 more of dependency order, and 132 of checking; 29 of checking as
 Std, with Std's 64 modules; Std, as a package; 46 of checking with Std;
 and 6 of checking with a package of match patterns. The corpus has no
 views, `with` or `@match_pattern` yet (docs/VIEWS.md): the corners have
@@ -80,6 +80,10 @@ cd boot && idyll run -- semver $PWD/versions.txt   # a version or requirement a 
 cd boot && idyll run -- lock $PWD/Idyll.lock
 cd boot && idyll run -- workspace $PWD/case.txt     # find|load|select PATH .., add-member FILE M
 cd boot && idyll run -- resolve $PWD/case.txt       # entry PATH, feature F, release, cfg F, ..
+cd boot && idyll run -- cut $PWD/case.txt           # the same case: the Cut of the build
+cd boot && idyll run -- runcase $PWD/case.txt       # the same, run on Glade
+cd boot && idyll run -- build --emit cut $PWD/../examples/hello
+cd boot && idyll run -- run $PWD/../examples/hello -- Ada Grace
 ```
 
 A package is named by a manifest: its name on the first line, then each
@@ -707,9 +711,10 @@ package model, is ported (`Driver.idl` writes each piece out for the tests):
   lines joined), `[package]`, `[dependencies]` (a bare path, `path`, `git`
   with `branch`, `tag`, `rev` or `version`, `features`,
   `default-features`, `workspace = true`), `[features]`, `[profile.*]`
-  (`backend`, `native`, `profile`, `cfg`), `[workspace]` and its
-  `package` and `dependencies`, with its warnings and problems, word for
-  word; `Manifest::load` (the file found by its name or misspelt, what a
+  (`backend`, `native`, `profile`, `cfg`), `[build]` (`jobs`,
+  `parallel-parts`, as `jobs.rs` reads them; `jobs = 0`, the machine's
+  cores, is `(unsupported ..)`), `[workspace]` and its `package` and
+  `dependencies`, with its warnings and problems, word for word; `Manifest::load` (the file found by its name or misspelt, what a
   member takes from its workspace filled in) and `find`.
 - `Semver.idl` is `semver.rs`: versions, kept as their digits so that every
   `u64` compares and prints as Rust's, pre-releases, requirements, `best`.
@@ -749,10 +754,76 @@ and features), with every `Idyll.toml` of the repository:
 `boot_resolves_packages_as_the_driver_does`. Messages are compared word
 for word, those of the file system's errors among them.
 
-What is next (step 2): compiling a graph's packages in order, each against
-the ones it depends on compiled, Std compiled once (`Packages.idl` already
-checks a package against what its dependencies compiled to, and links
-them); then `build` and `run`.
+Its second part, builds (`Build.idl`): what `pipeline.rs`'s
+`compile_graph` does with the graph, what `idyllic::pipeline`'s `front`
+and `parted` make of each package, and `linked_keeping`, which puts the
+program together.
+
+- The prelude and Std are the compiler's own, read in with `includeStr`
+  (`StdSources.idl`, `stdlib.rs`'s `MODULES` in its order), unless
+  `--prelude` names another prelude. Std is compiled first, once a run,
+  with the platform alone, as a package that depends on nothing.
+- Each package of the graph, dependencies first, is compiled against Std
+  and the packages it depends on, directly or not, compiled (each by the
+  name it calls it, `gpDepNames`), as a program whose `main` is run, with
+  the `@cfg` flags `configure` gave it. Its uniques start where the
+  driver's do: the package at place k of the order at (k+1) *
+  `PACKAGE_SLOT` (1 << 32, `incremental::slot`), whatever the packages
+  before it came to. The first that does not compile stops the build.
+  (The driver compiles packages at once, on threads; boot/ one after
+  another, which names them the same.)
+- A package's operators are grouped by what its modules, the prelude and
+  the packages it depends on declare (`fixities`), two that disagree an
+  error; what it declares itself goes with it (`pkFixities`).
+- A package whose modules import each other in more than one strongly
+  connected component is compiled a part at a time (`Parts.idl`,
+  `parts.rs`: the import graph read from the text, Tarjan's components,
+  the root's part last), each part renamed with the names of the parts it
+  imports as modules of its own (`Rename.renamePart`, `rename_part`) and
+  checked against them, its uniques on the next boundary of 4096 after the
+  part before (with `[build] parallel-parts`, each part in a window of
+  `PART_WINDOW`, 1 << 20, of its own, as the driver's parts checked at
+  once are, back to one after another if a part outgrows it; checked here
+  one after another all the same, and `IDYLL_PARALLEL_PARTS` not read); then made one package (`Packages.merge`): each part's code
+  moved to the slots after those before it, its metavariables solved
+  away. Std is compiled so too, as the driver compiles it.
+- The program (`Build.linkedProgram`): a program of nothing checked with
+  Std, the root's compiled package made its own, and linked with Std and
+  the root's dependencies in order (`Packages.link`, which now imports
+  the root's constants and tables, as the Rust `link` does, since the
+  checker of a program of nothing has not seen them), and lowered: plain
+  for Silo, marked for Glade (`Lower.loweredMarked`, `lower_marked`: the
+  answer after `answerMark`, and an `exit` handled so as to write
+  `exitMark` first).
+- `IdyllBoot build [--release] [--emit cut,exe] [DIR]` writes the Cut
+  and, for a build Silo makes, the executable (`silo build`, as
+  `native.rs` runs it); `IdyllBoot run [--release] [DIR] [-- ARGS]` runs
+  it, on Glade (`glade run`, what it printed, its answer and its exit told
+  apart as `runtime::watched` and `Output::display` tell them) or as
+  Silo's executable. What boot/ makes goes in `target/<profile>/boot/`,
+  beside what `idyll` makes, never over it.
+
+What is left out, as `(unsupported ..)`: a git dependency (as before); a
+macro or a derive written in Idyll, which run Idyll while a package is
+compiled (`macros.rs`, `derive.rs`); `@export`, what C may call; a
+package called `Std` (the repository's own, built as the root). And the
+incremental cache (a package is compiled afresh every build), the Cut
+cache, `update`, a build to be debugged, `--target`, a workspace's
+members built at once, `idyll test`, sampling and training.
+
+`tests/boot.rs` holds it to the driver: `boot_builds_as_the_driver_does`
+(`IdyllBoot cut`, each case a build as `resolve` reads one: the Cut, or
+`(stopped) ..`, `(error) NAME` for the first package that does not
+compile, `(nothing to run)`, `(not lowered) ..`), over a build of every
+package of the driver's tests' tree, every example and every benchmark
+(copied, as a build writes `target/` beside a package); and
+`boot_runs_as_the_driver_does` (`IdyllBoot runcase`: what the program
+printed, its answer and its status, run on Glade with no arguments), over
+the examples and benchmarks.
+
+What is next (step 3): `@export` and C exports, a build to be debugged
+(its Cut's positions and names), then `idyll dap`; and the incremental
+cache, git dependencies and `update`.
 
 ## front/'s features, to port
 
@@ -918,6 +989,12 @@ the language's roadmap. So far:
   one: two types read back with different names for one variable were two
   `Rep::Stuck`s, and what was told of one was not of the other. Where Rust
   compares by address, names and all is the nearer.
+- All of boot/ runs on Glade too, `idyllic boot -- cut case.txt`: checked,
+  lowered and started in about a minute, where a native build takes ten
+  or more. Std is compiled in boot/ on Glade in about a minute and a half,
+  so a few builds are tried so in minutes.
+- A module named as a type of another module it uses (`Front`, a module,
+  and a record `Front`) is asking for trouble: the record is `Prep`.
 - A pass that needs few of boot/'s modules (the checks of Cut need
   `Cut.idl`, `OrdMap.idl` and what `Value.idl` stands on) is tried in
   seconds as a package of copies of those alone, with a `Main` of its own

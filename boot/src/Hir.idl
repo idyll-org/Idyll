@@ -68,7 +68,12 @@ data HTerm
 -- A handler's clause: the operation (none for `return`), its parameters,
 -- and what it does.
 @pub
-data HHandler = HHandler (Maybe Id) (List Id) HTerm
+data HHandler = HHandler (Maybe Id) (List HParam) HTerm
+
+-- A parameter of a handler's clause: its binder, and the grades and type
+-- written for it, `(x : [0] a)`, as a lambda's are.
+@pub
+data HParam = HParam Id (Maybe HGrade) (Maybe HTerm)
 
 -- An equation, or an alternative of a `case`.
 @pub
@@ -128,7 +133,7 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- with the name C calls it by; and the files `includeStr` embedded, each
 -- path as read, with its text.
 @pub
-record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String), mmatchPatterns : List Int }
+record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mversion : Maybe String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String), mmatchPatterns : List Int }
 
 -- What a package gives the packages that depend on it, for their `use`s
 -- (`hir::PackageNames`): its modules' paths, the root's empty; each
@@ -154,6 +159,7 @@ use Id.*
 use HGrade.*
 use HTerm.*
 use HHandler.*
+use HParam.*
 use HClause.*
 use HRhs.*
 use HPat.*
@@ -248,7 +254,11 @@ updates ((r, u) :: rest) = sx (ident r :: term u :: Nil) :: updates rest
 
 handlers : (hs : List HHandler) -> List String ! Div
 handlers Nil = Nil
-handlers (HHandler op ps body :: rest) = sx ("clause" :: optIdent op :: sx (idents ps) :: term body :: Nil) :: handlers rest
+handlers (HHandler op ps body :: rest) = sx ("clause" :: optIdent op :: sx (hparams ps) :: term body :: Nil) :: handlers rest
+
+hparams : (ps : List HParam) -> List String ! Div
+hparams Nil = Nil
+hparams (HParam x g ty :: rest) = sx (ident x :: optGrade g :: optTerm ty :: Nil) :: hparams rest
 
 clauses : (cs : List HClause) -> List String ! Div
 clauses Nil = Nil

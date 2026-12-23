@@ -268,7 +268,11 @@ pub fn scc_term(t: Term) -> Term {
             Box::new(scc_term(*body)),
             clauses
                 .into_iter()
-                .map(|c| idyllic_hir::HandleClause { body: scc_term(c.body), ..c })
+                .map(|c| idyllic_hir::HandleClause {
+                    params: c.params.into_iter().map(scc_clause_param).collect(),
+                    body: scc_term(c.body),
+                    ..c
+                })
                 .collect(),
         ),
     };
@@ -295,6 +299,10 @@ fn scc_pattern(p: Pattern) -> Pattern {
         k @ (PatKind::Var(_) | PatKind::Wild | PatKind::Lit(_) | PatKind::SeqNil) => k,
     };
     Pattern { id: p.id, kind }
+}
+
+fn scc_clause_param(p: idyllic_hir::ClauseParam) -> idyllic_hir::ClauseParam {
+    idyllic_hir::ClauseParam { grade: p.grade.map(scc_grades), ty: p.ty.map(|t| Box::new(scc_term(*t))), ..p }
 }
 
 fn scc_grades(g: GradeAnn) -> GradeAnn {
@@ -558,6 +566,12 @@ pub fn free_uniques(t: &Term) -> HashSet<usize> {
                 go(body, out);
                 for c in clauses {
                     out.extend(c.op.as_ref().and_then(|op| op.unique));
+                    for p in &c.params {
+                        grades(&p.grade, out);
+                        if let Some(ty) = &p.ty {
+                            go(ty, out);
+                        }
+                    }
                     go(&c.body, out);
                 }
             }

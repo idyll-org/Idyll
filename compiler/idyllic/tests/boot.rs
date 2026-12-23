@@ -74,6 +74,10 @@ fn programs() -> Vec<(String, String)> {
     let repo = repo();
     let mut files = Vec::new();
     idl_files(&repo.join("boot"), &mut files);
+    // (but `StdSources.idl`, which is Std's sources and the prelude read in
+    // with `includeStr`, by paths from boot/src: read anywhere else, as each
+    // side reads a program, they are other files or none)
+    files.retain(|f| !f.ends_with("StdSources.idl"));
     files.sort();
     for f in files {
         let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
@@ -273,6 +277,16 @@ const PARSE_CORNERS: &[&str] = &[
     "f n with g n\n  ... | True = 1\n  f n | False\n  ... | x",
     "f n with g n\n  f | True = 1",
     "f n with g n\n  ... | (Just x) = 1\n  ... | Just x :: rest = 2\n  ... | #[a, b] = 3\n  ... | {y} = 4",
+    // a handler's clause's parameters annotated as a lambda's binders are;
+    // and what is not one: a name alone in parentheses, a box, `()`, an
+    // annotation with no type
+    "x = handle e with\n  return (r : a) -> r\n  put (_ : [0] Int) k -> k ()\n  say (s t : String) (k : [0..1] _) -> k ()\n  tell (x : (1, 0) T) (y : [] Maybe a) k -> k x",
+    "x = handle e with { return r -> r; op (x : [] Int) (k : _) -> k x }",
+    "x = handle e with\n  op (x) k -> k ()",
+    "x = handle e with\n  op [x] k -> k ()",
+    "x = handle e with\n  op () k -> k ()",
+    "x = handle e with\n  op (x : ) k -> k ()",
+    "x = handle e with\n  op (x : [0]) k -> k ()",
 ];
 
 #[test]
@@ -449,6 +463,11 @@ const RENAME_CORNERS: &[&str] = &[
     // a name meaning one where an as-pattern, an annotation, unboxing or braces are; applied, and alone
     "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : (Nat, Nat) -> Int\nf (two, y) = 1\nf (x@two, _) = 2\nf _ = 3\ng (two : Nat) = two\nh [two] = two\nk {two} = 1",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\nf : Nat -> Nat\nf (succ2 n) = n\nf succ2 = Z\nf n = n",
+    // a handler's clause's annotations: each sees the parameters before
+    // it and what is outside, but not its own; one names what is not there
+    "effect E where\n  op : (n : Int) -> Int\ng : {a : Type} -> (() -> a ! E) -> a\ng act = handle act () with\n  return (r : a) -> r\n  op (n : Int) (k : (y : [1] Int) -> a) -> k n",
+    "x = 1\ny = handle e with\n  return (x : x) -> x\n  op (a : x) (b : [] a) (k : T) -> k b",
+    "y = handle e with\n  op (a : Nope) (b : [g] Int) k -> k a",
 ];
 
 #[test]
@@ -537,6 +556,9 @@ const SCC_CORNERS: &[&str] = &[
     "f : Int -> Int\nf n with g n\n  ... | True = 1\n  ... | False = 2\ng : Int -> Bool\ng n = n == 0",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\nname : Nat -> Int\nname two = 1\nname _ = 0\n@match_pattern\ntwo : Nat\ntwo = S (S Z)",
     "f : Int -> Int\nf n with g n\n  ... | True = h n\n  ... | False = 2\ng : Int -> Bool\ng n = f n == 0\nh : Int -> Int\nh n = n",
+    // what a handler's clause's annotation mentions is what the clause's
+    // definition depends on
+    "effect E where\n  op : (b : [] Int) -> Int\ng : {a : Type} -> (() -> a ! E) -> a\ng act = handle act () with\n  return r -> r\n  op (b : Later) k -> k (size b)\nLater : Type\nLater = Int\nsize : Int -> Int\nsize b = b",
 ];
 
 #[test]
@@ -776,6 +798,26 @@ const TYPE_CORNERS: &[&str] = &[
     // a recursion found wrong is not also said to go on; one that says
     // nothing, with a parameter left to its body, is
     "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
+    // a handler's clause's parameters annotated, each held to its
+    // operation's type and grade as a lambda's binder is to the function
+    // type wanted: as it says, dropped where it allows it, the return
+    // clause's and the resumption's too
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return (r : a) -> r\n  put (x : [1] Int) (k : [1] (y : [1] Int) -> a) -> k x\n  say (s : String) (_ : [0..1] Int) k -> k ()\n\ngo : () -> Int\ngo u = quiet (\\v -> let w = say \"hi\" 3 in put 4)",
+    // dropped where it does not: the grade is refused, and an argument
+    // left unused at its operation's grade is
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put (_ : [0] Int) k -> k 0\n  say s n k -> k ()",
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put _ k -> k 0\n  say s n k -> k ()",
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put x k -> k (x + x)\n  say s n k -> k ()",
+    // the wrong type, the wrong grades for `return`, a type-level grade
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return (r : [0] a) -> r\n  put (x : String) k -> k x\n  say (s : (0, 0) String) n k -> k ()",
+    // the resumption's grade written: an exception, or resumed twice where
+    // the operation does not allow it
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nfail : {a : Type} -> (() -> a ! Sink) -> Result Int a\nfail act = handle act () with\n  return r -> Ok r\n  put x (k : [0] (y : [1] Int) -> Result Int a) -> Err x\n  say s n (k : [0] _) -> Err 0",
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put x (k : [2] _) -> let y = k x in k x\n  say s n k -> k ()",
+    // an operation whose argument's type mentions the one before
+    "effect Pick where\n  pick : (t : Type) -> (x : [] t) -> t\n\nfirst : {a : Type} -> (() -> a ! Pick) -> a\nfirst act = handle act () with\n  return r -> r\n  pick (t : Type) (x : t) k -> k x\n\nwrong : {a : Type} -> (() -> a ! Pick) -> a\nwrong act = handle act () with\n  return r -> r\n  pick (t : Type) (x : Int) k -> k x",
+    // the prelude's `Fs`, whose bytes a handler may drop
+    "refuse : {a : Type} -> (() -> a ! Fs) -> a ! Fs\nrefuse act = handle act () with\n  return x -> x\n  readToString p k -> k (readToString p)\n  readBytes p k -> k (readBytes p)\n  writeString p t k -> k (writeString p t)\n  writeBytes p (_ : [] Array UInt8) k -> k (Err p)\n  appendString p t k -> k (appendString p t)\n  removeFile p k -> k (removeFile p)\n  createDir p k -> k (createDir p)\n  createDirAll p k -> k (createDirAll p)\n  removeDir p k -> k (removeDir p)\n  removeDirAll p k -> k (removeDirAll p)\n  rename a b k -> k (rename a b)\n  copy a b k -> k (copy a b)\n  listDir p k -> k (listDir p)\n  exists p k -> k (exists p)\n  isFile p k -> k (isFile p)\n  isDir p k -> k (isDir p)\n  metadata p k -> k (metadata p)",
     // a `let`'s value, worked out when a type asks for it: in the types after
     // it, under an overloaded `+` tried, refined by a `case`, and wrong
     "data Nat2 = Z2 | S2 Nat2\nuse Nat2.*\ndata Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\nuse Vec2.*\nOf : Bool -> Type\nOf True = Int\nOf False = String\ndata Box : Bool -> Type where\n  MkT : Box True\n  MkF : Box False\nuse Box.*\ntwo : Vec2 (S2 (S2 Z2)) Int\ntwo = let n = S2 Z2 in let v : Vec2 n Int = VCons 1 VNil in VCons 2 v\nty : Int -> Int\nty x = let T = Int in let y : T = x + 1 in y + (1 : T)\nboxed : (b : Bool) -> Box b -> Of b\nboxed b bx = let z = b in case bx of\n  MkT -> (3 : Of z)\n  MkF -> (\"s\" : Of z)\nbad : Vec2 (S2 Z2) Int\nbad = let n = S2 (S2 Z2) in let v : Vec2 n Int = VCons 1 (VCons 2 VNil) in v",
@@ -2285,6 +2327,37 @@ fn boot_finds_workspaces_as_the_driver_does() {
 fn boot_resolves_packages_as_the_driver_does() {
     let t = DriverTree::new("resolve");
     agree_on(boot(), &["resolve"], &[], &driver::resolve_cases(&t.dir, &t.repo), driver::resolve_case, trimmed);
+}
+
+/// What a build compiles to, held to the driver's (`pipeline::build`, then
+/// `lower_compiled` as `idyll build --emit cut` lowers it): the Cut of the
+/// program the root package is, byte for byte, or what stopped it, for a
+/// build of every package of the driver's tests' tree, every example of
+/// the repository and every benchmark. Std is compiled once, with the
+/// platform alone, every package after it against what its dependencies
+/// compiled to, a package of several parts a part at a time. What boot/
+/// does not do yet (a git dependency, a macro or derive written in Idyll,
+/// `@export`) is counted, `(unsupported ..)`.
+#[test]
+fn boot_builds_as_the_driver_does() {
+    let t = DriverTree::new("cut");
+    let cases = driver::cut_cases(&t.dir, &repo());
+    agree_on(boot(), &["cut"], &[], &cases, driver::cut_case, trimmed);
+}
+
+/// What a build does when it is run on Glade, held to what `idyll run`
+/// shows (the Cut lowered marked, run by Glade, its answer and its exit
+/// told from what it printed): what it printed, its answer, its status, for
+/// every example of the repository and every benchmark but `bytes`, which
+/// runs for minutes on Glade.
+#[test]
+fn boot_runs_as_the_driver_does() {
+    let t = DriverTree::new("run");
+    let mut cases = driver::tree_run_cases(&t.dir);
+    cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
+    // (what the harness reads of boot/'s dump starts at its first line that
+    // says something: a program that prints a line break first is read so)
+    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
 
 /// The driver's cases and what the driver makes of each, written to

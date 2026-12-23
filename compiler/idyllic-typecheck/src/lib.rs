@@ -418,8 +418,10 @@ pub enum TypeErrorKind {
     /// definition it is in, each its name, type and grade (a warning)
     Goal { name: String, ty: Rc<Core>, context: Vec<(String, Rc<Core>, Option<Rc<Core>>)> },
     /// a variable used a different number of times than its grade allows;
-    /// `in_type` when it is a function type's uses of its own binder
-    UsageMismatch { name: String, used: Rc<Core>, allowed: Rc<Core>, in_type: bool },
+    /// `in_type` when it is a function type's uses of its own binder;
+    /// `operation` when it is a handler clause's argument, whose grade its
+    /// operation's type gives: the operation, and its parameter's name
+    UsageMismatch { name: String, used: Rc<Core>, allowed: Rc<Core>, in_type: bool, operation: Option<(String, String)> },
     /// a variable of a linear type used more than once, whatever its
     /// grade says
     LinearUsage { name: String, ty: Rc<Core>, used: Rc<Core> },
@@ -824,13 +826,24 @@ impl TypeError {
             TypeErrorKind::LinearTopLevel { name, ty } => Diagnostic::error("a linear value at the top level")
                 .label(here, format!("{name} is of type {ty}, which is linear, and every use of a top-level definition shares it"))
                 .help("make it a function, so that each call makes one of its own"),
-            TypeErrorKind::UsageMismatch { name, used, allowed, in_type: true } => {
+            TypeErrorKind::UsageMismatch { name, used, allowed, in_type: true, .. } => {
                 Diagnostic::error("usage mismatch").label(
                     here,
                     format!("{name} has grade {allowed} in this type, but the type mentions it {}", times(used)),
                 )
             }
-            TypeErrorKind::UsageMismatch { name, used, allowed, in_type: false } => {
+            // a clause's argument has the grade its operation's type gives
+            // it, which a grade written on the clause's binder must agree
+            // with: what would allow the use is in the operation's type
+            TypeErrorKind::UsageMismatch { name, used, allowed, in_type: false, operation: Some((op, param)) } => {
+                Diagnostic::error("usage mismatch")
+                    .label(here, format!("{name} has grade {allowed}, but is used {}", times(used)))
+                    .help(format!(
+                        "{op}'s type gives this argument the grade {allowed}, and a clause for {op} must use it so; to use it {}, give it a grade that allows that in {op}'s type, as ({param} : [] ..) does",
+                        times(used)
+                    ))
+            }
+            TypeErrorKind::UsageMismatch { name, used, allowed, in_type: false, operation: None } => {
                 let d = Diagnostic::error("usage mismatch")
                     .label(here, format!("{name} has grade {allowed}, but is used {}", times(used)));
                 let linear = matches!(&**allowed, Core::GradeLit(g) if *g == Grade::ONE);

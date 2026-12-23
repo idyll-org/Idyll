@@ -306,6 +306,23 @@ mod tests {
     }
 
     #[test]
+    fn a_clauses_annotated_parameters_are_kept() {
+        let src = "w = handle act () with
+  return (r : a) -> r
+  put   (_ : [0] Int)  k -> k ()
+  say (s t : String) (k : [0..1] _) -> k ()
+";
+        let out = "w =
+  handle act () with
+    return (r : a) -> r
+    put (_ : [0] Int) k -> k ()
+    say (s t : String) (k : [0..1] _) -> k ()
+";
+        assert_eq!(once(src), out);
+        assert_eq!(once(out), out);
+    }
+
+    #[test]
     fn a_withs_equations_are_a_line_each_a_level_in() {
         let src = "half n with parity n\n  ... | Even k = k\n  half .(double k) | Odd k = k\n\n\
                    nested a b with isZero a\n  ... | True with isZero b\n    nested a b | True | True = 1\n    ... | False = 2\n  ... | False\n    | b = 3\n    | otherwise = 4\n";

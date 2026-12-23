@@ -518,8 +518,8 @@ checkEntry (Base base ctx00 pc) deps o entry =
       let _ = linearTopLevel t ctx (plainGroups o.oGroups) pending (getRef uses) in
       let _ = closeDefinition t ctx in
       let ranMain = (case (m.mbody, body) of { (Nothing, Just b1) -> True; _ -> False }) in
-      let symbols = V.appendL pc.pcSymbols (symbolsIn m.mpackage m (allBinds o.oGroups)) in
-      let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn m.mpackage m (allBinds o.oGroups)) in
+      let symbols = V.appendL pc.pcSymbols (symbolsIn (packageLabel m) m (allBinds o.oGroups)) in
+      let compiled = compilePackage t m ctx (plainGroups o.oGroups) wraps body ranMain (symbolsIn (packageLabel m) m (allBinds o.oGroups)) in
       let ahead = V.reverseL (T.aheadUses t) in
       let toplevel = V.appendL pc.pcToplevel (toplevelOf (plainGroups o.oGroups) wraps) in
       let ck = Checked {
@@ -583,6 +583,13 @@ symbolsIn : (package : String) -> (m : HModule) -> (bs : List (HBind, Bool, Bool
 symbolsIn package m bs =
   let q = m.mqualifiers in
   V.appendL (dataSymbols package q m.mdatas) (V.appendL (effectSymbols package q m.meffects) (bindSymbols package q bs))
+
+-- What a package is known by in its symbols: its name, and its version
+-- if it has one (`Util@0.1.0`).
+packageLabel : (m : HModule) -> String
+packageLabel m = case m.mversion of
+  Just v -> m.mpackage ++ "@" ++ v
+  Nothing -> m.mpackage
 
 symbolOf : (package : String) -> (x : Id) -> (path : String) -> List (Int, (String, String))
 symbolOf package x path = if idUnique x >= 0 then (idUnique x, (package, path)) :: Nil else Nil

@@ -1015,3 +1015,122 @@ fn a_handler_of_fs_may_look_at_a_path_before_passing_it_on() {
                held (\\(p : String) -> False) (\\(u : ()) -> readToString \"/nowhere\")\n";
     assert_eq!(value(src), "Err \"/nowhere refused\" : Result String String");
 }
+
+// A clause's parameters may be annotated as a lambda's binders are: each is
+// held to its operation's type and grade, as a lambda's binder is to the
+// function type wanted.
+const SINK: &str = "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\n";
+const QUIET: &str = "quiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n";
+
+#[test]
+fn a_clauses_parameters_may_be_annotated_as_a_lambdas_binders_are() {
+    let src = format!(
+        "{SINK}{QUIET}  return (r : a) -> r\n  put (x : [1] Int) (k : [1] (y : [1] Int) -> a) -> k (x * 2)\n  \
+         say (s : String) (_ : [0..1] Int) k -> k ()\n\n\
+         quiet (\\(u : ()) -> let w = say \"hi\" 3 in put 21)\n"
+    );
+    assert_eq!(value(&src), "42 : Int");
+    // several names under one annotation, and a type that mentions the
+    // argument before
+    let pick = "effect Pick where\n  pick : (t : Type) -> (x : [] t) -> (y : [] t) -> t\n\n";
+    let src = format!("{pick}handle pick Int 1 2 + pick Int 3 4 with\n  pick (t : Type) (x y : [] t) k -> k y\n");
+    assert_eq!(value(&src), "6 : Int");
+    // the resumption's, which says how often it resumes
+    let src = format!(
+        "{SINK}handle put 1 with\n  return r -> r\n  put x (k : [0] (y : [1] Int) -> Int) -> x + 100\n  say s n k -> k ()\n"
+    );
+    assert_eq!(value(&src), "101 : Int");
+}
+
+#[test]
+fn a_clauses_annotation_must_be_its_operations() {
+    // a grade other than the operation's: an argument it takes once may
+    // not be dropped, as a function's may not
+    rejects(
+        &format!("{SINK}{QUIET}  return r -> r\n  put (_ : [0] Int) k -> k 0\n  say s n k -> k ()\n"),
+        &["binder grade does not match the expected function type: _ is written with grade 0, but the type says 1"],
+    );
+    rejects(
+        &format!("{SINK}{QUIET}  return r -> r\n  put x k -> k x\n  say (s : [1] String) n k -> k ()\n"),
+        // (and the body is held to what was written, as a lambda's is)
+        &[
+            "binder grade does not match the expected function type: s is written with grade 1, but the type says 0..∞",
+            "usage mismatch: s has grade 1, but is used never",
+        ],
+    );
+    // another type
+    rejects(
+        &format!("{SINK}{QUIET}  return r -> r\n  put (x : String) k -> k 0\n  say s n k -> k ()\n"),
+        &[
+            "binder annotation does not match the expected argument type: expected Int, but the binder says String",
+            "usage mismatch: x has grade 1, but is used never",
+        ],
+    );
+    // `return`'s is used once
+    rejects(
+        &format!("{SINK}{QUIET}  return (r : [0] a) -> r\n  put x k -> k x\n  say s n k -> k ()\n"),
+        &[
+            "binder grade does not match the expected function type: r is written with grade 0, but the type says 1",
+            "usage mismatch: r has grade 0, but is used once",
+        ],
+    );
+    // and a resumption written to resume twice is still one of an
+    // operation resumed at most once
+    rejects(
+        &format!("{SINK}{QUIET}  return r -> r\n  put x (k : [2] (y : [1] Int) -> a) -> let z = k 0 in k x\n  say s n k -> k ()\n"),
+        &["put is resumed more than once: this clause may resume put more than once, and Sink declares it to be resumed at most once"],
+    );
+}
+
+#[test]
+fn an_argument_used_otherwise_than_its_operation_says_is_told_where_to_allow_it() {
+    // the grade is the operation's, so what would allow the use is in its
+    // type, not on the clause's binder
+    let helps = |src: &str| -> Vec<String> { run(src).diagnostics.iter().flat_map(|d| d.help.clone()).collect() };
+    let dropped = format!("{SINK}{QUIET}  return r -> r\n  put _ k -> k 0\n  say s n k -> k ()\n");
+    rejects(&dropped, &["usage mismatch: _ has grade 1, but is used never"]);
+    assert_eq!(
+        helps(&dropped),
+        ["put's type gives this argument the grade 1, and a clause for put must use it so; to use it never, give it a grade that allows that in put's type, as (x : [] ..) does"]
+    );
+    let twice = format!("{SINK}{QUIET}  return r -> r\n  put x k -> k (x + x)\n  say s n k -> k ()\n");
+    assert_eq!(
+        helps(&twice),
+        ["put's type gives this argument the grade 1, and a clause for put must use it so; to use it 2 times, give it a grade that allows that in put's type, as (x : [] ..) does"]
+    );
+    // as a lambda's binder's grade is its own, it is told to write it there
+    let lam = "@linear\nf = \\(x : Int) -> 5\n";
+    assert_eq!(helps(lam), ["x is linear; write (x : [0] ..) if it is meant to be unused"]);
+}
+
+#[test]
+fn a_handler_of_fs_may_drop_the_bytes_it_is_given() {
+    // `writeBytes` takes its bytes at `[]`, so a handler refusing it may
+    // leave them unused, with `_` or a binder that says so
+    for bytes in ["_", "(_ : [] Array UInt8)", "(bs : [] Array UInt8)"] {
+        let src = format!(
+            "refuse : {{a : Type}} -> (() -> a ! Fs) -> a ! Fs\n\
+             refuse act = handle act () with\n  \
+               return x -> x\n  \
+               readToString p k -> k (readToString p)\n  \
+               readBytes p k -> k (readBytes p)\n  \
+               writeString p t k -> k (writeString p t)\n  \
+               writeBytes p {bytes} k -> k (Err (p ++ \" refused\"))\n  \
+               appendString p t k -> k (appendString p t)\n  \
+               removeFile p k -> k (removeFile p)\n  \
+               createDir p k -> k (createDir p)\n  \
+               createDirAll p k -> k (createDirAll p)\n  \
+               removeDir p k -> k (removeDir p)\n  \
+               removeDirAll p k -> k (removeDirAll p)\n  \
+               rename a b k -> k (rename a b)\n  \
+               copy a b k -> k (copy a b)\n  \
+               listDir p k -> k (listDir p)\n  \
+               exists p k -> k (exists p)\n  \
+               isFile p k -> k (isFile p)\n  \
+               isDir p k -> k (isDir p)\n  \
+               metadata p k -> k (metadata p)\n\n\
+             refuse (\\(u : ()) -> writeBytes \"/nowhere\" #[1; 2])\n"
+        );
+        assert_eq!(value(&src), "Err \"/nowhere refused\" : Result String ()", "{bytes}");
+    }
+}

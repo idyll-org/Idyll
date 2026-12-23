@@ -27,6 +27,7 @@ pub mod fmt;
 pub mod git;
 pub mod incremental;
 pub mod init;
+pub mod jobs;
 pub mod lock;
 pub mod lsp;
 pub mod native;

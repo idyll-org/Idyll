@@ -1851,8 +1851,17 @@ impl Renamer {
                         // `return` is not a name
                         let op = (c.op.node != "return").then(|| self.use_name(&c.op));
                         let id = self.fresh_node(c.op.span);
+                        // each parameter's annotation sees those before it,
+                        // as a lambda's does
                         self.scoped(|r| {
-                            let params = c.params.iter().map(|x| r.bind_name(x)).collect();
+                            let params = c
+                                .params
+                                .iter()
+                                .map(|p| {
+                                    let BoundParam { name, grade, ty, .. } = r.bind_param(p);
+                                    hir::ClauseParam { name, grade, ty: ty.map(Box::new) }
+                                })
+                                .collect();
                             hir::HandleClause { id, op, params, body: r.rename_term(&c.body) }
                         })
                     })

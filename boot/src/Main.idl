@@ -63,6 +63,23 @@
 --                                entries each names, and each package's
 --                                flags; `(unsupported ..)` where it reaches
 --                                a git dependency
+--   IdyllBoot cut FILES...       what a build of the entries each names
+--                                (as `resolve` reads them) comes to: the
+--                                Cut of the program the root package is,
+--                                as `idyll build --emit cut` writes it, or
+--                                `(error) NAME`, `(stopped) ..`,
+--                                `(nothing to run)`, `(not lowered) ..`,
+--                                `(unsupported ..)`
+--
+-- And the driver's commands, on the package in DIR (or here):
+--   IdyllBoot build [--release] [--emit cut,exe] [DIR]
+--                                the package built: its Cut written, and
+--                                for a build Silo makes, its executable,
+--                                under `target/<profile>/boot/`
+--   IdyllBoot run [--release] [DIR] [-- ARGS...]
+--                                the package built and run: on Glade, its
+--                                answer shown after what it printed, or as
+--                                Silo's executable
 --
 -- The options come after the pass, in any order:
 --   --cfg KEY      what `@cfg` conditions are tested against, as
@@ -95,10 +112,15 @@ use Packages (Package, Checked, emptyPackage, checkedErrors)
 use Link (linked, linkedDump)
 use Lower (loweredDump, loweredProgram, Outcome)
 use Lower.Outcome.*
+use Graph.Outcome.*
 use Cut as K
 use Certain (checkCut, eachPlace, certain)
 use Copies (copiesCheck)
 use CutRead (readProgram)
+use Front (Parsed, parsedOf)
+use Front.Parsed.*
+use Build (Ready, ready, cutCase)
+use Run (buildPackage, runPackage, runCase)
 use Driver (manifestCase, semverCase, lockCase, workspaceCase, resolveCase)
 use OrdMap as M
 use Std.Collections.Vector as V
@@ -116,41 +138,6 @@ shown src t =
 @pub
 tokensDump : (src : String) -> String ! Div
 tokensDump src = S.join " " (V.toList (V.map (shown src) (layout src (lex src))))
-
--- What a token's literal says is well formed: a string's and a
--- character's escapes, a string piece's.
-literalOk : (src : String) -> (t : Tok) -> Bool ! Div
-literalOk src t =
-  let text = stringSlice src t.start t.stop in
-  if t.kind == KStr then isJust (L.string text)
-  else if t.kind == KChar then isJust (L.character text)
-  else if t.kind == KInterpStart or t.kind == KInterpMid then isJust (L.unescape (stringSlice text 1 (stringByteLength text - 2)))
-  else if t.kind == KInterpEnd then isJust (L.unescape (stringSlice text 1 (if S.endsWith "\"" text then stringByteLength text - 1 else stringByteLength text)))
-  else True
-
-isJust : {a : Type} -> (m : Maybe a) -> Bool
-isJust (Just x) = True
-isJust Nothing = False
-
--- What the front of the pipeline makes of a source: nothing, if the
--- lexer, the layout or the parser has anything to say; or the program.
-data Parsed = Refused | Parsed Program
-
-use Parsed.*
-
-parsedOf : (cfg : Cfg) -> (src : String) -> Parsed ! Div
-parsedOf cfg src =
-  let lx = lexed src in
-  let laid = laidOut src (Lexed.toks lx) in
-  if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then Refused
-  else
-    let written = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
-    let env = Env { src = src, toks = negatives src written, fixities = declared src written, cfg = cfg } in
-    case top env 0 0 of
-      No -> Refused
-      Yes ats j n ->
-        if n > 0 then Refused
-        else (case build cfg ats False of { Just p -> Parsed p; Nothing -> Refused })
 
 -- `src` parsed, written out; `(error)` if the lexer, the layout or the
 -- parser has anything to say, as the tests write a program the Rust parser
@@ -215,6 +202,8 @@ noOptions = Opts { oCfg = fixed, oDir = Nothing, oPrelude = Nothing, oWith = Not
 
 main : () -> () ! Eff
 main () = case args () of
+  "build" :: rest -> buildPackage rest
+  "run" :: rest -> runPackage rest
   pass :: rest -> (case options rest noOptions of
     (o, files) -> if o.oBad then badUsage () else run pass o o.oPrelude files)
   _ -> badUsage ()
@@ -240,6 +229,8 @@ run "semver" o prelude files = dumpAll semverCase files
 run "lock" o prelude files = dumpAll lockCase files
 run "workspace" o prelude files = dumpAll workspaceCase files
 run "resolve" o prelude files = dumpAll resolveCase files
+run "cut" o prelude files = cutAll prelude files
+run "runcase" o prelude files = runAll prelude files
 run pass o prelude files = badUsage ()
 
 -- Each file renamed after the prelude, which is renamed once.
@@ -423,6 +414,40 @@ countOf (x :: rest) = 1 + countOf rest
 indented : (xs : List String) -> List String
 indented Nil = Nil
 indented (x :: rest) = ("  " ++ x) :: indented rest
+
+-- What each case's build comes to (`Build.cutCase`), after Std is
+-- compiled, once, after the prelude (`prelude`, or the compiler's own).
+cutAll : (prelude : Maybe String) -> (files : List String) -> () ! Eff
+cutAll prelude files =
+  let text = (case prelude of
+    Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
+    Nothing -> Nothing) in
+  case ready text of
+    Done rd -> dumpAll (cutCase rd.rdPrep rd.rdStd) files
+    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
+    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+
+-- What each case's build comes to when it is run on Glade (`Run.runCase`).
+runAll : (prelude : Maybe String) -> (files : List String) -> () ! Eff
+runAll prelude files =
+  let text = (case prelude of
+    Just p -> (case readToString p of { Ok t -> Just t; Err e -> Nothing })
+    Nothing -> Nothing) in
+  case ready text of
+    Done rd -> dumpAllEff (runCase rd) files
+    Stopped d -> let _ = putErr "Std does not compile\n" in exit 2
+    Beyond w -> let _ = putErr ("Std is beyond boot/: " ++ w ++ "\n") in exit 2
+
+-- Each file's dump, after a line naming it, by a dump that may run other
+-- programs.
+dumpAllEff : (dump : (src : String) -> String ! Eff) -> (files : List String) -> () ! Eff
+dumpAllEff dump Nil = ()
+dumpAllEff dump (f :: rest) =
+  let _ = putStrLn ("== " ++ f) in
+  let _ = (case readToString f of
+    Ok src -> putStrLn (dump src)
+    Err e -> putErr ("cannot read " ++ f ++ ": " ++ e ++ "\n")) in
+  dumpAllEff dump rest
 
 -- What checking the prelude leaves unavailable, and the errors it finds
 -- there, for whoever is working on the checker.

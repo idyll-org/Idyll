@@ -93,9 +93,11 @@ data WithClause = WithClause (Maybe (String, List Pat)) Pat Rhs
 @pub
 data Alt = Alt Pat Rhs
 
--- A handler's clause: the operation, its parameters, and what it does.
+-- A handler's clause: the operation, its parameters (each a name, or
+-- annotated as a lambda's binder is, `(x : [0] a)`, never unboxed), and
+-- what it does.
 @pub
-data Clause = Clause String (List String) Term
+data Clause = Clause String (List Param) Term
 
 @pub
 data Decl = Sig String Term | Def String (List Pat) (Maybe Term) Rhs | Native String Term

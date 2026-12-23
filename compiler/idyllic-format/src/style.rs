@@ -127,7 +127,7 @@ fn rule_of(kind: Kind) -> Option<&'static [Elem]> {
         Kind::Alt => &[Child(&[Kind::Chain], false), Child(&[Kind::AltPlain, Kind::AltGuards], false)],
         Kind::AltGuards => &[IndentBy(UNIT, &[Child(&[Kind::AltGuard], true)])],
         Kind::AltGuard => &[NEWLINE, Tok("|"), Group(&[Child(&[Kind::Chain], false)]), Tok("->"), BODY],
-        Kind::Clause => &[Child(&[Kind::Lower], false), Child(&[Kind::ClauseParam], true), Tok("->"), BODY],
+        Kind::Clause => &[Child(&[Kind::Lower], false), Child(&[Kind::ClauseParam, Kind::Paren], true), Tok("->"), BODY],
         Kind::Lam => &[Tok("\\"), TIGHT, ATOMS, Tok("->"), BODY],
         Kind::IfE => &[
             Tok("if"),

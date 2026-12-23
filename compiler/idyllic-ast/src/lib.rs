@@ -124,8 +124,10 @@ pub enum Term {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandleClause {
     pub op: Ident,
-    /// `x k` for an operation, `x` for `return`; `_` for a name not used
-    pub params: Vec<Ident>,
+    /// `x k` for an operation, `x` for `return`; `_` for a name not used.
+    /// Each may be annotated as a lambda's binder is, `(x : [0] a)`: its
+    /// grade and type are then held to the operation's (never `unbox`).
+    pub params: Vec<LParam>,
     pub body: LTerm,
 }
 

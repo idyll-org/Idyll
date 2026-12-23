@@ -1335,7 +1335,7 @@ impl Checker {
             let allowed = self.quote(w.ctx.lvl, w.allowed);
             let kind = match w.field {
                 Some(whole) => TypeErrorKind::FieldUsage { name: w.name, used, allowed, whole },
-                None => TypeErrorKind::UsageMismatch { name: w.name, used, allowed, in_type: false },
+                None => TypeErrorKind::UsageMismatch { name: w.name, used, allowed, in_type: false, operation: None },
             };
             self.error(w.node, kind);
         }
@@ -1349,6 +1349,54 @@ impl Checker {
         rest.sort_unstable();
         for m in rest {
             self.settle_as(m, Grade::ANY);
+        }
+    }
+
+    /// The grades written on a binder, `(x : [g] a)`, against those the type
+    /// it is checked against gives it (a lambda's, the function type wanted;
+    /// a handler clause's, its operation's): each must be the one given.
+    /// If one disagrees, say so once, and then hold the body to what was
+    /// *written*: that is what its author counted against, so it avoids a
+    /// second, derivative complaint. What the body is held to is returned.
+    pub(super) fn written_grades(
+        &mut self,
+        ctx: &Ctx,
+        node: NodeId,
+        x: &hir::Ident,
+        ann: Option<&hir::GradeAnn>,
+        grade: &Rc<Value>,
+        in_type: &Rc<Value>,
+    ) -> Rc<Value> {
+        let mut allowed = grade.clone();
+        let Some(ann) = ann else { return allowed };
+        let mut written = vec![(&ann.subject, grade, true)];
+        written.extend(ann.in_type.as_ref().map(|r| (r, in_type, false)));
+        for (term, wanted, is_subject) in written {
+            let (_, given) = self.check_grade(ctx, term);
+            if self.unify(ctx.lvl, given.clone(), wanted.clone()) {
+                continue;
+            }
+            let name = x.text.clone();
+            let expected = self.quote(ctx.lvl, wanted.clone());
+            let kind = TypeErrorKind::BinderGradeMismatch { name, expected, given: self.quote(ctx.lvl, given.clone()) };
+            self.error(node, kind);
+            if is_subject {
+                allowed = given;
+            }
+        }
+        allowed
+    }
+
+    /// The type written on a binder, `(x : a)`, against the one it is given
+    /// (see [`Self::written_grades`]): they must be the same.
+    pub(super) fn written_type(&mut self, ctx: &Ctx, ty_ann: &hir::Term, dom: &Rc<Value>) {
+        let (_, ann_v) = self.check_type(ctx, ty_ann);
+        // (one the expected type is stuck on a meta for, `Token ?s ?d`,
+        // is asked again once more is known)
+        if !self.unify(ctx.lvl, ann_v.clone(), dom.clone()) && !self.postpone(ctx, &ann_v, dom, ty_ann.id) {
+            let expected = self.quote(ctx.lvl, dom.clone());
+            let given = self.quote(ctx.lvl, ann_v);
+            self.error(ty_ann.id, TypeErrorKind::BinderMismatch { expected, given });
         }
     }
 
@@ -1376,6 +1424,23 @@ impl Checker {
         allowed: Rc<Value>,
         usage: &mut Usage,
         in_type: bool,
+    ) {
+        self.leave_key_of(ctx, node, (key, name), allowed, usage, in_type, None);
+    }
+
+    /// [`Self::leave_key`], for an argument of a handler's clause, whose
+    /// grade is its operation's: `operation` names it, and its parameter,
+    /// for what a complaint says to do.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn leave_key_of(
+        &mut self,
+        ctx: &Ctx,
+        node: NodeId,
+        (key, name): (Option<usize>, &str),
+        allowed: Rc<Value>,
+        usage: &mut Usage,
+        in_type: bool,
+        operation: Option<(String, String)>,
     ) {
         let used = usage.take(key);
         // a value of a linear type is used at most once, whatever its
@@ -1407,7 +1472,7 @@ impl Checker {
         }
         let used = self.quote(ctx.lvl, used.into_value());
         let allowed = self.quote(ctx.lvl, allowed);
-        self.error(node, TypeErrorKind::UsageMismatch { name: name.to_string(), used, allowed, in_type });
+        self.error(node, TypeErrorKind::UsageMismatch { name: name.to_string(), used, allowed, in_type, operation });
     }
 
     // -----------------------------------------------------------------------
@@ -2544,41 +2609,9 @@ impl Checker {
             // a lambda gets its binder's type and grade from the expected Pi
             (TermKind::Lam(x, ann, ty_ann, body), Value::Pi { grade: pi_grade, in_type: pi_in_type, dom, cod, .. }) => {
                 if let Some(ty_ann) = ty_ann {
-                    let (_, ann_v) = self.check_type(ctx, ty_ann);
-                    // (one the expected type is stuck on a meta for, `Token ?s ?d`,
-                    // is asked again once more is known)
-                    if !self.unify(ctx.lvl, ann_v.clone(), dom.clone()) && !self.postpone(ctx, &ann_v, dom, ty_ann.id) {
-                        let expected = self.quote(ctx.lvl, dom.clone());
-                        let given = self.quote(ctx.lvl, ann_v);
-                        self.error(ty_ann.id, TypeErrorKind::BinderMismatch { expected, given });
-                    }
+                    self.written_type(ctx, ty_ann, dom);
                 }
-                // If the binder's written grade disagrees with the type, say
-                // so once, and then hold the body to what was *written*: that
-                // is what its author counted against, so it avoids a second,
-                // derivative complaint.
-                let mut allowed = pi_grade.clone();
-                if let Some(ann) = ann {
-                    let mut written = vec![(&ann.subject, pi_grade, true)];
-                    written.extend(ann.in_type.as_ref().map(|r| (r, pi_in_type, false)));
-                    for (term, wanted, is_subject) in written {
-                        let (_, given) = self.check_grade(ctx, term);
-                        if self.unify(ctx.lvl, given.clone(), wanted.clone()) {
-                            continue;
-                        }
-                        let name = x.text.clone();
-                        let expected = self.quote(ctx.lvl, wanted.clone());
-                        let kind = TypeErrorKind::BinderGradeMismatch {
-                            name,
-                            expected,
-                            given: self.quote(ctx.lvl, given.clone()),
-                        };
-                        self.error(nid, kind);
-                        if is_subject {
-                            allowed = given;
-                        }
-                    }
-                }
+                let allowed = self.written_grades(ctx, nid, x, ann.as_ref(), pi_grade, pi_in_type);
                 let name = x.text.clone();
                 let ctx2 = ctx.bind(Some(x), &name, dom.clone()).graded(&allowed);
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
