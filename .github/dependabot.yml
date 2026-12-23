@@ -1,0 +1,39 @@
+# Pull requests that move what Idyll's builds depend on: the actions the
+# workflows run (pinned by commit, with the tag beside it), the crates of each
+# of the three Rust workspaces, and the VS Code extension's npm packages. Each
+# goes through `ci` like any other pull request; minor and patch updates of
+# an ecosystem come together in one.
+#
+# The Rust toolchain itself is rust-toolchain.toml's, moved by hand.
+
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/build"
+      - "/.github/actions/setup"
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: cargo
+    directories:
+      - "/compiler"
+      - "/idyll-driver"
+      - "/idyll-eval"
+    schedule:
+      interval: weekly
+    groups:
+      crates:
+        update-types: [minor, patch]
+
+  - package-ecosystem: npm
+    directory: "/editors/vscode"
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        update-types: [minor, patch]

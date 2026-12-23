@@ -37,12 +37,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          token: ${{ github.token }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - working-directory: compiler
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --locked --workspace --no-fail-fast
 
   # (these two apart from that one: together they outlast what the merge queue
   # waits for a check, an hour)
@@ -51,34 +51,34 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          token: ${{ github.token }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - working-directory: idyll-driver
-        run: cargo test --no-fail-fast
+        run: cargo test --locked --no-fail-fast
 
   eval:
     name: The reference interpreter
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          token: ${{ github.token }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - working-directory: idyll-eval
-        run: cargo test --release --no-fail-fast
+        run: cargo test --locked --release --no-fail-fast
 
   cut-corpus:
     name: The Cut corpus (Glade and Silo)
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
-          token: ${{ github.token }}
+          persist-credentials: false
+      - uses: ./.github/actions/setup
       - name: Glade
         run: python3 scripts/cut-corpus.py cut-corpus glade
       - name: Silo
@@ -89,7 +89,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - working-directory: editors/vscode
         run: node --test test/resolve.test.js test/arguments.test.js
 

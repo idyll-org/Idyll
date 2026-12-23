@@ -29,7 +29,7 @@ idyllic-span.workspace = true
 idyllic-typecheck.workspace = true
 clap.workspace = true
 idyllic-world.workspace = true
-postcard = { version = "1.1.3", features = ["use-std"] }
+postcard = { version = "1.1.3", default-features = false, features = ["use-std"] }
 # The reference interpreter, which runs derives written in Idyll while a
 # package is compiled (src/derive.rs, docs/ELAB.md)
 idyll-eval = { path = "../../idyll-eval" }
