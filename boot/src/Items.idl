@@ -412,9 +412,9 @@ endsInType _ = False
 -- function type is as large as its domain and its codomain, and one over
 -- `Type` lives in `Type 1`.
 quantifiesOverType : (t : Term) -> Bool
-quantifiesOverType (TPi x i g dom cod) = if endsInType dom then True else if quantifiesOverType dom then True else quantifiesOverType cod
-quantifiesOverType (TEff ty row) = quantifiesOverType ty
-quantifiesOverType (TApp f (TBox r)) = quantifiesOverType f
+quantifiesOverType (Pi x i g dom cod) = if endsInType dom then True else if quantifiesOverType dom then True else quantifiesOverType cod
+quantifiesOverType (Term.Eff ty row) = quantifiesOverType ty
+quantifiesOverType (App f (Box r)) = quantifiesOverType f
 quantifiesOverType _ = False
 
 -- `0..1`: a record may be dropped by reading one field.
