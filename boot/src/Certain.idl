@@ -33,17 +33,17 @@ use Std.String as S
 -- Where a continuation takes what it is given: a binder of this
 -- representation, the result of the `def` being looked at, or somewhere
 -- not seen from here (what a method gives back).
-data Dest = DKnown Rep | DResult | DElsewhere
+data Dest = Known Rep | Result | Elsewhere
 
-use Dest (DKnown, DElsewhere)
+use Dest (Known, Elsewhere)
 
 -- What a `def` gives its continuation: something held so; a pointer, made
 -- where it is given (no variable); whatever another gives, its
 -- representation variables being these; or something not seen from here,
 -- what a closure gives back.
-data Given = GRep Rep | GMade Rep | GOf Symbol (Map String Rep) | GUnseen
+data Given = Rep Rep | Made Rep | Of Symbol (Map String Rep) | Unseen
 
-use Given (GMade, GOf, GUnseen)
+use Given (Made, Of, Unseen)
 
 -- What is in scope: the variables, the continuations, and what `halt`
 -- takes, in a `val`.
@@ -131,7 +131,7 @@ givesOf : (c : Ck) -> (ds : List Def) -> () ! Checks
 givesOf c Nil = ()
 givesOf c (d :: rest) =
   let _ = enter c d in
-  let env = Scope { scVars = bndsInto d.dfParams M.empty, scConts = firstCont d Dest.DResult, scHalt = Nothing } in
+  let env = Scope { scVars = bndsInto d.dfParams M.empty, scConts = firstCont d Dest.Result, scHalt = Nothing } in
   let flows = newRef Nil in
   let before = getRef c.ccErrors in
   let _ = statement c d.dfBody env flows in
@@ -145,7 +145,7 @@ eachDef c p (d :: rest) =
   let _ = enter c d in
   -- (the entry's is what is printed)
   let entry = (case p.pgEntry of { Just e -> symbolText e == symbolText d.dfSymbol; Nothing -> False }) in
-  let dest = (if entry and p.pgAnswerStr then DKnown QStr else Dest.DResult) in
+  let dest = (if entry and p.pgAnswerStr then Known QStr else Dest.Result) in
   let env = Scope { scVars = bndsInto d.dfParams M.empty, scConts = firstCont d dest, scHalt = Nothing } in
   let _ = statement c d.dfBody env (newRef Nil) in
   eachDef c p rest
@@ -266,7 +266,7 @@ producers c (p :: rest) env = let _ = producer c p env in producers c rest env
 eachMethod : (c : Ck) -> (ms : List Method) -> (env : Scope) -> () ! Checks
 eachMethod c Nil env = ()
 eachMethod c (m :: rest) env =
-  let inner = { env | scVars = bndsInto m.mtParams env.scVars, scConts = contsInto m.mtConts DElsewhere env.scConts } in
+  let inner = { env | scVars = bndsInto m.mtParams env.scVars, scConts = contsInto m.mtConts Elsewhere env.scConts } in
   let _ = statement c m.mtBody inner (newRef Nil) in
   eachMethod c rest env
 
@@ -348,15 +348,15 @@ givenEach c to args params is env = ()
 -- Where what a computation gives goes: straight to what takes it.
 destOf : (k : Consumer) -> (env : Scope) -> Dest
 destOf k env = case k of
-  KMuTilde x s -> DKnown x.bnRep
-  KCase arms -> DKnown QPtr
-  Consumer.KMethod m args conts -> DKnown QPtr
-  KHalt -> (case env.scHalt of { Just r -> DKnown r; Nothing -> DElsewhere })
-  Consumer.KVar j -> (case M.lookup j env.scConts of { Just d -> d; Nothing -> DElsewhere })
+  KMuTilde x s -> Known x.bnRep
+  KCase arms -> Known QPtr
+  Consumer.KMethod m args conts -> Known QPtr
+  KHalt -> (case env.scHalt of { Just r -> Known r; Nothing -> Elsewhere })
+  Consumer.KVar j -> (case M.lookup j env.scConts of { Just d -> d; Nothing -> Elsewhere })
 
 toResult : (k : Consumer) -> (env : Scope) -> Bool
 toResult k env = case k of
-  Consumer.KVar j -> (case M.lookup j env.scConts of { Just Dest.DResult -> True; _ -> False })
+  Consumer.KVar j -> (case M.lookup j env.scConts of { Just Dest.Result -> True; _ -> False })
   _ -> False
 
 push : (flows : Ref (List Given)) -> (g : Given) -> () ! Checks
@@ -369,7 +369,7 @@ give c p held k env flows =
   let _ = (case (p, k) of
     (Just q, KMuTilde x s) -> seenAsAny c p held x.bnRep "what is bound"
     (Just q, Consumer.KVar j) -> (case M.lookup j env.scConts of
-      Just (DKnown want) -> seenAsAny c p held want ("what `" ++ j ++ "` takes")
+      Just (Known want) -> seenAsAny c p held want ("what `" ++ j ++ "` takes")
       _ -> ())
     _ -> ()) in
   let check = (\(want : Rep) (what : String) -> (case (held, unit) of
@@ -379,16 +379,16 @@ give c p held k env flows =
     Consumer.KVar j -> (case M.lookup j env.scConts of
       -- (one at a representation variable may be given what that is known
       -- to be in the alternative it comes from)
-      Just (DKnown want) -> (case (want, held) of
+      Just (Known want) -> (case (want, held) of
         (QVar a, Just h) -> if repEq h QAny then check want ("what `" ++ j ++ "` takes") else ()
         _ -> check want ("what `" ++ j ++ "` takes"))
-      Just Dest.DResult ->
+      Just Dest.Result ->
         let made = (case p of { Nothing -> False; Just (Producer.PVar x) -> False; _ -> True }) in
         let h = (if unit then Just Rep.QUnit else held) in
         (case h of
-          Just r -> push flows (if made then GMade r else Given.GRep r)
+          Just r -> push flows (if made then Made r else Given.Rep r)
           Nothing -> ())
-      Just DElsewhere -> ()
+      Just Elsewhere -> ()
       -- (a resumption is held, and so is a continuation never)
       Nothing -> wrong c ("the continuation `" ++ j ++ "` is not bound"))
     KHalt -> (case env.scHalt of
@@ -414,7 +414,7 @@ give c p held k env flows =
 methodConts : (c : Ck) -> (ks : List Consumer) -> (env : Scope) -> (flows : Ref (List Given)) -> () ! Checks
 methodConts c Nil env flows = ()
 methodConts c (k :: rest) env flows =
-  let _ = (if toResult k env then push flows GUnseen else ()) in
+  let _ = (if toResult k env then push flows Unseen else ()) in
   let _ = give c Nothing Nothing k env flows in
   methodConts c rest env flows
 
@@ -466,10 +466,10 @@ resultsOf : (c : Ck) -> (flows : List Given) -> (is : Map String Rep) -> (seen :
 resultsOf c Nil is seen = Nil
 resultsOf c (g :: rest) is seen =
   let here = (case g of
-    Given.GRep r -> (Just (put r is), False) :: Nil
-    GMade r -> (Just (put r is), True) :: Nil
-    GUnseen -> (Nothing, False) :: Nil
-    GOf h theirs -> results c h (putAll (M.toList theirs) is M.empty) seen) in
+    Given.Rep r -> (Just (put r is), False) :: Nil
+    Made r -> (Just (put r is), True) :: Nil
+    Unseen -> (Nothing, False) :: Nil
+    Of h theirs -> results c h (putAll (M.toList theirs) is M.empty) seen) in
   V.appendL here (resultsOf c rest is seen)
 
 putAll : (ps : List (String, Rep)) -> (is : Map String Rep) -> (acc : Map String Rep) -> Map String Rep
@@ -501,7 +501,7 @@ statement c s env flows = case s of
       Just r -> Just (if V.lengthL conts > 1 then Rep.QUnit else r)
       Nothing -> Nothing) in
     let _ = (case gives of
-      Nothing -> if anyToResult conts env then push flows GUnseen else ()
+      Nothing -> if anyToResult conts env then push flows Unseen else ()
       Just r -> ()) in
     giveAll c gives conts env flows
   SPerform op args k -> (case M.lookup (symbolText op) c.ccOps of
@@ -516,7 +516,7 @@ statement c s env flows = case s of
     let _ = (case h.hdRet of
       (x, k, body) -> statement c body { env | scVars = M.insert x.bnName x.bnRep env.scVars, scConts = M.insert k dest env.scConts } flows) in
     let _ = (case h.hdRet of
-      (x, k, body) -> statement c h.hdBody { env | scConts = M.insert h.hdBodyCont (DKnown x.bnRep) env.scConts } flows) in
+      (x, k, body) -> statement c h.hdBody { env | scConts = M.insert h.hdBodyCont (Known x.bnRep) env.scConts } flows) in
     give c Nothing Nothing h.hdCont env flows
   SError e -> ()
 
@@ -530,7 +530,7 @@ anyToResult (k :: rest) env = toResult k env or anyToResult rest env
 callConts : (c : Ck) -> (f : Symbol) -> (is : Map String Rep) -> (ks : List Consumer) -> (env : Scope) -> (flows : Ref (List Given)) -> () ! Checks
 callConts c f is Nil env flows = ()
 callConts c f is (k :: rest) env flows =
-  let _ = (if toResult k env then push flows (GOf f is) else callCont c f is k env flows) in
+  let _ = (if toResult k env then push flows (Of f is) else callCont c f is k env flows) in
   callConts c f is rest env flows
 
 callCont : (c : Ck) -> (f : Symbol) -> (is : Map String Rep) -> (k : Consumer) -> (env : Scope) -> (flows : Ref (List Given)) -> () ! Checks
@@ -543,7 +543,7 @@ callCont c f is k env flows =
   -- what that is is worked out as the program runs)
   let wants = (case k of
     KMuTilde x s -> Just x.bnRep
-    Consumer.KVar j -> (case M.lookup j env.scConts of { Just (DKnown r) -> Just r; _ -> Nothing })
+    Consumer.KVar j -> (case M.lookup j env.scConts of { Just (Known r) -> Just r; _ -> Nothing })
     _ -> Nothing) in
   let _ = (case wants of
     Just w -> seenAsAny c Nothing asAny w ("what takes what " ++ symbolText f ++ " gives")
