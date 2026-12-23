@@ -28,20 +28,20 @@ use Std.String as S
 -- resumption of a clause of this operation, under this handler; a
 -- descriptor; for a continuation, something held so, or that it is not
 -- known how.
-data Thing = TObject Int | TResume Symbol Int | TDesc Rep | THeld (Maybe Rep)
+data Thing = Object Int | Resume Symbol Int | Desc Rep | Held (Maybe Rep)
 
 use Thing.*
 
 thingKey : (t : Thing) -> String ! Div
 thingKey t = case t of
-  TObject o -> "o" ++ showInt o
-  TResume op h -> "r" ++ showInt h ++ " " ++ symbolText op
-  TDesc r -> "d" ++ repText r
-  THeld (Just r) -> "h" ++ repText r
-  THeld Nothing -> "h-"
+  Object o -> "o" ++ showInt o
+  Resume op h -> "r" ++ showInt h ++ " " ++ symbolText op
+  Desc r -> "d" ++ repText r
+  Held (Just r) -> "h" ++ repText r
+  Held Nothing -> "h-"
 
 isHeld : (t : Thing) -> Bool
-isHeld (THeld h) = True
+isHeld (Held h) = True
 isHeld t = False
 
 -- `<recv | name(args; k)>`, in `at`: where what it gives goes, and how
@@ -206,14 +206,14 @@ producer f p = case p of
       Producer.PChar c -> (at, Just Rep.QChar)
       Producer.PBool b -> (at, Just Rep.QBool)
       Producer.PUnit -> (at, Just Rep.QUnit)
-      Producer.PDesc r -> let _ = put f at (TDesc r) in (at, Just Rep.QDesc)
+      Producer.PDesc r -> let _ = put f at (Desc r) in (at, Just Rep.QDesc)
       PCon c args -> let _ = eachField f c args 0 in (at, Just QPtr)
       PTuple args -> let _ = eachTuple f args 0 in (at, Just QPtr)
       Producer.PArray args -> let _ = eachStored f args in (at, Just QPtr)
       PCocase ms ->
         let o = M.size (getRef f.fwObjects) in
         let _ = setRef f.fwObjects (M.insert o ms (getRef f.fwObjects)) in
-        let _ = put f at (TObject o) in
+        let _ = put f at (Object o) in
         let _ = eachMethod f ms in
         (at, Just QPtr)
       _ -> (at, Nothing))
@@ -279,7 +279,7 @@ give f from held gives k = case k of
   Consumer.KVar j ->
     let to = place f (pCont j) in
     let _ = goesTo f from to gives in
-    let _ = (if gives then () else put f to (THeld held)) in
+    let _ = (if gives then () else put f to (Held held)) in
     Nothing
   KHalt -> (case getRef f.fwHalt of
     Just to -> let _ = goesTo f from to False in Nothing
@@ -409,7 +409,7 @@ eachClause f (c :: rest) gives handle =
   let _ = clauseParams f c.clOp c.clParams 0 in
   let r = place f (pVar c.clResumption) in
   let _ = hold f c.clResumption QPtr in
-  let _ = put f r (TResume c.clOp handle) in
+  let _ = put f r (Resume c.clOp handle) in
   let k = place f (pCont c.clCont) in
   let _ = goesTo f k gives True in
   let _ = statement f c.clBody in
@@ -433,14 +433,14 @@ called f site t = case siteAt f site of
   Just s ->
     let args = firstsOf s.siArgs in
     (case t of
-      TObject o -> (case methodNamed s.siName (M.getOr Nil o (getRef f.fwObjects)) of
+      Object o -> (case methodNamed s.siName (M.getOr Nil o (getRef f.fwObjects)) of
         Nothing -> ()
         Just m ->
           let _ = paramsTo f args m.mtParams in
           (case m.mtConts of
             k :: rest -> goesTo f (place f (pCont k)) s.siGives True
             Nil -> ()))
-      TResume op handle ->
+      Resume op handle ->
         let to = place f (pGives op) in
         let _ = allTo f args to in
         (case M.lookup handle (getRef f.fwHandles) of
@@ -490,7 +490,7 @@ ways f r deep = case r of
 
 waysOf : (f : Fw) -> (ts : List Thing) -> (deep : Int) -> (acc : List Rep) -> Maybe (List Rep) ! Checks
 waysOf f Nil deep acc = Just acc
-waysOf f (TDesc r :: rest) deep acc =
+waysOf f (Desc r :: rest) deep acc =
   let more = (if deep > 8 then Nothing else ways f r (deep + 1)) in
   (case more of
     Nothing -> Nothing
@@ -581,14 +581,14 @@ siteWrong f s =
 
 objectsCalled : (f : Fw) -> (name : String) -> (ts : List Thing) -> List Method ! Checks
 objectsCalled f name Nil = Nil
-objectsCalled f name (TObject o :: rest) = (case methodNamed name (M.getOr Nil o (getRef f.fwObjects)) of
+objectsCalled f name (Object o :: rest) = (case methodNamed name (M.getOr Nil o (getRef f.fwObjects)) of
   Just m -> m :: objectsCalled f name rest
   Nothing -> objectsCalled f name rest)
 objectsCalled f name (t :: rest) = objectsCalled f name rest
 
 resumedTakes : (f : Fw) -> (ts : List Thing) -> List Rep ! Checks
 resumedTakes f Nil = Nil
-resumedTakes f (TResume op h :: rest) = (case M.lookup (symbolText op) f.fwOps of
+resumedTakes f (Resume op h :: rest) = (case M.lookup (symbolText op) f.fwOps of
   Just r -> r :: resumedTakes f rest
   Nothing -> resumedTakes f rest)
 resumedTakes f (t :: rest) = resumedTakes f rest
@@ -638,7 +638,7 @@ wantWrong f s = case (case s.siWants of { Just b -> ways f b.bnRep 0; Nothing ->
 
 heldThings : (ts : List Thing) -> List (Maybe Rep)
 heldThings Nil = Nil
-heldThings (THeld h :: rest) = h :: heldThings rest
+heldThings (Held h :: rest) = h :: heldThings rest
 heldThings (t :: rest) = heldThings rest
 
 heldWays : (f : Fw) -> (hs : List (Maybe Rep)) -> (acc : List Rep) -> Maybe (List Rep) ! Checks
