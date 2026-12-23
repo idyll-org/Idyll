@@ -19,7 +19,7 @@
 //! never charged for its *types*: signatures, annotations and grades are
 //! elaborated for their meaning and their usage dropped.
 
-use super::core::{self, lit_builtin, Core, Level, Lvl, MetaVar, Note};
+use super::core::{self, lit_builtin, CoMethod, Core, Level, Lvl, MetaVar, Note};
 use super::value::{vvar, Closure, Elim, Poly, VTy, Value};
 use super::positivity::{DataShape, Field, Part};
 use super::matching::mentions;
@@ -1774,7 +1774,7 @@ impl Checker {
                     }
                     if let Some(unique) = *unique {
                         let name = b.name.text.clone();
-                        views.push(self.without_div_lambdas(&core));
+                        views.push(self.without_div_parts(&core));
                         members.push((unique, core.clone()));
                         let local = self.lets > 0;
                         self.rec_defs.push(RecDef { unique, name, lvl: ctx_rec.lvl, core, local, from: self.local_from, ty: None });
@@ -1815,9 +1815,8 @@ impl Checker {
                 let vouched = own.iter().all(|u| u.is_some_and(|u| self.terminating.contains(&u) && !self.hints.contains(&u)));
                 // (and there is nothing to say of a group that says it may not
                 // end, all of it)
-                let group: HashSet<usize> = members.iter().map(|(u, _)| *u).collect();
                 let silent = members.iter().all(|(u, core)| {
-                    named.iter().any(|(v, _, _, ty)| v == u && self.declares_div_in(ctx_rec.lvl, ty.clone(), core, &group))
+                    named.iter().any(|(v, _, _, ty)| v == u && self.declares_div(ctx_rec.lvl, ty.clone(), super::termination::arity(core)))
                 });
                 // (nor of one found wrong already: the program is not run,
                 // and its bodies need not be what its types say)
@@ -1828,8 +1827,9 @@ impl Checker {
                     false => Some(self.ends(&ctx_rec, &members)),
                 };
                 // What is called only inside a lambda whose type says `!
-                // Div` is called only where `Div` is allowed: the group may
-                // still be seen to end without it. (Not to unfold, though:
+                // Div`, or a method whose destructor's does, is called only
+                // where `Div` is allowed: the group may still be seen to end
+                // without it. (Not to unfold, though:
                 // it is ended only as far as what calls it can tell, and
                 // a type that unfolded it would go on unfolding what is
                 // in that lambda for ever.)
@@ -1868,40 +1868,61 @@ impl Checker {
         }
     }
 
-    /// `core` as the termination check sees it, if it has a lambda whose own
-    /// type says `! Div` (`tail = \u -> nats (n + 1)`, a `tail : () ->
-    /// Stream ! Div`): with what each such lambda does left out. Its body
-    /// runs only where it is applied, and applying it has the effect `Div`,
-    /// which whatever applies it has to say, all the way out to where a
-    /// signature allows it: so a call there is made only where something
-    /// says it may not end. `None` if there is no such lambda in it.
-    pub(super) fn without_div_lambdas(&self, core: &Rc<Core>) -> Option<Rc<Core>> {
-        let (lambdas, _) = &self.div_lambdas;
-        if lambdas.is_empty() {
+    /// `core` as the termination check sees it, if it has a part that runs
+    /// only where something says `! Div` (see [`DivPart`]): with what each
+    /// such part does left out. A lambda's body runs only where it is
+    /// applied, and applying it has the effect `Div`, which whatever applies
+    /// it has to say, all the way out to where a signature allows it; and so
+    /// does a method's, which runs only where its destructor observes the
+    /// value. So a call there is made only where something says it may not
+    /// end. `None` if there is no such part in it.
+    pub(super) fn without_div_parts(&self, core: &Rc<Core>) -> Option<Rc<Core>> {
+        let (parts, _) = &self.div_parts;
+        if parts.is_empty() {
             return None;
         }
         // (each part once, as it may be shared)
         let mut any = false;
-        core.each_node(&mut |c| any |= lambdas.contains(&Rc::as_ptr(c)));
+        core.each_node(&mut |c| any |= parts.contains_key(&Rc::as_ptr(c)));
         if !any {
             return None;
         }
-        Some(core.transform(0, &|c, _| {
-            if !lambdas.contains(&Rc::as_ptr(c)) {
-                return None;
-            }
+        Some(self.emptied_div_parts(core))
+    }
+
+    fn emptied_div_parts(&self, core: &Rc<Core>) -> Rc<Core> {
+        let (parts, _) = &self.div_parts;
+        core.transform(0, &|c, _| match parts.get(&Rc::as_ptr(c))? {
             // (its binder kept, as how many arguments a definition takes
             // is counted by its lambdas)
-            let mut lam = c;
-            let mut notes = Vec::new();
-            while let Core::Runtime(note, inner) = &**lam {
-                notes.push(note.clone());
-                lam = inner;
+            DivPart::Lambda => Some(emptied_under(c, 1)),
+            DivPart::Methods(which) => {
+                let mut c = c;
+                let mut notes = Vec::new();
+                while let Core::Runtime(note, inner) = &**c {
+                    notes.push(note.clone());
+                    c = inner;
+                }
+                let Core::Cocase(ms) = &**c else { return None };
+                let ms = ms
+                    .iter()
+                    .map(|m| match which.iter().find(|(d, _)| *d == m.dtor) {
+                        Some((_, lambdas)) => CoMethod { body: emptied_under(&m.body, *lambdas), ..m.clone() },
+                        None => CoMethod { body: self.emptied_div_parts(&m.body), ..m.clone() },
+                    })
+                    .collect();
+                let emptied = Rc::new(Core::Cocase(Rc::new(ms)));
+                Some(notes.into_iter().rev().fold(emptied, |c, note| Rc::new(Core::Runtime(note, c))))
             }
-            let Core::Lam(x, _) = &**lam else { return None };
-            let emptied = Rc::new(Core::Lam(x.clone(), Rc::new(Core::Lit(Lit::Unit))));
-            Some(notes.into_iter().rev().fold(emptied, |c, note| Rc::new(Core::Runtime(note, c))))
-        }))
+        })
+    }
+
+    /// Note a part of the top-level definition being checked that runs only
+    /// where something says `! Div` (see [`Checker::without_div_parts`]).
+    pub(super) fn note_div_part(&mut self, c: &Rc<Core>, part: DivPart) {
+        if self.div_parts.0.insert(Rc::as_ptr(c), part).is_none() {
+            self.div_parts.1.push(c.clone());
+        }
     }
 
     /// Whether a type says `! Div` where a call with `arity` arguments gets
@@ -1930,74 +1951,6 @@ impl Checker {
         }
     }
 
-    /// The same, of a definition `core` of the group `group`, or else
-    /// whether it is a `cocase` (under its lambdas) each of whose methods
-    /// that calls the group may: its destructor's type says `! Div` where
-    /// the method's own lambdas get to. `(from n).Tail = from (n + 1)` at
-    /// `Tail : Stream a -> Stream a ! Div` says that observing the tail may
-    /// not end, and the head is still a value. (What Phase C of
-    /// docs/CODATA.md would see as productive, said for now in the type.)
-    pub(super) fn declares_div_in(&self, lvl: Lvl, ty: VTy, core: &Rc<Core>, group: &HashSet<usize>) -> bool {
-        let arity = super::termination::arity(core);
-        self.declares_div(lvl, ty.clone(), arity) || self.observes_div(lvl, ty, core, group)
-    }
-
-    fn observes_div(&self, lvl: Lvl, mut ty: VTy, core: &Rc<Core>, group: &HashSet<usize>) -> bool {
-        let (arity, mut body) = super::termination::lambdas_and_body(core);
-        for given in 0..arity {
-            let forced = self.force(ty);
-            let Value::Pi { name, cod, .. } = &*forced else { return false };
-            ty = self.split_comp(self.apply(cod, vvar(lvl + given, name.clone()))).0;
-        }
-        while let Core::Runtime(_, inner) = &**body {
-            body = inner;
-        }
-        let Core::Cocase(ms) = &**body else { return false };
-        let Some((_, params)) = self.codata_of(ty) else { return false };
-        let at = lvl + arity;
-        let env = (0..at).fold(super::value::Env::default(), |e, l| e.push(vvar(l, "_")));
-        // (one that calls none of them has nothing to say)
-        let mut any = false;
-        let all = ms.iter().all(|m| {
-            let mut calls = false;
-            m.body.each_node(&mut |c| calls |= matches!(&**c, Core::Opaque(u, _) if group.contains(u)));
-            if !calls {
-                return true;
-            }
-            any = true;
-            let mut ty = self.constants.get(&m.dtor).cloned().unwrap_or_else(|| Rc::new(Value::Error));
-            for p in &params {
-                ty = match &*self.force(ty) {
-                    Value::Pi { cod, .. } => self.apply(cod, p.clone()),
-                    _ => return false,
-                };
-            }
-            let itself = Rc::new(Value::Cocase(env.clone(), ms.clone()));
-            let Value::Pi { cod, .. } = &*self.force(ty) else { return false };
-            let (ty, row) = self.split_comp(self.apply(cod, itself));
-            self.row_parts(&row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)))
-                || self.declares_div_in(at, ty, &m.body, group)
-        });
-        any && all
-    }
-
-    /// The codata type `ty` is, and its parameters, if it is one.
-    pub(super) fn codata_of(&self, ty: VTy) -> Option<(usize, Vec<Rc<Value>>)> {
-        match &*self.force(ty) {
-            Value::Opaque(d, _, sp) if self.codatas.contains_key(d) => {
-                let params = sp
-                    .iter()
-                    .map(|e| match e {
-                        Elim::App(a) => Some(a.clone()),
-                        _ => None,
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Some((*d, params))
-            }
-            _ => None,
-        }
-    }
-
     /// The groups of a `let` block: what is defined there is local.
     fn enter_let(&mut self, ctx: &Ctx, groups: &[hir::BindGroup]) -> (Ctx, Vec<Pending>, Vec<LetWrap>) {
         self.lets += 1;
@@ -2014,7 +1967,7 @@ impl Checker {
             let outer: HashSet<MetaVar> = self.inferred.keys().copied().collect();
             if self.lets == 0 {
                 self.top_group = g.binds().iter().filter_map(|b| b.name.unique).collect();
-                self.div_lambdas = Default::default();
+                self.div_parts = Default::default();
             }
             let (next, p, w) = self.check_group(&ctx, g);
             self.settle_rest(&outer);
@@ -2761,12 +2714,12 @@ impl Checker {
                 let (cod_v, effects) = self.split_comp(self.apply(cod, vvar(ctx.lvl, name.clone())));
                 let (body_c, mut usage) = self.check(&ctx2, body, cod_v);
                 // (whether what it does may not end, which only running it
-                // with `Div` allowed does: see `without_div_lambdas`)
+                // with `Div` allowed does: see `without_div_parts`)
                 let div = self.row_parts(&effects).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
                 self.close_effects(&ctx2, nid, &mut usage, effects);
                 let lam = self.lam(ctx, name, &allowed, dom, body_c);
-                if div && self.div_lambdas.0.insert(Rc::as_ptr(&lam)) {
-                    self.div_lambdas.1.push(lam.clone());
+                if div {
+                    self.note_div_part(&lam, DivPart::Lambda);
                 }
                 self.leave_binder(&ctx2, nid, x, allowed, &mut usage, false);
                 (lam, usage)
@@ -3621,6 +3574,27 @@ fn mentions_level(c: &Rc<Core>, lvl: Lvl, p: &dyn Fn(Lvl) -> bool) -> bool {
         None
     });
     found.get()
+}
+
+/// A part of a definition that runs only where something says `! Div`
+/// (see [`Checker::without_div_parts`]).
+#[derive(Clone, Debug)]
+pub(super) enum DivPart {
+    /// a lambda whose own type says so
+    Lambda,
+    /// a `cocase` with methods whose destructors' types say so where they
+    /// get to: each by its destructor, with how many lambdas it starts with
+    Methods(Vec<(usize, usize)>),
+}
+
+/// `c` with what it does after its first `lambdas` lambdas left out: those
+/// lambdas kept, with the notes on them.
+fn emptied_under(c: &Rc<Core>, lambdas: usize) -> Rc<Core> {
+    match &**c {
+        Core::Runtime(note, inner) => Rc::new(Core::Runtime(note.clone(), emptied_under(inner, lambdas))),
+        Core::Lam(x, body) if lambdas > 0 => Rc::new(Core::Lam(x.clone(), emptied_under(body, lambdas - 1))),
+        _ => Rc::new(Core::Lit(Lit::Unit)),
+    }
 }
 
 /// What an application is of.

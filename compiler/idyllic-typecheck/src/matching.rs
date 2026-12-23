@@ -701,6 +701,7 @@ impl Checker {
             groups[i].push(p);
         }
         let mut methods: Vec<CoMethod> = Vec::new();
+        let mut div = Vec::new();
         let mut parts: Vec<Usage> = Vec::new();
         let mut missing = Vec::new();
         for (dtor, mut group) in dtors.iter().copied().zip(groups) {
@@ -737,13 +738,20 @@ impl Checker {
                 given == arity
             });
             let (args, arg_types) = (m.args.len(), m.arg_types.len());
-            let (body, mut usage) = self.tree(m, ctx, group, ty);
+            let (body, mut usage) = self.tree(m, ctx, group, ty.clone());
             m.args.truncate(args);
             m.arg_types.truncate(arg_types);
             if m.failed {
                 usage = Usage::unknown();
             }
-            // what observing it does is what its type says
+            // what observing it does is what its type says; and where that
+            // says `! Div`, what the method does after its own lambdas need
+            // not be seen to end (see `Checker::without_div_parts`)
+            let lambdas = super::termination::arity(&body);
+            let says_div = |c: &Checker, row: &VTy| c.row_parts(row).labels.iter().any(|(_, l)| matches!(**l, Value::LitTy(Builtin::Div)));
+            if (lambdas == 0 && says_div(self, &effects)) || self.declares_div(ctx.lvl, ty.clone(), lambdas) {
+                div.push((dtor, lambdas));
+            }
             self.close_effects(ctx, m.node, &mut usage, effects);
             if !std::mem::take(&mut m.absurd) {
                 parts.push(usage);
@@ -759,7 +767,11 @@ impl Checker {
         // (noted with its type, which nothing in it says, for whoever runs it
         // to know how what its methods give is held)
         let ty = self.quote(ctx.lvl, goal);
-        (Rc::new(Core::Runtime(Note::Has(ty), Rc::new(Core::Cocase(Rc::new(methods))))), usage)
+        let cocase = Rc::new(Core::Cocase(Rc::new(methods)));
+        if !div.is_empty() {
+            self.note_div_part(&cocase, super::elab::DivPart::Methods(div));
+        }
+        (Rc::new(Core::Runtime(Note::Has(ty), cocase)), usage)
     }
 
     fn too_many_patterns(&mut self, m: &mut Matcher, ctx: &Ctx, problems: &[Problem<'_>], goal: VTy) -> (Rc<Core>, Usage) {

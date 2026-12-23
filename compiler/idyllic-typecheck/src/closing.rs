@@ -317,8 +317,7 @@ impl Checker {
             return;
         }
         let Some((_, core)) = members.iter().find(|(u, _)| *u == unique) else { return };
-        let group: HashSet<usize> = members.iter().map(|(u, _)| *u).collect();
-        if !self.declares_div_in(lvl, ty.clone(), core, &group) {
+        if !self.declares_div(lvl, ty.clone(), super::termination::arity(core)) {
             self.error(node, TypeErrorKind::MayNotTerminate(name.to_string(), counted));
         }
     }

@@ -591,11 +591,6 @@ pub(super) fn arity(core: &Rc<Core>) -> usize {
     lambdas_of(core).0
 }
 
-/// How many lambdas a definition starts with, and what is under them.
-pub(super) fn lambdas_and_body(core: &Rc<Core>) -> (usize, &Rc<Core>) {
-    lambdas_of(core)
-}
-
 /// How many lambdas an elaborated term starts with, looking through the
 /// notes elaboration leaves on them, and what is under them.
 fn lambdas_of(mut c: &Rc<Core>) -> (usize, &Rc<Core>) {

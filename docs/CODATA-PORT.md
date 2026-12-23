@@ -199,12 +199,13 @@ others `compiler/idyllic-typecheck/src/core.rs` extends):
   function.
 - A projection `e.D` with `D` a destructor elaborates to that application
   (the renamer gives it the destructor's unique).
-- `declaresDiv`: a definition also says it may not end if, under its
-  lambdas, it is a `cocase` each of whose methods that calls the group
-  has a destructor whose type says `! Div` where the method's own lambdas
-  get to, and at least one does (`declares_div_in`, `observes_div`,
-  `codata_of` in `elab.rs`; used by `may_not_end` and by a group's
-  `silent` test). `(from n).Tail = from (n + 1)` at `Tail : Stream a ->
+- The view of a group phase 0 (#170) made, with what only a lambda whose
+  own type says `! Div` does left out, also leaves out what a `cocase`'s
+  method does when its destructor's type says `! Div` where the method's
+  own lambdas get to (`DivPart::Methods`, noted in `result_split` in
+  `matching.rs`, emptied by `without_div_parts` in `elab.rs`). A group not
+  seen to end is seen again with those left out, and accepted, opaque, if
+  it ends then: `(from n).Tail = from (n + 1)` at `Tail : Stream a ->
   Stream a ! Div` is accepted; the head is still a value.
 
 **`Elab.idl`, matching (`tree`, `intro`, `split` and around them).**

@@ -84,10 +84,13 @@ How it works:
   destructors' types after the value.
 - **Termination**: as before Phase C, a call under a destructor gets no
   credit for it, so corecursion needs `@terminating`, or a destructor
-  whose type says `! Div` (`Tail : Stream a -> Stream a ! Div`): a
-  definition whose methods that call it all have such a type is accepted
-  as saying it may not end, and the head is still a value. The walk of a
-  `cocase` is where Phase C's observation-depth slot will go.
+  whose type says `! Div` (`Tail : Stream a -> Stream a ! Div`). A method
+  whose destructor's type says so where the method's own lambdas get to
+  runs only where `Div` is allowed, as a lambda whose own type says so
+  does (phase 0, #170): the group is seen to end with what such methods
+  and lambdas do left out, and is accepted, opaque, if it does; the head
+  is still a value. The walk of a `cocase` is where Phase C's
+  observation-depth slot will go.
 - **Lowering**: a codata value is one Cut `cocase` with a method per
   destructor in declaration order; a projection is a method call. A
   method takes no parameters and one continuation; a destructor that takes
