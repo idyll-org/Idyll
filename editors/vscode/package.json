@@ -9,7 +9,8 @@
 		"url": "https://github.com/idyll-org/Idyll"
 	},
 	"categories": [
-		"Programming Languages"
+		"Programming Languages",
+		"Themes"
 	],
 	"engines": {
 		"vscode": "^1.75.0"
@@ -42,6 +43,18 @@
 				"language": "idyll",
 				"scopeName": "source.idyll",
 				"path": "./syntaxes/idyll.tmLanguage.json"
+			}
+		],
+		"themes": [
+			{
+				"label": "Idyll Dark",
+				"uiTheme": "vs-dark",
+				"path": "./themes/idyll-dark-color-theme.json"
+			},
+			{
+				"label": "Idyll Light",
+				"uiTheme": "vs",
+				"path": "./themes/idyll-light-color-theme.json"
 			}
 		],
 		"configuration": {
@@ -270,7 +283,7 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"scripts": {
-		"test": "node --test test/resolve.test.js test/arguments.test.js",
+		"test": "node --test test/resolve.test.js test/arguments.test.js test/themes.test.js",
 		"test:e2e": "node test/e2e/run.js"
 	},
 	"devDependencies": {
