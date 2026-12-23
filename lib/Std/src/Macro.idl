@@ -125,7 +125,8 @@ splitOn p ts = splitting p ts Nil
 @terminating
 splitting : String -> List TokenTree -> List TokenTree -> List (List TokenTree)
 splitting p Nil current = L.reverse current :: Nil
-splitting p (t :: rest) current = if isPunct p t then L.reverse current :: splitting p rest Nil else splitting p rest (t :: current)
+splitting p (t :: rest) current =
+  if isPunct p t then L.reverse current :: splitting p rest Nil else splitting p rest (t :: current)
 
 -- A token as it is written.
 @pub
@@ -174,13 +175,15 @@ escapeChar : Int -> Char -> String
 escapeChar q c =
   let
     k = charCode c
-  in if k == q or k == 92
+  in if k == q or (k == 92 or (q == 34 and k == 36))
     then "\\" ++ charString c
     else if k == 10
       then "\\n"
       else if k == 9
         then "\\t"
-        else if k < 32 or k == 127 then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16) else charString c
+        else if k < 32 or k == 127
+          then "\\x" ++ hexDigit (k / 16) ++ hexDigit (k % 16)
+          else charString c
 
 hexDigit : Int -> String
 hexDigit d = S.slice "0123456789ABCDEF" d (d + 1)
@@ -229,14 +232,19 @@ tokensOf x = toTokens x
 @terminating
 quoting : List TokenTree -> String
 quoting Nil = "Nil"
-quoting (Punct "$" at :: Word w wat :: rest) = "(Std.Macro.tokensOf " ++ w ++ " :: " ++ quoting rest ++ ")"
-quoting (Punct "$" at :: Group Paren inner gat :: rest) = "(Std.Macro.tokensOf (" ++ spaced inner ++ ") :: " ++ quoting rest ++ ")"
+quoting (Punct "$" at :: Word w wat :: rest) =
+  "(Std.Macro.tokensOf " ++ w ++ " :: " ++ quoting rest ++ ")"
+quoting (Punct "$" at :: Group Paren inner gat :: rest) =
+  "(Std.Macro.tokensOf (" ++ spaced inner ++ ") :: " ++ quoting rest ++ ")"
 quoting (t :: rest) = "((" ++ quotedTree t ++ " :: Nil) :: " ++ quoting rest ++ ")"
 
 @terminating
 quotedTree : TokenTree -> String
-quotedTree (Group d inner at) = "(Std.Macro.TokenTree.Group " ++ delimSource d ++ " (Std.Macro.quoted " ++ quoting inner ++ ") Std.Macro.Loc.Nowhere)"
-quotedTree (Laid items at) = "(Std.Macro.TokenTree.Laid " ++ listSource (L.map (\(item : List TokenTree) -> "(Std.Macro.quoted " ++ quoting item ++ ")") items) ++ " Std.Macro.Loc.Nowhere)"
+quotedTree (Group d inner at) =
+  "(Std.Macro.TokenTree.Group " ++ delimSource d ++ " (Std.Macro.quoted " ++ quoting inner ++ ") Std.Macro.Loc.Nowhere)"
+quotedTree (Laid items at) =
+  "(Std.Macro.TokenTree.Laid " ++ listSource (L.map (\(item : List TokenTree) ->
+    "(Std.Macro.quoted " ++ quoting item ++ ")") items) ++ " Std.Macro.Loc.Nowhere)"
 quotedTree t = tokenSource (placeless t)
 
 -- A token with no place.
@@ -284,18 +292,18 @@ parens ts = Group Paren ts Nowhere
 @pub
 data Datum
   = Sym String
-  | DStr String
-  | DInt Int
-  | DBool Bool
-  | DList (List Datum)
+  | Str String
+  | Int Int
+  | Bool Bool
+  | List (List Datum)
   -- named fields, in the order they were written
   | Rec (List (String, Datum))
   -- a constructor and what it was applied to
   | Tag String (List Datum)
   -- source, as tokens: what a macro that writes code later puts in
-  | DCode (List TokenTree)
+  | Code (List TokenTree)
 
-use Datum.*
+use Datum (Sym, Rec, Tag)
 
 -- What a macro may ask of the compiler while it runs.
 --
@@ -304,8 +312,7 @@ use Datum.*
 -- aside, the rest are expanded, and it is run again once something has. Only
 -- when nothing more can be defined is `Nothing` the answer.
 @pub
-effect Expand where
-  -- give up: reported at the call
+effect Expand where -- give up: reported at the call
   fail : {a : Type} -> String -> a
   -- give up: reported at a token's place
   failAt : {a : Type} -> Loc -> String -> a
@@ -327,42 +334,45 @@ instance Reflect Datum where
   fromDatum d = Ok d
 
 instance Reflect Int where
-  toDatum n = DInt n
-  fromDatum (DInt n) = Ok n
+  toDatum n = Datum.Int n
+  fromDatum (Datum.Int n) = Ok n
   fromDatum d = Err ("expected an Int, not " ++ describe d)
 
 instance Reflect String where
-  toDatum s = DStr s
-  fromDatum (DStr s) = Ok s
+  toDatum s = Datum.Str s
+  fromDatum (Datum.Str s) = Ok s
   fromDatum d = Err ("expected a String, not " ++ describe d)
 
 instance Reflect Bool where
-  toDatum b = DBool b
-  fromDatum (DBool b) = Ok b
+  toDatum b = Datum.Bool b
+  fromDatum (Datum.Bool b) = Ok b
   fromDatum d = Err ("expected a Bool, not " ++ describe d)
 
 instance Reflect a => Reflect (List a) where
-  toDatum xs = DList (L.map toDatum xs)
-  fromDatum (DList ds) = readAll ds
+  toDatum xs = Datum.List (L.map toDatum xs)
+  fromDatum (Datum.List ds) = readAll ds
   fromDatum d = Err ("expected a list, not " ++ describe d)
 
 instance Reflect a => Reflect (Maybe a) where
   toDatum Nothing = Tag "Nothing" Nil
   toDatum (Just x) = Tag "Just" (toDatum x :: Nil)
   fromDatum (Tag "Nothing" Nil) = Ok Nothing
-  fromDatum (Tag "Just" (d :: Nil)) = case fromDatum d of
-    Ok x -> Ok (Just x)
-    Err e -> Err e
+  fromDatum (Tag "Just" (d :: Nil)) =
+    case fromDatum d of
+      Ok x -> Ok (Just x)
+      Err e -> Err e
   fromDatum d = Err ("expected a Maybe, not " ++ describe d)
 
 @terminating
 readAll : {a : Type} -> {auto r : Reflect a} -> List Datum -> Result String (List a)
 readAll Nil = Ok Nil
-readAll (d :: rest) = case fromDatum d of
-  Err e -> Err e
-  Ok x -> (case readAll rest of
+readAll (d :: rest) =
+  case fromDatum d of
     Err e -> Err e
-    Ok xs -> Ok (x :: xs))
+    Ok x ->
+      (case readAll rest of
+        Err e -> Err e
+        Ok xs -> Ok (x :: xs))
 
 -- A value as a datum, and back: what `@derive(Reflect)` writes uses.
 @pub
@@ -377,7 +387,8 @@ readDatum d = fromDatum d
 -- read back, each constructor a `Tag` of its name and its fields.
 @pub
 deriveReflect : Data -> List Decl ! E.Elab
-deriveReflect d = Source (reflectInstance (E.dataName d) (paramNames (E.dataParams d)) (E.dataCtors d)) :: Nil
+deriveReflect d =
+  Source (reflectInstance (E.dataName d) (paramNames (E.dataParams d)) (E.dataCtors d)) :: Nil
 
 paramNames : List Param -> List String
 paramNames Nil = Nil
@@ -386,10 +397,12 @@ paramNames (Param x k :: rest) = x :: paramNames rest
 reflectInstance : String -> List String -> List Ctor -> String
 reflectInstance t ps ctors =
   let
-    head = case ps of
-      Nil -> t
-      _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
-  in "instance " ++ S.join "" (L.map (\(p : String) -> "Std.Macro.Reflect " ++ p ++ " => ") ps) ++ "Std.Macro.Reflect " ++ head ++ " where\n"
+    head =
+      case ps of
+        Nil -> t
+        _ -> "(" ++ t ++ " " ++ S.join " " ps ++ ")"
+  in "instance " ++ S.join "" (L.map (\(p : String) ->
+    "Std.Macro.Reflect " ++ p ++ " => ") ps) ++ "Std.Macro.Reflect " ++ head ++ " where\n"
     ++ S.join "" (L.map (toClause t) ctors)
     ++ S.join "" (L.map (fromClause t) ctors)
     ++ "  fromDatum other = Err (\"expected a " ++ t ++ ", not \" ++ Std.Macro.describe other)\n"
@@ -402,7 +415,10 @@ toClause t c =
   let
     n = L.length (E.ctorFields c)
     xs = fieldNames "x" 0 n
-  in "  toDatum (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) -> " " ++ x) xs) ++ ") = Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(x : String) -> "Std.Macro.datumOf " ++ x ++ " :: ") xs) ++ "Nil)\n"
+  in "  toDatum (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) ->
+    " " ++ x) xs) ++ ") = Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(x
+     : String) ->
+    "Std.Macro.datumOf " ++ x ++ " :: ") xs) ++ "Nil)\n"
 
 fromClause : String -> Ctor -> String
 fromClause t c =
@@ -410,34 +426,39 @@ fromClause t c =
     n = L.length (E.ctorFields c)
     ds = fieldNames "d" 0 n
     xs = fieldNames "x" 0 n
-  in "  fromDatum (Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(d : String) -> d ++ " :: ") ds) ++ "Nil)) = "
-    ++ reads ds xs ("Ok (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) -> " " ++ x) xs) ++ ")") ++ "\n"
+  in "  fromDatum (Std.Macro.Datum.Tag " ++ renderString (E.ctorName c) ++ " (" ++ S.join "" (L.map (\(d
+     : String) ->
+    d ++ " :: ") ds) ++ "Nil)) = "
+    ++ reads ds xs ("Ok (" ++ t ++ "." ++ E.ctorName c ++ S.join "" (L.map (\(x : String) ->
+      " " ++ x) xs) ++ ")") ++ "\n"
 
 -- Each datum read in turn, then `done`.
 @terminating
 reads : List String -> List String -> String -> String
-reads (d :: ds) (x :: xs) done = "(case Std.Macro.readDatum " ++ d ++ " of { Err e -> Err e; Ok " ++ x ++ " -> " ++ reads ds xs done ++ " })"
+reads (d :: ds) (x :: xs) done =
+  "(case Std.Macro.readDatum " ++ d ++ " of { Err e -> Err e; Ok " ++ x ++ " -> " ++ reads ds xs done ++ " })"
 reads ds xs done = done
 
 -- What a datum is, to say what was expected instead.
 @pub
 describe : Datum -> String
 describe (Sym s) = "the symbol " ++ s
-describe (DStr s) = "a String"
-describe (DInt n) = "an Int"
-describe (DBool b) = "a Bool"
-describe (DList ds) = "a list"
+describe (Datum.Str s) = "a String"
+describe (Datum.Int n) = "an Int"
+describe (Datum.Bool b) = "a Bool"
+describe (Datum.List ds) = "a list"
 describe (Rec fs) = "a record"
 describe (Tag t ds) = t
-describe (DCode ts) = "code"
+describe (Datum.Code ts) = "code"
 
 -- `lookup`, as a value of the macro's own type: an error if nothing is
 -- defined by that name, or what is is not one.
 @pub
 lookupAs : {a : Type} -> {auto r : Reflect a} -> String -> Result String a ! Expand
-lookupAs n = case lookup n of
-  Nothing -> Err ("nothing is defined as " ++ n)
-  Just d -> fromDatum d
+lookupAs n =
+  case lookup n of
+    Nothing -> Err ("nothing is defined as " ++ n)
+    Just d -> fromDatum d
 
 @pub
 defineAs : {a : Type} -> {auto r : Reflect a} -> String -> a -> () ! Expand
@@ -475,41 +496,59 @@ expanding
   -> (run : List TokenTree -> List TokenTree ! Expand)
   -> (input : List TokenTree)
   -> Expansion
-expanding settled scope first run input = case ran settled scope (\(u : ()) -> run input) first of
-  Ran ts ds ws n -> (case failIn ts of
-    Just (why, at) -> Failed at why
-    Nothing -> Answered ts ds ws n)
-  RanWaiting x -> Waiting x
-  RanFailed at why -> Failed at why
+expanding settled scope first run input =
+  case ran settled scope (\(u : ()) -> run input) first of
+    Ran ts ds ws n ->
+      (case failIn ts of
+        Just (why, at) -> Failed at why
+        Nothing -> Answered ts ds ws n)
+    Ran.Waiting x -> Waiting x
+    Ran.Failed at why -> Failed at why
 
 -- How a run of `body` under `Expand` ended: what it gave, what it defined,
 -- its warnings and the next fresh number; the name it waits on; or how it
 -- gave up.
 @pub
-data Ran (a : Type) = Ran a (List (String, String)) (List String) Int | RanWaiting String | RanFailed Loc String
+data Ran (a : Type)
+  = Ran a (List (String, String)) (List String) Int
+  | Waiting String
+  | Failed Loc String
 
-use Ran.*
+use Ran (Ran)
 
 -- `body`, run under `Expand`, with `fresh` names numbered from `first`: what
 -- a macro's own tests can run it with, as the compiler does.
 @pub
-ran : {a : Type} -> (settled : Bool) -> (scope : List (String, Datum)) -> (body : (u : ()) -> a ! Expand) -> (first : Int) -> Ran a
-ran settled scope body first = (handle body () with
-  return x -> \(n : Int) -> Ran x Nil Nil n
-  fail why k -> \(n : Int) -> RanFailed Nowhere why
-  failAt at why k -> \(n : Int) -> RanFailed at why
-  warn w k -> \(n : Int) -> (case k () n of
-    Ran x ds ws m -> Ran x ds (w :: ws) m
-    RanWaiting y -> RanWaiting y
-    RanFailed at why -> RanFailed at why)
-  fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)
-  lookup x k -> \(n : Int) -> (case find x scope of
-    Just d -> k (Just d) n
-    Nothing -> if settled then k Nothing n else RanWaiting x)
-  define x d k -> \(n : Int) -> (case k () n of
-    Ran y ds ws m -> Ran y ((x, datumSource d) :: ds) ws m
-    RanWaiting z -> RanWaiting z
-    RanFailed at why -> RanFailed at why)) first
+ran
+   : {a : Type}
+  -> (settled : Bool)
+  -> (scope : List (String, Datum))
+  -> (body : (u : ()) -> a ! Expand)
+  -> (first : Int)
+  -> Ran a
+ran settled scope body first =
+  (handle body () with
+    return x -> \(n : Int) -> Ran x Nil Nil n
+    fail why k -> \(n : Int) -> Ran.Failed Nowhere why
+    failAt at why k -> \(n : Int) -> Ran.Failed at why
+    warn w k ->
+      \(n : Int) ->
+        (case k () n of
+          Ran x ds ws m -> Ran x ds (w :: ws) m
+          Ran.Waiting y -> Ran.Waiting y
+          Ran.Failed at why -> Ran.Failed at why)
+    fresh s k -> \(n : Int) -> k (s ++ "'" ++ showInt n) (n + 1)
+    lookup x k ->
+      \(n : Int) ->
+        (case find x scope of
+          Just d -> k (Just d) n
+          Nothing -> if settled then k Nothing n else Ran.Waiting x)
+    define x d k ->
+      \(n : Int) ->
+        (case k () n of
+          Ran y ds ws m -> Ran y ((x, datumSource d) :: ds) ws m
+          Ran.Waiting z -> Ran.Waiting z
+          Ran.Failed at why -> Ran.Failed at why)) first
 
 @terminating
 failIn : List TokenTree -> Maybe (String, Loc)
@@ -527,13 +566,14 @@ find n ((m, d) :: rest) = if n == m then Just d else find n rest
 @terminating
 datumSource : Datum -> String
 datumSource (Sym s) = "(Std.Macro.Datum.Sym " ++ renderString s ++ ")"
-datumSource (DStr s) = "(Std.Macro.Datum.DStr " ++ renderString s ++ ")"
-datumSource (DInt n) = "(Std.Macro.Datum.DInt (" ++ intSource n ++ "))"
-datumSource (DBool b) = "(Std.Macro.Datum.DBool " ++ (if b then "True" else "False") ++ ")"
-datumSource (DList ds) = "(Std.Macro.Datum.DList " ++ listSource (L.map datumSource ds) ++ ")"
+datumSource (Datum.Str s) = "(Std.Macro.Datum.Str " ++ renderString s ++ ")"
+datumSource (Datum.Int n) = "(Std.Macro.Datum.Int (" ++ intSource n ++ "))"
+datumSource (Datum.Bool b) = "(Std.Macro.Datum.Bool " ++ (if b then "True" else "False") ++ ")"
+datumSource (Datum.List ds) = "(Std.Macro.Datum.List " ++ listSource (L.map datumSource ds) ++ ")"
 datumSource (Rec fs) = "(Std.Macro.Datum.Rec " ++ listSource (L.map fieldSource fs) ++ ")"
-datumSource (Tag t ds) = "(Std.Macro.Datum.Tag " ++ renderString t ++ " " ++ listSource (L.map datumSource ds) ++ ")"
-datumSource (DCode ts) = "(Std.Macro.Datum.DCode " ++ listSource (L.map tokenSource ts) ++ ")"
+datumSource (Tag t ds) =
+  "(Std.Macro.Datum.Tag " ++ renderString t ++ " " ++ listSource (L.map datumSource ds) ++ ")"
+datumSource (Datum.Code ts) = "(Std.Macro.Datum.Code " ++ listSource (L.map tokenSource ts) ++ ")"
 
 @terminating
 fieldSource : (String, Datum) -> String
@@ -549,16 +589,23 @@ intSource n = if n < 0 then "0 - " ++ showInt (0 - n) else showInt n
 @pub
 @terminating
 tokenSource : TokenTree -> String
-tokenSource (Word w at) = "(Std.Macro.TokenTree.Word " ++ renderString w ++ " " ++ locSource at ++ ")"
-tokenSource (Punct p at) = "(Std.Macro.TokenTree.Punct " ++ renderString p ++ " " ++ locSource at ++ ")"
+tokenSource (Word w at) =
+  "(Std.Macro.TokenTree.Word " ++ renderString w ++ " " ++ locSource at ++ ")"
+tokenSource (Punct p at) =
+  "(Std.Macro.TokenTree.Punct " ++ renderString p ++ " " ++ locSource at ++ ")"
 tokenSource (Str s at) = "(Std.Macro.TokenTree.Str " ++ renderString s ++ " " ++ locSource at ++ ")"
-tokenSource (Chr c at) = "(Std.Macro.TokenTree.Chr '" ++ escapeChar 39 c ++ "' " ++ locSource at ++ ")"
+tokenSource (Chr c at) =
+  "(Std.Macro.TokenTree.Chr '" ++ escapeChar 39 c ++ "' " ++ locSource at ++ ")"
 tokenSource (Num n at) = "(Std.Macro.TokenTree.Num (" ++ intSource n ++ ") " ++ locSource at ++ ")"
 tokenSource (Real x at) = "(Std.Macro.TokenTree.Real (" ++ display x ++ ") " ++ locSource at ++ ")"
-tokenSource (Group d ts at) = "(Std.Macro.TokenTree.Group " ++ delimSource d ++ " " ++ listSource (L.map tokenSource ts) ++ " " ++ locSource at ++ ")"
-tokenSource (Laid items at) = "(Std.Macro.TokenTree.Laid " ++ listSource (L.map (\(item : List TokenTree) -> listSource (L.map tokenSource item)) items) ++ " " ++ locSource at ++ ")"
+tokenSource (Group d ts at) =
+  "(Std.Macro.TokenTree.Group " ++ delimSource d ++ " " ++ listSource (L.map tokenSource ts) ++ " " ++ locSource at ++ ")"
+tokenSource (Laid items at) =
+  "(Std.Macro.TokenTree.Laid " ++ listSource (L.map (\(item : List TokenTree) ->
+    listSource (L.map tokenSource item)) items) ++ " " ++ locSource at ++ ")"
 tokenSource (Code s) = "(Std.Macro.TokenTree.Code " ++ renderString s ++ ")"
-tokenSource (Fail why at) = "(Std.Macro.TokenTree.Fail " ++ renderString why ++ " " ++ locSource at ++ ")"
+tokenSource (Fail why at) =
+  "(Std.Macro.TokenTree.Fail " ++ renderString why ++ " " ++ locSource at ++ ")"
 
 locSource : Loc -> String
 locSource (At a b) = "(Std.Macro.Loc.At " ++ showInt a ++ " " ++ showInt b ++ ")"
@@ -603,39 +650,55 @@ use Took.*
 -- The macro `name`, as its rules say.
 @pub
 rules : String -> List TokenTree -> List TokenTree -> List TokenTree ! Expand
-rules name block input = case block of
-  Laid items at :: Nil -> trying name (ruleList items) input
-  _ -> fail ("the rules of " ++ name ++ " are not a block")
+rules name block input =
+  case block of
+    Laid items at :: Nil -> trying name (ruleList items) input
+    _ -> fail ("the rules of " ++ name ++ " are not a block")
 
 @terminating
 ruleList : List (List TokenTree) -> List (List TokenTree, List TokenTree, Loc)
 ruleList Nil = Nil
-ruleList ((Group Paren pat at :: Punct "=>" arrow :: written) :: rest) = (pat, written, at) :: ruleList rest
-ruleList (bad :: rest) = (Nil, Fail "a rule is (pattern) => what it writes" (firstLoc bad) :: Nil, Nowhere) :: ruleList rest
+ruleList ((Group Paren pat at :: Punct "=>" arrow :: written) :: rest) =
+  (pat, written, at) :: ruleList rest
+ruleList (bad :: rest) =
+  (Nil, Fail "a rule is (pattern) => what it writes" (firstLoc bad) :: Nil, Nowhere) :: ruleList rest
 
 firstLoc : List TokenTree -> Loc
 firstLoc Nil = Nowhere
 firstLoc (t :: rest) = spanOf t
 
 @terminating
-trying : String -> List (List TokenTree, List TokenTree, Loc) -> List TokenTree -> List TokenTree ! Expand
+trying
+   : String
+  -> List (List TokenTree, List TokenTree, Loc)
+  -> List TokenTree
+  -> List TokenTree ! Expand
 trying name Nil input = fail ("no rule of " ++ name ++ " matches " ++ spaced input)
-trying name ((pat, written, at) :: rest) input = case matched (pieces pat) input of
-  Just (took, Nil) -> filled took written
-  _ -> trying name rest input
+trying name ((pat, written, at) :: rest) input =
+  case matched (pieces pat) input of
+    Just (took, Nil) -> filled took written
+    _ -> trying name rest input
 
 -- A pattern's tokens, read as pieces.
 @pub
 @terminating
 pieces : List TokenTree -> List Piece
 pieces Nil = Nil
-pieces (Punct "$" d :: Word x at :: Punct ":" c :: Word kind k :: rest) = Var x kind at :: pieces rest
+pieces (Punct "$" d :: Word x at :: Punct ":" c :: Word kind k :: rest) =
+  Var x kind at :: pieces rest
 pieces (Punct "$" d :: Word x at :: rest) = Var x "tt" at :: pieces rest
-pieces (Punct "$" d :: Group Paren inner at :: rest) = case rest of
-  Punct op o :: more -> if isOp op then Again (pieces inner) Nothing op :: pieces more else (case more of
-    Punct op2 o2 :: after -> if isOp op2 then Again (pieces inner) (Just (Punct op o)) op2 :: pieces after else Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest)
-    _ -> Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest))
-  _ -> Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest)
+pieces (Punct "$" d :: Group Paren inner at :: rest) =
+  case rest of
+    Punct op o :: more ->
+      if isOp op
+        then Again (pieces inner) Nothing op :: pieces more
+        else (case more of
+          Punct op2 o2 :: after ->
+            if isOp op2
+              then Again (pieces inner) (Just (Punct op o)) op2 :: pieces after
+              else Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest)
+          _ -> Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest))
+    _ -> Exact (Punct "$" d) :: pieces (Group Paren inner at :: rest)
 pieces (Group d inner at :: rest) = Within d (pieces inner) :: pieces rest
 pieces (t :: rest) = Exact t :: pieces rest
 
@@ -650,28 +713,51 @@ matched : List Piece -> List TokenTree -> Maybe (List (String, Took), List Token
 matched Nil ts = Just (Nil, ts)
 matched (Exact p :: ps) (t :: ts) = if same p t then matched ps ts else Nothing
 matched (Exact p :: ps) Nil = Nothing
-matched (Within d inner :: ps) (Group e its at :: ts) = if sameDelim d e then (case matched inner its of
-  Just (took, Nil) -> joined took (matched ps ts)
-  _ -> Nothing) else Nothing
+matched (Within d inner :: ps) (Group e its at :: ts) =
+  if sameDelim d e
+    then (case matched inner its of
+      Just (took, Nil) -> joined took (matched ps ts)
+      _ -> Nothing)
+    else Nothing
 matched (Within d inner :: ps) ts = Nothing
-matched (Var x kind at :: ps) ts = case taken kind (stopAt ps) ts of
-  Just (these, rest) -> joined ((x, Once these) :: Nil) (matched ps rest)
-  Nothing -> Nothing
-matched (Again inner sep op :: ps) ts = case again inner sep ts Nil of
-  (times, rest) -> if ((op == "+") and (L.length times == 0)) or ((op == "?") and (L.length times > 1)) then Nothing else joined (L.map (\(x : String) -> (x, Times (L.reverse times))) (varsOf inner)) (matched ps rest)
+matched (Var x kind at :: ps) ts =
+  case taken kind (stopAt ps) ts of
+    Just (these, rest) -> joined ((x, Once these) :: Nil) (matched ps rest)
+    Nothing -> Nothing
+matched (Again inner sep op :: ps) ts =
+  case again inner sep ts Nil of
+    (times, rest) ->
+      if ((op == "+") and (L.length times == 0)) or ((op == "?") and (L.length times > 1))
+        then Nothing
+        else joined (L.map (\(x : String) ->
+          (x, Times (L.reverse times))) (varsOf inner)) (matched ps rest)
 
 -- The bindings of `inner`, matched as many times as they go.
 @terminating
-again : List Piece -> Maybe TokenTree -> List TokenTree -> List (List (String, Took)) -> (List (List (String, Took)), List TokenTree)
-again inner sep ts done = case matched inner ts of
-  Just (took, rest) -> if L.length rest == L.length ts then (done, ts) else (case sep of
-    Nothing -> again inner sep rest (took :: done)
-    Just s -> (case rest of
-      t :: more -> if same s t then again inner sep more (took :: done) else (took :: done, rest)
-      Nil -> (took :: done, rest)))
-  Nothing -> (done, ts)
+again
+   : List Piece
+  -> Maybe TokenTree
+  -> List TokenTree
+  -> List (List (String, Took))
+  -> (List (List (String, Took)), List TokenTree)
+again inner sep ts done =
+  case matched inner ts of
+    Just (took, rest) ->
+      if L.length rest == L.length ts
+        then (done, ts)
+        else (case sep of
+          Nothing -> again inner sep rest (took :: done)
+          Just s ->
+            (case rest of
+              t :: more ->
+                if same s t then again inner sep more (took :: done) else (took :: done, rest)
+              Nil -> (took :: done, rest)))
+    Nothing -> (done, ts)
 
-joined : List (String, Took) -> Maybe (List (String, Took), List TokenTree) -> Maybe (List (String, Took), List TokenTree)
+joined
+   : List (String, Took)
+  -> Maybe (List (String, Took), List TokenTree)
+  -> Maybe (List (String, Took), List TokenTree)
 joined took Nothing = Nothing
 joined took (Just (more, rest)) = Just (L.append took more, rest)
 
@@ -681,14 +767,18 @@ joined took (Just (more, rest)) = Just (L.append took more, rest)
 @terminating
 taken : String -> Maybe TokenTree -> List TokenTree -> Maybe (List TokenTree, List TokenTree)
 taken kind stop Nil = Nothing
-taken kind stop (t :: rest) = if kind == "tt" then Just (t :: Nil, rest)
-  else if kind == "ident" then (case t of
-    Word w at -> Just (t :: Nil, rest)
-    _ -> Nothing)
-  else if kind == "lit" then (if isLit t then Just (t :: Nil, rest) else Nothing)
-  else (case upTo stop (t :: rest) Nil of
-    (Nil, more) -> Nothing
-    (these, more) -> Just (these, more))
+taken kind stop (t :: rest) =
+  if kind == "tt"
+    then Just (t :: Nil, rest)
+    else if kind == "ident"
+      then (case t of
+        Word w at -> Just (t :: Nil, rest)
+        _ -> Nothing)
+      else if kind == "lit"
+        then (if isLit t then Just (t :: Nil, rest) else Nothing)
+        else (case upTo stop (t :: rest) Nil of
+          (Nil, more) -> Nothing
+          (these, more) -> Just (these, more))
 
 isLit : TokenTree -> Bool
 isLit (Str s at) = True
@@ -700,7 +790,8 @@ isLit t = False
 @terminating
 upTo : Maybe TokenTree -> List TokenTree -> List TokenTree -> (List TokenTree, List TokenTree)
 upTo stop Nil acc = (L.reverse acc, Nil)
-upTo stop (t :: rest) acc = if ends stop t then (L.reverse acc, t :: rest) else upTo stop rest (t :: acc)
+upTo stop (t :: rest) acc =
+  if ends stop t then (L.reverse acc, t :: rest) else upTo stop rest (t :: acc)
 
 ends : Maybe TokenTree -> TokenTree -> Bool
 ends (Just s) t = same s t or (isPunct "," t or isPunct ";" t)
@@ -735,15 +826,24 @@ sameDelim a b = False
 @terminating
 filled : List (String, Took) -> List TokenTree -> List TokenTree ! Expand
 filled took Nil = Nil
-filled took (Punct "$" d :: Word x at :: rest) = case findTook x took of
-  Just (Once ts) -> L.append ts (filled took rest)
-  Just (Times ts) -> failAt at ("$" ++ x ++ " was matched again and again: write it inside $( … )*")
-  Nothing -> L.append (Punct "$" d :: Word x at :: Nil) (filled took rest)
-filled took (Punct "$" d :: Group Paren inner at :: rest) = case rest of
-  Punct op o :: more -> if isOp op then L.append (repeated took inner Nothing at) (filled took more) else (case more of
-    Punct op2 o2 :: after -> if isOp op2 then L.append (repeated took inner (Just (Punct op o)) at) (filled took after) else Punct "$" d :: filled took (Group Paren inner at :: rest)
-    _ -> Punct "$" d :: filled took (Group Paren inner at :: rest))
-  _ -> Punct "$" d :: filled took (Group Paren inner at :: rest)
+filled took (Punct "$" d :: Word x at :: rest) =
+  case findTook x took of
+    Just (Once ts) -> L.append ts (filled took rest)
+    Just (Times ts) ->
+      failAt at ("$" ++ x ++ " was matched again and again: write it inside $( … )*")
+    Nothing -> L.append (Punct "$" d :: Word x at :: Nil) (filled took rest)
+filled took (Punct "$" d :: Group Paren inner at :: rest) =
+  case rest of
+    Punct op o :: more ->
+      if isOp op
+        then L.append (repeated took inner Nothing at) (filled took more)
+        else (case more of
+          Punct op2 o2 :: after ->
+            if isOp op2
+              then L.append (repeated took inner (Just (Punct op o)) at) (filled took after)
+              else Punct "$" d :: filled took (Group Paren inner at :: rest)
+          _ -> Punct "$" d :: filled took (Group Paren inner at :: rest))
+    _ -> Punct "$" d :: filled took (Group Paren inner at :: rest)
 filled took (Group d inner at :: rest) = Group d (filled took inner) at :: filled took rest
 filled took (Laid items at :: rest) = Laid (filledItems took items) at :: filled took rest
 filled took (t :: rest) = t :: filled took rest
@@ -755,20 +855,36 @@ filledItems took (item :: rest) = filled took item :: filledItems took rest
 
 -- `$( … ) sep *` written out once for each time its names were matched.
 @terminating
-repeated : List (String, Took) -> List TokenTree -> Maybe TokenTree -> Loc -> List TokenTree ! Expand
-repeated took inner sep at = case timesIn took (namesIn inner) of
-  Nothing -> failAt at "nothing inside this $( … ) was matched again and again"
-  Just n -> written took inner sep 0 n
+repeated
+   : List (String, Took)
+  -> List TokenTree
+  -> Maybe TokenTree
+  -> Loc
+  -> List TokenTree ! Expand
+repeated took inner sep at =
+  case timesIn took (namesIn inner) of
+    Nothing -> failAt at "nothing inside this $( … ) was matched again and again"
+    Just n -> written took inner sep 0 n
 
 @terminating
-written : List (String, Took) -> List TokenTree -> Maybe TokenTree -> Int -> Int -> List TokenTree ! Expand
-written took inner sep i n = if i >= n then Nil else
-  let
-    once = filled (L.append (nth took i) took) inner
-    more = written took inner sep (i + 1) n
-  in if i + 1 < n then (case sep of
-    Just s -> L.append once (s :: more)
-    Nothing -> L.append once more) else L.append once more
+written
+   : List (String, Took)
+  -> List TokenTree
+  -> Maybe TokenTree
+  -> Int
+  -> Int
+  -> List TokenTree ! Expand
+written took inner sep i n =
+  if i >= n
+    then Nil
+    else let
+      once = filled (L.append (nth took i) took) inner
+      more = written took inner sep (i + 1) n
+    in if i + 1 < n
+      then (case sep of
+        Just s -> L.append once (s :: more)
+        Nothing -> L.append once more)
+      else L.append once more
 
 -- The names written after a `$` in `ts`.
 @terminating
@@ -782,17 +898,19 @@ namesIn (t :: rest) = namesIn rest
 @terminating
 timesIn : List (String, Took) -> List String -> Maybe Int
 timesIn took Nil = Nothing
-timesIn took (x :: rest) = case findTook x took of
-  Just (Times ts) -> Just (L.length ts)
-  _ -> timesIn took rest
+timesIn took (x :: rest) =
+  case findTook x took of
+    Just (Times ts) -> Just (L.length ts)
+    _ -> timesIn took rest
 
 -- What each name matched again and again took the `i`th time.
 @terminating
 nth : List (String, Took) -> Int -> List (String, Took)
 nth Nil i = Nil
-nth ((x, Times ts) :: rest) i = case itemAt i ts of
-  Just these -> L.append these (nth rest i)
-  Nothing -> nth rest i
+nth ((x, Times ts) :: rest) i =
+  case itemAt i ts of
+    Just these -> L.append these (nth rest i)
+    Nothing -> nth rest i
 nth (other :: rest) i = nth rest i
 
 @terminating

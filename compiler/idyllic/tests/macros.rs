@@ -69,7 +69,7 @@ fn errors(root: &str) -> Vec<String> {
 const MACROS: &str = r#"
 use Std.Macro (TokenTree, Expand, Loc, quote)
 use Std.Macro.TokenTree.*
-use Std.Macro.Datum.*
+use Std.Macro.Datum (Sym, Rec, Tag)
 use Std.Macro.Loc.*
 use Std.Macro as M
 use Std.Collections.List as L
@@ -172,6 +172,11 @@ doubler ts = Code "-- written by doubler!\n\nmacro twice where\n  ($x:tt) => $x 
 typed : List TokenTree -> List TokenTree ! Expand
 typed (Word n at :: Punct "=" eq :: value) = Code "@pub" :: M.punct ";" :: Word n at :: Code ": Int" :: M.punct ";" :: Word n at :: Code "=" :: value
 typed ts = M.fail "expected name = value"
+
+-- `dollar!()`: a string with a `$` in it, which is not a hole
+@pub
+dollar : List TokenTree -> List TokenTree ! Expand
+dollar ts = Str "a \${b}" Nowhere :: Nil
 
 @pub
 notAMacro : Int
@@ -305,4 +310,9 @@ fn a_macro_may_declare_a_pattern_macro() {
 #[test]
 fn made_up_code_and_passed_tokens_make_one_declaration() {
     assert_eq!(value("use Macros (typed)\n\ntyped! { k = 7 }\n\nk\n"), "7");
+}
+
+#[test]
+fn a_string_a_macro_writes_keeps_its_dollar_signs() {
+    assert_eq!(value("use Macros (dollar)\n\nStd.String.byteLength dollar!()\n"), "6");
 }

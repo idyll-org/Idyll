@@ -11,12 +11,24 @@
 //! lists what the checker accepted, and `Enter` again puts the one selected
 //! on the prompt.
 //!
+//! # Choosing something that is not in scope
+//!
+//! A dependency's name can always be written in full
+//! (`Std.Collections.Vector.len`), but nobody wants to, and a line reads
+//! better with `len`.  So a choice says, as well as what to insert, how the
+//! name is reached -- in scope already, through a qualifier some `use ... as
+//! C` introduced, or not yet -- and in that last case the `use` that brings
+//! it in, which the REPL runs, and prints, just before the line it was
+//! chosen for.  The preview says which of the three it is before anything
+//! is chosen.  ([`Scope`] works it out from the session's `use` lines.)
+//!
 //! [`Picker`] takes keys and draws frames and knows nothing of a terminal;
 //! [`pick`] is the few lines that give it one.  The picker is tested by
 //! driving it with keys and reading what it drew into a buffer.
 
 use crate::find::{Decl, Hit, Index, Kind, Query};
 use idyllic::pipeline::Options;
+use std::collections::HashMap;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -31,6 +43,182 @@ pub struct Catalog {
     /// the session's declarations, which a term found may use
     pub earlier: String,
     pub opts: Option<Options>,
+    /// how each declaration can be named from the prompt
+    pub scope: Scope,
+}
+
+impl Catalog {
+    /// What the finder searches after the session `earlier`.
+    pub fn new(index: Index, earlier: String, opts: Option<Options>) -> Catalog {
+        let scope = Scope::new(&index.decls, &earlier);
+        Catalog { index, earlier, opts, scope }
+    }
+
+    /// How the declaration `i` can be named from the prompt.
+    pub fn reach(&self, i: usize) -> Reach {
+        let d = &self.index.decls[i];
+        let Some((home, last)) = d.home() else { return Reach::InScope };
+        if self.scope.bare.get(last).is_some_and(|&(_, j)| j == i) {
+            return Reach::InScope;
+        }
+        if let Some(alias) = self.scope.aliases.get(&i) {
+            return Reach::Via(alias.clone());
+        }
+        // an operator cannot go in a `use` list as a name is written
+        if d.spelling.starts_with('(') {
+            return Reach::AsNamed;
+        }
+        Reach::NeedsUse(format!("use {home} ({last})"))
+    }
+
+    /// Whether a line can name the declaration `i` without a `use` first.
+    pub fn in_scope(&self, i: usize) -> bool {
+        matches!(self.reach(i), Reach::InScope | Reach::Via(_))
+    }
+
+    /// What choosing the declaration `i` puts on the prompt, and the `use`
+    /// to run first, if one has to be.
+    pub fn choose(&self, i: usize) -> Choice {
+        let d = &self.index.decls[i];
+        match self.reach(i) {
+            Reach::InScope if d.home().is_some() => Choice { text: d.short().to_string(), needs: None },
+            Reach::InScope | Reach::AsNamed => Choice { text: d.spelling.clone(), needs: None },
+            Reach::Via(alias) => Choice { text: format!("{alias}.{}", d.short()), needs: None },
+            Reach::NeedsUse(line) => Choice { text: d.short().to_string(), needs: Some(line) },
+        }
+    }
+}
+
+/// How a declaration can be named from the prompt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Reach {
+    /// by its name, as it is
+    InScope,
+    /// through a qualifier: `V.len`
+    Via(String),
+    /// not yet: this `use` would bring it in
+    NeedsUse(String),
+    /// by its name as written, and nothing more can be said: an operator
+    AsNamed,
+}
+
+/// What the session's `use` lines have brought into scope, worked out from
+/// the lines themselves: `use M`, `use M.*` and `use M (a, b)` bring names
+/// in bare, the last one to name a name winning; `use M as C` brings them
+/// in as `C.a`.  The session's and the prelude's own are in scope by their
+/// names, and a definition after a `use` hides what it brought in.
+#[derive(Debug, Clone, Default)]
+pub struct Scope {
+    /// what each bare name means: the line that last gave it a meaning, and
+    /// which declaration that is
+    pub bare: HashMap<String, (usize, usize)>,
+    /// the qualifier a dependency's declaration can be reached through
+    pub aliases: HashMap<usize, String>,
+}
+
+/// A `use` line, as far as scope goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UseLine {
+    /// one-based, in the session
+    pub line: usize,
+    pub path: String,
+    pub alias: Option<String>,
+    /// `(a, b)`: just these, bare; `None` is every name, bare, unless
+    /// `alias` says otherwise
+    pub names: Option<Vec<String>>,
+}
+
+impl UseLine {
+    /// Every `use` in `source`, in order.
+    pub fn all(source: &str) -> Vec<UseLine> {
+        source.lines().enumerate().filter_map(|(i, l)| UseLine::read(i + 1, l)).collect()
+    }
+
+    fn read(line: usize, text: &str) -> Option<UseLine> {
+        let t = text.trim_start();
+        let t = t.strip_prefix("@pub").map_or(t, str::trim_start);
+        let rest = t.strip_prefix("use ")?.trim();
+        let (head, names) = match rest.split_once('(') {
+            Some((h, list)) => (
+                h.trim(),
+                Some(
+                    list.trim_end()
+                        .trim_end_matches(')')
+                        .split(',')
+                        .map(|n| n.trim().to_string())
+                        .filter(|n| !n.is_empty())
+                        .collect(),
+                ),
+            ),
+            None => (rest, None),
+        };
+        let (path, alias) = match head.split_once(" as ") {
+            Some((p, a)) => (p.trim(), Some(a.trim().to_string())),
+            None => (head, None),
+        };
+        let path = path.strip_suffix(".*").unwrap_or(path).trim();
+        if path.is_empty() || path.contains(char::is_whitespace) {
+            return None;
+        }
+        Some(UseLine { line, path: path.to_string(), alias, names })
+    }
+}
+
+impl Scope {
+    pub fn new(decls: &[Decl], source: &str) -> Scope {
+        let mut scope = Scope::default();
+        fn give(bare: &mut HashMap<String, (usize, usize)>, name: &str, line: usize, i: usize) {
+            let at = bare.entry(name.to_string()).or_insert((line, i));
+            if line >= at.0 {
+                *at = (line, i);
+            }
+        }
+        let mut by_home: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, d) in decls.iter().enumerate() {
+            match d.home() {
+                Some((home, _)) => by_home.entry(home).or_default().push(i),
+                None => {
+                    // the prelude's before anything, the session's where
+                    // they were written
+                    let line = if d.module.is_empty() { d.location.as_ref().map_or(0, |l| l.1) } else { 0 };
+                    give(&mut scope.bare, &d.spelling, line, i);
+                }
+            }
+        }
+        for u in UseLine::all(source) {
+            for &i in by_home.get(u.path.as_str()).into_iter().flatten() {
+                let last = decls[i].short();
+                let bare = match (&u.names, &u.alias) {
+                    (Some(names), _) => names.iter().any(|n| n == last),
+                    (None, Some(_)) => false,
+                    (None, None) => true,
+                };
+                if bare {
+                    give(&mut scope.bare, last, u.line, i);
+                }
+                if let Some(alias) = &u.alias {
+                    scope.aliases.entry(i).or_insert_with(|| alias.clone());
+                }
+            }
+        }
+        scope
+    }
+}
+
+/// What was chosen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Choice {
+    /// goes on the prompt, at the cursor
+    pub text: String,
+    /// a `use` to run before the line this was chosen for
+    pub needs: Option<String>,
+}
+
+/// A name that goes on the prompt as it is.
+impl From<&str> for Choice {
+    fn from(text: &str) -> Choice {
+        Choice { text: text.to_string(), needs: None }
+    }
 }
 
 /// What a key did.
@@ -38,7 +226,7 @@ pub struct Catalog {
 pub enum Step {
     Continue,
     /// this goes on the prompt, at the cursor
-    Choose(String),
+    Choose(Choice),
     Cancel,
 }
 
@@ -114,6 +302,14 @@ impl<'a> Picker<'a> {
         Some(&self.catalog.index.decls[hit.decl])
     }
 
+    /// Which declaration is selected, by its place in the index.
+    fn selected_index(&self) -> Option<usize> {
+        if self.goal().is_some() {
+            return None;
+        }
+        Some(self.hits.get(self.list.selected()?)?.decl)
+    }
+
     /// The declarations listed, best first.
     pub fn listed(&self) -> impl Iterator<Item = &'a Decl> + '_ {
         self.hits.iter().map(|h| &self.catalog.index.decls[h.decl])
@@ -128,7 +324,13 @@ impl<'a> Picker<'a> {
     }
 
     fn refresh(&mut self) {
-        self.hits = if self.goal().is_some() { Vec::new() } else { self.catalog.index.search(&self.query, usize::MAX) };
+        self.hits = if self.goal().is_some() {
+            Vec::new()
+        } else {
+            // what a line can name now wins a tie
+            let catalog = self.catalog;
+            catalog.index.search_with(&Query::parse(&self.query), usize::MAX, &|i, _| catalog.in_scope(i))
+        };
         self.select_first();
     }
 
@@ -180,14 +382,17 @@ impl<'a> Picker<'a> {
             KeyCode::Enter if self.goal().is_some() => {
                 // the first Enter searches; once it has, Enter chooses
                 match (self.proofs(), self.list.selected()) {
-                    (Some(found), Some(i)) if i < found.len() => return Step::Choose(found[i].clone()),
+                    (Some(found), Some(i)) if i < found.len() => return Step::Choose(Choice { text: found[i].clone(), needs: None }),
                     (Some(_), _) => {}
                     (None, _) => self.prove(),
                 }
             }
             KeyCode::Enter => {
                 return match self.selected() {
-                    Some(d) => Step::Choose(d.spelling.clone()),
+                    Some(_) => match self.selected_index() {
+                        Some(i) => Step::Choose(self.catalog.choose(i)),
+                        None => Step::Continue,
+                    },
                     None => Step::Continue,
                 };
             }
@@ -428,7 +633,24 @@ impl<'a> Picker<'a> {
         if let Some((file, line)) = &d.location {
             lines.push(Line::from(vec![Span::styled("where   ", dim), Span::raw(format!("{file}:{line}"))]));
         }
-        lines.push(Line::from(vec![Span::styled("written ", dim), Span::raw(d.spelling.clone())]));
+        let i = self.selected_index().unwrap_or_default();
+        lines.push(Line::from(vec![Span::styled("written ", dim), Span::raw(self.catalog.choose(i).text)]));
+        match self.catalog.reach(i) {
+            Reach::InScope | Reach::AsNamed => {
+                lines.push(Line::from(vec![Span::styled("scope   ", dim), Span::raw("in scope")]));
+            }
+            Reach::Via(alias) => lines.push(Line::from(vec![
+                Span::styled("scope   ", dim),
+                Span::raw(format!("as {alias}.{}", d.short())),
+            ])),
+            Reach::NeedsUse(line) => {
+                lines.push(Line::from(vec![Span::styled("scope   ", dim), Span::raw("not yet; ↵ also runs")]));
+                lines.push(Line::from(vec![
+                    Span::raw("        "),
+                    Span::styled(line, self.style(Style::new().fg(Color::Cyan))),
+                ]));
+            }
+        }
         if let Some(doc) = &d.doc {
             lines.push(Line::raw(""));
             lines.extend(doc.lines().map(|l| Line::raw(l.to_string())));
@@ -502,7 +724,7 @@ pub fn run_popup<T>(
 }
 
 /// Show the finder over the terminal, and answer what was chosen.
-pub fn pick(catalog: &Catalog) -> std::io::Result<Option<String>> {
+pub fn pick(catalog: &Catalog) -> std::io::Result<Option<Choice>> {
     let picker = std::cell::RefCell::new(Picker::new(catalog));
     run_popup(
         false,

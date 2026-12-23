@@ -96,7 +96,7 @@
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
 use Token (Kind, Tok)
-use Token.Kind.*
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
 use Parse (Env, declared, negatives)
 use Parse.Res.*
 use Items (top, build)
@@ -111,7 +111,7 @@ use Check (Base, checkPrelude, checkProgram, checkPackage, checkEntry, preludeEr
 use Packages (Package, Checked, emptyPackage, checkedErrors)
 use Link (linked, linkedDump)
 use Lower (loweredDump, loweredProgram, Outcome)
-use Lower.Outcome.*
+use Lower.Outcome (Text)
 use Graph.Outcome.*
 use Cut as K
 use Certain (checkCut, eachPlace, certain)
@@ -129,9 +129,9 @@ use Std.String as S
 -- A token as the dumps write it: its text, the virtual ones as «{» «;» «}».
 shown : (src : String) -> (t : Tok) -> String
 shown src t =
-  if t.kind == KVLBrace then "«{»"
-  else if t.kind == KVSemi then "«;»"
-  else if t.kind == KVRBrace then "«}»"
+  if t.kind == VLBrace then "«{»"
+  else if t.kind == VSemi then "«;»"
+  else if t.kind == VRBrace then "«}»"
   else stringSlice src t.start t.stop
 
 -- The tokens of `src`, laid out, a space between each two.
@@ -378,8 +378,8 @@ heldDump : (ck : Checked) -> (deps : List Package) -> String ! {Mut, Div, Fs}
 heldDump ck deps = case ck.ckProgram of
   Nothing -> "(no expression)"
   Just p -> (case loweredProgram (linked ck deps) of
-    OText s -> s
-    OCut cut -> findings cut)
+    Text s -> s
+    Outcome.Cut cut -> findings cut)
 
 -- What the checks of Cut find of the Cut `text` is; `(not read)` if it is
 -- none.
@@ -478,26 +478,26 @@ asPrelude none =
 -- ---------------------------------------------------------------------------
 
 -- What `types` checks: a file, as a program; or a manifest, as a package.
-data Input = AFile String | AManifest String
+data Input = File String | Manifest String
 
 use Input.*
 
 filesIn : (fs : List String) -> List Input
 filesIn Nil = Nil
-filesIn (f :: rest) = AFile f :: filesIn rest
+filesIn (f :: rest) = File f :: filesIn rest
 
 packagesIn : (fs : List String) -> List Input
 packagesIn Nil = Nil
-packagesIn (f :: rest) = AManifest f :: packagesIn rest
+packagesIn (f :: rest) = Manifest f :: packagesIn rest
 
 -- Each input's dump, after a line naming it.
 dumpInputs : (o : Opts) -> (dump : (src : String) -> String ! {Mut, Div, Fs}) -> (base : Rn) -> (pre : PreludeOrder) -> (checked : Base) -> (inputs : List Input) -> () ! Eff
 dumpInputs o dump base pre checked Nil = ()
-dumpInputs o dump base pre checked (AFile f :: rest) =
+dumpInputs o dump base pre checked (File f :: rest) =
   let _ = putStrLn ("== " ++ f) in
   let _ = dumpOne dump f (readToString f) in
   dumpInputs o dump base pre checked rest
-dumpInputs o dump base pre checked (AManifest f :: rest) =
+dumpInputs o dump base pre checked (Manifest f :: rest) =
   let _ = putStrLn ("== " ++ f) in
   let _ = putStrLn (case packageOf o base pre checked f of { Just (d, pk) -> d; Nothing -> "(error)" }) in
   dumpInputs o dump base pre checked rest

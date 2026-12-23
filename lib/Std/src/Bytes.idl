@@ -39,9 +39,10 @@ bytesIsEmpty b = arrayLen b == 0
 -- `Just` the byte at `i`, or `Nothing` if `i` is out of range.
 @pub
 bytesGet : {a : Type} -> (b : Array a) -> (i : Int) -> Maybe a
-bytesGet b i = case arrayIndex b i of
-  Just ok -> Just (arrayAt b i ok)
-  Nothing -> Nothing
+bytesGet b i =
+  case arrayIndex b i of
+    Just ok -> Just (arrayAt b i ok)
+    Nothing -> Nothing
 
 -- The byte at `i`, or `default` out of range.
 @pub
@@ -50,7 +51,13 @@ bytesGetOr default b i = arrayGetOr default b i
 
 -- `b` with byte `i` set to the low 8 bits of `v`, which may be any integer.
 @pub
-bytesSet : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSet
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSet b i v = arraySet b i (toUInt8 (toInt v))
 
 -- `b` with the low 8 bits of `v` after it.
@@ -118,33 +125,71 @@ bytesGetU64BE b i = toUInt64 (big b i 8)
 -- `b` with the low `n` bytes of `v` from `i`, the least significant first.
 @terminating
 putLittle : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (v : Int) -> Array UInt8
-putLittle b i n v = if n <= 0 then b else putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
+putLittle b i n v =
+  if n <= 0 then b else putLittle (arraySet b i (toUInt8 v)) (i + 1) (n - 1) (shr v 8)
 
 -- The same, the most significant first.
 @terminating
 putBig : (b : Array UInt8) -> (i : Int) -> (n : Int) -> (v : Int) -> Array UInt8
-putBig b i n v = if n <= 0 then b else putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
+putBig b i n v =
+  if n <= 0 then b else putBig (arraySet b (i + n - 1) (toUInt8 v)) i (n - 1) (shr v 8)
 
 @pub
-bytesSetU16LE : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSetU16LE
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSetU16LE b i v = putLittle b i 2 (toInt v)
 
 @pub
-bytesSetU16BE : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSetU16BE
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSetU16BE b i v = putBig b i 2 (toInt v)
 
 @pub
-bytesSetU32LE : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSetU32LE
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSetU32LE b i v = putLittle b i 4 (toInt v)
 
 @pub
-bytesSetU32BE : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSetU32BE
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSetU32BE b i v = putBig b i 4 (toInt v)
 
 @pub
-bytesSetU64LE : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSetU64LE
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSetU64LE b i v = putLittle b i 8 (toInt v)
 
 @pub
-bytesSetU64BE : {n : Type} -> {auto k : Integer n} -> (b : Array UInt8) -> (i : Int) -> (v : n) -> Array UInt8
+bytesSetU64BE
+   : {n : Type}
+  -> {auto k : Integer n}
+  -> (b : Array UInt8)
+  -> (i : Int)
+  -> (v : n)
+  -> Array UInt8
 bytesSetU64BE b i v = putBig b i 8 (toInt v)

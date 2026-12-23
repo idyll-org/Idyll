@@ -29,13 +29,13 @@ use Std.Collections.List as L
 
 -- Which commit of a git dependency to build.
 @pub
-data GitRef = GDefault | GBranch String | GTag String | GRev String | GVersion Req
+data GitRef = Default | Branch String | Tag String | Rev String | Version Req
 
 use GitRef.*
 
 -- Where a dependency's source is: a directory, or a git repository.
 @pub
-data DepSource = DPath String | DGit String GitRef
+data DepSource = Path String | Git String GitRef
 
 use DepSource.*
 
@@ -248,19 +248,19 @@ depSource : (value : String) -> (key : String) -> (List String, Maybe DepSource)
 depSource value key = case inlineFields value of
   Nothing ->
     let path = unquote (P.trim value) in
-    (("`" ++ key ++ " = \"" ++ path ++ "\"` will mean a version once packages can be named; write `" ++ key ++ " = { path = \"" ++ path ++ "\" }` for a directory") :: Nil, Just (DPath path))
+    (("`" ++ key ++ " = \"" ++ path ++ "\"` will mean a version once packages can be named; write `" ++ key ++ " = { path = \"" ++ path ++ "\" }` for a directory") :: Nil, Just (Path path))
   Just fields -> (case fieldOf fields "git" of
     Just url -> gitSource key url (L.filterMap (\(k : String) -> (case fieldOf fields k of { Just v -> Just (k, v); Nothing -> Nothing })) ("branch" :: "tag" :: "rev" :: "version" :: Nil))
-    Nothing -> (Nil, (case fieldOf fields "path" of { Just p -> Just (DPath p); Nothing -> Nothing })))
+    Nothing -> (Nil, (case fieldOf fields "path" of { Just p -> Just (Path p); Nothing -> Nothing })))
 
 gitSource : (key : String) -> (url : String) -> (named : List (String, String)) -> (List String, Maybe DepSource) ! Div
-gitSource key url Nil = (Nil, Just (DGit url GDefault))
+gitSource key url Nil = (Nil, Just (Git url Default))
 gitSource key url (("version", v) :: Nil) = (case parseReq v of
-  Just r -> (Nil, Just (DGit url (GVersion r)))
+  Just r -> (Nil, Just (Git url (Version r)))
   Nothing -> (("dependency `" ++ key ++ "` wants version `" ++ v ++ "`, which is not a release like `1.2.0`, so it was ignored") :: Nil, Nothing))
-gitSource key url (("branch", b) :: Nil) = (Nil, Just (DGit url (GBranch b)))
-gitSource key url (("tag", t) :: Nil) = (Nil, Just (DGit url (GTag t)))
-gitSource key url (("rev", r) :: Nil) = (Nil, Just (DGit url (GRev r)))
+gitSource key url (("branch", b) :: Nil) = (Nil, Just (Git url (Branch b)))
+gitSource key url (("tag", t) :: Nil) = (Nil, Just (Git url (Tag t)))
+gitSource key url (("rev", r) :: Nil) = (Nil, Just (Git url (Rev r)))
 gitSource key url many =
   (("dependency `" ++ key ++ "` names both `" ++ S.join "` and `" (L.map (\(kv : (String, String)) -> (case kv of { (k, v) -> k })) many) ++ "` -- only one of `branch`, `tag` and `rev` can be meant, so it was ignored") :: Nil, Nothing)
 
@@ -510,7 +510,7 @@ inherit m dir inh = case workspaceAbove (P.ancestors (P.canonical dir)) of
 
 inheritDep : (root : String) -> (rootManifest : String) -> (ws : WorkspaceManifest) -> (m : Manifest) -> (want : (String, List String)) -> Manifest
 inheritDep root rootManifest ws m (name, more) = case L.find (\(d : Dependency) -> d.depName == name) ws.wmDeps of
-  Just dep -> { m | mDeps = snoc m.mDeps (Dependency { depName = name, depSource = (case dep.depSource of { DPath p -> DPath (P.join root p); git -> git }), depFeatures = L.append dep.depFeatures more, depDefaults = dep.depDefaults }) }
+  Just dep -> { m | mDeps = snoc m.mDeps (Dependency { depName = name, depSource = (case dep.depSource of { Path p -> Path (P.join root p); git -> git }), depFeatures = L.append dep.depFeatures more, depDefaults = dep.depDefaults }) }
   Nothing -> { m | mProblems = snoc m.mProblems ("`" ++ m.mName ++ "` depends on `" ++ name ++ "` from the workspace, but " ++ rootManifest ++ " has no `" ++ name ++ "` under `[workspace.dependencies]`") }
 
 -- The manifest governing `path`, a package's directory or a file in one;
@@ -536,11 +536,11 @@ profileOf m name = assocOr noProfile name m.mProfiles
 -- the default branch.
 @pub
 gitWritten : (r : GitRef) -> Maybe String
-gitWritten GDefault = Nothing
-gitWritten (GBranch b) = Just ("branch=" ++ b)
-gitWritten (GTag t) = Just ("tag=" ++ t)
-gitWritten (GRev r) = Just ("rev=" ++ r)
-gitWritten (GVersion q) = Just ("version=" ++ showReq q)
+gitWritten Default = Nothing
+gitWritten (Branch b) = Just ("branch=" ++ b)
+gitWritten (Tag t) = Just ("tag=" ++ t)
+gitWritten (Rev r) = Just ("rev=" ++ r)
+gitWritten (Version q) = Just ("version=" ++ showReq q)
 
 -- A list as the dumps write one: `[a, b]`.
 @pub
@@ -552,8 +552,8 @@ listed xs = "[" ++ S.join ", " xs ++ "]"
 depDump : (d : Dependency) -> String
 depDump d =
   d.depName ++ " " ++ (case d.depSource of
-    DPath p -> "path " ++ p
-    DGit url r -> "git " ++ url ++ (case gitWritten r of { Just w -> " " ++ w; Nothing -> "" }) ++ " source " ++ (case gitWritten r of { Just w -> "git+" ++ url ++ "?" ++ w; Nothing -> "git+" ++ url }))
+    Path p -> "path " ++ p
+    Git url r -> "git " ++ url ++ (case gitWritten r of { Just w -> " " ++ w; Nothing -> "" }) ++ " source " ++ (case gitWritten r of { Just w -> "git+" ++ url ++ "?" ++ w; Nothing -> "git+" ++ url }))
     ++ " features " ++ listed d.depFeatures ++ " default-features " ++ (if d.depDefaults then "true" else "false")
 
 byKey : {v : Type} -> (xs : List (String, v)) -> List (String, v) ! Div

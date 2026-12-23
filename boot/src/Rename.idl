@@ -14,8 +14,8 @@
 --   fields in order, `e.x` the projection of the record with an `x` (of
 --   several, each one's, for the checker to choose by `e`'s type), an
 --   update a `case` that builds it again (of several records, one for
---   each, in an `HUpdate`); sequence literals and patterns into
---   `HSeqCons`/`HSeqNil`.
+--   each, in an `HTerm.Update`); sequence literals and patterns into
+--   `HTerm.SeqCons`/`HTerm.SeqNil`.
 -- * Each module of the program (the file's, and each `module M where`
 --   inside it) is a namespace of its own, which the others reach with `use`
 --   or written in full, as `rename_package` has them.
@@ -30,32 +30,29 @@
 -- compare only whether there was anything.
 
 use Syntax (Lit, Icit, Visibility, Grade, Param, Term, Pat, Rhs, WithClause, Alt, Clause, Decl, Ctor, Data, OpSig, Effect, Use, Program, tuple)
-use Syntax.Lit.*
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Syntax.Visibility.*
 use Syntax.Grade.*
 use Syntax.Param.*
-use Syntax.Term.*
-use Syntax.Pat.*
+use Syntax.Term (Universe, Var, Lam, App, IApp, AApp, RecordOf, Equations, Ann, Goal, Box, Inf, Range, LetBox, Let, Case, Row, Handle, Seq, Record, Proj, Update, Search, Resolved)
+use Syntax.Pat (Bind, Wild, Con, As, Dot)
 use Syntax.Rhs.*
 use Syntax.WithClause.*
 use Syntax.Alt.*
 use Syntax.Clause.*
 use Syntax.Decl.*
-use Syntax.Ctor.*
+use Syntax.Ctor (Fields)
 use Syntax.OpSig.*
 use Syntax.Use.*
 use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HCtor, HData, HOp, HEffect, HModule, PackageNames)
 use Hir.Id.*
 use Hir.HGrade.*
-use Hir.HTerm.*
+use Hir.HTerm (Pi, Hole, Lets, Match, Omitted, SeqNil, SeqCons)
 use Hir.HHandler.*
 use Hir.HParam.*
 use Hir.HClause.*
-use Hir.HRhs.*
-use Hir.HPat.*
 use Hir.HBind.*
-use Hir.HCtor.*
 use Hir.HOp.*
 use Hir.HEffect.*
 use OrdMap as M
@@ -157,7 +154,7 @@ record Rn = {
 
 -- What a dotted path names: a module, a directory of modules with no module
 -- of its own (in a package), or a name.
-data Target = ToModule Int | ToSpace Int (List String) | ToName Int
+data Target = Module Int | Space Int (List String) | Name Int
 
 use Target.*
 
@@ -530,7 +527,7 @@ useQualified r x =
   let segs = S.split "." x in
   let last = lastOr x segs in
   case resolvePath r segs of
-    Just (ToName u) -> Id last u
+    Just (Name u) -> Id last u
     Just other -> let _ = complain r in Id last (0 - 1)
     Nothing -> Id last (0 - 1)
 
@@ -572,8 +569,8 @@ underRoot : (r : Rn) -> (pkg : Int) -> (path : List String) -> Maybe Target ! Re
 underRoot r pkg path =
   let ms = getRef r.rMods in
   case moduleAtFrom ms pkg path 0 of
-    Just m -> Just (ToModule m)
-    Nothing -> if anyUnder ms pkg path then Just (ToSpace pkg path) else Nothing
+    Just m -> Just (Module m)
+    Nothing -> if anyUnder ms pkg path then Just (Space pkg path) else Nothing
 
 -- Where a dependency is among the packages, by its name (1 for the first).
 depIndex : (x : String) -> (deps : List String) -> (i : Int) -> Maybe Int
@@ -613,21 +610,21 @@ firstTarget r first =
   let c = current r in
   let alias = (if c >= 0 then M.lookup first (getMod r c).moAliases else Nothing) in
   case alias of
-    Just m -> Just (ToModule m)
+    Just m -> Just (Module m)
     Nothing -> (case lookup r first of
       -- the name a module of that name gives is the module's still
       Just u -> (case underRoot r 0 (first :: Nil) of
-        Just (ToModule m) ->
-          if m != c and exportedUnique (getMod r m) first == Just u then Just (ToModule m) else Just (ToName u)
-        _ -> Just (ToName u))
+        Just (Module m) ->
+          if m != c and exportedUnique (getMod r m) first == Just u then Just (Module m) else Just (Name u)
+        _ -> Just (Name u))
       Nothing ->
         if first == getRef r.rPackage and lengthL (getRef r.rMods) > 0 then
-          (case moduleAtFrom (getRef r.rMods) 0 Nil 0 of { Just m -> Just (ToModule m); Nothing -> Just (ToSpace 0 Nil) })
+          (case moduleAtFrom (getRef r.rMods) 0 Nil 0 of { Just m -> Just (Module m); Nothing -> Just (Space 0 Nil) })
         else (case underRoot r 0 (first :: Nil) of
           Just t -> Just t
           Nothing -> (case depIndex first (getRef r.rDeps) 1 of
             Just k -> (case moduleAtFrom (getRef r.rMods) k Nil 0 of
-              Just m -> Just (ToModule m)
+              Just m -> Just (Module m)
               Nothing -> let _ = complain r in Nothing)
             Nothing -> let _ = complain r in Nothing)))
 
@@ -643,28 +640,28 @@ walkPath r (seg :: rest) at = case stepPath r seg at of
   Nothing -> Nothing
 
 stepPath : (r : Rn) -> (seg : String) -> (at : Target) -> Maybe Target ! Renames
-stepPath r seg (ToSpace pkg path) = case underRoot r pkg (snoc path seg) of
+stepPath r seg (Space pkg path) = case underRoot r pkg (snoc path seg) of
   Just t -> Just t
   Nothing -> let _ = complain r in Nothing
-stepPath r seg (ToModule m) =
+stepPath r seg (Module m) =
   let mo = getMod r m in
   (case underRoot r mo.moPackage (snoc mo.moPath seg) of
     Just t -> Just t
     Nothing -> (case M.lookup seg mo.moExports of
       Just (u, vis) ->
         let _ = (if visible r m vis then () else complain r) in
-        Just (ToName u)
+        Just (Name u)
       Nothing -> (case memberOfNamesake r m seg of
-        Just u -> Just (ToName u)
+        Just u -> Just (Name u)
         Nothing -> let _ = complain r in Nothing)))
-stepPath r seg (ToName u) = case M.lookup u (getRef r.rCtors) of
+stepPath r seg (Name u) = case M.lookup u (getRef r.rCtors) of
   Nothing -> let _ = complain r in Nothing
   Just cs -> (case findNamed seg cs of
-    Just c -> Just (ToName c)
+    Just c -> Just (Name c)
     -- a record's field, `Point.x`: its projection
     Nothing -> (case M.lookup u (getRef r.rFields) of
       Just fs -> (case findNamed seg fs of
-        Just p -> Just (ToName p)
+        Just p -> Just (Name p)
         Nothing -> let _ = complain r in Nothing)
       Nothing -> let _ = complain r in Nothing))
 
@@ -717,8 +714,8 @@ importEach r ((x, u) :: rest) public =
 renameUse : (r : Rn) -> (u : Use) -> () ! Renames
 renameUse r (Use public path glob alias names) = case resolvePath r path of
   Nothing -> ()
-  Just (ToSpace k p) -> complain r
-  Just (ToModule m) ->
+  Just (Space k p) -> complain r
+  Just (Module m) ->
     let c = current r in
     let _ = (case alias of
         Just a -> if c >= 0 then (let cm = getMod r c in setMod r c { cm | moAliases = M.insert a m cm.moAliases }) else ()
@@ -728,7 +725,7 @@ renameUse r (Use public path glob alias names) = case resolvePath r path of
         Just ns -> ns
         Nothing -> if isNothingM alias or glob then visibleExports r m (M.toList (getMod r m).moExports) else Nil) in
     importFrom r m wanted public
-  Just (ToName t) -> (case M.lookup t (getRef r.rCtors) of
+  Just (Name t) -> (case M.lookup t (getRef r.rCtors) of
     -- `use M.x`: the one name
     Nothing -> if glob or isJustM names then complain r else importName r (lastOr "" path) t public
     Just cs ->
@@ -830,7 +827,7 @@ defaultFor f ((m, u, function) :: rest) = if m == f then Just (u, function) else
 filled : (name : String) -> (inst : Maybe String) -> (defaults : List (String, Int, Bool)) -> (fieldList : List String) -> (given : List (Maybe Term)) -> List (Maybe Term)
 filled name inst defaults (f :: fs) (Just v :: vs) = Just v :: filled name inst defaults fs vs
 filled name inst defaults (f :: fs) (Nothing :: vs) =
-  let v = (if startsWithS "#super" f and isJustM inst then Just TSearch
+  let v = (if startsWithS "#super" f and isJustM inst then Just Search
     else (case defaultFor f defaults of
       Just (u, function) -> Just (defaultOf name f inst u function)
       Nothing -> Nothing)) in
@@ -842,9 +839,9 @@ filled name inst defaults fs vs = Nil
 -- built is not needed to make itself.
 defaultOf : (name : String) -> (f : String) -> (inst : Maybe String) -> (u : Int) -> (function : Bool) -> Term
 defaultOf name f inst u function =
-  let d = TResolved u (name ++ ".#" ++ f) in
-  let given = (case inst of { Just me -> TAApp d (TVar me); Nothing -> d }) in
-  if function then TLam (Param "#d" False Nothing Nothing) (TApp given (TVar "#d")) else given
+  let d = Resolved u (name ++ ".#" ++ f) in
+  let given = (case inst of { Just me -> AApp d (Var me); Nothing -> d }) in
+  if function then Lam (Param "#d" False Nothing Nothing) (App given (Var "#d")) else given
 
 anyMissing : (vs : List (Maybe Term)) -> Bool
 anyMissing Nil = False
@@ -853,7 +850,7 @@ anyMissing (Just v :: rest) = anyMissing rest
 
 applyAll : (f : Term) -> (vs : List (Maybe Term)) -> Term
 applyAll f Nil = f
-applyAll f (Just v :: rest) = applyAll (TApp f v) rest
+applyAll f (Just v :: rest) = applyAll (App f v) rest
 applyAll f (Nothing :: rest) = applyAll f rest
 
 -- `Point { x = 1, y = 2 }`: the constructor, given every field, in the
@@ -868,17 +865,17 @@ recordBuilt r name values inst = case recordNamed r name True of
     let vs = filled name inst defaults fieldList ordered in
     if anyMissing vs then let _ = complain r in Nothing
     else if cu < 0 then Nothing
-    else Just (applyAll (TResolved cu ctext) vs)
+    else Just (applyAll (Resolved cu ctext) vs)
 
 -- The type's arguments given first, by hand, between the constructor and
 -- the fields.
 under : (t : Term) -> (args : List Term) -> Term
-under (TApp f a) args = TApp (under f args) a
+under (App f a) args = App (under f args) a
 under ctor args = implicitAll ctor args
 
 implicitAll : (f : Term) -> (args : List Term) -> Term
 implicitAll f Nil = f
-implicitAll f (a :: rest) = implicitAll (TIApp f a) rest
+implicitAll f (a :: rest) = implicitAll (IApp f a) rest
 
 -- The records that have every one of `wanted`'s fields, by their type's
 -- unique, with their fields: of the records whose names are in scope,
@@ -947,7 +944,7 @@ projection r e field = case projectionsOf field (recordsWith r (field :: Nil)) o
   p :: rest ->
     let ms = (case rest of { Nil -> Nil; _ -> p :: rest }) in
     let e2 = renameTerm r e in
-    Just (HApp (HVar (Id field p) ms) e2)
+    Just (HTerm.App (HTerm.Var (Id field p) ms) e2)
 
 fieldNames : (values : List (String, Term)) -> List String
 fieldNames Nil = Nil
@@ -964,7 +961,7 @@ renameGiven r ((f, v) :: rest) acc =
 
 -- `{ e | x = v }`: `e` taken apart and built again, with `v` for `x`; of
 -- several records with every field named, the update for each, in an
--- `HUpdate`, `e` and each value renamed once: `record_update`.
+-- `HTerm.Update`, `e` and each value renamed once: `record_update`.
 recordUpdate : (r : Rn) -> (e : Term) -> (values : List (String, Term)) -> Maybe HTerm ! Renames
 recordUpdate r e values = case recordsWith r (fieldNames values) of
   Nil -> let _ = complain r in Nothing
@@ -974,7 +971,7 @@ recordUpdate r e values = case recordsWith r (fieldNames values) of
     let given = renameGiven r values Nil in
     (case found of
       (t, fs) :: Nil -> Just (updateOf r t fs subject given)
-      _ -> Just (HUpdate subject (updatesOf r found subject given)))
+      _ -> Just (HTerm.Update subject (updatesOf r found subject given)))
 
 updatesOf : (r : Rn) -> (found : List (Int, List (String, Int))) -> (subject : HTerm) -> (given : List (String, HTerm)) -> List (Id, HTerm) ! Renames
 updatesOf r Nil subject given = Nil
@@ -988,15 +985,15 @@ updateOf : (r : Rn) -> (t : Int) -> (fs : List (String, Int)) -> (subject : HTer
 updateOf r t fs subject given =
   let ctor = recordCtor r t in
   let parts = updateParts r fs given in
-  HCase subject (HClause (HPCon ctor Nil (partPats parts) :: Nil) (HPlain (rebuild (HVar ctor Nil) parts)) :: Nil)
+  HTerm.Case subject (HClause (HPat.Con ctor Nil (partPats parts) :: Nil) (HRhs.Plain (rebuild (HTerm.Var ctor Nil) parts)) :: Nil)
 
 updateParts : (r : Rn) -> (fs : List (String, Int)) -> (given : List (String, HTerm)) -> List (HPat, HTerm) ! Renames
 updateParts r Nil given = Nil
 updateParts r ((f, p) :: rest) given = case givenFor f given of
-  Just v -> (HPWild, v) :: updateParts r rest given
+  Just v -> (HPat.Wild, v) :: updateParts r rest given
   Nothing ->
     let k = Id ("#" ++ f) (fresh r) in
-    (HPVar k, HVar k Nil) :: updateParts r rest given
+    (HPat.Var k, HTerm.Var k Nil) :: updateParts r rest given
 
 partPats : (parts : List (HPat, HTerm)) -> List HPat
 partPats Nil = Nil
@@ -1004,7 +1001,7 @@ partPats ((p, v) :: rest) = p :: partPats rest
 
 rebuild : (acc : HTerm) -> (parts : List (HPat, HTerm)) -> HTerm
 rebuild acc Nil = acc
-rebuild acc ((p, v) :: rest) = rebuild (HApp acc v) rest
+rebuild acc ((p, v) :: rest) = rebuild (HTerm.App acc v) rest
 
 -- `Point { x = p }`: the constructor, and a pattern for each of its
 -- fields, in order, `_` for a field not named.
@@ -1018,7 +1015,7 @@ recordPattern r name given report = case recordNamed r name report of
 wildOr : (ps : List (Maybe Pat)) -> List Pat
 wildOr Nil = Nil
 wildOr (Just p :: rest) = p :: wildOr rest
-wildOr (Nothing :: rest) = PWild :: wildOr rest
+wildOr (Nothing :: rest) = Wild :: wildOr rest
 
 -- ---------------------------------------------------------------------------
 -- Terms
@@ -1055,7 +1052,7 @@ optGrade r (Just g) = Just (renameGrade r g)
 -- `includeStr`, applied, when nothing of that name is in scope (which
 -- wins, as anything of one's own does).
 isIncludeStr : (r : Rn) -> (f : Term) -> Bool ! Renames
-isIncludeStr r (TVar x) = x == "includeStr" and isNothingM (lookup r x)
+isIncludeStr r (Var x) = x == "includeStr" and isNothingM (lookup r x)
 isIncludeStr r f = False
 
 -- `includeStr "path"`: the file's text, read now, as a literal. The path
@@ -1065,14 +1062,14 @@ isIncludeStr r f = False
 -- that is not a string literal, or a file that cannot be read as text, is
 -- an error, and the empty string.
 includeStr : (r : Rn) -> (arg : Term) -> HTerm ! Renames
-includeStr r (TLit (LStr path)) =
+includeStr r (Term.Lit (Str path)) =
   let at = besideDir (getMod r (current r)).moDir path in
   (case readToString at of
     Ok text ->
       let _ = setRef r.rEmbedded (snoc (getRef r.rEmbedded) (at, text)) in
-      HLit (LStr text)
-    Err why -> let _ = complain r in HLit (LStr ""))
-includeStr r other = let _ = complain r in HLit (LStr "")
+      HTerm.Lit (Str text)
+    Err why -> let _ = complain r in HTerm.Lit (Str ""))
+includeStr r other = let _ = complain r in HTerm.Lit (Str "")
 
 -- `path` beside `dir`, as `Path::join` puts it: an absolute path as it
 -- is, and with no directory (or an empty one) as it is.
@@ -1091,115 +1088,115 @@ renameTerms r (t :: rest) =
 
 -- What a rec that could not be built leaves: reported already.
 unresolved : HTerm
-unresolved = HVar (Id "_" (0 - 1)) Nil
+unresolved = HTerm.Var (Id "_" (0 - 1)) Nil
 
 renameTerm : (r : Rn) -> (t : Term) -> HTerm ! Renames
-renameTerm r TType = HType
-renameTerm r THole = HHole
-renameTerm r (TGoal n) = HGoal n
-renameTerm r TInf = HInf
-renameTerm r (TLit l) = HLit l
-renameTerm r (TVar x) =
+renameTerm r Universe = HTerm.Universe
+renameTerm r Term.Hole = Hole
+renameTerm r (Goal n) = HTerm.Goal n
+renameTerm r Inf = HTerm.Inf
+renameTerm r (Term.Lit l) = HTerm.Lit l
+renameTerm r (Var x) =
   -- `otherwise` is `True`, unless it has been defined to be something else
-  if x == "otherwise" and isNothingM (lookup r x) then HLit (LBool True)
+  if x == "otherwise" and isNothingM (lookup r x) then HTerm.Lit (Lit.Bool True)
   -- `includeStr` with no path, unless something of that name is in scope
-  else if x == "includeStr" and isNothingM (lookup r x) then let _ = complain r in HLit (LStr "")
+  else if x == "includeStr" and isNothingM (lookup r x) then let _ = complain r in HTerm.Lit (Str "")
   else
     let i = useName r x in
-    HVar i (takeMeanings r)
-renameTerm r (TApp f a) =
+    HTerm.Var i (takeMeanings r)
+renameTerm r (App f a) =
   if isIncludeStr r f then includeStr r a
   else
     let f2 = renameTerm r f in
     let a2 = renameTerm r a in
-    HApp f2 a2
-renameTerm r (TResolved u text) = HVar (Id text u) Nil
-renameTerm r TSearch = HSearch
+    HTerm.App f2 a2
+renameTerm r (Resolved u text) = HTerm.Var (Id text u) Nil
+renameTerm r Search = HTerm.Search
 -- equations: each a clause of a match, as a definition's are
-renameTerm r (TEquations eqs) = HMatch (equationClauses r eqs)
-renameTerm r (TAApp f a) =
+renameTerm r (Equations eqs) = Match (equationClauses r eqs)
+renameTerm r (AApp f a) =
   let f2 = renameTerm r f in
   let a2 = renameTerm r a in
-  HAApp f2 a2
+  HTerm.AApp f2 a2
 -- what is given is most often a type, and read as one
-renameTerm r (TIApp f a) =
+renameTerm r (IApp f a) =
   let f2 = renameTerm r f in
   let a2 = asTypeTerm r a in
-  HIApp f2 a2
-renameTerm r (TAnn e a) =
+  HTerm.IApp f2 a2
+renameTerm r (Ann e a) =
   let e2 = renameTerm r e in
   let a2 = asTypeTerm r a in
-  HAnn e2 a2
-renameTerm r (TRange lo hi) =
+  HTerm.Ann e2 a2
+renameTerm r (Range lo hi) =
   let lo2 = renameTerm r lo in
   let hi2 = renameTerm r hi in
-  HRange lo2 hi2
-renameTerm r (TEff t row) =
+  HTerm.Range lo2 hi2
+renameTerm r (Term.Eff t row) =
   let t2 = renameTerm r t in
-  let row2 = (case row of { TRow ls tl -> renameTerm r row; _ -> renameRowEntry r row }) in
-  HEff t2 row2
-renameTerm r (TRow ls tl) =
+  let row2 = (case row of { Row ls tl -> renameTerm r row; _ -> renameRowEntry r row }) in
+  HTerm.Eff t2 row2
+renameTerm r (Row ls tl) =
   let ls2 = rowEntries r ls in
   let tl2 = (case tl of { Just t -> Just (renameTerm r t); Nothing -> Nothing }) in
-  HRow ls2 tl2
-renameTerm r (THandle body cs) =
+  HTerm.Row ls2 tl2
+renameTerm r (Handle body cs) =
   let b = renameTerm r body in
-  HHandle b (handlerClauses r cs)
-renameTerm r (TPi mb icit g dom cod) =
+  HTerm.Handle b (handlerClauses r cs)
+renameTerm r (Term.Pi mb icit g dom cod) =
   -- neither the domain nor the grades can see the bound name; in a linear
   -- module, an unannotated binder is `[1]`
   let g2 = (case g of
       Just gr -> Just (renameGrade r gr)
-      Nothing -> (case icit of { Explicit -> (if getRef r.rLinear then Just (HGrade (HLit (LInt 1)) Nothing) else Nothing); _ -> Nothing })) in
+      Nothing -> (case icit of { Explicit -> (if getRef r.rLinear then Just (HGrade (HTerm.Lit (Lit.Int 1)) Nothing) else Nothing); _ -> Nothing })) in
   let dom2 = asTypeTerm r dom in
   let _ = push r in
   let x = (case mb of { Just y -> Just (bindName r y); Nothing -> Nothing }) in
   let cod2 = asTypeTerm r cod in
   let _ = pop r in
-  HPi x icit g2 dom2 cod2
-renameTerm r (TLam p body) =
+  Pi x icit g2 dom2 cod2
+renameTerm r (Lam p body) =
   let _ = push r in
   let bp = bindParam r p in
   let b = renameTerm r body in
   let _ = pop r in
   wrapParam bp b
-renameTerm r (TBox e) = HBox (renameTerm r e)
-renameTerm r (TLetBox x e body) =
+renameTerm r (Box e) = HTerm.Box (renameTerm r e)
+renameTerm r (LetBox x e body) =
   -- not recursive: the boxed term cannot see the name it binds
   let e2 = renameTerm r e in
   let _ = push r in
   let x2 = bindName r x in
   let b = renameTerm r body in
   let _ = pop r in
-  HLetBox x2 e2 b
-renameTerm r (TLet ds body) =
+  HTerm.LetBox x2 e2 b
+renameTerm r (Let ds body) =
   let _ = push r in
   let bs = renameDecls r ds in
   let b = renameTerm r body in
   let _ = pop r in
-  HLet bs b
-renameTerm r (TArray items) = HArray (renameTerms r items)
-renameTerm r (TRecord name values) = case recordBuilt r name values Nothing of
+  HTerm.Let bs b
+renameTerm r (Term.Array items) = HTerm.Array (renameTerms r items)
+renameTerm r (Record name values) = case recordBuilt r name values Nothing of
   Just built -> renameTerm r built
   Nothing -> unresolved
-renameTerm r (TRecordOf name args values inst) = case recordBuilt r name values (Just inst) of
+renameTerm r (RecordOf name args values inst) = case recordBuilt r name values (Just inst) of
   Just built -> renameTerm r (under built args)
   Nothing -> unresolved
-renameTerm r (TProj e field) = case projection r e field of
+renameTerm r (Proj e field) = case projection r e field of
   Just read -> read
   Nothing -> unresolved
-renameTerm r (TUpdate e values) = case recordUpdate r e values of
+renameTerm r (Update e values) = case recordUpdate r e values of
   Just rebuilt -> rebuilt
   Nothing -> unresolved
 -- `#[a, b]` is `a` in front of `#[b]`, which is `b` in front of `#[]`
-renameTerm r (TSeq items) = seqTerm (renameTerms r items)
-renameTerm r (TCase s alts) =
+renameTerm r (Seq items) = seqTerm (renameTerms r items)
+renameTerm r (Case s alts) =
   let s2 = renameTerm r s in
-  HCase s2 (alternatives r alts)
+  HTerm.Case s2 (alternatives r alts)
 
 seqTerm : (hs : List HTerm) -> HTerm
-seqTerm Nil = HSeqNil
-seqTerm (h :: rest) = HSeqCons h (seqTerm rest)
+seqTerm Nil = SeqNil
+seqTerm (h :: rest) = SeqCons h (seqTerm rest)
 
 rowEntries : (r : Rn) -> (ls : List Term) -> List HTerm ! Renames
 rowEntries r Nil = Nil
@@ -1210,15 +1207,15 @@ rowEntries r (l :: rest) =
 -- An entry of a row, `Div` or `State Int`: its head names an effect, so a
 -- constructor of that name is passed over for what is further out.
 renameRowEntry : (r : Rn) -> (t : Term) -> HTerm ! Renames
-renameRowEntry r (TVar x) =
-  if S.contains "." x or x == tuple then renameTerm r (TVar x)
+renameRowEntry r (Var x) =
+  if S.contains "." x or x == tuple then renameTerm r (Var x)
   else (case firstNotCtor r x (allScopes r) of
-    Just u -> HVar (Id x (asWritten r u)) Nil
-    Nothing -> renameTerm r (TVar x))
-renameRowEntry r (TApp f a) =
+    Just u -> HTerm.Var (Id x (asWritten r u)) Nil
+    Nothing -> renameTerm r (Var x))
+renameRowEntry r (App f a) =
   let f2 = renameRowEntry r f in
   let a2 = renameTerm r a in
-  HApp f2 a2
+  HTerm.App f2 a2
 renameRowEntry r t = renameTerm r t
 
 handlerClauses : (r : Rn) -> (cs : List Clause) -> List HHandler ! Renames
@@ -1269,8 +1266,8 @@ bindParams r (p :: rest) =
 -- `\x -> body`, or for an unboxing pattern
 -- `\[x] -> body  ~~>  \b -> let [x] = b in body`.
 wrapParam : (p : BoundParam) -> (body : HTerm) -> HTerm
-wrapParam (BoundParam x Nothing g ty) body = HLam x g ty body
-wrapParam (BoundParam x (Just boxed) g ty) body = HLam boxed Nothing Nothing (HLetBox x (HVar boxed Nil) body)
+wrapParam (BoundParam x Nothing g ty) body = HTerm.Lam x g ty body
+wrapParam (BoundParam x (Just boxed) g ty) body = HTerm.Lam boxed Nothing Nothing (HTerm.LetBox x (HTerm.Var boxed Nil) body)
 
 wrapParams : (ps : List BoundParam) -> (body : HTerm) -> HTerm
 wrapParams Nil body = body
@@ -1290,7 +1287,7 @@ renameSig r ty =
 
 quantified : (xs : List Id) -> (body : HTerm) -> HTerm
 quantified Nil body = body
-quantified (x :: rest) body = HPi (Just x) Implicit Nothing HOmitted (quantified rest body)
+quantified (x :: rest) body = Pi (Just x) Implicit Nothing Omitted (quantified rest body)
 
 -- One equation or alternative: its patterns bind names for the rest of it
 -- (all of them before any `.e` is renamed), then the right-hand side, under
@@ -1301,13 +1298,13 @@ renameClause r pats resultTy rhs =
   let names = newRef (reverseL (bindPatterns r pats Nil)) in
   let ps = renamePatterns r names pats in
   let rhs2 = (case rhs of
-      Plain e -> HPlain (annotated r e resultTy)
-      Guarded gs -> HGuarded (renameGuards r gs resultTy)
-      Impossible -> HImpossible
+      Plain e -> HRhs.Plain (annotated r e resultTy)
+      Guarded gs -> HRhs.Guarded (renameGuards r gs resultTy)
+      Impossible -> HRhs.Impossible
       -- each equation under it matches this one's patterns again (`...`
       -- is this one's own, renamed again), then one for what `with`
       -- matches
-      With s cs -> let s2 = renameTerm r s in HWith s2 (renameWithClauses r pats resultTy cs)) in
+      With s cs -> let s2 = renameTerm r s in HRhs.With s2 (renameWithClauses r pats resultTy cs)) in
   let _ = pop r in
   HClause ps rhs2
 
@@ -1333,7 +1330,7 @@ annotated r e resultTy =
   let body = renameTerm r e in
   case resultTy of
     Nothing -> body
-    Just ty -> HAnn body (asTypeTerm r ty)
+    Just ty -> HTerm.Ann body (asTypeTerm r ty)
 
 renameGuards : (r : Rn) -> (gs : List (Term, Term)) -> (resultTy : Maybe Term) -> List (HTerm, HTerm) ! Renames
 renameGuards r Nil resultTy = Nil
@@ -1348,18 +1345,18 @@ bindPatterns r Nil acc = acc
 bindPatterns r (p :: rest) acc = bindPatterns r rest (bindPattern r p acc)
 
 bindPattern : (r : Rn) -> (p : Pat) -> (acc : List Id) -> List Id ! Renames
-bindPattern r (PBind (Param x unbox g ty)) acc = if namesMatchPattern r x unbox g ty then acc else patternValue r (bindName r x) :: acc
-bindPattern r (PAs x q) acc =
+bindPattern r (Bind (Param x unbox g ty)) acc = if namesMatchPattern r x unbox g ty then acc else patternValue r (bindName r x) :: acc
+bindPattern r (As x q) acc =
   let i = patternValue r (bindName r x) in
   bindPattern r q (i :: acc)
-bindPattern r (PCon c ps) acc = bindPatterns r ps acc
-bindPattern r (PSeq ps) acc = bindPatterns r ps acc
+bindPattern r (Con c ps) acc = bindPatterns r ps acc
+bindPattern r (Pat.Seq ps) acc = bindPatterns r ps acc
 -- in the order the fields are declared, which is the order
 -- `renamePattern` takes the names in
-bindPattern r (PRecord name fs) acc = case recordPattern r name fs False of
+bindPattern r (Pat.Record name fs) acc = case recordPattern r name fs False of
   Just (c, ps) -> bindPatterns r ps acc
   Nothing -> acc
-bindPattern r (PImplicit i q) acc =
+bindPattern r (Pat.Implicit i q) acc =
   let was = getRef r.rInImplicit in
   let _ = setRef r.rInImplicit True in
   let out = bindPattern r q acc in
@@ -1393,73 +1390,73 @@ renamePatterns r names (p :: rest) =
 
 -- A pattern, taking the names `bindPatterns` bound for it.
 renamePattern : (r : Rn) -> (names : Ref (List Id)) -> (p : Pat) -> HPat ! Renames
-renamePattern r names (PBind (Param x unbox g ty)) =
+renamePattern r names (Bind (Param x unbox g ty)) =
   -- a definition `@match_pattern` lets a pattern name, on its own
-  if namesMatchPattern r x unbox g ty and notB (nextNameIs names x) then renamePattern r names (PCon x Nil)
+  if namesMatchPattern r x unbox g ty and notB (nextNameIs names x) then renamePattern r names (Con x Nil)
   else
   -- annotations, grades and unboxing are only for a single equation of
   -- variables
   let _ = (if unbox or isJustM g or isJustM ty then complain r else ()) in
-  HPVar (nextName names)
-renamePattern r names (PAs y q) =
+  HPat.Var (nextName names)
+renamePattern r names (As y q) =
   let x = nextName names in
-  HPAs x (renamePattern r names q)
-renamePattern r names (PCon c ps) =
+  HPat.As x (renamePattern r names q)
+renamePattern r names (Con c ps) =
   let was = typeOn r False in
   let c2 = useName r c in
   let _ = setRef r.rInType was in
   let ms = takeMeanings r in
   let ps2 = renamePatterns r names ps in
-  HPCon c2 ms ps2
-renamePattern r names (PRecord name fs) = case recordPattern r name fs True of
-  Just (c, ps) -> HPCon c Nil (renamePatterns r names ps)
-  Nothing -> HPWild
-renamePattern r names (PImplicit i q) = HPImplicit i (renamePattern r names q)
-renamePattern r names PWild = HPWild
-renamePattern r names (PLit l) = HPLit l
-renamePattern r names (PDot e) = HPDot (asTermTerm r e)
-renamePattern r names (PSeq ps) = seqPattern (renamePatterns r names ps)
+  HPat.Con c2 ms ps2
+renamePattern r names (Pat.Record name fs) = case recordPattern r name fs True of
+  Just (c, ps) -> HPat.Con c Nil (renamePatterns r names ps)
+  Nothing -> HPat.Wild
+renamePattern r names (Pat.Implicit i q) = HPat.Implicit i (renamePattern r names q)
+renamePattern r names Wild = HPat.Wild
+renamePattern r names (Pat.Lit l) = HPat.Lit l
+renamePattern r names (Dot e) = HPat.Dot (asTermTerm r e)
+renamePattern r names (Pat.Seq ps) = seqPattern (renamePatterns r names ps)
 
 seqPattern : (ps : List HPat) -> HPat
-seqPattern Nil = HPSeqNil
-seqPattern (p :: rest) = HPSeqCons p (seqPattern rest)
+seqPattern Nil = HPat.SeqNil
+seqPattern (p :: rest) = HPat.SeqCons p (seqPattern rest)
 
 -- The lower-case names `t` mentions that are neither bound inside it nor
 -- in scope, onto `out` (last first): `free_variables`.
 freeVars : (r : Rn) -> (t : Term) -> (bound : List String) -> (out : List String) -> List String ! Renames
-freeVars r (TVar x) bound out =
+freeVars r (Var x) bound out =
   if lowerName x and notB (elemS x bound) and notB (elemS x out) and x != "otherwise" and isNothingM (lookup r x) then x :: out
   else out
-freeVars r (TPi x i g dom cod) bound out =
+freeVars r (Term.Pi x i g dom cod) bound out =
   let o1 = freeGrade r g bound out in
   let o2 = freeVars r dom bound o1 in
   freeVars r cod (boundToo x bound) o2
-freeVars r (TLam (Param x unbox g ty) body) bound out =
+freeVars r (Lam (Param x unbox g ty) body) bound out =
   let o1 = freeGrade r g bound out in
   let o2 = (case ty of { Just t -> freeVars r t bound o1; Nothing -> o1 }) in
   freeVars r body (x :: bound) o2
-freeVars r (TApp f a) bound out = freeVars r a bound (freeVars r f bound out)
-freeVars r (TIApp f a) bound out = freeVars r a bound (freeVars r f bound out)
-freeVars r (TAApp f a) bound out = freeVars r a bound (freeVars r f bound out)
-freeVars r (TAnn f a) bound out = freeVars r a bound (freeVars r f bound out)
-freeVars r (TRange f a) bound out = freeVars r a bound (freeVars r f bound out)
-freeVars r (TEff f a) bound out = freeVars r a bound (freeVars r f bound out)
-freeVars r (TRow ls tl) bound out =
+freeVars r (App f a) bound out = freeVars r a bound (freeVars r f bound out)
+freeVars r (IApp f a) bound out = freeVars r a bound (freeVars r f bound out)
+freeVars r (AApp f a) bound out = freeVars r a bound (freeVars r f bound out)
+freeVars r (Ann f a) bound out = freeVars r a bound (freeVars r f bound out)
+freeVars r (Range f a) bound out = freeVars r a bound (freeVars r f bound out)
+freeVars r (Term.Eff f a) bound out = freeVars r a bound (freeVars r f bound out)
+freeVars r (Row ls tl) bound out =
   let o1 = freeAll r ls bound out in
   (case tl of { Just t -> freeVars r t bound o1; Nothing -> o1 })
-freeVars r (TBox e) bound out = freeVars r e bound out
-freeVars r (TSeq items) bound out = freeAll r items bound out
-freeVars r (TArray items) bound out = freeAll r items bound out
-freeVars r (TRecord name values) bound out = freeValues r values bound out
-freeVars r (TRecordOf name args values me) bound out = freeValues r values bound (freeAll r args bound out)
-freeVars r (TProj e f) bound out = freeVars r e bound out
-freeVars r (TUpdate e values) bound out = freeValues r values bound (freeVars r e bound out)
-freeVars r (TLetBox x e body) bound out = freeVars r body (x :: bound) (freeVars r e bound out)
+freeVars r (Box e) bound out = freeVars r e bound out
+freeVars r (Seq items) bound out = freeAll r items bound out
+freeVars r (Term.Array items) bound out = freeAll r items bound out
+freeVars r (Record name values) bound out = freeValues r values bound out
+freeVars r (RecordOf name args values me) bound out = freeValues r values bound (freeAll r args bound out)
+freeVars r (Proj e f) bound out = freeVars r e bound out
+freeVars r (Update e values) bound out = freeValues r values bound (freeVars r e bound out)
+freeVars r (LetBox x e body) bound out = freeVars r body (x :: bound) (freeVars r e bound out)
 -- not what signatures are made of: only the body, with the names the
 -- block defines bound
-freeVars r (TLet ds body) bound out = freeVars r body (appendL (definedNames ds) bound) out
-freeVars r (TCase s alts) bound out = freeVars r s bound out
-freeVars r (THandle s cs) bound out = freeVars r s bound out
+freeVars r (Let ds body) bound out = freeVars r body (appendL (definedNames ds) bound) out
+freeVars r (Case s alts) bound out = freeVars r s bound out
+freeVars r (Handle s cs) bound out = freeVars r s bound out
 freeVars r t bound out = out
 
 boundToo : (x : Maybe String) -> (bound : List String) -> List String
@@ -1563,9 +1560,9 @@ renameDefs r (d :: rest) =
 -- Whether a signature's type ends in a universe, `.. -> Type`: what it
 -- gives is a type.
 endsInUniverse : (t : Term) -> Bool
-endsInUniverse (TPi x i g dom cod) = endsInUniverse cod
-endsInUniverse TType = True
-endsInUniverse (TApp TType a) = True
+endsInUniverse (Term.Pi x i g dom cod) = endsInUniverse cod
+endsInUniverse Universe = True
+endsInUniverse (App Universe a) = True
 endsInUniverse t = False
 
 -- `rename_def`: `x : a = e` is a signature written inline; anywhere else
@@ -1573,7 +1570,7 @@ endsInUniverse t = False
 -- A definition whose type ends in a universe defines a type, so its body
 -- is one.
 renameDef : (r : Rn) -> (d : Def) -> HBind ! Renames
-renameDef r (Def Nil name sig) = HBind name Nothing HHole False
+renameDef r (Def Nil name sig) = HBind name Nothing Hole False
 renameDef r (Def (Eqn params inline rhs :: more) name sig) =
   let one = (case more of { Nil -> True; _ -> False }) in
   let noParams = (case params of { Nil -> True; _ -> False }) in
@@ -1591,8 +1588,8 @@ renameDef r (Def (Eqn params inline rhs :: more) name sig) =
   else renameDefBody r eqs name ty params rhs resultTy
 
 simplePat : (p : Pat) -> Bool
-simplePat (PBind x) = True
-simplePat PWild = True
+simplePat (Bind x) = True
+simplePat Wild = True
 simplePat p = False
 
 allSimple : (ps : List Pat) -> Bool
@@ -1600,7 +1597,7 @@ allSimple Nil = True
 allSimple (p :: rest) = if simplePat p then allSimple rest else False
 
 paramOf : (p : Pat) -> Param
-paramOf (PBind x) = x
+paramOf (Bind x) = x
 paramOf p = Param "_" False Nothing Nothing
 
 paramsOf : (ps : List Pat) -> List Param
@@ -1632,7 +1629,7 @@ renameMatch r eqs name ty =
   let _ = scopeQuantified r ty in
   let cs = matchClauses r eqs in
   let _ = pop r in
-  HBind name ty (HMatch cs) (getRef r.rLinear)
+  HBind name ty (Match cs) (getRef r.rLinear)
 
 matchClauses : (r : Rn) -> (eqs : List Eqn) -> List HClause ! Renames
 matchClauses r Nil = Nil
@@ -1642,8 +1639,8 @@ matchClauses r (Eqn ps resultTy rhs :: rest) =
 
 -- The variables a signature quantifies over scope over the equation.
 scopeQuantified : (r : Rn) -> (ty : Maybe HTerm) -> () ! Renames
-scopeQuantified r (Just (HPi (Just (Id x u)) Implicit g dom cod)) = quantifiedOne r x u dom cod
-scopeQuantified r (Just (HPi (Just (Id x u)) Auto g dom cod)) = quantifiedOne r x u dom cod
+scopeQuantified r (Just (Pi (Just (Id x u)) Implicit g dom cod)) = quantifiedOne r x u dom cod
+scopeQuantified r (Just (Pi (Just (Id x u)) Auto g dom cod)) = quantifiedOne r x u dom cod
 scopeQuantified r ty = ()
 
 quantifiedOne : (r : Rn) -> (x : String) -> (u : Int) -> (dom : HTerm) -> (cod : HTerm) -> () ! Renames
@@ -1655,10 +1652,10 @@ quantifiedOne r x u dom cod =
 -- Whether a binder's type makes it a type variable: a universe, a function
 -- to one, or nothing written, as for a name a signature binds for you.
 isKind : (t : HTerm) -> Bool
-isKind HType = True
-isKind HOmitted = True
-isKind (HApp HType n) = True
-isKind (HPi x i g dom cod) = isKind cod
+isKind HTerm.Universe = True
+isKind Omitted = True
+isKind (HTerm.App HTerm.Universe n) = True
+isKind (Pi x i g dom cod) = isKind cod
 isKind t = False
 
 -- ---------------------------------------------------------------------------
@@ -1708,10 +1705,10 @@ typeParams r ((x, k) :: rest) =
 
 renameCtors : (r : Rn) -> (cs : List (String, Ctor)) -> (names : List Id) -> List (Id, HCtor) ! Renames
 renameCtors r ((c, Fields fs) :: rest) (name :: names) =
-  let h = HFields (typeTerms r fs) in
+  let h = HCtor.Fields (typeTerms r fs) in
   (name, h) :: renameCtors r rest names
-renameCtors r ((c, CSig ty) :: rest) (name :: names) =
-  let h = HSig (renameSig r ty) in
+renameCtors r ((c, Ctor.Sig ty) :: rest) (name :: names) =
+  let h = HCtor.Sig (renameSig r ty) in
   (name, h) :: renameCtors r rest names
 renameCtors r cs names = Nil
 
@@ -2141,8 +2138,8 @@ renamePart base name modules deps first root visMentioned siblings =
   let p = (case modules of { (path, root, dir) :: more -> root; Nil -> emptyProgram }) in
   -- for the sake of one-liners, a root that is nothing but `let ... in
   -- body` is taken as those declarations and that body
-  let rootDecls = (if root then (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> ds; (ds, e) -> ds }) else p.decls) in
-  let rootBody = (if root then (case (p.decls, p.body) of { (Nil, Just (TLet ds e)) -> Just e; (ds, e) -> e }) else Nothing) in
+  let rootDecls = (if root then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> ds; (ds, e) -> ds }) else p.decls) in
+  let rootBody = (if root then (case (p.decls, p.body) of { (Nil, Just (Let ds e)) -> Just e; (ds, e) -> e }) else Nothing) in
   let bound = bindModules r ms 0 rootDecls in
   -- twice, since a `@pub use` may give on what another module's `use`
   -- brings it; only the second time reports

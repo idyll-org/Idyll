@@ -5,5 +5,4 @@ effect Ask where
 sumAsks : (n : [] Int) -> (acc : [] Int) -> Int ! {Ask, Div}
 sumAsks n acc = if n == 0 then acc else sumAsks (n - 1) (acc + ask ())
 
-handle sumAsks 10000000 0 with
-  ask u k -> k 1
+handle sumAsks 10000000 0 with ask u k -> k 1

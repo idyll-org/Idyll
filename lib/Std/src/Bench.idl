@@ -90,10 +90,7 @@ spin n act = if n <= 0 then () else let x = act () in spin (n - 1) act
 
 -- Nanoseconds for `n` calls, the loop around them included.
 timeLoop : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Int ! {Time | e}
-timeLoop n act =
-  let start = monotonic () in
-  let u = spin n act in
-  monotonic () - start
+timeLoop n act = let start = monotonic () in let u = spin n act in monotonic () - start
 
 -- The loop itself, with nothing in it, which every measurement has taken
 -- off it: in an interpreter, calling an empty closure a million times
@@ -110,23 +107,43 @@ calibrate n act target =
 
 @terminating
 warmUp : {b : Type} -> Int -> (act : (u : ()) -> b ! {Time | e}) -> () ! {Time | e}
-warmUp deadline act = if monotonic () >= deadline then () else let u = spin 64 act in warmUp deadline act
+warmUp deadline act =
+  if monotonic () >= deadline then () else let u = spin 64 act in warmUp deadline act
 
 @terminating
-collect : {b : Type} -> Int -> Int -> (act : (u : ()) -> b ! {Time | e}) -> Vector Int -> Vector Int ! {Time | e}
-collect k n act acc = if k <= 0 then acc else collect (k - 1) n act (V.pushBack acc (timeLoop n act))
+collect
+   : {b : Type}
+  -> Int
+  -> Int
+  -> (act : (u : ()) -> b ! {Time | e})
+  -> Vector Int
+  -> Vector Int ! {Time | e}
+collect k n act acc =
+  if k <= 0 then acc else collect (k - 1) n act (V.pushBack acc (timeLoop n act))
 
 -- `act` measured under `config`, counting `units` of work a call.
 @pub
-benchUnitsWith : {b : Type} -> (config : BenchConfig) -> (name : String) -> (units : Int) -> (act : (u : ()) -> b ! {Time | e}) -> Report ! {Time | e}
+benchUnitsWith
+   : {b : Type}
+  -> (config : BenchConfig)
+  -> (name : String)
+  -> (units : Int)
+  -> (act : (u : ()) -> b ! {Time | e})
+  -> Report ! {Time | e}
 benchUnitsWith config name units act =
-  let w = warmUp (monotonic () + config.warmupNanos) act in
-  let n = calibrate 1 act config.sampleNanos in
-  let overhead = loopOverhead n in
-  let raw = collect (BenchConfig.samples config) n act V.empty in
-  let perCall = sortVector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw) in
-  let mid = middle perCall in
-  Report {
+  let
+    w = warmUp (monotonic () + config.warmupNanos) act
+  in let
+    n = calibrate 1 act config.sampleNanos
+  in let
+    overhead = loopOverhead n
+  in let
+    raw = collect (BenchConfig.samples config) n act V.empty
+  in let
+    perCall = sortVector (V.map (\(total : Int) -> I.max 0 (total - overhead) / n) raw)
+  in let
+    mid = middle perCall
+  in Report {
     name = name,
     iterations = n,
     samples = BenchConfig.samples config,
@@ -140,7 +157,12 @@ benchUnitsWith config name units act =
 
 -- `act` measured under `config`.
 @pub
-benchWith : {b : Type} -> (config : BenchConfig) -> (name : String) -> (act : (u : ()) -> b ! {Time | e}) -> Report ! {Time | e}
+benchWith
+   : {b : Type}
+  -> (config : BenchConfig)
+  -> (name : String)
+  -> (act : (u : ()) -> b ! {Time | e})
+  -> Report ! {Time | e}
 benchWith config name act = benchUnitsWith config name 1 act
 
 -- `act` measured under `defaultConfig`.
@@ -151,7 +173,12 @@ bench name act = benchUnitsWith defaultConfig name 1 act
 -- `act` measured under `defaultConfig`, counting `units` of work a call:
 -- the throughput column then says units, not calls.
 @pub
-benchUnits : {b : Type} -> (name : String) -> (units : Int) -> (act : (u : ()) -> b ! {Time | e}) -> Report ! {Time | e}
+benchUnits
+   : {b : Type}
+  -> (name : String)
+  -> (units : Int)
+  -> (act : (u : ()) -> b ! {Time | e})
+  -> Report ! {Time | e}
 benchUnits name units act = benchUnitsWith defaultConfig name units act
 
 -- ---------------------------------------------------------------------------
@@ -197,19 +224,23 @@ throughput r = if r.unitsPerCall > 1 then r.unitsPerSecond else r.perSecond
 
 -- Padded to `width` characters: not bytes, of which `µs` has one more.
 padTo : Int -> String -> String
-padTo width s = let n = S.charLength s in if n >= width then s ++ " " else s ++ S.repeat " " (width - n)
+padTo width s =
+  let n = S.charLength s in if n >= width then s ++ " " else s ++ S.repeat " " (width - n)
 
 @pub
 header : String
-header = padTo 22 "benchmark" ++ padTo 12 "median" ++ padTo 12 "best" ++ padTo 12 "spread" ++ padTo 16 "throughput" ++ "iters"
+header =
+  padTo 22 "benchmark" ++ padTo 12 "median" ++ padTo 12 "best" ++ padTo 12 "spread" ++ padTo 16 "throughput" ++ "iters"
 
 -- A table of reports already measured.
 @pub
 report : (reports : Vector Report) -> () ! Console
 report reports =
-  let a = println header in
-  let b = println (S.repeat "-" 78) in
-  V.forEach (\(r : Report) -> println (formatReport r)) reports
+  let
+    a = println header
+  in let
+    b = println (S.repeat "-" 78)
+  in V.forEach (\(r : Report) -> println (formatReport r)) reports
 
 -- Nothing measured (the reports are made already): there so that the usual
 -- shape reads as one expression, `main u = runAll (...)`.

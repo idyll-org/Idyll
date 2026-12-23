@@ -8,10 +8,10 @@
 
 -- A literal. A character is its code; a float, the text it prints as.
 @pub
-data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Int | LFloat String
+data Lit = Unit | Int Int | Bool Bool | Str String | Char Int | Float String
   -- (the checker's: a number read at `Float32`, the text it prints as; an
   -- integer read at a sized type, the type's builtin and its bits)
-  | LFloat32 String | LWord Int Int
+  | Float32 String | Word Int Int
 
 -- How an argument is given: written, worked out, or found by search.
 @pub
@@ -32,50 +32,50 @@ data Param = Param String Bool (Maybe Grade) (Maybe Term)
 
 @pub
 data Term
-  = TType
-  | TVar String
-  | TLit Lit
-  | TPi (Maybe String) Icit (Maybe Grade) Term Term
-  | TLam Param Term
-  | TApp Term Term
-  | TIApp Term Term
-  | TAApp Term Term
+  = Universe
+  | Var String
+  | Lit Lit
+  | Pi (Maybe String) Icit (Maybe Grade) Term Term
+  | Lam Param Term
+  | App Term Term
+  | IApp Term Term
+  | AApp Term Term
   -- an instance: the trait, its arguments, the methods, and its name
-  | TRecordOf String (List Term) (List (String, Term)) String
-  | TEquations (List (List Pat, Rhs))
-  | TAnn Term Term
-  | THole
-  | TGoal String
-  | TBox Term
-  | TInf
-  | TRange Term Term
-  | TLetBox String Term Term
-  | TLet (List Decl) Term
-  | TCase Term (List Alt)
-  | TEff Term Term
-  | TRow (List Term) (Maybe Term)
-  | THandle Term (List Clause)
-  | TSeq (List Term)
-  | TArray (List Term)
-  | TRecord String (List (String, Term))
-  | TProj Term String
-  | TUpdate Term (List (String, Term))
+  | RecordOf String (List Term) (List (String, Term)) String
+  | Equations (List (List Pat, Rhs))
+  | Ann Term Term
+  | Hole
+  | Goal String
+  | Box Term
+  | Inf
+  | Range Term Term
+  | LetBox String Term Term
+  | Let (List Decl) Term
+  | Case Term (List Alt)
+  | Eff Term Term
+  | Row (List Term) (Maybe Term)
+  | Handle Term (List Clause)
+  | Seq (List Term)
+  | Array (List Term)
+  | Record String (List (String, Term))
+  | Proj Term String
+  | Update Term (List (String, Term))
   -- what only the renamer writes, as it fills in a record: what a search
   -- for an auto argument finds, and a name already resolved
-  | TSearch
-  | TResolved Int String
+  | Search
+  | Resolved Int String
 
 @pub
 data Pat
-  = PBind Param
-  | PWild
-  | PLit Lit
-  | PCon String (List Pat)
-  | PAs String Pat
-  | PDot Term
-  | PSeq (List Pat)
-  | PRecord String (List (String, Pat))
-  | PImplicit Icit Pat
+  = Bind Param
+  | Wild
+  | Lit Lit
+  | Con String (List Pat)
+  | As String Pat
+  | Dot Term
+  | Seq (List Pat)
+  | Record String (List (String, Pat))
+  | Implicit Icit Pat
 
 -- An equation's right-hand side. `With e cs`: `f n with e`, then a block
 -- of equations each matching what `f`'s equation matched and, after a `|`,
@@ -104,7 +104,7 @@ data Decl = Sig String Term | Def String (List Pat) (Maybe Term) Rhs | Native St
 
 -- A constructor: its fields, or its type in full.
 @pub
-data Ctor = Fields (List Term) | CSig Term
+data Ctor = Fields (List Term) | Sig Term
 
 -- A data type: its name, parameters (with kinds where given), its kind,
 -- constructors, `@seq`'s two, visibility, a record's fields, whether it is
@@ -127,19 +127,19 @@ data Use = Use Bool (List String) Bool (Maybe String) (Maybe (List String))
 @pub
 record Program = { linear : Bool, uses : List Use, datas : List Data, effects : List Effect, decls : List Decl, vis : List (String, Visibility), terminating : List String, hints : List String, matchPatterns : List String, body : Maybe Term, modules : List (String, Program), exports : List (String, String) }
 
-use Lit.*
+use Lit (Str, Word)
 use Icit.*
 use Visibility.*
 use Grade.*
 use Param.*
-use Term.*
-use Pat.*
+use Term (Universe, Var, Pi, Lam, App, IApp, AApp, RecordOf, Equations, Ann, Hole, Goal, Box, Inf, Range, LetBox, Let, Case, Row, Handle, Seq, Record, Proj, Update, Search, Resolved)
+use Pat (Bind, Wild, Con, As, Dot)
 use Rhs.*
 use WithClause.*
 use Alt.*
 use Clause.*
 use Decl.*
-use Ctor.*
+use Ctor (Fields)
 use OpSig.*
 use Use.*
 
@@ -152,26 +152,26 @@ tuple = "(,)"
 -- `idyllic_ast::substitute`, which records' projections are typed with.
 @pub
 substitute : (t : Term) -> (name : String) -> (by : Term) -> Term
-substitute (TVar x) name by = if x == name then by else TVar x
-substitute (TPi x icit g dom cod) name by =
+substitute (Var x) name by = if x == name then by else Var x
+substitute (Pi x icit g dom cod) name by =
   let cod2 = case x of { Just y -> (if y == name then cod else substitute cod name by); Nothing -> substitute cod name by } in
-  TPi x icit g (substitute dom name by) cod2
-substitute (TLam (Param x u g ty) body) name by =
+  Pi x icit g (substitute dom name by) cod2
+substitute (Lam (Param x u g ty) body) name by =
   let ty2 = case ty of { Just t -> Just (substitute t name by); Nothing -> Nothing } in
-  TLam (Param x u g ty2) (if x == name then body else substitute body name by)
-substitute (TApp f a) name by = TApp (substitute f name by) (substitute a name by)
-substitute (TIApp f a) name by = TIApp (substitute f name by) (substitute a name by)
-substitute (TAApp f a) name by = TAApp (substitute f name by) (substitute a name by)
-substitute (TAnn e ty) name by = TAnn (substitute e name by) (substitute ty name by)
-substitute (TBox e) name by = TBox (substitute e name by)
-substitute (TRange a b) name by = TRange (substitute a name by) (substitute b name by)
-substitute (TEff a b) name by = TEff (substitute a name by) (substitute b name by)
-substitute (TRow ls tl) name by =
-  TRow (substituteAll ls name by) (case tl of { Just t -> Just (substitute t name by); Nothing -> Nothing })
-substitute (TSeq es) name by = TSeq (substituteAll es name by)
-substitute (TArray es) name by = TArray (substituteAll es name by)
-substitute (TRecord r fs) name by = TRecord r (substituteFields fs name by)
-substitute (TProj e f) name by = TProj (substitute e name by) f
+  Lam (Param x u g ty2) (if x == name then body else substitute body name by)
+substitute (App f a) name by = App (substitute f name by) (substitute a name by)
+substitute (IApp f a) name by = IApp (substitute f name by) (substitute a name by)
+substitute (AApp f a) name by = AApp (substitute f name by) (substitute a name by)
+substitute (Ann e ty) name by = Ann (substitute e name by) (substitute ty name by)
+substitute (Box e) name by = Box (substitute e name by)
+substitute (Range a b) name by = Range (substitute a name by) (substitute b name by)
+substitute (Term.Eff a b) name by = Term.Eff (substitute a name by) (substitute b name by)
+substitute (Row ls tl) name by =
+  Row (substituteAll ls name by) (case tl of { Just t -> Just (substitute t name by); Nothing -> Nothing })
+substitute (Seq es) name by = Seq (substituteAll es name by)
+substitute (Term.Array es) name by = Term.Array (substituteAll es name by)
+substitute (Record r fs) name by = Record r (substituteFields fs name by)
+substitute (Proj e f) name by = Proj (substitute e name by) f
 substitute other name by = other
 
 substituteAll : (ts : List Term) -> (name : String) -> (by : Term) -> List Term

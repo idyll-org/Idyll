@@ -35,7 +35,10 @@ rank Level.Error = 3
 -- The level of a rank, the nearest where it is out of range.
 @pub
 levelOf : (n : [] Int) -> Level
-levelOf n = if n <= 0 then Level.Debug else if n == 1 then Level.Info else if n == 2 then Level.Warn else Level.Error
+levelOf n =
+  if n <= 0
+    then Level.Debug
+    else if n == 1 then Level.Info else if n == 2 then Level.Warn else Level.Error
 
 -- `message` at `level`.
 @pub
@@ -65,31 +68,36 @@ error message = logAt 3 message
 -- What `body` answers, and each line it said, in order.
 @pub
 captured : {a : Type} -> (body : (u : ()) -> a ! {Log | e}) -> (a, List (Level, String)) ! e
-captured body = handle body () with
-  return x -> (x, Nil)
-  -- what the rest of `body` answers and says, this line before it
-  -- what the rest of `body` answers and says, this line before it
-  logAt n message k -> case k () of
-    (x, said) -> (x, (levelOf n, message) :: said)
+captured body =
+  handle body () with
+    return x -> (x, Nil)
+    -- what the rest of `body` answers and says, this line before it
+    -- what the rest of `body` answers and says, this line before it
+    logAt n message k -> case k () of (x, said) -> (x, (levelOf n, message) :: said)
 
 -- What `body` answers, saying nothing.
 @pub
 silenced : {a : Type} -> (body : (u : ()) -> a ! {Log | e}) -> a ! e
-silenced body = handle body () with
-  return x -> x
-  logAt n message k -> k ()
+silenced body =
+  handle body () with
+    return x -> x
+    logAt n message k -> k ()
 
 -- What `body` answers, its lines below `least` dropped and the rest said on.
 @pub
 atLeast : {a : Type} -> (least : Level) -> (body : (u : ()) -> a ! {Log | e}) -> a ! {Log | e}
-atLeast least body = handle body () with
-  return x -> x
-  logAt n message k -> let u = (if n >= rank least then logAt n message else ()) in k ()
+atLeast least body =
+  handle body () with
+    return x -> x
+    logAt n message k -> let u = (if n >= rank least then logAt n message else ()) in k ()
 
 -- `body` on a thread started by `Std.Thread.spawnHosted`, its lines said
 -- by the host `p` reaches, with the host's handlers: those a test captures
 -- are captured, and in the order the host is asked.
 @pub
-forward : {a : Type} -> (p : [] Remote (With Log e)) -> (body : (u : ()) -> a ! {Log | r}) -> a ! {Thread | r}
-forward p body = handle body () with
-  logAt n message k -> k (remote p (\u -> logAt n message))
+forward
+   : {a : Type}
+  -> (p : [] Remote (With Log e))
+  -> (body : (u : ()) -> a ! {Log | r})
+  -> a ! {Thread | r}
+forward p body = handle body () with logAt n message k -> k (remote p (\u -> logAt n message))

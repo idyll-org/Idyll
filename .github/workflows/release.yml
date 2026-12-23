@@ -29,8 +29,9 @@
 #
 #     git tag v0.1.0 && git push origin v0.1.0
 #
-# Nothing is published until `checks` passes: the tag is the crate's version,
-# its commit is on `master` and passed `ci`, no release of that version is
+# Nothing is built until `checks` passes. For every channel, stable, nightly
+# and edge, the commit passed `ci`. For a stable build, also: the tag is the
+# crate's version, its commit is on `master`, no release of that version is
 # there already, and the Glade and Silo it pins (`release/requires.stable`)
 # are released. A version with a pre-release part (`0.2.0-beta.1`) is
 # published as a pre-release; any other is what `/releases/latest`, and so
@@ -165,10 +166,11 @@ jobs:
           }
 
       # `master` takes pull requests only, and `ci` runs again on each commit
-      # it moves to; a version is published only from one whose `check`
-      # passed there. Waited for if it is still running.
+      # it moves to; nothing is built for a release -- stable, nightly or
+      # edge -- but from a commit whose `check` passed there. Waited for if it
+      # is still running. A manual run, which publishes nothing, does not wait.
       - name: The commit passed ci
-        if: env.CHANNEL == 'stable'
+        if: env.CHANNEL != 'dev'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

@@ -57,6 +57,12 @@ jobs:
       - uses: ./.github/actions/setup
       - working-directory: idyll-driver
         run: cargo test --locked --no-fail-fast
+      # The Idyll code set out as `idyll fmt` sets it out, so that what is read
+      # in it is what an editor that formats on save would leave (the tests
+      # have built `idyll` already). boot/ joins once it is formatted.
+      - name: Idyll code is formatted
+        working-directory: idyll-driver
+        run: cargo run --locked --quiet -- fmt --check ../lib ../examples ../bench ../bindings ../compiler ../editors
 
   eval:
     name: The reference interpreter

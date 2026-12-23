@@ -104,13 +104,20 @@ impl Checker {
         }
     }
 
-    /// Whether subtyping looks inside a type: a function's, a computation's,
-    /// a universe, or one of a type that holds its parameters. Anything else
-    /// is unified as it is written, so that what is solved with it keeps
-    /// it, an instance by its name rather than what that unfolds to.
+    /// Whether subtyping looks inside a type: a function's, a universe, or
+    /// one of a type that holds its parameters. Anything else is unified as
+    /// it is written, so that what is solved with it keeps it, an instance
+    /// by its name rather than what that unfolds to.
+    ///
+    /// Not a computation: a parameter of a data type is a value's type, and
+    /// is one only where a variable for it was solved, too early, with the
+    /// result of a function passed on (`map token`, `token`'s result taken
+    /// for the `b ! e` wanted). Unifying makes that a pure one, `e` none, as
+    /// it is; subtyping would leave `e` open for whatever effects are about,
+    /// and the variable a computation with them.
     fn widens(&self, v: &Rc<Value>) -> bool {
         match &*self.force(v.clone()) {
-            Value::Pi { .. } | Value::Comp(..) | Value::Type(_) => true,
+            Value::Pi { .. } | Value::Type(_) => true,
             Value::Opaque(u, _, _) => self.holds_its_params(*u),
             _ => false,
         }
