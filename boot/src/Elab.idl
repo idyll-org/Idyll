@@ -55,7 +55,7 @@ use State.Hole.*
 use State as T
 use Eval (force, eval, quote, apply, vapp, row, rowParts, toPoly, constantOf, rowKind, splitComp, comp, renormalise, secondsOf, blocked)
 use Eval as E
-use Unify (subtype, unify, effectsFit, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows)
+use Unify (subtype, unify, effectsFit, oneOfEach, sibling, rowHasError, rowIsEmptyV, universeViolation, rowKindViolation, sortOf, pruneTo, detachRows)
 use Termination (Ends, checkTermination, lambdasOf, ends, allEnd, normalBodies)
 use Positivity (stronglyConnected)
 use Termination.Ends.*
@@ -722,9 +722,15 @@ pure t ctx u = case effectsOf t u of
 closeEffects : (t : Tc) -> (ctx : Ctx) -> (u : Usage) -> (allowed : Value) -> Usage ! Checks
 closeEffects t ctx u allowed =
   let effects = row t u.effects in
+  let _ = oneOfEachIn t ctx u effects in
   let u2 = { u | effects = Nil, calls = False } in
   if u.unknown or effectsFit t ctx.lvl effects allowed then u2
   else let _ = err t "EffectNotAllowed" in u2
+
+-- One effect of each head in a row, unless what it was worked out from is
+-- not known; two that cannot be one reported.
+oneOfEachIn : (t : Tc) -> (ctx : Ctx) -> (u : Usage) -> (r : Value) -> () ! Checks
+oneOfEachIn t ctx u r = if u.unknown or oneOfEach t ctx.lvl r then () else err t "EffectTwice"
 
 @pub
 checkRow : (t : Tc) -> (ctx : Ctx) -> (r : HTerm) -> Core ! Checks
@@ -1745,6 +1751,8 @@ inferPlain t ctx e =
       let ls = rowParts1 t ctx labels many in
       let ts = rowParts1 t ctx (case tail of { Just x -> x :: Nil; Nothing -> Nil }) many in
       let kind = (if getRef many then CBoxTy (CGradeLit G.any) (CLitTy C.bEffect) else CLitTy C.bEffect) in
+      -- (one of each effect, as every row has)
+      let _ = oneOfEachIn t ctx uNone (eval t ctx.env (CRow ls ts)) in
       (CRow ls ts, eval t ctx.env kind, uNone)
     HEff b r -> let _ = err t "EffectOutsideArrow" in failed
     HHandle b hs -> handleOf t ctx b hs Nothing
@@ -1892,6 +1900,7 @@ inferLam t ctx spine x ann tyAnn body =
       (case infer t ctx2 body of
         (bodyC, bodyTy0, u0) ->
           let effects = row t u0.effects in
+          let _ = oneOfEachIn t ctx2 u0 effects in
           let u1 = { u0 | effects = Nil, calls = False } in
           let bodyTy = comp t bodyTy0 effects in
           -- a row still to be found is what calling it does, whatever it
