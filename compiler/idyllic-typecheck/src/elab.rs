@@ -998,10 +998,15 @@ impl Checker {
     /// at, and the backend is told not to compute it: this is where erasure
     /// stops being a promise and becomes a fact.
     pub(super) fn argument(&self, grade: &Rc<Value>, arg: Rc<Core>) -> Rc<Core> {
-        match self.constant(grade) {
-            Some(g) if g.is_zero() => Rc::new(Core::Runtime(Note::Erased, arg)),
-            _ => arg,
+        match self.erased(grade) {
+            true => Rc::new(Core::Runtime(Note::Erased, arg)),
+            false => arg,
         }
+    }
+
+    /// Whether an argument for a parameter of grade `grade` is erased.
+    pub(super) fn erased(&self, grade: &Rc<Value>) -> bool {
+        self.constant(grade).is_some_and(|g| g.is_zero())
     }
 
     /// Whether a type is small enough to solve meta `m` with, as far as is
@@ -1070,7 +1075,8 @@ impl Checker {
         loop {
             ty = self.force(ty);
             let Value::Pi { icit: Icit::Auto, grade, dom, cod, .. } = &*ty else { return (core, ty) };
-            let arg = self.auto_argument(ctx, node, dom.clone());
+            let arg = self.auto_argument_in(ctx, node, dom.clone(), false, !self.erased(grade));
+            self.charge_found(ctx, node, &arg, grade, usage);
             let arg_v = self.eval(&ctx.env, &arg);
             core = Rc::new(Core::App(core, self.argument(grade, arg)));
             ty = self.given(cod, arg_v, usage);
@@ -1087,7 +1093,9 @@ impl Checker {
             // an auto argument is found by search; an implicit one, worked out
             let arg = if *icit == Icit::Auto {
                 let later = self.mentioned_after(ctx, cod, name);
-                self.auto_argument_in(ctx, node, dom.clone(), later)
+                let arg = self.auto_argument_in(ctx, node, dom.clone(), later, !self.erased(grade));
+                self.charge_found(ctx, node, &arg, grade, usage);
+                arg
             } else {
                 let desc = MetaOrigin::Inferred(format!("the implicit argument {name}"));
                 self.fresh_meta_with(ctx, node, desc, Some(dom.clone()))
@@ -2061,7 +2069,10 @@ impl Checker {
             TermKind::Search => {
                 let ty_c = self.fresh_meta(ctx, nid, "what to look for");
                 let ty = self.eval(&ctx.env, &ty_c);
-                (self.auto_argument(ctx, nid, ty.clone()), ty, Usage::none())
+                let found = self.auto_argument(ctx, nid, ty.clone());
+                let mut usage = Usage::none();
+                self.charge_found(ctx, nid, &found, &Poly::constant(Grade::ONE).into_value(), &mut usage);
+                (found, ty, usage)
             }
             TermKind::Hole => {
                 let ty_c = self.fresh_meta(ctx, nid, "the type of this hole");
@@ -2720,7 +2731,12 @@ impl Checker {
             // use is not known yet, so nothing is held to its grade over it
             (TermKind::Goal(name), _) => (self.elab_goal(ctx, nid, name, expected.clone()), Usage::unknown()),
             // what a search for something of the type expected finds
-            (TermKind::Search, _) => (self.auto_argument(ctx, nid, expected.clone()), Usage::none()),
+            (TermKind::Search, _) => {
+                let found = self.auto_argument(ctx, nid, expected.clone());
+                let mut usage = Usage::none();
+                self.charge_found(ctx, nid, &found, &Poly::constant(Grade::ONE).into_value(), &mut usage);
+                (found, usage)
+            }
             (TermKind::LetBox(x, boxed, body), _) => match self.unbox(ctx, x, boxed) {
                 Some((ctx2, grade, unboxed, boxed_usage)) => {
                     let (body_c, mut usage) = self.check(&ctx2, body, expected.clone());

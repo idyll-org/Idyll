@@ -140,3 +140,43 @@ fn hint_goes_on_a_signature() {
     let said = rejected("@hint\ndata T = T\n\n1\n");
     assert!(!said.is_empty());
 }
+
+/// An auto binder found by a search is used where the search's answer is,
+/// as often as the parameter it is given for says: its grade is held to
+/// that as to any use of it.
+#[test]
+fn an_auto_binder_found_is_charged() {
+    // erased, and given where it is used at run time
+    let erased = format!("{DESCRIBE}erasedSay : {{a : Type}} -> {{auto d : [0] Describe a}} -> a -> String\nerasedSay x = say x\n\nerasedSay 42\n");
+    let out = run(&erased);
+    assert!(format!("{:?}", out.diagnostics).contains("d has grade 0, but is used an unrestricted number of times"), "{:#?}", out.diagnostics);
+    // once, and given twice to what uses it once (or once: which was
+    // taken for never)
+    let once = "sayOnce : {auto d : [1] Describe Int} -> Int -> String\nsayOnce x = case d of\n  Describe.Describe f -> f x\n\n";
+    let twice = format!("{DESCRIBE}{once}twiceSay : {{auto d : [1] Describe Int}} -> Int -> String\ntwiceSay x = sayOnce x ++ sayOnce x\n\ntwiceSay 42\n");
+    assert!(format!("{:?}", run(&twice).diagnostics).contains("d has grade 1, but is used 2 times"), "{:#?}", run(&twice).diagnostics);
+    let fine = format!("{DESCRIBE}{once}onceSay : {{auto d : [1] Describe Int}} -> Int -> String\nonceSay x = sayOnce x\n\nonceSay 42\n");
+    assert_eq!(value(&fine), "\"42\"");
+    let erased_once = format!("{DESCRIBE}{once}erasedSay : {{auto d : [0] Describe Int}} -> Int -> String\nerasedSay x = sayOnce x\n\nerasedSay 42\n");
+    assert!(format!("{:?}", run(&erased_once).diagnostics).contains("d has grade 0, but is used once"), "{:#?}", run(&erased_once).diagnostics);
+    // erased, and given where it is erased too
+    let erased_too = "data Nat = Z | S Nat\n\nuse Nat.*\n\n\
+                      data LTE : Nat -> Nat -> Type where\n  LTEZero : LTE Z n\n  LTESucc : LTE n m -> LTE (S n) (S m)\n\nuse LTE.*\n\n\
+                      smaller : (n : Nat) -> (m : Nat) -> {auto p : [0] LTE n m} -> Int\nsmaller n m = 1\n\n\
+                      smallerToo : (n : Nat) -> (m : Nat) -> {auto p : [0] LTE n m} -> Int\nsmallerToo n m = smaller n m\n\n\
+                      @hint\nlteZero : {n : Nat} -> LTE Z n\nlteZero = LTEZero\n\n\
+                      smallerToo Z Z\n";
+    assert_eq!(value(erased_too), "1");
+}
+
+/// A search that waits for what it is for to be known finds the binder
+/// after the binder's uses were counted: it is then to allow any number.
+#[test]
+fn an_auto_binder_found_later_is_held_to_its_grade() {
+    let src = format!(
+        "{DESCRIBE}sayLater : {{a : Type}} -> {{auto d : [0] Describe a}} -> a -> String\n\
+         sayLater x = let f = \\y -> say y in f x\n\nsayLater 42\n"
+    );
+    let out = run(&src);
+    assert!(format!("{:?}", out.diagnostics).contains("d has grade 0, but is used an unrestricted number of times"), "{:#?}", out.diagnostics);
+}
