@@ -2164,7 +2164,8 @@ fn boot_builds_as_the_driver_does() {
 #[test]
 fn boot_runs_as_the_driver_does() {
     let t = DriverTree::new("run");
-    let cases: Vec<(String, String)> = driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")).collect();
+    let mut cases = driver::tree_run_cases(&t.dir);
+    cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
     // (what the harness reads of boot/'s dump starts at its first line that
     // says something: a program that prints a line break first is read so)
     agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());

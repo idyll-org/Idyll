@@ -318,3 +318,50 @@ fn a_package_may_match_on_another_packages_match_patterns() {
         other => panic!("expected a value, got {other:?}"),
     }
 }
+
+/// A package of parts gives its dependents the match patterns of each:
+/// `two` is in its first part, `four` and `succ2` in a later one, `three` in
+/// the root's, which is always last (`typecheck::packages::merge`).
+#[test]
+fn a_package_of_parts_gives_the_match_patterns_of_each() {
+    let module = |path: &str, text: &str| ModuleFile {
+        path: if path.is_empty() { Vec::new() } else { vec![path.to_string()] },
+        file: format!("Util/src/{}.idl", if path.is_empty() { "Lib" } else { path }),
+        text: text.into(),
+    };
+    let util = PackageSource {
+        name: "Util".into(),
+        version: None,
+        linear: false,
+        modules: vec![
+            module("", "use Util.Nats (Nat)\nuse Util.Nats.Nat.*\nuse Util.Extra (four)\n\n@pub\n@match_pattern\nthree : Nat\nthree = S (S (S Z))\n"),
+            module("Nats", "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n"),
+            module(
+                "Extra",
+                "use Util.Nats (Nat)\nuse Util.Nats.Nat.*\n\n\
+                 @pub\n@match_pattern\nfour : Nat\nfour = S (S (S (S Z)))\n\n\
+                 @pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n",
+            ),
+        ],
+        cfg: Default::default(),
+        root: None,
+    };
+    let out = pipeline::compile_package_with(
+        &util,
+        Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None },
+        &OPTIONS,
+    );
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    let util: CompiledPackage = out.checked.and_then(|c| c.compiled).expect("Util compiles");
+    let app = "use Util (three)\nuse Util.Nats (Nat, two)\nuse Util.Nats.Nat.*\nuse Util.Extra (four, succ2)\n\n\
+               name : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\nname three = \"three\"\nname four = \"four\"\n\
+               name (succ2 n) = \"many\"\nname (S n) = \"one\"\n\n\
+               (name Z, name (S Z), name two, name three, name four, name (S four))\n";
+    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None };
+    let out = pipeline::run_package_with(&package("App", app), deps, &OPTIONS, Vec::new());
+    assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
+    match (&out.evaluation, &out.body_type) {
+        (Some(Evaluation::Value(v)), Some(_)) => assert_eq!(format!("{v}"), "(\"zero\", \"one\", \"two\", \"three\", \"four\", \"many\")"),
+        other => panic!("expected a value, got {other:?}"),
+    }
+}

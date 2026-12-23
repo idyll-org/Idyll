@@ -484,6 +484,39 @@ pub fn tree(dir: &Path) {
     );
     package(&features.join("Undeclared"), "[package]\nname = \"Undeclared\"\n\n[features]\na = [\"zz\"]\n", "Main.idl", "1\n");
     corners(&dir.join("corners"));
+    parted(&dir.join("parted"));
+}
+
+/// `parted/`: `Util`, a package of three parts, each with match patterns
+/// (`Nats`, its first, `Extra`, which uses it, and its root's, `Lib`, always
+/// last), and `App`, which matches on all of them: what a package of parts
+/// gives its dependents is every part's (`packages::merge`, boot/'s
+/// `mergeOnto`).
+fn parted(dir: &Path) {
+    let w = |rel: &str, text: &str| write(&dir.join(rel), text);
+    w("Util/Idyll.toml", "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n");
+    w("Util/src/Nats.idl", "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n");
+    w(
+        "Util/src/Extra.idl",
+        "use Util.Nats (Nat)\nuse Util.Nats.Nat.*\n\n@pub\n@match_pattern\nfour : Nat\nfour = S (S (S (S Z)))\n\n@pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n",
+    );
+    w("Util/src/Lib.idl", "use Util.Nats (Nat)\nuse Util.Nats.Nat.*\nuse Util.Extra (four)\n\n@pub\n@match_pattern\nthree : Nat\nthree = S (S (S Z))\n");
+    w("App/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
+    w(
+        "App/src/Main.idl",
+        "use Util (three)\nuse Util.Nats (Nat, two)\nuse Util.Nats.Nat.*\nuse Util.Extra (four, succ2)\n\n\
+         name : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\nname three = \"three\"\nname four = \"four\"\n\
+         name (succ2 n) = \"many\"\nname (S n) = \"one\"\n\n\
+         main : () -> () ! Console\n\
+         main u = putStrLn (name Z ++ \", \" ++ name (S Z) ++ \", \" ++ name two ++ \", \" ++ name three ++ \", \" ++ name four ++ \", \" ++ name (S four))\n",
+    );
+}
+
+/// `run` cases of the tree's own (the rest are the repository's,
+/// `repo_cases`): `parted/App`, which matches on the match patterns of each
+/// of a dependency's parts.
+pub fn tree_run_cases(dir: &Path) -> Vec<(String, String)> {
+    vec![(case_name("run", dir, &dir.join("parted/App")), format!("entry {}\n", dir.join("parted/App").display()))]
 }
 
 /// `shop/`: a virtual workspace of `app`, which uses `text` and `util`,
