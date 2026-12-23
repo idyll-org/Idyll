@@ -788,6 +788,9 @@ const TYPE_CORNERS: &[&str] = &[
     // that holds what it is given; not inside a reference, nor one that
     // takes it left of an arrow
     "size : Int -> String -> Int\nsize n s = n\nm : Maybe (Int -> String -> Int)\nm = Just size\np : (String, Int -> String -> Int)\np = (\"size\", size)\nl : List (Int -> String -> Int)\nl = #[size, size]\nquiet : Int -> Int ! Log\nquiet n = n\nq : Maybe (Int -> Int ! {Log, Time})\nq = Just quiet\nr : () -> Ref (Int -> String -> Int) ! Mut\nr u = newRef size\ndata Sink a = Sink (a -> Int)\ns : Sink ((n : [1] Int) -> Int)\ns = Sink (\\(f : (n : [1] Int) -> Int) -> f 1)\nt : Sink (Int -> Int)\nt = s",
+    // a pure function passed to an effect-polymorphic one, in a body with
+    // effects, where a data type's parameter is matched with its result
+    "effect Ask where\n  ask : () -> Int\ndata Box a = Box a\nunbox : {a : Type} -> Box a -> a\nunbox (Box t) = t\ndata T = A | B\nmapMaybe : {a b : Type} -> (f : (a -> b ! e)) -> (m : Maybe a) -> Maybe b ! e\nmapMaybe f Nothing = Nothing\nmapMaybe f (Just x) = Just (f x)\ngiven : Maybe (Box T) -> Maybe (Box T)\ngiven m = m\ndirect : () -> Maybe T ! Ask\ndirect u = mapMaybe unbox (Just (Box T.A))\ncalled : () -> Maybe T ! Ask\ncalled u = mapMaybe unbox (given (Just (Box T.A)))",
     // matching after `let`s, each defined by the one before: evaluated again from their terms
     "look : String -> Result String () ! Fs\nlook s = if exists s then Ok () else Err s\nchain : String -> Bool -> Result String () ! Fs\nchain d0 quick =\n  let\n    d1 = if quick then d0 ++ d0 else d0\n    r1 = look d1\n    d2 = if quick then d1 ++ d1 else d1\n    r2 = look d2\n  in case r1 of\n    Err e -> Err e\n    Ok _ -> case r2 of\n      Err e -> Err (e ++ d2)\n      Ok u -> Ok u",
     // a recursion that says `! Div`, one of it with a parameter left to its body
