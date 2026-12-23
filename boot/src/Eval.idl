@@ -14,11 +14,11 @@ use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt, Head, Note, OpClause)
-use Core.Core (CVar, CMeta, CLet, CGradeLit, CGradeAdd, CGradeMul, CHandle, CError)
+use Core.Core (Var, Meta, Let, GradeLit, GradeAdd, GradeMul, Handle, Error)
 use Core.CaseAlt.*
-use Core.Head (HCon)
+use Core.Head (Con)
 use Core.OpClause.*
-use Core.Note (NErased, NBinds, NForced, NGoal, NHas)
+use Core.Note (Erased, Binds, Forced, Goal, Has)
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
 use Value.Value (VType, VLitTy, VPi, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VUnsup, VShared, VDelayed)
@@ -165,35 +165,35 @@ applySpine t head (e :: rest) = case e of
 @pub
 eval : (t : Tc) -> (env : List Value) -> (c : Core) -> Value ! Checks
 eval t env c = case c of
-  Core.CType n -> VType n
-  Core.CLitTy b -> VLitTy b
-  Core.CLit l -> Value.VLit l
-  Core.CPrim p -> VPrim p Nil
-  CError -> Value.VError
-  CVar i x -> slotValue t env i
+  Core.Universe n -> VType n
+  Core.LitTy b -> VLitTy b
+  Core.Lit l -> Value.VLit l
+  Core.Prim p -> VPrim p Nil
+  Error -> Value.VError
+  Var i x -> slotValue t env i
   -- (another package's transparent definition is what it is)
-  Core.COpaque u n -> (case M.lookup u (T.globals t) of
+  Core.Opaque u n -> (case M.lookup u (T.globals t) of
     Just g -> g
     Nothing -> VOpaque u n Nil)
-  CMeta m -> (case T.metaEntry t m of
+  Meta m -> (case T.metaEntry t m of
     Solved sol info -> sol
     Unsolved info -> VFlex m Nil)
-  Core.CPi name icit g it dom cod -> VPi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
-  Core.CLam x b -> VLam x (Closure env b)
-  Core.CApp f a -> let fv = eval t env f in vapp t fv (eval t env a)
-  Core.CBoxTy g a -> VBoxTy (eval t env g) (eval t env a)
-  CGradeLit g -> V.polyValue (V.polyConstant g)
-  CGradeAdd a b -> V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
-  CGradeMul a b -> V.polyValue (V.polyMul (toPoly t (eval t env a)) (toPoly t (eval t env b)))
-  Core.CGradeRange a b -> gradeRange t (eval t env a) (eval t env b)
-  Core.CBoxIntro e -> VBoxIntro (eval t env e)
-  Core.CUnbox e -> vunbox t (eval t env e)
-  Core.CRuntime n inner -> eval t env inner
-  Core.CComp ty e -> comp t (eval t env ty) (eval t env e)
-  Core.CRow ls ts -> row t (evalAll t env (V.appendL ls ts))
-  CHandle b r ops -> Value.VHandle env c
-  Core.CCase s alts -> vcase t (eval t env s) env alts
-  CLet x e body -> eval t (letSlot t env e :: env) body
+  Core.Pi name icit g it dom cod -> VPi name icit (eval t env g) (eval t env it) (eval t env dom) (Closure env cod)
+  Core.Lam x b -> VLam x (Closure env b)
+  Core.App f a -> let fv = eval t env f in vapp t fv (eval t env a)
+  Core.BoxTy g a -> VBoxTy (eval t env g) (eval t env a)
+  GradeLit g -> V.polyValue (V.polyConstant g)
+  GradeAdd a b -> V.polyValue (V.polyAdd (toPoly t (eval t env a)) (toPoly t (eval t env b)))
+  GradeMul a b -> V.polyValue (V.polyMul (toPoly t (eval t env a)) (toPoly t (eval t env b)))
+  Core.GradeRange a b -> gradeRange t (eval t env a) (eval t env b)
+  Core.BoxIntro e -> VBoxIntro (eval t env e)
+  Core.Unbox e -> vunbox t (eval t env e)
+  Core.Runtime n inner -> eval t env inner
+  Core.Comp ty e -> comp t (eval t env ty) (eval t env e)
+  Core.Row ls ts -> row t (evalAll t env (V.appendL ls ts))
+  Handle b r ops -> Value.VHandle env c
+  Core.Case s alts -> vcase t (eval t env s) env alts
+  Let x e body -> eval t (letSlot t env e :: env) body
 
 -- What an environment holds for a `let` of `e`: its value, worked out
 -- when it is asked for (`delayed`); but at once while instances are opened
@@ -258,29 +258,29 @@ quote t l v = case v of
 quoteOnce : (t : Tc) -> (l : Int) -> (v : Value) -> Core ! Checks
 quoteOnce t l v = case force t v of
   VShared i w -> quote t l w
-  VType n -> Core.CType n
-  VLitTy b -> Core.CLitTy b
-  Value.VLit x -> Core.CLit x
-  Value.VError -> CError
-  VUnsup why -> CError
+  VType n -> Core.Universe n
+  VLitTy b -> Core.LitTy b
+  Value.VLit x -> Core.Lit x
+  Value.VError -> Error
+  VUnsup why -> Error
   -- (never a value: an environment's only)
-  VDelayed n rhs env -> CError
-  VFlex m sp -> quoteSpine t l (CMeta m) sp
-  VRigid k n sp -> quoteSpine t l (CVar (l - k - 1) n) sp
-  VOpaque u n sp -> quoteSpine t l (Core.COpaque u n) sp
-  VPrim p args -> quoteArgs t l (Core.CPrim p) args
+  VDelayed n rhs env -> Error
+  VFlex m sp -> quoteSpine t l (Meta m) sp
+  VRigid k n sp -> quoteSpine t l (Var (l - k - 1) n) sp
+  VOpaque u n sp -> quoteSpine t l (Core.Opaque u n) sp
+  VPrim p args -> quoteArgs t l (Core.Prim p) args
   VStuck h sp -> quoteSpine t l (quote t l h) sp
-  VPi name icit g it dom cod -> Core.CPi name icit (quote t l g) (quote t l it) (quote t l dom) (quote t (l + 1) (apply t cod (V.vvar l name)))
-  VLam x b -> Core.CLam x (quote t (l + 1) (apply t b (V.vvar l x)))
-  VBoxTy g a -> Core.CBoxTy (quote t l g) (quote t l a)
-  Value.VGrade p -> (case polyCore t p (\(a : Value) -> Just (quote t l a)) of { Just c -> c; Nothing -> CError })
-  VGradeRange lo hi -> Core.CGradeRange (quote t l lo) (quote t l hi)
-  VBoxIntro e -> Core.CBoxIntro (quote t l e)
-  VComp ty e -> Core.CComp (quote t l ty) (quote t l e)
+  VPi name icit g it dom cod -> Core.Pi name icit (quote t l g) (quote t l it) (quote t l dom) (quote t (l + 1) (apply t cod (V.vvar l name)))
+  VLam x b -> Core.Lam x (quote t (l + 1) (apply t b (V.vvar l x)))
+  VBoxTy g a -> Core.BoxTy (quote t l g) (quote t l a)
+  Value.VGrade p -> (case polyCore t p (\(a : Value) -> Just (quote t l a)) of { Just c -> c; Nothing -> Error })
+  VGradeRange lo hi -> Core.GradeRange (quote t l lo) (quote t l hi)
+  VBoxIntro e -> Core.BoxIntro (quote t l e)
+  VComp ty e -> Core.Comp (quote t l ty) (quote t l e)
   Value.VHandle env c -> (case c of
-    CHandle b r ops -> CHandle (quote t l (eval t env b)) (quote t l (eval t env r)) (quoteOps t l env ops)
-    _ -> CError)
-  Value.Value.VRow r -> Core.CRow (quoteAll t l (secondsOf (V.rowLabels r))) (quoteAll t l (secondsOf (V.rowTails r)))
+    Handle b r ops -> Handle (quote t l (eval t env b)) (quote t l (eval t env r)) (quoteOps t l env ops)
+    _ -> Error)
+  Value.Value.VRow r -> Core.Row (quoteAll t l (secondsOf (V.rowLabels r))) (quoteAll t l (secondsOf (V.rowTails r)))
 
 quoteOps : (t : Tc) -> (l : Int) -> (env : List Value) -> (ops : List OpClause) -> List OpClause ! Checks
 quoteOps t l env Nil = Nil
@@ -293,14 +293,14 @@ quoteAll t l (v :: rest) = quote t l v :: quoteAll t l rest
 
 quoteArgs : (t : Tc) -> (l : Int) -> (acc : Core) -> (args : List Value) -> Core ! Checks
 quoteArgs t l acc Nil = acc
-quoteArgs t l acc (a :: rest) = quoteArgs t l (Core.CApp acc (quote t l a)) rest
+quoteArgs t l acc (a :: rest) = quoteArgs t l (Core.App acc (quote t l a)) rest
 
 quoteSpine : (t : Tc) -> (l : Int) -> (head : Core) -> (sp : List Elim) -> Core ! Checks
 quoteSpine t l head Nil = head
 quoteSpine t l head (e :: rest) = case e of
-  EApp a -> quoteSpine t l (Core.CApp head (quote t l a)) rest
-  EUnbox -> quoteSpine t l (Core.CUnbox head) rest
-  ECase env alts -> quoteSpine t l (Core.CCase head (quoteAlts t l env alts)) rest
+  EApp a -> quoteSpine t l (Core.App head (quote t l a)) rest
+  EUnbox -> quoteSpine t l (Core.Unbox head) rest
+  ECase env alts -> quoteSpine t l (Core.Case head (quoteAlts t l env alts)) rest
 
 quoteAlts : (t : Tc) -> (l : Int) -> (env : List Value) -> (alts : List CaseAlt) -> List CaseAlt ! Checks
 quoteAlts t l env Nil = Nil
@@ -348,12 +348,12 @@ choose v alts = case v of
 
 findBool : (b : Bool) -> (alts : List CaseAlt) -> Maybe (Core, List Value)
 findBool b Nil = Nothing
-findBool b (CaseAlt (Head.HBool c) n vs body :: rest) = if b == c then Just (body, Nil) else findBool b rest
+findBool b (CaseAlt (Head.Bool c) n vs body :: rest) = if b == c then Just (body, Nil) else findBool b rest
 findBool b (alt :: rest) = findBool b rest
 
 findCon : (u : Int) -> (alts : List CaseAlt) -> Maybe (List String, Core)
 findCon u Nil = Nothing
-findCon u (CaseAlt (HCon c) n vs body :: rest) = if u == c then Just (vs, body) else findCon u rest
+findCon u (CaseAlt (Con c) n vs body :: rest) = if u == c then Just (vs, body) else findCon u rest
 findCon u (alt :: rest) = findCon u rest
 
 @pub
@@ -401,8 +401,8 @@ unfoldDef t u sp = case M.lookup u (getRef t.transparent) of
 -- type may compute with: a type, or a superclass.
 opened : (t : Tc) -> (v : Value) -> (alts : List CaseAlt) -> Maybe Value ! Checks
 opened t v alts = case (v, alts) of
-  (VOpaque u n sp, CaseAlt (HCon ctor) name vs body :: Nil) -> (case peelNotes body of
-    CVar k x ->
+  (VOpaque u n sp, CaseAlt (Con ctor) name vs body :: Nil) -> (case peelNotes body of
+    Var k x ->
       let field = V.lengthL vs - (k + 1) in
       if field < 0 then Nothing
       else (case M.lookup ctor (getRef t.ctors) of
@@ -432,7 +432,7 @@ removeI u Nil = Nil
 removeI u (x :: rest) = if x == u then removeI u rest else x :: removeI u rest
 
 peelNotes : (c : Core) -> Core
-peelNotes (Core.CRuntime n inner) = peelNotes inner
+peelNotes (Core.Runtime n inner) = peelNotes inner
 peelNotes c = c
 
 nthBool : (bs : List Bool) -> (i : Int) -> Bool ! Div
@@ -447,9 +447,9 @@ takeApps sp n env = if n <= 0 then Just env else (case sp of
 -- A case tree evaluated, or nothing where it cannot choose.
 evalTree : (t : Tc) -> (env : List Value) -> (c : Core) -> Maybe Value ! Checks
 evalTree t env c = case c of
-  Core.CRuntime n inner -> evalTree t env inner
-  CLet x e body -> evalTree t (eval t env e :: env) body
-  Core.CCase s alts ->
+  Core.Runtime n inner -> evalTree t env inner
+  Let x e body -> evalTree t (eval t env e :: env) body
+  Core.Case s alts ->
     let v = force t (eval t env s) in
     let v2 = (case choose v alts of { Just x -> v; Nothing -> (case opened t v alts of { Just r -> r; Nothing -> v }) }) in
     (case choose v2 alts of
@@ -577,19 +577,19 @@ polyCore : (t : Tc) -> (p : Poly) -> (atom : (a : Value) -> Maybe Core ! Checks)
 polyCore t p atom = sumOf t (V.polyTerms (renormalise t p)) atom Nothing
 
 sumOf : (t : Tc) -> (ts : List (String, List Value, Grade)) -> (atom : (a : Value) -> Maybe Core ! Checks) -> (sum : Maybe Core) -> Maybe Core ! Checks
-sumOf t Nil atom sum = case sum of { Nothing -> Just (CGradeLit G.zero); Just s -> Just s }
+sumOf t Nil atom sum = case sum of { Nothing -> Just (GradeLit G.zero); Just s -> Just s }
 sumOf t ((k, atoms, g) :: rest) atom sum =
-  let start = (case atoms of { Nil -> Just (CGradeLit g); a :: more -> if G.eq g G.one then Nothing else Just (CGradeLit g) }) in
+  let start = (case atoms of { Nil -> Just (GradeLit g); a :: more -> if G.eq g G.one then Nothing else Just (GradeLit g) }) in
   case productOf t atoms atom start of
     Nothing -> Nothing
-    Just (Just prod) -> sumOf t rest atom (Just (case sum of { Nothing -> prod; Just s -> CGradeAdd s prod }))
+    Just (Just prod) -> sumOf t rest atom (Just (case sum of { Nothing -> prod; Just s -> GradeAdd s prod }))
     Just Nothing -> Nothing
 
 productOf : (t : Tc) -> (atoms : List Value) -> (atom : (a : Value) -> Maybe Core ! Checks) -> (acc : Maybe Core) -> Maybe (Maybe Core) ! Checks
 productOf t Nil atom acc = Just acc
 productOf t (a :: rest) atom acc = case atom a of
   Nothing -> Nothing
-  Just c -> productOf t rest atom (Just (case acc of { Nothing -> c; Just p -> CGradeMul p c }))
+  Just c -> productOf t rest atom (Just (case acc of { Nothing -> c; Just p -> GradeMul p c }))
 
 -- The grade, if it is a constant.
 @pub
@@ -805,16 +805,16 @@ quoteShared t l i v = case T.consingOf t of
 
 noted : (i : Int) -> (c : Core) -> Core
 noted i c = case c of
-  CVar k x -> c
-  Core.COpaque u x -> c
-  CMeta m -> c
-  Core.CLit x -> c
-  Core.CType n -> c
-  Core.CLitTy b -> c
-  Core.CPrim p -> c
-  CError -> c
-  CGradeLit g -> c
-  _ -> Core.CRuntime (Note.NShared i) c
+  Var k x -> c
+  Core.Opaque u x -> c
+  Meta m -> c
+  Core.Lit x -> c
+  Core.Universe n -> c
+  Core.LitTy b -> c
+  Core.Prim p -> c
+  Error -> c
+  GradeLit g -> c
+  _ -> Core.Runtime (Note.Shared i) c
 
 -- Whether a recursive definition that terminates may unfold given `sp`:
 -- always, but while it is judged, given data made of literals alone

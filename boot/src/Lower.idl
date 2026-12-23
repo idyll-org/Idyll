@@ -22,8 +22,8 @@ use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, Note, Head, CaseAlt, OpClause)
-use Core.Core (COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CComp, CRow, CHandle)
-use Core.Note (NBinds, NForced, NGoal, NHas)
+use Core.Core (Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Comp, Row, Handle)
+use Core.Note (Binds, Forced, Goal, Has)
 use Core.CaseAlt.*
 use Core.OpClause.*
 use Core as C
@@ -231,8 +231,8 @@ isNative l u = M.member u (getRef l.lwCk.ckTc.natives)
 -- noted, and the lambda's body.
 lambda : (c : Core) -> Maybe (String, Maybe Grade, Maybe Core, Core)
 lambda c = case c of
-  CLam x body -> Just (x, Nothing, Nothing, body)
-  Core.CRuntime (NBinds grade ty) (CLam x body) -> Just (x, grade, ty, body)
+  Lam x body -> Just (x, Nothing, Nothing, body)
+  Core.Runtime (Binds grade ty) (Lam x body) -> Just (x, grade, ty, body)
   _ -> Nothing
 
 isLambda : (c : Core) -> Bool
@@ -272,7 +272,7 @@ shifted c by = shiftedUnder c by 0
 
 shiftedUnder : (c : Core) -> (by : Int) -> (own : Int) -> Core ! Checks
 shiftedUnder c by own = C.transform (\(x : Core) (d : Int) -> (case x of
-  Core.CVar i n -> if i >= d then Just (Core.CVar (i + by) n) else Nothing
+  Core.Var i n -> if i >= d then Just (Core.Var (i + by) n) else Nothing
   _ -> Nothing)) own c
 
 -- How an erased argument whose type is held as `rep` is bound by a
@@ -300,7 +300,7 @@ there env lvl = case slotAt env lvl of
 -- The variable `c` is, if it is one that holds a value.
 valueVar : (env : Env) -> (c : Core) -> Maybe String ! Div
 valueVar env c = case c of
-  Core.CVar i x -> (case slotOfIndex env i of
+  Core.Var i x -> (case slotOfIndex env i of
     Just (Slot.SlVar v r) -> Just v
     _ -> Nothing)
   _ -> Nothing
@@ -535,41 +535,41 @@ needs l env c any =
   let inner = needsInner c in
   let ofC = (\(x : Core) -> Y.repOf l.lwTy env.eScope x) in
   let r = (case inner of
-    CLet x rhs b -> Just (ofC rhs)
-    CUnbox e -> Just (ofC inner)
-    Core.CRuntime (NBinds g t) (CUnbox e) -> Just (ofC inner)
-    CBoxIntro e -> Just (ofC e)
-    CHandle b ret cl ->
+    Let x rhs b -> Just (ofC rhs)
+    Unbox e -> Just (ofC inner)
+    Core.Runtime (Binds g t) (Unbox e) -> Just (ofC inner)
+    BoxIntro e -> Just (ofC e)
+    Handle b ret cl ->
       let givenT = (case lambda ret of { Just (x, g, Just t, body) -> Just t; _ -> Nothing }) in
       let r0 = (case givenT of { Just t -> Y.repOfType l.lwTy env.eScope t; Nothing -> RComputed }) in
       Just (if any and (if opens l env r0 then False else True) then ofC inner else r0)
-    CApp f a -> Nothing
-    COpaque u x -> Nothing
+    App f a -> Nothing
+    Opaque u x -> Nothing
     _ -> (case lambda inner of
       Just (x, g, Just t, body) -> (case Y.typeBinder l.lwTy env.eScope t of
         Just n -> Nothing
         Nothing -> Just (Y.repOfType l.lwTy env.eScope t))
       _ -> Nothing)) in
   case inner of
-    CApp f a -> captured l env inner
-    COpaque u x -> captured l env inner
+    App f a -> captured l env inner
+    Opaque u x -> captured l env inner
     _ -> (case r of
       Just r2 -> if opens l env r2 then Just r2 else Nothing
       Nothing -> Nothing)
 
 needsInner : (c : Core) -> Core
 needsInner c = case (c, lambda c) of
-  (Core.CRuntime Note.NErased e, _) -> c
-  (Core.CRuntime (NGoal x) e, _) -> c
-  (Core.CRuntime NForced e, _) -> c
-  (Core.CRuntime (NBinds g t) (CUnbox e), _) -> c
-  (Core.CRuntime n e, Nothing) -> needsInner e
+  (Core.Runtime Note.Erased e, _) -> c
+  (Core.Runtime (Goal x) e, _) -> c
+  (Core.Runtime Forced e, _) -> c
+  (Core.Runtime (Binds g t) (Unbox e), _) -> c
+  (Core.Runtime n e, Nothing) -> needsInner e
   _ -> c
 
 -- What `c` needs, a recursive definition inside another or a call of one.
 captured : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe TRep ! Checks
 captured l env c = case Y.fst (appliedTo c) of
-  COpaque u x -> (case M.lookup u (getRef l.lwLocal) of
+  Opaque u x -> (case M.lookup u (getRef l.lwLocal) of
     Just (top, uses) -> firstCaptured l env (M.keys uses.usValues)
     Nothing -> Nothing)
   _ -> Nothing
@@ -798,28 +798,28 @@ pairsFrom l env body me lambdas base p =
 -- to `me` as its parameter `at`, of `n`.
 onlyPaired : (l : Lw) -> (c : Core) -> (depth : Int) -> (f : Int) -> (at : Int) -> (n : Int) -> (me : Symbol) -> Bool ! Checks
 onlyPaired l c depth f at n me =
-  let isF = (\(x : Core) -> (case x of { Core.CVar i y -> i == f + depth; _ -> False })) in
+  let isF = (\(x : Core) -> (case x of { Core.Var i y -> i == f + depth; _ -> False })) in
   let go = (\(x : Core) (d : Int) -> onlyPaired l x d f at n me) in
   case c of
-    CApp g a -> (case appliedTo c of
+    App g a -> (case appliedTo c of
       (head, args) ->
         if isF head then V.lengthL args == 2 and allPairedArgs l args depth f at n me
-        else if (case head of { COpaque u y -> (case symbol l u of { Just s -> symEq s me; Nothing -> False }); _ -> False }) and V.lengthL args >= n then
+        else if (case head of { Opaque u y -> (case symbol l u of { Just s -> symEq s me; Nothing -> False }); _ -> False }) and V.lengthL args >= n then
           passedOn l args depth f at n me 0
         else go head depth and allGo l args depth f at n me)
-    Core.CVar i y -> if isF c then False else True
-    CLam x b -> go b (depth + 1)
-    CLet x e b -> go e depth and go b (depth + 1)
-    Core.CCase s alts -> go s depth and altsPaired l alts depth f at n me
-    CHandle b r cls -> go b depth and go r depth and clausesPaired l cls depth f at n me
-    Core.CRuntime note e -> go e depth
-    CBoxIntro e -> go e depth
-    CUnbox e -> go e depth
+    Core.Var i y -> if isF c then False else True
+    Lam x b -> go b (depth + 1)
+    Let x e b -> go e depth and go b (depth + 1)
+    Core.Case s alts -> go s depth and altsPaired l alts depth f at n me
+    Handle b r cls -> go b depth and go r depth and clausesPaired l cls depth f at n me
+    Core.Runtime note e -> go e depth
+    BoxIntro e -> go e depth
+    Unbox e -> go e depth
     _ -> True
 
 allPairedArgs : (l : Lw) -> (args : List Core) -> (depth : Int) -> (f : Int) -> (at : Int) -> (n : Int) -> (me : Symbol) -> Bool ! Checks
 allPairedArgs l Nil depth f at n me = True
-allPairedArgs l (a :: rest) depth f at n me = (case a of { Core.CRuntime Note.NErased x -> False; _ -> True }) and onlyPaired l a depth f at n me and allPairedArgs l rest depth f at n me
+allPairedArgs l (a :: rest) depth f at n me = (case a of { Core.Runtime Note.Erased x -> False; _ -> True }) and onlyPaired l a depth f at n me and allPairedArgs l rest depth f at n me
 
 allGo : (l : Lw) -> (args : List Core) -> (depth : Int) -> (f : Int) -> (at : Int) -> (n : Int) -> (me : Symbol) -> Bool ! Checks
 allGo l Nil depth f at n me = True
@@ -828,7 +828,7 @@ allGo l (a :: rest) depth f at n me = onlyPaired l a depth f at n me and allGo l
 passedOn : (l : Lw) -> (args : List Core) -> (depth : Int) -> (f : Int) -> (at : Int) -> (n : Int) -> (me : Symbol) -> (j : Int) -> Bool ! Checks
 passedOn l Nil depth f at n me j = True
 passedOn l (a :: rest) depth f at n me j =
-  ((j == at and (case a of { Core.CVar i y -> i == f + depth; _ -> False })) or onlyPaired l a depth f at n me) and passedOn l rest depth f at n me (j + 1)
+  ((j == at and (case a of { Core.Var i y -> i == f + depth; _ -> False })) or onlyPaired l a depth f at n me) and passedOn l rest depth f at n me (j + 1)
 
 altsPaired : (l : Lw) -> (alts : List CaseAlt) -> (depth : Int) -> (f : Int) -> (at : Int) -> (n : Int) -> (me : Symbol) -> Bool ! Checks
 altsPaired l Nil depth f at n me = True
@@ -1222,22 +1222,22 @@ term l env c k =
       Just r -> openedAfter l env c r k
       Nothing ->
         -- (what only chooses among others hands `k` on to them)
-        let inner = (case c of { Core.CRuntime (NBinds g t) e -> e; _ -> c }) in
-        let makesIt = (case inner of { CLam x b -> True; CBoxIntro e -> True; CUnbox e -> True; CHandle b r cs -> True; _ -> False }) in
+        let inner = (case c of { Core.Runtime (Binds g t) e -> e; _ -> c }) in
+        let makesIt = (case inner of { Lam x b -> True; BoxIntro e -> True; Unbox e -> True; Handle b r cs -> True; _ -> False }) in
         let k2 = (if any and makesIt then givenAny l env c k else k) in
         termOf l env c k2
 
 termOf : (l : Lw) -> (env : Env) -> (c : Core) -> (k : Consumer) -> Statement ! Checks
 termOf l env c k = case c of
-  Core.CVar i x -> application l env c k
-  Core.CLit x -> application l env c k
-  Core.CPrim p -> application l env c k
-  COpaque u x -> application l env c k
-  CApp f a -> application l env c k
-  Core.CRuntime Note.NErased e -> Statement.SCut Producer.PUnit k
-  Core.CRuntime (NGoal x) e -> goalReached l x
-  Core.CRuntime NForced inner -> (case inner of
-    Core.CCase scrutinee alts -> (case alts of
+  Core.Var i x -> application l env c k
+  Core.Lit x -> application l env c k
+  Core.Prim p -> application l env c k
+  Opaque u x -> application l env c k
+  App f a -> application l env c k
+  Core.Runtime Note.Erased e -> Statement.SCut Producer.PUnit k
+  Core.Runtime (Goal x) e -> goalReached l x
+  Core.Runtime Forced inner -> (case inner of
+    Core.Case scrutinee alts -> (case alts of
       -- the one alternative its type allows, nothing looked at
       CaseAlt h n vs body :: more ->
         let scope = Y.altScope l.lwTy env.eScope scrutinee (CaseAlt h n vs body) in
@@ -1245,10 +1245,10 @@ termOf l env c k = case c of
         term l innerEnv body k
       Nil -> SError "a case with no alternatives was reached")
     _ -> term l env inner k)
-  Core.CRuntime (NBinds g t) (CUnbox e) -> unbox l env c e k
-  Core.CRuntime n inner -> if isLambda c then Statement.SCut (closure l env c) k else term l env inner k
-  CLam x b -> Statement.SCut (closure l env c) k
-  CLet x rhs body ->
+  Core.Runtime (Binds g t) (Unbox e) -> unbox l env c e k
+  Core.Runtime n inner -> if isLambda c then Statement.SCut (closure l env c) k else term l env inner k
+  Lam x b -> Statement.SCut (closure l env c) k
+  Let x rhs body ->
     let r = Y.repOf l.lwTy env.eScope rhs in
     let tld = settled l env r in
     let asAny = (case tld of { Nothing -> True; _ -> False }) in
@@ -1257,12 +1257,12 @@ termOf l env c k = case c of
         let inner = pushSlot { env | eScope = Y.define l.lwTy env.eScope x rhs } slot in
         let rest = term l inner body k in
         boundTo l env rhs binder asAny rest)
-  Core.CCase scrutinee alts -> caseOf l env c scrutinee alts k
-  CBoxIntro e -> atom l env e (\(p : Producer) -> Statement.SCut (PTuple (p :: Nil)) k)
-  CUnbox e -> unbox l env c e k
-  CHandle body ret clauses -> handle l env body ret clauses k
-  CMeta m -> let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet") in SError "a hole"
-  Core.CError -> SError "this does not type check"
+  Core.Case scrutinee alts -> caseOf l env c scrutinee alts k
+  BoxIntro e -> atom l env e (\(p : Producer) -> Statement.SCut (PTuple (p :: Nil)) k)
+  Unbox e -> unbox l env c e k
+  Handle body ret clauses -> handle l env body ret clauses k
+  Meta m -> let _ = setRef l.lwErrors (V.snoc (getRef l.lwErrors) "a hole's solution is not lowered yet") in SError "a hole"
+  Core.Error -> SError "this does not type check"
   -- a type, a grade or an effect is nothing at run time
   _ -> Statement.SCut Producer.PUnit k
 
@@ -1322,13 +1322,13 @@ givenAny l env c k =
 -- constructor's value.
 makes : (l : Lw) -> (c : Core) -> Bool ! Checks
 makes l c = case c of
-  Core.CRuntime (NBinds g t) inner -> makes l inner
-  Core.CRuntime (NHas t) inner -> makes l inner
-  CLam x b -> True
-  CBoxIntro e -> True
-  Core.CLit (Lit.Str s) -> True
+  Core.Runtime (Binds g t) inner -> makes l inner
+  Core.Runtime (Has t) inner -> makes l inner
+  Lam x b -> True
+  BoxIntro e -> True
+  Core.Lit (Lit.Str s) -> True
   _ -> (case Y.fst (appliedTo c) of
-    COpaque u x -> isCtor l u
+    Opaque u x -> isCtor l u
     _ -> False)
 
 -- `p`, a pointer or a string as `rep` says, as `any`: by a call that no
@@ -1456,7 +1456,7 @@ atomAsAny l env c rest = case held l env c of
 -- The variable `c` is, if it is one that holds its value as `any`.
 held : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe String ! Div
 held l env c = case c of
-  Core.CVar i x -> (case slotOfIndex env i of
+  Core.Var i x -> (case slotOfIndex env i of
     Just (Slot.SlVar v QAny) -> Just v
     _ -> Nothing)
   _ -> Nothing
@@ -1510,7 +1510,7 @@ plainOnes (c :: rest) = (c, False) :: plainOnes rest
 -- A term that is a value without computing anything, as a producer.
 value : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe Producer ! Checks
 value l env c = case c of
-  Core.CVar i x -> (case slotOfIndex env i of
+  Core.Var i x -> (case slotOfIndex env i of
     Just (Slot.SlVar v heldAs) ->
       let r = Y.repOf l.lwTy env.eScope c in
       (case settled l env r of
@@ -1523,13 +1523,13 @@ value l env c = case c of
     Just (SlTypeVar d a) -> Just Producer.PUnit
     Just (SlFamily d w) -> Just Producer.PUnit
     _ -> Nothing)
-  Core.CLit (Lit.Int n) -> Just (Producer.PInt n)
-  Core.CLit (Lit.Float x) -> Just (Producer.PFloat x)
-  Core.CLit (Lit.Str s) -> Just (Producer.PStr s)
-  Core.CLit (Lit.Char ch) -> Just (Producer.PChar ch)
-  Core.CLit (Lit.Bool b) -> Just (Producer.PBool b)
-  Core.CLit Lit.Unit -> Just Producer.PUnit
-  Core.CRuntime Note.NErased e -> Just Producer.PUnit
+  Core.Lit (Lit.Int n) -> Just (Producer.PInt n)
+  Core.Lit (Lit.Float x) -> Just (Producer.PFloat x)
+  Core.Lit (Lit.Str s) -> Just (Producer.PStr s)
+  Core.Lit (Lit.Char ch) -> Just (Producer.PChar ch)
+  Core.Lit (Lit.Bool b) -> Just (Producer.PBool b)
+  Core.Lit Lit.Unit -> Just Producer.PUnit
+  Core.Runtime Note.Erased e -> Just Producer.PUnit
   _ -> if isLambda c and (case needs l env c False of { Nothing -> True; _ -> False }) then Just (closure l env c) else Nothing
 
 -- A lambda as codata: an object whose `apply` takes its argument.
@@ -1644,37 +1644,37 @@ addAll uses (x :: rest) = addAll { uses | usAll = M.insert x True uses.usAll } r
 -- computes before anything else.
 openedAfter : (l : Lw) -> (env : Env) -> (c : Core) -> (r : TRep) -> (k : Consumer) -> Statement ! Checks
 openedAfter l env c r k = case step l env c True of
-  Just (first, rest) -> term l env (CLet "given" first rest) k
+  Just (first, rest) -> term l env (Let "given" first rest) k
   Nothing -> opened l env c (Just r) k
 
 -- What `c` computes first, apart from itself, and `c` where that is a
 -- variable, the last bound.
 step : (l : Lw) -> (env : Env) -> (c : Core) -> (whole : Bool) -> Maybe (Core, Core) ! Checks
 step l env c whole = case c of
-  Core.CRuntime Note.NErased e -> Nothing
-  Core.CRuntime (NGoal x) e -> Nothing
-  Core.CRuntime NForced e -> Nothing
-  Core.CRuntime note inner -> if isLambda c then Nothing else
+  Core.Runtime Note.Erased e -> Nothing
+  Core.Runtime (Goal x) e -> Nothing
+  Core.Runtime Forced e -> Nothing
+  Core.Runtime note inner -> if isLambda c then Nothing else
     (let note2 = (case note of
-        NBinds g t -> NBinds g (case t of { Just tc -> Just (shifted tc 1); Nothing -> Nothing })
-        NHas t -> NHas (shifted t 1)
+        Binds g t -> Binds g (case t of { Just tc -> Just (shifted tc 1); Nothing -> Nothing })
+        Has t -> Has (shifted t 1)
         other -> other) in
       (case step l env inner whole of
-        Just (first, rest) -> Just (first, Core.CRuntime note2 rest)
+        Just (first, rest) -> Just (first, Core.Runtime note2 rest)
         Nothing -> Nothing))
-  CApp f a -> (case appliedTo c of
+  App f a -> (case appliedTo c of
     (head, args) -> stepParts l env (head :: args) 0)
-  CLet x rhs body -> (case step l env rhs False of
-    Just (first, rest) -> Just (first, CLet x rest (moved l env body 1 1))
+  Let x rhs body -> (case step l env rhs False of
+    Just (first, rest) -> Just (first, Let x rest (moved l env body 1 1))
     Nothing -> if whole then Nothing else Just (rhs, body))
-  Core.CCase scrutinee alts -> (case stepOf l env scrutinee of
+  Core.Case scrutinee alts -> (case stepOf l env scrutinee of
     Nothing -> Nothing
-    Just (first, here) -> Just (first, Core.CCase here (movedAlts l env alts)))
-  CBoxIntro e -> (case stepOf l env e of
-    Just (first, here) -> Just (first, CBoxIntro here)
+    Just (first, here) -> Just (first, Core.Case here (movedAlts l env alts)))
+  BoxIntro e -> (case stepOf l env e of
+    Just (first, here) -> Just (first, BoxIntro here)
     Nothing -> Nothing)
-  CUnbox e -> (case stepOf l env e of
-    Just (first, here) -> Just (first, CUnbox here)
+  Unbox e -> (case stepOf l env e of
+    Just (first, here) -> Just (first, Unbox here)
     Nothing -> Nothing)
   _ -> Nothing
 
@@ -1698,11 +1698,11 @@ movedParts l env (p :: rest) i j here = (if j == i then here else moved l env p 
 
 appCore : (parts : List Core) -> Core
 appCore (head :: args) = appArgs head args
-appCore Nil = Core.CError
+appCore Nil = Core.Error
 
 appArgs : (f : Core) -> (args : List Core) -> Core
 appArgs f Nil = f
-appArgs f (a :: rest) = appArgs (CApp f a) rest
+appArgs f (a :: rest) = appArgs (App f a) rest
 
 -- `c`, in `env` but under `own` binders, with `by` variables more before
 -- those.
@@ -1715,7 +1715,7 @@ copied : (l : Lw) -> (c : Core) -> (at : Int) -> (by : Int) -> Core ! Checks
 copied l c at by =
   let mentioned = newRef M.empty in
   let _ = C.transform (\(x : Core) (d : Int) -> (case x of
-    COpaque u n ->
+    Opaque u n ->
       let _ = (if M.member u (getRef l.lwLocal) and (case M.lookup u (getRef l.lwRecs) of { Just d2 -> d2.rdLvl > at; Nothing -> False }) then setRef mentioned (M.insert u True (getRef mentioned)) else ()) in
       Nothing
     _ -> Nothing)) 0 c in
@@ -1723,8 +1723,8 @@ copied l c at by =
   else
     let copies = copiesOf l (M.keys (getRef mentioned)) at by M.empty in
     C.transform (\(x : Core) (d : Int) -> (case x of
-      COpaque u n -> (case M.lookup u copies of
-        Just v -> Just (COpaque v n)
+      Opaque u n -> (case M.lookup u copies of
+        Just v -> Just (Opaque v n)
         Nothing -> Nothing)
       _ -> Nothing)) 0 c
 
@@ -1776,7 +1776,7 @@ keysInto f (k :: rest) acc = keysInto f rest (M.insert (f k) True acc)
 -- each computed after the ones before it.
 givenMoved : (l : Lw) -> (env : Env) -> (whole : Core) -> (before : Int) -> Core ! Checks
 givenMoved l env whole before = case whole of
-  CLet x first rest -> if x == "given" then CLet x (copied l first env.eCount before) (givenMoved l env rest (before + 1))
+  Let x first rest -> if x == "given" then Let x (copied l first env.eCount before) (givenMoved l env rest (before + 1))
     else copied l whole env.eCount (before + lambdaCount whole)
   _ -> copied l whole env.eCount (before + lambdaCount whole)
 
@@ -1786,9 +1786,9 @@ stepOf : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe (Core, Core) ! Checks
 stepOf l env c =
   if computed l env c then
     -- (a constructor's value is made with no more to compute)
-    let made = (case Y.fst (appliedTo c) of { COpaque u x -> isCtor l u; _ -> False }) or (case c of { CBoxIntro e -> True; _ -> False }) in
+    let made = (case Y.fst (appliedTo c) of { Opaque u x -> isCtor l u; _ -> False }) or (case c of { BoxIntro e -> True; _ -> False }) in
     (case step l env c False of
-      Nothing -> if made then Nothing else Just (c, Core.CVar 0 "given")
+      Nothing -> if made then Nothing else Just (c, Core.Var 0 "given")
       found -> found)
   else Nothing
 
@@ -1922,35 +1922,35 @@ used : (c : Core) -> (at : Int) -> (depth : Int) -> (erased : Bool) -> (uses : R
 used c at depth erased uses opaques =
   let go = (\(x : Core) (d : Int) (e : Bool) -> used x at d (erased or e) uses opaques) in
   case c of
-    Core.CVar i x -> if i >= depth then
+    Core.Var i x -> if i >= depth then
         (let lvl = at - (i - depth + 1) in
          if lvl >= 0 then
            let u = getRef uses in
            setRef uses { u | usAll = M.insert lvl True u.usAll, usValues = if erased then u.usValues else M.insert lvl True u.usValues }
          else ())
       else ()
-    COpaque u x -> setRef opaques (M.insert u True (getRef opaques))
-    CPi x i g it dom cod -> let _ = go g depth True in let _ = go it depth True in let _ = go dom depth True in go cod (depth + 1) True
-    CLam x b -> go b (depth + 1) False
-    CLet x e b -> let _ = go e depth False in go b (depth + 1) False
-    CApp a b -> let _ = go a depth False in go b depth False
-    CBoxTy a b -> let _ = go a depth True in go b depth True
-    CGradeAdd a b -> let _ = go a depth True in go b depth True
-    CGradeMul a b -> let _ = go a depth True in go b depth True
-    CGradeRange a b -> let _ = go a depth True in go b depth True
-    CComp a b -> let _ = go a depth True in go b depth True
-    Core.CRuntime Note.NErased a -> go a depth True
-    Core.CRuntime note a ->
+    Opaque u x -> setRef opaques (M.insert u True (getRef opaques))
+    Pi x i g it dom cod -> let _ = go g depth True in let _ = go it depth True in let _ = go dom depth True in go cod (depth + 1) True
+    Lam x b -> go b (depth + 1) False
+    Let x e b -> let _ = go e depth False in go b (depth + 1) False
+    App a b -> let _ = go a depth False in go b depth False
+    BoxTy a b -> let _ = go a depth True in go b depth True
+    GradeAdd a b -> let _ = go a depth True in go b depth True
+    GradeMul a b -> let _ = go a depth True in go b depth True
+    GradeRange a b -> let _ = go a depth True in go b depth True
+    Comp a b -> let _ = go a depth True in go b depth True
+    Core.Runtime Note.Erased a -> go a depth True
+    Core.Runtime note a ->
       let _ = (case note of
-        NBinds g (Just t) -> go t depth True
-        NHas t -> go t depth True
+        Binds g (Just t) -> go t depth True
+        Has t -> go t depth True
         _ -> ()) in
       go a depth False
-    CBoxIntro a -> go a depth False
-    CUnbox a -> go a depth False
-    Core.CCase s alts -> let _ = go s depth False in usedAlts alts at depth erased uses opaques
-    CHandle b r ops -> let _ = go b depth False in let _ = go r depth False in usedOps ops at depth erased uses opaques
-    CRow ls ts -> let _ = usedAll ls at depth uses opaques in usedAll ts at depth uses opaques
+    BoxIntro a -> go a depth False
+    Unbox a -> go a depth False
+    Core.Case s alts -> let _ = go s depth False in usedAlts alts at depth erased uses opaques
+    Handle b r ops -> let _ = go b depth False in let _ = go r depth False in usedOps ops at depth erased uses opaques
+    Row ls ts -> let _ = usedAll ls at depth uses opaques in usedAll ts at depth uses opaques
     _ -> ()
 
 usedAlts : (alts : List CaseAlt) -> (at : Int) -> (depth : Int) -> (erased : Bool) -> (uses : Ref Uses) -> (opaques : Ref (Map Int Bool)) -> () ! Checks
@@ -1968,22 +1968,22 @@ usedAll (c :: rest) at depth uses opaques = let _ = used c at depth True uses op
 -- Whether `c` mentions the constant `u`.
 mentions : (c : Core) -> (u : Int) -> Bool ! Div
 mentions c u = case c of
-  COpaque v x -> v == u
-  CPi x i g it dom cod -> mentions g u or mentions it u or mentions dom u or mentions cod u
-  CLam x b -> mentions b u
-  CBoxIntro b -> mentions b u
-  CUnbox b -> mentions b u
-  Core.CRuntime n b -> mentions b u
-  CApp a b -> mentions a u or mentions b u
-  CBoxTy a b -> mentions a u or mentions b u
-  CLet x a b -> mentions a u or mentions b u
-  CGradeAdd a b -> mentions a u or mentions b u
-  CGradeMul a b -> mentions a u or mentions b u
-  CGradeRange a b -> mentions a u or mentions b u
-  CComp a b -> mentions a u or mentions b u
-  Core.CCase s alts -> mentions s u or altsMention alts u
-  CRow ls ts -> anyMentions ls u or anyMentions ts u
-  CHandle b r ops -> mentions b u or mentions r u or opsMention ops u
+  Opaque v x -> v == u
+  Pi x i g it dom cod -> mentions g u or mentions it u or mentions dom u or mentions cod u
+  Lam x b -> mentions b u
+  BoxIntro b -> mentions b u
+  Unbox b -> mentions b u
+  Core.Runtime n b -> mentions b u
+  App a b -> mentions a u or mentions b u
+  BoxTy a b -> mentions a u or mentions b u
+  Let x a b -> mentions a u or mentions b u
+  GradeAdd a b -> mentions a u or mentions b u
+  GradeMul a b -> mentions a u or mentions b u
+  GradeRange a b -> mentions a u or mentions b u
+  Comp a b -> mentions a u or mentions b u
+  Core.Case s alts -> mentions s u or altsMention alts u
+  Row ls ts -> anyMentions ls u or anyMentions ts u
+  Handle b r ops -> mentions b u or mentions r u or opsMention ops u
   _ -> False
 
 altsMention : (alts : List CaseAlt) -> (u : Int) -> Bool ! Div
@@ -2008,10 +2008,10 @@ anyMentions (c :: rest) u = mentions c u or anyMentions rest u
 application : (l : Lw) -> (env : Env) -> (c : Core) -> (k0 : Consumer) -> Statement ! Checks
 application l env c k0 = case c of
   -- Cut writes no literal of a sized integer or a `Float32`
-  Core.CLit (Lit.Word w bits) ->
+  Core.Lit (Lit.Word w bits) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
     SPrim ("to" ++ C.builtinName w) (Producer.PInt (wordValue w bits) :: Nil) (k :: Nil)
-  Core.CLit (Lit.Float32 x) ->
+  Core.Lit (Lit.Float32 x) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
     SPrim "toFloat32" (Producer.PFloat (floatShow (float32ToFloat (floatToFloat32 (L.floatValue x)))) :: Nil) (k :: Nil)
   _ -> (case appliedTo c of
@@ -2043,11 +2043,11 @@ applicationWalked l env c head args wk k0 =
     -- what comes back is a function where this is, and is applied here
     Just i ->
       let first = appArgs head (takeN i args) in
-      let rest = appArgs (Core.CVar 0 "given") (movedAll l env (dropN i args)) in
-      term l env (CLet "given" first rest) k0
+      let rest = appArgs (Core.Var 0 "given") (movedAll l env (dropN i args)) in
+      term l env (Let "given" first rest) k0
     Nothing ->
       let resumes = (case head of
-        Core.CVar i x -> (case slotOfIndex env i of { Just (SlResume r) -> memberS r (getRef l.lwBoxedResumes); _ -> False })
+        Core.Var i x -> (case slotOfIndex env i of { Just (SlResume r) -> memberS r (getRef l.lwBoxedResumes); _ -> False })
         _ -> False) in
       let on = onArgs l env head args resumes 0 in
       let reps0 = (case wk of { Just w -> repsOff w.wkArgs on; Nothing -> Nil }) in
@@ -2066,7 +2066,7 @@ applicationWalked l env c head args wk k0 =
         Just n -> (case Y.functionParams l.lwTy env.eScope c n of
           (rest, result) -> V.snoc (V.appendL reps2 (valueReps rest)) result)
         Nothing -> (case head of
-          COpaque u x -> (case Y.nativeName l.lwTy u of
+          Opaque u x -> (case Y.nativeName l.lwTy u of
             Just nn -> if readsStored nn then V.snoc reps2 (Y.repOf l.lwTy env.eScope c) else reps2
             Nothing -> reps2)
           _ -> reps2)) in
@@ -2354,7 +2354,7 @@ firstComputed l env (c :: rest) i = if computed l env c then Just i else firstCo
 boundFirst : (l : Lw) -> (env : Env) -> (head : Core) -> (args : List Core) -> (j : Int) -> (plain : Bool) -> (k : Consumer) -> Statement ! Checks
 boundFirst l env head args j plain k =
   let c = Y.withArgument head args j in
-  let aj = (case nthL args j of { Just x -> x; Nothing -> Core.CError }) in
+  let aj = (case nthL args j of { Just x -> x; Nothing -> Core.Error }) in
   let r = Y.repOf l.lwTy env.eScope aj in
   let tld = settled l env r in
   let asAny = (case tld of { Nothing -> True; _ -> False }) in
@@ -2383,7 +2383,7 @@ applicationRest l env c head args wk waits k0 =
         Just n -> (case Y.functionParams l.lwTy env.eScope c n of
           (rest, result) ->
             let unknown = anyUnknownValue rest in
-            let headGives = (case head of { COpaque u x -> (isOp l u or isNative l u) and Y.isUnknown result; _ -> False }) in
+            let headGives = (case head of { Opaque u x -> (isOp l u or isNative l u) and Y.isUnknown result; _ -> False }) in
             if unknown or headGives or (case wk of { Just w -> w.wkWaits; Nothing -> False }) then
               (case Y.expanded l.lwTy env.eScope c head args of
                 Just whole -> Just (givenMoved l env whole 0)
@@ -2395,7 +2395,7 @@ applicationRest l env c head args wk waits k0 =
         Nothing ->
           let _ = (case wk of
             Just w -> (case w.wkSpoiled of
-              Just t -> notLowered l (if (case head of { COpaque u x -> isCtor l u; _ -> False }) then holds (C.showCore False head) t w.wkBy
+              Just t -> notLowered l (if (case head of { Opaque u x -> isCtor l u; _ -> False }) then holds (C.showCore False head) t w.wkBy
                 else C.showCore False head ++ " is given the type " ++ t ++ ", which computes, and takes or gives a value of what it makes inside another, where how it is represented is not told (one that takes a type, `{a : Type} ->`, in place of the family is told, given what `" ++ t ++ "` makes; so is one written for `" ++ t ++ "` itself)")
               Nothing -> ())
             Nothing -> ()) in
@@ -2465,12 +2465,12 @@ wantsOf (r :: rest) = Y.repEq r TRep.RAny :: wantsOf rest
 -- them one at a time.
 takes : (l : Lw) -> (env : Env) -> (head : Core) -> Maybe Int ! Checks
 takes l env head = case head of
-  Core.CPrim p -> Just 2
-  Core.CVar i x -> (case slotOfIndex env i of
+  Core.Prim p -> Just 2
+  Core.Var i x -> (case slotOfIndex env i of
     Just (Slot.SlDef s params) -> Just (V.lengthL params)
     Just (Slot.SlPrim p) -> Just 2
     _ -> Nothing)
-  COpaque u x -> (case M.lookup u (ctors l) of
+  Opaque u x -> (case M.lookup u (ctors l) of
     Just ci -> Just (ci.ciParams + ci.ciFields)
     Nothing -> (case M.lookup u (ops l) of
       Just o -> Just (o.oiErased + o.oiArity)
@@ -2485,18 +2485,18 @@ takes l env head = case head of
 -- done for it.
 reads : (l : Lw) -> (head : Core) -> Bool ! Checks
 reads l head = case head of
-  COpaque u x -> (case M.lookup u (getRef l.lwRecs) of
-    Just d -> (let c = afterLambdas d.rdCore in (case c of { Core.CCase s a -> True; Core.CRuntime n e -> True; _ -> False }) and Y.isRead c)
+  Opaque u x -> (case M.lookup u (getRef l.lwRecs) of
+    Just d -> (let c = afterLambdas d.rdCore in (case c of { Core.Case s a -> True; Core.Runtime n e -> True; _ -> False }) and Y.isRead c)
     Nothing -> False)
   _ -> Y.isRead head
 
 -- Whether `head` takes its argument at `i` as `any` whatever it is of.
 takesHeld : (l : Lw) -> (env : Env) -> (head : Core) -> (i : Int) -> Bool ! Checks
 takesHeld l env head i = case head of
-  Core.CVar v x -> (case slotOfIndex env v of
+  Core.Var v x -> (case slotOfIndex env v of
     Just (Slot.SlDef s params) -> (case nthL params i of { Just PmHeld -> True; _ -> False })
     _ -> False)
-  COpaque u x -> (case M.lookup u (ctors l) of
+  Opaque u x -> (case M.lookup u (ctors l) of
     Just ci -> i >= ci.ciParams and (case nthL (unknownFields l u) (i - ci.ciParams) of { Just True -> True; _ -> False })
     Nothing -> (case M.lookup u (ops l) of
       Just o -> i >= o.oiErased and (case nthL (Y.fst (opBoxes l u)) (i - o.oiErased) of { Just True -> True; _ -> False })
@@ -2526,7 +2526,7 @@ computed l env a = (if Y.isThere a then False else True) and (case Y.typeArgs l.
 -- where they are in what computes it and nothing else.
 readFirst : (l : Lw) -> (env : Env) -> (head : Core) -> (args : List Core) -> Maybe Int ! Checks
 readFirst l env head args = case head of
-  COpaque u x -> if isCtor l u then Nothing else readFirstFrom l env args 0
+  Opaque u x -> if isCtor l u then Nothing else readFirstFrom l env args 0
   _ -> readFirstFrom l env args 0
 
 readFirstFrom : (l : Lw) -> (env : Env) -> (args : List Core) -> (i : Int) -> Maybe Int ! Checks
@@ -2556,10 +2556,10 @@ convertedArgs l env (a :: rest) = (case valueVar env a of { Just v -> memberS v 
 -- Whether what `head` applied to `args` gives is `any`.
 givesAny : (l : Lw) -> (env : Env) -> (head : Core) -> (args : List Core) -> (wk : Maybe Walk) -> Bool ! Checks
 givesAny l env head args wk = case head of
-  Core.CVar i x -> (case args of
+  Core.Var i x -> (case args of
     Nil -> (case held l env head of { Just v -> True; Nothing -> False })
     _ -> walkGivesAny wk)
-  COpaque u x -> (case M.lookup u (ops l) of
+  Opaque u x -> (case M.lookup u (ops l) of
     Just o -> if V.lengthL args == o.oiErased + o.oiArity then Y.snd (opBoxes l u) else walkGivesAny wk
     Nothing -> walkGivesAny wk)
   _ -> walkGivesAny wk
@@ -2572,8 +2572,8 @@ walkGivesAny Nothing = False
 -- says is wanted as `any` given as that.
 applied : (l : Lw) -> (env : Env) -> (c : Core) -> (head : Core) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
 applied l env c head args wants k = case head of
-  Core.CPrim p -> prim l env c p args k
-  Core.CVar i x -> (case slotOfIndex env i of
+  Core.Prim p -> prim l env c p args k
+  Core.Var i x -> (case slotOfIndex env i of
     Just (Slot.SlPrim p) -> prim l env c p args k
     Just (Slot.SlDef s params) -> (case (V.lengthL args == 2, intComparison s) of
       (True, Just op) -> compared l env op args k
@@ -2592,7 +2592,7 @@ applied l env c head args wants k = case head of
           Nil -> SError "resume")
       else appliedValue l env c head args wants k
     _ -> appliedValue l env c head args wants k)
-  COpaque u nm -> (case M.lookup u (ctors l) of
+  Opaque u nm -> (case M.lookup u (ctors l) of
     Just info -> construct l env u info c args wants k
     Nothing -> (case M.lookup u (ops l) of
       Just info -> perform l env c u info args wants k
@@ -2627,7 +2627,7 @@ symbolIntComparison l u = case symbol l u of
 
 capturedVars : (env : Env) -> (ls : List Int) -> List Core
 capturedVars env Nil = Nil
-capturedVars env (lvl :: rest) = Core.CVar (env.eCount - 1 - lvl) "captured" :: capturedVars env rest
+capturedVars env (lvl :: rest) = Core.Var (env.eCount - 1 - lvl) "captured" :: capturedVars env rest
 
 falses : (n : Int) -> List Bool
 falses n = if n <= 0 then Nil else False :: falses (n - 1)
@@ -2636,7 +2636,7 @@ falses n = if n <= 0 then Nil else False :: falses (n - 1)
 appliedValue : (l : Lw) -> (env : Env) -> (c : Core) -> (head : Core) -> (args : List Core) -> (wants : List Bool) -> (k : Consumer) -> Statement ! Checks
 appliedValue l env c head args wants k =
   let alone = (case (head, args) of
-    (Core.CVar i x, Nil) -> (case slotOfIndex env i of
+    (Core.Var i x, Nil) -> (case slotOfIndex env i of
       Just (Slot.SlVar v heldAs) -> Just (Statement.SCut (PVar v) (knownAs l env head heldAs k))
       _ -> Nothing)
     _ -> Nothing) in
@@ -2753,8 +2753,8 @@ applyArgs l env f args wants k = case args of
   first :: rest ->
     let asAny = (case wants of { w :: ws -> w; Nil -> False }) in
     let wantsRest = (case wants of { w :: ws -> ws; Nil -> Nil }) in
-    let a = (case first of { Core.CRuntime Note.NErased x -> x; _ -> first }) in
-    let erased = (case first of { Core.CRuntime Note.NErased x -> True; _ -> False }) in
+    let a = (case first of { Core.Runtime Note.Erased x -> x; _ -> first }) in
+    let erased = (case first of { Core.Runtime Note.Erased x -> True; _ -> False }) in
     (case Y.typeArgs l.lwTy env.eScope a of
       Just n ->
         let bound = newRef Nil in
@@ -2909,7 +2909,7 @@ untold l =
 -- `i`, read off the record: one that came with no descriptor for it.
 readOff : (l : Lw) -> (env : Env) -> (lvl : Int) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> Producer ! Checks
 readOff l env lvl i bound =
-  let record = Core.CVar (env.eCount - 1 - lvl) (Y.nameOf env.eScope lvl) in
+  let record = Core.Var (env.eCount - 1 - lvl) (Y.nameOf env.eScope lvl) in
   let tv = Y.varType env.eScope lvl in
   let read = (case Y.recordTypeFields l.lwTy tv of
     Just (ctor, fs) -> Y.fieldOfRecord l.lwTy record ctor i
@@ -2983,7 +2983,7 @@ described : (l : Lw) -> (env : Env) -> (c0 : Core) -> (k : Consumer) -> Statemen
 described l env c0 k =
   let c = peelNotes c0 in
   case c of
-    Core.CCase scrutinee alts -> caseOf l env c scrutinee alts k
+    Core.Case scrutinee alts -> caseOf l env c scrutinee alts k
     _ ->
       -- (a family over values, as a record holds one: what it makes of any)
       let r = (case Y.repOfType l.lwTy env.eScope c of
@@ -2995,9 +2995,9 @@ described l env c0 k =
           (case appliedTo t of
             -- (a `case` that gives a family, `(case b of ..) a`: of what
             -- each alternative gives)
-            (Core.CCase scrutinee alts, args) ->
-              Just (described l env (Core.CCase scrutinee (appliedAlts alts args)) k)
-            (COpaque u x, args) -> (case family l u of
+            (Core.Case scrutinee alts, args) ->
+              Just (described l env (Core.Case scrutinee (appliedAlts alts args)) k)
+            (Opaque u x, args) -> (case family l u of
               Just (sym, params) ->
                 if V.lengthL params == V.lengthL args then
                   Just (arguments l env params args Nil (\(ps : List Producer) -> SCall sym ps (k :: Nil)))
@@ -3031,7 +3031,7 @@ appliedAlts (CaseAlt h n vs body :: rest) args =
 
 appShifted : (f : Core) -> (args : List Core) -> (m : Int) -> Core ! Checks
 appShifted f Nil m = f
-appShifted f (a :: rest) m = appShifted (CApp f (shifted a m)) rest m
+appShifted f (a :: rest) m = appShifted (App f (shifted a m)) rest m
 
 -- The `def` that gives how a value of a type that the family `u` makes is
 -- represented, given what the family is, and its parameters.
@@ -3096,7 +3096,7 @@ onlyInTypes l u = case M.lookup u (getRef l.lwInTypes) of
         Just (sym, params))
 
 peelNotes : (c : Core) -> Core
-peelNotes (Core.CRuntime n inner) = peelNotes inner
+peelNotes (Core.Runtime n inner) = peelNotes inner
 peelNotes c = c
 
 -- A known function's arguments, as its parameters take them.
@@ -3170,7 +3170,7 @@ argumentsLoop l env params args wants i bound values descs paired after = case (
       -- native takes)
       Param.PmValue r -> next (V.snoc values (i, (a, wanted))) descs paired
       PmHeld -> (case a of
-        Core.CRuntime Note.NErased x -> next values (M.insert i (toAny l env Producer.PUnit Rep.QUnit bound :: Nil) descs) paired
+        Core.Runtime Note.Erased x -> next values (M.insert i (toAny l env Producer.PUnit Rep.QUnit bound :: Nil) descs) paired
         _ -> next (V.snoc values (i, (a, True))) descs paired)
       -- (its descriptor is of what is given, which the caller knows)
       PmKeyed ->
@@ -3201,7 +3201,7 @@ settledOrAny l env ((r, f, e, d) :: rest) = (case settled l env r of { Just q ->
 
 descArg : (l : Lw) -> (env : Env) -> (a : Core) -> (wanted : Bool) -> (n : Int) -> (i : Int) -> (bound : Ref (List (String, Rep, Producer))) -> (values : List (Int, (Core, Bool))) -> (descs : Map Int (List Producer)) -> (paired : Map Int (Rep, Rep)) -> (next : (v2 : List (Int, (Core, Bool))) -> (d2 : Map Int (List Producer)) -> (p2 : Map Int (Rep, Rep)) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks) -> (List (Int, (Core, Bool)), Map Int (List Producer), Map Int (Rep, Rep), Map Int (List Producer)) ! Checks
 descArg l env a wanted n i bound values descs paired next =
-  let t = (case a of { Core.CRuntime Note.NErased x -> x; _ -> a }) in
+  let t = (case a of { Core.Runtime Note.Erased x -> x; _ -> a }) in
   let ds = (case (wanted, n) of
     (True, 0) -> Producer.PDesc QAny :: Nil
     (True, _) -> Producer.PDesc QAny :: Producer.PInt (0 - 1) :: Nil
@@ -3212,7 +3212,7 @@ descArg l env a wanted n i bound values descs paired next =
 -- values at once.
 paired1 : (l : Lw) -> (env : Env) -> (c : Core) -> Maybe String ! Checks
 paired1 l env c = case c of
-  Core.CVar i x -> (case slotOfIndex env i of
+  Core.Var i x -> (case slotOfIndex env i of
     Just (Slot.SlVar v q) -> if memberS v (getRef l.lwPairs) then Just v else Nothing
     _ -> Nothing)
   _ -> Nothing
@@ -3430,7 +3430,7 @@ readStored l op ps k =
 -- is one.
 arrayLiteral : (l : Lw) -> (head : Core) -> (args : List Core) -> Maybe (List Core) ! Checks
 arrayLiteral l head args = case head of
-  COpaque u x -> (case Y.nativeName l.lwTy u of
+  Opaque u x -> (case Y.nativeName l.lwTy u of
     Just nn -> arrayWritten l u nn args
     _ -> Nothing)
   _ -> Nothing
@@ -3448,7 +3448,7 @@ arrayWritten l u nn args =
 -- The elements of a list written out, `x :: y :: Nil`, if `c` is one.
 listLiteral : (l : Lw) -> (c : Core) -> (items : List Core) -> Maybe (List Core) ! Checks
 listLiteral l c items = case spineOf c Nil of
-  (COpaque u x, args) -> (case M.lookup u (ctors l) of
+  (Opaque u x, args) -> (case M.lookup u (ctors l) of
     Just info ->
       if info.ciName == "Nil" and V.lengthL args == 1 then Just items
       else if info.ciName == "::" and V.lengthL args == 3 then
@@ -3999,7 +3999,7 @@ fieldParams heldT params (r :: rest) kinds erased i =
 
 checkComputes : (l : Lw) -> (env : Env) -> (info : CtorInfo) -> (params : List Param) -> (args : List Core) -> (wants : List Bool) -> (i : Int) -> () ! Checks
 checkComputes l env info (p :: ps) (a0 :: as) wants i =
-  let a = (case a0 of { Core.CRuntime Note.NErased t -> t; _ -> a0 }) in
+  let a = (case a0 of { Core.Runtime Note.Erased t -> t; _ -> a0 }) in
   let _ = (if paramEq p Param.PmDesc and (case nthL wants i of { Just True -> False; _ -> True }) and Y.computes l.lwTy env.eScope a (\(lvl : Int) -> there env lvl) then
       notLowered l (holds info.ciName (Y.text l.lwTy env.eScope a) Nothing) else ()) in
   checkComputes l env info ps as wants (i + 1)
@@ -4120,12 +4120,12 @@ use AltScopes.*
 
 allBools : (alts : List CaseAlt) -> Bool
 allBools Nil = True
-allBools (CaseAlt (Head.HBool b) n vs body :: rest) = allBools rest
+allBools (CaseAlt (Head.Bool b) n vs body :: rest) = allBools rest
 allBools (alt :: rest) = False
 
 findBoolAlt : (alts : List CaseAlt) -> (b : Bool) -> Maybe Core
 findBoolAlt Nil b = Nothing
-findBoolAlt (CaseAlt (Head.HBool c) n vs body :: rest) b = if b == c then Just body else findBoolAlt rest b
+findBoolAlt (CaseAlt (Head.Bool c) n vs body :: rest) b = if b == c then Just body else findBoolAlt rest b
 findBoolAlt (alt :: rest) b = findBoolAlt rest b
 
 -- each alternative's scope, and how its variables are represented
@@ -4148,7 +4148,7 @@ typesReps l s (t :: rest) = Y.rep l.lwTy s t :: typesReps l s rest
 
 caseArms : (l : Lw) -> (env : Env) -> (scrutinee : Core) -> (alts : List CaseAlt) -> (scopes : List (Scope, List Value, List TRep)) -> (k : Consumer) -> List Arm ! Checks
 caseArms l env scrutinee (CaseAlt h nm vars body :: alts) ((innerScope, types, logical) :: scopes) k = case h of
-  Head.HCon u ->
+  Head.Con u ->
     let info = M.lookup u (ctors l) in
     let _ = (case info of { Just i -> setRef l.lwDatas (M.insert i.ciData True (getRef l.lwDatas)); Nothing -> () }) in
     let params = (case info of { Just i -> i.ciParams; Nothing -> 0 }) in
@@ -4159,7 +4159,7 @@ caseArms l env scrutinee (CaseAlt h nm vars body :: alts) ((innerScope, types, l
     -- a constructor that holds a type: what is under it is a `def` of its
     -- own, but for what only reads off a field that is as it is
     let readsField = (case peelNotesNotLambda body of
-      Core.CVar i x -> (let f = V.lengthL vars - (i + 1 + params) in f >= 0 and (case nthL declared f of { Just True -> False; _ -> True }))
+      Core.Var i x -> (let f = V.lengthL vars - (i + 1 + params) in f >= 0 and (case nthL declared f of { Just True -> False; _ -> True }))
       _ -> False) in
     let opensIt = anyHeld (dropN params heldT) and (if readsField then False else True) in
     let erased = Y.erasedFields l.lwTy u in
@@ -4173,7 +4173,7 @@ caseArms l env scrutinee alts scopes k = Nil
 
 peelNotesNotLambda : (c : Core) -> Core
 peelNotesNotLambda c = case (c, lambda c) of
-  (Core.CRuntime n inner, Nothing) -> peelNotesNotLambda inner
+  (Core.Runtime n inner, Nothing) -> peelNotesNotLambda inner
   _ -> c
 
 anyHeld : (hs : List (Maybe Int)) -> Bool
@@ -4308,7 +4308,7 @@ clauseArgs l env lam i n slots params unboxed =
 -- resumption, of type `t`, is the last variable of `env`.
 resuming : (l : Lw) -> (env : Env) -> (t : Core) -> (body : Core) -> Core ! Checks
 resuming l env t0 body0 = case peelTypeNotes t0 of
-  CPi x ic g it dom cod ->
+  Pi x ic g it dom cod ->
     -- (a name for it, `let j = k in j x`, is it: unless that is among what
     -- a definition after it uses by where it is)
     let uses = newRef noUses in
@@ -4318,16 +4318,16 @@ resuming l env t0 body0 = case peelTypeNotes t0 of
     let body1 = (if alone then withoutNamesFor body0 0 else body0) in
     let body = appliedWhereUsed body1 0 dom in
     (case Y.fst (appliedTo body) of
-      Core.CVar 0 y -> body
+      Core.Var 0 y -> body
       _ -> (case resumedWith body 0 dom of
-        Just givenC -> CApp (Core.CVar 0 (Y.nameOf env.eScope (env.eCount - 1))) givenC
+        Just givenC -> App (Core.Var 0 (Y.nameOf env.eScope (env.eCount - 1))) givenC
         Nothing -> body))
   _ -> body0
 
 peelTypeNotes : (t : Core) -> Core
 peelTypeNotes t = case t of
-  Core.CRuntime n inner -> peelTypeNotes inner
-  CBoxTy g inner -> peelTypeNotes inner
+  Core.Runtime n inner -> peelTypeNotes inner
+  BoxTy g inner -> peelTypeNotes inner
   _ -> t
 
 anyLocalAfter : (l : Lw) -> (us : List Int) -> (lvl : Int) -> Bool ! Checks
@@ -4337,10 +4337,10 @@ anyLocalAfter l (u :: rest) lvl = (M.member u (getRef l.lwLocal) and (case M.loo
 -- `c`, with the variable `d` for each that a `let` in it says is that.
 withoutNamesFor : (c : Core) -> (d0 : Int) -> Core ! Checks
 withoutNamesFor c d0 = C.transform (\(x : Core) (d : Int) -> (case x of
-  CLet y rhs body -> (case rhs of
-    Core.CVar i z -> if i == d then
+  Let y rhs body -> (case rhs of
+    Core.Var i z -> if i == d then
         let body2 = C.transform (\(w : Core) (k : Int) -> (case w of
-          Core.CVar j n -> if j == k then Just (Core.CVar (d + k) n) else if j > k then Just (Core.CVar (j - 1) n) else Nothing
+          Core.Var j n -> if j == k then Just (Core.Var (d + k) n) else if j > k then Just (Core.Var (j - 1) n) else Nothing
           _ -> Nothing)) 0 body in
         Just (withoutNamesFor body2 d)
       else Nothing
@@ -4351,20 +4351,20 @@ withoutNamesFor c d0 = C.transform (\(x : Core) (d : Int) -> (case x of
 -- that applied everywhere.
 appliedWhereUsed : (c : Core) -> (d0 : Int) -> (dom : Core) -> Core ! Checks
 appliedWhereUsed c d0 dom = C.transform (\(x : Core) (d : Int) -> (case x of
-  Core.CVar i y -> if i == d then
-      let callC = CApp (Core.CVar (d + 1) y) (Core.CVar 0 "v") in
-      Just (Core.CRuntime (NBinds Nothing (Just (shifted dom (d + 1)))) (CLam "v" callC))
+  Core.Var i y -> if i == d then
+      let callC = App (Core.Var (d + 1) y) (Core.Var 0 "v") in
+      Just (Core.Runtime (Binds Nothing (Just (shifted dom (d + 1)))) (Lam "v" callC))
     else Nothing
-  CApp f a -> (case resumptionOf f of
-    Core.CVar i y -> if i == d then Just (CApp f (appliedWhereUsed a d dom)) else Nothing
+  App f a -> (case resumptionOf f of
+    Core.Var i y -> if i == d then Just (App f (appliedWhereUsed a d dom)) else Nothing
     _ -> Nothing)
   _ -> Nothing)) d0 c
 
 -- `c`, a resumption there as often as wanted taken out of its box.
 resumptionOf : (c : Core) -> Core
 resumptionOf c = case c of
-  CUnbox e -> resumptionOf e
-  Core.CRuntime n e -> resumptionOf e
+  Unbox e -> resumptionOf e
+  Core.Runtime n e -> resumptionOf e
   _ -> c
 
 -- What the resumption `d`, which takes a `dom`, is given by `c`, if each
@@ -4372,23 +4372,23 @@ resumptionOf c = case c of
 -- with it.
 resumedWith : (c : Core) -> (d : Int) -> (dom : Core) -> Maybe Core ! Checks
 resumedWith c d dom = case c of
-  Core.CRuntime (NHas t) e -> resumedWith e d dom
+  Core.Runtime (Has t) e -> resumedWith e d dom
   -- (one whose constructor its type forces has one way through)
-  Core.CRuntime NForced e -> (case e of
-    Core.CCase scrutinee (CaseAlt h n vs b :: Nil) -> (case resumedWith b (d + V.lengthL vs) dom of
-      Just b2 -> Just (Core.CRuntime NForced (Core.CCase scrutinee (CaseAlt h n vs b2 :: Nil)))
+  Core.Runtime Forced e -> (case e of
+    Core.Case scrutinee (CaseAlt h n vs b :: Nil) -> (case resumedWith b (d + V.lengthL vs) dom of
+      Just b2 -> Just (Core.Runtime Forced (Core.Case scrutinee (CaseAlt h n vs b2 :: Nil)))
       Nothing -> Nothing)
     _ -> Nothing)
-  CApp f givenC -> (case f of
-    Core.CVar i y -> if i == d and (if usesVar givenC d then False else True) then Just givenC else Nothing
+  App f givenC -> (case f of
+    Core.Var i y -> if i == d and (if usesVar givenC d then False else True) then Just givenC else Nothing
     _ -> Nothing)
-  CLet x rhs body -> if usesVar rhs d then Nothing else (case resumedWith body (d + 1) dom of
-    Just b2 -> Just (CLet x rhs b2)
+  Let x rhs body -> if usesVar rhs d then Nothing else (case resumedWith body (d + 1) dom of
+    Just b2 -> Just (Let x rhs b2)
     Nothing -> Nothing)
-  Core.CCase scrutinee alts -> (case alts of
+  Core.Case scrutinee alts -> (case alts of
     Nil -> Nothing
     _ -> if usesVar scrutinee d then Nothing else (case resumedAlts alts d dom Nil of
-      Just alts2 -> Just (Core.CRuntime (NHas (shifted dom (d + 1))) (Core.CCase scrutinee alts2))
+      Just alts2 -> Just (Core.Runtime (Has (shifted dom (d + 1))) (Core.Case scrutinee alts2))
       Nothing -> Nothing))
   _ -> Nothing
 
@@ -4402,7 +4402,7 @@ usesVar : (c : Core) -> (d0 : Int) -> Bool ! Checks
 usesVar c d0 =
   let found = newRef False in
   let _ = C.transform (\(x : Core) (d : Int) -> (case x of
-    Core.CVar i y -> let _ = (if i == d then setRef found True else ()) in Nothing
+    Core.Var i y -> let _ = (if i == d then setRef found True else ()) in Nothing
     _ -> Nothing)) d0 c in
   getRef found
 
@@ -5180,7 +5180,7 @@ ownersStart : (c : Core) -> (lets : Int) -> (base : Int) -> (i : Int) -> (acc : 
 ownersStart c lets base i acc =
   if i >= lets then V.snoc acc (base + lets, c)
   else (case c of
-    CLet x rhs rest -> ownersStart rest lets base (i + 1) (V.snoc acc (base + i, rhs))
+    Let x rhs rest -> ownersStart rest lets base (i + 1) (V.snoc acc (base + i, rhs))
     _ -> V.snoc acc (base + lets, c))
 
 topRecs : (ds : List RecDef) -> List (Int, Core)
@@ -5372,11 +5372,11 @@ wantedToo l ((u, (top, uses)) :: rest) acc =
 -- The top-level definitions, and the scope at each level they reach.
 toplevels : (l : Lw) -> (env : Env) -> (c : Core) -> (whole : Core) -> (us : List Int) -> (Env, Core) ! Checks
 toplevels l env c whole us = case (c, us) of
-  (CLet x rhs body, u :: rest) ->
+  (Let x rhs body, u :: rest) ->
     let sym = (case symbol l u of { Just s -> s; Nothing -> idyll l.lwPackage x }) in
     let slot = toplevel l env sym rhs in
     let toldWhole = (case whole of
-      CLet y told wrest -> (told, wrest)
+      Let y told wrest -> (told, wrest)
       _ -> (rhs, whole)) in
     (case toldWhole of
       (toldC, wholeRest) ->
@@ -5498,5 +5498,5 @@ exitMarked l b body r k =
 
 letsMention : (c : Core) -> (n : Int) -> (u : Int) -> Bool ! Div
 letsMention c n u = if n <= 0 then False else (case c of
-  CLet x rhs rest -> mentions rhs u or letsMention rest (n - 1) u
+  Let x rhs rest -> mentions rhs u or letsMention rest (n - 1) u
   _ -> False)

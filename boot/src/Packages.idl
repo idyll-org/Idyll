@@ -24,7 +24,7 @@ use Hir.HGroup.*
 use Hir.HEffect.*
 use Hir.HOp.*
 use Core (Core, CaseAlt, OpClause)
-use Core.Core (CType, CLitTy, CLit, CPrim, CVar, COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CRow, CHandle, CError)
+use Core.Core (Universe, LitTy, Lit, Prim, Var, Opaque, Meta, Pi, Lam, App, BoxTy, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Row, Handle, Error)
 use Core.CaseAlt.*
 use Core as C
 use Value (Value)
@@ -239,13 +239,13 @@ closeAt ctx at limit c = C.transform (\(x : Core) (d : Int) -> closeVar ctx at l
 
 closeVar : (ctx : Ctx) -> (at : Int) -> (limit : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Div
 closeVar ctx at limit c d = case c of
-  CVar i x ->
+  Var i x ->
     if i >= d and i - d < at then
       let level = at - 1 - (i - d) in
       if level >= limit then Nothing
       else (case M.lookup level ctx.binders of
         Just b -> (case b.bKey of
-          Just k -> Just (COpaque k x)
+          Just k -> Just (Opaque k x)
           Nothing -> Nothing)
         Nothing -> Nothing)
     else Nothing
@@ -263,18 +263,18 @@ zonked sols c = C.transform (\(x : Core) (d : Int) -> zonkOne sols x) 0 c
 
 zonkOne : (sols : Map Int Core) -> (c : Core) -> Maybe Core ! Checks
 zonkOne sols c = case c of
-  CMeta m -> (case M.lookup m sols of
+  Meta m -> (case M.lookup m sols of
     Just s -> Just (zonked sols s)
     Nothing -> Nothing)
-  CApp f a -> (case spineOf c Nil of
-    (CMeta m, args) -> (case M.lookup m sols of
+  App f a -> (case spineOf c Nil of
+    (Meta m, args) -> (case M.lookup m sols of
       Just s -> Just (takeIn (zonked sols s) (zonkAll sols args))
       Nothing -> Nothing)
     _ -> Nothing)
   _ -> Nothing
 
 spineOf : (c : Core) -> (args : List Core) -> (Core, List Core)
-spineOf (CApp f a) args = spineOf f (a :: args)
+spineOf (App f a) args = spineOf f (a :: args)
 spineOf c args = (c, args)
 
 zonkAll : (sols : Map Int Core) -> (cs : List Core) -> List Core ! Checks
@@ -284,18 +284,18 @@ zonkAll sols (c :: rest) = zonked sols c :: zonkAll sols rest
 -- A solution applied to its arguments: each variable taken in by a lambda
 -- of it, the rest applied.
 takeIn : (f : Core) -> (args : List Core) -> Core ! Checks
-takeIn (CLam x body) (CVar j y :: rest) = takeIn (instantiate j y body) rest
+takeIn (Lam x body) (Var j y :: rest) = takeIn (instantiate j y body) rest
 takeIn f args = applyAll f args
 
 applyAll : (f : Core) -> (args : List Core) -> Core
 applyAll f Nil = f
-applyAll f (a :: rest) = applyAll (CApp f a) rest
+applyAll f (a :: rest) = applyAll (App f a) rest
 
 -- A lambda's body with its variable made `CVar j` of the context the
 -- lambda is in.
 instantiate : (j : Int) -> (x : String) -> (body : Core) -> Core ! Checks
 instantiate j x body = C.transform (\(c : Core) (d : Int) -> (case c of
-  CVar i y -> if i == d then Just (CVar (j + d) x) else if i > d then Just (CVar (i - 1) y) else Nothing
+  Var i y -> if i == d then Just (Var (j + d) x) else if i > d then Just (Var (i - 1) y) else Nothing
   _ -> Nothing)) 0 body
 
 -- What each metavariable was solved with, but an overloaded name's
@@ -628,9 +628,9 @@ relocate p offset slots at core =
 
 relocated : (p : Package) -> (offset : Int) -> (slots : Map Int Int) -> (at : Int) -> (placed : Int) -> (c : Core) -> (d : Int) -> Maybe Core
 relocated p offset slots at placed c d = case c of
-  CVar i n -> if i >= d then Just (CVar (placed + d - 1 - moved p offset (at - 1 - (i - d))) n) else Nothing
-  COpaque u n -> (case M.lookup u slots of
-    Just s -> Just (CVar (placed + d - 1 - s) n)
+  Var i n -> if i >= d then Just (Var (placed + d - 1 - moved p offset (at - 1 - (i - d))) n) else Nothing
+  Opaque u n -> (case M.lookup u slots of
+    Just s -> Just (Var (placed + d - 1 - s) n)
     Nothing -> Nothing)
   _ -> Nothing
 
@@ -663,7 +663,7 @@ recDefsOf p offset slots (d :: rest) =
 
 wrapAll : (body : Core) -> (lets : List (String, Core)) -> Core
 wrapAll body Nil = body
-wrapAll body ((x, rhs) :: rest) = CLet x rhs (wrapAll body rest)
+wrapAll body ((x, rhs) :: rest) = Let x rhs (wrapAll body rest)
 
 letUniques : (ps : List Package) -> List Int
 letUniques Nil = Nil
@@ -828,7 +828,7 @@ partRelocate : (p : Package) -> (offset : Int) -> (at : Int) -> (core : Core) ->
 partRelocate p offset at core =
   let placed = partMoved p offset at in
   C.transform (\(c : Core) (d : Int) -> (case c of
-    CVar i x -> if i >= d then Just (CVar (placed + d - 1 - partMoved p offset (at - 1 - (i - d))) x) else Nothing
+    Var i x -> if i >= d then Just (Var (placed + d - 1 - partMoved p offset (at - 1 - (i - d))) x) else Nothing
     _ -> Nothing)) 0 (zonked p.pkCode.cdSolutions core)
 
 mergedLets : (p : Package) -> (offset : Int) -> (k : Int) -> (ls : List (Int, String, Core)) -> List (Int, String, Core) ! Checks

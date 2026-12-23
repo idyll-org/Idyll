@@ -32,8 +32,8 @@ use Hir.HCtor.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt, Note, OpClause)
-use Core.Core (CPrim, CVar, CMeta, CLam, CApp, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CError)
-use Core.Note (NErased, NBinds, NForced, NHas, NShared)
+use Core.Core (Prim, Var, Meta, Lam, App, BoxIntro, Unbox, Let, GradeLit, GradeAdd, GradeMul, GradeRange, Case, Comp, Error)
+use Core.Note (Erased, Binds, Forced, Has, Shared)
 use Core.OpClause.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
@@ -129,7 +129,7 @@ gradeTy = VLitTy C.bGrade
 
 @pub
 constantGrade : (g : Grade) -> (Core, Value)
-constantGrade g = (CGradeLit g, V.polyValue (V.polyConstant g))
+constantGrade g = (GradeLit g, V.polyValue (V.polyConstant g))
 
 @pub
 idUnique : (x : Id) -> Int
@@ -149,7 +149,7 @@ err : (t : Tc) -> (kind : String) -> () ! Checks
 err t kind = T.report t kind
 
 failed : (Core, Value, Usage)
-failed = (CError, Value.VError, uUnknown)
+failed = (Error, Value.VError, uUnknown)
 
 -- What this checker cannot do: said, and the term an error.
 beyond : (t : Tc) -> (why : String) -> (Core, Value, Usage) ! Checks
@@ -170,11 +170,11 @@ freshMetaWith t ctx origin ty =
   let levels = T.boundLevels ctx in
   let mty = (case ty of { Just v -> Just (MetaTy (T.typesOf ctx) levels v); Nothing -> Nothing }) in
   let m = T.newMeta t origin mty levels in
-  applyBound ctx (CMeta m) levels
+  applyBound ctx (Meta m) levels
 
 applyBound : (ctx : Ctx) -> (acc : Core) -> (levels : List Int) -> Core ! Div
 applyBound ctx acc Nil = acc
-applyBound ctx acc (l :: rest) = applyBound ctx (CApp acc (CVar (ctx.lvl - l - 1) (T.binderAt ctx l).bName)) rest
+applyBound ctx acc (l :: rest) = applyBound ctx (App acc (Var (ctx.lvl - l - 1) (T.binderAt ctx l).bName)) rest
 
 @pub
 freshMeta : (t : Tc) -> (ctx : Ctx) -> (desc : String) -> Core ! Checks
@@ -204,7 +204,7 @@ declareRecursive t ctx x ty =
 elabGoal : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (ty : Value) -> Core ! Checks
 elabGoal t ctx name ty =
   let _ = setRef t.goals (V.snoc (getRef t.goals) (ctx.lvl, ty)) in
-  Core.CRuntime (Note.NGoal name) CError
+  Core.Runtime (Note.Goal name) Error
 
 elabHole : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> Core ! Checks
 elabHole t ctx ty =
@@ -224,7 +224,7 @@ checkType : (t : Tc) -> (ctx : Ctx) -> (ty : HTerm) -> (Core, Value) ! Checks
 checkType t ctx ty =
   case inferType t ctx ty of
     (core, value, level, usage) ->
-      if pure t ctx usage then (core, value) else (CError, Value.VError)
+      if pure t ctx usage then (core, value) else (Error, Value.VError)
 
 -- Where checking was before a signature: how much was postponed, how many
 -- metas there were.
@@ -285,7 +285,7 @@ postponedOf (BeforeSig p m) = p
 
 typeDoms : (t : Tc) -> (open : List Int) -> (since : Int) -> List Core ! Checks
 typeDoms t Nil since = Nil
-typeDoms t (m :: rest) since = Core.CType (case universeWanted t m since of { Just l -> l; Nothing -> 0 }) :: typeDoms t rest since
+typeDoms t (m :: rest) since = Core.Universe (case universeWanted t m since of { Just l -> l; Nothing -> 0 }) :: typeDoms t rest since
 
 -- The values of the signature's variables' types, each bound once what its
 -- type mentions is.
@@ -315,14 +315,14 @@ keysFor t (m :: rest) = let k = T.freshKey t in k :: keysFor t rest
 
 fillOwn : (t : Tc) -> (shown : Core) -> (ms : List Int) -> (names : List String) -> (keys : List Int) -> () ! Checks
 fillOwn t shown (m :: ms) (n :: ns) (k :: ks) =
-  let own = lamsN (appliedTo t m shown) (Core.COpaque k n) in
+  let own = lamsN (appliedTo t m shown) (Core.Opaque k n) in
   let _ = fill t m (eval t Nil own) in
   fillOwn t shown ms ns ks
 fillOwn t shown ms ns ks = ()
 
 @pub
 lamsN : (n : Int) -> (body : Core) -> Core ! Div
-lamsN n body = if n <= 0 then body else lamsN (n - 1) (CLam "_" body)
+lamsN n body = if n <= 0 then body else lamsN (n - 1) (Lam "_" body)
 
 unsaidSince : (t : Tc) -> (m : Int) -> (end : Int) -> (outside : List Int) -> List Int ! Checks
 unsaidSince t m end outside =
@@ -332,10 +332,10 @@ unsaidSince t m end outside =
 
 generalisedVar : (keys : List Int) -> (names : List String) -> (k : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Div
 generalisedVar keys names k c d = case c of
-  Core.COpaque u x -> (case indexOf u keys 0 of
-    Just i -> Just (CVar (d + k - 1 - i) (nthS names i))
+  Core.Opaque u x -> (case indexOf u keys 0 of
+    Just i -> Just (Var (d + k - 1 - i) (nthS names i))
     Nothing -> Nothing)
-  CVar i x -> if i >= d then Just (CVar (i + k) x) else Nothing
+  Var i x -> if i >= d then Just (Var (i + k) x) else Nothing
   _ -> Nothing
 
 indexOf : (x : Int) -> (xs : List Int) -> (i : Int) -> Maybe Int
@@ -353,7 +353,7 @@ zipNames ns ds = Nil
 -- (innermost first)
 implicitPis : (bs : List (String, Core)) -> (body : Core) -> Core
 implicitPis Nil body = body
-implicitPis ((a, dom) :: rest) body = implicitPis rest (Core.CPi a Implicit (CGradeLit G.zero) (CGradeLit G.any) dom body)
+implicitPis ((a, dom) :: rest) body = implicitPis rest (Core.Pi a Implicit (GradeLit G.zero) (GradeLit G.any) dom body)
 
 -- Of what checking a signature left open: the types to bind, the other
 -- things in its variables' types, and what is not its own.
@@ -531,13 +531,13 @@ openType t m lvl bound since outside = case T.metaEntry t m of
 openTypeAt : (missing : Ref Bool) -> (bound : List Int) -> (since : Int) -> (outside : List Int) -> (k : Int) -> (lvl : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Checks
 openTypeAt missing bound since outside k lvl c d = case metaHead c of
   Just n -> (case indexOf n bound 0 of
-    Just i -> Just (CVar (d + k - 1 - i) "a")
+    Just i -> Just (Var (d + k - 1 - i) "a")
     Nothing -> if n < since or T.member n outside then Nothing else (let _ = setRef missing True in Just c))
   Nothing -> (case c of
-    CVar i x ->
+    Var i x ->
       (if i >= d then
          let at = far + d - i - 1 in
-         (if at >= lvl then (let _ = setRef missing True in Just c) else Just (CVar (d + lvl + k - 1 - at) x))
+         (if at >= lvl then (let _ = setRef missing True in Just c) else Just (Var (d + lvl + k - 1 - at) x))
        else Nothing)
     _ -> Nothing)
 
@@ -576,8 +576,8 @@ telescopeFrom t lvl ty n = case force t ty of
 
 -- The metavariable an application is of.
 metaHead : (c : Core) -> Maybe Int
-metaHead (CApp f a) = metaHead f
-metaHead (CMeta m) = Just m
+metaHead (App f a) = metaHead f
+metaHead (Meta m) = Just m
 metaHead c = Nothing
 
 -- The metas in `c`, read at `lvl`, in order, each with the level of each
@@ -589,28 +589,28 @@ applications c lvl = case metaHead c of
     let args = argsOf c Nil in
     (m, levelsOf args lvl) :: appsIn args lvl
   Nothing -> (case c of
-    Core.CPi x i g it dom cod -> V.appendL (applications g lvl) (V.appendL (applications it lvl) (V.appendL (applications dom lvl) (applications cod (lvl + 1))))
-    CLam x b -> applications b (lvl + 1)
-    CApp a b -> V.appendL (applications a lvl) (applications b lvl)
-    Core.CBoxTy a b -> V.appendL (applications a lvl) (applications b lvl)
-    CBoxIntro a -> applications a lvl
-    CUnbox a -> applications a lvl
-    CLet x e b -> V.appendL (applications e lvl) (applications b (lvl + 1))
-    CGradeAdd a b -> V.appendL (applications a lvl) (applications b lvl)
-    CGradeMul a b -> V.appendL (applications a lvl) (applications b lvl)
-    CGradeRange a b -> V.appendL (applications a lvl) (applications b lvl)
-    Core.CRuntime n a -> applications a lvl
-    CComp a e -> V.appendL (applications a lvl) (applications e lvl)
-    Core.CRow ls ts -> appsIn (V.appendL ls ts) lvl
+    Core.Pi x i g it dom cod -> V.appendL (applications g lvl) (V.appendL (applications it lvl) (V.appendL (applications dom lvl) (applications cod (lvl + 1))))
+    Lam x b -> applications b (lvl + 1)
+    App a b -> V.appendL (applications a lvl) (applications b lvl)
+    Core.BoxTy a b -> V.appendL (applications a lvl) (applications b lvl)
+    BoxIntro a -> applications a lvl
+    Unbox a -> applications a lvl
+    Let x e b -> V.appendL (applications e lvl) (applications b (lvl + 1))
+    GradeAdd a b -> V.appendL (applications a lvl) (applications b lvl)
+    GradeMul a b -> V.appendL (applications a lvl) (applications b lvl)
+    GradeRange a b -> V.appendL (applications a lvl) (applications b lvl)
+    Core.Runtime n a -> applications a lvl
+    Comp a e -> V.appendL (applications a lvl) (applications e lvl)
+    Core.Row ls ts -> appsIn (V.appendL ls ts) lvl
     _ -> Nil)
 
 argsOf : (c : Core) -> (acc : List Core) -> List Core
-argsOf (CApp f a) acc = argsOf f (a :: acc)
+argsOf (App f a) acc = argsOf f (a :: acc)
 argsOf c acc = acc
 
 levelsOf : (args : List Core) -> (lvl : Int) -> List (Maybe Int)
 levelsOf Nil lvl = Nil
-levelsOf (CVar i x :: rest) lvl = (if i < lvl then Just (lvl - i - 1) else Nothing) :: levelsOf rest lvl
+levelsOf (Var i x :: rest) lvl = (if i < lvl then Just (lvl - i - 1) else Nothing) :: levelsOf rest lvl
 levelsOf (a :: rest) lvl = Nothing :: levelsOf rest lvl
 
 appsIn : (cs : List Core) -> (lvl : Int) -> List (Int, List (Maybe Int)) ! Div
@@ -619,15 +619,15 @@ appsIn (c :: rest) lvl = V.appendL (applications c lvl) (appsIn rest lvl)
 
 -- Whether the universe of `c` is at least `m`'s.
 raises : (c : Core) -> (m : Int) -> Bool ! Div
-raises (CLam x b) m = raises b m
-raises (Core.CBoxTy g b) m = raises b m
-raises (CComp b e) m = raises b m
-raises (Core.CPi x i g it dom cod) m = raises dom m or raises cod m
+raises (Lam x b) m = raises b m
+raises (Core.BoxTy g b) m = raises b m
+raises (Comp b e) m = raises b m
+raises (Core.Pi x i g it dom cod) m = raises dom m or raises cod m
 raises c m = metaHead c == Just m
 
 endingIn : (c : Core) -> (level : Int) -> Core
-endingIn (Core.CPi x i g it dom cod) level = Core.CPi x i g it dom (endingIn cod level)
-endingIn (Core.CType n) level = Core.CType level
+endingIn (Core.Pi x i g it dom cod) level = Core.Pi x i g it dom (endingIn cod level)
+endingIn (Core.Universe n) level = Core.Universe level
 endingIn c level = c
 
 -- `n` names for types: `a` .. `z`, then `a1` .., none of them in `c`.
@@ -649,22 +649,22 @@ namesIn c = namesInto c M.empty
 
 namesInto : (c : Core) -> (acc : Map String Bool) -> Map String Bool ! Div
 namesInto c acc = case c of
-  CVar i x -> M.insert x True acc
-  Core.COpaque u x -> M.insert x True acc
-  CLam x b -> namesInto b (M.insert x True acc)
-  CLet x e b -> namesInto b (namesInto e (M.insert x True acc))
-  Core.CPi x i g it dom cod -> namesInto cod (namesInto dom (namesInto it (namesInto g (M.insert x True acc))))
-  CApp a b -> namesInto b (namesInto a acc)
-  Core.CBoxTy a b -> namesInto b (namesInto a acc)
-  CBoxIntro a -> namesInto a acc
-  CUnbox a -> namesInto a acc
-  CGradeAdd a b -> namesInto b (namesInto a acc)
-  CGradeMul a b -> namesInto b (namesInto a acc)
-  CGradeRange a b -> namesInto b (namesInto a acc)
-  Core.CRuntime n a -> namesInto a acc
-  CComp a e -> namesInto e (namesInto a acc)
-  Core.CRow ls ts -> namesAll (V.appendL ls ts) acc
-  CCase s alts -> altNames alts (namesInto s acc)
+  Var i x -> M.insert x True acc
+  Core.Opaque u x -> M.insert x True acc
+  Lam x b -> namesInto b (M.insert x True acc)
+  Let x e b -> namesInto b (namesInto e (M.insert x True acc))
+  Core.Pi x i g it dom cod -> namesInto cod (namesInto dom (namesInto it (namesInto g (M.insert x True acc))))
+  App a b -> namesInto b (namesInto a acc)
+  Core.BoxTy a b -> namesInto b (namesInto a acc)
+  BoxIntro a -> namesInto a acc
+  Unbox a -> namesInto a acc
+  GradeAdd a b -> namesInto b (namesInto a acc)
+  GradeMul a b -> namesInto b (namesInto a acc)
+  GradeRange a b -> namesInto b (namesInto a acc)
+  Core.Runtime n a -> namesInto a acc
+  Comp a e -> namesInto e (namesInto a acc)
+  Core.Row ls ts -> namesAll (V.appendL ls ts) acc
+  Case s alts -> altNames alts (namesInto s acc)
   _ -> acc
 
 altNames : (alts : List CaseAlt) -> (acc : Map String Bool) -> Map String Bool ! Div
@@ -746,7 +746,7 @@ rowPart t ctx r =
           Just many -> (c, many)
           Nothing -> (case fty of
             Value.VError -> (c, False)
-            _ -> let _ = err t "Mismatch" in (CError, False)))
+            _ -> let _ = err t "Mismatch" in (Error, False)))
 
 -- Whether a function type's codomain mentions its argument.
 @pub
@@ -757,7 +757,7 @@ depends t l cod = C.mentions (quote t (l + 1) (apply t cod (V.vvar l "_"))) 0
 @pub
 inferType : (t : Tc) -> (ctx : Ctx) -> (ty : HTerm) -> (Core, Value, Int, Usage) ! Checks
 inferType t ctx ty = case ty of
-  HTerm.Lit Lit.Unit -> (Core.CLitTy C.bUnit, VLitTy C.bUnit, 0, uNone)
+  HTerm.Lit Lit.Unit -> (Core.LitTy C.bUnit, VLitTy C.bUnit, 0, uNone)
   _ ->
     case infer t ctx ty of
       (core0, vty0, u0) ->
@@ -770,7 +770,7 @@ inferType t ctx ty = case ty of
               VFlex m sp -> if unify t ctx.lvl fty (VType 0) then Just 0 else Nothing
               _ -> Nothing) in
             (case level of
-              Nothing -> let _ = err t "Mismatch" in (CError, Value.VError, 0, uUnknown)
+              Nothing -> let _ = err t "Mismatch" in (Error, Value.VError, 0, uUnknown)
               Just l -> (core, eval t ctx.env core, l, u))
 
 checkGrade : (t : Tc) -> (ctx : Ctx) -> (g : HTerm) -> (Core, Value) ! Checks
@@ -788,12 +788,12 @@ binderGrades t ctx ann deflt = case ann of
 
 -- A lambda, noting for the back end its binder's grade and type.
 lam : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (grade : Value) -> (dom : Value) -> (body : Core) -> Core ! Checks
-lam t ctx name grade dom body = Core.CRuntime (NBinds (constantOf t grade) (Just (quote t ctx.lvl dom))) (CLam name body)
+lam t ctx name grade dom body = Core.Runtime (Binds (constantOf t grade) (Just (quote t ctx.lvl dom))) (Lam name body)
 
 -- An argument given `grade` times: never computed if none.
 argument : (t : Tc) -> (grade : Value) -> (arg : Core) -> Core ! Checks
 argument t grade arg = case constantOf t grade of
-  Just g -> if G.isZero g then Core.CRuntime NErased arg else arg
+  Just g -> if G.isZero g then Core.Runtime Erased arg else arg
   Nothing -> arg
 
 -- Whether a type is small enough to solve `m` with.
@@ -820,7 +820,7 @@ insertImplicit t ctx core ty u = case force t ty of
     let _ = noteLinearWant t ctx name dom cod argV in
     case given t cod argV u of
       (ty2, u2) ->
-        insertImplicit t ctx (CApp core (argument t grade arg)) ty2 u2
+        insertImplicit t ctx (App core (argument t grade arg)) ty2 u2
   fty -> (core, fty, u)
 
 -- What a term's type asks for that was not written: a meta for an
@@ -834,14 +834,14 @@ insert t ctx core ty u = case force t ty of
     let _ = noteLinearWant t ctx name dom cod argV in
     case given t cod argV u of
       (ty2, u2) ->
-        insert t ctx (CApp core (argument t grade arg)) ty2 u2
+        insert t ctx (App core (argument t grade arg)) ty2 u2
   VPi name Auto grade it dom cod ->
     let later = mentionedAfter t ctx cod name in
     let arg = autoArgumentIn t ctx dom later in
     let argV = eval t ctx.env arg in
     case given t cod argV u of
       (ty2, u2) ->
-        insert t ctx (CApp core (argument t grade arg)) ty2 u2
+        insert t ctx (App core (argument t grade arg)) ty2 u2
   fty -> (core, fty, u)
 
 -- ---------------------------------------------------------------------------
@@ -890,7 +890,7 @@ inferredGrade : (t : Tc) -> (ctx : Ctx) -> (name : String) -> (Core, Value) ! Ch
 inferredGrade t ctx name =
   let m = T.newMeta t (Inferred ("the grade of " ++ name)) Nothing Nil in
   let _ = setRef t.inferred (M.insert m (0, Nil) (getRef t.inferred)) in
-  (CMeta m, eval t ctx.env (CMeta m))
+  (Meta m, eval t ctx.env (Meta m))
 
 -- Two alternatives' usages joined; a count that waits on a grade being
 -- worked out is a meta of its own, worked out with it.
@@ -963,7 +963,7 @@ solveReady t ((j, p, q) :: rest) =
     (Just a, Just b) -> G.join a b
     _ -> G.any) in
   let _ = (case T.metaEntry t j of
-    Unsolved info -> T.setSolved t j (eval t Nil (CGradeLit g)) info
+    Unsolved info -> T.setSolved t j (eval t Nil (GradeLit g)) info
     Solved v info -> ()) in
   solveReady t rest
 
@@ -1044,7 +1044,7 @@ settleAs t m g = case M.lookup m (getRef t.inferred) of
   Just (args, waiting) ->
     let _ = setRef t.inferred (M.delete m (getRef t.inferred)) in
     let _ = (case T.metaEntry t m of
-      Unsolved info -> T.setSolved t m (eval t Nil (lamsN args (CGradeLit g))) info
+      Unsolved info -> T.setSolved t m (eval t Nil (lamsN args (GradeLit g))) info
       Solved v info -> ()) in
     let _ = solveJoins t in
     checkWaiting t waiting
@@ -1288,7 +1288,7 @@ closeEach t ((m, n) :: rest) = let _ = closeMeta t m n in closeEach t rest
 
 closeMeta : (t : Tc) -> (m : Int) -> (n : Int) -> () ! Checks
 closeMeta t m n = case T.metaEntry t m of
-  Unsolved info -> T.setSolved t m (eval t Nil (lamsN n (Core.CRow Nil Nil))) info
+  Unsolved info -> T.setSolved t m (eval t Nil (lamsN n (Core.Row Nil Nil))) info
   Solved v info -> ()
 
 closeRows : (t : Tc) -> () ! Checks
@@ -1357,7 +1357,7 @@ deferLiteral t ctx l ty =
   let m = T.newMeta t (Inferred "a number") Nothing Nil in
   let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
   let _ = setRef t.deferredLits (V.snoc (getRef t.deferredLits) (DeferredLit m ctx ty l)) in
-  CMeta m
+  Meta m
 
 settleFreeLiterals : (t : Tc) -> Bool ! Checks
 settleFreeLiterals t =
@@ -1387,7 +1387,7 @@ settleLiterals t last =
 -- be wrong.
 throughCount : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
 throughCount t ctx l ty = case l of
-  Lit.Int n -> if n < 0 then (let _ = err t "NegativeNumber" in CError) else literalThrough t ctx l ty
+  Lit.Int n -> if n < 0 then (let _ = err t "NegativeNumber" in Error) else literalThrough t ctx l ty
   _ -> literalThrough t ctx l ty
 
 settleEachLit : (t : Tc) -> (last : Bool) -> (ds : List DeferredLit) -> (progress : Bool) -> Bool ! Checks
@@ -1395,7 +1395,7 @@ settleEachLit t last Nil progress = progress
 settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
   let ty = force t ty0 in
   let core = (case ty of
-    VLitTy b -> if readsAs l b then Just (Core.CLit (readNumber t l b)) else Nothing
+    VLitTy b -> if readsAs l b then Just (Core.Lit (readNumber t l b)) else Nothing
     VRigid k n Nil -> Just (literalThrough t ctx l ty)
     VOpaque u n sp -> if hasInstanceAt t ctx (case l of { Lit.Float f -> "Floating"; _ -> "Integer" }) ty then Just (throughCount t ctx l ty) else Nothing
     _ -> Nothing) in
@@ -1415,8 +1415,8 @@ settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
 defaultLit : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (l : Lit) -> Core ! Checks
 defaultLit t ctx ty l =
   let deflt = (case l of { Lit.Float f -> C.bFloat; _ -> C.bInt }) in
-  if unify t ctx.lvl ty (VLitTy deflt) then Core.CLit l
-  else let _ = err t "Mismatch" in CError
+  if unify t ctx.lvl ty (VLitTy deflt) then Core.Lit l
+  else let _ = err t "Mismatch" in Error
 
 -- ---------------------------------------------------------------------------
 -- Questions put off
@@ -1566,21 +1566,21 @@ mentionsLevel c lvl p = mentionsAt c lvl p 0
 
 mentionsAt : (c : Core) -> (lvl : Int) -> (p : (l : Int) -> Bool) -> (d : Int) -> Bool ! Div
 mentionsAt c lvl p d = case c of
-  CVar i x -> i >= d and p (lvl + d - i - 1)
-  Core.CPi x ic g it dom cod -> mentionsAt g lvl p d or mentionsAt it lvl p d or mentionsAt dom lvl p d or mentionsAt cod lvl p (d + 1)
-  CLam x b -> mentionsAt b lvl p (d + 1)
-  CApp a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
-  Core.CBoxTy a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
-  CBoxIntro a -> mentionsAt a lvl p d
-  CUnbox a -> mentionsAt a lvl p d
-  CLet x e b -> mentionsAt e lvl p d or mentionsAt b lvl p (d + 1)
-  CGradeAdd a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
-  CGradeMul a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
-  CGradeRange a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
-  Core.CRuntime n a -> mentionsAt a lvl p d
-  CComp a e -> mentionsAt a lvl p d or mentionsAt e lvl p d
-  Core.CRow ls ts -> anyMentionsAt (V.appendL ls ts) lvl p d
-  CCase s alts -> mentionsAt s lvl p d or altsMentionAt alts lvl p d
+  Var i x -> i >= d and p (lvl + d - i - 1)
+  Core.Pi x ic g it dom cod -> mentionsAt g lvl p d or mentionsAt it lvl p d or mentionsAt dom lvl p d or mentionsAt cod lvl p (d + 1)
+  Lam x b -> mentionsAt b lvl p (d + 1)
+  App a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
+  Core.BoxTy a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
+  BoxIntro a -> mentionsAt a lvl p d
+  Unbox a -> mentionsAt a lvl p d
+  Let x e b -> mentionsAt e lvl p d or mentionsAt b lvl p (d + 1)
+  GradeAdd a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
+  GradeMul a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
+  GradeRange a b -> mentionsAt a lvl p d or mentionsAt b lvl p d
+  Core.Runtime n a -> mentionsAt a lvl p d
+  Comp a e -> mentionsAt a lvl p d or mentionsAt e lvl p d
+  Core.Row ls ts -> anyMentionsAt (V.appendL ls ts) lvl p d
+  Case s alts -> mentionsAt s lvl p d or altsMentionAt alts lvl p d
   _ -> False
 
 anyMentionsAt : (cs : List Core) -> (lvl : Int) -> (p : (l : Int) -> Bool) -> (d : Int) -> Bool ! Div
@@ -1607,8 +1607,8 @@ lookup : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> Found ! Checks
 lookup t ctx (Id text u) = case M.lookup u ctx.names of
   Just (Local l) ->
     let b = T.binderAt ctx l in
-    Found (CVar (ctx.lvl - l - 1) text) b.bTy (case b.bKey of { Just k -> k; Nothing -> u })
-  Just (Const c ty) -> Found (Core.COpaque c text) ty u
+    Found (Var (ctx.lvl - l - 1) text) b.bTy (case b.bKey of { Just k -> k; Nothing -> u })
+  Just (Const c ty) -> Found (Core.Opaque c text) ty u
   Just (Unavailable why) -> let _ = T.unsupported t (why ++ " (" ++ text ++ "@" ++ showInt u ++ ")") in NotKnown
   Nothing -> NotFound
 
@@ -1664,12 +1664,12 @@ inferPlain t ctx e =
   let spine = getRef t.inferSpine in
   let _ = setRef t.inferSpine 0 in
   case e of
-    HTerm.Universe -> (Core.CType 0, VType 1, uNone)
+    HTerm.Universe -> (Core.Universe 0, VType 1, uNone)
     HTerm.App HTerm.Universe n -> (case n of
       Box g -> inferApp t ctx HTerm.Universe n
-      HTerm.Lit (Lit.Int k) -> if k >= 0 then (Core.CType k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
+      HTerm.Lit (Lit.Int k) -> if k >= 0 then (Core.Universe k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
       _ -> let _ = err t "LevelNotANumber" in failed)
-    HTerm.Lit l -> (Core.CLit l, VLitTy (C.litBuiltin l), uNone)
+    HTerm.Lit l -> (Core.Lit l, VLitTy (C.litBuiltin l), uNone)
     Update u us -> beyond t "an update of a field more than one record has"
     Search ->
       let tyv = eval t ctx.env (freshMeta t ctx "what to look for") in
@@ -1693,14 +1693,14 @@ inferPlain t ctx e =
       (case checkType t ctx sig of
         (sc, vsig) -> (case check t ctx x vsig of
           (xc, u) -> (xc, vsig, u)))
-    Inf -> (CGradeLit G.infinite, gradeTy, uNone)
+    Inf -> (GradeLit G.infinite, gradeTy, uNone)
     Range lo hi ->
       (case (checkGrade t ctx lo, checkGrade t ctx hi) of
         ((loc, lov), (hic, hiv)) -> (case (constantOf t lov, constantOf t hiv) of
           (Just a, Just b) -> (case G.range a b of
             Nothing -> let _ = err t "EmptyRange" in failed
-            Just g -> (CGradeRange loc hic, gradeTy, uNone))
-          _ -> (CGradeRange loc hic, gradeTy, uNone)))
+            Just g -> (GradeRange loc hic, gradeTy, uNone))
+          _ -> (GradeRange loc hic, gradeTy, uNone)))
     HTerm.App f a -> inferApp t ctx f a
     IApp f a ->
       (case infer t ctx f of
@@ -1734,11 +1734,11 @@ inferPlain t ctx e =
         (xc0, xty0, u0) -> (case insert t ctx xc0 xty0 u0 of
           (xc, xty, u) ->
             let _ = linearBox t ctx xty in
-            (CBoxIntro xc, VBoxTy grade xty, uScale u (toPoly t grade))))
+            (BoxIntro xc, VBoxTy grade xty, uScale u (toPoly t grade))))
     LetBox x boxed body -> (case unbox t ctx x boxed of
       Just (ctx2, grade, unboxed, bu) ->
         (case infer t ctx2 body of
-          (bc, ty, u) -> (CLet (idText x) unboxed bc, ty, uAdd bu (leaveBinder t ctx2 x grade u False)))
+          (bc, ty, u) -> (Let (idText x) unboxed bc, ty, uAdd bu (leaveBinder t ctx2 x grade u False)))
       Nothing -> failed)
     Lets groups body ->
       (case enterLet t ctx groups of
@@ -1757,10 +1757,10 @@ inferPlain t ctx e =
       let many = newRef False in
       let ls = rowParts1 t ctx labels many in
       let ts = rowParts1 t ctx (case tail of { Just x -> x :: Nil; Nothing -> Nil }) many in
-      let kind = (if getRef many then Core.CBoxTy (CGradeLit G.any) (Core.CLitTy C.bEffect) else Core.CLitTy C.bEffect) in
+      let kind = (if getRef many then Core.BoxTy (GradeLit G.any) (Core.LitTy C.bEffect) else Core.LitTy C.bEffect) in
       -- (one of each effect, as every row has)
-      let _ = oneOfEachIn t ctx uNone (eval t ctx.env (Core.CRow ls ts)) in
-      (Core.CRow ls ts, eval t ctx.env kind, uNone)
+      let _ = oneOfEachIn t ctx uNone (eval t ctx.env (Core.Row ls ts)) in
+      (Core.Row ls ts, eval t ctx.env kind, uNone)
     HTerm.Eff b r -> let _ = err t "EffectOutsideArrow" in failed
     Handle b hs -> handleOf t ctx b hs Nothing
     SeqNil -> inferSeq t ctx e
@@ -1793,9 +1793,9 @@ inferApp t ctx f a =
   case head of
     (fc0, fty0, fu0) -> (case insert t ctx fc0 fty0 fu0 of
       (fc, fty, fu) -> (case (fty, a) of
-        (VType n, Box g) -> (case checkGrade t ctx g of { (gc, gv) -> (Core.CBoxTy gc fc, VType n, fu) })
+        (VType n, Box g) -> (case checkGrade t ctx g of { (gc, gv) -> (Core.BoxTy gc fc, VType n, fu) })
         (VFlex m sp, Box g) ->
-          (if unify t ctx.lvl fty (VType 0) then (case checkGrade t ctx g of { (gc, gv) -> (Core.CBoxTy gc fc, VType 0, fu) })
+          (if unify t ctx.lvl fty (VType 0) then (case checkGrade t ctx g of { (gc, gv) -> (Core.BoxTy gc fc, VType 0, fu) })
            else applied t ctx fc fty fu a givenAuto)
         _ -> applied t ctx fc fty fu a givenAuto))
 
@@ -1834,14 +1834,14 @@ applyTo t ctx fc fty fu a =
             Nothing -> av0) in
           (case splitComp t (apply t cod av) of
             (result, effects) ->
-              let built = (case headOf fc of { Core.COpaque u n -> M.member u (getRef t.ctors); _ -> False }) in
+              let built = (case headOf fc of { Core.Opaque u n -> M.member u (getRef t.ctors); _ -> False }) in
               let charged = (if isType and built then V.polyConstant G.zero else toPoly t grade) in
               let u = uAdd (uAdd fu (uScale au charged)) (uEffect effects) in
-              (CApp fc (argument t grade ac), result, u)))
+              (App fc (argument t grade ac), result, u)))
     (fty1, Nothing) -> let _ = err t "NotAFunction" in failed
 
 headOf : (c : Core) -> Core
-headOf (CApp f a) = headOf f
+headOf (App f a) = headOf f
 headOf c = c
 
 -- A function type for a head whose type is still to be found.
@@ -1855,7 +1855,7 @@ freshPi t ctx fty =
   let _ = setRef t.opened (V.snoc (getRef t.opened) (getRef t.metaCount - 1, V.lengthL (T.boundLevels ctx))) in
   let rowV = eval t ctx.env rowC in
   let rowC2 = quote t ctxArg.lvl rowV in
-  let cod = Closure ctx.env (CComp codC rowC2) in
+  let cod = Closure ctx.env (Comp codC rowC2) in
   let grade = V.polyValue (V.polyConstant G.any) in
   let pi = VPi "x" Explicit grade (V.polyValue (V.polyConstant G.any)) dom cod in
   if unify t ctx.lvl fty pi then Just (grade, dom, cod) else Nothing
@@ -1873,19 +1873,19 @@ inferPi t ctx spine mx icit ann dom cod =
         (domC, domV, domLevel, domU) ->
           -- (a binder of a linear type that says no grade is used once,
           -- whatever the module's default: `linear.rs`)
-          let grade = (if (if icit == Explicit and isNothingG ann then isLinear t domV else False) then CGradeLit G.one
+          let grade = (if (if icit == Explicit and isNothingG ann then isLinear t domV else False) then GradeLit G.one
             else if spine > 0 and icit == Explicit and isNothingG ann and (if getRef t.linear then False else True) then (case inferredGrade t ctx name of { (c, v) -> c }) else grade0) in
           let ctx1 = T.bind ctx (case mx of { Just x -> idUnique x; Nothing -> 0 - 1 }) name domV in
           let ctx2 = (if icit == Auto or S.startsWith "#super" name or name == "self" then T.autoBound ctx1 else ctx1) in
           let _ = setRef t.inferSpine (if icit == Explicit then (if spine > 0 then spine - 1 else 0) else spine) in
           let c = (case cod of
             HTerm.Eff ty r -> (case inferType t ctx2 ty of
-              (tyC, tyV, level, u) -> (CComp tyC (checkRow t ctx2 r), level, u))
+              (tyC, tyV, level, u) -> (Comp tyC (checkRow t ctx2 r), level, u))
             _ -> (case inferType t ctx2 cod of { (cc, cv, level, u) -> (cc, level, u) })) in
           (case c of
             (codC, codLevel, codU0) ->
               let codU = (case mx of { Just x -> leaveBinder t ctx2 x inTypeV codU0 True; Nothing -> codU0 }) in
-              (Core.CPi name icit grade inType domC codC, VType (if domLevel > codLevel then domLevel else codLevel), uAdd domU codU)))
+              (Core.Pi name icit grade inType domC codC, VType (if domLevel > codLevel then domLevel else codLevel), uAdd domU codU)))
 
 @pub
 isNothingG : (g : Maybe HGrade) -> Bool
@@ -1937,7 +1937,7 @@ unbox t ctx x boxed = case infer t ctx boxed of
         Nothing -> Nothing
         Just Nothing -> let _ = err t "NotABox" in Nothing
         Just (Just (g, a)) ->
-          let unboxed = Core.CRuntime (NBinds (constantOf t g) (Just (quote t ctx.lvl a))) (CUnbox bc) in
+          let unboxed = Core.Runtime (Binds (constantOf t g) (Just (quote t ctx.lvl a))) (Unbox bc) in
           -- (worked out if a type asks for it, as a `let`'s is)
           Just (T.define ctx (idUnique x) (idText x) a (E.delayed t ctx.env unboxed), g, unboxed, bu)))
 
@@ -1951,8 +1951,8 @@ check : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (expected0 : Value) -> (Core, 
 check t ctx e expected0 =
   let expected = force t expected0 in
   case expected of
-    Value.VError -> (CError, uUnknown)
-    VUnsup why -> let _ = T.unsupported t why in (CError, uUnknown)
+    Value.VError -> (Error, uUnknown)
+    VUnsup why -> let _ = T.unsupported t why in (Error, uUnknown)
     VPi name Implicit grade it dom cod -> if namesImplicit e Implicit then checkIn t ctx e expected else checkUnder t ctx e name Implicit grade dom cod
     VPi name Auto grade it dom cod -> if namesImplicit e Auto then checkIn t ctx e expected else checkUnder t ctx e name Auto grade dom cod
     -- headed by a name with several meanings: the one that fits
@@ -1978,13 +1978,13 @@ checkIn t ctx e expected = case (e, expected) of
       let _ = (if constantOf t grade == Just G.zero then (case effectsOf t u of
         Just effects -> if effectsFit t ctx.lvl effects V.emptyRow then () else err t "ImpureArgument"
         Nothing -> ()) else ()) in
-      (CBoxIntro (argument t grade xc), uScale u (toPoly t grade)))
-  (HTerm.Lit Lit.Unit, VType n) -> (Core.CLitTy C.bUnit, uNone)
-  (HTerm.Lit l, VLitTy b) -> if readsAs l b then (Core.CLit (readNumber t l b), uNone) else checkLit t ctx e l expected
+      (BoxIntro (argument t grade xc), uScale u (toPoly t grade)))
+  (HTerm.Lit Lit.Unit, VType n) -> (Core.LitTy C.bUnit, uNone)
+  (HTerm.Lit l, VLitTy b) -> if readsAs l b then (Core.Lit (readNumber t l b), uNone) else checkLit t ctx e l expected
   (HTerm.Lit l, _) -> checkLit t ctx e l expected
   (HTerm.App f a, VLitTy b) -> if b == C.bGrade then (case arithmetic t e of
       Just (op, x, y) -> (case (checkGrade t ctx x, checkGrade t ctx y) of
-        ((xc, xv), (yc, yv)) -> ((if op == 0 then CGradeAdd xc yc else CGradeMul xc yc), uNone))
+        ((xc, xv), (yc, yv)) -> ((if op == 0 then GradeAdd xc yc else GradeMul xc yc), uNone))
       Nothing -> fallback t ctx e expected) else fallback t ctx e expected
   (HTerm.Case s cs, _) -> (case caseOf t ctx s cs (Just expected) of { (c, ty, u) -> (c, u) })
   (Match cs, _) -> elabMatch t ctx cs expected
@@ -2003,8 +2003,8 @@ checkIn t ctx e expected = case (e, expected) of
   (Search, _) -> (autoArgument t ctx expected, uNone)
   (LetBox x boxed body, _) -> (case unbox t ctx x boxed of
     Just (ctx2, grade, unboxed, bu) -> (case check t ctx2 body expected of
-      (bc, u) -> (CLet (idText x) unboxed bc, uAdd bu (leaveBinder t ctx2 x grade u False)))
-    Nothing -> (CError, uUnknown))
+      (bc, u) -> (Let (idText x) unboxed bc, uAdd bu (leaveBinder t ctx2 x grade u False)))
+    Nothing -> (Error, uUnknown))
   (Lets groups body, _) -> (case enterLet t ctx groups of
     (ctx2, pending, wraps) -> (case check t ctx2 body expected of
       (bc, u) ->
@@ -2018,9 +2018,9 @@ checkLit t ctx e l expected =
   else (case (l, expected) of
     (Lit.Int n, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
     (Lit.Float f, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
-    (Lit.Int n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (if n < 0 then (let _ = err t "NegativeNumber" in (CError, uUnknown)) else (literalThrough t ctx l expected, uNone)) else fallback t ctx e expected
+    (Lit.Int n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (if n < 0 then (let _ = err t "NegativeNumber" in (Error, uUnknown)) else (literalThrough t ctx l expected, uNone)) else fallback t ctx e expected
     (Lit.Float f, VOpaque u x sp) -> if hasInstanceAt t ctx "Floating" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
-    (Lit.Int n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "NegativeNumber" in (CError, uUnknown)) else fallback t ctx e expected
+    (Lit.Int n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (GradeLit (G.exact n), uNone) else let _ = err t "NegativeNumber" in (Error, uUnknown)) else fallback t ctx e expected
     _ -> fallback t ctx e expected)
 
 checkLam : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (ann : Maybe HGrade) -> (tyAnn : Maybe HTerm) -> (body : HTerm) -> (pgrade : Value) -> (pinType : Value) -> (dom : Value) -> (cod : Closure) -> (Core, Usage) ! Checks
@@ -2069,7 +2069,7 @@ fallback t ctx e expected = case infer t ctx e of
       (core, actual, u) ->
         (if subtype t ctx.lvl actual expected or (narrow t ctx.lvl actual expected and subtype t ctx.lvl actual expected) then (core, u)
          else if postpone t ctx actual expected then (core, u)
-         else let _ = err t "Mismatch" in (CError, u)))
+         else let _ = err t "Mismatch" in (Error, u)))
 
 -- ---------------------------------------------------------------------------
 -- Bindings
@@ -2189,7 +2189,7 @@ checkNonRec t ctx x sigM rhs =
         Just effects -> T.defineOpaque ctx (idUnique x) (idText x) ty
         Nothing ->
           -- (a function, a closure of this context: see `E.numbered`)
-          let _ = (if top and (case peelRuntime rhsC of { CLam y b -> True; _ -> False }) then T.setTops t (M.insert (idUnique x) ctx.lvl (T.topsOf t)) else ()) in
+          let _ = (if top and (case peelRuntime rhsC of { Lam y b -> True; _ -> False }) then T.setTops t (M.insert (idUnique x) ctx.lvl (T.topsOf t)) else ()) in
           -- (a local one's value, only if a type asks for it: a value
           -- spells out what it computes, and `h20 x` spells 2^20 stuck
           -- `+`s; a top-level one's at once, which `globals` has)
@@ -2210,7 +2210,7 @@ checkSigNonRec : (t : Tc) -> (ctx : Ctx) -> (rhs : HTerm) -> (sig0 : HTerm) -> (
 checkSigNonRec t ctx rhs sig0 =
   let sa = (case sig0 of
     HTerm.Eff ty r -> (ty, checkRow t ctx r)
-    _ -> (sig0, Core.CRow Nil Nil)) in
+    _ -> (sig0, Core.Row Nil Nil)) in
   case sa of
     (sig, allowedC) ->
       let _ = setRef t.inferSpine (parameters rhs) in
@@ -2315,7 +2315,7 @@ recSigs : (t : Tc) -> (ctx : Ctx) -> (bs : List HBind) -> List Signature ! Check
 recSigs t ctx Nil = Nil
 recSigs t ctx (HBind x sigM rhs linear :: rest) =
   let s = (case sigM of
-    Nothing -> let _ = err t "RecursiveBindingNeedsSignature" in Signature CError Value.VError 0
+    Nothing -> let _ = err t "RecursiveBindingNeedsSignature" in Signature Error Value.VError 0
     Just sig0 ->
       (case sig0 of
         _ ->
@@ -2379,8 +2379,8 @@ findSig u os ss = Nothing
 -- How many arguments a recursive definition takes before its case tree.
 @pub
 arity : (c : Core) -> Int
-arity (CLam x b) = 1 + arity b
-arity (Core.CRuntime n (CLam x b)) = 1 + arity b
+arity (Lam x b) = 1 + arity b
+arity (Core.Runtime n (Lam x b)) = 1 + arity b
 arity c = 0
 
 -- Whether a type says `! Div` where a call with `n` arguments gets to, or
@@ -2529,7 +2529,7 @@ wrapLets body wraps = wrapEach body (V.reverseL wraps)
 
 wrapEach : (acc : Core) -> (ws : List (Maybe (String, Core))) -> Core
 wrapEach acc Nil = acc
-wrapEach acc (Just (name, rhs) :: rest) = wrapEach (CLet name rhs acc) rest
+wrapEach acc (Just (name, rhs) :: rest) = wrapEach (Let name rhs acc) rest
 wrapEach acc (Nothing :: rest) = wrapEach acc rest
 
 -- ---------------------------------------------------------------------------
@@ -2622,7 +2622,7 @@ inferMatch t ctx clauses =
       let effects = freshMeta t under "the effects of this function" in
       let rowMeta = getRef t.metaCount - 1 in
       let rowArgs = V.lengthL (T.boundLevels under) in
-      let ty = arrowsOf (V.reverseL doms) (CComp cod effects) in
+      let ty = arrowsOf (V.reverseL doms) (Comp cod effects) in
       let tyv = eval t ctx.env ty in
       (case elabMatch t ctx clauses tyv of
         (core, u) ->
@@ -2639,7 +2639,7 @@ argMetas t under n doms =
 -- (innermost first)
 arrowsOf : (doms : List Core) -> (cod : Core) -> Core
 arrowsOf Nil cod = cod
-arrowsOf (d :: rest) cod = arrowsOf rest (Core.CPi "_" Explicit (CGradeLit G.any) (CGradeLit G.any) d cod)
+arrowsOf (d :: rest) cod = arrowsOf rest (Core.Pi "_" Explicit (GradeLit G.any) (GradeLit G.any) d cod)
 
 -- The slot a name refers to, if it is a variable nothing has defined.
 boundSlot : (ctx : Ctx) -> (x : Id) -> Maybe Int ! Div
@@ -2794,10 +2794,10 @@ caseOn t ctx scrutinee clauses aside sc sty su goal =
               case uTake u0 (Just key) of
                 (u1, n0) ->
                   let n = (if meta >= 0 then (let _ = settleGrade t meta (if u1.unknown then Nothing else Just n0) False in renormalise t n0) else n0) in
-                  (CLet "_" sc core, goal, uAdd u1 (uScale su n))))
+                  (Let "_" sc core, goal, uAdd u1 (uScale su n))))
 
 metaOfCore : (c : Core) -> Int
-metaOfCore (CMeta m) = m
+metaOfCore (Meta m) = m
 metaOfCore c = 0 - 1
 
 -- The grade of the variable a matched value of type `sty` is bound to, and
@@ -2846,7 +2846,7 @@ tree : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem) -> 
 tree t m ctx problems goal = case problems of
   Nil -> (case emptySplit t m ctx of
     Just found -> let _ = setRef m.mAbsurd True in found
-    Nothing -> let _ = setRef m.mMissing True in (CError, uUnknown))
+    Nothing -> let _ = setRef m.mMissing True in (Error, uUnknown))
   first :: rest ->
     (case first.pPending of
       p :: ps -> intro t m ctx problems goal
@@ -2911,12 +2911,12 @@ intro t m ctx problems goal0 = case force t goal0 of
     let effects = freshMeta t ctxArg "the effects of this function" in
     let rowMeta = getRef t.metaCount - 1 in
     let rowArgs = V.lengthL (T.boundLevels ctxArg) in
-    let pi = VPi "x" Explicit (V.polyValue (V.polyConstant G.any)) (V.polyValue (V.polyConstant G.any)) dom (Closure ctx.env (CComp codC effects)) in
+    let pi = VPi "x" Explicit (V.polyValue (V.polyConstant G.any)) (V.polyValue (V.polyConstant G.any)) dom (Closure ctx.env (Comp codC effects)) in
     if unify t ctx.lvl (force t goal0) pi then
       (case intro t m ctx problems pi of
         r -> let _ = closeMeta t rowMeta rowArgs in r)
     else tooManyPatterns t m ctx problems
-  Value.VError -> let _ = setRef m.mFailed True in (CError, uUnknown)
+  Value.VError -> let _ = setRef m.mFailed True in (Error, uUnknown)
   _ -> tooManyPatterns t m ctx problems
 
 takeQuantified : (m : Matcher) -> (name : String) -> Maybe Id ! Checks
@@ -2956,7 +2956,7 @@ tooManyPatterns t m ctx problems =
       _ -> err t "TooManyPatterns")
     Nil -> err t "TooManyPatterns") in
   let _ = setRef m.mFailed True in
-  (CError, uUnknown)
+  (Error, uUnknown)
 
 -- The pattern under any as-patterns.
 peel : (p : HPat) -> HPat
@@ -3099,7 +3099,7 @@ ctorInfo t c = case M.lookup c (getRef t.ctors) of
 -- The first problem has won: its right-hand side checked, its names bound.
 leaf : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem) -> (goal : Value) -> (Core, Usage) ! Checks
 leaf t m ctx problems goal = case problems of
-  Nil -> (CError, uUnknown)
+  Nil -> (Error, uUnknown)
   p :: rest ->
     let _ = setRef m.mUsed (M.insert p.pIndex True (getRef m.mUsed)) in
     let _ = shadowEach t m ctx rest in
@@ -3109,7 +3109,7 @@ leaf t m ctx problems goal = case problems of
         Nothing ->
           let _ = err t "NotImpossible" in
           let _ = setRef m.mFailed True in
-          (CError, uUnknown))
+          (Error, uUnknown))
       rhs ->
         (case bindAll t ctx p.pBindings Nil of
           (inner, lets) ->
@@ -3118,7 +3118,7 @@ leaf t m ctx problems goal = case problems of
               Plain e -> check t inner e goal
               Guarded gs -> guards t m inner gs rest goal
               With e cs -> withOf t inner p.pClause p.pTops (keptArgs p.pTops (getRef m.mArgs)) e cs goal
-              Impossible -> (CError, uUnknown)) in
+              Impossible -> (Error, uUnknown)) in
             (case bu of
               (body, u0) ->
                 let u = leaveLets t inner (V.reverseL lets) u0 in
@@ -3146,7 +3146,7 @@ withOf t ctx parent tops args scrutinee clauses0 goal = case unfoldMatchPatterns
   (clauses, aside) -> (case infer t ctx scrutinee of
     (sc0, sty0, su0) -> (case insert t ctx sc0 sty0 su0 of
       (sc, sty, su) -> (case force t sty of
-        Value.VError -> let _ = abandon t goal in (CError, uUnknown)
+        Value.VError -> let _ = abandon t goal in (Error, uUnknown)
         _ ->
           -- a variable is matched where it is, as a `case` matches one:
           -- what its equations learn of it, everything that mentions it
@@ -3174,7 +3174,7 @@ withOf t ctx parent tops args scrutinee clauses0 goal = case unfoldMatchPatterns
                         -- what `e` uses, as often as `w` is used
                         (u1, n0) ->
                           let n = (if meta >= 0 then (let _ = settleGrade t meta (if u1.unknown then Nothing else Just n0) False in renormalise t n0) else n0) in
-                          (CLet "_" sc core, uAdd u1 (uScale su n))))))))))
+                          (Let "_" sc core, uAdd u1 (uScale su n))))))))))
 
 -- The equations under a `with`, as problems (`with_problems`): each one's
 -- patterns against those of the equation above, `parent`, in order (an
@@ -3229,8 +3229,8 @@ withTargets t qs ks given ok acc = (acc, given, ok)
 abstractOver : (body : Core) -> (e : Core) -> Core ! {Mut, Div}
 abstractOver body e =
   let cache = newRef M.empty in
-  C.transform (\c d -> if C.same c (shiftedBy cache e d) then Just (CVar d "w") else (case c of
-      CVar i x -> if i >= d then Just (CVar (i + 1) x) else Nothing
+  C.transform (\c d -> if C.same c (shiftedBy cache e d) then Just (Var d "w") else (case c of
+      Var i x -> if i >= d then Just (Var (i + 1) x) else Nothing
       _ -> Nothing)) 0 body
 
 -- `e` under `d` binders more, kept in `cache`.
@@ -3239,7 +3239,7 @@ shiftedBy cache e d = case M.lookup d (getRef cache) of
   Just s -> s
   Nothing ->
     let s = C.transform (\c dep -> case c of
-      CVar i x -> if i >= dep then Just (CVar (i + d) x) else Nothing
+      Var i x -> if i >= dep then Just (Var (i + d) x) else Nothing
       _ -> Nothing) 0 e in
     let _ = setRef cache (M.insert d s (getRef cache)) in
     s
@@ -3431,7 +3431,7 @@ bindAll t inner Nil lets = (inner, V.reverseL lets)
 bindAll t inner ((x, target) :: rest) lets = case target of
   Slot k -> bindAll t (T.alias inner (idUnique x) k) rest lets
   Target.Value v ty ->
-    let core = Core.CRuntime NErased (quote t inner.lvl v) in
+    let core = Core.Runtime Erased (quote t inner.lvl v) in
     bindAll t (T.define inner (idUnique x) (idText x) ty v) rest ((x, core) :: lets)
 
 checkDots : (t : Tc) -> (inner : Ctx) -> (ds : List (HTerm, Target)) -> () ! Checks
@@ -3453,7 +3453,7 @@ leaveLets t inner ((x, c) :: rest) u = leaveLets t inner rest (leaveBinder t inn
 
 letsAround : (lets : List (Id, Core)) -> (body : Core) -> Core
 letsAround Nil body = body
-letsAround ((x, c) :: rest) body = letsAround rest (CLet (idText x) c body)
+letsAround ((x, c) :: rest) body = letsAround rest (Let (idText x) c body)
 
 -- Whether some value of this case matches what is left of a problem, with
 -- nothing reported.
@@ -3513,14 +3513,14 @@ guards t m ctx ((g, e) :: more) rest goal =
                 (fc, fu) ->
                   let absurd = getRef m.mAbsurd in
                   let _ = setRef m.mAbsurd False in
-                  let alts = C.CaseAlt.CaseAlt (C.Head.HBool True) "True" Nil ec :: C.CaseAlt.CaseAlt (C.Head.HBool False) "False" Nil fc :: Nil in
+                  let alts = C.CaseAlt.CaseAlt (C.Head.Bool True) "True" Nil ec :: C.CaseAlt.CaseAlt (C.Head.Bool False) "False" Nil fc :: Nil in
                   let either = (if absurd then eu else joinUsage t eu fu) in
-                  (CCase gc alts, uAdd gu either)
+                  (Case gc alts, uAdd gu either)
 
 -- Branch on the variable in slot `k`.
 split : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem) -> (goal : Value) -> (k : Int) -> (how : Split) -> (Core, Usage) ! Checks
 split t m ctx problems goal k how =
-  let scrutinee = CVar (ctx.lvl - k - 1) (T.binderAt ctx k).bName in
+  let scrutinee = Var (ctx.lvl - k - 1) (T.binderAt ctx k).bName in
   let used = splitUse t ctx k in
   case how of
     ByLit lit -> splitLit t m ctx problems goal k lit scrutinee used
@@ -3538,21 +3538,21 @@ split t m ctx problems goal k how =
           (case splitCons t m ctx problems goal k cases Nil Nil False of
             (alts, parts, differs) -> finishSplit t m ctx goal scrutinee used alts parts differs forced)
         Nothing -> notData t m)
-      Value.VError -> let _ = setRef m.mFailed True in (CError, uUnknown)
+      Value.VError -> let _ = setRef m.mFailed True in (Error, uUnknown)
       _ -> notData t m)
 
 notData : (t : Tc) -> (m : Matcher) -> (Core, Usage) ! Checks
 notData t m =
   let _ = err t "NotADataType" in
   let _ = setRef m.mFailed True in
-  (CError, uUnknown)
+  (Error, uUnknown)
 
 finishSplit : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (goal : Value) -> (scrutinee : Core) -> (used : Usage) -> (alts : List CaseAlt) -> (parts : List Usage) -> (differs : Bool) -> (forced : Bool) -> (Core, Usage) ! Checks
 finishSplit t m ctx goal scrutinee used alts parts differs forced =
   let _ = setRef m.mAbsurd (case (parts, alts) of { (Nil, a :: more) -> True; _ -> False }) in
   let usage = joinAll t parts in
-  let case0 = CCase scrutinee alts in
-  let cu = (if forced then (Core.CRuntime NForced case0, (case usage of { Just u -> u; Nothing -> uNone }))
+  let case0 = Case scrutinee alts in
+  let cu = (if forced then (Core.Runtime Forced case0, (case usage of { Just u -> u; Nothing -> uNone }))
     else (case0, uAdd used (case usage of { Just u -> u; Nothing -> uNone }))) in
   case cu of
     (c, u) -> (caseAt t ctx c (if differs then Just goal else Nothing), u)
@@ -3578,7 +3578,7 @@ splitBools t m ctx problems goal k (b :: rest) alts parts differs =
           let absurd = getRef m.mAbsurd in
           let _ = setRef m.mAbsurd False in
           let parts2 = (if absurd then parts else V.snoc parts u) in
-          let alt = C.CaseAlt.CaseAlt (C.Head.HBool b) (if b then "True" else "False") Nil body in
+          let alt = C.CaseAlt.CaseAlt (C.Head.Bool b) (if b then "True" else "False") Nil body in
           splitBools t m ctx problems goal k rest (V.snoc alts alt) parts2 d2)
     _ -> splitBools t m ctx problems goal k rest alts parts differs
 
@@ -3617,7 +3617,7 @@ splitCons t m ctx problems goal k ((c, (inner, delta, unified)) :: rest) alts pa
         let whole = (if M.member k (getRef m.mUnnamed) then Nothing else Just (T.binderAt ctx k).bName) in
         let u2 = (if absurd then u1 else leaveFields t ctx2 (V.reverseL delta) u1 whole) in
         let parts2 = (if absurd then parts else V.snoc parts u2) in
-        let alt = C.CaseAlt.CaseAlt (C.Head.HCon c) (ctorInfo t c).ciName (deltaHints delta) body in
+        let alt = C.CaseAlt.CaseAlt (C.Head.Con c) (ctorInfo t c).ciName (deltaHints delta) body in
         splitCons t m ctx problems goal k rest (V.snoc alts alt) parts2 d2)
 
 deltaHints : (delta : List (Int, Int, String, Value)) -> List String
@@ -3643,28 +3643,28 @@ splitLit : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem)
 splitLit t m ctx problems goal k lit scrutinee used =
   let sa = (case lit of
     Str s -> (case nativeNamed t "stringCompare" of
-      Just u -> (CApp (CApp (Core.COpaque u "stringCompare") scrutinee) (Core.CLit lit), Lit.Int 0)
+      Just u -> (App (App (Core.Opaque u "stringCompare") scrutinee) (Core.Lit lit), Lit.Int 0)
       Nothing -> (scrutinee, lit))
     Lit.Char c -> (case nativeNamed t "charCode" of
-      Just u -> (CApp (Core.COpaque u "charCode") scrutinee, Lit.Int c)
+      Just u -> (App (Core.Opaque u "charCode") scrutinee, Lit.Int c)
       Nothing -> (scrutinee, lit))
     _ -> (scrutinee, lit)) in
   -- a sized integer or a float by its type's own equality
   let b = C.litBuiltin lit in
   let eqName = (if C.isWord b or b == C.bFloat or b == C.bFloat32 then Just (S.toLower (C.builtinName b) ++ "Eq") else Nothing) in
   let eq = (case eqName of
-    Just name -> (case nativeNamed t name of { Just u -> Core.COpaque u name; Nothing -> CPrim 6 })
-    Nothing -> CPrim 6) in
+    Just name -> (case nativeNamed t name of { Just u -> Core.Opaque u name; Nothing -> Prim 6 })
+    Nothing -> Prim 6) in
   case sa of
     (scrut2, against) ->
-      let test = CApp (CApp eq scrut2) (Core.CLit against) in
+      let test = App (App eq scrut2) (Core.Lit against) in
       let yesPart = (case unifyIndices t ctx ((E.valueAt t ctx k, Value.VLit lit) :: Nil) of
         Refined ctx2 sigma ->
           let goal2 = refineGoal t ctx.lvl sigma goal in
           let d = refined t ctx.lvl goal goal2 in
           let ps = resubstProblems t ctx.lvl sigma problems in
           (case tree t m ctx2 ps goal2 of { (c, u) -> (c, u, d) })
-        _ -> (CError, uUnknown, False)) in
+        _ -> (Error, uUnknown, False)) in
       (case yesPart of
         (yes, yesU, differs) ->
           let noYes = getRef m.mAbsurd in
@@ -3672,11 +3672,11 @@ splitLit t m ctx problems goal k lit scrutinee used =
           let rest = filterL (\(p : Problem) -> if wantsLiteral t ctx p k lit then False else True) problems in
           (case tree t m ctx rest goal of
             (no, noU) ->
-              let alts = C.CaseAlt.CaseAlt (C.Head.HBool True) "True" Nil yes :: C.CaseAlt.CaseAlt (C.Head.HBool False) "False" Nil no :: Nil in
+              let alts = C.CaseAlt.CaseAlt (C.Head.Bool True) "True" Nil yes :: C.CaseAlt.CaseAlt (C.Head.Bool False) "False" Nil no :: Nil in
               let noAbsurd = getRef m.mAbsurd in
               let both = (if noYes then noU else if noAbsurd then yesU else joinUsage t yesU noU) in
               let _ = setRef m.mAbsurd (noYes and noAbsurd) in
-              (caseAt t ctx (CCase test alts) (if differs then Just goal else Nothing), uAdd used both)))
+              (caseAt t ctx (Case test alts) (if differs then Just goal else Nothing), uAdd used both)))
 
 nativeNamed : (t : Tc) -> (name : String) -> Maybe Int ! Checks
 nativeNamed t name = findNative (M.toList (getRef t.natives)) name
@@ -3705,7 +3705,7 @@ tellsFrom env outer lvl k j =
 
 caseAt : (t : Tc) -> (ctx : Ctx) -> (c : Core) -> (goal : Maybe Value) -> Core ! Checks
 caseAt t ctx c goal = case goal of
-  Just g -> Core.CRuntime (NHas (quote t ctx.lvl g)) c
+  Just g -> Core.Runtime (Has (quote t ctx.lvl g)) c
   Nothing -> c
 
 -- How often a slot may be used.
@@ -3857,9 +3857,9 @@ emptyFrom t ctx k start =
     VOpaque d n sp -> (case wholeData t d of
       Just cs ->
         (if allAbsurd t ctx k cs then
-           let scrutinee = CVar (ctx.lvl - k - 1) (T.binderAt ctx k).bName in
-           let c = CCase scrutinee Nil in
-           Just (if erasedSlot t ctx k then (Core.CRuntime NForced c, uNone) else (c, splitUse t ctx k))
+           let scrutinee = Var (ctx.lvl - k - 1) (T.binderAt ctx k).bName in
+           let c = Case scrutinee Nil in
+           Just (if erasedSlot t ctx k then (Core.Runtime Forced c, uNone) else (c, splitUse t ctx k))
          else emptyFrom t ctx (k - 1) start)
       Nothing -> emptyFrom t ctx (k - 1) start)
     _ -> emptyFrom t ctx (k - 1) start)
@@ -4048,10 +4048,10 @@ autoArgumentIn t ctx wanted later =
     let m = T.newMeta t (Inferred "an auto argument") Nothing Nil in
     let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
     let _ = setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later)) in
-    CMeta m
+    Meta m
   else (case search t ctx wanted 0 of
     Right found -> found
-    Left kind -> let _ = err t kind in CError)
+    Left kind -> let _ = err t kind in Error)
 
 -- Whether a type is known enough to search for: no meta left in it.
 known : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> Bool ! Checks
@@ -4060,7 +4060,7 @@ known t ctx ty = if anyUnsolvedIn t (quote t ctx.lvl ty) then False else True
 anyUnsolvedIn : (t : Tc) -> (c : Core) -> Bool ! Checks
 anyUnsolvedIn t c =
   let found = newRef False in
-  let _ = C.transform (\(x : Core) (d : Int) -> (case x of { CMeta m -> (let _ = (if T.isUnsolved t m then setRef found True else ()) in Nothing); _ -> Nothing })) 0 c in
+  let _ = C.transform (\(x : Core) (d : Int) -> (case x of { Meta m -> (let _ = (if T.isUnsolved t m then setRef found True else ()) in Nothing); _ -> Nothing })) 0 c in
   getRef found
 
 -- The searches that waited for their types, tried again; with `last`,
@@ -4079,8 +4079,8 @@ searchEach t last mid ((m, ctx, wanted, later) :: rest) progress =
     let _ = setRef t.deferredAutos (V.snoc (getRef t.deferredAutos) (m, ctx, wanted, later)) in
     searchEach t last mid rest progress
   else
-    let found = (if isKnown then (case search t ctx wanted 0 of { Right f -> f; Left kind -> let _ = err t kind in CError })
-      else (let _ = err t "UnknownInstance" in CError)) in
+    let found = (if isKnown then (case search t ctx wanted 0 of { Right f -> f; Left kind -> let _ = err t kind in Error })
+      else (let _ = err t "UnknownInstance" in Error)) in
     let value = eval t ctx.env found in
     let _ = (case T.metaEntry t m of { Unsolved info -> T.setSolved t m value info; Solved v info -> () }) in
     let _ = setRef t.chosen (M.insert m (found, ctx.lvl) (getRef t.chosen)) in
@@ -4113,28 +4113,28 @@ search : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> (depth : Int) -> Either 
 search t ctx wanted depth =
   let quoted = quote t ctx.lvl wanted in
   if depth > autoDepth then Left "NoInstance"
-  else if mentionsError quoted then Right CError
+  else if mentionsError quoted then Right Error
   else (case searchLocals t ctx wanted depth (autoLevels ctx (ctx.lvl - 1)) of
     Just r -> r
     Nothing -> searchHints t ctx wanted depth)
 
 mentionsError : (c : Core) -> Bool ! Div
 mentionsError c = case c of
-  CError -> True
-  Core.CPi x i g it d cod -> mentionsError g or mentionsError it or mentionsError d or mentionsError cod
-  CLam x b -> mentionsError b
-  CApp a b -> mentionsError a or mentionsError b
-  Core.CBoxTy a b -> mentionsError a or mentionsError b
-  CBoxIntro a -> mentionsError a
-  CUnbox a -> mentionsError a
-  CLet x e b -> mentionsError e or mentionsError b
-  CGradeAdd a b -> mentionsError a or mentionsError b
-  CGradeMul a b -> mentionsError a or mentionsError b
-  CGradeRange a b -> mentionsError a or mentionsError b
-  Core.CRuntime n a -> mentionsError a
-  CComp a e -> mentionsError a or mentionsError e
-  Core.CRow ls ts -> anyError ls or anyError ts
-  CCase s alts -> mentionsError s or altsError alts
+  Error -> True
+  Core.Pi x i g it d cod -> mentionsError g or mentionsError it or mentionsError d or mentionsError cod
+  Lam x b -> mentionsError b
+  App a b -> mentionsError a or mentionsError b
+  Core.BoxTy a b -> mentionsError a or mentionsError b
+  BoxIntro a -> mentionsError a
+  Unbox a -> mentionsError a
+  Let x e b -> mentionsError e or mentionsError b
+  GradeAdd a b -> mentionsError a or mentionsError b
+  GradeMul a b -> mentionsError a or mentionsError b
+  GradeRange a b -> mentionsError a or mentionsError b
+  Core.Runtime n a -> mentionsError a
+  Comp a e -> mentionsError a or mentionsError e
+  Core.Row ls ts -> anyError ls or anyError ts
+  Case s alts -> mentionsError s or altsError alts
   _ -> False
 
 anyError : (cs : List Core) -> Bool ! Div
@@ -4152,7 +4152,7 @@ searchLocals : (t : Tc) -> (ctx : Ctx) -> (wanted : Value) -> (depth : Int) -> (
 searchLocals t ctx wanted depth Nil = Nothing
 searchLocals t ctx wanted depth (l :: rest) =
   let b = T.binderAt ctx l in
-  let core = CVar (ctx.lvl - l - 1) b.bName in
+  let core = Var (ctx.lvl - l - 1) b.bName in
   let paths = (case force t b.bTy of
     VOpaque tr n sp -> Nil :: superPaths t ctx tr 0
     _ -> Nil :: Nil) in
@@ -4277,7 +4277,7 @@ through t ctx core ty (p :: rest) = case lookup t ctx (Id "" p) of
       VPi n Explicit g it dom cod ->
         (if unify t ctx.lvl ty dom then
            let value = eval t ctx.env core in
-           through t ctx (CApp pc core) (case splitComp t (apply t cod value) of { (a, e) -> a }) rest
+           through t ctx (App pc core) (case splitComp t (apply t cod value) of { (a, e) -> a }) rest
          else Nothing)
       _ -> Nothing))
   _ -> Nothing
@@ -4306,13 +4306,13 @@ candidateArgs t ctx core ty owed = case force t ty of
        let made = (if icit == Auto then
            (let m = T.newMeta t (Inferred "an auto argument") Nothing Nil in
             let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
-            (CMeta m, (m, dom) :: owed))
+            (Meta m, (m, dom) :: owed))
          else (freshMetaWith t ctx (Inferred (implicitPrefix ++ name)) (Just dom), owed)) in
        (case made of
          (arg, owed2) ->
            let argV = eval t ctx.env arg in
            (case splitComp t (apply t cod argV) of
-             (ty2, effects) -> if rowIsEmptyV t effects then candidateArgs t ctx (CApp core (argument t grade arg)) ty2 owed2 else Nothing)))
+             (ty2, effects) -> if rowIsEmptyV t effects then candidateArgs t ctx (App core (argument t grade arg)) ty2 owed2 else Nothing)))
   fty -> Just (core, fty, owed)
 
 findOwed : (t : Tc) -> (ctx : Ctx) -> (owed : List (Int, Value)) -> (depth : Int) -> (core : Core) -> Maybe Core ! Checks
@@ -4349,13 +4349,13 @@ called t ctx u core =
     else own) in
   if name == "" then core
   else (case core of
-    Core.COpaque v x -> Core.COpaque v name
-    CVar i x -> CVar i name
+    Core.Opaque v x -> Core.Opaque v name
+    Var i x -> Var i name
     _ -> core)
 
 pastImplicit : (c : Core) -> Core
-pastImplicit (Core.CPi x Implicit g it d cod) = pastImplicit cod
-pastImplicit (Core.CPi x Auto g it d cod) = pastImplicit cod
+pastImplicit (Core.Pi x Implicit g it d cod) = pastImplicit cod
+pastImplicit (Core.Pi x Auto g it d cod) = pastImplicit cod
 pastImplicit c = c
 
 -- How far the checker's growing state had grown, to go back to.
@@ -4410,21 +4410,21 @@ mentionedAfter t ctx cod name = determines t (quote t (ctx.lvl + 1) (apply t cod
 
 determines : (t : Tc) -> (c : Core) -> (i : Int) -> Bool ! Checks
 determines t c i = case c of
-  Core.CPi x ic g it dom cod -> determines t dom i or determines t cod (i + 1)
-  CComp a e -> determines t a i
-  Core.CRuntime n a -> determines t a i
-  CApp f a -> (case spineHead c Nil of
-    (Core.COpaque u x, args) -> M.member u (getRef t.datas) and anyDetermines t args i
+  Core.Pi x ic g it dom cod -> determines t dom i or determines t cod (i + 1)
+  Comp a e -> determines t a i
+  Core.Runtime n a -> determines t a i
+  App f a -> (case spineHead c Nil of
+    (Core.Opaque u x, args) -> M.member u (getRef t.datas) and anyDetermines t args i
     _ -> False)
   _ -> False
 
 spineHead : (c : Core) -> (args : List Core) -> (Core, List Core)
-spineHead (CApp f a) args = spineHead f (a :: args)
+spineHead (App f a) args = spineHead f (a :: args)
 spineHead c args = (c, args)
 
 anyDetermines : (t : Tc) -> (args : List Core) -> (i : Int) -> Bool ! Checks
 anyDetermines t Nil i = False
-anyDetermines t (a :: rest) i = (case a of { CVar j x -> j == i; _ -> False }) or determines t a i or anyDetermines t rest i
+anyDetermines t (a :: rest) i = (case a of { Var j x -> j == i; _ -> False }) or determines t a i or anyDetermines t rest i
 
 -- The auto arguments a type begins with, found.
 insertAutos : (t : Tc) -> (ctx : Ctx) -> (core : Core) -> (ty : Value) -> (u : Usage) -> (Core, Value, Usage) ! Checks
@@ -4433,7 +4433,7 @@ insertAutos t ctx core ty u = case force t ty of
     let arg = autoArgument t ctx dom in
     let argV = eval t ctx.env arg in
     (case given t cod argV u of
-      (ty2, u2) -> insertAutos t ctx (CApp core (argument t grade arg)) ty2 u2)
+      (ty2, u2) -> insertAutos t ctx (App core (argument t grade arg)) ty2 u2)
   fty -> (core, fty, u)
 
 -- Whether a hint is the prelude's trait `name` at `ty`, a type with a
@@ -4455,15 +4455,15 @@ literalThrough : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! 
 literalThrough t ctx l ty =
   let method = (case l of { Lit.Float f -> "fromFloat"; _ -> "fromInt" }) in
   case M.lookup method t.prelude of
-    Nothing -> let _ = err t "Mismatch" in CError
+    Nothing -> let _ = err t "Mismatch" in Error
     Just u -> (case lookup t ctx (Id method u) of
       Found f0 fty0 k -> (case insert t ctx f0 fty0 uNone of
         (f, fty, uu) -> (case force t fty of
           VPi n i g it dom cod ->
-            (case splitComp t (apply t cod (eval t ctx.env (Core.CLit l))) of
-              (result, e) -> if unify t ctx.lvl result ty then CApp f (Core.CLit l) else (let _ = err t "Mismatch" in CError))
-          _ -> let _ = err t "Mismatch" in CError))
-      _ -> let _ = err t "Mismatch" in CError)
+            (case splitComp t (apply t cod (eval t ctx.env (Core.Lit l))) of
+              (result, e) -> if unify t ctx.lvl result ty then App f (Core.Lit l) else (let _ = err t "Mismatch" in Error))
+          _ -> let _ = err t "Mismatch" in Error))
+      _ -> let _ = err t "Mismatch" in Error)
 
 -- ---------------------------------------------------------------------------
 -- Placeholders written over, and method calls of known instances made
@@ -4479,7 +4479,7 @@ resolve t core base =
 
 resolveAt : (t : Tc) -> (base : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Checks
 resolveAt t base c d = case c of
-  CMeta m -> (case M.lookup m (getRef t.chosen) of
+  Meta m -> (case M.lookup m (getRef t.chosen) of
     Just (chosen0, at) ->
       let chosen = resolve t chosen0 at in
       let by = base + d - at in
@@ -4488,13 +4488,13 @@ resolveAt t base c d = case c of
   _ -> Nothing
 
 shiftVar : (by : Int) -> (c : Core) -> (inner : Int) -> Maybe Core
-shiftVar by (CVar i x) inner = if i >= inner then Just (CVar (if i + by < 0 then 0 else i + by) x) else Nothing
+shiftVar by (Var i x) inner = if i >= inner then Just (Var (if i + by < 0 then 0 else i + by) x) else Nothing
 shiftVar by c inner = Nothing
 
 -- What of an instance's record a method call can be made into.
 noteInstance : (t : Tc) -> (ctx : Ctx) -> (u : Int) -> (core : Core) -> () ! Checks
 noteInstance t ctx u core = case spineHead core Nil of
-  (Core.COpaque ctor x, args) -> (case M.lookup ctor (getRef t.ctors) of
+  (Core.Opaque ctor x, args) -> (case M.lookup ctor (getRef t.ctors) of
     Just info ->
       if V.lengthL args != info.ciParams + info.ciFields then ()
       else setRef t.instanceFields (M.insert u (fieldsKept ctx (E.dropL info.ciParams args)) (getRef t.instanceFields))
@@ -4506,18 +4506,18 @@ fieldsKept ctx Nil = Nil
 fieldsKept ctx (a :: rest) =
   let inner = peelRuntime a in
   (case inner of
-    CPrim p -> Just inner
-    _ -> (case uniqueAt ctx inner ctx.lvl 0 of { Just (u, x) -> Just (Core.COpaque u x); Nothing -> Nothing })) :: fieldsKept ctx rest
+    Prim p -> Just inner
+    _ -> (case uniqueAt ctx inner ctx.lvl 0 of { Just (u, x) -> Just (Core.Opaque u x); Nothing -> Nothing })) :: fieldsKept ctx rest
 
 peelRuntime : (c : Core) -> Core
-peelRuntime (Core.CRuntime n inner) = peelRuntime inner
+peelRuntime (Core.Runtime n inner) = peelRuntime inner
 peelRuntime c = c
 
 -- The name `core` is, at `depth` binders inside a term checked at `base`.
 uniqueAt : (ctx : Ctx) -> (c : Core) -> (base : Int) -> (depth : Int) -> Maybe (Int, String) ! Div
 uniqueAt ctx c base depth = case c of
-  Core.COpaque u x -> Just (u, x)
-  CVar i x ->
+  Core.Opaque u x -> Just (u, x)
+  Var i x ->
     let l = base + depth - i - 1 in
     if l < 0 or l >= base then Nothing
     else (case (T.binderAt ctx l).bKey of { Just k -> Just (k, x); Nothing -> Nothing })
@@ -4525,8 +4525,8 @@ uniqueAt ctx c base depth = case c of
 
 namedAt : (ctx : Ctx) -> (kept : Core) -> (base : Int) -> (depth : Int) -> Maybe Core ! Div
 namedAt ctx kept base depth = case kept of
-  Core.COpaque u x -> (case M.lookup u ctx.names of
-    Just (Local l) -> if l < base then Just (CVar (base + depth - l - 1) x) else Nothing
+  Core.Opaque u x -> (case M.lookup u ctx.names of
+    Just (Local l) -> if l < base then Just (Var (base + depth - l - 1) x) else Nothing
     Just (Const c ty) -> Just kept
     _ -> Nothing)
   _ -> Just kept
@@ -4561,7 +4561,7 @@ specializeAt t ctx core base depth = C.transform (\(c : Core) (d : Int) -> speci
 
 specialCall : (t : Tc) -> (ctx : Ctx) -> (base : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Checks
 specialCall t ctx base c d = case c of
-  CApp f a -> (case spineHead c Nil of
+  App f a -> (case spineHead c Nil of
     (head, args) -> (case uniqueAt ctx head base d of
       Just (method, written) -> (case M.lookup method (getRef t.methods) of
         Just (tr, field, params) -> (case nthCore args params of
@@ -4570,7 +4570,7 @@ specialCall t ctx base c d = case c of
               Just fields -> (case nthMaybe fields field of
                 Just given0 -> (case namedAt ctx given0 base d of
                   Just g ->
-                    let given = (case g of { CVar i x -> CVar i written; Core.COpaque u x -> Core.COpaque u written; _ -> g }) in
+                    let given = (case g of { Var i x -> Var i written; Core.Opaque u x -> Core.Opaque u written; _ -> g }) in
                     Just (applyAll t ctx given (E.dropL (params + 1) args) base d)
                   Nothing -> Nothing)
                 Nothing -> Nothing)
@@ -4583,7 +4583,7 @@ specialCall t ctx base c d = case c of
 
 applyAll : (t : Tc) -> (ctx : Ctx) -> (f : Core) -> (args : List Core) -> (base : Int) -> (d : Int) -> Core ! Checks
 applyAll t ctx f Nil base d = f
-applyAll t ctx f (a :: rest) base d = applyAll t ctx (CApp f (specializeAt t ctx a base d)) rest base d
+applyAll t ctx f (a :: rest) base d = applyAll t ctx (App f (specializeAt t ctx a base d)) rest base d
 
 nthCore : (xs : List Core) -> (i : Int) -> Maybe Core ! Div
 nthCore Nil i = Nothing
@@ -4776,18 +4776,18 @@ liftDefs t base at (d :: rest) =
 
 liftCall : (base : Int) -> (at : Map Int Int) -> (lvl : Int) -> (c : Core) -> (d : Int) -> Maybe Core ! Div
 liftCall base at lvl c d = case c of
-  Core.COpaque v x -> (case M.lookup v at of
+  Core.Opaque v x -> (case M.lookup v at of
     Just around -> Just (applyLevels c base around lvl d)
     Nothing -> Nothing)
   _ -> Nothing
 
 applyLevels : (f : Core) -> (l : Int) -> (around : Int) -> (lvl : Int) -> (d : Int) -> Core ! Div
-applyLevels f l around lvl d = if l >= around then f else applyLevels (CApp f (CVar (lvl + d - l - 1) "_")) (l + 1) around lvl d
+applyLevels f l around lvl d = if l >= around then f else applyLevels (App f (Var (lvl + d - l - 1) "_")) (l + 1) around lvl d
 
 -- `core` with what each metavariable in it was solved with in its place.
 zonk : (t : Tc) -> (core : Core) -> Core ! Checks
 zonk t core = C.transform (\(c : Core) (d : Int) -> (case c of
-  CMeta m -> (case T.metaEntry t m of
+  Meta m -> (case T.metaEntry t m of
     Solved v info -> Just (zonk t (solution t v info))
     Unsolved info -> Nothing)
   _ -> Nothing)) 0 core
@@ -4812,11 +4812,11 @@ peelSolution t body (k :: rest) names = case force t body of
 
 readParam : (deep : Int) -> (params : List Int) -> (c : Core) -> (d : Int) -> Maybe Core
 readParam deep params c d = case c of
-  CVar i x ->
+  Var i x ->
     (if i >= d then
        let level = deep - 1 - (i - d) in
        (case lastPosition level params 0 (0 - 1) of
-         p -> if p < 0 then Just CError else Just (CVar (d + V.lengthL params - 1 - p) x))
+         p -> if p < 0 then Just Error else Just (Var (d + V.lengthL params - 1 - p) x))
      else Nothing)
   _ -> Nothing
 
@@ -4827,7 +4827,7 @@ lastPosition x (y :: rest) i found = lastPosition x rest (i + 1) (if x == y then
 -- (outermost first)
 lamsNamed : (names : List String) -> (body : Core) -> Core
 lamsNamed Nil body = body
-lamsNamed (x :: rest) body = lamsNamed rest (CLam x body)
+lamsNamed (x :: rest) body = lamsNamed rest (Lam x body)
 
 takeUnfolding : (t : Tc) -> (lifted : List (Int, Core)) -> List (Int, T.Unfold) ! Checks
 takeUnfolding t Nil = Nil
@@ -4855,7 +4855,7 @@ liftedCores ((u, c) :: rest) = c :: liftedCores rest
 -- (a part a body shares, gone into once: see `Termination.ends`)
 sharedSeen : (seen : Ref (Map Int Bool)) -> (c : Core) -> Maybe Core ! {Mut, Div}
 sharedSeen seen c = case c of
-  Core.CRuntime (NShared i) a -> if M.member i (getRef seen) then Just c else (let _ = setRef seen (M.insert i True (getRef seen)) in Nothing)
+  Core.Runtime (Shared i) a -> if M.member i (getRef seen) then Just c else (let _ = setRef seen (M.insert i True (getRef seen)) in Nothing)
   _ -> Nothing
 
 -- The places of the definitions `c` names.
@@ -4864,7 +4864,7 @@ namedIn place c =
   let found = newRef Nil in
   let seen = newRef M.empty in
   let _ = C.transform (\(x : Core) (d : Int) -> (case x of
-    Core.COpaque u n -> (case M.lookup u place of { Just i -> let _ = setRef found (V.snoc (getRef found) i) in Nothing; Nothing -> Nothing })
+    Core.Opaque u n -> (case M.lookup u place of { Just i -> let _ = setRef found (V.snoc (getRef found) i) in Nothing; Nothing -> Nothing })
     _ -> sharedSeen seen x)) 0 c in
   getRef found
 
@@ -4882,8 +4882,8 @@ givenTo place body calls =
   let acc = newRef calls in
   let seen = newRef M.empty in
   let _ = C.transform (\(x : Core) (d : Int) -> (case x of
-    CApp f given -> (case headOf x of
-      Core.COpaque u n -> (case M.lookup u place of
+    App f given -> (case headOf x of
+      Core.Opaque u n -> (case M.lookup u place of
         Just to -> let _ = setRef acc (M.insert to (V.appendL (M.getOr Nil to (getRef acc)) (namedIn place given)) (getRef acc)) in Nothing
         Nothing -> Nothing)
       _ -> Nothing)
@@ -4891,11 +4891,11 @@ givenTo place body calls =
   getRef acc
 
 nthLifted : (xs : List (Int, Core)) -> (i : Int) -> (Int, Core) ! Div
-nthLifted Nil i = (0 - 1, CError)
+nthLifted Nil i = (0 - 1, Error)
 nthLifted (x :: rest) i = if i == 0 then x else nthLifted rest (i - 1)
 
 nthBody : (xs : List Core) -> (i : Int) -> Core ! Div
-nthBody Nil i = CError
+nthBody Nil i = Error
 nthBody (x :: rest) i = if i == 0 then x else nthBody rest (i - 1)
 
 homeOf : (nested : List Nested) -> (u : Int) -> Int
@@ -5079,7 +5079,7 @@ overloaded t ctx e wanted = case overloadedHead t e of
       let m = T.newMeta t (Inferred "an overloaded name's meaning") Nothing Nil in
       let _ = setRef t.placeholders (M.insert m True (getRef t.placeholders)) in
       let _ = T.setDeferred t (V.snoc (T.deferred t) (Deferred m node e ctx ty)) in
-      (CMeta m, ty, uNone))
+      (Meta m, ty, uNone))
 
 -- `e` elaborated for real, its name meaning `u`.
 elaborateAs : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (node : Int) -> (u : Int) -> (wanted : Maybe Value) -> (Core, Value, Usage) ! Checks
@@ -5102,7 +5102,7 @@ chooseDeferred t m ctx core =
 giveUp : (t : Tc) -> (m : Int) -> (ctx : Ctx) -> (ty : Value) -> () ! Checks
 giveUp t m ctx ty =
   let _ = abandon t ty in
-  chooseDeferred t m ctx CError
+  chooseDeferred t m ctx Error
 
 -- The constructor a pattern means, for what it is matched against, of
 -- type `ty`: of a name with several meanings, the one of `ty`'s type.
@@ -5158,14 +5158,14 @@ checkSeq : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (expected : Value) -> (Core
 checkSeq t ctx e expected = case seqCtors t expected of
   Nothing ->
     if hasInstanceAt t ctx "Sequence" expected then seqThrough t ctx e expected
-    else let _ = err t "NotASequence" in (CError, uUnknown)
+    else let _ = err t "NotASequence" in (Error, uUnknown)
   Just ctors -> (case buildSeq t ctx e ctors (Just expected) of
     (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected)
 
 seqFits : (t : Tc) -> (ctx : Ctx) -> (built : (Core, Value, Usage)) -> (expected : Value) -> (Core, Usage) ! Checks
 seqFits t ctx (core, actual, u) expected =
   if subtype t ctx.lvl actual expected then (core, u)
-  else let _ = err t "Mismatch" in (CError, u)
+  else let _ = err t "Mismatch" in (Error, u)
 
 -- A literal at a type with an instance of `Sequence`: `fromList` of it as
 -- a `List`, at that type, its instance found at once (by the type's head,
@@ -5179,13 +5179,13 @@ seqThrough t ctx e expected =
       Found f fty k -> (case force t fty of
         VPi n Implicit grade it dom cod ->
           let s = quote t ctx.lvl expected in
-          let f2 = CApp f (argument t grade s) in
+          let f2 = App f (argument t grade s) in
           (case splitComp t (apply t cod expected) of
             (fty2, e2) -> (case force t fty2 of
               VPi n2 Auto grade2 it2 dom2 cod2 ->
                 let instance = autoArgumentByHead t ctx dom2 in
                 let instanceV = eval t ctx.env instance in
-                let f3 = CApp f2 (argument t grade2 instance) in
+                let f3 = App f2 (argument t grade2 instance) in
                 (case splitComp t (apply t cod2 instanceV) of
                   (fty3, e3) -> (case applyTo t ctx f3 fty3 uNone e of
                     (c0, a0, u0) -> seqFits t ctx (insert t ctx c0 a0 u0) expected))
@@ -5194,7 +5194,7 @@ seqThrough t ctx e expected =
       _ -> notASequence t)
 
 notASequence : (t : Tc) -> (Core, Usage) ! Checks
-notASequence t = let _ = err t "NotASequence" in (CError, uUnknown)
+notASequence t = let _ = err t "NotASequence" in (Error, uUnknown)
 
 -- The auto argument of type `wanted`, searched for at once even if it has
 -- metavariables, on a copy that a search that fails gives back.
@@ -5260,7 +5260,7 @@ seqPatternCtors t ctx ty0 =
     VFlex m sp -> (case (defaultSeq t, M.lookup "List" t.prelude) of
       (Just ctors, Just list) -> (case M.lookup list (getRef t.constants) of
         Just kind ->
-          let core = listParams t ctx kind (Core.COpaque list "List") in
+          let core = listParams t ctx kind (Core.Opaque list "List") in
           if unify t ctx.lvl ty (eval t ctx.env core) then Just ctors else Nothing
         Nothing -> Nothing)
       _ -> Nothing)
@@ -5272,7 +5272,7 @@ listParams t ctx kind core = case force t kind of
   VPi n i g it dom cod ->
     let param = freshMeta t ctx "the type of the elements" in
     let v = eval t ctx.env param in
-    listParams t ctx (apply t cod v) (CApp core param)
+    listParams t ctx (apply t cod v) (App core param)
   _ -> core
 
 -- ---------------------------------------------------------------------------
@@ -5289,9 +5289,9 @@ arrayLiteral t ctx items elem0 = case (nativeNamed t "Array", nativeNamed t "arr
         let elemC = quote t ctx.lvl elem in
         (case checkItems t ctx items elem Nil uNone of
           (cores, u) ->
-            let list = consAll cores (CApp (Core.COpaque nil "Nil") elemC) cons elemC in
-            let core = CApp (CApp (Core.COpaque fromList "arrayFromList") elemC) list in
-            (core, eval t ctx.env (CApp (Core.COpaque array "Array") elemC), u))
+            let list = consAll cores (App (Core.Opaque nil "Nil") elemC) cons elemC in
+            let core = App (App (Core.Opaque fromList "arrayFromList") elemC) list in
+            (core, eval t ctx.env (App (Core.Opaque array "Array") elemC), u))
       Nothing -> failed)
     Nothing -> failed)
   _ -> let _ = err t "UnknownNative" in failed
@@ -5304,7 +5304,7 @@ checkItems t ctx (x :: rest) elem acc u = case check t ctx x elem of
 -- (the elements, last first)
 consAll : (cores : List Core) -> (acc : Core) -> (cons : Int) -> (elemC : Core) -> Core
 consAll Nil acc cons elemC = acc
-consAll (c :: rest) acc cons elemC = consAll rest (CApp (CApp (CApp (Core.COpaque cons "::") elemC) c) acc) cons elemC
+consAll (c :: rest) acc cons elemC = consAll rest (App (App (App (Core.Opaque cons "::") elemC) c) acc) cons elemC
 
 arrayElement : (t : Tc) -> (ty : Value) -> Maybe Value ! Checks
 arrayElement t ty = case nativeNamed t "Array" of
@@ -5443,7 +5443,7 @@ handleBody t ctx body clauses expected eff info =
                     else if effectsFit t ctx.lvl total resumed then ()
                     else err t "ResumedEffects") in
                   let usage = uAdd (uAdd (uAdd bu { retU | effects = Nil, calls = False }) { opsU | effects = Nil, calls = False }) (uEffect total) in
-                  (Core.CHandle bc retCore ops, result, usage)))))
+                  (Core.Handle bc retCore ops, result, usage)))))
 
 -- `return x -> ..`, or what there is without one.
 returnClause : (t : Tc) -> (ctx : Ctx) -> (cs : List HHandler) -> (bty : Value) -> (result : Value) -> (body : HTerm) -> (Core, Usage) ! Checks
@@ -5459,7 +5459,7 @@ returnClause t ctx cs bty result body = case findReturn cs of
         (lam t ctx (idText x) one bty cb, u))
   Nothing ->
     let _ = (if subtype t ctx.lvl bty result then () else err t "Mismatch") in
-    (lam t ctx "x" oneV bty (CVar 0 "x"), uNone)
+    (lam t ctx "x" oneV bty (Var 0 "x"), uNone)
 
 findReturn : (cs : List HHandler) -> Maybe (HParam, HTerm)
 findReturn Nil = Nothing
@@ -5532,7 +5532,7 @@ opClause t ctx op opInfo info ps rhs opTy args result resumed =
             (opResult, opRow) ->
               -- k : (y : op_result) -> result ! resumed
               let l = innerX.lvl in
-              let kC = Core.CPi "y" Explicit (CGradeLit G.one) (CGradeLit G.any) (quote t l opResult) (CComp (quote t (l + 1) result) (quote t (l + 1) resumed)) in
+              let kC = Core.Pi "y" Explicit (GradeLit G.one) (GradeLit G.any) (quote t l opResult) (Comp (quote t (l + 1) result) (quote t (l + 1) resumed)) in
               let kTy = eval t innerX.env kC in
               let kGrade0 = eval t innerX.env (freshMeta t innerX ("how often " ++ opInfo.oiName ++ " resumes")) in
               -- (what is written on it, `(k : [0..1] _)`, says how often)

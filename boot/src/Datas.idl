@@ -16,7 +16,7 @@ use Hir.HCtor.*
 use Grades (Grade)
 use Grades as G
 use Core (Core)
-use Core.Core (CType, CMeta, CPi, CGradeLit, CGradeAdd, CGradeMul)
+use Core.Core (Universe, Meta, Pi, GradeLit, GradeAdd, GradeMul)
 use Core as C
 use Value (Value, Elim, Closure)
 use Value.Value (VLitTy, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VOpaque, VPrim, VStuck, VGradeRange, VComp, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
@@ -51,8 +51,8 @@ kindsOf t ctx (d :: rest) inherited acc =
       let u = idUnique d.hname in
       let ki = (case d.hkind of
         Nothing -> (case M.lookup u inherited of
-          Just n -> let _ = setRef t.large (M.insert u n (getRef t.large)) in (CType n, 0)
-          Nothing -> (CType 0, 0))
+          Just n -> let _ = setRef t.large (M.insert u n (getRef t.large)) in (Universe n, 0)
+          Nothing -> (Universe 0, 0))
         Just k ->
           (case checkType t under k of
             (kc0, kv) ->
@@ -62,7 +62,7 @@ kindsOf t ctx (d :: rest) inherited acc =
                 (indices, end) -> (case end of
                   Value.VType n -> let _ = (if n > 0 and u >= 0 then setRef t.large (M.insert u n (getRef t.large)) else ()) in (kc, indices)
                   VError -> (kc, indices)
-                  _ -> let _ = err t "DataKindNotType" in (CType 0, 0))))) in
+                  _ -> let _ = err t "DataKindNotType" in (Universe 0, 0))))) in
       (case ki of
         (kind, indices) ->
           let ty = kindPis (V.reverseL (zipParams d.hparams ks)) kind in
@@ -77,7 +77,7 @@ paramKinds t under Nil ks = (under, V.reverseL ks)
 paramKinds t under ((x, kind) :: rest) ks =
   let kk = (case kind of
     Just k -> checkType t under k
-    Nothing -> (CType 0, Value.VType 0)) in
+    Nothing -> (Universe 0, Value.VType 0)) in
   case kk of
     (kc, kv) ->
       let _ = closeType t under False in
@@ -91,11 +91,11 @@ zipParams ps cs = Nil
 -- (innermost first)
 kindPis : (bs : List (String, Core)) -> (body : Core) -> Core
 kindPis Nil body = body
-kindPis ((x, k) :: rest) body = kindPis rest (CPi x Explicit (CGradeLit G.any) (CGradeLit G.any) k body)
+kindPis ((x, k) :: rest) body = kindPis rest (Pi x Explicit (GradeLit G.any) (GradeLit G.any) k body)
 
 implicitParams : (bs : List (String, Core)) -> (body : Core) -> Core
 implicitParams Nil body = body
-implicitParams ((x, k) :: rest) body = implicitParams rest (CPi x Implicit (CGradeLit G.zero) (CGradeLit G.any) k body)
+implicitParams ((x, k) :: rest) body = implicitParams rest (Pi x Implicit (GradeLit G.zero) (GradeLit G.any) k body)
 
 ctorUniques : (cs : List (Id, HCtor)) -> List Int
 ctorUniques Nil = Nil
@@ -143,7 +143,7 @@ ctorFields t d params c fs shape = case fieldsOf t d params c fs Nil shape of
   (elaborated, shape2) ->
     let n = V.lengthL d.hparams in
     let m = V.lengthL elaborated in
-    let result = paramsApplied (Core.COpaque (idUnique d.hname) (idText d.hname)) d.hparams n m 0 in
+    let result = paramsApplied (Core.Opaque (idUnique d.hname) (idText d.hname)) d.hparams n m 0 in
     (fieldPis (V.reverseL elaborated) result, 0, m, shape2)
 
 fieldsOf : (t : Tc) -> (d : HData) -> (under : Ctx) -> (c : Id) -> (fs : List HTerm) -> (acc : List Core) -> (shape : DataShape) -> (List Core, DataShape) ! Checks
@@ -158,18 +158,18 @@ fieldsOf t d under c (f :: rest) acc shape = case inferType t under f of
 
 paramsApplied : (head : Core) -> (ps : List (Id, Maybe HTerm)) -> (n : Int) -> (m : Int) -> (j : Int) -> Core
 paramsApplied head Nil n m j = head
-paramsApplied head ((x, k) :: rest) n m j = paramsApplied (Core.CApp head (Core.CVar (n + m - j - 1) (idText x))) rest n m (j + 1)
+paramsApplied head ((x, k) :: rest) n m j = paramsApplied (Core.App head (Core.Var (n + m - j - 1) (idText x))) rest n m (j + 1)
 
 -- (innermost first) each field linear
 fieldPis : (fs : List Core) -> (body : Core) -> Core
 fieldPis Nil body = body
-fieldPis (f :: rest) body = fieldPis rest (CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) f body)
+fieldPis (f :: rest) body = fieldPis rest (Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) f body)
 
 -- The fields of a constructor's signature that say no grade, linear.
 linearFields : (sig : HTerm) -> (core : Core) -> Core
-linearFields (HTerm.Pi x icit ann dom cod) (CPi name i grade it d c) =
-  let g = (case ann of { Nothing -> if icit == Explicit then CGradeLit G.one else grade; Just a -> grade }) in
-  CPi name i g it d (linearFields cod c)
+linearFields (HTerm.Pi x icit ann dom cod) (Pi name i grade it d c) =
+  let g = (case ann of { Nothing -> if icit == Explicit then GradeLit G.one else grade; Just a -> grade }) in
+  Pi name i g it d (linearFields cod c)
 linearFields sig core = core
 
 -- One slot of a constructor's signature: its level, icit, grade, type and

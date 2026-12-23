@@ -27,7 +27,7 @@ use Hir.HEffect.*
 use Hir.HOp.*
 use Grades as G
 use Core (Core)
-use Core.Core (CVar, COpaque, CMeta, CPi, CApp, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CCase, CComp)
+use Core.Core (Var, Opaque, Meta, Pi, App, Unbox, Let, GradeLit, GradeAdd, GradeMul, Case, Comp)
 use Core as C
 use Value (Value)
 use Value.Value (VType, VLitTy, VLam, VBoxTy, VBoxIntro, VFlex, VRigid, VPrim, VStuck, VGradeRange, VRow, VHandle, VError, VUnsup, VShared, VDelayed)
@@ -82,8 +82,8 @@ builtinsIn ctx b =
 primsIn : (t : Tc) -> (ctx : Ctx) -> (ps : List Int) -> Ctx ! Checks
 primsIn t ctx Nil = ctx
 primsIn t ctx (p :: rest) =
-  let arg = Core.CLitTy (C.primArgs p) in
-  let ty = CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) arg (CPi "_" Explicit (CGradeLit G.one) (CGradeLit G.any) arg (Core.CLitTy (C.primResult p))) in
+  let arg = Core.LitTy (C.primArgs p) in
+  let ty = Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) arg (Pi "_" Explicit (GradeLit G.one) (GradeLit G.any) arg (Core.LitTy (C.primResult p))) in
   primsIn t (T.extend ctx (Just (C.primUnique p)) (C.primName p) (eval t Nil ty) Defined (VPrim p Nil)) rest
 
 -- ---------------------------------------------------------------------------
@@ -186,7 +186,7 @@ declareNatives t ctx ((x, ty) :: rest) types = case nativeNamed (idText x) of
         let arity = shapeArity sig 0 0 in
         let fits = (if native.nkType then endsInUniverse sig
           else arity == native.nkArity + native.nkProofs and erasedLast sig native.nkProofs and endsInEffects sig == (native.nkEffect != Nothing)) in
-        let _ = (if fits then () else (case sig of { Core.CError -> (); _ -> err t "NativeSignature" })) in
+        let _ = (if fits then () else (case sig of { Core.Error -> (); _ -> err t "NativeSignature" })) in
         let tyv = eval t ctx.env sig in
         let ctx2 = declareConstant t ctx (idUnique x) tyv in
         let _ = setRef t.natives (M.insert (idUnique x) (idText x) (getRef t.natives)) in
@@ -204,8 +204,8 @@ declareNatives t ctx ((x, ty) :: rest) types = case nativeNamed (idText x) of
 -- How many binders a native's type has after the implicit ones it starts
 -- with (`shape`'s second).
 shapeArity : (c : Core) -> (params : Int) -> (arity : Int) -> Int
-shapeArity (CPi x Implicit g it d cod) params arity = if arity == 0 then shapeArity cod (params + 1) arity else shapeArity cod params (arity + 1)
-shapeArity (CPi x i g it d cod) params arity = shapeArity cod params (arity + 1)
+shapeArity (Pi x Implicit g it d cod) params arity = if arity == 0 then shapeArity cod (params + 1) arity else shapeArity cod params (arity + 1)
+shapeArity (Pi x i g it d cod) params arity = shapeArity cod params (arity + 1)
 shapeArity c params arity = arity
 
 -- Whether a type's last `n` binders are explicit and at grade `0`.
@@ -216,27 +216,27 @@ erasedLast c n =
   if k < n then False else allErased (E.dropL (k - n) bs)
 
 binders : (c : Core) -> List (Icit, Core)
-binders (CPi x i g it d cod) = (i, g) :: binders cod
+binders (Pi x i g it d cod) = (i, g) :: binders cod
 binders c = Nil
 
 allErased : (bs : List (Icit, Core)) -> Bool
 allErased Nil = True
 allErased ((i, g) :: rest) = (case (i, g) of
-  (Explicit, CGradeLit z) -> G.isZero z
+  (Explicit, GradeLit z) -> G.isZero z
   _ -> False) and allErased rest
 
 resultOf : (c : Core) -> Core
-resultOf (CPi x i g it d cod) = resultOf cod
+resultOf (Pi x i g it d cod) = resultOf cod
 resultOf c = c
 
 endsInUniverse : (c : Core) -> Bool
 endsInUniverse c = case resultOf c of
-  Core.CType n -> True
+  Core.Universe n -> True
   _ -> False
 
 endsInEffects : (c : Core) -> Bool
-endsInEffects (CPi x i g it d cod) = (case cod of { CComp a r -> True; _ -> endsInEffects cod })
-endsInEffects (CComp a r) = True
+endsInEffects (Pi x i g it d cod) = (case cod of { Comp a r -> True; _ -> endsInEffects cod })
+endsInEffects (Comp a r) = True
 endsInEffects c = False
 
 trues : (n : Int) -> List Bool ! Div
@@ -503,10 +503,10 @@ checkEntry (Base base ctx00 pc) deps o entry =
         Nothing -> (case (m.mmain, mainFits) of
           -- `main ()`
           (Just mu, Just True) -> if entry then (case mainCore ctx mu of
-              Just f -> Just (CApp f (Core.CLit Lit.Unit), Core.CLitTy C.bUnit)
+              Just f -> Just (App f (Core.Lit Lit.Unit), Core.LitTy C.bUnit)
               Nothing -> Nothing) else Nothing
           -- a library of what C may call, and nothing of its own to run
-          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (Core.CLit Lit.Unit, Core.CLitTy C.bUnit) else Nothing)) in
+          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (Core.Lit Lit.Unit, Core.LitTy C.bUnit) else Nothing)) in
       let bodyType = (case m.mbody of
         Just b0 -> (case body of { Just (c, q) -> Just q; Nothing -> Nothing })
         Nothing -> Nothing) in
@@ -542,8 +542,8 @@ checkEntry (Base base ctx00 pc) deps o entry =
 -- `main`, as a term in `ctx`.
 mainCore : (ctx : Ctx) -> (u : Int) -> Maybe Core ! Div
 mainCore ctx u = case M.lookup u ctx.names of
-  Just (Local l) -> Just (CVar (ctx.lvl - l - 1) (T.binderAt ctx l).bName)
-  Just (Const c ty) -> Just (COpaque c (mainName ctx u))
+  Just (Local l) -> Just (Var (ctx.lvl - l - 1) (T.binderAt ctx l).bName)
+  Just (Const c ty) -> Just (Opaque c (mainName ctx u))
   _ -> Nothing
 
 mainName : (ctx : Ctx) -> (u : Int) -> String
@@ -556,7 +556,7 @@ justs (Nothing :: rest) = justs rest
 
 wrapAllLets : (body : Core) -> (lets : List (String, Core)) -> Core
 wrapAllLets body Nil = body
-wrapAllLets body ((x, rhs) :: rest) = CLet x rhs (wrapAllLets body rest)
+wrapAllLets body ((x, rhs) :: rest) = Let x rhs (wrapAllLets body rest)
 
 -- The unique of each top-level `let` (`toplevel`): each non-recursive
 -- group's that re-binds its definition.
@@ -682,8 +682,8 @@ anyHinted ((b, v, h) :: rest) = h or anyHinted rest
 worldOf : (t : Tc) -> (ctx : Ctx) -> Value ! Checks
 worldOf t ctx = case M.lookup "Eff" t.prelude of
   Just u -> (case M.lookup u ctx.names of
-    Just (Local l) -> eval t ctx.env (CVar (ctx.lvl - l - 1) "Eff")
-    Just (Const c ty) -> eval t ctx.env (COpaque c "Eff")
+    Just (Local l) -> eval t ctx.env (Var (ctx.lvl - l - 1) "Eff")
+    Just (Const c ty) -> eval t ctx.env (Opaque c "Eff")
     Just (Unavailable why) -> let _ = T.unsupported t why in VError
     Nothing -> row t (VLitTy C.bDiv :: Nil))
   Nothing -> row t (VLitTy C.bDiv :: Nil)
