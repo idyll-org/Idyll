@@ -1,0 +1,199 @@
+-- A package's parts, as `idyllic/src/parts.rs` has them: its modules
+-- compiled a strongly connected component of their imports at a time, each
+-- part after those it imports, the root's part last (it takes in every
+-- part that reaches the root). An import is read from a module's text: a
+-- `use` whose path starts with a module's, or a name qualified with one.
+
+use Paths as P
+use Syntax (Program)
+use OrdMap as M
+use OrdMap (Map)
+use Std.String as S
+use Std.Collections.List as L
+
+-- One part: its modules, by their index in the package, the root's first
+-- if it is here; the earlier parts it imports, directly or not; and
+-- whether it holds the root.
+@pub
+record Part = { ptModules : List Int, ptImports : List Int, ptRoot : Bool }
+
+countFrom : (lo : Int) -> (hi : Int) -> List Int ! Div
+countFrom lo hi = if lo >= hi then Nil else lo :: countFrom (lo + 1) hi
+
+nthOr : {a : Type} -> (d : a) -> (xs : List a) -> (i : Int) -> a
+nthOr d Nil i = d
+nthOr d (x :: rest) i = if i <= 0 then x else nthOr d rest (i - 1)
+
+-- Sorted, each once.
+intSet : (xs : List Int) -> List Int ! Div
+intSet xs = M.keys (L.foldl (\(m : Map Int Bool) (x : Int) -> M.insert x True m) M.empty xs)
+
+-- The parts of the package `package` whose modules are at `paths` (the
+-- root's empty, first) with these texts (`parts`).
+@pub
+parts : (package : String) -> (paths : List (List String)) -> (texts : List String) -> List Part ! {Mut, Div}
+parts package paths texts =
+  let n = L.length paths in
+  let joined = L.map (S.join ".") paths in
+  let modules = L.map (S.join ".") (L.filter (\(p : List String) -> if L.isEmpty p then False else True) paths) in
+  let edgeList = L.map (\(i : Int) ->
+    let text = nthOr "" texts i in
+    L.filter (\(j : Int) ->
+      if j == i then False
+      else if L.isEmpty (nthOr Nil paths j) then namesRoot text package modules
+      else (imports text (nthOr "" joined j) or imports text (package ++ "." ++ nthOr "" joined j))) (countFrom 0 n)) (countFrom 0 n) in
+  let edges = M.fromList (L.zip (countFrom 0 n) edgeList) in
+  let comps = tarjan edges n in
+  -- each module's place in an order where it comes after those it imports
+  let rank = L.foldl (\(m : Map Int Int) (ic : (Int, List Int)) -> (case ic of { (i, c) -> L.foldl (\(m2 : Map Int Int) (x : Int) -> M.insert x i m2) m c })) M.empty (L.zip (countFrom 0 (L.length comps)) comps) in
+  -- the root's part takes in every part that reaches it
+  let reaches = reaching edges n (M.insert 0 True M.empty) in
+  let kept = L.filter (\(c : List Int) -> if L.any (\(m : Int) -> M.member m reaches) c then False else True) comps in
+  let merged = intSet (L.concat (L.filter (\(c : List Int) -> L.any (\(m : Int) -> M.member m reaches) c) comps)) in
+  let all = L.append kept (merged :: Nil) in
+  let partOf = L.foldl (\(m : Map Int Int) (kc : (Int, List Int)) -> (case kc of { (k, c) -> L.foldl (\(m2 : Map Int Int) (x : Int) -> M.insert x k m2) m c })) M.empty (L.zip (countFrom 0 (L.length all)) all) in
+  partsOut paths edges rank partOf all 0 (L.length all) Nil
+
+partsOut : (paths : List (List String)) -> (edges : Map Int (List Int)) -> (rank : Map Int Int) -> (partOf : Map Int Int) -> (comps : List (List Int)) -> (k : Int) -> (count : Int) -> (out : List Part) -> List Part ! {Mut, Div}
+partsOut paths edges rank partOf Nil k count out = out
+partsOut paths edges rank partOf (c :: rest) k count out =
+  let direct = intSet (L.filter (\(p : Int) -> p != k) (L.map (\(j : Int) -> M.getOr 0 j partOf) (L.concatMap (\(m : Int) -> M.getOr Nil m edges) c))) in
+  let all = intSet (L.append direct (L.concatMap (\(d : Int) -> (nthOr (Part { ptModules = Nil, ptImports = Nil, ptRoot = False }) out d).ptImports) direct)) in
+  let keyed = L.map (\(m : Int) -> ((if L.isEmpty (nthOr Nil paths m) then 0 else 1), M.getOr 0 m rank, m)) c in
+  let modules = L.map (\(e : (Int, Int, Int)) -> (case e of { (a, b, m) -> m })) (P.sortWith compareKeys keyed) in
+  partsOut paths edges rank partOf rest (k + 1) count (L.append out (Part { ptModules = modules, ptImports = all, ptRoot = k == count - 1 } :: Nil))
+
+compareKeys : (a : (Int, Int, Int)) -> (b : (Int, Int, Int)) -> Int ! Div
+compareKeys (a1, a2, a3) (b1, b2, b3) =
+  if a1 != b1 then a1 - b1 else if a2 != b2 then a2 - b2 else a3 - b3
+
+-- ---------------------------------------------------------------------------
+-- Tarjan's algorithm: the SCCs, each after those it reaches
+-- ---------------------------------------------------------------------------
+
+record Tj = { tjIndex : Ref (Map Int Int), tjLow : Ref (Map Int Int), tjOn : Ref (Map Int Bool), tjStack : Ref (List Int), tjNext : Ref Int, tjOut : Ref (List (List Int)) }
+
+tarjan : (edges : Map Int (List Int)) -> (n : Int) -> List (List Int) ! {Mut, Div}
+tarjan edges n =
+  let t = Tj { tjIndex = newRef M.empty, tjLow = newRef M.empty, tjOn = newRef M.empty, tjStack = newRef Nil, tjNext = newRef 0, tjOut = newRef Nil } in
+  let _ = L.forEach (\(v : Int) -> if M.member v (getRef t.tjIndex) then () else visit t edges v) (countFrom 0 n) in
+  L.reverse (getRef t.tjOut)
+
+visit : (t : Tj) -> (edges : Map Int (List Int)) -> (v : Int) -> () ! {Mut, Div}
+visit t edges v =
+  let i = getRef t.tjNext in
+  let _ = setRef t.tjIndex (M.insert v i (getRef t.tjIndex)) in
+  let _ = setRef t.tjLow (M.insert v i (getRef t.tjLow)) in
+  let _ = setRef t.tjNext (i + 1) in
+  let _ = setRef t.tjStack (v :: getRef t.tjStack) in
+  let _ = setRef t.tjOn (M.insert v True (getRef t.tjOn)) in
+  let _ = L.forEach (\(w : Int) -> (case M.lookup w (getRef t.tjIndex) of
+    Nothing ->
+      let _ = visit t edges w in
+      lower t v (M.getOr 0 w (getRef t.tjLow))
+    Just iw -> if M.getOr False w (getRef t.tjOn) then lower t v iw else ())) (M.getOr Nil v edges) in
+  if M.getOr 0 v (getRef t.tjLow) == M.getOr 0 v (getRef t.tjIndex) then
+    setRef t.tjOut (popComp t v Nil :: getRef t.tjOut)
+  else ()
+
+lower : (t : Tj) -> (v : Int) -> (x : Int) -> () ! {Mut, Div}
+lower t v x = if x < M.getOr 0 v (getRef t.tjLow) then setRef t.tjLow (M.insert v x (getRef t.tjLow)) else ()
+
+popComp : (t : Tj) -> (v : Int) -> (acc : List Int) -> List Int ! {Mut, Div}
+popComp t v acc = case getRef t.tjStack of
+  Nil -> L.reverse acc
+  w :: rest ->
+    let _ = setRef t.tjStack rest in
+    let _ = setRef t.tjOn (M.insert w False (getRef t.tjOn)) in
+    if w == v then L.reverse (w :: acc) else popComp t v (w :: acc)
+
+-- The nodes from which one of `seen` can be reached.
+reaching : (edges : Map Int (List Int)) -> (n : Int) -> (seen : Map Int Bool) -> Map Int Bool ! Div
+reaching edges n seen =
+  let more = L.filter (\(v : Int) -> if M.member v seen then False else L.any (\(w : Int) -> M.member w seen) (M.getOr Nil v edges)) (countFrom 0 n) in
+  if L.isEmpty more then seen else reaching edges n (L.foldl (\(m : Map Int Bool) (v : Int) -> M.insert v True m) seen more)
+
+-- ---------------------------------------------------------------------------
+-- Imports, read from the text
+-- ---------------------------------------------------------------------------
+
+isWordByte : (b : Int) -> Bool
+isWordByte b = P.isAlnum b or b == 95 or b == 39 or b == 46
+
+-- (what may follow a module's name: nothing, `.`, a space, a newline, `(`
+-- or a tab)
+followsName : (s : String) -> (at : Int) -> Bool
+followsName s at =
+  if at >= stringByteLength s then True
+  else
+    let b = stringByteAt s at in
+    b == 46 or b == 32 or b == 10 or b == 13 or b == 40 or b == 9
+
+-- (named: followed by `.`, or after `use`)
+namedAt : (s : String) -> (start : Int) -> (end : Int) -> Bool ! Div
+namedAt s start end = (end < stringByteLength s and stringByteAt s end == 46) or S.endsWith "use" (P.trimEnd (stringSlice s 0 start))
+
+-- Whether `text` names the module at `path`: a `use` of it or of
+-- something in it, or a name qualified with it (`imports`).
+@pub
+imports : (text : String) -> (path : String) -> Bool ! Div
+imports text path = importsFrom text path 0
+
+importsFrom : (text : String) -> (path : String) -> (from : Int) -> Bool ! Div
+importsFrom text path from =
+  if stringByteLength path == 0 then False
+  else case S.indexOfFrom path text from of
+    Nothing -> False
+    Just start ->
+      let end = start + stringByteLength path in
+      let before = start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True) in
+      if before and followsName text end and namedAt text start end then True
+      else importsFrom text path end
+
+-- Whether `text` names the root module, by the package's name alone: not
+-- as the start of another module's path, `App.Syntax` (`names_root`).
+namesRoot : (text : String) -> (package : String) -> (modules : List String) -> Bool ! Div
+namesRoot text package modules = rootFrom text package modules 0
+
+rootFrom : (text : String) -> (package : String) -> (modules : List String) -> (from : Int) -> Bool ! Div
+rootFrom text package modules from =
+  if stringByteLength package == 0 then False
+  else case S.indexOfFrom package text from of
+    Nothing -> False
+    Just start ->
+      let end = start + stringByteLength package in
+      let before = start == 0 or (if isWordByte (stringByteAt text (start - 1)) then False else True) in
+      if followsName text end and namedAt text start end and before then
+        let another = (if end < stringByteLength text and stringByteAt text end == 46 then
+            let u = nameRun text (end + 1) (end + 1) in
+            L.any (\(m : String) -> u == m or S.startsWith (m ++ ".") u) modules
+          else False) in
+        if another then rootFrom text package modules end else True
+      else rootFrom text package modules end
+
+-- The name from `start`: letters, digits, `_` and `.` (any byte past
+-- ASCII taken as a letter's).
+nameRun : (s : String) -> (start : Int) -> (i : Int) -> String ! Div
+nameRun s start i =
+  if i >= stringByteLength s then stringSlice s start i
+  else
+    let b = stringByteAt s i in
+    if P.isAlnum b or b == 95 or b == 46 or b >= 128 then nameRun s start (i + 1) else stringSlice s start i
+
+-- ---------------------------------------------------------------------------
+-- Clashes
+-- ---------------------------------------------------------------------------
+
+-- Whether a module written inside a file has the path of another module of
+-- the package: the files are then one part, so that the renamer, which
+-- reports it, sees both (`clash`).
+@pub
+clash : (paths : List (List String)) -> (programs : List Program) -> Bool ! Div
+clash paths programs =
+  let all = L.append paths (L.concatMap (\(pp : (List String, Program)) -> (case pp of { (path, p) -> innerPaths path p })) (L.zip paths programs)) in
+  let joined = L.map (\(p : List String) -> S.join "." p) all in
+  L.length (M.keys (L.foldl (\(m : Map String Bool) (x : String) -> M.insert x True m) M.empty joined)) != L.length all
+
+innerPaths : (at : List String) -> (p : Program) -> List (List String) ! Div
+innerPaths at p = L.concatMap (\(xq : (String, Program)) -> (case xq of
+  (x, q) -> let path = L.append at (x :: Nil) in L.append (innerPaths path q) (path :: Nil))) p.modules

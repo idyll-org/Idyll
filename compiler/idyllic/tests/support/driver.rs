@@ -59,6 +59,13 @@ pub fn manifest_dump(m: &Manifest) -> String {
         ));
         out.extend(w.deps.iter().map(|d| format!("workspace-dep {}", dep_dump(d))));
     }
+    if m.build != Default::default() {
+        out.push(format!(
+            "build jobs {} parallel-parts {}",
+            m.build.jobs.map_or("-".to_string(), |n| n.to_string()),
+            m.build.parallel_parts.map_or("-", |p| if p { "true" } else { "false" })
+        ));
+    }
     out.extend(m.warnings.iter().map(|w| format!("warning {w}")));
     out.extend(m.problems.iter().map(|p| format!("problem {p}")));
     out.join("\n")
@@ -484,6 +491,39 @@ pub fn tree(dir: &Path) {
     );
     package(&features.join("Undeclared"), "[package]\nname = \"Undeclared\"\n\n[features]\na = [\"zz\"]\n", "Main.idl", "1\n");
     corners(&dir.join("corners"));
+    parted(&dir.join("parted"));
+}
+
+/// `parted/`: `Util`, a package of three parts, each with match patterns
+/// (`Nats`, its first, `Extra`, which uses it, and its root's, `Lib`, always
+/// last), and `App`, which matches on all of them: what a package of parts
+/// gives its dependents is every part's (`packages::merge`, boot/'s
+/// `mergeOnto`).
+fn parted(dir: &Path) {
+    let w = |rel: &str, text: &str| write(&dir.join(rel), text);
+    w("Util/Idyll.toml", "[package]\nname = \"Util\"\nversion = \"0.1.0\"\n");
+    w("Util/src/Nats.idl", "@pub\ndata Nat = Z | S Nat\n\nuse Nat.*\n\n@pub\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\n");
+    w(
+        "Util/src/Extra.idl",
+        "use Util.Nats (Nat)\nuse Util.Nats.Nat.*\n\n@pub\n@match_pattern\nfour : Nat\nfour = S (S (S (S Z)))\n\n@pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n",
+    );
+    w("Util/src/Lib.idl", "use Util.Nats (Nat)\nuse Util.Nats.Nat.*\nuse Util.Extra (four)\n\n@pub\n@match_pattern\nthree : Nat\nthree = S (S (S Z))\n");
+    w("App/Idyll.toml", "[package]\nname = \"App\"\nversion = \"0.1.0\"\n\n[dependencies]\nUtil = { path = \"../Util\" }\n");
+    w(
+        "App/src/Main.idl",
+        "use Util (three)\nuse Util.Nats (Nat, two)\nuse Util.Nats.Nat.*\nuse Util.Extra (four, succ2)\n\n\
+         name : Nat -> String\nname Z = \"zero\"\nname two = \"two\"\nname three = \"three\"\nname four = \"four\"\n\
+         name (succ2 n) = \"many\"\nname (S n) = \"one\"\n\n\
+         main : () -> () ! Console\n\
+         main u = putStrLn (name Z ++ \", \" ++ name (S Z) ++ \", \" ++ name two ++ \", \" ++ name three ++ \", \" ++ name four ++ \", \" ++ name (S four))\n",
+    );
+}
+
+/// `run` cases of the tree's own (the rest are the repository's,
+/// `repo_cases`): `parted/App`, which matches on the match patterns of each
+/// of a dependency's parts.
+pub fn tree_run_cases(dir: &Path) -> Vec<(String, String)> {
+    vec![(case_name("run", dir, &dir.join("parted/App")), format!("entry {}\n", dir.join("parted/App").display()))]
 }
 
 /// `shop/`: a virtual workspace of `app`, which uses `text` and `util`,
@@ -548,6 +588,15 @@ pub const MANIFEST_CORNERS: &[&str] = &[
     "[workspace]\nmembers = [\"a\", \"b\"]\nexclude = [\"c\"]\ndefault_members = [\"a\"]\n[workspace.package]\nversion = \"9.9.9\"\nname = \"Ignored\"\n[workspace.dependencies]\nU = { path = \"u\" }\nV = \"v\"\nW = { git = \"w\", tag = \"t\", features = [\"f\"] }\n",
     "[package]\nname = \"Both\"\n[workspace]\nmembers = []\n",
     "name = \"TopWs\"\n[workspace.package]\n",
+    // how much of a build runs at once
+    "[package]\nname = \"Build\"\n[build]\njobs = 3\nparallel-parts = true\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = \"+04\"\nparallel_parts = \"NO\"\nunknown = 1\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = 2\njobs = many\nparallel-parts = On\nparallel-parts = maybe\n",
+    "[package]\nname = \"Build\"\n[ build ]\njobs = -1\nparallel-parts = \"\"yes\"\"\n[package]\nversion = \"1.0.0\"\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = 0\n",
+    "[package]\nname = \"Build\"\n[build]\njobs = 99999999999999999999999\n",
+    "[package]\nname = \"Build\"\n[build]\nparallel-parts = 1\n[build.more]\njobs = 5\n",
+    "[workspace]\nmembers = []\n[build]\njobs = 1\nparallel-parts = off\n",
 ];
 
 /// Lockfiles: their entries, versions, comments, and what is passed over.
@@ -886,4 +935,150 @@ pub fn workspace_cases(dir: &Path, repo: &[PathBuf]) -> Vec<(String, String)> {
 /// `semver` and `lock` cases: the corners.
 pub fn text_cases(kind: &str, texts: &[&str]) -> Vec<(String, String)> {
     texts.iter().enumerate().map(|(i, t)| (format!("{kind}-{i:02}"), t.to_string())).collect()
+}
+
+// --- builds -----------------------------------------------------------------
+
+/// The build a case asks for (`IdyllBoot cut`'s and `resolve`'s case: lines
+/// `entry PATH`, `feature`, `release`, `cfg`, ..): its first entry, and how
+/// it is configured.
+pub fn build_config(text: &str) -> (PathBuf, idyll::pipeline::BuildConfig) {
+    let mut entries: Vec<PathBuf> = Vec::new();
+    let mut config = idyll::pipeline::BuildConfig::default();
+    let mut profile = Profile::Debug;
+    for line in saying(text) {
+        match line.split(' ').collect::<Vec<_>>().as_slice() {
+            ["entry", p] => entries.push(PathBuf::from(p)),
+            ["feature", f] => config.features.push(f.to_string()),
+            ["no-default-features"] => config.no_default_features = true,
+            ["all-features"] => config.all_features = true,
+            ["release"] => profile = Profile::Release,
+            ["cfg", f] => config.cfg.push(f.to_string()),
+            _ => {}
+        }
+    }
+    let first = entries.first().cloned().unwrap_or_else(|| PathBuf::from("."));
+    config.profile = Resolved::resolve(profile, &first, ProfileConfig::default());
+    (first, config)
+}
+
+fn plain() -> idyllic::pipeline::Options {
+    idyllic::pipeline::Options { debug: false, style: idyllic_diagnostics::OutputStyle::PLAIN, live: false }
+}
+
+/// What the driver builds of a case (`pipeline::build`): the packages, or
+/// what stopped it, as boot/'s `cut` writes it: `(stopped) ..`, `(error)
+/// NAME` for the first package that did not compile, `(nothing to run)`.
+pub fn built(text: &str) -> Result<idyll::pipeline::BuildOutput, String> {
+    let (entry, config) = build_config(text);
+    let out = idyll::pipeline::build(&entry, config, &plain());
+    if let Some(d) = &out.problem {
+        return Err(format!("(stopped) {}", d.msg));
+    }
+    if let Some(r) = out.reported.iter().find(|r| r.errors() > 0) {
+        return Err(format!("(error) {}", r.package));
+    }
+    if !out.runnable() {
+        return Err("(nothing to run)".to_string());
+    }
+    Ok(out)
+}
+
+/// `cut`: the Cut the driver makes of a build, as `idyll build --emit cut`
+/// writes it (`lower_compiled`, unmarked), or what it came to instead
+/// (`built`), or `(not lowered)` and each reason.
+pub fn cut_case(text: &str) -> String {
+    let out = match built(text) {
+        Ok(out) => out,
+        Err(said) => return said,
+    };
+    let linked = idyllic::pipeline::lower_compiled(&out.packages(), &plain(), false);
+    match &linked.cut {
+        Some(cut) if linked.not_lowered.is_empty() => cut.clone(),
+        _ => format!("(not lowered)\n{}", linked.not_lowered.join("\n")),
+    }
+}
+
+/// What `idyll run` shows of a build run on Glade, and its status, as
+/// boot/'s `run` says it: what the program printed, then its answer (or
+/// what it came to) on a line of its own; then `exit N`.
+pub fn run_case(text: &str, args: &[String]) -> String {
+    let out = match built(text) {
+        Ok(out) => out,
+        Err(said) => return said,
+    };
+    let linked = idyllic::pipeline::lower_compiled(&out.packages(), &plain(), true);
+    let Some(cut) = linked.cut.clone().filter(|_| linked.not_lowered.is_empty()) else {
+        return format!("(not lowered)\n{}", linked.not_lowered.join("\n"));
+    };
+    let mut ran = idyllic::pipeline::run_cut(&cut, &plain(), args.to_vec(), linked.ran_main, linked.body_type.clone());
+    // what `idyll run` shows after what was printed, which it streams
+    let printed = std::mem::take(&mut ran.printed);
+    let shown = ran.display("", "", idyllic_diagnostics::OutputStyle::PLAIN);
+    let code = match &ran.evaluation {
+        Some(idyllic::pipeline::Evaluation::Exited(code)) => *code as u8 as i32,
+        Some(idyllic::pipeline::Evaluation::Stopped(_) | idyllic::pipeline::Evaluation::Failed(_)) => 1,
+        _ => 0,
+    };
+    format!("{printed}{}exit {code}", if shown.is_empty() { String::new() } else { format!("{shown}\n") })
+}
+
+/// `cut` cases: a build of each package of the tree with a manifest (each
+/// directory `resolve_cases` builds alone), and of every example and
+/// benchmark of the repository, copied under `dir` (a build writes its
+/// `target` beside the package).
+pub fn cut_cases(dir: &Path, repo: &Path) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = resolve_cases(dir, &[]).into_iter().filter(|(_, text)| saying(text).iter().filter(|l| l.starts_with("entry ")).count() == 1).collect();
+    out.extend(repo_cases(dir, repo));
+    out
+}
+
+/// A build of every example of the repository and every benchmark, copied
+/// under `dir/repo`.
+pub fn repo_cases(dir: &Path, repo: &Path) -> Vec<(String, String)> {
+    let copy = dir.join("repo");
+    let mut out = Vec::new();
+    for top in ["examples", "bench"] {
+        copy_tree(&repo.join(top), &copy.join(top));
+    }
+    let mut examples: Vec<PathBuf> = std::fs::read_dir(copy.join("examples")).expect("examples").flatten().map(|e| e.path()).filter(|p| p.join("Idyll.toml").is_file()).collect();
+    examples.sort();
+    for d in examples {
+        out.push((case_name("cut-example", &copy, &d), format!("entry {}\n", d.display())));
+    }
+    let mut files = Vec::new();
+    let mut benches: Vec<PathBuf> = std::fs::read_dir(copy.join("bench")).expect("bench").flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    benches.sort();
+    for b in benches {
+        let mut here: Vec<PathBuf> = std::fs::read_dir(&b).into_iter().flatten().flatten().map(|e| e.path()).collect();
+        here.sort();
+        for p in here {
+            if p.extension().is_some_and(|x| x == "idl") {
+                files.push(p);
+            } else if p.is_dir() {
+                let mut inner: Vec<PathBuf> = std::fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "idl")).collect();
+                inner.sort();
+                files.extend(inner);
+            }
+        }
+    }
+    for f in files {
+        out.push((case_name("cut-bench", &copy, &f), format!("entry {}\n", f.display())));
+    }
+    out
+}
+
+fn copy_tree(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).expect("a directory");
+    for e in std::fs::read_dir(from).expect("a directory").flatten() {
+        let p = e.path();
+        let name = e.file_name();
+        if p.is_dir() {
+            if name != "target" && name != "build" {
+                copy_tree(&p, &to.join(&name));
+            }
+        } else {
+            std::fs::copy(&p, to.join(&name)).expect("a copy");
+        }
+    }
 }

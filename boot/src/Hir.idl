@@ -133,7 +133,7 @@ data HEffect = HEffect Id (List (Id, Maybe HTerm)) (List HOp)
 -- with the name C calls it by; and the files `includeStr` embedded, each
 -- path as read, with its text.
 @pub
-record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String), mmatchPatterns : List Int }
+record HModule = { mdatas : List HData, mtraits : List (Id, List Int, List (Int, Int, Int)), meffects : List HEffect, mnatives : List (Id, HTerm), mbinds : List (HBind, Bool, Bool), mbody : Maybe HTerm, mmain : Maybe Int, mlinear : Bool, mqualifiers : Map Int String, mpackage : String, mversion : Maybe String, mfirst : Int, mnext : Int, mnames : PackageNames, mexports : List (Int, String), membedded : List (String, String), mmatchPatterns : List Int }
 
 -- What a package gives the packages that depend on it, for their `use`s
 -- (`hir::PackageNames`): its modules' paths, the root's empty; each

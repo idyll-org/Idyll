@@ -1,0 +1,72 @@
+-- The front of the pipeline, a file at a time: lexed, laid out and parsed,
+-- or refused if the lexer, the layout or the parser has anything to say.
+
+use Lex (lexed, Lexed)
+use Layout (laidOut)
+use Token (Kind, Tok)
+use Token.Kind.*
+use Parse (Env, Fixity, declared, negatives)
+use Parse.Res.*
+use Items (top, build)
+use Cfg (Cfg)
+use Literal as L
+use Syntax (Program)
+use Std.Collections.Vector as V
+use Std.Collections.Vector (Vector)
+use Std.String as S
+
+-- What the front of the pipeline makes of a source: nothing, if the
+-- lexer, the layout or the parser has anything to say; or the program.
+@pub
+data Parsed = Refused | Parsed Program
+
+use Parsed.*
+
+-- What a token's literal says is well formed: a string's and a
+-- character's escapes, a string piece's.
+literalOk : (src : String) -> (t : Tok) -> Bool ! Div
+literalOk src t =
+  let text = stringSlice src t.start t.stop in
+  if t.kind == KStr then isJustL (L.string text)
+  else if t.kind == KChar then isJustL (L.character text)
+  else if t.kind == KInterpStart or t.kind == KInterpMid then isJustL (L.unescape (stringSlice text 1 (stringByteLength text - 2)))
+  else if t.kind == KInterpEnd then isJustL (L.unescape (stringSlice text 1 (if S.endsWith "\"" text then stringByteLength text - 1 else stringByteLength text)))
+  else True
+
+isJustL : {a : Type} -> (m : Maybe a) -> Bool
+isJustL (Just x) = True
+isJustL Nothing = False
+
+-- `src` parsed with `cfg`, its operators grouped by what the file itself
+-- declares.
+@pub
+parsedOf : (cfg : Cfg) -> (src : String) -> Parsed ! Div
+parsedOf cfg src = parsedWith cfg Nothing src
+
+-- `src` parsed with `cfg`, its operators grouped by `table` (a package's,
+-- what its modules and dependencies declare), or, with none, by what the
+-- file declares.
+@pub
+parsedWith : (cfg : Cfg) -> (table : Maybe (List (String, Fixity))) -> (src : String) -> Parsed ! Div
+parsedWith cfg table src =
+  let lx = lexed src in
+  let laid = laidOut src (Lexed.toks lx) in
+  if lx.errors > 0 or laid.errs > 0 or V.any (\(t : Tok) -> if literalOk src t then False else True) (Lexed.toks lx) then Refused
+  else
+    let written = V.filter (\(t : Tok) -> t.kind != KNewline) laid.out in
+    let fixities = (case table of { Just t -> t; Nothing -> declared src written }) in
+    let env = Env { src = src, toks = negatives src written, fixities = fixities, cfg = cfg } in
+    case top env 0 0 of
+      No -> Refused
+      Yes ats j n ->
+        if n > 0 then Refused
+        else (case build cfg ats False of { Just p -> Parsed p; Nothing -> Refused })
+
+-- The tokens of `src`, laid out, newlines left out: what the fixities it
+-- declares and the macros it calls are read from.
+@pub
+laidTokens : (src : String) -> Vector Tok ! Div
+laidTokens src =
+  let lx = lexed src in
+  let laid = laidOut src (Lexed.toks lx) in
+  V.filter (\(t : Tok) -> t.kind != KNewline) laid.out

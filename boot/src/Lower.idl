@@ -3327,7 +3327,7 @@ waiting l env head given params remaining result =
     HCon s -> SCut (PCon s all) (KVar k)
     HPerform s any ->
       let kk = (if any then fromAny l env (givenBack l env result) (KVar k) else KVar k) in
-      SPerform s all kk
+      SPerform s all (untupled l s kk)
     HPrimOp op True ->
       let x = name l "x" in
       let r = givenBack l env result in
@@ -3868,6 +3868,51 @@ findPreludeCtor : (l : Lw) -> (nm : String) -> (cs : List (Int, CtorInfo)) -> Ma
 findPreludeCtor l nm Nil = Nothing
 findPreludeCtor l nm ((u, c) :: rest) = if c.ciName == nm and isPrelude l u then Just (u, c.ciData) else findPreludeCtor l nm rest
 
+-- `k`, given what a runtime operation answers with the IR's own tuple
+-- (`docs/CUT.md`) as the prelude's type says it is: `Net.tcpAccept`'s
+-- `(i64, str)`, inside its `Ok`, as a `Pair`; `Terminal.terminalSize`'s
+-- `(i64, i64)` as a `Pair`; `Terminal.readKey`'s `(i64, str, i64)` as a
+-- `TerminalEvent`. What a handler of the program's own answers is that
+-- already, and goes to `k` as it is (`untupled`).
+untupled : (l : Lw) -> (op : Symbol) -> (k : Consumer) -> Consumer ! Checks
+untupled l op k =
+  if op.symPackage != "Prelude" then k
+  else case untupledShape op.symPath of
+    Nothing -> k
+    Just (ctor, reps, inOk) -> (case preludeCtor l ctor of
+      Nothing -> k
+      Just con ->
+        let fields = namedEach l "f" reps in
+        let kept = namedEach l "g" reps in
+        let made = PCon con (bndVars fields) in
+        let r = name l "r" in
+        if inOk then
+          (case (preludeCtor l "Ok", preludeCtor l "Err") of
+            (Just ok, Just err) ->
+              let t = name l "t" in
+              let e = name l "e" in
+              let inner = eitherTupled t fields kept con (PCon ok (made :: Nil)) (PVar r) k in
+              let arms = Arm { armCtor = Just err, armFields = bnd e QStr :: Nil, armBody = SCut (PVar r) k } :: Arm { armCtor = Just ok, armFields = bnd t QPtr :: Nil, armBody = inner } :: Nil in
+              KMuTilde (bnd r QPtr) (SCut (PVar r) (KCase arms))
+            _ -> k)
+        else KMuTilde (bnd r QPtr) (eitherTupled r fields kept con made (PVar r) k))
+
+-- `whole`, matched: the runtime's tuple made `gives` (what `k` is given in
+-- its place), or the constructor given on as it is.
+eitherTupled : (whole : String) -> (fields : List Bnd) -> (kept : List Bnd) -> (con : Symbol) -> (gives : Producer) -> (asIs : Producer) -> (k : Consumer) -> Statement
+eitherTupled whole fields kept con gives asIs k =
+  SCut (PVar whole) (KCase (Arm { armCtor = Nothing, armFields = fields, armBody = SCut gives k } :: Arm { armCtor = Just con, armFields = kept, armBody = SCut asIs k } :: Nil))
+
+untupledShape : (path : List String) -> Maybe (String, List Rep, Bool)
+untupledShape ("Net" :: "tcpAccept" :: Nil) = Just ("Pair", QI64 :: QStr :: Nil, True)
+untupledShape ("Terminal" :: "terminalSize" :: Nil) = Just ("Pair", QI64 :: QI64 :: Nil, False)
+untupledShape ("Terminal" :: "readKey" :: Nil) = Just ("TerminalEvent", QI64 :: QStr :: QI64 :: Nil, False)
+untupledShape path = Nothing
+
+namedEach : (l : Lw) -> (h : String) -> (reps : List Rep) -> List Bnd ! Checks
+namedEach l h Nil = Nil
+namedEach l h (r :: rest) = let x = name l h in bnd x r :: namedEach l h rest
+
 -- The rest of `native`: a native that is the runtime's primitive `op`.
 nativePrim : (l : Lw) -> (env : Env) -> (whole : Core) -> (u : Int) -> (nn : String) -> (args : List Core) -> (k : Consumer) -> (params : List Param) -> (op : String) -> (infoParams : Int) -> Statement ! Checks
 nativePrim l env whole u nn args k params op infoParams =
@@ -3994,7 +4039,7 @@ perform l env whole u info args wants k =
           let r = name l "r" in
           let thenS = applyArgs l env (PVar r) later Nil k in
           KMuTilde (bnd r QPtr) thenS) in
-      SPerform s ps kk)
+      SPerform s ps (untupled l s kk))
 
 opErasedParams : (toldT : List (Int, Int)) -> (i : Int) -> (n : Int) -> List Param
 opErasedParams toldT i n = if i >= n then Nil else (case findTold toldT i of
@@ -4953,7 +4998,8 @@ pushShow l sym x k body =
 -- The prelude's operations that are the runtime's, by name.
 nativeOps : List (String, String)
 nativeOps =
-  ("putStr", "Console.writeOutput") :: ("putErr", "Console.writeError") :: ("readLine", "Console.readLine") :: ("readExact", "Console.readExact") ::
+  ("putStr", "Console.writeOutput") :: ("putErr", "Console.writeError") :: ("readLine", "Console.readLine") ::
+  ("rawMode", "Console.rawMode") :: ("readKey", "Console.readKey") :: ("terminalSize", "Console.terminalSize") :: ("readExact", "Console.readExact") ::
   ("readToString", "Fs.readToString") :: ("readBytes", "Fs.readBytes") :: ("writeString", "Fs.writeString") :: ("writeBytes", "Fs.writeBytes") ::
   ("appendString", "Fs.appendString") :: ("removeFile", "Fs.removeFile") ::
   ("createDir", "Fs.createDir") :: ("createDirAll", "Fs.createDirAll") :: ("removeDir", "Fs.removeDir") :: ("removeDirAll", "Fs.removeDirAll") ::
@@ -4963,7 +5009,11 @@ nativeOps =
   ("removeEnv", "Process.removeEnv") :: ("isTerminal", "Process.isTerminal") :: ("ffiOpen", "Process.ffiOpen") :: ("ffiSymbol", "Process.ffiSymbol") ::
   ("ffiAlloc", "Process.ffiAlloc") :: ("ffiFree", "Process.ffiFree") :: ("ffiWriteInts", "Process.ffiWriteInts") :: ("ffiReadInts", "Process.ffiReadInts") ::
   ("ffiWriteFloats", "Process.ffiWriteFloats") :: ("ffiReadFloats", "Process.ffiReadFloats") :: ("ffiReadText", "Process.ffiReadText") ::
-  ("ffiFailure", "Process.ffiFailure") :: ("ffiCall", "Process.ffiCall") :: ("spawnCaptured", "Process.spawn") :: ("spawnInherited", "Process.status") ::
+  ("ffiFailure", "Process.ffiFailure") :: ("ffiCall", "Process.ffiCall") ::
+  ("tcpListen", "Net.tcpListen") :: ("tcpAccept", "Net.tcpAccept") :: ("tcpConnect", "Net.tcpConnect") :: ("tcpRead", "Net.tcpRead") ::
+  ("tcpWrite", "Net.tcpWrite") :: ("tcpClose", "Net.tcpClose") :: ("tcpTimeout", "Net.tcpTimeout") :: ("tcpLocalPort", "Net.tcpLocalPort") ::
+  ("netResolve", "Net.resolve") :: ("tlsConnect", "Net.tlsConnect") :: ("tlsAccept", "Net.tlsAccept") ::
+  ("spawnCaptured", "Process.spawn") :: ("spawnInherited", "Process.status") ::
   ("nextInt", "Random.nextInt") :: ("intBetween", "Random.intBetween") :: ("nextSeed", "Random.nextSeed") :: ("secureBytes", "Entropy.secureBytes") ::
   ("now", "Time.now") :: ("monotonic", "Time.monotonic") :: ("sleep", "Time.sleep") :: ("fail", "Test.fail") :: ("logAt", "Log.logAt") :: Nil
 
@@ -5246,25 +5296,33 @@ loweredDump ck0 = case loweredProgram ck0 of
 -- A checked program lowered to Cut.
 @pub
 loweredProgram : (ck0 : Checked) -> Outcome ! Checks
-loweredProgram ck0 = case prepared ck0 of
+loweredProgram ck0 = loweredMarked ck0 Nothing
+
+-- The same, with `mark` written in front of the answer, so that whoever
+-- runs it can tell the answer from what the program printed before it, and
+-- what it writes as it exits of its own accord marked (`lower_marked`):
+-- what is run on Glade.
+@pub
+loweredMarked : (ck0 : Checked) -> (mark : Maybe String) -> Outcome ! Checks
+loweredMarked ck0 mark = case prepared ck0 of
   Nothing -> OText "(no expression)"
   Just (ck, program, live) ->
     let ty = newTyper ck.ckTc ck.ckCtx in
     let learned = Learned { lnWants = newRef M.empty, lnKnown = newRef M.empty, lnCopies = newRef M.empty, lnAgain = newRef False } in
-    roundsFrom ck ty learned program live 0
+    roundsFrom ck ty learned program live mark 0
 
-roundsFrom : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (i : Int) -> Outcome ! Checks
-roundsFrom ck ty learned program live i =
+roundsFrom : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (mark : Maybe String) -> (i : Int) -> Outcome ! Checks
+roundsFrom ck ty learned program live mark i =
   if i >= rounds then OText "(not lowered)\nwhat the program's local functions use could not be worked out: this is not lowered yet"
   else
-    let out = lowerOnce ck ty learned program live in
+    let out = lowerOnce ck ty learned program live mark in
     if getRef learned.lnAgain then
       let _ = setRef learned.lnAgain False in
-      roundsFrom ck ty learned program live (i + 1)
+      roundsFrom ck ty learned program live mark (i + 1)
     else out
 
-lowerOnce : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> Outcome ! Checks
-lowerOnce ck ty learned program live =
+lowerOnce : (ck : Checked) -> (ty : Typer) -> (learned : Learned) -> (program : Core) -> (live : Map Int Bool) -> (mark : Maybe String) -> Outcome ! Checks
+lowerOnce ck ty learned program live mark =
   let recs = liveRecs ck.ckRecDefs live M.empty in
   let l = Lw {
     lwTy = ty, lwCk = ck, lwPackage = "Main", lwToplevel = ck.ckToplevel,
@@ -5290,7 +5348,7 @@ lowerOnce ck ty learned program live =
   (case toplevels l env1 program whole ck.ckToplevel of
     (env, c) ->
       let _ = recDefs l (M.toList (getRef l.lwRecs)) in
-      entryOf l env c program)
+      entryOf l env c program mark)
 
 showIntOf : (ck : Checked) -> Maybe Int
 showIntOf ck = findShowInt (M.toList ck.ckSymbols)
@@ -5346,11 +5404,18 @@ recDefs l ((u, d) :: rest) =
 
 -- The entry: the program's expression, written out as the REPL writes it,
 -- given to `halt`.
-entryOf : (l : Lw) -> (env : Env) -> (c : Core) -> (program : Core) -> Outcome ! Checks
-entryOf l env c program =
+entryOf : (l : Lw) -> (env : Env) -> (c : Core) -> (program : Core) -> (mark : Maybe String) -> Outcome ! Checks
+entryOf l env c program mark =
   let k = name l "k" in
   let shown = (case l.lwCk.ckBodyType of
-    Just t -> if l.lwCk.ckRanMain then Nothing else showAnswer l env.eScope (Y.evalType l.lwTy env.eScope t) (KVar k)
+    Just t -> if l.lwCk.ckRanMain then Nothing else
+      let tv = Y.evalType l.lwTy env.eScope t in
+      let kAnswer = (case mark of
+        Just m ->
+          let s = name l "s" in
+          KMuTilde (bnd s QStr) (SPrim concatName (primArgs concatName (PStr m :: PVar s :: Nil)) (KVar k :: Nil))
+        Nothing -> KVar k) in
+      showAnswer l env.eScope tv kAnswer
     Nothing -> Nothing) in
   let answer = (case shown of { Just x -> True; Nothing -> False }) in
   let kEntry = (case shown of { Just (r, sk) -> sk; Nothing -> KVar k }) in
@@ -5361,14 +5426,22 @@ entryOf l env c program =
   let aborts = (case preludeOp l "abort" of
     Just (abort, e) -> if mentions c abort or anyRecMentions (M.values (getRef l.lwRecs)) abort or letsMention program (V.lengthL l.lwToplevel) abort then Just abort else Nothing
     Nothing -> Nothing) in
-  let body = (case aborts of
+  -- when run (marked), what the entry hands on goes through `b`, so that
+  -- a handler of `exit` can go round it once it is known whether the
+  -- program exits (`exitMarked`)
+  let exitB = (case mark of { Just m -> Just (name l "b"); Nothing -> Nothing }) in
+  let kInner = (case exitB of { Just b -> KVar b; Nothing -> kEntry }) in
+  let body1 = (case aborts of
     Just abort ->
       let b = name l "b" in
       let body0 = term l env c (KVar b) in
       let r = repOf l env c in
       let _ = setRef l.lwHandledByEntry (Just abort) in
-      abortHandler l abort b body0 r kEntry
-    Nothing -> term l env c kEntry) in
+      abortHandler l abort b body0 r kInner
+    Nothing -> term l env c kInner) in
+  let body = (case exitB of
+    Just b -> exitMarked l b body1 (repOf l env c) kEntry
+    Nothing -> body1) in
   let _ = pushDef l (Def { dfSymbol = entry, dfRepVars = Nil, dfEffectVars = Nil, dfParams = Nil, dfConts = k :: Nil, dfRow = Nothing, dfBody = body }) in
   let p = declarations l entry answer in
   case getRef l.lwUnsup of
@@ -5382,6 +5455,48 @@ entryOf l env c program =
           Nil -> OCut p
           wrongs -> OText ("(not lowered)\n" ++ S.join "; " wrongs ++ ": this is the compiler's mistake, and not the program's"))
       es -> OText ("(not lowered)\n" ++ S.join "\n" es))
+
+-- What a program run marked writes on standard output just before it
+-- exits of its own accord (`EXIT_MARK`).
+@pub
+exitMark : String
+exitMark = charString (charFromCode 31)
+
+-- What a program run marked writes in front of its answer
+-- (`runtime::ANSWER_MARK`).
+@pub
+answerMark : String
+answerMark = charString (charFromCode 30)
+
+-- `body`, sending its value to `b`, under a handler of the prelude's
+-- `exit` that first writes `exitMark` on standard output, when the program
+-- performs it (`exit_marked`): whoever runs it can then tell a program
+-- that exits from one its runtime stops. A program that never exits gets
+-- no handler: `b` is bound round `body`.
+exitMarked : (l : Lw) -> (b : String) -> (body : Statement) -> (r : Rep) -> (k : Consumer) -> Statement ! Checks
+exitMarked l b body r k =
+  let unhandled = SCut (PMu b body) k in
+  case (preludeOp l "exit", preludeOp l "putStr") of
+    (Just (exit, process), Just (putStr, console)) ->
+      if M.member exit (getRef l.lwPerformed) then
+        (case (symbol l exit, symbol l putStr) of
+          (Just exitS, Just putStrS) ->
+            let _ = setRef l.lwPerformed (M.insert putStr True (getRef l.lwPerformed)) in
+            let _ = setRef l.lwEffects (M.insert console True (M.insert process True (getRef l.lwEffects))) in
+            let code = name l "code" in
+            let rv = name l "r" in
+            let kc = name l "k" in
+            let u = name l "u" in
+            let w = name l "u" in
+            let thenExit = SPerform exitS (PVar code :: Nil) (KMuTilde (bnd w QUnit) (SCut (PVar w) (KVar kc))) in
+            let clauseBody = SPerform putStrS (PStr exitMark :: Nil) (KMuTilde (bnd u QUnit) thenExit) in
+            let clause = K.Clause { clOp = exitS, clParams = bnd code QI64 :: Nil, clResumption = rv, clCont = kc, clBody = clauseBody } in
+            let x = name l "x" in
+            let kr = name l "k" in
+            SHandle (K.Handler { hdClauses = clause :: Nil, hdRet = (bnd x r, kr, SCut (PVar x) (KVar kr)), hdBodyCont = b, hdBody = body, hdCont = k })
+          _ -> unhandled)
+      else unhandled
+    _ -> unhandled
 
 letsMention : (c : Core) -> (n : Int) -> (u : Int) -> Bool ! Div
 letsMention c n u = if n <= 0 then False else (case c of

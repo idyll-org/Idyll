@@ -488,35 +488,64 @@ pub fn merge(parts: Vec<CompiledPackage>) -> CompiledPackage {
         let body = p.body.as_ref().map(|(b, ty)| (relocate(p.base + p.lets.len(), b), zonk(&p, ty)));
         let instance_fields: Vec<_> =
             p.instance_fields.iter().map(|(u, fs)| (*u, fs.iter().map(|f| f.as_ref().map(|c| zonk(&p, c))).collect())).collect();
-        let names = &p.names;
-        out.names.modules.extend(names.modules.iter().cloned());
-        out.names.exports.extend(names.exports.iter().cloned());
-        out.exports.extend(p.exports.iter().cloned());
-        out.names.types.extend(names.types.iter().cloned());
-        out.names.effect_ops.extend(names.effect_ops.iter().cloned());
-        out.names.fields.extend(names.fields.iter().cloned());
-        out.names.defaults.extend(names.defaults.iter().cloned());
-        out.names.supers.extend(names.supers.iter().cloned());
-        out.names.methods.extend(names.methods.iter().cloned());
-        out.uniques = out.uniques.start.min(p.uniques.start)..out.uniques.end.max(p.uniques.end);
-        out.constants.extend(p.constants.iter().cloned());
-        out.ctors.extend(p.ctors.iter().cloned());
-        out.datas.extend(p.datas.iter().cloned());
-        out.positive_params.extend(p.positive_params.iter().cloned());
-        out.seqs.extend(p.seqs.iter().cloned());
-        out.effects.extend(p.effects.iter().cloned());
-        out.ops.extend(p.ops.iter().cloned());
-        out.natives.extend(p.natives.iter().cloned());
+        // Every field is named, with no `..`, so that one added to either
+        // struct can't be left out of the merge unnoticed.
+        let CompiledPackage {
+            name: _, // the first part's
+            base: _, // the first part's: the later parts' code is moved after it
+            meta_solutions: _, // solved away
+            lets: _, // relocated above
+            rec_defs: _, // relocated above
+            body: _, // relocated above
+            instance_fields: _, // zonked above
+            uniques,
+            names,
+            constants,
+            ctors,
+            datas,
+            positive_params,
+            seqs,
+            effects,
+            ops,
+            natives,
+            main,
+            symbols,
+            hints,
+            traits,
+            fixities,
+            exports,
+            embedded,
+        } = &p;
+        let hir::PackageNames { modules, exports: name_exports, types, effect_ops, fields, defaults, supers, methods, match_patterns } = names;
+        out.names.modules.extend(modules.iter().cloned());
+        out.names.exports.extend(name_exports.iter().cloned());
+        out.exports.extend(exports.iter().cloned());
+        out.names.types.extend(types.iter().cloned());
+        out.names.effect_ops.extend(effect_ops.iter().cloned());
+        out.names.fields.extend(fields.iter().cloned());
+        out.names.defaults.extend(defaults.iter().cloned());
+        out.names.supers.extend(supers.iter().cloned());
+        out.names.methods.extend(methods.iter().cloned());
+        out.names.match_patterns.extend(match_patterns.iter().copied());
+        out.uniques = out.uniques.start.min(uniques.start)..out.uniques.end.max(uniques.end);
+        out.constants.extend(constants.iter().cloned());
+        out.ctors.extend(ctors.iter().cloned());
+        out.datas.extend(datas.iter().cloned());
+        out.positive_params.extend(positive_params.iter().cloned());
+        out.seqs.extend(seqs.iter().cloned());
+        out.effects.extend(effects.iter().cloned());
+        out.ops.extend(ops.iter().cloned());
+        out.natives.extend(natives.iter().cloned());
         out.lets.extend(lets);
         out.rec_defs.extend(rec_defs);
         out.body = body;
-        out.main = p.main;
-        out.symbols.extend(p.symbols.iter().cloned());
-        out.hints.extend(p.hints.iter().copied());
-        out.traits.extend(p.traits.iter().copied());
+        out.main = *main;
+        out.symbols.extend(symbols.iter().cloned());
+        out.hints.extend(hints.iter().copied());
+        out.traits.extend(traits.iter().copied());
         out.instance_fields.extend(instance_fields);
-        out.fixities.extend(p.fixities.iter().cloned());
-        out.embedded.extend(p.embedded.iter().cloned());
+        out.fixities.extend(fixities.iter().cloned());
+        out.embedded.extend(embedded.iter().cloned());
     }
     out.symbols.sort();
     out

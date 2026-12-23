@@ -74,6 +74,10 @@ fn programs() -> Vec<(String, String)> {
     let repo = repo();
     let mut files = Vec::new();
     idl_files(&repo.join("boot"), &mut files);
+    // (but `StdSources.idl`, which is Std's sources and the prelude read in
+    // with `includeStr`, by paths from boot/src: read anywhere else, as each
+    // side reads a program, they are other files or none)
+    files.retain(|f| !f.ends_with("StdSources.idl"));
     files.sort();
     for f in files {
         let name = f.strip_prefix(&repo).unwrap_or(&f).to_string_lossy().replace(['/', '\\'], "-");
@@ -2306,6 +2310,37 @@ fn boot_finds_workspaces_as_the_driver_does() {
 fn boot_resolves_packages_as_the_driver_does() {
     let t = DriverTree::new("resolve");
     agree_on(boot(), &["resolve"], &[], &driver::resolve_cases(&t.dir, &t.repo), driver::resolve_case, trimmed);
+}
+
+/// What a build compiles to, held to the driver's (`pipeline::build`, then
+/// `lower_compiled` as `idyll build --emit cut` lowers it): the Cut of the
+/// program the root package is, byte for byte, or what stopped it, for a
+/// build of every package of the driver's tests' tree, every example of
+/// the repository and every benchmark. Std is compiled once, with the
+/// platform alone, every package after it against what its dependencies
+/// compiled to, a package of several parts a part at a time. What boot/
+/// does not do yet (a git dependency, a macro or derive written in Idyll,
+/// `@export`) is counted, `(unsupported ..)`.
+#[test]
+fn boot_builds_as_the_driver_does() {
+    let t = DriverTree::new("cut");
+    let cases = driver::cut_cases(&t.dir, &repo());
+    agree_on(boot(), &["cut"], &[], &cases, driver::cut_case, trimmed);
+}
+
+/// What a build does when it is run on Glade, held to what `idyll run`
+/// shows (the Cut lowered marked, run by Glade, its answer and its exit
+/// told from what it printed): what it printed, its answer, its status, for
+/// every example of the repository and every benchmark but `bytes`, which
+/// runs for minutes on Glade.
+#[test]
+fn boot_runs_as_the_driver_does() {
+    let t = DriverTree::new("run");
+    let mut cases = driver::tree_run_cases(&t.dir);
+    cases.extend(driver::repo_cases(&t.dir, &repo()).into_iter().filter(|(name, _)| !name.contains("bench-bytes")));
+    // (what the harness reads of boot/'s dump starts at its first line that
+    // says something: a program that prints a line break first is read so)
+    agree_on(boot(), &["runcase"], &[], &cases, |text| driver::run_case(text, &[]), |d| trimmed(d).trim_start_matches('\n').to_string());
 }
 
 /// The driver's cases and what the driver makes of each, written to

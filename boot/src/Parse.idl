@@ -415,6 +415,69 @@ declaredOps src toks j f table =
       let table2 = (case builtin op of { Just own -> table; Nothing -> (case lookupFixity op table of { Just before -> table; Nothing -> appendFix table (op, f) }) }) in
       if kindAt next == KComma then declaredOps src toks (next + 1) f table2 else table2
 
+-- Every fixity a file's tokens (laid out) declare, in order, the language's
+-- own operators' and repeats among them (`fixity::declared`): what a
+-- package's table is made of, with what it depends on declares.
+@pub
+declaredEach : (src : String) -> (toks : Vector Tok) -> List (String, Fixity) ! Div
+declaredEach src toks = eachFrom src toks 0 Nil
+
+eachFrom : (src : String) -> (toks : Vector Tok) -> (i : Int) -> (acc : List (String, Fixity)) -> List (String, Fixity) ! Div
+eachFrom src toks i acc = case V.get toks i of
+  Nothing -> reverseFix acc Nil
+  Just t ->
+    let w = stringSlice src t.start t.stop in
+    let starts = i == 0 or (case V.get toks (i - 1) of { Just p -> elemKind p.kind (KVLBrace :: KVSemi :: KLBrace :: KSemi :: Nil); Nothing -> False }) in
+    case (if t.kind == KLower and starts then fixityKeyword w else Nothing) of
+      Nothing -> eachFrom src toks (i + 1) acc
+      Just assoc -> case levelAt src toks (i + 1) of
+        Nothing -> eachFrom src toks (i + 1) acc
+        Just level -> eachFrom src toks (i + 1) (eachOps src toks (i + 2) (Fixity assoc level) acc)
+
+eachOps : (src : String) -> (toks : Vector Tok) -> (j : Int) -> (f : Fixity) -> (acc : List (String, Fixity)) -> List (String, Fixity) ! Div
+eachOps src toks j f acc =
+  let kindAt = \(k : Int) -> case V.get toks k of { Just t -> t.kind; Nothing -> KNewline } in
+  let opText = \(t : Tok) -> if t.kind == KBacktick then stringSlice src (t.start + 1) (t.stop - 1) else stringSlice src t.start t.stop in
+  let found =
+        if isOperatorKind (kindAt j) then (case V.get toks j of { Just t -> Just (opText t, j + 1); Nothing -> Nothing })
+        else if kindAt j == KLParen and isOperatorKind (kindAt (j + 1)) and kindAt (j + 2) == KRParen then (case V.get toks (j + 1) of { Just t -> Just (opText t, j + 3); Nothing -> Nothing })
+        else Nothing in
+  case found of
+    Nothing -> acc
+    Just (op, next) -> if kindAt next == KComma then eachOps src toks (next + 1) f ((op, f) :: acc) else (op, f) :: acc
+
+reverseFix : (xs : List (String, Fixity)) -> (acc : List (String, Fixity)) -> List (String, Fixity)
+reverseFix Nil acc = acc
+reverseFix (x :: rest) acc = reverseFix rest (x :: acc)
+
+sameFixity : (a : Fixity) -> (b : Fixity) -> Bool
+sameFixity (Fixity x l) (Fixity y m) = l == m and (case (x, y) of
+  (ALeft, ALeft) -> True
+  (ARight, ARight) -> True
+  (ANone, ANone) -> True
+  _ -> False)
+
+-- The table of what a package's files and dependencies declare
+-- (`fixity::table`): the first of each operator's that is not the
+-- language's own; and whether any is wrong, a fixity of the language's own
+-- changed or two that disagree.
+@pub
+fixityTable : (ds : List (String, Fixity)) -> (List (String, Fixity), Bool)
+fixityTable ds = tableFrom ds Nil False
+
+tableFrom : (ds : List (String, Fixity)) -> (table : List (String, Fixity)) -> (bad : Bool) -> (List (String, Fixity), Bool)
+tableFrom Nil table bad = (table, bad)
+tableFrom ((op, f) :: rest) table bad = case builtin op of
+  Just own -> tableFrom rest table (bad or (if sameFixity own f then False else True))
+  Nothing -> (case lookupFixity op table of
+    Just before -> tableFrom rest table (bad or (if sameFixity before f then False else True))
+    Nothing -> tableFrom rest (appendFix table (op, f)) bad)
+
+-- The operators of the language's own: none of them a package's.
+@pub
+builtinFixity : (op : String) -> Bool
+builtinFixity op = case builtin op of { Just f -> True; Nothing -> False }
+
 appendFix : (table : List (String, Fixity)) -> (x : (String, Fixity)) -> List (String, Fixity)
 appendFix Nil x = x :: Nil
 appendFix (y :: rest) x = y :: appendFix rest x
