@@ -31,7 +31,12 @@ mapSnd : {a b c : Type} -> (f : (y : b) -> c ! e) -> (p : (a, b)) -> (a, c) ! e
 mapSnd f (x, y) = (x, f y)
 
 @pub
-mapBoth : {a b c d : Type} -> (f : (x : a) -> c ! e) -> (g : (y : b) -> d ! e) -> (p : (a, b)) -> (c, d) ! e
+mapBoth
+   : {a b c d : Type}
+  -> (f : (x : a) -> c ! e)
+  -> (g : (y : b) -> d ! e)
+  -> (p : (a, b))
+  -> (c, d) ! e
 mapBoth f g (x, y) = (f x, g y)
 
 -- A function of a pair, as a function of two arguments.

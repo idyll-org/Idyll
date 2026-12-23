@@ -40,18 +40,20 @@ size (Node l x r) = 1 + size l + size r
 @pub
 insert : {a : Type} -> {auto o : Ord a} -> (x : a) -> (s : Set a) -> Set a
 insert x Leaf = Node Leaf x Leaf
-insert x (Node l y r) = case compare x y of
-  Less -> Node (insert x l) y r
-  Greater -> Node l y (insert x r)
-  Equal -> Node l y r
+insert x (Node l y r) =
+  case compare x y of
+    Less -> Node (insert x l) y r
+    Greater -> Node l y (insert x r)
+    Equal -> Node l y r
 
 @pub
 member : {a : Type} -> {auto o : Ord a} -> (x : a) -> (s : Set a) -> Bool
 member x Leaf = False
-member x (Node l y r) = case compare x y of
-  Less -> member x l
-  Greater -> member x r
-  Equal -> True
+member x (Node l y r) =
+  case compare x y of
+    Less -> member x l
+    Greater -> member x r
+    Equal -> True
 
 @pub
 minElem : {a : Type} -> {auto o : Ord a} -> (s : Set a) -> Maybe a
@@ -75,17 +77,19 @@ deleteMin (Node l@(Node ll lx lr) x r) = Node (deleteMin l) x r
 joined : {a : Type} -> {auto o : Ord a} -> (l : Set a) -> (r : Set a) -> Set a
 joined Leaf r = r
 joined l Leaf = l
-joined l r = case minElem r of
-  Nothing -> l
-  Just m -> Node l m (deleteMin r)
+joined l r =
+  case minElem r of
+    Nothing -> l
+    Just m -> Node l m (deleteMin r)
 
 @pub
 delete : {a : Type} -> {auto o : Ord a} -> (x : a) -> (s : Set a) -> Set a
 delete x Leaf = Leaf
-delete x (Node l y r) = case compare x y of
-  Less -> Node (delete x l) y r
-  Greater -> Node l y (delete x r)
-  Equal -> joined l r
+delete x (Node l y r) =
+  case compare x y of
+    Less -> Node (delete x l) y r
+    Greater -> Node l y (delete x r)
+    Equal -> joined l r
 
 -- Every element, ascending.
 @pub

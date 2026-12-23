@@ -126,3 +126,27 @@ There a continuation lived on the machine stack, calls were `call` and
 `contention`). Its `run.sh` builds each ahead of time for Glade and for
 Silo, and times it. `docs/BENCHMARKS.md` gives the results, and what in
 Idyll's Cut makes it slow where it is slow.
+
+## The language server
+
+`lsp/std.py` times `idyll lsp` on a file of Std, which is a package of 68
+modules, analysed whole each time one changes:
+
+    python3 bench/lsp/std.py target/release/idyll lib/Std/src/Collections/Vector.idl 140 11 3
+
+The cloud's Linux machine (4 cores), 2026-12-23, compiled Std already kept
+in `$IDYLL_HOME/cache`. Seconds.
+
+| | first answers on opening | a hover after an edit |
+| --- | ---: | ---: |
+| before | 30.1 | 20.4 |
+| after | 2.6 | 2.6 |
+
+Nearly all of the time was the checker's: it is copied whole to try each
+meaning of an overloaded name and each instance a search finds, and its
+metas, the type of every node and its tables of the package's names were
+copied with it, so that checking `N` definitions cost `N²`. They are shared
+now until a copy changes them (`persistent::PVec`, `persistent::Shared`).
+Checking Std whole went from 20 s to 2 s; compiling it, part by part, from 10
+s to 7.
+

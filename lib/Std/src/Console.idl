@@ -74,29 +74,40 @@ prompt message = let u = print message in readLine ()
 -- The next line, or `fallback` at the end of the input.
 @pub
 readLineOr : (fallback : String) -> String ! Console
-readLineOr fallback = case readLine () of
-  Just line -> line
-  Nothing -> fallback
+readLineOr fallback =
+  case readLine () of
+    Just line -> line
+    Nothing -> fallback
 
 -- The next line with the space around it taken off, which is nearly always
 -- what is wanted of a person typing: `rock ` is no other answer than
 -- `rock`.
 @pub
 readWord : () -> Maybe String ! Console
-readWord u = case readLine () of
-  Just line -> Just (S.trim line)
-  Nothing -> Nothing
+readWord u =
+  case readLine () of
+    Just line -> Just (S.trim line)
+    Nothing -> Nothing
 
 -- Asked until the answer parses: `Nothing` from `parse` is answered with
 -- `retry`, and the question put again. `Nothing` only once the input ends,
 -- so a file piped in cannot keep it asking for ever.
 @pub
-promptUntil : {a b c : Type} -> Display a => Display b => (message : [] a) -> (retry : [] b) -> (parse : (line : String) -> Maybe c ! Console) -> Maybe c ! {Console, Div}
-promptUntil message retry parse = case prompt message of
-  Nothing -> Nothing
-  Just line -> case parse (S.trim line) of
-    Just x -> Just x
-    Nothing -> let u = println retry in promptUntil message retry parse
+promptUntil
+   : {a b c : Type}
+  -> Display a
+  => Display b
+  => (message : [] a)
+  -> (retry : [] b)
+  -> (parse : (line : String) -> Maybe c ! Console)
+  -> Maybe c ! {Console, Div}
+promptUntil message retry parse =
+  case prompt message of
+    Nothing -> Nothing
+    Just line ->
+      case parse (S.trim line) of
+        Just x -> Just x
+        Nothing -> let u = println retry in promptUntil message retry parse
 
 -- Every line still to come, in order. Nothing says when the input will end,
 -- so it may not, as far as the checker can see: hence `Div`.
@@ -105,16 +116,18 @@ readAll : () -> Vector String ! {Console, Div}
 readAll u = readAllFrom V.empty
 
 readAllFrom : (acc : Vector String) -> Vector String ! {Console, Div}
-readAllFrom acc = case readLine () of
-  Nothing -> acc
-  Just line -> readAllFrom (V.pushBack acc line)
+readAllFrom acc =
+  case readLine () of
+    Nothing -> acc
+    Just line -> readAllFrom (V.pushBack acc line)
 
 -- Every line until the input ends, as a list.
 @pub
 readLines : () -> List String ! {Console, Div}
-readLines u = case readLine () of
-  Nothing -> Nil
-  Just line -> line :: readLines ()
+readLines u =
+  case readLine () of
+    Nothing -> Nil
+    Just line -> line :: readLines ()
 
 -- Every line still to come, as one string, each line with a newline after
 -- it: the input as it was, except that a `\r\n` is a `\n`, and the last
@@ -124,9 +137,10 @@ readText : () -> String ! {Console, Div}
 readText u = S.concatAll (linesEnded ())
 
 linesEnded : () -> List String ! {Console, Div}
-linesEnded u = case readLine () of
-  Nothing -> Nil
-  Just line -> (line ++ "\n") :: linesEnded ()
+linesEnded u =
+  case readLine () of
+    Nothing -> Nil
+    Just line -> (line ++ "\n") :: linesEnded ()
 
 -- --- handling ----------------------------------------------------------------
 
@@ -134,17 +148,26 @@ linesEnded u = case readLine () of
 -- they are used up every `readLine` answers `Nothing`. What it writes goes
 -- on to the console there is.
 @pub
-withInput : {a : Type} -> (lines : Vector String) -> (body : (u : ()) -> a ! {Console | e}) -> a ! {Console | e}
+withInput
+   : {a : Type}
+  -> (lines : Vector String)
+  -> (body : (u : ()) -> a ! {Console | e})
+  -> a ! {Console | e}
 withInput lines body = fed lines body 0
 
 -- (each clause a function of the next line's place, as `State`'s are of
 -- the state)
-fed : {a : Type} -> (lines : Vector String) -> (body : (u : ()) -> a ! {Console | e}) -> ((next : Int) -> a ! {Console | e}) ! {Console | e}
-fed lines body = handle body () with
-  return x -> \(next : Int) -> x
-  putStr s k -> \(next : Int) -> let u = putStr s in k () next
-  putErr s k -> \(next : Int) -> let u = putErr s in k () next
-  readLine u k -> \(next : Int) -> k (V.get lines next) (next + 1)
+fed
+   : {a : Type}
+  -> (lines : Vector String)
+  -> (body : (u : ()) -> a ! {Console | e})
+  -> ((next : Int) -> a ! {Console | e}) ! {Console | e}
+fed lines body =
+  handle body () with
+    return x -> \(next : Int) -> x
+    putStr s k -> \(next : Int) -> let u = putStr s in k () next
+    putErr s k -> \(next : Int) -> let u = putErr s in k () next
+    readLine u k -> \(next : Int) -> k (V.get lines next) (next + 1)
 
 -- `body` run with what it writes kept rather than written: what it gives,
 -- and the text. What it reads it reads from the console there is, so this
@@ -153,12 +176,16 @@ fed lines body = handle body () with
 withOutput : {a : Type} -> (body : (u : ()) -> a ! {Console | e}) -> (a, String) ! {Console | e}
 withOutput body = collected body ""
 
-collected : {a : Type} -> (body : (u : ()) -> a ! {Console | e}) -> ((written : [1] String) -> (a, String) ! {Console | e}) ! {Console | e}
-collected body = handle body () with
-  return x -> \(written : String) -> (x, written)
-  putStr s k -> \(written : String) -> k () (written ++ s)
-  putErr s k -> \(written : String) -> let u = putErr s in k () written
-  readLine u k -> \(written : String) -> k (readLine ()) written
+collected
+   : {a : Type}
+  -> (body : (u : ()) -> a ! {Console | e})
+  -> ((written : [1] String) -> (a, String) ! {Console | e}) ! {Console | e}
+collected body =
+  handle body () with
+    return x -> \(written : String) -> (x, written)
+    putStr s k -> \(written : String) -> k () (written ++ s)
+    putErr s k -> \(written : String) -> let u = putErr s in k () written
+    readLine u k -> \(written : String) -> k (readLine ()) written
 
 -- `body` run with the bytes of `input` as what `readExact` reads, so that it
 -- reads no real input: each read takes the next so many, and once fewer than
@@ -168,9 +195,18 @@ withStdin : {a : Type} -> (input : String) -> (body : (u : ()) -> a ! {Stdin | e
 withStdin input body = bytesFed input body 0
 
 -- (each clause a function of where the next read starts)
-bytesFed : {a : Type} -> (input : String) -> (body : (u : ()) -> a ! {Stdin | e}) -> ((at : Int) -> a ! e) ! e
-bytesFed input body = handle body () with
-  return x -> \(at : Int) -> x
-  readExact n k -> \(at : Int) ->
-    let end = S.byteLength input in
-    if n >= 0 and at + n <= end then k (Just (S.slice input at (at + n))) (at + n) else k Nothing end
+bytesFed
+   : {a : Type}
+  -> (input : String)
+  -> (body : (u : ()) -> a ! {Stdin | e})
+  -> ((at : Int) -> a ! e) ! e
+bytesFed input body =
+  handle body () with
+    return x -> \(at : Int) -> x
+    readExact n k ->
+      \(at : Int) ->
+        let
+          end = S.byteLength input
+        in if n >= 0 and at + n <= end
+          then k (Just (S.slice input at (at + n))) (at + n)
+          else k Nothing end
