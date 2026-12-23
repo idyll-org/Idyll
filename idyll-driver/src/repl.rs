@@ -6,8 +6,18 @@
 //! runs on Glade, Idyll's bytecode VM, as every Idyll program does: it is
 //! lowered to Cut and handed to `glade run`.  Idyll adds proof search (`:prove`, and `?` in the finder) and
 //! `:ir`, a pop-up of what a block of code is at each stage of the compiler.
+//!
+//! Each entry is compiled on its own, against the entries kept before it
+//! (see [`Session`]).  `idyll repl` started inside a package reads the
+//! package, with what it depends on, and compiles every entry against it
+//! too: its root module's definitions, its modules (`Syntax.Expr`) and what
+//! the root `use`s are in scope.  When one of its files changes the package
+//! is read again before the next entry (or at once, with `:reload`), and
+//! the definitions typed so far are entered again, those that no longer
+//! check being dropped with what is wrong with them.
 
 use idyll::complete;
+use idyll::live::{self, Live};
 use idyll::find::{Decl, Index};
 use idyll::finder::{self, Catalog};
 use crate::tour::{self, Section, STEPS};
@@ -25,6 +35,7 @@ use rustyline::{
 };
 use std::borrow::Cow;
 use std::io::IsTerminal;
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
@@ -42,7 +53,8 @@ const LOGO: &str = r"    ____    __      ____
 /// The commands, for the banner and `:help`.
 const COMMANDS: &[(&str, &str)] = &[
     (":t <expr>", "type-check without running (:type)"),
-    (":module", "list what is defined so far (:browse)"),
+    (":module [<module>]", "list what is defined so far, or what a module of the package declares (:browse)"),
+    (":reload", "read the package again, keeping what was defined since (:r); done by itself when a file changes"),
     (":goals", "the goals (?name) left in what is defined so far, each with its type and what is in scope"),
     (":find <query>", "search by name, or by a type like  Int -> String"),
     (":prove <type>", "look for a term of a type: proof search"),
@@ -58,7 +70,7 @@ const COMMANDS: &[(&str, &str)] = &[
 
 /// Every command's name, for completion.
 const COMMAND_NAMES: &[&str] = &[
-    ":t", ":type", ":module", ":browse", ":goals", ":find", ":prove", ":ir", ":time", ":reset",
+    ":t", ":type", ":module", ":browse", ":reload", ":r", ":goals", ":find", ":prove", ":ir", ":time", ":reset",
     ":tour", ":next", ":back", ":try", ":help", ":quit",
 ];
 
@@ -368,10 +380,17 @@ pub struct Repl {
     needs: Arc<Mutex<Vec<String>>>,
     /// whether a pop-up can be shown: stdout is a terminal
     tui: bool,
+    /// the package the REPL is inside, if it was started in one
+    live: Option<Live>,
+    /// what to say once the banner is up
+    notice: Vec<String>,
 }
 
 impl Repl {
-    pub fn new(opts: &Options, cut: bool) -> Repl {
+    /// A REPL inside a package, read already (see [`live::load`]), whose
+    /// check was `checked`: one with errors is not entered, and the REPL
+    /// starts without it.
+    pub fn new(opts: &Options, cut: bool, package: Option<(Live, pipeline::Output)>) -> Repl {
         let mut repl = Repl {
             opts: *opts,
             cut,
@@ -386,17 +405,116 @@ impl Repl {
             pending: None,
             needs: Arc::default(),
             tui: std::io::stdout().is_terminal(),
+            live: None,
+            notice: Vec::new(),
         };
+        if let Some((live, checked)) = package {
+            if checked.has_errors() {
+                repl.notice.push(package_errors(&live, checked, opts.style));
+                repl.notice.push(repl.paint.dim(&format!(
+                    "({} has errors, so the REPL starts without it; it is read again once a file changes)",
+                    live.name()
+                )));
+                // (watched still: fixing it brings it in)
+                repl.live = Some(live);
+            } else {
+                repl.session = Session::in_package(live.loaded.clone());
+                repl.live = Some(live);
+            }
+        }
         repl.refresh();
         repl
+    }
+
+    /// Whether the session is inside its package: it may not be, when the
+    /// package did not check as the REPL started.
+    fn inside(&self) -> bool {
+        self.session.package().is_some()
+    }
+
+
+    /// What the banner says of the package the REPL is in.
+    fn loaded_line(&self) -> Option<String> {
+        let live = self.live.as_ref()?;
+        let others: Vec<String> = live.modules().into_iter().map(|(path, _)| path).filter(|p| !p.is_empty()).collect();
+        let root = live.modules().first().map_or(String::new(), |(_, f)| live.shown(Path::new(f)));
+        let mut line = format!("  {} {} ({root}): what its root module defines and uses is in scope", self.paint.strong("Package"), live.name());
+        if !others.is_empty() {
+            line.push_str(&format!(", and its modules {} by name", others.join(", ")));
+        }
+        if let Some(body) = self.session.package().and_then(|p| p.left_out()) {
+            let first = body.lines().next().unwrap_or("");
+            line.push_str(&format!("\n  (without the expression its root ends in, `{first}`)"));
+        }
+        Some(line)
+    }
+
+    /// Read the package again if its files changed since it was read (or
+    /// whatever they are, with `force`), and enter what was defined since
+    /// into it again.
+    fn reload(&mut self, force: bool) {
+        let Some(live) = &self.live else {
+            if force {
+                println!("{}", self.paint.dim("(there is no package to read again: `idyll repl` inside one reads it)"));
+            }
+            return;
+        };
+        let changed = live.changed();
+        if changed.is_empty() && !force {
+            return;
+        }
+        let what: Vec<String> = changed.iter().map(|f| live.shown(f)).collect();
+        let dir = live.dir.clone();
+        match live::load(&dir, &self.opts) {
+            Err(why) => {
+                println!("{}", self.paint.dim(&format!("(could not read the package again: {why})")));
+                if let Some(live) = &mut self.live {
+                    live.seen();
+                }
+            }
+            Ok((fresh, checked)) if checked.has_errors() => {
+                println!("{}", package_errors(&fresh, checked, self.opts.style));
+                let keeping = if self.inside() { "the version that last checked is kept" } else { "the REPL carries on without it" };
+                println!("{}", self.paint.dim(&format!("({} has errors, so {keeping}; it is read again once a file changes)", fresh.name())));
+                self.live = Some(fresh);
+            }
+            Ok((fresh, checked)) => {
+                let _ = checked;
+                let dropped = self.session.reload(Some(fresh.loaded.clone()), &self.opts);
+                let kept = self.session.entries().len();
+                let because = if what.is_empty() { String::new() } else { format!(": {} changed", what.join(", ")) };
+                println!("{}", self.paint.dim(&format!("(read {} again{because})", fresh.name())));
+                for d in &dropped {
+                    let first = d.entry.lines().next().unwrap_or("");
+                    println!("{}", self.paint.dim(&format!("(dropped `{first}`, which no longer checks:)")));
+                    println!("{}", idyllic_diagnostics::render_map(&d.output.diagnostics, &d.output.sources, self.opts.style).trim_end());
+                }
+                if !dropped.is_empty() || kept > 0 {
+                    println!("{}", self.paint.dim(&format!("({kept} of what was defined is kept, {} dropped)", dropped.len())));
+                }
+                self.live = Some(fresh);
+                self.last = None;
+                self.refresh();
+            }
+        }
+    }
+
+    /// The text before an entry that `use` lines are looked for in: the
+    /// session's, after the root module's inside a package.
+    fn earlier(&self) -> String {
+        match self.session.package() {
+            Some(p) => format!("{}\n{}", p.root_text(), self.session.source()),
+            None => self.session.source(),
+        }
     }
 
     /// Bring what the finder and completion know of up to date with the
     /// session.
     fn refresh(&mut self) {
-        let source = self.session.source().to_string();
-        let checked = pipeline::check(&source, &Options { live: false, ..self.opts });
-        let decls = Decl::all(&checked.declarations, &|ty| idyll::find::bare(&source, ty));
+        let source = self.session.source();
+        let earlier = self.earlier();
+        let checked = self.session.check(&Options { live: false, ..self.opts });
+        let decls = Decl::all(&checked.declarations, &|ty| idyll::find::bare(&earlier, ty));
         self.names = complete::Names::new(&decls, COMMAND_NAMES);
         if let Ok(mut catalog) = self.catalog.write() {
             *catalog = Catalog::new(Index::new(decls), source, Some(self.opts));
@@ -407,6 +525,10 @@ impl Repl {
     pub fn handle(&mut self, entry: &str) -> Flow {
         let entry = join_continuations(entry);
         let trimmed = entry.trim();
+        // what was edited since the last entry is what this one sees
+        if !matches!(trimmed, ":r" | ":reload" | ":q" | ":quit") {
+            self.reload(false);
+        }
         if trimmed.starts_with(':') {
             return self.command(trimmed);
         }
@@ -432,7 +554,9 @@ impl Repl {
             (":help" | ":h" | ":?", _) => self.help(),
             (":t" | ":type", []) => println!("{}", self.paint.dim("(:t takes an expression to check)")),
             (":t" | ":type", _) => self.enter(rest, true, false),
-            (":module" | ":browse", _) => self.module(),
+            (":module" | ":browse", []) => self.module(),
+            (":module" | ":browse", [name]) => self.module_of(name),
+            (":reload" | ":r", _) => self.reload(true),
             (":goals", _) => self.goals(),
             (":time", []) => {
                 self.timing = !self.timing;
@@ -549,26 +673,60 @@ impl Repl {
 
     /// `:module`: every definition made so far, with its type.
     fn module(&self) {
-        let checked = pipeline::check(self.session.source(), &Options { live: false, ..self.opts });
-        if checked.decls.is_empty() {
+        if let Some(line) = self.loaded_line() {
+            println!("{line}");
+        }
+        let own = self.session.own();
+        if own.is_empty() {
             println!("{}", self.paint.dim("(nothing defined yet)"));
             return;
         }
-        for (name, ty) in &checked.decls {
+        for (name, ty) in &own {
             println!("{name} : {ty}");
+        }
+    }
+
+    /// `:module <name>`: what a module of the package declares, with its
+    /// type: the root's (by the package's name, or `Main`), or a child's by
+    /// its path (`Syntax`, `Geometry.Shapes`).
+    fn module_of(&self, name: &str) {
+        let Some(live) = &self.live else {
+            println!("{}", self.paint.dim("(there is no package: `idyll repl` inside one reads it)"));
+            return;
+        };
+        let name = name.strip_prefix(&format!("{}.", live.name())).unwrap_or(name);
+        let modules = live.modules();
+        let root = name == live.name() || name == "Main" || name == "Lib";
+        let Some((path, file)) = modules.iter().find(|(p, _)| if root { p.is_empty() } else { p == name }) else {
+            let names: Vec<&str> = modules.iter().map(|(p, _)| p.as_str()).filter(|p| !p.is_empty()).collect();
+            println!(
+                "{}",
+                self.paint.dim(&format!("(no module {name} in {}; it has {}{})", live.name(), live.name(), names.iter().map(|n| format!(", {n}")).collect::<String>()))
+            );
+            return;
+        };
+        let checked = self.session.check(&Options { live: false, ..self.opts });
+        let own: Vec<_> = checked.declarations.iter().filter(|d| d.package.is_none() && !d.prelude && d.file == *file && !d.name.starts_with("__") && !d.name.contains('#')).collect();
+        let shown = if path.is_empty() { live.name().to_string() } else { path.clone() };
+        println!("{}", self.paint.dim(&format!("({shown}, {})", live.shown(Path::new(file)))));
+        if own.is_empty() {
+            println!("{}", self.paint.dim("(it declares nothing)"));
+        }
+        for d in own {
+            let bare = d.name.strip_prefix(&format!("{path}.")).unwrap_or(&d.name);
+            println!("{bare} : {}", d.shown);
         }
     }
 
     /// `:goals`: the goals, `?name`, left in what is defined so far, each
     /// with its type and the variables in scope where it is.
     fn goals(&self) {
-        let checked = pipeline::check(self.session.source(), &Options { live: false, ..self.opts });
-        let goals: Vec<_> = checked.diagnostics.iter().filter(|d| d.message.starts_with("goal ?")).collect();
+        let goals = self.session.goals();
         if goals.is_empty() {
             println!("{}", self.paint.dim("(no goals)"));
             return;
         }
-        for d in goals {
+        for d in &goals {
             println!("{}", d.labels.first().map_or(d.message.clone(), |l| l.message.clone()));
             for line in d.help.iter().flat_map(|h| h.lines()) {
                 println!("{}", self.paint.dim(line));
@@ -757,11 +915,27 @@ impl Repl {
     }
 }
 
-fn print_banner(p: &Paint) {
+/// What is wrong with a package, each error where it is, its files named
+/// from the package's directory.
+fn package_errors(live: &Live, mut checked: pipeline::Output, style: idyllic_diagnostics::OutputStyle) -> String {
+    for i in 0..checked.sources.files().len() {
+        let name = checked.sources.files()[i].name.clone();
+        if Path::new(&name).is_absolute() {
+            checked.sources.set_name(i, live.shown(Path::new(&name)));
+        }
+    }
+    idyllic_diagnostics::render_map(&checked.diagnostics, &checked.sources, style).trim_end().to_string()
+}
+
+fn print_banner(p: &Paint, package: Option<String>) {
     println!("{}", p.heading(LOGO));
     println!();
     println!("  Welcome to the Idyll REPL!");
     println!();
+    if let Some(line) = package {
+        println!("{line}");
+        println!();
+    }
     for (cmd, what) in COMMANDS {
         println!("  {}  {what}", p.command(&format!("{cmd:<28}")));
     }
@@ -770,7 +944,19 @@ fn print_banner(p: &Paint) {
     println!();
 }
 
-pub fn run(opts: &Options, cut: bool) -> ExitCode {
+/// The REPL; inside the package `package` is in (`idyll repl [path]`), if
+/// given.
+pub fn run(opts: &Options, cut: bool, package: Option<&Path>) -> ExitCode {
+    let package = match package {
+        None => None,
+        Some(path) => match live::load(path, opts) {
+            Ok(loaded) => Some(loaded),
+            Err(why) => {
+                eprintln!("error: {why}");
+                return ExitCode::FAILURE;
+            }
+        },
+    };
     let editor = Config::builder()
         .max_history_size(1000)
         .map(|b| b.completion_type(rustyline::CompletionType::List).build())
@@ -782,7 +968,7 @@ pub fn run(opts: &Options, cut: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let mut repl = Repl::new(opts, cut);
+    let mut repl = Repl::new(opts, cut, package);
     rl.set_helper(Some(ReplHelper { names: repl.names.clone(), colour: opts.style.color }));
     for key in escape_keys() {
         rl.bind_sequence(key, EventHandler::Conditional(Box::new(Escape)));
@@ -807,7 +993,10 @@ pub fn run(opts: &Options, cut: bool) -> ExitCode {
     );
     // a missing history file is the normal first-run case
     let _ = rl.load_history(HISTORY_FILE);
-    print_banner(&repl.paint);
+    print_banner(&repl.paint, repl.loaded_line());
+    for line in std::mem::take(&mut repl.notice) {
+        println!("{line}");
+    }
 
     loop {
         // `:try` leaves an example on the prompt instead of running it, so

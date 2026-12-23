@@ -83,7 +83,13 @@ type, which have nothing to show — and any problems are printed above it.
 Only a program with no errors is run.
 
 An entry can also be [declarations](#declarations). Those are remembered:
-later entries can use them, until you `:reset` or leave.
+later entries can use them, until you `:reset` or leave. Each entry is
+compiled on its own, as a small package that depends on the entries kept
+before it, so an entry costs the same however long the session has been. A
+name defined again replaces the earlier one for the entries after it; what
+was defined with the earlier one keeps it. A definition of several equations
+is one entry, so give it a signature (or start it with **Alt-Enter**):
+equations entered one at a time are each a definition of their own.
 
 ```idris
 > double : Int [2] -> Int
@@ -99,6 +105,8 @@ double : (_ : [1] Int [2]) -> Int
 | *empty line*         | check the entry typed so far                     |
 | `:t <expr>`          | check an entry without running it (`:type`)      |
 | `:module`            | list what is defined so far (`:browse`)          |
+| `:module <name>`     | what a module of the package declares            |
+| `:reload` / `:r`     | read the package again (see below)               |
 | `:find <query>`      | search, by name or by type (see below)           |
 | `:prove <type>`      | look for a term of a type (see below)            |
 | `:ir [stages] <code>` | the code at each stage of the compiler (see below) |
@@ -113,6 +121,24 @@ double : (_ : [1] Int [2]) -> Int
 | **Ctrl-C**           | discard the current entry; on an empty one, exit |
 | **Ctrl-\\**, and **Ctrl-Z** on Windows | the same as Ctrl-C              |
 | **Ctrl-D**           | exit (on an empty entry)                         |
+
+**Inside a package.** `idyll repl`, run in a package (or `idyll repl
+<path>`, a directory or file inside one), starts the REPL with the package
+loaded: entries are compiled against it, with what it depends on, and see
+what its root module sees. Its root's definitions are in scope, every one of
+them and not only what it makes `@pub`, and so are its modules, by name
+(`Syntax.Expr`), and whatever the root `use`s. `:module Syntax` lists what a
+module declares. An entry may define a name the package defines again, to
+try a change before making it in the file. A root that ends in an
+expression is loaded without it.
+
+When you save a file of the package, the next entry reads the package again
+first (`:reload` does it at once). The definitions typed at the prompt are
+entered again into the new package, and one that no longer checks is
+dropped, with what is wrong with it. If the package itself has errors, they
+are shown and the REPL carries on with the version that last checked.
+Nothing is fetched: run `idyll build` once to fetch the package's
+dependencies. `idyll` alone starts the REPL outside any package.
 
 ### Finding things, and proving them
 
