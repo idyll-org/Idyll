@@ -1270,8 +1270,13 @@ impl Reader {
     fn clause(&mut self) -> Read {
         self.node(Kind::Clause, |r| {
             r.expect_lower()?;
-            while r.nth_lower(0) || r.at(Token::Underscore) {
-                r.node(Kind::ClauseParam, |r| Ok(r.advance()))?;
+            // a name, `_`, or one annotated, `(x : [0] a)`
+            while r.nth_lower(0) || r.at(Token::Underscore) || r.at(Token::LParen) {
+                if r.at(Token::LParen) {
+                    r.atom()?;
+                } else {
+                    r.node(Kind::ClauseParam, |r| Ok(r.advance()))?;
+                }
             }
             r.expect(Token::RArrow)?;
             r.term()

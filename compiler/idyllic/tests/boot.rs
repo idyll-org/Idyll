@@ -277,6 +277,16 @@ const PARSE_CORNERS: &[&str] = &[
     "f n with g n\n  ... | True = 1\n  f n | False\n  ... | x",
     "f n with g n\n  f | True = 1",
     "f n with g n\n  ... | (Just x) = 1\n  ... | Just x :: rest = 2\n  ... | #[a, b] = 3\n  ... | {y} = 4",
+    // a handler's clause's parameters annotated as a lambda's binders are;
+    // and what is not one: a name alone in parentheses, a box, `()`, an
+    // annotation with no type
+    "x = handle e with\n  return (r : a) -> r\n  put (_ : [0] Int) k -> k ()\n  say (s t : String) (k : [0..1] _) -> k ()\n  tell (x : (1, 0) T) (y : [] Maybe a) k -> k x",
+    "x = handle e with { return r -> r; op (x : [] Int) (k : _) -> k x }",
+    "x = handle e with\n  op (x) k -> k ()",
+    "x = handle e with\n  op [x] k -> k ()",
+    "x = handle e with\n  op () k -> k ()",
+    "x = handle e with\n  op (x : ) k -> k ()",
+    "x = handle e with\n  op (x : [0]) k -> k ()",
 ];
 
 #[test]
@@ -453,6 +463,11 @@ const RENAME_CORNERS: &[&str] = &[
     // a name meaning one where an as-pattern, an annotation, unboxing or braces are; applied, and alone
     "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\ntwo : Nat\ntwo = S (S Z)\nf : (Nat, Nat) -> Int\nf (two, y) = 1\nf (x@two, _) = 2\nf _ = 3\ng (two : Nat) = two\nh [two] = two\nk {two} = 1",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\nf : Nat -> Nat\nf (succ2 n) = n\nf succ2 = Z\nf n = n",
+    // a handler's clause's annotations: each sees the parameters before
+    // it and what is outside, but not its own; one names what is not there
+    "effect E where\n  op : (n : Int) -> Int\ng : {a : Type} -> (() -> a ! E) -> a\ng act = handle act () with\n  return (r : a) -> r\n  op (n : Int) (k : (y : [1] Int) -> a) -> k n",
+    "x = 1\ny = handle e with\n  return (x : x) -> x\n  op (a : x) (b : [] a) (k : T) -> k b",
+    "y = handle e with\n  op (a : Nope) (b : [g] Int) k -> k a",
 ];
 
 #[test]
@@ -541,6 +556,9 @@ const SCC_CORNERS: &[&str] = &[
     "f : Int -> Int\nf n with g n\n  ... | True = 1\n  ... | False = 2\ng : Int -> Bool\ng n = n == 0",
     "data Nat = Z | S Nat\n\nuse Nat.*\n\nname : Nat -> Int\nname two = 1\nname _ = 0\n@match_pattern\ntwo : Nat\ntwo = S (S Z)",
     "f : Int -> Int\nf n with g n\n  ... | True = h n\n  ... | False = 2\ng : Int -> Bool\ng n = f n == 0\nh : Int -> Int\nh n = n",
+    // what a handler's clause's annotation mentions is what the clause's
+    // definition depends on
+    "effect E where\n  op : (b : [] Int) -> Int\ng : {a : Type} -> (() -> a ! E) -> a\ng act = handle act () with\n  return r -> r\n  op (b : Later) k -> k (size b)\nLater : Type\nLater = Int\nsize : Int -> Int\nsize b = b",
 ];
 
 #[test]
@@ -780,6 +798,26 @@ const TYPE_CORNERS: &[&str] = &[
     // a recursion found wrong is not also said to go on; one that says
     // nothing, with a parameter left to its body, is
     "loop : Int -> Int\nloop n = loop (n + True)\nf : Int -> Int -> Int\nf n = g n\ng : Int -> Int -> Int\ng n m = f n m",
+    // a handler's clause's parameters annotated, each held to its
+    // operation's type and grade as a lambda's binder is to the function
+    // type wanted: as it says, dropped where it allows it, the return
+    // clause's and the resumption's too
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return (r : a) -> r\n  put (x : [1] Int) (k : [1] (y : [1] Int) -> a) -> k x\n  say (s : String) (_ : [0..1] Int) k -> k ()\n\ngo : () -> Int\ngo u = quiet (\\v -> let w = say \"hi\" 3 in put 4)",
+    // dropped where it does not: the grade is refused, and an argument
+    // left unused at its operation's grade is
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put (_ : [0] Int) k -> k 0\n  say s n k -> k ()",
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put _ k -> k 0\n  say s n k -> k ()",
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put x k -> k (x + x)\n  say s n k -> k ()",
+    // the wrong type, the wrong grades for `return`, a type-level grade
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return (r : [0] a) -> r\n  put (x : String) k -> k x\n  say (s : (0, 0) String) n k -> k ()",
+    // the resumption's grade written: an exception, or resumed twice where
+    // the operation does not allow it
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nfail : {a : Type} -> (() -> a ! Sink) -> Result Int a\nfail act = handle act () with\n  return r -> Ok r\n  put x (k : [0] (y : [1] Int) -> Result Int a) -> Err x\n  say s n (k : [0] _) -> Err 0",
+    "effect Sink where\n  put : (x : [1] Int) -> Int\n  say : (s : [] String) -> (n : [0..1] Int) -> ()\n\nquiet : {a : Type} -> (() -> a ! Sink) -> a\nquiet act = handle act () with\n  return r -> r\n  put x (k : [2] _) -> let y = k x in k x\n  say s n k -> k ()",
+    // an operation whose argument's type mentions the one before
+    "effect Pick where\n  pick : (t : Type) -> (x : [] t) -> t\n\nfirst : {a : Type} -> (() -> a ! Pick) -> a\nfirst act = handle act () with\n  return r -> r\n  pick (t : Type) (x : t) k -> k x\n\nwrong : {a : Type} -> (() -> a ! Pick) -> a\nwrong act = handle act () with\n  return r -> r\n  pick (t : Type) (x : Int) k -> k x",
+    // the prelude's `Fs`, whose bytes a handler may drop
+    "refuse : {a : Type} -> (() -> a ! Fs) -> a ! Fs\nrefuse act = handle act () with\n  return x -> x\n  readToString p k -> k (readToString p)\n  readBytes p k -> k (readBytes p)\n  writeString p t k -> k (writeString p t)\n  writeBytes p (_ : [] Array UInt8) k -> k (Err p)\n  appendString p t k -> k (appendString p t)\n  removeFile p k -> k (removeFile p)\n  createDir p k -> k (createDir p)\n  createDirAll p k -> k (createDirAll p)\n  removeDir p k -> k (removeDir p)\n  removeDirAll p k -> k (removeDirAll p)\n  rename a b k -> k (rename a b)\n  copy a b k -> k (copy a b)\n  listDir p k -> k (listDir p)\n  exists p k -> k (exists p)\n  isFile p k -> k (isFile p)\n  isDir p k -> k (isDir p)\n  metadata p k -> k (metadata p)",
 ];
 
 /// Views, `with` and `@match_pattern` (docs/VIEWS.md, `tests/views.rs`),

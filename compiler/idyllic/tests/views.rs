@@ -302,7 +302,7 @@ fn a_package_may_match_on_another_packages_match_patterns() {
                 @pub\n@match_pattern\nsucc2 : Nat -> Nat\nsucc2 n = S (S n)\n";
     let out = pipeline::compile_package_with(
         &package("Util", util),
-        Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None },
+        Deps { all: &[], direct: &[], first_unique: slot_start(1), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false },
         &OPTIONS,
     );
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
@@ -310,7 +310,7 @@ fn a_package_may_match_on_another_packages_match_patterns() {
     let app = "use Util (Nat, two, succ2)\nuse Util.Nat.*\n\n\
                name : Nat -> String\nname Z = \"zero\"\nname (S Z) = \"one\"\nname two = \"two\"\nname (succ2 n) = \"many\"\n\n\
                (name two, name (S (S (S Z))))\n";
-    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None };
+    let deps = Deps { all: &[&util], direct: &[("Util", &util)], first_unique: slot_start(9), parts: None, tests: None, extracting: false, debug_info: None, parallel_parts: false };
     let out = pipeline::run_package_with(&package("App", app), deps, &OPTIONS, Vec::new());
     assert!(out.diagnostics.is_empty(), "{:#?}", diags(&out));
     match (&out.evaluation, &out.body_type) {

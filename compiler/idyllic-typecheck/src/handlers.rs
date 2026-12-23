@@ -328,11 +328,18 @@ impl Checker {
         // `return x -> ..`
         let (ret_core, mut ret_usage) = match clauses.iter().find(|c| c.op.is_none()) {
             Some(c) => {
-                let [x] = c.params.as_slice() else {
+                let [p] = c.params.as_slice() else {
                     self.error(c.id, TypeErrorKind::ClauseParams { op: "return".into(), expected: 1 });
                     return err();
                 };
+                let x = &p.name;
+                // (what is written on it, `return (x : [1] a)`, must agree)
                 let one = super::value::Poly::constant(Grade::ONE).into_value();
+                let in_type = super::value::Poly::constant(Grade::DEFAULT_IN_TYPE).into_value();
+                if let Some(ty) = &p.ty {
+                    self.written_type(ctx, ty, &body_ty);
+                }
+                let one = self.written_grades(ctx, c.id, x, p.grade.as_ref(), &one, &in_type);
                 let inner = ctx.bind(Some(x), &x.text, body_ty.clone()).graded(&one);
                 let (c_body, mut usage) = self.check(&inner, &c.body, result.clone());
                 let c_body = self.placed(inner.lvl, c.body.id, c_body, &result);
@@ -357,7 +364,7 @@ impl Checker {
             let op_info = self.ops[&op].clone();
             // its arguments, then the resumption (counted above)
             let (xs, k) = c.params.split_at(op_info.arity);
-            let k = &k[0];
+            let k = &k[0].name;
             // the operation's type at the handled arguments, then its own
             // implicit arguments as variables the clause knows nothing of
             let mut ty = self.constants[&op].clone();
@@ -379,17 +386,29 @@ impl Checker {
                 ty = self.apply(cod, vvar(lvl, name.clone()));
             }
             // each argument, of the type the operation gives it (which may
-            // mention the ones before)
+            // mention the ones before), and at its grade: what is written on
+            // its binder, `op (x : [0] a) k`, must agree with both, as a
+            // lambda's must with the function type wanted
             let mut inner_x = inner;
             let mut x_grades = Vec::new();
             let mut x_binders = Vec::new();
-            for x in xs {
+            // the operation and its parameter, for each argument whose grade
+            // is the operation's (see `TypeErrorKind::UsageMismatch`)
+            let mut x_declared = Vec::new();
+            for p in xs {
+                let x = &p.name;
                 let forced = self.force(ty);
-                let Value::Pi { grade, dom, cod, .. } = &*forced else { return err() };
+                let Value::Pi { name, grade, in_type, dom, cod, .. } = &*forced else { return err() };
+                if let Some(t) = &p.ty {
+                    self.written_type(&inner_x, t, dom);
+                }
+                let allowed = self.written_grades(&inner_x, c.id, x, p.grade.as_ref(), grade, in_type);
+                let param = if name == "_" { "x".to_string() } else { name.clone() };
+                x_declared.push(Rc::ptr_eq(&allowed, grade).then(|| (op_info.name.clone(), param)));
                 let lvl = inner_x.lvl;
                 x_binders.push((inner_x.clone(), dom.clone()));
-                inner_x = inner_x.bind(Some(x), &x.text, dom.clone()).graded(grade);
-                x_grades.push(grade.clone());
+                inner_x = inner_x.bind(Some(x), &x.text, dom.clone()).graded(&allowed);
+                x_grades.push(allowed);
                 ty = self.apply(cod, vvar(lvl, x.text.clone()));
             }
             let (op_result, _) = self.split_comp(ty);
@@ -407,6 +426,13 @@ impl Checker {
                 let m = self.fresh_meta(&inner_x, c.id, format!("how often {} resumes", op_info.name));
                 self.eval(&inner_x.env, &m)
             };
+            // (what is written on it, `(k : [0..1] _)`, says how often)
+            let k_param = &c.params[op_info.arity];
+            if let Some(t) = &k_param.ty {
+                self.written_type(&inner_x, t, &k_ty);
+            }
+            let in_type = super::value::Poly::constant(Grade::DEFAULT_IN_TYPE).into_value();
+            let k_grade = self.written_grades(&inner_x, c.id, k, k_param.grade.as_ref(), &k_grade, &in_type);
             let inner_k = inner_x.bind(Some(k), &k.text, k_ty.clone()).graded(&k_grade);
             let (c_body, mut usage) = self.check(&inner_k, &c.body, result.clone());
             let c_body = self.placed(inner_k.lvl, c.body.id, c_body, &result);
@@ -421,8 +447,9 @@ impl Checker {
                     self.error(c.id, TypeErrorKind::ResumesTooOften { op: op_info.name.clone(), effect });
                 }
             }
-            for (x, grade) in xs.iter().zip(&x_grades) {
-                self.leave_binder(&inner_x, c.id, x, grade.clone(), &mut usage, false);
+            for ((p, grade), declared) in xs.iter().zip(&x_grades).zip(x_declared) {
+                let x = &p.name;
+                self.leave_key_of(&inner_x, c.id, (x.unique, &x.text), grade.clone(), &mut usage, false, declared);
             }
             let body = self.lam(&inner_x, k.text.clone(), &k_grade, &k_ty, c_body);
             let body = xs
@@ -430,7 +457,7 @@ impl Checker {
                 .zip(&x_grades)
                 .zip(&x_binders)
                 .rev()
-                .fold(body, |acc, ((x, grade), (at, dom))| self.lam(at, x.text.clone(), grade, dom, acc));
+                .fold(body, |acc, ((p, grade), (at, dom))| self.lam(at, p.name.text.clone(), grade, dom, acc));
             let zero = super::value::Poly::constant(Grade::ZERO).into_value();
             let body = erased.iter().rev().fold(body, |acc, (name, at, dom)| self.lam(at, name.clone(), &zero, dom, acc));
             ops.push(OpClause { op, name: op_info.name.clone(), erased: erased.len(), body });

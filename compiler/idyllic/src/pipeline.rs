@@ -113,6 +113,14 @@ pub struct Deps<'a> {
     /// packages it depends on keep what they were compiled with: Std, which
     /// the compiler carries and has no file of, has none.
     pub debug_info: Option<&'a std::path::Path>,
+    /// whether the package's parts (see [`crate::parts`]) that do not import
+    /// each other are checked at the same time, each on a thread of its own,
+    /// rather than one after another. Each part then names its things in a
+    /// window of its own, [`PART_WINDOW`] uniques after the part before it,
+    /// so that what it is named does not wait on how big the parts before it
+    /// came out: the same program whichever part finishes first, but not, to
+    /// the unique, the program the parts checked one after another make.
+    pub parallel_parts: bool,
 }
 
 /// Which of a package's `@test` definitions `idyll test` runs: those whose
@@ -854,6 +862,7 @@ pub(crate) fn with_std<R>(package: &str, deps: Deps<'_>, f: impl FnOnce(Deps<'_>
         tests: deps.tests,
         extracting: deps.extracting,
         debug_info: deps.debug_info,
+        parallel_parts: deps.parallel_parts,
     })
 }
 
@@ -1004,7 +1013,7 @@ pub(crate) fn front(package: &PackageSource, deps: Deps<'_>, opts: &Options, ent
         }
     };
     let node_count = renamed.spans.len();
-    let placed = places(package, deps, &sources, &renamed.spans);
+    let placed = places(package, deps.debug_info, &sources, &renamed.spans);
     let (module, mut checked) = ordered_and_checked(renamed.module, prepare, |module| {
         typecheck::check_module_placed(module, node_count, entry, deps.all, placed.clone())
     });
@@ -1161,8 +1170,8 @@ fn analyse_with(package: &PackageSource, deps: Deps<'_>, check: bool, entry: boo
 /// [`Deps::debug_info`]): each of its modules' files, by where its text is
 /// among `sources` (its modules', in order, come first), and the span of
 /// each node of it. `None` for a build not to be debugged.
-fn places(package: &PackageSource, deps: Deps<'_>, sources: &SourceMap, spans: &idyllic_hir::SpanTable) -> Option<std::rc::Rc<typecheck::Places>> {
-    let dir = deps.debug_info?;
+fn places(package: &PackageSource, debug_info: Option<&std::path::Path>, sources: &SourceMap, spans: &idyllic_hir::SpanTable) -> Option<std::rc::Rc<typecheck::Places>> {
+    let dir = debug_info?;
     let symbol = match &package.version {
         Some(v) => format!("{}@{v}", package.name),
         None => package.name.clone(),
@@ -1249,6 +1258,9 @@ const PART_CHUNK: usize = 1 << 12;
 /// imports: the root's part checked last, its result the package's, with
 /// the parts made one compiled package. A part that does not check stops
 /// the parts that import it, and its result is the package's.
+///
+/// With [`Deps::parallel_parts`], the parts that do not import each other
+/// are checked at the same time (see [`parted_at_once`]).
 #[allow(clippy::too_many_arguments)]
 fn parted(
     package: &PackageSource,
@@ -1264,6 +1276,14 @@ fn parted(
 ) -> Front {
     let programs: Vec<&idyllic_ast::Program> = asts.iter().collect();
     let visibility_mentioned = rename::package_mentions_visibility(&programs);
+    let inputs = PartInputs { package, asts, prelude, sources: &sources, visibility_mentioned, entry, debug_info: deps.debug_info };
+    if deps.parallel_parts && parts.len() * PART_WINDOW <= PACKAGE_SLOT {
+        let salts = PartSalts { fixity: &fixity_salts, debugged: debugged_salt(deps), store: deps.parts.map_or(0, |s| s.salt()) };
+        if let Some(done) = parted_at_once(&inputs, deps, parts, &salts) {
+            return finish_parted(done, &inputs, deps, parts, diagnostics, sources.clone(), own_fixities);
+        }
+        // (a part outgrew its window: checked one after another instead)
+    }
     let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
     let mut compiled: Vec<Option<CompiledPackage>> = Vec::new();
     let mut declared = Vec::new();
@@ -1283,13 +1303,7 @@ fn parted(
         };
         // one compiled before from just these inputs is read back
         // (a part built to be debugged is another part than one that is not)
-        let debugged = deps.debug_info.map_or(0, |d| {
-            use std::hash::{Hash, Hasher};
-            let mut h = std::hash::DefaultHasher::new();
-            d.hash(&mut h);
-            h.finish() | 1
-        });
-        let (id, key) = part_key(package, part, next, visibility_mentioned, &keys, deps.parts.map_or(0, |s| s.salt()) ^ fixity_salt ^ debugged);
+        let (id, key) = part_key(package, part, next, visibility_mentioned, &keys, deps.parts.map_or(0, |s| s.salt()) ^ fixity_salt ^ debugged_salt(deps));
         keys.push(key);
         let kept = if part.root { None } else { deps.parts.and_then(|s| s.load(&id, key)) };
         if let Some(kept) = kept {
@@ -1298,49 +1312,28 @@ fn parted(
             compiled.push(Some(kept));
             continue;
         }
-        let dirs: Vec<Option<std::path::PathBuf>> = part.modules.iter().map(|&i| package.module_dir(i)).collect();
-        let modules: Vec<rename::ModuleSource<'_>> = part
-            .modules
-            .iter()
-            .zip(&dirs)
-            .map(|(&i, dir)| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i], dir: dir.as_deref() })
-            .collect();
-        let siblings: Vec<&idyllic_hir::PackageNames> = imported.iter().map(|p| &p.names).collect();
-        let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned };
-        let mut renamed = rename::rename_part(&package.name, &modules, prelude, &direct, next, package.linear, at);
-        renamed.module.version = package.version.clone();
-        let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
-        let all: Vec<&CompiledPackage> = deps.all.iter().copied().chain(imported.iter().copied()).collect();
-        let node_count = renamed.spans.len();
-        let placed = places(package, deps, &sources, &renamed.spans);
-        let (module, mut checked) = ordered_and_checked(renamed.module, |_| (), |module| {
-            typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone())
-        });
-        if let Some(compiled) = checked.compiled.as_mut() {
-            compiled.embedded = renamed.embedded.clone();
-        }
+        let done = check_part(&inputs, part, deps.all, &direct, &imported, next);
         // (what imports it is compiled from what it embedded too)
-        keys[index] = embedded_key(key, &renamed.embedded);
-        said.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
+        keys[index] = embedded_key(key, &done.embedded);
         // (checking may have made more: see `Checker::declare_recursive`)
-        let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);
-        next = end.div_ceil(PART_CHUNK) * PART_CHUNK;
-        declared.extend(declarations(&checked, &renamed.spans, &sources));
+        next = done.end.div_ceil(PART_CHUNK) * PART_CHUNK;
+        declared.extend(done.declared);
         // (where in the sources each is: the order they were written, all
         // parts together, below)
-        decls.extend(checked.decl_types.iter().map(|(id, x, ty)| (renamed.spans.get(*id).map_or(usize::MAX, |s| s.start), x.clone(), ty.to_string())));
-        let wrong = said.iter().any(Diagnostic::is_error);
-        if let (true, Some(store), Some(cp)) = (said.is_empty() && !part.root, deps.parts, &checked.compiled) {
+        decls.extend(done.decls);
+        let checked = done.checked;
+        let wrong = done.said.iter().any(Diagnostic::is_error);
+        if let (true, Some(store), Some(cp)) = (done.said.is_empty() && !part.root, deps.parts, &checked.compiled) {
             store.store(&id, key, cp);
         }
-        diagnostics.extend(said);
+        diagnostics.extend(done.said);
         compiled.push(if wrong { None } else { checked.compiled.clone() });
         if wrong {
             if failed.is_none() {
-                failed = Some((module, renamed.spans, checked));
+                failed = Some((done.module, done.spans, checked));
             }
         } else if part.root {
-            last = Some((module, renamed.spans, checked));
+            last = Some((done.module, done.spans, checked));
         }
     }
     let ((module, spans, mut checked), whole) = match (failed, last) {
@@ -1360,7 +1353,407 @@ fn parted(
     Front { diagnostics, sources, module, spans, checked, decls, declarations: declared, parted: true }
 }
 
-/// What [`Output::declarations`] lists, from the checker's catalog.
+/// What a part of a package is checked from, besides the packages and the
+/// parts it is checked against.
+struct PartInputs<'a> {
+    package: &'a PackageSource,
+    asts: &'a [idyllic_ast::Program],
+    prelude: &'a idyllic_ast::Program,
+    sources: &'a SourceMap,
+    visibility_mentioned: bool,
+    entry: bool,
+    debug_info: Option<&'a std::path::Path>,
+}
+
+/// A part of a package, checked.
+struct PartChecked {
+    module: idyllic_hir::Module,
+    spans: idyllic_hir::SpanTable,
+    checked: typecheck::TypeCheckResult,
+    /// what renaming and checking it said
+    said: Vec<Diagnostic>,
+    /// the files it embedded with `includeStr`, and their digests
+    embedded: Vec<(String, u64)>,
+    declared: Vec<Declaration>,
+    /// its definitions' types, each by where in the sources it is
+    decls: Vec<(usize, String, String)>,
+    /// the unique after the last it named anything with
+    end: usize,
+}
+
+/// A part of a package renamed and checked, its own things named from
+/// `first` on, against `all`, every package the package depends on, and
+/// `imported`, the compiled parts it imports.
+fn check_part(
+    inputs: &PartInputs<'_>,
+    part: &crate::parts::Part,
+    all: &[&CompiledPackage],
+    direct: &[(&str, &idyllic_hir::PackageNames)],
+    imported: &[&CompiledPackage],
+    first: usize,
+) -> PartChecked {
+    let PartInputs { package, asts, prelude, sources, visibility_mentioned, entry, debug_info } = *inputs;
+    let dirs: Vec<Option<std::path::PathBuf>> = part.modules.iter().map(|&i| package.module_dir(i)).collect();
+    let modules: Vec<rename::ModuleSource<'_>> = part
+        .modules
+        .iter()
+        .zip(&dirs)
+        .map(|(&i, dir)| rename::ModuleSource { path: package.modules[i].path.clone(), program: &asts[i], dir: dir.as_deref() })
+        .collect();
+    let siblings: Vec<&idyllic_hir::PackageNames> = imported.iter().map(|p| &p.names).collect();
+    let at = rename::PartOf { siblings: &siblings, root: part.root, visibility_mentioned };
+    let mut renamed = rename::rename_part(&package.name, &modules, prelude, direct, first, package.linear, at);
+    renamed.module.version = package.version.clone();
+    let mut said: Vec<Diagnostic> = renamed.errors.iter().map(rename::RenameError::to_diagnostic).collect();
+    let all: Vec<&CompiledPackage> = all.iter().copied().chain(imported.iter().copied()).collect();
+    let node_count = renamed.spans.len();
+    let placed = places(package, debug_info, sources, &renamed.spans);
+    let (module, mut checked) = ordered_and_checked(renamed.module, |_| (), |module| {
+        typecheck::check_module_placed(module, node_count, entry && part.root, &all, placed.clone())
+    });
+    if let Some(compiled) = checked.compiled.as_mut() {
+        compiled.embedded = renamed.embedded.clone();
+    }
+    said.extend(typecheck::diagnostics(&checked.errors, &renamed.spans));
+    let end = checked.compiled.as_ref().map_or(module.uniques.1, |cp| cp.uniques.end);
+    let declared = declarations(&checked, &renamed.spans, sources);
+    let decls = checked.decl_types.iter().map(|(id, x, ty)| (renamed.spans.get(*id).map_or(usize::MAX, |s| s.start), x.clone(), ty.to_string())).collect();
+    PartChecked { module, spans: renamed.spans, checked, said, embedded: renamed.embedded, declared, decls, end }
+}
+
+/// What a part built to be debugged is keyed by besides (see
+/// [`part_key`]): it is another part than one that is not.
+fn debugged_salt(deps: Deps<'_>) -> u64 {
+    deps.debug_info.map_or(0, |d| {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        d.hash(&mut h);
+        h.finish() | 1
+    })
+}
+
+/// How many uniques each part of a package has to name its things with when
+/// its parts are checked at the same time (see [`Deps::parallel_parts`]): the
+/// root's part, last, has the rest of the package's.
+pub const PART_WINDOW: usize = 1 << 20;
+
+/// How many uniques a build gives each package: room for 4,096 parts'
+/// windows. A package of more parts than that is checked a part at a time.
+pub const PACKAGE_SLOT: usize = 1 << 32;
+
+/// What a part's key is salted with (see [`part_key`]).
+struct PartSalts<'a> {
+    fixity: &'a [u64],
+    debugged: u64,
+    store: u64,
+}
+
+/// What checking a part said, the types of its definitions (each by where
+/// it is in the sources) and what it declares.
+type PartSaid = (Vec<Diagnostic>, Vec<(usize, String, String)>, Vec<Declaration>);
+
+/// A package's parts checked at the same time: what [`finish_parted`] makes
+/// the package from.
+struct AtOnce {
+    compiled: Vec<Option<CompiledPackage>>,
+    /// what each part said, the types of its definitions and what it
+    /// declares, by part
+    said: Vec<PartSaid>,
+    /// the first part that did not check
+    failed: Option<usize>,
+    /// the root's part, checked, if every part it imports checked
+    root: Option<PartChecked>,
+    /// where each part starts naming its things
+    firsts: Vec<usize>,
+}
+
+/// The parts of a package but the root's, each checked on a thread of its
+/// own once the parts it imports are, as many at a time as the computer
+/// has cores; `None` if one named more things than its window has room for
+/// (see [`PART_WINDOW`]).
+///
+/// The compiler's values are not shared between threads (they are counted
+/// with `Rc`): a thread is given the packages and the parts it is checked
+/// against as bytes, which it reads back once, as the standard library is
+/// (see [`crate::stdlib::compiled`]).
+fn parted_at_once(inputs: &PartInputs<'_>, deps: Deps<'_>, parts: &[crate::parts::Part], salts: &PartSalts<'_>) -> Option<AtOnce> {
+    use std::sync::{mpsc, Arc, Mutex};
+    let n = parts.len();
+    let root = n - 1;
+    debug_assert!(parts[root].root, "the root's part is last");
+    let base = deps.first_unique.max(idyllic_builtins::FIRST_USER_UNIQUE);
+    let first = |k: usize| base + k * PART_WINDOW;
+    // the packages it is checked against, as the threads are given them:
+    // the standard library they have of their own
+    let std_package = crate::stdlib::compiled();
+    let dep_bytes: Vec<Option<Vec<u8>>> = deps
+        .all
+        .iter()
+        .map(|p| (!std::ptr::eq(*p, &*std_package)).then(|| postcard::to_allocvec(*p).expect("a compiled package serializes")))
+        .collect();
+    let direct: Option<Vec<(String, usize)>> =
+        deps.direct.iter().map(|(name, p)| deps.all.iter().position(|q| std::ptr::eq(*q, *p)).map(|i| (name.to_string(), i))).collect();
+    let direct = direct?;
+
+    struct Job {
+        index: usize,
+        first: usize,
+        imported: Vec<(usize, Arc<Vec<u8>>)>,
+    }
+    struct Done {
+        index: usize,
+        compiled: Option<Vec<u8>>,
+        said: Vec<Diagnostic>,
+        embedded: Vec<(String, u64)>,
+        decls: Vec<(usize, String, String)>,
+        declared: Vec<SentDeclaration>,
+        end: usize,
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum State {
+        Waiting,
+        Running,
+        /// checked, or read back: whether it can be imported
+        Done(bool),
+    }
+    let mut state = vec![State::Waiting; root];
+    let mut compiled: Vec<Option<CompiledPackage>> = (0..n).map(|_| None).collect();
+    let mut bytes: Vec<Option<Arc<Vec<u8>>>> = vec![None; root];
+    let mut keys = vec![0u64; n];
+    let mut ids: Vec<String> = vec![String::new(); n];
+    let mut said: Vec<PartSaid> = (0..n).map(|_| Default::default()).collect();
+    let mut wrong = vec![false; n];
+    let mut overflowed = false;
+    let workers = std::thread::available_parallelism().map_or(1, |c| c.get()).min(root).max(1);
+    let dep_bytes = &dep_bytes;
+    let direct = &direct;
+    std::thread::scope(|s| {
+        let (jobs, taken) = mpsc::channel::<Job>();
+        let taken = Arc::new(Mutex::new(taken));
+        let (finished, results) = mpsc::channel::<std::thread::Result<Done>>();
+        for _ in 0..workers {
+            let taken = Arc::clone(&taken);
+            let finished = finished.clone();
+            std::thread::Builder::new()
+                .stack_size(WORKER_STACK)
+                .spawn_scoped(s, move || {
+                    // what it is checked against, read back once
+                    let std_package = crate::stdlib::compiled();
+                    let mine: Vec<Option<CompiledPackage>> =
+                        dep_bytes.iter().map(|b| b.as_ref().map(|b| postcard::from_bytes(b).expect("a compiled package reads back"))).collect();
+                    let all: Vec<&CompiledPackage> = mine.iter().map(|p| p.as_ref().unwrap_or(&*std_package)).collect();
+                    let direct: Vec<(&str, &idyllic_hir::PackageNames)> = direct.iter().map(|(name, i)| (name.as_str(), &all[*i].names)).collect();
+                    let mut have: std::collections::HashMap<usize, CompiledPackage> = std::collections::HashMap::new();
+                    loop {
+                        let job = taken.lock().expect("no thread panics holding the jobs").recv();
+                        let Ok(job) = job else { break };
+                        for (j, b) in &job.imported {
+                            have.entry(*j).or_insert_with(|| postcard::from_bytes(b).expect("a compiled part reads back"));
+                        }
+                        let part = &parts[job.index];
+                        let imported: Vec<&CompiledPackage> = part.imports.iter().map(|j| &have[j]).collect();
+                        let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            let done = check_part(inputs, part, &all, &direct, &imported, job.first);
+                            let wrong = done.said.iter().any(Diagnostic::is_error);
+                            Done {
+                                index: job.index,
+                                compiled: done
+                                    .checked
+                                    .compiled
+                                    .as_ref()
+                                    .filter(|_| !wrong)
+                                    .map(|cp| postcard::to_allocvec(cp).expect("a compiled part serializes")),
+                                said: done.said,
+                                embedded: done.embedded,
+                                decls: done.decls,
+                                declared: done.declared.iter().map(SentDeclaration::from).collect(),
+                                end: done.end,
+                            }
+                        }));
+                        if finished.send(ran).is_err() {
+                            break;
+                        }
+                    }
+                })
+                .expect("a thread starts");
+        }
+        drop(finished);
+        let mut running = 0;
+        loop {
+            // every part whose imports are done: not checked if one of them
+            // did not check, read back if it was kept, or else handed out
+            let mut moved = true;
+            while moved && !overflowed {
+                moved = false;
+                for k in 0..root {
+                    if state[k] != State::Waiting || parts[k].imports.iter().any(|&j| matches!(state[j], State::Waiting | State::Running)) {
+                        continue;
+                    }
+                    moved = true;
+                    if parts[k].imports.iter().any(|&j| state[j] == State::Done(false)) {
+                        state[k] = State::Done(false);
+                        continue;
+                    }
+                    let salt = salts.store ^ salts.fixity.get(k).copied().unwrap_or(0) ^ salts.debugged;
+                    let (id, key) = part_key(inputs.package, &parts[k], first(k), inputs.visibility_mentioned, &keys, salt);
+                    keys[k] = key;
+                    if let Some(kept) = deps.parts.and_then(|s| s.load(&id, key)) {
+                        keys[k] = embedded_key(key, &kept.embedded);
+                        bytes[k] = Some(Arc::new(postcard::to_allocvec(&kept).expect("a compiled part serializes")));
+                        compiled[k] = Some(kept);
+                        state[k] = State::Done(true);
+                        continue;
+                    }
+                    ids[k] = id;
+                    let imported = parts[k].imports.iter().map(|&j| (j, Arc::clone(bytes[j].as_ref().expect("an imported part checked")))).collect();
+                    jobs.send(Job { index: k, first: first(k), imported }).expect("the threads wait for parts");
+                    state[k] = State::Running;
+                    running += 1;
+                }
+            }
+            if running == 0 {
+                break;
+            }
+            let done = match results.recv().expect("a thread answers") {
+                Ok(done) => done,
+                Err(panicked) => std::panic::resume_unwind(panicked),
+            };
+            running -= 1;
+            let k = done.index;
+            overflowed |= done.end > first(k) + PART_WINDOW;
+            // (kept by the key it was checked by; what imports it is keyed by
+            // what it embedded too)
+            let key = keys[k];
+            keys[k] = embedded_key(key, &done.embedded);
+            wrong[k] = done.said.iter().any(Diagnostic::is_error);
+            if let Some(b) = done.compiled {
+                let cp: CompiledPackage = postcard::from_bytes(&b).expect("a compiled part reads back");
+                if let (true, Some(store)) = (done.said.is_empty(), deps.parts) {
+                    store.store(&ids[k], key, &cp);
+                }
+                compiled[k] = Some(cp);
+                bytes[k] = Some(Arc::new(b));
+            }
+            state[k] = State::Done(!wrong[k]);
+            let declared = done.declared.into_iter().map(SentDeclaration::into_declaration).collect();
+            said[k] = (done.said, done.decls, declared);
+        }
+        drop(jobs);
+    });
+    if overflowed {
+        return None;
+    }
+    // the root's part, here, last, as when the parts are checked one after
+    // another
+    let root_imports: Option<Vec<&CompiledPackage>> = parts[root].imports.iter().map(|&j| compiled[j].as_ref()).collect();
+    let mut failed = (0..root).find(|&k| wrong[k]);
+    let mut root_checked = None;
+    if let Some(imported) = root_imports {
+        let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
+        let mut done = check_part(inputs, &parts[root], deps.all, &direct, &imported, first(root));
+        let wrong = done.said.iter().any(Diagnostic::is_error);
+        if wrong && failed.is_none() {
+            failed = Some(root);
+        }
+        if !wrong {
+            compiled[root] = done.checked.compiled.clone();
+        }
+        said[root] = (std::mem::take(&mut done.said), std::mem::take(&mut done.decls), std::mem::take(&mut done.declared));
+        root_checked = Some(done);
+    }
+    Some(AtOnce { compiled, said, failed, root: root_checked, firsts: (0..n).map(first).collect() })
+}
+
+/// The package [`parted_at_once`] checked, made as [`parted`] makes it: its
+/// result that of the first part that did not check, checked again here for
+/// it, or else of the root's part.
+fn finish_parted(
+    done: AtOnce,
+    inputs: &PartInputs<'_>,
+    deps: Deps<'_>,
+    parts: &[crate::parts::Part],
+    mut diagnostics: Vec<Diagnostic>,
+    sources: SourceMap,
+    own_fixities: Vec<(String, idyllic_ast::Fixity)>,
+) -> Front {
+    let AtOnce { compiled, said, failed, root, firsts } = done;
+    let mut declared = Vec::new();
+    let mut decls: Vec<(usize, String, String)> = Vec::new();
+    for (s, d, dl) in said {
+        diagnostics.extend(s);
+        decls.extend(d);
+        declared.extend(dl);
+    }
+    let last = parts.len() - 1;
+    let (PartChecked { module, spans, mut checked, .. }, whole) = match failed {
+        Some(k) if k == last => (root.expect("the root's part was checked"), false),
+        Some(k) => {
+            let imported: Vec<&CompiledPackage> = parts[k].imports.iter().map(|&j| compiled[j].as_ref().expect("a part checked is checked against parts that checked")).collect();
+            let direct: Vec<(&str, &idyllic_hir::PackageNames)> = deps.direct.iter().map(|(n, p)| (*n, &p.names)).collect();
+            (check_part(inputs, &parts[k], deps.all, &direct, &imported, firsts[k]), false)
+        }
+        None => (root.expect("the root's part is checked once every part before it is"), true),
+    };
+    if whole {
+        // the package, whole: what is stored, imported and linked
+        let parts = compiled.into_iter().map(|c| c.expect("every part checked")).collect();
+        let mut merged = typecheck::packages::merge(parts);
+        merged.fixities = own_fixities;
+        checked.compiled = Some(merged);
+    }
+    decls.sort_by_key(|(at, ..)| *at);
+    let decls = decls.into_iter().map(|(_, x, ty)| (x, ty)).collect();
+    Front { diagnostics, sources, module, spans, checked, decls, declarations: declared, parted: true }
+}
+
+/// How big a stack a thread that checks a part has: what the commands run
+/// on (see `STACK` in `main.rs`), as the compiler walks a program's
+/// structure recursively.
+const WORKER_STACK: usize = 256 << 20;
+
+/// A [`Declaration`] as it is sent between threads: its type as bytes,
+/// read back on the thread it is sent to.
+struct SentDeclaration {
+    name: String,
+    kind: typecheck::DeclKind,
+    ty: Vec<u8>,
+    shown: String,
+    prelude: bool,
+    span: Span,
+    file: String,
+    line: usize,
+    column: usize,
+    doc: Option<String>,
+    package: Option<String>,
+}
+
+impl From<&Declaration> for SentDeclaration {
+    fn from(d: &Declaration) -> SentDeclaration {
+        SentDeclaration {
+            name: d.name.clone(),
+            kind: d.kind,
+            ty: postcard::to_allocvec(&*d.ty).expect("a type serializes"),
+            shown: d.shown.clone(),
+            prelude: d.prelude,
+            span: d.span,
+            file: d.file.clone(),
+            line: d.line,
+            column: d.column,
+            doc: d.doc.clone(),
+            package: d.package.clone(),
+        }
+    }
+}
+
+impl SentDeclaration {
+    fn into_declaration(self) -> Declaration {
+        let SentDeclaration { name, kind, ty, shown, prelude, span, file, line, column, doc, package } = self;
+        let ty = std::rc::Rc::new(postcard::from_bytes(&ty).expect("a type reads back"));
+        Declaration { name, kind, ty, shown, prelude, span, file, line, column, doc, package }
+    }
+}
+
 pub fn declarations(checked: &typecheck::TypeCheckResult, spans: &idyllic_hir::SpanTable, sources: &SourceMap) -> Vec<Declaration> {
     // (each file's lines, found once: a file declares many things)
     let mut indexed: std::collections::HashMap<usize, (LineIndex, Vec<&str>)> = std::collections::HashMap::new();

@@ -29,7 +29,8 @@
 //!
 //! term    ::= lambda | letBox | let | case | if | handle | piOrArrow
 //! handle  ::= 'handle' term 'with' '{' clause (';' clause)* '}'
-//! clause  ::= 'return' binder '->' term | lowerIdent binder binder '->' term
+//! clause  ::= lowerIdent cparam* '->' term        -- `return x`, or `op x k`
+//! cparam  ::= lowerIdent | '_' | '(' (lowerIdent | '_')+ ':' grades? term ')'
 //! lambda  ::= '\' (binder | bpat)+ '->' term      -- a pattern: a `case` on it
 //! letBox  ::= 'let' '[' lowerIdent ']' '=' term 'in' term
 //! let     ::= 'let' line (';' line)* 'in' term
@@ -1807,6 +1808,31 @@ where
     lower().or(wild)
 }
 
+/// A parameter of a handler's clause: a name, `_`, or names annotated as a
+/// lambda's binder's are, `(x : [0] a)`, each its own parameter.
+fn clause_param<'t, I>(
+    term: impl Parser<'t, I, LTerm, Extra<'t>> + Clone + 't,
+) -> Boxed<'t, 't, I, Vec<LParam>, Extra<'t>>
+where
+    I: ValueInput<'t, Token = Token, Span = SimpleSpan>,
+{
+    choice((
+        binder_name().map(|name| {
+            let span = name.span;
+            vec![Spanned::new(Param { name, unbox: false, grade: None, ty: None }, span)]
+        }),
+        binder_name()
+            .repeated()
+            .at_least(1)
+            .collect::<Vec<Ident>>()
+            .then(annotation(term))
+            .delimited_by(just(Token::LParen), just(Token::RParen))
+            .map_with(|(names, (grade, ty)), e| params(names, grade, Some(ty), span_of(e.span()))),
+    ))
+    .labelled("binder")
+    .boxed()
+}
+
 /// `effect State (s : Type) where get : () -> s; put : s -> ()`.  The
 /// operations come in a layout block, as a `data`'s constructors do.
 ///
@@ -2938,9 +2964,10 @@ where
             .boxed();
 
         // `handle e with return x -> a; op x k -> b`: a layout block of
-        // clauses, as `case` has
+        // clauses, as `case` has. A parameter may be annotated as a
+        // lambda's binder is, `op (x : [0] a) k -> b`.
         let clause = lower()
-            .then(binder_name().repeated().collect::<Vec<Ident>>())
+            .then(clause_param(term.clone()).repeated().collect::<Vec<Vec<LParam>>>().map(|ps| ps.into_iter().flatten().collect()))
             .then_ignore(just(Token::RArrow))
             .then(term.clone())
             .map(|((op, params), body)| HandleClause { op, params, body });
