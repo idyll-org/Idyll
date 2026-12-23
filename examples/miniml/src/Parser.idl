@@ -53,16 +53,20 @@ isReserved name = V.any (\(r : String) -> r == name) reserved
 -- `alt` will back out of. `try` puts back what it read, which makes "this
 -- is a keyword" "this is no name, look elsewhere" again.
 ident : Parser String String
-ident = P.label "an identifier" (P.try (P.bind (lexeme (P.lift2 (\(c : Char) (cs : String) -> Ch.toString c ++ cs) (P.satisfy isIdentStart) (P.takeWhileP isIdentChar))) named))
+ident =
+  P.label "an identifier" (P.try (P.bind (lexeme (P.lift2 (\(c : Char) (cs : String) ->
+    Ch.toString c ++ cs) (P.satisfy isIdentStart) (P.takeWhileP isIdentChar))) named))
 
 named : (name : String) -> Parser String String
-named name = if isReserved name then P.fail ("`" ++ name ++ "` is a keyword, not a name") else P.pure name
+named name =
+  if isReserved name then P.fail ("`" ++ name ++ "` is a keyword, not a name") else P.pure name
 
 intLit : Parser String Expr
 intLit = P.map (\(n : Int) -> Expr.Int n) (lexeme L.decimal)
 
 boolLit : Parser String Expr
-boolLit = P.alt (P.mapTo (Expr.Bool True) (keyword "true")) (P.mapTo (Expr.Bool False) (keyword "false"))
+boolLit =
+  P.alt (P.mapTo (Expr.Bool True) (keyword "true")) (P.mapTo (Expr.Bool False) (keyword "false"))
 
 -- --- the grammar -----------------------------------------------------------
 --
@@ -73,11 +77,16 @@ boolLit = P.alt (P.mapTo (Expr.Bool True) (keyword "true")) (P.mapTo (Expr.Bool 
 -- `f x y`: application binds tightest, and to the left.
 @terminating
 appE : (u : ()) -> Parser String Expr
-appE u = P.keep (P.many (P.defer atomE)) (P.keep (P.defer atomE) (P.pure (\(f : Expr) (args : Vector Expr) -> V.foldl (\(g : Expr) (a : Expr) -> Expr.App g a) f args)))
+appE u =
+  P.keep (P.many (P.defer atomE)) (P.keep (P.defer atomE) (P.pure (\(f : Expr) (args
+     : Vector Expr) ->
+    V.foldl (\(g : Expr) (a : Expr) -> Expr.App g a) f args)))
 
 -- A chain of operators that associate to the left, at one precedence.
 binaryE : (ops : Vector String) -> (next : (u : ()) -> Parser String Expr) -> Parser String Expr
-binaryE ops next = P.chainl1 (P.defer next) (P.choice (V.map (\(o : String) -> P.mapTo (\(l : Expr) (r : Expr) -> Expr.Bin o l r) (symbol o)) ops))
+binaryE ops next =
+  P.chainl1 (P.defer next) (P.choice (V.map (\(o : String) ->
+    P.mapTo (\(l : Expr) (r : Expr) -> Expr.Bin o l r) (symbol o)) ops))
 
 @terminating
 mulE : (u : ()) -> Parser String Expr
@@ -93,20 +102,26 @@ cmpE u = binaryE (V.fromList #["==", "<=", ">=", "<", ">"]) addE
 
 @terminating
 atomE : (u : ()) -> Parser String Expr
-atomE u = P.choice (V.fromList (intLit :: boolLit :: P.map (\(n : String) -> Expr.Var n) ident :: P.between (symbol "(") (symbol ")") (P.defer exprE) :: Nil))
+atomE u =
+  P.choice (V.fromList (intLit :: boolLit :: P.map (\(n : String) ->
+    Expr.Var n) ident :: P.between (symbol "(") (symbol ")") (P.defer exprE) :: Nil))
 
 -- `fun x y -> e` is `fun x -> fun y -> e`.
 @terminating
 lamE : (u : ()) -> Parser String Expr
 lamE u =
-  let whole = P.pure (\(names : Vector String) (body : Expr) -> V.foldr (\(n : String) (acc : Expr) -> Expr.Lam n acc) body names) in
-  P.keep (P.defer exprE) (P.skip (symbol "->") (P.keep (P.some ident) (P.skip (keyword "fun") whole)))
+  let
+    whole =
+      P.pure (\(names : Vector String) (body : Expr) ->
+        V.foldr (\(n : String) (acc : Expr) -> Expr.Lam n acc) body names)
+  in P.keep (P.defer exprE) (P.skip (symbol "->") (P.keep (P.some ident) (P.skip (keyword "fun") whole)))
 
 @terminating
 ifE : (u : ()) -> Parser String Expr
 ifE u =
-  let whole = P.pure (\(c : Expr) (t : Expr) (e : Expr) -> Expr.If c t e) in
-  P.keep (P.defer exprE) (P.skip (keyword "else") (P.keep (P.defer exprE) (P.skip (keyword "then") (P.keep (P.defer exprE) (P.skip (keyword "if") whole)))))
+  let
+    whole = P.pure (\(c : Expr) (t : Expr) (e : Expr) -> Expr.If c t e)
+  in P.keep (P.defer exprE) (P.skip (keyword "else") (P.keep (P.defer exprE) (P.skip (keyword "then") (P.keep (P.defer exprE) (P.skip (keyword "if") whole)))))
 
 -- What `let [rec] name args = rhs in body` read: whether `rec`, the name,
 -- the arguments, the right-hand side and the body.
@@ -118,18 +133,25 @@ data LetParts = LetParts (Maybe String) String (Vector String) Expr Expr
 @terminating
 letE : (u : ()) -> Parser String Expr
 letE u =
-  let whole = P.pure (\(isRec : Maybe String) (name : String) (args : Vector String) (rhs : Expr) (body : Expr) -> LetParts isRec name args rhs body) in
-  let parts = P.keep (P.defer exprE) (P.skip (keyword "in") (P.keep (P.defer exprE) (P.skip (symbol "=") (P.keep (P.many ident) (P.keep ident (P.keep (P.optional (keyword "rec")) (P.skip (keyword "let") whole))))))) in
-  P.bind parts built
+  let
+    whole =
+      P.pure (\(isRec : Maybe String) (name : String) (args : Vector String) (rhs : Expr) (body
+         : Expr) ->
+        LetParts isRec name args rhs body)
+  in let
+    parts =
+      P.keep (P.defer exprE) (P.skip (keyword "in") (P.keep (P.defer exprE) (P.skip (symbol "=") (P.keep (P.many ident) (P.keep ident (P.keep (P.optional (keyword "rec")) (P.skip (keyword "let") whole)))))))
+  in P.bind parts built
 
 lams : (args : Vector String) -> (body : Expr) -> Expr
 lams args body = V.foldr (\(a : String) (acc : Expr) -> Expr.Lam a acc) body args
 
 built : (read : LetParts) -> Parser String Expr
 built (LetParts.LetParts Nothing name args rhs body) = P.pure (Expr.Let name (lams args rhs) body)
-built (LetParts.LetParts (Just r) name args rhs body) = case V.get args 0 of
-  Nothing -> P.fail "an argument after `let rec`"
-  Just first -> P.pure (Expr.LetRec name first (lams (V.drop args 1) rhs) body)
+built (LetParts.LetParts (Just r) name args rhs body) =
+  case V.get args 0 of
+    Nothing -> P.fail "an argument after `let rec`"
+    Just first -> P.pure (Expr.LetRec name first (lams (V.drop args 1) rhs) body)
 
 @terminating
 exprE : (u : ()) -> Parser String Expr
@@ -139,6 +161,7 @@ exprE u = P.choice (V.fromList (P.defer letE :: P.defer lamE :: P.defer ifE :: P
 -- which offset, and what went wrong there.
 @pub
 parse : (src : String) -> Result String Expr
-parse src = case P.runParser (P.skipThen sc (P.thenSkip (P.defer exprE) P.eof)) src of
-  Ok e -> Ok e
-  Err err -> Err (P.showError err)
+parse src =
+  case P.runParser (P.skipThen sc (P.thenSkip (P.defer exprE) P.eof)) src of
+    Ok e -> Ok e
+    Err err -> Err (P.showError err)

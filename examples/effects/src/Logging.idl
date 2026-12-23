@@ -10,7 +10,8 @@ collatz : (n : [] Int) -> Int ! {Log, Div}
 collatz n
   | n == 1 = 0
   | n % 2 == 0 = let u = log (showInt n ++ " is even: halve it") in 1 + collatz (n / 2)
-  | otherwise = let u = log (showInt n ++ " is odd: triple it and add one") in 1 + collatz (3 * n + 1)
+  | otherwise =
+    let u = log (showInt n ++ " is odd: triple it and add one") in 1 + collatz (3 * n + 1)
 
 -- `m` in front of the messages of a run. It uses the run once, so takes it
 -- with `[1]`, as its type says once the grade is worked out.
@@ -24,16 +25,15 @@ logged m (x, ms) = (x, m :: ms)
 -- (A `case` here would bind the run's parts as a lambda's binder is,
 -- unrestricted, and so use `k` without limit.)
 kept : (body : () -> a ! {Log | e}) -> (a, List String) ! e
-kept body = handle body () with
-  return x -> (x, Nil)
-  log m k -> logged m (k ())
+kept body =
+  handle body () with
+    return x -> (x, Nil)
+    log m k -> logged m (k ())
 
 -- Run `body`, throwing away what it logs.
 quiet : (body : () -> a ! {Log | e}) -> a ! e
-quiet body = handle body () with
-  log m k -> k ()
+quiet body = handle body () with log m k -> k ()
 
 -- Run `body`, writing what it logs to the console as it goes.
 printed : (body : () -> a ! {Log, Console | e}) -> a ! {Console | e}
-printed body = handle body () with
-  log m k -> let u = putStrLn ("  log: " ++ m) in k ()
+printed body = handle body () with log m k -> let u = putStrLn ("  log: " ++ m) in k ()

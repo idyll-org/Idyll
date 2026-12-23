@@ -28,17 +28,22 @@ primes = #[2, 3, 5, 7, 11]
 -- The element at `i`, if `i` is below five. `fromNat` checks it once, and
 -- gives a `Fin` that `index` takes without checking again.
 at : (i : Int) -> String
-at i = case fromNat (fromInt i) (S (S (S (S (S Z))))) of
-  Just k -> showInt (index k primes)
-  Nothing -> "out of range"
+at i =
+  case fromNat (fromInt i) (S (S (S (S (S Z))))) of
+    Just k -> showInt (index k primes)
+    Nothing -> "out of range"
 
 main : () -> () ! Eff
 main () =
-  let u1 = printLines #["a times b:"] in
-  let u2 = printLines (rows (multiply (fromInt 2) a b)) in
-  let u3 = printLines #["b transposed:"] in
-  let u4 = printLines (rows (transpose (fromInt 2) b)) in
-  printLines #[
+  let
+    u1 = printLines #["a times b:"]
+  in let
+    u2 = printLines (rows (multiply (fromInt 2) a b))
+  in let
+    u3 = printLines #["b transposed:"]
+  in let
+    u4 = printLines (rows (transpose (fromInt 2) b))
+  in printLines #[
     "primes at 3: " ++ at 3,
     "primes at 9: " ++ at 9,
     "double 21: " ++ showInt (toInt (double (fromInt 21)))

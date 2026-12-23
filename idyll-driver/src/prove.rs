@@ -147,7 +147,11 @@ impl Search {
     /// apart from the goal's.  (A goal never has a name's variables in it --
     /// see [`loosen`] -- so every use can share the one offset.)
     fn instance(&self, sig: &Sig) -> Sig {
-        Sig { args: sig.args.iter().map(|a| shape::rename(a, DECL)).collect(), result: shape::rename(&sig.result, DECL) }
+        Sig {
+            context: sig.context.clone(),
+            args: sig.args.iter().map(|a| shape::rename(a, DECL)).collect(),
+            result: shape::rename(&sig.result, DECL),
+        }
     }
 
     /// Terms of `goal` with `locals` in scope, nested at most `depth` deep.
@@ -193,7 +197,7 @@ impl Search {
                 .iter()
                 .rev()
                 .filter_map(|(n, t)| match t {
-                    Ty::Fun(args, r) => Some((n.clone(), Sig { args: args.clone(), result: (**r).clone() })),
+                    Ty::Fun(args, r) => Some((n.clone(), Sig { context: Vec::new(), args: args.clone(), result: (**r).clone() })),
                     _ => None,
                 })
                 .collect();
