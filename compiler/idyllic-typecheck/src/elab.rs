@@ -1554,7 +1554,11 @@ impl Checker {
         };
         let outer = std::mem::replace(&mut self.linear, linear);
         let printing = crate::core::print_linear(linear);
-        let result = self.check_group_in(ctx, group);
+        // (a top-level one checked again if a term was put off in it)
+        let result = match self.lets {
+            0 => self.checked_again(|c| c.check_group_in(ctx, group)),
+            _ => self.check_group_in(ctx, group),
+        };
         crate::core::print_linear(printing);
         self.linear = outer;
         result
