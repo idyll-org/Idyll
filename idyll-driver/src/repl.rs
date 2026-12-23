@@ -26,7 +26,7 @@ use rustyline::{
 use std::borrow::Cow;
 use std::io::IsTerminal;
 use std::process::ExitCode;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 const HISTORY_FILE: &str = ".repl_history";
@@ -257,16 +257,25 @@ impl ConditionalEventHandler for AutoIndent {
 }
 
 /// `Ctrl-F`: the finder, over the prompt.  What is chosen goes on the
-/// prompt at the cursor.
+/// prompt at the cursor; a `use` it needs is kept for when the line is
+/// submitted, since nothing can be run from inside the line editor.
 struct FindKey {
     catalog: Arc<RwLock<Catalog>>,
+    needs: Arc<Mutex<Vec<String>>>,
 }
 
 impl ConditionalEventHandler for FindKey {
     fn handle(&self, _: &Event, _: RepeatCount, _: bool, _: &EventContext<'_>) -> Option<Cmd> {
         let catalog = self.catalog.read().ok()?;
         match finder::pick(&catalog) {
-            Ok(Some(text)) => Some(Cmd::Insert(1, text)),
+            Ok(Some(choice)) => {
+                if let (Some(line), Ok(mut needs)) = (choice.needs, self.needs.lock()) {
+                    if !needs.contains(&line) {
+                        needs.push(line);
+                    }
+                }
+                Some(Cmd::Insert(1, choice.text))
+            }
             // closed without choosing, or the terminal would not have it:
             // the line goes back as it was
             _ => Some(Cmd::Repaint),
@@ -354,6 +363,9 @@ pub struct Repl {
     tried: usize,
     /// what `:try` left to go on the prompt, instead of an empty line
     pending: Option<String>,
+    /// the `use` lines that names chosen with `Ctrl-F` need, run before the
+    /// line they were chosen for
+    needs: Arc<Mutex<Vec<String>>>,
     /// whether a pop-up can be shown: stdout is a terminal
     tui: bool,
 }
@@ -372,6 +384,7 @@ impl Repl {
             tour: None,
             tried: 0,
             pending: None,
+            needs: Arc::default(),
             tui: std::io::stdout().is_terminal(),
         };
         repl.refresh();
@@ -386,7 +399,7 @@ impl Repl {
         let decls = Decl::all(&checked.declarations, &|ty| idyll::find::bare(&source, ty));
         self.names = complete::Names::new(&decls, COMMAND_NAMES);
         if let Ok(mut catalog) = self.catalog.write() {
-            *catalog = Catalog { index: Index::new(decls), earlier: source, opts: Some(self.opts) };
+            *catalog = Catalog::new(Index::new(decls), source, Some(self.opts));
         }
     }
 
@@ -563,6 +576,16 @@ impl Repl {
         }
     }
 
+    /// Run the `use` lines that names chosen with `Ctrl-F` asked for, each
+    /// printed first.
+    pub fn run_needs(&mut self) {
+        let needs = self.needs.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default();
+        for line in needs {
+            println!("{}", self.paint.dim(&line));
+            let _ = self.handle(&line);
+        }
+    }
+
     /// `:find`: the best answers to a query, by name or by type.
     fn find(&self, query: &str) {
         let Ok(catalog) = self.catalog.read() else { return };
@@ -570,16 +593,18 @@ impl Repl {
             drop(catalog);
             return self.prove(query.trim_start().trim_start_matches('?'));
         }
-        let hits = catalog.index.search(query, 12);
+        let hits = catalog.index.search_with(&idyll::find::Query::parse(query), 12, &|i, _| catalog.in_scope(i));
         if hits.is_empty() {
             println!("{}", self.paint.dim("(nothing matches)"));
         }
         for hit in hits {
             let d = &catalog.index.decls[hit.decl];
-            let from = match d.module.as_str() {
-                "" => String::new(),
-                "Prelude" => "  (prelude)".to_string(),
-                package => format!("  ({package})"),
+            let from = match (d.module.as_str(), catalog.reach(hit.decl)) {
+                ("", _) => String::new(),
+                ("Prelude", _) => "  (prelude)".to_string(),
+                (_, finder::Reach::NeedsUse(line)) => format!("  ({line})"),
+                (package, finder::Reach::Via(alias)) => format!("  ({package}, as {alias}.{})", d.short()),
+                (package, _) => format!("  ({package})"),
             };
             println!("{} {}{}", self.paint.dim(&format!("{:<6}", d.kind.label())), d.headline(), self.paint.dim(&from));
         }
@@ -764,7 +789,7 @@ pub fn run(opts: &Options, cut: bool) -> ExitCode {
     }
     rl.bind_sequence(
         rustyline::KeyEvent::ctrl('F'),
-        EventHandler::Conditional(Box::new(FindKey { catalog: repl.catalog.clone() })),
+        EventHandler::Conditional(Box::new(FindKey { catalog: repl.catalog.clone(), needs: repl.needs.clone() })),
     );
     // keys that always break the line, on terminals that report them
     for key in [
@@ -799,6 +824,10 @@ pub fn run(opts: &Options, cut: bool) -> ExitCode {
                 }
                 let _ = rl.add_history_entry(entry);
                 let _ = rl.append_history(HISTORY_FILE);
+                // a name chosen with `Ctrl-F` that was not in scope asked
+                // for a `use`, and it goes first -- said out loud, so that
+                // nothing comes into scope without it being on the screen
+                repl.run_needs();
                 if let Flow::Quit = repl.handle(entry) {
                     break;
                 }

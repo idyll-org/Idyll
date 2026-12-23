@@ -123,10 +123,12 @@ right is everything known about the one selected: its type, where it was
 written, and the `--` comment above it. `:find` prints the same answers.
 
 A query is a name, matched fuzzily (`shwint` finds `showInt`), or, if it
-has an arrow in it or starts with `:`, a type, matched the way
-[Hoogle](https://hoogle.haskell.org) matches one. The result has to fit;
-arguments in another order, an argument more, or a type more general than
-asked for still match, just further down:
+has an arrow or a `=>` in it or starts with `:`, a type, matched the way
+[Hoogle](https://hoogle.haskell.org) matches one. A name with a `.` or a
+space in it is matched against the whole path, so `Vector.len` and `vec len`
+find `Std.Collections.Vector.len` and not `FileMeta.len`. A type's result
+has to fit; arguments in another order, an argument more, or a type more
+general than asked for still match, just further down:
 
 ```idris
 :find Int -> String
@@ -134,7 +136,21 @@ fun    showInt : (n : Int) -> String  (prelude)
 ```
 
 Grades, implicit binders and effects are left out of the comparison, so
-`Int -> String` finds `showInt`, whose argument is graded `[]`.
+`Int -> String` finds `showInt`, whose argument is graded `[]`. An
+interface named with `=>` (or `{auto d : ...}`) counts: `Display a => a ->
+String` finds `display` before `debug`. A type typed only partway is read
+as on its way somewhere too, so `(a -> b) -> List a` already finds
+`Std.Collections.List.map`. Among answers equally good, what the prompt can
+name already comes first.
+
+The finder shows, for the one selected, how the prompt can name it. Std's
+names can always be written in full, but **Enter** writes `len`, not
+`Std.Collections.Vector.len`: if it is not in scope yet, the preview says
+so, and the `use` that brings it in (`use Std.Collections.Vector (len)`)
+is printed and run just before the line it was chosen for. A name a `use
+... as V` reaches goes on the prompt as `V.len`. `:find` says the same in
+its last column. Std's declarations come with the file and line they are
+written on, and their `--` comment.
 
 A query starting with `?` is a type to find a *term* of, which is a
 proof, if you read the type as a proposition. **Enter** searches, and
