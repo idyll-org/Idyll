@@ -34,45 +34,51 @@ use Syntax (Expr)
 -- thing that went wrong. Apart, so it can be checked with no terminal.
 @pub
 replLine : (src : String) -> String ! {Mut, Div}
-replLine src = case parse src of
-  Err e -> "parse error: " ++ e
-  Ok ast -> case typeOf ast of
-    Err e -> "type error: " ++ e
-    Ok ty -> case run ast of
-      Err e -> "run-time error: " ++ e
-      Ok v -> v ++ " : " ++ ty
+replLine src =
+  case parse src of
+    Err e -> "parse error: " ++ e
+    Ok ast ->
+      case typeOf ast of
+        Err e -> "type error: " ++ e
+        Ok ty ->
+          case run ast of
+            Err e -> "run-time error: " ++ e
+            Ok v -> v ++ " : " ++ ty
 
 loop : () -> () ! {Console, Mut, Div}
-loop u = case prompt "> " of
-  Nothing -> ()
-  Just line -> answer (S.trim line)
+loop u =
+  case prompt "> " of
+    Nothing -> ()
+    Just line -> answer (S.trim line)
 
 answer : (line : String) -> () ! {Console, Mut, Div}
 answer line =
-  if line == "" then loop ()
-  else if line == ":q" then ()
-  else let _ = println (replLine line) in loop ()
+  if line == ""
+    then loop ()
+    else if line == ":q" then () else let _ = println (replLine line) in loop ()
 
 -- A session of every kind of answer, typed by `withInput`.
 demo : Vector String
-demo = V.fromList (
-  "1 + 2 * 3" ::
-  "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 10" ::
-  "let id = fun x -> x in if id true then id 1 else 2" ::
-  "let add = fun x y -> x + y in let inc = add 1 in inc 41" ::
-  "fun x -> x" ::
-  "fun f -> let g = f in if g true then g 1 else 2" ::
-  "fun x -> x x" ::
-  "1 + true" ::
-  "x + 1" ::
-  "1 / 0" ::
-  "1 +" ::
-  ":q" :: Nil)
+demo =
+  V.fromList (
+    "1 + 2 * 3" ::
+      "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 10" ::
+      "let id = fun x -> x in if id true then id 1 else 2" ::
+      "let add = fun x y -> x + y in let inc = add 1 in inc 41" ::
+      "fun x -> x" ::
+      "fun f -> let g = f in if g true then g 1 else 2" ::
+      "fun x -> x x" ::
+      "1 + true" ::
+      "x + 1" ::
+      "1 / 0" ::
+      "1 +" ::
+      ":q" :: Nil)
 
 main : () -> () ! Eff
 main () =
-  let _ = println "mini-ml. An expression a line, `:q` or Ctrl-D to stop." in
-  if demoAsked (args ()) then withInput demo loop else loop ()
+  let
+    _ = println "mini-ml. An expression a line, `:q` or Ctrl-D to stop."
+  in if demoAsked (args ()) then withInput demo loop else loop ()
 
 demoAsked : (given : List String) -> Bool
 demoAsked (first :: rest) = first == "--demo"
@@ -85,24 +91,29 @@ demoAsked Nil = False
 -- terminal: the same `loop` that `main` calls.
 
 typeOfSource : (src : String) -> Result String String ! {Mut, Div}
-typeOfSource src = case parse src of
-  Err e -> Err e
-  Ok ast -> typeOf ast
+typeOfSource src =
+  case parse src of
+    Err e -> Err e
+    Ok ast -> typeOf ast
 
 runSource : (src : String) -> Result String String ! {Mut, Div}
-runSource src = case parse src of
-  Err e -> Err e
-  Ok ast -> case typeOf ast of
+runSource src =
+  case parse src of
     Err e -> Err e
-    Ok ty -> run ast
+    Ok ast ->
+      case typeOf ast of
+        Err e -> Err e
+        Ok ty -> run ast
 
 @test
 parsesArithmetic : () -> () ! Test
-parsesArithmetic u = assertEq (parse "1 + 2 * 3") (Ok (Expr.Bin "+" (Expr.Int 1) (Expr.Bin "*" (Expr.Int 2) (Expr.Int 3)))) "precedence"
+parsesArithmetic u =
+  assertEq (parse "1 + 2 * 3") (Ok (Expr.Bin "+" (Expr.Int 1) (Expr.Bin "*" (Expr.Int 2) (Expr.Int 3)))) "precedence"
 
 @test
 parsesLet : () -> () ! Test
-parsesLet u = assertEq (parse "let x = 1 in x") (Ok (Expr.Let "x" (Expr.Int 1) (Expr.Var "x"))) "let"
+parsesLet u =
+  assertEq (parse "let x = 1 in x") (Ok (Expr.Let "x" (Expr.Int 1) (Expr.Var "x"))) "let"
 
 @test
 parsesLambdaAndApp : () -> () ! Test
@@ -116,15 +127,19 @@ parsesLetRec u =
 
 @test
 keywordsAreNotIdentifiers : () -> () ! Test
-keywordsAreNotIdentifiers u = assertEq (parse "letter") (Ok (Expr.Var "letter")) "`let` begins `letter`"
+keywordsAreNotIdentifiers u =
+  assertEq (parse "letter") (Ok (Expr.Var "letter")) "`let` begins `letter`"
 
 @test
 infersSimpleTypes : () -> () ! {Test, Mut, Div}
 infersSimpleTypes u =
-  let _ = assertEq (typeOfSource "1 + 1") (Ok "Int") "a sum" in
-  let _ = assertEq (typeOfSource "1 < 2") (Ok "Bool") "a comparison" in
-  let _ = assertEq (typeOfSource "fun x -> x + 1") (Ok "(Int -> Int)") "a function" in
-  assertEq (typeOfSource "if true then 1 else 2") (Ok "Int") "an if"
+  let
+    _ = assertEq (typeOfSource "1 + 1") (Ok "Int") "a sum"
+  in let
+    _ = assertEq (typeOfSource "1 < 2") (Ok "Bool") "a comparison"
+  in let
+    _ = assertEq (typeOfSource "fun x -> x + 1") (Ok "(Int -> Int)") "a function"
+  in assertEq (typeOfSource "if true then 1 else 2") (Ok "Int") "an if"
 
 @test
 infersPolymorphicIdentity : () -> () ! {Test, Mut, Div}
@@ -133,21 +148,25 @@ infersPolymorphicIdentity u = assertEq (typeOfSource "fun x -> x") (Ok "(t0 -> t
 -- `id` is used at two types, which works only if the `let` generalized it.
 @test
 letIsGeneralized : () -> () ! {Test, Mut, Div}
-letIsGeneralized u = assertEq (typeOfSource "let id = fun x -> x in if id true then id 1 else 2") (Ok "Int") "let-polymorphism"
+letIsGeneralized u =
+  assertEq (typeOfSource "let id = fun x -> x in if id true then id 1 else 2") (Ok "Int") "let-polymorphism"
 
 -- The same function bound by a lambda: monomorphic, so using it at two
 -- types fails. This is the difference `let` makes.
 @test
 lambdaIsNotGeneralized : () -> () ! {Test, Mut, Div}
-lambdaIsNotGeneralized u = assertTrue (isErr (typeOfSource "(fun id -> if id true then id 1 else 2) (fun x -> x)")) "lambda-bound names are monomorphic"
+lambdaIsNotGeneralized u =
+  assertTrue (isErr (typeOfSource "(fun id -> if id true then id 1 else 2) (fun x -> x)")) "lambda-bound names are monomorphic"
 
 @test
 occursCheckFires : () -> () ! {Test, Mut, Div}
-occursCheckFires u = assertEq (typeOfSource "fun x -> x x") (Err "occurs check: a type would contain itself") "self-application"
+occursCheckFires u =
+  assertEq (typeOfSource "fun x -> x x") (Err "occurs check: a type would contain itself") "self-application"
 
 @test
 mismatchIsReported : () -> () ! {Test, Mut, Div}
-mismatchIsReported u = assertEq (typeOfSource "1 + true") (Err "cannot unify Bool with Int") "adding a bool"
+mismatchIsReported u =
+  assertEq (typeOfSource "1 + true") (Err "cannot unify Bool with Int") "adding a bool"
 
 @test
 unboundIsReported : () -> () ! {Test, Mut, Div}
@@ -155,48 +174,60 @@ unboundIsReported u = assertEq (typeOfSource "x + 1") (Err "unbound variable: x"
 
 @test
 recursiveFunctionsType : () -> () ! {Test, Mut, Div}
-recursiveFunctionsType u = assertEq (typeOfSource "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 5") (Ok "Int") "factorial"
+recursiveFunctionsType u =
+  assertEq (typeOfSource "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 5") (Ok "Int") "factorial"
 
 @test
 evaluatesArithmetic : () -> () ! {Test, Mut, Div}
 evaluatesArithmetic u =
-  let _ = assertEq (runSource "1 + 2 * 3") (Ok "7") "precedence" in
-  let _ = assertEq (runSource "(1 + 2) * 3") (Ok "9") "parentheses" in
-  let _ = assertEq (runSource "7 / 2") (Ok "3") "division" in
-  assertEq (runSource "1 < 2") (Ok "true") "a comparison"
+  let
+    _ = assertEq (runSource "1 + 2 * 3") (Ok "7") "precedence"
+  in let
+    _ = assertEq (runSource "(1 + 2) * 3") (Ok "9") "parentheses"
+  in let
+    _ = assertEq (runSource "7 / 2") (Ok "3") "division"
+  in assertEq (runSource "1 < 2") (Ok "true") "a comparison"
 
 @test
 evaluatesClosures : () -> () ! {Test, Mut, Div}
-evaluatesClosures u = assertEq (runSource "let add = fun x y -> x + y in let inc = add 1 in inc 41") (Ok "42") "partial application captures"
+evaluatesClosures u =
+  assertEq (runSource "let add = fun x y -> x + y in let inc = add 1 in inc 41") (Ok "42") "partial application captures"
 
 @test
 evaluatesRecursion : () -> () ! {Test, Mut, Div}
-evaluatesRecursion u = assertEq (runSource "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 10") (Ok "3628800") "factorial"
+evaluatesRecursion u =
+  assertEq (runSource "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 10") (Ok "3628800") "factorial"
 
 @test
 evaluatesMutualShadowing : () -> () ! {Test, Mut, Div}
-evaluatesMutualShadowing u = assertEq (runSource "let x = 1 in let x = x + 1 in x") (Ok "2") "shadowing sees the old binding"
+evaluatesMutualShadowing u =
+  assertEq (runSource "let x = 1 in let x = x + 1 in x") (Ok "2") "shadowing sees the old binding"
 
 @test
 divisionByZeroIsCaught : () -> () ! {Test, Mut, Div}
-divisionByZeroIsCaught u = assertEq (runSource "1 / 0") (Err "division by zero") "a run-time error, not a crash"
+divisionByZeroIsCaught u =
+  assertEq (runSource "1 / 0") (Err "division by zero") "a run-time error, not a crash"
 
 @test
 replReportsTypeAndValue : () -> () ! {Test, Mut, Div}
-replReportsTypeAndValue u = assertEq (replLine "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 5") "120 : Int" "value and type"
+replReportsTypeAndValue u =
+  assertEq (replLine "let rec fact n = if n < 2 then 1 else n * fact (n - 1) in fact 5") "120 : Int" "value and type"
 
 @test
 replReportsEachKindOfFailure : () -> () ! {Test, Mut, Div}
 replReportsEachKindOfFailure u =
-  let _ = assertTrue (S.contains ":" (replLine "1 +")) "a parse error" in
-  let _ = assertTrue (S.contains ":" (replLine "1 + true")) "a type error" in
-  assertTrue (S.contains ":" (replLine "1 / 0")) "a run-time error"
+  let
+    _ = assertTrue (S.contains ":" (replLine "1 +")) "a parse error"
+  in let
+    _ = assertTrue (S.contains ":" (replLine "1 + true")) "a type error"
+  in assertTrue (S.contains ":" (replLine "1 / 0")) "a run-time error"
 
 -- `main`'s own loop, driven by the `Console` effect: no terminal involved.
 @test
 replRunsUnderWithInput : () -> () ! {Test, Console, Mut, Div}
 replRunsUnderWithInput u =
-  case withOutput (\_ -> withInput (V.fromList #["1 + 1", "let id = fun x -> x in id 41", ":q"]) loop) of
+  case withOutput (\_ ->
+    withInput (V.fromList #["1 + 1", "let id = fun x -> x in id 41", ":q"]) loop) of
     (x, transcript) -> assertEq transcript "> 2 : Int\n> 41 : Int\n> " "a session plays through"
 
 -- `g`'s type comes from the lambda-bound `f`, so the `let` must not
@@ -204,8 +235,10 @@ replRunsUnderWithInput u =
 -- accept this, and levels are what refuse it.
 @test
 levelsPreventUnsoundGeneralization : () -> () ! {Test, Mut, Div}
-levelsPreventUnsoundGeneralization u = assertTrue (isErr (typeOfSource "fun f -> let g = f in if g true then g 1 else 2")) "a let whose type escaped into the environment"
+levelsPreventUnsoundGeneralization u =
+  assertTrue (isErr (typeOfSource "fun f -> let g = f in if g true then g 1 else 2")) "a let whose type escaped into the environment"
 
 @test
 levelsStillGeneralizeWhatTheyShould : () -> () ! {Test, Mut, Div}
-levelsStillGeneralizeWhatTheyShould u = assertEq (typeOfSource "let g = fun x -> x in if g true then g 1 else 2") (Ok "Int") "a let that is really local"
+levelsStillGeneralizeWhatTheyShould u =
+  assertEq (typeOfSource "let g = fun x -> x in if g true then g 1 else 2") (Ok "Int") "a let that is really local"
