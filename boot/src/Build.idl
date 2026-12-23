@@ -19,7 +19,7 @@ use Paths as P
 use Cfg (Cfg, platform, fixed)
 use Parse (Fixity, declaredEach, fixityTable, builtinFixity)
 use Token (Kind, Tok)
-use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
 use Front (Parsed, parsedWith, laidTokens)
 use Front.Parsed.*
 use Syntax (Program)
@@ -96,11 +96,11 @@ macroIn : (src : String) -> (toks : Vector Tok) -> (i : Int) -> Bool ! Div
 macroIn src toks i = case V.get toks i of
   Nothing -> False
   Just t ->
-    if (t.kind == Kind.KLower or t.kind == KQualLower) and stringSlice src t.start t.stop == "macro" then True
-    else if t.kind == Kind.KLower or t.kind == KQualLower then
+    if (t.kind == Kind.Lower or t.kind == QualLower) and stringSlice src t.start t.stop == "macro" then True
+    else if t.kind == Kind.Lower or t.kind == QualLower then
       (case (V.get toks (i + 1), V.get toks (i + 2)) of
         (Just bang, Just open) ->
-          if bang.kind == KBang and bang.start == t.stop and (open.kind == KLParen or open.kind == KLBracket or open.kind == KLBrace) then True
+          if bang.kind == Bang and bang.start == t.stop and (open.kind == LParen or open.kind == LBracket or open.kind == LBrace) then True
           else macroIn src toks (i + 1)
         _ -> macroIn src toks (i + 1))
     else macroIn src toks (i + 1)
@@ -112,10 +112,10 @@ deriveIn : (src : String) -> (toks : Vector Tok) -> (i : Int) -> Bool ! Div
 deriveIn src toks i = case V.get toks i of
   Nothing -> False
   Just t ->
-    if t.kind == KAt then
+    if t.kind == At then
       (case (V.get toks (i + 1), V.get toks (i + 2)) of
         (Just d, Just open) ->
-          if d.kind == Kind.KLower and stringSlice src d.start d.stop == "derive" and open.kind == KLParen then
+          if d.kind == Kind.Lower and stringSlice src d.start d.stop == "derive" and open.kind == LParen then
             (if userDerives src toks (i + 3) then True else deriveIn src toks (i + 1))
           else deriveIn src toks (i + 1)
         _ -> deriveIn src toks (i + 1))
@@ -125,8 +125,8 @@ userDerives : (src : String) -> (toks : Vector Tok) -> (i : Int) -> Bool ! Div
 userDerives src toks i = case V.get toks i of
   Nothing -> False
   Just t ->
-    if t.kind == KRParen then False
-    else if t.kind == KUpper or t.kind == KQualUpper then
+    if t.kind == RParen then False
+    else if t.kind == Upper or t.kind == QualUpper then
       (let w = stringSlice src t.start t.stop in
        if w == "Display" or w == "Debug" or w == "PartialEq" or w == "PartialOrd" then userDerives src toks (i + 1) else True)
     else userDerives src toks (i + 1)

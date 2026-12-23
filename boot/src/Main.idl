@@ -96,7 +96,7 @@
 use Lex (lex, lexed, Lexed)
 use Layout (layout, laidOut, St)
 use Token (Kind, Tok)
-use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
 use Parse (Env, declared, negatives)
 use Parse.Res.*
 use Items (top, build)
@@ -129,9 +129,9 @@ use Std.String as S
 -- A token as the dumps write it: its text, the virtual ones as «{» «;» «}».
 shown : (src : String) -> (t : Tok) -> String
 shown src t =
-  if t.kind == KVLBrace then "«{»"
-  else if t.kind == KVSemi then "«;»"
-  else if t.kind == KVRBrace then "«}»"
+  if t.kind == VLBrace then "«{»"
+  else if t.kind == VSemi then "«;»"
+  else if t.kind == VRBrace then "«}»"
   else stringSlice src t.start t.stop
 
 -- The tokens of `src`, laid out, a space between each two.

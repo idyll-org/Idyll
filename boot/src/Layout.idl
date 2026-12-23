@@ -18,7 +18,7 @@
 -- and gone past as the Rust pass goes past it.
 
 use Token (Kind, Tok, tokAt)
-use Token.Kind (KError, KNewline, KUpper, KQualUpper, KQualLower, KLower, KOp, KBacktick, KGoal, KConOp, KStr, KInterpStart, KInterpMid, KInterpEnd, KLParen, KRParen, KLBrace, KRBrace, KLBracket, KRBracket, KVLBrace, KVRBrace, KVSemi, KBang, KHash, KBackSlash, KColon, KSemi, KComma, KPeriod, KEq, KLArrow, KRArrow, KRFatArrow, KBar, KUnderscore, KAt, KInfinity, KMod, KModule, KUse, KData, KType, KLet, KIn, KWhere, KHandle, KWith, KCase, KAnd, KOr, KOf, KIf, KThen, KElse)
+use Token.Kind (Error, Newline, Upper, QualUpper, QualLower, Lower, Op, Backtick, Goal, ConOp, Str, InterpStart, InterpMid, InterpEnd, LParen, RParen, LBrace, RBrace, LBracket, RBracket, VLBrace, VRBrace, VSemi, Bang, Hash, BackSlash, Colon, Semi, Comma, Period, Eq, LArrow, RArrow, RFatArrow, Bar, Underscore, At, Infinity, Mod, Module, Use, Data, TypeKeyword, Let, In, Where, Handle, With, Case, And, Or, Of, If, Then, Else)
 use Lex (byte)
 use Std.Collections.Vector as V
 use Std.Collections.Vector (Vector)
@@ -51,11 +51,11 @@ data Marked = Tok Tok | Open Int Bool Tok | Indent Int Tok
 use Marked (Open, Indent)
 
 isHerald : (k : Kind) -> Bool
-isHerald k = k == KLet or k == KWhere or k == KOf or k == KWith
+isHerald k = k == Let or k == Where or k == Of or k == With
 
 skipNewlines : (toks : Vector Tok) -> (j : Int) -> Int ! Div
 skipNewlines toks j = case V.get toks j of
-  Just t -> if t.kind == KNewline then skipNewlines toks (j + 1) else j
+  Just t -> if t.kind == Newline then skipNewlines toks (j + 1) else j
   Nothing -> j
 
 -- A block marked after every keyword that opens one: at the column of its
@@ -69,14 +69,14 @@ markBlocks src toks i handles out = case V.get toks i of
   Just t ->
     let atMargin = if column src t.start == 1 then (i == 0 or afterNewline toks i) else False in
     let h = if atMargin then 0 else handles in
-    if t.kind == KHandle then markBlocks src toks (i + 1) (h + 1) (V.pushBack out (Marked.Tok t))
-    else if t.kind == KWith and h > 0 then markHerald src toks i t (h - 1) out
-    else if t.kind == KWith and equationWith toks (i - 1) 0 False then markEquationWith src toks i t h out
+    if t.kind == Handle then markBlocks src toks (i + 1) (h + 1) (V.pushBack out (Marked.Tok t))
+    else if t.kind == With and h > 0 then markHerald src toks i t (h - 1) out
+    else if t.kind == With and equationWith toks (i - 1) 0 False then markEquationWith src toks i t h out
     else markHerald src toks i t h out
 
 afterNewline : (toks : Vector Tok) -> (i : Int) -> Bool
 afterNewline toks i = case V.get toks (i - 1) of
-  Just p -> p.kind == KNewline
+  Just p -> p.kind == Newline
   Nothing -> False
 
 -- The token `t` at `i`, and the block it opens if it is a keyword that opens
@@ -86,8 +86,8 @@ markHerald src toks i t handles out =
     let out1 = V.pushBack out (Marked.Tok t) in
     if not (isHerald t.kind) then markBlocks src toks (i + 1) handles out1
     else
-      let isLet = t.kind == KLet in
-      let opens = case V.get toks (i + 1) of { Nothing -> isLet; Just n -> n.kind != KLBrace } in
+      let isLet = t.kind == Let in
+      let opens = case V.get toks (i + 1) of { Nothing -> isLet; Just n -> n.kind != LBrace } in
       if not opens then markBlocks src toks (i + 1) handles out1
       else
         let j = skipNewlines toks (i + 1) in
@@ -109,10 +109,10 @@ equationWith toks j depth seen = case V.get toks j of
   Nothing -> seen and depth == 0
   Just t ->
     let k = t.kind in
-    if k == KNewline then seen and depth == 0
-    else if k == KEq or k == KRArrow or k == KLArrow or k == KHandle then False
-    else if k == KLParen or k == KLBracket or k == KLBrace then equationWith toks (j - 1) (depth - 1) True
-    else if k == KRParen or k == KRBracket or k == KRBrace then equationWith toks (j - 1) (depth + 1) True
+    if k == Newline then seen and depth == 0
+    else if k == Eq or k == RArrow or k == LArrow or k == Handle then False
+    else if k == LParen or k == LBracket or k == LBrace then equationWith toks (j - 1) (depth - 1) True
+    else if k == RParen or k == RBracket or k == RBrace then equationWith toks (j - 1) (depth + 1) True
     else equationWith toks (j - 1) depth True
 
 -- An equation's `with` at `i`: its scrutinee runs to the end of the line
@@ -126,7 +126,7 @@ markEquationWith src toks i t handles out =
       let k = skipNewlines toks j in
       case V.get toks k of
         Just first ->
-          if first.kind == KLBrace then markBlocks src toks j handles out1
+          if first.kind == LBrace then markBlocks src toks j handles out1
           else markBlocks src toks (k + 1) handles (V.pushBack (V.pushBack out1 (Open (column src first.start) False t)) (Marked.Tok first))
         -- nothing more: the newline is left for the indents
         Nothing -> markBlocks src toks j handles out1
@@ -138,15 +138,15 @@ scrutineeLine toks j depth out = case V.get toks j of
   Nothing -> (j, out)
   Just t ->
     let k = t.kind in
-    if k == KNewline and depth == 0 then (j, out)
+    if k == Newline and depth == 0 then (j, out)
     else
-      let d = if k == KLParen or k == KLBracket or k == KLBrace then depth + 1
-              else if k == KRParen or k == KRBracket or k == KRBrace then (if depth > 0 then depth - 1 else 0)
+      let d = if k == LParen or k == LBracket or k == LBrace then depth + 1
+              else if k == RParen or k == RBracket or k == RBrace then (if depth > 0 then depth - 1 else 0)
               else depth in
       scrutineeLine toks (j + 1) d (V.pushBack out (Marked.Tok t))
 
 isNewline : (m : Marked) -> Bool
-isNewline (Marked.Tok t) = t.kind == KNewline
+isNewline (Marked.Tok t) = t.kind == Newline
 isNewline _ = False
 
 -- Each newline before a token made the column of that token. A newline at
@@ -160,7 +160,7 @@ markIndents src ms i out = case V.get ms i of
       Nothing -> markIndents src ms (i + 1) out
       Just next -> case next of
         Marked.Tok t ->
-          if t.kind == KNewline then markIndents src ms (i + 1) out
+          if t.kind == Newline then markIndents src ms (i + 1) out
           else markIndents src ms (i + 2) (V.pushBack (V.pushBack out (Indent (column src t.start) (newlineOf m))) next)
         _ -> markIndents src ms (i + 1) (V.pushBack out m)
     else markIndents src ms (i + 1) (V.pushBack out m)
@@ -228,8 +228,8 @@ laidOut src lexed =
   -- only an `of` that ends a scrutinee opens a block
   let toks = namesOf lexed in
   let ms = markIndents src (markBlocks src toks 0 0 V.empty) 0 V.empty in
-  let end = case V.last toks of { Just t -> t; Nothing -> tokAt KNewline 0 } in
-  let st = St { stack = Ctx { col = 1, byIn = False, opened = Layout } :: Nil, out = V.singleton (tokAt KVLBrace 0), errs = 0 } in
+  let end = case V.last toks of { Just t -> t; Nothing -> tokAt Newline 0 } in
+  let st = St { stack = Ctx { col = 1, byIn = False, opened = Layout } :: Nil, out = V.singleton (tokAt VLBrace 0), errs = 0 } in
   let done = run ms end 0 st in
   { done | out = namesHandle done.out }
 
@@ -252,10 +252,10 @@ indent : (c : Int) -> (nl : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : S
 indent c nl ms i st = case st.stack of
   Nil -> (i + 1, st)
   ctx :: rest ->
-    if c == ctx.col then (i + 1, virtual st KVSemi nl)
+    if c == ctx.col then (i + 1, virtual st VSemi nl)
     else if c > ctx.col then (i + 1, st)
     else
-      let st1 = pop (virtual st KVRBrace nl) in
+      let st1 = pop (virtual st VRBrace nl) in
       case closedByIn ctx ms (i + 1) of
         Just t -> (i + 2, emit st1 t)
         Nothing -> indent c nl ms i st1
@@ -265,7 +265,7 @@ closedByIn : (ctx : Ctx) -> (ms : Vector Marked) -> (j : Int) -> Maybe Tok
 closedByIn ctx ms j =
   if ctx.byIn then case V.get ms j of
     Just m -> case m of
-      Marked.Tok t -> if t.kind == KIn then Just t else Nothing
+      Marked.Tok t -> if t.kind == In then Just t else Nothing
       _ -> Nothing
     Nothing -> Nothing
   else Nothing
@@ -276,14 +276,14 @@ closedByIn ctx ms j =
 open : (c : Int) -> (byIn : Bool) -> (at : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St) ! Div
 open c byIn at ms i st = case st.stack of
   ctx :: rest ->
-    if c > ctx.col then (i + 1, push (virtual st KVLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
-    else if not byIn then indent c at ms i (virtual (virtual st KVLBrace at) KVRBrace at)
+    if c > ctx.col then (i + 1, push (virtual st VLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
+    else if not byIn then indent c at ms i (virtual (virtual st VLBrace at) VRBrace at)
     -- a `let` nested no further right: an error, and the block around it is
     -- given up
     else (i + 1, pop (wrong st))
   Nil ->
-    if c > 0 then (i + 1, push (virtual st KVLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
-    else indent c at ms i (virtual (virtual st KVLBrace at) KVRBrace at)
+    if c > 0 then (i + 1, push (virtual st VLBrace at) (Ctx { col = c, byIn = byIn, opened = Layout }))
+    else indent c at ms i (virtual (virtual st VLBrace at) VRBrace at)
 
 -- The token at `i + 1`, if it is a token of kind `k`.
 nextIs : (k : Kind) -> (ms : Vector Marked) -> (i : Int) -> Maybe Tok
@@ -295,23 +295,23 @@ nextIs k ms i = case V.get ms (i + 1) of
 
 token : (t : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St) ! Div
 token t ms i st =
-  if t.kind == KRBrace then closeExplicit t ms i st
+  if t.kind == RBrace then closeExplicit t ms i st
   -- `let {`: a block written out, but one a later `in` still closes
-  else if t.kind == KLet then (case nextIs KLBrace ms i of
+  else if t.kind == Let then (case nextIs LBrace ms i of
     Just lb -> (i + 2, group (emit (emit st t) lb) Brace True)
     Nothing -> plain t ms i st)
-  else if t.kind == KLBrace then (i + 1, group (emit st t) Brace False)
+  else if t.kind == LBrace then (i + 1, group (emit st t) Brace False)
   -- `#[`: a sequence literal, with layout suspended until its `]`
-  else if t.kind == KHash then (case nextIs KLBracket ms i of
+  else if t.kind == Hash then (case nextIs LBracket ms i of
     Just lb -> (i + 2, group (emit (emit st t) lb) Seq False)
     Nothing -> plain t ms i st)
-  else if t.kind == KLBracket then (i + 1, group (emit st t) Bracket False)
-  else if t.kind == KLParen then (i + 1, group (emit st t) Paren False)
-  else if t.kind == KRBracket then (i + 1, emit (closeGroup (\(o : Opened) -> o == Seq or o == Bracket) t st) t)
-  else if t.kind == KRParen then (i + 1, emit (closeGroup (\(o : Opened) -> o == Paren) t st) t)
+  else if t.kind == LBracket then (i + 1, group (emit st t) Bracket False)
+  else if t.kind == LParen then (i + 1, group (emit st t) Paren False)
+  else if t.kind == RBracket then (i + 1, emit (closeGroup (\(o : Opened) -> o == Seq or o == Bracket) t st) t)
+  else if t.kind == RParen then (i + 1, emit (closeGroup (\(o : Opened) -> o == Paren) t st) t)
   -- a `,` separates the items of the group it is in, never of a block: the
   -- blocks opened since the item began are over
-  else if t.kind == KComma then plain t ms i (if hasExplicit st.stack then closeAbove t st else st)
+  else if t.kind == Comma then plain t ms i (if hasExplicit st.stack then closeAbove t st else st)
   else plain t ms i st
 
 -- A token that opens and closes nothing but, if it is an `in`, the `let`
@@ -319,7 +319,7 @@ token t ms i st =
 plain : (t : Tok) -> (ms : Vector Marked) -> (i : Int) -> (st : St) -> (Int, St)
 plain t ms i st = case st.stack of
   ctx :: rest ->
-    if not (isExplicit ctx) and ctx.byIn and t.kind == KIn then (i + 1, pop (emit (virtual st KVRBrace t) t))
+    if not (isExplicit ctx) and ctx.byIn and t.kind == In then (i + 1, pop (emit (virtual st VRBrace t) t))
     else (i + 1, emit st t)
   Nil -> (i + 1, emit st t)
 
@@ -331,7 +331,7 @@ hasExplicit (c :: rest) = if isExplicit c then True else hasExplicit rest
 closeAbove : (at : Tok) -> (st : St) -> St ! Div
 closeAbove at st = case st.stack of
   Nil -> st
-  c :: rest -> if isExplicit c then st else closeAbove at (pop (virtual st KVRBrace at))
+  c :: rest -> if isExplicit c then st else closeAbove at (pop (virtual st VRBrace at))
 
 -- A `]` or `)` closes the innermost group if it is one it closes (`kinds`),
 -- and the blocks opened inside it. What it matches nothing of is the
@@ -365,7 +365,7 @@ closeExplicit t ms i st = case st.stack of
         let next = pastIndents ms (i + 1) in
         case V.get ms next of
           Just m -> (case m of
-            Marked.Tok kw -> if kw.kind == KIn then (next + 1, pop (emit (emit st t) kw)) else (i + 1, wrong st)
+            Marked.Tok kw -> if kw.kind == In then (next + 1, pop (emit (emit st t) kw)) else (i + 1, wrong st)
             _ -> (i + 1, wrong st))
           Nothing -> (i + 1, wrong st)
     else if isExplicit ctx then (i + 1, emit st t)
@@ -380,7 +380,7 @@ closeAll end st = case st.stack of
   ctx :: rest ->
     if ctx.opened == Bracket or ctx.opened == Paren then closeAll end (pop st)
     else if isExplicit ctx then wrong st
-    else closeAll end (pop (virtual st KVRBrace end))
+    else closeAll end (pop (virtual st VRBrace end))
 
 -- ---------------------------------------------------------------------------
 -- `of` and `handle`
@@ -402,18 +402,18 @@ closeAll end st = case st.stack of
 --     after layout, whose virtual braces and semicolons say where items end.
 
 asName : (t : Tok) -> Tok
-asName t = { t | kind = KLower }
+asName t = { t | kind = Lower }
 
 opensGroup : (k : Kind) -> Bool
-opensGroup k = k == KLParen or k == KLBracket or k == KLBrace or k == KVLBrace
+opensGroup k = k == LParen or k == LBracket or k == LBrace or k == VLBrace
 
 closesGroup : (k : Kind) -> Bool
-closesGroup k = k == KRParen or k == KRBracket or k == KRBrace or k == KVRBrace
+closesGroup k = k == RParen or k == RBracket or k == RBrace or k == VRBrace
 
 -- The `of`s that are names made names, in the lexer's tokens.
 @pub
 namesOf : (toks : Vector Tok) -> Vector Tok ! Div
-namesOf toks = namesOfFrom toks 0 0 Nil KNewline
+namesOf toks = namesOfFrom toks 0 0 Nil Newline
 
 -- From `i`, at `depth` in brackets; `waiting`, the depth of each `case`
 -- still waiting for its `of`, innermost first; `prev`, the last token but
@@ -423,11 +423,11 @@ namesOfFrom toks i depth waiting prev = case V.get toks i of
   Nothing -> toks
   Just t ->
     let k = t.kind in
-    if k == KNewline then namesOfFrom toks (i + 1) depth waiting prev
-    else if k == KCase then namesOfFrom toks (i + 1) depth (depth :: waiting) k
-    else if k == KOf then
-      (if prev != KCase and prev != KPeriod and isTop waiting depth then namesOfFrom toks (i + 1) depth (rest waiting) k
-      else namesOfFrom (V.set toks i (asName t)) (i + 1) depth waiting KLower)
+    if k == Newline then namesOfFrom toks (i + 1) depth waiting prev
+    else if k == Case then namesOfFrom toks (i + 1) depth (depth :: waiting) k
+    else if k == Of then
+      (if prev != Case and prev != Period and isTop waiting depth then namesOfFrom toks (i + 1) depth (rest waiting) k
+      else namesOfFrom (V.set toks i (asName t)) (i + 1) depth waiting Lower)
     else if opensGroup k then namesOfFrom toks (i + 1) (depth + 1) waiting k
     else if closesGroup k then
       let out = if depth > 0 then depth - 1 else 0 in
@@ -453,17 +453,17 @@ deeperGone (d :: more) depth = if d > depth then deeperGone more depth else d ::
 -- name being defined.
 termStartsAfter : (k : Kind) -> Bool
 termStartsAfter k =
-  k == KEq or k == KRArrow or k == KLArrow or k == KLParen or k == KLBracket or k == KLBrace or k == KVLBrace
-    or k == KSemi or k == KVSemi or k == KComma or k == KIn or k == KThen or k == KElse or k == KIf or k == KCase
+  k == Eq or k == RArrow or k == LArrow or k == LParen or k == LBracket or k == LBrace or k == VLBrace
+    or k == Semi or k == VSemi or k == Comma or k == In or k == Then or k == Else or k == If or k == Case
 
 -- Whether a token of kind `k`, after a `handle`, cannot start the
 -- expression a handler handles, and so makes the `handle` a name.
 startsNoExpression : (k : Kind) -> Bool
 startsNoExpression k =
-  k == KWith or k == KThen or k == KElse or k == KIn or k == KOf or k == KWhere or k == KAnd or k == KOr
-    or k == KRArrow or k == KLArrow or k == KRFatArrow or k == KEq or k == KColon or k == KBar or k == KBang
-    or k == KAt or k == KComma or k == KSemi or k == KPeriod or k == KLBrace or k == KVSemi or k == KVRBrace
-    or k == KRParen or k == KRBracket or k == KRBrace or k == KOp or k == KConOp or k == KBacktick
+  k == With or k == Then or k == Else or k == In or k == Of or k == Where or k == And or k == Or
+    or k == RArrow or k == LArrow or k == RFatArrow or k == Eq or k == Colon or k == Bar or k == Bang
+    or k == At or k == Comma or k == Semi or k == Period or k == LBrace or k == VSemi or k == VRBrace
+    or k == RParen or k == RBracket or k == RBrace or k == Op or k == ConOp or k == Backtick
 
 -- The `handle`s that are names made names, in laid-out tokens.
 @pub
@@ -478,14 +478,14 @@ handlesFrom toks i depth maybe = case V.get toks i of
   Nothing -> namedAll toks maybe
   Just t ->
     let k = t.kind in
-    if k == KHandle then
+    if k == Handle then
       let argument = (case V.get toks (i - 1) of { Just p -> not (termStartsAfter p.kind); Nothing -> False }) in
       let empty = (case V.get toks (i + 1) of { Just n -> startsNoExpression n.kind; Nothing -> True }) in
       if argument or empty then handlesFrom (V.set toks i (asName t)) (i + 1) depth maybe
       else handlesFrom toks (i + 1) depth ((i, depth) :: maybe)
-    else if k == KWith then handlesFrom toks (i + 1) depth (withFound maybe depth)
+    else if k == With then handlesFrom toks (i + 1) depth (withFound maybe depth)
     -- the end of an item: a handler in it has had its `with`
-    else if k == KSemi or k == KVSemi or k == KComma then (case named toks maybe (depth - 1) of
+    else if k == Semi or k == VSemi or k == Comma then (case named toks maybe (depth - 1) of
       (toks2, maybe2) -> handlesFrom toks2 (i + 1) depth maybe2)
     else if opensGroup k then handlesFrom toks (i + 1) (depth + 1) maybe
     else if closesGroup k then
