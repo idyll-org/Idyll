@@ -36,17 +36,17 @@ record Field = { fCtor : String, fPart : Int, fLvl : Int, fTy : Value }
 record DataShape = { sUnique : Int, sName : String, sParamsAt : Int, sParams : Int, sFields : List Field }
 
 -- What an occurrence is looked for: these types, or a parameter.
-data Target = TTypes (Map Int Bool) | TParam Int
+data Target = Types (Map Int Bool) | Param Int
 
 use Target.*
 
 isType : (target : Target) -> (u : Int) -> Bool
-isType (TTypes set) u = M.member u set
-isType (TParam k) u = False
+isType (Types set) u = M.member u set
+isType (Param k) u = False
 
 isParam : (target : Target) -> (k : Int) -> Bool
-isParam (TTypes set) k = False
-isParam (TParam p) k = p == k
+isParam (Types set) k = False
+isParam (Param p) k = p == k
 
 trues : (n : Int) -> List Bool ! Div
 trues n = if n <= 0 then Nil else True :: trues (n - 1)
@@ -78,7 +78,7 @@ edgesOf t all (d :: rest) i acc = edgesOf t all rest (i + 1) (M.insert i (hasEac
 hasEach : (t : Tc) -> (d : DataShape) -> (all : List DataShape) -> (j : Int) -> List Int ! Checks
 hasEach t d Nil j = Nil
 hasEach t d (e :: rest) j =
-  let one = TTypes (M.insert e.sUnique True M.empty) in
+  let one = Types (M.insert e.sUnique True M.empty) in
   if anyHas t d.sFields one then j :: hasEach t d rest (j + 1) else hasEach t d rest (j + 1)
 
 anyHas : (t : Tc) -> (fs : List Field) -> (target : Target) -> Bool ! Checks
@@ -92,7 +92,7 @@ groupsEach t byIndex Nil = ()
 groupsEach t byIndex (group :: rest) =
   let _ = decidePolarities t byIndex group in
   let members = membersOf byIndex group M.empty in
-  let _ = checkGroup t byIndex group (TTypes members) in
+  let _ = checkGroup t byIndex group (Types members) in
   groupsEach t byIndex rest
 
 membersOf : (byIndex : Map Int DataShape) -> (group : List Int) -> (acc : Map Int Bool) -> Map Int Bool
@@ -126,7 +126,7 @@ demoteParams : (t : Tc) -> (d : DataShape) -> (p : Int) -> (changed : Bool) -> B
 demoteParams t d p changed =
   if p >= d.sParams then changed
   else if paramPositive t d.sUnique p then
-    (if anyFails t d.sFields (TParam (d.sParamsAt + p)) then
+    (if anyFails t d.sFields (Param (d.sParamsAt + p)) then
        let _ = setParam t d.sUnique p in demoteParams t d (p + 1) True
      else demoteParams t d (p + 1) changed)
   else demoteParams t d (p + 1) changed
