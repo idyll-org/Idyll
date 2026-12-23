@@ -1966,7 +1966,7 @@ learn ty s l is = { s | sMatched = V.snoc s.sMatched (l, matchedIn ty s is) }
 @pub
 boolScope : (ty : Typer) -> (s : Scope) -> (scrutinee : Core) -> (b : Bool) -> Scope ! Checks
 boolScope ty s scrutinee b = case matchedOn ty s scrutinee of
-  Just l -> { s | sMatched = V.snoc s.sMatched (l, Value.VLit (Lit.LBool b)) }
+  Just l -> { s | sMatched = V.snoc s.sMatched (l, Value.VLit (Lit.Bool b)) }
   Nothing -> if b then (case compared ty s scrutinee of
       Just k -> { s | sMatched = V.snoc s.sMatched k }
       Nothing -> s)

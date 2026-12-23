@@ -16,7 +16,7 @@
 -- says.)
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HBind, HGroup, HData, HCtor, HEffect, HOp, HModule)
 use Hir.Id.*
@@ -503,10 +503,10 @@ checkEntry (Base base ctx00 pc) deps o entry =
         Nothing -> (case (m.mmain, mainFits) of
           -- `main ()`
           (Just mu, Just True) -> if entry then (case mainCore ctx mu of
-              Just f -> Just (CApp f (Core.CLit Lit.LUnit), Core.CLitTy C.bUnit)
+              Just f -> Just (CApp f (Core.CLit Lit.Unit), Core.CLitTy C.bUnit)
               Nothing -> Nothing) else Nothing
           -- a library of what C may call, and nothing of its own to run
-          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (Core.CLit Lit.LUnit, Core.CLitTy C.bUnit) else Nothing)) in
+          _ -> if entry and (case exports of { Nil -> False; _ -> True }) then Just (Core.CLit Lit.Unit, Core.CLitTy C.bUnit) else Nothing)) in
       let bodyType = (case m.mbody of
         Just b0 -> (case body of { Just (c, q) -> Just q; Nothing -> Nothing })
         Nothing -> Nothing) in

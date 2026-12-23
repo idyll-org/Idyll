@@ -1326,7 +1326,7 @@ makes l c = case c of
   Core.CRuntime (NHas t) inner -> makes l inner
   CLam x b -> True
   CBoxIntro e -> True
-  Core.CLit (Lit.LStr s) -> True
+  Core.CLit (Lit.Str s) -> True
   _ -> (case Y.fst (appliedTo c) of
     COpaque u x -> isCtor l u
     _ -> False)
@@ -1523,12 +1523,12 @@ value l env c = case c of
     Just (SlTypeVar d a) -> Just Producer.PUnit
     Just (SlFamily d w) -> Just Producer.PUnit
     _ -> Nothing)
-  Core.CLit (Lit.LInt n) -> Just (Producer.PInt n)
-  Core.CLit (Lit.LFloat x) -> Just (Producer.PFloat x)
-  Core.CLit (Lit.LStr s) -> Just (Producer.PStr s)
-  Core.CLit (Lit.LChar ch) -> Just (Producer.PChar ch)
-  Core.CLit (Lit.LBool b) -> Just (Producer.PBool b)
-  Core.CLit Lit.LUnit -> Just Producer.PUnit
+  Core.CLit (Lit.Int n) -> Just (Producer.PInt n)
+  Core.CLit (Lit.Float x) -> Just (Producer.PFloat x)
+  Core.CLit (Lit.Str s) -> Just (Producer.PStr s)
+  Core.CLit (Lit.Char ch) -> Just (Producer.PChar ch)
+  Core.CLit (Lit.Bool b) -> Just (Producer.PBool b)
+  Core.CLit Lit.Unit -> Just Producer.PUnit
   Core.CRuntime Note.NErased e -> Just Producer.PUnit
   _ -> if isLambda c and (case needs l env c False of { Nothing -> True; _ -> False }) then Just (closure l env c) else Nothing
 
@@ -2008,10 +2008,10 @@ anyMentions (c :: rest) u = mentions c u or anyMentions rest u
 application : (l : Lw) -> (env : Env) -> (c : Core) -> (k0 : Consumer) -> Statement ! Checks
 application l env c k0 = case c of
   -- Cut writes no literal of a sized integer or a `Float32`
-  Core.CLit (Lit.LWord w bits) ->
+  Core.CLit (Lit.Word w bits) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
     SPrim ("to" ++ C.builtinName w) (Producer.PInt (wordValue w bits) :: Nil) (k :: Nil)
-  Core.CLit (Lit.LFloat32 x) ->
+  Core.CLit (Lit.Float32 x) ->
     let k = (if takesAny l k0 then givenAny l env c k0 else k0) in
     SPrim "toFloat32" (Producer.PFloat (floatShow (float32ToFloat (floatToFloat32 (L.floatValue x)))) :: Nil) (k :: Nil)
   _ -> (case appliedTo c of

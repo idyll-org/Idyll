@@ -7,7 +7,7 @@
 -- positivity (`Positivity.idl`) by whoever declares them.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Hir (Id, HTerm, HGrade, HData, HCtor)
 use Hir.Id.*
@@ -263,7 +263,7 @@ inheritedLevels t datas =
 writtenLevels : (datas : List HData) -> (acc : Map Int Int) -> Map Int Int
 writtenLevels Nil acc = acc
 writtenLevels (d :: rest) acc = case d.hkind of
-  Just (HTerm.HApp HTerm.HType (HTerm.HLit (Lit.LInt n))) -> writtenLevels rest (if idUnique d.hname >= 0 then M.insert (idUnique d.hname) n acc else acc)
+  Just (HTerm.HApp HTerm.HType (HTerm.HLit (Lit.Int n))) -> writtenLevels rest (if idUnique d.hname >= 0 then M.insert (idUnique d.hname) n acc else acc)
   _ -> writtenLevels rest acc
 
 inheritRounds : (datas : List HData) -> (levels : Map Int Int) -> (out : Map Int Int) -> Map Int Int ! Div

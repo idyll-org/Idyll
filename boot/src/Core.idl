@@ -8,7 +8,7 @@
 -- as the renamer reserves them.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades (Grade, Ext)
 use Grades as G
@@ -160,14 +160,14 @@ primsInOrder = 0 :: 1 :: 2 :: 5 :: 6 :: 3 :: 4 :: 7 :: Nil
 -- The primitive type of a literal.
 @pub
 litBuiltin : (l : Lit) -> Int
-litBuiltin Lit.LUnit = bUnit
-litBuiltin (Lit.LInt n) = bInt
-litBuiltin (Lit.LBool b) = bBool
-litBuiltin (LStr s) = bStr
-litBuiltin (Lit.LChar c) = bChar
-litBuiltin (Lit.LFloat f) = bFloat
-litBuiltin (Lit.LFloat32 f) = bFloat32
-litBuiltin (LWord b bits) = b
+litBuiltin Lit.Unit = bUnit
+litBuiltin (Lit.Int n) = bInt
+litBuiltin (Lit.Bool b) = bBool
+litBuiltin (Str s) = bStr
+litBuiltin (Lit.Char c) = bChar
+litBuiltin (Lit.Float f) = bFloat
+litBuiltin (Lit.Float32 f) = bFloat32
+litBuiltin (Word b bits) = b
 
 -- ---------------------------------------------------------------------------
 -- Sized integers (`idyllic_builtins::num`'s `Width`): the builtins 8
@@ -236,14 +236,14 @@ isGrade c g = False
 
 @pub
 litSame : (a : Lit) -> (b : Lit) -> Bool
-litSame Lit.LUnit Lit.LUnit = True
-litSame (Lit.LInt x) (Lit.LInt y) = x == y
-litSame (Lit.LBool x) (Lit.LBool y) = x == y
-litSame (LStr x) (LStr y) = x == y
-litSame (Lit.LChar x) (Lit.LChar y) = x == y
-litSame (Lit.LFloat x) (Lit.LFloat y) = x == y
-litSame (Lit.LFloat32 x) (Lit.LFloat32 y) = x == y
-litSame (LWord a x) (LWord b y) = a == b and x == y
+litSame Lit.Unit Lit.Unit = True
+litSame (Lit.Int x) (Lit.Int y) = x == y
+litSame (Lit.Bool x) (Lit.Bool y) = x == y
+litSame (Str x) (Str y) = x == y
+litSame (Lit.Char x) (Lit.Char y) = x == y
+litSame (Lit.Float x) (Lit.Float y) = x == y
+litSame (Lit.Float32 x) (Lit.Float32 y) = x == y
+litSame (Word a x) (Word b y) = a == b and x == y
 litSame a b = False
 
 noteSame : (a : Note) -> (b : Note) -> Bool ! Div
@@ -443,17 +443,17 @@ escapedByte b =
 
 @pub
 showLit : (l : Lit) -> String ! Div
-showLit Lit.LUnit = "()"
-showLit (Lit.LInt n) = showInt n
-showLit (Lit.LBool b) = if b then "True" else "False"
-showLit (LStr s) = debugString s
-showLit (Lit.LChar c) =
+showLit Lit.Unit = "()"
+showLit (Lit.Int n) = showInt n
+showLit (Lit.Bool b) = if b then "True" else "False"
+showLit (Str s) = debugString s
+showLit (Lit.Char c) =
   if c == 39 then "'\\''"
   else if c == 34 then "'\"'"
   else "'" ++ escapedByte c ++ "'"
-showLit (Lit.LFloat f) = f
-showLit (Lit.LFloat32 f) = f
-showLit (LWord b bits) = showWord b bits
+showLit (Lit.Float f) = f
+showLit (Lit.Float32 f) = f
+showLit (Word b bits) = showWord b bits
 
 -- Whether a binder's name is one the parser made up (a section's
 -- parameter, or the one a lambda's pattern is matched through), which a

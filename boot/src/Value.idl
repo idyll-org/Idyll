@@ -23,7 +23,7 @@
 -- variable bound (`Typer.matchedOn`).
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G

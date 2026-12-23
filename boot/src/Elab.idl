@@ -15,7 +15,7 @@
 -- counted `(unsupported ..)`.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Hir (Id, HGrade, HTerm, HHandler, HParam, HClause, HRhs, HPat, HBind, HGroup, HData, HCtor)
 use Hir.Id.*
@@ -757,7 +757,7 @@ depends t l cod = C.mentions (quote t (l + 1) (apply t cod (V.vvar l "_"))) 0
 @pub
 inferType : (t : Tc) -> (ctx : Ctx) -> (ty : HTerm) -> (Core, Value, Int, Usage) ! Checks
 inferType t ctx ty = case ty of
-  HTerm.HLit Lit.LUnit -> (Core.CLitTy C.bUnit, VLitTy C.bUnit, 0, uNone)
+  HTerm.HLit Lit.Unit -> (Core.CLitTy C.bUnit, VLitTy C.bUnit, 0, uNone)
   _ ->
     case infer t ctx ty of
       (core0, vty0, u0) ->
@@ -1328,28 +1328,28 @@ unsolvedEach t m end =
 
 -- Whether a literal can be read at the builtin `b`.
 readsAs : (l : Lit) -> (b : Int) -> Bool
-readsAs (Lit.LInt n) b = b == C.bInt or (b >= 8 and b <= 14)
-readsAs (Lit.LFloat f) b = b == C.bFloat or b == C.bFloat32
+readsAs (Lit.Int n) b = b == C.bInt or (b >= 8 and b <= 14)
+readsAs (Lit.Float f) b = b == C.bFloat or b == C.bFloat32
 readsAs l b = False
 
 -- `l` read at `b`, which `readsAs` says it can be; an integer too big for
 -- its type is reported, and wrapped.
 readNumber : (t : Tc) -> (l : Lit) -> (b : Int) -> Lit ! Checks
 readNumber t l b = case l of
-  Lit.LInt n -> if C.isWord b then (let bits = C.wrapWord b n in let _ = (if C.wordIs b bits n then () else err t "NumberTooLarge") in LWord b bits) else l
-  Lit.LFloat f -> if b == C.bFloat32 then Lit.LFloat32 (L.float32Text f) else l
+  Lit.Int n -> if C.isWord b then (let bits = C.wrapWord b n in let _ = (if C.wordIs b bits n then () else err t "NumberTooLarge") in Word b bits) else l
+  Lit.Float f -> if b == C.bFloat32 then Lit.Float32 (L.float32Text f) else l
   _ -> l
 
 -- Whether a literal as written, `5`, is the number `read` is, `5` at
 -- `Int8`.
 sameNumber : (written : Lit) -> (read : Lit) -> Bool ! Div
-sameNumber (Lit.LInt n) (LWord b bits) = C.wordIs b bits n
-sameNumber (Lit.LFloat x) (Lit.LFloat32 y) = L.float32Text x == y
+sameNumber (Lit.Int n) (Word b bits) = C.wordIs b bits n
+sameNumber (Lit.Float x) (Lit.Float32 y) = L.float32Text x == y
 sameNumber written read = C.litSame written read
 
 isNumber : (l : Lit) -> Bool
-isNumber (Lit.LInt n) = True
-isNumber (Lit.LFloat f) = True
+isNumber (Lit.Int n) = True
+isNumber (Lit.Float f) = True
 isNumber l = False
 
 deferLiteral : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
@@ -1387,7 +1387,7 @@ settleLiterals t last =
 -- be wrong.
 throughCount : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
 throughCount t ctx l ty = case l of
-  Lit.LInt n -> if n < 0 then (let _ = err t "NegativeNumber" in CError) else literalThrough t ctx l ty
+  Lit.Int n -> if n < 0 then (let _ = err t "NegativeNumber" in CError) else literalThrough t ctx l ty
   _ -> literalThrough t ctx l ty
 
 settleEachLit : (t : Tc) -> (last : Bool) -> (ds : List DeferredLit) -> (progress : Bool) -> Bool ! Checks
@@ -1397,7 +1397,7 @@ settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
   let core = (case ty of
     VLitTy b -> if readsAs l b then Just (Core.CLit (readNumber t l b)) else Nothing
     VRigid k n Nil -> Just (literalThrough t ctx l ty)
-    VOpaque u n sp -> if hasInstanceAt t ctx (case l of { Lit.LFloat f -> "Floating"; _ -> "Integer" }) ty then Just (throughCount t ctx l ty) else Nothing
+    VOpaque u n sp -> if hasInstanceAt t ctx (case l of { Lit.Float f -> "Floating"; _ -> "Integer" }) ty then Just (throughCount t ctx l ty) else Nothing
     _ -> Nothing) in
   let core2 = (case core of
     Just c -> Just c
@@ -1414,7 +1414,7 @@ settleEachLit t last (DeferredLit m ctx ty0 l :: rest) progress =
 
 defaultLit : (t : Tc) -> (ctx : Ctx) -> (ty : Value) -> (l : Lit) -> Core ! Checks
 defaultLit t ctx ty l =
-  let deflt = (case l of { Lit.LFloat f -> C.bFloat; _ -> C.bInt }) in
+  let deflt = (case l of { Lit.Float f -> C.bFloat; _ -> C.bInt }) in
   if unify t ctx.lvl ty (VLitTy deflt) then Core.CLit l
   else let _ = err t "Mismatch" in CError
 
@@ -1667,7 +1667,7 @@ inferPlain t ctx e =
     HTerm.HType -> (Core.CType 0, VType 1, uNone)
     HTerm.HApp HTerm.HType n -> (case n of
       HBox g -> inferApp t ctx HTerm.HType n
-      HTerm.HLit (Lit.LInt k) -> if k >= 0 then (Core.CType k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
+      HTerm.HLit (Lit.Int k) -> if k >= 0 then (Core.CType k, VType (k + 1), uNone) else let _ = err t "LevelNotANumber" in failed
       _ -> let _ = err t "LevelNotANumber" in failed)
     HTerm.HLit l -> (Core.CLit l, VLitTy (C.litBuiltin l), uNone)
     HUpdate u us -> beyond t "an update of a field more than one record has"
@@ -1788,7 +1788,7 @@ inferApp t ctx f a =
   let givenAuto = getRef t.autoGiven in
   let _ = setRef t.autoGiven False in
   let head = (case (f, a) of
-    (HTerm.HLit Lit.LUnit, HBox g) -> (case inferType t ctx f of { (c, v, l, u) -> (c, VType 0, u) })
+    (HTerm.HLit Lit.Unit, HBox g) -> (case inferType t ctx f of { (c, v, l, u) -> (c, VType 0, u) })
     _ -> infer t ctx f) in
   case head of
     (fc0, fty0, fu0) -> (case insert t ctx fc0 fty0 fu0 of
@@ -1979,7 +1979,7 @@ checkIn t ctx e expected = case (e, expected) of
         Just effects -> if effectsFit t ctx.lvl effects V.emptyRow then () else err t "ImpureArgument"
         Nothing -> ()) else ()) in
       (CBoxIntro (argument t grade xc), uScale u (toPoly t grade)))
-  (HTerm.HLit Lit.LUnit, VType n) -> (Core.CLitTy C.bUnit, uNone)
+  (HTerm.HLit Lit.Unit, VType n) -> (Core.CLitTy C.bUnit, uNone)
   (HTerm.HLit l, VLitTy b) -> if readsAs l b then (Core.CLit (readNumber t l b), uNone) else checkLit t ctx e l expected
   (HTerm.HLit l, _) -> checkLit t ctx e l expected
   (HTerm.HApp f a, VLitTy b) -> if b == C.bGrade then (case arithmetic t e of
@@ -2016,11 +2016,11 @@ checkLit : (t : Tc) -> (ctx : Ctx) -> (e : HTerm) -> (l : Lit) -> (expected : Va
 checkLit t ctx e l expected =
   if isNumber l and blocked t expected then (deferLiteral t ctx l expected, uNone)
   else (case (l, expected) of
-    (Lit.LInt n, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
-    (Lit.LFloat f, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
-    (Lit.LInt n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (if n < 0 then (let _ = err t "NegativeNumber" in (CError, uUnknown)) else (literalThrough t ctx l expected, uNone)) else fallback t ctx e expected
-    (Lit.LFloat f, VOpaque u x sp) -> if hasInstanceAt t ctx "Floating" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
-    (Lit.LInt n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "NegativeNumber" in (CError, uUnknown)) else fallback t ctx e expected
+    (Lit.Int n, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
+    (Lit.Float f, VRigid k x Nil) -> (literalThrough t ctx l expected, uNone)
+    (Lit.Int n, VOpaque u x sp) -> if hasInstanceAt t ctx "Integer" expected then (if n < 0 then (let _ = err t "NegativeNumber" in (CError, uUnknown)) else (literalThrough t ctx l expected, uNone)) else fallback t ctx e expected
+    (Lit.Float f, VOpaque u x sp) -> if hasInstanceAt t ctx "Floating" expected then (literalThrough t ctx l expected, uNone) else fallback t ctx e expected
+    (Lit.Int n, VLitTy b) -> if b == C.bGrade then (if n >= 0 then (CGradeLit (G.exact n), uNone) else let _ = err t "NegativeNumber" in (CError, uUnknown)) else fallback t ctx e expected
     _ -> fallback t ctx e expected)
 
 checkLam : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (ann : Maybe HGrade) -> (tyAnn : Maybe HTerm) -> (body : HTerm) -> (pgrade : Value) -> (pinType : Value) -> (dom : Value) -> (cod : Closure) -> (Core, Usage) ! Checks
@@ -2762,7 +2762,7 @@ refineFields t ctx fs rest = ()
 
 anyBoolPattern : (cs : List HClause) -> Bool
 anyBoolPattern Nil = False
-anyBoolPattern (HClause (p :: ps) r :: rest) = (case peel p of { HPat.HPLit (Lit.LBool b) -> True; _ -> False }) or anyBoolPattern rest
+anyBoolPattern (HClause (p :: ps) r :: rest) = (case peel p of { HPat.HPLit (Lit.Bool b) -> True; _ -> False }) or anyBoolPattern rest
 anyBoolPattern (c :: rest) = anyBoolPattern rest
 
 caseProblems : (cs : List HClause) -> (aside : List Bool) -> (slot : Int) -> (i : Int) -> List Problem
@@ -3011,10 +3011,10 @@ simplifyLit t ctx p lit0 target rest =
   if (if sameNumber lit0 lit then False else True) then (Failed, p)
   else if (if unify t ctx.lvl ty want then False else True) then (let _ = err t "Mismatch" in (Failed, p))
   else (case lit of
-    Lit.LUnit -> simplify t ctx { p | pConstraints = rest }
+    Lit.Unit -> simplify t ctx { p | pConstraints = rest }
     _ -> (case force t (targetValue t ctx target) of
       Value.VLit l -> if C.litSame l lit then simplify t ctx { p | pConstraints = rest } else (Fails, p)
-      VRigid k n Nil -> (case lit of { Lit.LBool b -> (Step.Split k ByCon, p); _ -> (Step.Split k (ByLit lit), p) })
+      VRigid k n Nil -> (case lit of { Lit.Bool b -> (Step.Split k ByCon, p); _ -> (Step.Split k (ByLit lit), p) })
       v -> (cannotSplit t v, p)))
 
 simplifyCon : (t : Tc) -> (ctx : Ctx) -> (p : Problem) -> (pat : HPat) -> (cu : Int) -> (args : List HPat) -> (target : Target) -> (rest : List (HPat, Target)) -> (Step, Problem) ! Checks
@@ -3507,7 +3507,7 @@ guards t m ctx ((g, e) :: more) rest goal =
       case check t ctx e goal of
         (ec, eu) ->
           case force t (eval t ctx.env gc) of
-            Value.VLit (Lit.LBool True) -> (ec, uAdd gu eu)
+            Value.VLit (Lit.Bool True) -> (ec, uAdd gu eu)
             _ ->
               case guards t m ctx more rest goal of
                 (fc, fu) ->
@@ -3568,7 +3568,7 @@ joinFold t acc (u :: rest) = joinFold t (joinUsage t acc u) rest
 splitBools : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem) -> (goal : Value) -> (k : Int) -> (bs : List Bool) -> (alts : List CaseAlt) -> (parts : List Usage) -> (differs : Bool) -> (List CaseAlt, List Usage, Bool) ! Checks
 splitBools t m ctx problems goal k Nil alts parts differs = (alts, parts, differs)
 splitBools t m ctx problems goal k (b :: rest) alts parts differs =
-  case unifyIndices t ctx ((E.valueAt t ctx k, Value.VLit (Lit.LBool b)) :: Nil) of
+  case unifyIndices t ctx ((E.valueAt t ctx k, Value.VLit (Lit.Bool b)) :: Nil) of
     Refined ctx2 sigma ->
       let goal2 = refineGoal t ctx.lvl sigma goal in
       let d2 = differs or refined t ctx.lvl goal goal2 in
@@ -3642,11 +3642,11 @@ leaveField t ctx key name allowed u0 whole =
 splitLit : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem) -> (goal : Value) -> (k : Int) -> (lit : Lit) -> (scrutinee : Core) -> (used : Usage) -> (Core, Usage) ! Checks
 splitLit t m ctx problems goal k lit scrutinee used =
   let sa = (case lit of
-    LStr s -> (case nativeNamed t "stringCompare" of
-      Just u -> (CApp (CApp (Core.COpaque u "stringCompare") scrutinee) (Core.CLit lit), Lit.LInt 0)
+    Str s -> (case nativeNamed t "stringCompare" of
+      Just u -> (CApp (CApp (Core.COpaque u "stringCompare") scrutinee) (Core.CLit lit), Lit.Int 0)
       Nothing -> (scrutinee, lit))
-    Lit.LChar c -> (case nativeNamed t "charCode" of
-      Just u -> (CApp (Core.COpaque u "charCode") scrutinee, Lit.LInt c)
+    Lit.Char c -> (case nativeNamed t "charCode" of
+      Just u -> (CApp (Core.COpaque u "charCode") scrutinee, Lit.Int c)
       Nothing -> (scrutinee, lit))
     _ -> (scrutinee, lit)) in
   -- a sized integer or a float by its type's own equality
@@ -4453,7 +4453,7 @@ anyInstanceAt t ctx tr head (u :: rest) = (case lookup t ctx (Id "" u) of
 -- `fromInt` (`fromFloat`) at that type.
 literalThrough : (t : Tc) -> (ctx : Ctx) -> (l : Lit) -> (ty : Value) -> Core ! Checks
 literalThrough t ctx l ty =
-  let method = (case l of { Lit.LFloat f -> "fromFloat"; _ -> "fromInt" }) in
+  let method = (case l of { Lit.Float f -> "fromFloat"; _ -> "fromInt" }) in
   case M.lookup method t.prelude of
     Nothing -> let _ = err t "Mismatch" in CError
     Just u -> (case lookup t ctx (Id method u) of

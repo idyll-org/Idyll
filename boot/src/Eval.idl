@@ -9,7 +9,7 @@
 -- Rust one keys it by the value's address, and Idyll has none.
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
@@ -95,24 +95,24 @@ reducePrim : (t : Tc) -> (p : Int) -> (args : List Value) -> Maybe Value ! Check
 reducePrim t p args = case args of
   -- (the first that is not a literal settles it: the second is not forced)
   a :: b :: Nil -> (case force t a of
-    Value.VLit (LStr x) -> (case force t b of
-      Value.VLit (LStr y) -> if p == 7 then Just (Value.VLit (LStr (x ++ y))) else Nothing
+    Value.VLit (Str x) -> (case force t b of
+      Value.VLit (Str y) -> if p == 7 then Just (Value.VLit (Str (x ++ y))) else Nothing
       _ -> Nothing)
-    Value.VLit (Lit.LInt x) -> (case force t b of
-      Value.VLit (Lit.LInt y) -> onInts p x y
+    Value.VLit (Lit.Int x) -> (case force t b of
+      Value.VLit (Lit.Int y) -> onInts p x y
       _ -> Nothing)
     _ -> Nothing)
   _ -> Nothing
 
 onInts : (p : Int) -> (a : Int) -> (b : Int) -> Maybe Value
 onInts p a b =
-  if p == 0 then Just (Value.VLit (Lit.LInt (a + b)))
-  else if p == 1 then Just (Value.VLit (Lit.LInt (a * b)))
-  else if p == 2 then Just (Value.VLit (Lit.LInt (a - b)))
-  else if p == 3 then (if b == 0 then Nothing else Just (Value.VLit (Lit.LInt (a / b))))
-  else if p == 4 then (if b == 0 then Nothing else Just (Value.VLit (Lit.LInt (a % b))))
-  else if p == 5 then Just (Value.VLit (Lit.LBool (a < b)))
-  else if p == 6 then Just (Value.VLit (Lit.LBool (a == b)))
+  if p == 0 then Just (Value.VLit (Lit.Int (a + b)))
+  else if p == 1 then Just (Value.VLit (Lit.Int (a * b)))
+  else if p == 2 then Just (Value.VLit (Lit.Int (a - b)))
+  else if p == 3 then (if b == 0 then Nothing else Just (Value.VLit (Lit.Int (a / b))))
+  else if p == 4 then (if b == 0 then Nothing else Just (Value.VLit (Lit.Int (a % b))))
+  else if p == 5 then Just (Value.VLit (Lit.Bool (a < b)))
+  else if p == 6 then Just (Value.VLit (Lit.Bool (a == b)))
   else Nothing
 
 -- ---------------------------------------------------------------------------
@@ -338,7 +338,7 @@ pushAll env (v :: rest) = pushAll (v :: env) rest
 @pub
 choose : (v : Value) -> (alts : List CaseAlt) -> Maybe (Core, List Value) ! Div
 choose v alts = case v of
-  Value.VLit (Lit.LBool b) -> findBool b alts
+  Value.VLit (Lit.Bool b) -> findBool b alts
   VOpaque u n sp -> (case findCon u alts of
     Just (vs, body) ->
       let k = V.lengthL sp - V.lengthL vs in
@@ -732,14 +732,14 @@ nameKey : (n : String) -> String
 nameKey n = "/" ++ showInt (stringByteLength n) ++ ":" ++ n
 
 litKey : (l : Lit) -> String ! Div
-litKey Lit.LUnit = "u"
-litKey (Lit.LInt n) = "i" ++ showInt n
-litKey (Lit.LBool b) = if b then "t" else "f"
-litKey (LStr s) = "s" ++ s
-litKey (Lit.LChar c) = "c" ++ showInt c
-litKey (Lit.LFloat f) = "d" ++ f
-litKey (Lit.LFloat32 f) = "e" ++ f
-litKey (LWord b bits) = "w" ++ showInt b ++ ":" ++ showInt bits
+litKey Lit.Unit = "u"
+litKey (Lit.Int n) = "i" ++ showInt n
+litKey (Lit.Bool b) = if b then "t" else "f"
+litKey (Str s) = "s" ++ s
+litKey (Lit.Char c) = "c" ++ showInt c
+litKey (Lit.Float f) = "d" ++ f
+litKey (Lit.Float32 f) = "e" ++ f
+litKey (Word b bits) = "w" ++ showInt b ++ ":" ++ showInt bits
 
 byShape : (t : Tc) -> (key : String) -> (v : Value) -> Value ! Checks
 byShape t key v = case T.consingOf t of

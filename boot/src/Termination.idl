@@ -20,7 +20,7 @@
 -- it computes, it is worked out after all (`number`).
 
 use Syntax (Lit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Core (Core, CaseAlt, Head, Note, OpClause)
 use Core.Core (CPrim, CVar, COpaque, CMeta, CPi, CLam, CApp, CBoxTy, CBoxIntro, CUnbox, CLet, CGradeLit, CGradeAdd, CGradeMul, CGradeRange, CCase, CComp, CRow, CHandle)
 use Core.CaseAlt.*
@@ -318,10 +318,10 @@ param w c lvl = case c of
 -- it from outside computes, which was left a call (see `E.mayUnfold`).
 number : (w : Walk) -> (c : Core) -> Maybe Int ! Checks
 number w c = case c of
-  Core.CLit (Lit.LInt k) -> Just k
+  Core.CLit (Lit.Int k) -> Just k
   Core.CRuntime n inner -> number w inner
   CApp f a -> if closedAt w c 0 then (case E.force w.wT (eval w.wT Nil c) of
-    Value.VLit (Lit.LInt k) -> Just k
+    Value.VLit (Lit.Int k) -> Just k
     _ -> Nothing) else Nothing
   _ -> Nothing
 
@@ -398,7 +398,7 @@ condition w c lvl = case c of
 
 gives : (b : Bool) -> (alts : List CaseAlt) -> Maybe Bool
 gives b Nil = Nothing
-gives b (CaseAlt (Head.HBool c) n vs body :: rest) = if b == c then (case body of { Core.CLit (Lit.LBool v) -> Just v; _ -> Nothing }) else gives b rest
+gives b (CaseAlt (Head.HBool c) n vs body :: rest) = if b == c then (case body of { Core.CLit (Lit.Bool v) -> Just v; _ -> Nothing }) else gives b rest
 gives b (alt :: rest) = gives b rest
 
 below : (w : Walk) -> (p : Int) -> Bool ! {Mut, Div}

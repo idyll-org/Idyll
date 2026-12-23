@@ -5,7 +5,7 @@
 -- note and name in it (`tests/support/differential.rs`'s `linked_core`).
 
 use Syntax (Lit, Icit)
-use Syntax.Lit (LStr, LWord)
+use Syntax.Lit (Str, Word)
 use Syntax.Icit.*
 use Grades as G
 use Core (Core, Note, Head, CaseAlt, OpClause)
@@ -353,7 +353,7 @@ cores Nil = Nil
 cores (c :: rest) = core c :: cores rest
 
 lit : (l : Lit) -> String ! Div
-lit (LWord b bits) = "(lit " ++ C.showWord b bits ++ ")"
+lit (Word b bits) = "(lit " ++ C.showWord b bits ++ ")"
 lit l = D.literal l
 
 alts1 : (alts : List CaseAlt) -> String ! Div
