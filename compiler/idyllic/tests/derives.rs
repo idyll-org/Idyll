@@ -68,9 +68,7 @@ fn errors(root: &str) -> Vec<String> {
 const DERIVES: &str = r#"
 use Std.Elab (Data, Decl, Elab, Ctor, Clause, Pat, Term, Lit)
 use Std.Elab.Term.*
-use Std.Elab.Pat.*
 use Std.Elab.Name.*
-use Std.Elab.Lit.*
 use Std.Elab.Clause.*
 use Std.Elab.Decl.*
 use Std.Elab as E
@@ -96,16 +94,16 @@ len (c :: rest) = 1 + len rest
 
 clauses : String -> List Ctor -> List Clause ! Elab
 clauses t Nil = Nil
-clauses t (c :: rest) = Clause (PCon (Local (t ++ "." ++ E.ctorName c)) (wilds (E.ctorFields c)) :: Nil) (E.str (label c)) :: clauses t rest
+clauses t (c :: rest) = Clause (Pat.Con (Local (t ++ "." ++ E.ctorName c)) (wilds (E.ctorFields c)) :: Nil) (E.str (label c)) :: clauses t rest
 
 wilds : List Term -> List Pat
 wilds Nil = Nil
-wilds (f :: rest) = PWild :: wilds rest
+wilds (f :: rest) = Pat.Wild :: wilds rest
 
 label : Ctor -> String ! Elab
 label c = case E.attrsNamed "label" (E.ctorAttrs c) of
   Nil -> E.ctorName c
-  (LStr s :: Nil) :: more -> s
+  (E.Lit.Str s :: Nil) :: more -> s
   _ -> E.failAt (E.ctorName c) "@label takes one string"
 
 -- `fieldsT : String`, the first constructor's fields as reflected and
@@ -114,7 +112,7 @@ label c = case E.attrsNamed "label" (E.ctorAttrs c) of
 deriveFields : Data -> List Decl ! Elab
 deriveFields d = case E.dataCtors d of
   Nil -> E.fail "no constructors"
-  c :: rest -> Source ("fields" ++ E.dataName d ++ " : String\nfields" ++ E.dataName d ++ " = " ++ E.renderLit (LStr (joined (E.ctorFields c)))) :: Nil
+  c :: rest -> Source ("fields" ++ E.dataName d ++ " : String\nfields" ++ E.dataName d ++ " = " ++ E.renderLit (E.Lit.Str (joined (E.ctorFields c)))) :: Nil
 
 joined : List Term -> String
 joined Nil = ""
@@ -135,7 +133,7 @@ deriveTwice d =
     t = E.dataName d
     w = E.warn ("twice is a toy")
   in Sig Nil go (E.arrow (local "Int") (local "Int"))
-    :: Def go (Clause (PVar "n" :: Nil) (App (App (E.global "Std.Num.Int.max") (local "n")) (E.int 2)) :: Nil)
+    :: Def go (Clause (Pat.Var "n" :: Nil) (App (App (E.global "Std.Num.Int.max") (local "n")) (E.int 2)) :: Nil)
     :: Sig Nil ("twice" ++ t) (local "Int")
     :: Def ("twice" ++ t) (Clause Nil (App (local go) (E.int 1)) :: Nil)
     :: Nil

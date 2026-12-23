@@ -39,7 +39,7 @@ data Icit = Explicit | Implicit | Auto
 
 @pub
 @derive(PartialEq, Debug)
-data Lit = LUnit | LInt Int | LBool Bool | LStr String | LChar Char
+data Lit = Unit | Int Int | Bool Bool | Str String | Char Char
 
 -- An attribute the compiler keeps for a derive, `@token("+")`: its name and
 -- its literal arguments.
@@ -54,7 +54,7 @@ data Visibility = Private | Super | Package | Public
 -- --- terms, patterns, declarations ------------------------------------------
 
 -- A term. Types are terms, and so are grades: `Pi`'s third field is the
--- binder's grade, `[1]` written `Just (Lit (LInt 1))`; `Eff` is `a ! e`, and
+-- binder's grade, `[1]` written `Just (Lit (Lit.Int 1))`; `Eff` is `a ! e`, and
 -- `Row` a row of effects.
 @pub
 data Term
@@ -94,7 +94,7 @@ data Term
 
 @pub
 @derive(PartialEq, Debug)
-data Pat = PVar String | PWild | PLit Lit | PCon Name (List Pat) | PTuple (List Pat)
+data Pat = Var String | Wild | Lit Lit | Con Name (List Pat) | Tuple (List Pat)
 
 -- `p -> e`, an alternative of a `case`
 @pub
@@ -111,7 +111,7 @@ data Param = Param String (Maybe Term)
 -- A constructor: its attributes, its name, and its fields (`C a b`), or its
 -- whole type (`C : a -> T a`).
 @pub
-data Ctor = Ctor (List Attr) String (List Term) | CtorSig (List Attr) String Term
+data Ctor = Ctor (List Attr) String (List Term) | Sig (List Attr) String Term
 
 -- A data type's declaration: the one a derive is given, and one a derive can
 -- answer. Its attributes, how visible it is, its name, its parameters, its
@@ -132,11 +132,9 @@ data Decl
 
 use Name.*
 use Icit.*
-use Lit.*
 use Attr.*
 use Visibility.*
 use Term.*
-use Pat.*
 use Alt.*
 use Clause.*
 use Param.*
@@ -169,19 +167,19 @@ dataCtors (Data attrs vis name params ctors) = ctors
 @pub
 ctorName : Ctor -> String
 ctorName (Ctor attrs name fields) = name
-ctorName (CtorSig attrs name ty) = name
+ctorName (Ctor.Sig attrs name ty) = name
 
 @pub
 ctorAttrs : Ctor -> List Attr
 ctorAttrs (Ctor attrs name fields) = attrs
-ctorAttrs (CtorSig attrs name ty) = attrs
+ctorAttrs (Ctor.Sig attrs name ty) = attrs
 
 -- A constructor's fields, as written (`C a b`); a constructor given by its
 -- whole type has the domains of its explicit arrows.
 @pub
 ctorFields : Ctor -> List Term
 ctorFields (Ctor attrs name fields) = fields
-ctorFields (CtorSig attrs name ty) = domains ty
+ctorFields (Ctor.Sig attrs name ty) = domains ty
 
 @terminating
 domains : Term -> List Term
@@ -242,11 +240,11 @@ local name = Var (Local name)
 
 @pub
 str : String -> Term
-str s = Lit (LStr s)
+str s = Lit (Lit.Str s)
 
 @pub
 int : Int -> Term
-int n = Lit (LInt n)
+int n = Lit (Lit.Int n)
 
 -- A function with its signature: `name : ty`, then an equation per clause.
 @pub
@@ -257,8 +255,8 @@ fun attrs name ty clauses = Sig attrs name ty :: Def name clauses :: Nil
 @pub
 visibilityAttrs : Visibility -> List Attr
 visibilityAttrs Public = Attr "pub" Nil :: Nil
-visibilityAttrs Package = Attr "pub" (LStr "pkg" :: Nil) :: Nil
-visibilityAttrs Super = Attr "pub" (LStr "super" :: Nil) :: Nil
+visibilityAttrs Package = Attr "pub" (Lit.Str "pkg" :: Nil) :: Nil
+visibilityAttrs Super = Attr "pub" (Lit.Str "super" :: Nil) :: Nil
 visibilityAttrs Private = Nil
 
 -- --- the effect --------------------------------------------------------------
@@ -360,19 +358,19 @@ renderCtors cs = if allFields cs then " = " ++ S.join " | " (renderFieldCtors cs
 allFields : List Ctor -> Bool
 allFields Nil = True
 allFields (Ctor a n fs :: rest) = allFields rest
-allFields (CtorSig a n t :: rest) = False
+allFields (Ctor.Sig a n t :: rest) = False
 
 @terminating
 renderFieldCtors : List Ctor -> List String
 renderFieldCtors Nil = Nil
 renderFieldCtors (Ctor attrs name fields :: rest) = (renderAttrsInline attrs ++ binderName name ++ renderArgs fields) :: renderFieldCtors rest
-renderFieldCtors (CtorSig attrs name ty :: rest) = renderFieldCtors rest
+renderFieldCtors (Ctor.Sig attrs name ty :: rest) = renderFieldCtors rest
 
 @terminating
 renderSigCtors : List Ctor -> List String
 renderSigCtors Nil = Nil
 renderSigCtors (Ctor attrs name fields :: rest) = renderSigCtors rest
-renderSigCtors (CtorSig attrs name ty :: rest) = ("  " ++ renderAttrsInline attrs ++ binderName name ++ " : " ++ renderTerm ty) :: renderSigCtors rest
+renderSigCtors (Ctor.Sig attrs name ty :: rest) = ("  " ++ renderAttrsInline attrs ++ binderName name ++ " : " ++ renderTerm ty) :: renderSigCtors rest
 
 arrows : List Term -> Term -> Term
 arrows Nil r = r
@@ -396,7 +394,7 @@ renderAttrsInline (a :: rest) = renderAttr a ++ " " ++ renderAttrsInline rest
 -- `@pub(pkg)` and `@pub(super)` take words, not strings; every other
 -- attribute's arguments are literals.
 renderAttr : Attr -> String
-renderAttr (Attr "pub" (LStr w :: Nil)) = "@pub(" ++ w ++ ")"
+renderAttr (Attr "pub" (Lit.Str w :: Nil)) = "@pub(" ++ w ++ ")"
 renderAttr (Attr name Nil) = "@" ++ name
 renderAttr (Attr name args) = "@" ++ name ++ "(" ++ S.join ", " (renderLits args) ++ ")"
 
@@ -406,12 +404,12 @@ renderLits (l :: rest) = renderLit l :: renderLits rest
 
 @pub
 renderLit : Lit -> String
-renderLit LUnit = "()"
-renderLit (LInt n) = if n < 0 then "(0 - " ++ showInt (0 - n) ++ ")" else showInt n
-renderLit (LBool True) = "True"
-renderLit (LBool False) = "False"
-renderLit (LStr s) = "\"" ++ escapeChars (S.chars s) ++ "\""
-renderLit (LChar c) = "'" ++ escapeChar 39 c ++ "'"
+renderLit Lit.Unit = "()"
+renderLit (Lit.Int n) = if n < 0 then "(0 - " ++ showInt (0 - n) ++ ")" else showInt n
+renderLit (Lit.Bool True) = "True"
+renderLit (Lit.Bool False) = "False"
+renderLit (Lit.Str s) = "\"" ++ escapeChars (S.chars s) ++ "\""
+renderLit (Lit.Char c) = "'" ++ escapeChar 39 c ++ "'"
 
 @terminating
 escapeChars : List Char -> String
@@ -525,17 +523,17 @@ renderLocals (d :: rest) = renderDecl d :: renderLocals rest
 @pub
 @terminating
 renderPat : Pat -> String
-renderPat (PCon n (p :: ps)) = renderName n ++ renderPatArgs (p :: ps)
+renderPat (Pat.Con n (p :: ps)) = renderName n ++ renderPatArgs (p :: ps)
 renderPat p = renderAtomPat p
 
 @terminating
 renderAtomPat : Pat -> String
-renderAtomPat (PVar x) = x
-renderAtomPat PWild = "_"
-renderAtomPat (PLit l) = renderLit l
-renderAtomPat (PCon n Nil) = renderName n
-renderAtomPat (PCon n ps) = "(" ++ renderName n ++ renderPatArgs ps ++ ")"
-renderAtomPat (PTuple ps) = "(" ++ S.join ", " (renderPats ps) ++ ")"
+renderAtomPat (Pat.Var x) = x
+renderAtomPat Pat.Wild = "_"
+renderAtomPat (Pat.Lit l) = renderLit l
+renderAtomPat (Pat.Con n Nil) = renderName n
+renderAtomPat (Pat.Con n ps) = "(" ++ renderName n ++ renderPatArgs ps ++ ")"
+renderAtomPat (Pat.Tuple ps) = "(" ++ S.join ", " (renderPats ps) ++ ")"
 
 @terminating
 renderPats : List Pat -> List String
