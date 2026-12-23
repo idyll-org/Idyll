@@ -2997,6 +2997,40 @@ An operation takes as many arguments as its type has arrows:
 `store : Int -> Int -> ()` takes two, is performed once it has both, and
 its clause names them both, `store key n k -> ..`.
 
+A clause's parameters may be annotated as a lambda's binders are,
+`store (key : Int) (n : [] Int) k -> ..`, and `k` too. What is written must
+be what the operation's type gives, as a lambda's binder must be what the
+function type wanted gives: each argument comes at the grade its
+operation takes it at, so a clause uses it as often as that says, `_`
+included. To let a handler leave an argument unused, or use it more than
+once, its operation must take it so:
+
+```idris
+> effect Sink where
+  put : (x : [1] Int) -> Int
+  say : (s : [] String) -> ()
+
+Sink : Effect
+put : (x : [1] Int) -> Int ! Sink
+say : (s : String) -> () ! Sink
+> handle put 1 with
+  put (_ : [0] Int) k -> k 0
+  say s k -> k ()
+Error: binder grade does not match the expected function type
+   │ ╰── _ is written with grade 0, but the type says 1
+> handle put 1 with
+  put _ k -> k 0
+  say s k -> k ()
+Error: usage mismatch
+   │ ╰── _ has grade 1, but is used never
+   │ Help: put's type gives this argument the grade 1, and a clause for put must use it so; to use it never, give it a grade that allows that in put's type, as (x : [] ..) does
+> handle put 20 + put 1 with
+  put (x : [1] Int) k -> k (x * 2)
+  say (_ : [] String) k -> k ()
+
+42 : Int
+```
+
 What an operation takes may be something that performs the same effect, such
 as a task for a scheduler to start:
 
@@ -4981,7 +5015,7 @@ input can still be checked.
 | `Effect`, `Div` | the type of rows, and the effect of maybe not terminating |
 | `x : Int ! Div` | a definition whose computation has effects |
 | `effect E (a : Type) where op : a -> b` | an effect and its operations |
-| `handle e with return x -> r; op x k -> e` | a handler: what the value becomes, and what each operation does |
+| `handle e with return x -> r; op x k -> e` | a handler: what the value becomes, and what each operation does; a parameter may be annotated, `op (x : [1] a) k`, with what its operation gives it |
 | `effect App = {Log, Ask}`, `effect St s = {State s, Div}` | a name for a row |
 | `T.K`, `M.x`, `App.Syntax.Expr.Lit` | a constructor under its type; a name from another module |
 | `use M`, `use M as C`, `use M (a, b)`, `use T.*`, `use T (K)` | names from elsewhere; see [`use`](#use) |

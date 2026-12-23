@@ -216,7 +216,11 @@ altsOf (Alt p r :: rest) = sx ("alt" :: pat p :: rhs r :: Nil) :: altsOf rest
 
 clauses : (cs : List Clause) -> List String ! Div
 clauses Nil = Nil
-clauses (Clause op ps body :: rest) = sx ("clause" :: op :: sx ps :: term body :: Nil) :: clauses rest
+clauses (Clause op ps body :: rest) = sx ("clause" :: op :: sx (paramsOf ps) :: term body :: Nil) :: clauses rest
+
+paramsOf : (ps : List Param) -> List String ! Div
+paramsOf Nil = Nil
+paramsOf (p :: rest) = param p :: paramsOf rest
 
 decls : (ds : List Decl) -> List String ! Div
 decls Nil = Nil
