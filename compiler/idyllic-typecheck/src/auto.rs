@@ -511,6 +511,7 @@ impl Checker {
             deferred_literals: self.deferred_literals.len(),
             ahead_uses: self.ahead_uses.len(),
             linear_wants: self.linear_wants.len(),
+            row_wants: self.row_wants.len(),
         }
     }
 
@@ -529,6 +530,7 @@ impl Checker {
         self.deferred_literals.truncate(mark.deferred_literals);
         self.ahead_uses.truncate(mark.ahead_uses);
         self.linear_wants.truncate(mark.linear_wants);
+        self.row_wants.truncate(mark.row_wants);
         // (what those left were waiting on, if it was made since, is
         // forgotten, its number to be another's: they are looked at again)
         self.autos_waiting.removed(mark.deferred_autos);
@@ -953,6 +955,7 @@ pub(super) struct Mark {
     deferred_literals: usize,
     ahead_uses: usize,
     linear_wants: usize,
+    row_wants: usize,
 }
 
 /// Whether a hint whose type comes to `hint` could give what comes to

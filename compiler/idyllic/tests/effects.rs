@@ -988,6 +988,60 @@ fn a_row_has_one_of_each_effect() {
     assert_eq!(value(&src), "42 : Int");
 }
 
+// A row variable beside an effect stands for effects without it, so that a
+// row has one of each: what says so is the signature that binds it, and a
+// handler answers only what its row variables are known to lack, as every
+// use of that signature gives it such a row.
+#[test]
+fn a_handler_answers_no_more_than_its_row_variables_are_known_to_lack() {
+    let state = "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\n\n";
+    let run = "runSt : {s a : Type} -> (init : s) -> (body : () -> a ! {St s | e}) -> a ! e\n\
+               runSt init body = (handle body () with\n  \
+                 return x -> \\(st : s) -> x\n  \
+                 get u k -> \\(st : s) -> k st st\n  \
+                 put new k -> \\(st : s) -> k () new) init\n\n";
+    let answers = |e: &str| {
+        format!("this handler would also answer what {e} does: {e} may stand for effects that include St, at other parameters than this handler's, and a handler answers an operation by its name")
+    };
+    // a handler around a function whose row says nothing of St: a caller
+    // may give it one of St String, which this one would answer with Ints
+    rejects(
+        &format!("{state}poly : (f : () -> Int ! e) -> Int ! e\npoly f = handle f () with\n  get u k -> k 1\n  put n k -> k ()\n"),
+        &[&answers("e")],
+    );
+    // the same with a St of the handler's own beside it
+    rejects(
+        &format!("{state}counting : (f : () -> Int ! e) -> Int ! e\ncounting f = handle get {{Int}} () + f () with\n  get u k -> k 1\n  put n k -> k ()\n"),
+        &[&answers("e")],
+    );
+    // a row variable the signature puts beside St has none: its handler is
+    // fine, and so is a use of it that says the same
+    let src = format!(
+        "{state}{run}user : (g : () -> Int ! {{St String | r}}) -> Int ! r\nuser g = runSt \"abc\" g\n\n\
+         runSt 40 (\\u -> let n = get () in user (\\v -> stringByteLength (get ()) + n - 1))"
+    );
+    assert_eq!(value(&src), "42 : Int");
+    // a use of it that says nothing of its own row variable may be given
+    // one with a St in it
+    rejects(
+        &format!("{state}{run}user : (g : () -> Int ! r) -> Int ! r\nuser g = runSt \"abc\" (\\u -> stringByteLength (get ()) + g ())\n"),
+        &["nothing says r has no St in it: this puts r beside St, and a row has one St at most"],
+    );
+    // and a row given for one that is beside a St of another type is that
+    // twice, wherever it goes
+    let twice = "a row has one St at most: this has both St Int and St String, and a handler of either would answer the operations of both";
+    rejects(
+        &format!(
+            "{state}{run}g : (h : () -> Int ! r) -> () -> Int ! {{St String | r}}\ng h u = stringByteLength (get ()) + h ()\n\n\
+             outer : () -> Int\nouter u = runSt 5 (\\v -> runSt \"s\" (g (\\w -> get () + 1)))\n"
+        ),
+        &[twice, twice],
+    );
+    // a handler of an effect its body's row has none of, and no row
+    // variable, does nothing, and is fine
+    assert_eq!(value(&format!("{state}handle 3 with\n  get u k -> k 1\n  put n k -> k ()")), "3 : Int");
+}
+
 #[test]
 fn a_handler_of_fs_may_look_at_a_path_before_passing_it_on() {
     // what the file system's operations take is plain data: a handler may

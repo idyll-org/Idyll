@@ -515,6 +515,11 @@ pub enum TypeErrorKind {
     /// `{State String, State Int}`: an operation is told by its name, not by
     /// its effect's parameters, so a handler of either would answer both
     EffectTwice { effect: String, first: Rc<Core>, second: Rc<Core> },
+    /// a row variable that may stand for effects with one of `effect` in
+    /// them, beside an `effect` it would then have twice: where nothing says
+    /// it has none, in a row a function's type puts it in, or in what a
+    /// handler of `effect` handles (`handled`), which would answer both
+    MayHaveEffect { effect: String, row: Rc<Core>, handled: bool },
     /// a type whose computation has effects
     ImpureType(Rc<Core>),
     /// an argument with effects, where one has to be pure: erased, or one
@@ -1035,6 +1040,12 @@ impl TypeError {
             TypeErrorKind::EffectTwice { effect, first, second } => Diagnostic::error(format!("a row has one {effect} at most"))
                 .label(here, format!("this has both {first} and {second}, and a handler of either would answer the operations of both"))
                 .help(format!("an operation is told by its name, not by its effect's parameters: keep the two in one {effect} (of a pair, say), or make one of them an effect of its own")),
+            TypeErrorKind::MayHaveEffect { effect, row, handled: true } => Diagnostic::error(format!("this handler would also answer what {row} does"))
+                .label(here, format!("{row} may stand for effects that include {effect}, at other parameters than this handler's, and a handler answers an operation by its name"))
+                .help(format!("say that {row} has no {effect} in it: put {effect} beside it in a row of the signature that binds it, as Std.State's `threaded` takes `(body : () -> a ! {{State s | e}})`")),
+            TypeErrorKind::MayHaveEffect { effect, row, handled: false } => Diagnostic::error(format!("nothing says {row} has no {effect} in it"))
+                .label(here, format!("this puts {row} beside {effect}, and a row has one {effect} at most"))
+                .help(format!("say that {row} has no {effect} in it: put {effect} beside it in a row of the signature that binds it, as Std.State's `threaded` takes `(body : () -> a ! {{State s | e}})`")),
             TypeErrorKind::AmbiguousHandler { effect, row } => Diagnostic::error(format!("which {effect}?"))
                 .label(here, format!("the handled computation has the effects {row}")),
             TypeErrorKind::ResumedEffects { effect, row } => Diagnostic::error(format!("resuming this {effect} handler does what its clauses may not"))
@@ -1151,6 +1162,11 @@ struct Binder {
     /// value uses the one before twice, and so on, made matching take time
     /// exponential in how many there were.
     def: Option<Rc<Core>>,
+    /// For a row variable a function type binds, the effects that type has
+    /// beside it in a row, `State s` of `{State s | e}`, each with the level
+    /// it is read at: what it is known to have none of, as every use of
+    /// that type gives it a row without them (see [`handlers::RowWant`]).
+    beside: Option<handlers::Beside>,
 }
 
 /// How a name is referred to.
@@ -1284,7 +1300,7 @@ impl Ctx {
         self.lvl += 1;
         self.env = env;
         self.types.push_back((hint.to_string(), ty));
-        self.binders.push_back(Binder { info, key: None, grade: None, auto: false, def: None });
+        self.binders.push_back(Binder { info, key: None, grade: None, auto: false, def: None, beside: None });
     }
 
     /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
@@ -1310,6 +1326,15 @@ impl Ctx {
         next.binders[self.lvl].key = Some(key);
         next.binders[self.lvl].grade = grade;
         next
+    }
+
+    /// Record what the innermost slot, a row variable, is known to have
+    /// none of: what the type that bound it has beside it.
+    fn beside(mut self, beside: Option<handlers::Beside>) -> Ctx {
+        if let Some(b) = self.binders.back_mut() {
+            b.beside = beside;
+        }
+        self
     }
 
     /// Record the grade of the innermost slot.
@@ -1474,6 +1499,10 @@ pub struct Checker {
     /// the type parameters given what may be a linear type, to check once
     /// it is known (see [`linear`])
     linear_wants: Vec<linear::LinearWant>,
+    /// Rows a row variable was given where a type has effects beside it, and
+    /// what a handler handles beside: checked to have none of them once
+    /// the definition is closed (see [`handlers::RowWant`]).
+    row_wants: Vec<handlers::RowWant>,
     /// the next key for a slot the checker makes itself (see
     /// [`Binder::key`]); counts down from the top, far from the renamer's
     /// uniques
@@ -1894,6 +1923,7 @@ pub fn check_module_placed(
         constants: HashMap::new(),
         linear_datas: HashMap::new(),
         linear_wants: Vec::new(),
+        row_wants: Vec::new(),
         next_key: usize::MAX,
         transparent: HashMap::new(),
         unfoldings: 0,
