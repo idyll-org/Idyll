@@ -573,7 +573,7 @@ cond e i n =
   let name = namedAny (KLower :: KUpper :: Nil) in
   let value = bind (named Kind.KStr) (\text -> \e2 i2 n2 -> case L.string text of { Just s -> Yes s i2 n2; Nothing -> No }) in
   let args = parens (sepBy False False cond (just KComma)) in
-  (bind name (\x -> orElse (via (right (just KEq) value) (\v -> CValue x v)) (orElse (via args (\ys -> CCall x ys)) (pure (CWord x))))) e i n
+  (bind name (\x -> orElse (via (right (just KEq) value) (\v -> Value x v)) (orElse (via args (\ys -> Call x ys)) (pure (Word x))))) e i n
 
 -- `@cfg(..)`s before a part of a declaration (a field, an operation), each
 -- on a line of its own or on the part's line.
