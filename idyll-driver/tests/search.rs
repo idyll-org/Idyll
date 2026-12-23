@@ -3,7 +3,7 @@
 //! and driven with keys).
 
 use idyll::find::{Decl, Index};
-use idyll::finder::{Catalog, Picker, Step};
+use idyll::finder::{Catalog, Choice, Picker, Reach, Step};
 use idyll::viewer::{Tab, Viewer};
 use idyllic::pipeline::{self, Options};
 use idyllic_diagnostics::OutputStyle;
@@ -17,7 +17,7 @@ const OPTS: Options = Options { debug: false, style: OutputStyle::PLAIN, live: f
 fn catalog(earlier: &str) -> Catalog {
     let checked = pipeline::check(earlier, &OPTS);
     let decls = Decl::all(&checked.declarations, &|ty| idyll::find::bare(earlier, ty));
-    Catalog { index: Index::new(decls), earlier: earlier.to_string(), opts: Some(OPTS) }
+    Catalog::new(Index::new(decls), earlier.to_string(), Some(OPTS))
 }
 
 /// The names of the best `n` answers to `query`.
@@ -180,4 +180,138 @@ fn the_viewer_moves_between_stages_and_scrolls() {
     viewer.key(press(KeyCode::Char('1')));
     assert_eq!(viewer.showing().name, "tokens");
     assert!(viewer.key(press(KeyCode::Esc)));
+}
+
+// --- what Meadow's search did, and Idyll's now does ------------------------
+
+/// The index of the declaration named `name` in full.
+fn decl(c: &Catalog, name: &str) -> usize {
+    c.index.decls.iter().position(|d| d.name == name).unwrap_or_else(|| panic!("no {name}"))
+}
+
+#[test]
+fn a_dot_or_a_space_searches_the_whole_path() {
+    let c = catalog("");
+    assert_eq!(found(&c, "Vector.len", 1), vec!["Std.Collections.Vector.len"]);
+    let vec_len = found(&c, "vec len", 5);
+    assert!(vec_len.contains(&"Std.Collections.Vector.len".to_string()), "{vec_len:?}");
+    assert!(!vec_len.contains(&"FileMeta.len".to_string()), "{vec_len:?}");
+    // a plain name is matched by its own letters, not its module's
+    let len = found(&c, "len", 40);
+    assert!(!len.iter().any(|n| n.ends_with("nonIndented")), "{len:?}");
+}
+
+#[test]
+fn a_half_typed_type_finds_what_it_is_on_its_way_to() {
+    let c = catalog("");
+    let map = found(&c, "(a -> b) -> List a", 1);
+    assert_eq!(map, vec!["Std.Collections.List.map"]);
+}
+
+#[test]
+fn an_interface_in_the_query_ranks_what_asks_for_it() {
+    let c = catalog("");
+    assert_eq!(found(&c, "Display a => a -> String", 1), vec!["display"]);
+    assert_eq!(found(&c, "Debug a => a -> String", 1), vec!["debug"]);
+    assert_eq!(found(&c, "{auto d : Debug a} -> a -> String", 1), vec!["debug"]);
+}
+
+#[test]
+fn what_is_in_scope_wins_a_tie() {
+    // with no `use`, the session's and the prelude's come first
+    let c = catalog("");
+    let first = &c.index.decls[c.index.search("len", 1)[0].decl];
+    assert!(!first.from_dependency(), "{}", first.name);
+    // once a `use` brings the vector's in, it does
+    let c = catalog("use Std.Collections.Vector (len)\n");
+    let hits = c.index.search_with(&idyll::find::Query::parse("len"), 1, &|i, _| c.in_scope(i));
+    assert_eq!(c.index.decls[hits[0].decl].name, "Std.Collections.Vector.len");
+}
+
+#[test]
+fn a_name_not_in_scope_brings_its_use_with_it() {
+    let c = catalog("");
+    let len = decl(&c, "Std.Collections.Vector.len");
+    assert_eq!(c.reach(len), Reach::NeedsUse("use Std.Collections.Vector (len)".into()));
+    let mut picker = Picker::new(&c).plain();
+    typed(&mut picker, "Vector.len");
+    let drawn = screen(|f| picker.draw(f));
+    assert!(drawn.contains("not yet; ↵ also runs"), "{drawn}");
+    assert!(drawn.contains("use Std.Collections.Vector (len)"), "{drawn}");
+    assert_eq!(
+        picker.key(press(KeyCode::Enter)),
+        Step::Choose(Choice { text: "len".into(), needs: Some("use Std.Collections.Vector (len)".into()) })
+    );
+}
+
+#[test]
+fn a_name_in_scope_goes_on_the_prompt_as_it_is() {
+    for using in ["use Std.Collections.Vector (len)\n", "use Std.Collections.Vector\n", "use Std.Collections.Vector.*\n"] {
+        let c = catalog(using);
+        let len = decl(&c, "Std.Collections.Vector.len");
+        assert_eq!(c.reach(len), Reach::InScope, "{using}");
+        assert_eq!(c.choose(len), Choice::from("len"));
+    }
+    // the prelude's are in scope with no `use`
+    let c = catalog("");
+    assert_eq!(c.choose(decl(&c, "showInt")), Choice::from("showInt"));
+}
+
+#[test]
+fn a_name_reached_through_a_qualifier_is_written_with_it() {
+    let c = catalog("use Std.Collections.List as L\n");
+    let length = decl(&c, "Std.Collections.List.length");
+    assert_eq!(c.reach(length), Reach::Via("L".into()));
+    assert_eq!(c.choose(length), Choice::from("L.length"));
+    let mut picker = Picker::new(&c).plain();
+    typed(&mut picker, "List.length");
+    assert!(screen(|f| picker.draw(f)).contains("as L.length"));
+}
+
+#[test]
+fn a_name_in_scope_that_means_something_else_is_not_in_scope() {
+    // the later `use` wins: `length` is the list's
+    let c = catalog("use Std.Collections.Vector (length)\nuse Std.Collections.List (length)\n");
+    assert_eq!(c.reach(decl(&c, "Std.Collections.List.length")), Reach::InScope);
+    assert_eq!(
+        c.reach(decl(&c, "Std.Collections.Vector.length")),
+        Reach::NeedsUse("use Std.Collections.Vector (length)".into())
+    );
+    // and a definition after a `use` hides what it brought in
+    let c = catalog("use Std.Collections.Vector (len)\nlen : Int\nlen = 3\n");
+    assert_ne!(c.reach(decl(&c, "Std.Collections.Vector.len")), Reach::InScope);
+}
+
+#[test]
+fn the_librarys_declarations_say_where_they_were_written() {
+    let c = catalog("");
+    let d = &c.index.decls[decl(&c, "Std.Collections.List.length")];
+    let (file, line) = d.location.as_ref().expect("a place");
+    assert_eq!(file, "lib/Std/src/Collections/List.idl");
+    assert!(*line > 0);
+    assert_eq!(d.doc.as_deref(), Some("How many elements, as an `Int`."));
+    // a constructor, under its type
+    let left = &c.index.decls[decl(&c, "Std.Either.Either.Left")];
+    assert_eq!(left.location.as_ref().map(|(f, _)| f.as_str()), Some("lib/Std/src/Either.idl"));
+    // and the finder shows both
+    let mut picker = Picker::new(&c).plain();
+    typed(&mut picker, "List.length");
+    let drawn = screen(|f| picker.draw(f));
+    assert!(drawn.contains("lib/Std/src/Collections/List.idl"), "{drawn}");
+    assert!(drawn.contains("How many elements"), "{drawn}");
+}
+
+#[test]
+fn the_compilers_own_names_are_not_found() {
+    let c = catalog("");
+    assert!(c.index.decls.iter().all(|d| !d.name.contains(".#")), "a `#` name is listed");
+}
+
+#[test]
+fn nearly_every_library_declaration_has_its_place() {
+    let c = catalog("");
+    let std: Vec<_> = c.index.decls.iter().filter(|d| d.module == "Std").collect();
+    let placed = std.iter().filter(|d| d.location.is_some()).count();
+    let missing: Vec<_> = std.iter().filter(|d| d.location.is_none()).map(|d| d.name.as_str()).take(40).collect();
+    assert!(placed * 100 >= std.len() * 99, "only {placed} of {}: {missing:?}", std.len());
 }

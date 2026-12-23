@@ -24,17 +24,17 @@ firstOr x y useFirst = if useFirst then x else y
 -- Every ticket issued is redeemed: the pair `trade` gives back holds the
 -- ticket kept, which is redeemed in turn.
 seats : () -> Int
-seats () = case trade (issue 12) (issue 30) of
-  (kept, torn) -> redeem kept + torn
+seats () = case trade (issue 12) (issue 30) of (kept, torn) -> redeem kept + torn
 
 showAll : (xs : List Int) -> String
 showAll xs = Std.String.unwords (Std.Collections.List.map showInt xs)
 
 main : () -> () ! Eff
-main () = printLines #[
-  "square 7: " ++ showInt (square 7),
-  "identity: " ++ showInt (identity Int 42),
-  "firstOr: " ++ showInt (firstOr 1 2 False),
-  "sorted in place: " ++ showAll (toList (sort #[31; 4; 15; 9; 26; 5; 3; 58])),
-  "seats: " ++ showInt (seats ())
-]
+main () =
+  printLines #[
+    "square 7: " ++ showInt (square 7),
+    "identity: " ++ showInt (identity Int 42),
+    "firstOr: " ++ showInt (firstOr 1 2 False),
+    "sorted in place: " ++ showAll (toList (sort #[31; 4; 15; 9; 26; 5; 3; 58])),
+    "seats: " ++ showInt (seats ())
+  ]

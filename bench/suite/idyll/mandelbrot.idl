@@ -11,23 +11,33 @@ limit = 100
 workers : Int
 workers = 8
 
-escape : (cx : [] Float) -> (cy : [] Float) -> (i : [] Int) -> (x : [] Float) -> (y : [] Float) -> Int ! Div
+escape
+   : (cx : [] Float)
+  -> (cy : [] Float)
+  -> (i : [] Int)
+  -> (x : [] Float)
+  -> (y : [] Float)
+  -> Int ! Div
 escape cx cy i x y =
-  if i >= limit then limit
-  else if x * x + y * y > 4.0 then i
-  else escape cx cy (i + 1) (x * x - y * y + cx) (2.0 * x * y + cy)
+  if i >= limit
+    then limit
+    else if x * x + y * y > 4.0
+      then i
+      else escape cx cy (i + 1) (x * x - y * y + cx) (2.0 * x * y + cy)
 
 row : (cy : [] Float) -> (i : [] Int) -> (acc : [] Int) -> Int ! Div
 row cy i acc =
-  if i >= side then acc
-  else
-    let cx = toFloat i / toFloat side * 3.0 - 2.0 in
-    row cy (i + 1) (acc + escape cx cy 0 0.0 0.0)
+  if i >= side
+    then acc
+    else let
+      cx = toFloat i / toFloat side * 3.0 - 2.0
+    in row cy (i + 1) (acc + escape cx cy 0 0.0 0.0)
 
 band : (j : [] Int) -> (acc : [] Int) -> Int ! Div
 band j acc =
-  if j >= side then acc
-  else band (j + workers) (acc + row (toFloat j / toFloat side * 3.0 - 1.5) 0 0)
+  if j >= side
+    then acc
+    else band (j + workers) (acc + row (toFloat j / toFloat side * 3.0 - 1.5) 0 0)
 
 bands : (w : [] Int) -> (acc : [] Int) -> Int ! Div
 bands w acc = if w >= workers then acc else bands (w + 1) (acc + band w 0)
