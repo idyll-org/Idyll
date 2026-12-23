@@ -1774,6 +1774,11 @@ impl Typer {
             c = inner;
         }
         let Core::Var(i, _) = &**c else { return None };
+        // (a `let`'s slot is no variable bound, and is not worked out to
+        // see that it is not: lowering binds a `case`'s scrutinee by one)
+        if s.ctx.env.is_lazy(*i) {
+            return None;
+        }
         let v = s.ctx.env.get(*i, &self.chk)?;
         matches!(&*v, Value::Rigid(l, _, sp) if sp.is_empty() && *l + i + 1 == s.ctx.lvl).then(|| s.ctx.lvl - i - 1)
     }

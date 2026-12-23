@@ -1939,8 +1939,8 @@ unbox t ctx x boxed = case infer t ctx boxed of
         Just Nothing -> let _ = err t "NotABox" in Nothing
         Just (Just (g, a)) ->
           let unboxed = CRuntime (NBinds (constantOf t g) (Just (quote t ctx.lvl a))) (CUnbox bc) in
-          let value = eval t ctx.env unboxed in
-          Just (T.define ctx (idUnique x) (idText x) a value, g, unboxed, bu)))
+          -- (worked out if a type asks for it, as a `let`'s is)
+          Just (T.define ctx (idUnique x) (idText x) a (E.delayed t ctx.env unboxed), g, unboxed, bu)))
 
 -- ---------------------------------------------------------------------------
 -- Checking
@@ -2191,7 +2191,10 @@ checkNonRec t ctx x sigM rhs =
         Nothing ->
           -- (a function, a closure of this context: see `E.numbered`)
           let _ = (if top and (case peelRuntime rhsC of { CLam y b -> True; _ -> False }) then T.setTops t (M.insert (idUnique x) ctx.lvl (T.topsOf t)) else ()) in
-          T.defineBy ctx (idUnique x) (idText x) ty (eval t ctx.env rhsC) rhsC) in
+          -- (a local one's value, only if a type asks for it: a value
+          -- spells out what it computes, and `h20 x` spells 2^20 stuck
+          -- `+`s; a top-level one's at once, which `globals` has)
+          T.defineBy ctx (idUnique x) (idText x) ty (if top then eval t ctx.env rhsC else E.delayed t ctx.env rhsC) rhsC) in
       (bound, PNonRec (maybeU (idUnique x)) usage, Just (idText x, rhsC))
 
 inferNonRec : (t : Tc) -> (ctx : Ctx) -> (x : Id) -> (rhs : HTerm) -> (top : Bool) -> (Core, Value, Usage, Maybe Value) ! Checks
@@ -2434,7 +2437,7 @@ enterFrom t ctx (g :: rest) ps ws =
 noteGlobal : (t : Tc) -> (ctx : Ctx) -> (g : HGroup HBind) -> () ! Checks
 noteGlobal t ctx (HNonRec (HBind x ty rhs lin)) = case M.lookup (idUnique x) ctx.names of
   Just (Local l) ->
-    if (T.binderAt ctx l).bInfo == Defined and (if M.member (idUnique x) (T.globals t) then False else True) then T.setGlobals t (M.insert (idUnique x) (T.valueAt ctx l) (T.globals t))
+    if (T.binderAt ctx l).bInfo == Defined and (if M.member (idUnique x) (T.globals t) then False else True) then T.setGlobals t (M.insert (idUnique x) (E.valueAt t ctx l) (T.globals t))
     else ()
   _ -> ()
 noteGlobal t ctx g = ()
@@ -2961,9 +2964,9 @@ peel : (p : HPat) -> HPat
 peel (HPAs x q) = peel q
 peel p = p
 
-targetValue : (ctx : Ctx) -> (tg : Target) -> Value ! Div
-targetValue ctx (TSlot k) = T.valueAt ctx k
-targetValue ctx (TValue v ty) = v
+targetValue : (t : Tc) -> (ctx : Ctx) -> (tg : Target) -> Value ! Checks
+targetValue t ctx (TSlot k) = E.valueAt t ctx k
+targetValue t ctx (TValue v ty) = v
 
 targetType : (ctx : Ctx) -> (tg : Target) -> Value ! Div
 targetType ctx (TSlot k) = (T.binderAt ctx k).bTy
@@ -3010,7 +3013,7 @@ simplifyLit t ctx p lit0 target rest =
   else if (if unify t ctx.lvl ty want then False else True) then (let _ = err t "Mismatch" in (SFailed, p))
   else (case lit of
     LUnit -> simplify t ctx { p | pConstraints = rest }
-    _ -> (case force t (targetValue ctx target) of
+    _ -> (case force t (targetValue t ctx target) of
       VLit l -> if C.litSame l lit then simplify t ctx { p | pConstraints = rest } else (SFails, p)
       VRigid k n Nil -> (case lit of { LBool b -> (SSplit k ByCon, p); _ -> (SSplit k (ByLit lit), p) })
       v -> (cannotSplit t v, p)))
@@ -3023,7 +3026,7 @@ simplifyCon t ctx p pat cu args target rest = case M.lookup cu (getRef t.ctors) 
       VOpaque d n sp0 ->
         (if d != info.ciData then (let _ = err t "NotAConstructorOf" in (SFailed, p))
          else if V.lengthL args != info.ciFields then (let _ = err t "WrongFieldCount" in (SFailed, p))
-         else (case force t (targetValue ctx target) of
+         else (case force t (targetValue t ctx target) of
            VOpaque c2 n2 sp ->
              (if M.member c2 (getRef t.ctors) then
                 (if c2 != cu then (SFails, p)
@@ -3440,7 +3443,7 @@ checkDots t inner ((e, target) :: rest) =
     (ec, notRun) ->
       if pure t inner notRun then
         let given = eval t inner.env ec in
-        let expected = targetValue inner target in
+        let expected = targetValue t inner target in
         if unify t inner.lvl expected given then () else err t "DotMismatch"
       else ()) in
   checkDots t inner rest
@@ -3462,13 +3465,13 @@ mayMatch t ctx p left = case V.reverseL left of
     let more = V.reverseL more0 in
     (case pat of
       HPAs x q -> mayMatch t ctx p (V.snoc more (q, target))
-      HPLit lit -> (case force t (targetValue ctx target) of
+      HPLit lit -> (case force t (targetValue t ctx target) of
         VLit l -> if sameNumber lit l then mayMatch t ctx p more else False
         _ -> mayMatch t ctx p more)
       HPCon c us args -> (case (case patternUnique t c us of { Just u -> (case M.lookup u (getRef t.ctors) of { Just info -> Just (u, info); Nothing -> Nothing }); Nothing -> Nothing }) of
         Nothing -> mayMatch t ctx p more
         Just (u, info) ->
-          (case force t (targetValue ctx target) of
+          (case force t (targetValue t ctx target) of
             VOpaque c2 n sp ->
               (if M.member c2 (getRef t.ctors) and c2 != u then False
                else if c2 == u then mayMatch t ctx p (V.appendL more (zipTargets args (fieldTargets t ctx target u sp)))
@@ -3566,7 +3569,7 @@ joinFold t acc (u :: rest) = joinFold t (joinUsage t acc u) rest
 splitBools : (t : Tc) -> (m : Matcher) -> (ctx : Ctx) -> (problems : List Problem) -> (goal : Value) -> (k : Int) -> (bs : List Bool) -> (alts : List CaseAlt) -> (parts : List Usage) -> (differs : Bool) -> (List CaseAlt, List Usage, Bool) ! Checks
 splitBools t m ctx problems goal k Nil alts parts differs = (alts, parts, differs)
 splitBools t m ctx problems goal k (b :: rest) alts parts differs =
-  case unifyIndices t ctx ((T.valueAt ctx k, VLit (LBool b)) :: Nil) of
+  case unifyIndices t ctx ((E.valueAt t ctx k, VLit (LBool b)) :: Nil) of
     Refined ctx2 sigma ->
       let goal2 = refineGoal t ctx.lvl sigma goal in
       let d2 = differs or refined t ctx.lvl goal goal2 in
@@ -3656,7 +3659,7 @@ splitLit t m ctx problems goal k lit scrutinee used =
   case sa of
     (scrut2, against) ->
       let test = CApp (CApp eq scrut2) (CLit against) in
-      let yesPart = (case unifyIndices t ctx ((T.valueAt ctx k, VLit lit) :: Nil) of
+      let yesPart = (case unifyIndices t ctx ((E.valueAt t ctx k, VLit lit) :: Nil) of
         Refined ctx2 sigma ->
           let goal2 = refineGoal t ctx.lvl sigma goal in
           let d = refined t ctx.lvl goal goal2 in
@@ -3769,7 +3772,7 @@ instantiate t ctx k c hints =
         (VOpaque d n indices, VOpaque r rn result) ->
           let eqs = zipArgs (appArgs indices) (appArgs result) in
           let spine = deltaSpine delta in
-          let eqs2 = V.snoc eqs (T.valueAt ctx k, VOpaque c (ctorInfo t c).ciName spine) in
+          let eqs2 = V.snoc eqs (E.valueAt t ctx k, VOpaque c (ctorInfo t c).ciName spine) in
           (inner, delta, unifyIndices t inner eqs2)
         _ -> (inner, delta, Absurd))
 
@@ -3828,7 +3831,7 @@ nthPat Nil i = Nothing
 nthPat (p :: rest) i = if i == 0 then Just p else nthPat rest (i - 1)
 
 targetsSlot : (t : Tc) -> (ctx : Ctx) -> (target : Target) -> (k : Int) -> Bool ! Checks
-targetsSlot t ctx target k = case force t (targetValue ctx target) of
+targetsSlot t ctx target k = case force t (targetValue t ctx target) of
   VRigid l n Nil -> l == k
   _ -> False
 
@@ -4011,10 +4014,14 @@ refineFrom t ctx sigma env first (v :: rest) k newEnv bs =
     let b = T.binderAt ctx k in
     -- (a slot a `let` defined is its term again, of the values before it,
     -- which share what they have in common: read back, it would be spelled
-    -- out whole)
+    -- out whole; and it stays to be worked out, worked out where what is
+    -- learned is known if it is asked for, as one the elaborator has not
+    -- worked out yet does)
     let v2 = (case b.bDef of
-      Just def -> eval t newEnv def
-      Nothing -> eval t env (quote t ctx.lvl v)) in
+      Just def -> E.delayed t newEnv def
+      Nothing -> (case v of
+        VDelayed n core denv -> E.delayed t newEnv core
+        _ -> eval t env (quote t ctx.lvl v))) in
     let ty2 = eval t env (quote t ctx.lvl b.bTy) in
     let b2 = (if M.member k sigma then { b | bTy = ty2, bInfo = Defined } else { b | bTy = ty2 }) in
     refineFrom t ctx sigma env first rest (k + 1) (v2 :: newEnv) (M.insert k b2 bs)

@@ -35,7 +35,7 @@ use State.Entry.*
 use State.Unfold.*
 use State.MetaEntry.*
 use State as T
-use Eval (eval, quote)
+use Eval (eval, quote, valueAt)
 use Elab (declareConstant, solution, idUnique, idText)
 use OrdMap as M
 use OrdMap (Map)
@@ -523,7 +523,7 @@ bindConstants t ctx sols g w (HBind x ty rhs lin :: rest) =
       let value = (if b.bInfo == Defined then
           (case written of
             Just c -> Just c
-            Nothing -> Just (close ctx (quote t ctx.lvl (T.valueAt ctx level))))
+            Nothing -> Just (close ctx (quote t ctx.lvl (valueAt t ctx level))))
         else Nothing) in
       Imported { cUnique = u, cName = idText x, cTy = closedTy, cValue = value, cUnfold = Nothing } :: Nil
     _ -> maybeList (constantOf t ctx sols x)) in

@@ -13,6 +13,14 @@
 -- `VShared`, a value with a number, what the Rust one is told apart by its
 -- address: made only while a recursive group's bodies are made normal to
 -- look for its calls (`Eval.consing`), and seen through everywhere else.
+--
+-- And one that is no value, but what an environment holds for a `let`
+-- (the Rust `Slot::Delayed`): `VDelayed n rhs env`, the right-hand side
+-- and the environment it is in, worked out only when it is asked for, and
+-- kept by the checker under `n` (`Eval.delayedValue`). It is only ever an
+-- environment's: `eval` never gives one back, and what reads an
+-- environment's slot works it out (`Eval.slotValue`) or knows it is no
+-- variable bound (`Typer.matchedOn`).
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
@@ -64,6 +72,7 @@ data Value
   | VError
   | VUnsup String
   | VShared Int Value
+  | VDelayed Int Core (List Value)
 
 use Elim.*
 use Closure.*
@@ -132,7 +141,8 @@ revOnto : {a : Type} -> (xs : List a) -> (acc : List a) -> List a
 revOnto Nil acc = acc
 revOnto (x :: rest) acc = revOnto rest (x :: acc)
 
--- The `i`th of an environment, innermost first.
+-- The `i`th of an environment, innermost first, as it holds it (a `let`'s
+-- `VDelayed` as it is: see `Eval.slotValue`).
 @pub
 envGet : (env : List Value) -> (i : Int) -> Value ! Div
 envGet Nil i = VError

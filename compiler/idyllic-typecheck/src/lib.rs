@@ -1260,8 +1260,13 @@ impl Ctx {
     }
 
     fn extend(&self, unique: Option<usize>, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) -> Ctx {
+        self.extend_env(unique, hint, ty, info, self.env.push(value))
+    }
+
+    /// [`Ctx::extend`], `env` the environment with the slot's value pushed.
+    fn extend_env(&self, unique: Option<usize>, hint: &str, ty: VTy, info: BinderInfo, env: Env) -> Ctx {
         let mut next = self.clone();
-        next.grow(hint, ty, info, value);
+        next.grow(hint, ty, info, env);
         if let Some(u) = unique {
             next.binders[self.lvl].key = unique;
             next.names.insert(u, Entry::Local(self.lvl));
@@ -1269,14 +1274,15 @@ impl Ctx {
         next
     }
 
-    /// The same, with no name, and this context itself.
-    fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, value: Rc<Value>) {
+    /// The same, with no name, and this context itself (`env` its
+    /// environment with the slot's value pushed).
+    fn grow(&mut self, hint: &str, ty: VTy, info: BinderInfo, env: Env) {
         if info.unknown() {
             self.bound.push_back(self.lvl);
         }
         self.vars = self.vars.push(vvar(self.lvl, hint));
         self.lvl += 1;
-        self.env = self.env.push(value);
+        self.env = env;
         self.types.push_back((hint.to_string(), ty));
         self.binders.push_back(Binder { info, key: None, grade: None, auto: false, def: None });
     }
@@ -1284,13 +1290,10 @@ impl Ctx {
     /// [`Ctx::grow`], with the value of `rhs` (a term here) worked out only
     /// when something asks for it: a `let` the [`typer::Typer`] goes under.
     /// Only the Typer may use it, see [`Env::push_later`] for why; the
-    /// elaborator binds a value it has evaluated.
+    /// elaborator's are [`Ctx::define_delayed`].
     pub(crate) fn grow_later(&mut self, hint: &str, ty: VTy, rhs: Rc<Core>) {
-        self.vars = self.vars.push(vvar(self.lvl, hint));
-        self.lvl += 1;
-        self.env = self.env.push_later(rhs);
-        self.types.push_back((hint.to_string(), ty));
-        self.binders.push_back(Binder { info: BinderInfo::Defined, key: None, grade: None, auto: false, def: None });
+        let env = self.env.push_later(rhs);
+        self.grow(hint, ty, BinderInfo::Defined, env);
     }
 
     /// Extend with an opaque binder.  `None` is the anonymous binder of a
@@ -1338,6 +1341,15 @@ impl Ctx {
     fn define_by(&self, x: &hir::Ident, ty: VTy, value: Rc<Value>, def: Rc<Core>) -> Ctx {
         let mut next = self.define(x, ty, value);
         next.binders[self.lvl].def = Some(def);
+        next
+    }
+
+    /// [`Ctx::define_by`], with the value of `rhs` (a term here) worked out
+    /// only when something asks for it ([`Env::push_delayed`]): a local
+    /// `let`, whose value a type may never mention.
+    fn define_delayed(&self, x: &hir::Ident, ty: VTy, rhs: Rc<Core>) -> Ctx {
+        let mut next = self.extend_env(x.unique, &x.text, ty, BinderInfo::Defined, self.env.push_delayed(rhs.clone()));
+        next.binders[self.lvl].def = Some(rhs);
         next
     }
 
@@ -1610,6 +1622,10 @@ pub struct Checker {
     /// the instances being unfolded (see `Checker::opened`): one whose
     /// default reads another of its fields reads it once it is there
     opening: std::cell::RefCell<Vec<usize>>,
+    /// what each [`Env::push_delayed`] slot was worked out to, by its id:
+    /// cloned with the checker, so that a trial's copy keeps what it worked
+    /// out only if the copy is kept (see [`Checker::delayed_value`])
+    delayed: std::cell::RefCell<persistent::PMap<Rc<Value>>>,
     /// that a metavariable's solution is being read off what it was
     /// equated with keeping definitions by their names (see `Checker::solve`)
     naming: std::cell::Cell<bool>,
@@ -1931,6 +1947,7 @@ pub fn check_module_placed(
         quantified: Vec::new(),
         generalised: HashMap::new(),
         opening: Default::default(),
+        delayed: Default::default(),
         naming: Default::default(),
         large: HashMap::new(),
         auto_given: false,

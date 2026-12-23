@@ -58,8 +58,8 @@ struct EnvNode {
 }
 
 /// What an environment holds for a variable: its value, or a term whose
-/// value it is, worked out the first time it is asked for (see
-/// [`Env::push_later`]).
+/// value it is, worked out when it is asked for (see [`Env::push_later`]
+/// and [`Env::push_delayed`]).
 ///
 /// A `Later` slot is shared by every environment and every clone of the
 /// [`super::Checker`] that holds it, and it keeps the value it worked out
@@ -70,13 +70,23 @@ struct EnvNode {
 enum Slot {
     Now(Rc<Value>),
     Later { env: Env, body: Rc<Core>, value: std::cell::OnceCell<Rc<Value>> },
+    /// A `let`'s value in elaboration, worked out when it is asked for and
+    /// kept by the checker that asked, under `id` (`Checker::delayed`): a
+    /// copy of the checker that a trial throws away takes what it worked
+    /// out with it.
+    Delayed { id: usize, env: Env, body: Rc<Core> },
 }
+
+/// The ids of [`Slot::Delayed`]s: never the same twice in a process, so
+/// that one made in a trial that is thrown away is never another's.
+static DELAYED_IDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl Slot {
     fn value(&self, chk: &super::Checker) -> Rc<Value> {
         match self {
             Slot::Now(v) => v.clone(),
             Slot::Later { env, body, value } => value.get_or_init(|| chk.eval(env, body)).clone(),
+            Slot::Delayed { id, env, body } => chk.delayed_value(*id, env, body),
         }
     }
 }
@@ -132,6 +142,44 @@ impl Env {
     /// the slot, and [`std::cell::OnceCell::get_or_init`] is not re-entered.)
     pub fn push_later(&self, body: Rc<Core>) -> Env {
         self.cons(Slot::Later { env: self.clone(), body, value: std::cell::OnceCell::new() })
+    }
+
+    /// [`Env::push_later`] for elaboration: the value of `body` (a term in
+    /// this environment), worked out only if, and when, something asks for
+    /// it, and kept by the [`super::Checker`] that asked
+    /// ([`super::Checker::delayed_value`]), not by the slot. A trial works
+    /// on a copy of the checker and the copy is thrown away if the trial
+    /// fails (`auto.rs`, `overloads.rs`): what the slot was worked out to
+    /// under the trial's metavariable solutions goes with it. Outside a
+    /// trial, solutions only accumulate, and what is defined only grows,
+    /// so a value worked out later is what an eager one would have been, as
+    /// `force` sees it.
+    ///
+    /// A `let` the elaborator goes under (`Ctx::define_delayed`): its value
+    /// is wanted only if a type mentions it, and a value of a call that
+    /// computes nothing yet (`h20 x`, a sum of `2^20` stuck `+`s) costs as
+    /// much as it spells out.
+    pub fn push_delayed(&self, body: Rc<Core>) -> Env {
+        let id = DELAYED_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.cons(Slot::Delayed { id, env: self.clone(), body })
+    }
+
+    /// The term of the slot `idx` out, if it is a [`Env::push_delayed`]
+    /// one: a term of the environment without it.
+    pub fn delayed_at(&self, idx: usize) -> Option<Rc<Core>> {
+        let len = self.len().checked_sub(idx)?;
+        match &self.at_len(len).0.as_ref()?.head {
+            Slot::Delayed { body, .. } => Some(body.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether the slot `idx` out is a `let`'s still to be worked out (a
+    /// [`Env::push_later`] or an [`Env::push_delayed`] one): no variable
+    /// bound, which is all that it is asked for when it is asked this.
+    pub fn is_lazy(&self, idx: usize) -> bool {
+        let Some(len) = self.len().checked_sub(idx) else { return false };
+        matches!(self.at_len(len).0.as_ref().map(|n| &n.head), Some(Slot::Later { .. } | Slot::Delayed { .. }))
     }
 
     /// The values, innermost first.

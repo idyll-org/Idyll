@@ -207,3 +207,29 @@ fn the_same_name_in_two_modules_is_not_a_duplicate() {
     let main = "use A (twice)\n\ntwice : String -> String\ntwice s = s ++ s\n\n(twice 2, twice \"ab\")\n";
     assert_eq!(package_value(main, &[("A", a)]), "(4, \"abab\")");
 }
+
+// --- what a meaning tried leaves ----------------------------------------------
+
+// A `let`'s value is worked out when a type first asks for it, and kept by
+// the checker that worked it out; a meaning tried is tried on a copy of the
+// checker, thrown away after. Here `T` waits on how long `q`'s type says the
+// vector is, which trying `A.Pick` takes to be one and `B.Pick` two: what
+// `T` was worked out to in the first, `Vec2 (S2 Z2) Int`, kept, made the
+// second not fit either (or, tried the other way round, both fit). (`q` is
+// a lambda's, so that its type's unknown is not one of `T`'s own, which a
+// `let` generalises over.)
+#[test]
+fn what_a_let_was_worked_out_to_under_a_meaning_tried_goes_with_it() {
+    let src = "use Nat2.*\nuse Vec2.*\nuse Proxy.*\nuse A.*\nuse B.*\n\n\
+               data Nat2 = Z2 | S2 Nat2\n\n\
+               data Vec2 : Nat2 -> Type -> Type where\n  VNil : Vec2 Z2 a\n  VCons : a -> Vec2 n a -> Vec2 (S2 n) a\n\n\
+               data Proxy : Nat2 -> Type where\n  P : Proxy k\n\n\
+               data A = Pick (Proxy (S2 Z2)) (Vec2 (S2 (S2 Z2)) Int)\n\n\
+               data B = Pick (Proxy (S2 (S2 Z2))) (Vec2 (S2 (S2 Z2)) Int)\n\n\
+               VecOf : {k : [] Nat2} -> Proxy k -> Type\nVecOf {k} _ = Vec2 k Int\n\n\
+               g = (\\q -> let T = VecOf q in Pick q (VCons 1 (VCons 2 VNil) : T)) P\n\n";
+    assert_eq!(diags(&pipeline::check(&format!("{src}1\n"), &OPTIONS)), Vec::<String>::new());
+    // (and the length is still checked)
+    let wrong = "w = (\\q -> let T = VecOf q in Pick q (VCons 1 VNil : T)) P\n\n";
+    assert!(!diags(&pipeline::check(&format!("{src}{wrong}1\n"), &OPTIONS)).is_empty());
+}

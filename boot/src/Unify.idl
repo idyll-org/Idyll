@@ -738,6 +738,8 @@ rename t m pren v0 =
     VLit l -> Just (CLit l)
     VError -> Just CError
     VUnsup w -> let _ = T.unsupported t w in Just CError
+    -- (never a value: an environment's only)
+    VDelayed n rhs env -> Just CError
     -- (made only within `Eval.consing`, which nothing is solved in)
     VShared i w -> rename t m pren w
     VFlex m2 sp ->
