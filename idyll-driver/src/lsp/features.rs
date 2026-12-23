@@ -981,8 +981,9 @@ const KEYWORD_TOKENS: &[&str] = &[
 /// resolved to (where the package was analysed as the file is now).
 pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, shift: Option<&Shift>, encoding: Encoding) -> Value {
     let t = tree::read("", text);
-    // what each name resolved to, by where it is now
-    let mut resolved: HashMap<(usize, usize), (&'static str, u32)> = HashMap::new();
+    // what each name resolved to, by where it is now: in order, so that
+    // the names inside a token are found without looking at every other
+    let mut resolved: BTreeMap<(usize, usize), (&'static str, u32)> = BTreeMap::new();
     let now = |span: (usize, usize)| match shift {
         Some(s) => s.span_to_new(span),
         None => Some(span),
@@ -1032,7 +1033,9 @@ pub fn semantic_tokens(pkg: &Package, facts: &Facts, module: usize, text: &str, 
             _ if KEYWORD_TOKENS.contains(&k) => plain("keyword"),
             "LowerIdent" | "UpperIdent" | "QualLower" | "QualUpper" | "BacktickIdent" | "OpIdent" | "ConOpIdent" => {
                 // the name part, and the module path before it
-                let hit = resolved.iter().find(|((a, b), _)| s <= *a && *b <= e).map(|(span, v)| (*span, *v));
+                // (of several, `M.x` and `x`, the last: the name, after its
+                // module's)
+                let hit = resolved.range((s, s)..=(e, e)).filter(|((_, b), _)| *b <= e).last().map(|(span, v)| (*span, *v));
                 if let Some(((a, b), (ty, modifiers))) = hit {
                     if a > s && text[s..a].ends_with('.') {
                         spans.push(((s, a - 1), token_type("namespace"), 0));

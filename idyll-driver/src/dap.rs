@@ -588,28 +588,11 @@ fn hand_over(launched: Launched, front: Front, input: BufReader<std::io::Stdin>,
 /// Read one `Content-Length`-framed message: `None` at the end of the input.
 pub fn read_message(input: &mut impl BufRead) -> Option<Json> {
     loop {
-        let mut length = None;
-        loop {
-            let mut line = String::new();
-            if input.read_line(&mut line).ok()? == 0 {
-                return None;
+        // (a message too long, or not JSON, is passed over, not the end)
+        if let crate::framing::Frame::Body(body) = crate::framing::read_frame(input)? {
+            if let Ok(msg) = serde_json::from_slice(&body) {
+                return Some(msg);
             }
-            let line = line.trim_end();
-            if line.is_empty() {
-                if length.is_some() {
-                    break;
-                }
-                continue;
-            }
-            if let Some(v) = line.strip_prefix("Content-Length:") {
-                length = v.trim().parse::<usize>().ok();
-            }
-        }
-        let mut body = vec![0; length?];
-        input.read_exact(&mut body).ok()?;
-        // (a message that is not JSON is passed over, not the end)
-        if let Ok(msg) = serde_json::from_slice(&body) {
-            return Some(msg);
         }
     }
 }
