@@ -88,6 +88,15 @@ aUrlIsTakenApart u = all (
   :: holds (M.isNothing (resultMaybe (parseUrl "ftp://x/"))) "not http"
   :: same (M.map hostAndTarget (resultMaybe (parseUrl "http://h.example/a?b#part"))) (Just ("h.example", "/a?b")) "a fragment is not sent"
   :: same (M.map hostAndTarget (resultMaybe (parseUrl "http://h.example#part"))) (Just ("h.example", "/")) "nor without a path"
+  :: same (M.map whole (resultMaybe (parseUrl "http://[::1]:8080/x"))) (Just ("http", "::1", 8080, "/x")) "an IPv6 address and a port"
+  :: same (M.map whole (resultMaybe (parseUrl "https://[2001:db8::a:1.2.3.4]"))) (Just ("https", "2001:db8::a:1.2.3.4", 443, "/")) "an IPv6 address, no port"
+  :: holds (refusedUrl "http://user@h.example/x") "a user name"
+  :: holds (refusedUrl "http://user:pw@h.example/") "a user name and a password"
+  :: holds (refusedUrl "http://h.example@evil.example/") "a name before an @"
+  :: holds (refusedUrl "http://[::1/") "no ] after an address"
+  :: holds (refusedUrl "http://[::1]x/") "more after an address than a port"
+  :: holds (refusedUrl "http://[]/") "an empty address"
+  :: holds (refusedUrl "http://[::1%eth0]/") "a zone"
   :: Nil)
 
 refusedUrl : (u : String) -> Bool
@@ -154,6 +163,39 @@ aServerStopsWhenItsListenerCloses u = case Net.listen "127.0.0.1" 0 of
     let x = Net.closeListener l in
     let y = Thread.await t in
     same (M.map bodyText (resultMaybe got)) (Just "at /here") "answered, then stopped"
+
+-- How many bytes a read gave, 0 for none or for an error (a read that
+-- timed out).
+bytesRead : (r : Result String (Array UInt8)) -> Int
+bytesRead (Ok b) = bytesLength b
+bytesRead (Err why) = 0
+
+-- One connection at a time: a second is not answered, nor taken, until the
+-- first has ended.
+aServerServesNoMoreConnectionsAtOnceThanItsLimit : () -> List String ! Eff
+aServerServesNoMoreConnectionsAtOnceThanItsLimit u = case Net.listen "127.0.0.1" 0 of
+  Err why -> ("listen " ++ why) :: Nil
+  Ok l ->
+    let p = portOf l in
+    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> Http.serveOnWith { defaultLimits | maxConnections = 1 } l atPath)) in
+    case Net.connect "127.0.0.1" p of
+      Err why -> ("connect " ++ why) :: Nil
+      Ok first -> case Net.connect "127.0.0.1" p of
+        Err why -> ("connect " ++ why) :: Nil
+        Ok second ->
+          let w = Net.writeText second "GET /second HTTP/1.1\r\nHost: here\r\nConnection: close\r\n\r\n" in
+          let a = Net.setTimeout second 500 in
+          let early = bytesRead (Net.read second 16) in
+          let b = Net.close first in
+          let c = Net.setTimeout second 10000 in
+          let got = readResponse second in
+          let x = Net.close second in
+          let y = Net.closeListener l in
+          let z = Thread.await t in
+          all (
+            same early 0 "bytes the second had while the first was open"
+            :: same (M.map bodyText (resultMaybe got)) (Just "at /second") "the second, once the first had ended"
+            :: Nil)
 
 -- --- what a server refuses ---------------------------------------------------
 
@@ -539,16 +581,31 @@ aHostSaysAPortUnlessItIsTheSchemes u = case Net.listen "127.0.0.1" 0 of
     let y = Net.closeListener l in
     same (M.map bodyText (resultMaybe got)) (Just ("127.0.0.1:" ++ showInt p)) "http on another port than 80"
 
+-- An IPv6 address in a URL is in brackets in the `Host` it is sent with,
+-- and a server takes that `Host`. Where this system has no IPv6 loopback,
+-- nothing to check.
+anIpv6HostIsSentInBrackets : () -> List String ! Eff
+anIpv6HostIsSentInBrackets u = case Net.listen "::1" 0 of
+  Err why -> Nil
+  Ok l ->
+    let p = portOf l in
+    let t = Thread.spawn (\(v : ()) -> Http.onItsOwn (\(w : ()) -> serveOne l hostIs)) in
+    let got = get ("http://[::1]:" ++ showInt p ++ "/") in
+    let u2 = Thread.await t in
+    let y = Net.closeListener l in
+    same (M.map bodyText (resultMaybe got)) (Just ("[::1]:" ++ showInt p)) "the Host of an IPv6 address"
+
 -- Every check, and those that failed.
 checks : () -> List String ! Eff
 checks u = all (
   aStatusIsSaidWithItsRegisteredPhrase () :: aUrlIsTakenApart () :: aPortIsFrom1To65535 ()
   :: aRequestIsAnsweredOverAConnection () :: aChunkedBodyIsJoined () :: aServerStopsWhenItsListenerCloses ()
+  :: aServerServesNoMoreConnectionsAtOnceThanItsLimit ()
   :: aLengthMustBeDigitsAndNoMore () :: lengthsThatDisagreeAreRefused () :: aChunkMustBeEndedByALineBreak ()
   :: aChunkSizeLineIsDigitsAndAnExtension () :: aTrailerIsHeaders () :: aHeaderLineThatIsNotOneIsRefused ()
   :: anHttp11RequestHasOneHost () :: aBodyOverTheLimitIsRefused () :: aHeadOverTheLimitIsRefused ()
   :: requestsOnAKeptConnectionAreEachAnswered () :: aHeaderWithALineBreakIsNotSent () :: aHandlersFramingIsTheServers ()
   :: noBodyAnswersAHead () :: aClientRefusesTheFramingAServerDoes () :: aClientTakesNoMoreThanItsLimits ()
   :: aClientPassesOverAnInterimResponse () :: aClientsHeadersAreItsOwnOrInPlaceOfThem () :: aHandlersInterimStatusIsNoAnswer ()
-  :: aClientWantsAStatusAndNoChunksFromHttp10 () :: aHostSaysAPortUnlessItIsTheSchemes ()
+  :: aClientWantsAStatusAndNoChunksFromHttp10 () :: aHostSaysAPortUnlessItIsTheSchemes () :: anIpv6HostIsSentInBrackets ()
   :: Nil)

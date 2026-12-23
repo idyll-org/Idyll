@@ -10,7 +10,9 @@
 -- it was made from is untouched.
 --
 -- Two keys whose 64-bit hashes are the same share a collision node,
--- searched with `==`. Deleting collapses a node left holding one entry, so a
+-- searched with `==`. The hashes are fixed and anyone can find keys that
+-- share one (see `Std.Hash`): a map of keys from outside, more of them than
+-- some bound, is one an adversary can make slow. Deleting collapses a node left holding one entry, so a
 -- map's shape depends only on what is in it, not on the order it was built
 -- in.
 --

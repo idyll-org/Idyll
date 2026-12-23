@@ -474,8 +474,13 @@ fn command() -> ExitCode {
     style.color &= !cli.no_color;
     style.unicode &= !cli.ascii;
     if cli.no_color {
-        // (what the status lines go by)
-        // Safety: before any other thread is started.
+        // (what the status lines go by, and the runtimes this starts, which
+        // inherit it)
+        // Safety: `set_var` is sound while no other thread reads or writes
+        // the environment. This runs on the thread `main` spawned, `idyll`,
+        // not on the main thread; but `main` does nothing but wait for it in
+        // `join`, and nothing before this line starts a thread, so no other
+        // thread is running. Anything that starts one must come after this.
         unsafe { std::env::set_var("NO_COLOR", "1") };
     }
     let opts = Options { debug: cli.debug, style, live: true };
