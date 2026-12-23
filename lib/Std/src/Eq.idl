@@ -29,7 +29,14 @@ cong f Refl = Refl
 
 -- The same, for a function of two arguments.
 @pub
-cong2 : {a b c : Type} -> {x y : a} -> {u v : b} -> (f : [0] a -> b -> c) -> Eq x y -> Eq u v -> Eq (f x u) (f y v)
+cong2
+   : {a b c : Type}
+  -> {x y : a}
+  -> {u v : b}
+  -> (f : [0] a -> b -> c)
+  -> Eq x y
+  -> Eq u v
+  -> Eq (f x u) (f y v)
 cong2 f Refl Refl = Refl
 
 -- What holds of `x` holds of anything equal to it: `p` is the property.

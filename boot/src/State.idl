@@ -12,9 +12,9 @@ use Syntax.Icit.*
 use Grades (Grade)
 use Grades as G
 use Core (Core, CaseAlt)
-use Core.Core.*
+use Core.Core (Var, Meta, Let, GradeLit, GradeAdd, GradeMul)
 use Value (Value, Elim, Closure, Poly, Row)
-use Value.Value.*
+use Value.Value (Universe, LitTy, Pi, Lam, BoxTy, BoxIntro, Flex, Rigid, Opaque, Prim, Stuck, GradeRange, Comp, Handle, Error, Unsup, Shared, Delayed)
 use Value.Elim.*
 use Value as V
 use Hir (HTerm)
@@ -28,7 +28,7 @@ effect Checks = {Mut, Div}
 -- Why a metavariable was made: for an explicit `_`, or by the elaborator,
 -- with what it stands for.
 @pub
-data Origin = OHole | OInferred String
+data Origin = Hole | Inferred String
 
 -- The type of a metavariable, in the context it was made in: the name and
 -- type of each slot by level, the levels it was applied to, and the type.
@@ -42,7 +42,7 @@ data MetaInfo = MetaInfo Origin (Maybe MetaTy) (List Int)
 @pub
 data MetaEntry = Unsolved MetaInfo | Solved Value MetaInfo
 
-use Origin.*
+use Origin (Inferred)
 use MetaTy.*
 use MetaInfo.*
 use MetaEntry.*
@@ -242,13 +242,13 @@ record Tc = {
 -- top-level definitions, by unique (the Rust `globals`): the
 -- builtins' and the primitives', each top-level definition's as it is
 -- entered, and the transparent definitions of the packages depended on, by
--- which a dependency's closed terms name them (`Core.COpaque`).
+-- which a dependency's closed terms name them (`Core.Opaque`).
 --
 -- And, while a recursive group's bodies are made normal to look for its
 -- calls, what is kept of them so that what they share is worked out once
 -- (`Eval.consing`); and the top-level definitions whose value is a
 -- function of the context they were defined in, each by its unique with
--- its level (`Eval.numbered`); and what each `let` (`Value.VDelayed`) was
+-- its level (`Eval.numbered`); and what each `let` (`Value.Delayed`) was
 -- worked out to, by its number (the Rust `Checker::delayed`), which a
 -- trial's copy carries and puts back (`copyTc`, `restoreTc`), and the
 -- number of the next, which it does not put back, so that a number is
@@ -571,7 +571,7 @@ newMeta t origin ty spine =
 metaEntry : (t : Tc) -> (m : Int) -> MetaEntry ! Checks
 metaEntry t m = case M.lookup m (getRef t.metas) of
   Just e -> e
-  Nothing -> Unsolved (MetaInfo (OInferred "?") Nothing Nil)
+  Nothing -> Unsolved (MetaInfo (Inferred "?") Nothing Nil)
 
 @pub
 metaInfo : (t : Tc) -> (m : Int) -> MetaInfo ! Checks
@@ -614,7 +614,7 @@ unknownInfo Defined = False
 binderAt : (ctx : Ctx) -> (l : Int) -> Binder ! Div
 binderAt ctx l = case M.lookup l ctx.binders of
   Just b -> b
-  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = VError, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
+  Nothing -> Binder { bInfo = Bound, bName = "_", bTy = Error, bKey = Nothing, bGrade = Nothing, bAuto = False, bDef = Nothing }
 
 -- The same with one slot more, of no name.
 @pub

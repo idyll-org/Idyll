@@ -163,8 +163,8 @@ visitDeps bd canon name (dep :: rest) acc =
   let here = P.join canon "Idyll.toml" in
   if dep.depName == "Std" then Stopped (diag ("`" ++ dep.depName ++ "` is the standard library, which every package has: call this dependency of `" ++ name ++ "` something else") here "declared here")
   else (case dep.depSource of
-    DGit url r -> Beyond ("git dependency `" ++ dep.depName ++ "`")
-    DPath rel ->
+    Git url r -> Beyond ("git dependency `" ++ dep.depName ++ "`")
+    Path rel ->
       let depPath = P.join canon rel in
       if (if exists depPath then False else True) then Stopped (diag ("dependency `" ++ dep.depName ++ "` of `" ++ name ++ "` not found at " ++ depPath) canon "declared here")
       else (case visit bd depPath of

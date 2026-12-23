@@ -44,37 +44,46 @@ size (Node l key val r) = 1 + size l + size r
 @pub
 insert : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (val : v) -> (m : Map k v) -> Map k v
 insert key val Tip = Node Tip key val Tip
-insert key val (Node l at x r) = case compare key at of
-  Less -> Node (insert key val l) at x r
-  Greater -> Node l at x (insert key val r)
-  Equal -> Node l key val r
+insert key val (Node l at x r) =
+  case compare key at of
+    Less -> Node (insert key val l) at x r
+    Greater -> Node l at x (insert key val r)
+    Equal -> Node l key val r
 
 @pub
 lookup : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Maybe v
 lookup key Tip = Nothing
-lookup key (Node l at x r) = case compare key at of
-  Less -> lookup key l
-  Greater -> lookup key r
-  Equal -> Just x
+lookup key (Node l at x r) =
+  case compare key at of
+    Less -> lookup key l
+    Greater -> lookup key r
+    Equal -> Just x
 
 @pub
 member : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Bool
-member key m = case lookup key m of
-  Nothing -> False
-  Just x -> True
+member key m =
+  case lookup key m of
+    Nothing -> False
+    Just x -> True
 
 @pub
 getOr : {k v : Type} -> {auto o : Ord k} -> (default : v) -> (key : k) -> (m : Map k v) -> v
-getOr default key m = case lookup key m of
-  Nothing -> default
-  Just x -> x
+getOr default key m =
+  case lookup key m of
+    Nothing -> default
+    Just x -> x
 
 -- Every `(key, value)` pair, in key order.
 @pub
 toVec : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> Vector (k, v)
 toVec m = pushInOrder V.empty m
 
-pushInOrder : {k v : Type} -> {auto o : Ord k} -> (acc : Vector (k, v)) -> (m : Map k v) -> Vector (k, v)
+pushInOrder
+   : {k v : Type}
+  -> {auto o : Ord k}
+  -> (acc : Vector (k, v))
+  -> (m : Map k v)
+  -> Vector (k, v)
 pushInOrder acc Tip = acc
 pushInOrder acc (Node l key val r) = pushInOrder (V.pushBack (pushInOrder acc l) (key, val)) r
 
@@ -95,7 +104,12 @@ fromVec ps = V.foldl (\(acc : Map k v) (p : (k, v)) -> insert (fst p) (snd p) ac
 toList : {k v : Type} -> {auto o : Ord k} -> (m : Map k v) -> List (k, v)
 toList m = consInOrder Nil m
 
-consInOrder : {k v : Type} -> {auto o : Ord k} -> (acc : List (k, v)) -> (m : Map k v) -> List (k, v)
+consInOrder
+   : {k v : Type}
+  -> {auto o : Ord k}
+  -> (acc : List (k, v))
+  -> (m : Map k v)
+  -> List (k, v)
 consInOrder acc Tip = acc
 consInOrder acc (Node l key val r) = consInOrder ((key, val) :: consInOrder acc r) l
 
@@ -133,46 +147,74 @@ deleteMin (Node l@(Node ll lk lv lr) key val r) = Node (deleteMin l) key val r
 joined : {k v : Type} -> {auto o : Ord k} -> (l : Map k v) -> (r : Map k v) -> Map k v
 joined Tip r = r
 joined l Tip = l
-joined l r = case minEntry r of
-  Nothing -> l
-  Just (mk, mv) -> Node l mk mv (deleteMin r)
+joined l r =
+  case minEntry r of
+    Nothing -> l
+    Just (mk, mv) -> Node l mk mv (deleteMin r)
 
 -- `m` without `key`.
 @pub
 delete : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (m : Map k v) -> Map k v
 delete key Tip = Tip
-delete key (Node l at x r) = case compare key at of
-  Less -> Node (delete key l) at x r
-  Greater -> Node l at x (delete key r)
-  Equal -> joined l r
+delete key (Node l at x r) =
+  case compare key at of
+    Less -> Node (delete key l) at x r
+    Greater -> Node l at x (delete key r)
+    Equal -> joined l r
 
 -- What `key` holds, given to `f`, if it holds anything.
 @pub
-adjust : {k v : Type} -> {auto o : Ord k} -> (key : k) -> (f : ((x : v) -> v ! e)) -> (m : Map k v) -> Map k v ! e
+adjust
+   : {k v : Type}
+  -> {auto o : Ord k}
+  -> (key : k)
+  -> (f : ((x : v) -> v ! e))
+  -> (m : Map k v)
+  -> Map k v ! e
 adjust key f Tip = Tip
-adjust key f (Node l at x r) = case compare key at of
-  Less -> Node (adjust key f l) at x r
-  Greater -> Node l at x (adjust key f r)
-  Equal -> Node l at (f x) r
+adjust key f (Node l at x r) =
+  case compare key at of
+    Less -> Node (adjust key f l) at x r
+    Greater -> Node l at x (adjust key f r)
+    Equal -> Node l at (f x) r
 
 -- `insert`, combining with what `key` held as `f new old`.
 @pub
-insertWith : {k v : Type} -> {auto o : Ord k} -> (f : ((new : v) -> (old : v) -> v ! e)) -> (key : k) -> (val : v) -> (m : Map k v) -> Map k v ! e
+insertWith
+   : {k v : Type}
+  -> {auto o : Ord k}
+  -> (f : ((new : v) -> (old : v) -> v ! e))
+  -> (key : k)
+  -> (val : v)
+  -> (m : Map k v)
+  -> Map k v ! e
 insertWith f key val Tip = Node Tip key val Tip
-insertWith f key val (Node l at x r) = case compare key at of
-  Less -> Node (insertWith f key val l) at x r
-  Greater -> Node l at x (insertWith f key val r)
-  Equal -> Node l at (f val x) r
+insertWith f key val (Node l at x r) =
+  case compare key at of
+    Less -> Node (insertWith f key val l) at x r
+    Greater -> Node l at x (insertWith f key val r)
+    Equal -> Node l at (f val x) r
 
 -- The values, last key first, folded into `z`.
 @pub
-foldr : {k v b : Type} -> {auto o : Ord k} -> (f : ((key : k) -> (val : v) -> (acc : b) -> b ! e)) -> (z : b) -> (m : Map k v) -> b ! e
+foldr
+   : {k v b : Type}
+  -> {auto o : Ord k}
+  -> (f : ((key : k) -> (val : v) -> (acc : b) -> b ! e))
+  -> (z : b)
+  -> (m : Map k v)
+  -> b ! e
 foldr f z Tip = z
 foldr f z (Node l key val r) = foldr f (f key val (foldr f z r)) l
 
 -- `f key val` of each entry, in key order, for what it does.
 @pub
-forEach : {k v : Type} -> {auto o : Ord k} -> (f : ((key : k) -> (val : v) -> () ! e)) -> (m : Map k v) -> () ! e
+forEach
+   : {k v : Type}
+  -> {auto o : Ord k}
+  -> (f : ((key : k) -> (val : v) -> () ! e))
+  -> (m : Map k v)
+  -> () ! e
 forEach f Tip = ()
 forEach f (Node l key val r) = let u = forEach f l in let w = f key val in forEach f r
 

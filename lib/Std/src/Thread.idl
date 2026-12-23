@@ -53,9 +53,10 @@ spawn body = threadSpawn (\u -> failing body)
 -- `body ()`, an `abort` in it failing this thread: its releases run, and
 -- `await` of it fails with the message.
 failing : {a : Type} -> (body : [] ((u : ()) -> a ! Eff)) -> a ! Runtime
-failing body = handle body () with
-  return x -> x
-  abort message k -> threadFail message
+failing body =
+  handle body () with
+    return x -> x
+    abort message k -> threadFail message
 
 -- Wait for a thread to end, and take a copy of what it answered. If it
 -- failed, so does this, with the same message. A thread may be awaited any
@@ -99,7 +100,11 @@ cancelled u = threadCancelled ()
 
 -- Both at once, and both answers.
 @pub
-both : {a b : Type} -> (f : [] ((u : ()) -> a ! Eff)) -> (g : [] ((u : ()) -> b ! Eff)) -> (a, b) ! Thread
+both
+   : {a b : Type}
+  -> (f : [] ((u : ()) -> a ! Eff))
+  -> (g : [] ((u : ()) -> b ! Eff))
+  -> (a, b) ! Thread
 both f g = let x = spawn f in let y = spawn g in let first = await x in (first, await y)
 
 -- Wait for every thread, in order.
@@ -151,17 +156,26 @@ spawnEach f (x :: xs) = let t = spawn (\u -> f x) in t :: spawnEach f xs
 -- `act` on what `acquire` gives, and `release` of it afterwards: when `act`
 -- returns, or when the thread ends without its having.
 @pub
-bracket : {r a : Type} -> (acquire : [] ((u : ()) -> r ! {Runtime | e})) -> (release : [] ((x : [] r) -> () ! Runtime)) -> (act : [] ((x : [] r) -> a ! {Runtime | e})) -> a ! {Runtime | e}
+bracket
+   : {r a : Type}
+  -> (acquire : [] ((u : ()) -> r ! {Runtime | e}))
+  -> (release : [] ((x : [] r) -> () ! Runtime))
+  -> (act : [] ((x : [] r) -> a ! {Runtime | e}))
+  -> a ! {Runtime | e}
 bracket acquire release act =
-  let it = acquire () in
-  let key = threadDefer (\u -> release it) in
-  let out = act it in
-  let done = releaseFrom key False in
-  out
+  let
+    it = acquire ()
+  in let
+    key = threadDefer (\u -> release it)
+  in let out = act it in let done = releaseFrom key False in out
 
 -- `act`, and `release` afterwards, however `act` ends.
 @pub
-finally : {a : Type} -> (release : [] ((u : ()) -> () ! Runtime)) -> (act : [] ((u : ()) -> a ! {Runtime | e})) -> a ! {Runtime | e}
+finally
+   : {a : Type}
+  -> (release : [] ((u : ()) -> () ! Runtime))
+  -> (act : [] ((u : ()) -> a ! {Runtime | e}))
+  -> a ! {Runtime | e}
 finally release act = bracket (\u -> ()) (\x -> release ()) (\x -> act ())
 
 -- `release` at the end of the innermost `bracket` or `finally` around this,
@@ -174,9 +188,10 @@ defer release = let key = threadDefer release in ()
 -- are still there, and run each in place; `ran` says one taken back has
 -- run, which lets a cancel through again.
 releaseFrom : (key : [] Int) -> (ran : Bool) -> () ! Runtime
-releaseFrom key ran = case threadTake key ran of
-  Just release -> let u = release () in releaseFrom key True
-  Nothing -> ()
+releaseFrom key ran =
+  case threadTake key ran of
+    Just release -> let u = release () in releaseFrom key True
+    Nothing -> ()
 
 -- Racing --------------------------------------------------------------------
 
@@ -186,26 +201,38 @@ releaseFrom key ran = case threadTake key ran of
 -- releases. Since they run on threads of their own, `f` and `g` do only
 -- what a spawned function may.
 @pub
-race : {a b : Type} -> (f : [] ((u : ()) -> a ! Eff)) -> (g : [] ((u : ()) -> b ! Eff)) -> Either a b ! Runtime
-race f g = finally (\u -> ()) (\u ->
-  let ended = newChannel () in
-  let left = spawn (\v -> finally (\w -> send ended True) f) in
-  let d = defer (\v -> cancel left) in
-  let right = spawn (\v -> finally (\w -> send ended False) g) in
-  let e = defer (\v -> cancel right) in
-  let first = receive ended in
-  let c = if first then cancel right else cancel left in
-  let second = receive ended in
-  if first then Left (await left) else Right (await right))
+race
+   : {a b : Type}
+  -> (f : [] ((u : ()) -> a ! Eff))
+  -> (g : [] ((u : ()) -> b ! Eff))
+  -> Either a b ! Runtime
+race f g =
+  finally (\u -> ()) (\u ->
+    let
+      ended = newChannel ()
+    in let
+      left = spawn (\v -> finally (\w -> send ended True) f)
+    in let
+      d = defer (\v -> cancel left)
+    in let
+      right = spawn (\v -> finally (\w -> send ended False) g)
+    in let
+      e = defer (\v -> cancel right)
+    in let
+      first = receive ended
+    in let
+      c = if first then cancel right else cancel left
+    in let second = receive ended in if first then Left (await left) else Right (await right))
 
 -- `Just` what `act` answers, or `Nothing` if it has not answered within
 -- `ms` milliseconds, when it is cancelled. As in `race`, `act` runs on a
 -- thread of its own.
 @pub
 timeout : {a : Type} -> (ms : [] Int) -> (act : [] ((u : ()) -> a ! Eff)) -> Maybe a ! Runtime
-timeout ms act = case race act (\u -> sleep ms) of
-  Left x -> Just x
-  Right u -> Nothing
+timeout ms act =
+  case race act (\u -> sleep ms) of
+    Left x -> Just x
+    Right u -> Nothing
 
 -- Threads that use this one's handlers -------------------------------------
 --
@@ -299,11 +326,18 @@ host u = Host (channelNew ())
 -- `Std.Log.forward`), `h`'s thread performs for it. An `abort` in it fails
 -- the guest, with its message, as one in a thread `spawn` starts does.
 @pub
-spawnHosted : {a : Type} -> {e : Effect} -> (h : [] Host e) -> (body : [] ((p : [] Remote e) -> a ! Eff)) -> Guest e a ! Thread
+spawnHosted
+   : {a : Type}
+  -> {e : Effect}
+  -> (h : [] Host e)
+  -> (body : [] ((p : [] Remote e) -> a ! Eff))
+  -> Guest e a ! Thread
 spawnHosted (Host ch) body =
-  let done = stmNewIO False in
-  let t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch)) in
-  Guest t done ch
+  let
+    done = stmNewIO False
+  in let
+    t = spawn (\u -> let d = defer (\v -> ended ch done) in body (Remote ch))
+  in Guest t done ch
 
 -- What a guest does on its way out, however it ends (a release of its
 -- thread's, which runs last of all): says so, first where its host looks,
@@ -316,28 +350,37 @@ ended ch done = let w = Stm.atomically (\u -> Stm.writeTVar done True) in channe
 -- follows the write is still to come.
 hasEnded : (done : [] TVar Bool) -> Bool ! Thread
 hasEnded done =
-  let b = stmBegin () in
-  let seen = peek done in
-  let ok = stmCommit () in
-  case seen of
+  let
+    b = stmBegin ()
+  in let
+    seen = peek done
+  in let
+    ok = stmCommit ()
+  in case seen of
     Just x -> if ok then x else False
     Nothing -> False
 
 -- What a transaction sees in `done`, `Nothing` where it collides.
 peek : (done : [] TVar Bool) -> Maybe Bool ! Thread
-peek done = handle stmRead done with
-  retrySignal u k -> Nothing
-  conflictSignal u k -> Nothing
+peek done =
+  handle stmRead done with
+    retrySignal u k -> Nothing
+    conflictSignal u k -> Nothing
 
 -- Have the host perform `op`, with its handlers, and take a copy of what it
 -- answers. The guest waits for that. `op` is done whole before any other
 -- guest's request.
 @pub
-remote : {r : Type} -> {e : Effect} -> (p : [] Remote e) -> (op : [] ((u : ()) -> r ! e)) -> r ! Thread
+remote
+   : {r : Type}
+  -> {e : Effect}
+  -> (p : [] Remote e)
+  -> (op : [] ((u : ()) -> r ! e))
+  -> r ! Thread
 remote (Remote ch) op =
-  let answer = channelNew () in
-  let u = channelSend ch (Perform (\v -> channelSend answer (op ()))) in
-  channelReceive answer
+  let
+    answer = channelNew ()
+  in let u = channelSend ch (Perform (\v -> channelSend answer (op ()))) in channelReceive answer
 
 -- Wait for a guest to end, and take a copy of what it answered, performing
 -- what any guest of its host asks for in the meantime, in the order the
@@ -348,9 +391,12 @@ remote (Remote ch) op =
 @pub
 @terminating
 awaitHosted : {a : Type} -> {e : Effect} -> (g : [] Guest e a) -> a ! {e | Thread}
-awaitHosted (Guest t done ch) = if hasEnded done then await t else case channelReceive ch of
-  Perform f -> let u = f () in awaitHosted (Guest t done ch)
-  Ended -> awaitHosted (Guest t done ch)
+awaitHosted (Guest t done ch) =
+  if hasEnded done
+    then await t
+    else case channelReceive ch of
+      Perform f -> let u = f () in awaitHosted (Guest t done ch)
+      Ended -> awaitHosted (Guest t done ch)
 
 -- Wait for every guest, in order, performing what any of them asks for
 -- while it waits.
@@ -362,9 +408,20 @@ awaitAllHosted (g :: gs) = let x = awaitHosted g in x :: awaitAllHosted gs
 -- `parMap`, with each element's thread a guest of this one: `f` is given
 -- the way to ask this thread to perform `e`.
 @pub
-parMapHosted : {a b : Type} -> {e : Effect} -> (f : [] ((p : [] Remote e) -> a -> b ! Eff)) -> (xs : [] List a) -> List b ! {e | Thread}
+parMapHosted
+   : {a b : Type}
+  -> {e : Effect}
+  -> (f : [] ((p : [] Remote e) -> a -> b ! Eff))
+  -> (xs : [] List a)
+  -> List b ! {e | Thread}
 parMapHosted f xs = let h = host () in awaitAllHosted (spawnEachHosted h f xs)
 
-spawnEachHosted : {a b : Type} -> {e : Effect} -> (h : [] Host e) -> (f : [] ((p : [] Remote e) -> a -> b ! Eff)) -> (xs : [] List a) -> List (Guest e b) ! Thread
+spawnEachHosted
+   : {a b : Type}
+  -> {e : Effect}
+  -> (h : [] Host e)
+  -> (f : [] ((p : [] Remote e) -> a -> b ! Eff))
+  -> (xs : [] List a)
+  -> List (Guest e b) ! Thread
 spawnEachHosted h f Nil = Nil
 spawnEachHosted h f (x :: xs) = let g = spawnHosted h (\p -> f p x) in g :: spawnEachHosted h f xs

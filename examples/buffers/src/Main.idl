@@ -36,79 +36,91 @@ sum b = go b 0 0
 
 @terminating
 go : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> (acc : UInt32) -> UInt32 ! Mem
-go b i acc = case holds (i < len) of
-  Just ok -> go b (i + 1) (acc + index b i ok)
-  Nothing -> acc
+go b i acc =
+  case holds (i < len) of
+    Just ok -> go b (i + 1) (acc + index b i ok)
+    Nothing -> acc
 
 -- Each index's square, written there.
 @terminating
 squares : {len : [] UInt32} -> (b : Buffer UInt32 len) -> (i : UInt32) -> () ! Mem
-squares b i = case holds (i < len) of
-  Just ok -> let u = update b i ok (i * i) in squares b (i + 1)
-  Nothing -> ()
+squares b i =
+  case holds (i < len) of
+    Just ok -> let u = update b i ok (i * i) in squares b (i + 1)
+    Nothing -> ()
 
 -- The letters from `a`, as bytes.
 @terminating
 letters : {len : [] UInt32} -> (b : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-letters b i = case holds (i < len) of
-  Just ok -> let u = update b i ok (toUInt8 (i + 97)) in letters b (i + 1)
-  Nothing -> ()
+letters b i =
+  case holds (i < len) of
+    Just ok -> let u = update b i ok (toUInt8 (i + 97)) in letters b (i + 1)
+    Nothing -> ()
 
 -- `src` reversed into `dst`, through scratch space in a frame of its own,
 -- which ends with it.
 @extract
 reverseInto : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> () ! Mem
 reverseInto src dst =
-  let u = pushFrame () in
-  let tmp = alloca (0 : UInt8) len in
-  let v = copy src tmp 0 in
-  let w = reverseFrom tmp dst 0 in
-  popFrame ()
+  let
+    u = pushFrame ()
+  in let
+    tmp = alloca (0 : UInt8) len
+  in let v = copy src tmp 0 in let w = reverseFrom tmp dst 0 in popFrame ()
 
 @terminating
-copy : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-copy src dst i = case holds (i < len) of
-  Just ok -> let u = update dst i ok (index src i ok) in copy src dst (i + 1)
-  Nothing -> ()
+copy
+   : {len : [] UInt32}
+  -> (src : Buffer UInt8 len)
+  -> (dst : Buffer UInt8 len)
+  -> (i : UInt32)
+  -> () ! Mem
+copy src dst i =
+  case holds (i < len) of
+    Just ok -> let u = update dst i ok (index src i ok) in copy src dst (i + 1)
+    Nothing -> ()
 
 @terminating
-reverseFrom : {len : [] UInt32} -> (src : Buffer UInt8 len) -> (dst : Buffer UInt8 len) -> (i : UInt32) -> () ! Mem
-reverseFrom src dst i = case holds (i < len) of
-  -- (the index from the end, `len - 1 - i`, is checked as it is read)
-  Just ok -> let u = update dst i ok (read src (len - 1 - i)) in reverseFrom src dst (i + 1)
-  Nothing -> ()
+reverseFrom
+   : {len : [] UInt32}
+  -> (src : Buffer UInt8 len)
+  -> (dst : Buffer UInt8 len)
+  -> (i : UInt32)
+  -> () ! Mem
+reverseFrom src dst i =
+  case holds (i < len) of -- (the index from the end, `len - 1 - i`, is checked as it is read)
+    Just ok -> let u = update dst i ok (read src (len - 1 - i)) in reverseFrom src dst (i + 1)
+    Nothing -> ()
 
 -- The squares below `n`, summed in a buffer of `n`, and whether that is
 -- what the specification says of them.
 sumOfSquares : (n : [] UInt32) -> (UInt32, Bool) ! Mem
 sumOfSquares n =
-  let b = malloc (0 : UInt32) n in
-  let u = squares b 0 in
-  let s = sum b in
-  let ok = s == spec (toList b) in
-  let v = free b in
-  (s, ok)
+  let
+    b = malloc (0 : UInt32) n
+  in let
+    u = squares b 0
+  in let s = sum b in let ok = s == spec (toList b) in let v = free b in (s, ok)
 
 -- The squares below `n`, summed, in scratch space on the stack: what C
 -- can call, as the specification is a list's, which C has not got.
 @extract
 squaresBelow : (n : [] UInt32) -> UInt32 ! Mem
-squaresBelow n = withFrame (\(u : ()) ->
-  let b = alloca (0 : UInt32) n in
-  let v = squares b 0 in
-  sum b)
+squaresBelow n =
+  withFrame (\(u : ()) -> let b = alloca (0 : UInt32) n in let v = squares b 0 in sum b)
 
 -- Five letters, reversed.
 reversed : () -> List UInt8 ! Mem
 reversed u =
-  let src = malloc (0 : UInt8) 5 in
-  let dst = malloc (0 : UInt8) 5 in
-  let v = letters src 0 in
-  let w = reverseInto src dst in
-  let out = toList dst in
-  let x = free src in
-  let y = free dst in
-  out
+  let
+    src = malloc (0 : UInt8) 5
+  in let
+    dst = malloc (0 : UInt8) 5
+  in let
+    v = letters src 0
+  in let
+    w = reverseInto src dst
+  in let out = toList dst in let x = free src in let y = free dst in out
 
 -- A buffer summed after it was freed.
 afterFree : () -> UInt32 ! Mem
@@ -124,8 +136,7 @@ leaky u = let b = malloc (1 : UInt32) 4 in ()
 
 -- Where the buffers `body` left unfreed are.
 leakedBy : (body : (u : ()) -> () ! Mem) -> List Int
-leakedBy body = case runMemFrom emptyHeap body of
-  (r, h) -> leaked h
+leakedBy body = case runMemFrom emptyHeap body of (r, h) -> leaked h
 
 shown : {a : Type} -> (render : a -> String) -> (r : Result Fault a) -> String
 shown render (Ok x) = render x
@@ -135,28 +146,32 @@ word : (x : UInt32) -> String
 word x = showInt (toInt x)
 
 checked : (p : (UInt32, Bool)) -> String
-checked (s, ok) = word s ++ (if ok then ", as the specification says" else ", not as the specification says")
+checked (s, ok) =
+  word s ++ (if ok then ", as the specification says" else ", not as the specification says")
 
 bytes : (xs : List UInt8) -> String
 bytes xs = unwords (L.map (\(c : UInt8) -> showInt (toInt c)) xs)
 
 main : () -> () ! Eff
-main () = printLines #[
-  "sum of squares below 10: " ++ shown checked (runMem (\(u : ()) -> sumOfSquares 10)),
-  "and on the stack: " ++ shown word (runMem (\(u : ()) -> squaresBelow 10)),
-  "reversed: " ++ shown bytes (runMem reversed),
-  "read after free: " ++ shown word (runMem afterFree),
-  "past the end: " ++ shown word (runMem pastTheEnd),
-  "leaked: " ++ unwords (L.map showInt (leakedBy leaky))
-]
+main () =
+  printLines #[
+    "sum of squares below 10: " ++ shown checked (runMem (\(u : ()) -> sumOfSquares 10)),
+    "and on the stack: " ++ shown word (runMem (\(u : ()) -> squaresBelow 10)),
+    "reversed: " ++ shown bytes (runMem reversed),
+    "read after free: " ++ shown word (runMem afterFree),
+    "past the end: " ++ shown word (runMem pastTheEnd),
+    "leaked: " ++ unwords (L.map showInt (leakedBy leaky))
+  ]
 
 @test
 sumIsItsSpecification : () -> () ! Test
-sumIsItsSpecification u = assertEq (runMem (\(u : ()) -> sumOfSquares 10)) (Ok (285, True)) "the squares below 10"
+sumIsItsSpecification u =
+  assertEq (runMem (\(u : ()) -> sumOfSquares 10)) (Ok (285, True)) "the squares below 10"
 
 @test
 reversesThroughAFrame : () -> () ! Test
-reversesThroughAFrame u = assertEq (runMem reversed) (Ok (101 :: 100 :: 99 :: 98 :: 97 :: Nil)) "abcde, through scratch space"
+reversesThroughAFrame u =
+  assertEq (runMem reversed) (Ok (101 :: 100 :: 99 :: 98 :: 97 :: Nil)) "abcde, through scratch space"
 
 @test
 aReadAfterFreeIsCaught : () -> () ! Test
@@ -164,7 +179,8 @@ aReadAfterFreeIsCaught u = assertEq (runMem afterFree) (Err (Fault.Freed 0)) "fr
 
 @test
 anIndexPastTheEndIsCaught : () -> () ! Test
-anIndexPastTheEndIsCaught u = assertEq (runMem pastTheEnd) (Err (Fault.OutOfBounds 0 4 4)) "index 4 of 4"
+anIndexPastTheEndIsCaught u =
+  assertEq (runMem pastTheEnd) (Err (Fault.OutOfBounds 0 4 4)) "index 4 of 4"
 
 @test
 aLeakIsFound : () -> () ! Test

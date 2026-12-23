@@ -29,6 +29,7 @@ pub mod incremental;
 pub mod init;
 pub mod jobs;
 pub mod lock;
+pub mod live;
 pub mod lsp;
 pub mod native;
 pub mod package;

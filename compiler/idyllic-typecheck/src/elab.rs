@@ -431,7 +431,7 @@ impl Checker {
     /// being closed.
     fn outside(&self, since: usize) -> Vec<MetaVar> {
         let mut met = Vec::new();
-        for e in &self.metas[self.closed..since] {
+        for e in self.metas.range(self.closed..since) {
             if let MetaEntry::Solved(v, _) = e {
                 self.open_metas(FAR, v.clone(), &mut met);
             }
@@ -1588,7 +1588,7 @@ impl Checker {
             let sig_c = self.check_type(&ctx, sig).0;
             self.infer_spine = 0;
             let signature = self.generalise(&ctx, sig, sig_c, before);
-            let open = self.metas[mark.metas..].iter().any(|e| matches!(e, MetaEntry::Unsolved(_)));
+            let open = self.metas.range(mark.metas..self.metas.len()).any(|e| matches!(e, MetaEntry::Unsolved(_)));
             if self.errors.len() > mark.errors || open || signature.core.mentions_error() {
                 self.roll_back(mark);
                 self.holes.truncate(holes);

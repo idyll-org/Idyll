@@ -69,12 +69,14 @@ length m = marrayLen m
 -- The element at `i`, if `i` is an index of the array; and the array back.
 @pub
 tryRead : {a : Type} -> MArray a -> (i : [] Int) -> (Maybe (a []), MArray a)
-tryRead m i = case marrayLen m of
-  (bn, m2) -> let [n] = bn in
-    if i < 0 then (Nothing, m2)
-    else if i < n then (case marrayGet m2 i of
-      (b, m3) -> (Just b, m3))
-    else (Nothing, m2)
+tryRead m i =
+  case marrayLen m of
+    (bn, m2) ->
+      let
+        [n] = bn
+      in if i < 0
+        then (Nothing, m2)
+        else if i < n then (case marrayGet m2 i of (b, m3) -> (Just b, m3)) else (Nothing, m2)
 
 -- The element at `i`, or `d` if `i` is not an index of the array; and the
 -- array back.
@@ -85,10 +87,15 @@ readOr d m i = marrayGetOr d m i
 -- The element at `i`, and the array back: an index outside it aborts.
 @pub
 read : {a : Type} -> MArray a -> (i : [] Int) -> (a [], MArray a) ! Abort
-read m i = case tryRead m i of
-  (found, m2) -> case found of
-    Just b -> (b, m2)
-    Nothing -> let ignored = marrayFreeze m2 in abort ("MArray.read: index " ++ showInt i ++ " out of bounds")
+read m i =
+  case tryRead m i of
+    (found, m2) ->
+      case found of
+        Just b -> (b, m2)
+        Nothing ->
+          let
+            ignored = marrayFreeze m2
+          in abort ("MArray.read: index " ++ showInt i ++ " out of bounds")
 
 @pub
 write : {a : Type} -> MArray a -> Int -> (x : [] a) -> MArray a
@@ -106,21 +113,29 @@ thaw xs = marrayThaw xs
 -- not an index of it.
 @pub
 modify : {a : Type} -> MArray a -> (i : [] Int) -> (f : [] ((x : [] a) -> a)) -> MArray a
-modify m i f = case tryRead m i of
-  (found, m2) -> case found of
-    Just b -> let [x] = b in marraySet m2 i (f x)
-    Nothing -> m2
+modify m i f =
+  case tryRead m i of
+    (found, m2) ->
+      case found of
+        Just b -> let [x] = b in marraySet m2 i (f x)
+        Nothing -> m2
 
 -- What is at `i` and what is at `j`, the other way round; the array as it
 -- was, if either is not an index of it.
 @pub
 swap : {a : Type} -> MArray a -> (i : [] Int) -> (j : [] Int) -> MArray a
-swap m i j = case tryRead m i of
-  (fi, m2) -> case tryRead m2 j of
-    (fj, m3) -> swapFound m3 i j fi fj
+swap m i j = case tryRead m i of (fi, m2) -> case tryRead m2 j of (fj, m3) -> swapFound m3 i j fi fj
 
-swapFound : {a : Type} -> MArray a -> (i : [] Int) -> (j : [] Int) -> Maybe (a []) -> Maybe (a []) -> MArray a
-swapFound m i j (Just bx) (Just by) = let [x] = bx in let [y] = by in marraySet (marraySet m i y) j x
+swapFound
+   : {a : Type}
+  -> MArray a
+  -> (i : [] Int)
+  -> (j : [] Int)
+  -> Maybe (a [])
+  -> Maybe (a [])
+  -> MArray a
+swapFound m i j (Just bx) (Just by) =
+  let [x] = bx in let [y] = by in marraySet (marraySet m i y) j x
 swapFound m i j (Just bx) Nothing = let [x] = bx in m
 swapFound m i j Nothing (Just by) = let [y] = by in m
 swapFound m i j Nothing Nothing = m
@@ -132,5 +147,11 @@ generate : {a : Type} -> (n : [] Int) -> (fill : [] a) -> (f : [] ((i : [] Int) 
 generate n fill f = marrayFreeze (generateFrom (marrayNew n fill) n f 0)
 
 @terminating
-generateFrom : {a : Type} -> MArray a -> (n : [] Int) -> (f : [] ((i : [] Int) -> a)) -> (i : [] Int) -> MArray a
+generateFrom
+   : {a : Type}
+  -> MArray a
+  -> (n : [] Int)
+  -> (f : [] ((i : [] Int) -> a))
+  -> (i : [] Int)
+  -> MArray a
 generateFrom m n f i = if i < n then generateFrom (marraySet m i (f i)) n f (i + 1) else m
