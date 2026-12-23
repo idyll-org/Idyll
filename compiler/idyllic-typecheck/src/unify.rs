@@ -73,8 +73,54 @@ impl Checker {
                 let b = b.clone();
                 self.subtype(l, actual.clone(), b)
             }
+            // A data type holds what its parameters are where it uses them
+            // strictly positively (to the right of every arrow of a field),
+            // so one of it fits where the same type is wanted with a
+            // parameter its own fits: `Maybe ((x : [1] Int) -> Int)` where
+            // `Maybe (Int -> Int)` is, as the function inside would fit on
+            // its own. So does an array, which is never changed in place;
+            // not a native type that may be (a `Ref`), and not an index.
+            (Value::Opaque(u, _, sa), Value::Opaque(v, _, sb))
+                if u == v
+                    && sa.len() == sb.len()
+                    && self.holds_its_params(*u)
+                    && sa.iter().chain(sb).all(|e| matches!(e, Elim::App(_))) =>
+            {
+                let positive = self.positive_params.get(u).cloned().unwrap_or_default();
+                for (i, pair) in sa.iter().zip(sb).enumerate() {
+                    let (Elim::App(x), Elim::App(y)) = pair else { unreachable!("all applications") };
+                    let fits = if positive.get(i) == Some(&true) && self.widens(x) && self.widens(y) {
+                        self.subtype(l, x.clone(), y.clone())
+                    } else {
+                        self.unify(l, x.clone(), y.clone())
+                    };
+                    if !fits {
+                        return false;
+                    }
+                }
+                true
+            }
             _ => self.unify(l, actual, expected),
         }
+    }
+
+    /// Whether subtyping looks inside a type: a function's, a computation's,
+    /// a universe, or one of a type that holds its parameters. Anything else
+    /// is unified as it is written, so that what is solved with it keeps
+    /// it, an instance by its name rather than what that unfolds to.
+    fn widens(&self, v: &Rc<Value>) -> bool {
+        match &*self.force(v.clone()) {
+            Value::Pi { .. } | Value::Comp(..) | Value::Type(_) => true,
+            Value::Opaque(u, _, _) => self.holds_its_params(*u),
+            _ => false,
+        }
+    }
+
+    /// Whether a type constructor holds what its parameters are, and no
+    /// more: a data type, or an array.
+    fn holds_its_params(&self, u: usize) -> bool {
+        self.datas.contains_key(&u)
+            || self.natives.get(&u).is_some_and(|n| n.native == idyllic_builtins::Native::Array)
     }
 
     /// A new row variable beside `tail`, which is one still to be found:

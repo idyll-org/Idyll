@@ -121,6 +121,14 @@ record Rn = {
   rMethods : Ref (Map Int (Int, Int, Int)),
   rLinear : Ref Bool,
   rInType : Ref Bool,
+  -- the type variables a signature quantifies over: in a type, not hidden
+  -- by a value of the same name bound nearer
+  rTypeVars : Ref (Map Int Bool),
+  -- the values a pattern binds outside an implicit one, which in a type do
+  -- not hide a type variable of their name; and whether the pattern being
+  -- bound is inside an implicit one
+  rPatValues : Ref (Map Int Bool),
+  rInImplicit : Ref Bool,
   rEffectOps : Ref (Map Int (List (String, Int))),
   rMods : Ref (List Mod),
   -- the module whose names are in scope, or -1
@@ -298,7 +306,7 @@ newRn u = Rn {
   rImports = newRef M.empty, rOwn = newRef M.empty, rLocals = newRef Nil,
   rCtors = newRef M.empty, rCtorType = newRef M.empty, rTypeNames = newRef M.empty, rTwins = newRef M.empty, rTwinOf = newRef M.empty,
   rFields = newRef M.empty, rVouched = newRef M.empty, rHinted = newRef M.empty, rMatchPatterns = newRef M.empty, rDefaults = newRef M.empty, rSupers = newRef M.empty,
-  rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
+  rMethods = newRef M.empty, rLinear = newRef False, rInType = newRef False, rTypeVars = newRef M.empty, rPatValues = newRef M.empty, rInImplicit = newRef False, rEffectOps = newRef M.empty, rMods = newRef Nil,
   rCurrent = newRef (0 - 1), rVisMentioned = newRef False, rMeanings = newRef Nothing, rOverloads = newRef 0, rQualifiers = newRef M.empty, rPackage = newRef "Main", rDeps = newRef Nil, rExports = newRef Nil, rEmbedded = newRef Nil }
 
 -- A renamer that starts where `r` is: what renaming the prelude leaves,
@@ -311,7 +319,7 @@ copyRn r = Rn {
   rTwins = newRef (getRef r.rTwins), rTwinOf = newRef (getRef r.rTwinOf), rFields = newRef (getRef r.rFields),
   rVouched = newRef (getRef r.rVouched), rHinted = newRef (getRef r.rHinted), rMatchPatterns = newRef (getRef r.rMatchPatterns), rDefaults = newRef (getRef r.rDefaults),
   rSupers = newRef (getRef r.rSupers), rMethods = newRef (getRef r.rMethods), rLinear = newRef (getRef r.rLinear),
-  rInType = newRef (getRef r.rInType), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
+  rInType = newRef (getRef r.rInType), rTypeVars = newRef (getRef r.rTypeVars), rPatValues = newRef (getRef r.rPatValues), rInImplicit = newRef (getRef r.rInImplicit), rEffectOps = newRef (getRef r.rEffectOps), rMods = newRef (getRef r.rMods),
   rCurrent = newRef (getRef r.rCurrent), rVisMentioned = newRef (getRef r.rVisMentioned), rMeanings = newRef (getRef r.rMeanings), rOverloads = newRef (getRef r.rOverloads), rQualifiers = newRef (getRef r.rQualifiers), rPackage = newRef (getRef r.rPackage), rDeps = newRef (getRef r.rDeps), rExports = newRef (getRef r.rExports), rEmbedded = newRef (getRef r.rEmbedded) }
 
 fresh : (r : Rn) -> Int ! Renames
@@ -475,13 +483,29 @@ useName r x =
   else if x == "#append" then Id "++" strAppend
   else if S.contains "." x and stringByteLength x > 1 then useQualified r x
   else
-    let found = lookup r x in
+    let found = typeVarFirst r x (lookup r x) in
     let _ = (if isNothingM found then complain r else ()) in
     let ms = meaningsOf r x in
     let _ = setRef r.rMeanings ms in
     case ms of
       Just (u :: rest) -> Id x u
       _ -> (case found of { Just u -> Id x (asWritten r u); Nothing -> Id x (0 - 1) })
+
+-- In a type, a type variable is not hidden by a value of its name: `(acc
+-- : m)` in an alternative `Just m -> ..` of a definition whose signature
+-- quantifies over `m` is the type.
+typeVarFirst : (r : Rn) -> (x : String) -> (found : Maybe Int) -> Maybe Int ! Renames
+typeVarFirst r x (Just u) =
+  if getRef r.rInType and M.member u (getRef r.rPatValues) then
+    (case typeVarIn r x (allScopes r) of { Just v -> Just v; Nothing -> Just u })
+  else Just u
+typeVarFirst r x Nothing = Nothing
+
+typeVarIn : (r : Rn) -> (x : String) -> (scopes : List Scope) -> Maybe Int ! Renames
+typeVarIn r x Nil = Nothing
+typeVarIn r x (s :: rest) = case M.lookup x s of
+  Just u -> if M.member u (getRef r.rTypeVars) then Just u else typeVarIn r x rest
+  Nothing -> typeVarIn r x rest
 
 -- The prelude's `Pair`, which a tuple is made of.
 tupleName : (r : Rn) -> Id ! Renames
@@ -1318,9 +1342,9 @@ bindPatterns r Nil acc = acc
 bindPatterns r (p :: rest) acc = bindPatterns r rest (bindPattern r p acc)
 
 bindPattern : (r : Rn) -> (p : Pat) -> (acc : List Id) -> List Id ! Renames
-bindPattern r (PBind (Param x unbox g ty)) acc = if namesMatchPattern r x unbox g ty then acc else bindName r x :: acc
+bindPattern r (PBind (Param x unbox g ty)) acc = if namesMatchPattern r x unbox g ty then acc else patternValue r (bindName r x) :: acc
 bindPattern r (PAs x q) acc =
-  let i = bindName r x in
+  let i = patternValue r (bindName r x) in
   bindPattern r q (i :: acc)
 bindPattern r (PCon c ps) acc = bindPatterns r ps acc
 bindPattern r (PSeq ps) acc = bindPatterns r ps acc
@@ -1329,8 +1353,19 @@ bindPattern r (PSeq ps) acc = bindPatterns r ps acc
 bindPattern r (PRecord name fs) acc = case recordPattern r name fs False of
   Just (c, ps) -> bindPatterns r ps acc
   Nothing -> acc
-bindPattern r (PImplicit i q) acc = bindPattern r q acc
+bindPattern r (PImplicit i q) acc =
+  let was = getRef r.rInImplicit in
+  let _ = setRef r.rInImplicit True in
+  let out = bindPattern r q acc in
+  let _ = setRef r.rInImplicit was in
+  out
 bindPattern r p acc = acc
+
+-- A value a pattern binds, noted unless it is in an implicit pattern.
+patternValue : (r : Rn) -> (x : Id) -> Id ! Renames
+patternValue r (Id name u) =
+  let _ = (if u >= 0 and (if getRef r.rInImplicit then False else True) then setRef r.rPatValues (M.insert u True (getRef r.rPatValues)) else ()) in
+  Id name u
 
 -- Whether the next of the names `bindPatterns` bound is `x`.
 nextNameIs : (names : Ref (List Id)) -> (x : String) -> Bool ! Renames
@@ -1601,14 +1636,24 @@ matchClauses r (Eqn ps resultTy rhs :: rest) =
 
 -- The variables a signature quantifies over scope over the equation.
 scopeQuantified : (r : Rn) -> (ty : Maybe HTerm) -> () ! Renames
-scopeQuantified r (Just (HPi (Just (Id x u)) Implicit g dom cod)) = quantifiedOne r x u cod
-scopeQuantified r (Just (HPi (Just (Id x u)) Auto g dom cod)) = quantifiedOne r x u cod
+scopeQuantified r (Just (HPi (Just (Id x u)) Implicit g dom cod)) = quantifiedOne r x u dom cod
+scopeQuantified r (Just (HPi (Just (Id x u)) Auto g dom cod)) = quantifiedOne r x u dom cod
 scopeQuantified r ty = ()
 
-quantifiedOne : (r : Rn) -> (x : String) -> (u : Int) -> (cod : HTerm) -> () ! Renames
-quantifiedOne r x u cod =
+quantifiedOne : (r : Rn) -> (x : String) -> (u : Int) -> (dom : HTerm) -> (cod : HTerm) -> () ! Renames
+quantifiedOne r x u dom cod =
   let _ = (if u >= 0 then setInnermost r (M.insert x u (innermost r)) else ()) in
+  let _ = (if u >= 0 and isKind dom then setRef r.rTypeVars (M.insert u True (getRef r.rTypeVars)) else ()) in
   scopeQuantified r (Just cod)
+
+-- Whether a binder's type makes it a type variable: a universe, a function
+-- to one, or nothing written, as for a name a signature binds for you.
+isKind : (t : HTerm) -> Bool
+isKind HType = True
+isKind HOmitted = True
+isKind (HApp HType n) = True
+isKind (HPi x i g dom cod) = isKind cod
+isKind t = False
 
 -- ---------------------------------------------------------------------------
 -- Data types and effects

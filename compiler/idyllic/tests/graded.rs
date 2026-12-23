@@ -575,3 +575,58 @@ fn a_box_holds_a_value_its_implicits_given() {
     ok("x : (Maybe Int [], Int)\nx = ([Nothing], 1)\n\nx", "(Maybe Int [], Int)");
     ok("x : (List Bool [0..1], Int)\nx = ([Nil], 1)\n\nx", "(List Bool [0..1], Int)");
 }
+
+// ---------------------------------------------------------------------------
+// Under a data type
+// ---------------------------------------------------------------------------
+
+/// The diagnostics of a program in a module that is not linear.
+fn plain(src: &str) -> Vec<String> {
+    let out = pipeline::run(src, &Options { debug: false, style: OutputStyle::PLAIN, live: false });
+    out.diagnostics
+        .iter()
+        .map(|d| match d.labels.first() {
+            Some(l) => format!("{}: {}", d.message, l.message),
+            None => d.message.clone(),
+        })
+        .collect()
+}
+
+#[test]
+fn a_function_with_tighter_grades_fits_inside_a_data_type_too() {
+    // `size` takes its first argument once, as worked out from its uses, and
+    // fits where `Int -> String -> Int` is wanted: on its own, and inside a
+    // `Just`, a pair or a list, which hold what they are given
+    let size = "size : Int -> String -> Int\nsize n s = n\n\n";
+    for wanted in [
+        "m : Maybe (Int -> String -> Int)\nm = Just size\n",
+        "p : (String, Int -> String -> Int)\np = (\"size\", size)\n",
+        "l : List (Int -> String -> Int)\nl = #[size, size]\n",
+        "a : Array (Int -> String -> Int)\na = #[size; size]\n",
+    ] {
+        let src = format!("{size}{wanted}");
+        assert_eq!(plain(&src), Vec::<String>::new(), "{src}");
+    }
+    // and so does one with fewer effects than are allowed
+    let src = "quiet : Int -> Int ! Log\nquiet n = n\n\nm : Maybe (Int -> Int ! {Log, Time})\nm = Just quiet\n";
+    assert_eq!(plain(src), Vec::<String>::new(), "{src}");
+    // but not where the type may be written to: a reference holds what it is
+    // given only until something else is put in it
+    let src = format!("{size}r : Ref (Int -> String -> Int) ! Mut\nr = newRef size\n");
+    assert_eq!(plain(&src).len(), 1, "{src}");
+    // nor one with looser grades, or more effects
+    let src = "twice : Int -> Int\ntwice n = n + n\n\nm : Maybe ((n : [1] Int) -> Int)\nm = Just twice\n";
+    assert_eq!(plain(src).len(), 1, "{src}");
+    let src = "loud : Int -> Int ! {Log, Time}\nloud n = n\n\nm : Maybe (Int -> Int ! Log)\nm = Just loud\n";
+    assert_eq!(plain(src).len(), 1, "{src}");
+}
+
+#[test]
+fn a_parameter_used_left_of_an_arrow_is_not_widened() {
+    // `Sink a` takes an `a`: one that takes a function using its argument
+    // once is not one that takes any function
+    let src = "data Sink a = Sink (a -> Int)\n\n\
+               s : Sink ((n : [1] Int) -> Int)\ns = Sink (\\(f : (n : [1] Int) -> Int) -> f 1)\n\n\
+               t : Sink (Int -> Int)\nt = s\n";
+    assert_eq!(plain(src).len(), 1, "{src}");
+}

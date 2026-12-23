@@ -428,6 +428,9 @@ const RENAME_CORNERS: &[&str] = &[
     // `of` and `handle` as names: functions, parameters, fields, an operation
     "handle : Int -> Int\nhandle n = n\nof : Int -> Int\nof n = n\nrecord R = { of : Int, handle : Int }\nr = R { of = 1, handle = 2 }\nx = handle (of r.of)\ny = case of 1 of\n  z -> handle z\nf handle = handle 1",
     "effect Port where\n  handle : Int -> Int\ng : () -> Int ! Port\ng u = handle 1\nv = handle g () with\n  handle n k -> k n",
+    // in a type, a type variable a signature quantifies over is not hidden
+    // by a value of its name; in a term it is
+    "firstOr : {m : Type} -> m -> Maybe m -> m\nfirstOr d x = case x of\n  Just m -> (\\(acc : m) -> acc) m\n  Nothing -> d\nkeep : m -> Maybe m -> m\nkeep d x = case x of\n  Just m -> (m : m)\n  Nothing -> d\nsame : {n : Int} -> Int -> Int\nsame n = (n : Int)\npair : {c : Type} -> (y : [] c) -> (c, c)\npair {c} y = dup {c} y\ndup : {a : Type} -> (y : [] a) -> (a, a)\ndup y = (y, y)",
     // a signature again starts another definition (a duplicate); one of another name between equations does not; one after its definition is its
     "h0 : Int -> Int\nh0 x = x + 1\nh1 : Int -> Int\nh1 x = h0 x + h0 (x + 1)\nh2 : Int -> Int\nh2 x = h1 x + h1 (x + 1)\nh3 : Int -> Int\nh3 x = h2 x + h2 (x + 1)\nloop : Int -> Int -> Int ! Div\nloop n acc = if n <= 0 then acc else step n (h3 acc)\nstep : Int -> Int -> Int ! Div\nstep n = loop (n - 1)\nstep : Int -> Int -> Int ! Div\nstep n acc = loop (n - 1) acc\n1",
     "f : Int -> Int\nf 0 = 1\nf n = n\nf : Int -> Int -> Int\nf 0 m = m\nf n m = n",
@@ -754,6 +757,13 @@ const TYPE_CORNERS: &[&str] = &[
     "module E where\n  effect Ask where\n    ask : () -> Int\n  data T = T Int\n  @pub\n  t : T\n  t = T 1\n  module F where\n    @pub\n    deep : Int\n    deep = 2\nuse E (t)\nuse E.F (deep)\n(t, deep, E.F.deep)",
     // a module's instance and constructors used outside it
     "module M where\n  data T = A | B\n  use T.*\n  flip : T -> T\n  flip A = B\n  flip B = A\n  instance Display T where\n    display x = \"t\"\nuse M (T, flip)\nuse M.T.*\n(flip A, display B)",
+    // a row has one of each effect: two that cannot be one, written or
+    // worked out, and two that can
+    "effect St (s : Type) where\n  get : () -> s\n  put : s -> ()\nboth : () -> Int ! {St String, St Int}\nboth u = get {Int} () + 1\nmixed = \\(u : ()) -> if get {Bool} () then get {Int} () else 0\ntwo : {s t : Type} -> () -> () ! {St s, St t}\ntwo u = ()\nsame = \\(u : ()) -> let b = put (get ()) in get {Int} ()",
+    // a function with tighter grades, or fewer effects, inside a data type
+    // that holds what it is given; not inside a reference, nor one that
+    // takes it left of an arrow
+    "size : Int -> String -> Int\nsize n s = n\nm : Maybe (Int -> String -> Int)\nm = Just size\np : (String, Int -> String -> Int)\np = (\"size\", size)\nl : List (Int -> String -> Int)\nl = #[size, size]\nquiet : Int -> Int ! Log\nquiet n = n\nq : Maybe (Int -> Int ! {Log, Time})\nq = Just quiet\nr : () -> Ref (Int -> String -> Int) ! Mut\nr u = newRef size\ndata Sink a = Sink (a -> Int)\ns : Sink ((n : [1] Int) -> Int)\ns = Sink (\\(f : (n : [1] Int) -> Int) -> f 1)\nt : Sink (Int -> Int)\nt = s",
     // matching after `let`s, each defined by the one before: evaluated again from their terms
     "look : String -> Result String () ! Fs\nlook s = if exists s then Ok () else Err s\nchain : String -> Bool -> Result String () ! Fs\nchain d0 quick =\n  let\n    d1 = if quick then d0 ++ d0 else d0\n    r1 = look d1\n    d2 = if quick then d1 ++ d1 else d1\n    r2 = look d2\n  in case r1 of\n    Err e -> Err e\n    Ok _ -> case r2 of\n      Err e -> Err (e ++ d2)\n      Ok u -> Ok u",
     // a recursion that says `! Div`, one of it with a parameter left to its body

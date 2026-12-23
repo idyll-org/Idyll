@@ -3075,7 +3075,9 @@ impl Lower<'_> {
                 if let Some((s, params)) = self.only_in_types(*u) {
                     return self.call(env, c, s, &params, args, wants, k);
                 }
-                self.not_lowered(&format!("{name}, a type, is used as a value"));
+                // (nothing here defines it: a type former, or a definition
+                // of a package the program was not linked with)
+                self.not_lowered(&format!("{name}, a type or a definition not linked, is used as a value"));
                 return Statement::Error(name.to_string());
             }
             _ => {}
