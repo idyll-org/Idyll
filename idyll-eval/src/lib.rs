@@ -1203,17 +1203,16 @@ mod tests {
     /// list, not down it.
     #[test]
     fn a_long_list_is_shown_without_recursing() {
-        let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() });
-        for n in (0..1_000_000).rev() {
-            let head = Rc::new(Value::Int(n));
-            list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list] });
-        }
+        // (made on the small stack too: a value is no thread's to send)
         let shown = std::thread::Builder::new()
             .stack_size(1 << 20)
-            .spawn(move || {
-                let s = show(&list);
-                drop(list);
-                s
+            .spawn(|| {
+                let mut list = Rc::new(Value::Con { name: "Nil".into(), tag: 0, fields: Vec::new() });
+                for n in (0..1_000_000).rev() {
+                    let head = Rc::new(Value::Int(n));
+                    list = Rc::new(Value::Con { name: "::".into(), tag: 1, fields: vec![head, list] });
+                }
+                show(&list)
             })
             .unwrap()
             .join()
