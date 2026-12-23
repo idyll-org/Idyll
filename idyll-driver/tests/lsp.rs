@@ -60,6 +60,11 @@ fn uri(path: &Path) -> String {
 
 impl Server {
     fn start(who: &str) -> Server {
+        Server::start_with(who, &[])
+    }
+
+    /// The same, with `env` set for the server.
+    fn start_with(who: &str, env: &[(&str, &Path)]) -> Server {
         let dir = scratch(who);
         std::fs::write(dir.join("Idyll.toml"), MANIFEST).unwrap();
         std::fs::write(dir.join("src/Main.idl"), MAIN).unwrap();
@@ -68,6 +73,7 @@ impl Server {
             .args(["lsp", "--stdio"])
             .current_dir(&dir)
             .env("IDYLL_HOME", dir.join("home"))
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
@@ -241,6 +247,38 @@ fn it_answers_about_names() {
     let refused = s.at("textDocument/prepareRename", "Main", 8, 9, json!({}));
     assert!(refused["error"].as_str().unwrap().contains("outside the package"), "{refused}");
     s.stop();
+}
+
+/// Std's sources, for going to a definition in them, are written to the
+/// user's own cache -- not the shared temporary directory -- and a file
+/// there is replaced, never written through.
+#[test]
+fn stds_sources_are_written_to_the_users_cache() {
+    let cache = std::env::temp_dir().join(format!("idyll-lsp-{}-cache", std::process::id()));
+    let _ = std::fs::remove_dir_all(&cache);
+    std::fs::create_dir_all(&cache).unwrap();
+    let cache = cache.canonicalize().unwrap();
+    let mut s = Server::start_with("cache", &[("XDG_CACHE_HOME", &cache), ("HOME", &cache)]);
+    let d = s.at("textDocument/definition", "Main", 8, 9, json!({}));
+    let file = PathBuf::from(d[0]["uri"].as_str().unwrap().strip_prefix("file://").unwrap());
+    if cfg!(target_os = "macos") {
+        assert!(file.starts_with(cache.join("Library/Caches/idyll")), "{}", file.display());
+    } else if cfg!(unix) {
+        assert!(file.starts_with(cache.join("idyll")), "{}", file.display());
+    }
+    #[cfg(unix)]
+    {
+        let victim = cache.join("victim.txt");
+        std::fs::write(&victim, "untouched").unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&victim, &file).unwrap();
+        let again = s.at("textDocument/definition", "Main", 8, 9, json!({}));
+        assert_eq!(again, d);
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "untouched");
+        assert!(std::fs::symlink_metadata(&file).unwrap().is_file(), "the link was replaced");
+    }
+    s.stop();
+    let _ = std::fs::remove_dir_all(&cache);
 }
 
 #[test]

@@ -87,7 +87,7 @@ pub fn home_of(at: &At, u: usize) -> Option<Home> {
 }
 
 /// The source of a module of Std, or of the prelude, as a file on disk (in
-/// a directory of the temporary one, made for these sources): where going
+/// a directory of the user's cache, made for these sources): where going
 /// to a definition Std gives lands.
 pub fn source_of(module: &str) -> Option<(PathBuf, String)> {
     let (rel, text): (String, &str) = if module == "Prelude" {
@@ -100,11 +100,30 @@ pub fn source_of(module: &str) -> Option<(PathBuf, String)> {
     };
     let dir = sources_dir()?;
     let file = dir.join(&rel);
-    if std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
-        std::fs::create_dir_all(file.parent()?).ok()?;
-        std::fs::write(&file, text).ok()?;
+    let is_file = std::fs::symlink_metadata(&file).is_ok_and(|m| m.is_file());
+    if !is_file || std::fs::read_to_string(&file).ok().as_deref() != Some(text) {
+        crate::user_dirs::ensure(file.parent()?).ok()?;
+        replace(&file, text).ok()?;
     }
     Some((file, text.to_string()))
+}
+
+/// Put `text` at `file` by writing it beside it and renaming it over: what
+/// was there, a link included, is replaced rather than written through.
+fn replace(file: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp = file.with_extension(format!("{}.tmp", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|()| std::fs::rename(&tmp, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written
 }
 
 /// The directory Std's sources are written out to: one for each set of
@@ -122,7 +141,7 @@ fn sources_dir() -> Option<PathBuf> {
         eat(p);
         eat(t);
     }
-    Some(std::env::temp_dir().join(format!("idyll-std-{hash:016x}")))
+    Some(crate::user_dirs::cache_dir()?.join(format!("std-{hash:016x}")))
 }
 
 /// Where `name`, a `kind`, is declared in `text`: the name itself, in the

@@ -29,7 +29,18 @@ use std::process::ExitCode;
 use std::sync::{Arc, RwLock};
 use std::time::Instant;
 
-const HISTORY_FILE: &str = ".repl_history";
+/// The REPL's history, in the user's own data directory: one for every
+/// session wherever it is started, and never a file of the directory it
+/// is started in, which may be a repository of someone else's (and would
+/// then hold, and commit, whatever was typed).
+fn history_file() -> Option<std::path::PathBuf> {
+    let dir = idyll::user_dirs::data_dir()?;
+    idyll::user_dirs::ensure(&dir).ok()?;
+    let file = dir.join("repl_history");
+    // a link there is not written through
+    let linked = std::fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_symlink());
+    (!linked).then_some(file)
+}
 const PROMPT: &str = "> ";
 
 const LOGO: &str = r"    ____    __      ____
@@ -781,7 +792,10 @@ pub fn run(opts: &Options, cut: bool) -> ExitCode {
         EventHandler::Conditional(Box::new(AutoIndent { always: false })),
     );
     // a missing history file is the normal first-run case
-    let _ = rl.load_history(HISTORY_FILE);
+    let history = history_file();
+    if let Some(file) = &history {
+        let _ = rl.load_history(file);
+    }
     print_banner(&repl.paint);
 
     loop {
@@ -798,7 +812,9 @@ pub fn run(opts: &Options, cut: bool) -> ExitCode {
                     continue;
                 }
                 let _ = rl.add_history_entry(entry);
-                let _ = rl.append_history(HISTORY_FILE);
+                if let Some(file) = &history {
+                    let _ = rl.append_history(file);
+                }
                 if let Flow::Quit = repl.handle(entry) {
                     break;
                 }
