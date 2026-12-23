@@ -238,6 +238,12 @@ impl Checker {
                 let (m, sp) = (*m, sp.clone());
                 self.solve(l, m, &sp, given_t)
             }
+            // natural numbers: equal when their normal forms are (see
+            // `nats`), solving a metavariable that is all one side has left
+            (Value::Nat(n), _) | (_, Value::Nat(n)) => {
+                let data = n.data;
+                self.unify_nat(l, data, t.clone(), u.clone())
+            }
             // a pure type where one with effects is wanted, or the other way
             (Value::Comp(a, e), _) => {
                 let (a, e) = (a.clone(), e.clone());
@@ -775,6 +781,7 @@ impl Checker {
             }
             Value::BoxTy(g, a) => Core::BoxTy(self.rename(m, pren, g.clone())?, self.rename(m, pren, a.clone())?),
             Value::Grade(p) => return self.poly_core(p, &mut |atom| self.rename(m, pren, atom.clone())),
+            Value::Nat(n) => return self.nat_core(n, &mut |atom| self.rename(m, pren, atom.clone())),
             Value::GradeRange(lo, hi) => {
                 Core::GradeRange(self.rename(m, pren, lo.clone())?, self.rename(m, pren, hi.clone())?)
             }
