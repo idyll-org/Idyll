@@ -859,7 +859,8 @@ are allowed. It fits inside a data type too, where the type holds what
 it is made of (uses its parameter only to the right of every arrow of a
 field): `Just inc` is a `Maybe (Int -> Int)`, and a list or an array of
 functions may hold some whose grades are tighter or rows smaller than
-its type says. Not inside a `Ref`, which may be written to. Recursion is worked out too: a
+its type says. Not inside a `Ref`, which may be written to, nor a
+mutable array, nor a data type with one in it (`data Cell a = Cell (Ref a)`). Recursion is worked out too: a
 parameter used in one equation and handed on unchanged to the recursion
 in another is used once, so `plus` below takes both its arguments
 linearly. A function of functions, like `twice f x = f (f x)`, uses `x`
