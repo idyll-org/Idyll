@@ -5,7 +5,8 @@
 -- And grades as polynomials, and rows of effects as sets.
 --
 -- What the Rust `force` keeps of each value it forced, so that a shared
--- part is forced once, is not kept here: it changes nothing but the time.
+-- part is forced once, is kept here only within a `consing` (below): the
+-- Rust one keys it by the value's address, and Idyll has none.
 
 use Syntax (Lit, Icit)
 use Syntax.Lit.*
@@ -17,6 +18,7 @@ use Core.Core.*
 use Core.CaseAlt.*
 use Core.Head.*
 use Core.OpClause.*
+use Core.Note.*
 use Core as C
 use Value (Value, Elim, Closure, Poly, Row)
 use Value.Value.*
@@ -24,7 +26,8 @@ use Value.Elim.*
 use Value.Closure.*
 use Value.Row.*
 use Value as V
-use State (Tc, Checks, MetaEntry, MetaInfo, MetaTy, Unfold, CtorInfo)
+use State (Tc, Checks, MetaEntry, MetaInfo, MetaTy, Unfold, CtorInfo, Consing, Ctx, Info)
+use State.Info.*
 use State.Unfold.*
 use State.MetaEntry.*
 use State as T
@@ -47,6 +50,7 @@ forceNamed t v = forceHead t v False
 
 forceHead : (t : Tc) -> (v : Value) -> (unfold : Bool) -> Value ! Checks
 forceHead t v unfold = case v of
+  VShared i w -> if unfold then forceShared t i w else forceHead t w False
   VFlex m sp -> (case T.metaEntry t m of
     Solved sol info -> forceHead t (applySpine t sol sp) unfold
     Unsolved info -> v)
@@ -67,7 +71,8 @@ forceHead t v unfold = case v of
     -- a right-hand side; or a definition named before its value was known
     -- (the prelude's, in a dependency's exported right-hand side)
     (if unfold then
-       (if M.member u (getRef t.transparent) then (case unfoldDef t u sp of
+       -- (but not given data, while it is judged: see `mayUnfold`)
+       (if M.member u (getRef t.transparent) and mayUnfold t sp then (case unfoldDef t u sp of
           Just r -> forceHead t r unfold
           Nothing -> v)
         else (case M.lookup u (T.globals t) of
@@ -88,9 +93,14 @@ secondsOf ((k, v) :: rest) = v :: secondsOf rest
 -- A saturated primitive whose arguments are all literals, computed.
 reducePrim : (t : Tc) -> (p : Int) -> (args : List Value) -> Maybe Value ! Checks
 reducePrim t p args = case args of
-  a :: b :: Nil -> (case (force t a, force t b) of
-    (VLit (LStr x), VLit (LStr y)) -> if p == 7 then Just (VLit (LStr (x ++ y))) else Nothing
-    (VLit (LInt x), VLit (LInt y)) -> onInts p x y
+  -- (the first that is not a literal settles it: the second is not forced)
+  a :: b :: Nil -> (case force t a of
+    VLit (LStr x) -> (case force t b of
+      VLit (LStr y) -> if p == 7 then Just (VLit (LStr (x ++ y))) else Nothing
+      _ -> Nothing)
+    VLit (LInt x) -> (case force t b of
+      VLit (LInt y) -> onInts p x y
+      _ -> Nothing)
     _ -> Nothing)
   _ -> Nothing
 
@@ -116,6 +126,7 @@ apply t (Closure env body) v = eval t (v :: env) body
 @pub
 vapp : (t : Tc) -> (f : Value) -> (a : Value) -> Value ! Checks
 vapp t f a = case f of
+  VShared i g -> appShared t i g a
   VLam x cl -> apply t cl a
   VPrim p args ->
     (if V.lengthL args < 2 then
@@ -127,6 +138,7 @@ vapp t f a = case f of
 @pub
 vunbox : (t : Tc) -> (v : Value) -> Value ! Checks
 vunbox t v = case v of
+  VShared i w -> vunbox t w
   VBoxIntro inner -> inner
   _ -> stuck v EUnbox
 
@@ -139,6 +151,7 @@ stuck head e = case head of
   VStuck h sp -> VStuck h (V.snoc sp e)
   VPrim p args -> VStuck head (e :: Nil)
   VUnsup why -> VUnsup why
+  VShared i w -> stuck w e
   _ -> VError
 
 @pub
@@ -194,7 +207,13 @@ evalAll t env (c :: rest) = eval t env c :: evalAll t env rest
 -- expanded on the way.
 @pub
 quote : (t : Tc) -> (l : Int) -> (v : Value) -> Core ! Checks
-quote t l v = case force t v of
+quote t l v = case v of
+  VShared i w -> quoteShared t l i w
+  _ -> quoteOnce t l v
+
+quoteOnce : (t : Tc) -> (l : Int) -> (v : Value) -> Core ! Checks
+quoteOnce t l v = case force t v of
+  VShared i w -> quote t l w
   VType n -> CType n
   VLitTy b -> CLitTy b
   VLit x -> CLit x
@@ -541,3 +560,255 @@ rowKind t ty = case force t ty of
     VLitTy b -> if b == C.bEffect then (case constantOf t g of { Just h -> if G.eq h G.any then Just True else Nothing; Nothing -> Nothing }) else Nothing
     _ -> Nothing)
   _ -> Nothing
+
+-- ---------------------------------------------------------------------------
+-- Consing (`eval.rs`'s `consing` and `sharing`)
+-- ---------------------------------------------------------------------------
+--
+-- While a recursive group's bodies are made normal to look for its calls
+-- (`Termination.normalBodies`), a function applied to an argument it was
+-- applied to before, or to one made the same way, gives what it gave then;
+-- each value is forced once and read back once at each level, its parts
+-- shared in what it reads back to (`C.NShared`). `h2 x = h1 x + h1 (x + 1)`,
+-- `h1` the same of `h0`, and so on, is then a graph of `k^2` parts for
+-- `hk`, not a tree of `2^k`.
+--
+-- The Rust one keys all of that by address. Idyll has none, so what is to
+-- be told apart is given a number (`VShared`): the context's definitions
+-- by their levels (`numbered`), and each value made the same way of the
+-- same parts the same number (`canonical`, the Rust one's shapes). A
+-- function or a value with a `case` waiting in it is only ever itself, a
+-- number of its own. What is not numbered (what a function not numbered
+-- gives, a closure's own environment where it was not made of the
+-- context's) is worked out as it was, each time: the same, only slower.
+
+-- The context's values numbered: each definition's by its level, and the
+-- top-level functions (`T.topsOf`), whose closures are made of the context
+-- below them, made of the numbered context below them instead.
+@pub
+numbered : (t : Tc) -> (ctx : Ctx) -> List Value ! Checks
+numbered t ctx = numberFrom t ctx (V.reverseL ctx.env) 0 Nil (T.topsOf t)
+
+numberFrom : (t : Tc) -> (ctx : Ctx) -> (vs : List Value) -> (l : Int) -> (acc : List Value) -> (tops : Map Int Int) -> List Value ! Checks
+numberFrom t ctx Nil l acc tops = acc
+numberFrom t ctx (v :: rest) l acc tops =
+  let b = T.binderAt ctx l in
+  let v2 = (case b.bInfo of
+    Defined -> VShared l (case (v, b.bKey) of
+      (VLam x (Closure cenv body), Just u) -> (case M.lookup u tops of
+        Just at -> if at == l then VLam x (Closure acc body) else v
+        Nothing -> v)
+      _ -> v)
+    _ -> v) in
+  numberFrom t ctx rest (l + 1) (v2 :: acc) tops
+
+-- A value's number (`-1` for one not numbered).
+@pub
+numberOf : (v : Value) -> Int
+numberOf (VShared i w) = i
+numberOf v = 0 - 1
+
+-- Whether what is kept may be used: within a `consing`, and with no
+-- instance being opened (`opened`), where what a value forces to differs.
+keeping : (t : Tc) -> Maybe Consing ! Checks
+keeping t = case getRef t.opening of
+  Nil -> T.consingOf t
+  _ -> Nothing
+
+-- `v` numbered: the number of the first value made the same way of the
+-- same parts, or a new one (`eval.rs`'s `canonical`).
+@pub
+canonical : (t : Tc) -> (v : Value) -> Value ! Checks
+canonical t v = canonicalAt t v 0
+
+canonicalAt : (t : Tc) -> (v : Value) -> (depth : Int) -> Value ! Checks
+canonicalAt t v depth = case v of
+  VShared i w -> v
+  -- (one deeper than any a body makes of numbered parts is a number of its
+  -- own, rather than gone over as the tree it may spell out)
+  _ -> if depth > 64 then fresh t v else (case shapeOf t v depth of
+    Just (key, v2) -> byShape t key v2
+    Nothing -> fresh t v)
+
+shapeOf : (t : Tc) -> (v : Value) -> (d : Int) -> Maybe (String, Value) ! Checks
+shapeOf t v d = case v of
+  VLit l -> Just ("L" ++ litKey l, v)
+  VType n -> Just ("T" ++ showInt n, v)
+  VLitTy b -> Just ("B" ++ showInt b, v)
+  VRigid l n sp -> (case canonSpine t sp d of
+    Just (k, sp2) -> Just ("R" ++ showInt l ++ nameKey n ++ k, VRigid l n sp2)
+    Nothing -> Nothing)
+  VFlex m sp -> (case canonSpine t sp d of
+    Just (k, sp2) -> Just ("F" ++ showInt m ++ k, VFlex m sp2)
+    Nothing -> Nothing)
+  VOpaque u n sp -> (case canonSpine t sp d of
+    Just (k, sp2) -> Just ("O" ++ showInt u ++ nameKey n ++ k, VOpaque u n sp2)
+    Nothing -> Nothing)
+  VPrim p args -> (case canonArgs t args d of
+    (k, args2) -> Just ("P" ++ showInt p ++ k, VPrim p args2))
+  VStuck h sp ->
+    let hc = canonicalAt t h (d + 1) in
+    (case canonSpine t sp d of
+      Just (k, sp2) -> Just ("S" ++ showInt (numberOf hc) ++ k, VStuck hc sp2)
+      Nothing -> Nothing)
+  VBoxIntro a ->
+    let ac = canonicalAt t a (d + 1) in
+    Just ("X" ++ showInt (numberOf ac), VBoxIntro ac)
+  _ -> Nothing
+
+canonArgs : (t : Tc) -> (args : List Value) -> (d : Int) -> (String, List Value) ! Checks
+canonArgs t Nil d = ("", Nil)
+canonArgs t (a :: rest) d =
+  let ac = canonicalAt t a (d + 1) in
+  case canonArgs t rest d of
+    (k, more) -> (" " ++ showInt (numberOf ac) ++ k, ac :: more)
+
+-- (a spine with a `case` waiting in it has no shape: it is only itself)
+canonSpine : (t : Tc) -> (sp : List Elim) -> (d : Int) -> Maybe (String, List Elim) ! Checks
+canonSpine t Nil d = Just ("", Nil)
+canonSpine t (EApp a :: rest) d =
+  let ac = canonicalAt t a (d + 1) in
+  (case canonSpine t rest d of
+    Just (k, more) -> Just (" " ++ showInt (numberOf ac) ++ k, EApp ac :: more)
+    Nothing -> Nothing)
+canonSpine t (EUnbox :: rest) d = case canonSpine t rest d of
+  Just (k, more) -> Just (" u" ++ k, EUnbox :: more)
+  Nothing -> Nothing
+canonSpine t (ECase env alts :: rest) d = Nothing
+
+nameKey : (n : String) -> String
+nameKey n = "/" ++ showInt (stringByteLength n) ++ ":" ++ n
+
+litKey : (l : Lit) -> String ! Div
+litKey LUnit = "u"
+litKey (LInt n) = "i" ++ showInt n
+litKey (LBool b) = if b then "t" else "f"
+litKey (LStr s) = "s" ++ s
+litKey (LChar c) = "c" ++ showInt c
+litKey (LFloat f) = "d" ++ f
+litKey (LFloat32 f) = "e" ++ f
+litKey (LWord b bits) = "w" ++ showInt b ++ ":" ++ showInt bits
+
+byShape : (t : Tc) -> (key : String) -> (v : Value) -> Value ! Checks
+byShape t key v = case T.consingOf t of
+  Just c -> (case M.lookup key c.cShapes of
+    Just j -> VShared j v
+    Nothing ->
+      let _ = T.setConsing t (Just { c | cNext = c.cNext + 1, cShapes = M.insert key c.cNext c.cShapes }) in
+      VShared c.cNext v)
+  Nothing -> v
+
+fresh : (t : Tc) -> (v : Value) -> Value ! Checks
+fresh t v = case T.consingOf t of
+  Just c -> let _ = T.setConsing t (Just { c | cNext = c.cNext + 1 }) in VShared c.cNext v
+  Nothing -> v
+
+-- A numbered function applied (`eval.rs`'s `eval_under`): what it gave
+-- the last time it was given an argument made the same way.
+appShared : (t : Tc) -> (i : Int) -> (f : Value) -> (a : Value) -> Value ! Checks
+appShared t i f a = case keeping t of
+  Nothing -> vapp t f a
+  Just c0 ->
+    let ac = canonical t a in
+    let key = showInt i ++ " " ++ showInt (numberOf ac) in
+    (case T.consingOf t of
+      Just c1 -> (case M.lookup key c1.cApplied of
+        Just r -> r
+        Nothing ->
+          let r = canonical t (vapp t f ac) in
+          let _ = (case T.consingOf t of
+            Just c -> T.setConsing t (Just { c | cApplied = M.insert key r c.cApplied })
+            Nothing -> ()) in
+          r)
+      Nothing -> vapp t f ac)
+
+-- A numbered value forced, once.
+forceShared : (t : Tc) -> (i : Int) -> (v : Value) -> Value ! Checks
+forceShared t i v = case keeping t of
+  Nothing -> forceHead t v True
+  Just c0 -> (case M.lookup i c0.cForced of
+    Just r -> r
+    Nothing ->
+      let r = forceHead t v True in
+      let _ = (case T.consingOf t of
+        Just c -> T.setConsing t (Just { c | cForced = M.insert i r c.cForced })
+        Nothing -> ()) in
+      r)
+
+-- A numbered value read back, once at each level; what it reads back to
+-- noted with its number, where it is more than a leaf.
+quoteShared : (t : Tc) -> (l : Int) -> (i : Int) -> (v : Value) -> Core ! Checks
+quoteShared t l i v = case T.consingOf t of
+  Nothing -> quoteOnce t l v
+  Just c0 ->
+    let key = showInt i ++ "@" ++ showInt l in
+    (case M.lookup key c0.cQuoted of
+      Just core -> core
+      Nothing ->
+        let core = noted i (quoteOnce t l (VShared i v)) in
+        let _ = (case T.consingOf t of
+          Just c -> T.setConsing t (Just { c | cQuoted = M.insert key core c.cQuoted })
+          Nothing -> ()) in
+        core)
+
+noted : (i : Int) -> (c : Core) -> Core
+noted i c = case c of
+  CVar k x -> c
+  COpaque u x -> c
+  CMeta m -> c
+  CLit x -> c
+  CType n -> c
+  CLitTy b -> c
+  CPrim p -> c
+  CError -> c
+  CGradeLit g -> c
+  _ -> CRuntime (NShared i) c
+
+-- Whether a recursive definition that terminates may unfold given `sp`:
+-- always, but while it is judged, given data made of literals alone
+-- (`termination.rs`'s `judging`): what it computes from that is the same
+-- wherever it is, calls nothing but what it names, and may be a picture,
+-- worked out a pixel at a time. One given nothing, an instance, is not
+-- data being computed.
+mayUnfold : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+mayUnfold t sp = case T.consingOf t of
+  Just c -> if c.cJudging then (case sp of
+    Nil -> True
+    _ -> if allData t sp then False else True) else True
+  Nothing -> True
+
+allData : (t : Tc) -> (sp : List Elim) -> Bool ! Checks
+allData t Nil = True
+allData t (EApp a :: rest) = isData t a and allData t rest
+allData t (e :: rest) = False
+
+allDataL : (t : Tc) -> (vs : List Value) -> Bool ! Checks
+allDataL t Nil = True
+allDataL t (v :: rest) = isData t v and allDataL t rest
+
+-- Whether a value is data made of literals alone: a literal or a type
+-- constant, or a constructor, a primitive, or a recursive definition that
+-- terminates, applied to such.
+@pub
+isData : (t : Tc) -> (v : Value) -> Bool ! Checks
+isData t v = case v of
+  VShared i w -> (case T.consingOf t of
+    Just c0 -> (case M.lookup i c0.cData of
+      Just b -> b
+      Nothing ->
+        let b = isData t w in
+        let _ = (case T.consingOf t of
+          Just c -> T.setConsing t (Just { c | cData = M.insert i b c.cData })
+          Nothing -> ()) in
+        b)
+    Nothing -> isData t w)
+  VLit l -> True
+  VLitTy b -> True
+  VType n -> True
+  VOpaque u n sp -> (M.member u (getRef t.ctors) or M.member u (getRef t.transparent)) and allData t sp
+  VPrim p args -> allDataL t args
+  VBoxIntro a -> isData t a
+  VFlex m Nil -> (case T.metaEntry t m of
+    Solved sol info -> isData t sol
+    Unsolved info -> False)
+  _ -> False

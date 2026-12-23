@@ -21,6 +21,10 @@ data Note
   | NForced
   | NGoal String
   | NHas Core
+  -- (the termination check's alone: a part of a body read back that is
+  -- value number `i` of what `Eval`'s consing keeps, so the same each
+  -- place it is; see `Termination.ends`)
+  | NShared Int
 
 -- What an alternative matches: a constructor, by its unique, or a `Bool`.
 @pub
@@ -248,6 +252,7 @@ noteSame (NBinds g t) (NBinds h u) = maybeGradeSame g h and maybeSame t u
 noteSame NForced NForced = True
 noteSame (NGoal x) (NGoal y) = x == y
 noteSame (NHas t) (NHas u) = same t u
+noteSame (NShared i) (NShared j) = i == j
 noteSame a b = False
 
 maybeGradeSame : (a : Maybe Grade) -> (b : Maybe Grade) -> Bool
