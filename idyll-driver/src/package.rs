@@ -1708,6 +1708,10 @@ pub fn read_text(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     let meta = std::fs::metadata(path)?;
     let refuse = |why: String| Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, why));
+    // (a directory says so as the system says it, as it always has)
+    if meta.is_dir() {
+        return std::fs::read_to_string(path);
+    }
     if !meta.is_file() {
         return refuse(format!("{} is not a file", path.display()));
     }
