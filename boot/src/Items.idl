@@ -533,6 +533,17 @@ endsInType Universe = True
 endsInType (App Universe a) = True
 endsInType _ = False
 
+-- Whether a field's type binds a type, at any depth of its arrows: `{a :
+-- Type} -> Visitor a -> a`, or `(f : {a : Type} -> a -> a) -> Int`. A
+-- function type is as large as its domain and its codomain, and one over
+-- `Type` lives in `Type 1`.
+quantifiesOverType : (t : Term) -> Bool
+quantifiesOverType (Pi x i g dom cod) =
+  if endsInType dom then True else if quantifiesOverType dom then True else quantifiesOverType cod
+quantifiesOverType (Term.Eff ty row) = quantifiesOverType ty
+quantifiesOverType (App f (Box r)) = quantifiesOverType f
+quantifiesOverType _ = False
+
 -- `0..1`: a record may be dropped by reading one field.
 droppable : Grade
 droppable = Grade (Range (Term.Lit (Lit.Int 0)) (Term.Lit (Lit.Int 1))) Nothing
@@ -577,7 +588,8 @@ foldFieldPis ((f, ty) :: rest) body = Pi (Just f) Explicit Nothing ty (foldField
 
 anyField : (fields : List (String, Term)) -> Bool
 anyField Nil = False
-anyField ((f, ty) :: rest) = if endsInType ty then True else anyField rest
+anyField ((f, ty) :: rest) =
+  if endsInType ty then True else if quantifiesOverType ty then True else anyField rest
 
 -- Each field's projection, `Point.x`, its type mentioning the fields before
 -- it as read off `self`.

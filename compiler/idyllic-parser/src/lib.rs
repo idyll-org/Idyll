@@ -1400,6 +1400,21 @@ fn ends_in_type(t: &LTerm) -> bool {
     }
 }
 
+/// Whether a field's type binds a type, at any depth of its arrows: `{a :
+/// Type} -> Visitor a -> a`, or `(f : {a : Type} -> a -> a) -> Int`, whose
+/// argument does. A function type is as large as its domain and its
+/// codomain, and one over `Type`, a type itself or a type constructor, lives
+/// in `Type 1`.
+fn quantifies_over_type(t: &LTerm) -> bool {
+    match &t.node {
+        Term::Pi(_, _, _, dom, cod) => ends_in_type(dom) || quantifies_over_type(dom) || quantifies_over_type(cod),
+        // (`a -> b ! e`, and a type that may be used so many times, `a [r]`)
+        Term::Eff(ty, _) => quantifies_over_type(ty),
+        Term::App(f, r) if matches!(r.node, Term::BoxIntro(_)) => quantifies_over_type(f),
+        _ => false,
+    }
+}
+
 /// `instance Describe Int where` and a block of its methods' equations, or
 /// with what it needs first, `instance Describe a => Describe (List a)
 /// where`; or named, `instance loud : Describe Int where`, which only being
@@ -1517,9 +1532,9 @@ fn record_parts(name: Ident, params: Vec<(Ident, Option<LTerm>)>, fields: Vec<(I
     let ctor_ty = fields.iter().rev().fold(whole.clone(), |acc, (f, ty)| {
         at(Term::Pi(Some(f.clone()), Icit::Explicit, None, Box::new(ty.clone()), Box::new(acc)))
     });
-    // one with a field that is a type (a trait's associated type) lives in
-    // `Type 1`
-    let large = fields.iter().any(|(_, ty)| ends_in_type(ty));
+    // one with a field that is a type (a trait's associated type), or that
+    // binds one (`walk : {a : Type} -> Visitor a -> a`), lives in `Type 1`
+    let large = fields.iter().any(|(_, ty)| ends_in_type(ty) || quantifies_over_type(ty));
     let data = Spanned::new(
         Data {
             name: name.clone(),
