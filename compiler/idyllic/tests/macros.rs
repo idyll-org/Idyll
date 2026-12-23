@@ -69,7 +69,7 @@ fn errors(root: &str) -> Vec<String> {
 const MACROS: &str = r#"
 use Std.Macro (TokenTree, Expand, Loc, quote)
 use Std.Macro.TokenTree.*
-use Std.Macro.Datum.*
+use Std.Macro.Datum (Sym, Rec, Tag)
 use Std.Macro.Loc.*
 use Std.Macro as M
 use Std.Collections.List as L
