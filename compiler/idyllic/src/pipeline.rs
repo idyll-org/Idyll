@@ -553,10 +553,12 @@ impl Output {
     /// that can be shown), or failing one, the types of the definitions.  A
     /// run of `main` shows only what it printed.
     pub fn display(&self, name: &str, src: &str, style: OutputStyle) -> String {
-        // (the program's own first file is the one called `name`)
+        // (the program's own first file is the one called `name`, unless
+        // one is already: a REPL inside a package has its entries in a file
+        // of their own, after the root module's)
         let _ = src;
         let mut sources = self.sources.clone();
-        if !sources.files().is_empty() {
+        if !sources.files().is_empty() && !sources.files().iter().any(|f| f.name == name) {
             sources.set_name(0, name);
         }
         let mut out = diagnostics::render_map(&self.diagnostics, &sources, style);
@@ -1921,17 +1923,46 @@ pub(crate) fn finish(
     }
 }
 
-/// An interactive session: the declarations entered so far stay in scope for
-/// later entries.
+/// An interactive session, the REPL's: every entry is a package of its own,
+/// one module, compiled against what came before it as against any
+/// dependency -- the definitions entered earlier, each kept as the package
+/// it was compiled to, and the package the session is inside, if any -- so
+/// that an entry costs what it is, however long the session has been.
 ///
-/// They are kept as source, and checked again in front of each new entry.
-/// That is slower than keeping the checker's state, but it cannot get out of
-/// step with it, and a REPL's worth of declarations checks in no time.
+/// Each entry is written after a few `use` lines that bring what came before
+/// into scope, unqualified: every kept entry's names, but those a later
+/// entry (or the one being entered) defines again, which a definition
+/// entered again replaces; the `use` lines entered so far; and inside a
+/// package, its root module's names (all of them, as if the entry were
+/// written in the root: the package is compiled for the session with every
+/// name visible), its modules by name, `Syntax.Expr`, and what the root
+/// `use`s.
 #[derive(Default)]
 pub struct Session {
-    source: String,
-    /// how many definitions `source` makes
-    seen: usize,
+    /// the entries kept, each compiled, in the order they were made
+    kept: Vec<Kept>,
+    /// the package the session is inside, if any
+    package: Option<std::rc::Rc<Loaded>>,
+}
+
+/// An entry kept: one that only declares, and checked.
+struct Kept {
+    /// what it is called as a package: `Repl3`
+    name: String,
+    /// what was typed
+    text: String,
+    compiled: CompiledPackage,
+    /// the names it gives, as a `use` brings them
+    names: Vec<String>,
+    /// the `use` lines in it, which every later entry has too
+    uses: Vec<idyllic_ast::Use>,
+    /// what it defines, with each one's type, as `decls` has them
+    decls: Vec<(String, String)>,
+    /// the goals (`?name`) left in it
+    goals: Vec<Diagnostic>,
+    /// whether it said `@linear`, which, as in a file, every entry after it
+    /// is then too
+    linear: bool,
 }
 
 /// How far [`Session::enter_in`] takes an entry.
@@ -1945,14 +1976,336 @@ pub enum Mode {
     Run,
 }
 
-/// The result of one entry.  Spans in `output` index `source`, which is the
-/// session's declarations followed by the entry.
+/// The result of one entry.  Spans in `output` index `output.sources`,
+/// where the entry is a file of its own, `<interactive>`.  `source` is the
+/// program the session has made with it, as one text: the entries kept,
+/// and it, one after another (what a test that compiles the session's
+/// programs some other way wants; the entry was not compiled after them).
 pub struct Entered {
     pub output: Output,
     pub source: String,
 }
 
+/// What a file of `use` lines written before an entry is called.
+const SCOPE: &str = "<scope>";
+
+/// What every entry is compiled as a package of, and what the package a
+/// session is inside is called once compiled for it: one package's parts,
+/// to the checker, so that an instance may be declared at the prompt of a
+/// trait (or for a type) declared earlier, or in the package.  Each entry
+/// has a version of its own, its number, which the symbols a back end is
+/// given carry: two entries defining one name are two things.  A later
+/// entry names an earlier one by its own name ([`Kept::name`]).
+const ENTRIES: &str = "Repl";
+
+/// A package a session is inside: its modules as read, what it depends on,
+/// compiled, and itself compiled, with every name it declares visible to
+/// the entries.
+pub struct Loaded {
+    /// its modules, the root first
+    pub package: PackageSource,
+    /// everything it depends on, directly or not, compiled, each after those
+    /// it depends on (Std is added if it is not among them)
+    pub all: Vec<CompiledPackage>,
+    /// what it depends on directly, by the name it calls each, with where
+    /// that is in `all`
+    pub direct: Vec<(String, usize)>,
+    /// the first unique the package may name its own things with
+    pub first_unique: usize,
+    /// where the root module's text is cut: before the expression it ends
+    /// in, if it ends in one, which an entry cannot follow as a dependency
+    /// of it
+    cut: usize,
+    /// the package compiled, everything in it visible, if it checked
+    opened: Option<CompiledPackage>,
+    /// what it declares, with where (the finder's), if it checked
+    declared: Vec<Declaration>,
+}
+
+impl Loaded {
+    /// A package with what it depends on, compiled, and what compiling it
+    /// said: one with errors is no package a session can be inside.
+    pub fn new(package: PackageSource, all: Vec<CompiledPackage>, direct: Vec<(String, usize)>, first_unique: usize, opts: &Options) -> (Loaded, Output) {
+        let cut = package.modules.first().map_or(0, |root| body_start(&root.text, &package.cfg).unwrap_or(root.text.len()));
+        let mut loaded = Loaded { package, all, direct, first_unique, cut, opened: None, declared: Vec::new() };
+        let mut compiled = loaded.root_cut();
+        compiled.version = loaded.package.version.clone();
+        let mut out = loaded.deps(|deps| build(&compiled, deps, opts, false, Stage::Check));
+        if !out.has_errors() {
+            if let Some(mut cp) = out.checked.as_ref().and_then(|c| c.compiled.clone()) {
+                cp.name = ENTRIES.to_string();
+                loaded.opened = Some(opened(cp));
+                let mine = |d: &&Declaration| d.package.is_none() && !d.prelude;
+                loaded.declared = out.declarations.iter().filter(mine).cloned().collect();
+            }
+        }
+        // (what it is as a program is no business of the REPL's)
+        out.body_type = None;
+        (loaded, out)
+    }
+
+    /// The package, its root without the expression it ends in, if any.
+    fn root_cut(&self) -> PackageSource {
+        let mut package = self.package.clone();
+        if let Some(root) = package.modules.first_mut() {
+            root.text = format!("{}\n", self.root_text());
+        }
+        package
+    }
+
+    /// The root module's own text, without the expression it ends in, if
+    /// it ends in one, and the line breaks after that.
+    pub fn root_text(&self) -> &str {
+        self.package.modules.first().map_or("", |m| m.text[..self.cut.min(m.text.len())].trim_end())
+    }
+
+    /// The expression the root module ends in, which the session leaves
+    /// out, if it ends in one.
+    pub fn left_out(&self) -> Option<&str> {
+        let root = self.package.modules.first()?;
+        let rest = root.text.get(self.cut..)?.trim();
+        (!rest.is_empty()).then_some(rest)
+    }
+
+    /// Whether it checked: a session can be inside it.
+    pub fn checks(&self) -> bool {
+        self.opened.is_some()
+    }
+
+    /// `f`, given what the package depends on.
+    pub fn deps<R>(&self, f: impl FnOnce(Deps<'_>) -> R) -> R {
+        let all: Vec<&CompiledPackage> = self.all.iter().collect();
+        let direct: Vec<(&str, &CompiledPackage)> = self.direct.iter().map(|(n, i)| (n.as_str(), &self.all[*i])).collect();
+        f(Deps { all: &all, direct: &direct, first_unique: self.first_unique, ..Deps::default() })
+    }
+
+    /// The names its root module gives.
+    fn root_names(&self) -> Vec<String> {
+        self.opened.as_ref().map_or_else(Vec::new, names_of)
+    }
+
+    /// Its modules just under the root, by name: what an entry reaches as
+    /// the root does, `Syntax.Expr`.
+    fn children(&self) -> Vec<String> {
+        let mut children: Vec<String> = self.package.modules.iter().filter(|m| m.path.len() == 1).map(|m| m.path[0].clone()).collect();
+        children.dedup();
+        children
+    }
+
+    /// The root's own `use` lines, as an entry writes them: a path into the
+    /// package from the package's name.
+    fn root_uses(&self) -> Vec<idyllic_ast::Use> {
+        let children = self.children();
+        let mut uses = parsed(self.root_text(), &self.package.cfg).map_or_else(Vec::new, |p| p.uses.into_iter().map(|u| u.node).collect());
+        for u in &mut uses {
+            if u.path.first().is_some_and(|first| children.contains(&first.node)) {
+                u.path.insert(0, Spanned::new(self.package.name.clone(), Span::new(0, 0)));
+            }
+        }
+        uses
+    }
+}
+
+/// A package compiled for the REPL: every name it declares made `@pub`, so
+/// that an entry after it can use them as it could in the package itself.
+fn opened(mut compiled: CompiledPackage) -> CompiledPackage {
+    for export in &mut compiled.names.exports {
+        export.3 = idyllic_ast::Visibility::Public;
+    }
+    compiled
+}
+
+/// The names a compiled package's root module gives, as `use` brings them:
+/// not the checker's own (instances, defaults), which come with any `use`.
+fn names_of(compiled: &CompiledPackage) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    for (path, name, ..) in &compiled.names.exports {
+        if path.is_empty() && !name.starts_with('#') && !name.starts_with("__") && !names.contains(name) {
+            names.push(name.clone());
+        }
+    }
+    names
+}
+
+/// A source text read with no operators of its own: enough to tell what it
+/// declares and `use`s, and where an expression it ends in starts.
+fn parsed(text: &str, cfg: &parser::Cfg) -> Option<idyllic_ast::Program> {
+    let lexed = lexer::tokenize(text);
+    let laid_out = layout::layout(&LineIndex::new(text), &lexed.tokens);
+    parser::parse_file_cfg(0, text.len(), &laid_out.tokens, &parser::Fixities::default(), cfg).ok()
+}
+
+/// Where the expression a root module's `text` ends in starts, if it ends in
+/// one (and is not only `let ... in` it, whose declarations it would take
+/// with it).
+fn body_start(text: &str, cfg: &parser::Cfg) -> Option<usize> {
+    let program = parsed(text, cfg)?;
+    let body = program.body.as_ref()?;
+    let only_a_let = program.decls.is_empty() && matches!(body.node, idyllic_ast::Term::Let(..));
+    (!only_a_let).then_some(body.span.start)
+}
+
+/// The names an entry defines, as far as reading it tells: its
+/// definitions', data types' and effects'.
+fn defined_in(program: &idyllic_ast::Program) -> Vec<String> {
+    use idyllic_ast::Decl;
+    let mut names: Vec<String> = Vec::new();
+    let mut add = |name: &str| {
+        if !names.iter().any(|n| n == name) {
+            names.push(name.to_string());
+        }
+    };
+    for d in &program.datas {
+        add(&d.node.name.node);
+    }
+    for e in &program.effects {
+        add(&e.node.name.node);
+    }
+    for d in &program.decls {
+        match &d.node {
+            Decl::Sig(x, _) | Decl::Def(x, ..) | Decl::Native(x, _) => add(&x.node),
+        }
+    }
+    names
+}
+
+/// A `use` line, written out.
+fn use_line(u: &idyllic_ast::Use) -> String {
+    let name = |x: &str| {
+        if x.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') { x.to_string() } else { format!("({x})") }
+    };
+    let mut line = format!("use {}", u.path.iter().map(|p| p.node.as_str()).collect::<Vec<_>>().join("."));
+    if u.glob {
+        line.push_str(".*");
+    }
+    if let Some(alias) = &u.alias {
+        line.push_str(&format!(" as {}", alias.node));
+    }
+    if let Some(names) = &u.names {
+        line.push_str(&format!(" ({})", names.iter().map(|n| name(&n.node)).collect::<Vec<_>>().join(", ")));
+    }
+    line
+}
+
+/// `use` of `package`'s `names`, but those in `hidden`: all of them, `use
+/// P`, when none is hidden; none, when all are.
+fn use_some(package: &str, names: &[String], hidden: &[String]) -> Option<String> {
+    let left: Vec<&String> = names.iter().filter(|n| !hidden.contains(n)).collect();
+    if left.len() == names.len() {
+        return Some(format!("use {package}"));
+    }
+    if left.is_empty() {
+        return None;
+    }
+    let shown = |x: &str| {
+        if x.chars().next().is_some_and(|c| c.is_alphanumeric() || c == '_') { x.to_string() } else { format!("({x})") }
+    };
+    Some(format!("use {package} ({})", left.iter().map(|n| shown(n)).collect::<Vec<_>>().join(", ")))
+}
+
+/// A `use` line of an earlier entry, without the names a later one (or
+/// the one being entered) defines again; none if that leaves it nothing.
+fn use_without(u: &idyllic_ast::Use, hidden: &[String]) -> Option<String> {
+    match &u.names {
+        Some(names) => {
+            let left: Vec<idyllic_ast::Ident> = names.iter().filter(|n| !hidden.contains(&n.node)).cloned().collect();
+            (!left.is_empty()).then(|| use_line(&idyllic_ast::Use { names: Some(left), ..u.clone() }))
+        }
+        None => Some(use_line(u)),
+    }
+}
+
+/// An entry [`Session::reload`] could not keep, with why.
+pub struct Dropped {
+    pub entry: String,
+    pub output: Output,
+}
+
 impl Session {
+    /// A session inside `package`; outside any, if it did not check (see
+    /// [`Loaded::checks`]).
+    pub fn in_package(package: std::rc::Rc<Loaded>) -> Session {
+        Session { kept: Vec::new(), package: package.checks().then_some(package) }
+    }
+
+    /// The package the session is inside, if any.
+    pub fn package(&self) -> Option<&std::rc::Rc<Loaded>> {
+        self.package.as_ref()
+    }
+
+    /// The `use` lines an entry defining `defining` is written after.
+    fn scope(&self, defining: &[String]) -> String {
+        let mut lines: Vec<String> = Vec::new();
+        // what each kept entry gives, but what a later one gives again
+        let hidden_after = |k: usize| -> Vec<String> {
+            let mut hidden: Vec<String> = defining.to_vec();
+            for later in &self.kept[k..] {
+                hidden.extend(later.names.iter().cloned());
+            }
+            hidden
+        };
+        if let Some(p) = &self.package {
+            lines.extend(use_some(&p.package.name, &p.root_names(), &hidden_after(0)));
+            for child in p.children() {
+                lines.push(format!("use {}.{child} as {child}", p.package.name));
+            }
+            lines.extend(p.root_uses().iter().filter_map(|u| use_without(u, &hidden_after(0))));
+        }
+        for (k, kept) in self.kept.iter().enumerate() {
+            lines.extend(use_some(&kept.name, &kept.names, &hidden_after(k + 1)));
+        }
+        for (k, kept) in self.kept.iter().enumerate() {
+            lines.extend(kept.uses.iter().filter_map(|u| use_without(u, &hidden_after(k + 1))));
+        }
+        lines.join("\n")
+    }
+
+    /// `f`, given everything an entry is compiled against: the package's
+    /// dependencies, the package, and the entries kept.
+    fn deps<R>(&self, f: impl FnOnce(Deps<'_>) -> R) -> R {
+        let mut all: Vec<&CompiledPackage> = Vec::new();
+        let mut direct: Vec<(&str, &CompiledPackage)> = Vec::new();
+        let mut first_unique = 0;
+        if let Some(p) = &self.package {
+            all.extend(p.all.iter());
+            direct.extend(p.direct.iter().map(|(n, i)| (n.as_str(), &p.all[*i])));
+            first_unique = p.first_unique;
+            if let Some(opened) = &p.opened {
+                all.push(opened);
+                direct.push((p.package.name.as_str(), opened));
+            }
+        }
+        for kept in &self.kept {
+            all.push(&kept.compiled);
+            direct.push((kept.name.as_str(), &kept.compiled));
+        }
+        let first_unique = all.iter().map(|p| p.uniques.end).fold(first_unique, usize::max);
+        f(Deps { all: &all, direct: &direct, first_unique, ..Deps::default() })
+    }
+
+    /// Compile an entry, after what came before it, as far as `stage`: the
+    /// output, the text compiled, where the entry starts in it, and the
+    /// package's name.
+    fn compile(&self, entry: &str, opts: &Options, stage: Stage) -> (Output, String, usize, String) {
+        let cfg = self.package.as_ref().map_or_else(parser::Cfg::default, |p| p.package.cfg.clone());
+        let program = parsed(entry, &cfg);
+        let defining = program.as_ref().map_or_else(Vec::new, defined_in);
+        let scope = self.scope(&defining);
+        let (source, start) = if scope.is_empty() {
+            (format!("{}\n", entry.trim_end()), 0)
+        } else {
+            (format!("{scope}\n{}\n", entry.trim_end()), scope.len() + 1)
+        };
+        let number = self.kept.len() + 1;
+        let name = format!("{ENTRIES}{number}");
+        let mut package = PackageSource::single(ENTRIES, "<interactive>", &source);
+        package.version = Some(number.to_string());
+        package.cfg = cfg;
+        package.linear = self.kept.iter().any(|k| k.linear);
+        let output = self.deps(|deps| build(&package, deps, opts, false, stage));
+        (output, source, start, name)
+    }
+
     /// Run one entry.  Only what is new is reported: the earlier entries'
     /// diagnostics and definitions have been shown already.  An entry made
     /// of declarations alone, with no errors, extends the session.
@@ -1962,7 +2315,6 @@ impl Session {
 
     /// The same, taken as far as `mode` says.
     pub fn enter_in(&mut self, entry: &str, opts: &Options, mode: Mode) -> Entered {
-        let source = format!("{}{}\n", self.source, entry.trim_end());
         let stage = match mode {
             Mode::Check => Stage::Check,
             Mode::Lower => Stage::Lower,
@@ -1970,30 +2322,164 @@ impl Session {
             // the prompt back, though it prints as it goes
             Mode::Run => Stage::Run(Running { timeout: Some(timeout()), ..running(opts, Vec::new()) }),
         };
-        // defining `main` is not running it: that is `main ()`
-        let mut output = run_with(&source, opts, false, stage);
-        let earlier = self.source.len();
-        output
-            .diagnostics
-            .retain(|d| d.labels.is_empty() || d.labels.iter().any(|l| l.span.start >= earlier));
-        let defined = output.decls.len();
-        output.decls.drain(..self.seen.min(defined));
+        let (mut output, _, start, name) = self.compile(entry, opts, stage);
+        let source = format!("{}{}\n", self.source(), entry.trim_end());
+        if start > 0 {
+            // what is said of the `use` lines alone is the session's
+            // business, not the entry's
+            let sources = output.sources.clone();
+            output.diagnostics.retain(|d| {
+                d.labels.is_empty() || d.labels.iter().any(|l| !matches!(sources.locate(l.span.start), Some((0, at)) if at < start))
+            });
+            output.sources = split(&sources, start);
+        }
         // (an entry of declarations is kept even if it defines nothing new:
         // `use Nat.*` is one)
-        if output.body_type.is_none() && !output.has_errors() && mode != Mode::Check {
-            self.seen = defined;
-            self.source = source.clone();
+        let compiled = output.checked.as_ref().and_then(|c| c.compiled.clone());
+        if let (true, Some(compiled)) = (output.body_type.is_none() && !output.has_errors() && mode != Mode::Check, compiled) {
+            let program = parsed(entry, &compiled_cfg(&self.package));
+            let linear = program.as_ref().is_some_and(|p| p.linear);
+            let uses = program.map_or_else(Vec::new, |p| p.uses.into_iter().map(|u| u.node).collect());
+            let compiled = opened(compiled);
+            self.kept.push(Kept {
+                name,
+                text: entry.trim_end().to_string(),
+                names: names_of(&compiled),
+                compiled,
+                uses,
+                decls: output.decls.clone(),
+                goals: output.diagnostics.iter().filter(|d| d.message.starts_with("goal ?")).cloned().collect(),
+                linear,
+            });
         }
         Entered { output, source }
     }
 
-    /// The declarations entered so far, as one source text.
-    pub fn source(&self) -> &str {
-        &self.source
+    /// Everything in scope at the prompt, checked: what the REPL lists and
+    /// searches.  Its declarations are every name an entry can use, those
+    /// the entries and the package made written as an entry writes them.
+    pub fn check(&self, opts: &Options) -> Output {
+        let (mut output, _, start, _) = self.compile("", opts, Stage::Check);
+        output.sources = split(&output.sources, start);
+        // shadowed or the checker's own, or named as a dependency's
+        let visible: Vec<(String, Vec<String>)> =
+            self.kept.iter().enumerate().map(|(k, kept)| {
+                let later: Vec<String> = self.kept[k + 1..].iter().flat_map(|l| l.names.iter().cloned()).collect();
+                (kept.name.clone(), kept.names.iter().filter(|n| !later.contains(n)).cloned().collect())
+            }).collect();
+        let package = self.package.as_ref().map(|p| p.package.name.clone());
+        let mut declarations: Vec<Declaration> = Vec::new();
+        if let Some(p) = &self.package {
+            let shadowed: Vec<String> = self.kept.iter().flat_map(|k| k.names.iter().cloned()).collect();
+            declarations.extend(p.declared.iter().filter(|d| !shadowed.contains(&d.name)).cloned());
+        }
+        for mut d in std::mem::take(&mut output.declarations) {
+            let Some(from) = d.package.clone() else {
+                // the prelude's
+                declarations.push(d);
+                continue;
+            };
+            if Some(&from) == package.as_ref() {
+                // (the package's own are those it was read with)
+                continue;
+            }
+            if let Some((_, names)) = visible.iter().find(|(n, _)| *n == from) {
+                let Some(bare) = d.name.strip_prefix(&format!("{from}.")).map(str::to_string) else { continue };
+                let top = bare.split('.').next().unwrap_or("").to_string();
+                if !names.contains(&top) {
+                    continue;
+                }
+                d.name = bare;
+                d.package = None;
+                d.file = "<interactive>".into();
+            } else if from.starts_with("Repl") && from[4..].chars().all(|c| c.is_ascii_digit()) {
+                continue;
+            }
+            declarations.push(d);
+        }
+        output.declarations = declarations;
+        output.decls = self.own();
+        output
     }
 
-    /// Forget every declaration.
-    pub fn reset(&mut self) {
-        *self = Session::default();
+    /// The definitions made at the prompt and still in scope, with their
+    /// types, in the order they were made.
+    pub fn own(&self) -> Vec<(String, String)> {
+        let mut own: Vec<(String, String)> = Vec::new();
+        for (k, kept) in self.kept.iter().enumerate() {
+            let later: Vec<&String> = self.kept[k + 1..].iter().flat_map(|l| l.names.iter()).collect();
+            own.extend(kept.decls.iter().filter(|(x, _)| !later.contains(&x)).cloned());
+        }
+        own
     }
+
+    /// The goals (`?name`) left in the definitions kept.
+    pub fn goals(&self) -> Vec<Diagnostic> {
+        self.kept.iter().flat_map(|k| k.goals.iter().cloned()).collect()
+    }
+
+    /// The declarations entered so far, as one source text: what was typed,
+    /// entry after entry (a definition entered again is there twice).
+    pub fn source(&self) -> String {
+        self.kept.iter().map(|k| format!("{}\n", k.text)).collect()
+    }
+
+    /// The entries kept so far, in the order they were made.
+    pub fn entries(&self) -> Vec<String> {
+        self.kept.iter().map(|k| k.text.clone()).collect()
+    }
+
+    /// Forget every declaration (but not the package).
+    pub fn reset(&mut self) {
+        self.kept.clear();
+    }
+
+    /// The same session in `package` -- a package read again, after its
+    /// files changed, or none -- with the entries kept so far entered
+    /// again, in order.  An entry that no longer checks is dropped, with
+    /// what it said, and the rest go on without it.
+    pub fn reload(&mut self, package: Option<std::rc::Rc<Loaded>>, opts: &Options) -> Vec<Dropped> {
+        let entries = self.entries();
+        *self = match package {
+            Some(package) => Session::in_package(package),
+            None => Session::default(),
+        };
+        let quiet = Options { live: false, ..*opts };
+        let mut dropped = Vec::new();
+        for entry in entries {
+            // (only declarations were kept, and they have nothing to run)
+            let entered = self.enter_in(&entry, &quiet, Mode::Lower);
+            if entered.output.has_errors() {
+                dropped.push(Dropped { entry, output: entered.output });
+            }
+        }
+        dropped
+    }
+}
+
+/// What the `@cfg`s of a session's entries are tested against: its
+/// package's, or this system's.
+fn compiled_cfg(package: &Option<std::rc::Rc<Loaded>>) -> parser::Cfg {
+    package.as_ref().map_or_else(parser::Cfg::default, |p| p.package.cfg.clone())
+}
+
+/// `sources` with the entry's file cut in two where the entry starts: the
+/// `use` lines before it, [`SCOPE`], and the entry, `<interactive>`, by its
+/// own lines. Every span stays where it was: a file starts one byte after
+/// the one before it ends, and the byte between the two is the line break
+/// the entry was written after.
+fn split(sources: &SourceMap, start: usize) -> SourceMap {
+    if start == 0 {
+        return sources.clone();
+    }
+    let mut split = SourceMap::default();
+    for (i, f) in sources.files().iter().enumerate() {
+        if i == 0 && f.text.len() >= start {
+            split.add(SCOPE, &f.text[..start - 1]);
+            split.add(f.name.clone(), &f.text[start..]);
+        } else {
+            split.add(f.name.clone(), f.text.clone());
+        }
+    }
+    split
 }
