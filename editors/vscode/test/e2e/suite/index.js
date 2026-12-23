@@ -3,7 +3,8 @@
 
 const fs = require("fs");
 const path = require("path");
-const Mocha = require("mocha");
+// mocha 12 is an ES module; `require` gives its namespace, whose `Mocha` is the class.
+const { Mocha } = require("mocha");
 
 function run() {
   const mocha = new Mocha({ ui: "bdd", color: true, timeout: 120000, reporter: "spec" });

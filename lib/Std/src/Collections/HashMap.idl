@@ -23,7 +23,7 @@
 -- bits of a hash at a time, neither of which the checker sees getting
 -- smaller: `@terminating` says they end.
 
-use Std.Hash (Hash, hash)
+use Std.Hash (Hash, hash, combine)
 use Std.Num.Bits (Bits, bitAnd, bitOr, bitXor, shl, ushr, popCount)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
@@ -349,3 +349,60 @@ filter keep m = foldl (\(acc : HashMap k v) (key : k) (val : v) -> if keep key v
 @pub
 union : {k v : Type} -> {auto h : Hash k} -> (a : HashMap k v) -> (b : HashMap k v) -> HashMap k v
 union a b = foldl (\(acc : HashMap k v) (key : k) (val : v) -> insert key val acc) a b
+
+-- --- comparing, showing and hashing -----------------------------------------
+
+-- Every entry with its key's hash, as the map keeps it: by the `Hash` the
+-- map's type names, which needs none found where it is asked for.
+hashedEntries : {k v : Type} -> {h : Hash k} -> (m : HashMapBy k h v) -> List (Int, k, v)
+hashedEntries (HashMapBy n root) = hashedIn Nil root
+
+@terminating
+hashedIn : {k v : Type} -> (acc : List (Int, k, v)) -> (node : HNode k v) -> List (Int, k, v)
+hashedIn acc (Collision ch pairs) = A.foldl (\(got : List (Int, k, v)) (p : (k, v)) -> (ch, fst p, snd p) :: got) acc pairs
+hashedIn acc (Bitmap bitmap slots) = A.foldl (\(got : List (Int, k, v)) (s : HSlot k v) -> hashedSlot got s) acc slots
+
+@terminating
+hashedSlot : {k v : Type} -> (acc : List (Int, k, v)) -> (s : HSlot k v) -> List (Int, k, v)
+hashedSlot acc (Entry eh ek ev) = (eh, ek, ev) :: acc
+hashedSlot acc (Child sub) = hashedIn acc sub
+
+-- How many entries, by the count the map keeps.
+entryCount : {k v : Type} -> {h : Hash k} -> (m : HashMapBy k h v) -> Int
+entryCount (HashMapBy n root) = n
+
+-- Whether every entry is in `root`, with an equal value: each looked up by
+-- the hash it was kept with, which is the other map's for the same key.
+allIn : {k v : Type} -> {auto ek : PartialEq k} -> {auto ev : PartialEq v} -> (es : List (Int, k, v)) -> (root : HNode k v) -> Bool
+allIn Nil root = True
+allIn ((hk, key, val) :: rest) root = case lookupIn hk 0 key root of
+  Just there -> if there == val then allIn rest root else False
+  Nothing -> False
+
+rootOf : {k v : Type} -> {h : Hash k} -> (m : HashMapBy k h v) -> HNode k v
+rootOf (HashMapBy n root) = root
+
+-- The entries without their hashes.
+unhashed : {k v : Type} -> (es : List (Int, k, v)) -> List (k, v)
+unhashed Nil = Nil
+unhashed ((hk, key, val) :: rest) = (key, val) :: unhashed rest
+
+-- Each entry's key hash combined with its value's, and the lot summed.
+hashSum : {k v : Type} -> {auto hv : Hash v} -> (acc : Int) -> (es : List (Int, k, v)) -> Int
+hashSum acc Nil = acc
+hashSum acc ((hk, key, val) :: rest) = hashSum (acc + combine hk (hash val)) rest
+
+-- Two maps are equal when they hold the same keys with equal values,
+-- however they were built.
+instance PartialEq k => PartialEq v => PartialEq (HashMapBy k h v) where
+  (==) l r = if entryCount l == entryCount r then allIn (hashedEntries l) (rootOf r) else False
+
+-- A map as it could be built, `HashMap.fromList #[("one", 1)]`, its
+-- entries in the fold's order.
+instance Debug k => Debug v => Debug (HashMapBy k h v) where
+  debug m = "HashMap.fromList " ++ debug (unhashed (hashedEntries m))
+
+-- Each entry hashed and the hashes summed, so that the order the entries
+-- are kept in, which a collision's depends on, does not matter.
+instance PartialEq k => Hash v => Hash (HashMapBy k h v) where
+  hash m = hashSum 20 (hashedEntries m)

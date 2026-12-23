@@ -11,6 +11,7 @@ use Std.Ordering.Ordering.*
 use Std.Cmp (Ord, compare)
 use Std.Collections.Vector (Vector)
 use Std.Collections.Vector as V
+use Std.Hash (Hash, hash, combine)
 
 @pub
 data SetBy (a : Type) (o : Ord a) = Leaf | Node (SetBy a o) a (SetBy a o)
@@ -138,3 +139,27 @@ intersect s t = fromVec (V.filter (\(x : a) -> member x t) (toVec s))
 @pub
 subset : {a : Type} -> {auto o : Ord a} -> (s : Set a) -> (t : Set a) -> Bool
 subset s t = V.foldl (\(acc : Bool) (x : a) -> if acc then member x t else False) True (toVec s)
+
+-- ---------------------------------------------------------------------------
+-- Comparing, showing and hashing
+-- ---------------------------------------------------------------------------
+
+-- Every element in order, by the order the set's type names, which needs
+-- no `Ord` found where it is asked for.
+elements : {a : Type} -> {o : Ord a} -> (s : SetBy a o) -> List a
+elements s = elementsOnto Nil s
+
+elementsOnto : {a : Type} -> {o : Ord a} -> (acc : List a) -> (s : SetBy a o) -> List a
+elementsOnto acc Leaf = acc
+elementsOnto acc (Node l x r) = elementsOnto (x :: elementsOnto acc r) l
+
+-- Two sets are equal when their elements are, however they were built.
+instance PartialEq a => PartialEq (SetBy a o) where
+  (==) l r = elements l == elements r
+
+-- A set as it could be built, `Set.fromList #[1, 2]`.
+instance Debug a => Debug (SetBy a o) where
+  debug s = "Set.fromList " ++ debug (elements s)
+
+instance Hash a => Hash (SetBy a o) where
+  hash s = combine 19 (hash (elements s))

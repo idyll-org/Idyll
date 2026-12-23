@@ -1389,6 +1389,10 @@ fn discover_modules_io(
     check_module_names(&src_root, &files).map_err(Discovery::Misnamed)?;
 
     let mut modules = Vec::new();
+    // which file each module path came from, so that two files that would
+    // be one module (`Main.idl` and `Lib.idl`, both the root) are refused
+    // rather than both taken
+    let mut seen: std::collections::HashMap<Vec<String>, PathBuf> = std::collections::HashMap::new();
     for file in files {
         let rel = file.strip_prefix(&src_root).unwrap_or(&file);
         let mut segs: Vec<String> = rel
@@ -1404,6 +1408,10 @@ fn discover_modules_io(
         if !ROOT_STEMS.contains(&stem) {
             segs.push(stem.to_string());
         }
+        if let Some(other) = seen.get(&segs) {
+            return Err(Discovery::Misnamed(one_module_twice(&src_root, pkg_name, &segs, other, &file)));
+        }
+        seen.insert(segs.clone(), file.clone());
         let name = segs.last().cloned().unwrap_or_else(|| pkg_name.to_string());
         modules.push(module_from_file(&file, &segs, &name)?);
     }
@@ -1415,6 +1423,28 @@ fn discover_modules_io(
         )));
     }
     Ok(modules)
+}
+
+/// Two files that would be the same module: `src/Main.idl` and
+/// `src/Lib.idl` (or `src/Mod.idl`), each of which is the package's root, or
+/// `src/Shapes.idl` beside `src/Shapes/Mod.idl`.  A package has one root, as
+/// the compiler's own loader also says: `Main.idl` for a program, `Lib.idl`
+/// for a library, which a program's `main` may sit in too.
+fn one_module_twice(src_root: &Path, pkg_name: &str, path: &[String], first: &Path, second: &Path) -> Diagnostic {
+    let shown = |f: &Path| f.strip_prefix(src_root).unwrap_or(f).display().to_string();
+    let (a, b) = (shown(first), shown(second));
+    let msg = if path.is_empty() {
+        format!(
+            "`{pkg_name}` has both src/{a} and src/{b}, and each would be the package's root; \
+             a package has one root, `Main.idl` for a program or `Lib.idl` for a library \
+             (whose `main` `idyll run` runs too), so put one's declarations in the other \
+             or in a module of its own"
+        )
+    } else {
+        format!("src/{a} and src/{b} would both be the module `{}`; keep one", path.join("."))
+    };
+    let label = if path.is_empty() { "a second root" } else { "a second file for the module" };
+    Diagnostic { msg, filename: second.display().to_string(), label: label.to_string() }
 }
 
 fn module_from_file(file: &Path, segs: &[String], name: &str) -> std::io::Result<ModuleSource> {

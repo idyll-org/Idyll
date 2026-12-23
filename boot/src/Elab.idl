@@ -1706,6 +1706,13 @@ inferPlain t ctx e =
       (case infer t ctx f of
         (fc, fty, fu) -> (case force t fty of
           VPi n Implicit g it d c -> applyTo t ctx fc fty fu a
+          -- `Box {Fs}`, where `Box` takes no implicit argument but an
+          -- effect: the braces are a row of one effect, given as the
+          -- explicit argument
+          VPi n Explicit g it d c ->
+            (case rowKind t d of
+              Just many -> applyTo t ctx fc (force t fty) fu a
+              Nothing -> let _ = err t "NoImplicitArgument" in failed)
           VError -> failed
           _ -> let _ = err t "NoImplicitArgument" in failed))
     HAApp f a ->
