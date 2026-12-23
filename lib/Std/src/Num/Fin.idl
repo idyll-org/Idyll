@@ -8,8 +8,8 @@ use Std.Void (Void)
 
 @pub
 data Fin : Nat -> Type where
-  FZ : Fin (S n)
-  FS : Fin n -> Fin (S n)
+  FZ : Fin (n + 1)
+  FS : Fin n -> Fin (n + 1)
 
 use Fin.*
 
@@ -25,7 +25,7 @@ toInt (FS i) = 1 + toInt i
 
 -- The same index, below a bound one bigger.
 @pub
-weaken : Fin n -> Fin (S n)
+weaken : Fin n -> Fin (n + 1)
 weaken FZ = FZ
 weaken (FS i) = FS (weaken i)
 
@@ -45,7 +45,7 @@ max (FS i) (FS j) = FS (max i j)
 
 -- The biggest index below `S n`: `n` itself.
 @pub
-last : (n : Nat) -> Fin (S n)
+last : (n : Nat) -> Fin (n + 1)
 last Z = FZ
 last (S n) = FS (last n)
 
@@ -53,14 +53,14 @@ last (S n) = FS (last n)
 @pub
 fromNat : (i : Nat) -> (n : Nat) -> Maybe (Fin n)
 fromNat i Z = Nothing
-fromNat Z (S n) = Just (FZ : Fin (S n))
+fromNat Z (S n) = Just (FZ : Fin (n + 1))
 fromNat (S i) (S n) = case fromNat i n of
   Nothing -> Nothing
   Just f -> Just (FS f)
 
 -- There is nothing below zero.
 @pub
-noneBelowZero : Fin Z -> Void
+noneBelowZero : Fin 0 -> Void
 noneBelowZero i impossible
 
 -- Every index below `n`, in order: each one in range of something `n`
