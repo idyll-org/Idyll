@@ -1,0 +1,203 @@
+name: build
+description: >-
+  Build `idyll` for one target from the checkout in the workspace, test it
+  where it runs, and package it as the release archives idyllup installs:
+  idyll-<target>.tar.gz and idyll-fmt-<target>.tar.gz (.zip on Windows), left
+  in the workspace. release.yml builds every target with it, and apple.yml the
+  Apple-silicon archives a release was published without, so that both are
+  made the same way.
+inputs:
+  target:
+    description: The target triple, as the archives are named
+    required: true
+  cross:
+    description: "`true` for a target built for another system: built and checked, but not run"
+    default: "false"
+  channel:
+    description: "`stable`, `nightly`, `edge` or `dev`: what the build says it is"
+    required: true
+  date:
+    description: The day of the build, as its version says it; today when empty
+    default: ""
+  commit:
+    description: The commit it is built from, short; the checkout's when empty
+    default: ""
+  version:
+    description: The crate's version (info.sh's `version`)
+    required: true
+  glade:
+    description: The Glade a stable build pins (info.sh's `glade`)
+    default: ""
+  silo:
+    description: The Silo a stable build pins (info.sh's `silo`)
+    default: ""
+  token:
+    description: A token for GitHub's API, so the runtimes' installer is not held to the unauthenticated limit
+    required: true
+runs:
+  using: composite
+  steps:
+    # The macos-26 image's Command Line Tools
+    # link against an SDK they cannot read, and Xcode's is one they can.
+    - name: Use Xcode's SDK
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        xcode=$(ls -d /Applications/Xcode_*.app | sort -V | tail -n 1)
+        sdk="$xcode/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+        echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+        echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
+        sudo ln -sfn "$sdk" /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk
+
+    # Silo links with clang: the Windows images carry LLVM but leave it off
+    # the path.
+    - name: Put LLVM on the path
+      if: runner.os == 'Windows'
+      shell: bash
+      run: echo 'C:\Program Files\LLVM\bin' >> "$GITHUB_PATH"
+
+    # Programs run on Idyll's runtimes, Glade and Silo, which the smoke
+    # test runs one on: their nightly builds, for an edge build their edge
+    # builds, and for a stable one the versions it pins.
+    - name: Install the runtimes
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.token }}
+        CHANNEL: ${{ inputs.channel }}
+        GLADE: ${{ inputs.glade }}
+        SILO: ${{ inputs.silo }}
+      run: |
+        release=nightly
+        [ "$CHANNEL" = edge ] && release=edge
+        if [ "$CHANNEL" = stable ]; then
+          export IDYLL_GLADE_RELEASE="v$GLADE" IDYLL_SILO_RELEASE="v$SILO"
+        fi
+        IDYLL_RUNTIME_RELEASE=$release sh scripts/install.sh --runtimes-only
+        bin="$HOME/.idyll/bin"
+        [ "$RUNNER_OS" = Windows ] && bin="$(cygpath -w "$bin")"
+        echo "$bin" >> "$GITHUB_PATH"
+
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: ${{ inputs.cross == 'true' && inputs.target || '' }}
+
+    # What `idyll --version` says (`VERSION` in idyll-driver/src/main.rs).
+    - name: Say which build it is
+      shell: bash
+      env:
+        CHANNEL: ${{ inputs.channel }}
+        DAY: ${{ inputs.date }}
+        COMMIT: ${{ inputs.commit }}
+        CRATE: ${{ inputs.version }}
+      run: |
+        glade --version
+        silo --version
+        day="${DAY:-$(date -u +%Y-%m-%d)}"
+        commit="${COMMIT:-$(git rev-parse --short=7 HEAD)}"
+        case "$CHANNEL" in
+          stable) version="$CRATE ($day $commit)" ;;
+          *) version="$CRATE-$CHANNEL ($day $commit)" ;;
+        esac
+        echo "VERSION=$version" >> "$GITHUB_ENV"
+        echo "IDYLL_VERSION=$version" >> "$GITHUB_ENV"
+        # Which runtimes the archive says it needs: a stable build the
+        # versions it was built with, any other the nightlies.
+        requires=release/requires
+        [ "$CHANNEL" = stable ] && requires=release/requires.stable
+        echo "REQUIRES=$requires" >> "$GITHUB_ENV"
+
+    # Linked with the NDK's clang for the oldest Android Termux runs on, and
+    # the C that crates build (chumsky's `stacker` builds `psm`'s assembly)
+    # compiled with the same clang and archived with its llvm-ar: cc-rs
+    # otherwise looks for an `aarch64-linux-android-clang` no runner has.
+    - name: Use the Android NDK
+      if: inputs.cross == 'true'
+      shell: bash
+      run: |
+        bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+        test -x "$bin/aarch64-linux-android24-clang"
+        test -x "$bin/llvm-ar"
+        echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+        echo "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+        echo "CC_aarch64_linux_android=$bin/aarch64-linux-android24-clang" >> "$GITHUB_ENV"
+        echo "AR_aarch64_linux_android=$bin/llvm-ar" >> "$GITHUB_ENV"
+
+    - name: Build
+      if: inputs.cross != 'true'
+      shell: bash
+      run: cargo build --release --manifest-path idyll-driver/Cargo.toml
+
+    # For another system: what it is built into, checked to be that, with
+    # its version in it, but not run.
+    - name: Build (for another system)
+      if: inputs.cross == 'true'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        cargo build --release --manifest-path idyll-driver/Cargo.toml --target "$TARGET"
+        built="target/$TARGET/release/idyll"
+        file "$built" | tee /dev/stderr | grep -q 'ARM aarch64'
+        grep -aqF "$VERSION" "$built"
+        mkdir -p "$RUNNER_TEMP/idyll" "$RUNNER_TEMP/idyll-fmt"
+        cp "$built" "$RUNNER_TEMP/idyll/idyll"
+        cp "$REQUIRES" "$RUNNER_TEMP/idyll/requires"
+        cp "$built" "$RUNNER_TEMP/idyll-fmt/idyll-fmt"
+
+    # The executable as it will be installed: a package made, run and
+    # tested by it, on the runtimes it was built with.
+    - name: Smoke test
+      if: inputs.cross != 'true'
+      shell: bash
+      run: |
+        exe=""
+        [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+        dir="$RUNNER_TEMP/idyll"
+        mkdir -p "$dir"
+        cp "target/release/idyll$exe" "$dir/idyll$exe"
+        cp "$REQUIRES" "$dir/requires"
+        export IDYLL_HOME="$RUNNER_TEMP/idyll-home"
+        "$dir/idyll$exe" --version | grep -F "$VERSION"
+        cd "$RUNNER_TEMP"
+        "$dir/idyll$exe" new Smoke
+        cd Smoke
+        "$dir/idyll$exe" run | tail -1 | grep -qx 'Hello, world!'
+        printf '\nuse Std.Test (assert)\n\n@test\nadds : () -> () ! Eff\nadds () = assert (1 + 1 == 2) "adds"\n' > src/Smoke.idl
+        "$dir/idyll$exe" test | grep -q '1 passed; 0 failed'
+
+    # The same executable as `idyll-fmt`: it sets a file out, and `--check`
+    # fails on one that is not.
+    - name: Smoke test (idyll-fmt)
+      if: inputs.cross != 'true'
+      shell: bash
+      run: |
+        exe=""
+        [ "$RUNNER_OS" = "Windows" ] && exe=".exe"
+        fmt="$RUNNER_TEMP/idyll-fmt"
+        mkdir -p "$fmt"
+        cp "target/release/idyll$exe" "$fmt/idyll-fmt$exe"
+        cd "$RUNNER_TEMP"
+        printf 'x  =   1\n' > untidy.idl
+        if "$fmt/idyll-fmt$exe" --check untidy.idl; then echo "--check passed a file not set out"; exit 1; fi
+        "$fmt/idyll-fmt$exe" untidy.idl
+        "$fmt/idyll-fmt$exe" --check untidy.idl
+        grep -qx 'x = 1' untidy.idl
+
+    - name: Package (unix)
+      if: runner.os != 'Windows'
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        tar -czf "idyll-$TARGET.tar.gz" -C "$RUNNER_TEMP/idyll" idyll requires
+        tar -czf "idyll-fmt-$TARGET.tar.gz" -C "$RUNNER_TEMP/idyll-fmt" idyll-fmt
+
+    - name: Package (windows)
+      if: runner.os == 'Windows'
+      shell: pwsh
+      env:
+        TARGET: ${{ inputs.target }}
+      run: |
+        Compress-Archive -Path "$env:RUNNER_TEMP/idyll/idyll.exe", "$env:RUNNER_TEMP/idyll/requires" -DestinationPath "idyll-$env:TARGET.zip"
+        Compress-Archive -Path "$env:RUNNER_TEMP/idyll-fmt/idyll-fmt.exe" -DestinationPath "idyll-fmt-$env:TARGET.zip"
